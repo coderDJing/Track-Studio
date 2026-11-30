@@ -30,6 +30,7 @@ function getRecycleBinSourceLabel(sourceType?: string | null): string {
 
 export function getOriginalPlaylistDisplay(song: ISongInfo): string {
   const original = song?.originalPlaylistPath
+  if (song?.mixtapeItemId && original === '网易云音乐') return t('library.neteaseLibrary')
   if (original) return String(original)
   return getRecycleBinSourceLabel(song?.recycleBinSourceType ?? null)
 }

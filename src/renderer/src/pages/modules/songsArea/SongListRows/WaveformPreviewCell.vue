@@ -2,6 +2,7 @@
 import HotCueMarkersLayer from '@renderer/components/HotCueMarkersLayer.vue'
 import MemoryCueMarkersLayer from '@renderer/components/MemoryCueMarkersLayer.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { t } from '@renderer/utils/translate'
 import type { ISongInfo } from 'src/types/globals'
 import { parseDurationToSeconds } from './waveformPreviewDuration'
 
@@ -32,7 +33,7 @@ const props = defineProps<{
         v-if="props.isWaveformPreviewActive(props.song.filePath)"
         class="waveform-preview-stop"
         type="button"
-        aria-label="Stop preview"
+        :aria-label="t('tracks.stopPreview')"
         @click="props.canPreviewWaveform && props.handleWaveformStopClick($event)"
       ></button>
     </div>

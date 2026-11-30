@@ -6,19 +6,17 @@ import bubbleBox from '@renderer/components/bubbleBox.vue'
 import confirmDialog from '@renderer/components/confirmDialog'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
+import {
+  getLibraryMergeErrorMessage,
+  localizeLibraryMergeMessage
+} from '@renderer/utils/libraryMergeMessages'
 import utils from '@renderer/utils/utils'
 
 type LibraryMergeMode = 'copy' | 'delete-source'
 type LibraryMergeScope = 'full' | 'curated'
 type LibraryMergeDuplicatePlaylistPolicy = 'rename' | 'merge-into'
 type LibraryMergePhase =
-  | 'preflight'
-  | 'staging'
-  | 'promoting'
-  | 'committing'
-  | 'deleting-source'
-  | 'completed'
-  | 'failed'
+  'preflight' | 'staging' | 'promoting' | 'committing' | 'deleting-source' | 'completed' | 'failed'
 type LibraryMergeStep = 'intro' | 'setup' | 'checking' | 'running' | 'completed' | 'failed'
 type LibraryMergeProgress = {
   phase: LibraryMergePhase
@@ -127,11 +125,8 @@ const getNumber = (value: unknown): number => {
 const isSuccessResponse = (value: unknown): value is Record<string, unknown> =>
   isRecord(value) && value.success === true
 
-const getErrorMessage = (value: unknown): string => {
-  if (!isRecord(value)) return t('common.unknownError')
-  return getString(value.message) || t('common.unknownError')
-}
-
+const getErrorMessage = (value: unknown): string =>
+  getLibraryMergeErrorMessage(value, t(`${dialogTextPrefix.value}.busyCancelFailed`))
 const getErrorCode = (value: unknown): string =>
   isRecord(value) ? getString(value.code).toUpperCase() : ''
 
@@ -476,7 +471,7 @@ const startMerge = async () => {
     resultSummary.value = {
       songListCount: getNumber(result.songListCount),
       copiedFileCount: getNumber(result.copiedFileCount),
-      sourceDeleteError: getString(result.sourceDeleteError)
+      sourceDeleteError: localizeLibraryMergeMessage(getString(result.sourceDeleteError))
     }
     step.value = 'completed'
   } catch (error) {

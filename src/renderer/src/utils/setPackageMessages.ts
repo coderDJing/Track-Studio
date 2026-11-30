@@ -3,6 +3,18 @@ import type { SetPackageFailure } from '@shared/setPackage'
 
 export const getSetPackageFailureLines = (failure: SetPackageFailure): string[] => {
   const headlineByCode: Record<string, string> = {
+    PLAYLIST_NOT_FOUND: t('library.setPackagePlaylistNotFound'),
+    PLAYLIST_NOT_EMPTY: t('library.setPackagePlaylistNotEmpty'),
+    INVALID_IMPORT_REQUEST: t('library.setPackageInvalidImportRequest'),
+    PACKAGE_NOT_SELECTED: t('library.setPackageNotSelected'),
+    LIBRARY_NOT_READY: t('library.setPackageLibraryNotReady'),
+    IMPORTED_AUDIO_MISSING: t('library.setPackageImportedAudioMissing'),
+    ANALYSIS_WRITE_FAILED: t('library.setPackageAnalysisWriteFailed'),
+    TRACK_WRITE_FAILED: t('library.setPackageTrackWriteFailed'),
+    WAVEFORM_READ_FAILED: t('library.setPackageWaveformReadFailed'),
+    EXTERNAL_WAVEFORM_READ_FAILED: t('library.setPackageExternalWaveformReadFailed'),
+    DETAILED_WAVEFORM_WRITE_FAILED: t('library.setPackageDetailedWaveformWriteFailed'),
+    PREVIEW_WAVEFORM_WRITE_FAILED: t('library.setPackagePreviewWaveformWriteFailed'),
     EMPTY_SET: t('library.setPackageEmptySet'),
     MISSING_FILES: t('library.setPackageMissingFiles'),
     TRACKS_MISMATCH: t('library.setPackageTracksChanged'),

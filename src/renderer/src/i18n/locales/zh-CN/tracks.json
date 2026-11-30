@@ -1,5 +1,6 @@
 {
   "tracks": {
+    "stopPreview": "停止预听",
     "title": "曲目",
     "playlistSearchPlaceholder": "搜索歌单内任意字段",
     "clearPlaylistSearch": "清空歌单搜索",

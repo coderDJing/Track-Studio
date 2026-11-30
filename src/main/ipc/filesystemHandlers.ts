@@ -114,7 +114,9 @@ export function registerFilesystemHandlers() {
     const extensions = getConfiguredAudioExtensions()
     const result = await dialog.showOpenDialog({
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Audio Files', extensions }]
+      filters: [
+        { name: store.settingConfig?.language === 'enUS' ? 'Audio Files' : '音频文件', extensions }
+      ]
     })
     if (result.canceled) {
       return null
@@ -262,7 +264,15 @@ export function registerFilesystemHandlers() {
   ipcMain.handle('select-existing-database-file', async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
-      filters: [{ name: 'Track Studio library', extensions: ['frkbdb'] }]
+      filters: [
+        {
+          name:
+            store.settingConfig?.language === 'enUS'
+              ? 'Track Studio library'
+              : 'Track Studio 音乐库',
+          extensions: ['frkbdb']
+        }
+      ]
     })
     if (result.canceled) return null
     const filePath = result.filePaths[0]

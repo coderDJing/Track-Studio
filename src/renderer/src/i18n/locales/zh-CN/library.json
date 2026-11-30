@@ -1,5 +1,17 @@
 {
   "library": {
+    "setPackagePlaylistNotFound": "SET 歌单不存在，请重新选择。",
+    "setPackagePlaylistNotEmpty": "目标 SET 歌单不是空的，请选择空歌单。",
+    "setPackageInvalidImportRequest": "导入参数缺失，请重新操作。",
+    "setPackageNotSelected": "请重新选择 SET 描述文件。",
+    "setPackageLibraryNotReady": "音乐库尚未就绪。",
+    "setPackageImportedAudioMissing": "导入的音频文件丢失。",
+    "setPackageAnalysisWriteFailed": "写入曲目分析结果失败。",
+    "setPackageTrackWriteFailed": "写入 SET 曲目失败。",
+    "setPackageWaveformReadFailed": "读取曲目波形缓存失败。",
+    "setPackageExternalWaveformReadFailed": "读取外部曲目波形缓存失败。",
+    "setPackageDetailedWaveformWriteFailed": "写入详细波形失败。",
+    "setPackagePreviewWaveformWriteFailed": "写入列表与总览波形失败。",
     "filter": "筛选库",
     "curated": "精选库",
     "setLibrary": "SET 库",

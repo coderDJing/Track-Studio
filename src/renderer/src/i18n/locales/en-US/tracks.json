@@ -1,5 +1,6 @@
 {
   "tracks": {
+    "stopPreview": "Stop preview",
     "playlistSearchPlaceholder": "Search all playlist fields",
     "clearPlaylistSearch": "Clear playlist search",
     "locateCurrentSong": "Locate current track",

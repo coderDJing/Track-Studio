@@ -44,7 +44,9 @@ export async function exportTrackWaveforms(params: {
       stat
     )
     if (detail === undefined || listPreview === undefined || globalOverview === undefined) {
-      throw new SetPackageError('FAILED', '读取曲目波形缓存失败', [path.basename(filePath)])
+      throw new SetPackageError('WAVEFORM_READ_FAILED', '读取曲目波形缓存失败', [
+        path.basename(filePath)
+      ])
     }
     if (!data.detail && detail) data.detail = detail
     if (!data.surfaces && listPreview && globalOverview)
@@ -56,7 +58,8 @@ export async function exportTrackWaveforms(params: {
       filePath,
       stat
     )
-    if (external === undefined) throw new SetPackageError('FAILED', '读取外部曲目波形缓存失败')
+    if (external === undefined)
+      throw new SetPackageError('EXTERNAL_WAVEFORM_READ_FAILED', '读取外部曲目波形缓存失败')
     if (external)
       data.detail = buildUnifiedDisplayWaveformDetailFromPersistedMixxx(external) || undefined
   }
@@ -100,12 +103,12 @@ export async function importTrackWaveforms(params: {
       data.detail
     ))
   ) {
-    throw new SetPackageError('FAILED', '写入详细波形失败')
+    throw new SetPackageError('DETAILED_WAVEFORM_WRITE_FAILED', '写入详细波形失败')
   }
   if (
     surfaces &&
     !(await LibraryCacheDb.upsertWaveformSurfaceCacheEntry(listRoot, filePath, stat, surfaces))
   ) {
-    throw new SetPackageError('FAILED', '写入列表与总览波形失败')
+    throw new SetPackageError('PREVIEW_WAVEFORM_WRITE_FAILED', '写入列表与总览波形失败')
   }
 }

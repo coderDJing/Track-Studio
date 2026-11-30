@@ -60,7 +60,7 @@ function assertTargetPlaylist(playlistUuid: string) {
 export async function importSetPackage(
   params: ImportSetPackageParams
 ): Promise<SetPackageImportSummary> {
-  if (!store.databaseDir) throw new SetPackageError('FAILED', '音乐库尚未就绪')
+  if (!store.databaseDir) throw new SetPackageError('LIBRARY_NOT_READY', '音乐库尚未就绪')
   assertTargetPlaylist(params.playlistUuid)
   const packageDir = path.dirname(params.manifestPath)
   const manifest = await inspectSetPackage(params.manifestPath)
@@ -112,7 +112,7 @@ export async function importSetPackage(
       if (cachedFileIds.has(track.fileId)) continue
       cachedFileIds.add(track.fileId)
       const imported = importedById.get(track.fileId)
-      if (!imported) throw new SetPackageError('FAILED', '导入的音频文件丢失')
+      if (!imported) throw new SetPackageError('IMPORTED_AUDIO_MISSING', '导入的音频文件丢失')
       const info = {
         ...track.song,
         filePath: imported.absPath,
@@ -124,7 +124,7 @@ export async function importSetPackage(
         mtimeMs: imported.mtimeMs,
         info
       })
-      if (!saved) throw new SetPackageError('FAILED', '写入曲目分析结果失败')
+      if (!saved) throw new SetPackageError('ANALYSIS_WRITE_FAILED', '写入曲目分析结果失败')
     }
 
     const inserted = appendSetItems(
@@ -136,7 +136,7 @@ export async function importSetPackage(
       }))
     )
     if (inserted.length !== manifest.tracks.length) {
-      throw new SetPackageError('FAILED', '写入 SET 曲目失败')
+      throw new SetPackageError('TRACK_WRITE_FAILED', '写入 SET 曲目失败')
     }
     markGlobalSongSearchDirty('setList:import-package')
     summary = { trackCount: inserted.length, fileCount: importedById.size }

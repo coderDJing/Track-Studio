@@ -1,5 +1,17 @@
 {
   "library": {
+    "setPackagePlaylistNotFound": "The SET playlist no longer exists. Please select it again.",
+    "setPackagePlaylistNotEmpty": "The destination SET playlist is not empty. Choose an empty playlist.",
+    "setPackageInvalidImportRequest": "Import parameters are missing. Please try again.",
+    "setPackageNotSelected": "Please select the SET description file again.",
+    "setPackageLibraryNotReady": "The music library is not ready.",
+    "setPackageImportedAudioMissing": "An imported audio file is missing.",
+    "setPackageAnalysisWriteFailed": "Could not write track analysis data.",
+    "setPackageTrackWriteFailed": "Could not write SET tracks.",
+    "setPackageWaveformReadFailed": "Could not read the track waveform cache.",
+    "setPackageExternalWaveformReadFailed": "Could not read the external track waveform cache.",
+    "setPackageDetailedWaveformWriteFailed": "Could not write the detailed waveform.",
+    "setPackagePreviewWaveformWriteFailed": "Could not write the list and overview waveforms.",
     "filter": "Filter",
     "curated": "Curated",
     "setLibrary": "SET Library",

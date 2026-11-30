@@ -154,10 +154,10 @@ export function registerSetPackageHandlers(getWindow: () => BrowserWindow | null
       const manifestPath = typeof payload?.manifestPath === 'string' ? payload.manifestPath : ''
       const playlistUuid = typeof payload?.playlistUuid === 'string' ? payload.playlistUuid : ''
       if (!manifestPath || !playlistUuid) {
-        return { ok: false, code: 'FAILED', message: '导入参数缺失' }
+        return { ok: false, code: 'INVALID_IMPORT_REQUEST', message: '导入参数缺失' }
       }
       if (!pickedManifestPaths.delete(manifestPathKey(manifestPath))) {
-        return { ok: false, code: 'FAILED', message: '请重新选择 SET 描述文件' }
+        return { ok: false, code: 'PACKAGE_NOT_SELECTED', message: '请重新选择 SET 描述文件' }
       }
       const progress = createProgressReporter(
         getWindow,
