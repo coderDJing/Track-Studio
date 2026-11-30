@@ -10,6 +10,10 @@ export type MiniPlayerTransferTarget =
 export const MINI_PLAYER_WINDOW_HEIGHT = 62
 export const MINI_PLAYER_WINDOW_MIN_WIDTH = 720
 export const MINI_PLAYER_WINDOW_DEFAULT_WIDTH = 960
+export const MINI_PLAYER_CONTROLS_WIDTH = 280
+export const MINI_PLAYER_COMPACT_CONTROLS_WIDTH = 42
+export const miniPlayerControlsWidth = (hidden: boolean) =>
+  hidden ? MINI_PLAYER_COMPACT_CONTROLS_WIDTH : MINI_PLAYER_CONTROLS_WIDTH
 export const MINI_PLAYER_COVER_POPUP_WIDTH = 300
 export const MINI_PLAYER_COVER_POPUP_HEIGHT = 370
 export const MINI_PLAYER_COVER_POPUP_GAP = 2
@@ -234,6 +238,7 @@ export const MINI_PLAYER_CHANNELS = {
   toggle: 'mini-player:toggle',
   isOpen: 'mini-player:is-open',
   setAlwaysOnTop: 'mini-player:set-always-on-top',
+  setControlsHidden: 'mini-player:set-controls-hidden',
   setPopupHeight: 'mini-player:set-popup-height',
   hostState: 'mini-player:host-state',
   playhead: 'mini-player:playhead',

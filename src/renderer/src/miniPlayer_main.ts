@@ -16,6 +16,8 @@ import { installConsoleLogBridge } from '@renderer/utils/installConsoleLogBridge
 import { isRuntimeLibraryTree } from '@renderer/utils/appRuntimeStateGuards'
 import { applyAccentColor } from '@renderer/utils/accentColor'
 import utils from '@renderer/utils/utils'
+import { MINI_PLAYER_CHANNELS } from '@shared/miniPlayerWindow'
+import type { ISettingConfig } from 'src/types/globals'
 
 declare global {
   interface Window {
@@ -52,6 +54,11 @@ const initializeApp = async () => {
     if (event.storageArea !== localStorage) return
     applyUiSettings(runtime.setting as unknown as Record<string, unknown>, readUiSettings())
   })
+  watch(
+    () => runtime.setting.hiddenPlayControlArea === true,
+    (hidden) => window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.setControlsHidden, hidden),
+    { immediate: true }
+  )
   {
     const platform = runtime.setting?.platform
     runtime.platform = platform === 'darwin' ? 'Mac' : platform === 'win32' ? 'Windows' : 'Unknown'
@@ -92,9 +99,11 @@ const initializeApp = async () => {
       () => runtime.setting.themeMode,
       (mode: 'system' | 'light' | 'dark') => applyThemeClass(mode || 'system', getSystemDark())
     )
-    window.electron.ipcRenderer.on('setting-changed', (_e, newSetting) => {
+    window.electron.ipcRenderer.on('setting-changed', (_e, newSetting: ISettingConfig) => {
       if (newSetting && typeof newSetting === 'object') {
-        runtime.setting = newSetting
+        const nextSetting = { ...newSetting }
+        applyUiSettings(nextSetting, readUiSettings())
+        runtime.setting = nextSetting
       }
     })
     prefersDarkMedia?.addEventListener?.('change', (event: MediaQueryListEvent) => {

@@ -152,7 +152,10 @@ export function useMiniPlayerHost(params: {
       return
     }
     if (!canEnterMiniPlayer()) return
-    await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.open)
+    await window.electron.ipcRenderer.invoke(
+      MINI_PLAYER_CHANNELS.open,
+      params.runtime.setting.hiddenPlayControlArea
+    )
     publishHostState()
   }
 

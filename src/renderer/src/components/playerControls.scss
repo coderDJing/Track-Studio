@@ -71,6 +71,15 @@
   width: 100%;
 }
 
+.playerControlsRoot--compact {
+  position: relative;
+
+  .moreMenu {
+    left: 0;
+    bottom: 100%;
+  }
+}
+
 .playerControls {
   display: flex;
   width: 100%;
@@ -94,11 +103,36 @@
     color: #cccccc;
   }
 
+  .moreButton {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+
+    &:hover {
+      background-color: var(--hover);
+    }
+
+    &:focus-visible {
+      outline: 1px solid var(--accent);
+    }
+  }
+
+  .moreIcon,
   .miniWindowIcon {
     width: 18px;
     height: 18px;
     display: block;
     background: currentColor;
+  }
+
+  .moreIcon {
+    -webkit-mask: url('../assets/more.svg') center / contain no-repeat;
+    mask: url('../assets/more.svg') center / contain no-repeat;
+  }
+
+  .miniWindowIcon {
     -webkit-mask: url('../assets/miniPlayerPip.svg') center / contain no-repeat;
     mask: url('../assets/miniPlayerPip.svg') center / contain no-repeat;
   }

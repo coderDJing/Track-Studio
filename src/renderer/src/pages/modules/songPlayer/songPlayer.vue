@@ -822,7 +822,7 @@ watch(
       </transition>
       <div
         class="controlsContainer"
-        :style="{ width: runtime.setting.hiddenPlayControlArea ? '42px' : '280px' }"
+        :style="{ width: runtime.setting.hiddenPlayControlArea ? '78px' : '280px' }"
       >
         <transition name="player-controls-toggle">
           <playerControls

@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen, app } from 'electron'
+import { BrowserWindow, ipcMain, screen, app, type Rectangle } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import path = require('path')
 import icon from '../../../resources/icon.png?asset'
@@ -24,9 +24,11 @@ import {
 import { applyExactContentBounds } from './miniPlayerPopupLayout'
 import {
   MINI_PLAYER_CHANNELS,
+  MINI_PLAYER_CONTROLS_WIDTH,
   MINI_PLAYER_WINDOW_DEFAULT_WIDTH,
   MINI_PLAYER_WINDOW_HEIGHT,
   MINI_PLAYER_WINDOW_MIN_WIDTH,
+  miniPlayerControlsWidth,
   type MiniPlayerCommand,
   type MiniPlayerHostState,
   type MiniPlayerHostPlayheadStallDiagnostic,
@@ -37,6 +39,9 @@ import {
 import type { MiniPlayerTaskProgress } from '../../shared/miniPlayerTaskProgress'
 
 let miniPlayerWindow: BrowserWindow | null = null
+let miniPlayerControlsHidden = false
+let preferredExpandedWidth = MINI_PLAYER_WINDOW_DEFAULT_WIDTH
+let manualResizeStartWidth: number | null = null
 let getMainWindow: () => BrowserWindow | null = () => null
 let lastHostPlayheadReceivedAtMs: number | null = null
 let lastHostPlayheadSenderId: number | null = null
@@ -60,6 +65,33 @@ const isUsableWindow = (target: BrowserWindow | null): target is BrowserWindow =
   !!target && !target.isDestroyed()
 
 const resolveAlwaysOnTop = () => store.layoutConfig.miniPlayerWindowAlwaysOnTop !== false
+
+const controlsWidthReduction = (hidden: boolean) =>
+  MINI_PLAYER_CONTROLS_WIDTH - miniPlayerControlsWidth(hidden)
+
+const minimumContentWidth = (hidden: boolean) =>
+  MINI_PLAYER_WINDOW_MIN_WIDTH - controlsWidthReduction(hidden)
+
+const resolveContentWidth = (hidden: boolean, workAreaWidth: number) => {
+  const minWidth = minimumContentWidth(hidden)
+  return clampNumber(
+    preferredExpandedWidth - controlsWidthReduction(hidden),
+    minWidth,
+    Math.max(minWidth, workAreaWidth)
+  )
+}
+
+const rememberManualResize = (target: BrowserWindow) => {
+  if (manualResizeStartWidth === null) return
+  const width = target.getContentBounds().width
+  if (width !== manualResizeStartWidth) {
+    preferredExpandedWidth = Math.max(
+      MINI_PLAYER_WINDOW_MIN_WIDTH,
+      width + controlsWidthReduction(miniPlayerControlsHidden)
+    )
+  }
+  manualResizeStartWidth = null
+}
 
 const notifySession = (target?: BrowserWindow | null) => {
   const payload: MiniPlayerSession = {
@@ -86,7 +118,8 @@ const persistBounds = () => {
   const next = mergeLayoutConfig(store.layoutConfig, {
     miniPlayerWindowX: bounds.x,
     miniPlayerWindowY: bounds.y,
-    miniPlayerWindowWidth: bounds.width,
+    // 自动切换时的屏幕限宽和 DPI 取整不能改写手动设置的宽度。
+    miniPlayerWindowWidth: preferredExpandedWidth,
     miniPlayerWindowAlwaysOnTop: resolveAlwaysOnTop()
   })
   store.layoutConfig = next
@@ -101,26 +134,36 @@ const schedulePersistBounds = () => {
   }, 280)
 }
 
+const handleBoundsChanged = () => {
+  schedulePersistBounds()
+  hideMiniPlayerTooltip()
+  repositionCoverPopup()
+  repositionMiniPlayerOverlay()
+}
+
 const resolveWorkArea = (point?: { x: number; y: number }) => {
   const cursor = point || screen.getCursorScreenPoint()
   return screen.getDisplayNearestPoint(cursor).workArea
 }
 
-const resolveOpenBounds = () => {
+const readPreferredExpandedWidth = () => {
   const savedWidth = Number(store.layoutConfig.miniPlayerWindowWidth)
-  const width = Math.max(
+  return Math.max(
     MINI_PLAYER_WINDOW_MIN_WIDTH,
     Number.isFinite(savedWidth) && savedWidth > 0
       ? Math.round(savedWidth)
       : MINI_PLAYER_WINDOW_DEFAULT_WIDTH
   )
+}
+
+const resolveOpenBounds = (controlsHidden: boolean) => {
   const savedX = Number(store.layoutConfig.miniPlayerWindowX)
   const savedY = Number(store.layoutConfig.miniPlayerWindowY)
   const hasSavedPosition = Number.isFinite(savedX) && Number.isFinite(savedY)
   const workArea = resolveWorkArea(
     hasSavedPosition ? { x: savedX, y: savedY } : screen.getCursorScreenPoint()
   )
-  const nextWidth = Math.min(width, Math.max(MINI_PLAYER_WINDOW_MIN_WIDTH, workArea.width))
+  const nextWidth = resolveContentWidth(controlsHidden, workArea.width)
   const nextX = hasSavedPosition
     ? clampNumber(Math.round(savedX), workArea.x, workArea.x + workArea.width - nextWidth)
     : Math.round(workArea.x + (workArea.width - nextWidth) / 2)
@@ -139,17 +182,30 @@ const resolveOpenBounds = () => {
   }
 }
 
-const lockNormalHeight = (target: BrowserWindow, width: number) => {
+const applyMiniPlayerBounds = (target: BrowserWindow, bounds: Rectangle, minWidth: number) => {
+  target.setMinimumSize(minWidth, MINI_PLAYER_WINDOW_HEIGHT)
+  target.setMaximumSize(16384, MINI_PLAYER_WINDOW_HEIGHT)
+  applyExactContentBounds(target, bounds)
+}
+
+const setControlsHidden = (target: BrowserWindow, hidden: boolean) => {
+  if (hidden === miniPlayerControlsHidden) return
+  rememberManualResize(target)
   const content = target.getContentBounds()
-  applyExactContentBounds(target, {
-    x: content.x,
-    y: content.y,
-    width: Math.max(MINI_PLAYER_WINDOW_MIN_WIDTH, width || content.width),
-    height: MINI_PLAYER_WINDOW_HEIGHT
-  })
-  const outer = target.getBounds()
-  target.setMinimumSize(MINI_PLAYER_WINDOW_MIN_WIDTH, outer.height)
-  target.setMaximumSize(16384, outer.height)
+  const workArea = screen.getDisplayMatching(target.getBounds()).workArea
+  const width = resolveContentWidth(hidden, workArea.width)
+  miniPlayerControlsHidden = hidden
+  applyMiniPlayerBounds(
+    target,
+    {
+      x: clampNumber(content.x, workArea.x, workArea.x + workArea.width - width),
+      y: content.y,
+      width,
+      height: MINI_PLAYER_WINDOW_HEIGHT
+    },
+    minimumContentWidth(hidden)
+  )
+  handleBoundsChanged()
 }
 
 const hideMainWindow = () => {
@@ -306,12 +362,13 @@ const loadMiniPlayerUrl = (target: BrowserWindow) => {
   target.loadFile(path.join(__dirname, '../renderer/miniPlayer.html'))
 }
 
-const createMiniPlayerWindow = () => {
-  const bounds = resolveOpenBounds()
+const createMiniPlayerWindow = (controlsHidden: boolean) => {
+  const bounds = resolveOpenBounds(controlsHidden)
+  const minWidth = minimumContentWidth(controlsHidden)
   const target = new BrowserWindow({
     width: bounds.width,
     height: bounds.height,
-    minWidth: MINI_PLAYER_WINDOW_MIN_WIDTH,
+    minWidth,
     minHeight: MINI_PLAYER_WINDOW_HEIGHT,
     x: bounds.x,
     y: bounds.y,
@@ -333,7 +390,7 @@ const createMiniPlayerWindow = () => {
       backgroundThrottling: false
     }
   })
-  lockNormalHeight(target, bounds.width)
+  applyMiniPlayerBounds(target, bounds, minWidth)
   const rcDiagnosticsEnabled = isPackagedRcBuild()
   let rendererUnresponsiveAt: number | null = null
   const pushWindowFocus = (focused: boolean) => {
@@ -384,24 +441,18 @@ const createMiniPlayerWindow = () => {
   target.webContents.on('did-fail-load', (_event, code, desc, url) => {
     log.error('[mini-player] did-fail-load', { code, desc, url })
   })
-  target.on('moved', () => {
-    schedulePersistBounds()
-    hideMiniPlayerTooltip()
-    repositionCoverPopup()
-    repositionMiniPlayerOverlay()
-  })
+  target.on('moved', handleBoundsChanged)
   target.on('will-move', (_event, newBounds) => {
     hideMiniPlayerTooltip()
     repositionCoverPopup(newBounds)
     repositionMiniPlayerOverlay(newBounds)
   })
   target.on('resized', () => {
-    schedulePersistBounds()
-    hideMiniPlayerTooltip()
-    repositionCoverPopup()
-    repositionMiniPlayerOverlay()
+    rememberManualResize(target)
+    handleBoundsChanged()
   })
   target.on('will-resize', (_event, newBounds) => {
+    manualResizeStartWidth ??= target.getContentBounds().width
     hideMiniPlayerTooltip()
     repositionCoverPopup(newBounds)
     repositionMiniPlayerOverlay(newBounds)
@@ -437,7 +488,7 @@ const createMiniPlayerWindow = () => {
   return target
 }
 
-const open = () => {
+const open = (controlsHidden = false) => {
   attachMainWindowListeners()
   if (isUsableWindow(miniPlayerWindow)) {
     hideMainWindow()
@@ -445,7 +496,10 @@ const open = () => {
     notifySession(miniPlayerWindow)
     return miniPlayerWindow
   }
-  miniPlayerWindow = createMiniPlayerWindow()
+  miniPlayerControlsHidden = controlsHidden
+  preferredExpandedWidth = readPreferredExpandedWidth()
+  manualResizeStartWidth = null
+  miniPlayerWindow = createMiniPlayerWindow(controlsHidden)
   notifySession(miniPlayerWindow)
   return miniPlayerWindow
 }
@@ -514,25 +568,29 @@ const forwardToMain = (channel: string, payload: unknown) => {
 const ensureIpcHandlers = () => {
   if (ipcBound) return
   ipcBound = true
-  ipcMain.handle(MINI_PLAYER_CHANNELS.open, () => {
-    open()
+  ipcMain.handle(MINI_PLAYER_CHANNELS.open, (_event, controlsHidden: unknown) => {
+    open(controlsHidden === true)
     return { open: true, alwaysOnTop: resolveAlwaysOnTop() } satisfies MiniPlayerSession
   })
   ipcMain.handle(MINI_PLAYER_CHANNELS.close, () => {
     restoreMain()
     return { open: false, alwaysOnTop: resolveAlwaysOnTop() } satisfies MiniPlayerSession
   })
-  ipcMain.handle(MINI_PLAYER_CHANNELS.toggle, () => {
+  ipcMain.handle(MINI_PLAYER_CHANNELS.toggle, (_event, controlsHidden: unknown) => {
     if (isOpen()) {
       restoreMain()
     } else {
-      open()
+      open(controlsHidden === true)
     }
     return { open: isOpen(), alwaysOnTop: resolveAlwaysOnTop() } satisfies MiniPlayerSession
   })
   ipcMain.handle(MINI_PLAYER_CHANNELS.isOpen, () => isOpen())
   ipcMain.handle(MINI_PLAYER_CHANNELS.setAlwaysOnTop, (_event, next: unknown) => {
     return setAlwaysOnTop(!!next)
+  })
+  ipcMain.on(MINI_PLAYER_CHANNELS.setControlsHidden, (event, hidden: unknown) => {
+    if (!isUsableWindow(miniPlayerWindow) || event.sender !== miniPlayerWindow.webContents) return
+    if (typeof hidden === 'boolean') setControlsHidden(miniPlayerWindow, hidden)
   })
   ipcMain.handle(MINI_PLAYER_CHANNELS.setPopupHeight, () => {
     return 0

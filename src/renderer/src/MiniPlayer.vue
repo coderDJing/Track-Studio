@@ -25,6 +25,7 @@ import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import {
   MINI_PLAYER_CHANNELS,
+  miniPlayerControlsWidth,
   type MiniPlayerCommand,
   type MiniPlayerCoverPopupAnchor,
   type MiniPlayerHostState,
@@ -40,6 +41,9 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import logoAsset from '@renderer/assets/logo.png?asset'
 
 const runtime = useRuntimeStore()
+const controlsWidth = computed(
+  () => `${miniPlayerControlsWidth(runtime.setting.hiddenPlayControlArea)}px`
+)
 const miniPlayerPlaceholderCover = logoAsset
 const waveform = useTemplateRef<HTMLDivElement>('waveform')
 const focusCanvas = useTemplateRef<HTMLCanvasElement>('focusCanvas')
@@ -724,10 +728,11 @@ onUnmounted(() => {
           @leave-cover="scheduleCoverPopupHide"
         />
       </div>
-      <div class="mini-player__controls">
+      <div class="mini-player__controls" :style="{ flexBasis: controlsWidth }">
         <playerControls
           variant="mini"
           :playing="isPlaying"
+          :hide-playback-controls="runtime.setting.hiddenPlayControlArea"
           @pause="sendCommand({ type: 'pause' })"
           @play="sendCommand({ type: 'play' })"
           @fast-forward="sendCommand({ type: 'fastForward' })"
@@ -969,8 +974,7 @@ onUnmounted(() => {
 }
 
 .mini-player__controls {
-  width: 280px;
-  flex: 0 0 280px;
+  flex: 0 0 auto;
 }
 
 .mini-player__waveform {

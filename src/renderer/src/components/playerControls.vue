@@ -9,7 +9,6 @@ import playAsset from '@renderer/assets/play.svg?asset'
 import pauseAsset from '@renderer/assets/pause.svg?asset'
 import fastForwardAsset from '@renderer/assets/fastForward.svg?asset'
 import nextSongAsset from '@renderer/assets/nextSong.svg?asset'
-import moreAsset from '@renderer/assets/more.svg?asset'
 import { ref, onUnmounted, watch, useTemplateRef, onMounted, computed } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -64,7 +63,6 @@ const play = playAsset
 const pause = pauseAsset
 const fastForward = fastForwardAsset
 const nextSong = nextSongAsset
-const more = moreAsset
 const shortcutIcon = shortcutIconAsset
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
@@ -171,12 +169,17 @@ const playRef = useTemplateRef('playRef')
 const pauseRef = useTemplateRef('pauseRef')
 const fastForwardRef = useTemplateRef('fastForwardRef')
 const nextSongRef = useTemplateRef('nextSongRef')
+const moreButtonRef = useTemplateRef('moreButtonRef')
 const miniWindowRef = useTemplateRef('miniWindowRef')
 
 const handleMoreButtonClick = () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
   if (props.variant === 'mini') {
-    emits('toggleMiniMoreMenu')
+    const rect = moreButtonRef.value?.getBoundingClientRect()
+    emits(
+      'toggleMiniMoreMenu',
+      rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null
+    )
     return
   }
   handelMoreClick()
@@ -820,7 +823,10 @@ onUnmounted(() => {
 // ---------------- End 媒体会话集成 ----------------
 </script>
 <template>
-  <div class="playerControlsRoot">
+  <div
+    class="playerControlsRoot"
+    :class="{ 'playerControlsRoot--compact': props.hidePlaybackControls }"
+  >
     <div class="playerControls unselectable">
       <template v-if="!props.hidePlaybackControls">
         <div ref="previousSongRef" class="buttonIcon" @click="handlePreviousSong()">
@@ -859,14 +865,19 @@ onUnmounted(() => {
           <img :src="nextSong" draggable="false" />
         </div>
         <bubbleBox :dom="nextSongRef || undefined" :title="t('player.next')" shortcut="S / ↓" />
-        <div
-          v-if="localPlayerActionsAllowed(runtime.playingData.playingSong)"
-          class="buttonIcon"
-          @click.stop="handleMoreButtonClick()"
-        >
-          <img :src="more" draggable="false" />
-        </div>
       </template>
+      <button
+        v-if="localPlayerActionsAllowed(runtime.playingData.playingSong)"
+        ref="moreButtonRef"
+        type="button"
+        class="buttonIcon moreButton"
+        :aria-label="t('player.moreTrackActions')"
+        :aria-expanded="props.variant === 'main' ? moreMenuShow : undefined"
+        @click.stop="handleMoreButtonClick()"
+      >
+        <span class="moreIcon" aria-hidden="true"></span>
+      </button>
+      <bubbleBox :dom="moreButtonRef || undefined" :title="t('player.moreTrackActions')" />
       <template v-if="props.variant === 'main'">
         <div
           ref="miniWindowRef"
@@ -880,11 +891,7 @@ onUnmounted(() => {
     </div>
     <transition name="fade">
       <div
-        v-if="
-          moreMenuShow &&
-          !props.hidePlaybackControls &&
-          localPlayerActionsAllowed(runtime.playingData.playingSong)
-        "
+        v-if="moreMenuShow && localPlayerActionsAllowed(runtime.playingData.playingSong)"
         class="moreMenu unselectable"
       >
         <!-- 网易云歌单里的这一首：下载/删除本地文件，其余动作和歌单右键同一套 -->
