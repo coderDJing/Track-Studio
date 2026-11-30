@@ -47,6 +47,7 @@ const showTransportToast = (message: string, priority: 'polite' | 'assertive' = 
 const mixtape = useMixtape({
   layoutScaleDeps: [masterTempoLaneExpanded]
 })
+const { locatedTrackId } = mixtape
 
 const {
   t,
@@ -669,7 +670,9 @@ onBeforeUnmount(() => {
                               :key="`${item.track.id}-${item.startX}`"
                               tag="div"
                               class="lane-track"
+                              :data-mixtape-item-id="item.track.id"
                               :class="{
+                                'is-located': locatedTrackId === item.track.id,
                                 'is-loop-mode': isLoopParamMode,
                                 'is-loop-selecting': resolveTrackLoopTrackUiState(item.track)
                                   .selecting,
@@ -696,6 +699,7 @@ onBeforeUnmount(() => {
                               :interactive="false"
                               :max-width="260"
                               @mousedown.capture="handleLaneTrackMouseDownCapture(item, $event)"
+                              @animationend.self="locatedTrackId = ''"
                               @mousedown.stop="handleLaneTrackMouseDown(item, $event)"
                               @contextmenu.stop.prevent="handleTrackContextMenu(item, $event)"
                             >

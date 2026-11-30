@@ -1,4 +1,4 @@
-import { ref, type ComputedRef } from 'vue'
+import { ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -37,7 +37,7 @@ type UsePioneerTrackCopyDialogParams = {
   showFileMissingHint: (missingTracks: ISongInfo[]) => Promise<void>
   normalizePath: (value: string) => string
   buildSongSnapshot: (filePath: string, song: ISongInfo) => PioneerSongSnapshot
-  originPathSnapshot: ComputedRef<string>
+  getOriginPath: (song: ISongInfo) => string
 }
 
 export const usePioneerTrackCopyDialog = (params: UsePioneerTrackCopyDialogParams) => {
@@ -96,7 +96,7 @@ export const usePioneerTrackCopyDialog = (params: UsePioneerTrackCopyDialogParam
           playlistUuid: targetSongListUUID,
           items: selectedTracks.map((song) => ({
             song,
-            originPathSnapshot: params.originPathSnapshot.value
+            originPathSnapshot: params.getOriginPath(song)
           }))
         })
         return
@@ -124,7 +124,7 @@ export const usePioneerTrackCopyDialog = (params: UsePioneerTrackCopyDialogParam
             if (!copiedPath) return null
             return {
               filePath: copiedPath,
-              originPathSnapshot: params.originPathSnapshot.value,
+              originPathSnapshot: params.getOriginPath(track),
               info: params.buildSongSnapshot(copiedPath, track)
             }
           })

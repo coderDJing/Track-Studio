@@ -1,3 +1,4 @@
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { isCloudListActive } from '@renderer/utils/activeSongListContext'
 import { onMounted, onUnmounted } from 'vue'
 import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
@@ -78,13 +79,13 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
   const isSetViewForState = (state: ISongsAreaPaneRuntimeState) =>
     libraryUtils.getLibraryTreeByUUID(state.songListUUID)?.type === 'setList'
   const isPlaylistEntryIdentityState = (state: ISongsAreaPaneRuntimeState) =>
+    Boolean(state.djPlaylist) ||
+    isSavedSongFilterUuid(state.songListUUID) ||
     /^(desktop|usb|serato|traktor):/.test(String(state.songListUUID || '').trim())
   const getRowKeyForState = (state: ISongsAreaPaneRuntimeState, song: ISongInfo) =>
     (isMixtapeViewForState(state) || isPlaylistEntryIdentityState(state)) && song.mixtapeItemId
       ? song.mixtapeItemId
-      : isSetViewForState(state) && song.setItemId
-        ? song.setItemId
-        : song.filePath
+      : song.setItemId || song.filePath
   const getRowKey = (song: ISongInfo) => getRowKeyForState(songsAreaState, song)
   const getSelectedKeys = () => songsAreaState.selectedSongFilePath
   const setSelectedKeys = (next: string[]) => {
@@ -100,7 +101,8 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     if (
       !isMixtapeViewForState(state) &&
       !isPlaylistEntryIdentityState(state) &&
-      !isSetViewForState(state)
+      !isSetViewForState(state) &&
+      !isSavedSongFilterUuid(state.songListUUID)
     ) {
       return selectedKeys
     }
@@ -299,7 +301,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
   }
 
   async function handleDeleteKey() {
-    if (isCloudListActive()) return
+    if (isCloudListActive() || isSavedSongFilterUuid(songsAreaState.songListUUID)) return
     const activeSongsAreaState = songsAreaState
     const selectedKeys = [...activeSongsAreaState.selectedSongFilePath]
     if (!selectedKeys.length) return false
@@ -685,7 +687,8 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
         return false
       })
       bindHotkey('ctrl+x, command+x', 'windowGlobal', (event) => {
-        if (windowPreviewHotkeysLocked) return false
+        if (windowPreviewHotkeysLocked || isSavedSongFilterUuid(songsAreaState.songListUUID))
+          return false
         if (shouldSkipClipboardHotkey(event)) return true
         const selectedKeys = [...songsAreaState.selectedSongFilePath]
         if (selectedKeys.length === 0) return true

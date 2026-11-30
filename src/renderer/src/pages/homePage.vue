@@ -20,6 +20,9 @@ import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import songPlayer from './modules/songPlayer/songPlayer.vue'
 import dropIntoDialog from '../components/dropIntoDialog'
 import SongsAreaPaneHeader from './modules/songsArea/SongsAreaPaneHeader.vue'
+import SavedFilterEditorHost from './modules/songsArea/SavedFilterEditorHost.vue'
+import { provideSavedFilterEditor } from './modules/songsArea/composables/useSavedFilterEditorRequest'
+import { isSavedSongFilterUuid, useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { openDjPlaylist, syncDjPlaylistTree } from '@renderer/utils/djPlaylist'
 import confirm from '@renderer/components/confirmDialog'
@@ -49,6 +52,7 @@ import {
 } from '@renderer/utils/songsAreaSplit'
 import { useSongsAreaSplitDivider } from './homePage/useSongsAreaSplitDivider'
 const runtime = useRuntimeStore()
+const savedFilterEditor = provideSavedFilterEditor()
 let startX = 0
 let isResizing = false
 const isHovered = ref(false)
@@ -259,8 +263,15 @@ const resolveLibraryLabel = (libraryName: PaneSourceLabel | '') => {
       return ''
   }
 }
+const savedSongFilters = useSavedSongFiltersStore()
 const resolveSongsPaneTitle = (pane: SplitSongsAreaPaneKey | 'single') => {
   const paneState = runtime.songsAreaPanels.panes[pane]
+  const uuid = paneState.songListUUID
+  if (!uuid) return t('playlist.noPanePlaylist')
+  if (isSavedSongFilterUuid(uuid)) {
+    const item = savedSongFilters.get(runtime.libraryTree.uuid, uuid)
+    return item?.name || t('savedFilters.heading')
+  }
   if (paneState.djPlaylist) {
     const browser = paneState.djPlaylist.browser
     const find = (nodes: typeof browser.treeNodes): string => {
@@ -273,8 +284,6 @@ const resolveSongsPaneTitle = (pane: SplitSongsAreaPaneKey | 'single') => {
     }
     return [browser.selectedSourceName, find(browser.treeNodes)].filter(Boolean).join(' / ')
   }
-  const uuid = paneState.songListUUID
-  if (!uuid) return t('playlist.noPanePlaylist')
   const libraryLabel = resolveLibraryLabel(resolveLibrarySelectionBySongListUUID(uuid))
   const dirName = libraryUtils.getLibraryTreeByUUID(uuid)?.dirName || ''
   if (!libraryLabel) return dirName
@@ -621,7 +630,11 @@ const dragover = (e: DragEvent) => {
     return
   }
 
-  if (runtime.dragItemData !== null || !runtime.songsArea.songListUUID) {
+  if (
+    runtime.dragItemData !== null ||
+    !runtime.songsArea.songListUUID ||
+    isSavedSongFilterUuid(runtime.songsArea.songListUUID)
+  ) {
     e.dataTransfer.dropEffect = 'none'
     return
   }
@@ -661,7 +674,11 @@ const dragleave = (e: DragEvent) => {
     return
   }
 
-  if (runtime.dragItemData !== null || !runtime.songsArea.songListUUID) {
+  if (
+    runtime.dragItemData !== null ||
+    !runtime.songsArea.songListUUID ||
+    isSavedSongFilterUuid(runtime.songsArea.songListUUID)
+  ) {
     e.dataTransfer.dropEffect = 'none'
     return
   }
@@ -716,7 +733,11 @@ const drop = async (e: DragEvent) => {
     return
   }
 
-  if (runtime.dragItemData !== null || !runtime.songsArea.songListUUID) {
+  if (
+    runtime.dragItemData !== null ||
+    !runtime.songsArea.songListUUID ||
+    isSavedSongFilterUuid(runtime.songsArea.songListUUID)
+  ) {
     e.dataTransfer.dropEffect = 'none'
     return
   }
@@ -797,6 +818,11 @@ const drop = async (e: DragEvent) => {
 </script>
 <template>
   <div style="display: flex; height: 100%; min-width: 0; overflow: hidden">
+    <SavedFilterEditorHost
+      v-if="savedFilterEditor"
+      :request="savedFilterEditor"
+      @close="savedFilterEditor = undefined"
+    />
     <librarySelectArea
       style="flex-shrink: 0"
       @library-selected-change="librarySelectedChange"

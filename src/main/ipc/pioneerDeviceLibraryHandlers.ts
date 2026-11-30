@@ -37,6 +37,25 @@ import {
   importPioneerHistory
 } from '../services/pioneerDeviceLibrary/history'
 import { withSetCustodyProgress } from './setCustodyProgress'
+import { readPioneerUsbSourceRevision } from '../services/pioneerDeviceLibrary/usbSourceRevision'
+import { readPioneerUsbUuid } from '../services/pioneerDeviceLibrary/usbIdentity'
+
+async function readMatchingPioneerUsb<T>(
+  rootPath: string,
+  usbUuid: string | undefined,
+  read: () => Promise<T>
+): Promise<T> {
+  return await withPioneerUsbRead(rootPath, async () => {
+    const verify = async () => {
+      if (usbUuid && (await readPioneerUsbUuid(rootPath)) !== usbUuid)
+        throw new Error('Pioneer U 盘已断开或更换')
+    }
+    await verify()
+    const result = await read()
+    await verify()
+    return result
+  })
+}
 
 export function registerPioneerDeviceLibraryHandlers() {
   ipcMain.handle(
@@ -90,9 +109,21 @@ export function registerPioneerDeviceLibraryHandlers() {
   })
 
   ipcMain.handle(
+    'pioneer-device-library:source-revision',
+    async (_event, rootPath: string, libraryType: PioneerLibraryKind, usbUuid: string) => {
+      if (typeof rootPath !== 'string' || !path.isAbsolute(rootPath)) return { revision: '' }
+      return {
+        revision: await withPioneerUsbRead(rootPath, () =>
+          readPioneerUsbSourceRevision(rootPath, libraryType, usbUuid)
+        )
+      }
+    }
+  )
+
+  ipcMain.handle(
     'pioneer-device-library:load-tree',
-    async (_event, rootPath: string, libraryType?: PioneerLibraryKind) => {
-      const loaded = await withPioneerUsbRead(rootPath, () =>
+    async (_event, rootPath: string, libraryType?: PioneerLibraryKind, usbUuid?: string) => {
+      const loaded = await readMatchingPioneerUsb(rootPath, usbUuid, () =>
         loadPioneerPlaylistTreeByDrivePath(rootPath, libraryType)
       )
       return {
@@ -122,8 +153,14 @@ export function registerPioneerDeviceLibraryHandlers() {
 
   ipcMain.handle(
     'pioneer-device-library:load-playlist-tracks-meta',
-    async (_event, rootPath: string, playlistId: number, libraryType?: PioneerLibraryKind) => {
-      return await withPioneerUsbRead(rootPath, () =>
+    async (
+      _event,
+      rootPath: string,
+      playlistId: number,
+      libraryType?: PioneerLibraryKind,
+      usbUuid?: string
+    ) => {
+      return await readMatchingPioneerUsb(rootPath, usbUuid, () =>
         loadPioneerPlaylistTracksByDrivePath(rootPath, playlistId, libraryType, {
           includeRuntime: false
         })
@@ -133,8 +170,14 @@ export function registerPioneerDeviceLibraryHandlers() {
 
   ipcMain.handle(
     'pioneer-device-library:attach-playlist-tracks-runtime',
-    async (_event, rootPath: string, tracks: unknown, options?: { requireCues?: boolean }) => {
-      const nextTracks = await withPioneerUsbRead(rootPath, () =>
+    async (
+      _event,
+      rootPath: string,
+      tracks: unknown,
+      options?: { requireCues?: boolean },
+      usbUuid?: string
+    ) => {
+      const nextTracks = await readMatchingPioneerUsb(rootPath, usbUuid, () =>
         attachPioneerPlaylistRuntime(
           String(rootPath || '').trim(),
           Array.isArray(tracks) ? (tracks as IPioneerPlaylistTrack[]) : [],

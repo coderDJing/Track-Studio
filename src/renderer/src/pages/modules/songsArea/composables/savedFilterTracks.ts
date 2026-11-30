@@ -1,0 +1,162 @@
+import type { ISongInfo } from 'src/types/globals'
+import {
+  RendererFilePathMap,
+  RendererFilePathSet,
+  sameRendererFilePath
+} from '@renderer/utils/filePathComparison'
+import libraryUtils from '@renderer/utils/libraryUtils'
+import {
+  loadMixtapePlaylistSongs,
+  loadSetPlaylistSongs
+} from '@renderer/components/libraryItem/libraryContextMenuHelpers'
+import type { SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
+
+export type SavedFilterSource = { uuid: string; path: string; projectLabel?: string }
+type SourceResult = { scanData?: ISongInfo[] }
+
+const isReusableTrack = (song: ISongInfo) =>
+  song.filePath && !song.fileMissing && !song.neteasePendingDownload
+
+async function loadLocalSavedFilterSource(
+  { uuid, path }: SavedFilterSource,
+  isCurrent: () => boolean
+) {
+  const fast = (await window.electron.ipcRenderer.invoke('song-search:playlist-fast-load', {
+    songListUUID: uuid
+  })) as { hit?: boolean; items?: ISongInfo[] }
+  if (!isCurrent()) return []
+  return fast?.hit
+    ? fast.items
+    : ((await window.electron.ipcRenderer.invoke('scanSongList', path, uuid)) as SourceResult)
+        .scanData
+}
+
+export async function loadSavedFilterTracks(
+  sources: SavedFilterSource[],
+  isCurrent: () => boolean,
+  sourceLibrary: SavedFilterLibrary
+): Promise<ISongInfo[]> {
+  const isSet = sourceLibrary === 'SetLibrary'
+  const isMixtape = sourceLibrary === 'MixtapeLibrary'
+  const results: ISongInfo[][] = new Array(sources.length)
+  let index = 0
+  const worker = async () => {
+    while (isCurrent() && index < sources.length) {
+      const slot = index++
+      const source = sources[slot]
+      const { uuid, path } = source
+      const rows = isSet
+        ? await loadSetPlaylistSongs(uuid)
+        : isMixtape
+          ? await loadMixtapePlaylistSongs(uuid, true)
+          : await loadLocalSavedFilterSource(source, isCurrent)
+      if (!isCurrent()) return
+      const displayPath = libraryUtils.buildDisplayPathByUuid(uuid)
+      const originalPlaylistPath =
+        source.projectLabel ?? (isSet ? displayPath.replace(/^SetLibrary \/ /, '') : displayPath)
+      results[slot] = (rows || [])
+        .filter(
+          (song) =>
+            isReusableTrack(song) &&
+            (!isSet || !!song.setItemId) &&
+            (!isMixtape || !!song.mixtapeItemId)
+        )
+        .map((song) => ({
+          ...song,
+          savedFilterSourceUuid: uuid,
+          mixOrder: isMixtape ? undefined : song.mixOrder,
+          waveformPreviewListRoot: isSet || isMixtape ? song.waveformPreviewListRoot : path,
+          originalPlaylistPath
+        }))
+    }
+  }
+  const workers = await Promise.allSettled(
+    Array.from({ length: Math.min(3, sources.length) }, worker)
+  )
+  const failed = workers.find((result) => result.status === 'rejected')
+  if (failed) throw failed.reason
+  if (isSet || isMixtape) return results.flat()
+  const unique = new RendererFilePathMap<ISongInfo>()
+  for (const songs of results) {
+    for (const song of songs || []) {
+      if (!unique.has(song.filePath)) unique.set(song.filePath, song)
+    }
+  }
+  return [...unique.values()]
+}
+
+export async function verifySavedMixtapeTracks(songs: ISongInfo[]): Promise<ISongInfo[]> {
+  const sources = new Map<string, SavedFilterSource>()
+  for (const song of songs) {
+    const uuid = song.savedFilterSourceUuid
+    if (!uuid || !song.mixtapeItemId || !isReusableTrack(song)) return []
+    sources.set(uuid, { uuid, path: '', projectLabel: song.originalPlaylistPath || undefined })
+  }
+  const latest = await loadSavedFilterTracks([...sources.values()], () => true, 'MixtapeLibrary')
+  const latestById = new Map(latest.map((song) => [song.mixtapeItemId, song]))
+  const verified: ISongInfo[] = []
+  for (const song of songs) {
+    const current = latestById.get(song.mixtapeItemId)
+    if (
+      !current ||
+      current.savedFilterSourceUuid !== song.savedFilterSourceUuid ||
+      !sameRendererFilePath(current.filePath, song.filePath)
+    )
+      return []
+    verified.push(current)
+  }
+  const present = await readPresentFilePaths(verified.map((song) => song.filePath))
+  return verified.every((song) => present.has(song.filePath)) ? verified : []
+}
+
+async function readPresentFilePaths(filePaths: string[]) {
+  const paths = [...new RendererFilePathSet(filePaths)]
+  const present = new RendererFilePathSet()
+  for (let start = 0; start < paths.length; start += 256) {
+    const result = (await window.electron.ipcRenderer.invoke(
+      'get-file-sizes',
+      paths.slice(start, start + 256)
+    )) as Array<{ path: string; size: number | null }>
+    for (const item of result) {
+      if (item.size !== null) present.add(item.path)
+    }
+  }
+  return present
+}
+
+// The displayed result may have changed since selection. Verify each source on disk before SET writes.
+export async function verifySavedFilterTracksForSet(songs: ISongInfo[]): Promise<ISongInfo[]> {
+  const setSources = new Set<string>()
+  for (const song of songs) {
+    if (!song.savedFilterSourceUuid || !isReusableTrack(song)) return []
+    if (song.setItemId) setSources.add(song.savedFilterSourceUuid)
+  }
+  const latest = setSources.size
+    ? await loadSavedFilterTracks(
+        [...setSources].map((uuid) => ({ uuid, path: '' })),
+        () => true,
+        'SetLibrary'
+      )
+    : []
+  const latestById = new Map(latest.map((song) => [song.setItemId, song]))
+  const present = await readPresentFilePaths(
+    songs.filter((song) => !song.setItemId).map((song) => song.filePath)
+  )
+  const verified: ISongInfo[] = []
+  for (const song of songs) {
+    if (!song.setItemId) {
+      if (!present.has(song.filePath)) return []
+      verified.push(song)
+      continue
+    }
+    const current = latestById.get(song.setItemId)
+    if (
+      !current ||
+      current.savedFilterSourceUuid !== song.savedFilterSourceUuid ||
+      !sameRendererFilePath(current.filePath, song.filePath)
+    )
+      return []
+    verified.push(current)
+  }
+  return verified
+}

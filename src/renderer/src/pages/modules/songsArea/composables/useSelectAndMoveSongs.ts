@@ -1,3 +1,10 @@
+import confirm from '@renderer/components/confirmDialog'
+import {
+  getSavedFilterTrackKey,
+  isSavedSongFilterUuid,
+  useSavedSongFiltersStore
+} from '@renderer/stores/savedSongFilters'
+import { verifySavedFilterTracksForSet, verifySavedMixtapeTracks } from './savedFilterTracks'
 import { ref } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -40,6 +47,7 @@ type MixtapeAppendResult = {
 export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
   const { songsAreaState } = params
   const runtime = useRuntimeStore()
+  const savedFilters = useSavedSongFiltersStore()
   const normalizePath = (value: string) =>
     normalizeFilePathForComparison(
       value,
@@ -154,8 +162,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
 
   const resolveSourceRowKey = (sourceNodeType: string | undefined, song: ISongInfo) => {
     if (sourceNodeType === 'mixtapeList' && song.mixtapeItemId) return song.mixtapeItemId
-    if (sourceNodeType === 'setList' && song.setItemId) return song.setItemId
-    return song.filePath
+    return song.setItemId || song.filePath
   }
 
   const resolveSelectedSongsByRowKey = (selectedKeys: string[], sourceNodeType?: string) => {
@@ -196,6 +203,59 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     const targetNode = libraryUtils.getLibraryTreeByUUID(targetSongListUUID)
     const sourceNode = libraryUtils.getLibraryTreeByUUID(sourceSongListUUID)
     const isSetTarget = targetNode?.type === 'setList' || targetLibraryName.value === 'SetLibrary'
+    const isSavedFilter = isSavedSongFilterUuid(sourceSongListUUID)
+    if (
+      isSavedFilter &&
+      targetNode?.type === 'mixtapeList' &&
+      savedFilters.get(runtime.libraryTree.uuid, sourceSongListUUID)?.sourceLibrary ===
+        'MixtapeLibrary'
+    ) {
+      const selectedKeys = new Set(normalizeUniqueStrings(songsAreaState.selectedSongFilePath))
+      const selected = songsAreaState.songInfoArr.filter((song) =>
+        selectedKeys.has(getSavedFilterTrackKey(song))
+      )
+      const tracks =
+        selected.length === selectedKeys.size
+          ? await verifySavedMixtapeTracks(selected).catch(() => [])
+          : []
+      if (songsAreaState.songListUUID !== sourceSongListUUID) return
+      const showReuseError = () =>
+        confirm({
+          title: t('common.error'),
+          content: [t('savedFilters.mixtapeReuseFailed')],
+          confirmShow: false
+        })
+      if (!tracks.length) {
+        await showReuseError()
+        return
+      }
+      const items = tracks.map((song) => ({
+        filePath: song.filePath,
+        originPlaylistUuid: song.mixtapeOriginPlaylistUuid,
+        originPathSnapshot: song.mixtapeOriginPathSnapshot,
+        info: buildSongSnapshot(song.filePath, song)
+      }))
+      const result = (await window.electron.ipcRenderer
+        .invoke('mixtape:append', toIpcCloneablePayload({ playlistId: targetSongListUUID, items }))
+        .catch(() => null)) as MixtapeAppendResult | null
+      const inserted = result?.inserted ?? 0
+      const skipped = result?.skippedNoBpm ?? 0
+      if (!inserted) {
+        if (skipped) emitNoBpmMixtapeHint(skipped)
+        else await showReuseError()
+        return
+      }
+      if (songsAreaState.songListUUID === sourceSongListUUID)
+        songsAreaState.selectedSongFilePath.length = 0
+      emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
+      emitter.emit('songsArea/clipboardHint', {
+        message: skipped
+          ? t('mixtape.addedToMixtapeWithNoBpmSkipped', { count: inserted, skipped })
+          : t('mixtape.addedToMixtape', { count: inserted })
+      })
+      return
+    }
+    if (isSavedFilter && targetNode?.type !== 'setList') return
     if (
       sourceActionMode === 'move' &&
       targetSongListUUID === songsAreaState.songListUUID &&
@@ -237,18 +297,41 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       const originPathSnapshot = sourceNode
         ? libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
         : ''
-      const items = resolveSelectedSongsByRowKey(selectedKeys, sourceNode?.type).map((song) => ({
+      const showSavedFilterAddError = () =>
+        confirm({
+          title: t('common.error'),
+          content: [t('savedFilters.addFailed')],
+          confirmShow: false
+        })
+      const selectedSongs = resolveSelectedSongsByRowKey(selectedKeys, sourceNode?.type)
+      if (isSavedFilter && selectedSongs.length !== selectedKeys.length) {
+        await showSavedFilterAddError()
+        return
+      }
+      const tracks = isSavedFilter
+        ? await verifySavedFilterTracksForSet(selectedSongs).catch(() => [])
+        : selectedSongs
+      if (isSavedFilter && songsAreaState.songListUUID !== sourceSongListUUID) return
+      if (tracks.length === 0) {
+        if (isSavedFilter) await showSavedFilterAddError()
+        return
+      }
+      const items = tracks.map((song) => ({
         filePath: song.filePath,
-        originPlaylistUuid: sourceSongListUUID,
-        originPathSnapshot,
+        originPlaylistUuid: isSavedFilter ? song.savedFilterSourceUuid : sourceSongListUUID,
+        originPathSnapshot: isSavedFilter ? song.originalPlaylistPath : originPathSnapshot,
         analysis: buildSongAnalysisSnapshot(song)
       }))
-      if (items.length === 0) return
-      await window.electron.ipcRenderer.invoke(
+      const inserted = await window.electron.ipcRenderer.invoke(
         'setList:append-items',
         toIpcCloneablePayload({ playlistUuid: targetSongListUUID, items })
       )
-      songsAreaState.selectedSongFilePath.length = 0
+      if (isSavedFilter && (!Array.isArray(inserted) || inserted.length !== items.length)) {
+        await showSavedFilterAddError()
+        return
+      }
+      if (songsAreaState.songListUUID === sourceSongListUUID)
+        songsAreaState.selectedSongFilePath.length = 0
       try {
         emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
         emitter.emit('setList/itemsChanged', { uuids: [targetSongListUUID] })

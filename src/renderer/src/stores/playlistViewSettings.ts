@@ -1,13 +1,22 @@
 import { defineStore } from 'pinia'
-import { reactive } from 'vue'
+import { reactive, shallowReactive } from 'vue'
 import type { IDir, ISongsAreaColumn } from 'src/types/globals'
 import type { SongsAreaColumnMode } from './runtime'
 import { isDjPlaylistKey } from '@renderer/utils/djPlaylist'
 import {
+  captureColumnFilters,
+  isSavedSongFilterUuid,
+  useSavedSongFiltersStore,
+  type SavedColumnFilter
+} from './savedSongFilters'
+import {
+  buildSavedFilterViewDefaultColumns,
   cloneSongColumns,
   normalizeSongColumns,
   readSharedSongColumns,
-  songColumnStorageKey
+  resolveSavedFilterLayout,
+  songColumnStorageKey,
+  type SavedFilterLayout
 } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 
 interface PlaylistViewSettings {
@@ -15,9 +24,19 @@ interface PlaylistViewSettings {
   mode: SongsAreaColumnMode
   columns: ISongsAreaColumn[]
   compatibleKeyOnly: boolean
+  savedColumnFilters?: SavedColumnFilter[]
 }
 
 const storageKey = (libraryUuid: string) => `playlistViewSettings:v1:${libraryUuid}`
+const savedSharedStorageKeys: Record<SavedFilterLayout, string> = {
+  local: 'savedFilterColumnData',
+  SetLibrary: 'setSavedFilterColumnData',
+  MixtapeLibrary: 'mixtapeSavedFilterColumnData',
+  RekordboxDesktop: 'rekordboxSavedFilterColumnData',
+  SeratoLibrary: 'seratoSavedFilterColumnData',
+  TraktorLibrary: 'traktorSavedFilterColumnData',
+  PioneerUsb: 'pioneerUsbSavedFilterColumnData'
+}
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
@@ -27,11 +46,47 @@ export const isPlaylistViewNode = (node: IDir | null | undefined): boolean =>
 export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', () => {
   // 公共列配置沿用原存储键；所有面板共享同一会话快照，避免旧面板缓存覆盖新设置。
   const sharedColumns = reactive<Partial<Record<SongsAreaColumnMode, ISongsAreaColumn[]>>>({})
+  const savedSharedColumns = shallowReactive<
+    Partial<Record<SavedFilterLayout, ISongsAreaColumn[]>>
+  >({})
   const libraries = reactive<Record<string, Record<string, PlaylistViewSettings>>>({})
+
+  const getSavedLayout = (libraryUuid: string, uuid: string) =>
+    resolveSavedFilterLayout(useSavedSongFiltersStore().get(libraryUuid, uuid)?.sourceLibrary)
 
   const getSharedColumns = (mode: SongsAreaColumnMode, persistFilters: boolean) => {
     if (!sharedColumns[mode]) sharedColumns[mode] = readSharedSongColumns(mode, persistFilters)
     return sharedColumns[mode]!
+  }
+
+  const getSavedFilterSharedColumns = (
+    persistFilters: boolean,
+    layout: SavedFilterLayout = 'local'
+  ) => {
+    if (savedSharedColumns[layout]) return savedSharedColumns[layout]
+    let columns: unknown
+    try {
+      const raw = localStorage.getItem(savedSharedStorageKeys[layout])
+      if (raw) columns = JSON.parse(raw)
+    } catch (error) {
+      console.error('读取常用筛选公共列布局失败:', error)
+    }
+    const normalized = normalizeSongColumns(
+      columns ?? (layout === 'local' ? getSharedColumns('default', persistFilters) : undefined),
+      'default',
+      false,
+      buildSavedFilterViewDefaultColumns(layout)
+    )
+    savedSharedColumns[layout] = normalized
+    return normalized
+  }
+
+  const updateSavedFilterSharedColumns = (
+    columns: ISongsAreaColumn[],
+    layout: SavedFilterLayout = 'local'
+  ) => {
+    savedSharedColumns[layout] = cloneSongColumns(columns)
+    localStorage.setItem(savedSharedStorageKeys[layout], JSON.stringify(columns))
   }
 
   const loadLibrary = (libraryUuid: string, persistFilters: boolean) => {
@@ -47,12 +102,35 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
             if (entry.mode !== 'default' && entry.mode !== 'mixtape' && entry.mode !== 'netease') {
               continue
             }
-            settings[uuid] = {
+            const savedFilter = isSavedSongFilterUuid(uuid)
+            const defaults = savedFilter
+              ? buildSavedFilterViewDefaultColumns(getSavedLayout(libraryUuid, uuid))
+              : undefined
+            const setting: PlaylistViewSettings = {
               enabled: entry.enabled === true,
               mode: entry.mode,
-              columns: normalizeSongColumns(entry.columns, entry.mode, persistFilters),
+              columns:
+                savedFilter && !entry.columns.length
+                  ? []
+                  : normalizeSongColumns(
+                      entry.columns,
+                      entry.mode,
+                      !savedFilter && persistFilters,
+                      defaults
+                    ),
               compatibleKeyOnly: entry.compatibleKeyOnly === true
             }
+            if (savedFilter) {
+              setting.savedColumnFilters = captureColumnFilters(
+                normalizeSongColumns(
+                  entry.savedColumnFilters ?? entry.columns,
+                  entry.mode,
+                  persistFilters,
+                  defaults
+                )
+              )
+            }
+            settings[uuid] = setting
           }
         }
       } catch (error) {
@@ -86,6 +164,23 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
   ) => {
     if (!libraryUuid || !uuid) return
     const settings = loadLibrary(libraryUuid, persistFilters)
+    if (isSavedSongFilterUuid(uuid)) {
+      const previous = settings[uuid]
+      if ((!previous && !enabled) || previous?.enabled === enabled) return
+      settings[uuid] = {
+        enabled,
+        mode: 'default',
+        columns: previous?.columns.length
+          ? previous.columns
+          : cloneSongColumns(
+              getSavedFilterSharedColumns(persistFilters, getSavedLayout(libraryUuid, uuid))
+            ),
+        compatibleKeyOnly: previous?.compatibleKeyOnly ?? compatibleKeyOnly,
+        savedColumnFilters: previous?.savedColumnFilters ?? []
+      }
+      persistLibrary(libraryUuid)
+      return
+    }
     if (!settings[uuid]) {
       if (!enabled) return
       settings[uuid] = {
@@ -123,6 +218,33 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
     persistLibrary(libraryUuid)
   }
 
+  const updateSavedFilterView = (
+    libraryUuid: string,
+    uuid: string,
+    filters: SavedColumnFilter[],
+    compatibleKeyOnly: boolean,
+    persistFilters: boolean,
+    layout?: ISongsAreaColumn[]
+  ) => {
+    if (!libraryUuid) return
+    const settings = loadLibrary(libraryUuid, persistFilters)
+    const previous = settings[uuid]
+    if (
+      previous?.compatibleKeyOnly === compatibleKeyOnly &&
+      JSON.stringify(previous.savedColumnFilters) === JSON.stringify(filters) &&
+      (!layout || JSON.stringify(previous.columns) === JSON.stringify(layout))
+    )
+      return
+    settings[uuid] = {
+      enabled: previous?.enabled ?? false,
+      mode: 'default',
+      columns: layout ? cloneSongColumns(layout) : (previous?.columns ?? []),
+      compatibleKeyOnly,
+      savedColumnFilters: filters
+    }
+    persistLibrary(libraryUuid)
+  }
+
   const resetPlaylist = (
     libraryUuid: string,
     uuid: string,
@@ -131,6 +253,13 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
   ) => {
     const settings = libraries[libraryUuid]?.[uuid]
     if (!settings?.enabled) return
+    if (isSavedSongFilterUuid(uuid)) {
+      settings.columns = cloneSongColumns(
+        getSavedFilterSharedColumns(persistFilters, getSavedLayout(libraryUuid, uuid))
+      )
+      persistLibrary(libraryUuid)
+      return
+    }
     settings.columns = cloneSongColumns(getSharedColumns(settings.mode, persistFilters))
     settings.compatibleKeyOnly = compatibleKeyOnly
     persistLibrary(libraryUuid)
@@ -155,7 +284,11 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
   const pruneDeletedPlaylists = (tree: IDir, persistFilters: boolean) => {
     if (!tree.uuid || tree.type !== 'root' || !Array.isArray(tree.children)) return
     const settings = loadLibrary(tree.uuid, persistFilters)
-    const keep = new Set<string>()
+    const keep = new Set(
+      useSavedSongFiltersStore()
+        .list(tree.uuid)
+        .map(({ id }) => id)
+    )
     const walk = (node: IDir) => {
       if (isPlaylistViewNode(node)) keep.add(node.uuid)
       node.children?.forEach(walk)
@@ -170,10 +303,13 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
 
   return {
     getSharedColumns,
+    getSavedFilterSharedColumns,
     getPlaylist,
     setIndependent,
     updateSharedColumns,
+    updateSavedFilterSharedColumns,
     updatePlaylist,
+    updateSavedFilterView,
     resetPlaylist,
     removePlaylists,
     pruneDeletedPlaylists

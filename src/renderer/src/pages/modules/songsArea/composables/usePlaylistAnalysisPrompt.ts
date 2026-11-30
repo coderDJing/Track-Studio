@@ -1,3 +1,4 @@
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import {
   collectMissingAnalysisFilesFromSongs,
@@ -113,6 +114,7 @@ export function usePlaylistAnalysisPrompt({
 
   const shouldSkipAnalysisPrompt = (songListUUID: string) =>
     !songListUUID ||
+    isSavedSongFilterUuid(songListUUID) ||
     songListUUID === EXTERNAL_PLAYLIST_UUID ||
     songListUUID === RECYCLE_BIN_UUID ||
     songListUUID === RECORDING_LIBRARY_UUID ||

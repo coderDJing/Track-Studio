@@ -29,10 +29,12 @@ import { isNeteasePendingPath, isNeteasePreviewUrl } from '@shared/netease'
 import type { MoveSongsLibraryName } from '@renderer/pages/modules/songsArea/composables/useSelectAndMoveSongs'
 import { usePlaylistAnalysisPrompt } from '@renderer/pages/modules/songsArea/composables/usePlaylistAnalysisPrompt'
 import { useSongsAreaEmptyState } from '@renderer/pages/modules/songsArea/composables/useSongsAreaEmptyState'
+import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
 
 import selectSongListDialog from '@renderer/components/selectSongListDialog.vue'
 import welcomePage from '@renderer/components/welcomePage.vue'
 import SongListHeader from './SongListHeader.vue'
+import { useSavedFilterPane } from './composables/useSavedFilterPane'
 import SongListRows from './SongListRows.vue'
 import ColumnHeaderContextMenu from './ColumnHeaderContextMenu.vue'
 import SongsAreaFloatingActions from './SongsAreaFloatingActions.vue'
@@ -76,6 +78,8 @@ const props = defineProps<{ pane: SongsAreaPaneKey }>()
 
 const runtime = useRuntimeStore()
 const songsAreaState = runtime.songsAreaPanels.panes[props.pane]
+const savedFilter = useSavedFilterPane(runtime, songsAreaState)
+const { active: savedFilterActive, loadError: savedFilterLoadError } = savedFilter
 const isPaneActive = computed(() =>
   runtime.songsAreaPanels.splitEnabled ? runtime.songsAreaPanels.activePane === props.pane : true
 )
@@ -104,7 +108,9 @@ const resolveCoreLibraryNameBySongListUUID = (uuid: string) => {
 }
 const currentSongListSourceLibraryName = computed(
   () =>
-    resolveCoreLibraryNameBySongListUUID(songsAreaState.songListUUID) || runtime.libraryAreaSelected
+    savedFilter.query.value?.sourceLibrary ||
+    resolveCoreLibraryNameBySongListUUID(songsAreaState.songListUUID) ||
+    runtime.libraryAreaSelected
 )
 const songsAreaRef = useTemplateRef<OverlayScrollbarsComponentRef>('songsAreaRef')
 const handleOverlayClick = (e: MouseEvent) => {
@@ -116,7 +122,12 @@ const handleOverlayClick = (e: MouseEvent) => {
   }
 }
 const handleEmptyOverlayClick = () => {
-  if (songsAreaState.searchQuery.trim() || compatibleKeyFilterActive.value) return
+  if (
+    savedFilterActive.value ||
+    songsAreaState.searchQuery.trim() ||
+    compatibleKeyFilterActive.value
+  )
+    return
   if (
     songsAreaState.songListUUID === RECYCLE_BIN_UUID ||
     songsAreaState.songListUUID === RECORDING_LIBRARY_UUID
@@ -132,14 +143,15 @@ const isSetListView = computed(
   () => libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'setList'
 )
 const getRowKey = (song: ISongInfo) =>
-  isMixtapeListView.value && song.mixtapeItemId
-    ? song.mixtapeItemId
-    : isSetListView.value && song.setItemId
-      ? song.setItemId
-      : song.filePath
+  savedFilterActive.value
+    ? getSavedFilterTrackKey(song)
+    : isMixtapeListView.value && song.mixtapeItemId
+      ? song.mixtapeItemId
+      : song.setItemId || song.filePath
 const resolveSelectedFilePaths = (keys?: string[]) => {
   const selectedKeys = keys ?? songsAreaState.selectedSongFilePath
-  if (!isMixtapeListView.value && !isSetListView.value) return selectedKeys
+  if (!isMixtapeListView.value && !isSetListView.value && !savedFilterActive.value)
+    return selectedKeys
   const map = new Map<string, string>()
   for (const item of songsAreaState.songInfoArr) {
     if (item.mixtapeItemId) {
@@ -316,10 +328,11 @@ const {
   runtime,
   songsAreaState,
   originalSongInfoArr,
-  shouldPersistToLocalStorage: shouldPersistColumnsToLocalStorage
+  shouldPersistToLocalStorage: shouldPersistColumnsToLocalStorage,
+  savedFilterQuery: savedFilter.query,
+  savedFilterColumns: savedFilter.definitionColumns
 })
 const { rowsVisibleColumns, handleColumnDragPreview } = useColumnDragPreview(columnDataArr)
-
 watch(() => songsAreaState.searchQuery, scrollCurrentListToTop)
 watch(() => songsAreaState.compatibleKeyOnly, scrollCurrentListToTop)
 
@@ -337,8 +350,10 @@ const {
   runtime,
   songsAreaState,
   originalSongInfoArr,
-  applyFiltersAndSorting
+  applyFiltersAndSorting,
+  loadSavedFilter: savedFilter.load
 })
+savedFilter.bindRefresh(openSongList, isRequesting)
 
 const displaySongs = computed(() =>
   resolveDisplayedSongList(
@@ -644,6 +659,10 @@ const applyMetadataUpdate = async (
 
 const handleSongContextMenuEvent = async (event: MouseEvent, song: ISongInfo) => {
   cancelPendingRepeatSingleClickDeselect()
+  if (savedFilterActive.value) {
+    await savedFilter.showTrackMenu(event, song, (target) => initiateMoveSongs(target, 'copy'))
+    return
+  }
   const result = await showAndHandleSongContextMenu(event, song)
   if (!result) return
 
@@ -820,7 +839,7 @@ watch(
     confirmShow,
     analysisPromptPending: promptPending
   }) => {
-    if (mode !== 'browser') return
+    if (mode !== 'browser' || savedFilterActive.value) return
     if (!audience || audience === 'veteran') return
     if (requesting || view !== 'list' || !uuid || trackCount <= 0) return
     if (confirmShow || promptPending) return
@@ -891,10 +910,9 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
   isRequesting,
   songsAreaState,
   columnData,
-  compatibleKeyFilterActive
+  compatibleKeyFilterActive,
+  hasSavedFilter: savedFilterActive
 })
-
-// 播放列表同步由 useSongsAreaEvents 管理
 </script>
 <template>
   <div
@@ -920,7 +938,11 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
       <SongListState v-else-if="viewState === 'loading'" key="loading" loading />
 
       <div v-else key="list" class="songs-area-shell" data-user-guide-target="songs-list-body">
-        <SongListViewport ref="songsAreaRef" @click="handleOverlayClick">
+        <SongListViewport
+          ref="songsAreaRef"
+          style="flex: 1; min-height: 0"
+          @click="handleOverlayClick"
+        >
           <SongListHeader
             :columns="columnData"
             :t="t"
@@ -981,7 +1003,7 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
         <SongsAreaFloatingActions
           :deck-targets="deckLocateTargets"
           :show-playing="showScrollToPlaying"
-          :analysis-visible="playlistAnalysisActionVisible"
+          :analysis-visible="!savedFilterActive && playlistAnalysisActionVisible"
           :analysis-pending="playlistAnalysisActionPending"
           @locate="locateDeckSong"
           @playing="handleScrollToPlaying"
@@ -1006,12 +1028,20 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
 
         <!-- Empty State Overlay: 鐙珛浜庢粴鍔ㄥ唴瀹癸紝濮嬬粓灞呬腑鍦ㄥ彲瑙嗗尯鍩?-->
         <SongListState
-          v-if="shouldShowEmptyState"
-          :title="emptyTitleText"
-          :hint="emptyHintText"
+          v-if="shouldShowEmptyState || savedFilterLoadError"
+          :title="savedFilter.emptyState.value?.title ?? emptyTitleText"
+          :hint="savedFilter.emptyState.value?.hint ?? emptyHintText"
+          :compact="!shouldShowEmptyState"
+          :alert="savedFilterLoadError"
           data-user-guide-target="songs-source"
           @click.stop="handleEmptyOverlayClick"
-        />
+        >
+          <template v-if="savedFilterLoadError" #actions>
+            <button type="button" class="button" @click.stop="openSongList({ background: true })">
+              {{ t('savedFilters.retry') }}
+            </button>
+          </template>
+        </SongListState>
       </div>
     </Transition>
 
@@ -1021,9 +1051,11 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
       :columns="columnData"
       :independent-settings="independentSettings"
       :reset-settings-label-key="
-        columnMode === 'netease'
-          ? 'tracks.resetIndependentListSettingsNetease'
-          : 'tracks.resetIndependentListSettings'
+        savedFilterActive
+          ? 'savedFilters.resetIndependentLayout'
+          : columnMode === 'netease'
+            ? 'tracks.resetIndependentListSettingsNetease'
+            : 'tracks.resetIndependentListSettings'
       "
       @toggle-column-visibility="handleToggleColumnVisibility"
       @reset-to-shared-settings="resetToSharedSettings"

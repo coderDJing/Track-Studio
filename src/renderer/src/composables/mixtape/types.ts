@@ -22,6 +22,7 @@ export type MixtapeOpenPayload = {
   playlistId?: string
   playlistPath?: string
   playlistName?: string
+  focusItemId?: string
 }
 
 export type MixtapeRawItem = {

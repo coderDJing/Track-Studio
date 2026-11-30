@@ -20,7 +20,7 @@ export function sortSongColumns(
       const parts = String(raw).split(':').map(Number)
       return parts.length === 2 && parts.every(Number.isFinite) ? parts[0] * 60 + parts[1] : null
     }
-    if (column.key === 'bpm' || column.key === 'bitrate')
+    if (column.key === 'bpm' || column.key === 'bitrate' || column.key === 'mixtapeStartSec')
       return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
     if (column.key === 'key') return getKeySortText(String(raw), style ?? 'Classic')
     return String(raw)

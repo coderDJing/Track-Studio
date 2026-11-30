@@ -14,15 +14,18 @@ export function useSongsAreaEmptyState({
   isRequesting,
   songsAreaState,
   columnData,
-  compatibleKeyFilterActive
+  compatibleKeyFilterActive,
+  hasSavedFilter
 }: {
   isRequesting: Ref<boolean>
   songsAreaState: SongsAreaEmptyState
   columnData: Ref<ISongsAreaColumn[]>
   compatibleKeyFilterActive: Ref<boolean>
+  hasSavedFilter?: Ref<boolean>
 }) {
   const hasActiveFilter = computed(
     () =>
+      hasSavedFilter?.value ||
       compatibleKeyFilterActive.value ||
       !!songsAreaState.searchQuery?.trim() ||
       columnData.value.some((c) => !!c.filterActive)

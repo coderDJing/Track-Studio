@@ -47,6 +47,7 @@ import type {
   RekordboxDesktopRenamePlaylistResponse
 } from '@shared/rekordboxDesktopPlaylist'
 import { useCleanMissingFiles } from '@renderer/composables/rekordboxDesktop/useCleanMissingFiles'
+import DjSavedFilterEntries from './librarySelectArea/DjSavedFilterEntries.vue'
 import {
   SEARCH_FOCUS_PRIORITY,
   SEARCH_FOCUS_WINDOW_SCOPE,
@@ -992,7 +993,7 @@ watch(
           } as const
         }"
         element="div"
-        style="height: 100%; width: 100%"
+        style="flex: 1; min-height: 0; width: 100%"
         defer
       >
         <div
@@ -1069,6 +1070,7 @@ watch(
         </div>
       </OverlayScrollbarsComponent>
     </div>
+    <DjSavedFilterEntries />
     <RekordboxDesktopWritingOverlay v-if="dialogWriting" />
   </div>
 </template>

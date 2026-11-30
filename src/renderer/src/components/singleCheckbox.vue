@@ -16,6 +16,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  indeterminate: {
+    type: Boolean,
+    default: false
+  },
   ariaLabel: {
     type: String,
     default: undefined
@@ -54,6 +58,7 @@ function handleChange() {
         type="checkbox"
         :value="true"
         :disabled="props.disabled"
+        :indeterminate="props.indeterminate"
         :aria-label="props.ariaLabel"
         @change="handleChange"
       />
@@ -66,7 +71,12 @@ function handleChange() {
 </template>
 <style lang="scss" scoped>
 input[type='checkbox'] {
-  visibility: hidden;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
 }
 
 .checkBoxContainer {
@@ -126,6 +136,22 @@ input[type='checkbox'] {
 
 .checkBox input[type='checkbox']:checked + .box:after {
   opacity: 1;
+}
+
+.checkBox input[type='checkbox']:indeterminate + .box:after {
+  left: 4px;
+  top: 8px;
+  width: 10px;
+  height: 0;
+  border: 0;
+  border-top: 1px solid var(--accent);
+  opacity: 1;
+  transform: none;
+}
+
+.checkBox input[type='checkbox']:focus-visible + .box {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .text {

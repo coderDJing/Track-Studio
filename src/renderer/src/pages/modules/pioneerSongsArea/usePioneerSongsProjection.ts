@@ -13,6 +13,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
+import { filterSongColumns } from '@renderer/utils/songListColumnFilters'
 import type { RekordboxSourceKind } from '@shared/rekordboxSources'
 import type { ExternalLibraryKind } from '@shared/externalLibrary'
 import type {
@@ -51,6 +52,9 @@ type UsePioneerSongsProjectionParams = {
   originalTracks: ShallowRef<IPioneerPlaylistTrack[]>
   visibleSongs: Ref<ISongInfo[]>
   columnData: Ref<ISongsAreaColumn[]>
+  savedFilterColumns?: ComputedRef<ISongsAreaColumn[] | undefined>
+  getSavedPlaylistPath?: (id: number) => string | undefined
+  setSavedFilterCount?: (count: number) => void
   selectedRowKeys: Ref<string[]>
   selectedSourceRootPath: ComputedRef<string>
   selectedSourceKind: ComputedRef<IRekordboxSourceKind | ''>
@@ -149,7 +153,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     caseInsensitiveFileName: caseInsensitiveFilePath,
     caseInsensitiveFilePath
   })
-  const toSongInfo = (track: IPioneerPlaylistTrack): ISongInfo => ({
+  const toSongInfo = (track: IPioneerPlaylistTrack, index: number): ISongInfo => ({
     filePath: track.filePath,
     fileName: track.fileName,
     fileFormat: track.fileFormat,
@@ -177,7 +181,11 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     // External playlist entries do not receive Rekordbox's runtime track number.
     // Keep the display number one-based so the first entry does not collide with
     // the second entry's zero-based `entryIndex`.
-    mixOrder: params.isExternalSource.value ? track.entryIndex + 1 : track.entryIndex,
+    mixOrder: params.savedFilterColumns?.value
+      ? index + 1
+      : params.isExternalSource.value
+        ? track.entryIndex + 1
+        : track.entryIndex,
     ...(params.isExternalSource.value
       ? {
           externalLibraryKind: params.selectedExternalKind.value || null,
@@ -207,6 +215,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
               : undefined
         }),
     mixtapeItemId: track.rowKey,
+    originalPlaylistPath: params.getSavedPlaylistPath?.(track.playlistId),
     addedAtMs: normalizeAddedAtMs(track.dateAdded),
     fileMissing: track.fileMissing ?? false
   })
@@ -260,7 +269,15 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
   let projectionRevision = 0
 
   const buildProjectedSongs = (tracks: IPioneerPlaylistTrack[]) => {
-    let filtered = tracks.map((track) => toSongInfo(track))
+    let filtered = tracks.map(toSongInfo)
+    const firstLayer = params.savedFilterColumns?.value
+    if (firstLayer) {
+      filtered = filterSongColumns(filtered, firstLayer, {
+        keyStyle: params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic',
+        curatedArtists: runtime.curatedArtistFavorites
+      })
+      params.setSavedFilterCount?.(filtered.length)
+    }
     filtered = filterSongsByPlaylistSearch(
       filtered,
       params.getSearchQuery?.() || '',
@@ -276,7 +293,13 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
         isHarmonicMixCompatible(compatibleKey, String(song.key || ''))
       )
     }
-    for (const col of params.columnData.value) {
+    if (firstLayer) {
+      filtered = filterSongColumns(filtered, params.columnData.value, {
+        keyStyle: params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic',
+        curatedArtists: runtime.curatedArtistFavorites
+      })
+    }
+    for (const col of firstLayer ? [] : params.columnData.value) {
       if (!col.filterActive) continue
       const selectedKeys = col.key === 'key' ? parseSelectedKeyFilter(col.filterValue || '') : null
       if (selectedKeys !== null) {

@@ -6,6 +6,7 @@ import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import {
   getRekordboxPreviewWaveformRequestChannel,
   isRekordboxExternalPlaybackSource,
@@ -159,6 +160,7 @@ export function useSongLoader(params: {
 
     errorDialogShowing = true
     const localFilePath = filePath
+    const isSavedFilter = isSavedSongFilterUuid(runtime.playingData.playingSongListUUID)
 
     try {
       // 只有路径明确不存在时，才标记文件缺失并自动跳下一首
@@ -221,16 +223,17 @@ export function useSongLoader(params: {
       // 记录错误到控制台
       console.error('[播放失败]', filePath, errorMessage || '未知错误')
 
-      const content = errorMessage
-        ? [t('tracks.cannotPlay'), errorMessage, t('tracks.cannotPlayHint')]
-        : [t('tracks.cannotPlay'), t('tracks.cannotPlayHint')]
+      const content = [t('tracks.cannotPlay')]
+      if (errorMessage) content.push(errorMessage)
+      if (!isSavedFilter) content.push(t('tracks.cannotPlayHint'))
 
       const res = await confirm({
         title: t('common.error'),
-        content
+        content,
+        confirmShow: !isSavedFilter
       })
 
-      if (res === 'confirm') {
+      if (!isSavedFilter && res === 'confirm') {
         const currentListUUID = runtime.playingData.playingSongListUUID
         const isRecycleBinView = currentListUUID === RECYCLE_BIN_UUID
         const isExternalView = currentListUUID === EXTERNAL_PLAYLIST_UUID

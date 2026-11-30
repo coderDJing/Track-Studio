@@ -26,7 +26,7 @@ import {
   useRekordboxRuntimeDownload
 } from './rekordboxRuntimeDownload'
 import { buildPioneerDriveEjectErrorContent } from './pioneerDriveEjectError'
-import { groupPioneerDriveIcons } from './groupPioneerDriveIcons'
+import { buildPioneerDriveIcons, groupPioneerDriveIcons } from './groupPioneerDriveIcons'
 import {
   buildSourceBusyMenuItem,
   openPioneerDriveHistory,
@@ -58,17 +58,6 @@ type HoverableIcon = {
   i18nKey?: string
 }
 
-type PioneerDriveEntry = {
-  id: string
-  name: string
-  path: string
-  volumeName: string
-  fileSystem: string
-  isUsb: boolean
-  isPioneerDeviceLibrary: boolean
-  supportedLibraryTypes?: IPioneerDeviceLibraryKind[]
-}
-
 type PioneerDriveEjectResult = {
   success: boolean
   path: string
@@ -84,6 +73,7 @@ type RekordboxSourceTreeLoadResult = {
 
 export type PioneerDriveIcon = HoverableIcon & {
   key: string
+  usbUuid?: string
   tooltip: string
   path: string
   libraryType: IPioneerDeviceLibraryKind
@@ -144,9 +134,6 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     groupPioneerDriveIcons(pioneerDriveIcons.value)
   )
 
-  const getPioneerLibraryTypeLabel = (libraryType: IPioneerDeviceLibraryKind) =>
-    libraryType === 'oneLibrary' ? t('pioneer.oneLibraryLabel') : t('pioneer.deviceLibraryLabel')
-
   const normalizePhysicalPathKey = (value: string) =>
     rendererFilePathKey(String(value || '').replace(/[\\/]+$/, ''))
 
@@ -182,6 +169,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
 
   const snapshotSelection = (): IRekordboxLibraryBrowserState => ({
     selectedSourceKey: runtime.pioneerDeviceLibrary.selectedSourceKey,
+    usbUuid: runtime.pioneerDeviceLibrary.usbUuid,
     selectedSourceName: runtime.pioneerDeviceLibrary.selectedSourceName,
     selectedSourceRootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
     selectedSourceKind: runtime.pioneerDeviceLibrary.selectedSourceKind,
@@ -199,6 +187,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
 
   const restoreSelection = (snapshot: IRekordboxLibraryBrowserState) => {
     runtime.pioneerDeviceLibrary.selectedSourceKey = snapshot.selectedSourceKey
+    runtime.pioneerDeviceLibrary.usbUuid = snapshot.usbUuid
     runtime.pioneerDeviceLibrary.selectedSourceName = snapshot.selectedSourceName
     runtime.pioneerDeviceLibrary.selectedSourceRootPath = snapshot.selectedSourceRootPath
     runtime.pioneerDeviceLibrary.selectedSourceKind = snapshot.selectedSourceKind
@@ -218,6 +207,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
 
   const clearSelection = () => {
     runtime.pioneerDeviceLibrary.selectedSourceKey = ''
+    runtime.pioneerDeviceLibrary.usbUuid = undefined
     runtime.pioneerDeviceLibrary.selectedSourceName = ''
     runtime.pioneerDeviceLibrary.selectedSourceRootPath = ''
     runtime.pioneerDeviceLibrary.selectedSourceKind = ''
@@ -234,15 +224,6 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   const switchBackToFilterLibraryAfterExit = () => {
     if (runtime.libraryAreaSelected !== 'PioneerDeviceLibrary') return
     runtime.libraryAreaSelected = 'FilterLibrary'
-  }
-
-  const buildPioneerDriveTooltip = (
-    drive: PioneerDriveEntry,
-    libraryType: IPioneerDeviceLibraryKind
-  ) => {
-    const title = String(drive.volumeName || drive.name || '').trim()
-    const base = title || String(drive.path || '').trim() || 'Pioneer USB'
-    return `${base} · ${getPioneerLibraryTypeLabel(libraryType)}`
   }
 
   const resolvePioneerDriveSourceCacheKey = (item: {
@@ -290,6 +271,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     sourceCacheKey: string
     rootPath: string
     libraryType: IRekordboxSourceLibraryType
+    usbUuid?: string
     preferredPlaylistId: number
     hasCachedTree: boolean
     revision?: string
@@ -338,6 +320,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
 
       if (!isCurrentSelectedSource(sourceKind, sourceKey, libraryType)) return
       if (requestToken !== sourceTreeRequestToken) return
+      runtime.pioneerDeviceLibrary.usbUuid = params.usbUuid
 
       if (JSON.stringify(runtime.pioneerDeviceLibrary.treeNodes) !== JSON.stringify(treeNodes)) {
         runtime.pioneerDeviceLibrary.treeNodes = treeNodes
@@ -386,28 +369,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
         buildRekordboxSourceChannel('usb', 'list-removable-drives'),
         { forceRefresh: options.force === true }
       )
-      const drives = Array.isArray(result) ? (result as PioneerDriveEntry[]) : []
-      const nextIcons = drives
-        .filter((item) => item && item.isPioneerDeviceLibrary)
-        .flatMap((item) => {
-          const libraryTypes = Array.isArray(item.supportedLibraryTypes)
-            ? item.supportedLibraryTypes
-            : []
-          return libraryTypes.map((libraryType) => {
-            const tooltip = buildPioneerDriveTooltip(item, libraryType)
-            return {
-              key: `pioneer-drive:${item.id || item.path}:${libraryType}`,
-              name: tooltip,
-              grey: usbDriveIconAsset,
-              white: usbDriveIconAsset,
-              src: usbDriveIconAsset,
-              showAlt: false,
-              tooltip,
-              path: item.path,
-              libraryType
-            } satisfies PioneerDriveIcon
-          })
-        })
+      const nextIcons = buildPioneerDriveIcons(result, usbDriveIconAsset)
       if (JSON.stringify(pioneerDriveIcons.value) !== JSON.stringify(nextIcons)) {
         pioneerDriveIcons.value = nextIcons
       }
@@ -547,6 +509,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       : 0
 
     runtime.pioneerDeviceLibrary.selectedSourceKey = item.key
+    runtime.pioneerDeviceLibrary.usbUuid = cachedTree ? item.usbUuid : undefined
     runtime.pioneerDeviceLibrary.selectedSourceName = item.tooltip
     runtime.pioneerDeviceLibrary.selectedSourceRootPath = item.path
     runtime.pioneerDeviceLibrary.selectedSourceKind = 'usb'
@@ -567,6 +530,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       sourceCacheKey,
       rootPath: item.path,
       libraryType: item.libraryType,
+      usbUuid: item.usbUuid,
       preferredPlaylistId,
       hasCachedTree: Boolean(cachedTree),
       fallbackSourceName: item.tooltip,
@@ -574,7 +538,8 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
         window.electron.ipcRenderer.invoke(
           buildRekordboxSourceChannel('usb', 'load-tree'),
           item.path,
-          item.libraryType
+          item.libraryType,
+          item.usbUuid
         ) as Promise<RekordboxSourceTreeLoadResult>,
       loadTreeFailedMessage: t('pioneer.loadTreeFailed'),
       resolveSourceName: (result) => String(result?.driveName || '').trim() || item.tooltip,
@@ -621,6 +586,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     if (!alreadyCurrent) {
       clearExternalDjSelection()
       runtime.pioneerDeviceLibrary.selectedSourceKey = icon.key
+      runtime.pioneerDeviceLibrary.usbUuid = undefined
       runtime.pioneerDeviceLibrary.selectedSourceName = t('library.rekordboxDesktopLibrary')
       runtime.pioneerDeviceLibrary.selectedSourceRootPath = icon.rootPath
       runtime.pioneerDeviceLibrary.selectedSourceKind = 'desktop'

@@ -426,6 +426,23 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     ((timelineScrollRef.value?.osInstance()?.elements().viewport as HTMLElement | undefined) ||
       null) as HTMLElement | null
 
+  const locateTrackOnTimeline = (trackId: string) => {
+    const item = timelineLayout.value.layout.find(({ track }) => track.id === trackId)
+    if (!item) return false
+    stopTransport()
+    playheadSec.value = item.startSec
+    playheadVisible.value = true
+    const viewport = resolveTimelineViewportEl()
+    if (viewport) {
+      viewport
+        .querySelector(`[data-mixtape-item-id="${CSS.escape(trackId)}"]`)
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      viewport.scrollLeft = Math.max(0, item.startX - 32)
+      syncTimelineScrollState()
+    }
+    return true
+  }
+
   const isTimelineManualScrolling = () =>
     Boolean(isTimelinePanning?.value || isOverviewDragging?.value)
 
@@ -966,6 +983,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     handleTransportPlayFromStart,
     handleTransportStop,
     handleRulerSeek,
+    locateTrackOnTimeline,
     handleToggleFollowPlayhead,
     stopTransportForTrackChange,
     handleTrackDragStart,

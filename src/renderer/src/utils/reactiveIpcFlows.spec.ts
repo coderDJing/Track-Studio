@@ -225,7 +225,7 @@ describe('reactive data crossing IPC boundaries', () => {
           hotCues: song.hotCues || [],
           memoryCues: song.memoryCues || []
         }),
-        originPathSnapshot: computed(() => 'External Library')
+        getOriginPath: () => 'External Library'
       })
       copy.openCopyTargetDialog(target, songs)
       await copy.handleSelectSongListDialogConfirm('target-list')

@@ -7,6 +7,7 @@ import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import SongListHeader from '@renderer/pages/modules/songsArea/SongListHeader.vue'
 import SongListRows from '@renderer/pages/modules/songsArea/SongListRows.vue'
+import SongListState from '@renderer/pages/modules/songsArea/SongListState.vue'
 import ascendingOrderAsset from '@renderer/assets/ascending-order.svg?asset'
 import descendingOrderAsset from '@renderer/assets/descending-order.svg?asset'
 import confirm from '@renderer/components/confirmDialog'
@@ -20,6 +21,14 @@ import { t } from '@renderer/utils/translate'
 import { rememberRekordboxSourceSelectedPlaylist } from '@renderer/utils/rekordboxLibraryCache'
 import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
 import { usePlaylistColumnSettings } from '@renderer/pages/modules/songsArea/composables/usePlaylistColumnSettings'
+import { buildSavedFilterConditionColumns } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
+import {
+  applySavedColumnFilters,
+  getDjSavedFilterSourceKey,
+  getUsbSavedFilterSource,
+  resolveDjSavedFilterLibrary,
+  useSavedSongFiltersStore
+} from '@renderer/stores/savedSongFilters'
 import { usePioneerPaneSource } from './pioneerSongsArea/usePioneerPaneSource'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
 import { useColumnDragPreview } from '@renderer/pages/modules/songsArea/composables/useColumnDragPreview'
@@ -36,6 +45,8 @@ import { usePioneerSongDrag } from './pioneerSongsArea/usePioneerSongDrag'
 import { usePioneerSongContextMenu } from './pioneerSongsArea/usePioneerSongContextMenu'
 import { usePioneerSongsPlaceholder } from './pioneerSongsArea/usePioneerSongsPlaceholder'
 import { usePioneerSongsProjection } from './pioneerSongsArea/usePioneerSongsProjection'
+import { useDjSavedFilter } from './pioneerSongsArea/useDjSavedFilter'
+import { readSavedUsbTrackRuntime } from './pioneerSongsArea/djSavedFilterSources'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import {
   usePioneerTrackCopyDialog,
@@ -60,11 +71,34 @@ const originalTracks = shallowRef<IPioneerPlaylistTrack[]>([])
 const visibleSongs = toRef(pioneerSongsAreaState, 'songInfoArr')
 const loading = ref(false)
 const selectedRowKeys = toRef(pioneerSongsAreaState, 'selectedSongFilePath')
+const savedFilters = useSavedSongFiltersStore()
+const savedFilter = computed(() => {
+  const entry = savedFilters.get(runtime.libraryTree.uuid, pioneerSongsAreaState.songListUUID)
+  const source = pioneerSongsAreaState.djPlaylist
+  if (
+    entry &&
+    source &&
+    entry.sourceLibrary ===
+      resolveDjSavedFilterLibrary(source.browser.selectedSourceKind, source.externalKind) &&
+    entry.sourceKey &&
+    entry.sourceKey === getDjSavedFilterSourceKey(source.browser)
+  )
+    return entry
+})
+const savedFilterColumns = computed(() =>
+  savedFilter.value
+    ? applySavedColumnFilters(
+        buildSavedFilterConditionColumns(savedFilter.value.sourceLibrary),
+        savedFilter.value.filters
+      )
+    : undefined
+)
 const { columnData, persistColumnData, independentSettings, resetToSharedSettings } =
   usePlaylistColumnSettings({
     runtime,
     songsAreaState: pioneerSongsAreaState,
     columnMode: computed(() => 'default' as const),
+    savedFilterQuery: savedFilter,
     shouldPersistToLocalStorage: () => true,
     onSettingsChange: () => {
       void applyFiltersAndSorting('view-settings-changed')
@@ -139,6 +173,11 @@ const {
   selectedSourceCacheKey,
   treeNodes
 } = usePioneerPaneSource(pioneerSongsAreaState)
+const savedUsbSource = computed(() =>
+  savedFilter.value?.sourceLibrary === 'PioneerUsb'
+    ? getUsbSavedFilterSource(browser.value)
+    : undefined
+)
 
 const historySelected = computed(() => selectedPlaylistNode.value?.isHistory === true)
 const historySort = ref<{ key: string; order: 'asc' | 'desc' }>({ key: 'index', order: 'asc' })
@@ -189,11 +228,13 @@ const harmonicReferenceKeyForRows = computed(() => {
   }
   return ''
 })
-const originPathSnapshot = computed(() => {
+const getOriginPath = (song: ISongInfo) => {
   const driveLabel = selectedSourceName.value || 'Pioneer USB'
-  const playlistLabel = getPlaylistNodeDisplayName(selectedPlaylistNode.value)
+  const playlistLabel = savedFilter.value
+    ? song.originalPlaylistPath
+    : getPlaylistNodeDisplayName(selectedPlaylistNode.value)
   return playlistLabel ? `${driveLabel} / ${playlistLabel}` : driveLabel
-})
+}
 
 const emitPioneerSongsAreaLog = (_event: string, _payload?: Record<string, unknown>) => {}
 
@@ -209,6 +250,11 @@ const {
   originalTracks,
   visibleSongs,
   columnData: displayColumnData,
+  savedFilterColumns,
+  getSavedPlaylistPath: (id) => savedView.getPlaylistPath(id),
+  setSavedFilterCount: (count) => {
+    if (pioneerSongsAreaState.totalSongCount !== count) pioneerSongsAreaState.totalSongCount = count
+  },
   selectedRowKeys,
   selectedSourceRootPath,
   selectedSourceKind,
@@ -227,6 +273,31 @@ const {
     runtime.playingData.playingSongListData = songs
   },
   emitPioneerSongsAreaLog
+})
+
+const savedView = useDjSavedFilter({
+  query: savedFilter,
+  sourceKey: selectedSourceKey,
+  rootPath: selectedSourceRootPath,
+  cacheKey: selectedSourceCacheKey,
+  externalKind: selectedExternalKind,
+  usb: savedUsbSource,
+  treeNodes,
+  applyUsbTree: (tree) => {
+    if (JSON.stringify(tree) !== JSON.stringify(treeNodes.value)) browser.value.treeNodes = tree
+    const navigator = runtime.pioneerDeviceLibrary
+    if (
+      navigator.selectedSourceKey === selectedSourceKey.value &&
+      navigator.selectedLibraryType === selectedLibraryType.value &&
+      JSON.stringify(tree) !== JSON.stringify(navigator.treeNodes)
+    )
+      navigator.treeNodes = tree
+  },
+  originalTracks,
+  visibleSongs,
+  selectedKeys: selectedRowKeys,
+  loading,
+  project: applyFiltersAndSortingMerged
 })
 
 const { scrollToIndex } = useAutoScrollToCurrent({
@@ -282,6 +353,7 @@ const { placeholderText } = usePioneerSongsPlaceholder({
 
 const canRemoveTracksFromDesktopPlaylist = computed(
   () =>
+    !savedFilter.value &&
     (isDesktopSource.value || isExternalSource.value) &&
     Boolean(selectedPlaylistNode.value) &&
     (!isExternalSource.value || Boolean(selectedPlaylistNode.value?.externalId)) &&
@@ -335,7 +407,22 @@ const showFileMissingHint = async (missingTracks: ISongInfo[]) => {
   })
 }
 
-const resolveExistingOperationTracks = async (tracks: ISongInfo[]) => {
+const resolveExistingOperationTracks = async (selection: ISongInfo[]) => {
+  const usb = savedUsbSource.value
+  const listKey = currentPlaybackListKey.value
+  const tracks = usb
+    ? await readSavedUsbTrackRuntime(
+        selectedSourceRootPath.value,
+        usb,
+        selection,
+        originalTracks.value
+      ).catch(() => null)
+    : selection
+  if (!tracks || (usb && listKey !== currentPlaybackListKey.value)) {
+    void savedView.refresh()
+    const unavailable = selection.map((song) => ({ ...song, fileMissing: true }))
+    return { updatedTracks: unavailable, missingTracks: unavailable, existingTracks: [] }
+  }
   const missingPathSet = new Set(
     tracks.filter((item) => item.fileMissing || !item.filePath).map((item) => item.filePath)
   )
@@ -391,7 +478,7 @@ const {
   showFileMissingHint,
   normalizePath,
   buildSongSnapshot,
-  originPathSnapshot
+  getOriginPath
 })
 
 const handleColumnsUpdate = (nextColumns: ISongsAreaColumn[]) => {
@@ -409,17 +496,18 @@ const handleColumnsUpdate = (nextColumns: ISongsAreaColumn[]) => {
 
 watch(columnData, () => persistColumnData(), { deep: true })
 watch(
-  () => [
-    pioneerSongsAreaState.searchQuery,
-    pioneerSongsAreaState.compatibleKeyOnly,
-    harmonicReferenceKey.value
+  [
+    () => pioneerSongsAreaState.searchQuery,
+    () => pioneerSongsAreaState.compatibleKeyOnly,
+    harmonicReferenceKey,
+    () => savedFilter.value?.filters
   ],
   () => {
     void applyFiltersAndSorting('search-or-compatible-key-changed')
   }
 )
 watch(originalTracks, (tracks) => {
-  if (pioneerSongsAreaState.totalSongCount !== tracks.length) {
+  if (!savedFilter.value && pioneerSongsAreaState.totalSongCount !== tracks.length) {
     pioneerSongsAreaState.totalSongCount = tracks.length
   }
 })
@@ -466,31 +554,37 @@ const handleColumnClick = (column: ISongsAreaColumn) => {
 
 const isCurrentPlaylistLoadTarget = (sourceCacheKey: string, playlistId: number) =>
   !disposed &&
+  !savedFilter.value &&
   Boolean(pioneerSongsAreaState.djPlaylist) &&
   selectedSourceCacheKey.value === sourceCacheKey &&
   selectedPlaylistId.value === playlistId
 
-const { loadPlaylistTracks, refreshPlaylistTracks } = usePioneerPlaylistTracks({
-  selectedSourceCacheKey,
-  currentPlaybackListKey,
-  selectedPlaylistId,
-  selectedSourceKind,
-  selectedExternalKind,
-  selectedSourceRootPath,
-  selectedLibraryType,
-  originalTracks,
-  visibleSongs,
-  loading,
-  selectedRowKeys,
-  applyFiltersAndSorting,
-  applyFiltersAndSortingMerged,
-  isCurrentPlaylistLoadTarget,
-  emitPioneerSongsAreaLog
-})
+const { loadPlaylistTracks, refreshPlaylistTracks, resetPlaylistLoadIdentity } =
+  usePioneerPlaylistTracks({
+    selectedSourceCacheKey,
+    currentPlaybackListKey,
+    selectedPlaylistId,
+    selectedSourceKind,
+    selectedExternalKind,
+    selectedSourceRootPath,
+    selectedLibraryType,
+    originalTracks,
+    visibleSongs,
+    loading,
+    selectedRowKeys,
+    applyFiltersAndSorting,
+    applyFiltersAndSortingMerged,
+    isCurrentPlaylistLoadTarget,
+    emitPioneerSongsAreaLog
+  })
 
 const handleDjPlaylistRefresh = (payload?: { sourceKey: string; playlistId: number }) => {
-  if (!isDesktopSource.value && !isExternalSource.value) return
+  if (!isDesktopSource.value && !isExternalSource.value && !savedUsbSource.value) return
   if (payload?.sourceKey !== selectedSourceKey.value) return
+  if (savedFilter.value) {
+    void savedView.refresh()
+    return
+  }
   if (payload.playlistId !== selectedPlaylistId.value) return
   void loadPlaylistTracks()
 }
@@ -537,7 +631,12 @@ const {
   refreshPlaylistTracks
 })
 const playlistMutationPending = computed(
-  () => desktopPlaylistMutationPending.value || usbWriting.value
+  () =>
+    desktopPlaylistMutationPending.value ||
+    usbWriting.value ||
+    savedView.usbOffline.value ||
+    (savedFilter.value && savedView.changingScope.value) ||
+    false
 )
 
 const { handleSongContextMenu } = usePioneerSongContextMenu({
@@ -564,14 +663,16 @@ watch(
       selectedSourceRootPath.value,
       selectedPlaylistId.value,
       selectedSourceKind.value,
-      selectedExternalKind.value
+      selectedExternalKind.value,
+      savedFilter.value?.id
     ] as const,
   () => {
     emitPioneerSongsAreaLog('source-or-playlist-changed')
     try {
       emitter.emit('waveform-preview:stop', { reason: 'switch' })
     } catch {}
-    void loadPlaylistTracks()
+    if (savedFilter.value) resetPlaylistLoadIdentity()
+    else void loadPlaylistTracks()
   },
   { immediate: true }
 )
@@ -584,7 +685,7 @@ watch(
       Array.isArray(treeNodes.value) ? treeNodes.value.length : 0
     ] as const,
   ([sourceCacheKey, playlistId, treeNodeCount]) => {
-    if (!sourceCacheKey || getPioneerHistoryId(playlistId) !== null) return
+    if (!sourceCacheKey || savedFilter.value || getPioneerHistoryId(playlistId) !== null) return
     if (playlistId <= 0 && treeNodeCount <= 0) return
     rememberRekordboxSourceSelectedPlaylist(sourceCacheKey, playlistId)
   },
@@ -700,7 +801,12 @@ const { handleSongDragStart, handleSongDragEnd } = usePioneerSongDrag({
 const handleSongDblClick = async (song: ISongInfo, event?: MouseEvent) => {
   cancelPendingRepeatSingleClickDeselect()
   cancelPendingShiftSelect()
-  if (!song.fileMissing && song.filePath) {
+  if (playlistMutationPending.value) return
+  if (savedUsbSource.value) {
+    const { existingTracks } = await resolveExistingOperationTracks([song])
+    if (!existingTracks.length) return
+    song = existingTracks[0]
+  } else if (!song.fileMissing && song.filePath) {
     const exists = await window.electron.ipcRenderer.invoke('check-path-exists', song.filePath)
     if (!exists) {
       const missingPath = song.filePath
@@ -794,7 +900,10 @@ onUnmounted(() => {
 
 <template>
   <div class="songsAreaShell">
-    <div v-if="placeholderText && (loading || !originalTracks.length)" class="songsAreaPlaceholder">
+    <div
+      v-if="savedFilter ? loading : placeholderText && (loading || !originalTracks.length)"
+      class="songsAreaPlaceholder"
+    >
       <span v-if="loading" class="songsAreaLoadingSpinner" aria-hidden="true"></span>
       <span>{{ placeholderText }}</span>
     </div>
@@ -854,9 +963,9 @@ onUnmounted(() => {
         :external-waveform-root-path="selectedSourceRootPath"
         :read-only="true"
         :allow-context-menu-when-read-only="true"
-        :allow-dblclick-when-read-only="true"
-        :allow-waveform-preview-when-read-only="true"
-        :allow-song-drag-when-read-only="true"
+        :allow-dblclick-when-read-only="!savedView.usbOffline.value"
+        :allow-waveform-preview-when-read-only="!savedView.usbOffline.value"
+        :allow-song-drag-when-read-only="!savedFilter"
         :internal-mouse-drag="canEditUsbPlaylist"
         :reorder-mode="canReorderDesktopTracks ? 'playlist' : 'none'"
         song-list-root-dir="library/PioneerDeviceLibrary"
@@ -868,10 +977,25 @@ onUnmounted(() => {
         @song-dragend="handleSongDragEnd"
         @playlist-reorder="handlePlaylistReorder"
       />
-      <div v-if="!visibleSongs.length" class="songsAreaPlaceholder songsAreaPlaceholder--filtered">
+      <div
+        v-if="!visibleSongs.length && (!savedFilter || !savedView.notice.value)"
+        class="songsAreaPlaceholder songsAreaPlaceholder--filtered"
+      >
         {{ t('filters.noResults') }}
       </div>
     </OverlayScrollbarsComponent>
+    <SongListState
+      v-if="savedFilter && !loading && savedView.notice.value"
+      :title="savedView.notice.value"
+      :alert="savedView.loadError.value"
+      :compact="visibleSongs.length > 0"
+    >
+      <template v-if="savedView.loadError.value" #actions>
+        <button type="button" class="button button--compact" @click="savedView.refresh()">
+          {{ t('savedFilters.retry') }}
+        </button>
+      </template>
+    </SongListState>
     <ColumnHeaderContextMenu
       v-model="colRightClickMenuShow"
       :target-event="triggeringColContextEvent"

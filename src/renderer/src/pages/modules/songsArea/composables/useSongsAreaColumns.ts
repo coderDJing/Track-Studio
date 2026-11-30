@@ -1,6 +1,6 @@
 import { sortSongColumns } from '@renderer/utils/songListColumnSort'
 import { filterSongColumns } from '@renderer/utils/songListColumnFilters'
-import { computed, ref, toRaw, watch, type ShallowRef } from 'vue'
+import { computed, ref, toRaw, watch, type ComputedRef, type ShallowRef } from 'vue'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 import type {
   ISongsAreaPaneRuntimeState,
@@ -16,6 +16,7 @@ import { resolveSongBeatGridV2BpmSortValue } from '@shared/songBeatGridMapV2'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
 import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
+import { getSavedFilterTrackKey, type SavedSongFilter } from '@renderer/stores/savedSongFilters'
 import { usePlaylistColumnSettings } from './usePlaylistColumnSettings'
 import { getNeteaseDownloadStatusRank } from '@renderer/utils/neteaseDownloadStatus'
 export {
@@ -30,6 +31,8 @@ interface UseSongsAreaColumnsParams {
   songsAreaState: ISongsAreaPaneRuntimeState
   originalSongInfoArr: ShallowRef<ISongInfo[]>
   shouldPersistToLocalStorage: () => boolean
+  savedFilterQuery?: ComputedRef<SavedSongFilter | undefined>
+  savedFilterColumns?: ComputedRef<ISongsAreaColumn[]>
 }
 
 export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
@@ -90,9 +93,9 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   }
 
   function getSongSelectionKey(song: ISongInfo) {
+    if (params.savedFilterQuery?.value) return getSavedFilterTrackKey(song)
     if (isMixtapeView.value) return song.mixtapeItemId || song.filePath
-    if (isSetView.value) return song.setItemId || song.filePath
-    return song.filePath
+    return song.setItemId || song.filePath
   }
 
   // --- 根据列筛选过滤并按当前排序排序 ---
@@ -108,7 +111,15 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   }
 
   function applyFiltersAndSorting() {
+    const keyStyle = runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
+    const columnFilterOptions: Parameters<typeof filterSongColumns>[2] = {
+      keyStyle,
+      curatedArtists: runtime.curatedArtistFavorites
+    }
     let filtered = [...originalSongInfoArr.value]
+    if (params.savedFilterQuery?.value && params.savedFilterColumns) {
+      filtered = filterSongColumns(filtered, params.savedFilterColumns.value, columnFilterOptions)
+    }
     if (songsAreaState.totalSongCount !== filtered.length) {
       songsAreaState.totalSongCount = filtered.length
     }
@@ -117,7 +128,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
       songsAreaState.searchQuery,
       columnData.value.map((col) => col.key),
       {
-        keyDisplayStyle: runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic',
+        keyDisplayStyle: keyStyle,
         isDesktopRekordboxSong: false
       }
     )
@@ -126,10 +137,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
         isHarmonicMixCompatible(harmonicReferenceKey.value, String(song.key || ''))
       )
     }
-    filtered = filterSongColumns(filtered, columnData.value, {
-      keyStyle: runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic',
-      curatedArtists: runtime.curatedArtistFavorites
-    })
+    filtered = filterSongColumns(filtered, columnData.value, columnFilterOptions)
 
     if (columnMode.value === 'mixtape') {
       applyVisibleSongs(filtered)
@@ -240,10 +248,10 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
       }
     }
 
-    // 防御性去重：SET 歌单允许同文件重复，需按映射条目 ID 去重。
+    // SET 和 Mixtape 可有多条记录指向同一文件。
     const seen = new Set<string>()
     filtered = filtered.filter((item) => {
-      const key = isSetView.value ? item.setItemId || item.filePath : item.filePath
+      const key = getSongSelectionKey(item)
       if (!key) return false
       if (seen.has(key)) return false
       seen.add(key)
@@ -260,7 +268,12 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     if (columnMode.value === 'mixtape') return false
     const fieldSet = new Set(fields.filter(Boolean))
     if (!fieldSet.size) return false
-    return columnData.value.some((col) => {
+    const definitionConditions = params.savedFilterQuery?.value
+      ? params.savedFilterColumns?.value
+          .filter((col) => col.filterActive)
+          .map((col) => ({ ...col, order: undefined })) || []
+      : []
+    return [...columnData.value, ...definitionConditions].some((col) => {
       if (col.order) {
         if (col.key === 'index') return fieldSet.has('playlistTrackNumber')
         if (col.key === 'key') return fieldSet.has('key')
@@ -275,7 +288,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
         return fieldSet.has('energyAnalysis') && col.key !== 'energyScore'
       }
       if (col.filterType === 'date') return fieldSet.has('addedAtMs')
-      if (col.filterType === 'text' && col.key === 'key') return fieldSet.has('key')
+      if (col.filterType === 'text' || col.filterType === 'duration') return fieldSet.has(col.key)
       return false
     })
   }
@@ -291,6 +304,13 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
       runtime.playingData.playingSongListData = songsAreaState.songInfoArr
     }
   }
+
+  watch(
+    () => [songsAreaState.songListUUID, params.savedFilterQuery?.value?.filters] as const,
+    ([id, filters], [previousId, previousFilters]) => {
+      if (id === previousId && filters !== previousFilters) applyChangedSettings()
+    }
+  )
 
   watch(
     () => songsAreaState.searchQuery,

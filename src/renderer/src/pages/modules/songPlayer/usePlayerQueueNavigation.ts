@@ -1,5 +1,6 @@
 import { prepareCloudTransition } from '@renderer/utils/icloudPlayback'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import type { Ref } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo } from 'src/types/globals'
@@ -15,6 +16,21 @@ export function usePlayerQueueNavigation({
   isInternalSongChange: Ref<boolean>
   requestLoadSong: (path: string) => void
 }) {
+  const getCurrentIndex = () => {
+    const { playingSong, playingSongListData, playingSongListUUID } = runtime.playingData
+    const setItemId = playingSong?.setItemId
+    if (setItemId) return playingSongListData.findIndex((song) => song.setItemId === setItemId)
+    const savedEntryId =
+      playingSong?.mixtapeItemId && isSavedSongFilterUuid(playingSongListUUID)
+        ? playingSong.mixtapeItemId
+        : undefined
+    if (savedEntryId)
+      return playingSongListData.findIndex((song) => song.mixtapeItemId === savedEntryId)
+    return playingSongListData.findIndex((song) =>
+      sameRendererFilePath(song.filePath, playingSong?.filePath)
+    )
+  }
+
   const fastForward = () => {
     const player = audioPlayer.value
     if (!player) return
@@ -30,9 +46,7 @@ export function usePlayerQueueNavigation({
 
     let hasNextSong = false
     if (runtime.playingData.playingSong && runtime.playingData.playingSongListData?.length) {
-      const currentIndex = runtime.playingData.playingSongListData.findIndex((item) =>
-        sameRendererFilePath(item.filePath, runtime.playingData.playingSong?.filePath)
-      )
+      const currentIndex = getCurrentIndex()
       hasNextSong =
         currentIndex !== -1 && currentIndex < runtime.playingData.playingSongListData.length - 1
     }
@@ -108,9 +122,7 @@ export function usePlayerQueueNavigation({
     runtime.isSwitchingSong = true
     if (!runtime.playingData.playingSong) return
     const songList = runtime.playingData.playingSongListData
-    const currentIndex = songList.findIndex((item) =>
-      sameRendererFilePath(item.filePath, runtime.playingData.playingSong?.filePath)
-    )
+    const currentIndex = getCurrentIndex()
     if (currentIndex === -1 || currentIndex >= songList.length - 1) {
       runtime.playerReady = true
       runtime.isSwitchingSong = false
@@ -131,10 +143,7 @@ export function usePlayerQueueNavigation({
     runtime.isSwitchingSong = true
     if (!runtime.playingData.playingSong) return
 
-    const songList = runtime.playingData.playingSongListData
-    const currentIndex = songList.findIndex((item) =>
-      sameRendererFilePath(item.filePath, runtime.playingData.playingSong?.filePath)
-    )
+    const currentIndex = getCurrentIndex()
     if (currentIndex <= 0) {
       // 如果是第一首，或者找不到，则不执行任何操作
       runtime.playerReady = true

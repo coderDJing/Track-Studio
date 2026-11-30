@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch, nextTick, computed, getCurrentInstance } from 'vue'
+import { onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
 import type { PropType } from 'vue'
 import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 const shortcutIcon = shortcutIconAsset
@@ -87,18 +87,6 @@ const mouseX = ref<number | null>(null)
 const mouseY = ref<number | null>(null)
 const resizeListenerOptions: AddEventListenerOptions = { passive: true }
 
-const hasDefaultSlot = computed(() => {
-  // 避免在 setup 直接使用 useSlots 导致类型提示缺失
-  // 运行时从实例上获取 slots
-  try {
-    // @ts-ignore
-    const slots = (getCurrentInstance && getCurrentInstance()?.slots) || undefined
-    return !!slots?.default
-  } catch {
-    return false
-  }
-})
-
 const effectiveInteractive = computed(() => props.interactive)
 
 function clearTimers() {
@@ -154,9 +142,7 @@ function onAnchorMouseLeave(e: MouseEvent) {
   if (rt && bubbleEl.value && bubbleEl.value.contains(rt)) {
     return
   }
-  hideTimer.value = setTimeout(() => {
-    visible.value = false
-  }, props.hideDelay)
+  queueHide()
 }
 
 function onAnchorMouseMove(e: MouseEvent) {
@@ -186,6 +172,13 @@ function hideImmediately() {
   visible.value = false
 }
 
+defineExpose({ hide: hideImmediately })
+
+function queueHide() {
+  if (hideTimer.value) clearTimeout(hideTimer.value)
+  hideTimer.value = setTimeout(hideImmediately, props.hideDelay)
+}
+
 const isInside = (target: EventTarget | null, element: HTMLElement | null) =>
   target instanceof Node && !!element?.contains(target)
 
@@ -194,6 +187,10 @@ function onWindowPointerMove(event: PointerEvent) {
   // 锚点被重建或窗口边界切换时，浏览器不一定会补发 mouseleave。
   // 用下一次指针事件校正状态，避免气泡脱离锚点后永久残留。
   if (props.dom?.matches(':hover') || isInside(event.target, bubbleEl.value)) return
+  if (effectiveInteractive.value) {
+    if (!hideTimer.value) queueHide()
+    return
+  }
   hideImmediately()
 }
 
@@ -213,10 +210,7 @@ function onWindowPointerDown(event: PointerEvent) {
 }
 
 function onBubbleMouseLeave() {
-  if (hideTimer.value) clearTimeout(hideTimer.value)
-  hideTimer.value = setTimeout(() => {
-    visible.value = false
-  }, props.hideDelay)
+  queueHide()
 }
 
 function getBoundaryRect(): DOMRect {
@@ -385,10 +379,7 @@ onUnmounted(() => {
         @mouseenter="onBubbleMouseEnter"
         @mouseleave="onBubbleMouseLeave"
       >
-        <template v-if="hasDefaultSlot">
-          <slot />
-        </template>
-        <template v-else>
+        <slot>
           <div class="frkb-bubble-row">
             <span>{{ title }}</span>
             <div v-if="shortcut" class="frkb-bubble-shortcut">
@@ -396,7 +387,7 @@ onUnmounted(() => {
               <span>{{ shortcut }}</span>
             </div>
           </div>
-        </template>
+        </slot>
       </div>
     </transition>
   </teleport>

@@ -13,6 +13,7 @@ import {
 } from '@renderer/utils/musicSearch'
 import { t } from '@renderer/utils/translate'
 import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IMenu, ISongInfo } from '../../../../../types/globals'
 import type { PioneerTransferTarget } from './usePioneerTrackCopyDialog'
@@ -110,8 +111,9 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
     })
     if (result === 'cancel') return
     if (
-      usbMenu &&
-      (menuSourceKey !== params.selectedSourceCacheKey.value ||
+      (usbMenu || isSavedSongFilterUuid(menuPlaylistKey)) &&
+      (params.playlistMutationPending.value ||
+        menuSourceKey !== params.selectedSourceCacheKey.value ||
         menuPlaylistKey !== params.currentPlaybackListKey.value)
     )
       return

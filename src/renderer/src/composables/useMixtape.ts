@@ -84,7 +84,8 @@ const resolveInitialMixtapePayload = (): MixtapeOpenPayload => {
     return {
       playlistId: params.get('playlistId') || undefined,
       playlistPath: decodeMixtapeQueryValue(params.get('playlistPath')),
-      playlistName: decodeMixtapeQueryValue(params.get('playlistName'))
+      playlistName: decodeMixtapeQueryValue(params.get('playlistName')),
+      focusItemId: params.get('focusItemId') || undefined
     }
   } catch {
     return {}
@@ -106,6 +107,8 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
   const mixtapeRawItems = ref<MixtapeRawItem[]>([])
   const mixtapeItemsLoading = ref(!!payload.value.playlistId)
   const selectedTrackId = ref('')
+  const pendingFocusItemId = ref(payload.value.focusItemId || '')
+  const locatedTrackId = ref('')
   const runtime = useRuntimeStore()
   const outputPath = ref('')
   const outputFormat = ref<'wav' | 'mp3'>('wav')
@@ -176,6 +179,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     handleTransportPlayFromStart,
     handleTransportStop,
     handleRulerSeek,
+    locateTrackOnTimeline,
     handleToggleFollowPlayhead,
     transportError,
     renderMixtapeOutputWav,
@@ -657,10 +661,27 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     if (!next || typeof next !== 'object') return
     const currentPlaylistId = String(payload.value.playlistId || '').trim()
     const nextPlaylistId = String(next.playlistId || '').trim()
+    const focusItemId = typeof next.focusItemId === 'string' ? next.focusItemId : ''
+    pendingFocusItemId.value = focusItemId
+    if (focusItemId && nextPlaylistId === currentPlaylistId) {
+      applyPayload(next)
+      if (mixtapeItemsLoading.value || tracks.value.some(({ id }) => id === focusItemId)) return
+      void loadMixtapeItems()
+      return
+    }
     resetStemResumeStateOnReopen(nextPlaylistId, currentPlaylistId)
     applyPayload(next)
     loadMixtapeItems()
   }
+  watch(
+    [pendingFocusItemId, mixtapeItemsLoading],
+    ([id, loading]) => {
+      if (loading || !id) return
+      pendingFocusItemId.value = ''
+      if (locateTrackOnTimeline(id)) locatedTrackId.value = id
+    },
+    { flush: 'post' }
+  )
   const handleMixtapeOutputProgress = (
     _e: unknown,
     payload: MixtapeOutputProgressPayload | null
@@ -875,6 +896,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     handleTitleOpenDialog,
     mixtapeRawItems,
     mixtapeItemsLoading,
+    locatedTrackId,
     tracks,
     clearTimelineLayoutCache,
     updateTimelineWidth,

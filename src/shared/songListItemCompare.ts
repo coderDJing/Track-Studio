@@ -153,6 +153,8 @@ export function createSongListItemComparator(
     areSongMemoryCuesEqual(left.memoryCues, right.memoryCues) &&
     normalizeComparableNumber(left.mixOrder) === normalizeComparableNumber(right.mixOrder) &&
     normalizeComparableText(left.mixtapeItemId) === normalizeComparableText(right.mixtapeItemId) &&
+    normalizeComparableNumber(left.mixtapeStartSec) ===
+      normalizeComparableNumber(right.mixtapeStartSec) &&
     normalizeComparableText(left.setItemId) === normalizeComparableText(right.setItemId) &&
     normalizeComparableBoolean(left.analysisOnly) ===
       normalizeComparableBoolean(right.analysisOnly) &&
@@ -180,6 +182,8 @@ export function createSongListItemComparator(
     normalizeComparableText(left.pioneerUsbSource?.rootPath) ===
       normalizeComparableText(right.pioneerUsbSource?.rootPath) &&
     normalizeComparableNumber(left.deletedAtMs) === normalizeComparableNumber(right.deletedAtMs) &&
+    normalizeComparableText(left.savedFilterSourceUuid) ===
+      normalizeComparableText(right.savedFilterSourceUuid) &&
     normalizeComparableText(left.originalPlaylistPath) ===
       normalizeComparableText(right.originalPlaylistPath) &&
     normalizeComparableText(left.recycleBinSourceType) ===
@@ -280,6 +284,7 @@ export function createSongListItemComparator(
     if (!areSongMemoryCuesEqual(left.memoryCues, right.memoryCues)) fields.push('memoryCues')
     pushIfNumberDiff('mixOrder')
     pushIfTextDiff('mixtapeItemId')
+    pushIfNumberDiff('mixtapeStartSec')
     pushIfTextDiff('setItemId')
     if (
       normalizeComparableBoolean(left.analysisOnly) !==
@@ -314,6 +319,7 @@ export function createSongListItemComparator(
       fields.push('pioneerUsbSource')
     pushIfNumberDiff('deletedAtMs')
     pushIfTextDiff('originalPlaylistPath')
+    pushIfTextDiff('savedFilterSourceUuid')
     pushIfTextDiff('recycleBinSourceType')
     pushIfNumberDiff('playlistTrackNumber')
     pushIfNumberDiff('addedAtMs')

@@ -246,6 +246,17 @@
   border-color: rgba(219, 97, 97, 0.74);
 }
 
+.lane-track.is-located {
+  animation: mixtape-track-located 1.5s ease-out;
+}
+
+@keyframes mixtape-track-located {
+  0%,
+  55% {
+    border-color: var(--accent);
+  }
+}
+
 .mixtape-transport-toast {
   position: fixed;
   right: 20px;

@@ -151,29 +151,36 @@ export function registerMixtapeHandlers() {
     } catch {}
   })
 
-  ipcMain.handle('mixtape:list', async (_e, payload: { playlistId?: string }) => {
-    const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
-    const { items, recovery } = await reconcileMixtapeMissingFiles(playlistId)
-    const gridCleanup = await clearMixtapeItemsGridCopiesFromShared(items)
-    const currentItems = gridCleanup.updated > 0 ? listMixtapeItems(playlistId) : items
-    const sharedGridByFilePath = await loadSharedSongGridDefinitions(
-      currentItems.map((item) => item.filePath)
-    )
-    const itemsWithCanonicalGrid = currentItems.map((item) => {
-      const canonicalGrid = sharedGridByFilePath.get(item.filePath)
-      return canonicalGrid ? { ...item, canonicalGrid } : item
-    })
-    const stemConfig = getMixtapeProjectStemConfig(playlistId)
-    const stemSummary = summarizeMixtapeStemStatusByPlaylist(playlistId)
-    return {
-      items: itemsWithCanonicalGrid,
-      recovery,
-      mixMode: stemConfig.mixMode,
-      stemProfile: stemConfig.stemProfile,
-      laneCount: getMixtapeProjectLaneCount(playlistId),
-      stemSummary
+  ipcMain.handle(
+    'mixtape:list',
+    async (_e, payload: { playlistId?: string; readOnly?: boolean }) => {
+      const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
+      const readOnly = payload?.readOnly === true
+      const { items, recovery } = readOnly
+        ? { items: listMixtapeItems(playlistId), recovery: { recovered: [], removedPaths: [] } }
+        : await reconcileMixtapeMissingFiles(playlistId)
+      const gridCleanup = readOnly ? null : await clearMixtapeItemsGridCopiesFromShared(items)
+      const currentItems = gridCleanup?.updated ? listMixtapeItems(playlistId) : items
+      const sharedGridByFilePath = await loadSharedSongGridDefinitions(
+        currentItems.map((item) => item.filePath)
+      )
+      const itemsWithCanonicalGrid = currentItems.map((item) => {
+        const canonicalGrid = sharedGridByFilePath.get(item.filePath)
+        return canonicalGrid ? { ...item, canonicalGrid } : item
+      })
+      if (readOnly) return { items: itemsWithCanonicalGrid }
+      const stemConfig = getMixtapeProjectStemConfig(playlistId)
+      const stemSummary = summarizeMixtapeStemStatusByPlaylist(playlistId)
+      return {
+        items: itemsWithCanonicalGrid,
+        recovery,
+        mixMode: stemConfig.mixMode,
+        stemProfile: stemConfig.stemProfile,
+        laneCount: getMixtapeProjectLaneCount(playlistId),
+        stemSummary
+      }
     }
-  })
+  )
 
   ipcMain.handle('mixtape:project:get-mix-mode', async (_e, payload?: { playlistId?: string }) => {
     const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''

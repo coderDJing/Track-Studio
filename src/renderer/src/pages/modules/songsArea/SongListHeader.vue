@@ -6,11 +6,17 @@ import { UseDraggableOptions, vDraggable } from 'vue-draggable-plus'
 import { MIN_WIDTH_BY_KEY } from './minWidth'
 import filterDialog from '@renderer/components/filterDialog.vue'
 import KeyFilterDialog from '@renderer/components/KeyFilterDialog.vue'
-import { KEY_FILTER_PREFIX, parseSelectedKeyFilter, KEY_FILTER_OPTIONS } from '@shared/keyDisplay'
+import { parseSelectedKeyFilter, KEY_FILTER_OPTIONS } from '@shared/keyDisplay'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import { normalizeFilterDate, resolveFilterDateBounds } from '@shared/songAddedAt'
+import {
+  applyColumnFilter,
+  clearColumnFilter,
+  getColumnFilterFields,
+  parseExcludeKeywords,
+  type ColumnFilterPayload
+} from '@renderer/utils/songColumnFilterEdit'
 const runtime = useRuntimeStore()
 const filterIcon = filterIconAsset
 const filterIconMaskStyle = {
@@ -19,14 +25,6 @@ const filterIconMaskStyle = {
 
 // 类型定义
 type VDraggableBinding = [list: ISongsAreaColumn[], options?: UseDraggableOptions<ISongsAreaColumn>]
-type FilterDialogType = 'text' | 'duration' | 'bpm' | 'number' | 'date'
-type FilterOp = 'eq' | 'gte' | 'lte' | 'between'
-type FilterDialogPayload =
-  | { type: 'text'; text: string; excludeText: string; curatedOnly: boolean }
-  | { type: 'duration'; op: FilterOp; duration: string; durationTo?: string }
-  | { type: 'bpm' | 'number'; op: FilterOp; value: string; valueTo?: string }
-  | { type: 'date'; op: FilterOp; date: string; dateTo?: string }
-
 // Props
 const props = defineProps({
   columns: {
@@ -310,199 +308,21 @@ const handleColumnClick = (col: ISongsAreaColumn) => {
   emit('column-click', col)
 }
 
-// 弹窗状态与临时输入
-const filterActiveKey = ref<string>('')
-const tempText = ref<string>('')
-const tempExcludeText = ref<string>('')
-const tempOp = ref<FilterOp>('gte')
-const tempDuration = ref<string>('00:00')
-const tempDurationTo = ref<string>('')
-const tempNumber = ref<string>('')
-const tempNumberTo = ref<string>('')
-const tempDate = ref<string>('')
-const tempDateTo = ref<string>('')
-const tempCuratedOnly = ref<boolean>(false)
-
-// 打开筛选弹窗
-function handleFilterIconClick(e: MouseEvent, col: ISongsAreaColumn) {
-  e.stopPropagation() // 不触发排序
-  filterActiveKey.value = col.key
-  if (col.filterType === 'text') {
-    tempText.value = col.filterValue || ''
-    tempExcludeText.value = col.filterExcludeValue || ''
-    tempCuratedOnly.value = col.filterCuratedOnly || false
-  } else if (col.filterType === 'duration') {
-    tempOp.value = col.filterOp || 'gte'
-    tempDuration.value = col.filterDuration || (col.filterOp === 'between' ? '' : '00:00')
-    tempDurationTo.value = col.filterDurationTo || ''
-  } else if (col.filterType === 'bpm' || col.filterType === 'number') {
-    tempOp.value = col.filterOp || 'gte'
-    tempNumber.value = col.filterNumber || ''
-    tempNumberTo.value = col.filterNumberTo || ''
-  } else if (col.filterType === 'date') {
-    tempOp.value = col.filterOp || 'gte'
-    tempDate.value = col.filterDate || ''
-    tempDateTo.value = col.filterDateTo || ''
-  }
+const filterActiveKey = ref('')
+function openFilterDialog(column: ISongsAreaColumn) {
+  if (column.filterType) filterActiveKey.value = column.key
 }
-
 function closeFilterDialog() {
   filterActiveKey.value = ''
 }
-
-// 规范 MM:SS（仅保留数字与冒号，自动补零）
-function normalizeMmSs(input: string): string {
-  if (!input) return '00:00'
-  const parts = String(input).split(':')
-  let m = 0
-  let s = 0
-  if (parts.length >= 1) m = Number((parts[0] || '').replace(/\D/g, '')) || 0
-  if (parts.length >= 2) s = Number((parts[1] || '').replace(/\D/g, '')) || 0
-  if (s > 59) s = 59
-  const mm = String(m).padStart(2, '0')
-  const ss = String(s).padStart(2, '0')
-  return `${mm}:${ss}`
-}
-
-function parseDurationToSecondsLocal(mmss: string): number {
-  const parts = mmss.split(':')
-  if (parts.length !== 2) return NaN
-  const minutes = Number(parts[0])
-  const seconds = Number(parts[1])
-  if (Number.isNaN(minutes) || Number.isNaN(seconds)) return NaN
-  return minutes * 60 + seconds
-}
-
-function normalizeNumberInput(input: string): string {
-  const raw = String(input || '').trim()
-  if (!raw) return ''
-  const cleaned = raw.replace(/[^0-9.]/g, '')
-  if (!cleaned) return ''
-  const parts = cleaned.split('.')
-  return parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : parts[0]
-}
-
-function parseExcludeKeywords(input: string): string[] {
-  if (!input) return []
-  return String(input)
-    .split(/[,\n;\r，；、|]+/g)
-    .map((item) => item.trim())
-    .filter(Boolean)
-}
-
-function applyFilterConfirm(target: ISongsAreaColumn) {
-  const newColumns = props.columns.map((c) => {
-    if (c.key !== target.key) return c
-    const next = { ...c }
-    if (c.filterType === 'text') {
-      const includeText = tempText.value.trim()
-      const excludeText = tempExcludeText.value.trim()
-      const excludeKeywords = parseExcludeKeywords(excludeText)
-      next.filterValue = includeText || undefined
-      next.filterExcludeValue = excludeKeywords.length > 0 ? excludeText : undefined
-      next.filterCuratedOnly = tempCuratedOnly.value || undefined
-      next.filterActive = !!includeText || excludeKeywords.length > 0 || tempCuratedOnly.value
-      next.filterOp = undefined
-      next.filterDuration = undefined
-      next.filterNumber = undefined
-      next.filterDate = undefined
-      next.filterDateTo = undefined
-      next.filterDurationTo = undefined
-      next.filterNumberTo = undefined
-    } else if (c.filterType === 'duration') {
-      next.filterOp = tempOp.value
-      if (tempOp.value === 'between') {
-        const from = tempDuration.value.trim() ? normalizeMmSs(tempDuration.value) : ''
-        const to = tempDurationTo.value.trim() ? normalizeMmSs(tempDurationTo.value) : ''
-        if (from && to) {
-          const fromSec = parseDurationToSecondsLocal(from)
-          const toSec = parseDurationToSecondsLocal(to)
-          next.filterDuration = fromSec <= toSec ? from : to
-          next.filterDurationTo = fromSec <= toSec ? to : from
-        } else {
-          next.filterDuration = from || undefined
-          next.filterDurationTo = to || undefined
-        }
-        next.filterActive = Boolean(from || to)
-      } else {
-        next.filterDuration = normalizeMmSs(tempDuration.value)
-        next.filterDurationTo = undefined
-        next.filterActive = !!next.filterDuration
-      }
-      next.filterValue = undefined
-      next.filterExcludeValue = undefined
-      next.filterNumber = undefined
-      next.filterNumberTo = undefined
-      next.filterDate = undefined
-      next.filterDateTo = undefined
-    } else if (c.filterType === 'bpm' || c.filterType === 'number') {
-      next.filterOp = tempOp.value
-      if (tempOp.value === 'between') {
-        const from = normalizeNumberInput(tempNumber.value)
-        const to = normalizeNumberInput(tempNumberTo.value)
-        if (from && to) {
-          next.filterNumber = Number(from) <= Number(to) ? from : to
-          next.filterNumberTo = Number(from) <= Number(to) ? to : from
-        } else {
-          next.filterNumber = from || undefined
-          next.filterNumberTo = to || undefined
-        }
-        next.filterActive = Boolean(from || to)
-      } else {
-        next.filterNumber = normalizeNumberInput(tempNumber.value)
-        next.filterNumberTo = undefined
-        next.filterActive = !!next.filterNumber
-      }
-      next.filterValue = undefined
-      next.filterDuration = undefined
-      next.filterDurationTo = undefined
-      next.filterExcludeValue = undefined
-      next.filterDate = undefined
-      next.filterDateTo = undefined
-    } else if (c.filterType === 'date') {
-      next.filterOp = tempOp.value
-      if (tempOp.value === 'between') {
-        const bounds = resolveFilterDateBounds(tempDate.value, tempDateTo.value)
-        next.filterDate = bounds.from
-        next.filterDateTo = bounds.to
-        next.filterActive = Boolean(bounds.from || bounds.to)
-      } else {
-        next.filterDate = normalizeFilterDate(tempDate.value)
-        next.filterDateTo = undefined
-        next.filterActive = !!next.filterDate
-      }
-      next.filterValue = undefined
-      next.filterDuration = undefined
-      next.filterDurationTo = undefined
-      next.filterExcludeValue = undefined
-      next.filterNumber = undefined
-      next.filterNumberTo = undefined
-    }
-    return next
-  })
-  emit('update:columns', newColumns)
-  closeFilterDialog()
-}
-
-function clearFilter(target: ISongsAreaColumn) {
-  const newColumns = props.columns.map((c) => {
-    if (c.key !== target.key) return c
-    return {
-      ...c,
-      filterActive: false,
-      filterValue: undefined,
-      filterExcludeValue: undefined,
-      filterCuratedOnly: undefined,
-      filterOp: undefined,
-      filterDuration: undefined,
-      filterDurationTo: undefined,
-      filterNumber: undefined,
-      filterNumberTo: undefined,
-      filterDate: undefined,
-      filterDateTo: undefined
-    }
-  })
-  emit('update:columns', newColumns)
+function updateFilter(column: ISongsAreaColumn, payload?: ColumnFilterPayload) {
+  emit(
+    'update:columns',
+    props.columns.map((current) => {
+      if (current.key !== column.key) return current
+      return payload ? applyColumnFilter(current, payload) : clearColumnFilter(current)
+    })
+  )
   closeFilterDialog()
 }
 
@@ -603,25 +423,6 @@ function getFilterTooltip(col: ISongsAreaColumn): string {
     return `${props.t('filters.filterByDate')}: ${op} ${col.filterDate || ''}`
   }
   return ''
-}
-
-function resolveFilterDialogType(col: ISongsAreaColumn): FilterDialogType {
-  return col.filterType === 'duration' ||
-    col.filterType === 'bpm' ||
-    col.filterType === 'number' ||
-    col.filterType === 'date'
-    ? col.filterType
-    : 'text'
-}
-
-function resolveNumberFilterTitle(col: ISongsAreaColumn): string {
-  if (col.filterType === 'bpm') return props.t('filters.filterByBpm')
-  return props.t(`filters.filterBy.${col.key}`)
-}
-
-function resolveNumberFilterPlaceholder(col: ISongsAreaColumn): string {
-  if (col.filterType === 'bpm') return props.t('filters.bpmPlaceholder')
-  return props.t(`filters.placeholder.${col.key}`)
 }
 
 // 处理表头区域的右键菜单事件
@@ -740,7 +541,7 @@ const handleIndexActionClick = () => {
           :class="{ 'is-active': col.filterActive }"
           :style="filterIconMaskStyle"
           :title="getFilterTooltip(col)"
-          @click.stop="(e: MouseEvent) => handleFilterIconClick(e, col)"
+          @click.stop="openFilterDialog(col)"
         />
       </div>
       <Teleport to="body">
@@ -748,56 +549,15 @@ const handleIndexActionClick = () => {
           v-if="filterActiveKey === col.key && col.key === 'key'"
           :selected="parseSelectedKeyFilter(col.filterValue || '') || []"
           :style-name="runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'"
-          @confirm="
-            (keys: string[]) => {
-              tempText = keys.length ? KEY_FILTER_PREFIX + keys.join(',') : ''
-              tempExcludeText = ''
-              tempCuratedOnly = false
-              applyFilterConfirm(col)
-            }
-          "
-          @clear="() => clearFilter(col)"
+          @confirm="(keys) => updateFilter(col, { type: 'keys', keys })"
+          @clear="updateFilter(col)"
           @cancel="closeFilterDialog"
         />
         <filterDialog
           v-else-if="filterActiveKey === col.key && col.filterType"
-          :type="resolveFilterDialogType(col)"
-          :init-text="tempText"
-          :init-exclude-text="tempExcludeText"
-          :init-op="tempOp"
-          :init-duration="tempDuration"
-          :init-duration-to="tempDurationTo"
-          :init-number="tempNumber"
-          :init-number-to="tempNumberTo"
-          :init-date="tempDate"
-          :init-date-to="tempDateTo"
-          :number-title="resolveNumberFilterTitle(col)"
-          :number-placeholder="resolveNumberFilterPlaceholder(col)"
-          :show-curated-only="col.key === 'artist'"
-          :init-curated-only="tempCuratedOnly"
-          @confirm="
-            (payload: FilterDialogPayload) => {
-              if (payload.type === 'text') {
-                tempText = payload.text
-                tempExcludeText = payload.excludeText
-                tempCuratedOnly = payload.curatedOnly
-              } else if (payload.type === 'duration') {
-                tempOp = payload.op
-                tempDuration = payload.duration
-                tempDurationTo = payload.durationTo || ''
-              } else if (payload.type === 'bpm' || payload.type === 'number') {
-                tempOp = payload.op
-                tempNumber = payload.value
-                tempNumberTo = payload.valueTo || ''
-              } else if (payload.type === 'date') {
-                tempOp = payload.op
-                tempDate = payload.date
-                tempDateTo = payload.dateTo || ''
-              }
-              applyFilterConfirm(col)
-            }
-          "
-          @clear="() => clearFilter(col)"
+          v-bind="getColumnFilterFields(col)"
+          @confirm="updateFilter(col, $event)"
+          @clear="updateFilter(col)"
           @cancel="closeFilterDialog"
         />
       </Teleport>

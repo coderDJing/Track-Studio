@@ -32,6 +32,9 @@ const readUsbIdentityFile = async (filePath: string): Promise<string> => {
   }
 }
 
+export const readPioneerUsbUuid = (rootPath: string) =>
+  readUsbIdentityFile(path.join(rootPath, USB_ID_FILE_NAME))
+
 const hideUsbIdentityFile = async (filePath: string) => {
   if (process.platform !== 'win32') return
   await new Promise<void>((resolve) => {
@@ -93,4 +96,3 @@ export async function ensurePioneerUsbIdentity(rootPath: string): Promise<Pionee
     }
   }
 }
-

@@ -113,6 +113,13 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
     if (!isDeckBrowseModeActive()) return false
     if (resolveCurrentScope() !== WINDOW_GLOBAL_SCOPE) return false
     if (isEditableTarget(event.target)) return false
+    if (
+      event.code === 'Space' &&
+      event.target instanceof Element &&
+      event.target.closest('[data-native-space-activation]')
+    ) {
+      return false
+    }
     if (event.ctrlKey || event.metaKey) return false
     if (event.altKey && !isHorizontalBrowsePhraseJumpHotkey(event)) return false
     return true

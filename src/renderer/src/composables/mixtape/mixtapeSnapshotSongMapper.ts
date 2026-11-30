@@ -25,6 +25,7 @@ type MixtapeSnapshotSongRaw = {
 
 type SnapshotInfo = Partial<ISongInfo> & {
   filePath?: string
+  startSec?: number
 }
 
 type SnapshotMapperOptions = {
@@ -100,6 +101,12 @@ export const mapMixtapeSnapshotToSongInfo = (
         : undefined,
     mixOrder: Number(raw?.mixOrder) || fallbackIndex + 1,
     mixtapeItemId: raw?.id ? String(raw.id) : undefined,
+    mixtapeOriginPlaylistUuid: originUuid || undefined,
+    mixtapeOriginPathSnapshot: originByUuid || originPathSnapshot || undefined,
+    mixtapeStartSec:
+      typeof info?.startSec === 'number' && Number.isFinite(info.startSec) && info.startSec >= 0
+        ? info.startSec
+        : undefined,
     addedAtMs: normalizeAddedAtMs(raw?.createdAtMs ?? raw?.created_at_ms),
     originalPlaylistPath: originByUuid || originPathSnapshot
   }

@@ -12,6 +12,7 @@ import {
   isPlaylistViewNode,
   usePlaylistViewSettingsStore
 } from '@renderer/stores/playlistViewSettings'
+import { isSavedSongFilterUuid, useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { resolveSongsAreaColumnMode } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
@@ -32,6 +33,7 @@ const searchQuery = defineModel<string>('searchQuery', { required: true })
 const compatibleKeyOnly = defineModel<boolean>('compatibleKeyOnly', { required: true })
 const runtime = useRuntimeStore()
 const viewSettings = usePlaylistViewSettingsStore()
+const savedFilters = useSavedSongFiltersStore()
 const paneState = computed(() => runtime.songsAreaPanels.panes[props.pane])
 const historySource = computed<PioneerUsbHistorySource | null>(() => {
   const browser = paneState.value.djPlaylist?.browser
@@ -51,10 +53,16 @@ const historySource = computed<PioneerUsbHistorySource | null>(() => {
   }
 })
 const playlistNode = computed(() => libraryUtils.getLibraryTreeByUUID(paneState.value.songListUUID))
+const savedFilter = computed(() => {
+  const uuid = paneState.value.songListUUID
+  return isSavedSongFilterUuid(uuid) && !!savedFilters.get(runtime.libraryTree.uuid, uuid)
+})
 const canCustomize = computed(
   () =>
     !!runtime.libraryTree.uuid &&
-    (Boolean(paneState.value.djPlaylist) || isPlaylistViewNode(playlistNode.value))
+    (savedFilter.value ||
+      Boolean(paneState.value.djPlaylist) ||
+      isPlaylistViewNode(playlistNode.value))
 )
 const listColumnMode = computed(() =>
   resolveSongsAreaColumnMode(paneState.value.songListUUID, playlistNode.value?.type)
@@ -80,6 +88,11 @@ const independentSettings = computed({
   }
 })
 const independentSettingsHint = computed(() => {
+  if (savedFilter.value) {
+    return independentSettings.value
+      ? 'savedFilters.independentOnHint'
+      : 'savedFilters.independentOffHint'
+  }
   const netease = listColumnMode.value === 'netease'
   if (independentSettings.value) {
     return netease

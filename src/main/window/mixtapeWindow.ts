@@ -9,6 +9,7 @@ export type MixtapeWindowPayload = {
   playlistId?: string
   playlistPath?: string
   playlistName?: string
+  focusItemId?: string
 }
 
 const mixtapeWindows = new Map<string, BrowserWindow>()
@@ -207,6 +208,7 @@ const createWindow = (payload: MixtapeWindowPayload, windowKey: string) => {
     if (payload.playlistId) query.set('playlistId', payload.playlistId)
     if (payload.playlistPath) query.set('playlistPath', payload.playlistPath)
     if (payload.playlistName) query.set('playlistName', payload.playlistName)
+    if (payload.focusItemId) query.set('focusItemId', payload.focusItemId)
     const queryString = query.toString()
     const url = `${process.env['ELECTRON_RENDERER_URL']}/mixtape.html${
       queryString ? `?${queryString}` : ''
@@ -217,6 +219,7 @@ const createWindow = (payload: MixtapeWindowPayload, windowKey: string) => {
     if (payload.playlistId) query.playlistId = payload.playlistId
     if (payload.playlistPath) query.playlistPath = payload.playlistPath
     if (payload.playlistName) query.playlistName = payload.playlistName
+    if (payload.focusItemId) query.focusItemId = payload.focusItemId
     mixtapeWindow.loadFile(path.join(__dirname, '../renderer/mixtape.html'), {
       query
     })

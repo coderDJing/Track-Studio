@@ -45,6 +45,7 @@ export function guardPlayerActions<T extends object>(
         return action
       return (...args: unknown[]) => {
         const song = runtime.playingData.playingSong
+        if (song?.savedFilterSourceUuid) return
         if (localPlayerActionsAllowed(song)) return Reflect.apply(action, target, args)
         if (key === 'moveToListLibrary' || key === 'moveToLikeLibrary')
           return copyCloudSong(

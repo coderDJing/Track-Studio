@@ -254,9 +254,13 @@ export const loadSetPlaylistSongs = async (playlistUuid: string): Promise<ISongI
   return Array.isArray(result?.scanData) ? result.scanData : []
 }
 
-const loadMixtapePlaylistSongs = async (playlistUuid: string): Promise<ISongInfo[]> => {
+export const loadMixtapePlaylistSongs = async (
+  playlistUuid: string,
+  readOnly = false
+): Promise<ISongInfo[]> => {
   const result = (await window.electron.ipcRenderer.invoke('mixtape:list', {
-    playlistId: playlistUuid
+    playlistId: playlistUuid,
+    readOnly
   })) as {
     items?: Array<Record<string, unknown>>
   } | null

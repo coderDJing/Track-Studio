@@ -3,6 +3,7 @@ import confirm from '@renderer/components/confirmDialog'
 import { clearRekordboxSourceCache } from '@renderer/utils/rekordboxLibraryCache'
 import { ensureRekordboxDesktopWriteAvailable } from '@renderer/utils/rekordboxDesktopWriteAvailability'
 import { t } from '@renderer/utils/translate'
+import emitter from '@renderer/utils/mitt'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IPioneerPlaylistTreeNode, ISongInfo } from '../../../../../types/globals'
@@ -119,6 +120,8 @@ export const usePioneerDesktopPlaylistActions = (params: {
 
   const refreshAfterWrite = async (sourceCacheKey: string, playlistId: number) => {
     clearRekordboxSourceCache(sourceCacheKey)
+    if (sourceCacheKey.startsWith('desktop::'))
+      emitter.emit('rekordbox-desktop:playlist-content-changed', sourceCacheKey)
     if (!isCurrentTarget(sourceCacheKey, playlistId)) return false
     await refreshPlaylistTracks({ reuseRuntime: !selectedExternalKind.value })
     return isCurrentTarget(sourceCacheKey, playlistId)

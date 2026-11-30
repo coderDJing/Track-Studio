@@ -27,7 +27,13 @@ import {
   type SongListLoadTicket
 } from './songListLoadGeneration'
 import { createPlaylistOptimisticRemovalGuard } from './playlistOptimisticRemovalGuard'
+import {
+  createSongListScanTraceId,
+  writeSongListOpenPerf,
+  writeSongListScanError
+} from './songListLoadDiagnostics'
 import { useSetListBackgroundRefresh } from './useSetListBackgroundRefresh'
+import { getSavedFilterTrackKey, isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { libraryTreeTrackCountMap } from '@renderer/utils/libraryTreeSort'
 
 interface UseSongsLoaderParams {
@@ -35,6 +41,7 @@ interface UseSongsLoaderParams {
   songsAreaState: ISongsAreaPaneRuntimeState
   originalSongInfoArr: ShallowRef<ISongInfo[]>
   applyFiltersAndSorting: () => void | Promise<void>
+  loadSavedFilter?: (isCurrent: () => boolean) => Promise<ISongInfo[] | null>
 }
 
 interface LoadSongListFromDiskOptions {
@@ -44,6 +51,7 @@ interface LoadSongListFromDiskOptions {
 
 export interface OpenSongListOptions {
   waitForFreshAnalysisFields?: boolean
+  background?: boolean
 }
 
 interface SongListDiffSummary {
@@ -76,55 +84,6 @@ type PlaylistViewRefreshPayload = {
   items?: unknown
   missingWaveformFilePaths?: unknown
   reason?: string
-}
-
-let songListScanDiagnosticSequence = 0
-
-const createSongListScanTraceId = () => {
-  songListScanDiagnosticSequence += 1
-  return `renderer-${Date.now().toString(36)}-${songListScanDiagnosticSequence.toString(36)}`
-}
-
-const writeSongListScanError = (message: string, details: Record<string, unknown>) => {
-  try {
-    window.electron.ipcRenderer.send('outputLog', {
-      level: 'error',
-      source: 'renderer',
-      scope: 'playlist-scan-diagnostic',
-      message: `${message} ${JSON.stringify(details)}`
-    })
-  } catch {}
-}
-
-/**
- * 打开歌单的端到端耗时（IPC + 落地 + 首屏）观测。
- *
- * 触发条件：单次打开 ≥ SLOW_SONG_LIST_OPEN_LOG_THRESHOLD_MS 才写一行 warn；
- * 走快照命中时通常是几十毫秒，正常使用一行都不会写。
- * 字段：source = 哪一档服务了这次打开（snapshot / cache-verify / full-scan）；
- * tookMs = 从 openSongList 进入到列表落地；itemCount = 行数。
- * 清理条件：确认线上不再出现这条记录后，可以连同 openStartedAtMs 一起删掉。
- */
-const SLOW_SONG_LIST_OPEN_LOG_THRESHOLD_MS = 1200
-
-const writeSongListOpenPerf = (details: {
-  source: string
-  tookMs: number
-  itemCount: number
-  songListUUID: string
-}) => {
-  if (details.tookMs < SLOW_SONG_LIST_OPEN_LOG_THRESHOLD_MS) return
-  try {
-    window.electron.ipcRenderer.send('outputLog', {
-      level: 'warn',
-      source: 'renderer',
-      scope: 'playlist-open-perf',
-      message: `slow open ${JSON.stringify({
-        ...details,
-        thresholdMs: SLOW_SONG_LIST_OPEN_LOG_THRESHOLD_MS
-      })}`
-    })
-  } catch {}
 }
 
 export function useSongsLoader(params: UseSongsLoaderParams) {
@@ -307,6 +266,13 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
   const syncSelectedKeysAfterReload = (scanData: ISongInfo[], songListUUID: string) => {
     const currentSelection = songsAreaState.selectedSongFilePath.filter(Boolean)
     if (!currentSelection.length) return
+    if (isSavedSongFilterUuid(songListUUID)) {
+      const validKeys = new Set(scanData.map(getSavedFilterTrackKey))
+      const nextSelection = currentSelection.filter((key) => validKeys.has(key))
+      if (!sameStringList(currentSelection, nextSelection))
+        songsAreaState.selectedSongFilePath = nextSelection
+      return
+    }
 
     if (isMixtapeListUUID(songListUUID)) {
       const validIds = new Set(
@@ -323,7 +289,9 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           .map((song) => song.setItemId)
           .filter((id): id is string => typeof id === 'string' && id.length > 0)
       )
-      songsAreaState.selectedSongFilePath = currentSelection.filter((key) => validIds.has(key))
+      const nextSelection = currentSelection.filter((key) => validIds.has(key))
+      if (!sameStringList(currentSelection, nextSelection))
+        songsAreaState.selectedSongFilePath = nextSelection
       return
     }
 
@@ -342,7 +310,12 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
       seen.add(nextKey)
       nextSelection.push(nextKey)
     }
-    songsAreaState.selectedSongFilePath = nextSelection
+    if (
+      nextSelection.length !== currentSelection.length ||
+      nextSelection.some((key, index) => key !== currentSelection[index])
+    ) {
+      songsAreaState.selectedSongFilePath = nextSelection
+    }
   }
 
   const syncPlayingStateAfterReload = (scanData: ISongInfo[], songListUUID: string) => {
@@ -528,10 +501,16 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
       resetDistributedVerifyCursor(songListUUID)
       originalSongInfoArr.value = markRaw(merge.items)
       applyFiltersAndSorting()
-      syncSelectedKeysAfterReload(merge.items, songListUUID)
+      syncSelectedKeysAfterReload(
+        isSavedSongFilterUuid(songListUUID) ? songsAreaState.songInfoArr : merge.items,
+        songListUUID
+      )
       syncPlayingStateAfterReload(merge.items, songListUUID)
       // 只有增删才影响歌单曲目数与搜歌索引；纯字段刷新不必惊动别人。
-      if (merge.addedCount > 0 || merge.removedCount > 0) {
+      if (
+        !isSavedSongFilterUuid(songListUUID) &&
+        (merge.addedCount > 0 || merge.removedCount > 0)
+      ) {
         try {
           emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
         } catch {}
@@ -655,7 +634,7 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
 
   /** 只有"目录即歌单"的普通歌单才有视图快照；回收站/录音库/混音带/set 一律不参与。 */
   const supportsDistributedVerify = (songListUUID: string) => {
-    if (!songListUUID) return false
+    if (!songListUUID || isSavedSongFilterUuid(songListUUID)) return false
     if (
       songListUUID === EXTERNAL_PLAYLIST_UUID ||
       songListUUID === RECYCLE_BIN_UUID ||
@@ -819,6 +798,37 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
     const ticket = loadGenerationGuard.begin(requestUUID)
     const wasAlreadyApplied = lastAppliedSongListUUID.value === requestUUID
     const openStartedAtMs = Date.now()
+    if (isSavedSongFilterUuid(requestUUID) && params.loadSavedFilter) {
+      const isCurrent = () => loadGenerationGuard.isCurrent(ticket)
+      const background = options.background === true && wasAlreadyApplied
+      if (!background) isRequesting.value = true
+      const cancelLoading = background ? undefined : beginDelayedLoadingShow(ticket)
+      try {
+        const items = await params.loadSavedFilter(isCurrent)
+        if (items === null || !isCurrent()) return
+        if (wasAlreadyApplied) {
+          await applyViewRefreshPayload({ songListUUID: requestUUID, items }, isCurrent)
+        } else {
+          songsAreaState.missingWaveformFilePaths = []
+          originalSongInfoArr.value = markRaw(items)
+          applyFiltersAndSorting()
+          markSongListApplied(requestUUID)
+        }
+      } catch {
+        if (isCurrent() && !wasAlreadyApplied) {
+          songsAreaState.missingWaveformFilePaths = []
+          originalSongInfoArr.value = []
+          applyFiltersAndSorting()
+          markSongListApplied(requestUUID)
+        }
+      } finally {
+        if (cancelLoading) {
+          cancelLoading()
+          settleSongListRequest(ticket)
+        }
+      }
+      return
+    }
     isRequesting.value = true
     loadingShow.value = false
     // 切到另一张歌单时不要丢掉已落地的列表。pending 期间由 leaveData 顶着旧内容。

@@ -82,7 +82,7 @@ const mergeRuntimeTracks = (
   return merged.every((track, index) => track === currentTracks[index]) ? currentTracks : merged
 }
 
-const patchSongInfoRuntime = (
+export const patchSongInfoRuntime = (
   song: ISongInfo,
   track: IPioneerPlaylistTrack,
   updateIdentity = false
@@ -636,6 +636,11 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
 
   return {
     loadPlaylistTracks,
-    refreshPlaylistTracks
+    refreshPlaylistTracks,
+    resetPlaylistLoadIdentity: () => {
+      playlistTracksRequestToken += 1
+      displayedSourceCacheKey = ''
+      displayedPlaylistId = 0
+    }
   }
 }

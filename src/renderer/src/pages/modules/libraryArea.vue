@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import SavedFilterEntries from './librarySelectArea/SavedFilterEntries.vue'
+import { isLocalSavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 import libraryItem from '@renderer/components/libraryItem/index.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -604,6 +606,10 @@ const handleContentClick = () => {
         </div>
       </OverlayScrollbarsComponent>
     </div>
+    <SavedFilterEntries
+      v-if="isLocalSavedFilterLibrary(libraryName)"
+      :source-library="libraryName"
+    />
   </div>
 </template>
 <style lang="scss" scoped>

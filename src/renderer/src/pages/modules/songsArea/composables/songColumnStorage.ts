@@ -5,6 +5,7 @@ import type { SongsAreaColumnMode } from '@renderer/stores/runtime'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { NETEASE_DOWNLOADED_UUID, isNeteasePlaylistUuid } from '@shared/netease'
+import { isDjSavedFilterLibrary, type SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 export type { SongsAreaColumnMode } from '@renderer/stores/runtime'
 
 export const isDefaultLikeColumnMode = (mode: SongsAreaColumnMode): boolean =>
@@ -320,6 +321,77 @@ export const buildSongsAreaDefaultColumns = (mode: SongsAreaColumnMode): ISongsA
       width: defaultNoExtraWidthKeys.has(col.key) ? minWidth : minWidth + INIT_EXTRA_WIDTH
     }
   })
+
+export type SavedFilterLayout =
+  'local' | Exclude<SavedFilterLibrary, 'FilterLibrary' | 'CuratedLibrary'>
+export const resolveSavedFilterLayout = (source?: SavedFilterLibrary): SavedFilterLayout =>
+  source === 'SetLibrary' || source === 'MixtapeLibrary' || isDjSavedFilterLibrary(source)
+    ? source
+    : 'local'
+
+const djLibraryMetadataFields = new Set([
+  'title',
+  'fileName',
+  'artist',
+  'duration',
+  'album',
+  'genre',
+  'label',
+  'key',
+  'bpm',
+  'bitrate',
+  'fileFormat',
+  'container',
+  'addedAtMs'
+])
+
+export const buildSavedFilterConditionColumns = (source: SavedFilterLibrary) => {
+  const columns = buildSongsAreaDefaultColumns('default')
+  return isDjSavedFilterLibrary(source)
+    ? columns.filter(({ key }) => djLibraryMetadataFields.has(key))
+    : columns
+}
+
+export const buildSavedFilterViewDefaultColumns = (
+  layout: SavedFilterLayout = 'local'
+): ISongsAreaColumn[] => {
+  const columns = buildSongsAreaDefaultColumns('default')
+  const setView = layout === 'SetLibrary'
+  const sourceColumn: ISongsAreaColumn = {
+    key: 'originalPlaylistPath',
+    columnName: setView
+      ? 'savedFilters.sourceSet'
+      : layout === 'MixtapeLibrary'
+        ? 'savedFilters.sourceProject'
+        : 'savedFilters.source',
+    width: getSongsAreaMinWidthByKey('originalPlaylistPath', 'default'),
+    show: true
+  }
+  if (layout === 'MixtapeLibrary') {
+    const indexPosition = columns.findIndex(({ key }) => key === 'index')
+    columns.splice(indexPosition + 1, 0, sourceColumn, {
+      key: 'mixtapeStartSec',
+      columnName: 'savedFilters.timelinePosition',
+      width: getSongsAreaMinWidthByKey('mixtapeStartSec', 'default'),
+      show: true
+    })
+  } else if (isDjSavedFilterLibrary(layout)) {
+    const indexPosition = columns.findIndex(({ key }) => key === 'index')
+    columns.splice(indexPosition + 1, 0, sourceColumn)
+  } else if (setView) {
+    const indexPosition = columns.findIndex(({ key }) => key === 'index')
+    columns.splice(indexPosition + 1, 0, sourceColumn, {
+      key: 'playlistTrackNumber',
+      columnName: 'savedFilters.sourcePosition',
+      width: getSongsAreaMinWidthByKey('playlistTrackNumber', 'default'),
+      show: true
+    })
+  } else {
+    const artistIndex = columns.findIndex(({ key }) => key === 'artist')
+    columns.splice(artistIndex + 1, 0, sourceColumn)
+  }
+  return columns
+}
 
 export const songColumnStorageKey = (mode: SongsAreaColumnMode): string => {
   if (mode === 'recycle') return SONGS_AREA_RECYCLE_STORAGE_KEY

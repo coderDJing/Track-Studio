@@ -10,7 +10,16 @@ import {
   usePlaylistViewSettingsStore
 } from '@renderer/stores/playlistViewSettings'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import { cloneSongColumns } from './songColumnStorage'
+import {
+  applySavedColumnFilters,
+  captureColumnFilters,
+  type SavedSongFilter
+} from '@renderer/stores/savedSongFilters'
+import {
+  cloneSongColumns,
+  normalizeSongColumns,
+  resolveSavedFilterLayout
+} from './songColumnStorage'
 
 interface PlaylistColumnSettingsParams {
   runtime: ReturnType<typeof useRuntimeStore>
@@ -18,6 +27,7 @@ interface PlaylistColumnSettingsParams {
   columnMode: ComputedRef<SongsAreaColumnMode>
   shouldPersistToLocalStorage: () => boolean
   onSettingsChange: () => void
+  savedFilterQuery?: ComputedRef<SavedSongFilter | undefined>
   externalScope?: {
     libraryUuid: ComputedRef<string>
     canCustomize: ComputedRef<boolean>
@@ -30,12 +40,25 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
   const { runtime, songsAreaState, columnMode, onSettingsChange } = params
   const store = usePlaylistViewSettingsStore()
   const libraryUuid = params.externalScope?.libraryUuid ?? computed(() => runtime.libraryTree.uuid)
+  const savedViewScope = computed(() => params.savedFilterQuery?.value?.scope)
+  const savedLayoutFamily = computed(() =>
+    resolveSavedFilterLayout(params.savedFilterQuery?.value?.sourceLibrary)
+  )
+  const isSingleSavedPlaylist = computed(() => {
+    const query = params.savedFilterQuery?.value
+    return (
+      query?.scope === 'selection' &&
+      query.targets.length === 1 &&
+      query.targets[0].kind === 'playlist'
+    )
+  })
   const canCustomize =
     params.externalScope?.canCustomize ??
     computed(
       () =>
         !!libraryUuid.value &&
-        (Boolean(songsAreaState.djPlaylist) ||
+        (!!savedViewScope.value ||
+          Boolean(songsAreaState.djPlaylist) ||
           isPlaylistViewNode(libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)))
     )
   const playlistSettings = computed(() =>
@@ -48,10 +71,33 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
       : undefined
   )
   const independentSettings = computed(() => playlistSettings.value?.enabled === true)
+  const viewSettings = computed(() =>
+    savedViewScope.value || independentSettings.value ? playlistSettings.value : undefined
+  )
+  const savedLayout = computed(() =>
+    independentSettings.value && playlistSettings.value?.columns.length
+      ? playlistSettings.value.columns
+      : store.getSavedFilterSharedColumns(
+          runtime.setting.persistSongFilters,
+          savedLayoutFamily.value
+        )
+  )
+  const visibleSavedLayout = computed(() =>
+    savedLayoutFamily.value === 'local' && isSingleSavedPlaylist.value
+      ? savedLayout.value.filter(({ key }) => key !== 'originalPlaylistPath')
+      : savedLayout.value
+  )
   const effectiveColumns = computed(() => {
-    const columns = independentSettings.value
-      ? playlistSettings.value!.columns
-      : store.getSharedColumns(columnMode.value, runtime.setting.persistSongFilters)
+    if (savedViewScope.value) {
+      return applySavedColumnFilters(
+        visibleSavedLayout.value,
+        playlistSettings.value?.savedColumnFilters ?? [],
+        false
+      )
+    }
+    const columns =
+      viewSettings.value?.columns ??
+      store.getSharedColumns(columnMode.value, runtime.setting.persistSongFilters)
     return params.externalScope?.project(columns) ?? columns
   })
   const columnData = ref(cloneSongColumns(effectiveColumns.value))
@@ -62,8 +108,8 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
     restoreGeneration += 1
   })
   let sharedCompatibleKeyOnly = songsAreaState.compatibleKeyOnly
-  if (independentSettings.value) {
-    songsAreaState.compatibleKeyOnly = playlistSettings.value!.compatibleKeyOnly
+  if (viewSettings.value) {
+    songsAreaState.compatibleKeyOnly = viewSettings.value.compatibleKeyOnly
   }
 
   watch(
@@ -71,9 +117,9 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
       libraryUuid: libraryUuid.value,
       uuid: songsAreaState.songListUUID,
       mode: columnMode.value,
-      independent: independentSettings.value,
+      independent: Boolean(viewSettings.value),
       columns: effectiveColumns.value,
-      compatible: independentSettings.value ? playlistSettings.value!.compatibleKeyOnly : undefined
+      compatible: viewSettings.value?.compatibleKeyOnly
     }),
     (next, previous) => {
       const switched =
@@ -92,9 +138,7 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
             if (generation !== restoreGeneration) return
             applyingSettings = true
             try {
-              songsAreaState.compatibleKeyOnly = independentSettings.value
-                ? playlistSettings.value!.compatibleKeyOnly
-                : false
+              songsAreaState.compatibleKeyOnly = viewSettings.value?.compatibleKeyOnly ?? false
             } finally {
               applyingSettings = false
               restoringPlaylist = false
@@ -123,7 +167,12 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
   watch(
     () => songsAreaState.compatibleKeyOnly,
     (compatible) => {
-      if (applyingSettings || restoringPlaylist || !independentSettings.value) return
+      if (applyingSettings || restoringPlaylist) return
+      if (savedViewScope.value) {
+        persistSavedView()
+        return
+      }
+      if (!independentSettings.value) return
       store.updatePlaylist(
         libraryUuid.value,
         songsAreaState.songListUUID,
@@ -134,8 +183,39 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
     { flush: 'sync' }
   )
 
+  function persistSavedView(layout?: ISongsAreaColumn[]) {
+    const independent = independentSettings.value
+    store.updateSavedFilterView(
+      libraryUuid.value,
+      songsAreaState.songListUUID,
+      captureColumnFilters(columnData.value),
+      songsAreaState.compatibleKeyOnly,
+      runtime.setting.persistSongFilters,
+      independent ? layout : undefined
+    )
+    if (layout && !independent)
+      store.updateSavedFilterSharedColumns(layout, savedLayoutFamily.value)
+  }
+
   const persistColumnData = () => {
     if (restoringPlaylist || !params.shouldPersistToLocalStorage()) return
+    if (savedViewScope.value) {
+      const updated = applySavedColumnFilters(columnData.value, [], false)
+      const layoutChanged = JSON.stringify(updated) !== JSON.stringify(visibleSavedLayout.value)
+      let nextLayout: ISongsAreaColumn[] | undefined
+      if (layoutChanged) {
+        // 单歌单范围不显示来源列，仍保留它的布局。改用可见列排序时，清掉来源列的旧排序。
+        const hasVisibleSort = updated.some(({ order }) => !!order)
+        const defaults = savedLayout.value.map((column) =>
+          column.key === 'originalPlaylistPath' && hasVisibleSort
+            ? { ...column, order: undefined }
+            : column
+        )
+        nextLayout = normalizeSongColumns(updated, 'default', false, defaults)
+      }
+      persistSavedView(nextLayout)
+      return
+    }
     if (independentSettings.value) {
       store.updatePlaylist(
         libraryUuid.value,

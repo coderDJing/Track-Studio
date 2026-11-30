@@ -94,6 +94,9 @@ interface ISongInfo {
   memoryCues?: ISongMemoryCue[]
   mixOrder?: number
   mixtapeItemId?: string
+  mixtapeStartSec?: number
+  mixtapeOriginPlaylistUuid?: string
+  mixtapeOriginPathSnapshot?: string
   setItemId?: string
   analysisOnly?: boolean
   autoFilled?: boolean
@@ -110,6 +113,7 @@ interface ISongInfo {
   pioneerUsbSource?: import('../shared/pioneerUsbEditing').PioneerUsbSongSource
   deletedAtMs?: number
   originalPlaylistPath?: string | null
+  savedFilterSourceUuid?: string
   recycleBinSourceType?: string | null
   fileMissing?: boolean
   /** 网易云曲目 id；只有来自网易云库的行才有，用于下载/删除缓存等反向操作 */
@@ -230,6 +234,7 @@ type IRekordboxSourceLibraryType = RekordboxSourceLibraryType
 
 interface IRekordboxLibraryBrowserState {
   selectedSourceKey: string
+  usbUuid?: string
   selectedSourceName: string
   selectedSourceRootPath: string
   selectedSourceKind: RekordboxSourceKind | ''

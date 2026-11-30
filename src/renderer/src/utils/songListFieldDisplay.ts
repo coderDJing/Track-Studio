@@ -1,6 +1,7 @@
 import type { ISongInfo } from 'src/types/globals'
 import { getKeyDisplayText as formatKeyDisplayText } from '@shared/keyDisplay'
 import { summarizeSongBeatGridV2Bpm } from '@shared/songBeatGridMapV2'
+import { formatMixtapeChapterTimestamp } from '@shared/mixtapeChapterText'
 import {
   formatDeletedAtMs,
   formatTimestampMs,
@@ -50,6 +51,11 @@ export const getSongListFieldDisplayValue = (
   }
   if (colKey === 'originalPlaylistPath') {
     return getOriginalPlaylistDisplay(song)
+  }
+  if (colKey === 'mixtapeStartSec') {
+    return typeof song.mixtapeStartSec === 'number'
+      ? formatMixtapeChapterTimestamp(song.mixtapeStartSec)
+      : '—'
   }
   const raw = getSongListFieldRawValue(song, colKey)
   if (colKey === 'bpm') {
