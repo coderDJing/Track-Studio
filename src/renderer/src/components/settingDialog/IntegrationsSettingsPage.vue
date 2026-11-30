@@ -17,7 +17,7 @@ import BooleanSettingRow from './BooleanSettingRow.vue'
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
-const { runtime, setSetting, isWindowsPlatform } = ctx
+const { runtime, setSetting, isSettingVisible, isWindowsPlatform } = ctx
 
 const {
   neteaseQualityOptions,
@@ -61,7 +61,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
 
 <template>
   <SettingsPage page="integrations">
-    <IcloudLibrarySettings />
+    <IcloudLibrarySettings v-if="isSettingVisible('icloudLibraryIcon')" />
     <SettingsGroup title-key="settings.groups.netease">
       <BooleanSettingRow
         id="neteaseLibraryIcon"

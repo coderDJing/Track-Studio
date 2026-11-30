@@ -57,6 +57,7 @@ export type SettingId =
   | 'seratoTrackStorageDir'
   | 'traktorTrackStorageDir'
   | 'enableExplorerContextMenu'
+  | 'icloudLibraryIcon'
   | 'neteaseLibraryIcon'
   | 'neteaseQuality'
   | 'neteaseCache'
@@ -412,6 +413,13 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
   },
 
   // ── 集成与服务 ───────────────────────────────────────────────────────────
+  {
+    id: 'icloudLibraryIcon',
+    page: 'integrations',
+    labelKey: 'icloud.showIcon',
+    aliases: ['iCloud', '图标', 'icloud icon'],
+    platforms: ['darwin']
+  },
   {
     id: 'neteaseLibraryIcon',
     page: 'integrations',

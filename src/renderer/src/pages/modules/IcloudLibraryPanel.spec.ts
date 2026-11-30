@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 // @vitest-environment ./tests/vueClientEnvironment.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { assertIcloudMaskCss } from '../../../../../tests/assertIcloudMaskCss'
-import { watch, reactive, defineComponent, h, type Component, type PropType } from 'vue'
+import { watch, reactive, ref, defineComponent, h, type Component, type PropType } from 'vue'
 import { HostNode, renderer, nodes, text, flush, teleportBody } from '../../../../../tests/vueHost'
 import { icloudListPresentation } from '@renderer/utils/icloudListPresentation'
 import Panel from './IcloudLibraryPanel.vue'
@@ -11,6 +11,10 @@ import Entry from './IcloudLibraryEntry.vue'
 import FolderTree from './IcloudFolderTree.vue'
 import icloudIcon from '@renderer/assets/icloud.svg?asset'
 import IcloudSettings from '@renderer/components/settingDialog/IcloudLibrarySettings.vue'
+import {
+  settingDialogContextKey,
+  type SettingDialogContext
+} from '@renderer/components/settingDialog/context'
 import type { ISongInfo } from 'src/types/globals'
 import { ICLOUD_DRAG_MIME, parseIcloudDragPayload } from '@shared/icloudLibrary'
 import {
@@ -225,6 +229,14 @@ afterEach(() => {
 const mount = async (component: Component = Panel) => {
   const root = new HostNode('root')
   const app = renderer.createApp(component)
+  if (component === IcloudSettings) {
+    app.provide<Pick<SettingDialogContext, 'highlightedSettingId'>, symbol>(
+      settingDialogContextKey,
+      {
+        highlightedSettingId: ref('')
+      }
+    )
+  }
   app.mount(root)
   unmount = () => app.unmount()
   await flush()
