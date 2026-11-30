@@ -311,7 +311,7 @@ describe('External library browser adapter', () => {
       ]
     }
     const result = buildSeratoWaveformOverviews(seratoSnapshot, [
-      'c:/music/track.mp3',
+      process.platform === 'win32' ? 'c:/music/track.mp3' : 'C:/Music/Track.mp3',
       'C:/Music/Missing.mp3'
     ])
     expect(result[0].data).toMatchObject({ columnCount: 1, rowCount: 16 })

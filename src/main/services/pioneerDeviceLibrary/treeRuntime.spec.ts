@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import path from 'node:path'
 import { attachPioneerPlaylistRuntime } from './tree'
 import {
   readPioneerBeatGridsInWorker,
@@ -30,6 +31,7 @@ vi.mock('./workerPool', () => ({
   readPioneerPlaylistTreeInWorker: vi.fn()
 }))
 
+const fixtureRoot = process.platform === 'win32' ? 'E:\\' : '/Volumes/Fixture USB'
 const makeTrack = (): IPioneerPlaylistTrack => ({
   rowKey: 'pioneer:11:1:1',
   playlistId: 11,
@@ -41,7 +43,7 @@ const makeTrack = (): IPioneerPlaylistTrack => ({
   album: '',
   label: '',
   genre: '',
-  filePath: 'E:\\Contents\\1.mp3',
+  filePath: path.join(fixtureRoot, 'Contents', '1.mp3'),
   fileName: '1.mp3',
   fileFormat: 'MP3',
   container: 'MP3',
@@ -69,7 +71,7 @@ describe('strict cue runtime attachment', () => {
       })
       return { total: 1 }
     })
-    const result = await attachPioneerPlaylistRuntime('E:\\', [first, second], {
+    const result = await attachPioneerPlaylistRuntime(fixtureRoot, [first, second], {
       includeCues: true
     })
     expect(result.map(({ rowKey, hotCues }) => [rowKey, hotCues?.[0]?.sec])).toEqual([
@@ -80,7 +82,7 @@ describe('strict cue runtime attachment', () => {
   it('does not continue with grid hydration when the cue worker fails', async () => {
     vi.mocked(readPioneerCuesInWorker).mockRejectedValue(new Error('worker crashed'))
     await expect(
-      attachPioneerPlaylistRuntime('E:\\', [makeTrack()], {
+      attachPioneerPlaylistRuntime(fixtureRoot, [makeTrack()], {
         includeCues: true,
         requireCues: true
       })
@@ -93,7 +95,7 @@ describe('strict cue runtime attachment', () => {
       progress?.({ analyzeFilePath: paths[0], dump: { hotCues: [], memoryCues: [] } })
       return { total: 1 }
     })
-    const result = await attachPioneerPlaylistRuntime('E:\\', [makeTrack()], {
+    const result = await attachPioneerPlaylistRuntime(fixtureRoot, [makeTrack()], {
       includeCues: true,
       requireCues: true
     })
