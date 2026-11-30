@@ -10,10 +10,7 @@ import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import emitter from '../../utils/mitt'
 import { useDragSongs } from '@renderer/pages/modules/songsArea/composables/useDragSongs'
-import {
-  fetchAcoustIdClientKeyStatus,
-  hasConfiguredAcoustIdClientKey
-} from '@renderer/utils/acoustid'
+import { explainAcoustIdLookupBlock } from '@renderer/utils/acoustid'
 import { useLibraryItemEditing } from './useLibraryItemEditing'
 import { useLibraryContextMenu } from './useLibraryContextMenu'
 import { useLibraryDragAndDrop } from './useLibraryDragAndDrop'
@@ -58,22 +55,15 @@ const props = defineProps({
 const runtime = useRuntimeStore()
 const touchPlaylistDrag = createTouchLongPressDrag()
 const hasWarnedAcoustId = ref(false)
-const hasAcoustIdKey = async () => {
-  if (hasConfiguredAcoustIdClientKey(runtime.setting)) return true
-  const status = await fetchAcoustIdClientKeyStatus()
-  return status.hasEffectiveKey
-}
 const warnAcoustIdMissing = () => {
   if (hasWarnedAcoustId.value) return
   void (async () => {
-    if (await hasAcoustIdKey()) return
+    const lookupBlock = await explainAcoustIdLookupBlock()
+    if (!lookupBlock) return
     hasWarnedAcoustId.value = true
     void confirm({
       title: t('metadata.autoFillFingerprintHintTitle'),
-      content: [
-        t('metadata.autoFillFingerprintHintMissing'),
-        t('metadata.autoFillFingerprintHintGuide')
-      ],
+      content: lookupBlock,
       confirmShow: false
     })
   })()

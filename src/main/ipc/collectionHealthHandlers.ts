@@ -12,6 +12,12 @@ import {
   stopCollectionHealthScan
 } from '../services/collectionHealth/scan'
 import { unifyAlbumTags } from '../services/collectionHealth/actions'
+import {
+  applyCollectionHealthCovers,
+  cancelCollectionHealthCoverOp,
+  dropCollectionHealthCovers,
+  previewCollectionHealthCovers
+} from '../services/collectionHealth/coverLookup'
 import type {
   CollectionHealthCheck,
   CollectionHealthIgnoreToggleRequest,
@@ -20,6 +26,9 @@ import type {
   CollectionHealthRemoveTracksRequest,
   CollectionHealthStartRequest,
   CollectionHealthUnifyAlbumRequest,
+  CollectionHealthApplyCoversRequest,
+  CollectionHealthCoverPreviewRequest,
+  CollectionHealthDropCoversRequest,
   CollectionHealthTrackRef
 } from '../../shared/collectionHealth'
 import type { CoreLibraryName } from '../coreLibraries'
@@ -81,6 +90,7 @@ export function registerCollectionHealthHandlers() {
   })
 
   ipcMain.handle('collection-health:stop', (_e, payload?: { requestId?: number }) => {
+    cancelCollectionHealthCoverOp()
     stopCollectionHealthScan(typeof payload?.requestId === 'number' ? payload.requestId : undefined)
   })
 
@@ -167,6 +177,68 @@ export function registerCollectionHealthHandlers() {
           lastEmitAt = now
           emitProgress(progressId, 'collectionHealth.unifyAlbumProgress', done, total, done === 0)
         }
+      )
+    }
+  )
+
+  const emitThrottled = (progressId: string, titleKey: string) => {
+    let lastEmitAt = 0
+    return (done: number, total: number) => {
+      const now = Date.now()
+      if (done < total && now - lastEmitAt < 200) return
+      lastEmitAt = now
+      emitProgress(progressId, titleKey, done, total, done === 0)
+    }
+  }
+
+  ipcMain.handle(
+    'collection-health:preview-covers',
+    async (_e, payload?: CollectionHealthCoverPreviewRequest) => {
+      if (!payload || typeof payload.requestId !== 'number') return null
+      if (!Array.isArray(payload.tracks)) return null
+      const tracks = payload.tracks.filter(isValidRef)
+      if (!tracks.length) return null
+      const progressId = `collection_health_cover_preview_${payload.requestId}_${Date.now()}`
+      return await previewCollectionHealthCovers(
+        { requestId: payload.requestId, tracks },
+        emitThrottled(progressId, 'collectionHealth.coverLookupProgress')
+      )
+    }
+  )
+
+  ipcMain.handle(
+    'collection-health:apply-covers',
+    async (_e, payload?: CollectionHealthApplyCoversRequest) => {
+      if (!payload || typeof payload.requestId !== 'number') return null
+      if (isLibraryMergeMutationLocked()) return null
+      if (!Array.isArray(payload.covers)) return null
+      const covers = payload.covers.filter(
+        (item) =>
+          isValidRef(item) &&
+          typeof item.coverDataUrl === 'string' &&
+          item.coverDataUrl.startsWith('data:image/')
+      )
+      if (!covers.length) return null
+      const progressId = `collection_health_cover_apply_${payload.requestId}_${Date.now()}`
+      return await applyCollectionHealthCovers(
+        { requestId: payload.requestId, covers },
+        emitThrottled(progressId, 'collectionHealth.coverApplyProgress')
+      )
+    }
+  )
+
+  ipcMain.handle(
+    'collection-health:drop-covers',
+    async (_e, payload?: CollectionHealthDropCoversRequest) => {
+      if (!payload || typeof payload.requestId !== 'number') return null
+      if (isLibraryMergeMutationLocked()) return null
+      if (!Array.isArray(payload.tracks)) return null
+      const tracks = payload.tracks.filter(isValidRef)
+      if (!tracks.length) return null
+      const progressId = `collection_health_cover_drop_${payload.requestId}_${Date.now()}`
+      return await dropCollectionHealthCovers(
+        { requestId: payload.requestId, tracks },
+        emitThrottled(progressId, 'collectionHealth.coverUndoProgress')
       )
     }
   )

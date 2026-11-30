@@ -27,7 +27,7 @@
     "providerOk": "{source} {count} tracks",
     "loadFailed": "External recommendation query failed: {message}",
     "errorNoSeed": "No usable seed track was identified. Check title and artist, then retry.",
-    "errorAcoustIdMissing": "Audio identification is not enabled. Add a fingerprint key in Settings first.",
+    "errorAcoustIdMissing": "Audio identification is not enabled. Add your AcoustID user key in Settings first.",
     "errorNetwork": "External service connection failed. Retry later.",
     "errorTimeout": "External service timed out. Retry later.",
     "errorRateLimited": "External service received too many requests. Retry later.",

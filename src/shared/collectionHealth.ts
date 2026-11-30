@@ -59,10 +59,16 @@ export type CollectionHealthDuplicateTrack = {
   songListUuid: string
 }
 
+/** 声纹已相同。时长对齐可直接合并；差一两秒要先听；差过 3 秒视为不同版本。 */
+export type CollectionHealthDuplicateConfidence = 'sure' | 'likely' | 'versions'
+
 export type CollectionHealthDuplicateGroup = {
   kind: 'duplicateGroup'
   groupId: string
   tracks: CollectionHealthDuplicateTrack[]
+  confidence: CollectionHealthDuplicateConfidence
+  /** 组内可解析时长的极差（秒）。有曲目缺时长时为 null，并降为 likely。 */
+  durationSpreadSeconds: number | null
 }
 
 export type CollectionHealthCheckResult = {
@@ -145,4 +151,56 @@ export type CollectionHealthActionResponse = {
   snapshot: CollectionHealthSnapshot
   failed: CollectionHealthActionFailure[]
   updates?: CollectionHealthMetadataUpdate[]
+  /** 封面写入或撤销实际改到的曲目。 */
+  applied?: CollectionHealthTrackRef[]
+}
+
+export type CollectionHealthCoverProposal = {
+  listRoot: string
+  filePath: string
+  absolutePath: string
+  displayName: string
+  artist: string
+  method: 'fingerprint' | 'search'
+  releaseTitle: string
+  coverDataUrl: string
+}
+
+/** 这次没补上封面的原因。unmatched 是 Cover Art Archive 没有图，wav 是文件存不了封面，failed 是这次查询没完成。 */
+export type CollectionHealthCoverMissReason = 'unmatched' | 'wav' | 'failed'
+
+export type CollectionHealthCoverMiss = {
+  listRoot: string
+  filePath: string
+  displayName: string
+  artist: string
+  reason: CollectionHealthCoverMissReason
+}
+
+export type CollectionHealthCoverPreviewRequest = {
+  requestId: number
+  tracks: CollectionHealthTrackRef[]
+}
+
+/** 封面查找有没有用上 AcoustID。missing 是没密钥，invalid 是密钥被拒，unavailable 是声纹组件这次起不来。 */
+export type CollectionHealthAcoustIdStatus = 'ready' | 'missing' | 'invalid' | 'unavailable'
+
+export type CollectionHealthCoverPreviewResponse = {
+  cancelled: boolean
+  proposals: CollectionHealthCoverProposal[]
+  misses: CollectionHealthCoverMiss[]
+  unmatched: number
+  failed: number
+  skippedWav: number
+  acoustIdStatus: CollectionHealthAcoustIdStatus
+}
+
+export type CollectionHealthApplyCoversRequest = {
+  requestId: number
+  covers: Array<CollectionHealthTrackRef & { coverDataUrl: string }>
+}
+
+export type CollectionHealthDropCoversRequest = {
+  requestId: number
+  tracks: CollectionHealthTrackRef[]
 }

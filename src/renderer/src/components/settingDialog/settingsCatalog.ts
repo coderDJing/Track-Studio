@@ -52,7 +52,7 @@ export type SettingId =
   | 'autoFillSkipCompleted'
   | 'fingerprintMode'
   | 'scanFormats'
-  | 'acoustIdClientKey'
+  | 'acoustIdUserKey'
   | 'rekordboxDesktopTrackStorageDir'
   | 'seratoTrackStorageDir'
   | 'traktorTrackStorageDir'
@@ -438,10 +438,10 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     aliases: ['网易云歌单', '移除本地文件', '删除本地', 'playlist local files']
   },
   {
-    id: 'acoustIdClientKey',
+    id: 'acoustIdUserKey',
     page: 'integrations',
     labelKey: 'metadata.acoustidSettingTitle',
-    aliases: ['AcoustID', '声学指纹', '识别密钥', 'API key', 'acoustid']
+    aliases: ['AcoustID', '声学指纹', '个人密钥', 'API key', 'acoustid']
   },
   {
     id: 'rekordboxDesktopTrackStorageDir',

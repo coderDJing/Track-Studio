@@ -595,6 +595,19 @@ const openSettingsDialog = (target?: SettingsDialogTarget) => {
   activeDialog.value = 'settings'
 }
 
+const handleOpenSettingsRequest = (payload: unknown) => {
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    'settingId' in payload &&
+    (payload as { settingId?: unknown }).settingId === 'acoustIdUserKey'
+  ) {
+    openSettingsDialog({ page: 'integrations', settingId: 'acoustIdUserKey' })
+    return
+  }
+  openSettingsDialog()
+}
+
 const closeSettingsDialog = () => {
   activeDialog.value = ''
   settingsInitialPage.value = undefined
@@ -748,6 +761,7 @@ onMounted(() => {
     void window.electron.ipcRenderer.invoke('song-search:warmup').catch(() => {})
   }, 5000)
   emitter.on(MAIN_WINDOW_VOLUME_CHANGED_EVENT, handleMainWindowVolumeSync)
+  emitter.on('settings/open', handleOpenSettingsRequest)
   hotkeys('F1', 'windowGlobal', () => {
     openDialog('menu.visitGithub')
   })
@@ -860,6 +874,7 @@ onBeforeUnmount(() => {
     songSearchWarmupTimer = null
   }
   emitter.off(MAIN_WINDOW_VOLUME_CHANGED_EVENT, handleMainWindowVolumeSync)
+  emitter.off('settings/open', handleOpenSettingsRequest)
   window.removeEventListener('pointerdown', handleContextMenuPointerDownCapture, true)
   window.removeEventListener('pointerdown', handleMainWindowBrowseModeMenuPointerDown, true)
   window.removeEventListener('click', handleContextMenuClickCapture, true)

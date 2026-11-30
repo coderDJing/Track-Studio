@@ -3,12 +3,14 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
+import emitter from '@renderer/utils/mitt'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import CollectionHealthTrackList from './CollectionHealthTrackList.vue'
 import CollectionHealthAlbumPanel from './CollectionHealthAlbumPanel.vue'
 import CollectionHealthDuplicatePanel from './CollectionHealthDuplicatePanel.vue'
+import CollectionHealthCoverPreview from './CollectionHealthCoverPreview.vue'
 import { useCollectionHealthDialog } from './useCollectionHealthDialog'
 import type {
   CollectionHealthAlbumGroup,
@@ -46,8 +48,16 @@ const {
   ignoreTracks,
   locateTrack,
   editTrack,
-  autoFillCovers,
+  coverPreview,
+  coverUndo,
+  acoustIdStatus,
+  previewCovers,
+  closeCoverPreview,
+  applyCoverProposals,
+  undoCoverWrite,
+  ignoreCoverProposal,
   markGroupNotDuplicate,
+  mergeSureDuplicates,
   removeDuplicates,
   removeTrack,
   unifyAlbum
@@ -89,6 +99,21 @@ const ignoredTracks = computed<CollectionHealthTrackHit[]>(
 
 const noCoverAutoFillLabel = computed(() =>
   t('collectionHealth.noCover.autoFill', { count: noCoverRows.value.length })
+)
+
+const nextCheck = computed(() => {
+  const list = enabledChecks.value
+  const start = list.indexOf(activeCheck.value)
+  if (start < 0) return null
+  for (let offset = 1; offset < list.length; offset += 1) {
+    const check = list[(start + offset) % list.length]
+    if (checkCount(check) > 0) return check
+  }
+  return null
+})
+
+const showNextCheck = computed(
+  () => !coverPreview.value && checkCount(activeCheck.value) === 0 && nextCheck.value !== null
 )
 
 const onLowBitrateIgnore = (hit: CollectionHealthTrackHit) =>
@@ -134,6 +159,22 @@ const onRemoveTrack = (hit: CollectionHealthTrackHit) => {
 
 const closeDialog = () => {
   closeWithAnimation(() => emits('close'))
+}
+
+const acoustIdNotice = computed(() => {
+  if (acoustIdStatus.value === 'missing') return t('collectionHealth.noCover.missingKey')
+  if (acoustIdStatus.value === 'invalid') return t('collectionHealth.noCover.invalidKey')
+  if (acoustIdStatus.value === 'unavailable') return t('collectionHealth.noCover.unavailableKey')
+  return ''
+})
+
+const canConfigureAcoustId = computed(
+  () => acoustIdStatus.value === 'missing' || acoustIdStatus.value === 'invalid'
+)
+
+const openAcoustIdSettings = () => {
+  emitter.emit('settings/open', { page: 'integrations', settingId: 'acoustIdUserKey' })
+  closeDialog()
 }
 
 const onLocate = (hit: CollectionHealthTrackHit) => {
@@ -212,16 +253,35 @@ onUnmounted(() => {
               />
               <span class="toolbar-hint">{{ t('collectionHealth.lowBitrate.hint') }}</span>
             </div>
-            <div v-else-if="activeCheck === 'noCover'" class="panel-toolbar">
+            <div v-else-if="activeCheck === 'noCover' && !coverPreview" class="panel-toolbar">
               <button
                 type="button"
                 class="toolbar-button"
                 :disabled="!noCoverRows.length"
-                @click="autoFillCovers(noCoverRows)"
+                @click="previewCovers(noCoverRows)"
               >
                 {{ noCoverAutoFillLabel }}
               </button>
+              <button
+                v-if="coverUndo.length"
+                type="button"
+                class="toolbar-button"
+                @click="undoCoverWrite"
+              >
+                {{ t('collectionHealth.noCover.undo', { count: coverUndo.length }) }}
+              </button>
               <span class="toolbar-hint">{{ t('collectionHealth.noCover.hint') }}</span>
+              <div v-if="acoustIdNotice" class="key-notice">
+                <span>{{ acoustIdNotice }}</span>
+                <button
+                  v-if="canConfigureAcoustId"
+                  type="button"
+                  class="key-notice-action"
+                  @click="openAcoustIdSettings"
+                >
+                  {{ t('collectionHealth.noCover.configureKey') }}
+                </button>
+              </div>
             </div>
             <div v-else-if="activeCheck === 'albumTags'" class="panel-toolbar">
               <span class="toolbar-hint">{{ t('collectionHealth.album.hint') }}</span>
@@ -242,6 +302,14 @@ onUnmounted(() => {
               @ignore="onLowBitrateIgnore"
               @restore="onRestore('lowBitrate', $event)"
             />
+            <CollectionHealthCoverPreview
+              v-else-if="activeCheck === 'noCover' && coverPreview"
+              :preview="coverPreview"
+              @close="closeCoverPreview"
+              @apply="applyCoverProposals"
+              @ignore="ignoreCoverProposal"
+              @configure="openAcoustIdSettings"
+            />
             <CollectionHealthTrackList
               v-else-if="activeCheck === 'noCover'"
               check="noCover"
@@ -251,7 +319,7 @@ onUnmounted(() => {
               @locate="onLocate"
               @edit="editTrack"
               @remove="onRemoveTrack"
-              @autofill="autoFillCovers"
+              @autofill="previewCovers"
               @ignore="onNoCoverIgnore"
               @restore="onRestore('noCover', $event)"
             />
@@ -271,6 +339,7 @@ onUnmounted(() => {
               :groups="duplicateGroups"
               :ignored="ignoredTracks"
               @remove="onRemoveDuplicates"
+              @merge-sure="mergeSureDuplicates"
               @mark="markGroupNotDuplicate"
               @locate="onLocate"
               @edit="editTrack"
@@ -292,6 +361,9 @@ onUnmounted(() => {
         </bubbleBoxTrigger>
         <div class="footer-actions">
           <span v-if="actionBusy" class="busy-text">{{ t('collectionHealth.busy') }}</span>
+          <div v-if="showNextCheck && nextCheck" class="button" @click="activeCheck = nextCheck">
+            {{ t('collectionHealth.nextCheck', { name: checkLabels[nextCheck] }) }}
+          </div>
           <div class="button" @click="startScan">{{ t('collectionHealth.refresh') }}</div>
           <div class="button" @click="closeDialog">{{ t('common.close') }}</div>
         </div>
@@ -447,6 +519,25 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--text-weak);
   min-width: 0;
+}
+.key-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--warning-text);
+}
+.key-notice-action {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
 }
 .toolbar-button {
   appearance: none;

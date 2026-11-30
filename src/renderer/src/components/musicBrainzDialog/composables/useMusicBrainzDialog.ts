@@ -3,8 +3,9 @@ import { t } from '@renderer/utils/translate'
 import hotkeys from 'hotkeys-js'
 import utils from '@renderer/utils/utils'
 import {
-  fetchAcoustIdClientKeyStatus,
-  hasConfiguredAcoustIdClientKey,
+  ACOUSTID_USER_KEY_LOGIN_URL,
+  fetchAcoustIdKeyStatus,
+  hasConfiguredAcoustIdUserKey,
   mapAcoustIdClientError
 } from '@renderer/utils/acoustid'
 import { v4 as uuidV4 } from 'uuid'
@@ -114,21 +115,18 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   const acoustIdKeyError = ref('')
   const savingAcoustIdKey = ref(false)
   const pendingFingerprintAfterKey = ref(false)
-  const hasDevAcoustIdKey = ref(false)
+  const appKeyAvailable = ref(true)
+  const userKeyAvailable = ref(false)
   const acoustIdKeyStatusLoaded = ref(false)
-  const hasConfiguredAcoustIdKey = computed(() => hasConfiguredAcoustIdClientKey(runtime.setting))
+  const hasConfiguredAcoustIdKey = computed(() => hasConfiguredAcoustIdUserKey(runtime.setting))
   const hasAcoustIdKey = computed(() => {
-    return hasConfiguredAcoustIdKey.value || hasDevAcoustIdKey.value
+    return (hasConfiguredAcoustIdKey.value || userKeyAvailable.value) && appKeyAvailable.value
   })
 
   async function refreshAcoustIdKeyStatus(): Promise<boolean> {
-    if (hasConfiguredAcoustIdKey.value) {
-      hasDevAcoustIdKey.value = false
-      acoustIdKeyStatusLoaded.value = true
-      return true
-    }
-    const status = await fetchAcoustIdClientKeyStatus()
-    hasDevAcoustIdKey.value = status.source === 'dev-env' && status.hasEffectiveKey
+    const status = await fetchAcoustIdKeyStatus()
+    appKeyAvailable.value = status.hasAppKey
+    userKeyAvailable.value = status.hasUserKey
     acoustIdKeyStatusLoaded.value = true
     return status.hasEffectiveKey
   }
@@ -136,14 +134,13 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   watch(hasAcoustIdKey, (val) => {
     if (val) {
       showAcoustIdPanel.value = false
-      acoustIdKeyInput.value = runtime.setting?.acoustIdClientKey || ''
+      acoustIdKeyInput.value = runtime.setting?.acoustIdUserKey || ''
       acoustIdKeyError.value = ''
     }
   })
 
   watch(hasConfiguredAcoustIdKey, (val) => {
     if (val) {
-      hasDevAcoustIdKey.value = false
       acoustIdKeyStatusLoaded.value = true
     } else {
       void refreshAcoustIdKeyStatus()
@@ -258,8 +255,12 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       case 'MUSICBRAINZ_EMPTY_QUERY':
         return t('metadata.musicbrainzNeedKeyword')
       case 'ACOUSTID_CLIENT_MISSING':
+      case 'ACOUSTID_USER_KEY_MISSING':
         return t('metadata.musicbrainzAcoustIdClientMissing')
+      case 'ACOUSTID_APP_KEY_MISSING':
+        return t('metadata.acoustidAppKeyMissing')
       case 'ACOUSTID_CLIENT_INVALID':
+      case 'ACOUSTID_USER_KEY_INVALID':
         return t('metadata.acoustidKeyInvalid')
       case 'ACOUSTID_CHROMAPRINT_UNAVAILABLE':
         return t('metadata.musicbrainzAcoustIdToolMissing')
@@ -289,7 +290,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     if (hasAcoustIdKey.value) return true
     if (!acoustIdKeyStatusLoaded.value && (await refreshAcoustIdKeyStatus())) return true
     pendingFingerprintAfterKey.value = triggerMatch
-    acoustIdKeyInput.value = runtime.setting?.acoustIdClientKey || ''
+    acoustIdKeyInput.value = runtime.setting?.acoustIdUserKey || ''
     acoustIdKeyError.value = ''
     showAcoustIdPanel.value = true
     return false
@@ -297,7 +298,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
 
   function openAcoustIdPanelManually() {
     pendingFingerprintAfterKey.value = false
-    acoustIdKeyInput.value = runtime.setting?.acoustIdClientKey || ''
+    acoustIdKeyInput.value = runtime.setting?.acoustIdUserKey || ''
     acoustIdKeyError.value = ''
     showAcoustIdPanel.value = true
   }
@@ -320,7 +321,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     savingAcoustIdKey.value = true
     try {
       await window.electron.ipcRenderer.invoke('acoustid:validateClientKey', value)
-      runtime.setting.acoustIdClientKey = value
+      runtime.setting.acoustIdUserKey = value
       await persistRuntimeSetting()
       showAcoustIdPanel.value = false
       if (pendingFingerprintAfterKey.value) {
@@ -342,7 +343,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   function openAcoustIdRegister() {
-    window.electron.ipcRenderer.send('openLocalBrowser', 'https://acoustid.org/new-application')
+    window.electron.ipcRenderer.send('openLocalBrowser', ACOUSTID_USER_KEY_LOGIN_URL)
   }
 
   function triggerFingerprintMatch() {

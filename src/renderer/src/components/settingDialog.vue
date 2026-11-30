@@ -53,8 +53,10 @@ const highlightedSettingId = ref<SettingId | ''>('')
 const recentSettingIds = ref<SettingId[]>(loadRecentSettingIds())
 const sidebarRef = ref<InstanceType<typeof SettingsSidebar> | null>(null)
 const contentTop = ref<HTMLElement | null>(null)
+const contentScrollRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
 
 let highlightTimer: number | null = null
+let pendingScrollId: SettingId | null = null
 
 function loadRecentSettingIds(): SettingId[] {
   try {
@@ -140,9 +142,20 @@ const handleSearchEscape = () => {
   cancel()
 }
 
+const settingsViewport = () => {
+  const viewport = contentScrollRef.value?.osInstance()?.elements().viewport
+  return viewport instanceof HTMLElement ? viewport : null
+}
+
 const scrollToContentTop = () => {
+  pendingScrollId = null
   void nextTick(() => {
     window.requestAnimationFrame(() => {
+      const viewport = settingsViewport()
+      if (viewport) {
+        viewport.scrollTop = 0
+        return
+      }
       contentTop.value?.scrollIntoView({ block: 'start' })
     })
   })
@@ -152,6 +165,46 @@ const openPage = (page: SettingsPageId) => {
   activePage.value = page
   searchQuery.value = ''
   scrollToContentTop()
+}
+
+// 设置页滚动条是延迟初始化的。直接 scrollIntoView 会滚在它接管之前，随后被重置回顶部。
+const scrollSettingAnchorIntoView = (settingId: SettingId) => {
+  const viewport = settingsViewport()
+  const element = document.querySelector(`[data-setting-id="${settingId}"]`)
+  if (!viewport || !(element instanceof HTMLElement) || viewport.clientHeight <= 0) return false
+  const hostRect = viewport.getBoundingClientRect()
+  if (!viewport.offsetHeight || !hostRect.height) return false
+  const field = element.querySelector('input.settings-text-input, textarea')
+  const anchor = field instanceof HTMLElement ? field : element
+  const scale = hostRect.height / viewport.offsetHeight
+  const anchorRect = anchor.getBoundingClientRect()
+  const anchorCenter = (anchorRect.top + anchorRect.bottom) / 2
+  const visibleCenter = hostRect.top + (viewport.clientHeight * scale) / 2
+  viewport.scrollTop += (anchorCenter - visibleCenter) / scale
+  if (field instanceof HTMLElement) field.focus({ preventScroll: true })
+  return true
+}
+
+const scheduleScrollToSetting = (settingId: SettingId) => {
+  pendingScrollId = settingId
+  const attempt = (remaining: number) => {
+    if (pendingScrollId !== settingId) return
+    if (scrollSettingAnchorIntoView(settingId)) {
+      highlightSetting(settingId)
+      pendingScrollId = null
+      return
+    }
+    if (remaining <= 0) return
+    window.requestAnimationFrame(() => attempt(remaining - 1))
+  }
+  void nextTick(() => {
+    window.requestAnimationFrame(() => attempt(40))
+  })
+}
+
+const retryPendingSettingScroll = () => {
+  if (!pendingScrollId) return
+  scheduleScrollToSetting(pendingScrollId)
 }
 
 const highlightSetting = (settingId: SettingId) => {
@@ -175,14 +228,7 @@ const navigateToSetting = (settingId: SettingId) => {
 
   activePage.value = meta.page
   searchQuery.value = ''
-  highlightSetting(targetId)
-
-  void nextTick(() => {
-    window.requestAnimationFrame(() => {
-      const element = document.querySelector(`[data-setting-id="${targetId}"]`)
-      element?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    })
-  })
+  scheduleScrollToSetting(targetId)
 }
 
 const pageComponents = {
@@ -257,6 +303,7 @@ provide(settingDialogContextKey, settingDialogContext)
         />
 
         <OverlayScrollbarsComponent
+          ref="contentScrollRef"
           :options="{
             scrollbars: {
               autoHide: 'leave' as const,
@@ -271,6 +318,7 @@ provide(settingDialogContextKey, settingDialogContext)
           element="div"
           class="settings-content"
           defer
+          @os-initialized="retryPendingSettingScroll"
         >
           <div ref="contentTop" class="settings-content__top"></div>
           <SettingsSearchResults

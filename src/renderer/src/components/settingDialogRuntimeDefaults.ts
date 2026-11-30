@@ -97,6 +97,9 @@ export const ensureSettingDialogRuntimeDefaults = (runtime: SettingDialogRuntime
   if (runtime.setting.acoustIdClientKey === undefined) {
     runtime.setting.acoustIdClientKey = ''
   }
+  if (runtime.setting.acoustIdUserKey === undefined) {
+    runtime.setting.acoustIdUserKey = ''
+  }
   if (runtime.setting.autoFillSkipCompleted === undefined) {
     runtime.setting.autoFillSkipCompleted = true
   }

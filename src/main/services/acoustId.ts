@@ -1,5 +1,4 @@
 import { app } from 'electron'
-import { is } from '@electron-toolkit/utils'
 import path = require('path')
 import fs = require('fs-extra')
 import { createHash } from 'crypto'
@@ -20,7 +19,6 @@ const CACHE_TTL = 7 * 24 * 60 * 60 * 1000
 const CACHE_FILE_NAME = 'fingerprintCache.json'
 const LOOKUP_URL = 'https://api.acoustid.org/v2/lookup'
 const VALIDATION_TRACK_ID = '889584fb-b962-4601-9d10-252e07310713'
-const DEV_CLIENT_KEY_ENV = 'FRKB_ACOUSTID_CLIENT_KEY'
 // NOTE: meta 参数使用空格分隔，URLSearchParams 会将空格编码为 '+'，符合 AcoustID 要求
 const LOOKUP_META = 'recordings releasegroups releases tracks'
 
@@ -35,10 +33,10 @@ type ErrorLike = {
   name?: unknown
 }
 
-export type AcoustIdClientKeyStatus = {
-  hasConfiguredKey: boolean
+export type AcoustIdKeyStatus = {
+  hasAppKey: boolean
+  hasUserKey: boolean
   hasEffectiveKey: boolean
-  source: 'setting' | 'dev-env' | ''
 }
 
 async function ensureProxyInitialized(): Promise<void> {
@@ -207,49 +205,47 @@ let requestProcessing = false
 const MIN_LOOKUP_INTERVAL = 400
 let currentLookupAbort: AbortController | null = null
 
-function readConfiguredAcoustIdClientKey(): string {
-  const fromSetting = store.settingConfig?.acoustIdClientKey
+function readBundledAcoustIdAppKey(): string {
+  return String(process.env.FRKB_ACOUSTID_APP_KEY || '').trim()
+}
+
+function readConfiguredAcoustIdUserKey(): string {
+  const fromSetting = store.settingConfig?.acoustIdUserKey
   if (typeof fromSetting === 'string') {
     const trimmed = fromSetting.trim()
     if (trimmed) return trimmed
   }
-  return ''
+  // 本地 .env 的自用个人密钥。设置里填了就以设置为准；发布包没有这一行。
+  return String(process.env.FRKB_ACOUSTID_USER_KEY || '').trim()
 }
 
-function readDevAcoustIdClientKey(): string {
-  if (!is.dev) return ''
-  return String(process.env[DEV_CLIENT_KEY_ENV] || '').trim()
-}
-
-export function getAcoustIdClientKeyStatus(): AcoustIdClientKeyStatus {
-  const configuredKey = readConfiguredAcoustIdClientKey()
-  if (configuredKey) {
-    return {
-      hasConfiguredKey: true,
-      hasEffectiveKey: true,
-      source: 'setting'
-    }
-  }
-  const devKey = readDevAcoustIdClientKey()
+export function getAcoustIdKeyStatus(): AcoustIdKeyStatus {
+  const hasAppKey = readBundledAcoustIdAppKey().length > 0
+  const hasUserKey = readConfiguredAcoustIdUserKey().length > 0
   return {
-    hasConfiguredKey: false,
-    hasEffectiveKey: devKey.length > 0,
-    source: devKey ? 'dev-env' : ''
+    hasAppKey,
+    hasUserKey,
+    hasEffectiveKey: hasAppKey && hasUserKey
   }
 }
 
-export function hasEffectiveAcoustIdClientKey(): boolean {
-  return getAcoustIdClientKeyStatus().hasEffectiveKey
-}
-
-function resolveAcoustIdClientKey(): string {
-  return readConfiguredAcoustIdClientKey() || readDevAcoustIdClientKey()
+export function hasEffectiveAcoustIdLookup(): boolean {
+  return getAcoustIdKeyStatus().hasEffectiveKey
 }
 
 function isInvalidClientError(message?: string) {
   if (!message) return false
   const lower = String(message).toLowerCase()
   return lower.includes('invalid') && lower.includes('client')
+}
+
+function isInvalidUserKeyError(message?: string, code?: number | string) {
+  if (String(code) === '4') return !isInvalidClientError(message)
+  if (!message) return false
+  const lower = String(message).toLowerCase()
+  if (!lower.includes('invalid')) return false
+  if (lower.includes('client')) return false
+  return lower.includes('user') || lower.includes('api key')
 }
 
 function scheduleLookup<T>(fn: () => Promise<T>): Promise<T> {
@@ -281,9 +277,13 @@ async function lookupAcoustId(
   duration: number
 ): Promise<AcoustIdLookupResponse> {
   await ensureProxyInitialized()
-  const clientKey = resolveAcoustIdClientKey()
-  if (!clientKey) {
-    throw new Error('ACOUSTID_CLIENT_MISSING')
+  const appKey = readBundledAcoustIdAppKey()
+  if (!appKey) {
+    throw new Error('ACOUSTID_APP_KEY_MISSING')
+  }
+  const userKey = readConfiguredAcoustIdUserKey()
+  if (!userKey) {
+    throw new Error('ACOUSTID_USER_KEY_MISSING')
   }
   return scheduleLookup(async () => {
     const controller = new AbortController()
@@ -295,7 +295,8 @@ async function lookupAcoustId(
     }, LOOKUP_TIMEOUT)
     try {
       const body = new URLSearchParams({
-        client: clientKey,
+        client: appKey,
+        user: userKey,
         duration: String(Math.round(duration)),
         fingerprint,
         meta: LOOKUP_META
@@ -305,14 +306,16 @@ async function lookupAcoustId(
         body,
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': buildProductUserAgent(app.getVersion())
+          'User-Agent': buildProductUserAgent(app.getVersion()),
+          'Acoustid-App-Key': appKey,
+          'Acoustid-User-Key': userKey
         },
         signal: controller.signal
       }
       if (proxyDispatcher) init.dispatcher = proxyDispatcher
       const res = await undiciFetch(LOOKUP_URL, init)
       if (res.status === 429) throw new Error('ACOUSTID_RATE_LIMITED')
-      if (res.status === 401 || res.status === 403) throw new Error('ACOUSTID_CLIENT_INVALID')
+      if (res.status === 401 || res.status === 403) throw new Error('ACOUSTID_USER_KEY_INVALID')
       if (!res.ok) throw new Error(`ACOUSTID_HTTP_${res.status}`)
       return (await res.json()) as AcoustIdLookupResponse
     } catch (err: unknown) {
@@ -478,7 +481,10 @@ export async function matchTrackWithAcoustId(
   if (response?.status === 'error') {
     const message = response?.error?.message || ''
     if (isInvalidClientError(message)) {
-      throw new Error('ACOUSTID_CLIENT_INVALID')
+      throw new Error('ACOUSTID_APP_KEY_MISSING')
+    }
+    if (isInvalidUserKeyError(message, response?.error?.code)) {
+      throw new Error('ACOUSTID_USER_KEY_INVALID')
     }
     throw new Error(`ACOUSTID_LOOKUP_FAILED:${message}`)
   }
@@ -497,11 +503,15 @@ export function cancelAcoustIdRequests() {
   }
 }
 
-export async function validateAcoustIdClientKeyValue(clientKey: string): Promise<void> {
+export async function validateAcoustIdUserKeyValue(userKey: string): Promise<void> {
   await ensureProxyInitialized()
-  const trimmed = typeof clientKey === 'string' ? clientKey.trim() : ''
+  const appKey = readBundledAcoustIdAppKey()
+  if (!appKey) {
+    throw new Error('ACOUSTID_APP_KEY_MISSING')
+  }
+  const trimmed = typeof userKey === 'string' ? userKey.trim() : ''
   if (!trimmed) {
-    throw new Error('ACOUSTID_CLIENT_MISSING')
+    throw new Error('ACOUSTID_USER_KEY_MISSING')
   }
   const controller = new AbortController()
   let abortedByTimeout = false
@@ -511,7 +521,8 @@ export async function validateAcoustIdClientKeyValue(clientKey: string): Promise
   }, LOOKUP_TIMEOUT)
   try {
     const body = new URLSearchParams({
-      client: trimmed,
+      client: appKey,
+      user: trimmed,
       trackid: VALIDATION_TRACK_ID,
       meta: 'recordings'
     })
@@ -520,20 +531,25 @@ export async function validateAcoustIdClientKeyValue(clientKey: string): Promise
       body,
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': buildProductUserAgent(app.getVersion())
+        'User-Agent': buildProductUserAgent(app.getVersion()),
+        'Acoustid-App-Key': appKey,
+        'Acoustid-User-Key': trimmed
       },
       signal: controller.signal
     }
     if (proxyDispatcher) init.dispatcher = proxyDispatcher
     const res = await undiciFetch(LOOKUP_URL, init)
     if (res.status === 429) throw new Error('ACOUSTID_RATE_LIMITED')
-    if (res.status === 401 || res.status === 403) throw new Error('ACOUSTID_CLIENT_INVALID')
+    if (res.status === 401 || res.status === 403) throw new Error('ACOUSTID_USER_KEY_INVALID')
     if (!res.ok) throw new Error(`ACOUSTID_HTTP_${res.status}`)
     const json = (await res.json()) as AcoustIdLookupResponse
     if (json?.status === 'error') {
       const message = json?.error?.message || ''
       if (isInvalidClientError(message)) {
-        throw new Error('ACOUSTID_CLIENT_INVALID')
+        throw new Error('ACOUSTID_APP_KEY_MISSING')
+      }
+      if (isInvalidUserKeyError(message, json?.error?.code)) {
+        throw new Error('ACOUSTID_USER_KEY_INVALID')
       }
       throw new Error(`ACOUSTID_LOOKUP_FAILED:${message}`)
     }

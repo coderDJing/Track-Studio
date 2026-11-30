@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -33,8 +33,14 @@ const {
   clearNeteasePreviewCache
 } = useNeteaseSettings(runtime, setSetting)
 
-const { acoustIdKeyValidating, acoustIdKeyErrorText, openAcoustIdSite, handleAcoustIdKeyBlur } =
-  useAcoustIdKey(runtime, setSetting)
+const {
+  acoustIdKeyValidating,
+  acoustIdKeyErrorText,
+  acoustIdHasAppKey,
+  openAcoustIdSite,
+  handleAcoustIdKeyBlur
+} = useAcoustIdKey(runtime, setSetting)
+const acoustIdStepsOpen = ref(false)
 
 const {
   rekordboxDesktopTrackStorageDirText,
@@ -123,30 +129,49 @@ const enableExplorerContextMenuModel = computed<boolean>({
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.metadataRecognition">
-      <SettingRow id="acoustIdClientKey" stacked>
+      <SettingRow id="acoustIdUserKey" stacked>
         <div class="settings-hint settings-hint--first">
-          {{ t('metadata.acoustidSettingDesc1') }}
+          {{ t('metadata.acoustidSettingSummary') }}
         </div>
-        <div class="settings-hint">{{ t('metadata.acoustidSettingDesc2') }}</div>
-        <div class="settings-hint">{{ t('metadata.acoustidSettingDesc3') }}</div>
+        <div class="settings-button-row">
+          <button type="button" class="settings-inline-button" @click="openAcoustIdSite">
+            {{ t('metadata.acoustidSettingOpenLink') }}
+          </button>
+          <button
+            type="button"
+            class="settings-inline-button"
+            @click="acoustIdStepsOpen = !acoustIdStepsOpen"
+          >
+            {{
+              acoustIdStepsOpen
+                ? t('metadata.acoustidSettingStepsHide')
+                : t('metadata.acoustidSettingSteps')
+            }}
+          </button>
+        </div>
+        <template v-if="acoustIdStepsOpen">
+          <div class="settings-hint">{{ t('metadata.acoustidSettingDesc1') }}</div>
+          <div class="settings-hint">{{ t('metadata.acoustidSettingDesc2') }}</div>
+          <div class="settings-hint">{{ t('metadata.acoustidSettingDesc3') }}</div>
+        </template>
         <div class="settings-acoustid-row">
           <input
-            v-model="runtime.setting.acoustIdClientKey"
+            v-model="runtime.setting.acoustIdUserKey"
             class="settings-text-input"
             :class="{ 'settings-text-input--invalid': acoustIdKeyErrorText }"
             :placeholder="t('metadata.acoustidSettingPlaceholder')"
             :disabled="acoustIdKeyValidating"
             @blur="handleAcoustIdKeyBlur"
           />
-          <button type="button" class="settings-inline-button" @click="openAcoustIdSite">
-            {{ t('metadata.acoustidSettingOpenLink') }}
-          </button>
         </div>
         <div v-if="acoustIdKeyValidating" class="settings-hint">
           {{ t('metadata.acoustidKeyValidating') }}
         </div>
         <div v-else-if="acoustIdKeyErrorText" class="settings-error-text">
           {{ acoustIdKeyErrorText }}
+        </div>
+        <div v-if="!acoustIdHasAppKey" class="settings-hint">
+          {{ t('metadata.acoustidAppKeyMissing') }}
         </div>
         <div class="settings-hint">{{ t('metadata.acoustidSettingRateHint') }}</div>
       </SettingRow>

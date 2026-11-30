@@ -157,6 +157,7 @@ const defaultSettings = {
   pendingWhatsNewForVersion: '',
   lastRunAppVersion: '',
   acoustIdClientKey: '',
+  acoustIdUserKey: '',
   autoFillSkipCompleted: true,
   userGuideDismissedSteps: [],
   showIcloudLibraryIcon: true,
@@ -231,6 +232,9 @@ export function loadInitialSettings(options: LoadSettingsOptions): ISettingConfi
 
   if (typeof finalSettings.acoustIdClientKey !== 'string') {
     finalSettings.acoustIdClientKey = ''
+  }
+  if (typeof finalSettings.acoustIdUserKey !== 'string') {
+    finalSettings.acoustIdUserKey = ''
   }
 
   const audience = sanitizeUserGuideAudience(

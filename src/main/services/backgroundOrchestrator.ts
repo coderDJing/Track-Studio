@@ -7,6 +7,8 @@ type BackgroundTaskRequest = {
   category: BackgroundTaskCategory
   trigger: string
   requestedAt: number
+  /** 用户正在等结果时立即跑，不等系统空闲。空闲任务仍让路给它。 */
+  immediate: boolean
   run: () => Promise<void>
 }
 
@@ -78,23 +80,24 @@ export const interruptBackgroundTaskExecution = async (): Promise<() => void> =>
   return resume
 }
 
+const preferRequest = (
+  candidate: BackgroundTaskRequest,
+  current: BackgroundTaskRequest
+): boolean => {
+  if (candidate.immediate !== current.immediate) return candidate.immediate
+  const candidatePriority = CATEGORY_PRIORITY[candidate.category] || 0
+  const currentPriority = CATEGORY_PRIORITY[current.category] || 0
+  if (candidatePriority !== currentPriority) return candidatePriority > currentPriority
+  return candidate.requestedAt < current.requestedAt
+}
+
 const pickNextRequest = (): BackgroundTaskRequest | null => {
   if (pendingRequestMap.size === 0) return null
+  const idleAllowed = getBackgroundIdleSnapshot().allowed
   let next: BackgroundTaskRequest | null = null
   for (const request of pendingRequestMap.values()) {
-    if (!next) {
-      next = request
-      continue
-    }
-    const currentPriority = CATEGORY_PRIORITY[request.category] || 0
-    const nextPriority = CATEGORY_PRIORITY[next.category] || 0
-    if (currentPriority > nextPriority) {
-      next = request
-      continue
-    }
-    if (currentPriority === nextPriority && request.requestedAt < next.requestedAt) {
-      next = request
-    }
+    if (!request.immediate && !idleAllowed) continue
+    if (!next || preferRequest(request, next)) next = request
   }
   return next
 }
@@ -130,10 +133,6 @@ const flushPendingRequests = async () => {
     while (true) {
       if (runningState) return
       if (pendingRequestMap.size === 0) return
-      const idleSnapshot = getBackgroundIdleSnapshot()
-      if (!idleSnapshot.allowed) {
-        return
-      }
       const nextRequest = pickNextRequest()
       if (!nextRequest) return
       pendingRequestMap.delete(nextRequest.category)
@@ -165,6 +164,7 @@ export const requestBackgroundTaskExecution = (params: {
   category: BackgroundTaskCategory
   run: () => Promise<void> | void
   trigger?: string
+  immediate?: boolean
 }) => {
   if (!started) {
     return
@@ -174,6 +174,7 @@ export const requestBackgroundTaskExecution = (params: {
     category,
     trigger: String(params.trigger || 'manual'),
     requestedAt: Date.now(),
+    immediate: params.immediate === true,
     run: async () => {
       await Promise.resolve(params.run())
     }

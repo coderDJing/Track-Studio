@@ -17,7 +17,7 @@ import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import emitter from '@renderer/utils/mitt'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
 import { invokeMetadataAutoFill } from '@renderer/utils/metadataAutoFill'
-import { hasEffectiveAcoustIdKey } from '@renderer/utils/acoustid'
+import { explainAcoustIdLookupBlock } from '@renderer/utils/acoustid'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { startAudioConvertFromFiles } from '@renderer/utils/audioConvertActions'
 import {
@@ -177,14 +177,12 @@ export function useSongItemContextMenu(
   const warnAcoustIdMissing = () => {
     if (hasWarnedMissingAcoustId.value) return
     void (async () => {
-      if (await hasEffectiveAcoustIdKey(runtime.setting)) return
+      const lookupBlock = await explainAcoustIdLookupBlock()
+      if (!lookupBlock) return
       hasWarnedMissingAcoustId.value = true
       void confirm({
         title: t('metadata.autoFillFingerprintHintTitle'),
-        content: [
-          t('metadata.autoFillFingerprintHintMissing'),
-          t('metadata.autoFillFingerprintHintGuide')
-        ],
+        content: lookupBlock,
         confirmShow: false
       })
     })()

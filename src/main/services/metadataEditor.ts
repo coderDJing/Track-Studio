@@ -388,7 +388,8 @@ export async function updateTrackMetadata(
       payload.filePath = targetPath
     }
 
-    const coverDataUrl = payload.coverDataUrl
+    const dropCover = payload.dropCover === true
+    const coverDataUrl = dropCover ? undefined : payload.coverDataUrl
     // WAV 不写入封面，避免因封面编码器缺失导致整体失败
     const coverAllowed =
       typeof coverDataUrl === 'string' && coverDataUrl !== '' && lowerExt !== '.wav'
@@ -441,8 +442,9 @@ export async function updateTrackMetadata(
       }
     } catch {}
 
-    // 如果没有提供新的封面但原文件包含封面，尝试从备份恢复
-    if (!payload.coverDataUrl && originalMetadata && lowerExt !== '.wav') {
+    // 如果没有提供新的封面但原文件包含封面，尝试从备份恢复。
+    // dropCover 是明确去掉封面，不能把刚读到的图再嵌回去。
+    if (!dropCover && !payload.coverDataUrl && originalMetadata && lowerExt !== '.wav') {
       try {
         const originalCover = (await import('music-metadata')).selectCover(
           originalMetadata.common?.picture

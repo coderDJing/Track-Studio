@@ -1,48 +1,62 @@
 import { t } from './translate'
 
-export type AcoustIdClientKeyStatus = {
-  hasConfiguredKey: boolean
+export const ACOUSTID_USER_KEY_PAGE = 'https://acoustid.org/api-key'
+export const ACOUSTID_USER_KEY_LOGIN_URL = `https://acoustid.org/login?return_url=${encodeURIComponent(ACOUSTID_USER_KEY_PAGE)}`
+
+export type AcoustIdKeyStatus = {
+  hasAppKey: boolean
+  hasUserKey: boolean
   hasEffectiveKey: boolean
-  source: 'setting' | 'dev-env' | ''
 }
 
-export function hasConfiguredAcoustIdClientKey(setting?: { acoustIdClientKey?: string }): boolean {
-  return String(setting?.acoustIdClientKey || '').trim().length > 0
+export function hasConfiguredAcoustIdUserKey(setting?: { acoustIdUserKey?: string }): boolean {
+  return String(setting?.acoustIdUserKey || '').trim().length > 0
 }
 
-export async function fetchAcoustIdClientKeyStatus(): Promise<AcoustIdClientKeyStatus> {
+export async function fetchAcoustIdKeyStatus(): Promise<AcoustIdKeyStatus> {
   try {
     const status = (await window.electron.ipcRenderer.invoke(
       'acoustid:getClientKeyStatus'
-    )) as Partial<AcoustIdClientKeyStatus> | null
+    )) as Partial<AcoustIdKeyStatus> | null
+    const hasAppKey = status?.hasAppKey === true
+    const hasUserKey = status?.hasUserKey === true
     return {
-      hasConfiguredKey: status?.hasConfiguredKey === true,
-      hasEffectiveKey: status?.hasEffectiveKey === true,
-      source: status?.source === 'setting' || status?.source === 'dev-env' ? status.source : ''
+      hasAppKey,
+      hasUserKey,
+      hasEffectiveKey: status?.hasEffectiveKey === true && hasAppKey && hasUserKey
     }
   } catch {
     return {
-      hasConfiguredKey: false,
-      hasEffectiveKey: false,
-      source: ''
+      hasAppKey: true,
+      hasUserKey: false,
+      hasEffectiveKey: false
     }
   }
 }
 
-export async function hasEffectiveAcoustIdKey(setting?: {
-  acoustIdClientKey?: string
+export async function hasEffectiveAcoustIdKey(_setting?: {
+  acoustIdUserKey?: string
 }): Promise<boolean> {
-  if (hasConfiguredAcoustIdClientKey(setting)) return true
-  const status = await fetchAcoustIdClientKeyStatus()
+  const status = await fetchAcoustIdKeyStatus()
   return status.hasEffectiveKey
+}
+
+export async function explainAcoustIdLookupBlock(): Promise<string[] | null> {
+  const status = await fetchAcoustIdKeyStatus()
+  if (status.hasEffectiveKey) return null
+  if (!status.hasAppKey) return [t('metadata.acoustidAppKeyMissing')]
+  return [t('metadata.autoFillFingerprintHintMissing'), t('metadata.autoFillFingerprintHintGuide')]
 }
 
 export function mapAcoustIdClientError(code?: string): string {
   if (!code) return t('metadata.acoustidKeyVerifyUnknown')
   const normalized = String(code || '').split(':')[0]
   switch (normalized) {
+    case 'ACOUSTID_USER_KEY_INVALID':
     case 'ACOUSTID_CLIENT_INVALID':
       return t('metadata.acoustidKeyInvalid')
+    case 'ACOUSTID_APP_KEY_MISSING':
+      return t('metadata.acoustidAppKeyMissing')
     case 'ACOUSTID_RATE_LIMITED':
       return t('metadata.musicbrainzAcoustIdRateLimited')
     case 'ACOUSTID_TIMEOUT':

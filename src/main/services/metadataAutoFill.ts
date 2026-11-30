@@ -11,11 +11,7 @@ import {
   ITrackMetadataUpdatePayload
 } from '../../types/globals'
 import { readTrackMetadata, updateTrackMetadata } from './metadataEditor'
-import {
-  matchTrackWithAcoustId,
-  cancelAcoustIdRequests,
-  hasEffectiveAcoustIdClientKey
-} from './acoustId'
+import { getAcoustIdKeyStatus, matchTrackWithAcoustId, cancelAcoustIdRequests } from './acoustId'
 import {
   searchMusicBrainz,
   fetchMusicBrainzSuggestion,
@@ -238,9 +234,12 @@ export async function autoFillTrackMetadata(
 
     pushProgress('metadata.autoFillProgressPreparing', 0, uniquePaths.length, { isInitial: true })
 
-    let fingerprintDisabledCode: string | null = hasEffectiveAcoustIdClientKey()
+    const keyStatus = getAcoustIdKeyStatus()
+    let fingerprintDisabledCode: string | null = keyStatus.hasEffectiveKey
       ? null
-      : 'ACOUSTID_CLIENT_MISSING'
+      : keyStatus.hasAppKey
+        ? 'ACOUSTID_USER_KEY_MISSING'
+        : 'ACOUSTID_APP_KEY_MISSING'
 
     for (let idx = 0; idx < uniquePaths.length; idx++) {
       if (cancelToken.cancelled) {
@@ -314,8 +313,11 @@ export async function autoFillTrackMetadata(
             const code = summarizeErrorMessage(err)
             if (
               code === 'ACOUSTID_CLIENT_MISSING' ||
+              code === 'ACOUSTID_USER_KEY_MISSING' ||
+              code === 'ACOUSTID_APP_KEY_MISSING' ||
               code === 'ACOUSTID_CHROMAPRINT_UNAVAILABLE' ||
-              code === 'ACOUSTID_CLIENT_INVALID'
+              code === 'ACOUSTID_CLIENT_INVALID' ||
+              code === 'ACOUSTID_USER_KEY_INVALID'
             ) {
               fingerprintDisabledCode = code
             }

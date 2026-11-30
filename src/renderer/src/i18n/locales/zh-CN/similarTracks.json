@@ -27,7 +27,7 @@
     "providerOk": "{source} {count} 首",
     "loadFailed": "外部推荐查询失败：{message}",
     "errorNoSeed": "这首歌没识别出可用源曲，可以检查曲名和艺人后再试。",
-    "errorAcoustIdMissing": "音频识别没启用：先在设置里填声纹匹配 Key。",
+    "errorAcoustIdMissing": "音频识别没启用：先在设置里填写 AcoustID 个人密钥。",
     "errorNetwork": "外部服务连不上，稍后再试。",
     "errorTimeout": "外部服务响应超时，稍后再试。",
     "errorRateLimited": "外部服务请求太频繁，等一会儿再试。",

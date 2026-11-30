@@ -19,8 +19,8 @@ import {
 import {
   matchTrackWithAcoustId,
   cancelAcoustIdRequests,
-  validateAcoustIdClientKeyValue,
-  getAcoustIdClientKeyStatus
+  validateAcoustIdUserKeyValue,
+  getAcoustIdKeyStatus
 } from '../services/acoustId'
 import {
   findSimilarTracksBatch,
@@ -214,12 +214,12 @@ export function registerMediaMetadataHandlers() {
     return await matchTrackWithAcoustId(payload)
   })
 
-  ipcMain.handle('acoustid:validateClientKey', async (_e, clientKey: string) => {
-    await validateAcoustIdClientKeyValue(typeof clientKey === 'string' ? clientKey : '')
+  ipcMain.handle('acoustid:validateClientKey', async (_e, userKey: string) => {
+    await validateAcoustIdUserKeyValue(typeof userKey === 'string' ? userKey : '')
   })
 
   ipcMain.handle('acoustid:getClientKeyStatus', () => {
-    return getAcoustIdClientKeyStatus()
+    return getAcoustIdKeyStatus()
   })
 
   ipcMain.handle('acoustid:cancelRequests', async () => {

@@ -8,6 +8,11 @@ import type { LibraryTrack } from './libraryTracks'
 import { groupSameRecordings } from './fingerprint'
 import { trackRuntimeKey, toTrackHit } from './fastChecks'
 import { ignoreKey } from './store'
+import {
+  classifyDuplicateDuration,
+  compareDuplicateGroups,
+  compareDuplicateKeep
+} from '../../../shared/collectionHealthRank'
 
 const hashString = (value: string): string => {
   let hash = 0x811c9dc5
@@ -81,18 +86,19 @@ export function buildDuplicatesResult(params: {
       }
     }
     if (active.length < 2) continue
-    active.sort(
-      (left, right) => (right.bitrate ?? 0) - (left.bitrate ?? 0) || right.size - left.size
-    )
+    active.sort(compareDuplicateKeep)
     const identityKey = active
       .map((track) => trackRuntimeKey(track))
       .sort()
       .join('\u0001')
     const groupId = `dup_${hashString(identityKey)}`
+    const durationClass = classifyDuplicateDuration(active.map((track) => track.duration))
     duplicateGroups.push({
       kind: 'duplicateGroup',
       groupId,
-      tracks: active.map(toDuplicateTrack)
+      tracks: active.map(toDuplicateTrack),
+      confidence: durationClass.confidence,
+      durationSpreadSeconds: durationClass.durationSpreadSeconds
     })
     const activeFingerprints = active
       .map((track) => fingerprintById.get(trackRuntimeKey(track)))
@@ -100,10 +106,7 @@ export function buildDuplicatesResult(params: {
     groupFingerprints.set(groupId, activeFingerprints)
   }
 
-  duplicateGroups.sort(
-    (left, right) =>
-      right.tracks.length - left.tracks.length || left.groupId.localeCompare(right.groupId)
-  )
+  duplicateGroups.sort(compareDuplicateGroups)
   ignoredTracks.sort((left, right) => (left.title || '').localeCompare(right.title || ''))
   return {
     groupFingerprints,

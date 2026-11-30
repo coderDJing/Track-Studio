@@ -23,7 +23,13 @@ const buildSimilarTrackSeedPayloads = (seeds: ISongInfo[]): ISimilarTracksBatchS
 
 export const mapSimilarTracksError = (message: string) => {
   if (message === 'SIMILAR_TRACKS_NO_SEED') return t('similarTracks.errorNoSeed')
-  if (message === 'ACOUSTID_CLIENT_MISSING') return t('similarTracks.errorAcoustIdMissing')
+  if (
+    message === 'ACOUSTID_CLIENT_MISSING' ||
+    message === 'ACOUSTID_USER_KEY_MISSING' ||
+    message === 'ACOUSTID_APP_KEY_MISSING'
+  ) {
+    return t('similarTracks.errorAcoustIdMissing')
+  }
   if (message === 'SIMILAR_TRACKS_NETWORK') return t('similarTracks.errorNetwork')
   if (message === 'SIMILAR_TRACKS_TIMEOUT') return t('similarTracks.errorTimeout')
   if (message === 'SIMILAR_TRACKS_RATE_LIMITED') return t('similarTracks.errorRateLimited')

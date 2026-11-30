@@ -4,20 +4,24 @@ import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import showEditMetadataDialog from '@renderer/components/editMetadataDialog'
-import { invokeMetadataAutoFill } from '@renderer/utils/metadataAutoFill'
 import type {
+  CollectionHealthAcoustIdStatus,
   CollectionHealthAlbumGroup,
   CollectionHealthAlbumVariant,
   CollectionHealthActionResponse,
   CollectionHealthCheck,
+  CollectionHealthCoverPreviewResponse,
+  CollectionHealthCoverProposal,
   CollectionHealthDuplicateGroup,
   CollectionHealthSnapshot,
-  CollectionHealthTrackHit
+  CollectionHealthTrackHit,
+  CollectionHealthTrackRef
 } from '@shared/collectionHealth'
 import {
   isCurrentRendererWindowsPathPlatform,
   normalizeFilePathForComparison
 } from '@shared/filePathComparison'
+import { fetchAcoustIdKeyStatus } from '@renderer/utils/acoustid'
 
 const LOW_BITRATE_STORAGE_KEY = 'FRKB_COLLECTION_HEALTH_LOW_BITRATE'
 const DEFAULT_LOW_BITRATE = 192
@@ -55,6 +59,13 @@ const readStoredThreshold = (): number => {
   return DEFAULT_LOW_BITRATE
 }
 
+const acoustIdNoticeText = (status: CollectionHealthAcoustIdStatus | null | undefined) => {
+  if (status === 'missing') return t('collectionHealth.noCover.missingKey')
+  if (status === 'invalid') return t('collectionHealth.noCover.invalidKey')
+  if (status === 'unavailable') return t('collectionHealth.noCover.unavailableKey')
+  return ''
+}
+
 export function useCollectionHealthDialog(props: { libraryName: string }) {
   const runtime = useRuntimeStore()
 
@@ -62,6 +73,9 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const loading = ref(true)
   const actionBusy = ref(false)
   const loadError = ref('')
+  const coverPreview = ref<CollectionHealthCoverPreviewResponse | null>(null)
+  const coverUndo = ref<CollectionHealthTrackRef[]>([])
+  const acoustIdStatus = ref<CollectionHealthAcoustIdStatus | null>(null)
   const threshold = ref<number>(readStoredThreshold())
 
   const libraryDisplayName = computed(() => toLibraryDisplayName(props.libraryName))
@@ -147,6 +161,11 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   onMounted(() => {
     window.electron.ipcRenderer.on('collection-health:snapshot-updated', handleSnapshotUpdated)
     void startScan()
+    void fetchAcoustIdKeyStatus().then((status) => {
+      if (acoustIdStatus.value !== null) return
+      if (!status.hasAppKey) acoustIdStatus.value = 'unavailable'
+      else acoustIdStatus.value = status.hasUserKey ? 'ready' : 'missing'
+    })
   })
 
   onUnmounted(() => {
@@ -224,27 +243,62 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     await startScan()
   }
 
-  const autoFillCovers = async (hits: CollectionHealthTrackHit[]) => {
-    if (!hits.length) return
+  const sameRef = (left: CollectionHealthTrackRef, right: CollectionHealthTrackRef) =>
+    left.listRoot === right.listRoot && filePathKey(left.filePath) === filePathKey(right.filePath)
+
+  const applyHealthUpdates = (response: CollectionHealthActionResponse | null) => {
+    if (!response) return
+    setSnapshot(response.snapshot)
+    if (response.updates?.length) {
+      emitter.emit('metadataBatchUpdated', { updates: response.updates })
+    }
+  }
+
+  const previewCovers = async (hits: CollectionHealthTrackHit[]) => {
+    if (!hits.length || !requestId.value) return
+    if (hits.length > 120) {
+      const result = await confirm({
+        title: t('collectionHealth.noCover.tooManyTitle'),
+        content: [t('collectionHealth.noCover.tooManyConfirm', { count: hits.length })],
+        textAlign: 'left'
+      })
+      if (result !== 'confirm') return
+    }
     actionBusy.value = true
     runtime.isProgressing = true
     try {
-      const summary = await invokeMetadataAutoFill(hits.map((hit) => hit.filePath))
-      if (!summary) return
-      const { default: openAutoSummary } =
-        await import('@renderer/components/autoMetadataSummaryDialog')
-      await openAutoSummary(summary)
-      const updates =
-        summary.items
-          ?.filter((item) => item.status === 'applied' && item.updatedSongInfo)
-          .map((item) => ({
-            song: item.updatedSongInfo as NonNullable<typeof item.updatedSongInfo>,
-            oldFilePath: item.oldFilePath
-          })) || []
-      if (updates.length) {
-        emitter.emit('metadataBatchUpdated', { updates })
+      const response = (await window.electron.ipcRenderer.invoke(
+        'collection-health:preview-covers',
+        {
+          requestId: requestId.value,
+          tracks: hits.map(refOf)
+        }
+      )) as CollectionHealthCoverPreviewResponse | null
+      if (!response || response.cancelled) return
+      acoustIdStatus.value = response.acoustIdStatus
+      const preview = { ...response, misses: response.misses || [] }
+      if (!preview.proposals.length && hits.length === 1) {
+        const content = [t('collectionHealth.noCover.noneLeadOne')]
+        if (preview.unmatched > 0) {
+          content.push(t('collectionHealth.noCover.noneUnmatchedOne'))
+        }
+        if (preview.skippedWav > 0) {
+          content.push(t('collectionHealth.noCover.noneWavOne'))
+        }
+        if (preview.failed > 0) {
+          content.push(t('collectionHealth.noCover.noneFailedOne'))
+        }
+        const notice = acoustIdNoticeText(preview.acoustIdStatus)
+        if (notice) content.push(notice)
+        await confirm({
+          title: t('collectionHealth.noCover.noneTitle'),
+          content,
+          confirmShow: false,
+          textAlign: 'left'
+        })
+        return
       }
-      await startScan()
+      coverPreview.value = preview
     } catch (error) {
       await confirm({
         title: t('common.error'),
@@ -261,13 +315,133 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     }
   }
 
+  const closeCoverPreview = () => {
+    coverPreview.value = null
+  }
+
+  const applyCoverProposals = async (proposals: CollectionHealthCoverProposal[]) => {
+    if (!proposals.length || !requestId.value) return
+    actionBusy.value = true
+    runtime.isProgressing = true
+    try {
+      const response = (await window.electron.ipcRenderer.invoke('collection-health:apply-covers', {
+        requestId: requestId.value,
+        covers: proposals.map((proposal) => ({
+          listRoot: proposal.listRoot,
+          filePath: proposal.filePath,
+          coverDataUrl: proposal.coverDataUrl
+        }))
+      })) as CollectionHealthActionResponse | null
+      applyHealthUpdates(response)
+      const applied = response?.applied || []
+      if (applied.length) coverUndo.value = applied
+      if (coverPreview.value) {
+        const remaining = coverPreview.value.proposals.filter(
+          (proposal) => !applied.some((ref) => sameRef(ref, proposal))
+        )
+        coverPreview.value =
+          remaining.length || coverPreview.value.misses.length
+            ? { ...coverPreview.value, proposals: remaining }
+            : null
+      }
+      if (response?.failed?.length) {
+        await confirm({
+          title: t('common.error'),
+          content: [t('collectionHealth.noCover.applyFailed', { count: response.failed.length })],
+          confirmShow: false
+        })
+      }
+    } catch (error) {
+      await confirm({
+        title: t('common.error'),
+        content: [
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : t('common.unknownError')
+        ],
+        confirmShow: false
+      })
+    } finally {
+      runtime.isProgressing = false
+      actionBusy.value = false
+    }
+  }
+
+  const undoCoverWrite = async () => {
+    if (!coverUndo.value.length || !requestId.value) return
+    const result = await confirm({
+      title: t('collectionHealth.noCover.undoTitle'),
+      content: [t('collectionHealth.noCover.undoConfirm', { count: coverUndo.value.length })],
+      textAlign: 'left'
+    })
+    if (result !== 'confirm') return
+    actionBusy.value = true
+    runtime.isProgressing = true
+    try {
+      const response = (await window.electron.ipcRenderer.invoke('collection-health:drop-covers', {
+        requestId: requestId.value,
+        tracks: coverUndo.value
+      })) as CollectionHealthActionResponse | null
+      applyHealthUpdates(response)
+      if (response?.applied?.length) coverUndo.value = []
+    } catch (error) {
+      await confirm({
+        title: t('common.error'),
+        content: [
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : t('common.unknownError')
+        ],
+        confirmShow: false
+      })
+    } finally {
+      runtime.isProgressing = false
+      actionBusy.value = false
+    }
+  }
+
+  const ignoreCoverProposal = async (proposal: CollectionHealthCoverProposal) => {
+    const hit: CollectionHealthTrackHit = {
+      kind: 'track',
+      listRoot: proposal.listRoot,
+      filePath: proposal.filePath,
+      fileName: proposal.displayName,
+      title: proposal.displayName,
+      artist: proposal.artist,
+      songListName: '',
+      songListPath: '',
+      songListUuid: ''
+    }
+    await toggleIgnore('noCover', hit, true)
+    if (!coverPreview.value) return
+    const remaining = coverPreview.value.proposals.filter((item) => !sameRef(item, proposal))
+    coverPreview.value =
+      remaining.length || coverPreview.value.misses.length
+        ? { ...coverPreview.value, proposals: remaining }
+        : null
+  }
+
   const markGroupNotDuplicate = async (group: CollectionHealthDuplicateGroup) => {
     if (!requestId.value) return
+    const versions = group.confidence === 'versions'
     const result = await confirm({
-      title: t('collectionHealth.duplicates.markNotDuplicate'),
+      title: t(
+        versions
+          ? 'collectionHealth.duplicates.markVersions'
+          : 'collectionHealth.duplicates.markNotDuplicate'
+      ),
       content: [
-        t('collectionHealth.duplicates.markConfirm', { count: group.tracks.length }),
-        t('collectionHealth.duplicates.markHint')
+        t(
+          versions
+            ? 'collectionHealth.duplicates.markVersionsConfirm'
+            : 'collectionHealth.duplicates.markConfirm',
+          { count: group.tracks.length }
+        ),
+        t(
+          versions
+            ? 'collectionHealth.duplicates.markVersionsHint'
+            : 'collectionHealth.duplicates.markHint'
+        )
       ],
       textAlign: 'left'
     })
@@ -281,6 +455,56 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       setSnapshot(next)
     } catch (error) {
       console.error('[collection-health] mark not duplicate failed', error)
+    } finally {
+      actionBusy.value = false
+    }
+  }
+
+  const mergeSureDuplicates = async (
+    jobs: Array<{ group: CollectionHealthDuplicateGroup; keepFilePath: string }>
+  ) => {
+    if (!requestId.value || !jobs.length) return
+    const result = await confirm({
+      title: t('collectionHealth.duplicates.mergeSureTitle'),
+      content: [
+        t('collectionHealth.duplicates.mergeSureConfirm', { count: jobs.length }),
+        t('collectionHealth.duplicates.mergeSureHint')
+      ],
+      textAlign: 'left'
+    })
+    if (result !== 'confirm') return
+    actionBusy.value = true
+    const failed: string[] = []
+    try {
+      for (const job of jobs) {
+        const keep =
+          job.group.tracks.find(
+            (track) => filePathKey(track.filePath) === filePathKey(job.keepFilePath)
+          ) || job.group.tracks[0]
+        const others = job.group.tracks.filter((track) => track !== keep)
+        if (!keep || !others.length) continue
+        const response = (await window.electron.ipcRenderer.invoke(
+          'collection-health:remove-duplicates',
+          {
+            requestId: requestId.value,
+            keep: refOf(keep),
+            remove: others.map(refOf)
+          }
+        )) as CollectionHealthActionResponse | null
+        setSnapshot(response?.snapshot ?? null)
+        if (response?.failed?.length) {
+          failed.push(...response.failed.map((item) => item.filePath))
+        }
+      }
+      if (failed.length) {
+        await confirm({
+          title: t('common.error'),
+          content: [t('collectionHealth.duplicates.removeFailed', { count: failed.length })],
+          confirmShow: false
+        })
+      }
+    } catch (error) {
+      console.error('[collection-health] merge sure duplicates failed', error)
     } finally {
       actionBusy.value = false
     }
@@ -446,8 +670,16 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     ignoreTracks,
     locateTrack,
     editTrack,
-    autoFillCovers,
+    coverPreview,
+    coverUndo,
+    acoustIdStatus,
+    previewCovers,
+    closeCoverPreview,
+    applyCoverProposals,
+    undoCoverWrite,
+    ignoreCoverProposal,
     markGroupNotDuplicate,
+    mergeSureDuplicates,
     removeDuplicates,
     removeTrack,
     unifyAlbum

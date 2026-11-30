@@ -275,6 +275,7 @@ jobs:
           CLOUD_SYNC_BASE_URL_PROD: ${{ secrets.CLOUD_SYNC_BASE_URL_PROD }}
           CLOUD_SYNC_API_SECRET_KEY: ${{ secrets.CLOUD_SYNC_API_SECRET_KEY }}
           FRKB_LASTFM_API_KEY: ${{ secrets.FRKB_LASTFM_API_KEY }}
+          FRKB_ACOUSTID_APP_KEY: ${{ secrets.FRKB_ACOUSTID_APP_KEY }}
         run: pnpm build
 
       # 示例曲分析种子按 8 个算法/波形版本常量 + 示例音频哈希做指纹：
@@ -632,6 +633,7 @@ jobs:
           CLOUD_SYNC_BASE_URL_PROD: ${{ secrets.CLOUD_SYNC_BASE_URL_PROD }}
           CLOUD_SYNC_API_SECRET_KEY: ${{ secrets.CLOUD_SYNC_API_SECRET_KEY }}
           FRKB_LASTFM_API_KEY: ${{ secrets.FRKB_LASTFM_API_KEY }}
+          FRKB_ACOUSTID_APP_KEY: ${{ secrets.FRKB_ACOUSTID_APP_KEY }}
         run: pnpm build
 
       # 与 Windows 共用同一份带指纹的种子资产；命中时无需下载运行时。

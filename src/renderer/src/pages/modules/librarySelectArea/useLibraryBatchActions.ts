@@ -6,10 +6,7 @@ import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { createMissingAnalysisScanProgress } from '@renderer/utils/missingAnalysisScanProgress'
 import { invokeMetadataAutoFill } from '@renderer/utils/metadataAutoFill'
-import {
-  fetchAcoustIdClientKeyStatus,
-  hasConfiguredAcoustIdClientKey
-} from '@renderer/utils/acoustid'
+import { explainAcoustIdLookupBlock } from '@renderer/utils/acoustid'
 import {
   collectFilesForAudioConvert,
   startAudioConvertFromFiles
@@ -47,23 +44,15 @@ export function useLibraryBatchActions(options: {
   const { runtime, findLibraryNode } = options
   const hasWarnedAcoustId = ref(false)
 
-  const hasAcoustIdKey = async () => {
-    if (hasConfiguredAcoustIdClientKey(runtime.setting)) return true
-    const status = await fetchAcoustIdClientKeyStatus()
-    return status.hasEffectiveKey
-  }
-
   const warnAcoustIdMissing = () => {
     if (hasWarnedAcoustId.value) return
     void (async () => {
-      if (await hasAcoustIdKey()) return
+      const lookupBlock = await explainAcoustIdLookupBlock()
+      if (!lookupBlock) return
       hasWarnedAcoustId.value = true
       void confirm({
         title: t('metadata.autoFillFingerprintHintTitle'),
-        content: [
-          t('metadata.autoFillFingerprintHintMissing'),
-          t('metadata.autoFillFingerprintHintGuide')
-        ],
+        content: lookupBlock,
         confirmShow: false
       })
     })()

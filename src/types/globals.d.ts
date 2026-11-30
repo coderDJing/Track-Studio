@@ -621,6 +621,8 @@ interface ITrackMetadataUpdatePayload {
   comment?: string
   lyrics?: string
   coverDataUrl?: string | null
+  /** 重写标签时去掉内嵌封面，且不要把刚读到的封面再补回去。 */
+  dropCover?: boolean
   // 标记此次更新来自 MusicBrainz 补齐（自动或手动搜索）
   markAsAutoFilled?: boolean
 }
@@ -813,8 +815,10 @@ interface ISettingConfig {
   pendingWhatsNewForVersion?: string
   // 上次启动的应用版本（用于升级后清理旧日志）
   lastRunAppVersion?: string
-  // AcoustID 客户端 Key（声纹匹配）
+  // 旧版让用户自建 AcoustID 应用时保存的应用密钥，查询不再读取
   acoustIdClientKey?: string
+  // AcoustID 个人密钥，标明是谁在查询
+  acoustIdUserKey?: string
   // 自动补齐时跳过已补齐过的曲目
   autoFillSkipCompleted?: boolean
   // 用户指引身份：Rekordbox / 新用户 / FRKB 老用户；未选择时为 undefined

@@ -38,7 +38,7 @@ import { startBpmFix } from '@renderer/utils/bpmFixActions'
 import type { LibraryTransferActionMode } from '@renderer/utils/libraryTransfer'
 import PlayerMusicSearchMenu from './PlayerMusicSearchMenu.vue'
 import { invokeMetadataAutoFill } from '@renderer/utils/metadataAutoFill'
-import { hasEffectiveAcoustIdKey } from '@renderer/utils/acoustid'
+import { explainAcoustIdLookupBlock } from '@renderer/utils/acoustid'
 import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/rekordboxDesktopPlaylist'
 import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
 import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
@@ -378,13 +378,11 @@ const handleAutoFillMetadata = async () => {
   const filePath = runtime.playingData.playingSong?.filePath
   if (!filePath) return
   closeMoreMenu()
-  if (!(await hasEffectiveAcoustIdKey(runtime.setting))) {
+  const lookupBlock = await explainAcoustIdLookupBlock()
+  if (lookupBlock) {
     await confirm({
       title: t('metadata.autoFillFingerprintHintTitle'),
-      content: [
-        t('metadata.autoFillFingerprintHintMissing'),
-        t('metadata.autoFillFingerprintHintGuide')
-      ],
+      content: lookupBlock,
       confirmShow: false
     })
   }

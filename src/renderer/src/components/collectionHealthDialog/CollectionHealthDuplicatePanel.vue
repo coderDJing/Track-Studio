@@ -5,6 +5,7 @@ import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import CollectionHealthPlaylistCell from './CollectionHealthPlaylistCell.vue'
 import type {
+  CollectionHealthDuplicateConfidence,
   CollectionHealthDuplicateGroup,
   CollectionHealthDuplicateTrack,
   CollectionHealthTrackHit
@@ -22,6 +23,10 @@ const props = defineProps<{
 const emits = defineEmits<{
   (e: 'remove', group: CollectionHealthDuplicateGroup, keepFilePath: string): void
   (e: 'mark', group: CollectionHealthDuplicateGroup): void
+  (
+    e: 'mergeSure',
+    jobs: Array<{ group: CollectionHealthDuplicateGroup; keepFilePath: string }>
+  ): void
   (e: 'ignore', hit: CollectionHealthDuplicateTrack): void
   (e: 'edit', hit: CollectionHealthTrackHit): void
   (e: 'locate', hit: CollectionHealthTrackHit): void
@@ -30,6 +35,29 @@ const emits = defineEmits<{
 
 const keepByGroup = reactive(new Map<string, string>())
 const ignoredOpen = ref(false)
+const filters = ['all', 'sure', 'likely', 'versions'] as const
+const filter = ref<(typeof filters)[number]>('all')
+const setFilter = (value: (typeof filters)[number]) => {
+  filter.value = value
+}
+
+const confidenceLabel = (confidence: CollectionHealthDuplicateConfidence) => {
+  if (confidence === 'sure') return t('collectionHealth.duplicates.sure')
+  if (confidence === 'likely') return t('collectionHealth.duplicates.likely')
+  return t('collectionHealth.duplicates.versions')
+}
+
+const filterLabel = (item: (typeof filters)[number]) =>
+  item === 'all' ? t('collectionHealth.duplicates.filterAll') : confidenceLabel(item)
+
+const confidenceHint = (group: CollectionHealthDuplicateGroup) => {
+  if (group.confidence === 'sure') return t('collectionHealth.duplicates.sureHint')
+  if (group.confidence === 'versions') return t('collectionHealth.duplicates.versionsHint')
+  if (group.durationSpreadSeconds == null) return t('collectionHealth.duplicates.likelyUnknown')
+  return t('collectionHealth.duplicates.likelyHint', {
+    seconds: Math.max(1, Math.round(group.durationSpreadSeconds))
+  })
+}
 
 const filePathKey = (value: string) =>
   normalizeFilePathForComparison(value, isCurrentRendererWindowsPathPlatform())
@@ -57,6 +85,22 @@ const formatSize = (bytes: number): string => {
 }
 
 const totalGroups = computed(() => props.groups.length)
+const visibleGroups = computed(() =>
+  filter.value === 'all'
+    ? props.groups
+    : props.groups.filter((group) => group.confidence === filter.value)
+)
+const sureJobs = computed(() =>
+  props.groups
+    .filter((group) => group.confidence === 'sure' && group.tracks.length > 1)
+    .map((group) => ({ group, keepFilePath: keeperOf(group) }))
+)
+const filterCounts = computed(() => ({
+  all: props.groups.length,
+  sure: props.groups.filter((group) => group.confidence === 'sure').length,
+  likely: props.groups.filter((group) => group.confidence === 'likely').length,
+  versions: props.groups.filter((group) => group.confidence === 'versions').length
+}))
 
 const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrackHit => ({
   kind: 'track',
@@ -76,8 +120,34 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 
 <template>
   <div class="duplicate-panel">
+    <div v-if="totalGroups" class="duplicate-toolbar">
+      <button
+        type="button"
+        class="mini-button accent"
+        :disabled="!sureJobs.length"
+        @click="emits('mergeSure', sureJobs)"
+      >
+        {{ t('collectionHealth.duplicates.mergeSure', { count: sureJobs.length }) }}
+      </button>
+      <div class="filter-row">
+        <button
+          v-for="item in filters"
+          :key="item"
+          type="button"
+          class="filter-chip"
+          :class="{ active: filter === item }"
+          @click="setFilter(item)"
+        >
+          {{ filterLabel(item) }}
+          {{ filterCounts[item] }}
+        </button>
+      </div>
+    </div>
     <div v-if="!totalGroups" class="empty-state">
       {{ t('collectionHealth.duplicates.empty') }}
+    </div>
+    <div v-else-if="!visibleGroups.length" class="empty-state">
+      {{ t('collectionHealth.duplicates.filterEmpty') }}
     </div>
     <OverlayScrollbarsComponent
       v-else
@@ -89,17 +159,20 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
       }"
     >
       <div class="duplicate-list">
-        <div v-for="group in groups" :key="group.groupId" class="duplicate-card">
+        <div v-for="group in visibleGroups" :key="group.groupId" class="duplicate-card">
           <div class="duplicate-card-header">
+            <span class="confidence-chip" :class="group.confidence">
+              {{ confidenceLabel(group.confidence) }}
+            </span>
             <span class="duplicate-title">
               {{ t('collectionHealth.duplicates.groupTitle', { count: group.tracks.length }) }}
             </span>
-            <span class="duplicate-hint">{{ t('collectionHealth.duplicates.keepHint') }}</span>
+            <span class="duplicate-hint">{{ confidenceHint(group) }}</span>
           </div>
 
           <div class="duplicate-tracks">
             <div
-              v-for="track in group.tracks"
+              v-for="(track, index) in group.tracks"
               :key="rowKey(track)"
               class="duplicate-track"
               :class="{ keeper: keeperOf(group) === track.filePath }"
@@ -132,6 +205,9 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
               </div>
               <CollectionHealthPlaylistCell :name="track.songListName" :path="track.songListPath" />
               <div class="duplicate-meta">
+                <span v-if="index === 0" class="meta-chip recommend">
+                  {{ t('collectionHealth.duplicates.recommended') }}
+                </span>
                 <span v-if="track.bitrate" class="meta-chip">{{ track.bitrate }} kbps</span>
                 <span v-if="formatSize(track.size)" class="meta-chip">{{
                   formatSize(track.size)
@@ -163,7 +239,11 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 
           <div class="duplicate-footer">
             <button type="button" class="mini-button muted" @click="emits('mark', group)">
-              {{ t('collectionHealth.duplicates.markNotDuplicate') }}
+              {{
+                group.confidence === 'versions'
+                  ? t('collectionHealth.duplicates.markVersions')
+                  : t('collectionHealth.duplicates.markNotDuplicate')
+              }}
             </button>
             <button
               type="button"
@@ -218,6 +298,49 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   flex-direction: column;
   min-height: 0;
   flex: 1;
+}
+.duplicate-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  flex-wrap: wrap;
+}
+.filter-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.filter-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 3px 8px;
+  cursor: pointer;
+  &.active {
+    color: var(--text);
+    border-color: var(--accent);
+    background-color: var(--hover);
+  }
+}
+.confidence-chip {
+  flex-shrink: 0;
+  font-size: 11px;
+  border-radius: 8px;
+  padding: 1px 7px;
+  color: var(--text-secondary);
+  background-color: var(--hover);
+  &.sure {
+    color: var(--success-text);
+  }
+  &.likely {
+    color: var(--warning-text);
+  }
 }
 .duplicate-scroll {
   flex: 1;
@@ -344,6 +467,9 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   background-color: var(--hover);
   border-radius: 8px;
   padding: 1px 7px;
+  &.recommend {
+    color: var(--accent);
+  }
 }
 .meta-duration {
   font-size: 11px;
@@ -379,6 +505,10 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   }
   &.muted {
     color: var(--text-secondary);
+  }
+  &.accent {
+    color: var(--accent);
+    border-color: var(--accent);
   }
   &.danger {
     color: var(--danger-text);

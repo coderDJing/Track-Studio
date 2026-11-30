@@ -9,7 +9,6 @@ import type {
   CollectionHealthTrackRef
 } from '../../../shared/collectionHealth'
 import type { CoreLibraryName } from '../../coreLibraries'
-import { getBackgroundIdleSnapshot } from '../backgroundIdleGate'
 import { requestBackgroundTaskExecution } from '../backgroundOrchestrator'
 import { log } from '../../log'
 import { resolveAbsoluteFilePath } from '../../libraryCacheDb/pathResolvers'
@@ -61,7 +60,6 @@ type Session = {
   closed: boolean
   emittedAt: number
   emitTimer: NodeJS.Timeout | null
-  retryTimer: NodeJS.Timeout | null
   duplicateScan: DuplicateScan | null
   duplicateGroupFingerprints: Map<string, string[]>
   fastChecks: {
@@ -70,8 +68,6 @@ type Session = {
   } | null
   noCoverResult: CollectionHealthCheckResult | null
   noCoverDirty: boolean
-  lastIdleCheckAt: number
-  lastIdleAllowed: boolean
 }
 
 let session: Session | null = null
@@ -79,9 +75,7 @@ let requestSequence = 0
 let latestSnapshot: CollectionHealthSnapshot | null = null
 let snapshotSender: ((snapshot: CollectionHealthSnapshot) => void) | null = null
 
-const IDLE_CHECK_INTERVAL_MS = 500
 const EMIT_INTERVAL_MS = 250
-const RETRY_DELAY_MS = 5000
 
 export const setCollectionHealthSnapshotSender = (
   sender: ((snapshot: CollectionHealthSnapshot) => void) | null
@@ -102,7 +96,7 @@ const pendingCount = (current: Session): number =>
 
 const probeStatus = (current: Session): CollectionHealthCheckStatus => {
   if (pendingCount(current) <= 0) return 'ready'
-  return current.running ? 'working' : 'waiting-idle'
+  return 'working'
 }
 
 const buildNoCoverResult = (current: Session): CollectionHealthCheckResult => {
@@ -226,19 +220,7 @@ const scheduleEmit = (current: Session, force = false) => {
 
 const clearTimers = (current: Session) => {
   if (current.emitTimer) clearTimeout(current.emitTimer)
-  if (current.retryTimer) clearTimeout(current.retryTimer)
   current.emitTimer = null
-  current.retryTimer = null
-}
-
-const canContinueProbing = (current: Session): boolean => {
-  if (current.closed) return false
-  const now = Date.now()
-  if (now - current.lastIdleCheckAt >= IDLE_CHECK_INTERVAL_MS) {
-    current.lastIdleCheckAt = now
-    current.lastIdleAllowed = getBackgroundIdleSnapshot().allowed
-  }
-  return current.lastIdleAllowed
 }
 
 const nextPendingTrack = (current: Session): LibraryTrack | null => {
@@ -253,35 +235,15 @@ const nextPendingTrack = (current: Session): LibraryTrack | null => {
   return null
 }
 
-const scheduleRetry = (current: Session) => {
-  if (current.closed || current.retryTimer) return
-  current.retryTimer = setTimeout(() => {
-    current.retryTimer = null
-    if (!session || session !== current || current.closed) return
-    requestBackgroundTaskExecution({
-      category: 'collection-health',
-      trigger: 'collection-health-retry',
-      run: () => runScanBatch(current)
-    })
-  }, RETRY_DELAY_MS)
-  current.retryTimer.unref?.()
-}
-
 const runScanBatch = async (current: Session) => {
   if (current.closed || current.running) return
-  if (!canContinueProbing(current)) {
-    scheduleRetry(current)
-    scheduleEmit(current, true)
-    return
-  }
   current.running = true
   current.noCoverDirty = true
   scheduleEmit(current, true)
   try {
-    while (true) {
+    while (!current.closed) {
       const track = nextPendingTrack(current)
       if (!track) break
-      if (!canContinueProbing(current)) break
       const runtimeKey = trackRuntimeKey(track)
       let state: ProbeState
       try {
@@ -318,11 +280,7 @@ const runScanBatch = async (current: Session) => {
   if (current.closed) return
   recomputeDuplicates(current)
   scheduleEmit(current, true)
-  if (pendingCount(current) > 0) {
-    scheduleRetry(current)
-  } else {
-    finalizeScan(current)
-  }
+  if (pendingCount(current) <= 0) finalizeScan(current)
 }
 
 let finalizedRequestId = 0
@@ -379,14 +337,11 @@ export async function startCollectionHealthScan(params: {
     closed: false,
     emittedAt: 0,
     emitTimer: null,
-    retryTimer: null,
     duplicateScan: null,
     duplicateGroupFingerprints: new Map(),
     fastChecks: null,
     noCoverResult: null,
-    noCoverDirty: true,
-    lastIdleCheckAt: 0,
-    lastIdleAllowed: true
+    noCoverDirty: true
   }
   session = created
   const tracks = await enumerateLibraryTracks(params.libraryName, () => created.closed)
@@ -429,6 +384,7 @@ export async function startCollectionHealthScan(params: {
     requestBackgroundTaskExecution({
       category: 'collection-health',
       trigger: 'collection-health-start',
+      immediate: true,
       run: () => runScanBatch(created)
     })
   } else {
@@ -593,6 +549,42 @@ export function notifyCollectionHealthTracksChanged(
   recomputeFastChecks(current)
   current.noCoverDirty = true
   recomputeDuplicates(current)
+  scheduleEmit(current, true)
+  return latestSnapshot
+}
+
+/** 封面写入或撤销后，就地改探测结果，避免整库重扫。 */
+export function markCollectionHealthCovers(
+  requestId: number,
+  refs: CollectionHealthTrackRef[],
+  hasCover: boolean
+): CollectionHealthSnapshot | null {
+  const current = touchSession()
+  if (!current || current.requestId !== requestId) return null
+  const seen = new Set<string>()
+  for (const ref of refs) {
+    const track = resolveRef(current, ref)
+    if (!track) continue
+    const runtimeKey = trackRuntimeKey(track)
+    if (seen.has(runtimeKey)) continue
+    seen.add(runtimeKey)
+    const previous = current.probeByRuntimeKey.get(runtimeKey)
+    const fingerprint = previous?.fingerprint ?? null
+    current.probeByRuntimeKey.set(runtimeKey, { hasCover, fingerprint })
+    try {
+      writeProbe({
+        listRoot: track.listRoot,
+        filePath: track.filePath,
+        size: track.size,
+        mtimeMs: track.mtimeMs,
+        hasCover,
+        fingerprint
+      })
+    } catch (error) {
+      log.error('[collection-health] cover probe update failed', error)
+    }
+  }
+  current.noCoverDirty = true
   scheduleEmit(current, true)
   return latestSnapshot
 }
