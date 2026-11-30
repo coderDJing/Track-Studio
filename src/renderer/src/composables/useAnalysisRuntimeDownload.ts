@@ -1,4 +1,8 @@
-import type { AnalysisRuntimeFeature } from '@shared/analysisRuntimeFeatures'
+import { ref } from 'vue'
+import {
+  usesCommonAnalysisRuntime,
+  type AnalysisRuntimeFeature
+} from '@shared/analysisRuntimeFeatures'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   formatAnalysisRuntimeBytes,
@@ -169,6 +173,9 @@ export const useAnalysisRuntimeDownload = (options: {
   t: TranslateFn
   confirmDialog: ConfirmDialogFn
 }) => {
+  let horizontalModeCheck: Promise<boolean> | null = null
+  const isCheckingHorizontalModeRuntime = ref(false)
+
   const resolveFeatureLabel = (feature: AnalysisRuntimeFeature) =>
     options.t(`analysisRuntime.feature.label.${FEATURE_LABEL_KEY[feature]}`)
 
@@ -221,6 +228,26 @@ export const useAnalysisRuntimeDownload = (options: {
     })
   }
 
+  const checkAnalysisRuntimeForPrompt = async (feature: AnalysisRuntimeFeature) => {
+    if (!usesCommonAnalysisRuntime(feature)) {
+      const response = normalizeAnalysisRuntimeStatusResponse(
+        await window.electron.ipcRenderer.invoke('analysis-runtime:get-status', feature)
+      )
+      return {
+        preferred: normalizeAnalysisRuntimePreferredInfo(response.preferred),
+        state: normalizeAnalysisRuntimeDownloadState(response.state)
+      }
+    }
+
+    const isHorizontal = feature === 'horizontal'
+    if (isHorizontal) isCheckingHorizontalModeRuntime.value = true
+    try {
+      return await refreshAnalysisRuntimeStatus()
+    } finally {
+      if (isHorizontal) isCheckingHorizontalModeRuntime.value = false
+    }
+  }
+
   const refreshAnalysisRuntimeStatusAfterInstall = async () => {
     try {
       await refreshAnalysisRuntimeStatus()
@@ -261,7 +288,7 @@ export const useAnalysisRuntimeDownload = (options: {
       const currentResult = isFeatureRequest
         ? isAnalysisRuntimeDownloadActiveStatus(options.runtime.analysisRuntime.state.status)
           ? 'started'
-          : 'blocked'
+          : 'handled'
         : resolvePromptResultFromCurrentState()
       if (currentResult === 'started') {
         await showAnalysisRuntimeDownloadInProgressHint(source)
@@ -270,17 +297,7 @@ export const useAnalysisRuntimeDownload = (options: {
     }
     analysisRuntimePromptBusy = true
     try {
-      const featureStatus = isFeatureRequest
-        ? normalizeAnalysisRuntimeStatusResponse(
-            await window.electron.ipcRenderer.invoke('analysis-runtime:get-status', feature)
-          )
-        : null
-      const { preferred, state } = featureStatus
-        ? {
-            preferred: normalizeAnalysisRuntimePreferredInfo(featureStatus.preferred),
-            state: normalizeAnalysisRuntimeDownloadState(featureStatus.state)
-          }
-        : await refreshAnalysisRuntimeStatus()
+      const { preferred, state } = await checkAnalysisRuntimeForPrompt(feature)
       if (preferred.alreadyAvailable) return 'ready'
       if (isAnalysisRuntimeDownloadActiveStatus(state.status)) {
         await showAnalysisRuntimeDownloadInProgressHint(source)
@@ -300,7 +317,7 @@ export const useAnalysisRuntimeDownload = (options: {
           innerWidth: 560,
           innerHeight: 0
         })
-        return 'blocked'
+        return 'handled'
       }
 
       if (preferred.reason === 'runtime probe inconclusive') {
@@ -331,7 +348,7 @@ export const useAnalysisRuntimeDownload = (options: {
           innerWidth: 560,
           innerHeight: 0
         })
-        return 'blocked'
+        return 'handled'
       }
 
       if (preferred.reason === 'bpm fix asset unavailable') {
@@ -378,7 +395,7 @@ export const useAnalysisRuntimeDownload = (options: {
         innerWidth: 560,
         innerHeight: 0
       })
-      if (confirmResult !== 'confirm') return source === 'bpm-fix' ? 'handled' : 'blocked'
+      if (confirmResult !== 'confirm') return 'handled'
 
       analysisRuntimeDownloadKickoffAt = Date.now()
       const downloadTask = window.electron.ipcRenderer.invoke(
@@ -420,7 +437,7 @@ export const useAnalysisRuntimeDownload = (options: {
         innerWidth: 560,
         innerHeight: 0
       })
-      return 'blocked'
+      return 'handled'
     } finally {
       analysisRuntimePromptBusy = false
     }
@@ -450,11 +467,15 @@ export const useAnalysisRuntimeDownload = (options: {
     return false
   }
 
-  const ensureAnalysisRuntimeForHorizontalMode = () =>
-    ensureAnalysisRuntimeForFeature({
+  const ensureAnalysisRuntimeForHorizontalMode = () => {
+    horizontalModeCheck ??= ensureAnalysisRuntimeForFeature({
       source: 'horizontal',
       blockedHintKey: 'analysisRuntime.horizontalBlockedHint'
+    }).finally(() => {
+      horizontalModeCheck = null
     })
+    return horizontalModeCheck
+  }
 
   const ensureAnalysisRuntimeForStemWorkbench = () =>
     ensureAnalysisRuntimeForFeature({
@@ -501,6 +522,7 @@ export const useAnalysisRuntimeDownload = (options: {
 
   return {
     refreshAnalysisRuntimeStatus,
+    isCheckingHorizontalModeRuntime,
     promptAnalysisRuntimeDownload,
     ensureAnalysisRuntimeForHorizontalMode,
     ensureAnalysisRuntimeForStemWorkbench,

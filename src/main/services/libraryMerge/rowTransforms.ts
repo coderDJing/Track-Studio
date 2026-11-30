@@ -9,6 +9,7 @@ export type LibraryMergeRowTransformContext = {
   sourceDb: SqliteDatabase
   targetDb: SqliteDatabase
   sourceRoot: string
+  targetRoot: string
   sourceFilePathToTarget: Map<string, string>
   sourceNodePaths: Array<{ sourceAbs: string; targetAbs: string }>
   nodeUuidMap: Map<string, string>
@@ -35,6 +36,59 @@ const hasTable = (db: SqliteDatabase, tableName: string): boolean => {
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
     .get(tableName) as Record<string, unknown> | undefined
   return typeof row?.name === 'string'
+}
+
+export function mergeTrackVersions(context: LibraryMergeRowTransformContext): number {
+  const { sourceDb, targetDb, sourceRoot, targetRoot, sourceFilePathToTarget } = context
+  if (!hasTable(sourceDb, 'track_versions') || !hasTable(sourceDb, 'track_version_files')) return 0
+  const rows = sourceDb
+    .prepare('SELECT id, relative_path FROM track_version_files')
+    .all() as Array<{
+    id: string
+    relative_path: string | null
+  }>
+  const insertFile = targetDb.prepare(
+    'INSERT INTO track_version_files (id, relative_path) VALUES (?, ?)'
+  )
+  const findFile = targetDb.prepare(
+    'SELECT id FROM track_version_files WHERE frkb_file_path_key(relative_path) = ?'
+  )
+  const targetIds = new Map<string, string>()
+  for (const row of rows) {
+    const newPath = row.relative_path
+      ? sourceFilePathToTarget.get(
+          mainFilePathKey(path.resolve(sourceRoot, 'library', row.relative_path))
+        )
+      : null
+    const relativePath = newPath ? path.relative(path.join(targetRoot, 'library'), newPath) : null
+    const existing = relativePath
+      ? (findFile.get(mainFilePathKey(relativePath)) as { id: string } | undefined)
+      : undefined
+    const id = existing?.id ?? randomUUID()
+    if (!existing) insertFile.run(id, relativePath?.split(path.sep).join('/') ?? null)
+    targetIds.set(row.id, id)
+  }
+  const kindColumn = getTableColumns(sourceDb, 'track_versions').includes('kind')
+    ? 'kind'
+    : "'edit' AS kind"
+  const relations = sourceDb
+    .prepare(`SELECT source_id, version_id, ${kindColumn} FROM track_versions`)
+    .all() as Array<{
+    source_id: string
+    version_id: string
+    kind: string
+  }>
+  const insertRelation = targetDb.prepare(
+    'INSERT OR IGNORE INTO track_versions (source_id, version_id, kind) VALUES (?, ?, ?)'
+  )
+  let copied = 0
+  for (const relation of relations) {
+    const source = targetIds.get(relation.source_id)
+    const version = targetIds.get(relation.version_id)
+    if (source && version && source !== version)
+      copied += insertRelation.run(source, version, relation.kind).changes
+  }
+  return copied
 }
 
 const isPathInside = (parentPath: string, targetPath: string): boolean => {

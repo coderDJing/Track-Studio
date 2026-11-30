@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron'
+import { constants as fsConstants } from 'node:fs'
 import path = require('path')
 import fs = require('fs-extra')
 import { v4 as uuidV4 } from 'uuid'
@@ -19,6 +20,7 @@ import { compactSongListTrackNumbersByFilePaths } from './playlistTrackNumbers'
 import { markGlobalSongSearchDirty } from './globalSongSearch'
 import { scheduleCuratedLibrarySyncIfUnderCurated } from '../cloudSyncScheduler'
 import { updateSetItemFilePathReferences } from '../setListDb'
+import { recordConvertedTrackVersion, remapTrackVersionFile } from './trackVersions'
 import { registerChildProcess, terminateChildProcess } from './childProcessRegistry'
 import type { IAudioMetadata } from 'music-metadata'
 
@@ -126,6 +128,23 @@ function buildNonConflictTarget(src: string, fmt: string, outputDir?: string): s
     idx++
   }
   return candidate
+}
+
+async function publishConvertedCopy(
+  tempPath: string,
+  src: string,
+  targetFormat: SupportedAudioFormat,
+  outputDir?: string
+): Promise<string> {
+  while (true) {
+    const dest = buildNonConflictTarget(src, targetFormat, outputDir)
+    try {
+      await fs.copyFile(tempPath, dest, fsConstants.COPYFILE_EXCL)
+      return dest
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
 }
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -443,6 +462,7 @@ export async function startAudioConversion(
     let lastFfmpegArgs: string[] = []
     let lastFfmpegStderr = ''
     let tmpPaths: string[] = []
+    let copyPendingValidation: string | undefined
     try {
       // 同格式跳过（aif/aiff 互认为同类）
       const ext = path.extname(src).toLowerCase()
@@ -472,6 +492,7 @@ export async function startAudioConversion(
       }
       // 目标路径
       let dest = ''
+      let originalVersionPath = src
       if (options.strategy === 'replace') {
         dest = path.join(
           path.dirname(src),
@@ -506,7 +527,8 @@ export async function startAudioConversion(
             })
           })
           // 备份并覆盖
-          await backupOriginalIfNeeded(src)
+          const backup = await backupOriginalIfNeeded(src)
+          originalVersionPath = backup.destPath ?? src
           backupCount += 1
           await fs.move(tmp, dest, { overwrite: true })
           overwritten += 1
@@ -550,7 +572,8 @@ export async function startAudioConversion(
               }
             })
           })
-          await backupOriginalIfNeeded(src)
+          const backup = await backupOriginalIfNeeded(src)
+          originalVersionPath = backup.destPath ?? src
           backupCount += 1
           await fs.move(tmp, src, { overwrite: true })
           dest = src
@@ -569,10 +592,9 @@ export async function startAudioConversion(
           } catch {}
         }
       } else {
-        dest = buildNonConflictTarget(src, options.targetFormat, options.outputDir)
         const tmp = path.join(
-          path.dirname(dest),
-          `.${path.basename(dest)}.tmp.${options.targetFormat}`
+          options.outputDir || path.dirname(src),
+          `.frkb-convert-${uuidV4()}.${options.targetFormat}`
         )
         const args = buildFfmpegArgs(src, tmp, options)
         lastFfmpegArgs = args
@@ -596,7 +618,12 @@ export async function startAudioConversion(
             }
           })
         })
-        await fs.move(tmp, dest, { overwrite: false })
+        if (cancelledJobIds.has(jobId)) throw new Error('conversion cancelled')
+        dest = await publishConvertedCopy(tmp, src, options.targetFormat, options.outputDir)
+        copyPendingValidation = dest
+        await fs.remove(tmp).catch((error: unknown) => {
+          log.error('[audio-convert] remove temporary file failed', { filePath: tmp, error })
+        })
         // Windows: 追加 LIST/INFO（GBK），兼容 foobar2000/资源管理器
         try {
           if (
@@ -614,7 +641,17 @@ export async function startAudioConversion(
             error
           })
         }
+      }
+
+      const output = await fs.stat(dest)
+      if (!output.isFile() || output.size === 0) throw new Error('converted file is empty')
+      if (copyPendingValidation) {
+        await recordConvertedTrackVersion(src, dest)
+        copyPendingValidation = undefined
         renamed += 1
+      } else {
+        if (dest !== src) updateSetItemFilePathReferences(src, dest)
+        remapTrackVersionFile(originalVersionPath, dest, { replaceDestination: true })
       }
 
       // 指纹入库（可选）
@@ -635,47 +672,20 @@ export async function startAudioConversion(
         } catch {}
       }
 
-      // 校验输出是否为空（或未生成）
-      try {
-        const outputPath =
-          options.strategy === 'new_file' ? dest : options.strategy === 'replace' ? dest : ''
-        if (outputPath) {
-          const stat = await fs.stat(outputPath)
-          if (!stat || stat.size === 0) {
-            throw new Error('converted file is empty')
-          }
-        }
-      } catch (err) {
-        if (!cancelledJobIds.has(jobId)) {
-          failed += 1
-          pushError(src, err, lastFfmpegStderr, lastFfmpegArgs)
-        }
-        await Promise.all(
-          tmpPaths.map(async (tmpPath) => {
-            try {
-              await fs.remove(tmpPath)
-            } catch {}
-          })
-        )
-        if (options.strategy === 'new_file') {
-          try {
-            await fs.remove(dest)
-          } catch {}
-        }
-        if (mainWindow) mainWindow.webContents.send('audio:convert:progress', { jobId })
-        return
-      }
-
       success += 1
       if (dest) {
         convertedDestPaths.push(dest)
       }
-      if (options.strategy === 'replace' && dest && dest !== src) {
-        updateSetItemFilePathReferences(src, dest)
-      }
-
       if (mainWindow) mainWindow.webContents.send('audio:convert:progress', { jobId })
     } catch (e) {
+      if (copyPendingValidation) {
+        await fs.unlink(copyPendingValidation).catch((error: unknown) => {
+          log.error('[audio-convert] remove incomplete copy failed', {
+            filePath: copyPendingValidation,
+            error
+          })
+        })
+      }
       if (!cancelledJobIds.has(jobId)) {
         failed += 1
         pushError(src, e, lastFfmpegStderr, lastFfmpegArgs)

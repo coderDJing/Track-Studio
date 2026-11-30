@@ -510,6 +510,18 @@ export interface WindowsUsbWriteDevice {
 }
 /** Fresh Windows drive/bus/volume query; read only. */
 export declare function probeWindowsUsbWriteRoot(root: string): Promise<WindowsUsbWriteDevice>
+export interface WindowsRemovableVolume {
+  driveType: number
+  isUsb: boolean
+  volumeName: string
+  fileSystem: string
+  size: number
+  freeSpace: number
+}
+/** Enumerate assigned letters without accessing volumes. */
+export declare function listWindowsDriveRoots(): string[]
+/** Read-only probe for a removable or USB volume at one drive root. */
+export declare function probeWindowsRemovableVolume(root: string): Promise<WindowsRemovableVolume | null>
 /** Fresh Windows process snapshot; exact executable name. */
 export declare function isWindowsProcessRunning(name: string): Promise<boolean>
 

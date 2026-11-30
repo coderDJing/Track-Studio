@@ -23,6 +23,11 @@ import { markGlobalSongSearchDirty } from './globalSongSearch'
 import type { BpmFixStart, BpmFixSummary } from '../../shared/bpmFix'
 import { compactSongListTrackNumbersByFilePaths } from './playlistTrackNumbers'
 import { stripMixtapeGridCopies } from './mixtapeAnalysisInfo'
+import {
+  isTrackVersionLibraryPath,
+  recordTrackVersion,
+  remapTrackVersionFileInTransaction
+} from './trackVersions'
 
 export type BpmFixPlaylist = {
   root: string
@@ -279,6 +284,9 @@ export const commitBpmFixPlaylist = (
       )
     }
     if (overwrite) {
+      if (normalizePath(source) !== normalizePath(output) && isTrackVersionLibraryPath(source)) {
+        remapTrackVersionFileInTransaction(db, source, output, true)
+      }
       for (const row of cached) {
         const root = resolveListRootInput(String(row.list_root))?.abs
         if (root) insertCache(root, String(row.file_path), parseInfo(row.info_json))
@@ -316,6 +324,13 @@ export const commitBpmFixPlaylist = (
         }
       } else {
         insertCache(playlist.root, undefined, baseInfo)
+        if (
+          playlist.kind === 'physical' &&
+          isTrackVersionLibraryPath(source) &&
+          isTrackVersionLibraryPath(output)
+        ) {
+          recordTrackVersion(source, output, 'bpm-fix')
+        }
         stripMixtapeGridCopies(info)
         if (playlist.kind !== 'physical') {
           const table = playlist.kind === 'set' ? 'set_items' : 'mixtape_items'

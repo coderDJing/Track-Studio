@@ -67,11 +67,34 @@ body {
 .topToolbarModeButtonLabel {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.topToolbarModeSpinner {
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  border: 1px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .topToolbarModeSpinner {
+    animation: top-toolbar-mode-spin 0.8s linear infinite;
+  }
+}
+
+@keyframes top-toolbar-mode-spin {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 .topToolbarModeButtonCaret {

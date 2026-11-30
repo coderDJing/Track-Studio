@@ -5,6 +5,7 @@ import { sameRendererFilePath, RendererFilePathSet } from '@renderer/utils/fileP
 import { Ref, ref } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import { ISongInfo, type IMetadataAutoFillSummary } from '../../../../../../types/globals'
+import type { RelatedTrackVersion } from '@shared/trackVersions'
 import { t } from '@renderer/utils/translate'
 import rightClickMenu from '@renderer/components/rightClickMenu' // Assuming it's a default export or easily callable
 import confirm from '@renderer/components/confirmDialog'
@@ -295,6 +296,7 @@ export function useSongItemContextMenu(
       ? withoutRecordingAnalysisMenus(baseMenuArr)
       : baseMenuArr
     let menuArr = buildSongItemMenuArr(menuWithSourceLabel, matchedCuratedArtists)
+    let versions: RelatedTrackVersion[] = []
     if (selectedSongsForMenu.length > 1) {
       menuArr.push([{ menuName: 'playlist.calculateSetDuration' }])
     }
@@ -338,11 +340,20 @@ export function useSongItemContextMenu(
       localNode?.type === 'songList' &&
       ['FilterLibrary', 'CuratedLibrary'].includes(localLibrary?.dirName || '')
     ) {
-      try {
-        if (runtime.setting.showIcloudLibraryIcon !== false && (await refreshIcloudState()).visible)
-          menuArr.push([{ menuName: 'icloud.exportCloud' }])
-      } catch {
-        /* iCloud capability probing must not block the existing local menu. */
+      const [versionResult, icloudResult] = await Promise.allSettled([
+        songsAreaState.selectedSongFilePath.length === 1 && !song.fileMissing
+          ? (window.electron.ipcRenderer.invoke('track-versions:list', song.filePath) as Promise<
+              RelatedTrackVersion[]
+            >)
+          : [],
+        runtime.setting.showIcloudLibraryIcon !== false ? refreshIcloudState() : null
+      ])
+      if (versionResult.status === 'fulfilled' && versionResult.value.length > 0) {
+        versions = versionResult.value
+        menuArr.push([{ menuName: 'tracks.viewTrackVersions' }])
+      }
+      if (icloudResult.status === 'fulfilled' && icloudResult.value?.visible) {
+        menuArr.push([{ menuName: 'icloud.exportCloud' }])
       }
     }
     if (request !== contextMenuRequest || songListUUID !== songsAreaState.songListUUID) return null
@@ -352,6 +363,12 @@ export function useSongItemContextMenu(
     })
 
     if (result === 'cancel' || isCloudListActive() || isCloudSong(song)) return null
+    if (result.menuName === 'tracks.viewTrackVersions') {
+      const { default: showTrackVersionsDialog } =
+        await import('@renderer/components/trackVersionsDialog')
+      await showTrackVersionsDialog(song, versions)
+      return null
+    }
     if (result.menuName === 'icloud.exportCloud') {
       const paths = resolveSelectedFilePaths()
       openIcloudExport(songsAreaState.songListUUID, paths.length ? paths : [song.filePath])

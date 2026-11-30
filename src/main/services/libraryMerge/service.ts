@@ -871,6 +871,7 @@ export async function mergeFrkbLibraries(
           sourceDb,
           targetDb,
           sourceRoot,
+          targetRoot,
           sourceFilePathToTarget: plan.sourceFilePathToTarget,
           sourceNodePaths: plan.nodePathMappings,
           nodeUuidMap: plan.nodeUuidMap

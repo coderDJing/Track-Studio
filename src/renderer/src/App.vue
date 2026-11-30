@@ -53,7 +53,6 @@ import {
   writeWindowVolume
 } from '@renderer/utils/windowVolume'
 import { formatWindowTitle } from '@renderer/utils/windowTitle'
-import { useMainWindowPlaybackHandoff } from '@renderer/composables/useMainWindowPlaybackHandoff'
 import { useMainWindowBrowseModeState } from '@renderer/composables/useMainWindowBrowseModeState'
 import { useDevSongListTrace } from '@renderer/composables/useDevSongListTrace'
 import { useSetLibrarySyncEvents } from '@renderer/composables/useSetLibrarySyncEvents'
@@ -85,9 +84,7 @@ const LIBRARY_SETUP_ALLOWED_DIALOGS = new Set([
 const runtime = useRuntimeStore()
 const contextMenuClickThroughGuard = createClickThroughGuard()
 const CONTEXT_MENU_SELECTOR = '[data-frkb-context-menu="true"]'
-const { stageMainWindowPlaybackHandoff } = useMainWindowPlaybackHandoff(runtime)
 const handleLayoutConfigReaded = createLayoutConfigReadHandler(runtime)
-useMainWindowBrowseModeState(runtime)
 const mainWindowTitleText = computed(() =>
   formatWindowTitle(`${PRODUCT_DISPLAY_NAME} - ${t('app.name')}`)
 )
@@ -130,9 +127,13 @@ const horizontalModeSidePanelWidth = (horizontalModeShellHeight - 1) / 2
 const mainWindowBrowseModeMenuOpen = ref(false)
 const mainWindowBrowseModeMenuRef = ref<HTMLElement | null>(null)
 const mainWindowBrowseModeOptions = [
-  { value: 'browser', labelKey: 'modeSwitcher.browser' },
-  { value: 'horizontal', labelKey: 'modeSwitcher.horizontal' },
-  { value: 'edit', labelKey: 'modeSwitcher.edit' }
+  { value: 'browser', labelKey: 'modeSwitcher.browser', menuKey: 'menu.fullBrowseMode' },
+  {
+    value: 'horizontal',
+    labelKey: 'modeSwitcher.horizontal',
+    menuKey: 'menu.horizontalBrowseMode'
+  },
+  { value: 'edit', labelKey: 'modeSwitcher.edit', menuKey: 'menu.editBrowseMode' }
 ] as const
 const showHorizontalModeShell = computed(() => runtime.mainWindowBrowseMode !== 'browser')
 const horizontalModeShellViewMode = computed(() =>
@@ -183,6 +184,7 @@ const currentMainWindowBrowseModeLabel = computed(() => {
 })
 const {
   refreshAnalysisRuntimeStatus,
+  isCheckingHorizontalModeRuntime,
   promptAnalysisRuntimeDownload,
   ensureAnalysisRuntimeForHorizontalMode,
   handleAnalysisRuntimeDownloadState
@@ -191,6 +193,18 @@ const {
   t,
   confirmDialog: confirm
 })
+const { switchMainWindowBrowseMode, isDeckModeSwitchPending } = useMainWindowBrowseModeState(
+  runtime,
+  ensureAnalysisRuntimeForHorizontalMode
+)
+const isCheckingBrowseMode = computed(
+  () => isDeckModeSwitchPending.value && isCheckingHorizontalModeRuntime.value
+)
+const mainWindowBrowseModeButtonLabel = computed(() =>
+  isCheckingBrowseMode.value
+    ? t('modeSwitcher.checkingRuntime')
+    : currentMainWindowBrowseModeLabel.value
+)
 const {
   identityVisible: userGuideIdentityVisible,
   activeStep: userGuideActiveStep,
@@ -203,8 +217,7 @@ const {
   dismissActiveStep: dismissUserGuideStep,
   goNextBeat: goNextUserGuideBeat,
   beginUserGuide,
-  waitForIdentity: waitForUserGuideIdentity,
-  waitForIdleGuide: waitForUserGuideIdle
+  waitForIdentity: waitForUserGuideIdentity
 } = useUserGuide()
 
 type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'MixtapeLibrary' | 'RecycleBin'
@@ -429,25 +442,9 @@ const openDialog = async (item: string) => {
   if (item === '导入指纹库文件') item = 'fingerprints.importDatabase'
   if (item === '全局搜歌') item = 'menu.globalSongSearch'
 
-  if (item === 'menu.fullBrowseMode') {
-    await stageMainWindowPlaybackHandoff('browser')
-    runtime.mainWindowBrowseMode = 'browser'
-    return
-  }
-  if (item === 'menu.horizontalBrowseMode') {
-    const canEnterHorizontalMode = await ensureAnalysisRuntimeForHorizontalMode()
-    if (!canEnterHorizontalMode) return
-    await stageMainWindowPlaybackHandoff('horizontal')
-    syncPlayingDataToTopDeck()
-    runtime.mainWindowBrowseMode = 'horizontal'
-    return
-  }
-  if (item === 'menu.editBrowseMode') {
-    const canEnterHorizontalMode = await ensureAnalysisRuntimeForHorizontalMode()
-    if (!canEnterHorizontalMode) return
-    await stageMainWindowPlaybackHandoff('edit')
-    syncPlayingDataToTopDeck()
-    runtime.mainWindowBrowseMode = 'edit'
+  const browseMode = mainWindowBrowseModeOptions.find((option) => option.menuKey === item)
+  if (browseMode) {
+    await switchMainWindowBrowseMode(browseMode.value)
     return
   }
   if (item === 'menu.downloadAnalysisRuntime') {
@@ -549,19 +546,6 @@ const handleGlobalSongSearchPlay = async (item: GlobalSongSearchItem) => {
   await focusSongFromGlobalSearch(item, true)
 }
 
-const syncPlayingDataToTopDeck = () => {
-  const { playingSong, playingSongListUUID, playingSongListData } = runtime.playingData
-  if (playingSong) {
-    runtime.horizontalBrowseDecks.topSong = { ...playingSong }
-  }
-  if (playingSongListUUID) {
-    runtime.horizontalBrowseDecks.topSongListUUID = playingSongListUUID
-  }
-  if (playingSongListData.length > 0) {
-    runtime.horizontalBrowseDecks.topSongListData = playingSongListData.map((song) => ({ ...song }))
-  }
-}
-
 const closeMainWindowBrowseModeMenu = () => {
   mainWindowBrowseModeMenuOpen.value = false
 }
@@ -571,16 +555,9 @@ const toggleMainWindowBrowseModeMenu = () => {
   mainWindowBrowseModeMenuOpen.value = !mainWindowBrowseModeMenuOpen.value
 }
 
-const resolveMainWindowBrowseModeMenuKey = (mode: MainWindowBrowseMode) => {
-  if (mode === 'browser') return 'menu.fullBrowseMode'
-  if (mode === 'edit') return 'menu.editBrowseMode'
-  return 'menu.horizontalBrowseMode'
-}
-
 const selectMainWindowBrowseMode = async (mode: MainWindowBrowseMode) => {
   closeMainWindowBrowseModeMenu()
-  if (runtime.mainWindowBrowseMode === mode) return
-  await openDialog(resolveMainWindowBrowseModeMenuKey(mode))
+  await switchMainWindowBrowseMode(mode)
 }
 
 type SettingsDialogTarget = {
@@ -852,15 +829,12 @@ onMounted(() => {
   )
   void consumePendingCuratedLibraryJoin()
   window.electron.ipcRenderer.on('mainWindowBlur', handleMainWindowBlur)
-  void (async () => {
-    if (runtime.librarySetupActive) return
-    await waitForUserGuideIdentity()
-    beginUserGuide()
-    await waitForUserGuideIdle()
-    // 只刷新状态供底部卡片与设置页展示；启动时不再主动弹下载提示，
-    // 改由各功能入口在真正需要运行时组件时提示。
-    await refreshAnalysisRuntimeStatus()
-  })()
+  if (!runtime.librarySetupActive) {
+    void refreshAnalysisRuntimeStatus().catch((error) => {
+      console.error('[analysis-runtime] 启动时检查组件状态失败', error)
+    })
+    void waitForUserGuideIdentity().then(beginUserGuide)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -959,13 +933,16 @@ onBeforeUnmount(() => {
             tag="button"
             class="topToolbarModeButton"
             :class="{ 'is-open': mainWindowBrowseModeMenuOpen }"
-            :title="currentMainWindowBrowseModeLabel"
+            :title="mainWindowBrowseModeButtonLabel"
             :aria-expanded="mainWindowBrowseModeMenuOpen ? 'true' : 'false'"
             aria-haspopup="menu"
             type="button"
             @click.stop="toggleMainWindowBrowseModeMenu"
           >
-            <span class="topToolbarModeButtonLabel">{{ currentMainWindowBrowseModeLabel }}</span>
+            <span class="topToolbarModeButtonLabel" aria-live="polite" aria-atomic="true">
+              <span v-if="isCheckingBrowseMode" class="topToolbarModeSpinner" aria-hidden="true" />
+              {{ mainWindowBrowseModeButtonLabel }}
+            </span>
             <svg
               class="topToolbarModeButtonCaret"
               viewBox="0 0 10 10"

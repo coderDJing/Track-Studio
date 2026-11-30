@@ -27,6 +27,7 @@ import { replaceMixtapeFilePath } from '../mixtapeDb'
 import { removeSetItemsByIds, updateSetItemFilePathReferences } from '../setListDb'
 import { rememberCuratedArtistsForAddedTracks } from '../curatedArtistLibrary'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
+import { remapTrackVersionFile } from '../services/trackVersions'
 import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import { remapKeyAnalysisTrackedPath } from '../services/keyAnalysisQueue'
 import { protectSetReferencedFilesForDeletion } from './setListHandlers'
@@ -626,6 +627,7 @@ export function registerExportHandlers() {
     const movedPaths = movedEntries.map((item) => item.targetPath)
     if (isMove) {
       for (const entry of movedEntries) {
+        remapTrackVersionFile(entry.sourcePath, entry.targetPath)
         try {
           notifyCuratedFilePathChanged(entry.sourcePath, entry.targetPath)
         } catch {}

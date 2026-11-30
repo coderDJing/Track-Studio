@@ -13,7 +13,10 @@ import type {
 } from './types'
 import { ensurePioneerUsbIdentity } from './usbIdentity'
 import { probeWindowsUsbWriteRoot } from './windowsUsbWriteProbe'
-import { runWindowsDriveProbe } from './windowsDriveProbe'
+import {
+  listWindowsRemovableVolumes,
+  type MountedWindowsRemovableVolume
+} from './windowsDriveProbe'
 
 const execFileAsync = promisify(execFile)
 
@@ -31,21 +34,11 @@ type BaseDriveRow = {
   isRemovable: boolean
 }
 
-const WINDOWS_DRIVE_TYPE_LABELS: Record<number, string> = {
-  0: 'unknown',
-  1: 'no-root-dir',
-  2: 'removable',
-  3: 'fixed',
-  4: 'network',
-  5: 'cdrom',
-  6: 'ramdisk'
-}
+type RemovableDriveListing = { rows: BaseDriveRow[]; complete: boolean }
 
 const DRIVE_EJECT_WAIT_MS = 6000
 const DRIVE_EJECT_POLL_MS = 400
 const WINDOWS_SHELL_EJECT_WAIT_MS = 1600
-const WINDOWS_LOGICAL_DISK_TIMEOUT_MS = 4_000
-const WINDOWS_USB_LETTER_TIMEOUT_MS = 12_000
 const REMOVABLE_DRIVE_CACHE_TTL_MS = 60_000
 const INCOMPLETE_REMOVABLE_DRIVE_CACHE_TTL_MS = 15_000
 const DRIVE_PROBE_LOG_INTERVAL_MS = 10 * 60 * 1000
@@ -151,28 +144,6 @@ const logDriveProbeError = (key: string, message: string, detail: unknown) => {
   if (now - lastLoggedAt < DRIVE_PROBE_LOG_INTERVAL_MS) return
   driveProbeLogAt.set(key, now)
   log.error(message, detail)
-}
-
-const getExecFailureDiagnostic = (error: unknown) => {
-  const err = error as {
-    code?: unknown
-    signal?: unknown
-    killed?: unknown
-    stderr?: string | Buffer
-    message?: unknown
-    driveProbe?: unknown
-  }
-  const exitCode = typeof err.code === 'number' || typeof err.code === 'string' ? err.code : null
-  const signal = typeof err.signal === 'string' ? err.signal : null
-  const message = trimOutput(err.message).split(/\r?\n/, 1)[0] || 'unknown error'
-  return {
-    exitCode,
-    signal,
-    killed: err.killed === true,
-    stderr: decodeExecOutput(err.stderr),
-    driveProbe: err.driveProbe,
-    message
-  }
 }
 
 const createDriveEjectFailure = (
@@ -311,12 +282,6 @@ export const probePioneerDeviceLibraryRoot = async (
   }
 }
 
-const normalizeJsonArray = <T>(value: unknown): T[] => {
-  if (Array.isArray(value)) return value as T[]
-  if (value && typeof value === 'object') return [value as T]
-  return []
-}
-
 const convertPlistToJson = async <T>(input: string): Promise<T | null> => {
   return await new Promise((resolve, reject) => {
     const child = spawn('plutil', ['-convert', 'json', '-o', '-', '--', '-'], {
@@ -357,188 +322,46 @@ const runMacPlistCommand = async (command: string, args: string[]) => {
   return await convertPlistToJson(String(stdout || ''))
 }
 
-async function listWindowsLogicalDisks(): Promise<Array<Record<string, unknown>>> {
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    "$ProgressPreference = 'SilentlyContinue'",
-    '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
-    "Write-FrkbProbePhase 'logical-disks'",
-    '$rows = @(Get-CimInstance -ClassName Win32_LogicalDisk -Property DeviceID,DriveType,VolumeName,FileSystem,Size,FreeSpace -OperationTimeoutSec 3 | ForEach-Object {',
-    '  [PSCustomObject]@{',
-    '    deviceId = [string]$_.DeviceID',
-    '    volumeName = [string]$_.VolumeName',
-    '    driveType = [int]$_.DriveType',
-    '    fileSystem = [string]$_.FileSystem',
-    '    size = if ($_.Size) { [int64]$_.Size } else { 0 }',
-    '    freeSpace = if ($_.FreeSpace) { [int64]$_.FreeSpace } else { 0 }',
-    '  }',
-    '})',
-    "Write-FrkbProbePhase 'serialize-logical-disks'",
-    "if ($rows.Count -eq 0) { '[]' } else { $rows | ConvertTo-Json -Compress -Depth 4 }"
-  ].join('\n')
-  const { stdout, stderr } = await runWindowsDriveProbe(
-    script,
-    WINDOWS_LOGICAL_DISK_TIMEOUT_MS,
-    'logical-disks'
-  )
-  const partialProbeError = trimOutput(stderr)
-  if (partialProbeError) {
-    logDriveProbeError(
-      'logical-disk-partial',
-      '[pioneer-device-library] windows logical disk probe partially failed',
-      { stderr: partialProbeError }
-    )
-  }
-  return normalizeJsonArray<Record<string, unknown>>(JSON.parse(String(stdout || '[]')))
-}
-
-type UsbLetterProbe = {
-  letters: Set<string>
-  complete: boolean
-}
-
-/** stderr 有内容说明脚本内部的关联查询失败过；这时 [] 不是“没有 USB 盘”。 */
-export const readUsbLetterProbe = (stdout: string, stderr: string): UsbLetterProbe => {
-  const parsed = JSON.parse(String(stdout || '[]')) as unknown
-  const rawLetters = Array.isArray(parsed) ? parsed : parsed ? [parsed] : []
-  const letters = rawLetters
-    .map((letter) =>
-      String(letter || '')
-        .trim()
-        .toUpperCase()
-    )
-    .filter(Boolean)
-  return { letters: new Set(letters), complete: trimOutput(stderr).length === 0 }
-}
-
-type RemovableDriveListing = {
-  rows: BaseDriveRow[]
-  complete: boolean
-}
-
-async function listWindowsUsbDriveLetters(): Promise<UsbLetterProbe> {
-  const script = [
-    "$ErrorActionPreference = 'Continue'",
-    "$ProgressPreference = 'SilentlyContinue'",
-    '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
-    "$letters = New-Object 'System.Collections.Generic.List[string]'",
-    "Write-FrkbProbePhase 'cim-disks'",
-    'try {',
-    '  Get-CimInstance -ClassName Win32_DiskDrive -OperationTimeoutSec 8 -ErrorAction Stop |',
-    "    Where-Object { $_.InterfaceType -eq 'USB' -or ($_.PNPDeviceID -like 'USBSTOR*') } | ForEach-Object {",
-    '      $disk = $_',
-    "      Write-FrkbProbePhase 'cim-partitions'",
-    '      Get-CimAssociatedInstance -InputObject $disk -Association Win32_DiskDriveToDiskPartition -ErrorAction SilentlyContinue | ForEach-Object {',
-    "        Write-FrkbProbePhase 'cim-logical-disks'",
-    '        Get-CimAssociatedInstance -InputObject $_ -Association Win32_LogicalDiskToPartition -ErrorAction SilentlyContinue | ForEach-Object {',
-    '          $id = [string]$_.DeviceID',
-    '          if ($id) { [void]$letters.Add($id.ToUpperInvariant()) }',
-    '        }',
-    '      }',
-    '    }',
-    '} catch {',
-    '  [Console]::Error.WriteLine("cim-usb-association: $($_.Exception.Message)")',
-    '}',
-    "Write-FrkbProbePhase 'storage-command-discovery'",
-    'if (Get-Command Get-Disk -ErrorAction SilentlyContinue) {',
-    '  try {',
-    "    Write-FrkbProbePhase 'storage-disks'",
-    "    Get-Disk -ErrorAction Stop | Where-Object { $_.BusType -eq 'USB' } | ForEach-Object {",
-    "      Write-FrkbProbePhase 'storage-partitions'",
-    '      Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue | ForEach-Object {',
-    '        if ($_.DriveLetter) {',
-    "          [void]$letters.Add((([string]$_.DriveLetter + ':').ToUpperInvariant()))",
-    '        }',
-    '      }',
-    '    }',
-    '  } catch {',
-    '    [Console]::Error.WriteLine("storage-usb-association: $($_.Exception.Message)")',
-    '  }',
-    '}',
-    '$unique = @($letters | Select-Object -Unique)',
-    "Write-FrkbProbePhase 'serialize-usb-letters'",
-    "if ($unique.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject $unique -Compress }"
-  ].join('\n')
-  try {
-    const { stdout, stderr } = await runWindowsDriveProbe(
-      script,
-      WINDOWS_USB_LETTER_TIMEOUT_MS,
-      'usb-letters'
-    )
-    const probe = readUsbLetterProbe(String(stdout || ''), String(stderr || ''))
-    const probeError = trimOutput(stderr)
-    if (probeError) {
-      logDriveProbeError(
-        'usb-letter-probe',
-        '[pioneer-device-library] windows usb drive letter probe failed',
-        { stderr: probeError }
-      )
-    }
-    return probe
-  } catch (error) {
-    logDriveProbeError(
-      'usb-letter-probe',
-      '[pioneer-device-library] windows usb drive letter probe failed',
-      getExecFailureDiagnostic(error)
-    )
-    return { letters: new Set(), complete: false }
-  }
-}
-
 export function buildWindowsRemovableDriveRows(
-  logicalRows: ReadonlyArray<Record<string, unknown>>,
-  usbLetters: ReadonlySet<string>
+  volumes: readonly MountedWindowsRemovableVolume[]
 ): BaseDriveRow[] {
-  const normalizedRows: BaseDriveRow[] = []
-  for (const row of logicalRows) {
-    const deviceId = String(row?.deviceId || '')
-      .trim()
-      .toUpperCase()
-    const rootPath = normalizeDriveRoot(deviceId)
-    if (!deviceId || !rootPath) continue
-    const driveType = Number.isFinite(Number(row?.driveType)) ? Number(row.driveType) : null
-    const isUsb = usbLetters.has(deviceId)
-    const isRemovable = driveType === 2 || isUsb
-    if (!isRemovable) continue
-    const volumeName = String(row?.volumeName || '').trim()
-    normalizedRows.push({
-      id: deviceId,
-      name: volumeName || deviceId,
-      path: rootPath,
-      volumeName,
-      fileSystem: String(row?.fileSystem || '').trim(),
-      size: toSafeInt(row?.size),
-      freeSpace: toSafeInt(row?.freeSpace),
+  return volumes.map((volume) => {
+    const { root, volumeName, fileSystem, size, freeSpace, driveType, isUsb } = volume
+    const id = root.slice(0, 2)
+    return {
+      id,
+      name: volumeName.trim() || id,
+      path: root.replaceAll('\\', '/'),
+      volumeName: volumeName.trim(),
+      fileSystem,
+      size: toSafeInt(size),
+      freeSpace: toSafeInt(freeSpace),
+      driveTypeLabel: driveType === 2 ? 'removable' : 'fixed',
       driveType,
-      driveTypeLabel:
-        driveType !== null ? WINDOWS_DRIVE_TYPE_LABELS[driveType] || 'unknown' : 'unknown',
       isUsb,
       isRemovable: true
-    })
-  }
-  return normalizedRows.sort((left, right) =>
-    left.path.localeCompare(right.path, undefined, { sensitivity: 'base' })
-  )
+    }
+  })
 }
 
 async function listWindowsRemovableDrives(): Promise<RemovableDriveListing> {
-  const usbTask = listWindowsUsbDriveLetters()
-  let logicalRows: Array<Record<string, unknown>>
   try {
-    logicalRows = await listWindowsLogicalDisks()
+    const { volumes, failures } = await listWindowsRemovableVolumes()
+    if (failures.length > 0) {
+      logDriveProbeError(
+        'native-volume-failed',
+        '[pioneer-device-library] Windows volume probe failed',
+        failures
+      )
+    }
+    return { rows: buildWindowsRemovableDriveRows(volumes), complete: failures.length === 0 }
   } catch (error) {
     logDriveProbeError(
-      'logical-disk-failed',
-      '[pioneer-device-library] windows removable drive detection failed',
-      getExecFailureDiagnostic(error)
+      'native-enumeration-failed',
+      '[pioneer-device-library] Windows drive enumeration failed',
+      error
     )
-    void usbTask.catch(() => undefined)
     return { rows: [], complete: false }
-  }
-  const usb = await usbTask
-  return {
-    rows: buildWindowsRemovableDriveRows(logicalRows, usb.letters),
-    complete: usb.complete
   }
 }
 

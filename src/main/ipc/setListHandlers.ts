@@ -10,6 +10,7 @@ import { appendSetCustodyItems } from '../services/appendSetCustodyItems'
 import { withSetCustodyProgress } from './setCustodyProgress'
 import type { SetCustodyAppendPayload } from '../../shared/setCustody'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
+import { remapTrackVersionFile } from '../services/trackVersions'
 import { getCuratedLibraryAbsRoot, isPathInside } from '../curatedLibrarySync/paths'
 import { notifyLibraryFsChanged } from '../libraryTreeWatcher'
 import { loadLibraryNodes, type LibraryNodeRow } from '../libraryTreeDb'
@@ -609,6 +610,7 @@ async function moveFilesToSetCustody(filePaths: string[]): Promise<SetCustodyRes
       }
       await fs.move(filePath, destPath, { overwrite: false })
       movedMap.set(filePath, destPath)
+      remapTrackVersionFile(filePath, destPath)
       try {
         notifyCuratedFilePathChanged(filePath, destPath)
       } catch {}

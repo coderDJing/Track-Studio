@@ -26,6 +26,7 @@ import {
 } from '../../services/playlistTrackNumbers'
 import { stampPlaylistSongsAddedAt } from '../../services/playlistAddedAt'
 import { updateSetItemFilePathReferences } from '../../setListDb'
+import { remapTrackVersionFile } from '../../services/trackVersions'
 import { isLibraryMergeMutationLocked } from '../../services/libraryMerge/runtime'
 import { beginImportSongsActivity } from '../../services/libraryMerge/operationActivity'
 import { scheduleCuratedLibrarySyncAfterLocalChange } from '../../cloudSyncScheduler'
@@ -174,6 +175,7 @@ export function registerImportHandlers(
           )
           if (isDeleteSourceFile) {
             updateSetItemFilePathReferences(sourceFilePath, finalPath)
+            remapTrackVersionFile(sourceFilePath, finalPath)
           }
           if (isPushSongFingerprintLibrary && sha) {
             fingerprintsToAdd.push(sha)

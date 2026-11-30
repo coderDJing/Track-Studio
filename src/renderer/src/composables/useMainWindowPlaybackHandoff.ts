@@ -1,23 +1,18 @@
 import emitter from '@renderer/utils/mitt'
-import type { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   MAIN_WINDOW_PLAYBACK_SNAPSHOT_REQUEST_EVENT,
   clonePlaybackHandoffSong,
   clonePlaybackHandoffSongList,
   normalizePlaybackHandoffSeconds,
   type MainWindowBrowseMode,
+  type MainWindowPlaybackHandoff,
   type MainWindowPlaybackSnapshot,
   type MainWindowPlaybackSnapshotRequest
 } from '@renderer/utils/mainWindowPlaybackHandoff'
 
-type RuntimeStore = ReturnType<typeof useRuntimeStore>
-
 const MAIN_WINDOW_PLAYBACK_SNAPSHOT_TIMEOUT_MS = 200
 
-const normalizeMainWindowBrowseMode = (value: unknown): MainWindowBrowseMode =>
-  value === 'horizontal' || value === 'edit' ? value : 'browser'
-
-export const useMainWindowPlaybackHandoff = (runtime: RuntimeStore) => {
+export const useMainWindowPlaybackHandoff = () => {
   let handoffId = 0
 
   const requestMainWindowPlaybackSnapshot = (sourceMode: MainWindowBrowseMode) =>
@@ -44,17 +39,15 @@ export const useMainWindowPlaybackHandoff = (runtime: RuntimeStore) => {
       emitter.emit(MAIN_WINDOW_PLAYBACK_SNAPSHOT_REQUEST_EVENT, request)
     })
 
-  const stageMainWindowPlaybackHandoff = async (targetMode: MainWindowBrowseMode) => {
-    const sourceMode = normalizeMainWindowBrowseMode(runtime.mainWindowBrowseMode)
-    runtime.mainWindowPlaybackHandoff = null
-    if (sourceMode === targetMode) return
-
+  const prepareMainWindowPlaybackHandoff = async (
+    sourceMode: MainWindowBrowseMode,
+    targetMode: MainWindowBrowseMode
+  ): Promise<MainWindowPlaybackHandoff | null> => {
     const snapshot = await requestMainWindowPlaybackSnapshot(sourceMode)
-    if (!snapshot?.song) return
+    if (!snapshot?.song) return null
 
-    const id = ++handoffId
-    runtime.mainWindowPlaybackHandoff = {
-      id,
+    return {
+      id: ++handoffId,
       sourceMode,
       targetMode,
       song: clonePlaybackHandoffSong(snapshot.song),
@@ -66,6 +59,6 @@ export const useMainWindowPlaybackHandoff = (runtime: RuntimeStore) => {
   }
 
   return {
-    stageMainWindowPlaybackHandoff
+    prepareMainWindowPlaybackHandoff
   }
 }

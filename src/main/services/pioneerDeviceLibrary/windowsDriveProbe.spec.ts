@@ -1,47 +1,69 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  getWindowsDriveProbeSnapshot,
-  parseDriveProbeStderr,
-  runWindowsDriveProbe
-} from './windowsDriveProbe'
+import { getWindowsDriveProbeSnapshot, listWindowsRemovableVolumes } from './windowsDriveProbe'
 
-afterEach(() => vi.unstubAllEnvs())
+const usbVolume = {
+  driveType: 3,
+  isUsb: true,
+  volumeName: 'USB HDD',
+  fileSystem: 'NTFS',
+  size: 10,
+  freeSpace: 5
+}
 
-describe('Windows drive probe diagnostics', () => {
-  it('剥离阶段标记但保留真正的探测错误，并限制阶段数量', () => {
-    const phases = Array.from({ length: 20 }, (_, index) => `FRKB_DRIVE_PROBE_PHASE:phase-${index}`)
-    const parsed = parseDriveProbeStderr([...phases, 'cim-usb-association: failed'].join('\r\n'))
-    expect(parsed.stderr).toBe('cim-usb-association: failed')
-    expect(parsed.phases).toHaveLength(12)
-    expect(parsed.phases.at(-1)).toBe('phase-19')
-    expect(parseDriveProbeStderr('FRKB_DRIVE_PROBE_PHASE:done\r\n').stderr).toBe('')
+afterEach(() => vi.useRealTimers())
+
+describe('Windows removable volume enumeration', () => {
+  it('returns mounted external volumes and ignores non-candidates', async () => {
+    const result = await listWindowsRemovableVolumes({
+      listWindowsDriveRoots: () => ['C:\\', 'E:\\', 'F:\\'],
+      probeWindowsRemovableVolume: async (root) => (root === 'F:\\' ? usbVolume : null)
+    })
+    expect(result).toEqual({
+      volumes: [{ root: 'F:\\', ...usbVolume }],
+      failures: []
+    })
   })
 
-  it.runIf(process.platform === 'win32')('诊断阶段不会污染成功的 JSON 或变成探测失败', async () => {
-    vi.stubEnv('FRKB_APP_PACKAGED', '0')
-    const result = await runWindowsDriveProbe(
-      "Write-FrkbProbePhase 'serialize-usb-letters'\n[Console]::Out.WriteLine('[\"G:\"]')",
-      5000,
-      'test-success'
-    )
-    expect(JSON.parse(result.stdout)).toEqual(['G:'])
-    expect(result.stderr).toBe('')
+  it('retains available drives after a different drive fails', async () => {
+    const result = await listWindowsRemovableVolumes({
+      listWindowsDriveRoots: () => ['E:\\', 'F:\\'],
+      probeWindowsRemovableVolume: async (root) => {
+        if (root === 'F:\\') throw new Error('Windows error 5')
+        return usbVolume
+      }
+    })
+    expect(result).toEqual({
+      volumes: [{ root: 'E:\\', ...usbVolume }],
+      failures: [{ root: 'F:\\', error: 'Error: Windows error 5' }]
+    })
     expect(getWindowsDriveProbeSnapshot()).toEqual([])
   })
 
-  it.runIf(process.platform === 'win32')('失败保留最后阶段和原始错误，且清理活动探测', async () => {
-    vi.stubEnv('FRKB_APP_PACKAGED', '0')
-    await expect(
-      runWindowsDriveProbe(
-        "Write-FrkbProbePhase 'cim-partitions'\n[Console]::Error.WriteLine('test probe failure')\nexit 7",
-        5000,
-        'test-failure'
-      )
-    ).rejects.toMatchObject({
-      code: 7,
-      stderr: 'test probe failure',
-      driveProbe: { probe: 'test-failure', timeoutMs: 5000, lastPhase: 'cim-partitions' }
+  it('bounds the wait for a slow drive and reuses its pending query on refresh', async () => {
+    vi.useFakeTimers()
+    let finishSlowDrive!: (value: null) => void
+    const slowDrive = new Promise<null>((resolve) => {
+      finishSlowDrive = resolve
     })
+    const native = {
+      listWindowsDriveRoots: () => ['E:\\', 'F:\\'],
+      probeWindowsRemovableVolume: vi.fn(async (root: string) =>
+        root === 'E:\\' ? slowDrive : usbVolume
+      )
+    }
+    const first = listWindowsRemovableVolumes(native)
+    await vi.advanceTimersByTimeAsync(4000)
+    const expected = {
+      volumes: [{ root: 'F:\\', ...usbVolume }],
+      failures: [{ root: 'E:\\', error: 'Error: Windows volume query timed out' }]
+    }
+    expect(await first).toEqual(expected)
+    expect(await listWindowsRemovableVolumes(native)).toEqual(expected)
+    expect(
+      native.probeWindowsRemovableVolume.mock.calls.filter(([root]) => root === 'E:\\')
+    ).toHaveLength(1)
+    finishSlowDrive(null)
+    await vi.advanceTimersByTimeAsync(0)
     expect(getWindowsDriveProbeSnapshot()).toEqual([])
   })
 })

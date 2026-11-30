@@ -40,12 +40,19 @@ import {
   type MixtapeStemRuntimeDownloadState,
   type StemRuntimeProfileName as RuntimeProfileName
 } from './mixtapeStemRuntimeDownloadState'
-import type { AnalysisRuntimeFeature } from '../../shared/analysisRuntimeFeatures'
+import {
+  usesCommonAnalysisRuntime,
+  type AnalysisRuntimeFeature
+} from '../../shared/analysisRuntimeFeatures'
 import {
   clearAnalysisRuntimeCapabilityCache,
   getAnalysisRuntimeFeatureProbeCode,
-  hasAnalysisRuntimeFeatureSupport
+  hasAnalysisRuntimeFeatureSupport,
+  hasCachedAnalysisRuntimeFeatureSupport,
+  probeAnalysisRuntimeFeature,
+  restoreVerifiedAnalysisRuntime
 } from './analysisRuntimeCapabilities'
+import type { AnalysisRuntimeReadinessFiles } from './analysisRuntimeReadinessCache'
 
 export { getStemRuntimeDownloadState }
 
@@ -486,7 +493,7 @@ const validateInstalledRuntime = async (
       `运行时安装校验失败: ${normalizeText(payload.error, 500) || JSON.stringify(payload)}`
     )
   }
-  if (feature !== 'stem' && !(await hasBundledBeatThisSupport(runtimeDir))) {
+  if (feature !== 'stem' && !(await resolveBundledBeatThisFiles(runtimeDir))) {
     throw createStemError('STEM_RUNTIME_DOWNLOAD_INVALID', '运行时缺少节拍分析组件或模型')
   }
 }
@@ -533,16 +540,18 @@ const resolveRuntimeSitePackagesDir = (runtimeDir: string) => {
   return ''
 }
 
-const hasBundledBeatThisSupport = async (runtimeDir: string) => {
+const resolveBundledBeatThisFiles = async (
+  runtimeDir: string
+): Promise<AnalysisRuntimeReadinessFiles | null> => {
   const runtimeMeta = await readRuntimeMetaFile(runtimeDir)
   const sitePackagesDir = resolveRuntimeSitePackagesDir(runtimeDir)
   const beatThisPackagePath = sitePackagesDir ? path.join(sitePackagesDir, 'beat_this') : ''
-  if (!beatThisPackagePath || !(await fileExists(beatThisPackagePath))) return false
+  if (!beatThisPackagePath || !(await fileExists(beatThisPackagePath))) return null
   const checkpointCandidates = resolveRuntimeBeatThisCheckpointCandidates(runtimeDir, runtimeMeta)
   for (const checkpointPath of checkpointCandidates) {
-    if (await fileExists(checkpointPath)) return true
+    if (await fileExists(checkpointPath)) return { sitePackagesDir, checkpointPath }
   }
-  return false
+  return null
 }
 
 const resolveAnyLocalRuntimeAvailability = async (
@@ -561,10 +570,14 @@ const resolveAnyLocalRuntimeAvailability = async (
   const runtimeCandidatesRaw = resolveBundledDemucsRuntimeCandidates().filter(
     (candidate) => !!normalizeText(candidate.key, 120) && fs.existsSync(candidate.pythonPath)
   )
-  const runtimeCandidates: typeof runtimeCandidatesRaw = []
+  const runtimeCandidates: Array<
+    (typeof runtimeCandidatesRaw)[number] & { readinessFiles: AnalysisRuntimeReadinessFiles | null }
+  > = []
   for (const candidate of runtimeCandidatesRaw) {
-    if (feature === 'stem' || (await hasBundledBeatThisSupport(candidate.runtimeDir))) {
-      runtimeCandidates.push(candidate)
+    const readinessFiles =
+      feature === 'stem' ? null : await resolveBundledBeatThisFiles(candidate.runtimeDir)
+    if (feature === 'stem' || readinessFiles) {
+      runtimeCandidates.push({ ...candidate, readinessFiles })
     }
   }
   if (runtimeCandidates.length <= 0) {
@@ -581,25 +594,64 @@ const resolveAnyLocalRuntimeAvailability = async (
     }
   }
 
-  const fallbackCandidate = runtimeCandidates[0]
-  const fallbackProfile = resolveRuntimeProfileByRuntimeKey(fallbackCandidate.key)
-  const fallback = {
-    alreadyAvailable: false,
-    localFilesPresent: true,
-    probeInconclusive: false,
-    probeError: '',
-    profile: fallbackProfile,
-    runtimeKey: fallbackCandidate.key,
-    title: resolveRuntimeProfileTitle(fallbackProfile),
-    runtimeDir: fallbackCandidate.runtimeDir,
-    pythonPath: fallbackCandidate.pythonPath
+  const describeLocalCandidate = (candidate: (typeof runtimeCandidatesRaw)[number]) => {
+    const profile = resolveRuntimeProfileByRuntimeKey(candidate.key)
+    return {
+      alreadyAvailable: false,
+      localFilesPresent: true,
+      probeInconclusive: false,
+      probeError: '',
+      profile,
+      runtimeKey: candidate.key,
+      title: resolveRuntimeProfileTitle(profile),
+      runtimeDir: candidate.runtimeDir,
+      pythonPath: candidate.pythonPath
+    }
+  }
+  const fallback = describeLocalCandidate(runtimeCandidates[0])
+
+  if (usesCommonAnalysisRuntime(feature)) {
+    const verifiedCandidate =
+      runtimeCandidates.find((candidate) =>
+        hasCachedAnalysisRuntimeFeatureSupport(feature, candidate.pythonPath, candidate.runtimeDir)
+      ) ??
+      (await restoreVerifiedAnalysisRuntime(
+        runtimeCandidates.flatMap((candidate) =>
+          candidate.readinessFiles ? [{ ...candidate, ...candidate.readinessFiles }] : []
+        )
+      ))
+    if (verifiedCandidate)
+      return { ...describeLocalCandidate(verifiedCandidate), alreadyAvailable: true }
+
+    let inconclusive: typeof fallback | undefined
+    let probeError = ''
+    for (const candidate of runtimeCandidates) {
+      const probe = await probeAnalysisRuntimeFeature(
+        feature,
+        candidate.pythonPath,
+        candidate.runtimeDir,
+        candidate.readinessFiles ?? undefined
+      )
+      if (probe.status === 'ready') {
+        return { ...describeLocalCandidate(candidate), alreadyAvailable: true }
+      }
+      if (probe.status === 'inconclusive') {
+        inconclusive ??= {
+          ...describeLocalCandidate(candidate),
+          probeInconclusive: true,
+          probeError: probe.error
+        }
+      }
+      probeError ||= probe.error
+    }
+    return inconclusive ?? { ...fallback, probeError }
   }
 
   try {
     const runtimeSnapshot = await probeDemucsDevices(resolveBundledFfmpegPath())
     const snapshotProfile = runtimeSnapshot.runtimeKey
       ? resolveRuntimeProfileByRuntimeKey(runtimeSnapshot.runtimeKey)
-      : fallbackProfile
+      : fallback.profile
     const snapshotMeta = {
       profile: snapshotProfile,
       runtimeKey: normalizeText(runtimeSnapshot.runtimeKey, 120) || fallback.runtimeKey,
@@ -613,7 +665,7 @@ const resolveAnyLocalRuntimeAvailability = async (
       runtimeSnapshot.runtimeUsable &&
       normalizeText(runtimeSnapshot.runtimeKey, 120) &&
       fs.existsSync(runtimeSnapshot.pythonPath) &&
-      (feature === 'stem' || (await hasBundledBeatThisSupport(runtimeSnapshot.runtimeDir)))
+      (feature === 'stem' || (await resolveBundledBeatThisFiles(runtimeSnapshot.runtimeDir)))
     ) {
       return {
         alreadyAvailable: true,
@@ -746,8 +798,7 @@ const ensureRuntimeProfileAvailable = async (
 export const getPreferredStemRuntimeDownloadInfo = async (
   feature: AnalysisRuntimeFeature = 'analysis'
 ): Promise<MixtapeStemRuntimeDownloadInfo> => {
-  const preferredProfiles = await resolvePreferredRuntimeProfiles()
-  if (preferredProfiles.length === 0) {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
     return {
       supported: false,
       downloadable: false,
@@ -765,9 +816,10 @@ export const getPreferredStemRuntimeDownloadInfo = async (
       state: getStemRuntimeDownloadState()
     }
   }
+  const usesCommonRuntime = usesCommonAnalysisRuntime(feature)
   const localRuntime = await resolveAnyLocalRuntimeAvailability(feature)
   let featureSupportFailed = false
-  if (localRuntime.alreadyAvailable) {
+  if (localRuntime.alreadyAvailable && !usesCommonRuntime) {
     const featureSupported = await hasAnalysisRuntimeFeatureSupport(
       feature,
       localRuntime.pythonPath,
@@ -797,24 +849,26 @@ export const getPreferredStemRuntimeDownloadInfo = async (
     }
   }
   if (localRuntime.localFilesPresent && localRuntime.probeInconclusive) {
-    log.warn('[analysis-runtime-probe]', {
-      event: 'preferred-status',
-      feature,
-      reason: 'runtime probe inconclusive',
-      runtimeKey: localRuntime.runtimeKey,
-      downloadable: false,
-      error: truncateProbeLogText(localRuntime.probeError)
-    })
+    if (!usesCommonRuntime) {
+      log.error('[analysis-runtime-probe]', {
+        event: 'preferred-status',
+        feature,
+        reason: 'runtime probe inconclusive',
+        runtimeKey: localRuntime.runtimeKey,
+        downloadable: false,
+        error: truncateProbeLogText(localRuntime.probeError)
+      })
+    }
     return {
       supported: true,
       downloadable: false,
       alreadyAvailable: false,
       localRuntimePresent: true,
-      profile: localRuntime.profile || preferredProfiles[0] || '',
+      profile: localRuntime.profile,
       runtimeKey: localRuntime.runtimeKey,
       version: '',
       archiveSize: 0,
-      title: localRuntime.title || resolveRuntimeProfileTitle(preferredProfiles[0] || ''),
+      title: localRuntime.title,
       reason: 'runtime probe inconclusive',
       manifestUrl: resolveRuntimeManifestUrl(),
       releaseTag: '',
@@ -822,6 +876,7 @@ export const getPreferredStemRuntimeDownloadInfo = async (
       state: getStemRuntimeDownloadState()
     }
   }
+  const preferredProfiles = await resolvePreferredRuntimeProfiles()
   const manifest = await readRuntimeManifest()
   if (!manifest) {
     const fallbackProfile = localRuntime.profile || preferredProfiles[0] || ''
@@ -869,7 +924,7 @@ export const getPreferredStemRuntimeDownloadInfo = async (
       state: getStemRuntimeDownloadState()
     }
   }
-  const alreadyAvailable = await isRuntimeAlreadyAvailable(entry, feature)
+  const alreadyAvailable = !usesCommonRuntime && (await isRuntimeAlreadyAvailable(entry, feature))
   const reason = alreadyAvailable
     ? 'already available'
     : feature === 'bpm-fix' && !entry.bpmFixReady

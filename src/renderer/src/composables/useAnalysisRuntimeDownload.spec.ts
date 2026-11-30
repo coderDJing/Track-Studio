@@ -37,8 +37,7 @@ describe('BPM repair runtime gate', () => {
     const invoke = vi.fn(async (channel: string, feature: string) =>
       channel.endsWith('get-status')
         ? {
-            preferred:
-              feature === 'horizontal' ? { ...preferred, alreadyAvailable: true } : preferred,
+            preferred: feature === undefined ? { ...preferred, alreadyAvailable: true } : preferred,
             state
           }
         : { started: true, state: { status: 'ready' } }
@@ -52,7 +51,7 @@ describe('BPM repair runtime gate', () => {
       confirmDialog: confirm as unknown as typeof confirmDialog
     })
     expect(await gate.ensureAnalysisRuntimeForHorizontalMode()).toBe(true)
-    expect(invoke).toHaveBeenCalledWith('analysis-runtime:get-status', 'horizontal')
+    expect(invoke).toHaveBeenCalledWith('analysis-runtime:get-status')
     expect(await gate.ensureAnalysisRuntimeForBpmFix()).toBe(true)
     expect(invoke).toHaveBeenCalledWith('analysis-runtime:get-status', 'bpm-fix')
     expect(invoke).toHaveBeenCalledWith('analysis-runtime:download-preferred', 'bpm-fix')
@@ -63,8 +62,7 @@ describe('BPM repair runtime gate', () => {
     const invoke = vi.fn(async (channel: string, feature: string) =>
       channel.endsWith('get-status')
         ? {
-            preferred:
-              feature === 'horizontal' ? { ...preferred, alreadyAvailable: true } : preferred,
+            preferred: feature === undefined ? { ...preferred, alreadyAvailable: true } : preferred,
             state
           }
         : { started: false, state: { status: 'failed' } }
@@ -195,7 +193,8 @@ describe('BPM repair runtime gate', () => {
       t: (key) => key,
       confirmDialog: confirm as unknown as typeof confirmDialog
     })
-    expect(await gate.promptAnalysisRuntimeDownload('horizontal')).toBe('blocked')
+    expect(await gate.ensureAnalysisRuntimeForHorizontalMode()).toBe(false)
+    expect(confirm).toHaveBeenCalledOnce()
     expect(confirm.mock.calls[0][0].content[0]).toBe('analysisRuntime.localRuntimeUnusableBody')
     expect(confirm.mock.calls[0][0].content[0]).not.toBe('analysisRuntime.promptBodyFeature')
   })
@@ -219,6 +218,49 @@ describe('分析运行时下载中的重复触发', () => {
     })
     return { gate, confirm, current }
   }
+
+  it('编辑和双轨共用启动检查，等待时反馈检查状态', async () => {
+    vi.useFakeTimers()
+    const invoke = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      return { preferred: { ...preferred, alreadyAvailable: true }, state }
+    })
+    const { gate, confirm } = gateWith({ invoke, state })
+
+    const startup = gate.refreshAnalysisRuntimeStatus()
+    expect(gate.isCheckingHorizontalModeRuntime.value).toBe(false)
+    const edit = gate.ensureAnalysisRuntimeForHorizontalMode()
+    const dual = gate.ensureAnalysisRuntimeForHorizontalMode()
+    expect(gate.isCheckingHorizontalModeRuntime.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(500)
+
+    await expect(Promise.all([edit, dual])).resolves.toEqual([true, true])
+    await startup
+    expect(gate.isCheckingHorizontalModeRuntime.value).toBe(false)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('analysis-runtime:get-status')
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('重复点击时组件确实不可用只提示一次，稍后可重新检查', async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({ preferred: { ...preferred, supported: false }, state })
+      .mockResolvedValueOnce({ preferred: { ...preferred, alreadyAvailable: true }, state })
+    const { gate, confirm } = gateWith({ invoke, state })
+
+    await expect(
+      Promise.all([
+        gate.ensureAnalysisRuntimeForHorizontalMode(),
+        gate.ensureAnalysisRuntimeForHorizontalMode()
+      ])
+    ).resolves.toEqual([false, false])
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(confirm.mock.calls[0][0].content).toEqual(['analysisRuntime.unsupportedHintFeature'])
+
+    await expect(gate.ensureAnalysisRuntimeForHorizontalMode()).resolves.toBe(true)
+    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(confirm).toHaveBeenCalledOnce()
+  })
 
   it('下载中再次点开始分析时给出“下载中”提示，而不是静默返回', async () => {
     const invoke = vi.fn()

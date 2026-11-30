@@ -36,6 +36,7 @@ import { removeIgnoresForAbsolutePaths } from './services/collectionHealth/store
 import { listMixtapeItemsByFilePath, replaceMixtapeFilePath } from './mixtapeDb'
 import { replaceMixtapeStemAssetFilePath } from './mixtapeStemDb'
 import { updateSetItemFilePathReferences } from './setListDb'
+import { remapTrackVersionFile } from './services/trackVersions'
 import { runPlaybackAwareBackgroundFileIo } from './services/playbackForegroundActivity'
 import {
   enqueueRecycleBinCacheTransfer,
@@ -465,6 +466,7 @@ async function moveReferencedMixtapeFileToVault(
   } catch {}
   syncMixtapeFilePathReference(sourcePath, destPath)
   syncSetFilePathReference(sourcePath, destPath)
+  remapTrackVersionFile(sourcePath, destPath)
   return { moved: true, destPath }
 }
 
@@ -557,6 +559,7 @@ export async function moveFileToRecycleBin(
       upsertRecycleBinRecord(recycleBinRecord)
     }
     syncMixtapeFilePathReference(srcPath, destPath)
+    remapTrackVersionFile(srcPath, destPath)
     try {
       notifyCuratedFilePathChanged(srcPath, destPath)
     } catch {}
@@ -636,6 +639,7 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
     } catch {}
     syncMixtapeFilePathReference(srcPath, destPath)
     syncSetFilePathReference(srcPath, destPath)
+    remapTrackVersionFile(srcPath, destPath)
     if (recordKey) deleteRecycleBinRecord(recordKey)
     try {
       notifyCuratedFilePathChanged(srcPath, destPath)
@@ -737,6 +741,7 @@ export async function permanentlyDeleteFile(
     log.error('[recycleBin] delete file failed', { filePath: srcPath, error })
     return false
   }
+  remapTrackVersionFile(srcPath, '')
   if (recordKey && !options.deferRecordDelete) {
     deleteRecycleBinRecord(recordKey)
   }

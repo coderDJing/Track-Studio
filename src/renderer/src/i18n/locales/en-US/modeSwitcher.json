@@ -2,6 +2,7 @@
   "modeSwitcher": {
     "browser": "Browser Mode",
     "horizontal": "Dual-Track",
-    "edit": "Edit"
+    "edit": "Edit",
+    "checkingRuntime": "Checking components…"
   }
 }

@@ -10,11 +10,13 @@ import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import { rememberCuratedArtistsForAddedTracks } from '../curatedArtistLibrary'
 import { deletePlaylistViewSnapshotsUnderRoot } from '../libraryCacheDb'
 import { notifyCuratedFilePathChanged } from './identityDb'
+import { remapTrackVersionFile } from '../services/trackVersions'
 
 const remapMovedAudioFile = (fromAbs: string, toAbs: string) => {
   remapKeyAnalysisTrackedPath(fromAbs, toAbs)
   replaceMixtapeFilePath(fromAbs, toAbs)
   updateSetItemFilePathReferences(fromAbs, toAbs)
+  remapTrackVersionFile(fromAbs, toAbs)
   notifyCuratedFilePathChanged(fromAbs, toAbs)
 }
 

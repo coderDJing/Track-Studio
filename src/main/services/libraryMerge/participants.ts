@@ -3,6 +3,7 @@ import {
   mergeMixtapeItems,
   mergeMixtapeProjects,
   mergeSetItems,
+  mergeTrackVersions,
   type LibraryMergeRowTransformContext
 } from './rowTransforms'
 
@@ -158,6 +159,9 @@ export const LIBRARY_MERGE_TABLE_PARTICIPANTS: readonly LibraryMergeTablePartici
   // snapshots would be meaningless at best, so they are dropped and rebuilt by the next scan.
   { table: 'playlist_view_snapshot', strategy: 'discardable' },
   { table: 'set_items', strategy: 'row-transform', rowTransform: mergeSetItems },
+  // File IDs must be mapped together with the relations using them.
+  { table: 'track_version_files', strategy: 'row-transform' },
+  { table: 'track_versions', strategy: 'row-transform', rowTransform: mergeTrackVersions },
   { table: 'mixtape_items', strategy: 'row-transform', rowTransform: mergeMixtapeItems },
   { table: 'mixtape_projects', strategy: 'row-transform', rowTransform: mergeMixtapeProjects },
   { table: 'recycle_bin_records', strategy: 'discardable' },

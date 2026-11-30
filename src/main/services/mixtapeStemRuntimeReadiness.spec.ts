@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   candidates: vi.fn(),
+  adapters: vi.fn(),
   probe: vi.fn(),
+  cachedCapability: vi.fn(),
+  capability: vi.fn(),
   bpmSupport: vi.fn(),
   fetch: vi.fn(),
   install: vi.fn(),
@@ -24,12 +27,15 @@ vi.mock('../demucs', () => ({
   resolveInstalledDemucsPlatformRootPath: () => ''
 }))
 vi.mock('./mixtapeStemSeparationProbe', () => ({
-  probeWindowsGpuAdapters: async () => ({ hasNvidia: true, hasIntel: false, hasAmd: false }),
+  probeWindowsGpuAdapters: mocks.adapters,
   probeDemucsDevices: mocks.probe,
   invalidateStemDeviceProbeCache: mocks.invalidate
 }))
 vi.mock('./analysisRuntimeCapabilities', () => ({
   hasAnalysisRuntimeFeatureSupport: mocks.bpmSupport,
+  hasCachedAnalysisRuntimeFeatureSupport: mocks.cachedCapability,
+  probeAnalysisRuntimeFeature: mocks.capability,
+  restoreVerifiedAnalysisRuntime: async () => undefined,
   clearAnalysisRuntimeCapabilityCache: vi.fn()
 }))
 vi.mock('./mixtapeStemRuntimeDownloadInstall', () => ({
@@ -81,6 +87,9 @@ beforeEach(() => {
     JSON.stringify({ contentHash: 'old-hash', profile: 'cuda', runtimeKey: 'runtime-cuda' })
   )
   mocks.candidates.mockReturnValue([{ key: 'runtime-cuda', pythonPath, runtimeDir }])
+  mocks.adapters.mockResolvedValue({ hasNvidia: true, hasIntel: false, hasAmd: false })
+  mocks.cachedCapability.mockReturnValue(false)
+  mocks.capability.mockResolvedValue({ status: 'ready', error: '' })
   mocks.probe.mockResolvedValue({
     runtimeUsable: true,
     pythonPath,
@@ -93,7 +102,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(runtimeDir, { recursive: true, force: true }))
 
 describe('analysis runtime readiness', () => {
-  it('keeps the old usable runtime for normal features without consulting the manifest', async () => {
+  it('verifies local analysis without enumerating GPUs or consulting the manifest', async () => {
     const result = await getPreferredStemRuntimeDownloadInfo()
     expect(result).toMatchObject({
       alreadyAvailable: true,
@@ -101,7 +110,20 @@ describe('analysis runtime readiness', () => {
       runtimeKey: 'runtime-cuda'
     })
     expect(mocks.fetch).not.toHaveBeenCalled()
-    expect(mocks.bpmSupport).toHaveBeenCalledWith('analysis', pythonPath, runtimeDir)
+    expect(mocks.capability).toHaveBeenCalledWith('analysis', pythonPath, runtimeDir, {
+      sitePackagesDir: expect.any(String),
+      checkpointPath: path.join(runtimeDir, 'beat-this-checkpoints', 'final0.ckpt')
+    })
+    expect(mocks.adapters).not.toHaveBeenCalled()
+    expect(mocks.probe).not.toHaveBeenCalled()
+  })
+
+  it('uses a previously verified runtime without retrying a Python import', async () => {
+    mocks.cachedCapability.mockReturnValue(true)
+    const result = await getPreferredStemRuntimeDownloadInfo('horizontal')
+    expect(result).toMatchObject({ alreadyAvailable: true, runtimeKey: 'runtime-cuda' })
+    expect(mocks.capability).not.toHaveBeenCalled()
+    expect(mocks.adapters).not.toHaveBeenCalled()
   })
 
   it('uses the actual capability when old metadata incorrectly reports Beat This as absent', async () => {
@@ -111,7 +133,12 @@ describe('analysis runtime readiness', () => {
     )
     const result = await getPreferredStemRuntimeDownloadInfo('horizontal')
     expect(result).toMatchObject({ alreadyAvailable: true, downloadable: false })
-    expect(mocks.bpmSupport).toHaveBeenCalledWith('horizontal', pythonPath, runtimeDir)
+    expect(mocks.capability).toHaveBeenCalledWith(
+      'horizontal',
+      pythonPath,
+      runtimeDir,
+      expect.any(Object)
+    )
     expect(mocks.fetch).not.toHaveBeenCalled()
   })
 
@@ -152,7 +179,12 @@ describe('analysis runtime readiness', () => {
     const stem = await getPreferredStemRuntimeDownloadInfo('stem')
     expect(horizontal).toMatchObject({ alreadyAvailable: true, downloadable: false })
     expect(stem).toMatchObject({ alreadyAvailable: false, downloadable: true })
-    expect(mocks.bpmSupport).toHaveBeenCalledWith('horizontal', pythonPath, runtimeDir)
+    expect(mocks.capability).toHaveBeenCalledWith(
+      'horizontal',
+      pythonPath,
+      runtimeDir,
+      expect.any(Object)
+    )
     expect(mocks.bpmSupport).toHaveBeenCalledWith('stem', pythonPath, runtimeDir)
   })
 
@@ -187,13 +219,7 @@ describe('analysis runtime readiness', () => {
   })
 
   it('does not report a broken component as ready even when its files exist', async () => {
-    mocks.probe.mockResolvedValue({
-      runtimeUsable: false,
-      probeInconclusive: false,
-      pythonPath,
-      runtimeDir,
-      runtimeKey: 'runtime-cuda'
-    })
+    mocks.capability.mockResolvedValue({ status: 'unusable', error: 'ImportError' })
     const result = await getPreferredStemRuntimeDownloadInfo()
     expect(result).toMatchObject({
       alreadyAvailable: false,
@@ -202,36 +228,11 @@ describe('analysis runtime readiness', () => {
       reason: 'local runtime unusable'
     })
     expect(mocks.fetch).toHaveBeenCalledOnce()
-  })
-
-  it('does not treat a GPU query failure after a successful import as a missing runtime', async () => {
-    mocks.probe.mockResolvedValue({
-      runtimeUsable: true,
-      probeInconclusive: false,
-      probeError: 'XPU enumeration failed',
-      pythonPath,
-      runtimeDir,
-      runtimeKey: 'runtime-cuda'
-    })
-    const result = await getPreferredStemRuntimeDownloadInfo('horizontal')
-    expect(result).toMatchObject({
-      alreadyAvailable: true,
-      downloadable: false,
-      localRuntimePresent: true,
-      reason: 'already available'
-    })
-    expect(mocks.fetch).not.toHaveBeenCalled()
+    expect(mocks.adapters).toHaveBeenCalledOnce()
   })
 
   it('does not offer a download when a local runtime probe times out without an import result', async () => {
-    mocks.probe.mockResolvedValue({
-      runtimeUsable: false,
-      probeInconclusive: true,
-      probeError: 'probe timed out after 60000ms',
-      pythonPath,
-      runtimeDir,
-      runtimeKey: 'runtime-cuda'
-    })
+    mocks.capability.mockResolvedValue({ status: 'inconclusive', error: 'probe timed out' })
     const result = await getPreferredStemRuntimeDownloadInfo('horizontal')
     expect(result).toMatchObject({
       alreadyAvailable: false,
@@ -240,5 +241,6 @@ describe('analysis runtime readiness', () => {
       reason: 'runtime probe inconclusive'
     })
     expect(mocks.fetch).not.toHaveBeenCalled()
+    expect(mocks.adapters).not.toHaveBeenCalled()
   })
 })

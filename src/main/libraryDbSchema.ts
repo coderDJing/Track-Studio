@@ -1,5 +1,6 @@
 import { applyCuratedLibrarySyncSchema } from './curatedLibrarySync/schema'
 import { applyNeteaseSchema } from './netease/schema'
+import { TRACK_VERSION_KINDS } from '../shared/trackVersions'
 import type { SqliteDatabase } from './libraryDb'
 
 /**
@@ -37,6 +38,40 @@ function listTableColumns(dbInstance: SqliteDatabase, tableName: string): Set<st
   } catch {
     return new Set()
   }
+}
+
+const trackVersionKindValues = TRACK_VERSION_KINDS.map((kind) => `'${kind}'`)
+const trackVersionColumns = `
+  source_id TEXT NOT NULL REFERENCES track_version_files(id) ON DELETE CASCADE,
+  version_id TEXT PRIMARY KEY REFERENCES track_version_files(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'edit' CHECK (kind IN (${trackVersionKindValues.join(', ')})),
+  CHECK (source_id <> version_id)
+`
+
+function applyTrackVersionSchema(instance: SqliteDatabase): void {
+  instance.exec(`
+    CREATE TABLE IF NOT EXISTS track_version_files (
+      id TEXT PRIMARY KEY,
+      relative_path TEXT UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS track_versions (${trackVersionColumns});
+  `)
+  const definition = instance
+    .prepare<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'track_versions'")
+    .get()?.sql
+  if (definition && !trackVersionKindValues.every((value) => definition.includes(value))) {
+    const legacyKind = listTableColumns(instance, 'track_versions').has('kind') ? 'kind' : "'edit'"
+    instance.transaction(() => {
+      instance.exec(`
+        CREATE TABLE track_versions_new (${trackVersionColumns});
+        INSERT INTO track_versions_new (source_id, version_id, kind)
+          SELECT source_id, version_id, ${legacyKind} FROM track_versions;
+        DROP TABLE track_versions;
+        ALTER TABLE track_versions_new RENAME TO track_versions;
+      `)
+    })()
+  }
+  instance.exec('CREATE INDEX IF NOT EXISTS idx_track_versions_source ON track_versions(source_id)')
 }
 
 /**
@@ -920,6 +955,7 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       PRIMARY KEY (fingerprint_a, fingerprint_b)
     );
   `)
+  applyTrackVersionSchema(instance)
   applyCuratedLibrarySyncSchema(instance)
   // 网易云音乐库：独立表族，幂等 DDL，不升 user_version（旧版本忽略这几张表即可）
   applyNeteaseSchema(instance)

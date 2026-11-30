@@ -12,6 +12,7 @@ import * as LibraryCacheDb from '../libraryCacheDb'
 import type { IAudioMetadata, IPicture } from 'music-metadata'
 import { updateSetItemFilePathReferences } from '../setListDb'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
+import { remapTrackVersionFile } from './trackVersions'
 import { registerChildProcess } from './childProcessRegistry'
 import { createStageDiagnostics } from './stageDiagnostics'
 
@@ -528,6 +529,7 @@ export async function updateTrackMetadata(
     )
     if (renamedFrom) {
       updateSetItemFilePathReferences(renamedFrom, filePath)
+      remapTrackVersionFile(renamedFrom, filePath)
       notifyCuratedFilePathChanged(renamedFrom, filePath)
     }
 

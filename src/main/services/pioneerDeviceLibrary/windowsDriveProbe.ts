@@ -1,81 +1,82 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { performance } from 'node:perf_hooks'
-import { isSqliteReadDiagnosticsEnabled } from '../sqliteReadDiagnostics'
+import type { WindowsRemovableVolume } from 'rust_package'
 
-const execFileAsync = promisify(execFile)
-const PHASE_PREFIX = 'FRKB_DRIVE_PROBE_PHASE:'
-const activeProbes = new Map<string, { startedAtMs: number; timeoutMs: number }>()
+type NativeWindowsDriveProbe = Pick<
+  typeof import('rust_package'),
+  'listWindowsDriveRoots' | 'probeWindowsRemovableVolume'
+>
 
-/**
- * 用户要求保留的 RC/开发诊断；最近 12 个阶段只随真实探测错误落盘。
- * lastPhase 是子进程最后执行步骤；parentThreadCpuMs 是等待期间父进程主线程 CPU。
- * 完成超时根因修复和连续复测后，移除阶段标记和本模块的诊断字段。
- */
-export const parseDriveProbeStderr = (stderr: string) => {
-  const phases: string[] = []
-  const errors: string[] = []
-  for (const line of stderr.split(/\r?\n/)) {
-    if (line.startsWith(PHASE_PREFIX)) phases.push(line.slice(PHASE_PREFIX.length, 200))
-    else if (line.trim()) errors.push(line)
+export type MountedWindowsRemovableVolume = WindowsRemovableVolume & { root: string }
+
+const WINDOWS_VOLUME_TIMEOUT_MS = 4_000
+const activeProbes = new Map<
+  string,
+  { startedAtMs: number; pending: Promise<WindowsRemovableVolume | null> }
+>()
+
+const loadNative = (): NativeWindowsDriveProbe => {
+  const native = require('rust_package') as NativeWindowsDriveProbe
+  if (
+    typeof native.listWindowsDriveRoots !== 'function' ||
+    typeof native.probeWindowsRemovableVolume !== 'function'
+  ) {
+    throw new Error('原生盘符枚举模块未更新，请重新构建应用')
   }
-  return { phases: phases.slice(-12), stderr: errors.join('\n') }
+  return native
 }
 
 export const getWindowsDriveProbeSnapshot = () =>
-  Array.from(activeProbes, ([probe, state]) => ({
-    probe,
-    timeoutMs: state.timeoutMs,
+  Array.from(activeProbes, ([root, state]) => ({
+    probe: root,
+    timeoutMs: WINDOWS_VOLUME_TIMEOUT_MS,
     elapsedMs: Date.now() - state.startedAtMs
   }))
 
-export const runWindowsDriveProbe = async (script: string, timeoutMs: number, probe: string) => {
-  const diagnostics = isSqliteReadDiagnosticsEnabled()
-  const startedAt = performance.now()
-  const startedThreadCpu = diagnostics ? process.threadCpuUsage() : null
-  activeProbes.set(probe, { startedAtMs: Date.now(), timeoutMs })
-  const phaseFunction = [
-    'function Write-FrkbProbePhase([string]$phase) {',
-    diagnostics
-      ? `  [Console]::Error.WriteLine('${PHASE_PREFIX}' + $phase); [Console]::Error.Flush()`
-      : '',
-    '}'
-  ].join('\n')
+const getActiveProbe = (native: NativeWindowsDriveProbe, root: string) => {
+  const active = activeProbes.get(root)
+  if (active) return active
+  const pending = Promise.resolve().then(() => native.probeWindowsRemovableVolume(root))
+  const probe = { startedAtMs: Date.now(), pending }
+  activeProbes.set(root, probe)
+  const clear = () => activeProbes.delete(root)
+  void pending.then(clear, clear)
+  return probe
+}
+
+const readWindowsVolume = async (
+  native: NativeWindowsDriveProbe,
+  root: string
+): Promise<MountedWindowsRemovableVolume | null> => {
+  const { startedAtMs, pending } = getActiveProbe(native, root)
+  const timeoutMs = WINDOWS_VOLUME_TIMEOUT_MS - (Date.now() - startedAtMs)
+  const timeoutError = new Error('Windows volume query timed out')
+  // Keep a blocked native query in flight until it settles so a periodic refresh
+  // cannot queue more calls against the same unresponsive volume.
+  if (timeoutMs <= 0) throw timeoutError
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const result = await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        `${phaseFunction}\n${script}`
-      ],
-      { windowsHide: true, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1024 * 1024 * 8 }
-    )
-    return { stdout: result.stdout, stderr: parseDriveProbeStderr(result.stderr).stderr }
-  } catch (error) {
-    if (error instanceof Error) {
-      const stderr = 'stderr' in error ? String(error.stderr || '') : ''
-      const parsed = parseDriveProbeStderr(stderr)
-      const threadCpu = startedThreadCpu ? process.threadCpuUsage(startedThreadCpu) : null
-      Object.assign(error, {
-        stderr: parsed.stderr,
-        driveProbe: {
-          probe,
-          timeoutMs,
-          elapsedMs: Math.round(performance.now() - startedAt),
-          lastPhase: parsed.phases.at(-1) || 'powershell-startup',
-          phases: parsed.phases,
-          parentThreadCpuMs: threadCpu
-            ? Math.round((threadCpu.user + threadCpu.system) / 1000)
-            : null
-        }
+    const volume = await Promise.race([
+      pending,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(timeoutError), timeoutMs)
       })
-    }
-    throw error
+    ])
+    return volume ? { ...volume, root } : null
   } finally {
-    activeProbes.delete(probe)
+    clearTimeout(timer)
   }
+}
+
+export async function listWindowsRemovableVolumes(native = loadNative()) {
+  const roots = native.listWindowsDriveRoots()
+  const result = await Promise.allSettled(roots.map((root) => readWindowsVolume(native, root)))
+  const volumes: MountedWindowsRemovableVolume[] = []
+  const failures: Array<{ root: string; error: string }> = []
+  for (const [index, entry] of result.entries()) {
+    if (entry.status === 'rejected') {
+      failures.push({ root: roots[index], error: String(entry.reason) })
+    } else if (entry.value) {
+      volumes.push(entry.value)
+    }
+  }
+  return { volumes, failures }
 }

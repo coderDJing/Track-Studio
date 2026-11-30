@@ -1,4 +1,6 @@
 import { app, ipcMain } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { constants as fsConstants } from 'node:fs'
 import path from 'node:path'
 import fs from 'fs-extra'
 import child_process from 'node:child_process'
@@ -29,6 +31,7 @@ import { emitSongHotCuesUpdated } from '../services/songHotCueEvents'
 import { emitSongMemoryCuesUpdated } from '../services/songMemoryCueEvents'
 import { scheduleCuratedLibrarySyncIfUnderCurated } from '../cloudSyncScheduler'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
+import { listTrackVersions, recordTrackVersion } from '../services/trackVersions'
 
 const sameFilePath = (left: string, right: string): boolean =>
   normalizeFilePathForComparison(path.resolve(left), process.platform === 'win32') ===
@@ -180,6 +183,10 @@ export const registerSongEditHandlers = () => {
     return true
   })
 
+  ipcMain.handle('track-versions:list', (_e, filePath: unknown) =>
+    typeof filePath === 'string' && path.isAbsolute(filePath) ? listTrackVersions(filePath) : []
+  )
+
   ipcMain.handle('song-edit:commit', async (_e, payload: SongEditCommitPayload) => {
     const commit = async () => {
       const sessionId = normalizeSongEditSessionId(payload?.sessionId)
@@ -261,18 +268,17 @@ export const registerSongEditHandlers = () => {
           destPath = path.join(sourceDir, retry.destFileName)
         }
       }
-      const tempWavPath = path.join(sourceDir, `.frkb-song-edit-${Date.now()}.wav`)
-      const tempOutPath = canOverwrite
-        ? path.join(sourceDir, `.frkb-song-edit-out-${Date.now()}.${nextExt}`)
-        : destPath
+      const temporaryId = randomUUID()
+      const tempWavPath = path.join(sourceDir, `.frkb-song-edit-${temporaryId}.wav`)
+      const tempOutPath = path.join(sourceDir, `.frkb-song-edit-out-${temporaryId}.${nextExt}`)
 
       const ffmpegPath = resolveBundledFfmpegPath()
       await ensureExecutableOnMac(ffmpegPath)
-      await fs.writeFile(
-        tempWavPath,
-        Buffer.from(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength)
-      )
       try {
+        await fs.writeFile(
+          tempWavPath,
+          Buffer.from(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength)
+        )
         const args = [
           '-hide_banner',
           '-y',
@@ -289,12 +295,22 @@ export const registerSongEditHandlers = () => {
           tempOutPath
         ]
         await spawnFfmpeg(ffmpegPath, args)
-        if (canOverwrite && tempOutPath !== destPath) {
+        if (canOverwrite) {
           await fs.move(tempOutPath, destPath, { overwrite: true })
+        } else {
+          await fs.copyFile(tempOutPath, destPath, fsConstants.COPYFILE_EXCL)
+          try {
+            recordTrackVersion(sourceFilePath, destPath)
+          } catch (error) {
+            await fs.unlink(destPath).catch((cleanupError: unknown) => {
+              log.error('[track-versions] remove unregistered version failed', cleanupError)
+            })
+            throw error
+          }
         }
       } finally {
         await fs.remove(tempWavPath).catch(() => undefined)
-        if (tempOutPath !== destPath) await fs.remove(tempOutPath).catch(() => undefined)
+        await fs.remove(tempOutPath).catch(() => undefined)
       }
 
       if (Array.isArray(payload?.hotCues)) {

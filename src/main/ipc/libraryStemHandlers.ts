@@ -1,6 +1,6 @@
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron'
-import fs from 'node:fs'
 import path from 'node:path'
+import { TRACK_VERSION_STEM_IDS, type TrackVersionStemId } from '../../shared/trackVersions'
 import {
   enqueueLibraryStemJob,
   getLibraryStemStatusSnapshot,
@@ -8,11 +8,8 @@ import {
   type LibraryStemStatusSnapshot
 } from '../services/libraryStemSeparationService'
 import { readLibraryStemPreviewWaveform } from '../services/libraryStemPreviewWaveform'
+import { exportLibraryStems } from '../services/libraryStemExport'
 import { getStoreTrackDisplayName } from '../netease/library'
-
-type StemId = 'vocal' | 'inst' | 'bass' | 'drums'
-
-const STEM_IDS: StemId[] = ['vocal', 'inst', 'bass', 'drums']
 
 const normalizeText = (value: unknown, maxLen = 4000) => {
   if (typeof value !== 'string') return ''
@@ -31,20 +28,6 @@ const resolveStemPaths = (snapshot: LibraryStemStatusSnapshot) => ({
   bass: snapshot.bassPath,
   drums: snapshot.drumsPath
 })
-
-const resolveUnusedPath = async (basePath: string, isDirectory: boolean): Promise<string> => {
-  const extension = isDirectory ? '' : path.extname(basePath)
-  const baseName = isDirectory ? basePath : basePath.slice(0, -extension.length)
-  for (let index = 0; index < 10_000; index += 1) {
-    const candidate = index === 0 ? basePath : `${baseName} (${index + 1})${extension}`
-    try {
-      await fs.promises.access(candidate)
-    } catch {
-      return candidate
-    }
-  }
-  throw new Error('STEM_EXPORT_NAME_EXHAUSTED')
-}
 
 export function registerLibraryStemHandlers() {
   ipcMain.handle(
@@ -84,8 +67,8 @@ export function registerLibraryStemHandlers() {
       if (snapshot.status !== 'ready') return { stems: {} }
 
       const stemPaths = resolveStemPaths(snapshot)
-      const stems: Partial<Record<StemId, { peaks: number[] }>> = {}
-      for (const stemId of STEM_IDS) {
+      const stems: Partial<Record<TrackVersionStemId, { peaks: number[] }>> = {}
+      for (const stemId of TRACK_VERSION_STEM_IDS) {
         const stemPath = stemPaths[stemId]
         if (!stemPath) continue
         const waveform = await readLibraryStemPreviewWaveform(stemPath).catch(() => null)
@@ -101,18 +84,11 @@ export function registerLibraryStemHandlers() {
       const filePath = normalizeText(payload?.filePath)
       const selectedStem = normalizeText(payload?.stem, 16)
       const selectedIds =
-        selectedStem === 'all' ? STEM_IDS : STEM_IDS.filter((stemId) => stemId === selectedStem)
+        selectedStem === 'all'
+          ? TRACK_VERSION_STEM_IDS
+          : TRACK_VERSION_STEM_IDS.filter((stemId) => stemId === selectedStem)
       if (!selectedIds.length) {
         throw new Error('STEM_EXPORT_INVALID_SELECTION')
-      }
-
-      const snapshot = await getLibraryStemStatusSnapshot(filePath, payload?.model)
-      if (snapshot.status !== 'ready') {
-        throw new Error('STEM_EXPORT_NOT_READY')
-      }
-      const stemPaths = resolveStemPaths(snapshot)
-      if (selectedIds.some((stemId) => !stemPaths[stemId])) {
-        throw new Error('STEM_EXPORT_ASSET_MISSING')
       }
 
       const owner = BrowserWindow.fromWebContents(event.sender) || undefined
@@ -126,29 +102,29 @@ export function registerLibraryStemHandlers() {
         return { canceled: true, exportedPaths: [] as string[] }
       }
 
+      const snapshot = await getLibraryStemStatusSnapshot(filePath, payload?.model)
+      if (snapshot.status !== 'ready') {
+        throw new Error('STEM_EXPORT_NOT_READY')
+      }
+      const stemPaths = resolveStemPaths(snapshot)
+      const stems = selectedIds.map((id) => {
+        const filePath = stemPaths[id]
+        if (!filePath) throw new Error('STEM_EXPORT_ASSET_MISSING')
+        return { id, filePath }
+      })
+
       // `.store` 里是 `<songId>.<ext>`，直接拿去命名只会得到一串数字；
       // 网易云曲目优先用「艺人 - 标题」，其他来源仍用原文件名。
       const sourceName = toSafeFileName(
         getStoreTrackDisplayName(snapshot.filePath) || path.parse(snapshot.filePath).name
       )
-      const destinationRoot = selection.filePaths[0]
-      const outputDir =
-        selectedIds.length === STEM_IDS.length
-          ? await resolveUnusedPath(path.join(destinationRoot, `${sourceName}_stems`), true)
-          : destinationRoot
-      await fs.promises.mkdir(outputDir, { recursive: true })
-
-      const exportedPaths: string[] = []
-      for (const stemId of selectedIds) {
-        const sourcePath = stemPaths[stemId]
-        if (!sourcePath) continue
-        const outputPath = await resolveUnusedPath(
-          path.join(outputDir, `${sourceName}_${stemId}.wav`),
-          false
-        )
-        await fs.promises.copyFile(sourcePath, outputPath)
-        exportedPaths.push(outputPath)
-      }
+      const exportedPaths = await exportLibraryStems({
+        sourceFilePath: snapshot.filePath,
+        sourceName,
+        destinationRoot: selection.filePaths[0],
+        stems,
+        separateFolder: selectedStem === 'all'
+      })
       return { canceled: false, exportedPaths }
     }
   )

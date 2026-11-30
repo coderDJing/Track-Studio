@@ -46,6 +46,7 @@ import {
   replaceMixtapeFilePath
 } from '../../mixtapeDb'
 import { updateSetItemFilePathReferences } from '../../setListDb'
+import { remapTrackVersionFile } from '../../services/trackVersions'
 import { replaceMixtapeStemAssetFilePath } from '../../mixtapeStemDb'
 import { getLibraryRootAbs } from '../../services/libraryStemAssetStorage'
 import { isMixtapeWindowOpenByPlaylistId } from '../mixtapeWindow'
@@ -811,6 +812,7 @@ async function syncMappedPathReferencesAfterDirChange(
       const oldFilePath = path.join(oldFullPath, rel)
       replaceMixtapeFilePath(oldFilePath, newFilePath)
       updateSetItemFilePathReferences(oldFilePath, newFilePath)
+      remapTrackVersionFile(oldFilePath, newFilePath)
       if (libraryRoot) {
         replaceMixtapeStemAssetFilePath({
           libraryRoot,
