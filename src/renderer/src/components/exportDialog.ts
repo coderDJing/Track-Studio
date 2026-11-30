@@ -16,6 +16,7 @@ export default ({
       folderPathVal: string
       deleteSongsAfterExport: boolean
       useSetOrderFileNames: boolean
+      generateM3u8: boolean
     }
 > => {
   return new Promise((resolve, _reject) => {
@@ -26,6 +27,7 @@ export default ({
       folderPathVal: string
       deleteSongsAfterExport: boolean
       useSetOrderFileNames: boolean
+      generateM3u8: boolean
     }) => {
       render(null, div)
       div.remove()

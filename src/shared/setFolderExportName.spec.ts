@@ -40,6 +40,25 @@ describe('set folder export names', () => {
     ).toBe('01 Midnight City.mp3')
   })
 
+  it('uses the file stem when the scanned title is the original filename', () => {
+    expect(
+      buildSetFolderExportFileName({
+        index: 1,
+        total: 1,
+        title: '夜曲.wav',
+        originalFileName: '夜曲.wav'
+      })
+    ).toBe('01 夜曲.wav')
+    expect(
+      buildSetFolderExportFileName({
+        index: 2,
+        total: 2,
+        title: 'Version 2.0',
+        originalFileName: 'raw.wav'
+      })
+    ).toBe('02 Version 2.0.wav')
+  })
+
   it('falls back from title to the original file stem, then Track', () => {
     expect(
       buildSetFolderExportFileName({

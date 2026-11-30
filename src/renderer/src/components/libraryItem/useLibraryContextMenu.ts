@@ -53,8 +53,8 @@ import {
 } from '@renderer/utils/neteaseActions'
 
 type ExportSongsToDirSummary = {
-  removedPaths?: string[]
   removedSetItemIds?: string[]
+  playlistWriteFailed?: boolean
 }
 
 type PlaylistDedupSummary = {
@@ -507,18 +507,14 @@ export function useLibraryContextMenu({
               dialogResult.folderPathVal,
               dialogResult.deleteSongsAfterExport,
               setExportItems,
-              { fileNameStyle: dialogResult.useSetOrderFileNames ? 'setOrder' : 'original' }
+              {
+                fileNameStyle: dialogResult.useSetOrderFileNames ? 'setOrder' : 'original',
+                generateM3u8: dialogResult.generateM3u8
+              }
             )) as ExportSongsToDirSummary | undefined
             if (dialogResult.deleteSongsAfterExport) {
-              const removedSetItemIds =
-                Array.isArray(exportSummary?.removedSetItemIds) &&
-                exportSummary.removedSetItemIds.length > 0
-                  ? exportSummary.removedSetItemIds
-                  : setExportItems
-                      .map((item) => item.setItemId)
-                      .filter((id): id is string => typeof id === 'string' && id.length > 0)
               const removedByUuid = new Map<string, string[]>()
-              for (const itemId of removedSetItemIds) {
+              for (const itemId of exportSummary?.removedSetItemIds ?? []) {
                 const uuid = setItemPlaylistUuid.get(itemId)
                 if (!uuid) continue
                 const list = removedByUuid.get(uuid) || []
@@ -549,6 +545,13 @@ export function useLibraryContextMenu({
                   emitter.emit('playlistContentChanged', { uuids: [...removedByUuid.keys()] })
                 } catch {}
               }
+            }
+            if (exportSummary?.playlistWriteFailed) {
+              await confirm({
+                title: t('tracks.title'),
+                content: [t('tracks.writeExportedPlaylistsFailed')],
+                confirmShow: false
+              })
             }
           }
 

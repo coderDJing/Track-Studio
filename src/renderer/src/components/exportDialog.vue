@@ -61,6 +61,7 @@ const clickChooseDir = async () => {
 }
 const deleteSongsAfterExport = ref(false)
 const useSetOrderFileNames = ref(true)
+const generateM3u8 = ref(true)
 const localStorageKey = 'exportDialog'
 let localStorageData = localStorage.getItem(localStorageKey)
 if (localStorageData === null) {
@@ -121,7 +122,8 @@ const confirm = async () => {
     props.confirmCallback({
       folderPathVal: folderPathVal.value,
       deleteSongsAfterExport: props.forceCopyOnly ? false : deleteSongsAfterExport.value,
-      useSetOrderFileNames: props.allowSetOrderFileNames ? useSetOrderFileNames.value : false
+      useSetOrderFileNames: props.allowSetOrderFileNames && useSetOrderFileNames.value,
+      generateM3u8: props.allowSetOrderFileNames && generateM3u8.value
     })
   })
 }
@@ -154,7 +156,7 @@ onUnmounted(() => {
       v-dialog-drag="'.dialog-title'"
       :style="{
         width: '450px',
-        height: props.allowSetOrderFileNames ? '360px' : '300px',
+        height: props.allowSetOrderFileNames ? '430px' : '300px',
         display: 'flex',
         flexDirection: 'column'
       }"
@@ -221,6 +223,12 @@ onUnmounted(() => {
             />
           </div>
         </div>
+        <div v-if="props.allowSetOrderFileNames">
+          <singleCheckbox v-model="generateM3u8">
+            {{ t('tracks.generateM3u8') }}
+          </singleCheckbox>
+          <div class="copyOnlyHint wplHint">{{ t('tracks.generateWplHint') }}</div>
+        </div>
       </div>
       <div class="dialog-footer">
         <div class="button" @click="confirm()">{{ t('common.confirm') }} (E)</div>
@@ -259,6 +267,10 @@ onUnmounted(() => {
   font-size: 13px;
   color: var(--text-weak);
   line-height: 1.5;
+}
+
+.wplHint {
+  margin: 4px 0 0 28px;
 }
 
 .pathNotExistHint {

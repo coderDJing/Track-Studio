@@ -44,6 +44,7 @@ import {
 import { stampPlaylistSongsAddedAt } from '../services/playlistAddedAt'
 import { scheduleCuratedLibrarySyncIfUnderCurated } from '../cloudSyncScheduler'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
+import { writeSetFolderPlaylists } from '../services/setFolderPlaylists'
 
 type MoveSongsToDirOptions = {
   mode?: 'copy' | 'move'
@@ -60,6 +61,7 @@ type ExportSongInput = {
 
 type ExportSongsToDirOptions = {
   fileNameStyle?: 'original' | 'setOrder'
+  generateM3u8?: boolean
 }
 
 type ExportTaskResult = {
@@ -91,9 +93,11 @@ const normalizeNonEmptyString = (value: unknown): string => {
   return value.trim()
 }
 
-const listExistingFileNameKeys = async (folderPath: string): Promise<Set<string>> => {
+const listExistingFileNameKeys = async (
+  folderPath: string,
+  caseInsensitive: boolean
+): Promise<Set<string>> => {
   const usedKeys = new Set<string>()
-  const caseInsensitive = process.platform === 'win32'
   try {
     const entries = await fs.readdir(folderPath)
     for (const name of entries) {
@@ -111,7 +115,8 @@ const resolveExportFileName = (
   index: number,
   total: number,
   fileNameStyle: 'original' | 'setOrder',
-  usedKeys: Set<string>
+  usedKeys: Set<string>,
+  caseInsensitive: boolean
 ): string => {
   const originalName = path.basename(sourcePath)
   if (fileNameStyle !== 'setOrder') return originalName
@@ -124,7 +129,7 @@ const resolveExportFileName = (
       originalFileName: originalName
     }),
     usedKeys,
-    { caseInsensitive: process.platform === 'win32' }
+    { caseInsensitive }
   )
 }
 
@@ -345,9 +350,11 @@ export function registerExportHandlers() {
       assertLibraryMergeMutationAllowed()
       const songItems: ExportSongInput[] = Array.isArray(songs) ? songs : []
       const fileNameStyle = options?.fileNameStyle === 'setOrder' ? 'setOrder' : 'original'
+      const generateM3u8 = options?.generateM3u8 === true
+      const caseInsensitive = generateM3u8 || process.platform === 'win32'
       const usedKeys =
-        fileNameStyle === 'setOrder'
-          ? await listExistingFileNameKeys(String(folderPathVal || ''))
+        fileNameStyle === 'setOrder' || generateM3u8
+          ? await listExistingFileNameKeys(String(folderPathVal || ''), caseInsensitive)
           : new Set<string>()
       const validItems = songItems.filter((item) => {
         const sourcePath = normalizeNonEmptyString(item?.filePath)
@@ -355,27 +362,38 @@ export function registerExportHandlers() {
       })
       const prepared = validItems.map((item, index) => {
         const sourcePath = normalizeNonEmptyString(item.filePath)
-        const fileName = resolveExportFileName(
+        let fileName = resolveExportFileName(
           item,
           sourcePath,
           index + 1,
           validItems.length,
           fileNameStyle,
-          usedKeys
+          usedKeys,
+          caseInsensitive
         )
+        if (generateM3u8 && fileNameStyle === 'original') {
+          fileName = allocateUniqueFileName(fileName, usedKeys, { caseInsensitive })
+        }
         return {
           sourcePath,
           targetPath: path.join(folderPathVal, fileName),
-          setItemId: normalizeNonEmptyString(item?.setItemId)
+          setItemId: normalizeNonEmptyString(item?.setItemId),
+          exportedPath: ''
         }
       })
+      const copyPreparedItem = async (item: (typeof prepared)[number]): Promise<string> => {
+        if (!item.exportedPath) {
+          item.exportedPath = await copySourceForExport(item.sourcePath, item.targetPath)
+        }
+        return item.exportedPath
+      }
       const tasks: Array<() => Promise<ExportTaskResult>> = []
       if (deleteSongsAfterExport) {
         const groups = new Map<
           string,
           {
             sourcePath: string
-            targetPaths: string[]
+            items: typeof prepared
             setItemIds: string[]
           }
         >()
@@ -386,26 +404,33 @@ export function registerExportHandlers() {
           )
           const group = groups.get(key) || {
             sourcePath: item.sourcePath,
-            targetPaths: [],
+            items: [],
             setItemIds: []
           }
-          group.targetPaths.push(item.targetPath)
+          group.items.push(item)
           if (item.setItemId) group.setItemIds.push(item.setItemId)
           groups.set(key, group)
         }
         for (const group of groups.values()) {
-          tasks.push(() =>
-            exportThenRemoveSource(group.sourcePath, group.targetPaths, {
+          tasks.push(async () => {
+            const exportedPaths: string[] = []
+            for (const item of group.items) {
+              exportedPaths.push(await copyPreparedItem(item))
+            }
+            const removed = await removeSourceAfterExport(group.sourcePath, {
               setItemIds: group.setItemIds
             })
-          )
+            return createExportTaskResult(
+              exportedPaths,
+              removed.removedPaths,
+              removed.removedSetItemIds
+            )
+          })
         }
       } else {
         for (const item of prepared) {
           tasks.push(() =>
-            copySourceForExport(item.sourcePath, item.targetPath).then((exportedPath) =>
-              createExportTaskResult([exportedPath])
-            )
+            copyPreparedItem(item).then((exportedPath) => createExportTaskResult([exportedPath]))
           )
         }
       }
@@ -467,6 +492,17 @@ export function registerExportHandlers() {
       }
       if (failed > 0) {
         throw new Error('exportSongsToDir failed')
+      }
+      if (generateM3u8 && skipped === 0 && prepared.length > 0) {
+        try {
+          await writeSetFolderPlaylists(
+            folderPathVal,
+            prepared.map((item) => item.exportedPath)
+          )
+        } catch (error) {
+          log.error('[exportSongsToDir] 歌单文件写入失败', error)
+          return { ...summary, playlistWriteFailed: true }
+        }
       }
       return summary
     }

@@ -33,8 +33,9 @@ export const buildSetFolderExportFileName = (params: {
 }): string => {
   const originalName = String(params.originalFileName || '')
   const { base: originalBase, ext } = splitExportFileExtension(originalName)
+  const metadataTitle = String(params.title || '').trim()
   const title =
-    sanitizeSetExportNamePart(params.title || '') ||
+    (metadataTitle !== originalName.trim() && sanitizeSetExportNamePart(metadataTitle)) ||
     sanitizeSetExportNamePart(originalBase) ||
     'Track'
   const artist = sanitizeSetExportNamePart(params.artist || '')
