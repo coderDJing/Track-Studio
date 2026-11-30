@@ -59,6 +59,7 @@ const exactInvokeChannels = new Set([
   'changeGlobalShortcut',
   'check-path-exists',
   'check-paths-exist',
+  'key-analysis:prioritize-pending',
   'clearTracksFingerprintLibrary',
   'deduplicateSongListByFingerprint',
   'external-library:read',

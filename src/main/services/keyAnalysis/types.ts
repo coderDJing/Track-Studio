@@ -124,6 +124,7 @@ export type KeyAnalysisJob = {
   fastAnalysis: boolean
   source: KeyAnalysisSource
   preemptible?: boolean
+  userPrioritized?: boolean
   category?: KeyAnalysisQueueCategory
   waveformOnly?: boolean
   includeStructure?: boolean

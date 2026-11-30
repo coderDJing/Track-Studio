@@ -8,6 +8,7 @@ import {
   enqueueManualKeyAnalysisBatch,
   getManualKeyAnalysisPendingFilePaths,
   isKeyAnalysisPathQueued,
+  prioritizePendingKeyAnalysis,
   getKeyAnalysisBackgroundStatus
 } from '../services/keyAnalysisQueue'
 import { isInRecordingLibraryAbsPath } from '../recordingLibraryService'
@@ -122,6 +123,15 @@ export function registerKeyAnalysisHandlers() {
     const mode = String(payload?.mode || '')
     const pauseMs = mode === '1h' ? 60 * 60 * 1000 : mode === '3h' ? 3 * 60 * 60 * 1000 : 0
     cancelKeyAnalysisBackground(pauseMs || undefined)
+  })
+
+  ipcMain.handle('key-analysis:prioritize-pending', (_e, filePaths: unknown, mode: unknown) => {
+    if (isLibraryMergeMutationLocked() || (mode !== 'check' && mode !== 'apply')) return null
+    if (!Array.isArray(filePaths)) return 0
+    const paths = filePaths.filter(
+      (filePath): filePath is string => typeof filePath === 'string' && filePath.trim().length > 0
+    )
+    return prioritizePendingKeyAnalysis(paths, mode === 'apply')
   })
 
   ipcMain.handle('key-analysis:queue-manual-batch', (_e, payload?: ManualBatchPayload) => {

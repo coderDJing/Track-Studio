@@ -8,6 +8,7 @@ import { createKeyAnalysisWorkerPool, type KeyAnalysisWorkerPool } from './worke
 import { createKeyAnalysisFailureTracker, type KeyAnalysisFailureTracker } from './failureTracker'
 import { hasCurrentKeyAnalysisJobOwnership } from './jobOwnership'
 import { KeyAnalysisDeferredQueue } from './deferredQueue'
+import { selectPendingJobs, promotePendingJobs } from './prioritizePendingJobs'
 import { buildKeyAnalysisWorkerMessage } from './workerDispatch'
 import { terminateWorkerWithDynamicSidecarCleanup } from './workerTermination'
 import { getKeyAnalysisJobDiagnostics } from './diagnostics'
@@ -422,7 +423,7 @@ export class KeyAnalysisQueue {
       if (shouldReorder) this.removePending(existing)
       applyKeyAnalysisReRequestOptions(existing, options, priority, source, manualBatchIds)
       this.addFocusSlotToJob(existing, focusSlot)
-      if (shouldReorder) this.addPending(existing, options.urgent)
+      if (shouldReorder) this.addPending(existing, options.urgent && existing.priority === 'high')
       return
     }
 
@@ -464,7 +465,7 @@ export class KeyAnalysisQueue {
       this.gridRequests.rememberFrozenMode(normalizedPath, requestedGridMode, manualBatchIds)
     }
     this.addFocusSlotToJob(job, focusSlot)
-    this.addPending(job, options.urgent)
+    this.addPending(job, options.urgent && job.priority === 'high')
     if (source === 'foreground') {
       this.workerPool.maybePreemptForJob(job)
     }
@@ -480,6 +481,17 @@ export class KeyAnalysisQueue {
     for (const filePath of filePaths) {
       this.enqueue(filePath, priority, options)
     }
+  }
+
+  prioritizePending(filePaths: string[], apply: boolean): number {
+    const jobs = selectPendingJobs(filePaths, this.pendingByPath)
+    if (!apply || jobs.length === 0) return jobs.length
+    const queues = [this.pendingHigh, this.pendingMedium, this.pendingLow, this.pendingBackground]
+    promotePendingJobs(jobs, queues)
+    this.pendingHigh = jobs.concat(this.pendingHigh)
+    this.background.emitBackgroundStatus()
+    this.drain()
+    return jobs.length
   }
 
   cancelBackgroundWork(pauseMs?: number) {
@@ -690,7 +702,7 @@ export class KeyAnalysisQueue {
       this.deferred.get(previousNormalizedPath)
     if (previousJob) {
       this.removeFocusSlotFromJob(previousJob, focusSlot)
-      if (!this.hasActiveFocusSlot(previousJob)) {
+      if (!this.hasActiveFocusSlot(previousJob) && !previousJob.userPrioritized) {
         if (this.pendingByPath.get(previousNormalizedPath) === previousJob) {
           this.removePending(previousJob)
         }
@@ -700,21 +712,17 @@ export class KeyAnalysisQueue {
     this.focusPathBySlot.set(focusSlot, nextNormalizedPath)
   }
 
-  private addPending(job: KeyAnalysisJob, urgent?: boolean) {
+  private addPending(job: KeyAnalysisJob, atFront?: boolean) {
     this.pendingByPath.set(job.normalizedPath, job)
-    if (job.priority === 'high') {
-      if (urgent) {
-        this.pendingHigh.unshift(job)
-      } else {
-        this.pendingHigh.push(job)
-      }
-    } else if (job.priority === 'medium') {
-      this.pendingMedium.push(job)
-    } else if (job.priority === 'low') {
-      this.pendingLow.push(job)
-    } else {
-      this.pendingBackground.push(job)
+    const queues = {
+      high: this.pendingHigh,
+      medium: this.pendingMedium,
+      low: this.pendingLow,
+      background: this.pendingBackground
     }
+    const queue = queues[job.priority]
+    if (atFront) queue.unshift(job)
+    else queue.push(job)
     if (job.priority === 'background') {
       this.background.emitBackgroundStatus()
     }
@@ -1002,8 +1010,8 @@ export class KeyAnalysisQueue {
         }
       })()
     }
-    for (const heldJob of heldDynamicJobs) {
-      this.addPending(heldJob)
+    for (const heldJob of heldDynamicJobs.reverse()) {
+      this.addPending(heldJob, true)
     }
     if (this.isIdle()) {
       this.background.scheduleBackgroundScan()

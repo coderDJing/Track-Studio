@@ -4,7 +4,7 @@ import { sameRendererFilePath, RendererFilePathSet } from '@renderer/utils/fileP
 
 import { Ref, ref } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
-import { ISongInfo, IMenu, type IMetadataAutoFillSummary } from '../../../../../../types/globals' // Corrected path
+import { ISongInfo, type IMetadataAutoFillSummary } from '../../../../../../types/globals'
 import { t } from '@renderer/utils/translate'
 import rightClickMenu from '@renderer/components/rightClickMenu' // Assuming it's a default export or easily callable
 import confirm from '@renderer/components/confirmDialog'
@@ -231,7 +231,7 @@ export function useSongItemContextMenu(
     return matchedArtists
   }
 
-  const menuArr: Ref<IMenu[][]> = ref(createDefaultMenuArr(songsAreaState.songListUUID))
+  let contextMenuRequest = 0
 
   const showAndHandleSongContextMenu = async (
     event: MouseEvent,
@@ -243,6 +243,8 @@ export function useSongItemContextMenu(
     | MetadataBatchUpdatedAction
     | null
   > => {
+    const request = ++contextMenuRequest
+    const songListUUID = songsAreaState.songListUUID
     const isRecycleBinView = songsAreaState.songListUUID === RECYCLE_BIN_UUID
     const isRecordingLibraryView = songsAreaState.songListUUID === RECORDING_LIBRARY_UUID
     const isExternalView = songsAreaState.songListUUID === EXTERNAL_PLAYLIST_UUID
@@ -254,8 +256,8 @@ export function useSongItemContextMenu(
       songsAreaState.selectedSongFilePath = [getRowKey(song)]
     }
 
-    const selectedSongsForSetDuration = resolveSelectedSongs()
-    const setHasNeteaseStream = isSetView() && selectedSongsForSetDuration.some(isNeteaseStreamSong)
+    const selectedSongsForMenu = resolveSelectedSongs()
+    const setHasNeteaseStream = isSetView() && selectedSongsForMenu.some(isNeteaseStreamSong)
     /**
      * 网易云歌单里的行只有 `frkb-preview://` 流地址。
      * 需要真实文件的操作（分析、改名、转码、写 DVS 播放列表）先落成 `.store/` 文件再继续；
@@ -292,16 +294,38 @@ export function useSongItemContextMenu(
     const menuWithSourceLabel = isRecordingLibraryView
       ? withoutRecordingAnalysisMenus(baseMenuArr)
       : baseMenuArr
-    menuArr.value = buildSongItemMenuArr(menuWithSourceLabel, matchedCuratedArtists)
-    if (selectedSongsForSetDuration.length > 1) {
-      menuArr.value.push([{ menuName: 'playlist.calculateSetDuration' }])
+    let menuArr = buildSongItemMenuArr(menuWithSourceLabel, matchedCuratedArtists)
+    if (selectedSongsForMenu.length > 1) {
+      menuArr.push([{ menuName: 'playlist.calculateSetDuration' }])
     }
     if (isExternalView)
-      menuArr.value = menuArr.value
+      menuArr = menuArr
         .map((group) => group.filter((item) => item.menuName !== 'bpmFix.menu'))
         .filter((group) => group.length > 0)
     // Only disk-backed FRKB playlists participate; the main process revalidates UUID + paths.
     const localNode = libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)
+    const priorityPaths = selectedSongsForMenu
+      .filter((item) => !isNeteaseStreamSong(item))
+      .map((item) => item.filePath)
+    if (
+      !isRecycleBinView &&
+      !isRecordingLibraryView &&
+      !isExternalView &&
+      !isNeteaseStreamView &&
+      !isNeteaseDownloadedView &&
+      (localNode?.type === 'songList' || isSetView()) &&
+      priorityPaths.length > 0
+    ) {
+      const analysisGroup = menuArr.find((group) =>
+        group.some((item) => item.menuName === 'tracks.clearTrackCache')
+      )
+      if (analysisGroup) {
+        const count: number | null = await window.electron.ipcRenderer
+          .invoke('key-analysis:prioritize-pending', priorityPaths, 'check')
+          .catch(() => null)
+        if (count && count > 0) analysisGroup.unshift({ menuName: 'tracks.prioritizeAnalysis' })
+      }
+    }
     let localLibrary = localNode
     const ancestry = new Set<string>()
     while (localLibrary && localLibrary.type !== 'library' && !ancestry.has(localLibrary.uuid)) {
@@ -316,13 +340,14 @@ export function useSongItemContextMenu(
     ) {
       try {
         if (runtime.setting.showIcloudLibraryIcon !== false && (await refreshIcloudState()).visible)
-          menuArr.value.push([{ menuName: 'icloud.exportCloud' }])
+          menuArr.push([{ menuName: 'icloud.exportCloud' }])
       } catch {
         /* iCloud capability probing must not block the existing local menu. */
       }
     }
+    if (request !== contextMenuRequest || songListUUID !== songsAreaState.songListUUID) return null
     const result = await rightClickMenu({
-      menuArr: menuArr.value,
+      menuArr,
       clickEvent: event
     })
 
@@ -363,7 +388,7 @@ export function useSongItemContextMenu(
     if (result.menuName === 'playlist.calculateSetDuration') {
       const { default: openSetDurationDialog } =
         await import('@renderer/components/setDurationDialog')
-      await openSetDurationDialog(selectedSongsForSetDuration)
+      await openSetDurationDialog(selectedSongsForMenu)
       return null
     }
 
@@ -506,7 +531,7 @@ export function useSongItemContextMenu(
           isNeteaseStreamView ||
           isNeteaseDownloadedView ||
           isNeteaseStreamSong(song) ||
-          selectedSongsForSetDuration.some(isNeteaseStreamSong)
+          selectedSongsForMenu.some(isNeteaseStreamSong)
         ) {
           await startNeteaseAudioConvert(resolveSelectedSongs(), runtime.setting.audioExt)
           return null
@@ -528,7 +553,7 @@ export function useSongItemContextMenu(
           isNeteaseStreamView ||
           isNeteaseDownloadedView ||
           isNeteaseStreamSong(song) ||
-          selectedSongsForSetDuration.some(isNeteaseStreamSong)
+          selectedSongsForMenu.some(isNeteaseStreamSong)
         ) {
           await startNeteaseBpmFix(resolveSelectedSongs())
           return null
@@ -546,7 +571,7 @@ export function useSongItemContextMenu(
       case 'stemSeparation.menu': {
         if (
           !isNeteaseStreamView &&
-          (isNeteaseStreamSong(song) || selectedSongsForSetDuration.some(isNeteaseStreamSong))
+          (isNeteaseStreamSong(song) || selectedSongsForMenu.some(isNeteaseStreamSong))
         ) {
           return null
         }
@@ -573,7 +598,7 @@ export function useSongItemContextMenu(
         return null
       }
       case 'fingerprints.analyzeAndAdd': {
-        if (isNeteaseStreamSong(song) || selectedSongsForSetDuration.some(isNeteaseStreamSong)) {
+        if (isNeteaseStreamSong(song) || selectedSongsForMenu.some(isNeteaseStreamSong)) {
           return null
         }
         const files = resolveSelectedFilePaths()
@@ -760,7 +785,7 @@ export function useSongItemContextMenu(
           isNeteaseStreamView ||
           isNeteaseDownloadedView ||
           isNeteaseStreamSong(song) ||
-          selectedSongsForSetDuration.some(isNeteaseStreamSong)
+          selectedSongsForMenu.some(isNeteaseStreamSong)
         ) {
           const selectedSongs = resolveSelectedSongs()
           if (!selectedSongs.length) {
@@ -953,6 +978,23 @@ export function useSongItemContextMenu(
         }
         window.electron.ipcRenderer.send('show-item-in-folder', song.filePath)
         break
+      case 'tracks.prioritizeAnalysis': {
+        const count: number | null = await window.electron.ipcRenderer
+          .invoke('key-analysis:prioritize-pending', priorityPaths, 'apply')
+          .catch(() => null)
+        const message =
+          count === null
+            ? t('tracks.prioritizeAnalysisFailed')
+            : count === 0
+              ? t('tracks.prioritizeAnalysisNone')
+              : t('tracks.prioritizeAnalysisDone', { count })
+        await confirm({
+          title: t('tracks.prioritizeAnalysis'),
+          content: [message],
+          confirmShow: false
+        })
+        break
+      }
       case 'tracks.clearTrackCache': {
         // 分析只能用已经在 `.store` 里的文件，不能走 resolveLocalSongsForAction（那会下载）。
         const selected = resolveSelectedSongs()
@@ -977,6 +1019,5 @@ export function useSongItemContextMenu(
 
   return {
     showAndHandleSongContextMenu
-    // menuArr is not returned as it's internal to the composable now
   }
 }

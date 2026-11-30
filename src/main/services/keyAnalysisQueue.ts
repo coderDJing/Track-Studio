@@ -197,6 +197,10 @@ export function enqueueKeyAnalysisList(
   getQueue().enqueueList(filePaths, priority, options)
 }
 
+export function prioritizePendingKeyAnalysis(filePaths: string[], apply: boolean): number {
+  return queue?.prioritizePending(filePaths, apply) ?? 0
+}
+
 const emitManualBatchProgress = (batch: ManualKeyAnalysisBatch) => {
   keyAnalysisEvents.emit('manual-batch-progress', {
     id: batch.id,
