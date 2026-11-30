@@ -20,6 +20,7 @@ import type {
   PioneerUsbWriteRequest,
   PioneerUsbWriteResponse
 } from '../../../shared/pioneerUsbWrite'
+import { requiresPioneerUsbDeleteConfirmation } from '../../../shared/pioneerUsbWrite'
 
 const queue = new Map<string, Promise<unknown>>()
 const pathKey = (value: string) =>
@@ -221,10 +222,7 @@ export const writePioneerUsbOperation = (
   owner: number
 ): Promise<PioneerUsbWriteResponse> =>
   enqueueEdit(String(request?.rootPath || ''), async () => {
-    if (
-      !request?.operation ||
-      ['delete-tracks', 'delete-playlist'].includes(request.operation.kind)
-    )
+    if (!request?.operation || requiresPioneerUsbDeleteConfirmation(request.operation.kind))
       return { ok: false, error: '删除操作必须经过删除确认' }
     return executePioneerUsbWrite(request, owner)
   })

@@ -31,8 +31,25 @@ import {
   waitForPioneerUsbEdits
 } from '../services/pioneerDeviceLibrary/usbSongEditing'
 import type { PioneerUsbSongEditRequest } from '../../shared/pioneerUsbEditing'
+import type { PioneerHistoryImportRequest } from '../../shared/pioneerUsbHistory'
+import {
+  addPioneerHistoryToTree,
+  importPioneerHistory
+} from '../services/pioneerDeviceLibrary/history'
+import { withSetCustodyProgress } from './setCustodyProgress'
 
 export function registerPioneerDeviceLibraryHandlers() {
+  ipcMain.handle(
+    'pioneer-device-library:import-history',
+    (event, request: PioneerHistoryImportRequest) =>
+      request?.playlistUuid
+        ? withSetCustodyProgress(
+            event.sender,
+            (update) => importPioneerHistory(request, update),
+            'pioneer.historyImportPreparing'
+          )
+        : importPioneerHistory(request)
+  )
   ipcMain.handle('pioneer-device-library:wait-for-writes', (_event, rootPath: string) =>
     waitForPioneerUsbEdits(rootPath)
   )
@@ -80,7 +97,7 @@ export function registerPioneerDeviceLibraryHandlers() {
       )
       return {
         ...loaded,
-        treeNodes: buildPioneerPlaylistTree(loaded.nodes)
+        treeNodes: addPioneerHistoryToTree(buildPioneerPlaylistTree(loaded.nodes), loaded.history)
       }
     }
   )

@@ -20,7 +20,7 @@ const hasPlaylistInTree = (treeNodes: IPioneerPlaylistTreeNode[], playlistId: nu
   if (!playlistId) return false
   const walk = (nodes: IPioneerPlaylistTreeNode[]): boolean => {
     for (const node of nodes) {
-      if (!node.isFolder && node.id === playlistId) return true
+      if (!node.isFolder && !node.isHistory && node.id === playlistId) return true
       if (Array.isArray(node.children) && node.children.length > 0 && walk(node.children)) {
         return true
       }

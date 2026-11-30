@@ -11,6 +11,7 @@ type WorkerRequest =
       type: 'read-playlist-tracks'
       exportPdbPath: string
       playlistId: number
+      isHistory?: boolean
     }
   | {
       jobId: number
@@ -50,6 +51,7 @@ const loadRust = () => {
   return require('rust_package') as {
     readPioneerPlaylistTree?: (exportPdbPath: string) => unknown
     readPioneerPlaylistTracks?: (exportPdbPath: string, playlistId: number) => unknown
+    readPioneerHistoryTracks?: (exportPdbPath: string, historyId: number) => unknown
     readPioneerPreviewWaveform?: (analyzeFilePath: string) => unknown
     readPioneerBeatGrid?: (analyzeFilePath: string) => unknown
     readPioneerDetailWaveform?: (analyzeFilePath: string) => unknown
@@ -78,10 +80,13 @@ parentPort?.on('message', (request: WorkerRequest) => {
         return
       }
       case 'read-playlist-tracks': {
-        if (typeof rust.readPioneerPlaylistTracks !== 'function') {
-          throw new Error('rust_package.readPioneerPlaylistTracks 不可用')
+        const readTracks = request.isHistory
+          ? rust.readPioneerHistoryTracks
+          : rust.readPioneerPlaylistTracks
+        if (typeof readTracks !== 'function') {
+          throw new Error('rust_package Pioneer 曲目读取功能不可用')
         }
-        const result = rust.readPioneerPlaylistTracks(request.exportPdbPath, request.playlistId)
+        const result = readTracks(request.exportPdbPath, request.playlistId)
         respond({
           jobId: request.jobId,
           type: request.type,

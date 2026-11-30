@@ -4,6 +4,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import SongListPaneChrome from './SongListPaneChrome.vue'
 import EmptyRecycleBinIcon from '@renderer/components/EmptyRecycleBinIcon.vue'
 import SongListSettingsToggle from './SongListSettingsToggle.vue'
+import PioneerHistorySetAction from '../pioneerSongsArea/PioneerHistorySetAction.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime'
@@ -15,6 +16,8 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import { resolveSongsAreaColumnMode } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
 import { isHarmonicMixCompatible } from '@shared/keyDisplay'
+import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
+import type { PioneerUsbHistorySource } from '@renderer/utils/pioneerUsbHistory'
 
 const props = defineProps<{
   title: string
@@ -30,6 +33,23 @@ const compatibleKeyOnly = defineModel<boolean>('compatibleKeyOnly', { required: 
 const runtime = useRuntimeStore()
 const viewSettings = usePlaylistViewSettingsStore()
 const paneState = computed(() => runtime.songsAreaPanels.panes[props.pane])
+const historySource = computed<PioneerUsbHistorySource | null>(() => {
+  const browser = paneState.value.djPlaylist?.browser
+  if (!browser || browser.selectedSourceKind !== 'usb') return null
+  const { selectedLibraryType, selectedPlaylistId, selectedSourceRootPath } = browser
+  if (
+    getPioneerHistoryId(selectedPlaylistId) === null ||
+    (selectedLibraryType !== 'deviceLibrary' && selectedLibraryType !== 'oneLibrary')
+  )
+    return null
+  return {
+    rootPath: selectedSourceRootPath,
+    libraryType: selectedLibraryType,
+    playlistId: selectedPlaylistId,
+    sourceKey: browser.selectedSourceKey,
+    sourceName: browser.selectedSourceName
+  }
+})
 const playlistNode = computed(() => libraryUtils.getLibraryTreeByUUID(paneState.value.songListUUID))
 const canCustomize = computed(
   () =>
@@ -83,6 +103,13 @@ const emit = defineEmits<{
 
 <template>
   <SongListPaneChrome v-model:query="searchQuery" :title="title" @close="emit('close')">
+    <template v-if="historySource" #title-actions>
+      <PioneerHistorySetAction
+        :key="paneState.songListUUID"
+        :source="historySource"
+        :disabled="paneState.totalSongCount === 0"
+      />
+    </template>
     <span v-if="props.neteaseSummaryText" class="songs-pane-header__netease-summary">{{
       props.neteaseSummaryText
     }}</span>

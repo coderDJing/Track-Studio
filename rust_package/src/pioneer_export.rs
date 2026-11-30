@@ -66,12 +66,14 @@ pub struct PioneerPlaylistTreeDump {
   pub playlist_total: u32,
   /// 播放列表树节点
   pub nodes: Vec<PioneerPlaylistTreeNodeRecord>,
+  pub history_nodes: Vec<PioneerPlaylistTreeNodeRecord>,
   /// 错误描述（失败时）
   pub error: Option<String>,
 }
 
 /// Pioneer 歌单曲目记录
 #[napi(object)]
+#[derive(Default)]
 pub struct PioneerPlaylistTrackRecord {
   /// 播放列表 ID
   pub playlist_id: u32,
@@ -407,6 +409,7 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
       folder_total: 0,
       playlist_total: 0,
       nodes: Vec::new(),
+      history_nodes: Vec::new(),
       error: Some(error.into()),
     }
   }
@@ -437,12 +440,16 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
   };
 
   let mut nodes = Vec::new();
+  let mut history_nodes = Vec::new();
   let mut order = 0u32;
   let mut folder_total = 0u32;
   let mut playlist_total = 0u32;
 
   for table in &header.tables {
-    if !matches!(table.page_type, rekordcrate::pdb::PageType::PlaylistTree) {
+    if !matches!(
+      table.page_type,
+      rekordcrate::pdb::PageType::PlaylistTree | rekordcrate::pdb::PageType::HistoryPlaylists
+    ) {
       continue;
     }
 
@@ -486,6 +493,17 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
               sort_order,
             });
             order += 1;
+          } else if let RekordcrateRow::HistoryPlaylist(history) = row {
+            if let Some((id, name)) = parse_history_playlist(&format!("{history:?}")) {
+              history_nodes.push(PioneerPlaylistTreeNodeRecord {
+                id,
+                parent_id: 0,
+                name,
+                is_folder: false,
+                order: id,
+                sort_order: id,
+              });
+            }
           }
         }
       }
@@ -498,6 +516,7 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
     folder_total,
     playlist_total,
     nodes,
+    history_nodes,
     error: None,
   }
 }
@@ -509,10 +528,16 @@ fn extract_u32_field(text: &str, prefix: &str) -> Option<u32> {
   tail[..end].trim().parse::<u32>().ok()
 }
 
+fn parse_history_playlist(debug: &str) -> Option<(u32, String)> {
+  let id = extract_u32_field(debug, "id: HistoryPlaylistId(")?;
+  let name = extract_devicesql_field(debug, "name: DeviceSQLString(\"").unwrap_or_default();
+  Some((id, name))
+}
+
 fn extract_plain_u32_field(text: &str, prefix: &str) -> Option<u32> {
   let start = text.find(prefix)? + prefix.len();
   let tail = &text[start..];
-  let end = tail.find(',').unwrap_or(tail.len());
+  let end = tail.find([',', '}']).unwrap_or(tail.len());
   tail[..end].trim().parse::<u32>().ok()
 }
 
@@ -638,7 +663,7 @@ fn parse_playlist_entry_row(debug: &str) -> Option<(u32, u32, u32)> {
 mod pioneer_export_playlist_entries;
 #[path = "pioneer_export_tracks.rs"]
 mod pioneer_export_tracks;
-pub use pioneer_export_tracks::read_pioneer_playlist_tracks;
+pub use pioneer_export_tracks::{read_pioneer_history_tracks, read_pioneer_playlist_tracks};
 fn parse_named_row(debug: &str, id_prefix: &str) -> Option<(u32, String)> {
   let id = extract_u32_field(debug, id_prefix)?;
   let name = extract_devicesql_field(debug, "name: DeviceSQLString(\"")?;

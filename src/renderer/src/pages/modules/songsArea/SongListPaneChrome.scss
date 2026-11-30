@@ -25,8 +25,15 @@
   }
 }
 
-.songs-pane-header__title {
+.songs-pane-header__title-group {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.songs-pane-header__title {
   min-width: 0;
   font-size: 12px;
   color: var(--text);

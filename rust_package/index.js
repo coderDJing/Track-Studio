@@ -354,6 +354,7 @@ module.exports.readPioneerDetailWaveform = readPioneerDetailWaveform
 module.exports.dumpPioneerExportDebug = dumpPioneerExportDebug
 module.exports.readPioneerPlaylistTree = readPioneerPlaylistTree
 module.exports.readPioneerPlaylistTracks = readPioneerPlaylistTracks
+module.exports.readPioneerHistoryTracks = nativeBinding.readPioneerHistoryTracks
 module.exports.listAudioFilesWithStat = listAudioFilesWithStat
 module.exports.probeWindowsUsbWriteRoot = probeWindowsUsbWriteRoot
 module.exports.isWindowsProcessRunning = isWindowsProcessRunning

@@ -216,6 +216,7 @@ interface IPioneerPlaylistTreeNode {
   isFolder: boolean
   isSmartPlaylist?: boolean
   isAllTracks?: boolean
+  isHistory?: boolean
   order: number
   sortOrder: number
   children?: IPioneerPlaylistTreeNode[]

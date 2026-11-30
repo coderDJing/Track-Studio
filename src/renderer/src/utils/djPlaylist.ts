@@ -46,7 +46,14 @@ export function openDjPlaylist(
   splitPane?: SplitSongsAreaPaneKey
 ) {
   if (playlistId <= 0) return
-  const source = captureDjPlaylist(runtime, playlistId)
+  openDjPlaylistSource(runtime, captureDjPlaylist(runtime, playlistId), splitPane)
+}
+
+export function openDjPlaylistSource(
+  runtime: ReturnType<typeof useRuntimeStore>,
+  source: SongsAreaDjPlaylist,
+  splitPane?: SplitSongsAreaPaneKey
+) {
   const uuid = djPlaylistKey(source)
   if (splitPane) {
     showSongListInPane(runtime, splitPane, uuid, source)

@@ -103,6 +103,37 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
+it('reports a SET creation conflict instead of claiming a new UUID was saved', async () => {
+  const setPath = await createSet('existing-set')
+  const result = await operate({
+    type: 'create',
+    path: setPath,
+    uuid: 'optimistic-set',
+    nodeType: 'setList'
+  })
+  expect(result).toMatchObject({ success: false })
+  expect(loadLibraryNodes()?.find((node) => node.uuid === 'existing-set')?.nodeType).toBe('setList')
+  expect(loadLibraryNodes()?.some((node) => node.uuid === 'optimistic-set')).toBe(false)
+  expect(await fs.stat(path.join(root, setPath)).then((stat) => stat.isDirectory())).toBe(true)
+})
+
+it('persists a new SET as the requested UUID before returning success', async () => {
+  const setPath = 'library/SetLibrary/New Set'
+  const result = await operate({
+    type: 'create',
+    path: setPath,
+    uuid: 'new-set',
+    nodeType: 'setList'
+  })
+  expect(result).toMatchObject({ success: true })
+  expect(loadLibraryNodes()?.find((node) => node.uuid === 'new-set')).toMatchObject({
+    parentUuid: setLibraryUuid,
+    nodeType: 'setList',
+    dirName: 'New Set'
+  })
+  expect((await fs.stat(path.join(root, setPath))).isDirectory()).toBe(true)
+})
+
 describe('deleting SET library nodes', () => {
   it.each([
     { type: 'delete', hasStoredAudio: false },

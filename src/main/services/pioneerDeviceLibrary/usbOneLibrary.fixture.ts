@@ -8,6 +8,7 @@ import { mutateUsbOneLibraryCopy, readUsbOneLibrarySnapshot } from './usbOneLibr
 import { openUsbOneLibraryDatabase } from './usbOneLibraryConnection'
 import { createUsbOneLibraryFixture } from './usbOneLibraryFixtureSupport'
 import { assertNativeBankCueProfileCases } from './usbOneLibraryBankCue.fixture'
+import { hashPioneerHistoryEntries, removeOneLibraryHistoryCopy } from './usbHistoryWrite'
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'frkb-one-library-'))
 const root = path.join(directory, 'usb')
@@ -45,6 +46,75 @@ function readAnlzOnlyDatabaseState(databasePath: string) {
   } finally {
     db.close()
   }
+}
+
+function assertHistoryDeletion() {
+  const staged = copyFixture('history-only')
+  const db = openUsbOneLibraryDatabase(staged, false)
+  try {
+    db.exec(`
+      CREATE TABLE history (history_id INTEGER PRIMARY KEY, name TEXT, history_id_parent INTEGER);
+      INSERT INTO history VALUES (6, 'Folder', NULL), (7, 'Friday', 6), (11, 'Saturday', NULL);
+      INSERT INTO history_content VALUES (11, 1, 1), (7, 1, 3);
+    `)
+  } finally {
+    db.close()
+  }
+  const before = readUsbOneLibrarySnapshot(staged)
+  assert.throws(
+    () =>
+      removeOneLibraryHistoryCopy(staged, root, {
+        kind: 'delete-history',
+        historyId: 7,
+        expectedName: 'Other'
+      }),
+    /已变化/
+  )
+  assert.throws(
+    () =>
+      removeOneLibraryHistoryCopy(staged, root, {
+        kind: 'delete-history',
+        historyId: 6,
+        expectedName: 'Folder'
+      }),
+    /请选择一场/
+  )
+  assert.throws(
+    () =>
+      removeOneLibraryHistoryCopy(staged, root, {
+        kind: 'delete-history',
+        historyId: 7,
+        expectedName: 'Friday',
+        expectedEntriesHash: hashPioneerHistoryEntries([
+          { entryIndex: 1, trackId: 1 },
+          { entryIndex: 2, trackId: 1 },
+          { entryIndex: 3, trackId: 1 }
+        ])
+      }),
+    /导入后已变化/
+  )
+  assert.equal(
+    removeOneLibraryHistoryCopy(staged, root, {
+      kind: 'delete-history',
+      historyId: 7,
+      expectedName: 'Friday',
+      expectedEntriesHash: hashPioneerHistoryEntries([
+        { entryIndex: 1, trackId: 1 },
+        { entryIndex: 2, trackId: 2 },
+        { entryIndex: 3, trackId: 1 }
+      ])
+    }),
+    3
+  )
+  assert.deepEqual(readUsbOneLibrarySnapshot(staged), before)
+  assert.deepEqual(query(staged, 'SELECT name FROM history ORDER BY history_id'), [
+    { name: 'Folder' },
+    { name: 'Saturday' }
+  ])
+  assert.deepEqual(query(staged, 'SELECT history_id, content_id FROM history_content'), [
+    { history_id: 11, content_id: 1 }
+  ])
+  assertEncrypted(staged)
 }
 
 function assertAnlzOnlyAnalysisWritePreservesDatabase(
@@ -615,6 +685,7 @@ try {
     createUsbOneLibraryFixture(original, profile)
     assertEncrypted(original)
     runCases()
+    assertHistoryDeletion()
   }
   process.stdout.write(
     'OneLibrary encrypted fixture checks passed (default + SQLCipher legacy=4)\n'

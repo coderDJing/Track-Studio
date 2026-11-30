@@ -23,6 +23,12 @@ export type PioneerUsbWriteOperation =
   | { kind: 'remove-from-playlist'; playlistId: number; trackIds: number[] }
   | { kind: 'delete-tracks'; trackIds: number[] }
   | { kind: 'delete-playlist'; playlistId: number; deleteExclusiveTracks: boolean }
+  | {
+      kind: 'delete-history'
+      historyId: number
+      expectedName: string
+      expectedEntriesHash?: string
+    }
   | { kind: 'set-cues'; trackId: number; hotCues: PioneerUsbCue[]; memoryCues: PioneerUsbCue[] }
   | { kind: 'shift-grid'; trackId: number; offsetMs: number }
 
@@ -32,6 +38,9 @@ export type PioneerUsbWriteRequest = {
   operation: PioneerUsbWriteOperation
 }
 
+export const requiresPioneerUsbDeleteConfirmation = (kind: PioneerUsbWriteOperation['kind']) =>
+  kind === 'delete-tracks' || kind === 'delete-playlist' || kind === 'delete-history'
+
 export type PioneerUsbWriteSummary = {
   libraries: PioneerUsbLibraryType[]
   changedFileCount: number
@@ -39,6 +48,7 @@ export type PioneerUsbWriteSummary = {
   deletedFiles: string[]
   deletedTrackFilePaths?: string[]
   preservedSharedFileCount: number
+  deletedHistory?: { name: string; trackCount: number }
 }
 
 export type PioneerUsbWritePreview = {
@@ -47,5 +57,4 @@ export type PioneerUsbWritePreview = {
 }
 
 export type PioneerUsbWriteResponse<T = PioneerUsbWriteSummary> =
-  | { ok: true; result: T }
-  | { ok: false; error: string }
+  { ok: true; result: T } | { ok: false; error: string }

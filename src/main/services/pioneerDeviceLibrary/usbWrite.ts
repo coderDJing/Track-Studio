@@ -11,10 +11,12 @@ import type {
   PioneerUsbWriteResponse,
   PioneerUsbWriteSummary
 } from '../../../shared/pioneerUsbWrite'
+import { requiresPioneerUsbDeleteConfirmation } from '../../../shared/pioneerUsbWrite'
 import { isPioneerUsbWriteRoot } from './deviceDetection'
 import { isWindowsProcessRunning, probeWindowsUsbWriteRoot } from './windowsUsbWriteProbe'
 import { UsbPdbEditor, pruneUsbPdbExtTracks } from './usbPdbEditor'
 import { readUsbOneLibrarySnapshot, mutateUsbOneLibraryCopy } from './usbOneLibrary'
+import { stageUsbHistoryDeletion } from './usbHistoryWrite'
 import {
   validateUsbCues,
   writeUsbAnlzCues,
@@ -131,6 +133,7 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
       'remove-from-playlist',
       'delete-tracks',
       'delete-playlist',
+      'delete-history',
       'set-cues',
       'shift-grid'
     ].includes(operation.kind)
@@ -140,6 +143,15 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
     Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 0xffffffff
   if ('playlistId' in operation && !validId(operation.playlistId)) throw new Error('无效歌单 ID')
   if ('trackId' in operation && !validId(operation.trackId)) throw new Error('无效歌曲 ID')
+  if (
+    operation.kind === 'delete-history' &&
+    (!validId(operation.historyId) ||
+      typeof operation.expectedName !== 'string' ||
+      (operation.expectedEntriesHash !== undefined &&
+        (typeof operation.expectedEntriesHash !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(operation.expectedEntriesHash))))
+  )
+    throw new Error('无效演出历史')
   if (
     'trackIds' in operation &&
     (!Array.isArray(operation.trackIds) ||
@@ -287,21 +299,65 @@ export const prepareUsbWriteFiles = async (
     expected.set(file, hash)
     return hash
   }
+  const finish = async (
+    replacements: UsbReplacement[],
+    deletions: string[],
+    summary: PioneerUsbWriteSummary
+  ): Promise<PreparedWrite> => {
+    for (const file of deletions) await remember(file)
+    for (const [file, hash] of expected)
+      if ((await optionalUsbFileHash(file)) !== hash) throw new Error('准备期间 U 盘内容发生变化')
+    return {
+      owner,
+      root,
+      stage,
+      expected,
+      replacements,
+      deletions,
+      summary,
+      expiresAt: Date.now() + 10 * 60 * 1000
+    }
+  }
   try {
     const dbDirectory = path.join(root, 'PIONEER', 'rekordbox')
     const pdbPath = path.join(dbDirectory, 'export.pdb')
     const onePath = path.join(dbDirectory, 'exportLibrary.db')
     const extPath = path.join(dbDirectory, 'exportExt.pdb')
-    for (const file of [pdbPath, onePath, extPath, path.join(root, '.frkb-usb-id.json')])
+    const historyDeletion = request.operation.kind === 'delete-history' ? request.operation : null
+    const historyDatabase = request.libraryType === 'oneLibrary' ? onePath : pdbPath
+    const databaseFiles = historyDeletion ? [historyDatabase] : [pdbPath, onePath, extPath]
+    for (const file of [...databaseFiles, path.join(root, '.frkb-usb-id.json')])
       await remember(file)
     const cleanSidecars: string[] = []
-    for (const suffix of ['-wal', '-shm', '-journal']) {
+    const sidecarSuffixes =
+      !historyDeletion || historyDatabase === onePath ? ['-wal', '-shm', '-journal'] : []
+    for (const suffix of sidecarSuffixes) {
       const sidecar = onePath + suffix
       if ((await remember(sidecar)) === null) continue
       if (suffix !== '-shm' && (await fs.stat(sidecar)).size !== 0)
         throw new Error('OneLibrary 存在未结束的数据库事务，请先用 rekordbox 正常弹出设备')
       if (!expected.get(onePath)) throw new Error('设备存在孤立的 OneLibrary 事务文件')
       cleanSidecars.push(sidecar)
+    }
+    if (historyDeletion) {
+      const before = expected.get(historyDatabase)
+      if (!before) throw new Error('所选资料库不存在')
+      const { replacement, trackCount } = await stageUsbHistoryDeletion(
+        root,
+        stage,
+        historyDatabase,
+        before,
+        request.libraryType,
+        historyDeletion
+      )
+      return await finish([replacement], cleanSidecars, {
+        libraries: [request.libraryType],
+        changedFileCount: 1,
+        deletedTrackCount: 0,
+        deletedFiles: [],
+        preservedSharedFileCount: 0,
+        deletedHistory: { name: historyDeletion.expectedName, trackCount }
+      })
     }
     const snapshots: UsbSnapshotMap = {}
     let pdb: UsbPdbEditor | undefined
@@ -476,33 +532,20 @@ export const prepareUsbWriteFiles = async (
       ...deletion.files,
       ...(replacements.some((item) => item.target === onePath) ? cleanSidecars : [])
     ]
-    for (const file of deletions) await remember(file)
-    // All files must still match the complete read set when the preview becomes visible.
-    for (const [file, hash] of expected)
-      if ((await optionalUsbFileHash(file)) !== hash) throw new Error('准备期间 U 盘内容发生变化')
-    return {
-      owner,
-      root,
-      stage,
-      expected,
-      replacements,
-      deletions,
-      expiresAt: Date.now() + 10 * 60 * 1000,
-      summary: {
-        libraries: Object.keys(snapshots) as PioneerUsbLibraryType[],
-        changedFileCount: replacements.length,
-        deletedTrackCount: new Set(removed.map((track) => usbPathKey(track.filePath))).size,
-        ...(removed.length
-          ? {
-              deletedTrackFilePaths: [
-                ...new Set(removed.map((track) => resolveUsbFile(root, track.filePath)))
-              ]
-            }
-          : {}),
-        deletedFiles: deletion.files.map((file) => path.relative(root, file)),
-        preservedSharedFileCount: deletion.preserved
-      }
-    }
+    return await finish(replacements, deletions, {
+      libraries: Object.keys(snapshots) as PioneerUsbLibraryType[],
+      changedFileCount: replacements.length,
+      deletedTrackCount: new Set(removed.map((track) => usbPathKey(track.filePath))).size,
+      ...(removed.length
+        ? {
+            deletedTrackFilePaths: [
+              ...new Set(removed.map((track) => resolveUsbFile(root, track.filePath)))
+            ]
+          }
+        : {}),
+      deletedFiles: deletion.files.map((file) => path.relative(root, file)),
+      preservedSharedFileCount: deletion.preserved
+    })
   } catch (error) {
     await cleanupUsbStage(stage)
     throw error
@@ -541,7 +584,7 @@ export const executePioneerUsbWrite = async (
 ): Promise<PioneerUsbWriteResponse> => {
   try {
     validateRequest(request)
-    if (['delete-tracks', 'delete-playlist'].includes(request.operation.kind))
+    if (requiresPioneerUsbDeleteConfirmation(request.operation.kind))
       throw new Error('删除操作必须经过删除确认')
     const { root, deviceIdentity } = await assertUsbRoot(request.rootPath)
     return await withUsbLock(root, async () => {

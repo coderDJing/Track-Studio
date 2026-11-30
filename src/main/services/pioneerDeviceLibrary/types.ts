@@ -34,6 +34,8 @@ export type PioneerRemovableDriveInfo = {
   pioneer: PioneerDeviceLibraryProbe
 }
 
+export type PioneerHistorySession = { id: number; name: string }
+
 export type PioneerPlaylistNodeRecord = {
   id: number
   parentId: number
@@ -87,10 +89,7 @@ export type PioneerPlaylistTrackLoadResult = {
 }
 
 export type PioneerDriveEjectFailureCode =
-  | 'INVALID_PATH'
-  | 'EJECT_COMMAND_FAILED'
-  | 'EJECT_TIMEOUT'
-  | 'UNSUPPORTED_PLATFORM'
+  'INVALID_PATH' | 'EJECT_COMMAND_FAILED' | 'EJECT_TIMEOUT' | 'UNSUPPORTED_PLATFORM'
 
 export type PioneerDriveEjectResult = {
   success: boolean

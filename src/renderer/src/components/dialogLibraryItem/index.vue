@@ -130,7 +130,8 @@ const myInputHandleInput = () => {
   inputHintShow.value = hintShouldShow
 }
 
-const inputKeyDownEnter = () => {
+const inputKeyDownEnter = (event: KeyboardEvent) => {
+  if (isSetDialog.value) event.stopPropagation()
   // Rely on inputHintShow which is now correctly updated
   if (inputHintShow.value || operationInputValue.value === '') {
     if (!inputHintShow.value) {
@@ -142,13 +143,15 @@ const inputKeyDownEnter = () => {
   myInput.value?.blur() // Proceed to blur if valid
 }
 
-const inputKeyDownEsc = () => {
+const inputKeyDownEsc = (event: KeyboardEvent) => {
+  if (isSetDialog.value) event.stopPropagation()
   operationInputValue.value = '' // Clear value on Esc
   inputHintShow.value = false // Hide hint
   inputBlurHandle() // Trigger blur logic (which handles cleanup if needed)
 }
 
 const inputHintText = ref('')
+let disposed = false
 const inputBlurHandle = async () => {
   if (inputHintShow.value || operationInputValue.value == '') {
     if (dirData && dirData.dirName == '') {
@@ -178,7 +181,20 @@ const inputBlurHandle = async () => {
     dirData.children = []
     operationInputValue.value = ''
 
-    const success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
+    if (isSetDialog.value && dirData.type === 'setList') runtime.creatingSongListUUID = dirData.uuid
+    let success = false
+    try {
+      success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
+    } catch (error) {
+      if (!isSetDialog.value) throw error
+      console.error('Failed to create SET playlist', error)
+    } finally {
+      if (runtime.creatingSongListUUID === dirData.uuid) runtime.creatingSongListUUID = ''
+    }
+    if (isSetDialog.value && (!success || disposed)) {
+      if (!disposed) emits('setCreateFailed')
+      return
+    }
     if (dirData.type === 'mixtapeList') {
       const projectMode = consumePendingMixtapeProjectMode(dirData.uuid)
       if (success && projectMode) {
@@ -195,10 +211,6 @@ const inputBlurHandle = async () => {
           await ensureTrackCount()
         } catch {}
       }
-    }
-    // 清除创建中标记
-    if (runtime.creatingSongListUUID === dirData.uuid) {
-      runtime.creatingSongListUUID = ''
     }
   }
 }
@@ -316,7 +328,7 @@ const contextmenuEvent = async (event: MouseEvent) => {
         dirName: '',
         type: result.menuName == createSetPlaylistMenuKey ? 'setList' : 'songList'
       })
-      // 不在此时标记“创建中”，等待命名确认开始写盘时再标记
+      if (isSetDialog.value) runtime.dialogSelectedSongListUUID = ''
     } else if (
       result.menuName == createStemMixtapeMenuKey ||
       result.menuName == createEqMixtapeMenuKey
@@ -362,8 +374,16 @@ const contextmenuEvent = async (event: MouseEvent) => {
 
 const dirChildShow = ref(false)
 const dirChildRendered = ref(false)
+const selectList = () => {
+  runtime.dialogSelectedSongListUUID = props.uuid
+  emits('markTreeSelected')
+}
 const dirHandleClick = async () => {
   runtime.activeMenuUUID = ''
+  if (isSetDialog.value && isDialogListType(dirData)) {
+    if (dirData.dirName && runtime.creatingSongListUUID !== props.uuid) selectList()
+    return
+  }
   if (!isNeteaseVirtualUuid(props.uuid)) {
     let songListPath = libraryUtils.findDirPathByUuid(props.uuid)
     let isSongListPathExist = await window.electron.ipcRenderer.invoke(
@@ -381,16 +401,19 @@ const dirHandleClick = async () => {
     }
   }
   if (isDialogListType(dirData)) {
-    runtime.dialogSelectedSongListUUID = props.uuid
-    emits('markTreeSelected')
+    selectList()
   } else {
     dirChildRendered.value = true
     dirChildShow.value = !dirChildShow.value
   }
 }
-const emits = defineEmits(['dblClickSongList', 'markTreeSelected'])
+const emits = defineEmits(['dblClickSongList', 'markTreeSelected', 'setCreateFailed'])
 const dirHandleDblClick = () => {
   if (isDialogListType(dirData)) {
+    if (isSetDialog.value) {
+      if (!dirData.dirName || runtime.creatingSongListUUID === props.uuid) return
+      selectList()
+    }
     emits('dblClickSongList')
   }
 }
@@ -647,6 +670,7 @@ const handlePlaylistContentChanged = (payload: unknown) => {
 emitter.on('playlistContentChanged', handlePlaylistContentChanged)
 
 onUnmounted(() => {
+  disposed = true
   emitter.off('collapseButtonHandleClick', handleCollapseButtonClick)
   emitter.off('dialog/trigger-rename', handleDialogTriggerRename)
   emitter.off('playlistContentChanged', handlePlaylistContentChanged)
@@ -867,6 +891,7 @@ watch(
         :suppress-highlight="props.suppressHighlight"
         @mark-tree-selected="emits('markTreeSelected')"
         @dbl-click-song-list="emits('dblClickSongList')"
+        @set-create-failed="emits('setCreateFailed')"
       />
     </template>
   </div>

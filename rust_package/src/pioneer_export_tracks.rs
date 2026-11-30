@@ -12,7 +12,8 @@ use super::pioneer_export_playlist_entries::{
   collect_raw_playlist_entries_by_playlist, recover_complete_raw_playlist_entries,
 };
 use super::{
-  parse_artwork_row, parse_named_row, parse_playlist_entry_row, parse_track_row, ParsedTrackRow,
+  extract_plain_u32_field, extract_u32_field, parse_artwork_row, parse_history_playlist,
+  parse_named_row, parse_playlist_entry_row, parse_track_row, ParsedTrackRow,
   PioneerPlaylistTrackDump, PioneerPlaylistTrackRecord,
 };
 
@@ -27,6 +28,8 @@ struct CachedPdbLibrary {
   identity: PdbIdentity,
   playlist_name_by_id: HashMap<u32, String>,
   playlist_entries_by_id: HashMap<u32, Vec<(u32, u32)>>,
+  history_name_by_id: HashMap<u32, String>,
+  history_entries_by_id: HashMap<u32, Vec<(u32, u32)>>,
   artist_map: HashMap<u32, String>,
   album_map: HashMap<u32, String>,
   label_map: HashMap<u32, String>,
@@ -74,6 +77,8 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
 
   let mut playlist_name_by_id: HashMap<u32, String> = HashMap::new();
   let mut playlist_entries_by_id: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
+  let mut history_name_by_id = HashMap::new();
+  let mut history_entries_by_id: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
   let mut artist_map: HashMap<u32, String> = HashMap::new();
   let mut album_map: HashMap<u32, String> = HashMap::new();
   let mut label_map: HashMap<u32, String> = HashMap::new();
@@ -114,6 +119,21 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
                     .or_default()
                     .push((entry_index, track_id));
                 }
+              }
+            }
+            RekordcrateRow::HistoryPlaylist(history) => {
+              if let Some((id, name)) = parse_history_playlist(&format!("{history:?}")) {
+                history_name_by_id.insert(id, name);
+              }
+            }
+            RekordcrateRow::HistoryEntry(entry) => {
+              let debug = format!("{entry:?}");
+              if let (Some(id), Some(track), Some(position)) = (
+                extract_u32_field(&debug, "playlist_id: HistoryPlaylistId("),
+                extract_u32_field(&debug, "track_id: TrackId("),
+                extract_plain_u32_field(&debug, "entry_index: "),
+              ) {
+                history_entries_by_id.entry(id).or_default().push((position, track));
               }
             }
             RekordcrateRow::Artist(artist) => {
@@ -183,6 +203,8 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
     identity,
     playlist_name_by_id,
     playlist_entries_by_id,
+    history_name_by_id,
+    history_entries_by_id,
     artist_map,
     album_map,
     label_map,
@@ -224,16 +246,29 @@ fn assemble_playlist_tracks(
   export_pdb_path: String,
   playlist_id: u32,
   max_rows: Option<u32>,
+  is_history: bool,
 ) -> PioneerPlaylistTrackDump {
-  let playlist_entries = library
-    .playlist_entries_by_id
-    .get(&playlist_id)
-    .cloned()
-    .unwrap_or_default();
+  let (names, entries) = if is_history {
+    (&library.history_name_by_id, &library.history_entries_by_id)
+  } else {
+    (&library.playlist_name_by_id, &library.playlist_entries_by_id)
+  };
+  let mut playlist_entries = entries.get(&playlist_id).cloned().unwrap_or_default();
+  if is_history {
+    playlist_entries.sort_by_key(|entry| entry.0);
+  }
   let limit = max_rows.unwrap_or(u32::MAX) as usize;
   let mut tracks = Vec::new();
   for (entry_index, track_id) in playlist_entries.iter().take(limit) {
     let Some(track) = library.track_map.get(track_id) else {
+      if is_history {
+        tracks.push(PioneerPlaylistTrackRecord {
+          playlist_id,
+          track_id: *track_id,
+          entry_index: *entry_index,
+          ..Default::default()
+        });
+      }
       continue;
     };
     tracks.push(PioneerPlaylistTrackRecord {
@@ -291,11 +326,7 @@ fn assemble_playlist_tracks(
   PioneerPlaylistTrackDump {
     export_pdb_path,
     playlist_id,
-    playlist_name: library
-      .playlist_name_by_id
-      .get(&playlist_id)
-      .cloned()
-      .unwrap_or_default(),
+    playlist_name: names.get(&playlist_id).cloned().unwrap_or_default(),
     track_total: playlist_entries.len() as u32,
     tracks,
     error: None,
@@ -317,7 +348,19 @@ pub fn read_pioneer_playlist_tracks(
   }
 
   match load_cached_pdb_library(&normalized_path) {
-    Ok(library) => assemble_playlist_tracks(&library, normalized_path, playlist_id, max_rows),
+    Ok(library) => assemble_playlist_tracks(&library, normalized_path, playlist_id, max_rows, false),
     Err(error) => build_empty(normalized_path, playlist_id, error),
+  }
+}
+
+#[napi]
+pub fn read_pioneer_history_tracks(export_pdb_path: String, history_id: u32) -> PioneerPlaylistTrackDump {
+  let path = export_pdb_path.trim().to_string();
+  match load_cached_pdb_library(&path) {
+    Ok(library) if library.history_name_by_id.contains_key(&history_id) => {
+      assemble_playlist_tracks(&library, path, history_id, None, true)
+    }
+    Ok(_) => build_empty(path, history_id, "history session not found"),
+    Err(error) => build_empty(path, history_id, error),
   }
 }

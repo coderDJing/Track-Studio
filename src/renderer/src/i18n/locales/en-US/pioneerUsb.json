@@ -3,7 +3,7 @@
     "reorder": "Save playlist track order",
     "selectionChanged": "The selection or playlist contents have changed. Select the tracks again and retry.",
     "incompleteOrder": "Saving the order requires the complete playlist. Clear all filters and retry.",
-    "previewDevice": "Target USB drive: {path}",
+    "previewDevice": "Target USB drive: {device}",
     "previewTracks": "{count} tracks will be deleted from the USB.",
     "previewShared": "{count} shared files will be preserved.",
     "deleteWarning": "Deletion changes the contents of this USB drive. Please confirm.",

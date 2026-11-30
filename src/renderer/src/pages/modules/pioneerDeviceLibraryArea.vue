@@ -260,7 +260,10 @@ const externalPlaylistActions = useExternalPlaylistActions({
 })
 
 const visibleTreeNodes = computed(() =>
-  filterPlaylistTreeByName(originalTreeNodes.value, String(playlistSearch.value || ''))
+  filterPlaylistTreeByName(
+    originalTreeNodes.value.filter((node) => !node.isHistory),
+    playlistSearch.value
+  )
 )
 
 const showHint = computed(
@@ -749,6 +752,7 @@ const handleCopyOnlyContextMenu = async (event: MouseEvent, node: IPioneerPlayli
 }
 
 const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTreeNode) => {
+  if (node.isHistory) return
   if (dialogWriting.value || localLibraryCopying.value || node.isSmartPlaylist || node.isAllTracks)
     return
   if (isExternalSource.value && !node.externalId) return
@@ -871,20 +875,6 @@ const lastExpandedSourceKey = ref('')
 const buildTreeSignature = (nodes: IPioneerPlaylistTreeNode[]) =>
   nodes.map((node) => `${node.id}:${node.order}:${node.children?.length || 0}`).join('|')
 
-const hasPlaylistInTree = (nodes: IPioneerPlaylistTreeNode[], playlistId: number): boolean => {
-  if (!playlistId) return false
-  const walk = (items: IPioneerPlaylistTreeNode[]): boolean => {
-    for (const item of items) {
-      if (!item.isFolder && item.id === playlistId) return true
-      if (Array.isArray(item.children) && item.children.length > 0 && walk(item.children)) {
-        return true
-      }
-    }
-    return false
-  }
-  return walk(nodes)
-}
-
 const syncExpandedWhenTreeChanges = () => {
   const sourceKey = `${runtime.pioneerDeviceLibrary.selectedSourceKey}:${runtime.pioneerDeviceLibrary.selectedLibraryType}`
   const signature = `${sourceKey}::${buildTreeSignature(originalTreeNodes.value)}`
@@ -907,12 +897,8 @@ const syncExpandedWhenTreeChanges = () => {
     )
   }
   const currentSelectedPlaylistId = Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) || 0
-  if (
-    currentSelectedPlaylistId > 0 &&
-    hasPlaylistInTree(originalTreeNodes.value, currentSelectedPlaylistId)
-  ) {
-    return
-  }
+  const selected = findNodeById(originalTreeNodes.value, currentSelectedPlaylistId)
+  if (currentSelectedPlaylistId > 0 && selected && !selected.isFolder) return
   runtime.pioneerDeviceLibrary.selectedPlaylistId = 0
 }
 
@@ -1083,7 +1069,6 @@ watch(
         </div>
       </OverlayScrollbarsComponent>
     </div>
-
     <RekordboxDesktopWritingOverlay v-if="dialogWriting" />
   </div>
 </template>

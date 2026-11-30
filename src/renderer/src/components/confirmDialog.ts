@@ -12,6 +12,7 @@ interface DialogOptions {
   canCopyText?: boolean
   confirmText?: string
   cancelText?: string
+  confirmOnEnter?: boolean
 }
 
 export default (options: DialogOptions) => {

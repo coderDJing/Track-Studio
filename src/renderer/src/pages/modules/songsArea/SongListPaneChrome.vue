@@ -15,7 +15,10 @@ const clearSearch = () => {
 </script>
 <template>
   <div class="songs-pane-header">
-    <div class="songs-pane-header__title">{{ title }}</div>
+    <div class="songs-pane-header__title-group">
+      <div class="songs-pane-header__title">{{ title }}</div>
+      <slot name="title-actions" />
+    </div>
     <slot />
     <div class="songs-pane-header__search" @click.stop @keydown.stop>
       <svg viewBox="0 0 16 16" aria-hidden="true">

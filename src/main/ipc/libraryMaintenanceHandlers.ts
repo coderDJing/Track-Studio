@@ -907,9 +907,14 @@ export function registerLibraryMaintenanceHandlers() {
     }
   })
 
-  ipcMain.handle('dirPathExists', async (_e, targetPath: string) => {
+  ipcMain.handle('dirPathExists', async (_e, targetPath: string, expectedSetUuid?: string) => {
     try {
       const { mappedPath, absPath } = resolveLibraryPath(targetPath)
+      if (expectedSetUuid !== undefined) {
+        const stats = await fs.stat(absPath)
+        const node = findLibraryNodeByPath(mappedPath)
+        return stats.isDirectory() && node?.nodeType === 'setList' && node.uuid === expectedSetUuid
+      }
       if (!(await fs.pathExists(absPath))) return false
       const node = findLibraryNodeByPath(mappedPath)
       const validTypes = ['root', 'library', 'dir', 'songList', 'mixtapeList', 'setList']

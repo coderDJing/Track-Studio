@@ -10,7 +10,16 @@ import {
   withPioneerUsbExclusive
 } from './usbWrite'
 import { UsbPdbEditor } from './usbPdbEditor'
-import { pdbEntry, pdbFixture, pdbPlaylist, pdbTrack } from './usbPdbFixtures'
+import {
+  pdbEntry,
+  pdbFixture,
+  pdbHistoryEntry,
+  pdbNamedRow,
+  pdbPlaylist,
+  pdbTrack
+} from './usbPdbFixtures'
+import { UsbPdbContainer } from './usbPdbContainer'
+import { hashPioneerHistoryEntries } from './usbHistoryWrite'
 import type { PioneerUsbWriteRequest } from '../../../shared/pioneerUsbWrite'
 
 // Exercise the public token protocol on ordinary temporary files. The only
@@ -89,6 +98,74 @@ afterEach(async () => {
 describe.skipIf(!['win32', 'darwin'].includes(process.platform))(
   'USB public write protocol',
   () => {
+    it('deletes only the confirmed history from the selected Device Library', async () => {
+      const { root, file } = await fixture()
+      const before = pdbFixture([
+        { type: 0, rows: [pdbTrack(1), pdbTrack(2)] },
+        { type: 7, rows: [pdbPlaylist(10, 'Playlist with the same ID')] },
+        { type: 8, rows: [pdbEntry(10, 1, 1)] },
+        { type: 11, rows: [pdbNamedRow(10, 'Friday'), pdbNamedRow(11, 'Saturday')] },
+        {
+          type: 12,
+          rows: [pdbHistoryEntry(10, 1, 1), pdbHistoryEntry(10, 1, 2), pdbHistoryEntry(11, 2, 1)]
+        }
+      ])
+      await fs.writeFile(file, before)
+      const companion = path.join(path.dirname(file), 'exportLibrary.db')
+      await fs.writeFile(companion, 'companion catalog')
+      const content = path.join(root, 'Contents')
+      await fs.mkdir(content)
+      const audio = path.join(content, '1.mp3')
+      await fs.writeFile(audio, 'original audio')
+      const request = {
+        rootPath: root,
+        libraryType: 'deviceLibrary',
+        operation: {
+          kind: 'delete-history',
+          historyId: 10,
+          expectedName: 'Friday',
+          expectedEntriesHash: hashPioneerHistoryEntries([
+            { entryIndex: 1, trackId: 1 },
+            { entryIndex: 2, trackId: 1 }
+          ])
+        }
+      } satisfies PioneerUsbWriteRequest
+      const changed = await preparePioneerUsbWrite(
+        {
+          ...request,
+          operation: {
+            ...request.operation,
+            expectedEntriesHash: hashPioneerHistoryEntries([
+              { entryIndex: 1, trackId: 2 },
+              { entryIndex: 2, trackId: 1 }
+            ])
+          }
+        },
+        30
+      )
+      expect(changed).toMatchObject({ ok: false, error: expect.stringContaining('导入后已变化') })
+      expect(await fs.readFile(file)).toEqual(before)
+      expect((await executePioneerUsbWrite(request, 30)).ok).toBe(false)
+      const prepared = await preparePioneerUsbWrite(request, 30)
+      expect(prepared.ok).toBe(true)
+      if (!prepared.ok) throw new Error(prepared.error)
+      expect(prepared.result.summary).toMatchObject({
+        libraries: ['deviceLibrary'],
+        deletedTrackCount: 0,
+        deletedFiles: [],
+        deletedHistory: { name: 'Friday', trackCount: 2 }
+      })
+      expect(await fs.readFile(file)).toEqual(before)
+      expect((await applyPioneerUsbWrite(prepared.result.token, 30)).ok).toBe(true)
+      const after = await fs.readFile(file)
+      const history = new UsbPdbContainer(after)
+      expect(history.rows(11).map((row) => history.u32(row, 0))).toEqual([11])
+      expect(history.rows(12).map((row) => history.u32(row, 4))).toEqual([11])
+      expect(new UsbPdbEditor(after).snapshot()).toEqual(new UsbPdbEditor(before).snapshot())
+      expect(await fs.readFile(companion, 'utf8')).toBe('companion catalog')
+      expect(await fs.readFile(audio, 'utf8')).toBe('original audio')
+    })
+
     it('holds one exclusive operation through immediate preparation and commit', async () => {
       const { root, file, request } = await fixture()
       const response = await executePioneerUsbWrite(request, 10, undefined, async () => {

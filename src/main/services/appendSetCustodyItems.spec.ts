@@ -8,13 +8,19 @@ import store from '../store'
 import { appendSetItems } from '../setListDb'
 import { removeSongCacheEntry, upsertSongCacheEntry } from '../libraryCacheDb'
 import { scanSongList } from './scanSongs'
-import { appendSetCustodyItems } from './appendSetCustodyItems'
+import {
+  appendSetCustodyItems,
+  SetCustodyDestinationUnavailableError
+} from './appendSetCustodyItems'
 import { getSetCustodyDirAbs } from './setCustody'
 
 vi.mock('../store', () => ({ default: { databaseDir: '', settingConfig: { audioExt: ['mp3'] } } }))
 vi.mock('../coreLibraries', () => ({ getCoreFsDirName: () => 'SetLibrary' }))
 vi.mock('../libraryTreeDb', () => ({
   loadLibraryNodes: () => [{ uuid: 'set', nodeType: 'setList' }]
+}))
+vi.mock('../curatedLibrarySync/paths', () => ({
+  getNodeAbsPath: (uuid: string) => path.join(store.databaseDir, 'library', 'SetLibrary', uuid)
 }))
 vi.mock('../setListDb', () => ({ appendSetItems: vi.fn() }))
 vi.mock('../libraryCacheDb', () => ({
@@ -54,6 +60,7 @@ beforeEach(async () => {
   vi.clearAllMocks()
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-set-custody-'))
   store.databaseDir = path.join(root, 'database')
+  await fs.ensureDir(path.join(store.databaseDir, 'library', 'SetLibrary', 'set'))
   vi.mocked(upsertSongCacheEntry).mockResolvedValue(true)
   vi.mocked(appendSetItems).mockImplementation((playlistUuid, items) =>
     items.map((item, index) => ({
@@ -118,6 +125,21 @@ afterEach(async () => {
 })
 
 describe('external songs in SET custody', () => {
+  it('rejects a SET directory that disappeared before saving and cleans up staged audio', async () => {
+    const sourcePath = path.join(root, 'usb', 'track.mp3')
+    await fs.outputFile(sourcePath, 'original audio')
+    vi.mocked(upsertSongCacheEntry).mockImplementationOnce(async () => {
+      await fs.rmdir(path.join(store.databaseDir, 'library', 'SetLibrary', 'set'))
+      return true
+    })
+    await expect(
+      appendSetCustodyItems({ playlistUuid: 'set', items: [{ song: song(sourcePath) }] })
+    ).rejects.toBeInstanceOf(SetCustodyDestinationUnavailableError)
+    expect(appendSetItems).not.toHaveBeenCalled()
+    expect(await fs.readdir(getSetCustodyDirAbs())).toEqual([])
+    expect(await fs.readFile(sourcePath, 'utf8')).toBe('original audio')
+  })
+
   it('keeps USB files intact and stores local audio, grid and cues without USB runtime identity', async () => {
     const sourcePath = path.join(root, 'usb', 'track.mp3')
     await fs.outputFile(sourcePath, 'original audio')
@@ -148,15 +170,25 @@ describe('external songs in SET custody', () => {
     const second = path.join(root, 'usb', 'b', 'track.mp3')
     await fs.outputFile(first, 'first')
     await fs.outputFile(second, 'second')
-    const inserted = await appendSetCustodyItems({
-      playlistUuid: 'set',
-      items: [first, second, first].map((filePath) => ({ song: song(filePath) }))
-    })
+    const progress = vi.fn()
+    const inserted = await appendSetCustodyItems(
+      {
+        playlistUuid: 'set',
+        items: [first, second, first].map((filePath) => ({ song: song(filePath) }))
+      },
+      progress
+    )
     expect(inserted).toHaveLength(3)
     expect(inserted[0].filePath).toBe(inserted[2].filePath)
     expect(inserted[0].filePath).not.toBe(inserted[1].filePath)
     expect(await fs.readFile(inserted[1].filePath, 'utf8')).toBe('second')
     expect(upsertSongCacheEntry).toHaveBeenCalledTimes(2)
+    expect(progress.mock.calls.map(([update]) => update)).toEqual([
+      { phase: 'copying', done: 0, total: 2 },
+      { phase: 'copying', done: 1, total: 2 },
+      { phase: 'copying', done: 2, total: 2 },
+      { phase: 'saving' }
+    ])
   })
 
   it('removes copied files and caches if append fails, retaining the USB source', async () => {

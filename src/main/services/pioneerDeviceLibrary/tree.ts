@@ -5,6 +5,7 @@ import { applyMissingFileFlags, markMissingFiles } from '../fileExistenceCheck'
 import { probePioneerDeviceLibraryRoot } from './deviceDetection'
 import {
   OneLibraryPlaylistNotFoundError,
+  readOneLibraryHistory,
   readOneLibraryPlaylistTracks,
   readOneLibraryPlaylistTree
 } from './oneLibraryDb'
@@ -20,9 +21,11 @@ import {
   resolveAudioTimeBasisOffsetMsForFiles
 } from '../audioTimeBasisOffset'
 import { log } from '../../log'
+import { getPioneerHistoryId, PIONEER_HISTORY_ROOT_ID } from '../../../shared/pioneerUsbHistory'
 import type { IPioneerPlaylistTrack, IPioneerPlaylistTreeNode } from '../../../types/globals'
 import type {
   PioneerDeviceLibraryProbe,
+  PioneerHistorySession,
   PioneerLibraryKind,
   PioneerPlaylistNodeRecord,
   PioneerPlaylistTrackLoadResult,
@@ -54,6 +57,7 @@ type RustPioneerPlaylistTreeDump = {
   playlistTotal?: number
   playlist_total?: number
   nodes?: RustPioneerPlaylistTreeNode[]
+  historyNodes?: PioneerHistorySession[]
   error?: string
 }
 
@@ -230,6 +234,7 @@ export async function loadPioneerPlaylistTreeByDrivePath(
   folderTotal: number
   playlistTotal: number
   nodes: IPioneerPlaylistTreeNode[]
+  history: PioneerHistorySession[]
 }> {
   const probe = await probePioneerDeviceLibraryRoot(rootPath)
   const databasePath = resolvePioneerDatabasePath(probe, libraryType)
@@ -242,14 +247,17 @@ export async function loadPioneerPlaylistTreeByDrivePath(
   }
 
   let loaded: PioneerPlaylistTreeLoadResult
+  let history: PioneerHistorySession[]
   if (libraryType === 'oneLibrary') {
     loaded = readOneLibraryPlaylistTree(databasePath)
+    history = readOneLibraryHistory(databasePath)
   } else {
     const result = await readPioneerPlaylistTreeInWorker<RustPioneerPlaylistTreeDump>(databasePath)
     if (result?.error) {
       throw new Error(String(result.error))
     }
     loaded = normalizePioneerPlaylistTreeDump(result, databasePath)
+    history = [...(result.historyNodes || [])].sort((left, right) => right.id - left.id)
   }
 
   return {
@@ -260,7 +268,8 @@ export async function loadPioneerPlaylistTreeByDrivePath(
     nodeTotal: loaded.nodeTotal,
     folderTotal: loaded.folderTotal,
     playlistTotal: loaded.playlistTotal,
-    nodes: loaded.nodes
+    nodes: loaded.nodes,
+    history
   }
 }
 
@@ -355,61 +364,57 @@ export async function attachPioneerAnlzRuntime(
   options?: { includeCues?: boolean }
 ): Promise<IPioneerPlaylistTrack[]> {
   const includeCues = options?.includeCues === true
-  const absoluteAnalyzePathToTrack = new Map<string, IPioneerPlaylistTrack>()
+  const analyzePathByRow = new Map<IPioneerPlaylistTrack, string>()
   for (const track of tracks) {
     const analyzePath = String(track.analyzePath || '').trim()
     const absoluteAnalyzePath = resolvePioneerDevicePath(rootPath, analyzePath)
-    if (absoluteAnalyzePath) absoluteAnalyzePathToTrack.set(absoluteAnalyzePath, track)
+    if (absoluteAnalyzePath) analyzePathByRow.set(track, absoluteAnalyzePath)
   }
-  if (!absoluteAnalyzePathToTrack.size) return tracks
+  if (!analyzePathByRow.size) return tracks
 
-  const entriesByTrack = new Map<
-    IPioneerPlaylistTrack,
-    ReturnType<typeof normalizePioneerBeatGridEntries>
-  >()
-  const cueDataByTrack = new Map<
-    IPioneerPlaylistTrack,
-    ReturnType<typeof normalizePioneerCueDump>
-  >()
-  const analyzePaths = Array.from(absoluteAnalyzePathToTrack.keys())
+  const entriesByAnalyzePath = new Map<string, ReturnType<typeof normalizePioneerBeatGridEntries>>()
+  const cueDataByAnalyzePath = new Map<string, ReturnType<typeof normalizePioneerCueDump>>()
+  const analyzePaths = [...new Set(analyzePathByRow.values())]
 
   if (includeCues) {
     await readPioneerPlaylistAnlzInWorker<{ total?: number }>(analyzePaths, (progress) => {
       const item = progress as WorkerPlaylistAnlzItem | null
       const absoluteAnalyzePath = String(item?.analyzeFilePath || '').trim()
-      const track = absoluteAnalyzePathToTrack.get(absoluteAnalyzePath)
-      if (!track) return
+      if (!absoluteAnalyzePath) return
       if (!item?.beatGrid?.error) {
         const entries = normalizePioneerBeatGridEntries(item?.beatGrid?.entries)
-        if (entries.length) entriesByTrack.set(track, entries)
+        if (entries.length) entriesByAnalyzePath.set(absoluteAnalyzePath, entries)
       }
       const cueData = normalizePioneerCueDump(item?.cues || null)
       if (cueData.hotCues || cueData.memoryCues) {
-        cueDataByTrack.set(track, cueData)
+        cueDataByAnalyzePath.set(absoluteAnalyzePath, cueData)
       }
     })
   } else {
     await readPioneerBeatGridsInWorker<{ total?: number }>(analyzePaths, (progress) => {
       const item = progress as WorkerBeatGridItem | null
       const absoluteAnalyzePath = String(item?.analyzeFilePath || '').trim()
-      const track = absoluteAnalyzePathToTrack.get(absoluteAnalyzePath)
       const dump = item?.dump
-      if (!track || dump?.error) return
+      if (!absoluteAnalyzePath || dump?.error) return
       const entries = normalizePioneerBeatGridEntries(dump?.entries)
-      if (entries.length) entriesByTrack.set(track, entries)
+      if (entries.length) entriesByAnalyzePath.set(absoluteAnalyzePath, entries)
     })
   }
 
   const probePaths = tracks
-    .filter((track) => track.fileMissing !== true && Boolean(entriesByTrack.get(track)?.length))
+    .filter(
+      (track) =>
+        track.fileMissing !== true && entriesByAnalyzePath.has(analyzePathByRow.get(track) || '')
+    )
     .map((track) => track.filePath)
   await resolveAudioTimeBasisOffsetMsForFiles(probePaths)
 
   const results = [...tracks]
   for (let index = 0; index < tracks.length; index += 1) {
     const track = tracks[index]
-    const entries = entriesByTrack.get(track)
-    const cueData = cueDataByTrack.get(track)
+    const analyzePath = analyzePathByRow.get(track) || ''
+    const entries = entriesByAnalyzePath.get(analyzePath)
+    const cueData = cueDataByAnalyzePath.get(analyzePath)
     const beatGridMap = entries?.length
       ? createSongBeatGridMapV2FromRekordboxEntries(entries)
       : undefined
@@ -523,24 +528,39 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     )
   }
   const safePlaylistId = Number(playlistId) || 0
-  if (safePlaylistId <= 0) {
+  const historyId = getPioneerHistoryId(safePlaylistId)
+  if (
+    !Number.isSafeInteger(safePlaylistId) ||
+    safePlaylistId <= 0 ||
+    (safePlaylistId >= PIONEER_HISTORY_ROOT_ID && historyId === null)
+  ) {
     throw new Error('playlistId 无效')
   }
 
   let loaded: PioneerPlaylistTrackLoadResult
   if (libraryType === 'oneLibrary') {
-    loaded = readOneLibraryPlaylistTracks(databasePath, safePlaylistId)
+    loaded =
+      historyId === null
+        ? readOneLibraryPlaylistTracks(databasePath, safePlaylistId)
+        : readOneLibraryPlaylistTracks(databasePath, historyId, true)
   } else {
-    const result = await readPioneerPlaylistTracksInWorker<RustPioneerPlaylistTrackDump>(
-      databasePath,
-      safePlaylistId
-    )
+    const result =
+      historyId === null
+        ? await readPioneerPlaylistTracksInWorker<RustPioneerPlaylistTrackDump>(
+            databasePath,
+            safePlaylistId
+          )
+        : await readPioneerPlaylistTracksInWorker<RustPioneerPlaylistTrackDump>(
+            databasePath,
+            historyId,
+            true
+          )
     if (result?.error) {
       throw new Error(String(result.error))
     }
     loaded = normalizePioneerPlaylistTrackDump(result, safePlaylistId, databasePath)
 
-    if (probe.oneLibraryDbPath) {
+    if (historyId === null && probe.oneLibraryDbPath) {
       try {
         const oneLibrary = readOneLibraryPlaylistTracks(probe.oneLibraryDbPath, safePlaylistId)
         loaded = reconcileDeviceLibraryPlaylistTracks(loaded, oneLibrary).result
@@ -562,10 +582,11 @@ export async function loadPioneerPlaylistTracksByDrivePath(
 
   const playlistName = String(loaded.playlistName || '').trim()
   const rawTracks = Array.isArray(loaded?.tracks) ? loaded.tracks : []
-  const tracks: IPioneerPlaylistTrack[] = rawTracks.map((track) => {
-    const playlistIdValue = Number(track?.playlistId) || safePlaylistId
+  const tracks: IPioneerPlaylistTrack[] = rawTracks.map((track, index) => {
+    const playlistIdValue =
+      historyId === null ? Number(track?.playlistId) || safePlaylistId : safePlaylistId
     const trackIdValue = Number(track?.trackId) || 0
-    const entryIndexValue = Number(track?.entryIndex) || 0
+    const entryIndexValue = historyId === null ? Number(track?.entryIndex) || 0 : index + 1
     const deviceRelativeFilePath = String(track?.filePath || '').trim()
     const filePath = resolvePioneerDevicePath(rootPath, deviceRelativeFilePath)
     const fileName = String(track?.fileName || '').trim()
@@ -625,7 +646,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     drivePath: rootPath,
     libraryType,
     databasePath: loaded.databasePath,
-    playlistId: Number(loaded.playlistId) || safePlaylistId,
+    playlistId: historyId === null ? Number(loaded.playlistId) || safePlaylistId : safePlaylistId,
     playlistName,
     trackTotal: Number(loaded.trackTotal) || tracksWithRuntime.length,
     tracks: tracksWithRuntime

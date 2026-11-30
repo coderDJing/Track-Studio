@@ -28,6 +28,11 @@ import {
 import { buildPioneerDriveEjectErrorContent } from './pioneerDriveEjectError'
 import { groupPioneerDriveIcons } from './groupPioneerDriveIcons'
 import {
+  buildSourceBusyMenuItem,
+  openPioneerDriveHistory,
+  showPioneerDriveContextMenu
+} from './pioneerDriveContextMenu'
+import {
   buildDesktopSourceIcon,
   loadDesktopLibraryTreeForMenu as loadCachedDesktopTreeForMenu,
   loadPioneerDriveTreeForMenu as loadCachedPioneerTreeForMenu,
@@ -172,20 +177,6 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       disabled: true,
       disabledReasonKey: 'pioneer.importArtistsBusyReason',
       disabledStatusKey: 'pioneer.menuStatusInProgress'
-    }
-  }
-
-  const buildSourceBusyMenuItem = (
-    menuName: string,
-    disabled: boolean,
-    disabledReasonKey: string
-  ): IMenu => {
-    if (!disabled) return { menuName }
-    return {
-      menuName,
-      disabled: true,
-      disabledReasonKey,
-      disabledStatusKey: 'pioneer.menuStatusReading'
     }
   }
 
@@ -929,35 +920,16 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   const handlePioneerDriveContextmenu = async (event: MouseEvent, item: PioneerDriveIcon) => {
     if (isEjectingPioneerDriveIcon(item)) return
     event.preventDefault()
-    const sourceBusy = isImportingPioneerDriveIcon(item)
-    const result = await rightClickMenu({
-      menuArr: [
-        [buildWholeLibraryImportMenuItem()],
-        [
-          buildSourceBusyMenuItem(
-            'similarTracks.menu',
-            sourceBusy,
-            'pioneer.sourceReadingBusyReason'
-          )
-        ],
-        [
-          buildSourceBusyMenuItem(
-            'fingerprints.scanLibraryToFingerprint',
-            sourceBusy,
-            'pioneer.sourceReadingBusyReason'
-          )
-        ],
-        [
-          buildSourceBusyMenuItem(
-            'library.ejectUsbDrive',
-            sourceBusy,
-            'pioneer.sourceEjectBusyReason'
-          )
-        ]
-      ],
-      clickEvent: event
-    })
+    const result = await showPioneerDriveContextMenu(
+      event,
+      isImportingPioneerDriveIcon(item),
+      buildWholeLibraryImportMenuItem()
+    )
     if (result === 'cancel') return
+    if (result.menuName === 'pioneer.viewHistory') {
+      await openPioneerDriveHistory(runtime, item, () => loadPioneerDriveTreeForMenu(item))
+      return
+    }
     if (result.menuName === 'pioneer.importWholeLibraryArtistsToCurated') {
       await importPioneerDriveWholeLibraryArtists(item)
       return

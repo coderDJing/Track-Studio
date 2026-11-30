@@ -27,10 +27,7 @@ import type { IDir } from 'src/types/globals'
 import { handleLibraryAreaEmptySpaceDrop } from '../utils/dragUtils'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import {
-  SEARCH_FOCUS_PRIORITY,
-  useSearchFocusTarget
-} from '@renderer/composables/useSearchFocus'
+import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import { useLibraryTreeSortUi } from '@renderer/composables/useLibraryTreeSortUi'
 import {
   isLibraryTreeManualSort,
@@ -77,6 +74,13 @@ runtime.activeMenuUUID = ''
 runtime.selectSongListDialogShow = true
 // 选择区域，提前声明，便于初始化时设为 recent
 const selectedArea = ref<'recent' | 'tree' | ''>('')
+const setDestinationNotice = ref('')
+const verifyingSetDestination = ref(false)
+const confirmBusy = computed(
+  () =>
+    verifyingSetDestination.value || (isSetDialog.value && Boolean(runtime.creatingSongListUUID))
+)
+let closing = false
 // 歌单筛选关键词（仅匹配歌单名）
 const playlistSearch = ref('')
 let recentDialogSelectedSongListUUID = loadRecentDialogSelectedSongListUUIDs(
@@ -169,7 +173,10 @@ watch(
 // 扁平化当前库下的全部歌单（不关心折叠状态）
 const allSongListArr = computed<IDir[]>(() => {
   void libraryTreeTrackCountVersion.value
-  return collectDialogSongLists(libraryData.value, props.libraryName, currentSortRule.value)
+  const lists = collectDialogSongLists(libraryData.value, props.libraryName, currentSortRule.value)
+  return isSetDialog.value
+    ? lists.filter((item) => item.dirName && item.uuid !== runtime.creatingSongListUUID)
+    : lists
 })
 
 // 组合“最近使用歌单”+“全部歌单”（保留重复项，便于在两个区域都可停留）
@@ -319,8 +326,7 @@ const contextmenuEvent = async (event: MouseEvent) => {
         type: result.menuName == 'library.createSetPlaylist' ? 'setList' : 'songList',
         dirName: ''
       })
-      // 新建后在对话框中仅定位高亮，不触发双击
-      runtime.dialogSelectedSongListUUID = newUuid
+      runtime.dialogSelectedSongListUUID = isSetDialog.value ? '' : newUuid
       selectedArea.value = 'tree'
     } else if (
       result.menuName == 'library.createStemMixtape' ||
@@ -390,7 +396,7 @@ const filteredSongListUuids = computed(() => {
 
 // 立即以关键字作为名称在根层级创建歌单，并置顶；在对话框中仅高亮不触发确认
 const createNow = async () => {
-  if (!libraryData.value) return
+  if (!libraryData.value || (isSetDialog.value && runtime.creatingSongListUUID)) return
   const name = String(playlistSearch.value || '').trim()
   if (!name) return
   const projectMode = isMixtapeDialog.value ? await chooseMixtapeProjectModeForCreate() : null
@@ -398,6 +404,10 @@ const createNow = async () => {
     return
   }
   const newUuid = uuidV4()
+  if (isSetDialog.value) {
+    runtime.creatingSongListUUID = newUuid
+    setDestinationNotice.value = ''
+  }
   // 先提升已有 order，再插入新项到首位
   for (let item of libraryData.value.children || []) {
     if (item.order) item.order++
@@ -412,12 +422,21 @@ const createNow = async () => {
     order: 1,
     children: []
   } as IDir)
+  let success = false
   try {
-    const success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
+    success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
     if (success && projectMode) {
       await persistMixtapeProjectMode(newUuid, projectMode)
     }
-  } catch {}
+  } catch (error) {
+    if (isSetDialog.value) console.error('Failed to create SET playlist', error)
+  } finally {
+    if (runtime.creatingSongListUUID === newUuid) runtime.creatingSongListUUID = ''
+  }
+  if (isSetDialog.value && (!success || closing)) {
+    if (!closing) setDestinationNotice.value = 'library.setDestinationCreateFailed'
+    return
+  }
   // 在选择对话框内：高亮但不触发双击确认
   runtime.dialogSelectedSongListUUID = newUuid
   selectedArea.value = 'tree'
@@ -513,6 +532,7 @@ onMounted(() => {
   utils.setHotkeysScpoe(uuid)
 })
 onUnmounted(() => {
+  closing = true
   utils.delHotkeysScope(uuid)
   runtime.dialogSelectedSongListUUID = ''
   runtime.selectSongListDialogShow = false
@@ -532,19 +552,58 @@ const flashBorder = (flashAreaName: string) => {
 }
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
-const confirmHandle = () => {
+const confirmHandle = async () => {
+  if (closing || confirmBusy.value) return
   const selectedUuid = runtime.dialogSelectedSongListUUID
   const selectionVisible =
     !searchKeyword.value || filteredSongListUuids.value.includes(selectedUuid)
+  const selected = libraryUtils.getLibraryTreeByUUID(selectedUuid)
   if (
     !selectedUuid ||
     !selectionVisible ||
-    libraryUtils.getLibraryTreeByUUID(selectedUuid) === null
+    !selected ||
+    (isSetDialog.value && (selected.type !== 'setList' || !selected.dirName))
   ) {
     if (!flashArea.value) {
       flashBorder('selectSongList')
     }
   } else {
+    if (isSetDialog.value) {
+      const selectedPath = libraryUtils.findDirPathByUuid(selectedUuid)
+      verifyingSetDestination.value = true
+      let exists: boolean
+      try {
+        exists = await window.electron.ipcRenderer.invoke(
+          'dirPathExists',
+          selectedPath,
+          selectedUuid
+        )
+      } catch (error) {
+        if (!closing) {
+          console.error('Failed to verify SET playlist', error)
+          setDestinationNotice.value = 'library.setDestinationCheckFailed'
+        }
+        return
+      } finally {
+        verifyingSetDestination.value = false
+      }
+      if (closing || runtime.dialogSelectedSongListUUID !== selectedUuid) return
+      if (!exists) {
+        recentDialogSelectedSongListUUID = recentDialogSelectedSongListUUID.filter(
+          (uuid) => uuid !== selectedUuid
+        )
+        persistRecentDialogSelectedSongListUUIDs(
+          props.libraryName,
+          recentDialogSelectedSongListUUID
+        )
+        recentSongListArr.value = recentSongListArr.value.filter(
+          (item) => item.uuid !== selectedUuid
+        )
+        runtime.dialogSelectedSongListUUID = ''
+        setDestinationNotice.value = 'library.setDestinationUnavailable'
+        return
+      }
+    }
     if (recentDialogSelectedSongListUUID.indexOf(selectedUuid) === -1) {
       recentDialogSelectedSongListUUID.unshift(selectedUuid)
       const maxCount = runtime.setting.recentDialogSelectedSongListMaxCount ?? 10
@@ -564,11 +623,13 @@ const confirmHandle = () => {
       }
     }
     persistRecentDialogSelectedSongListUUIDs(props.libraryName, recentDialogSelectedSongListUUID)
+    closing = true
     closeWithAnimation(() => emits('confirm', selectedUuid))
   }
 }
 const emits = defineEmits(['cancel', 'confirm'])
 const cancel = () => {
+  closing = true
   closeWithAnimation(() => emits('cancel'))
 }
 const handleSearchEnter = () => {
@@ -603,6 +664,7 @@ watch(
       navIndex.value = -1
       return
     }
+    setDestinationNotice.value = ''
     const inRecent = recentSongListArr.value.some((x) => x.uuid === val)
     const inTree = allSongListArr.value.some((x) => x.uuid === val)
     if (inRecent && inTree) {
@@ -843,6 +905,9 @@ watch(
                         :suppress-highlight="selectedArea === 'recent'"
                         @dbl-click-song-list="confirmHandle()"
                         @mark-tree-selected="selectedArea = 'tree'"
+                        @set-create-failed="
+                          setDestinationNotice = 'library.setDestinationCreateFailed'
+                        "
                       />
                     </template>
                     <div
@@ -878,8 +943,16 @@ watch(
         </div>
       </div>
 
+      <p v-if="setDestinationNotice" class="set-destination-notice" role="status">
+        {{ t(setDestinationNotice) }}
+      </p>
       <div class="dialog-footer footer-centered">
-        <div class="button" style="width: 90px; text-align: center" @click="confirmHandle()">
+        <div
+          class="button"
+          style="width: 90px; text-align: center"
+          :aria-disabled="confirmBusy"
+          @click="confirmHandle()"
+        >
           {{ confirmActionText }} (E)
         </div>
         <div class="button" style="width: 90px; text-align: center" @click="cancel()">

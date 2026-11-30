@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachPioneerPlaylistRuntime } from './tree'
-import { readPioneerBeatGridsInWorker, readPioneerCuesInWorker } from './workerPool'
+import {
+  readPioneerBeatGridsInWorker,
+  readPioneerCuesInWorker,
+  readPioneerPlaylistAnlzInWorker
+} from './workerPool'
 import type { IPioneerPlaylistTrack } from '../../../types/globals'
 
 vi.mock('../../log', () => ({ log: { error: vi.fn() } }))
@@ -54,6 +58,25 @@ beforeEach(() => {
 })
 
 describe('strict cue runtime attachment', () => {
+  it('attaches the same analyzed cues to each occurrence of a repeated play', async () => {
+    const first = makeTrack()
+    const second = { ...first, rowKey: 'pioneer:11:2:1', entryIndex: 2 }
+    vi.mocked(readPioneerPlaylistAnlzInWorker).mockImplementation(async (paths, progress) => {
+      expect(paths).toHaveLength(1)
+      progress?.({
+        analyzeFilePath: paths[0],
+        cues: { hotCues: [{ slot: 0, timeSec: 20 }], memoryCues: [] }
+      })
+      return { total: 1 }
+    })
+    const result = await attachPioneerPlaylistRuntime('E:\\', [first, second], {
+      includeCues: true
+    })
+    expect(result.map(({ rowKey, hotCues }) => [rowKey, hotCues?.[0]?.sec])).toEqual([
+      [first.rowKey, 20],
+      [second.rowKey, 20]
+    ])
+  })
   it('does not continue with grid hydration when the cue worker fails', async () => {
     vi.mocked(readPioneerCuesInWorker).mockRejectedValue(new Error('worker crashed'))
     await expect(

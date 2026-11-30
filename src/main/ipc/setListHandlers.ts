@@ -7,6 +7,7 @@ import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runt
 import store from '../store'
 import { getSetCustodyDirAbs } from '../services/setCustody'
 import { appendSetCustodyItems } from '../services/appendSetCustodyItems'
+import { withSetCustodyProgress } from './setCustodyProgress'
 import type { SetCustodyAppendPayload } from '../../shared/setCustody'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
 import { getCuratedLibraryAbsRoot, isPathInside } from '../curatedLibrarySync/paths'
@@ -888,24 +889,20 @@ export async function loadSetPlaylistSongs(
 
 export function registerSetListHandlers() {
   // preload 的 invokePrefixes 已放行 setList:，复制和加入在主进程统一完成。
-  ipcMain.handle('setList:append-custody-items', async (_e, payload: SetCustodyAppendPayload) => {
-    assertLibraryMergeMutationAllowed()
-    const id = `set_custody_${uuidV4()}`
-    const total = Array.isArray(payload?.items) ? payload.items.length : 0
-    const progress = (now: number, total: number) => {
-      if (!_e.sender.isDestroyed()) {
-        _e.sender.send('progressSet', { id, titleKey: 'tracks.copyingTracks', now, total })
+  ipcMain.handle(
+    'setList:append-custody-items',
+    async (event, payload: SetCustodyAppendPayload) => {
+      assertLibraryMergeMutationAllowed()
+      try {
+        return await withSetCustodyProgress(event.sender, (update) =>
+          appendSetCustodyItems(payload, update)
+        )
+      } catch (error) {
+        log.error('[setList] append custody items failed', error)
+        throw error
       }
     }
-    try {
-      return await appendSetCustodyItems(payload, progress)
-    } catch (error) {
-      log.error('[setList] append custody items failed', error)
-      throw error
-    } finally {
-      progress(total, total)
-    }
-  })
+  )
 
   ipcMain.handle('setList:load-items', async (_e, playlistUuid: string) => {
     try {

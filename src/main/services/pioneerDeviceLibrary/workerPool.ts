@@ -13,6 +13,7 @@ type ReadPlaylistTracksJob = {
   type: 'read-playlist-tracks'
   exportPdbPath: string
   playlistId: number
+  isHistory?: boolean
 }
 
 type ReadPreviewWaveformsJob = {
@@ -149,8 +150,8 @@ class PioneerDeviceWorkerPool {
     return this.runJob<T>('read-playlist-tree', { exportPdbPath })
   }
 
-  readPlaylistTracks<T>(exportPdbPath: string, playlistId: number) {
-    return this.runJob<T>('read-playlist-tracks', { exportPdbPath, playlistId })
+  readPlaylistTracks<T>(exportPdbPath: string, playlistId: number, isHistory?: boolean) {
+    return this.runJob<T>('read-playlist-tracks', { exportPdbPath, playlistId, isHistory })
   }
 
   readPreviewWaveforms<T>(analyzeFilePaths: string[], onProgress?: (progress: unknown) => void) {
@@ -185,8 +186,11 @@ const getPioneerDeviceWorkerPool = () => {
 export const readPioneerPlaylistTreeInWorker = <T>(exportPdbPath: string) =>
   getPioneerDeviceWorkerPool().readPlaylistTree<T>(exportPdbPath)
 
-export const readPioneerPlaylistTracksInWorker = <T>(exportPdbPath: string, playlistId: number) =>
-  getPioneerDeviceWorkerPool().readPlaylistTracks<T>(exportPdbPath, playlistId)
+export const readPioneerPlaylistTracksInWorker = <T>(
+  exportPdbPath: string,
+  playlistId: number,
+  isHistory?: boolean
+) => getPioneerDeviceWorkerPool().readPlaylistTracks<T>(exportPdbPath, playlistId, isHistory)
 
 export const readPioneerPreviewWaveformsInWorker = <T>(
   analyzeFilePaths: string[],

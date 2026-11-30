@@ -283,6 +283,11 @@
 }
 .footer-centered {
   justify-content: center;
+
+  .button[aria-disabled='true'] {
+    opacity: 0.55;
+    cursor: default;
+  }
 }
 
 .librarySearchWrapper {
@@ -372,6 +377,14 @@
     background-color: var(--hover);
     border-color: var(--accent);
   }
+}
+
+.set-destination-notice {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
 }
 
 .bubbleBox {

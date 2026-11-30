@@ -240,10 +240,11 @@ export const isPlayablePlaylistNode = (
 
 export const isWritablePlaylistNode = (
   node: IPioneerPlaylistTreeNode | null | undefined
-): node is IPioneerPlaylistTreeNode => isPlayablePlaylistNode(node) && !node.isAllTracks
+): node is IPioneerPlaylistTreeNode =>
+  isPlayablePlaylistNode(node) && !node.isAllTracks && !node.isHistory
 
 export const isMovableTreeNode = (node: IPioneerPlaylistTreeNode | null | undefined) =>
-  Boolean(node && !node.isSmartPlaylist && !node.isAllTracks)
+  Boolean(node && !node.isSmartPlaylist && !node.isAllTracks && !node.isHistory)
 
 export const flattenPlayableNodes = (nodes: IPioneerPlaylistTreeNode[]) => {
   const result: IPioneerPlaylistTreeNode[] = []

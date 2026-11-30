@@ -23,6 +23,7 @@ export const resolveDjLibrarySongDrop = (
     node.isFolder ||
     node.isSmartPlaylist ||
     node.isAllTracks ||
+    node.isHistory ||
     !node.id ||
     (source.kind !== 'desktop' && !node.externalId) ||
     !state.filePaths.length

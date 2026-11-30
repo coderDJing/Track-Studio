@@ -48,6 +48,10 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  confirmOnEnter: {
+    type: Boolean,
+    default: true
+  },
   canCopyText: {
     type: Boolean,
     default: false
@@ -100,13 +104,13 @@ const confirmDialogScrollOptions = {
 }
 
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
-    if (props.confirmShow) {
+  hotkeys(props.confirmOnEnter ? 'E,Enter' : 'E', uuid, (event) => {
+    if (props.confirmShow && (props.confirmOnEnter || !event.repeat)) {
       confirm()
     }
   })
 
-  hotkeys('Esc', uuid, () => {
+  hotkeys(props.confirmOnEnter ? 'Esc' : 'Esc,Enter', uuid, () => {
     cancel()
   })
   utils.setHotkeysScpoe(uuid)

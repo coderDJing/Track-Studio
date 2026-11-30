@@ -18,6 +18,7 @@ import { sendHorizontalBrowseInteractionTrace } from '@renderer/composables/hori
 import { beginHorizontalBrowseDeckInteraction } from '@renderer/composables/horizontalBrowse/horizontalBrowseInteractionTimeline'
 import { t } from '@renderer/utils/translate'
 import { rememberRekordboxSourceSelectedPlaylist } from '@renderer/utils/rekordboxLibraryCache'
+import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
 import { usePlaylistColumnSettings } from '@renderer/pages/modules/songsArea/composables/usePlaylistColumnSettings'
 import { usePioneerPaneSource } from './pioneerSongsArea/usePioneerPaneSource'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
@@ -139,7 +140,24 @@ const {
   treeNodes
 } = usePioneerPaneSource(pioneerSongsAreaState)
 
-const visibleColumns = computed(() => columnData.value.filter((item) => item.show))
+const historySelected = computed(() => selectedPlaylistNode.value?.isHistory === true)
+const historySort = ref<{ key: string; order: 'asc' | 'desc' }>({ key: 'index', order: 'asc' })
+watch(
+  currentPlaybackListKey,
+  () => {
+    historySort.value = { key: 'index', order: 'asc' }
+  },
+  { flush: 'sync' }
+)
+const displayColumnData = computed(() =>
+  historySelected.value
+    ? columnData.value.map((col) => ({
+        ...col,
+        order: col.key === historySort.value.key ? historySort.value.order : undefined
+      }))
+    : columnData.value
+)
+const visibleColumns = computed(() => displayColumnData.value.filter((item) => item.show))
 const { rowsVisibleColumns, handleColumnDragPreview } = useColumnDragPreview(visibleColumns)
 const totalWidth = computed(() =>
   visibleColumns.value.reduce((sum, col) => sum + Number(col.width || 0), 0)
@@ -190,7 +208,7 @@ const {
 } = usePioneerSongsProjection({
   originalTracks,
   visibleSongs,
-  columnData,
+  columnData: displayColumnData,
   selectedRowKeys,
   selectedSourceRootPath,
   selectedSourceKind,
@@ -377,7 +395,13 @@ const {
 })
 
 const handleColumnsUpdate = (nextColumns: ISongsAreaColumn[]) => {
-  columnData.value = nextColumns
+  const previousSort = columnData.value.find((col) => col.order)
+  columnData.value = historySelected.value
+    ? nextColumns.map((col) => ({
+        ...col,
+        order: col.key === previousSort?.key ? previousSort.order : undefined
+      }))
+    : nextColumns
   persistColumnData()
   applyFiltersAndSorting('columns-updated')
   selectedRowKeys.value = []
@@ -394,8 +418,10 @@ watch(
     void applyFiltersAndSorting('search-or-compatible-key-changed')
   }
 )
-watch(visibleSongs, () => {
-  pioneerSongsAreaState.totalSongCount = originalTracks.value.length
+watch(originalTracks, (tracks) => {
+  if (pioneerSongsAreaState.totalSongCount !== tracks.length) {
+    pioneerSongsAreaState.totalSongCount = tracks.length
+  }
 })
 
 // --- 列头右键菜单 ---
@@ -420,6 +446,15 @@ const handleToggleColumnVisibility = (columnKey: string) => {
 
 const handleColumnClick = (column: ISongsAreaColumn) => {
   if (column.key === 'cover' || column.key === 'waveformPreview') return
+  if (historySelected.value) {
+    historySort.value = {
+      key: column.key,
+      order:
+        historySort.value.key === column.key && historySort.value.order === 'asc' ? 'desc' : 'asc'
+    }
+    void applyFiltersAndSorting('history-column-sort-click')
+    return
+  }
   columnData.value = columnData.value.map((item) => {
     if (item.key !== column.key) return { ...item, order: undefined }
     const nextOrder = item.order === 'asc' ? 'desc' : item.order === 'desc' ? 'asc' : 'asc'
@@ -549,7 +584,7 @@ watch(
       Array.isArray(treeNodes.value) ? treeNodes.value.length : 0
     ] as const,
   ([sourceCacheKey, playlistId, treeNodeCount]) => {
-    if (!sourceCacheKey) return
+    if (!sourceCacheKey || getPioneerHistoryId(playlistId) !== null) return
     if (playlistId <= 0 && treeNodeCount <= 0) return
     rememberRekordboxSourceSelectedPlaylist(sourceCacheKey, playlistId)
   },
@@ -782,7 +817,7 @@ onUnmounted(() => {
       @click="handleOverlayClick"
     >
       <SongListHeader
-        :columns="columnData"
+        :columns="displayColumnData"
         :t="t"
         :ascending-order="ascendingOrder"
         :descending-order="descendingOrder"

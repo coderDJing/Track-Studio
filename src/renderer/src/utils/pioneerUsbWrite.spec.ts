@@ -29,6 +29,81 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('USB write preview confirmation', () => {
+  const importedHistoryRequest: PioneerUsbWriteRequest = {
+    ...request,
+    operation: {
+      kind: 'delete-history',
+      historyId: 2,
+      expectedName: 'Friday',
+      expectedEntriesHash: 'a'.repeat(64)
+    }
+  }
+
+  it('offers to keep the original after import without preparing a write', async () => {
+    confirm.mockResolvedValue('cancel')
+    expect(
+      await prepareAndApplyPioneerUsbWrite(importedHistoryRequest, 'Friday', {
+        deviceName: 'CODER · OneLibrary',
+        afterImport: { summary: 'Added to SET', count: 14 }
+      })
+    ).toBeNull()
+    expect(invoke).not.toHaveBeenCalled()
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        title: 'pioneer.historyImportSucceeded:{}',
+        cancelText: 'pioneer.keepHistory:{}',
+        confirmOnEnter: false,
+        content: expect.arrayContaining([
+          'Added to SET',
+          'pioneerUsb.previewDevice:{"device":"CODER · OneLibrary"}',
+          'pioneer.deleteHistoryScope:{"count":14}'
+        ])
+      })
+    )
+  })
+
+  it('prepares and applies the same imported session after a single confirmation', async () => {
+    confirm.mockImplementation(async () => {
+      expect(invoke).not.toHaveBeenCalled()
+      return 'confirm'
+    })
+    invoke.mockResolvedValueOnce({ ok: true, result: summary })
+    expect(
+      await prepareAndApplyPioneerUsbWrite(importedHistoryRequest, 'Friday', {
+        deviceName: 'CODER · OneLibrary',
+        afterImport: { summary: 'Added to SET', count: 14 }
+      })
+    ).toEqual(summary)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(invoke.mock.calls).toEqual([
+      ['pioneer-device-library:prepare-write', importedHistoryRequest],
+      ['pioneer-device-library:apply-write', 'prepared-token']
+    ])
+  })
+
+  it('confirms playback records rather than audio deletion for a history session', async () => {
+    const historyRequest: PioneerUsbWriteRequest = {
+      ...request,
+      operation: { kind: 'delete-history', historyId: 2, expectedName: 'Friday' }
+    }
+    invoke.mockReset().mockResolvedValueOnce({
+      ok: true,
+      result: {
+        token: 'history-token',
+        summary: { ...summary, deletedHistory: { name: 'Friday', trackCount: 14 } }
+      }
+    })
+    confirm.mockResolvedValue('cancel')
+    expect(await prepareAndApplyPioneerUsbWrite(historyRequest, 'Friday')).toBeNull()
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      'pioneer-device-library:prepare-write',
+      historyRequest
+    )
+    const options = confirm.mock.calls[0][0]
+    expect(options.title).toBe('pioneer.deleteHistory:{}')
+    expect(options.content).toContain('pioneer.deleteHistoryScope:{"count":14}')
+    expect(options.content).not.toContain('pioneerUsb.deleteWarning:{}')
+  })
   it('shows the target drive and deletion count, then cancels without applying', async () => {
     confirm.mockResolvedValue('cancel')
     expect(await prepareAndApplyPioneerUsbWrite(request, 'Delete song')).toBeNull()
@@ -37,7 +112,7 @@ describe('USB write preview confirmation', () => {
       expect.objectContaining({
         content: expect.arrayContaining([
           'Delete song',
-          'pioneerUsb.previewDevice:{"path":"E:\\\\"}',
+          'pioneerUsb.previewDevice:{"device":"E:\\\\"}',
           'pioneerUsb.previewTracks:{"count":1}',
           'pioneerUsb.deleteWarning:{}'
         ])

@@ -10,6 +10,8 @@ import { planSongListMerge } from '@shared/playlistViewMerge'
 import { createSongListItemComparator } from '@shared/songListItemCompare'
 import { isWindowsPathPlatform } from '@shared/filePathComparison'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { t } from '@renderer/utils/translate'
+import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
 import type { RekordboxSourceKind } from '@shared/rekordboxSources'
 import type { ExternalLibraryKind } from '@shared/externalLibrary'
@@ -152,7 +154,11 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     fileName: track.fileName,
     fileFormat: track.fileFormat,
     cover: null,
-    title: track.title,
+    title:
+      track.title ||
+      (getPioneerHistoryId(track.playlistId) !== null
+        ? track.fileName || t('pioneer.historyUnknownTrack')
+        : track.title),
     artist: track.artist || undefined,
     album: track.album || undefined,
     duration: track.duration,
@@ -190,6 +196,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
               : null,
           pioneerUsbSource:
             params.selectedSourceKind.value === 'usb' &&
+            getPioneerHistoryId(track.playlistId) === null &&
             (params.selectedLibraryType.value === 'deviceLibrary' ||
               params.selectedLibraryType.value === 'oneLibrary')
               ? {

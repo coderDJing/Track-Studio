@@ -397,9 +397,17 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         let operationStatus = 'processed'
         if (item.type === 'create') {
           const { mappedPath, absPath: createPath } = resolveLibraryPath(item.path)
+          const parentNode = findLibraryNodeByPath(path.dirname(mappedPath))
+          const creatingSet = item.nodeType === 'setList'
+          if (creatingSet) {
+            if (!parentNode) throw new Error('SET 歌单的父目录不存在')
+            const existing = findLibraryNodeByPath(mappedPath)
+            if (existing && (existing.uuid !== item.uuid || existing.nodeType !== 'setList')) {
+              throw new Error('此位置已存在同名歌单或文件夹')
+            }
+          }
           await fs.ensureDir(path.dirname(createPath))
           await fs.ensureDir(createPath)
-          const parentNode = findLibraryNodeByPath(path.dirname(mappedPath))
           if (parentNode) {
             insertLibraryNode({
               uuid: item.uuid,
@@ -408,6 +416,12 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
               nodeType: normalizeLibraryNodeType(item.nodeType),
               order: item.order
             })
+          }
+          if (creatingSet) {
+            const persisted = findLibraryNodeByPath(mappedPath)
+            if (persisted?.uuid !== item.uuid || persisted.nodeType !== 'setList') {
+              throw new Error('无法保存目标 SET 歌单')
+            }
           }
           operationStatus = 'created'
         } else if (item.type === 'reorder') {

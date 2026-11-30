@@ -78,6 +78,7 @@ export const planUsbWrite = (
   sourceType: PioneerUsbLibraryType,
   operation: PioneerUsbWriteOperation
 ): UsbMutationMap => {
+  if (operation.kind === 'delete-history') throw new Error('演出历史必须使用专用删除流程')
   const source = snapshots[sourceType]
   if (!source) throw new Error('所选资料库不存在')
   const result: UsbMutationMap = {}

@@ -9,29 +9,53 @@ import { scanSongList } from './scanSongs'
 import { buildSetAnalysisSnapshot } from './setAnalysisSnapshot'
 import { getSetCustodyDirAbs } from './setCustody'
 import { mainFilePathKey } from '../filePathComparison'
+import { getNodeAbsPath } from '../curatedLibrarySync/paths'
 import type { SetCustodyAppendPayload } from '../../shared/setCustody'
+
+export type SetCustodyProgress =
+  { phase: 'copying'; done: number; total: number } | { phase: 'saving' }
+
+export class SetCustodyDestinationUnavailableError extends Error {
+  constructor() {
+    super('目标 SET 歌单不存在')
+  }
+}
+
+async function assertSetCustodyDestination(playlistUuid: string) {
+  const node = (loadLibraryNodes() || []).find((row) => row.uuid === playlistUuid)
+  if (node?.nodeType !== 'setList') throw new SetCustodyDestinationUnavailableError()
+  const directory = getNodeAbsPath(playlistUuid)
+  if (!directory || !(await fs.stat(directory).catch(() => null))?.isDirectory()) {
+    throw new SetCustodyDestinationUnavailableError()
+  }
+}
 
 /** 复制外部音频到现有 SET 托管区，全部就绪后一次性加入歌单。 */
 export async function appendSetCustodyItems(
   payload: SetCustodyAppendPayload,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (progress: SetCustodyProgress) => void
 ) {
   if (!store.databaseDir) throw new Error('音乐库尚未就绪')
-  const node = (loadLibraryNodes() || []).find((row) => row.uuid === payload?.playlistUuid)
-  if (node?.nodeType !== 'setList') throw new Error('目标 SET 歌单不存在')
+  await assertSetCustodyDestination(payload?.playlistUuid)
   if (!Array.isArray(payload.items) || !payload.items.length) return []
 
   const custodyRoot = getSetCustodyDirAbs()
   const batchDir = path.join(custodyRoot, `external_${uuidV4()}`)
+  const sources = new Map<
+    string,
+    { filePath: string; song: SetCustodyAppendPayload['items'][number]['song'] }
+  >()
+  for (const { song } of payload.items) {
+    const filePath = String(song?.filePath || '').trim()
+    if (!filePath || !path.isAbsolute(filePath)) throw new Error('音频路径无效')
+    const key = mainFilePathKey(filePath)
+    if (!sources.has(key)) sources.set(key, { filePath, song })
+  }
   const copies = new Map<string, { filePath: string; size: number; mtimeMs: number }>()
   try {
-    onProgress?.(0, payload.items.length)
+    onProgress?.({ phase: 'copying', done: 0, total: sources.size })
     // 独立子目录保留文件名；同一文件的重复歌单行共用一份托管音频。
-    for (const { song } of payload.items) {
-      const sourcePath = String(song?.filePath || '').trim()
-      if (!sourcePath || !path.isAbsolute(sourcePath)) throw new Error('音频路径无效')
-      const key = mainFilePathKey(sourcePath)
-      if (copies.has(key)) continue
+    for (const [key, { filePath: sourcePath }] of sources) {
       const before = await fs.stat(sourcePath)
       if (!before.isFile()) throw new Error(`音频文件不存在：${sourcePath}`)
       const targetPath = path.join(batchDir, String(copies.size + 1), path.basename(sourcePath))
@@ -45,10 +69,11 @@ export async function appendSetCustodyItems(
       )
         throw new Error(`复制期间音频文件发生变化：${sourcePath}`)
       copies.set(key, { filePath: targetPath, size: copied.size, mtimeMs: copied.mtimeMs })
-      onProgress?.(copies.size, payload.items.length)
+      onProgress?.({ phase: 'copying', done: copies.size, total: sources.size })
     }
 
     // 从实际复制文件读取标签，不将 U 盘运行时身份或路径写进本地歌曲缓存。
+    onProgress?.({ phase: 'saving' })
     const scanned = await scanSongList(
       [...copies.values()].map((entry) => entry.filePath),
       store.settingConfig?.audioExt || [],
@@ -58,10 +83,8 @@ export async function appendSetCustodyItems(
     const scannedByPath = new Map(
       scanned.scanData.map((song) => [mainFilePathKey(song.filePath), song])
     )
-    for (const [sourceKey, copied] of copies) {
-      const source = payload.items.find(
-        (item) => mainFilePathKey(item.song.filePath) === sourceKey
-      )!.song
+    for (const [sourceKey, { song: source }] of sources) {
+      const copied = copies.get(sourceKey)!
       const scannedSong = scannedByPath.get(mainFilePathKey(copied.filePath))
       if (!scannedSong) throw new Error(`读取托管音频失败：${copied.filePath}`)
       const info = {
@@ -85,6 +108,7 @@ export async function appendSetCustodyItems(
       })
       if (!saved) throw new Error('写入托管歌曲缓存失败')
     }
+    await assertSetCustodyDestination(payload.playlistUuid)
     const inserted = appendSetItems(
       payload.playlistUuid,
       payload.items.map(({ song, originPathSnapshot }) => ({

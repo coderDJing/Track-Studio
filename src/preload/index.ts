@@ -28,6 +28,7 @@ const resolveDevInstanceId = (): string => {
 }
 
 const exactInvokeChannels = new Set([
+  'pioneer-device-library:import-history',
   'icloud:state',
   'icloud:watch-directory',
   'icloud:unwatch-directory',

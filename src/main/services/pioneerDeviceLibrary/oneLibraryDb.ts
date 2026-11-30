@@ -1,4 +1,5 @@
 import type {
+  PioneerHistorySession,
   PioneerPlaylistNodeRecord,
   PioneerPlaylistTrackLoadResult,
   PioneerPlaylistTrackRecordRaw,
@@ -177,18 +178,23 @@ export function readOneLibraryPlaylistTree(databasePath: string): PioneerPlaylis
 
 export function readOneLibraryPlaylistTracks(
   databasePath: string,
-  playlistId: number
+  playlistId: number,
+  isHistory = false
 ): PioneerPlaylistTrackLoadResult {
   const db = openOneLibraryDatabase(databasePath)
   try {
+    const parentTable = isHistory ? 'history' : 'playlist'
+    const entriesTable = isHistory ? 'history_content' : 'playlist_content'
+    const parentKey = isHistory ? 'history_id' : 'playlist_id'
+    const contentJoin = isHistory ? 'LEFT JOIN' : 'INNER JOIN'
     const playlistRow = db
       .prepare(
         `
           SELECT
-            p."playlist_id" AS id,
+            p."${parentKey}" AS id,
             p."name" AS name
-          FROM "playlist" p
-          WHERE p."playlist_id" = ?
+          FROM "${parentTable}" p
+          WHERE p."${parentKey}" = ?
           LIMIT 1
         `
       )
@@ -202,8 +208,8 @@ export function readOneLibraryPlaylistTracks(
       .prepare(
         `
           SELECT
-            pc."playlist_id" AS playlistId,
-            c."content_id" AS trackId,
+            pc."${parentKey}" AS playlistId,
+            pc."content_id" AS trackId,
             pc."sequenceNo" AS entryIndex,
             c."title" AS title,
             a."name" AS artist,
@@ -226,16 +232,16 @@ export function readOneLibraryPlaylistTracks(
             c."dateAdded" AS dateAdded,
             c."image_id" AS artworkId,
             i."path" AS artworkPath
-          FROM "playlist_content" pc
-          INNER JOIN "content" c ON c."content_id" = pc."content_id"
+          FROM "${entriesTable}" pc
+          ${contentJoin} "content" c ON c."content_id" = pc."content_id"
           LEFT JOIN "artist" a ON a."artist_id" = c."artist_id_artist"
           LEFT JOIN "album" al ON al."album_id" = c."album_id"
           LEFT JOIN "label" lb ON lb."label_id" = c."label_id"
           LEFT JOIN "genre" g ON g."genre_id" = c."genre_id"
           LEFT JOIN "key" k ON k."key_id" = c."key_id"
           LEFT JOIN "image" i ON i."image_id" = c."image_id"
-          WHERE pc."playlist_id" = ?
-          ORDER BY pc."sequenceNo", c."content_id"
+          WHERE pc."${parentKey}" = ?
+          ORDER BY pc."sequenceNo", pc."content_id"
         `
       )
       .all(playlistId) as PlaylistTrackRow[]
@@ -277,6 +283,31 @@ export function readOneLibraryPlaylistTracks(
       trackTotal: tracks.length,
       tracks
     }
+  } finally {
+    db.close()
+  }
+}
+
+export function readOneLibraryHistory(databasePath: string): PioneerHistorySession[] {
+  const db = openOneLibraryDatabase(databasePath)
+  try {
+    const tableCount = db
+      .prepare(
+        "SELECT count(*) AS count FROM sqlite_master WHERE name IN ('history', 'history_content') AND type = 'table'"
+      )
+      .get()?.count
+    if (tableCount !== 2) return []
+    return db
+      .prepare(
+        `
+        SELECT h.history_id AS id, h.name
+        FROM history h
+        WHERE EXISTS (SELECT 1 FROM history_content hc WHERE hc.history_id = h.history_id)
+        ORDER BY h.sequenceNo DESC, h.history_id DESC
+      `
+      )
+      .all()
+      .map((row) => ({ id: toSafeNumber(row.id), name: toSafeText(row.name) }))
   } finally {
     db.close()
   }

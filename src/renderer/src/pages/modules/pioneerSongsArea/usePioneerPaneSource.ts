@@ -47,6 +47,7 @@ export function usePioneerPaneSource(state: ISongsAreaPaneRuntimeState) {
       !isExternalSource.value &&
       Boolean(selectedPlaylistNode.value) &&
       !selectedPlaylistNode.value?.isFolder &&
+      !selectedPlaylistNode.value?.isHistory &&
       !selectedPlaylistNode.value?.isSmartPlaylist &&
       (selectedLibraryType.value === 'deviceLibrary' || selectedLibraryType.value === 'oneLibrary')
   )
