@@ -1,3 +1,4 @@
+import type { ComputedRef, InjectionKey } from 'vue'
 import type { HorizontalBrowseGridShiftOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type {
   HorizontalBrowseLinkedGridVisualTransactionCommitOptions,
@@ -6,6 +7,11 @@ import type {
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseLinkedGridVisualTransaction'
 
 export type HorizontalBrowseViewMode = 'dual' | 'edit'
+
+type DeckLayout = 'expanded' | 'compact' | 'compact-narrow'
+export const horizontalBrowseDeckLayoutKey: InjectionKey<ComputedRef<DeckLayout>> = Symbol(
+  'horizontalBrowseDeckLayout'
+)
 
 export type SharedDetailZoomState = {
   value: number

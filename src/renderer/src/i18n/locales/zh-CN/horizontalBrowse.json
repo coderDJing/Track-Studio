@@ -1,5 +1,11 @@
 {
   "horizontalBrowse": {
+    "gridBpm": "原速",
+    "gridBpmHint": "播放头所在段的原速 BPM",
+    "toggleLoop": "切换循环播放",
+    "compactEnergy": "能量",
+    "collapseDecks": "收起双轨",
+    "expandDecks": "展开双轨",
     "crossfaderKeyboardHint": "上下移动 Crossfader；按住 Shift 使用相同按键回正",
     "playbackRangeKeyboardHint": "开启 / 关闭区间播放（快捷键在普通播放和编辑模式的主界面生效）",
     "elapsedTime": "已播放时间",

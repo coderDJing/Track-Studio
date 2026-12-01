@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
@@ -50,7 +51,7 @@ useSearchFocusTarget({
   scope,
   priority: SEARCH_FOCUS_PRIORITY.dialog
 })
-const resultListRef = ref<HTMLDivElement | null>(null)
+const resultListRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
 const requestSeq = ref(0)
 const actionFeedback = ref('')
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -180,7 +181,7 @@ const focusInput = () => {
 
 const keepSelectionVisible = () => {
   nextTick(() => {
-    const host = resultListRef.value
+    const host = resultListRef.value?.osInstance()?.elements().viewport
     if (!host) return
     const active = host.querySelector<HTMLElement>('.result-item.active')
     if (!active) return
@@ -416,42 +417,52 @@ onUnmounted(() => {
         <div v-else-if="!results.length" class="result-placeholder">
           {{ t('search.globalSongEmptyHint') }}
         </div>
-        <div v-else ref="resultListRef" class="result-list">
-          <div
-            v-for="(item, index) in results"
-            :key="item.id"
-            class="result-item"
-            :class="{ active: index === selectedIndex }"
-            @mouseenter="setSelectedIndex(index)"
-            @click="locateByMouse(item)"
-          >
-            <div class="main-line">
-              <span class="title" v-html="highlightField(item.title || item.fileName)"></span>
-              <span class="meta" v-html="highlightField(item.artist || '-')"></span>
-              <span class="meta" v-html="highlightField(item.album || '-')"></span>
-            </div>
-            <div class="sub-line">
-              <div class="playlist-location">
-                <span
-                  class="library-chip"
-                  v-html="highlightField(getLibraryLabel(item.libraryName))"
-                ></span>
-                <span class="path" v-html="highlightField(getSongListPathText(item))"></span>
+        <OverlayScrollbarsComponent
+          v-else
+          ref="resultListRef"
+          class="result-list"
+          :options="{
+            scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+            overflow: { x: 'hidden', y: 'scroll' }
+          }"
+        >
+          <div class="result-rows">
+            <div
+              v-for="(item, index) in results"
+              :key="item.id"
+              class="result-item"
+              :class="{ active: index === selectedIndex }"
+              @mouseenter="setSelectedIndex(index)"
+              @click="locateByMouse(item)"
+            >
+              <div class="main-line">
+                <span class="title" v-html="highlightField(item.title || item.fileName)"></span>
+                <span class="meta" v-html="highlightField(item.artist || '-')"></span>
+                <span class="meta" v-html="highlightField(item.album || '-')"></span>
               </div>
-              <button class="play-btn" @click="playByMouse(item, $event)">
-                {{ t('search.globalSongPlayNow') }}
-              </button>
-            </div>
-            <div class="extra-line">
-              <span
-                v-if="getMetaLineText(item)"
-                class="meta-pack"
-                v-html="highlightField(getMetaLineText(item))"
-              ></span>
-              <span class="file-path" v-html="highlightField(item.filePath)"></span>
+              <div class="sub-line">
+                <div class="playlist-location">
+                  <span
+                    class="library-chip"
+                    v-html="highlightField(getLibraryLabel(item.libraryName))"
+                  ></span>
+                  <span class="path" v-html="highlightField(getSongListPathText(item))"></span>
+                </div>
+                <button class="play-btn" @click="playByMouse(item, $event)">
+                  {{ t('search.globalSongPlayNow') }}
+                </button>
+              </div>
+              <div class="extra-line">
+                <span
+                  v-if="getMetaLineText(item)"
+                  class="meta-pack"
+                  v-html="highlightField(getMetaLineText(item))"
+                ></span>
+                <span class="file-path" v-html="highlightField(item.filePath)"></span>
+              </div>
             </div>
           </div>
-        </div>
+        </OverlayScrollbarsComponent>
       </div>
       <div class="dialog-footer">
         <div v-if="actionFeedback" class="action-feedback">{{ actionFeedback }}</div>
@@ -517,33 +528,13 @@ onUnmounted(() => {
 
 .result-list {
   height: 100%;
-  overflow: auto;
+}
+
+.result-rows {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-right: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(132, 139, 149, 0.88) transparent;
-}
-
-.result-list::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-.result-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.result-list::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-  background-color: rgba(132, 139, 149, 0.72);
-}
-
-.result-list:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(132, 139, 149, 0.95);
+  padding-right: 6px;
 }
 
 .result-item {

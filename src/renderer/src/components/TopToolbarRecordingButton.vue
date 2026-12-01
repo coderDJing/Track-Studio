@@ -297,13 +297,19 @@ onBeforeUnmount(() => {
       :class="recordButtonClasses"
       :style="topToolbarRecordIconStyle"
       :title="tooltipText"
-      :aria-label="tooltipText"
+      :aria-description="tooltipText"
       :aria-pressed="isRecordActive ? 'true' : 'false'"
       :aria-disabled="busy ? 'true' : 'false'"
       type="button"
       @click="toggleRecording"
     >
-      <span class="topToolbarRecordIcon"></span>
+      <span class="topToolbarRecordIcon" aria-hidden="true"></span>
+      <span class="topToolbarRecordLabel" :class="{ inactive: hasRecordingSession }">
+        {{ t('player.startRecording') }}
+      </span>
+      <span class="topToolbarRecordLabel" :class="{ inactive: !hasRecordingSession }">
+        {{ t('player.stopRecording') }}
+      </span>
     </bubbleBoxTrigger>
     <span v-if="currentRecordingDuration" class="topToolbarRecordDuration">
       {{ currentRecordingDuration }}

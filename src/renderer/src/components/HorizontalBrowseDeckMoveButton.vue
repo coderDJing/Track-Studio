@@ -12,6 +12,7 @@ const props = defineProps<{
   deck: 'top' | 'bottom'
   disabled: boolean
   readOnlySource: boolean
+  label?: string
 }>()
 
 const emit = defineEmits<{
@@ -76,7 +77,7 @@ onUnmounted(() => {
       :class="{ 'is-open': menuOpen }"
       @click.stop="toggleMenu"
     >
-      <span>{{ t('library.moveSong') }}</span>
+      <span>{{ props.label ?? t('library.moveSong') }}</span>
       <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
         <path d="M2.25 4.5 6 8.25 9.75 4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
       </svg>

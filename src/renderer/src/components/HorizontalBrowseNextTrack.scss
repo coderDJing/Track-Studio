@@ -85,7 +85,7 @@
   color: var(--text);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--text) 16%, transparent);
   font-size: 12px;
-  overflow: auto;
+  overflow: hidden;
   outline: none;
 }
 
@@ -158,12 +158,13 @@
 
 .next-track-results {
   min-height: 0;
-  overflow-y: auto;
-  overflow-anchor: none;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  :deep([data-overlayscrollbars-viewport]) {
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+  }
 
-  &:focus-visible {
+  &:focus-visible,
+  :deep([data-overlayscrollbars-viewport]:focus-visible) {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
   }

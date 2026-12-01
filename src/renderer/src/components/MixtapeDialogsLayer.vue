@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextMenuIcon from './ContextMenuIcon.vue'
 import { computed, ref, toRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import MixtapeOutputDialog from '@renderer/components/mixtapeOutputDialog.vue'
@@ -294,6 +295,7 @@ const autoGainColumnMenuVisibleModel = computed({
     @contextmenu.stop.prevent
   >
     <button class="mixtape-track-menu__item" type="button" @click="handleTrackMenuAdjustGrid">
+      <ContextMenuIcon action="mixtape.adjustGridMenu" />
       {{ t('mixtape.adjustGridMenu') }}
     </button>
     <button
@@ -301,14 +303,16 @@ const autoGainColumnMenuVisibleModel = computed({
       type="button"
       @click="handleTrackMenuToggleMasterTempo"
     >
-      <span class="mixtape-track-menu__check">{{ trackMenuMasterTempoChecked ? '✓' : '' }}</span>
+      <ContextMenuIcon action="mixtape.masterTempoMenu" />
       <span>{{ t('mixtape.masterTempoMenu') }}</span>
+      <span class="mixtape-track-menu__check">{{ trackMenuMasterTempoChecked ? '✓' : '' }}</span>
     </button>
     <button
       class="mixtape-track-menu__item"
       type="button"
       @click="handleTrackMenuRemoveFromMixtape"
     >
+      <ContextMenuIcon action="mixtape.removeFromPlaylistMenu" />
       {{ t('mixtape.removeFromPlaylistMenu') }}
     </button>
   </div>

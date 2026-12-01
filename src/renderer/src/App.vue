@@ -31,7 +31,7 @@ import {
 } from '@shared/productBrand'
 import { createClickThroughGuard } from '@renderer/utils/clickThroughGuard'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import HorizontalBrowseModeShell from '@renderer/components/HorizontalBrowseModeShell.vue'
+import HorizontalBrowseDeckArea from '@renderer/components/HorizontalBrowseDeckArea.vue'
 import DownloadTasksOverlay from '@renderer/components/DownloadTasksOverlay.vue'
 import { ensureOptionalComponentStatesLoaded } from '@renderer/composables/useOptionalComponentDownloads'
 import LibraryMergeDialog from '@renderer/components/LibraryMergeDialog.vue'
@@ -44,6 +44,7 @@ import WindowVolumeDial from '@renderer/components/WindowVolumeDial.vue'
 import HorizontalBrowseMasterMeter from '@renderer/components/HorizontalBrowseMasterMeter.vue'
 import { horizontalBrowseMasterMeter } from '@renderer/composables/horizontalBrowse/horizontalBrowseMasterMeterBridge'
 import TopToolbarRecordingButton from '@renderer/components/TopToolbarRecordingButton.vue'
+import TopToolbarDeckToggle from '@renderer/components/TopToolbarDeckToggle.vue'
 import {
   MAIN_WINDOW_VOLUME_CHANGED_EVENT,
   MAIN_WINDOW_VOLUME_SET_EVENT,
@@ -121,10 +122,8 @@ const fileOpFailedSoFar = ref(0)
 let songSearchWarmupTimer: ReturnType<typeof setTimeout> | null = null
 const CTRL_DOUBLE_TAP_MS = 260
 const mainWindowTopGapHeight = 41
-const horizontalModeShellHeight = 372
-const editModeShellHeight = (horizontalModeShellHeight * 3) / 5
-const horizontalModeSidePanelWidth = (horizontalModeShellHeight - 1) / 2
 const mainWindowBrowseModeMenuOpen = ref(false)
+const decksCollapsed = ref(false)
 const mainWindowBrowseModeMenuRef = ref<HTMLElement | null>(null)
 const mainWindowBrowseModeOptions = [
   { value: 'browser', labelKey: 'modeSwitcher.browser', menuKey: 'menu.fullBrowseMode' },
@@ -139,9 +138,6 @@ const showHorizontalModeShell = computed(() => runtime.mainWindowBrowseMode !== 
 const horizontalModeShellViewMode = computed(() =>
   runtime.mainWindowBrowseMode === 'edit' ? 'edit' : 'dual'
 )
-const currentHorizontalModeShellHeight = computed(() =>
-  runtime.mainWindowBrowseMode === 'edit' ? editModeShellHeight : horizontalModeShellHeight
-)
 const mainWindowTopGapStyle = computed(() => ({
   height: `${mainWindowTopGapHeight}px`,
   flex: `0 0 ${mainWindowTopGapHeight}px`,
@@ -151,18 +147,6 @@ const mainWindowTopGapStyle = computed(() => ({
   position: 'relative' as const,
   overflow: 'visible' as const,
   zIndex: 'var(--z-app-toolbar)'
-}))
-const horizontalModeShellStyle = computed(() => ({
-  '--horizontal-browse-shell-height': `${currentHorizontalModeShellHeight.value}px`,
-  '--horizontal-browse-side-panel-width': `${horizontalModeSidePanelWidth}px`,
-  height: `${currentHorizontalModeShellHeight.value}px`,
-  flex: `0 0 ${currentHorizontalModeShellHeight.value}px`,
-  backgroundColor: 'var(--bg)',
-  borderBottom: '1px solid var(--border)',
-  boxSizing: 'border-box' as const,
-  position: 'relative' as const,
-  overflow: 'visible' as const,
-  zIndex: 10
 }))
 const topToolbarSettingIconStyle = computed(() => ({
   '--top-toolbar-setting-icon-mask': `url("${settingIconAsset}")`
@@ -982,6 +966,10 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+        <TopToolbarDeckToggle
+          v-if="runtime.mainWindowBrowseMode === 'horizontal'"
+          v-model="decksCollapsed"
+        />
         <TopToolbarRecordingButton />
       </div>
       <div class="topToolbarActions">
@@ -1013,13 +1001,11 @@ onBeforeUnmount(() => {
         <span class="topToolbarTime">{{ currentTime }}</span>
       </div>
     </div>
-    <div
+    <HorizontalBrowseDeckArea
       v-if="showHorizontalModeShell"
-      data-user-guide-target="horizontal-decks"
-      :style="horizontalModeShellStyle"
-    >
-      <HorizontalBrowseModeShell :view-mode="horizontalModeShellViewMode" />
-    </div>
+      :view-mode="horizontalModeShellViewMode"
+      :collapsed="decksCollapsed"
+    />
     <div style="flex: 1 1 auto; min-height: 0">
       <homePage />
     </div>

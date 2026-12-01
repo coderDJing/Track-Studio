@@ -1,5 +1,11 @@
 {
   "horizontalBrowse": {
+    "gridBpm": "Grid",
+    "gridBpmHint": "Grid BPM at the playhead before tempo adjustments",
+    "toggleLoop": "Toggle loop playback",
+    "compactEnergy": "Energy",
+    "collapseDecks": "Collapse decks",
+    "expandDecks": "Expand decks",
     "crossfaderKeyboardHint": "Move the crossfader up/down; hold Shift with the same keys to center it",
     "playbackRangeKeyboardHint": "Toggle the playback range (shortcut works in the main browser player and edit mode)",
     "elapsedTime": "Elapsed time",

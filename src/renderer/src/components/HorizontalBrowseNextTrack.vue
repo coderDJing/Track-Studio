@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
 import type { ISongInfo } from 'src/types/globals'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -71,16 +73,22 @@ const {
   syncScroll: syncResultsScroll,
   resetScroll: resetResultsScroll
 } = useNextTrackVirtualRows(results)
+const attachResultsViewport = (instance: OverlayScrollbars) => {
+  resultsViewport.value = instance.elements().viewport
+}
 const referenceName = computed(() => (props.reference ? trackName(props.reference) : ''))
 const panelStyle = useAnchoredPopover(isOpen, anchor, panel, {
   width: 680,
   maxHeight: () => 410,
   alignBefore: true,
-  contentHeight: () =>
-    Array.from(panel.value?.children ?? []).reduce(
-      (height, child) => height + child.scrollHeight,
+  contentHeight: () => {
+    const viewport = resultsViewport.value
+    return (
+      (panel.value?.scrollHeight ?? 0) +
+      (viewport ? viewport.scrollHeight - viewport.clientHeight : 0) +
       2
     )
+  }
 })
 
 const trackName = (song: ISongInfo) => song.title?.trim() || song.fileName || song.filePath
@@ -331,12 +339,17 @@ onBeforeUnmount(() => {
             {{ t('horizontalBrowse.nextTrack.hidePlayed') }}
           </button>
         </div>
-        <div
+        <OverlayScrollbarsComponent
           v-if="results.length"
-          ref="resultsViewport"
           class="next-track-results"
           tabindex="0"
-          @scroll.passive="syncResultsScroll"
+          :options="{
+            scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+            overflow: { x: 'hidden', y: 'scroll' }
+          }"
+          @os-initialized="attachResultsViewport"
+          @os-destroyed="resultsViewport = null"
+          @os-scroll="syncResultsScroll"
         >
           <ol
             ref="resultsList"
@@ -406,7 +419,7 @@ onBeforeUnmount(() => {
               </div>
             </li>
           </ol>
-        </div>
+        </OverlayScrollbarsComponent>
         <p v-else class="next-track-empty">{{ t('horizontalBrowse.nextTrack.allPlayed') }}</p>
         <footer v-if="results.length" class="next-track-foot">
           {{ t('horizontalBrowse.nextTrack.resultCount', { total: results.length }) }}

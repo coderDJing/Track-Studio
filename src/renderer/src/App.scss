@@ -224,13 +224,18 @@ body {
 }
 
 .topToolbarRecordButton {
-  width: 30px;
-  height: 30px;
-  padding: 0;
+  height: 24px;
+  padding: 0 7px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-weak);
-  display: inline-flex;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  display: inline-grid;
+  grid-template-columns: 16px auto;
+  gap: 5px;
   align-items: center;
   justify-content: center;
   position: relative;
@@ -244,6 +249,7 @@ body {
 
 .topToolbarRecordButton:hover {
   color: var(--text);
+  background: var(--hover);
   opacity: 1;
 }
 
@@ -251,28 +257,17 @@ body {
   transform: translateY(1px);
 }
 
-.topToolbarRecordButton.is-idle {
-  color: var(--text-weak);
+.topToolbarRecordButton:focus-visible {
+  outline: 1px solid var(--accent);
 }
 
 .topToolbarRecordButton.is-armed {
-  color: #d49a14;
+  color: var(--warning-text);
 }
 
-.topToolbarRecordButton.is-armed:hover {
-  color: #b7791f;
-}
-
-.topToolbarRecordButton.is-recording {
-  color: #e74c3c;
-}
-
-.topToolbarRecordButton.is-recording:hover {
-  color: #c0392b;
-}
-
+.topToolbarRecordButton.is-recording,
 .topToolbarRecordButton.is-error {
-  color: #ff6b6b;
+  color: var(--danger-text);
 }
 
 .topToolbarRecordButton.is-busy {
@@ -281,8 +276,8 @@ body {
 }
 
 .topToolbarRecordIcon {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   display: inline-block;
   background-color: currentColor;
   opacity: 0.82;
@@ -294,6 +289,13 @@ body {
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-position: center;
   -webkit-mask-size: contain;
+}
+
+.topToolbarRecordLabel {
+  grid-area: 1 / 2;
+  &.inactive {
+    visibility: hidden;
+  }
 }
 
 .topToolbarRecordButton:hover .topToolbarRecordIcon {
@@ -308,7 +310,7 @@ body {
 
 .topToolbarRecordDuration {
   font-size: 12px;
-  color: #e74c3c;
+  color: var(--danger-text);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.5px;
   user-select: none;

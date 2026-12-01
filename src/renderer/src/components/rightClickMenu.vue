@@ -9,6 +9,7 @@ import { t } from '@renderer/utils/translate'
 import { IMenu } from '../../../types/globals'
 import { resolveContextMenuPoint } from '@renderer/utils/contextMenuPosition'
 import { menuIconPath } from './contextMenuIcons'
+import ContextMenuIcon from './ContextMenuIcon.vue'
 import bubbleBox from './bubbleBox.vue'
 
 const uuid = uuidV4()
@@ -79,7 +80,7 @@ const hasRootIcons = computed(() =>
   props.menuArr.some((group) => group.some((item) => menuIconPath(item.menuName)))
 )
 const hasChildIcons = computed(() =>
-  submenuParent.value?.children?.some((item) => menuIconPath(item.labelPrefixKey || item.menuName))
+  submenuParent.value?.children?.some((item) => menuIconPath(item.menuName))
 )
 const menuText = (key: string) => t(key).replace(/(?:…|\.{3})+\s*$/, '')
 const itemText = (item: IMenu) => {
@@ -326,9 +327,7 @@ onUnmounted(() => {
           @mouseover.stop="mouseover(button)"
           @contextmenu.stop.prevent="menuButtonClick(button)"
         >
-          <svg v-if="hasRootIcons" class="menuIcon" viewBox="0 0 20 20" aria-hidden="true">
-            <path :d="menuIconPath(button.menuName)" />
-          </svg>
+          <ContextMenuIcon v-if="hasRootIcons" :action="button.menuName" />
           <span class="label">{{ itemText(button) }}</span>
           <span :class="{ menuButtonStatus: button.disabled }">{{
             resolveTrailingText(button)
@@ -375,9 +374,7 @@ onUnmounted(() => {
         @mouseover.stop="mouseover(child)"
         @contextmenu.stop.prevent="menuButtonClick(child)"
       >
-        <svg v-if="hasChildIcons" class="menuIcon" viewBox="0 0 20 20" aria-hidden="true">
-          <path :d="menuIconPath(child.labelPrefixKey || child.menuName)" />
-        </svg>
+        <ContextMenuIcon v-if="hasChildIcons" :action="child.menuName" />
         <span class="label">{{ itemText(child) }}</span>
         <span :class="{ menuButtonStatus: child.disabled }">{{ resolveTrailingText(child) }}</span>
         <bubbleBox
@@ -453,15 +450,7 @@ onUnmounted(() => {
   grid-template-columns: 17px minmax(0, 1fr) auto;
 }
 .menuIcon {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.55;
-  stroke-linecap: round;
-  stroke-linejoin: round;
   color: var(--text-weak);
-  pointer-events: none;
 }
 .label {
   white-space: normal;

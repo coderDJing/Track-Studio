@@ -18,6 +18,7 @@ const props = defineProps<{
   masterPending: boolean
   masterFailed: boolean
   keyHighlighted: boolean
+  compact?: boolean
   currentSeconds?: number
   durationSeconds?: number
   hideSyncControls?: boolean
@@ -144,13 +145,14 @@ const keyDisplayText = computed(() => {
   const display = getKeyDisplayText(raw, style)
   return display || '--'
 })
-const bpmText = computed(() => {
+const gridBpmText = computed(() => {
   const dynamicBpm = beatGridLookup.resolveBpmAtSeconds(elapsedSeconds.value)
   if (dynamicBpm !== null) return formatBpmDisplay(dynamicBpm, '--')
   const bpm = Number(props.song?.bpm)
   return Number.isFinite(bpm) && bpm > 0 ? formatBpmDisplay(bpm, '--') : '--'
 })
 const energyText = computed(() => {
+  if (props.song?.energyScore == null) return '--'
   const energyScore = Number(props.song?.energyScore)
   if (!Number.isFinite(energyScore)) return '--'
   return String(Math.max(0, Math.min(100, Math.round(energyScore))))
@@ -212,46 +214,69 @@ onUnmounted(() => {
 
     <div class="deck-info-card__content">
       <div class="deck-info-card__identity">
-        <span class="deck-info-card__title-line">{{ titleText }}</span>
+        <bubbleBoxTrigger class="deck-info-card__title-line" :title="titleText" only-when-overflow>
+          {{ titleText }}
+        </bubbleBoxTrigger>
         <span v-if="artistText !== '--'" class="deck-info-card__divider">/</span>
-        <span v-if="artistText !== '--'" class="deck-info-card__artist-line">{{ artistText }}</span>
+        <bubbleBoxTrigger
+          v-if="artistText !== '--'"
+          class="deck-info-card__artist-line"
+          :title="artistText"
+          only-when-overflow
+        >
+          {{ artistText }}
+        </bubbleBoxTrigger>
       </div>
+      <slot name="track-actions" />
 
       <div class="deck-info-card__stats">
-        <bubbleBoxTrigger
-          class="deck-info-card__meta-line"
-          :title="t('horizontalBrowse.elapsedTime')"
-        >
-          {{ elapsedText }}
-        </bubbleBoxTrigger>
-        <span class="deck-info-card__meta-gap"></span>
-        <bubbleBoxTrigger
-          class="deck-info-card__meta-line"
-          :title="t('horizontalBrowse.remainingTime')"
-        >
-          {{ remainingText }}
-        </bubbleBoxTrigger>
+        <div class="deck-info-card__clock">
+          <bubbleBoxTrigger
+            class="deck-info-card__meta-line deck-info-card__elapsed"
+            :title="t('horizontalBrowse.elapsedTime')"
+          >
+            {{ elapsedText }}
+          </bubbleBoxTrigger>
+          <span class="deck-info-card__meta-gap"></span>
+          <bubbleBoxTrigger
+            class="deck-info-card__meta-line deck-info-card__remaining"
+            :title="t('horizontalBrowse.remainingTime')"
+          >
+            {{ remainingText }}
+          </bubbleBoxTrigger>
+        </div>
         <span class="deck-info-card__meta-separator"></span>
-        <bubbleBoxTrigger
-          class="deck-info-card__meta-line deck-info-card__meta-line--key"
-          :class="{ 'is-harmonic-match': props.keyHighlighted }"
-          :title="t('horizontalBrowse.trackKey')"
-        >
-          {{ keyDisplayText }}
-        </bubbleBoxTrigger>
-        <span class="deck-info-card__meta-separator"></span>
-        <bubbleBoxTrigger class="deck-info-card__meta-line" :title="t('horizontalBrowse.trackBpm')">
-          {{ bpmText }}
-        </bubbleBoxTrigger>
-        <template v-if="props.showEnergy">
+        <div class="deck-info-card__track-meta">
+          <bubbleBoxTrigger
+            class="deck-info-card__meta-line deck-info-card__meta-line--key"
+            :class="{ 'is-harmonic-match': props.keyHighlighted }"
+            :title="t('horizontalBrowse.trackKey')"
+          >
+            <span class="deck-info-card__compact-label">{{ t('columns.key') }}</span>
+            {{ keyDisplayText }}
+          </bubbleBoxTrigger>
           <span class="deck-info-card__meta-separator"></span>
           <bubbleBoxTrigger
-            class="deck-info-card__meta-line"
-            :title="t('horizontalBrowse.trackEnergy')"
+            class="deck-info-card__meta-line deck-info-card__bpm"
+            :title="t(props.compact ? 'horizontalBrowse.gridBpmHint' : 'horizontalBrowse.trackBpm')"
           >
-            {{ energyText }}
+            <span class="deck-info-card__compact-label">{{ t('horizontalBrowse.gridBpm') }}</span>
+            {{ gridBpmText }}
           </bubbleBoxTrigger>
-        </template>
+          <template v-if="props.showEnergy">
+            <span class="deck-info-card__meta-separator"></span>
+            <bubbleBoxTrigger
+              class="deck-info-card__meta-line deck-info-card__energy"
+              :title="t('horizontalBrowse.trackEnergy')"
+            >
+              <span class="deck-info-card__compact-label">{{
+                t('horizontalBrowse.compactEnergy')
+              }}</span>
+              {{ energyText }}
+            </bubbleBoxTrigger>
+          </template>
+        </div>
+        <slot name="tempo-control" />
         <span v-if="$slots['next-track']" class="deck-info-card__next-track">
           <slot name="next-track" />
         </span>
@@ -409,6 +434,10 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+.deck-info-card__compact-label {
+  display: none;
+}
+
 .deck-info-card__identity {
   display: flex;
   align-items: baseline;
@@ -456,6 +485,11 @@ onUnmounted(() => {
 .deck-info-card__meta-line--key.is-harmonic-match {
   color: var(--deck-info-key-match);
   font-weight: 600;
+}
+
+.deck-info-card__clock,
+.deck-info-card__track-meta {
+  display: contents;
 }
 
 .deck-info-card__stats {

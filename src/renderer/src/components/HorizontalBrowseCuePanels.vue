@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { computed } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
@@ -174,40 +175,51 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
             <span v-else class="cue-panel__hotcue-delete-placeholder"></span>
           </bubbleBoxTrigger>
         </div>
-        <div v-else class="cue-panel__memory-list">
-          <bubbleBoxTrigger
-            v-for="memoryCue in panel.memoryCueRows"
-            :key="`${panel.deck}-${memoryCue.sec}`"
-            tag="div"
-            class="cue-panel__memory-row"
-            :style="{ '--memory-cue-row-color': memoryCue.color }"
-            :title="memoryCue.title"
-            @click="emit('memorycue-press', { deck: panel.deck, sec: memoryCue.sec })"
-          >
-            <span class="cue-panel__memory-time">
-              <span class="cue-panel__time-inline">
-                <span class="cue-panel__time-text">{{ memoryCue.timeText }}</span>
-                <span v-if="memoryCue.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" focusable="false">
-                    <path d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5" />
-                  </svg>
+        <OverlayScrollbarsComponent
+          v-else
+          class="cue-panel__memory-list"
+          :options="{
+            scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+            overflow: { x: 'hidden', y: 'scroll' }
+          }"
+        >
+          <div class="cue-panel__memory-rows">
+            <bubbleBoxTrigger
+              v-for="memoryCue in panel.memoryCueRows"
+              :key="`${panel.deck}-${memoryCue.sec}`"
+              tag="div"
+              class="cue-panel__memory-row"
+              :style="{ '--memory-cue-row-color': memoryCue.color }"
+              :title="memoryCue.title"
+              @click="emit('memorycue-press', { deck: panel.deck, sec: memoryCue.sec })"
+            >
+              <span class="cue-panel__memory-time">
+                <span class="cue-panel__time-inline">
+                  <span class="cue-panel__time-text">{{ memoryCue.timeText }}</span>
+                  <span v-if="memoryCue.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" focusable="false">
+                      <path
+                        d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5"
+                      />
+                    </svg>
+                  </span>
                 </span>
               </span>
-            </span>
-            <bubbleBoxTrigger
-              tag="button"
-              type="button"
-              class="cue-panel__memory-delete"
-              :disabled="!panel.memoryCueEditable"
-              title="Delete Memory Cue"
-              aria-label="Delete Memory Cue"
-              @click.stop="emit('memorycue-delete', { deck: panel.deck, sec: memoryCue.sec })"
-            >
-              ×
+              <bubbleBoxTrigger
+                tag="button"
+                type="button"
+                class="cue-panel__memory-delete"
+                :disabled="!panel.memoryCueEditable"
+                title="Delete Memory Cue"
+                aria-label="Delete Memory Cue"
+                @click.stop="emit('memorycue-delete', { deck: panel.deck, sec: memoryCue.sec })"
+              >
+                ×
+              </bubbleBoxTrigger>
             </bubbleBoxTrigger>
-          </bubbleBoxTrigger>
-          <div v-if="panel.memoryCueRows.length === 0" class="cue-panel__memory-empty"></div>
-        </div>
+            <div v-if="panel.memoryCueRows.length === 0" class="cue-panel__memory-empty"></div>
+          </div>
+        </OverlayScrollbarsComponent>
       </div>
 
       <div class="cue-panel__mode-group">
@@ -273,14 +285,15 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
 .cue-panel__memory-list {
   width: 100%;
   height: 100%;
+  pointer-events: auto;
+}
+
+.cue-panel__memory-rows {
   padding: 8px 6px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  pointer-events: auto;
 }
 
 .cue-panel__memory-row {

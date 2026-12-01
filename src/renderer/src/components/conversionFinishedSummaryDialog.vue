@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
@@ -43,7 +44,13 @@ const getFileName = (filePath?: string) => {
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div v-dialog-drag="'.dialog-title'" class="inner">
       <div class="title dialog-title dialog-header">{{ t('convert.completed') }}</div>
-      <div class="stats-body">
+      <OverlayScrollbarsComponent
+        class="stats-body"
+        :options="{
+          scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+          overflow: { x: 'hidden', y: 'scroll' }
+        }"
+      >
         <div class="stats">
           <div class="section">
             <div class="section-title">{{ t('import.overview') }}</div>
@@ -98,7 +105,7 @@ const getFileName = (filePath?: string) => {
             </div>
           </div>
         </div>
-      </div>
+      </OverlayScrollbarsComponent>
       <div class="dialog-footer">
         <div class="button" @click="close">{{ t('common.close') }}</div>
       </div>
@@ -117,13 +124,12 @@ const getFileName = (filePath?: string) => {
   color: var(--text);
 }
 .stats-body {
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-  padding: 20px;
   flex: 1;
   min-height: 0;
 }
 .stats {
+  padding: 20px;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -186,8 +192,6 @@ const getFileName = (filePath?: string) => {
   border-radius: 6px;
   padding: 10px;
   background: var(--bg-elev);
-  max-height: 180px;
-  overflow-y: auto;
 }
 .error-item {
   display: flex;

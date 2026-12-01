@@ -1,14 +1,14 @@
 <script setup lang="ts">
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { computed, watch, ref, PropType, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { v4 as uuidV4 } from 'uuid'
-import tickIconAsset from '@renderer/assets/tickIcon.svg?asset'
+import ContextMenuIcon from './ContextMenuIcon.vue'
 import { t } from '@renderer/utils/translate'
 import { ISongsAreaColumn } from '../../../types/globals'
 import { resolveContextMenuPoint } from '@renderer/utils/contextMenuPosition'
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
-const tickIcon = tickIconAsset
 const menuRef = ref<HTMLDivElement | null>(null)
 
 const ENERGY_COLUMN_KEYS = new Set([
@@ -180,13 +180,20 @@ onUnmounted(() => {
         <span class="menuTitle">{{ t('columns.columnMenuTitle') }}</span>
         <span class="menuCount">{{ visibleColumnCount }}/{{ props.columnData.length }}</span>
       </div>
-      <div class="menuContent">
+      <OverlayScrollbarsComponent
+        class="menuContent"
+        :options="{
+          scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+          overflow: { x: 'hidden', y: 'scroll' }
+        }"
+      >
         <button
           v-if="props.showResetToSharedSettings"
           type="button"
           class="resetSharedSettings"
           @click="resetToSharedSettings"
         >
+          <ContextMenuIcon :action="resetSettingsLabelKey" />
           {{ t(resetSettingsLabelKey) }}
         </button>
         <section v-for="group of groupedColumns" :key="group.id" class="menuSection">
@@ -198,9 +205,15 @@ onUnmounted(() => {
                 @click="menuButtonClick(item)"
                 @contextmenu="menuButtonClick(item)"
               >
-                <div class="menuButtonIcon">
-                  <img v-if="item.show" :src="tickIcon" style="width: 16px" class="theme-icon" />
-                </div>
+                <svg
+                  class="menuButtonIcon"
+                  :class="{ checked: item.show }"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="3" width="14" height="14" rx="3" />
+                  <path v-if="item.show" d="m6 10 3 3 5-6" />
+                </svg>
                 <div class="menuButtonLabel">
                   <span>{{ t(item.columnName) }}</span>
                 </div>
@@ -208,12 +221,14 @@ onUnmounted(() => {
             </div>
           </div>
         </section>
-      </div>
+      </OverlayScrollbarsComponent>
     </div>
   </Teleport>
 </template>
 <style lang="scss" scoped>
 .menu {
+  display: flex;
+  flex-direction: column;
   position: fixed;
   background-color: var(--bg-elev);
   border: 1px solid var(--border);
@@ -227,6 +242,7 @@ onUnmounted(() => {
   z-index: var(--z-context-menu);
 
   .menuHeader {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -247,12 +263,14 @@ onUnmounted(() => {
   }
 
   .menuContent {
-    overflow-y: auto;
+    min-height: 0;
     padding: 6px;
   }
 
   .resetSharedSettings {
-    display: block;
+    display: flex;
+    gap: 8px;
+    align-items: center;
     width: 100%;
     padding: 7px 8px;
     margin-bottom: 6px;
@@ -312,9 +330,15 @@ onUnmounted(() => {
         width: 19px;
         height: 19px;
         flex: 0 0 19px;
-        display: flex;
-        justify-content: center;
-        align-items: center;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        color: var(--text-weak);
+        &.checked {
+          color: var(--accent);
+        }
       }
 
       .menuButtonLabel {

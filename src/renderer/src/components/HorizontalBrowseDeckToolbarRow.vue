@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HorizontalBrowseLoopControl from './HorizontalBrowseLoopControl.vue'
 import BeatGridMetronomeControls from '@renderer/components/BeatGridMetronomeControls.vue'
 import MixtapeBeatAlignGridAdjustToolbar from '@renderer/components/mixtapeBeatAlignGridAdjustToolbar.vue'
 import HorizontalBrowseDeckMoveButton from '@renderer/components/HorizontalBrowseDeckMoveButton.vue'
@@ -154,49 +155,14 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
           @split-after-playhead="emit('split-after-playhead')"
           @delete-boundary="emit('delete-boundary')"
         />
-        <div class="overview__toolbar-group overview__loop-control">
-          <bubbleBoxTrigger
-            wrapper-tag="span"
-            tag="button"
-            type="button"
-            class="overview__loop-arrow"
-            :disabled="props.loopDisabled"
-            :title="t('horizontalBrowse.loopShorten')"
-            :aria-label="t('horizontalBrowse.loopShorten')"
-            @click="emit('loop-step-down')"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-              <path d="M10.5 3.5 6 8l4.5 4.5"></path>
-            </svg>
-          </bubbleBoxTrigger>
-          <bubbleBoxTrigger
-            wrapper-tag="span"
-            tag="button"
-            type="button"
-            class="overview__loop-value"
-            :class="{ 'is-active': props.loopActive }"
-            :disabled="props.loopDisabled"
-            title="Toggle Loop"
-            aria-label="Toggle Loop"
-            @click="emit('toggle-loop')"
-          >
-            {{ props.loopBeatLabel }}
-          </bubbleBoxTrigger>
-          <bubbleBoxTrigger
-            wrapper-tag="span"
-            tag="button"
-            type="button"
-            class="overview__loop-arrow"
-            :disabled="props.loopDisabled"
-            :title="t('horizontalBrowse.loopLengthen')"
-            :aria-label="t('horizontalBrowse.loopLengthen')"
-            @click="emit('loop-step-up')"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-              <path d="M5.5 3.5 10 8l-4.5 4.5"></path>
-            </svg>
-          </bubbleBoxTrigger>
-        </div>
+        <HorizontalBrowseLoopControl
+          :loop-disabled="props.loopDisabled"
+          :loop-active="props.loopActive"
+          :loop-beat-label="props.loopBeatLabel"
+          @loop-step-down="emit('loop-step-down')"
+          @toggle-loop="emit('toggle-loop')"
+          @loop-step-up="emit('loop-step-up')"
+        />
         <div v-if="props.showMetronome" class="overview__toolbar-group">
           <BeatGridMetronomeControls
             :metronome-enabled="props.metronomeEnabled"
@@ -435,76 +401,6 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 }
 
 .overview__tempo-nudge-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.overview__loop-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.overview__loop-arrow,
-.overview__loop-value {
-  height: 22px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--bg-elev);
-  color: var(--text);
-  box-sizing: border-box;
-  cursor: pointer;
-  transition:
-    border-color 0.14s ease,
-    background-color 0.14s ease,
-    color 0.14s ease,
-    box-shadow 0.14s ease;
-}
-
-.overview__loop-arrow {
-  width: 22px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.overview__loop-arrow svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.overview__loop-value {
-  min-width: 44px;
-  padding: 0 9px;
-  font-size: 11px;
-  line-height: 20px;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.overview__loop-arrow:hover:not(:disabled),
-.overview__loop-value:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--hover);
-}
-
-.overview__loop-value.is-active {
-  color: var(--shell-cue-accent, #d98921);
-  border-color: color-mix(in srgb, var(--shell-cue-accent, #d98921) 72%, var(--border));
-  background: color-mix(in srgb, var(--shell-cue-accent, #d98921) 12%, var(--bg-elev));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--shell-cue-accent, #d98921) 22%, transparent);
-}
-
-.overview__loop-arrow:disabled,
-.overview__loop-value:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }

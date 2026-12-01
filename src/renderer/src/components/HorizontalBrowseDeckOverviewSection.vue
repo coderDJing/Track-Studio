@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import MixtapeBeatAlignGridAdjustToolbar from './mixtapeBeatAlignGridAdjustToolbar.vue'
+import { t } from '@renderer/utils/translate'
+import HorizontalBrowseLoopControl from './HorizontalBrowseLoopControl.vue'
+import { computed, inject } from 'vue'
+import { horizontalBrowseDeckLayoutKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellTypes'
+import HorizontalBrowseDeckMoveButton from './HorizontalBrowseDeckMoveButton.vue'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import HorizontalBrowseDeckInfoCard from '@renderer/components/HorizontalBrowseDeckInfoCard.vue'
 import HorizontalBrowseWaveformOverview from '@renderer/components/HorizontalBrowseWaveformOverview.vue'
@@ -119,6 +125,11 @@ const emit = defineEmits<{
 }>()
 
 const isTop = props.position === 'top'
+const layout = inject(
+  horizontalBrowseDeckLayoutKey,
+  computed(() => 'expanded' as const)
+)
+const compact = computed(() => layout.value !== 'expanded')
 </script>
 
 <template>
@@ -154,6 +165,7 @@ const isTop = props.position === 'top'
         :key-highlighted="props.keyHighlighted"
         :current-seconds="props.currentSeconds"
         :duration-seconds="props.durationSeconds"
+        :compact="compact"
         :hide-sync-controls="props.hideSyncControls"
         :show-energy="props.showEnergy"
         :user-guide-target="isTop ? 'horizontal-beat-sync' : undefined"
@@ -161,7 +173,46 @@ const isTop = props.position === 'top'
         @toggle-master="emit('toggle-master')"
         @eject-song="emit('eject-song')"
       >
-        <template v-if="$slots['next-track']" #next-track>
+        <template v-if="compact" #tempo-control>
+          <div class="deck-tempo-control">
+            <span>{{ t('columns.bpm') }}</span>
+            <MixtapeBeatAlignGridAdjustToolbar
+              :show-grid-controls="false"
+              :show-tap-button="false"
+              :bpm-input-disabled="props.toolbarState.bpmInputDisabled"
+              :bpm-input-value="props.toolbarState.bpmInputValue"
+              :bpm-input-title="props.toolbarState.bpmInputTitle"
+              :bpm-step="props.toolbarState.bpmStep"
+              :bpm-min="props.toolbarState.bpmMin"
+              :bpm-max="props.toolbarState.bpmMax"
+              @update-bpm-input="emit('update-bpm-input', $event)"
+              @live-bpm-input="emit('live-bpm-input', $event)"
+              @blur-bpm-input="emit('blur-bpm-input')"
+            />
+          </div>
+        </template>
+        <template v-if="compact" #track-actions>
+          <div class="deck-track-actions">
+            <HorizontalBrowseLoopControl
+              compact
+              :loop-disabled="props.toolbarState.loopDisabled"
+              :loop-active="props.toolbarState.loopActive"
+              :loop-beat-label="props.toolbarState.loopBeatLabel"
+              @loop-step-down="emit('loop-step-down')"
+              @toggle-loop="emit('toggle-loop')"
+              @loop-step-up="emit('loop-step-up')"
+            />
+            <HorizontalBrowseDeckMoveButton
+              :label="t(props.readOnlySource ? 'common.copy' : 'common.move')"
+              :deck="props.deck"
+              :disabled="!props.song"
+              :read-only-source="props.readOnlySource"
+              @select-target="(target, mode) => emit('select-move-target', target, mode)"
+            />
+            <slot v-if="layout === 'compact'" name="next-track" />
+          </div>
+        </template>
+        <template v-if="!compact && $slots['next-track']" #next-track>
           <slot name="next-track" />
         </template>
       </HorizontalBrowseDeckInfoCard>
@@ -186,7 +237,7 @@ const isTop = props.position === 'top'
         @seek-play="emit('seek-play', $event)"
       />
       <HorizontalBrowseDeckToolbarRow
-        v-else-if="(isTop && regionId === 3) || (!isTop && regionId === 6)"
+        v-else-if="!compact && ((isTop && regionId === 3) || (!isTop && regionId === 6))"
         :deck="props.deck"
         :data-user-guide-target="isTop ? 'horizontal-tools' : undefined"
         :disabled="props.toolbarState.disabled"
