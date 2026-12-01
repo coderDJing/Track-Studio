@@ -9,6 +9,7 @@ import MusicCredits from './MusicCredits.vue'
 import HomeCueRail from './HomeCueRail.vue'
 import DemoViewport from './app/DemoViewport.vue'
 import { zhHome, enHome } from './homeContent'
+import { workspaceImages } from '../workspaceImages'
 import './home.css'
 import './homeMobile.css'
 
@@ -21,12 +22,8 @@ const t = computed(() => (en.value ? enHome : zhHome))
 // SSR 和首次水合共用浅色资源，挂载后读取访客保存的外观。
 const mounted = ref(false)
 const darkAssets = computed(() => mounted.value && isDark.value)
-const screenshots = (name: string, version: string) => {
-  const base = withBase('/assets/' + name + (en.value ? '' : '_cn'))
-  return { light: base + '_light.webp?v=' + version, dark: base + '.webp?v=' + version }
-}
-const libraryImages = computed(() => screenshots('softwareScreenshot', 'beat-sync-128'))
-const mixImages = computed(() => screenshots('mixtapeScreenshot', 'dance-selections'))
+const libraryImages = computed(() => workspaceImages(withBase('/assets/'), en.value, 'library'))
+const mixImages = computed(() => workspaceImages(withBase('/assets/'), en.value, 'mix'))
 const mixImage = computed(() => mixImages.value[darkAssets.value ? 'dark' : 'light'])
 const featureUrl = (anchor?: string) => withBase(t.value.features + (anchor ? '#' + anchor : ''))
 const stepIds = ['library', 'decks', 'mixtape', 'sources']
@@ -117,6 +114,7 @@ onUnmounted(() => observer?.disconnect())
           <HomeWorkspace
             :en="en"
             :dark="darkAssets"
+            :ready="mounted"
             :library="libraryImages"
             :mix="mixImages"
             :steps="t.steps"

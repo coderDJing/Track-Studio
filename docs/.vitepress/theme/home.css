@@ -121,11 +121,6 @@
   gap: 5%;
   align-items: center;
 }
-/* Native lazy loading skips the hidden screenshot before Vue hydrates. */
-html:not(.dark) .workspace-image.image-dark,
-html.dark .workspace-image.image-light {
-  display: none;
-}
 .hero-head {
   min-width: 0;
 }

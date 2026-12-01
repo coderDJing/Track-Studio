@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitepress'
 import { appBridgeViteConfig } from './appBridge'
 import { buildSeoHead, siteUrl } from './seo'
+import { previewSizes, previewSources, workspaceImages } from './workspaceImages'
 
 export default defineConfig({
   title: 'Track Studio',
@@ -12,6 +13,28 @@ export default defineConfig({
   lastUpdated: true,
   cleanUrls: true,
   sitemap: { hostname: siteUrl },
+  transformHead({ page, siteData }) {
+    if (page !== 'index.md' && page !== 'en/index.md') return []
+    const images = workspaceImages(siteData.base + 'assets/', page === 'en/index.md', 'library')
+    // VitePress applies the saved theme in the head, before this preload and before Vue starts.
+    return [
+      [
+        'script',
+        {},
+        `{
+      const link = document.createElement('link')
+      link.rel = 'preload'
+      link.as = 'image'
+      link.fetchPriority = 'high'
+      link.imageSizes = ${JSON.stringify(previewSizes)}
+      link.imageSrcset = document.documentElement.classList.contains('dark')
+        ? ${JSON.stringify(previewSources(images.dark))}
+        : ${JSON.stringify(previewSources(images.light))}
+      document.head.appendChild(link)
+    }`
+      ]
+    ]
+  },
   transformPageData(page, { siteConfig }) {
     // Route-owned tags are rendered in the initial HTML and updated on client navigation.
     const file = page.relativePath

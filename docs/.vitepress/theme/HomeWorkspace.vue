@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { previewSizes, previewSources } from '../workspaceImages'
 
 type ThemeImages = { light: string; dark: string }
-const appearances = ['light', 'dark'] as const
 const props = defineProps<{
   en: boolean
   dark: boolean
+  ready: boolean
   library: ThemeImages
   mix: ThemeImages
   steps: string[]
@@ -13,13 +14,18 @@ const props = defineProps<{
 }>()
 const cue = ref(-1)
 const images = computed(() => (cue.value === 2 ? props.mix : props.library))
+const appearance = computed(() => (props.dark ? 'dark' : 'light'))
+const currentImage = computed(() => images.value[appearance.value])
 const zoomed = computed(() => cue.value === 0 || cue.value === 1)
-function previewSources(original: string) {
-  const preview = original.replace('/assets/', '/assets/workspace-previews/')
-  return [480, 800, 1280]
-    .map((width) => preview.replace('.webp', '-' + width + '.webp') + ' ' + width + 'w')
-    .join(', ')
-}
+// A noscript element is raw text in a JS-enabled browser. Keep Vue from mounting its image.
+const noScriptPreview = computed(() => {
+  if (!import.meta.env.SSR) return ''
+  const alt = props.alt[0]
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+  return `<img src="${props.library.light}" srcset="${previewSources(props.library.light)}" sizes="${previewSizes}" alt="${alt}" width="2400" height="1440">`
+})
 const fullView = computed(() => (props.en ? 'Full view' : '全景'))
 </script>
 
@@ -28,25 +34,24 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
     <div class="record-sleeve">
       <div class="sleeve-vinyl" aria-hidden="true"><i class="vinyl-face"></i></div>
       <a
-        v-for="appearance in appearances"
-        :key="appearance"
         class="screen-image workspace-image"
         :class="['image-' + appearance, 'crop-' + cue]"
-        :href="images[appearance]"
+        :href="currentImage"
         target="_blank"
         rel="noopener"
         :aria-label="en ? 'Open full-size screenshot' : '打开完整实机截图'"
       >
         <img
-          :src="images[appearance]"
-          :srcset="zoomed ? undefined : previewSources(images[appearance])"
-          sizes="(max-width: 640px) calc(100vw - 32px), (max-width: 880px) 92vw, min(55vw, 780px)"
+          v-if="ready"
+          :srcset="zoomed ? undefined : previewSources(currentImage)"
+          :sizes="previewSizes"
+          :src="currentImage"
           :alt="alt[cue === 2 ? 1 : 0]"
           width="2400"
           height="1440"
           fetchpriority="high"
-          loading="lazy"
         />
+        <noscript v-html="noScriptPreview"></noscript>
       </a>
     </div>
     <figcaption class="view-controls">
@@ -67,13 +72,9 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
           >{{ label }}
         </button>
       </div>
-      <a
-        class="original-image"
-        :href="images[dark ? 'dark' : 'light']"
-        target="_blank"
-        rel="noopener"
-        >{{ en ? 'Full image' : '查看原图' }}</a
-      >
+      <a class="original-image" :href="currentImage" target="_blank" rel="noopener">{{
+        en ? 'Full image' : '查看原图'
+      }}</a>
       <small class="capture-info">
         {{ en ? 'Captured on Windows' : 'Windows 实机截图' }} · 1.3.0 RC · 2026-12-01 ·
         <a href="#music-credits">{{ en ? 'Music credits' : '曲目与授权' }}</a>
