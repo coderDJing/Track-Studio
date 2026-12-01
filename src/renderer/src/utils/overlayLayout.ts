@@ -24,6 +24,7 @@ export function positionPopover(input: {
   viewportWidth: number
   viewportHeight: number
   center?: boolean
+  alignBefore?: boolean
 }) {
   const { anchor, viewportWidth, viewportHeight } = input
   const width = Math.max(0, Math.min(input.width, viewportWidth - 2 * OVERLAY_GAP))
@@ -32,14 +33,15 @@ export function positionPopover(input: {
   const desired = Math.min(input.contentHeight, input.maxHeight)
   const upwards = below < desired && above > below
   const maxHeight = Math.max(0, Math.min(input.maxHeight, upwards ? above : below))
+  const beforeLeft = anchor.left - width - 4
+  const preferredLeft =
+    input.alignBefore && beforeLeft >= OVERLAY_GAP
+      ? beforeLeft
+      : input.center
+        ? anchor.left + (anchor.width - width) / 2
+        : anchor.left
   return {
-    left: Math.max(
-      OVERLAY_GAP,
-      Math.min(
-        input.center ? anchor.left + (anchor.width - width) / 2 : anchor.left,
-        viewportWidth - width - OVERLAY_GAP
-      )
-    ),
+    left: Math.max(OVERLAY_GAP, Math.min(preferredLeft, viewportWidth - width - OVERLAY_GAP)),
     top: Math.max(
       OVERLAY_TOP,
       upwards ? anchor.top - 4 - Math.min(input.contentHeight, maxHeight) : anchor.bottom + 4

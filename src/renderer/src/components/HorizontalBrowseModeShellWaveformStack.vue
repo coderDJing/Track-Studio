@@ -5,6 +5,7 @@ import HorizontalBrowseCuePanels from '@renderer/components/HorizontalBrowseCueP
 import HorizontalBrowseDeckDetailLane from '@renderer/components/HorizontalBrowseDeckDetailLane.vue'
 import HorizontalBrowseDeckOverviewSection from '@renderer/components/HorizontalBrowseDeckOverviewSection.vue'
 import HorizontalBrowseEditSubModeSwitch from '@renderer/components/HorizontalBrowseEditSubModeSwitch.vue'
+import HorizontalBrowseNextTrack from '@renderer/components/HorizontalBrowseNextTrack.vue'
 import {
   HORIZONTAL_BROWSE_DETAIL_MAX_ZOOM,
   HORIZONTAL_BROWSE_EDIT_DETAIL_MAX_ZOOM
@@ -30,6 +31,15 @@ const topOverviewRegions = [1, 2, 3]
 const bottomOverviewRegions = [6, 7, 8]
 const topDetailRef = ref<HorizontalBrowseDeckDetailLaneExpose | null>(null)
 const bottomDetailRef = ref<HorizontalBrowseDeckDetailLaneExpose | null>(null)
+const nextTrackDeck = ref<DeckKey | null>(null)
+const readTopPlayback = () => ({
+  currentSec: model.topDeckVisibleCurrentSeconds.value,
+  playbackRate: model.topDeckPlaybackRate.value
+})
+const readBottomPlayback = () => ({
+  currentSec: model.bottomDeckRenderCurrentSeconds.value,
+  playbackRate: model.bottomDeckPlaybackRate.value
+})
 const deckCuePanelMode = reactive<Record<DeckKey, DeckCuePanelMode>>({
   top: 'memory',
   bottom: 'memory'
@@ -221,6 +231,15 @@ onUnmounted(() => {
         (target, actionMode) => model.openDeckMoveDialog('top', target, actionMode)
       "
     >
+      <template v-if="!model.isEditMode.value" #next-track>
+        <HorizontalBrowseNextTrack
+          v-model:active-deck="nextTrackDeck"
+          deck="top"
+          :reference="model.topDeckSong.value"
+          :other-song="model.bottomDeckSong.value"
+          :read-playback="readTopPlayback"
+        />
+      </template>
       <template v-if="model.isEditMode.value" #toolbar-leading>
         <HorizontalBrowseEditSubModeSwitch
           :mode="model.audioEdit.subMode.value"
@@ -446,7 +465,17 @@ onUnmounted(() => {
       @select-move-target="
         (target, actionMode) => model.openDeckMoveDialog('bottom', target, actionMode)
       "
-    />
+    >
+      <template #next-track>
+        <HorizontalBrowseNextTrack
+          v-model:active-deck="nextTrackDeck"
+          deck="bottom"
+          :reference="model.bottomDeckSong.value"
+          :other-song="model.topDeckSong.value"
+          :read-playback="readBottomPlayback"
+        />
+      </template>
+    </HorizontalBrowseDeckOverviewSection>
     <HorizontalBrowseCuePanels
       v-model:top-mode="deckCuePanelMode.top"
       v-model:bottom-mode="deckCuePanelMode.bottom"

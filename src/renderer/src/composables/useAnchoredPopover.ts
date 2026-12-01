@@ -10,6 +10,7 @@ export function useAnchoredPopover(
     width?: number
     maxHeight: () => number
     center?: boolean
+    alignBefore?: boolean
     contentHeight?: () => number
   }
 ) {
@@ -39,6 +40,7 @@ export function useAnchoredPopover(
         contentHeight: options.contentHeight?.() ?? element.scrollHeight + 2,
         maxHeight: options.maxHeight(),
         center: options.center,
+        alignBefore: options.alignBefore,
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight
       })

@@ -252,6 +252,9 @@ onUnmounted(() => {
             {{ energyText }}
           </bubbleBoxTrigger>
         </template>
+        <span v-if="$slots['next-track']" class="deck-info-card__next-track">
+          <slot name="next-track" />
+        </span>
       </div>
     </div>
 
@@ -485,6 +488,14 @@ onUnmounted(() => {
   height: 34px;
   flex: 0 0 auto;
   margin-left: 12px;
+}
+
+.deck-info-card__next-track {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-inline-start: 9px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
 }
 
 .deck-info-action {

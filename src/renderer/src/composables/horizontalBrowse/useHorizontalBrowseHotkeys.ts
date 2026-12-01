@@ -55,7 +55,7 @@ const isEditableTarget = (target: EventTarget | null) => {
   if (element.isContentEditable) return true
   return Boolean(
     element.closest(
-      'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]'
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [data-horizontal-browse-next-track]'
     )
   )
 }

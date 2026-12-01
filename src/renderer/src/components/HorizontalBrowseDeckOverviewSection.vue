@@ -160,7 +160,11 @@ const isTop = props.position === 'top'
         @trigger-beat-sync="emit('trigger-beat-sync')"
         @toggle-master="emit('toggle-master')"
         @eject-song="emit('eject-song')"
-      />
+      >
+        <template v-if="$slots['next-track']" #next-track>
+          <slot name="next-track" />
+        </template>
+      </HorizontalBrowseDeckInfoCard>
       <HorizontalBrowseWaveformOverview
         v-else-if="(isTop && regionId === 2) || (!isTop && regionId === 7)"
         :song="props.song"

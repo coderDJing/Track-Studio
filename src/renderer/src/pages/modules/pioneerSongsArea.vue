@@ -36,6 +36,7 @@ import ColumnHeaderContextMenu from '@renderer/pages/modules/songsArea/ColumnHea
 import { useKeyboardSelection } from '@renderer/pages/modules/songsArea/composables/useKeyboardSelection'
 import { useAutoScrollToCurrent } from '@renderer/pages/modules/songsArea/composables/useAutoScrollToCurrent'
 import { useSongLocateFlash } from '@renderer/pages/modules/songsArea/composables/useSongLocateFlash'
+import type { FocusSongPayload } from '@renderer/pages/modules/songsArea/composables/useGlobalSearchFocus'
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { useParentRafSampler } from '@renderer/pages/modules/songsArea/composables/useParentRafSampler'
 import { usePioneerDesktopPlaylistActions } from './pioneerSongsArea/usePioneerDesktopPlaylistActions'
@@ -311,12 +312,6 @@ const {
   triggerFlash: triggerLocateFlash
 } = useSongLocateFlash()
 
-type FocusSongPayload = {
-  pane?: SongsAreaPaneKey | 'pioneer'
-  songListUUID?: string
-  filePath?: string
-}
-
 const handleFocusSongRequest = async (payload?: FocusSongPayload) => {
   if (payload?.pane !== props.pane && payload?.pane !== 'pioneer') return
   if (payload?.pane === 'pioneer' && !isActivePane.value) return
@@ -325,7 +320,9 @@ const handleFocusSongRequest = async (payload?: FocusSongPayload) => {
   const targetPath = normalizePath(String(payload.filePath || ''))
   if (!targetPath) return
   const targetIndex = visibleSongs.value.findIndex(
-    (song) => normalizePath(song.filePath) === targetPath
+    (song) =>
+      normalizePath(song.filePath) === targetPath &&
+      (!payload.rowKey || resolveTrackKey(song) === payload.rowKey)
   )
   if (targetIndex < 0) return
   const targetSong = visibleSongs.value[targetIndex]

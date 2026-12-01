@@ -1,0 +1,403 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
+import type { ISongInfo } from 'src/types/globals'
+import bubbleBox from '@renderer/components/bubbleBox.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
+import { resolveOtherHorizontalBrowseDeck } from '@renderer/composables/horizontalBrowse/horizontalBrowseBeatSyncDecks'
+import { beginHorizontalBrowseDeckInteraction } from '@renderer/composables/horizontalBrowse/horizontalBrowseInteractionTimeline'
+import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
+import {
+  collectNextTrackMatches,
+  isNextTrackCandidatePlayable,
+  nextTrackSongId,
+  rankNextTrackMatches,
+  type NextTrackEnergyDirection,
+  type NextTrackMatch
+} from '@renderer/composables/horizontalBrowse/horizontalBrowseNextTrackRanking'
+import { useNextTrackVirtualRows } from '@renderer/composables/horizontalBrowse/useNextTrackVirtualRows'
+import type { FocusSongPayload } from '@renderer/pages/modules/songsArea/composables/useGlobalSearchFocus'
+import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime'
+import { formatBpmDisplay } from '@renderer/utils/bpm'
+import libraryUtils from '@renderer/utils/libraryUtils'
+import emitter from '@renderer/utils/mitt'
+import { t } from '@renderer/utils/translate'
+import { getKeyDisplayText } from '@shared/keyDisplay'
+
+const props = defineProps<{
+  deck: HorizontalBrowseDeckKey
+  reference: ISongInfo | null
+  otherSong: ISongInfo | null
+  readPlayback: () => { currentSec: number; playbackRate: number }
+}>()
+
+const activeDeck = defineModel<HorizontalBrowseDeckKey | null>('activeDeck', { required: true })
+const runtime = useRuntimeStore()
+const anchor = ref<HTMLElement | null>(null)
+const trigger = ref<HTMLButtonElement | null>(null)
+const panel = ref<HTMLElement | null>(null)
+const panelId = useId()
+const modes = ['steady', 'raise', 'lower'] as const
+const direction = ref<NextTrackEnergyDirection>('steady')
+const session = shallowRef<{
+  pane: SongsAreaPaneKey
+  sourceList: string
+  matches: NextTrackMatch[]
+  hasSongs: boolean
+} | null>(null)
+const isOpen = computed({
+  get: () => activeDeck.value === props.deck,
+  set: (open) => {
+    if (open) activeDeck.value = props.deck
+    else if (activeDeck.value === props.deck) activeDeck.value = null
+  }
+})
+const targetDeck = computed(() => resolveOtherHorizontalBrowseDeck(props.deck))
+const targetLabel = computed(() => t(`horizontalBrowse.nextTrack.load.${targetDeck.value}`))
+const loadedLabel = computed(() => t('horizontalBrowse.nextTrack.loaded'))
+const otherSongId = computed(() => (props.otherSong ? nextTrackSongId(props.otherSong) : ''))
+const results = computed(() => rankNextTrackMatches(session.value?.matches ?? [], direction.value))
+const {
+  viewport: resultsViewport,
+  list: resultsList,
+  visible: visibleResults,
+  syncScroll: syncResultsScroll,
+  resetScroll: resetResultsScroll
+} = useNextTrackVirtualRows(results)
+const referenceName = computed(() => (props.reference ? trackName(props.reference) : ''))
+const panelStyle = useAnchoredPopover(isOpen, anchor, panel, {
+  width: 680,
+  maxHeight: () => 410,
+  alignBefore: true,
+  contentHeight: () =>
+    Array.from(panel.value?.children ?? []).reduce(
+      (height, child) => height + child.scrollHeight,
+      2
+    )
+})
+
+const trackName = (song: ISongInfo) => song.title?.trim() || song.fileName || song.filePath
+
+const setDirection = (mode: NextTrackEnergyDirection) => {
+  if (direction.value === mode) return
+  resetResultsScroll()
+  direction.value = mode
+}
+
+const clear = (returnFocus = false) => {
+  isOpen.value = false
+  if (returnFocus) trigger.value?.focus({ preventScroll: true })
+}
+
+const toggle = () => {
+  if (isOpen.value) {
+    clear()
+    return
+  }
+  const reference = props.reference
+  if (!reference) return
+  const pane = runtime.songsAreaPanels.activePane
+  const source = runtime.songsAreaPanels.panes[pane]
+  const songs = source.songListUUID ? source.songInfoArr : []
+  session.value = {
+    pane,
+    sourceList: source.songListUUID,
+    matches: collectNextTrackMatches({ reference, ...props.readPlayback(), songs }),
+    hasSongs: songs.length > 0
+  }
+  isOpen.value = true
+}
+
+const resolveCandidate = (match: NextTrackMatch) => {
+  const current = session.value
+  if (!isOpen.value || !current) return
+  const source = runtime.songsAreaPanels.panes[current.pane]
+  if (
+    runtime.songsAreaPanels.activePane !== current.pane ||
+    source.songListUUID !== current.sourceList
+  ) {
+    clear()
+    return
+  }
+  const song = source.songInfoArr.find(
+    (item) =>
+      nextTrackSongId(item) === match.id &&
+      item.setItemId === match.song.setItemId &&
+      item.mixtapeItemId === match.song.mixtapeItemId &&
+      isNextTrackCandidatePlayable(item)
+  )
+  if (!song) {
+    session.value = { ...current, matches: current.matches.filter((item) => item.id !== match.id) }
+    return
+  }
+  return { current, source, song }
+}
+
+const locate = (match: NextTrackMatch) => {
+  const candidate = resolveCandidate(match)
+  if (!candidate) return
+  const { current, source, song } = candidate
+  const listType = libraryUtils.getLibraryTreeByUUID(current.sourceList)?.type
+  const rowKey =
+    source.djPlaylist || listType === 'mixtapeList'
+      ? song.mixtapeItemId
+      : listType === 'setList'
+        ? song.setItemId
+        : undefined
+  clear(true)
+  emitter.emit('songsArea/focus-song', {
+    pane: current.pane,
+    songListUUID: current.sourceList,
+    filePath: song.filePath,
+    rowKey,
+    flash: true,
+    waitForListStabilize: false
+  } satisfies FocusSongPayload)
+}
+
+const accept = (match: NextTrackMatch) => {
+  if (otherSongId.value === match.id) return
+  const candidate = resolveCandidate(match)
+  if (!candidate) return
+  const { current, source, song } = candidate
+  const deck = targetDeck.value
+  clear(true)
+  emitter.emit('waveform-preview:stop', { reason: 'switch' })
+  beginHorizontalBrowseDeckInteraction(deck, song.filePath)
+  emitter.emit('horizontalBrowse/load-song', {
+    deck,
+    song,
+    sourceSongListUUID: current.sourceList,
+    sourceSongListData: source.songInfoArr
+  })
+}
+
+const showKey = (song: ISongInfo) => {
+  const key = song.key?.trim()
+  if (!key || key.toLowerCase() === 'o') return t('horizontalBrowse.nextTrack.unknownKey')
+
+  const style = runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
+  const displayKey = getKeyDisplayText(key, style)
+  if (style === 'Camelot') return displayKey
+
+  const classic = /^([a-g][#b♯♭]?)(m)?$/i.exec(displayKey)
+  if (!classic) return displayKey
+  const note = classic[1][0].toUpperCase() + classic[1].slice(1)
+  return t(`horizontalBrowse.nextTrack.${classic[2] ? 'minorKey' : 'majorKey'}`, { note })
+}
+
+const describe = (match: NextTrackMatch) => {
+  const energy = match.energyDifference
+  const speed = Math.abs(match.speedChange)
+  const speedKey = speed < 0.05 ? 'sameSpeed' : match.speedChange > 0 ? 'speedUp' : 'speedDown'
+  const reasons = [
+    t(`horizontalBrowse.nextTrack.keys.${match.keyMatch}`),
+    t(`horizontalBrowse.nextTrack.${speedKey}`, { percent: speed.toFixed(1) })
+  ]
+  if (match.tempoMultiplier !== 1) {
+    reasons.push(
+      t(`horizontalBrowse.nextTrack.${match.tempoMultiplier === 2 ? 'doubleTime' : 'halfTime'}`)
+    )
+  }
+  if (match.gridNeedsReview || match.tempoVaries) {
+    reasons.push(
+      t(`horizontalBrowse.nextTrack.${match.gridNeedsReview ? 'gridReview' : 'tempoVaries'}`)
+    )
+  } else if (energy !== null) {
+    const energyKey =
+      Math.abs(energy) < 5 ? 'energyClose' : energy > 0 ? 'energyHigher' : 'energyLower'
+    reasons.push(t(`horizontalBrowse.nextTrack.${energyKey}`))
+  }
+  if (match.overlapBars >= 8 && !match.gridNeedsReview && !match.tempoVaries) {
+    reasons.push(
+      t('horizontalBrowse.nextTrack.overlap', { bars: match.overlapBars >= 16 ? 16 : 8 })
+    )
+  }
+  return reasons.join(' · ')
+}
+
+const handleOutsidePointer = (event: PointerEvent) => {
+  if (!isOpen.value || !(event.target instanceof Node)) return
+  if (!anchor.value?.contains(event.target) && !panel.value?.contains(event.target)) clear()
+}
+
+watch(
+  [
+    () => (props.reference ? nextTrackSongId(props.reference) : ''),
+    () => runtime.songsAreaPanels.activePane,
+    () => runtime.songsAreaPanels.panes[runtime.songsAreaPanels.activePane].songListUUID
+  ],
+  () => clear()
+)
+watch(isOpen, (open) => {
+  if (!open) session.value = null
+})
+watch(
+  () => panelStyle.value.visibility,
+  (visibility) => {
+    if (visibility === 'visible') panel.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+onMounted(() => document.addEventListener('pointerdown', handleOutsidePointer, true))
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleOutsidePointer, true)
+  clear()
+})
+</script>
+
+<template>
+  <span ref="anchor" class="next-track-anchor" data-horizontal-browse-next-track>
+    <button
+      ref="trigger"
+      type="button"
+      class="next-track-trigger"
+      :disabled="!reference"
+      :aria-label="t(`horizontalBrowse.nextTrack.open.${deck}`)"
+      :aria-expanded="isOpen"
+      :aria-controls="isOpen ? panelId : undefined"
+      @click.stop="toggle"
+    >
+      {{ t('horizontalBrowse.nextTrack.action') }}
+    </button>
+    <bubbleBox
+      v-if="!reference && anchor"
+      :dom="anchor"
+      :title="t('horizontalBrowse.nextTrack.needsReference')"
+    />
+  </span>
+  <Teleport to="body">
+    <section
+      v-if="isOpen && session"
+      :id="panelId"
+      ref="panel"
+      class="next-track-panel"
+      data-horizontal-browse-next-track
+      :style="panelStyle"
+      :aria-labelledby="`${panelId}-label`"
+      tabindex="-1"
+      @keydown.esc.stop.prevent="clear(true)"
+    >
+      <header class="next-track-head">
+        <div class="next-track-heading">
+          <h2 :id="`${panelId}-label`">{{ t('horizontalBrowse.nextTrack.action') }}</h2>
+          <span class="next-track-reference">
+            {{ t('horizontalBrowse.nextTrack.reference', { track: referenceName }) }}
+          </span>
+        </div>
+        <bubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="next-track-close"
+          :title="t('common.close')"
+          :aria-label="t('common.close')"
+          @click="clear(true)"
+        >
+          <span aria-hidden="true">×</span>
+        </bubbleBoxTrigger>
+      </header>
+      <template v-if="results.length">
+        <div class="next-track-modes" role="group" :aria-labelledby="`${panelId}-energy`">
+          <span :id="`${panelId}-energy`" class="next-track-modes-label">
+            {{ t('horizontalBrowse.nextTrack.energy') }}
+          </span>
+          <button
+            v-for="mode in modes"
+            :key="mode"
+            type="button"
+            :aria-pressed="direction === mode"
+            @click="setDirection(mode)"
+          >
+            {{ t(`horizontalBrowse.nextTrack.modes.${mode}`) }}
+          </button>
+        </div>
+        <div
+          ref="resultsViewport"
+          class="next-track-results"
+          tabindex="0"
+          @scroll.passive="syncResultsScroll"
+        >
+          <ol
+            ref="resultsList"
+            class="next-track-result-rows"
+            :style="{
+              paddingBlockStart: `${visibleResults.top}px`,
+              paddingBlockEnd: `${visibleResults.bottom}px`
+            }"
+          >
+            <li
+              v-for="{ match, index } in visibleResults.entries"
+              :key="match.id"
+              :data-match-id="match.id"
+              :aria-setsize="results.length"
+              :aria-posinset="index + 1"
+              class="next-track-row"
+            >
+              <div class="next-track-row-copy">
+                <div class="next-track-row-title">
+                  <strong class="next-track-name">{{ trackName(match.song) }}</strong>
+                  <span v-if="match.song.artist" class="next-track-artist">
+                    {{ match.song.artist }}
+                  </span>
+                </div>
+                <p class="next-track-reason">{{ describe(match) }}</p>
+              </div>
+              <dl class="next-track-values">
+                <div>
+                  <dt>{{ t('columns.bpm') }}</dt>
+                  <dd>{{ formatBpmDisplay(match.bpm) }}</dd>
+                </div>
+                <div>
+                  <dt>{{ t('columns.key') }}</dt>
+                  <dd>{{ showKey(match.song) }}</dd>
+                </div>
+              </dl>
+              <div class="next-track-row-actions">
+                <button
+                  type="button"
+                  :aria-label="
+                    t('horizontalBrowse.nextTrack.locateNamed', { track: trackName(match.song) })
+                  "
+                  @click="locate(match)"
+                >
+                  {{ t('horizontalBrowse.nextTrack.locate') }}
+                </button>
+                <button
+                  class="next-track-load"
+                  type="button"
+                  :aria-disabled="otherSongId === match.id"
+                  :aria-label="
+                    t('horizontalBrowse.nextTrack.loadNamed', {
+                      track: trackName(match.song),
+                      action: otherSongId === match.id ? loadedLabel : targetLabel
+                    })
+                  "
+                  @click="accept(match)"
+                >
+                  <span>{{ otherSongId === match.id ? loadedLabel : targetLabel }}</span>
+                  <span class="next-track-load-sizer" aria-hidden="true">
+                    {{ otherSongId === match.id ? targetLabel : loadedLabel }}
+                  </span>
+                </button>
+              </div>
+            </li>
+          </ol>
+        </div>
+        <footer class="next-track-foot">
+          {{ t('horizontalBrowse.nextTrack.resultCount', { total: results.length }) }}
+        </footer>
+      </template>
+      <p v-else class="next-track-empty">
+        {{
+          t(
+            session.hasSongs
+              ? 'horizontalBrowse.nextTrack.noMatch'
+              : 'horizontalBrowse.nextTrack.needsPlaylist'
+          )
+        }}
+      </p>
+    </section>
+  </Teleport>
+</template>
+
+<style scoped lang="scss" src="./HorizontalBrowseNextTrack.scss"></style>
