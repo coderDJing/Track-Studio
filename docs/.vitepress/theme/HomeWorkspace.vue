@@ -24,28 +24,31 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
 </script>
 
 <template>
-  <figure class="workspace-gallery">
-    <a
-      v-for="appearance in appearances"
-      :key="appearance"
-      class="screen-image workspace-image"
-      :class="['image-' + appearance, 'crop-' + cue]"
-      :href="images[appearance]"
-      target="_blank"
-      rel="noopener"
-      :aria-label="en ? 'Open full-size screenshot' : '打开完整实机截图'"
-    >
-      <img
-        :src="images[appearance]"
-        :srcset="zoomed ? undefined : previewSources(images[appearance])"
-        sizes="(max-width: 640px) calc(100vw - 32px), (max-width: 880px) 92vw, min(55vw, 780px)"
-        :alt="alt[cue === 2 ? 1 : 0]"
-        width="2400"
-        height="1440"
-        fetchpriority="high"
-        loading="lazy"
-      />
-    </a>
+  <figure class="workspace-gallery" :data-cue="cue">
+    <div class="record-sleeve">
+      <div class="sleeve-vinyl" aria-hidden="true"><i class="vinyl-face"></i></div>
+      <a
+        v-for="appearance in appearances"
+        :key="appearance"
+        class="screen-image workspace-image"
+        :class="['image-' + appearance, 'crop-' + cue]"
+        :href="images[appearance]"
+        target="_blank"
+        rel="noopener"
+        :aria-label="en ? 'Open full-size screenshot' : '打开完整实机截图'"
+      >
+        <img
+          :src="images[appearance]"
+          :srcset="zoomed ? undefined : previewSources(images[appearance])"
+          sizes="(max-width: 640px) calc(100vw - 32px), (max-width: 880px) 92vw, min(55vw, 780px)"
+          :alt="alt[cue === 2 ? 1 : 0]"
+          width="2400"
+          height="1440"
+          fetchpriority="high"
+          loading="lazy"
+        />
+      </a>
+    </div>
     <figcaption class="view-controls">
       <div
         class="view-choices"
@@ -82,15 +85,96 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
 <style scoped>
 .workspace-gallery {
   min-width: 0;
+  --record-label: #eaa979;
+  --record-angle: -20deg;
+}
+.workspace-gallery[data-cue='0'] {
+  --record-label: var(--cue-a);
+  --record-angle: 42deg;
+}
+.workspace-gallery[data-cue='1'] {
+  --record-label: var(--cue-b);
+  --record-angle: 110deg;
+}
+.workspace-gallery[data-cue='2'] {
+  --record-label: var(--cue-c);
+  --record-angle: 168deg;
+}
+.record-sleeve {
+  position: relative;
+  isolation: isolate;
+}
+.sleeve-vinyl {
+  position: absolute;
+  width: clamp(142px, 27%, 220px);
+  aspect-ratio: 1;
+  top: clamp(-76px, -5.2vw, -46px);
+  right: max(-28px, -2vw);
+  pointer-events: none;
+  border-radius: 50%;
+  background: #262832;
+  box-shadow:
+    0 0 0 1px #8e919c,
+    1px 5px 10px #10131f40;
+}
+.vinyl-face,
+.vinyl-face::after {
+  position: absolute;
+  border-radius: 50%;
+}
+.vinyl-face {
+  inset: 1px;
+  transform: rotate(-20deg);
+  background:
+    repeating-radial-gradient(
+      circle closest-side,
+      transparent 0 2px,
+      #adbbca40 2.5px,
+      #07090d5c 3.5px
+    ),
+    radial-gradient(
+      circle closest-side,
+      transparent 57%,
+      #0a0c136e 58% 60%,
+      transparent 61% 77%,
+      #0a0c135e 78% 80%,
+      transparent 81%
+    ),
+    conic-gradient(
+      from -55deg,
+      #191c25,
+      #65707d 25deg,
+      #242731 48deg,
+      #15171c 112deg,
+      #48545f 161deg,
+      #90929e 184deg,
+      #272934 206deg,
+      #17191f 289deg,
+      #39424e 332deg,
+      #191c25
+    );
+}
+.vinyl-face::after {
+  content: '';
+  inset: 31%;
+  border: 1px solid #161824;
+  background:
+    radial-gradient(circle, #20212a 0 5%, #f7eee2 5.5% 7%, transparent 8%),
+    repeating-radial-gradient(circle, transparent 0 34%, #21233542 35% 36%, transparent 37% 44%),
+    conic-gradient(from 22deg, transparent 0 64%, #222533 64% 78%, transparent 78%),
+    var(--record-label);
 }
 .workspace-image {
+  position: relative;
   display: block;
   aspect-ratio: 5 / 3;
   overflow: hidden;
   background: var(--waveform-bg);
   border: 1px solid var(--rule);
   border-radius: 5px;
-  box-shadow: 0 12px 32px -22px #10182080;
+  box-shadow:
+    0 14px 32px -22px #10182080,
+    0 2px 0 color-mix(in srgb, var(--record-label) 72%, var(--rule));
 }
 .workspace-image img {
   display: block;
@@ -141,7 +225,7 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
   border-bottom: 2px solid transparent;
 }
 .view-choices button[aria-pressed='true'] {
-  border-color: var(--ink);
+  border-color: color-mix(in srgb, var(--record-label) 68%, var(--ink));
   color: var(--ink);
   font-weight: 600;
 }
@@ -160,6 +244,38 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
   .view-choices button,
   .original-image {
     min-height: 44px;
+  }
+}
+@media (max-width: 880px) {
+  .record-sleeve {
+    margin-top: 24px;
+  }
+  .sleeve-vinyl {
+    width: clamp(104px, 23%, 156px);
+    top: -42px;
+    right: 7px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sleeve-vinyl {
+    animation: sleeve-unpack 800ms cubic-bezier(0.18, 0.78, 0.25, 1) both;
+  }
+  .vinyl-face {
+    transform: rotate(var(--record-angle));
+    transition: transform 680ms cubic-bezier(0.22, 0.75, 0.22, 1);
+  }
+  @keyframes sleeve-unpack {
+    from {
+      transform: translate(-12%, 36%) rotate(-32deg);
+    }
+    to {
+      transform: none;
+    }
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .record-sleeve:hover .vinyl-face {
+    transform: rotate(calc(var(--record-angle) + 23deg));
   }
 }
 @media (max-width: 640px) {
