@@ -50,8 +50,7 @@ export async function decodeCueAudition(
   )
   const duration = samples.length / (rate * channels)
   if (!duration || cueSec - start > duration + 0.001) throw Error('cue-outside-audio')
-  const { computeMixxxWaveformWithRate } =
-    require('rust_package') as typeof import('rust_package/index')
+  const { computeMixxxWaveformWithRate } = require('rust_package') as typeof import('rust_package')
   const bands = computeMixxxWaveformWithRate(
     stdout,
     rate,

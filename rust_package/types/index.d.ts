@@ -123,6 +123,7 @@ export interface MixxxWaveformBands {
   low: MixxxWaveformBand
   mid: MixxxWaveformBand
   high: MixxxWaveformBand
+  all: MixxxWaveformBand
 }
 /** Mixxx 波形数据 */
 export interface MixxxWaveformData {
@@ -287,6 +288,13 @@ export declare function computeMixxxWaveform(
   pcmData: Buffer,
   sampleRate: number,
   channels: number
+): MixxxWaveformData
+/** 基于 PCM 和指定的可视采样率计算 Mixxx RGB 波形。 */
+export declare function computeMixxxWaveformWithRate(
+  pcmData: Buffer,
+  sampleRate: number,
+  channels: number,
+  targetVisualRate: number
 ): MixxxWaveformData
 /**
  * 基于 PCM 计算调性（Mixxx Queen Mary）
