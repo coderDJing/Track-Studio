@@ -14,7 +14,7 @@ const makeNode = (type: IDir['type'], dirName = 'someFolder'): IDir => ({
 })
 
 const menuNames = (menuArr: ReturnType<typeof buildLibraryContextMenuArr>): string[] =>
-  menuArr.flat().map((item) => item.menuName)
+  menuArr.flat().flatMap((item) => (item.children ?? [item]).map((action) => action.menuName))
 
 const buildMenu = (options: {
   dirData: IDir

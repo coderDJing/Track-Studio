@@ -358,7 +358,7 @@ export function useSongItemContextMenu(
     }
     if (request !== contextMenuRequest || songListUUID !== songsAreaState.songListUUID) return null
     const result = await rightClickMenu({
-      menuArr,
+      menuArr: arrangeLibraryMenu(menuArr, 'tracks'),
       clickEvent: event
     })
 
@@ -1038,3 +1038,4 @@ export function useSongItemContextMenu(
     showAndHandleSongContextMenu
   }
 }
+import { arrangeLibraryMenu } from '@renderer/components/libraryMenuLayout'

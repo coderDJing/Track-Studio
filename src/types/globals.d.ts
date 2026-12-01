@@ -846,6 +846,8 @@ interface ISettingConfig {
 
 interface IMenu {
   menuName: string
+  labelKey?: string
+  labelPrefixKey?: string
   shortcutKey?: string
   disabled?: boolean
   disabledReason?: string

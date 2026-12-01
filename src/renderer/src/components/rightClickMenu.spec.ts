@@ -151,11 +151,11 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
       mocks.handlers.get('s')?.()
       await nextTick()
       const selected = find(body, 'menuButtonOver')[0]
-      expect(selected?.children[0]?.props.text).toBe(expected)
+      expect(find(selected, 'label')[0]?.props.text).toBe(expected)
     }
     mocks.handlers.get('w')?.()
     await nextTick()
-    expect(find(body, 'menuButtonOver')[0]?.children[0]?.props.text).toBe('Child 1')
+    expect(find(find(body, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Child 1')
     mocks.handlers.get('Enter')?.()
     await nextTick()
     expect(find(root, 'menuButton')).toHaveLength(0)

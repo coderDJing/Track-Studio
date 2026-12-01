@@ -8,6 +8,7 @@ import utils from '../utils/utils'
 import { t } from '@renderer/utils/translate'
 import { IMenu } from '../../../types/globals'
 import { resolveContextMenuPoint } from '@renderer/utils/contextMenuPosition'
+import { menuIconPath } from './contextMenuIcons'
 import bubbleBox from './bubbleBox.vue'
 
 const uuid = uuidV4()
@@ -72,6 +73,19 @@ const maxMenuHeight = ref(0)
 const submenuRef = ref<HTMLDivElement | null>(null)
 const submenuTop = ref(-9999)
 const submenuLeft = ref(-9999)
+const submenuStacked = ref(false)
+const explicitParent = shallowRef<IMenu | null>(null)
+const hasRootIcons = computed(() =>
+  props.menuArr.some((group) => group.some((item) => menuIconPath(item.menuName)))
+)
+const hasChildIcons = computed(() =>
+  submenuParent.value?.children?.some((item) => menuIconPath(item.labelPrefixKey || item.menuName))
+)
+const menuText = (key: string) => t(key).replace(/(?:…|\.{3})+\s*$/, '')
+const itemText = (item: IMenu) => {
+  const name = menuText(item.labelKey || item.menuName)
+  return item.labelPrefixKey ? `${menuText(item.labelPrefixKey)} · ${name}` : name
+}
 let leaveTimer: ReturnType<typeof setTimeout> | undefined
 
 positionTop.value = -9999
@@ -105,8 +119,8 @@ const resolveDisabledReason = (item: IMenu) => {
   return item.disabledReason || ''
 }
 const resolveTrailingText = (item: IMenu) => {
-  if (item.disabled) return t(item.disabledStatusKey || 'common.loading')
-  return item.children?.length ? '>' : item.shortcutKey
+  if (item.disabled) return menuText(item.disabledStatusKey || 'common.loading')
+  return item.children?.length ? '›' : item.shortcutKey
 }
 const isMenuItemOver = (item: IMenu) => {
   if (hoverItem.value === null) return false
@@ -119,7 +133,9 @@ const isMenuItemEnabled = (item: IMenu) => !item.disabled
 const menuButtonClick = (item: IMenu) => {
   if (item.disabled) return
   if (item.children?.length) {
+    explicitParent.value = item
     hoverItem.value = item
+    void updateSubmenuPosition()
     return
   }
   requestClose(item)
@@ -152,16 +168,25 @@ const updateSubmenuPosition = async () => {
   const rect = anchor.getBoundingClientRect()
   const menuRect = menuRef.value.getBoundingClientRect()
   const openLeft = menuRect.right + submenu.offsetWidth > window.innerWidth - 8
+  submenuStacked.value = openLeft && menuRect.left - submenu.offsetWidth < 8
+  await nextTick()
+  if (submenuParent.value !== parent) return
   const point = resolveContextMenuPoint({
-    clickX: openLeft ? menuRect.left - submenu.offsetWidth : menuRect.right,
-    clickY: rect.top - 5,
+    clickX: submenuStacked.value
+      ? menuRect.left
+      : openLeft
+        ? menuRect.left - submenu.offsetWidth
+        : menuRect.right,
+    clickY: submenuStacked.value ? menuRect.top : rect.top - 5,
     menuWidth: submenu.offsetWidth,
     menuHeight: submenu.offsetHeight
   })
   submenuTop.value = point.y
   submenuLeft.value = point.x
 }
-watch(submenuParent, () => {
+watch(submenuParent, (parent) => {
+  submenuStacked.value = false
+  if (explicitParent.value !== parent) explicitParent.value = null
   submenuTop.value = -9999
   submenuLeft.value = -9999
   void updateSubmenuPosition()
@@ -191,8 +216,13 @@ const revealKeyboardItem = async () => {
   if (!item) return
   const parent = submenuParent.value
   if (parent) menuButtonRefs.value[getMenuItemRefKey(parent)]?.scrollIntoView({ block: 'nearest' })
+  if (parent && item !== parent) explicitParent.value = parent
   await updateSubmenuPosition()
   menuButtonRefs.value[getMenuItemRefKey(item)]?.scrollIntoView({ block: 'nearest' })
+}
+const returnToMain = () => {
+  explicitParent.value = null
+  hoverItem.value = null
 }
 const handleGlobalPointerDown = (event: MouseEvent) => {
   if (!isVisible.value) return
@@ -210,7 +240,7 @@ onMounted(() => {
       .flatMap((item) => [item, ...(item.children || [])])
       .filter(isMenuItemEnabled)
 
-  hotkeys('w', uuid, () => {
+  hotkeys('w,up', uuid, () => {
     let menuArr = getNavigableItems()
     if (menuArr.length === 0) return false
     const currentIndex = hoverItem.value === null ? -1 : menuArr.indexOf(hoverItem.value)
@@ -222,7 +252,7 @@ onMounted(() => {
     void revealKeyboardItem()
     return false
   })
-  hotkeys('s', uuid, () => {
+  hotkeys('s,down', uuid, () => {
     let menuArr = getNavigableItems()
     if (menuArr.length === 0) return false
     const currentIndex = hoverItem.value === null ? -1 : menuArr.indexOf(hoverItem.value)
@@ -240,9 +270,13 @@ onMounted(() => {
       if (flattened.length === 0) return false
       hoverItem.value = flattened[0]
     }
-    if (hoverItem.value && !hoverItem.value.disabled && !hoverItem.value.children?.length) {
-      requestClose(hoverItem.value)
-    }
+    if (hoverItem.value) menuButtonClick(hoverItem.value)
+    return false
+  })
+  hotkeys('esc', uuid, () => {
+    if (submenuParent.value) returnToMain()
+    else requestClose('cancel')
+    return false
   })
   utils.setHotkeysScpoe(uuid)
   window.addEventListener('pointerdown', handleGlobalPointerDown, true)
@@ -262,6 +296,10 @@ onUnmounted(() => {
       ref="menuRef"
       data-frkb-context-menu="true"
       class="menu unselectable"
+      :class="{
+        withIcons: hasRootIcons,
+        stackedBehind: submenuStacked && explicitParent && submenuParent
+      }"
       :style="{
         top: positionTop + 'px',
         left: positionLeft + 'px',
@@ -272,21 +310,26 @@ onUnmounted(() => {
       @mouseleave.stop="mouseleave"
       @wheel.passive="hoverItem = null"
     >
-      <div v-for="item of props.menuArr" class="menuGroup">
+      <div v-for="item of props.menuArr" :key="item[0]?.menuName" class="menuGroup">
         <div
           v-for="button of item"
+          :key="button.menuName"
           :ref="(el) => setMenuItemRef(button, el)"
           class="menuButton"
           :class="{
             menuButtonOver: isMenuItemOver(button),
             menuButtonDisabled: button.disabled
           }"
+          :data-permanent="button.menuName.startsWith('recycleBin.permanentlyDelete') || undefined"
           :aria-disabled="button.disabled ? 'true' : 'false'"
           @click="menuButtonClick(button)"
           @mouseover.stop="mouseover(button)"
           @contextmenu.stop.prevent="menuButtonClick(button)"
         >
-          <span>{{ t(button.menuName) }}</span>
+          <svg v-if="hasRootIcons" class="menuIcon" viewBox="0 0 20 20" aria-hidden="true">
+            <path :d="menuIconPath(button.menuName)" />
+          </svg>
+          <span class="label">{{ itemText(button) }}</span>
           <span :class="{ menuButtonStatus: button.disabled }">{{
             resolveTrailingText(button)
           }}</span>
@@ -307,26 +350,35 @@ onUnmounted(() => {
       ref="submenuRef"
       data-frkb-context-menu="true"
       class="submenu unselectable"
+      :class="{ withIcons: hasChildIcons, measuring: submenuStacked && !explicitParent }"
       :style="{ top: submenuTop + 'px', left: submenuLeft + 'px', maxHeight: maxMenuHeight + 'px' }"
       @mouseenter="cancelMenuLeave"
       @mouseleave="mouseleave"
       @click.stop
       @contextmenu.stop.prevent
     >
+      <button v-if="submenuStacked" class="back" type="button" @click.stop="returnToMain">
+        ‹ &nbsp;{{ t('common.menuBack') }}
+      </button>
       <div
         v-for="child of submenuParent.children"
+        :key="child.menuName"
         :ref="(el) => setMenuItemRef(child, el)"
         class="submenuButton"
         :class="{
           menuButtonOver: hoverItem?.menuName === child.menuName,
           submenuButtonDisabled: child.disabled
         }"
+        :data-permanent="child.menuName.startsWith('recycleBin.permanentlyDelete') || undefined"
         :aria-disabled="child.disabled ? 'true' : 'false'"
         @click.stop="menuButtonClick(child)"
         @mouseover.stop="mouseover(child)"
         @contextmenu.stop.prevent="menuButtonClick(child)"
       >
-        <span>{{ t(child.menuName) }}</span>
+        <svg v-if="hasChildIcons" class="menuIcon" viewBox="0 0 20 20" aria-hidden="true">
+          <path :d="menuIconPath(child.labelPrefixKey || child.menuName)" />
+        </svg>
+        <span class="label">{{ itemText(child) }}</span>
         <span :class="{ menuButtonStatus: child.disabled }">{{ resolveTrailingText(child) }}</span>
         <bubbleBox
           v-if="child.disabled && resolveDisabledReason(child)"
@@ -353,140 +405,103 @@ onUnmounted(() => {
   transform: translateY(-4px) scale(0.98);
 }
 
-.menu {
-  position: fixed;
-  box-sizing: border-box;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar) transparent;
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  font-size: 14px;
-  min-width: 250px;
-  width: max-content;
-  max-width: calc(100vw - 12px);
-  border-radius: 5px;
-  z-index: var(--z-context-menu);
-
-  .menuGroup {
-    border-bottom: 1px solid var(--border);
-    padding: 5px 5px;
-
-    .menuButton {
-      position: relative;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: center;
-      column-gap: 24px;
-      padding: 5px 20px;
-      border-radius: 5px;
-      color: var(--text);
-
-      &:hover {
-        background-color: var(--accent);
-        color: #ffffff;
-      }
-    }
-
-    .menuButton > span {
-      white-space: nowrap;
-    }
-
-    .menuButton > span:first-child {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .menuButtonOver {
-      background-color: var(--accent);
-      color: #ffffff;
-    }
-
-    .menuButtonDisabled {
-      color: var(--text-weak);
-      cursor: default;
-      opacity: 0.68;
-
-      &:hover {
-        background-color: transparent;
-        color: var(--text-weak);
-      }
-    }
-
-    .menuButtonStatus {
-      font-size: 12px;
-      color: inherit;
-    }
-  }
-
-  .menuGroup:last-child {
-    border-bottom: 0;
-  }
-}
-
+.menu,
 .submenu {
   position: fixed;
   box-sizing: border-box;
-  overflow-y: auto;
+  width: max-content;
+  min-width: min(202px, calc(100vw - 16px));
+  max-width: min(360px, calc(100vw - 16px));
+  overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
-  min-width: 220px;
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  padding: 5px;
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  font-size: 14px;
+  padding: 4px;
   color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--text) 14%, transparent);
+  font-size: 13px;
   z-index: var(--z-context-menu);
-
-  .submenuButton {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: 24px;
-    padding: 5px 20px;
-    border-radius: 5px;
-    color: var(--text);
-
-    &:hover {
-      background-color: var(--accent);
-      color: #ffffff;
-    }
-  }
-
-  .submenuButton > span {
-    white-space: nowrap;
-  }
-
-  .submenuButton > span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .submenuButton.menuButtonOver {
-    background-color: var(--accent);
-    color: #ffffff;
-  }
-
-  .menuButtonStatus {
-    font-size: 12px;
-    color: inherit;
-  }
-
-  .submenuButtonDisabled {
-    color: var(--text-weak);
-    cursor: default;
-    opacity: 0.68;
-
-    &:hover {
-      background-color: transparent;
-      color: var(--text-weak);
-    }
-  }
+}
+.stackedBehind,
+.measuring {
+  visibility: hidden;
+}
+.menuGroup + .menuGroup {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.menuButton,
+.submenuButton {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  box-sizing: border-box;
+  min-height: 29px;
+  padding: 4px 9px;
+  border-radius: 4px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.withIcons .menuButton,
+.withIcons .submenuButton {
+  grid-template-columns: 17px minmax(0, 1fr) auto;
+}
+.menuIcon {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-weak);
+  pointer-events: none;
+}
+.label {
+  white-space: normal;
+  min-width: 0;
+}
+.menuButton > span:last-of-type,
+.submenuButton > span:last-of-type {
+  color: var(--text-weak);
+  font-size: 12px;
+}
+.menuButtonOver,
+.menuButton:hover,
+.submenuButton:hover,
+.back:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+}
+.menuButtonOver .menuIcon {
+  color: var(--text);
+}
+[data-permanent],
+[data-permanent] .menuIcon {
+  color: var(--danger-text);
+}
+.menuButtonDisabled,
+.submenuButtonDisabled {
+  color: var(--text-weak);
+  opacity: 0.7;
+}
+.menuButtonDisabled:hover,
+.submenuButtonDisabled:hover {
+  background: transparent;
+}
+.back {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  padding: 7px 9px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
 }
 </style>

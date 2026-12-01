@@ -1,5 +1,13 @@
 {
   "common": {
+    "menuMoveTo": "移动到",
+    "menuCopyTo": "复制到",
+    "menuPane": "在窗格中显示",
+    "menuFindMusic": "查找音乐",
+    "menuExport": "导出与写入",
+    "menuTrackTools": "曲目工具",
+    "menuPlaylistTools": "歌单工具",
+    "menuBack": "返回",
     "confirm": "确定",
     "cancel": "取消",
     "save": "保存",

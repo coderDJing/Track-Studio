@@ -1,4 +1,5 @@
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { arrangeLibraryMenu } from '@renderer/components/libraryMenuLayout'
 import { collectFilesForAudioConvert } from '@renderer/utils/audioConvertActions'
 import { collectMissingAnalysisFilesFromSongs } from '@renderer/utils/manualKeyAnalysis'
 import { mapMixtapeSnapshotToSongInfo } from '@renderer/composables/mixtape/mixtapeSnapshotSongMapper'
@@ -49,7 +50,7 @@ export const canRevealLibraryRootInExplorer = (libraryAreaSelected: string): boo
   libraryAreaSelected === 'RecordingLibrary' ||
   libraryAreaSelected === 'RecycleBin'
 
-export const buildLibraryContextMenuArr = ({
+const availableLibraryActions = ({
   dirData,
   libraryAreaSelected,
   libraryName,
@@ -147,6 +148,9 @@ export const buildLibraryContextMenuArr = ({
       : [])
   ]
 }
+
+export const buildLibraryContextMenuArr = (options: BuildLibraryContextMenuOptions): IMenu[][] =>
+  arrangeLibraryMenu(availableLibraryActions(options), 'playlist')
 
 export const collectSongListUuids = (uuids: string[]): string[] => {
   const seen = new Set<string>()

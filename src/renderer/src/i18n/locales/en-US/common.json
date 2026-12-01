@@ -1,5 +1,13 @@
 {
   "common": {
+    "menuMoveTo": "Move to",
+    "menuCopyTo": "Copy to",
+    "menuPane": "Show in pane",
+    "menuFindMusic": "Find music",
+    "menuExport": "Export and write",
+    "menuTrackTools": "Track tools",
+    "menuPlaylistTools": "Playlist tools",
+    "menuBack": "Back",
     "confirm": "OK",
     "cancel": "Cancel",
     "save": "Save",
