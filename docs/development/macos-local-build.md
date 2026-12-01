@@ -1,3 +1,7 @@
+---
+description: 在 Apple Silicon Mac 上启动 Track Studio 开发环境，准备静态 FFmpeg、Rust 原生模块、Electron 与音频分析运行时。
+---
+
 # macOS 本地开发环境与原生模块构建
 
 本文覆盖 **macOS（Apple Silicon）从 clone 到 `pnpm run dev` 可用**的完整过程，

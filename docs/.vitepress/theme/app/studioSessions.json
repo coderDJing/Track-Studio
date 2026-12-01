@@ -1,0 +1,67 @@
+[
+  {
+    "title": "Club Diver",
+    "artist": "Kevin MacLeod",
+    "album": "Royalty Free",
+    "fileName": "Club Diver.mp3",
+    "fileFormat": "MP3",
+    "duration": "02:26",
+    "energyScore": 56,
+    "key": "Gm",
+    "bpm": 140,
+    "isrc": "USUAN1200020",
+    "uploaded": "2012-02-19"
+  },
+  {
+    "title": "Disco Medusae",
+    "artist": "Kevin MacLeod",
+    "album": "Royalty-Free",
+    "fileName": "Disco Medusae.mp3",
+    "fileFormat": "MP3",
+    "duration": "03:41",
+    "energyScore": 62,
+    "key": "Am",
+    "bpm": 115,
+    "isrc": "USUAN1500041",
+    "uploaded": "2015-06-14"
+  },
+  {
+    "title": "EDM Detection Mode",
+    "artist": "Kevin MacLeod",
+    "album": "Royalty-Free",
+    "fileName": "EDM Detection Mode.mp3",
+    "fileFormat": "MP3",
+    "duration": "06:06",
+    "energyScore": 69,
+    "key": "Cm",
+    "bpm": 128,
+    "isrc": "USUAN1500026",
+    "uploaded": "2015-04-15"
+  },
+  {
+    "title": "Electrodoodle",
+    "artist": "Kevin MacLeod",
+    "album": "Royalty Free",
+    "fileName": "Electrodoodle.mp3",
+    "fileFormat": "MP3",
+    "duration": "02:46",
+    "energyScore": 60,
+    "key": "A",
+    "bpm": 120,
+    "isrc": "USUAN1200079",
+    "uploaded": "2012-07-04"
+  },
+  {
+    "title": "Ether Disco",
+    "artist": "Kevin MacLeod",
+    "album": "Disco and Lounge",
+    "fileName": "Ether Disco.mp3",
+    "fileFormat": "MP3",
+    "duration": "02:56",
+    "energyScore": 54,
+    "key": "Cm",
+    "bpm": 120,
+    "isrc": "USUAN1100237",
+    "uploaded": "2004-01-01"
+  }
+]

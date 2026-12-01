@@ -26,10 +26,9 @@ const canvasStyle = computed(() =>
     : { height: '100%' }
 )
 let observer: ResizeObserver | null = null
-let media: MediaQueryList | null = null
 const syncSize = () => {
-  mobile.value = media?.matches ?? false
   availableWidth.value = rootRef.value?.clientWidth ?? props.width
+  mobile.value = availableWidth.value < props.width
   if (!mobile.value) expanded.value = false
 }
 const toggleExpanded = () => {
@@ -37,22 +36,19 @@ const toggleExpanded = () => {
   if (rootRef.value) rootRef.value.scrollLeft = 0
 }
 onMounted(() => {
-  media = window.matchMedia('(max-width: 640px)')
-  media.addEventListener('change', syncSize)
   observer = new ResizeObserver(syncSize)
   if (rootRef.value) observer.observe(rootRef.value)
   syncSize()
 })
 onUnmounted(() => {
   observer?.disconnect()
-  media?.removeEventListener('change', syncSize)
 })
 </script>
 
 <template>
   <div class="demo-viewport" :class="{ 'is-mobile': mobile, 'is-expanded': expanded }">
     <div ref="rootRef" class="demo-viewport__view" :style="viewportStyle">
-      <div class="demo-viewport__canvas" :style="canvasStyle" :inert="mobile">
+      <div class="demo-viewport__canvas" :style="canvasStyle" :inert="mobile && !expanded">
         <slot />
       </div>
     </div>

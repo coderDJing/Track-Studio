@@ -1,329 +1,248 @@
 <script setup lang="ts">
-// 官网首页。整页当作一首歌：顶部固定的整曲概览条就是阅读进度，每个章节是一个 Hot Cue。
-// 只做暗色，配色全部取自应用暗色主题（main.scss .theme-dark / HorizontalBrowse 系列）。
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { useData, withBase } from 'vitepress'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import DownloadButtons from './DownloadButtons.vue'
-import HorizontalBrowseWaveformOverview from '@renderer/components/HorizontalBrowseWaveformOverview.vue'
-import DemoHorizontalShell from './app/DemoHorizontalShell.vue'
-import DemoSongList from './app/DemoSongList.vue'
-import DemoDedupFlow from './app/DemoDedupFlow.vue'
-import DemoPlayer from './app/DemoPlayer.vue'
-import DemoStemWorkbench from './app/DemoStemWorkbench.vue'
-import DemoSyncSearch from './app/DemoSyncSearch.vue'
-import DemoKeyboard from './app/DemoKeyboard.vue'
-import DemoExternalLibrary from './app/DemoExternalLibrary.vue'
+import HomeWorkspace from './HomeWorkspace.vue'
+import HomeStudy from './HomeStudy.vue'
+import MusicCredits from './MusicCredits.vue'
+import HomeCueRail from './HomeCueRail.vue'
 import DemoViewport from './app/DemoViewport.vue'
-import { DEMO_TRACKS, loadDemoUnifiedWaveforms } from './app/demoSongs'
-import { registerDemoUnifiedWaveform } from './app/demoIpc'
-import { enContent, zhContent, type Chapter } from './homeContent'
+import { zhHome, enHome } from './homeContent'
 import './home.css'
 import './homeMobile.css'
 
-const { localeIndex } = useData()
-const DemoMixtape = defineAsyncComponent(() => import('./app/DemoMixtape.vue'))
-const clientReady = ref(false)
-const isEn = computed(() => localeIndex.value === 'en')
-const c = computed(() => (isEn.value ? enContent : zhContent))
-const resolveHref = (href: string) => (href.startsWith('/') ? withBase(href) : href)
-
-// 顶部进度条：用首屏 Deck A 那首歌的整曲波形，播放头 = 滚动进度
-const progressReady = ref(false)
-const scrollRatio = ref(0)
-const activeChapter = ref(-1)
-const chapterRatios = ref<number[]>([])
-const navScrolled = ref(false)
-
-let frame = 0
-let scrollHost: HTMLElement | null = null
-const measure = () => {
-  frame = 0
-  const host = scrollHost
-  if (!host) return
-  const max = Math.max(1, host.scrollHeight - host.clientHeight)
-  scrollRatio.value = Math.min(1, Math.max(0, host.scrollTop / max))
-  navScrolled.value = host.scrollTop > 24
-  // 章节位置 → 概览条上的 Hot Cue 位置
-  const sections = c.value.chapters.map((chapter) => document.getElementById(chapter.id))
-  chapterRatios.value = sections.map((el) =>
-    el ? Math.min(1, Math.max(0, (el.offsetTop - host.clientHeight * 0.3) / max)) : 0
-  )
-  const probe = host.scrollTop + host.clientHeight * 0.4
-  let current = -1
-  sections.forEach((el, index) => {
-    if (el && el.offsetTop <= probe) current = index
+const Library = defineAsyncComponent(() => import('./HomeLibrary.vue'))
+const Decks = defineAsyncComponent(() => import('./app/DemoHorizontalShell.vue'))
+const { isDark, localeIndex } = useData()
+const runtime = useRuntimeStore()
+const en = computed(() => localeIndex.value === 'en')
+const t = computed(() => (en.value ? enHome : zhHome))
+// SSR 和首次水合共用浅色资源，挂载后读取访客保存的外观。
+const mounted = ref(false)
+const darkAssets = computed(() => mounted.value && isDark.value)
+const screenshots = (name: string, version: string) => {
+  const base = withBase('/assets/' + name + (en.value ? '' : '_cn'))
+  return { light: base + '_light.webp?v=' + version, dark: base + '.webp?v=' + version }
+}
+const libraryImages = computed(() => screenshots('softwareScreenshot', 'beat-sync-128'))
+const mixImages = computed(() => screenshots('mixtapeScreenshot', 'dance-selections'))
+const mixImage = computed(() => mixImages.value[darkAssets.value ? 'dark' : 'light'])
+const featureUrl = (anchor?: string) => withBase(t.value.features + (anchor ? '#' + anchor : ''))
+const stepIds = ['library', 'decks', 'mixtape', 'sources']
+const libraryEl = ref<HTMLElement | null>(null)
+const deckEl = ref<HTMLElement | null>(null)
+const libraryReady = ref(false)
+const deckReady = ref(false)
+let observer: IntersectionObserver | undefined
+onMounted(() => {
+  mounted.value = true
+  watchEffect(() => {
+    runtime.setting.themeMode = isDark.value ? 'dark' : 'light'
   })
-  activeChapter.value = current
-}
-const scheduleMeasure = () => {
-  if (!frame) frame = requestAnimationFrame(measure)
-}
-
-const jumpTo = (chapter: Chapter) => {
-  document.getElementById(chapter.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-// 出现动画
-let revealObserver: IntersectionObserver | null = null
-let resizeObserver: ResizeObserver | null = null
-
-onMounted(async () => {
-  clientReady.value = true
-  scrollHost = document.documentElement
-  document.documentElement.removeAttribute('data-theme')
-  revealObserver = new IntersectionObserver(
+  observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('is-visible')
-          revealObserver?.unobserve(entry.target)
-        }
+        if (!entry.isIntersecting) continue
+        if (entry.target === libraryEl.value) libraryReady.value = true
+        if (entry.target === deckEl.value) deckReady.value = true
+        observer?.unobserve(entry.target)
       }
     },
-    { threshold: 0.12, rootMargin: '0px 0px -60px 0px' }
+    { rootMargin: '320px' }
   )
-  document.querySelectorAll('.home-root .reveal').forEach((el) => revealObserver?.observe(el))
-  window.addEventListener('scroll', scheduleMeasure, { passive: true })
-  resizeObserver = new ResizeObserver(scheduleMeasure)
-  const home = document.querySelector('.home-root')
-  if (home) resizeObserver.observe(home)
-  measure()
-  try {
-    const waveforms = await loadDemoUnifiedWaveforms(withBase('/assets/unified-waveforms/'))
-    waveforms.forEach(({ filePath, data }) => registerDemoUnifiedWaveform(filePath, data))
-    progressReady.value = true
-  } catch (error) {
-    console.error('Failed to load progress waveform:', error)
-  }
+  if (libraryEl.value) observer.observe(libraryEl.value)
+  if (deckEl.value) observer.observe(deckEl.value)
 })
-
-onUnmounted(() => {
-  revealObserver?.disconnect()
-  resizeObserver?.disconnect()
-  window.removeEventListener('scroll', scheduleMeasure)
-  scrollHost = null
-  if (frame) cancelAnimationFrame(frame)
-})
-
-const surfaceCaptionOf = (chapter: Chapter) => chapter.surfaceCaption
-const surfaceSizes = {
-  library: { width: 960, height: 300 },
-  dedup: { width: 640, height: 320 },
-  player: { width: 960, height: 360 },
-  mixtape: { width: 1100, height: 560 },
-  stem: { width: 820, height: 620 },
-  external: { width: 960, height: 440 },
-  sync: { width: 868, height: 1060 }
-}
+onUnmounted(() => observer?.disconnect())
 </script>
 
 <template>
   <div class="home-root">
-    <!-- 顶栏 + 整曲概览进度条 -->
-    <header class="h-top" :class="{ 'is-scrolled': navScrolled }">
-      <div class="h-top-bar">
-        <a class="h-brand" :href="withBase(isEn ? '/en/' : '/')">
-          <img :src="withBase('/assets/icon.webp')" alt="" width="22" height="22" />
-          <span>Track Studio</span>
-        </a>
-        <nav class="h-top-links">
-          <a v-for="item in c.nav" :key="item.href" :href="resolveHref(item.href)">{{
-            item.label
+    <header class="site-bar">
+      <div class="site-width site-bar-inner">
+        <a class="site-brand" :href="withBase(en ? '/en/' : '/')"
+          ><img :src="withBase('/assets/icon.webp')" width="32" height="32" alt="" />Track Studio</a
+        >
+        <nav :aria-label="en ? 'Navigation' : '导航'">
+          <a class="nav-work" href="#workflow">{{ t.nav[0] }}</a
+          ><a :href="featureUrl()">{{ t.nav[1] }}</a
+          ><a class="nav-download" href="#download">{{ t.nav[2] }}</a>
+          <a class="locale" :href="withBase(en ? '/' : '/en/')" :lang="en ? 'zh-CN' : 'en'">{{
+            en ? '中文' : 'EN'
           }}</a>
-          <a href="https://github.com/coderDJing/Track-Studio" target="_blank" rel="noopener"
-            >GitHub</a
+          <button
+            class="theme-switch"
+            type="button"
+            :aria-label="t.appearance[darkAssets ? 1 : 0]"
+            @click="isDark = !isDark"
           >
-          <a :href="withBase(isEn ? '/' : '/en/')" class="h-lang">{{ isEn ? '中文' : 'EN' }}</a>
+            <svg
+              viewBox="0 0 24 24"
+              width="19"
+              height="19"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <template v-if="darkAssets">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" />
+              </template>
+              <path v-else d="M20.5 14a8.7 8.7 0 0 1-10.6-10.6A8.8 8.8 0 1 0 20.5 14Z" />
+            </svg>
+          </button>
         </nav>
       </div>
-      <div class="h-progress" :aria-label="c.progressLabel">
-        <div class="h-progress-waveform frkb-app theme-dark" aria-hidden="true">
-          <HorizontalBrowseWaveformOverview
-            v-if="progressReady"
-            :song="DEMO_TRACKS[0].song"
-            :current-seconds="scrollRatio * DEMO_TRACKS[0].durationSec"
-            :duration-seconds="DEMO_TRACKS[0].durationSec"
-          />
-        </div>
-        <span
-          v-for="(chapter, index) in c.chapters"
-          :key="`marker-${chapter.id}`"
-          class="h-progress-mobile-marker"
-          aria-hidden="true"
-          :style="{ left: `${(chapterRatios[index] ?? 0) * 100}%`, '--cue-color': chapter.color }"
-        ></span>
-        <button
-          v-for="(chapter, index) in c.chapters"
-          :key="chapter.id"
-          type="button"
-          class="h-progress-cue"
-          :class="{ 'is-active': index === activeChapter }"
-          :style="{ left: `${(chapterRatios[index] ?? 0) * 100}%`, '--cue-color': chapter.color }"
-          :aria-label="`${c.progressLabel} ${chapter.cue}: ${chapter.kicker}`"
-          :aria-current="index === activeChapter ? 'location' : undefined"
-          @click="jumpTo(chapter)"
-        >
-          {{ chapter.cue }}
-        </button>
-      </div>
     </header>
-
-    <!-- 首屏：原 slogan + 应用真实双轨组件 -->
-    <section class="h-hero">
-      <div class="h-container">
-        <h1 class="h-hero-title reveal" :class="{ 'h-hero-title--en': isEn }">
-          <span>{{ c.hero.titleTop }}</span>
-          <span class="h-hero-title-accent">{{ c.hero.titleBottom }}</span>
-        </h1>
-        <p class="h-hero-sub reveal">{{ c.hero.subtitle }}</p>
-        <div class="h-hero-cta reveal">
-          <DownloadButtons
-            :windows-label="c.download.windows"
-            :mac-label="c.download.mac"
-            :other-prefix="c.download.otherPrefix"
-          />
-          <div class="h-hero-meta">
-            <span>{{ c.hero.platforms }}</span>
-            <i></i>
-            <span>{{ c.hero.formats }}</span>
-          </div>
-        </div>
-      </div>
-      <div class="h-container h-container--wide">
-        <div class="h-window reveal">
-          <div class="h-window-bar">
-            <img :src="withBase('/assets/icon.webp')" alt="" width="14" height="14" />
-            <span>Track Studio</span>
-          </div>
-          <div class="h-hero-demo">
-            <DemoViewport :width="1100" :height="372">
-              <DemoHorizontalShell v-if="clientReady" />
-            </DemoViewport>
-          </div>
-        </div>
-        <p class="h-scroll-hint reveal">{{ c.hero.scrollHint }}</p>
-      </div>
-    </section>
-
-    <!-- 章节：每章一个 Hot Cue -->
-    <section
-      v-for="chapter in c.chapters"
-      :id="chapter.id"
-      :key="chapter.id"
-      class="h-chapter"
-      :style="{ '--cue-color': chapter.color }"
-    >
-      <div class="h-container">
-        <div class="h-chapter-head reveal">
-          <span class="h-cue-badge">{{ chapter.cue }}</span>
-          <span class="h-chapter-kicker">{{ chapter.kicker }}</span>
-        </div>
-        <h2 class="h-chapter-title reveal">{{ chapter.title }}</h2>
-        <p class="h-chapter-lead reveal">{{ chapter.lead }}</p>
-      </div>
-
-      <div v-if="chapter.surface !== 'deck'" class="h-container h-container--wide">
-        <figure class="h-surface reveal" :class="`h-surface--${chapter.surface}`">
-          <div class="h-surface-frame">
-            <DemoViewport v-bind="surfaceSizes[chapter.surface]">
-              <DemoSongList v-if="clientReady && chapter.surface === 'library'" />
-              <DemoDedupFlow v-else-if="clientReady && chapter.surface === 'dedup'" />
-              <DemoPlayer v-else-if="clientReady && chapter.surface === 'player'">
-                <DemoSongList
-                  source-kind="player"
-                  :column-keys="['waveformPreview', 'title', 'artist', 'bpm', 'key']"
-                />
-              </DemoPlayer>
-              <DemoMixtape v-else-if="chapter.surface === 'mixtape' && clientReady" />
-              <DemoStemWorkbench v-else-if="clientReady && chapter.surface === 'stem'" />
-              <DemoExternalLibrary v-else-if="clientReady && chapter.surface === 'external'" />
-              <DemoSyncSearch v-else-if="clientReady && chapter.surface === 'sync'" />
-            </DemoViewport>
-          </div>
-          <figcaption><span class="h-cue-dot"></span>{{ surfaceCaptionOf(chapter) }}</figcaption>
-        </figure>
-      </div>
-
-      <div class="h-container">
-        <div class="h-groups">
-          <div v-for="group in chapter.groups" :key="group.title" class="h-group reveal">
-            <h3>{{ group.title }}</h3>
-            <dl>
-              <div v-for="item in group.items" :key="item.name" class="h-item">
-                <dt>{{ item.name }}</dt>
-                <dd>{{ item.detail }}</dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 键盘优先 -->
-    <section class="h-chapter h-keyboard" style="--cue-color: #d98921">
-      <div class="h-container h-keyboard-grid">
-        <div>
-          <div class="h-chapter-head reveal">
-            <span class="h-cue-badge h-cue-badge--memory"></span>
-            <span class="h-chapter-kicker">{{ c.keyboard.kicker }}</span>
-          </div>
-          <h2 class="h-chapter-title reveal">{{ c.keyboard.title }}</h2>
-          <p class="h-chapter-lead reveal">{{ c.keyboard.lead }}</p>
-          <ul class="h-keyboard-points reveal">
-            <li v-for="point in c.keyboard.points" :key="point">{{ point }}</li>
-          </ul>
-        </div>
-        <div class="h-surface-frame h-keyboard-frame reveal">
-          <DemoViewport :width="640" :height="540">
-            <DemoKeyboard v-if="clientReady" />
-          </DemoViewport>
-        </div>
-      </div>
-    </section>
-
-    <!-- 收尾下载 -->
-    <section class="h-finale">
-      <div class="h-container">
-        <div class="h-finale-card reveal">
-          <h2>{{ c.finale.title }}</h2>
-          <p>{{ c.finale.subtitle }}</p>
-          <DownloadButtons
-            :windows-label="c.download.windows"
-            :mac-label="c.download.mac"
-            :other-prefix="c.download.otherPrefix"
-          />
-          <dl class="h-specs">
-            <div>
-              <dt>{{ c.finale.systemsTitle }}</dt>
-              <dd v-for="item in c.finale.systems" :key="item">{{ item }}</dd>
+    <main>
+      <section class="showcase">
+        <div class="site-width workspace-layout">
+          <div class="hero-head" :class="{ 'hero-head-en': en }">
+            <h1>
+              <span>{{ t.title[0] }}</span
+              ><span>{{ t.title[1] }}</span>
+            </h1>
+            <div class="intro">
+              <p>{{ t.intro }}</p>
+              <DownloadButtons
+                :windows-label="t.win"
+                :mac-label="t.mac"
+                :other-prefix="t.or"
+                :mobile-hint="en ? 'Available for Windows and macOS' : '适用于 Windows 和 macOS'"
+              />
             </div>
+          </div>
+          <HomeWorkspace
+            :en="en"
+            :dark="darkAssets"
+            :library="libraryImages"
+            :mix="mixImages"
+            :steps="t.steps"
+            :alt="t.heroAlt"
+          />
+        </div>
+      </section>
+      <HomeCueRail :ids="stepIds" :steps="[...t.steps, en ? 'Libraries' : '外部曲库']" :en="en" />
+      <section id="library" class="site-width story split-story">
+        <div class="story-copy">
+          <div class="story-label"><span class="cue-mark cue-0">A</span>{{ t.steps[0] }}</div>
+          <h2>{{ t.library.title }}</h2>
+          <p>{{ t.library.body }}</p>
+        </div>
+        <div ref="libraryEl" class="library-slot"><Library v-if="libraryReady" /></div>
+      </section>
+      <HomeStudy kind="dedup" :copy="t.dedup">
+        <a
+          class="detail-link"
+          :href="withBase((en ? '/en' : '') + '/guides/playlist-deduplication')"
+          >{{ en ? 'How to deduplicate a playlist' : '查看歌单去重步骤' }}</a
+        >
+      </HomeStudy>
+      <section id="decks" class="deck-story">
+        <div class="site-width story">
+          <div class="story-wide-head">
             <div>
-              <dt>{{ c.finale.formatsTitle }}</dt>
-              <dd class="h-specs-formats">{{ c.finale.formats }}</dd>
+              <div class="story-label"><span class="cue-mark cue-1">B</span>{{ t.steps[1] }}</div>
+              <h2>{{ t.decks.title }}</h2>
             </div>
-            <div>
-              <dt>{{ c.finale.upgradeTitle }}</dt>
-              <dd v-for="item in c.finale.upgrade" :key="item">{{ item }}</dd>
+            <p>{{ t.decks.body }}</p>
+          </div>
+          <figure ref="deckEl" class="deck-frame">
+            <div class="deck-live">
+              <DemoViewport v-if="deckReady" :width="1100" :height="372"><Decks /></DemoViewport>
+            </div>
+            <figcaption>
+              <strong>{{ t.decks.label }}</strong
+              ><span>{{ t.decks.note }}</span>
+            </figcaption>
+          </figure>
+          <dl class="deck-notes">
+            <div v-for="[term, detail] in t.deckNotes" :key="term">
+              <dt>{{ term }}</dt>
+              <dd>{{ detail }}</dd>
             </div>
           </dl>
         </div>
-      </div>
-    </section>
-
-    <footer class="h-footer">
-      <div class="h-container h-footer-inner">
-        <span>© 2026 Track Studio · {{ c.footer.license }}</span>
-        <span class="h-footer-links">
-          <a :href="withBase(isEn ? '/en/features' : '/features')">{{ c.footer.features }}</a>
-          <a href="https://github.com/coderDJing/Track-Studio" target="_blank" rel="noopener"
-            >GitHub</a
-          >
-        </span>
-      </div>
+      </section>
+      <section id="mixtape" class="site-width story mix-story">
+        <div class="story-copy">
+          <div class="story-label"><span class="cue-mark cue-2">C</span>{{ t.steps[2] }}</div>
+          <h2>{{ t.set.title }}</h2>
+          <p>{{ t.set.body }}</p>
+          <dl class="mix-notes">
+            <div v-for="[term, detail] in t.mixNotes" :key="term">
+              <dt>{{ term }}</dt>
+              <dd>{{ detail }}</dd>
+            </div>
+          </dl>
+          <a class="detail-link" :href="featureUrl(t.mixAnchor)">{{ t.set.link }}</a>
+        </div>
+        <a
+          class="mix-image"
+          :href="mixImage"
+          target="_blank"
+          rel="noopener"
+          :aria-label="t.original + ' · Mixtape'"
+          ><img :src="mixImage" :alt="t.heroAlt[1]" width="2400" height="1440" loading="lazy"
+        /></a>
+      </section>
+      <HomeStudy kind="stem" :copy="t.stem" />
+      <section id="sources" class="connections">
+        <div class="site-width story">
+          <div class="story-wide-head">
+            <div>
+              <div class="story-label">
+                <span class="cue-mark cue-3">D</span>{{ en ? 'Libraries' : '外部曲库' }}
+              </div>
+              <h2>{{ t.explore }}</h2>
+            </div>
+            <a class="detail-link" :href="featureUrl()">{{ t.all }}</a>
+          </div>
+          <div class="library-links">
+            <a v-for="item in t.integrations" :key="item[0]" :href="featureUrl(item[2])"
+              ><h3>{{ item[0] }}</h3>
+              <p>{{ item[1] }}</p></a
+            >
+          </div>
+        </div>
+      </section>
+      <HomeStudy kind="usb" :copy="t.usb">
+        <a class="detail-link" :href="withBase((en ? '/en' : '') + '/guides/rekordbox-usb')">{{
+          en ? 'How to import a rekordbox USB playlist' : '查看 rekordbox U 盘歌单导入步骤'
+        }}</a>
+      </HomeStudy>
+      <section class="connections">
+        <div class="site-width story">
+          <div class="story-wide-head">
+            <h2>{{ t.cloudTitle }}</h2>
+          </div>
+          <div class="library-links">
+            <a v-for="item in t.cloud" :key="item[0]" :href="featureUrl(item[2])"
+              ><h3>{{ item[0] }}</h3>
+              <p>{{ item[1] }}</p></a
+            >
+          </div>
+        </div>
+      </section>
+      <section id="download" class="site-width install">
+        <div>
+          <h2>{{ t.finale }}</h2>
+          <p>{{ t.support }}</p>
+        </div>
+        <DownloadButtons :windows-label="t.win" :mac-label="t.mac" :other-prefix="t.or" />
+      </section>
+      <MusicCredits :en="en" />
+    </main>
+    <footer class="site-width site-footer">
+      <span>© 2026 Track Studio · {{ t.license }}</span
+      ><a href="https://github.com/coderDJing/Track-Studio" rel="noopener" target="_blank"
+        >GitHub</a
+      >
     </footer>
   </div>
 </template>
-
 <style lang="scss">
 @use './app/appScope.scss';
 </style>

@@ -1,6 +1,6 @@
 ---
-title: Features & Workflow Guide
-description: Explore Track Studio's real file management, library health checks, NetEase Cloud Music, iCloud Drive on macOS, dual-deck auditioning, four-lane Mixtapes, stems, and sync.
+title: DJ Library, Dual Decks & Mixtape Features
+description: Explore playlist deduplication, BPM and beatgrids, dual-deck Beat Sync, four-lane Mixtapes, and library integration with rekordbox, Serato, and Traktor.
 ---
 
 # Track Studio Features
@@ -25,6 +25,8 @@ A detailed reference for Track Studio’s library, playback, analysis, and prepa
 - **Portable library state**: Library data can be moved with the music collection for use across devices.
 
 ## Deduplication, Analysis, And Metadata
+
+When the same recording has different tags or cover art, see [how to find duplicate audio in a DJ playlist](./guides/playlist-deduplication.md).
 
 - **Song deduplication**: Detect duplicate tracks by content hash or whole-file hash. Content hash mode ignores metadata differences such as cover art, title, and artist.
 - **Playlist fingerprint deduplication**: Analyze a playlist and move duplicates to the recycle bin in one workflow.
@@ -78,6 +80,8 @@ A detailed reference for Track Studio’s library, playback, analysis, and prepa
 - **Analysis isolation**: Recording-library files are excluded from normal background analysis candidates so fresh recordings do not steal resources from library work.
 
 ## Rekordbox Desktop And USB Library Integration
+
+To bring tracks from a gig back into your local collection, see [how to import tracks and cues from a rekordbox USB drive](./guides/rekordbox-usb.md).
 
 - **Local Rekordbox database browsing**: Read Rekordbox playlists directly without manually exporting XML first.
 - **Cue and Loop support**: Read Hot Cues, Memory Cues, and Loop data from Rekordbox desktop and USB libraries and preserve them when copying into local Track Studio libraries.

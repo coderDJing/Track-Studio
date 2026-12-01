@@ -1,109 +1,47 @@
-// 首屏双轨演示用的两首示范曲目：ISongInfo 字段、网格、Cue 与段落结构都按应用真实数据格式填，
-// 波形数据由 scripts/build_docs_hero_waveforms.ts 走应用分析链路生成（docs/public/assets/unified-waveforms）。
-import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
+import type { ISongInfo } from 'src/types/globals'
 import type { UnifiedDisplayWaveformDetailData } from '@shared/unifiedDisplayWaveform'
-import {
-  createSongBeatGridMapV2FromFixedGrid,
-  type SongBeatGridMapV2
-} from '@shared/songBeatGridMapV2'
-import {
-  HERO_BEATS_PER_BAR,
-  HERO_TRACKS,
-  resolveHeroBarSec,
-  resolveHeroDurationSec,
-  type HeroTrackSpec
-} from './demoTrackSpecs'
+import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+import captures from './desktopDecks.json'
 
-export const demoSongFilePath = (spec: HeroTrackSpec) => `demo://track-studio/${spec.id}.flac`
-
-const formatDuration = (sec: number) => {
-  const safe = Math.round(sec)
-  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`
+// build_docs_hero_waveforms.ts verifies both captures and strips local paths before packing.
+type CapturedDeck = {
+  id: string
+  waveformHash: string
+  durationSec: number
+  startSec: number
+  song: Pick<
+    ISongInfo,
+    | 'fileName'
+    | 'fileFormat'
+    | 'title'
+    | 'artist'
+    | 'duration'
+    | 'key'
+    | 'album'
+    | 'energyScore'
+    | 'songStructure'
+    | 'timeBasisOffsetMs'
+    | 'hotCues'
+    | 'memoryCues'
+  > & { beatGridMap: SongBeatGridMapV2 }
 }
 
-// 段落结构用应用的 legacy 结构格式（formatVersion 1），normalizeSongStructureAnalysis 能直接认
-const buildSongStructure = (spec: HeroTrackSpec) => {
-  const durationSec = resolveHeroDurationSec(spec)
-  const merged: { kind: string; startBar: number; endBar: number }[] = []
-  for (const section of spec.sections) {
-    const last = merged[merged.length - 1]
-    if (last && last.kind === section.kind && last.endBar === section.startBar) {
-      last.endBar = section.endBar
-    } else {
-      merged.push({ kind: section.kind, startBar: section.startBar, endBar: section.endBar })
-    }
+export const DEMO_TRACKS = (captures as CapturedDeck[]).map((track) => {
+  const song: ISongInfo = {
+    ...track.song,
+    filePath: `demo://track-studio/${track.id}/${track.song.fileName}`,
+    cover: null,
+    genre: undefined,
+    label: undefined,
+    bitrate: undefined,
+    container: track.song.fileFormat,
+    bpm: track.song.beatGridMap.clips[0].bpm
   }
-  return {
-    formatVersion: 1,
-    algorithmVersion: 1,
-    source: 'algorithmic',
-    durationSec,
-    bpm: spec.bpm,
-    firstBeatMs: 0,
-    barBeatOffset: 0,
-    phraseBars: 8,
-    sections: merged.map((section, index) => ({
-      startSec: resolveHeroBarSec(spec, section.startBar),
-      endSec: resolveHeroBarSec(spec, section.endBar),
-      startBar: section.startBar + 1,
-      endBar: section.endBar + 1,
-      phraseIndex: index,
-      kind: section.kind,
-      confidence: 0.72,
-      energy: 0.6,
-      low: 0.5,
-      high: 0.5,
-      novelty: 0.4
-    }))
-  }
-}
-
-const buildSong = (spec: HeroTrackSpec): ISongInfo => {
-  const durationSec = resolveHeroDurationSec(spec)
-  const hotCues: ISongHotCue[] = spec.hotCueBars.map((bar, slot) => ({
-    slot,
-    sec: resolveHeroBarSec(spec, bar)
-  }))
-  const memoryCues: ISongMemoryCue[] = spec.memoryCueBars.map((bar) => ({
-    sec: resolveHeroBarSec(spec, bar)
-  }))
-  const beatGridMap: SongBeatGridMapV2 | null = createSongBeatGridMapV2FromFixedGrid({
-    bpm: spec.bpm,
-    firstBeatMs: 0,
-    downbeatBeatOffset: 0,
-    source: 'analysis'
-  })
-  const song: Partial<ISongInfo> & Record<string, unknown> = {
-    filePath: demoSongFilePath(spec),
-    fileName: `${spec.title}.flac`,
-    fileFormat: 'FLAC',
-    title: spec.title,
-    artist: spec.artist,
-    album: 'Track Studio Demo',
-    duration: formatDuration(durationSec),
-    bpm: spec.bpm,
-    firstBeatMs: 0,
-    barBeatOffset: 0,
-    key: spec.keyText,
-    energyScore: spec.energy,
-    hotCues,
-    memoryCues,
-    beatGridMap: beatGridMap ?? undefined,
-    songStructure: buildSongStructure(spec)
-  }
-  return song as ISongInfo
-}
-
-export const DEMO_TRACKS = HERO_TRACKS.map((spec) => ({
-  spec,
-  song: buildSong(spec),
-  durationSec: resolveHeroDurationSec(spec),
-  startSec: resolveHeroBarSec(spec, spec.startBar),
-  beatSec: 60 / spec.bpm,
-  barSec: (60 / spec.bpm) * HERO_BEATS_PER_BAR
-}))
+  return { ...track, song, bpm: track.song.beatGridMap.clips[0].bpm }
+})
 
 type UnifiedManifestEntry = {
+  waveformHash: string
   file: string
   version: number
   parameterVersion: number
@@ -118,21 +56,26 @@ type UnifiedManifestEntry = {
 
 // 读回脚本原样打包的 unified display 数据
 export const loadDemoUnifiedWaveforms = async (baseUrl: string) => {
-  const res = await fetch(`${baseUrl}manifest.json`)
+  const revision = DEMO_TRACKS.map((track) => track.waveformHash).join('-')
+  const res = await fetch(`${baseUrl}manifest.json?v=${revision}`)
   if (!res.ok) throw new Error(`unified waveform manifest ${res.status}`)
   const manifest = (await res.json()) as Record<string, UnifiedManifestEntry>
   return Promise.all(
     DEMO_TRACKS.map(async (track) => {
-      const entry = manifest[track.spec.id]
-      if (!entry) throw new Error(`unified waveform ${track.spec.id} missing`)
-      const binRes = await fetch(`${baseUrl}${entry.file}`)
-      if (!binRes.ok) throw new Error(`unified waveform ${track.spec.id} ${binRes.status}`)
+      const entry = manifest[track.id]
+      if (entry?.waveformHash !== track.waveformHash)
+        throw new Error(`unified waveform ${track.id} does not match the track`)
+      const binRes = await fetch(`${baseUrl}${entry.file}?v=${track.waveformHash}`)
+      if (!binRes.ok) throw new Error(`unified waveform ${track.id} ${binRes.status}`)
       const bytes = new Uint8Array(await binRes.arrayBuffer())
+      if (bytes.length !== entry.lengths.reduce((sum, length) => sum + length, 0)) {
+        throw new Error(`Incomplete waveform data for ${track.id}`)
+      }
       const fields: Partial<Record<keyof UnifiedDisplayWaveformDetailData, Uint8Array>> = {}
       let offset = 0
       entry.fields.forEach((field, index) => {
         const length = entry.lengths[index] ?? 0
-        fields[field] = bytes.slice(offset, offset + length)
+        fields[field] = bytes.subarray(offset, offset + length)
         offset += length
       })
       const pick = (name: keyof UnifiedDisplayWaveformDetailData) => {

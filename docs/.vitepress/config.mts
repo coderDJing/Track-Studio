@@ -1,35 +1,53 @@
 import { defineConfig } from 'vitepress'
 import { appBridgeViteConfig } from './appBridge'
-import { buildSeoHead } from './seo'
+import { buildSeoHead, siteUrl } from './seo'
 
 export default defineConfig({
   title: 'Track Studio',
   description: 'Track Studio — DJ 音乐整理与演出准备工作站',
   base: '/Track-Studio/',
-  // 官网只做暗色，与应用暗色主题保持一致
-  appearance: 'force-dark',
+  appearance: true,
   // 首页直接渲染应用的真实组件，需要应用的别名与导入约定
   vite: appBridgeViteConfig,
   lastUpdated: true,
   cleanUrls: true,
-  sitemap: { hostname: 'https://coderdjing.github.io/Track-Studio/' },
-  transformHead: ({ page, title, description }) => buildSeoHead(page, title, description),
+  sitemap: { hostname: siteUrl },
+  transformPageData(page, { siteConfig }) {
+    // Route-owned tags are rendered in the initial HTML and updated on client navigation.
+    const file = page.relativePath
+    const counterpart = file.startsWith('en/') ? file.slice(3) : `en/${file}`
+    const hasTranslation = siteConfig.pages.includes(counterpart)
+    page.frontmatter.hasTranslation = hasTranslation
+    page.frontmatter.head = [
+      ...(page.frontmatter.head ?? []),
+      ...buildSeoHead(page, hasTranslation)
+    ]
+  },
 
   locales: {
     root: {
       label: '简体中文',
       lang: 'zh-CN',
-      title: 'Track Studio - DJ 音乐整理与演出准备工作站',
-      description:
-        '为 DJ 整理真实音频文件，浏览网易云曲库和 iCloud Drive（仅 macOS），双轨试听、编排 SET、制作四轨 Mixtape 和分离 Stem。支持 Windows 和 macOS。'
+      themeConfig: {
+        nav: [
+          { text: '首页', link: '/' },
+          { text: '完整功能', link: '/features' }
+        ],
+        outline: { label: '本页目录', level: 2 }
+      }
     },
     en: {
       label: 'English',
       lang: 'en-US',
       link: '/en/',
-      title: 'Track Studio - DJ Music Library & Set Preparation',
+      themeConfig: {
+        nav: [
+          { text: 'Home', link: '/en/' },
+          { text: 'Features', link: '/en/features' }
+        ]
+      },
       description:
-        'Organize real audio files, browse NetEase Cloud Music and iCloud Drive (macOS), audition on two decks, prepare SET playlists, build four-lane Mixtapes, and separate stems. For Windows and macOS.'
+        'Track Studio is a DJ library and set preparation workspace for Windows and macOS.'
     }
   },
 
@@ -40,15 +58,6 @@ export default defineConfig({
 
   head: [
     ['link', { rel: 'icon', href: '/Track-Studio/assets/icon.webp' }],
-    ['meta', { name: 'theme-color', content: '#181818' }],
-    ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
-    ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
-    [
-      'link',
-      {
-        href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap',
-        rel: 'stylesheet'
-      }
-    ]
+    ['meta', { name: 'color-scheme', content: 'light dark' }]
   ]
 })

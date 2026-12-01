@@ -45,7 +45,7 @@ export const HERO_BEATS_PER_BAR = 4
 export const HERO_TRACKS: HeroTrackSpec[] = [
   {
     id: 'deck-a',
-    title: 'Night Shift',
+    title: 'Demo A',
     artist: 'Track Studio Demo',
     bpm: 128,
     bars: 64,

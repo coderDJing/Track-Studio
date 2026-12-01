@@ -1,58 +1,10 @@
-/* 全站基础：官网只做暗色，颜色与应用暗色主题一致；首页组件样式在 home.css */
-
-html,
-body {
-  margin: 0;
-  padding: 0;
-  background-color: #181818 !important;
-  color: #cccccc !important;
-  color-scheme: dark;
-}
-
 html {
   scroll-behavior: smooth;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
-
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+.home-root section[id] {
+  scroll-margin-top: var(--rail-offset, 82px);
 }
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
-  background-clip: content-box;
-}
-
-/* 首页使用 layout: false，这里只隐藏 VitePress 默认外壳 */
-.VPNav,
-.VPLocalNav,
-.VPSidebar,
-.VPCopyright,
-.VPFooter {
-  display: none !important;
-}
-
-.VPContent {
-  padding: 0 !important;
-  max-width: none !important;
-}
-
-/* Mixtape 原版窗口样式会锁定 body / #app；首页需要让整份文档自然滚动。 */
-body:has(.home-root),
-body:has(.home-root) #app {
-  height: auto;
-  min-height: 100vh;
-  overflow: visible;
-}
-
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

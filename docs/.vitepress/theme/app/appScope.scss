@@ -31,6 +31,23 @@
   --accent: #0078d4;
   --scrollbar: rgba(255, 255, 255, 0.2);
   --songlist-icon-filter: invert(0%);
+  &.theme-light {
+    --bg: #f7f7f7;
+    --bg-elev: #fff;
+    --waveform-bg: #d9dee6;
+    --waveform-bg-elev: #cfd6df;
+    --waveform-playhead-needle: rgba(15, 23, 42, 0.92);
+    --waveform-playhead-veil: rgba(15, 23, 42, 0.12);
+    --song-list-waveform-playhead: rgba(15, 23, 42, 0.96);
+    --song-list-file-missing: #a34736;
+    --text: #1f1f1f;
+    --text-weak: #3c3c3c;
+    --sidebar-icon-opacity: 0.68;
+    --border: #d9d9d9;
+    --hover: #e0e0e0;
+    --scrollbar: rgba(0, 0, 0, 0.2);
+    --songlist-icon-filter: invert(88%);
+  }
   position: relative;
   color: var(--text);
   background: var(--bg);

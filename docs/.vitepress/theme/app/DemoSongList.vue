@@ -4,14 +4,14 @@
 // 波形预览走应用自己的 waveform-list-preview-cache:batch 通道与列表预览 worker 绘制。
 // 演示：选中行逐首下移，模拟用键盘一首首过歌。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { withBase } from 'vitepress'
+import { useData, withBase } from 'vitepress'
 import SongListHeader from '@renderer/pages/modules/songsArea/SongListHeader.vue'
 import SongListRows from '@renderer/pages/modules/songsArea/SongListRows.vue'
 import { buildSongsAreaDefaultColumns } from '@renderer/pages/modules/songsArea/composables/useSongsAreaColumns'
 import ascendingOrder from '@renderer/assets/ascending-order.svg?url'
 import descendingOrder from '@renderer/assets/descending-order.svg?url'
 import { t } from '@renderer/utils/translate'
-import type { ISongsAreaColumn } from 'src/types/globals'
+import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 import {
   DEMO_EXTERNAL_SONGS,
   DEMO_LIBRARY_SONGS,
@@ -28,6 +28,8 @@ const props = withDefaults(
     // 选中行自动下移的间隔
     stepMs?: number
     sourceKind?: 'local' | 'external' | 'player'
+    playlist?: ISongInfo[]
+    selection?: string
   }>(),
   { columnKeys: undefined, stepMs: 1800, sourceKind: 'local' }
 )
@@ -43,14 +45,22 @@ const totalWidth = computed(() =>
   visibleColumns.value.reduce((sum, column) => sum + (column.width || 0), 0)
 )
 
-const songs =
-  props.sourceKind === 'external'
-    ? DEMO_EXTERNAL_SONGS
-    : props.sourceKind === 'player'
-      ? DEMO_PLAYER_SONGS
-      : DEMO_LIBRARY_SONGS
+const { isDark } = useData()
+const emit = defineEmits<{ select: [filePath: string] }>()
+const songs = computed(
+  () =>
+    props.playlist ??
+    (props.sourceKind === 'external'
+      ? DEMO_EXTERNAL_SONGS
+      : props.sourceKind === 'player'
+        ? DEMO_PLAYER_SONGS
+        : DEMO_LIBRARY_SONGS)
+)
 const cursor = ref(0)
-const selectedFilePaths = computed(() => [songs[cursor.value].filePath])
+const selectedFilePaths = computed(() => {
+  const path = props.selection ?? songs.value[cursor.value]?.filePath
+  return path ? [path] : []
+})
 const ready = ref(false)
 const scrollRef = ref<HTMLDivElement | null>(null)
 const rootRef = ref<HTMLDivElement | null>(null)
@@ -58,10 +68,10 @@ let timer: ReturnType<typeof setInterval> | null = null
 let intersectionObserver: IntersectionObserver | null = null
 
 const start = () => {
-  if (props.sourceKind === 'player') return
+  if (props.playlist || props.sourceKind === 'player') return
   if (timer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   timer = setInterval(() => {
-    cursor.value = (cursor.value + 1) % songs.length
+    cursor.value = (cursor.value + 1) % songs.value.length
   }, props.stepMs)
 }
 const stop = () => {
@@ -90,7 +100,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="frkb-app theme-dark demo-song-list">
+  <div ref="rootRef" class="frkb-app demo-song-list" :class="isDark ? 'theme-dark' : 'theme-light'">
     <div ref="scrollRef" class="demo-song-list__scroll">
       <SongListHeader
         :columns="columns"
@@ -104,15 +114,16 @@ onUnmounted(() => {
         :songs="songs"
         :visible-columns="visibleColumns"
         :selected-song-file-paths="selectedFilePaths"
-        :playing-song-file-path="songs[cursor].filePath"
+        :playing-song-file-path="playlist ? '' : selectedFilePaths[0]"
         :total-width="totalWidth"
         :source-library-name="sourceKind === 'external' ? 'PioneerDeviceLibrary' : 'FilterLibrary'"
         :source-song-list-u-u-i-d="
-          sourceKind === 'external' ? 'demo-rekordbox-usb' : 'demo-beatport-weekly'
+          sourceKind === 'external' ? 'demo-rekordbox-usb' : 'dance-selections'
         "
         :scroll-host-element="scrollRef"
         song-list-root-dir=""
         :enable-cover-thumbnails="false"
+        @song-click="(_event, song) => emit('select', song.filePath)"
       />
     </div>
   </div>

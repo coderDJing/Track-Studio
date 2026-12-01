@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // Rekordbox 本机 / U 盘、Serato 和 Traktor 来源栏与歌曲列表直接使用应用组件。
 import { onMounted, onUnmounted, ref } from 'vue'
+import { useData } from 'vitepress'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import LibrarySelectArea from '@renderer/pages/modules/librarySelectArea.vue'
 import DemoSongList from './DemoSongList.vue'
 
+const { isDark } = useData()
 const runtime = useRuntimeStore()
 const rootRef = ref<HTMLDivElement | null>(null)
 let observer: IntersectionObserver | null = null
@@ -35,12 +37,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="frkb-app theme-dark demo-external">
+  <div ref="rootRef" :class="isDark ? 'theme-dark' : 'theme-light'" class="frkb-app demo-external">
     <LibrarySelectArea contain-scroll />
     <div class="demo-external__songs">
       <DemoSongList
         source-kind="external"
-        :column-keys="['waveform', 'title', 'artist', 'bpm', 'key', 'format']"
+        :column-keys="['waveformPreview', 'title', 'artist', 'bpm', 'key', 'format']"
       />
     </div>
   </div>

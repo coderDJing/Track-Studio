@@ -1,9 +1,10 @@
 {
   "deck-a": {
     "file": "deck-a.bin",
+    "waveformHash": "5c314274aed5bad8",
     "version": 1,
     "parameterVersion": 3,
-    "duration": 120,
+    "duration": 365.6249886621315,
     "sampleRate": 44100,
     "detailRate": 1200,
     "overviewRate": 32,
@@ -21,13 +22,16 @@
       "body",
       "overviewHeight"
     ],
-    "lengths": [144000, 144000, 144000, 144000, 144000, 144000, 144000, 144000, 144000, 36000, 3840]
+    "lengths": [
+      438750, 438750, 438750, 438750, 438750, 438750, 438750, 438750, 438750, 109688, 11700
+    ]
   },
   "deck-b": {
     "file": "deck-b.bin",
+    "waveformHash": "6514292a08d7eea0",
     "version": 1,
     "parameterVersion": 3,
-    "duration": 120,
+    "duration": 166,
     "sampleRate": 44100,
     "detailRate": 1200,
     "overviewRate": 32,
@@ -45,6 +49,6 @@
       "body",
       "overviewHeight"
     ],
-    "lengths": [144000, 144000, 144000, 144000, 144000, 144000, 144000, 144000, 144000, 36000, 3840]
+    "lengths": [199200, 199200, 199200, 199200, 199200, 199200, 199200, 199200, 199200, 49800, 5312]
   }
 }

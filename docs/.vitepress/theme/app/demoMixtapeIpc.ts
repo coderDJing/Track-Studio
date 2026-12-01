@@ -1,25 +1,18 @@
 // Mixtape 章节演示用的 IPC 数据：按主进程 mixtape:list 的返回格式给一个 4 首歌的 EQ 模式项目，
 // 时间线、包络、静音段、Loop 都写在每首歌的 infoJson 里，由应用原版 parseSnapshot 解析。
-import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
-import { HERO_TRACKS, resolveHeroBarSec, resolveHeroDurationSec } from './demoTrackSpecs'
+import { DEMO_TRACKS } from './demoSongs'
 import { registerDemoIpcHandler } from './demoIpc'
-import { demoSongFilePath } from './demoSongs'
 
 export const DEMO_MIXTAPE_PLAYLIST_ID = 'demo-mixtape'
 
 // 两首示范曲交替四次：A(0) → B → A → B，每首与上一首重叠 16 小节做过渡
 const buildItems = () => {
-  const [deckA, deckB] = HERO_TRACKS
+  const [deckA, deckB] = DEMO_TRACKS
   const order = [deckA, deckB, deckA, deckB]
   let startSec = 0
-  return order.map((spec, index) => {
-    const durationSec = resolveHeroDurationSec(spec)
-    const overlapSec = resolveHeroBarSec(spec, 16)
-    const beatGridMap = createSongBeatGridMapV2FromFixedGrid({
-      bpm: spec.bpm,
-      firstBeatMs: 0,
-      downbeatBeatOffset: 0
-    })
+  return order.map(({ song, durationSec, bpm }, index) => {
+    const barSec = (60 / bpm) * 4
+    const overlapSec = 16 * barSec
     const fadeIn = index > 0
     const fadeOut = index < order.length - 1
     // 音量包络：入场淡入、出场淡出（应用的包络点 gain 必须 > 0，最低用 0.0001 ≈ 静音）
@@ -40,28 +33,26 @@ const buildItems = () => {
         ]
       : undefined
     const info = {
-      title: spec.title,
-      artist: spec.artist,
-      duration: `${Math.floor(durationSec / 60)}:${String(Math.round(durationSec % 60)).padStart(2, '0')}`,
+      title: song.title,
+      artist: song.artist,
+      duration: song.duration,
       durationSec,
-      key: spec.keyText,
-      originalBpm: spec.bpm,
-      gridBaseBpm: spec.bpm,
+      key: song.key,
+      originalBpm: bpm,
+      gridBaseBpm: bpm,
       masterTempo: true,
       startSec,
       laneIndex: index % 2,
       volumeEnvelope,
       lowEnvelope,
       volumeMuteSegments:
-        index === 1
-          ? [{ startSec: resolveHeroBarSec(spec, 40), endSec: resolveHeroBarSec(spec, 44) }]
-          : undefined,
+        index === 1 ? [{ startSec: barSec * 40, endSec: barSec * 44 }] : undefined,
       loopSegments:
         index === 2
           ? [
               {
-                startSec: resolveHeroBarSec(spec, 32),
-                endSec: resolveHeroBarSec(spec, 36),
+                startSec: barSec * 32,
+                endSec: barSec * 36,
                 repeatCount: 1
               }
             ]
@@ -70,17 +61,17 @@ const buildItems = () => {
     startSec += durationSec - overlapSec
     return {
       id: `demo-mixtape-${index + 1}`,
-      filePath: demoSongFilePath(spec),
+      filePath: song.filePath,
       mixOrder: index + 1,
       originPlaylistUuid: null,
       originPathSnapshot: '精选库 / Peak Time',
       infoJson: JSON.stringify(info),
-      canonicalGrid: { beatGridMap: beatGridMap ?? undefined, timeBasisOffsetMs: 0 }
+      canonicalGrid: { beatGridMap: song.beatGridMap, timeBasisOffsetMs: song.timeBasisOffsetMs }
     }
   })
 }
 
-// 时间线挂载后会预解码每首歌以便播放。示范曲是 .flac：应用判定可由浏览器直接解码，会 fetch
+// 时间线挂载后会预解码每首歌。浏览器能直接解码的格式会请求
 // frkb-preview:// 地址（官网没有这个协议，已在 demoIpc 的 fetch 替身里改指向静音 WAV）；
 // 其他格式走 IPC 解码，这里按主进程返回格式给一段 0.1 秒静音 PCM
 registerDemoIpcHandler('mixtape:decode-for-transport', () => {

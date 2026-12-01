@@ -5,12 +5,14 @@
 // HorizontalBrowseDeckControlRow / HorizontalBrowseFaderPanel / HorizontalBrowseModeShellWaveformStack。
 // 真实 ModeShell 依赖主进程音频传输，这里换成 useDemoHorizontalShellModel 提供的演示状态。
 import { onMounted, onUnmounted, ref } from 'vue'
+import { useData } from 'vitepress'
 import HorizontalBrowseDeckControlRow from '@renderer/components/HorizontalBrowseDeckControlRow.vue'
 import HorizontalBrowseFaderPanel from '@renderer/components/HorizontalBrowseFaderPanel.vue'
 import HorizontalBrowseModeShellWaveformStack from '@renderer/components/HorizontalBrowseModeShellWaveformStack.vue'
 import { useDemoHorizontalShellModel } from './useDemoHorizontalShellModel'
 
 const demo = useDemoHorizontalShellModel()
+const { isDark } = useData()
 const rootRef = ref<HTMLDivElement | null>(null)
 const faderControlsExpanded = ref(false)
 let intersectionObserver: IntersectionObserver | null = null
@@ -31,12 +33,19 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="frkb-app theme-dark demo-shell-host">
-    <div class="horizontal-shell" :class="{ 'is-fader-controls-expanded': faderControlsExpanded }">
+  <div
+    ref="rootRef"
+    class="frkb-app demo-shell-host"
+    :class="isDark ? 'theme-dark' : 'theme-light'"
+  >
+    <div
+      class="horizontal-shell"
+      :class="{ 'is-light-theme': !isDark, 'is-fader-controls-expanded': faderControlsExpanded }"
+    >
       <div class="controls">
         <HorizontalBrowseDeckControlRow
           deck="top"
-          :playing="demo.playing.value"
+          :playing="demo.playing.top"
           :decoding="false"
           :pending-play="false"
           :pending-cue="false"
@@ -45,19 +54,22 @@ onUnmounted(() => {
           :bands="demo.deckBandState.top"
           :song-present="true"
           :show-cue="true"
-          :cue-monitor-enabled="false"
-          @play-toggle="demo.togglePlay"
+          :cue-monitor-enabled="demo.cueMonitor.top"
+          @play-toggle="demo.togglePlay('top')"
+          @toggle-band="demo.toggleBand"
+          @toggle-cue-monitor="demo.cueMonitor.top = !demo.cueMonitor.top"
         />
         <HorizontalBrowseFaderPanel
           v-model:expanded="faderControlsExpanded"
           :native-transport="demo.faderTransport"
           :main-window-volume="1"
-          :transport-sync-enabled="true"
+          :transport-sync-enabled="demo.linked.value"
+          @toggle-transport-sync="demo.toggleLink"
           :transport-sync-disabled="false"
         />
         <HorizontalBrowseDeckControlRow
           deck="bottom"
-          :playing="demo.playing.value"
+          :playing="demo.playing.bottom"
           :decoding="false"
           :pending-play="false"
           :pending-cue="false"
@@ -66,8 +78,10 @@ onUnmounted(() => {
           :bands="demo.deckBandState.bottom"
           :song-present="true"
           :show-cue="true"
-          :cue-monitor-enabled="false"
-          @play-toggle="demo.togglePlay"
+          :cue-monitor-enabled="demo.cueMonitor.bottom"
+          @play-toggle="demo.togglePlay('bottom')"
+          @toggle-band="demo.toggleBand"
+          @toggle-cue-monitor="demo.cueMonitor.bottom = !demo.cueMonitor.bottom"
         />
       </div>
       <HorizontalBrowseModeShellWaveformStack :model="demo.model" />
@@ -83,10 +97,6 @@ onUnmounted(() => {
   --horizontal-browse-shell-height: 372px;
   --horizontal-browse-side-panel-width: calc((372px - 1px) / 2);
   height: 372px;
-
-  :deep(.fader-panel .fader) {
-    pointer-events: none;
-  }
 }
 
 @media (max-width: 700px) {

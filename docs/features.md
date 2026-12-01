@@ -1,6 +1,6 @@
 ---
-title: 功能清单与使用说明
-description: 了解 Track Studio 的真实文件管理、曲库体检、网易云曲库、macOS iCloud Drive、双轨试听、四轨 Mixtape、Stem 分轨与同步功能。
+title: DJ 曲库管理、双轨试听与 Mixtape 功能指南
+description: 查看 Track Studio 各项工具的用法，包括歌单指纹去重、BPM 与节拍网格、双轨 Beat Sync、四轨 Mixtape，以及与 rekordbox、Serato 和 Traktor 曲库的集成。
 ---
 
 # Track Studio 功能说明
@@ -25,6 +25,8 @@ description: 了解 Track Studio 的真实文件管理、曲库体检、网易�
 - **便携库状态**：数据库可以跟随音乐收藏一起迁移，适合在不同设备之间携带。
 
 ## 去重、分析与元数据
+
+同一段音频可能有不同的文件名和封面。参见[如何按音频内容给 DJ 歌单去重](./guides/playlist-deduplication.md)。
 
 - **歌曲查重**：支持内容哈希和整文件哈希两种模式。内容哈希可忽略封面、标题、艺术家等元信息差异，识别真正重复的音频内容。
 - **歌单指纹去重**：对单个歌单一键分析，将重复曲目移入回收站。
@@ -78,6 +80,8 @@ description: 了解 Track Studio 的真实文件管理、曲库体检、网易�
 - **分析隔离**：录音库文件不会被当作普通后台分析候选，避免刚录完就抢占整理任务资源。
 
 ## Rekordbox 本机与 U 盘曲库集成
+
+要把演出盘里的曲目整理回本地，参见[从 rekordbox U 盘导入曲目并保留 Cue](./guides/rekordbox-usb.md)。
 
 - **本机 Rekordbox 读取**：直接读取本机 Rekordbox 数据库和歌单，无需先手动导出 XML。
 - **Cue 与 Loop 支持**：可从 Rekordbox 本机库与 U 盘曲库读取 Hot Cue、Memory Cue 与 Loop，并在复制到 Track Studio 本地库时保留。

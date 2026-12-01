@@ -1,0 +1,302 @@
+[
+  {
+    "id": "deck-a",
+    "waveformHash": "5c314274aed5bad8",
+    "durationSec": 365.6249886621315,
+    "startSec": 52.522718,
+    "song": {
+      "fileName": "EDM Detection Mode.mp3",
+      "fileFormat": "MP3",
+      "title": "EDM Detection Mode",
+      "artist": "Kevin MacLeod",
+      "album": "Royalty-Free",
+      "duration": "06:06",
+      "key": "Cm",
+      "energyScore": 69,
+      "timeBasisOffsetMs": 23.968,
+      "beatGridMap": {
+        "version": 2,
+        "source": "analysis",
+        "clips": [
+          {
+            "startSec": 0,
+            "anchorSec": 0.022718,
+            "bpm": 128,
+            "downbeatBeatOffset": 0
+          }
+        ],
+        "signature": "sbgm_04990a08"
+      },
+      "songStructure": {
+        "formatVersion": 2,
+        "algorithmVersion": 32,
+        "source": "algorithmic",
+        "durationSec": 365.625,
+        "beatGridSignature": "sbgm_04990a08",
+        "sections": [
+          {
+            "startSec": 0,
+            "endSec": 15.023,
+            "startDownbeatOrdinal": 0,
+            "endDownbeatOrdinal": 8,
+            "kind": "intro",
+            "confidence": 0.75,
+            "energy": 0.302,
+            "low": 0.237,
+            "high": 0.082,
+            "novelty": 0.367
+          },
+          {
+            "startSec": 15.023,
+            "endSec": 30.023,
+            "startDownbeatOrdinal": 8,
+            "endDownbeatOrdinal": 16,
+            "kind": "groove",
+            "confidence": 0.66,
+            "energy": 0.421,
+            "low": 0.461,
+            "high": 0.072,
+            "novelty": 0.367
+          },
+          {
+            "startSec": 30.023,
+            "endSec": 45.023,
+            "startDownbeatOrdinal": 16,
+            "endDownbeatOrdinal": 24,
+            "kind": "breakdown",
+            "confidence": 0.563,
+            "energy": 0.401,
+            "low": 0.443,
+            "high": 0.089,
+            "novelty": 0.241
+          },
+          {
+            "startSec": 45.023,
+            "endSec": 106.898,
+            "startDownbeatOrdinal": 24,
+            "endDownbeatOrdinal": 57,
+            "kind": "drop",
+            "confidence": 0.495,
+            "energy": 0.469,
+            "low": 0.53,
+            "high": 0.157,
+            "novelty": 0.519
+          },
+          {
+            "startSec": 106.898,
+            "endSec": 120.023,
+            "startDownbeatOrdinal": 57,
+            "endDownbeatOrdinal": 64,
+            "kind": "breakdown",
+            "confidence": 0.903,
+            "energy": 0.178,
+            "low": 0.044,
+            "high": 0.227,
+            "novelty": 0.519
+          },
+          {
+            "startSec": 120.023,
+            "endSec": 135.023,
+            "startDownbeatOrdinal": 64,
+            "endDownbeatOrdinal": 72,
+            "kind": "build",
+            "confidence": 0.56,
+            "energy": 0.258,
+            "low": 0.039,
+            "high": 0.268,
+            "novelty": 0.714
+          },
+          {
+            "startSec": 135.023,
+            "endSec": 178.148,
+            "startDownbeatOrdinal": 72,
+            "endDownbeatOrdinal": 95,
+            "kind": "drop",
+            "confidence": 0.642,
+            "energy": 0.48,
+            "low": 0.526,
+            "high": 0.179,
+            "novelty": 0.714
+          },
+          {
+            "startSec": 178.148,
+            "endSec": 200.648,
+            "startDownbeatOrdinal": 95,
+            "endDownbeatOrdinal": 107,
+            "kind": "breakdown",
+            "confidence": 0.565,
+            "energy": 0.427,
+            "low": 0.456,
+            "high": 0.125,
+            "novelty": 0.319
+          },
+          {
+            "startSec": 200.648,
+            "endSec": 365.625,
+            "startDownbeatOrdinal": 107,
+            "endDownbeatOrdinal": 195,
+            "kind": "drop",
+            "confidence": 0.505,
+            "energy": 0.448,
+            "low": 0.493,
+            "high": 0.137,
+            "novelty": 0.148
+          }
+        ]
+      },
+      "hotCues": [
+        {
+          "slot": 0,
+          "sec": 15.023,
+          "label": "A",
+          "isLoop": false
+        },
+        {
+          "slot": 1,
+          "sec": 45.023,
+          "label": "B",
+          "isLoop": false
+        },
+        {
+          "slot": 2,
+          "sec": 178.148,
+          "label": "C",
+          "isLoop": false
+        }
+      ],
+      "memoryCues": []
+    }
+  },
+  {
+    "id": "deck-b",
+    "waveformHash": "6514292a08d7eea0",
+    "durationSec": 166,
+    "startSec": 100.023968,
+    "song": {
+      "fileName": "Electrodoodle.mp3",
+      "fileFormat": "MP3",
+      "title": "Electrodoodle",
+      "artist": "Kevin MacLeod",
+      "album": "Royalty Free",
+      "duration": "02:46",
+      "key": "A",
+      "energyScore": 60,
+      "timeBasisOffsetMs": 23.968,
+      "beatGridMap": {
+        "version": 2,
+        "source": "analysis",
+        "clips": [
+          {
+            "startSec": 0,
+            "anchorSec": 0.023968,
+            "bpm": 120,
+            "downbeatBeatOffset": 0
+          }
+        ],
+        "signature": "sbgm_617a78a0"
+      },
+      "songStructure": {
+        "formatVersion": 2,
+        "algorithmVersion": 32,
+        "source": "algorithmic",
+        "durationSec": 166,
+        "beatGridSignature": "sbgm_617a78a0",
+        "sections": [
+          {
+            "startSec": 0,
+            "endSec": 24.024,
+            "startDownbeatOrdinal": 0,
+            "endDownbeatOrdinal": 12,
+            "kind": "intro",
+            "confidence": 0.68,
+            "energy": 0.518,
+            "low": 0.473,
+            "high": 0.094,
+            "novelty": 0.453
+          },
+          {
+            "startSec": 24.024,
+            "endSec": 64.024,
+            "startDownbeatOrdinal": 12,
+            "endDownbeatOrdinal": 32,
+            "kind": "groove",
+            "confidence": 0.463,
+            "energy": 0.513,
+            "low": 0.485,
+            "high": 0.101,
+            "novelty": 0.453
+          },
+          {
+            "startSec": 64.024,
+            "endSec": 86.024,
+            "startDownbeatOrdinal": 32,
+            "endDownbeatOrdinal": 43,
+            "kind": "breakdown",
+            "confidence": 0.657,
+            "energy": 0.469,
+            "low": 0.373,
+            "high": 0.193,
+            "novelty": 0.367
+          },
+          {
+            "startSec": 86.024,
+            "endSec": 120.024,
+            "startDownbeatOrdinal": 43,
+            "endDownbeatOrdinal": 60,
+            "kind": "drop",
+            "confidence": 0.446,
+            "energy": 0.512,
+            "low": 0.473,
+            "high": 0.09,
+            "novelty": 0.638
+          },
+          {
+            "startSec": 120.024,
+            "endSec": 130.024,
+            "startDownbeatOrdinal": 60,
+            "endDownbeatOrdinal": 65,
+            "kind": "breakdown",
+            "confidence": 0.935,
+            "energy": 0.349,
+            "low": 0.177,
+            "high": 0.073,
+            "novelty": 0.681
+          },
+          {
+            "startSec": 130.024,
+            "endSec": 166,
+            "startDownbeatOrdinal": 65,
+            "endDownbeatOrdinal": 83,
+            "kind": "drop",
+            "confidence": 0.583,
+            "energy": 0.553,
+            "low": 0.535,
+            "high": 0.151,
+            "novelty": 0.681
+          }
+        ]
+      },
+      "hotCues": [
+        {
+          "slot": 0,
+          "sec": 24.024,
+          "label": "A",
+          "isLoop": false
+        },
+        {
+          "slot": 1,
+          "sec": 86.024,
+          "label": "B",
+          "isLoop": false
+        },
+        {
+          "slot": 2,
+          "sec": 120.024,
+          "label": "C",
+          "isLoop": false
+        }
+      ],
+      "memoryCues": []
+    }
+  }
+]

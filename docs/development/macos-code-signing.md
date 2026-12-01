@@ -1,3 +1,7 @@
+---
+description: 配置 Track Studio 的 Developer ID 证书、Apple 公证凭据和 GitHub Secrets，并验证 macOS 安装包签名、公证结果与应用内更新。
+---
+
 # macOS 代码签名与 Apple 公证
 
 Track Studio 的 macOS 产物走 **Developer ID 直链分发 + Apple 公证**：用户在 GitHub Release

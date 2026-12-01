@@ -1,7 +1,6 @@
 // 官网首屏双轨演示的状态模型。
 // 应用里这些状态来自主进程音频传输（horizontalBrowseNativeTransport）和一串 composable；
 // 官网没有音频，这里提供同形状的演示值，交给应用原版的 HorizontalBrowseModeShellWaveformStack 渲染。
-// 行为约束：两轨同步按 128 BPM 播放、交叉推子固定居中、Deck A 为 Master、Deck B 开 Beat Sync。
 import { computed, reactive, ref } from 'vue'
 import { withBase } from 'vitepress'
 import type { ISongInfo } from 'src/types/globals'
@@ -16,6 +15,11 @@ import { resolveHorizontalBrowseDeckToolbarPresentation } from '@renderer/compos
 import { HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
 import { useHorizontalBrowseWaveformPresentationCoordinator } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationCoordinator'
 import { createEmptyHorizontalBrowseTransportSnapshot } from '@shared/horizontalBrowseTransport'
+import { isHarmonicMixCompatible } from '@shared/keyDisplay'
+import {
+  createSongBeatGridRuntimeV2,
+  resolveSongBeatGridV2RuntimeClipAtSec
+} from '@shared/songBeatGridMapV2'
 import { formatBpmDisplay } from '@renderer/utils/bpm'
 import { installDemoIpc, registerDemoUnifiedWaveform } from './demoIpc'
 import { DEMO_TRACKS, loadDemoUnifiedWaveforms } from './demoSongs'
@@ -42,17 +46,32 @@ export const useDemoHorizontalShellModel = () => {
     start: { top: positions.top, bottom: positions.bottom },
     anchors: { top: positions.top, bottom: positions.bottom }
   })
-  const playing = ref(false)
+  const linked = ref(true)
+  const requested = reactive({ top: false, bottom: false })
+  const playing = reactive({ top: false, bottom: false })
+  const cueMonitor = reactive({ top: false, bottom: false })
+  const affectedDecks = (deck: DeckKey) => (linked.value ? DECKS : [deck])
   const playbackSyncRevision = reactive<Record<DeckKey, number>>({ top: 0, bottom: 0 })
 
-  // 传输快照：Deck A 为 Master，两轨都开 Beat Sync
+  // 与实机首图共用曲目和起拍位置。下轨的速度由主轨 BPM 和本轨原始 BPM 决定。
   const transportState = reactive(createEmptyHorizontalBrowseTransportSnapshot())
   transportState.leaderDeck = 'top'
+  transportState.top.leader = true
+  transportState.top.bpm = topTrack.bpm
+  transportState.top.effectiveBpm = topTrack.bpm
+  transportState.top.playbackRate = 1
+  transportState.bottom.bpm = bottomTrack.bpm
+  transportState.bottom.effectiveBpm = topTrack.bpm
+  transportState.bottom.playbackRate = topTrack.bpm / bottomTrack.bpm
+  transportState.bottom.syncEnabled = true
+  transportState.bottom.syncLock = 'full'
+  const rate = (deck: DeckKey) => transportState[deck].playbackRate
+  const other = (deck: DeckKey): DeckKey => (deck === 'top' ? 'bottom' : 'top')
   transportState.output.crossfaderValue = 0
   const faderTransport = {
     state: transportState,
-    setOutputState: async (_crossfaderValue: number, masterGain: number) => {
-      transportState.output.crossfaderValue = 0
+    setOutputState: async (crossfaderValue: number, masterGain: number) => {
+      transportState.output.crossfaderValue = crossfaderValue
       transportState.output.masterGain = masterGain
     }
   }
@@ -75,6 +94,12 @@ export const useDemoHorizontalShellModel = () => {
   )
   const waveformPresentation = useHorizontalBrowseWaveformPresentationCoordinator()
   const deckQuantizeEnabled = reactive<Record<DeckKey, boolean>>({ top: true, bottom: true })
+  const grids = {
+    top: createSongBeatGridRuntimeV2(topTrack.song.beatGridMap, topTrack.durationSec),
+    bottom: createSongBeatGridRuntimeV2(bottomTrack.song.beatGridMap, bottomTrack.durationSec)
+  }
+  const deckBpm = (deck: DeckKey) =>
+    resolveSongBeatGridV2RuntimeClipAtSec(grids[deck], positions[deck])?.bpm ?? null
   const deckSeekIntent = reactive<Record<DeckKey, { seconds: number; revision: number }>>({
     top: { seconds: topTrack.startSec, revision: 0 },
     bottom: { seconds: bottomTrack.startSec, revision: 0 }
@@ -112,13 +137,15 @@ export const useDemoHorizontalShellModel = () => {
     topDeckSong,
     bottomDeckSong,
     deckSyncState: transportState,
-    deckKeysHarmonicMatched: computed(() => false),
+    deckKeysHarmonicMatched: computed(() =>
+      isHarmonicMixCompatible(topTrack.song.key || '', bottomTrack.song.key || '')
+    ),
     topDeckVisibleCurrentSeconds: computed(() => positions.top),
     topDeckVisibleDurationSeconds: computed(() => topTrack.durationSec),
-    topDeckVisiblePlaying: computed(() => playing.value),
+    topDeckVisiblePlaying: computed(() => playing.top),
     bottomDeckRenderCurrentSeconds: computed(() => positions.bottom),
     bottomDeckDurationSeconds: computed(() => bottomTrack.durationSec),
-    bottomDeckUiPlaying: computed(() => playing.value),
+    bottomDeckUiPlaying: computed(() => playing.bottom),
     audioEdit,
     playbackRangeOverlay: computed(() => ({
       visible: false,
@@ -130,14 +157,14 @@ export const useDemoHorizontalShellModel = () => {
       setEndPercent: noop
     })),
     deckQuantizeEnabled,
-    topDeckWaveformPlaybackActive: computed(() => playing.value && !dragSession.active),
-    bottomDeckWaveformPlaybackActive: computed(() => playing.value && !dragSession.active),
-    topDeckPlaybackRate: computed(() => 1),
-    bottomDeckPlaybackRate: computed(() => 1),
+    topDeckWaveformPlaybackActive: computed(() => playing.top && !dragSession.active),
+    bottomDeckWaveformPlaybackActive: computed(() => playing.bottom && !dragSession.active),
+    topDeckPlaybackRate: computed(() => rate('top')),
+    bottomDeckPlaybackRate: computed(() => rate('bottom')),
     topDeckPlaybackSyncRevision: computed(() => playbackSyncRevision.top),
     bottomDeckPlaybackSyncRevision: computed(() => playbackSyncRevision.bottom),
-    topDeckGridBpm: computed(() => topTrack.spec.bpm),
-    bottomDeckGridBpm: computed(() => bottomTrack.spec.bpm),
+    topDeckGridBpm: computed(() => deckBpm('top')),
+    bottomDeckGridBpm: computed(() => deckBpm('bottom')),
     topDeckCuePointSeconds: ref(0),
     bottomDeckCuePointSeconds: ref(0),
     deckSeekIntent,
@@ -146,14 +173,14 @@ export const useDemoHorizontalShellModel = () => {
     gridEditMode: ref(false),
     waveformPresentation,
     isDeckHovered: () => false,
-    resolveDeckSyncUiEnabled: (deck: DeckKey) => deck === 'bottom',
+    resolveDeckSyncUiEnabled: (deck: DeckKey) => transportState[deck].syncEnabled,
     pendingMasterDeck: ref<DeckKey | null>(null),
     failedMasterDeck: ref<DeckKey | null>(null),
     pendingBeatSync: reactive<Record<DeckKey, boolean>>({ top: false, bottom: false }),
     resolveDeckToolbarState: (deck: DeckKey) =>
       resolveHorizontalBrowseDeckToolbarPresentation({
         toolbarState: toolbarStates[deck],
-        bpmInputValue: formatBpmDisplay(resolveTrack(deck).spec.bpm, ''),
+        bpmInputValue: formatBpmDisplay(transportState[deck].effectiveBpm, ''),
         loopBeatLabel: '8',
         loopActive: false,
         loopDisabled: false,
@@ -170,8 +197,8 @@ export const useDemoHorizontalShellModel = () => {
     handleRegionDragOver: noop,
     handleRegionDragLeave: noop,
     handleRegionDrop: noop,
-    triggerDeckBeatSync: asyncNoop,
-    toggleDeckMaster: asyncNoop,
+    triggerDeckBeatSync: async (deck: DeckKey) => toggleBeatSync(deck),
+    toggleDeckMaster: async (deck: DeckKey) => setMaster(deck),
     handleTopDeckEjectSong: noop,
     handleDeckEjectSong: noop,
     handleDeckPlayheadSeek: (deck: DeckKey, seconds: number) => seekLinkedDecks(deck, seconds),
@@ -199,7 +226,7 @@ export const useDemoHorizontalShellModel = () => {
     startDeckTempoNudge: noop,
     stopDeckTempoNudge: noop,
     openDeckMoveDialog: noop,
-    resolveDeckPlaybackRateForTransport: () => 1,
+    resolveDeckPlaybackRateForTransport: rate,
     resolveDeckWaveformGain: () => 1,
     isDeckWaveformDragging: () => dragSession.active,
     resolveDeckWaveformDragAnchorSec: (deck: DeckKey) =>
@@ -212,7 +239,14 @@ export const useDemoHorizontalShellModel = () => {
     ) => {
       toolbarStates[deck] = { ...value }
     },
-    handleDetailZoomChange: noop,
+    handleDetailZoomChange: (payload: Parameters<Model['handleDetailZoomChange']>[0]) => {
+      sharedDetailZoomState.value = {
+        value: payload.value,
+        anchorRatio: payload.anchorRatio,
+        sourceDirection: payload.sourceDirection,
+        revision: sharedDetailZoomState.value.revision + 1
+      }
+    },
     handleDeckRawWaveformDragStart: (deck: DeckKey) => startDrag(deck),
     handleDeckRawWaveformScrubPreview: (deck: DeckKey, payload: { anchorSec: number }) =>
       previewDrag(deck, payload.anchorSec),
@@ -233,8 +267,6 @@ export const useDemoHorizontalShellModel = () => {
   let lastTs = 0
   let visible = false
   let disposed = false
-  const reducedMotion =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   const seekDeck = (deck: DeckKey, seconds: number) => {
     positions[deck] = seconds
@@ -242,15 +274,73 @@ export const useDemoHorizontalShellModel = () => {
     playbackSyncRevision[deck] += 1
   }
 
-  const clampDeckSeconds = (deck: DeckKey, seconds: number) =>
-    Math.max(0, Math.min(resolveTrack(deck).durationSec - 4, seconds))
+  const endSec = (deck: DeckKey) => resolveTrack(deck).durationSec - 4
+  const setLock = (deck: DeckKey, enabled: boolean) => {
+    transportState[deck].syncEnabled = enabled
+    transportState[deck].syncLock = enabled ? 'full' : 'off'
+  }
 
-  const seekLinkedDecks = (deck: DeckKey, seconds: number) => {
-    const target = clampDeckSeconds(deck, seconds)
-    const delta = target - positions[deck]
-    DECKS.forEach((key) => {
-      seekDeck(key, clampDeckSeconds(key, positions[key] + delta))
-    })
+  const alignToDeck = (deck: DeckKey, reference: DeckKey) => {
+    const grid = resolveSongBeatGridV2RuntimeClipAtSec(grids[deck], positions[deck])
+    const master = resolveSongBeatGridV2RuntimeClipAtSec(grids[reference], positions[reference])
+    if (!grid || !master) return
+    const bar = 4 * grid.beatSec
+    const masterBeats =
+      (positions[reference] - master.anchorSec) / master.beatSec - master.downbeatBeatOffset
+    const phase = ((masterBeats % 4) + 4) % 4
+    const anchor = grid.anchorSec + (grid.downbeatBeatOffset + phase) * grid.beatSec
+    const nearestBar = Math.round((positions[deck] - anchor) / bar)
+    const inRange = Math.max(
+      Math.ceil(-anchor / bar),
+      Math.min(Math.floor((endSec(deck) - anchor) / bar), nearestBar)
+    )
+    seekDeck(deck, anchor + inRange * bar)
+  }
+
+  const setMaster = (deck: DeckKey) => {
+    const previous = other(deck)
+    if (transportState.leaderDeck === deck) return
+    const wasLocked = transportState[deck].syncEnabled
+    transportState.leaderDeck = deck
+    transportState[deck].leader = true
+    transportState[previous].leader = false
+    setLock(deck, false)
+    setLock(previous, wasLocked)
+  }
+
+  const toggleBeatSync = (deck: DeckKey) => {
+    if (transportState[deck].syncEnabled) {
+      // 与桌面传输一致，解除锁定后保留当前播放速度。
+      setLock(deck, false)
+      return
+    }
+    if (transportState.leaderDeck === deck) return
+    const reference = other(deck)
+    const sourceBpm = deckBpm(deck)
+    const masterBpm = deckBpm(reference)
+    if (!sourceBpm || !masterBpm) return
+    transportState[deck].effectiveBpm = masterBpm * rate(reference)
+    transportState[deck].playbackRate = transportState[deck].effectiveBpm / sourceBpm
+    alignToDeck(deck, reference)
+    setLock(deck, true)
+  }
+
+  // 在同一个输出时间轴上限制位移，然后换算成各自录音的秒数。
+  const movedPositions = (deck: DeckKey, seconds: number, start: Record<DeckKey, number>) => {
+    const keys = affectedDecks(deck)
+    const elapsed = (seconds - start[deck]) / rate(deck)
+    const minimum = Math.max(...keys.map((key) => -start[key] / rate(key)))
+    const maximum = Math.min(...keys.map((key) => (endSec(key) - start[key]) / rate(key)))
+    const delta = Math.max(minimum, Math.min(maximum, elapsed))
+    const next = { ...start }
+    for (const key of keys) next[key] += delta * rate(key)
+    return next
+  }
+
+  const seekLinkedDecks = (deck: DeckKey, seconds: number, start = positions) => {
+    const next = movedPositions(deck, seconds, start)
+    for (const key of affectedDecks(deck)) seekDeck(key, next[key])
+    if (!linked.value && transportState[deck].syncEnabled) alignToDeck(deck, other(deck))
     lastTs = 0
   }
 
@@ -261,57 +351,61 @@ export const useDemoHorizontalShellModel = () => {
       dragSession.start[key] = positions[key]
       dragSession.anchors[key] = positions[key]
     })
-    waveformPresentation.markDragPreview(deck, positions[deck], true, dragSession.anchors)
+    waveformPresentation.markDragPreview(deck, positions[deck], linked.value, dragSession.anchors)
   }
 
   const previewDrag = (deck: DeckKey, seconds: number) => {
     if (!dragSession.active || dragSession.source !== deck) return
-    const target = clampDeckSeconds(deck, seconds)
-    const delta = target - dragSession.start[deck]
-    DECKS.forEach((key) => {
-      dragSession.anchors[key] = clampDeckSeconds(key, dragSession.start[key] + delta)
-    })
-    waveformPresentation.markDragPreview(deck, target, true, dragSession.anchors)
+    Object.assign(dragSession.anchors, movedPositions(deck, seconds, dragSession.start))
+    waveformPresentation.markDragPreview(
+      deck,
+      dragSession.anchors[deck],
+      linked.value,
+      dragSession.anchors
+    )
   }
 
   const endDrag = (deck: DeckKey, payload: { anchorSec: number; committed: boolean }) => {
     if (!dragSession.active || dragSession.source !== deck) return
-    if (payload.committed) {
-      const target = clampDeckSeconds(deck, payload.anchorSec)
-      const delta = target - dragSession.start[deck]
-      DECKS.forEach((key) => {
-        seekDeck(key, clampDeckSeconds(key, dragSession.start[key] + delta))
-      })
-    }
+    if (payload.committed) seekLinkedDecks(deck, payload.anchorSec, dragSession.start)
     dragSession.active = false
     waveformPresentation.clearDrag(deck, false)
     lastTs = 0
   }
 
   const tick = (ts: number) => {
-    if (!playing.value || disposed) return
+    if (disposed || (!playing.top && !playing.bottom)) return
     const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0
     lastTs = ts
     if (dragSession.active) {
       rafId = requestAnimationFrame(tick)
       return
     }
-    DECKS.forEach((deck) => {
-      const track = resolveTrack(deck)
-      const next = positions[deck] + dt
-      if (next >= track.durationSec - 4) seekDeck(deck, track.startSec)
-      else positions[deck] = next
-    })
+    const wraps = (deck: DeckKey) => positions[deck] + dt * rate(deck) >= endSec(deck)
+    if (playing.top && playing.bottom && linked.value && DECKS.some(wraps)) {
+      for (const deck of DECKS) seekDeck(deck, resolveTrack(deck).startSec)
+    } else {
+      for (const deck of DECKS) {
+        if (!playing[deck]) continue
+        if (wraps(deck)) {
+          seekDeck(deck, resolveTrack(deck).startSec)
+          if (transportState[deck].syncEnabled) alignToDeck(deck, other(deck))
+        } else positions[deck] += dt * rate(deck)
+      }
+    }
     rafId = requestAnimationFrame(tick)
   }
 
   const updatePlaying = () => {
-    const shouldPlay = visible && !reducedMotion && !disposed && !!topDeckSong.value
-    if (shouldPlay === playing.value) return
-    playing.value = shouldPlay
-    DECKS.forEach((deck) => (playbackSyncRevision[deck] += 1))
+    for (const deck of DECKS) {
+      const next = visible && requested[deck] && !disposed && !!resolveSong(deck)
+      if (next !== playing[deck]) {
+        playing[deck] = next
+        playbackSyncRevision[deck] += 1
+      }
+    }
     cancelAnimationFrame(rafId)
-    if (shouldPlay) {
+    if (playing.top || playing.bottom) {
       lastTs = 0
       rafId = requestAnimationFrame(tick)
     }
@@ -335,14 +429,38 @@ export const useDemoHorizontalShellModel = () => {
     model,
     faderTransport,
     deckBandState,
+    cueMonitor,
+    linked,
+    toggleBand: (deck: DeckKey, band: keyof typeof deckBandState.top) => {
+      deckBandState[deck][band] = !deckBandState[deck][band]
+    },
+    toggleLink: () => {
+      linked.value = !linked.value
+      if (linked.value) {
+        const master = transportState.bottom.leader ? 'bottom' : 'top'
+        const follower = other(master)
+        requested[follower] = requested[master]
+        if (transportState[follower].syncEnabled) alignToDeck(follower, master)
+      }
+      updatePlaying()
+    },
     playing,
     init,
     setVisible: (value: boolean) => {
       visible = value
       updatePlaying()
     },
-    togglePlay: () => {
-      visible = !playing.value
+    togglePlay: (deck: DeckKey) => {
+      const next = !requested[deck]
+      if (
+        next &&
+        !linked.value &&
+        playing[other(deck)] &&
+        (transportState.top.syncEnabled || transportState.bottom.syncEnabled)
+      ) {
+        alignToDeck(deck, other(deck))
+      }
+      for (const key of affectedDecks(deck)) requested[key] = next
       updatePlaying()
     },
     dispose: () => {
