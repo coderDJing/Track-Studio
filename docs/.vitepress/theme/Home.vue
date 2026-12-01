@@ -4,6 +4,7 @@ import { useData, withBase } from 'vitepress'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import DownloadButtons from './DownloadButtons.vue'
 import HomeWorkspace from './HomeWorkspace.vue'
+import HomeStageLights from './HomeStageLights.vue'
 import HomeStudy from './HomeStudy.vue'
 import MusicCredits from './MusicCredits.vue'
 import HomeCueRail from './HomeCueRail.vue'
@@ -13,6 +14,7 @@ import { workspaceImages } from '../workspaceImages'
 import './home.css'
 import './homeMobile.css'
 import './homeMotion.css'
+import './homeLighting.css'
 
 const Library = defineAsyncComponent(() => import('./HomeLibrary.vue'))
 const Decks = defineAsyncComponent(() => import('./app/DemoHorizontalShell.vue'))
@@ -111,6 +113,7 @@ onUnmounted(() => {
     </header>
     <main>
       <section class="showcase">
+        <HomeStageLights :en="en" :ready="mounted" />
         <div class="site-width workspace-layout">
           <div class="hero-head" :class="{ 'hero-head-en': en }">
             <h1>

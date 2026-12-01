@@ -1,0 +1,184 @@
+.home-root {
+  --stage-ground: #eef2fa;
+  --stage-haze: #d0dced;
+  --stage-key: #497fe0;
+  --stage-rim: #9871d7;
+  --stage-mint: #269f88;
+  --stage-violet: #9d5aca;
+}
+.dark .home-root {
+  --stage-ground: #0b1121;
+  --stage-haze: #233450;
+  --stage-key: #4e93ff;
+  --stage-rim: #a176f6;
+  --stage-mint: #43c8a5;
+  --stage-violet: #bd79f6;
+}
+.home-root .showcase {
+  position: relative;
+  isolation: isolate;
+  background: var(--stage-ground);
+}
+.stage-light-switch {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: max(5%, calc((100% - 1280px) / 2));
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--ink) 17%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--page) 74%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.stage-light-switch:hover {
+  background: var(--panel);
+}
+.stage-lights {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  --left-angle: 113deg;
+  --right-angle: 214deg;
+  --left-pan: 0deg;
+  --right-pan: 0deg;
+  background:
+    radial-gradient(ellipse 48% 13% at 76% 97%, var(--stage-haze), transparent),
+    radial-gradient(ellipse 67% 95% at 68% 37%, var(--stage-haze), transparent), var(--stage-ground);
+}
+.stage-lights::before,
+.stage-lights::after {
+  content: '';
+  position: absolute;
+  inset: -14% -16% -24%;
+}
+.stage-lights::before {
+  color: var(--stage-key);
+  transform-origin: 12% 4%;
+  rotate: var(--left-pan);
+  background:
+    radial-gradient(ellipse 12% 17% at 12% 4%, currentColor, transparent),
+    conic-gradient(
+      from var(--left-angle) at 12% 4%,
+      transparent,
+      color-mix(in srgb, currentColor 18%, transparent) 4deg,
+      color-mix(in srgb, currentColor 65%, transparent) 9deg,
+      color-mix(in srgb, currentColor 14%, transparent) 13deg,
+      color-mix(in srgb, currentColor 78%, transparent) 19deg,
+      color-mix(in srgb, currentColor 30%, transparent) 24deg,
+      transparent 38deg
+    );
+  mask-image: radial-gradient(ellipse 78% 112% at 12% 4%, black 6%, #0009 43%, transparent 85%);
+}
+.stage-lights::after {
+  color: var(--stage-rim);
+  transform-origin: 87% 8%;
+  rotate: var(--right-pan);
+  background:
+    radial-gradient(ellipse 12% 18% at 87% 8%, currentColor, transparent),
+    conic-gradient(
+      from var(--right-angle) at 87% 8%,
+      transparent,
+      color-mix(in srgb, currentColor 20%, transparent) 7deg,
+      color-mix(in srgb, currentColor 74%, transparent) 13deg,
+      color-mix(in srgb, currentColor 22%, transparent) 17deg,
+      color-mix(in srgb, currentColor 52%, transparent) 24deg,
+      transparent 39deg
+    );
+  mask-image: radial-gradient(ellipse 78% 110% at 87% 8%, black 11%, #000b 43%, transparent 89%);
+}
+.showcase:has(.workspace-gallery[data-cue='0']) .stage-lights {
+  --stage-key: var(--stage-mint);
+  --left-pan: -7deg;
+  --right-pan: 4deg;
+}
+.showcase:has(.workspace-gallery[data-cue='1']) .stage-lights {
+  --stage-rim: var(--stage-key);
+  --left-pan: 6deg;
+  --right-pan: -6deg;
+}
+.showcase:has(.workspace-gallery[data-cue='2']) .stage-lights {
+  --stage-key: var(--stage-violet);
+  --left-pan: -4deg;
+  --right-pan: 9deg;
+}
+.home-root .deck-story {
+  background:
+    radial-gradient(
+      ellipse 46% 72% at 102% 26%,
+      color-mix(in srgb, var(--stage-rim) 19%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 52% 90% at -10% 94%,
+      color-mix(in srgb, var(--stage-key) 20%, transparent),
+      transparent
+    ),
+    var(--wash);
+}
+@media (max-width: 880px) {
+  .stage-lights {
+    --left-angle: 131deg;
+    --right-angle: 196deg;
+  }
+}
+@media (max-width: 640px) {
+  .stage-lights {
+    --left-angle: 144deg;
+    --right-angle: 183deg;
+    mask-image: radial-gradient(ellipse 76% 29% at 30% 23%, #0008, black 93%);
+  }
+  .stage-light-switch {
+    top: 2px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stage-light-switch {
+    display: inline-flex;
+  }
+  .stage-lights::before,
+  .stage-lights::after {
+    animation: stage-pan var(--sweep-time) ease-in-out infinite alternate;
+    animation-play-state: paused;
+  }
+  .stage-lights::before {
+    --sweep-from: -8deg;
+    --sweep-to: 6deg;
+    --sweep-time: 9s;
+    animation-delay: -2s;
+  }
+  .stage-lights::after {
+    --sweep-from: 7deg;
+    --sweep-to: -6deg;
+    --sweep-time: 12s;
+    animation-delay: -4s;
+  }
+  .stage-lights[data-running='true']::before,
+  .stage-lights[data-running='true']::after {
+    animation-play-state: running;
+    transition:
+      color 850ms ease-out,
+      rotate 1050ms cubic-bezier(0.22, 0.7, 0.3, 1);
+  }
+  @keyframes stage-pan {
+    from {
+      transform: rotate(var(--sweep-from));
+    }
+    to {
+      transform: rotate(var(--sweep-to));
+    }
+  }
+}
+@media (forced-colors: active) {
+  .stage-lights,
+  .stage-light-switch {
+    display: none;
+  }
+}
