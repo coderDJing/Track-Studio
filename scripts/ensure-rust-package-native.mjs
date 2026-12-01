@@ -251,6 +251,104 @@ const ensureWindowsFfmpegNativeDeps = async (repoRoot) => {
   return true
 }
 
+// macOS 的 rust_package 静态链接 FFmpeg（见 rust_package/build.rs），
+// 但静态库与头文件按 .gitignore 约定不入库（"FFmpeg native binaries (downloaded at build time)"）。
+// 全新检出时这里从 Homebrew 的 ffmpeg formula 复制一份开发用 .a + 头文件，
+// 与 .github/workflows/release.yml 里 macOS job 的 copy_ffmpeg_dev_files 保持一致。
+const MACOS_FFMPEG_LIBS = ['avcodec', 'avformat', 'avutil', 'swresample']
+const MACOS_FFMPEG_INCLUDE_DIRS = ['libavcodec', 'libavformat', 'libavutil', 'libswresample']
+
+const readBrewPrefix = (formula) => {
+  const args = formula ? ['--prefix', formula] : ['--prefix']
+  const result = spawnSync('brew', args, { stdio: 'pipe', windowsHide: true })
+  if ((result.status ?? 1) !== 0) return ''
+  return String(result.stdout || '').trim()
+}
+
+const resolveMacosFfmpegPrefix = () => {
+  const candidates = [readBrewPrefix('ffmpeg'), readBrewPrefix('')].filter(Boolean)
+  for (const prefix of candidates) {
+    const hasAllLibs = MACOS_FFMPEG_LIBS.every((name) =>
+      fs.existsSync(path.join(prefix, 'lib', `lib${name}.a`))
+    )
+    if (hasAllLibs) return prefix
+  }
+  return ''
+}
+
+const assertMacosStaticLibArch = (libPath, expectedArch) => {
+  if (!fs.existsSync(libPath)) return
+  const result = spawnSync('lipo', ['-archs', libPath], { stdio: 'pipe', windowsHide: true })
+  if ((result.status ?? 1) !== 0) return
+  const archs = String(result.stdout || '').trim()
+  if (!archs) return
+  if (!archs.split(/\s+/).includes(expectedArch)) {
+    throw new Error(
+      `[frkb-native] ${path.basename(libPath)} 架构不匹配（期望 ${expectedArch}，实际 ${archs}）。` +
+        '请确认 Homebrew 安装的是本机架构的 ffmpeg（Intel 机器需 Rosetta 之外的 x86_64 安装）。'
+    )
+  }
+}
+
+const ensureMacosFfmpegNativeDeps = (repoRoot) => {
+  const platformDirName = process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64'
+  const expectedArch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
+  const nativeFfmpegDir = path.join(repoRoot, 'rust_package/native/ffmpeg', platformDirName)
+  const libDir = path.join(nativeFfmpegDir, 'lib')
+  const includeDir = path.join(nativeFfmpegDir, 'include')
+  const mainHeaderPath = path.join(includeDir, 'libavcodec/avcodec.h')
+
+  const requiredLibs = MACOS_FFMPEG_LIBS.map((name) => path.join(libDir, `lib${name}.a`))
+  const hasAllLibs = requiredLibs.every((filePath) => fs.existsSync(filePath))
+  if (hasAllLibs && fs.existsSync(mainHeaderPath)) return false
+
+  const sourcePrefix = resolveMacosFfmpegPrefix()
+  if (!sourcePrefix) {
+    throw new Error(
+      '[frkb-native] 未找到 Homebrew FFmpeg 静态库：macOS 上 rust_package 需要静态链接 ' +
+        'libavcodec/libavformat/libavutil/libswresample。请先执行 `brew install ffmpeg` 后重新运行。'
+    )
+  }
+
+  console.log(`[frkb-native] macOS FFmpeg native deps missing, copying from ${sourcePrefix} ...`)
+
+  fs.mkdirSync(libDir, { recursive: true })
+  for (const name of MACOS_FFMPEG_LIBS) {
+    const sourcePath = path.join(sourcePrefix, 'lib', `lib${name}.a`)
+    const targetPath = path.join(libDir, `lib${name}.a`)
+    // copyFileSync 会跟随符号链接，拿到的是 formula 目录里的真实静态库
+    fs.copyFileSync(sourcePath, targetPath)
+    assertMacosStaticLibArch(targetPath, expectedArch)
+    console.log(`[frkb-native]   copied lib/lib${name}.a`)
+  }
+
+  fs.mkdirSync(includeDir, { recursive: true })
+  if (process.env.FRKB_FORCE_REFRESH_FFMPEG_DEV === '1') {
+    for (const dirName of MACOS_FFMPEG_INCLUDE_DIRS) {
+      fs.rmSync(path.join(includeDir, dirName), { recursive: true, force: true })
+    }
+  }
+  for (const dirName of MACOS_FFMPEG_INCLUDE_DIRS) {
+    const sourcePath = path.join(sourcePrefix, 'include', dirName)
+    if (!fs.existsSync(sourcePath)) {
+      throw new Error(`[frkb-native] ${sourcePrefix}/include 下缺少 ${dirName} 头文件目录`)
+    }
+    fs.cpSync(sourcePath, path.join(includeDir, dirName), {
+      recursive: true,
+      force: true,
+      dereference: true
+    })
+    console.log(`[frkb-native]   copied include/${dirName}`)
+  }
+
+  if (!fs.existsSync(mainHeaderPath)) {
+    throw new Error(`[frkb-native] 复制后的 FFmpeg 头文件不完整：缺少 ${mainHeaderPath}`)
+  }
+
+  console.log('[frkb-native] macOS FFmpeg native deps ready')
+  return true
+}
+
 // 打包运行时原生模块从 vendor/ffmpeg/win32-x64/dll（即 resources/ffmpeg/win32-x64/dll）
 // 加载 FFmpeg DLL。全新检出时该目录可能为空，此时用 rust_package/native 下的预编译 DLL
 // 填充，保证 asar 里排除 rust_package/*.dll 之后原生模块仍能找到权威运行时目录。
@@ -350,6 +448,9 @@ const needsBuild = !binarySourcePath
 if (needsBuild) {
   if (process.platform === 'win32' && process.arch === 'x64') {
     await ensureWindowsFfmpegNativeDeps(repoRoot)
+  }
+  if (process.platform === 'darwin') {
+    ensureMacosFfmpegNativeDeps(repoRoot)
   }
 
   const cargoArgs = ['build', '--manifest-path', cargoManifestPath]
