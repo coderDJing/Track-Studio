@@ -52,6 +52,10 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
         />
         <noscript v-html="noScriptPreview"></noscript>
       </a>
+      <svg :key="cue" class="cue-trace" aria-hidden="true" focusable="false">
+        <rect class="trace-tail" width="100%" height="100%" rx="7" pathLength="100" />
+        <rect class="trace-tip" width="100%" height="100%" rx="7" pathLength="100" />
+      </svg>
     </div>
     <figcaption class="view-controls">
       <div
@@ -99,6 +103,78 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
 .workspace-frame {
   position: relative;
   isolation: isolate;
+}
+.workspace-frame::before {
+  content: '';
+  position: absolute;
+  inset: 12% 2% -8px 10%;
+  z-index: -1;
+  border-radius: 12px;
+  background: linear-gradient(100deg, transparent, var(--cue-color) 72%, transparent);
+  opacity: 0.45;
+  filter: blur(14px);
+  pointer-events: none;
+}
+.cue-trace {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cue-trace {
+    display: block;
+    position: absolute;
+    top: -3px;
+    left: -3px;
+    width: calc(100% + 6px);
+    height: calc(100% + 6px);
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+    stroke: var(--cue-color);
+    stroke-linecap: round;
+    animation: cue-circuit 1.15s cubic-bezier(0.25, 0.67, 0.32, 1) both;
+  }
+  .trace-tail {
+    stroke-width: 3;
+    stroke-dasharray: 14 86;
+    filter: drop-shadow(0 0 3px var(--cue-color));
+  }
+  .trace-tip {
+    stroke: color-mix(in srgb, var(--cue-color) 45%, var(--ink));
+    stroke-width: 2;
+    stroke-linecap: butt;
+    stroke-dasharray: 0 12 2 86;
+  }
+  @keyframes cue-circuit {
+    0% {
+      opacity: 0;
+      stroke-dashoffset: 14;
+    }
+    12%,
+    68% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      stroke-dashoffset: -86;
+    }
+  }
+  .view-choices button {
+    transition: background-color 0.18s ease;
+  }
+  .view-choices button[aria-pressed='true'] .cue-mark {
+    animation: pad-engage 0.32s ease-out;
+  }
+  @keyframes pad-engage {
+    from {
+      transform: scale(0.82);
+    }
+    55% {
+      transform: scale(1.15);
+    }
+    to {
+      transform: none;
+    }
+  }
 }
 .workspace-image {
   position: relative;
@@ -159,6 +235,10 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
 .view-choices button {
   gap: 5px;
   border-bottom: 2px solid transparent;
+}
+.view-choices button:hover,
+.view-choices button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--cue-color) 17%, transparent);
 }
 .view-choices button[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--cue-color) 68%, var(--ink));

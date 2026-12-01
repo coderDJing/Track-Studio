@@ -12,6 +12,7 @@ import { zhHome, enHome } from './homeContent'
 import { workspaceImages } from '../workspaceImages'
 import './home.css'
 import './homeMobile.css'
+import './homeMotion.css'
 
 const Library = defineAsyncComponent(() => import('./HomeLibrary.vue'))
 const Decks = defineAsyncComponent(() => import('./app/DemoHorizontalShell.vue'))
@@ -27,11 +28,13 @@ const mixImages = computed(() => workspaceImages(withBase('/assets/'), en.value,
 const mixImage = computed(() => mixImages.value[darkAssets.value ? 'dark' : 'light'])
 const featureUrl = (anchor?: string) => withBase(t.value.features + (anchor ? '#' + anchor : ''))
 const stepIds = ['library', 'decks', 'mixtape', 'sources']
+const home = ref<HTMLElement>()
 const libraryEl = ref<HTMLElement | null>(null)
 const deckEl = ref<HTMLElement | null>(null)
 const libraryReady = ref(false)
 const deckReady = ref(false)
 let observer: IntersectionObserver | undefined
+let chapterObserver: IntersectionObserver | undefined
 onMounted(() => {
   mounted.value = true
   watchEffect(() => {
@@ -50,12 +53,25 @@ onMounted(() => {
   )
   if (libraryEl.value) observer.observe(libraryEl.value)
   if (deckEl.value) observer.observe(deckEl.value)
+  chapterObserver = new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      entry.target.classList.add('chapter-visible')
+      observer.unobserve(entry.target)
+    }
+  })
+  home.value
+    ?.querySelectorAll('.story-copy, .story-wide-head, .study-text, .install')
+    .forEach((chapter) => chapterObserver?.observe(chapter))
 })
-onUnmounted(() => observer?.disconnect())
+onUnmounted(() => {
+  observer?.disconnect()
+  chapterObserver?.disconnect()
+})
 </script>
 
 <template>
-  <div class="home-root">
+  <div ref="home" class="home-root">
     <header class="site-bar">
       <div class="site-width site-bar-inner">
         <a class="site-brand" :href="withBase(en ? '/en/' : '/')"

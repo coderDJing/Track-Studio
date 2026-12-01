@@ -1,0 +1,67 @@
+.home-root #library {
+  --chapter-color: var(--cue-a);
+}
+.home-root #decks {
+  --chapter-color: var(--cue-b);
+}
+.home-root #mixtape {
+  --chapter-color: var(--cue-c);
+}
+.home-root #sources {
+  --chapter-color: #efbd8d;
+}
+
+.home-root .story-label::after {
+  content: '';
+  flex: 0 1 68px;
+  height: 5px;
+  color: color-mix(in srgb, var(--chapter-color) 65%, var(--ink));
+  background:
+    linear-gradient(currentColor, currentColor) left center / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 7px) left center / 26px 5px
+      no-repeat;
+  mask-image: linear-gradient(90deg, #000 35%, transparent);
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-root .hero-head h1 span {
+    animation: headline-in 640ms cubic-bezier(0.15, 0.78, 0.2, 1) both;
+  }
+  .home-root .hero-head h1 span + span {
+    animation-delay: 85ms;
+  }
+  @keyframes headline-in {
+    from {
+      clip-path: inset(0 0 70% 0);
+      transform: translateY(0.24em);
+    }
+    to {
+      clip-path: inset(-5%);
+      transform: none;
+    }
+  }
+  .home-root .chapter-visible h2 {
+    animation: chapter-in 520ms cubic-bezier(0.16, 0.82, 0.22, 1) both;
+  }
+  .home-root .chapter-visible .story-label::after {
+    animation: cue-rule-in 650ms cubic-bezier(0.18, 0.8, 0.24, 1) both;
+  }
+  @keyframes chapter-in {
+    from {
+      opacity: 0.7;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes cue-rule-in {
+    from {
+      transform: scaleX(0.08);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+}

@@ -4,14 +4,40 @@ import { withBase } from 'vitepress'
 
 const props = defineProps<{ ids: string[]; steps: string[]; en: boolean }>()
 const rail = ref<HTMLElement>()
+const wave = ref<HTMLElement>()
+const waveWidth = ref(0)
 const positions = ref<number[]>([])
 const progress = ref(0)
 const active = ref(-1)
 const preview = ref<number | null>(null)
+const keyboardPreview = ref(false)
+const touchPreview = ref(false)
+const lensAbove = ref(false)
+const lensZoom = 3
+const lensPosition = computed(
+  () => preview.value ?? (keyboardPreview.value || touchPreview.value ? progress.value : null)
+)
 const waveUrl = withBase('/assets/chapter-waveform.svg')
 const previewChapter = computed(() => {
-  const position = preview.value
+  const position = lensPosition.value
   return position === null ? -1 : positions.value.filter((p) => p <= position).length - 1
+})
+const lensStyle = computed(() => {
+  const width = waveWidth.value
+  const x = (lensPosition.value ?? 0) * width
+  const panel = Math.min(192, width)
+  const left = Math.max(0, Math.min(width - panel, x - panel / 2))
+  const needle = x - left
+  return {
+    '--pointer-x': x + 'px',
+    '--panel-x': left + 'px',
+    '--panel-width': panel + 'px',
+    '--needle-x': needle + 'px',
+    '--sample-x': x - needle / lensZoom + 'px',
+    '--sample-width': panel / lensZoom + 'px',
+    '--wave-x': needle - x * lensZoom + 'px',
+    '--wave-width': width * lensZoom + 'px'
+  }
 })
 let end = 1
 let observer: ResizeObserver | undefined
@@ -20,11 +46,13 @@ const trackScroll = () => {
   frame = 0
   progress.value = Math.min(1, Math.max(0, window.scrollY / end))
   active.value = positions.value.filter((pos) => progress.value >= pos - 1 / end).length - 1
+  if (lensPosition.value !== null) placeLens()
 }
 const schedule = () => {
   if (!frame) frame = requestAnimationFrame(trackScroll)
 }
 const measure = () => {
+  waveWidth.value = wave.value?.clientWidth ?? 0
   end = Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
   const offset = (rail.value?.offsetHeight ?? 0) + 12
   rail.value?.closest<HTMLElement>('.home-root')?.style.setProperty('--rail-offset', offset + 'px')
@@ -39,6 +67,25 @@ const measure = () => {
   })
   trackScroll()
 }
+function placeLens() {
+  if (wave.value)
+    lensAbove.value = window.innerHeight - wave.value.getBoundingClientRect().bottom < 84
+}
+function hideLens() {
+  preview.value = null
+  keyboardPreview.value = false
+  touchPreview.value = false
+}
+function focusLens(event: FocusEvent) {
+  keyboardPreview.value =
+    !touchPreview.value && (event.currentTarget as HTMLElement).matches(':focus-visible')
+  placeLens()
+}
+function startScrub(event: PointerEvent) {
+  hideLens()
+  touchPreview.value = event.isPrimary && event.pointerType !== 'mouse'
+  placeLens()
+}
 const scrub = (event: Event) => {
   preview.value = null
   const input = event.currentTarget as HTMLInputElement
@@ -48,7 +95,10 @@ const scrub = (event: Event) => {
 const previewPosition = (event: PointerEvent) => {
   if (event.pointerType !== 'mouse' || event.buttons) return
   const { left, width } = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  if (width) preview.value = Math.max(0, Math.min(1, (event.clientX - left) / width))
+  if (width) {
+    preview.value = Math.max(0, Math.min(1, (event.clientX - left) / width))
+    placeLens()
+  }
 }
 onMounted(() => {
   measure()
@@ -57,6 +107,7 @@ onMounted(() => {
   observer = new ResizeObserver(measure)
   observer.observe(document.body)
   if (rail.value) observer.observe(rail.value)
+  if (wave.value) observer.observe(wave.value)
 })
 onUnmounted(() => {
   window.removeEventListener('scroll', schedule)
@@ -77,11 +128,12 @@ onUnmounted(() => {
       </div>
       <div class="rail-score">
         <nav class="rail-links" :aria-label="en ? 'Workflow chapters' : '演出准备章节'">
+          <!-- Native fragment jumps honor the sticky rail's measured scroll margin. -->
           <a
             v-for="(step, i) in steps"
             :key="ids[i]"
             :href="'#' + ids[i]"
-            @click.stop
+            target="_self"
             :aria-current="i === active ? 'location' : undefined"
             :style="positions.length ? { left: positions[i] * 100 + '%' } : {}"
             ><span class="cue-mark" :class="'cue-' + i">{{ String.fromCharCode(65 + i) }}</span
@@ -89,13 +141,16 @@ onUnmounted(() => {
           >
         </nav>
         <div
+          ref="wave"
           class="rail-wave"
           :style="{ '--read-position': progress * 100 + '%' }"
           @pointermove="previewPosition"
           @pointerleave="preview = null"
-          @pointerdown="preview = null"
-          @pointercancel="preview = null"
-          @keydown.esc="preview = null"
+          @pointerdown="startScrub"
+          @pointerup="touchPreview = false"
+          @lostpointercapture="touchPreview = false"
+          @pointercancel="hideLens"
+          @keydown.esc="hideLens"
         >
           <img class="rail-shape" :src="waveUrl" alt="" />
           <img class="rail-shape rail-played" :src="waveUrl" alt="" />
@@ -107,14 +162,29 @@ onUnmounted(() => {
           ></i>
           <b class="rail-needle" aria-hidden="true"></b>
           <span
-            v-if="preview !== null"
+            v-if="lensPosition !== null && waveWidth"
             class="rail-preview"
-            :style="{ left: preview * 100 + '%' }"
+            :class="{ 'lens-above': lensAbove }"
+            :style="lensStyle"
             aria-hidden="true"
           >
-            <span :class="{ 'at-start': preview < 0.25, 'at-end': preview > 0.75 }">
-              <b v-if="previewChapter >= 0">{{ steps[previewChapter] }}</b>
-              {{ Math.round(preview * 100) }}%
+            <span class="lens-panel">
+              <span class="lens-title">
+                <span
+                  v-if="previewChapter >= 0"
+                  class="cue-mark"
+                  :class="'cue-' + previewChapter"
+                  >{{ String.fromCharCode(65 + previewChapter) }}</span
+                >
+                <b>{{
+                  previewChapter >= 0 ? steps[previewChapter] : en ? 'Page start' : '页首'
+                }}</b>
+                <span>{{ Math.round(lensPosition * 100) }}%</span>
+              </span>
+              <span class="lens-window">
+                <img :src="waveUrl" alt="" />
+                <span class="lens-needle"></span>
+              </span>
             </span>
           </span>
           <input
@@ -124,6 +194,9 @@ onUnmounted(() => {
             :value="Math.round(progress * 1000)"
             :aria-valuetext="Math.round(progress * 100) + '%'"
             :aria-label="en ? 'Scrub through the page' : '拖动波形浏览官网'"
+            @focus="focusLens"
+            @blur="hideLens"
+            @keydown.left.right.up.down.home.end.page-up.page-down="keyboardPreview = true"
             @input="scrub"
           />
         </div>
@@ -263,33 +336,108 @@ onUnmounted(() => {
 }
 .rail-preview {
   position: absolute;
-  inset-block: 0;
-  border-left: 1px dashed var(--ink);
+  inset: 0;
   pointer-events: none;
   z-index: 1;
 }
-.rail-preview > span {
+.rail-preview::before,
+.rail-preview::after {
+  content: '';
   position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
+  inset-block: 0;
+}
+.rail-preview::before {
+  left: var(--sample-x);
+  width: var(--sample-width);
+  border: 1px solid var(--ink);
+  background: color-mix(in srgb, var(--panel) 20%, transparent);
+}
+.rail-preview::after {
+  left: clamp(0px, var(--pointer-x), calc(100% - 1px));
+  border-left: 1px dashed var(--ink);
+}
+.lens-panel {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: var(--panel-x);
+  width: var(--panel-width);
+  overflow: hidden;
+  border-radius: 6px;
+  outline: 1px solid color-mix(in srgb, var(--ink) 48%, var(--rule));
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 7px 22px -8px #0007;
+}
+.lens-above .lens-panel {
+  top: auto;
+  bottom: calc(100% + 7px);
+  transform-origin: bottom;
+}
+.lens-title {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  transform: translateX(-50%);
+  align-items: center;
+  gap: 5px;
   padding: 4px 8px;
-  border-radius: 4px;
-  background: var(--ink);
-  color: var(--page);
+  line-height: 18px;
   font-size: 12px;
-  line-height: 1.4;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
-.rail-preview .at-start {
-  transform: none;
+.lens-title .cue-mark {
+  width: 15px;
+  height: 15px;
+  font-size: 10px;
 }
-.rail-preview .at-end {
-  transform: translateX(-100%);
+.lens-title > span:last-child {
+  margin-left: auto;
+  font:
+    600 12px/1 ui-monospace,
+    Consolas,
+    monospace;
+}
+.lens-window {
+  position: relative;
+  display: block;
+  height: 38px;
+  overflow: hidden;
+  background: var(--waveform-bg);
+  border-top: 1px solid var(--rule);
+}
+.lens-window img {
+  position: absolute;
+  left: var(--wave-x);
+  width: var(--wave-width);
+  max-width: none;
+  height: 100%;
+}
+.lens-needle {
+  position: absolute;
+  inset-block: 0;
+  left: clamp(0px, var(--needle-x), calc(100% - 1px));
+  width: 1px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--panel);
+}
+.lens-needle::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  border-top: 5px solid var(--ink);
+  border-inline: 3.5px solid transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lens-panel {
+    animation: lens-open 150ms ease-out both;
+    transform-origin: top;
+  }
+  @keyframes lens-open {
+    from {
+      opacity: 0.45;
+      transform: scaleY(0.88);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .rail-links a[aria-current] .cue-mark {
@@ -377,6 +525,20 @@ onUnmounted(() => {
   .rail-wave input {
     top: 0;
     height: calc(100% + 8px);
+  }
+}
+@media (max-width: 380px) {
+  .rail-links {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .rail-links a {
+    min-width: 0;
+    line-height: 1.15;
+  }
+  .rail-links .cue-mark {
+    flex: none;
   }
 }
 </style>
