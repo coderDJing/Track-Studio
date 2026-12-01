@@ -6,6 +6,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 import { useGlobalSearchFocus } from './useGlobalSearchFocus'
 import { useSongsAreaDeckLocate } from './useSongsAreaDeckLocate'
+import emitter from '@renderer/utils/mitt'
 
 const lifecycle = vi.hoisted(() => ({ cleanups: [] as Array<() => void> }))
 vi.mock('vue', async (importOriginal) => ({
@@ -125,6 +126,33 @@ describe('dual-deck song location', () => {
     expect(ctx.state.searchQuery).toBe('target')
     expect(ctx.state.compatibleKeyOnly).toBe(true)
     expect(ctx.apply).not.toHaveBeenCalled()
+  })
+
+  it('locates a filtered SET preview entry by row ID in its originating pane without playing', async () => {
+    const rows = [
+      song('repeat.mp3', 'first'),
+      song('other.mp3', 'other'),
+      song('repeat.mp3', 'second')
+    ]
+    const left = setup(rows)
+    const right = setup(rows, 'right')
+    left.state.songListUUID = right.state.songListUUID = 'set'
+    right.state.searchQuery = 'filtered'
+    right.state.songInfoArr = [rows[0]]
+    emitter.emit('songsArea/focus-song', {
+      pane: 'right',
+      songListUUID: 'set',
+      rowKey: 'second',
+      flash: true,
+      waitForListStabilize: false
+    })
+    await settle()
+    expect(right.state.selectedSongFilePath).toEqual(['second'])
+    expect(right.scroll).toHaveBeenCalledWith(2)
+    expect(right.flash).toHaveBeenCalledWith('second')
+    expect(right.apply).toHaveBeenCalledOnce()
+    expect(right.play).not.toHaveBeenCalled()
+    expect(left.scroll).not.toHaveBeenCalled()
   })
 
   it('finds the exact SET entry even when another occurrence of that file is visible', async () => {

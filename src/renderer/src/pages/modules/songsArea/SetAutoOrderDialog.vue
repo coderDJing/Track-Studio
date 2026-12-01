@@ -1,0 +1,760 @@
+<script lang="ts">
+import type { SetAutoOrderUndo } from '@shared/setAutoOrder'
+
+const undoByPlaylist = new Map<string, SetAutoOrderUndo>()
+</script>
+
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { useFixedVirtualList } from '@renderer/components/customFileSelector/useFixedVirtualList'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import utils from '@renderer/utils/utils'
+import emitter from '@renderer/utils/mitt'
+import { t } from '@renderer/utils/translate'
+import { getKeyDisplayText } from '@shared/keyDisplay'
+import {
+  type SetAutoOrderPlans,
+  type SetAutoOrderView,
+  getSetAutoOrderEnergy,
+  SET_AUTO_ORDER_MODES,
+  type SetAutoOrderMode,
+  type SetAutoOrderRequest,
+  type SetAutoOrderResult,
+  type SetAutoOrderSong
+} from '@shared/setAutoOrder'
+
+const props = defineProps<{
+  playlistUuid: string
+  playlistName: string
+}>()
+const emit = defineEmits<{ close: []; locate: [rowKey: string] }>()
+const runtime = useRuntimeStore()
+const scope = 'setAutoOrderDialog'
+const undoKey = JSON.stringify([runtime.libraryTree.uuid, props.playlistUuid])
+const undo = shallowRef(undoByPlaylist.get(undoKey))
+const mode = ref<SetAutoOrderMode>('steady')
+const tracks = shallowRef<SetAutoOrderSong[]>([])
+const plans = shallowRef<SetAutoOrderPlans>()
+const loading = ref(true)
+const busy = ref(false)
+const notice = ref('')
+const previewError = ref<'retry' | 'restart' | null>(null)
+const panel = useTemplateRef<HTMLElement>('panel')
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+
+const preview = computed(() => {
+  const plan = plans.value?.modes[mode.value]
+  if (!plan) return []
+  const hints = new Set(plan.tempoHintBefore)
+  const byId = new Map(tracks.value.map((song, index) => [song.setItemId, { song, index }]))
+  return plan.orderedIds.map((id, i) => {
+    const row = byId.get(id)!
+    const previous = i > 0 ? byId.get(plan.orderedIds[i - 1])?.song : undefined
+    const hint =
+      hints.has(id) && previous
+        ? t('playlist.setAutoOrderTempoGap', { from: previous.bpmDisplay, to: row.song.bpmDisplay })
+        : ''
+    return { ...row, hint }
+  })
+})
+// Inter-track notes are rows in the same window, so their heights are
+// included in scroll offsets even when they're outside the viewport.
+const tableRows = computed(() =>
+  preview.value.flatMap((row, position) => {
+    const track = { ...row, position, isHint: false }
+    return row.hint ? [{ ...track, isHint: true }, track] : [track]
+  })
+)
+const rowHeight = 48
+const bindViewport = (element: unknown) =>
+  attachViewport(element instanceof HTMLElement ? element : null)
+const { viewport, visibleEntries, offsetTop, totalHeight, attachViewport, syncViewportMetrics } =
+  useFixedVirtualList(tableRows, {
+    rowHeight
+  })
+const virtual = computed(() => tableRows.value.length > 60)
+const visibleRows = computed(() =>
+  virtual.value ? visibleEntries.value.map((entry) => entry.item) : tableRows.value
+)
+const bottomSpacer = computed(
+  () => totalHeight.value - offsetTop.value - visibleRows.value.length * rowHeight
+)
+
+const changed = computed(() => preview.value.some(({ index }, position) => index !== position))
+const previewNotice = computed(() => {
+  if (previewError.value || loading.value) return ''
+  if (notice.value || !preview.value.length) return notice.value
+  const count = plans.value?.comparableEnergyCount ?? 0
+  if (!count) return t('playlist.setAutoOrderNoEnergy')
+  if (count < tracks.value.length / 2 || (count === 2 && tracks.value.length > 2)) {
+    return t('playlist.setAutoOrderPartialEnergy', { count, total: tracks.value.length })
+  }
+  if (
+    new Set(
+      tracks.value
+        .filter((song) => getSetAutoOrderEnergy(song) !== undefined)
+        .map((song) => song.energyAlgorithmVersion)
+        .filter(Boolean)
+    ).size > 1
+  )
+    return t('playlist.setAutoOrderMixedEnergy')
+  return changed.value ? '' : t('playlist.setAutoOrderUnchanged')
+})
+const displayKey = (song: SetAutoOrderSong) =>
+  getKeyDisplayText(
+    song.key || '',
+    runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
+  ) || '—'
+
+const invoke = (
+  request:
+    | { action: 'preview' }
+    | Omit<Extract<SetAutoOrderRequest, { action: 'remember-view' }>, 'playlistUuid'>
+    | Omit<Extract<SetAutoOrderRequest, { action: 'apply' }>, 'playlistUuid'>
+    | Omit<Extract<SetAutoOrderRequest, { action: 'undo' }>, 'playlistUuid'>
+): Promise<SetAutoOrderResult> =>
+  window.electron.ipcRenderer.invoke('setList:auto-order', {
+    playlistUuid: props.playlistUuid,
+    ...request
+  })
+
+async function loadPreview(message = '') {
+  let viewToRestore = captureView()
+  loading.value = true
+  previewError.value = null
+  notice.value = message
+  try {
+    const result = await invoke({ action: 'preview' })
+    if (result.status !== 'preview') {
+      previewError.value = 'retry'
+      notice.value = t(
+        result.status === 'conflict'
+          ? 'playlist.setAutoOrderPreviewConflict'
+          : 'playlist.setAutoOrderPreviewFailed'
+      )
+      return
+    }
+    if (!result.plans || !Object.hasOwn(result, 'savedView')) {
+      previewError.value = 'restart'
+      notice.value = t('playlist.setAutoOrderRestartRequired')
+      return
+    }
+    plans.value = result.plans
+    tracks.value = result.tracks
+    viewToRestore ??= result.savedView ?? undefined
+    if (viewToRestore) mode.value = viewToRestore.mode
+  } catch (error) {
+    console.error('[setList] load auto-order preview failed', error)
+    previewError.value = 'retry'
+    notice.value = t('playlist.setAutoOrderPreviewFailed')
+  } finally {
+    loading.value = false
+  }
+  if (viewToRestore) {
+    await nextTick()
+    await restorePreviewPosition(viewToRestore)
+  }
+}
+
+function captureView(selectedRow?: HTMLTableRowElement): SetAutoOrderView | undefined {
+  const host = viewport.value
+  if (!host || !plans.value || loading.value || previewError.value) return
+  const contentTop = host.scrollTop + (host.querySelector('thead')?.offsetHeight ?? 0)
+  const row =
+    selectedRow ??
+    Array.from(host.querySelectorAll<HTMLTableRowElement>('tr[data-set-item-id]')).find(
+      (item) => item.offsetTop + item.offsetHeight > contentTop
+    )
+  return {
+    mode: mode.value,
+    rowKey: row?.dataset.setItemId ?? '',
+    rowOffset: row ? row.offsetTop - host.scrollTop : 0,
+    scrollTop: host.scrollTop,
+    scrollLeft: host.scrollLeft
+  }
+}
+
+function finish(view?: SetAutoOrderView, locateKey?: string) {
+  if (busy.value || !dialogVisible.value) return
+  busy.value = true
+  if (view) {
+    void invoke({ action: 'remember-view', view })
+      .then((result) => {
+        if (result.status !== 'remembered') throw new Error(result.status)
+      })
+      .catch((error) => {
+        console.error('[setList] save auto-order view failed', error)
+        emitter.emit('songsArea/clipboardHint', {
+          message: t('playlist.setAutoOrderViewSaveFailed')
+        })
+      })
+  }
+  closeWithAnimation(() => (locateKey ? emit('locate', locateKey) : emit('close')))
+}
+
+const close = () => finish(captureView())
+
+async function restorePreviewPosition(view: SetAutoOrderView) {
+  const host = viewport.value
+  const table = host?.querySelector('table')
+  if (!host || !table) return
+  const selector = `tr[data-set-item-id="${CSS.escape(view.rowKey)}"]`
+  let top = view.scrollTop
+  if (virtual.value) {
+    const index = tableRows.value.findIndex(
+      (row) => !row.isHint && row.song.setItemId === view.rowKey
+    )
+    if (index >= 0) top = (table.tHead?.offsetHeight ?? 0) + index * rowHeight - view.rowOffset
+  } else {
+    const row = table.querySelector<HTMLTableRowElement>(selector)
+    if (row) top = row.offsetTop - view.rowOffset
+  }
+  host.scrollLeft = view.scrollLeft
+  host.scrollTop = top
+  syncViewportMetrics()
+  await nextTick()
+  table.querySelector<HTMLButtonElement>(selector + ' button')?.focus({ preventScroll: true })
+}
+
+function locate(song: SetAutoOrderSong, event: MouseEvent) {
+  const row = event.currentTarget instanceof HTMLElement ? event.currentTarget.closest('tr') : null
+  if (row) finish(captureView(row), song.setItemId)
+}
+
+function auxiliaryScore(song: SetAutoOrderSong, field: 'highEnergyCoverageScore' | 'drivingScore') {
+  const score = song.energyAnalysis?.[field]
+  return getSetAutoOrderEnergy(song) !== undefined &&
+    typeof score === 'number' &&
+    Number.isFinite(score)
+    ? score
+    : '—'
+}
+
+async function save(request: Extract<Parameters<typeof invoke>[0], { action: 'apply' | 'undo' }>) {
+  if (busy.value || loading.value) return
+  const view = captureView()
+  busy.value = true
+  notice.value = ''
+  try {
+    const result = await invoke({ ...request, view })
+    if (result.status === 'ordered' || result.status === 'restored') {
+      if (result.status === 'ordered') undoByPlaylist.set(undoKey, result.undo)
+      else undoByPlaylist.delete(undoKey)
+      emitter.emit('setList/itemsChanged', { uuids: [props.playlistUuid] })
+      emitter.emit('songsArea/clipboardHint', {
+        message: t(
+          result.status === 'ordered'
+            ? 'playlist.setAutoOrderDone'
+            : 'playlist.setAutoOrderRestored'
+        )
+      })
+      busy.value = false
+      finish()
+    } else if (result.status === 'conflict' || result.status === 'unchanged') {
+      if (request.action === 'undo') {
+        undoByPlaylist.delete(undoKey)
+        undo.value = undefined
+      }
+      await loadPreview(
+        t(
+          request.action === 'undo'
+            ? 'playlist.setAutoOrderUndoConflict'
+            : 'playlist.setAutoOrderConflict'
+        )
+      )
+    } else {
+      notice.value = t('playlist.setAutoOrderFailed')
+    }
+  } catch (error) {
+    console.error('[setList] save auto-order failed', error)
+    notice.value = t('playlist.setAutoOrderFailed')
+  } finally {
+    busy.value = false
+  }
+}
+
+const apply = () => {
+  if (!changed.value || previewError.value) return
+  void save({
+    action: 'apply',
+    mode: mode.value,
+    order: {
+      previousIds: tracks.value.map((song) => song.setItemId),
+      orderedIds: preview.value.map(({ song }) => song.setItemId)
+    }
+  })
+}
+const restore = () => {
+  if (undo.value) void save({ action: 'undo', undo: undo.value })
+}
+
+function keepTabWithinDialog(event: KeyboardEvent) {
+  const container = panel.value
+  const ordered = container?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+  if (!ordered?.length) {
+    event.preventDefault()
+    return
+  }
+  const first = ordered[0]
+  const last = ordered[ordered.length - 1]
+  if (event.shiftKey && [container, first].includes(document.activeElement as HTMLElement)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+onMounted(() => {
+  runtime.confirmShow = true
+  utils.setHotkeysScpoe(scope)
+  panel.value?.focus()
+  void loadPreview()
+})
+
+onUnmounted(() => {
+  runtime.confirmShow = false
+  utils.delHotkeysScope(scope)
+})
+</script>
+
+<template>
+  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+    <section
+      ref="panel"
+      v-dialog-drag="'.dialog-title'"
+      class="inner set-auto-order-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="set-auto-order-title"
+      tabindex="-1"
+      @keydown.esc.stop.prevent="close"
+      @keydown.tab="keepTabWithinDialog"
+    >
+      <header id="set-auto-order-title" class="dialog-title dialog-header">
+        {{ t('playlist.setAutoOrder') }}
+      </header>
+      <div class="set-auto-order-content">
+        <div class="set-auto-order-controls">
+          <bubbleBoxTrigger
+            class="set-auto-order-playlist ellipsis"
+            :title="playlistName"
+            only-when-overflow
+          >
+            {{ playlistName }}
+          </bubbleBoxTrigger>
+          <div class="set-auto-order-energy-setting">
+            <span id="set-auto-order-energy-label">{{ t('playlist.setAutoOrderEnergy') }}</span>
+            <div
+              class="set-auto-order-modes"
+              role="group"
+              aria-labelledby="set-auto-order-energy-label"
+            >
+              <button
+                v-for="option in SET_AUTO_ORDER_MODES"
+                :key="option"
+                type="button"
+                :aria-pressed="mode === option"
+                :disabled="busy || loading"
+                @click="mode = option"
+              >
+                {{ t(`playlist.setAutoOrderModes.${option}`) }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div :ref="bindViewport" class="set-auto-order-preview">
+          <p
+            v-if="loading || previewError || !preview.length"
+            class="set-auto-order-empty"
+            role="status"
+          >
+            {{
+              loading
+                ? t('common.loading')
+                : previewError
+                  ? notice
+                  : t('playlist.setAutoOrderEmpty')
+            }}
+          </p>
+          <table
+            v-else
+            :class="{ 'is-virtual': virtual }"
+            :style="{ '--set-row-height': rowHeight + 'px' }"
+            :aria-label="t('playlist.setAutoOrderPreview')"
+          >
+            <colgroup>
+              <col class="set-auto-order-index" />
+              <col />
+              <col class="set-auto-order-number" />
+              <col class="set-auto-order-number" />
+              <col class="set-auto-order-energy" />
+              <col class="set-auto-order-coverage" />
+              <col class="set-auto-order-drive" />
+              <col class="set-auto-order-action" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">{{ t('columns.title') }}</th>
+                <th scope="col">BPM</th>
+                <th scope="col">{{ t('columns.key') }}</th>
+                <th scope="col">{{ t('columns.energy') }}</th>
+                <th scope="col">
+                  <bubbleBoxTrigger :title="t('playlist.setAutoOrderCoverageHint')">{{
+                    t('columns.highEnergyCoverageScore')
+                  }}</bubbleBoxTrigger>
+                </th>
+                <th scope="col">
+                  <bubbleBoxTrigger :title="t('playlist.setAutoOrderDriveHint')">{{
+                    t('columns.drivingScore')
+                  }}</bubbleBoxTrigger>
+                </th>
+                <th scope="col" :aria-label="t('search.globalSongLocateNow')"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="virtual && offsetTop" aria-hidden="true" class="set-order-spacer">
+                <td colspan="8" :style="{ height: offsetTop + 'px' }" />
+              </tr>
+              <template
+                v-for="{ song, index, hint, position, isHint } in visibleRows"
+                :key="(isHint ? 'hint:' : 'track:') + song.setItemId"
+              >
+                <tr v-if="isHint" class="set-auto-order-hint">
+                  <td colspan="8">{{ hint }}</td>
+                </tr>
+                <tr v-else :data-set-item-id="song.setItemId">
+                  <td :class="{ 'is-moved': index !== position }">{{ position + 1 }}</td>
+                  <td>
+                    <div class="set-auto-order-track">
+                      <bubbleBoxTrigger
+                        class="ellipsis"
+                        :title="song.title || ''"
+                        only-when-overflow
+                      >
+                        {{ song.title }}
+                      </bubbleBoxTrigger>
+                      <span v-if="position === 0" class="set-auto-order-opener">{{
+                        t('playlist.setAutoOrderOpener')
+                      }}</span>
+                    </div>
+                    <bubbleBoxTrigger
+                      v-if="song.artist"
+                      class="set-auto-order-artist ellipsis"
+                      :title="song.artist"
+                      only-when-overflow
+                    >
+                      {{ song.artist }}
+                    </bubbleBoxTrigger>
+                  </td>
+                  <td>
+                    <bubbleBoxTrigger
+                      class="ellipsis"
+                      :title="song.bpmDisplay || ''"
+                      only-when-overflow
+                    >
+                      {{ song.bpmDisplay || '—' }}
+                    </bubbleBoxTrigger>
+                  </td>
+                  <td>{{ displayKey(song) }}</td>
+                  <td>{{ getSetAutoOrderEnergy(song) ?? '—' }}</td>
+                  <td>{{ auxiliaryScore(song, 'highEnergyCoverageScore') }}</td>
+                  <td>{{ auxiliaryScore(song, 'drivingScore') }}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="button button--compact set-auto-order-locate"
+                      :disabled="busy || loading"
+                      :aria-label="
+                        t('horizontalBrowse.nextTrack.locateNamed', {
+                          track: song.title || position + 1
+                        })
+                      "
+                      @click="locate(song, $event)"
+                    >
+                      {{ t('horizontalBrowse.nextTrack.locate') }}
+                    </button>
+                  </td>
+                </tr>
+              </template>
+              <tr v-if="virtual && bottomSpacer > 0" aria-hidden="true" class="set-order-spacer">
+                <td colspan="8" :style="{ height: bottomSpacer + 'px' }" />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="previewNotice" class="set-auto-order-note" role="status">
+          {{ previewNotice }}
+        </p>
+      </div>
+
+      <footer class="dialog-footer set-auto-order-footer">
+        <button
+          v-if="undo"
+          type="button"
+          class="button set-auto-order-undo"
+          :disabled="loading || busy"
+          @click="restore"
+        >
+          {{ t('playlist.undoSetAutoOrder') }}
+        </button>
+        <button
+          v-if="previewError === 'retry'"
+          type="button"
+          class="button button--primary"
+          @click="loadPreview()"
+        >
+          {{ t('common.retry') }}
+        </button>
+        <button
+          v-else-if="!previewError"
+          type="button"
+          class="button button--primary"
+          :disabled="loading || busy || !changed"
+          @click="apply"
+        >
+          {{ t('playlist.setAutoOrderApply') }}
+        </button>
+        <button type="button" class="button" :disabled="busy" @click="close">
+          {{ t('common.cancel') }} (Esc)
+        </button>
+      </footer>
+    </section>
+  </div>
+</template>
+
+<style scoped lang="scss">
+.set-auto-order-dialog {
+  width: 820px;
+  display: flex;
+  flex-direction: column;
+}
+
+.set-auto-order-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+  padding: 16px;
+}
+
+.set-auto-order-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.set-auto-order-playlist {
+  flex: 1 1 100px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.set-auto-order-energy-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-weak);
+}
+
+.set-auto-order-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+
+  button {
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    line-height: 22px;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  button:enabled:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+
+  button[aria-pressed='true'] {
+    color: var(--text);
+    font-weight: 600;
+    border-color: color-mix(in srgb, var(--accent) 54%, var(--border));
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  }
+
+  button:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+
+.set-auto-order-preview {
+  min-height: 0;
+  max-height: 390px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+table {
+  position: relative;
+  --index-width: 3em;
+  --cell-padding-x: 6px;
+  width: 100%;
+  min-width: 58em;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-auto-order-index {
+  width: var(--index-width);
+}
+.set-auto-order-number {
+  width: 62px;
+}
+.set-auto-order-energy {
+  width: 8.5em;
+}
+.set-auto-order-coverage {
+  width: 12em;
+}
+.set-auto-order-drive {
+  width: 8em;
+}
+.set-auto-order-action {
+  width: 62px;
+}
+.set-auto-order-locate:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--bg);
+}
+
+th,
+td {
+  padding: 8px var(--cell-padding-x);
+  white-space: nowrap;
+  vertical-align: middle;
+  text-align: center;
+  border-bottom: 1px solid var(--border);
+}
+
+th:nth-child(2),
+td:nth-child(2) {
+  text-align: left;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.is-virtual tbody tr:not(.set-order-spacer) {
+  height: var(--set-row-height);
+}
+.is-virtual tbody td {
+  padding-block: 2px;
+  line-height: 18px;
+}
+.is-virtual .set-order-spacer td {
+  padding: 0;
+  border: 0;
+}
+.set-auto-order-hint td {
+  text-align: left;
+  padding: 4px var(--cell-padding-x) 4px calc(var(--index-width) + var(--cell-padding-x));
+  color: var(--text-weak);
+  background: var(--bg-elev);
+  font-size: 12px;
+}
+td.is-moved {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.set-auto-order-track {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.set-auto-order-opener {
+  flex-shrink: 0;
+  color: var(--text-weak);
+  white-space: nowrap;
+}
+
+.set-auto-order-artist,
+.set-auto-order-note,
+.set-auto-order-empty {
+  color: var(--text-weak);
+  font-size: 12px;
+}
+
+.set-auto-order-note {
+  margin: 0;
+}
+.set-auto-order-empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+}
+.set-auto-order-undo {
+  margin-inline-end: auto;
+}
+
+.set-auto-order-footer .button {
+  min-width: 100px;
+  height: 30px;
+  line-height: 30px;
+  white-space: nowrap;
+}
+
+.set-auto-order-footer .button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+</style>

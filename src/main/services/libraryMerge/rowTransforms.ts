@@ -13,6 +13,7 @@ export type LibraryMergeRowTransformContext = {
   sourceFilePathToTarget: Map<string, string>
   sourceNodePaths: Array<{ sourceAbs: string; targetAbs: string }>
   nodeUuidMap: Map<string, string>
+  setItemIdMap?: Map<string, string>
 }
 
 const quoteIdentifier = (value: string): string => {
@@ -189,9 +190,11 @@ const copyPlaylistItems = (
     if (!targetPlaylistUuid) {
       throw new LibraryMergeError('SOURCE_DATA_INVALID', `${tableName} 的歌单映射丢失`)
     }
+    const targetItemId = randomUUID()
+    if (tableName === 'set_items') context.setItemIdMap?.set(String(row.id), targetItemId)
     const nextRow: Record<string, unknown> = {
       ...row,
-      id: randomUUID(),
+      id: targetItemId,
       playlist_uuid: targetPlaylistUuid
     }
     nextRow.file_path = remapSourcePath({
@@ -238,19 +241,23 @@ const copyPlaylistItems = (
   return copied
 }
 
-export const mergeSetItems = (context: LibraryMergeRowTransformContext): number =>
-  copyPlaylistItems(context, 'set_items')
+export const mergeSetItems = (context: LibraryMergeRowTransformContext): number => {
+  context.setItemIdMap = new Map()
+  return copyPlaylistItems(context, 'set_items')
+}
 
 export const mergeMixtapeItems = (context: LibraryMergeRowTransformContext): number =>
   copyPlaylistItems(context, 'mixtape_items')
 
-export const mergeMixtapeProjects = (context: LibraryMergeRowTransformContext): number => {
-  const tableName = 'mixtape_projects'
+function copyPlaylistSettings(
+  context: LibraryMergeRowTransformContext,
+  tableName: 'mixtape_projects' | 'set_auto_order_views'
+): number {
   if (!hasTable(context.sourceDb, tableName) || !hasTable(context.targetDb, tableName)) return 0
   const columns = getTableColumns(context.sourceDb, tableName)
   const targetColumns = new Set(getTableColumns(context.targetDb, tableName))
   if (columns.some((column) => !targetColumns.has(column))) {
-    throw new LibraryMergeError('SOURCE_SCHEMA_UNSUPPORTED', '无法迁移 mixtape_projects 的字段结构')
+    throw new LibraryMergeError('SOURCE_SCHEMA_UNSUPPORTED', `无法迁移 ${tableName} 的字段结构`)
   }
   const selectColumns = columns.map(quoteIdentifier).join(', ')
   const placeholders = columns.map(() => '?').join(', ')
@@ -265,9 +272,11 @@ export const mergeMixtapeProjects = (context: LibraryMergeRowTransformContext): 
     const sourcePlaylistUuid = typeof row.playlist_uuid === 'string' ? row.playlist_uuid.trim() : ''
     const targetPlaylistUuid = context.nodeUuidMap.get(sourcePlaylistUuid)
     if (!targetPlaylistUuid) {
-      throw new LibraryMergeError('SOURCE_DATA_INVALID', 'mixtape_projects 的歌单映射丢失')
+      throw new LibraryMergeError('SOURCE_DATA_INVALID', `${tableName} 的歌单映射丢失`)
     }
     const nextRow: Record<string, unknown> = { ...row, playlist_uuid: targetPlaylistUuid }
+    if (tableName === 'set_auto_order_views')
+      nextRow.row_key = context.setItemIdMap?.get(String(row.row_key)) ?? ''
     if (columns.includes('info_json')) {
       nextRow.info_json = rebaseOptionalJson({
         raw: row.info_json,
@@ -282,3 +291,9 @@ export const mergeMixtapeProjects = (context: LibraryMergeRowTransformContext): 
   }
   return copied
 }
+
+export const mergeMixtapeProjects = (context: LibraryMergeRowTransformContext) =>
+  copyPlaylistSettings(context, 'mixtape_projects')
+
+export const mergeSetAutoOrderViews = (context: LibraryMergeRowTransformContext) =>
+  copyPlaylistSettings(context, 'set_auto_order_views')

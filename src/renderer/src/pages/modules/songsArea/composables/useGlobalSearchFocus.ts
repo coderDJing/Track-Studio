@@ -25,6 +25,7 @@ export type FocusSongPayload = {
   autoPlay?: boolean
   flash?: boolean
   waitForListStabilize?: boolean
+  onMiss?: () => void
 }
 
 interface UseGlobalSearchFocusParams {
@@ -73,7 +74,8 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
   let focusStabilizeUntil = 0
 
   const matchesTarget = (song: ISongInfo, targetPath: string, rowKey?: string) =>
-    normalizeSongPath(song.filePath) === targetPath && (!rowKey || getRowKey(song) === rowKey)
+    (!targetPath || normalizeSongPath(song.filePath) === targetPath) &&
+    (!rowKey || getRowKey(song) === rowKey)
 
   const clearColumnFiltersForGlobalLocate = () => {
     const hasActiveFilter = columnData.value.some(
@@ -115,7 +117,7 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     if (payload.pane && payload.pane !== toValue(pane)) return false
     const targetPath = normalizeSongPath(payload?.filePath)
     const targetListUUID = String(payload?.songListUUID || '')
-    if (!targetPath) return false
+    if (!targetPath && !(targetListUUID && payload.pane && payload.rowKey)) return false
     if (targetListUUID && targetListUUID !== songsAreaState.songListUUID) {
       return false
     }
@@ -176,6 +178,7 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     if (Date.now() > focusRetryDeadline) {
       pendingFocusPayload.value = null
       stopFocusRetryLoop()
+      payload.onMiss?.()
       return
     }
     if (focusApplying) return

@@ -165,3 +165,9 @@
   height: 18px;
   border-radius: 3px;
 }
+
+@container songs-pane-header (max-width: 460px) {
+  .songs-pane-header--set .songs-pane-header__search {
+    width: clamp(62px, 21cqw, 100px);
+  }
+}

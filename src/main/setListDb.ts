@@ -3,6 +3,31 @@ import path = require('path')
 import { mainFilePathKey } from './filePathComparison'
 import { getLibraryDb, isSqliteRow } from './libraryDb'
 import { log } from './log'
+import { isSetAutoOrderView, type SetAutoOrderView } from '../shared/setAutoOrder'
+
+export function loadSetAutoOrderView(playlistUuid: string): SetAutoOrderView | null {
+  const db = getLibraryDb()
+  if (!db) throw new Error('SET database unavailable')
+  const view = db
+    .prepare(
+      `SELECT mode, row_key AS rowKey, row_offset AS rowOffset,
+    scroll_top AS scrollTop, scroll_left AS scrollLeft FROM set_auto_order_views
+    WHERE playlist_uuid = ?`
+    )
+    .get(playlistUuid)
+  return isSetAutoOrderView(view) ? view : null
+}
+
+export function storeSetAutoOrderView(playlistUuid: string, view: SetAutoOrderView) {
+  const db = getLibraryDb()
+  if (!db) throw new Error('SET database unavailable')
+  db.prepare(
+    `INSERT INTO set_auto_order_views (playlist_uuid, mode, row_key, row_offset, scroll_top, scroll_left)
+    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(playlist_uuid) DO UPDATE SET
+    mode = excluded.mode, row_key = excluded.row_key, row_offset = excluded.row_offset,
+    scroll_top = excluded.scroll_top, scroll_left = excluded.scroll_left`
+  ).run(playlistUuid, view.mode, view.rowKey, view.rowOffset, view.scrollTop, view.scrollLeft)
+}
 
 const TABLE = 'set_items'
 const IN_CLAUSE_CHUNK_SIZE = 300
@@ -273,7 +298,12 @@ export function updateSetItemAnalysisSnapshot(
   }
 }
 
-export function reorderSetPlaylistItems(playlistUuid: string, orderedIds: string[]): boolean {
+export function reorderSetPlaylistItems(
+  playlistUuid: string,
+  orderedIds: string[],
+  expectedIds?: readonly string[],
+  view?: SetAutoOrderView
+): boolean {
   const normalizedIds = Array.isArray(orderedIds)
     ? orderedIds
         .filter((id) => typeof id === 'string')
@@ -284,25 +314,34 @@ export function reorderSetPlaylistItems(playlistUuid: string, orderedIds: string
   const db = getLibraryDb()
   if (!db) return false
   try {
-    const rows = db
-      .prepare(
-        `SELECT id FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
-      )
-      .all(playlistUuid) as Array<{ id: string }>
-    const existingIds = rows.map((row) => String(row.id))
-    const orderedSet = new Set(normalizedIds)
-    const finalIds = [
-      ...normalizedIds.filter((id) => existingIds.includes(id)),
-      ...existingIds.filter((id) => !orderedSet.has(id))
-    ]
+    const select = db.prepare(
+      `SELECT id FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
+    )
     const update = db.prepare(`UPDATE ${TABLE} SET sort_order = ? WHERE id = ?`)
     const tx = db.transaction(() => {
+      const rows = select.all(playlistUuid) as Array<{ id: string }>
+      const existingIds = rows.map((row) => String(row.id))
+      const orderedSet = new Set(normalizedIds)
+      if (
+        expectedIds &&
+        (expectedIds.length !== existingIds.length ||
+          normalizedIds.length !== existingIds.length ||
+          existingIds.some((id, index) => expectedIds[index] !== id || !orderedSet.has(id)))
+      ) {
+        return false
+      }
+      const existingSet = new Set(existingIds)
+      const finalIds = [
+        ...normalizedIds.filter((id) => existingSet.has(id)),
+        ...existingIds.filter((id) => !orderedSet.has(id))
+      ]
       finalIds.forEach((id, idx) => {
         update.run(idx + 1, id)
       })
+      if (view) storeSetAutoOrderView(playlistUuid, view)
+      return true
     })
-    tx()
-    return true
+    return tx.immediate()
   } catch (error) {
     log.error('[sqlite] set reorder items failed', error)
     return false

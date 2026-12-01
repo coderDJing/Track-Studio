@@ -41,6 +41,7 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
           icloudMetadataWorker: resolve(__dirname, 'src/main/workers/icloudMetadataWorker.ts'),
+          setAutoOrderWorker: resolve(__dirname, 'src/main/workers/setAutoOrderWorker.ts'),
           audioDecodeWorker: resolve(__dirname, 'src/main/workers/audioDecodeWorker.ts'),
           keyAnalysisWorker: resolve(__dirname, 'src/main/workers/keyAnalysisWorker.ts'),
           bpmFixRuntimeWorker: resolve(__dirname, 'src/main/workers/bpmFixRuntimeWorker.ts'),
@@ -86,6 +87,7 @@ export default defineConfig({
           format: 'cjs',
           entryFileNames: (chunk) => {
             if (chunk.name === 'icloudMetadataWorker') return 'workers/icloudMetadataWorker.js'
+            if (chunk.name === 'setAutoOrderWorker') return 'workers/setAutoOrderWorker.js'
             if (chunk.name === 'audioDecodeWorker') {
               return 'workers/audioDecodeWorker.js'
             }

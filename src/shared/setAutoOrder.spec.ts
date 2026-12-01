@@ -1,0 +1,259 @@
+// Run: pnpm exec vitest run src/shared/setAutoOrder.spec.ts
+import { describe, expect, it } from 'vitest'
+import { buildSetAutoOrder, buildSetAutoOrderPlans, SET_AUTO_ORDER_MODES } from './setAutoOrder'
+
+import { searchSetOrder } from './setAutoOrderSearch'
+
+type Song = Parameters<typeof buildSetAutoOrder>[0][number]
+const track = (setItemId: string, fields: Partial<Song> = {}): Song => ({
+  setItemId,
+  title: setItemId,
+  energyAlgorithmVersion: 11,
+  bpm: 125,
+  key: '8A',
+  artist: undefined,
+  genre: undefined,
+  ...fields
+})
+
+describe('buildSetAutoOrder', () => {
+  it('keeps the opener and moves the higher-energy track later at the same tempo and key', () => {
+    const songs = [
+      track('opening', { energyScore: 45 }),
+      track('peak', { energyScore: 85 }),
+      track('warm', { energyScore: 50 })
+    ]
+
+    expect(buildSetAutoOrder(songs)).toEqual(['opening', 'warm', 'peak'])
+    expect(songs.map((song) => song.setItemId)).toEqual(['opening', 'peak', 'warm'])
+  })
+
+  it('uses tempo and harmonic transitions when energy is unavailable', () => {
+    expect(
+      buildSetAutoOrder([
+        track('opening', { bpm: 124 }),
+        track('third', { bpm: 130, key: '10A' }),
+        track('second', { bpm: 126, key: '9A' })
+      ])
+    ).toEqual(['opening', 'second', 'third'])
+  })
+
+  it('builds a different energy arc for building up and winding down', () => {
+    const songs = [
+      track('opening', { energyScore: 65 }),
+      track('peak', { energyScore: 85 }),
+      track('warm', { energyScore: 45 }),
+      track('middle', { energyScore: 65 })
+    ]
+    expect(buildSetAutoOrder(songs, 'raise')).toEqual(['opening', 'warm', 'middle', 'peak'])
+    expect(buildSetAutoOrder(songs, 'lower')).toEqual(['opening', 'peak', 'middle', 'warm'])
+    expect(buildSetAutoOrder(songs, 'steady')[0]).toBe('opening')
+  })
+
+  it('uses high-energy coverage and drive to separate otherwise equivalent tracks', () => {
+    const songs = [
+      track('opening', {
+        energyScore: 70,
+        energyAnalysis: { highEnergyCoverageScore: 40, drivingScore: 50 }
+      }),
+      track('driving', {
+        energyScore: 70,
+        energyAnalysis: { highEnergyCoverageScore: 75, drivingScore: 85 }
+      }),
+      track('single-peak', {
+        energyScore: 70,
+        energyAnalysis: { highEnergyCoverageScore: 35, drivingScore: 60 }
+      })
+    ]
+    expect(buildSetAutoOrder(songs, 'raise')).toEqual(['opening', 'single-peak', 'driving'])
+    expect(buildSetAutoOrder([songs[0], songs[2], songs[1]], 'lower')).toEqual([
+      'opening',
+      'driving',
+      'single-peak'
+    ])
+    expect(buildSetAutoOrder(songs, 'steady')).toEqual(['opening', 'single-peak', 'driving'])
+  })
+
+  it.each([
+    { energyScore: 76 },
+    { bpm: 145 },
+    { key: '5B' },
+    { energySourceGridSignature: 'stale' },
+    { energyAnalysis: undefined }
+  ])('keeps the base ranking when the comparison is unsuitable: %j', (overrides) => {
+    const songs = [
+      track('opening', { energyScore: 70 }),
+      track('first', {
+        energyScore: 70,
+        energyAnalysis: { highEnergyCoverageScore: 90, drivingScore: 90 }
+      }),
+      track('second', {
+        energyScore: 70,
+        energyAnalysis: { highEnergyCoverageScore: 10, drivingScore: 10 },
+        ...overrides
+      })
+    ]
+    const scoresRemoved = songs.map((song) => ({ ...song, energyAnalysis: undefined }))
+    expect(buildSetAutoOrder(songs, 'raise')).toEqual(buildSetAutoOrder(scoresRemoved, 'raise'))
+  })
+
+  it('uses genre and artist as light tie-breakers', () => {
+    expect(
+      buildSetAutoOrder([
+        track('opening', { genre: 'Deep House', artist: 'Artist One' }),
+        track('later', { genre: 'Techno', artist: 'Artist One' }),
+        track('next', { genre: 'House; DEEP-HOUSE', artist: 'Artist Two' })
+      ])
+    ).toEqual(['opening', 'next', 'later'])
+  })
+
+  it('keeps unavailable and unclassified rows in place and retains every SET entry', () => {
+    expect(
+      buildSetAutoOrder([
+        track('opening', { energyScore: 45 }),
+        track('peak', { energyScore: 85 }),
+        track('missing', { fileMissing: true }),
+        track('warm', { energyScore: 50 }),
+        track('pending', { neteasePendingDownload: true }),
+        track('no-data', { bpm: undefined, key: undefined })
+      ])
+    ).toEqual(['opening', 'warm', 'missing', 'peak', 'pending', 'no-data'])
+  })
+
+  it('leaves ties stable and ignores energy from an outdated grid', () => {
+    expect(
+      buildSetAutoOrder([
+        track('first'),
+        track('second', { energyScore: 95, energySourceGridSignature: 'old' }),
+        track('third', { energyScore: 30, energySourceGridSignature: 'old' })
+      ])
+    ).toEqual(['first', 'second', 'third'])
+  })
+})
+
+describe('whole-SET search', () => {
+  it('matches exhaustive search including the movement tie-break for directed edges and slot costs', () => {
+    const count = 7
+    for (let seed = 1; seed <= 12; seed++) {
+      let state = seed
+      const next = () => {
+        state = (Math.imul(1664525, state) + 1013904223) >>> 0
+        return state % 5
+      }
+      const matrix = () => Array.from({ length: count }, () => Array.from({ length: count }, next))
+      const edges = matrix()
+      const slots = matrix()
+      const costs = {
+        edge: (a: number, b: number) => edges[a][b],
+        position: (a: number, i: number) => slots[a][i]
+      }
+      const score = (path: number[]) =>
+        path.reduce(
+          (sum, a, i) =>
+            i === 0 ? sum : sum + count * (edges[path[i - 1]][a] + slots[a][i]) + Number(a !== i),
+          0
+        )
+      let best = Infinity
+      const visit = (path: number[], remaining: number[]) => {
+        if (!remaining.length) best = Math.min(best, score(path))
+        else
+          for (const a of remaining)
+            visit(
+              [...path, a],
+              remaining.filter((b) => a !== b)
+            )
+      }
+      visit([0], [1, 2, 3, 4, 5, 6])
+      expect(score(searchSetOrder(count, costs, []))).toBe(best)
+    }
+  })
+
+  it('compares both energy cohorts without treating an algorithm offset as a musical change', () => {
+    const songs = [
+      track('A', { energyScore: 22 }),
+      track('B', { energyScore: 19 }),
+      track('C', { energyScore: 71, energyAlgorithmVersion: 10 }),
+      track('D', { energyScore: 62, energyAlgorithmVersion: 10 }),
+      track('E', { energyScore: 15 }),
+      track('F', { energyScore: 35, energyAlgorithmVersion: undefined })
+    ]
+    const plans = buildSetAutoOrderPlans(songs)
+    expect(plans.comparableEnergyCount).toBe(5)
+    expect(
+      buildSetAutoOrderPlans(
+        songs.map((t) =>
+          t.energyAlgorithmVersion === 10 ? { ...t, energyScore: t.energyScore! - 48 } : t
+        )
+      )
+    ).toEqual(plans)
+    expect(
+      buildSetAutoOrderPlans(songs.map((t, i) => ({ ...t, energyAlgorithmVersion: i + 1 })))
+        .comparableEnergyCount
+    ).toBe(0)
+  })
+
+  it('does not extrapolate a narrow energy range over incompatible BPM groups', () => {
+    const songs = [
+      track('a', { bpm: 100, energyScore: 60 }),
+      track('b', { bpm: 119, energyScore: 61 }),
+      track('c', { bpm: 101, energyScore: 62 }),
+      track('d', { bpm: 120, energyScore: 60 })
+    ]
+    for (const mode of SET_AUTO_ORDER_MODES) {
+      expect(buildSetAutoOrder(songs, mode).slice(0, 2)).toEqual(['a', 'c'])
+    }
+  })
+
+  it('flags an observable tempo jump between neighbors, excluding octave and dynamic estimates', () => {
+    const from = track('from', { bpm: 126, energyScore: 50 })
+    const to = track('to', { bpm: 138, energyScore: 70 })
+    const plans = (a: Song, b: Song) => buildSetAutoOrderPlans([a, b])
+    expect(plans(from, to).modes.steady.tempoHintBefore).toEqual(['to'])
+    expect(plans(from, { ...to, bpm: 127, key: '3B' }).modes.steady.tempoHintBefore).toEqual([])
+    expect(plans({ ...from, bpm: 70 }, { ...to, bpm: 140 }).modes.steady.tempoHintBefore).toEqual(
+      []
+    )
+    const dynamic = { ...to, dynamicBpms: [100, 150] }
+    expect(plans(from, dynamic)).toMatchObject({
+      comparableEnergyCount: 0,
+      modes: { steady: { tempoHintBefore: [] } }
+    })
+    expect(
+      plans(from, { ...dynamic, beatGridMap: { signature: 'a' }, energySourceGridSignature: 'a' })
+        .comparableEnergyCount
+    ).toBe(2)
+  })
+
+  it.each([8, 13, 14, 83])(
+    'preserves all entries and settles after one application for %i rows',
+    (n) => {
+      const songs = Array.from({ length: n }, (_, i) =>
+        track('id-' + i, {
+          bpm: 110 + ((i * 17) % 37),
+          key: String(((i * 7) % 12) + 1) + 'A',
+          energyScore: (i * 37) % 100,
+          fileMissing: i === 7,
+          neteasePendingDownload: i === 10
+        })
+      )
+      for (const mode of SET_AUTO_ORDER_MODES) {
+        const result = buildSetAutoOrder(songs, mode)
+        expect(new Set(result)).toEqual(new Set(songs.map((t) => t.setItemId)))
+        expect(result[0]).toBe('id-0')
+        expect(result[7]).toBe('id-7')
+        if (n > 10) expect(result[10]).toBe('id-10')
+        expect(
+          buildSetAutoOrder(
+            result.map((id) => songs.find((t) => t.setItemId === id)!),
+            mode
+          )
+        ).toEqual(result)
+      }
+    }
+  )
+
+  it('keeps the results for an empty or singleton SET', () => {
+    expect(buildSetAutoOrderPlans([]).modes.steady).toEqual({ orderedIds: [], tempoHintBefore: [] })
+    expect(buildSetAutoOrder([track('only')])).toEqual(['only'])
+  })
+})

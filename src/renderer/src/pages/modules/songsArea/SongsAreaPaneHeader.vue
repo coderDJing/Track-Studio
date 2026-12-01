@@ -4,6 +4,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import SongListPaneChrome from './SongListPaneChrome.vue'
 import EmptyRecycleBinIcon from '@renderer/components/EmptyRecycleBinIcon.vue'
 import SongListSettingsToggle from './SongListSettingsToggle.vue'
+import SetAutoOrderButton from './SetAutoOrderButton.vue'
 import PioneerHistorySetAction from '../pioneerSongsArea/PioneerHistorySetAction.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { t } from '@renderer/utils/translate'
@@ -115,9 +116,21 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <SongListPaneChrome v-model:query="searchQuery" :title="title" @close="emit('close')">
-    <template v-if="historySource" #title-actions>
+  <SongListPaneChrome
+    v-model:query="searchQuery"
+    :title="title"
+    :class="{ 'songs-pane-header--set': playlistNode?.type === 'setList' }"
+    @close="emit('close')"
+  >
+    <template #title-actions>
+      <SetAutoOrderButton
+        v-if="playlistNode?.type === 'setList'"
+        :pane="pane"
+        :playlist-uuid="playlistNode.uuid"
+        :playlist-name="playlistNode.dirName"
+      />
       <PioneerHistorySetAction
+        v-if="historySource"
         :key="paneState.songListUUID"
         :source="historySource"
         :disabled="paneState.totalSongCount === 0"

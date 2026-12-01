@@ -865,6 +865,14 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
     );
     CREATE INDEX IF NOT EXISTS idx_set_items_playlist ON set_items(playlist_uuid);
     CREATE INDEX IF NOT EXISTS idx_set_items_order ON set_items(playlist_uuid, sort_order);
+    CREATE TABLE IF NOT EXISTS set_auto_order_views (
+      playlist_uuid TEXT PRIMARY KEY REFERENCES library_nodes(uuid) ON DELETE CASCADE,
+      mode TEXT NOT NULL,
+      row_key TEXT NOT NULL,
+      row_offset REAL NOT NULL,
+      scroll_top REAL NOT NULL,
+      scroll_left REAL NOT NULL
+    );
   `)
   if (userVersion < 35) {
     const setItemColumns = listTableColumns(instance, 'set_items')
