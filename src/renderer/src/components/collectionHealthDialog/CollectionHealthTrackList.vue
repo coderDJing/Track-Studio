@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import HealthTrackActions from './HealthTrackActions.vue'
 import CollectionHealthPlaylistCell from './CollectionHealthPlaylistCell.vue'
 import type { CollectionHealthCheck, CollectionHealthTrackHit } from '@shared/collectionHealth'
 
@@ -37,7 +38,7 @@ const emptyText = computed(() => {
 </script>
 
 <template>
-  <div class="track-panel">
+  <div class="track-panel" :class="{ 'with-bitrate': showBitrate }">
     <div v-if="!rows.length && !ignored.length" class="empty-state">
       {{ emptyText }}
     </div>
@@ -50,6 +51,13 @@ const emptyText = computed(() => {
         overflow: { x: 'hidden', y: 'scroll' } as const
       }"
     >
+      <div v-if="rows.length" class="track-columns" aria-hidden="true">
+        <span>{{ t('collectionHealth.track') }}</span
+        ><span>{{ t('collectionHealth.playlistLabel') }}</span
+        ><span v-if="showBitrate">{{ t('collectionHealth.audio') }}</span
+        ><span>{{ t('collectionHealth.duration') }}</span
+        ><span>{{ t('collectionHealth.actions') }}</span>
+      </div>
       <div class="track-list">
         <div v-for="hit in rows" :key="rowKey(hit)" class="track-row">
           <div class="track-info">
@@ -84,13 +92,17 @@ const emptyText = computed(() => {
               </bubbleBoxTrigger>
             </div>
           </div>
-          <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
-          <div class="track-meta">
+          <CollectionHealthPlaylistCell
+            hide-label
+            :name="hit.songListName"
+            :path="hit.songListPath"
+          />
+          <div v-if="showBitrate" class="track-meta">
             <span v-if="showBitrate && hit.bitrate" class="bitrate-chip">
               {{ t('collectionHealth.lowBitrate.bitrateValue', { kbps: hit.bitrate }) }}
             </span>
-            <span v-if="hit.duration" class="duration">{{ hit.duration }}</span>
           </div>
+          <span class="duration">{{ hit.duration || '—' }}</span>
           <div class="track-actions">
             <button
               v-if="showAutoFill"
@@ -100,18 +112,24 @@ const emptyText = computed(() => {
             >
               {{ t('collectionHealth.noCover.autoFillOne') }}
             </button>
-            <button type="button" class="mini-button" @click="emits('locate', hit)">
+            <button
+              v-if="!showAutoFill"
+              type="button"
+              class="mini-button"
+              @click="emits('locate', hit)"
+            >
               {{ t('collectionHealth.locate') }}
             </button>
-            <button type="button" class="mini-button" @click="emits('edit', hit)">
-              {{ t('collectionHealth.edit') }}
-            </button>
-            <button type="button" class="mini-button muted" @click="emits('remove', hit)">
-              {{ t('collectionHealth.removeTrack') }}
-            </button>
-            <button type="button" class="mini-button muted" @click="emits('ignore', hit)">
-              {{ t('collectionHealth.ignore') }}
-            </button>
+            <HealthTrackActions
+              :name="displayName(hit)"
+              :locate="showAutoFill"
+              ignore
+              remove
+              @locate="emits('locate', hit)"
+              @edit="emits('edit', hit)"
+              @ignore="emits('ignore', hit)"
+              @remove="emits('remove', hit)"
+            />
           </div>
         </div>
       </div>
@@ -169,15 +187,52 @@ const emptyText = computed(() => {
   font-size: 13px;
   padding: 40px 0;
 }
+.track-panel {
+  --track-columns: minmax(145px, 2fr) minmax(110px, 1fr) 72px minmax(125px, auto);
+}
+.track-panel.with-bitrate {
+  --track-columns: minmax(145px, 2fr) minmax(110px, 1fr) 102px 72px minmax(95px, auto);
+}
+.track-columns,
 .track-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--track-columns);
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: 14px;
+  padding: 9px 12px;
+}
+.track-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  font-size: 11px;
+  color: var(--text-secondary);
+  border-block: 1px solid var(--divider);
+}
+.track-columns > :last-child {
+  text-align: end;
+}
+.track-row {
+  min-height: 49px;
   border-bottom: 1px solid var(--divider);
-  &:hover {
-    background-color: var(--hover);
-  }
+}
+.track-row:hover {
+  background: color-mix(in srgb, var(--hover) 40%, transparent);
+}
+.track-row .playlist-cell {
+  width: auto;
+  min-width: 0;
+}
+.track-row .duration {
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.track-actions {
+  justify-content: flex-end;
+}
+.track-row .track-title {
+  font-weight: 600;
 }
 .track-info {
   flex: 1;
@@ -227,7 +282,7 @@ const emptyText = computed(() => {
   padding: 1px 8px;
   border-radius: 9px;
   color: var(--warning-text);
-  background-color: rgba(138, 75, 0, 0.14);
+  background-color: color-mix(in srgb, var(--warning-text) 10%, transparent);
 }
 .duration {
   font-size: 12px;
@@ -300,5 +355,30 @@ const emptyText = computed(() => {
 }
 .ignored-title {
   color: var(--text-secondary);
+}
+@media (max-width: 760px) {
+  .track-columns {
+    display: none;
+  }
+  .track-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 12px;
+  }
+  .track-row .track-info {
+    grid-column: 1;
+  }
+  .track-row .playlist-cell {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .track-row .track-meta,
+  .track-row .duration {
+    grid-column: 1;
+    font-size: 11px;
+  }
+  .track-row .track-actions {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+  }
 }
 </style>

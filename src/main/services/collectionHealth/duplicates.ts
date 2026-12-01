@@ -4,6 +4,7 @@ import type {
   CollectionHealthDuplicateTrack,
   CollectionHealthTrackHit
 } from '../../../shared/collectionHealth'
+import { readDuplicateCues } from './duplicateCueStore'
 import type { LibraryTrack } from './libraryTracks'
 import { groupSameRecordings } from './fingerprint'
 import { trackRuntimeKey, toTrackHit } from './fastChecks'
@@ -39,6 +40,10 @@ const toDuplicateTrack = (track: LibraryTrack): CollectionHealthDuplicateTrack =
   duration: track.duration || undefined,
   bitrate: track.bitrate ?? undefined,
   size: track.size,
+  cues:
+    track.duplicateCues === undefined
+      ? (track.duplicateCues = readDuplicateCues(track))
+      : track.duplicateCues,
   songListName: track.songListName,
   songListPath: track.songListPath,
   songListUuid: track.songListUuid

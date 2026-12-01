@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import SingleRadioGroup from '../singleRadioGroup.vue'
 import { computed, reactive, ref } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { planDuplicateCues } from '@shared/duplicateCueMerge'
+import HealthTrackActions from './HealthTrackActions.vue'
 import CollectionHealthPlaylistCell from './CollectionHealthPlaylistCell.vue'
 import type {
   CollectionHealthDuplicateConfidence,
@@ -16,6 +19,7 @@ import {
 } from '@shared/filePathComparison'
 
 const props = defineProps<{
+  heldPaths: string[]
   groups: CollectionHealthDuplicateGroup[]
   ignored: CollectionHealthTrackHit[]
 }>()
@@ -36,8 +40,11 @@ const emits = defineEmits<{
 const keepByGroup = reactive(new Map<string, string>())
 const ignoredOpen = ref(false)
 const filters = ['all', 'sure', 'likely', 'versions'] as const
+const showHeld = ref(false)
+const held = computed(() => new Set(props.heldPaths))
 const filter = ref<(typeof filters)[number]>('all')
 const setFilter = (value: (typeof filters)[number]) => {
+  showHeld.value = false
   filter.value = value
 }
 
@@ -62,13 +69,32 @@ const confidenceHint = (group: CollectionHealthDuplicateGroup) => {
 const filePathKey = (value: string) =>
   normalizeFilePathForComparison(value, isCurrentRendererWindowsPathPlatform())
 
-const keeperOf = (group: CollectionHealthDuplicateGroup): string => {
+const keeperTrackOf = (group: CollectionHealthDuplicateGroup) => {
   const stored = keepByGroup.get(group.groupId)
-  if (stored && group.tracks.some((track) => filePathKey(track.filePath) === filePathKey(stored)))
-    return stored
-  return group.tracks[0]?.filePath || ''
+  if (!stored) return group.tracks[0]
+  const storedKey = filePathKey(stored)
+  return group.tracks.find((track) => filePathKey(track.filePath) === storedKey) ?? group.tracks[0]
 }
+const keeperOf = (group: CollectionHealthDuplicateGroup) => keeperTrackOf(group)?.filePath || ''
 
+const summaries = computed(
+  () =>
+    new Map(
+      visibleGroups.value.map((group) => {
+        const keep = keeperTrackOf(group)
+        const plan = planDuplicateCues([keep, ...group.tracks.filter((t) => t !== keep)])
+        return [
+          group.groupId,
+          {
+            count: plan.additions.length + plan.conflicts.length,
+            show: group.tracks.some(
+              (t) => !t.cues || t.cues.hotCues.length || t.cues.memoryCues.length
+            )
+          }
+        ]
+      })
+    )
+)
 const setKeeper = (group: CollectionHealthDuplicateGroup, filePath: string) => {
   keepByGroup.set(group.groupId, filePath)
 }
@@ -86,9 +112,11 @@ const formatSize = (bytes: number): string => {
 
 const totalGroups = computed(() => props.groups.length)
 const visibleGroups = computed(() =>
-  filter.value === 'all'
-    ? props.groups
-    : props.groups.filter((group) => group.confidence === filter.value)
+  showHeld.value && held.value.size
+    ? props.groups.filter((g) => g.tracks.some((track) => held.value.has(track.filePath)))
+    : filter.value === 'all'
+      ? props.groups
+      : props.groups.filter((group) => group.confidence === filter.value)
 )
 const sureJobs = computed(() =>
   props.groups
@@ -131,11 +159,20 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
       </button>
       <div class="filter-row">
         <button
+          v-if="held.size"
+          type="button"
+          class="filter-chip"
+          :class="{ active: showHeld }"
+          @click="showHeld = true"
+        >
+          {{ t('collectionHealth.cues.showHeld') }}
+        </button>
+        <button
           v-for="item in filters"
           :key="item"
           type="button"
           class="filter-chip"
-          :class="{ active: filter === item }"
+          :class="{ active: !showHeld && filter === item }"
           @click="setFilter(item)"
         >
           {{ filterLabel(item) }}
@@ -164,9 +201,13 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
             <span class="confidence-chip" :class="group.confidence">
               {{ confidenceLabel(group.confidence) }}
             </span>
-            <span class="duplicate-title">
-              {{ t('collectionHealth.duplicates.groupTitle', { count: group.tracks.length }) }}
-            </span>
+            <bubbleBoxTrigger
+              tag="strong"
+              class="duplicate-title"
+              :title="displayName(group.tracks[0])"
+              only-when-overflow
+              >{{ displayName(group.tracks[0]) }}</bubbleBoxTrigger
+            >
             <span class="duplicate-hint">{{ confidenceHint(group) }}</span>
           </div>
 
@@ -175,64 +216,71 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
               v-for="(track, index) in group.tracks"
               :key="rowKey(track)"
               class="duplicate-track"
-              :class="{ keeper: keeperOf(group) === track.filePath }"
+              :class="{ keeper: keeperTrackOf(group) === track }"
               @click="setKeeper(group, track.filePath)"
             >
-              <span class="keep-radio" :class="{ checked: keeperOf(group) === track.filePath }" />
+              <SingleRadioGroup
+                class="keeper-radio"
+                :model-value="keeperOf(group)"
+                :name="'keeper-' + group.groupId"
+                :options="[
+                  {
+                    value: track.filePath,
+                    label: t('collectionHealth.cues.keepNamed', {
+                      name: track.fileName,
+                      path: track.songListPath
+                    })
+                  }
+                ]"
+                @update:model-value="setKeeper(group, $event)"
+              >
+                <template #option="{ opt }"
+                  ><span class="keeper-label">{{ opt.label }}</span></template
+                >
+              </SingleRadioGroup>
               <div class="duplicate-info">
                 <bubbleBoxTrigger
                   tag="div"
                   class="duplicate-name"
-                  :title="displayName(track)"
+                  :title="track.filePath"
                   :max-width="380"
-                  only-when-overflow
                 >
-                  {{ displayName(track) }}
+                  {{ track.fileName }}
                 </bubbleBoxTrigger>
                 <div class="duplicate-sub">
                   <span>{{ track.artist || t('collectionHealth.unknownArtist') }}</span>
-                  <span class="dot">·</span>
-                  <bubbleBoxTrigger
-                    tag="span"
-                    class="duplicate-file"
-                    :title="track.fileName"
-                    :max-width="360"
-                    only-when-overflow
-                  >
-                    {{ track.fileName }}
-                  </bubbleBoxTrigger>
+                  <span v-if="index === 0" class="recommended">{{
+                    t('collectionHealth.duplicates.recommended')
+                  }}</span>
                 </div>
               </div>
               <CollectionHealthPlaylistCell :name="track.songListName" :path="track.songListPath" />
               <div class="duplicate-meta">
-                <span v-if="index === 0" class="meta-chip recommend">
-                  {{ t('collectionHealth.duplicates.recommended') }}
-                </span>
-                <span v-if="track.bitrate" class="meta-chip">{{ track.bitrate }} kbps</span>
-                <span v-if="formatSize(track.size)" class="meta-chip">{{
-                  formatSize(track.size)
+                <div class="audio-spec">
+                  <span v-if="track.bitrate" class="meta-chip">{{ track.bitrate }} kbps</span>
+                  <span v-if="formatSize(track.size)" class="meta-chip">{{
+                    formatSize(track.size)
+                  }}</span>
+                  <span v-if="track.duration" class="meta-duration">{{ track.duration }}</span>
+                </div>
+                <span class="cue-counts" v-if="summaries.get(group.groupId)?.show">{{
+                  track.cues
+                    ? t('collectionHealth.cues.counts', {
+                        hot: track.cues.hotCues.length,
+                        memory: track.cues.memoryCues.length
+                      })
+                    : t('collectionHealth.cues.unknown')
                 }}</span>
-                <span v-if="track.duration" class="meta-duration">{{ track.duration }}</span>
               </div>
               <div class="duplicate-actions" @click.stop>
-                <button
-                  type="button"
-                  class="mini-button"
-                  @click="emits('locate', toTrackHit(track))"
-                >
-                  {{ t('collectionHealth.locate') }}
-                </button>
-                <button type="button" class="mini-button" @click="emits('edit', toTrackHit(track))">
-                  {{ t('collectionHealth.edit') }}
-                </button>
-                <button
-                  v-if="group.tracks.length > 2"
-                  type="button"
-                  class="mini-button muted"
-                  @click="emits('ignore', track)"
-                >
-                  {{ t('collectionHealth.ignore') }}
-                </button>
+                <HealthTrackActions
+                  :name="track.fileName"
+                  locate
+                  :ignore="group.tracks.length > 2"
+                  @locate="emits('locate', toTrackHit(track))"
+                  @edit="emits('edit', toTrackHit(track))"
+                  @ignore="emits('ignore', track)"
+                />
               </div>
             </div>
           </div>
@@ -247,13 +295,15 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
             </button>
             <button
               type="button"
-              class="mini-button danger"
+              class="mini-button review-group"
               @click="emits('remove', group, keeperOf(group))"
             >
               {{
-                t('collectionHealth.duplicates.keepAndRemove', {
-                  count: group.tracks.length - 1
-                })
+                summaries.get(group.groupId)?.count
+                  ? t('collectionHealth.cues.difference', {
+                      count: summaries.get(group.groupId)?.count
+                    })
+                  : t('collectionHealth.cues.review')
               }}
             </button>
           </div>
@@ -362,66 +412,71 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   padding-bottom: 8px;
 }
 .duplicate-card {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--bg);
-  overflow: hidden;
+  border-top: 2px solid var(--divider);
+  background: var(--bg-elev);
 }
 .duplicate-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  background-color: var(--bg-elev);
-  border-bottom: 1px solid var(--divider);
+  gap: 9px;
+  padding: 10px 12px 8px;
 }
 .duplicate-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
+  order: -1;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
 }
 .duplicate-hint {
-  font-size: 11px;
-  color: var(--text-weak);
-}
-.duplicate-tracks {
-  display: flex;
-  flex-direction: column;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .duplicate-track {
-  display: flex;
+  display: grid;
+  grid-template-columns: 22px minmax(170px, 1.3fr) minmax(100px, 0.8fr) minmax(175px, 1fr) 32px;
+  gap: 12px;
   align-items: center;
-  gap: 10px;
-  padding: 7px 12px;
+  min-height: 48px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--divider);
   cursor: pointer;
-  border-bottom: 1px dashed var(--divider);
-  &:last-child {
-    border-bottom: none;
-  }
-  &:hover {
-    background-color: var(--hover);
-  }
-  &.keeper {
-    background-color: rgba(0, 120, 212, 0.08);
-  }
 }
-.keep-radio {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 1.5px solid var(--text-weak);
+.duplicate-track:hover {
+  background: var(--bg);
+}
+.duplicate-track.keeper {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-elev));
+  box-shadow: inset 2px 0 var(--accent);
+}
+.duplicate-track .playlist-cell {
+  width: auto;
+}
+.keeper-radio :deep(.radio) {
+  padding-inline: 0;
+  justify-content: center;
+}
+.keeper-radio :deep(.dot) {
   flex-shrink: 0;
-  position: relative;
-  &.checked {
-    border-color: var(--accent);
-    &::after {
-      content: '';
-      position: absolute;
-      inset: 2px;
-      border-radius: 50%;
-      background-color: var(--accent);
-    }
-  }
+}
+.keeper-radio:focus-within {
+  outline: 2px solid var(--accent);
+}
+.keeper-radio {
+  flex-shrink: 0;
+}
+.keeper-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .duplicate-info {
   flex: 1;
@@ -447,39 +502,29 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   white-space: nowrap;
   overflow: hidden;
 }
-.duplicate-file {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-weak);
-}
-.dot {
-  color: var(--text-weak);
+.recommended {
+  font-size: 11px;
+  color: var(--text);
+  font-weight: 550;
 }
 .duplicate-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  display: grid;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
 }
-.meta-chip {
+.audio-spec {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--text);
+}
+.cue-counts {
   font-size: 11px;
   color: var(--text-secondary);
-  background-color: var(--hover);
-  border-radius: 8px;
-  padding: 1px 7px;
-  &.recommend {
-    color: var(--accent);
-  }
-}
-.meta-duration {
-  font-size: 11px;
-  color: var(--text-weak);
 }
 .duplicate-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  justify-self: end;
 }
 .duplicate-footer {
   display: flex;
@@ -559,5 +604,47 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 }
 .ignored-name {
   color: var(--text-secondary);
+}
+.mini-button.review-group {
+  border-color: transparent;
+  color: var(--text);
+  background: var(--hover);
+  font-weight: 600;
+}
+.duplicate-footer {
+  padding: 6px 12px;
+}
+.duplicate-toolbar .accent {
+  order: 2;
+  background: var(--accent);
+  color: white;
+}
+.filter-row {
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .duplicate-track {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .keeper-radio {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+  }
+  .duplicate-info,
+  .duplicate-track .playlist-cell,
+  .duplicate-meta {
+    grid-column: 2;
+  }
+  .duplicate-actions {
+    grid-column: 3;
+    grid-row: 1 / span 3;
+  }
+  .duplicate-footer {
+    flex-wrap: wrap;
+  }
+  .duplicate-hint {
+    margin-left: 0;
+  }
 }
 </style>

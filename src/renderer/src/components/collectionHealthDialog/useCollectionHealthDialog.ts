@@ -1,3 +1,4 @@
+import { useDuplicateCueReview } from './useDuplicateCueReview'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { t, toLibraryDisplayName } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
@@ -460,104 +461,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     }
   }
 
-  const mergeSureDuplicates = async (
-    jobs: Array<{ group: CollectionHealthDuplicateGroup; keepFilePath: string }>
-  ) => {
-    if (!requestId.value || !jobs.length) return
-    const result = await confirm({
-      title: t('collectionHealth.duplicates.mergeSureTitle'),
-      content: [
-        t('collectionHealth.duplicates.mergeSureConfirm', { count: jobs.length }),
-        t('collectionHealth.duplicates.mergeSureHint')
-      ],
-      textAlign: 'left'
-    })
-    if (result !== 'confirm') return
-    actionBusy.value = true
-    const failed: string[] = []
-    try {
-      for (const job of jobs) {
-        const keep =
-          job.group.tracks.find(
-            (track) => filePathKey(track.filePath) === filePathKey(job.keepFilePath)
-          ) || job.group.tracks[0]
-        const others = job.group.tracks.filter((track) => track !== keep)
-        if (!keep || !others.length) continue
-        const response = (await window.electron.ipcRenderer.invoke(
-          'collection-health:remove-duplicates',
-          {
-            requestId: requestId.value,
-            keep: refOf(keep),
-            remove: others.map(refOf)
-          }
-        )) as CollectionHealthActionResponse | null
-        setSnapshot(response?.snapshot ?? null)
-        if (response?.failed?.length) {
-          failed.push(...response.failed.map((item) => item.filePath))
-        }
-      }
-      if (failed.length) {
-        await confirm({
-          title: t('common.error'),
-          content: [t('collectionHealth.duplicates.removeFailed', { count: failed.length })],
-          confirmShow: false
-        })
-      }
-    } catch (error) {
-      console.error('[collection-health] merge sure duplicates failed', error)
-    } finally {
-      actionBusy.value = false
-    }
-  }
-
-  const removeDuplicates = async (group: CollectionHealthDuplicateGroup, keepFilePath: string) => {
-    if (!requestId.value) return
-    const keep =
-      group.tracks.find((track) => filePathKey(track.filePath) === filePathKey(keepFilePath)) ||
-      group.tracks[0]
-    const others = group.tracks.filter((track) => track !== keep)
-    if (!others.length) return
-    const result = await confirm({
-      title: t('collectionHealth.duplicates.removeTitle'),
-      content: [
-        t('collectionHealth.duplicates.removeConfirm', {
-          count: others.length,
-          name: keep.title || keep.fileName
-        }),
-        t('collectionHealth.duplicates.removeHint')
-      ],
-      textAlign: 'left'
-    })
-    if (result !== 'confirm') return
-    actionBusy.value = true
-    try {
-      const response = (await window.electron.ipcRenderer.invoke(
-        'collection-health:remove-duplicates',
-        {
-          requestId: requestId.value,
-          keep: refOf(keep),
-          remove: others.map(refOf)
-        }
-      )) as CollectionHealthActionResponse | null
-      setSnapshot(response?.snapshot ?? null)
-      if (response?.failed?.length) {
-        await confirm({
-          title: t('common.error'),
-          content: [
-            t('collectionHealth.duplicates.removeFailed', { count: response.failed.length }),
-            ...response.failed.slice(0, 5).map((item) => `${item.filePath}: ${item.error}`)
-          ],
-          confirmShow: false,
-          textAlign: 'left',
-          canCopyText: true
-        })
-      }
-    } catch (error) {
-      console.error('[collection-health] remove duplicates failed', error)
-    } finally {
-      actionBusy.value = false
-    }
-  }
+  const cueMerge = useDuplicateCueReview(requestId, actionBusy, setSnapshot)
 
   const removeTrack = async (hit: CollectionHealthTrackHit) => {
     if (!requestId.value) return
@@ -679,8 +583,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     undoCoverWrite,
     ignoreCoverProposal,
     markGroupNotDuplicate,
-    mergeSureDuplicates,
-    removeDuplicates,
+    cueMerge,
     removeTrack,
     unifyAlbum
   }

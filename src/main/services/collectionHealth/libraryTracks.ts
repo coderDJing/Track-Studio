@@ -9,6 +9,7 @@ import { mainFilePathKey } from '../../filePathComparison'
 
 /** 曲库体检的曲目身份：list_root + file_path 与 song_cache 一致，便于合并时重映射。 */
 export type LibraryTrack = {
+  duplicateCues?: import('../../../shared/duplicateCueMerge').CueSet | null
   listRoot: string
   filePath: string
   absFilePath: string

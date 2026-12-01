@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import SingleCheckbox from '../singleCheckbox.vue'
 import hotkeys from 'hotkeys-js'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
@@ -15,6 +16,7 @@ import type {
 
 const props = defineProps<{
   preview: CollectionHealthCoverPreviewResponse
+  busy: boolean
 }>()
 
 const emits = defineEmits<{
@@ -111,30 +113,33 @@ const closeCard = () => {
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
   hotkeys('esc', scope, () => {
+    if (props.busy) return false
     if (mode.value === 'card') closeCard()
     else emits('close')
     return false
   })
   hotkeys('enter', scope, () => {
-    if (mode.value === 'card' && currentCard.value) emits('apply', [currentCard.value])
+    if (!props.busy && mode.value === 'card' && currentCard.value)
+      emits('apply', [currentCard.value])
     return false
   })
   hotkeys('right', scope, () => {
-    if (mode.value !== 'card' || !cardItems.value.length) return false
+    if (props.busy || mode.value !== 'card' || !cardItems.value.length) return false
     cardIndex.value = (cardIndex.value + 1) % cardItems.value.length
     return false
   })
   hotkeys('left', scope, () => {
-    if (mode.value !== 'card' || !cardItems.value.length) return false
+    if (props.busy || mode.value !== 'card' || !cardItems.value.length) return false
     cardIndex.value = (cardIndex.value - 1 + cardItems.value.length) % cardItems.value.length
     return false
   })
   hotkeys('i', scope, () => {
-    if (mode.value === 'card' && currentCard.value) emits('ignore', currentCard.value)
+    if (!props.busy && mode.value === 'card' && currentCard.value)
+      emits('ignore', currentCard.value)
     return false
   })
   hotkeys('space', scope, () => {
-    if (mode.value === 'card') playProposal(currentCard.value)
+    if (!props.busy && mode.value === 'card') playProposal(currentCard.value)
     return false
   })
 })
@@ -146,16 +151,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="cover-preview">
+  <div class="cover-preview" :class="{ inspecting: mode === 'card' }" :aria-busy="busy">
     <div class="cover-heading">
       <div class="cover-title">
         {{
-          preview.proposals.length
-            ? t('collectionHealth.coverPreview.title')
-            : t('collectionHealth.noCover.noneTitle')
+          mode === 'card'
+            ? t('collectionHealth.coverReview')
+            : preview.proposals.length
+              ? t('collectionHealth.coverPreview.title')
+              : t('collectionHealth.noCover.noneTitle')
         }}
       </div>
-      <div v-if="preview.proposals.length" class="cover-summary">
+      <div v-if="preview.proposals.length && mode === 'table'" class="cover-summary">
         {{
           misses.length
             ? t('collectionHealth.coverPreview.summaryWithMisses', {
@@ -176,7 +183,7 @@ onUnmounted(() => {
           {{ t('collectionHealth.noCover.configureKey') }}
         </button>
       </div>
-      <div class="cover-hint">
+      <div v-if="mode === 'table'" class="cover-hint">
         {{
           preview.proposals.length
             ? t('collectionHealth.coverPreview.hint')
@@ -214,7 +221,12 @@ onUnmounted(() => {
             }}
           </div>
           <div class="cover-card-actions">
-            <button type="button" class="mini-button" @click="emits('apply', [currentCard])">
+            <button
+              type="button"
+              class="mini-button accent"
+              :disabled="busy"
+              @click="emits('apply', [currentCard])"
+            >
               {{ t('collectionHealth.coverPreview.useThis') }}
             </button>
             <button type="button" class="mini-button" @click="playProposal(currentCard)">
@@ -229,9 +241,6 @@ onUnmounted(() => {
             </button>
             <button type="button" class="mini-button muted" @click="emits('ignore', currentCard)">
               {{ t('collectionHealth.ignore') }}
-            </button>
-            <button type="button" class="mini-button muted" @click="closeCard">
-              {{ t('collectionHealth.coverPreview.backToList') }}
             </button>
           </div>
         </div>
@@ -249,39 +258,45 @@ onUnmounted(() => {
       }"
     >
       <div class="cover-list">
-        <label v-for="proposal in preview.proposals" :key="rowKey(proposal)" class="cover-row">
-          <input
-            type="checkbox"
-            :checked="checked.has(rowKey(proposal))"
+        <div v-if="preview.proposals.length" class="cover-grid">
+          <SingleCheckbox
+            v-for="proposal in preview.proposals"
+            :key="rowKey(proposal)"
+            class="cover-row"
+            :model-value="checked.has(rowKey(proposal))"
+            :disabled="busy"
+            :aria-label="proposal.displayName"
             @change="toggle(proposal)"
-          />
-          <span class="thumb">
-            <img :src="proposal.coverDataUrl" alt="" />
-          </span>
-          <span class="cover-copy">
-            <bubbleBoxTrigger
-              tag="span"
-              class="cover-name"
-              :title="proposal.displayName"
-              :max-width="360"
-              only-when-overflow
-            >
-              {{ proposal.displayName }}
-            </bubbleBoxTrigger>
-            <span class="cover-sub">
-              {{ proposal.artist || t('collectionHealth.unknownArtist') }}
-              ·
-              {{ proposal.releaseTitle || t('collectionHealth.coverPreview.releaseUnknown') }}
+          >
+            <span class="thumb">
+              <img :src="proposal.coverDataUrl" alt="" />
             </span>
-          </span>
-          <span class="method-chip">
-            {{
-              proposal.method === 'fingerprint'
-                ? t('collectionHealth.coverPreview.fingerprint')
-                : t('collectionHealth.coverPreview.search')
-            }}
-          </span>
-        </label>
+            <span class="cover-copy">
+              <bubbleBoxTrigger
+                tag="span"
+                class="cover-name"
+                :title="proposal.displayName"
+                :max-width="360"
+                only-when-overflow
+              >
+                {{ proposal.displayName }}
+              </bubbleBoxTrigger>
+              <span class="cover-credit">{{
+                proposal.artist || t('collectionHealth.unknownArtist')
+              }}</span>
+              <span class="cover-credit">{{
+                proposal.releaseTitle || t('collectionHealth.coverPreview.releaseUnknown')
+              }}</span>
+            </span>
+            <span class="method-chip" :class="{ identified: proposal.method === 'fingerprint' }">
+              {{
+                proposal.method === 'fingerprint'
+                  ? t('collectionHealth.coverPreview.fingerprint')
+                  : t('collectionHealth.coverPreview.search')
+              }}
+            </span>
+          </SingleCheckbox>
+        </div>
         <div
           v-if="misses.length"
           class="miss-section"
@@ -308,13 +323,23 @@ onUnmounted(() => {
     </OverlayScrollbarsComponent>
 
     <div class="cover-actions">
-      <button type="button" class="mini-button muted" @click="emits('close')">
+      <span v-if="busy" class="busy-note" role="status">{{ t('collectionHealth.busy') }}</span>
+      <button
+        v-if="mode === 'card'"
+        type="button"
+        class="mini-button muted back"
+        @click="closeCard"
+      >
+        {{ t('collectionHealth.coverPreview.backToList') }}
+      </button>
+      <button v-else type="button" class="mini-button muted back" @click="emits('close')">
         {{ t('collectionHealth.coverPreview.back') }}
       </button>
       <button
         type="button"
         class="mini-button"
-        :disabled="!unchecked.length || mode === 'card'"
+        v-if="mode === 'table'"
+        :disabled="!unchecked.length || busy"
         @click="openReview"
       >
         {{ t('collectionHealth.coverPreview.review') }}
@@ -322,7 +347,8 @@ onUnmounted(() => {
       <button
         type="button"
         class="mini-button accent"
-        :disabled="!selected.length"
+        v-if="mode === 'table'"
+        :disabled="!selected.length || busy"
         @click="emits('apply', selected)"
       >
         {{ t('collectionHealth.coverPreview.apply', { count: selected.length }) }}
@@ -337,7 +363,9 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
   flex: 1;
-  gap: 8px;
+  padding: 18px clamp(14px, 3vw, 30px) 0;
+  gap: 14px;
+  overflow: hidden;
 }
 .cover-heading {
   display: flex;
@@ -345,7 +373,7 @@ onUnmounted(() => {
   gap: 4px;
 }
 .cover-title {
-  font-size: 13px;
+  font-size: 23px;
   font-weight: 600;
   color: var(--text);
 }
@@ -383,13 +411,55 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
 }
-.cover-row {
+.cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(152px, 100%), 1fr));
+  gap: 12px;
+  padding: 2px 2px 10px;
+}
+.cover-grid .cover-row {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 2px;
-  border-bottom: 1px dashed var(--divider);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+  padding: 8px;
   cursor: pointer;
+  background: var(--bg);
+}
+.cover-row:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
+.cover-row :deep(.checkBox) {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  z-index: 1;
+}
+.cover-row :deep(.text) {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 100%;
+}
+.cover-credit {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.cover-card-copy .cover-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cover-row:focus-within {
+  outline: 2px solid var(--accent);
 }
 .thumb,
 .cover-stage {
@@ -403,8 +473,17 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .thumb {
-  width: 48px;
-  height: 48px;
+  width: 100%;
+  aspect-ratio: 1;
+}
+.cover-row .cover-copy {
+  width: 100%;
+}
+.cover-row .cover-name {
+  font-weight: 600;
+}
+.method-chip.identified {
+  color: var(--success-text);
 }
 .thumb img,
 .cover-stage img {
@@ -474,23 +553,72 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
 }
-.cover-card-body {
+.cover-card {
+  overflow: auto;
   display: flex;
-  gap: 16px;
-  width: 100%;
-  min-height: 0;
+}
+.cover-card-body {
+  margin: auto;
+  display: grid;
+  width: min(100%, 690px);
+  grid-template-columns: minmax(150px, 1fr) minmax(180px, 1fr);
+  gap: 28px;
+  align-items: center;
+  padding: 10px 0;
 }
 .cover-stage {
-  width: min(280px, 42%);
+  width: 100%;
   aspect-ratio: 1;
-  align-self: flex-start;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--text) 9%, transparent);
 }
 .cover-card-copy {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
+}
+.cover-card-copy .cover-name {
+  max-width: 100%;
+  font-size: clamp(19px, 2.4vw, 28px);
+  font-weight: 650;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+.cover-card-copy .cover-sub {
+  max-width: 100%;
+}
+.cover-card-actions {
+  justify-content: flex-start;
+  margin-top: 10px;
+}
+.cover-actions {
+  border-top: 1px solid var(--divider);
+  padding: 12px 0;
+  align-items: center;
+}
+.cover-actions .back {
+  margin-inline-end: auto;
+}
+.busy-note {
+  color: var(--text-weak);
+  font-size: 12px;
+}
+@media (max-width: 560px) {
+  .cover-card-body {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .cover-stage {
+    max-width: 170px;
+  }
+  .cover-card-copy {
+    gap: 4px;
+  }
+  .cover-actions {
+    gap: 4px;
+  }
 }
 .cover-empty {
   flex: 1;
@@ -523,7 +651,8 @@ onUnmounted(() => {
     color: var(--text-secondary);
   }
   &.accent {
-    color: var(--accent);
+    color: white;
+    background: var(--accent);
     border-color: var(--accent);
   }
 }

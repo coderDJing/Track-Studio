@@ -1,3 +1,5 @@
+import { readCueAudition } from '../services/collectionHealth/duplicateCueReview'
+import type { CueAuditionRequest } from '../../shared/duplicateCueMerge'
 import { ipcMain } from 'electron'
 import mainWindow from '../window/mainWindow'
 import { isLibraryMergeMutationLocked } from '../services/libraryMerge/runtime'
@@ -6,6 +8,7 @@ import {
   markDuplicateGroupNotDuplicate,
   removeCollectionHealthTracks,
   removeDuplicateTracks,
+  previewDuplicateGroup,
   setCollectionHealthIgnore,
   setCollectionHealthSnapshotSender,
   startCollectionHealthScan,
@@ -121,19 +124,40 @@ export function registerCollectionHealthHandlers() {
     }
   )
 
+  ipcMain.handle('collection-health:cue-audition', (_event, payload: CueAuditionRequest) =>
+    readCueAudition(payload)
+  )
+  ipcMain.handle(
+    'collection-health:preview-duplicate-cues',
+    (
+      _e,
+      payload?: Pick<
+        CollectionHealthRemoveDuplicatesRequest,
+        'requestId' | 'groupId' | 'keepFilePath'
+      >
+    ) => {
+      if (
+        !payload ||
+        typeof payload.groupId !== 'string' ||
+        typeof payload.keepFilePath !== 'string'
+      )
+        return null
+      return previewDuplicateGroup(payload.requestId, payload.groupId, payload.keepFilePath)
+    }
+  )
   ipcMain.handle(
     'collection-health:remove-duplicates',
-    async (_e, payload?: CollectionHealthRemoveDuplicatesRequest) => {
-      if (!payload || typeof payload.requestId !== 'number') return null
-      if (isLibraryMergeMutationLocked()) return null
-      if (!isValidRef(payload.keep) || !Array.isArray(payload.remove)) return null
-      const remove = payload.remove.filter(isValidRef)
-      if (!remove.length) return null
-      return await removeDuplicateTracks({
-        requestId: payload.requestId,
-        keep: payload.keep,
-        remove
-      })
+    (_e, payload?: CollectionHealthRemoveDuplicatesRequest) => {
+      if (
+        !payload ||
+        isLibraryMergeMutationLocked() ||
+        typeof payload.token !== 'string' ||
+        typeof payload.discard !== 'boolean' ||
+        !payload.choices ||
+        typeof payload.choices !== 'object'
+      )
+        return null
+      return removeDuplicateTracks(payload)
     }
   )
 

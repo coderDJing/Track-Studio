@@ -1,3 +1,4 @@
+import type { CueSet } from './duplicateCueMerge'
 import type { ISongInfo } from '../types/globals'
 
 export type CollectionHealthCheck = 'lowBitrate' | 'noCover' | 'albumTags' | 'duplicates'
@@ -44,6 +45,7 @@ export type CollectionHealthAlbumGroup = {
 }
 
 export type CollectionHealthDuplicateTrack = {
+  cues: CueSet | null
   listRoot: string
   filePath: string
   fileName: string
@@ -121,8 +123,11 @@ export type CollectionHealthMarkDuplicateFalseRequest = {
 
 export type CollectionHealthRemoveDuplicatesRequest = {
   requestId: number
-  keep: CollectionHealthTrackRef
-  remove: CollectionHealthTrackRef[]
+  groupId: string
+  keepFilePath: string
+  token: string
+  choices: import('./duplicateCueMerge').CueChoices
+  discard: boolean
 }
 
 export type CollectionHealthRemoveTracksRequest = {

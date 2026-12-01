@@ -4,6 +4,7 @@ import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 
 const props = defineProps<{
+  hideLabel?: boolean
   name: string
   path?: string
 }>()
@@ -17,7 +18,7 @@ const segments = computed(() =>
 
 <template>
   <div class="playlist-cell">
-    <span class="playlist-label">{{ t('collectionHealth.playlistLabel') }}</span>
+    <span v-if="!hideLabel" class="playlist-label">{{ t('collectionHealth.playlistLabel') }}</span>
     <bubbleBoxTrigger
       v-if="segments.length"
       tag="span"

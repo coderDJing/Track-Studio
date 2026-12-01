@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import HealthTrackActions from './HealthTrackActions.vue'
 import CollectionHealthPlaylistCell from './CollectionHealthPlaylistCell.vue'
 import type {
   CollectionHealthAlbumGroup,
@@ -97,7 +98,12 @@ const totalHits = computed(() => props.groups.length)
           <div class="variant-list">
             <div v-for="variant in group.variants" :key="variant.album" class="variant-block">
               <div class="variant-row">
-                <button type="button" class="variant-toggle" @click="toggleVariant(group, variant)">
+                <button
+                  type="button"
+                  class="variant-toggle"
+                  :aria-expanded="isExpanded(group, variant)"
+                  @click="toggleVariant(group, variant)"
+                >
                   <span class="variant-arrow" :class="{ open: isExpanded(group, variant) }">▸</span>
                   <bubbleBoxTrigger
                     tag="span"
@@ -108,7 +114,9 @@ const totalHits = computed(() => props.groups.length)
                   >
                     {{ variant.album || t('collectionHealth.album.emptyAlbum') }}
                   </bubbleBoxTrigger>
-                  <span class="variant-count">{{ variant.count }}</span>
+                  <span class="variant-count">{{
+                    t('collectionHealth.album.trackCount', { count: variant.count })
+                  }}</span>
                 </button>
                 <bubbleBoxTrigger
                   tag="span"
@@ -155,15 +163,14 @@ const totalHits = computed(() => props.groups.length)
                     </span>
                   </div>
                   <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
-                  <button type="button" class="mini-button" @click="emits('locate', hit)">
-                    {{ t('collectionHealth.locate') }}
-                  </button>
-                  <button type="button" class="mini-button" @click="emits('edit', hit)">
-                    {{ t('collectionHealth.edit') }}
-                  </button>
-                  <button type="button" class="mini-button muted" @click="emits('remove', hit)">
-                    {{ t('collectionHealth.removeTrack') }}
-                  </button>
+                  <HealthTrackActions
+                    :name="displayName(hit)"
+                    locate
+                    remove
+                    @locate="emits('locate', hit)"
+                    @edit="emits('edit', hit)"
+                    @remove="emits('remove', hit)"
+                  />
                 </div>
               </div>
             </div>
@@ -230,21 +237,20 @@ const totalHits = computed(() => props.groups.length)
   padding-bottom: 8px;
 }
 .album-card {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--bg);
+  border-top: 2px solid var(--border);
+  background-color: var(--bg-elev);
   overflow: hidden;
 }
 .album-card-header {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 12px 14px;
   background-color: var(--bg-elev);
   border-bottom: 1px solid var(--divider);
 }
 .album-name {
-  font-size: 13px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--text);
   min-width: 0;
@@ -262,7 +268,7 @@ const totalHits = computed(() => props.groups.length)
   padding: 1px 8px;
   border-radius: 9px;
   color: var(--warning-text);
-  background-color: rgba(138, 75, 0, 0.14);
+  background-color: color-mix(in srgb, var(--warning-text) 12%, transparent);
   flex-shrink: 0;
 }
 .variant-list {
@@ -271,14 +277,14 @@ const totalHits = computed(() => props.groups.length)
 }
 .variant-block {
   & + & {
-    border-top: 1px dashed var(--divider);
+    border-top: 1px solid var(--divider);
   }
 }
 .variant-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 12px;
+  padding: 10px 14px;
   &:hover {
     background-color: var(--hover);
   }
@@ -293,7 +299,7 @@ const totalHits = computed(() => props.groups.length)
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: 46%;
+  flex: 1.5;
   padding: 0;
   cursor: pointer;
   font-size: 13px;
@@ -429,5 +435,27 @@ const totalHits = computed(() => props.groups.length)
 .ignored-list {
   display: flex;
   flex-direction: column;
+}
+.variant-tracks {
+  margin: 0 14px 10px 24px;
+  border-inline-start: 2px solid var(--divider);
+  background: var(--bg);
+}
+.variant-actions .mini-button.muted {
+  border-color: transparent;
+  background: transparent;
+}
+.variant-track-row .playlist-cell {
+  max-width: 38%;
+}
+@media (max-width: 680px) {
+  .variant-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .variant-actions {
+    justify-content: flex-end;
+    flex-basis: 100%;
+  }
 }
 </style>

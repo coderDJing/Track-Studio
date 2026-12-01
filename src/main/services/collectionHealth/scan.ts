@@ -1,4 +1,12 @@
+import {
+  clearDuplicateCueReviews,
+  previewDuplicateCues,
+  applyDuplicateCueReview
+} from './duplicateCueReview'
+import { isLibraryMergeMutationLocked } from '../libraryMerge/runtime'
+import { mainFilePathKey } from '../../filePathComparison'
 import type {
+  CollectionHealthRemoveDuplicatesRequest,
   CollectionHealthActionFailure,
   CollectionHealthActionResponse,
   CollectionHealthCheck,
@@ -391,6 +399,7 @@ export function stopCollectionHealthScan(requestId?: number): void {
   const current = session
   if (!current) return
   if (typeof requestId === 'number' && current.requestId !== requestId) return
+  clearDuplicateCueReviews()
   current.closed = true
   clearTimers(current)
   session = null
@@ -469,7 +478,8 @@ const removeTrackFromSession = (current: Session, runtimeKey: string) => {
 const moveTracksToRecycleBin = async (
   current: Session,
   refs: CollectionHealthTrackRef[],
-  skipTrack?: LibraryTrack
+  skipTrack?: LibraryTrack,
+  verify?: (track: LibraryTrack) => Promise<void>
 ): Promise<CollectionHealthActionFailure[]> => {
   const failed: CollectionHealthActionFailure[] = []
   const listRootByDirCache = new Map<string, string | null>()
@@ -481,6 +491,7 @@ const moveTracksToRecycleBin = async (
     if (seen.has(runtimeKey)) continue
     seen.add(runtimeKey)
     try {
+      if (verify) await verify(track)
       const result = await moveFileToRecycleBin(track.absFilePath, {
         sourceType: 'unknown',
         listRootByDirCache
@@ -500,24 +511,65 @@ const moveTracksToRecycleBin = async (
   return failed
 }
 
-export async function removeDuplicateTracks(params: {
-  requestId: number
-  keep: CollectionHealthTrackRef
-  remove: CollectionHealthTrackRef[]
-}): Promise<CollectionHealthActionResponse | null> {
+function resolveCueMergeGroup(requestId: number, groupId: string, keepFilePath: string) {
   const current = touchSession()
-  if (!current || current.requestId !== params.requestId) return null
-  const keepTrack = resolveRef(current, params.keep)
-  if (!keepTrack) return null
-  const failed = await moveTracksToRecycleBin(current, params.remove, keepTrack)
-  recomputeFastChecks(current)
-  current.noCoverDirty = true
-  recomputeDuplicates(current)
-  scheduleEmit(current, true)
-  if (!latestSnapshot) return null
-  return { snapshot: latestSnapshot, failed }
+  if (!current || current.requestId !== requestId) throw Error('expired-scan')
+  const group = current.duplicateScan?.result.duplicateGroups.find((g) => g.groupId === groupId)
+  if (!group) throw Error('invalid-duplicate-group')
+  const keepKey = mainFilePathKey(keepFilePath)
+  const keep = group.tracks.find((t) => mainFilePathKey(t.filePath) === keepKey)
+  if (!keep) throw Error('invalid-keeper')
+  const tracks = [keep, ...group.tracks.filter((t) => t !== keep)].map((ref) => {
+    const track = resolveRef(current, ref)
+    if (!track || mainFilePathKey(track.absFilePath) !== mainFilePathKey(ref.filePath))
+      throw Error('duplicate-file-changed')
+    return track
+  })
+  return { current, tracks }
 }
 
+export async function previewDuplicateGroup(
+  requestId: number,
+  groupId: string,
+  keepFilePath: string
+) {
+  const { tracks } = resolveCueMergeGroup(requestId, groupId, keepFilePath)
+  return previewDuplicateCues(groupId, tracks)
+}
+
+const mergingGroups = new Set<string>()
+export async function removeDuplicateTracks(
+  params: CollectionHealthRemoveDuplicatesRequest
+): Promise<CollectionHealthActionResponse | null> {
+  const { requestId, groupId, keepFilePath, token, choices, discard } = params
+  const { current, tracks } = resolveCueMergeGroup(requestId, groupId, keepFilePath)
+  if (mergingGroups.has(groupId)) throw Error('duplicate-merge-busy')
+  mergingGroups.add(groupId)
+  try {
+    const stillCurrent = () =>
+      session === current &&
+      !current.closed &&
+      !isLibraryMergeMutationLocked() &&
+      !!current.duplicateScan?.result.duplicateGroups.some((g) => g.groupId === groupId)
+    const verify = await applyDuplicateCueReview(
+      groupId,
+      token,
+      tracks,
+      choices,
+      discard,
+      stillCurrent
+    )
+    const refs = tracks.slice(1).map((t) => ({ listRoot: t.listRoot, filePath: t.absFilePath }))
+    const failed = await moveTracksToRecycleBin(current, refs, tracks[0], verify)
+    recomputeFastChecks(current)
+    current.noCoverDirty = true
+    recomputeDuplicates(current)
+    scheduleEmit(current, true)
+    return latestSnapshot ? { snapshot: latestSnapshot, failed } : null
+  } finally {
+    mergingGroups.delete(groupId)
+  }
+}
 /** 任意检查项下的单曲移入回收站：先移文件，再把曲目从会话中摘除并重算。 */
 export async function removeCollectionHealthTracks(params: {
   requestId: number

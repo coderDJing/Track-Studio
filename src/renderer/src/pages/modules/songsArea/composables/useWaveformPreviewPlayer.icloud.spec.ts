@@ -315,3 +315,28 @@ it('exits the playing UI after a failed prepare and still plays ordinary local p
     view.unmount()
   }
 })
+
+it('seeks inside a Cue clip and reports a media error without trying to decode its blob as a file', async () => {
+  const view = await mountPlayer()
+  const filePath = 'blob:null/cue-clip'
+  const onState = vi.fn()
+  emitter.on('waveform-preview:state', onState)
+  try {
+    emitter.emit('waveform-preview:play', { filePath, startPercent: 0.25 })
+    await settle()
+    const audio = view.audio()
+    expect(audio.src).toBe(filePath)
+    expect(audio.currentTime).toBe(audio.duration * 0.25)
+    emitter.emit('waveform-preview:play', { filePath, startPercent: 0 })
+    await settle()
+    expect(audio.currentTime).toBe(0)
+    audio.emit('error')
+    expect(onState).toHaveBeenLastCalledWith(
+      expect.objectContaining({ active: false, filePath, reason: 'error' })
+    )
+    expect(invoke).not.toHaveBeenCalledWith('mixtape:decode-for-transport', filePath)
+  } finally {
+    emitter.off('waveform-preview:state', onState)
+    view.unmount()
+  }
+})

@@ -219,10 +219,15 @@ export function useWaveformPreviewPlayer() {
     return Math.max(0, Math.min(duration, current))
   }
 
-  const emitPreviewState = (active: boolean, filePath: string | null) => {
+  const emitPreviewState = (
+    active: boolean,
+    filePath: string | null,
+    reason?: PreviewStopReason
+  ) => {
     emitter.emit('waveform-preview:state', {
       filePath: filePath || '',
       active,
+      reason,
       song: previewSong.value ? { ...previewSong.value } : null,
       sourceLibraryName: previewSourceLibraryName.value || '',
       sourceSongListUUID: previewSourceSongListUUID.value || '',
@@ -394,7 +399,7 @@ export function useWaveformPreviewPlayer() {
       activeSrc.value = ''
     }
     stopPcmSource(true)
-    emitPreviewState(false, filePath || null)
+    emitPreviewState(false, filePath || null, reason)
     previewSong.value = null
     previewSourceLibraryName.value = ''
     previewSourceSongListUUID.value = ''
@@ -479,7 +484,7 @@ export function useWaveformPreviewPlayer() {
     const duration = Number.isFinite(audio.duration) ? audio.duration : 0
     const startTime = duration > 0 ? duration * clamp01(startPercent) : 0
     try {
-      if (typeof audio.fastSeek === 'function') {
+      if (!filePath.startsWith('blob:') && typeof audio.fastSeek === 'function') {
         audio.fastSeek(startTime)
       } else {
         audio.currentTime = startTime
@@ -661,6 +666,7 @@ export function useWaveformPreviewPlayer() {
     }
 
     if (!needsSeek) {
+      if (audio.readyState >= 1) audio.currentTime = 0
       emitPreviewProgress(0)
       return
     }

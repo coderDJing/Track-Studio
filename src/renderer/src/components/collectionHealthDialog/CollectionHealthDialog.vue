@@ -9,6 +9,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import CollectionHealthTrackList from './CollectionHealthTrackList.vue'
 import CollectionHealthAlbumPanel from './CollectionHealthAlbumPanel.vue'
+import DuplicateCueReview from './DuplicateCueReview.vue'
 import CollectionHealthDuplicatePanel from './CollectionHealthDuplicatePanel.vue'
 import CollectionHealthCoverPreview from './CollectionHealthCoverPreview.vue'
 import { useCollectionHealthDialog } from './useCollectionHealthDialog'
@@ -57,8 +58,7 @@ const {
   undoCoverWrite,
   ignoreCoverProposal,
   markGroupNotDuplicate,
-  mergeSureDuplicates,
-  removeDuplicates,
+  cueMerge,
   removeTrack,
   unifyAlbum
 } = useCollectionHealthDialog(props)
@@ -70,6 +70,10 @@ const checkLabels: Record<CollectionHealthCheck, string> = {
   duplicates: t('collectionHealth.checks.duplicates')
 }
 
+const coverReview = computed(() => activeCheck.value === 'noCover' && !!coverPreview.value)
+const sectionTitle = computed(() =>
+  t('collectionHealth.headings.' + activeCheck.value, { count: checkCount(activeCheck.value) })
+)
 const activeResult = computed(() => checkResult(activeCheck.value))
 
 const headerSubtitle = computed(() => {
@@ -148,7 +152,7 @@ const onAlbumIgnoreVariant = (
 }
 
 const onRemoveDuplicates = (group: CollectionHealthDuplicateGroup, keepFilePath: string) => {
-  void removeDuplicates(group, keepFilePath)
+  void cueMerge.removeDuplicates(group, keepFilePath)
 }
 
 const onRemoveTrack = (hit: CollectionHealthTrackHit) => {
@@ -156,6 +160,15 @@ const onRemoveTrack = (hit: CollectionHealthTrackHit) => {
 }
 
 const closeDialog = () => {
+  if (cueMerge.progress.value) return
+  if (cueMerge.review.value) {
+    cueMerge.cancel()
+    return
+  }
+  if (coverReview.value) {
+    closeCoverPreview()
+    return
+  }
   closeWithAnimation(() => emits('close'))
 }
 
@@ -172,7 +185,7 @@ const canConfigureAcoustId = computed(
 
 const openAcoustIdSettings = () => {
   emitter.emit('settings/open', { page: 'integrations', settingId: 'acoustIdUserKey' })
-  closeDialog()
+  closeWithAnimation(() => emits('close'))
 }
 
 const onLocate = (hit: CollectionHealthTrackHit) => {
@@ -196,25 +209,43 @@ onUnmounted(() => {
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner health-window"
+      :class="{ reviewing: !!cueMerge.review.value || coverReview }"
+    >
       <div class="dialog-title dialog-header collection-health-header">
         <span class="header-title">
-          {{ t('collectionHealth.title', { library: libraryDisplayName }) }}
+          {{
+            cueMerge.review.value
+              ? t(
+                  cueMerge.review.value.batch
+                    ? 'collectionHealth.cues.batchTitle'
+                    : 'collectionHealth.cues.title'
+                )
+              : t('collectionHealth.title', { library: libraryDisplayName })
+          }}
         </span>
-        <span v-if="headerSubtitle" class="header-subtitle">{{ headerSubtitle }}</span>
+        <span v-if="cueMerge.review.value" class="header-subtitle">{{ libraryDisplayName }}</span>
+        <span v-else-if="headerSubtitle" class="header-subtitle">{{ headerSubtitle }}</span>
       </div>
 
       <div class="health-body">
-        <div class="check-nav">
+        <nav
+          v-if="!cueMerge.review.value && !coverReview"
+          class="check-nav"
+          :aria-label="t('collectionHealth.entry')"
+        >
           <button
             v-for="check in enabledChecks"
             :key="check"
             type="button"
             class="check-item"
             :class="{ active: activeCheck === check }"
+            :aria-current="activeCheck === check ? 'page' : undefined"
+            :disabled="!!cueMerge.review.value || !!cueMerge.progress.value"
             @click="activeCheck = check"
           >
-            <span class="check-dot" />
             <span class="check-label">{{ checkLabels[check] }}</span>
             <span
               v-if="checkResult(check) && checkResult(check)!.status !== 'ready'"
@@ -233,7 +264,7 @@ onUnmounted(() => {
               {{ scanStatusText }}
             </div>
           </div>
-        </div>
+        </nav>
 
         <div class="health-panel" :class="{ busy: actionBusy }">
           <div v-if="loadError" class="panel-notice error">{{ loadError }}</div>
@@ -241,11 +272,14 @@ onUnmounted(() => {
             {{ t('collectionHealth.loading') }}
           </div>
           <template v-else>
+            <h2 v-if="!cueMerge.review.value && !coverReview" class="section-heading">
+              {{ sectionTitle }}
+            </h2>
             <div v-if="activeCheck === 'lowBitrate'" class="panel-toolbar">
               <span class="toolbar-label">{{ t('collectionHealth.lowBitrate.threshold') }}</span>
               <BaseSelect
                 v-model="threshold"
-                class="threshold-select"
+                :width="116"
                 :options="thresholdOptions"
                 :aria-label="t('collectionHealth.lowBitrate.threshold')"
               />
@@ -284,7 +318,10 @@ onUnmounted(() => {
             <div v-else-if="activeCheck === 'albumTags'" class="panel-toolbar">
               <span class="toolbar-hint">{{ t('collectionHealth.album.hint') }}</span>
             </div>
-            <div v-else class="panel-toolbar">
+            <div
+              v-else-if="activeCheck === 'duplicates' && !cueMerge.review.value"
+              class="panel-toolbar"
+            >
               <span class="toolbar-hint">{{ t('collectionHealth.duplicates.hint') }}</span>
             </div>
 
@@ -303,6 +340,7 @@ onUnmounted(() => {
             <CollectionHealthCoverPreview
               v-else-if="activeCheck === 'noCover' && coverPreview"
               :preview="coverPreview"
+              :busy="actionBusy"
               @close="closeCoverPreview"
               @apply="applyCoverProposals"
               @ignore="ignoreCoverProposal"
@@ -332,23 +370,37 @@ onUnmounted(() => {
               @ignore="onAlbumIgnoreVariant"
               @restore="onRestore('albumTags', $event)"
             />
-            <CollectionHealthDuplicatePanel
-              v-else
-              :groups="duplicateGroups"
-              :ignored="ignoredTracks"
-              @remove="onRemoveDuplicates"
-              @merge-sure="mergeSureDuplicates"
-              @mark="markGroupNotDuplicate"
-              @locate="onLocate"
-              @edit="editTrack"
-              @ignore="onDuplicateIgnore"
-              @restore="onRestore('duplicates', $event)"
-            />
+            <template v-else>
+              <DuplicateCueReview
+                v-if="cueMerge.review.value"
+                :review="cueMerge.review.value"
+                :progress="cueMerge.progress.value"
+                :busy="actionBusy"
+                @cancel="cueMerge.cancel"
+                @apply="cueMerge.apply"
+              />
+              <CollectionHealthDuplicatePanel
+                v-show="!cueMerge.review.value"
+                :groups="duplicateGroups"
+                :held-paths="cueMerge.heldGroups.value"
+                :ignored="ignoredTracks"
+                @remove="onRemoveDuplicates"
+                @merge-sure="cueMerge.mergeSureDuplicates"
+                @mark="markGroupNotDuplicate"
+                @locate="onLocate"
+                @edit="editTrack"
+                @ignore="onDuplicateIgnore"
+                @restore="onRestore('duplicates', $event)"
+              />
+            </template>
           </template>
         </div>
       </div>
 
-      <div class="dialog-footer collection-health-footer">
+      <div
+        v-if="!cueMerge.review.value && !coverReview"
+        class="dialog-footer collection-health-footer"
+      >
         <bubbleBoxTrigger
           tag="span"
           class="footer-note"
@@ -358,11 +410,23 @@ onUnmounted(() => {
           {{ t('collectionHealth.footerNote') }}
         </bubbleBoxTrigger>
         <div class="footer-actions">
-          <span v-if="actionBusy" class="busy-text">{{ t('collectionHealth.busy') }}</span>
-          <div v-if="showNextCheck && nextCheck" class="button" @click="activeCheck = nextCheck">
+          <span v-if="actionBusy" class="busy-text">{{
+            cueMerge.progress.value || t('collectionHealth.busy')
+          }}</span>
+          <div
+            v-if="showNextCheck && nextCheck && !cueMerge.review.value && !cueMerge.progress.value"
+            class="button"
+            @click="activeCheck = nextCheck"
+          >
             {{ t('collectionHealth.nextCheck', { name: checkLabels[nextCheck] }) }}
           </div>
-          <div class="button" @click="startScan">{{ t('collectionHealth.refresh') }}</div>
+          <div
+            v-if="!cueMerge.review.value && !cueMerge.progress.value"
+            class="button"
+            @click="startScan"
+          >
+            {{ t('collectionHealth.refresh') }}
+          </div>
           <div class="button" @click="closeDialog">{{ t('common.close') }}</div>
         </div>
       </div>
@@ -380,8 +444,18 @@ onUnmounted(() => {
   box-sizing: border-box;
   overflow: hidden;
 }
+.inner.reviewing {
+  width: min(880px, calc(100vw - 40px));
+  height: min(84vh, 672px);
+}
+.inner.reviewing:has(.cue-review.compact) {
+  height: min(70vh, 420px);
+}
+.reviewing .health-panel {
+  padding: 0;
+}
 .collection-health-header {
-  gap: 10px;
+  gap: 12px;
 }
 .header-title {
   font-weight: 600;
@@ -394,50 +468,58 @@ onUnmounted(() => {
 .health-body {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
 }
 .check-nav {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 10px;
-  border-right: 1px solid var(--border);
-  background-color: var(--bg);
-  min-height: 0;
+  align-items: stretch;
+  gap: 16px;
+  padding: 0 clamp(12px, 2.6vw, 28px);
+  min-height: 42px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex: none;
 }
 .check-item {
   appearance: none;
-  border: none;
-  background: none;
-  font-family: inherit;
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 5px;
-  color: var(--text-secondary);
+  gap: 7px;
+  flex: none;
+  font: inherit;
   font-size: 13px;
+  background: none;
+  color: var(--text-secondary);
+  padding: 9px 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
   cursor: pointer;
-  text-align: left;
-  &:hover {
-    background-color: var(--hover);
-    color: var(--text);
-  }
-  &.active {
-    background-color: var(--hover);
-    color: var(--text);
-    font-weight: 600;
-  }
 }
-.check-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: var(--accent);
-  flex-shrink: 0;
-  opacity: 0.85;
+.check-item:hover,
+.check-item.active {
+  color: var(--text);
+}
+.check-item.active {
+  border-bottom-color: var(--accent);
+  font-weight: 650;
+}
+.check-item.active .check-count {
+  color: var(--text);
+  background: var(--hover);
+}
+.check-count {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.section-heading {
+  font-size: clamp(19px, 2vw, 25px);
+  line-height: 1.25;
+  margin: 0 0 8px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
 }
 .check-label {
   flex: 1;
@@ -456,8 +538,8 @@ onUnmounted(() => {
   color: var(--accent);
 }
 .nav-progress {
-  margin-top: 10px;
-  padding: 0 4px;
+  margin: auto 0 auto auto;
+  min-width: 100px;
 }
 .nav-progress-bar {
   height: 3px;
@@ -480,7 +562,9 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 12px 14px 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 18px clamp(14px, 2.6vw, 28px) 10px;
   &.busy {
     pointer-events: none;
     opacity: 0.72;
@@ -506,12 +590,13 @@ onUnmounted(() => {
   flex-shrink: 0;
   flex-wrap: wrap;
 }
+.panel-toolbar {
+  padding-bottom: 14px;
+  row-gap: 5px;
+}
 .toolbar-label {
   font-size: 12px;
   color: var(--text-secondary);
-}
-.threshold-select {
-  width: 110px;
 }
 .toolbar-hint {
   font-size: 12px;
@@ -578,5 +663,26 @@ onUnmounted(() => {
 .busy-text {
   font-size: 12px;
   color: var(--text-weak);
+}
+@media (max-width: 660px) {
+  .check-nav {
+    gap: 12px;
+    min-height: 36px;
+  }
+  .check-item {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .health-panel {
+    padding: 12px;
+  }
+  .footer-actions {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .collection-health-footer {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
 }
 </style>

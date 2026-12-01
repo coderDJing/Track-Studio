@@ -12,6 +12,7 @@ export function isIcloudWaveformPreviewSource(song?: ISongInfo | null, filePath?
 export function toSafePreviewUrl(filePath: string) {
   const raw = (filePath || '').trim()
   if (!raw) return ''
+  if (raw.startsWith('blob:')) return raw
   if (raw.startsWith('frkb-preview://')) {
     if (raw.startsWith('frkb-preview://icloud/') && !isIcloudPlaybackUrl(raw)) return ''
     return raw
@@ -22,7 +23,12 @@ export function toSafePreviewUrl(filePath: string) {
 
 export function shouldSkipPcmWaveformPreview(filePath: string) {
   const raw = (filePath || '').trim()
-  return isIcloudPlaybackUrl(raw) || isIcloudWaveformPath(raw) || raw.startsWith('icloud-song:')
+  return (
+    raw.startsWith('blob:') ||
+    isIcloudPlaybackUrl(raw) ||
+    isIcloudWaveformPath(raw) ||
+    raw.startsWith('icloud-song:')
+  )
 }
 
 /** Resident tracks return a ticket immediately; evicted tracks wait on the existing prepare-play path. */
