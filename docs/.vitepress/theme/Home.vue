@@ -4,6 +4,7 @@ import { useData, withBase } from 'vitepress'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import DownloadButtons from './DownloadButtons.vue'
 import HomeWorkspace from './HomeWorkspace.vue'
+import HomeSignalCover from './HomeSignalCover.vue'
 import HomeStudy from './HomeStudy.vue'
 import MusicCredits from './MusicCredits.vue'
 import HomeCueRail from './HomeCueRail.vue'
@@ -12,6 +13,7 @@ import { zhHome, enHome } from './homeContent'
 import { workspaceImages } from '../workspaceImages'
 import './home.css'
 import './homeMobile.css'
+import './homeCover.css'
 
 const Library = defineAsyncComponent(() => import('./HomeLibrary.vue'))
 const Decks = defineAsyncComponent(() => import('./app/DemoHorizontalShell.vue'))
@@ -96,21 +98,23 @@ onUnmounted(() => observer?.disconnect())
     <main>
       <section class="showcase">
         <div class="site-width workspace-layout">
-          <div class="hero-head" :class="{ 'hero-head-en': en }">
-            <h1>
-              <span>{{ t.title[0] }}</span
-              ><span>{{ t.title[1] }}</span>
-            </h1>
-            <div class="intro">
-              <p>{{ t.intro }}</p>
-              <DownloadButtons
-                :windows-label="t.win"
-                :mac-label="t.mac"
-                :other-prefix="t.or"
-                :mobile-hint="en ? 'Available for Windows and macOS' : '适用于 Windows 和 macOS'"
-              />
+          <HomeSignalCover>
+            <div class="hero-head" :class="{ 'hero-head-en': en }">
+              <h1>
+                <span>{{ t.title[0] }}</span
+                ><span>{{ t.title[1] }}</span>
+              </h1>
+              <div class="intro">
+                <p>{{ t.intro }}</p>
+                <DownloadButtons
+                  :windows-label="t.win"
+                  :mac-label="t.mac"
+                  :other-prefix="t.or"
+                  :mobile-hint="en ? 'Available for Windows and macOS' : '适用于 Windows 和 macOS'"
+                />
+              </div>
             </div>
-          </div>
+          </HomeSignalCover>
           <HomeWorkspace
             :en="en"
             :dark="darkAssets"
@@ -177,14 +181,16 @@ onUnmounted(() => observer?.disconnect())
           </dl>
           <a class="detail-link" :href="featureUrl(t.mixAnchor)">{{ t.set.link }}</a>
         </div>
-        <a
-          class="mix-image"
-          :href="mixImage"
-          target="_blank"
-          rel="noopener"
-          :aria-label="t.original + ' · Mixtape'"
-          ><img :src="mixImage" :alt="t.heroAlt[1]" width="2400" height="1440" loading="lazy"
-        /></a>
+        <div class="mix-display">
+          <a
+            class="mix-image"
+            :href="mixImage"
+            target="_blank"
+            rel="noopener"
+            :aria-label="t.original + ' · Mixtape'"
+            ><img :src="mixImage" :alt="t.heroAlt[1]" width="2400" height="1440" loading="lazy"
+          /></a>
+        </div>
       </section>
       <HomeStudy kind="stem" :copy="t.stem" />
       <section id="sources" class="connections">
@@ -224,12 +230,14 @@ onUnmounted(() => observer?.disconnect())
           </div>
         </div>
       </section>
-      <section id="download" class="site-width install">
-        <div>
-          <h2>{{ t.finale }}</h2>
-          <p>{{ t.support }}</p>
+      <section id="download" class="install-stage">
+        <div class="site-width install">
+          <div>
+            <h2>{{ t.finale }}</h2>
+            <p>{{ t.support }}</p>
+          </div>
+          <DownloadButtons :windows-label="t.win" :mac-label="t.mac" :other-prefix="t.or" />
         </div>
-        <DownloadButtons :windows-label="t.win" :mac-label="t.mac" :other-prefix="t.or" />
       </section>
       <MusicCredits :en="en" />
     </main>

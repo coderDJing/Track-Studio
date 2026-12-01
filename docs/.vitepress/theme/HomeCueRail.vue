@@ -85,7 +85,7 @@ onUnmounted(() => {
             :aria-current="i === active ? 'location' : undefined"
             :style="positions.length ? { left: positions[i] * 100 + '%' } : {}"
             ><span class="cue-mark" :class="'cue-' + i">{{ String.fromCharCode(65 + i) }}</span
-            >{{ step }}</a
+            ><span>{{ step }}</span></a
           >
         </nav>
         <div
@@ -377,6 +377,22 @@ onUnmounted(() => {
   .rail-wave input {
     top: 0;
     height: calc(100% + 8px);
+  }
+}
+@media (max-width: 380px) {
+  .rail-links {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .rail-links a {
+    min-width: 0;
+    align-self: stretch;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .rail-links .cue-mark {
+    flex: none;
   }
 }
 </style>

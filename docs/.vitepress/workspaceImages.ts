@@ -1,5 +1,5 @@
 export const previewSizes =
-  '(max-width: 640px) calc(100vw - 32px), (max-width: 880px) 92vw, min(55vw, 780px)'
+  '(max-width: 640px) calc(100vw - 38px), (max-width: 880px) 90vw, min(89vw, 1260px)'
 
 export function workspaceImages(assets: string, english: boolean, kind: 'library' | 'mix') {
   const name = kind === 'library' ? 'softwareScreenshot' : 'mixtapeScreenshot'

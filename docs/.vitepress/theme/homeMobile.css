@@ -1,22 +1,6 @@
 @media (max-width: 880px) {
-  .workspace-layout {
-    grid-template-columns: 1fr;
-    gap: 24px;
-  }
-  .hero-head {
-    display: grid;
-    grid-template-columns: 1.05fr 0.95fr;
-    align-items: center;
-    gap: 30px;
-  }
-  .intro {
-    margin-top: 0;
-  }
   .site-width {
     width: 92%;
-  }
-  .hero-head-en h1 {
-    font-size: clamp(37px, 5.1vw, 54px);
   }
   .split-story,
   .mix-story {
@@ -38,12 +22,6 @@
   }
 }
 @media (max-width: 640px) {
-  .showcase {
-    padding: 32px 0 22px;
-  }
-  .hero-head {
-    display: block;
-  }
   .site-width {
     width: calc(100% - 32px);
   }
@@ -71,17 +49,6 @@
   }
   .theme-switch {
     min-width: 30px;
-  }
-  .hero-head h1,
-  .hero-head-en h1 {
-    font-size: clamp(39px, 9.4vw, 58px);
-  }
-  .intro {
-    margin-top: 18px;
-    max-width: 34em;
-  }
-  .intro p {
-    margin-bottom: 12px;
   }
   .story-label {
     margin-bottom: 12px;
