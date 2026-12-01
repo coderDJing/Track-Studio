@@ -13,6 +13,9 @@ import {
   MAX_SUPPORTED_DATABASE_SCHEMA_VERSION
 } from './libraryDb'
 import store from './store'
+import { createSongBeatGridMapV2FromFixedGrid } from '../shared/songBeatGridMapV2'
+import { normalizedSongCachePathSql } from './libraryCacheDb/songCachePathSql'
+import { loadProbes, loadIgnoreRows } from './services/collectionHealth/store'
 import { registerFilePathComparison } from './filePathComparison'
 
 const temporaryRoots: string[] = []
@@ -102,6 +105,57 @@ describe('library database initialization', () => {
       DatabaseSchemaVersionError
     )
     expect(() => initLibraryDb(root)).toThrow(DatabaseSchemaVersionError)
+  })
+
+  it('opens a v41 library in place, preserves user edits and indexes existing health rows', async () => {
+    const root = await createTemporaryRoot()
+    await fs.mkdir(path.join(root, 'library'))
+    store.databaseDir = root
+    const legacy = initLibraryDb(root)!
+    legacy.exec(`
+      DROP INDEX idx_collection_health_ignored_root_normalized;
+      DROP INDEX idx_collection_health_probes_root_normalized;
+      INSERT INTO library_nodes VALUES ('root', NULL, 'library','root',1);
+      INSERT INTO library_nodes VALUES ('mix','root','Demo','mixtapeList',1);
+      INSERT INTO mixtape_items(id,playlist_uuid,file_path,mix_order,created_at_ms) VALUES ('m','mix','live.flac',2,1);
+      INSERT INTO collection_health_probes VALUES ('library/demo','live.flac',10,1,1,'test',1);
+      INSERT INTO collection_health_ignored VALUES ('library/demo','live.flac','cover',1);
+    `)
+    const info = JSON.stringify({
+      hotCues: [{ slot: 1, sec: 32 }],
+      memoryCues: [{ sec: 64, order: 1 }],
+      beatGridMap: createSongBeatGridMapV2FromFixedGrid({
+        bpm: 128,
+        firstBeatMs: 100,
+        downbeatBeatOffset: 2,
+        source: 'manual'
+      })
+    })
+    legacy.prepare("INSERT INTO song_cache VALUES ('library/demo','live.flac',10,1,?)").run(info)
+    expect(legacy.pragma('user_version', { simple: true })).toBe(41)
+    closeLibraryDb()
+    const db = initLibraryDb(root)!
+    expect(db.prepare('SELECT info_json FROM song_cache').get()).toEqual({ info_json: info })
+    expect(db.prepare('SELECT playlist_uuid,mix_order FROM mixtape_items').get()).toEqual({
+      playlist_uuid: 'mix',
+      mix_order: 2
+    })
+    expect(loadProbes(['library/demo'])).toHaveLength(1)
+    expect(loadIgnoreRows(['library/demo'])).toHaveLength(1)
+    for (const table of ['collection_health_probes', 'collection_health_ignored']) {
+      const plan = db
+        .prepare<{ detail: string }>(
+          `EXPLAIN QUERY PLAN SELECT * FROM ${table}
+        WHERE ${normalizedSongCachePathSql('list_root')} = ${normalizedSongCachePathSql('?')}`
+        )
+        .all('library/demo')
+      expect(
+        plan.some(
+          (row) =>
+            row.detail.includes('SEARCH') && row.detail.includes(`idx_${table}_root_normalized`)
+        )
+      ).toBe(true)
+    }
   })
 
   it('upgrades legacy cache indexes atomically with the schema guard and preserves cached data', async () => {

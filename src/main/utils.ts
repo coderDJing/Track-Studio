@@ -190,7 +190,7 @@ export async function getLibrary(options: { skipSync?: boolean; skipPreparation?
     }
   })
   if (!options.skipSync) {
-    await syncLibraryTreeFromDisk(rootDir, {
+    const result = await syncLibraryTreeFromDisk(rootDir, {
       coreDirNames: {
         FilterLibrary: getCoreFsDirName('FilterLibrary'),
         CuratedLibrary: getCoreFsDirName('CuratedLibrary'),
@@ -202,7 +202,7 @@ export async function getLibrary(options: { skipSync?: boolean; skipPreparation?
       },
       audioExtensions: store.settingConfig?.audioExt
     })
-    await pruneOrphanedSongListCaches(rootDir)
+    if (result.complete) await pruneOrphanedSongListCaches(rootDir)
   }
 
   const rows = loadLibraryNodes(rootDir) || []

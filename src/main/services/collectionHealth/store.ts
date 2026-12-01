@@ -1,4 +1,5 @@
 import { getLibraryDb, type SqliteDatabase } from '../../libraryDb'
+import { normalizedSongCachePathSql } from '../../libraryCacheDb/songCachePathSql'
 import { mainFilePathKey } from '../../filePathComparison'
 import { resolveAbsoluteFilePath } from '../../libraryCacheDb/pathResolvers'
 import type { CollectionHealthCheck } from '../../../shared/collectionHealth'
@@ -38,6 +39,8 @@ const db = (): SqliteDatabase => {
   return instance
 }
 
+const rootMatches = `${normalizedSongCachePathSql('list_root')} = ${normalizedSongCachePathSql('?')}`
+
 export function isProbeFresh(probe: CollectionHealthProbe, size: number, mtimeMs: number): boolean {
   return probe.size === size && Math.abs(probe.mtimeMs - mtimeMs) <= 1
 }
@@ -49,7 +52,7 @@ export function loadProbes(listRootKeys: string[]): CollectionHealthProbe[] {
   const stmt = db().prepare<ProbeRow>(
     `SELECT list_root, file_path, size, mtime_ms, has_cover, fingerprint
        FROM collection_health_probes
-      WHERE frkb_file_path_key(list_root) = frkb_file_path_key(?)`
+      WHERE ${rootMatches}`
   )
   const result: CollectionHealthProbe[] = []
   for (const root of roots) {
@@ -103,7 +106,7 @@ export function loadIgnoreRows(listRootKeys: string[]): IgnoreRow[] {
   if (listRootKeys.length === 0) return []
   const stmt = db().prepare<IgnoreRow>(
     `SELECT list_root, file_path, check_name FROM collection_health_ignored
-      WHERE frkb_file_path_key(list_root) = frkb_file_path_key(?)`
+      WHERE ${rootMatches}`
   )
   const rows: IgnoreRow[] = []
   for (const root of listRootKeys) rows.push(...stmt.all(root))

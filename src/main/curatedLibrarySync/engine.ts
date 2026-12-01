@@ -14,13 +14,9 @@ import {
   readCuratedLibrarySyncDeferredOps,
   readCuratedLibrarySyncLastCloudIds,
   writeCuratedLibrarySyncDeferredOps,
-  writeCuratedLibrarySyncLastCloudIds,
-  readCuratedLibrarySyncLastSnapshot,
-  writeCuratedLibrarySyncLastSnapshot,
   writeCuratedLibrarySyncConflicts,
   writeCuratedLibrarySyncFailures,
   writeCuratedLibrarySyncQuotaCache,
-  setCuratedLibrarySyncLastAppliedRevision,
   forgetCuratedLibrarySyncJoinState,
   readCuratedLibrarySyncPendingJoinMode,
   writeCuratedLibrarySyncPendingJoinMode
@@ -54,7 +50,11 @@ import {
 import { uploadBlobWithResume } from './blobTransfer'
 import { collectDroppedOps } from './conflictDiff'
 import { isFirstSnapshotRace, mapCuratedSyncError, mapTransferErrorKey } from './reports'
-import { parseCuratedLibrarySnapshot, mergeCuratedLibrarySnapshot } from './snapshotMerge'
+import {
+  loadAppliedSnapshot,
+  persistAppliedSnapshot,
+  pullSnapshotFromBaseline
+} from './snapshotState'
 import {
   applyRemoteSnapshot,
   buildCloudEntitiesFromLocal,
@@ -76,7 +76,6 @@ import {
 import { findCuratedLibraryNode, sameCloudParentUuid } from './paths'
 import {
   listPendingDeletedCuratedNodeIds,
-  prunePendingDeletedCuratedNodes,
   purgePendingDeletedCuratedNodeShells
 } from './pendingDeletedNodes'
 import {
@@ -377,7 +376,8 @@ const rememberPushConflicts = (
 const buildPushOps = (
   local: Awaited<ReturnType<typeof scanCuratedLibraryForSync>>,
   snapshot: Awaited<ReturnType<typeof pullCuratedSnapshot>>,
-  retainCloudIds?: { files: Set<string>; nodes: Set<string> }
+  retainCloudIds: { files: Set<string>; nodes: Set<string> },
+  lastSnapshot: CuratedLibrarySyncSnapshot | null
 ): CuratedLibrarySyncOp[] => {
   const diff = diffLocalAgainstSnapshot(local, snapshot)
   const ops: CuratedLibrarySyncOp[] = []
@@ -385,12 +385,11 @@ const buildPushOps = (
   // Date.now() 是 Unix 毫秒（UTC），同一 userKey 跨时区可比；设备时钟不准时听服务端 revision。
   const curated = findCuratedLibraryNode()
   const snapshotNodeIds = new Set(snapshot.nodes.map((node) => node.uuid))
-  const lastSnapshot = loadCachedSnapshot()
   const lastNodeById = new Map((lastSnapshot?.nodes || []).map((node) => [node.uuid, node]))
   const lastFileById = new Map((lastSnapshot?.files || []).map((file) => [file.fileId, file]))
   const lastKnownFileIds = new Set<string>([
     ...lastFileById.keys(),
-    ...(readCuratedLibrarySyncLastCloudIds()?.files || [])
+    ...(lastSnapshot ? readCuratedLibrarySyncLastCloudIds()?.files || [] : [])
   ])
   const lastNodeIds = new Set(lastNodeById.keys())
   const parentChanged = (cloudParent: string, localParent: string): boolean => {
@@ -502,51 +501,6 @@ const buildPushOps = (
   return ops
 }
 
-const persistAppliedSnapshot = (
-  snapshot: CuratedLibrarySyncSnapshot,
-  local?: { files: Array<{ fileId: string }>; nodes: Array<{ uuid: string }> }
-) => {
-  const pending = listPendingDeletedCuratedNodeIds()
-  const rawLocalNodeIds = local
-    ? local.nodes.map((node) => node.uuid)
-    : snapshot.nodes.map((node) => node.uuid)
-  setCuratedLibrarySyncLastAppliedRevision(snapshot.revision)
-  writeCuratedLibrarySyncLastCloudIds({
-    files: local
-      ? local.files.map((file) => file.fileId)
-      : snapshot.files.map((file) => file.fileId),
-    nodes: rawLocalNodeIds.filter((uuid) => !pending.has(uuid)),
-    materialized: true
-  })
-  writeCuratedLibrarySyncLastSnapshot({
-    protocolVersion: snapshot.protocolVersion,
-    revision: snapshot.revision,
-    snapshotReady: snapshot.snapshotReady,
-    full: true,
-    nodes: snapshot.nodes,
-    files: snapshot.files,
-    tombstones: snapshot.tombstones
-  })
-  prunePendingDeletedCuratedNodes(
-    new Set(snapshot.nodes.map((node) => node.uuid)),
-    new Set(rawLocalNodeIds)
-  )
-  writeCuratedLibrarySyncPendingJoinMode(null)
-}
-
-const loadCachedSnapshot = () => parseCuratedLibrarySnapshot(readCuratedLibrarySyncLastSnapshot())
-
-const pullMergedSnapshot = async (sinceRevision?: number | null) => {
-  const cached = loadCachedSnapshot()
-  const useDiff = cached != null && Number(sinceRevision) > 0
-  const pulled = await pullCuratedSnapshot(useDiff ? sinceRevision : null, abortController?.signal)
-  if (pulled.full === false && !cached) {
-    const full = await pullCuratedSnapshot(null, abortController?.signal)
-    return mergeCuratedLibrarySnapshot(null, full)
-  }
-  return mergeCuratedLibrarySnapshot(cached, pulled)
-}
-
 const waitForFirstSnapshotUnlock = async (): Promise<
   Awaited<ReturnType<typeof fetchCuratedLibraryStatus>>
 > => {
@@ -589,7 +543,9 @@ const runJoin = async (
   sessionCompletedWork = true
   setActivity('applying')
   const local = await scanLocalForSync()
-  const snapshot = await pullMergedSnapshot(null)
+  const snapshot = await pullSnapshotFromBaseline(null, (since) =>
+    pullCuratedSnapshot(since, abortController?.signal)
+  )
   if (mode === 'local-wins') {
     const failedSha = await uploadMissingBlobs(local.files, cloudBlobShaSet(snapshot))
     if (failedSha.size > 0) {
@@ -641,7 +597,10 @@ const runJoin = async (
         knownFileIds: null,
         knownNodeIds: null
       })
-      const ops = omitFailedBlobOps(buildPushOps(after, snapshot, retain), failedSha)
+      const ops = omitFailedBlobOps(
+        buildPushOps(after, snapshot, retain, loadAppliedSnapshot()),
+        failedSha
+      )
       if (ops.length > 0) {
         setActivity('applying')
         const pushed = await pushCuratedOps({
@@ -683,9 +642,8 @@ const runJoin = async (
   return { status: 'success' }
 }
 
-const incrementalApplyOptions = (): ApplyRemoteOptions => {
-  const lastIds = readCuratedLibrarySyncLastCloudIds()
-  const cached = loadCachedSnapshot()
+const incrementalApplyOptions = (cached: CuratedLibrarySyncSnapshot | null): ApplyRemoteOptions => {
+  const lastIds = cached ? readCuratedLibrarySyncLastCloudIds() : null
   const trustMaterialized = lastIds?.materialized === true
   const knownNodeIds = new Set<string>()
   if (cached) {
@@ -721,8 +679,11 @@ const runIncremental = async (): Promise<CuratedLibrarySyncStartResult> => {
   setActivity('applying')
   const local = await scanLocalForSync()
   const lastAppliedRevision = getCuratedLibrarySyncLastAppliedRevision()
-  let snapshot = await pullMergedSnapshot(lastAppliedRevision)
-  let changed = lastAppliedRevision === null || snapshot.revision !== lastAppliedRevision
+  const cached = loadAppliedSnapshot(lastAppliedRevision)
+  let snapshot = await pullSnapshotFromBaseline(cached, (since) =>
+    pullCuratedSnapshot(since, abortController?.signal)
+  )
+  let changed = cached === null || snapshot.revision !== lastAppliedRevision
   // reset/回滚可能恰好发生在 status 与 pull 之间；不能把本机旧文件再推回刚清空的云端。
   if (lastAppliedRevision != null && snapshot.revision < lastAppliedRevision) {
     return await runJoin('cloud-wins')
@@ -757,10 +718,13 @@ const runIncremental = async (): Promise<CuratedLibrarySyncStartResult> => {
     }
     const deferred = toDeferred(readCuratedLibrarySyncDeferredOps())
     if (deferred.length > 0) changed = true
-    const applyOptions = incrementalApplyOptions()
+    const applyOptions = incrementalApplyOptions(cached)
     const remainingDeferred = await retryDeferredRemoteOps(deferred, snapshot, applyCtx())
     const retainBefore = collectUnappliedCloudIds(snapshot, local, applyOptions)
-    const initialOps = omitFailedBlobOps(buildPushOps(local, snapshot, retainBefore), new Set())
+    const initialOps = omitFailedBlobOps(
+      buildPushOps(local, snapshot, retainBefore, cached),
+      new Set()
+    )
     if (
       !changed &&
       deferred.length === 0 &&
@@ -797,7 +761,7 @@ const runIncremental = async (): Promise<CuratedLibrarySyncStartResult> => {
     const after = latest
     const failedSha = await uploadMissingBlobs(after.files, cloudBlobShaSet(snapshot))
     const retain = collectUnappliedCloudIds(snapshot, after, applyOptions)
-    const ops = omitFailedBlobOps(buildPushOps(after, snapshot, retain), failedSha)
+    const ops = omitFailedBlobOps(buildPushOps(after, snapshot, retain, cached), failedSha)
     if (ops.length === 0) {
       persistAppliedSnapshot(snapshot, after)
       writeCuratedLibrarySyncDeferredOps(remainingDeferred)
@@ -1027,7 +991,11 @@ export const runCuratedLibrarySync = async (
     clearActivity()
     dismissProgress()
     if (!cancelled) {
-      persistSessionReports(!sessionCompletedWork)
+      try {
+        persistSessionReports(!sessionCompletedWork)
+      } catch (error) {
+        log.error('[curated-library-sync] failed to persist session reports', error)
+      }
       emitSyncNotice()
     }
   }

@@ -1,7 +1,11 @@
 // Run: pnpm exec vitest run src/main/libraryCacheDb/songCachePathSql.spec.ts
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ensureSongCachePathIndexes, normalizedSongCachePathSql } from './songCachePathSql'
+import {
+  ensureCollectionHealthPathIndexes,
+  ensureSongCachePathIndexes,
+  normalizedSongCachePathSql
+} from './songCachePathSql'
 import { registerFilePathComparison } from '../filePathComparison'
 
 let db: DatabaseSync
@@ -56,6 +60,25 @@ describe('platform-aware song cache SQL identity', () => {
       '{}'
     )
     expect(db.prepare(sql).all('g:\\音乐\\ä track.mp3')).toHaveLength(1)
+  })
+
+  it('rebuilds both health indexes when a library crosses platforms without changing stored paths', () => {
+    const tables = ['collection_health_probes', 'collection_health_ignored']
+    for (const table of tables) {
+      db.exec(`CREATE TABLE ${table} (list_root TEXT);
+        INSERT INTO ${table} VALUES ('Library/Ä');`)
+    }
+    for (const insensitive of [false, true, false]) {
+      ensureCollectionHealthPathIndexes(adapter(), insensitive)
+      for (const table of tables) {
+        const query = `SELECT list_root FROM ${table} WHERE ${normalizedSongCachePathSql('list_root', insensitive)} = ${normalizedSongCachePathSql('?', insensitive)}`
+        expect(db.prepare(query).all('library/ä')).toHaveLength(insensitive ? 1 : 0)
+        expect(db.prepare(query).all('Library/Ä')).toEqual([{ list_root: 'Library/Ä' }])
+        expect(db.prepare('EXPLAIN QUERY PLAN ' + query).all('library/ä')[0].detail).toContain(
+          `idx_${table}_root_normalized`
+        )
+      }
+    }
   })
 
   it('rebuilds comparison indexes when moving a library between macOS and Windows', () => {

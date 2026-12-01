@@ -3,6 +3,7 @@ import path = require('path')
 import { v4 as uuidV4 } from 'uuid'
 import { getLibraryDb, initLibraryDb, isSqliteRow } from './libraryDb'
 import { invalidateLibraryNodeCache } from './libraryNodeCache'
+import { getCoreFsDirName } from './coreLibraries'
 import { log } from './log'
 import type { SqliteDatabase } from './libraryDb'
 
@@ -14,6 +15,15 @@ export type LibraryNodeRow = {
   dirName: string
   nodeType: LibraryNodeType
   order: number | null
+}
+
+export function isSongCacheRootNode(node: Pick<LibraryNodeRow, 'nodeType' | 'dirName'>): boolean {
+  if (node.nodeType === 'library') {
+    return node.dirName === 'NeteaseLibrary' || node.dirName === getCoreFsDirName('NeteaseLibrary')
+  }
+  return (
+    node.nodeType === 'songList' || node.nodeType === 'mixtapeList' || node.nodeType === 'setList'
+  )
 }
 
 export type LegacyLibraryNode = LibraryNodeRow & {
@@ -45,12 +55,12 @@ export async function readUuidMarker(dirPath: string): Promise<string | null> {
   if (!dirPath) return null
   const markerPath = path.join(dirPath, NODE_UUID_MARKER_FILE)
   try {
-    if (!(await fs.pathExists(markerPath))) return null
     const raw = await fs.readFile(markerPath, 'utf8')
     const value = String(raw || '').trim()
     return value.length > 0 ? value : null
-  } catch {
-    return null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
   }
 }
 

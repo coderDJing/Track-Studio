@@ -8,23 +8,40 @@ export const normalizedSongCachePathSql = (
 const INFO_PATH = "CASE WHEN json_valid(info_json) THEN json_extract(info_json, '$.filePath') END"
 export const SONG_CACHE_INFO_PATH_SQL = normalizedSongCachePathSql(INFO_PATH)
 
-// 旧版 macOS 索引无条件 LOWER。只在表达式不符时重建派生索引，避免新查询退化为全表扫描。
+type IndexDatabase = {
+  prepare: (sql: string) => { get: (name: string) => unknown }
+  exec: (sql: string) => unknown
+}
+
+type PathIndex = { name: string; expressions: string[] }
+
 export const ensureSongCachePathIndexes = (
-  db: {
-    prepare: (sql: string) => { get: (name: string) => unknown }
-    exec: (sql: string) => unknown
-  },
+  db: IndexDatabase,
   caseInsensitive = process.platform === 'win32'
 ) => {
   const normalize = (expression: string) => normalizedSongCachePathSql(expression, caseInsensitive)
-  const indexes = [
+  ensurePathIndexes(db, 'song_cache', [
     { name: 'idx_song_cache_file_normalized', expressions: [normalize('file_path')] },
     {
       name: 'idx_song_cache_root_file_normalized',
       expressions: [normalize('list_root'), normalize('file_path')]
     },
     { name: 'idx_song_cache_info_file_path_normalized', expressions: [normalize(INFO_PATH)] }
-  ]
+  ])
+}
+
+export const ensureCollectionHealthPathIndexes = (
+  db: IndexDatabase,
+  caseInsensitive = process.platform === 'win32'
+) => {
+  const root = normalizedSongCachePathSql('list_root', caseInsensitive)
+  for (const table of ['collection_health_probes', 'collection_health_ignored']) {
+    ensurePathIndexes(db, table, [{ name: `idx_${table}_root_normalized`, expressions: [root] }])
+  }
+}
+
+// 索引记录建库时的大小写模式，跨平台打开时只重建表达式已变化的索引。
+function ensurePathIndexes(db: IndexDatabase, table: string, indexes: PathIndex[]): void {
   for (const index of indexes) {
     const existing = db
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?")
@@ -39,8 +56,6 @@ export const ensureSongCachePathIndexes = (
     ) {
       db.exec(`DROP INDEX ${index.name}`)
     }
-    db.exec(
-      `CREATE INDEX IF NOT EXISTS ${index.name} ON song_cache(${index.expressions.join(',')})`
-    )
+    db.exec(`CREATE INDEX IF NOT EXISTS ${index.name} ON ${table}(${index.expressions.join(',')})`)
   }
 }

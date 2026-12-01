@@ -15,8 +15,10 @@ import { parseSnapshot } from '../../renderer/src/composables/mixtape/mixtapeTra
 import { buildMixtapeBpmTargets } from '../../renderer/src/composables/mixtape/mixtapeBpmAnalysis'
 
 const mocks = vi.hoisted(() => ({
-  nodes: [] as LibraryNodeRow[]
+  nodes: [] as LibraryNodeRow[] | null
 }))
+
+vi.mock('./keyAnalysisQueue', () => ({ cancelKeyAnalysisForPaths: vi.fn() }))
 
 vi.mock('../libraryTreeDb', () => ({
   loadLibraryNodes: () => mocks.nodes,
@@ -106,6 +108,45 @@ describe('orphan cache pruning with SET custody', () => {
     expect(
       getLibraryDb()?.prepare('SELECT COUNT(*) AS count FROM unified_display_waveform_cache').get()
     ).toEqual({ count: 1 })
+  })
+
+  it('keeps tracks, manual grids and waveforms in every supported playlist root', async () => {
+    mocks.nodes!.push(
+      {
+        uuid: 'mixes',
+        parentUuid: 'root',
+        dirName: 'MixtapeLibrary',
+        nodeType: 'library',
+        order: 0
+      },
+      { uuid: 'mix', parentUuid: 'mixes', dirName: 'Demo', nodeType: 'mixtapeList', order: 0 },
+      { uuid: 'net', parentUuid: 'root', dirName: 'NeteaseLibrary', nodeType: 'library', order: 0 }
+    )
+    for (const dir of ['SetLibrary/MySet', 'MixtapeLibrary/Demo', 'NeteaseLibrary']) {
+      const listRoot = path.join(root, 'library', dir)
+      await seedTrackCache(listRoot, path.join(listRoot, 'track.mp3'))
+    }
+    const removed = await pruneOrphanedSongListCaches(root)
+    expect(removed.songCacheRemoved).toBe(0)
+    expect(removed.unifiedDisplayWaveformCacheRemoved).toBe(0)
+    expect(getLibraryDb()?.prepare('SELECT COUNT(*) as count FROM song_cache').get()).toEqual({
+      count: 3
+    })
+  })
+
+  it('skips all cleanup when the tree query fails', async () => {
+    const list = path.join(root, 'library', 'FilterLibrary', 'Keep')
+    const file = path.join(list, 'live.mp3')
+    await seedTrackCache(list, file)
+    mocks.nodes = null
+    const snapshots = vi.spyOn(LibraryCacheDb, 'prunePlaylistViewSnapshots')
+    try {
+      expect((await pruneOrphanedSongListCaches(root)).songCacheRemoved).toBe(0)
+      expect(snapshots).not.toHaveBeenCalled()
+      expect((await LibraryCacheDb.loadSongCacheEntry(list, file))?.info.beatGridMap).toBeTruthy()
+    } finally {
+      snapshots.mockRestore()
+    }
   })
 
   it('still removes custody caches when the library tree is empty', async () => {

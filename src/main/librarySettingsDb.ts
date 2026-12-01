@@ -372,10 +372,7 @@ export function writeCuratedLibrarySyncPendingDeletedNodeIds(ids: string[]): voi
 }
 
 export function readCuratedLibrarySyncPendingJoinMode():
-  | 'merge'
-  | 'cloud-wins'
-  | 'local-wins'
-  | null {
+  'merge' | 'cloud-wins' | 'local-wins' | null {
   const raw = readJsonMeta(LIBRARY_SETTING_META_KEYS.pendingJoinMode)
   if (raw === 'merge' || raw === 'cloud-wins' || raw === 'local-wins') return raw
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -391,23 +388,31 @@ export function writeCuratedLibrarySyncPendingJoinMode(
   writeJsonMeta(LIBRARY_SETTING_META_KEYS.pendingJoinMode, mode)
 }
 
+export function withCuratedSyncStateTransaction(write: () => void): void {
+  const db = getLibraryDb()
+  if (!db) throw new Error('CURATED_SYNC_LIBRARY_NOT_READY')
+  db.transaction(write)()
+}
+
 /** 忘掉本机已接上云精选库的锚点，下次同步会重新走首次对齐。 */
 export function forgetCuratedLibrarySyncJoinState(): void {
-  setCuratedLibrarySyncLastAppliedRevision(null)
-  writeCuratedLibrarySyncLastCloudIds(null)
-  writeCuratedLibrarySyncLastSnapshot(null)
-  writeCuratedLibrarySyncDeferredOps([])
-  writeCuratedLibrarySyncConflicts([])
-  writeCuratedLibrarySyncFailures([])
-  writeCuratedLibrarySyncQuotaCache({
-    quotaUsedBytes: 0,
-    quotaBytes: 0,
-    fileCount: 0,
-    revision: 0,
-    snapshotReady: false
+  withCuratedSyncStateTransaction(() => {
+    setCuratedLibrarySyncLastAppliedRevision(null)
+    writeCuratedLibrarySyncLastCloudIds(null)
+    writeCuratedLibrarySyncLastSnapshot(null)
+    writeCuratedLibrarySyncDeferredOps([])
+    writeCuratedLibrarySyncConflicts([])
+    writeCuratedLibrarySyncFailures([])
+    writeCuratedLibrarySyncQuotaCache({
+      quotaUsedBytes: 0,
+      quotaBytes: 0,
+      fileCount: 0,
+      revision: 0,
+      snapshotReady: false
+    })
+    writeCuratedLibrarySyncPendingDeletedNodeIds([])
+    writeCuratedLibrarySyncPendingJoinMode(null)
   })
-  writeCuratedLibrarySyncPendingDeletedNodeIds([])
-  writeCuratedLibrarySyncPendingJoinMode(null)
 }
 
 export async function syncLibrarySettingsFromDb(dirPath?: string): Promise<void> {

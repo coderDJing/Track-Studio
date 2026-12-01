@@ -1,12 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { closeLibraryDb } from './libraryDb'
+import fsExtra from 'fs-extra'
+import { log } from './log'
+import { closeLibraryDb, initLibraryDb } from './libraryDb'
 import {
   ensureLibraryTreeBaseline,
   findSongListRootByPath,
   loadLibraryNodes,
+  pruneMissingLibraryNodes,
   syncLibraryTreeFromDisk
 } from './libraryTreeDb'
 
@@ -31,6 +34,42 @@ afterEach(async () => {
 })
 
 describe('library tree disk sync', () => {
+  it('preserves a Mixtape through an unreadable scan and a move, then prunes a confirmed deletion', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-tree-scan-'))
+    temporaryDirectories.push(root)
+    const core = path.join(root, 'library', 'MixtapeLibrary')
+    const original = path.join(core, 'Before')
+    const moved = path.join(core, 'After')
+    await fs.mkdir(original, { recursive: true })
+    await syncLibraryTreeFromDisk(root)
+    const node = loadLibraryNodes(root)!.find((row) => row.dirName === 'Before')!
+    const db = initLibraryDb(root)!
+    db.prepare(
+      "INSERT INTO mixtape_items(id,playlist_uuid,file_path,mix_order,created_at_ms) VALUES ('item',?,'song.mp3',1,1)"
+    ).run(node.uuid)
+    const items = () => db.prepare('SELECT playlist_uuid FROM mixtape_items').all()
+    const logError = vi.spyOn(log, 'error').mockImplementation(() => {})
+    const read = vi
+      .spyOn(fsExtra, 'readdir')
+      .mockRejectedValueOnce(Object.assign(new Error('unreadable'), { code: 'EACCES' }))
+    try {
+      expect((await syncLibraryTreeFromDisk(root)).removed).toBe(0)
+      expect(read).toHaveBeenCalled()
+      expect(items()).toEqual([{ playlist_uuid: node.uuid }])
+    } finally {
+      read.mockRestore()
+      logError.mockRestore()
+    }
+    await fs.rename(original, moved)
+    expect(await pruneMissingLibraryNodes(root)).toBe(0)
+    await syncLibraryTreeFromDisk(root)
+    expect(loadLibraryNodes(root)!.find((row) => row.uuid === node.uuid)?.dirName).toBe('After')
+    expect(items()).toHaveLength(1)
+    await fs.rm(moved, { recursive: true })
+    expect(await pruneMissingLibraryNodes(root)).toBe(1)
+    expect(items()).toHaveLength(0)
+  })
+
   it('inserts a new parent before moving an existing child below it', async () => {
     const dbRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-library-tree-'))
     temporaryDirectories.push(dbRoot)

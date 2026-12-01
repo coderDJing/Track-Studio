@@ -164,6 +164,10 @@ async function reconcileLibraryTree(window: BrowserWindow | null, fromBulk = fal
       },
       audioExtensions: store.settingConfig?.audioExt
     })
+    if (!result.complete) {
+      pendingCuratedContentChange ||= curatedContentChanged
+      return
+    }
     const treeChanged = result.added + result.removed + result.updated > 0
     if (treeChanged) {
       await pruneOrphanedSongListCaches(rootDir)

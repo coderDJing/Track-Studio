@@ -13,7 +13,10 @@ import {
 import { applyLibraryDbSchema } from './libraryDbSchema'
 import { runTracedSync } from './services/mainProcessActivityTraceState'
 import { mainFilePathKey, registerFilePathComparison } from './filePathComparison'
-import { ensureSongCachePathIndexes } from './libraryCacheDb/songCachePathSql'
+import {
+  ensureCollectionHealthPathIndexes,
+  ensureSongCachePathIndexes
+} from './libraryCacheDb/songCachePathSql'
 
 const DB_FILE_NAME = 'FRKB.database.sqlite'
 const SCHEMA_VERSION = 39
@@ -132,6 +135,7 @@ function createDatabase(dbPath: string): SqliteDatabase {
     // 函数表达式索引需要新运行时。索引和版本一起提交，旧版通过已有版本守卫拒绝写入。
     instance.transaction(() => {
       ensureSongCachePathIndexes(instance)
+      ensureCollectionHealthPathIndexes(instance)
       if (userVersion < FILE_PATH_COMPARISON_SCHEMA_VERSION) {
         instance.pragma('user_version = ' + FILE_PATH_COMPARISON_SCHEMA_VERSION)
       }
@@ -230,14 +234,8 @@ export function closeLibraryDb(): void {
 }
 
 export function getMetaValue(dbInstance: SqliteDatabase, key: string): string | null {
-  try {
-    const row = dbInstance
-      .prepare<{ value?: string }>('SELECT value FROM meta WHERE key = ?')
-      .get(key)
-    return row ? String(row.value) : null
-  } catch {
-    return null
-  }
+  const row = dbInstance.prepare<{ value: string }>('SELECT value FROM meta WHERE key = ?').get(key)
+  return row ? row.value : null
 }
 
 export function setMetaValue(dbInstance: SqliteDatabase, key: string, value: string): void {
@@ -248,11 +246,9 @@ export function setMetaValue(dbInstance: SqliteDatabase, key: string, value: str
     log.error('[sqlite] unregistered metadata key', error)
     throw error
   }
-  try {
-    dbInstance
-      .prepare(
-        'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-      )
-      .run(normalizedKey, value)
-  } catch {}
+  dbInstance
+    .prepare(
+      'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    )
+    .run(normalizedKey, value)
 }

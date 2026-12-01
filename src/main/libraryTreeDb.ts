@@ -12,6 +12,7 @@ import {
   decideNodeType,
   getPathDepth,
   isChildNodeType,
+  isSongCacheRootNode,
   toNodeRow,
   splitPath,
   getDb,
@@ -289,13 +290,13 @@ type CoreDirNameMap = {
 
 function resolveCoreDirNames(coreDirNames?: CoreDirNameMap): Required<CoreDirNameMap> {
   return {
-    FilterLibrary: 'FilterLibrary',
-    CuratedLibrary: 'CuratedLibrary',
-    SetLibrary: 'SetLibrary',
-    MixtapeLibrary: 'MixtapeLibrary',
-    RecordingLibrary: 'RecordingLibrary',
-    RecycleBin: 'RecycleBin',
-    NeteaseLibrary: 'NeteaseLibrary',
+    FilterLibrary: getCoreFsDirName('FilterLibrary'),
+    CuratedLibrary: getCoreFsDirName('CuratedLibrary'),
+    SetLibrary: getCoreFsDirName('SetLibrary'),
+    MixtapeLibrary: getCoreFsDirName('MixtapeLibrary'),
+    RecordingLibrary: getCoreFsDirName('RecordingLibrary'),
+    RecycleBin: getCoreFsDirName('RecycleBin'),
+    NeteaseLibrary: getCoreFsDirName('NeteaseLibrary'),
     ...(coreDirNames || {})
   }
 }
@@ -384,6 +385,8 @@ export function loadLibraryNodes(dbRoot?: string): readonly LibraryNodeRow[] | n
   }
 }
 
+const incompleteTreeSync = { complete: false, added: 0, removed: 0, updated: 0 }
+
 export async function syncLibraryTreeFromDisk(
   dbRoot: string,
   options: {
@@ -399,13 +402,14 @@ export async function syncLibraryTreeFromDisk(
     }
     audioExtensions?: string[]
   } = {}
-): Promise<{ added: number; removed: number; updated: number }> {
+): Promise<{ complete: boolean; added: number; removed: number; updated: number }> {
   const db = getDb(dbRoot)
-  if (!db || !dbRoot) return { added: 0, removed: 0, updated: 0 }
+  if (!db || !dbRoot) return { ...incompleteTreeSync }
   const root = ensureRootNode(db)
-  if (!root) return { added: 0, removed: 0, updated: 0 }
+  if (!root) return { ...incompleteTreeSync }
 
-  const rows = loadLibraryNodes(dbRoot) || []
+  const rows = loadLibraryNodes(dbRoot)
+  if (!rows) return { ...incompleteTreeSync }
   const dbByUuid = new Map<string, LibraryNodeRow>()
   for (const row of rows) {
     dbByUuid.set(row.uuid, row)
@@ -454,7 +458,7 @@ export async function syncLibraryTreeFromDisk(
   const rootDirName = rootNode.dirName
   const libraryRoot = path.join(dbRoot, rootDirName)
   if (!(await fs.pathExists(libraryRoot))) {
-    return { added: 0, removed: 0, updated: 0 }
+    return { ...incompleteTreeSync }
   }
   const normalizeTreeRelPathKey = (relPath: string) => {
     let normalized = path.normalize(relPath)
@@ -496,22 +500,22 @@ export async function syncLibraryTreeFromDisk(
   const scanQueue: Array<{ absPath: string; relPath: string }> = []
   for (const coreName of coreNameList) {
     const absPath = path.join(libraryRoot, coreName)
-    let stats: fs.Stats | null = null
+    let stats: fs.Stats
     try {
       stats = await fs.stat(absPath)
-    } catch {
-      stats = null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      log.error('[sqlite] library directory stat failed', absPath, error)
+      return { ...incompleteTreeSync }
     }
-    if (!stats || !stats.isDirectory()) continue
+    if (!stats.isDirectory()) continue
     const relPath = path.join(rootDirName, coreName)
-    const diskUuid = await readUuidMarker(absPath)
     fsNodeMap.set(relPath, {
       relPath,
       parentPath: rootDirName,
       dirName: coreName,
       absPath,
-      nodeType: 'library',
-      diskUuid
+      nodeType: 'library'
     })
     scanQueue.push({ absPath, relPath })
   }
@@ -521,11 +525,15 @@ export async function syncLibraryTreeFromDisk(
       await yieldToMainProcess()
     }
     const current = scanQueue[i]
-    let entries: fs.Dirent[] = []
+    let entries: fs.Dirent[]
+    let diskUuid: string | null
     try {
       entries = await fs.readdir(current.absPath, { withFileTypes: true })
-    } catch {
-      entries = []
+      diskUuid = await readUuidMarker(current.absPath)
+    } catch (error) {
+      // 未读完的目录可能包含移动后的节点。待完整扫描后再提交，避免级联删除工程。
+      log.error('[sqlite] library directory scan failed', current.absPath, error)
+      return { ...incompleteTreeSync }
     }
 
     let hasSubdirs = false
@@ -549,7 +557,6 @@ export async function syncLibraryTreeFromDisk(
     }
 
     const existing = fsNodeMap.get(current.relPath)
-    const diskUuid = existing?.diskUuid || (await readUuidMarker(current.absPath))
     const dirName = path.basename(current.relPath)
     const rawParent = path.dirname(current.relPath)
     const parentPath = rawParent === '.' ? rootDirName : rawParent
@@ -699,6 +706,10 @@ export async function syncLibraryTreeFromDisk(
     await writeUuidMarker(item.absPath, item.uuid)
   }
 
+  if (!(await fs.pathExists(libraryRoot)) || readLibraryNodeCache(db) !== rows) {
+    return { ...incompleteTreeSync }
+  }
+
   try {
     const insertStmt = db.prepare(
       'INSERT INTO library_nodes (uuid, parent_uuid, dir_name, node_type, sort_order) VALUES (?, ?, ?, ?, ?)'
@@ -738,9 +749,10 @@ export async function syncLibraryTreeFromDisk(
     invalidateLibraryNodeCache()
   } catch (error) {
     log.error('[sqlite] library tree sync failed', error)
+    return { ...incompleteTreeSync }
   }
 
-  return { added, removed, updated }
+  return { complete: true, added, removed, updated }
 }
 
 export async function pruneMissingLibraryNodes(dbRoot?: string): Promise<number> {
@@ -769,25 +781,7 @@ export async function pruneMissingLibraryNodes(dbRoot?: string): Promise<number>
     }
   }
 
-  const missing = new Set<string>()
-  const visited = new Set<string>()
-  visited.add(root.uuid)
-
-  const addSubtree = (startUuid: string) => {
-    const stack = [startUuid]
-    while (stack.length > 0) {
-      const uuid = stack.pop() as string
-      if (uuid === root.uuid) continue
-      if (missing.has(uuid)) continue
-      missing.add(uuid)
-      const children = childrenMap.get(uuid)
-      if (!children) continue
-      for (const child of children) {
-        stack.push(child.uuid)
-      }
-    }
-  }
-
+  const visited = new Set([root.uuid])
   const queue: Array<{ node: LibraryNodeRow; absPath: string }> = [
     { node: root, absPath: rootPath }
   ]
@@ -796,50 +790,23 @@ export async function pruneMissingLibraryNodes(dbRoot?: string): Promise<number>
     const current = queue[i]
     const children = childrenMap.get(current.node.uuid) || []
     for (const child of children) {
-      if (visited.has(child.uuid) || missing.has(child.uuid)) continue
+      if (visited.has(child.uuid)) continue
       const childPath = path.join(current.absPath, child.dirName)
-      if (child.nodeType === 'library') {
-        visited.add(child.uuid)
-        queue.push({ node: child, absPath: childPath })
-        continue
-      }
-      let exists = false
-      try {
-        exists = await fs.pathExists(childPath)
-      } catch {
-        exists = false
-      }
-      if (!exists) {
-        addSubtree(child.uuid)
-        continue
+      if (child.nodeType !== 'library') {
+        try {
+          await fs.stat(childPath)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 0
+          // 旧路径消失也可能是改名或移动；用完整扫描按 UUID 确认后再删除。
+          return (await syncLibraryTreeFromDisk(rootDir)).removed
+        }
       }
       visited.add(child.uuid)
       queue.push({ node: child, absPath: childPath })
     }
   }
 
-  for (const row of rows) {
-    if (row.uuid === root.uuid) continue
-    if (missing.has(row.uuid) || visited.has(row.uuid)) continue
-    addSubtree(row.uuid)
-  }
-
-  if (missing.size === 0) return 0
-
-  try {
-    const deleteStmt = db.prepare('DELETE FROM library_nodes WHERE uuid = ?')
-    const run = db.transaction((ids: string[]) => {
-      for (const id of ids) {
-        deleteStmt.run(id)
-      }
-    })
-    run(Array.from(missing))
-    invalidateLibraryNodeCache()
-    return missing.size
-  } catch (error) {
-    log.error('[sqlite] library node cleanup failed', error)
-    return 0
-  }
+  return 0
 }
 
 export function findLibraryNodeByPath(relPath: string, dbRoot?: string): LibraryNodeRow | null {
@@ -977,12 +944,6 @@ export function removeLibraryNodesByParentUuid(parentUuid: string, dbRoot?: stri
   }
 }
 
-const isNeteaseLibraryCacheRoot = (node: Pick<LibraryNodeRow, 'nodeType' | 'dirName'>) => {
-  if (node.nodeType !== 'library') return false
-  const fsName = getCoreFsDirName('NeteaseLibrary')
-  return node.dirName === 'NeteaseLibrary' || node.dirName === fsName
-}
-
 export async function findSongListRootByPath(
   startDir: string,
   dbRoot?: string
@@ -1023,12 +984,7 @@ export async function findSongListRootByPath(
     walked.push(next.dirName)
     // Logical playlists can own generated audio (for example a BPM-repaired
     // copy). That audio needs the same canonical song cache root as other songs.
-    if (
-      next.nodeType === 'songList' ||
-      next.nodeType === 'setList' ||
-      next.nodeType === 'mixtapeList' ||
-      isNeteaseLibraryCacheRoot(next)
-    ) {
+    if (isSongCacheRootNode(next)) {
       lastSongList = [...walked]
     }
     current = next
