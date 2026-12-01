@@ -155,7 +155,8 @@ type RustHorizontalBrowseTransportBinding = {
   ) => HorizontalBrowseTransportSnapshot
   horizontalBrowseTransportSetOutputState?: (
     crossfaderValue: number,
-    masterGain: number
+    masterGain: number,
+    trackProgramPlay?: boolean
   ) => HorizontalBrowseTransportSnapshot
   horizontalBrowseTransportSnapshot?: (nowMs?: number) => HorizontalBrowseTransportSnapshot
   horizontalBrowseTransportVisualizerSnapshot?: () => HorizontalBrowseTransportVisualizerSnapshot
@@ -305,8 +306,12 @@ export const horizontalBrowseTransportBridge = {
   setAutoGainEnabled(deck: HorizontalBrowseDeckKey, enabled: boolean) {
     return requireFn('horizontalBrowseTransportSetAutoGainEnabled')(deck, enabled)
   },
-  setOutputState(crossfaderValue: number, masterGain: number) {
-    return requireFn('horizontalBrowseTransportSetOutputState')(crossfaderValue, masterGain)
+  setOutputState(crossfaderValue: number, masterGain: number, trackProgramPlay?: boolean) {
+    return requireFn('horizontalBrowseTransportSetOutputState')(
+      crossfaderValue,
+      masterGain,
+      trackProgramPlay
+    )
   },
   snapshot(nowMs?: number) {
     return requireFn('horizontalBrowseTransportSnapshot')(nowMs)

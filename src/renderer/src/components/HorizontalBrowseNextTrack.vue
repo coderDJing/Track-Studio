@@ -28,10 +28,12 @@ const props = defineProps<{
   deck: HorizontalBrowseDeckKey
   reference: ISongInfo | null
   otherSong: ISongInfo | null
+  playedTrackIds: ReadonlySet<string>
   readPlayback: () => { currentSec: number; playbackRate: number }
 }>()
 
 const activeDeck = defineModel<HorizontalBrowseDeckKey | null>('activeDeck', { required: true })
+const hidePlayed = defineModel<boolean>('hidePlayed', { required: true })
 const runtime = useRuntimeStore()
 const anchor = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
@@ -56,7 +58,12 @@ const targetDeck = computed(() => resolveOtherHorizontalBrowseDeck(props.deck))
 const targetLabel = computed(() => t(`horizontalBrowse.nextTrack.load.${targetDeck.value}`))
 const loadedLabel = computed(() => t('horizontalBrowse.nextTrack.loaded'))
 const otherSongId = computed(() => (props.otherSong ? nextTrackSongId(props.otherSong) : ''))
-const results = computed(() => rankNextTrackMatches(session.value?.matches ?? [], direction.value))
+const ranked = computed(() => rankNextTrackMatches(session.value?.matches ?? [], direction.value))
+const results = computed(() =>
+  hidePlayed.value
+    ? ranked.value.filter((match) => !props.playedTrackIds.has(match.id))
+    : ranked.value
+)
 const {
   viewport: resultsViewport,
   list: resultsList,
@@ -82,6 +89,11 @@ const setDirection = (mode: NextTrackEnergyDirection) => {
   if (direction.value === mode) return
   resetResultsScroll()
   direction.value = mode
+}
+
+const toggleHidePlayed = () => {
+  resetResultsScroll()
+  hidePlayed.value = !hidePlayed.value
 }
 
 const clear = (returnFocus = false) => {
@@ -296,7 +308,7 @@ onBeforeUnmount(() => {
           <span aria-hidden="true">×</span>
         </bubbleBoxTrigger>
       </header>
-      <template v-if="results.length">
+      <template v-if="ranked.length">
         <div class="next-track-modes" role="group" :aria-labelledby="`${panelId}-energy`">
           <span :id="`${panelId}-energy`" class="next-track-modes-label">
             {{ t('horizontalBrowse.nextTrack.energy') }}
@@ -310,8 +322,17 @@ onBeforeUnmount(() => {
           >
             {{ t(`horizontalBrowse.nextTrack.modes.${mode}`) }}
           </button>
+          <button
+            type="button"
+            class="next-track-hide-played"
+            :aria-pressed="hidePlayed"
+            @click="toggleHidePlayed"
+          >
+            {{ t('horizontalBrowse.nextTrack.hidePlayed') }}
+          </button>
         </div>
         <div
+          v-if="results.length"
           ref="resultsViewport"
           class="next-track-results"
           tabindex="0"
@@ -338,6 +359,9 @@ onBeforeUnmount(() => {
                   <strong class="next-track-name">{{ trackName(match.song) }}</strong>
                   <span v-if="match.song.artist" class="next-track-artist">
                     {{ match.song.artist }}
+                  </span>
+                  <span v-if="playedTrackIds.has(match.id)" class="next-track-played">
+                    {{ t('horizontalBrowse.nextTrack.played') }}
                   </span>
                 </div>
                 <p class="next-track-reason">{{ describe(match) }}</p>
@@ -383,7 +407,8 @@ onBeforeUnmount(() => {
             </li>
           </ol>
         </div>
-        <footer class="next-track-foot">
+        <p v-else class="next-track-empty">{{ t('horizontalBrowse.nextTrack.allPlayed') }}</p>
+        <footer v-if="results.length" class="next-track-foot">
           {{ t('horizontalBrowse.nextTrack.resultCount', { total: results.length }) }}
         </footer>
       </template>

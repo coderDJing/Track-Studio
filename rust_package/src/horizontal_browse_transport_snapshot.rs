@@ -1,6 +1,34 @@
 use super::*;
 
 impl HorizontalBrowseTransportEngine {
+  pub(super) fn remember_played_deck(&mut self, deck: DeckId) {
+    if let Some(path) = self.deck(deck).played_file_path() {
+      if !self
+        .played_file_paths
+        .iter()
+        .any(|played| crate::file_path_comparison::same_file_path(played, path))
+      {
+        self.played_file_paths.push(path.to_string());
+      }
+    }
+  }
+
+  fn snapshot_played_file_paths(&self) -> Vec<String> {
+    let mut paths = self.played_file_paths.clone();
+    for path in [self.top.played_file_path(), self.bottom.played_file_path()]
+      .into_iter()
+      .flatten()
+    {
+      if !paths
+        .iter()
+        .any(|played| crate::file_path_comparison::same_file_path(played, path))
+      {
+        paths.push(path.to_string());
+      }
+    }
+    paths
+  }
+
   pub(super) fn snapshot(&self, now_ms: f64) -> HorizontalBrowseTransportSnapshot {
     let top = self.deck_snapshot(DeckId::Top, now_ms);
     let bottom = self.deck_snapshot(DeckId::Bottom, now_ms);
@@ -8,6 +36,7 @@ impl HorizontalBrowseTransportEngine {
       snapshot_sequence: next_snapshot_sequence(),
       state_revision: self.state_revision as f64,
       audition_suspended: self.audition_suspended,
+      played_file_paths: self.snapshot_played_file_paths(),
       leader_deck: self.leader.map(|deck| deck.as_str().to_string()),
       top,
       bottom,

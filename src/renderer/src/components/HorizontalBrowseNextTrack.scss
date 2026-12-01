@@ -152,6 +152,10 @@
   margin-inline-end: 3px;
 }
 
+.next-track-hide-played {
+  margin-inline-start: auto;
+}
+
 .next-track-results {
   min-height: 0;
   overflow-y: auto;
@@ -193,6 +197,17 @@
 
 .next-track-artist {
   margin-inline-start: 6px;
+}
+
+.next-track-played {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-weak);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .next-track-artist,

@@ -639,11 +639,17 @@ impl HorizontalBrowseTransportEngine {
       && (previous_current_sec - next_current_sec).abs()
         > HORIZONTAL_BROWSE_LOOP_POSITION_EPSILON_SEC;
     let file_changed = !same_file;
+    if file_changed {
+      self.remember_played_deck(deck);
+    }
     let was_master_tempo_active =
       horizontal_browse_transport_audio::should_use_master_tempo(self.deck(deck));
 
     {
       let target = self.deck_mut(deck);
+      if file_changed {
+        target.program_play_seconds = 0.0;
+      }
       target.file_path = payload.file_path;
       target.title = payload.title;
       target.bpm = payload.bpm;

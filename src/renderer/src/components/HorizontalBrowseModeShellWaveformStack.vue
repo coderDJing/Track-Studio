@@ -20,6 +20,7 @@ import type {
   HorizontalBrowseModeShellWaveformStackModel
 } from '@renderer/components/horizontalBrowseModeShellWaveformStackTypes'
 import { canEditSongCues } from '@renderer/utils/pioneerUsbEditing'
+import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
 type DeckKey = HorizontalBrowseDeckKey
 
@@ -32,6 +33,10 @@ const bottomOverviewRegions = [6, 7, 8]
 const topDetailRef = ref<HorizontalBrowseDeckDetailLaneExpose | null>(null)
 const bottomDetailRef = ref<HorizontalBrowseDeckDetailLaneExpose | null>(null)
 const nextTrackDeck = ref<DeckKey | null>(null)
+const hidePlayedTracks = ref(false)
+const playedTrackIds = computed(
+  () => new Set((model.deckSyncState.playedFilePaths ?? []).map(rendererFilePathKey))
+)
 const readTopPlayback = () => ({
   currentSec: model.topDeckVisibleCurrentSeconds.value,
   playbackRate: model.topDeckPlaybackRate.value
@@ -234,7 +239,9 @@ onUnmounted(() => {
       <template v-if="!model.isEditMode.value" #next-track>
         <HorizontalBrowseNextTrack
           v-model:active-deck="nextTrackDeck"
+          v-model:hide-played="hidePlayedTracks"
           deck="top"
+          :played-track-ids="playedTrackIds"
           :reference="model.topDeckSong.value"
           :other-song="model.bottomDeckSong.value"
           :read-playback="readTopPlayback"
@@ -469,7 +476,9 @@ onUnmounted(() => {
       <template #next-track>
         <HorizontalBrowseNextTrack
           v-model:active-deck="nextTrackDeck"
+          v-model:hide-played="hidePlayedTracks"
           deck="bottom"
+          :played-track-ids="playedTrackIds"
           :reference="model.bottomDeckSong.value"
           :other-song="model.topDeckSong.value"
           :read-playback="readBottomPlayback"

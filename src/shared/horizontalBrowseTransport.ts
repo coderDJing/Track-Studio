@@ -105,6 +105,7 @@ export type HorizontalBrowseTransportSnapshot = {
   snapshotSequence?: number
   stateRevision?: number
   auditionSuspended: boolean
+  playedFilePaths?: string[]
   leaderDeck?: string
   top: HorizontalBrowseTransportDeckSnapshot
   bottom: HorizontalBrowseTransportDeckSnapshot
@@ -180,6 +181,7 @@ export const createEmptyHorizontalBrowseTransportSnapshot =
     snapshotSequence: 0,
     stateRevision: 0,
     auditionSuspended: false,
+    playedFilePaths: [],
     leaderDeck: undefined,
     top: createEmptyHorizontalBrowseTransportDeckSnapshot('top'),
     bottom: createEmptyHorizontalBrowseTransportDeckSnapshot('bottom'),

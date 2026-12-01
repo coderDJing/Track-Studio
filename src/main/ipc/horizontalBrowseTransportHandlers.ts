@@ -494,8 +494,12 @@ export function registerHorizontalBrowseTransportHandlers() {
 
   ipcMain.handle(
     'horizontal-browse-transport:set-output-state',
-    async (_event, crossfaderValue: number, masterGain: number) => {
-      const snapshot = horizontalBrowseTransportBridge.setOutputState(crossfaderValue, masterGain)
+    async (_event, crossfaderValue: number, masterGain: number, trackProgramPlay?: boolean) => {
+      const snapshot = horizontalBrowseTransportBridge.setOutputState(
+        crossfaderValue,
+        masterGain,
+        typeof trackProgramPlay === 'boolean' ? trackProgramPlay : undefined
+      )
       broadcastHorizontalBrowseTransportSnapshot(snapshot)
       return snapshot
     }

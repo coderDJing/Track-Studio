@@ -21,6 +21,63 @@ fn install_constant_deck(engine: &mut HorizontalBrowseTransportEngine, deck: Dec
   target.playback_rate = 1.0;
 }
 
+#[test]
+fn session_marks_only_sustained_program_audio_and_remembers_ejected_tracks() {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  engine.output_sample_rate = 4;
+  install_constant_deck(&mut engine, DeckId::Top, 0.25);
+  let target = engine.deck_mut(DeckId::Top);
+  target.pcm_data = Arc::new(vec![0.25; 400]);
+  target.duration_sec = 100.0;
+
+  engine.track_program_play = true;
+  engine.set_output_state(-1.0, 1.0);
+  engine.set_cue_monitor_enabled(DeckId::Top, true);
+  for _ in 0..120 {
+    assert!(engine.mix_output_frame().0 > 0.0);
+  }
+  assert!(engine.snapshot(1000.0).played_file_paths.is_empty());
+  assert_eq!(engine.deck(DeckId::Top).program_play_seconds, 0.0);
+
+  engine.set_output_state(0.0, 1.0);
+  for _ in 0..119 {
+    engine.mix_output_frame();
+  }
+  assert!(engine.snapshot(1000.0).played_file_paths.is_empty());
+  engine.mix_output_frame();
+  assert_eq!(
+    engine.snapshot(1000.0).played_file_paths,
+    ["top-cue-monitor.wav"]
+  );
+
+  engine.apply_external_deck_state(
+    DeckId::Top,
+    1000.0,
+    HorizontalBrowseTransportDeckInput {
+      file_path: None,
+      title: None,
+      bpm: None,
+      first_beat_ms: None,
+      downbeat_beat_offset: None,
+      beat_grid_clips: None,
+      rekordbox_beat_grid_entries: None,
+      time_basis_offset_ms: None,
+      duration_sec: 0.0,
+      current_sec: 0.0,
+      last_observed_at_ms: 1000.0,
+      playing: false,
+      playback_rate: 1.0,
+      master_tempo_enabled: true,
+    },
+  );
+  assert_eq!(
+    engine.snapshot(1000.0).played_file_paths,
+    ["top-cue-monitor.wav"]
+  );
+  engine.reset_preserving_output_config();
+  assert!(engine.snapshot(1000.0).played_file_paths.is_empty());
+}
+
 fn temp_recording_path(name: &str) -> std::path::PathBuf {
   let nanos = SystemTime::now()
     .duration_since(UNIX_EPOCH)

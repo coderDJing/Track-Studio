@@ -105,6 +105,13 @@ export const createHorizontalBrowseNativeTransport = () => {
     state.snapshotSequence = snapshot.snapshotSequence
     state.stateRevision = snapshot.stateRevision
     state.auditionSuspended = snapshot.auditionSuspended === true
+    const playedFilePaths = snapshot.playedFilePaths ?? []
+    if (
+      playedFilePaths.length !== state.playedFilePaths?.length ||
+      playedFilePaths.some((path, index) => path !== state.playedFilePaths?.[index])
+    ) {
+      state.playedFilePaths = playedFilePaths
+    }
     state.leaderDeck = snapshot.leaderDeck
     state.top = { ...preserveLiveClockDeckSnapshot('top', snapshot.top) }
     state.bottom = { ...preserveLiveClockDeckSnapshot('bottom', snapshot.bottom) }
@@ -475,11 +482,16 @@ export const createHorizontalBrowseNativeTransport = () => {
     return snapshot
   }
 
-  const setOutputState = async (crossfaderValue: number, masterGain: number) => {
+  const setOutputState = async (
+    crossfaderValue: number,
+    masterGain: number,
+    trackProgramPlay?: boolean
+  ) => {
     const snapshot = await invoke(
       'horizontal-browse-transport:set-output-state',
       crossfaderValue,
-      masterGain
+      masterGain,
+      trackProgramPlay
     )
     applySnapshot(snapshot)
     return snapshot

@@ -147,6 +147,7 @@ pub struct HorizontalBrowseTransportSnapshot {
   pub snapshot_sequence: f64,
   pub state_revision: f64,
   pub audition_suspended: bool,
+  pub played_file_paths: Vec<String>,
   pub leader_deck: Option<String>,
   pub top: HorizontalBrowseTransportDeckSnapshot,
   pub bottom: HorizontalBrowseTransportDeckSnapshot,

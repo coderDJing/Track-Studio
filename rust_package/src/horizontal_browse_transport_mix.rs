@@ -1,5 +1,21 @@
 use super::*;
 
+const PLAYED_AFTER_SECONDS: f64 = 30.0;
+const PROGRAM_SIGNAL_FLOOR: f32 = 0.0001;
+
+impl DeckState {
+  pub(super) fn played_file_path(&self) -> Option<&str> {
+    if self.program_play_seconds < PLAYED_AFTER_SECONDS - 1e-6 {
+      return None;
+    }
+    self
+      .file_path
+      .as_deref()
+      .map(str::trim)
+      .filter(|path| !path.is_empty())
+  }
+}
+
 pub(super) struct DeckOutputFrame {
   pub(super) program: (f32, f32),
   pub(super) monitor: (f32, f32),
@@ -80,13 +96,23 @@ impl HorizontalBrowseTransportEngine {
     let after_sec = self.deck(deck).current_sec;
     let program_gain = self.deck(deck).gain;
     let monitor_gain = self.deck(deck).cue_monitor_gain;
+    let program = (deck_left * program_gain, deck_right * program_gain);
+    if self.track_program_play
+      && was_playing
+      && !scrub_rendering
+      && program.0.abs().max(program.1.abs()) >= PROGRAM_SIGNAL_FLOOR
+    {
+      // Count rendered output time. Seeks, muted faders, and CUE do not add time.
+      let seconds = &mut self.deck_mut(deck).program_play_seconds;
+      *seconds = (*seconds + 1.0 / output_sample_rate).min(PLAYED_AFTER_SECONDS);
+    }
     let metronome = if scrub_rendering {
       0.0
     } else {
       self.sample_metronome(deck, before_sec, after_sec, was_playing) * program_gain
     };
     DeckOutputFrame {
-      program: (deck_left * program_gain, deck_right * program_gain),
+      program,
       monitor: (deck_left * monitor_gain, deck_right * monitor_gain),
       metronome,
     }

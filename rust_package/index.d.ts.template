@@ -205,6 +205,7 @@ export interface HorizontalBrowseTransportSnapshot {
   snapshotSequence: number
   stateRevision: number
   auditionSuspended: boolean
+  playedFilePaths: string[]
   leaderDeck?: string
   top: HorizontalBrowseTransportDeckSnapshot
   bottom: HorizontalBrowseTransportDeckSnapshot
@@ -426,7 +427,8 @@ export declare function horizontalBrowseTransportSetAutoGainEnabled(
 ): HorizontalBrowseTransportSnapshot
 export declare function horizontalBrowseTransportSetOutputState(
   crossfaderValue: number,
-  masterGain: number
+  masterGain: number,
+  trackProgramPlay?: boolean
 ): HorizontalBrowseTransportSnapshot
 export declare function horizontalBrowseTransportStartRecording(
   filePath: string

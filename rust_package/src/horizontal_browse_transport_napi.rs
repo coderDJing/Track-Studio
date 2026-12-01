@@ -473,9 +473,13 @@ pub fn horizontal_browse_transport_set_auto_gain_enabled(
 pub fn horizontal_browse_transport_set_output_state(
   crossfader_value: f64,
   master_gain: f64,
+  track_program_play: Option<bool>,
 ) -> HorizontalBrowseTransportSnapshot {
   let mut engine = engine().lock();
   engine.set_output_state(crossfader_value, master_gain);
+  if let Some(enabled) = track_program_play {
+    engine.track_program_play = enabled;
+  }
   engine.snapshot(engine.last_now_ms)
 }
 
