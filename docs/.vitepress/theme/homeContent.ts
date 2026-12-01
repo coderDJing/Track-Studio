@@ -1,7 +1,7 @@
 export const zhHome = {
   nav: ['演出准备', '完整功能', '下载'],
-  title: ['终结混乱的', 'DJ 音频工作站'],
-  intro: '从一批新歌里挑出想放的，用双轨试好衔接，再把曲序排成下一场 SET。',
+  title: ['挑好歌。', '接好下一首。'],
+  intro: '在 Track Studio 里筛选曲库，用双轨试混，再把选好的歌排成下一场 DJ SET。',
   original: '查看原图',
   heroAlt: [
     'Track Studio 双轨工作区，上轨为主轨，下轨已开启 Beat Sync，两轨的拍线在 128 BPM 下对齐',
@@ -118,9 +118,9 @@ export const zhHome = {
 }
 export const enHome: typeof zhHome = {
   nav: ['Workflow', 'Features', 'Download'],
-  title: ['End the Chaos.', 'The Ultimate DJ Audio Workspace.'],
+  title: ['Build your crate.', 'Mix your set.'],
   intro:
-    'Pick the keepers from a fresh crate, try transitions on two decks, and put your next set in order.',
+    'Track Studio is a workspace for DJs. Pick your tracks, try transitions on two decks, and put your next set in order.',
   original: 'View full image',
   heroAlt: [
     'Track Studio with the top deck set to master and the lower deck beat-synced at 128 BPM. The aligned grids sit above the Filter library.',

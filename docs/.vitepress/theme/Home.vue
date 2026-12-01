@@ -4,7 +4,6 @@ import { useData, withBase } from 'vitepress'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import DownloadButtons from './DownloadButtons.vue'
 import HomeWorkspace from './HomeWorkspace.vue'
-import HomeSignalCover from './HomeSignalCover.vue'
 import HomeStudy from './HomeStudy.vue'
 import MusicCredits from './MusicCredits.vue'
 import HomeCueRail from './HomeCueRail.vue'
@@ -98,23 +97,21 @@ onUnmounted(() => observer?.disconnect())
     <main>
       <section class="showcase">
         <div class="site-width workspace-layout">
-          <HomeSignalCover>
-            <div class="hero-head" :class="{ 'hero-head-en': en }">
-              <h1>
-                <span>{{ t.title[0] }}</span
-                ><span>{{ t.title[1] }}</span>
-              </h1>
-              <div class="intro">
-                <p>{{ t.intro }}</p>
-                <DownloadButtons
-                  :windows-label="t.win"
-                  :mac-label="t.mac"
-                  :other-prefix="t.or"
-                  :mobile-hint="en ? 'Available for Windows and macOS' : '适用于 Windows 和 macOS'"
-                />
-              </div>
+          <div class="hero-head" :class="{ 'hero-head-en': en }">
+            <h1>
+              <span>{{ t.title[0] }}</span
+              ><span>{{ t.title[1] }}</span>
+            </h1>
+            <div class="intro">
+              <p>{{ t.intro }}</p>
+              <DownloadButtons
+                :windows-label="t.win"
+                :mac-label="t.mac"
+                :other-prefix="t.or"
+                :mobile-hint="en ? 'Available for Windows and macOS' : '适用于 Windows 和 macOS'"
+              />
             </div>
-          </HomeSignalCover>
+          </div>
           <HomeWorkspace
             :en="en"
             :dark="darkAssets"

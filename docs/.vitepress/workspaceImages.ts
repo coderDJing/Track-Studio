@@ -14,3 +14,9 @@ export function previewSources(original: string) {
     .map((width) => preview.replace('.webp', '-' + width + '.webp') + ' ' + width + 'w')
     .join(', ')
 }
+
+// A 1344 × 240 crop from (418, 370) in the 2400 × 1440 desktop capture.
+// Both lanes share one image so the playhead and grid stay aligned when the viewport narrows.
+export function beatDetailImage(original: string) {
+  return original.replace('/assets/', '/assets/workspace-previews/').replace('.webp', '-beats.webp')
+}
