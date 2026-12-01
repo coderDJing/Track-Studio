@@ -88,9 +88,6 @@ type SeamMetrics = {
   pairCount: number
 }
 
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value)
-
 const median = (values: readonly number[]): number => {
   if (!values.length) return 0
   const sorted = [...values].sort((left, right) => left - right)

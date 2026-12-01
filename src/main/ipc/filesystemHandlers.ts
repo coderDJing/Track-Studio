@@ -295,15 +295,6 @@ export function registerFilesystemHandlers() {
     }
   })
 
-  ipcMain.handle('check-database-manifest-exists', async (_e, dirPath: string) => {
-    try {
-      const target = path.join(dirPath, MANIFEST_FILE_NAME)
-      return await fs.pathExists(target)
-    } catch {
-      return false
-    }
-  })
-
   ipcMain.handle('probe-database-dir', async (_e, dirPath: string) => {
     try {
       const manifestPath = path.join(dirPath, MANIFEST_FILE_NAME)

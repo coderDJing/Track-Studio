@@ -251,7 +251,6 @@ export function registerLibraryMergeHandlers(): void {
     }
   })
 
-  ipcMain.handle('library-merge:active', () => isLibraryMergeActive())
   ipcMain.handle('library-merge:run-from-menu', async (_event, payload?: { scope?: unknown }) => {
     openLibraryMergeDialog(normalizeScope(payload?.scope))
     return { success: true as const }

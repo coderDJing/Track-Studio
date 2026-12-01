@@ -58,166 +58,127 @@ const clonePcmData = (pcmData: unknown): Float32Array => {
   return new Float32Array(0)
 }
 
-const enqueuePlaybackGridAnalysis = (
-  filePath: string,
-  focusSlot?: string,
-  onlyIfQueued?: boolean
-) => {
+const enqueuePlaybackGridAnalysis = (filePath: string, onlyIfQueued: boolean) => {
   if (!shouldEnqueuePlayingAnalysis(onlyIfQueued, isKeyAnalysisPathQueued(filePath))) return
-  enqueueKeyAnalysis(filePath, focusSlot ? 'high' : 'medium', {
-    urgent: Boolean(focusSlot),
+  enqueueKeyAnalysis(filePath, 'high', {
+    urgent: true,
     source: 'foreground',
-    focusSlot
+    focusSlot: 'main-player'
   })
 }
 
 export function registerAudioDecodeHandlers(getWindow: () => BrowserWindow | null) {
-  const handleDecode =
-    (eventName: 'readSongFile' | 'readNextSongFile', successEvent: string, errorEvent: string) =>
-    async (
-      _e: Electron.IpcMainEvent,
-      filePath: string,
-      requestId: string,
-      options?: DecodeRequestOptions
-    ) => {
-      try {
-        const permitsFrkbAnalysis =
-          options?.analysisAuthority === 'frkb' && options?.suppressFrkbWaveformData !== true
-        const sharedGrid = permitsFrkbAnalysis
-          ? await loadSharedSongGridDefinition(filePath).catch(() => null)
-          : null
-        const needsGridAnalysis =
-          permitsFrkbAnalysis &&
-          options?.skipPlaybackGridAnalysis !== true &&
-          !isInRecordingLibraryAbsPath(filePath) &&
-          !isCompleteSharedSongGridDefinition(sharedGrid)
-        if (needsGridAnalysis) {
-          enqueuePlaybackGridAnalysis(
-            filePath,
-            eventName === 'readSongFile' ? 'main-player' : undefined,
-            options?.onlyIfQueued === true
-          )
-        }
-        let stat: { size: number; mtimeMs: number } | null = null
-        try {
-          const fsStat = await fs.stat(filePath)
-          stat = { size: fsStat.size, mtimeMs: fsStat.mtimeMs }
-        } catch {}
-
-        const listRoot = options?.suppressFrkbWaveformData
-          ? ''
-          : await findSongListRoot(path.dirname(filePath))
-        let compactVisualWaveformData: WaveformGlobalOverviewData | null = null
-        if (stat && listRoot) {
-          compactVisualWaveformData =
-            (await LibraryCacheDb.loadWaveformGlobalOverviewCacheData(listRoot, filePath, stat)) ??
-            null
-          await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
-          await LibraryCacheDb.removeWaveformCacheEntry(listRoot, filePath)
-        }
-
-        const shouldBuildUnifiedDisplayWaveform = !compactVisualWaveformData && Boolean(listRoot)
-        const result = await decodeAudioShared(filePath, {
-          analyzeKey: false,
-          needWaveform: shouldBuildUnifiedDisplayWaveform,
-          waveformTargetRate: UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE,
-          needRawWaveform: shouldBuildUnifiedDisplayWaveform,
-          rawTargetRate: COMPACT_VISUAL_WAVEFORM_COLOR_RAW_RATE,
-          fileStat: stat,
-          traceLabel: eventName,
-          priority: 'high',
-          queueKey: eventName,
-          replaceQueued: true
-        })
-        if (shouldBuildUnifiedDisplayWaveform && result.mixxxWaveformData && listRoot && stat) {
-          const cachedEntry = await LibraryCacheDb.loadSongCacheEntry(listRoot, filePath)
-          if (!cachedEntry) {
-            const info = applyLiteDefaults(buildLiteSongInfo(filePath), filePath)
-            await LibraryCacheDb.upsertSongCacheEntry(listRoot, filePath, {
-              size: stat.size,
-              mtimeMs: stat.mtimeMs,
-              info
-            })
-          }
-          const unified = result.rawWaveformData
-            ? buildUnifiedDisplayWaveformDetailFromMixxx(
-                result.mixxxWaveformData,
-                result.rawWaveformData
-              )
-            : null
-          const surfaceData = buildWaveformSurfaceCacheDataFromUnifiedDisplay(unified)
-          compactVisualWaveformData = surfaceData?.globalOverview ?? null
-          await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
-          await LibraryCacheDb.removeWaveformCacheEntry(listRoot, filePath)
-          if (unified && surfaceData) {
-            await LibraryCacheDb.upsertUnifiedDisplayWaveformCacheEntry(
-              listRoot,
-              filePath,
-              { size: stat.size, mtimeMs: stat.mtimeMs },
-              unified
-            )
-            await LibraryCacheDb.upsertWaveformSurfaceCacheEntry(
-              listRoot,
-              filePath,
-              { size: stat.size, mtimeMs: stat.mtimeMs },
-              surfaceData
-            )
-          } else {
-            await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
-            await LibraryCacheDb.removeWaveformSurfaceCacheEntry(listRoot, filePath)
-          }
-        }
-        const diagnostics = createStageDiagnostics('playback-decode-perf', {
-          eventName,
-          filePath,
-          pcmBytes: result.pcmData.byteLength,
-          sampleRate: result.sampleRate,
-          channels: result.channels
-        })
-        const payload = {
-          pcmData: diagnostics.measureSync('clone-pcm', () => clonePcmData(result.pcmData)),
-          sampleRate: result.sampleRate,
-          channels: result.channels,
-          totalFrames: result.totalFrames,
-          compactVisualWaveformData
-        }
-        diagnostics.measureSync('send-pcm', () =>
-          getWindow()?.webContents.send(successEvent, payload, filePath, requestId)
-        )
-      } catch (error) {
-        const errorMsg = `解码歌曲文件失败(${eventName}) ${filePath}`
-        if (!isDecodeJobSupersededError(error)) log.error(errorMsg, error)
-        getWindow()?.webContents.send(errorEvent, filePath, (error as Error).message, requestId)
-      }
-    }
-
-  const handlePreviewDecode = async (
+  const handleDecode = async (
     _e: Electron.IpcMainEvent,
     filePath: string,
-    requestId: string
+    requestId: string,
+    options?: DecodeRequestOptions
   ) => {
     try {
+      const permitsFrkbAnalysis =
+        options?.analysisAuthority === 'frkb' && options?.suppressFrkbWaveformData !== true
+      const sharedGrid = permitsFrkbAnalysis
+        ? await loadSharedSongGridDefinition(filePath).catch(() => null)
+        : null
+      const needsGridAnalysis =
+        permitsFrkbAnalysis &&
+        options?.skipPlaybackGridAnalysis !== true &&
+        !isInRecordingLibraryAbsPath(filePath) &&
+        !isCompleteSharedSongGridDefinition(sharedGrid)
+      if (needsGridAnalysis) {
+        enqueuePlaybackGridAnalysis(filePath, options?.onlyIfQueued === true)
+      }
+      let stat: { size: number; mtimeMs: number } | null = null
+      try {
+        const fsStat = await fs.stat(filePath)
+        stat = { size: fsStat.size, mtimeMs: fsStat.mtimeMs }
+      } catch {}
+
+      const listRoot = options?.suppressFrkbWaveformData
+        ? ''
+        : await findSongListRoot(path.dirname(filePath))
+      let compactVisualWaveformData: WaveformGlobalOverviewData | null = null
+      if (stat && listRoot) {
+        compactVisualWaveformData =
+          (await LibraryCacheDb.loadWaveformGlobalOverviewCacheData(listRoot, filePath, stat)) ??
+          null
+        await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
+        await LibraryCacheDb.removeWaveformCacheEntry(listRoot, filePath)
+      }
+
+      const shouldBuildUnifiedDisplayWaveform = !compactVisualWaveformData && Boolean(listRoot)
       const result = await decodeAudioShared(filePath, {
         analyzeKey: false,
-        needWaveform: false,
-        needRawWaveform: false,
-        traceLabel: 'readPreviewSongFile',
+        needWaveform: shouldBuildUnifiedDisplayWaveform,
+        waveformTargetRate: UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE,
+        needRawWaveform: shouldBuildUnifiedDisplayWaveform,
+        rawTargetRate: COMPACT_VISUAL_WAVEFORM_COLOR_RAW_RATE,
+        fileStat: stat,
+        traceLabel: 'readSongFile',
         priority: 'high',
-        queueKey: 'readPreviewSongFile',
+        queueKey: 'readSongFile',
         replaceQueued: true
       })
+      if (shouldBuildUnifiedDisplayWaveform && result.mixxxWaveformData && listRoot && stat) {
+        const cachedEntry = await LibraryCacheDb.loadSongCacheEntry(listRoot, filePath)
+        if (!cachedEntry) {
+          const info = applyLiteDefaults(buildLiteSongInfo(filePath), filePath)
+          await LibraryCacheDb.upsertSongCacheEntry(listRoot, filePath, {
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+            info
+          })
+        }
+        const unified = result.rawWaveformData
+          ? buildUnifiedDisplayWaveformDetailFromMixxx(
+              result.mixxxWaveformData,
+              result.rawWaveformData
+            )
+          : null
+        const surfaceData = buildWaveformSurfaceCacheDataFromUnifiedDisplay(unified)
+        compactVisualWaveformData = surfaceData?.globalOverview ?? null
+        await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
+        await LibraryCacheDb.removeWaveformCacheEntry(listRoot, filePath)
+        if (unified && surfaceData) {
+          await LibraryCacheDb.upsertUnifiedDisplayWaveformCacheEntry(
+            listRoot,
+            filePath,
+            { size: stat.size, mtimeMs: stat.mtimeMs },
+            unified
+          )
+          await LibraryCacheDb.upsertWaveformSurfaceCacheEntry(
+            listRoot,
+            filePath,
+            { size: stat.size, mtimeMs: stat.mtimeMs },
+            surfaceData
+          )
+        } else {
+          await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
+          await LibraryCacheDb.removeWaveformSurfaceCacheEntry(listRoot, filePath)
+        }
+      }
+      const diagnostics = createStageDiagnostics('playback-decode-perf', {
+        eventName: 'readSongFile',
+        filePath,
+        pcmBytes: result.pcmData.byteLength,
+        sampleRate: result.sampleRate,
+        channels: result.channels
+      })
       const payload = {
-        pcmData: clonePcmData(result.pcmData),
+        pcmData: diagnostics.measureSync('clone-pcm', () => clonePcmData(result.pcmData)),
         sampleRate: result.sampleRate,
         channels: result.channels,
-        totalFrames: result.totalFrames
+        totalFrames: result.totalFrames,
+        compactVisualWaveformData
       }
-      getWindow()?.webContents.send('readedPreviewSongFile', payload, filePath, requestId)
+      diagnostics.measureSync('send-pcm', () =>
+        getWindow()?.webContents.send('readedSongFile', payload, filePath, requestId)
+      )
     } catch (error) {
-      const errorMsg = `解码预览文件失败 ${filePath}`
+      const errorMsg = `解码歌曲文件失败(readSongFile) ${filePath}`
       if (!isDecodeJobSupersededError(error)) log.error(errorMsg, error)
       getWindow()?.webContents.send(
-        'readPreviewSongFileError',
+        'readSongFileError',
         filePath,
         (error as Error).message,
         requestId
@@ -254,10 +215,5 @@ export function registerAudioDecodeHandlers(getWindow: () => BrowserWindow | nul
     }
   )
 
-  ipcMain.on('readSongFile', handleDecode('readSongFile', 'readedSongFile', 'readSongFileError'))
-  ipcMain.on(
-    'readNextSongFile',
-    handleDecode('readNextSongFile', 'readedNextSongFile', 'readNextSongFileError')
-  )
-  ipcMain.on('readPreviewSongFile', handlePreviewDecode)
+  ipcMain.on('readSongFile', handleDecode)
 }

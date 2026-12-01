@@ -83,13 +83,7 @@ export const setCollectionHealthSnapshotSender = (
   snapshotSender = sender
 }
 
-export const getCollectionHealthSnapshot = (
-  requestId?: number
-): CollectionHealthSnapshot | null => {
-  if (!latestSnapshot) return null
-  if (typeof requestId === 'number' && latestSnapshot.requestId !== requestId) return null
-  return latestSnapshot
-}
+export const getCollectionHealthSnapshot = (): CollectionHealthSnapshot | null => latestSnapshot
 
 const pendingCount = (current: Session): number =>
   current.tracks.length - current.probeByRuntimeKey.size

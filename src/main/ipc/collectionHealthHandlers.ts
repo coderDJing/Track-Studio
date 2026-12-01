@@ -94,12 +94,6 @@ export function registerCollectionHealthHandlers() {
     stopCollectionHealthScan(typeof payload?.requestId === 'number' ? payload.requestId : undefined)
   })
 
-  ipcMain.handle('collection-health:get-snapshot', (_e, payload?: { requestId?: number }) => {
-    return getCollectionHealthSnapshot(
-      typeof payload?.requestId === 'number' ? payload.requestId : undefined
-    )
-  })
-
   ipcMain.handle(
     'collection-health:set-ignore',
     (_e, payload?: CollectionHealthIgnoreToggleRequest) => {

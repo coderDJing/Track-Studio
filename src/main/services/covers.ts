@@ -10,7 +10,6 @@ import {
   type CoverExtractionTiming
 } from './coverExtractionWorker'
 import { runPlaybackAwareBackgroundFileIo, type FileIoPriority } from './playbackForegroundActivity'
-import { isPackagedRcBuild } from './rcDiagnostics'
 import { isNeteaseRemoteCoverPath, tryLoadNeteaseCover } from '../netease/covers'
 
 const DISPLAY_CACHE_MARKER = '.display-v1'

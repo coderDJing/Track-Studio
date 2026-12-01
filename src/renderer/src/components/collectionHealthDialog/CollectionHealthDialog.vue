@@ -119,8 +119,6 @@ const showNextCheck = computed(
 const onLowBitrateIgnore = (hit: CollectionHealthTrackHit) =>
   void toggleIgnore('lowBitrate', hit, true)
 const onNoCoverIgnore = (hit: CollectionHealthTrackHit) => void toggleIgnore('noCover', hit, true)
-const onAlbumIgnoreTrack = (hit: CollectionHealthTrackHit) =>
-  void toggleIgnore('albumTags', hit, true)
 const onDuplicateIgnore = (hit: CollectionHealthDuplicateTrack) =>
   void toggleIgnore('duplicates', toTrackHit(hit), true)
 

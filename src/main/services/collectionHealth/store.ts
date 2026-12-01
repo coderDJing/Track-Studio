@@ -38,23 +38,6 @@ const db = (): SqliteDatabase => {
   return instance
 }
 
-export function readProbe(
-  listRoot: string,
-  filePath: string,
-  size: number,
-  mtimeMs: number
-): CollectionHealthProbe | null {
-  const row = db()
-    .prepare<ProbeRow>(
-      `SELECT list_root, file_path, size, mtime_ms, has_cover, fingerprint
-         FROM collection_health_probes
-        WHERE frkb_file_path_key(list_root) = frkb_file_path_key(?)
-          AND frkb_file_path_key(file_path) = frkb_file_path_key(?)`
-    )
-    .get(listRoot, filePath)
-  return row ? toProbe(row) : null
-}
-
 export function isProbeFresh(probe: CollectionHealthProbe, size: number, mtimeMs: number): boolean {
   return probe.size === size && Math.abs(probe.mtimeMs - mtimeMs) <= 1
 }
@@ -106,24 +89,6 @@ export function writeProbe(probe: CollectionHealthProbe): void {
       probe.fingerprint,
       Date.now()
     )
-}
-
-/** 指纹写入会让判重结果变化，调用方据此决定是否重发快照。 */
-export function writeFingerprint(
-  listRoot: string,
-  filePath: string,
-  size: number,
-  mtimeMs: number,
-  fingerprint: string
-): void {
-  db()
-    .prepare(
-      `UPDATE collection_health_probes
-          SET fingerprint = ?, updated_at_ms = ?
-        WHERE frkb_file_path_key(list_root) = frkb_file_path_key(?)
-          AND frkb_file_path_key(file_path) = frkb_file_path_key(?)`
-    )
-    .run(fingerprint, Date.now(), listRoot, filePath)
 }
 
 export function loadIgnoreKeys(rows: IgnoreRow[]): Set<string> {
