@@ -16,6 +16,12 @@ export const NETEASE_GROUP_PREFIX = 'netease:group:'
 /** 「查看已下载」虚拟列表：不在树里，只作为 songsArea 的一个列表 uuid 存在 */
 export const NETEASE_DOWNLOADED_UUID = '__netease_downloaded__'
 
+export type NeteaseDeleteLocalResult = {
+  removed: number
+  requested: number
+  setProtectionFailed: number
+}
+
 /** 试听地址前缀；必须带 host，Chromium 把标准 scheme 当成 http 风格 URL，没有 host 的 frkb-preview://?netease= 播不出来 */
 export const NETEASE_PREVIEW_PREFIX = 'frkb-preview://netease/?netease='
 

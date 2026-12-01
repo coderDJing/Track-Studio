@@ -787,7 +787,10 @@ function resolveDownloadedExt(
 }
 
 /** 删除本地文件（曲目记录保留，只是回到未下载）；文件进回收站 */
-export async function deleteLocalFile(songId: string): Promise<{ removed: boolean }> {
+export async function deleteLocalFile(
+  songId: string,
+  checkedPath: string | null
+): Promise<{ removed: boolean }> {
   const db = requireDb()
   const listRoot = getListRoot()
   const row = db
@@ -796,20 +799,20 @@ export async function deleteLocalFile(songId: string): Promise<{ removed: boolea
     )
     .get(listRoot, String(songId))
 
-  if (row?.file_path) {
-    const absPath = safeStoreAbsPath(String(row.file_path))
-    if (absPath) {
-      const result = await moveFileToRecycleBin(absPath)
-      if (result.status === 'failed') {
-        // 回收站不可用时退化为直接删除；文件随时能从网易云重新下回来
-        await fsExtra.remove(absPath).catch(() => {})
-      }
+  if (!row?.file_path) return { removed: false }
+  const absPath = safeStoreAbsPath(String(row.file_path))
+  // 下载可能在 SET 引用检查期间换了路径，只清理已经检查过的文件。
+  if ((absPath || null) !== checkedPath) return { removed: false }
+  if (absPath) {
+    const result = await moveFileToRecycleBin(absPath)
+    if (result.status === 'failed') {
+      // 回收站不可用时退化为直接删除；文件随时能从网易云重新下回来
+      await fsExtra.remove(absPath).catch(() => {})
     }
   }
 
-  db.prepare(`DELETE FROM netease_file WHERE list_root = ? AND song_id = ?`).run(
-    listRoot,
-    String(songId)
-  )
-  return { removed: Boolean(row?.file_path) }
+  const result = db
+    .prepare(`DELETE FROM netease_file WHERE list_root = ? AND song_id = ? AND file_path = ?`)
+    .run(listRoot, String(songId), row.file_path)
+  return { removed: Number(result.changes) > 0 }
 }

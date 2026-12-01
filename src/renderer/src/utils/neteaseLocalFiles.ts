@@ -16,6 +16,7 @@ import {
   resolveBrowserMainPlayerAnalysisIntent
 } from './playlistAnalysisGate'
 import { invoke } from './neteaseIpc'
+import type { NeteaseDeleteLocalResult } from '../../../shared/netease'
 import type { ISongInfo } from '../../../types/globals'
 
 /**
@@ -87,9 +88,16 @@ export const deleteNeteaseLocalFiles = async (
     })
     if (answer !== 'confirm') return false
   }
-  await invoke('netease:delete-local', { songIds: ids })
-  refreshNeteaseViews()
-  return true
+  const result = await invoke<NeteaseDeleteLocalResult>('netease:delete-local', { songIds: ids })
+  if (result.removed > 0) refreshNeteaseViews()
+  if (result.setProtectionFailed > 0) {
+    await confirm({
+      title: t('netease.removeLocalFile'),
+      content: [t('netease.deleteLocalSetProtectionFailed', { count: result.setProtectionFailed })],
+      confirmShow: false
+    })
+  }
+  return result.removed > 0
 }
 
 type NeteaseDownloadOutcome = {

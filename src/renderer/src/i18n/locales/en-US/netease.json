@@ -67,6 +67,7 @@
     "nothingDownloadedToDelete": "None of the selected tracks has a local file yet, so there is nothing to delete. Download them first.",
     "downloadFailedTitle": "Download failed",
     "deleteLocalConfirm": "Delete {count} local files? They go to the recycle bin, playlists are untouched, and you can download them again anytime.",
+    "deleteLocalSetProtectionFailed": "Skipped {count} local files because their SET references could not be protected.",
     "totalTracks": "{count} tracks",
     "totalSize": "{size} total",
     "playlistCount": "{count} playlists",

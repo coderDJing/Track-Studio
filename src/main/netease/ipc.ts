@@ -3,12 +3,10 @@ import { ipcMain, type BrowserWindow } from 'electron'
 import { log } from '../log'
 import store from '../store'
 import { createProgressSender } from '../window/mainWindow/progress'
-import { protectSetReferencedFilesForDeletion } from '../ipc/setListHandlers'
 import { neteaseClient, type NeteaseLevel } from './client'
 import { createQrDataUrl } from './qr'
 import { clearSession, loadSession, restoreSessionIntoClient, saveSession } from './session'
 import {
-  deleteLocalFile,
   getDownloadedSummary,
   getLocalFilePath,
   getPlaylistTracks,
@@ -29,9 +27,9 @@ import { clearPreviewCache, enforcePreviewCacheLimit, getPreviewCacheUsage } fro
 import { isSafeSongId } from './paths'
 import { loadNeteaseAnalysisHydration } from './analysisHydration'
 import { getLibrary } from '../utils'
-import { clearTrackCache } from '../services/cacheMaintenance'
 import { getNeteaseGroupsFromDb } from './tree'
 import { NeteaseApiError } from './errors'
+import { deleteLocalDownloads } from './deleteLocalDownloads'
 
 /**
  * 网易云相关的 IPC。
@@ -339,31 +337,9 @@ export function registerNeteaseHandlers(getWindow: () => BrowserWindow | null): 
     return { items }
   })
 
-  ipcMain.handle('netease:delete-local', async (_event, payload: { songIds?: string[] }) => {
-    const songIds = sanitizeSongIds(payload?.songIds)
-    // SET 歌单是**引用**本地文件的。删缓存前先让已有的保护逻辑把这些文件收进 SET 托管，
-    // 否则「已下载」里清一下缓存，SET 里那几首就变成红线了。
-    const paths = songIds
-      .map((songId) => getLocalFilePath(songId))
-      .filter((item): item is string => Boolean(item))
-    if (paths.length > 0) {
-      try {
-        await protectSetReferencedFilesForDeletion(paths)
-      } catch (error) {
-        log.warn('[netease] SET 引用保护失败，继续删除缓存', error)
-      }
-    }
-    let removed = 0
-    for (const songId of songIds) {
-      const result = await deleteLocalFile(songId)
-      if (result.removed) removed += 1
-    }
-    // 分轨资产按源文件路径登记；缓存文件删掉后不清会留下孤儿。
-    for (const filePath of paths) {
-      await clearTrackCache(filePath)
-    }
-    return { removed, requested: songIds.length }
-  })
+  ipcMain.handle('netease:delete-local', async (_event, payload: { songIds?: string[] }) =>
+    deleteLocalDownloads(sanitizeSongIds(payload?.songIds))
+  )
 
   ipcMain.handle(
     'netease:remove-playlist-tracks',
