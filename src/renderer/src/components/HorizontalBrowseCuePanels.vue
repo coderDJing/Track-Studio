@@ -2,7 +2,8 @@
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { computed } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
+import { t } from '@renderer/utils/translate'
+import type { EngineMemoryCueAddress, ISongHotCue, ISongMemoryCue } from 'src/types/globals'
 import {
   formatSongHotCueTime,
   HOT_CUE_SLOT_COUNT,
@@ -13,6 +14,7 @@ import {
   resolveSongHotCueLabel
 } from '@shared/hotCues'
 import {
+  engineMemoryCueLabel,
   formatSongMemoryCueTime,
   normalizeSongMemoryCues,
   resolveSongMemoryCueDisplayColor
@@ -30,6 +32,8 @@ const props = defineProps<{
   bottomHotCueEditable?: boolean
   topMemoryCues?: ISongMemoryCue[] | null
   bottomMemoryCues?: ISongMemoryCue[] | null
+  topHasLoop?: boolean
+  bottomHasLoop?: boolean
   topMemoryCueEditable?: boolean
   bottomMemoryCueEditable?: boolean
 }>()
@@ -39,8 +43,15 @@ const emit = defineEmits<{
   (event: 'update:bottom-mode', value: DeckCuePanelMode): void
   (event: 'hotcue-press', payload: { deck: DeckKey; slot: number }): void
   (event: 'hotcue-delete', payload: { deck: DeckKey; slot: number }): void
-  (event: 'memorycue-press', payload: { deck: DeckKey; sec: number }): void
-  (event: 'memorycue-delete', payload: { deck: DeckKey; sec: number }): void
+  (event: 'engine-cue-update', payload: { deck: DeckKey; engineCue: EngineMemoryCueAddress }): void
+  (
+    event: 'memorycue-press',
+    payload: { deck: DeckKey; sec: number; engineCue?: EngineMemoryCueAddress }
+  ): void
+  (
+    event: 'memorycue-delete',
+    payload: { deck: DeckKey; sec: number; engineCue?: EngineMemoryCueAddress }
+  ): void
 }>()
 
 const hasLoopRange = (cue?: { sec?: number; isLoop?: boolean; loopEndSec?: number } | null) =>
@@ -70,6 +81,25 @@ const buildHotCueRows = (hotCues: ISongHotCue[] | null | undefined) =>
     }
   })
 
+const buildMemoryRows = (items?: ISongMemoryCue[] | null) =>
+  normalizeSongMemoryCues(items).map((item) => ({
+    key: engineMemoryCueLabel(item.engineCue) || `${item.sec}/${item.loopEndSec ?? ''}`,
+    sec: item.sec,
+    engineCue: item.engineCue,
+    label: engineMemoryCueLabel(item.engineCue),
+    isLoop: hasLoopRange(item),
+    timeText: formatSongMemoryCueTime(item.sec),
+    color: resolveSongMemoryCueDisplayColor(item),
+    title: [
+      engineMemoryCueLabel(item.engineCue) || 'Memory Cue',
+      formatSongMemoryCueTime(item.sec),
+      item.isLoop && item.loopEndSec ? `Loop ${formatSongMemoryCueTime(item.loopEndSec)}` : '',
+      item.comment !== engineMemoryCueLabel(item.engineCue) ? item.comment : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }))
+
 const panels = computed(() => [
   {
     deck: 'top' as DeckKey,
@@ -77,20 +107,8 @@ const panels = computed(() => [
     hotCueEditable: props.topHotCueEditable !== false,
     memoryCueEditable: props.topMemoryCueEditable !== false,
     hotCueRows: buildHotCueRows(props.topHotCues),
-    memoryCueRows: normalizeSongMemoryCues(props.topMemoryCues).map((item) => ({
-      sec: item.sec,
-      isLoop: hasLoopRange(item),
-      timeText: formatSongMemoryCueTime(item.sec),
-      color: resolveSongMemoryCueDisplayColor(item),
-      title: [
-        'Memory Cue',
-        formatSongMemoryCueTime(item.sec),
-        item.isLoop && item.loopEndSec ? `Loop ${formatSongMemoryCueTime(item.loopEndSec)}` : '',
-        item.comment || ''
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    }))
+    hasLoop: props.topHasLoop,
+    memoryCueRows: buildMemoryRows(props.topMemoryCues)
   },
   {
     deck: 'bottom' as DeckKey,
@@ -98,20 +116,8 @@ const panels = computed(() => [
     hotCueEditable: props.bottomHotCueEditable !== false,
     memoryCueEditable: props.bottomMemoryCueEditable !== false,
     hotCueRows: buildHotCueRows(props.bottomHotCues),
-    memoryCueRows: normalizeSongMemoryCues(props.bottomMemoryCues).map((item) => ({
-      sec: item.sec,
-      isLoop: hasLoopRange(item),
-      timeText: formatSongMemoryCueTime(item.sec),
-      color: resolveSongMemoryCueDisplayColor(item),
-      title: [
-        'Memory Cue',
-        formatSongMemoryCueTime(item.sec),
-        item.isLoop && item.loopEndSec ? `Loop ${formatSongMemoryCueTime(item.loopEndSec)}` : '',
-        item.comment || ''
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    }))
+    hasLoop: props.bottomHasLoop,
+    memoryCueRows: buildMemoryRows(props.bottomMemoryCues)
   }
 ])
 
@@ -186,14 +192,24 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
           <div class="cue-panel__memory-rows">
             <bubbleBoxTrigger
               v-for="memoryCue in panel.memoryCueRows"
-              :key="`${panel.deck}-${memoryCue.sec}`"
+              :key="memoryCue.key"
               tag="div"
               class="cue-panel__memory-row"
+              :class="{ 'has-engine-address': memoryCue.engineCue }"
               :style="{ '--memory-cue-row-color': memoryCue.color }"
               :title="memoryCue.title"
-              @click="emit('memorycue-press', { deck: panel.deck, sec: memoryCue.sec })"
+              @click="
+                emit('memorycue-press', {
+                  deck: panel.deck,
+                  sec: memoryCue.sec,
+                  engineCue: memoryCue.engineCue
+                })
+              "
             >
               <span class="cue-panel__memory-time">
+                <span v-if="memoryCue.label" class="cue-panel__native-label">{{
+                  memoryCue.label
+                }}</span>
                 <span class="cue-panel__time-inline">
                   <span class="cue-panel__time-text">{{ memoryCue.timeText }}</span>
                   <span v-if="memoryCue.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
@@ -206,13 +222,54 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
                 </span>
               </span>
               <bubbleBoxTrigger
+                v-if="memoryCue.engineCue"
+                tag="button"
+                type="button"
+                class="cue-panel__memory-delete"
+                :title="
+                  t(
+                    memoryCue.isLoop
+                      ? 'horizontalBrowse.storeCurrentLoop'
+                      : 'horizontalBrowse.moveMainCue'
+                  )
+                "
+                :aria-label="
+                  t(
+                    memoryCue.isLoop
+                      ? 'horizontalBrowse.storeCurrentLoop'
+                      : 'horizontalBrowse.moveMainCue'
+                  ) +
+                  ' · ' +
+                  memoryCue.label
+                "
+                :disabled="!panel.memoryCueEditable || (memoryCue.isLoop && !panel.hasLoop)"
+                @click.stop="
+                  emit('engine-cue-update', { deck: panel.deck, engineCue: memoryCue.engineCue })
+                "
+                >↥</bubbleBoxTrigger
+              >
+              <bubbleBoxTrigger
                 tag="button"
                 type="button"
                 class="cue-panel__memory-delete"
                 :disabled="!panel.memoryCueEditable"
-                title="Delete Memory Cue"
-                aria-label="Delete Memory Cue"
-                @click.stop="emit('memorycue-delete', { deck: panel.deck, sec: memoryCue.sec })"
+                :title="
+                  memoryCue.label
+                    ? t('horizontalBrowse.deleteNativeCue', { name: memoryCue.label })
+                    : 'Delete Memory Cue'
+                "
+                :aria-label="
+                  memoryCue.label
+                    ? t('horizontalBrowse.deleteNativeCue', { name: memoryCue.label })
+                    : 'Delete Memory Cue'
+                "
+                @click.stop="
+                  emit('memorycue-delete', {
+                    deck: panel.deck,
+                    sec: memoryCue.sec,
+                    engineCue: memoryCue.engineCue
+                  })
+                "
               >
                 ×
               </bubbleBoxTrigger>
@@ -308,6 +365,16 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   padding-left: 4px;
   cursor: pointer;
   box-sizing: border-box;
+}
+
+.cue-panel__memory-row.has-engine-address {
+  grid-template-columns: minmax(0, 1fr) 14px 12px;
+}
+
+.cue-panel__native-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text);
 }
 
 .cue-panel__memory-time {

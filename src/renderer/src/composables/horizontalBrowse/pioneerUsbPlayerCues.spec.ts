@@ -70,6 +70,43 @@ const fixture = () => {
   }
 }
 describe('existing player Cue and Loop buttons write directly to USB', () => {
+  it('recalls, updates and deletes the specific Engine slot when two loops share a start', async () => {
+    const state = fixture()
+    const song = state.song()
+    song.pioneerUsbSource!.libraryType = 'engineLibrary'
+    const a = { kind: 'saved-loop', slot: 0 } as const
+    const b = { kind: 'saved-loop', slot: 1 } as const
+    song.memoryCues = [
+      { sec: 30, loopEndSec: 32, isLoop: true, engineCue: a },
+      { sec: 30, loopEndSec: 34, isLoop: true, engineCue: b }
+    ]
+    await state.memory.handleDeckMemoryCueRecallPress('top', 30, b)
+    expect(state.recall).toHaveBeenCalledWith('top', song.memoryCues[1])
+    invoke.mockResolvedValue({ ok: true, result: { memoryCues: song.memoryCues } })
+    await state.memory.handleDeckMemoryCueCreate('top', b)
+    expect(invoke.mock.lastCall?.[1].edit).toMatchObject({
+      kind: 'add-memory-cue',
+      cue: { engineCue: b, loopEndSec: 34 }
+    })
+    await state.memory.handleDeckMemoryCueDelete('top', 30, b)
+    expect(invoke.mock.lastCall?.[1].edit).toEqual({
+      kind: 'delete-memory-cue',
+      sec: 30,
+      engineCue: b
+    })
+  })
+  it('writes an Engine Hot Cue at the playhead while a saved loop is active', async () => {
+    const state = fixture()
+    state.song().pioneerUsbSource!.libraryType = 'engineLibrary'
+    invoke.mockResolvedValue({ ok: true, result: { hotCues: [{ slot: 1, sec: 20 }] } })
+    await state.hot.handleDeckHotCuePress('top', 1)
+    expect(invoke.mock.lastCall?.[1].edit.cue).toEqual({
+      slot: 1,
+      sec: 20,
+      isLoop: false,
+      loopEndSec: undefined
+    })
+  })
   it('saves Hot Loop with its beat count and patches the returned native list', async () => {
     const state = fixture()
     const hotCues: ISongHotCue[] = [{ slot: 1, sec: 30, isLoop: true, loopEndSec: 34 }]

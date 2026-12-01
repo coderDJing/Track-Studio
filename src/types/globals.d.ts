@@ -143,7 +143,10 @@ export interface ISongHotCue {
   source?: string
 }
 
+export type EngineMemoryCueAddress = { kind: 'main' } | { kind: 'saved-loop'; slot: number }
+
 export interface ISongMemoryCue {
+  engineCue?: EngineMemoryCueAddress
   sec: number
   order?: number
   comment?: string

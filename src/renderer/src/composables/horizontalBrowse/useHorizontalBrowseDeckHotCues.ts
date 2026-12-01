@@ -77,14 +77,12 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
     }
     if (isRekordboxExternalPlaybackSource('', song) && !isEditablePioneerUsbSong(song)) return
 
-    const storedCueDefinition = params.buildDeckStoredCueDefinition(deck)
-    if (!storedCueDefinition) return
-    const cueDefinition = storedCueDefinition.isLoop
-      ? storedCueDefinition
-      : {
-          ...storedCueDefinition,
-          sec: params.resolveDeckMarkerPlacementSec(deck)
-        }
+    const definition = params.buildDeckStoredCueDefinition(deck)
+    if (!definition) return
+    const cueDefinition =
+      definition.isLoop && song.pioneerUsbSource?.libraryType !== 'engineLibrary'
+        ? definition
+        : { sec: params.resolveDeckMarkerPlacementSec(deck), isLoop: false, loopEndSec: undefined }
 
     const result = isEditablePioneerUsbSong(song)
       ? await editPioneerUsbSong(song, {

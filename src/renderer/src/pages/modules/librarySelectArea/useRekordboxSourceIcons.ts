@@ -1,3 +1,4 @@
+import type { UsbBrowseLibraryType } from '@shared/rekordboxSources'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
@@ -41,7 +42,6 @@ import {
 } from './loadRekordboxSourceTreeForMenu'
 import type {
   IMenu,
-  IPioneerDeviceLibraryKind,
   IPioneerPlaylistTreeNode,
   IRekordboxLibraryBrowserState,
   IRekordboxSourceKind,
@@ -76,7 +76,7 @@ export type PioneerDriveIcon = HoverableIcon & {
   usbUuid?: string
   tooltip: string
   path: string
-  libraryType: IPioneerDeviceLibraryKind
+  libraryType: UsbBrowseLibraryType
 }
 
 export type PioneerDriveGroup = {
@@ -229,7 +229,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   const resolvePioneerDriveSourceCacheKey = (item: {
     key: string
     path: string
-    libraryType: IPioneerDeviceLibraryKind
+    libraryType: UsbBrowseLibraryType
   }) =>
     buildRekordboxSourceCacheKey({
       sourceKind: 'usb',
@@ -517,7 +517,6 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     runtime.pioneerDeviceLibrary.selectedPlaylistId = restoredPlaylistId
     runtime.pioneerDeviceLibrary.loading = !cachedTree
     runtime.pioneerDeviceLibrary.treeNodes = cachedTree ? cachedTree.treeNodes : []
-    runtime.songsArea.songListUUID = ''
     updateSelectedIcon(item)
     runtime.libraryAreaSelected = 'PioneerDeviceLibrary'
     emitLibrarySelectedChange({ name: 'PioneerDeviceLibrary' })
@@ -594,7 +593,6 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       runtime.pioneerDeviceLibrary.selectedPlaylistId = restoredPlaylistId
       runtime.pioneerDeviceLibrary.loading = !cachedTree
       runtime.pioneerDeviceLibrary.treeNodes = cachedTree ? cachedTree.treeNodes : []
-      runtime.songsArea.songListUUID = ''
       updateSelectedIcon(icon)
       runtime.libraryAreaSelected = 'PioneerDeviceLibrary'
       emitLibrarySelectedChange({ name: 'PioneerDeviceLibrary' })

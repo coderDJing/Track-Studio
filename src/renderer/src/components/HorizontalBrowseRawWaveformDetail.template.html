@@ -53,7 +53,7 @@
     </div>
   </div>
   <div v-if="externalDetailWaveformUnavailable" class="raw-detail-waveform__unavailable">
-    {{ t('horizontalBrowse.waveformUnavailable') }}
+    {{ t(previewLoading ? 'horizontalBrowse.waveformLoading' : 'horizontalBrowse.waveformUnavailable') }}
   </div>
   <div ref="overlaySurfaceRef" class="raw-detail-waveform__overlay-surface">
     <div ref="overlayTempoScalerRef" class="raw-detail-waveform__tempo-scaler">

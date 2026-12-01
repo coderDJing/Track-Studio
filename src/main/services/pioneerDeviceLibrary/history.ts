@@ -1,8 +1,7 @@
 import { stat } from 'node:fs/promises'
-import type { IPioneerPlaylistTrack, IPioneerPlaylistTreeNode } from '../../../types/globals'
+import type { IPioneerPlaylistTrack } from '../../../types/globals'
 import {
   getPioneerHistoryId,
-  PIONEER_HISTORY_ROOT_ID,
   type PioneerHistoryImportRequest,
   type PioneerHistoryImportResult
 } from '../../../shared/pioneerUsbHistory'
@@ -12,38 +11,11 @@ import {
   type SetCustodyProgress
 } from '../appendSetCustodyItems'
 import { attachPioneerPlaylistRuntime, loadPioneerPlaylistTracksByDrivePath } from './tree'
-import type { PioneerHistorySession } from './types'
+import { getPioneerDeviceWorkerPool } from './workerPool'
 import { hashPioneerHistoryEntries } from './usbHistoryWrite'
 import { withPioneerUsbRead } from './usbWrite'
 
-export function addPioneerHistoryToTree(
-  nodes: IPioneerPlaylistTreeNode[],
-  sessions: PioneerHistorySession[]
-): IPioneerPlaylistTreeNode[] {
-  const children = sessions
-    .filter(({ id }) => Number.isInteger(id) && id > 0 && id <= 0xffffffff)
-    .map(({ id, name }, order) => ({
-      id: PIONEER_HISTORY_ROOT_ID + id,
-      parentId: PIONEER_HISTORY_ROOT_ID,
-      name: name.trim(),
-      isFolder: false,
-      isHistory: true,
-      order,
-      sortOrder: order
-    }))
-  if (!children.length) return nodes
-  const history: IPioneerPlaylistTreeNode = {
-    id: PIONEER_HISTORY_ROOT_ID,
-    parentId: 0,
-    name: 'History',
-    isFolder: true,
-    isHistory: true,
-    order: 0,
-    sortOrder: 0,
-    children
-  }
-  return nodes[0]?.isAllTracks ? [nodes[0], history, ...nodes.slice(1)] : [history, ...nodes]
-}
+export { addPioneerHistoryToTree } from './historyTree'
 
 async function getMissingRows(tracks: IPioneerPlaylistTrack[]) {
   const checks = new Map<string, Promise<boolean>>()
@@ -85,18 +57,20 @@ export async function importPioneerHistory(
   if (
     !request ||
     getPioneerHistoryId(request.playlistId) === null ||
-    (request.libraryType !== 'deviceLibrary' && request.libraryType !== 'oneLibrary')
+    (request.libraryType !== 'deviceLibrary' &&
+      request.libraryType !== 'oneLibrary' &&
+      request.libraryType !== 'engineLibrary')
   ) {
     throw new Error('无效的 Pioneer 演出历史')
   }
   const { rootPath, playlistId, libraryType, playlistUuid } = request
   const prepared = await withPioneerUsbRead(rootPath, async () => {
-    const { tracks, playlistName } = await loadPioneerPlaylistTracksByDrivePath(
-      rootPath,
-      playlistId,
-      libraryType,
-      { includeRuntime: false }
-    )
+    const { tracks, playlistName } =
+      libraryType === 'engineLibrary'
+        ? await getPioneerDeviceWorkerPool().readEngineTracks(rootPath, playlistId)
+        : await loadPioneerPlaylistTracksByDrivePath(rootPath, playlistId, libraryType, {
+            includeRuntime: false
+          })
     const rowKeys = tracks.map((track) => track.rowKey)
     const missing = await getMissingRows(tracks)
     const preview = { status: 'preview' as const, rowKeys, missing }
@@ -115,7 +89,10 @@ export async function importPioneerHistory(
     const missingKeys = new Set(missing.map(({ rowKey }) => rowKey))
     const available = tracks.filter((track) => !missingKeys.has(track.rowKey))
     if (!available.length) return preview
-    const songs = await attachPioneerPlaylistRuntime(rootPath, available, { includeCues: true })
+    const songs =
+      libraryType === 'engineLibrary'
+        ? available
+        : await attachPioneerPlaylistRuntime(rootPath, available, { includeCues: true })
     const becameUnavailable = await getMissingRows(songs)
     if (becameUnavailable.length) {
       return {

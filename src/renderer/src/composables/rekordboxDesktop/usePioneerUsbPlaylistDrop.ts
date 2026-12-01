@@ -40,6 +40,8 @@ export const usePioneerUsbPlaylistDrop = (params: {
     params.enabled.value &&
     !pending.value &&
     params.runtime.songDragActive &&
+    !node.isAllTracks &&
+    !node.isHistory &&
     !node.isFolder &&
     !node.isSmartPlaylist &&
     node.id > 0 &&
@@ -63,6 +65,7 @@ export const usePioneerUsbPlaylistDrop = (params: {
       const result = await prepareAndApplyPioneerUsbWrite(
         {
           rootPath,
+          usbUuid: source.usbUuid,
           libraryType,
           operation: {
             kind: 'add-to-playlist',

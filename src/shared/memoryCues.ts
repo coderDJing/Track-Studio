@@ -1,4 +1,4 @@
-import type { ISongMemoryCue } from '../types/globals'
+import type { EngineMemoryCueAddress, ISongMemoryCue } from '../types/globals'
 import { normalizePioneerUsbLoopBeatFields } from './pioneerUsbLoopBeats'
 
 const REKORDBOX_DEFAULT_MEMORY_CUE_COLOR = '#df4d4d'
@@ -30,6 +30,34 @@ export const resolveSongMemoryCueDisplayColor = (cue: ISongMemoryCue) =>
     ? REKORDBOX_DEFAULT_MEMORY_CUE_COLOR
     : REKORDBOX_DEFAULT_MEMORY_CUE_COLOR)
 
+export function isEngineMemoryCueAddress(value: unknown): value is EngineMemoryCueAddress {
+  if (!value || typeof value !== 'object' || !('kind' in value)) return false
+  if (value.kind === 'main') return !('slot' in value)
+  return (
+    value.kind === 'saved-loop' &&
+    'slot' in value &&
+    typeof value.slot === 'number' &&
+    Number.isInteger(value.slot) &&
+    value.slot >= 0 &&
+    value.slot < 8
+  )
+}
+
+export function sameEngineMemoryCueAddress(
+  left?: EngineMemoryCueAddress,
+  right?: EngineMemoryCueAddress
+) {
+  if (left?.kind === 'saved-loop') return right?.kind === 'saved-loop' && left.slot === right.slot
+  return left?.kind === right?.kind
+}
+
+export function engineMemoryCueLabel(address?: EngineMemoryCueAddress) {
+  if (!address) return ''
+  return address.kind === 'main'
+    ? 'Main Cue'
+    : 'Saved Loop ' + String.fromCharCode(65 + address.slot)
+}
+
 const buildNormalizedSongMemoryCue = (
   value: unknown,
   durationSec?: number
@@ -37,6 +65,7 @@ const buildNormalizedSongMemoryCue = (
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const item = value as {
     sec?: unknown
+    engineCue?: unknown
     order?: unknown
     comment?: unknown
     colorIndex?: unknown
@@ -54,8 +83,16 @@ const buildNormalizedSongMemoryCue = (
   const loopEndSec = normalizeSongMemoryCueSec(item.loopEndSec, durationSec)
   const isLoop =
     Boolean(item.isLoop) && loopEndSec !== null && loopEndSec > sec + MEMORY_CUE_EPSILON_SEC
+  // Build a plain address so render requests can cross the waveform worker boundary.
+  const address = item.engineCue
+  const engineCue: EngineMemoryCueAddress | undefined = isEngineMemoryCueAddress(address)
+    ? address.kind === 'main'
+      ? { kind: 'main' }
+      : { kind: 'saved-loop', slot: address.slot }
+    : undefined
   return {
     sec,
+    ...(engineCue ? { engineCue } : {}),
     order: normalizeCueOrder(item.order),
     comment: normalizeCueText(item.comment),
     colorIndex: normalizeCueOrder(item.colorIndex),
@@ -70,6 +107,9 @@ const buildNormalizedSongMemoryCue = (
 }
 
 const isSameMemoryCueIdentity = (left: ISongMemoryCue, right: ISongMemoryCue) => {
+  if (left.engineCue || right.engineCue) {
+    return sameEngineMemoryCueAddress(left.engineCue, right.engineCue)
+  }
   const leftLoopEndSec = left.loopEndSec || 0
   const rightLoopEndSec = right.loopEndSec || 0
   return (
@@ -117,35 +157,21 @@ export const upsertSongMemoryCueDefinition = (
   input: Partial<ISongMemoryCue> & { sec?: unknown },
   durationSec?: number
 ) => {
-  const normalizedSec = normalizeSongMemoryCueSec(input?.sec, durationSec)
-  if (normalizedSec === null) return normalizeSongMemoryCues(value, durationSec)
   const next = normalizeSongMemoryCues(value, durationSec)
-  const normalizedLoopEndSec = normalizeSongMemoryCueSec(input?.loopEndSec, durationSec)
-  const isLoop =
-    Boolean(input?.isLoop) &&
-    normalizedLoopEndSec !== null &&
-    normalizedLoopEndSec > normalizedSec + MEMORY_CUE_EPSILON_SEC
-  const nextCue: ISongMemoryCue = {
-    sec: normalizedSec,
-    order: normalizeCueOrder(input?.order),
-    comment: normalizeCueText(input?.comment),
-    colorIndex: normalizeCueOrder(input?.colorIndex),
-    colorName: normalizeCueText(input?.colorName),
-    color: normalizeCueText(input?.color),
-    isLoop,
-    loopEndSec: isLoop ? (normalizedLoopEndSec ?? undefined) : undefined,
-    ...normalizePioneerUsbLoopBeatFields(input, isLoop),
-    activeLoop: typeof input.activeLoop === 'boolean' ? isLoop && input.activeLoop : undefined,
-    source: normalizeCueText(input?.source)
-  }
+  const nextCue = buildNormalizedSongMemoryCue(input, durationSec)
+  if (!nextCue) return next
   const matchingIndex = next.findIndex((item) => isSameMemoryCueIdentity(item, nextCue))
   if (matchingIndex >= 0) {
     const previous = next[matchingIndex]
+    if (nextCue.engineCue) {
+      next[matchingIndex] = buildNormalizedSongMemoryCue({ ...previous, ...input }, durationSec)!
+      return next.sort(compareMemoryCue)
+    }
     if (nextCue.activeLoop !== undefined || nextCue.loopNumerator !== undefined)
       next[matchingIndex] = {
         ...previous,
         ...(nextCue.activeLoop === undefined ? {} : { activeLoop: nextCue.activeLoop }),
-        ...normalizePioneerUsbLoopBeatFields(nextCue, isLoop)
+        ...normalizePioneerUsbLoopBeatFields(nextCue, Boolean(nextCue.isLoop))
       }
     return next
   }
@@ -169,6 +195,7 @@ export const areSongMemoryCuesEqual = (left: unknown, right: unknown, durationSe
     const next = normalizedRight[index]
     return (
       !!next &&
+      sameEngineMemoryCueAddress(item.engineCue, next.engineCue) &&
       Math.abs(next.sec - item.sec) <= MEMORY_CUE_EPSILON_SEC &&
       Math.abs((next.loopEndSec || 0) - (item.loopEndSec || 0)) <= MEMORY_CUE_EPSILON_SEC &&
       Boolean(next.isLoop) === Boolean(item.isLoop) &&

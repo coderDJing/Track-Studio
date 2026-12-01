@@ -24,10 +24,11 @@ import SavedFilterEditorHost from './modules/songsArea/SavedFilterEditorHost.vue
 import { provideSavedFilterEditor } from './modules/songsArea/composables/useSavedFilterEditorRequest'
 import { isSavedSongFilterUuid, useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import { openDjPlaylist, syncDjPlaylistTree } from '@renderer/utils/djPlaylist'
+import { isDjPlaylistKey, openDjPlaylist, syncDjPlaylistTree } from '@renderer/utils/djPlaylist'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import { appendExternalPlaylistFromPaths } from '@renderer/utils/externalPlaylist'
+import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
@@ -274,15 +275,14 @@ const resolveSongsPaneTitle = (pane: SplitSongsAreaPaneKey | 'single') => {
   }
   if (paneState.djPlaylist) {
     const browser = paneState.djPlaylist.browser
-    const find = (nodes: typeof browser.treeNodes): string => {
+    const findPath = (nodes: typeof browser.treeNodes): string[] | undefined => {
       for (const node of nodes) {
-        if (node.id === browser.selectedPlaylistId) return node.name
-        const found = node.children?.length ? find(node.children) : ''
-        if (found) return found
+        if (node.id === browser.selectedPlaylistId) return [getPlaylistNodeDisplayName(node)]
+        const childPath = node.children?.length ? findPath(node.children) : undefined
+        if (childPath) return [getPlaylistNodeDisplayName(node), ...childPath]
       }
-      return ''
     }
-    return [browser.selectedSourceName, find(browser.treeNodes)].filter(Boolean).join(' / ')
+    return [browser.selectedSourceName, ...(findPath(browser.treeNodes) || [])].filter(Boolean)
   }
   const libraryLabel = resolveLibraryLabel(resolveLibrarySelectionBySongListUUID(uuid))
   const dirName = libraryUtils.getLibraryTreeByUUID(uuid)?.dirName || ''
@@ -320,6 +320,11 @@ const restoreSinglePaneAfterSpecialLibraryIfNeeded = () => {
 watch(
   () => runtime.songsArea.songListUUID,
   (uuid) => {
+    // Local navigation can set the active list ID directly. Release the previous DJ source
+    // before rendering the new list. DJ saved filters also use their own list IDs.
+    if (runtime.songsArea.djPlaylist && !isDjPlaylistKey(uuid) && !isSavedSongFilterUuid(uuid)) {
+      runtime.songsArea.djPlaylist = undefined
+    }
     if (
       runtime.libraryAreaSelected === 'NeteaseLibrary' &&
       (uuid === NETEASE_DOWNLOADED_UUID || isNeteasePlaylistUuid(uuid))
@@ -427,6 +432,7 @@ watch(
 )
 watch(
   () => [
+    isPioneerDeviceLibraryView.value,
     runtime.pioneerDeviceLibrary.selectedSourceKey,
     runtime.pioneerDeviceLibrary.selectedSourceRootPath,
     runtime.pioneerDeviceLibrary.selectedLibraryType,

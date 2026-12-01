@@ -619,7 +619,12 @@ const normalizeSourceKind = (value: unknown): RekordboxSourceKind | '' =>
   value === 'desktop' || value === 'usb' ? value : ''
 
 const normalizeSourceLibraryType = (value: unknown): RekordboxSourceLibraryType | '' =>
-  value === 'deviceLibrary' || value === 'oneLibrary' || value === 'masterDb' ? value : ''
+  value === 'deviceLibrary' ||
+  value === 'oneLibrary' ||
+  value === 'engineLibrary' ||
+  value === 'masterDb'
+    ? value
+    : ''
 
 const openSimilarTracksForRekordboxNodes = async (nodes: IPioneerPlaylistTreeNode[]) => {
   const sourceKind = normalizeSourceKind(runtime.pioneerDeviceLibrary.selectedSourceKind)

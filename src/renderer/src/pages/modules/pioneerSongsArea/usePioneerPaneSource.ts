@@ -49,7 +49,9 @@ export function usePioneerPaneSource(state: ISongsAreaPaneRuntimeState) {
       !selectedPlaylistNode.value?.isFolder &&
       !selectedPlaylistNode.value?.isHistory &&
       !selectedPlaylistNode.value?.isSmartPlaylist &&
-      (selectedLibraryType.value === 'deviceLibrary' || selectedLibraryType.value === 'oneLibrary')
+      (selectedLibraryType.value === 'deviceLibrary' ||
+        selectedLibraryType.value === 'oneLibrary' ||
+        selectedLibraryType.value === 'engineLibrary')
   )
   const currentPlaybackListKey = computed(() => state.songListUUID)
   const selectedSourceCacheKey = computed(() =>

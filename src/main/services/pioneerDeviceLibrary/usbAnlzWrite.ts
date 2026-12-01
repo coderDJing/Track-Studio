@@ -1,6 +1,7 @@
 import {
   hasPioneerUsbCueMillisecondPrecision,
-  type PioneerUsbCue
+  type PioneerUsbCue,
+  type PioneerUsbLibraryType
 } from '../../../shared/pioneerUsbWrite'
 import { pioneerUsbHotCueDisplayColor } from '../../../shared/pioneerUsbCueColors'
 import { isValidPioneerUsbLoopBeatPair } from '../../../shared/pioneerUsbLoopBeats'
@@ -19,7 +20,7 @@ export const parseUsbAnlz = (bytes: Buffer): AnlzDocument => {
     throw new Error('ANLZ 文件长度不一致')
   }
   const sections: AnlzSection[] = []
-  for (let offset = headerLength; offset < bytes.length; ) {
+  for (let offset = headerLength; offset < bytes.length;) {
     if (offset + 12 > bytes.length) throw new Error('ANLZ 区段头被截断')
     const headerSize = bytes.readUInt32BE(offset + 4)
     const size = bytes.readUInt32BE(offset + 8)
@@ -52,7 +53,11 @@ const cueTime = (sec: number) => {
   return ms
 }
 
-export const validateUsbCues = (hotCues: PioneerUsbCue[], memoryCues: PioneerUsbCue[]) => {
+export const validateUsbCues = (
+  hotCues: PioneerUsbCue[],
+  memoryCues: PioneerUsbCue[],
+  libraryType: PioneerUsbLibraryType = 'deviceLibrary'
+) => {
   if (!Array.isArray(hotCues) || !Array.isArray(memoryCues)) throw new Error('无效 Cue 列表')
   if (hotCues.length > 8 || memoryCues.length > 10)
     throw new Error('最多支持 8 个 Hot Cue 和 10 个 Memory Cue')
@@ -103,13 +108,18 @@ export const validateUsbCues = (hotCues: PioneerUsbCue[], memoryCues: PioneerUsb
           throw new Error('Hot Cue 槽位无效或重复')
         slots.add(cue.slot!)
       } else {
-        const key = `${start}:${cue.loopEndSec === undefined ? '' : cueTime(cue.loopEndSec)}`
+        const key =
+          libraryType === 'engineLibrary' && cue.engineCue?.kind === 'saved-loop'
+            ? 'slot:' + cue.engineCue.slot
+            : `${start}:${cue.loopEndSec === undefined ? '' : cueTime(cue.loopEndSec)}`
         if (memory.has(key)) throw new Error('Memory Cue 位置重复')
         memory.add(key)
       }
     }
   }
-  if (activeCount > 1) throw new Error('一首歌曲最多只能有一个 Active Loop')
+  const maxActiveLoops = libraryType === 'engineLibrary' ? 8 : 1
+  if (activeCount > maxActiveLoops)
+    throw new Error(`一首歌曲最多支持 ${maxActiveLoops} 个 Active Loop`)
 }
 
 const entriesOf = (section: Buffer, extended: boolean): Buffer[] => {

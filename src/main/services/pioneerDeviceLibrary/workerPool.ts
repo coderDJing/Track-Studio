@@ -47,6 +47,18 @@ type ReadPlaylistAnlzJob = {
 }
 
 type PioneerWorkerJob =
+  | {
+      jobId: number
+      type:
+        | 'read-engine-identity'
+        | 'read-engine-tree'
+        | 'read-engine-tracks'
+        | 'engine-runtime'
+        | 'engine-preview'
+      root: string
+      includeRuntime?: boolean
+      playlistId?: number
+    }
   | ReadPlaylistTreeJob
   | ReadPlaylistTracksJob
   | ReadPreviewWaveformsJob
@@ -146,6 +158,33 @@ class PioneerDeviceWorkerPool {
     })
   }
 
+  engineRuntime(root: string, tracks: import('../../../types/globals').IPioneerPlaylistTrack[]) {
+    return this.runJob<typeof tracks>('engine-runtime', { root, tracks })
+  }
+  enginePreview(root: string, paths: string[]) {
+    return this.runJob<ReturnType<typeof import('../engineDj/runtime').enginePreview>>(
+      'engine-preview',
+      { root, paths }
+    )
+  }
+  readEngineIdentity(root: string) {
+    return this.runJob<string>('read-engine-identity', { root })
+  }
+
+  readEngineTree(root: string) {
+    return this.runJob<ReturnType<typeof import('../engineDj/library').readEngineTree>>(
+      'read-engine-tree',
+      { root }
+    )
+  }
+
+  readEngineTracks(root: string, playlistId: number, includeRuntime = true) {
+    return this.runJob<ReturnType<typeof import('../engineDj/library').readEngineTracks>>(
+      'read-engine-tracks',
+      { root, playlistId, includeRuntime }
+    )
+  }
+
   readPlaylistTree<T>(exportPdbPath: string) {
     return this.runJob<T>('read-playlist-tree', { exportPdbPath })
   }
@@ -177,7 +216,7 @@ class PioneerDeviceWorkerPool {
 
 let pioneerDeviceWorkerPool: PioneerDeviceWorkerPool | null = null
 
-const getPioneerDeviceWorkerPool = () => {
+export const getPioneerDeviceWorkerPool = () => {
   if (pioneerDeviceWorkerPool) return pioneerDeviceWorkerPool
   pioneerDeviceWorkerPool = new PioneerDeviceWorkerPool()
   return pioneerDeviceWorkerPool

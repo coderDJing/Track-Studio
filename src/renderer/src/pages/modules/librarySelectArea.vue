@@ -703,7 +703,9 @@ watch(
     mode: runtime.mainWindowBrowseMode,
     audience: runtime.setting.userGuideAudience,
     hasDesktop: Boolean(desktopLibraryIcon.value),
-    usbCount: pioneerDriveGroups.value.length
+    usbCount: pioneerDriveGroups.value.filter((group) =>
+      group.icons.some((icon) => icon.libraryType !== 'engineLibrary')
+    ).length
   }),
   ({ mode, audience, hasDesktop, usbCount }) => {
     if (mode !== 'browser') return
@@ -929,7 +931,9 @@ watch(
                 <div
                   :ref="(el) => setScrollItemRef(item.key, el)"
                   class="iconBox iconBox--device iconBox--device-group"
-                  data-user-guide-target="usb-library"
+                  :data-user-guide-target="
+                    item.libraryType === 'engineLibrary' ? undefined : 'usb-library'
+                  "
                   :class="{
                     'is-ejecting': isEjectingPioneerDriveIcon(item),
                     'is-importing': isImportingPioneerDriveIcon(item)

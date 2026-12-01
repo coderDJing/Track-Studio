@@ -91,6 +91,10 @@
     "masterMeterIdle": "主输出峰值 {peaks}；尚未触发 LIMIT。黄线是 -1 dBFS 预警，最右端是 -0.3 dBFS 上限。",
     "masterMeterActive": "主输出峰值 {peaks}；LIMIT 正在压低 {reduction} dB。请自行降低通道音量、EQ 或交叉推子叠加量。",
     "masterMeterTracks": "主输出左右声道限幅表",
-    "waveformUnavailable": "Rekordbox 未提供细节波形"
+    "storeCurrentLoop": "用当前循环更新此槽位",
+    "moveMainCue": "将 Main Cue 移到当前位置",
+    "deleteNativeCue": "删除 {name}",
+    "waveformLoading": "正在加载详细波形…",
+    "waveformUnavailable": "此曲目的详细波形不可用"
   }
 }

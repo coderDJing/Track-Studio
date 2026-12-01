@@ -8,7 +8,7 @@ export const isEditablePioneerUsbSong = (song: ISongInfo | null | undefined): bo
   Boolean(
     song?.externalSourceKind === 'usb' &&
     song.pioneerUsbSource?.rootPath &&
-    ['deviceLibrary', 'oneLibrary'].includes(song.pioneerUsbSource.libraryType) &&
+    ['deviceLibrary', 'oneLibrary', 'engineLibrary'].includes(song.pioneerUsbSource.libraryType) &&
     Number.isSafeInteger(song.pioneerUsbSource.trackId) &&
     song.pioneerUsbSource.trackId > 0
   )
@@ -43,6 +43,7 @@ export const deletePioneerUsbSong = async (song: ISongInfo): Promise<boolean> =>
   const result = await prepareAndApplyPioneerUsbWrite(
     {
       rootPath: song.pioneerUsbSource.rootPath,
+      usbUuid: song.pioneerUsbSource.usbUuid,
       libraryType: song.pioneerUsbSource.libraryType,
       operation: { kind: 'delete-tracks', trackIds: [song.pioneerUsbSource.trackId] }
     },

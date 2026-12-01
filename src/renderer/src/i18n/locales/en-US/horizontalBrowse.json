@@ -94,6 +94,10 @@
     "masterMeterIdle": "Master output peak {peaks}; LIMIT has not engaged. Yellow line: -1 dBFS warning; far right: -0.3 dBFS ceiling.",
     "masterMeterActive": "Master output peak {peaks}; LIMIT is reducing gain by {reduction} dB. Lower channel volume, EQ, or crossfader gain if needed.",
     "masterMeterTracks": "Master output left/right limiter meters",
-    "waveformUnavailable": "Rekordbox does not provide a detailed waveform"
+    "storeCurrentLoop": "Update slot with current loop",
+    "moveMainCue": "Move Main Cue to current position",
+    "deleteNativeCue": "Delete {name}",
+    "waveformLoading": "Loading detailed waveform…",
+    "waveformUnavailable": "Detailed waveform unavailable for this track"
   }
 }

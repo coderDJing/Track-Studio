@@ -32,6 +32,7 @@ export async function deletePioneerUsbHistory(
     {
       rootPath,
       libraryType,
+      usbUuid: libraryType === 'engineLibrary' ? sourceKey.split(':').at(-1) : undefined,
       operation: {
         kind: 'delete-history',
         historyId,

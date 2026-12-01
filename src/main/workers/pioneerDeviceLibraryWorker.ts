@@ -1,6 +1,21 @@
 import { parentPort } from 'node:worker_threads'
 
+import { readEngineIdentity } from '../services/engineDj/database'
+import { readEngineTracks, readEngineTree } from '../services/engineDj/library'
+
+import { engineRuntime, enginePreview } from '../services/engineDj/runtime'
+import type { IPioneerPlaylistTrack } from '../../types/globals'
 type WorkerRequest =
+  | { jobId: number; type: 'engine-runtime'; root: string; tracks: IPioneerPlaylistTrack[] }
+  | { jobId: number; type: 'engine-preview'; root: string; paths: string[] }
+  | { jobId: number; type: 'read-engine-tree' | 'read-engine-identity'; root: string }
+  | {
+      jobId: number
+      type: 'read-engine-tracks'
+      root: string
+      playlistId: number
+      includeRuntime?: boolean
+    }
   | {
       jobId: number
       type: 'read-playlist-tree'
@@ -64,8 +79,32 @@ const respond = (payload: WorkerResponse) => {
 }
 
 parentPort?.on('message', (request: WorkerRequest) => {
-  const rust = loadRust()
   try {
+    if (request.type === 'engine-runtime' || request.type === 'engine-preview') {
+      const result =
+        request.type === 'engine-preview'
+          ? enginePreview(request.root, request.paths)
+          : engineRuntime(request.root, request.tracks)
+      respond({ jobId: request.jobId, type: request.type, result })
+      return
+    }
+    if (request.type === 'read-engine-identity') {
+      respond({
+        jobId: request.jobId,
+        type: request.type,
+        result: readEngineIdentity(request.root)
+      })
+      return
+    }
+    if (request.type === 'read-engine-tree' || request.type === 'read-engine-tracks') {
+      const result =
+        request.type === 'read-engine-tracks'
+          ? readEngineTracks(request.root, request.playlistId, request.includeRuntime)
+          : readEngineTree(request.root)
+      respond({ jobId: request.jobId, type: request.type, result })
+      return
+    }
+    const rust = loadRust()
     switch (request.type) {
       case 'read-playlist-tree': {
         if (typeof rust.readPioneerPlaylistTree !== 'function') {

@@ -1,6 +1,8 @@
 export type RekordboxSourceKind = 'usb' | 'desktop'
 
-export type RekordboxSourceLibraryType = 'deviceLibrary' | 'oneLibrary' | 'masterDb'
+export type UsbBrowseLibraryType = 'deviceLibrary' | 'oneLibrary' | 'engineLibrary'
+
+export type RekordboxSourceLibraryType = UsbBrowseLibraryType | 'masterDb'
 
 type RekordboxSourceNamespace = 'pioneer-device-library' | 'rekordbox-desktop-library'
 

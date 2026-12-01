@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import { reactive } from 'vue'
 import type {
   IDir,
-  IPioneerDeviceLibraryKind,
   IRekordboxLibraryBrowserState,
   ISongInfo,
   ISongsAreaColumn
@@ -79,14 +78,21 @@ type DjSavedFilterBrowser = Pick<
   IRekordboxLibraryBrowserState,
   'selectedSourceKind' | 'selectedSourceKey' | 'usbUuid' | 'selectedLibraryType'
 >
-export type UsbSavedFilterSource = { uuid: string; libraryType: IPioneerDeviceLibraryKind }
+export type UsbSavedFilterSource = {
+  uuid: string
+  libraryType: import('@shared/rekordboxSources').UsbBrowseLibraryType
+}
 
 export function getUsbSavedFilterSource(
   browser: DjSavedFilterBrowser
 ): UsbSavedFilterSource | undefined {
   const { selectedSourceKind, usbUuid, selectedLibraryType } = browser
   if (selectedSourceKind !== 'usb' || !usbUuid) return
-  if (selectedLibraryType === 'deviceLibrary' || selectedLibraryType === 'oneLibrary')
+  if (
+    selectedLibraryType === 'deviceLibrary' ||
+    selectedLibraryType === 'oneLibrary' ||
+    selectedLibraryType === 'engineLibrary'
+  )
     return { uuid: usbUuid, libraryType: selectedLibraryType }
 }
 

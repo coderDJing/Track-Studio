@@ -11,7 +11,7 @@ export const getPioneerHistoryId = (nodeId: number) =>
 
 export type PioneerHistoryImportRequest = {
   rootPath: string
-  libraryType: 'deviceLibrary' | 'oneLibrary'
+  libraryType: 'deviceLibrary' | 'oneLibrary' | 'engineLibrary'
   playlistId: number
   playlistUuid?: string
   acceptedMissingRows?: string[]

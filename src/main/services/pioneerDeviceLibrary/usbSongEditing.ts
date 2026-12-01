@@ -120,7 +120,7 @@ const runEdit = async (
     if (
       !source ||
       typeof source.rootPath !== 'string' ||
-      !['deviceLibrary', 'oneLibrary'].includes(source.libraryType) ||
+      !['deviceLibrary', 'oneLibrary', 'engineLibrary'].includes(source.libraryType) ||
       !Number.isSafeInteger(source.trackId) ||
       source.trackId <= 0 ||
       typeof request.filePath !== 'string' ||
@@ -148,22 +148,28 @@ const runEdit = async (
       (typeof edit.sec !== 'number' || !Number.isFinite(edit.sec) || edit.sec < 0)
     )
       throw new Error('无效 Memory Cue 时间')
-    if (edit.kind === 'shift-grid' && !Number.isSafeInteger(edit.offsetMs))
+    if (
+      edit.kind === 'shift-grid' &&
+      (!Number.isSafeInteger(edit.offsetMs) || Math.abs(edit.offsetMs) > 60000)
+    )
       throw new Error('网格平移必须使用整数毫秒')
     const result: PioneerUsbSongEditResult = { filePath: request.filePath }
     let analyze = ''
     const committed = await executePioneerUsbWrite(
       {
         rootPath: source.rootPath,
+        usbUuid: source.usbUuid,
         libraryType: source.libraryType,
         operation: { kind: 'shift-grid', trackId: source.trackId, offsetMs: 0 }
       },
       owner,
-      createUsbSongEditResolver(request, result, (file) => {
-        analyze = file
-      }),
+      source.libraryType === 'engineLibrary'
+        ? undefined
+        : createUsbSongEditResolver(request, result, (file) => {
+            analyze = file
+          }),
       async (replacements) => {
-        if (request.edit.kind !== 'shift-grid') return
+        if (source.libraryType === 'engineLibrary' || request.edit.kind !== 'shift-grid') return
         const file =
           replacements.find((item) => pathKey(item.target) === pathKey(analyze))?.staged || analyze
         const grid = parseUsbAnlz(await fs.readFile(file)).sections.find(
@@ -176,7 +182,8 @@ const runEdit = async (
           bpm: grid.readUInt16BE(26 + index * 8) / 100,
           timeMs: grid.readUInt32BE(28 + index * 8)
         }))
-      }
+      },
+      source.libraryType === 'engineLibrary' ? { request, result } : undefined
     )
     if (!committed.ok) return committed
     if (result.rekordboxGridEntries) {

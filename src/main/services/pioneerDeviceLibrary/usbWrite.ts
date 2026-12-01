@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { execFile } from 'node:child_process'
@@ -37,6 +38,7 @@ import { planUsbWrite, usbPathKey, type UsbSnapshotMap } from './usbWritePlan'
 import {
   assertUsbFileContainment,
   commitUsbFiles,
+  journalFolder,
   optionalUsbFileHash,
   recoverUsbWrite,
   resolveUsbFile,
@@ -44,6 +46,9 @@ import {
   type UsbReplacement
 } from './usbWriteFiles'
 import type { UsbLibrarySnapshot, UsbTrackRecord } from './usbWriteModel'
+import { engineDatabasePath, readLibrary } from '../engineDj/database'
+import { resolveAudio } from '../engineDj/library'
+import { stageEngineWrite, type EngineSongChange } from '../engineDj/write'
 import { log } from '../../log'
 
 type PreparedWrite = {
@@ -67,7 +72,7 @@ export type UsbWriteOperationResolver = (
 const activeRoots = new Set<string>()
 const rootRevisions = new Map<string, number>()
 const execFileAsync = promisify(execFile)
-const keyOfRoot = (root: string) => path.resolve(root).toLowerCase()
+const keyOfRoot = (root: string) => realpathSync(root).toLowerCase()
 
 const cleanupUsbStage = async (stage: string): Promise<void> => {
   const resolved = path.resolve(stage)
@@ -84,16 +89,17 @@ const cleanupUsbStage = async (stage: string): Promise<void> => {
   }
 }
 
-const assertRekordboxClosed = async () => {
+const assertEditorClosed = async (engine: boolean) => {
+  const editor = engine ? 'Engine DJ' : 'rekordbox'
+  const message = `请先关闭 ${editor}，再写入 U 盘`
   if (process.platform === 'win32') {
-    if (await isWindowsProcessRunning('rekordbox.exe'))
-      throw new Error('请先关闭 rekordbox，再写入 U 盘')
+    if (await isWindowsProcessRunning(editor + '.exe')) throw new Error(message)
   } else if (process.platform === 'darwin') {
     try {
-      const { stdout } = await execFileAsync('/usr/bin/pgrep', ['-ix', 'rekordbox'], {
+      const { stdout } = await execFileAsync('/usr/bin/pgrep', ['-ix', editor], {
         timeout: 10000
       })
-      if (stdout.trim()) throw new Error('请先关闭 rekordbox，再写入 U 盘')
+      if (stdout.trim()) throw new Error(message)
     } catch (error) {
       if ((error as { code?: unknown }).code !== 1) throw error
     }
@@ -101,7 +107,8 @@ const assertRekordboxClosed = async () => {
 }
 
 const assertUsbRoot = async (
-  rootPath: string
+  rootPath: string,
+  engine: boolean
 ): Promise<{ root: string; deviceIdentity: string }> => {
   if (!path.isAbsolute(rootPath)) throw new Error('U 盘根目录必须为绝对路径')
   const root = await fs.realpath(rootPath)
@@ -113,7 +120,7 @@ const assertUsbRoot = async (
           identity: String((await fs.stat(root)).dev)
         }
   if (!device.eligible || !device.identity) throw new Error('写入目标必须是已检测到的 USB 设备')
-  await assertRekordboxClosed()
+  await assertEditorClosed(engine)
   return { root, deviceIdentity: device.identity }
 }
 
@@ -121,7 +128,7 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
   if (
     !request ||
     typeof request.rootPath !== 'string' ||
-    !['deviceLibrary', 'oneLibrary'].includes(request.libraryType)
+    !['deviceLibrary', 'oneLibrary', 'engineLibrary'].includes(request.libraryType)
   )
     throw new Error('无效 U 盘写入请求')
   const operation = request.operation
@@ -161,7 +168,8 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
     throw new Error('无效歌曲 ID 列表')
   if (operation.kind === 'delete-playlist' && typeof operation.deleteExclusiveTracks !== 'boolean')
     throw new Error('必须指定独占歌曲清理策略')
-  if (operation.kind === 'set-cues') validateUsbCues(operation.hotCues, operation.memoryCues)
+  if (operation.kind === 'set-cues')
+    validateUsbCues(operation.hotCues, operation.memoryCues, request.libraryType)
   if (
     operation.kind === 'shift-grid' &&
     (!Number.isSafeInteger(operation.offsetMs) || Math.abs(operation.offsetMs) > 60000)
@@ -190,24 +198,30 @@ export const withPioneerUsbRead = async <T>(root: string, read: () => Promise<T>
   const revision = rootRevisions.get(key)
   const assertReadable = async () => {
     if (activeRoots.has(key)) throw new Error('此 U 盘正在写入，请等待完成后刷新')
-    const journal = path.join(root, 'PIONEER', 'rekordbox', '.frkb-write-transaction')
-    try {
-      await fs.access(journal)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw error
-    }
-    const state: unknown = JSON.parse(await fs.readFile(path.join(journal, 'journal.json'), 'utf8'))
-    if (
-      state &&
-      typeof state === 'object' &&
-      'version' in state &&
-      state.version === 1 &&
-      'status' in state &&
-      state.status === 'committed'
+    await Promise.all(
+      [false, true].map(async (engine) => {
+        const journal = journalFolder(root, engine)
+        try {
+          await fs.access(journal)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+          throw error
+        }
+        const state: unknown = JSON.parse(
+          await fs.readFile(path.join(journal, 'journal.json'), 'utf8')
+        )
+        if (
+          state &&
+          typeof state === 'object' &&
+          'version' in state &&
+          state.version === 1 &&
+          'status' in state &&
+          state.status === 'committed'
+        )
+          return
+        throw new Error('此 U 盘存在未完成的写入，请重新进行写入预览，恢复后再读取')
+      })
     )
-      return
-    throw new Error('此 U 盘存在未完成的写入，请重新进行写入预览，恢复后再读取')
   }
   await assertReadable()
   const result = await read()
@@ -271,6 +285,25 @@ const deleteCandidates = async (
       else files.add(artwork)
     }
   }
+  if (removed.length && (await remember(engineDatabasePath(root)))) {
+    for (const name of ['m.db', 'hm.db', 'sm.db', 'stm.db'] as const) {
+      const target = engineDatabasePath(root, name)
+      if (!(await remember(target))) continue
+      for (const suffix of ['-wal', '-journal']) await remember(target + suffix)
+      const shared = readLibrary(
+        root,
+        (db) =>
+          new Set(
+            db
+              .prepare('SELECT path FROM Track')
+              .all()
+              .map((track) => resolveAudio(root, String(track.path)).filePath.toLowerCase())
+          ),
+        name
+      )
+      for (const file of files) if (shared.has(file.toLowerCase())) preserved.add(file)
+    }
+  }
   for (const file of preserved) files.delete(file)
   const existing: string[] = []
   for (const file of files) {
@@ -285,10 +318,11 @@ export const prepareUsbWriteFiles = async (
   root: string,
   request: PioneerUsbWriteRequest,
   owner = 0,
-  resolveOperation?: UsbWriteOperationResolver
+  resolveOperation?: UsbWriteOperationResolver,
+  engineSong?: EngineSongChange
 ): Promise<PreparedWrite> => {
   validateRequest(request)
-  await recoverUsbWrite(root)
+  await recoverUsbWrite(root, request.libraryType === 'engineLibrary')
   const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-usb-write-'))
   const expected = new Map<string, string | null>()
   const remember = async (file: string) => {
@@ -319,6 +353,10 @@ export const prepareUsbWriteFiles = async (
     }
   }
   try {
+    if (request.libraryType === 'engineLibrary') {
+      const write = await stageEngineWrite(root, request, stage, remember, engineSong)
+      return await finish(write.replacements, write.deletions, write.summary)
+    }
     const dbDirectory = path.join(root, 'PIONEER', 'rekordbox')
     const pdbPath = path.join(dbDirectory, 'export.pdb')
     const onePath = path.join(dbDirectory, 'exportLibrary.db')
@@ -556,10 +594,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 const discardUsbPreviews = async (root: string, owner: number) => {
   for (const [token, prepared] of pending)
-    if (
-      prepared.expiresAt < Date.now() ||
-      (prepared.owner === owner && keyOfRoot(prepared.root) === keyOfRoot(root))
-    ) {
+    if (prepared.expiresAt < Date.now() || (prepared.owner === owner && prepared.root === root)) {
       pending.delete(token)
       await cleanupUsbStage(prepared.stage)
     }
@@ -571,7 +606,8 @@ const commitPreparedUsbWrite = async (prepared: PreparedWrite) => {
       prepared.root,
       prepared.replacements,
       prepared.deletions,
-      prepared.expected
+      prepared.expected,
+      prepared.summary.libraries.includes('engineLibrary')
     )
 }
 
@@ -580,20 +616,30 @@ export const executePioneerUsbWrite = async (
   request: PioneerUsbWriteRequest,
   owner: number,
   resolveOperation?: UsbWriteOperationResolver,
-  inspectPrepared?: (replacements: readonly UsbReplacement[]) => Promise<void>
+  inspectPrepared?: (replacements: readonly UsbReplacement[]) => Promise<void>,
+  engineSong?: EngineSongChange
 ): Promise<PioneerUsbWriteResponse> => {
   try {
     validateRequest(request)
     if (requiresPioneerUsbDeleteConfirmation(request.operation.kind))
       throw new Error('删除操作必须经过删除确认')
-    const { root, deviceIdentity } = await assertUsbRoot(request.rootPath)
+    const { root, deviceIdentity } = await assertUsbRoot(
+      request.rootPath,
+      request.libraryType === 'engineLibrary'
+    )
     return await withUsbLock(root, async () => {
       await discardUsbPreviews(root, owner)
-      const prepared = await prepareUsbWriteFiles(root, request, owner, resolveOperation)
+      const prepared = await prepareUsbWriteFiles(
+        root,
+        request,
+        owner,
+        resolveOperation,
+        engineSong
+      )
       try {
         await inspectPrepared?.(prepared.replacements)
         // Preparation can take time; still reject another editor starting before commit.
-        const current = await assertUsbRoot(root)
+        const current = await assertUsbRoot(root, request.libraryType === 'engineLibrary')
         if (current.deviceIdentity !== deviceIdentity)
           throw new Error('准备期间 U 盘设备发生变化，请重新操作')
         await commitPreparedUsbWrite(prepared)
@@ -615,7 +661,10 @@ export const preparePioneerUsbWrite = async (
 ): Promise<PioneerUsbWriteResponse<PioneerUsbWritePreview>> => {
   try {
     validateRequest(request)
-    const { root, deviceIdentity } = await assertUsbRoot(request.rootPath)
+    const { root, deviceIdentity } = await assertUsbRoot(
+      request.rootPath,
+      request.libraryType === 'engineLibrary'
+    )
     return await withUsbLock(root, async () => {
       await discardUsbPreviews(root, owner)
       if (pending.size >= 16) throw new Error('待确认的 U 盘操作过多')
@@ -655,7 +704,10 @@ export const applyPioneerUsbWrite = async (
   pending.delete(token)
   try {
     if (prepared.expiresAt < Date.now()) throw new Error('写入预览已过期，请重新预览')
-    const current = await assertUsbRoot(prepared.root)
+    const current = await assertUsbRoot(
+      prepared.root,
+      prepared.summary.libraries.includes('engineLibrary')
+    )
     if (current.deviceIdentity !== prepared.deviceIdentity)
       throw new Error('预览后 U 盘设备发生变化，请重新预览')
     return await withUsbLock(prepared.root, async () => {

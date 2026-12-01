@@ -22,7 +22,7 @@ import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
 import type { PioneerUsbHistorySource } from '@renderer/utils/pioneerUsbHistory'
 
 const props = defineProps<{
-  title: string
+  title: string | string[]
   showEmptyRecycleBinButton: boolean
   pane: SongsAreaPaneKey
   /** 「查看已下载」的合计文案（共 N 首 · 12.3GB）；空串表示不显示 */
@@ -42,7 +42,9 @@ const historySource = computed<PioneerUsbHistorySource | null>(() => {
   const { selectedLibraryType, selectedPlaylistId, selectedSourceRootPath } = browser
   if (
     getPioneerHistoryId(selectedPlaylistId) === null ||
-    (selectedLibraryType !== 'deviceLibrary' && selectedLibraryType !== 'oneLibrary')
+    (selectedLibraryType !== 'deviceLibrary' &&
+      selectedLibraryType !== 'oneLibrary' &&
+      selectedLibraryType !== 'engineLibrary')
   )
     return null
   return {

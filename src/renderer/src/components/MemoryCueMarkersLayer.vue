@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { ISongMemoryCue } from 'src/types/globals'
 import {
+  engineMemoryCueLabel,
   formatSongMemoryCueTime,
   normalizeSongMemoryCues,
   resolveSongMemoryCueDisplayColor
@@ -56,11 +57,14 @@ const visibleMarkers = computed(() => {
       const loopEndSec = Number(item.loopEndSec)
       const isLoop =
         Boolean(item.isLoop) && Number.isFinite(loopEndSec) && loopEndSec > item.sec + 0.0001
-      const titleParts = ['Memory Cue', formatSongMemoryCueTime(item.sec)]
+      const titleParts = [
+        engineMemoryCueLabel(item.engineCue) || 'Memory Cue',
+        formatSongMemoryCueTime(item.sec)
+      ]
       if (isLoop) {
         titleParts.push(`Loop ${formatSongMemoryCueTime(loopEndSec)}`)
       }
-      if (item.comment) {
+      if (item.comment && item.comment !== engineMemoryCueLabel(item.engineCue)) {
         titleParts.push(item.comment)
       }
       return {
@@ -80,7 +84,7 @@ const visibleMarkers = computed(() => {
 <template>
   <template
     v-for="marker in visibleMarkers"
-    :key="`${marker.order || 0}-${marker.sec}-${marker.loopEndSec || 0}`"
+    :key="engineMemoryCueLabel(marker.engineCue) || `${marker.sec}/${marker.loopEndSec ?? ''}`"
   >
     <div
       v-if="marker.loopStyle"

@@ -227,7 +227,6 @@ export function useExternalDjSourceIcons(options: Options) {
       options.runtime.pioneerDeviceLibrary.selectedPlaylistId = restoredPlaylistId
       options.runtime.pioneerDeviceLibrary.loading = !cachedTree
       options.runtime.pioneerDeviceLibrary.treeNodes = cachedTree?.treeNodes || []
-      options.runtime.songsArea.songListUUID = ''
       options.runtime.libraryAreaSelected = 'PioneerDeviceLibrary'
       options.updateSelectedIcon(item)
       options.emitLibrarySelectedChange({ name: 'PioneerDeviceLibrary' })

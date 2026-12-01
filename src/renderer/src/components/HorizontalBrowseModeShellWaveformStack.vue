@@ -22,6 +22,8 @@ import type {
 import { canEditSongCues } from '@renderer/utils/pioneerUsbEditing'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
+import type { EngineMemoryCueAddress } from 'src/types/globals'
+
 type DeckKey = HorizontalBrowseDeckKey
 
 const props = defineProps<{
@@ -75,13 +77,17 @@ const handleCuePanelHotCuePress = async (payload: { deck: DeckKey; slot: number 
   }
 }
 
-const handleCuePanelMemoryCuePress = async (payload: { deck: DeckKey; sec: number }) => {
+const handleCuePanelMemoryCuePress = async (payload: {
+  deck: DeckKey
+  sec: number
+  engineCue?: EngineMemoryCueAddress
+}) => {
   if (model.isEditMode.value && payload.deck === 'top') {
     await model.audioEdit.handleSeekAndPlay(payload.sec)
     return
   }
   if (!model.isEditMode.value || payload.deck !== 'top') {
-    await model.handleDeckMemoryCueRecallPress(payload.deck, payload.sec)
+    await model.handleDeckMemoryCueRecallPress(payload.deck, payload.sec, payload.engineCue)
   }
 }
 
@@ -93,12 +99,16 @@ const handleCuePanelHotCueDelete = async (payload: { deck: DeckKey; slot: number
   await model.handleDeckHotCueDelete(payload.deck, payload.slot)
 }
 
-const handleCuePanelMemoryCueDelete = async (payload: { deck: DeckKey; sec: number }) => {
+const handleCuePanelMemoryCueDelete = async (payload: {
+  deck: DeckKey
+  sec: number
+  engineCue?: EngineMemoryCueAddress
+}) => {
   if (model.isEditMode.value && payload.deck === 'top') {
     model.audioEdit.deleteMemoryCue(payload.sec)
     return
   }
-  await model.handleDeckMemoryCueDelete(payload.deck, payload.sec)
+  await model.handleDeckMemoryCueDelete(payload.deck, payload.sec, payload.engineCue)
 }
 
 const handleTopMemoryCueCreate = () => {
@@ -504,6 +514,9 @@ onUnmounted(() => {
           : canEditSongCues(model.topDeckSong.value)
       "
       :bottom-memory-cue-editable="canEditSongCues(model.bottomDeckSong.value)"
+      :top-has-loop="Boolean(topDisplayLoopRange)"
+      :bottom-has-loop="Boolean(model.resolveDeckLoopRange('bottom'))"
+      @engine-cue-update="void model.handleDeckMemoryCueCreate($event.deck, $event.engineCue)"
       @hotcue-press="void handleCuePanelHotCuePress($event)"
       @hotcue-delete="void handleCuePanelHotCueDelete($event)"
       @memorycue-press="void handleCuePanelMemoryCuePress($event)"

@@ -206,10 +206,15 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
             params.selectedSourceKind.value === 'usb' &&
             getPioneerHistoryId(track.playlistId) === null &&
             (params.selectedLibraryType.value === 'deviceLibrary' ||
-              params.selectedLibraryType.value === 'oneLibrary')
+              params.selectedLibraryType.value === 'oneLibrary' ||
+              params.selectedLibraryType.value === 'engineLibrary')
               ? {
                   rootPath: params.selectedSourceRootPath.value,
                   libraryType: params.selectedLibraryType.value,
+                  usbUuid:
+                    params.selectedLibraryType.value === 'engineLibrary'
+                      ? track.rowKey.split(':')[1]
+                      : undefined,
                   trackId: track.trackId
                 }
               : undefined

@@ -1,3 +1,5 @@
+import engineDjUsbIcon from '@renderer/assets/engineDjUsb.svg?asset'
+import type { UsbBrowseLibraryType } from '@shared/rekordboxSources'
 import type { IPioneerDeviceLibraryKind } from '../../../../../types/globals'
 import type { PioneerDriveGroup, PioneerDriveIcon } from './useRekordboxSourceIcons'
 import { t } from '@renderer/utils/translate'
@@ -7,6 +9,7 @@ type PioneerDriveEntry = {
   name: string
   path: string
   volumeName: string
+  engineLibraryUuid?: string
   isPioneerDeviceLibrary: boolean
   supportedLibraryTypes?: IPioneerDeviceLibraryKind[]
   frkbUsbUuid?: string
@@ -16,7 +19,7 @@ type PioneerDriveEntry = {
 export function buildPioneerDriveIcons(result: unknown, iconAsset: string): PioneerDriveIcon[] {
   const drives = Array.isArray(result) ? (result as PioneerDriveEntry[]) : []
   return drives
-    .filter((drive) => drive?.isPioneerDeviceLibrary)
+    .filter((drive) => drive?.isPioneerDeviceLibrary || drive?.engineLibraryUuid)
     .flatMap((drive) => {
       const usbUuid = drive.frkbUsbIdPersisted ? drive.frkbUsbUuid : undefined
       const title =
@@ -24,18 +27,29 @@ export function buildPioneerDriveIcons(result: unknown, iconAsset: string): Pion
       const libraryTypes = Array.isArray(drive.supportedLibraryTypes)
         ? drive.supportedLibraryTypes
         : []
-      return libraryTypes.map((libraryType) => {
-        const label = t(
-          libraryType === 'oneLibrary' ? 'pioneer.oneLibraryLabel' : 'pioneer.deviceLibraryLabel'
-        )
+      const types: UsbBrowseLibraryType[] = [...libraryTypes]
+      if (drive.engineLibraryUuid) types.push('engineLibrary')
+      return types.map((libraryType) => {
+        const engine = libraryType === 'engineLibrary'
+        const asset = engine ? engineDjUsbIcon : iconAsset
+        const label = engine
+          ? 'Engine DJ'
+          : 'rekordbox ' +
+            t(
+              libraryType === 'oneLibrary'
+                ? 'pioneer.oneLibraryLabel'
+                : 'pioneer.deviceLibraryLabel'
+            )
         const tooltip = `${title} · ${label}`
         return {
-          key: `pioneer-drive:${drive.id || drive.path}:${libraryType}${usbUuid ? `:${usbUuid}:${drive.path}` : ''}`,
-          usbUuid,
+          key: engine
+            ? `engine-drive:${drive.path}:${drive.engineLibraryUuid}`
+            : `pioneer-drive:${drive.id || drive.path}:${libraryType}${usbUuid ? `:${usbUuid}:${drive.path}` : ''}`,
+          usbUuid: engine ? drive.engineLibraryUuid : usbUuid,
           name: tooltip,
-          grey: iconAsset,
-          white: iconAsset,
-          src: iconAsset,
+          grey: asset,
+          white: asset,
+          src: asset,
           showAlt: false,
           tooltip,
           path: drive.path,
@@ -45,9 +59,10 @@ export function buildPioneerDriveIcons(result: unknown, iconAsset: string): Pion
     })
 }
 
-const pioneerDriveTypeOrder: Record<IPioneerDeviceLibraryKind, number> = {
+const pioneerDriveTypeOrder: Record<UsbBrowseLibraryType, number> = {
   deviceLibrary: 0,
-  oneLibrary: 1
+  oneLibrary: 1,
+  engineLibrary: 2
 }
 
 export const groupPioneerDriveIcons = (icons: PioneerDriveIcon[]): PioneerDriveGroup[] => {

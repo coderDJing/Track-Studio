@@ -613,6 +613,7 @@ const {
   reorderUsbTracks
 } = usePioneerUsbPlaylistActions({
   runtime,
+  usbUuid: computed(() => browser.value.usbUuid || undefined),
   enabled: canEditUsbPlaylist,
   originalTracks,
   selectedRowKeys,
@@ -657,10 +658,9 @@ const { handleSongContextMenu } = usePioneerSongContextMenu({
 watch(
   () =>
     [
+      selectedSourceCacheKey.value,
       selectedSourceRootPath.value,
       selectedPlaylistId.value,
-      selectedSourceKind.value,
-      selectedExternalKind.value,
       savedFilter.value?.id
     ] as const,
   () => {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, reactive } from 'vue'
 import {
   buildRekordboxSourceCacheKey,
+  clearRekordboxSourceCache,
   clearRekordboxSourceCachesByKind,
   getCachedRekordboxSourceTree,
   setCachedRekordboxSourceTree
@@ -137,6 +138,52 @@ afterEach(() => {
   clearRekordboxSourceCachesByKind('usb')
   resetOptionalComponentDownloadsForTests()
   vi.unstubAllGlobals()
+})
+
+it('opens the Engine library separately on both mixed and Engine-only drives', async () => {
+  invoke.mockImplementation(async (channel: string) => {
+    if (channel === 'pioneer-device-library:list-removable-drives')
+      return [
+        {
+          id: 'E:',
+          path: 'E:/',
+          volumeName: 'Both',
+          isPioneerDeviceLibrary: true,
+          supportedLibraryTypes: ['deviceLibrary'],
+          engineLibraryUuid: 'both'
+        },
+        {
+          id: 'F:',
+          path: 'F:/',
+          volumeName: 'Denon',
+          isPioneerDeviceLibrary: false,
+          engineLibraryUuid: 'denon'
+        }
+      ]
+    if (channel === 'rekordbox-desktop-library:probe') return { available: false }
+    if (channel === 'pioneer-device-library:load-tree') return { treeNodes: [] }
+    throw new Error(channel)
+  })
+  const { state, runtime } = await fixture()
+  expect(state.pioneerDriveGroups.value.map((g) => g.icons.map((i) => i.libraryType))).toEqual([
+    ['deviceLibrary', 'engineLibrary'],
+    ['engineLibrary']
+  ])
+  const engine = state.pioneerDriveIcons.value[2]
+  const [rekordbox, mixedEngine] = state.pioneerDriveGroups.value[0].icons
+  expect(rekordbox.tooltip).toContain('rekordbox')
+  expect(mixedEngine.src).toBe(engine.src)
+  expect(mixedEngine.src).not.toBe(rekordbox.src)
+  expect(engine.tooltip).toBe('Denon · Engine DJ')
+  clearRekordboxSourceCache(cacheKey(engine))
+  await state.clickPioneerDriveIcon(engine)
+  expect(invoke).toHaveBeenCalledWith(
+    'pioneer-device-library:load-tree',
+    'F:/',
+    'engineLibrary',
+    'denon'
+  )
+  expect(runtime.pioneerDeviceLibrary.selectedLibraryType).toBe('engineLibrary')
 })
 
 describe('rekordbox desktop runtime download entry', () => {
@@ -435,6 +482,23 @@ describe('ejecting a USB with both library formats', () => {
 })
 
 describe('sibling library activation callbacks', () => {
+  it.each(['deviceLibrary', 'oneLibrary', 'engineLibrary'] as const)(
+    'keeps the open pane intact when returning to a cached %s playlist',
+    async (libraryType) => {
+      const { state, runtime, device, select } = await fixture()
+      const icon = { ...device, libraryType, key: `fixture:${libraryType}` }
+      select(icon)
+      setCachedRekordboxSourceTree(cacheKey(icon), runtime.pioneerDeviceLibrary.treeNodes, {
+        selectedPlaylistId: 42
+      })
+      const playlistKey = `usb:${icon.key}:42`
+      runtime.songsArea.songListUUID = playlistKey
+      runtime.libraryAreaSelected = 'FilterLibrary'
+      await state.clickPioneerDriveIcon(icon)
+      expect(runtime.pioneerDeviceLibrary.selectedPlaylistId).toBe(42)
+      expect(runtime.songsArea.songListUUID).toBe(playlistKey)
+    }
+  )
   it('activates valid USB navigation but ignores an invalid destination', async () => {
     const { state, device, activated } = await fixture()
     await state.clickPioneerDriveIcon({ ...device, path: '' })

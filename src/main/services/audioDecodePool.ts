@@ -511,6 +511,15 @@ const hasKeyAnalysisResult = (result: DecodeAudioResult) =>
 const canReuseInflightResult = (options: DecodeAudioOptions, result: DecodeAudioResult) => {
   if (options.analyzeKey && !hasKeyAnalysisResult(result)) return false
   if (options.needWaveform && !result.mixxxWaveformData) return false
+  if (
+    options.needWaveform &&
+    Number(options.waveformTargetRate) > 441 &&
+    result.mixxxWaveformData
+  ) {
+    const { sampleRate, step } = result.mixxxWaveformData
+    const requested = Math.min(sampleRate, Number(options.waveformTargetRate))
+    if (!(Math.abs(sampleRate / step - requested) < 0.01)) return false
+  }
   if (options.needRawWaveform && !result.rawWaveformData) return false
   return true
 }

@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { useTemplateRef } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
-withDefaults(defineProps<{ title: string; closable?: boolean; placeholder?: string }>(), {
-  closable: true
-})
+const props = withDefaults(
+  defineProps<{ title: string | string[]; closable?: boolean; placeholder?: string }>(),
+  {
+    closable: true
+  }
+)
+const titleSegments = computed(() => (Array.isArray(props.title) ? props.title : [props.title]))
+const parentPath = computed(() => titleSegments.value.slice(0, -1).join(' › '))
 const query = defineModel<string>('query', { required: true })
 const emit = defineEmits<{ (event: 'close'): void }>()
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
@@ -16,7 +21,13 @@ const clearSearch = () => {
 <template>
   <div class="songs-pane-header">
     <div class="songs-pane-header__title-group">
-      <div class="songs-pane-header__title">{{ title }}</div>
+      <bubbleBoxTrigger class="songs-pane-header__path" :title="titleSegments.join(' › ')">
+        <template v-if="parentPath">
+          <span class="songs-pane-header__parent">{{ parentPath }}</span>
+          <span class="songs-pane-header__separator" aria-hidden="true">›</span>
+        </template>
+        <span class="songs-pane-header__title">{{ titleSegments.at(-1) }}</span>
+      </bubbleBoxTrigger>
       <slot name="title-actions" />
     </div>
     <slot />

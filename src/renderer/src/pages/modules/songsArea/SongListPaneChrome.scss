@@ -33,7 +33,30 @@
   gap: 8px;
 }
 
+.songs-pane-header__path {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.songs-pane-header__parent,
+.songs-pane-header__separator {
+  color: var(--text-weak);
+}
+
+.songs-pane-header__parent {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .songs-pane-header__title {
+  flex: 0 0 auto;
+  max-width: 100%;
   min-width: 0;
   font-size: 12px;
   color: var(--text);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { reactive } from 'vue'
 import {
   areSongMemoryCuesEqual,
   normalizeSongMemoryCues,
@@ -61,4 +62,31 @@ describe('memory cue active loop state', () => {
       areSongMemoryCuesEqual([{ ...cue, activeLoop: true }], [{ ...cue, activeLoop: true }])
     ).toBe(true)
   })
+})
+
+it('preserves separate Engine slots at identical sample times and compares their identities', () => {
+  const loop = { sec: 2, isLoop: true, loopEndSec: 4, source: 'engine' }
+  const a = { ...loop, engineCue: { kind: 'saved-loop', slot: 0 } as const }
+  const b = { ...loop, engineCue: { kind: 'saved-loop', slot: 1 } as const }
+  const main = { sec: 2, engineCue: { kind: 'main' } as const }
+  expect(normalizeSongMemoryCues([main, a, b])).toHaveLength(3)
+  expect(areSongMemoryCuesEqual([a], [b])).toBe(false)
+  expect(upsertSongMemoryCueDefinition([main, a, b], { ...b, sec: 1 })).toMatchObject([
+    { sec: 1, engineCue: b.engineCue },
+    { sec: 2, engineCue: main.engineCue },
+    { sec: 2, engineCue: a.engineCue }
+  ])
+})
+
+it('sends reactive Engine cue addresses to the waveform worker as structured-cloneable data', () => {
+  const cues = reactive([
+    { sec: 15, engineCue: { kind: 'main' } as const },
+    { sec: 15, isLoop: true, loopEndSec: 18, engineCue: { kind: 'saved-loop', slot: 0 } as const }
+  ])
+  const normalized = normalizeSongMemoryCues(cues)
+  expect(structuredClone(normalized).map((cue) => cue.engineCue)).toEqual([
+    { kind: 'main' },
+    { kind: 'saved-loop', slot: 0 }
+  ])
+  expect(structuredClone(upsertSongMemoryCueDefinition([], cues[1]))).toEqual([normalized[1]])
 })

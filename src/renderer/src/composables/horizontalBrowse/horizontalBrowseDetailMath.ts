@@ -3,7 +3,7 @@ import { clampNumber } from '@renderer/composables/horizontalBrowse/horizontalBr
 import { HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
 import { resolveNearestUnifiedSongBeatGridLine } from '@shared/songBeatGridRuntime'
 
-type HorizontalBrowseGridSong = Pick<ISongInfo, 'beatGridMap'>
+type HorizontalBrowseGridSong = Pick<ISongInfo, 'beatGridMap' | 'memoryCues'>
 
 export const clampHorizontalBrowsePreviewStartByVisibleDuration = (
   value: number,
@@ -78,6 +78,9 @@ export const resolveHorizontalBrowseDefaultCuePointSec = (
   durationSec = 0
 ) => {
   const duration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0
+  const main = song?.memoryCues?.find((cue) => cue.engineCue?.kind === 'main')
+  if (main && Number.isFinite(main.sec) && main.sec >= 0)
+    return duration ? Math.min(main.sec, duration) : main.sec
   const nearestDynamicLine = resolveNearestUnifiedSongBeatGridLine(song?.beatGridMap, duration, 0)
   if (nearestDynamicLine) {
     return clampNumber(nearestDynamicLine.sec, 0, duration)

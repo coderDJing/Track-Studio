@@ -25,10 +25,12 @@ type UsbContext = {
   rootPath: string
   libraryType: PioneerUsbLibraryType
   sourceCacheKey: string
+  usbUuid?: string
 }
 
 export const usePioneerUsbPlaylistActions = (params: {
   runtime: ReturnType<typeof useRuntimeStore>
+  usbUuid?: Ref<string | undefined>
   enabled: Ref<boolean>
   originalTracks: ShallowRef<IPioneerPlaylistTrack[]>
   selectedRowKeys: Ref<string[]>
@@ -45,15 +47,21 @@ export const usePioneerUsbPlaylistActions = (params: {
   const usbWriting = computed(() => usbMutationPending.value)
   const captureContext = (): Pick<
     UsbContext,
-    'rootPath' | 'libraryType' | 'sourceCacheKey' | 'playlistId' | 'playlistName'
+    'rootPath' | 'libraryType' | 'sourceCacheKey' | 'usbUuid' | 'playlistId' | 'playlistName'
   > | null => {
     if (!params.enabled.value) return null
     const libraryType = params.selectedLibraryType.value
-    if (libraryType !== 'oneLibrary' && libraryType !== 'deviceLibrary') return null
+    if (
+      libraryType !== 'oneLibrary' &&
+      libraryType !== 'deviceLibrary' &&
+      libraryType !== 'engineLibrary'
+    )
+      return null
     return {
       rootPath: params.selectedSourceRootPath.value,
       libraryType,
       sourceCacheKey: params.selectedSourceCacheKey.value,
+      usbUuid: params.usbUuid?.value,
       playlistId: params.selectedPlaylistId.value,
       playlistName: params.selectedPlaylistNode.value?.name || ''
     }
@@ -138,6 +146,7 @@ export const usePioneerUsbPlaylistActions = (params: {
         {
           rootPath: context.rootPath,
           libraryType: context.libraryType,
+          usbUuid: context.usbUuid,
           operation
         },
         label

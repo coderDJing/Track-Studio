@@ -1,4 +1,6 @@
-export type PioneerUsbLibraryType = 'deviceLibrary' | 'oneLibrary'
+import type { EngineMemoryCueAddress } from '../types/globals'
+
+export type PioneerUsbLibraryType = 'deviceLibrary' | 'oneLibrary' | 'engineLibrary'
 
 /** ANLZ stores milliseconds; permit floating point representation error only. */
 export const hasPioneerUsbCueMillisecondPrecision = (sec: number): boolean =>
@@ -6,6 +8,7 @@ export const hasPioneerUsbCueMillisecondPrecision = (sec: number): boolean =>
 
 /** Slots follow FRKB's zero-based A–H numbering. All times are seconds. */
 export type PioneerUsbCue = {
+  engineCue?: EngineMemoryCueAddress
   slot?: number
   sec: number
   loopEndSec?: number
@@ -33,6 +36,7 @@ export type PioneerUsbWriteOperation =
   | { kind: 'shift-grid'; trackId: number; offsetMs: number }
 
 export type PioneerUsbWriteRequest = {
+  usbUuid?: string
   rootPath: string
   libraryType: PioneerUsbLibraryType
   operation: PioneerUsbWriteOperation

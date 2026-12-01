@@ -25,7 +25,9 @@ export const createPioneerUsbPlaylistDeleteRequest = (
     source.sourceKind !== 'usb' ||
     source.external ||
     !source.rootPath.trim() ||
-    (libraryType !== 'deviceLibrary' && libraryType !== 'oneLibrary') ||
+    (libraryType !== 'deviceLibrary' &&
+      libraryType !== 'oneLibrary' &&
+      libraryType !== 'engineLibrary') ||
     !Number.isSafeInteger(node.id) ||
     node.id <= 0 ||
     node.isFolder ||

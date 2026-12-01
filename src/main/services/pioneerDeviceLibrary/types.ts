@@ -15,6 +15,7 @@ export type PioneerDeviceLibraryProbe = {
 }
 
 export type PioneerRemovableDriveInfo = {
+  engineLibraryUuid?: string
   id: string
   name: string
   path: string

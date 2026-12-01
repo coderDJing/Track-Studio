@@ -7,7 +7,7 @@
     "previewTracks": "{count} tracks will be deleted from the USB.",
     "previewShared": "{count} shared files will be preserved.",
     "deleteWarning": "Deletion changes the contents of this USB drive. Please confirm.",
-    "keepConnected": "Keep the USB connected until writing finishes. Close rekordbox and other apps accessing it.",
+    "keepConnected": "Keep the USB connected until writing finishes. Close any DJ software accessing the drive.",
     "failureTitle": "USB write failed",
     "refreshFailureTitle": "USB refresh failed",
     "refreshFailed": "Writing completed, but reloading the USB failed. Reopen the USB to check the result."

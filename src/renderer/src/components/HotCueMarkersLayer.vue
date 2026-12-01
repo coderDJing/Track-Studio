@@ -203,12 +203,13 @@ const visibleMarkers = computed(() => {
 }
 
 .hotcue-marker.is-tiny .hotcue-marker__label {
-  min-width: 11px;
-  height: 9px;
+  min-width: 14px;
+  height: 12px;
   padding: 0 2px;
-  font-size: 6px;
-  line-height: 9px;
+  font-size: 10px;
+  line-height: 12px;
   border-radius: 2px;
+  background: color-mix(in srgb, var(--hotcue-marker-color, var(--accent)) 56%, #111);
 }
 
 .hotcue-marker__loop {

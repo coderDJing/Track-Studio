@@ -1,3 +1,4 @@
+import type { UsbBrowseLibraryType } from '@shared/rekordboxSources'
 import {
   getCachedRekordboxSourceTree,
   getRememberedRekordboxSourceSelectedPlaylist,
@@ -5,10 +6,7 @@ import {
   shouldRefreshRekordboxSourceTree
 } from '@renderer/utils/rekordboxLibraryCache'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
-import type {
-  IPioneerPlaylistTreeNode,
-  IPioneerDeviceLibraryKind
-} from '../../../../../types/globals'
+import type { IPioneerPlaylistTreeNode } from '../../../../../types/globals'
 import type { RekordboxDesktopIcon } from './useRekordboxSourceIcons'
 
 type SourceTreeResult = {
@@ -65,7 +63,7 @@ export const readDesktopSourceRevision = async (): Promise<string> => {
 export const loadPioneerDriveTreeForMenu = async (
   sourceCacheKey: string,
   path: string,
-  libraryType: IPioneerDeviceLibraryKind
+  libraryType: UsbBrowseLibraryType
 ) => {
   const cachedTree = getCachedRekordboxSourceTree(sourceCacheKey)
   if (cachedTree && !shouldRefreshRekordboxSourceTree(sourceCacheKey)) {

@@ -48,11 +48,13 @@ export const resolveUsbFile = (root: string, devicePath: string): string => {
 
 export const assertUsbFileContainment = async (root: string, filePath: string): Promise<void> => {
   usbRelativePath(root, filePath)
+  const canonicalRoot = await fs.realpath(root)
   let candidate = filePath
   while (true) {
     try {
       const real = await fs.realpath(candidate)
-      if (path.resolve(real) !== path.resolve(root)) usbRelativePath(root, real)
+      const expected = path.resolve(canonicalRoot, path.relative(root, candidate))
+      if (path.relative(expected, real)) throw new Error('U 盘写入路径超出设备范围或包含符号链接')
       const stat = await fs.lstat(candidate)
       if (stat.isSymbolicLink()) throw new Error('U 盘写入不支持符号链接')
       return
@@ -77,8 +79,12 @@ export const syncUsbFile = async (filePath: string): Promise<void> => {
 export type UsbReplacement = { target: string; staged: string }
 type JournalEntry = { relative: string; before: string; after: string | null }
 type UsbJournal = { version: 1; status: 'committing' | 'committed'; entries: JournalEntry[] }
-const journalFolder = (root: string) =>
-  path.join(root, 'PIONEER', 'rekordbox', '.frkb-write-transaction')
+export const journalFolder = (root: string, engine = false) =>
+  path.join(
+    root,
+    ...(engine ? ['Engine Library', 'Database2'] : ['PIONEER', 'rekordbox']),
+    '.frkb-write-transaction'
+  )
 
 const writeJournal = async (directory: string, journal: UsbJournal): Promise<void> => {
   const temporary = path.join(directory, 'journal.next.json')
@@ -115,8 +121,8 @@ const readJournal = (value: unknown): UsbJournal => {
 }
 
 /** A interrupted write is restored before preparing another operation on that volume. */
-export const recoverUsbWrite = async (root: string): Promise<void> => {
-  const directory = journalFolder(root)
+export const recoverUsbWrite = async (root: string, engine = false): Promise<void> => {
+  const directory = journalFolder(root, engine)
   await assertUsbFileContainment(root, directory)
   try {
     await fs.access(directory)
@@ -170,9 +176,10 @@ export const commitUsbFiles = async (
   root: string,
   replacements: UsbReplacement[],
   deletions: string[],
-  expected: Map<string, string | null>
+  expected: Map<string, string | null>,
+  engine = false
 ): Promise<void> => {
-  const directory = journalFolder(root)
+  const directory = journalFolder(root, engine)
   await assertUsbFileContainment(root, directory)
   for (const [target, hash] of expected) {
     await assertUsbFileContainment(root, target)
@@ -221,7 +228,7 @@ export const commitUsbFiles = async (
     }
   } catch (error) {
     try {
-      await recoverUsbWrite(root)
+      await recoverUsbWrite(root, engine)
     } catch (recoveryError) {
       throw new Error(
         `U 盘写入失败，恢复未完成：${String(recoveryError)}；请重新连接此 U 盘后重试。原始错误：${String(error)}`

@@ -1,5 +1,6 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import type { ISongInfo, ISongMemoryCue } from 'src/types/globals'
+import { sameEngineMemoryCueAddress } from '@shared/memoryCues'
+import type { EngineMemoryCueAddress, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import {
   editPioneerUsbSong,
   isEditablePioneerUsbSong,
@@ -19,7 +20,8 @@ type UseHorizontalBrowseDeckMemoryCuesParams = {
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
   setDeckSong: (deck: DeckKey, song: ISongInfo | null) => void
   buildDeckStoredCueDefinition: (
-    deck: DeckKey
+    deck: DeckKey,
+    forceMain?: boolean
   ) => Pick<ISongMemoryCue, 'sec' | 'isLoop' | 'loopEndSec'> | null
   handleDeckMemoryCueRecall: (
     deck: DeckKey,
@@ -39,16 +41,21 @@ export const useHorizontalBrowseDeckMemoryCues = (
     })
   }
 
-  const handleDeckMemoryCueCreate = async (deck: DeckKey) => {
+  const handleDeckMemoryCueCreate = async (deck: DeckKey, address?: EngineMemoryCueAddress) => {
     const song = params.resolveDeckSong(deck)
     if (!song || !canEditSongCues(song)) return
-    const cueDefinition = params.buildDeckStoredCueDefinition(deck)
+    const cueDefinition = params.buildDeckStoredCueDefinition(deck, address?.kind === 'main')
     if (!cueDefinition) return
+    const engine = song.pioneerUsbSource?.libraryType === 'engineLibrary'
+    if (address && (!engine || (address.kind === 'saved-loop' && !cueDefinition.isLoop))) return
+    const main = engine && (address?.kind === 'main' || !cueDefinition.isLoop)
     const result = isEditablePioneerUsbSong(song)
       ? await editPioneerUsbSong(song, {
           kind: 'add-memory-cue',
+          ...(engine && !main && !address ? { newLoop: true } : {}),
           cue: {
             ...cueDefinition,
+            ...(engine && (address || main) ? { engineCue: address ?? { kind: 'main' } } : {}),
             sec: Math.round(cueDefinition.sec * 1000) / 1000,
             loopEndSec:
               cueDefinition.loopEndSec === undefined
@@ -67,11 +74,19 @@ export const useHorizontalBrowseDeckMemoryCues = (
     patchDeckSongMemoryCues(deck, Array.isArray(result?.memoryCues) ? result.memoryCues : [])
   }
 
-  const handleDeckMemoryCueDelete = async (deck: DeckKey, sec: number) => {
+  const handleDeckMemoryCueDelete = async (
+    deck: DeckKey,
+    sec: number,
+    engineCue?: EngineMemoryCueAddress
+  ) => {
     const song = params.resolveDeckSong(deck)
     if (!song || !canEditSongCues(song)) return
     const result = isEditablePioneerUsbSong(song)
-      ? await editPioneerUsbSong(song, { kind: 'delete-memory-cue', sec })
+      ? await editPioneerUsbSong(song, {
+          kind: 'delete-memory-cue',
+          sec,
+          ...(engineCue ? { engineCue } : {})
+        })
       : ((await window.electron.ipcRenderer.invoke('song:delete-memory-cue', {
           filePath: song.filePath,
           sec
@@ -81,11 +96,19 @@ export const useHorizontalBrowseDeckMemoryCues = (
     patchDeckSongMemoryCues(deck, Array.isArray(result?.memoryCues) ? result.memoryCues : [])
   }
 
-  const handleDeckMemoryCueRecallPress = async (deck: DeckKey, sec: number) => {
+  const handleDeckMemoryCueRecallPress = async (
+    deck: DeckKey,
+    sec: number,
+    engineCue?: EngineMemoryCueAddress
+  ) => {
     const song = params.resolveDeckSong(deck)
     if (!song) return
     const memoryCue = Array.isArray(song.memoryCues)
-      ? song.memoryCues.find((item) => Math.abs(item.sec - sec) <= 0.0001)
+      ? song.memoryCues.find((item) =>
+          engineCue
+            ? sameEngineMemoryCueAddress(item.engineCue, engineCue)
+            : Math.abs(item.sec - sec) <= 0.0005
+        )
       : null
     if (!memoryCue) return
     await params.handleDeckMemoryCueRecall(deck, memoryCue)

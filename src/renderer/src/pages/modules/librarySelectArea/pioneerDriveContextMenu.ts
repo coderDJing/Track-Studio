@@ -77,6 +77,7 @@ export async function openPioneerDriveHistory(
   loadTree: () => Promise<IPioneerPlaylistTreeNode[]>
 ) {
   try {
+    const libraryType = item.libraryType
     let treeNodes = await loadTree()
     const sessions = treeNodes.find((node) => node.isHistory && node.isFolder)?.children || []
     const selectedPlaylistId = await selectHistory(item.tooltip, sessions, async (session) => {
@@ -87,7 +88,7 @@ export async function openPioneerDriveHistory(
           runtime,
           {
             rootPath: item.path,
-            libraryType: item.libraryType,
+            libraryType,
             playlistId: session.id,
             sourceKey: item.key,
             sourceName: item.tooltip
@@ -106,6 +107,7 @@ export async function openPioneerDriveHistory(
       externalKind: null,
       browser: {
         selectedSourceKey: item.key,
+        usbUuid: item.usbUuid,
         selectedSourceName: item.tooltip,
         selectedSourceRootPath: item.path,
         selectedSourceKind: 'usb',

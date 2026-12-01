@@ -4,6 +4,7 @@ import type {
   HorizontalBrowseTransportDeckSnapshot
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import type { Ref } from 'vue'
+import { resolveHorizontalBrowseCuePointSec } from './horizontalBrowseDetailMath'
 import { resolveSongCueTimelineDefinition } from '@shared/songCueTimeBasis'
 import {
   resolveNearestUnifiedSongBeatGridLine,
@@ -297,11 +298,20 @@ export const useHorizontalBrowseDeckLoopController = (
   }
 
   const buildDeckStoredCueDefinition = (
-    deck: DeckKey
+    deck: DeckKey,
+    forceMain = false
   ): HorizontalBrowseStoredCueDefinition | null => {
+    const song = params.resolveDeckSong(deck)
+    const loopRange = resolveDeckLoopRange(deck)
+    if (song?.pioneerUsbSource?.libraryType === 'engineLibrary' && (forceMain || !loopRange)) {
+      const current = resolveDeckAnchorSec(deck)
+      const sec = params.resolveDeckQuantizeEnabled(deck)
+        ? resolveHorizontalBrowseCuePointSec(song, current, params.resolveDeckDurationSeconds(deck))
+        : current
+      return { sec, isLoop: false }
+    }
     const cueSec = Number(params.resolveDeckCuePointRef(deck).value)
     if (!Number.isFinite(cueSec) || cueSec < 0) return null
-    const loopRange = resolveDeckLoopRange(deck)
     if (loopRange) {
       return {
         sec: loopRange.startSec,
