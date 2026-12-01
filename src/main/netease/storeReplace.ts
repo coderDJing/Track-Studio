@@ -7,11 +7,10 @@
  * 扩展名可能变化（`.flac` → `.mp3`），所以正式名要等新文件就绪再定。
  */
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
 import fs from 'fs-extra'
 import { moveFileToRecycleBin } from '../recycleBinService'
 import { updateSetItemFilePathReferences } from '../setListDb'
-import { assertAbsPathInsideStore, getNeteaseStoreDir, getStoreFilePath } from './paths'
+import { assertAbsPathInsideStore, getStoreFilePath } from './paths'
 
 export type StoreReplaceResult = {
   finalPath: string
@@ -24,7 +23,7 @@ async function recycleOrRemove(filePath: string): Promise<void> {
   if (!(await fs.pathExists(filePath))) return
   const result = await moveFileToRecycleBin(filePath)
   if (result.status === 'failed') {
-    await fs.remove(filePath).catch(() => {})
+    await fs.remove(filePath)
   }
 }
 
@@ -54,27 +53,9 @@ export async function replaceStoreFileAtomically(options: {
   }
 
   if (oldPath && isSamePath(oldPath, finalPath)) {
-    if (await fs.pathExists(oldPath)) {
-      const asidePath = assertAbsPathInsideStore(
-        path.join(
-          getNeteaseStoreDir(),
-          `.${options.songId}.old.${randomUUID()}${path.extname(oldPath)}`
-        )
-      )
-      await fs.rename(oldPath, asidePath)
-      try {
-        await fs.rename(stagingPath, finalPath)
-      } catch (error) {
-        // 新文件没就位：把旧的挪回去，调用方仍能播上一份
-        if (await fs.pathExists(asidePath)) {
-          await fs.rename(asidePath, oldPath).catch(() => {})
-        }
-        throw error
-      }
-      await recycleOrRemove(asidePath)
-      return { finalPath, oldPath, leftoverOldPath: null }
-    }
-    // 库记录还在、盘上的旧文件已经丢了：直接把新文件放到正式路径，不要先 rename 一个不存在的旧文件
+    // 同目录 rename 原子替换。文件被占用时系统保留旧文件，避免制造隐藏备份。
+    await fs.rename(stagingPath, finalPath)
+    return { finalPath, oldPath, leftoverOldPath: null }
   }
 
   if (await fs.pathExists(finalPath)) {
@@ -92,8 +73,13 @@ export async function replaceStoreFileAtomically(options: {
       // 引用更新失败时留下旧文件，避免 SET 先红线；新文件已经就位
     }
     if (refsUpdated) {
-      await recycleOrRemove(oldPath)
-      return { finalPath, oldPath, leftoverOldPath: null }
+      try {
+        await recycleOrRemove(oldPath)
+        return { finalPath, oldPath, leftoverOldPath: null }
+      } catch {
+        // 新文件已经就位，调用方仍需为它写入正确的下载索引。
+        return { finalPath, oldPath, leftoverOldPath: oldPath }
+      }
     }
     return { finalPath, oldPath, leftoverOldPath: oldPath }
   }

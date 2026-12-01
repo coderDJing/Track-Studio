@@ -559,7 +559,7 @@ export async function moveFileToRecycleBin(
       upsertRecycleBinRecord(recycleBinRecord)
     }
     syncMixtapeFilePathReference(srcPath, destPath)
-    remapTrackVersionFile(srcPath, destPath)
+    remapTrackVersionFile(srcPath, destPath, { replaceDestination: true })
     try {
       notifyCuratedFilePathChanged(srcPath, destPath)
     } catch {}
@@ -639,7 +639,7 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
     } catch {}
     syncMixtapeFilePathReference(srcPath, destPath)
     syncSetFilePathReference(srcPath, destPath)
-    remapTrackVersionFile(srcPath, destPath)
+    remapTrackVersionFile(srcPath, destPath, { replaceDestination: true })
     if (recordKey) deleteRecycleBinRecord(recordKey)
     try {
       notifyCuratedFilePathChanged(srcPath, destPath)

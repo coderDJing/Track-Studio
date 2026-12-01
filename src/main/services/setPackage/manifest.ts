@@ -262,6 +262,9 @@ export async function readSetPackageManifest(manifestPath: string): Promise<SetP
   }
   const tracks = raw.tracks.map((entry, index) => parseTrackEntry(entry, index, fileIds))
   if (tracks.length === 0) return invalid('SET 包里没有曲目')
+  if (new Set(tracks.map((track) => track.fileId)).size !== fileIds.size) {
+    return invalid('SET 包含没有曲目引用的音频文件')
+  }
   return {
     format: SET_PACKAGE_FORMAT,
     version,

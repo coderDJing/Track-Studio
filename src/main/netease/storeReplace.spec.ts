@@ -60,6 +60,21 @@ describe('replaceStoreFileAtomically', () => {
     expect(moveFileToRecycleBin).toHaveBeenCalled()
   })
 
+  it('同格式重下直接替换正式文件，目录只留下当前版本', async () => {
+    const finalPath = getStoreFilePath('456', 'flac')
+    const stagingPath = path.join(getNeteaseStoreDir(), '.staging.flac')
+    await fs.writeFile(finalPath, 'old')
+    await fs.writeFile(stagingPath, 'replacement')
+    await replaceStoreFileAtomically({
+      songId: '456',
+      ext: 'flac',
+      stagingPath,
+      oldPath: finalPath
+    })
+    expect(await fs.readdir(getNeteaseStoreDir())).toEqual(['456.flac'])
+    expect(await fs.readFile(finalPath, 'utf8')).toBe('replacement')
+  })
+
   it('同一扩展名替换失败时，旧文件必须还在原来的位置', async () => {
     const oldPath = getStoreFilePath('456', 'flac')
     const stagingPath = path.join(getNeteaseStoreDir(), '.staging.flac')

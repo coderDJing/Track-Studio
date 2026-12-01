@@ -954,6 +954,15 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
     );
     CREATE INDEX IF NOT EXISTS idx_collection_health_probes_root
       ON collection_health_probes(list_root);
+    CREATE TRIGGER IF NOT EXISTS collection_health_probe_song_deleted AFTER DELETE ON song_cache
+    BEGIN
+      DELETE FROM collection_health_probes WHERE list_root = OLD.list_root AND file_path = OLD.file_path;
+    END;
+    CREATE TRIGGER IF NOT EXISTS collection_health_probe_song_moved AFTER UPDATE OF list_root, file_path ON song_cache
+    WHEN NEW.list_root <> OLD.list_root OR NEW.file_path <> OLD.file_path
+    BEGIN
+      DELETE FROM collection_health_probes WHERE list_root = OLD.list_root AND file_path = OLD.file_path;
+    END;
     -- “标记非重复”按指纹对记录：文件移动/改名后指纹不变，压制关系继续有效；
     -- 内容变化会生成新指纹，旧压制自然失效。
     CREATE TABLE IF NOT EXISTS collection_health_duplicate_mutes (
@@ -963,6 +972,17 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       PRIMARY KEY (fingerprint_a, fingerprint_b)
     );
   `)
+  // 先在引用变更的同一事务内登记。断电或文件占用时，下次冷启动仍能找到托管残留。
+  for (const table of ['set_items', 'mixtape_items']) {
+    for (const [suffix, event] of [
+      ['deleted', 'DELETE'],
+      ['moved', 'UPDATE OF file_path']
+    ]) {
+      instance.exec(`CREATE TRIGGER IF NOT EXISTS managed_audio_${table}_${suffix}
+        AFTER ${event} ON ${table} BEGIN
+        DELETE FROM meta WHERE key = 'managed_audio_cleanup_v1'; END`)
+    }
+  }
   applyTrackVersionSchema(instance)
   applyCuratedLibrarySyncSchema(instance)
   // 网易云音乐库：独立表族，幂等 DDL，不升 user_version（旧版本忽略这几张表即可）

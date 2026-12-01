@@ -27,6 +27,7 @@ import { migrateLibrarySchemaToV38 } from '../librarySchemaV37Migration'
 import { migrateLibrarySchemaV38ToV39 } from '../librarySchemaV38Migration'
 import { migrateLibrarySchemaV39ToV40 } from '../librarySchemaV40Migration'
 import { log } from '../log'
+import { cleanOrphanDataOnStartup } from '../services/orphanDataCleanup'
 import { clearLibraryStemSessionCacheOnStartup } from '../services/libraryStemSessionCache'
 import { restartCloudSyncScheduler } from '../cloudSyncScheduler'
 import { syncCuratedLibraryLiveSync } from '../curatedLibrarySync/liveSync'
@@ -44,7 +45,7 @@ const isConfiguredDevDatabase = (): boolean => {
 }
 
 // 幂等准备数据库并打开主窗口；异常或缺少数据库则进入初始化窗口
-export const prepareAndOpenMainWindow = async (): Promise<void> => {
+export const prepareAndOpenMainWindow = async (coldStart = false): Promise<void> => {
   const relocateStartup = await handleLibraryRelocateStartup()
   if (relocateStartup === 'wait-ui') {
     startupWindow.closeWindow()
@@ -99,7 +100,8 @@ export const prepareAndOpenMainWindow = async (): Promise<void> => {
     // 合并恢复必须先于任何 schema 初始化、树同步或后台任务；否则未提交任务的
     // SQLite 提交标记和已提升文件可能先被普通启动流程干扰。
     const databaseFilePath = getLibraryDbPath(store.settingConfig.databaseUrl)
-    if (await fs.pathExists(databaseFilePath)) {
+    const existingDatabase = await fs.pathExists(databaseFilePath)
+    if (existingDatabase) {
       startupWindow.setStage('recovering-library')
       let databaseVersion = assertExistingDatabaseSchemaSupported(databaseFilePath)
       if (databaseVersion === 35) {
@@ -163,6 +165,7 @@ export const prepareAndOpenMainWindow = async (): Promise<void> => {
     store.databaseDir = store.settingConfig.databaseUrl
     store.songFingerprintList = Array.isArray(list) ? list : []
     await clearLibraryStemSessionCacheOnStartup()
+    if (coldStart && existingDatabase) await cleanOrphanDataOnStartup()
     // 创建主窗口
     startupWindow.setStage('opening-main-window')
     databaseSchemaMigrationWindow.close()

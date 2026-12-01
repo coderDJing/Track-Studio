@@ -5,6 +5,10 @@ import { v4 as uuidV4 } from 'uuid'
 import { log } from '../log'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import store from '../store'
+import {
+  createLibraryDirectoryCheck,
+  readManagedAudioReferences
+} from '../services/managedAudioReferences'
 import { getSetCustodyDirAbs } from '../services/setCustody'
 import { appendSetCustodyItems } from '../services/appendSetCustodyItems'
 import { withSetCustodyProgress } from './setCustodyProgress'
@@ -445,10 +449,14 @@ export async function recycleOrphanedSetCustodyFiles(items: SetItemRecord[]): Pr
   const candidatePaths = normalizeRequestedFilePaths(
     items.map((item) => item.filePath).filter((filePath) => isSetCustodyFilePath(filePath))
   )
+  if (!candidatePaths.length) return
+  const isPhysicalDirectory = await createLibraryDirectoryCheck(store.databaseDir)
+  const protects = readManagedAudioReferences()
   for (const filePath of candidatePaths) {
     try {
-      if (findSetItemsByFilePath(filePath).length > 0) continue
-      if (!(await fs.pathExists(filePath))) continue
+      if ((await protects(filePath)) || findSetItemsByFilePath(filePath).length > 0) continue
+      if (!(await isPhysicalDirectory(path.dirname(filePath)))) continue
+      if (!(await fs.lstat(filePath)).isFile()) continue
       const result = await moveFileToRecycleBin(filePath, {
         originalPlaylistPath: null,
         sourceType: 'set_custody_orphan'

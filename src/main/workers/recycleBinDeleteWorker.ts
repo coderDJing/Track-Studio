@@ -2,6 +2,7 @@ import { parentPort } from 'node:worker_threads'
 import fs = require('fs-extra')
 import path = require('node:path')
 import store from '../store'
+import { remapTrackVersionFile } from '../services/trackVersions'
 import { clearSongCacheAnalysisFields } from '../libraryCacheDb/songCache'
 import { removeWaveformCacheEntry } from '../libraryCacheDb/waveformCache'
 import { removeCompactVisualWaveformCacheEntry } from '../libraryCacheDb/compactVisualWaveformCache'
@@ -74,7 +75,12 @@ const deleteEntries = async (databaseDir: string, entries: DeleteEntry[]) => {
       ) {
         await purgeCoverCache(entry.originalListRoot, entry.originalPath).catch(() => {})
       }
-      if (await fs.pathExists(entry.filePath)) await fs.remove(entry.filePath)
+      try {
+        await fs.unlink(entry.filePath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      remapTrackVersionFile(entry.filePath, '')
       results.push({ filePath: entry.filePath, success: true })
     } catch (error) {
       results.push({

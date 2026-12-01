@@ -742,7 +742,7 @@ app.whenReady().then(async () => {
   if (store.settingConfig.databaseUrl) {
     await startupWindow.createWindow()
   }
-  await prepareAndOpenMainWindow()
+  await prepareAndOpenMainWindow(true)
   attachExternalOpenRendererLifecycle()
   startBackgroundOrchestrator()
   if (!isLibrarySetupActive()) {

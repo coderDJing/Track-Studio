@@ -75,7 +75,9 @@ export function writeProbe(probe: CollectionHealthProbe): void {
     .prepare(
       `INSERT INTO collection_health_probes
          (list_root, file_path, size, mtime_ms, has_cover, fingerprint, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+         SELECT 1 FROM song_cache WHERE list_root=? AND file_path=? AND size=? AND ABS(mtime_ms - ?) <= 1
+       )
        ON CONFLICT(list_root, file_path) DO UPDATE SET
          size = excluded.size,
          mtime_ms = excluded.mtime_ms,
@@ -90,7 +92,11 @@ export function writeProbe(probe: CollectionHealthProbe): void {
       probe.mtimeMs,
       probe.hasCover === true ? 1 : probe.hasCover === false ? 0 : -1,
       probe.fingerprint,
-      Date.now()
+      Date.now(),
+      probe.listRoot,
+      probe.filePath,
+      probe.size,
+      probe.mtimeMs
     )
 }
 

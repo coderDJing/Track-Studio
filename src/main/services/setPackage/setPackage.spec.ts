@@ -417,6 +417,26 @@ describe('SET package export/import', () => {
     })
   })
 
+  it('rejects a file without a track before copying audio into custody', async () => {
+    const fixture = await exportFromComputerA()
+    const manifest = await readSetPackageManifest(fixture.manifestPath)
+    manifest.files.push({
+      ...manifest.files[0],
+      id: 'unused',
+      path: 'audio/unused.mp3',
+      waveform: undefined
+    })
+    await fs.writeFile(fixture.manifestPath, JSON.stringify(manifest))
+    const libraryRoot = await makeTempDir('frkb-set-pkg-b-')
+    await openLibrary(libraryRoot, 'set-b', 'Imported')
+    await expect(
+      importSetPackage({ manifestPath: fixture.manifestPath, playlistUuid: 'set-b' })
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' })
+    await expect(
+      fs.stat(path.join(libraryRoot, 'library/SetLibrary/__set_custody__'))
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('leaves no empty import folders after the imported SET is cleared', async () => {
     const fixture = await exportFromComputerA()
     const rootB = await makeTempDir('frkb-set-pkg-b-')

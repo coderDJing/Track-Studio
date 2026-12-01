@@ -6,12 +6,7 @@ import { performance } from 'node:perf_hooks'
 import store from '../store'
 import { log } from '../log'
 import mainWindow from '../window/mainWindow'
-import {
-  getCoreFsDirName,
-  resolveLibraryPath,
-  runWithConcurrency,
-  waitForUserDecision
-} from '../utils'
+import { resolveLibraryPath, runWithConcurrency, waitForUserDecision } from '../utils'
 import {
   getRecycleBinRootAbs,
   moveFileToRecycleBin,
@@ -88,8 +83,7 @@ const DIRTY_DATA_SQL_TABLES = [
   'playlist_view_snapshot',
   'external_analysis_devices',
   'external_analysis_cache',
-  'mixtape_items',
-  'mixtape_projects',
+  'collection_health_probes',
   'mixtape_stem_assets',
   'library_stem_assets',
   'mixtape_waveform_cache',
@@ -937,14 +931,8 @@ export function registerLibraryMaintenanceHandlers() {
     const database = clearDirtyDataSqlTables(db)
 
     const libraryRoot = path.join(dbRoot, 'library')
-    const mixtapeVaultPath = path.join(
-      libraryRoot,
-      getCoreFsDirName('MixtapeLibrary'),
-      '.mixtape_vault'
-    )
     const libraryStemCachePath = getLibraryStemCacheRootAbs()
     const libraryDirtyTargets = await collectLibraryDirtyCacheTargets(libraryRoot)
-    libraryDirtyTargets.push(mixtapeVaultPath)
     if (libraryStemCachePath) {
       libraryDirtyTargets.push(libraryStemCachePath)
     }

@@ -40,11 +40,7 @@ import {
   permanentlyDeleteFile,
   type RecycleBinMoveResult
 } from '../../recycleBinService'
-import {
-  listMixtapeFilePathsByPlaylist,
-  removeMixtapeItemsByPlaylist,
-  replaceMixtapeFilePath
-} from '../../mixtapeDb'
+import { listMixtapeFilePathsByPlaylist, replaceMixtapeFilePath } from '../../mixtapeDb'
 import { updateSetItemFilePathReferences } from '../../setListDb'
 import { remapTrackVersionFile } from '../../services/trackVersions'
 import { replaceMixtapeStemAssetFilePath } from '../../mixtapeStemDb'
@@ -99,15 +95,15 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
   const createProgressId = (prefix: string) =>
     `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
 
-  const finalizeMixtapePlaylistRemoval = async (playlistId: string, filePaths: string[]) => {
-    if (!playlistId) return
-    removeMixtapeItemsByPlaylist(playlistId)
+  const finalizeMixtapePlaylistRemoval = async (filePaths: string[]) => {
+    if (!filePaths.length) return
     await cleanupMixtapeWaveformCache(filePaths)
     await cleanupOrphanedMixtapeVaultFiles(filePaths)
   }
 
-  const collectSetListUuidsForSubtree = (rootUuid: string): string[] => {
-    if (!rootUuid) return []
+  const collectDeletionPlaylists = (rootUuid: string) => {
+    const result = { setList: [] as string[], mixtapeList: [] as string[] }
+    if (!rootUuid) return result
     const nodes = loadLibraryNodes() || []
     const byUuid = new Map(nodes.map((node) => [node.uuid, node]))
     const childrenByParent = new Map<string, LibraryNodeRow[]>()
@@ -120,12 +116,12 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         childrenByParent.set(node.parentUuid, [node])
       }
     }
-    const result: string[] = []
     const queue = [rootUuid]
     for (let i = 0; i < queue.length; i += 1) {
       const uuid = queue[i]
       const node = byUuid.get(uuid)
-      if (node?.nodeType === 'setList') result.push(uuid)
+      if (node?.nodeType === 'setList' || node?.nodeType === 'mixtapeList')
+        result[node.nodeType].push(uuid)
       const children = childrenByParent.get(uuid) || []
       for (const child of children) {
         queue.push(child.uuid)
@@ -376,17 +372,20 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         noProgress: false
       })
     }
+    const deletionPlaylists = new Map<string, ReturnType<typeof collectDeletionPlaylists>>()
     for (const item of operateArray) {
-      const shouldCheckMixtapeWindow =
-        item.nodeType === 'mixtapeList' &&
-        (item.type === 'delete' || item.type === 'permanentlyDelete')
-      if (!shouldCheckMixtapeWindow) continue
-      if (!isMixtapeWindowOpenByPlaylistId(item.uuid)) continue
+      if (item.type !== 'delete' && item.type !== 'permanentlyDelete') continue
+      const playlists = collectDeletionPlaylists(item.uuid)
+      deletionPlaylists.set(item.uuid, playlists)
+      const blockedPlaylistId = (
+        item.nodeType === 'mixtapeList' ? [item.uuid] : playlists.mixtapeList
+      ).find(isMixtapeWindowOpenByPlaylistId)
+      if (!blockedPlaylistId) continue
       return {
         success: false,
         errorCode: MIXTAPE_WINDOW_OPEN_ERROR_CODE,
         error: 'mixtape window is open',
-        blockedPlaylistId: item.uuid,
+        blockedPlaylistId,
         details: results
       }
     }
@@ -463,7 +462,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         } else if (item.type === 'delete') {
           const progressId =
             deleteProgressBatch?.id || createProgressId(`library_delete_${item.uuid}`)
-          const setListUuidsToClear = collectSetListUuidsForSubtree(item.uuid)
+          const setListUuidsToClear = deletionPlaylists.get(item.uuid)!.setList
           sendDeleteProgress(progressId, {
             titleKey: 'library.deleteProgressScanning',
             now: 0,
@@ -471,8 +470,9 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             isInitial: true,
             noProgress: true
           })
-          const mixtapeFilePaths =
-            item.nodeType === 'mixtapeList' ? listMixtapeFilePathsByPlaylist(item.uuid) : []
+          const mixtapeFilePaths = deletionPlaylists
+            .get(item.uuid)!
+            .mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
           const { absPath: dirPath } = resolveLibraryPath(item.path)
           // 删除会持续搬运大量音频；快照若还活着，后台核对可能把中间态推回界面。
           // 快照是可丢弃的读缓存，即使后续删除失败也只会在下次打开时重建。
@@ -484,9 +484,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             await clearSetMappingsForPlaylists(setListUuidsToClear)
             removeLibraryNode(item.uuid)
             operationStatus = 'removed'
-            if (item.nodeType === 'mixtapeList') {
-              await finalizeMixtapePlaylistRemoval(item.uuid, mixtapeFilePaths)
-            }
+            await finalizeMixtapePlaylistRemoval(mixtapeFilePaths)
             sendDeleteProgress(progressId, {
               titleKey: 'library.deleteProgressFinished',
               now: 1,
@@ -555,9 +553,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
                 await fs.remove(dirPath)
                 await clearSetMappingsForPlaylists(setListUuidsToClear)
                 removeLibraryNode(item.uuid)
-                if (item.nodeType === 'mixtapeList') {
-                  await finalizeMixtapePlaylistRemoval(item.uuid, mixtapeFilePaths)
-                }
+                await finalizeMixtapePlaylistRemoval(mixtapeFilePaths)
               } else if (movedPaths.length > 0) {
                 const compactResult = await compactSongListTrackNumbersByFilePaths(movedPaths)
                 if (compactResult.roots > 0) {
@@ -595,9 +591,10 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
           }
           completeDeleteProgressItem(operationStatus)
         } else if (item.type === 'permanentlyDelete') {
-          const mixtapeFilePaths =
-            item.nodeType === 'mixtapeList' ? listMixtapeFilePathsByPlaylist(item.uuid) : []
-          const setListUuidsToClear = collectSetListUuidsForSubtree(item.uuid)
+          const mixtapeFilePaths = deletionPlaylists
+            .get(item.uuid)!
+            .mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
+          const setListUuidsToClear = deletionPlaylists.get(item.uuid)!.setList
           const { absPath } = resolveLibraryPath(item.path)
           deletePlaylistViewSnapshotsUnderRoot(absPath)
           const audioFiles = await collectFilesWithExtensions(absPath, store.settingConfig.audioExt)
@@ -613,9 +610,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             await clearSetMappingsForPlaylists(setListUuidsToClear)
             removeLibraryNode(item.uuid)
             operationStatus = 'permanently_deleted'
-            if (item.nodeType === 'mixtapeList') {
-              await finalizeMixtapePlaylistRemoval(item.uuid, mixtapeFilePaths)
-            }
+            await finalizeMixtapePlaylistRemoval(mixtapeFilePaths)
           }
         } else if (item.type === 'move') {
           const oldTarget = resolveLibraryPath(item.path)
