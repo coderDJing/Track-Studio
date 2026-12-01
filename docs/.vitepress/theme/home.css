@@ -112,6 +112,46 @@
   min-width: 38px;
   min-height: 40px;
 }
+.showcase {
+  padding: clamp(46px, 5.8vw, 90px) 0;
+}
+.workspace-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: 5%;
+  align-items: center;
+}
+.hero-head {
+  min-width: 0;
+}
+.hero-head h1 {
+  font-size: clamp(48px, 4.8vw, 76px);
+  line-height: 1.09;
+  font-weight: 760;
+  letter-spacing: -0.065em;
+}
+.hero-head h1 span {
+  display: block;
+}
+.hero-head h1 span:first-child {
+  color: var(--brand);
+  font-weight: 530;
+  font-size: 0.8em;
+  margin-bottom: 0.14em;
+}
+.hero-head-en h1 {
+  font-size: clamp(44px, 5.1vw, 78px);
+  line-height: 0.99;
+  letter-spacing: -0.06em;
+}
+.hero-head-en h1 span:first-child {
+  margin-bottom: 0.08em;
+}
+.intro {
+  margin-top: 22px;
+  max-width: 395px;
+  padding-bottom: 3px;
+}
 .intro p,
 .story p,
 .install p {
@@ -363,54 +403,6 @@
   background: var(--wash);
   border-block: 1px solid var(--rule);
 }
-.deck-story {
-  color: #f4f6fc;
-  background: radial-gradient(ellipse at 75% 37%, #263753 0%, transparent 65%), #151b26;
-  border-color: #394459;
-}
-.dark .deck-story {
-  background: radial-gradient(ellipse at 75% 37%, #232f49, transparent 69%), #0e1119;
-}
-.deck-story .story-wide-head > p,
-.deck-notes dd {
-  color: #bbc6d6;
-}
-.deck-story .deck-frame {
-  padding: clamp(4px, 0.65vw, 9px) clamp(4px, 0.65vw, 9px) 0;
-  border: 1px solid #ffffff38;
-  border-radius: 14px;
-  background: linear-gradient(155deg, #333e50, #1c2330 64%);
-  box-shadow: 0 26px 70px -40px #000d;
-}
-.deck-live {
-  overflow: hidden;
-  color: var(--ink);
-  background: var(--waveform-bg);
-  border-radius: 8px;
-}
-.deck-frame figcaption {
-  padding: 12px 6px;
-  color: #c0cbdc;
-  border: 0;
-}
-.deck-frame figcaption strong {
-  color: #ecf3ff;
-}
-.deck-notes {
-  margin-top: clamp(22px, 3.5vw, 46px);
-}
-.deck-notes div {
-  border-color: #ffffff33;
-  position: relative;
-}
-.deck-notes div::before {
-  content: '';
-  position: absolute;
-  top: -1px;
-  width: 26px;
-  height: 2px;
-  background: var(--cue-b);
-}
 .deck-live {
   min-height: 100px;
   height: 372px;
@@ -434,24 +426,7 @@
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.65fr);
 }
 .mix-image {
-  position: relative;
-  border: 1px solid #ffffff35;
-  border-radius: 5px;
-  box-shadow: 0 10px 27px #13112244;
-}
-.mix-display {
-  min-width: 0;
-  padding: clamp(10px, 2.8vw, 44px);
-  border-radius: 14px;
-  border: 1px solid var(--rule);
-  background:
-    repeating-linear-gradient(122deg, transparent 0 6px, #f6f4ff19 6px 7px, transparent 7px 10px),
-    linear-gradient(125deg, #cbc7e3, #aaa9ce 43%, #706f9c 86%, #8c9fb9);
-}
-.dark .mix-display {
-  background:
-    repeating-linear-gradient(122deg, transparent 0 6px, #f6f4ff0c 6px 7px, transparent 7px 10px),
-    linear-gradient(125deg, #46435b, #2c2b40 64%, #393b54);
+  box-shadow: 0 18px 36px -28px #10182085;
 }
 .connections .story {
   padding-block: 54px;
@@ -459,42 +434,11 @@
 .library-links {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  gap: 36px;
 }
 .library-links a {
-  position: relative;
-  padding: clamp(18px, 2.2vw, 32px);
-  border: 1px solid var(--rule);
-  border-radius: 12px;
-  background: var(--panel);
-}
-.library-links a::after {
-  content: '↗';
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  font-size: 17px;
-  color: var(--sub);
-}
-.library-links a:is(:hover, :focus-visible) {
-  border-color: var(--brand);
-}
-.library-links h3 {
-  padding-right: 20px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .library-links a,
-  .library-links a::after {
-    transition:
-      transform 0.25s ease,
-      border-color 0.25s ease;
-  }
-  .library-links a:hover {
-    transform: translateY(-3px);
-  }
-  .library-links a:hover::after {
-    transform: translate(2px, -2px);
-  }
+  border-top: 1px solid var(--rule);
+  padding-top: 20px;
 }
 .library-links h3 {
   font-size: 24px;
@@ -506,36 +450,11 @@
   color: var(--brand);
 }
 .install {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 28px;
-  padding-block: clamp(64px, 8vw, 112px);
-}
-.install-stage {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  background: radial-gradient(ellipse at right top, #364053, transparent 68%), var(--cover-floor);
-}
-.install-stage::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  top: -160%;
-  right: -18%;
-  width: 90%;
-  height: 500%;
-  pointer-events: none;
-  transform: rotate(-22deg);
-  background: repeating-radial-gradient(
-    ellipse 50% 49% at 78% 62%,
-    transparent 0 10px,
-    #d8f5f31a 11px,
-    transparent 12px 18px
-  );
-  mask-image: linear-gradient(100deg, transparent, #000 76%);
+  padding-block: 68px;
 }
 .install p {
   margin-top: 12px;

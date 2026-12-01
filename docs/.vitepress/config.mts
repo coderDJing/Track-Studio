@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitepress'
 import { appBridgeViteConfig } from './appBridge'
 import { buildSeoHead, siteUrl } from './seo'
-import { beatDetailImage, workspaceImages } from './workspaceImages'
+import { previewSizes, previewSources, workspaceImages } from './workspaceImages'
 
 export default defineConfig({
   title: 'Track Studio',
@@ -26,9 +26,10 @@ export default defineConfig({
       link.rel = 'preload'
       link.as = 'image'
       link.fetchPriority = 'high'
-      link.href = document.documentElement.classList.contains('dark')
-        ? ${JSON.stringify(beatDetailImage(images.dark))}
-        : ${JSON.stringify(beatDetailImage(images.light))}
+      link.imageSizes = ${JSON.stringify(previewSizes)}
+      link.imageSrcset = document.documentElement.classList.contains('dark')
+        ? ${JSON.stringify(previewSources(images.dark))}
+        : ${JSON.stringify(previewSources(images.light))}
       document.head.appendChild(link)
     }`
       ]

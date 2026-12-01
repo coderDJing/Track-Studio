@@ -12,7 +12,6 @@ import { zhHome, enHome } from './homeContent'
 import { workspaceImages } from '../workspaceImages'
 import './home.css'
 import './homeMobile.css'
-import './homeCover.css'
 
 const Library = defineAsyncComponent(() => import('./HomeLibrary.vue'))
 const Decks = defineAsyncComponent(() => import('./app/DemoHorizontalShell.vue'))
@@ -178,16 +177,14 @@ onUnmounted(() => observer?.disconnect())
           </dl>
           <a class="detail-link" :href="featureUrl(t.mixAnchor)">{{ t.set.link }}</a>
         </div>
-        <div class="mix-display">
-          <a
-            class="mix-image"
-            :href="mixImage"
-            target="_blank"
-            rel="noopener"
-            :aria-label="t.original + ' · Mixtape'"
-            ><img :src="mixImage" :alt="t.heroAlt[1]" width="2400" height="1440" loading="lazy"
-          /></a>
-        </div>
+        <a
+          class="mix-image"
+          :href="mixImage"
+          target="_blank"
+          rel="noopener"
+          :aria-label="t.original + ' · Mixtape'"
+          ><img :src="mixImage" :alt="t.heroAlt[1]" width="2400" height="1440" loading="lazy"
+        /></a>
       </section>
       <HomeStudy kind="stem" :copy="t.stem" />
       <section id="sources" class="connections">
@@ -227,14 +224,12 @@ onUnmounted(() => observer?.disconnect())
           </div>
         </div>
       </section>
-      <section id="download" class="install-stage">
-        <div class="site-width install">
-          <div>
-            <h2>{{ t.finale }}</h2>
-            <p>{{ t.support }}</p>
-          </div>
-          <DownloadButtons :windows-label="t.win" :mac-label="t.mac" :other-prefix="t.or" />
+      <section id="download" class="site-width install">
+        <div>
+          <h2>{{ t.finale }}</h2>
+          <p>{{ t.support }}</p>
         </div>
+        <DownloadButtons :windows-label="t.win" :mac-label="t.mac" :other-prefix="t.or" />
       </section>
       <MusicCredits :en="en" />
     </main>
