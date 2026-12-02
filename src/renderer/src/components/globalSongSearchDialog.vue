@@ -8,6 +8,7 @@ import utils from '@renderer/utils/utils'
 import { formatBpmDisplay } from '@renderer/utils/bpm'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
+import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import PlaylistSearchText from '@renderer/pages/modules/songsArea/SongListRows/PlaylistSearchText.vue'
 import { scrollIntoContainerView } from '@renderer/utils/scrollIntoContainerView'
 
@@ -396,9 +397,15 @@ onUnmounted(() => {
                 <span v-if="getMetaLineText(item)" class="meta-pack"
                   ><PlaylistSearchText :value="getMetaLineText(item)" :query="queryTokens"
                 /></span>
-                <span class="file-path"
-                  ><PlaylistSearchText :value="item.filePath" :query="queryTokens"
-                /></span>
+                <BubbleBoxTrigger
+                  tag="span"
+                  class="file-path"
+                  :title="item.filePath"
+                  only-when-overflow
+                  :max-width="640"
+                >
+                  <PlaylistSearchText :value="item.filePath" :query="queryTokens" />
+                </BubbleBoxTrigger>
               </div>
             </div>
           </div>

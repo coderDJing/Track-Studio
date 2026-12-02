@@ -416,6 +416,10 @@ onUnmounted(() => {
   gap: 8px;
 }
 
+.frkb-bubble-row > span {
+  overflow-wrap: anywhere;
+}
+
 .frkb-bubble-shortcut {
   display: inline-flex;
   align-items: center;
