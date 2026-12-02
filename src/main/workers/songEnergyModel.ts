@@ -1,7 +1,10 @@
-import { existsSync } from 'node:fs'
-import path from 'node:path'
-import * as ort from 'onnxruntime-node'
+import { runArousalInference } from './songEnergyInference'
 import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_GROOVE_ALGORITHM_VERSION,
+  SONG_ENERGY_AROUSAL_MAX,
+  SONG_ENERGY_AROUSAL_MIN,
+  SONG_ENERGY_MODELS,
   buildSongEnergyScoreFromArousal,
   normalizeSongEnergyScore,
   type SongEnergyAnalysisV5,
@@ -9,14 +12,28 @@ import {
   type SongEnergyCurveRole,
   type SongEnergyScorePayload
 } from '../../shared/songEnergy'
+import type { SongBeatGridMapV2 } from '../../shared/songBeatGridMapV2'
 import {
-  createSongBeatGridRuntimeV2,
-  normalizeSongBeatGridMapV2,
-  type SongBeatGridMapV2
-} from '../../shared/songBeatGridMapV2'
-
+  buildFixedSongEnergyBeatTimes,
+  buildSongEnergyBeatLinesFromMap,
+  buildSongEnergyBeatValues,
+  buildSongEnergyBeatValuesFromLines,
+  normalizeSongEnergyBeatGrid,
+  resolveSongEnergyMapBpm,
+  type SongEnergyBeatLine,
+  type SongEnergyBeatValue
+} from './songEnergyBeatGrid'
+import { prepareConditionalKickPattern } from './songEnergyKickPattern'
+import { analyzeSongEnergyKickDrive, type SongEnergyKickDrive } from './songEnergyKickDrive'
+import { scoreWeakKickGroove } from './songEnergyWeakKickGroove'
+import {
+  buildAlignedSongGrooveBeats,
+  summarizeAlignedSongGroove,
+  SONG_GROOVE_WINDOW_BEATS
+} from './songEnergyGroove'
 import {
   buildSongEnergyMelFrames,
+  getSongEnergyMelFrameCount,
   FFT_HALF_SIZE,
   FFT_SIZE,
   FRAME_HOP_SIZE,
@@ -26,6 +43,13 @@ import {
   SONG_ENERGY_MODEL_SAMPLE_RATE
 } from './songEnergyMel'
 
+export {
+  buildSongEnergyBeatLinesFromMap,
+  buildSongEnergyBeatValuesFromLines,
+  normalizeSongEnergyBeatGrid,
+  resolveSongEnergyMapBpm
+} from './songEnergyBeatGrid'
+export { disposeOnnxValues } from './songEnergyInference'
 export { SONG_ENERGY_MODEL_CHANNELS, SONG_ENERGY_MODEL_SAMPLE_RATE, buildSongEnergyMelFrames }
 
 const PATCH_HOP_FRAMES = 93
@@ -36,33 +60,16 @@ const SUSTAINED_WINDOW_PATCHES = Math.max(
     SUSTAINED_WINDOW_SECONDS / ((PATCH_HOP_FRAMES * FRAME_HOP_SIZE) / SONG_ENERGY_MODEL_SAMPLE_RATE)
   )
 )
-const MODEL_BATCH_SIZE = 16
 const MIN_ACTIVE_PATCH_RMS = 0.001
 const SEGMENT_SECONDS = 12
 const MIN_SEGMENT_SECONDS = 8
 const MAX_SEGMENT_SECONDS = 16
 const SEGMENT_EDGE_RATIO = 0.08
+const HIGH_ENERGY_SCORE_THRESHOLD = 55
 const RHYTHMIC_FLUX_REFERENCE = 0.1
-const MODEL_DIRECTORY_PARTS = ['resources', 'models', 'song-energy'] as const
-const EMBEDDING_MODEL_FILE = 'msd-musicnn-1.onnx'
-const DEAM_MODEL_FILE = 'deam-msd-musicnn-2.onnx'
-const EMOMUSIC_MODEL_FILE = 'emomusic-msd-musicnn-2.onnx'
-const EMBEDDING_INPUT = 'melspectrogram'
-const EMBEDDING_OUTPUT = 'embeddings'
-const AROUSAL_INPUT = 'model/Placeholder:0'
-const AROUSAL_OUTPUT = 'model/Identity:0'
-
-type SongEnergyModelSessions = {
-  embedding: ort.InferenceSession
-  deam: ort.InferenceSession
-  emomusic: ort.InferenceSession
-}
-
 export type SongEnergyModelResult = SongEnergyScorePayload & {
   analysis: SongEnergyAnalysisV5
 }
-
-let modelSessionsPromise: Promise<SongEnergyModelSessions> | null = null
 
 const toFloat32Samples = (value: ArrayBuffer | ArrayBufferView): Float32Array => {
   if (value instanceof Float32Array) return value
@@ -77,7 +84,10 @@ const toFloat32Samples = (value: ArrayBuffer | ArrayBufferView): Float32Array =>
   return new Float32Array(copy.buffer)
 }
 
-const normalizeEnergyInputLevel = (samples: Float32Array) => {
+export const normalizeEnergyInputLevel = (
+  samples: Float32Array,
+  gainLimits: readonly [number, number] = [0.5, 2.5]
+) => {
   const blockSize = Math.max(1, Math.round(0.4 * SONG_ENERGY_MODEL_SAMPLE_RATE))
   const blockHop = Math.max(1, Math.round(0.1 * SONG_ENERGY_MODEL_SAMPLE_RATE))
   const blockRms: number[] = []
@@ -103,14 +113,17 @@ const normalizeEnergyInputLevel = (samples: Float32Array) => {
   const truePeakDb = 20 * Math.log10(Math.max(1e-5, truePeak))
   const targetDb = -18
   const unclampedGain = 10 ** ((targetDb - loudnessDb) / 20)
-  const gain = Math.max(0.5, Math.min(2.5, unclampedGain))
+  const gain = Math.max(gainLimits[0], Math.min(gainLimits[1], unclampedGain))
   const safeGain = truePeak > 0 ? Math.min(gain, 0.98 / truePeak) : gain
   if (Math.abs(safeGain - 1) < 0.01) return { samples, loudnessDb, truePeakDb }
-  const normalized = Float32Array.from(samples, (sample) => sample * safeGain)
+  const normalized = new Float32Array(samples.length)
+  for (let index = 0; index < samples.length; index += 1) {
+    normalized[index] = samples[index] * safeGain
+  }
   return { samples: normalized, loudnessDb, truePeakDb }
 }
 
-const calculatePatchRms = (samples: Float32Array, patchStartFrame: number) => {
+const isActiveEnergyPatch = (samples: Float32Array, patchStartFrame: number) => {
   const startSample = Math.max(0, patchStartFrame * FRAME_HOP_SIZE - FFT_HALF_SIZE)
   const endSample = Math.min(
     samples.length,
@@ -118,13 +131,16 @@ const calculatePatchRms = (samples: Float32Array, patchStartFrame: number) => {
   )
   let sumSquares = 0
   let count = 0
+  const requiredPower = MIN_ACTIVE_PATCH_RMS ** 2 * (endSample - startSample)
   for (let index = startSample; index < endSample; index += 1) {
     const sample = samples[index]
     if (!Number.isFinite(sample)) continue
     sumSquares += sample * sample
+    // Even if every remaining sample were zero, this patch would already qualify.
+    if (sumSquares > requiredPower) return true
     count += 1
   }
-  return count > 0 ? Math.sqrt(sumSquares / count) : 0
+  return count > 0 && Math.sqrt(sumSquares / count) >= MIN_ACTIVE_PATCH_RMS
 }
 
 const collectActivePatchStarts = (samples: Float32Array, frameCount: number): number[] => {
@@ -134,7 +150,7 @@ const collectActivePatchStarts = (samples: Float32Array, frameCount: number): nu
     startFrame + PATCH_FRAME_COUNT <= frameCount;
     startFrame += PATCH_HOP_FRAMES
   ) {
-    if (calculatePatchRms(samples, startFrame) >= MIN_ACTIVE_PATCH_RMS) {
+    if (isActiveEnergyPatch(samples, startFrame)) {
       starts.push(startFrame)
     }
   }
@@ -160,32 +176,26 @@ const percentile = (values: readonly number[], ratio: number) => {
 }
 
 const calculateSustainedArousal = (values: readonly number[], starts: readonly number[]) => {
-  if (values.length <= 0 || values.length !== starts.length) return null
-  let best = Number.NEGATIVE_INFINITY
+  const arousalAboveMinimum = (value: number) =>
+    Math.max(0, Math.min(SONG_ENERGY_AROUSAL_MAX, value) - SONG_ENERGY_AROUSAL_MIN)
+  let bestWindowSum = 0
+  let windowSum = 0
   let runStart = 0
 
-  const inspectRun = (start: number, end: number) => {
-    const runLength = end - start
-    if (runLength <= 0) return
-    const windowSize = Math.min(SUSTAINED_WINDOW_PATCHES, runLength)
-    let windowSum = 0
-    for (let index = start; index < start + windowSize; index += 1) {
-      windowSum += values[index]
+  for (let index = 0; index < values.length; index += 1) {
+    if (index > 0 && starts[index] - starts[index - 1] !== PATCH_HOP_FRAMES) {
+      runStart = index
+      windowSum = 0
     }
-    best = Math.max(best, windowSum / windowSize)
-    for (let index = start + windowSize; index < end; index += 1) {
-      windowSum += values[index] - values[index - windowSize]
-      best = Math.max(best, windowSum / windowSize)
+    windowSum += arousalAboveMinimum(values[index])
+    if (index - runStart >= SUSTAINED_WINDOW_PATCHES) {
+      windowSum -= arousalAboveMinimum(values[index - SUSTAINED_WINDOW_PATCHES])
     }
+    bestWindowSum = Math.max(bestWindowSum, windowSum)
   }
 
-  for (let index = 1; index < starts.length; index += 1) {
-    if (starts[index] - starts[index - 1] === PATCH_HOP_FRAMES) continue
-    inspectRun(runStart, index)
-    runStart = index
-  }
-  inspectRun(runStart, starts.length)
-  return Number.isFinite(best) ? best : null
+  // A partial run contributes only for the portion of the 24-second window it covers.
+  return SONG_ENERGY_AROUSAL_MIN + bestWindowSum / SUSTAINED_WINDOW_PATCHES
 }
 
 const arousalToScore = (value: number) => buildSongEnergyScoreFromArousal(value)?.energyScore ?? 0
@@ -206,7 +216,7 @@ export const summarizeSongEnergyPredictions = (params: {
   if (!ensemble.every(Number.isFinite)) return null
   const sustainedArousal = calculateSustainedArousal(ensemble, params.patchStarts)
   const medianArousal = aggregateSongArousal(ensemble)
-  if (sustainedArousal === null || medianArousal === null) return null
+  if (medianArousal === null) return null
 
   const disagreements = params.deam.map((value, index) => Math.abs(value - params.emomusic[index]))
   const adjacentChanges = ensemble.slice(1).map((value, index) => Math.abs(value - ensemble[index]))
@@ -232,273 +242,26 @@ export const summarizeSongEnergyPredictions = (params: {
   }
 }
 
-const resolveModelDirectory = () => {
-  const resourceRoot = process.resourcesPath || ''
-  const candidates = [
-    path.resolve(process.cwd(), ...MODEL_DIRECTORY_PARTS),
-    path.resolve(resourceRoot, 'app.asar.unpacked', ...MODEL_DIRECTORY_PARTS),
-    path.resolve(resourceRoot, ...MODEL_DIRECTORY_PARTS)
-  ]
-  const resolved = candidates.find(
-    (candidate) =>
-      existsSync(path.join(candidate, EMBEDDING_MODEL_FILE)) &&
-      existsSync(path.join(candidate, DEAM_MODEL_FILE)) &&
-      existsSync(path.join(candidate, EMOMUSIC_MODEL_FILE))
-  )
-  if (!resolved) {
-    throw new Error(`song energy models missing: ${candidates.join(', ')}`)
-  }
-  return resolved
-}
+const sortedFinite = (values: readonly number[]) =>
+  values.filter(Number.isFinite).sort((left, right) => left - right)
 
-const loadModelSessions = async (): Promise<SongEnergyModelSessions> => {
-  const modelDirectory = resolveModelDirectory()
-  const sessionOptions: ort.InferenceSession.SessionOptions = {
-    executionProviders: ['cpu'],
-    graphOptimizationLevel: 'all'
-  }
-  const [embedding, deam, emomusic] = await Promise.all([
-    ort.InferenceSession.create(path.join(modelDirectory, EMBEDDING_MODEL_FILE), sessionOptions),
-    ort.InferenceSession.create(path.join(modelDirectory, DEAM_MODEL_FILE), sessionOptions),
-    ort.InferenceSession.create(path.join(modelDirectory, EMOMUSIC_MODEL_FILE), sessionOptions)
-  ])
-  return { embedding, deam, emomusic }
-}
-
-const getModelSessions = () => {
-  if (!modelSessionsPromise) {
-    modelSessionsPromise = loadModelSessions().catch((error) => {
-      modelSessionsPromise = null
-      throw error
-    })
-  }
-  return modelSessionsPromise
-}
-
-const readFloatTensorData = (tensor: ort.Tensor): Float32Array | Float64Array => {
-  if (tensor.data instanceof Float32Array || tensor.data instanceof Float64Array) {
-    return tensor.data
-  }
-  throw new Error(`unexpected song energy model tensor type: ${tensor.type}`)
-}
-
-export const disposeOnnxValues = (
-  values: Array<unknown> | Record<string, unknown> | null | undefined
-) => {
-  if (!values) return
-  const items = Array.isArray(values) ? values : Object.values(values)
-  for (const value of items) {
-    const dispose = (value as { dispose?: unknown } | null)?.dispose
-    if (typeof dispose === 'function') {
-      try {
-        dispose.call(value)
-      } catch {
-        // Ignore double-dispose; native tensors must still be released on the happy path.
-      }
-    }
-  }
-}
-
-const runArousalInference = async (
-  frames: Float32Array,
-  patchStarts: readonly number[],
-  onPhase?: (phase: string) => void
-) => {
-  onPhase?.('energy:model-sessions')
-  const sessions = await getModelSessions()
-  const deamPredictions: number[] = []
-  const emomusicPredictions: number[] = []
-  const valuesPerPatch = PATCH_FRAME_COUNT * MEL_BAND_COUNT
-
-  for (let batchStart = 0; batchStart < patchStarts.length; batchStart += MODEL_BATCH_SIZE) {
-    const batchStarts = patchStarts.slice(batchStart, batchStart + MODEL_BATCH_SIZE)
-    const inputData = new Float32Array(batchStarts.length * valuesPerPatch)
-    for (let patchIndex = 0; patchIndex < batchStarts.length; patchIndex += 1) {
-      const sourceStart = batchStarts[patchIndex] * MEL_BAND_COUNT
-      inputData.set(
-        frames.subarray(sourceStart, sourceStart + valuesPerPatch),
-        patchIndex * valuesPerPatch
-      )
-    }
-    onPhase?.(`energy:embedding-batch:${batchStart}/${patchStarts.length}`)
-    const inputTensor = new ort.Tensor('float32', inputData, [
-      batchStarts.length,
-      PATCH_FRAME_COUNT,
-      MEL_BAND_COUNT
-    ])
-    type OnnxRunResult = Awaited<ReturnType<ort.InferenceSession['run']>>
-    let embeddingOutputs: OnnxRunResult | undefined
-    let deamOutputs: OnnxRunResult | undefined
-    let emomusicOutputs: OnnxRunResult | undefined
-    try {
-      embeddingOutputs = await sessions.embedding.run({
-        [EMBEDDING_INPUT]: inputTensor
-      })
-      const embeddings = embeddingOutputs[EMBEDDING_OUTPUT]
-      if (!embeddings) throw new Error('MusiCNN embedding output missing')
-      onPhase?.(`energy:arousal-batch:${batchStart}/${patchStarts.length}`)
-      ;[deamOutputs, emomusicOutputs] = await Promise.all([
-        sessions.deam.run({ [AROUSAL_INPUT]: embeddings }),
-        sessions.emomusic.run({ [AROUSAL_INPUT]: embeddings })
-      ])
-      const deamTensor = deamOutputs[AROUSAL_OUTPUT]
-      const emomusicTensor = emomusicOutputs[AROUSAL_OUTPUT]
-      if (!deamTensor || !emomusicTensor) throw new Error('song energy arousal output missing')
-      const deamData = readFloatTensorData(deamTensor)
-      const emomusicData = readFloatTensorData(emomusicTensor)
-      if (deamData.length !== batchStarts.length * 2 || emomusicData.length !== deamData.length) {
-        throw new Error(
-          `unexpected song energy output lengths: ${deamData.length}, ${emomusicData.length}`
-        )
-      }
-      for (let patchIndex = 0; patchIndex < batchStarts.length; patchIndex += 1) {
-        deamPredictions.push(Number(deamData[patchIndex * 2 + 1]))
-        emomusicPredictions.push(Number(emomusicData[patchIndex * 2 + 1]))
-      }
-    } finally {
-      disposeOnnxValues([inputTensor])
-      disposeOnnxValues(embeddingOutputs)
-      disposeOnnxValues(deamOutputs)
-      disposeOnnxValues(emomusicOutputs)
-    }
-  }
-  return { deam: deamPredictions, emomusic: emomusicPredictions }
-}
-
-const percentileNumber = (values: readonly number[], ratio: number) => {
-  const sorted = values.filter(Number.isFinite).sort((left, right) => left - right)
+const percentileOfSorted = (sorted: readonly number[], ratio: number) => {
   if (sorted.length === 0) return 0
   return sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(ratio * sorted.length)))]
 }
 
+const percentileNumber = (values: readonly number[], ratio: number) =>
+  percentileOfSorted(sortedFinite(values), ratio)
+
 const clampScore = (value: number) => normalizeSongEnergyScore(value) ?? 0
 
-export const normalizeSongEnergyBeatGrid = (
-  bpmValue: unknown,
-  firstBeatMsValue: unknown
-): { bpm: number; firstBeatMs: number } | null => {
-  const bpm = Number(bpmValue)
-  const firstBeatMs = Number(firstBeatMsValue)
-  if (!Number.isFinite(bpm) || bpm <= 0 || !Number.isFinite(firstBeatMs)) return null
-  const beatIntervalMs = 60_000 / bpm
-  if (!Number.isFinite(beatIntervalMs) || beatIntervalMs <= 0) return null
-  const projectedFirstBeatMs =
-    firstBeatMs < 0
-      ? firstBeatMs + Math.ceil(-firstBeatMs / beatIntervalMs) * beatIntervalMs
-      : firstBeatMs
-  return {
-    bpm: Number(bpm.toFixed(6)),
-    firstBeatMs: Number(Math.max(0, projectedFirstBeatMs).toFixed(3))
-  }
-}
+export const scoreSongEnergyLowFrequency = (frameRatios: readonly number[]) =>
+  clampScore(percentileNumber(frameRatios, 0.6) * 135)
 
 export const normalizeRhythmicFluxScore = (value: unknown) => {
   const flux = Number(value)
   if (!Number.isFinite(flux) || flux <= 0) return 0
   return clampScore((1 - Math.exp(-flux / RHYTHMIC_FLUX_REFERENCE)) * 100)
-}
-
-type SongEnergyBeatValue = {
-  beatIndex: number
-  rms: number
-  low: number
-}
-
-const buildSongEnergyBeatValues = (params: {
-  frameRms: readonly number[]
-  lowBandRatios: readonly number[]
-  bpm?: number
-  firstBeatMs?: number
-}): SongEnergyBeatValue[] | null => {
-  const bpm = Number(params.bpm)
-  if (!Number.isFinite(bpm) || bpm <= 0 || params.frameRms.length <= 0) return null
-  const beatSeconds = 60 / bpm
-  const firstBeatSeconds = Math.max(0, Number(params.firstBeatMs || 0) / 1000)
-  const beatBuckets = new Map<number, { rms: number; low: number; count: number }>()
-  for (let frameIndex = 0; frameIndex < params.frameRms.length; frameIndex += 1) {
-    const frameSeconds = (frameIndex * FRAME_HOP_SIZE) / SONG_ENERGY_MODEL_SAMPLE_RATE
-    const beatIndex = Math.floor((frameSeconds - firstBeatSeconds) / beatSeconds)
-    if (beatIndex < 0) continue
-    const bucket = beatBuckets.get(beatIndex) || { rms: 0, low: 0, count: 0 }
-    bucket.rms += params.frameRms[frameIndex]
-    bucket.low += params.lowBandRatios[frameIndex]
-    bucket.count += 1
-    beatBuckets.set(beatIndex, bucket)
-  }
-  const beatValues = Array.from(beatBuckets.entries())
-    .sort(([left], [right]) => left - right)
-    .map(([beatIndex, bucket]) => ({
-      beatIndex,
-      rms: bucket.rms / Math.max(1, bucket.count),
-      low: bucket.low / Math.max(1, bucket.count)
-    }))
-  return beatValues.length >= 32 ? beatValues : null
-}
-
-export type SongEnergyBeatLine = {
-  sec: number
-  beatOrdinal: number
-}
-
-/**
- * Dynamic 网格：按完整 audio 拍线（ordinal）分桶，而不是用单一 BPM 反推节拍序号。
- * 帧时间单调递增，因此游标只需单向推进。
- */
-export const buildSongEnergyBeatValuesFromLines = (params: {
-  frameRms: readonly number[]
-  lowBandRatios: readonly number[]
-  beatLines: readonly SongEnergyBeatLine[]
-}): SongEnergyBeatValue[] | null => {
-  const beatLines = params.beatLines
-  if (beatLines.length < 2) return null
-  if (params.frameRms.length <= 0 || params.lowBandRatios.length !== params.frameRms.length) {
-    return null
-  }
-  const beatBuckets = new Map<number, { rms: number; low: number; count: number }>()
-  let cursor = 0
-  for (let frameIndex = 0; frameIndex < params.frameRms.length; frameIndex += 1) {
-    const frameSeconds = (frameIndex * FRAME_HOP_SIZE) / SONG_ENERGY_MODEL_SAMPLE_RATE
-    if (frameSeconds < beatLines[0].sec) continue
-    while (cursor + 1 < beatLines.length && beatLines[cursor + 1].sec <= frameSeconds) {
-      cursor += 1
-    }
-    const beatOrdinal = beatLines[cursor].beatOrdinal
-    const bucket = beatBuckets.get(beatOrdinal) || { rms: 0, low: 0, count: 0 }
-    bucket.rms += params.frameRms[frameIndex]
-    bucket.low += params.lowBandRatios[frameIndex]
-    bucket.count += 1
-    beatBuckets.set(beatOrdinal, bucket)
-  }
-  const beatValues = Array.from(beatBuckets.entries())
-    .sort(([left], [right]) => left - right)
-    .map(([beatIndex, bucket]) => ({
-      beatIndex,
-      rms: bucket.rms / Math.max(1, bucket.count),
-      low: bucket.low / Math.max(1, bucket.count)
-    }))
-  return beatValues.length >= 32 ? beatValues : null
-}
-
-export const buildSongEnergyBeatLinesFromMap = (
-  beatGridMapAudio: unknown,
-  durationAudioSec: number
-): SongEnergyBeatLine[] | null => {
-  const map = normalizeSongBeatGridMapV2(beatGridMapAudio, { allowSingleClip: true })
-  if (!map || !Number.isFinite(durationAudioSec) || durationAudioSec <= 0) return null
-  const runtime = createSongBeatGridRuntimeV2(map, durationAudioSec)
-  if (!runtime) return null
-  const beatLines = runtime.lines.map((line) => ({ sec: line.sec, beatOrdinal: line.beatOrdinal }))
-  return beatLines.length >= 2 ? beatLines : null
-}
-
-export const resolveSongEnergyMapBpm = (beatGridMapAudio: unknown): number | undefined => {
-  const map: SongBeatGridMapV2 | null = normalizeSongBeatGridMapV2(beatGridMapAudio, {
-    allowSingleClip: true
-  })
-  if (!map) return undefined
-  const values = map.clips.map((clip) => clip.bpm).filter((bpm) => Number.isFinite(bpm) && bpm > 0)
-  if (!values.length) return undefined
-  return values.sort((left, right) => left - right)[Math.floor(values.length / 2)]
 }
 
 const summarizeBeatPhraseTransitions = (params: {
@@ -520,9 +283,10 @@ const summarizeBeatPhraseTransitions = (params: {
   if (phrases.length < 2) return null
 
   const phraseRms = phrases.map((phrase) => phrase.rms)
-  const typicalRms = Math.max(1e-5, percentileNumber(phraseRms, 0.5))
-  const lowBoundary = percentileNumber(phraseRms, 0.35)
-  const highBoundary = percentileNumber(phraseRms, 0.65)
+  const sortedPhraseRms = sortedFinite(phraseRms)
+  const typicalRms = Math.max(1e-5, percentileOfSorted(sortedPhraseRms, 0.5))
+  const lowBoundary = percentileOfSorted(sortedPhraseRms, 0.35)
+  const highBoundary = percentileOfSorted(sortedPhraseRms, 0.65)
   let strongestDrop = 0
   let strongestBreakdown = 0
   for (let index = 1; index < phrases.length; index += 1) {
@@ -565,6 +329,8 @@ export type SongEnergyTemporalSummary = {
   breakdownScore: number
   mainSectionScore: number
   highEnergyCoverageScore: number
+  coverageForTotal: number
+  drivingForTotal: number
   drivingScore: number
   structureEvidenceScore: number
   dropCount: number
@@ -595,7 +361,8 @@ const summarizeSegmentRole = (params: {
 }
 
 export const summarizeSongEnergyTemporalSegments = (
-  segments: readonly SongEnergyTemporalSegment[]
+  segments: readonly SongEnergyTemporalSegment[],
+  interpolateCoverage = false
 ): SongEnergyTemporalSummary | null => {
   const validSegments = segments.filter(
     (segment) =>
@@ -611,16 +378,15 @@ export const summarizeSongEnergyTemporalSegments = (
   )
   if (validSegments.length <= 0) return null
 
-  const scores = validSegments.map((segment) =>
-    clampScore(
-      segment.modelScore * 0.68 +
-        segment.activityScore * 0.2 +
-        segment.rhythmicScore * 0.08 +
-        segment.lowFrequencyScore * 0.04
-    )
-  )
-  const lowBoundary = Math.min(100, percentileNumber(scores, 0.35) + 4)
-  const highBoundary = Math.max(0, percentileNumber(scores, 0.65) - 4)
+  const segmentScore = (segment: SongEnergyTemporalSegment) =>
+    segment.modelScore * 0.68 +
+    segment.activityScore * 0.2 +
+    segment.rhythmicScore * 0.08 +
+    segment.lowFrequencyScore * 0.04
+  const scores = validSegments.map((segment) => clampScore(segmentScore(segment)))
+  const sortedScores = sortedFinite(scores)
+  const lowBoundary = Math.min(100, percentileOfSorted(sortedScores, 0.35) + 4)
+  const highBoundary = Math.max(0, percentileOfSorted(sortedScores, 0.65) - 4)
   const edgeCount =
     validSegments.length >= 4
       ? Math.max(1, Math.floor(validSegments.length * SEGMENT_EDGE_RATIO))
@@ -628,8 +394,10 @@ export const summarizeSongEnergyTemporalSegments = (
   const coreStart = edgeCount
   const coreEnd = Math.max(coreStart + 1, validSegments.length - edgeCount)
   const coreScores = scores.slice(coreStart, coreEnd)
-  const coreMedian = percentileNumber(coreScores, 0.5)
-  const upperScores = coreScores.filter((score) => score >= percentileNumber(coreScores, 0.55))
+  const sortedCore = sortedFinite(coreScores)
+  const coreMedian = percentileOfSorted(sortedCore, 0.5)
+  const upperCutoff = percentileOfSorted(sortedCore, 0.55)
+  const upperScores = coreScores.filter((score) => score >= upperCutoff)
   const upperMean = mean(upperScores.length > 0 ? upperScores : coreScores)
   const sustainedWindow = Math.min(3, coreScores.length)
   let sustainedScore = 0
@@ -639,16 +407,29 @@ export const summarizeSongEnergyTemporalSegments = (
       mean(coreScores.slice(index, index + sustainedWindow))
     )
   }
-  const peakScore = percentileNumber(coreScores, 0.9)
-  const rangeScore = clampScore(
-    ((percentileNumber(coreScores, 0.9) - percentileNumber(coreScores, 0.1)) / 65) * 100
-  )
-  const highEnergyThreshold = Math.max(55, coreMedian + 5)
-  const highEnergyCoverageScore = clampScore(
-    (coreScores.filter((score) => score >= highEnergyThreshold).length /
-      Math.max(1, coreScores.length)) *
-      220
-  )
+  const peakScore = percentileOfSorted(sortedCore, 0.9)
+  const rangeScore = clampScore(((peakScore - percentileOfSorted(sortedCore, 0.1)) / 65) * 100)
+  let coreSeconds = 0
+  let highEnergySeconds = 0
+  let fractionalSeconds = 0
+  for (let index = coreStart; index < coreEnd; index += 1) {
+    const segment = validSegments[index]
+    const seconds = segment.endSeconds - segment.startSeconds
+    coreSeconds += seconds
+    if (scores[index] >= HIGH_ENERGY_SCORE_THRESHOLD) highEnergySeconds += seconds
+    if (interpolateCoverage) {
+      // The hard threshold on the rounded score lies at 54.5 on the continuous scale.
+      const fraction = Math.min(
+        1,
+        Math.max(0, segmentScore(segment) - (HIGH_ENERGY_SCORE_THRESHOLD - 1))
+      )
+      fractionalSeconds += seconds * fraction
+    }
+  }
+  const highEnergyCoverageScore = clampScore((highEnergySeconds / coreSeconds) * 100)
+  const coverageForTotal = interpolateCoverage
+    ? (100 * fractionalSeconds) / coreSeconds
+    : highEnergyCoverageScore
 
   const curve: SongEnergyCurvePoint[] = validSegments.map((segment, index) => {
     const previousScore = scores[Math.max(0, index - 1)]
@@ -712,17 +493,17 @@ export const summarizeSongEnergyTemporalSegments = (
     .slice(1)
     .map((score, index) => score - scores[index])
     .filter((slope) => slope > 0)
-  const drivingScore = clampScore(
-    sustainedScore * 0.35 +
-      highEnergyCoverageScore * 0.35 +
-      mean([...positiveSlopes].sort((left, right) => right - left).slice(0, 3)) * 1.8
-  )
+  const slopeContribution =
+    mean(positiveSlopes.sort((left, right) => right - left).slice(0, 3)) * 1.8
+  const drivingWithCoverage = (coverage: number) =>
+    clampScore(sustainedScore * 0.35 + coverage * 0.35 + slopeContribution)
+  const drivingScore = drivingWithCoverage(highEnergyCoverageScore)
   const structureEvidenceScore = clampScore(mean(evidenceStrengths) * 2.5)
   const representativeScore = clampScore(
     coreMedian * (0.42 - dynamicWeight * 0.12) +
       upperMean * (0.34 + dynamicWeight * 0.18) +
       sustainedScore * 0.24 +
-      Math.min(12, highEnergyCoverageScore * 0.08)
+      Math.min(12, coverageForTotal * 0.08)
   )
   const confidence = clampScore(
     Math.min(100, validSegments.length * 8) -
@@ -739,6 +520,8 @@ export const summarizeSongEnergyTemporalSegments = (
     breakdownScore,
     mainSectionScore: upperMean,
     highEnergyCoverageScore,
+    coverageForTotal,
+    drivingForTotal: interpolateCoverage ? drivingWithCoverage(coverageForTotal) : drivingScore,
     drivingScore,
     structureEvidenceScore,
     dropCount: dropStrengths.length,
@@ -769,12 +552,14 @@ export const buildSongEnergyTemporalSegments = (params: {
       : SEGMENT_SECONDS
   const firstBeatSeconds = Math.max(0, Number(params.firstBeatMs || 0) / 1000)
   const segmentStart = firstBeatSeconds > 0.5 ? 0 : firstBeatSeconds
-  const rmsLow = percentileNumber(params.frameRms, 0.1)
-  const rmsHigh = Math.max(rmsLow + 1e-5, percentileNumber(params.frameRms, 0.9))
-  const fluxLow = percentileNumber(params.frameFlux, 0.2)
-  const fluxHigh = Math.max(fluxLow + 1e-5, percentileNumber(params.frameFlux, 0.9))
-  const lowBandLow = percentileNumber(params.lowBandRatios, 0.2)
-  const lowBandHigh = Math.max(lowBandLow + 1e-5, percentileNumber(params.lowBandRatios, 0.85))
+  const bounds = (values: readonly number[], low: number, high: number) => {
+    const sorted = sortedFinite(values)
+    const floor = percentileOfSorted(sorted, low)
+    return [floor, Math.max(floor + 1e-5, percentileOfSorted(sorted, high))] as const
+  }
+  const [rmsLow, rmsHigh] = bounds(params.frameRms, 0.1, 0.9)
+  const [fluxLow, fluxHigh] = bounds(params.frameFlux, 0.2, 0.9)
+  const [lowBandLow, lowBandHigh] = bounds(params.lowBandRatios, 0.2, 0.85)
   const segments: SongEnergyTemporalSegment[] = []
   const appendSegment = (startSeconds: number, endSeconds: number) => {
     const modelValues: number[] = []
@@ -835,14 +620,60 @@ export const buildSongEnergyTemporalSegments = (params: {
   return segments
 }
 
-const summarizeAcousticEnergy = (params: {
-  samples: Float32Array
-  frames: Float32Array
-  frameCount: number
-  bpm?: number
-  firstBeatMs?: number
-  beatLines?: readonly SongEnergyBeatLine[]
-}) => {
+const scoreAcousticDancefloor = (
+  {
+    danceabilityScore,
+    rhythmicScore,
+    dropScore
+  }: {
+    danceabilityScore: number
+    rhythmicScore: number
+    dropScore: number
+  },
+  lowFrequencyScore: number
+) =>
+  clampScore(
+    danceabilityScore * 0.5 + rhythmicScore * 0.2 + lowFrequencyScore * 0.2 + dropScore * 0.1
+  )
+
+export const getSongDanceabilityBpmFit = (bpm?: number) => {
+  const bpmValue = Number(bpm)
+  return Number.isFinite(bpmValue) && bpmValue > 0
+    ? clampScore(
+        bpmValue >= 85 && bpmValue <= 175
+          ? 100
+          : bpmValue < 85
+            ? 55 + ((bpmValue - 60) / 25) * 45
+            : 100 - ((bpmValue - 175) / 35) * 45
+      )
+    : 50
+}
+
+export const scoreSongDanceability = (
+  bpmFit: number,
+  rhythmicScore: number,
+  activeRatio: number,
+  phraseStability: number
+) =>
+  clampScore(bpmFit * 0.25 + rhythmicScore * 0.4 + activeRatio * 100 * 0.2 + phraseStability * 0.15)
+
+const getOctaveAwareDanceabilityBpmFit = (bpm?: number) => {
+  if (bpm === undefined || !Number.isFinite(bpm) || bpm <= 0) return getSongDanceabilityBpmFit(bpm)
+  return Math.max(...[bpm / 2, bpm, bpm * 2].map(getSongDanceabilityBpmFit))
+}
+
+export const summarizeAcousticEnergy = (
+  params: {
+    samples: Float32Array
+    frames: Float32Array
+    frameCount: number
+    bpm?: number
+    firstBeatMs?: number
+    beatLines?: readonly SongEnergyBeatLine[]
+    kickDriveScore?: number
+  },
+  bpmFit = getOctaveAwareDanceabilityBpmFit(params.bpm)
+) => {
   const frameRms: number[] = []
   const frameFlux: number[] = []
   const lowBandRatios: number[] = []
@@ -870,24 +701,15 @@ const summarizeAcousticEnergy = (params: {
     frameFlux.push(melFlux / Math.max(1, totalMelEnergy))
     lowBandRatios.push(lowMelEnergy / Math.max(1, totalMelEnergy))
   }
-  const rmsFloor = percentileNumber(frameRms, 0.2)
-  const rmsCeiling = Math.max(rmsFloor + 1e-5, percentileNumber(frameRms, 0.9))
+  const sortedRms = sortedFinite(frameRms)
+  const rmsFloor = percentileOfSorted(sortedRms, 0.2)
+  const rmsP90 = percentileOfSorted(sortedRms, 0.9)
+  const rmsCeiling = Math.max(rmsFloor + 1e-5, rmsP90)
   const activeRatio =
     frameRms.filter((value) => value >= rmsFloor + (rmsCeiling - rmsFloor) * 0.25).length /
     Math.max(1, frameRms.length)
   const rhythmicScore = normalizeRhythmicFluxScore(percentileNumber(frameFlux, 0.8))
-  const lowFrequencyScore = clampScore(percentileNumber(lowBandRatios, 0.6) * 135)
-  const bpmValue = Number(params.bpm)
-  const bpmFit =
-    Number.isFinite(bpmValue) && bpmValue > 0
-      ? clampScore(
-          bpmValue >= 85 && bpmValue <= 175
-            ? 100
-            : bpmValue < 85
-              ? 55 + ((bpmValue - 60) / 25) * 45
-              : 100 - ((bpmValue - 175) / 35) * 45
-        )
-      : 50
+  const lowFrequencyScore = params.kickDriveScore ?? scoreSongEnergyLowFrequency(lowBandRatios)
   const beatValues =
     params.beatLines && params.beatLines.length >= 2
       ? buildSongEnergyBeatValuesFromLines({ frameRms, lowBandRatios, beatLines: params.beatLines })
@@ -907,11 +729,12 @@ const summarizeAcousticEnergy = (params: {
       beatPhraseScales.reduce((sum, value, index) => sum + (value?.[key] ?? 0) * weights[index], 0)
     )
   }
-  const danceabilityScore = clampScore(
-    bpmFit * 0.25 +
-      rhythmicScore * 0.4 +
-      activeRatio * 100 * 0.2 +
-      (beatPhrase?.phraseStability ?? 50) * 0.15
+  const phraseStability = beatPhrase?.phraseStability ?? 50
+  const danceabilityScore = scoreSongDanceability(
+    bpmFit,
+    rhythmicScore,
+    activeRatio,
+    phraseStability
   )
   const rollingWindow = Math.max(
     1,
@@ -924,26 +747,20 @@ const summarizeAcousticEnergy = (params: {
     if (index >= rollingWindow) rollingSum -= frameRms[index - rollingWindow]
     if (index >= rollingWindow - 1) maxRolling = Math.max(maxRolling, rollingSum / rollingWindow)
   }
-  const typicalRms = Math.max(1e-5, percentileNumber(frameRms, 0.5))
+  const typicalRms = Math.max(1e-5, percentileOfSorted(sortedRms, 0.5))
   const dropScore = beatPhrase
     ? clampScore(
         weightedBeatPhrase('dropScore') * 0.75 +
           clampScore(((maxRolling / typicalRms - 1) / 2.5) * 100) * 0.25
       )
     : clampScore(((maxRolling / typicalRms - 1) / 2.5) * 100)
+  const rmsContrast = clampScore(((rmsP90 - rmsFloor) / typicalRms) * 35)
   const breakdownScore = beatPhrase
-    ? clampScore(
-        weightedBeatPhrase('breakdownScore') * 0.75 +
-          clampScore(
-            ((percentileNumber(frameRms, 0.9) - percentileNumber(frameRms, 0.2)) / typicalRms) * 35
-          ) *
-            0.25
-      )
-    : clampScore(
-        ((percentileNumber(frameRms, 0.9) - percentileNumber(frameRms, 0.2)) / typicalRms) * 35
-      )
-  const dancefloorScore = clampScore(
-    danceabilityScore * 0.5 + rhythmicScore * 0.2 + lowFrequencyScore * 0.2 + dropScore * 0.1
+    ? clampScore(weightedBeatPhrase('breakdownScore') * 0.75 + rmsContrast * 0.25)
+    : rmsContrast
+  const dancefloorScore = scoreAcousticDancefloor(
+    { danceabilityScore, rhythmicScore, dropScore },
+    lowFrequencyScore
   )
   return {
     danceabilityScore,
@@ -952,13 +769,32 @@ const summarizeAcousticEnergy = (params: {
     breakdownScore,
     rhythmicScore,
     activeRatio,
+    phraseStability,
     frameRms,
     frameFlux,
-    lowBandRatios
+    lowBandRatios,
+    lowFrequencyScore
   }
 }
 
-export const analyzeSongEnergyWithModel = async (params: {
+export type ShortClipEnergyEvidence = {
+  unroundedScore: number
+  frameRms: readonly number[]
+  possiblePatches: number
+  activePatches: number
+  windowPatches: number
+  typicalScore: number
+}
+
+export type SongEnergyScoreContributions = {
+  structural: number
+  sustained: number
+  dancefloor: number
+  rhythmic: number
+  driving: number
+}
+
+type SongEnergyModelInput = {
   pcmData: ArrayBuffer | ArrayBufferView
   sampleRate: number
   channels: number
@@ -967,7 +803,18 @@ export const analyzeSongEnergyWithModel = async (params: {
   /** Dynamic：完整 audio 坐标网格；提供时会以其拍线 ordinal 分桶与切窗。 */
   beatGridMapAudio?: SongBeatGridMapV2
   onDiagnosticPhase?: (phase: string) => void
-}): Promise<SongEnergyModelResult | null> => {
+  onLowFrequencyEvidence?: (frameRatios: readonly number[], score: number) => void
+  onKickDriveEvidence?: (drive: SongEnergyKickDrive) => void
+  onScoreContributions?: (contributions: SongEnergyScoreContributions) => void
+  onShortClipEvidence?: (evidence: ShortClipEnergyEvidence) => void
+}
+
+const analyzeSongEnergy = async (
+  params: SongEnergyModelInput,
+  version: 12 | 14 | 15 | typeof CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  normalizeInput: (raw: Float32Array) => { samples: Float32Array } = normalizeEnergyInputLevel,
+  interpolateCoverage = false
+): Promise<SongEnergyModelResult | null> => {
   if (
     params.sampleRate !== SONG_ENERGY_MODEL_SAMPLE_RATE ||
     params.channels !== SONG_ENERGY_MODEL_CHANNELS
@@ -976,7 +823,7 @@ export const analyzeSongEnergyWithModel = async (params: {
   }
   const rawSamples = toFloat32Samples(params.pcmData)
   params.onDiagnosticPhase?.('energy:normalize-input')
-  const { samples } = normalizeEnergyInputLevel(rawSamples)
+  const { samples } = normalizeInput(rawSamples)
   if (samples.length < SONG_ENERGY_MODEL_SAMPLE_RATE * 3) return null
   const durationAudioSec = samples.length / SONG_ENERGY_MODEL_SAMPLE_RATE
   const dynamicBeatLines = params.beatGridMapAudio
@@ -987,25 +834,61 @@ export const analyzeSongEnergyWithModel = async (params: {
     throw new Error('dynamic song energy requires a full-length beat grid and decoded audio')
   }
   const beatLines = dynamicBeatLines ?? undefined
+  const fixedKickGrid =
+    version === 12 || beatLines ? null : normalizeSongEnergyBeatGrid(params.bpm, params.firstBeatMs)
+  if (version !== 12 && !beatLines && !fixedKickGrid) return null
   const effectiveBpm = params.beatGridMapAudio
     ? resolveSongEnergyMapBpm(params.beatGridMapAudio)
     : params.bpm
+  const patchStarts = collectActivePatchStarts(samples, getSongEnergyMelFrameCount(samples.length))
+  if (patchStarts.length <= 0) return null
   params.onDiagnosticPhase?.('energy:mel-frames')
   const { frames, frameCount } = buildSongEnergyMelFrames(samples)
-  const patchStarts = collectActivePatchStarts(samples, frameCount)
-  if (patchStarts.length <= 0) return null
   const predictions = await runArousalInference(frames, patchStarts, params.onDiagnosticPhase)
   const analysis = summarizeSongEnergyPredictions({ ...predictions, patchStarts })
   if (!analysis) return null
+  let kickDriveScore: number | undefined
+  let grooveScore: number | undefined
+  if (version !== 12) {
+    params.onDiagnosticPhase?.('energy:kick-drive')
+    const beatTimes = beatLines
+      ? beatLines.map((line) => line.sec)
+      : fixedKickGrid
+        ? buildFixedSongEnergyBeatTimes(fixedKickGrid, durationAudioSec)
+        : []
+    const mel = { frames, frameCount }
+    const aligned =
+      beatTimes.length > SONG_GROOVE_WINDOW_BEATS
+        ? buildAlignedSongGrooveBeats(mel, beatTimes)
+        : null
+    grooveScore = aligned ? summarizeAlignedSongGroove(aligned) : undefined
+    let kick: SongEnergyKickDrive | null
+    if (version === 14) {
+      kick = analyzeSongEnergyKickDrive(rawSamples, beatTimes)
+    } else {
+      const pattern = prepareConditionalKickPattern(rawSamples, beatTimes)
+      kick =
+        version >= 16 && pattern && aligned
+          ? scoreWeakKickGroove(pattern, mel, aligned.beatTimes, aligned.cells)
+          : (pattern?.relaxed ?? null)
+    }
+    kickDriveScore = kick?.score ?? 0
+    if (kick) params.onKickDriveEvidence?.(kick)
+  }
   params.onDiagnosticPhase?.('energy:summarize-acoustics')
-  const acoustic = summarizeAcousticEnergy({
-    samples,
-    frames,
-    frameCount,
-    bpm: effectiveBpm,
-    firstBeatMs: params.firstBeatMs,
-    beatLines
-  })
+  const acoustic = summarizeAcousticEnergy(
+    {
+      samples,
+      frames,
+      frameCount,
+      bpm: effectiveBpm,
+      firstBeatMs: params.firstBeatMs,
+      beatLines,
+      kickDriveScore
+    },
+    version === 12 ? getSongDanceabilityBpmFit(effectiveBpm) : undefined
+  )
+  params.onLowFrequencyEvidence?.(acoustic.lowBandRatios, acoustic.lowFrequencyScore)
   const ensembleScores = predictions.deam.map((value, index) =>
     arousalToScore((value + predictions.emomusic[index]) / 2)
   )
@@ -1019,7 +902,8 @@ export const analyzeSongEnergyWithModel = async (params: {
       bpm: effectiveBpm,
       firstBeatMs: params.firstBeatMs,
       beatLines
-    })
+    }),
+    interpolateCoverage
   )
   const sustainedEnergy = analysis.sustainedScore
   const structuralScore = temporal?.representativeScore ?? sustainedEnergy
@@ -1029,19 +913,39 @@ export const analyzeSongEnergyWithModel = async (params: {
   const breakdownScore = temporal
     ? clampScore(temporal.breakdownScore * 0.7 + acoustic.breakdownScore * 0.3)
     : acoustic.breakdownScore
-  const dancefloorScore = clampScore(
-    acoustic.dancefloorScore * 0.85 +
-      dropScore * 0.1 +
-      (temporal?.highEnergyCoverageScore ?? 50) * 0.05
-  )
-  const drivingScore = temporal?.drivingScore ?? acoustic.dancefloorScore
-  const combinedScore = clampScore(
-    structuralScore * 0.42 +
-      sustainedEnergy * 0.28 +
-      dancefloorScore * 0.2 +
-      acoustic.rhythmicScore * 0.05 +
-      drivingScore * 0.05
-  )
+  const dancefloorWithCoverage = (coverage: number) =>
+    clampScore(acoustic.dancefloorScore * 0.85 + dropScore * 0.1 + coverage * 0.05)
+  const dancefloorScore = dancefloorWithCoverage(temporal?.highEnergyCoverageScore ?? 50)
+  const dancefloorForTotal =
+    interpolateCoverage && temporal
+      ? dancefloorWithCoverage(temporal.coverageForTotal)
+      : dancefloorScore
+  // Keep the v12 driving estimate when no sections can be scored, so the new signal enters only
+  // through the 20% acoustic term × 85% dancefloor blend × 20% final score.
+  const drivingScore =
+    temporal?.drivingForTotal ??
+    (kickDriveScore === undefined
+      ? acoustic.dancefloorScore
+      : scoreAcousticDancefloor(acoustic, scoreSongEnergyLowFrequency(acoustic.lowBandRatios)))
+  const structural = structuralScore * 0.42
+  const sustained = sustainedEnergy * 0.28
+  const dancefloor = dancefloorForTotal * 0.2
+  const rhythmic = acoustic.rhythmicScore * 0.05
+  const driving = drivingScore * 0.05
+  const unroundedScore = structural + sustained + dancefloor + rhythmic + driving
+  const combinedScore = clampScore(unroundedScore)
+  params.onScoreContributions?.({ structural, sustained, dancefloor, rhythmic, driving })
+  params.onShortClipEvidence?.({
+    unroundedScore,
+    frameRms: acoustic.frameRms,
+    possiblePatches: Math.max(
+      0,
+      1 + Math.floor((frameCount - PATCH_FRAME_COUNT) / PATCH_HOP_FRAMES)
+    ),
+    activePatches: patchStarts.length,
+    windowPatches: SUSTAINED_WINDOW_PATCHES,
+    typicalScore: Math.min(analysis.averageScore, analysis.medianScore)
+  })
   const combinedConfidence = clampScore(
     analysis.confidence * 0.65 +
       acoustic.activeRatio * 100 * 0.15 +
@@ -1051,8 +955,8 @@ export const analyzeSongEnergyWithModel = async (params: {
   )
   const enrichedAnalysis: SongEnergyAnalysisV5 = {
     ...analysis,
-    version: 11,
-    model: 'musicnn-deam-emomusic-structure-v11',
+    version,
+    model: SONG_ENERGY_MODELS[version],
     sustainedScore: combinedScore,
     confidence: combinedConfidence,
     danceabilityScore: acoustic.danceabilityScore,
@@ -1060,6 +964,8 @@ export const analyzeSongEnergyWithModel = async (params: {
     dropScore,
     breakdownScore,
     rhythmicScore: acoustic.rhythmicScore,
+    ...(version >= 14 ? { grooveAlgorithmVersion: CURRENT_SONG_GROOVE_ALGORITHM_VERSION } : {}),
+    ...(grooveScore === undefined ? {} : { grooveScore }),
     ...(temporal
       ? {
           peakScore: clampScore(analysis.peakScore * 0.65 + temporal.peakScore * 0.35),
@@ -1079,3 +985,23 @@ export const analyzeSongEnergyWithModel = async (params: {
     analysis: enrichedAnalysis
   }
 }
+
+export const analyzeSongEnergyWithModel = (params: SongEnergyModelInput) =>
+  analyzeSongEnergy(params, CURRENT_SONG_ENERGY_ALGORITHM_VERSION)
+
+export const analyzeSongEnergyV15ForBenchmark = (params: SongEnergyModelInput) =>
+  analyzeSongEnergy(params, 15)
+
+export const analyzeSongEnergyV14ForBenchmark = (params: SongEnergyModelInput) =>
+  analyzeSongEnergy(params, 14)
+
+export const scoreSongEnergyCoverageForBenchmark = async (params: SongEnergyModelInput) =>
+  (await analyzeSongEnergy(params, 14, normalizeEnergyInputLevel, true))?.energyScore ?? null
+
+export const analyzeSongEnergyV12ForBenchmark = (params: SongEnergyModelInput) =>
+  analyzeSongEnergy(params, 12)
+
+export const analyzeSongEnergyLevelForBenchmark = (
+  params: SongEnergyModelInput,
+  normalizeInput: (raw: Float32Array) => { samples: Float32Array }
+) => analyzeSongEnergy(params, 14, normalizeInput)

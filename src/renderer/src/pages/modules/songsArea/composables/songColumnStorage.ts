@@ -162,6 +162,12 @@ const buildSongsAreaBaseColumns = (
       filterType: isMixtape ? undefined : 'number'
     },
     {
+      columnName: 'columns.groove',
+      key: 'grooveScore',
+      show: true,
+      filterType: isMixtape ? undefined : 'number'
+    },
+    {
       columnName: 'columns.rhythmicEnergy',
       key: 'rhythmicScore',
       show: true,

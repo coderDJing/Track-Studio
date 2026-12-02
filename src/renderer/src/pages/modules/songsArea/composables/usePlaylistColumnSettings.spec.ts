@@ -7,6 +7,10 @@ import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime
 import { usePlaylistViewSettingsStore } from '@renderer/stores/playlistViewSettings'
 import { diffLibraryTreeExecuteFileOperation } from '@renderer/utils/libraryUtils'
 import { useSongsAreaColumns } from './useSongsAreaColumns'
+import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_ENERGY_MODEL
+} from '@shared/songEnergy'
 
 vi.mock('@renderer/components/confirmDialog', () => ({ default: vi.fn() }))
 
@@ -48,7 +52,7 @@ const songs = [
   { filePath: 'two.mp3', title: 'Two', bpm: 130, key: 'B', playlistTrackNumber: 2 }
 ] as ISongInfo[]
 
-const mount = (uuid = 'a', pane: SongsAreaPaneKey = 'single') => {
+const mount = (uuid = 'a', pane: SongsAreaPaneKey = 'single', songRows = songs) => {
   const runtime = useRuntimeStore()
   const state = runtime.songsAreaPanels.panes[pane]
   state.songListUUID = uuid
@@ -58,7 +62,7 @@ const mount = (uuid = 'a', pane: SongsAreaPaneKey = 'single') => {
     useSongsAreaColumns({
       runtime,
       songsAreaState: state,
-      originalSongInfoArr: shallowRef([...songs]),
+      originalSongInfoArr: shallowRef([...songRows]),
       shouldPersistToLocalStorage: () => true
     })
   )!
@@ -94,6 +98,46 @@ afterEach(() => {
 })
 
 describe('playlist list settings', () => {
+  it('sorts by the independent groove column and keeps unscored songs last', () => {
+    const rows: ISongInfo[] = [0, 50, undefined].map((grooveScore, index) => ({
+      ...songs[0],
+      filePath: `fixture-${index}.mp3`,
+      energyScore: 90 - index * 20,
+      energyAnalysis: {
+        version: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+        model: CURRENT_SONG_ENERGY_MODEL,
+        sustainedScore: 65,
+        averageScore: 65,
+        medianScore: 65,
+        peakScore: 80,
+        rangeScore: 20,
+        confidence: 80,
+        patchCount: 10,
+        rhythmicScore: 99 - index,
+        grooveAlgorithmVersion: 1,
+        grooveScore
+      }
+    }))
+    const view = mount('a', 'single', rows)
+    expect(view.col('grooveScore')).toMatchObject({ show: true, filterType: 'number' })
+    view.columns.colMenuClick(view.col('grooveScore'))
+    expect(view.state.songInfoArr.map((song) => song.filePath)).toEqual(
+      rows.map((row) => row.filePath)
+    )
+    view.columns.colMenuClick(view.col('grooveScore'))
+    expect(view.state.songInfoArr.map((song) => song.filePath)).toEqual([
+      'fixture-1.mp3',
+      'fixture-0.mp3',
+      'fixture-2.mp3'
+    ])
+    view.columns.colMenuClick(view.col('energyScore'))
+    expect(view.state.songInfoArr.map((song) => song.filePath)).toEqual([
+      'fixture-2.mp3',
+      'fixture-1.mp3',
+      'fixture-0.mp3'
+    ])
+  })
+
   it('persists independent USB playlist settings separately from local playlists and survives local tree pruning', () => {
     const runtime = useRuntimeStore()
     const state = runtime.songsAreaPanels.panes.left

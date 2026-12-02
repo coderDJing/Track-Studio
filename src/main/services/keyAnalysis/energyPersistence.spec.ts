@@ -1,6 +1,11 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSongBeatGridMapV2FromClips } from '../../../shared/songBeatGridMapV2'
+import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_ENERGY_MODEL,
+  type SongEnergyAnalysisV5
+} from '../../../shared/songEnergy'
 
 const mocks = vi.hoisted(() => ({
   stat: vi.fn(),
@@ -138,9 +143,9 @@ describe('createPersistEnergy', () => {
     })
     const { persistEnergy, updates } = createPersistence()
 
-    const analysis = {
-      version: 11 as const,
-      model: 'musicnn-deam-emomusic-structure-v11' as const,
+    const analysis: SongEnergyAnalysisV5 = {
+      version: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+      model: CURRENT_SONG_ENERGY_MODEL,
       sustainedScore: 66,
       averageScore: 60,
       medianScore: 61,
@@ -149,11 +154,22 @@ describe('createPersistEnergy', () => {
       confidence: 70,
       patchCount: 12
     }
-    await persistEnergy(FILE_PATH, 66, 11, analysis, { sourceGridSignature: map.signature })
-    await persistEnergy(FILE_PATH, 66, 11, analysis, { sourceGridSignature: map.signature })
+    await persistEnergy(FILE_PATH, 66, analysis.version, analysis, {
+      sourceGridSignature: map.signature
+    })
+    await persistEnergy(FILE_PATH, 66, analysis.version, analysis, {
+      sourceGridSignature: map.signature
+    })
 
     expect(mocks.ensureSongCacheEntry).toHaveBeenCalledTimes(1)
     expect(store.get(normalizePath(FILE_PATH))?.info.energySourceGridSignature).toBe(map.signature)
+    expect(store.get(normalizePath(FILE_PATH))?.info.energyAlgorithmVersion).toBe(
+      CURRENT_SONG_ENERGY_ALGORITHM_VERSION
+    )
+    expect(updates[0]).toMatchObject({
+      energyAlgorithmVersion: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+      energyAnalysis: analysis
+    })
     expect(updates).toHaveLength(1)
   })
 

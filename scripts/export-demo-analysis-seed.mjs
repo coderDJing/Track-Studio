@@ -287,7 +287,17 @@ const main = () => {
         songEnergyAlgorithmVersion: requirePositiveInt(
           info.energyAlgorithmVersion,
           'energyAlgorithmVersion'
+        ),
+        songGrooveAlgorithmVersion: requirePositiveInt(
+          info.energyAnalysis?.grooveAlgorithmVersion,
+          'grooveAlgorithmVersion'
         )
+      }
+      if (
+        typeof info.energyAnalysis?.grooveScore !== 'number' ||
+        !Number.isFinite(info.energyAnalysis.grooveScore)
+      ) {
+        throw new Error(`示例曲 ${track.fileName} 缺少律动分数`)
       }
       if (!seedVersions) {
         seedVersions = versions

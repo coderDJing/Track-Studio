@@ -8,6 +8,7 @@ import { resolveFilePathInput, resolveListRootInput } from '../libraryCacheDb/pa
 import { enqueueKeyAnalysisList } from './keyAnalysisQueue'
 import { scanSongList } from './scanSongs'
 import type { ISongInfo } from '../../types/globals'
+import { CURRENT_SONG_GROOVE_ALGORITHM_VERSION } from '../../shared/songEnergy'
 
 const DEMO_PLAYLISTS = [
   {
@@ -61,6 +62,10 @@ const isSongInfoComplete = (info: ISongInfo | null): boolean => {
   if (typeof info.key !== 'string' || info.key.trim() === '') return false
   if (!info.beatGridMap) return false
   if (typeof info.energyScore !== 'number' || !Number.isFinite(info.energyScore)) return false
+  if (info.energyAnalysis?.grooveAlgorithmVersion !== CURRENT_SONG_GROOVE_ALGORITHM_VERSION) {
+    return false
+  }
+  if (!Number.isFinite(info.energyAnalysis.grooveScore)) return false
   return !!info.songStructure
 }
 

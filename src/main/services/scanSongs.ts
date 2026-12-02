@@ -129,7 +129,10 @@ type CachedGridInfo = Pick<
 > & {
   beatThisWindowCount?: unknown
 }
-type CachedEnergyInfo = Pick<ISongInfo, 'energyScore' | 'energyAlgorithmVersion' | 'energyAnalysis'>
+type CachedEnergyInfo = Pick<
+  ISongInfo,
+  'energyScore' | 'energyAlgorithmVersion' | 'energyAnalysis' | 'energySourceGridSignature'
+>
 const hasCurrentKeyAnalysis = (info: CachedKeyInfo | null | undefined) =>
   hasUsableKeyAnalysis(info) && shouldAcceptKeyAnalysisCacheVersion(info)
 const hasCompleteGrid = (info: CachedGridInfo | null | undefined) =>
@@ -269,17 +272,23 @@ const preserveCachedEnergyAnalysisFields = (
   target: ISongInfo,
   cachedInfo?: CachedEnergyInfo | null
 ) => {
-  if (!cachedInfo) return
-  if (
-    !hasUsableSongEnergyAnalysis(cachedInfo) ||
-    (hasUsableSongEnergyAnalysis(target) &&
-      (!hasCurrentSongEnergyAnalysis(cachedInfo) || hasCurrentSongEnergyAnalysis(target)))
-  ) {
-    return
+  if (!cachedInfo || !hasUsableSongEnergyAnalysis(cachedInfo)) return
+  if (hasUsableSongEnergyAnalysis(target)) {
+    if (!hasCurrentSongEnergyAnalysis(cachedInfo)) return
+    if (hasCurrentSongEnergyAnalysis(target)) {
+      const newerGrooveOnSameGrid =
+        cachedInfo.energySourceGridSignature &&
+        cachedInfo.energySourceGridSignature === target.energySourceGridSignature &&
+        cachedInfo.energyScore === target.energyScore &&
+        (cachedInfo.energyAnalysis?.grooveAlgorithmVersion ?? 0) >
+          (target.energyAnalysis?.grooveAlgorithmVersion ?? 0)
+      if (!newerGrooveOnSameGrid) return
+    }
   }
   target.energyScore = cachedInfo.energyScore
   target.energyAlgorithmVersion = cachedInfo.energyAlgorithmVersion
   target.energyAnalysis = cachedInfo.energyAnalysis
+  target.energySourceGridSignature = cachedInfo.energySourceGridSignature
 }
 
 const preserveCachedAnalysisFields = (target: ISongInfo, cachedInfo?: ISongInfo | null) => {

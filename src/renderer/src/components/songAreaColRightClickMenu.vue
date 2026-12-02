@@ -7,24 +7,12 @@ import ContextMenuIcon from './ContextMenuIcon.vue'
 import { t } from '@renderer/utils/translate'
 import { ISongsAreaColumn } from '../../../types/globals'
 import { resolveContextMenuPoint } from '@renderer/utils/contextMenuPosition'
+import { SONG_ENERGY_ANALYSIS_SCORE_KEYS } from '@shared/songEnergy'
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
 const menuRef = ref<HTMLDivElement | null>(null)
 
-const ENERGY_COLUMN_KEYS = new Set([
-  'energyScore',
-  'dancefloorScore',
-  'danceabilityScore',
-  'rhythmicScore',
-  'drivingScore',
-  'mainSectionScore',
-  'highEnergyCoverageScore',
-  'dropScore',
-  'breakdownScore',
-  'peakScore',
-  'rangeScore',
-  'confidence'
-])
+const ENERGY_COLUMN_KEYS = new Set<string>(['energyScore', ...SONG_ENERGY_ANALYSIS_SCORE_KEYS])
 const COMMON_COLUMN_KEYS = new Set([
   'index',
   'cover',

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ISongInfo } from '../../types/globals'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
+import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_ENERGY_MODEL
+} from '../../shared/songEnergy'
 import { prepareFullMetadataCacheInfo, preserveCachedGridAnalysisFields } from './scanSongs'
 import { needsMetadataRetry } from './songMetadataRetry'
 
@@ -91,6 +95,41 @@ describe('preserveCachedGridAnalysisFields', () => {
 })
 
 describe('prepareFullMetadataCacheInfo', () => {
+  it('keeps the newer groove calculation on the same energy source grid', () => {
+    const song: ISongInfo = {
+      ...createSong(),
+      energyScore: 60,
+      energyAlgorithmVersion: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+      energySourceGridSignature: 'A',
+      energyAnalysis: {
+        version: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+        model: CURRENT_SONG_ENERGY_MODEL,
+        sustainedScore: 60,
+        averageScore: 60,
+        medianScore: 60,
+        peakScore: 65,
+        rangeScore: 8,
+        confidence: 80,
+        patchCount: 14,
+        grooveScore: 29,
+        grooveAlgorithmVersion: 1
+      }
+    }
+    const refreshed = {
+      ...song,
+      energyAnalysis: { ...song.energyAnalysis!, grooveScore: 46, grooveAlgorithmVersion: 2 }
+    }
+    expect(prepareFullMetadataCacheInfo(song, refreshed, true).energyAnalysis).toEqual(
+      refreshed.energyAnalysis
+    )
+    expect(prepareFullMetadataCacheInfo(refreshed, song, true).energyAnalysis).toEqual(
+      refreshed.energyAnalysis
+    )
+    expect(
+      prepareFullMetadataCacheInfo(song, { ...refreshed, energySourceGridSignature: 'B' }, true)
+        .energyAnalysis
+    ).toEqual(song.energyAnalysis)
+  })
   it('turns an analysis-only cache entry into a regular cache hit after metadata parsing', () => {
     const cached: ISongInfo = {
       ...createSong(),

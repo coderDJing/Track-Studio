@@ -1,4 +1,7 @@
-import { CURRENT_SONG_ENERGY_ALGORITHM_VERSION } from '../../shared/songEnergy'
+import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_GROOVE_ALGORITHM_VERSION
+} from '../../shared/songEnergy'
 import {
   UNIFIED_DISPLAY_WAVEFORM_CACHE_VERSION,
   UNIFIED_DISPLAY_WAVEFORM_PARAMETER_VERSION
@@ -24,6 +27,7 @@ export type DemoAnalysisSeedVersions = {
   beatGridAlgorithmVersion: number
   keyAnalysisAlgorithmVersion: number
   songEnergyAlgorithmVersion: number
+  songGrooveAlgorithmVersion: number
 }
 
 export const DEMO_ANALYSIS_SEED_META_KEYS = [
@@ -34,7 +38,8 @@ export const DEMO_ANALYSIS_SEED_META_KEYS = [
   'unifiedDisplayWaveformParameterVersion',
   'beatGridAlgorithmVersion',
   'keyAnalysisAlgorithmVersion',
-  'songEnergyAlgorithmVersion'
+  'songEnergyAlgorithmVersion',
+  'songGrooveAlgorithmVersion'
 ] as const satisfies ReadonlyArray<keyof DemoAnalysisSeedVersions>
 
 export const getDemoAnalysisSeedVersions = (): DemoAnalysisSeedVersions => ({
@@ -45,7 +50,8 @@ export const getDemoAnalysisSeedVersions = (): DemoAnalysisSeedVersions => ({
   unifiedDisplayWaveformParameterVersion: UNIFIED_DISPLAY_WAVEFORM_PARAMETER_VERSION,
   beatGridAlgorithmVersion: CURRENT_BEAT_GRID_ALGORITHM_VERSION,
   keyAnalysisAlgorithmVersion: CURRENT_KEY_ANALYSIS_ALGORITHM_VERSION,
-  songEnergyAlgorithmVersion: CURRENT_SONG_ENERGY_ALGORITHM_VERSION
+  songEnergyAlgorithmVersion: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  songGrooveAlgorithmVersion: CURRENT_SONG_GROOVE_ALGORITHM_VERSION
 })
 
 export const assertDemoAnalysisSeedVersions = (

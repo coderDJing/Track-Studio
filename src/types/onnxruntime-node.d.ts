@@ -32,5 +32,6 @@ declare module 'onnxruntime-node' {
     ): Promise<InferenceSession>
 
     run(feeds: Readonly<Record<string, Tensor>>): Promise<Record<string, Tensor>>
+    release(): Promise<void>
   }
 }

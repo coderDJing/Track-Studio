@@ -1,4 +1,22 @@
-export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 11
+export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 16
+export const CURRENT_SONG_GROOVE_ALGORITHM_VERSION = 3
+
+export const SONG_ENERGY_MODELS = {
+  5: 'musicnn-deam-emomusic',
+  6: 'musicnn-deam-emomusic-acoustic-v6',
+  7: 'musicnn-deam-emomusic-beatphrase-v7',
+  8: 'musicnn-deam-emomusic-segment-v8',
+  9: 'musicnn-deam-emomusic-structure-v9',
+  10: 'musicnn-deam-emomusic-structure-v10',
+  11: 'musicnn-deam-emomusic-structure-v11',
+  12: 'musicnn-deam-emomusic-structure-v12',
+  13: 'musicnn-deam-emomusic-structure-v13',
+  14: 'musicnn-deam-emomusic-structure-v14',
+  15: 'musicnn-deam-emomusic-structure-v15',
+  16: 'musicnn-deam-emomusic-structure-v16'
+} as const
+
+export const CURRENT_SONG_ENERGY_MODEL = SONG_ENERGY_MODELS[CURRENT_SONG_ENERGY_ALGORITHM_VERSION]
 
 export const SONG_ENERGY_AROUSAL_MIN = 1
 export const SONG_ENERGY_AROUSAL_MAX = 9
@@ -9,15 +27,8 @@ export type SongEnergyScorePayload = {
 }
 
 export type SongEnergyAnalysisV5 = {
-  version: 5 | 6 | 7 | 8 | 9 | 10 | 11
-  model:
-    | 'musicnn-deam-emomusic'
-    | 'musicnn-deam-emomusic-acoustic-v6'
-    | 'musicnn-deam-emomusic-beatphrase-v7'
-    | 'musicnn-deam-emomusic-segment-v8'
-    | 'musicnn-deam-emomusic-structure-v9'
-    | 'musicnn-deam-emomusic-structure-v10'
-    | 'musicnn-deam-emomusic-structure-v11'
+  version: keyof typeof SONG_ENERGY_MODELS
+  model: (typeof SONG_ENERGY_MODELS)[keyof typeof SONG_ENERGY_MODELS]
   sustainedScore: number
   averageScore: number
   medianScore: number
@@ -30,6 +41,8 @@ export type SongEnergyAnalysisV5 = {
   dropScore?: number
   breakdownScore?: number
   rhythmicScore?: number
+  grooveScore?: number
+  grooveAlgorithmVersion?: number
   mainSectionScore?: number
   highEnergyCoverageScore?: number
   dropCount?: number
@@ -39,13 +52,7 @@ export type SongEnergyAnalysisV5 = {
 }
 
 export type SongEnergyCurveRole =
-  | 'intro'
-  | 'build'
-  | 'drop'
-  | 'high'
-  | 'breakdown'
-  | 'steady'
-  | 'outro'
+  'intro' | 'build' | 'drop' | 'high' | 'breakdown' | 'steady' | 'outro'
 
 export type SongEnergyCurvePoint = {
   timeMs: number
@@ -57,6 +64,7 @@ export const SONG_ENERGY_ANALYSIS_SCORE_KEYS = [
   'dancefloorScore',
   'danceabilityScore',
   'rhythmicScore',
+  'grooveScore',
   'drivingScore',
   'mainSectionScore',
   'highEnergyCoverageScore',
@@ -86,16 +94,10 @@ export const getSongEnergyAnalysisScore = (
 export const normalizeSongEnergyAnalysis = (value: unknown): SongEnergyAnalysisV5 | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const candidate = value as Partial<SongEnergyAnalysisV5>
-  const isV5 = candidate.version === 5 && candidate.model === 'musicnn-deam-emomusic'
-  const isV6 = candidate.version === 6 && candidate.model === 'musicnn-deam-emomusic-acoustic-v6'
-  const isV7 = candidate.version === 7 && candidate.model === 'musicnn-deam-emomusic-beatphrase-v7'
-  const isV8 = candidate.version === 8 && candidate.model === 'musicnn-deam-emomusic-segment-v8'
-  const isV9 = candidate.version === 9 && candidate.model === 'musicnn-deam-emomusic-structure-v9'
-  const isV10 =
-    candidate.version === 10 && candidate.model === 'musicnn-deam-emomusic-structure-v10'
-  const isV11 =
-    candidate.version === 11 && candidate.model === 'musicnn-deam-emomusic-structure-v11'
-  if (!isV5 && !isV6 && !isV7 && !isV8 && !isV9 && !isV10 && !isV11) return undefined
+  const { version, model } = candidate
+  if (typeof version !== 'number' || model === undefined || SONG_ENERGY_MODELS[version] !== model) {
+    return undefined
+  }
   const scores = [
     candidate.sustainedScore,
     candidate.averageScore,
@@ -120,6 +122,7 @@ export const normalizeSongEnergyAnalysis = (value: unknown): SongEnergyAnalysisV
     candidate.dropScore,
     candidate.breakdownScore,
     candidate.rhythmicScore,
+    candidate.grooveScore,
     candidate.mainSectionScore,
     candidate.highEnergyCoverageScore,
     candidate.drivingScore
@@ -134,6 +137,10 @@ export const normalizeSongEnergyAnalysis = (value: unknown): SongEnergyAnalysisV
     return undefined
   }
   const optionalCounts = [candidate.dropCount, candidate.breakdownCount]
+  const grooveVersion = candidate.grooveAlgorithmVersion
+  if (grooveVersion !== undefined && (!Number.isSafeInteger(grooveVersion) || grooveVersion <= 0)) {
+    return undefined
+  }
   if (
     optionalCounts.some(
       (count) =>
@@ -182,20 +189,8 @@ export const normalizeSongEnergyAnalysis = (value: unknown): SongEnergyAnalysisV
     return undefined
   }
   return {
-    version: isV11 ? 11 : isV10 ? 10 : isV9 ? 9 : isV8 ? 8 : isV7 ? 7 : isV6 ? 6 : 5,
-    model: isV11
-      ? 'musicnn-deam-emomusic-structure-v11'
-      : isV10
-        ? 'musicnn-deam-emomusic-structure-v10'
-        : isV9
-          ? 'musicnn-deam-emomusic-structure-v9'
-          : isV8
-            ? 'musicnn-deam-emomusic-segment-v8'
-            : isV7
-              ? 'musicnn-deam-emomusic-beatphrase-v7'
-              : isV6
-                ? 'musicnn-deam-emomusic-acoustic-v6'
-                : 'musicnn-deam-emomusic',
+    version,
+    model,
     sustainedScore: Math.round(Number(candidate.sustainedScore)),
     averageScore: Math.round(Number(candidate.averageScore)),
     medianScore: Math.round(Number(candidate.medianScore)),
@@ -216,6 +211,10 @@ export const normalizeSongEnergyAnalysis = (value: unknown): SongEnergyAnalysisV
     ...(candidate.rhythmicScore === undefined
       ? {}
       : { rhythmicScore: Math.round(candidate.rhythmicScore) }),
+    ...(candidate.grooveScore === undefined
+      ? {}
+      : { grooveScore: Math.round(candidate.grooveScore) }),
+    ...(grooveVersion === undefined ? {} : { grooveAlgorithmVersion: grooveVersion }),
     ...(candidate.mainSectionScore === undefined
       ? {}
       : { mainSectionScore: Math.round(candidate.mainSectionScore) }),

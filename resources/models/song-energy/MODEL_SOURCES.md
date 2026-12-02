@@ -57,5 +57,42 @@ first non-negative beat, reuses a valid cached grid when a fresh anchor is malfo
 rhythmic flux so ordinary dance tracks do not saturate at 100. The version bump invalidates earlier
 v10 results.
 
+Algorithm version 12 measures high-energy coverage as the share of main-section time
+at or above 55 on the segment score scale. The sustained arousal score uses a fixed
+24-second denominator, so a short run of active patches contributes only for the
+time it covers.
+
+Algorithm version 13 replaces the global low-frequency ratio in the acoustic
+dancefloor score with the per-beat kick drive score. The term keeps its 20% weight
+in that score. It uses the effective audio beat grid and the original onset
+contrast measured against pre-onset and between-beat bass power. Local phase
+correction and HPSS are evaluated only by the offline benchmark.
+
+Algorithm version 14 uses the highest tempo-fit score at half, original, and double BPM
+for the 25% tempo contribution to danceability. Beat-aligned features use the source grid.
+
+Groove version 2 keeps the existing 16-beat rhythm patterns and scores the middle 50% of
+their duration-weighted distribution using a trimmed mean. Two nearly equal-length windows
+therefore contribute in proportion to their duration even when their regularity differs sharply.
+Groove version 2 shipped with energy version 14. Existing Groove results retain their stored version.
+
+Groove version 3 estimates one timing offset per recording from peaks in the three-band onset
+envelope. It takes their strength-weighted circular mean within a sixteenth note and reduces
+the correction when the peaks occur at inconsistent phases. Only the Groove pattern windows
+use the shifted grid. Kick drive, the energy curve and the stored beat grid use the source times.
+
+Algorithm version 15 relaxes mid-beat bass contrast for on-beat attacks that recur
+at the same phase two or four beats apart. The low-frequency envelope must also repeat.
+A steady four-on-the-floor pattern suppresses this correction. Half-beat attacks
+provide evidence for that guard and contribute no points to the production score.
+The acoustic dancefloor score retains its 20% kick weight.
+
+Algorithm version 16 uses Groove repetition to supplement weak on-beat kicks on sparse
+recordings. Complete 16-beat windows with a mean v15 kick score below 50 receive up to
+12 extra kick points, reduced by the window mean and the strength of each beat.
+The repetition estimate averages the original and per-channel energy normalized (PCEN)
+mel features on the Groove grid. Both use the original mix and share the existing mel
+analysis. See the [PCEN reference](https://librosa.org/doc/0.11.0/generated/librosa.pcen.html).
+
 The upstream model license is reproduced verbatim in
 `ESSENTIA_MODELS_LICENSE.txt`.

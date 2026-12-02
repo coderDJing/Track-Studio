@@ -15,7 +15,8 @@ const VERSION_CONSTANT_SOURCES = [
   {
     file: 'src/shared/songEnergy.ts',
     constants: {
-      songEnergyAlgorithmVersion: 'CURRENT_SONG_ENERGY_ALGORITHM_VERSION'
+      songEnergyAlgorithmVersion: 'CURRENT_SONG_ENERGY_ALGORITHM_VERSION',
+      songGrooveAlgorithmVersion: 'CURRENT_SONG_GROOVE_ALGORITHM_VERSION'
     }
   },
   {

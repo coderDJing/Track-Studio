@@ -63,7 +63,10 @@ import { getSetCustodyDirAbs } from '../services/setCustody'
 import { loadSetPlaylistSongs } from '../ipc/setListHandlers'
 import { createPackageWaveformFixture } from '../services/setPackage/waveformTestFixtures'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
-import { CURRENT_SONG_ENERGY_ALGORITHM_VERSION } from '../../shared/songEnergy'
+import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_ENERGY_MODEL
+} from '../../shared/songEnergy'
 import { CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION } from '../../shared/songStructure'
 import { setSetLibrarySyncEnabled } from './state'
 import { cancelSetLibrarySync, enqueueSetLibrarySync } from './engine'
@@ -170,8 +173,8 @@ async function sourceSong(file: string): Promise<ISongInfo> {
     energyScore: 7,
     energyAlgorithmVersion: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
     energyAnalysis: {
-      version: 11,
-      model: 'musicnn-deam-emomusic-structure-v11',
+      version: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+      model: CURRENT_SONG_ENERGY_MODEL,
       sustainedScore: 7,
       averageScore: 6,
       medianScore: 6,

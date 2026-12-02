@@ -52,7 +52,10 @@ import { cleanupImportedPackage } from './cleanupImportedPackage'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { buildWaveformSurfaceCacheDataFromUnifiedDisplay } from '../../../shared/waveformSurfaceCache'
 import { hasUsableCoreSongAnalysis } from '../../../shared/songAnalysisCompleteness'
-import { CURRENT_SONG_ENERGY_ALGORITHM_VERSION } from '../../../shared/songEnergy'
+import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_ENERGY_MODEL
+} from '../../../shared/songEnergy'
 import { CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION } from '../../../shared/songStructure'
 import { createPackageWaveformFixture } from './waveformTestFixtures'
 
@@ -130,8 +133,8 @@ const buildSong = (filePath: string, setItemId: string, title: string, bpm: numb
     energyScore: 7,
     energyAlgorithmVersion: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
     energyAnalysis: {
-      version: 11,
-      model: 'musicnn-deam-emomusic-structure-v11',
+      version: CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+      model: CURRENT_SONG_ENERGY_MODEL,
       sustainedScore: 7,
       averageScore: 6,
       medianScore: 6,
