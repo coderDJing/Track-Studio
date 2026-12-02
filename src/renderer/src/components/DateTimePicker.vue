@@ -22,7 +22,14 @@
 
     <Teleport to="body">
       <transition name="dtp-fade">
-        <div v-if="isOpen" ref="panelRef" class="dtp-dropdown" :style="dropdownStyle" @click.stop>
+        <div
+          v-if="isOpen"
+          ref="panelRef"
+          @focusout="handlePanelFocusOut"
+          class="dtp-dropdown"
+          :style="dropdownStyle"
+          @click.stop
+        >
           <div class="dtp-dropdown__head">
             <div class="dtp-draft" :class="{ 'is-placeholder': !hasSelection }">
               {{ draftDisplayValue }}
@@ -62,7 +69,18 @@
             </div>
           </div>
 
-          <div v-if="viewMode === 'day'" class="dtp-cal">
+          <div
+            v-if="viewMode === 'day'"
+            ref="calendarRef"
+            class="dtp-cal"
+            role="group"
+            :aria-label="draftDisplayValue"
+            tabindex="0"
+            @keydown.left.stop.prevent="moveDay(-1)"
+            @keydown.right.stop.prevent="moveDay(1)"
+            @keydown.up.stop.prevent="moveDay(-7)"
+            @keydown.down.stop.prevent="moveDay(7)"
+          >
             <div v-for="weekday in 7" :key="`wd-${weekday}`" class="dtp-weekday">
               {{ t(`filters.dateTimeWeekdays.${weekday - 1}`) }}
             </div>
@@ -108,7 +126,19 @@
           <div class="dtp-time">
             <div class="dtp-time-col">
               <div class="dtp-time-label">{{ t('filters.dateTimeHour') }}</div>
-              <div ref="hourListRef" class="dtp-time-list" @wheel.stop>
+              <div
+                ref="hourListRef"
+                class="dtp-time-list"
+                role="spinbutton"
+                tabindex="0"
+                :aria-label="t('filters.dateTimeHour')"
+                aria-valuemin="0"
+                aria-valuemax="23"
+                :aria-valuenow="hour"
+                @keydown.up.stop.prevent="selectHour(Math.min(23, hour + 1))"
+                @keydown.down.stop.prevent="selectHour(Math.max(0, hour - 1))"
+                @wheel.stop
+              >
                 <div
                   v-for="item in hours"
                   :key="`h-${item}`"
@@ -122,7 +152,19 @@
             </div>
             <div class="dtp-time-col">
               <div class="dtp-time-label">{{ t('filters.dateTimeMinute') }}</div>
-              <div ref="minuteListRef" class="dtp-time-list" @wheel.stop>
+              <div
+                ref="minuteListRef"
+                class="dtp-time-list"
+                role="spinbutton"
+                tabindex="0"
+                :aria-label="t('filters.dateTimeMinute')"
+                aria-valuemin="0"
+                aria-valuemax="59"
+                :aria-valuenow="minute"
+                @keydown.up.stop.prevent="selectMinute(Math.min(59, minute + 1))"
+                @keydown.down.stop.prevent="selectMinute(Math.max(0, minute - 1))"
+                @wheel.stop
+              >
                 <div
                   v-for="item in minutes"
                   :key="`m-${item}`"
@@ -136,7 +178,19 @@
             </div>
             <div class="dtp-time-col">
               <div class="dtp-time-label">{{ t('filters.dateTimeSecond') }}</div>
-              <div ref="secondListRef" class="dtp-time-list" @wheel.stop>
+              <div
+                ref="secondListRef"
+                class="dtp-time-list"
+                role="spinbutton"
+                tabindex="0"
+                :aria-label="t('filters.dateTimeSecond')"
+                aria-valuemin="0"
+                aria-valuemax="59"
+                :aria-valuenow="second"
+                @keydown.up.stop.prevent="selectSecond(Math.min(59, second + 1))"
+                @keydown.down.stop.prevent="selectSecond(Math.max(0, second - 1))"
+                @wheel.stop
+              >
                 <div
                   v-for="item in seconds"
                   :key="`s-${item}`"
@@ -210,6 +264,7 @@ const seconds = Array.from({ length: 60 }, (_, index) => index)
 
 const isOpen = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
+const calendarRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 const dropdownStyle = ref<Record<string, string>>({})
 
@@ -363,7 +418,16 @@ function isSelectedDay(cell: CalendarCell): boolean {
   )
 }
 
-function selectDay(cell: CalendarCell) {
+function moveDay(offset: number) {
+  const sameMonth = selectedYear.value === viewYear.value && selectedMonth.value === viewMonth.value
+  const day = sameMonth ? (selectedDay.value ?? 1) : 1
+  const date = new Date(viewYear.value, viewMonth.value - 1, day + offset)
+  const year = date.getFullYear()
+  if (year < MIN_PICKER_YEAR || year > MAX_PICKER_YEAR) return
+  selectDay({ year, month: date.getMonth() + 1, day: date.getDate() })
+}
+
+function selectDay(cell: Pick<CalendarCell, 'year' | 'month' | 'day'>) {
   selectedYear.value = cell.year
   selectedMonth.value = cell.month
   selectedDay.value = cell.day
@@ -470,6 +534,7 @@ function openPanel() {
 
 function closePanel() {
   isOpen.value = false
+  if (panelRef.value?.contains(document.activeElement)) triggerRef.value?.focus()
 }
 
 function confirmPanel() {
@@ -489,9 +554,24 @@ function toggleOpen() {
 }
 
 function handleTriggerKeydown(event: KeyboardEvent) {
-  if (event.key === 'ArrowDown' || event.key === ' ') {
+  if (['ArrowDown', ' ', 'Enter'].includes(event.key)) {
+    event.stopPropagation()
     event.preventDefault()
     openPanel()
+    nextTick(() => calendarRef.value?.focus())
+  }
+}
+
+function handlePanelFocusOut(event: FocusEvent) {
+  const target = event.relatedTarget
+  if (
+    isOpen.value &&
+    target instanceof Node &&
+    !panelRef.value?.contains(target) &&
+    target !== triggerRef.value
+  ) {
+    applyFromModel(props.modelValue)
+    isOpen.value = false
   }
 }
 
@@ -869,6 +949,12 @@ onBeforeUnmount(() => {
     color: var(--accent);
     font-weight: 600;
   }
+}
+
+.dtp-cal:focus-visible,
+.dtp-time-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .dtp-dropdown__footer {

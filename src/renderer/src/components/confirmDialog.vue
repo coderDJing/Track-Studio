@@ -178,6 +178,7 @@ onUnmounted(() => {
           class="button"
           :class="{ 'button--primary': confirmOnEnter }"
           :disabled="confirmDisabled"
+          @keydown.enter.stop.prevent="!$event.repeat && confirm()"
           @click="confirm"
         >
           {{ confirmLabel }} <kbd aria-hidden="true">E</kbd>
