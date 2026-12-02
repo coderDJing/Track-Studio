@@ -1,5 +1,5 @@
 import type { ISongInfo } from 'src/types/globals'
-import { normalizePlaylistSearchText } from './playlistSearchText'
+import { foldSongSearchText, normalizeSongSearchText, songSearchTerm } from '@shared/songSearchText'
 import {
   getSongListFieldDisplayValue,
   getSongListFieldRawValue,
@@ -13,24 +13,31 @@ export const filterSongsByPlaylistSearch = (
   columnKeys: string[],
   options: SongListFieldDisplayOptions
 ): ISongInfo[] => {
-  const keyword = normalizePlaylistSearchText(query.trim())
-  if (!keyword) return songs
+  const { literal, folded } = songSearchTerm(query)
+  if (!literal) return songs
   const keys = [...new Set([...columnKeys, 'filePath'])].filter(
     (key) => key !== 'cover' && key !== 'waveformPreview'
   )
-  const matches = (value: unknown) =>
-    (typeof value === 'string' || typeof value === 'number') &&
-    normalizePlaylistSearchText(value).includes(keyword)
-
-  return songs.filter((song, index) =>
-    keys.some((key) => {
-      if (key === 'index') {
-        return matches(song.mixOrder || song.playlistTrackNumber || index + 1)
-      }
-      return (
-        matches(getSongListFieldRawValue(song, key)) ||
-        matches(getSongListFieldDisplayValue(song, key, options))
-      )
+  const exactMatches: ISongInfo[] = []
+  const foldedMatches: ISongInfo[] = []
+  songs.forEach((song, index) => {
+    let hasFoldedMatch = false
+    const matches = (value: unknown) => {
+      if (typeof value !== 'string' && typeof value !== 'number') return false
+      const text = normalizeSongSearchText(value)
+      if (text.includes(literal)) return true
+      if (folded && !hasFoldedMatch) hasFoldedMatch = foldSongSearchText(text).includes(folded)
+      return false
+    }
+    const exact = keys.some((key) => {
+      if (key === 'index') return matches(song.mixOrder || song.playlistTrackNumber || index + 1)
+      const raw = getSongListFieldRawValue(song, key)
+      if (matches(raw)) return true
+      const display = getSongListFieldDisplayValue(song, key, options)
+      return display !== raw && matches(display)
     })
-  )
+    if (exact) exactMatches.push(song)
+    else if (hasFoldedMatch) foldedMatches.push(song)
+  })
+  return exactMatches.concat(foldedMatches)
 }

@@ -16,6 +16,11 @@ import {
   readSongSearchPageResilient,
   releaseSongSearchRebuildConnection
 } from './songSearchRebuildWorker'
+import {
+  foldSongSearchText,
+  normalizeSongSearchText,
+  songSearchTerm
+} from '../../shared/songSearchText'
 import { collectSongSearchTerms } from './songSearchProjection'
 
 type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'MixtapeLibrary' | 'RecycleBin'
@@ -39,6 +44,7 @@ type SearchDoc = {
   libraryName: CoreLibraryName
   searchText: string
   searchCompact: string
+  searchFolded: string
   titleNorm: string
   artistNorm: string
   albumNorm: string
@@ -135,7 +141,7 @@ const normalizePathForCompare = (input: string) => {
 const normalizeText = (input: unknown) => {
   const text = String(input || '').trim()
   if (!text) return ''
-  return text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
+  return normalizeSongSearchText(text).replace(/\s+/g, ' ')
 }
 
 const compactText = (input: string) => input.replace(/\s+/g, '')
@@ -304,7 +310,7 @@ class GlobalSongSearchEngine {
     await this.ensureReady(false, { allowDirtyStale: true, allowAgedStale: true })
 
     const normalizedKeyword = normalizeText(keyword)
-    const tokens = splitQueryTokens(normalizedKeyword)
+    const tokens = splitQueryTokens(normalizedKeyword).map(songSearchTerm)
     if (!tokens.length) {
       return {
         items: [],
@@ -317,7 +323,7 @@ class GlobalSongSearchEngine {
     const safeLimit = Math.max(1, Math.min(SEARCH_MAX_LIMIT, Number(limit) || DEFAULT_LIMIT))
     let candidateSet: Set<number> | null = null
     for (const token of tokens) {
-      const indexedCandidates = this.getIndexedCandidatesByToken(token)
+      const indexedCandidates = this.getIndexedCandidatesByToken(token.folded || token.literal)
       if (indexedCandidates) {
         candidateSet = candidateSet
           ? intersectSets(candidateSet, indexedCandidates)
@@ -334,16 +340,21 @@ class GlobalSongSearchEngine {
     }
 
     const candidateIndices = candidateSet ? Array.from(candidateSet) : this.allDocIndices
-    const scored: GlobalSongSearchResultItem[] = []
+    const exactMatches: GlobalSongSearchResultItem[] = []
+    const foldedMatches: GlobalSongSearchResultItem[] = []
     for (const docIndex of candidateIndices) {
       const doc = this.docs[docIndex]
       if (!doc) continue
-      const matched = tokens.every(
-        (token) => doc.searchText.includes(token) || doc.searchCompact.includes(token)
-      )
+      let exact = true
+      const matched = tokens.every(({ literal, folded }) => {
+        if (doc.searchText.includes(literal) || doc.searchCompact.includes(literal)) return true
+        exact = false
+        return !!folded && doc.searchFolded.includes(folded)
+      })
       if (!matched) continue
-      const score = this.calculateScore(doc, tokens)
-      scored.push({
+      const score = this.calculateScore(doc, tokens, exact)
+      const group = exact ? exactMatches : foldedMatches
+      group.push({
         id: doc.id,
         filePath: doc.filePath,
         fileName: doc.fileName,
@@ -364,17 +375,21 @@ class GlobalSongSearchEngine {
       })
     }
 
-    scored.sort((a, b) => {
+    const compare = (a: GlobalSongSearchResultItem, b: GlobalSongSearchResultItem) => {
       if (b.score !== a.score) return b.score - a.score
       const titleCmp = a.title.localeCompare(b.title, 'zh-CN', { sensitivity: 'base' })
       if (titleCmp !== 0) return titleCmp
       const artistCmp = a.artist.localeCompare(b.artist, 'zh-CN', { sensitivity: 'base' })
       if (artistCmp !== 0) return artistCmp
       return a.filePath.localeCompare(b.filePath, 'zh-CN', { sensitivity: 'base' })
-    })
+    }
+    const items = exactMatches.sort(compare).slice(0, safeLimit)
+    if (items.length < safeLimit) {
+      items.push(...foldedMatches.sort(compare).slice(0, safeLimit - items.length))
+    }
 
     return {
-      items: scored.slice(0, safeLimit),
+      items,
       tookMs: Date.now() - started,
       indexedCount: this.docs.length,
       snapshotAt: this.lastBuiltAt
@@ -602,6 +617,7 @@ class GlobalSongSearchEngine {
             if (!searchText) continue
 
             const searchCompact = compactText(searchText)
+            const searchFolded = foldSongSearchText(searchText)
             const docIndex = docs.length
             docs.push({
               id: `${songListUUID || 'unknown'}|${filePath}|${docIndex}`,
@@ -622,6 +638,7 @@ class GlobalSongSearchEngine {
               libraryName,
               searchText,
               searchCompact,
+              searchFolded,
               titleNorm: normalizeText(row.title || fileName),
               artistNorm: normalizeText(row.artist),
               albumNorm: normalizeText(row.album),
@@ -633,9 +650,14 @@ class GlobalSongSearchEngine {
               songListNameNorm: normalizeText(songListName),
               pathNorm: normalizeText(filePath)
             })
-            addToInvertedIndex(charIndex, searchCompact.split('').filter(Boolean), docIndex)
-            addToInvertedIndex(bigramIndex, buildNgramSet(searchCompact, 2), docIndex)
-            addToInvertedIndex(trigramIndex, buildNgramSet(searchCompact, 3), docIndex)
+            // Keep literal punctuation searchable and index the grams that span an omitted mark.
+            const indexedText =
+              searchFolded === searchText
+                ? searchCompact
+                : searchCompact + ' ' + compactText(searchFolded)
+            addToInvertedIndex(charIndex, new Set(indexedText), docIndex)
+            addToInvertedIndex(bigramIndex, buildNgramSet(indexedText, 2), docIndex)
+            addToInvertedIndex(trigramIndex, buildNgramSet(indexedText, 3), docIndex)
             if (songListUUID) indexedPlaylistIds.add(songListUUID)
 
             if (processedRows % SEARCH_REBUILD_YIELD_EVERY_ROWS === 0) {
@@ -732,25 +754,29 @@ class GlobalSongSearchEngine {
     return merged
   }
 
-  private calculateScore(doc: SearchDoc, tokens: string[]) {
+  private calculateScore(
+    doc: SearchDoc,
+    tokens: ReturnType<typeof songSearchTerm>[],
+    exact: boolean
+  ) {
     let score = 0
-    for (const rawToken of tokens) {
-      const token = compactText(rawToken)
-      if (!token) continue
-      if (doc.titleNorm.startsWith(token)) {
+    for (const { literal, folded } of tokens) {
+      const token = exact ? literal : folded || literal
+      const field = (value: string) => (exact || !folded ? value : foldSongSearchText(value))
+      if (field(doc.titleNorm).startsWith(token)) {
         score += 60
-      } else if (doc.titleNorm.includes(token)) {
+      } else if (field(doc.titleNorm).includes(token)) {
         score += 40
       }
-      if (doc.artistNorm.includes(token)) score += 25
-      if (doc.albumNorm.includes(token)) score += 22
-      if (doc.genreNorm.includes(token)) score += 20
-      if (doc.labelNorm.includes(token)) score += 18
-      if (doc.fileNameNorm.includes(token)) score += 20
-      if (doc.keyNorm.includes(token)) score += 16
-      if (doc.containerNorm.includes(token)) score += 14
-      if (doc.songListNameNorm.includes(token)) score += 14
-      if (doc.pathNorm.includes(token)) score += 10
+      if (field(doc.artistNorm).includes(token)) score += 25
+      if (field(doc.albumNorm).includes(token)) score += 22
+      if (field(doc.genreNorm).includes(token)) score += 20
+      if (field(doc.labelNorm).includes(token)) score += 18
+      if (field(doc.fileNameNorm).includes(token)) score += 20
+      if (field(doc.keyNorm).includes(token)) score += 16
+      if (field(doc.containerNorm).includes(token)) score += 14
+      if (field(doc.songListNameNorm).includes(token)) score += 14
+      if (field(doc.pathNorm).includes(token)) score += 10
     }
     return score
   }

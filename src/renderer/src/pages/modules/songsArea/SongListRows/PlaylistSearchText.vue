@@ -4,7 +4,7 @@ import { splitPlaylistSearchText } from '@renderer/utils/playlistSearchText'
 
 const props = defineProps<{
   value: string | number
-  query: string
+  query: string | readonly string[]
 }>()
 const parts = computed(() => splitPlaylistSearchText(props.value, props.query))
 </script>

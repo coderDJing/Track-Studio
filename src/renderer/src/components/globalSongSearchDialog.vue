@@ -8,6 +8,7 @@ import utils from '@renderer/utils/utils'
 import { formatBpmDisplay } from '@renderer/utils/bpm'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
+import PlaylistSearchText from '@renderer/pages/modules/songsArea/SongListRows/PlaylistSearchText.vue'
 import { scrollIntoContainerView } from '@renderer/utils/scrollIntoContainerView'
 
 const props = defineProps<{ embedded?: boolean }>()
@@ -105,68 +106,6 @@ const queryTokens = computed(() => {
   tokens.sort((a, b) => b.length - a.length)
   return tokens
 })
-
-const escapeHtml = (input: string) =>
-  input
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-
-const highlightField = (value: unknown) => {
-  const source = String(value || '')
-  if (!source) return ''
-  const tokens = queryTokens.value
-  if (!tokens.length) return escapeHtml(source)
-
-  const lowerSource = source.toLocaleLowerCase()
-  const ranges: Array<{ start: number; end: number }> = []
-
-  for (const rawToken of tokens) {
-    const token = rawToken.toLocaleLowerCase()
-    if (!token) continue
-    let from = 0
-    while (from < lowerSource.length) {
-      const hit = lowerSource.indexOf(token, from)
-      if (hit < 0) break
-      ranges.push({ start: hit, end: hit + token.length })
-      from = hit + Math.max(1, token.length)
-    }
-  }
-
-  if (!ranges.length) return escapeHtml(source)
-  ranges.sort((a, b) => {
-    if (a.start !== b.start) return a.start - b.start
-    return b.end - a.end
-  })
-
-  const merged: Array<{ start: number; end: number }> = []
-  for (const range of ranges) {
-    const last = merged[merged.length - 1]
-    if (!last || range.start > last.end) {
-      merged.push({ ...range })
-      continue
-    }
-    if (range.end > last.end) {
-      last.end = range.end
-    }
-  }
-
-  let cursor = 0
-  let html = ''
-  for (const range of merged) {
-    if (cursor < range.start) {
-      html += escapeHtml(source.slice(cursor, range.start))
-    }
-    html += `<mark class="search-hit">${escapeHtml(source.slice(range.start, range.end))}</mark>`
-    cursor = range.end
-  }
-  if (cursor < source.length) {
-    html += escapeHtml(source.slice(cursor))
-  }
-  return html
-}
 
 const closeDialog = () => {
   closeWithAnimation(() => emits('cancel'))
@@ -433,29 +372,38 @@ onUnmounted(() => {
               @click="locateByMouse(item)"
             >
               <div class="main-line">
-                <span class="title" v-html="highlightField(item.title || item.fileName)"></span>
-                <span class="meta" v-html="highlightField(item.artist || '-')"></span>
-                <span class="meta" v-html="highlightField(item.album || '-')"></span>
+                <span class="title"
+                  ><PlaylistSearchText :value="item.title || item.fileName" :query="queryTokens"
+                /></span>
+                <span class="meta"
+                  ><PlaylistSearchText :value="item.artist || '-'" :query="queryTokens"
+                /></span>
+                <span class="meta"
+                  ><PlaylistSearchText :value="item.album || '-'" :query="queryTokens"
+                /></span>
               </div>
               <div class="sub-line">
                 <div class="playlist-location">
-                  <span
-                    class="library-chip"
-                    v-html="highlightField(getLibraryLabel(item.libraryName))"
-                  ></span>
-                  <span class="path" v-html="highlightField(getSongListPathText(item))"></span>
+                  <span class="library-chip"
+                    ><PlaylistSearchText
+                      :value="getLibraryLabel(item.libraryName)"
+                      :query="queryTokens"
+                  /></span>
+                  <span class="path"
+                    ><PlaylistSearchText :value="getSongListPathText(item)" :query="queryTokens"
+                  /></span>
                 </div>
                 <button class="play-btn" @click="playByMouse(item, $event)">
                   {{ t('search.globalSongPlayNow') }}
                 </button>
               </div>
               <div class="extra-line">
-                <span
-                  v-if="getMetaLineText(item)"
-                  class="meta-pack"
-                  v-html="highlightField(getMetaLineText(item))"
-                ></span>
-                <span class="file-path" v-html="highlightField(item.filePath)"></span>
+                <span v-if="getMetaLineText(item)" class="meta-pack"
+                  ><PlaylistSearchText :value="getMetaLineText(item)" :query="queryTokens"
+                /></span>
+                <span class="file-path"
+                  ><PlaylistSearchText :value="item.filePath" :query="queryTokens"
+                /></span>
               </div>
             </div>
           </div>
@@ -619,13 +567,6 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-:deep(mark.search-hit) {
-  background-color: rgba(255, 214, 102, 0.5);
-  color: inherit;
-  border-radius: 2px;
-  padding: 0 1px;
 }
 
 .path {

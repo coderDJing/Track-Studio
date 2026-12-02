@@ -1,5 +1,4 @@
-export const normalizePlaylistSearchText = (value: string | number): string =>
-  String(value).normalize('NFKC').toLowerCase()
+import { normalizeSongSearchText, foldSongSearchText, songSearchTerm } from '@shared/songSearchText'
 
 export type PlaylistSearchTextPart = {
   text: string
@@ -10,39 +9,58 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme
 
 export const splitPlaylistSearchText = (
   value: string | number,
-  query: string
+  query: string | readonly string[]
 ): PlaylistSearchTextPart[] => {
   const text = String(value)
-  const keyword = normalizePlaylistSearchText(query.trim())
-  const normalizedText = normalizePlaylistSearchText(text)
-  if (!keyword || !normalizedText.includes(keyword)) return [{ text, matched: false }]
+  const unchanged = [{ text, matched: false }]
+  if (!query.length || !text) return unchanged
+  const terms = (typeof query === 'string' ? [query] : query).map(songSearchTerm)
+  const literal = normalizeSongSearchText(text)
+  const folded = foldSongSearchText(literal)
+  type Range = { start: number; end: number }
+  const hits: Range[] = []
 
-  // NFKC 和大小写转换可能改变字符长度（如全角、连字）。映射回原文，保留字形与组合字符。
-  const sourceRanges: { start: number; end: number }[] = []
-  for (const { segment, index } of graphemeSegmenter.segment(text)) {
-    const range = { start: index, end: index + segment.length }
-    const normalizedLength = normalizePlaylistSearchText(segment).length
-    for (let offset = 0; offset < normalizedLength; offset++) sourceRanges.push(range)
+  function collect(normalized: string, needles: string[], fold: boolean) {
+    const matches = needles.filter((needle) => needle && normalized.includes(needle))
+    if (!matches.length) return
+    const sourceRanges: Range[] = []
+    for (const { segment, index } of graphemeSegmenter.segment(text)) {
+      const original = normalizeSongSearchText(segment)
+      const length = fold ? foldSongSearchText(original).length : original.length
+      const range = { start: index, end: index + segment.length }
+      for (let i = 0; i < length; i++) sourceRanges.push(range)
+    }
+    for (const needle of matches) {
+      let hit = normalized.indexOf(needle)
+      while (hit >= 0) {
+        hits.push({
+          start: sourceRanges[hit].start,
+          end: sourceRanges[hit + needle.length - 1].end
+        })
+        hit = normalized.indexOf(needle, hit + needle.length)
+      }
+    }
   }
 
-  const matches: { start: number; end: number }[] = []
-  let from = 0
-  while (from < normalizedText.length) {
-    const hit = normalizedText.indexOf(keyword, from)
-    if (hit < 0) break
-    const range = {
-      start: sourceRanges[hit].start,
-      end: sourceRanges[hit + keyword.length - 1].end
-    }
-    const previous = matches[matches.length - 1]
-    if (previous && range.start <= previous.end) {
-      previous.end = Math.max(previous.end, range.end)
-    } else {
-      matches.push(range)
-    }
-    from = hit + keyword.length
+  collect(
+    literal,
+    terms.map((term) => term.literal),
+    false
+  )
+  collect(
+    folded,
+    terms
+      .filter((term) => folded !== literal || term.folded !== term.literal)
+      .map((term) => term.folded),
+    true
+  )
+  if (!hits.length) return unchanged
+  const matches: Range[] = []
+  for (const hit of hits.sort((a, b) => a.start - b.start)) {
+    const prev = matches[matches.length - 1]
+    if (prev && hit.start <= prev.end) prev.end = Math.max(prev.end, hit.end)
+    else matches.push(hit)
   }
-
   const parts: PlaylistSearchTextPart[] = []
   let cursor = 0
   for (const range of matches) {
