@@ -3,7 +3,7 @@ import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
 
@@ -20,7 +20,9 @@ const props = defineProps<{
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const inputValue = ref(String(props.defaultValue || ''))
 const inputRef = ref<HTMLInputElement | null>(null)
-const isSubmitting = ref(false)
+const phase = ref<'editing' | 'submitting' | 'closing'>('editing')
+const errorMessage = ref('')
+const errorId = useId()
 const flashInput = ref(false)
 
 const triggerFlash = () => {
@@ -31,30 +33,33 @@ const triggerFlash = () => {
 }
 
 const handleConfirm = async () => {
+  if (phase.value !== 'editing') return
   const value = String(inputValue.value || '').trim()
   if (!value) {
     triggerFlash()
     inputRef.value?.focus()
     return
   }
-  if (isSubmitting.value) return
-  isSubmitting.value = true
+  phase.value = 'submitting'
+  errorMessage.value = ''
   try {
-    const ok = await props.confirmCallback(value)
-    if (!ok) return
-    closeWithAnimation(() => {
-      props.closeCallback()
-    })
-  } finally {
-    isSubmitting.value = false
+    if (await props.confirmCallback(value)) {
+      phase.value = 'closing'
+      closeWithAnimation(props.closeCallback)
+      return
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : String(error)
   }
+  phase.value = 'editing'
+  await nextTick()
+  inputRef.value?.focus()
 }
 
 const handleCancel = () => {
-  if (isSubmitting.value) return
-  closeWithAnimation(() => {
-    props.cancelCallback()
-  })
+  if (phase.value !== 'editing') return
+  phase.value = 'closing'
+  closeWithAnimation(props.cancelCallback)
 }
 
 const scope = uuidV4()
@@ -89,19 +94,22 @@ onUnmounted(() => utils.delHotkeysScope(scope))
           class="dialog-input"
           :class="{ 'is-flashing': flashInput }"
           :placeholder="placeholder"
-          :disabled="isSubmitting"
+          :disabled="phase !== 'editing'"
+          :aria-describedby="errorMessage ? errorId : undefined"
+          @input="errorMessage = ''"
           @keydown.enter.stop="handleInputKeydown"
           @keydown.esc.stop="handleInputKeydown"
         />
+        <p v-if="errorMessage" :id="errorId" class="input-error" role="alert">{{ errorMessage }}</p>
       </div>
       <DialogActionFooter
         :action-label="confirmText || t('common.create')"
         hide-shortcuts
-        :action-disabled="isSubmitting"
-        :cancel-disabled="isSubmitting"
+        :action-disabled="phase !== 'editing'"
+        :cancel-disabled="phase !== 'editing'"
         @confirm="handleConfirm"
         @cancel="handleCancel"
-        ><template v-if="isSubmitting" #action
+        ><template v-if="phase === 'submitting'" #action
           ><span class="loadingWrap" role="status"
             ><span class="loadingSpinner"></span>{{ t('rekordboxDesktop.writingInProgress') }}</span
           ></template
@@ -142,6 +150,12 @@ onUnmounted(() => utils.delHotkeysScope(scope))
 
 .dialog-input.is-flashing {
   border-color: var(--accent);
+}
+
+.input-error {
+  margin: 8px 0 0;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
 }
 
 .loadingWrap {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  expandPathToNode,
+  flattenPlayableNodes,
   isMovableTreeNode,
   isPlayablePlaylistNode,
   isWritablePlaylistNode,
@@ -39,4 +41,18 @@ describe('playlist ordering with a fixed collection entry', () => {
     expect(moveTreeNodeToRootEnd(nodes, collection.id)).toBeNull()
     expect(moveTreeNodeToRootEnd(nodes, 3)).toBeNull()
   })
+})
+
+it('reveals a nested write target and excludes it again when its ancestor is collapsed', () => {
+  const nested = { ...playlist(3), children: [playlist(4)], acceptsChildPlaylists: true }
+  const tree = [
+    { ...playlist(1), isFolder: true, children: [playlist(2)] },
+    { ...playlist(5), isFolder: true, children: [nested] }
+  ]
+  const expanded = new Set<number>()
+  expect(expandPathToNode(tree, 4, expanded)).toBe(true)
+  expect(expanded).toEqual(new Set([5, 3]))
+  expect(flattenPlayableNodes(tree, expanded).map((node) => node.id)).toEqual([3, 4])
+  expanded.delete(5)
+  expect(flattenPlayableNodes(tree, expanded)).toEqual([])
 })

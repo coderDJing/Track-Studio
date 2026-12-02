@@ -4,7 +4,7 @@ import { v4 as uuidV4 } from 'uuid'
 import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { isExternalLibraryKind, isSeratoV4SourcePath } from '@shared/externalLibrary'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
@@ -13,6 +13,7 @@ import {
   cloneTreeNodes,
   collectFolderIds,
   countNodeDescendants,
+  expandPathToNode,
   filterTreeNodes,
   findNodeById,
   flattenPlayableNodes,
@@ -51,6 +52,7 @@ const props = defineProps<{
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const nodes = ref<IPioneerPlaylistTreeNode[]>([])
 const search = ref('')
+const dialogRef = useTemplateRef<HTMLElement>('dialogRef')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
 const scope = uuidV4()
 useSearchFocusTarget({
@@ -61,7 +63,8 @@ useSearchFocusTarget({
 const selectedId = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
-const writing = ref(false)
+const phase = ref<'ready' | 'writing' | 'closing'>('ready')
+const interactionLocked = computed(() => phase.value !== 'ready')
 const expandedIds = ref(new Set<number>())
 const dragSourceId = ref<number | null>(null)
 const dragTarget = ref<{
@@ -80,9 +83,7 @@ const renderedExpandedIds = computed(() =>
   keyword.value ? searchExpandedIds.value : expandedIds.value
 )
 const selectablePlaylists = computed(() =>
-  keyword.value
-    ? flattenPlayableNodes(visibleNodes.value, searchExpandedIds.value)
-    : playlists.value
+  flattenPlayableNodes(visibleNodes.value, renderedExpandedIds.value)
 )
 const matchingPlaylists = computed(() =>
   selectablePlaylists.value.filter(
@@ -119,21 +120,39 @@ const mutate = async (payload: Record<string, unknown>) =>
     ...payload
   })) as ExternalLibraryMutationResponse
 
-const runMutation = async <T,>(task: () => Promise<T>): Promise<T | undefined> => {
-  if (writing.value) return undefined
-  writing.value = true
+const withWriteLock = async <T,>(task: () => Promise<T>): Promise<T | undefined> => {
+  if (interactionLocked.value) return undefined
+  phase.value = 'writing'
   errorMessage.value = ''
   try {
     return await task()
-  } catch (error) {
-    showFailure(error instanceof Error ? error.message : String(error))
-    return undefined
   } finally {
-    writing.value = false
+    phase.value = 'ready'
   }
 }
 
-const loadTree = async (preferredId = '') => {
+const runMutation = async <T,>(task: () => Promise<T>): Promise<T | undefined> => {
+  try {
+    return await withWriteLock(task)
+  } catch (error) {
+    showFailure(error instanceof Error ? error.message : String(error))
+    return undefined
+  }
+}
+
+const revealSelectedPlaylist = () => {
+  if (!selectedId.value || keyword.value) return
+  if (!expandPathToNode(nodes.value, Number(selectedId.value), expandedIds.value)) return
+  nextTick(() =>
+    dialogRef.value?.querySelector('.selectedDir')?.scrollIntoView({ block: 'nearest' })
+  )
+}
+
+watch(keyword, (value, previous) => {
+  if (!value && previous) revealSelectedPlaylist()
+})
+
+const loadTree = async (preferredId = '', preferredExternalId?: string) => {
   loading.value = true
   errorMessage.value = ''
   try {
@@ -143,11 +162,13 @@ const loadTree = async (preferredId = '') => {
     })) as { treeNodes?: IPioneerPlaylistTreeNode[] }
     nodes.value = Array.isArray(result?.treeNodes) ? result.treeNodes : []
     const next =
-      preferredId &&
-      playlists.value.some((node) => String(node.id) === preferredId && node.externalId)
-        ? preferredId
-        : String(playlists.value.find((node) => !node.isFolder && node.externalId)?.id || '')
-    selectedId.value = next
+      playlists.value.find(
+        (node) => preferredExternalId && node.externalId === preferredExternalId
+      ) ??
+      playlists.value.find((node) => node.externalId && String(node.id) === preferredId) ??
+      playlists.value.find((node) => node.externalId)
+    selectedId.value = next ? String(next.id) : ''
+    revealSelectedPlaylist()
   } catch (error) {
     nodes.value = []
     selectedId.value = ''
@@ -159,7 +180,7 @@ const loadTree = async (preferredId = '') => {
 
 const createPlaylist = async () => {
   const name = String(search.value || props.defaultPlaylistName || '').trim()
-  if (!name || writing.value || !isEditable.value) return
+  if (!name || interactionLocked.value || !isEditable.value) return
   await runMutation(async () => {
     const response = await mutate({ operation: 'create-playlist', name })
     if (!response?.ok) {
@@ -167,11 +188,7 @@ const createPlaylist = async () => {
       return
     }
     search.value = ''
-    await loadTree(String(response.summary?.playlistId || ''))
-    const created = nodes.value
-      .flatMap((node) => [node, ...(node.children || [])])
-      .find((node) => node.externalId === response.summary?.externalId)
-    if (created) selectedId.value = String(created.id)
+    await loadTree(String(response.summary?.playlistId || ''), response.summary?.externalId)
   })
 }
 
@@ -180,17 +197,16 @@ const createNode = async (
   name: string,
   parentId = 0
 ) => {
-  if (!isEditable.value || writing.value) return false
+  if (!isEditable.value || interactionLocked.value) return false
   const parent = parentId > 0 ? findNodeById(nodes.value, parentId) : null
-  const result = await runMutation(async () => {
+  const result = await withWriteLock(async () => {
     const response = await mutate({
       operation,
       parentExternalId: parent?.externalId,
       name
     })
     if (!response.ok) {
-      showFailure(response.summary.errorMessage || t('library.externalPlaylistOperationFailed'))
-      return false
+      throw new Error(response.summary.errorMessage || t('library.externalPlaylistOperationFailed'))
     }
     search.value = ''
     await loadTree(String(response.summary.playlistId || ''))
@@ -204,14 +220,13 @@ const createNode = async (
 }
 
 const renameNode = async (node: IPioneerPlaylistTreeNode, nextName: string) => {
-  if (!isEditable.value || writing.value || !node.externalId) return false
+  if (!isEditable.value || interactionLocked.value || !node.externalId) return false
   const name = sanitizeNodeName(nextName)
   if (!name || name === sanitizeNodeName(node.name)) return true
-  const result = await runMutation(async () => {
+  const result = await withWriteLock(async () => {
     const response = await mutate({ operation: 'rename', externalId: node.externalId, name })
     if (!response.ok) {
-      showFailure(response.summary.errorMessage || t('library.externalPlaylistRenameFailed'))
-      return false
+      throw new Error(response.summary.errorMessage || t('library.externalPlaylistRenameFailed'))
     }
     await loadTree(String(response.summary.playlistId || ''))
     return true
@@ -220,7 +235,7 @@ const renameNode = async (node: IPioneerPlaylistTreeNode, nextName: string) => {
 }
 
 const deleteNode = async (node: IPioneerPlaylistTreeNode) => {
-  if (!isEditable.value || writing.value || !node.externalId) return false
+  if (!isEditable.value || interactionLocked.value || !node.externalId) return false
   const result = await runMutation(async () => {
     const response = await mutate({ operation: 'delete', externalId: node.externalId })
     if (!response.ok) {
@@ -234,7 +249,7 @@ const deleteNode = async (node: IPioneerPlaylistTreeNode) => {
 }
 
 const openCreatePlaylistDialog = async (parentId = 0, defaultValue = '') => {
-  if (!isEditable.value || writing.value) return
+  if (!isEditable.value || interactionLocked.value) return
   await openRekordboxDesktopCreateNodeDialog({
     dialogTitle: sourceText('library.createSeratoPlaylistDialogTitle'),
     placeholder: sourceText('library.seratoPlaylistNamePlaceholder'),
@@ -245,7 +260,7 @@ const openCreatePlaylistDialog = async (parentId = 0, defaultValue = '') => {
 }
 
 const openCreateFolderDialog = async (parentId = 0) => {
-  if (!isEditable.value || writing.value) return
+  if (!isEditable.value || interactionLocked.value) return
   await openRekordboxDesktopCreateNodeDialog({
     dialogTitle: sourceText('library.createSeratoFolderTitle'),
     placeholder: sourceText('library.seratoFolderNamePlaceholder'),
@@ -255,7 +270,7 @@ const openCreateFolderDialog = async (parentId = 0) => {
 }
 
 const openRenameDialog = async (node: IPioneerPlaylistTreeNode) => {
-  if (!isEditable.value || writing.value) return
+  if (!isEditable.value || interactionLocked.value) return
   await openRekordboxDesktopCreateNodeDialog({
     dialogTitle: node.isFolder
       ? sourceText('library.renameSeratoFolderTitle')
@@ -270,7 +285,7 @@ const openRenameDialog = async (node: IPioneerPlaylistTreeNode) => {
 }
 
 const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
-  if (!isEditable.value || writing.value) return
+  if (!isEditable.value || interactionLocked.value) return
   const lines = node.isFolder
     ? (() => {
         const descendants = countNodeDescendants(node)
@@ -303,7 +318,7 @@ const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
 }
 
 const openRootContextMenu = async (event: MouseEvent) => {
-  if (!isEditable.value || writing.value) return
+  if (!isEditable.value || interactionLocked.value) return
   const result = await rightClickMenu({
     menuArr: [
       [
@@ -324,7 +339,7 @@ const openRootContextMenu = async (event: MouseEvent) => {
 const openNodeContextMenu = async (event: MouseEvent, node: IPioneerPlaylistTreeNode) => {
   if (
     !isEditable.value ||
-    writing.value ||
+    interactionLocked.value ||
     node.readOnly ||
     node.isSmartPlaylist ||
     !node.externalId
@@ -366,7 +381,7 @@ const rejectDrop = (event: DragEvent) => {
 const handleDragStartNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
   if (
     !isEditable.value ||
-    writing.value ||
+    interactionLocked.value ||
     normalizeKeyword(search.value) ||
     !node.externalId ||
     !isMovableTreeNode(node)
@@ -385,7 +400,7 @@ const handleDragStartNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) =
 const updateDragTarget = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
   if (
     !isEditable.value ||
-    writing.value ||
+    interactionLocked.value ||
     normalizeKeyword(search.value) ||
     dragSourceId.value === null ||
     !node.externalId ||
@@ -436,7 +451,7 @@ const handleDragOverNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
 const handleDragEnterNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
   updateDragTarget(event, node)
 const handleDragLeaveNode = (_event: DragEvent, node: IPioneerPlaylistTreeNode) => {
-  if (!writing.value && dragTarget.value?.nodeId === node.id) dragTarget.value = null
+  if (!interactionLocked.value && dragTarget.value?.nodeId === node.id) dragTarget.value = null
 }
 const handleDragEndNode = () => resetDragState()
 
@@ -444,7 +459,7 @@ const handleDropNode = async (_event: DragEvent, node: IPioneerPlaylistTreeNode)
   const sourceId = dragSourceId.value
   const approach = dragTarget.value?.approach
   resetDragState()
-  if (!isEditable.value || writing.value || sourceId === null || !approach) return
+  if (!isEditable.value || interactionLocked.value || sourceId === null || !approach) return
   const moved = moveTreeNode(nodes.value, sourceId, node.id, approach)
   if (moved) await persistMove(moved)
 }
@@ -453,7 +468,7 @@ const updateRootDropTarget = (event: DragEvent) => {
   const source = dragSourceId.value === null ? null : findNodeById(nodes.value, dragSourceId.value)
   if (
     !isEditable.value ||
-    writing.value ||
+    interactionLocked.value ||
     normalizeKeyword(search.value) ||
     !isMovableTreeNode(source)
   ) {
@@ -465,14 +480,15 @@ const updateRootDropTarget = (event: DragEvent) => {
 }
 
 const handleDragLeaveRootEnd = () => {
-  if (!writing.value && dragTarget.value?.placement === 'root-end') dragTarget.value = null
+  if (!interactionLocked.value && dragTarget.value?.placement === 'root-end')
+    dragTarget.value = null
 }
 
 const handleDropRootEnd = async () => {
   const sourceId = dragSourceId.value
   const isRootDrop = dragTarget.value?.placement === 'root-end'
   resetDragState()
-  if (!isEditable.value || writing.value || sourceId === null || !isRootDrop) return
+  if (!isEditable.value || interactionLocked.value || sourceId === null || !isRootDrop) return
   const moved = moveTreeNodeToRootEnd(nodes.value, sourceId)
   if (moved) await persistMove(moved)
 }
@@ -497,17 +513,20 @@ const confirmPlaylist = (node: IPioneerPlaylistTreeNode) => {
 
 const confirm = () => {
   const node = selectedNode.value
-  if (loading.value || writing.value || !node?.externalId) return
+  if (loading.value || interactionLocked.value || !node?.externalId) return
   const target: ExternalLibraryPlaylistWriteTarget = {
     mode: 'append',
     externalId: node.externalId,
     playlistName: node.name
   }
+  phase.value = 'closing'
   closeWithAnimation(() => props.confirmCallback({ target }))
 }
 
 const cancel = () => {
-  if (!writing.value) closeWithAnimation(() => props.cancelCallback())
+  if (interactionLocked.value) return
+  phase.value = 'closing'
+  closeWithAnimation(props.cancelCallback)
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
@@ -536,6 +555,7 @@ onUnmounted(() => utils.delHotkeysScope(scope))
 
 <template>
   <div
+    ref="dialogRef"
     class="dialog unselectable rekordboxDesktopTargetDialog"
     :class="{ 'dialog-visible': dialogVisible }"
   >
@@ -552,7 +572,7 @@ onUnmounted(() => utils.delHotkeysScope(scope))
               ref="searchInputRef"
               v-model="search"
               class="searchInput"
-              :disabled="writing"
+              :disabled="interactionLocked"
               :placeholder="props.defaultPlaylistName"
               @keydown.enter="handleKeydown"
               @keydown.esc="handleKeydown"
@@ -593,7 +613,7 @@ onUnmounted(() => utils.delHotkeysScope(scope))
                       :node="item"
                       :expanded-ids="renderedExpandedIds"
                       :selected-playlist-id="Number(selectedId) || 0"
-                      :interaction-disabled="writing"
+                      :interaction-disabled="interactionLocked"
                       :drag-target-node-id="dragTarget?.nodeId || null"
                       :drag-target-approach="dragTarget?.approach || ''"
                       :drag-source-id="dragSourceId"
@@ -631,8 +651,8 @@ onUnmounted(() => utils.delHotkeysScope(scope))
       <DialogActionFooter
         :action-label="t('library.externalWriteConfirm')"
         action-shortcut="Enter"
-        :action-disabled="loading || writing || !selectedNode"
-        :cancel-disabled="writing"
+        :action-disabled="loading || interactionLocked || !selectedNode"
+        :cancel-disabled="interactionLocked"
         @confirm="confirm"
         @cancel="cancel"
       />

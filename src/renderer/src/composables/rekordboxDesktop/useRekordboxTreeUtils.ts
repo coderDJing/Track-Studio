@@ -50,6 +50,21 @@ export const findNodeById = (
   return walk(nodes)
 }
 
+export function expandPathToNode(
+  nodes: IPioneerPlaylistTreeNode[],
+  nodeId: number,
+  expandedIds: Set<number>
+): boolean {
+  for (const node of nodes) {
+    if (node.id === nodeId) return true
+    if (node.children?.length && expandPathToNode(node.children, nodeId, expandedIds)) {
+      expandedIds.add(node.id)
+      return true
+    }
+  }
+  return false
+}
+
 export const countNodeDescendants = (node: IPioneerPlaylistTreeNode) => {
   const summary = {
     folderCount: 0,
