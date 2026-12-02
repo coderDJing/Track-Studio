@@ -19,6 +19,7 @@ import type {
   HorizontalBrowseModeShellWaveformStackExpose,
   HorizontalBrowseModeShellWaveformStackModel
 } from '@renderer/components/horizontalBrowseModeShellWaveformStackTypes'
+import { t } from '@renderer/utils/translate'
 import { canEditSongCues } from '@renderer/utils/pioneerUsbEditing'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
@@ -308,6 +309,7 @@ onUnmounted(() => {
     <section class="detail-pair" :class="{ 'detail-pair--edit': model.isEditMode.value }">
       <HorizontalBrowseDeckDetailLane
         ref="topDetailRef"
+        :empty-hint="model.isEditMode.value ? undefined : t('horizontalBrowse.loadTopDeckHint')"
         :song="topDisplaySong"
         :shared-zoom-state="
           model.isEditMode.value
@@ -381,6 +383,7 @@ onUnmounted(() => {
       <HorizontalBrowseDeckDetailLane
         v-if="!model.isEditMode.value"
         ref="bottomDetailRef"
+        :empty-hint="t('horizontalBrowse.loadBottomDeckHint')"
         :song="model.bottomDeckSong.value"
         :shared-zoom-state="model.sharedDetailZoomState.value"
         :current-seconds="model.bottomDeckRenderCurrentSeconds.value"

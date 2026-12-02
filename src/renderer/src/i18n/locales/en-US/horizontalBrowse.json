@@ -1,5 +1,7 @@
 {
   "horizontalBrowse": {
+    "loadTopDeckHint": "Double-click a track in the playlist or drag it here to load the top deck.",
+    "loadBottomDeckHint": "Shift-double-click a track in the playlist or drag it here to load the bottom deck.",
     "gridBpm": "Grid",
     "gridBpmHint": "Grid BPM at the playhead before tempo adjustments",
     "toggleLoop": "Toggle loop playback",

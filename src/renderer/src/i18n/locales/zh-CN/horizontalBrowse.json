@@ -1,5 +1,7 @@
 {
   "horizontalBrowse": {
+    "loadTopDeckHint": "双击歌单中的歌曲，或将歌曲拖到此处，载入上轨",
+    "loadBottomDeckHint": "按住 Shift 双击歌单中的歌曲，或将歌曲拖到此处，载入下轨",
     "gridBpm": "原速",
     "gridBpmHint": "播放头所在段的原速 BPM",
     "toggleLoop": "切换循环播放",

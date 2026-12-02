@@ -32,6 +32,7 @@ type HorizontalBrowseLoopRange = {
 
 const props = defineProps<{
   song: ISongInfo | null
+  emptyHint?: string
   sharedZoomState: HorizontalBrowseSharedZoomState
   currentSeconds: number
   playing: boolean
@@ -178,6 +179,9 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
       @display-beat-grid-change="emit('display-beat-grid-change', $event)"
       @grid-dirty-change="emit('grid-dirty-change', $event)"
     />
+    <span v-if="!props.song && props.emptyHint" class="detail-lane__empty-hint">
+      {{ props.emptyHint }}
+    </span>
     <div
       v-show="!!props.song"
       class="detail-lane__playhead"
@@ -187,6 +191,20 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
 </template>
 
 <style scoped lang="scss">
+.detail-lane__empty-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+}
+
 .detail-lane__playhead {
   position: absolute;
   top: 0;
