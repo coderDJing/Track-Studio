@@ -1,5 +1,6 @@
 import type { ISongInfo } from 'src/types/globals'
 import { normalizeSongBeatGridQuality } from '@shared/beatGridQuality'
+import { isGridReviewed } from './beatGridReview'
 import { t } from '@renderer/utils/translate'
 
 export type BeatGridQualityBadge = {
@@ -26,7 +27,7 @@ export const resolveBeatGridQualityBadge = (
   song: ISongInfo | null | undefined
 ): BeatGridQualityBadge | null => {
   const quality = normalizeSongBeatGridQuality(song?.beatGridQuality)
-  if (!quality) return null
+  if (!song || !quality || isGridReviewed(song, quality)) return null
   // 列表里只有一个圆点，气泡文字必须自带「这是什么」的说明，否则用户
   // 只看到一个颜色，却不知道它代表什么。
   const label = t('tracks.beatGridQualityLabel')

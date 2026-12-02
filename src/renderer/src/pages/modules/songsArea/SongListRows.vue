@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import type { SongCoverProvider } from '@renderer/utils/icloudCovers'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
@@ -23,6 +23,7 @@ import { useWaveformPreview } from './SongListRows/useWaveformPreview'
 import CoverPreviewOverlay from './SongListRows/CoverPreviewOverlay.vue'
 import CoverThumbnailImage from './SongListRows/CoverThumbnailImage.vue'
 import CuratedArtistCellContent from './SongListRows/CuratedArtistCellContent.vue'
+import GridReviewNotice from './SongListRows/GridReviewNotice.vue'
 import BeatGridQualityBadge from './SongListRows/BeatGridQualityBadge.vue'
 import { hasBeatGridQualityBadge as hasBeatGridQualityBadgeForCell } from '@renderer/utils/beatGridQualityDisplay'
 import PlaylistSearchText from './SongListRows/PlaylistSearchText.vue'
@@ -33,6 +34,7 @@ import { createInternalMouseDrag } from '@renderer/utils/internalMouseDrag'
 import { getBottomDropPad } from './SongListRows/dropPadGeometry'
 import { getNeteaseDownloadStatus } from '@renderer/utils/neteaseDownloadStatus'
 
+const gridReviewNotice = vRef<InstanceType<typeof GridReviewNotice>>()
 const props = defineProps({
   coverProvider: { type: Object as PropType<SongCoverProvider>, default: undefined },
   searchQuery: {
@@ -881,7 +883,11 @@ onUnmounted(() => {
                       :value="getCellValue(item.song, col.key)"
                       :query="props.searchQuery"
                     />
-                    <BeatGridQualityBadge v-if="col.key === 'bpm'" :song="item.song" />
+                    <BeatGridQualityBadge
+                      v-if="col.key === 'bpm'"
+                      :song="item.song"
+                      @confirmed="gridReviewNotice?.show($event)"
+                    />
                     <bubbleBox
                       v-if="
                         hoveredCellKey === getCellKey(item.song, col.key) &&
@@ -908,6 +914,7 @@ onUnmounted(() => {
       </div>
     </div>
   </div>
+  <GridReviewNotice ref="gridReviewNotice" />
   <teleport to="body">
     <div
       v-if="isInternalReorderEnabled && draggingItemIds.length > 0 && topPadVisible"

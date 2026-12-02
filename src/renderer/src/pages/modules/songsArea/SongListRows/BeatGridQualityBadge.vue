@@ -1,37 +1,68 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
-import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { normalizeSongBeatGridQuality } from '@shared/beatGridQuality'
+import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { resolveBeatGridQualityBadge } from '@renderer/utils/beatGridQualityDisplay'
+import { confirmGridReview } from '@renderer/utils/beatGridReview'
+import { t } from '@renderer/utils/translate'
 
-const props = defineProps<{
-  song: ISongInfo
-}>()
-
-// 正常网格没有质量标记，组件整体不渲染，列表里不占位置。
+const props = defineProps<{ song: ISongInfo }>()
+const emit = defineEmits<{ confirmed: [undo: () => void] }>()
 const badge = computed(() => resolveBeatGridQualityBadge(props.song))
+const anchor = ref<HTMLButtonElement>()
+
+function confirm() {
+  const quality = normalizeSongBeatGridQuality(props.song.beatGridQuality)
+  if (quality) emit('confirmed', confirmGridReview(props.song, quality))
+}
 </script>
 
 <template>
-  <bubbleBoxTrigger
-    v-if="badge"
-    tag="span"
-    class="beat-grid-quality-badge"
-    :title="badge.detailText"
-  >
-    <span class="beat-grid-quality-dot" />
-  </bubbleBoxTrigger>
+  <template v-if="badge">
+    <button
+      ref="anchor"
+      type="button"
+      class="beat-grid-quality-badge"
+      :aria-label="badge.detailText + ' · ' + t('tracks.gridReviewHint')"
+      @pointerdown.stop
+      @mousedown.stop
+      @touchstart.stop
+      @keydown.stop
+      @dblclick.stop
+      @click.stop="confirm"
+    >
+      <span class="beat-grid-quality-dot" />
+    </button>
+    <bubbleBox :dom="anchor" :title="badge.detailText">
+      <div>{{ badge.detailText }}</div>
+      <div>{{ t('tracks.gridReviewHint') }}</div>
+    </bubbleBox>
+  </template>
 </template>
 
 <style scoped lang="scss">
-/* 圆点本身很小，padding 撑开 hover 命中区，不影响视觉 */
 .beat-grid-quality-badge {
   flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
   margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  padding: 4px;
-  cursor: default;
+  padding: 0;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--text);
+    outline-offset: -1px;
+  }
 }
 
 .beat-grid-quality-dot {
