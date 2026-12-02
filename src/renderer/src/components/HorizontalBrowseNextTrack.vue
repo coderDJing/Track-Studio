@@ -14,6 +14,7 @@ import {
   isNextTrackCandidatePlayable,
   nextTrackSongId,
   rankNextTrackMatches,
+  withinNextTrackSpeedRange,
   type NextTrackEnergyDirection,
   type NextTrackMatch
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseNextTrackRanking'
@@ -25,6 +26,7 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import { getKeyDisplayText } from '@shared/keyDisplay'
+import { NEXT_TRACK_SPEED_RANGES, type NextTrackSpeedRange } from '@shared/uiSettings'
 
 const props = defineProps<{
   deck: HorizontalBrowseDeckKey
@@ -37,6 +39,15 @@ const props = defineProps<{
 const activeDeck = defineModel<HorizontalBrowseDeckKey | null>('activeDeck', { required: true })
 const hidePlayed = defineModel<boolean>('hidePlayed', { required: true })
 const runtime = useRuntimeStore()
+const rangeSelect = ref<HTMLSelectElement | null>(null)
+const speedRange = computed<NextTrackSpeedRange>({
+  get: () => runtime.setting.nextTrackSpeedRange ?? 6,
+  set: (value) => {
+    resetResultsScroll()
+    runtime.setting.nextTrackSpeedRange = value
+    rangeSelect.value?.focus({ preventScroll: true })
+  }
+})
 const anchor = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -60,7 +71,14 @@ const targetDeck = computed(() => resolveOtherHorizontalBrowseDeck(props.deck))
 const targetLabel = computed(() => t(`horizontalBrowse.nextTrack.load.${targetDeck.value}`))
 const loadedLabel = computed(() => t('horizontalBrowse.nextTrack.loaded'))
 const otherSongId = computed(() => (props.otherSong ? nextTrackSongId(props.otherSong) : ''))
-const ranked = computed(() => rankNextTrackMatches(session.value?.matches ?? [], direction.value))
+const ranked = computed(() =>
+  rankNextTrackMatches(
+    (session.value?.matches ?? []).filter((match) =>
+      withinNextTrackSpeedRange(match.speedChange, speedRange.value)
+    ),
+    direction.value
+  )
+)
 const results = computed(() =>
   hidePlayed.value
     ? ranked.value.filter((match) => !props.playedTrackIds.has(match.id))
@@ -73,6 +91,17 @@ const {
   syncScroll: syncResultsScroll,
   resetScroll: resetResultsScroll
 } = useNextTrackVirtualRows(results)
+const widerSuggestion = computed(() => {
+  if (!session.value || ranked.value.length) return null
+  const range = NEXT_TRACK_SPEED_RANGES.find((value) => value > speedRange.value)
+  if (!range) return null
+  const count = session.value.matches.filter(
+    (match) =>
+      withinNextTrackSpeedRange(match.speedChange, range) &&
+      !(hidePlayed.value && props.playedTrackIds.has(match.id))
+  ).length
+  return count ? { range, count } : null
+})
 const attachResultsViewport = (instance: OverlayScrollbars) => {
   resultsViewport.value = instance.elements().viewport
 }
@@ -122,7 +151,12 @@ const toggle = () => {
   session.value = {
     pane,
     sourceList: source.songListUUID,
-    matches: collectNextTrackMatches({ reference, ...props.readPlayback(), songs }),
+    matches: collectNextTrackMatches({
+      reference,
+      ...props.readPlayback(),
+      songs,
+      speedRange: NEXT_TRACK_SPEED_RANGES[NEXT_TRACK_SPEED_RANGES.length - 1]
+    }),
     hasSongs: songs.length > 0
   }
   isOpen.value = true
@@ -316,20 +350,38 @@ onBeforeUnmount(() => {
           <span aria-hidden="true">×</span>
         </bubbleBoxTrigger>
       </header>
-      <template v-if="ranked.length">
-        <div class="next-track-modes" role="group" :aria-labelledby="`${panelId}-energy`">
-          <span :id="`${panelId}-energy`" class="next-track-modes-label">
-            {{ t('horizontalBrowse.nextTrack.energy') }}
-          </span>
-          <button
-            v-for="mode in modes"
-            :key="mode"
-            type="button"
-            :aria-pressed="direction === mode"
-            @click="setDirection(mode)"
+      <template v-if="session.hasSongs">
+        <div class="next-track-modes">
+          <div class="next-track-energy" role="group" :aria-labelledby="`${panelId}-energy`">
+            <span :id="`${panelId}-energy`" class="next-track-modes-label">
+              {{ t('horizontalBrowse.nextTrack.energy') }}
+            </span>
+            <button
+              v-for="mode in modes"
+              :key="mode"
+              type="button"
+              :aria-pressed="direction === mode"
+              @click="setDirection(mode)"
+            >
+              {{ t(`horizontalBrowse.nextTrack.modes.${mode}`) }}
+            </button>
+          </div>
+          <bubbleBoxTrigger
+            tag="label"
+            class="next-track-range"
+            :title="t('horizontalBrowse.nextTrack.speedRangeHint')"
           >
-            {{ t(`horizontalBrowse.nextTrack.modes.${mode}`) }}
-          </button>
+            {{ t('horizontalBrowse.nextTrack.speedRange') }}
+            <select
+              ref="rangeSelect"
+              v-model="speedRange"
+              :aria-label="t('horizontalBrowse.nextTrack.speedRange')"
+            >
+              <option v-for="range in NEXT_TRACK_SPEED_RANGES" :key="range" :value="range">
+                ±{{ range }}%
+              </option>
+            </select>
+          </bubbleBoxTrigger>
           <button
             type="button"
             class="next-track-hide-played"
@@ -420,19 +472,22 @@ onBeforeUnmount(() => {
             </li>
           </ol>
         </OverlayScrollbarsComponent>
-        <p v-else class="next-track-empty">{{ t('horizontalBrowse.nextTrack.allPlayed') }}</p>
+        <p v-else-if="ranked.length" class="next-track-empty">
+          {{ t('horizontalBrowse.nextTrack.allPlayed') }}
+        </p>
+        <div v-else-if="widerSuggestion" class="next-track-empty next-track-widen">
+          {{ t('horizontalBrowse.nextTrack.noMatchInRange', { range: speedRange }) }}
+          <button type="button" @click="speedRange = widerSuggestion.range">
+            {{ t('horizontalBrowse.nextTrack.widen', widerSuggestion) }}
+          </button>
+        </div>
+        <p v-else class="next-track-empty">{{ t('horizontalBrowse.nextTrack.noMatch') }}</p>
         <footer v-if="results.length" class="next-track-foot">
           {{ t('horizontalBrowse.nextTrack.resultCount', { total: results.length }) }}
         </footer>
       </template>
       <p v-else class="next-track-empty">
-        {{
-          t(
-            session.hasSongs
-              ? 'horizontalBrowse.nextTrack.noMatch'
-              : 'horizontalBrowse.nextTrack.needsPlaylist'
-          )
-        }}
+        {{ t('horizontalBrowse.nextTrack.needsPlaylist') }}
       </p>
     </section>
   </Teleport>

@@ -1,3 +1,6 @@
+export const NEXT_TRACK_SPEED_RANGES = [3, 6, 10] as const
+export type NextTrackSpeedRange = (typeof NEXT_TRACK_SPEED_RANGES)[number]
+
 export const UI_SETTING_KEYS = [
   'mainWindowBrowseMode',
   'hiddenPlayControlArea',
@@ -19,6 +22,7 @@ export const UI_SETTING_KEYS = [
   'mainWindowTitleAudioVisualizerMode',
   'mixtapeWindowTitleAudioVisualizerMode',
   'horizontalBrowseFaderControlsExpanded',
+  'nextTrackSpeedRange',
   'showPlaylistTrackCount',
   'recentDialogSelectedSongListMaxCount',
   'songListBubbleAlways'

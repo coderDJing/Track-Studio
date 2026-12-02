@@ -760,6 +760,7 @@ interface ISettingConfig {
   mixtapeWindowTitleAudioVisualizerMode?: TitleAudioVisualizerMode
   // 双轨横推右侧控制竖条是否展开
   horizontalBrowseFaderControlsExpanded?: boolean
+  nextTrackSpeedRange?: import('../shared/uiSettings').NextTrackSpeedRange
   // 错误日志上报设置
   enableErrorReport: boolean
   errorReportUsageMsSinceLastSuccess: number

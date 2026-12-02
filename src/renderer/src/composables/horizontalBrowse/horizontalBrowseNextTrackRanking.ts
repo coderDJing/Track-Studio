@@ -3,6 +3,7 @@ import { isHarmonicMixCompatible, normalizeCamelotKey } from '@shared/keyDisplay
 import { normalizeSongEnergyScore } from '@shared/songEnergy'
 import { hasUsableSongStructureAnalysis } from '@shared/songStructure'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
+import type { NextTrackSpeedRange } from '@shared/uiSettings'
 import { parseHorizontalBrowseDurationToSeconds } from './horizontalBrowseShellState'
 
 export type NextTrackEnergyDirection = 'steady' | 'raise' | 'lower'
@@ -27,7 +28,9 @@ export type NextTrackMatch = {
   transitionEnergyDifference: number | null
 }
 
-const MAX_SPEED_CHANGE = 6
+// Allow round-off at exact percentage boundaries, e.g. (103 / 100 - 1) * 100.
+export const withinNextTrackSpeedRange = (speedChange: number, range: NextTrackSpeedRange) =>
+  Math.abs(speedChange) <= range + 1e-9
 const MIX_WINDOW_BEATS = 64
 const INTRO_START_TOLERANCE_BEATS = 4
 const TRUSTED_SECTION_CONFIDENCE = 0.6
@@ -150,12 +153,14 @@ export function collectNextTrackMatches({
   reference,
   currentSec,
   playbackRate,
-  songs
+  songs,
+  speedRange = 6
 }: {
   reference: ISongInfo
   currentSec: number
   playbackRate: number
   songs: readonly ISongInfo[]
+  speedRange?: NextTrackSpeedRange
 }): NextTrackMatch[] {
   const duration = parseHorizontalBrowseDurationToSeconds(reference.duration)
   const playhead = Math.max(0, Math.min(duration || Infinity, currentSec || 0))
@@ -186,7 +191,7 @@ export function collectNextTrackMatches({
     const bpm = bpmAt(song, 0)
     if (!bpm) continue
     const tempo = matchTempo(referenceBpm, bpm)
-    if (Math.abs(tempo.speedChange) > MAX_SPEED_CHANGE) continue
+    if (!withinNextTrackSpeedRange(tempo.speedChange, speedRange)) continue
 
     const key = normalizeCamelotKey(song.key ?? '')
     if (key && referenceKey && !isHarmonicMixCompatible(referenceKey, key)) continue

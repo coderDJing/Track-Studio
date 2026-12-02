@@ -25,6 +25,26 @@ const collect = (reference: ISongInfo, songs: ISongInfo[]) =>
   collectNextTrackMatches({ reference, songs, playbackRate: 1, currentSec: 0 })
 
 describe('next-track recommendation ranking', () => {
+  it('includes exact speed limits in either direction and preserves the default range', () => {
+    const song = track('candidate', { bpm: 100 })
+    for (const range of [3, 6, 10] as const) {
+      for (const sign of [-1, 1]) {
+        const input = { songs: [song], playbackRate: 1, currentSec: 0, speedRange: range }
+        const bpm = 100 + sign * range
+        expect(
+          collectNextTrackMatches({ ...input, reference: track('ref', { bpm }) })
+        ).toHaveLength(1)
+        expect(
+          collectNextTrackMatches({
+            ...input,
+            reference: track('ref', { bpm: bpm + sign * 0.001 })
+          })
+        ).toHaveLength(0)
+      }
+    }
+    expect(collect(track('ref', { bpm: 107 }), [song])).toHaveLength(0)
+  })
+
   it('keeps playable compatible rows and recognizes double time', () => {
     const ref = track('reference')
     const half = track('half', { bpm: 64, key: '9A' })
