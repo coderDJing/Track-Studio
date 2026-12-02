@@ -6,6 +6,7 @@ import type { MiniPlayerOverlayMenuAction } from '@shared/miniPlayerWindow'
 
 const shortcutIcon = shortcutIconAsset
 const props = defineProps<{
+  isAudition?: boolean
   isReadOnly: boolean
   canDeleteAllAbove?: boolean
 }>()
@@ -68,12 +69,14 @@ const mixtapeLabel = computed(() =>
     <div v-if="!isReadOnly" class="more-menu__section">
       <div class="menuButton" @click="emit('action', 'delete')">
         <div>
-          <span>{{ t('tracks.deleteTracks') }} </span>
+          <span>{{ t(isAudition ? 'tracks.removeFromAudition' : 'tracks.deleteTracks') }} </span>
         </div>
         <div class="shortcut"><img :src="shortcutIcon" draggable="false" /><span>F</span></div>
       </div>
       <div v-if="canDeleteAllAbove" class="menuButton" @click="emit('action', 'deleteAllAbove')">
-        <span>{{ t('tracks.deleteAllAbove') }}</span>
+        <span>{{
+          t(isAudition ? 'tracks.removeAboveFromAudition' : 'tracks.deleteAllAbove')
+        }}</span>
       </div>
     </div>
     <div class="more-menu__section more-menu__section--last">

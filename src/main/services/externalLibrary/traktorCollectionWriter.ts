@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import { buildExternalLibraryBrowserTracks, getPlaylistNumericId } from './browserAdapter'
 import { parseTraktorCollectionXml, traktorNodeId } from './traktor'
+import { queueExternalLibraryWrite } from './writeQueue'
 import type {
   ExternalLibraryPlaylist,
   ExternalPlaylistMutationRequest,
@@ -388,7 +389,10 @@ export const assertTraktorClosed = async () => {
   }
 }
 
-export const mutateTraktorCollection = async (request: TraktorMutationRequest) => {
+export const mutateTraktorCollection = (request: TraktorMutationRequest) =>
+  queueExternalLibraryWrite(request.sourcePath, () => writeTraktorCollection(request))
+
+const writeTraktorCollection = async (request: TraktorMutationRequest) => {
   if (path.basename(request.sourcePath).toLowerCase() !== 'collection.nml') {
     throw new Error('Traktor 库路径必须是 collection.nml。')
   }

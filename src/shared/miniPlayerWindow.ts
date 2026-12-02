@@ -58,6 +58,7 @@ export type MiniPlayerHostState = {
   playbackRange: PlaybackRangeHandleVisual
   canDeleteAllAbove: boolean
   deleteAllAboveCount: number
+  aboveRevision: string
   taskProgress: MiniPlayerTaskProgress
 }
 
@@ -137,6 +138,7 @@ export type MiniPlayerOverlayMenuAction =
   | 'showInExplorer'
 
 export type MiniPlayerOverlayMenuPayload = {
+  isAudition?: boolean
   isReadOnly: boolean
   filePath: string
   canDeleteAllAbove: boolean
@@ -152,6 +154,7 @@ export type MiniPlayerOverlayConfirmPayload = {
   content: string[]
   confirmShow?: boolean
   confirmText?: string
+  cancelText?: string
   innerHeight?: number
   innerWidth?: number
 }
@@ -196,6 +199,14 @@ export const MINI_PLAYER_OVERLAY_EXPORT_WIDTH = 452
 export const MINI_PLAYER_OVERLAY_EXPORT_HEIGHT = 302
 export const MINI_PLAYER_OVERLAY_GAP = 2
 
+export const miniPlayerPlaybackTarget = (listUuid?: string, song?: ISongInfo | null) =>
+  song?.filePath
+    ? JSON.stringify([listUuid || '', song.filePath, song.setItemId, song.mixtapeItemId])
+    : ''
+
+export const miniPlayerTrackTarget = (listUuid?: string, song?: ISongInfo | null) =>
+  listUuid ? miniPlayerPlaybackTarget(listUuid, song) : ''
+
 export type MiniPlayerCommand =
   | { type: 'play' }
   | { type: 'pause' }
@@ -204,23 +215,25 @@ export type MiniPlayerCommand =
   | { type: 'previous' }
   | { type: 'fastForward' }
   | { type: 'fastBackward' }
-  | { type: 'seekSeconds'; seconds: number }
+  | { type: 'playAtSeconds'; seconds: number; target: string }
   // percent 为 0-1 比例；大于 1 时按 0-100 百分比兼容
-  | { type: 'seekPercent'; percent: number }
+  | { type: 'seekPercent'; percent: number; target: string }
   | { type: 'setPlaybackRangeStartPercent'; value: number }
   | { type: 'setPlaybackRangeEndPercent'; value: number }
   | { type: 'savePlaybackRange' }
   | { type: 'togglePlaybackRange' }
   | { type: 'setVolume'; value: number }
-  | { type: 'delete' }
-  | { type: 'deleteAllAbove'; confirmed?: boolean }
+  | { type: 'delete'; target: string }
+  | { type: 'deleteAllAbove'; target: string; aboveRevision: string; confirmed?: boolean }
   | {
       type: 'export'
+      target: string
       folderPath: string
       deleteAfter: boolean
     }
   | {
       type: 'applyTransfer'
+      target: string
       libraryName: MiniPlayerTransferTarget
       actionMode: MiniPlayerTransferActionMode
       targetUuid: string

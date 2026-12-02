@@ -336,7 +336,8 @@ export async function reconcileExternalAnalysisCacheEntries(
   sourceKind: ExternalAnalysisSourceKind,
   sourceId: string,
   activeEntries: ExternalAnalysisActiveEntry[],
-  now = Date.now()
+  now = Date.now(),
+  legacySourceId?: string
 ) {
   const db = getLibraryDb()
   const normalizedKind = normalizeSourceKind(sourceKind)
@@ -369,6 +370,35 @@ export async function reconcileExternalAnalysisCacheEntries(
     )
     const removedFilePaths: string[] = []
     const run = db.transaction(() => {
+      // 旧版按软件共用缓存。只继承本库快照包含的曲目，保留旧行供其他库认领。
+      if (legacySourceId && legacySourceId !== normalizedId) {
+        const legacyRows = db
+          .prepare<{ relative_path: string }>(
+            `SELECT old.relative_path FROM ${EXTERNAL_ANALYSIS_CACHE_TABLE} old
+             WHERE old.source_kind = ? AND old.source_id = ? AND NOT EXISTS (
+               SELECT 1 FROM ${EXTERNAL_ANALYSIS_CACHE_TABLE} current
+               WHERE current.source_kind = old.source_kind AND current.source_id = ?
+                 AND current.relative_path = old.relative_path
+             )`
+          )
+          .all(normalizedKind, legacySourceId, normalizedId)
+        const copy = db.prepare(
+          `INSERT OR IGNORE INTO ${EXTERNAL_ANALYSIS_CACHE_TABLE}
+           (source_kind, source_id, relative_path, file_path, size, mtime_ms, info_json,
+            waveform_version, waveform_sample_rate, waveform_step, waveform_duration,
+            waveform_frames, waveform_data, last_seen_at_ms, updated_at_ms)
+           SELECT source_kind, ?, relative_path, file_path, size, mtime_ms, info_json,
+                  waveform_version, waveform_sample_rate, waveform_step, waveform_duration,
+                  waveform_frames, waveform_data, ?, updated_at_ms
+           FROM ${EXTERNAL_ANALYSIS_CACHE_TABLE}
+           WHERE source_kind = ? AND source_id = ? AND relative_path = ?`
+        )
+        for (const { relative_path } of legacyRows) {
+          if (activeByRelativePath.has(relative_path)) {
+            copy.run(normalizedId, now, normalizedKind, legacySourceId, relative_path)
+          }
+        }
+      }
       for (const row of rows) {
         const relativePath = normalizeRelativePathKey(row.relative_path)
         const activeFilePath = activeByRelativePath.get(relativePath)

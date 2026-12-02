@@ -1,3 +1,4 @@
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import type {
   ISongsAreaPaneRuntimeState,
   SongsAreaDjPlaylist,
@@ -61,7 +62,7 @@ const isPanePlaylistUUID = (uuid: string) => {
 
 const syncPlayingSongListDataFromVisiblePane = (runtime: RuntimeStore) => {
   const playingSongListUUID = String(runtime.playingData.playingSongListUUID || '')
-  if (!playingSongListUUID) return
+  if (!playingSongListUUID || playingSongListUUID === EXTERNAL_PLAYLIST_UUID) return
 
   const paneOrder = runtime.songsAreaPanels.splitEnabled
     ? (['left', 'right', 'single'] as const)

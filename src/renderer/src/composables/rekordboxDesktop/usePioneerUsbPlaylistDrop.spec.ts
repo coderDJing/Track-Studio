@@ -23,7 +23,8 @@ const fixture = () => {
     songDragActive: true,
     draggingSongFilePaths: songs.map((song) => song.filePath),
     dragSourceMixtapeItemIds: songs.map((song) => song.mixtapeItemId!),
-    playingData: { playingSongListData: songs }
+    externalLibraryDrag: { playlist: songs, selected: songs },
+    playingData: { playingSongListData: [] }
   } as unknown as Params['runtime']
   return {
     runtime,

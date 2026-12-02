@@ -1,17 +1,20 @@
-import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import type {
+  LibraryTransferActionMode,
+  LibraryTransferTarget
+} from '@renderer/utils/libraryTransfer'
 import type { ComputedRef, Ref } from 'vue'
 import { useMiniPlayerHost } from '@renderer/composables/miniPlayer/useMiniPlayerHost'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { WebAudioPlayer } from './webAudioPlayer'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import { resolveNeteaseLocalPath } from '@renderer/utils/neteaseLocalFiles'
 import { normalizeMiniPlayerSeekRatio } from '@shared/miniPlayerWindow'
-import emitter from '@renderer/utils/mitt'
-import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
+import { exportPlayingSong } from './exportPlayingSong'
 
 type MainPlayerActions = {
   pause: () => void
+  playAtSeconds: (seconds: number) => void
   togglePlayPause: () => void
   nextSong: () => void
   previousSong: () => void
@@ -19,7 +22,13 @@ type MainPlayerActions = {
   fastBackward: () => void
   delSong: () => void | Promise<void>
   delAllAbove: (options?: { confirmed?: boolean }) => void | Promise<void>
-  handleMoveSong: (targetUuid: string) => Promise<void>
+  handleMoveSong: (
+    targetUuid: string,
+    remote?: {
+      libraryName: LibraryTransferTarget
+      actionMode: LibraryTransferActionMode
+    }
+  ) => Promise<void>
   setPlaybackRangeStartPercent: (value: number) => void
   setPlaybackRangeEndPercent: (value: number) => void
   savePlaybackRange: () => void | Promise<void>
@@ -42,14 +51,6 @@ export function useMainPlayerMiniPlayer(params: {
   setVolume: (value: number) => void
   getVolume: () => number
 }) {
-  const seekSeconds = (seconds: number) => {
-    const player = params.audioPlayer.value
-    if (!player || !params.waveformShow.value) return
-    const duration = params.playerWaveformDurationSec.value
-    const next = Math.max(0, Math.min(duration || Number.MAX_SAFE_INTEGER, Number(seconds) || 0))
-    player.seek(next, true)
-  }
-
   const seekPercent = (percent: number) => {
     const player = params.audioPlayer.value
     if (!player || !params.waveformShow.value) return
@@ -61,6 +62,8 @@ export function useMainPlayerMiniPlayer(params: {
   const exportTrackWithFolder = async (folderPath: string, deleteAfter: boolean) => {
     let song = params.runtime.playingData.playingSong
     if (!song?.filePath || !folderPath) return
+    const listUUID = params.runtime.playingData.playingSongListUUID
+    const copyOnly = isExternalDjPlaybackSource(listUUID, song) || isNeteaseStreamSong(song)
     // 小窗菜单走的是命令通道，绕开了主播放器菜单的显隐：
     // 网易云的流媒体行没有文件，先落地再用真实路径导出。
     if (isNeteaseStreamSong(song)) {
@@ -68,48 +71,7 @@ export function useMainPlayerMiniPlayer(params: {
       if (!localPath) return
       song = { ...song, filePath: localPath, neteaseDownloaded: true }
     }
-    const shouldDelete =
-      deleteAfter &&
-      !isRekordboxExternalPlaybackSource(params.runtime.playingData.playingSongListUUID, song)
-    const listUuidAtExportStart = params.runtime.playingData.playingSongListUUID
-    const currentList = params.runtime.playingData.playingSongListData
-    const currentIndex = currentList.findIndex((item) =>
-      sameRendererFilePath(item.filePath, song.filePath)
-    )
-    const summary = (await window.electron.ipcRenderer.invoke(
-      'exportSongsToDir',
-      folderPath,
-      shouldDelete,
-      toIpcCloneablePayload([song])
-    )) as { removedPaths?: unknown; removedSetItemIds?: unknown } | undefined
-    if (!shouldDelete || currentIndex < 0) return
-
-    params.audioPlayer.value?.stop()
-    params.audioPlayer.value?.empty()
-    params.waveformShow.value = false
-    params.bpm.value = ''
-    currentList.splice(currentIndex, 1)
-    const nextSong = currentList[Math.min(currentIndex, currentList.length - 1)] || null
-    params.isInternalSongChange.value = true
-    params.runtime.playingData.playingSong = nextSong
-    if (nextSong) {
-      params.requestLoadSong(nextSong.filePath)
-    } else {
-      params.runtime.playingData.playingSongListUUID = ''
-    }
-
-    const removedSetItemIds = Array.isArray(summary?.removedSetItemIds)
-      ? summary.removedSetItemIds.filter((item): item is string => typeof item === 'string')
-      : []
-    const removedPaths = Array.isArray(summary?.removedPaths)
-      ? summary.removedPaths.filter((item): item is string => typeof item === 'string')
-      : [song.filePath]
-    if (removedSetItemIds.length > 0) {
-      emitter.emit('songsRemoved', { listUUID: listUuidAtExportStart, itemIds: removedSetItemIds })
-    } else {
-      emitter.emit('songsRemoved', { listUUID: listUuidAtExportStart, paths: removedPaths })
-    }
-    emitter.emit('playlistContentChanged', { uuids: [listUuidAtExportStart] })
+    await exportPlayingSong(params, song, listUUID, folderPath, deleteAfter && !copyOnly)
   }
 
   return useMiniPlayerHost({
@@ -131,9 +93,8 @@ export function useMainPlayerMiniPlayer(params: {
       delSong: params.actions.delSong,
       delAllAbove: params.actions.delAllAbove,
       handleMoveSong: params.actions.handleMoveSong,
-      prepareRemoteTransfer: () => true,
       exportTrackWithFolder,
-      seekSeconds,
+      playAtSeconds: params.actions.playAtSeconds,
       seekPercent,
       setPlaybackRangeStartPercent: params.actions.setPlaybackRangeStartPercent,
       setPlaybackRangeEndPercent: params.actions.setPlaybackRangeEndPercent,

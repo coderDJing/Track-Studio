@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { toRaw } from 'vue'
+import { usePioneerSongDrag } from '../../pioneerSongsArea/usePioneerSongDrag'
+import { computed, ref, toRaw } from 'vue'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import type { ISongInfo } from '../../../../../../types/globals'
+import { useHorizontalBrowseDeckDrop } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckDrop'
 import { useSelectAndMoveSongs } from './useSelectAndMoveSongs'
 import { useDragSongs } from './useDragSongs'
 
 vi.mock('@renderer/utils/libraryUtils', () => ({
   default: {
     getLibraryTreeByUUID: vi.fn(),
+    findDirPathByUuid: vi.fn(() => 'D:/Target'),
     buildDisplayPathByUuid: vi.fn(() => 'Filter Library / Source')
   }
 }))
@@ -68,14 +72,115 @@ afterEach(() => {
 })
 
 describe('song transfer IPC payloads', () => {
+  it('does not move a new selection from a previously opened destination dialog', async () => {
+    const state = useRuntimeStore().songsArea
+    state.songListUUID = EXTERNAL_PLAYLIST_UUID
+    state.songInfoArr = [createSong()]
+    state.selectedSongFilePath = [state.songInfoArr[0].filePath]
+    const transfer = useSelectAndMoveSongs({ songsAreaState: state })
+    await transfer.initiateMoveSongs('FilterLibrary', 'move')
+    state.selectedSongFilePath = ['D:/Music/Other.mp3']
+    await transfer.handleMoveSongsConfirm('target-list')
+    expect(invoke).not.toHaveBeenCalled()
+    expect(state.selectedSongFilePath).toEqual(['D:/Music/Other.mp3'])
+  })
+
+  it.each(['dialog', 'drag'] as const)(
+    'keeps only failed rows in the audition after a partial %s move',
+    async (entry) => {
+      const runtime = useRuntimeStore()
+      const state = runtime.songsArea
+      const first = createSong()
+      const second = { ...first, filePath: 'D:/Music/Second.mp3' }
+      state.songListUUID = EXTERNAL_PLAYLIST_UUID
+      state.songInfoArr = [first, second]
+      runtime.externalPlaylist.songs = [first, second]
+      state.selectedSongFilePath = [first.filePath, second.filePath]
+      vi.mocked(libraryUtils.getLibraryTreeByUUID).mockImplementation((uuid) => ({
+        uuid,
+        type: 'songList',
+        dirName: uuid
+      }))
+      vi.mocked(window.electron.ipcRenderer.invoke).mockResolvedValueOnce({
+        movedEntries: [{ sourcePath: first.filePath, targetPath: 'D:/Target/Track.mp3' }],
+        failed: 1
+      })
+      if (entry === 'dialog') {
+        const move = useSelectAndMoveSongs({ songsAreaState: state })
+        await move.initiateMoveSongs('FilterLibrary', 'move')
+        await expect(move.handleMoveSongsConfirm('target-list')).rejects.toThrow('incomplete')
+      } else {
+        const drag = useDragSongs({ songsAreaState: state })
+        drag.startDragSongs([first, second], 'ExternalPlaylist', EXTERNAL_PLAYLIST_UUID)
+        await expect(drag.handleDropToSongList('target-list', 'FilterLibrary')).rejects.toThrow(
+          'incomplete'
+        )
+      }
+      expect(runtime.externalPlaylist.songs).toEqual([second])
+    }
+  )
+
+  it('cancels an external drag without replacing playback or clearing a newer drag to a deck', () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('window', { setTimeout, electron: { ipcRenderer: { invoke } } })
+      const runtime = useRuntimeStore()
+      const a = { ...createSong(), mixtapeItemId: 'a' }
+      const b = { ...a, mixtapeItemId: 'b' }
+      runtime.playingData.playingSong = a
+      runtime.playingData.playingSongListUUID = 'audition'
+      runtime.playingData.playingSongListData = [a]
+      const queue = runtime.playingData.playingSongListData
+      const event = {
+        dataTransfer: { types: ['application/x-song-drag'], setData: vi.fn() }
+      } as unknown as DragEvent
+      const drag = usePioneerSongDrag({
+        selectedRowKeys: ref<string[]>([]),
+        visibleSongs: ref([a, b]),
+        currentPlaybackListKey: computed(() => 'usb:playlist'),
+        resolveSelectedTracks: (song) => (song ? [song] : [])
+      })
+      drag.handleSongDragStart(event, a)
+      drag.handleSongDragEnd()
+      drag.handleSongDragStart(event, b)
+      vi.advanceTimersByTime(800)
+      const assignSongToDeck = vi.fn(async () => {})
+      useHorizontalBrowseDeckDrop({
+        resolveSongsAreaStateBySongListUUID: () => null,
+        resolveSongListSnapshot: () => [],
+        assignSongToDeck
+      }).handleRegionDrop(5, event)
+      expect(assignSongToDeck).toHaveBeenCalledWith('bottom', b, {
+        sourceSongListUUID: 'usb:playlist',
+        sourceSongListData: [a, b]
+      })
+      drag.handleSongDragEnd()
+      vi.advanceTimersByTime(800)
+      expect(runtime.externalLibraryDrag).toBeNull()
+      expect(runtime.playingData.playingSongListData).toBe(queue)
+      expect(runtime.playingData.playingSongListUUID).toBe('audition')
+      expect(runtime.playingData.playingSong).toEqual(a)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('copies USB songs dragged into SET through custody instead of a USB file reference', async () => {
     const runtime = useRuntimeStore()
     const song = createSong()
     song.externalSourceKind = 'usb'
-    runtime.playingData.playingSongListUUID = 'usb:playlist'
-    runtime.playingData.playingSongListData = [song]
-    runtime.dragSourceSongListUUID = 'usb:playlist'
-    runtime.draggingSongFilePaths = [song.filePath]
+    const other = { ...song, mixtapeItemId: 'other', title: 'Other entry' }
+    const visible = [other, song]
+    const queue = runtime.playingData.playingSongListData
+    const drag = usePioneerSongDrag({
+      selectedRowKeys: ref<string[]>([]),
+      visibleSongs: ref(visible),
+      currentPlaybackListKey: computed(() => 'usb:playlist'),
+      resolveSelectedTracks: () => [song]
+    })
+    drag.handleSongDragStart({} as DragEvent, song)
+    expect(runtime.playingData.playingSongListData).toBe(queue)
+    expect(runtime.playingData.playingSongListUUID).toBe('')
     vi.mocked(libraryUtils.getLibraryTreeByUUID).mockImplementation((uuid) =>
       uuid === 'target-set' ? { uuid, type: 'setList', dirName: 'SET' } : null
     )
@@ -85,7 +190,7 @@ describe('song transfer IPC payloads', () => {
       playlistUuid: 'target-set',
       items: [{ song, originPathSnapshot: 'rekordbox' }]
     })
-    expect(runtime.playingData.playingSongListData).toEqual([song])
+    expect(runtime.playingData.playingSongListData).toBe(queue)
   })
 
   it.each([

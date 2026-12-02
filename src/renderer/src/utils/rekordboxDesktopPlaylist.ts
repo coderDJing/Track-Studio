@@ -1,3 +1,4 @@
+import { isExternalDjPlaybackSource } from './externalDjPlaybackSource'
 import {
   chooseSourceRetentionMode,
   deleteSourceTracksAfterWrite,
@@ -227,7 +228,10 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
   const storageDir = await ensureRekordboxDesktopStorageDirConfigured()
   if (!storageDir) return null
 
-  const retentionChoice = params.forceKeepSourceTracks
+  const keepSourceTracks =
+    params.forceKeepSourceTracks ||
+    params.tracks.some((track) => isExternalDjPlaybackSource(params.songListUUID, track))
+  const retentionChoice = keepSourceTracks
     ? 'enter'
     : await chooseSourceRetentionMode({
         target,

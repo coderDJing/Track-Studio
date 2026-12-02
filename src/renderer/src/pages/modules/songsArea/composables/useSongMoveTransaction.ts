@@ -1,3 +1,4 @@
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import { nextTick } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -63,17 +64,15 @@ export function useSongMoveTransaction() {
       })
 
       if (currentPlayingWillMove) {
-        const nextSong = playbackList.find(
-          (song, index) =>
-            index > currentIndex &&
-            !movedPathSet.has(normalizePath(song.filePath)) &&
-            !song.fileMissing
-        )
+        const nextSong =
+          playbackList.find(
+            (song, index) =>
+              index > currentIndex &&
+              !movedPathSet.has(normalizePath(song.filePath)) &&
+              !song.fileMissing
+          ) ?? [...nextPlaybackList].reverse().find((song) => !song.fileMissing)
         runtime.playerReady = false
         runtime.isSwitchingSong = Boolean(nextSong)
-        if (!nextSong) {
-          runtime.playingData.playingSongListData = []
-        }
         runtime.playingData.playingSong = nextSong || null
         await nextTick()
       }
@@ -89,9 +88,17 @@ export function useSongMoveTransaction() {
         const restorePathSet = pathsToRestore
           ? new Set(pathsToRestore.map(normalizePath).filter(Boolean))
           : null
-        const items = restorePathSet
-          ? restoreItems.filter((item) => restorePathSet.has(normalizePath(item.song.filePath)))
-          : restoreItems
+        const auditionPaths =
+          sourceSongListUUID === EXTERNAL_PLAYLIST_UUID
+            ? new Set(runtime.externalPlaylist.songs.map((song) => normalizePath(song.filePath)))
+            : null
+        const items = restoreItems.filter((item) => {
+          const path = normalizePath(item.song.filePath)
+          return (
+            (!restorePathSet || restorePathSet.has(path)) &&
+            (!auditionPaths || auditionPaths.has(path))
+          )
+        })
         if (!items.length) return
         emitter.emit('songsArea/optimistic-restore', {
           listUUID: sourceSongListUUID,

@@ -1,3 +1,5 @@
+import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import { nextTick, type Ref } from 'vue'
 import type { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
@@ -98,9 +100,6 @@ const clearPlayingStateIfTouched = (
 }
 
 const buildDelSongsPayload = (ctx: SongDeleteActionContext, paths: string[]) => {
-  if (ctx.isExternalView) {
-    return { filePaths: paths, sourceType: 'external' }
-  }
   const songListPath = libraryUtils.findDirPathByUuid(ctx.songsAreaState.songListUUID)
   if (songListPath) {
     return { filePaths: paths, songListPath }
@@ -386,6 +385,9 @@ const handleDeleteSelected = async (
 }
 
 export const SONG_DELETE_MENU_NAMES = new Set([
+  'tracks.removeFromAudition',
+  'tracks.removeAboveFromAudition',
+  'tracks.recycleOriginal',
   'tracks.deleteAllAbove',
   'tracks.deleteTracks',
   'library.removeFromSet',
@@ -397,6 +399,43 @@ export async function handleSongDeleteMenuAction(
   song: ISongInfo,
   ctx: SongDeleteActionContext
 ): Promise<SongDeleteActionResult | null> {
+  if (ctx.isExternalView) {
+    const listUUID = ctx.songsAreaState.songListUUID
+    const rows = ctx.songsAreaState.songInfoArr
+    const paths =
+      menuName === 'tracks.removeAboveFromAudition'
+        ? rows
+            .slice(
+              0,
+              Math.max(
+                0,
+                rows.findIndex((item) => ctx.getRowKey(item) === ctx.getRowKey(song))
+              )
+            )
+            .map((item) => item.filePath)
+        : ctx.resolveSelectedFilePaths()
+    if (!paths.length) return null
+    if (menuName === 'tracks.recycleOriginal') {
+      const answer = await confirm({
+        title: t('tracks.recycleOriginal'),
+        content: [t('tracks.recycleOriginalConfirm', { count: paths.length }), ...paths],
+        confirmText: t('tracks.recycleOriginal'),
+        confirmOnEnter: false
+      })
+      if (answer !== 'confirm') return null
+      const summary = await delSongsViaSend({ filePaths: paths, sourceType: 'external' })
+      const removed = summary.removedPaths || []
+      removeExternalPlaylistSongs(removed)
+      if (removed.length) {
+        emitter.emit('songsRemoved', { listUUID, paths: removed })
+        emitter.emit('playlistContentChanged', { uuids: [RECYCLE_BIN_UUID] })
+      }
+      await showDeleteSummaryIfNeeded(summary)
+    } else {
+      removeExternalPlaylistSongs(paths)
+    }
+    return null
+  }
   if (menuName === 'tracks.deleteAllAbove') {
     return await handleDeleteAllAbove(ctx, song)
   }

@@ -5,7 +5,7 @@ import hotkeys, { KeyHandler } from 'hotkeys-js'
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isEditablePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
 import { resolveSeekPercentHotkeyRatio } from '@shared/playerSeekHotkeyRatio'
 import type { ISongInfo } from '../../../../../types/globals'
@@ -74,7 +74,7 @@ export function usePlayerHotkeys(
     sourcePane: SongsAreaPaneKey | ''
   } | null>(null)
   const isReadOnlyPlaybackSource = () =>
-    isRekordboxExternalPlaybackSource(
+    isExternalDjPlaybackSource(
       runtime.playingData.playingSongListUUID,
       runtime.playingData.playingSong
     )

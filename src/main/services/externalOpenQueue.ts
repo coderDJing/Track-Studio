@@ -1,6 +1,5 @@
 import path = require('path')
 import os = require('os')
-import fs = require('fs-extra')
 import type { WebContents } from 'electron'
 import { log } from '../log'
 import mainWindow from '../window/mainWindow'
@@ -8,7 +7,9 @@ import store from '../store'
 
 const externalOpenQueue: string[] = []
 const externalOpenSeen = new Set<string>()
-let processingExternalOpen = false
+// 系统可能为一次多选逐个发出打开通知。
+const openBurstQuietMs = 180
+let deliveryTimer: ReturnType<typeof setTimeout> | undefined
 let externalOpenRendererReady = false
 
 const normalizeExternalPathKey = (p: string): string => {
@@ -31,25 +32,14 @@ const getAudioExtSet = (): Set<string> => {
 }
 
 export const isSupportedAudioPath = (filePath: string): boolean => {
-  try {
-    const ext = path.extname(filePath || '').toLowerCase()
-    const audioExtSet = getAudioExtSet()
-    const extSupported = audioExtSet.has(ext)
-    if (!extSupported) {
-      return false
-    }
-    return fs.pathExistsSync(filePath)
-  } catch (error) {
-    log.error('isSupportedAudioPath: 检查失败', { filePath, error })
-    return false
-  }
+  return getAudioExtSet().has(path.extname(filePath).toLowerCase())
 }
 
-function collectSupportedAudioPaths(paths: string[]): string[] {
+function collectSupportedAudioPaths(paths: string[], directory: string): string[] {
   const accepted: string[] = []
   for (const raw of paths || []) {
-    if (!raw || typeof raw !== 'string') continue
-    const normalized = path.resolve(String(raw).replace(/^"+|"+$/g, ''))
+    if (typeof raw !== 'string' || !raw.trim() || raw.startsWith('--')) continue
+    const normalized = path.resolve(directory, String(raw).replace(/^"+|"+$/g, ''))
     const supported = isSupportedAudioPath(normalized)
     if (!supported) {
       continue
@@ -60,10 +50,6 @@ function collectSupportedAudioPaths(paths: string[]): string[] {
     accepted.push(normalized)
   }
   return accepted
-}
-
-type ExternalOpenPayload = {
-  paths: string[]
 }
 
 const getMainWindowWebContents = (): WebContents | null => {
@@ -86,65 +72,29 @@ export function markExternalOpenRendererReady(sender?: WebContents): void {
   }
   if (sender && sender.id !== wc.id) return
   externalOpenRendererReady = true
-  void processExternalOpenQueue()
+  processExternalOpenQueue()
 }
 
-async function sendExternalOpenPayload(payload: ExternalOpenPayload): Promise<boolean> {
-  const wc = getMainWindowWebContents()
-  if (!wc || !externalOpenRendererReady) return false
-  if (wc.isLoading()) {
-    externalOpenRendererReady = false
-    return false
-  }
-  wc.send('external-open/imported', payload)
-  return true
-}
-
-export function queueExternalAudioFiles(paths: string[]): void {
-  const accepted = collectSupportedAudioPaths(paths)
+export function queueExternalAudioFiles(paths: string[], directory = process.cwd()): void {
+  const accepted = collectSupportedAudioPaths(paths, directory)
   if (accepted.length === 0) return
   externalOpenQueue.push(...accepted)
-  void processExternalOpenQueue()
+  clearTimeout(deliveryTimer)
+  deliveryTimer = setTimeout(() => {
+    deliveryTimer = undefined
+    processExternalOpenQueue()
+  }, openBurstQuietMs)
 }
 
-export async function processExternalOpenQueue(): Promise<void> {
-  if (processingExternalOpen) {
-    return
-  }
-  if (!externalOpenQueue.length) {
-    return
-  }
-  if (!mainWindow.instance || !externalOpenRendererReady) {
-    return
-  }
-  processingExternalOpen = true
+export function processExternalOpenQueue(): void {
+  const wc = getMainWindowWebContents()
+  if (deliveryTimer || !wc || !externalOpenRendererReady || !externalOpenQueue.length) return
   try {
-    const batch: string[] = []
-    while (externalOpenQueue.length > 0) {
-      const candidate = externalOpenQueue.shift()
-      if (!candidate) continue
-      const key = normalizeExternalPathKey(candidate)
-      externalOpenSeen.delete(key)
-      if (!isSupportedAudioPath(candidate)) continue
-      batch.push(candidate)
-    }
-    if (batch.length > 0) {
-      const sent = await sendExternalOpenPayload({ paths: batch })
-      if (!sent) {
-        for (const candidate of batch) {
-          const key = normalizeExternalPathKey(candidate)
-          if (externalOpenSeen.has(key)) continue
-          externalOpenSeen.add(key)
-          externalOpenQueue.push(candidate)
-        }
-      }
-    }
+    wc.send('external-open/imported', { paths: [...externalOpenQueue] })
+    externalOpenQueue.length = 0
+    externalOpenSeen.clear()
   } catch (error) {
+    externalOpenRendererReady = false
     log.error('处理外部音频打开队列失败', error)
-  } finally {
-    processingExternalOpen = false
-    if (externalOpenQueue.length > 0) {
-      void processExternalOpenQueue()
-    }
   }
 }

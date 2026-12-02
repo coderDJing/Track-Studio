@@ -1,3 +1,4 @@
+import { EXTERNAL_PLAYLIST_UUID } from '../../shared/externalPlayback'
 import path = require('path')
 import { isMainThread, parentPort } from 'node:worker_threads'
 import { isSqliteReadDiagnosticsEnabled } from './sqliteReadDiagnostics'
@@ -6,6 +7,7 @@ import { ISongInfo } from '../../types/globals'
 import { readWavRiffInfoWindows } from './wavRiffInfo'
 import {
   listPlaylistAudioFilesWithStat,
+  statExternalPlaybackFiles,
   normalizePlaylistPathKey,
   resolvePlaylistCacheRoot
 } from './playlistScanPrepare'
@@ -386,7 +388,10 @@ export async function scanSongList(
   } | null = null
 
   // 枚举与 stat 一次做完：原生模块在时是一遍目录遍历，否则退回两轮 JS 实现。
-  const fileScan = await listPlaylistAudioFilesWithStat(scanPath, audioExt)
+  const external = songListUUID === EXTERNAL_PLAYLIST_UUID
+  const fileScan = external
+    ? await statExternalPlaybackFiles(Array.isArray(scanPath) ? scanPath : [scanPath], audioExt)
+    : await listPlaylistAudioFilesWithStat(scanPath, audioExt)
   const filesStatList = fileScan.files
   const normalizePathKey = normalizePlaylistPathKey
 
@@ -396,7 +401,7 @@ export async function scanSongList(
     info: ISongInfo
   }
   const perfCacheRootResolveStart = Date.now()
-  const cacheRoot = await resolvePlaylistCacheRoot(scanPath)
+  const cacheRoot = external ? '' : await resolvePlaylistCacheRoot(scanPath)
   const perfCacheRootResolveMs = Date.now() - perfCacheRootResolveStart
   let cacheMap = new Map<string, CacheEntry>()
   let cacheFromDb = false
@@ -661,7 +666,7 @@ export async function scanSongList(
       }
       verifiedSongs = sortSongsByPlaylistTrackNumber(verifiedSongs, cacheRoot)
     }
-    if (options.enablePostScanTasks !== false) {
+    if (!external && options.enablePostScanTasks !== false) {
       void scheduleSongListPostScanTasks(scanPath, verifiedSongs, { missingWaveformFilePaths })
     }
     perfTrackFinalizeMs += Date.now() - finalizeStartedAt
@@ -912,7 +917,7 @@ export async function scanSongList(
   // 回写缓存
   await writeSongCacheIfNeeded(songInfoArr)
 
-  if (options.enablePostScanTasks !== false) {
+  if (!external && options.enablePostScanTasks !== false) {
     void scheduleSongListPostScanTasks(scanPath, songInfoArr, { missingWaveformFilePaths })
   }
 

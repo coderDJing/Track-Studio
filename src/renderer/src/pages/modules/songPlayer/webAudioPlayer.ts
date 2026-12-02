@@ -1,4 +1,5 @@
 import mitt from 'mitt'
+import { startBrowserPlayerClock } from './browserPlayerClock'
 import { ref } from 'vue'
 import type { IPioneerPreviewWaveformData } from 'src/types/globals'
 import type { CompactVisualWaveformData } from '@shared/compactVisualWaveform'
@@ -47,7 +48,7 @@ export class WebAudioPlayer {
   private emitter = mitt<WebAudioPlayerEvents>()
   private isPlayingFlag = false
   readonly playingState = ref(false)
-  private animationFrameId: number | null = null
+  private cancelPlaybackClock: (() => void) | null = null
   private volume: number = 0.8
   private pendingSeekTime: number | null = null
   private pendingSeekManual = false
@@ -197,7 +198,7 @@ export class WebAudioPlayer {
       this.handleMetadataReady()
     }
   }
-  loadPCM(payload: PcmLoadPayload): void {
+  loadPCM(payload: PcmLoadPayload): boolean {
     const filePath = (payload?.filePath || '').trim()
     const pcmData = normalizePcmData(payload?.pcmData)
     const sampleRate = payload?.sampleRate ?? 0
@@ -206,7 +207,7 @@ export class WebAudioPlayer {
 
     if (!pcmData.length || !sampleRate || !channels) {
       this.emit('error', new Error('Empty PCM payload'))
-      return
+      return false
     }
     this.switchToPcm()
     this.stopInternal()
@@ -220,14 +221,14 @@ export class WebAudioPlayer {
     const context = this.ensurePcmContext(sampleRate)
     if (!context) {
       this.emit('error', new Error('AudioContext unavailable'))
-      return
+      return false
     }
     const frameCount =
       totalFrames > 0 ? Math.min(totalFrames, Math.floor(pcmData.length / channels)) : 0
     const safeFrames = frameCount || Math.floor(pcmData.length / channels)
     if (safeFrames <= 0) {
       this.emit('error', new Error('Invalid PCM frames'))
-      return
+      return false
     }
     const buffer = context.createBuffer(channels, safeFrames, sampleRate)
     for (let channel = 0; channel < channels; channel++) {
@@ -249,6 +250,7 @@ export class WebAudioPlayer {
       this.setCompactVisualWaveformData(payload.compactVisualWaveformData ?? null)
     }
     this.handleMetadataReady()
+    return true
   }
   play(startTime?: number): void {
     if (typeof startTime === 'number' && Number.isFinite(startTime)) {
@@ -271,6 +273,9 @@ export class WebAudioPlayer {
     this.startPlayback()
   }
   pause(): void {
+    this.pendingPlay = false
+    this.pendingSeekedCleanup?.()
+    this.pendingSeekedCleanup = null
     if (this.mode === 'pcm') {
       this.pausePcm()
       return
@@ -278,7 +283,6 @@ export class WebAudioPlayer {
     const audio = this.audioElement
     if (!audio) return
     if (audio.paused) return
-    this.pendingPlay = false
     this.suppressPauseEvent = false
     try {
       audio.pause()
@@ -456,13 +460,12 @@ export class WebAudioPlayer {
   }
 
   private startTimeUpdate(): void {
-    const update = () => {
-      if (this.isPlayingFlag) {
+    this.stopTimeUpdate()
+    if (this.isPlayingFlag) {
+      this.cancelPlaybackClock = startBrowserPlayerClock(() => {
         this.emit('timeupdate', this.getCurrentTime())
-        this.animationFrameId = requestAnimationFrame(update)
-      }
+      })
     }
-    this.animationFrameId = requestAnimationFrame(update)
   }
 
   private readHtmlCurrentTime(audio: AudioElementWithExtensions): number {
@@ -470,10 +473,8 @@ export class WebAudioPlayer {
   }
 
   private stopTimeUpdate(): void {
-    if (this.animationFrameId !== null) {
-      cancelAnimationFrame(this.animationFrameId)
-      this.animationFrameId = null
-    }
+    this.cancelPlaybackClock?.()
+    this.cancelPlaybackClock = null
   }
 
   setCompactVisualWaveformData(data: CompactVisualWaveformData | null): void {
@@ -670,6 +671,8 @@ export class WebAudioPlayer {
     }
     const audio = this.audioElement
     if (!audio) return
+    this.pendingSeekedCleanup?.()
+    this.pendingSeekedCleanup = null
     if (!this.metadataReady) {
       this.pendingPlay = true
       return
@@ -714,9 +717,11 @@ export class WebAudioPlayer {
     if (!audio.paused && !audio.ended) {
       return
     }
+    if (audio !== this.audioElement) return
     const playPromise = audio.play()
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch((error: unknown) => {
+        if (audio !== this.audioElement) return
         if (isEmptySourceAudioErrorMessage(getErrorLike(error)?.message || error)) {
           return
         }
@@ -998,6 +1003,8 @@ export class WebAudioPlayer {
     if (this.pendingSeekTime !== null) {
       this.pcmOffset = this.pendingSeekTime
       this.pendingSeekTime = null
+    } else if (!this.isPlayingFlag && this.pcmOffset >= this.pcmDuration) {
+      this.pcmOffset = 0
     }
 
     const duration = this.getDuration()

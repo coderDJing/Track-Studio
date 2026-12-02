@@ -434,11 +434,12 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     const hasIntersection = originalSongInfoArr.value.some((song) =>
       normalizedMovedSet.has(normalizePath(song.filePath))
     )
-    if (hasIntersection) invalidatePendingSongListLoads()
     stopActiveWaveformPreviewIfRemoved(
       normalizedMovedSet,
       Array.isArray(payload) ? undefined : payload?.resumeMainPlayerAfterPreviewStop
     )
+    if (!hasIntersection) return
+    invalidatePendingSongListLoads()
 
     originalSongInfoArr.value = originalSongInfoArr.value.filter(
       (song) => !normalizedMovedSet.has(normalizePath(song.filePath))
@@ -462,9 +463,34 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     )
   }
 
-  const onExternalPlaylistRefresh = () => {
+  const onExternalPlaylistRefresh = ({
+    mode,
+    changed
+  }: {
+    mode: 'replace' | 'append' | 'remove'
+    changed: ISongInfo[]
+  }) => {
     if (songsAreaState.songListUUID !== EXTERNAL_PLAYLIST_UUID) return
-    void openSongList().catch(() => {})
+    const keys = new Set(changed.map((song) => normalizePath(song.filePath)))
+    if (mode === 'remove') {
+      const remaining = originalSongInfoArr.value.filter(
+        (song) => !keys.has(normalizePath(song.filePath))
+      )
+      if (remaining.length === originalSongInfoArr.value.length) return
+      originalSongInfoArr.value = markRaw(remaining)
+      const selected = songsAreaState.selectedSongFilePath
+      if (selected.some((path) => keys.has(normalizePath(path)))) {
+        songsAreaState.selectedSongFilePath = selected.filter(
+          (path) => !keys.has(normalizePath(path))
+        )
+      }
+    } else if (mode === 'append') {
+      originalSongInfoArr.value = markRaw([...originalSongInfoArr.value, ...changed])
+    } else {
+      originalSongInfoArr.value = markRaw([...changed])
+      songsAreaState.selectedSongFilePath = []
+    }
+    applyFiltersAndSorting()
   }
 
   let keyUpdateScheduled = false

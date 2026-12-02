@@ -40,6 +40,7 @@ class FakeAudio {
   duration = 100
   paused = true
   ended = false
+  error: { code: number } | null = null
   muted = false
   volume = 1
   readyState = 2
@@ -330,6 +331,7 @@ it('seeks inside a Cue clip and reports a media error without trying to decode i
     emitter.emit('waveform-preview:play', { filePath, startPercent: 0 })
     await settle()
     expect(audio.currentTime).toBe(0)
+    audio.error = { code: 3 }
     audio.emit('error')
     expect(onState).toHaveBeenLastCalledWith(
       expect.objectContaining({ active: false, filePath, reason: 'error' })
@@ -339,4 +341,111 @@ it('seeks inside a Cue clip and reports a media error without trying to decode i
     emitter.off('waveform-preview:state', onState)
     view.unmount()
   }
+})
+
+it('seeks back to the beginning when the same waveform is clicked at zero', async () => {
+  const view = await mountPlayer()
+  try {
+    const filePath = '/Music/local.wav'
+    emitter.emit('waveform-preview:play', { filePath, startPercent: 0.7 })
+    await settle()
+    expect(view.audio().currentTime).toBe(70)
+    emitter.emit('waveform-preview:play', { filePath, startPercent: 0 })
+    await settle()
+    expect(view.audio().currentTime).toBe(0)
+    expect(view.audio().paused).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+it.each([true, false])(
+  'stops the previous audio immediately and restores the prior play state (%s) on failure',
+  async (playing) => {
+    const view = await mountPlayer()
+    const resume = vi.fn()
+    const pause = (event: { onPaused?: (playing: boolean) => void }) => event.onPaused?.(playing)
+    let resolve!: (value: unknown) => void
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        })
+    )
+    emitter.on('waveform-preview:pause-main', pause)
+    emitter.on('waveform-preview:resume-main', resume)
+    try {
+      emitter.emit('waveform-preview:play', { filePath: '/Music/local.wav' })
+      await settle()
+      const old = view.audio()
+      expect(old.paused).toBe(false)
+      emitter.emit('waveform-preview:play', { filePath: logical, song: cloudSong })
+      expect(old.paused).toBe(true)
+      await settle()
+      old.emit('ended')
+      expect(resume).not.toHaveBeenCalled()
+      resolve({ ok: false, error: 'unavailable' })
+      await settle()
+      expect(resume).toHaveBeenCalledTimes(playing ? 1 : 0)
+    } finally {
+      emitter.off('waveform-preview:pause-main', pause)
+      emitter.off('waveform-preview:resume-main', resume)
+      view.unmount()
+    }
+  }
+)
+
+it('routes the current PCM preview to the selected output and discards a late decode before allocating audio', async () => {
+  const start = vi.fn()
+  const sink = vi.fn(async () => {})
+  const buffer = vi.fn((_channels: number, frames: number, rate: number) => ({
+    duration: frames / rate,
+    getChannelData: () => new Float32Array(frames)
+  }))
+  const close = vi.fn(async () => {})
+  class Context {
+    state = 'running'
+    currentTime = 0
+    createBuffer = buffer
+    createGain = () => ({ gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() })
+    createBufferSource = () => ({ connect: vi.fn(), disconnect: vi.fn(), start, stop: vi.fn() })
+    setSinkId = sink
+    close = close
+  }
+  Object.assign(window, { AudioContext: Context })
+  runtime.setting.audioOutputDeviceId = 'headphones'
+  const view = await mountPlayer()
+  try {
+    let finish!: (value: unknown) => void
+    const pcm = (rate: number) => ({
+      pcmData: new Float32Array(16),
+      totalFrames: 16,
+      channels: 1,
+      sampleRate: rate
+    })
+    invoke
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          })
+      )
+      .mockResolvedValueOnce(pcm(48000))
+    emitter.emit('waveform-preview:play', { filePath: '/Music/slow.aif' })
+    await settle()
+    emitter.emit('waveform-preview:play', { filePath: '/Music/current.aif' })
+    await settle()
+    expect(sink).toHaveBeenCalledWith('headphones')
+    expect(sink.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[0])
+    expect(start).toHaveBeenCalledTimes(1)
+    finish(pcm(44100))
+    await settle()
+    expect(buffer).toHaveBeenCalledTimes(1)
+    expect(close).not.toHaveBeenCalled()
+  } finally {
+    runtime.setting.audioOutputDeviceId = ''
+    view.unmount()
+  }
+  expect(close).toHaveBeenCalledOnce()
+  expect(window.__FRKB_AUDIO_CONTEXTS__).toHaveLength(0)
 })

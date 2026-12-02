@@ -34,14 +34,15 @@ export function shouldSkipPcmWaveformPreview(filePath: string) {
 /** Resident tracks return a ticket immediately; evicted tracks wait on the existing prepare-play path. */
 export async function resolveWaveformPreviewPlayUrl(
   song: ISongInfo | undefined,
-  filePath: string
+  filePath: string,
+  signal?: AbortSignal
 ): Promise<string | null> {
   const path = (filePath || song?.filePath || '').trim()
   if (!path) return null
   if (isIcloudPlaybackUrl(path)) return path
   if (!isIcloudWaveformPreviewSource(song, path)) return path
   if (!song?.icloudOrigin) return null
-  const ready = await prepareCloudPlayback(song)
+  const ready = await prepareCloudPlayback(song, 'browser', signal)
   const url = ready?.filePath?.trim() || ''
   return isIcloudPlaybackUrl(url) ? url : null
 }

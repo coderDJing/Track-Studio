@@ -169,6 +169,8 @@ export function createSongListItemComparator(
       normalizeComparableText(right.waveformPreviewListRoot) &&
     normalizeComparableText(left.externalSourceKind) ===
       normalizeComparableText(right.externalSourceKind) &&
+    normalizeComparableText(left.externalSourceName) ===
+      normalizeComparableText(right.externalSourceName) &&
     normalizeComparableText(left.externalLibraryKind) ===
       normalizeComparableText(right.externalLibraryKind) &&
     normalizeComparableText(left.pioneerCoverPath) ===
@@ -306,6 +308,7 @@ export function createSongListItemComparator(
     pushIfTextDiff('externalWaveformRootPath')
     pushIfTextDiff('waveformPreviewListRoot')
     pushIfTextDiff('externalSourceKind')
+    pushIfTextDiff('externalSourceName')
     pushIfTextDiff('externalLibraryKind')
     pushIfTextDiff('pioneerCoverPath')
     pushIfTextDiff('pioneerAnalyzePath')

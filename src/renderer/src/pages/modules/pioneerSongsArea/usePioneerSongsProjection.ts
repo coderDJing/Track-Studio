@@ -57,6 +57,7 @@ type UsePioneerSongsProjectionParams = {
   setSavedFilterCount?: (count: number) => void
   selectedRowKeys: Ref<string[]>
   selectedSourceRootPath: ComputedRef<string>
+  selectedSourceName: ComputedRef<string>
   selectedSourceKind: ComputedRef<IRekordboxSourceKind | ''>
   selectedLibraryType: ComputedRef<string>
   selectedExternalKind: ComputedRef<ExternalLibraryKind | null>
@@ -175,6 +176,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     beatGridMap: track.beatGridMap,
     rekordboxGridEntries: track.rekordboxGridEntries?.map((entry) => ({ ...entry })),
     beatGridSource: track.beatGridMap?.source,
+    externalSourceName: params.selectedSourceName.value,
     timeBasisOffsetMs: track.timeBasisOffsetMs,
     hotCues: Array.isArray(track.hotCues) ? track.hotCues.map((cue) => ({ ...cue })) : [],
     memoryCues: Array.isArray(track.memoryCues) ? track.memoryCues.map((cue) => ({ ...cue })) : [],
@@ -473,13 +475,6 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     if (!changed) return
     const filtered = params.visibleSongs.value
     const beforeCount = params.originalTracks.value.length
-
-    if (
-      params.getCurrentPlaybackListKey() &&
-      params.getPlayingSongListUUID() === params.getCurrentPlaybackListKey()
-    ) {
-      params.setPlayingSongListData([...params.visibleSongs.value])
-    }
 
     params.emitPioneerSongsAreaLog('apply-filters-and-sorting', {
       reason,

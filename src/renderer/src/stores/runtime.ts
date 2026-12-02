@@ -64,7 +64,7 @@ export interface ISongsAreaPaneRuntimeState extends ISongsAreaState {
   columnCacheByMode: Partial<Record<SongsAreaColumnMode, ISongsAreaColumn[]>>
 }
 
-const createSongsAreaState = (): ISongsAreaPaneRuntimeState => ({
+export const createSongsAreaState = (): ISongsAreaPaneRuntimeState => ({
   songListUUID: '',
   songInfoArr: [],
   missingWaveformFilePaths: [],
@@ -165,6 +165,7 @@ interface Runtime {
   songDragMode: '' | 'internal' | 'external'
   draggingSongFilePaths: string[]
   dragSourceSongListUUID: string
+  externalLibraryDrag: { playlist: ISongInfo[]; selected: ISongInfo[] } | null
   dragSourceMixtapeItemIds: string[]
   songDragSuppressClickUntilMs: number
   libraryTree: IDir
@@ -277,6 +278,7 @@ export const useRuntimeStore = defineStore('runtime', {
       songDragMode: '',
       draggingSongFilePaths: [],
       dragSourceSongListUUID: '',
+      externalLibraryDrag: null,
       dragSourceMixtapeItemIds: [],
       songDragSuppressClickUntilMs: 0,
       libraryTree: {

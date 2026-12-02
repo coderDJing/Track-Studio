@@ -1,3 +1,4 @@
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 // Run: pnpm exec vitest run src/renderer/src/pages/modules/songsArea/composables/useKeyboardSelection.routing.spec.ts
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer, defineComponent, h, ref, nextTick } from 'vue'
@@ -99,4 +100,31 @@ describe('keyboard ownership across local and DJ panes', () => {
       expect(handlers.size).toBe(0)
     }
   )
+})
+
+it('Delete in the external pane removes only the selected queue entry', () => {
+  const runtime = useRuntimeStore()
+  const pane = runtime.songsArea
+  const first = { filePath: 'first.wav' } as ISongInfo
+  const second = { filePath: 'second.wav' } as ISongInfo
+  runtime.focusArea = 'songsArea'
+  pane.songListUUID = EXTERNAL_PLAYLIST_UUID
+  runtime.externalPlaylist.songs = [first, second]
+  pane.songInfoArr = [first, second]
+  pane.selectedSongFilePath = [first.filePath]
+  const app = renderer.createApp(
+    defineComponent({
+      setup() {
+        useKeyboardSelection({ runtime, songsAreaState: pane, externalViewportHeight: ref(200) })
+        return () => null
+      }
+    })
+  )
+  app.mount({})
+  try {
+    press('delete')
+    expect(runtime.externalPlaylist.songs).toEqual([second])
+  } finally {
+    app.unmount()
+  }
 })

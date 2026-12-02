@@ -20,6 +20,7 @@ const SUPPORTED_EXTENSIONS = new Set(SUPPORTED_AUDIO_FORMATS.map((format) => `.$
 let watcherStarted = false
 let consumeTimer: NodeJS.Timeout | null = null
 let consuming = false
+let consumeAgain = false
 
 const resolveHandoffDir = (userDataDir: string): string => {
   return path.join(userDataDir, 'locks', HANDOFF_DIR_NAME)
@@ -44,11 +45,6 @@ const collectCliAudioPaths = (args: string[]): string[] => {
     const ext = path.extname(value).toLowerCase()
     if (!SUPPORTED_EXTENSIONS.has(ext)) continue
     const resolved = path.resolve(value)
-    try {
-      if (!fs.pathExistsSync(resolved)) continue
-    } catch {
-      continue
-    }
     const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved
     if (seen.has(key)) continue
     seen.add(key)
@@ -78,11 +74,15 @@ const readRequest = async (filePath: string): Promise<DevExternalOpenRequest | n
 }
 
 const consumePendingRequests = async (handoffDir: string): Promise<void> => {
-  if (consuming) return
+  if (consuming) {
+    consumeAgain = true
+    return
+  }
   consuming = true
   try {
     await fs.ensureDir(handoffDir)
     const fileNames = (await fs.readdir(handoffDir)).filter(isRequestFileName)
+    const paths: string[] = []
     fileNames.sort()
     for (const fileName of fileNames) {
       const filePath = path.join(handoffDir, fileName)
@@ -92,14 +92,17 @@ const consumePendingRequests = async (handoffDir: string): Promise<void> => {
       } catch (error) {
         log.error('[dev-external-open] 删除投递文件失败', { filePath, error })
       }
-      if (request?.paths.length) {
-        queueExternalAudioFiles(request.paths)
-      }
+      if (request) paths.push(...request.paths)
     }
+    if (paths.length) queueExternalAudioFiles(paths)
   } catch (error) {
     log.error('[dev-external-open] 消费投递队列失败', error)
   } finally {
     consuming = false
+    if (consumeAgain) {
+      consumeAgain = false
+      void consumePendingRequests(handoffDir)
+    }
   }
 }
 

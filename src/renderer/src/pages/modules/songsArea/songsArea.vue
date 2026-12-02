@@ -14,6 +14,11 @@ import {
 import { type SongsAreaPaneKey, useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
+import {
+  beginSongListSelection,
+  selectBrowserSong
+} from '@renderer/utils/songListPlaybackSelection'
+import { clonePlaybackQueue } from '@renderer/utils/playbackQueueSnapshot'
 import { sendHorizontalBrowseInteractionTrace } from '@renderer/composables/horizontalBrowse/horizontalBrowseInteractionTrace'
 import { beginHorizontalBrowseDeckInteraction } from '@renderer/composables/horizontalBrowse/horizontalBrowseInteractionTimeline'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -243,7 +248,6 @@ const bindPaneScrollListener = () => {
   }
   carrier.addEventListener('scroll', handleScroll, { passive: true })
   detachPaneScrollListener = () => carrier.removeEventListener('scroll', handleScroll)
-  handleScroll()
 }
 const scrollCurrentListToTop = () => {
   songsAreaState.scrollTop = 0
@@ -308,6 +312,7 @@ type WaveformPreviewStatePayload = {
 
 // 列、筛选、排序与表头交互
 const {
+  getViewPlaybackQueue,
   compatibleKeyFilterActive,
   columnData,
   columnDataArr,
@@ -557,7 +562,9 @@ watch(
   { immediate: true }
 )
 
+let disposed = false
 onUnmounted(() => {
+  disposed = true
   songsListGuideWaitToken += 1
   persistPaneScrollPosition()
   detachPaneScrollListener?.()
@@ -719,6 +726,14 @@ const songDblClick = async (song: ISongInfo, event?: MouseEvent) => {
   cancelPendingRepeatSingleClickDeselect()
   cancelPendingShiftSelect()
   if (runtime.songDragSuppressClickUntilMs > Date.now()) return
+  const listUUID = songsAreaState.songListUUID
+  const mode = runtime.mainWindowBrowseMode
+  const selection = beginSongListSelection(mode, event?.shiftKey)
+  const isCurrent = () =>
+    !disposed &&
+    selection.isCurrent() &&
+    mode === runtime.mainWindowBrowseMode &&
+    listUUID === songsAreaState.songListUUID
   try {
     emitter.emit('waveform-preview:stop', { reason: 'switch' })
   } catch {}
@@ -731,17 +746,15 @@ const songDblClick = async (song: ISongInfo, event?: MouseEvent) => {
     (normalizedSong.filePath || '').startsWith('netease-pending:')
   ) {
     const { fulfillNeteasePendingSetSong } = await import('@renderer/utils/neteaseLocalFiles')
+    if (!isCurrent()) return
     const ready = await fulfillNeteasePendingSetSong(normalizedSong)
-    if (!ready) return
+    if (!ready || !isCurrent()) return
     normalizedSong = ready
   }
   requestImmediateAnalysis(normalizedSong)
-  if (runtime.mainWindowBrowseMode !== 'browser') {
-    const deck =
-      runtime.mainWindowBrowseMode === 'edit' ? 'top' : event?.shiftKey ? 'bottom' : 'top'
-    const sourceSongListData = songsAreaState.songInfoArr.map((item) => ({ ...item }))
-    runtime.playingData.playingSongListUUID = songsAreaState.songListUUID
-    runtime.playingData.playingSongListData = sourceSongListData
+  if (selection.target !== 'browser') {
+    const deck = selection.target
+    const sourceSongListData = clonePlaybackQueue(getViewPlaybackQueue())
     beginHorizontalBrowseDeckInteraction(deck, String(normalizedSong.filePath || '').trim())
     sendHorizontalBrowseInteractionTrace('song-dblclick', {
       source: 'songsArea',
@@ -751,26 +764,12 @@ const songDblClick = async (song: ISongInfo, event?: MouseEvent) => {
     emitter.emit('horizontalBrowse/load-song', {
       deck,
       song: normalizedSong,
-      sourceSongListUUID: songsAreaState.songListUUID,
+      sourceSongListUUID: listUUID,
       sourceSongListData
     })
     return
   }
-  const isSameList = runtime.playingData.playingSongListUUID === songsAreaState.songListUUID
-  const isSameSong =
-    isSameList &&
-    sameRendererFilePath(runtime.playingData.playingSong?.filePath, normalizedSong.filePath)
-
-  runtime.playingData.playingSongListUUID = songsAreaState.songListUUID
-  runtime.playingData.playingSongListData = songsAreaState.songInfoArr
-
-  if (isSameSong && runtime.playingData.playingSong) {
-    runtime.playingData.playingSong = normalizedSong
-    emitter.emit('player/replay-current-song')
-    return
-  }
-
-  runtime.playingData.playingSong = normalizedSong
+  selectBrowserSong(runtime, listUUID, getViewPlaybackQueue(), normalizedSong)
 }
 
 const {

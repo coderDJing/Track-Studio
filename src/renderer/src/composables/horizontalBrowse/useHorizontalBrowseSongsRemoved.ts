@@ -1,3 +1,7 @@
+import { onMounted, onUnmounted } from 'vue'
+import emitter from '@renderer/utils/mitt'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import type { ISongInfo } from 'src/types/globals'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
@@ -29,5 +33,24 @@ export const useHorizontalBrowseSongsRemoved = (params: UseHorizontalBrowseSongs
     }
   }
 
+  const runtime = useRuntimeStore()
+  const onExternalQueueChange = ({ mode, changed }: { mode: string; changed: ISongInfo[] }) => {
+    if (mode !== 'remove') return
+    const removed = new Set(changed.map((song) => normalizePath(song.filePath)))
+    for (const deck of ['top', 'bottom'] as const) {
+      const source =
+        deck === 'top'
+          ? runtime.horizontalBrowseDecks.topSongListUUID
+          : runtime.horizontalBrowseDecks.bottomSongListUUID
+      if (
+        source === EXTERNAL_PLAYLIST_UUID &&
+        removed.has(normalizePath(params.resolveDeckSong(deck)?.filePath))
+      ) {
+        void params.handleDeckEjectSong(deck)
+      }
+    }
+  }
+  onMounted(() => emitter.on('external-playlist/refresh', onExternalQueueChange))
+  onUnmounted(() => emitter.off('external-playlist/refresh', onExternalQueueChange))
   return { handleSongsRemoved }
 }

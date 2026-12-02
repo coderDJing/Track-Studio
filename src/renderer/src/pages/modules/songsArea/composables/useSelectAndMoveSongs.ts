@@ -1,3 +1,5 @@
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import confirm from '@renderer/components/confirmDialog'
 import {
   getSavedFilterTrackKey,
@@ -134,10 +136,22 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
   const targetLibraryName = ref<MoveSongsLibraryName | ''>('')
   const dialogActionMode = ref<LibraryTransferActionMode>('move')
 
+  const captureSelection = () => ({
+    uuid: songsAreaState.songListUUID,
+    keys: new Set(songsAreaState.selectedSongFilePath)
+  })
+  const selectionMatches = (saved: ReturnType<typeof captureSelection>) =>
+    songsAreaState.songListUUID === saved.uuid &&
+    songsAreaState.selectedSongFilePath.length === saved.keys.size &&
+    songsAreaState.selectedSongFilePath.every((key) => saved.keys.has(key))
+  let dialogSelection: ReturnType<typeof captureSelection> | null = null
+
   const initiateMoveSongs = async (
     libraryName: MoveSongsLibraryName,
     actionMode?: LibraryTransferActionMode
   ) => {
+    dialogSelection = null
+    const selection = captureSelection()
     targetLibraryName.value = libraryName
     dialogActionMode.value =
       actionMode ?? resolveLibraryTransferActionModeForSongList(songsAreaState.songListUUID)
@@ -154,9 +168,10 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
         sourcePlaylistUuid: sourceSongListUUID,
         libraryName
       })
-      if (copied) songsAreaState.selectedSongFilePath.length = 0
+      if (copied && selectionMatches(selection)) songsAreaState.selectedSongFilePath.length = 0
       return
     }
+    dialogSelection = selection
     isDialogVisible.value = true
   }
 
@@ -190,11 +205,15 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     options: MoveSongsConfirmOptions = {}
   ) => {
     isDialogVisible.value = false
+    const selection = dialogSelection
+    dialogSelection = null
+    if (!selection || !selectionMatches(selection)) return
+    const clearSelection = () => {
+      if (selectionMatches(selection)) songsAreaState.selectedSongFilePath.length = 0
+    }
     const sourceSongListUUID = songsAreaState.songListUUID
     const sourceActionMode = dialogActionMode.value
-    const selectedPaths = sortFilePathsByVisibleSongOrder(
-      JSON.parse(JSON.stringify(songsAreaState.selectedSongFilePath))
-    )
+    const selectedPaths = sortFilePathsByVisibleSongOrder([...selection.keys])
     const songMap = new RendererFilePathMap(
       songsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
     )
@@ -245,8 +264,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
         else await showReuseError()
         return
       }
-      if (songsAreaState.songListUUID === sourceSongListUUID)
-        songsAreaState.selectedSongFilePath.length = 0
+      if (songsAreaState.songListUUID === sourceSongListUUID) clearSelection()
       emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
       emitter.emit('songsArea/clipboardHint', {
         message: skipped
@@ -281,7 +299,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
             ? libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
             : '网易云音乐'
         })
-        songsAreaState.selectedSongFilePath.length = 0
+        clearSelection()
         return
       }
       if (
@@ -330,8 +348,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
         await showSavedFilterAddError()
         return
       }
-      if (songsAreaState.songListUUID === sourceSongListUUID)
-        songsAreaState.selectedSongFilePath.length = 0
+      if (songsAreaState.songListUUID === sourceSongListUUID) clearSelection()
       try {
         emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
         emitter.emit('setList/itemsChanged', { uuids: [targetSongListUUID] })
@@ -380,7 +397,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
           emitNoBpmMixtapeHint(skippedNoBpm)
           return
         }
-        songsAreaState.selectedSongFilePath.length = 0
+        clearSelection()
         try {
           emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
           emitter.emit('songsArea/clipboardHint', {
@@ -470,7 +487,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
         emitNoBpmMixtapeHint(totalSkippedNoBpm)
       }
       if (inserted <= 0) return
-      songsAreaState.selectedSongFilePath.length = 0
+      clearSelection()
       try {
         emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
         emitter.emit('songsArea/clipboardHint', {
@@ -522,7 +539,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
         }))
       )
 
-      songsAreaState.selectedSongFilePath.length = 0
+      clearSelection()
       try {
         emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
         emitter.emit('songsArea/clipboardHint', { action: 'copy' })
@@ -552,6 +569,9 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       moveTransaction.restoreSourceList()
       throw error
     }
+    if (sourceSongListUUID === EXTERNAL_PLAYLIST_UUID) {
+      removeExternalPlaylistSongs(moveSummary.movedEntries.map((entry) => entry.sourcePath))
+    }
     const movedSourcePathSet = new Set(
       moveSummary.movedEntries.map((item) => normalizePath(item.sourcePath))
     )
@@ -570,7 +590,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
 
     // 不在此处直接修改 original 或 runtime.songsArea.songInfoArr，
     // 统一通过全局事件在 songsArea.vue 中处理，避免与排序/筛选链路竞态。
-    songsAreaState.selectedSongFilePath.length = 0 // 清空选择
+    clearSelection() // 清空选择
 
     // 通知全局，保证 songsArea 与其他视图收到统一的移除事件
     emitter.emit('songsRemoved', {
@@ -592,6 +612,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
   }
 
   const handleDialogCancel = () => {
+    dialogSelection = null
     isDialogVisible.value = false
   }
 

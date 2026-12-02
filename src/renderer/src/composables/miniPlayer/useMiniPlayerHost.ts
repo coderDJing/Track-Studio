@@ -4,6 +4,8 @@ import type { WebAudioPlayer } from '@renderer/pages/modules/songPlayer/webAudio
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   MINI_PLAYER_CHANNELS,
+  miniPlayerTrackTarget,
+  miniPlayerPlaybackTarget,
   type MiniPlayerCommand,
   type MiniPlayerHostState,
   type MiniPlayerPlayhead,
@@ -35,13 +37,15 @@ type MiniPlayerHostActions = {
   fastBackward: () => void
   delSong: () => void | Promise<void>
   delAllAbove: (options?: { confirmed?: boolean }) => void | Promise<void>
-  handleMoveSong: (targetUuid: string) => Promise<void>
-  prepareRemoteTransfer: (
-    libraryName: LibraryTransferTarget,
-    actionMode?: LibraryTransferActionMode
-  ) => boolean
+  handleMoveSong: (
+    targetUuid: string,
+    remote?: {
+      libraryName: LibraryTransferTarget
+      actionMode: LibraryTransferActionMode
+    }
+  ) => Promise<void>
   exportTrackWithFolder: (folderPath: string, deleteAfter: boolean) => Promise<void>
-  seekSeconds: (seconds: number) => void
+  playAtSeconds: (seconds: number) => void
   seekPercent: (percent: number) => void
   setPlaybackRangeStartPercent: (value: number) => void
   setPlaybackRangeEndPercent: (value: number) => void
@@ -74,13 +78,13 @@ export function useMiniPlayerHost(params: {
 
   const resolveIsPlaying = () => params.audioPlayer.value?.isPlaying() ?? params.isPlaying.value
 
-  const resolveDeleteAllAboveHostFields = () => {
+  const aboveTarget = computed(() => {
     const playingSong = params.runtime.playingData.playingSong
     const listUuid = String(params.runtime.playingData.playingSongListUUID || '')
     if (isRekordboxExternalPlaybackSource(listUuid, playingSong)) {
-      return { canDeleteAllAbove: false, deleteAllAboveCount: 0 }
+      return null
     }
-    const target = resolvePlaybackDeleteAllAboveTarget({
+    return resolvePlaybackDeleteAllAboveTarget({
       listUuid,
       listData: params.runtime.playingData.playingSongListData,
       playingSong,
@@ -89,13 +93,25 @@ export function useMiniPlayerHost(params: {
         params.runtime.setting.platform || params.runtime.platform
       )
     })
-    if (!target) return { canDeleteAllAbove: false, deleteAllAboveCount: 0 }
-    return { canDeleteAllAbove: true, deleteAllAboveCount: target.songs.length }
+  })
+  const aboveKeys = computed(() =>
+    JSON.stringify(
+      aboveTarget.value?.songs.map((song) => [song.filePath, song.setItemId, song.mixtapeItemId]) ||
+        []
+    )
+  )
+  const aboveRevision = computed<{ keys: string; id: string }>((previous) => {
+    const keys = aboveKeys.value
+    return previous?.keys === keys ? previous : { keys, id: crypto.randomUUID() }
+  })
+  const matchesTrack = (target: string) => {
+    const { playingSongListUUID, playingSong } = params.runtime.playingData
+    return !!target && target === miniPlayerTrackTarget(playingSongListUUID, playingSong)
   }
 
   const buildHostState = (): MiniPlayerHostState => {
     const player = params.audioPlayer.value
-    const deleteAllAbove = resolveDeleteAllAboveHostFields()
+    const aboveCount = aboveTarget.value?.songs.length || 0
     return cloneMiniPlayerHostState({
       song: (params.runtime.playingData.playingSong as ISongInfo | null) || null,
       playingSongListUUID: String(params.runtime.playingData.playingSongListUUID || ''),
@@ -111,8 +127,9 @@ export function useMiniPlayerHost(params: {
         params.runtime.playingData.playingSong?.songStructure,
         params.playerWaveformDurationSec.value
       ),
-      canDeleteAllAbove: deleteAllAbove.canDeleteAllAbove,
-      deleteAllAboveCount: deleteAllAbove.deleteAllAboveCount,
+      canDeleteAllAbove: aboveCount > 0,
+      deleteAllAboveCount: aboveCount,
+      aboveRevision: aboveRevision.value.id,
       taskProgress: params.runtime.bottomInfoTaskProgress
     })
   }
@@ -175,6 +192,24 @@ export function useMiniPlayerHost(params: {
 
   const handleCommand = async (_event: unknown, command: MiniPlayerCommand) => {
     if (!command || typeof command !== 'object') return
+    if (
+      (command.type === 'delete' ||
+        command.type === 'deleteAllAbove' ||
+        command.type === 'export' ||
+        command.type === 'applyTransfer') &&
+      !matchesTrack(command.target)
+    )
+      return
+    if (command.type === 'playAtSeconds' || command.type === 'seekPercent') {
+      const { playingSong, playingSongListUUID } = params.runtime.playingData
+      if (
+        params.runtime.isSwitchingSong ||
+        !params.runtime.playerReady ||
+        !command.target ||
+        command.target !== miniPlayerPlaybackTarget(playingSongListUUID, playingSong)
+      )
+        return
+    }
     switch (command.type) {
       case 'play':
         params.actions.play()
@@ -197,12 +232,12 @@ export function useMiniPlayerHost(params: {
       case 'fastBackward':
         params.actions.fastBackward()
         break
-      case 'seekSeconds':
-        params.actions.seekSeconds(Number(command.seconds) || 0)
-        break
+      case 'playAtSeconds':
+        if (Number.isFinite(command.seconds)) params.actions.playAtSeconds(command.seconds)
+        return
       case 'seekPercent':
-        params.actions.seekPercent(Number(command.percent) || 0)
-        break
+        if (Number.isFinite(command.percent)) params.actions.seekPercent(command.percent)
+        return
       case 'setPlaybackRangeStartPercent':
         params.actions.setPlaybackRangeStartPercent(Number(command.value) || 0)
         break
@@ -217,11 +252,13 @@ export function useMiniPlayerHost(params: {
         break
       case 'setVolume':
         params.actions.setVolume(Number(command.value) || 0)
-        break
+        publishPlayhead()
+        return
       case 'delete':
         await params.actions.delSong()
         break
       case 'deleteAllAbove':
+        if (command.aboveRevision !== aboveRevision.value.id) return
         await params.actions.delAllAbove({ confirmed: command.confirmed === true })
         break
       case 'export':
@@ -235,9 +272,11 @@ export function useMiniPlayerHost(params: {
             params.runtime.oldLibraryTree = JSON.parse(JSON.stringify(tree))
           }
         } catch {}
-        if (params.actions.prepareRemoteTransfer(command.libraryName, command.actionMode)) {
-          await params.actions.handleMoveSong(command.targetUuid)
-        }
+        if (!matchesTrack(command.target)) return
+        await params.actions.handleMoveSong(command.targetUuid, {
+          libraryName: command.libraryName,
+          actionMode: command.actionMode
+        })
         break
       }
       default:
@@ -248,11 +287,11 @@ export function useMiniPlayerHost(params: {
 
   watch(
     () => [
-      params.runtime.playingData.playingSong?.filePath,
-      params.runtime.playingData.playingSongListUUID,
-      params.runtime.playingData.playingSongListData
-        .map((song) => song.setItemId || song.mixtapeItemId || song.filePath)
-        .join('\n'),
+      miniPlayerPlaybackTarget(
+        params.runtime.playingData.playingSongListUUID,
+        params.runtime.playingData.playingSong
+      ),
+      isMiniPlayerOpen.value ? aboveRevision.value.id : '',
       params.runtime.playingData.playingSong?.hotCues,
       params.runtime.playingData.playingSong?.memoryCues,
       params.runtime.playingData.playingSong?.songStructure,

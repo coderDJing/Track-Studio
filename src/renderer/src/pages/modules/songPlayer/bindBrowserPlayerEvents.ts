@@ -112,6 +112,8 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
 
   const onFinish = () => {
     stopPlaybackActivity()
+    if (!runtime.playerReady || runtime.isSwitchingSong) return
+    playerCurrentSeconds.value = player.getDuration()
     if (runtime.setting.autoPlayNextSong) {
       nextSong()
     }
@@ -122,19 +124,6 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
   const onTimeUpdate = (currentTime: number) => {
     refreshPlaybackActivity()
     playerCurrentSeconds.value = Math.max(0, Number(currentTime) || 0)
-    const timeEl = document.querySelector('#time')
-    const durationEl = document.querySelector('#duration')
-    if (!timeEl || !durationEl) return
-
-    const formatTime = (seconds: number) => {
-      const minutes = Math.floor(seconds / 60)
-      const secondsRemainder = Math.round(seconds) % 60
-      const paddedSeconds = `0${secondsRemainder}`.slice(-2)
-      return `${minutes}:${paddedSeconds}`
-    }
-
-    ;(timeEl as HTMLElement).textContent = formatTime(currentTime)
-
     handlePlaybackRangeTimeUpdate(player, currentTime)
     setPreviousTime(currentTime)
   }
@@ -160,19 +149,9 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
   player.on('seeked', onSeeked)
   disposers.push(() => player.off('seeked', onSeeked))
 
-  const onDecode = (duration: number) => {
+  const onDecode = () => {
     playerWaveformRenderRevision.value += 1
-    const durationEl = document.querySelector('#duration')
-    if (durationEl) {
-      const formatTime = (seconds: number) => {
-        const minutes = Math.floor(seconds / 60)
-        const secondsRemainder = Math.round(seconds) % 60
-        const paddedSeconds = `0${secondsRemainder}`.slice(-2)
-        return `${minutes}:${paddedSeconds}`
-      }
-      durationEl.textContent = formatTime(duration)
-      updateParentWaveformWidth()
-    }
+    updateParentWaveformWidth()
   }
   player.on('decode', onDecode)
   disposers.push(() => player.off('decode', onDecode))
@@ -198,6 +177,7 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
       return
     }
     if (isIgnorablePlayerInterruptionError(error)) return
+    stopPlaybackActivity()
     const currentPath = runtime.playingData.playingSong?.filePath ?? null
     const errorMsg = getErrorMessage(error)
     await handleSongLoadError(currentPath, false, errorMsg)

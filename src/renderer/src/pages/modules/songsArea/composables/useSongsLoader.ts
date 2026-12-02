@@ -512,7 +512,7 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
         (merge.addedCount > 0 || merge.removedCount > 0)
       ) {
         try {
-          emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
+          emitter.emit('playlistContentChanged', { uuids: [songListUUID], source: 'view-refresh' })
         } catch {}
         notifySongSearchDirty('playlist-view-refresh', songListUUID)
       }
@@ -557,16 +557,16 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
     handlePlaylistViewRefreshed
   )
 
-  let bpmRefreshTimer: ReturnType<typeof setTimeout> | null = null
-  let bpmRefreshRunning = false
-  let bpmRefreshPending = false
-  let bpmRefreshDisposed = false
-  const drainBpmRefresh = async () => {
-    if (bpmRefreshRunning || bpmRefreshDisposed) return
-    bpmRefreshRunning = true
+  let virtualRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  let virtualRefreshRunning = false
+  let virtualRefreshPending = false
+  let virtualRefreshDisposed = false
+  const drainVirtualRefresh = async () => {
+    if (virtualRefreshRunning || virtualRefreshDisposed) return
+    virtualRefreshRunning = true
     try {
-      while (bpmRefreshPending && !bpmRefreshDisposed) {
-        bpmRefreshPending = false
+      while (virtualRefreshPending && !virtualRefreshDisposed) {
+        virtualRefreshPending = false
         const uuid = songsAreaState.songListUUID
         let items: ISongInfo[] = []
         if (isSetListUUID(uuid)) {
@@ -585,32 +585,36 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
             })
           )
         } else continue
-        if (bpmRefreshDisposed || uuid !== songsAreaState.songListUUID) continue
+        if (virtualRefreshDisposed || uuid !== songsAreaState.songListUUID) continue
         pendingViewRefresh = { songListUUID: uuid, items, missingWaveformFilePaths: [] }
         await drainViewRefreshQueue()
       }
     } finally {
-      bpmRefreshRunning = false
+      virtualRefreshRunning = false
     }
   }
+  const scheduleVirtualPlaylistRefresh = (uuids?: string[]) => {
+    const uuid = songsAreaState.songListUUID
+    if (!uuids?.includes(uuid) || (!isSetListUUID(uuid) && !isMixtapeListUUID(uuid))) return
+    virtualRefreshPending = true
+    if (virtualRefreshTimer) clearTimeout(virtualRefreshTimer)
+    virtualRefreshTimer = setTimeout(() => {
+      virtualRefreshTimer = null
+      void drainVirtualRefresh().catch((error) =>
+        console.error('[playlist] background refresh failed', error)
+      )
+    }, 150)
+  }
+  const refreshChangedMixtape = (payload: { uuids?: string[]; source?: string }) => {
+    if (payload?.source === 'view-refresh') return
+    if (isMixtapeListUUID(songsAreaState.songListUUID))
+      scheduleVirtualPlaylistRefresh(payload.uuids)
+  }
+  emitter.on('playlistContentChanged', refreshChangedMixtape)
   const disposeBpmRefreshListener = window.electron.ipcRenderer.on(
     'audio:bpm-fix:files-changed',
-    (_event, payload: { playlistUuids?: string[] }) => {
-      const uuid = songsAreaState.songListUUID
-      if (
-        !payload?.playlistUuids?.includes(uuid) ||
-        (!isSetListUUID(uuid) && !isMixtapeListUUID(uuid))
-      )
-        return
-      bpmRefreshPending = true
-      if (bpmRefreshTimer) clearTimeout(bpmRefreshTimer)
-      bpmRefreshTimer = setTimeout(() => {
-        bpmRefreshTimer = null
-        void drainBpmRefresh().catch((error) =>
-          console.error('[bpm-fix] playlist refresh failed', error)
-        )
-      }, 150)
-    }
+    (_event, payload: { playlistUuids?: string[] }) =>
+      scheduleVirtualPlaylistRefresh(payload?.playlistUuids)
   )
 
   // ── 分散核对：用户正在看 / 选 / 放的那几行，顺手核对一下 ────────────────────
@@ -720,8 +724,9 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
   onUnmounted(() => {
     disposeViewRefreshListener?.()
     disposeBpmRefreshListener?.()
-    bpmRefreshDisposed = true
-    if (bpmRefreshTimer) clearTimeout(bpmRefreshTimer)
+    emitter.off('playlistContentChanged', refreshChangedMixtape)
+    virtualRefreshDisposed = true
+    if (virtualRefreshTimer) clearTimeout(virtualRefreshTimer)
     emitter.off('songsArea/optimistic-remove', onSongsOptimisticallyRemoved)
     emitter.off('songsArea/optimistic-restore', onSongsOptimisticallyRestored)
     pendingViewRefresh = null
@@ -841,7 +846,6 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
       originalSongInfoArr.value = markRaw([...songs])
       applyFiltersAndSorting()
       syncSelectedKeysAfterReload(songsAreaState.songInfoArr, requestUUID)
-      syncPlayingStateAfterReload(songsAreaState.songInfoArr, requestUUID)
       markSongListApplied(requestUUID)
       settleSongListRequest(ticket)
       return

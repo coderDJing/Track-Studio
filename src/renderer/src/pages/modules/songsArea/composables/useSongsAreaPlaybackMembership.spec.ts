@@ -1,4 +1,5 @@
 // Run: pnpm exec vitest run src/renderer/src/pages/modules/songsArea/composables/useSongsAreaPlaybackMembership.spec.ts
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick, shallowRef } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +9,11 @@ import emitter from '@renderer/utils/mitt'
 import { useHorizontalBrowseDeckSourceState } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSourceState'
 import { useSongsAreaColumns } from './useSongsAreaColumns'
 import { useSongsAreaEvents } from './useSongsAreaEvents'
+import { useSongsLoader } from './useSongsLoader'
+import {
+  removeExternalPlaylistSongs,
+  replaceExternalPlaylistFromPaths
+} from '@renderer/utils/externalPlaylist'
 
 const lifecycle = vi.hoisted(() => ({
   mounted: [] as Array<() => void>,
@@ -166,4 +172,62 @@ describe('playlist membership is independent of playback queue snapshots', () =>
       expect(state.totalSongCount).toBe(16)
     }
   )
+})
+
+it('preserves the displayed audition order, including a filtered prefix, when assigning a deck', () => {
+  const { runtime, deckSources } = setup()
+  const [a, b, c] = [makeSong(0), makeSong(1), makeSong(2)]
+  runtime.externalPlaylist.songs = [a, b, c]
+  for (const queue of [[c, b, a], [a], []]) {
+    deckSources.setDeckSongListSource('top', {
+      sourceSongListUUID: EXTERNAL_PLAYLIST_UUID,
+      sourceSongListData: queue
+    })
+    expect(runtime.horizontalBrowseDecks.topSongListData).toEqual(queue)
+    expect(runtime.playingData.playingSongListData).toEqual(queue)
+  }
+})
+
+it('reopens the audition view without replacing the playing queue, then removes a detached track in place', async () => {
+  const { runtime, state, original, columns } = setup()
+  state.songListUUID = EXTERNAL_PLAYLIST_UUID
+  const visible = makeSong(30)
+  const previous = makeSong(29)
+  runtime.externalPlaylist.songs = [previous, visible]
+  runtime.playingData.playingSongListUUID = EXTERNAL_PLAYLIST_UUID
+  runtime.playingData.playingSong = previous
+  runtime.playingData.playingSongListData = [previous, visible]
+  const queue = runtime.playingData.playingSongListData
+  Object.assign(window.electron.ipcRenderer, {
+    invoke: vi.fn(async () => ({ scanData: [visible] }))
+  })
+  await replaceExternalPlaylistFromPaths([visible.filePath])
+  const scope = effectScope()
+  scopes.push(scope)
+  const loader = scope.run(() =>
+    useSongsLoader({
+      runtime,
+      songsAreaState: state,
+      originalSongInfoArr: original,
+      applyFiltersAndSorting: columns.applyFiltersAndSorting
+    })
+  )!
+  await loader.openSongList()
+  await nextTick()
+  expect(state.songInfoArr.map((song) => song.filePath)).toEqual([visible.filePath])
+  expect(runtime.playingData.playingSongListData).toBe(queue)
+  expect(runtime.playingData.playingSong?.filePath).toBe(previous.filePath)
+  columns.handleColumnsUpdate(columns.columnData.value)
+  expect(runtime.playingData.playingSongListData).toBe(queue)
+  state.selectedSongFilePath = [visible.filePath]
+  const selected = state.selectedSongFilePath
+  const rows = state.songInfoArr
+  emitter.emit('songsMovedByDrag', ['D:/Music/unrelated.wav'])
+  expect(state.songInfoArr).toBe(rows)
+  expect(runtime.playingData.playingSongListData).toBe(queue)
+  expect(removeExternalPlaylistSongs([previous.filePath])).toBe(true)
+  await nextTick()
+  expect(runtime.playingData.playingSong?.filePath).toBe(visible.filePath)
+  expect(state.songInfoArr).toBe(rows)
+  expect(state.selectedSongFilePath).toBe(selected)
 })

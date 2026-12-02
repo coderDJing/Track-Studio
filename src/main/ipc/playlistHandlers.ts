@@ -498,11 +498,15 @@ export function registerPlaylistHandlers() {
       if (!filtered.length) {
         return { scanData: [], songListUUID: EXTERNAL_PLAYLIST_UUID }
       }
-      const result = await runSongListScan(filtered, EXTERNAL_PLAYLIST_UUID)
+      const result = await scanSongListOffMainThread({
+        scanPath: filtered,
+        songListUUID: EXTERNAL_PLAYLIST_UUID,
+        audioExt: store.settingConfig.audioExt,
+        databaseDir: store.databaseDir
+      })
+      if (!result.scanData.length) return result
       try {
-        await prepareExternalPlaybackPlaylistAnalysis({
-          tracks: Array.isArray(result?.scanData) ? result.scanData : []
-        })
+        await prepareExternalPlaybackPlaylistAnalysis({ tracks: result.scanData })
       } catch (prepareError) {
         log.error('externalPlaylist:prepare-analysis failed', prepareError)
       }

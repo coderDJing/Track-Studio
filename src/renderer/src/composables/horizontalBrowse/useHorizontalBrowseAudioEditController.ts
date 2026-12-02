@@ -1,3 +1,4 @@
+import { registerExternalOpenEditGuard } from '@renderer/utils/externalPlaylist'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { computed, onMounted, onUnmounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -366,6 +367,30 @@ export const useHorizontalBrowseAudioEditController = (
     leaveOpen.value = true
   }
 
+  let openDecision: Promise<boolean> | undefined
+  let settleOpen: ((allowed: boolean) => void) | undefined
+  const finishExternalOpenDecision = (allowed: boolean) => {
+    settleOpen?.(allowed)
+    settleOpen = undefined
+    openDecision = undefined
+  }
+  const cancelPendingLeave = () => {
+    pendingLeaveAction = null
+    finishExternalOpenDecision(false)
+  }
+  const confirmSongReplacement = () => {
+    if (!params.isEditMode.value) return true
+    if (openDecision) return openDecision
+    if (leaveOpen.value || saveOpen.value || saving.value) return false
+    if (!isDirty.value) return true
+    openDecision = new Promise<boolean>((resolve) => {
+      settleOpen = resolve
+    })
+    requestLeaveForAction(() => finishExternalOpenDecision(true))
+    return openDecision
+  }
+  const unregisterOpenGuard = registerExternalOpenEditGuard(confirmSongReplacement)
+
   const persistDisplayGridToFile = async (filePath: string) => {
     await gridHost?.persistToFile(filePath)
   }
@@ -407,7 +432,7 @@ export const useHorizontalBrowseAudioEditController = (
     } catch (error) {
       writeAudioEditSaveErrorLog('音频编辑保存失败（仅网格）', error)
       saveError.value = t('audioEdit.saveFailed')
-      pendingLeaveAction = null
+      cancelPendingLeave()
       return false
     } finally {
       saving.value = false
@@ -417,7 +442,7 @@ export const useHorizontalBrowseAudioEditController = (
   const finishLeave = (value: 'save' | 'discard' | 'cancel') => {
     leaveOpen.value = false
     if (value === 'cancel') {
-      pendingLeaveAction = null
+      cancelPendingLeave()
       return
     }
     if (value === 'save') {
@@ -444,19 +469,20 @@ export const useHorizontalBrowseAudioEditController = (
     if (!song?.filePath || !session.clips.value.length) {
       saveOpen.value = false
       saveError.value = t('audioEdit.notReadyToSave')
+      cancelPendingLeave()
       return false
     }
     saveOpen.value = false
     saving.value = true
     saveError.value = ''
-    await playback.pause()
-    await params.nativePause()
     const shouldReleaseNative = payload.target === 'overwrite'
     let releasedNative = false
     let succeeded = false
     let scanRefreshFailed = false
     let destPath = song.filePath
     try {
+      await playback.pause()
+      await params.nativePause()
       if (shouldReleaseNative) {
         await params.nativeReleaseFile()
         releasedNative = true
@@ -526,7 +552,7 @@ export const useHorizontalBrowseAudioEditController = (
         }
       }
       saveError.value = t('audioEdit.saveFailed')
-      pendingLeaveAction = null
+      cancelPendingLeave()
     } finally {
       saving.value = false
     }
@@ -557,7 +583,7 @@ export const useHorizontalBrowseAudioEditController = (
 
   const cancelSave = () => {
     saveOpen.value = false
-    pendingLeaveAction = null
+    cancelPendingLeave()
   }
 
   const endEditSession = () => {
@@ -740,7 +766,8 @@ export const useHorizontalBrowseAudioEditController = (
   })
   onUnmounted(() => {
     playbackHandoffToken += 1
-    pendingLeaveAction = null
+    unregisterOpenGuard()
+    cancelPendingLeave()
     if (noticeTimer) clearTimeout(noticeTimer)
     releaseSourceSession(sourceSessionId)
     window.removeEventListener('keydown', onKeyDown, true)
@@ -768,6 +795,7 @@ export const useHorizontalBrowseAudioEditController = (
     handleSeekAndPlay,
     handleJumpBeats,
     handlePlayPause,
+    confirmSongReplacement,
     handleNavigate,
     handleContextChange,
     requestSave,

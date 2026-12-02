@@ -104,6 +104,7 @@ interface ISongInfo {
   externalWaveformRootPath?: string | null
   waveformPreviewListRoot?: string | null
   externalSourceKind?: RekordboxSourceKind | null
+  externalSourceName?: string
   externalLibraryKind?: ExternalLibraryKind | null
   externalWaveformPreference?: 'frkb-manual'
   externalBeatGridPreference?: 'frkb-manual'

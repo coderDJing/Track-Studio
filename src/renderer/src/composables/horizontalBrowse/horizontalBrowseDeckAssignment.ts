@@ -47,6 +47,7 @@ type CreateHorizontalBrowseDeckAssignerParams = {
 }
 
 export type HorizontalBrowseDeckAssignTransportOptions = {
+  autoplay?: boolean
   initialCurrentSec?: number
   waitForHydration?: boolean
   applyHydratedCue?: boolean
@@ -108,11 +109,13 @@ export const createHorizontalBrowseDeckAssigner = (
     }
   }
 
+  const generation = { top: 0, bottom: 0 }
   const assignSongToDeck = async (
     deck: DeckKey,
     song: ISongInfo,
     options?: HorizontalBrowseDeckAssignTransportOptions
   ) => {
+    const request = ++generation[deck]
     const startedAt = performance.now()
     const filePath = String(song.filePath || '').trim()
     sendHorizontalBrowseInteractionTrace('assign-song:start', {
@@ -148,7 +151,7 @@ export const createHorizontalBrowseDeckAssigner = (
       currentSec: initialCurrentSec,
       lastObservedAtMs: nowMs,
       durationSec: initialDurationSec,
-      playing: false,
+      playing: options?.autoplay === true,
       playbackRate: 1
     })
     const hydration = resolveDeckSongWithSharedGrid(initialSong)
@@ -165,6 +168,7 @@ export const createHorizontalBrowseDeckAssigner = (
       const nextSong = await hydration
       const nextFilePath = String(nextSong.filePath || '').trim()
       if (
+        request !== generation[deck] ||
         !isSameHorizontalBrowseSongFilePath(params.resolveDeckSong(deck)?.filePath, nextFilePath)
       ) {
         return
@@ -173,6 +177,7 @@ export const createHorizontalBrowseDeckAssigner = (
       const nextDurationSec = parseHorizontalBrowseDurationToSeconds(nextSong.duration)
       const nextCueSec = resolveHorizontalBrowseDefaultCuePointSec(nextSong, nextDurationSec)
       const canApplyHydratedCue =
+        !options?.autoplay &&
         applyHydratedCue &&
         !params.resolveDeckPlaying(deck) &&
         Math.abs(params.resolveDeckCurrentSeconds(deck) - initialCurrentSec) <= 0.05
@@ -185,7 +190,13 @@ export const createHorizontalBrowseDeckAssigner = (
       if (nativeGridPayload) {
         await params.setDeckBeatGridToNative(deck, nativeGridPayload)
       }
-      if (canApplyHydratedCue && Math.abs(nextCueSec - initialCurrentSec) > 0.0001) {
+      if (
+        canApplyHydratedCue &&
+        Math.abs(nextCueSec - initialCurrentSec) > 0.0001 &&
+        request === generation[deck] &&
+        !params.resolveDeckPlaying(deck) &&
+        isSameHorizontalBrowseSongFilePath(params.resolveDeckSong(deck)?.filePath, nextFilePath)
+      ) {
         await params.commitDeckStateToNative(deck, {
           currentSec: nextCueSec,
           lastObservedAtMs: performance.now(),

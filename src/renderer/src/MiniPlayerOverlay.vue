@@ -138,9 +138,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="mini-player-overlay-root" :style="overlayRootStyle">
+  <div
+    :key="state?.requestId"
+    ref="rootRef"
+    class="mini-player-overlay-root"
+    :style="overlayRootStyle"
+  >
     <MiniPlayerMoreMenu
       v-if="kind === 'menu' && menuPayload"
+      :is-audition="menuPayload.isAudition"
       :is-read-only="menuPayload.isReadOnly"
       :can-delete-all-above="menuPayload.canDeleteAllAbove"
       @action="handleMenuAction"
@@ -158,6 +164,7 @@ onUnmounted(() => {
       :content="confirmPayload.content"
       :confirm-show="confirmPayload.confirmShow !== false"
       :confirm-text="confirmPayload.confirmText"
+      :cancel-text="confirmPayload.cancelText"
       :inner-height="confirmPayload.innerHeight"
       :inner-width="confirmPayload.innerWidth || 400"
       :confirm-callback="() => complete({ type: 'confirm', ok: true })"

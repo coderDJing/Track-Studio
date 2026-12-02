@@ -11,7 +11,7 @@ import {
   desktopAudioPreview
 } from '../services/externalLibrary/desktopWaveformSource'
 import { engineSmartlistMembers, smartPrefix } from '../services/externalLibrary/engineSmartlists'
-import { ipcMain } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import fs from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -46,6 +46,11 @@ import type {
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { hydrateExternalLibraryTracksFromAnalysisCache } from '../services/externalLibrary/analysisCache'
 import { mutateSeratoCrate } from '../services/externalLibrary/seratoCrateWriter'
+import {
+  copyExternalLibraryImport,
+  cleanupExternalLibraryImport
+} from '../services/externalLibrary/importTracks'
+import type { ExternalLibraryImportRequest } from '../../shared/externalLibrary'
 import {
   assertTraktorClosed,
   mutateTraktorCollection
@@ -140,8 +145,8 @@ const getExternalSourceStamp = (kind: ExternalLibraryKind, sourcePath: string) =
       ? getDatabaseFileStamp(sourcePath).then((stamp) => stamp + ':' + new Date().toDateString())
       : getSeratoSourceStamp(sourcePath)
 
-const resolveExternalLibraryAnalysisSourceId = (kind: ExternalLibraryKind) =>
-  `external-library:${kind}`
+const resolveExternalLibraryAnalysisSourceId = (kind: ExternalLibraryKind, sourcePath: string) =>
+  `external-library:${kind}:${createHash('sha256').update(normalizeAbsolutePathKey(sourcePath)).digest('hex')}`
 
 const buildSeratoTrackMetadataCacheKey = (sourcePath: string, filePath: string) =>
   `${normalizeAbsolutePathKey(sourcePath)}::${normalizeAbsolutePathKey(filePath)}`
@@ -211,7 +216,7 @@ const reconcileExternalLibraryAnalysisCache = async (
   sourcePath: string,
   snapshot: ExternalLibrarySnapshot
 ) => {
-  const sourceId = resolveExternalLibraryAnalysisSourceId(kind)
+  const sourceId = resolveExternalLibraryAnalysisSourceId(kind, sourcePath)
   const activeEntries = snapshot.tracks.flatMap((track) => {
     const filePath = String(track.filePath || '').trim()
     return filePath ? [buildExternalLibraryAnalysisEntry(filePath)] : []
@@ -220,7 +225,9 @@ const reconcileExternalLibraryAnalysisCache = async (
   await LibraryCacheDb.reconcileExternalAnalysisCacheEntries(
     'external-playback',
     sourceId,
-    activeEntries
+    activeEntries,
+    Date.now(),
+    `external-library:${kind}`
   )
   await LibraryCacheDb.pruneStaleExternalAnalysisDevices()
 }
@@ -250,7 +257,7 @@ const registerExternalLibraryAnalysisContexts = (
   sourcePath: string,
   tracks: Array<{ filePath?: unknown }>
 ) => {
-  const sourceId = resolveExternalLibraryAnalysisSourceId(kind)
+  const sourceId = resolveExternalLibraryAnalysisSourceId(kind, sourcePath)
   void LibraryCacheDb.touchExternalAnalysisDevice('external-playback', sourceId, sourcePath)
   for (const track of tracks) {
     const filePath = String(track?.filePath || '').trim()
@@ -373,6 +380,17 @@ async function findMissingRows(kind: ExternalLibraryKind, sourcePath: string, ex
 export function registerExternalLibraryHandlers() {
   ipcMain.handle('external-library:probe', async () => await probeExternalLibraries())
 
+  ipcMain.handle('external-library:import-tracks', (event, request: ExternalLibraryImportRequest) =>
+    mutateExternalLibrary(event, {
+      kind: request.kind,
+      path: request.path,
+      operation: 'write-tracks',
+      externalId: request.externalId,
+      returnStoredPaths: request.returnStoredPaths,
+      importRequest: request
+    })
+  )
+
   ipcMain.handle(
     'external-library:source-revision',
     async (_event, request: { kind?: ExternalLibraryKind; path?: string }) => {
@@ -409,225 +427,259 @@ export function registerExternalLibraryHandlers() {
     }
   )
 
-  ipcMain.handle(
-    'external-library:mutate',
-    async (
-      _event,
-      request: {
-        kind?: ExternalLibraryKind
-        path?: string
-        operation?:
-          | 'create-playlist'
-          | 'create-folder'
-          | 'rename'
-          | 'move'
-          | 'delete'
-          | 'remove-tracks'
-          | 'reorder-tracks'
-          | 'write-tracks'
-          | 'append-existing-tracks'
-        externalId?: string
-        parentExternalId?: string
-        name?: string
-        missingOnly?: boolean
-        rowKeys?: string[]
-        targetIndex?: number
-        seq?: number
-        playlistId?: number
-        sourcePlaylistId?: number
-        storageDir?: string
-        sourcePathsForRetention?: string[]
-        returnStoredPaths?: boolean
-        trackPaths?: string[]
-        trackPathMappings?: Array<{ sourcePath: string; storedPath: string }>
-        trackCueMappings?: Array<{ storedPath: string; hotCues?: SeratoHotCue[] }>
-        trackMetadata?: ExternalTrackMetadata[]
-      }
-    ): Promise<ExternalLibraryMutationResponse> => {
-      const { kind, sourcePath } = parseRequest(request)
-      try {
-        if (kind === 'serato' && isSeratoV4SourcePath(sourcePath))
-          await checkSeratoRootWrite(sourcePath)
-        else if (kind === 'serato') await assertSeratoClosed()
-        const operation =
-          request.operation === 'append-existing-tracks'
-            ? 'write-tracks'
-            : request.operation || 'rename'
-        if (kind !== 'engineDj' && request.operation === 'append-existing-tracks') {
-          // Writes reconcile the source against disk, never against the view snapshot.
-          const source =
+  const mutateExternalLibrary = async (
+    event: IpcMainInvokeEvent,
+    request: {
+      kind?: ExternalLibraryKind
+      path?: string
+      operation?:
+        | 'create-playlist'
+        | 'create-folder'
+        | 'rename'
+        | 'move'
+        | 'delete'
+        | 'remove-tracks'
+        | 'reorder-tracks'
+        | 'write-tracks'
+        | 'append-existing-tracks'
+      externalId?: string
+      parentExternalId?: string
+      name?: string
+      missingOnly?: boolean
+      rowKeys?: string[]
+      targetIndex?: number
+      seq?: number
+      playlistId?: number
+      sourcePlaylistId?: number
+      storageDir?: string
+      sourcePathsForRetention?: string[]
+      returnStoredPaths?: boolean
+      trackPaths?: string[]
+      trackPathMappings?: Array<{ sourcePath: string; storedPath: string }>
+      trackCueMappings?: Array<{ storedPath: string; hotCues?: SeratoHotCue[] }>
+      trackMetadata?: ExternalTrackMetadata[]
+      importRequest?: ExternalLibraryImportRequest
+    }
+  ): Promise<ExternalLibraryMutationResponse> => {
+    const { kind, sourcePath } = parseRequest(request)
+    let copiedPaths: string[] = []
+    let committed = false
+    try {
+      if (kind === 'serato' && isSeratoV4SourcePath(sourcePath))
+        await checkSeratoRootWrite(sourcePath)
+      else if (kind === 'serato') await assertSeratoClosed()
+      if (request.importRequest) {
+        if (kind === 'engineDj') throw new Error('Engine DJ 使用曲库自身的导入流程。')
+        if (kind === 'traktor') await assertTraktorClosed()
+        const copied = await copyExternalLibraryImport(request.importRequest, (progress) => {
+          if (!event.sender.isDestroyed()) event.sender.send('progressSet', progress)
+        })
+        if (!copied.ok) return { ok: false, summary: copied.summary }
+        const tracks = request.importRequest.tracks
+        copiedPaths = copied.summary.copiedTracks.map((track) => track.filePath)
+        request = {
+          ...request,
+          trackPaths: copiedPaths,
+          sourcePathsForRetention: request.returnStoredPaths
+            ? tracks.map((track) => track.filePath)
+            : undefined,
+          trackMetadata: tracks.map(({ filePath, ...track }, index) => ({
+            ...track,
+            storedPath: copiedPaths[index]
+          })),
+          trackPathMappings:
             kind === 'serato'
-              ? await readSeratoLibrary(sourcePath, { hydrateTracks: false })
-              : await readTraktorCollection(path.resolve(sourcePath))
-          const sourcePlaylistId = Number(request.sourcePlaylistId)
-          const requestedPaths = Array.isArray(request.trackPaths) ? request.trackPaths : []
-          const sourcePaths = new Set(
-            selectSnapshotTracks(source, sourcePlaylistId).map((track) =>
-              normalizeAbsolutePathKey(track.filePath)
-            )
-          )
-          if (
-            !Number.isSafeInteger(sourcePlaylistId) ||
-            sourcePlaylistId <= 0 ||
-            !requestedPaths.length ||
-            requestedPaths.some((filePath) => !sourcePaths.has(normalizeAbsolutePathKey(filePath)))
-          ) {
-            throw new Error('来源歌单的曲目已变化，请刷新后重试。')
-          }
-          const target = source.playlists.find((playlist) => playlist.id === request.externalId)
-          if (!target || target.isFolder || target.isSmartPlaylist)
-            throw new Error('目标必须是普通歌单。')
-          if (
-            request.trackCueMappings?.length ||
-            request.trackMetadata?.length ||
-            request.trackPathMappings?.length
-          ) {
-            throw new Error('库内添加曲目不能修改音频文件或曲目分析信息。')
-          }
+              ? tracks.map((track, index) => ({
+                  sourcePath: track.filePath,
+                  storedPath: copiedPaths[index]
+                }))
+              : undefined
         }
-        if (request.missingOnly) {
-          if (operation !== 'remove-tracks' || !request.externalId)
-            throw new Error('无效的清理请求。')
-          const missing = new Set(await findMissingRows(kind, sourcePath, request.externalId))
-          request.rowKeys = request.rowKeys?.filter((key) => missing.has(key))
-          if (!request.rowKeys?.length)
-            return { ok: true, summary: { errorMessage: '', removedCount: 0 } }
+      }
+      const operation =
+        request.operation === 'append-existing-tracks'
+          ? 'write-tracks'
+          : request.operation || 'rename'
+      if (kind !== 'engineDj' && request.operation === 'append-existing-tracks') {
+        // Writes reconcile the source against disk, never against the view snapshot.
+        const source =
+          kind === 'serato'
+            ? await readSeratoLibrary(sourcePath, { hydrateTracks: false })
+            : await readTraktorCollection(path.resolve(sourcePath))
+        const sourcePlaylistId = Number(request.sourcePlaylistId)
+        const requestedPaths = Array.isArray(request.trackPaths) ? request.trackPaths : []
+        const sourcePaths = new Set(
+          selectSnapshotTracks(source, sourcePlaylistId).map((track) =>
+            normalizeAbsolutePathKey(track.filePath)
+          )
+        )
+        if (
+          !Number.isSafeInteger(sourcePlaylistId) ||
+          sourcePlaylistId <= 0 ||
+          !requestedPaths.length ||
+          requestedPaths.some((filePath) => !sourcePaths.has(normalizeAbsolutePathKey(filePath)))
+        ) {
+          throw new Error('来源歌单的曲目已变化，请刷新后重试。')
         }
-        let summary: Omit<ExternalLibraryMutationResponse['summary'], 'errorMessage'>
-        let skippedGridCount = 0
-        if (kind === 'serato') {
-          const metadata = new Map(request.trackMetadata?.map((m) => [m.storedPath, m]))
-          const cuesByPath = new Map(
-            request.trackCueMappings?.map((m) => [m.storedPath, m.hotCues])
-          )
-          let mappedMemoryCueCount = 0
-          const pending: SeratoTrackTags[] = []
-          const targets = new Set([...metadata.keys(), ...cuesByPath.keys()])
-          const trackPaths = new Set(request.trackPaths?.map(normalizeAbsolutePathKey))
-          for (const target of targets) {
-            if (operation !== 'write-tracks' || !trackPaths.has(normalizeAbsolutePathKey(target)))
-              throw new Error('标记写入目标与本次导出的曲目不一致。')
-          }
-          for (const storedPath of targets) {
-            const meta = metadata.get(storedPath)
-            const hot = cuesByPath.get(storedPath) ?? meta?.hotCues ?? []
-            const memory = meta?.memoryCues ?? []
-            const grid = meta?.beatGridMap
-            if (
-              grid &&
-              !hot.length &&
-              !memory.length &&
-              !seratoTagExtensions.has(path.extname(storedPath).toLowerCase())
-            ) {
-              skippedGridCount++
-              continue
-            }
-            pending.push({ filePath: storedPath, cues: hot, grid, memory })
-            mappedMemoryCueCount += memory.length
-          }
-          if (pending.length && isSeratoV4SourcePath(sourcePath))
-            checkSeratoRootTrackFiles(sourcePath, request.trackPaths ?? [])
-          await writeSeratoTrackTags(pending)
-          summary = isSeratoV4SourcePath(sourcePath)
-            ? await mutateSeratoRoot({
-                ...request,
-                sourcePath,
-                operation,
-                existingOnly: request.operation === 'append-existing-tracks'
-              })
-            : await mutateSeratoCrate({
-                operation,
-                sourcePath,
-                externalId: request.externalId,
-                parentExternalId: request.parentExternalId,
-                name: request.name,
-                rowKeys: request.rowKeys,
-                targetIndex: request.targetIndex,
-                seq: request.seq,
-                trackPaths: request.trackPaths,
-                trackPathMappings: request.trackPathMappings
-              })
-          if (mappedMemoryCueCount) summary.mappedMemoryCueCount = mappedMemoryCueCount
-        } else if (kind === 'engineDj') {
-          const append = request.operation === 'append-existing-tracks'
+        const target = source.playlists.find((playlist) => playlist.id === request.externalId)
+        if (!target || target.isFolder || target.isSmartPlaylist)
+          throw new Error('目标必须是普通歌单。')
+        if (
+          request.trackCueMappings?.length ||
+          request.trackMetadata?.length ||
+          request.trackPathMappings?.length
+        ) {
+          throw new Error('库内添加曲目不能修改音频文件或曲目分析信息。')
+        }
+      }
+      if (request.missingOnly) {
+        if (operation !== 'remove-tracks' || !request.externalId)
+          throw new Error('无效的清理请求。')
+        const missing = new Set(await findMissingRows(kind, sourcePath, request.externalId))
+        request.rowKeys = request.rowKeys?.filter((key) => missing.has(key))
+        if (!request.rowKeys?.length)
+          return { ok: true, summary: { errorMessage: '', removedCount: 0 } }
+      }
+      let summary: Omit<ExternalLibraryMutationResponse['summary'], 'errorMessage'>
+      let skippedGridCount = 0
+      if (kind === 'serato') {
+        const metadata = new Map(request.trackMetadata?.map((m) => [m.storedPath, m]))
+        const cuesByPath = new Map(request.trackCueMappings?.map((m) => [m.storedPath, m.hotCues]))
+        let mappedMemoryCueCount = 0
+        const pending: SeratoTrackTags[] = []
+        const targets = new Set([...metadata.keys(), ...cuesByPath.keys()])
+        const trackPaths = new Set(request.trackPaths?.map(normalizeAbsolutePathKey))
+        for (const target of targets) {
+          if (operation !== 'write-tracks' || !trackPaths.has(normalizeAbsolutePathKey(target)))
+            throw new Error('标记写入目标与本次导出的曲目不一致。')
+        }
+        for (const storedPath of targets) {
+          const meta = metadata.get(storedPath)
+          const hot = cuesByPath.get(storedPath) ?? meta?.hotCues ?? []
+          const memory = meta?.memoryCues ?? []
+          const grid = meta?.beatGridMap
           if (
-            append &&
-            (!Number.isSafeInteger(request.sourcePlaylistId) ||
-              Number(request.sourcePlaylistId) <= 0 ||
-              !request.trackPaths?.length ||
-              request.trackMetadata?.length ||
-              request.trackCueMappings?.length ||
-              request.trackPathMappings?.length)
-          )
-            throw new Error('来源歌单或曲目无效。')
-          summary = await mutateEngineDesktop(
-            {
+            grid &&
+            !hot.length &&
+            !memory.length &&
+            !seratoTagExtensions.has(path.extname(storedPath).toLowerCase())
+          ) {
+            skippedGridCount++
+            continue
+          }
+          pending.push({ filePath: storedPath, cues: hot, grid, memory })
+          mappedMemoryCueCount += memory.length
+        }
+        if (pending.length && isSeratoV4SourcePath(sourcePath))
+          checkSeratoRootTrackFiles(sourcePath, request.trackPaths ?? [])
+        await writeSeratoTrackTags(pending)
+        summary = isSeratoV4SourcePath(sourcePath)
+          ? await mutateSeratoRoot({
               ...request,
+              sourcePath,
+              operation,
+              existingOnly: request.operation === 'append-existing-tracks'
+            })
+          : await mutateSeratoCrate({
               operation,
               sourcePath,
-              sourcePlaylistId: append ? request.sourcePlaylistId : undefined
-            },
-            loadEngineExportOverview
-          )
-        } else {
-          summary = await mutateTraktorCollection({
+              externalId: request.externalId,
+              parentExternalId: request.parentExternalId,
+              name: request.name,
+              rowKeys: request.rowKeys,
+              targetIndex: request.targetIndex,
+              seq: request.seq,
+              trackPaths: request.trackPaths,
+              trackPathMappings: request.trackPathMappings
+            })
+        if (mappedMemoryCueCount) summary.mappedMemoryCueCount = mappedMemoryCueCount
+      } else if (kind === 'engineDj') {
+        const append = request.operation === 'append-existing-tracks'
+        if (
+          append &&
+          (!Number.isSafeInteger(request.sourcePlaylistId) ||
+            Number(request.sourcePlaylistId) <= 0 ||
+            !request.trackPaths?.length ||
+            request.trackMetadata?.length ||
+            request.trackCueMappings?.length ||
+            request.trackPathMappings?.length)
+        )
+          throw new Error('来源歌单或曲目无效。')
+        summary = await mutateEngineDesktop(
+          {
+            ...request,
             operation,
             sourcePath,
-            externalId: request.externalId,
-            parentExternalId: request.parentExternalId,
-            name: request.name,
-            rowKeys: request.rowKeys,
-            targetIndex: request.targetIndex,
-            seq: request.seq,
-            trackPaths: request.trackPaths,
-            trackMetadata: request.trackMetadata
-          })
-        }
-        invalidateExternalLibrarySnapshot(kind, sourcePath)
-        const snapshot = request.returnStoredPaths
-          ? await readCurrentLibrary(kind, sourcePath)
-          : await readLibrary(kind, sourcePath, false)
-        const selected = summary.externalId
-          ? snapshot.playlists.find((item) => item.id === summary.externalId)
+            sourcePlaylistId: append ? request.sourcePlaylistId : undefined
+          },
+          loadEngineExportOverview
+        )
+      } else {
+        summary = await mutateTraktorCollection({
+          operation,
+          sourcePath,
+          externalId: request.externalId,
+          parentExternalId: request.parentExternalId,
+          name: request.name,
+          rowKeys: request.rowKeys,
+          targetIndex: request.targetIndex,
+          seq: request.seq,
+          trackPaths: request.trackPaths,
+          trackMetadata: request.trackMetadata
+        })
+      }
+      committed = true
+      invalidateExternalLibrarySnapshot(kind, sourcePath)
+      const snapshot = request.returnStoredPaths
+        ? await readCurrentLibrary(kind, sourcePath)
+        : await readLibrary(kind, sourcePath, false)
+      const selected = summary.externalId
+        ? snapshot.playlists.find((item) => item.id === summary.externalId)
+        : undefined
+      const written =
+        request.returnStoredPaths && request.operation === 'write-tracks'
+          ? kind === 'engineDj'
+            ? summary.storedPaths
+            : request.trackPaths
           : undefined
-        const written =
-          request.returnStoredPaths && request.operation === 'write-tracks'
-            ? kind === 'engineDj'
-              ? summary.storedPaths
-              : request.trackPaths
-            : undefined
-        const recyclableSourcePaths =
-          !skippedGridCount && written && selected && Array.isArray(request.sourcePathsForRetention)
-            ? await recyclableSources(
-                request.sourcePathsForRetention,
-                written,
-                selectSnapshotTracks(snapshot, getPlaylistNumericId(selected)).map(
-                  (t) => t.filePath
-                )
-              )
-            : undefined
-        const parent = summary.parentExternalId
-          ? snapshot.playlists.find((item) => item.id === summary.parentExternalId)
+      const recyclableSourcePaths =
+        !skippedGridCount && written && selected && Array.isArray(request.sourcePathsForRetention)
+          ? await recyclableSources(
+              request.sourcePathsForRetention,
+              written,
+              selectSnapshotTracks(snapshot, getPlaylistNumericId(selected)).map((t) => t.filePath)
+            )
           : undefined
-        return {
-          ok: true,
-          summary: {
-            errorMessage: '',
-            ...summary,
-            skippedGridCount,
-            recyclableSourcePaths,
-            playlistId: selected ? getPlaylistNumericId(selected) : undefined,
-            parentExternalId: parent?.id || summary.parentExternalId
-          }
+      const parent = summary.parentExternalId
+        ? snapshot.playlists.find((item) => item.id === summary.parentExternalId)
+        : undefined
+      return {
+        ok: true,
+        summary: {
+          errorMessage: '',
+          ...summary,
+          skippedGridCount,
+          recyclableSourcePaths,
+          playlistId: selected ? getPlaylistNumericId(selected) : undefined,
+          parentExternalId: parent?.id || summary.parentExternalId
         }
-      } catch (error) {
-        return {
-          ok: false,
-          summary: { errorMessage: error instanceof Error ? error.message : String(error) }
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      return {
+        ok: false,
+        summary: {
+          errorMessage: committed
+            ? errorMessage
+            : await cleanupExternalLibraryImport(copiedPaths, errorMessage)
         }
       }
     }
-  )
+  }
+  ipcMain.handle('external-library:mutate', (event, request) => {
+    // The internal import payload is accepted only by the dedicated import channel.
+    return mutateExternalLibrary(event, { ...request, importRequest: undefined })
+  })
 
   ipcMain.handle(
     'external-library:load-tree',

@@ -15,17 +15,9 @@ export const usePioneerUsbPlaylistDrop = (params: {
   const targetId = ref<number | null>(null)
   const pending = ref(false)
   const resolveSongs = (): ISongInfo[] => {
-    const paths = params.runtime.draggingSongFilePaths
-    const rowKeys = new Set(params.runtime.dragSourceMixtapeItemIds)
-    const songs = params.runtime.playingData.playingSongListData.filter(
-      (song) =>
-        rowKeys.has(song.mixtapeItemId || '') &&
-        paths.some((filePath) => sameRendererFilePath(filePath, song.filePath))
-    )
+    const songs = params.runtime.externalLibraryDrag?.selected
     if (
-      !paths.length ||
-      !rowKeys.size ||
-      songs.length !== paths.length ||
+      !songs?.length ||
       songs.some(
         (song) =>
           !isEditablePioneerUsbSong(song) ||

@@ -619,8 +619,6 @@ watch(
       if (runtime.libraryAreaSelected === 'ExternalPlaylist') {
         updateSelectedIcon(externalIcon)
       }
-    } else if (len === 0 && exists) {
-      iconArr.value = iconArr.value.filter((icon) => icon.name !== 'ExternalPlaylist')
     }
   },
   { immediate: true }

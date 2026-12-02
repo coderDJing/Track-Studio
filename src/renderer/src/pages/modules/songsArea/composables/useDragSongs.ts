@@ -1,3 +1,5 @@
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import {
   RendererFilePathMap,
   RendererFilePathSet,
@@ -60,6 +62,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     sourceMixtapeItemIds: string[] = [],
     dragMode: SongDragMode = 'internal'
   ) => {
+    runtime.externalLibraryDrag = null
     runtime.songDragActive = true
     runtime.songDragMode = dragMode
     runtime.draggingSongFilePaths = [...filePaths]
@@ -67,6 +70,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     runtime.dragSourceMixtapeItemIds = [...sourceMixtapeItemIds]
   }
   const clearRuntimeDragState = () => {
+    runtime.externalLibraryDrag = null
     runtime.songDragActive = false
     runtime.songDragMode = ''
     runtime.draggingSongFilePaths = []
@@ -208,8 +212,14 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
 
   const scheduleDragCleanup = (delayMs: number = 8000) => {
     clearDragCleanupTimer()
+    const paths = runtime.draggingSongFilePaths
     dragCleanupTimer = setTimeout(() => {
-      endDragSongs()
+      if (runtime.draggingSongFilePaths === paths) endDragSongs()
+      else {
+        isDragging.value = false
+        dragData.value = null
+        dragCleanupTimer = null
+      }
     }, delayMs)
   }
 
@@ -220,26 +230,13 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
    * @returns 被移动的歌曲文件路径数组
    */
   const handleDropToSongList = async (targetSongListUUID: string, _targetLibraryName: string) => {
+    const paths = runtime.draggingSongFilePaths
     try {
-      // 优先使用拖拽开始时快照，避免拖拽过程中选中态变化导致错移
-      const selectedSongFilePaths =
-        dragData.value?.songFilePaths?.length && Array.isArray(dragData.value.songFilePaths)
-          ? [...dragData.value.songFilePaths]
-          : runtime.draggingSongFilePaths.length > 0
-            ? [...runtime.draggingSongFilePaths]
-            : [...songsAreaState.selectedSongFilePath]
-      const sourceMixtapeItemIds = normalizeUniqueStrings(
-        Array.isArray(dragData.value?.sourceMixtapeItemIds) &&
-          dragData.value.sourceMixtapeItemIds.length > 0
-          ? dragData.value.sourceMixtapeItemIds
-          : Array.isArray(runtime.dragSourceMixtapeItemIds)
-            ? runtime.dragSourceMixtapeItemIds
-            : []
-      )
-      const sourceSongListUUID =
-        dragData.value?.sourceSongListUUID ||
-        runtime.dragSourceSongListUUID ||
-        songsAreaState.songListUUID
+      const selectedSongFilePaths = paths.length
+        ? [...paths]
+        : [...songsAreaState.selectedSongFilePath]
+      const sourceMixtapeItemIds = normalizeUniqueStrings(runtime.dragSourceMixtapeItemIds)
+      const sourceSongListUUID = runtime.dragSourceSongListUUID || songsAreaState.songListUUID
 
       if (!selectedSongFilePaths.length || !sourceSongListUUID) {
         return []
@@ -280,17 +277,12 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           return []
         }
         if (isRekordboxExternalPlaybackSource(sourceSongListUUID, null)) {
-          const songMap = new RendererFilePathMap(
-            runtime.playingData.playingSongListData.map((song) => [song.filePath, song] as const)
-          )
-          const items = selectedSongFilePaths.map((filePath) => {
-            const song = songMap.get(filePath)
-            if (!song) throw new Error(`未找到拖拽歌曲：${filePath}`)
-            return {
-              song,
-              originPathSnapshot: runtime.pioneerDeviceLibrary.selectedSourceName || 'rekordbox'
-            }
-          })
+          const selected = runtime.externalLibraryDrag?.selected
+          if (!selected?.length) return []
+          const items = selected.map((song) => ({
+            song,
+            originPathSnapshot: runtime.pioneerDeviceLibrary.selectedSourceName || 'rekordbox'
+          }))
           await appendExternalSongsToSet({ playlistUuid: targetSongListUUID, items })
           return []
         }
@@ -463,6 +455,9 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         return []
       }
 
+      const sourceSongMap = new RendererFilePathMap(
+        sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
+      )
       const moveTransaction = await prepareSongMove({
         sourceSongListUUID,
         sourceSongs: sourceSongsAreaState.songInfoArr,
@@ -488,6 +483,9 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         moveTransaction.restoreSourceList()
         throw error
       }
+      if (sourceSongListUUID === EXTERNAL_PLAYLIST_UUID) {
+        removeExternalPlaylistSongs(moveSummary.movedEntries.map((entry) => entry.sourcePath))
+      }
       const movedSourcePathSet = new Set(
         moveSummary.movedEntries.map((item) => normalizePath(item.sourcePath))
       )
@@ -497,9 +495,6 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       if (failedSourcePaths.length > 0) {
         moveTransaction.restoreSourceList(failedSourcePaths)
       }
-      const sourceSongMap = new RendererFilePathMap(
-        sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
-      )
       await copySongCueDefinitionsToTargets(
         moveSummary.movedEntries.map(({ sourcePath, targetPath }) => ({
           targetFilePath: targetPath,
@@ -532,7 +527,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
 
       return orderedSongFilePaths
     } finally {
-      endDragSongs()
+      if (runtime.draggingSongFilePaths === paths) endDragSongs()
     }
   }
 

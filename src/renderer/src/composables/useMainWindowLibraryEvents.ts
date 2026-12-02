@@ -55,19 +55,23 @@ export const useMainWindowLibraryEvents = (runtime: ReturnType<typeof useRuntime
     if (runtime.librarySetupActive) return
     try {
       const rawPaths = Array.isArray(payload?.paths) ? payload.paths : []
-      const songs = await replaceExternalPlaylistFromPaths(rawPaths)
-      if (songs.length) {
+      const added = await replaceExternalPlaylistFromPaths(rawPaths, (songs) => {
         if (
           runtime.mainWindowBrowseMode === 'horizontal' ||
           runtime.mainWindowBrowseMode === 'edit'
         ) {
-          runtime.playingData.playingSongListUUID = EXTERNAL_PLAYLIST_UUID
-          runtime.playingData.playingSongListData = songs
-          emitter.emit('horizontalBrowse/load-song', { deck: 'top', song: songs[0] })
+          emitter.emit('horizontalBrowse/load-song', {
+            deck: 'top',
+            song: songs[0],
+            autoplay: true,
+            sourceSongListUUID: EXTERNAL_PLAYLIST_UUID,
+            sourceSongListData: songs
+          })
         } else {
           emitter.emit('external-open/play', { songs, startIndex: 0 })
         }
-      }
+      })
+      if (!added.length) return
       markGlobalSongSearchDirty('external-open-imported')
     } catch (error) {
       console.error('[external-open] failed to prepare playlist', error)

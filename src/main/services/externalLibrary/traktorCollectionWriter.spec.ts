@@ -231,7 +231,7 @@ describe('Traktor collection mutations', () => {
       ],
       'manual'
     )!
-    const file = '/Music/grid.wav'
+    const file = 'C:\\Music\\grid.wav'
     const { xml } = mutate(fixture, {
       operation: 'write-tracks',
       externalId: parseTraktorCollectionXml(fixture).playlists[1].id,

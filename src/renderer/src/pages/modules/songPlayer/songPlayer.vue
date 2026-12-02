@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import PlayerSurface from './PlayerSurface.vue'
+import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
+import { formatPlayerTime } from '@shared/playerTime'
 import { bindBrowserPlayerEvents } from './bindBrowserPlayerEvents'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
@@ -33,7 +35,7 @@ import HotCueMarkersLayer from '@renderer/components/HotCueMarkersLayer.vue'
 import MemoryCueMarkersLayer from '@renderer/components/MemoryCueMarkersLayer.vue'
 import emitter from '@renderer/utils/mitt'
 import { useSongLoader } from './useSongLoader'
-import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { handleExternalOpenPlay } from '@renderer/utils/externalPlaylist'
 import { createBrowserPlayerKeyboardPercentSeek } from './browserPlayerKeyboardPercentSeek'
 import {
   MAIN_WINDOW_VOLUME_CHANGED_EVENT,
@@ -76,24 +78,6 @@ type WaveformPreviewStatePayload = {
 const runtime = useRuntimeStore()
 const waveform = useTemplateRef<HTMLDivElement>('waveform')
 
-const handleExternalOpenPlay = (payload: { songs?: ISongInfo[]; startIndex?: number }) => {
-  try {
-    emitter.emit('waveform-preview:stop', { reason: 'switch' })
-  } catch {}
-  const queue = Array.isArray(payload?.songs)
-    ? payload.songs.filter((item) => item && typeof item.filePath === 'string')
-    : []
-  if (!queue.length) return
-  const normalizedQueue = queue.map((song) => ({ ...song }))
-  const startIndexRaw = typeof payload?.startIndex === 'number' ? payload.startIndex : 0
-  const startIndex = Math.min(Math.max(startIndexRaw, 0), normalizedQueue.length - 1)
-  runtime.activeMenuUUID = ''
-  runtime.songsArea.selectedSongFilePath = []
-  runtime.playingData.playingSongListUUID = EXTERNAL_PLAYLIST_UUID
-  runtime.playingData.playingSongListData = normalizedQueue
-  runtime.playingData.playingSong = normalizedQueue[startIndex]
-}
-
 const titleAudioVisualizerSource: TitleAudioVisualizerSource = {
   getAnalyser: () => audioPlayer.value?.getVisualizerAnalyser() ?? null
 }
@@ -131,13 +115,10 @@ const keyboardPercentSeek = createBrowserPlayerKeyboardPercentSeek({
 })
 
 const resolveAdjacentMetadataPreloadPaths = () => {
-  const currentPath = runtime.playingData.playingSong?.filePath
-  if (!currentPath) return []
-  const list = runtime.playingData.playingSongListData || []
-  const currentIndex = list.findIndex((song) => sameRendererFilePath(song.filePath, currentPath))
-  if (currentIndex < 0) return []
-  return [list[currentIndex - 1], list[currentIndex + 1]]
-    .filter((song): song is ISongInfo => Boolean(song?.filePath && !song.fileMissing))
+  const { playingSongListData, playingSong } = runtime.playingData
+  return ([-1, 1] as const)
+    .map((direction) => adjacentPlayableSong(playingSongListData, playingSong, direction))
+    .filter((song): song is ISongInfo => !!song)
     .map((song) => song.filePath)
 }
 
@@ -159,18 +140,24 @@ const scheduleAdjacentMetadataPreload = (reason: string, delayMs = 180) => {
   }, delayMs)
 }
 
+const pendingBrowserStart = (song: ISongInfo | null) =>
+  song ? getPendingPlaybackStart(song.filePath, parseDurationToSeconds(song.duration)) : null
+
 const buildBrowserPlaybackSnapshot = (): MainWindowPlaybackSnapshot | null => {
   const song = runtime.playingData.playingSong
   if (!song) return null
   const player = audioPlayer.value
   const durationSec = Number(player?.getDuration?.())
+  const pending = pendingBrowserStart(song)
   return {
     sourceMode: 'browser',
     song: clonePlaybackHandoffSong(song),
     songListUUID: String(runtime.playingData.playingSongListUUID || '').trim(),
     songListData: clonePlaybackHandoffSongList(runtime.playingData.playingSongListData),
-    currentSec: normalizePlaybackHandoffSeconds(player?.getCurrentTime?.() ?? 0, durationSec),
-    shouldPlay: Boolean(player?.isPlaying?.())
+    currentSec:
+      pending?.currentSec ??
+      normalizePlaybackHandoffSeconds(player?.getCurrentTime?.() ?? 0, durationSec),
+    shouldPlay: pending?.shouldPlay ?? Boolean(player?.isPlaying?.())
   }
 }
 
@@ -218,9 +205,10 @@ const initAudioPlayer = () => {
       previousTime = seconds
     },
     setManualSeekActive: (active) => {
+      if (active) playerActions.cancelPendingNavigation()
       manualSeekActive = active
     },
-    nextSong: () => playerActions.nextSong(),
+    nextSong: () => playerActions.autoAdvance(),
     scheduleManualSeekReset,
     clearManualSeekTimer,
     handlePlaybackRangeTimeUpdate,
@@ -274,7 +262,16 @@ const {
 
 // 加载/播放与错误处理
 const bpm = ref<number | string>('')
-const { ignoreNextEmptyError, requestLoadSong, handleSongLoadError } = useSongLoader({
+const {
+  ignoreNextEmptyError,
+  requestLoadSong,
+  handleSongLoadError,
+  setLoadPlayIntent,
+  getPendingPlaybackStart
+} = useSongLoader({
+  advanceMissingAudition: () => {
+    playerActions.autoAdvance()
+  },
   runtime,
   audioPlayer,
   bpm,
@@ -305,18 +302,27 @@ watch(
 // 内部切歌标志
 const isInternalSongChange = ref(false)
 
-const handleReplayRequest = () => {
+const handleReplayRequest = (action?: unknown) => {
+  playerActions.cancelPendingNavigation()
   const playerInstance = audioPlayer.value
   if (!playerInstance) return
   if (!runtime.playingData.playingSong) return
 
   const duration = playerInstance.getDuration()
-  if (!duration || Number.isNaN(duration)) return
+  if (
+    action === 'reload-source' ||
+    !runtime.playerReady ||
+    !playerInstance.isReady() ||
+    !Number.isFinite(duration) ||
+    duration <= 0
+  ) {
+    requestLoadSong(runtime.playingData.playingSong.filePath)
+    return
+  }
 
   const startTime = resolvePlaybackRangeStartSec(duration)
 
   const wasPlaying = playerInstance.isPlaying()
-  runtime.playerReady = false
   clearMetadataPreloadTimer()
 
   playerInstance.seek(startTime)
@@ -324,6 +330,8 @@ const handleReplayRequest = () => {
     playerInstance.play(startTime)
   }
 }
+
+useWaveform({ waveformEl: waveform, audioPlayer, runtime, updateParentWaveformWidth })
 
 // 初始化 WebAudioPlayer 和波形
 onMounted(() => {
@@ -335,22 +343,6 @@ onMounted(() => {
   emitter.on('waveform-preview:state', handleWaveformPreviewState)
   emitter.on('waveform-preview:pause-main', handleWaveformPreviewPauseMain)
   emitter.on('waveform-preview:resume-main', handleWaveformPreviewResumeMain)
-
-  useWaveform({
-    waveformEl: waveform,
-    audioPlayer,
-    runtime,
-    updateParentWaveformWidth,
-    onNextSong: () => playerActions.nextSong(),
-    onError: async (_error: unknown) => {
-      if (isIgnorablePlayerEmptySourceError(_error)) {
-        ignoreNextEmptyError.value = false
-        return
-      }
-      const currentPath = runtime.playingData.playingSong?.filePath ?? null
-      await handleSongLoadError(currentPath, false)
-    }
-  })
 
   const initialVolume = readWindowVolume(MAIN_WINDOW_VOLUME_STORAGE_KEY)
   audioPlayer.value?.setVolume(initialVolume)
@@ -375,14 +367,14 @@ const playerActions = usePlayerControlsLogic({
   selectSongListDialogActionMode,
   isInternalSongChange,
   requestLoadSong,
+  setLoadPlayIntent,
   ignoreNextEmptyError
 })
 
 const handleWaveformPreviewPauseMain = (payload?: { onPaused?: (wasPlaying: boolean) => void }) => {
-  const wasPlaying = audioPlayer.value?.isPlaying() ?? false
-  if (wasPlaying) {
-    audioPlayer.value?.pause()
-  }
+  const pending = pendingBrowserStart(runtime.playingData.playingSong)
+  const wasPlaying = pending?.shouldPlay ?? audioPlayer.value?.isPlaying() ?? false
+  if (wasPlaying) playerActions.pause()
   payload?.onPaused?.(wasPlaying)
 }
 
@@ -423,10 +415,12 @@ const handleSeekToPercent = (percent: number) => {
   keyboardPercentSeek.request(percent)
 }
 
-const handleMainWaveformHotCueClick = (sec: number) => {
+const playAtSeconds = (sec: number) => {
   const playerInstance = audioPlayer.value
-  if (!playerInstance || !waveformShow.value || runtime.isSwitchingSong) return
+  if (!playerInstance || !waveformShow.value || !runtime.playerReady || runtime.isSwitchingSong)
+    return
   stopWaveformPreviewForManualPlay()
+  playerActions.cancelPendingNavigation()
   playerInstance.play(Math.max(0, Number(sec) || 0))
 }
 
@@ -556,6 +550,12 @@ const playerWaveformDurationSec = computed(() => {
   return parseDurationToSeconds(runtime.playingData.playingSong?.duration)
 })
 
+const timeText = computed(() => formatPlayerTime(playerCurrentSeconds.value))
+const durationText = computed(() => {
+  void playerWaveformRenderRevision.value
+  return formatPlayerTime(audioPlayer.value?.getDuration() || playerWaveformDurationSec.value)
+})
+
 const {
   playbackRangeHandlesLocked,
   playbackRangeHandlesVisible,
@@ -580,7 +580,7 @@ const {
     manualSeekActive = false
     clearManualSeekTimer()
   },
-  nextSong: () => playerActions.nextSong(),
+  nextSong: () => playerActions.autoAdvance(),
   setSetting
 })
 
@@ -598,6 +598,7 @@ const { toggleMiniPlayer } = useMainPlayerMiniPlayer({
   play: handleUserPlay,
   actions: {
     pause: playerActions.pause,
+    playAtSeconds,
     togglePlayPause: handleUserTogglePlayPause,
     nextSong: handleUserNextSong,
     previousSong: handleUserPreviousSong,
@@ -618,12 +619,6 @@ const { toggleMiniPlayer } = useMainPlayerMiniPlayer({
   setVolume,
   getVolume
 })
-
-const handlePlayerStructureSectionClick = (startSec: number) => {
-  const playerInstance = audioPlayer.value
-  if (!playerInstance || !waveformShow.value || runtime.isSwitchingSong) return
-  playerInstance.play(Math.max(0, Number(startSec) || 0))
-}
 
 watch(
   () => runtime.playingData.playingSong?.filePath,
@@ -720,12 +715,18 @@ watch(
     } else if (!sameRendererFilePath(newSong?.filePath, oldSong?.filePath)) {
       if (newSong?.fileMissing) return
       if (isNeteasePendingSetSong(newSong)) {
+        const sourceList = runtime.playingData.playingSongListUUID
         void (async () => {
           const ready = await fulfillNeteasePendingSetSong(newSong)
-          if (!ready) return
-          if (runtime.playingData.playingSong?.setItemId && newSong.setItemId) {
-            if (runtime.playingData.playingSong.setItemId !== newSong.setItemId) return
-          }
+          const current = runtime.playingData.playingSong
+          if (
+            !ready ||
+            !current ||
+            runtime.playingData.playingSongListUUID !== sourceList ||
+            current.setItemId !== newSong.setItemId ||
+            !sameRendererFilePath(current.filePath, newSong.filePath)
+          )
+            return
           runtime.playingData.playingSong = ready
         })()
         return
@@ -852,8 +853,8 @@ watch(
 
       <div v-show="analyzedWaveformAvailable" class="main-player-waveform-slot unselectable">
         <div id="waveform" ref="waveform">
-          <div id="time">0:00</div>
-          <div id="duration">0:00</div>
+          <div id="time">{{ timeText }}</div>
+          <div id="duration">{{ durationText }}</div>
           <div id="hover"></div>
           <MemoryCueMarkersLayer
             :memory-cues="runtime.playingData.playingSong?.memoryCues || []"
@@ -867,7 +868,7 @@ watch(
             anchor="top"
             size="compact"
             clickable
-            @marker-click="handleMainWaveformHotCueClick($event.sec)"
+            @marker-click="playAtSeconds($event.sec)"
           />
           <PlaybackRangeHandles
             v-model:model-value-start="playbackRangeHandleStartPercent"
@@ -884,7 +885,7 @@ watch(
           :song="runtime.playingData.playingSong"
           :current-seconds="playerCurrentSeconds"
           :duration-seconds="playerWaveformDurationSec"
-          @seek-play="handlePlayerStructureSectionClick"
+          @seek-play="playAtSeconds"
         />
       </div>
       <BpmTap :song="runtime.playingData.playingSong" :waveform-show="analyzedWaveformAvailable" />
@@ -991,6 +992,7 @@ watch(
 
 #time,
 #duration {
+  pointer-events: none;
   position: absolute;
   z-index: 11;
   top: 50%;

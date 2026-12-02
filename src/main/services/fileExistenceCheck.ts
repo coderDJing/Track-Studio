@@ -22,6 +22,11 @@ export function applyMissingFileFlags<T extends { rowKey?: string; fileMissing?:
 export async function markMissingFiles(
   tracks: Array<{ filePath: string; fileMissing?: boolean }>
 ): Promise<void> {
+  // Runtime hydration can copy these rows while the asynchronous checks are running.
+  // Only publish missing flags from this scan.
+  for (const track of tracks) {
+    if (track.fileMissing) delete track.fileMissing
+  }
   for (let i = 0; i < tracks.length; i += CHUNK_SIZE) {
     const chunk = tracks.slice(i, i + CHUNK_SIZE)
     await Promise.all(

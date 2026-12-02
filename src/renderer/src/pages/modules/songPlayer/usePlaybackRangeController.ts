@@ -110,11 +110,8 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
       options.clearManualSeekActive()
       return
     }
-    if (runtime.setting.autoPlayNextSong) {
-      options.nextSong()
-    } else {
-      player.pause()
-    }
+    player.pause()
+    if (runtime.setting.autoPlayNextSong) options.nextSong()
   }
 
   const shouldIgnorePassedRangeEnd = (endSec: number, currentTime: number) => {

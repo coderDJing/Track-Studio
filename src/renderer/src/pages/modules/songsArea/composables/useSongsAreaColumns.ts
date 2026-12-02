@@ -1,3 +1,8 @@
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import {
+  createAuditionViewQueue,
+  isDetachedAuditionQueue
+} from '@renderer/utils/playbackQueueSnapshot'
 import { sortSongColumns } from '@renderer/utils/songListColumnSort'
 import { filterSongColumns } from '@renderer/utils/songListColumnFilters'
 import { computed, ref, toRaw, watch, type ComputedRef, type ShallowRef } from 'vue'
@@ -85,6 +90,29 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     independentSettingsHint
   } = usePlaylistColumnSettings({ ...params, columnMode, onSettingsChange: applyChangedSettings })
 
+  function getViewPlaybackQueue() {
+    const rows = songsAreaState.songInfoArr
+    if (songsAreaState.songListUUID !== EXTERNAL_PLAYLIST_UUID) return rows
+    const fixedOrder =
+      Boolean(songsAreaState.searchQuery.trim()) ||
+      compatibleKeyFilterActive.value ||
+      columnData.value.some(
+        (col) => col.filterActive || (col.order && !(col.key === 'index' && col.order === 'asc'))
+      )
+    return createAuditionViewQueue(rows, fixedOrder)
+  }
+
+  function syncPlayingQueueToColumns() {
+    const playing = runtime.playingData
+    if (playing.playingSongListUUID !== songsAreaState.songListUUID) return
+    if (
+      playing.playingSongListUUID === EXTERNAL_PLAYLIST_UUID &&
+      isDetachedAuditionQueue(playing.playingSongListData)
+    )
+      return
+    playing.playingSongListData = getViewPlaybackQueue()
+  }
+
   function applyChangedSettings() {
     applyFiltersAndSorting()
     const visible = new Set(songsAreaState.songInfoArr.map(getSongSelectionKey))
@@ -92,9 +120,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     if (selected.some((key) => !visible.has(key))) {
       songsAreaState.selectedSongFilePath = selected.filter((key) => visible.has(key))
     }
-    if (runtime.playingData.playingSongListUUID === songsAreaState.songListUUID) {
-      runtime.playingData.playingSongListData = songsAreaState.songInfoArr
-    }
+    syncPlayingQueueToColumns()
   }
 
   function getSongSelectionKey(song: ISongInfo) {
@@ -305,9 +331,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     applyFiltersAndSorting()
     songsAreaState.selectedSongFilePath.length = 0
 
-    if (runtime.playingData.playingSongListUUID === songsAreaState.songListUUID) {
-      runtime.playingData.playingSongListData = songsAreaState.songInfoArr
-    }
+    syncPlayingQueueToColumns()
   }
 
   watch(
@@ -391,9 +415,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     persistColumnData()
     applyFiltersAndSorting()
 
-    if (runtime.playingData.playingSongListUUID === songsAreaState.songListUUID) {
-      runtime.playingData.playingSongListData = songsAreaState.songInfoArr
-    }
+    syncPlayingQueueToColumns()
   }
 
   const columnDataArr = computed(() => columnData.value.filter((item) => item.show))
@@ -404,6 +426,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   })
 
   return {
+    getViewPlaybackQueue,
     compatibleKeyFilterActive,
     columnData,
     columnDataArr,

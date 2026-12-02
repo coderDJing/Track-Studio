@@ -1,6 +1,8 @@
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import type { ISongInfo } from 'src/types/globals'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { clonePlaybackQueue } from '@renderer/utils/playbackQueueSnapshot'
 
 type DeckKey = HorizontalBrowseDeckKey
 
@@ -8,9 +10,6 @@ export type HorizontalBrowseDeckSongSourceOptions = {
   sourceSongListUUID?: string
   sourceSongListData?: ISongInfo[]
 }
-
-const cloneSongListSnapshot = (songs: ISongInfo[] | undefined): ISongInfo[] =>
-  Array.isArray(songs) ? songs.map((song) => ({ ...song })) : []
 
 export const useHorizontalBrowseDeckSourceState = () => {
   const runtime = useRuntimeStore()
@@ -30,14 +29,17 @@ export const useHorizontalBrowseDeckSourceState = () => {
     songListUUID: string,
     fallbackSongs?: ISongInfo[]
   ): ISongInfo[] => {
-    const fallbackSnapshot = cloneSongListSnapshot(fallbackSongs)
+    if (songListUUID === EXTERNAL_PLAYLIST_UUID) {
+      return clonePlaybackQueue(fallbackSongs ?? runtime.externalPlaylist.songs)
+    }
+    const fallbackSnapshot = clonePlaybackQueue(fallbackSongs)
     if (fallbackSnapshot.length > 0) return fallbackSnapshot
-    const paneSnapshot = cloneSongListSnapshot(
+    const paneSnapshot = clonePlaybackQueue(
       resolveSongsAreaStateBySongListUUID(songListUUID)?.songInfoArr
     )
     if (paneSnapshot.length > 0) return paneSnapshot
     if (runtime.playingData.playingSongListUUID === songListUUID) {
-      return cloneSongListSnapshot(runtime.playingData.playingSongListData)
+      return clonePlaybackQueue(runtime.playingData.playingSongListData)
     }
     return []
   }
@@ -72,10 +74,7 @@ export const useHorizontalBrowseDeckSourceState = () => {
     }
 
     runtime.playingData.playingSongListUUID = source.sourceUUID
-    runtime.playingData.playingSongListData =
-      source.sourceData.length > 0
-        ? cloneSongListSnapshot(source.sourceData)
-        : resolveSongListSnapshot(source.sourceUUID)
+    runtime.playingData.playingSongListData = clonePlaybackQueue(source.sourceData)
   }
 
   const setDeckSongListSource = (

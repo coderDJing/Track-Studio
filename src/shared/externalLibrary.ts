@@ -157,3 +157,12 @@ export function externalDjWriteMenuKind(menu: string): ExternalLibraryKind | und
       return 'engineDj'
   }
 }
+
+export type ExternalLibraryImportRequest = {
+  kind: ExternalLibraryKind
+  path: string
+  externalId: string
+  targetRootDir: string
+  returnStoredPaths?: boolean
+  tracks: Array<Omit<ExternalTrackMetadata, 'storedPath'> & { filePath: string }>
+}

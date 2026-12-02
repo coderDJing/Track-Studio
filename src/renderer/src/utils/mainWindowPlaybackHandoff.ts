@@ -1,4 +1,5 @@
 import type { ISongInfo } from 'src/types/globals'
+export { clonePlaybackQueue as clonePlaybackHandoffSongList } from './playbackQueueSnapshot'
 
 export type MainWindowBrowseMode = 'browser' | 'horizontal' | 'edit'
 
@@ -24,9 +25,6 @@ export type MainWindowPlaybackSnapshotRequest = {
 export const MAIN_WINDOW_PLAYBACK_SNAPSHOT_REQUEST_EVENT = 'main-window-playback:snapshot-request'
 
 export const clonePlaybackHandoffSong = (song: ISongInfo): ISongInfo => ({ ...song })
-
-export const clonePlaybackHandoffSongList = (songs: ISongInfo[] | undefined): ISongInfo[] =>
-  Array.isArray(songs) ? songs.map((song) => clonePlaybackHandoffSong(song)) : []
 
 export const normalizePlaybackHandoffSeconds = (value: unknown, durationSec?: number): number => {
   const numeric = Number(value)

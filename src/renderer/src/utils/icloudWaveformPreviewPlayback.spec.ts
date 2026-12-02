@@ -92,3 +92,20 @@ it('does not open a local file when the song is not yet resident, and surfaces c
     )
   ).toBe('/Music/local.wav')
 })
+
+it('stopping an older preview does not cancel a newer request for the same cloud track', async () => {
+  const finishes: Array<(value: unknown) => void> = []
+  invoke.mockImplementation((channel: string) =>
+    channel === 'icloud:prepare-play'
+      ? new Promise((resolve) => finishes.push(resolve))
+      : Promise.resolve({ ok: true, value: true })
+  )
+  const controller = new AbortController()
+  const first = resolveWaveformPreviewPlayUrl(song, song.filePath, controller.signal)
+  const second = resolveWaveformPreviewPlayUrl(song, song.filePath)
+  controller.abort()
+  expect(invoke.mock.calls.filter(([channel]) => channel === 'icloud:cancel')).toHaveLength(1)
+  finishes.forEach((finish) => finish({ ok: true, value: ticket }))
+  expect(await first).toBeNull()
+  expect(await second).toBe(ticket)
+})

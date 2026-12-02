@@ -138,8 +138,23 @@ export async function readSavedUsbTrackRuntime(
   const runtimeByKey = new Map(response.tracks.map((track) => [track.rowKey, track]))
   return selected.map((song) => {
     const track = runtimeByKey.get(song.mixtapeItemId || '')
-    return track ? patchSongInfoRuntime(song, track) : { ...song, fileMissing: true }
+    return track
+      ? { ...patchSongInfoRuntime(song, track), fileMissing: Boolean(track.fileMissing) }
+      : { ...song, fileMissing: true }
   })
+}
+
+export async function resolveDjPlaybackSong(
+  song: ISongInfo,
+  usb?: { rootPath: string; source: UsbSavedFilterSource; tracks: IPioneerPlaylistTrack[] }
+) {
+  if (usb) {
+    const [resolved] = await readSavedUsbTrackRuntime(usb.rootPath, usb.source, [song], usb.tracks)
+    return resolved
+  }
+  const exists =
+    song.filePath && (await window.electron.ipcRenderer.invoke('check-path-exists', song.filePath))
+  return { ...song, fileMissing: !exists }
 }
 
 export async function loadDjSavedFilterTracks(

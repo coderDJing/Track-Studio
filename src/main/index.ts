@@ -206,8 +206,10 @@ const focusWindowIfPossible = (target: BrowserWindow | null): boolean => {
 let externalOpenLifecycleWebContentsId: number | null = null
 let externalOpenLifecycleWebContents: Electron.WebContents | null = null
 
-const handleExternalOpenDidStartLoading = () => {
-  markExternalOpenRendererNotReady()
+const handleExternalOpenNavigation = (
+  event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>
+) => {
+  if (event.isMainFrame && !event.isSameDocument) markExternalOpenRendererNotReady()
 }
 const handleExternalOpenDestroyed = () => {
   if (externalOpenLifecycleWebContentsId !== null) {
@@ -226,15 +228,15 @@ const attachExternalOpenRendererLifecycle = (): void => {
   // 移除旧 webContents 上的监听器
   if (externalOpenLifecycleWebContents && !externalOpenLifecycleWebContents.isDestroyed()) {
     externalOpenLifecycleWebContents.removeListener(
-      'did-start-loading',
-      handleExternalOpenDidStartLoading
+      'did-start-navigation',
+      handleExternalOpenNavigation
     )
     externalOpenLifecycleWebContents.removeListener('destroyed', handleExternalOpenDestroyed)
   }
   externalOpenLifecycleWebContentsId = wc.id
   externalOpenLifecycleWebContents = wc
   markExternalOpenRendererNotReady()
-  wc.on('did-start-loading', handleExternalOpenDidStartLoading)
+  wc.on('did-start-navigation', handleExternalOpenNavigation)
   wc.on('destroyed', handleExternalOpenDestroyed)
 }
 
@@ -244,7 +246,7 @@ const ensurePrimaryWindowVisible = async (): Promise<void> => {
   if (focusWindowIfPossible(mainWindow.instance)) return
   await prepareAndOpenMainWindow()
   attachExternalOpenRendererLifecycle()
-  await processExternalOpenQueue()
+  processExternalOpenQueue()
 }
 
 const maybeClearLogAfterUpgrade = () => {
@@ -319,8 +321,8 @@ if (!gotTheLock) {
   app.quit()
 } else {
   if (!devInstanceLock) {
-    app.on('second-instance', (_event, _commandLine, _workingDirectory) => {
-      queueExternalAudioFiles(_commandLine)
+    app.on('second-instance', (_event, commandLine, workingDirectory) => {
+      queueExternalAudioFiles(commandLine, workingDirectory)
       void ensurePrimaryWindowVisible()
     })
   }
@@ -418,6 +420,7 @@ app.on('will-quit', cleanupAppRuntimeResources)
 process.on('exit', cleanupAppRuntimeResources)
 
 ipcMain.on('external-open:renderer-ready', (event) => {
+  attachExternalOpenRendererLifecycle()
   markExternalOpenRendererReady(event.sender)
 })
 
@@ -751,7 +754,7 @@ app.whenReady().then(async () => {
   }
   startMixtapeStemBackgroundResume()
   LibraryCacheDb.scheduleCacheKeyMigration()
-  await processExternalOpenQueue()
+  processExternalOpenQueue()
   setTimeout(() => {
     if (isLibrarySetupActive()) return
     maybeShowWhatsNew().catch((error) => {

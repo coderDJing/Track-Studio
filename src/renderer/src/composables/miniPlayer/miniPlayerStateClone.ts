@@ -145,6 +145,7 @@ export const cloneMiniPlayerHostState = (state: MiniPlayerHostState): MiniPlayer
   compactVisualWaveform: cloneCompactVisualWaveformData(state.compactVisualWaveform),
   pioneerPreviewWaveform: clonePioneerPreviewWaveform(state.pioneerPreviewWaveform),
   playbackRange: cloneMiniPlayerPlaybackRange(state.playbackRange),
+  aboveRevision: state.aboveRevision,
   canDeleteAllAbove: !!state.canDeleteAllAbove,
   deleteAllAboveCount: Math.max(0, Math.floor(Number(state.deleteAllAboveCount) || 0)),
   taskProgress: cloneMiniPlayerTaskProgress(state.taskProgress)

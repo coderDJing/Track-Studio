@@ -1,4 +1,5 @@
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
+import { beginPlaybackSelection } from '@renderer/utils/songListPlaybackSelection'
 
 type UseHorizontalBrowseDeckEjectParams = {
   resolveDeckCuePreviewRuntimeState: (deck: HorizontalBrowseDeckKey) => {
@@ -32,7 +33,8 @@ type UseHorizontalBrowseDeckEjectParams = {
 export const createHorizontalBrowseDeckEjectHandler = (
   params: UseHorizontalBrowseDeckEjectParams
 ) => {
-  return async (deck: HorizontalBrowseDeckKey) => {
+  return async (deck: HorizontalBrowseDeckKey, reason: 'user' | 'removed' = 'user') => {
+    if (reason === 'user') beginPlaybackSelection(deck)
     const cuePreviewState = params.resolveDeckCuePreviewRuntimeState(deck)
     const restoreSyncEnabled = cuePreviewState.active && cuePreviewState.syncEnabledBefore
     cuePreviewState.active = false

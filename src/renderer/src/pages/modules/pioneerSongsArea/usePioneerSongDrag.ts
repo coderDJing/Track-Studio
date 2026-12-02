@@ -18,12 +18,14 @@ export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
     if (!params.selectedRowKeys.value.includes(rowKey)) {
       params.selectedRowKeys.value = [rowKey]
     }
-    const selectedTracks = params.resolveSelectedTracks(song)
-    const filePaths = selectedTracks.map((item) => item.filePath).filter(Boolean)
+    const selectedTracks = params.resolveSelectedTracks(song).filter((item) => item.filePath)
+    const filePaths = selectedTracks.map((item) => item.filePath)
     if (!filePaths.length) return
 
-    runtime.playingData.playingSongListUUID = params.currentPlaybackListKey.value
-    runtime.playingData.playingSongListData = [...params.visibleSongs.value]
+    runtime.externalLibraryDrag = {
+      playlist: [...params.visibleSongs.value],
+      selected: selectedTracks
+    }
     runtime.songDragActive = true
     runtime.songDragMode = 'internal'
     runtime.draggingSongFilePaths = filePaths
@@ -47,7 +49,10 @@ export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
 
   const handleSongDragEnd = () => {
     runtime.songDragSuppressClickUntilMs = Date.now() + 450
+    const paths = runtime.draggingSongFilePaths
     window.setTimeout(() => {
+      if (runtime.draggingSongFilePaths !== paths) return
+      runtime.externalLibraryDrag = null
       runtime.songDragActive = false
       runtime.songDragMode = ''
       runtime.draggingSongFilePaths = []

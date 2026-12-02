@@ -302,7 +302,20 @@ export function useSongItemContextMenu(
     }
     if (isExternalView)
       menuArr = menuArr
-        .map((group) => group.filter((item) => item.menuName !== 'bpmFix.menu'))
+        .map((group) =>
+          group
+            .filter((item) => item.menuName !== 'bpmFix.menu')
+            .flatMap((item) => {
+              if (item.menuName === 'tracks.deleteTracks')
+                return [{ ...item, menuName: 'tracks.removeFromAudition' }]
+              if (item.menuName === 'tracks.deleteAllAbove')
+                return [
+                  { ...item, menuName: 'tracks.removeAboveFromAudition' },
+                  { menuName: 'tracks.recycleOriginal' }
+                ]
+              return [item]
+            })
+        )
         .filter((group) => group.length > 0)
     // Only disk-backed FRKB playlists participate; the main process revalidates UUID + paths.
     const localNode = libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)

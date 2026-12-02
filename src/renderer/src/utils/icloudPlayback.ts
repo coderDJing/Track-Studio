@@ -98,8 +98,10 @@ export function notifyIcloudDeckLocalized(relative: string, filePath: string) {
 /** Only this explicit transition localizes a file. Logical queue rows never reach the decoder. */
 export async function prepareCloudPlayback(
   song: ISongInfo,
-  mode = 'browser'
+  mode = 'browser',
+  signal?: AbortSignal
 ): Promise<ISongInfo | null> {
+  if (signal?.aborted) return null
   const source = song.icloudOrigin
   if (!source || source.rootToken !== icloudState.value?.rootToken) {
     if (source)
@@ -119,6 +121,10 @@ export async function prepareCloudPlayback(
     id = crypto.randomUUID()
   pending = id
   pendingKey = source.key
+  const cancelRequest = () => {
+    if (pending === id) cancelCloudPlayback()
+  }
+  signal?.addEventListener('abort', cancelRequest, { once: true })
   cloudPlaybackStates.value[source.key] = { state: 'waiting', requestId: id }
   try {
     const url = await icloudInvoke<string>('icloud:prepare-play', source.relativePath, {
@@ -137,6 +143,7 @@ export async function prepareCloudPlayback(
       }
     return null
   } finally {
+    signal?.removeEventListener('abort', cancelRequest)
     if (pending === id) {
       pending = ''
       pendingKey = ''

@@ -45,6 +45,8 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
     Boolean(event.dataTransfer?.types?.includes('application/x-song-drag'))
 
   const resolveDraggedSong = () => {
+    const externalSong = runtime.externalLibraryDrag?.selected[0]
+    if (externalSong) return { ...externalSong }
     const filePath = String(runtime.draggingSongFilePaths?.[0] || '').trim()
     if (!filePath) return null
 
@@ -96,7 +98,8 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
     if (!isSongDrag(event)) return
     const song = resolveDraggedSong()
     const sourceSongListUUID = String(runtime.dragSourceSongListUUID || '').trim()
-    const sourceSongListData = params.resolveSongListSnapshot(sourceSongListUUID)
+    const sourceSongListData =
+      runtime.externalLibraryDrag?.playlist ?? params.resolveSongListSnapshot(sourceSongListUUID)
     resetRegionDragState()
     if (!song) return
     void params.assignSongToDeck(resolveDeckByRegion(regionId), song, {

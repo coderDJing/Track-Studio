@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, toRef, useTemplateRef, watch } from 'vue'
+import { formatPlayerTime } from '@shared/playerTime'
 import playerControls from '@renderer/components/playerControls.vue'
 import BpmTap from '@renderer/pages/modules/songPlayer/BpmTap.vue'
 import PlayerCoverSlot from '@renderer/pages/modules/songPlayer/PlayerCoverSlot.vue'
@@ -20,22 +21,21 @@ import {
 } from '@shared/miniPlayerTaskProgress'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
-import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { useMiniPlayerTrackActions } from '@renderer/composables/miniPlayer/useMiniPlayerTrackActions'
 import {
   MINI_PLAYER_CHANNELS,
   miniPlayerControlsWidth,
+  miniPlayerPlaybackTarget,
   type MiniPlayerCommand,
   type MiniPlayerCoverPopupAnchor,
   type MiniPlayerHostState,
   type MiniPlayerOverlayKind,
-  type MiniPlayerOverlayMenuAction,
   type MiniPlayerOverlayResult,
   type MiniPlayerPlayhead,
-  type MiniPlayerSession,
-  type MiniPlayerTransferActionMode,
-  type MiniPlayerTransferTarget
+  type MiniPlayerSession
 } from '@shared/miniPlayerWindow'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import logoAsset from '@renderer/assets/logo.png?asset'
@@ -90,7 +90,7 @@ const focusKeyboardTarget = () => {
   el.focus({ preventScroll: true })
 }
 const isReadOnlyPlaybackSource = computed(() =>
-  isRekordboxExternalPlaybackSource(
+  isExternalDjPlaybackSource(
     runtime.playingData.playingSongListUUID,
     runtime.playingData.playingSong
   )
@@ -101,14 +101,8 @@ const isReadOnlyPlaybackSource = computed(() =>
  */
 const isStreamOnlySong = computed(() => isNeteaseStreamSong(song.value))
 const { coverBlobUrl, setCoverByIPC } = useCover(runtime)
-const formatTime = (seconds: number) => {
-  const safe = Math.max(0, Number(seconds) || 0)
-  const minutes = Math.floor(safe / 60)
-  const secondsRemainder = Math.round(safe) % 60
-  return `${minutes}:${`0${secondsRemainder}`.slice(-2)}`
-}
-const timeText = computed(() => formatTime(currentSeconds.value))
-const durationText = computed(() => formatTime(durationSeconds.value))
+const timeText = computed(() => formatPlayerTime(currentSeconds.value))
+const durationText = computed(() => formatPlayerTime(durationSeconds.value))
 
 const sendCommand = (command: MiniPlayerCommand) => {
   window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.command, command)
@@ -427,6 +421,17 @@ watch(
   { immediate: true }
 )
 
+const playbackTarget = computed(() =>
+  miniPlayerPlaybackTarget(hostState.value?.playingSongListUUID, hostState.value?.song)
+)
+const seekPercent = (percent: number, target = playbackTarget.value) => {
+  if (target) sendCommand({ type: 'seekPercent', percent, target })
+}
+const playAtSeconds = (seconds: number) => {
+  if (playbackTarget.value)
+    sendCommand({ type: 'playAtSeconds', seconds, target: playbackTarget.value })
+}
+
 useMiniPlayerRemoteWaveform({
   waveformEl: waveform,
   compactVisualWaveform,
@@ -435,140 +440,22 @@ useMiniPlayerRemoteWaveform({
   durationSeconds,
   waveformMode,
   themeMode: computed(() => runtime.setting.themeMode),
-  onSeekPercent: (percent) => sendCommand({ type: 'seekPercent', percent })
+  target: () => playbackTarget.value,
+  onSeekPercent: seekPercent
 })
 
-const closeLocalMenus = () => {
-  runtime.activeMenuUUID = ''
-}
-
-const showHint = async (content: string[]) => {
-  await showOverlay('confirm', {
-    title: t('dialog.hint'),
-    content,
-    confirmShow: false
+const { trackTarget, handleExport, openTransferDialog, handleDelete, handleMenuAction } =
+  useMiniPlayerTrackActions({
+    hostState,
+    song,
+    isReadOnlyPlaybackSource,
+    isStreamOnlySong,
+    showOverlay,
+    sendCommand,
+    closeLocalMenus: () => {
+      runtime.activeMenuUUID = ''
+    }
   })
-}
-
-const openTransferDialog = async (
-  libraryName: MiniPlayerTransferTarget,
-  actionMode: MiniPlayerTransferActionMode = 'move'
-) => {
-  if (libraryName === 'MixtapeLibrary' && song.value?.beatGridStatus === 'no-bpm') {
-    void showHint([t('mixtape.noBpmBlocked')])
-    return
-  }
-  closeLocalMenus()
-  const result = await showOverlay('song-list', { libraryName, actionMode })
-  if (result.type !== 'song-list' || !result.uuid) return
-  sendCommand({
-    type: 'applyTransfer',
-    libraryName,
-    actionMode,
-    targetUuid: result.uuid
-  })
-}
-
-const handleExport = async () => {
-  closeLocalMenus()
-  const result = await showOverlay('export', {
-    title: 'tracks.title',
-    forceCopyOnly: isReadOnlyPlaybackSource.value || isStreamOnlySong.value
-  })
-  if (result.type !== 'export') return
-  sendCommand({
-    type: 'export',
-    folderPath: result.folderPath,
-    deleteAfter: isReadOnlyPlaybackSource.value ? false : result.deleteAfter
-  })
-}
-
-const handleDelete = async () => {
-  closeLocalMenus()
-  if (isStreamOnlySong.value) {
-    await showHint([t('netease.streamOnlyNoFile')])
-    return
-  }
-  if (isReadOnlyPlaybackSource.value) {
-    await showHint([t('tracks.readOnlySourceDeleteNotAllowed')])
-    return
-  }
-  if (String(hostState.value?.playingSongListUUID || '') === RECYCLE_BIN_UUID) {
-    const result = await showOverlay('confirm', {
-      title: t('common.delete'),
-      content: [t('tracks.confirmDeletePlaying'), t('tracks.deleteHint')],
-      confirmText: t('recycleBin.permanentlyDelete')
-    })
-    if (result.type !== 'confirm' || !result.ok) return
-  }
-  sendCommand({ type: 'delete' })
-}
-
-const handleDeleteAllAbove = async () => {
-  closeLocalMenus()
-  if (isReadOnlyPlaybackSource.value) {
-    await showHint([t('tracks.readOnlySourceDeleteNotAllowed')])
-    return
-  }
-  const count = Number(hostState.value?.deleteAllAboveCount || 0)
-  if (!(count > 0) || !hostState.value?.canDeleteAllAbove) return
-  const isRecycle = String(hostState.value?.playingSongListUUID || '') === RECYCLE_BIN_UUID
-  const content = [t('tracks.confirmDeleteAllAbovePlaying', { count })]
-  if (isRecycle) {
-    content.push(t('tracks.confirmDeleteAllAbove'), t('tracks.deleteHint'))
-  }
-  const result = await showOverlay('confirm', {
-    title: t('common.delete'),
-    content,
-    confirmText: t(isRecycle ? 'recycleBin.permanentlyDelete' : 'tracks.deleteAllAbove')
-  })
-  if (result.type !== 'confirm' || !result.ok) return
-  sendCommand({ type: 'deleteAllAbove', confirmed: true })
-}
-
-const handleMenuAction = (action: MiniPlayerOverlayMenuAction) => {
-  if (action === 'export') {
-    void handleExport()
-    return
-  }
-  if (action === 'moveToFilter') {
-    void openTransferDialog('FilterLibrary', 'move')
-    return
-  }
-  if (action === 'moveToCurated') {
-    void openTransferDialog('CuratedLibrary', 'move')
-    return
-  }
-  if (action === 'copyToFilter') {
-    void openTransferDialog('FilterLibrary', 'copy')
-    return
-  }
-  if (action === 'copyToCurated') {
-    void openTransferDialog('CuratedLibrary', 'copy')
-    return
-  }
-  if (action === 'addToSet') {
-    void openTransferDialog('SetLibrary')
-    return
-  }
-  if (action === 'addToMixtape') {
-    void openTransferDialog('MixtapeLibrary')
-    return
-  }
-  if (action === 'delete') {
-    void handleDelete()
-    return
-  }
-  if (action === 'deleteAllAbove') {
-    void handleDeleteAllAbove()
-    return
-  }
-  if (isStreamOnlySong.value) {
-    void showHint([t('netease.streamOnlyNoFile')])
-    return
-  }
-  window.electron.ipcRenderer.send('show-item-in-folder', song.value?.filePath)
-}
 
 const handleToggleMiniMoreMenu = async (anchor: MiniPlayerCoverPopupAnchor | null) => {
   if (Date.now() < ignoreMoreToggleUntil) return
@@ -576,6 +463,8 @@ const handleToggleMiniMoreMenu = async (anchor: MiniPlayerCoverPopupAnchor | nul
     await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.hideOverlay)
     return
   }
+  const target = trackTarget()
+  const aboveRevision = hostState.value?.aboveRevision
   menuRequestOpen = true
   try {
     const result = await showOverlay(
@@ -583,6 +472,7 @@ const handleToggleMiniMoreMenu = async (anchor: MiniPlayerCoverPopupAnchor | nul
       {
         isReadOnly: isReadOnlyPlaybackSource.value,
         filePath: String(song.value?.filePath || ''),
+        isAudition: hostState.value?.playingSongListUUID === EXTERNAL_PLAYLIST_UUID,
         canDeleteAllAbove: !!hostState.value?.canDeleteAllAbove
       },
       anchor
@@ -591,7 +481,10 @@ const handleToggleMiniMoreMenu = async (anchor: MiniPlayerCoverPopupAnchor | nul
       ignoreMoreToggleUntil = Date.now() + 280
       return
     }
-    if (result.type === 'menu') handleMenuAction(result.action)
+    if (result.type !== 'menu' || !target || target !== trackTarget()) return
+    if (result.action === 'deleteAllAbove' && aboveRevision !== hostState.value?.aboveRevision)
+      return
+    handleMenuAction(result.action)
   } finally {
     menuRequestOpen = false
   }
@@ -633,7 +526,7 @@ usePlayerHotkeys(
       openTransferDialog('FilterLibrary', isReadOnlyPlaybackSource.value ? 'copy' : 'move'),
     moveToLikeLibrary: () =>
       openTransferDialog('CuratedLibrary', isReadOnlyPlaybackSource.value ? 'copy' : 'move'),
-    seekToPercent: (percent: number) => sendCommand({ type: 'seekPercent', percent }),
+    seekToPercent: seekPercent,
     togglePlaybackRange: () => sendCommand({ type: 'togglePlaybackRange' }),
     volumeUp: () => sendCommand({ type: 'setVolume', value: Math.min(1, volume.value + 0.05) }),
     volumeDown: () => sendCommand({ type: 'setVolume', value: Math.max(0, volume.value - 0.05) })
@@ -763,7 +656,7 @@ onUnmounted(() => {
             anchor="top"
             size="compact"
             clickable
-            @marker-click="sendCommand({ type: 'seekSeconds', seconds: $event.sec })"
+            @marker-click="playAtSeconds($event.sec)"
           />
           <PlaybackRangeHandles
             :model-value-start="playbackRange?.startPercent || 0"
@@ -787,7 +680,7 @@ onUnmounted(() => {
           :song="song || null"
           :current-seconds="currentSeconds"
           :duration-seconds="durationSeconds"
-          @seek-play="sendCommand({ type: 'seekSeconds', seconds: $event })"
+          @seek-play="playAtSeconds"
         />
       </div>
       <div class="mini-player__side">
@@ -1002,12 +895,22 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+#waveform::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--seek-preview-width, 0%);
+  pointer-events: none;
+  background: var(--waveform-playhead-veil);
+}
+
 #waveform:focus {
   outline: none;
 }
 
 #time,
 #duration {
+  pointer-events: none;
   position: absolute;
   z-index: 11;
   top: 50%;

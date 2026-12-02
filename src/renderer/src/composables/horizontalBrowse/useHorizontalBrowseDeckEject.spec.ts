@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { HorizontalBrowseDeckKey } from '@shared/horizontalBrowseTransport'
 import { resolveHorizontalBrowseDeckSyncUiEnabled } from './horizontalBrowseShellState'
 import { createHorizontalBrowseDeckEjectHandler } from './useHorizontalBrowseDeckEject'
+import { beginPlaybackSelection } from '@renderer/utils/songListPlaybackSelection'
 
 const setup = (syncEnabled: boolean, cuePreviewActive = false) => {
   const snapshots = { top: { syncEnabled }, bottom: { syncEnabled } }
@@ -39,6 +40,16 @@ const setup = (syncEnabled: boolean, cuePreviewActive = false) => {
 }
 
 describe('deck eject Beat Sync retention', () => {
+  it('cancels a pending load on explicit eject and preserves other deck selections', async () => {
+    const top = beginPlaybackSelection('top')
+    const bottom = beginPlaybackSelection('bottom')
+    const { eject } = setup(false)
+    await eject('top', 'removed')
+    expect(top()).toBe(true)
+    await eject('top')
+    expect(top()).toBe(false)
+    expect(bottom()).toBe(true)
+  })
   it.each(['top', 'bottom'] as const)(
     'keeps %s Beat Sync enabled while unloading',
     async (deck) => {

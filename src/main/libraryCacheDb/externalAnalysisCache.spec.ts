@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { closeLibraryDb, initLibraryDb } from '../libraryDb'
 import store from '../store'
+import { buildLiteSongInfo } from '../services/songInfoLite'
+import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
 import {
   loadExternalAnalysisCacheEntry,
   reconcileExternalAnalysisCacheEntries,
@@ -34,6 +36,51 @@ afterEach(async () => {
 })
 
 describe('reconcileExternalAnalysisCacheEntries', () => {
+  it('inherits a legacy manual grid per collection without overwriting newer scoped data', async () => {
+    const rootPath = await createLibraryRoot()
+    const legacy = {
+      sourceKind: 'external-playback' as const,
+      sourceId: 'external-library:traktor',
+      rootPath,
+      relativePath: 'abs:track.mp3',
+      filePath: path.join(rootPath, 'track.mp3')
+    }
+    const stat = { size: 123, mtimeMs: 100 }
+    const beatGridMap = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 126,
+      firstBeatMs: 350,
+      source: 'manual'
+    })!
+    const info = {
+      ...buildLiteSongInfo(legacy.filePath),
+      beatGridMap,
+      title: 'legacy',
+      externalBeatGridPreference: 'frkb-manual' as const
+    }
+    await upsertExternalAnalysisCacheEntry(legacy, stat, info)
+    const a = { ...legacy, sourceId: legacy.sourceId + ':a' }
+    const b = { ...legacy, sourceId: legacy.sourceId + ':b' }
+    const reconcile = (sourceId: string, entries: (typeof legacy)[]) =>
+      reconcileExternalAnalysisCacheEntries(
+        legacy.sourceKind,
+        sourceId,
+        entries,
+        Date.now(),
+        legacy.sourceId
+      )
+    await reconcile(a.sourceId, [legacy])
+    await upsertExternalAnalysisCacheEntry(a, stat, { ...info, title: 'updated' })
+    await reconcile(a.sourceId, [legacy])
+    await reconcile(b.sourceId, [legacy])
+    expect((await loadExternalAnalysisCacheEntry(b, stat))?.info).toMatchObject({
+      beatGridMap,
+      title: 'legacy',
+      externalBeatGridPreference: 'frkb-manual'
+    })
+    await reconcile(b.sourceId, [])
+    expect(await loadExternalAnalysisCacheEntry(b, stat)).toBeNull()
+    expect((await loadExternalAnalysisCacheEntry(a, stat))?.info.title).toBe('updated')
+  })
   it('keeps current Serato tracks and removes tracks deleted from the full library snapshot', async () => {
     const root = await createLibraryRoot()
     const sourceId = 'external-library:serato'

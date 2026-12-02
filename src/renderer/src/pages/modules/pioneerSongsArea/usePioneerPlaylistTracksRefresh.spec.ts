@@ -1,3 +1,4 @@
+import { resolveDjPlaybackSong } from './djSavedFilterSources'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { usePioneerPlaylistTracks } from './usePioneerPlaylistTracks'
@@ -75,6 +76,7 @@ const fixture = (sourceKind: 'usb' | 'desktop' = 'usb') => {
       { key: 'title', columnName: 'title', show: true, width: 120 }
     ]),
     selectedSourceRootPath,
+    selectedSourceName: computed(() => 'USB A'),
     selectedSourceKind,
     selectedLibraryType: computed(() => 'deviceLibrary'),
     selectedExternalKind,
@@ -144,6 +146,32 @@ beforeEach(() => {
 })
 
 describe('USB playlist refresh', () => {
+  it('rechecks a missing file on double-click and preserves the verified USB track identity', async () => {
+    const state = fixture()
+    state.originalTracks.value = diskTracks
+    await state.applyFiltersAndSorting()
+    const song = { ...state.visibleSongs.value[0], fileMissing: true }
+    const usb = {
+      rootPath: 'E:/',
+      source: { uuid: 'usb', libraryType: 'deviceLibrary' as const },
+      tracks: diskTracks
+    }
+    invoke.mockResolvedValueOnce(true)
+    expect(await resolveDjPlaybackSong(song)).toMatchObject({
+      fileMissing: false,
+      externalSourceName: 'USB A'
+    })
+    invoke.mockResolvedValueOnce({ tracks: [diskTracks[0]] })
+    expect(await resolveDjPlaybackSong(song, usb)).toMatchObject({
+      fileMissing: false,
+      mixtapeItemId: song.mixtapeItemId
+    })
+    invoke.mockClear()
+    invoke.mockResolvedValueOnce({ tracks: [] })
+    expect(await resolveDjPlaybackSong(song, usb)).toMatchObject({ fileMissing: true })
+    expect(invoke).toHaveBeenCalledTimes(1)
+  })
+
   it('searches each pane separately and clears an empty search result without losing the loaded roster', async () => {
     const left = fixture()
     const right = fixture()

@@ -1,3 +1,4 @@
+import { beginPlaybackSelection } from '@renderer/utils/songListPlaybackSelection'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type {
@@ -59,7 +60,7 @@ type UseHorizontalBrowseModePlaybackHandoffParams = {
     song: ISongInfo,
     sourceOptions?: { sourceSongListUUID?: string; sourceSongListData?: ISongInfo[] },
     transportOptions?: HorizontalBrowseDeckAssignTransportOptions
-  ) => Promise<void>
+  ) => Promise<(() => boolean) | undefined>
   notifyDeckSeekIntent: (deck: DeckKey, seconds: number) => void
   commitDeckStateToNative: (
     deck: DeckKey,
@@ -90,7 +91,7 @@ export const useHorizontalBrowseModePlaybackHandoff = (
     }
   }
 
-  const suppressNextEditWaveformLoadingPauseForHandoff = () => {
+  const suppressNextEditWaveformLoadingPause = () => {
     clearEditWaveformLoadingPauseSuppression()
     suppressEditWaveformLoadingPauseForHandoff.value = true
     suppressEditWaveformLoadingPauseTimer = window.setTimeout(() => {
@@ -100,6 +101,7 @@ export const useHorizontalBrowseModePlaybackHandoff = (
   }
 
   const enterEditMode = async () => {
+    beginPlaybackSelection('bottom')
     params.stopAllDeckCuePreview()
     params.faderPanelRef.value?.syncCrossfaderValue?.(0)
     if (params.resolveDeckPlaying('top')) await params.nativeTransport.setPlaying('top', false)
@@ -181,21 +183,29 @@ export const useHorizontalBrowseModePlaybackHandoff = (
     payload.respond(buildDeckPlaybackSnapshot())
   }
 
-  const resetTransportPlaybackStateForHandoff = async (currentSec: number) => {
+  const resetTransportPlaybackStateForHandoff = async (
+    currentSec: number,
+    isCurrent: () => boolean
+  ) => {
     params.deactivateDualTransportSync()
     await Promise.all([
       params.nativeTransport.setSyncEnabled('top', false),
       params.nativeTransport.setSyncEnabled('bottom', false)
     ])
+    if (!isCurrent()) return
     await params.nativeTransport.setLeader(null)
+    if (!isCurrent()) return
     await params.resetAllDeckTempoNudgePlaybackRates(1)
+    if (!isCurrent()) return
     await params.nativeTransport.setPlaybackRate('top', 1)
+    if (!isCurrent()) return
     await params.commitDeckStateToNative('top', {
       currentSec,
       lastObservedAtMs: performance.now(),
       playing: false,
       playbackRate: 1
     })
+    if (!isCurrent()) return
     await params.nativeTransport.snapshot(performance.now()).catch(() => undefined)
   }
 
@@ -208,7 +218,7 @@ export const useHorizontalBrowseModePlaybackHandoff = (
         handoff.currentSec,
         parseHorizontalBrowseDurationToSeconds(handoff.song.duration)
       )
-      await params.assignSongToDeck(
+      const assignmentIsCurrent = await params.assignSongToDeck(
         'top',
         clonePlaybackHandoffSong(handoff.song),
         {
@@ -221,17 +231,23 @@ export const useHorizontalBrowseModePlaybackHandoff = (
           applyHydratedCue: false
         }
       )
-      await resetTransportPlaybackStateForHandoff(currentSec)
+      if (!assignmentIsCurrent) return
+      const isCurrent = () =>
+        playbackHandoffReady.value &&
+        applyingPlaybackHandoffId === handoff.id &&
+        params.runtime.mainWindowBrowseMode === handoff.targetMode &&
+        assignmentIsCurrent()
+      if (!isCurrent()) return
+      await resetTransportPlaybackStateForHandoff(currentSec, isCurrent)
+      if (!isCurrent()) return
       params.notifyDeckSeekIntent('top', currentSec)
       params.syncDeckRenderState({ force: 'top' })
       if (handoff.shouldPlay) {
-        suppressNextEditWaveformLoadingPauseForHandoff()
+        suppressNextEditWaveformLoadingPause()
         params.handleDeckPlayPauseToggle('top')
       }
-    } catch (error) {
-      throw error
     } finally {
-      applyingPlaybackHandoffId = 0
+      if (applyingPlaybackHandoffId === handoff.id) applyingPlaybackHandoffId = 0
     }
   }
 
@@ -317,6 +333,7 @@ export const useHorizontalBrowseModePlaybackHandoff = (
   onScopeDispose(clearPlaybackHandoffRuntimeState)
 
   return {
+    suppressNextEditWaveformLoadingPause,
     handleEditWaveformLoadingChange,
     handleMainWindowPlaybackSnapshotRequest,
     markPlaybackHandoffReady,

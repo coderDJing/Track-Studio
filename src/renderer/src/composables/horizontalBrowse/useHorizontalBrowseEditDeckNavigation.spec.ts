@@ -4,6 +4,7 @@ import type { ISongInfo } from 'src/types/globals'
 import { icloudState } from '@renderer/utils/icloudLibrary'
 import { cancelCloudPlayback, setIcloudDeckLocalizedHandler } from '@renderer/utils/icloudPlayback'
 import { useHorizontalBrowseEditDeckNavigation } from './useHorizontalBrowseEditDeckNavigation'
+import { beginPlaybackSelection } from '@renderer/utils/songListPlaybackSelection'
 
 const invoke = vi.fn()
 const harness = vi.hoisted(() => {
@@ -35,6 +36,7 @@ const setup = () => {
   const assignSongToDeck = vi.fn(async (_deck: 'top' | 'bottom', next: ISongInfo) => {
     topDeckSong.value = next
     playing = false
+    return beginPlaybackSelection('top')
   })
   const handleDeckPlayPauseToggle = vi.fn()
   harness.songs.splice(0, harness.songs.length, song(0, '/tmp/0.wav'), song(1), song(2))
@@ -141,20 +143,45 @@ it('loads an already local neighbor immediately and does not assign a cancelled 
   expect(harness.songs[1].filePath).toBe('icloud-song:1.wav')
 })
 
-it('does not load the downloaded neighbor after the deck has already moved to another song', async () => {
-  let finish!: (value: unknown) => void
-  invoke.mockImplementation((channel: string) =>
-    channel === 'icloud:prepare-play'
-      ? new Promise((resolve) => {
-          finish = resolve
-        })
-      : Promise.resolve({ ok: true, value: true })
-  )
-  const { assignSongToDeck, navigation, topDeckSong } = setup()
+it.each(['changed', 'reselected', 'removed'] as const)(
+  'discards a stale downloaded neighbor after its selection or queue changed (%s)',
+  async (action) => {
+    let finish!: (value: unknown) => void
+    invoke.mockImplementation((channel: string) =>
+      channel === 'icloud:prepare-play'
+        ? new Promise((resolve) => {
+            finish = resolve
+          })
+        : Promise.resolve({ ok: true, value: true })
+    )
+    const { assignSongToDeck, navigation, topDeckSong } = setup()
+    expect(navigation.loadEditAdjacentSong(1)).toBe(true)
+    if (action === 'changed') topDeckSong.value = song(8, '/tmp/clicked.wav')
+    if (action === 'reselected') beginPlaybackSelection('top')
+    if (action === 'removed') harness.songs.splice(1, 1)
+    finish({ ok: true, value: 'frkb-preview://icloud/?path=%2Ftmp%2F1.wav&ticket=1' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(assignSongToDeck).not.toHaveBeenCalled()
+  }
+)
+
+it('steps from the selected SET occurrence and skips missing external files in both directions', async () => {
+  const { navigation, topDeckSong, assignSongToDeck } = setup()
+  const row = (id: string, filePath: string) => ({
+    ...song(0, filePath),
+    icloudOrigin: undefined,
+    setItemId: id
+  })
+  const first = row('1', 'shared.wav')
+  const second = row('2', 'shared.wav')
+  const missing = { ...row('3', 'missing.wav'), fileMissing: true }
+  const last = row('4', 'last.wav')
+  harness.songs.splice(0, harness.songs.length, first, second, missing, last)
+  topDeckSong.value = second
+  expect(navigation.canPreviousEditSong.value).toBe(true)
   expect(navigation.loadEditAdjacentSong(1)).toBe(true)
-  topDeckSong.value = song(8, '/tmp/clicked.wav')
-  finish({ ok: true, value: 'frkb-preview://icloud/?path=%2Ftmp%2F1.wav&ticket=1' })
-  await vi.waitFor(() => expect(invoke).toHaveBeenCalled())
-  await Promise.resolve()
-  expect(assignSongToDeck).not.toHaveBeenCalled()
+  expect(assignSongToDeck).toHaveBeenLastCalledWith('top', last)
+  expect(navigation.canNextEditSong.value).toBe(false)
+  expect(navigation.loadEditAdjacentSong(-1)).toBe(true)
+  expect(assignSongToDeck).toHaveBeenLastCalledWith('top', second)
 })

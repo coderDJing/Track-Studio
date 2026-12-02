@@ -17,7 +17,6 @@ import {
   HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
 import {
-  parseHorizontalBrowseDurationToSeconds,
   resolveHorizontalBrowseDeckDurationSeconds,
   resolveHorizontalBrowseDeckGridBpm,
   resolveHorizontalBrowseDeckSyncUiEnabled,
@@ -43,12 +42,8 @@ import { useHorizontalBrowseDeckSongSync } from '@renderer/composables/horizonta
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { isHarmonicMixCompatible } from '@shared/keyDisplay'
 import emitter from '@renderer/utils/mitt'
-import {
-  hydrateNeteaseSongAnalysis,
-  mapNeteaseSongsToLocalFiles
-} from '@renderer/utils/neteaseLocalFiles'
+import { useHorizontalBrowseDeckAssignment } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckAssignment'
 import { createHorizontalBrowseDeckAssigner } from '@renderer/composables/horizontalBrowse/horizontalBrowseDeckAssignment'
-import type { HorizontalBrowseDeckAssignTransportOptions } from '@renderer/composables/horizontalBrowse/horizontalBrowseDeckAssignment'
 import { useHorizontalBrowseTransportController } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseTransportController'
 import { useHorizontalBrowseWaveformPreviewSuspension } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseWaveformPreviewSuspension'
 import { useHorizontalBrowseTransportMutations } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseTransportMutations'
@@ -56,10 +51,7 @@ import { useHorizontalBrowseDeckPreselection } from '@renderer/composables/horiz
 import { resolveHorizontalBrowseDeckToolbarPresentation } from '@renderer/composables/horizontalBrowse/horizontalBrowseDeckToolbarPresentation'
 import { useHorizontalBrowseFaderControls } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseFaderControls'
 import { useHorizontalBrowseVisualizer } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseVisualizer'
-import {
-  useHorizontalBrowseDeckSourceState,
-  type HorizontalBrowseDeckSongSourceOptions
-} from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSourceState'
+import { useHorizontalBrowseDeckSourceState } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSourceState'
 import { useHorizontalBrowseDeckDrop } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckDrop'
 import { useHorizontalBrowseDeckInteractionState } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckInteractionState'
 import { useHorizontalBrowseSongsRemoved } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseSongsRemoved'
@@ -84,7 +76,6 @@ import {
   resolveHorizontalBrowseDeckToolbarBpmInputValue,
   resolveHorizontalBrowseDeckWaveformPlaybackActive
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellPresentationResolvers'
-import { resolveInitialPlaybackRangeStartSec } from '@shared/playbackRange'
 
 type DeckKey = HorizontalBrowseDeckKey
 const props = withDefaults(defineProps<{ viewMode?: HorizontalBrowseViewMode }>(), {
@@ -427,36 +418,16 @@ const { assignSongToDeck: assignSongToDeckBase } = createHorizontalBrowseDeckAss
   commitDeckStateToNative
 })
 
-const assignSongToDeck = async (
-  deck: DeckKey,
-  song: ISongInfo,
-  sourceOptions?: HorizontalBrowseDeckSongSourceOptions,
-  transportOptions?: HorizontalBrowseDeckAssignTransportOptions
-) => {
-  const mappedSongs = await mapNeteaseSongsToLocalFiles([song])
-  let nextSong = mappedSongs[0]
-  if (!nextSong) return
-  if (nextSong.neteaseSongId || nextSong.neteaseLocalPath) {
-    nextSong = (await hydrateNeteaseSongAnalysis([nextSong]))[0] || nextSong
-  }
-  setDeckSongListSource(deck, resolveDeckSongSourceOptions(sourceOptions))
-  const shouldApplyEditPlaybackRange =
-    deck === 'top' &&
-    isEditMode.value &&
-    runtime.setting.enablePlaybackRange === true &&
-    !Number.isFinite(transportOptions?.initialCurrentSec)
-  const resolvedTransportOptions = shouldApplyEditPlaybackRange
-    ? {
-        ...(transportOptions || {}),
-        initialCurrentSec: resolveInitialPlaybackRangeStartSec(
-          runtime.setting,
-          nextSong.songStructure,
-          parseHorizontalBrowseDurationToSeconds(nextSong.duration)
-        )
-      }
-    : transportOptions
-  await assignSongToDeckBase(deck, nextSong, resolvedTransportOptions)
-}
+const { assignSongToDeck, requestSongForDeck } = useHorizontalBrowseDeckAssignment({
+  confirmSongReplacement: () => audioEdit.confirmSongReplacement(),
+  assignSongToDeckBase,
+  isEditMode,
+  resolveDeckSong,
+  resolveDeckPlaying,
+  pauseDeck: (deck) => nativeTransport.setPlaying(deck, false),
+  suppressEditPause: () => suppressNextEditWaveformLoadingPause(),
+  updateSource: (deck, source) => setDeckSongListSource(deck, resolveDeckSongSourceOptions(source))
+})
 
 const {
   deckPendingPlayVisible,
@@ -743,7 +714,7 @@ useHorizontalBrowseModeShellHotkeys({
   onPlayerInteraction: handlePlayerInteraction,
   touchDeckInteraction,
   resolveDeckSong,
-  ejectDeckSong: handleDeckEjectSong,
+  ejectDeckSong: (deck) => handleDeckEjectSong(deck, 'removed'),
   openDeckMoveDialog,
   onTogglePlayPause: handleDeckPlayPauseToggle,
   onToggleTransportSync: handleDualTransportSyncToggle,
@@ -774,7 +745,7 @@ const {
 } = useHorizontalBrowseDeckDrop({
   resolveSongsAreaStateBySongListUUID,
   resolveSongListSnapshot,
-  assignSongToDeck
+  assignSongToDeck: requestSongForDeck
 })
 
 const {
@@ -791,7 +762,7 @@ const {
   setDeckSong,
   syncDeckDefaultCue,
   setDeckBeatGridToNative: (deck, payload) => nativeTransport.setBeatGrid(deck, payload),
-  assignSongToDeck
+  assignSongToDeck: requestSongForDeck
 })
 
 const handleSharedGridBatchUpdated = (
@@ -814,6 +785,7 @@ watch(
 )
 
 const {
+  suppressNextEditWaveformLoadingPause,
   handleEditWaveformLoadingChange,
   handleMainWindowPlaybackSnapshotRequest,
   markPlaybackHandoffReady,
@@ -845,7 +817,7 @@ const {
 
 const { handleSongsRemoved } = useHorizontalBrowseSongsRemoved({
   resolveDeckSong,
-  handleDeckEjectSong
+  handleDeckEjectSong: (deck) => handleDeckEjectSong(deck, 'removed')
 })
 
 const waveformStackModel: HorizontalBrowseModeShellWaveformStackModel = {

@@ -1,7 +1,9 @@
+import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
 import { prepareCloudTransition } from '@renderer/utils/icloudPlayback'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
-import type { Ref } from 'vue'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { externalScanStatus } from '@renderer/utils/externalPlaylist'
+import { onScopeDispose, watch, type Ref } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo } from 'src/types/globals'
 import type { WebAudioPlayer } from './webAudioPlayer'
@@ -16,20 +18,12 @@ export function usePlayerQueueNavigation({
   isInternalSongChange: Ref<boolean>
   requestLoadSong: (path: string) => void
 }) {
-  const getCurrentIndex = () => {
-    const { playingSong, playingSongListData, playingSongListUUID } = runtime.playingData
-    const setItemId = playingSong?.setItemId
-    if (setItemId) return playingSongListData.findIndex((song) => song.setItemId === setItemId)
-    const savedEntryId =
-      playingSong?.mixtapeItemId && isSavedSongFilterUuid(playingSongListUUID)
-        ? playingSong.mixtapeItemId
-        : undefined
-    if (savedEntryId)
-      return playingSongListData.findIndex((song) => song.mixtapeItemId === savedEntryId)
-    return playingSongListData.findIndex((song) =>
-      sameRendererFilePath(song.filePath, playingSong?.filePath)
+  const adjacentSong = (direction: 1 | -1) =>
+    adjacentPlayableSong(
+      runtime.playingData.playingSongListData,
+      runtime.playingData.playingSong,
+      direction
     )
-  }
 
   const fastForward = () => {
     const player = audioPlayer.value
@@ -44,13 +38,6 @@ export function usePlayerQueueNavigation({
 
     const skipAmount = runtime.setting.fastForwardTime
 
-    let hasNextSong = false
-    if (runtime.playingData.playingSong && runtime.playingData.playingSongListData?.length) {
-      const currentIndex = getCurrentIndex()
-      hasNextSong =
-        currentIndex !== -1 && currentIndex < runtime.playingData.playingSongListData.length - 1
-    }
-
     const endTime = duration
     const currentTime = player.getCurrentTime()
     const targetTime = currentTime + skipAmount
@@ -58,10 +45,8 @@ export function usePlayerQueueNavigation({
     const epsilon = 0.01
 
     if (targetTime >= endTime - epsilon) {
-      if (runtime.setting.autoPlayNextSong && hasNextSong) {
-        runtime.playerReady = false
-        runtime.isSwitchingSong = true
-        nextSong()
+      if (runtime.setting.autoPlayNextSong && adjacentSong(1)) {
+        void nextSong()
       } else {
         player.seek(endTime, true)
         player.pause()
@@ -76,90 +61,93 @@ export function usePlayerQueueNavigation({
     audioPlayer.value?.skip(runtime.setting.fastBackwardTime, true)
   }
 
-  const findNextPlayableSong = (startIndex: number, direction: 1 | -1): ISongInfo | null => {
-    const songList = runtime.playingData.playingSongListData
-    for (let i = startIndex + direction; i >= 0 && i < songList.length; i += direction) {
-      const song = songList[i]
-      if (!song.fileMissing) {
-        return song
-      }
-    }
-    return null
-  }
-
   let transitionEpoch = 0
   async function transition(candidate: ISongInfo) {
     const version = ++transitionEpoch
     if (candidate.icloudOrigin) {
-      const before = runtime.playingData.playingSong
+      const { playingSong, playingSongListUUID } = runtime.playingData
       const ready = await prepareCloudTransition(runtime, candidate)
-      if (version !== transitionEpoch) return
-      if (!ready || runtime.playingData.playingSong !== before) {
-        runtime.playerReady = true
-        runtime.isSwitchingSong = false
+      if (
+        version !== transitionEpoch ||
+        runtime.playingData.playingSong !== playingSong ||
+        runtime.playingData.playingSongListUUID !== playingSongListUUID
+      )
         return
-      }
       const index = runtime.playingData.playingSongListData.findIndex(
         (song) =>
           song.icloudOrigin?.key === candidate.icloudOrigin?.key &&
           song.icloudOrigin?.rootToken === candidate.icloudOrigin?.rootToken
       )
-      if (index < 0) {
-        runtime.playerReady = true
-        runtime.isSwitchingSong = false
-        return
-      }
+      if (!ready || index < 0) return
       runtime.playingData.playingSongListData.splice(index, 1, ready)
       candidate = ready
     }
+    runtime.playerReady = false
+    runtime.isSwitchingSong = true
     isInternalSongChange.value = true
     runtime.playingData.playingSong = candidate
     requestLoadSong(candidate.filePath)
   }
-  const nextSong = async () => {
-    // 切歌开始，标记未就绪，阻止快进再次触发
-    runtime.playerReady = false
-    runtime.isSwitchingSong = true
-    if (!runtime.playingData.playingSong) return
-    const songList = runtime.playingData.playingSongListData
-    const currentIndex = getCurrentIndex()
-    if (currentIndex === -1 || currentIndex >= songList.length - 1) {
-      runtime.playerReady = true
-      runtime.isSwitchingSong = false
-      return
-    }
-    const nextSongData = findNextPlayableSong(currentIndex, 1)
-    if (!nextSongData) {
-      runtime.playerReady = true
-      runtime.isSwitchingSong = false
-      return
-    }
-    await transition(nextSongData)
+  let stopWaiting: (() => void) | undefined
+  const cancelPendingNavigation = () => {
+    transitionEpoch++
+    stopWaiting?.()
+    stopWaiting = undefined
   }
+  onScopeDispose(cancelPendingNavigation, true)
 
-  const previousSong = async () => {
-    // 切歌开始，标记未就绪，阻止快进再次触发
-    runtime.playerReady = false
-    runtime.isSwitchingSong = true
-    if (!runtime.playingData.playingSong) return
-
-    const currentIndex = getCurrentIndex()
-    if (currentIndex <= 0) {
-      // 如果是第一首，或者找不到，则不执行任何操作
-      runtime.playerReady = true
-      runtime.isSwitchingSong = false
-      return
-    }
-
-    const prevCandidate = findNextPlayableSong(currentIndex, -1)
-    if (!prevCandidate) {
-      runtime.playerReady = true
-      runtime.isSwitchingSong = false
-      return
-    }
-
-    await transition(prevCandidate)
+  const navigate = async (direction: 1 | -1) => {
+    cancelPendingNavigation()
+    const candidate = adjacentSong(direction)
+    if (candidate) await transition(candidate)
   }
+  const nextSong = () => navigate(1)
+  const previousSong = () => navigate(-1)
 
-  return { fastForward, fastBackward, nextSong, previousSong }
+  const autoAdvance = () => {
+    cancelPendingNavigation()
+    const candidate = adjacentSong(1)
+    if (candidate) return transition(candidate)
+    const { playingSong, playingSongListUUID } = runtime.playingData
+    if (
+      !playingSong ||
+      playingSongListUUID !== EXTERNAL_PLAYLIST_UUID ||
+      !externalScanStatus.value?.pending
+    )
+      return
+    // 短采样可能在下一批扫描完成前播完。只在这次试听仍然有效时接播。
+    const filePath = playingSong.filePath
+    stopWaiting = watch(
+      () => [
+        runtime.playingData.playingSongListUUID,
+        runtime.playingData.playingSong?.filePath,
+        runtime.setting.autoPlayNextSong,
+        externalScanStatus.value,
+        adjacentSong(1),
+        audioPlayer.value?.playingState.value
+      ],
+      () => {
+        if (
+          runtime.playingData.playingSongListUUID !== playingSongListUUID ||
+          !sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath) ||
+          !runtime.setting.autoPlayNextSong ||
+          audioPlayer.value?.isPlaying()
+        ) {
+          cancelPendingNavigation()
+          return
+        }
+        const next = adjacentSong(1)
+        if (next || !externalScanStatus.value?.pending) cancelPendingNavigation()
+        if (next) void transition(next)
+      }
+    )
+  }
+  return {
+    fastForward,
+    fastBackward,
+    nextSong,
+    previousSong,
+    autoAdvance,
+    cancelPendingNavigation
+  }
 }

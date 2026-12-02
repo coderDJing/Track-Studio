@@ -1,5 +1,13 @@
 {
   "tracks": {
+    "transferFailed": "未能完成「{name}」的传输。",
+    "removeFromAudition": "从试听列表移除",
+    "removeAboveFromAudition": "从试听列表移除上方曲目",
+    "recycleOriginal": "将原文件移至回收站",
+    "recycleOriginalConfirm": "以下 {count} 个原文件将从当前位置移至回收站。",
+    "cannotPlaySource": "无法播放这首曲目。",
+    "auditionReading": "正在读取外部曲目（{done}/{total}）",
+    "auditionReadFailed": "{total} 个文件中有 {count} 个未能读取，查看路径",
     "stopPreview": "停止预听",
     "title": "曲目",
     "playlistSearchPlaceholder": "搜索歌单内任意字段",

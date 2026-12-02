@@ -77,6 +77,37 @@ describe('主窗口模式切换', () => {
       targetMode: 'horizontal'
     })
     expect(runtime.horizontalBrowseDecks.topSong?.filePath).toBe(song.filePath)
+    expect(runtime.horizontalBrowseDecks.topSongListUUID).toBe(snapshot.songListUUID)
+    expect(runtime.horizontalBrowseDecks.topSongListData).toEqual(snapshot.songListData)
+  })
+
+  it('在双盘和编辑模式之间切换时保留上盘自己的队列', async () => {
+    fixture = setup()
+    const { runtime, switchMainWindowBrowseMode, respondWith } = fixture
+    const top = { filePath: 'top.wav' } as ISongInfo
+    const bottom = { filePath: 'bottom.wav' } as ISongInfo
+    runtime.mainWindowBrowseMode = 'horizontal'
+    runtime.horizontalBrowseDecks.topSong = top
+    runtime.horizontalBrowseDecks.topSongListUUID = 'top-list'
+    runtime.horizontalBrowseDecks.topSongListData = [top]
+    runtime.playingData.playingSongListUUID = 'bottom-list'
+    runtime.playingData.playingSongListData = [bottom]
+    respondWith.mockImplementation((request) => {
+      if (isMainWindowPlaybackSnapshotRequest(request))
+        request.respond({
+          sourceMode: 'horizontal',
+          song: top,
+          songListUUID: 'top-list',
+          songListData: [top],
+          currentSec: 2,
+          shouldPlay: false
+        })
+    })
+    const edit = switchMainWindowBrowseMode('edit')
+    await vi.advanceTimersByTimeAsync(500)
+    await edit
+    expect(runtime.horizontalBrowseDecks.topSongListUUID).toBe('top-list')
+    expect(runtime.horizontalBrowseDecks.topSongListData).toEqual([top])
   })
 
   it('检查通过前选回当前模式，取消尚未执行的切换', async () => {

@@ -1,11 +1,15 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { canPlayHtmlAudio } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
+import {
+  createAudioContext,
+  unregisterAudioContext,
+  applyOutputDeviceToContext
+} from '@renderer/pages/modules/songPlayer/browserPlayerAudioContext'
 import { isNeteasePreviewUrl } from '@shared/netease'
 import emitter from '@renderer/utils/mitt'
-import { cancelCloudPlayback } from '@renderer/utils/icloudPlayback'
 import {
   isIcloudWaveformPreviewSource,
   resolveWaveformPreviewPlayUrl,
@@ -29,12 +33,6 @@ interface AudioOutputSinkTarget {
 }
 
 type AudioElementWithExtensions = HTMLAudioElement & AudioOutputSinkTarget
-type AudioContextConstructor = new (options?: AudioContextOptions) => AudioContext
-type WindowWithAudioContext = Window & {
-  AudioContext?: AudioContextConstructor
-  webkitAudioContext?: AudioContextConstructor
-}
-
 type PreviewPlayPayload = {
   filePath?: string
   startPercent?: number
@@ -121,20 +119,19 @@ export function useWaveformPreviewPlayer() {
   const pendingStartPercent = ref(0)
   const playToken = ref(0)
   const pcmFallbackToken = ref(-1)
-  const audioElement = ref<AudioElementWithExtensions | null>(null)
+  const audioElement = shallowRef<AudioElementWithExtensions | null>(null)
+  let htmlPlayToken = -1
   const activeSrc = ref('')
-  const volumeValue = ref(0.8)
+  const volumeValue = ref(readWindowVolume(MAIN_WINDOW_VOLUME_STORAGE_KEY))
   let pendingOutputDeviceId = runtime.setting.audioOutputDeviceId || AUDIO_FOLLOW_SYSTEM_ID
   let progressRaf: number | null = null
   let stopping = false
   let transportSuspensionSessionId = ''
   let transportSuspensionPromise: Promise<void> | null = null
-  let previewPreparePending = false
-
+  let previewPrepare: AbortController | null = null
   const cancelPendingPreviewPrepare = () => {
-    if (!previewPreparePending) return
-    previewPreparePending = false
-    cancelCloudPlayback()
+    previewPrepare?.abort()
+    previewPrepare = null
   }
 
   let pcmContext: AudioContext | null = null
@@ -174,35 +171,16 @@ export function useWaveformPreviewPlayer() {
     pcmGainNode = null
     if (pcmContext) {
       try {
-        void pcmContext.close()
+        unregisterAudioContext(pcmContext)
+        void pcmContext.close().catch(() => {})
       } catch {}
     }
     pcmContext = null
   }
 
-  const ensurePcmContext = (sampleRate?: number): AudioContext | null => {
-    const windowWithAudio = window as WindowWithAudioContext
-    const AudioContextCtor = windowWithAudio.AudioContext || windowWithAudio.webkitAudioContext
-    if (!AudioContextCtor) return null
-
-    if (pcmContext) {
-      if (sampleRate && pcmContext.sampleRate !== sampleRate) {
-        releasePcm()
-      } else {
-        return pcmContext
-      }
-    }
-
-    try {
-      pcmContext = sampleRate ? new AudioContextCtor({ sampleRate }) : new AudioContextCtor()
-      // 注册到全局列表，窗口关闭时可立即挂起所有 AudioContext
-      const contexts = (window.__FRKB_AUDIO_CONTEXTS__ ??= [])
-      contexts.push(pcmContext)
-    } catch {
-      pcmContext = null
-      return null
-    }
-
+  const ensurePcmContext = (): AudioContext | null => {
+    if (pcmContext) return pcmContext
+    pcmContext = createAudioContext()
     if (!pcmContext) return null
     pcmGainNode = pcmContext.createGain()
     pcmGainNode.gain.value = volumeValue.value
@@ -294,9 +272,7 @@ export function useWaveformPreviewPlayer() {
     progressRaf = requestAnimationFrame(loop)
   }
 
-  const applySavedVolume = () => {
-    volumeValue.value = readWindowVolume(MAIN_WINDOW_VOLUME_STORAGE_KEY)
-
+  const applyVolume = () => {
     const audio = audioElement.value
     if (audio) {
       audio.volume = volumeValue.value
@@ -309,30 +285,29 @@ export function useWaveformPreviewPlayer() {
   const handleMainWindowVolumeChanged = (value: unknown) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) return
     volumeValue.value = clampVolumeValue(value)
-    applySavedVolume()
+    applyVolume()
   }
 
-  const applyAudioOutputDevice = async (deviceId: string) => {
-    pendingOutputDeviceId = deviceId || AUDIO_FOLLOW_SYSTEM_ID
-    if (previewMode.value === 'pcm') return
-    const audio = audioElement.value
-    if (!audio) {
-      return
-    }
-    const setSinkId = audio.setSinkId
-    if (typeof setSinkId !== 'function') {
-      return
-    }
-    try {
-      await setSinkId.call(audio, pendingOutputDeviceId)
-    } catch (error) {
-      if (pendingOutputDeviceId !== AUDIO_FOLLOW_SYSTEM_ID) {
-        pendingOutputDeviceId = AUDIO_FOLLOW_SYSTEM_ID
-        try {
-          await setSinkId.call(audio, AUDIO_FOLLOW_SYSTEM_ID)
-        } catch {}
+  const applyAudioOutputDevice = async () => {
+    if (previewMode.value === 'pcm' && pcmContext) {
+      if (pendingOutputDeviceId || 'setSinkId' in pcmContext) {
+        await applyOutputDeviceToContext(pcmContext, pendingOutputDeviceId)
       }
+    } else {
+      const audio = audioElement.value
+      if (audio?.setSinkId) await audio.setSinkId(pendingOutputDeviceId)
     }
+  }
+
+  const releasePreviewAudio = () => {
+    const audio = audioElement.value
+    if (!audio) return
+    audioElement.value = null
+    activeSrc.value = ''
+    audio.pause()
+    audio.removeAttribute('src')
+    audio.load()
+    audio.parentNode?.removeChild(audio)
   }
 
   const pauseMainPlayerIfNeeded = () => {
@@ -381,23 +356,7 @@ export function useWaveformPreviewPlayer() {
     playToken.value += 1
     stopProgressLoop()
 
-    const audio = audioElement.value
-    if (audio) {
-      audio.pause()
-      try {
-        audio.currentTime = 0
-      } catch {}
-      audio.muted = false
-      try {
-        audio.removeAttribute('src')
-      } catch {
-        audio.src = ''
-      }
-      try {
-        audio.load()
-      } catch {}
-      activeSrc.value = ''
-    }
+    releasePreviewAudio()
     stopPcmSource(true)
     emitPreviewState(false, filePath || null, reason)
     previewSong.value = null
@@ -408,7 +367,10 @@ export function useWaveformPreviewPlayer() {
 
     const shouldResume =
       resumeMainPlayer.value &&
-      (options?.resumeMain === true || reason === 'explicit' || reason === 'auto-finish')
+      (options?.resumeMain === true ||
+        reason === 'explicit' ||
+        reason === 'auto-finish' ||
+        reason === 'error')
     resumeMainPlayer.value = false
     if (shouldResume) {
       emitter.emit('waveform-preview:resume-main')
@@ -446,18 +408,29 @@ export function useWaveformPreviewPlayer() {
     if (!audioElement.value) {
       const audio = document.createElement('audio')
       audio.preload = 'auto'
+      const isCurrent = () =>
+        htmlPlayToken === playToken.value &&
+        audioElement.value === audio &&
+        previewActive.value &&
+        previewMode.value === 'html'
       audio.addEventListener('play', () => {
+        if (!isCurrent() || audio.paused) return
         emitPreviewProgress()
         startProgressLoop()
       })
       audio.addEventListener('pause', () => {
+        if (!isCurrent() || !audio.paused) return
         emitPreviewProgress()
         stopProgressLoop()
       })
-      audio.addEventListener('timeupdate', () => emitPreviewProgress())
-      audio.addEventListener('ended', () => stopWaveformPreview('auto-finish'))
+      audio.addEventListener('timeupdate', () => {
+        if (isCurrent()) emitPreviewProgress()
+      })
+      audio.addEventListener('ended', () => {
+        if (isCurrent() && audio.ended) stopWaveformPreview('auto-finish')
+      })
       audio.addEventListener('error', () => {
-        if (previewMode.value !== 'html') return
+        if (!isCurrent() || !audio.error) return
         const filePath = previewFilePath.value
         const startPercent = clamp01(pendingStartPercent.value)
         const token = playToken.value
@@ -468,8 +441,7 @@ export function useWaveformPreviewPlayer() {
         audio.style.display = 'none'
         document.body.appendChild(audio)
       }
-      applySavedVolume()
-      void applyAudioOutputDevice(pendingOutputDeviceId)
+      applyVolume()
     }
     return audioElement.value
   }
@@ -502,12 +474,16 @@ export function useWaveformPreviewPlayer() {
     emitPreviewProgress(startTime)
   }
 
-  const decodePreviewPcmBuffer = async (filePath: string): Promise<AudioBuffer> => {
+  const decodePreviewPcmBuffer = async (
+    filePath: string,
+    token: number
+  ): Promise<AudioBuffer | null> => {
     const result = (await window.electron.ipcRenderer.invoke(
       'mixtape:decode-for-transport',
       filePath
     )) as PcmDecodePayload
 
+    if (playToken.value !== token) return null
     const pcmData = normalizePcmData(result?.pcmData)
     const sampleRate = Number(result?.sampleRate) || 44100
     const channels = Math.max(1, Number(result?.channels) || 1)
@@ -521,7 +497,7 @@ export function useWaveformPreviewPlayer() {
       throw new Error('preview pcm decode empty')
     }
 
-    const ctx = ensurePcmContext(sampleRate)
+    const ctx = ensurePcmContext()
     if (!ctx) {
       throw new Error('AudioContext unavailable')
     }
@@ -541,18 +517,15 @@ export function useWaveformPreviewPlayer() {
   const startPcmPreview = async (filePath: string, startPercent: number, token: number) => {
     previewMode.value = 'pcm'
 
-    const audio = ensureAudioElement()
-    if (audio) {
-      audio.pause()
-      audio.muted = false
-    }
+    releasePreviewAudio()
 
-    let buffer: AudioBuffer
+    let buffer: AudioBuffer | null
     if (pcmBuffer && sameRendererFilePath(pcmBufferFilePath, filePath)) {
       buffer = pcmBuffer
     } else {
-      buffer = await decodePreviewPcmBuffer(filePath)
+      buffer = await decodePreviewPcmBuffer(filePath, token)
       if (
+        !buffer ||
         playToken.value !== token ||
         !previewActive.value ||
         !sameRendererFilePath(previewFilePath.value, filePath)
@@ -563,16 +536,14 @@ export function useWaveformPreviewPlayer() {
       pcmBufferFilePath = filePath
     }
 
-    const ctx = ensurePcmContext(buffer.sampleRate)
+    const ctx = ensurePcmContext()
     if (!ctx) {
       throw new Error('AudioContext unavailable')
     }
 
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume()
-      } catch {}
-    }
+    await applyAudioOutputDevice()
+    if (playToken.value !== token) return
+    if (ctx.state === 'suspended') await ctx.resume()
 
     if (
       playToken.value !== token ||
@@ -610,7 +581,7 @@ export function useWaveformPreviewPlayer() {
     startProgressLoop()
   }
 
-  const startWaveformPreviewAudio = (
+  const startWaveformPreviewAudio = async (
     identityPath: string,
     playPath: string,
     startPercent: number,
@@ -637,8 +608,11 @@ export function useWaveformPreviewPlayer() {
     stopPcmSource(true)
     const audio = ensureAudioElement()
     if (!audio) return
-    applySavedVolume()
+    applyVolume()
 
+    await applyAudioOutputDevice()
+    if (playToken.value !== token) return
+    htmlPlayToken = token
     const nextSrc = toSafePreviewUrl(playPath)
     if (!nextSrc) {
       stopWaveformPreview('error')
@@ -654,7 +628,7 @@ export function useWaveformPreviewPlayer() {
       audio.pause()
     }
 
-    const needsSeek = startPercent > 0.0001
+    const needsSeek = startPercent > 0 || audio.currentTime !== 0
     audio.muted = needsSeek ? true : false
 
     const playPromise = audio.play()
@@ -692,6 +666,11 @@ export function useWaveformPreviewPlayer() {
     cancelPendingPreviewPrepare()
     const startPercent = clamp01(payload?.startPercent ?? 0)
     const wasPreviewActive = previewActive.value
+    const token = ++playToken.value
+    stopProgressLoop()
+    stopPcmSource()
+    if (sameRendererFilePath(previewFilePath.value, filePath)) audioElement.value?.pause()
+    else releasePreviewAudio()
     if (!wasPreviewActive) {
       pauseMainPlayerIfNeeded()
     }
@@ -713,8 +692,6 @@ export function useWaveformPreviewPlayer() {
     pendingStartPercent.value = startPercent
     emitPreviewState(true, filePath)
 
-    const token = playToken.value + 1
-    playToken.value = token
     pcmFallbackToken.value = -1
 
     void suspensionPromise
@@ -722,13 +699,13 @@ export function useWaveformPreviewPlayer() {
         if (playToken.value !== token) return
         if (!previewActive.value || !sameRendererFilePath(previewFilePath.value, filePath)) return
         const song = previewSong.value || payload?.song
-        const mustPrepare = isIcloudWaveformPreviewSource(song, filePath)
-        if (mustPrepare) previewPreparePending = true
+        const prepare = isIcloudWaveformPreviewSource(song, filePath) ? new AbortController() : null
+        previewPrepare = prepare
         let playPath: string | null
         try {
-          playPath = await resolveWaveformPreviewPlayUrl(song, filePath)
+          playPath = await resolveWaveformPreviewPlayUrl(song, filePath, prepare?.signal)
         } finally {
-          if (mustPrepare) previewPreparePending = false
+          if (previewPrepare === prepare) previewPrepare = null
         }
         if (playToken.value !== token) return
         if (!previewActive.value || !sameRendererFilePath(previewFilePath.value, filePath)) return
@@ -736,7 +713,7 @@ export function useWaveformPreviewPlayer() {
           stopWaveformPreview('error')
           return
         }
-        startWaveformPreviewAudio(filePath, playPath, startPercent, token)
+        await startWaveformPreviewAudio(filePath, playPath, startPercent, token)
       })
       .catch(() => {
         if (playToken.value !== token) return
@@ -765,7 +742,12 @@ export function useWaveformPreviewPlayer() {
     (newValue) => {
       const nextId = newValue || AUDIO_FOLLOW_SYSTEM_ID
       pendingOutputDeviceId = nextId
-      void applyAudioOutputDevice(nextId)
+      if (!previewActive.value) return
+      const token = playToken.value
+      void applyAudioOutputDevice().catch(() => {
+        if (playToken.value === token && pendingOutputDeviceId === nextId)
+          stopWaveformPreview('error')
+      })
     },
     { immediate: true }
   )
@@ -786,14 +768,6 @@ export function useWaveformPreviewPlayer() {
     stopWaveformPreview('cancel')
     stopProgressLoop()
     releasePcm()
-    if (audioElement.value) {
-      audioElement.value.pause()
-      audioElement.value.src = ''
-      audioElement.value.load()
-      if (audioElement.value.parentNode) {
-        audioElement.value.parentNode.removeChild(audioElement.value)
-      }
-      audioElement.value = null
-    }
+    releasePreviewAudio()
   })
 }

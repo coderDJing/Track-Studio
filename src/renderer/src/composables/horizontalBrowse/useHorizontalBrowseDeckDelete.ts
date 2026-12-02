@@ -1,3 +1,4 @@
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import type { ISongInfo } from 'src/types/globals'
@@ -5,7 +6,7 @@ import confirm from '@renderer/components/confirmDialog'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isEditablePioneerUsbSong, deletePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
 import { usePioneerUsbPlaybackDeletion } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaybackDeletion'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -61,12 +62,22 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
     const song = params.getDeckSong(deck)
     const filePath = String(song?.filePath || '').trim()
     if (!filePath || deletingDecks.has(deck)) return
+    const deckSource = params.runtime.horizontalBrowseDecks[`${deck}SongListUUID`]
+    const isOriginalSong = () =>
+      sameRendererFilePath(params.getDeckSong(deck)?.filePath, filePath) &&
+      params.runtime.horizontalBrowseDecks[`${deck}SongListUUID`] === deckSource
+    const ejectOriginalSong = async () => {
+      if (isOriginalSong()) await params.ejectDeckSong(deck)
+    }
+    if (deckSource === EXTERNAL_PLAYLIST_UUID) {
+      if (!removeExternalPlaylistSongs([filePath])) await ejectOriginalSong()
+      return
+    }
     if (song && isEditablePioneerUsbSong(song)) {
       deletingDecks.add(deck)
       try {
         if (await deletePioneerUsbSong(song)) {
-          if (sameRendererFilePath(params.getDeckSong(deck)?.filePath, filePath))
-            await params.ejectDeckSong(deck)
+          await ejectOriginalSong()
         }
       } finally {
         deletingDecks.delete(deck)
@@ -74,7 +85,7 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
       return
     }
 
-    if (isRekordboxExternalPlaybackSource('', song)) {
+    if (isExternalDjPlaybackSource(deckSource, song)) {
       await confirm({
         title: t('dialog.hint'),
         content: [t('tracks.readOnlySourceDeleteNotAllowed')],
@@ -93,6 +104,7 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
         'songList:resolve-by-file-path',
         filePath
       )) as { songListUuid?: string } | null
+      if (!isOriginalSong()) return
       const resolvedSongListUuid = String(sourceResolution?.songListUuid || '')
       const effectiveListUuid =
         resolvedSongListUuid || (currentSongsAreaContainsSong ? currentSongsAreaListUuid : '')
@@ -104,24 +116,23 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
         const result = await confirm({
           confirmText: t('recycleBin.permanentlyDelete'),
           title: t('common.delete'),
-          content: [t('tracks.confirmDelete'), t('tracks.deleteHint')]
+          content: [t('tracks.confirmDelete'), filePath, t('tracks.deleteHint')]
         })
-        if (result !== 'confirm') return
+        if (result !== 'confirm' || !isOriginalSong()) return
         permanently = true
       }
 
+      if (effectiveListUuid === EXTERNAL_PLAYLIST_UUID) {
+        removeExternalPlaylistSongs([filePath])
+        await ejectOriginalSong()
+        return
+      }
+      const songListPath = effectiveListUuid
+        ? libraryUtils.findDirPathByUuid(effectiveListUuid)
+        : ''
       const summary = permanently
         ? await permanentlyDelSongsViaSend([filePath])
-        : await delSongsViaSend(
-            effectiveListUuid === EXTERNAL_PLAYLIST_UUID
-              ? { filePaths: [filePath], sourceType: 'external' }
-              : (() => {
-                  const songListPath = effectiveListUuid
-                    ? libraryUtils.findDirPathByUuid(effectiveListUuid)
-                    : ''
-                  return songListPath ? { filePaths: [filePath], songListPath } : [filePath]
-                })()
-          )
+        : await delSongsViaSend(songListPath ? { filePaths: [filePath], songListPath } : [filePath])
 
       const removedPaths =
         summary.removedPaths && summary.removedPaths.length > 0
@@ -150,7 +161,7 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
         emitter.emit('playlistContentChanged', { uuids: [eventListUuid] })
       }
 
-      await params.ejectDeckSong(deck)
+      await ejectOriginalSong()
       await showDeleteSummaryIfNeeded(summary)
     } catch (error) {
       console.error('[horizontal-browse] delete deck song failed', error)

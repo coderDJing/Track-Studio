@@ -1,3 +1,4 @@
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { isCloudListActive } from '@renderer/utils/activeSongListContext'
 import { onMounted, onUnmounted } from 'vue'
@@ -308,6 +309,10 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
 
     const isInRecycleBin = activeSongsAreaState.songListUUID === RECYCLE_BIN_UUID
     const isExternalView = activeSongsAreaState.songListUUID === EXTERNAL_PLAYLIST_UUID
+    if (isExternalView) {
+      removeExternalPlaylistSongs(selectedKeys)
+      return false
+    }
     if (isMixtapeViewForState(activeSongsAreaState)) {
       await window.electron.ipcRenderer.invoke('mixtape:remove', {
         playlistId: activeSongsAreaState.songListUUID,
@@ -388,9 +393,6 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     }
 
     const buildDelSongsPayload = (paths: string[]) => {
-      if (isExternalView) {
-        return { filePaths: paths, sourceType: 'external' }
-      }
       const songListPath = libraryUtils.findDirPathByUuid(activeSongsAreaState.songListUUID)
       if (songListPath) {
         return { filePaths: paths, songListPath }

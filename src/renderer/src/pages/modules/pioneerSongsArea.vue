@@ -14,6 +14,10 @@ import confirm from '@renderer/components/confirmDialog'
 import selectSongListDialog from '@renderer/components/selectSongListDialog.vue'
 import RekordboxDesktopWritingOverlay from '@renderer/components/RekordboxDesktopWritingOverlay.vue'
 import emitter from '@renderer/utils/mitt'
+import {
+  beginSongListSelection,
+  selectBrowserSong
+} from '@renderer/utils/songListPlaybackSelection'
 import { matchesPioneerUsbPlaylistDeleteRequest } from '@renderer/utils/pioneerUsbPlaylistRequest'
 import { sendHorizontalBrowseInteractionTrace } from '@renderer/composables/horizontalBrowse/horizontalBrowseInteractionTrace'
 import { beginHorizontalBrowseDeckInteraction } from '@renderer/composables/horizontalBrowse/horizontalBrowseInteractionTimeline'
@@ -47,7 +51,10 @@ import { usePioneerSongContextMenu } from './pioneerSongsArea/usePioneerSongCont
 import { usePioneerSongsPlaceholder } from './pioneerSongsArea/usePioneerSongsPlaceholder'
 import { usePioneerSongsProjection } from './pioneerSongsArea/usePioneerSongsProjection'
 import { useDjSavedFilter } from './pioneerSongsArea/useDjSavedFilter'
-import { readSavedUsbTrackRuntime } from './pioneerSongsArea/djSavedFilterSources'
+import {
+  readSavedUsbTrackRuntime,
+  resolveDjPlaybackSong
+} from './pioneerSongsArea/djSavedFilterSources'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import {
   usePioneerTrackCopyDialog,
@@ -263,6 +270,7 @@ const {
   },
   selectedRowKeys,
   selectedSourceRootPath,
+  selectedSourceName,
   selectedSourceKind,
   selectedExternalKind,
   isExternalSource,
@@ -756,7 +764,7 @@ const handleSongFileMissing = (payload: { listUUID?: string; filePath?: string }
     originalTracks.value = originalTracks.value.map((track) =>
       sameRendererFilePath(track.filePath, missingPath) ? { ...track, fileMissing: true } : track
     )
-    applyFiltersAndSorting('fileMissing-changed')
+    return applyFiltersAndSorting('fileMissing-changed')
   }
 }
 emitter.on('songFileMissing', handleSongFileMissing)
@@ -768,7 +776,7 @@ const handleSongFileRestored = (payload: { listUUID?: string; filePath?: string 
     originalTracks.value = originalTracks.value.map((track) =>
       sameRendererFilePath(track.filePath, restoredPath) ? { ...track, fileMissing: false } : track
     )
-    applyFiltersAndSorting('fileRestored-changed')
+    return applyFiltersAndSorting('fileRestored-changed')
   }
 }
 emitter.on('songFileRestored', handleSongFileRestored)
@@ -805,20 +813,39 @@ const handleSongDblClick = async (song: ISongInfo, event?: MouseEvent) => {
   cancelPendingRepeatSingleClickDeselect()
   cancelPendingShiftSelect()
   if (playlistMutationPending.value) return
-  if (savedUsbSource.value) {
-    const { existingTracks } = await resolveExistingOperationTracks([song])
-    if (!existingTracks.length) return
-    song = existingTracks[0]
-  } else if (!song.fileMissing && song.filePath) {
-    const exists = await window.electron.ipcRenderer.invoke('check-path-exists', song.filePath)
-    if (!exists) {
-      const missingPath = song.filePath
-      originalTracks.value = originalTracks.value.map((track) =>
-        sameRendererFilePath(track.filePath, missingPath) ? { ...track, fileMissing: true } : track
-      )
-      applyFiltersAndSorting('fileMissing-changed')
-      song.fileMissing = true
+  const listUUID = currentPlaybackListKey.value
+  const mode = runtime.mainWindowBrowseMode
+  if (!listUUID) return
+  const selection = beginSongListSelection(mode, event?.shiftKey)
+  const isCurrent = () =>
+    !disposed &&
+    selection.isCurrent() &&
+    mode === runtime.mainWindowBrowseMode &&
+    listUUID === currentPlaybackListKey.value
+  try {
+    const usb = savedUsbSource.value
+    const resolved = await resolveDjPlaybackSong(
+      song,
+      usb
+        ? { rootPath: selectedSourceRootPath.value, source: usb, tracks: originalTracks.value }
+        : undefined
+    )
+    if (!isCurrent()) return
+    if (Boolean(song.fileMissing) !== resolved.fileMissing && song.filePath) {
+      const update = resolved.fileMissing ? handleSongFileMissing : handleSongFileRestored
+      await update({ listUUID, filePath: song.filePath })
+      if (!isCurrent()) return
     }
+    song = resolved
+  } catch (error) {
+    if (isCurrent()) {
+      await confirm({
+        title: t('common.error'),
+        content: [error instanceof Error ? error.message : String(error)],
+        confirmShow: false
+      })
+    }
+    return
   }
   if (song.fileMissing) {
     const songName = String(song.title || song.fileName || '').trim()
@@ -850,14 +877,8 @@ const handleSongDblClick = async (song: ISongInfo, event?: MouseEvent) => {
   selectedRowKeys.value = []
 
   const normalizedSong = { ...song }
-  if (runtime.mainWindowBrowseMode !== 'browser') {
-    const deck =
-      runtime.mainWindowBrowseMode === 'edit' ? 'top' : event?.shiftKey ? 'bottom' : 'top'
-    const playbackListKey = currentPlaybackListKey.value
-    if (playbackListKey) {
-      runtime.playingData.playingSongListUUID = playbackListKey
-      runtime.playingData.playingSongListData = [...visibleSongs.value]
-    }
+  if (selection.target !== 'browser') {
+    const deck = selection.target
     beginHorizontalBrowseDeckInteraction(deck, String(normalizedSong.filePath || '').trim())
     sendHorizontalBrowseInteractionTrace('song-dblclick', {
       source: 'pioneerSongsArea',
@@ -866,27 +887,13 @@ const handleSongDblClick = async (song: ISongInfo, event?: MouseEvent) => {
     })
     emitter.emit('horizontalBrowse/load-song', {
       deck,
+      sourceSongListUUID: listUUID,
+      sourceSongListData: [...visibleSongs.value],
       song: normalizedSong
     })
     return
   }
-  const playbackListKey = currentPlaybackListKey.value
-  if (!playbackListKey) return
-  const isSameList = runtime.playingData.playingSongListUUID === playbackListKey
-  const isSameSong =
-    isSameList &&
-    sameRendererFilePath(runtime.playingData.playingSong?.filePath, normalizedSong.filePath)
-
-  runtime.playingData.playingSongListUUID = playbackListKey
-  runtime.playingData.playingSongListData = [...visibleSongs.value]
-
-  if (isSameSong && runtime.playingData.playingSong) {
-    runtime.playingData.playingSong = normalizedSong
-    emitter.emit('player/replay-current-song')
-    return
-  }
-
-  runtime.playingData.playingSong = normalizedSong
+  selectBrowserSong(runtime, listUUID, [...visibleSongs.value], normalizedSong)
 }
 
 onUnmounted(() => {

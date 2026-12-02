@@ -7,10 +7,10 @@ import libraryArea from './modules/libraryArea.vue'
 import pioneerDeviceLibraryArea from './modules/pioneerDeviceLibraryArea.vue'
 import songsArea from './modules/songsArea/songsArea.vue'
 import SongsAreaPreviewHost from './homePage/SongsAreaPreviewHost'
+import { useSpecialLibraryPanes } from './homePage/useSpecialLibraryPanes'
 import { useSongsAreaPaneViews } from './homePage/useSongsAreaPaneViews'
 import pioneerSongsArea from './modules/pioneerSongsArea.vue'
 import {
-  type ISongsAreaPaneRuntimeState,
   type LibrarySelection,
   type SplitSongsAreaPaneKey,
   type SongsAreaPaneKey,
@@ -27,6 +27,7 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import { isDjPlaylistKey, openDjPlaylist, syncDjPlaylistTree } from '@renderer/utils/djPlaylist'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
+import ExternalPlaybackStatus from '@renderer/components/ExternalPlaybackStatus.vue'
 import { appendExternalPlaylistFromPaths } from '@renderer/utils/externalPlaylist'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
@@ -47,7 +48,6 @@ import { emptyRecycleBinWithOptimisticUpdate } from '@renderer/utils/recycleBinA
 import emitter from '@renderer/utils/mitt'
 import {
   activateSongsAreaPane,
-  cloneSongsAreaPaneState,
   exitSongsAreaSplit,
   getSongsAreaOppositePane
 } from '@renderer/utils/songsAreaSplit'
@@ -63,8 +63,7 @@ let librarySwitchTimer: ReturnType<typeof setTimeout> | null = null
 const SONGS_AREA_WELCOME_EXIT_MS = 230
 const singlePaneHeaderRevealPending = ref(false)
 let singlePaneHeaderRevealTimer: ReturnType<typeof setTimeout> | null = null
-const suspendedSplitActivePane = ref<SplitSongsAreaPaneKey | ''>('')
-const suspendedSinglePaneState = ref<ISongsAreaPaneRuntimeState | null>(null)
+useSpecialLibraryPanes(runtime)
 
 const persistRuntimeLayoutConfig = () => {
   window.electron.ipcRenderer.send('layoutConfigChanged', JSON.stringify(runtime.layoutConfig))
@@ -188,12 +187,9 @@ onUnmounted(() => {
 
 let librarySelected = ref('FilterLibrary')
 type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary'
-type RestorableLibraryName = CoreLibraryName | 'NeteaseLibrary'
 const normalizeLibraryPath = (value: string) => (value || '').replace(/\\/g, '/')
 const isCoreLibraryName = (value: string): value is CoreLibraryName =>
   ['FilterLibrary', 'CuratedLibrary', 'SetLibrary', 'MixtapeLibrary'].includes(value)
-const isRestorableLibraryName = (value: string): value is RestorableLibraryName =>
-  isCoreLibraryName(value) || value === 'NeteaseLibrary'
 const isPlaylistUnderLibrary = (uuid: string, libraryName: CoreLibraryName): boolean => {
   if (!uuid) return false
   const node = libraryUtils.getLibraryTreeByUUID(uuid)
@@ -290,33 +286,6 @@ const resolveSongsPaneTitle = (pane: SplitSongsAreaPaneKey | 'single') => {
   if (!dirName) return libraryLabel
   return `${libraryLabel} / ${dirName}`
 }
-const suspendSplitForSpecialLibrary = () => {
-  if (!runtime.songsAreaPanels.splitEnabled) return
-  const activePane = runtime.songsAreaPanels.activePane
-  suspendedSplitActivePane.value = activePane === 'right' ? 'right' : 'left'
-  runtime.songsAreaPanels.splitEnabled = false
-  runtime.setSongsAreaActivePane('single')
-}
-const suspendSinglePaneForSpecialLibrary = () => {
-  if (runtime.songsAreaPanels.splitEnabled) return
-  if (suspendedSinglePaneState.value) return
-  suspendedSinglePaneState.value = cloneSongsAreaPaneState(runtime.songsAreaPanels.panes.single)
-}
-const restoreSplitAfterSpecialLibraryIfNeeded = () => {
-  if (!suspendedSplitActivePane.value) return false
-  runtime.songsAreaPanels.splitEnabled = true
-  runtime.setSongsAreaActivePane(suspendedSplitActivePane.value)
-  suspendedSplitActivePane.value = ''
-  return true
-}
-const restoreSinglePaneAfterSpecialLibraryIfNeeded = () => {
-  if (!suspendedSinglePaneState.value) return false
-  runtime.assignSongsAreaPaneState('single', suspendedSinglePaneState.value)
-  runtime.setSongsAreaActivePane('single')
-  suspendedSinglePaneState.value = null
-  return true
-}
-
 watch(
   () => runtime.songsArea.songListUUID,
   (uuid) => {
@@ -352,53 +321,6 @@ watch(
   () => runtime.libraryAreaSelected,
   (val, oldVal) => {
     librarySelected.value = val
-    if (val === 'ExternalPlaylist') {
-      if (runtime.songsAreaPanels.splitEnabled) {
-        suspendSplitForSpecialLibrary()
-      }
-      runtime.songsArea.songListUUID = EXTERNAL_PLAYLIST_UUID
-    } else if (val === 'RecycleBin' || val === 'RecordingLibrary') {
-      if (runtime.songsAreaPanels.splitEnabled) {
-        suspendSplitForSpecialLibrary()
-      } else {
-        suspendSinglePaneForSpecialLibrary()
-      }
-      const specialListUUID = val === 'RecycleBin' ? RECYCLE_BIN_UUID : RECORDING_LIBRARY_UUID
-      if (runtime.songsArea.songListUUID !== specialListUUID) {
-        runtime.songsArea.songListUUID = specialListUUID
-      }
-    } else if (isRestorableLibraryName(val)) {
-      if (restoreSplitAfterSpecialLibraryIfNeeded()) {
-        triggerLibrarySwitchAnimation(oldVal === undefined)
-        return
-      }
-      if (restoreSinglePaneAfterSpecialLibraryIfNeeded()) {
-        triggerLibrarySwitchAnimation(oldVal === undefined)
-        return
-      }
-      // 从 ExternalPlaylist/RecycleBin/RecordingLibrary 切换时，用 lastSongListUUIDByLibrary 恢复歌单
-      if (
-        oldVal === 'ExternalPlaylist' ||
-        oldVal === 'RecycleBin' ||
-        oldVal === 'RecordingLibrary'
-      ) {
-        const savedUUID = runtime.lastSongListUUIDByLibrary[val] || ''
-        if (savedUUID) {
-          runtime.songsArea.songListUUID = savedUUID
-        } else {
-          runtime.clearSongsAreaPaneState('single')
-        }
-        triggerLibrarySwitchAnimation(oldVal === undefined)
-        return
-      }
-      if (runtime.songsAreaPanels.splitEnabled || !oldVal) {
-        triggerLibrarySwitchAnimation(oldVal === undefined)
-        return
-      }
-      // 单屏核心库切换只切左侧树，不再驱动歌曲列表切换
-    } else if (val === 'PioneerDeviceLibrary') {
-      // 保留当前歌曲列表面板状态，切回核心库时继续使用
-    }
     triggerLibrarySwitchAnimation(oldVal === undefined)
   },
   { immediate: true }
@@ -824,6 +746,7 @@ const drop = async (e: DragEvent) => {
 </script>
 <template>
   <div style="display: flex; height: 100%; min-width: 0; overflow: hidden">
+    <ExternalPlaybackStatus />
     <SavedFilterEditorHost
       v-if="savedFilterEditor"
       :request="savedFilterEditor"

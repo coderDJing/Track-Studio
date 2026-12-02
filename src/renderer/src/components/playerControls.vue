@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
 import { localPlayerActionsAllowed } from '@renderer/utils/activeSongListContext'
 import { usePlayerTransportButtons } from './usePlayerTransportButtons'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
@@ -11,13 +12,14 @@ import fastForwardAsset from '@renderer/assets/fastForward.svg?asset'
 import nextSongAsset from '@renderer/assets/nextSong.svg?asset'
 import { ref, onUnmounted, watch, useTemplateRef, onMounted, computed } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isEditablePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
 import { isNeteaseStreamSong, parseNeteaseSongId } from '@renderer/utils/neteaseSongs'
 import {
@@ -66,6 +68,7 @@ const nextSong = nextSongAsset
 const shortcutIcon = shortcutIconAsset
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
+const audition = computed(() => runtime.playingData.playingSongListUUID === EXTERNAL_PLAYLIST_UUID)
 const props = withDefaults(
   defineProps<{
     variant?: 'main' | 'mini'
@@ -79,7 +82,7 @@ const props = withDefaults(
   }
 )
 const isReadOnlyPlaybackSource = computed(() =>
-  isRekordboxExternalPlaybackSource(
+  isExternalDjPlaybackSource(
     runtime.playingData.playingSongListUUID,
     runtime.playingData.playingSong
   )
@@ -680,21 +683,22 @@ const canDeleteAllAbove = computed(() => {
 // 目标：启用系统的 上一首/下一首/播放/暂停 按钮，并同步元数据和播放状态
 let artworkUrl: string = ''
 
-const hasPrev = computed(() => {
-  const list = runtime.playingData.playingSongListData
-  const cur = runtime.playingData.playingSong?.filePath
-  if (!cur) return false
-  const idx = list.findIndex((i) => sameRendererFilePath(i.filePath, cur))
-  return idx > 0
-})
-
-const hasNext = computed(() => {
-  const list = runtime.playingData.playingSongListData
-  const cur = runtime.playingData.playingSong?.filePath
-  if (!cur) return false
-  const idx = list.findIndex((i) => sameRendererFilePath(i.filePath, cur))
-  return idx !== -1 && idx < list.length - 1
-})
+const hasPrev = computed(
+  () =>
+    !!adjacentPlayableSong(
+      runtime.playingData.playingSongListData,
+      runtime.playingData.playingSong,
+      -1
+    )
+)
+const hasNext = computed(
+  () =>
+    !!adjacentPlayableSong(
+      runtime.playingData.playingSongListData,
+      runtime.playingData.playingSong,
+      1
+    )
+)
 
 const revokeArtworkUrl = () => {
   if (artworkUrl) {
@@ -1010,14 +1014,16 @@ onUnmounted(() => {
         >
           <div class="menuButton" @click="delSong()">
             <div>
-              <span>{{ t('tracks.deleteTracks') }} </span>
+              <span>{{ t(audition ? 'tracks.removeFromAudition' : 'tracks.deleteTracks') }}</span>
             </div>
             <div class="shortcut" style="display: flex; align-items: center">
               <img :src="shortcutIcon" style="margin-right: 5px" :draggable="false" /><span>F</span>
             </div>
           </div>
           <div v-if="canDeleteAllAbove" class="menuButton" @click="delAllAbove()">
-            <span>{{ t('tracks.deleteAllAbove') }}</span>
+            <span>{{
+              t(audition ? 'tracks.removeAboveFromAudition' : 'tracks.deleteAllAbove')
+            }}</span>
           </div>
         </div>
         <div

@@ -1,9 +1,7 @@
+import { bindWaveformSeek } from '@renderer/utils/bindWaveformSeek'
+import { miniPlayerPlaybackTarget } from '@shared/miniPlayerWindow'
 import { onMounted, onUnmounted, watch, type Ref } from 'vue'
-import {
-  WebAudioPlayer,
-  type SeekedEventPayload,
-  type WebAudioPlayerEvents
-} from './webAudioPlayer'
+import { WebAudioPlayer, type WebAudioPlayerEvents } from './webAudioPlayer'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IPioneerPreviewWaveformData } from 'src/types/globals'
 import { formatSaturatedWaveformRgb } from '@shared/waveformDisplayColor'
@@ -31,11 +29,8 @@ export function useWaveform(params: {
   audioPlayer: Ref<WebAudioPlayer | null>
   runtime: ReturnType<typeof useRuntimeStore>
   updateParentWaveformWidth: () => void
-  onNextSong: () => void
-  onError?: (error: unknown) => void
 }) {
-  const { waveformEl, audioPlayer, runtime, updateParentWaveformWidth, onNextSong, onError } =
-    params
+  const { waveformEl, audioPlayer, runtime, updateParentWaveformWidth } = params
 
   const waveformHeight = 40
   const cursorWidth = 9
@@ -105,6 +100,7 @@ export function useWaveform(params: {
   interactionLayer.style.height = '100%'
   interactionLayer.style.zIndex = '4'
   interactionLayer.style.cursor = 'pointer'
+  interactionLayer.style.touchAction = 'none'
   interactionLayer.style.background = 'transparent'
 
   const baseCtx = baseCanvas.getContext('2d')
@@ -118,10 +114,8 @@ export function useWaveform(params: {
   canvasContainer.appendChild(cursorEl)
   canvasContainer.appendChild(interactionLayer)
 
-  let animationFrameId: number | null = null
   let audioBuffer: AudioBuffer | null = null
   let hoverEl: HTMLElement | null = null
-  let isPointerDown = false
   let lastPointerPreloadDeferAt = 0
   let themeClassObserver: MutationObserver | null = null
   type AudioEventName = keyof WebAudioPlayerEvents
@@ -139,12 +133,6 @@ export function useWaveform(params: {
   }
 
   const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
-
-  const getPercentFromClientX = (clientX: number) => {
-    const rect = canvasContainer.getBoundingClientRect()
-    if (!rect.width) return 0
-    return clamp01((clientX - rect.left) / rect.width)
-  }
 
   const syncHoverOverlay = (percent: number) => {
     if (hoverEl) {
@@ -182,54 +170,18 @@ export function useWaveform(params: {
     return true
   }
 
-  const handlePointerMove = (event: PointerEvent) => {
-    const percent = getPercentFromClientX(event.clientX)
-    syncHoverOverlay(percent)
-    if (isPointerDown) {
-      deferManualSeekPreloads()
-    }
-  }
-
-  const handlePointerDown = (event: PointerEvent) => {
-    if (event.button !== 0) return
-    isPointerDown = true
-    try {
-      interactionLayer.setPointerCapture(event.pointerId)
-    } catch {}
-    const percent = getPercentFromClientX(event.clientX)
-    syncHoverOverlay(percent)
-    deferManualSeekPreloads(true)
-  }
-
-  const finishPointerSeek = (event: PointerEvent, commit: boolean) => {
-    if (!isPointerDown) return
-    const percent = getPercentFromClientX(event.clientX)
-    if (commit) commitSeekPercent(percent)
-    isPointerDown = false
-    try {
-      interactionLayer.releasePointerCapture(event.pointerId)
-    } catch {}
-  }
-
-  const handlePointerUp = (event: PointerEvent) => {
-    finishPointerSeek(event, true)
-  }
-
-  const handlePointerCancel = (event: PointerEvent) => {
-    finishPointerSeek(event, false)
-  }
-
-  const handlePointerLeave = () => {
-    if (!isPointerDown) {
-      syncHoverOverlay(0)
-    }
-  }
-
-  interactionLayer.addEventListener('pointermove', handlePointerMove)
-  interactionLayer.addEventListener('pointerdown', handlePointerDown)
-  interactionLayer.addEventListener('pointerup', handlePointerUp)
-  interactionLayer.addEventListener('pointercancel', handlePointerCancel)
-  interactionLayer.addEventListener('pointerleave', handlePointerLeave)
+  const detachSeek = bindWaveformSeek(interactionLayer, {
+    target: () =>
+      !runtime.playerReady || runtime.isSwitchingSong
+        ? ''
+        : miniPlayerPlaybackTarget(
+            runtime.playingData.playingSongListUUID,
+            runtime.playingData.playingSong
+          ),
+    commit: commitSeekPercent,
+    preview: (ratio) => syncHoverOverlay(ratio ?? 0),
+    deferPreload: deferManualSeekPreloads
+  })
 
   const handleResize = () => {
     updateWaveform()
@@ -466,39 +418,10 @@ export function useWaveform(params: {
     drawWaveform(true)
   }
 
-  const animate = () => {
-    const isPlaying = audioPlayer.value?.isPlaying() ?? false
-    if (isPlaying) {
-      drawWaveform()
-    }
-    animationFrameId = requestAnimationFrame(animate)
-  }
-
   const attachEventListeners = () => {
     const player = audioPlayer.value
     if (!player) return
-    const getTimeEl = () => document.querySelector('#time') as HTMLElement | null
-    const getDurationEl = () => document.querySelector('#duration') as HTMLElement | null
-
-    const formatTime = (seconds: number) => {
-      const minutes = Math.floor(seconds / 60)
-      const secondsRemainder = Math.round(seconds) % 60
-      const paddedSeconds = `0${secondsRemainder}`.slice(-2)
-      return `${minutes}:${paddedSeconds}`
-    }
-
-    const updateDurationDisplay = (seconds: number) => {
-      const el = getDurationEl()
-      if (el) el.textContent = formatTime(seconds)
-    }
-
-    const updateTimeDisplay = (seconds: number) => {
-      const el = getTimeEl()
-      if (el) el.textContent = formatTime(seconds)
-    }
-
-    const handleDecode = (duration: number) => {
-      updateDurationDisplay(duration)
+    const handleDecode = () => {
       updateProgressVisual(0)
       updateParentWaveformWidth()
       updateWaveform()
@@ -509,10 +432,6 @@ export function useWaveform(params: {
     }
 
     const handleReady = () => {
-      const playerDuration = audioPlayer.value?.getDuration?.()
-      if (typeof playerDuration === 'number') {
-        updateDurationDisplay(playerDuration)
-      }
       updateProgressVisual(0)
       updateParentWaveformWidth()
       updateWaveform()
@@ -522,49 +441,16 @@ export function useWaveform(params: {
       }, 50)
     }
 
-    const handlePlay = () => {
-      runtime.playerReady = true
-      runtime.isSwitchingSong = false
-    }
-
-    const handlePause = () => {
-      drawWaveform()
-    }
-
-    const handleTimeUpdate = (currentTime: number) => {
-      drawWaveform()
-      updateTimeDisplay(currentTime)
-    }
-
-    const handleFinish = () => {
-      if (runtime.setting.autoPlayNextSong) {
-        onNextSong()
-      }
-      drawWaveform()
-    }
-
+    const redrawPlayhead = () => drawWaveform()
     registerPlayerHandler(player, 'decode', handleDecode)
     registerPlayerHandler(player, 'ready', handleReady)
-    const handleSeeked = (payload: SeekedEventPayload) => {
-      drawWaveform()
-      updateTimeDisplay(payload.time)
-    }
-
-    registerPlayerHandler(player, 'play', handlePlay)
-    registerPlayerHandler(player, 'pause', handlePause)
-    registerPlayerHandler(player, 'timeupdate', handleTimeUpdate)
-    registerPlayerHandler(player, 'seeked', handleSeeked)
-    registerPlayerHandler(player, 'finish', handleFinish)
+    registerPlayerHandler(player, 'pause', redrawPlayhead)
+    registerPlayerHandler(player, 'timeupdate', redrawPlayhead)
+    registerPlayerHandler(player, 'seeked', redrawPlayhead)
+    registerPlayerHandler(player, 'finish', redrawPlayhead)
     registerPlayerHandler(player, 'waveformready', () => {
       updateWaveform()
     })
-
-    if (onError) {
-      const handleError = (error: unknown) => {
-        onError(error)
-      }
-      registerPlayerHandler(player, 'error', handleError)
-    }
   }
 
   const detachEventListeners = () => {
@@ -676,9 +562,6 @@ export function useWaveform(params: {
   )
 
   onMounted(() => {
-    if (animationFrameId === null) {
-      animationFrameId = requestAnimationFrame(animate)
-    }
     bindThemeClassObserver()
     window.addEventListener('resize', handleResize)
   })
@@ -686,10 +569,6 @@ export function useWaveform(params: {
   onUnmounted(() => {
     detachEventListeners()
     window.removeEventListener('resize', handleResize)
-    if (animationFrameId !== null) {
-      cancelAnimationFrame(animationFrameId)
-      animationFrameId = null
-    }
     if (ro) {
       try {
         ro.disconnect()
@@ -702,11 +581,7 @@ export function useWaveform(params: {
       } catch {}
       themeClassObserver = null
     }
-    interactionLayer.removeEventListener('pointermove', handlePointerMove)
-    interactionLayer.removeEventListener('pointerdown', handlePointerDown)
-    interactionLayer.removeEventListener('pointerup', handlePointerUp)
-    interactionLayer.removeEventListener('pointercancel', handlePointerCancel)
-    interactionLayer.removeEventListener('pointerleave', handlePointerLeave)
+    detachSeek()
     hoverEl = null
     if (canvasContainer.parentNode) {
       canvasContainer.parentNode.removeChild(canvasContainer)

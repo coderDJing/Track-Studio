@@ -1,3 +1,4 @@
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import { nextTick, onUnmounted, type Ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
@@ -196,6 +197,10 @@ export const createDelAllAbove = (params: {
       .map((item) => item.filePath)
       .filter((item): item is string => typeof item === 'string' && item.length > 0)
     if (delPaths.length === 0) return
+    if (currentSongListUUID === EXTERNAL_PLAYLIST_UUID) {
+      removeExternalPlaylistSongs(delPaths)
+      return
+    }
 
     // 网易云歌单里的「曲目」是服务器数据，本地只有 .store 缓存。
     // 不能走 delSongsAwaitable：那条路按 songListPath 找歌单、也不清 .store 索引。
@@ -311,16 +316,9 @@ export const createDelAllAbove = (params: {
           return
         } else {
           const songListPath = libraryUtils.findDirPathByUuid(currentSongListUUID)
-          const payload =
-            currentSongListUUID === EXTERNAL_PLAYLIST_UUID
-              ? {
-                  filePaths: [...delPaths],
-                  sourceType: 'external',
-                  diagnosticContext: 'delete-all-above'
-                }
-              : songListPath
-                ? { filePaths: [...delPaths], songListPath, diagnosticContext: 'delete-all-above' }
-                : { filePaths: [...delPaths], diagnosticContext: 'delete-all-above' }
+          const payload = songListPath
+            ? { filePaths: [...delPaths], songListPath, diagnosticContext: 'delete-all-above' }
+            : { filePaths: [...delPaths], diagnosticContext: 'delete-all-above' }
           const summary = await window.electron.ipcRenderer.invoke('delSongsAwaitable', payload)
           deleteSummary = toDeleteSummary(summary)
         }

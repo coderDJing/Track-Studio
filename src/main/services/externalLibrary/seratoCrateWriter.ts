@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import { assertSeratoClosed } from './seratoPresence'
 import { reorderSeratoCrateOrder, updateSeratoCrateOrder } from './seratoCrateOrder'
 import { readSeratoLibrary } from './serato'
+import { queueExternalLibraryWrite } from './writeQueue'
 import { buildExternalLibraryBrowserTracks, getPlaylistNumericId } from './browserAdapter'
 
 type SeratoChunk = { tag: string; payload: Buffer }
@@ -95,13 +96,6 @@ const toSeratoTrackPath = (value: string, seratoRoot: string) => {
   // drive letter for tracks located on another volume.
   return drive === seratoDrive ? rest : `${drive}:/${rest}`
 }
-
-const toLegacySeratoTrackPath = (value: string) =>
-  String(value || '')
-    .trim()
-    .replaceAll('\\', '/')
-    .replace(/^\/?[A-Za-z]:\/?/, '')
-    .replace(/^\/+/, '')
 
 const encodeTrackChunk = (filePath: string, seratoRoot: string) =>
   encodeChunk('otrk', encodeChunk('ptrk', encodeUtf16Be(toSeratoTrackPath(filePath, seratoRoot))))
@@ -289,9 +283,10 @@ const writeTrackOrder = async (
   return selectedIndexes.length
 }
 
-export const mutateSeratoCrate = async (
-  request: SeratoMutationRequest
-): Promise<SeratoMutationSummary> => {
+export const mutateSeratoCrate = (request: SeratoMutationRequest) =>
+  queueExternalLibraryWrite(resolveSeratoRoot(request.sourcePath), () => writeSeratoCrate(request))
+
+const writeSeratoCrate = async (request: SeratoMutationRequest): Promise<SeratoMutationSummary> => {
   await assertSeratoClosed()
   const seratoRoot = resolveSeratoRoot(request.sourcePath)
   const subcratesPath = path.join(seratoRoot, 'Subcrates')
@@ -491,7 +486,7 @@ export const mutateSeratoCrate = async (
   if (request.operation === 'write-tracks') {
     const mappings = (request.trackPathMappings || [])
       .map((item) => ({
-        sourcePath: toLegacySeratoTrackPath(item.sourcePath),
+        sourcePath: toSeratoTrackPath(item.sourcePath, seratoRoot),
         storedPath: toSeratoTrackPath(item.storedPath, seratoRoot)
       }))
       .filter((item) => item.storedPath)

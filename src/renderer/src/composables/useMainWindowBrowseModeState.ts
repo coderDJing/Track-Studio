@@ -3,6 +3,7 @@ import type { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   clonePlaybackHandoffSong,
   clonePlaybackHandoffSongList,
+  type MainWindowPlaybackHandoff,
   type MainWindowBrowseMode
 } from '@renderer/utils/mainWindowPlaybackHandoff'
 import { useMainWindowPlaybackHandoff } from './useMainWindowPlaybackHandoff'
@@ -43,18 +44,14 @@ export const useMainWindowBrowseModeState = (
   let modeRequestId = 0
   const isDeckModeSwitchPending = ref(false)
 
-  const syncPlayingDataToTopDeck = () => {
-    const { playingSong, playingSongListUUID, playingSongListData } = runtime.playingData
-    if (playingSong) {
-      runtime.horizontalBrowseDecks.topSong = clonePlaybackHandoffSong(playingSong)
-    }
-    if (playingSongListUUID) {
-      runtime.horizontalBrowseDecks.topSongListUUID = playingSongListUUID
-    }
-    if (playingSongListData.length > 0) {
-      runtime.horizontalBrowseDecks.topSongListData =
-        clonePlaybackHandoffSongList(playingSongListData)
-    }
+  const syncBrowserSongToTopDeck = (handoff: MainWindowPlaybackHandoff | null) => {
+    const deck = runtime.horizontalBrowseDecks
+    const song = handoff?.song ?? runtime.playingData.playingSong
+    deck.topSong = song ? clonePlaybackHandoffSong(song) : null
+    deck.topSongListUUID = handoff?.songListUUID ?? runtime.playingData.playingSongListUUID
+    deck.topSongListData = clonePlaybackHandoffSongList(
+      handoff?.songListData ?? runtime.playingData.playingSongListData
+    )
   }
 
   const switchMainWindowBrowseMode = async (targetMode: MainWindowBrowseMode) => {
@@ -78,7 +75,7 @@ export const useMainWindowBrowseModeState = (
       if (!isCurrentRequest()) return
 
       runtime.mainWindowPlaybackHandoff = handoff
-      if (targetMode !== 'browser') syncPlayingDataToTopDeck()
+      if (sourceMode === 'browser') syncBrowserSongToTopDeck(handoff)
       runtime.mainWindowBrowseMode = targetMode
     } finally {
       if (requestId === modeRequestId) isDeckModeSwitchPending.value = false

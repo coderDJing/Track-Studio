@@ -282,6 +282,7 @@ it.each([
       setSavedFilterCount,
       selectedRowKeys: ref([]),
       selectedSourceRootPath: computed(() => source.rootPath),
+      selectedSourceName: computed(() => source.rootPath),
       selectedSourceKind: computed(() => (kind ? '' : 'desktop')),
       selectedLibraryType: computed(() => 'masterDb'),
       selectedExternalKind: computed(() => kind),

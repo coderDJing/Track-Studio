@@ -16,16 +16,12 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import type { ExternalLibraryMutationResponse, ExternalLibraryKind } from '@shared/externalLibrary'
 import type { ExternalTrackMetadata } from '@shared/externalLibrary'
+import type { ExternalLibraryImportRequest } from '@shared/externalLibrary'
 import type { ExternalLibrarySourceProbe } from '@shared/externalLibrary'
-import type {
-  RekordboxDesktopPlaylistSuccessSummary,
-  RekordboxDesktopPlaylistTrackInput
-} from '@shared/rekordboxDesktopPlaylist'
+import type { RekordboxDesktopPlaylistSuccessSummary } from '@shared/rekordboxDesktopPlaylist'
+import { isExternalDjPlaybackSource } from './externalDjPlaybackSource'
 import type { ISongInfo } from '../../../types/globals'
-import {
-  copyTracksToStorage,
-  ensureExternalTrackStorageDirConfigured
-} from '@renderer/utils/rekordboxTrackStorage'
+import { ensureExternalTrackStorageDirConfigured } from '@renderer/utils/rekordboxTrackStorage'
 
 type ExternalLibraryPlaylistWriteResult = ExternalLibraryMutationResponse['summary'] &
   RekordboxDesktopPlaylistSuccessSummary & {
@@ -150,52 +146,22 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
     })
     return null
   }
-  const retention = params.localSource
-    ? await chooseSourceRetentionMode({
-        target: target.target,
-        trackCount: selectedTracks.length,
-        storageDir,
-        title: t(
-          kind === 'serato' ? 'library.externalWriteDialogTitle' : `library.${kind}WriteDialogTitle`
-        )
-      })
-    : 'enter'
+  const retention =
+    params.localSource && !selectedTracks.some((track) => isExternalDjPlaybackSource('', track))
+      ? await chooseSourceRetentionMode({
+          target: target.target,
+          trackCount: selectedTracks.length,
+          storageDir,
+          title: t(
+            kind === 'serato'
+              ? 'library.externalWriteDialogTitle'
+              : `library.${kind}WriteDialogTitle`
+          )
+        })
+      : 'enter'
   if (retention === 'cancel') return null
-  const storageTracks: RekordboxDesktopPlaylistTrackInput[] = selectedTracks.map((track) => ({
-    filePath: track.filePath,
-    displayName: String(track.title || track.fileName || '').trim(),
-    artist: typeof track.artist === 'string' ? track.artist : '',
-    album: typeof track.album === 'string' ? track.album : '',
-    genre: typeof track.genre === 'string' ? track.genre : '',
-    label: typeof track.label === 'string' ? track.label : '',
-    duration: typeof track.duration === 'string' ? track.duration : '',
-    hotCues: Array.isArray(track.hotCues) ? track.hotCues.map((cue) => ({ ...cue })) : [],
-    memoryCues: Array.isArray(track.memoryCues) ? track.memoryCues.map((cue) => ({ ...cue })) : []
-  }))
-  let inputTracks = storageTracks
-  if (kind !== 'engineDj') {
-    const copyResponse = await copyTracksToStorage({
-      targetRootDir: storageDir,
-      tracks: storageTracks
-    })
-    if (!copyResponse.ok) {
-      await confirm({
-        title: failureTitle,
-        content: [
-          t('library.externalLibraryFailedReason', { message: copyResponse.summary.errorMessage })
-        ],
-        confirmShow: false
-      })
-      return null
-    }
-    inputTracks = copyResponse.summary.copiedTracks
-  }
-  const storedTrackPaths = inputTracks
-    .map((track) => String(track.filePath || '').trim())
-    .filter(Boolean)
-
-  const trackMetadata: ExternalTrackMetadata[] = selectedTracks.map((track, index) => ({
-    storedPath: String(inputTracks[index]?.filePath || '').trim(),
+  const trackMetadata: ExternalTrackMetadata[] = selectedTracks.map((track) => ({
+    storedPath: track.filePath,
     title: track.title || undefined,
     artist: track.artist || undefined,
     album: track.album || undefined,
@@ -234,32 +200,29 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
       : []
   }))
 
-  const response = (await window.electron.ipcRenderer.invoke('external-library:mutate', {
-    kind,
-    path: sourcePath,
-    operation: 'write-tracks',
-    externalId: target.target.externalId,
-    storageDir: kind === 'engineDj' ? storageDir : undefined,
-    trackPaths: storedTrackPaths,
-    sourcePathsForRetention:
-      retention === 'reset' ? selectedTracks.map((track) => track.filePath) : undefined,
-    returnStoredPaths: retention === 'reset',
-    trackMetadata,
-    trackPathMappings:
-      kind !== 'serato'
-        ? undefined
-        : selectedTracks.map((track, index) => ({
-            sourcePath: track.filePath,
-            storedPath: String(inputTracks[index]?.filePath || '').trim()
-          })),
-    trackCueMappings:
-      kind !== 'serato'
-        ? undefined
-        : selectedTracks.map((track, index) => ({
-            storedPath: String(inputTracks[index]?.filePath || '').trim(),
-            hotCues: Array.isArray(track.hotCues) ? track.hotCues.map((cue) => ({ ...cue })) : []
-          }))
-  })) as ExternalLibraryMutationResponse
+  const targetRequest = { kind, path: sourcePath, externalId: target.target.externalId }
+  const returnStoredPaths = retention === 'reset'
+  const importRequest: ExternalLibraryImportRequest = {
+    ...targetRequest,
+    targetRootDir: storageDir,
+    returnStoredPaths,
+    tracks: trackMetadata.map(({ storedPath, ...track }) => ({ ...track, filePath: storedPath }))
+  }
+  const response = (
+    kind === 'engineDj'
+      ? await window.electron.ipcRenderer.invoke('external-library:mutate', {
+          ...targetRequest,
+          operation: 'write-tracks',
+          storageDir,
+          trackPaths: selectedTracks.map((track) => track.filePath),
+          sourcePathsForRetention: returnStoredPaths
+            ? selectedTracks.map((track) => track.filePath)
+            : undefined,
+          returnStoredPaths,
+          trackMetadata
+        })
+      : await window.electron.ipcRenderer.invoke('external-library:import-tracks', importRequest)
+  ) as ExternalLibraryMutationResponse
   if (!response.ok) {
     await confirm({
       title: failureTitle,

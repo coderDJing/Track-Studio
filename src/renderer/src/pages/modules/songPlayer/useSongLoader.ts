@@ -1,3 +1,5 @@
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import { isIcloudPlaybackUrl } from '@shared/icloudLibrary'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
@@ -6,7 +8,8 @@ import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
 import { useRuntimeStore } from '@renderer/stores/runtime'
-import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
+import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
+import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import {
   getRekordboxPreviewWaveformRequestChannel,
   isRekordboxExternalPlaybackSource,
@@ -15,6 +18,11 @@ import {
 import { WebAudioPlayer, canPlayHtmlAudio } from './webAudioPlayer'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import {
+  MINI_PLAYER_CHANNELS,
+  type MiniPlayerOverlayConfirmPayload,
+  type MiniPlayerOverlayResult
+} from '@shared/miniPlayerWindow'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import type { IPioneerPreviewWaveformData } from 'src/types/globals'
 import type { WaveformGlobalOverviewData } from '@shared/waveformSurfaceCache'
@@ -62,6 +70,7 @@ export function useSongLoader(params: {
   audioPlayer: ReturnType<typeof shallowRef<WebAudioPlayer | null>>
   bpm: { value: number | string }
   waveformShow: { value: boolean }
+  advanceMissingAudition: () => void
   setCoverByIPC: (filePath: string) => void
 }) {
   const { runtime, audioPlayer, bpm, waveformShow, setCoverByIPC } = params
@@ -141,13 +150,62 @@ export function useSongLoader(params: {
     runtime.mainWindowPlaybackHandoff = null
   }
 
-  let errorDialogShowing = false
+  let cancelReadyListener: (() => void) | undefined
+
+  const setAuditionFileMissing = (filePath: string, missing: boolean) => {
+    const { playingSong, playingSongListData } = runtime.playingData
+    for (const row of [playingSong, ...playingSongListData, ...runtime.externalPlaylist.songs]) {
+      if (row && sameRendererFilePath(row.filePath, filePath)) row.fileMissing = missing
+    }
+    emitter.emit(missing ? 'songFileMissing' : 'songFileRestored', {
+      listUUID: EXTERNAL_PLAYLIST_UUID,
+      filePath
+    })
+  }
+
+  let playOnReady: boolean | undefined
+  const resolvePlaybackStart = (filePath: string, duration: number) => {
+    const handoff = resolveBrowserPlaybackHandoff(filePath, duration)
+    return {
+      currentSec:
+        handoff?.currentSec ??
+        resolveInitialPlaybackRangeStartSec(
+          runtime.setting,
+          runtime.playingData.playingSong?.songStructure,
+          duration
+        ),
+      shouldPlay: playOnReady ?? handoff?.shouldPlay ?? true,
+      handoffId: handoff?.id
+    }
+  }
+  const getPendingPlaybackStart = (filePath: string, duration: number) =>
+    isLoadingBlob.value ? resolvePlaybackStart(filePath, duration) : null
+
+  const setLoadPlayIntent = (play: boolean) => {
+    playOnReady = play
+    if (!play && audioPlayer.value?.isReady()) {
+      runtime.playerReady = true
+      runtime.isSwitchingSong = false
+    }
+  }
+  let failedRequest = -1
   const handleSongLoadError = async (
     filePath: string | null,
     _isPreload: boolean,
     errorMessage?: string
   ) => {
     void _isPreload
+    const request = currentLoadRequestId.value
+    const currentListUUID = runtime.playingData.playingSongListUUID
+    const stillCurrent = () =>
+      currentLoadRequestId.value === request &&
+      runtime.playingData.playingSongListUUID === currentListUUID &&
+      sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath)
+    if (!filePath || !stillCurrent()) return
+    if (failedRequest === request) return
+    failedRequest = request
+    cancelReadyListener?.()
+    clearHtmlPlaybackForegroundActivity()
     if (isIcloudPlaybackUrl(filePath)) {
       isLoadingBlob.value = false
       runtime.isSwitchingSong = false
@@ -156,109 +214,102 @@ export function useSongLoader(params: {
       emitter.emit('icloud/playback-error', { url: filePath })
       return
     }
-    if (!filePath || errorDialogShowing) return
-
-    errorDialogShowing = true
     const localFilePath = filePath
-    const isSavedFilter = isSavedSongFilterUuid(runtime.playingData.playingSongListUUID)
+    const external = currentListUUID === EXTERNAL_PLAYLIST_UUID
 
+    const current = runtime.playingData.playingSong
+    const stream = isNeteaseStreamSong(current)
+    const recycleBin = currentListUUID === RECYCLE_BIN_UUID
+    const managedPath =
+      !external &&
+      !stream &&
+      !isExternalDjPlaybackSource(currentListUUID, current) &&
+      libraryUtils.getLibraryTreeByUUID(currentListUUID)?.type === 'songList'
+        ? libraryUtils.findDirPathByUuid(currentListUUID)
+        : ''
+    const canDeleteFile = !stream && (recycleBin || !!managedPath)
     try {
-      // 只有路径明确不存在时，才标记文件缺失并自动跳下一首
-      const songIndex = runtime.playingData.playingSongListData.findIndex((item) =>
-        sameRendererFilePath(item.filePath, localFilePath)
-      )
-      if (songIndex !== -1) {
-        const fileExists = await window.electron.ipcRenderer
+      audioPlayer.value?.pause()
+      ignoreNextEmptyError.value = true
+      audioPlayer.value?.empty()
+      runtime.playerReady = false
+      runtime.isSwitchingSong = false
+      isLoadingBlob.value = false
+
+      const queue = () => runtime.playingData.playingSongListData
+      if (!stream && queue().some((item) => sameRendererFilePath(item.filePath, localFilePath))) {
+        const exists = await window.electron.ipcRenderer
           .invoke('check-path-exists', localFilePath)
           .catch(() => true)
-        if (fileExists === false) {
-          runtime.playingData.playingSongListData[songIndex] = {
-            ...runtime.playingData.playingSongListData[songIndex],
-            fileMissing: true
-          }
-          // 通知 UI 更新原始数据中的 fileMissing 状态
-          emitter.emit('songFileMissing', {
-            listUUID: runtime.playingData.playingSongListUUID,
-            filePath: localFilePath
-          })
-          // 尝试找到下一首非缺失的曲目（先向后，再向前）
-          const songList = runtime.playingData.playingSongListData
-          let nextSongData: (typeof songList)[number] | null = null
-          for (let i = songIndex + 1; i < songList.length; i++) {
-            if (!songList[i].fileMissing) {
-              nextSongData = songList[i]
-              break
-            }
-          }
-          if (!nextSongData) {
-            for (let i = songIndex - 1; i >= 0; i--) {
-              if (!songList[i].fileMissing) {
-                nextSongData = songList[i]
-                break
-              }
-            }
-          }
-          if (nextSongData) {
-            runtime.playingData.playingSong = nextSongData
-            errorDialogShowing = false
-            requestLoadSong(nextSongData.filePath)
+        if (!stillCurrent()) return
+        if (exists === false) {
+          if (external) {
+            setAuditionFileMissing(localFilePath, true)
+            if (runtime.setting.autoPlayNextSong) params.advanceMissingAudition()
           } else {
-            runtime.playingData.playingSong = null
-            runtime.isSwitchingSong = false
-            if (audioPlayer.value) {
-              ignoreNextEmptyError.value = true
-              audioPlayer.value.empty()
+            for (const row of queue()) {
+              if (sameRendererFilePath(row.filePath, localFilePath)) row.fileMissing = true
             }
+            emitter.emit('songFileMissing', { listUUID: currentListUUID, filePath: localFilePath })
+            runtime.playingData.playingSong =
+              adjacentPlayableSong(queue(), current, 1) ??
+              adjacentPlayableSong(queue(), current, -1)
           }
           return
         }
       }
 
-      if (audioPlayer.value && audioPlayer.value.isPlaying()) {
-        audioPlayer.value.pause()
-      }
-      waveformShow.value = false
       bpm.value = 'N/A'
-
-      // 记录错误到控制台
       console.error('[播放失败]', filePath, errorMessage || '未知错误')
-
-      const content = [t('tracks.cannotPlay')]
+      const content = canDeleteFile
+        ? [t('tracks.cannotPlay')]
+        : [
+            t('tracks.cannotPlaySource'),
+            stream ? current?.title || current?.fileName || '' : localFilePath
+          ]
       if (errorMessage) content.push(errorMessage)
-      if (!isSavedFilter) content.push(t('tracks.cannotPlayHint'))
+      if (canDeleteFile) content.push(t('tracks.cannotPlayHint'))
 
-      const res = await confirm({
-        confirmText: t(
-          runtime.playingData.playingSongListUUID === RECYCLE_BIN_UUID
-            ? 'recycleBin.permanentlyDelete'
-            : 'recycleBin.moveToRecycleBin'
-        ),
+      const dialog = {
         title: t('common.error'),
         content,
-        confirmShow: !isSavedFilter
-      })
-
-      if (!isSavedFilter && res === 'confirm') {
-        const currentListUUID = runtime.playingData.playingSongListUUID
-        const isRecycleBinView = currentListUUID === RECYCLE_BIN_UUID
-        const isExternalView = currentListUUID === EXTERNAL_PLAYLIST_UUID
+        confirmText: t(
+          external
+            ? 'tracks.removeFromAudition'
+            : recycleBin
+              ? 'recycleBin.permanentlyDelete'
+              : 'recycleBin.moveToRecycleBin'
+        ),
+        ...(external ? { cancelText: t('common.close') } : {}),
+        confirmShow: external || canDeleteFile
+      } satisfies MiniPlayerOverlayConfirmPayload
+      let confirmed: boolean
+      if (runtime.miniPlayerSession.open) {
+        const result: MiniPlayerOverlayResult = await window.electron.ipcRenderer.invoke(
+          MINI_PLAYER_CHANNELS.showOverlay,
+          { kind: 'confirm', payload: dialog }
+        )
+        confirmed = result.type === 'confirm' && result.ok
+      } else {
+        confirmed = (await confirm(dialog)) === 'confirm'
+      }
+      if (!stillCurrent()) return
+      if (external && confirmed) {
+        removeExternalPlaylistSongs([localFilePath])
+        return
+      }
+      if (canDeleteFile && confirmed) {
         let removedPathsForEvent: string[] = []
-        if (isRecycleBinView) {
+        if (recycleBin) {
           const summary = (await window.electron.ipcRenderer.invoke('permanentlyDelSongs', [
             localFilePath
           ])) as DeleteSongsSummary | null
           removedPathsForEvent = resolveRemovedPaths(summary)
         } else {
-          const payload = isExternalView
-            ? { filePaths: [localFilePath], sourceType: 'external' }
-            : (() => {
-                const songListPath = libraryUtils.findDirPathByUuid(currentListUUID)
-                return songListPath ? { filePaths: [localFilePath], songListPath } : [localFilePath]
-              })()
-          const summary = (await window.electron.ipcRenderer.invoke(
-            'delSongsAwaitable',
-            payload
-          )) as DeleteSongsSummary | null
+          const summary = (await window.electron.ipcRenderer.invoke('delSongsAwaitable', {
+            filePaths: [localFilePath],
+            songListPath: managedPath
+          })) as DeleteSongsSummary | null
           removedPathsForEvent = resolveRemovedPaths(summary)
         }
         if (removedPathsForEvent.length === 0) return
@@ -266,9 +317,10 @@ export function useSongLoader(params: {
         const errorIndex = runtime.playingData.playingSongListData.findIndex((item) =>
           sameRendererFilePath(item.filePath, localFilePath)
         )
-        if (errorIndex !== -1) runtime.playingData.playingSongListData.splice(errorIndex, 1)
+        if (stillCurrent() && errorIndex !== -1)
+          runtime.playingData.playingSongListData.splice(errorIndex, 1)
 
-        if (sameRendererFilePath(runtime.playingData.playingSong?.filePath, localFilePath)) {
+        if (stillCurrent()) {
           runtime.playingData.playingSong = null
           runtime.playingData.playingSongListUUID = ''
           if (audioPlayer.value) {
@@ -286,21 +338,13 @@ export function useSongLoader(params: {
           if (currentListUUID) changedPlaylistUuids.add(currentListUUID)
           emitter.emit('playlistContentChanged', { uuids: Array.from(changedPlaylistUuids) })
         }
-      } else {
-        if (sameRendererFilePath(runtime.playingData.playingSong?.filePath, localFilePath)) {
-          runtime.playingData.playingSong = null
-          runtime.playingData.playingSongListUUID = ''
-          if (audioPlayer.value) {
-            ignoreNextEmptyError.value = true
-            audioPlayer.value.empty()
-          }
-          waveformShow.value = false
-        }
+      } else if (canDeleteFile) {
+        runtime.playingData.playingSong = null
+        runtime.playingData.playingSongListUUID = ''
+        waveformShow.value = false
       }
-    } catch (e) {
-      // 忽略
-    } finally {
-      errorDialogShowing = false
+    } catch (error) {
+      console.error('[player] Could not handle playback error', error)
     }
   }
 
@@ -415,32 +459,31 @@ export function useSongLoader(params: {
     requestId: number
   ) => {
     const startPlay = () => {
-      if (requestId !== currentLoadRequestId.value) return
+      if (requestId !== currentLoadRequestId.value || requestId === failedRequest) return
+      cancelReadyListener?.()
       if (!sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath)) return
-      const duration = playerInstance.getDuration()
-      const handoff = resolveBrowserPlaybackHandoff(filePath, duration)
-      let startTime = handoff?.currentSec ?? 0
-      if (!handoff && runtime.setting.enablePlaybackRange && duration > 0) {
-        startTime = resolveInitialPlaybackRangeStartSec(
-          runtime.setting,
-          runtime.playingData.playingSong?.songStructure,
-          duration
-        )
+      if (
+        runtime.playingData.playingSongListUUID === EXTERNAL_PLAYLIST_UUID &&
+        runtime.playingData.playingSong?.fileMissing
+      ) {
+        setAuditionFileMissing(filePath, false)
       }
+      const duration = playerInstance.getDuration()
+      const { currentSec, shouldPlay, handoffId } = resolvePlaybackStart(filePath, duration)
       try {
-        if (handoff && !handoff.shouldPlay) {
-          playerInstance.seek(startTime)
+        if (!shouldPlay) {
+          playerInstance.seek(currentSec)
           runtime.playerReady = true
           runtime.isSwitchingSong = false
           return
         }
-        playerInstance.play(startTime)
+        playerInstance.play(currentSec)
       } catch (playError: unknown) {
         if (!isAbortError(playError)) {
           void handleSongLoadError(filePath, false)
         }
       } finally {
-        if (handoff) clearBrowserPlaybackHandoff(handoff.id)
+        if (handoffId !== undefined) clearBrowserPlaybackHandoff(handoffId)
         isLoadingBlob.value = false
       }
     }
@@ -450,7 +493,11 @@ export function useSongLoader(params: {
       return
     }
 
-    playerInstance.once('ready', startPlay)
+    playerInstance.on('ready', startPlay)
+    cancelReadyListener = () => {
+      playerInstance.off('ready', startPlay)
+      cancelReadyListener = undefined
+    }
   }
 
   const handleLoadSong = async (filePath: string, requestId: number) => {
@@ -496,6 +543,7 @@ export function useSongLoader(params: {
         startHtmlPlaybackForegroundActivity(playerInstance, filePath, requestId)
         playerInstance.loadFile(filePath)
 
+        if (requestId === failedRequest) return
         startPlaybackWhenReady(playerInstance, filePath, requestId)
         // 播放票只出声。波形用已经落在本机的列表预览，不排队曲库分析，也不把票地址当本地文件去读。
         if (cloudPlayback) {
@@ -527,6 +575,7 @@ export function useSongLoader(params: {
         }
       } else {
         clearHtmlPlaybackForegroundActivity()
+        playerInstance.empty()
         tracePlayerWaveform('loader', 'pcm-decode:request', filePath)
         const isRekordboxReadOnly = isRekordboxExternalPlaybackSource(
           runtime.playingData.playingSongListUUID,
@@ -541,6 +590,11 @@ export function useSongLoader(params: {
         })
       }
     } catch (loadError: unknown) {
+      if (
+        requestId !== currentLoadRequestId.value ||
+        !sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath)
+      )
+        return
       isLoadingBlob.value = false
       clearHtmlPlaybackForegroundActivity()
       if (!isAbortError(loadError)) {
@@ -559,7 +613,10 @@ export function useSongLoader(params: {
       ignoreNextEmptyError.value = true
     }
 
+    cancelReadyListener?.()
+    playOnReady = undefined
     runtime.playerReady = false
+    runtime.isSwitchingSong = true
 
     const newRequestId = currentLoadRequestId.value + 1
     currentLoadRequestId.value = newRequestId
@@ -591,7 +648,7 @@ export function useSongLoader(params: {
     if (!playerInstance) return
 
     try {
-      playerInstance.loadPCM({
+      const loaded = playerInstance.loadPCM({
         pcmData: payload?.pcmData ?? new Float32Array(0),
         sampleRate: payload?.sampleRate ?? 0,
         channels: payload?.channels ?? 1,
@@ -599,6 +656,7 @@ export function useSongLoader(params: {
         compactVisualWaveformData: payload?.compactVisualWaveformData ?? null,
         filePath
       })
+      if (!loaded) return
       tracePlayerWaveform('loader', 'pcm-decode:ready', filePath, {
         sampleRate: Number(payload?.sampleRate || 0),
         channels: Number(payload?.channels || 0),
@@ -633,6 +691,8 @@ export function useSongLoader(params: {
   window.electron.ipcRenderer.on('readSongFileError', handleReadSongFileError)
 
   onBeforeUnmount(() => {
+    currentLoadRequestId.value++
+    cancelReadyListener?.()
     clearHtmlPlaybackForegroundActivity()
     window.electron.ipcRenderer.removeListener('song-waveform-updated', handleWaveformUpdated)
     window.electron.ipcRenderer.removeListener('readedSongFile', handleReadedSongFile)
@@ -643,6 +703,8 @@ export function useSongLoader(params: {
     currentLoadRequestId,
     isLoadingBlob,
     ignoreNextEmptyError,
+    setLoadPlayIntent,
+    getPendingPlaybackStart,
     requestLoadSong,
     handleSongLoadError
   }

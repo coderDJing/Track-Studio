@@ -179,34 +179,42 @@ it('uses the same deck gesture as the rest of the library and hands the deck a l
   expect(loaded?.song.filePath).toBe('/tmp/a.wav')
   expect(loaded?.queue.map((song) => song.filePath)).toEqual(['/tmp/a.wav', row(1).filePath])
 })
-it('an asynchronous queue transition cannot replace a new local playback intent', async () => {
-  const first = await prepareCloudPlayback(row(0))
-  let finish!: (value: unknown) => void
-  invoke.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve
-      })
-  )
-  const runtime = {
-      mainWindowBrowseMode: 'browser',
-      playingData: { playingSong: first, playingSongListData: [first, row(1)] },
-      setting: {},
-      playerReady: true,
-      isSwitchingSong: false
-    } as unknown as ReturnType<typeof useRuntimeStore>,
-    load = vi.fn()
-  const controls = usePlayerQueueNavigation({
-      runtime,
-      audioPlayer: ref(null),
-      isInternalSongChange: ref(false),
-      requestLoadSong: load
-    }),
-    pending = controls.nextSong()
-  const local = { ...row(8), filePath: '/temporary-local.wav', icloudOrigin: undefined }
-  runtime.playingData.playingSong = local
-  finish({ ok: true, value: 'frkb-preview://icloud/song?ticket=1&path=1.wav' })
-  await pending
-  expect(runtime.playingData.playingSong).toBe(local)
-  expect(load).not.toHaveBeenCalled()
-})
+it.each(['local song', 'pause'])(
+  'an asynchronous queue transition respects a subsequent %s',
+  async (intent) => {
+    const first = await prepareCloudPlayback(row(0))
+    let finish!: (value: unknown) => void
+    invoke.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const runtime = {
+        mainWindowBrowseMode: 'browser',
+        playingData: { playingSong: first, playingSongListData: [first, row(1)] },
+        setting: {},
+        playerReady: true,
+        isSwitchingSong: false
+      } as unknown as ReturnType<typeof useRuntimeStore>,
+      load = vi.fn()
+    const controls = usePlayerQueueNavigation({
+        runtime,
+        audioPlayer: ref(null),
+        isInternalSongChange: ref(false),
+        requestLoadSong: load
+      }),
+      pending = controls.nextSong()
+    const local = { ...row(8), filePath: '/temporary-local.wav', icloudOrigin: undefined }
+    if (intent === 'local song') runtime.playingData.playingSong = local
+    else controls.cancelPendingNavigation()
+    runtime.playerReady = false
+    runtime.isSwitchingSong = true
+    finish({ ok: true, value: 'frkb-preview://icloud/song?ticket=1&path=1.wav' })
+    await pending
+    expect(runtime.playingData.playingSong).toBe(intent === 'local song' ? local : first)
+    expect(runtime.playerReady).toBe(false)
+    expect(runtime.isSwitchingSong).toBe(true)
+    expect(load).not.toHaveBeenCalled()
+  }
+)

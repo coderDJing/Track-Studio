@@ -1,15 +1,19 @@
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import type { ISongInfo } from 'src/types/globals'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
+import { buildPlayerSongSnapshot } from '@renderer/pages/modules/songPlayer/playerSongSnapshot'
 import { copySongCueDefinitionsToTargets } from '@renderer/utils/songCueTransfer'
 import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
 import {
+  playbackTransferOrigin,
   resolveLibraryTransferActionModeForPlayback,
   type LibraryTransferActionMode
 } from '@renderer/utils/libraryTransfer'
@@ -42,34 +46,6 @@ const resolveFileNameAndFormat = (filePath: string) => {
   }
 }
 
-const buildSongSnapshot = (filePath: string, song?: ISongInfo | null): ISongInfo => {
-  const meta = resolveFileNameAndFormat(filePath)
-  return {
-    filePath,
-    fileName: song?.fileName || meta.fileName,
-    fileFormat: song?.fileFormat || meta.fileFormat,
-    cover: null,
-    title: song?.title ?? meta.fileName,
-    artist: song?.artist,
-    album: song?.album,
-    duration: song?.duration ?? '',
-    genre: song?.genre,
-    label: song?.label,
-    bitrate: song?.bitrate,
-    container: song?.container,
-    key: song?.key,
-    energyScore: song?.energyScore,
-    energyAlgorithmVersion: song?.energyAlgorithmVersion,
-    energyAnalysis: song?.energyAnalysis,
-    hotCues: Array.isArray(song?.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
-    memoryCues: Array.isArray(song?.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : [],
-    mixOrder: song?.mixOrder,
-    mixtapeItemId: song?.mixtapeItemId,
-    analysisOnly: false,
-    autoFilled: song?.autoFilled
-  }
-}
-
 const isNoBpmSong = (song?: ISongInfo | null) => song?.beatGridStatus === 'no-bpm'
 
 const buildMovedDeckSong = (song: ISongInfo, nextFilePath: string): ISongInfo => {
@@ -93,7 +69,10 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
   const selectSongListDialogVisible = ref(false)
   const selectSongListDialogTargetLibraryName = ref<HorizontalBrowseDeckMoveTargetLibrary | ''>('')
   const selectSongListDialogActionMode = ref<LibraryTransferActionMode>('move')
-  const pendingDeck = ref<HorizontalBrowseDeckKey | null>(null)
+  let pendingTrack: { deck: HorizontalBrowseDeckKey; filePath: string; source: string } | null =
+    null
+  const deckSource = (deck: HorizontalBrowseDeckKey) =>
+    runtime.horizontalBrowseDecks[`${deck}SongListUUID`]
 
   const getDeckSong = (deck: HorizontalBrowseDeckKey) => params.getDeckSong(deck)
   const setDeckSong = (deck: HorizontalBrowseDeckKey, song: ISongInfo | null) =>
@@ -102,13 +81,13 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
   const clearPendingState = () => {
     selectSongListDialogVisible.value = false
     selectSongListDialogTargetLibraryName.value = ''
-    pendingDeck.value = null
+    pendingTrack = null
   }
 
   const isDeckSongReadOnly = (deck: HorizontalBrowseDeckKey) => {
     const song = getDeckSong(deck)
     if (!song) return false
-    if (isRekordboxExternalPlaybackSource('', song)) return true
+    if (resolveLibraryTransferActionModeForPlayback(deckSource(deck), song) === 'copy') return true
     if (song.mixtapeItemId) return true
     const currentSongsAreaListUuid = runtime.songsArea.songListUUID
     const currentSongsAreaNode = libraryUtils.getLibraryTreeByUUID(currentSongsAreaListUuid)
@@ -123,36 +102,33 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
     libraryName: HorizontalBrowseDeckMoveTargetLibrary,
     actionMode?: LibraryTransferActionMode
   ) => {
-    if (!getDeckSong(deck)) return
-    pendingDeck.value = deck
+    const song = getDeckSong(deck)
+    if (!song?.filePath) return
+    pendingTrack = { deck, filePath: song.filePath, source: deckSource(deck) }
     selectSongListDialogTargetLibraryName.value = libraryName
     selectSongListDialogActionMode.value =
-      actionMode ?? (isDeckSongReadOnly(deck) ? 'copy' : 'move')
+      actionMode === 'copy' || isDeckSongReadOnly(deck) ? 'copy' : 'move'
     selectSongListDialogVisible.value = true
   }
 
-  const refreshSongsAreaListIfNeeded = async (targetSongListUUID: string) => {
-    if (!targetSongListUUID || runtime.songsArea.songListUUID !== targetSongListUUID) return
-    const currentListUuid = runtime.songsArea.songListUUID
-    runtime.songsArea.songListUUID = ''
-    await nextTick()
-    runtime.songsArea.songListUUID = currentListUuid
-  }
-
   const handleDeckMoveSong = async (targetSongListUUID: string) => {
-    const deck = pendingDeck.value
+    const target = pendingTrack
     const targetLibraryName = selectSongListDialogTargetLibraryName.value
     const actionMode = selectSongListDialogActionMode.value
     clearPendingState()
 
-    if (!deck || !targetSongListUUID || !targetLibraryName) return
+    if (!target || !targetSongListUUID || !targetLibraryName) return
+    const { deck } = target
+    const stillLoaded = () =>
+      normalizePath(getDeckSong(deck)?.filePath) === normalizePath(target.filePath) &&
+      deckSource(deck) === target.source
+    if (!stillLoaded()) return
 
     const song = toIpcCloneablePayload(getDeckSong(deck))
     if (!song?.filePath) return
     try {
-      const copyMode = actionMode === 'copy'
       const sourceIsReadOnly = isDeckSongReadOnly(deck)
-      const requiresVaultCopy = isRekordboxExternalPlaybackSource('', song)
+      const requiresVaultCopy = isExternalDjPlaybackSource(target.source, song)
       const currentSongsAreaListUuid = runtime.songsArea.songListUUID
       const currentSongsAreaNode = libraryUtils.getLibraryTreeByUUID(currentSongsAreaListUuid)
       const currentSongsAreaContainsSong = runtime.songsArea.songInfoArr.some(
@@ -166,14 +142,15 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
         songListPath?: string
       } | null
       const sourceSongListUuid = String(sourceResolution?.songListUuid || '')
-      const sourceActionMode = copyMode
-        ? 'copy'
-        : resolveLibraryTransferActionModeForPlayback(sourceSongListUuid, song)
+      const copyMode =
+        actionMode === 'copy' ||
+        sourceIsReadOnly ||
+        resolveLibraryTransferActionModeForPlayback(sourceSongListUuid, song) === 'copy'
       const currentSongListIsSource =
         currentSongsAreaContainsSong && sourceSongListUuid === currentSongsAreaListUuid
 
       if (
-        sourceActionMode === 'move' &&
+        !copyMode &&
         ((sourceSongListUuid && sourceSongListUuid === targetSongListUUID) ||
           (currentSongListIsSource && currentSongsAreaListUuid === targetSongListUUID))
       ) {
@@ -191,50 +168,38 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
           })
           return
         }
-        let appendResult: MixtapeAppendResult | null = null
-        let copiedDeckPath = ''
-        if (copyMode) {
-          let copiedPath = song.filePath
-          if (requiresVaultCopy) {
-            const copiedTracks = (await window.electron.ipcRenderer.invoke(
-              'mixtape:copy-files-to-vault',
-              {
-                filePaths: [song.filePath]
-              }
-            )) as Array<{ sourcePath: string; targetPath: string }>
-            copiedPath = String(copiedTracks[0]?.targetPath || '').trim()
-          }
-          if (!copiedPath) {
+        let filePath = song.filePath
+        if (requiresVaultCopy) {
+          const copiedTracks = (await window.electron.ipcRenderer.invoke(
+            'mixtape:copy-files-to-vault',
+            { filePaths: [song.filePath] }
+          )) as Array<{ sourcePath: string; targetPath: string }>
+          filePath = String(copiedTracks[0]?.targetPath || '').trim()
+          if (!filePath) {
             throw new Error('MIXTAPE_COPY_TO_VAULT_FAILED')
           }
-          appendResult = (await window.electron.ipcRenderer.invoke('mixtape:append', {
-            playlistId: targetSongListUUID,
-            items: [
-              {
-                filePath: copiedPath,
-                originPathSnapshot:
-                  runtime.pioneerDeviceLibrary.selectedSourceName || 'Pioneer USB',
-                info: buildSongSnapshot(copiedPath, song)
-              }
-            ]
-          })) as MixtapeAppendResult | null
-          copiedDeckPath = copiedPath
-        } else {
-          appendResult = (await window.electron.ipcRenderer.invoke('mixtape:append', {
-            playlistId: targetSongListUUID,
-            items: [
-              {
-                filePath: song.filePath,
-                originPlaylistUuid: sourceSongListUuid || currentSongsAreaListUuid,
-                originPathSnapshot:
-                  libraryUtils.buildDisplayPathByUuid(
-                    sourceSongListUuid || currentSongsAreaListUuid
-                  ) || '',
-                info: buildSongSnapshot(song.filePath, song)
-              }
-            ]
-          })) as MixtapeAppendResult | null
         }
+        const appendResult = (await window.electron.ipcRenderer.invoke('mixtape:append', {
+          playlistId: targetSongListUUID,
+          items: [
+            {
+              filePath,
+              ...playbackTransferOrigin(
+                target.source ||
+                  sourceSongListUuid ||
+                  (currentSongsAreaContainsSong ? currentSongsAreaListUuid : ''),
+                song
+              ),
+              info: {
+                ...buildPlayerSongSnapshot(filePath, song),
+                mixOrder: song.mixOrder,
+                mixtapeItemId: song.mixtapeItemId,
+                analysisOnly: false,
+                autoFilled: song.autoFilled
+              }
+            }
+          ]
+        })) as MixtapeAppendResult | null
 
         const skippedNoBpm = Math.max(0, Number(appendResult?.skippedNoBpm || 0))
         const inserted = Math.max(0, Number(appendResult?.inserted || 0))
@@ -246,15 +211,11 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
           }
           return
         }
-        if (sourceIsReadOnly && copiedDeckPath) {
-          setDeckSong(deck, buildMovedDeckSong(song, copiedDeckPath))
-        }
 
         emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
         emitter.emit('songsArea/clipboardHint', {
           message: t('mixtape.addedToMixtape', { count: inserted })
         })
-        await refreshSongsAreaListIfNeeded(targetSongListUUID)
         return
       }
 
@@ -280,16 +241,12 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
       if (!nextFilePath) {
         throw new Error('deck move returned empty target path')
       }
-      await copySongCueDefinitionsToTargets([
-        {
-          targetFilePath: nextFilePath,
-          sourceSong: song
-        }
-      ])
-
-      if (!copyMode || sourceIsReadOnly) {
+      if (!copyMode && target.source === EXTERNAL_PLAYLIST_UUID) {
+        removeExternalPlaylistSongs([song.filePath])
+      } else if (!copyMode && stillLoaded()) {
         setDeckSong(deck, buildMovedDeckSong(song, nextFilePath))
       }
+      await copySongCueDefinitionsToTargets([{ targetFilePath: nextFilePath, sourceSong: song }])
 
       if (!copyMode && currentSongListIsSource && currentSongsAreaNode?.type === 'songList') {
         emitter.emit('songsRemoved', {
@@ -298,21 +255,14 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
         })
       }
 
-      if (
-        sourceActionMode === 'move' &&
-        currentSongsAreaContainsSong &&
-        currentSongsAreaNode?.type === 'mixtapeList'
-      ) {
-        await refreshSongsAreaListIfNeeded(currentSongsAreaListUuid)
-      }
-
       emitter.emit('playlistContentChanged', {
         uuids: [sourceSongListUuid, targetSongListUUID].filter(Boolean)
       })
-
-      await refreshSongsAreaListIfNeeded(targetSongListUUID)
     } catch (error) {
       console.error('[horizontal-browse] move deck song failed', error)
+      emitter.emit('songsArea/clipboardHint', {
+        message: t('tracks.transferFailed', { name: song.fileName || song.filePath })
+      })
     }
   }
 

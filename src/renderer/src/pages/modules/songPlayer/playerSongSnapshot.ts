@@ -1,5 +1,8 @@
 import type { ISongInfo } from 'src/types/globals'
-import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
+import {
+  normalizeSongBeatGridV2Bpm,
+  projectSongBeatGridMapV2ToFixedGrid
+} from '@shared/songBeatGridMapV2'
 
 export const buildPlayerSongSnapshot = (filePath: string, song: ISongInfo) => {
   const baseName =
@@ -25,7 +28,10 @@ export const buildPlayerSongSnapshot = (filePath: string, song: ISongInfo) => {
     key: song?.key,
     keyAnalysisAlgorithmVersion: song?.keyAnalysisAlgorithmVersion,
     originalKey: song?.key,
-    originalBpm: projectSongBeatGridMapV2ToFixedGrid(song?.beatGridMap)?.bpm,
+    originalBpm:
+      projectSongBeatGridMapV2ToFixedGrid(song.beatGridMap)?.bpm ??
+      normalizeSongBeatGridV2Bpm(song.bpm) ??
+      undefined,
     energyScore: song?.energyScore,
     energyAlgorithmVersion: song?.energyAlgorithmVersion,
     energyAnalysis: song?.energyAnalysis,

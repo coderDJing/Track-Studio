@@ -1,5 +1,13 @@
 {
   "tracks": {
+    "transferFailed": "Could not complete the transfer of {name}.",
+    "removeFromAudition": "Remove from audition list",
+    "removeAboveFromAudition": "Remove tracks above from audition list",
+    "recycleOriginal": "Move original files to the recycle bin",
+    "recycleOriginalConfirm": "The following {count} original files will be moved from their current locations to the recycle bin.",
+    "cannotPlaySource": "This track could not be played.",
+    "auditionReading": "Reading external tracks ({done}/{total})",
+    "auditionReadFailed": "Could not read {count} of {total} files. Show paths",
     "stopPreview": "Stop preview",
     "playlistSearchPlaceholder": "Search all playlist fields",
     "clearPlaylistSearch": "Clear playlist search",

@@ -12,6 +12,11 @@ vi.mock('../services/externalLibrary/seratoCrateWriter', () => ({
   mutateSeratoCrate: vi.fn(async () => ({ addedCount: 1 }))
 }))
 import { mutateSeratoCrate } from '../services/externalLibrary/seratoCrateWriter'
+import { assertSeratoClosed } from '../services/externalLibrary/seratoPresence'
+import {
+  registerExternalAnalysisContext,
+  reconcileExternalAnalysisCacheEntries
+} from '../libraryCacheDb'
 
 vi.mock('../services/externalLibrary/seratoPresence', () => ({
   assertSeratoClosed: vi.fn(async () => {})
@@ -140,6 +145,34 @@ describe('Traktor collection snapshot', () => {
     const after = (await loadTracks?.(undefined, request)) as { tracks: unknown[] }
     expect(after.tracks).toHaveLength(1)
   })
+
+  it('uses each collection path to isolate registration and full-library reconciliation', async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-traktor-sources-'))
+    registerExternalLibraryHandlers()
+    const ids = new Set<string>()
+    for (const name of ['First', 'Second']) {
+      const sourcePath = path.join(tempDir, name, 'collection.nml')
+      await fs.mkdir(path.dirname(sourcePath))
+      await fs.writeFile(sourcePath, collectionXml(''))
+      await handlers.get('external-library:load-playlist-tracks')!(undefined, {
+        kind: 'traktor',
+        path: sourcePath,
+        playlistId: 1
+      })
+      const context = vi.mocked(registerExternalAnalysisContext).mock.lastCall?.[0]
+      expect(context?.rootPath).toBe(sourcePath)
+      expect(context?.sourceId).toBeTruthy()
+      ids.add(context!.sourceId!)
+      expect(reconcileExternalAnalysisCacheEntries).toHaveBeenCalledWith(
+        'external-playback',
+        context!.sourceId,
+        expect.any(Array),
+        expect.any(Number),
+        'external-library:traktor'
+      )
+    }
+    expect(ids.size).toBe(2)
+  })
 })
 
 describe('Serato crate snapshot', () => {
@@ -149,6 +182,46 @@ describe('Serato crate snapshot', () => {
     if (tempDir) await fs.rm(tempDir, { recursive: true, force: true })
     tempDir = ''
     vi.mocked(mutateSeratoCrate).mockClear()
+  })
+
+  it('checks Serato before copying and rolls back only new files on a late crate error', async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-serato-import-'))
+    const filePath = path.join(tempDir, 'Track.mp3')
+    const targetRootDir = path.join(tempDir, 'storage')
+    const sourcePath = path.join(tempDir, '_Serato_')
+    await fs.mkdir(path.join(sourcePath, 'Subcrates'), { recursive: true })
+    await fs.writeFile(path.join(sourcePath, 'Subcrates', '4444.crate'), 'with-track')
+    const original = path.join(targetRootDir, 'Track.mp3')
+    await fs.writeFile(filePath, 'source audio')
+    await fs.mkdir(targetRootDir)
+    await fs.writeFile(original, 'existing audio')
+    registerExternalLibraryHandlers()
+    const request = {
+      kind: 'serato',
+      path: sourcePath,
+      targetRootDir,
+      externalId: 'serato:Target',
+      tracks: [{ filePath }]
+    }
+    const send = vi.fn()
+    const event = { sender: { send, isDestroyed: () => false } }
+    const submit = () => handlers.get('external-library:import-tracks')!(event, request)
+    vi.mocked(assertSeratoClosed).mockRejectedValueOnce(new Error('busy'))
+    await expect(submit()).resolves.toMatchObject({ ok: false })
+    expect(send).not.toHaveBeenCalled()
+    vi.mocked(mutateSeratoCrate).mockImplementationOnce(async (input) => {
+      expect(await fs.readFile(input.trackPaths![0], 'utf8')).toBe('source audio')
+      throw new Error('target changed')
+    })
+    await expect(submit()).resolves.toMatchObject({
+      ok: false,
+      summary: { errorMessage: 'target changed' }
+    })
+    expect(await fs.readdir(targetRootDir)).toEqual(['Track.mp3'])
+    expect(await fs.readFile(original, 'utf8')).toBe('existing audio')
+    expect(await fs.readFile(filePath, 'utf8')).toBe('source audio')
+    await expect(submit()).resolves.toMatchObject({ ok: true })
+    expect(await fs.readFile(path.join(targetRootDir, 'Track(1).mp3'), 'utf8')).toBe('source audio')
   })
 
   it('does not send legacy crate writes into a Serato 4 SQLite source', async () => {

@@ -42,6 +42,7 @@ import {
   compactSongListTrackNumbersByFilePaths,
   isSupportedPlaylistTrackNumberListRoot
 } from '../services/playlistTrackNumbers'
+import { invalidatePlaylistViewSnapshotsByPaths } from '../services/playlistViewSnapshotService'
 import { stampPlaylistSongsAddedAt } from '../services/playlistAddedAt'
 import { scheduleCuratedLibrarySyncIfUnderCurated } from '../cloudSyncScheduler'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
@@ -661,6 +662,9 @@ export function registerExportHandlers() {
       }
     }
     if (movedPaths.length > 0) {
+      invalidatePlaylistViewSnapshotsByPaths(
+        isMove ? [...movedEntries.map((entry) => entry.sourcePath), ...movedPaths] : movedPaths
+      )
       markGlobalSongSearchDirty(isMove ? 'moveSongsToDir' : 'copySongsToDir')
     }
     scheduleCuratedLibrarySyncIfUnderCurated([target.absPath, ...taskSourcePaths, ...movedPaths])

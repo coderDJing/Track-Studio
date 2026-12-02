@@ -1,11 +1,40 @@
 import type { ISongInfo } from '../../../types/globals'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import {
+  externalDjSourceName,
+  isExternalDjPlaybackSource
+} from '@renderer/utils/externalDjPlaybackSource'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { t } from './translate'
 import { NETEASE_DOWNLOADED_UUID, isNeteasePlaylistUuid } from '@shared/netease'
 
 export type LibraryTransferActionMode = 'move' | 'copy'
 export type LibraryTransferTarget =
   'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary'
+
+export function playbackTransferOrigin(listUuid: string, song: ISongInfo) {
+  if (isExternalDjPlaybackSource(listUuid, song)) {
+    const name =
+      song.externalSourceName ||
+      externalDjSourceName(listUuid, song) ||
+      song.pioneerUsbSource?.rootPath ||
+      song.pioneerDeviceRootPath ||
+      (song.externalSourceKind === 'usb' || listUuid.startsWith('usb:')
+        ? 'Pioneer USB'
+        : 'rekordbox')
+    return { originPathSnapshot: name }
+  }
+  const uuid = song.mixtapeOriginPlaylistUuid || song.savedFilterSourceUuid || listUuid
+  return {
+    originPlaylistUuid: uuid || undefined,
+    originPathSnapshot:
+      song.mixtapeOriginPathSnapshot ||
+      song.originalPlaylistPath ||
+      (uuid === EXTERNAL_PLAYLIST_UUID
+        ? t('library.externalPlaylist')
+        : libraryUtils.buildDisplayPathByUuid(uuid))
+  }
+}
 
 /** 「查看已下载」的文件在 `.store` 里，按草案 9.6 只能复制、不能移动。 */
 export const isNeteaseStoreCopyOnlySource = (songListUUID: string): boolean =>
@@ -26,7 +55,7 @@ export const resolveLibraryTransferActionModeForPlayback = (
   songListUUID: string,
   song?: ISongInfo | null
 ): LibraryTransferActionMode => {
-  if (isRekordboxExternalPlaybackSource(songListUUID, song || null)) {
+  if (isExternalDjPlaybackSource(songListUUID, song || null)) {
     return 'copy'
   }
   return resolveLibraryTransferActionModeForSongList(songListUUID)

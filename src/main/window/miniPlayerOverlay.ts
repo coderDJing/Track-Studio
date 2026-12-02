@@ -95,6 +95,7 @@ const toAnchor = (value: unknown): MiniPlayerCoverPopupAnchor | null => {
 const parseMenuPayload = (value: unknown): MiniPlayerOverlayMenuPayload | null => {
   if (!isRecord(value)) return null
   return {
+    isAudition: value.isAudition === true,
     isReadOnly: !!value.isReadOnly,
     filePath: String(value.filePath || ''),
     canDeleteAllAbove: !!value.canDeleteAllAbove
@@ -126,6 +127,7 @@ const parseConfirmPayload = (value: unknown): MiniPlayerOverlayConfirmPayload | 
     content,
     confirmShow: value.confirmShow !== false,
     confirmText: typeof value.confirmText === 'string' ? value.confirmText : undefined,
+    cancelText: typeof value.cancelText === 'string' ? value.cancelText : undefined,
     innerHeight: Number(value.innerHeight) || undefined,
     innerWidth: Number(value.innerWidth) || undefined
   }
@@ -492,7 +494,14 @@ export const bindMiniPlayerOverlay = (params: {
   ipcMain.handle(MINI_PLAYER_CHANNELS.showOverlay, async (_event, raw: unknown) => {
     if (!isRecord(raw)) return { type: 'dismiss' } satisfies MiniPlayerOverlayResult
     const kind = parseOverlayKind(raw.kind)
-    const anchor = toAnchor(raw.anchor)
+    const mini = getMiniWindow()
+    if (!isUsableWindow(mini) || !mini.isVisible())
+      return { type: 'dismiss' } satisfies MiniPlayerOverlayResult
+    let anchor = toAnchor(raw.anchor)
+    if (!anchor && kind === 'confirm' && raw.anchor === undefined) {
+      const { width, height } = mini.getContentBounds()
+      anchor = { x: 0, y: 0, width, height }
+    }
     if (!kind || !anchor) return { type: 'dismiss' } satisfies MiniPlayerOverlayResult
     let payload:
       | MiniPlayerOverlayMenuPayload

@@ -30,6 +30,49 @@ const crate = (paths: string[]) =>
   ])
 
 describe('Serato existing song references', () => {
+  it.runIf(process.platform === 'win32')(
+    'preserves a different drive with the same relative audio path',
+    async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-serato-volume-'))
+      try {
+        const sourcePath = path.join(root, '_Serato_')
+        const volume = path.parse(root).root
+        const local = path.join(volume, 'Music', 'Set.mp3')
+        const other = path.win32.join(
+          volume.toUpperCase().startsWith('E:') ? 'F:/' : 'E:/',
+          'Music',
+          'Set.mp3'
+        )
+        const storedPath = path.join(volume, 'Exported', 'Set.mp3')
+        await mutateSeratoCrate({ operation: 'create-playlist', sourcePath, name: 'Target' })
+        const target = {
+          operation: 'write-tracks' as const,
+          sourcePath,
+          externalId: 'serato:Target'
+        }
+        await Promise.all([
+          mutateSeratoCrate({ ...target, trackPaths: [local] }),
+          mutateSeratoCrate({ ...target, trackPaths: [other] })
+        ])
+        await mutateSeratoCrate({
+          ...target,
+          trackPathMappings: [{ sourcePath: other, storedPath }]
+        })
+        const snapshot = await readSeratoLibrary(sourcePath, { hydrateTracks: false })
+        const playlist = snapshot.playlists.find((item) => item.id === target.externalId)!
+        expect(
+          buildExternalLibraryBrowserTracks(snapshot, getPlaylistNumericId(playlist)).tracks.map(
+            (t) => t.filePath
+          )
+        ).toEqual([local, storedPath])
+      } finally {
+        if (path.dirname(root) !== path.resolve(os.tmpdir()))
+          throw new Error('Unexpected temp directory')
+        await fs.rm(root, { recursive: true, force: true })
+      }
+    },
+    30000
+  )
   it('persists mixed folder/playlist order and protects folder names and cycles', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-serato-tree-'))
     try {

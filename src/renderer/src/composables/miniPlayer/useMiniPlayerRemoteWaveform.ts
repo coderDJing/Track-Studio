@@ -1,3 +1,4 @@
+import { bindWaveformSeek } from '@renderer/utils/bindWaveformSeek'
 import { onMounted, onUnmounted, watch, type Ref } from 'vue'
 import type { CompactVisualWaveformData } from '@shared/compactVisualWaveform'
 import type { MiniPlayerPioneerPreviewWaveform } from '@shared/miniPlayerWindow'
@@ -52,7 +53,8 @@ export function useMiniPlayerRemoteWaveform(params: {
   durationSeconds: Ref<number>
   waveformMode: Ref<'half' | 'full'>
   themeMode: Ref<string | undefined>
-  onSeekPercent: (percent: number) => void
+  target: () => string
+  onSeekPercent: (percent: number, target: string) => void
 }) {
   const baseCanvas = document.createElement('canvas')
   const progressCanvas = document.createElement('canvas')
@@ -103,6 +105,7 @@ export function useMiniPlayerRemoteWaveform(params: {
   interactionLayer.style.inset = '0'
   interactionLayer.style.zIndex = '4'
   interactionLayer.style.cursor = 'pointer'
+  interactionLayer.style.touchAction = 'none'
   cursorEl.appendChild(cursorNeedleEl)
   progressWrapper.appendChild(progressCanvas)
   canvasContainer.appendChild(baseCanvas)
@@ -112,6 +115,7 @@ export function useMiniPlayerRemoteWaveform(params: {
 
   let resizeObserver: ResizeObserver | null = null
   let themeObserver: MutationObserver | null = null
+  let detachSeek: (() => void) | undefined
   let mounted = false
 
   const updateProgressVisual = (progress: number) => {
@@ -245,23 +249,17 @@ export function useMiniPlayerRemoteWaveform(params: {
     drawWaveformTimelineTicks(progressCtx, width, height, duration, themeVariant, { active: true })
   }
 
-  const getPercentFromClientX = (clientX: number) => {
-    const rect = canvasContainer.getBoundingClientRect()
-    if (!rect.width) return 0
-    return clamp01((clientX - rect.left) / rect.width)
-  }
-
-  const handlePointerDown = (event: PointerEvent) => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    params.onSeekPercent(getPercentFromClientX(event.clientX))
-  }
-
   const mountCanvas = () => {
     const container = params.waveformEl.value
     if (!container || mounted) return
     container.prepend(canvasContainer)
-    interactionLayer.addEventListener('pointerdown', handlePointerDown)
+    detachSeek = bindWaveformSeek(interactionLayer, {
+      target: params.target,
+      commit: params.onSeekPercent,
+      preview: (ratio) => {
+        container.style.setProperty('--seek-preview-width', `${(ratio ?? 0) * 100}%`)
+      }
+    })
     resizeObserver = new ResizeObserver(() => drawWaveform())
     resizeObserver.observe(container)
     themeObserver = new MutationObserver(() => drawWaveform())
@@ -275,7 +273,7 @@ export function useMiniPlayerRemoteWaveform(params: {
   }
 
   const unmountCanvas = () => {
-    interactionLayer.removeEventListener('pointerdown', handlePointerDown)
+    detachSeek?.()
     resizeObserver?.disconnect()
     themeObserver?.disconnect()
     resizeObserver = null

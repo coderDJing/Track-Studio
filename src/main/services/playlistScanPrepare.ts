@@ -99,7 +99,6 @@ async function listPlaylistAudioFiles(
   for (const filePath of pathsToScan) {
     const stats = await fs.stat(filePath)
     if (stats.isFile()) {
-      await cleanupConversionTempFiles(path.dirname(filePath), cleanedDirs)
       const ext = path.extname(filePath).toLowerCase()
       if (audioExt.includes(ext)) {
         songFileUrls.push(filePath)
@@ -117,6 +116,7 @@ async function statPlaylistAudioFiles(songFileUrls: string[]): Promise<PlaylistF
   if (songFileUrls.length === 0) return []
   const tasks = songFileUrls.map((file) => async () => {
     const st = await fs.stat(file)
+    if (!st.isFile()) return null
     return {
       file,
       key: normalizePlaylistPathKey(file),
@@ -131,6 +131,23 @@ async function statPlaylistAudioFiles(songFileUrls: string[]): Promise<PlaylistF
     filesStatList.push(item)
   }
   return filesStatList
+}
+
+// 系统打开的路径来自用户的任意目录，只读取点名的普通文件。
+export async function statExternalPlaybackFiles(
+  paths: string[],
+  audioExt: string[]
+): Promise<PlaylistFileStatScan> {
+  const startedAt = Date.now()
+  const candidates = paths.filter((file) => audioExt.includes(path.extname(file).toLowerCase()))
+  const files = await statPlaylistAudioFiles(candidates)
+  return {
+    files,
+    skipped: paths.length - files.length,
+    mode: 'js',
+    listMs: 0,
+    statMs: Date.now() - startedAt
+  }
 }
 
 /**
@@ -176,7 +193,6 @@ export async function listPlaylistAudioFilesWithStat(
   for (const filePath of pathsToScan) {
     const stats = await fs.stat(filePath)
     if (stats.isFile()) {
-      await cleanupConversionTempFiles(path.dirname(filePath), cleanedDirs)
       if (normalizedExts.includes(path.extname(filePath).toLowerCase())) {
         files.push({
           file: filePath,
