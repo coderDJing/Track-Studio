@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import pkg from '../../../../../package.json'
 import { t } from '@renderer/utils/translate'
 import { SETTINGS_PAGES, type SettingsPageId } from './settingsCatalog'
@@ -17,6 +17,28 @@ const emits = defineEmits<{
 }>()
 
 const searchInput = ref<HTMLInputElement | null>(null)
+
+const nav = ref<HTMLElement | null>(null)
+let navResizeObserver: ResizeObserver | undefined
+
+const revealActiveCategory = () => {
+  const bar = nav.value
+  if (!bar || bar.scrollWidth <= bar.clientWidth) return
+  const active = bar.querySelector('.settings-nav-item--active')
+  if (!active) return
+  const bounds = bar.getBoundingClientRect()
+  const item = active.getBoundingClientRect()
+  if (item.left < bounds.left) bar.scrollLeft += item.left - bounds.left
+  else if (item.right > bounds.right) bar.scrollLeft += item.right - bounds.right
+}
+
+watch([() => props.activePage, () => props.searchActive], revealActiveCategory, { flush: 'post' })
+onMounted(() => {
+  if (!nav.value) return
+  navResizeObserver = new ResizeObserver(revealActiveCategory)
+  navResizeObserver.observe(nav.value)
+})
+onUnmounted(() => navResizeObserver?.disconnect())
 
 const focusSearch = () => {
   searchInput.value?.focus()
@@ -66,7 +88,7 @@ defineExpose({ focusSearch })
       </button>
     </div>
 
-    <nav class="settings-nav">
+    <nav ref="nav" class="settings-nav">
       <button
         v-for="page in SETTINGS_PAGES"
         :key="page.id"
