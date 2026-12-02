@@ -898,6 +898,7 @@ export function useSongItemContextMenu(
       }
       case 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks':
       case 'library.writeToSeratoPlaylist':
+      case 'library.writeToEngineDjPlaylist':
       case 'library.writeToTraktorPlaylist': {
         if (runtime.isProgressing) {
           await confirmTaskBusy()
@@ -920,12 +921,29 @@ export function useSongItemContextMenu(
             isNeteaseStreamView ||
             isNeteaseDownloadedView ||
             selectedSongs.some((item) => Boolean(item.neteaseSongId))
+          const localPath = libraryUtils.findDirPathByUuid(songsAreaState.songListUUID) || ''
+          const localSource =
+            !keepSourceTracks &&
+            !isExternalView &&
+            !isMixtapeView() &&
+            /^library\/(FilterLibrary|CuratedLibrary|SetLibrary)\//.test(
+              localPath.replaceAll('\\', '/')
+            )
+              ? { songListPath: localPath }
+              : undefined
           const summary =
             result.menuName === 'library.writeToSeratoPlaylist' ||
+            result.menuName === 'library.writeToEngineDjPlaylist' ||
             result.menuName === 'library.writeToTraktorPlaylist'
               ? await openExternalLibraryPlaylistForSelectedTracks({
                   tracks: selectedSongs,
-                  kind: result.menuName === 'library.writeToTraktorPlaylist' ? 'traktor' : 'serato'
+                  localSource,
+                  kind:
+                    result.menuName === 'library.writeToEngineDjPlaylist'
+                      ? 'engineDj'
+                      : result.menuName === 'library.writeToTraktorPlaylist'
+                        ? 'traktor'
+                        : 'serato'
                 })
               : await openRekordboxDesktopPlaylistForSelectedTracks({
                   tracks: selectedSongs,

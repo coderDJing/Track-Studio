@@ -81,7 +81,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
   const isPlaylistEntryIdentityState = (state: ISongsAreaPaneRuntimeState) =>
     Boolean(state.djPlaylist) ||
     isSavedSongFilterUuid(state.songListUUID) ||
-    /^(desktop|usb|serato|traktor):/.test(String(state.songListUUID || '').trim())
+    /^(desktop|usb|serato|traktor|engineDj):/.test(String(state.songListUUID || '').trim())
   const getRowKeyForState = (state: ISongsAreaPaneRuntimeState, song: ISongInfo) =>
     (isMixtapeViewForState(state) || isPlaylistEntryIdentityState(state)) && song.mixtapeItemId
       ? song.mixtapeItemId

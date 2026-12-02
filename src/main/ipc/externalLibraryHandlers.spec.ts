@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
+import { getTrackMetadata } from 'serato-connect'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -11,6 +12,14 @@ vi.mock('../services/externalLibrary/seratoCrateWriter', () => ({
   mutateSeratoCrate: vi.fn(async () => ({ addedCount: 1 }))
 }))
 import { mutateSeratoCrate } from '../services/externalLibrary/seratoCrateWriter'
+
+vi.mock('../services/externalLibrary/seratoPresence', () => ({
+  assertSeratoClosed: vi.fn(async () => {})
+}))
+vi.mock('../services/externalLibrary/desktopWaveformSource', () => ({
+  loadEngineExportOverview: vi.fn(),
+  desktopAudioPreview: vi.fn()
+}))
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -151,7 +160,7 @@ describe('Serato crate snapshot', () => {
     const request = { kind: 'serato', path: libraryPath, operation: 'create-playlist', name: 'Set' }
     await expect(
       handlers.get('external-library:check-write')?.(undefined, request)
-    ).rejects.toThrow('只支持读取')
+    ).rejects.toThrow('请先打开 Serato DJ 完成曲库初始化')
     const response = (await handlers.get('external-library:mutate')?.(undefined, request)) as {
       ok: boolean
     }
@@ -177,6 +186,49 @@ describe('Serato crate snapshot', () => {
     expect(mutateSeratoCrate).toHaveBeenCalledWith(
       expect.objectContaining({ operation: 'create-playlist', sourcePath })
     )
+  })
+
+  it('writes memory-only exports and preserves every source on a batch capacity failure', async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-serato-memory-'))
+    const sourcePath = path.join(tempDir, '_Serato_')
+    await fs.mkdir(path.join(sourcePath, 'Subcrates'), { recursive: true })
+    await fs.writeFile(path.join(sourcePath, 'Subcrates', '4444.crate'), 'with-track')
+    const files = ['a.wav', 'b.wav'].map((name) => path.join(tempDir, name))
+    const wave = Buffer.from(
+      'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==',
+      'base64'
+    )
+    for (const file of files) await fs.writeFile(file, wave)
+    registerExternalLibraryHandlers()
+    const write = handlers.get('external-library:mutate')!
+    const request = {
+      kind: 'serato',
+      path: sourcePath,
+      operation: 'write-tracks',
+      externalId: 'serato:4444',
+      trackPaths: files,
+      sourcePathsForRetention: files,
+      returnStoredPaths: true
+    }
+    const track = { storedPath: files[0], memoryCues: [{ sec: 0.75, comment: 'Verse' }] }
+    const overflow = {
+      storedPath: files[1],
+      memoryCues: Array.from({ length: 9 }, (_, i) => ({ sec: i }))
+    }
+    expect(await write(undefined, { ...request, trackMetadata: [track, overflow] })).toMatchObject({
+      ok: false,
+      summary: { errorMessage: expect.stringContaining('槽位已满') }
+    })
+    expect(mutateSeratoCrate).not.toHaveBeenCalled()
+    for (const file of files) expect(await fs.readFile(file)).toEqual(wave)
+    expect(await fs.readdir(tempDir)).toHaveLength(3)
+    expect(await write(undefined, { ...request, trackMetadata: [track] })).toMatchObject({
+      ok: true,
+      summary: { mappedMemoryCueCount: 1 }
+    })
+    expect((await getTrackMetadata(files[0]))?.markers?.cuePoints).toMatchObject([
+      { index: 0, position: 750, name: 'Verse' }
+    ])
   })
 
   it('reconciles source tracks from disk before a drop and rejects a stale source without writing', async () => {

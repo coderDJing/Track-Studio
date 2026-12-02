@@ -37,9 +37,7 @@ const emit = defineEmits<{
 const hasChildren = computed(
   () => Array.isArray(props.node.children) && props.node.children.length > 0
 )
-const isExpanded = computed(() =>
-  props.node.isFolder ? props.expandedIds.has(props.node.id) : false
-)
+const isExpanded = computed(() => props.expandedIds.has(props.node.id))
 const indentWidth = computed(() => `${Math.max(0, Number(props.depth) || 0) * 10}px`)
 const isSelected = computed(
   () =>
@@ -52,8 +50,18 @@ const dragApproach = computed(() =>
 )
 const isDragging = computed(() => props.dragSourceId === props.node.id)
 const canDrag = computed(
-  () => !props.node.isSmartPlaylist && !props.node.isAllTracks && !!props.node.name
+  () =>
+    !props.node.readOnly &&
+    !props.node.isSmartPlaylist &&
+    !props.node.isAllTracks &&
+    !!props.node.name
 )
+
+const togglePlaylistChildren = (event: MouseEvent) => {
+  if (!props.node.acceptsChildPlaylists || !hasChildren.value || props.interactionDisabled) return
+  event.stopPropagation()
+  emit('toggleFolder', props.node)
+}
 
 const handleClick = () => {
   if (props.interactionDisabled) return
@@ -138,9 +146,9 @@ const handleDragStart = (event: DragEvent) => {
       @drop.stop.prevent="emit('dropNode', $event, node)"
       @dragend.stop="emit('dragendNode', $event, node)"
     >
-      <div class="prefixIcon">
+      <div class="prefixIcon" @click="togglePlaylistChildren">
         <svg
-          v-if="node.isFolder && !isExpanded"
+          v-if="(node.isFolder || hasChildren) && !isExpanded"
           width="16"
           height="16"
           viewBox="0 0 16 16"
@@ -154,7 +162,7 @@ const handleDragStart = (event: DragEvent) => {
           />
         </svg>
         <svg
-          v-else-if="node.isFolder"
+          v-else-if="node.isFolder || hasChildren"
           width="16"
           height="16"
           viewBox="0 0 16 16"
@@ -177,7 +185,7 @@ const handleDragStart = (event: DragEvent) => {
       </div>
     </div>
 
-    <div v-if="node.isFolder && isExpanded && hasChildren">
+    <div v-if="isExpanded && hasChildren">
       <template v-for="child of node.children" :key="`${child.id}`">
         <RekordboxDesktopTargetTreeItem
           :node="child"

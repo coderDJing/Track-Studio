@@ -71,6 +71,7 @@
     "menuStatusReading": "读取中",
     "importArtistsSinglePlaylistConfirm": "将「{name}」中的艺人导入精选艺人列表？仅记录艺人名，不复制任何音频文件。",
     "importArtistsFolderConfirm": "将「{name}」及其下 {count} 个歌单中的艺人导入精选艺人列表？仅记录艺人名，不复制任何音频文件。",
+    "importArtistsCollectionConfirm": "将「{name}」全部曲目的艺人导入精选艺人列表？",
     "importArtistsWholeLibraryConfirm": "将「{name}」整库（共 {count} 个歌单）的艺人导入精选艺人列表？仅记录艺人名，不复制任何音频文件。",
     "importArtistsNoPlaylists": "没有找到包含曲目的歌单可供导入。",
     "importArtistsNoTracks": "所选曲目中没有找到艺人。",

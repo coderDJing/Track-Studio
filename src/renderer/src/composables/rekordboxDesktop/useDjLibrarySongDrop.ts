@@ -21,6 +21,7 @@ export const resolveDjLibrarySongDrop = (
   if (
     !source ||
     node.isFolder ||
+    node.readOnly ||
     node.isSmartPlaylist ||
     node.isAllTracks ||
     node.isHistory ||

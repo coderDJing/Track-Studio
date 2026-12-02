@@ -113,6 +113,9 @@ const availableLibraryActions = ({
       [{ menuName: 'playlist.showInLeftPane' }, { menuName: 'playlist.showInRightPane' }],
       [
         { menuName: 'rekordboxDesktop.menuCreatePlaylistFromPlaylist' },
+        { menuName: 'library.writeToSeratoPlaylist' },
+        { menuName: 'library.writeToTraktorPlaylist' },
+        { menuName: 'library.writeToEngineDjPlaylist' },
         { menuName: 'rekordboxXmlExport.menuExportPlaylist' }
       ],
       [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'playlist.batchRename' }],
@@ -128,6 +131,9 @@ const availableLibraryActions = ({
     [{ menuName: 'tracks.importTracks' }, { menuName: 'tracks.exportTracks' }],
     [
       { menuName: 'rekordboxDesktop.menuCreatePlaylistFromPlaylist' },
+      { menuName: 'library.writeToSeratoPlaylist' },
+      { menuName: 'library.writeToTraktorPlaylist' },
+      { menuName: 'library.writeToEngineDjPlaylist' },
       { menuName: 'rekordboxXmlExport.menuExportPlaylist' }
     ],
     [

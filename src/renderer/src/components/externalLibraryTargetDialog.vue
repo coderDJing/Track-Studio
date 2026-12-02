@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isSeratoV4SourcePath } from '@shared/externalLibrary'
+import { isExternalLibraryKind } from '@shared/externalLibrary'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -33,7 +35,7 @@ import type {
   ExternalLibraryPlaylistWriteTarget
 } from '@shared/externalLibrary'
 import type { IPioneerPlaylistTreeNode } from '../../../types/globals'
-import { t } from '@renderer/utils/translate'
+import { t, externalLibraryTextKey } from '@renderer/utils/translate'
 import './rekordboxDesktopTargetDialog.scss'
 
 const props = defineProps<{
@@ -80,14 +82,9 @@ const showFailure = (message: string) => {
   errorMessage.value = message
 }
 
-const isEditable = computed(() => props.kind === 'serato' || props.kind === 'traktor')
+const isEditable = computed(() => isExternalLibraryKind(props.kind))
 const sourceText = (key: string, values?: Record<string, unknown>) =>
-  t(
-    props.kind === 'traktor'
-      ? key.replaceAll('Serato', 'Traktor').replaceAll('serato', 'traktor')
-      : key,
-    values
-  )
+  t(externalLibraryTextKey(props.kind, key), values)
 
 const mutate = async (payload: Record<string, unknown>) =>
   (await window.electron.ipcRenderer.invoke('external-library:mutate', {
@@ -279,7 +276,15 @@ const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
 const openRootContextMenu = async (event: MouseEvent) => {
   if (!isEditable.value || writing.value) return
   const result = await rightClickMenu({
-    menuArr: [[{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }]],
+    menuArr: [
+      [
+        { menuName: 'library.createPlaylist' },
+        ...(props.kind === 'engineDj' ||
+        (props.kind === 'serato' && isSeratoV4SourcePath(props.sourcePath))
+          ? []
+          : [{ menuName: 'library.createFolder' }])
+      ]
+    ],
     clickEvent: event
   })
   if (result === 'cancel') return
@@ -288,13 +293,29 @@ const openRootContextMenu = async (event: MouseEvent) => {
 }
 
 const openNodeContextMenu = async (event: MouseEvent, node: IPioneerPlaylistTreeNode) => {
-  if (!isEditable.value || writing.value || node.isSmartPlaylist || !node.externalId) return
+  if (
+    !isEditable.value ||
+    writing.value ||
+    node.readOnly ||
+    node.isSmartPlaylist ||
+    !node.externalId
+  )
+    return
   const menuArr = node.isFolder
     ? [
-        [{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }],
+        [
+          { menuName: 'library.createPlaylist' },
+          ...(props.kind === 'engineDj' ||
+          (props.kind === 'serato' && isSeratoV4SourcePath(props.sourcePath))
+            ? []
+            : [{ menuName: 'library.createFolder' }])
+        ],
         [{ menuName: 'common.rename' }, { menuName: 'rekordboxDesktop.deleteFolderAction' }]
       ]
-    : [[{ menuName: 'common.rename' }, { menuName: 'playlist.deletePlaylist' }]]
+    : [
+        ...(node.acceptsChildPlaylists ? [[{ menuName: 'library.createPlaylist' }]] : []),
+        [{ menuName: 'common.rename' }, { menuName: 'playlist.deletePlaylist' }]
+      ]
   const result = await rightClickMenu({ menuArr, clickEvent: event })
   if (result === 'cancel') return
   if (result.menuName === 'library.createPlaylist') await openCreatePlaylistDialog(node.id)
@@ -346,8 +367,11 @@ const updateDragTarget = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
     rejectDrop(event)
     return
   }
-  const approach = calculateDragApproach(event.offsetY, node.isFolder)
-  if (approach === 'center' && !node.isFolder) {
+  const approach = calculateDragApproach(
+    event.offsetY,
+    node.isFolder || !!node.acceptsChildPlaylists
+  )
+  if (approach === 'center' && !node.isFolder && !node.acceptsChildPlaylists) {
     rejectDrop(event)
     return
   }
@@ -432,7 +456,8 @@ const toggleFolder = (node: IPioneerPlaylistTreeNode) => {
 }
 
 const selectPlaylist = (node: IPioneerPlaylistTreeNode) => {
-  if (!node.isFolder && !node.isSmartPlaylist && node.externalId) selectedId.value = String(node.id)
+  if (!node.readOnly && !node.isFolder && !node.isSmartPlaylist && node.externalId)
+    selectedId.value = String(node.id)
 }
 
 const confirm = () => {
@@ -510,11 +535,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
                 <div class="sectionHeader">
                   <div class="sectionTitle">
                     <span class="sectionAccent sectionAccent--all"></span
-                    ><span>{{
-                      props.kind === 'serato'
-                        ? t('library.externalWriteSeratoSection')
-                        : t('library.externalWriteTraktorSection')
-                    }}</span>
+                    ><span>{{ sourceText('library.externalWriteSeratoSection') }}</span>
                   </div>
                 </div>
                 <div

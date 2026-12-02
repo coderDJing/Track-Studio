@@ -186,6 +186,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
       : params.isExternalSource.value
         ? track.entryIndex + 1
         : track.entryIndex,
+    ...(track.coverPath ? { pioneerCoverPath: track.coverPath } : {}),
     ...(params.isExternalSource.value
       ? {
           externalLibraryKind: params.selectedExternalKind.value || null,

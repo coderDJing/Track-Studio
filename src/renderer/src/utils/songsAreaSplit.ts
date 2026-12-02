@@ -54,7 +54,7 @@ const buildPaneStateWithSongList = (
 })
 
 const isPanePlaylistUUID = (uuid: string) => {
-  if (/^(usb|desktop|serato|traktor):/.test(uuid)) return true
+  if (/^(usb|desktop|serato|traktor|engineDj):/.test(uuid)) return true
   const type = libraryUtils.getLibraryTreeByUUID(uuid)?.type
   return type === 'songList' || type === 'setList' || type === 'mixtapeList'
 }

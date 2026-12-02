@@ -68,6 +68,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
       'rekordboxXmlExport.menuExportPlaylist',
       'library.writeToSeratoPlaylist',
       'library.writeToTraktorPlaylist',
+      'library.writeToEngineDjPlaylist',
       'icloud.exportCloud'
     ),
     ...(searchItems.length > 1

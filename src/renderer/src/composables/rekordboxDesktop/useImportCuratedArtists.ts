@@ -1,11 +1,15 @@
+import { isExternalLibraryKind } from '@shared/externalLibrary'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import { CURATED_ARTIST_IMPORT_PROGRESS_ID } from '@shared/curatedArtistProgress'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
-import { loadRekordboxPlaylistTracks } from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
+import {
+  type DjPlaylistSourceKind,
+  loadRekordboxPlaylistTracks
+} from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
 import { flattenPlayableNodes } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
-import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '@shared/rekordboxSources'
+import type { RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
 
 type RunWithBusy = <T>(task: () => Promise<T>) => Promise<T>
@@ -44,7 +48,7 @@ interface ImportCuratedArtistsOptions {
   scope: 'node' | 'wholeLibrary'
   /** scope='node' 时必传：被右键的节点 */
   node?: IPioneerPlaylistTreeNode
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
   /** 整库导入时用于显示来源名 */
@@ -59,10 +63,17 @@ const loadSourceTree = async ({
   sourceRootPath,
   sourceLibraryType
 }: {
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
 }): Promise<IPioneerPlaylistTreeNode[]> => {
+  if (isExternalLibraryKind(sourceKind)) {
+    const result = await window.electron.ipcRenderer.invoke('external-library:load-tree', {
+      kind: sourceKind,
+      path: sourceRootPath
+    })
+    return result.treeNodes
+  }
   if (sourceKind === 'desktop') {
     const result = (await window.electron.ipcRenderer.invoke(
       buildRekordboxSourceChannel('desktop', 'load-tree')
@@ -95,7 +106,6 @@ export const importCuratedArtistsFromPioneerSource = async ({
   isBusy
 }: ImportCuratedArtistsOptions): Promise<void> => {
   if (isBusy()) return
-  if (sourceKind !== 'desktop' && sourceKind !== 'usb') return
 
   // 1. 确定要遍历的叶子播放列表集合
   let leafNodes: IPioneerPlaylistTreeNode[] = []
@@ -112,14 +122,15 @@ export const importCuratedArtistsFromPioneerSource = async ({
     })
     try {
       const tree = await loadSourceTree({ sourceKind, sourceRootPath, sourceLibraryType })
-      leafNodes = flattenPlayableNodes(tree)
+      const collection = isExternalLibraryKind(sourceKind) && tree.find((node) => node.isAllTracks)
+      leafNodes = collection ? [collection] : flattenPlayableNodes(tree)
       displayName = String(sourceName || '').trim()
     } finally {
       dismissImportProgress()
     }
   } else {
     if (!node) return
-    if (node.isSmartPlaylist) return
+    if (node.isSmartPlaylist && !node.canBrowseSmartPlaylist) return
     displayName = String(node.name || '').trim()
     if (node.isFolder) {
       isFolderScope = true
@@ -141,10 +152,15 @@ export const importCuratedArtistsFromPioneerSource = async ({
   // 2. 二次确认
   const confirmMessage =
     scope === 'wholeLibrary'
-      ? t('pioneer.importArtistsWholeLibraryConfirm', {
-          name: displayName || t('library.curated'),
-          count: leafNodes.length
-        })
+      ? t(
+          isExternalLibraryKind(sourceKind)
+            ? 'pioneer.importArtistsCollectionConfirm'
+            : 'pioneer.importArtistsWholeLibraryConfirm',
+          {
+            name: displayName || t('library.curated'),
+            count: leafNodes.length
+          }
+        )
       : isFolderScope
         ? t('pioneer.importArtistsFolderConfirm', {
             name: displayName,

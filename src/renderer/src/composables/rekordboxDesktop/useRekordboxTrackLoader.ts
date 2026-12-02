@@ -1,22 +1,29 @@
+import { isExternalLibraryKind, type ExternalLibraryKind } from '@shared/externalLibrary'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type { IPioneerPlaylistTrack } from '../../../../types/globals'
 
-/**
- * 加载单个播放列表的轨道，统一 desktop / usb 两种来源。
- * 从 usePioneerCopyToLibrary 抽出，供"复制到精选库"与"导入精选艺人"共用，避免重复。
- */
+export type DjPlaylistSourceKind = RekordboxSourceKind | ExternalLibraryKind
+
 export const loadRekordboxPlaylistTracks = async ({
   sourceKind,
   playlistId,
   sourceRootPath,
   sourceLibraryType
 }: {
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   playlistId: number
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
 }): Promise<{ tracks?: IPioneerPlaylistTrack[] }> => {
+  if (isExternalLibraryKind(sourceKind)) {
+    return window.electron.ipcRenderer.invoke('external-library:load-playlist-tracks', {
+      kind: sourceKind,
+      path: sourceRootPath,
+      playlistId,
+      fresh: true
+    })
+  }
   if (sourceKind === 'desktop') {
     return (await window.electron.ipcRenderer.invoke(
       buildRekordboxSourceChannel('desktop', 'load-playlist-tracks'),

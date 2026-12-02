@@ -220,6 +220,12 @@
       "summaryDangerDev": "Includes dev maintenance actions",
       "summaryDangerNormal": "Dangerous actions isolated",
       "openCloudSync": "Open Cloud Sync Settings"
+    },
+    "engineDjTrackStorageDir": {
+      "title": "Engine DJ track storage directory",
+      "hint": "When writing to Engine DJ, tracks are copied here before the Engine DJ playlist is updated.",
+      "chooseButton": "Choose directory",
+      "notConfigured": "Not configured"
     }
   }
 }

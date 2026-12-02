@@ -68,8 +68,7 @@ const findSeratoRoots = async (): Promise<string[]> => {
     )
   )
   const crateRoots = candidates.filter((_candidate, index) => available[index])
-  if (crateRoots.length) return crateRoots
-  return (await isSeratoV4Library(currentLibrary)) ? [currentLibrary] : []
+  return (await isSeratoV4Library(currentLibrary)) ? [currentLibrary, ...crateRoots] : crateRoots
 }
 
 const findTraktorCollections = async (): Promise<string[]> => {
@@ -110,10 +109,14 @@ const findTraktorCollections = async (): Promise<string[]> => {
   return uniquePaths(candidates.map((candidate) => candidate.filePath))
 }
 
+export const getEngineDesktopPath = () =>
+  path.join(app.getPath('music'), 'Engine Library', 'Database2', 'm.db')
+
 const probeSources = async (): Promise<ExternalLibrarySourceProbe[]> => {
-  const [seratoRoots, traktorCollections] = await Promise.all([
+  const [seratoRoots, traktorCollections, engineAvailable] = await Promise.all([
     findSeratoRoots(),
-    findTraktorCollections()
+    findTraktorCollections(),
+    pathExists(getEngineDesktopPath())
   ])
   return [
     ...(seratoRoots.length ? seratoRoots : ['']).map((sourcePath) => ({
@@ -129,7 +132,14 @@ const probeSources = async (): Promise<ExternalLibrarySourceProbe[]> => {
       sourceKey: sourcePath ? `traktor:${sourcePathKey(sourcePath)}` : 'traktor',
       sourcePath,
       displayName: 'Traktor'
-    }))
+    })),
+    {
+      kind: 'engineDj',
+      available: engineAvailable,
+      sourcePath: engineAvailable ? getEngineDesktopPath() : '',
+      sourceKey: engineAvailable ? 'engineDj:' + sourcePathKey(getEngineDesktopPath()) : 'engineDj',
+      displayName: 'Engine DJ'
+    }
   ]
 }
 

@@ -49,7 +49,8 @@ export const createDefaultMenuArr = (songListUUID: string): IMenu[][] => [
     { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
     { menuName: 'rekordboxXmlExport.menuExportSelectedTracks' },
     { menuName: 'library.writeToSeratoPlaylist' },
-    { menuName: 'library.writeToTraktorPlaylist' }
+    { menuName: 'library.writeToTraktorPlaylist' },
+    { menuName: 'library.writeToEngineDjPlaylist' }
   ],
   [
     ...createFilterCuratedTransferMenus(resolveLibraryTransferActionModeForSongList(songListUUID)),
@@ -152,7 +153,8 @@ export const createNeteaseStreamMenuArr = (
       { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
       { menuName: 'rekordboxXmlExport.menuExportSelectedTracks' },
       { menuName: 'library.writeToSeratoPlaylist' },
-      { menuName: 'library.writeToTraktorPlaylist' }
+      { menuName: 'library.writeToTraktorPlaylist' },
+      { menuName: 'library.writeToEngineDjPlaylist' }
     ],
     [
       ...createFilterCuratedTransferMenus('copy'),

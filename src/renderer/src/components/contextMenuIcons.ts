@@ -102,6 +102,7 @@ const actions: Partial<Record<string, keyof typeof shapes>> = {
   'rekordboxXmlExport.menuExportPlaylist': 'code',
   'library.writeToSeratoPlaylist': 'playlist',
   'library.writeToTraktorPlaylist': 'playlist',
+  'library.writeToEngineDjPlaylist': 'playlist',
   'library.removeCuratedArtistFavorite': 'star',
   'library.exportSetPackage': 'export',
   'library.importSetPackage': 'import',

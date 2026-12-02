@@ -26,7 +26,7 @@ export type SharedSongGridDefinition = {
   firstBeatMs?: number
   downbeatBeatOffset?: number
   timeBasisOffsetMs?: number
-  beatGridSource?: 'manual' | 'analysis' | 'rekordbox' | 'serato' | 'traktor'
+  beatGridSource?: 'manual' | 'analysis' | 'rekordbox' | 'serato' | 'traktor' | 'engineDj'
   beatGridMap?: SongBeatGridMapV2 | null
   beatGridAlgorithmVersion?: number
   /** 网格质量标记：只在网格有问题时出现。null 表示显式清掉旧的标记。 */

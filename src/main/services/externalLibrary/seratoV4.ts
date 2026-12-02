@@ -1,3 +1,6 @@
+import { withSeratoRootView } from './seratoRoot'
+import { isSeratoV4SourcePath } from '../../../shared/externalLibrary'
+export { isSeratoV4SourcePath }
 import { app } from 'electron'
 import Database from 'better-sqlite3'
 import fs from 'node:fs/promises'
@@ -48,12 +51,6 @@ export const getSeratoV4LibraryDir = () =>
         'Serato',
         'Library'
       )
-
-export const isSeratoV4SourcePath = (sourcePath: string) =>
-  path.basename(path.normalize(sourcePath)).toLowerCase() === 'library' &&
-  ['serato', '_serato_'].includes(
-    path.basename(path.dirname(path.normalize(sourcePath))).toLowerCase()
-  )
 
 export const isSeratoV4Library = async (sourcePath: string) => {
   if (!isSeratoV4SourcePath(sourcePath)) return false
@@ -251,12 +248,12 @@ export const readSeratoV4Library = async (libraryDir: string): Promise<ExternalL
       }
     })
 
-  return {
+  return withSeratoRootView({
     kind: 'serato',
     rootPath: path.dirname(libraryDir),
     libraryPath: libraryDir,
     tracks,
     playlists,
     warnings: []
-  }
+  })
 }

@@ -41,8 +41,20 @@ export const hydrateExternalLibraryTracksFromAnalysisCache = async (
       const track = hydrated[index]
       const filePath = String(track?.filePath || '').trim()
       if (!track || !filePath) continue
+      let stat
       try {
-        const stat = await fs.stat(filePath)
+        stat = await fs.stat(filePath)
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+        )
+          track.fileMissing = true
+        continue
+      }
+      track.fileMissing = !stat.isFile()
+      try {
         const cached = await LibraryCacheDb.loadExternalAnalysisCacheEntryByFilePath(filePath, {
           size: stat.size,
           mtimeMs: stat.mtimeMs

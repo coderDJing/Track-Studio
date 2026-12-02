@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { createSongBeatGridMapV2FromClips } from '../../../shared/songBeatGridMapV2'
 import { parseTraktorCollectionXml } from './traktor'
 import {
   mutateTraktorCollection,
@@ -220,6 +221,28 @@ describe('Traktor collection mutations', () => {
         rowKeys: [newRows[0].rowKey]
       })
     ).toThrow('已变化')
+  })
+
+  it('round trips the downbeat phase and a tempo change as native grid markers', () => {
+    const grid = createSongBeatGridMapV2FromClips(
+      [
+        { startSec: 0, anchorSec: 0.25, bpm: 120, downbeatBeatOffset: 1 },
+        { startSec: 4.75, anchorSec: 4.75, bpm: 150, downbeatBeatOffset: 0 }
+      ],
+      'manual'
+    )!
+    const file = '/Music/grid.wav'
+    const { xml } = mutate(fixture, {
+      operation: 'write-tracks',
+      externalId: parseTraktorCollectionXml(fixture).playlists[1].id,
+      trackPaths: [file],
+      trackMetadata: [{ storedPath: file, beatGridMap: grid }]
+    })
+    const result = parseTraktorCollectionXml(xml).tracks.find((t) => t.filePath === file)
+    expect(result?.cues).toMatchObject([
+      { kind: 'grid', positionMs: 750, bpm: 120 },
+      { kind: 'grid', positionMs: 4750, bpm: 150 }
+    ])
   })
 
   it('protects smartlists and rejects malformed NML', () => {

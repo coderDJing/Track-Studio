@@ -1,12 +1,15 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import type { IAudioMetadata } from 'music-metadata'
 import { mainFilePathKey } from '../../filePathComparison'
 import {
   getAllCrates,
   getLibraryTracks,
   getTrackMetadata,
+  parseBeatgrid,
   parseMarkers2FromGeob
 } from 'serato-connect'
+import { unpackSeratoMp4Tag } from './seratoMp4Tags'
 import { readSeratoCrateOrder } from './seratoCrateOrder'
 import { isSeratoV4SourcePath, readSeratoV4Library } from './seratoV4'
 import type {
@@ -189,29 +192,18 @@ const buildTrack = (
   cues: []
 })
 
-const readVorbisMarkers2 = (native: unknown) => {
-  if (!Array.isArray(native)) return undefined
-  const item = native.find(
-    (tag) =>
-      tag &&
-      typeof tag === 'object' &&
-      String((tag as { id?: unknown }).id || '').toUpperCase() === 'SERATO_MARKERS_V2'
-  ) as { value?: unknown } | undefined
-  const value = String(item?.value || '').replace(/\s/g, '')
-  if (!value) return undefined
-  try {
-    const decoded = Buffer.from(value, 'base64')
-    const markerName = Buffer.from('Serato Markers2', 'ascii')
-    const markerOffset = decoded.indexOf(markerName)
-    if (markerOffset < 0) return undefined
-    let dataOffset = markerOffset + markerName.length
-    if (decoded[dataOffset] === 0) dataOffset += 1
-    return parseMarkers2FromGeob(decoded.subarray(dataOffset))
-  } catch {
-    return undefined
-  }
-}
+const toCueColor = ({ r, g, b }: { r: number; g: number; b: number }) =>
+  '#' + Buffer.from([r, g, b]).toString('hex')
 
+const vorbisPayload = (native: unknown, field: string, name: string) => {
+  if (!Array.isArray(native)) return undefined
+  const tag = native.find((t) => typeof t?.id === 'string' && t.id.toUpperCase() === field)
+  if (typeof tag?.value !== 'string') return undefined
+  const data = Buffer.from(tag.value, 'base64')
+  const header = Buffer.from('application/octet-stream\0\0' + name + '\0', 'ascii')
+  if (data.subarray(0, header.length).equals(header)) return data.subarray(header.length)
+  return undefined
+}
 export const hydrateSeratoTracks = async (
   sourceTracks: ExternalLibraryTrack[]
 ): Promise<{ tracks: ExternalLibraryTrack[]; warnings: string[] }> => {
@@ -235,8 +227,9 @@ export const hydrateSeratoTracks = async (
       track.missing = true
       return
     }
+    let audioMetadata: IAudioMetadata | undefined
     try {
-      const audioMetadata = await musicMetadata.parseFile(track.filePath, {
+      audioMetadata = await musicMetadata.parseFile(track.filePath, {
         skipCovers: true,
         includeChapters: false,
         duration: true
@@ -254,24 +247,53 @@ export const hydrateSeratoTracks = async (
     }
     try {
       const metadata = await getTrackMetadata(track.filePath)
-      const fileMetadata = await musicMetadata.parseFile(track.filePath, {
-        skipCovers: true,
-        includeChapters: false,
-        duration: false
-      })
+      const native = audioMetadata?.native ?? {}
+      const id3 = native['ID3v2.4'] ?? native['ID3v2.3'] ?? []
+      const payload = (field: string, name: string) => {
+        const tag = id3.find(
+          (t) =>
+            t.id === 'GEOB' &&
+            typeof t.value === 'object' &&
+            t.value !== null &&
+            'description' in t.value &&
+            t.value.description === name
+        )
+        const value = tag?.value
+        if (
+          value &&
+          typeof value === 'object' &&
+          'data' in value &&
+          value.data instanceof Uint8Array
+        )
+          return Buffer.from(value.data)
+        const mp4Key = {
+          'Serato Markers2': 'markersv2',
+          'Serato BeatGrid': 'beatgrid',
+          'Serato Overview': 'overview'
+        }[name]
+        const mp4 = native.iTunes?.find((item) => item.id === '----:com.serato.dj:' + mp4Key)
+        if (typeof mp4?.value === 'string') return unpackSeratoMp4Tag(mp4.value, name)
+        return vorbisPayload(native.vorbis, field, name)
+      }
+      const markerBytes = payload('SERATO_MARKERS_V2', 'Serato Markers2')
+      const gridBytes = payload('SERATO_BEATGRID', 'Serato BeatGrid')
+      const overview = payload('SERATO_OVERVIEW', 'Serato Overview') ?? metadata?.overview
       const parsedMarkers =
         metadata?.markers &&
         (metadata.markers.cuePoints.length > 0 || metadata.markers.loops.length > 0)
           ? metadata.markers
-          : readVorbisMarkers2(fileMetadata.native?.vorbis)
-      if (!metadata && !parsedMarkers) return
+          : markerBytes
+            ? parseMarkers2FromGeob(markerBytes)
+            : undefined
+      if (!metadata && !parsedMarkers && !gridBytes && !overview) return
       const metadataCues: ExternalLibraryCue[] = []
       for (const cue of parsedMarkers?.cuePoints || []) {
         metadataCues.push({
           kind: 'hotCue',
           positionMs: cue.position,
           slot: cue.index,
-          name: cue.name
+          name: cue.name,
+          color: toCueColor(cue.color)
         })
       }
       for (const loop of parsedMarkers?.loops || []) {
@@ -279,11 +301,15 @@ export const hydrateSeratoTracks = async (
           kind: 'loop',
           positionMs: loop.startPosition,
           endPositionMs: loop.endPosition,
-          slot: loop.index,
-          name: loop.name
+          slot: parsedMarkers?.cuePoints.some((cue) => cue.index === loop.index)
+            ? undefined
+            : loop.index,
+          name: loop.name,
+          color: toCueColor(loop.color)
         })
       }
-      const beatgridMarkers = metadata?.beatgrid?.markers || []
+      const beatgridMarkers =
+        (gridBytes ? parseBeatgrid(gridBytes) : metadata?.beatgrid)?.markers || []
       let beatOrdinal = 0
       for (let index = 0; index < beatgridMarkers.length; index += 1) {
         const marker = beatgridMarkers[index]
@@ -306,8 +332,8 @@ export const hydrateSeratoTracks = async (
       if (metadata?.autotags?.bpm && Number.isFinite(metadata.autotags.bpm)) {
         track.bpm = metadata.autotags.bpm
       }
-      if (metadata?.overview instanceof Uint8Array && metadata.overview.length > 2) {
-        track.waveformOverview = new Uint8Array(metadata.overview)
+      if (overview instanceof Uint8Array && overview.length > 2) {
+        track.waveformOverview = new Uint8Array(overview)
       }
     } catch {
       failedCount += 1

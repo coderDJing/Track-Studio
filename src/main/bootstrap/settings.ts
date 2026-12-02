@@ -141,6 +141,7 @@ const defaultSettings = {
   showPlaylistTrackCount: true,
   rekordboxDesktopTrackStorageDir: '',
   seratoTrackStorageDir: '',
+  engineDjTrackStorageDir: '',
   traktorTrackStorageDir: '',
   nextCheckUpdateTime: '',
   enableErrorReport: true,

@@ -28,7 +28,8 @@ const isSource = (value: unknown): value is SongBeatGridV2Source =>
   value === 'manual' ||
   value === 'rekordbox' ||
   value === 'serato' ||
-  value === 'traktor'
+  value === 'traktor' ||
+  value === 'engineDj'
 
 const validateRawMap = (
   value: unknown

@@ -45,7 +45,12 @@ export function usePioneerPlaylistPaneNavigation(params: {
     return result
   }
   const selectPlaylist = (node: IPioneerPlaylistTreeNode) => {
-    if (params.shouldSuppressClick() || params.isBusy() || node.isFolder || node.isSmartPlaylist)
+    if (
+      params.shouldSuppressClick() ||
+      params.isBusy() ||
+      node.isFolder ||
+      (node.isSmartPlaylist && !node.canBrowseSmartPlaylist)
+    )
       return
     openDjPlaylist(runtime, node.id)
     if (params.isEditable() && runtime.pioneerDeviceLibrary.selectedPlaylistId === node.id) {

@@ -4,10 +4,8 @@ import { v4 as uuidV4 } from 'uuid'
 import confirm from '@renderer/components/confirmDialog'
 import scanNewSongDialog from '@renderer/components/scanNewSongDialog'
 import exportDialog from '@renderer/components/exportDialog'
-import {
-  openRekordboxDesktopPlaylistForPlaylist,
-  openRekordboxDesktopPlaylistForSelectedTracks
-} from '@renderer/utils/rekordboxDesktopPlaylist'
+import { handleDjPlaylistExport } from './handleDjPlaylistExport'
+import { externalDjWriteMenuKind } from '@shared/externalLibrary'
 import { t } from '@renderer/utils/translate'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { createMissingAnalysisScanProgress } from '@renderer/utils/missingAnalysisScanProgress'
@@ -600,99 +598,19 @@ export function useLibraryContextMenu({
         })
         break
       }
+      case 'library.writeToSeratoPlaylist':
+      case 'library.writeToTraktorPlaylist':
+      case 'library.writeToEngineDjPlaylist':
       case 'rekordboxDesktop.menuCreatePlaylistFromPlaylist': {
-        if (runtime.isProgressing) {
-          await confirmTaskBusy()
-          return
-        }
-        const currentDirData = getDirData()
-        const playlistName = String(currentDirData?.dirName || '').trim()
-        if (currentDirData?.type === 'setList' || props.libraryName === 'SetLibrary') {
-          runtime.isProgressing = true
-          try {
-            const tracks = await loadSetPlaylistSongs(props.uuid)
-            if (!tracks.length) {
-              await confirm({
-                title: t('rekordboxDesktop.failureTitle'),
-                content: [t('rekordboxDesktop.noTracksToImport')],
-                confirmShow: false
-              })
-              return
-            }
-            const summary = await openRekordboxDesktopPlaylistForSelectedTracks({
-              tracks,
-              songListUUID: props.uuid,
-              playlistName
-            })
-            if (summary?.removedSetItemIds?.length) {
-              const removedSetItemIds = summary.removedSetItemIds
-              emitter.emit('songsRemoved', {
-                listUUID: props.uuid,
-                itemIds: removedSetItemIds
-              })
-              if (runtime.playingData.playingSongListUUID === props.uuid) {
-                const removedIdSet = new Set(removedSetItemIds)
-                runtime.playingData.playingSongListData =
-                  runtime.playingData.playingSongListData.filter(
-                    (item) => !removedIdSet.has(item.setItemId || '')
-                  )
-                if (
-                  runtime.playingData.playingSong?.setItemId &&
-                  removedIdSet.has(runtime.playingData.playingSong.setItemId)
-                ) {
-                  runtime.playingData.playingSong = null
-                }
-              }
-              if (runtime.setting.showPlaylistTrackCount) {
-                trackCount.value = Math.max(
-                  0,
-                  Number(trackCount.value || 0) - removedSetItemIds.length
-                )
-              }
-              try {
-                emitter.emit('playlistContentChanged', { uuids: [props.uuid] })
-              } catch {}
-            }
-          } finally {
-            runtime.isProgressing = false
-          }
-          break
-        }
-        const songListPath = libraryUtils.findDirPathByUuid(props.uuid)
-        runtime.isProgressing = true
-        try {
-          const summary = await openRekordboxDesktopPlaylistForPlaylist({
-            songListUUID: props.uuid,
-            songListPath,
-            playlistName,
-            deletePayload: {
-              songListPath
-            }
-          })
-          if (summary?.removedSourceFilePaths?.length) {
-            const removedAll = summary.removedSourceFilePaths.length >= summary.trackCount
-            if (!removedAll) {
-              try {
-                emitter.emit('playlistContentChanged', { uuids: [props.uuid] })
-              } catch {}
-              break
-            }
-            clearSongsAreaPaneBySongListUUID(runtime, props.uuid)
-            if (runtime.playingData.playingSongListUUID === props.uuid) {
-              runtime.playingData.playingSongListUUID = ''
-              runtime.playingData.playingSongListData = []
-              runtime.playingData.playingSong = null
-            }
-            if (runtime.setting.showPlaylistTrackCount) {
-              trackCount.value = 0
-            }
-            try {
-              emitter.emit('playlistContentChanged', { uuids: [props.uuid] })
-            } catch {}
-          }
-        } finally {
-          runtime.isProgressing = false
-        }
+        await handleDjPlaylistExport({
+          kind: externalDjWriteMenuKind(result.menuName),
+          getDirData,
+          runtime,
+          props,
+          emitter,
+          trackCount,
+          confirmTaskBusy
+        })
         break
       }
       case 'playlist.autoMix': {

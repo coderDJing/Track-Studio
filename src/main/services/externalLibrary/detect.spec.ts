@@ -45,6 +45,17 @@ describe('external library source probe', () => {
     }
   )
 
+  it('detects Engine DJ from the desktop music folder', async () => {
+    const file = path.resolve('test-source-probe/music/Engine Library/Database2/m.db')
+    vi.mocked(fs.access).mockImplementation(async (target) => {
+      if (String(target) !== file) throw new Error('absent')
+    })
+    expect((await probeExternalLibraries()).find((p) => p.kind === 'engineDj')).toMatchObject({
+      available: true,
+      sourcePath: file
+    })
+  })
+
   it('uses Traktor RootDirectory from the app configuration', async () => {
     const root = path.resolve('test-source-probe/custom-traktor')
     vi.mocked(readTraktorConfiguredRoots).mockResolvedValue([root])
@@ -55,18 +66,20 @@ describe('external library source probe', () => {
     expect(traktor?.sourcePath).toBe(path.join(root, 'collection.nml'))
   })
 
-  it('keeps the writable crate source when Serato 4 also has a database', async () => {
+  it('lists the current desktop library first and retains independent legacy sources', async () => {
     const musicRoot = path.resolve('test-source-probe/music/_Serato_')
     vi.mocked(fs.access).mockImplementation(async (target) => {
       if (String(target) !== path.join(musicRoot, 'Subcrates')) throw new Error('absent')
     })
     vi.mocked(isSeratoV4Library).mockResolvedValue(true)
-    const serato = (await probeExternalLibraries()).find((probe) => probe.kind === 'serato')
-    expect(serato?.sourcePath).toBe(musicRoot)
-    expect(isSeratoV4Library).not.toHaveBeenCalled()
+    const serato = (await probeExternalLibraries()).filter((probe) => probe.kind === 'serato')
+    expect(serato.map((p) => p.sourcePath)).toEqual([
+      path.resolve('test-source-probe/serato-v4/Library'),
+      musicRoot
+    ])
   })
 
-  it('uses the Serato 4 database only when no crate source exists', async () => {
+  it('finds the Serato 4 database with no legacy source', async () => {
     vi.mocked(fs.access).mockRejectedValue(new Error('absent'))
     vi.mocked(isSeratoV4Library).mockResolvedValue(true)
     const serato = (await probeExternalLibraries()).find((probe) => probe.kind === 'serato')

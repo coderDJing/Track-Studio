@@ -62,7 +62,8 @@ export const mergeHorizontalBrowseSongWithSharedGrid = (
   const preserveNativeGrid =
     (currentGrid?.source === 'rekordbox' ||
       currentGrid?.source === 'serato' ||
-      currentGrid?.source === 'traktor') &&
+      currentGrid?.source === 'traktor' ||
+      currentGrid?.source === 'engineDj') &&
     incomingGrid?.source !== 'manual' &&
     payload.externalBeatGridPreference !== 'frkb-manual'
   if (

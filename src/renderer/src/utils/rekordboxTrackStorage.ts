@@ -36,38 +36,23 @@ export const copyTracksToStorage = async (params: {
     }
   )) as RekordboxDesktopCopyTracksToStorageResponse
 
-export const ensureSeratoTrackStorageDirConfigured = async () => {
+export const ensureExternalTrackStorageDirConfigured = async (
+  kind: 'serato' | 'traktor' | 'engineDj',
+  validate?: (dir: string) => Promise<boolean>
+) => {
   const runtime = useRuntimeStore()
-  const current = String(runtime.setting.seratoTrackStorageDir || '').trim()
-  if (current) return current
-
-  const result = await rekordboxDesktopStorageDirDialog({ storageKind: 'serato' })
-  if (result === 'cancel') return ''
-  const nextDir = String(result || '').trim()
-  if (!nextDir) return ''
-
-  runtime.setting.seratoTrackStorageDir = nextDir
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
-  return nextDir
-}
-
-export const ensureTraktorTrackStorageDirConfigured = async () => {
-  const runtime = useRuntimeStore()
-  const current = String(runtime.setting.traktorTrackStorageDir || '').trim()
-  if (current) return current
-
-  const result = await rekordboxDesktopStorageDirDialog({ storageKind: 'traktor' })
-  if (result === 'cancel') return ''
-  const nextDir = String(result || '').trim()
-  if (!nextDir) return ''
-
-  runtime.setting.traktorTrackStorageDir = nextDir
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
-  return nextDir
+  const key = `${kind}TrackStorageDir` as const
+  const current = String(runtime.setting[key] || '').trim()
+  if (current && (!validate || (await validate(current)))) return current
+  for (;;) {
+    const dir = await rekordboxDesktopStorageDirDialog({ storageKind: kind })
+    if (dir === 'cancel' || !dir.trim()) return ''
+    if (validate && !(await validate(dir.trim()))) continue
+    runtime.setting[key] = dir.trim()
+    await window.electron.ipcRenderer.invoke(
+      'setSetting',
+      JSON.parse(JSON.stringify(runtime.setting))
+    )
+    return runtime.setting[key]
+  }
 }

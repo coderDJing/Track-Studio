@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { loadExternalLibraryOverviews } from '@renderer/utils/externalLibraryWaveform'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -73,7 +74,7 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 const compactVisualData = ref<WaveformGlobalOverviewData | null>(null)
 const pioneerPreviewData = ref<IPioneerPreviewWaveformData | null>(null)
 const seratoOverviewData = ref<SeratoWaveformOverviewData | null>(null)
-const traktorOverviewData = ref<WaveformListPreviewData | null>(null)
+const externalOverviewData = ref<WaveformListPreviewData | null>(null)
 const scrubbing = ref(false)
 const trackWidth = ref(0)
 
@@ -471,8 +472,8 @@ const drawWaveform = () => {
     return
   }
 
-  if (traktorOverviewData.value) {
-    drawSongListCompactVisualWaveform(ctx, width, height, traktorOverviewData.value, {
+  if (externalOverviewData.value) {
+    drawSongListCompactVisualWaveform(ctx, width, height, externalOverviewData.value, {
       isHalf: useHalfWaveform(),
       playedPercent: 0,
       progressColor: 'transparent',
@@ -504,7 +505,7 @@ const loadWaveform = async () => {
   compactVisualData.value = null
   pioneerPreviewData.value = null
   seratoOverviewData.value = null
-  traktorOverviewData.value = null
+  externalOverviewData.value = null
   clearCanvas()
 
   const filePath = String(currentSong?.filePath || '').trim()
@@ -515,7 +516,7 @@ const loadWaveform = async () => {
     rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
     sourceKind: runtime.pioneerDeviceLibrary.selectedSourceKind || undefined
   })
-  if (externalKind === 'serato' || externalKind === 'traktor' || externalWaveformSource) {
+  if (externalKind || externalWaveformSource) {
     const manualOverview = await loadWaveformGlobalOverviewData(filePath, undefined, true).catch(
       () => null
     )
@@ -526,7 +527,7 @@ const loadWaveform = async () => {
       return
     }
   }
-  if (externalKind === 'serato' || externalKind === 'traktor') {
+  if (externalKind) {
     const sourcePath = String(
       currentSong?.externalWaveformRootPath ||
         (runtime.externalDjLibrary.selectedKind === externalKind
@@ -535,26 +536,11 @@ const loadWaveform = async () => {
         ''
     ).trim()
     if (sourcePath) {
-      try {
-        const response = (await window.electron.ipcRenderer.invoke(
-          'external-library:load-waveform-overviews',
-          { kind: externalKind, path: sourcePath, filePaths: [filePath] }
-        )) as {
-          items?: Array<{
-            filePath: string
-            data: SeratoWaveformOverviewData | WaveformListPreviewData | null
-          }>
-        }
-        if (currentToken !== loadToken) return
-        const data = response?.items?.[0]?.data
-        if (externalKind === 'serato' && data && 'pixels' in data) {
-          seratoOverviewData.value = data
-        } else if (externalKind === 'traktor' && data && 'surfaceKind' in data) {
-          traktorOverviewData.value = data
-        }
-      } catch (error) {
-        console.error('[external-library-waveform-overview] load failed', error)
-      }
+      const entries = await loadExternalLibraryOverviews(externalKind, sourcePath, [filePath])
+      if (currentToken !== loadToken) return
+      const entry = entries.get(filePath)
+      if (entry?.kind === 'serato') seratoOverviewData.value = entry.data
+      if (entry?.kind === 'compactVisual') externalOverviewData.value = entry.data
     }
     drawWaveform()
     return
@@ -629,7 +615,7 @@ watch(
       displayWaveformData.value ||
       pioneerPreviewData.value ||
       seratoOverviewData.value ||
-      traktorOverviewData.value
+      externalOverviewData.value
     )
       return
     drawWaveform()
@@ -662,7 +648,7 @@ const handleSongWaveformUpdated = (_event: unknown, payload: { filePath?: string
         compactVisualData.value = manualOverview
         pioneerPreviewData.value = null
         seratoOverviewData.value = null
-        traktorOverviewData.value = null
+        externalOverviewData.value = null
         drawWaveform()
       })
       .catch(() => undefined)

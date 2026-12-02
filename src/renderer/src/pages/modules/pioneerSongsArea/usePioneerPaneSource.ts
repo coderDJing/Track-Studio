@@ -18,13 +18,11 @@ export function usePioneerPaneSource(state: ISongsAreaPaneRuntimeState) {
   const selectedSourceName = computed(
     () =>
       browser.value.selectedSourceName ||
-      (isTraktorSource.value
-        ? t('library.traktorLibrary')
-        : isSeratoSource.value
-          ? t('library.seratoLibrary')
-          : isDesktopSource.value
-            ? t('pioneer.desktopLibraryName')
-            : 'Pioneer USB')
+      (selectedExternalKind.value
+        ? t(`library.${selectedExternalKind.value}Library`)
+        : isDesktopSource.value
+          ? t('pioneer.desktopLibraryName')
+          : 'Pioneer USB')
   )
   const selectedPlaylistId = computed(() => browser.value.selectedPlaylistId)
   const selectedSourceRootPath = computed(() => browser.value.selectedSourceRootPath)

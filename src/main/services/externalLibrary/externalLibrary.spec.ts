@@ -83,7 +83,7 @@ describe('Serato external library parser', () => {
 })
 
 describe('Traktor external library parser', () => {
-  it('hides unevaluated smartlists while preserving ordinary playlists with the same names', () => {
+  it('resolves persisted smartlist rules and preserves same-name ordinary playlists', () => {
     const xml = `<NML VERSION="20"><COLLECTION ENTRIES="0"/><PLAYLISTS>
       <NODE TYPE="FOLDER" NAME="$ROOT"><SUBNODES COUNT="4">
         <NODE TYPE="SMARTLIST" NAME="Played in this session">
@@ -111,9 +111,33 @@ describe('Traktor external library parser', () => {
     }
     expect(snapshot.playlists.filter((playlist) => playlist.isSmartPlaylist)).toHaveLength(3)
     const { treeNodes } = buildExternalLibraryBrowserTree(snapshot)
-    expect(treeNodes.map((node) => node.name)).toEqual(['全部曲目', 'Sets', 'Recently added'])
-    expect(treeNodes[1].children?.map((node) => node.name)).toEqual(['4444'])
-    expect(treeNodes[2].isSmartPlaylist).toBe(false)
+    expect(treeNodes.map((node) => node.name)).toEqual([
+      '全部曲目',
+      'Recently added',
+      'Sets',
+      'Recently added'
+    ])
+    expect(treeNodes[2].children?.map((node) => node.name)).toEqual(['Top rated tracks', '4444'])
+    expect(treeNodes[3].isSmartPlaylist).toBe(false)
+  })
+
+  it('evaluates Traktor compound text rules and keeps smartlist UUIDs stable', () => {
+    const entries = ['House Good', 'House Meh', 'Minimal']
+      .map(
+        (comment, i) =>
+          `<ENTRY TITLE="Song ${i}"><LOCATION DIR="/:Audio/:" FILE="song${i}.wav"/><INFO COMMENT="${comment}"/></ENTRY>`
+      )
+      .join('')
+    const xml = `<NML><COLLECTION>${entries}</COLLECTION><PLAYLISTS><NODE TYPE="FOLDER" NAME="$ROOT"><SUBNODES><NODE TYPE="SMARTLIST" NAME="House">
+      <SMARTLIST UUID="smart-uuid"><SEARCH_EXPRESSION VERSION="1" QUERY="$COMMENT % &quot;House&quot; &amp; $COMMENT !% &quot;Meh&quot;"/></SMARTLIST>
+      </NODE></SUBNODES></NODE></PLAYLISTS></NML>`
+    const snapshot = __traktorTestUtils.parseTraktorCollectionXml(xml)
+    expect(snapshot.playlists[0]).toMatchObject({
+      id: 'traktor-playlist:SMART-UUID',
+      isSmartPlaylist: true,
+      smartRulesSupported: true,
+      trackIds: [snapshot.tracks[0].id]
+    })
   })
 
   it('keeps a playlist numeric ID when another playlist changes its order', () => {

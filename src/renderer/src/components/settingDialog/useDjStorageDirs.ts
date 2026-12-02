@@ -15,6 +15,10 @@ export const useDjStorageDirs = (runtime: SettingDialogRuntimeStore, persist: Se
     () =>
       runtime.setting.traktorTrackStorageDir || t('settings.traktorTrackStorageDir.notConfigured')
   )
+  const engineDjText = computed(
+    () =>
+      runtime.setting.engineDjTrackStorageDir || t('settings.engineDjTrackStorageDir.notConfigured')
+  )
 
   const chooseFolder = async () => {
     const folderPath = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
@@ -43,13 +47,21 @@ export const useDjStorageDirs = (runtime: SettingDialogRuntimeStore, persist: Se
     runtime.setting.traktorTrackStorageDir = path
     await persist('traktorTrackStorageDir')
   }
+  const chooseEngineDj = async () => {
+    const path = await chooseFolder()
+    if (!path) return
+    runtime.setting.engineDjTrackStorageDir = path
+    await persist('engineDjTrackStorageDir')
+  }
 
   return {
     rekordboxDesktopTrackStorageDirText: rekordboxText,
     seratoTrackStorageDirText: seratoText,
     traktorTrackStorageDirText: traktorText,
+    engineDjTrackStorageDirText: engineDjText,
     chooseRekordboxDesktopTrackStorageDir: chooseRekordbox,
     chooseSeratoTrackStorageDir: chooseSerato,
+    chooseEngineDjTrackStorageDir: chooseEngineDj,
     chooseTraktorTrackStorageDir: chooseTraktor
   }
 }

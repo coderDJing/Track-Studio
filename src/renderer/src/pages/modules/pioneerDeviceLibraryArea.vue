@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { usePioneerUsbPlaylistDrop } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaylistDrop'
+import { isSeratoV4SourcePath } from '@shared/externalLibrary'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -15,7 +16,7 @@ import {
   clearRekordboxSourceCachesByKind,
   setCachedRekordboxSourceTree
 } from '@renderer/utils/rekordboxLibraryCache'
-import { t } from '@renderer/utils/translate'
+import { t, externalLibraryTextKey } from '@renderer/utils/translate'
 import { usePioneerUsbPlaylistDelete } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaylistDelete'
 import emitter from '@renderer/utils/mitt'
 import { usePioneerPlaylistPaneNavigation } from './pioneerSongsArea/usePioneerPlaylistPaneNavigation'
@@ -39,7 +40,7 @@ import {
   sanitizeNodeName
 } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
 import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
-import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '@shared/rekordboxSources'
+import type { RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type {
   RekordboxDesktopCreateEmptyPlaylistResponse,
   RekordboxDesktopCreateFolderResponse,
@@ -80,21 +81,28 @@ const isSeratoSource = computed(
 const isTraktorSource = computed(
   () => isExternalSource.value && runtime.externalDjLibrary.selectedKind === 'traktor'
 )
+const isEngineDjSource = computed(
+  () => isExternalSource.value && runtime.externalDjLibrary.selectedKind === 'engineDj'
+)
 const isEditableSource = computed(() => isDesktopSource.value || isExternalSource.value)
+const usesNestedPlaylists = computed(
+  () =>
+    isEngineDjSource.value ||
+    (isSeratoSource.value && isSeratoV4SourcePath(runtime.externalDjLibrary.selectedSourcePath))
+)
 const sourceText = (rekordboxKey: string, seratoKey: string, values?: Record<string, unknown>) =>
   t(
     !isExternalSource.value
       ? rekordboxKey
-      : runtime.externalDjLibrary.selectedKind === 'traktor'
-        ? seratoKey.replaceAll('Serato', 'Traktor').replaceAll('serato', 'traktor')
-        : seratoKey,
+      : externalLibraryTextKey(runtime.externalDjLibrary.selectedKind, seratoKey),
     values
   )
-const isCopyableSource = computed(
-  () =>
-    runtime.pioneerDeviceLibrary.selectedSourceKind === 'desktop' ||
-    runtime.pioneerDeviceLibrary.selectedSourceKind === 'usb'
+const playlistSourceKind = computed(() =>
+  isExternalSource.value
+    ? runtime.externalDjLibrary.selectedKind
+    : runtime.pioneerDeviceLibrary.selectedSourceKind
 )
+const isCopyableSource = computed(() => !!playlistSourceKind.value)
 const renameMenuKey = 'common.rename'
 const deleteFolderMenuKey = 'rekordboxDesktop.deleteFolderAction'
 const deletePlaylistMenuKey = 'playlist.deletePlaylist'
@@ -104,6 +112,7 @@ const title = computed(() => {
     return runtime.pioneerDeviceLibrary.selectedSourceName
   }
   if (isTraktorSource.value) return t('library.traktorLibrary')
+  if (isEngineDjSource.value) return t('library.engineDjLibrary')
   if (isSeratoSource.value) return t('library.seratoLibrary')
   return isDesktopSource.value ? t('pioneer.desktopLibraryName') : 'Pioneer USB'
 })
@@ -278,6 +287,7 @@ const statusText = computed(() => {
   if (runtime.pioneerDeviceLibrary.loading) {
     if (isSeratoSource.value) return t('library.seratoLoadingPlaylistTree')
     if (isTraktorSource.value) return t('library.traktorLoadingPlaylistTree')
+    if (isEngineDjSource.value) return t('library.engineDjLoadingPlaylistTree')
     if (isExternalSource.value) return t('library.externalLibraryLoadingTree')
     return isDesktopSource.value
       ? t('rekordboxDesktop.loadingPlaylistTree')
@@ -288,6 +298,7 @@ const statusText = computed(() => {
   }
   if (isSeratoSource.value) return t('library.seratoEmptyPlaylistTree')
   if (isTraktorSource.value) return t('library.traktorEmptyPlaylistTree')
+  if (isEngineDjSource.value) return t('library.engineDjEmptyPlaylistTree')
   if (isExternalSource.value) return t('library.externalLibraryEmptyTree')
   return isDesktopSource.value
     ? t('rekordboxDesktop.emptyPlaylistTree')
@@ -559,7 +570,7 @@ const {
 const toggleFolder = (node: IPioneerPlaylistTreeNode) => {
   if (shouldSuppressClick()) return
   if (dialogWriting.value) return
-  if (!node.isFolder) return
+  if (!node.isFolder && !node.acceptsChildPlaylists) return
   const next = new Set(expandedFolderIds.value)
   if (next.has(node.id)) next.delete(node.id)
   else next.add(node.id)
@@ -601,7 +612,12 @@ const contextmenuEvent = async (event: MouseEvent) => {
   if (!isEditableSource.value) return
 
   const result = await rightClickMenu({
-    menuArr: [[{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }]],
+    menuArr: [
+      [
+        { menuName: 'library.createPlaylist' },
+        ...(usesNestedPlaylists.value ? [] : [{ menuName: 'library.createFolder' }])
+      ]
+    ],
     clickEvent: event
   })
   if (result === 'cancel') return
@@ -615,9 +631,6 @@ const contextmenuEvent = async (event: MouseEvent) => {
   }
 }
 
-const normalizeSourceKind = (value: unknown): RekordboxSourceKind | '' =>
-  value === 'desktop' || value === 'usb' ? value : ''
-
 const normalizeSourceLibraryType = (value: unknown): RekordboxSourceLibraryType | '' =>
   value === 'deviceLibrary' ||
   value === 'oneLibrary' ||
@@ -627,7 +640,7 @@ const normalizeSourceLibraryType = (value: unknown): RekordboxSourceLibraryType 
     : ''
 
 const openSimilarTracksForRekordboxNodes = async (nodes: IPioneerPlaylistTreeNode[]) => {
-  const sourceKind = normalizeSourceKind(runtime.pioneerDeviceLibrary.selectedSourceKind)
+  const sourceKind = playlistSourceKind.value
   if (!sourceKind) return
   const sourceLibraryType = normalizeSourceLibraryType(
     runtime.pioneerDeviceLibrary.selectedLibraryType
@@ -658,8 +671,8 @@ const copyPlaylistToLibrary = async (
   node: IPioneerPlaylistTreeNode,
   targetLibrary: 'FilterLibrary' | 'CuratedLibrary'
 ) => {
-  const sourceKind = runtime.pioneerDeviceLibrary.selectedSourceKind
-  if (sourceKind !== 'desktop' && sourceKind !== 'usb') return
+  const sourceKind = playlistSourceKind.value
+  if (!sourceKind) return
   await copyPioneerNodeToLibrary({
     node,
     sourceKind,
@@ -673,8 +686,8 @@ const copyPlaylistToLibrary = async (
 }
 
 const addPlaylistToMixtape = async (node: IPioneerPlaylistTreeNode) => {
-  const sourceKind = runtime.pioneerDeviceLibrary.selectedSourceKind
-  if ((sourceKind !== 'desktop' && sourceKind !== 'usb') || node.isFolder) return
+  const sourceKind = playlistSourceKind.value
+  if (!sourceKind || node.isFolder) return
   await copyPioneerPlaylistToMixtape({
     node,
     sourceKind,
@@ -687,8 +700,8 @@ const addPlaylistToMixtape = async (node: IPioneerPlaylistTreeNode) => {
 }
 
 const importArtistsForNode = async (node: IPioneerPlaylistTreeNode) => {
-  const sourceKind = runtime.pioneerDeviceLibrary.selectedSourceKind
-  if (sourceKind !== 'desktop' && sourceKind !== 'usb') return
+  const sourceKind = playlistSourceKind.value
+  if (!sourceKind) return
   await importCuratedArtistsFromPioneerSource({
     scope: 'node',
     node,
@@ -701,8 +714,8 @@ const importArtistsForNode = async (node: IPioneerPlaylistTreeNode) => {
 }
 
 const calculateSetDuration = async (node: IPioneerPlaylistTreeNode) => {
-  const sourceKind = runtime.pioneerDeviceLibrary.selectedSourceKind
-  if ((sourceKind !== 'desktop' && sourceKind !== 'usb') || node.isFolder) return
+  const sourceKind = playlistSourceKind.value
+  if (!sourceKind || node.isFolder) return
   await openSetDurationForRekordboxPlaylist({
     sourceKind,
     playlistId: Number(node.id) || 0,
@@ -713,163 +726,90 @@ const calculateSetDuration = async (node: IPioneerPlaylistTreeNode) => {
 
 const usbPlaylistDelete = usePioneerUsbPlaylistDelete(runtime, () => isExternalSource.value)
 
-const handleCopyOnlyContextMenu = async (event: MouseEvent, node: IPioneerPlaylistTreeNode) => {
-  const deleteRequest = usbPlaylistDelete.createRequest(node)
-  const result = await showNodeContextMenu(node.id, {
-    menuArr: [
-      [{ menuName: 'pioneer.copyToFilter' }, { menuName: 'pioneer.copyToCurated' }],
-      [{ menuName: 'pioneer.importArtistsToCurated' }],
-      [{ menuName: 'similarTracks.menu' }],
-      ...(node.isFolder ? [] : [[{ menuName: 'playlist.calculateSetDuration' }]]),
-      ...(node.isFolder ? [] : [[{ menuName: 'library.addToMixtapeByCopy' }]]),
-      ...(deleteRequest ? [[{ menuName: 'common.delete' }]] : [])
-    ],
-    clickEvent: event
-  })
-  if (result === 'cancel') return
-  if (result.menuName === 'common.delete') {
-    await usbPlaylistDelete.open(deleteRequest, node.id)
-    return
-  }
-  if (result.menuName === 'pioneer.copyToFilter') {
-    await copyPlaylistToLibrary(node, 'FilterLibrary')
-    return
-  }
-  if (result.menuName === 'pioneer.copyToCurated') {
-    await copyPlaylistToLibrary(node, 'CuratedLibrary')
-    return
-  }
-  if (result.menuName === 'library.addToMixtapeByCopy') {
-    await addPlaylistToMixtape(node)
-    return
-  }
-  if (result.menuName === 'pioneer.importArtistsToCurated') {
-    await importArtistsForNode(node)
-    return
-  }
-  if (result.menuName === 'similarTracks.menu') {
-    await openSimilarTracksForRekordboxNodes([node])
-    return
-  }
-  if (result.menuName === 'playlist.calculateSetDuration') {
-    await calculateSetDuration(node)
-    return
-  }
-}
-
 const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTreeNode) => {
-  if (node.isHistory) return
-  if (dialogWriting.value || localLibraryCopying.value || node.isSmartPlaylist || node.isAllTracks)
+  if (
+    dialogWriting.value ||
+    localLibraryCopying.value ||
+    node.isHistory ||
+    node.isAllTracks ||
+    !isCopyableSource.value
+  )
     return
   if (isExternalSource.value && !node.externalId) return
-  if (!isDesktopSource.value && !isExternalSource.value) {
-    if (!isCopyableSource.value) return
-    await handleCopyOnlyContextMenu(event, node)
-    return
-  }
-
-  if (node.isFolder) {
-    const menuArr = [
-      [{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }],
-      ...(isCopyableSource.value
-        ? [
-            [{ menuName: 'pioneer.copyToFilter' }, { menuName: 'pioneer.copyToCurated' }],
-            [{ menuName: 'pioneer.importArtistsToCurated' }],
-            [{ menuName: 'similarTracks.menu' }]
-          ]
-        : []),
-      [{ menuName: renameMenuKey }, { menuName: deleteFolderMenuKey }]
-    ]
-    const result = await showNodeContextMenu(node.id, { menuArr, clickEvent: event })
-    if (result === 'cancel') return
-    if (result.menuName === 'library.createPlaylist') {
-      await openCreatePlaylistDialog(Number(node.id) || 0)
-      return
-    }
-    if (result.menuName === 'library.createFolder') {
-      await openCreateFolderDialog(Number(node.id) || 0)
-      return
-    }
-    if (result.menuName === 'pioneer.copyToFilter') {
-      await copyPlaylistToLibrary(node, 'FilterLibrary')
-      return
-    }
-    if (result.menuName === 'pioneer.copyToCurated') {
-      await copyPlaylistToLibrary(node, 'CuratedLibrary')
-      return
-    }
-    if (result.menuName === 'pioneer.importArtistsToCurated') {
-      await importArtistsForNode(node)
-      return
-    }
-    if (result.menuName === 'similarTracks.menu') {
-      await openSimilarTracksForRekordboxNodes([node])
-      return
-    }
-    if (result.menuName === renameMenuKey) {
-      await openRenameNodeDialog(node)
-      return
-    }
-    if (result.menuName === deleteFolderMenuKey) {
-      await confirmDeleteNode(node)
-    }
-    return
-  }
-
+  const editable = isEditableSource.value && !node.readOnly && !node.isSmartPlaylist
+  const usbDelete = usbPlaylistDelete.createRequest(node)
   const menuArr = [
-    ...(isCopyableSource.value
+    ...(editable && (node.isFolder || node.acceptsChildPlaylists)
       ? [
-          [{ menuName: 'pioneer.copyToFilter' }, { menuName: 'pioneer.copyToCurated' }],
-          [{ menuName: 'pioneer.importArtistsToCurated' }],
-          [{ menuName: 'similarTracks.menu' }],
-          [{ menuName: 'playlist.calculateSetDuration' }],
-          [{ menuName: 'library.addToMixtapeByCopy' }]
+          [
+            { menuName: 'library.createPlaylist' },
+            ...(node.isFolder && !usesNestedPlaylists.value
+              ? [{ menuName: 'library.createFolder' }]
+              : [])
+          ]
         ]
       : []),
-    [{ menuName: renameMenuKey }, { menuName: deletePlaylistMenuKey }],
-    ...(isDesktopSource.value ? [[{ menuName: 'pioneer.cleanMissingFiles' }]] : [])
+    [{ menuName: 'pioneer.copyToFilter' }, { menuName: 'pioneer.copyToCurated' }],
+    [{ menuName: 'pioneer.importArtistsToCurated' }],
+    [{ menuName: 'similarTracks.menu' }],
+    ...(node.isFolder
+      ? []
+      : [
+          [{ menuName: 'playlist.calculateSetDuration' }],
+          [{ menuName: 'library.addToMixtapeByCopy' }]
+        ]),
+    ...(editable
+      ? [
+          [
+            { menuName: renameMenuKey },
+            { menuName: node.isFolder ? deleteFolderMenuKey : deletePlaylistMenuKey }
+          ]
+        ]
+      : []),
+    ...(editable && !node.isFolder ? [[{ menuName: 'pioneer.cleanMissingFiles' }]] : []),
+    ...(usbDelete ? [[{ menuName: 'common.delete' }]] : [])
   ]
   const result = await showNodeContextMenu(node.id, { menuArr, clickEvent: event })
   if (result === 'cancel') return
-  if (result.menuName === 'pioneer.copyToFilter') {
-    await copyPlaylistToLibrary(node, 'FilterLibrary')
-    return
-  }
-  if (result.menuName === 'pioneer.copyToCurated') {
-    await copyPlaylistToLibrary(node, 'CuratedLibrary')
-    return
-  }
-  if (result.menuName === 'library.addToMixtapeByCopy') {
-    await addPlaylistToMixtape(node)
-    return
-  }
-  if (result.menuName === 'pioneer.importArtistsToCurated') {
-    await importArtistsForNode(node)
-    return
-  }
-  if (result.menuName === 'similarTracks.menu') {
-    await openSimilarTracksForRekordboxNodes([node])
-    return
-  }
-  if (result.menuName === 'playlist.calculateSetDuration') {
-    await calculateSetDuration(node)
-    return
-  }
-  if (result.menuName === renameMenuKey) {
-    await openRenameNodeDialog(node)
-    return
-  }
-  if (result.menuName === deletePlaylistMenuKey) {
-    await confirmDeleteNode(node)
-    return
-  }
-  if (result.menuName === 'pioneer.cleanMissingFiles') {
-    await cleanMissingFilesFromPlaylist(node)
+  switch (result.menuName) {
+    case 'library.createPlaylist':
+      return openCreatePlaylistDialog(node.id)
+    case 'library.createFolder':
+      return openCreateFolderDialog(node.id)
+    case 'pioneer.copyToFilter':
+      return copyPlaylistToLibrary(node, 'FilterLibrary')
+    case 'pioneer.copyToCurated':
+      return copyPlaylistToLibrary(node, 'CuratedLibrary')
+    case 'pioneer.importArtistsToCurated':
+      return importArtistsForNode(node)
+    case 'similarTracks.menu':
+      return openSimilarTracksForRekordboxNodes([node])
+    case 'playlist.calculateSetDuration':
+      return calculateSetDuration(node)
+    case 'library.addToMixtapeByCopy':
+      return addPlaylistToMixtape(node)
+    case renameMenuKey:
+      return openRenameNodeDialog(node)
+    case deleteFolderMenuKey:
+    case deletePlaylistMenuKey:
+      return confirmDeleteNode(node)
+    case 'pioneer.cleanMissingFiles':
+      return cleanMissingFilesFromPlaylist(node)
+    case 'common.delete':
+      return usbPlaylistDelete.open(usbDelete, node.id)
   }
 }
 
 const { cleanMissingFilesFromPlaylist } = useCleanMissingFiles({
   isDesktopSource,
+  externalSource: () =>
+    isExternalSource.value && runtime.externalDjLibrary.selectedKind
+      ? {
+          kind: runtime.externalDjLibrary.selectedKind,
+          path: runtime.externalDjLibrary.selectedSourcePath,
+          sourceKey: runtime.externalDjLibrary.selectedSourceKey
+        }
+      : null,
   dialogWriting,
   runWithDialogWriting,
   refreshTree: refreshDesktopTree,
@@ -893,7 +833,7 @@ const syncExpandedWhenTreeChanges = () => {
     const folderIds = new Set<number>()
     const collect = (items: IPioneerPlaylistTreeNode[]) => {
       for (const node of items) {
-        if (node.isFolder) folderIds.add(node.id)
+        if (node.isFolder || node.children?.length) folderIds.add(node.id)
         if (node.children) collect(node.children)
       }
     }

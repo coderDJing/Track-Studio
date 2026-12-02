@@ -5,7 +5,8 @@ import {
   showSongListInPane
 } from './songsAreaSplit'
 
-export const isDjPlaylistKey = (uuid: string) => /^(usb|desktop|serato|traktor):/.test(uuid)
+export const isDjPlaylistKey = (uuid: string) =>
+  /^(usb|desktop|serato|traktor|engineDj):/.test(uuid)
 
 export const djPlaylistKey = ({ browser, externalKind }: SongsAreaDjPlaylist) => {
   const source = browser.selectedSourceKey || browser.selectedSourceRootPath || 'rekordbox'

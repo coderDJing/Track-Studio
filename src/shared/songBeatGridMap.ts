@@ -19,7 +19,7 @@ export type SongBeatGridClip = {
 
 export type SongBeatGridMap = {
   version: number
-  source: 'manual' | 'analysis' | 'rekordbox' | 'serato' | 'traktor'
+  source: 'manual' | 'analysis' | 'rekordbox' | 'serato' | 'traktor' | 'engineDj'
   clips: SongBeatGridClip[]
   signature: string
 }

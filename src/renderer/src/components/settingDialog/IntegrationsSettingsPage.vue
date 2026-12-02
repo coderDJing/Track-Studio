@@ -46,9 +46,11 @@ const {
   rekordboxDesktopTrackStorageDirText,
   seratoTrackStorageDirText,
   traktorTrackStorageDirText,
+  engineDjTrackStorageDirText,
   chooseRekordboxDesktopTrackStorageDir,
   chooseSeratoTrackStorageDir,
-  chooseTraktorTrackStorageDir
+  chooseTraktorTrackStorageDir,
+  chooseEngineDjTrackStorageDir
 } = useDjStorageDirs(runtime, setSetting)
 
 const enableExplorerContextMenuModel = computed<boolean>({
@@ -234,6 +236,25 @@ const enableExplorerContextMenuModel = computed<boolean>({
             @click="chooseTraktorTrackStorageDir()"
           >
             {{ t('settings.traktorTrackStorageDir.chooseButton') }}
+          </button>
+        </div>
+      </SettingRow>
+      <SettingRow id="engineDjTrackStorageDir">
+        <bubbleBoxTrigger
+          tag="div"
+          class="settings-path-display"
+          :title="engineDjTrackStorageDirText"
+        >
+          {{ engineDjTrackStorageDirText }}
+        </bubbleBoxTrigger>
+        <div class="settings-hint">{{ t('settings.engineDjTrackStorageDir.hint') }}</div>
+        <div class="settings-button-row">
+          <button
+            type="button"
+            class="settings-inline-button"
+            @click="chooseEngineDjTrackStorageDir()"
+          >
+            {{ t('settings.engineDjTrackStorageDir.chooseButton') }}
           </button>
         </div>
       </SettingRow>

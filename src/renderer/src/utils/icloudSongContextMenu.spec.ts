@@ -180,6 +180,7 @@ it('uses ordinary-list labels, including writes that need confirmation, and omit
     'rekordboxXmlExport.menuExportSelectedTracks',
     'library.writeToSeratoPlaylist',
     'library.writeToTraktorPlaylist',
+    'library.writeToEngineDjPlaylist',
     'library.moveToFilter',
     'library.moveToCurated',
     'library.copyToFilter',

@@ -1,13 +1,10 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { assertSeratoClosed } from './seratoPresence'
 import { reorderSeratoCrateOrder, updateSeratoCrateOrder } from './seratoCrateOrder'
 import { readSeratoLibrary } from './serato'
 import { buildExternalLibraryBrowserTracks, getPlaylistNumericId } from './browserAdapter'
-
-const execFileAsync = promisify(execFile)
 
 type SeratoChunk = { tag: string; payload: Buffer }
 
@@ -233,18 +230,6 @@ const atomicWrite = async (filePath: string, data: Buffer) => {
     await handle.close()
   }
   await fs.rename(tempPath, filePath)
-}
-
-const assertSeratoClosed = async () => {
-  if (process.platform !== 'win32') return
-  try {
-    const result = await execFileAsync('tasklist', [])
-    if (/serato/i.test(`${result.stdout}\n${result.stderr}`)) {
-      throw new Error('请先退出 Serato，再修改 Serato 歌单。')
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('请先退出 Serato')) throw error
-  }
 }
 
 const selectedEntryIndexes = async (seratoRoot: string, externalId: string, rowKeys: string[]) => {

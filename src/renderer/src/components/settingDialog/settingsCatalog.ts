@@ -56,6 +56,7 @@ export type SettingId =
   | 'rekordboxDesktopTrackStorageDir'
   | 'seratoTrackStorageDir'
   | 'traktorTrackStorageDir'
+  | 'engineDjTrackStorageDir'
   | 'enableExplorerContextMenu'
   | 'icloudLibraryIcon'
   | 'neteaseLibraryIcon'
@@ -468,6 +469,12 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     page: 'integrations',
     labelKey: 'settings.traktorTrackStorageDir.title',
     aliases: ['Traktor', '歌曲目录', 'traktor folder']
+  },
+  {
+    id: 'engineDjTrackStorageDir',
+    page: 'integrations',
+    labelKey: 'settings.engineDjTrackStorageDir.title',
+    aliases: ['Engine DJ', '歌曲目录', 'engineDj folder']
   },
   {
     id: 'enableExplorerContextMenu',

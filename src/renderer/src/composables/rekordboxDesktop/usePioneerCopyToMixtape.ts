@@ -1,9 +1,12 @@
 import confirm from '@renderer/components/confirmDialog'
-import { loadRekordboxPlaylistTracks } from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
+import {
+  type DjPlaylistSourceKind,
+  loadRekordboxPlaylistTracks
+} from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
 import { copyPioneerTracksToMixtape } from '@renderer/utils/mixtapePlaylistAppend'
 import { t } from '@renderer/utils/translate'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
-import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '@shared/rekordboxSources'
+import type { RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
 
 type RunWithCopyBusy = <T>(task: () => Promise<T>) => Promise<T>
@@ -18,14 +21,14 @@ export const copyPioneerPlaylistToMixtape = async ({
   isBusy
 }: {
   node: IPioneerPlaylistTreeNode
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
   sourceName: string
   runWithCopyBusy: RunWithCopyBusy
   isBusy: () => boolean
 }) => {
-  if (isBusy() || node.isFolder || node.isSmartPlaylist) return
+  if (isBusy() || node.isFolder || (node.isSmartPlaylist && !node.canBrowseSmartPlaylist)) return
   const playlistId = Number(node.id) || 0
   if (playlistId <= 0) return
 

@@ -2,7 +2,7 @@ import { ref, type Ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import { clearRekordboxSourceCache } from '@renderer/utils/rekordboxLibraryCache'
 import { ensureRekordboxDesktopWriteAvailable } from '@renderer/utils/rekordboxDesktopWriteAvailability'
-import { t } from '@renderer/utils/translate'
+import { t, externalLibraryTextKey } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
@@ -40,9 +40,7 @@ export const usePioneerDesktopPlaylistActions = (params: {
     t(
       !isExternalLibrary()
         ? rekordboxKey
-        : selectedExternalKind.value === 'traktor'
-          ? seratoKey.replaceAll('Serato', 'Traktor').replaceAll('serato', 'traktor')
-          : seratoKey,
+        : externalLibraryTextKey(selectedExternalKind.value, seratoKey),
       values
     )
 

@@ -6,7 +6,11 @@ import {
   getRememberedRekordboxSourceSelectedPlaylist,
   setCachedRekordboxSourceTree
 } from '@renderer/utils/rekordboxLibraryCache'
-import type { ExternalLibraryKind, ExternalLibrarySourceProbe } from '@shared/externalLibrary'
+import {
+  isExternalLibraryKind,
+  type ExternalLibraryKind,
+  type ExternalLibrarySourceProbe
+} from '@shared/externalLibrary'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
 import type { IPioneerPlaylistTreeNode } from '../../../../../types/globals'
@@ -31,6 +35,7 @@ type Options = {
   runtime: ReturnType<typeof useRuntimeStore>
   seratoIconAsset: string
   traktorIconAsset: string
+  engineDjIconAsset: string
   updateSelectedIcon: (item: HoverableIcon | undefined) => void
   emitLibrarySelectedChange: (payload: { name: string }) => void
   onLibraryActivated?: () => void
@@ -105,17 +110,11 @@ export function useExternalDjSourceIcons(options: Options) {
       )) as ExternalLibrarySourceProbe[]
       const nextIcons = (Array.isArray(probes) ? probes : [])
         .filter(
-          (probe) =>
-            (probe?.kind === 'serato' || probe?.kind === 'traktor') &&
-            probe.available &&
-            probe.sourcePath
+          (probe) => isExternalLibraryKind(probe?.kind) && probe.available && probe.sourcePath
         )
         .map((probe) => {
-          const iconSrc =
-            probe.kind === 'serato' ? options.seratoIconAsset : options.traktorIconAsset
-          const label = t(
-            probe.kind === 'serato' ? 'library.seratoLibrary' : 'library.traktorLibrary'
-          )
+          const iconSrc = options[`${probe.kind}IconAsset`]
+          const label = t(`library.${probe.kind}Library`)
           const tooltip = `${label}\n${probe.sourcePath}`
           return {
             key: probe.sourceKey,

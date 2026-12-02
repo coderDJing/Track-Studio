@@ -1,4 +1,11 @@
 import { i18n } from '@renderer/i18n'
+import type { ExternalLibraryKind } from '@shared/externalLibrary'
+
+export function externalLibraryTextKey(kind: ExternalLibraryKind | null, key: string) {
+  if (!kind) return key
+  const prefix = { serato: 'Serato', traktor: 'Traktor', engineDj: 'EngineDj' }[kind]
+  return key.replaceAll('Serato', prefix).replaceAll('serato', kind)
+}
 
 // 核心库中文名 -> i18n key 的集中映射
 const LIBRARY_NAME_TO_I18N_KEY: Record<string, string> = {
@@ -8,6 +15,7 @@ const LIBRARY_NAME_TO_I18N_KEY: Record<string, string> = {
   RekordboxDesktop: 'library.rekordboxDesktopLibrary',
   SeratoLibrary: 'library.seratoLibrary',
   TraktorLibrary: 'library.traktorLibrary',
+  EngineDjLibrary: 'library.engineDjLibrary',
   PioneerUsb: 'savedFilters.pioneerUsb',
   RecordingLibrary: 'library.recordingLibrary',
   MixtapeLibrary: 'library.mixtapeLibrary',

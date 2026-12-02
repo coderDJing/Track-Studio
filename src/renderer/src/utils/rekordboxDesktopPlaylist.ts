@@ -1,4 +1,8 @@
-import choiceDialog from '@renderer/components/choiceDialog'
+import {
+  chooseSourceRetentionMode,
+  deleteSourceTracksAfterWrite,
+  type DjWriteSource
+} from './djWriteSourceRetention'
 import confirm from '@renderer/components/confirmDialog'
 import rekordboxDesktopTargetDialog from '@renderer/components/rekordboxDesktopTargetDialog'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -17,19 +21,12 @@ import type {
   RekordboxDesktopPlaylistRequest,
   RekordboxDesktopPlaylistResponse,
   RekordboxDesktopPlaylistSuccessSummary,
-  RekordboxDesktopPlaylistTrackInput,
-  RekordboxDesktopPlaylistWriteTarget
+  RekordboxDesktopPlaylistTrackInput
 } from '@shared/rekordboxDesktopPlaylist'
-import { delSongsViaSend } from '@renderer/utils/recycleBinActions'
 import {
   copyTracksToStorage,
   ensureRekordboxDesktopStorageDirConfigured
 } from '@renderer/utils/rekordboxTrackStorage'
-
-type RekordboxDesktopDeletePayload = {
-  songListPath?: string
-  sourceType?: string
-}
 
 type RekordboxDesktopPlaylistWriteResult = RekordboxDesktopPlaylistSuccessSummary & {
   removedSourceFilePaths?: string[]
@@ -79,11 +76,6 @@ const openTargetDialog = async (params: {
   if (result === 'cancel') return null
   return result.target
 }
-
-const resolveTargetName = (target: RekordboxDesktopPlaylistWriteTarget) =>
-  target.mode === 'append'
-    ? String(target.playlistName || '').trim() || String(target.playlistId)
-    : target.playlistName
 
 const refreshDesktopTreeAfterSuccess = async (summary: RekordboxDesktopPlaylistSuccessSummary) => {
   clearRekordboxSourceCachesByKind('desktop')
@@ -157,37 +149,6 @@ const showFailureSummary = async (params: { errorMessage: string; logPath?: stri
   })
 }
 
-const chooseSourceRetentionMode = async (params: {
-  target: RekordboxDesktopPlaylistWriteTarget
-  trackCount?: number
-  storageDir: string
-}) => {
-  const content = [
-    params.target.mode === 'append'
-      ? t('rekordboxDesktop.confirmAppendPlaylistName', {
-          name: resolveTargetName(params.target)
-        })
-      : t('rekordboxDesktop.confirmPlaylistName', { name: resolveTargetName(params.target) }),
-    typeof params.trackCount === 'number' && params.trackCount > 0
-      ? t('rekordboxDesktop.confirmTrackCount', { count: params.trackCount })
-      : t('rekordboxDesktop.confirmTrackCountUnknown'),
-    t('rekordboxDesktop.storageDirConfirmLine', { path: params.storageDir }),
-    t('rekordboxDesktop.keepSourceQuestion')
-  ]
-
-  return await choiceDialog({
-    title: t('rekordboxDesktop.confirmTitle'),
-    content,
-    options: [
-      { key: 'enter', label: t('rekordboxDesktop.keepSourceTracks') },
-      { key: 'reset', label: t('rekordboxDesktop.deleteSourceTracksToRecycleBin') },
-      { key: 'cancel', label: t('common.cancel') }
-    ],
-    innerWidth: 620,
-    innerHeight: 260
-  })
-}
-
 const collectPlaylistTrackInputs = async (params: {
   songListPath: string
   songListUUID: string
@@ -213,67 +174,6 @@ const cleanupCopiedTracks = async (filePaths: string[]) => {
       } satisfies RekordboxDesktopCleanupCopiedTracksRequest
     )
   } catch {}
-}
-
-const deleteSourceTracksAfterWrite = async (params: {
-  sourceFilePaths: string[]
-  setItemIds?: string[]
-  deletePayload?: RekordboxDesktopDeletePayload
-}) => {
-  const setItemIds = Array.isArray(params.setItemIds)
-    ? params.setItemIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-    : []
-  if (setItemIds.length > 0) {
-    const summary = (await window.electron.ipcRenderer.invoke(
-      'setList:recycle-item-files',
-      setItemIds
-    )) as {
-      success?: number
-      failed?: number
-      removedPaths?: string[]
-      removedSetItemIds?: string[]
-    }
-    const failed = Number(summary?.failed || 0)
-    if (failed > 0) {
-      await confirm({
-        title: t('rekordboxDesktop.deleteSourceFailedTitle'),
-        content: [
-          t('rekordboxDesktop.deleteSourceSuccessCount', { count: Number(summary?.success || 0) }),
-          t('rekordboxDesktop.deleteSourceFailedCount', { count: failed })
-        ],
-        confirmShow: false,
-        innerHeight: 0
-      })
-    }
-    return {
-      removedPaths: Array.isArray(summary?.removedPaths) ? summary.removedPaths : [],
-      removedSetItemIds: Array.isArray(summary?.removedSetItemIds) ? summary.removedSetItemIds : []
-    }
-  }
-
-  const payload =
-    params.deletePayload?.songListPath || params.deletePayload?.sourceType
-      ? {
-          filePaths: params.sourceFilePaths,
-          songListPath: params.deletePayload?.songListPath,
-          sourceType: params.deletePayload?.sourceType
-        }
-      : params.sourceFilePaths
-  const summary = await delSongsViaSend(payload)
-  const removedPaths = Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
-  const failed = Number(summary?.failed || 0)
-  if (failed > 0) {
-    await confirm({
-      title: t('rekordboxDesktop.deleteSourceFailedTitle'),
-      content: [
-        t('rekordboxDesktop.deleteSourceSuccessCount', { count: Number(summary?.success || 0) }),
-        t('rekordboxDesktop.deleteSourceFailedCount', { count: failed })
-      ],
-      confirmShow: false,
-      innerHeight: 0
-    })
-  }
-  return { removedPaths, removedSetItemIds: [] }
 }
 
 const runCreateRequest = async (request: RekordboxDesktopPlaylistRequest) => {
@@ -303,7 +203,7 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
   tracks: ISongInfo[]
   songListUUID: string
   playlistName?: string
-  deletePayload?: RekordboxDesktopDeletePayload
+  deletePayload?: DjWriteSource
   forceKeepSourceTracks?: boolean
   prepareTracks?: (tracks: ISongInfo[]) => Promise<ISongInfo[] | null>
 }): Promise<RekordboxDesktopPlaylistWriteResult | null> => {
@@ -398,7 +298,7 @@ export const openRekordboxDesktopPlaylistForPlaylist = async (params: {
   songListUUID: string
   songListPath: string
   playlistName: string
-  deletePayload?: RekordboxDesktopDeletePayload
+  deletePayload?: DjWriteSource
 }): Promise<RekordboxDesktopPlaylistWriteResult | null> => {
   const defaultPlaylistName =
     String(params.playlistName || '').trim() || buildDefaultSelectedTracksPlaylistName()

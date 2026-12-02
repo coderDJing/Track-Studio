@@ -1,4 +1,8 @@
-export type ExternalLibraryKind = 'serato' | 'traktor'
+import type { SongBeatGridMapV2 } from './songBeatGridMapV2'
+export type ExternalLibraryKind = 'serato' | 'traktor' | 'engineDj'
+
+export const isExternalLibraryKind = (value: unknown): value is ExternalLibraryKind =>
+  value === 'serato' || value === 'traktor' || value === 'engineDj'
 
 export type ExternalLibrarySourceProbe = {
   kind: ExternalLibraryKind
@@ -17,6 +21,7 @@ export type ExternalLibraryCue = {
   slot?: number
   name?: string
   bpm?: number
+  color?: string
   downbeatBeatOffset?: number
 }
 
@@ -36,10 +41,12 @@ export type ExternalLibraryTrack = {
   sampleRate?: number
   timeBasisOffsetMs?: number
   fileFormat?: string
+  rating?: number
   year?: number
   dateAdded?: string
   missing?: boolean
   audioId?: string
+  coverPath?: string
   waveformOverview?: Uint8Array
   cues: ExternalLibraryCue[]
 }
@@ -50,6 +57,7 @@ export type ExternalLibraryPlaylist = {
   parentId: string | null
   isFolder: boolean
   isSmartPlaylist?: boolean
+  smartRulesSupported?: boolean
   trackIds: string[]
   order: number
 }
@@ -64,6 +72,10 @@ export type ExternalLibraryMutationResponse = {
     parentExternalId?: string
     removedCount?: number
     addedCount?: number
+    skippedGridCount?: number
+    mappedMemoryCueCount?: number
+    recyclableSourcePaths?: string[]
+    storedPaths?: string[]
     skippedDuplicateCount?: number
   }
 }
@@ -74,7 +86,8 @@ export type ExternalLibraryPlaylistWriteTarget = {
   playlistName?: string
 }
 
-export type TraktorTrackMetadata = {
+export type ExternalTrackMetadata = {
+  beatGridMap?: SongBeatGridMapV2
   storedPath: string
   title?: string
   artist?: string
@@ -88,12 +101,14 @@ export type TraktorTrackMetadata = {
     slot: number
     sec: number
     label?: string
+    color?: string
     isLoop?: boolean
     loopEndSec?: number
   }>
   memoryCues?: Array<{
     sec: number
     comment?: string
+    color?: string
     isLoop?: boolean
     loopEndSec?: number
   }>
@@ -106,4 +121,39 @@ export type ExternalLibrarySnapshot = {
   tracks: ExternalLibraryTrack[]
   playlists: ExternalLibraryPlaylist[]
   warnings: string[]
+}
+
+export type ExternalPlaylistMutationRequest = {
+  operation:
+    | 'create-playlist'
+    | 'create-folder'
+    | 'rename'
+    | 'move'
+    | 'delete'
+    | 'remove-tracks'
+    | 'reorder-tracks'
+    | 'write-tracks'
+  sourcePath: string
+  externalId?: string
+  parentExternalId?: string
+  name?: string
+  rowKeys?: string[]
+  targetIndex?: number
+  seq?: number
+  trackPaths?: string[]
+  trackMetadata?: ExternalTrackMetadata[]
+}
+
+export const isSeratoV4SourcePath = (sourcePath: string) =>
+  /(?:^|\/)(?:serato|_serato_)\/library$/i.test(sourcePath.replace(/\\/g, '/').replace(/\/+$/, ''))
+
+export function externalDjWriteMenuKind(menu: string): ExternalLibraryKind | undefined {
+  switch (menu) {
+    case 'library.writeToSeratoPlaylist':
+      return 'serato'
+    case 'library.writeToTraktorPlaylist':
+      return 'traktor'
+    case 'library.writeToEngineDjPlaylist':
+      return 'engineDj'
+  }
 }

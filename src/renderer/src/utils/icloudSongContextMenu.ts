@@ -43,7 +43,8 @@ export function createIcloudSongMenuArr(options?: { canRemoveDownload?: boolean 
       { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
       { menuName: 'rekordboxXmlExport.menuExportSelectedTracks' },
       { menuName: 'library.writeToSeratoPlaylist' },
-      { menuName: 'library.writeToTraktorPlaylist' }
+      { menuName: 'library.writeToTraktorPlaylist' },
+      { menuName: 'library.writeToEngineDjPlaylist' }
     ],
     [
       { menuName: 'library.moveToFilter' },
@@ -302,12 +303,18 @@ export async function handleIcloudSongMenuChoice(params: {
 
   if (
     params.menuName === 'library.writeToSeratoPlaylist' ||
+    params.menuName === 'library.writeToEngineDjPlaylist' ||
     params.menuName === 'library.writeToTraktorPlaylist'
   ) {
     await runAction(() =>
       openExternalLibraryPlaylistForSelectedTracks({
         tracks: songs,
-        kind: params.menuName === 'library.writeToSeratoPlaylist' ? 'serato' : 'traktor',
+        kind:
+          params.menuName === 'library.writeToEngineDjPlaylist'
+            ? 'engineDj'
+            : params.menuName === 'library.writeToSeratoPlaylist'
+              ? 'serato'
+              : 'traktor',
         prepareTracks: (selected) => prepareSelected(selected, params.onLocalized)
       })
     )

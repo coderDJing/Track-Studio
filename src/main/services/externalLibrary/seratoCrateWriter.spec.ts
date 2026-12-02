@@ -7,6 +7,7 @@ import { __seratoTestUtils, readSeratoLibrary } from './serato'
 import { buildExternalLibraryBrowserTracks, getPlaylistNumericId } from './browserAdapter'
 
 vi.mock('electron', () => ({ app: { getPath: () => os.homedir() } }))
+vi.mock('./seratoPresence', () => ({ assertSeratoClosed: vi.fn(async () => {}) }))
 
 const chunk = (tag: string, payload: Buffer) => {
   const header = Buffer.alloc(8)

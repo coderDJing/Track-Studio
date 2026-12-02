@@ -1,3 +1,4 @@
+import confirm from '@renderer/components/confirmDialog'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
@@ -94,7 +95,7 @@ export const patchSongInfoRuntime = (
   rekordboxGridEntries: track.rekordboxGridEntries
     ? track.rekordboxGridEntries.map((entry) => ({ ...entry }))
     : song.rekordboxGridEntries,
-  beatGridSource: track.beatGridMap ? 'rekordbox' : song.beatGridSource,
+  beatGridSource: track.beatGridMap?.source ?? song.beatGridSource,
   timeBasisOffsetMs: track.timeBasisOffsetMs ?? song.timeBasisOffsetMs,
   hotCues: Array.isArray(track.hotCues) ? track.hotCues.map((cue) => ({ ...cue })) : song.hotCues,
   memoryCues: Array.isArray(track.memoryCues)
@@ -480,6 +481,13 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
         error
       })
       if (preserveView) throw error
+      if (String(error).includes('ENGINE_SMARTLIST_RULES_UNSUPPORTED')) {
+        await confirm({
+          title: t('common.error'),
+          content: [t('library.engineDjUnsupportedSmartlist')],
+          confirmShow: false
+        })
+      }
       if (!params.originalTracks.value.length) {
         params.originalTracks.value = []
         params.visibleSongs.value = []

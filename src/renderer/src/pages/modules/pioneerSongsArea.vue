@@ -352,6 +352,7 @@ const canRemoveTracksFromDesktopPlaylist = computed(
   () =>
     !savedFilter.value &&
     (isDesktopSource.value || isExternalSource.value) &&
+    !selectedPlaylistNode.value?.readOnly &&
     Boolean(selectedPlaylistNode.value) &&
     (!isExternalSource.value || Boolean(selectedPlaylistNode.value?.externalId)) &&
     !selectedPlaylistNode.value?.isFolder &&

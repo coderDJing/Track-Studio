@@ -148,9 +148,9 @@ export function usePioneerDeviceTreeDrag(
     if (!row) return
     const approach = calculateDragApproach(
       event.clientY - row.getBoundingClientRect().top,
-      node.isFolder
+      node.isFolder || !!node.acceptsChildPlaylists
     )
-    if (approach === 'center' && !node.isFolder) {
+    if (approach === 'center' && !node.isFolder && !node.acceptsChildPlaylists) {
       setUnavailableDrop(event)
       return
     }

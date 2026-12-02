@@ -67,6 +67,7 @@ const exactInvokeChannels = new Set([
   'external-library:probe',
   'external-library:check-write',
   'external-library:load-tree',
+  'external-library:missing-rows',
   'external-library:source-revision',
   'external-library:load-playlist-tracks',
   'external-library:load-waveform-overviews',

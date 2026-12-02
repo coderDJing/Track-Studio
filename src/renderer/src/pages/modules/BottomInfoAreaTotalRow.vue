@@ -188,7 +188,8 @@ const selectedDuration = (songs: ISongInfo[], keys: string[], songListUUID: stri
     songs
       .filter((song) => {
         const key =
-          (listType === 'mixtapeList' || /^(usb|desktop|serato|traktor):/.test(songListUUID)) &&
+          (listType === 'mixtapeList' ||
+            /^(usb|desktop|serato|traktor|engineDj):/.test(songListUUID)) &&
           song.mixtapeItemId
             ? song.mixtapeItemId
             : listType === 'setList' && song.setItemId

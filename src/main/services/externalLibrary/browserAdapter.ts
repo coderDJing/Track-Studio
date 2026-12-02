@@ -27,7 +27,7 @@ import {
 } from '../../../shared/songBeatGridMapV2'
 
 const ALL_TRACKS_PLAYLIST_ID = EXTERNAL_COLLECTION_PLAYLIST_ID
-export const getPlaylistNumericId = (playlist: ExternalLibraryPlaylist) =>
+export const getPlaylistNumericId = <T extends Pick<ExternalLibraryPlaylist, 'id'>>(playlist: T) =>
   2 + Number.parseInt(createHash('sha256').update(playlist.id).digest('hex').slice(0, 13), 16)
 
 const formatDuration = (durationSec: number | undefined) => {
@@ -40,15 +40,24 @@ const buildPlaylistTree = (snapshot: ExternalLibrarySnapshot): IPioneerPlaylistT
   const roots: IPioneerPlaylistTreeNode[] = [createDjLibraryCollectionNode(ALL_TRACKS_PLAYLIST_ID)]
 
   for (const playlist of snapshot.playlists) {
-    // Traktor Smartlists persist dynamic rules, which the browser does not evaluate yet.
-    if (snapshot.kind === 'traktor' && playlist.isSmartPlaylist) continue
+    // Session-dependent and unrecognized NML rules have no verified track membership.
+    if (snapshot.kind === 'traktor' && playlist.isSmartPlaylist && !playlist.smartRulesSupported)
+      continue
     nodesByExternalId.set(playlist.id, {
       id: getPlaylistNumericId(playlist),
       externalId: playlist.id,
       parentId: 0,
       name: playlist.name,
+      ...(playlist.id.startsWith('serato-v4:') ? { readOnly: true } : {}),
+      ...((snapshot.kind === 'engineDj' ||
+        playlist.id.startsWith('serato-root:') ||
+        playlist.id.startsWith('serato-v4:')) &&
+      !playlist.isSmartPlaylist
+        ? { acceptsChildPlaylists: true }
+        : {}),
       isFolder: playlist.isFolder,
       isSmartPlaylist: playlist.isSmartPlaylist,
+      ...(playlist.isSmartPlaylist ? { canBrowseSmartPlaylist: true } : {}),
       order: playlist.order + 1,
       sortOrder: playlist.order + 1,
       children: []
@@ -59,7 +68,7 @@ const buildPlaylistTree = (snapshot: ExternalLibrarySnapshot): IPioneerPlaylistT
     const node = nodesByExternalId.get(playlist.id)
     if (!node) continue
     const parent = playlist.parentId ? nodesByExternalId.get(playlist.parentId) : undefined
-    if (parent?.isFolder) {
+    if (parent && (parent.isFolder || parent.acceptsChildPlaylists)) {
       node.parentId = parent.id
       parent.children = [...(parent.children || []), node]
     } else {
@@ -83,6 +92,7 @@ const buildHotCues = (track: ExternalLibraryTrack): ISongHotCue[] =>
           cue.kind === 'loop' && cue.endPositionMs !== undefined
             ? Math.max(0, cue.endPositionMs / 1000)
             : undefined,
+        ...(cue.color ? { color: cue.color } : {}),
         source: 'external-library'
       }
     ]
@@ -101,6 +111,7 @@ const buildMemoryCues = (track: ExternalLibraryTrack): ISongMemoryCue[] =>
           cue.kind === 'loop' && cue.endPositionMs !== undefined
             ? Math.max(0, cue.endPositionMs / 1000)
             : undefined,
+        ...(cue.color ? { color: cue.color } : {}),
         source: 'external-library'
       }
     ]
@@ -166,13 +177,14 @@ const toBrowserTrack = (
     dateAdded: track.dateAdded,
     hotCues: buildHotCues(track),
     memoryCues: buildMemoryCues(track),
+    ...(track.coverPath ? { coverPath: track.coverPath } : {}),
     fileMissing: track.missing === true
   }
 }
 
 export const buildExternalLibraryBrowserTree = (snapshot: ExternalLibrarySnapshot) => ({
   treeNodes: buildPlaylistTree(snapshot),
-  sourceName: snapshot.kind === 'serato' ? 'Serato 库' : 'Traktor 库',
+  sourceName: { serato: 'Serato 库', traktor: 'Traktor 库', engineDj: 'Engine DJ' }[snapshot.kind],
   warnings: snapshot.warnings
 })
 
@@ -227,5 +239,4 @@ export const buildSeratoWaveformOverviews = (
   })
 }
 
-export const isExternalLibraryKind = (value: unknown): value is ExternalLibraryKind =>
-  value === 'serato' || value === 'traktor'
+export { isExternalLibraryKind } from '../../../shared/externalLibrary'

@@ -67,7 +67,7 @@ interface ISongInfo {
   bpm?: number
   firstBeatMs?: number
   downbeatBeatOffset?: number
-  beatGridSource?: 'manual' | 'analysis' | 'rekordbox' | 'serato' | 'traktor'
+  beatGridSource?: 'manual' | 'analysis' | 'rekordbox' | 'serato' | 'traktor' | 'engineDj'
   beatGridStatus?: BeatGridStatus
   beatGridMap?: SongBeatGridMapV2
   /** 网格分析来源模式：normal 为现有固定网格，dynamic 为全曲分段网格。 */
@@ -216,6 +216,9 @@ interface ITrackMetadataDetail {
 }
 
 interface IPioneerPlaylistTreeNode {
+  canBrowseSmartPlaylist?: boolean
+  readOnly?: boolean
+  acceptsChildPlaylists?: boolean
   id: number
   externalId?: string
   parentId: number
@@ -772,6 +775,7 @@ interface ISettingConfig {
   rekordboxDesktopTrackStorageDir?: string
   // 直写 Serato 时复制歌曲的固定存放目录
   seratoTrackStorageDir?: string
+  engineDjTrackStorageDir?: string
   traktorTrackStorageDir?: string
   // 迁移标记：是否已将 .aif/.aiff 默认加入 audioExt（避免重复覆盖用户选择）
   migratedAudioExtAiffAif?: boolean

@@ -8,11 +8,14 @@ import {
   type SongCueCopyEntry,
   type SongCueCopySummary
 } from '@renderer/utils/songCueTransfer'
-import { loadRekordboxPlaylistTracks } from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
+import {
+  type DjPlaylistSourceKind,
+  loadRekordboxPlaylistTracks
+} from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
 import { v4 as uuidV4 } from 'uuid'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
-import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '@shared/rekordboxSources'
+import type { RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type {
   IDir,
   IPioneerPlaylistTrack,
@@ -26,7 +29,7 @@ type RunWithCopyBusy = <T>(task: () => Promise<T>) => Promise<T>
 
 interface CopyPioneerNodeToLibraryOptions {
   node: IPioneerPlaylistTreeNode
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
   targetLibrary: PioneerCopyTargetLibrary
@@ -112,7 +115,7 @@ const findUniqueChildName = (parent: { children?: IDir[] }, baseName: string) =>
 }
 
 const buildCopyPlan = (node: IPioneerPlaylistTreeNode): CopyPlanNode | null => {
-  if (node.isSmartPlaylist) return null
+  if (node.isSmartPlaylist && !node.canBrowseSmartPlaylist) return null
   if (!node.isFolder) {
     return {
       source: node,
@@ -235,7 +238,7 @@ const loadPlaylistTracks = async ({
   sourceRootPath,
   sourceLibraryType
 }: {
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   playlistId: number
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
@@ -249,7 +252,7 @@ const copyStagedPlaylist = async ({
   targetLibrary
 }: {
   playlist: StagedLibraryNode
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
   targetLibrary: PioneerCopyTargetLibrary

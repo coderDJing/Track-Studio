@@ -59,7 +59,8 @@ const buildPioneerSongMenuGroups = (
   groups.push([
     { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
     { menuName: 'library.writeToSeratoPlaylist' },
-    { menuName: 'library.writeToTraktorPlaylist' }
+    { menuName: 'library.writeToTraktorPlaylist' },
+    { menuName: 'library.writeToEngineDjPlaylist' }
   ])
   groups.push([
     { menuName: 'library.copyToFilter' },
@@ -231,6 +232,7 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
       }
       case 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks':
       case 'library.writeToSeratoPlaylist':
+      case 'library.writeToEngineDjPlaylist':
       case 'library.writeToTraktorPlaylist':
         if (params.runtime.isProgressing) {
           await confirmTaskBusy()
@@ -244,11 +246,17 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
         try {
           if (
             result.menuName === 'library.writeToSeratoPlaylist' ||
+            result.menuName === 'library.writeToEngineDjPlaylist' ||
             result.menuName === 'library.writeToTraktorPlaylist'
           ) {
             await openExternalLibraryPlaylistForSelectedTracks({
               tracks: existingTracks,
-              kind: result.menuName === 'library.writeToTraktorPlaylist' ? 'traktor' : 'serato'
+              kind:
+                result.menuName === 'library.writeToEngineDjPlaylist'
+                  ? 'engineDj'
+                  : result.menuName === 'library.writeToTraktorPlaylist'
+                    ? 'traktor'
+                    : 'serato'
             })
           } else {
             await openRekordboxDesktopPlaylistForSelectedTracks({

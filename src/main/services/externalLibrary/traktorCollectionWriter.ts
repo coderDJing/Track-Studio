@@ -1,3 +1,4 @@
+import { normalizeSongBeatGridMapV2 } from '../../../shared/songBeatGridMapV2'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -6,30 +7,15 @@ import { promisify } from 'node:util'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import { buildExternalLibraryBrowserTracks, getPlaylistNumericId } from './browserAdapter'
 import { parseTraktorCollectionXml, traktorNodeId } from './traktor'
-import type { ExternalLibraryPlaylist, TraktorTrackMetadata } from '../../../shared/externalLibrary'
+import type {
+  ExternalLibraryPlaylist,
+  ExternalPlaylistMutationRequest,
+  ExternalTrackMetadata
+} from '../../../shared/externalLibrary'
 
 const execFileAsync = promisify(execFile)
 
-export type TraktorMutationRequest = {
-  operation:
-    | 'create-playlist'
-    | 'create-folder'
-    | 'rename'
-    | 'move'
-    | 'delete'
-    | 'remove-tracks'
-    | 'reorder-tracks'
-    | 'write-tracks'
-  sourcePath: string
-  externalId?: string
-  parentExternalId?: string
-  name?: string
-  rowKeys?: string[]
-  targetIndex?: number
-  seq?: number
-  trackPaths?: string[]
-  trackMetadata?: TraktorTrackMetadata[]
-}
+export type TraktorMutationRequest = ExternalPlaylistMutationRequest
 
 type MutationSummary = {
   externalId?: string
@@ -134,7 +120,7 @@ const addCollectionTrack = (
   document: Document,
   collection: XmlElement,
   filePath: string,
-  metadata?: TraktorTrackMetadata
+  metadata?: ExternalTrackMetadata
 ) => {
   const location = trackLocation(filePath)
   const entry = document.createElement('ENTRY')
@@ -161,10 +147,41 @@ const addCollectionTrack = (
     info.setAttribute('BITRATE', String(Math.round(Number(metadata?.bitrate))))
   }
   entry.appendChild(info)
-  if (Number.isFinite(metadata?.bpm) && Number(metadata?.bpm) > 0) {
+  const grid = normalizeSongBeatGridMapV2(metadata?.beatGridMap, { allowSingleClip: true })
+  const bpm = grid?.clips[0]?.bpm ?? metadata?.bpm
+  if (bpm && Number.isFinite(bpm) && bpm > 0) {
     const tempo = document.createElement('TEMPO')
-    tempo.setAttribute('BPM', String(metadata?.bpm))
+    tempo.setAttribute('BPM', String(bpm))
     entry.appendChild(tempo)
+  }
+  for (const [index, clip] of (grid?.clips || []).entries()) {
+    const barSec = 240 / clip.bpm
+    const downbeat = clip.anchorSec + (clip.downbeatBeatOffset * 60) / clip.bpm
+    const markerSec =
+      index === 0 ? downbeat + Math.max(0, Math.ceil(-downbeat / barSec)) * barSec : clip.startSec
+    if (
+      index > 0 &&
+      Math.abs((markerSec - downbeat) / barSec - Math.round((markerSec - downbeat) / barSec)) >
+        0.0001
+    )
+      throw new Error('此拍网在小节中间切换速度，无法用 Traktor 的 Grid Marker 精确表示。')
+    if (index === 0 && grid?.clips[1] && markerSec >= grid.clips[1].startSec)
+      throw new Error('首段拍网没有可导出的 Traktor Grid Marker。')
+    const marker = document.createElement('CUE_V2')
+    for (const [key, value] of Object.entries({
+      NAME: 'AutoGrid',
+      DISPL_ORDER: String(index),
+      TYPE: '4',
+      START: String(markerSec * 1000),
+      LEN: '0',
+      REPEATS: '-1',
+      HOTCUE: '-1'
+    }))
+      marker.setAttribute(key, value)
+    const tempo = document.createElement('GRID')
+    tempo.setAttribute('BPM', String(clip.bpm))
+    marker.appendChild(tempo)
+    entry.appendChild(marker)
   }
   const cues = [
     ...(metadata?.hotCues || []).map((cue) => ({ ...cue, hotcue: cue.slot, name: cue.label })),
@@ -178,7 +195,7 @@ const addCollectionTrack = (
     if (!Number.isFinite(cue.sec) || cue.sec < 0) continue
     const cueNode = document.createElement('CUE_V2')
     cueNode.setAttribute('NAME', cue.name || 'n.n.')
-    cueNode.setAttribute('DISPL_ORDER', String(index))
+    cueNode.setAttribute('DISPL_ORDER', String(index + (grid?.clips.length || 0)))
     cueNode.setAttribute('TYPE', cue.isLoop ? '5' : '0')
     cueNode.setAttribute('START', String(cue.sec * 1000))
     cueNode.setAttribute(

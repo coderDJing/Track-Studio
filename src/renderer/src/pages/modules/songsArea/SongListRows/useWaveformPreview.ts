@@ -16,7 +16,7 @@ import {
 } from '@renderer/utils/rekordboxExternalSource'
 import { t } from '@renderer/utils/translate'
 import type { WaveformListPreviewData } from '@shared/waveformSurfaceCache'
-import type { SeratoWaveformOverviewData } from '@shared/seratoWaveformOverview'
+import { loadExternalLibraryOverviews } from '@renderer/utils/externalLibraryWaveform'
 import type { ExternalLibraryKind } from '@shared/externalLibrary'
 import type { RekordboxSourceKind } from '@shared/rekordboxSources'
 import { createSongListWaveformPreviewWorker } from '@renderer/workers/songListWaveformPreview.workerClient'
@@ -700,51 +700,18 @@ export function useWaveformPreview(params: {
       inflight.add(filePath)
       setWaveformPlaceholderLoading(filePath)
     }
-    let response: {
-      items?: Array<{
-        filePath: string
-        data: SeratoWaveformOverviewData | WaveformListPreviewData | null
-      }>
-    } | null = null
-    try {
-      response = await window.electron.ipcRenderer.invoke(
-        'external-library:load-waveform-overviews',
-        { kind, path: sourcePath, filePaths }
-      )
-    } catch (error) {
-      console.error('[external-library-waveform-overview] load failed', error)
-      response = null
-    }
-    const itemMap = new Map(
-      (Array.isArray(response?.items) ? response.items : []).map((item) => [
-        normalizePath(item.filePath),
-        item.data ?? null
-      ])
-    )
+    const entries = await loadExternalLibraryOverviews(kind, sourcePath, filePaths)
     for (const filePath of filePaths) {
-      if (manualPreviewPaths.has(normalizePath(filePath))) {
-        inflight.delete(filePath)
-        continue
-      }
-      if (getWaveformDataVersion(filePath) !== (requestVersions.get(filePath) ?? 0)) {
-        inflight.delete(filePath)
-        continue
-      }
-      const data = itemMap.get(normalizePath(filePath)) ?? null
       inflight.delete(filePath)
-      if (kind === 'serato' && data && 'pixels' in data) {
-        storeWaveformData(filePath, { kind: 'serato', data })
-        setWaveformPlaceholderReady(filePath)
-      } else if (kind === 'traktor' && data && 'surfaceKind' in data) {
-        storeWaveformData(filePath, { kind: 'compactVisual', data })
-        setWaveformPlaceholderReady(filePath)
-      } else {
-        storeWaveformData(filePath, null)
-        setWaveformPlaceholderUnavailable(
-          filePath,
-          kind === 'traktor' ? 'missing Traktor Stripe' : 'missing Serato Overview'
-        )
-      }
+      if (
+        manualPreviewPaths.has(filePath) ||
+        getWaveformDataVersion(filePath) !== requestVersions.get(filePath)
+      )
+        continue
+      const entry = entries.get(filePath) ?? null
+      storeWaveformData(filePath, entry)
+      if (entry) setWaveformPlaceholderReady(filePath)
+      else setWaveformPlaceholderUnavailable(filePath, 'missing ' + kind + ' overview')
     }
     scheduleDrawForFilePaths(filePaths)
   }
@@ -814,17 +781,16 @@ export function useWaveformPreview(params: {
       sourceKind: RekordboxSourceKind
     }> = []
     const libraryFilePaths: string[] = []
-    const seratoFilePaths: string[] = []
-    const traktorFilePaths: string[] = []
+    const externalPaths: Record<ExternalLibraryKind, string[]> = {
+      serato: [],
+      traktor: [],
+      engineDj: []
+    }
     for (const filePath of pending) {
       if (manualReady.has(filePath)) continue
       const song = resolveVisibleSongByFilePath(filePath)
-      if (song?.externalLibraryKind === 'serato') {
-        seratoFilePaths.push(filePath)
-        continue
-      }
-      if (song?.externalLibraryKind === 'traktor') {
-        traktorFilePaths.push(filePath)
+      if (song?.externalLibraryKind) {
+        externalPaths[song.externalLibraryKind].push(filePath)
         continue
       }
       const source = resolveSongExternalWaveformSource(song, {
@@ -847,11 +813,8 @@ export function useWaveformPreview(params: {
     if (libraryFilePaths.length) {
       await fetchWaveformBatch(libraryFilePaths)
     }
-    if (seratoFilePaths.length) {
-      await fetchDjLibraryWaveformBatch('serato', seratoFilePaths)
-    }
-    if (traktorFilePaths.length) {
-      await fetchDjLibraryWaveformBatch('traktor', traktorFilePaths)
+    for (const kind of Object.keys(externalPaths) as ExternalLibraryKind[]) {
+      if (externalPaths[kind].length) await fetchDjLibraryWaveformBatch(kind, externalPaths[kind])
     }
     if (externalRequests.length) {
       await fetchExternalWaveformStream(externalRequests)

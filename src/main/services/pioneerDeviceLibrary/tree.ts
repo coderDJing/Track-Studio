@@ -285,6 +285,7 @@ export function buildPioneerPlaylistTree(
           name: String(node.name || '').trim(),
           isFolder: Boolean(node.isFolder),
           isSmartPlaylist: Boolean(node.isSmartPlaylist),
+          ...(node.canBrowseSmartPlaylist ? { canBrowseSmartPlaylist: true } : {}),
           order: Number(node.order) || 0,
           sortOrder: Number(node.sortOrder) || 0,
           children: [] as IPioneerPlaylistTreeNode[]

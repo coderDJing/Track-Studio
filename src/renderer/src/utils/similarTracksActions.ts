@@ -1,13 +1,17 @@
+import { isExternalLibraryKind } from '@shared/externalLibrary'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import confirm from '@renderer/components/confirmDialog'
-import { loadRekordboxPlaylistTracks } from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
+import {
+  type DjPlaylistSourceKind,
+  loadRekordboxPlaylistTracks
+} from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
 import { t } from '@renderer/utils/translate'
-import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '@shared/rekordboxSources'
+import type { RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type { IPioneerPlaylistTrack, IPioneerPlaylistTreeNode, ISongInfo } from 'src/types/globals'
 
 type CollectRekordboxSimilarSeedsOptions = {
   nodes: IPioneerPlaylistTreeNode[]
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
   /** 可选进度回调，按"已处理歌单数 / 总歌单数"上报；不传则行为不变 */
@@ -36,7 +40,11 @@ const collectPlayablePlaylistNodes = (
   const walk = (items: IPioneerPlaylistTreeNode[]) => {
     for (const node of items) {
       if (!node) continue
-      if (!node.isFolder && !node.isSmartPlaylist && Number(node.id) > 0) {
+      if (
+        !node.isFolder &&
+        (!node.isSmartPlaylist || node.canBrowseSmartPlaylist) &&
+        Number(node.id) > 0
+      ) {
         result.push(node)
       }
       if (Array.isArray(node.children)) {
@@ -50,7 +58,7 @@ const collectPlayablePlaylistNodes = (
 
 const mapRekordboxTrackToSimilarSeed = (
   track: IPioneerPlaylistTrack,
-  sourceKind: RekordboxSourceKind,
+  sourceKind: DjPlaylistSourceKind,
   sourceRootPath?: string
 ): ISongInfo => {
   const filePath = String(track.filePath || '').trim()
@@ -70,12 +78,16 @@ const mapRekordboxTrackToSimilarSeed = (
     container: track.container || undefined,
     key: track.key,
     bpm: track.bpm,
+    beatGridMap: track.beatGridMap,
+    timeBasisOffsetMs: track.timeBasisOffsetMs,
     hotCues: Array.isArray(track.hotCues) ? track.hotCues.map((cue) => ({ ...cue })) : [],
     memoryCues: Array.isArray(track.memoryCues) ? track.memoryCues.map((cue) => ({ ...cue })) : [],
     mixOrder: track.entryIndex,
     externalAnalyzePath: track.analyzePath || null,
     externalWaveformRootPath: sourceRootPath || null,
-    externalSourceKind: sourceKind,
+    ...(isExternalLibraryKind(sourceKind)
+      ? { externalLibraryKind: sourceKind }
+      : { externalSourceKind: sourceKind }),
     pioneerCoverPath: track.coverPath || null,
     pioneerAnalyzePath: sourceKind === 'usb' ? track.analyzePath || null : null,
     pioneerDeviceRootPath: sourceKind === 'usb' ? sourceRootPath || null : null,

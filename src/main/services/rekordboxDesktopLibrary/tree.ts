@@ -20,6 +20,7 @@ const normalizeTreeNode = (
     name,
     isFolder: Boolean(node?.isFolder),
     isSmartPlaylist: Boolean(node?.isSmartPlaylist),
+    ...(node?.isSmartPlaylist ? { canBrowseSmartPlaylist: true } : {}),
     order,
     sortOrder: order
   }

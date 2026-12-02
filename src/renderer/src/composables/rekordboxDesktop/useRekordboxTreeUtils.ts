@@ -159,7 +159,8 @@ export const moveTreeNode = (
 
   if (approach === 'center') {
     const folderTarget = findNodeById(nextNodes, targetId)
-    if (!folderTarget || !folderTarget.isFolder) return null
+    if (!folderTarget || (!folderTarget.isFolder && !folderTarget.acceptsChildPlaylists))
+      return null
     folderTarget.children = Array.isArray(folderTarget.children) ? folderTarget.children : []
     nextParentId = folderTarget.id
     nextSeq = 1
@@ -236,15 +237,20 @@ export const moveTreeNodeToRootEnd = (
 
 export const isPlayablePlaylistNode = (
   node: IPioneerPlaylistTreeNode | null | undefined
-): node is IPioneerPlaylistTreeNode => Boolean(node && !node.isFolder && !node.isSmartPlaylist)
+): node is IPioneerPlaylistTreeNode =>
+  Boolean(node && !node.isFolder && (!node.isSmartPlaylist || node.canBrowseSmartPlaylist))
 
 export const isWritablePlaylistNode = (
   node: IPioneerPlaylistTreeNode | null | undefined
 ): node is IPioneerPlaylistTreeNode =>
-  isPlayablePlaylistNode(node) && !node.isAllTracks && !node.isHistory
+  isPlayablePlaylistNode(node) &&
+  !node.readOnly &&
+  !node.isSmartPlaylist &&
+  !node.isAllTracks &&
+  !node.isHistory
 
 export const isMovableTreeNode = (node: IPioneerPlaylistTreeNode | null | undefined) =>
-  Boolean(node && !node.isSmartPlaylist && !node.isAllTracks && !node.isHistory)
+  Boolean(node && !node.readOnly && !node.isSmartPlaylist && !node.isAllTracks && !node.isHistory)
 
 export const flattenPlayableNodes = (nodes: IPioneerPlaylistTreeNode[]) => {
   const result: IPioneerPlaylistTreeNode[] = []
@@ -281,9 +287,12 @@ export const filterTreeNodes = (nodes: IPioneerPlaylistTreeNode[], keyword: stri
   const walk = (items: IPioneerPlaylistTreeNode[]): IPioneerPlaylistTreeNode[] => {
     const result: IPioneerPlaylistTreeNode[] = []
     for (const item of items) {
-      if (item.isFolder) {
+      if (item.isFolder || item.acceptsChildPlaylists) {
         const children = walk(Array.isArray(item.children) ? item.children : [])
-        if (children.length > 0) {
+        if (
+          children.length > 0 ||
+          (item.acceptsChildPlaylists && item.name.toLowerCase().includes(normalizedKeyword))
+        ) {
           result.push({
             ...item,
             children
@@ -309,7 +318,7 @@ export const collectFolderIds = (nodes: IPioneerPlaylistTreeNode[]) => {
   const ids: number[] = []
   const walk = (items: IPioneerPlaylistTreeNode[]) => {
     for (const item of items) {
-      if (item.isFolder) ids.push(item.id)
+      if (item.isFolder || item.children?.length) ids.push(item.id)
       if (Array.isArray(item.children) && item.children.length > 0) {
         walk(item.children)
       }

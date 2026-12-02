@@ -10,6 +10,7 @@ import rekordboxIconAsset from '@renderer/assets/rekordbox.svg?asset'
 import rekordboxUsbIconAsset from '@renderer/assets/rekordboxUsb.svg?asset'
 import seratoIconAsset from '@renderer/assets/serato.svg?asset'
 import traktorIconAsset from '@renderer/assets/traktor.svg?asset'
+import engineDjIconAsset from '@renderer/assets/engineDj.svg?asset'
 import {
   computed,
   ref,
@@ -398,6 +399,7 @@ const {
   clickDesktopLibraryIcon,
   handlePioneerDriveContextmenu,
   handleDesktopLibraryContextmenu,
+  isImportingExternalLibraryIcon,
   isEjectingPioneerDriveIcon,
   isImportingPioneerDriveIcon,
   isImportingDesktopLibraryIcon,
@@ -420,6 +422,7 @@ const {
   runtime,
   seratoIconAsset,
   traktorIconAsset,
+  engineDjIconAsset,
   updateSelectedIcon,
   emitLibrarySelectedChange: (payload) => emit('librarySelectedChange', payload),
   onLibraryActivated: leaveIcloudLibrary
@@ -892,6 +895,8 @@ watch(
                 :ref="(el) => setScrollItemRef(item.key, el)"
                 class="iconBox iconBox--device iconBox--device-group"
                 @click="clickExternalDjSourceIcon(item)"
+                :class="{ 'is-importing': isImportingExternalLibraryIcon(item) }"
+                @contextmenu.stop.prevent="handleDesktopLibraryContextmenu($event, item)"
                 @mouseover="iconMouseover(item)"
                 @mouseout="iconMouseout(item)"
               >
@@ -906,11 +911,18 @@ watch(
                     :ref="(el) => setIconRef(item.key, el)"
                     :style="getIconMaskStyle(item)"
                     class="sidebar-icon sidebar-icon--dj-brand"
-                    :class="{ 'is-active': isSelectedExternalDjSourceIcon(item) }"
+                    :class="{
+                      'is-active': isSelectedExternalDjSourceIcon(item),
+                      'is-importing': isImportingExternalLibraryIcon(item)
+                    }"
                   ></span>
                   <bubbleBox
                     :dom="iconRefMap[item.key] || undefined"
-                    :title="item.tooltip"
+                    :title="
+                      isImportingExternalLibraryIcon(item)
+                        ? t('pioneer.importArtistsSourceBusyTooltip')
+                        : item.tooltip
+                    "
                     :max-width="320"
                   />
                 </div>

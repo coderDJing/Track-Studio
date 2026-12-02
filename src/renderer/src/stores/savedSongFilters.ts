@@ -42,7 +42,8 @@ export type SavedFilterScopeOption = {
   ancestorUuids: string[]
 }
 type LocalSavedFilterLibrary = 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary'
-type DjSavedFilterLibrary = 'RekordboxDesktop' | 'SeratoLibrary' | 'TraktorLibrary' | 'PioneerUsb'
+type DjSavedFilterLibrary =
+  'RekordboxDesktop' | 'SeratoLibrary' | 'TraktorLibrary' | 'EngineDjLibrary' | 'PioneerUsb'
 export type SavedFilterLibrary = LocalSavedFilterLibrary | DjSavedFilterLibrary
 export type SavedSongFilter = SavedFilterQuery & {
   id: string
@@ -62,6 +63,7 @@ export const isDjSavedFilterLibrary = (value: unknown): value is DjSavedFilterLi
   value === 'RekordboxDesktop' ||
   value === 'SeratoLibrary' ||
   value === 'TraktorLibrary' ||
+  value === 'EngineDjLibrary' ||
   value === 'PioneerUsb'
 
 export const resolveDjSavedFilterLibrary = (
@@ -70,6 +72,7 @@ export const resolveDjSavedFilterLibrary = (
 ): DjSavedFilterLibrary | undefined => {
   if (externalKind === 'serato') return 'SeratoLibrary'
   if (externalKind === 'traktor') return 'TraktorLibrary'
+  if (externalKind === 'engineDj') return 'EngineDjLibrary'
   if (sourceKind === 'desktop') return 'RekordboxDesktop'
   if (sourceKind === 'usb') return 'PioneerUsb'
 }

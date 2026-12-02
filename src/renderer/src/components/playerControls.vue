@@ -549,7 +549,7 @@ const handleClearTrackCache = async () => {
   await promptAndStartTrackReanalysis([filePath], [targetSong])
 }
 
-const handleRekordboxDesktopPlaylist = async () => {
+const handleDesktopPlaylist = async (kind: 'rekordbox' | 'serato' | 'traktor' | 'engineDj') => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
   const song = runtime.playingData.playingSong
   if (!song) return
@@ -570,12 +570,22 @@ const handleRekordboxDesktopPlaylist = async () => {
   try {
     const songListPath = resolvePlaybackSourceSongListPath(sourceListUuid)
     const keepSourceTracks = isNeteaseStreamSong(song) || Boolean(song.neteaseSongId)
-    const summary = await openRekordboxDesktopPlaylistForSelectedTracks({
-      tracks,
-      songListUUID: sourceListUuid,
-      forceKeepSourceTracks: keepSourceTracks,
-      ...(songListPath ? { deletePayload: { songListPath } } : {})
-    })
+    const summary =
+      kind === 'rekordbox'
+        ? await openRekordboxDesktopPlaylistForSelectedTracks({
+            tracks,
+            songListUUID: sourceListUuid,
+            forceKeepSourceTracks: keepSourceTracks,
+            ...(songListPath ? { deletePayload: { songListPath } } : {})
+          })
+        : await openExternalLibraryPlaylistForSelectedTracks({
+            tracks,
+            kind,
+            localSource:
+              songListPath && resolvePlaybackSourceLibraryName(sourceListUuid) && !keepSourceTracks
+                ? { songListPath }
+                : undefined
+          })
     if (summary?.removedSetItemIds?.length) {
       syncRemovedPlaybackSourceItemIds(summary.removedSetItemIds, sourceListUuid)
     } else if (summary?.removedSourceFilePaths?.length) {
@@ -586,33 +596,9 @@ const handleRekordboxDesktopPlaylist = async () => {
   }
 }
 
-const handleExternalPlaylist = async (kind: 'serato' | 'traktor') => {
-  if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
-  const song = runtime.playingData.playingSong
-  if (!song) return
-  if (runtime.isProgressing) {
-    await confirm({
-      title: t('dialog.hint'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-    return
-  }
-  closeMoreMenu()
-  const tracks = isNeteaseStreamSong(song) ? await mapNeteaseSongsToLocalFiles([song]) : [song]
-  if (!tracks.length) return
-  if (isNeteaseStreamSong(song)) markPlayingSongDownloaded()
-  runtime.isProgressing = true
-  try {
-    await openExternalLibraryPlaylistForSelectedTracks({ tracks, kind })
-  } finally {
-    runtime.isProgressing = false
-  }
-}
-
-const resolvePlaybackSourceLibraryName = ():
-  'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | '' => {
-  const listUuid = runtime.playingData.playingSongListUUID
+const resolvePlaybackSourceLibraryName = (
+  listUuid = runtime.playingData.playingSongListUUID
+): 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | '' => {
   if (!listUuid) return ''
   const dirPath = String(libraryUtils.findDirPathByUuid(listUuid) || '').replace(/\\/g, '/')
   if (dirPath === 'library/FilterLibrary' || dirPath.startsWith('library/FilterLibrary/')) {
@@ -935,14 +921,17 @@ onUnmounted(() => {
           </div>
         </div>
         <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div class="menuButton" @click="handleRekordboxDesktopPlaylist()">
+          <div class="menuButton" @click="handleDesktopPlaylist('rekordbox')">
             <span>{{ t('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks') }}</span>
           </div>
-          <div class="menuButton" @click="handleExternalPlaylist('serato')">
+          <div class="menuButton" @click="handleDesktopPlaylist('serato')">
             <span>{{ t('library.writeToSeratoPlaylist') }}</span>
           </div>
-          <div class="menuButton" @click="handleExternalPlaylist('traktor')">
+          <div class="menuButton" @click="handleDesktopPlaylist('traktor')">
             <span>{{ t('library.writeToTraktorPlaylist') }}</span>
+          </div>
+          <div class="menuButton" @click="handleDesktopPlaylist('engineDj')">
+            <span>{{ t('library.writeToEngineDjPlaylist') }}</span>
           </div>
           <div
             v-if="!isReadOnlyPlaybackSource"

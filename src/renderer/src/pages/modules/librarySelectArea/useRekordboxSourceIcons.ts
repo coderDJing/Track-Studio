@@ -1,4 +1,9 @@
 import type { UsbBrowseLibraryType } from '@shared/rekordboxSources'
+import type { ExternalDjSourceIcon } from './useExternalDjSourceIcons'
+import {
+  createDjLibraryCollectionNode,
+  EXTERNAL_COLLECTION_PLAYLIST_ID
+} from '@shared/djLibraryCollection'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
@@ -92,7 +97,7 @@ export type RekordboxDesktopIcon = HoverableIcon & {
 }
 
 type WholeLibraryArtistImportBusySource = {
-  sourceKind: 'desktop' | 'usb'
+  sourceKind: 'desktop' | 'usb' | ExternalDjSourceIcon['kind']
   physicalSourceKey: string
   sourceName: string
 }
@@ -815,7 +820,8 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   // 共享：收集库内曲目(带进度) → 计算指纹并入库
   const runLibraryFingerprintScan = async (
     collectSeeds: (onProgress: (now: number, total: number) => void) => Promise<ISongInfo[]>,
-    fallbackErrKey: string
+    fallbackErrKey: string,
+    origin: 'rekordboxLibrary' | 'playlist' = 'rekordboxLibrary'
   ) => {
     const progressId = `fpScan_${Date.now()}`
     let seeds: ISongInfo[]
@@ -853,7 +859,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     // 指纹计算阶段：后端 addExistingFromPaths 会另开 import 组进度
     await analyzeFingerprintsForPaths(
       seeds.map((s) => s.filePath),
-      { origin: 'rekordboxLibrary' }
+      { origin }
     )
   }
 
@@ -911,11 +917,19 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     }
   }
 
-  const handleDesktopLibraryContextmenu = async (event: MouseEvent) => {
+  const isImportingExternalLibraryIcon = (icon: ExternalDjSourceIcon) =>
+    wholeLibraryArtistImportBusy.value?.physicalSourceKey === icon.key
+
+  const handleDesktopLibraryContextmenu = async (
+    event: MouseEvent,
+    external?: ExternalDjSourceIcon
+  ) => {
     const icon = desktopLibraryIcon.value
-    if (!icon?.rootPath) return
+    if (!external && !icon?.rootPath) return
     event.preventDefault()
-    const sourceBusy = isImportingDesktopLibraryIcon.value
+    const sourceBusy = external
+      ? isImportingExternalLibraryIcon(external)
+      : isImportingDesktopLibraryIcon.value
     const result = await rightClickMenu({
       menuArr: [
         [buildWholeLibraryImportMenuItem()],
@@ -937,6 +951,42 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       clickEvent: event
     })
     if (result === 'cancel') return
+    if (external) {
+      const sourceKind = external.kind,
+        sourceRootPath = external.sourcePath
+      const collect = (onProgress?: (now: number, total: number) => void) =>
+        collectRekordboxSimilarTracksSeeds({
+          nodes: [createDjLibraryCollectionNode(EXTERNAL_COLLECTION_PLAYLIST_ID)],
+          sourceKind,
+          sourceRootPath,
+          onProgress
+        })
+      if (result.menuName === 'pioneer.importWholeLibraryArtistsToCurated') {
+        const source = { sourceKind, physicalSourceKey: external.key, sourceName: external.tooltip }
+        await importCuratedArtistsFromPioneerSource({
+          scope: 'wholeLibrary',
+          sourceKind,
+          sourceRootPath,
+          sourceName: external.tooltip,
+          runWithBusy: (task) => runWithWholeLibraryArtistImporting(source, task),
+          isBusy: isWholeLibraryArtistImporting
+        })
+      } else if (result.menuName === 'fingerprints.scanLibraryToFingerprint') {
+        await runLibraryFingerprintScan(collect, 'pioneer.loadTreeFailed', 'playlist')
+      } else if (result.menuName === 'similarTracks.menu') {
+        try {
+          await openBatchSimilarTracksDialogForSeeds(await collect())
+        } catch (error) {
+          await confirm({
+            title: t('common.error'),
+            content: [getErrorMessage(error, t('pioneer.loadTreeFailed'))],
+            confirmShow: false
+          })
+        }
+      }
+      return
+    }
+    if (!icon) return
     if (result.menuName === 'pioneer.importWholeLibraryArtistsToCurated') {
       await importDesktopWholeLibraryArtists()
       return
@@ -1027,6 +1077,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     clickDesktopLibraryIcon,
     handlePioneerDriveContextmenu,
     handleDesktopLibraryContextmenu,
+    isImportingExternalLibraryIcon,
     isEjectingPioneerDriveIcon,
     isImportingPioneerDriveIcon,
     isImportingDesktopLibraryIcon,

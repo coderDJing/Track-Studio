@@ -10,7 +10,7 @@ import utils from '../utils/utils'
 const uuid = uuidV4()
 const props = defineProps<{
   initialPath?: string
-  storageKind?: 'rekordbox' | 'serato' | 'traktor'
+  storageKind?: 'rekordbox' | 'serato' | 'traktor' | 'engineDj'
   confirmCallback: (path: string) => void
   cancelCallback: () => void
 }>()
@@ -28,7 +28,7 @@ const textKey = (
   props.storageKind === 'rekordbox'
     ? t(`rekordboxDesktop.storageDirSetup${suffix[0].toUpperCase()}${suffix.slice(1)}`)
     : t(
-        `library.${props.storageKind === 'traktor' ? 'traktor' : 'serato'}StorageDirSetup${suffix[0].toUpperCase()}${suffix.slice(1)}`
+        `library.${props.storageKind || 'serato'}StorageDirSetup${suffix[0].toUpperCase()}${suffix.slice(1)}`
       )
 
 const triggerFlash = () => {
@@ -40,8 +40,7 @@ const triggerFlash = () => {
 
 const pickStorageDir = async () => {
   const result = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
-    | string[]
-    | null
+    string[] | null
   const nextPath = Array.isArray(result) ? String(result[0] || '').trim() : ''
   if (nextPath) {
     selectedPath.value = nextPath

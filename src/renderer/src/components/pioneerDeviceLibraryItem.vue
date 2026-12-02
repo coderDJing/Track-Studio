@@ -73,9 +73,7 @@ const emit = defineEmits<{
 const hasChildren = computed(
   () => Array.isArray(props.node.children) && props.node.children.length > 0
 )
-const isExpanded = computed(() =>
-  props.node.isFolder ? props.expandedIds.has(props.node.id) : false
-)
+const isExpanded = computed(() => props.expandedIds.has(props.node.id))
 const paddingLeft = computed(() => `${Math.max(0, props.depth) * 10}px`)
 const isSelected = computed(
   () => !props.node.isFolder && runtime.pioneerDeviceLibrary.selectedPlaylistId === props.node.id
@@ -88,9 +86,16 @@ const canDrag = computed(
   () =>
     props.draggableNodes &&
     !props.interactionDisabled &&
+    !props.node.readOnly &&
     !props.node.isSmartPlaylist &&
     !!props.node.name
 )
+
+const togglePlaylistChildren = (event: MouseEvent) => {
+  if (!props.node.acceptsChildPlaylists || !hasChildren.value || props.interactionDisabled) return
+  event.stopPropagation()
+  emit('toggleFolder', props.node)
+}
 
 const handleClick = () => {
   if (props.interactionDisabled) return
@@ -102,7 +107,12 @@ const handleClick = () => {
 }
 
 const handleContextmenu = (event: MouseEvent) => {
-  if (props.interactionDisabled || !props.contextmenuEnabled || props.node.isSmartPlaylist) return
+  if (
+    props.interactionDisabled ||
+    !props.contextmenuEnabled ||
+    (props.node.isSmartPlaylist && !props.node.canBrowseSmartPlaylist)
+  )
+    return
   emit('contextmenuNode', event, props.node)
 }
 
@@ -168,9 +178,9 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
       @drop.stop.prevent="emit('dropNode', $event, node)"
       @dragend.stop="emit('dragendNode', $event, node)"
     >
-      <div class="prefixIcon">
+      <div class="prefixIcon" @click="togglePlaylistChildren">
         <svg
-          v-if="node.isFolder && !isExpanded"
+          v-if="(node.isFolder || hasChildren) && !isExpanded"
           width="16"
           height="16"
           viewBox="0 0 16 16"
@@ -184,7 +194,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
           />
         </svg>
         <svg
-          v-else-if="node.isFolder"
+          v-else-if="node.isFolder || hasChildren"
           width="16"
           height="16"
           viewBox="0 0 16 16"
@@ -206,10 +216,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
       </div>
     </div>
 
-    <div
-      v-if="node.isFolder && isExpanded && hasChildren"
-      style="width: 100%; box-sizing: border-box"
-    >
+    <div v-if="isExpanded && hasChildren" style="width: 100%; box-sizing: border-box">
       <template v-for="child of node.children" :key="`${child.id}:${child.order}`">
         <pioneerDeviceLibraryItem
           :node="child"

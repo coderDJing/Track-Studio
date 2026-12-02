@@ -220,6 +220,12 @@
       "summaryDangerDev": "含开发维护项",
       "summaryDangerNormal": "危险操作已隔离",
       "openCloudSync": "打开云同步设置"
+    },
+    "engineDjTrackStorageDir": {
+      "title": "Engine DJ 歌曲存放目录",
+      "hint": "使用“写入 Engine DJ”功能时，会先把歌曲复制到这里，再写入 Engine DJ 播放列表。",
+      "chooseButton": "选择目录",
+      "notConfigured": "未配置"
     }
   }
 }

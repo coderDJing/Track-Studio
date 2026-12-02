@@ -177,7 +177,8 @@ const mountWaveforms = (count = 3) => {
 }
 
 describe('list waveform redraw work follows changed surfaces', () => {
-  it('reloads cached missing rows analyzed after they scroll out of view', async () => {
+  it('reloads cached missing Windows rows analyzed after they scroll out of view', async () => {
+    vi.stubGlobal('navigator', { platform: 'Win32' })
     const mounted = mountWaveforms()
     await flushLoad()
     expect(mounted.preview.getWaveformPlaceholderText(pathFor(0))).toBe(

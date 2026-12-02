@@ -15,8 +15,8 @@ export const filterPlaylistTreeByName = (
         if (children.length > 0) result.push({ ...item, children })
         continue
       }
-      if (item.name.toLowerCase().includes(normalizedKeyword)) {
-        result.push({ ...item, children: [] })
+      if (children.length || item.name.toLowerCase().includes(normalizedKeyword)) {
+        result.push({ ...item, children })
       }
     }
     return result

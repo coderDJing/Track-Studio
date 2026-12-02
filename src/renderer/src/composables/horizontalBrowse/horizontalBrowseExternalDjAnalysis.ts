@@ -5,7 +5,12 @@ import { isNeteasePendingPath, isNeteasePreviewUrl } from '@shared/netease'
 import type { HorizontalBrowseDeckKey } from './horizontalBrowseNativeTransport'
 
 export const resolveExternalDjAnalysisTargets = (song: ISongInfo | null | undefined) => {
-  if (song?.externalLibraryKind !== 'serato' && song?.externalLibraryKind !== 'traktor') return null
+  if (
+    song?.externalLibraryKind !== 'serato' &&
+    song?.externalLibraryKind !== 'traktor' &&
+    song?.externalLibraryKind !== 'engineDj'
+  )
+    return null
   const hasGrid = Boolean(normalizeSongBeatGridMapV2(song.beatGridMap, { allowSingleClip: true }))
   return { waveform: true, bpm: !hasGrid }
 }

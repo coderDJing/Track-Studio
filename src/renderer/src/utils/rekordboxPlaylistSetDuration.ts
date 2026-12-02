@@ -1,6 +1,9 @@
 import openSetDurationDialog from '@renderer/components/setDurationDialog'
-import { loadRekordboxPlaylistTracks } from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
-import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '@shared/rekordboxSources'
+import {
+  type DjPlaylistSourceKind,
+  loadRekordboxPlaylistTracks
+} from '@renderer/composables/rekordboxDesktop/useRekordboxTrackLoader'
+import type { RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type { IPioneerPlaylistTrack, ISongInfo } from 'src/types/globals'
 
 const toSongInfo = (track: IPioneerPlaylistTrack): ISongInfo => ({
@@ -30,7 +33,7 @@ export const openSetDurationForRekordboxPlaylist = async ({
   sourceRootPath,
   sourceLibraryType
 }: {
-  sourceKind: RekordboxSourceKind
+  sourceKind: DjPlaylistSourceKind
   playlistId: number
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''

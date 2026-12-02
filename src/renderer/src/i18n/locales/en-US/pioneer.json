@@ -71,6 +71,7 @@
     "menuStatusReading": "Reading",
     "importArtistsSinglePlaylistConfirm": "Import the artists from \"{name}\" into the curated artist list? Only artist names are recorded — no audio files are copied.",
     "importArtistsFolderConfirm": "Import the artists from \"{name}\" and its {count} playlist(s) into the curated artist list? Only artist names are recorded — no audio files are copied.",
+    "importArtistsCollectionConfirm": "Import artists from all tracks in “{name}” to Curated Artists?",
     "importArtistsWholeLibraryConfirm": "Import every artist from \"{name}\" ({count} playlist(s)) into the curated artist list? Only artist names are recorded — no audio files are copied.",
     "importArtistsNoPlaylists": "No playlists with tracks were found to import.",
     "importArtistsNoTracks": "No artists were found in the selected tracks.",

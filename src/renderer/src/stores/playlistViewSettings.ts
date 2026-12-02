@@ -35,6 +35,7 @@ const savedSharedStorageKeys: Record<SavedFilterLayout, string> = {
   RekordboxDesktop: 'rekordboxSavedFilterColumnData',
   SeratoLibrary: 'seratoSavedFilterColumnData',
   TraktorLibrary: 'traktorSavedFilterColumnData',
+  EngineDjLibrary: 'engineDjSavedFilterColumnData',
   PioneerUsb: 'pioneerUsbSavedFilterColumnData'
 }
 const isRecord = (value: unknown): value is Record<string, unknown> =>

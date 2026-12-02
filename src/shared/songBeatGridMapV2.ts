@@ -10,7 +10,8 @@ const BPM_DISPLAY_SCALE = 10 ** BPM_DISPLAY_DECIMALS
 const PHASE_EPSILON_BEATS = 0.0001
 const LINE_EPSILON_SEC = 0.000001
 
-export type SongBeatGridV2Source = 'analysis' | 'manual' | 'rekordbox' | 'serato' | 'traktor'
+export type SongBeatGridV2Source =
+  'analysis' | 'manual' | 'rekordbox' | 'serato' | 'traktor' | 'engineDj'
 
 export type SongBeatGridClipV2 = {
   startSec: number
@@ -214,7 +215,8 @@ export const normalizeSongBeatGridMapV2 = (
       record.source !== 'manual' &&
       record.source !== 'rekordbox' &&
       record.source !== 'serato' &&
-      record.source !== 'traktor')
+      record.source !== 'traktor' &&
+      record.source !== 'engineDj')
   ) {
     return null
   }

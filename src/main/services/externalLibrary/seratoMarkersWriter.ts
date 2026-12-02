@@ -1,4 +1,10 @@
 import fs from 'node:fs/promises'
+import type { ExternalTrackMetadata } from '../../../shared/externalLibrary'
+import { writeSeratoMp4Tags } from './seratoMp4Tags'
+import { mergeSeratoMarkers } from './seratoMarkerMerge'
+import { randomUUID } from 'node:crypto'
+import type { SongBeatGridMapV2 } from '../../../shared/songBeatGridMapV2'
+import { encodeSeratoBeatGrid } from './seratoBeatGrid'
 import path from 'node:path'
 import { encodeSerato32Color, encodeSerato32U32 } from 'serato-connect'
 
@@ -17,7 +23,6 @@ type Id3Frame = { id: string; flags: number; payload: Buffer }
 
 const MARKERS_DESCRIPTION = 'Serato Markers2'
 const LEGACY_MARKERS_DESCRIPTION = 'Serato Markers_'
-const MARKERS_HEADER = Buffer.from([0x01, 0x01])
 const DEFAULT_COLORS = [
   [32, 201, 151],
   [47, 128, 237],
@@ -53,7 +58,8 @@ const parseId3Frames = (data: Buffer) => {
   const major = data[3]
   if (major !== 3 && major !== 4) return null
   const tagSize = decodeSyncSafe(data.subarray(6, 10))
-  const end = Math.min(data.length, 10 + tagSize)
+  const end = 10 + tagSize
+  if (end > data.length) throw new Error('ID3 数据不完整。')
   const frames: Id3Frame[] = []
   let offset = 10
   while (offset + 10 <= end) {
@@ -68,6 +74,8 @@ const parseId3Frames = (data: Buffer) => {
     })
     offset += 10 + size
   }
+  if (data.subarray(offset, end).some((byte) => byte !== 0))
+    throw new Error('ID3 含有无法保留的数据帧。')
   return { major, flags: data[5], frames, audio: data.subarray(10 + tagSize) }
 }
 
@@ -103,9 +111,11 @@ const normalizeCue = (cue: SeratoHotCue) => {
   const slot = Number(cue.slot)
   const sec = Number(cue.sec)
   if (!Number.isInteger(slot) || slot < 0 || slot > 7 || !Number.isFinite(sec) || sec < 0) {
-    return null
+    throw new Error('Serato 标记的槽位或时间无效。')
   }
   const loopEnd = Number(cue.loopEndSec)
+  if (cue.isLoop && (!Number.isFinite(loopEnd) || loopEnd <= sec))
+    throw new Error('Serato 循环结束时间必须晚于起点。')
   const isLoop = Boolean(cue.isLoop) && Number.isFinite(loopEnd) && loopEnd > sec
   return {
     slot,
@@ -119,7 +129,6 @@ const normalizeCue = (cue: SeratoHotCue) => {
 }
 
 const encodeMarkerEntry = (cue: ReturnType<typeof normalizeCue>) => {
-  if (!cue) return null
   const name = Buffer.from(cue.name, 'utf8')
   if (cue.loopEndSec !== undefined) {
     const body = Buffer.alloc(23 + name.length)
@@ -150,14 +159,6 @@ const encodeMarkerEntry = (cue: ReturnType<typeof normalizeCue>) => {
   return Buffer.concat([Buffer.from('CUE\0'), length, body])
 }
 
-const encodeMarkers = (cues: SeratoHotCue[]) => {
-  const entries = cues.map(normalizeCue).map(encodeMarkerEntry).filter(Boolean) as Buffer[]
-  const binary = Buffer.concat([MARKERS_HEADER, ...entries, Buffer.from([0])])
-  const encoded = Buffer.from(binary.toString('base64'), 'ascii')
-  const data = Buffer.concat([MARKERS_HEADER, encoded])
-  return data.length >= 470 ? data : Buffer.concat([data, Buffer.alloc(470 - data.length)])
-}
-
 const encodeLegacyPosition = (sec?: number) => {
   if (sec === undefined) return Buffer.from([0x7f, 0x7f, 0x7f, 0x7f, 0x7f])
   const millis = Math.max(0, Math.min(0xffffff, Math.round(sec * 1000)))
@@ -179,11 +180,10 @@ const encodeLegacyMarker = (params: {
   ])
 
 const encodeLegacyMarkers = (cues: SeratoHotCue[]) => {
-  const normalized = cues.map(normalizeCue).filter(Boolean)
-  const cueBySlot = new Map(normalized.map((cue) => [cue!.slot, cue!]))
+  const normalized = cues.map(normalizeCue)
   const entries: Buffer[] = []
   for (let slot = 0; slot < 5; slot += 1) {
-    const cue = cueBySlot.get(slot)
+    const cue = normalized.find((entry) => entry.slot === slot && entry.loopEndSec === undefined)
     entries.push(
       cue
         ? encodeLegacyMarker({ startSec: cue.sec, color: cue.color, type: 1 })
@@ -191,13 +191,13 @@ const encodeLegacyMarkers = (cues: SeratoHotCue[]) => {
     )
   }
   for (let slot = 0; slot < 9; slot += 1) {
-    const cue = cueBySlot.get(slot)
+    const cue = normalized.find((entry) => entry.slot === slot && entry.loopEndSec !== undefined)
     entries.push(
       cue?.loopEndSec !== undefined
         ? encodeLegacyMarker({
             startSec: cue.sec,
             endSec: cue.loopEndSec,
-            color: [0x27, 0xaa, 0xe1],
+            color: cue.color,
             type: 3
           })
         : encodeLegacyMarker({ color: [0, 0, 0], type: 3 })
@@ -213,13 +213,17 @@ const encodeLegacyMarkers = (cues: SeratoHotCue[]) => {
   ])
 }
 
-const encodeVorbisMarkersValue = (cues: SeratoHotCue[]) => {
+type SeratoTag = { name: string; field?: string; data: Buffer }
+const encodeVorbisTag = (tag: SeratoTag) => {
   const data = Buffer.concat([
-    Buffer.from('application/octet-stream\0\0Serato Markers2\0', 'ascii'),
-    encodeMarkers(cues)
+    Buffer.from('application/octet-stream\0\0' + tag.name + '\0', 'ascii'),
+    tag.data
   ])
-  const base64 = data.toString('base64').replace(/=+$/g, '')
-  return base64.replace(/.{1,72}/g, (line) => `${line}\n`).trimEnd()
+  return data
+    .toString('base64')
+    .replace(/=+$/g, '')
+    .replace(/.{1,72}/g, (line) => line + '\n')
+    .trimEnd()
 }
 
 const encodeGeobPayload = (description: string, data: Buffer) =>
@@ -239,30 +243,34 @@ const encodeFrame = (frame: Id3Frame, syncSafe: boolean) =>
     frame.payload
   ])
 
-const writeId3Markers = (input: Buffer, cues: SeratoHotCue[]) => {
+type BuildTags = (modern?: Buffer, legacy?: Buffer) => SeratoTag[]
+
+const writeId3Markers = (input: Buffer, buildTags: BuildTags) => {
   const parsed = parseId3Frames(input)
-  const markerFrames: Id3Frame[] = [
-    {
-      id: 'GEOB',
-      flags: 0,
-      payload: encodeGeobPayload(LEGACY_MARKERS_DESCRIPTION, encodeLegacyMarkers(cues))
-    },
-    {
-      id: 'GEOB',
-      flags: 0,
-      payload: encodeGeobPayload(MARKERS_DESCRIPTION, encodeMarkers(cues))
-    }
-  ]
+  if (input.subarray(0, 3).toString('ascii') === 'ID3' && (!parsed || parsed.flags))
+    throw new Error('此 ID3 标签使用特殊编码，无法安全更新。')
+  const oldTag = (name: string) => {
+    const frame = parsed?.frames.find(
+      (f) => f.id === 'GEOB' && readGeobDescription(f.payload) === name
+    )
+    if (!frame) return undefined
+    let offset = 1
+    for (let i = 0; i < 3; i++) offset = frame.payload.indexOf(0, offset) + 1
+    return frame.payload.subarray(offset)
+  }
+  const tags = buildTags(oldTag(MARKERS_DESCRIPTION), oldTag(LEGACY_MARKERS_DESCRIPTION))
+  const markerFrames: Id3Frame[] = tags.map((tag) => ({
+    id: 'GEOB',
+    flags: 0,
+    payload: encodeGeobPayload(tag.name, tag.data)
+  }))
   if (!parsed) {
     const body = Buffer.concat(markerFrames.map((frame) => encodeFrame(frame, true)))
     return Buffer.concat([Buffer.from('ID3\x04\0\0'), encodeSyncSafe(body.length), body, input])
   }
   const frames = parsed.frames.filter(
     (frame) =>
-      !(
-        frame.id === 'GEOB' &&
-        ['Serato Markers2', 'Serato Markers_'].includes(readGeobDescription(frame.payload))
-      )
+      !(frame.id === 'GEOB' && tags.some((tag) => tag.name === readGeobDescription(frame.payload)))
   )
   frames.push(...markerFrames)
   const body = Buffer.concat(frames.map((frame) => encodeFrame(frame, parsed.major === 4)))
@@ -274,43 +282,49 @@ const writeId3Markers = (input: Buffer, cues: SeratoHotCue[]) => {
   return Buffer.concat([header, body, parsed.audio])
 }
 
-const writeAiffMarkers = (input: Buffer, cues: SeratoHotCue[]) => {
-  if (input.length < 12 || input.subarray(0, 4).toString('ascii') !== 'FORM') {
-    throw new Error('AIFF 文件结构无效，无法写入 Serato Hot Cue。')
-  }
-  const chunks: Array<{ id: string; data: Buffer }> = []
-  let offset = 12
-  while (offset + 8 <= input.length) {
-    const id = input.subarray(offset, offset + 4).toString('ascii')
-    const size = input.readUInt32BE(offset + 4)
-    if (offset + 8 + size > input.length) break
-    chunks.push({ id, data: Buffer.from(input.subarray(offset + 8, offset + 8 + size)) })
-    offset += 8 + size + (size % 2)
-  }
-  if (!chunks.length) throw new Error('AIFF 文件没有可识别的块，无法写入 Serato Hot Cue。')
-  const existing = chunks.find((chunk) => chunk.id === 'ID3 ')
-  const id3 = writeId3Markers(existing?.data || Buffer.alloc(0), cues)
-  const nextChunks = existing
-    ? chunks.map((chunk) => (chunk === existing ? { id: 'ID3 ', data: id3 } : chunk))
-    : [...chunks, { id: 'ID3 ', data: id3 }]
-  const body = Buffer.concat(
-    nextChunks.map((chunk) => {
-      const size = Buffer.alloc(4)
-      size.writeUInt32BE(chunk.data.length, 0)
-      return Buffer.concat([
-        Buffer.from(chunk.id, 'ascii'),
-        size,
-        chunk.data,
-        chunk.data.length % 2 ? Buffer.from([0]) : Buffer.alloc(0)
-      ])
-    })
+const writeChunkedId3 = (input: Buffer, buildTags: BuildTags, wav: boolean) => {
+  const name = wav ? 'WAV' : 'AIFF'
+  const sizeAt = (offset: number) => (wav ? input.readUInt32LE(offset) : input.readUInt32BE(offset))
+  if (
+    input.length < 12 ||
+    input.toString('ascii', 0, 4) !== (wav ? 'RIFF' : 'FORM') ||
+    !(wav ? ['WAVE'] : ['AIFF', 'AIFC']).includes(input.toString('ascii', 8, 12)) ||
+    sizeAt(4) + 8 !== input.length
   )
-  const formSize = Buffer.alloc(4)
-  formSize.writeUInt32BE(4 + body.length, 0)
-  return Buffer.concat([input.subarray(0, 4), formSize, input.subarray(8, 12), body])
+    throw new Error(name + ' 文件结构无效。')
+  const chunks: Buffer[] = []
+  let found = false
+  const appendId3 = (id: string, old: Buffer) => {
+    const tag = writeId3Markers(old, buildTags)
+    const header = Buffer.alloc(8)
+    header.write(id)
+    if (wav) header.writeUInt32LE(tag.length, 4)
+    else header.writeUInt32BE(tag.length, 4)
+    chunks.push(header, tag, Buffer.alloc(tag.length % 2))
+  }
+  for (let pos = 12; pos < input.length;) {
+    if (pos + 8 > input.length) throw new Error(name + ' 数据块头无效。')
+    const length = sizeAt(pos + 4)
+    const end = pos + 8 + length
+    const next = end + (length % 2)
+    if (next > input.length) throw new Error(name + ' 数据块不完整。')
+    const id = input.toString('ascii', pos, pos + 4)
+    if (id.toLowerCase() === 'id3 ') {
+      if (found) throw new Error(name + ' 含有重复的 ID3 标签。')
+      found = true
+      appendId3(id, input.subarray(pos + 8, end))
+    } else chunks.push(input.subarray(pos, next))
+    pos = next
+  }
+  if (!found) appendId3(wav ? 'id3 ' : 'ID3 ', Buffer.alloc(0))
+  const header = Buffer.from(input.subarray(0, 12))
+  const length = 4 + chunks.reduce((size, chunk) => size + chunk.length, 0)
+  if (wav) header.writeUInt32LE(length, 4)
+  else header.writeUInt32BE(length, 4)
+  return Buffer.concat([header, ...chunks])
 }
 
-const writeFlacMarkers = (input: Buffer, cues: SeratoHotCue[]) => {
+const writeFlacMarkers = (input: Buffer, buildTags: BuildTags) => {
   if (input.subarray(0, 4).toString('ascii') !== 'fLaC') {
     throw new Error('FLAC 文件结构无效，无法写入 Serato Hot Cue。')
   }
@@ -328,51 +342,57 @@ const writeFlacMarkers = (input: Buffer, cues: SeratoHotCue[]) => {
     if ((header & 0x80000000) !== 0) break
   }
   const commentBlock = blocks.find((block) => block.type === 4)
-  const marker = `SERATO_MARKERS_V2=${encodeVorbisMarkersValue(cues)}`
+  const comments: Buffer[] = []
+  let oldModern: Buffer | undefined
+  let vendor = Buffer.from('FRKB')
   if (commentBlock) {
-    let cursor = 0
-    const vendorLength = commentBlock.data.readUInt32LE(cursor)
+    const data = commentBlock.data
+    const size = data.readUInt32LE(0)
+    vendor = Buffer.from(data.subarray(4, 4 + size))
+    let cursor = 4 + size
+    const count = data.readUInt32LE(cursor)
     cursor += 4
-    const vendor = commentBlock.data.subarray(cursor, cursor + vendorLength)
-    cursor += vendorLength
-    const count = commentBlock.data.readUInt32LE(cursor)
-    cursor += 4
-    const comments: Buffer[] = []
-    for (let index = 0; index < count && cursor + 4 <= commentBlock.data.length; index += 1) {
-      const length = commentBlock.data.readUInt32LE(cursor)
+    for (let i = 0; i < count; i++) {
+      const size = data.readUInt32LE(cursor)
       cursor += 4
-      comments.push(Buffer.from(commentBlock.data.subarray(cursor, cursor + length)))
-      cursor += length
+      if (cursor + size > data.length) throw new Error('FLAC 注释块不完整。')
+      const comment = data.subarray(cursor, cursor + size)
+      cursor += size
+      const key = comment.subarray(0, comment.indexOf(61)).toString('ascii').toUpperCase()
+      if (key === 'SERATO_MARKERS_V2') {
+        const decoded = Buffer.from(comment.subarray(key.length + 1).toString('ascii'), 'base64')
+        const header = Buffer.from('application/octet-stream\0\0' + MARKERS_DESCRIPTION + '\0')
+        if (!decoded.subarray(0, header.length).equals(header))
+          throw new Error('无法读取 FLAC 的 Serato 标记。')
+        oldModern = decoded.subarray(header.length)
+      }
+      comments.push(comment)
     }
-    const filtered = comments.filter(
-      (item) => !item.toString('utf8').toUpperCase().startsWith('SERATO_MARKERS_V2=')
-    )
-    const encodedComments = [...filtered, Buffer.from(marker, 'utf8')]
-    const countBuffer = Buffer.alloc(4)
-    countBuffer.writeUInt32LE(encodedComments.length, 0)
-    commentBlock.data = Buffer.concat([
-      commentBlock.data.subarray(0, 4 + vendorLength),
-      countBuffer,
-      ...encodedComments.flatMap((item) => {
-        const length = Buffer.alloc(4)
-        length.writeUInt32LE(item.length, 0)
-        return [length, item]
-      })
-    ])
-  } else {
-    const vendor = Buffer.from('FRKB', 'utf8')
-    const comment = Buffer.from(marker, 'utf8')
-    const vendorLength = Buffer.alloc(4)
-    vendorLength.writeUInt32LE(vendor.length, 0)
-    const count = Buffer.alloc(4)
-    count.writeUInt32LE(1, 0)
-    const commentLength = Buffer.alloc(4)
-    commentLength.writeUInt32LE(comment.length, 0)
-    blocks.push({
-      type: 4,
-      data: Buffer.concat([vendorLength, vendor, count, commentLength, comment])
-    })
   }
+  const tags = buildTags(oldModern)
+  const retained = comments.filter(
+    (comment) =>
+      !tags.some(
+        (tag) =>
+          tag.field === comment.subarray(0, comment.indexOf(61)).toString('ascii').toUpperCase()
+      )
+  )
+  for (const tag of tags)
+    if (tag.field) retained.push(Buffer.from(tag.field + '=' + encodeVorbisTag(tag)))
+  const le32 = (n: number) => {
+    const size = Buffer.alloc(4)
+    size.writeUInt32LE(n)
+    return size
+  }
+  const data = Buffer.concat([
+    le32(vendor.length),
+    vendor,
+    le32(retained.length),
+    ...retained.flatMap((c) => [le32(c.length), c])
+  ])
+  if (data.length > 0xffffff) throw new Error('FLAC 注释块过大。')
+  if (commentBlock) commentBlock.data = data
+  else blocks.push({ type: 4, data })
   const body = Buffer.concat(
     blocks.map((block, index) => {
       const header = Buffer.alloc(4)
@@ -389,22 +409,100 @@ const writeFlacMarkers = (input: Buffer, cues: SeratoHotCue[]) => {
   return Buffer.concat([Buffer.from('fLaC', 'ascii'), body, input.subarray(offset)])
 }
 
-export const writeSeratoHotCues = async (filePath: string, cues: SeratoHotCue[]) => {
-  const normalized = cues.map(normalizeCue).filter(Boolean)
-  if (!normalized.length) return false
-  const extension = path.extname(filePath).toLowerCase()
-  if (!['.mp3', '.aiff', '.aif', '.flac'].includes(extension)) {
-    throw new Error(
-      `Serato Hot Cue 写入暂支持 MP3/AIFF/FLAC，当前格式为 ${extension || '未知格式'}。`
-    )
+export const seratoTagExtensions = new Set(['.mp3', '.aiff', '.aif', '.wav', '.flac', '.m4a'])
+
+const stageSeratoTags = async (
+  filePath: string,
+  cues: SeratoHotCue[],
+  grid?: SongBeatGridMapV2,
+  memory: NonNullable<ExternalTrackMetadata['memoryCues']> = []
+) => {
+  const beats = encodeSeratoBeatGrid(grid)
+  if (!cues.length && !memory.length && !beats) return
+  const ext = path.extname(filePath).toLowerCase()
+  const buildTags: BuildTags = (modern, legacy) => {
+    const tags: SeratoTag[] = []
+    if (cues.length || memory.length) {
+      const merged = mergeSeratoMarkers(
+        cues,
+        memory,
+        modern,
+        legacy,
+        (cue) => encodeMarkerEntry(normalizeCue(cue)),
+        encodeLegacyMarkers,
+        path.basename(filePath),
+        ext === '.m4a'
+      )
+      tags.push(
+        { name: LEGACY_MARKERS_DESCRIPTION, data: merged.legacy },
+        { name: MARKERS_DESCRIPTION, field: 'SERATO_MARKERS_V2', data: merged.modern }
+      )
+    }
+    if (beats) tags.push({ name: 'Serato BeatGrid', field: 'SERATO_BEATGRID', data: beats })
+    return tags
   }
+  if (!seratoTagExtensions.has(ext))
+    throw new Error('此文件格式暂不支持写入 Serato Cue 和拍网：' + ext)
+  const before = await fs.stat(filePath)
   const input = await fs.readFile(filePath)
   const output =
-    extension === '.mp3'
-      ? writeId3Markers(input, cues)
-      : extension === '.flac'
-        ? writeFlacMarkers(input, cues)
-        : writeAiffMarkers(input, cues)
-  await fs.writeFile(filePath, output)
+    ext === '.m4a'
+      ? writeSeratoMp4Tags(input, buildTags)
+      : ext === '.mp3'
+        ? writeId3Markers(input, buildTags)
+        : ext === '.flac'
+          ? writeFlacMarkers(input, buildTags)
+          : writeChunkedId3(input, buildTags, ext === '.wav')
+  if (input.equals(output)) return
+  const temp = filePath + '.frkb-' + randomUUID() + '.tmp'
+  try {
+    await fs.writeFile(temp, output, { flag: 'wx', mode: before.mode, flush: true })
+  } catch (error) {
+    await fs.rm(temp, { force: true })
+    throw error
+  }
+  return {
+    async commit() {
+      const current = await fs.stat(filePath)
+      if (
+        current.ino !== before.ino ||
+        current.size !== before.size ||
+        current.mtimeMs !== before.mtimeMs
+      )
+        throw new Error('音频文件已变化，请刷新后重试。')
+      await fs.rename(temp, filePath)
+    },
+    discard: () => fs.rm(temp, { force: true })
+  }
+}
+
+export type SeratoTrackTags = {
+  filePath: string
+  cues: SeratoHotCue[]
+  grid?: SongBeatGridMapV2
+  memory?: ExternalTrackMetadata['memoryCues']
+}
+
+export async function writeSeratoTrackTags(tracks: SeratoTrackTags[]) {
+  const staged: NonNullable<Awaited<ReturnType<typeof stageSeratoTags>>>[] = []
+  try {
+    for (const track of tracks) {
+      const prepared = await stageSeratoTags(track.filePath, track.cues, track.grid, track.memory)
+      if (prepared) staged.push(prepared)
+    }
+    for (const file of staged) await file.commit()
+  } finally {
+    await Promise.all(staged.map((file) => file.discard()))
+  }
+}
+
+export async function writeSeratoHotCues(
+  filePath: string,
+  cues: SeratoHotCue[],
+  grid?: SongBeatGridMapV2,
+  memory: NonNullable<ExternalTrackMetadata['memoryCues']> = []
+) {
+  if (!cues.length && !grid && !memory.length) return false
+  await writeSeratoTrackTags([{ filePath, cues, grid, memory }])
   return true
 }

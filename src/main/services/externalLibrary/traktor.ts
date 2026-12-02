@@ -1,3 +1,4 @@
+import { parseTraktorSmartlist } from './traktorSmartlist'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { DOMParser } from '@xmldom/xmldom'
@@ -114,6 +115,8 @@ const parseEntry = (
     artist: attr(entry, 'ARTIST') || undefined,
     album: attr(album, 'TITLE') || undefined,
     genre: attr(info, 'GENRE') || undefined,
+    label: attr(info, 'LABEL') || undefined,
+    rating: Math.round((numberAttr(info, 'RANKING') || 0) / 51),
     comment: attr(info, 'COMMENT') || undefined,
     key: attr(info, 'KEY') || attr(musicalKey, 'VALUE') || undefined,
     bpm: numberAttr(tempo, 'BPM'),
@@ -128,7 +131,10 @@ const parseEntry = (
 }
 
 export const traktorNodeId = (node: XmlElement, index: number) => {
-  const uuid = attr(directChildren(node, 'PLAYLIST')[0], 'UUID')
+  const uuid = attr(
+    directChildren(node, attr(node, 'TYPE') === 'SMARTLIST' ? 'SMARTLIST' : 'PLAYLIST')[0],
+    'UUID'
+  )
   return uuid
     ? `traktor-playlist:${uuid.toUpperCase()}`
     : `traktor-playlist:${index}:${attr(node, 'NAME') || 'Untitled'}`
@@ -155,8 +161,18 @@ const playlistTree = (
     order: playlists.length
   }
   playlists.push(playlist)
-  if (isSmartPlaylist)
-    warnings.push(`Traktor Smartlist「${name}」未展开动态规则，未在歌单树中展示。`)
+  if (isSmartPlaylist) {
+    const smart = directChildren(node, 'SMARTLIST')[0]
+    const expression = directChildren(smart, 'SEARCH_EXPRESSION')[0]
+    const predicate = parseTraktorSmartlist(attr(expression, 'QUERY'))
+    playlist.smartRulesSupported = !!predicate
+    if (predicate) {
+      playlist.trackIds = Array.from(tracksByKey.values())
+        .filter(predicate)
+        .map((track) => track.id)
+    } else warnings.push(`Traktor Smartlist「${name}」的规则暂不支持。`)
+    return
+  }
 
   const playlistElement = directChildren(node, 'PLAYLIST')[0]
   for (const entry of playlistElement ? directChildren(playlistElement, 'ENTRY') : []) {
