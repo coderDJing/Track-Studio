@@ -607,6 +607,8 @@ class GlobalSongSearchEngine {
               playlist = this.findPlaylistByPrefix(playlistInfo.byAbsPath, normalizedListRoot)
             }
 
+            if (!playlist?.uuid) continue
+
             const filePathRaw = row.filePathColumn.trim()
             const fallbackAbsPath = !filePathRaw
               ? ''
@@ -618,44 +620,39 @@ class GlobalSongSearchEngine {
             const filePath = String(row.parsedFilePath || fallbackAbsPath).trim()
             if (!filePath) continue
 
-            const songListUUID = playlist?.uuid || ''
-            const songListName = playlist?.dirName || ''
-            const songListPath = playlist?.relPath ? playlist.relPath.replace(/\\/g, '/') : ''
-            const libraryName = playlist?.libraryName || 'FilterLibrary'
+            const songListUUID = playlist.uuid
+            const songListName = playlist.dirName
+            const songListPath = playlist.relPath.replace(/\\/g, '/')
+            const libraryName = playlist.libraryName
             const fileName = row.fileName || path.basename(filePath)
-            const searchText = normalizeText(
-              collectSongSearchTerms({
-                title: row.title || fileName,
-                artist: row.artist,
-                album: row.album,
-                genre: row.genre,
-                label: row.label,
-                fileName,
-                fileFormat: row.fileFormat,
-                container: row.container,
-                duration: row.duration,
-                bitrate: row.bitrate,
-                keyText: row.keyText,
-                bpm: row.bpm,
-                libraryName,
-                songListUUID,
-                songListName,
-                songListPath,
-                filePath,
-                extendedText: row.extendedText
-              })
-                .filter(
-                  (item) => item !== undefined && item !== null && String(item).trim().length > 0
-                )
-                .join(' ')
-            )
-            if (!searchText) continue
-
-            const searchCompact = compactText(searchText)
+            const fields = collectSongSearchTerms({
+              title: row.title || fileName,
+              artist: row.artist,
+              album: row.album,
+              genre: row.genre,
+              label: row.label,
+              fileName,
+              fileFormat: row.fileFormat,
+              container: row.container,
+              duration: row.duration,
+              bitrate: row.bitrate,
+              keyText: row.keyText,
+              bpm: row.bpm,
+              libraryName,
+              songListUUID,
+              songListName,
+              songListPath,
+              filePath,
+              extendedTerms: row.extendedTerms
+            })
+              .map(normalizeText)
+              .filter(Boolean)
+            const searchText = fields.join(' ')
+            const searchCompact = fields.map(compactText).join(' ')
             const searchFolded = foldSongSearchText(searchText)
             const docIndex = docs.length
             docs.push({
-              id: `${songListUUID || 'unknown'}|${filePath}|${docIndex}`,
+              id: `${songListUUID}|${filePath}|${docIndex}`,
               filePath,
               fileName,
               title: row.title || fileName,
@@ -693,7 +690,7 @@ class GlobalSongSearchEngine {
             addToInvertedIndex(charIndex, new Set(indexedText), docIndex)
             addToInvertedIndex(bigramIndex, buildNgramSet(indexedText, 2), docIndex)
             addToInvertedIndex(trigramIndex, buildNgramSet(indexedText, 3), docIndex)
-            if (songListUUID) indexedPlaylistIds.add(songListUUID)
+            indexedPlaylistIds.add(songListUUID)
 
             if (processedRows % SEARCH_REBUILD_YIELD_EVERY_ROWS === 0) {
               endPageActivity()

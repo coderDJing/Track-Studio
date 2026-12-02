@@ -47,7 +47,7 @@ export type ProjectedSongSearchRow = {
   container: string
   keyText: string
   bpm: number | null
-  extendedText: string
+  extendedTerms: string[]
 }
 
 const tryParseSongInfo = (raw: unknown): Partial<ISongInfo> | null => {
@@ -74,8 +74,8 @@ const toSearchTextValue = (input: unknown, maxLength = SEARCH_EXTENDED_FIELD_LIM
   return normalized.length > maxLength ? normalized.slice(0, maxLength) : normalized
 }
 
-const collectExtendedSearchText = (rawInfo: Partial<ISongInfo> | null): string => {
-  if (!rawInfo || typeof rawInfo !== 'object') return ''
+const collectExtendedSearchTerms = (rawInfo: Partial<ISongInfo> | null): string[] => {
+  if (!rawInfo || typeof rawInfo !== 'object') return []
   const record = rawInfo as Record<string, unknown>
   const terms: string[] = []
   for (const key of EXTENDED_SEARCH_FIELD_KEYS) {
@@ -84,7 +84,7 @@ const collectExtendedSearchText = (rawInfo: Partial<ISongInfo> | null): string =
   }
   const lyrics = toSearchTextValue(record.lyrics, SEARCH_EXTENDED_LYRICS_LIMIT)
   if (lyrics) terms.push(lyrics)
-  return terms.join(' ')
+  return terms
 }
 
 const fallbackFileFormat = (filePath: string): string => {
@@ -133,7 +133,7 @@ export const projectSongSearchRow = (row: SongSearchPageSourceRow): ProjectedSon
     container,
     keyText: hasUsableKeyAnalysis(parsed) ? textOrEmpty(parsed?.key) : '',
     bpm: grid.kind === 'grid' ? grid.bpm : null,
-    extendedText: collectExtendedSearchText(parsed)
+    extendedTerms: collectExtendedSearchTerms(parsed)
   }
 }
 
@@ -155,7 +155,7 @@ export type SongSearchTermInput = {
   songListName: string
   songListPath: string
   filePath: string
-  extendedText: string
+  extendedTerms: string[]
 }
 
 /** 候选过滤走这份全文。filePath 必须在里面，否则只能命中文件名、命不中目录。 */
@@ -179,5 +179,5 @@ export const collectSongSearchTerms = (
   input.songListName,
   input.songListPath,
   input.filePath,
-  input.extendedText
+  ...input.extendedTerms
 ]

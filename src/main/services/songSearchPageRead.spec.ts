@@ -25,7 +25,7 @@ describe('collectSongSearchTerms', () => {
       songListName: 'techno',
       songListPath: 'techno',
       filePath: 'E:/FRKB_database/library/CuratedLibrary/techno严肃/Obia.mp3',
-      extendedText: ''
+      extendedTerms: []
     })
     expect(terms).toContain('E:/FRKB_database/library/CuratedLibrary/techno严肃/Obia.mp3')
   })
@@ -92,7 +92,7 @@ describe('readSongSearchPage', () => {
       artist: 'Ken Ishii',
       keyText: 'Am',
       bpm: 128,
-      extendedText: 'night drive'
+      extendedTerms: ['night drive']
     })
     expect(firstPage[0].bpm).not.toBe(99)
 
