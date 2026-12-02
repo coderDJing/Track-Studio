@@ -1,0 +1,350 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, toRaw, watch } from 'vue'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { t } from '@renderer/utils/translate'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import utils from '@renderer/utils/utils'
+import { v4 as uuidV4 } from 'uuid'
+import MatchWorker from '@renderer/workers/pastedSet.worker?worker'
+import type { SetMatchRow, SetMatchTrack } from '@shared/pastedSet'
+import DialogActionFooter from './DialogActionFooter.vue'
+
+const props = defineProps<{
+  save: (name: string, tracks: SetMatchTrack[]) => Promise<void>
+  close: () => void
+}>()
+const runtime = useRuntimeStore()
+const scope = uuidV4()
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const input = ref<HTMLTextAreaElement>()
+const text = ref('')
+const defaultName = t('library.pasteSetDefault', { date: new Date().toLocaleDateString('sv-SE') })
+const name = ref(defaultName)
+const rows = shallowRef<SetMatchRow[]>([])
+const choices = ref<Record<number, string>>({})
+const expanded = ref(false)
+const busy = ref(false)
+const saving = ref(false)
+const done = ref(false)
+const copied = ref(false)
+const error = ref('')
+const ready = ref(false)
+let worker: Worker | undefined
+let timer: ReturnType<typeof setTimeout>
+let revision = 0
+let disposed = false
+let loadingCatalog = false
+const selected = computed(() =>
+  rows.value.flatMap((row) => {
+    const track = row.candidates.find((c) =>
+      sameRendererFilePath(c.filePath, choices.value[row.position])
+    )
+    return track ? [track] : []
+  })
+)
+const unresolved = computed(() => rows.value.filter((row) => !choices.value[row.position]))
+const missing = computed(() => unresolved.value.filter((row) => row.reason === 'missing').length)
+const visibleRows = computed(() =>
+  rows.value.filter((row) => expanded.value || row.reason !== 'matched')
+)
+function candidateLabel(row: SetMatchRow, c: SetMatchTrack) {
+  const name = c.fileName.replace(/\.[a-z\d]{2,5}$/i, '')
+  const label = [c.artist, c.title].filter(Boolean).join(' - ')
+  const repeated = row.candidates.some(
+    (other) => !sameRendererFilePath(other.filePath, c.filePath) && other.fileName === c.fileName
+  )
+  const display = name.toLowerCase().includes(c.title.toLowerCase()) ? name : label + ' · ' + name
+  return [display, c.duration, repeated ? c.songListPath : ''].filter(Boolean).join(' · ')
+}
+function schedule() {
+  const id = ++revision
+  clearTimeout(timer)
+  rows.value = []
+  choices.value = {}
+  copied.value = false
+  busy.value = !!text.value.trim()
+  if (!ready.value && busy.value && !loadingCatalog && !error.value) {
+    timer = setTimeout(() => void load(), 150)
+  } else if (ready.value && busy.value) {
+    timer = setTimeout(() => worker?.postMessage({ id, text: text.value }), 150)
+  }
+}
+watch(text, schedule, { flush: 'sync' })
+async function load() {
+  if (loadingCatalog) return
+  loadingCatalog = true
+  busy.value = !!text.value.trim()
+  error.value = ''
+  ready.value = false
+  worker?.terminate()
+  try {
+    const catalog = await window.electron.ipcRenderer.invoke('setList:match-catalog', scope)
+    if (disposed) return
+    worker = new MatchWorker()
+    worker.onerror = () => {
+      ready.value = false
+      busy.value = false
+      error.value = t('library.pasteSetReadError')
+    }
+    worker.onmessage = (event: MessageEvent<{ id: number; rows: SetMatchRow[] }>) => {
+      if (event.data.id !== revision) return
+      rows.value = event.data.rows
+      choices.value = Object.fromEntries(
+        rows.value
+          .filter((r) => r.reason === 'matched')
+          .map((r) => [r.position, r.candidates[0].filePath])
+      )
+      busy.value = false
+    }
+    worker.postMessage({ catalog })
+    ready.value = true
+    schedule()
+  } catch {
+    busy.value = false
+    error.value = t('library.pasteSetReadError')
+  } finally {
+    loadingCatalog = false
+  }
+}
+function close() {
+  if (!saving.value) closeWithAnimation(props.close)
+}
+async function submit() {
+  if (done.value) {
+    close()
+    return
+  }
+  if (saving.value || busy.value || !ready.value || !selected.value.length) return
+  saving.value = true
+  error.value = ''
+  try {
+    await props.save(
+      name.value.trim() || defaultName,
+      selected.value.map((c) => ({ ...toRaw(c) }))
+    )
+    done.value = true
+    if (!unresolved.value.length) closeWithAnimation(props.close)
+  } catch (e) {
+    error.value =
+      t('library.pasteSetSaveError') + ' ' + (e instanceof Error ? e.message : String(e))
+  } finally {
+    saving.value = false
+  }
+}
+async function copyRest() {
+  try {
+    await navigator.clipboard.writeText(unresolved.value.map((r) => r.line).join('\n'))
+    copied.value = true
+  } catch {
+    error.value = t('library.pasteSetCopyError')
+  }
+}
+onMounted(() => {
+  runtime.confirmShow = true
+  utils.setHotkeysScpoe(scope)
+  void nextTick(() => input.value?.focus())
+})
+onUnmounted(() => {
+  disposed = true
+  if (loadingCatalog) void window.electron.ipcRenderer.invoke('setList:cancel-match-catalog', scope)
+  clearTimeout(timer)
+  worker?.terminate()
+  runtime.confirmShow = false
+  utils.delHotkeysScope(scope)
+})
+</script>
+
+<template>
+  <div
+    class="dialog"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @keydown.esc.stop.prevent="close"
+  >
+    <section
+      v-dialog-drag="'.dialog-title'"
+      class="inner paste-set"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="paste-set-heading"
+    >
+      <div id="paste-set-heading" class="dialog-title dialog-header">
+        {{ t('library.pasteSet') }}
+      </div>
+      <div class="body">
+        <template v-if="!done">
+          <label for="paste-set-text">{{ t('library.pasteSetInput') }}</label>
+          <textarea
+            id="paste-set-text"
+            ref="input"
+            v-model="text"
+            :disabled="saving"
+            rows="4"
+            placeholder="Daft Punk - One More Time&#10;Stardust - Music Sounds Better With You"
+          ></textarea>
+          <div v-if="busy && !error" role="status">{{ t('library.pasteSetMatching') }}</div>
+          <template v-if="rows.length">
+            <label for="paste-set-name">{{ t('library.pasteSetName') }}</label>
+            <input id="paste-set-name" v-model="name" :disabled="saving" />
+            <div class="summary" role="status">
+              <strong>{{
+                t('library.pasteSetSummary', {
+                  count: selected.length,
+                  choose: unresolved.length - missing,
+                  missing
+                })
+              }}</strong>
+              <button
+                v-if="rows.some((r) => r.reason === 'matched')"
+                class="link"
+                @click="expanded = !expanded"
+              >
+                {{ t(expanded ? 'library.pasteSetCollapse' : 'library.pasteSetExpand') }}
+              </button>
+            </div>
+            <div v-if="visibleRows.length" class="rows">
+              <div v-for="row in visibleRows" :key="row.position" class="row">
+                <span class="position">{{ row.position }}</span>
+                <div class="row-main">
+                  <div>{{ row.line }}</div>
+                  <small v-if="row.reason === 'missing'">{{ t('library.pasteSetMissing') }}</small>
+                  <template v-else>
+                    <small v-if="row.reason === 'version'">{{ t('library.pasteSetOther') }}</small>
+                    <select
+                      v-model="choices[row.position]"
+                      :aria-label="row.line"
+                      :disabled="saving"
+                    >
+                      <option :value="undefined">{{ t('library.pasteSetChoose') }}</option>
+                      <option v-for="c in row.candidates" :key="c.filePath" :value="c.filePath">
+                        {{ candidateLabel(row, c) }}
+                      </option>
+                    </select>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </template>
+        </template>
+        <template v-else>
+          <strong>{{ t('library.pasteSetCreated', { count: selected.length }) }}</strong>
+          <div>{{ t('library.pasteSetRemaining', { count: unresolved.length }) }}</div>
+          <div class="rows" tabindex="0">
+            <div v-for="row in unresolved" :key="row.position" class="row">{{ row.line }}</div>
+          </div>
+          <button class="button" @click="copyRest">
+            {{ t(copied ? 'library.pasteSetCopied' : 'library.pasteSetCopy') }}
+          </button>
+        </template>
+        <div v-if="error" role="alert">
+          {{ error }}
+          <button v-if="!done && !saving" class="link" @click="load">
+            {{ t('library.pasteSetRetry') }}
+          </button>
+        </div>
+      </div>
+      <DialogActionFooter
+        v-if="!done"
+        :action-label="t('library.pasteSetCreate', { count: selected.length })"
+        :action-disabled="!selected.length || busy || saving || !ready"
+        :cancel-disabled="saving"
+        hide-shortcuts
+        @cancel="close"
+        @confirm="submit"
+      />
+      <div v-else class="finished">
+        <button class="button button--primary" @click="close">{{ t('common.close') }}</button>
+      </div>
+    </section>
+  </div>
+</template>
+<style scoped>
+.paste-set {
+  width: min(620px, calc(100vw - 36px));
+  height: auto;
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+}
+.body {
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 24px;
+  display: grid;
+  gap: 9px;
+}
+label,
+.position,
+small {
+  color: var(--text-weak);
+}
+textarea,
+input,
+select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 7px 9px;
+  font: inherit;
+}
+textarea {
+  resize: vertical;
+  min-height: 60px;
+  max-height: 25vh;
+}
+textarea:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+select:focus-visible {
+  outline-offset: -2px;
+}
+.summary,
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.summary {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.link {
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.rows {
+  max-height: 34vh;
+  overflow: auto;
+}
+.row {
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.position {
+  min-width: 2ch;
+  font-variant-numeric: tabular-nums;
+}
+.row-main {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.finished {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 24px;
+}
+</style>

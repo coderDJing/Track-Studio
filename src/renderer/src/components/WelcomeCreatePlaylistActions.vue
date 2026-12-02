@@ -11,7 +11,7 @@ import { requestUserGuideStep } from '@renderer/composables/userGuideBridge'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 type WelcomePlaylistAction = {
-  kind: 'songList' | 'setList' | 'stemMixtape' | 'eqMixtape'
+  kind: 'songList' | 'setList' | 'stemMixtape' | 'eqMixtape' | 'pasteSet'
   label: string
 }
 
@@ -30,7 +30,10 @@ const welcomePlaylistActions = computed<WelcomePlaylistAction[]>(() => {
     case 'CuratedLibrary':
       return [{ kind: 'songList', label: t('library.createPlaylist') }]
     case 'SetLibrary':
-      return [{ kind: 'setList', label: t('library.createSetPlaylist') }]
+      return [
+        { kind: 'setList', label: t('library.createSetPlaylist') },
+        { kind: 'pasteSet', label: t('library.pasteSet') }
+      ]
     case 'MixtapeLibrary':
       return [
         { kind: 'stemMixtape', label: t('library.createStemMixtape') },
@@ -106,6 +109,11 @@ const createPlaylistFromWelcome = async (
   kind: WelcomePlaylistAction['kind'],
   event: MouseEvent
 ) => {
+  if (kind === 'pasteSet') {
+    const { openPastedSet } = await import('./pastedSetDialog')
+    openPastedSet()
+    return
+  }
   const origin = event.currentTarget
   await requestUserGuideStep('songsSource')
   if (origin instanceof HTMLElement) {

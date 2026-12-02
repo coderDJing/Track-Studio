@@ -43,6 +43,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
             'playlist.autoMix',
             'library.createPlaylist',
             'library.createSetPlaylist',
+            'library.pasteSet',
             'library.createFolder',
             'library.createSetFolder',
             'library.createStemMixtape',

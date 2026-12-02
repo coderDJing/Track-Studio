@@ -14,6 +14,7 @@ import { getSetCustodyDirAbs, resolveSetItemAbsPath } from '../services/setCusto
 import { appendSetCustodyItems } from '../services/appendSetCustodyItems'
 import { withSetCustodyProgress } from './setCustodyProgress'
 import { registerSetAutoOrderHandlers } from './setAutoOrderHandlers'
+import { registerPastedSetHandlers } from './pastedSetHandlers'
 import type { SetCustodyAppendPayload } from '../../shared/setCustody'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
 import { remapTrackVersionFile } from '../services/trackVersions'
@@ -897,6 +898,7 @@ export function registerSetListHandlers() {
   ipcMain.handle('setList:track-locations', (_event, query) => findSetTrackLocations(query))
   // preload 的 invokePrefixes 已放行 setList:，复制和加入在主进程统一完成。
   registerSetAutoOrderHandlers(loadSetPlaylistSongs)
+  registerPastedSetHandlers()
   ipcMain.handle(
     'setList:append-custody-items',
     async (event, payload: SetCustodyAppendPayload) => {

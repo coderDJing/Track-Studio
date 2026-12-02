@@ -193,7 +193,11 @@ export function useLibraryBatchActions(options: {
       return [[{ menuName: 'recycleBin.emptyRecycleBin' }], ...commonMenus]
     }
     if (item.name === 'SetLibrary') {
-      return [...healthMenu, [{ menuName: 'library.importSetPackage' }], ...similarMenu]
+      return [
+        ...healthMenu,
+        [{ menuName: 'library.pasteSet' }, { menuName: 'library.importSetPackage' }],
+        ...similarMenu
+      ]
     }
     if (item.name === 'MixtapeLibrary') {
       return similarMenu
@@ -325,6 +329,11 @@ export function useLibraryBatchActions(options: {
       case 'recycleBin.emptyRecycleBin':
         await emptyRecycleBinHandleClick()
         break
+      case 'library.pasteSet': {
+        const { openPastedSet } = await import('@renderer/components/pastedSetDialog')
+        openPastedSet()
+        break
+      }
       case 'library.importSetPackage':
         await importSetPackageIntoLibrary(runtime, findLibraryNode('SetLibrary'))
         break

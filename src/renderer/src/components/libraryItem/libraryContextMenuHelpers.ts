@@ -78,7 +78,11 @@ const availableLibraryActions = ({
     }
     if (libraryAreaSelected === 'SetLibrary') {
       return [
-        [{ menuName: 'library.createSetPlaylist' }, { menuName: 'library.createSetFolder' }],
+        [
+          { menuName: 'library.createSetPlaylist' },
+          { menuName: 'library.pasteSet' },
+          { menuName: 'library.createSetFolder' }
+        ],
         [{ menuName: 'library.importSetPackage' }],
         [{ menuName: 'common.rename' }, { menuName: 'common.delete' }],
         [{ menuName: 'similarTracks.menu' }]

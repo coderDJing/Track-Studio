@@ -10,7 +10,8 @@ import type { ISongInfo } from '../../types/globals'
 import { log } from '../log'
 import { isPackagedRcMainProcess } from './rcDiagnosticEnvironment'
 import { beginMainThreadActivity, endMainThreadActivity } from './mainProcessActivityTraceState'
-import { verifyPlaylistCacheOffMainThread } from './songListScanWorker'
+import { scanSongListOffMainThread, verifyPlaylistCacheOffMainThread } from './songListScanWorker'
+import type { SetMatchTrack } from '../../shared/pastedSet'
 import { waitForForegroundSongCacheRead } from './foregroundSongCacheRead'
 import {
   readSongSearchPageResilient,
@@ -394,6 +395,40 @@ class GlobalSongSearchEngine {
       indexedCount: this.docs.length,
       snapshotAt: this.lastBuiltAt
     }
+  }
+
+  async getSetMatchCatalog(isCanceled: () => boolean): Promise<SetMatchTrack[]> {
+    const databaseDir = store.databaseDir
+    const libraries = new Set([
+      getCoreFsDirName('FilterLibrary'),
+      getCoreFsDirName('CuratedLibrary')
+    ])
+    const catalog: SetMatchTrack[] = []
+    for (const playlist of this.buildPlaylistMeta().byAbsPath.values()) {
+      if (isCanceled()) return []
+      if (store.databaseDir !== databaseDir) throw new Error('Source library changed')
+      const songListPath = playlist.relPath.split(path.sep).join('/')
+      if (!libraries.has(songListPath.split('/')[1])) continue
+      // The search index only contains previously opened playlists. Scan on the existing worker
+      // so a newly imported playlist is also available on the very first paste.
+      const scanned = await scanSongListOffMainThread({
+        databaseDir,
+        scanPath: playlist.absPath,
+        songListUUID: playlist.uuid,
+        audioExt: store.settingConfig.audioExt || []
+      })
+      for (const song of scanned.scanData)
+        catalog.push({
+          filePath: song.filePath,
+          fileName: song.fileName,
+          title: song.title?.trim() || song.fileName,
+          artist: song.artist?.trim() || '',
+          duration: song.duration,
+          songListUUID: playlist.uuid,
+          songListPath
+        })
+    }
+    return catalog
   }
 
   async getPlaylistFastLoad(songListUUID: string): Promise<PlaylistFastLoadResult> {

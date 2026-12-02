@@ -87,7 +87,7 @@ export async function exportSetPackageForPlaylist(runtime: RuntimeStore, playlis
 
 const INVALID_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001F]/g
 
-const resolveUniqueChildName = (siblings: IDir[], desiredName: string): string => {
+export const resolveUniqueChildName = (siblings: IDir[], desiredName: string): string => {
   const base = desiredName.replace(INVALID_NAME_CHARS, '_').trim() || 'SET'
   const used = new Set(siblings.map((item) => item.dirName.toLowerCase()))
   let candidate = base
@@ -97,7 +97,7 @@ const resolveUniqueChildName = (siblings: IDir[], desiredName: string): string =
   return candidate
 }
 
-const removeChildNode = (parent: IDir, uuid: string) => {
+export const removeChildNode = (parent: IDir, uuid: string) => {
   const children = parent.children || []
   const index = children.findIndex((item) => item.uuid === uuid)
   if (index === -1) return

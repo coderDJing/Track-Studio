@@ -579,6 +579,13 @@ export function useLibraryContextMenu({
         await exportSetPackageForPlaylist(runtime, props.uuid)
         break
       }
+      case 'library.pasteSet': {
+        const { openPastedSet } = await import('../pastedSetDialog')
+        dirChildRendered.value = true
+        dirChildShow.value = true
+        openPastedSet(props.uuid)
+        break
+      }
       case 'library.importSetPackage': {
         const currentDirData = getDirData()
         if (!currentDirData) break

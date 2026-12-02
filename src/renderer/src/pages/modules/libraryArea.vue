@@ -306,7 +306,11 @@ const contextmenuEvent = async (event: MouseEvent) => {
     ]
   } else if (runtime.libraryAreaSelected === 'SetLibrary') {
     baseMenuArr = [
-      [{ menuName: 'library.createSetPlaylist' }, { menuName: 'library.createSetFolder' }]
+      [
+        { menuName: 'library.createSetPlaylist' },
+        { menuName: 'library.pasteSet' },
+        { menuName: 'library.createSetFolder' }
+      ]
     ]
   } else {
     baseMenuArr = [[{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }]]
@@ -328,6 +332,9 @@ const contextmenuEvent = async (event: MouseEvent) => {
         dirName: ''
       })
       // 不在此时标记“创建中”，等待命名确认开始写盘时再标记
+    } else if (result.menuName === 'library.pasteSet') {
+      const { openPastedSet } = await import('@renderer/components/pastedSetDialog')
+      openPastedSet(libraryData.value.uuid)
     } else if (result.menuName == 'library.createSetPlaylist') {
       const newUuid = uuidV4()
       libraryData.value.children = libraryData.value.children || []
