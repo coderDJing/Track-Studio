@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shortcutMainKey, shortcutModifiers } from '@renderer/utils/shortcutKeyboardEvent'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
@@ -49,40 +50,13 @@ const confirm = async () => {
 const cancel = () => {
   closeWithAnimation(() => props.cancelCallback())
 }
-function isLetterOrDigitOrF1ToF12(event: KeyboardEvent) {
-  const keyCode = event.keyCode
-
-  // 判断是否为字母
-  if ((keyCode >= 65 && keyCode <= 90) || (keyCode >= 97 && keyCode <= 122)) {
-    return true
-  }
-
-  // 判断是否为数字
-  if (keyCode >= 48 && keyCode <= 57) {
-    return true
-  }
-
-  // 判断是否为 F1 到 F12
-  if (keyCode >= 112 && keyCode <= 123) {
-    return true
-  }
-
-  // 其他情况返回 false
-  return false
-}
 function handleKeyDown(event: KeyboardEvent) {
-  const key = event.key
-  if (!isLetterOrDigitOrF1ToF12(event)) {
-    return
-  }
-  const modifiers = []
-  if (runtime.platform === 'Windows') {
-    if (event.ctrlKey) modifiers.push('Ctrl')
-    if (event.altKey) modifiers.push('Alt')
-    if (event.shiftKey) modifiers.push('Shift')
-  }
-  shortcutValue.value = modifiers.join('+') + (modifiers.length ? '+' : '') + key.toUpperCase()
+  const key = shortcutMainKey(event)
+  if (!key) return
+  event.preventDefault()
+  shortcutValue.value = [...shortcutModifiers(event, runtime.setting.platform), key].join('+')
 }
+
 onMounted(() => {
   hotkeys('E,Enter', uuid, () => {
     confirm()

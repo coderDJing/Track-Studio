@@ -29,10 +29,13 @@ const seekPercentModifierDisplay = computed(() => {
 <template>
   <SettingsPage page="shortcuts">
     <SettingsGroup title-key="settings.groups.windowShortcuts">
-      <SettingRow id="globalCallShortcut" stacked inline>
+      <SettingRow id="globalCallShortcut" control-id="key-globalCallShortcut" stacked inline>
         <bubbleBoxTrigger
-          tag="div"
+          id="key-globalCallShortcut"
+          tag="button"
+          type="button"
           class="settings-shortcut-value"
+          :aria-description="runtime.setting.globalCallShortcut"
           :title="runtime.setting.globalCallShortcut"
           @click="globalCallShortcutHandle()"
         >
@@ -42,10 +45,13 @@ const seekPercentModifierDisplay = computed(() => {
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.playerShortcuts">
-      <SettingRow id="shortcutTogglePlayPause" inline>
+      <SettingRow id="shortcutTogglePlayPause" control-id="key-shortcutTogglePlayPause" inline>
         <bubbleBoxTrigger
-          tag="div"
+          id="key-shortcutTogglePlayPause"
+          tag="button"
+          type="button"
           class="settings-shortcut-value"
+          :aria-description="runtime.setting.playerGlobalShortcuts.togglePlayPause"
           :title="runtime.setting.playerGlobalShortcuts.togglePlayPause"
           @click="playerGlobalShortcutHandle('togglePlayPause')"
         >
@@ -53,10 +59,13 @@ const seekPercentModifierDisplay = computed(() => {
         </bubbleBoxTrigger>
       </SettingRow>
 
-      <SettingRow id="shortcutFastForward" inline>
+      <SettingRow id="shortcutFastForward" control-id="key-shortcutFastForward" inline>
         <bubbleBoxTrigger
-          tag="div"
+          id="key-shortcutFastForward"
+          tag="button"
+          type="button"
           class="settings-shortcut-value"
+          :aria-description="runtime.setting.playerGlobalShortcuts.fastForward"
           :title="runtime.setting.playerGlobalShortcuts.fastForward"
           @click="playerGlobalShortcutHandle('fastForward')"
         >
@@ -64,10 +73,13 @@ const seekPercentModifierDisplay = computed(() => {
         </bubbleBoxTrigger>
       </SettingRow>
 
-      <SettingRow id="shortcutFastBackward" inline>
+      <SettingRow id="shortcutFastBackward" control-id="key-shortcutFastBackward" inline>
         <bubbleBoxTrigger
-          tag="div"
+          id="key-shortcutFastBackward"
+          tag="button"
+          type="button"
           class="settings-shortcut-value"
+          :aria-description="runtime.setting.playerGlobalShortcuts.fastBackward"
           :title="runtime.setting.playerGlobalShortcuts.fastBackward"
           @click="playerGlobalShortcutHandle('fastBackward')"
         >
@@ -75,10 +87,13 @@ const seekPercentModifierDisplay = computed(() => {
         </bubbleBoxTrigger>
       </SettingRow>
 
-      <SettingRow id="shortcutNextSong" inline>
+      <SettingRow id="shortcutNextSong" control-id="key-shortcutNextSong" inline>
         <bubbleBoxTrigger
-          tag="div"
+          id="key-shortcutNextSong"
+          tag="button"
+          type="button"
           class="settings-shortcut-value"
+          :aria-description="runtime.setting.playerGlobalShortcuts.nextSong"
           :title="runtime.setting.playerGlobalShortcuts.nextSong"
           @click="playerGlobalShortcutHandle('nextSong')"
         >
@@ -86,10 +101,13 @@ const seekPercentModifierDisplay = computed(() => {
         </bubbleBoxTrigger>
       </SettingRow>
 
-      <SettingRow id="shortcutPreviousSong" inline>
+      <SettingRow id="shortcutPreviousSong" control-id="key-shortcutPreviousSong" inline>
         <bubbleBoxTrigger
-          tag="div"
+          id="key-shortcutPreviousSong"
+          tag="button"
+          type="button"
           class="settings-shortcut-value"
+          :aria-description="runtime.setting.playerGlobalShortcuts.previousSong"
           :title="runtime.setting.playerGlobalShortcuts.previousSong"
           @click="playerGlobalShortcutHandle('previousSong')"
         >
@@ -97,10 +115,13 @@ const seekPercentModifierDisplay = computed(() => {
         </bubbleBoxTrigger>
       </SettingRow>
 
-      <SettingRow id="shortcutSeekPercent" inline>
+      <SettingRow id="shortcutSeekPercent" control-id="key-shortcutSeekPercent" inline>
         <bubbleBoxTrigger
-          tag="div"
+          id="key-shortcutSeekPercent"
+          tag="button"
+          type="button"
           class="settings-shortcut-value"
+          :aria-description="seekPercentModifierDisplay"
           :title="seekPercentModifierDisplay"
           @click="playerGlobalShortcutHandle('seekPercentModifier')"
         >

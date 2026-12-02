@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sanitizePlayerGlobalShortcuts } from '@shared/playerGlobalShortcuts'
 import welcomeLogoAsset from '@renderer/assets/welcomeLogo.png?asset'
 import WelcomeCreatePlaylistActions from '@renderer/components/WelcomeCreatePlaylistActions.vue'
 import { t } from '@renderer/utils/translate'
@@ -97,6 +98,44 @@ const globalShortcut = computed(() => {
   }))
 })
 
+const playerShortcutRows = computed<ShortcutRow[]>(() => {
+  const shortcuts = sanitizePlayerGlobalShortcuts(runtime.setting.playerGlobalShortcuts)
+  const pair = (
+    first: string,
+    second: string,
+    groupTitle: string,
+    firstTitle: string,
+    secondTitle: string
+  ): ShortcutRow[] => {
+    const a = first.split('+')
+    const b = second.split('+')
+    if (a.slice(0, -1).join('+') === b.slice(0, -1).join('+')) {
+      return [{ title: t(groupTitle), keys: [...a.slice(0, -1), `${a.at(-1)} / ${b.at(-1)}`] }]
+    }
+    return [
+      { title: t(firstTitle), keys: a },
+      { title: t(secondTitle), keys: b }
+    ]
+  }
+  return [
+    { title: t('shortcuts.globalPlayPause'), keys: shortcuts.togglePlayPause.split('+') },
+    ...pair(
+      shortcuts.previousSong,
+      shortcuts.nextSong,
+      'shortcuts.globalPreviousNext',
+      'shortcuts.globalPreviousShortcut',
+      'shortcuts.globalNextShortcut'
+    ),
+    ...pair(
+      shortcuts.fastBackward,
+      shortcuts.fastForward,
+      'shortcuts.globalFastBackwardForward',
+      'shortcuts.globalFastBackwardShortcut',
+      'shortcuts.globalFastForwardShortcut'
+    )
+  ]
+})
+
 const showAllShortcuts = ref(false)
 const browserShortcutRows = computed<Array<ShortcutRow & { featured?: boolean }>>(() => [
   {
@@ -120,18 +159,7 @@ const browserShortcutRows = computed<Array<ShortcutRow & { featured?: boolean }>
     keys: [t('player.seekPercentKeys')],
     hint: t('player.seekPercentHint')
   },
-  {
-    title: t('shortcuts.globalPlayPause'),
-    keys: ['Shift', 'Alt', 'Space']
-  },
-  {
-    title: t('shortcuts.globalPreviousNext'),
-    keys: ['Shift', 'Alt', 'Up / Down']
-  },
-  {
-    title: t('shortcuts.globalFastBackwardForward'),
-    keys: ['Shift', 'Alt', 'Left / Right']
-  },
+  ...playerShortcutRows.value,
   {
     featured: true,
     title: t('player.moveToLibraries'),

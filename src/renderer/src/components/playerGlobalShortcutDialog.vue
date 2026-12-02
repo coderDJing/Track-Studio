@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shortcutMainKey, shortcutModifiers } from '@renderer/utils/shortcutKeyboardEvent'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
@@ -159,22 +160,7 @@ const normalizeKey = (event: KeyboardEvent): string | null => {
   if (specialMap[event.key]) {
     return specialMap[event.key]
   }
-  const upper = event.key.toUpperCase()
-  if (/^[A-Z0-9]$/.test(upper)) {
-    return upper
-  }
-  if (/^F([1-9]|1[0-2])$/.test(upper)) {
-    return upper
-  }
-  return null
-}
-
-const collectPressedModifiers = (event: KeyboardEvent) => {
-  const modifiers: string[] = []
-  if (event.ctrlKey) modifiers.push('Ctrl')
-  if (event.altKey) modifiers.push('Alt')
-  if (event.shiftKey) modifiers.push('Shift')
-  return modifiers
+  return shortcutMainKey(event)
 }
 
 const handleModifierKeyDown = (event: KeyboardEvent) => {
@@ -184,7 +170,7 @@ const handleModifierKeyDown = (event: KeyboardEvent) => {
     shortcutValue.value = ''
     return
   }
-  const modifiers = collectPressedModifiers(event)
+  const modifiers = shortcutModifiers(event, runtime.setting.platform)
   if (modifiers.length === 0) return
   const raw = modifiers.join('+')
   const parsed = parseSeekPercentModifierInput(raw)
@@ -201,10 +187,7 @@ function handleKeyDown(event: KeyboardEvent) {
     return
   }
   event.preventDefault()
-  const modifiers = collectPressedModifiers(event)
-  if (event.metaKey) {
-    modifiers.push(runtime.setting.platform === 'darwin' ? 'Command' : 'Super')
-  }
+  const modifiers = shortcutModifiers(event, runtime.setting.platform)
   // 空格被几乎所有软件占用，全局快捷键必须带修饰键
   if (normalizedKey === 'Space' && modifiers.length === 0) {
     return
