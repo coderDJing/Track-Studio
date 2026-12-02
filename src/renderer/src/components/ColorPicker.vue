@@ -5,6 +5,8 @@
       class="color-picker__trigger"
       :class="{ 'color-picker__trigger--active': active }"
       :aria-expanded="isOpen"
+      :aria-label="t('theme.accentCustom')"
+      :aria-pressed="active"
       @click="togglePanel"
     >
       <span class="color-picker__trigger-fill" :style="{ backgroundColor: normalizedValue }" />
@@ -53,6 +55,7 @@
 </template>
 
 <script setup lang="ts">
+import { t } from '@renderer/utils/translate'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
 import { DEFAULT_ACCENT_COLOR, normalizeAccentColor } from '@renderer/utils/accentColor'

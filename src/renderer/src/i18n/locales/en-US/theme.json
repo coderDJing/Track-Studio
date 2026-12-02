@@ -6,6 +6,16 @@
     "dark": "Dark",
     "accentColor": "Accent color",
     "accentCustom": "Custom color",
-    "accentDefault": "Reset to default"
+    "accentDefault": "Reset to default",
+    "accentPresets": {
+      "blue": "Blue",
+      "violet": "Violet",
+      "magenta": "Magenta",
+      "red": "Red",
+      "orange": "Orange",
+      "gold": "Gold",
+      "green": "Green",
+      "teal": "Teal"
+    }
   }
 }

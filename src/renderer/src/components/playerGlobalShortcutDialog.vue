@@ -14,6 +14,7 @@ import {
   parseSeekPercentModifierInput,
   sanitizePlayerGlobalShortcuts
 } from '@shared/playerGlobalShortcuts'
+import { useShortcutDialogFocus } from '@renderer/composables/useShortcutDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
 const props = withDefaults(
@@ -69,6 +70,7 @@ const previewExampleText = computed(() => {
   return t('shortcuts.seekPercentModifierPreviewExample', { modifier: parsed.modifier })
 })
 
+const { dialog: shortcutDialog, cycleButtons } = useShortcutDialogFocus()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const showShortcutError = async (content: string[]) => {
@@ -79,6 +81,7 @@ const showShortcutError = async (content: string[]) => {
     content,
     confirmShow: false
   })
+  shortcutDialog.value?.focus()
 }
 
 const confirmActionShortcut = async () => {
@@ -163,8 +166,14 @@ const normalizeKey = (event: KeyboardEvent): string | null => {
   return shortcutMainKey(event)
 }
 
+let beforeShift: string | null = null
 const handleModifierKeyDown = (event: KeyboardEvent) => {
+  if (event.key === 'Tab') {
+    if (event.shiftKey && beforeShift !== null) shortcutValue.value = beforeShift
+    return
+  }
   if (event.key === 'Enter' || event.key === 'Escape') return
+  if (event.key === 'Shift' && !event.repeat) beforeShift = shortcutValue.value
   event.preventDefault()
   if (event.key === 'Backspace' || event.key === 'Delete') {
     shortcutValue.value = ''
@@ -177,7 +186,20 @@ const handleModifierKeyDown = (event: KeyboardEvent) => {
   shortcutValue.value = parsed.ok ? parsed.modifier : raw
 }
 
+function clearReleasedShift(event: KeyboardEvent) {
+  if (event.key === 'Shift') beforeShift = null
+}
+
 function handleKeyDown(event: KeyboardEvent) {
+  if (
+    event.key === ' ' &&
+    event.target instanceof HTMLButtonElement &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  )
+    return
   if (isModifierMode) {
     handleModifierKeyDown(event)
     return
@@ -197,7 +219,7 @@ function handleKeyDown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
+  hotkeys('Enter', uuid, () => {
     void confirm()
     return false
   })
@@ -206,12 +228,10 @@ onMounted(() => {
     return false
   })
   utils.setHotkeysScpoe(uuid)
-  window.addEventListener('keydown', handleKeyDown)
 })
 
 onUnmounted(() => {
   utils.delHotkeysScope(uuid)
-  window.removeEventListener('keydown', handleKeyDown)
 })
 </script>
 
@@ -225,9 +245,18 @@ onUnmounted(() => {
         display: 'flex',
         flexDirection: 'column'
       }"
+      ref="shortcutDialog"
       class="inner"
+      role="dialog"
+      aria-modal="true"
+      :inert="runtime.confirmShow"
+      :aria-labelledby="uuid"
+      tabindex="-1"
+      @keydown.tab.stop.prevent="cycleButtons"
+      @keydown="handleKeyDown"
+      @keyup="clearReleasedShift"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>
           {{ dialogTitle }}
         </span>
@@ -241,7 +270,12 @@ onUnmounted(() => {
           {{ t('shortcuts.seekPercentModifierCaptureHint') }}
         </div>
       </div>
-      <DialogActionFooter :action-label="t('common.save')" @confirm="confirm" @cancel="cancel" />
+      <DialogActionFooter
+        action-shortcut="Enter"
+        :action-label="t('common.save')"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

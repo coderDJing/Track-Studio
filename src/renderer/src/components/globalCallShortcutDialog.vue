@@ -8,6 +8,7 @@ import { ref, onUnmounted, onMounted } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import confirmDialog from '@renderer/components/confirmDialog'
+import { useShortcutDialogFocus } from '@renderer/composables/useShortcutDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 const uuid = uuidV4()
 const props = defineProps({
@@ -23,6 +24,7 @@ const props = defineProps({
 const runtime = useRuntimeStore()
 const shortcutValue = ref(runtime.setting.globalCallShortcut)
 
+const { dialog: shortcutDialog, cycleButtons } = useShortcutDialogFocus()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const confirm = async () => {
@@ -41,6 +43,7 @@ const confirm = async () => {
         content: [t('shortcuts.shortcutSetFailed'), t('shortcuts.tryOtherCombinations')],
         confirmShow: false
       })
+      shortcutDialog.value?.focus()
       return
     }
   }
@@ -58,7 +61,7 @@ function handleKeyDown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
+  hotkeys('Enter', uuid, () => {
     confirm()
     return false
   })
@@ -67,11 +70,9 @@ onMounted(() => {
     return false
   })
   utils.setHotkeysScpoe(uuid)
-  window.addEventListener('keydown', handleKeyDown)
 })
 onUnmounted(() => {
   utils.delHotkeysScope(uuid)
-  window.removeEventListener('keydown', handleKeyDown)
 })
 </script>
 <template>
@@ -79,15 +80,28 @@ onUnmounted(() => {
     <div
       v-dialog-drag="'.dialog-title'"
       style="width: 350px; height: 200px; display: flex; flex-direction: column"
+      ref="shortcutDialog"
       class="inner"
+      role="dialog"
+      aria-modal="true"
+      :inert="runtime.confirmShow"
+      :aria-labelledby="uuid"
+      tabindex="-1"
+      @keydown.tab.stop.prevent="cycleButtons"
+      @keydown="handleKeyDown"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ t('shortcuts.enterNewShortcut') }}</span>
       </div>
       <div class="shortcut-preview">
         {{ shortcutValue }}
       </div>
-      <DialogActionFooter :action-label="t('common.save')" @confirm="confirm" @cancel="cancel" />
+      <DialogActionFooter
+        action-shortcut="Enter"
+        :action-label="t('common.save')"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

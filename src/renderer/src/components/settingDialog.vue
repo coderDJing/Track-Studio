@@ -174,14 +174,27 @@ const scrollSettingAnchorIntoView = (settingId: SettingId) => {
   if (!viewport || !(element instanceof HTMLElement) || viewport.clientHeight <= 0) return false
   const hostRect = viewport.getBoundingClientRect()
   if (!viewport.offsetHeight || !hostRect.height) return false
-  const field = element.querySelector('input.settings-text-input, textarea')
-  const anchor = field instanceof HTMLElement ? field : element
+  const controls = element.querySelectorAll<HTMLElement>(
+    'input:not([type="hidden"]), textarea, select, button, [tabindex]'
+  )
+  const available = Array.from(controls).filter(
+    (control) =>
+      control.tabIndex >= 0 &&
+      !control.matches(':disabled, [aria-disabled="true"]') &&
+      control.getClientRects().length > 0
+  )
+  const field =
+    available.find((control) => control.matches('input.settings-text-input, textarea')) ||
+    available[0]
+  const anchor = field || element
   const scale = hostRect.height / viewport.offsetHeight
   const anchorRect = anchor.getBoundingClientRect()
   const anchorCenter = (anchorRect.top + anchorRect.bottom) / 2
   const visibleCenter = hostRect.top + (viewport.clientHeight * scale) / 2
   viewport.scrollTop += (anchorCenter - visibleCenter) / scale
-  if (field instanceof HTMLElement) field.focus({ preventScroll: true })
+  if (!field) element.tabIndex = -1
+  anchor.focus({ preventScroll: true })
+  if (field instanceof HTMLInputElement && field.type === 'number') field.select()
   return true
 }
 

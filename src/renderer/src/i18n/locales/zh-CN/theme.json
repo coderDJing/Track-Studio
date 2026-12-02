@@ -6,6 +6,16 @@
     "dark": "夜间模式",
     "accentColor": "主题色",
     "accentCustom": "自定义颜色",
-    "accentDefault": "恢复默认"
+    "accentDefault": "恢复默认",
+    "accentPresets": {
+      "blue": "蓝色",
+      "violet": "紫色",
+      "magenta": "品红色",
+      "red": "红色",
+      "orange": "橙色",
+      "gold": "金黄色",
+      "green": "绿色",
+      "teal": "青绿色"
+    }
   }
 }

@@ -23,14 +23,14 @@ if (!ctx) throw new Error('settingDialogContext is missing')
 const { runtime, setSetting } = ctx
 
 const accentColorPresets = [
-  '#0078d4',
-  '#7c3aed',
-  '#c026d3',
-  '#dc2626',
-  '#ea580c',
-  '#ca8a04',
-  '#16a34a',
-  '#0d9488'
+  { color: '#0078d4', label: 'theme.accentPresets.blue' },
+  { color: '#7c3aed', label: 'theme.accentPresets.violet' },
+  { color: '#c026d3', label: 'theme.accentPresets.magenta' },
+  { color: '#dc2626', label: 'theme.accentPresets.red' },
+  { color: '#ea580c', label: 'theme.accentPresets.orange' },
+  { color: '#ca8a04', label: 'theme.accentPresets.gold' },
+  { color: '#16a34a', label: 'theme.accentPresets.green' },
+  { color: '#0d9488', label: 'theme.accentPresets.teal' }
 ]
 
 const currentAccentColor = computed(
@@ -39,7 +39,7 @@ const currentAccentColor = computed(
 
 const isCustomAccentColor = computed(() => {
   const color = normalizeAccentColor(runtime.setting.accentColor)
-  return !!color && !accentColorPresets.includes(color)
+  return !!color && !accentColorPresets.some((preset) => preset.color === color)
 })
 
 const selectAccentColor = (color: string) => {
@@ -149,12 +149,14 @@ const updateRecentDialogCacheMaxCount = async () => {
           <div class="settings-accent-swatches">
             <button
               v-for="preset in accentColorPresets"
-              :key="preset"
+              :key="preset.color"
               type="button"
               class="settings-accent-swatch"
-              :class="{ 'settings-accent-swatch--active': currentAccentColor === preset }"
-              :style="{ backgroundColor: preset }"
-              @click="selectAccentColor(preset)"
+              :class="{ 'settings-accent-swatch--active': currentAccentColor === preset.color }"
+              :aria-label="t(preset.label)"
+              :aria-pressed="currentAccentColor === preset.color"
+              :style="{ backgroundColor: preset.color }"
+              @click="selectAccentColor(preset.color)"
             />
             <ColorPicker
               :model-value="currentAccentColor"

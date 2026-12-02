@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, reactive } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -23,6 +23,23 @@ const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
 const { runtime, setSetting } = ctx
+
+type SeekTimeKey = 'fastForwardTime' | 'fastBackwardTime'
+const seekTimeDraft = reactive<Record<SeekTimeKey, number | string>>({
+  fastForwardTime: runtime.setting.fastForwardTime,
+  fastBackwardTime: runtime.setting.fastBackwardTime
+})
+
+function commitSeekTime(key: SeekTimeKey) {
+  const draft = seekTimeDraft[key]
+  const seconds =
+    typeof draft === 'number' && Number.isFinite(draft) ? Math.floor(draft) : runtime.setting[key]
+  const value = key === 'fastForwardTime' ? Math.max(1, seconds) : Math.min(-1, seconds)
+  seekTimeDraft[key] = value
+  if (runtime.setting[key] === value) return
+  runtime.setting[key] = value
+  void setSetting(key)
+}
 
 const {
   audioOutputError,
@@ -132,18 +149,12 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
         <div class="settings-number-row">
           <input
             id="setting-input-fastForward"
-            v-model="runtime.setting.fastForwardTime"
+            v-model.number="seekTimeDraft.fastForwardTime"
             class="settings-number-input"
             type="number"
             min="1"
             step="1"
-            @input="
-              runtime.setting.fastForwardTime = Math.max(
-                1,
-                Math.floor(Number(runtime.setting.fastForwardTime || 1))
-              )
-            "
-            @blur="setSetting('fastForwardTime')"
+            @blur="commitSeekTime('fastForwardTime')"
           />
           <span class="settings-unit">{{ t('player.seconds') }}</span>
         </div>
@@ -153,18 +164,12 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
         <div class="settings-number-row">
           <input
             id="setting-input-fastBackward"
-            v-model="runtime.setting.fastBackwardTime"
+            v-model.number="seekTimeDraft.fastBackwardTime"
             class="settings-number-input"
             type="number"
             max="-1"
             step="1"
-            @input="
-              runtime.setting.fastBackwardTime = Math.min(
-                -1,
-                Math.floor(Number(runtime.setting.fastBackwardTime || -1))
-              )
-            "
-            @blur="setSetting('fastBackwardTime')"
+            @blur="commitSeekTime('fastBackwardTime')"
           />
           <span class="settings-unit">{{ t('player.seconds') }}</span>
         </div>
