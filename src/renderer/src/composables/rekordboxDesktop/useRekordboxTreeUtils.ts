@@ -252,11 +252,15 @@ export const isWritablePlaylistNode = (
 export const isMovableTreeNode = (node: IPioneerPlaylistTreeNode | null | undefined) =>
   Boolean(node && !node.readOnly && !node.isSmartPlaylist && !node.isAllTracks && !node.isHistory)
 
-export const flattenPlayableNodes = (nodes: IPioneerPlaylistTreeNode[]) => {
+export const flattenPlayableNodes = (
+  nodes: IPioneerPlaylistTreeNode[],
+  expandedIds?: ReadonlySet<number>
+) => {
   const result: IPioneerPlaylistTreeNode[] = []
   const walk = (items: IPioneerPlaylistTreeNode[]) => {
     for (const item of items) {
       if (isWritablePlaylistNode(item)) result.push(item)
+      if (expandedIds && !expandedIds.has(item.id)) continue
       if (Array.isArray(item.children) && item.children.length > 0) {
         walk(item.children)
       }

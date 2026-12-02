@@ -1,17 +1,17 @@
 <script setup lang="ts">
+import hotkeys from 'hotkeys-js'
+import { v4 as uuidV4 } from 'uuid'
+import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { isExternalLibraryKind, isSeratoV4SourcePath } from '@shared/externalLibrary'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import {
-  SEARCH_FOCUS_PRIORITY,
-  SEARCH_FOCUS_WINDOW_SCOPE,
-  useSearchFocusTarget
-} from '@renderer/composables/useSearchFocus'
+import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import {
   calculateDragApproach,
   cloneTreeNodes,
+  collectFolderIds,
   countNodeDescendants,
   filterTreeNodes,
   findNodeById,
@@ -52,9 +52,10 @@ const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const nodes = ref<IPioneerPlaylistTreeNode[]>([])
 const search = ref('')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
+const scope = uuidV4()
 useSearchFocusTarget({
   getInput: () => searchInputRef.value,
-  scope: SEARCH_FOCUS_WINDOW_SCOPE,
+  scope,
   priority: SEARCH_FOCUS_PRIORITY.dialog
 })
 const selectedId = ref('')
@@ -70,13 +71,38 @@ const dragTarget = ref<{
 } | null>(null)
 const visibleNodes = computed(() => filterTreeNodes(nodes.value, search.value))
 const playlists = computed(() => flattenPlayableNodes(nodes.value))
-const selectedNode = computed(() =>
-  playlists.value.find((node) => String(node.id) === selectedId.value)
+const keyword = computed(() => normalizeKeyword(search.value))
+const searchExpandedIds = ref(new Set<number>())
+watch(visibleNodes, (filtered) => {
+  if (keyword.value) searchExpandedIds.value = new Set(collectFolderIds(filtered))
+})
+const renderedExpandedIds = computed(() =>
+  keyword.value ? searchExpandedIds.value : expandedIds.value
 )
-const selectedExternalId = computed(() => selectedNode.value?.externalId || '')
+const selectablePlaylists = computed(() =>
+  keyword.value
+    ? flattenPlayableNodes(visibleNodes.value, searchExpandedIds.value)
+    : playlists.value
+)
+const matchingPlaylists = computed(() =>
+  selectablePlaylists.value.filter(
+    (node) => node.externalId && normalizeKeyword(node.name).includes(keyword.value)
+  )
+)
 const exactMatch = computed(() =>
-  playlists.value.some((node) => normalizeKeyword(node.name) === normalizeKeyword(search.value))
+  playlists.value.some((node) => normalizeKeyword(node.name) === keyword.value)
 )
+const selectedNode = computed(() =>
+  selectablePlaylists.value.find((node) => node.externalId && String(node.id) === selectedId.value)
+)
+watch(matchingPlaylists, (matches) => {
+  if (!keyword.value) return
+  const next =
+    matches.find((node) => normalizeKeyword(node.name) === keyword.value) ??
+    matches.find((node) => String(node.id) === selectedId.value) ??
+    matches[0]
+  selectedId.value = next ? String(next.id) : ''
+})
 
 const showFailure = (message: string) => {
   errorMessage.value = message
@@ -452,10 +478,11 @@ const handleDropRootEnd = async () => {
 }
 
 const toggleFolder = (node: IPioneerPlaylistTreeNode) => {
-  const next = new Set(expandedIds.value)
+  const expansion = keyword.value ? searchExpandedIds : expandedIds
+  const next = new Set(expansion.value)
   if (next.has(node.id)) next.delete(node.id)
   else next.add(node.id)
-  expandedIds.value = next
+  expansion.value = next
 }
 
 const selectPlaylist = (node: IPioneerPlaylistTreeNode) => {
@@ -463,39 +490,48 @@ const selectPlaylist = (node: IPioneerPlaylistTreeNode) => {
     selectedId.value = String(node.id)
 }
 
+const confirmPlaylist = (node: IPioneerPlaylistTreeNode) => {
+  selectPlaylist(node)
+  if (selectedNode.value?.id === node.id) confirm()
+}
+
 const confirm = () => {
-  if (writing.value || !selectedExternalId.value || !selectedNode.value) return
-  closeWithAnimation(() =>
-    props.confirmCallback({
-      target: {
-        mode: 'append',
-        externalId: selectedExternalId.value,
-        playlistName: selectedNode.value?.name
-      }
-    })
-  )
+  const node = selectedNode.value
+  if (loading.value || writing.value || !node?.externalId) return
+  const target: ExternalLibraryPlaylistWriteTarget = {
+    mode: 'append',
+    externalId: node.externalId,
+    playlistName: node.name
+  }
+  closeWithAnimation(() => props.confirmCallback({ target }))
 }
 
 const cancel = () => {
   if (!writing.value) closeWithAnimation(() => props.cancelCallback())
 }
 
+const handleKeydown = (event: KeyboardEvent) => {
+  if (
+    hotkeys.getScope() !== scope ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229
+  )
+    return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.repeat || (loading.value && event.key === 'Enter')) return
+  if (event.key === 'Escape') cancel()
+  else if (keyword.value && !visibleNodes.value.length) void createPlaylist()
+  else confirm()
+}
+
 onMounted(() => {
+  hotkeys('Enter,Esc', scope, handleKeydown)
+  utils.setHotkeysScpoe(scope)
   void loadTree()
 })
-const handleKeydown = (event: KeyboardEvent) => {
-  if (event.defaultPrevented) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    cancel()
-  } else if (event.key === 'Enter') {
-    event.preventDefault()
-    if (search.value.trim() && !exactMatch.value && !selectedExternalId.value) void createPlaylist()
-    else confirm()
-  }
-}
-window.addEventListener('keydown', handleKeydown)
-onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+onUnmounted(() => utils.delHotkeysScope(scope))
 </script>
 
 <template>
@@ -518,6 +554,8 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
               class="searchInput"
               :disabled="writing"
               :placeholder="props.defaultPlaylistName"
+              @keydown.enter="handleKeydown"
+              @keydown.esc="handleKeydown"
             />
             <div
               v-if="isEditable && search.trim() && !exactMatch"
@@ -553,7 +591,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
                   <template v-for="item of visibleNodes" :key="String(item.id)">
                     <RekordboxDesktopTargetTreeItem
                       :node="item"
-                      :expanded-ids="expandedIds"
+                      :expanded-ids="renderedExpandedIds"
                       :selected-playlist-id="Number(selectedId) || 0"
                       :interaction-disabled="writing"
                       :drag-target-node-id="dragTarget?.nodeId || null"
@@ -561,7 +599,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
                       :drag-source-id="dragSourceId"
                       @toggle-folder="toggleFolder"
                       @select-playlist="selectPlaylist"
-                      @dbl-click-song-list="confirm"
+                      @dbl-click-song-list="confirmPlaylist"
                       @contextmenu-node="openNodeContextMenu"
                       @dragstart-node="handleDragStartNode"
                       @dragover-node="handleDragOverNode"
@@ -593,7 +631,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
       <DialogActionFooter
         :action-label="t('library.externalWriteConfirm')"
         action-shortcut="Enter"
-        :action-disabled="writing || !selectedExternalId"
+        :action-disabled="loading || writing || !selectedNode"
         :cancel-disabled="writing"
         @confirm="confirm"
         @cancel="cancel"

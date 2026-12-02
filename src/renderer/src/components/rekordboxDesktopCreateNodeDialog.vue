@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import hotkeys from 'hotkeys-js'
+import { v4 as uuidV4 } from 'uuid'
+import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
 
@@ -54,10 +57,25 @@ const handleCancel = () => {
   })
 }
 
+const scope = uuidV4()
+const handleInputKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (event.repeat) return
+  if (event.key === 'Escape') handleCancel()
+  else void handleConfirm()
+}
+
 onMounted(() => {
+  hotkeys('Esc', scope, (event) => {
+    event.preventDefault()
+    if (!event.repeat) handleCancel()
+  })
+  utils.setHotkeysScpoe(scope)
   inputRef.value?.focus()
   inputRef.value?.select()
 })
+onUnmounted(() => utils.delHotkeysScope(scope))
 </script>
 
 <template>
@@ -72,8 +90,8 @@ onMounted(() => {
           :class="{ 'is-flashing': flashInput }"
           :placeholder="placeholder"
           :disabled="isSubmitting"
-          @keydown.enter.prevent="void handleConfirm()"
-          @keydown.esc.prevent="handleCancel"
+          @keydown.enter.stop="handleInputKeydown"
+          @keydown.esc.stop="handleInputKeydown"
         />
       </div>
       <DialogActionFooter
