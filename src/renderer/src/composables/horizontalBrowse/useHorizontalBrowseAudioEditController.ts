@@ -492,6 +492,7 @@ export const useHorizontalBrowseAudioEditController = (
         'song-edit:commit',
         buildAudioEditCommitIpcPayload({
           sessionId: sourceSessionId,
+          identityTimeline: !session.hasEdits.value,
           sourceFilePath: song.filePath,
           listRoot,
           songListUUID: songListUUID.value,
@@ -793,6 +794,10 @@ export const useHorizontalBrowseAudioEditController = (
     versionPreviewName,
     handleSeek,
     handleSeekAndPlay,
+    pauseForCueShift: async () => {
+      await playback.pause()
+      if (params.nativePlaying.value) await params.nativePause()
+    },
     handleJumpBeats,
     handlePlayPause,
     confirmSongReplacement,

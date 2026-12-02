@@ -15,6 +15,7 @@ import {
 } from '@shared/hotCues'
 import {
   engineMemoryCueLabel,
+  songMemoryCueKey,
   formatSongMemoryCueTime,
   normalizeSongMemoryCues,
   resolveSongMemoryCueDisplayColor
@@ -24,6 +25,7 @@ type DeckCuePanelMode = 'memory' | 'hot-cue'
 type DeckKey = 'top' | 'bottom'
 
 const props = defineProps<{
+  referenceId?: string
   topMode: DeckCuePanelMode
   bottomMode: DeckCuePanelMode
   topHotCues?: ISongHotCue[] | null
@@ -46,7 +48,7 @@ const emit = defineEmits<{
   (event: 'engine-cue-update', payload: { deck: DeckKey; engineCue: EngineMemoryCueAddress }): void
   (
     event: 'memorycue-press',
-    payload: { deck: DeckKey; sec: number; engineCue?: EngineMemoryCueAddress }
+    payload: { deck: DeckKey; sec: number; key: string; engineCue?: EngineMemoryCueAddress }
   ): void
   (
     event: 'memorycue-delete',
@@ -83,7 +85,7 @@ const buildHotCueRows = (hotCues: ISongHotCue[] | null | undefined) =>
 
 const buildMemoryRows = (items?: ISongMemoryCue[] | null) =>
   normalizeSongMemoryCues(items).map((item) => ({
-    key: engineMemoryCueLabel(item.engineCue) || `${item.sec}/${item.loopEndSec ?? ''}`,
+    key: songMemoryCueKey(item),
     sec: item.sec,
     engineCue: item.engineCue,
     label: engineMemoryCueLabel(item.engineCue),
@@ -146,7 +148,10 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
             tag="button"
             type="button"
             class="cue-panel__hotcue-row"
-            :class="{ 'has-value': row.active }"
+            :class="{
+              'has-value': row.active,
+              'is-reference': panel.deck === 'top' && props.referenceId === 'hot-' + row.slot
+            }"
             :style="{ '--cue-slot-color': row.color }"
             :disabled="!row.active && !panel.hotCueEditable"
             :title="row.title"
@@ -195,13 +200,18 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
               :key="memoryCue.key"
               tag="div"
               class="cue-panel__memory-row"
-              :class="{ 'has-engine-address': memoryCue.engineCue }"
+              :class="{
+                'has-engine-address': memoryCue.engineCue,
+                'is-reference':
+                  panel.deck === 'top' && props.referenceId === 'memory-' + memoryCue.key
+              }"
               :style="{ '--memory-cue-row-color': memoryCue.color }"
               :title="memoryCue.title"
               @click="
                 emit('memorycue-press', {
                   deck: panel.deck,
                   sec: memoryCue.sec,
+                  key: memoryCue.key,
                   engineCue: memoryCue.engineCue
                 })
               "
@@ -297,6 +307,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
           HOT CUE
         </button>
       </div>
+      <slot v-if="panel.deck === 'top'" name="top-actions" />
     </section>
   </aside>
 </template>
@@ -572,6 +583,13 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
 
 .cue-panel__hotcue-delete-placeholder {
   display: block;
+}
+
+.cue-panel__hotcue-row.is-reference,
+.cue-panel__memory-row.is-reference {
+  background: color-mix(in srgb, var(--accent) 14%, var(--shell-panel));
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .cue-panel__mode-group {

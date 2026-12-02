@@ -1,5 +1,17 @@
 {
   "audioEdit": {
+    "shiftCues": "Shift all cues",
+    "shiftEmpty": "This track has no cues or loops",
+    "shiftDrag": "Drag the reference marker or enter milliseconds",
+    "shiftInteger": "Enter a whole number of milliseconds",
+    "shiftBeforeStart": "{cue} would cross the start. Move up to {ms} ms earlier.",
+    "shiftAfterEnd": "{cue} would cross the end. Move up to {ms} ms later.",
+    "shiftEarlier": "{ms} ms earlier",
+    "shiftLater": "{ms} ms later",
+    "shiftOffset": "Offset in milliseconds",
+    "shiftListenBefore": "Play original",
+    "shiftListenAfter": "Play shifted",
+    "shiftApply": "Apply to {n} markers",
     "audioMode": "Audio Edit",
     "audioModeShort": "Audio",
     "gridMode": "Grid Edit",

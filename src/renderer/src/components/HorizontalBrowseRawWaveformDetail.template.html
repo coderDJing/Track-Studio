@@ -91,4 +91,10 @@
   >
     <span>{{ bound.label }}</span>
   </div>
+  <CueShiftWaveformFlag
+    v-if="cueShift?.active && props.direction === 'up'"
+    :shift="cueShift"
+    :start="previewStartSec"
+    :duration="resolveVisibleDurationSec()"
+  />
 </div>

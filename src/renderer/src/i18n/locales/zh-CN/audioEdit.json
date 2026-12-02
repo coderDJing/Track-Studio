@@ -1,5 +1,17 @@
 {
   "audioEdit": {
+    "shiftCues": "整体移动 Cue",
+    "shiftEmpty": "这首歌还没有 Cue 或 Loop",
+    "shiftDrag": "拖动波形上的参考标记，或输入毫秒数",
+    "shiftInteger": "请输入整数毫秒",
+    "shiftBeforeStart": "{cue} 会超出曲首，最多可提前 {ms} ms",
+    "shiftAfterEnd": "{cue} 会超出曲尾，最多可延后 {ms} ms",
+    "shiftEarlier": "整体提前 {ms} ms",
+    "shiftLater": "整体延后 {ms} ms",
+    "shiftOffset": "整体偏移量（毫秒）",
+    "shiftListenBefore": "试听原位",
+    "shiftListenAfter": "试听新位置",
+    "shiftApply": "应用到 {n} 个标记",
     "audioMode": "音频编辑",
     "audioModeShort": "音频",
     "gridMode": "网格编辑",

@@ -91,6 +91,7 @@ const encoderArgsForExt = (ext: string) => {
 
 type SongEditCommitPayload = {
   sessionId?: string
+  identityTimeline?: boolean
   sourceFilePath?: string
   listRoot?: string
   songListUUID?: string
@@ -105,9 +106,39 @@ type SongEditCommitPayload = {
   orderedFilePaths?: string[]
 }
 
+const persistEditCues = async (destPath: string, payload: SongEditCommitPayload) => {
+  if (Array.isArray(payload?.hotCues)) {
+    const hotCues = normalizeSongHotCues(payload.hotCues)
+    const persisted = (await persistSharedSongHotCueDefinition({
+      filePath: destPath,
+      hotCues
+    })) || {
+      filePath: destPath,
+      hotCues
+    }
+    upsertMixtapeItemHotCuesByFilePath([{ filePath: destPath, hotCues: persisted.hotCues }])
+    emitSongHotCuesUpdated(persisted)
+  }
+  if (Array.isArray(payload?.memoryCues)) {
+    const memoryCues = normalizeSongMemoryCues(payload.memoryCues)
+    const persisted = (await persistSharedSongMemoryCueDefinition({
+      filePath: destPath,
+      memoryCues
+    })) || {
+      filePath: destPath,
+      memoryCues
+    }
+    upsertMixtapeItemMemoryCuesByFilePath([
+      { filePath: destPath, memoryCues: persisted.memoryCues }
+    ])
+    emitSongMemoryCuesUpdated(persisted)
+  }
+}
+
 type SongEditSourceSnapshot = {
   sourceFilePath: string
   snapshotPath: string
+  renderedClips?: string
 }
 
 const songEditSourceSnapshots = new Map<string, SongEditSourceSnapshot>()
@@ -209,6 +240,17 @@ export const registerSongEditHandlers = () => {
       if (snapshot && !sameFilePath(snapshot.sourceFilePath, sourceFilePath)) {
         throw new Error('编辑会话源文件不匹配')
       }
+      // After an overwrite the original snapshot still backs undo and redo. Compare the
+      // requested plan to the last render before skipping an audio write.
+      const clipSignature = JSON.stringify(clips)
+      const audioMatchesDisk = snapshot
+        ? snapshot.renderedClips === clipSignature
+        : payload.identityTimeline === true && clips.length === 1 && clips[0].sourceStartSec === 0
+      if (canOverwrite && outputFormat === 'original' && audioMatchesDisk) {
+        await persistEditCues(sourceFilePath, payload)
+        scheduleCuratedLibrarySyncIfUnderCurated([sourceFilePath, listRoot])
+        return { outputFilePath: sourceFilePath, outputTitle: payload.title, overwritten: true }
+      }
       const renderSourceFilePath =
         canOverwrite && sessionId
           ? await ensureSongEditSourceSnapshot(sessionId, sourceFilePath)
@@ -297,6 +339,8 @@ export const registerSongEditHandlers = () => {
         await spawnFfmpeg(ffmpegPath, args)
         if (canOverwrite) {
           await fs.move(tempOutPath, destPath, { overwrite: true })
+          const currentSnapshot = songEditSourceSnapshots.get(sessionId)
+          if (currentSnapshot) currentSnapshot.renderedClips = clipSignature
         } else {
           await fs.copyFile(tempOutPath, destPath, fsConstants.COPYFILE_EXCL)
           try {
@@ -313,32 +357,7 @@ export const registerSongEditHandlers = () => {
         await fs.remove(tempOutPath).catch(() => undefined)
       }
 
-      if (Array.isArray(payload?.hotCues)) {
-        const hotCues = normalizeSongHotCues(payload.hotCues)
-        const persisted = (await persistSharedSongHotCueDefinition({
-          filePath: destPath,
-          hotCues
-        })) || {
-          filePath: destPath,
-          hotCues
-        }
-        upsertMixtapeItemHotCuesByFilePath([{ filePath: destPath, hotCues: persisted.hotCues }])
-        emitSongHotCuesUpdated(persisted)
-      }
-      if (Array.isArray(payload?.memoryCues)) {
-        const memoryCues = normalizeSongMemoryCues(payload.memoryCues)
-        const persisted = (await persistSharedSongMemoryCueDefinition({
-          filePath: destPath,
-          memoryCues
-        })) || {
-          filePath: destPath,
-          memoryCues
-        }
-        upsertMixtapeItemMemoryCuesByFilePath([
-          { filePath: destPath, memoryCues: persisted.memoryCues }
-        ])
-        emitSongMemoryCuesUpdated(persisted)
-      }
+      await persistEditCues(destPath, payload)
 
       if (!canOverwrite) {
         const orderedFilePaths = Array.isArray(payload?.orderedFilePaths)

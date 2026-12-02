@@ -58,6 +58,9 @@ export function engineMemoryCueLabel(address?: EngineMemoryCueAddress) {
     : 'Saved Loop ' + String.fromCharCode(65 + address.slot)
 }
 
+export const songMemoryCueKey = (cue: ISongMemoryCue) =>
+  engineMemoryCueLabel(cue.engineCue) || `${cue.sec.toFixed(3)}/${cue.loopEndSec?.toFixed(3) ?? ''}`
+
 const buildNormalizedSongMemoryCue = (
   value: unknown,
   durationSec?: number

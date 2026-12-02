@@ -1,3 +1,4 @@
+import { cueShiftBounds, offsetCues } from '@shared/cueShift'
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import { snapAudioEditSecToBeatGrid } from '@shared/audioEditBeatGrid'
@@ -400,6 +401,17 @@ export const useHorizontalBrowseAudioEditSession = (
     return true
   }
 
+  const shiftCues = (ms: number) => {
+    const bounds = cueShiftBounds([...hotCues.value, ...memoryCues.value], planDurationSec.value)
+    if (!bounds || !Number.isSafeInteger(ms) || !ms || ms < bounds.minMs || ms > bounds.maxMs)
+      return false
+    pushUndo()
+    hotCues.value = offsetCues(hotCues.value, ms)
+    memoryCues.value = offsetCues(memoryCues.value, ms)
+    errorMessage.value = ''
+    return true
+  }
+
   const deleteHotCue = (slot: number) => {
     if (!hotCues.value.some((cue) => cue.slot === slot)) return false
     pushUndo()
@@ -697,6 +709,7 @@ export const useHorizontalBrowseAudioEditSession = (
     snapPlanSec,
     setPendingBound,
     clearSelection,
+    shiftCues,
     setHotCue,
     deleteHotCue,
     setMemoryCue,

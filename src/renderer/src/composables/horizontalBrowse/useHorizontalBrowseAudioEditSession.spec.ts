@@ -31,6 +31,27 @@ const createSession = (overrides?: Partial<ISongInfo>) => {
 }
 
 describe('useHorizontalBrowseAudioEditSession', () => {
+  it('shifts every saved cue and loop by the same milliseconds in one undo step', () => {
+    const hot = { slot: 3, sec: 0.123, color: '#223344', comment: 'drop' }
+    const loop = { sec: 8, isLoop: true, loopEndSec: 9.98, color: '#554433' }
+    const { session } = createSession({ hotCues: [hot], memoryCues: [loop] })
+    const originalHot = structuredClone({ ...session.hotCues.value[0] })
+    const originalLoop = structuredClone({ ...session.memoryCues.value[0] })
+    for (const ms of [-124, 21, 0, 0.5, NaN]) expect(session.shiftCues(ms)).toBe(false)
+    expect(session.canUndo.value).toBe(false)
+    expect(session.shiftCues(20)).toBe(true)
+    expect(session.hotCues.value[0]).toEqual({ ...originalHot, sec: 0.143 })
+    expect(session.memoryCues.value[0]).toEqual({ ...originalLoop, sec: 8.02, loopEndSec: 10 })
+    expect(session.hasEdits.value).toBe(false)
+    expect(session.isDirty.value).toBe(true)
+    expect(session.undo()).toBe(true)
+    expect(session.hotCues.value[0]).toEqual(originalHot)
+    expect(session.memoryCues.value[0]).toEqual(originalLoop)
+    expect(session.isDirty.value).toBe(false)
+    expect(session.redo()).toBe(true)
+    expect(session.memoryCues.value[0].loopEndSec).toBe(10)
+  })
+
   it('keeps snapped bounds in the repeated clip occurrence under the playhead', () => {
     const { playheadSec, session } = createSession()
     playheadSec.value = 1

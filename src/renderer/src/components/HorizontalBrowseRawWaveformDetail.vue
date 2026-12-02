@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import CueShiftWaveformFlag from './CueShiftWaveformFlag.vue'
+import { cueShiftKey } from '@renderer/composables/horizontalBrowse/useCueShift'
+import { computed, ref, watch, inject } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
@@ -67,6 +69,7 @@ import {
 import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 
 const HORIZONTAL_BROWSE_TIMELINE_TAIL_TOLERANCE_SEC = 0.75
+const cueShift = inject(cueShiftKey, null)
 const props = defineProps<HorizontalBrowseRawWaveformDetailProps>()
 const emit = defineEmits<HorizontalBrowseRawWaveformDetailEmit>()
 const runtime = useRuntimeStore()

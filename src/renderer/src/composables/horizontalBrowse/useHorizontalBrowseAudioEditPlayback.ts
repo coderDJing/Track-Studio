@@ -69,6 +69,44 @@ export const useHorizontalBrowseAudioEditPlayback = (
   let positionTimer: number | null = null
   let prepareToken = 0
 
+  let previewGeneration = 0
+  const previewSources = new Set<AudioBufferSourceNode>()
+  const stopCuePreview = () => {
+    previewGeneration++
+    for (const node of previewSources) {
+      node.onended = null
+      node.stop()
+      node.disconnect()
+    }
+    previewSources.clear()
+  }
+
+  const auditionCue = async (startSec: number, durationSec: number) => {
+    stopCuePreview()
+    const generation = previewGeneration
+    const ctx = audioCtx
+    const buffer = sourceBuffer.value
+    if (!ctx || !buffer || !ready.value || playing.value) return
+    if (ctx.state === 'suspended') await ctx.resume()
+    if (generation !== previewGeneration || playing.value) return
+    const when = ctx.currentTime
+    const { segments } = buildAudioEditPlaybackSequence(params.clips.value)
+    for (const clip of segments) {
+      const from = Math.max(startSec, clip.planStartSec)
+      const to = Math.min(startSec + durationSec, clip.planEndSec)
+      if (to <= from) continue
+      const node = ctx.createBufferSource()
+      node.buffer = buffer
+      node.connect(ctx.destination)
+      previewSources.add(node)
+      node.onended = () => {
+        previewSources.delete(node)
+        node.disconnect()
+      }
+      node.start(when + from - startSec, clip.sourceStartSec + from - clip.planStartSec, to - from)
+    }
+  }
+
   const ensureContext = (sampleRate?: number) => {
     if (audioCtx && audioCtx.state !== 'closed') return audioCtx
     audioCtx = new AudioContext(sampleRate ? { sampleRate } : undefined)
@@ -82,6 +120,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
   }
 
   const stopPlayback = async (keepPlayhead = true) => {
+    stopCuePreview()
     stopPositionTimer()
     const current = playable
     playable = null
@@ -257,6 +296,8 @@ export const useHorizontalBrowseAudioEditPlayback = (
     seek,
     toggle,
     stopPlayback,
-    reloadSource
+    reloadSource,
+    auditionCue,
+    stopCuePreview
   }
 }

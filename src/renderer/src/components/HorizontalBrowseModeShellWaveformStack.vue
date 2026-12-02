@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, provide } from 'vue'
+import { cueShiftKey, useCueShift } from '@renderer/composables/horizontalBrowse/useCueShift'
+import CueShiftToolbar from './CueShiftToolbar.vue'
+import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import HorizontalBrowseAudioEditToolbar from '@renderer/components/HorizontalBrowseAudioEditToolbar.vue'
 import HorizontalBrowseCuePanels from '@renderer/components/HorizontalBrowseCuePanels.vue'
 import HorizontalBrowseDeckDetailLane from '@renderer/components/HorizontalBrowseDeckDetailLane.vue'
@@ -31,6 +34,8 @@ const props = defineProps<{
   model: HorizontalBrowseModeShellWaveformStackModel
 }>()
 const model = props.model
+const shift = useCueShift(model)
+provide(cueShiftKey, shift)
 const topOverviewRegions = [1, 2, 3]
 const bottomOverviewRegions = [6, 7, 8]
 const topDetailRef = ref<HorizontalBrowseDeckDetailLaneExpose | null>(null)
@@ -65,6 +70,7 @@ const resolveMasterButtonActive = (deck: DeckKey) => {
 
 const handleCuePanelHotCuePress = async (payload: { deck: DeckKey; slot: number }) => {
   if (model.isEditMode.value && payload.deck === 'top') {
+    if (shift.active) return shift.select('hot-' + payload.slot)
     const cue = model.audioEdit.session.hotCues.value.find((item) => item.slot === payload.slot)
     if (cue) {
       await model.audioEdit.handleSeekAndPlay(Number(cue.sec))
@@ -81,9 +87,11 @@ const handleCuePanelHotCuePress = async (payload: { deck: DeckKey; slot: number 
 const handleCuePanelMemoryCuePress = async (payload: {
   deck: DeckKey
   sec: number
+  key: string
   engineCue?: EngineMemoryCueAddress
 }) => {
   if (model.isEditMode.value && payload.deck === 'top') {
+    if (shift.active) return shift.select('memory-' + payload.key)
     await model.audioEdit.handleSeekAndPlay(payload.sec)
     return
   }
@@ -114,7 +122,7 @@ const handleCuePanelMemoryCueDelete = async (payload: {
 
 const handleTopMemoryCueCreate = () => {
   if (model.isEditMode.value) {
-    model.audioEdit.setMemoryCue()
+    if (!shift.active) model.audioEdit.setMemoryCue()
     return
   }
   void model.handleDeckMemoryCueCreate('top')
@@ -129,14 +137,10 @@ const topDisplaySong = computed(() => {
   }
 })
 const topDisplayHotCues = computed(() =>
-  model.isEditMode.value
-    ? model.audioEdit.session.hotCues.value
-    : model.topDeckSong.value?.hotCues || []
+  model.isEditMode.value ? shift.previewHot : model.topDeckSong.value?.hotCues || []
 )
 const topDisplayMemoryCues = computed(() =>
-  model.isEditMode.value
-    ? model.audioEdit.session.memoryCues.value
-    : model.topDeckSong.value?.memoryCues || []
+  model.isEditMode.value ? shift.previewMemory : model.topDeckSong.value?.memoryCues || []
 )
 const bottomDisplayHotCues = computed(() => model.bottomDeckSong.value?.hotCues || [])
 const bottomDisplayMemoryCues = computed(() => model.bottomDeckSong.value?.memoryCues || [])
@@ -306,7 +310,10 @@ onUnmounted(() => {
       </template>
     </HorizontalBrowseDeckOverviewSection>
 
-    <section class="detail-pair" :class="{ 'detail-pair--edit': model.isEditMode.value }">
+    <section
+      class="detail-pair"
+      :class="{ 'detail-pair--edit': model.isEditMode.value, 'detail-pair--shift': shift.active }"
+    >
       <HorizontalBrowseDeckDetailLane
         ref="topDetailRef"
         :empty-hint="model.isEditMode.value ? undefined : t('horizontalBrowse.loadTopDeckHint')"
@@ -380,6 +387,7 @@ onUnmounted(() => {
         @display-beat-grid-change="model.audioEdit.handleDisplayBeatGridChange"
         @grid-dirty-change="model.audioEdit.handleGridDirtyChange"
       />
+      <CueShiftToolbar v-if="shift.active" :shift="shift" />
       <HorizontalBrowseDeckDetailLane
         v-if="!model.isEditMode.value"
         ref="bottomDetailRef"
@@ -501,19 +509,22 @@ onUnmounted(() => {
     <HorizontalBrowseCuePanels
       v-model:top-mode="deckCuePanelMode.top"
       v-model:bottom-mode="deckCuePanelMode.bottom"
-      :top-hot-cues="topDisplayHotCues"
+      :reference-id="shift.reference?.id"
+      :top-hot-cues="shift.active ? model.audioEdit.session.hotCues.value : topDisplayHotCues"
       :bottom-hot-cues="bottomDisplayHotCues"
       :top-hot-cue-editable="
         model.isEditMode.value
-          ? model.audioEdit.writable.value
+          ? model.audioEdit.writable.value && !shift.active
           : canEditSongCues(model.topDeckSong.value)
       "
       :bottom-hot-cue-editable="canEditSongCues(model.bottomDeckSong.value)"
-      :top-memory-cues="topDisplayMemoryCues"
+      :top-memory-cues="
+        shift.active ? model.audioEdit.session.memoryCues.value : topDisplayMemoryCues
+      "
       :bottom-memory-cues="bottomDisplayMemoryCues"
       :top-memory-cue-editable="
         model.isEditMode.value
-          ? model.audioEdit.writable.value
+          ? model.audioEdit.writable.value && !shift.active
           : canEditSongCues(model.topDeckSong.value)
       "
       :bottom-memory-cue-editable="canEditSongCues(model.bottomDeckSong.value)"
@@ -524,7 +535,23 @@ onUnmounted(() => {
       @hotcue-delete="void handleCuePanelHotCueDelete($event)"
       @memorycue-press="void handleCuePanelMemoryCuePress($event)"
       @memorycue-delete="void handleCuePanelMemoryCueDelete($event)"
-    />
+    >
+      <template v-if="shift.available" #top-actions>
+        <BubbleBoxTrigger
+          class="shift-trigger"
+          :title="t(shift.count ? 'audioEdit.shiftDrag' : 'audioEdit.shiftEmpty')"
+        >
+          <button
+            type="button"
+            :aria-pressed="shift.active"
+            :disabled="!shift.count || model.audioEdit.saving.value"
+            @click="shift.open"
+          >
+            {{ t('audioEdit.shiftCues') }}
+          </button>
+        </BubbleBoxTrigger>
+      </template>
+    </HorizontalBrowseCuePanels>
   </div>
 </template>
 

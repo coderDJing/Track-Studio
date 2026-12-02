@@ -4,6 +4,7 @@ import { normalizeSongMemoryCues } from '@shared/memoryCues'
 
 export type AudioEditCommitIpcInput = {
   sessionId: string
+  identityTimeline?: boolean
   sourceFilePath: string
   listRoot: string
   songListUUID: string
@@ -20,6 +21,7 @@ export type AudioEditCommitIpcInput = {
 
 export const buildAudioEditCommitIpcPayload = (input: AudioEditCommitIpcInput) =>
   toIpcCloneablePayload({
+    identityTimeline: input.identityTimeline === true,
     sessionId: String(input.sessionId || ''),
     sourceFilePath: String(input.sourceFilePath || ''),
     listRoot: String(input.listRoot || ''),

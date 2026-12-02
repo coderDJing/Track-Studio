@@ -112,6 +112,35 @@
   grid-template-rows: minmax(0, 1fr);
 }
 
+.detail-pair--shift {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.shift-trigger {
+  pointer-events: auto;
+  display: flex;
+}
+.shift-trigger button {
+  width: 100%;
+  height: 23px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.shift-trigger button[aria-pressed='true'],
+.shift-trigger button:enabled:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.shift-trigger button:disabled {
+  pointer-events: none;
+  color: var(--text-weak);
+  opacity: 0.55;
+  cursor: default;
+}
+
 .detail-lane {
   position: relative;
   display: flex;
