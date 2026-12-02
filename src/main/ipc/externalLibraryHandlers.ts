@@ -465,12 +465,17 @@ export function registerExternalLibraryHandlers() {
     let copiedPaths: string[] = []
     let committed = false
     try {
-      if (kind === 'serato' && isSeratoV4SourcePath(sourcePath))
-        await checkSeratoRootWrite(sourcePath)
+      const seratoRoot = kind === 'serato' && isSeratoV4SourcePath(sourcePath)
+      if (seratoRoot) await checkSeratoRootWrite(sourcePath)
       else if (kind === 'serato') await assertSeratoClosed()
       if (request.importRequest) {
         if (kind === 'engineDj') throw new Error('Engine DJ 使用曲库自身的导入流程。')
         if (kind === 'traktor') await assertTraktorClosed()
+        if (
+          seratoRoot &&
+          !canStoreSeratoRootTracks(sourcePath, request.importRequest.targetRootDir)
+        )
+          throw new Error('请选择本机 Serato 曲库所在磁盘上的歌曲存放目录。')
         const copied = await copyExternalLibraryImport(request.importRequest, (progress) => {
           if (!event.sender.isDestroyed()) event.sender.send('progressSet', progress)
         })

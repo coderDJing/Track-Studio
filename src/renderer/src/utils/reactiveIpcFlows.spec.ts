@@ -153,42 +153,43 @@ const playerControls = (runtime: ReturnType<typeof prepareRuntime>) =>
   })
 
 describe('reactive data crossing IPC boundaries', () => {
-  it.each(['serato', 'traktor'] as const)(
-    'protects %s audio in deck and player file actions',
-    async (kind) => {
-      const runtime = prepareRuntime()
-      const source = kind + ':library:3'
-      const song = runtime.playingData.playingSong!
-      runtime.playingData.playingSongListUUID = source
-      runtime.horizontalBrowseDecks.topSongListUUID = source
-      const ejectDeckSong = vi.fn()
-      const controls = playerControls(runtime)
-      const deck = useHorizontalBrowseDeckDelete({
-        runtime,
-        getDeckSong: () => song,
-        ejectDeckSong
+  it.each([
+    ['serato', 'Serato'],
+    ['traktor', 'Traktor'],
+    ['engineDj', 'Engine DJ']
+  ] as const)('protects %s audio in deck and player file actions', async (kind, name) => {
+    const runtime = prepareRuntime()
+    const source = kind + ':library:3'
+    const song = runtime.playingData.playingSong!
+    runtime.playingData.playingSongListUUID = source
+    runtime.horizontalBrowseDecks.topSongListUUID = source
+    const ejectDeckSong = vi.fn()
+    const controls = playerControls(runtime)
+    const deck = useHorizontalBrowseDeckDelete({
+      runtime,
+      getDeckSong: () => song,
+      ejectDeckSong
+    })
+    await deck.deleteDeckSong('top')
+    await controls.delSong()
+    expect(invoke).not.toHaveBeenCalled()
+    expect(ejectDeckSong).not.toHaveBeenCalled()
+    // Saved filter rows can retain the source metadata under a different list UUID.
+    song.externalLibraryKind = kind
+    runtime.playingData.playingSongListUUID = 'saved-filter'
+    controls.moveToSetLibrary()
+    await controls.handleMoveSong('target-set')
+    expect(invoke).toHaveBeenCalledWith(
+      'setList:append-custody-items',
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({
+            originPathSnapshot: name
+          })
+        ]
       })
-      await deck.deleteDeckSong('top')
-      await controls.delSong()
-      expect(invoke).not.toHaveBeenCalled()
-      expect(ejectDeckSong).not.toHaveBeenCalled()
-      // Saved filter rows can retain the source metadata under a different list UUID.
-      song.externalLibraryKind = kind
-      runtime.playingData.playingSongListUUID = 'saved-filter'
-      controls.moveToSetLibrary()
-      await controls.handleMoveSong('target-set')
-      expect(invoke).toHaveBeenCalledWith(
-        'setList:append-custody-items',
-        expect.objectContaining({
-          items: [
-            expect.objectContaining({
-              originPathSnapshot: kind === 'serato' ? 'Serato' : 'Traktor'
-            })
-          ]
-        })
-      )
-    }
-  )
+    )
+  })
 
   it.each(['lookup', 'confirm'] as const)(
     'cancels a stale deck deletion during %s',

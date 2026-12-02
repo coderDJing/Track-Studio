@@ -33,9 +33,9 @@ export const useHorizontalBrowseSongsRemoved = (params: UseHorizontalBrowseSongs
     }
   }
 
-  const runtime = useRuntimeStore()
   const onExternalQueueChange = ({ mode, changed }: { mode: string; changed: ISongInfo[] }) => {
     if (mode !== 'remove') return
+    const runtime = useRuntimeStore()
     const removed = new Set(changed.map((song) => normalizePath(song.filePath)))
     for (const deck of ['top', 'bottom'] as const) {
       const source =
