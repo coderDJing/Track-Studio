@@ -191,6 +191,7 @@
     "removeCuratedArtistFavoriteSelectHint": "This track matches multiple curated artists.",
     "removeCuratedArtistFavoriteSelectDesc": "Choose which artist to remove. Filter matches for that artist will stop glowing afterward.",
     "addToMixtapeByCopy": "Copy and add to Mixtape Auto-Recording",
+    "welcomeImportTracks": "Import new tracks",
     "importNewTracks": "Import into {libraryType}",
     "importTracks": "Import",
     "selectFolder": "Select Folder",

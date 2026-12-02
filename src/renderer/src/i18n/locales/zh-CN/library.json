@@ -191,6 +191,7 @@
     "removeCuratedArtistFavoriteSelectHint": "这首歌同时命中了多个精选表演者。",
     "removeCuratedArtistFavoriteSelectDesc": "选择要移除的表演者；移除后，筛选库里命中它时将不再高亮。",
     "addToMixtapeByCopy": "复制并加入 Mixtape 自动录制",
+    "welcomeImportTracks": "导入新曲目",
     "importNewTracks": "{libraryType} 导入新曲目",
     "importTracks": "导入曲目",
     "selectFolder": "选择文件夹",

@@ -8,7 +8,7 @@ import { settingDialogContextKey, type SettingDialogContext } from './context'
 import { useNeteaseSettings } from './useNeteaseSettings'
 import IcloudLibrarySettings from './IcloudLibrarySettings.vue'
 import { useAcoustIdKey } from './useAcoustIdKey'
-import { useDjStorageDirs } from './useDjStorageDirs'
+import { djStorageDirs, useDjStorageDirs } from './useDjStorageDirs'
 import SettingsPage from './SettingsPage.vue'
 import SettingsGroup from './SettingsGroup.vue'
 import SettingRow from './SettingRow.vue'
@@ -42,16 +42,7 @@ const {
 } = useAcoustIdKey(runtime, setSetting)
 const acoustIdStepsOpen = ref(false)
 
-const {
-  rekordboxDesktopTrackStorageDirText,
-  seratoTrackStorageDirText,
-  traktorTrackStorageDirText,
-  engineDjTrackStorageDirText,
-  chooseRekordboxDesktopTrackStorageDir,
-  chooseSeratoTrackStorageDir,
-  chooseTraktorTrackStorageDir,
-  chooseEngineDjTrackStorageDir
-} = useDjStorageDirs(runtime, setSetting)
+const { chooseDirectory } = useDjStorageDirs(runtime, setSetting)
 
 const enableExplorerContextMenuModel = computed<boolean>({
   get: () => runtime.setting.enableExplorerContextMenu === true,
@@ -179,85 +170,35 @@ const enableExplorerContextMenuModel = computed<boolean>({
       </SettingRow>
     </SettingsGroup>
 
-    <SettingsGroup title-key="settings.groups.djLibraries">
-      <SettingRow id="rekordboxDesktopTrackStorageDir">
-        <bubbleBoxTrigger
-          tag="div"
-          class="settings-path-display"
-          :title="rekordboxDesktopTrackStorageDirText"
+    <SettingsGroup title-key="settings.groups.djLibraries" desc-key="settings.djDirectoryHint">
+      <div class="dj-directory-list">
+        <SettingRow
+          v-for="dir in djStorageDirs"
+          :id="dir.id"
+          :key="dir.id"
+          class="dj-directory-row"
+          :label="dir.name"
+          :control-id="dir.id"
         >
-          {{ rekordboxDesktopTrackStorageDirText }}
-        </bubbleBoxTrigger>
-        <div class="settings-hint">{{ t('settings.rekordboxDesktopTrackStorageDir.hint') }}</div>
-        <div class="settings-button-row">
+          <bubbleBoxTrigger
+            class="dj-directory-path"
+            :class="{ 'is-empty': !runtime.setting[dir.id] }"
+            :title="runtime.setting[dir.id]"
+            only-when-overflow
+          >
+            {{ runtime.setting[dir.id] || t(`settings.${dir.id}.notConfigured`) }}
+          </bubbleBoxTrigger>
           <button
+            :id="dir.id"
             type="button"
             class="settings-inline-button"
-            @click="chooseRekordboxDesktopTrackStorageDir()"
+            :aria-label="`${dir.name} · ${t(`settings.${dir.id}.chooseButton`)}`"
+            @click="chooseDirectory(dir.id)"
           >
-            {{ t('settings.rekordboxDesktopTrackStorageDir.chooseButton') }}
+            {{ t(`settings.${dir.id}.chooseButton`) }}
           </button>
-        </div>
-      </SettingRow>
-
-      <SettingRow id="seratoTrackStorageDir">
-        <bubbleBoxTrigger
-          tag="div"
-          class="settings-path-display"
-          :title="seratoTrackStorageDirText"
-        >
-          {{ seratoTrackStorageDirText }}
-        </bubbleBoxTrigger>
-        <div class="settings-hint">{{ t('settings.seratoTrackStorageDir.hint') }}</div>
-        <div class="settings-button-row">
-          <button
-            type="button"
-            class="settings-inline-button"
-            @click="chooseSeratoTrackStorageDir()"
-          >
-            {{ t('settings.seratoTrackStorageDir.chooseButton') }}
-          </button>
-        </div>
-      </SettingRow>
-
-      <SettingRow id="traktorTrackStorageDir">
-        <bubbleBoxTrigger
-          tag="div"
-          class="settings-path-display"
-          :title="traktorTrackStorageDirText"
-        >
-          {{ traktorTrackStorageDirText }}
-        </bubbleBoxTrigger>
-        <div class="settings-hint">{{ t('settings.traktorTrackStorageDir.hint') }}</div>
-        <div class="settings-button-row">
-          <button
-            type="button"
-            class="settings-inline-button"
-            @click="chooseTraktorTrackStorageDir()"
-          >
-            {{ t('settings.traktorTrackStorageDir.chooseButton') }}
-          </button>
-        </div>
-      </SettingRow>
-      <SettingRow id="engineDjTrackStorageDir">
-        <bubbleBoxTrigger
-          tag="div"
-          class="settings-path-display"
-          :title="engineDjTrackStorageDirText"
-        >
-          {{ engineDjTrackStorageDirText }}
-        </bubbleBoxTrigger>
-        <div class="settings-hint">{{ t('settings.engineDjTrackStorageDir.hint') }}</div>
-        <div class="settings-button-row">
-          <button
-            type="button"
-            class="settings-inline-button"
-            @click="chooseEngineDjTrackStorageDir()"
-          >
-            {{ t('settings.engineDjTrackStorageDir.chooseButton') }}
-          </button>
-        </div>
-      </SettingRow>
+        </SettingRow>
+      </div>
     </SettingsGroup>
 
     <SettingsGroup v-if="isWindowsPlatform" title-key="settings.groups.systemIntegration">
@@ -275,3 +216,46 @@ const enableExplorerContextMenuModel = computed<boolean>({
     </SettingsGroup>
   </SettingsPage>
 </template>
+
+<style scoped lang="scss">
+.dj-directory-list {
+  grid-column: 1 / -1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dj-directory-list .dj-directory-row {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+
+  & + .dj-directory-row {
+    border-top: 1px solid var(--border);
+  }
+
+  :deep(.settings-row__control) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+  }
+}
+
+.dj-directory-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+
+  &.is-empty {
+    color: var(--text-weak);
+  }
+}
+</style>

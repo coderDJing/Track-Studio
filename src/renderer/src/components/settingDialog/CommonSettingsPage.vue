@@ -19,21 +19,14 @@ const recentIds = computed(() => {
 </script>
 
 <template>
-  <SettingsPage page="common">
-    <div class="settings-group">
-      <header class="settings-group__header">
-        <h3 class="settings-group__title">{{ t('settings.shell.pinned') }}</h3>
-        <p class="settings-group__description">{{ t('settings.shell.commonHint') }}</p>
-      </header>
-      <SettingsJumpList :setting-ids="pinnedIds" :columns="2" />
-    </div>
+  <SettingsPage page="common" hide-description>
+    <SettingsJumpList :setting-ids="pinnedIds" :columns="2" />
 
-    <div class="settings-group">
+    <div v-if="recentIds.length" class="settings-group">
       <header class="settings-group__header">
         <h3 class="settings-group__title">{{ t('settings.shell.recent') }}</h3>
       </header>
-      <SettingsJumpList v-if="recentIds.length > 0" :setting-ids="recentIds" :columns="2" />
-      <p v-else class="settings-empty-hint">{{ t('settings.shell.recentEmpty') }}</p>
+      <SettingsJumpList :setting-ids="recentIds" :columns="2" />
     </div>
   </SettingsPage>
 </template>

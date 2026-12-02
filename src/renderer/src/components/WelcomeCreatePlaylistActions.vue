@@ -48,11 +48,6 @@ const selectedImportLibrary = computed<NewSongsImportLibrary | null>(() => {
   const libraryName = runtime.libraryAreaSelected
   return isNewSongsImportLibrary(libraryName) ? libraryName : null
 })
-const importNewSongsLabel = computed(() =>
-  selectedImportLibrary.value
-    ? t('library.importNewTracks', { libraryType: selectedLibraryLabel.value })
-    : ''
-)
 const isCreationNudgeActive = ref(false)
 const creationNudgeStyle = ref<Record<string, string>>({})
 let creationNudgeTimer: ReturnType<typeof setTimeout> | null = null
@@ -188,7 +183,7 @@ onUnmounted(() => {
         </svg>
       </span>
       <span class="welcome-create-playlist__copy">
-        <span class="welcome-create-playlist__title">{{ importNewSongsLabel }}</span>
+        <span class="welcome-create-playlist__title">{{ t('library.welcomeImportTracks') }}</span>
         <span class="welcome-create-playlist__hint">{{ selectedLibraryLabel }}</span>
       </span>
     </button>

@@ -72,6 +72,7 @@
       "always": "Always show on hover",
       "hint": "Controls how tooltips appear in track lists"
     },
+    "djDirectoryHint": "Before writing to a DJ app, tracks are copied to its folder.",
     "rekordboxDesktopTrackStorageDir": {
       "title": "Rekordbox track storage directory",
       "hint": "When using \"Write to Rekordbox\", tracks are copied here first and then written into Rekordbox.",
