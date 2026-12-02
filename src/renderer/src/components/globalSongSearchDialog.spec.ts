@@ -115,3 +115,41 @@ it('清空时立即恢复空态，忽略迟到的结果', async () => {
   expect(search.onLocate).not.toHaveBeenCalled()
   expect(text(search.root)).not.toContain('common.loading')
 })
+
+it('按下结果行播放按钮的回车只播放该行', async () => {
+  const search = mountSearch()
+  search.query.mockResolvedValueOnce({ items: [{ title: 'First' }, { title: 'Second' }] })
+  search.type('song')
+  await vi.advanceTimersByTimeAsync(70)
+  const buttons = nodes(search.root).filter((node) => node.props.class === 'play-btn')
+  const stopPropagation = vi.fn()
+  const preventDefault = vi.fn()
+  ;(buttons[1].props.onKeydown as (event: Partial<KeyboardEvent>) => void)({
+    key: 'Enter',
+    stopPropagation,
+    preventDefault
+  })
+  expect(stopPropagation).toHaveBeenCalled()
+  expect(preventDefault).toHaveBeenCalled()
+  expect(search.onPlay).toHaveBeenCalledExactlyOnceWith({ title: 'Second' })
+  expect(search.onLocate).not.toHaveBeenCalled()
+})
+
+it('查询失败时显示错误，重试相同关键词后恢复正常空结果', async () => {
+  const search = mountSearch()
+  search.query.mockRejectedValueOnce(new Error('query failed')).mockResolvedValueOnce({ items: [] })
+  search.type('song')
+  await vi.advanceTimersByTimeAsync(70)
+  search.enter()
+  await flush()
+  expect(text(search.root)).toContain('search.globalSongQueryFailed')
+  expect(text(search.root)).not.toContain('filters.noResults')
+  const retry = nodes(search.root).find(
+    (node) => node.type === 'button' && text(node) === 'common.retry'
+  )!
+  ;(retry.props.onClick as () => void)()
+  await vi.advanceTimersByTimeAsync(70)
+  expect(search.query.mock.calls).toEqual([['song'], ['song']])
+  expect(text(search.root)).toContain('filters.noResults')
+  expect(text(search.root)).not.toContain('search.globalSongQueryFailed')
+})

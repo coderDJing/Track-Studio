@@ -3,6 +3,7 @@
     "focusSearch": "Focus search field",
     "globalSongPlaceholder": "Type keywords (title / artist / album / composer / year / genre / key / BPM / filename / path)",
     "globalSongEmptyHint": "Type to start global search",
+    "globalSongQueryFailed": "Song search failed. Please try again.",
     "globalSongLocateNow": "Locate",
     "globalSongPlayNow": "Play now"
   }

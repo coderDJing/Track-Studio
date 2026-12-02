@@ -45,6 +45,8 @@ const scope = uuidV4()
 const playShortcut = window.electron.process.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter'
 const keyword = ref('')
 const loading = ref(false)
+const queryFailed = ref(false)
+const retryCount = ref(0)
 const results = ref<GlobalSongSearchDialogItem[]>([])
 const selectedIndex = ref(0)
 const inputRef = ref<HTMLInputElement | null>(null)
@@ -64,6 +66,17 @@ const selectedItem = computed(() => {
   if (index < 0 || index >= results.value.length) return null
   return results.value[index] || null
 })
+
+const placeholder = computed(() => {
+  if (loading.value) return t('common.loading')
+  if (queryFailed.value) return t('search.globalSongQueryFailed')
+  return keyword.value.trim() ? t('filters.noResults') : t('search.globalSongEmptyHint')
+})
+
+const retrySearch = () => {
+  inputRef.value?.focus()
+  retryCount.value++
+}
 
 const getLibraryLabel = (libraryName: CoreLibraryName) => {
   if (libraryName === 'CuratedLibrary') return t('library.curated')
@@ -141,11 +154,12 @@ const showActionFeedback = (message: string) => {
 }
 
 watch(
-  () => keyword.value.trim(),
-  (query, _previous, onCleanup) => {
+  [() => keyword.value.trim(), retryCount],
+  ([query], _previous, onCleanup) => {
     results.value = []
     selectedIndex.value = 0
     actionFeedback.value = ''
+    queryFailed.value = false
     loading.value = Boolean(query)
     if (!query) return
 
@@ -156,9 +170,11 @@ watch(
           keyword: query,
           limit: 80
         })
-        if (active && Array.isArray(response?.items)) results.value = response.items
+        if (!active) return
+        if (Array.isArray(response?.items)) results.value = response.items
+        else queryFailed.value = true
       } catch {
-        // Failed queries leave the result list empty.
+        if (active) queryFailed.value = true
       } finally {
         if (active) {
           loading.value = false
@@ -205,12 +221,7 @@ const moveSelection = (delta: number) => {
 const locateSelected = () => {
   const item = selectedItem.value
   if (!item) {
-    const message = loading.value
-      ? t('common.loading')
-      : keyword.value.trim()
-        ? t('filters.noResults')
-        : t('search.globalSongEmptyHint')
-    showActionFeedback(message)
+    showActionFeedback(placeholder.value)
     return
   }
   closeWithAnimation(() => emits('locate', item))
@@ -219,12 +230,7 @@ const locateSelected = () => {
 const playSelected = () => {
   const item = selectedItem.value
   if (!item) {
-    const message = loading.value
-      ? t('common.loading')
-      : keyword.value.trim()
-        ? t('filters.noResults')
-        : t('search.globalSongEmptyHint')
-    showActionFeedback(message)
+    showActionFeedback(placeholder.value)
     return
   }
   closeWithAnimation(() => emits('play', item))
@@ -234,9 +240,7 @@ const locateByMouse = (item: GlobalSongSearchDialogItem) => {
   closeWithAnimation(() => emits('locate', item))
 }
 
-const playByMouse = (item: GlobalSongSearchDialogItem, event: MouseEvent) => {
-  event.preventDefault()
-  event.stopPropagation()
+const playResult = (item: GlobalSongSearchDialogItem) => {
   closeWithAnimation(() => emits('play', item))
 }
 
@@ -327,12 +331,17 @@ onUnmounted(() => {
         />
       </div>
       <div class="result-panel">
-        <div v-if="loading" class="result-placeholder">{{ t('common.loading') }}</div>
-        <div v-else-if="!results.length && keyword.trim().length > 0" class="result-placeholder">
-          {{ t('filters.noResults') }}
-        </div>
-        <div v-else-if="!results.length" class="result-placeholder">
-          {{ t('search.globalSongEmptyHint') }}
+        <div v-if="!results.length" class="result-placeholder">
+          <span role="status">{{ placeholder }}</span>
+          <button
+            v-if="queryFailed"
+            type="button"
+            class="button"
+            @keydown.enter.exact.stop.prevent="retrySearch"
+            @click="retrySearch"
+          >
+            {{ t('common.retry') }}
+          </button>
         </div>
         <OverlayScrollbarsComponent
           v-else
@@ -374,7 +383,12 @@ onUnmounted(() => {
                     ><PlaylistSearchText :value="getSongListPathText(item)" :query="queryTokens"
                   /></span>
                 </div>
-                <button class="play-btn" @click="playByMouse(item, $event)">
+                <button
+                  type="button"
+                  class="play-btn"
+                  @keydown.enter.stop.prevent="playResult(item)"
+                  @click.stop="playResult(item)"
+                >
                   {{ t('search.globalSongPlayNow') }}
                 </button>
               </div>
@@ -439,6 +453,7 @@ onUnmounted(() => {
 }
 
 .result-placeholder {
+  gap: 8px;
   height: 100%;
   display: flex;
   align-items: center;
