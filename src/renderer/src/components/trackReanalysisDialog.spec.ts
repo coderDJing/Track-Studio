@@ -163,7 +163,7 @@ describe.each([true, false])('track reanalysis dialog with existing grid: %s', (
     expect(dialog.checkbox('beat-grid').props.disabled).toBe(false)
     await dialog.click(dialog.checkbox('beat-grid'))
     expect(dialog.checkbox('beat-grid').props.checked).toBe(false)
-    expect(dialog.button('tracks.analysisStart')?.props.onClick).toBeUndefined()
+    expect(dialog.button('tracks.analysisStart')?.props.disabled).toBe(true)
     await dialog.click(dialog.checkbox('structure'))
     expect(dialog.checkbox('beat-grid').props.checked).toBe(!hasGrid)
     await dialog.click(dialog.checkbox('energy'))

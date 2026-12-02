@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useTemplateRef } from 'vue'
+import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
 withDefaults(
@@ -8,6 +9,7 @@ withDefaults(
     cancelLabel?: string
     destructive?: boolean
     actionDisabled?: boolean
+    actionDisabledHint?: string
     cancelDisabled?: boolean
     actionShortcut?: string
     hideShortcuts?: boolean
@@ -32,19 +34,36 @@ defineExpose({ focusAction: () => actionButton.value?.focus() })
       {{ cancelLabel || t('common.cancel') }}
       <kbd v-if="!hideShortcuts" aria-hidden="true">Esc</kbd>
     </button>
-    <button
-      ref="actionButton"
-      type="button"
-      class="button"
-      :class="destructive ? 'button--danger' : 'button--primary'"
-      :disabled="actionDisabled"
-      @keydown.enter.stop.prevent="emit('confirm')"
-      @click="emit('confirm')"
+    <bubbleBoxTrigger
+      tag="span"
+      class="action-anchor"
+      :class="{ 'has-hint': actionDisabled && actionDisabledHint }"
+      :title="actionDisabled ? actionDisabledHint : ''"
     >
-      <slot name="action">{{ actionLabel }}</slot>
-      <kbd v-if="!hideShortcuts && actionShortcut" aria-hidden="true">{{ actionShortcut }}</kbd>
-    </button>
+      <button
+        ref="actionButton"
+        type="button"
+        class="button"
+        :class="destructive ? 'button--danger' : 'button--primary'"
+        :disabled="actionDisabled"
+        @keydown.enter.stop.prevent="emit('confirm')"
+        @click="emit('confirm')"
+      >
+        <slot name="action">{{ actionLabel }}</slot>
+        <kbd v-if="!hideShortcuts && actionShortcut" aria-hidden="true">{{ actionShortcut }}</kbd>
+      </button>
+    </bubbleBoxTrigger>
   </div>
 </template>
 
 <style lang="scss" scoped src="../styles/confirmationDialog.scss"></style>
+
+<style scoped>
+.action-anchor {
+  display: contents;
+}
+.action-anchor.has-hint {
+  display: inline-flex;
+  max-width: 100%;
+}
+</style>

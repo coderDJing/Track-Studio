@@ -3,6 +3,7 @@ import hotkeys from 'hotkeys-js'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -86,8 +87,6 @@ const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const beatGridLocked = computed(() =>
   isTrackReanalysisBeatGridLocked(selection.value, props.canSelectStructureAlone)
 )
-const showBpmRange = computed(() => selection.value.beatGrid === true)
-const showKeySettings = computed(() => selection.value.key === true)
 const selectedKeyDetectorMode = ref<KeyDetectorMode>(
   normalizeKeyDetectorMode(props.initialKeyDetectorMode)
 )
@@ -99,7 +98,7 @@ const keyDetectorModeHint = computed(() =>
 )
 const gridSubmitBlocked = computed(() =>
   isAnalysisGridSubmitBlocked({
-    beatGridSelected: showBpmRange.value,
+    beatGridSelected: selection.value.beatGrid,
     mode: selectedGridMode.value,
     dynamicAvailable: gridModeAvailable
   })
@@ -113,16 +112,12 @@ const canConfirm = computed(
 const dialogTitle = computed(() =>
   purpose.value === 'missing' ? t('tracks.analysisDialogTitle') : t('tracks.reanalysisDialogTitle')
 )
-const dialogSummary = computed(() =>
-  purpose.value === 'missing'
-    ? t('tracks.analysisDialogSummary', { count: props.count })
-    : t('tracks.reanalysisDialogSummary', { count: props.count })
-)
-const startButtonText = computed(() => t('tracks.analysisStart'))
-/** 网格被锁定时的原因，同时用于勾选框气泡与底部提示。 */
 const gridLockedHint = computed(() => {
   if (!beatGridLocked.value) return ''
-  return selection.value.energy && !selection.value.structure
+  if (selection.value.energy && selection.value.structure && !props.canSelectStructureAlone) {
+    return t('tracks.analysisEnergyStructureGridLockedHint')
+  }
+  return selection.value.energy
     ? t('tracks.analysisEnergyGridLockedHint')
     : t('tracks.analysisGridLockedHint')
 })
@@ -133,15 +128,10 @@ const structureOptionHint = computed(() =>
     : t('tracks.reanalysisStructureUnavailableHint')
 )
 /** 底部提示只在需要用户注意时出现，其余情况不保留空行。 */
-const statusHint = computed<{ text: string; warning: boolean } | null>(() => {
-  if (gridSubmitBlocked.value) {
-    return { text: t(ANALYSIS_GRID_MODE_HINT_KEYS.productionDisabled), warning: true }
-  }
-  if (gridLockedHint.value) return { text: gridLockedHint.value, warning: false }
-  if (warnGridWithoutStructure.value) {
-    return { text: t('tracks.analysisGridWithoutStructureHint'), warning: true }
-  }
-  return null
+const warning = computed(() => {
+  if (gridSubmitBlocked.value) return t(ANALYSIS_GRID_MODE_HINT_KEYS.productionDisabled)
+  if (warnGridWithoutStructure.value) return t('tracks.analysisGridWithoutStructureHint')
+  return ''
 })
 
 const confirm = async () => {
@@ -201,55 +191,13 @@ onUnmounted(() => {
     <div v-dialog-drag="'.dialog-title'" class="inner track-reanalysis-dialog">
       <div class="dialog-title dialog-header">
         <span>{{ dialogTitle }}</span>
+        <span class="analysis-count">· {{ t('tracks.analysisTrackCount', { count }) }}</span>
       </div>
 
-      <div class="track-reanalysis-dialog__content">
-        <div class="track-reanalysis-dialog__summary">
-          {{ dialogSummary }}
-        </div>
-
-        <div class="track-reanalysis-dialog__options">
-          <singleCheckbox id="reanalysis-option-key" v-model="selection.key">
-            {{ t('tracks.reanalysisOptionKey') }}
-          </singleCheckbox>
-
-          <!-- 调性算法只在勾选调性时展开，样式与网格参数一致。 -->
-          <div
-            class="track-reanalysis-dialog__grid-settings"
-            :class="{ 'is-open': showKeySettings }"
-            :inert="!showKeySettings"
-          >
-            <div class="track-reanalysis-dialog__grid-settings-inner">
-              <div class="track-reanalysis-dialog__grid-settings-rows">
-                <div class="track-reanalysis-dialog__spread">
-                  <span class="track-reanalysis-dialog__field-label">
-                    {{ t('settings.keyDetectorMode.label') }}
-                  </span>
-                  <bubbleBoxTrigger
-                    tag="div"
-                    class="track-reanalysis-dialog__field-control"
-                    :title="keyDetectorModeHint"
-                  >
-                    <BaseSelect
-                      v-model="selectedKeyDetectorMode"
-                      :options="keyDetectorModeOptions"
-                      :disabled="!showKeySettings"
-                      :show-bubble="false"
-                      :width="132"
-                      :max-height="200"
-                    />
-                  </bubbleBoxTrigger>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="track-reanalysis-dialog__grid-group">
-            <bubbleBoxTrigger
-              tag="div"
-              class="track-reanalysis-dialog__option-tip"
-              :title="gridLockedHint"
-            >
+      <div class="analysis-content">
+        <div class="analysis-options">
+          <div class="analysis-option">
+            <bubbleBoxTrigger class="option-checkbox" :title="gridLockedHint">
               <singleCheckbox
                 id="reanalysis-option-beat-grid"
                 v-model="selection.beatGrid"
@@ -258,224 +206,161 @@ onUnmounted(() => {
                 {{ t('tracks.reanalysisOptionBeatGrid') }}
               </singleCheckbox>
             </bubbleBoxTrigger>
-
-            <!-- 网格参数只在勾选网格时展开，收起时不占布局高度。 -->
-            <div
-              class="track-reanalysis-dialog__grid-settings"
-              :class="{ 'is-open': showBpmRange }"
-              :inert="!showBpmRange"
-            >
-              <div class="track-reanalysis-dialog__grid-settings-inner">
-                <div class="track-reanalysis-dialog__grid-settings-rows">
-                  <div class="track-reanalysis-dialog__spread">
-                    <span class="track-reanalysis-dialog__field-label">
-                      {{ t('settings.analysisBpmRange.label') }}
-                    </span>
-                    <bubbleBoxTrigger
-                      tag="div"
-                      class="track-reanalysis-dialog__field-control"
-                      :title="t('settings.analysisBpmRange.dialogHint')"
-                    >
-                      <BaseSelect
-                        v-model="selectedBpmRangeId"
-                        :options="bpmRangeOptions"
-                        :disabled="!showBpmRange"
-                        :show-bubble="false"
-                        :width="132"
-                        :max-height="280"
-                      />
-                    </bubbleBoxTrigger>
-                  </div>
-                  <div class="track-reanalysis-dialog__spread">
-                    <span class="track-reanalysis-dialog__field-label">
-                      {{ t('settings.analysisGridMode.label') }}
-                    </span>
-                    <bubbleBoxTrigger
-                      tag="div"
-                      class="track-reanalysis-dialog__field-control"
-                      :title="gridModeHintText"
-                    >
-                      <BaseSelect
-                        v-model="selectedGridMode"
-                        :options="gridModeOptions"
-                        :disabled="!showBpmRange"
-                        :show-bubble="false"
-                        :width="132"
-                        :max-height="200"
-                      />
-                    </bubbleBoxTrigger>
-                  </div>
-                </div>
+            <div class="analysis-fields">
+              <div class="analysis-field">
+                <span>{{ t('tracks.analysisRangeLabel') }}</span>
+                <bubbleBoxTrigger :title="t('settings.analysisBpmRange.dialogHint')">
+                  <BaseSelect
+                    v-model="selectedBpmRangeId"
+                    :aria-label="t('tracks.analysisRangeLabel')"
+                    :options="bpmRangeOptions"
+                    :disabled="!selection.beatGrid"
+                    :show-bubble="false"
+                    width="100%"
+                    :max-height="280"
+                  />
+                </bubbleBoxTrigger>
+              </div>
+              <div class="analysis-field">
+                <span>{{ t('tracks.analysisModeLabel') }}</span>
+                <bubbleBoxTrigger :title="gridModeHintText">
+                  <BaseSelect
+                    v-model="selectedGridMode"
+                    :aria-label="t('tracks.analysisModeLabel')"
+                    :options="gridModeOptions"
+                    :disabled="!selection.beatGrid"
+                    :show-bubble="false"
+                    width="100%"
+                    :max-height="200"
+                  />
+                </bubbleBoxTrigger>
               </div>
             </div>
+            <span v-if="gridLockedHint" class="analysis-dependency">{{ gridLockedHint }}</span>
           </div>
-
+          <div class="analysis-option">
+            <singleCheckbox id="reanalysis-option-key" v-model="selection.key">
+              {{ t('tracks.reanalysisOptionKey') }}
+            </singleCheckbox>
+            <div class="analysis-field">
+              <span>{{ t('tracks.analysisAlgorithmLabel') }}</span>
+              <bubbleBoxTrigger :title="keyDetectorModeHint">
+                <BaseSelect
+                  v-model="selectedKeyDetectorMode"
+                  :aria-label="t('tracks.analysisAlgorithmLabel')"
+                  :options="keyDetectorModeOptions"
+                  :disabled="!selection.key"
+                  :show-bubble="false"
+                  width="100%"
+                  :max-height="200"
+                />
+              </bubbleBoxTrigger>
+            </div>
+          </div>
           <singleCheckbox id="reanalysis-option-waveform" v-model="selection.waveform">
             {{ t('tracks.reanalysisOptionWaveform') }}
           </singleCheckbox>
           <singleCheckbox id="reanalysis-option-energy" v-model="selection.energy">
             {{ t('tracks.reanalysisOptionEnergy') }}
           </singleCheckbox>
-          <bubbleBoxTrigger
-            tag="div"
-            class="track-reanalysis-dialog__option-tip"
-            :title="structureOptionHint"
-          >
+          <bubbleBoxTrigger tag="div" class="option-checkbox" :title="structureOptionHint">
             <singleCheckbox id="reanalysis-option-structure" v-model="selection.structure">
               {{ t('tracks.reanalysisOptionStructure') }}
             </singleCheckbox>
           </bubbleBoxTrigger>
         </div>
 
-        <div
-          v-if="statusHint"
-          class="track-reanalysis-dialog__hint"
-          :class="{ 'track-reanalysis-dialog__hint--warning': statusHint.warning }"
-        >
-          {{ statusHint.text }}
-        </div>
+        <div v-if="warning" class="analysis-warning" role="status">{{ warning }}</div>
       </div>
 
-      <div class="dialog-footer">
-        <button
-          type="button"
-          @keydown.enter.stop.prevent="cancel"
-          class="button track-reanalysis-dialog__button"
-          @click="cancel"
-        >
-          {{ t('common.cancel') }} <kbd aria-hidden="true">Esc</kbd>
-        </button>
-        <bubbleBoxTrigger
-          v-if="!canConfirm"
-          tag="div"
-          class="button track-reanalysis-dialog__button is-disabled"
-          :title="
-            gridSubmitBlocked
-              ? t(ANALYSIS_GRID_MODE_HINT_KEYS.productionDisabled)
-              : t('tracks.reanalysisSelectAtLeastOne')
-          "
-        >
-          {{ startButtonText }} <kbd aria-hidden="true">E</kbd>
-        </bubbleBoxTrigger>
-        <button
-          type="button"
-          @keydown.enter.stop.prevent="confirm"
-          v-else
-          class="button button--primary track-reanalysis-dialog__button"
-          @click="confirm"
-        >
-          {{ startButtonText }} <kbd aria-hidden="true">E</kbd>
-        </button>
-      </div>
+      <DialogActionFooter
+        :action-label="t('tracks.analysisStart')"
+        :action-disabled="!canConfirm || gateBusy"
+        :action-disabled-hint="
+          gridSubmitBlocked
+            ? t(ANALYSIS_GRID_MODE_HINT_KEYS.productionDisabled)
+            : !canConfirm
+              ? t('tracks.reanalysisSelectAtLeastOne')
+              : ''
+        "
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>
 
 <style scoped lang="scss">
 .track-reanalysis-dialog {
-  width: 440px;
-  height: auto;
+  width: 416px;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
 }
 
-.track-reanalysis-dialog__content {
-  display: flex;
-  flex-direction: column;
-  padding: 20px 28px 18px;
-  color: var(--text);
+.analysis-count {
+  margin-left: 5px;
+  color: var(--text-secondary);
+  font-weight: 400;
 }
-
-.track-reanalysis-dialog__summary {
-  margin-bottom: 18px;
-  text-align: center;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--text-secondary, #8c8c8c);
-}
-
-.track-reanalysis-dialog__options {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-}
-
-.track-reanalysis-dialog__option-tip {
-  display: inline-flex;
-  align-self: flex-start;
-}
-
-.track-reanalysis-dialog__grid-group {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-}
-
-/* 0fr → 1fr 让折叠高度可动画，收起时占位真正为 0 */
-.track-reanalysis-dialog__grid-settings {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 0.18s ease,
-    opacity 0.14s ease;
-}
-
-.track-reanalysis-dialog__grid-settings.is-open {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-/* 缩进到复选框文字对齐的位置：参数挂在「网格 / BPM」下面，不额外套卡片 */
-.track-reanalysis-dialog__grid-settings-inner {
-  overflow: hidden;
+.analysis-content {
   min-height: 0;
-  padding: 10px 0 2px 26px;
+  overflow: auto;
+  padding: 6px 16px 12px;
+  font-size: 13px;
 }
-
-.track-reanalysis-dialog__grid-settings-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.analysis-options {
+  display: grid;
+  gap: 4px;
 }
-
-.track-reanalysis-dialog__spread {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.analysis-option {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 1.6fr);
+  align-items: start;
+  gap: 4px 12px;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--border);
 }
-
-.track-reanalysis-dialog__field-label {
-  color: var(--text-secondary, #8c8c8c);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.track-reanalysis-dialog__field-control {
+.option-checkbox,
+.analysis-options :deep(.checkBoxContainer) {
   display: inline-flex;
-  flex-shrink: 0;
+  align-items: center;
+  min-height: 28px;
+  justify-self: start;
 }
-
-.track-reanalysis-dialog__hint {
-  margin-top: 14px;
-  color: var(--text-secondary, #8c8c8c);
+.analysis-fields {
+  display: grid;
+  gap: 4px;
+}
+.analysis-field {
+  display: grid;
+  grid-template-columns: minmax(62px, 1fr) minmax(0, 1.65fr);
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  line-height: 1.6;
+  color: var(--text-secondary);
 }
-
-.track-reanalysis-dialog__hint--warning {
-  color: var(--warning-text, #ffb74d);
+.analysis-field :deep(.base-select) {
+  box-sizing: border-box;
 }
-
-.track-reanalysis-dialog__button {
-  width: 110px;
-  text-align: center;
+.analysis-dependency {
+  grid-column: 1 / -1;
+  padding-left: 28px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
-
-.track-reanalysis-dialog__button.is-disabled {
-  opacity: 0.55;
-  cursor: default;
+.analysis-warning {
+  margin-top: 8px;
+  color: var(--warning-text);
+  font-size: 12px;
+}
+@container (max-width: 340px) {
+  .analysis-option {
+    grid-template-columns: 1fr;
+  }
+  .analysis-fields,
+  .analysis-option > .analysis-field {
+    margin-left: 28px;
+  }
 }
 </style>
