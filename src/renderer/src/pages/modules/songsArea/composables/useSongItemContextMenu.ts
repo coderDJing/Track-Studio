@@ -1,6 +1,6 @@
 import { isCloudListActive, isCloudSong } from '@renderer/utils/activeSongListContext'
 import { refreshIcloudState, openIcloudExport } from '@renderer/utils/icloudLibrary'
-import { sameRendererFilePath, RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
 
 import { Ref, ref } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
@@ -9,11 +9,9 @@ import type { RelatedTrackVersion } from '@shared/trackVersions'
 import { t } from '@renderer/utils/translate'
 import rightClickMenu from '@renderer/components/rightClickMenu' // Assuming it's a default export or easily callable
 import confirm from '@renderer/components/confirmDialog'
+import { arrangeLibraryMenu } from '@renderer/components/libraryMenuLayout'
+import { handleSongExportMenuAction } from './songItemContextMenuExportActions'
 import { showRestoreSummaryIfNeeded } from './songItemContextMenuSummaries'
-import exportDialog from '@renderer/components/exportDialog'
-import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/rekordboxDesktopPlaylist'
-import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
-import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import emitter from '@renderer/utils/mitt'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
@@ -22,7 +20,6 @@ import { explainAcoustIdLookupBlock } from '@renderer/utils/acoustid'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { startAudioConvertFromFiles } from '@renderer/utils/audioConvertActions'
 import {
-  exportNeteaseTracksToRekordboxXml,
   showNeteaseSongInFolder,
   startNeteaseAudioConvert,
   startNeteaseBpmFix
@@ -33,9 +30,7 @@ import { normalizeArtistName, splitArtistNames } from '@shared/artistNames'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import {
   NETEASE_DOWNLOADED_UUID,
-  isNeteasePendingPath,
   isNeteasePlaylistUuid,
-  isNeteasePreviewUrl,
   getNeteasePlaylistId,
   parseNeteaseSongId
 } from '@shared/netease'
@@ -96,11 +91,6 @@ interface MetadataUpdatedAction {
 interface MetadataBatchUpdatedAction {
   action: 'metadataBatchUpdated'
   updates: Array<{ song: ISongInfo; oldFilePath?: string }>
-}
-
-type ExportSongsToDirSummary = {
-  removedPaths?: string[]
-  removedSetItemIds?: string[]
 }
 
 export function useSongItemContextMenu(
@@ -187,30 +177,6 @@ export function useSongItemContextMenu(
         confirmShow: false
       })
     })()
-  }
-
-  const confirmTaskBusy = async () => {
-    await confirm({
-      title: t('dialog.hint'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-  }
-
-  const resolveCoreLibraryName = (): 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | '' => {
-    const dirPath = String(
-      libraryUtils.findDirPathByUuid(songsAreaState.songListUUID) || ''
-    ).replace(/\\/g, '/')
-    if (dirPath === 'library/FilterLibrary' || dirPath.startsWith('library/FilterLibrary/')) {
-      return 'FilterLibrary'
-    }
-    if (dirPath === 'library/CuratedLibrary' || dirPath.startsWith('library/CuratedLibrary/')) {
-      return 'CuratedLibrary'
-    }
-    if (dirPath === 'library/SetLibrary' || dirPath.startsWith('library/SetLibrary/')) {
-      return 'SetLibrary'
-    }
-    return ''
   }
 
   const resolveCuratedArtistMatches = (currentSong: ISongInfo) => {
@@ -708,318 +674,25 @@ export function useSongItemContextMenu(
         return { action: 'openSelectSongListDialog', libraryName: 'SetLibrary' }
       case 'library.addToMixtape':
         return { action: 'openSelectSongListDialog', libraryName: 'MixtapeLibrary' }
-      case 'tracks.exportTracks': {
-        if (runtime.isProgressing) {
-          await confirmTaskBusy()
-          return null
-        }
-        const currentSelectedKeys = [...resolveSelectedKeys()]
-        const songsToExportFilePaths = resolveSelectedFilePaths(currentSelectedKeys)
-        const selectedKeySet = new Set(currentSelectedKeys)
-        const songsToExportObjects =
-          isMixtapeView() || isSetView()
-            ? songsAreaState.songInfoArr.filter((item) => selectedKeySet.has(getRowKey(item)))
-            : songsAreaState.songInfoArr.filter((item) =>
-                songsToExportFilePaths.some((filePath) =>
-                  sameRendererFilePath(filePath, item.filePath)
-                )
-              )
-        if (songsToExportObjects.length === 0) return null
-
-        const streamOnlyExport = songsToExportObjects.some(
-          (item) =>
-            isNeteasePreviewUrl(item.filePath) ||
-            isNeteasePendingPath(item.filePath) ||
-            Boolean(item.neteasePendingDownload)
-        )
-        const exportResult = await exportDialog({
-          title: 'tracks.title',
-          forceCopyOnly: streamOnlyExport
-        })
-        if (exportResult !== 'cancel') {
-          const { folderPathVal, deleteSongsAfterExport } = exportResult
-          const resolvedSongs = streamOnlyExport
-            ? await mapNeteaseSongsToLocalFiles(songsToExportObjects)
-            : songsToExportObjects
-          if (resolvedSongs.length === 0) return null
-
-          const exportSummary = (await window.electron.ipcRenderer.invoke(
-            'exportSongsToDir',
-            folderPathVal,
-            streamOnlyExport ? false : deleteSongsAfterExport,
-            JSON.parse(JSON.stringify(resolvedSongs))
-          )) as ExportSongsToDirSummary | undefined
-          if (deleteSongsAfterExport && songsToExportFilePaths.length > 0) {
-            const removedPaths =
-              Array.isArray(exportSummary?.removedPaths) && exportSummary.removedPaths.length > 0
-                ? exportSummary.removedPaths
-                : songsToExportFilePaths
-            const removedSetItemIds =
-              Array.isArray(exportSummary?.removedSetItemIds) &&
-              exportSummary.removedSetItemIds.length > 0
-                ? exportSummary.removedSetItemIds
-                : songsToExportObjects
-                    .map((item) => item.setItemId)
-                    .filter((id): id is string => typeof id === 'string' && id.length > 0)
-            if (isSetView() && removedSetItemIds.length > 0) {
-              songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.filter(
-                (key) => !removedSetItemIds.includes(key)
-              )
-              if (
-                songsAreaState.songListUUID === runtime.playingData.playingSongListUUID &&
-                runtime.playingData.playingSong?.setItemId &&
-                removedSetItemIds.includes(runtime.playingData.playingSong.setItemId)
-              ) {
-                runtime.playingData.playingSong = null
-              }
-              emitter.emit('songsRemoved', {
-                listUUID: songsAreaState.songListUUID,
-                itemIds: removedSetItemIds
-              })
-              emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-              return { action: 'songsRemoved', itemIds: removedSetItemIds }
-            }
-            // 不直接修改显示列表，仅广播，由 songsArea.vue 统一处理 original + applyFiltersAndSorting
-            if (isMixtapeView()) {
-              songsAreaState.selectedSongFilePath.length = 0
-            } else {
-              songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.filter(
-                (path) => !removedPaths.includes(path)
-              )
-            }
-            if (songsAreaState.songListUUID === runtime.playingData.playingSongListUUID) {
-              if (
-                runtime.playingData.playingSong &&
-                removedPaths.some((filePath) =>
-                  sameRendererFilePath(filePath, runtime.playingData.playingSong?.filePath)
-                )
-              ) {
-                runtime.playingData.playingSong = null
-              }
-            }
-            emitter.emit('songsRemoved', {
-              listUUID: songsAreaState.songListUUID,
-              paths: removedPaths
-            })
-            emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-            return { action: 'songsRemoved', paths: removedPaths }
-          }
-        }
-        break
-      }
-      case 'rekordboxXmlExport.menuExportSelectedTracks': {
-        if (runtime.isProgressing) {
-          await confirmTaskBusy()
-          return null
-        }
-        if (
-          isNeteaseStreamView ||
-          isNeteaseDownloadedView ||
-          isNeteaseStreamSong(song) ||
-          selectedSongsForMenu.some(isNeteaseStreamSong)
-        ) {
-          const selectedSongs = resolveSelectedSongs()
-          if (!selectedSongs.length) {
-            await confirm({
-              title: t('rekordboxXmlExport.failureTitle'),
-              content: [t('rekordboxXmlExport.noTracksToExport')],
-              confirmShow: false
-            })
-            return null
-          }
-          await exportNeteaseTracksToRekordboxXml({
-            tracks: selectedSongs,
-            songListUUID: songsAreaState.songListUUID
-          })
-          return null
-        }
-        const sourceLibraryName = resolveCoreLibraryName()
-        if (!sourceLibraryName) {
-          await confirm({
-            title: t('rekordboxXmlExport.failureTitle'),
-            content: [t('rekordboxXmlExport.unsupportedSource')],
-            confirmShow: false
-          })
-          return null
-        }
-        const selectedSongs = resolveSelectedSongs()
-        if (!selectedSongs.length) {
-          await confirm({
-            title: t('rekordboxXmlExport.failureTitle'),
-            content: [t('rekordboxXmlExport.noTracksToExport')],
-            confirmShow: false
-          })
-          return null
-        }
-        runtime.isProgressing = true
-        try {
-          const summary = await openRekordboxXmlExportForSelectedTracks({
-            tracks: selectedSongs,
-            sourceLibraryName,
-            songListUUID: songsAreaState.songListUUID
-          })
-          if (summary && summary.mode === 'move' && summary.sourceFilePaths.length > 0) {
-            const removedSetItemIds = Array.isArray(summary.removedSetItemIds)
-              ? summary.removedSetItemIds
-              : []
-            if (isSetView() && removedSetItemIds.length > 0) {
-              songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.filter(
-                (item) => !removedSetItemIds.includes(item)
-              )
-              if (songsAreaState.songListUUID === runtime.playingData.playingSongListUUID) {
-                if (
-                  runtime.playingData.playingSong?.setItemId &&
-                  removedSetItemIds.includes(runtime.playingData.playingSong.setItemId)
-                ) {
-                  runtime.playingData.playingSong = null
-                }
-              }
-              emitter.emit('songsRemoved', {
-                listUUID: songsAreaState.songListUUID,
-                itemIds: removedSetItemIds
-              })
-              emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-              return { action: 'songsRemoved', itemIds: removedSetItemIds }
-            }
-            if (isMixtapeView()) {
-              songsAreaState.selectedSongFilePath.length = 0
-            } else {
-              songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.filter(
-                (item) => !summary.sourceFilePaths.includes(item)
-              )
-            }
-            if (songsAreaState.songListUUID === runtime.playingData.playingSongListUUID) {
-              if (
-                runtime.playingData.playingSong &&
-                summary.sourceFilePaths.some((filePath) =>
-                  sameRendererFilePath(filePath, runtime.playingData.playingSong?.filePath)
-                )
-              ) {
-                runtime.playingData.playingSong = null
-              }
-            }
-            emitter.emit('songsRemoved', {
-              listUUID: songsAreaState.songListUUID,
-              paths: summary.sourceFilePaths
-            })
-            emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-            return { action: 'songsRemoved', paths: summary.sourceFilePaths }
-          }
-        } finally {
-          runtime.isProgressing = false
-        }
-        break
-      }
+      case 'tracks.exportTracks':
+      case 'rekordboxXmlExport.menuExportSelectedTracks':
       case 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks':
       case 'library.writeToSeratoPlaylist':
       case 'library.writeToEngineDjPlaylist':
-      case 'library.writeToTraktorPlaylist': {
-        if (runtime.isProgressing) {
-          await confirmTaskBusy()
-          return null
-        }
-        const selectedSongs = await resolveLocalSongsForAction()
-        if (!selectedSongs || !selectedSongs.length) {
-          await confirm({
-            title: t('rekordboxDesktop.failureTitle'),
-            content: [t('rekordboxDesktop.noTracksToImport')],
-            confirmShow: false
-          })
-          return null
-        }
-        runtime.isProgressing = true
-        try {
-          // 网易云来源是 `.store` 下载缓存：删掉源文件会让「查看已下载」变成幽灵行，
-          // 所以不展示“源曲目如何处理”，默认保留。
-          const keepSourceTracks =
-            isNeteaseStreamView ||
-            isNeteaseDownloadedView ||
-            selectedSongs.some((item) => Boolean(item.neteaseSongId))
-          const localPath = libraryUtils.findDirPathByUuid(songsAreaState.songListUUID) || ''
-          const localSource =
-            !keepSourceTracks &&
-            !isExternalView &&
-            !isMixtapeView() &&
-            /^library\/(FilterLibrary|CuratedLibrary|SetLibrary)\//.test(
-              localPath.replaceAll('\\', '/')
-            )
-              ? { songListPath: localPath }
-              : undefined
-          const summary =
-            result.menuName === 'library.writeToSeratoPlaylist' ||
-            result.menuName === 'library.writeToEngineDjPlaylist' ||
-            result.menuName === 'library.writeToTraktorPlaylist'
-              ? await openExternalLibraryPlaylistForSelectedTracks({
-                  tracks: selectedSongs,
-                  localSource,
-                  kind:
-                    result.menuName === 'library.writeToEngineDjPlaylist'
-                      ? 'engineDj'
-                      : result.menuName === 'library.writeToTraktorPlaylist'
-                        ? 'traktor'
-                        : 'serato'
-                })
-              : await openRekordboxDesktopPlaylistForSelectedTracks({
-                  tracks: selectedSongs,
-                  songListUUID: songsAreaState.songListUUID,
-                  forceKeepSourceTracks: keepSourceTracks,
-                  deletePayload: {
-                    songListPath: isExternalView
-                      ? undefined
-                      : libraryUtils.findDirPathByUuid(songsAreaState.songListUUID),
-                    sourceType: isExternalView ? 'external' : undefined
-                  }
-                })
-          if (summary?.removedSetItemIds?.length) {
-            const removedSetItemIds = summary.removedSetItemIds
-            songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.filter(
-              (item) => !removedSetItemIds.includes(item)
-            )
-            if (songsAreaState.songListUUID === runtime.playingData.playingSongListUUID) {
-              if (
-                runtime.playingData.playingSong?.setItemId &&
-                removedSetItemIds.includes(runtime.playingData.playingSong.setItemId)
-              ) {
-                runtime.playingData.playingSong = null
-              }
-            }
-            emitter.emit('songsRemoved', {
-              listUUID: songsAreaState.songListUUID,
-              itemIds: removedSetItemIds
-            })
-            emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-            return { action: 'songsRemoved', itemIds: removedSetItemIds }
-          }
-          if (summary?.removedSourceFilePaths?.length) {
-            if (isMixtapeView()) {
-              songsAreaState.selectedSongFilePath.length = 0
-            } else {
-              songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.filter(
-                (item) => !summary.removedSourceFilePaths?.includes(item)
-              )
-            }
-            if (songsAreaState.songListUUID === runtime.playingData.playingSongListUUID) {
-              if (
-                runtime.playingData.playingSong &&
-                summary.removedSourceFilePaths.some((filePath) =>
-                  sameRendererFilePath(filePath, runtime.playingData.playingSong?.filePath)
-                )
-              ) {
-                runtime.playingData.playingSong = null
-              }
-            }
-            emitter.emit('songsRemoved', {
-              listUUID: songsAreaState.songListUUID,
-              paths: summary.removedSourceFilePaths
-            })
-            emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-            return { action: 'songsRemoved', paths: summary.removedSourceFilePaths }
-          }
-        } finally {
-          runtime.isProgressing = false
-        }
-        break
-      }
+      case 'library.writeToTraktorPlaylist':
+        return handleSongExportMenuAction(result.menuName, {
+          songsAreaState,
+          runtime,
+          isSetView,
+          isMixtapeView,
+          isExternalView,
+          isNeteaseView: isNeteaseStreamView || isNeteaseDownloadedView,
+          hasStreamSong:
+            isNeteaseStreamSong(song) || selectedSongsForMenu.some(isNeteaseStreamSong),
+          resolveSelectedSongs,
+          resolveSelectedFilePaths,
+          resolveLocalSongsForAction
+        })
       case 'tracks.showInFileExplorer':
         if (isNeteaseStreamView || isNeteaseDownloadedView || isNeteaseStreamSong(song)) {
           await showNeteaseSongInFolder(song)
@@ -1070,4 +743,3 @@ export function useSongItemContextMenu(
     showAndHandleSongContextMenu
   }
 }
-import { arrangeLibraryMenu } from '@renderer/components/libraryMenuLayout'
