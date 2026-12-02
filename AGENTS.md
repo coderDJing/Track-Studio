@@ -11,6 +11,16 @@
 - `rust_package/`：Rust N-API 模块，测试在 `rust_package/__test__/`。
 - `resources/`：应用静态资源；`build/`：打包资源；`vendor/`：随包分发的 ffmpeg / chromaprint 二进制；`out/`：构建输出；`docs/`：VitePress 文档站。
 
+### 1.1 按问题找代码
+
+| 遇到的问题 | 从哪里查起 |
+| --- | --- |
+| 某个曲库的曲目右键菜单缺项，或点击后行为异常 | 先确认曲库来源。[首页](src/renderer/src/pages/homePage.vue)按窗格的 `djPlaylist` 选择 DJ 曲目区或普通曲目区。普通曲目区查[菜单项](src/renderer/src/pages/modules/songsArea/composables/songItemContextMenuMenus.ts)和[动作分发](src/renderer/src/pages/modules/songsArea/composables/useSongItemContextMenu.ts)，DJ 歌单查 [usePioneerSongContextMenu](src/renderer/src/pages/modules/pioneerSongsArea/usePioneerSongContextMenu.ts)，iCloud 曲库查 [icloudSongContextMenu](src/renderer/src/utils/icloudSongContextMenu.ts)。 |
+| 只知道按钮或菜单的中文文案 | 从仓库根目录搜原文，如 `rg -n -F '重新分析曲目' src/renderer/src/i18n/locales/zh-CN`。同一文案可能对应多个键，这里的菜单键是 `tracks.clearTrackCache`。再用 `rg -n -F 'tracks.clearTrackCache' src/renderer/src` 找到对应曲库的处理分支。 |
+| 普通歌单后台刷新时闪动、丢选区或跳动滚动位置 | 从 [useSongsLoader](src/renderer/src/pages/modules/songsArea/composables/useSongsLoader.ts) 跟踪加载与刷新。行是否等价看 [songListItemCompare](src/shared/songListItemCompare.ts)，旧行引用如何复用看 [planSongListMerge](src/shared/playlistViewMerge.ts)，主进程如何核对视图快照看 [playlistViewSnapshotService](src/main/services/playlistViewSnapshotService.ts)。刷新约束见 §4.2。 |
+| 手动批量分析没有启动，或选中的 BPM、波形等分析项没有入队 | 从 [manualKeyAnalysis](src/renderer/src/utils/manualKeyAnalysis.ts) 查看发往 `key-analysis:queue-manual-batch` 的分析目标，在 [keyAnalysisHandlers](src/main/ipc/keyAnalysisHandlers.ts) 核对主进程接收的参数。任务已入队但迟迟未执行时，再看 [keyAnalysisQueue](src/main/services/keyAnalysisQueue.ts) 的调度和并发限制。 |
+| 写入 Engine DJ、Serato 或 Traktor 歌单失败 | 从[外部歌单写入入口](src/renderer/src/utils/externalLibraryPlaylist.ts)确认目标曲库。Engine DJ 走 `external-library:mutate`，Serato 和 Traktor 走 `external-library:import-tracks`。沿相应通道进入[主进程处理代码](src/main/ipc/externalLibraryHandlers.ts)。 |
+
 ## 2. 环境与命令
 
 ### 2.1 常用命令
@@ -71,7 +81,8 @@
 
 ### 4.1 Electron IPC 通道一致性
 
-- 新增或修改 `ipcMain.handle`、`ipcMain.on`、`ipcMain.handleOnce` 等主进程 IPC 通道时，必须同步检查 `src/preload/index.ts` 的安全白名单：`exactInvokeChannels`、`exactSendChannels`、`exactOnChannels` 以及对应的前缀白名单。Renderer 只能调用已明确放行的通道。
+- 定位已有通道时，在整个 `src/main` 搜完整通道名，例如 `rg -n -F 'external-library:import-tracks' src/main`。只知道功能模块时，从[主进程入口](src/main/index.ts)跟踪对应注册函数的导入路径。网易云、SET 同步和精选库同步都在各自模块的 `ipc.ts` 中注册通道。
+- 新增或修改 `ipcMain.handle`、`ipcMain.on`、`ipcMain.handleOnce` 等主进程 IPC 通道时，必须同步检查 `src/preload/index.ts` 的安全白名单：`exactInvokeChannels`、`exactSendChannels`、`exactListenChannels` 以及对应的前缀白名单。Renderer 只能调用已明确放行的通道。
 - 不允许只注册主进程 handler 而遗漏 preload 白名单。这类遗漏会让 renderer 调用被安全层拦截，在未捕获 rejection 时表现为「点击没有反应」。
 - 每次新增 IPC 通道后，交付前至少运行 `npx vue-tsc --noEmit` 和 `pnpm run build`，并用 `rg` 对照主进程注册名、preload 白名单名和 renderer 调用名。通道若是动态拼接的，必须验证实际展开后的完整通道名仍被白名单覆盖。
 
@@ -93,7 +104,7 @@
 ### 5.1 测试与类型检查
 
 - Rust 模块测试位于 `rust_package/__test__/`，命名遵循 `*.spec.mjs`。
-- 根目录暂无 JS 测试运行器；新增测试套件放在被覆盖代码附近，并说明运行方式。
+- JS / TS 测试使用 Vitest。在仓库根目录运行 `pnpm exec vitest run <spec 文件路径>` 可执行单个测试文件；按功能分组的 `test:*` 命令见 [package.json](package.json)。新增测试套件放在被覆盖代码附近，并说明运行方式。
 - 代码修改完成后必须运行 `npx vue-tsc --noEmit`；若存在错误，必须先修复再交付。
 
 ### 5.2 调试日志
