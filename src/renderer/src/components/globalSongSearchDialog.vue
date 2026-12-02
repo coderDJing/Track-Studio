@@ -54,9 +54,7 @@ useSearchFocusTarget({
   priority: SEARCH_FOCUS_PRIORITY.dialog
 })
 const resultListRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
-const requestSeq = ref(0)
 const actionFeedback = ref('')
-let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
@@ -142,51 +140,38 @@ const showActionFeedback = (message: string) => {
   }, 1200)
 }
 
-const doQuery = async (rawKeyword: string) => {
-  const query = String(rawKeyword || '').trim()
-  const currentSeq = requestSeq.value + 1
-  requestSeq.value = currentSeq
-  if (!query) {
-    results.value = []
-    selectedIndex.value = 0
-    return
-  }
-  loading.value = true
-  try {
-    const response = await window.electron.ipcRenderer.invoke('song-search:query', {
-      keyword: query,
-      limit: 80
-    })
-    if (currentSeq !== requestSeq.value) return
-    const items = Array.isArray(response?.items) ? response.items : []
-    results.value = items
-    if (!items.length) {
-      selectedIndex.value = 0
-    } else if (selectedIndex.value >= items.length) {
-      selectedIndex.value = items.length - 1
-    }
-  } catch {
-    if (currentSeq !== requestSeq.value) return
-    results.value = []
-    selectedIndex.value = 0
-  } finally {
-    if (currentSeq === requestSeq.value) {
-      loading.value = false
-    }
-  }
-}
-
 watch(
-  () => keyword.value,
-  (nextKeyword) => {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer)
-      debounceTimer = null
-    }
-    debounceTimer = setTimeout(() => {
-      void doQuery(nextKeyword)
+  () => keyword.value.trim(),
+  (query, _previous, onCleanup) => {
+    results.value = []
+    selectedIndex.value = 0
+    actionFeedback.value = ''
+    loading.value = Boolean(query)
+    if (!query) return
+
+    let active = true
+    const timer = setTimeout(async () => {
+      try {
+        const response = await window.electron.ipcRenderer.invoke('song-search:query', {
+          keyword: query,
+          limit: 80
+        })
+        if (active && Array.isArray(response?.items)) results.value = response.items
+      } catch {
+        // Failed queries leave the result list empty.
+      } finally {
+        if (active) {
+          loading.value = false
+          actionFeedback.value = ''
+        }
+      }
     }, 60)
-  }
+    onCleanup(() => {
+      active = false
+      clearTimeout(timer)
+    })
+  },
+  { flush: 'sync' }
 )
 
 watch(
@@ -314,10 +299,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   utils.delHotkeysScope(scope)
-  if (debounceTimer) {
-    clearTimeout(debounceTimer)
-    debounceTimer = null
-  }
   if (feedbackTimer) {
     clearTimeout(feedbackTimer)
     feedbackTimer = null
