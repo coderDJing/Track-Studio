@@ -61,10 +61,10 @@ useSearchFocusTarget({
   priority: SEARCH_FOCUS_PRIORITY.dialog
 })
 const selectedId = ref('')
-const loading = ref(false)
+const treeState = ref<'loading' | 'ready' | 'failed'>('loading')
 const errorMessage = ref('')
 const phase = ref<'ready' | 'writing' | 'closing'>('ready')
-const interactionLocked = computed(() => phase.value !== 'ready')
+const interactionLocked = computed(() => phase.value !== 'ready' || treeState.value !== 'ready')
 const expandedIds = ref(new Set<number>())
 const dragSourceId = ref<number | null>(null)
 const dragTarget = ref<{
@@ -96,12 +96,12 @@ const exactMatch = computed(() =>
 const selectedNode = computed(() =>
   selectablePlaylists.value.find((node) => node.externalId && String(node.id) === selectedId.value)
 )
-watch(matchingPlaylists, (matches) => {
-  if (!keyword.value) return
+watch([matchingPlaylists, keyword], ([matches, query], [, previousQuery]) => {
+  if (!query) return
+  const current = matches.find((node) => String(node.id) === selectedId.value)
+  if (query === previousQuery && current) return
   const next =
-    matches.find((node) => normalizeKeyword(node.name) === keyword.value) ??
-    matches.find((node) => String(node.id) === selectedId.value) ??
-    matches[0]
+    matches.find((node) => normalizeKeyword(node.name) === query) ?? current ?? matches[0]
   selectedId.value = next ? String(next.id) : ''
 })
 
@@ -152,29 +152,34 @@ watch(keyword, (value, previous) => {
   if (!value && previous) revealSelectedPlaylist()
 })
 
-const loadTree = async (preferredId = '', preferredExternalId?: string) => {
-  loading.value = true
+type TargetSelection = { id?: string; externalId?: string }
+let requestedSelection: TargetSelection = {}
+
+const loadTree = async (target: TargetSelection = requestedSelection) => {
+  requestedSelection = target
+  treeState.value = 'loading'
   errorMessage.value = ''
   try {
     const result = (await window.electron.ipcRenderer.invoke('external-library:load-tree', {
       kind: props.kind,
       path: props.sourcePath
     })) as { treeNodes?: IPioneerPlaylistTreeNode[] }
-    nodes.value = Array.isArray(result?.treeNodes) ? result.treeNodes : []
+    if (!Array.isArray(result?.treeNodes)) throw new Error(t('library.externalTreeReadFailed'))
+    nodes.value = result.treeNodes
     const next =
-      playlists.value.find(
-        (node) => preferredExternalId && node.externalId === preferredExternalId
-      ) ??
-      playlists.value.find((node) => node.externalId && String(node.id) === preferredId) ??
-      playlists.value.find((node) => node.externalId)
+      target.id === undefined && target.externalId === undefined
+        ? playlists.value.find((node) => node.externalId)
+        : (playlists.value.find(
+            (node) => target.externalId && node.externalId === target.externalId
+          ) ?? playlists.value.find((node) => node.externalId && String(node.id) === target.id))
     selectedId.value = next ? String(next.id) : ''
+    treeState.value = 'ready'
     revealSelectedPlaylist()
   } catch (error) {
     nodes.value = []
     selectedId.value = ''
+    treeState.value = 'failed'
     showFailure(error instanceof Error ? error.message : String(error))
-  } finally {
-    loading.value = false
   }
 }
 
@@ -188,7 +193,10 @@ const createPlaylist = async () => {
       return
     }
     search.value = ''
-    await loadTree(String(response.summary?.playlistId || ''), response.summary?.externalId)
+    await loadTree({
+      id: String(response.summary.playlistId || ''),
+      externalId: response.summary.externalId
+    })
   })
 }
 
@@ -208,8 +216,15 @@ const createNode = async (
     if (!response.ok) {
       throw new Error(response.summary.errorMessage || t('library.externalPlaylistOperationFailed'))
     }
-    search.value = ''
-    await loadTree(String(response.summary.playlistId || ''))
+    if (operation === 'create-playlist') {
+      search.value = ''
+      await loadTree({
+        id: String(response.summary.playlistId || ''),
+        externalId: response.summary.externalId
+      })
+    } else {
+      await loadTree({ id: selectedId.value })
+    }
     if (parentId > 0) expandedIds.value = new Set(expandedIds.value).add(parentId)
     if (operation === 'create-folder' && response.summary.playlistId) {
       expandedIds.value = new Set(expandedIds.value).add(response.summary.playlistId)
@@ -228,7 +243,11 @@ const renameNode = async (node: IPioneerPlaylistTreeNode, nextName: string) => {
     if (!response.ok) {
       throw new Error(response.summary.errorMessage || t('library.externalPlaylistRenameFailed'))
     }
-    await loadTree(String(response.summary.playlistId || ''))
+    await loadTree(
+      node.isFolder
+        ? { id: selectedId.value }
+        : { id: String(response.summary.playlistId || ''), externalId: response.summary.externalId }
+    )
     return true
   })
   return result === true
@@ -242,7 +261,7 @@ const deleteNode = async (node: IPioneerPlaylistTreeNode) => {
       showFailure(response.summary.errorMessage || t('library.externalPlaylistDeleteFailed'))
       return false
     }
-    await loadTree()
+    await loadTree({ id: selectedId.value })
     return true
   })
   return result === true
@@ -440,7 +459,7 @@ const persistMove = async (moved: MoveTreeNodeResult) => {
       showFailure(response.summary.errorMessage || t('library.externalPlaylistMoveFailed'))
       return false
     }
-    await loadTree(String(moved.playlistId))
+    await loadTree({ id: movedNode?.isFolder ? selectedId.value : String(moved.playlistId) })
     return true
   })
   if (result !== true) nodes.value = previousTree
@@ -513,7 +532,7 @@ const confirmPlaylist = (node: IPioneerPlaylistTreeNode) => {
 
 const confirm = () => {
   const node = selectedNode.value
-  if (loading.value || interactionLocked.value || !node?.externalId) return
+  if (interactionLocked.value || !node?.externalId) return
   const target: ExternalLibraryPlaylistWriteTarget = {
     mode: 'append',
     externalId: node.externalId,
@@ -524,7 +543,7 @@ const confirm = () => {
 }
 
 const cancel = () => {
-  if (interactionLocked.value) return
+  if (phase.value !== 'ready') return
   phase.value = 'closing'
   closeWithAnimation(props.cancelCallback)
 }
@@ -539,7 +558,7 @@ const handleKeydown = (event: KeyboardEvent) => {
     return
   event.preventDefault()
   event.stopPropagation()
-  if (event.repeat || (loading.value && event.key === 'Enter')) return
+  if (event.repeat || (interactionLocked.value && event.key === 'Enter')) return
   if (event.key === 'Escape') cancel()
   else if (keyword.value && !visibleNodes.value.length) void createPlaylist()
   else confirm()
@@ -572,13 +591,13 @@ onUnmounted(() => utils.delHotkeysScope(scope))
               ref="searchInputRef"
               v-model="search"
               class="searchInput"
-              :disabled="interactionLocked"
+              :disabled="phase !== 'ready'"
               :placeholder="props.defaultPlaylistName"
               @keydown.enter="handleKeydown"
               @keydown.esc="handleKeydown"
             />
             <div
-              v-if="isEditable && search.trim() && !exactMatch"
+              v-if="isEditable && !interactionLocked && search.trim() && !exactMatch"
               class="createNowBtn"
               @click="createPlaylist"
             >
@@ -630,15 +649,26 @@ onUnmounted(() => utils.delHotkeysScope(scope))
                     />
                   </template>
                   <div
-                    v-if="loading || errorMessage || !visibleNodes.length"
+                    v-if="treeState !== 'ready' || errorMessage || !visibleNodes.length"
                     class="libraryEmptyHint"
                   >
-                    <span v-if="loading">{{ t('library.externalWritePlaylistLoading') }}</span
+                    <span v-if="treeState === 'loading'">{{
+                      t('library.externalWritePlaylistLoading')
+                    }}</span
                     ><span v-else-if="errorMessage">{{ errorMessage }}</span
                     ><span v-else>{{ t('library.externalWritePlaylistEmpty') }}</span>
+                    <button
+                      v-if="treeState === 'failed'"
+                      type="button"
+                      class="button"
+                      @keydown.enter.stop.prevent="loadTree()"
+                      @click="loadTree()"
+                    >
+                      {{ t('common.retry') }}
+                    </button>
                   </div>
                   <div
-                    v-if="!loading && visibleNodes.length > 0"
+                    v-if="treeState === 'ready' && visibleNodes.length > 0"
                     class="libraryDropSpace"
                     :class="{ 'libraryDropSpace--active': dragTarget?.placement === 'root-end' }"
                   ></div>
@@ -651,8 +681,8 @@ onUnmounted(() => utils.delHotkeysScope(scope))
       <DialogActionFooter
         :action-label="t('library.externalWriteConfirm')"
         action-shortcut="Enter"
-        :action-disabled="loading || interactionLocked || !selectedNode"
-        :cancel-disabled="interactionLocked"
+        :action-disabled="interactionLocked || !selectedNode"
+        :cancel-disabled="phase !== 'ready'"
         @confirm="confirm"
         @cancel="cancel"
       />
