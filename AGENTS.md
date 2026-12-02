@@ -21,6 +21,7 @@
 | 手动批量分析没有启动，或选中的 BPM、波形等分析项没有入队 | 从 [manualKeyAnalysis](src/renderer/src/utils/manualKeyAnalysis.ts) 查看发往 `key-analysis:queue-manual-batch` 的分析目标，在 [keyAnalysisHandlers](src/main/ipc/keyAnalysisHandlers.ts) 核对主进程接收的参数。任务已入队但迟迟未执行时，再看 [keyAnalysisQueue](src/main/services/keyAnalysisQueue.ts) 的调度和并发限制。 |
 | 写入 Engine DJ、Serato 或 Traktor 歌单失败 | 从[外部歌单写入入口](src/renderer/src/utils/externalLibraryPlaylist.ts)确认目标曲库。Engine DJ 走 `external-library:mutate`，Serato 和 Traktor 走 `external-library:import-tracks`。沿相应通道进入[主进程处理代码](src/main/ipc/externalLibraryHandlers.ts)。 |
 | 只有某个独立窗口显示异常或打不开 | 在[构建配置](electron.vite.config.ts)的 renderer 输入列表找到该窗口的 HTML。显示异常时，从 HTML 的模块脚本跟到 Vue 根组件；打不开时，用 HTML 文件名在主进程反查加载位置。例如迷你播放器封面可搜 `rg -n -F 'miniPlayerCover.html' src/main`。 |
+| 设置修改后生效，重启却恢复默认 | 先用字段名查 [UI_SETTING_KEYS](src/shared/uiSettings.ts)。例如音频输出设备 `audioOutputDeviceId` 由 [renderer 读写 localStorage](src/renderer/src/utils/uiSettingsStorage.ts)，主进程保存配置时会剔除该字段。对于写入主进程配置文件的设置，依次查[保存逻辑](src/main/settingsPersistence.ts)和[启动时加载与合并默认值的逻辑](src/main/bootstrap/settings.ts)。 |
 
 ## 2. 环境与命令
 
