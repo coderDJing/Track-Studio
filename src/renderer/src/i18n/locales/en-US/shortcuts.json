@@ -1,5 +1,7 @@
 {
   "shortcuts": {
+    "showAll": "Show all shortcuts",
+    "showFewer": "Show fewer shortcuts",
     "globalCallShortcut": "Show or minimize the Track Studio window",
     "enterNewShortcut": "Press the new shortcut on your keyboard.",
     "shortcutSetFailed": "Couldn't set the shortcut. It may already be in use.",

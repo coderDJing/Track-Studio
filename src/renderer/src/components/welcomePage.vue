@@ -97,12 +97,15 @@ const globalShortcut = computed(() => {
   }))
 })
 
-const browserShortcutRows = computed<ShortcutRow[]>(() => [
+const showAllShortcuts = ref(false)
+const browserShortcutRows = computed<Array<ShortcutRow & { featured?: boolean }>>(() => [
   {
+    featured: true,
     title: t('player.playPause'),
     keys: ['Space']
   },
   {
+    featured: true,
     title: t('player.previousNext'),
     keys: ['W / S'],
     hint: '( ↑ / ↓ )'
@@ -130,6 +133,7 @@ const browserShortcutRows = computed<ShortcutRow[]>(() => [
     keys: ['Shift', 'Alt', 'Left / Right']
   },
   {
+    featured: true,
     title: t('player.moveToLibraries'),
     keys: ['Q / E']
   },
@@ -258,7 +262,11 @@ const horizontalShortcutLayoutItems = computed<HorizontalShortcutLayoutItem[]>((
   }
 ])
 
-const shortcutRows = browserShortcutRows
+const visibleBrowserShortcuts = computed(() =>
+  showAllShortcuts.value
+    ? browserShortcutRows.value
+    : browserShortcutRows.value.filter((row) => row.featured)
+)
 
 let resizeObserver: ResizeObserver | null = null
 
@@ -474,7 +482,7 @@ onUnmounted(() => {
         </template>
       </div>
       <div v-else class="shortcuts">
-        <dl v-for="row in shortcutRows" :key="row.title">
+        <dl v-for="row in visibleBrowserShortcuts" :key="row.title">
           <dt>{{ row.title }}</dt>
           <dd>
             <div
@@ -505,6 +513,15 @@ onUnmounted(() => {
             </div>
           </dd>
         </dl>
+        <button
+          type="button"
+          class="shortcuts-toggle"
+          :aria-expanded="showAllShortcuts"
+          @click="showAllShortcuts = !showAllShortcuts"
+        >
+          {{ showAllShortcuts ? t('shortcuts.showFewer') : t('shortcuts.showAll') }}
+          <span class="shortcuts-toggle__chevron" aria-hidden="true"></span>
+        </button>
       </div>
     </div>
   </OverlayScrollbarsComponent>
@@ -594,6 +611,43 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: stretch;
   min-width: 0;
+}
+
+.shortcuts-toggle {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-weak);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.shortcuts-toggle__chevron {
+  width: 5px;
+  height: 5px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.shortcuts-toggle[aria-expanded='true'] .shortcuts-toggle__chevron {
+  transform: translateY(1px) rotate(225deg);
 }
 
 .shortcuts--horizontal {
