@@ -30,7 +30,17 @@
     "coverApplyProgress": "Writing covers",
     "coverUndoProgress": "Removing the covers just written",
     "nextCheck": "Next: {name}",
+    "genre": {
+      "empty": "No genre spelling variants found",
+      "hint": "Choose the spelling to keep. Select a track count to see the tracks.",
+      "apply": "Change {count} tracks to {genre}",
+      "confirm": "Change the genre on {count} tracks to “{genre}”?",
+      "progress": "Updating genres",
+      "failed": "Could not update {count} tracks",
+      "changed": "The file or review changed. Scan the library again."
+    },
     "checks": {
+      "genreTags": "Genre spelling variants",
       "lowBitrate": "Low bitrate",
       "noCover": "Missing cover",
       "albumTags": "Album tag issues",
@@ -185,6 +195,7 @@
       "mergeSureHint": "The recycle bin can restore them. Likely matches and versions are left alone."
     },
     "headings": {
+      "genreTags": "Genre spelling variants ({count} groups)",
       "lowBitrate": "Low-bitrate tracks ({count})",
       "noCover": "Tracks missing artwork ({count})",
       "albumTags": "Albums to reconcile ({count})",

@@ -179,3 +179,7 @@ Some FRKB internal types and cache names still use `Mixxx` as a compatibility
 or historical waveform label. The current repository audit found no vendored
 Mixxx source file outside the QM DSP source provenance described above. Those
 internal names do not by themselves relicense FRKB-owned source code.
+
+## node-taglib-sharp
+
+Track Studio uses [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) to edit genre tags in local audio files. The package is distributed under LGPL-2.1-or-later and includes its license.

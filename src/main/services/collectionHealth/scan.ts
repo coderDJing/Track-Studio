@@ -25,6 +25,7 @@ import { enumerateLibraryTracks, type LibraryTrack } from './libraryTracks'
 import {
   DEFAULT_LOW_BITRATE_KBPS,
   buildAlbumTagsResult,
+  buildGenreTagsResult,
   buildLowBitrateResult,
   trackRefKey,
   trackRuntimeKey,
@@ -72,6 +73,7 @@ type Session = {
   duplicateGroupFingerprints: Map<string, string[]>
   fastChecks: {
     lowBitrate: CollectionHealthCheckResult
+    genreTags: CollectionHealthCheckResult
     albumTags: CollectionHealthCheckResult
   } | null
   noCoverResult: CollectionHealthCheckResult | null
@@ -130,6 +132,7 @@ const buildNoCoverResult = (current: Session): CollectionHealthCheckResult => {
 const recomputeFastChecks = (current: Session) => {
   current.fastChecks = {
     lowBitrate: buildLowBitrateResult(current.tracks, current.thresholdKbps, current.ignoredKeys),
+    genreTags: buildGenreTagsResult(current.tracks),
     albumTags: buildAlbumTagsResult(current.tracks, current.ignoredKeys)
   }
 }
@@ -181,6 +184,7 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
       lowBitrate: fast.lowBitrate,
       noCover: { ...current.noCoverResult, status },
       albumTags: fast.albumTags,
+      genreTags: fast.genreTags,
       duplicates: { ...duplicates, status }
     }
   }

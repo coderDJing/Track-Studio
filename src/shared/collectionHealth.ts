@@ -1,12 +1,14 @@
 import type { CueSet } from './duplicateCueMerge'
 import type { ISongInfo } from '../types/globals'
 
-export type CollectionHealthCheck = 'lowBitrate' | 'noCover' | 'albumTags' | 'duplicates'
+export type CollectionHealthCheck =
+  'lowBitrate' | 'noCover' | 'albumTags' | 'genreTags' | 'duplicates'
 
 export const COLLECTION_HEALTH_CHECKS: CollectionHealthCheck[] = [
   'lowBitrate',
   'noCover',
   'albumTags',
+  'genreTags',
   'duplicates'
 ]
 
@@ -42,6 +44,24 @@ export type CollectionHealthAlbumGroup = {
   trackCount: number
   variants: CollectionHealthAlbumVariant[]
   artistConflict: boolean
+}
+
+export type CollectionHealthGenreVariant = {
+  genre: string
+  tracks: CollectionHealthTrackHit[]
+}
+
+export type CollectionHealthGenreGroup = {
+  groupKey: string
+  trackCount: number
+  variants: CollectionHealthGenreVariant[]
+}
+
+export type CollectionHealthUnifyGenreRequest = {
+  requestId: number
+  groupKey: string
+  genre: string
+  tracks: Array<CollectionHealthTrackRef & { expectedGenre: string }>
 }
 
 export type CollectionHealthDuplicateTrack = {
@@ -80,6 +100,7 @@ export type CollectionHealthCheckResult = {
   trackHits: CollectionHealthTrackHit[]
   ignoredTracks: CollectionHealthTrackHit[]
   albumGroups: CollectionHealthAlbumGroup[]
+  genreGroups?: CollectionHealthGenreGroup[]
   duplicateGroups: CollectionHealthDuplicateGroup[]
   done: number
   total: number

@@ -7,6 +7,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import showEditMetadataDialog from '@renderer/components/editMetadataDialog'
 import type {
   CollectionHealthAcoustIdStatus,
+  CollectionHealthGenreGroup,
   CollectionHealthAlbumGroup,
   CollectionHealthAlbumVariant,
   CollectionHealthActionResponse,
@@ -33,6 +34,7 @@ export const COLLECTION_HEALTH_CHECK_ORDER: CollectionHealthCheck[] = [
   'lowBitrate',
   'noCover',
   'albumTags',
+  'genreTags',
   'duplicates'
 ]
 
@@ -83,6 +85,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const enabledChecks = computed<CollectionHealthCheck[]>(() => {
     if (props.libraryName === 'CuratedLibrary') return [...COLLECTION_HEALTH_CHECK_ORDER]
+    if (props.libraryName === 'FilterLibrary') return ['lowBitrate', 'genreTags', 'duplicates']
     return ['lowBitrate', 'duplicates']
   })
 
@@ -507,6 +510,61 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     }
   }
 
+  const unifyGenre = async (group: CollectionHealthGenreGroup, genre: string) => {
+    const id = requestId.value
+    if (!id || actionBusy.value) return
+    const tracks = group.variants
+      .filter((v) => v.genre !== genre)
+      .flatMap((v) => v.tracks.map((hit) => ({ ...refOf(hit), expectedGenre: v.genre })))
+    if (!tracks.length) return
+    actionBusy.value = true
+    try {
+      const result = await confirm({
+        title: t('collectionHealth.checks.genreTags'),
+        confirmText: t('collectionHealth.genre.apply', { count: tracks.length, genre }),
+        content: [t('collectionHealth.genre.confirm', { count: tracks.length, genre })],
+        textAlign: 'left'
+      })
+      if (result !== 'confirm') return
+      const response = (await window.electron.ipcRenderer.invoke('collection-health:unify-genre', {
+        requestId: id,
+        groupKey: group.groupKey,
+        genre,
+        tracks
+      })) as CollectionHealthActionResponse | null
+      if (!response) throw new Error('REVIEW_CHANGED')
+      if (requestId.value === id) setSnapshot(response.snapshot)
+      if (response.updates?.length)
+        emitter.emit('metadataBatchUpdated', { updates: response.updates })
+      if (response.failed.length) {
+        await confirm({
+          title: t('collectionHealth.genre.failed', { count: response.failed.length }),
+          content: response.failed.map(
+            (f) =>
+              f.filePath +
+              ' · ' +
+              (f.error === 'REVIEW_CHANGED' ? t('collectionHealth.genre.changed') : f.error)
+          ),
+          textAlign: 'left',
+          confirmShow: false,
+          canCopyText: true
+        })
+      }
+    } catch (error) {
+      await confirm({
+        title: t('common.error'),
+        content: [
+          error instanceof Error && error.message !== 'REVIEW_CHANGED'
+            ? error.message
+            : t('collectionHealth.genre.changed')
+        ],
+        confirmShow: false
+      })
+    } finally {
+      actionBusy.value = false
+    }
+  }
+
   const unifyAlbum = async (
     group: CollectionHealthAlbumGroup,
     variant: CollectionHealthAlbumVariant
@@ -593,6 +651,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     markGroupNotDuplicate,
     cueMerge,
     removeTrack,
+    unifyGenre,
     unifyAlbum
   }
 }

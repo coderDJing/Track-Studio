@@ -8,6 +8,7 @@ import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import CollectionHealthTrackList from './CollectionHealthTrackList.vue'
+import CollectionHealthGenrePanel from './CollectionHealthGenrePanel.vue'
 import CollectionHealthAlbumPanel from './CollectionHealthAlbumPanel.vue'
 import DuplicateCueReview from './DuplicateCueReview.vue'
 import CollectionHealthDuplicatePanel from './CollectionHealthDuplicatePanel.vue'
@@ -60,12 +61,14 @@ const {
   markGroupNotDuplicate,
   cueMerge,
   removeTrack,
+  unifyGenre,
   unifyAlbum
 } = useCollectionHealthDialog(props)
 
 const checkLabels: Record<CollectionHealthCheck, string> = {
   lowBitrate: t('collectionHealth.checks.lowBitrate'),
   noCover: t('collectionHealth.checks.noCover'),
+  genreTags: t('collectionHealth.checks.genreTags'),
   albumTags: t('collectionHealth.checks.albumTags'),
   duplicates: t('collectionHealth.checks.duplicates')
 }
@@ -358,6 +361,12 @@ onUnmounted(() => {
               @autofill="previewCovers"
               @ignore="onNoCoverIgnore"
               @restore="onRestore('noCover', $event)"
+            />
+            <CollectionHealthGenrePanel
+              v-else-if="activeCheck === 'genreTags'"
+              :groups="activeResult?.genreGroups ?? []"
+              :busy="actionBusy"
+              @apply="unifyGenre"
             />
             <CollectionHealthAlbumPanel
               v-else-if="activeCheck === 'albumTags'"

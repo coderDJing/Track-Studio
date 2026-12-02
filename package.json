@@ -425,6 +425,7 @@
     "mitt": "^3.0.1",
     "ml-matrix": "^6.15.0",
     "music-metadata": "^12.2.1",
+    "node-taglib-sharp": "6.0.3",
     "onnxruntime-node": "1.20.1",
     "overlayscrollbars": "^2.16.0",
     "overlayscrollbars-vue": "^0.5.10",

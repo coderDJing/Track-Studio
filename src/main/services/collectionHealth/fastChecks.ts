@@ -1,5 +1,6 @@
 import type {
   CollectionHealthAlbumGroup,
+  CollectionHealthGenreVariant,
   CollectionHealthAlbumVariant,
   CollectionHealthCheckResult,
   CollectionHealthTrackHit
@@ -164,6 +165,46 @@ export function buildAlbumTagsResult(
     ignoredCount: ignoredTracks.length,
     albumGroups: groups,
     ignoredTracks,
+    done: tracks.length,
+    total: tracks.length
+  }
+}
+
+/** Preserve separators used in compound genres (R&B, Pop/Rock, Jazz+Funk). */
+export const genreSpellingKey = (genre: string) =>
+  genre
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s\p{Pd}_.’']+/gu, '')
+
+export function buildGenreTagsResult(tracks: LibraryTrack[]): CollectionHealthCheckResult {
+  const buckets = new Map<string, Map<string, CollectionHealthGenreVariant>>()
+  for (const track of tracks) {
+    const genre = track.genre?.trim()
+    if (!genre) continue
+    const key = genreSpellingKey(genre)
+    if (!key) continue
+    const variants = buckets.get(key) ?? new Map<string, CollectionHealthGenreVariant>()
+    buckets.set(key, variants)
+    const variant = variants.get(genre) ?? { genre, tracks: [] }
+    variant.tracks.push(toTrackHit(track))
+    variants.set(genre, variant)
+  }
+
+  const groups = []
+  for (const [groupKey, bucket] of buckets) {
+    if (bucket.size < 2) continue
+    const variants = [...bucket.values()].sort(
+      (a, b) => b.tracks.length - a.tracks.length || a.genre.localeCompare(b.genre)
+    )
+    const trackCount = variants.reduce((n, variant) => n + variant.tracks.length, 0)
+    groups.push({ groupKey, trackCount, variants })
+  }
+  groups.sort((a, b) => b.trackCount - a.trackCount || a.groupKey.localeCompare(b.groupKey))
+  return {
+    ...emptyResult(),
+    genreGroups: groups,
+    hitCount: groups.length,
     done: tracks.length,
     total: tracks.length
   }

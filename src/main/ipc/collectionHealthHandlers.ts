@@ -14,6 +14,7 @@ import {
   startCollectionHealthScan,
   stopCollectionHealthScan
 } from '../services/collectionHealth/scan'
+import { unifyGenreTags } from '../services/collectionHealth/unifyGenreTags'
 import { unifyAlbumTags } from '../services/collectionHealth/actions'
 import {
   applyCollectionHealthCovers,
@@ -29,6 +30,7 @@ import type {
   CollectionHealthRemoveTracksRequest,
   CollectionHealthStartRequest,
   CollectionHealthUnifyAlbumRequest,
+  CollectionHealthUnifyGenreRequest,
   CollectionHealthApplyCoversRequest,
   CollectionHealthCoverPreviewRequest,
   CollectionHealthDropCoversRequest,
@@ -208,6 +210,34 @@ export function registerCollectionHealthHandlers() {
       emitProgress(progressId, titleKey, done, total, done === 0)
     }
   }
+
+  ipcMain.handle(
+    'collection-health:unify-genre',
+    async (_event, payload?: CollectionHealthUnifyGenreRequest) => {
+      if (!payload || !Number.isInteger(payload.requestId) || isLibraryMergeMutationLocked())
+        return null
+      if (
+        typeof payload.groupKey !== 'string' ||
+        typeof payload.genre !== 'string' ||
+        !Array.isArray(payload.tracks)
+      )
+        return null
+      if (
+        !payload.tracks.length ||
+        !payload.tracks.every(
+          (track) => typeof track?.expectedGenre === 'string' && isValidRef(track)
+        )
+      )
+        return null
+      return unifyGenreTags(
+        payload,
+        emitThrottled(
+          'collection_health_genre_' + payload.requestId + '_' + Date.now(),
+          'collectionHealth.genre.progress'
+        )
+      )
+    }
+  )
 
   ipcMain.handle(
     'collection-health:preview-covers',

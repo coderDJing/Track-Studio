@@ -17,6 +17,7 @@ export type LibraryTrack = {
   title: string
   artist: string
   album: string
+  genre?: string
   duration: string
   bitrate: number | null
   size: number
@@ -190,6 +191,7 @@ export async function enumerateLibraryTracks(
         title: readText(info?.title) || path.basename(absFilePath),
         artist: readText(info?.artist),
         album: readRawText(info?.album),
+        genre: readText(info?.genre),
         duration: String(info?.duration ?? '').trim(),
         bitrate: readBitrate(info?.bitrate),
         size: Number(row.size) || 0,

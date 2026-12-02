@@ -30,7 +30,17 @@
     "coverApplyProgress": "正在写入封面",
     "coverUndoProgress": "正在撤掉刚才写入的封面",
     "nextCheck": "下一项：{name}",
+    "genre": {
+      "empty": "没有发现同一流派的不同写法",
+      "hint": "选择要保留的写法，点击曲目数量可查看明细。",
+      "apply": "将 {count} 首改为 {genre}",
+      "confirm": "将 {count} 首曲目的流派标签统一为“{genre}”？",
+      "progress": "正在统一流派标签",
+      "failed": "{count} 首曲目未能完成归并",
+      "changed": "曲目或体检结果已变化，请重新体检。"
+    },
     "checks": {
+      "genreTags": "流派写法不一致",
       "lowBitrate": "低码率",
       "noCover": "无封面",
       "albumTags": "专辑标签混乱",
@@ -185,6 +195,7 @@
       "mergeSureHint": "回收站里可以恢复。可能项和版本不会被这次合并动到。"
     },
     "headings": {
+      "genreTags": "流派写法不一致（{count} 组）",
       "lowBitrate": "低码率曲目（{count} 首）",
       "noCover": "缺少封面的曲目（{count} 首）",
       "albumTags": "待整理的专辑（{count} 组）",
