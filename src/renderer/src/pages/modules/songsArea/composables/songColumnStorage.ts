@@ -74,6 +74,7 @@ const buildSongsAreaBaseColumns = (
         show: true,
         filterType: 'duration'
       },
+      { columnName: 'metadata.comment', key: 'comment', show: false, filterType: 'text' },
       { columnName: 'columns.bitrate', key: 'bitrate', show: true },
       {
         columnName: 'columns.fileFormat',
@@ -247,6 +248,12 @@ const buildSongsAreaBaseColumns = (
       filterType: isMixtape ? undefined : 'text'
     },
     {
+      columnName: 'metadata.comment',
+      key: 'comment',
+      show: false,
+      filterType: isMixtape ? undefined : 'text'
+    },
+    {
       columnName: 'columns.fileFormat',
       key: 'fileFormat',
       show: true,
@@ -350,6 +357,7 @@ const djLibraryMetadataFields = new Set([
   'duration',
   'album',
   'genre',
+  'comment',
   'label',
   'key',
   'bpm',

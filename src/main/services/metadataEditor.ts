@@ -16,9 +16,11 @@ import { remapTrackVersionFile } from './trackVersions'
 import { registerChildProcess } from './childProcessRegistry'
 import { createStageDiagnostics } from './stageDiagnostics'
 
-async function parseMetadata(filePath: string) {
+import { firstString } from './metadataText'
+
+async function parseMetadata(filePath: string, skipCovers = false) {
   const mm = await import('music-metadata')
-  return mm.parseFile(filePath)
+  return mm.parseFile(filePath, { skipCovers })
 }
 
 function convertSecondsToMinutesSeconds(seconds: number) {
@@ -36,22 +38,6 @@ type FfmpegMetadataError = Error & {
 }
 
 type WavRiffInfo = NonNullable<Awaited<ReturnType<typeof readWavRiffInfoWindows>>>
-
-function firstString(value: unknown): string | undefined {
-  if (!Array.isArray(value)) return undefined
-  for (const item of value) {
-    if (typeof item === 'string') {
-      const text = item.trim()
-      if (text) return text
-      continue
-    }
-    if (item && typeof item === 'object' && 'text' in item && typeof item.text === 'string') {
-      const text = item.text.trim()
-      if (text) return text
-    }
-  }
-  return undefined
-}
 
 function extractLyricsText(value: unknown): string | undefined {
   if (typeof value === 'string' && value.trim()) return value
@@ -120,6 +106,7 @@ function buildSongInfo(filePath: string, metadata: IAudioMetadata): ISongInfo {
     artist: metadata.common?.artist,
     album: metadata.common?.album,
     duration,
+    comment: firstString(metadata.common?.comment) ?? '',
     genre: firstString(metadata.common?.genre),
     label: firstString(metadata.common?.label),
     bitrate: metadata.format?.bitrate,
@@ -329,7 +316,7 @@ export async function readTrackMetadata(filePath: string): Promise<ITrackMetadat
 
 export async function readTrackSongInfo(filePath: string): Promise<ISongInfo | null> {
   try {
-    const metadata = await parseMetadata(filePath)
+    const metadata = await parseMetadata(filePath, true)
     let songInfoMeta = metadata
     if (process.platform === 'win32' && path.extname(filePath).toLowerCase() === '.wav') {
       try {

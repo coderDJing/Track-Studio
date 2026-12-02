@@ -38,6 +38,16 @@
     "filterTitle": "Filter by My Tags",
     "matchAll": "Show tracks with all selected tags",
     "deletedFilterTag": "{name} (deleted)",
-    "emptyCatalog": "No tags have been created yet."
+    "emptyCatalog": "No tags have been created yet.",
+    "fromComments": "Import tags from file comments",
+    "readingComments": "Reading comments from {n} tracks…",
+    "noCommentTags": "No hashtags found. Use #warmup or #vocals in the Comment field in Edit Track Info.",
+    "trackCount": "{n} tracks",
+    "skipTerm": "Skip",
+    "createNamed": "Create “{name}”",
+    "unreadable": "{n} files could not be read. Show paths",
+    "applyImport": "Import tags",
+    "importDone": "Applied the selected tags to {n} tracks.",
+    "rescan": "Read again"
   }
 }

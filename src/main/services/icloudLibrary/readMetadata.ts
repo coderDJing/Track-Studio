@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { firstString } from '../metadataText'
 import { embeddedPicture } from './embeddedPicture'
 import { constants } from 'node:fs'
 // Reuse the tokenizer already shipped with the existing music-metadata parser.
@@ -124,6 +125,7 @@ export async function readIcloudMetadata(
     title: text(common.title),
     artist: text(common.artist),
     album: text(common.album),
+    comment: text(firstString(common.comment)),
     genre: text(common.genre?.[0]),
     label: text(common.label?.[0]),
     key: text(common.key),

@@ -35,6 +35,7 @@ export type PioneerSongSnapshot = {
   artist: string | undefined
   album: string | undefined
   duration: string
+  comment?: string
   genre: string | undefined
   label: string | undefined
   bitrate: number | undefined
@@ -168,6 +169,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     artist: track.artist || undefined,
     album: track.album || undefined,
     duration: track.duration,
+    comment: track.comment,
     genre: track.genre || undefined,
     label: track.label || undefined,
     bitrate: track.bitrate,
@@ -260,6 +262,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
       artist: song.artist,
       album: song.album,
       duration: song.duration ?? '',
+      comment: song.comment,
       genre: song.genre,
       label: song.label,
       bitrate: song.bitrate,

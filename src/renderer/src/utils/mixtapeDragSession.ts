@@ -36,6 +36,7 @@ const buildMixtapeSongSnapshot = (
     artist: song?.artist,
     album: song?.album,
     duration: song?.duration ?? '',
+    comment: song?.comment,
     genre: song?.genre,
     label: song?.label,
     bitrate: song?.bitrate,

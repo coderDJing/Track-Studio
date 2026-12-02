@@ -23,6 +23,7 @@ const song = (title: string, analysisOnly = false): ISongInfo =>
     filePath: '',
     fileName: `${title}.mp3`,
     title,
+    comment: '',
     artist: 'Artist',
     duration: '03:00',
     analysisOnly

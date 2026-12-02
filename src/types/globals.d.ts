@@ -58,6 +58,7 @@ interface ISongInfo {
   artist: string | undefined
   album: string | undefined
   duration: string
+  comment?: string
   genre: string | undefined
   label: string | undefined
   bitrate: number | undefined

@@ -21,6 +21,7 @@ type MixtapeAppendInfo = {
   artist: string | undefined
   album: string | undefined
   duration: string
+  comment?: string
   genre: string | undefined
   label: string | undefined
   bitrate: number | undefined
@@ -85,6 +86,7 @@ const buildSongSnapshot = (
     artist: song?.artist || undefined,
     album: song?.album || undefined,
     duration: song?.duration ?? '',
+    comment: song?.comment,
     genre: song?.genre || undefined,
     label: song?.label || undefined,
     bitrate: song?.bitrate,

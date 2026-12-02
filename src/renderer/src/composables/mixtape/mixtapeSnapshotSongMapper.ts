@@ -77,6 +77,7 @@ export const mapMixtapeSnapshotToSongInfo = (
     artist: info?.artist,
     album: info?.album,
     duration: info?.duration ?? '',
+    comment: info?.comment,
     genre: info?.genre,
     label: info?.label,
     bitrate: info?.bitrate,

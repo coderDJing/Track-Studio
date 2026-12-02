@@ -38,6 +38,7 @@ import {
 } from './songStructureCachePolicy'
 import { preserveCachedAddedAtMs } from '../../shared/songAddedAt'
 import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
+import { firstString } from './metadataText'
 import { needsMetadataRetry } from './songMetadataRetry'
 import { log } from '../log'
 
@@ -751,6 +752,7 @@ export async function scanSongList(
         title: meta.fileName,
         artist: undefined,
         album: undefined,
+        comment: '',
         duration: '',
         genre: undefined,
         label: undefined,
@@ -769,6 +771,7 @@ export async function scanSongList(
           : meta.fileName
       let artist = metadata.common?.artist
       let album = metadata.common?.album
+      let comment = firstString(metadata.common?.comment)
       let genre = metadata.common?.genre?.[0]
 
       // Windows + WAV：用 LIST/INFO 覆盖明显异常的 common 值（如 '0!0!0!' 或夹杂 \x00）
@@ -789,6 +792,7 @@ export async function scanSongList(
             title = prefer(title, info.title) || meta.fileName
             artist = prefer(artist, info.artist)
             album = prefer(album, info.album)
+            comment ||= info.comment
             genre = genre && !containsNull(genre) ? genre : info.genre || genre
           }
         } catch {}
@@ -805,6 +809,7 @@ export async function scanSongList(
         duration: convertSecondsToMinutesSeconds(
           metadata.format.duration === undefined ? 0 : Math.round(metadata.format.duration)
         ),
+        comment: comment ?? '',
         genre,
         label: metadata.common?.label?.[0],
         bitrate: metadata.format?.bitrate,

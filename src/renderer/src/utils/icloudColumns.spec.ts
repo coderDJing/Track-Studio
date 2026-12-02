@@ -57,6 +57,7 @@ describe('shared song columns in iCloud', () => {
       'duration',
       'bpm',
       'key',
+      'comment',
       'genre',
       'label',
       'bitrate',
@@ -226,7 +227,7 @@ it('uses the ordinary shared controller: live follow, independent edits, directo
 })
 
 const previousDefaultColumns = () => {
-  const current = normalizeIcloudColumns(null)
+  const current = normalizeIcloudColumns(null).filter((column) => column.key !== 'comment')
   const status = current.find((column) => column.key === 'icloudStatus')!
   return [...current.filter((column) => column.key !== 'icloudStatus'), status]
 }

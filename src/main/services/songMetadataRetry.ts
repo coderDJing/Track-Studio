@@ -3,6 +3,7 @@ import type { ISongInfo } from '../../types/globals'
 
 // Older scans could persist a failed MP3 metadata read as a complete cache entry.
 export const needsMetadataRetry = (info: ISongInfo): boolean =>
+  typeof info.comment !== 'string' ||
   info.analysisOnly === true ||
   (path.extname(info.filePath).toLowerCase() === '.mp3' &&
     !String(info.duration || '').trim() &&

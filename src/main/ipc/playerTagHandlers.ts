@@ -1,5 +1,7 @@
 import { ipcMain } from 'electron'
 import {
+  applyCommentTags,
+  previewCommentTags,
   editPlayerTag,
   importPlayerTags,
   playerTagView,
@@ -9,6 +11,8 @@ import {
   togglePlayerTag
 } from '../services/playerTags'
 import type { PlayerTagEdit, PlayerTagTarget } from '../../shared/playerTags'
+
+import type { CommentTagTrack, CommentTagMapping } from '../../shared/commentTags'
 
 export function registerPlayerTagHandlers() {
   let tail: Promise<unknown> = Promise.resolve()
@@ -30,6 +34,12 @@ export function registerPlayerTagHandlers() {
     'song:my-tags-set',
     (_, targets: PlayerTagTarget[], id: string, enabled: boolean) =>
       run(() => setPlayerTagSelection(targets, id, enabled))
+  )
+  ipcMain.handle('song:my-tags-comment-preview', (_, paths: string[]) => previewCommentTags(paths))
+  ipcMain.handle(
+    'song:my-tags-comment-apply',
+    (_, tracks: CommentTagTrack[], mappings: CommentTagMapping[]) =>
+      run(() => applyCommentTags(tracks, mappings))
   )
   ipcMain.handle('song:my-tags-edit', (_, edit: PlayerTagEdit) => run(() => editPlayerTag(edit)))
   ipcMain.handle('rekordbox-desktop-library:import-my-tags', () => run(importPlayerTags))

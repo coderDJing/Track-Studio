@@ -243,6 +243,7 @@ watch(
         bpm: analysis?.bpm ?? metadata?.bpm,
         key: analysis?.key || metadata?.key,
         ...(analysis?.beatGridMap ? { beatGridMap: analysis.beatGridMap } : {}),
+        comment: metadata?.comment,
         genre: metadata?.genre,
         label: metadata?.label,
         bitrate: metadata?.bitrate,

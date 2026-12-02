@@ -19,6 +19,9 @@ import {
 } from '@renderer/composables/playerTags'
 import type { PlayerTagSelection } from '@shared/playerTags'
 
+import CommentTagImportDialog from './CommentTagImportDialog.vue'
+
+const importPaths = shallowRef<string[]>()
 const runtime = useRuntimeStore()
 const gearStyle = { maskImage: `url("${settingsIcon}")` }
 const panel = ref<HTMLElement>()
@@ -123,6 +126,7 @@ function onKey(e: KeyboardEvent) {
   if (
     !paths.value.length ||
     tagDialog.value ||
+    importPaths.value ||
     runtime.focusArea !== 'songsArea' ||
     runtime.hotkeysScopesHeap.at(-1) !== 'windowGlobal' ||
     e.repeat ||
@@ -223,6 +227,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
         <p v-if="error" role="alert">{{ error }}</p>
       </div>
       <footer>
+        <button
+          type="button"
+          class="manage"
+          :disabled="!paths.length"
+          @click="importPaths = [...paths]"
+        >
+          {{ t('myTags.fromComments') }}
+        </button>
         <small class="save-status">{{ t('myTags.savedLocally') }}</small>
         <button type="button" class="manage" @click="openPlayerTags()">
           <span class="gear" :style="gearStyle" aria-hidden="true" />
@@ -232,6 +244,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
       </footer>
     </div>
   </aside>
+  <CommentTagImportDialog
+    v-if="importPaths"
+    :paths="importPaths"
+    @close="importPaths = undefined"
+  />
 </template>
 <style scoped lang="scss">
 @use '../pages/modules/songsArea/SongListPaneChrome.scss';
@@ -279,9 +296,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
   padding: 0;
 }
 .rail-button:hover,
-.manage:hover,
+.manage:hover:enabled,
 .tag-row:not(.is-disabled):hover {
   background: var(--hover);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 button:focus-visible {
   outline: 1px solid var(--accent);

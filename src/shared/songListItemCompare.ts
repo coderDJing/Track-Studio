@@ -106,6 +106,7 @@ export function createSongListItemComparator(
     normalizeComparableText(left.artist) === normalizeComparableText(right.artist) &&
     normalizeComparableText(left.album) === normalizeComparableText(right.album) &&
     normalizeComparableText(left.duration) === normalizeComparableText(right.duration) &&
+    normalizeComparableText(left.comment) === normalizeComparableText(right.comment) &&
     normalizeComparableText(left.genre) === normalizeComparableText(right.genre) &&
     normalizeComparableText(left.label) === normalizeComparableText(right.label) &&
     normalizeComparableNumber(left.bitrate) === normalizeComparableNumber(right.bitrate) &&
@@ -233,6 +234,7 @@ export function createSongListItemComparator(
     pushIfTextDiff('artist')
     pushIfTextDiff('album')
     pushIfTextDiff('duration')
+    pushIfTextDiff('comment')
     pushIfTextDiff('genre')
     pushIfTextDiff('label')
     pushIfNumberDiff('bitrate')

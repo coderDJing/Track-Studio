@@ -20,6 +20,7 @@ const supported = new Set([
   'duration',
   'bpm',
   'key',
+  'comment',
   'genre',
   'label',
   'fileFormat',
@@ -97,10 +98,18 @@ function placeIcloudStatusAfterTitle(columns: ISongsAreaColumn[]) {
 
 export function normalizeIcloudColumns(saved: unknown) {
   const columns = normalizeSongColumns(saved, 'default', true, buildIcloudDefaultColumns())
-  if (Array.isArray(saved) && !saved.some((col) => col?.key === 'cover')) {
-    const index = columns.findIndex((col) => col.key === 'cover')
-    const [cover] = columns.splice(index, 1)
-    columns.splice(columns.findIndex((col) => col.key === 'index') + 1, 0, cover)
+  if (Array.isArray(saved)) {
+    for (const [key, previous] of [
+      ['cover', 'index'],
+      ['comment', 'genre']
+    ]) {
+      if (saved.some((col) => col?.key === key)) continue
+      const [added] = columns.splice(
+        columns.findIndex((col) => col.key === key),
+        1
+      )
+      columns.splice(columns.findIndex((col) => col.key === previous) + 1, 0, added)
+    }
   }
   return shouldMigrateLegacyIcloudStatusOrder(columns)
     ? placeIcloudStatusAfterTitle(columns)

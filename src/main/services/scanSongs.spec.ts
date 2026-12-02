@@ -28,6 +28,7 @@ const createSong = (): ISongInfo => ({
   artist: undefined,
   album: undefined,
   duration: '06:00',
+  comment: '',
   genre: undefined,
   label: undefined,
   bitrate: undefined,

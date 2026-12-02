@@ -15,6 +15,13 @@ import {
   type PlayerTagView
 } from '../../shared/playerTags'
 
+import {
+  extractCommentTags,
+  type CommentTagMapping,
+  type CommentTagPreview,
+  type CommentTagTrack
+} from '../../shared/commentTags'
+
 const prefix = 'player_tags_v1:'
 const catalogKey = prefix + 'catalog'
 const groupsKey = prefix + 'groups'
@@ -208,6 +215,78 @@ export async function setPlayerTagSelection(
     for (const file of files) writeTagState(db, file, id, next)
   })()
   return selectionView(db, files)
+}
+
+export async function previewCommentTags(paths: string[]): Promise<CommentTagPreview> {
+  const db = database()
+  const tracks: CommentTagTrack[] = []
+  const unreadable: string[] = []
+  const { readTrackSongInfo } = await import('./metadataEditor')
+  const files = new Map(paths.map((filePath) => [mainFilePathKey(filePath), filePath]))
+  for (const filePath of files.values()) {
+    try {
+      if (!path.isAbsolute(filePath)) throw new Error('Expected a local audio file')
+      const before = await fs.stat(filePath)
+      const song = await readTrackSongInfo(filePath)
+      if (!song) throw new Error('Metadata unavailable')
+      const terms = extractCommentTags(song.comment ?? '')
+      if (!terms.length) continue
+      const hash = await identify(filePath, before)
+      const after = await fs.stat(filePath)
+      if (
+        before.size !== after.size ||
+        before.ctimeMs !== after.ctimeMs ||
+        before.mtimeMs !== after.mtimeMs ||
+        before.ino !== after.ino
+      )
+        throw new Error('File changed during preview')
+      tracks.push({ filePath, hash, terms })
+    } catch {
+      unreadable.push(filePath)
+    }
+  }
+  if (db !== database()) throw new Error('音乐库已切换，请重新选择歌曲。')
+  return { tracks, unreadable, tags: catalog(db) }
+}
+
+export async function applyCommentTags(tracks: CommentTagTrack[], mappings: CommentTagMapping[]) {
+  const db = database()
+  const choices = new Map(mappings.map(({ term, tagId }) => [term, tagId]))
+  const selected = tracks.filter((track) => track.terms.some((term) => choices.has(term)))
+  if (selected.some(({ hash }) => !/^[a-f\d]{64}$/i.test(hash)))
+    throw new Error('请重新读取歌曲备注。')
+  const files = await identifySelection(selected)
+  if (db !== database()) throw new Error('音乐库已切换，请重新选择歌曲。')
+  const termsByPath = new Map(
+    selected.map((track) => [mainFilePathKey(track.filePath), track.terms])
+  )
+  return db.transaction(() => {
+    const tags = catalog(db)
+    const targets = new Map<string, string>()
+    let created = false
+    for (const [term, tagId] of choices) {
+      if (!term || extractCommentTags('#' + term)[0] !== term) throw new Error('无效的备注标记。')
+      let tag =
+        tagId === null
+          ? tags.find((item) => !item.category && item.name === term)
+          : tags.find((item) => item.id === tagId)
+      if (!tag && tagId !== null) throw new Error('标签已变化，请重新预览。')
+      if (!tag) {
+        tag = { id: randomUUID(), name: term, key: '', pinned: true }
+        tags.push(tag)
+        created = true
+      }
+      targets.set(term, tag.id)
+    }
+    if (created) setMetaValue(db, catalogKey, JSON.stringify(tags))
+    for (const file of files) {
+      for (const term of termsByPath.get(mainFilePathKey(file.filePath)) ?? []) {
+        const id = targets.get(term)
+        if (id) writeTagState(db, file, id, true)
+      }
+    }
+    return files.length
+  })()
 }
 
 export async function togglePlayerTag(filePath: string, expectedHash: string, id: string) {

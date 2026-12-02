@@ -12,6 +12,7 @@ export const MIN_WIDTH_BY_KEY: Record<string, number> = {
   duration: 120,
   album: 120,
   genre: 120,
+  comment: 160,
   label: 140,
   key: 80,
   bpm: 80,

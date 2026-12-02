@@ -68,6 +68,7 @@ export const pickCurrentSetSongCache = (
   const matches = candidates.filter(
     (candidate) =>
       !candidate.analysisOnly &&
+      typeof candidate.info.comment === 'string' &&
       hasDisplayMetadata(candidate.info) &&
       sameFileStat(candidate, stats)
   )

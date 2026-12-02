@@ -142,6 +142,7 @@ export interface IcloudSongMetadata {
   duration?: string
   bpm?: number
   key?: string
+  comment?: string
   genre?: string
   label?: string
   bitrate?: number

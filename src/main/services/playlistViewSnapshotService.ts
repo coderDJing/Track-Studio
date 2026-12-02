@@ -409,8 +409,15 @@ async function verifyOnce(request: VerificationRequest): Promise<void> {
   }
   const missingChanged = !sameStringList(previous?.missingWaveformFilePaths || [], nextMissing)
 
-  if (!merge.changed && !missingChanged && previous) {
-    // 文件被 touch 过但内容等价：只换身份摘要，别重写几 MB 的 items_json，也别推事件。
+  // Persist the newly read empty comments once, without sending an unchanged list to the renderer.
+  const unchanged = !merge.changed && !missingChanged
+  if (
+    unchanged &&
+    previous &&
+    !result.scanData.some(
+      (item, index) => item.comment !== undefined && previous.items[index]?.comment === undefined
+    )
+  ) {
     touchPlaylistViewSnapshotIdentity(songListUUID, resultIdentityDigest)
     return
   }
@@ -422,7 +429,7 @@ async function verifyOnce(request: VerificationRequest): Promise<void> {
     items: result.scanData,
     missingWaveformFilePaths: nextMissing
   })
-  if (revision === null) return
+  if (revision === null || unchanged) return
 
   pushRefresh({
     songListUUID,

@@ -38,6 +38,16 @@
     "filterTitle": "按我的标签筛选",
     "matchAll": "只显示同时具有所有勾选标签的歌曲",
     "deletedFilterTag": "{name}（已删除）",
-    "emptyCatalog": "尚未创建标签。"
+    "emptyCatalog": "尚未创建标签。",
+    "fromComments": "从文件备注提取标签",
+    "readingComments": "正在读取 {n} 首曲目的文件备注…",
+    "noCommentTags": "没有找到 #标记。可在「编辑曲目信息」的备注中使用 #暖场 或 #女声。",
+    "trackCount": "{n} 首",
+    "skipTerm": "跳过",
+    "createNamed": "新建「{name}」",
+    "unreadable": "{n} 个文件未能读取，查看路径",
+    "applyImport": "导入标签",
+    "importDone": "已为 {n} 首曲目应用所选标签。",
+    "rescan": "重新读取"
   }
 }
