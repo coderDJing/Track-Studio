@@ -3,6 +3,10 @@ import homePage from './pages/homePage.vue'
 import titleComponent from './components/titleComponent.vue'
 import TitleBarAudioVisualizer from '@renderer/components/TitleBarAudioVisualizer.vue'
 import { openNewSongsImport } from '@renderer/utils/newSongsImport'
+import {
+  focusSongFromGlobalSearch,
+  type GlobalSongSearchTarget
+} from '@renderer/utils/focusSongFromGlobalSearch'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bottomInfoArea from './pages/modules/bottomInfoArea.vue'
 import manualAddSongFingerprintDialog from './components/manualAddSongFingerprintDialog.vue'
@@ -98,6 +102,7 @@ watch(
 )
 window.electron.ipcRenderer.on('layoutConfigReaded', handleLayoutConfigReaded)
 const activeDialog = ref('')
+let searchPane = runtime.songsAreaPanels.activePane
 const settingsInitialPage = ref<SettingsPageId | undefined>(undefined)
 const settingsInitialSettingId = ref<SettingId | undefined>(undefined)
 const libraryMergeDialogVisible = ref(false)
@@ -204,59 +209,14 @@ const {
   waitForIdentity: waitForUserGuideIdentity
 } = useUserGuide()
 
-type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'MixtapeLibrary' | 'RecycleBin'
 type MixtapeItemsRemovedPayload = {
   playlistId?: string
   itemIds?: string[]
   removedPaths?: string[]
 }
-type GlobalSongSearchItem = {
-  id: string
-  filePath: string
-  fileName: string
-  title: string
-  artist: string
-  album: string
-  genre: string
-  label: string
-  duration: string
-  keyText: string
-  bpm?: number
-  container: string
-  songListUUID: string
-  songListName: string
-  songListPath: string
-  libraryName: CoreLibraryName
-  score: number
-}
-
 let ctrlTapAt = 0
 let ctrlDown = false
 let ctrlComboDirty = false
-
-const focusSongFromGlobalSearch = async (
-  payload: GlobalSongSearchItem,
-  autoPlay: boolean,
-  flashLocate = false
-) => {
-  if (
-    payload.libraryName === 'FilterLibrary' ||
-    payload.libraryName === 'CuratedLibrary' ||
-    payload.libraryName === 'MixtapeLibrary'
-  ) {
-    runtime.lastSongListUUIDByLibrary[payload.libraryName] = payload.songListUUID
-  }
-  runtime.libraryAreaSelected = payload.libraryName
-  if (runtime.songsArea.songListUUID !== payload.songListUUID) {
-    runtime.songsArea.songListUUID = payload.songListUUID
-  }
-  emitter.emit('songsArea/focus-song', {
-    songListUUID: payload.songListUUID,
-    filePath: payload.filePath,
-    autoPlay,
-    flash: flashLocate
-  })
-}
 
 const isEditableElement = (target: EventTarget | null) => {
   const element = target as HTMLElement | null
@@ -471,6 +431,7 @@ const openDialog = async (item: string) => {
     return
   }
   if (item === 'menu.globalSongSearch') {
+    searchPane = runtime.songsAreaPanels.activePane
     activeDialog.value = 'search.globalSong'
     await nextTick()
     return
@@ -520,14 +481,14 @@ const openDialog = async (item: string) => {
   activeDialog.value = item
 }
 
-const handleGlobalSongSearchLocate = async (item: GlobalSongSearchItem) => {
+const handleGlobalSongSearchLocate = async (item: GlobalSongSearchTarget) => {
   activeDialog.value = ''
-  await focusSongFromGlobalSearch(item, false, true)
+  await focusSongFromGlobalSearch(runtime, searchPane, item, false)
 }
 
-const handleGlobalSongSearchPlay = async (item: GlobalSongSearchItem) => {
+const handleGlobalSongSearchPlay = async (item: GlobalSongSearchTarget) => {
   activeDialog.value = ''
-  await focusSongFromGlobalSearch(item, true)
+  await focusSongFromGlobalSearch(runtime, searchPane, item, true)
 }
 
 const closeMainWindowBrowseModeMenu = () => {

@@ -6,6 +6,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 import { useGlobalSearchFocus } from './useGlobalSearchFocus'
 import { useSongsAreaDeckLocate } from './useSongsAreaDeckLocate'
+import { focusSongFromGlobalSearch } from '@renderer/utils/focusSongFromGlobalSearch'
 import emitter from '@renderer/utils/mitt'
 
 const lifecycle = vi.hoisted(() => ({ cleanups: [] as Array<() => void> }))
@@ -223,5 +224,57 @@ describe('dual-deck song location', () => {
     await settle()
     expect(ctx.state.selectedSongFilePath).toEqual(['D:/Music/Track.mp3'])
     expect(ctx.scroll).toHaveBeenCalledWith(0)
+  })
+})
+
+describe('global song search actions', () => {
+  it('plays once in the originating pane when both panes show the same song', async () => {
+    const left = setup([song('A.mp3')])
+    const right = setup([song('A.mp3')], 'right')
+    left.state.songListUUID = right.state.songListUUID = 'shared'
+    left.runtime.setSongsAreaActivePane('left')
+    await focusSongFromGlobalSearch(
+      left.runtime,
+      'right',
+      {
+        songListUUID: 'shared',
+        filePath: 'A.mp3',
+        libraryName: 'FilterLibrary'
+      },
+      true
+    )
+    await settle()
+    expect(right.play).toHaveBeenCalledOnce()
+    expect(left.play).not.toHaveBeenCalled()
+    expect(left.scroll).not.toHaveBeenCalled()
+  })
+
+  it('waits for the song to load and respects the next manual selection', async () => {
+    vi.useFakeTimers()
+    try {
+      const ctx = setup([])
+      await focusSongFromGlobalSearch(
+        ctx.runtime,
+        'left',
+        {
+          songListUUID: 'new',
+          filePath: 'A.mp3',
+          libraryName: 'FilterLibrary'
+        },
+        false
+      )
+      await vi.advanceTimersByTimeAsync(240)
+      expect(ctx.scroll).not.toHaveBeenCalled()
+      ctx.state.songInfoArr = [song('A.mp3'), song('B.mp3')]
+      await vi.advanceTimersByTimeAsync(120)
+      expect(ctx.state.selectedSongFilePath).toEqual(['A.mp3'])
+      ctx.state.selectedSongFilePath = ['B.mp3']
+      await vi.advanceTimersByTimeAsync(1800)
+      expect(ctx.state.selectedSongFilePath).toEqual(['B.mp3'])
+      expect(ctx.scroll).toHaveBeenCalledOnce()
+      expect(ctx.flash).toHaveBeenCalledExactlyOnceWith('A.mp3')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
