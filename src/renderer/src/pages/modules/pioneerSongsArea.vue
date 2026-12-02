@@ -544,7 +544,7 @@ const handleToggleColumnVisibility = (columnKey: string) => {
 }
 
 const handleColumnClick = (column: ISongsAreaColumn) => {
-  if (column.key === 'cover' || column.key === 'waveformPreview') return
+  if (column.key === 'cover' || column.key === 'waveformPreview' || column.key === 'myTags') return
   if (historySelected.value) {
     historySort.value = {
       key: column.key,

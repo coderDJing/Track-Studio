@@ -22,6 +22,7 @@ const ENV_PYTHON = 'FRKB_REKORDBOX_DESKTOP_PYTHON'
 const ENV_BRIDGE = 'FRKB_REKORDBOX_DESKTOP_BRIDGE'
 
 type RekordboxDesktopHelperCommand =
+  | 'read-my-tags'
   | 'probe'
   | 'probe-write'
   | 'load-tree'
@@ -609,6 +610,7 @@ export async function runRekordboxDesktopHelper<TResult, TPayload extends Record
     throw createHelperError('当前平台暂不支持 Rekordbox 库。', 'UNSUPPORTED_PLATFORM')
   }
   const readCommands: RekordboxDesktopHelperCommand[] = [
+    'read-my-tags',
     'probe',
     'probe-write',
     'load-tree',

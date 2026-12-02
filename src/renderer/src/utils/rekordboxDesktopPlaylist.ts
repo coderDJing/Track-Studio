@@ -118,6 +118,9 @@ const showSuccessSummary = async (
     t('rekordboxDesktop.successAddedToCollection', { count: summary.addedToCollectionCount }),
     t('rekordboxDesktop.successReusedCollection', { count: summary.reusedCollectionCount })
   ]
+  for (const warning of summary.tagWarnings ?? []) {
+    lines.push(`${warning.track} · ${warning.name} — ${t(`myTags.${warning.issue}`)}`)
+  }
   if (Array.isArray(removedSourceFilePaths) && removedSourceFilePaths.length > 0) {
     lines.push(
       t('rekordboxDesktop.successDeletedSourceTracks', { count: removedSourceFilePaths.length })
@@ -254,6 +257,7 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
     return null
   }
   const copyResponse = await copyTracksToStorage({
+    reuseIdenticalAudio: true,
     targetRootDir: storageDir,
     tracks: originalTracks
   })
@@ -340,6 +344,7 @@ export const openRekordboxDesktopPlaylistForPlaylist = async (params: {
     return null
   }
   const copyResponse = await copyTracksToStorage({
+    reuseIdenticalAudio: true,
     targetRootDir: storageDir,
     tracks: originalTracks
   })

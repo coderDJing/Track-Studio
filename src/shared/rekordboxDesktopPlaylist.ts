@@ -16,10 +16,7 @@ export type RekordboxDesktopPlaylistTrackInput = {
 }
 
 export type RekordboxDesktopWriteAvailabilityStatus =
-  | 'available'
-  | 'busy'
-  | 'unavailable'
-  | 'unknown'
+  'available' | 'busy' | 'unavailable' | 'unknown'
 
 export type RekordboxDesktopWriteAvailability = {
   writable: boolean
@@ -62,6 +59,7 @@ export type RekordboxDesktopPlaylistRequest = {
 }
 
 export type RekordboxDesktopPlaylistSuccessSummary = {
+  tagWarnings?: { track: string; name: string; issue: string }[]
   mode: 'create' | 'append'
   playlistId: number
   playlistName: string
@@ -251,6 +249,7 @@ export type RekordboxDesktopReorderPlaylistTracksResponse =
     }
 
 export type RekordboxDesktopCopyTracksToStorageRequest = {
+  reuseIdenticalAudio?: boolean
   targetRootDir: string
   tracks: RekordboxDesktopPlaylistTrackInput[]
 }

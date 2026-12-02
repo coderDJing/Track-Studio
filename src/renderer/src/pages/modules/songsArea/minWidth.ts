@@ -5,6 +5,7 @@ export const MIN_WIDTH_BY_KEY: Record<string, number> = {
   playlistTrackNumber: 104,
   mixtapeStartSec: 120,
   title: 140,
+  myTags: 100,
   neteaseDownloadStatus: 88,
   fileName: 160,
   artist: 120,

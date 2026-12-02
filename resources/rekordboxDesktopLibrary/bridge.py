@@ -16,6 +16,7 @@ from bridge_reads import (
     _build_playlist_tracks_payload,
     _build_tree_nodes,
 )
+from bridge_my_tags import read_tags
 
 from bridge_playlist_writes import (
     _build_append_existing_playlist_tracks_payload,
@@ -130,6 +131,7 @@ def _handle_create_folder(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 COMMANDS = {
+    "read-my-tags": read_tags,
     "probe": _handle_probe,
     "probe-write": _handle_probe_write,
     "load-tree": _handle_load_tree,

@@ -185,6 +185,8 @@ export type RekordboxDesktopHelperCreatePlaylistTrack = {
 }
 
 export type RekordboxDesktopHelperCreatePlaylistPayload = {
+  tagBindings?: { hash: string; tags: Record<string, string> }[]
+  tagWarnings?: { track: string; name: string; issue: string }[]
   probe?: RekordboxDesktopHelperProbePayload
   playlistId?: number | string
   playlistName?: string

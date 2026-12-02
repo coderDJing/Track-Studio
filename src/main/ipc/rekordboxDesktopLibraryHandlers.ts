@@ -1,4 +1,6 @@
+import { releaseStagedAudio } from '../services/rekordboxDesktopLibrary/storedAudio'
 import { ipcMain } from 'electron'
+import { registerPlayerTagHandlers } from './playerTagHandlers'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import mainWindow from '../window/mainWindow'
@@ -31,10 +33,7 @@ import {
   streamRekordboxDesktopPreviewWaveforms
 } from '../services/rekordboxDesktopLibrary/waveform'
 import { loadRekordboxDesktopDetailWaveforms } from '../services/rekordboxDesktopLibrary/detailWaveform'
-import {
-  cleanupCopiedTracks,
-  copyTracksToRekordboxDesktopStorage
-} from '../services/rekordboxDesktopLibrary/storage'
+import { copyTracksToRekordboxDesktopStorage } from '../services/rekordboxDesktopLibrary/storage'
 import { buildPioneerPlaylistTree } from '../services/pioneerDeviceLibrary/tree'
 import {
   createDjLibraryCollectionNode,
@@ -68,6 +67,7 @@ import type { RekordboxDesktopCleanupCopiedTracksRequest } from '../../shared/re
 import type { IPioneerPlaylistTrack } from '../../types/globals'
 
 export function registerRekordboxDesktopLibraryHandlers() {
+  registerPlayerTagHandlers()
   ipcMain.handle(
     'rekordbox-desktop-library:append-existing-playlist-tracks',
     async (_event, request: RekordboxDesktopAppendExistingTracksRequest) =>
@@ -251,8 +251,10 @@ export function registerRekordboxDesktopLibraryHandlers() {
   ipcMain.handle(
     'rekordbox-desktop-library:cleanup-copied-tracks',
     async (_event, request: RekordboxDesktopCleanupCopiedTracksRequest) => {
-      await cleanupCopiedTracks(Array.isArray(request?.filePaths) ? request.filePaths : [])
-      return { ok: true }
+      const remaining = await releaseStagedAudio(
+        Array.isArray(request?.filePaths) ? request.filePaths : []
+      )
+      return { ok: remaining.length === 0, remaining }
     }
   )
 

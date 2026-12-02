@@ -133,7 +133,7 @@ def _collect_playlist_content_state(db: Any, playlist: Any) -> Any:
     return content_ids, max_track_no
 
 
-def _write_tracks_to_playlist(db: Any, playlist: Any, tracks: Any) -> Dict[str, int]:
+def _write_tracks_to_playlist(db: Any, playlist: Any, tracks: Any) -> Dict[str, Any]:
     existing_content_ids, max_track_no = _collect_playlist_content_state(db, playlist)
     next_track_no = max_track_no + 1
     added_to_collection_count = 0
@@ -141,6 +141,7 @@ def _write_tracks_to_playlist(db: Any, playlist: Any, tracks: Any) -> Dict[str, 
     added_to_playlist_count = 0
     skipped_duplicate_count = 0
 
+    tagged = {}
     for entry_index, track in enumerate(tracks, start=1):
         file_path = _normalize_path(track.get("filePath"))
         if not file_path or not os.path.exists(file_path):
@@ -171,6 +172,8 @@ def _write_tracks_to_playlist(db: Any, playlist: Any, tracks: Any) -> Dict[str, 
             ) from exc
 
         content_id = _normalize_identifier(getattr(content, "ID", ""))
+        if track.get('myTags'):
+            tagged[content_id] = dict(track['myTags'], filePath=file_path)
         if content_id and content_id in existing_content_ids:
             skipped_duplicate_count += 1
         else:
@@ -194,7 +197,13 @@ def _write_tracks_to_playlist(db: Any, playlist: Any, tracks: Any) -> Dict[str, 
             }
         )
 
+    tag_result = {}
+    if tagged:
+        from bridge_my_tags import write_track_tags
+        tag_result = write_track_tags(db, tagged)
+
     return {
+        **tag_result,
         "addedToCollectionCount": added_to_collection_count,
         "reusedCollectionCount": reused_collection_count,
         "addedToPlaylistCount": added_to_playlist_count,

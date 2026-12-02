@@ -14,6 +14,7 @@ import {
   applyColumnFilter,
   clearColumnFilter,
   getColumnFilterFields,
+  describeColumnFilter,
   parseExcludeKeywords,
   type ColumnFilterPayload
 } from '@renderer/utils/songColumnFilterEdit'
@@ -338,6 +339,8 @@ function formatBetweenTooltip(prefix: string, fromValue?: string, toValue?: stri
 }
 
 function getFilterTooltip(col: ISongsAreaColumn): string {
+  if (col.filterType === 'tags')
+    return col.filterActive ? describeColumnFilter(col, 'Classic') : props.t('myTags.filterTitle')
   if (!col.filterActive) return ''
   const keys = col.key === 'key' ? parseSelectedKeyFilter(col.filterValue || '') : null
   if (keys !== null) {

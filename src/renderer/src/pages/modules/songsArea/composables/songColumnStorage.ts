@@ -63,6 +63,12 @@ const buildSongsAreaBaseColumns = (
         filterType: 'text'
       },
       {
+        columnName: 'myTags.title',
+        key: 'myTags',
+        filterType: 'tags',
+        show: true
+      },
+      {
         columnName: 'columns.duration',
         key: 'duration',
         show: true,
@@ -99,6 +105,7 @@ const buildSongsAreaBaseColumns = (
       show: true,
       filterType: isMixtape ? undefined : 'text'
     },
+    { columnName: 'myTags.title', key: 'myTags', filterType: 'tags', show: true },
     ...(mode === 'netease'
       ? [
           {
@@ -336,6 +343,7 @@ export const resolveSavedFilterLayout = (source?: SavedFilterLibrary): SavedFilt
     : 'local'
 
 const djLibraryMetadataFields = new Set([
+  'myTags',
   'title',
   'fileName',
   'artist',
@@ -512,7 +520,8 @@ export const normalizeSongColumns = (
       mode === 'mixtape' ||
       hasOrder ||
       column.key === 'cover' ||
-      column.key === 'waveformPreview'
+      column.key === 'waveformPreview' ||
+      column.key === 'myTags'
     ) {
       column.order = undefined
     }

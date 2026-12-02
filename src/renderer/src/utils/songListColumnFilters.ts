@@ -1,3 +1,4 @@
+import { parseTagFilter, type TagMembership } from './tagFilter'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 import { normalizeCamelotKey, parseSelectedKeyFilter, getKeyDisplayText } from '@shared/keyDisplay'
 import { normalizeArtistName, splitArtistNames } from '@shared/artistNames'
@@ -57,11 +58,24 @@ function parseExcludeKeywords(input: unknown): string[] {
 export function filterSongColumns(
   songs: ISongInfo[],
   columns: ISongsAreaColumn[],
-  options: { keyStyle?: 'Camelot' | 'Classic'; curatedArtists?: Array<{ name: string }> } = {}
+  options: {
+    keyStyle?: 'Camelot' | 'Classic'
+    curatedArtists?: Array<{ name: string }>
+    tagMembership?: TagMembership
+  } = {}
 ) {
   let filtered = songs
   for (const col of columns) {
     if (!col.filterActive) continue
+    if (col.filterType === 'tags') {
+      const required = parseTagFilter(col.filterValue)
+      filtered = filtered.filter(
+        (song) =>
+          required.length > 0 &&
+          required.every((tag) => options.tagMembership?.get(song.filePath)?.includes(tag.id))
+      )
+      continue
+    }
     const selectedKeys = col.key === 'key' ? parseSelectedKeyFilter(col.filterValue || '') : null
     if (selectedKeys !== null) {
       const selected = new Set(selectedKeys)

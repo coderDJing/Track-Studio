@@ -1,5 +1,6 @@
 import type { ISongsAreaColumn } from 'src/types/globals'
 import { getKeyDisplayText, KEY_FILTER_PREFIX, parseSelectedKeyFilter } from '@shared/keyDisplay'
+import { parseTagFilter, type FilterTag } from './tagFilter'
 import { t } from '@renderer/utils/translate'
 
 type FilterOp = NonNullable<ISongsAreaColumn['filterOp']>
@@ -27,6 +28,7 @@ export type ColumnFilterPayload =
   | { type: 'bpm' | 'number'; op: FilterOp; value: string; valueTo?: string }
   | { type: 'date'; op: FilterOp; date: string; dateTo?: string }
   | { type: 'keys'; keys: string[] }
+  | { type: 'tags'; tags: FilterTag[] }
 
 export function getColumnFilterFields(column: ISongsAreaColumn): ColumnFilterFieldsProps {
   const type = column.filterType || 'text'
@@ -83,6 +85,10 @@ export function applyColumnFilter(
 ): ISongsAreaColumn {
   const next = clearColumnFilter(column)
   switch (payload.type) {
+    case 'tags':
+      next.filterActive = payload.tags.length > 0
+      next.filterValue = next.filterActive ? JSON.stringify(payload.tags) : undefined
+      break
     case 'keys':
       next.filterValue = payload.keys.length
         ? KEY_FILTER_PREFIX + payload.keys.join(',')
@@ -122,6 +128,10 @@ export function applyColumnFilter(
 }
 
 export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' | 'Camelot') {
+  if (column.filterType === 'tags')
+    return parseTagFilter(column.filterValue)
+      .map((tag) => tag.name)
+      .join(' + ')
   const keys = column.key === 'key' ? parseSelectedKeyFilter(column.filterValue || '') : null
   if (keys) {
     return keys.map((key) => getKeyDisplayText(key, style)).join(', ')

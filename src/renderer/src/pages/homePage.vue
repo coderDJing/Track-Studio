@@ -18,6 +18,9 @@ import {
 } from '@renderer/stores/runtime'
 import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import songPlayer from './modules/songPlayer/songPlayer.vue'
+import SongListTagPanel from '@renderer/components/SongListTagPanel.vue'
+import PlayerTagsDialog from '@renderer/components/PlayerTagsDialog.vue'
+import { tagDialog } from '@renderer/composables/playerTags'
 import dropIntoDialog from '../components/dropIntoDialog'
 import SongsAreaPaneHeader from './modules/songsArea/SongsAreaPaneHeader.vue'
 import SavedFilterEditorHost from './modules/songsArea/SavedFilterEditorHost.vue'
@@ -886,11 +889,13 @@ const drop = async (e: DragEvent) => {
             ></div>
           </div>
         </div>
+        <SongListTagPanel v-if="!icloudOpen" />
       </div>
       <div class="mainPlayerShell" :class="{ 'mainPlayerShell--visible': showMainSongPlayer }">
         <songPlayer />
       </div>
     </div>
+    <PlayerTagsDialog v-if="tagDialog" />
   </div>
 </template>
 <style lang="scss" scoped src="./homePage.scss"></style>

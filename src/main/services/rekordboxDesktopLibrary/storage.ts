@@ -1,6 +1,7 @@
 import fs from 'fs-extra'
 import path from 'path'
-import { constants } from 'node:fs'
+import { mainFilePathKey } from '../../filePathComparison'
+import { stageRekordboxAudio, releaseStagedAudio, copyExclusive } from './storedAudio'
 import { buildRekordboxDesktopFailureSummary, logRekordboxDesktopFailure } from './failure'
 import type {
   RekordboxDesktopCopyTracksToStorageRequest,
@@ -51,12 +52,11 @@ const reportProgress = async (options: CopyTracksOptions, payload: Omit<Progress
 async function copyAudioToUniquePath(sourcePath: string, targetDir: string) {
   const { name, ext } = path.parse(sourcePath)
   let index = 0
-  let retries = 0
   while (true) {
     const fileName = index ? `${name}(${index})${ext}` : name + ext
     const target = path.join(targetDir, fileName)
     try {
-      await fs.copyFile(sourcePath, target, constants.COPYFILE_EXCL)
+      await copyExclusive(sourcePath, target)
       return target
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code || ''
@@ -64,9 +64,7 @@ async function copyAudioToUniquePath(sourcePath: string, targetDir: string) {
         index++
         continue
       }
-      if (!['EBUSY', 'EPERM', 'EACCES', 'EAGAIN'].includes(code) || retries >= 5) throw error
-      retries++
-      await new Promise((resolve) => setTimeout(resolve, 40 * retries))
+      throw error
     }
   }
 }
@@ -90,6 +88,7 @@ export async function copyTracksToRekordboxDesktopStorage(
     return buildFailureResponse('NO_TRACKS', '没有可复制到 Rekordbox 目录的曲目。')
   }
 
+  const sourcePaths = new Set(tracks.map((t) => mainFilePathKey(path.resolve(t.filePath))))
   const copiedPaths: string[] = []
   try {
     await fs.ensureDir(targetRootDir)
@@ -107,7 +106,9 @@ export async function copyTracksToRekordboxDesktopStorage(
       if (!(await fs.pathExists(sourcePath))) {
         throw new Error(`源文件不存在：${sourcePath}`)
       }
-      const copiedPath = await copyAudioToUniquePath(sourcePath, targetRootDir)
+      const copiedPath = request.reuseIdenticalAudio
+        ? await stageRekordboxAudio(sourcePath, targetRootDir, sourcePaths)
+        : await copyAudioToUniquePath(sourcePath, targetRootDir)
       copiedPaths.push(copiedPath)
       copiedTracks.push({
         ...track,
@@ -130,7 +131,9 @@ export async function copyTracksToRekordboxDesktopStorage(
       }
     }
   } catch (error) {
-    const remaining = await cleanupCopiedTracks(copiedPaths)
+    const remaining = request.reuseIdenticalAudio
+      ? await releaseStagedAudio(copiedPaths)
+      : await cleanupCopiedTracks(copiedPaths)
     const message = error instanceof Error ? error.message : String(error || '复制歌曲到目录失败。')
     return buildFailureResponse(
       'TRACK_IMPORT_FAILED',

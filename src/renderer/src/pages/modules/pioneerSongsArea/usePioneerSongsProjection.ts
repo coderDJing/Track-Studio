@@ -1,6 +1,7 @@
 import { normalizeCamelotKey, parseSelectedKeyFilter } from '@shared/keyDisplay'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
-import type { ComputedRef, Ref, ShallowRef } from 'vue'
+import { watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { useTagFilterMembership } from '@renderer/composables/useTagFilterMembership'
 import { normalizeBpmDisplayScaled } from '@renderer/utils/bpm'
 import { getKeyDisplayText, getKeySortText, isHarmonicMixCompatible } from '@shared/keyDisplay'
 import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
@@ -274,6 +275,11 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     }
   }
 
+  const tagMembership = useTagFilterMembership(
+    () => params.originalTracks.value,
+    () => [...params.columnData.value, ...(params.savedFilterColumns?.value ?? [])],
+    () => runtime.libraryTree.uuid
+  )
   let projectionRevision = 0
 
   const buildProjectedSongs = (tracks: IPioneerPlaylistTrack[]) => {
@@ -282,6 +288,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     if (firstLayer) {
       filtered = filterSongColumns(filtered, firstLayer, {
         keyStyle: params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic',
+        tagMembership: tagMembership.value,
         curatedArtists: runtime.curatedArtistFavorites
       })
       params.setSavedFilterCount?.(filtered.length)
@@ -304,11 +311,16 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     if (firstLayer) {
       filtered = filterSongColumns(filtered, params.columnData.value, {
         keyStyle: params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic',
+        tagMembership: tagMembership.value,
         curatedArtists: runtime.curatedArtistFavorites
       })
     }
     for (const col of firstLayer ? [] : params.columnData.value) {
       if (!col.filterActive) continue
+      if (col.filterType === 'tags') {
+        filtered = filterSongColumns(filtered, [col], { tagMembership: tagMembership.value })
+        continue
+      }
       const selectedKeys = col.key === 'key' ? parseSelectedKeyFilter(col.filterValue || '') : null
       if (selectedKeys !== null) {
         const selected = new Set(selectedKeys)
@@ -508,6 +520,16 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
       }))
     })
   }
+
+  watch(tagMembership, async () => {
+    if (await applyFiltersAndSortingMerged(params.originalTracks.value)) {
+      const visible = new Set(params.visibleSongs.value.map(resolveTrackKey))
+      if (params.selectedRowKeys.value.some((key) => !visible.has(key)))
+        params.selectedRowKeys.value = params.selectedRowKeys.value.filter((key) =>
+          visible.has(key)
+        )
+    }
+  })
 
   return {
     applyFiltersAndSorting,

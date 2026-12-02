@@ -25,12 +25,14 @@ export const ensureRekordboxDesktopStorageDirConfigured = async () => {
 }
 
 export const copyTracksToStorage = async (params: {
+  reuseIdenticalAudio?: boolean
   targetRootDir: string
   tracks: RekordboxDesktopPlaylistTrackInput[]
 }) =>
   (await window.electron.ipcRenderer.invoke(
     buildRekordboxSourceChannel('desktop', 'copy-tracks-to-storage'),
     {
+      reuseIdenticalAudio: params.reuseIdenticalAudio,
       targetRootDir: params.targetRootDir,
       tracks: params.tracks
     }

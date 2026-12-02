@@ -11,6 +11,17 @@ const visibleKeys = (mode: 'default' | 'netease') =>
     .filter((column) => column.show)
     .map((column) => column.key)
 
+it('adds My Tags beside the title in an older local layout and remembers an explicit hide', () => {
+  const old = buildSongsAreaDefaultColumns('default').filter((col) => col.key !== 'myTags')
+  const upgraded = normalizeSongColumns(old, 'default', true)
+  const column = upgraded[upgraded.findIndex((col) => col.key === 'title') + 1]
+  expect(column).toMatchObject({ key: 'myTags', show: true })
+  column.show = false
+  expect(
+    normalizeSongColumns(upgraded, 'default', true).find((col) => col.key === 'myTags')?.show
+  ).toBe(false)
+})
+
 describe('netease library default columns', () => {
   it('uses a slim default set and keeps other columns available but hidden', () => {
     const columns = buildSongsAreaDefaultColumns('netease')

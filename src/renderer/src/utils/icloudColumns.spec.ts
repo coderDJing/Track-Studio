@@ -80,7 +80,8 @@ describe('shared song columns in iCloud', () => {
     const keys = buildSongsAreaDefaultColumns('default').map((column) => column.key)
     expect(keys).not.toContain('icloudStatus')
     expect(keys.indexOf('title')).toBe(keys.indexOf('waveformPreview') + 1)
-    expect(keys.indexOf('artist')).toBe(keys.indexOf('title') + 1)
+    expect(keys.indexOf('myTags')).toBe(keys.indexOf('title') + 1)
+    expect(keys.indexOf('artist')).toBe(keys.indexOf('myTags') + 1)
   })
   it('inserts a missing waveform preview column into saved cloud preferences without dropping cover or status', () => {
     const saved = normalizeIcloudColumns(null).filter((col) => col.key !== 'waveformPreview')

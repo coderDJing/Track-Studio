@@ -6,6 +6,9 @@ import { watch, PropType, computed, onUnmounted, ref as vRef, toRef } from 'vue'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../types/globals'
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
+import { useSongTagColumn } from './SongListRows/useSongTagColumn'
+import { showTagPanel } from '@renderer/composables/playerTags'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useVirtualRows } from './SongListRows/useVirtualRows'
@@ -333,6 +336,29 @@ const {
   externalScrollTop: externalScrollTopRef,
   externalViewportHeight: externalViewportHeightRef
 })
+
+const tagLabels = useSongTagColumn(
+  computed(() =>
+    props.visibleColumns.some((col) => col.key === 'myTags')
+      ? visibleSongsWithIndex.value.map((row) => row.song.filePath)
+      : []
+  ),
+  () => runtime.libraryTree.uuid
+)
+function editRowTags(event: MouseEvent, song: ISongInfo) {
+  if (shouldSuppressPointerAction(event)) return
+  if (event.ctrlKey || event.metaKey || event.shiftKey) {
+    emit('song-click', event, song)
+    return
+  }
+  if (
+    props.selectedSongFilePaths.length !== 1 ||
+    !props.selectedSongFilePaths.includes(getRowKey(song))
+  )
+    emit('song-click', event, song)
+  runtime.focusArea = 'songsArea'
+  showTagPanel(true)
+}
 
 useSongColumnReorderAnimation(rowsRoot, toRef(props, 'visibleColumns'))
 
@@ -821,6 +847,34 @@ onUnmounted(() => {
                       @error="onImgError(item.song.filePath)"
                     />
                   </div>
+                </div>
+                <div
+                  v-else-if="col.key === 'myTags'"
+                  class="cell-title"
+                  :style="{ width: `var(--songs-col-myTags, ${col.width}px)` }"
+                >
+                  <bubbleBoxTrigger
+                    tag="button"
+                    type="button"
+                    class="song-tag-cell"
+                    :class="{ 'is-empty': tagLabels[item.song.filePath]?.length === 0 }"
+                    :title="tagLabels[item.song.filePath]?.join(' · ') || t('myTags.tagTrack')"
+                    :aria-label="
+                      t('myTags.editTrack') + ' · ' + (item.song.title || item.song.fileName)
+                    "
+                    @mousedown.stop
+                    @click.stop="editRowTags($event, item.song)"
+                    @dblclick.stop
+                  >
+                    {{
+                      tagLabels[item.song.filePath] === null
+                        ? t('myTags.loadFailed')
+                        : (tagLabels[item.song.filePath]?.join(' · ') ?? '…')
+                    }}
+                    <span v-if="tagLabels[item.song.filePath]?.length === 0">{{
+                      t('myTags.addToTrack')
+                    }}</span>
+                  </bubbleBoxTrigger>
                 </div>
                 <WaveformPreviewCell
                   v-else-if="col.key === 'waveformPreview'"

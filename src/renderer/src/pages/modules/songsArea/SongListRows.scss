@@ -277,3 +277,27 @@
   color: var(--danger, #c44848);
   border-color: var(--danger, #c44848);
 }
+
+.song-tag-cell {
+  display: block;
+  max-width: 100%;
+  min-width: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.song-tag-cell.is-empty {
+  opacity: 0.68;
+}
+.song-tag-cell:hover,
+.song-tag-cell:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

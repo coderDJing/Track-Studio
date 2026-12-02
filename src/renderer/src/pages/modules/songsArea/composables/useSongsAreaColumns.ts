@@ -3,6 +3,7 @@ import {
   createAuditionViewQueue,
   isDetachedAuditionQueue
 } from '@renderer/utils/playbackQueueSnapshot'
+import { useTagFilterMembership } from '@renderer/composables/useTagFilterMembership'
 import { sortSongColumns } from '@renderer/utils/songListColumnSort'
 import { filterSongColumns } from '@renderer/utils/songListColumnFilters'
 import { computed, ref, toRaw, watch, type ComputedRef, type ShallowRef } from 'vue'
@@ -113,6 +114,12 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     playing.playingSongListData = getViewPlaybackQueue()
   }
 
+  const tagMembership = useTagFilterMembership(
+    () => originalSongInfoArr.value,
+    () => [...columnData.value, ...(params.savedFilterColumns?.value ?? [])],
+    () => runtime.libraryTree.uuid
+  )
+  watch(tagMembership, applyChangedSettings)
   function applyChangedSettings() {
     applyFiltersAndSorting()
     const visible = new Set(songsAreaState.songInfoArr.map(getSongSelectionKey))
@@ -145,6 +152,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     const keyStyle = runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
     const columnFilterOptions: Parameters<typeof filterSongColumns>[2] = {
       keyStyle,
+      tagMembership: tagMembership.value,
       curatedArtists: runtime.curatedArtistFavorites
     }
     let filtered = [...originalSongInfoArr.value]
@@ -399,7 +407,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   // --- 列头排序点击 ---
   const colMenuClick = (col: ISongsAreaColumn) => {
     if (columnMode.value === 'mixtape') return
-    if (col.key === 'cover' || col.key === 'waveformPreview') return
+    if (col.key === 'cover' || col.key === 'waveformPreview' || col.key === 'myTags') return
     if (col.key === 'index' && !isDefaultLikeColumnMode(columnMode.value)) return
 
     const newColumnData = columnData.value.map((item) => {

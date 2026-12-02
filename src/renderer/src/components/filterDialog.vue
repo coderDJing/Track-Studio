@@ -65,21 +65,24 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
       :style="{
         width: '420px',
         minHeight: rangeMode ? '340px' : '240px',
+        maxHeight: props.type === 'tags' ? '85vh' : undefined,
         display: 'flex',
         flexDirection: 'column'
       }"
     >
       <div class="dialog-title dialog-header">
         <span>{{
-          props.type === 'text'
-            ? t('filters.filterByText')
-            : props.type === 'duration'
-              ? t('filters.filterByDuration')
-              : props.type === 'bpm'
-                ? t('filters.filterByBpm')
-                : props.type === 'date'
-                  ? t('filters.filterByDate')
-                  : props.numberTitle || t('filters.filterByNumber')
+          props.type === 'tags'
+            ? t('myTags.filterTitle')
+            : props.type === 'text'
+              ? t('filters.filterByText')
+              : props.type === 'duration'
+                ? t('filters.filterByDuration')
+                : props.type === 'bpm'
+                  ? t('filters.filterByBpm')
+                  : props.type === 'date'
+                    ? t('filters.filterByDate')
+                    : props.numberTitle || t('filters.filterByNumber')
         }}</span>
       </div>
       <SongColumnFilterFields
@@ -106,3 +109,9 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
     </div>
   </div>
 </template>
+
+<style scoped>
+:deep(.dialog-footer .button) {
+  white-space: nowrap;
+}
+</style>

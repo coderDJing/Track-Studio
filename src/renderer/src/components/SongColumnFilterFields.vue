@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
+import TagFilterPicker from './TagFilterPicker.vue'
+import { parseTagFilter } from '@renderer/utils/tagFilter'
 import DateTimePicker from '@renderer/components/DateTimePicker.vue'
 import { normalizeFilterDate, resolveFilterDateBounds } from '@shared/songAddedAt'
 import type {
@@ -140,6 +142,7 @@ function getPayload(): ColumnFieldPayload {
     (props.type === 'bpm' || props.type === 'number') && op.value === 'between'
       ? resolveNumberBounds(numberValue.value, numberValueTo.value)
       : undefined
+  if (props.type === 'tags') return { type: 'tags', tags: parseTagFilter(text.value) }
   return props.type === 'text'
     ? ({
         type: 'text',
@@ -210,7 +213,12 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
 
 <template>
   <div ref="root">
-    <template v-if="props.type === 'text'">
+    <TagFilterPicker
+      v-if="props.type === 'tags'"
+      :selected="parseTagFilter(text)"
+      @change="(tags) => (text = JSON.stringify(tags))"
+    />
+    <template v-else-if="props.type === 'text'">
       <div class="filter-field">
         <div class="filter-label">{{ t('filters.includeKeyword') }}</div>
         <input

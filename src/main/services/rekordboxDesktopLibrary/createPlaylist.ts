@@ -2,6 +2,10 @@ import fs from 'fs-extra'
 import path from 'path'
 import store from '../../store'
 import { resolveLibraryPath } from '../../utils'
+import { getLibraryDb } from '../../libraryDb'
+import { log } from '../../log'
+import { finishRekordboxStorageWrite } from './storedAudio'
+import { tagsForPlaylistWrite, rememberWrittenTagIds } from '../playerTags'
 import { readTrackMetadata } from '../metadataEditor'
 import { scanSongListOffMainThread } from '../songListScanWorker'
 import { loadSharedSongHotCueDefinition } from '../sharedSongHotCues'
@@ -506,6 +510,11 @@ export async function createRekordboxDesktopPlaylist(
   })
 
   try {
+    const libraryDb = getLibraryDb()
+    const tagChanges = await tagsForPlaylistWrite(
+      sourceTracks.map((t) => t.sourcePath),
+      probe.dbPath
+    )
     const helperCommand = target.mode === 'append' ? 'append-playlist' : 'create-playlist'
     const payload = await runRekordboxDesktopHelper<
       RekordboxDesktopHelperCreatePlaylistPayload,
@@ -525,7 +534,10 @@ export async function createRekordboxDesktopPlaylist(
         ...(target.mode === 'append'
           ? { playlistId: target.playlistId }
           : { playlistName: target.playlistName, parentId: target.parentId }),
-        tracks: sourceTracks.map((track) => buildHelperTrackPayload(track))
+        tracks: sourceTracks.map((track) => ({
+          ...buildHelperTrackPayload(track),
+          myTags: tagChanges.get(track.sourcePath)
+        }))
       },
       {
         onProgress: (progressPayload) => {
@@ -551,6 +563,14 @@ export async function createRekordboxDesktopPlaylist(
       }
     )
 
+    finishRekordboxStorageWrite(sourceTracks.map((track) => track.sourcePath))
+    if (payload.tagBindings?.length && libraryDb && libraryDb === getLibraryDb()) {
+      try {
+        rememberWrittenTagIds(libraryDb, probe.dbPath, payload.tagBindings)
+      } catch (error) {
+        log.error('[my-tags] could not save rekordbox tag IDs after write', error)
+      }
+    }
     const playlistId = Number(payload?.playlistId) || 0
     const fallbackPlaylistName =
       target.mode === 'append' ? target.playlistName : target.playlistName
@@ -584,6 +604,7 @@ export async function createRekordboxDesktopPlaylist(
           Math.max(0, sourceTracks.length - (Number(payload?.skippedDuplicateCount) || 0)),
         addedToCollectionCount: Number(payload?.addedToCollectionCount) || 0,
         reusedCollectionCount: Number(payload?.reusedCollectionCount) || 0,
+        tagWarnings: payload?.tagWarnings,
         skippedDuplicateCount: Number(payload?.skippedDuplicateCount) || 0
       }
     }
