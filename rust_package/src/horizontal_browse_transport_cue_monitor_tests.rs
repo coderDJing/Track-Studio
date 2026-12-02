@@ -68,6 +68,8 @@ fn session_marks_only_sustained_program_audio_and_remembers_ejected_tracks() {
       playing: false,
       playback_rate: 1.0,
       master_tempo_enabled: true,
+      pitch_semitones: None,
+      audition_original_key: None,
     },
   );
   assert_eq!(
@@ -181,6 +183,8 @@ fn cue_monitor_survives_track_change_and_clears_when_deck_is_empty() {
       playing: false,
       playback_rate: 1.0,
       master_tempo_enabled: true,
+      pitch_semitones: None,
+      audition_original_key: None,
     },
   );
   assert!(engine.deck(DeckId::Top).cue_monitor_enabled);
@@ -203,6 +207,8 @@ fn cue_monitor_survives_track_change_and_clears_when_deck_is_empty() {
       playing: false,
       playback_rate: 1.0,
       master_tempo_enabled: true,
+      pitch_semitones: None,
+      audition_original_key: None,
     },
   );
   assert!(!engine.deck(DeckId::Top).cue_monitor_enabled);

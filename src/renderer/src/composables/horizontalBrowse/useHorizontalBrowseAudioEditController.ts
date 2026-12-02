@@ -1,6 +1,7 @@
 import { registerExternalOpenEditGuard } from '@renderer/utils/externalPlaylist'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { computed, onMounted, onUnmounted, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { formatPitchOffset, getTransposedKey } from '@shared/keyDisplay'
 import { v4 as uuidV4 } from 'uuid'
 import type { ISongInfo } from 'src/types/globals'
 import { t } from '@renderer/utils/translate'
@@ -38,7 +39,7 @@ type UseHorizontalBrowseAudioEditControllerParams = {
   nativePause: () => void | Promise<void>
   nativeReleaseFile: () => void | Promise<void>
   nativePlayToggle: () => void
-  reloadCurrentSong: () => void | Promise<void>
+  reloadCurrentSong: (outputKey?: string) => void | Promise<void>
   onPlayheadSeek?: (seconds: number) => void
   resolveCuePointSec?: () => number | null
   resolveLoopRange?: () => AudioEditLoopRange | null
@@ -99,6 +100,11 @@ export const useHorizontalBrowseAudioEditController = (
     () => params.isEditMode.value && subMode.value === 'audio' && writable.value
   )
   const enabled = computed(() => params.isEditMode.value && writable.value)
+  const auditionOriginalKey = ref(false)
+  const sourceSnapshot = ref<{ path: string; key: string; writtenPitch: number } | null>(null)
+  const sourceKey = computed(
+    () => sourceSnapshot.value?.key ?? String(params.song.value?.key || '')
+  )
   const filePath = computed(() => String(params.song.value?.filePath || ''))
 
   const releaseSourceSession = (sessionId: string) => {
@@ -111,10 +117,13 @@ export const useHorizontalBrowseAudioEditController = (
   watch(
     filePath,
     (nextFilePath) => {
-      if (sourceSessionFilePath && !sameRendererFilePath(sourceSessionFilePath, nextFilePath)) {
+      if (nextFilePath && sameRendererFilePath(sourceSessionFilePath, nextFilePath)) return
+      if (sourceSessionFilePath) {
         releaseSourceSession(sourceSessionId)
         sourceSessionId = uuidV4()
       }
+      sourceSnapshot.value = null
+      auditionOriginalKey.value = false
       sourceSessionFilePath = nextFilePath
     },
     { immediate: true }
@@ -178,14 +187,23 @@ export const useHorizontalBrowseAudioEditController = (
     if (!params.isEditMode.value) return song
     return {
       ...song,
+      key: sourceKey.value,
       songStructure: session.songStructure.value ?? song.songStructure
     }
   })
   const isDirty = computed(() => session.isDirty.value || gridDirty.value)
-  const canSave = computed(() => session.hasEdits.value || session.isDirty.value || gridDirty.value)
+  const canSave = computed(
+    () =>
+      session.pitchSemitones.value !== 0 ||
+      session.hasEdits.value ||
+      session.isDirty.value ||
+      gridDirty.value
+  )
 
   const playback = useHorizontalBrowseAudioEditPlayback({
     filePath,
+    decodeFilePath: computed(() => sourceSnapshot.value?.path || filePath.value),
+    pitchSemitones: computed(() => (auditionOriginalKey.value ? 0 : session.pitchSemitones.value)),
     clips: session.clips,
     enabled
   })
@@ -465,6 +483,7 @@ export const useHorizontalBrowseAudioEditController = (
     target: 'overwrite' | 'new-version'
     format: 'original' | 'wav'
   }) => {
+    if (saving.value) return false
     const song = params.song.value
     if (!song?.filePath || !session.clips.value.length) {
       saveOpen.value = false
@@ -494,6 +513,8 @@ export const useHorizontalBrowseAudioEditController = (
           sessionId: sourceSessionId,
           identityTimeline: !session.hasEdits.value,
           sourceFilePath: song.filePath,
+          pitchSemitones: session.pitchSemitones.value,
+          sourceKey: sourceKey.value,
           listRoot,
           songListUUID: songListUUID.value,
           target: payload.target,
@@ -510,7 +531,14 @@ export const useHorizontalBrowseAudioEditController = (
             String(item.filePath || '')
           )
         })
-      )) as { outputFilePath?: string } | null
+      )) as { outputFilePath?: string; originalSnapshotPath?: string; outputKey?: string } | null
+      if (result?.originalSnapshotPath) {
+        sourceSnapshot.value = {
+          path: result.originalSnapshotPath,
+          key: sourceKey.value,
+          writtenPitch: session.pitchSemitones.value
+        }
+      }
       destPath = String(result?.outputFilePath || song.filePath)
       await persistDisplayGridToFile(destPath)
       writePlaybackRangePercentsFromSession()
@@ -540,7 +568,7 @@ export const useHorizontalBrowseAudioEditController = (
       session.markCheckpoint()
       gridDirty.value = false
       if (releasedNative) {
-        await params.reloadCurrentSong()
+        await params.reloadCurrentSong(result?.outputKey)
       }
       succeeded = true
     } catch (error) {
@@ -568,7 +596,7 @@ export const useHorizontalBrowseAudioEditController = (
 
   const requestSave = () => {
     if (!writable.value || saving.value || playback.playing.value || !canSave.value) return
-    if (session.hasEdits.value || session.isDirty.value) {
+    if (session.pitchSemitones.value !== 0 || session.hasEdits.value || session.isDirty.value) {
       if (playback.preparing.value || !playback.ready.value) return
       saveOpen.value = true
       return
@@ -589,6 +617,8 @@ export const useHorizontalBrowseAudioEditController = (
 
   const endEditSession = () => {
     void playback.pause()
+    sourceSnapshot.value = null
+    auditionOriginalKey.value = false
     session.resetForSong()
     ownedPlayheadSec.value = Math.max(0, Number(params.nativeSeconds.value) || 0)
     saveError.value = ''
@@ -779,6 +809,22 @@ export const useHorizontalBrowseAudioEditController = (
     writable,
     audioToolsVisible,
     enabled,
+    sourceKey,
+    auditionOriginalKey,
+    pitchSaveSummary: computed(() => {
+      const shift = session.pitchSemitones.value
+      if (!shift && !sourceSnapshot.value?.writtenPitch) return ''
+      const style = runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
+      const from = getTransposedKey(sourceKey.value, 0, style)
+      if (!shift)
+        return from ? t('audioEdit.pitchRestoreKnown', { from }) : t('audioEdit.pitchRestore')
+      const to = getTransposedKey(sourceKey.value, shift, style)
+      return t(from && to ? 'audioEdit.pitchSaveKnown' : 'audioEdit.pitchSaveUnknown', {
+        from,
+        to,
+        amount: formatPitchOffset(shift)
+      })
+    }),
     saveOpen,
     leaveOpen,
     saving,

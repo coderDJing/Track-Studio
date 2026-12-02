@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, provide } from 'vue'
+import { computed, inject, onMounted, onUnmounted, provide, reactive, ref } from 'vue'
 import { cueShiftKey, useCueShift } from '@renderer/composables/horizontalBrowse/useCueShift'
 import CueShiftToolbar from './CueShiftToolbar.vue'
 import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
@@ -8,6 +8,8 @@ import HorizontalBrowseCuePanels from '@renderer/components/HorizontalBrowseCueP
 import HorizontalBrowseDeckDetailLane from '@renderer/components/HorizontalBrowseDeckDetailLane.vue'
 import HorizontalBrowseDeckOverviewSection from '@renderer/components/HorizontalBrowseDeckOverviewSection.vue'
 import HorizontalBrowseEditSubModeSwitch from '@renderer/components/HorizontalBrowseEditSubModeSwitch.vue'
+import HorizontalBrowsePitchControl from '@renderer/components/HorizontalBrowsePitchControl.vue'
+import { horizontalBrowsePitchKey } from '@renderer/composables/horizontalBrowse/useHorizontalBrowsePitch'
 import HorizontalBrowseNextTrack from '@renderer/components/HorizontalBrowseNextTrack.vue'
 import {
   HORIZONTAL_BROWSE_DETAIL_MAX_ZOOM,
@@ -36,6 +38,7 @@ const props = defineProps<{
 const model = props.model
 const shift = useCueShift(model)
 provide(cueShiftKey, shift)
+const pitchControls = inject(horizontalBrowsePitchKey, null)
 const topOverviewRegions = [1, 2, 3]
 const bottomOverviewRegions = [6, 7, 8]
 const topDetailRef = ref<HorizontalBrowseDeckDetailLaneExpose | null>(null)
@@ -251,6 +254,9 @@ onUnmounted(() => {
         (target, actionMode) => model.openDeckMoveDialog('top', target, actionMode)
       "
     >
+      <template v-if="model.isEditMode.value && pitchControls" #header-action>
+        <HorizontalBrowsePitchControl deck="top" edit-header />
+      </template>
       <template v-if="!model.isEditMode.value" #next-track>
         <HorizontalBrowseNextTrack
           v-model:active-deck="nextTrackDeck"

@@ -142,6 +142,19 @@ pub fn horizontal_browse_transport_set_master_tempo_enabled(
 }
 
 #[napi]
+pub fn horizontal_browse_transport_set_pitch(
+  deck: String,
+  file_path: String,
+  semitones: i32,
+  original: bool,
+) -> napi::Result<HorizontalBrowseTransportSnapshot> {
+  let deck_id = parse_deck_id(&deck)?;
+  let mut guard = engine().lock();
+  guard.set_pitch(deck_id, &file_path, semitones, original);
+  Ok(guard.snapshot(guard.last_now_ms))
+}
+
+#[napi]
 pub fn horizontal_browse_transport_set_beat_grid(
   deck: String,
   now_ms: Option<f64>,
@@ -527,6 +540,26 @@ pub fn horizontal_browse_transport_visualizer_snapshot(
 pub fn horizontal_browse_transport_drain_decode_diagnostics(
 ) -> Vec<HorizontalBrowseTransportDecodeDiagnostic> {
   drain_decode_diagnostics()
+}
+
+#[napi]
+pub async fn render_audio_edit_pitch(
+  pcm: napi::bindgen_prelude::Float32Array,
+  sample_rate: u32,
+  channels: u32,
+  semitones: i32,
+) -> napi::Result<napi::bindgen_prelude::Float32Array> {
+  let result = napi::tokio::task::spawn_blocking(move || {
+    horizontal_browse_transport_r3_stretch::render_pitch(
+      pcm.as_ref(),
+      channels,
+      sample_rate,
+      semitones,
+    )
+  })
+  .await
+  .map_err(|e| napi::Error::from_reason(e.to_string()))??;
+  Ok(result.into())
 }
 
 #[napi]

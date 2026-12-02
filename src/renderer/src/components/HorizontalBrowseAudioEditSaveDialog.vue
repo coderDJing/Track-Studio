@@ -10,6 +10,7 @@ import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 
 const props = defineProps<{
+  pitchSummary: string
   originalTitle: string
   originalFormat: string
   versionPreviewName: string
@@ -108,6 +109,7 @@ onUnmounted(() => {
       </div>
       <div class="audio-edit-save">
         <div class="audio-edit-save__song">{{ originalTitle }}</div>
+        <p v-if="pitchSummary" class="audio-edit-save__pitch">{{ pitchSummary }}</p>
         <div class="audio-edit-save__label">{{ tLabel('audioEdit.saveTarget') }}</div>
         <singleRadioGroup
           v-model="target"
@@ -172,6 +174,14 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   color: var(--text);
+}
+
+.audio-edit-save__pitch {
+  margin: 0;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-elev);
+  color: var(--text);
+  padding: 8px 10px;
 }
 
 .audio-edit-save__label {

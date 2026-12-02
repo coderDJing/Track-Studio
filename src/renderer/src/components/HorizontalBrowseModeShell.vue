@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import HorizontalBrowseDeckControlRow from '@renderer/components/HorizontalBrowseDeckControlRow.vue'
 import HorizontalBrowseEditDeckControls from '@renderer/components/HorizontalBrowseEditDeckControls.vue'
+import { provideHorizontalBrowsePitch } from '@renderer/composables/horizontalBrowse/useHorizontalBrowsePitch'
 import HorizontalBrowseAudioEditChrome from '@renderer/components/HorizontalBrowseAudioEditChrome.vue'
 import HorizontalBrowseDeckMoveDialog from '@renderer/components/HorizontalBrowseDeckMoveDialog.vue'
 import HorizontalBrowseFaderPanel from '@renderer/components/HorizontalBrowseFaderPanel.vue'
@@ -560,6 +561,14 @@ const {
   resolveCuePointSec: () => topDeckCuePointSeconds.value,
   resolveLoopRange: () => resolveDeckLoopRange('top')
 })
+provideHorizontalBrowsePitch({
+  edit: audioEdit,
+  editMode: isEditMode,
+  song: resolveDeckSong,
+  rate: resolveDeckPlaybackRateForTransport,
+  locked: isDeckMasterTempoEnabled,
+  send: nativeTransport.setPitch
+})
 const handleTopDeckEjectSong = () => {
   if (isEditMode.value) {
     audioEdit.handleContextChange(() => handleDeckEjectSong('top'))
@@ -1058,6 +1067,7 @@ onUnmounted(() => {
     <HorizontalBrowseAudioEditChrome
       v-if="isEditMode"
       :save-open="audioEdit.saveOpen.value"
+      :pitch-summary="audioEdit.pitchSaveSummary.value"
       :leave-open="audioEdit.leaveOpen.value"
       :original-title="String(topDeckSong?.title || topDeckSong?.fileName || '')"
       :original-format="audioEdit.originalFormat.value"

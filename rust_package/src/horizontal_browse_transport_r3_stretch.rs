@@ -8,6 +8,22 @@ unsafe extern "C" {
     tempo: f64,
     mode: u32,
   ) -> *mut c_void;
+  fn frkb_r3_stretch_create_pitched(
+    channels: u32,
+    sample_rate: u32,
+    tempo: f64,
+    mode: u32,
+    pitch: f64,
+  ) -> *mut c_void;
+  fn frkb_r3_stretch_set_pitch(handle: *mut c_void, pitch: f64);
+  fn frkb_render_pitch(
+    input: *const f32,
+    frames: u32,
+    channels: u32,
+    sample_rate: u32,
+    pitch: f64,
+    output: *mut f32,
+  ) -> i32;
   fn frkb_r3_stretch_destroy(handle: *mut c_void);
   fn frkb_r3_stretch_reset(handle: *mut c_void, tempo: f64);
   fn frkb_r3_stretch_engine_version(handle: *mut c_void) -> i32;
@@ -52,6 +68,15 @@ impl R3MasterTempoProcessor {
       return None;
     }
     Some(Self(handle))
+  }
+
+  pub(super) fn pitched(channels: u32, sample_rate: u32, tempo: f64, pitch: f64) -> Option<Self> {
+    let handle = unsafe { frkb_r3_stretch_create_pitched(channels, sample_rate, tempo, 3, pitch) };
+    (!handle.is_null()).then(|| Self(handle))
+  }
+
+  pub(super) fn set_pitch(&mut self, pitch: f64) {
+    unsafe { frkb_r3_stretch_set_pitch(self.0, pitch) }
   }
 
   pub(super) fn engine_version(&self) -> i32 {
@@ -108,6 +133,41 @@ impl Drop for R3MasterTempoProcessor {
   }
 }
 
+pub(super) fn render_pitch(
+  input: &[f32],
+  channels: u32,
+  sample_rate: u32,
+  semitones: i32,
+) -> napi::Result<Vec<f32>> {
+  if channels == 0
+    || sample_rate == 0
+    || !(-12..=12).contains(&semitones)
+    || input.is_empty()
+    || input.len() % channels as usize != 0
+  {
+    return Err(napi::Error::from_reason("Invalid pitch render input"));
+  }
+  let frames = u32::try_from(input.len() / channels as usize)
+    .map_err(|_| napi::Error::from_reason("Pitch render is too long"))?;
+  let mut output = vec![0.0f32; frames as usize * channels.min(2) as usize];
+  let ok = unsafe {
+    frkb_render_pitch(
+      input.as_ptr(),
+      frames,
+      channels,
+      sample_rate,
+      2.0_f64.powf(semitones as f64 / 12.0),
+      output.as_mut_ptr(),
+    )
+  };
+  if ok == 0 {
+    return Err(napi::Error::from_reason(
+      "Rubber Band did not produce the complete pitch render",
+    ));
+  }
+  Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -126,7 +186,10 @@ mod tests {
     assert_eq!(r3_sw.engine_version(), 3);
     assert_eq!(faster.engine_version(), 2);
     assert_eq!(production.engine_version(), faster.engine_version());
-    assert_eq!(production.preferred_start_pad(), faster.preferred_start_pad());
+    assert_eq!(
+      production.preferred_start_pad(),
+      faster.preferred_start_pad()
+    );
     assert_eq!(production.start_delay(), faster.start_delay());
     assert!(R3MasterTempoProcessor::new_with_mode(2, 48_000, 1.02, 3).is_none());
   }

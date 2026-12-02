@@ -33,6 +33,8 @@ export type HorizontalBrowseTransportDeckInput = {
   playing: boolean
   playbackRate: number
   masterTempoEnabled: boolean
+  pitchSemitones?: number
+  auditionOriginalKey?: boolean
 }
 
 export type HorizontalBrowseTransportBeatGridInput = {

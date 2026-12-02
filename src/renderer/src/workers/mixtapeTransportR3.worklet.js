@@ -325,6 +325,7 @@
   }
 
   const MAX_BLOCK = 8192 // max frames fed to / retrieved from RB per call (scratch size)
+  const SEEK_FADE_FRAMES = 192
   const RING_CAPACITY = 1 << 16 // per-channel output ring buffer size (frames), power of two
   const BUFFER_TARGET = 4096 // frames to keep buffered ahead in the output ring
   const PUMP_BUDGET = 256 // max feed/drain cycles per process() call (render-deadline guard)
@@ -382,6 +383,9 @@
       this.ringRead = 0
       this.ringWrite = 0
       this.ringCount = 0
+      this.seekFade = []
+      this.fadeLength = 0
+      this.fadeOffset = 0
       this.framesSinceReport = 0
       this.port.onmessage = (e) => this.onMessage(e.data)
     }
@@ -425,8 +429,15 @@
           }
           break
         case 'seek': {
+          const count = this.playing ? Math.min(SEEK_FADE_FRAMES, this.ringCount) : 0
+          for (let ch = 0; ch < this.channels; ch++) {
+            for (let i = 0; i < count; i++) {
+              this.seekFade[ch][i] = this.ring[ch][(this.ringRead + i) % RING_CAPACITY]
+            }
+          }
           const frame = Math.max(0, Math.round((msg.seconds || 0) * this.sourceSampleRate))
           this.resetTransport(Math.min(frame, this.sourceLen))
+          this.fadeLength = count
           if (this.playing) this.preroll()
           break
         }
@@ -487,6 +498,7 @@
         rb.memWritePtr(this.inPtr + ch * 4, ip)
         rb.memWritePtr(this.outPtr + ch * 4, op)
         this.ring.push(new Float32Array(RING_CAPACITY))
+        this.seekFade[ch] = new Float32Array(SEEK_FADE_FRAMES)
       }
     }
     createState() {
@@ -526,6 +538,8 @@
     }
     /** Reset transport + stretcher to a clean start at `startFrame`. */
     resetTransport(startFrame) {
+      this.fadeLength = 0
+      this.fadeOffset = 0
       this.readPos = startFrame
       this.ringRead = 0
       this.ringWrite = 0
@@ -672,6 +686,18 @@
         dst.set(this.ring[ch].subarray(r, r + first), outputOffset)
         if (second > 0) dst.set(this.ring[ch].subarray(0, second), outputOffset + first)
       }
+      const fading = Math.min(n, this.fadeLength - this.fadeOffset)
+      for (let ch = 0; fading > 0 && ch < this.channels; ch++) {
+        const dst = out[ch]
+        if (!dst) continue
+        for (let i = 0; i < fading; i++) {
+          const index = this.fadeOffset + i
+          const old = this.seekFade[ch][index]
+          dst[outputOffset + i] =
+            old + (dst[outputOffset + i] - old) * ((index + 1) / this.fadeLength)
+        }
+      }
+      this.fadeOffset += fading
       this.ringRead = (r + n) % cap
       this.ringCount -= n
     }

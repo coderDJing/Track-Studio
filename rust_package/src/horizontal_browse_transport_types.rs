@@ -63,6 +63,8 @@ pub struct HorizontalBrowseTransportDeckInput {
   pub playing: bool,
   pub playback_rate: f64,
   pub master_tempo_enabled: bool,
+  pub pitch_semitones: Option<i32>,
+  pub audition_original_key: Option<bool>,
 }
 
 #[napi(object)]

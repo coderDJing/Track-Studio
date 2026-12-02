@@ -65,6 +65,12 @@ type RustHorizontalBrowseTransportBinding = {
     nowMs: number,
     enabled: boolean
   ) => HorizontalBrowseTransportSnapshot
+  horizontalBrowseTransportSetPitch?: (
+    deck: HorizontalBrowseDeckKey,
+    filePath: string,
+    semitones: number,
+    original: boolean
+  ) => HorizontalBrowseTransportSnapshot
   horizontalBrowseTransportSetBeatGrid?: (
     deck: HorizontalBrowseDeckKey,
     nowMs: number | undefined,
@@ -217,6 +223,9 @@ export const horizontalBrowseTransportBridge = {
   },
   setMasterTempoEnabled(deck: HorizontalBrowseDeckKey, nowMs: number, enabled: boolean) {
     return requireFn('horizontalBrowseTransportSetMasterTempoEnabled')(deck, nowMs, enabled)
+  },
+  setPitch(deck: HorizontalBrowseDeckKey, filePath: string, semitones: number, original: boolean) {
+    return requireFn('horizontalBrowseTransportSetPitch')(deck, filePath, semitones, original)
   },
   setBeatGrid(
     deck: HorizontalBrowseDeckKey,

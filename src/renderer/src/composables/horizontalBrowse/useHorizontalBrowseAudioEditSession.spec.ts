@@ -52,6 +52,27 @@ describe('useHorizontalBrowseAudioEditSession', () => {
     expect(session.memoryCues.value[0].loopEndSec).toBe(10)
   })
 
+  it('checkpoints pitch-only edits and restores their pitch on undo, redo and discard', () => {
+    const { session, playheadSec } = createSession()
+    playheadSec.value = 4
+    session.setPitchSemitones(-1)
+    expect(session.hasEdits.value).toBe(false)
+    expect(session.isDirty.value).toBe(true)
+    expect(session.undo()).toBe(true)
+    expect(session.pitchSemitones.value).toBe(0)
+    expect(session.isDirty.value).toBe(false)
+    expect(session.redo()).toBe(true)
+    session.markCheckpoint()
+    session.setPitchSemitones(0)
+    expect(session.isDirty.value).toBe(true)
+    session.discardToCheckpoint()
+    expect(session.pitchSemitones.value).toBe(-1)
+    expect(session.isDirty.value).toBe(false)
+    expect(session.planDurationSec.value).toBe(10)
+    session.resetForSong()
+    expect(session.pitchSemitones.value).toBe(0)
+  })
+
   it('keeps snapped bounds in the repeated clip occurrence under the playhead', () => {
     const { playheadSec, session } = createSession()
     playheadSec.value = 1

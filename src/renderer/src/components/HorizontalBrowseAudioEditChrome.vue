@@ -5,6 +5,7 @@ import HorizontalBrowseAudioEditLeaveDialog from '@renderer/components/Horizonta
 defineProps<{
   saveOpen: boolean
   leaveOpen: boolean
+  pitchSummary: string
   originalTitle: string
   originalFormat: string
   versionPreviewName: string
@@ -26,6 +27,7 @@ const emit = defineEmits<{
 <template>
   <HorizontalBrowseAudioEditSaveDialog
     v-if="saveOpen"
+    :pitch-summary="pitchSummary"
     :original-title="originalTitle"
     :original-format="originalFormat"
     :version-preview-name="versionPreviewName"

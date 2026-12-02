@@ -173,6 +173,9 @@ const compact = computed(() => layout.value !== 'expanded')
         @toggle-master="emit('toggle-master')"
         @eject-song="emit('eject-song')"
       >
+        <template v-if="$slots['header-action']" #header-action>
+          <slot name="header-action" />
+        </template>
         <template v-if="compact" #tempo-control>
           <div class="deck-tempo-control">
             <span>{{ t('columns.bpm') }}</span>

@@ -21,10 +21,18 @@ const resolveSequenceFrames = (buffer: AudioBuffer, sequence: TransportPlaybackS
 export const createTransportPlanBuffer = (
   audioCtx: Pick<BaseAudioContext, 'createBuffer'>,
   buffer: AudioBuffer,
-  sequence?: TransportPlaybackSequence
+  sequence?: TransportPlaybackSequence,
+  includeSingleClip = false
 ) => {
-  if (!sequence || sequence.segments.length <= 1) return buffer
+  if (!sequence?.segments.length || (!includeSingleClip && sequence.segments.length === 1))
+    return buffer
   const segments = resolveSequenceFrames(buffer, sequence)
+  if (
+    segments.length === 1 &&
+    segments[0].startFrame === 0 &&
+    segments[0].endFrame === buffer.length
+  )
+    return buffer
   const frameCount = segments.reduce(
     (total, segment) => total + segment.endFrame - segment.startFrame,
     0

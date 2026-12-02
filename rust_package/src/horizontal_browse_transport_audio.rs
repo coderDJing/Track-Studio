@@ -1,5 +1,5 @@
 use super::horizontal_browse_transport_r3_stretch::R3MasterTempoProcessor;
-use super::DeckState;
+use super::{DeckId, DeckState, HorizontalBrowseTransportEngine};
 
 const MIN_RATE: f64 = 0.25;
 const MAX_RATE: f64 = 4.0;
@@ -7,14 +7,62 @@ const SCRUB_MIN_RATE: f64 = 0.04;
 const SCRUB_MAX_RATE: f64 = 8.0;
 const SCRUB_RAMP_SEC: f64 = 0.006;
 const MASTER_TEMPO_PULL_FRAMES: usize = 4096;
+const PITCH_FADE_FRAMES: usize = 192;
 const BAND_LOW_SPLIT_HZ: f64 = 360.0;
 const BAND_HIGH_SPLIT_HZ: f64 = 2600.0;
 const BAND_REDUCED_GAIN: f32 = 0.12;
+
+impl HorizontalBrowseTransportEngine {
+  pub(super) fn set_master_tempo_enabled(&mut self, deck: DeckId, now_ms: f64, enabled: bool) {
+    self.mark_state_changed();
+    self.last_now_ms = now_ms;
+    self.sync_deck_to_now(deck, now_ms);
+    let was_master_tempo_active = should_use_master_tempo(self.deck(deck));
+    {
+      let target = self.deck_mut(deck);
+      target.master_tempo_enabled = enabled;
+    }
+    self.sync_master_tempo_state_after_change(deck, was_master_tempo_active, false);
+  }
+
+  pub(super) fn set_pitch(
+    &mut self,
+    deck: DeckId,
+    file_path: &str,
+    semitones: i32,
+    original: bool,
+  ) {
+    let target = self.deck(deck);
+    if file_path.is_empty()
+      || !crate::file_path_comparison::same_file_path(
+        target.file_path.as_deref().unwrap_or(""),
+        file_path,
+      )
+    {
+      return;
+    }
+    let semitones = semitones.clamp(-12, 12);
+    if target.pitch_semitones == semitones && target.audition_original_key == original {
+      return;
+    }
+    let was_active = should_use_master_tempo(target);
+    let target = self.deck_mut(deck);
+    target.pitch_semitones = semitones;
+    target.audition_original_key = original;
+    self.mark_state_changed();
+    self.sync_master_tempo_state_after_change(deck, was_active, false);
+  }
+}
 
 pub(super) struct DeckMasterTempoState {
   processor: Option<R3MasterTempoProcessor>,
   channels: usize,
   processor_sample_rate: u32,
+  pitched: bool,
+  previous_sample: (f32, f32),
+  fade_tail: [(f32, f32); PITCH_FADE_FRAMES],
+  fade_left: usize,
+  pitch_scale: f64,
   source_frame_cursor: f64,
   playhead_source_frame: f64,
   output_buffer: Vec<f32>,
@@ -30,6 +78,11 @@ impl Default for DeckMasterTempoState {
       processor: None,
       channels: 2,
       processor_sample_rate: 0,
+      pitched: false,
+      previous_sample: (0.0, 0.0),
+      fade_tail: [(0.0, 0.0); PITCH_FADE_FRAMES],
+      fade_left: 0,
+      pitch_scale: 1.0,
       source_frame_cursor: 0.0,
       playhead_source_frame: 0.0,
       output_buffer: Vec::new(),
@@ -70,15 +123,27 @@ fn resolved_output_sample_rate(output_sample_rate: f64, source_sample_rate: u32)
 }
 
 pub(super) fn should_use_master_tempo(target: &DeckState) -> bool {
-  if !target.master_tempo_enabled
-    || target.pcm_data.is_empty()
-    || target.sample_rate == 0
-    || target.channels == 0
-  {
+  if target.pcm_data.is_empty() || target.sample_rate == 0 || target.channels == 0 {
     return false;
   }
   // 已经在拉伸时划过原速不要关掉处理器，避免 BPM 拖动经过 1.0 时咔一声。
-  (target.playback_rate - 1.0).abs() > 0.0001 || target.master_tempo_state.processor.is_some()
+  target.pitch_semitones != 0
+    || target.audition_original_key
+    || (target.master_tempo_enabled
+      && ((target.playback_rate - 1.0).abs() > 0.0001
+        || target.master_tempo_state.processor.is_some()))
+}
+
+fn pitch_scale(target: &DeckState) -> f64 {
+  if target.audition_original_key {
+    return 1.0;
+  }
+  let base = if target.master_tempo_enabled {
+    1.0
+  } else {
+    clamp_rate(target.playback_rate)
+  };
+  base * 2.0_f64.powf(target.pitch_semitones as f64 / 12.0)
 }
 
 fn configure_processor(target: &mut DeckState, output_sample_rate: f64) {
@@ -89,11 +154,16 @@ fn configure_processor(target: &mut DeckState, output_sample_rate: f64) {
     return;
   }
   let processor_sample_rate = resolved_output_sample_rate(output_sample_rate, target.sample_rate);
-  let processor = R3MasterTempoProcessor::new(
-    channels as u32,
-    processor_sample_rate,
-    clamp_rate(target.playback_rate),
-  );
+  let pitched = target.pitch_semitones != 0 || target.audition_original_key;
+  let tempo = clamp_rate(target.playback_rate);
+  let scale = pitch_scale(target);
+  let processor = if pitched {
+    R3MasterTempoProcessor::pitched(channels as u32, processor_sample_rate, tempo, scale)
+  } else {
+    R3MasterTempoProcessor::new(channels as u32, processor_sample_rate, tempo)
+  };
+  target.master_tempo_state.pitched = pitched;
+  target.master_tempo_state.pitch_scale = scale;
   target.master_tempo_state.channels = channels;
   target.master_tempo_state.processor_sample_rate = processor_sample_rate;
   target.master_tempo_state.processor = processor;
@@ -106,7 +176,36 @@ fn configure_processor(target: &mut DeckState, output_sample_rate: f64) {
     .resize(channels * MASTER_TEMPO_PULL_FRAMES, 0.0);
 }
 
+// Keep the already-rendered tail across a cue, loop or change of processor.
+pub(super) fn begin_pitch_fade(target: &mut DeckState) {
+  let state = &mut target.master_tempo_state;
+  if !target.playing
+    || (!state.pitched && target.pitch_semitones == 0 && !target.audition_original_key)
+    || state.fade_left == PITCH_FADE_FRAMES
+  {
+    return;
+  }
+  let channels = state.channels.max(1);
+  let mut last = state.previous_sample;
+  for (i, frame) in state.fade_tail.iter_mut().enumerate() {
+    let index = state.output_offset + i * channels;
+    if let Some(&left) = state.output_buffer.get(index) {
+      last = (
+        left,
+        state
+          .output_buffer
+          .get(index + channels - 1)
+          .copied()
+          .unwrap_or(left),
+      );
+    }
+    *frame = last;
+  }
+  state.fade_left = PITCH_FADE_FRAMES;
+}
+
 pub(super) fn reset_master_tempo_state(target: &mut DeckState) {
+  begin_pitch_fade(target);
   let audio_current_sec =
     super::HorizontalBrowseTransportEngine::timeline_sec_to_audio_sec(target, target.current_sec);
   target.master_tempo_state.source_frame_cursor =
@@ -122,6 +221,7 @@ pub(super) fn reset_master_tempo_state(target: &mut DeckState) {
 }
 
 pub(super) fn clear_master_tempo_state(target: &mut DeckState) {
+  target.master_tempo_state.pitched = false;
   target.master_tempo_state.processor = None;
   target.master_tempo_state.processor_sample_rate = 0;
   target.master_tempo_state.output_buffer.clear();
@@ -137,8 +237,14 @@ fn normalized_path(value: &Option<String>) -> &str {
 fn has_full_track_pcm(target: &DeckState) -> bool {
   let file_path = normalized_path(&target.file_path);
   !file_path.is_empty()
-    && crate::file_path_comparison::same_file_path(normalized_path(&target.loaded_file_path), file_path)
-    && crate::file_path_comparison::same_file_path(normalized_path(&target.fully_decoded_file_path), file_path)
+    && crate::file_path_comparison::same_file_path(
+      normalized_path(&target.loaded_file_path),
+      file_path,
+    )
+    && crate::file_path_comparison::same_file_path(
+      normalized_path(&target.fully_decoded_file_path),
+      file_path,
+    )
     && target.pcm_start_sec <= 0.0001
     && !target.pcm_data.is_empty()
     && target.sample_rate > 0
@@ -275,15 +381,13 @@ fn ensure_processor_configured(target: &mut DeckState, output_sample_rate: f64) 
   let channels = resolved_channels(target);
   let processor_sample_rate = resolved_output_sample_rate(output_sample_rate, target.sample_rate);
   let already_configured = target.master_tempo_state.processor.is_some()
+    && (target.pitch_semitones == 0 || target.master_tempo_state.pitched)
     && target.master_tempo_state.channels == channels
     && target.master_tempo_state.processor_sample_rate == processor_sample_rate;
-  if already_configured {
-    if let Some(processor) = target.master_tempo_state.processor.as_mut() {
-      processor.set_tempo(clamp_rate(target.playback_rate));
-    }
-    return;
+  if !already_configured {
+    reset_master_tempo_state(target);
+    configure_processor(target, output_sample_rate);
   }
-  configure_processor(target, output_sample_rate);
 }
 
 fn read_source_sample(
@@ -395,10 +499,15 @@ fn append_source_chunk(target: &mut DeckState, output_sample_rate: f64) -> bool 
 
 fn pull_processed_output(target: &mut DeckState) -> usize {
   let channels = target.master_tempo_state.channels.max(1);
+  let scale = pitch_scale(target);
   let Some(processor) = target.master_tempo_state.processor.as_mut() else {
     return 0;
   };
   processor.set_tempo(clamp_rate(target.playback_rate));
+  if scale != target.master_tempo_state.pitch_scale {
+    processor.set_pitch(scale);
+    target.master_tempo_state.pitch_scale = scale;
+  }
   let received = processor.retrieve_interleaved(
     target.master_tempo_state.staging_output.as_mut_slice(),
     MASTER_TEMPO_PULL_FRAMES,
@@ -672,8 +781,92 @@ pub(super) fn sample_deck(target: &mut DeckState, output_sample_rate: f64) -> (f
   if sample_silent_lead_in(target, output_sample_rate) {
     return (0.0, 0.0);
   }
-  if should_use_master_tempo(target) {
-    return sample_deck_master_tempo(target, output_sample_rate);
+  let mut sample = if should_use_master_tempo(target) {
+    sample_deck_master_tempo(target, output_sample_rate)
+  } else {
+    sample_deck_rate(target, output_sample_rate)
+  };
+  let state = &mut target.master_tempo_state;
+  if state.fade_left > 0 {
+    let index = PITCH_FADE_FRAMES - state.fade_left;
+    let old = state.fade_tail[index];
+    let mix = (index + 1) as f32 / PITCH_FADE_FRAMES as f32;
+    sample = (
+      old.0 + (sample.0 - old.0) * mix,
+      old.1 + (sample.1 - old.1) * mix,
+    );
+    state.fade_left -= 1;
   }
-  sample_deck_rate(target, output_sample_rate)
+  state.previous_sample = sample;
+  sample
+}
+
+#[cfg(test)]
+mod pitch_tests {
+  use super::*;
+  use std::sync::Arc;
+
+  fn install_tone(deck: &mut DeckState, path: &str, hz: f64) {
+    deck.file_path = Some(path.to_owned());
+    deck.loaded_file_path = deck.file_path.clone();
+    deck.fully_decoded_file_path = deck.file_path.clone();
+    deck.sample_rate = 48000;
+    deck.channels = 1;
+    deck.duration_sec = 12.0;
+    deck.playback_rate = 1.0;
+    deck.master_tempo_enabled = true;
+    deck.playing = true;
+    deck.pcm_data = Arc::new(
+      (0..576000)
+        .map(|i| (std::f64::consts::TAU * i as f64 * hz / 48000.0).sin() as f32 * 0.4)
+        .collect(),
+    );
+  }
+
+  fn assert_pitch(deck: &mut DeckState, expected: f64) {
+    // Omit the stretcher's short transition after a live ratio change.
+    for _ in 0..24000 {
+      sample_deck(deck, 48000.0);
+    }
+    let mut previous = 0.0;
+    let mut crossings = 0;
+    for _ in 0..48000 {
+      let sample = sample_deck(deck, 48000.0).0;
+      if sample > 0.0 && previous <= 0.0 {
+        crossings += 1;
+      }
+      previous = sample;
+    }
+    assert!(
+      (crossings as f64 - expected).abs() < 2.0,
+      "measured {crossings} Hz, expected {expected}"
+    );
+  }
+
+  #[test]
+  fn independent_deck_pitch_original_hold_rate_and_seek() {
+    if std::env::var_os("FRKB_R3_STRETCH_LIBRARY").is_none() {
+      return;
+    }
+    let mut engine = HorizontalBrowseTransportEngine::default();
+    engine.output_sample_rate = 48000;
+    install_tone(&mut engine.top, "a.wav", 440.0);
+    install_tone(&mut engine.bottom, "b.wav", 330.0);
+    engine.set_pitch(DeckId::Top, "a.wav", -1, false);
+    engine.set_pitch(DeckId::Bottom, "b.wav", 2, false);
+    engine.set_pitch(DeckId::Top, "unloaded.wav", 10, false);
+    assert_pitch(&mut engine.top, 415.305);
+    assert_pitch(&mut engine.bottom, 370.415);
+    assert!((engine.top.current_sec - 1.5).abs() < 0.001);
+    engine.seek(DeckId::Top, 0.0, 4.0);
+    assert_pitch(&mut engine.top, 415.305);
+    assert!((engine.top.current_sec - 5.5).abs() < 0.001);
+    engine.top.master_tempo_enabled = false;
+    engine.top.playback_rate = 1.1;
+    engine.set_pitch(DeckId::Top, "a.wav", -1, true);
+    assert_pitch(&mut engine.top, 440.0);
+    engine.set_pitch(DeckId::Top, "a.wav", -1, false);
+    assert_pitch(&mut engine.top, 415.305 * 1.1);
+    assert!((engine.top.current_sec - 8.8).abs() < 0.001);
+  }
 }

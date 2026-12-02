@@ -6,6 +6,8 @@ describe('buildAudioEditCommitIpcPayload', () => {
   it('从 Vue 响应式 Cue 生成可结构化克隆的保存参数', () => {
     const nested = reactive({ pioneer: true })
     const payload = buildAudioEditCommitIpcPayload({
+      sourceKey: 'Cm',
+      pitchSemitones: -1,
       sessionId: 'session-1',
       sourceFilePath: 'D:\\library\\track.wav',
       listRoot: 'D:\\library',
@@ -21,6 +23,7 @@ describe('buildAudioEditCommitIpcPayload', () => {
       orderedFilePaths: reactive(['D:\\library\\track.wav'])
     })
 
+    expect(payload).toMatchObject({ sourceKey: 'Cm', pitchSemitones: -1 })
     expect(() => structuredClone(payload)).not.toThrow()
     expect(payload.hotCues).toEqual([expect.objectContaining({ slot: 0, sec: 1.5 })])
     expect(payload.memoryCues).toEqual([expect.objectContaining({ sec: 4 })])

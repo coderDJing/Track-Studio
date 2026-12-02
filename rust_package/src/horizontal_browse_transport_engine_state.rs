@@ -649,6 +649,15 @@ impl HorizontalBrowseTransportEngine {
       let target = self.deck_mut(deck);
       if file_changed {
         target.program_play_seconds = 0.0;
+        target.master_tempo_state = Default::default();
+        target.pitch_semitones = 0;
+        target.audition_original_key = false;
+      }
+      if let Some(semitones) = payload.pitch_semitones {
+        target.pitch_semitones = semitones.clamp(-12, 12);
+      }
+      if let Some(original) = payload.audition_original_key {
+        target.audition_original_key = original;
       }
       target.file_path = payload.file_path;
       target.title = payload.title;
@@ -740,19 +749,6 @@ impl HorizontalBrowseTransportEngine {
     }
     self.sync_master_tempo_state_after_change(deck, was_master_tempo_active, false);
     self.recompute_distances();
-  }
-
-  pub(super) fn set_master_tempo_enabled(&mut self, deck: DeckId, now_ms: f64, enabled: bool) {
-    self.mark_state_changed();
-    self.last_now_ms = now_ms;
-    self.sync_deck_to_now(deck, now_ms);
-    let was_master_tempo_active =
-      horizontal_browse_transport_audio::should_use_master_tempo(self.deck(deck));
-    {
-      let target = self.deck_mut(deck);
-      target.master_tempo_enabled = enabled;
-    }
-    self.sync_master_tempo_state_after_change(deck, was_master_tempo_active, false);
   }
 
   pub(super) fn set_leader(&mut self, deck: Option<DeckId>) {

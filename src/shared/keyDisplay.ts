@@ -106,6 +106,28 @@ export const getKeyDisplayText = (keyText: string, style: KeyDisplayStyle): stri
   return normalized
 }
 
+export const MAX_PITCH_SEMITONES = 12
+
+export const normalizePitchSemitones = (value: number) =>
+  Number.isFinite(value)
+    ? Math.max(-MAX_PITCH_SEMITONES, Math.min(MAX_PITCH_SEMITONES, Math.round(value)))
+    : 0
+
+export const formatPitchOffset = (value: number) =>
+  value < 0 ? '−' + Math.abs(value) : value > 0 ? '+' + value : '0'
+
+export const getTransposedKey = (key: string, semitones: number, style: KeyDisplayStyle) => {
+  const original = normalizeCamelotKey(key)
+  if (!original || !Number.isFinite(semitones)) return ''
+  // Moving up one chromatic semitone advances seven positions on the Camelot wheel.
+  const index = Number.parseInt(original, 10) - 1 + 7 * Math.round(semitones)
+  const result = String((((index % 12) + 12) % 12) + 1) + original.slice(-1)
+  if (style === 'Camelot') return result
+  if (Math.round(semitones) % 12 === 0 && !CAMELOT_KEY_PATTERN.test(normalizeKeyText(key)))
+    return normalizeKeyText(key)
+  return Object.keys(KEY_TO_CAMELOT).find((name) => KEY_TO_CAMELOT[name] === result) || ''
+}
+
 export const getKeySortText = (keyText: string, style: KeyDisplayStyle): string => {
   const display = getKeyDisplayText(keyText, style)
   if (!display) return ''

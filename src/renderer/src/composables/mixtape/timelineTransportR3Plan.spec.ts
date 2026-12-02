@@ -57,6 +57,10 @@ describe('createTransportPlanBuffer', () => {
 
     const result = createTransportPlanBuffer(createTestContext(), buffer, sequence)
 
+    const single = { ...sequence, segments: sequence.segments.slice(1) }
+    const cropped = createTransportPlanBuffer(createTestContext(), buffer, single, true)
+    expect(Array.from(cropped.getChannelData(0))).toEqual([6, 7, 8])
+    expect(createTransportPlanBuffer(createTestContext(), buffer, single)).toBe(buffer)
     expect(result.length).toBe(6)
     expect(Array.from(result.getChannelData(0))).toEqual([1, 2, 3, 6, 7, 8])
     expect(Array.from(result.getChannelData(1))).toEqual([11, 12, 13, 16, 17, 18])

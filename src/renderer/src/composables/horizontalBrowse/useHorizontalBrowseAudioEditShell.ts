@@ -76,10 +76,10 @@ export const useHorizontalBrowseAudioEditShell = (
       })
     },
     nativePlayToggle: () => params.nativePlayToggle('top'),
-    reloadCurrentSong: async () => {
+    reloadCurrentSong: async (outputKey) => {
       const song = params.topDeckSong.value
       if (!song) return
-      await params.assignSongToDeck('top', { ...song })
+      await params.assignSongToDeck('top', { ...song, key: outputKey || song.key })
     },
     onPlayheadSeek: params.notifySeekIntent,
     resolveCuePointSec: params.resolveCuePointSec,

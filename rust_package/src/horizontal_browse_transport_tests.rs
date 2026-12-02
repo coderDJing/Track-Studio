@@ -410,6 +410,8 @@ fn external_same_file_state_does_not_rewind_playing_deck() {
       playing: true,
       playback_rate: 1.25,
       master_tempo_enabled: true,
+      pitch_semitones: None,
+      audition_original_key: None,
     },
   );
 

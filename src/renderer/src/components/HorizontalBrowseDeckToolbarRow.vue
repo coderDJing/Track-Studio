@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { inject } from 'vue'
+import HorizontalBrowsePitchControl from './HorizontalBrowsePitchControl.vue'
+import { horizontalBrowsePitchKey } from '@renderer/composables/horizontalBrowse/useHorizontalBrowsePitch'
 import HorizontalBrowseLoopControl from './HorizontalBrowseLoopControl.vue'
 import BeatGridMetronomeControls from '@renderer/components/BeatGridMetronomeControls.vue'
 import MixtapeBeatAlignGridAdjustToolbar from '@renderer/components/mixtapeBeatAlignGridAdjustToolbar.vue'
@@ -8,6 +11,8 @@ import { t } from '@renderer/utils/translate'
 import type { HorizontalBrowseDeckMoveTargetLibrary } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckMove'
 import type { LibraryTransferActionMode } from '@renderer/utils/libraryTransfer'
 import type { HorizontalBrowseTempoNudgeDirection } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckTempoNudge'
+
+const pitchControls = inject(horizontalBrowsePitchKey, null)
 
 const props = defineProps<{
   deck: 'top' | 'bottom'
@@ -231,6 +236,7 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
       class="overview__toolbar-actions"
     >
       <template v-if="!props.hideTransportActions">
+        <HorizontalBrowsePitchControl v-if="pitchControls" :deck="deck" />
         <div class="overview__toolbar-group overview__toolbar-group--actions">
           <bubbleBoxTrigger
             wrapper-tag="span"

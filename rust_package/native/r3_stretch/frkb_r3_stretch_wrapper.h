@@ -12,6 +12,9 @@ void* frkb_r3_stretch_create_with_mode(
     uint32_t sample_rate,
     double tempo,
     uint32_t mode);
+void* frkb_r3_stretch_create_pitched(uint32_t channels, uint32_t sample_rate, double tempo, uint32_t mode, double pitch);
+void frkb_r3_stretch_set_pitch(void* handle, double pitch);
+int32_t frkb_render_pitch(const float* input, uint32_t frames, uint32_t channels, uint32_t sample_rate, double pitch, float* output);
 void frkb_r3_stretch_destroy(void* handle);
 void frkb_r3_stretch_reset(void* handle, double tempo);
 int32_t frkb_r3_stretch_engine_version(void* handle);

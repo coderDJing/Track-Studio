@@ -9,6 +9,8 @@ import { buildAudioEditPlaybackSequence, type AudioEditClip } from '@shared/audi
 
 type UseHorizontalBrowseAudioEditPlaybackParams = {
   filePath: Ref<string>
+  decodeFilePath: Readonly<Ref<string>>
+  pitchSemitones: Readonly<Ref<number>>
   clips: Ref<AudioEditClip[]>
   enabled: Ref<boolean>
 }
@@ -65,20 +67,28 @@ export const useHorizontalBrowseAudioEditPlayback = (
   const playheadSec = ref(0)
   const sourceBuffer = ref<AudioBuffer | null>(null)
   let audioCtx: AudioContext | null = null
-  let playable: TransportPlayableSource | null = null
+  let playable:
+    | (TransportPlayableSource & {
+        setPitchScale?: (scale: number) => void
+        seekTo?: (offset: number) => void
+      })
+    | null = null
+  let playableGain: GainNode | null = null
+  let preparingPitch = false
+  let playRequest = 0
+  let playRequested = false
   let positionTimer: number | null = null
   let prepareToken = 0
 
   let previewGeneration = 0
-  const previewSources = new Set<AudioBufferSourceNode>()
+  let cuePreview: AudioBufferSourceNode | TransportPlayableSource | null = null
   const stopCuePreview = () => {
     previewGeneration++
-    for (const node of previewSources) {
-      node.onended = null
-      node.stop()
-      node.disconnect()
-    }
-    previewSources.clear()
+    if (!cuePreview) return
+    cuePreview.onended = null
+    cuePreview.stop()
+    cuePreview.disconnect()
+    cuePreview = null
   }
 
   const auditionCue = async (startSec: number, durationSec: number) => {
@@ -86,24 +96,56 @@ export const useHorizontalBrowseAudioEditPlayback = (
     const generation = previewGeneration
     const ctx = audioCtx
     const buffer = sourceBuffer.value
-    if (!ctx || !buffer || !ready.value || playing.value) return
-    if (ctx.state === 'suspended') await ctx.resume()
-    if (generation !== previewGeneration || playing.value) return
-    const when = ctx.currentTime
-    const { segments } = buildAudioEditPlaybackSequence(params.clips.value)
-    for (const clip of segments) {
-      const from = Math.max(startSec, clip.planStartSec)
-      const to = Math.min(startSec + durationSec, clip.planEndSec)
-      if (to <= from) continue
-      const node = ctx.createBufferSource()
-      node.buffer = buffer
+    if (!ctx || !buffer || !ready.value || playRequested || durationSec <= 0) return
+    try {
+      if (ctx.state === 'suspended') await ctx.resume()
+      if (generation !== previewGeneration) return
+      const { segments } = buildAudioEditPlaybackSequence(params.clips.value)
+      const rate = buffer.sampleRate
+      const frames = Math.ceil(durationSec * rate)
+      const preview = ctx.createBuffer(buffer.numberOfChannels, frames, rate)
+      for (const clip of segments) {
+        const from = Math.max(startSec, clip.planStartSec)
+        const to = Math.min(startSec + durationSec, clip.planEndSec)
+        if (to <= from) continue
+        const targetStart = Math.round((from - startSec) * rate)
+        const targetEnd = Math.min(frames, Math.round((to - startSec) * rate))
+        const sourceStart = Math.round((clip.sourceStartSec + from - clip.planStartSec) * rate)
+        for (let channel = 0; channel < preview.numberOfChannels; channel++) {
+          const samples = buffer.getChannelData(channel)
+          preview
+            .getChannelData(channel)
+            .set(samples.subarray(sourceStart, sourceStart + targetEnd - targetStart), targetStart)
+        }
+      }
+      const semitones = params.pitchSemitones.value
+      let node: AudioBufferSourceNode | TransportPlayableSource
+      if (semitones) {
+        const { createTransportR3Source } =
+          await import('@renderer/composables/mixtape/timelineTransportR3Source')
+        if (generation !== previewGeneration) return
+        node = await createTransportR3Source(ctx, preview, undefined, 2 ** (semitones / 12))
+      } else {
+        node = ctx.createBufferSource()
+        node.buffer = preview
+      }
+      if (generation !== previewGeneration) {
+        node.disconnect()
+        return
+      }
+      cuePreview = node
       node.connect(ctx.destination)
-      previewSources.add(node)
       node.onended = () => {
-        previewSources.delete(node)
+        if (cuePreview === node) cuePreview = null
         node.disconnect()
       }
-      node.start(when + from - startSec, clip.sourceStartSec + from - clip.planStartSec, to - from)
+      await node.start(ctx.currentTime)
+    } catch (error) {
+      if (generation === previewGeneration) {
+        stopCuePreview()
+        prepareError.value = 'prepare-failed'
+        console.error('[audio-edit] cue preview failed', error)
+      }
     }
   }
 
@@ -121,9 +163,14 @@ export const useHorizontalBrowseAudioEditPlayback = (
 
   const stopPlayback = async (keepPlayhead = true) => {
     stopCuePreview()
+    ++playRequest
+    playRequested = false
     stopPositionTimer()
     const current = playable
     playable = null
+    playableGain?.disconnect()
+    playableGain = null
+    preparingPitch = false
     playing.value = false
     if (!keepPlayhead) playheadSec.value = 0
     if (!current) return
@@ -168,7 +215,8 @@ export const useHorizontalBrowseAudioEditPlayback = (
     return buffer
   }
 
-  const prepare = async (filePath: string) => {
+  const prepare = async () => {
+    const filePath = params.decodeFilePath.value
     const token = (prepareToken += 1)
     ready.value = false
     prepareError.value = ''
@@ -194,38 +242,111 @@ export const useHorizontalBrowseAudioEditPlayback = (
     }
   }
 
-  const play = async () => {
+  const play = async (followPlayingSource = false) => {
     const buffer = sourceBuffer.value
     const ctx = audioCtx
     if (!buffer || !ctx || !params.enabled.value) return false
-    await stopPlayback(true)
-    if (ctx.state === 'suspended') await ctx.resume()
-    const sequence = buildSequence(params.clips.value)
-    if (sequence.totalPlanSec <= 0) return false
-    const requestedStartSec = Math.max(0, Number(playheadSec.value) || 0)
-    const startSec =
-      requestedStartSec >= sequence.totalPlanSec - 0.0001
-        ? 0
-        : Math.min(sequence.totalPlanSec, requestedStartSec)
-    playheadSec.value = startSec
-    const source = createTransportSequencedBufferSource(ctx, buffer, sequence)
-    source.connect(ctx.destination)
-    source.onended = () => {
-      playheadSec.value = sequence.totalPlanSec
-      playing.value = false
-      stopPositionTimer()
+    stopCuePreview()
+    const request = ++playRequest
+    playRequested = true
+    let next: typeof playable = null
+    try {
+      if (ctx.state === 'suspended') await ctx.resume()
+      if (request !== playRequest) return false
+      const sequence = buildSequence(params.clips.value)
+      if (sequence.totalPlanSec <= 0) {
+        await stopPlayback()
+        return false
+      }
+      const semitones = params.pitchSemitones.value
+      preparingPitch = semitones !== 0
+      if (semitones) {
+        const { createTransportR3Source } =
+          await import('@renderer/composables/mixtape/timelineTransportR3Source')
+        if (request !== playRequest) return false
+        next = await createTransportR3Source(ctx, buffer, sequence, 2 ** (semitones / 12))
+      } else {
+        next = createTransportSequencedBufferSource(ctx, buffer, sequence)
+      }
+      if (request !== playRequest) {
+        next.disconnect()
+        return false
+      }
+      next.setPitchScale?.(2 ** (params.pitchSemitones.value / 12))
+      const previous = playable
+      const previousGain = playableGain
+      const handoff = Boolean(followPlayingSource && previous && previousGain && playing.value)
+      const position = handoff
+        ? (previous?.resolvePlaybackPositionSec() ?? playheadSec.value)
+        : playheadSec.value
+      const startSec = position >= sequence.totalPlanSec - 0.0001 ? 0 : Math.max(0, position)
+      if (handoff) await next.prepareStart?.(startSec)
+      if (request !== playRequest || !playRequested) {
+        next.disconnect()
+        return false
+      }
+      next.setPitchScale?.(2 ** (params.pitchSemitones.value / 12))
+      const startTime = ctx.currentTime
+      const gain = ctx.createGain()
+      if (previous && previousGain) {
+        previous.onended = null
+        if (handoff) {
+          const end = startTime + 0.005
+          previousGain.gain.setValueAtTime(1, startTime)
+          previousGain.gain.linearRampToValueAtTime(0, end)
+          previous.stop(end)
+          window.setTimeout(() => {
+            previous.disconnect()
+            previousGain.disconnect()
+          }, 30)
+          gain.gain.setValueAtTime(0, startTime)
+          gain.gain.linearRampToValueAtTime(1, end)
+        } else {
+          previous.stop()
+          previous.disconnect()
+          previousGain.disconnect()
+        }
+      }
+      playable = next
+      playableGain = gain
+      next.connect(gain)
+      gain.connect(ctx.destination)
+      next.onended = () => {
+        if (playable !== next) return
+        playRequested = false
+        playing.value = false
+        playheadSec.value = sequence.totalPlanSec
+        stopPositionTimer()
+      }
+      playheadSec.value = startSec
+      await next.start(startTime, startSec)
+      if (request !== playRequest || !playRequested) return false
+      playing.value = true
+      startPositionTimer()
+      return true
+    } catch (error) {
+      if (next && playable !== next) next.disconnect()
+      if (request === playRequest) {
+        await stopPlayback()
+        prepareError.value = 'prepare-failed'
+        console.error('[audio-edit] playback failed', error)
+      }
+      return false
+    } finally {
+      if (request === playRequest) preparingPitch = false
     }
-    playable = source
-    playing.value = true
-    startPositionTimer()
-    source.start(undefined, startSec)
-    return true
   }
+
+  watch(params.pitchSemitones, (semitones) => {
+    stopCuePreview()
+    if (playable?.setPitchScale) playable.setPitchScale(2 ** (semitones / 12))
+    else if (playRequested && semitones && !preparingPitch) void play(true)
+  })
 
   const reloadSource = async () => {
     await stopPlayback(true)
     if (!params.enabled.value) return
-    await prepare(params.filePath.value)
+    await prepare()
   }
 
   const pause = async () => {
@@ -236,12 +357,13 @@ export const useHorizontalBrowseAudioEditPlayback = (
 
   const seek = async (seconds: number) => {
     playheadSec.value = Math.max(0, Number(seconds) || 0)
-    if (!playing.value) return
-    await play()
+    if (!playRequested) return
+    if (playing.value && playable?.seekTo) playable.seekTo(playheadSec.value)
+    else await play()
   }
 
   const toggle = async () => {
-    if (playing.value) {
+    if (playRequested) {
       await pause()
       return
     }
@@ -250,9 +372,10 @@ export const useHorizontalBrowseAudioEditPlayback = (
 
   watch(
     () => params.filePath.value,
-    (filePath) => {
+    () => {
+      ++prepareToken
       void stopPlayback(false)
-      if (params.enabled.value) void prepare(filePath)
+      if (params.enabled.value) void prepare()
     }
   )
 
@@ -260,10 +383,13 @@ export const useHorizontalBrowseAudioEditPlayback = (
     () => params.enabled.value,
     (enabled) => {
       if (!enabled) {
+        ++prepareToken
+        ready.value = false
+        preparing.value = false
         void stopPlayback(true)
         return
       }
-      void prepare(params.filePath.value)
+      void prepare()
     },
     { immediate: true }
   )
@@ -271,7 +397,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
   watch(
     () => params.clips.value,
     async () => {
-      if (!playing.value) return
+      if (!playRequested) return
       await play()
     },
     { deep: true }

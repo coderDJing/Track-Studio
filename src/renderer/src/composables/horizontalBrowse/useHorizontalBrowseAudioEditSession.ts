@@ -45,7 +45,10 @@ import {
 import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type { SongStructureAnalysis } from '@shared/songStructure'
 
+import { normalizePitchSemitones } from '@shared/keyDisplay'
+
 type AudioEditSnapshot = {
+  pitchSemitones: number
   clips: AudioEditClip[]
   insertedRanges: AudioEditRange[]
   selection: AudioEditRange | null
@@ -89,6 +92,8 @@ export const useHorizontalBrowseAudioEditSession = (
     return `clip-${clipSeq}`
   }
 
+  const pitchSemitones = ref(0)
+  const checkpointPitch = ref(0)
   const clips = ref<AudioEditClip[]>([])
   const insertedRanges = ref<AudioEditRange[]>([])
   const checkpointInsertedRanges = ref<AudioEditRange[]>([])
@@ -129,6 +134,7 @@ export const useHorizontalBrowseAudioEditSession = (
   const planDurationSec = computed(() => resolveAudioEditPlanDuration(clips.value))
   const hasEdits = computed(() => !isIdentityAudioEditClips(clips.value, sourceDurationSec.value))
   const isDirty = computed(() => {
+    if (pitchSemitones.value !== checkpointPitch.value) return true
     const current = JSON.stringify({
       clips: clips.value.map((clip) => [clip.sourceStartSec, clip.sourceEndSec]),
       hotCues: hotCues.value,
@@ -155,6 +161,7 @@ export const useHorizontalBrowseAudioEditSession = (
   const resolveDisplayGrid = () => params.resolveDisplayBeatGridMap?.() ?? null
 
   const captureSnapshot = (): AudioEditSnapshot => ({
+    pitchSemitones: pitchSemitones.value,
     clips: cloneAudioEditClips(clips.value),
     insertedRanges: cloneAudioEditRanges(insertedRanges.value),
     selection: selection.value ? { ...selection.value } : null,
@@ -174,6 +181,7 @@ export const useHorizontalBrowseAudioEditSession = (
 
   const applySnapshot = (snapshot: AudioEditSnapshot) => {
     applyingSnapshot = true
+    pitchSemitones.value = snapshot.pitchSemitones
     clips.value = cloneAudioEditClips(snapshot.clips)
     insertedRanges.value = cloneAudioEditRanges(snapshot.insertedRanges)
     selection.value = snapshot.selection ? { ...snapshot.selection } : null
@@ -259,6 +267,8 @@ export const useHorizontalBrowseAudioEditSession = (
   }
 
   const resetForSong = () => {
+    pitchSemitones.value = 0
+    checkpointPitch.value = 0
     lockedSourceDurationSec.value = params.song.value?.filePath
       ? incomingSourceDurationSec.value
       : 0
@@ -282,12 +292,14 @@ export const useHorizontalBrowseAudioEditSession = (
   }
 
   const markCheckpoint = () => {
+    checkpointPitch.value = pitchSemitones.value
     checkpointClips.value = cloneAudioEditClips(clips.value)
     checkpointInsertedRanges.value = cloneAudioEditRanges(insertedRanges.value)
     storeCheckpointFollowers()
   }
 
   const discardToCheckpoint = () => {
+    pitchSemitones.value = checkpointPitch.value
     clips.value = cloneAudioEditClips(checkpointClips.value)
     insertedRanges.value = cloneAudioEditRanges(checkpointInsertedRanges.value)
     selection.value = null
@@ -693,6 +705,13 @@ export const useHorizontalBrowseAudioEditSession = (
     clipboard,
     loopGroup,
     planDurationSec,
+    pitchSemitones,
+    setPitchSemitones(value: number) {
+      const next = normalizePitchSemitones(value)
+      if (next === pitchSemitones.value) return
+      pushUndo()
+      pitchSemitones.value = next
+    },
     hasEdits,
     isDirty,
     completeSelection,

@@ -1,9 +1,13 @@
+import { getTransposedKey, MAX_PITCH_SEMITONES } from '@shared/keyDisplay'
 import { app, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import path from 'node:path'
 import fs from 'fs-extra'
 import child_process from 'node:child_process'
+import { updateSongCacheKey } from '../libraryCacheDb'
+import { ensureSongCacheEntry } from '../services/keyAnalysis/songCacheEntryPersistence'
+import { CURRENT_KEY_ANALYSIS_ALGORITHM_VERSION } from '../services/keyAnalysisAlgorithmVersion'
 import { log } from '../log'
 import { resolveBundledFfmpegPath, ensureExecutableOnMac } from '../ffmpeg'
 import { registerChildProcess } from '../services/childProcessRegistry'
@@ -90,6 +94,8 @@ const encoderArgsForExt = (ext: string) => {
 }
 
 type SongEditCommitPayload = {
+  pitchSemitones?: number
+  sourceKey?: string
   sessionId?: string
   identityTimeline?: boolean
   sourceFilePath?: string
@@ -138,7 +144,7 @@ const persistEditCues = async (destPath: string, payload: SongEditCommitPayload)
 type SongEditSourceSnapshot = {
   sourceFilePath: string
   snapshotPath: string
-  renderedClips?: string
+  renderedAudioSignature?: string
 }
 
 const songEditSourceSnapshots = new Map<string, SongEditSourceSnapshot>()
@@ -223,6 +229,10 @@ export const registerSongEditHandlers = () => {
       const sessionId = normalizeSongEditSessionId(payload?.sessionId)
       const sourceFilePath = path.resolve(String(payload?.sourceFilePath || '').trim())
       const listRootInput = String(payload?.listRoot || '').trim()
+      const pitchSemitones = payload?.pitchSemitones ?? 0
+      if (!Number.isInteger(pitchSemitones) || Math.abs(pitchSemitones) > MAX_PITCH_SEMITONES) {
+        throw new Error('无效的移调半音数')
+      }
       const clips = normalizeCommitClips(payload?.clips)
       if (!sourceFilePath || !clips.length) throw new Error('缺少保存数据')
       if (clips.length > 20000) throw new Error('片段过多')
@@ -240,16 +250,26 @@ export const registerSongEditHandlers = () => {
       if (snapshot && !sameFilePath(snapshot.sourceFilePath, sourceFilePath)) {
         throw new Error('编辑会话源文件不匹配')
       }
+      const outputKey = getTransposedKey(payload.sourceKey || '', pitchSemitones, 'Classic')
       // After an overwrite the original snapshot still backs undo and redo. Compare the
       // requested plan to the last render before skipping an audio write.
-      const clipSignature = JSON.stringify(clips)
+      const audioSignature = JSON.stringify([clips, pitchSemitones])
       const audioMatchesDisk = snapshot
-        ? snapshot.renderedClips === clipSignature
-        : payload.identityTimeline === true && clips.length === 1 && clips[0].sourceStartSec === 0
+        ? snapshot.renderedAudioSignature === audioSignature
+        : pitchSemitones === 0 &&
+          payload.identityTimeline === true &&
+          clips.length === 1 &&
+          clips[0].sourceStartSec === 0
       if (canOverwrite && outputFormat === 'original' && audioMatchesDisk) {
         await persistEditCues(sourceFilePath, payload)
         scheduleCuratedLibrarySyncIfUnderCurated([sourceFilePath, listRoot])
-        return { outputFilePath: sourceFilePath, outputTitle: payload.title, overwritten: true }
+        return {
+          outputFilePath: sourceFilePath,
+          outputTitle: payload.title,
+          outputKey,
+          originalSnapshotPath: snapshot?.snapshotPath,
+          overwritten: true
+        }
       }
       const renderSourceFilePath =
         canOverwrite && sessionId
@@ -277,10 +297,24 @@ export const registerSongEditHandlers = () => {
       if (rendered.frameCount / rendered.sampleRate > AUDIO_EDIT_MAX_DURATION_SEC) {
         throw new Error('duration')
       }
+      let outputPcm: Float32Array = rendered.pcm
+      let outputChannels = rendered.channels
+      if (pitchSemitones !== 0) {
+        const native = require('rust_package') as typeof import('rust_package')
+        outputPcm = await native.renderAudioEditPitch(
+          rendered.pcm,
+          rendered.sampleRate,
+          rendered.channels,
+          pitchSemitones
+        )
+        outputChannels = Math.min(2, rendered.channels)
+        if (outputPcm.length !== rendered.frameCount * outputChannels)
+          throw new Error('移调输出长度不一致')
+      }
       const wavBytes = encodeInterleavedPcmToWavBytes(
-        rendered.pcm,
+        outputPcm,
         rendered.sampleRate,
-        rendered.channels
+        outputChannels
       )
       const diskFileNames = (await fs.readdir(sourceDir)).filter((name) => !name.startsWith('.'))
       const version = resolveUniqueSongEditVersion({
@@ -327,20 +361,30 @@ export const registerSongEditHandlers = () => {
           '-i',
           tempWavPath,
           '-i',
-          sourceFilePath,
+          renderSourceFilePath,
           '-map',
           '0:a',
           '-map_metadata',
           '1',
+          ...(pitchSemitones
+            ? [
+                '-metadata',
+                'TKEY=' + outputKey,
+                '-metadata',
+                'initial_key=' + outputKey,
+                '-metadata',
+                'initialkey=' + outputKey
+              ]
+            : []),
           ...(!canOverwrite ? ['-metadata', `title=${version.versionTitle}`] : []),
           ...encoderArgsForExt(nextExt),
           tempOutPath
         ]
         await spawnFfmpeg(ffmpegPath, args)
         if (canOverwrite) {
-          await fs.move(tempOutPath, destPath, { overwrite: true })
+          await fs.rename(tempOutPath, destPath)
           const currentSnapshot = songEditSourceSnapshots.get(sessionId)
-          if (currentSnapshot) currentSnapshot.renderedClips = clipSignature
+          if (currentSnapshot) currentSnapshot.renderedAudioSignature = audioSignature
         } else {
           await fs.copyFile(tempOutPath, destPath, fsConstants.COPYFILE_EXCL)
           try {
@@ -357,6 +401,16 @@ export const registerSongEditHandlers = () => {
         await fs.remove(tempOutPath).catch(() => undefined)
       }
 
+      if (outputKey && (pitchSemitones || snapshot)) {
+        const version = CURRENT_KEY_ANALYSIS_ALGORITHM_VERSION
+        // Keep existing file stats stale so the next scan still refreshes duration and tags.
+        if (!(await updateSongCacheKey(listRoot, destPath, outputKey, version))) {
+          await ensureSongCacheEntry(listRoot, destPath, {
+            keyText: outputKey,
+            keyAnalysisAlgorithmVersion: version
+          })
+        }
+      }
       await persistEditCues(destPath, payload)
 
       if (!canOverwrite) {
@@ -382,9 +436,11 @@ export const registerSongEditHandlers = () => {
       scheduleCuratedLibrarySyncIfUnderCurated([sourceFilePath, destPath, listRoot])
       return {
         outputFilePath: destPath,
+        outputKey,
         outputTitle: canOverwrite
           ? String(payload?.title || version.baseTitle)
           : version.versionTitle,
+        originalSnapshotPath: canOverwrite && sessionId ? renderSourceFilePath : undefined,
         overwritten: canOverwrite
       }
     }

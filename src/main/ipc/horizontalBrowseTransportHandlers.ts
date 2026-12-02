@@ -235,6 +235,21 @@ export function registerHorizontalBrowseTransportHandlers() {
   )
 
   ipcMain.handle(
+    'horizontal-browse-transport:set-pitch',
+    (
+      _event,
+      deck: HorizontalBrowseDeckKey,
+      filePath: string,
+      semitones: number,
+      original: boolean
+    ) => {
+      const snapshot = horizontalBrowseTransportBridge.setPitch(deck, filePath, semitones, original)
+      broadcastHorizontalBrowseTransportSnapshot(snapshot)
+      return snapshot
+    }
+  )
+
+  ipcMain.handle(
     'horizontal-browse-transport:set-master-tempo-enabled',
     async (_event, deck: HorizontalBrowseDeckKey, nowMs: number, enabled: boolean) => {
       const snapshot = horizontalBrowseTransportBridge.setMasterTempoEnabled(deck, nowMs, enabled)

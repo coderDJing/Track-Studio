@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import type { ISongInfo } from 'src/types/globals'
 import { startHorizontalBrowseUserTiming } from '@renderer/composables/horizontalBrowse/horizontalBrowseUserTiming'
 import {
@@ -39,6 +40,16 @@ export const createHorizontalBrowseNativeTransport = () => {
   const state = reactive<HorizontalBrowseTransportSnapshot>(
     createEmptyHorizontalBrowseTransportSnapshot()
   )
+  const pitch = {
+    top: { filePath: '', semitones: 0, original: false },
+    bottom: { filePath: '', semitones: 0, original: false }
+  }
+  const deckPitch = (deck: HorizontalBrowseDeckKey, song: ISongInfo | null) => {
+    const current = pitch[deck]
+    return song && sameRendererFilePath(current.filePath, song.filePath)
+      ? { pitchSemitones: current.semitones, auditionOriginalKey: current.original }
+      : { pitchSemitones: 0, auditionOriginalKey: false }
+  }
   const snapshotListeners = new Set<SnapshotListener>()
   const liveClockPlaybackRate: Record<HorizontalBrowseDeckKey, number | null> = {
     top: null,
@@ -158,6 +169,7 @@ export const createHorizontalBrowseNativeTransport = () => {
       filePath: payload.song?.filePath || '',
       title: payload.song?.title || payload.song?.fileName || '',
       ...beatGrid,
+      ...deckPitch(deck, payload.song),
       timeBasisOffsetMs: Number(payload.song?.timeBasisOffsetMs) || 0,
       durationSec: Number(payload.durationSec) || 0,
       currentSec: Number(payload.currentSec) || 0,
@@ -188,6 +200,7 @@ export const createHorizontalBrowseNativeTransport = () => {
         filePath: payload.top.song?.filePath || '',
         title: payload.top.song?.title || payload.top.song?.fileName || '',
         ...topBeatGrid,
+        ...deckPitch('top', payload.top.song),
         timeBasisOffsetMs: Number(payload.top.song?.timeBasisOffsetMs) || 0,
         durationSec: Number(payload.top.durationSec) || 0,
         currentSec: Number(payload.top.currentSec) || 0,
@@ -200,6 +213,7 @@ export const createHorizontalBrowseNativeTransport = () => {
         filePath: payload.bottom.song?.filePath || '',
         title: payload.bottom.song?.title || payload.bottom.song?.fileName || '',
         ...bottomBeatGrid,
+        ...deckPitch('bottom', payload.bottom.song),
         timeBasisOffsetMs: Number(payload.bottom.song?.timeBasisOffsetMs) || 0,
         durationSec: Number(payload.bottom.durationSec) || 0,
         currentSec: Number(payload.bottom.currentSec) || 0,
@@ -246,6 +260,19 @@ export const createHorizontalBrowseNativeTransport = () => {
     )
     applySnapshot(snapshot)
     return snapshot
+  }
+
+  const setPitch = async (
+    deck: HorizontalBrowseDeckKey,
+    filePath: string,
+    semitones: number,
+    original: boolean
+  ) => {
+    pitch[deck] = { filePath, semitones, original }
+    if (filePath)
+      applySnapshot(
+        await invoke('horizontal-browse-transport:set-pitch', deck, filePath, semitones, original)
+      )
   }
 
   const setMasterTempoEnabled = async (deck: HorizontalBrowseDeckKey, enabled: boolean) => {
@@ -530,6 +557,7 @@ export const createHorizontalBrowseNativeTransport = () => {
     resolveLiveClockPlaybackRate,
     setTempoNudgePlaybackRate,
     setMasterTempoEnabled,
+    setPitch,
     setBeatGrid,
     beatsync,
     alignToLeader,

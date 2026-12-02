@@ -19,6 +19,8 @@
 namespace {
 
 constexpr int kProcessRealTime = 0x00000001;
+constexpr int kThreadingNever = 0x00010000;
+constexpr int kPitchHighConsistency = 0x04000000;
 constexpr int kWindowShort = 0x00100000;
 constexpr int kChannelsTogether = 0x10000000;
 constexpr int kEngineFiner = 0x20000000;
@@ -26,6 +28,7 @@ constexpr uint32_t kMaxProcessFrames = 65536;
 constexpr uint32_t kModeR3MediumWindow = 0;
 constexpr uint32_t kModeR3ShortWindow = 1;
 constexpr uint32_t kModeFaster = 2;
+constexpr uint32_t kModePitch = 3;
 constexpr uint32_t kProductionMode = kModeFaster;
 
 using StretchState = void*;
@@ -82,17 +85,33 @@ struct StretchApi {
   ResetFn reset = nullptr;
   GetEngineVersionFn get_engine_version = nullptr;
   SetTimeRatioFn set_time_ratio = nullptr;
+  SetTimeRatioFn set_pitch_scale = nullptr;
   GetPreferredStartPadFn get_preferred_start_pad = nullptr;
   GetStartDelayFn get_start_delay = nullptr;
   GetSamplesRequiredFn get_samples_required = nullptr;
   SetMaxProcessSizeFn set_max_process_size = nullptr;
   ProcessFn process = nullptr;
+  ProcessFn study = nullptr;
+  SetMaxProcessSizeFn set_expected_input_duration = nullptr;
   AvailableFn available = nullptr;
   RetrieveFn retrieve = nullptr;
 
   StretchApi() {
-    const char* configured_path = std::getenv("FRKB_R3_STRETCH_LIBRARY");
-    library = open_library(configured_path);
+#if defined(_WIN32)
+    // Electron configures the path after startup. The CRT's environment can still
+    // reflect the process-start snapshot; use the Win32 environment and Unicode path.
+    constexpr auto variable = L"FRKB_R3_STRETCH_LIBRARY";
+    const DWORD size = GetEnvironmentVariableW(variable, nullptr, 0);
+    if (size > 0) {
+      std::wstring path(size, L'\0');
+      const DWORD length = GetEnvironmentVariableW(variable, path.data(), size);
+      if (length > 0 && length < size) {
+        library = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+      }
+    }
+#else
+    library = open_library(std::getenv("FRKB_R3_STRETCH_LIBRARY"));
+#endif
     if (library == nullptr) {
 #if defined(_WIN32)
       library = open_library("rubberband-2.dll");
@@ -116,6 +135,7 @@ struct StretchApi {
     get_engine_version =
         resolve<GetEngineVersionFn>(library, "rubberband_get_engine_version");
     set_time_ratio = resolve<SetTimeRatioFn>(library, "rubberband_set_time_ratio");
+    set_pitch_scale = resolve<SetTimeRatioFn>(library, "rubberband_set_pitch_scale");
     get_preferred_start_pad = resolve<GetPreferredStartPadFn>(
         library, "rubberband_get_preferred_start_pad");
     get_start_delay = resolve<GetStartDelayFn>(library, "rubberband_get_start_delay");
@@ -123,6 +143,8 @@ struct StretchApi {
         library, "rubberband_get_samples_required");
     set_max_process_size = resolve<SetMaxProcessSizeFn>(
         library, "rubberband_set_max_process_size");
+    study = resolve<ProcessFn>(library, "rubberband_study");
+    set_expected_input_duration = resolve<SetMaxProcessSizeFn>(library, "rubberband_set_expected_input_duration");
     process = resolve<ProcessFn>(library, "rubberband_process");
     available = resolve<AvailableFn>(library, "rubberband_available");
     retrieve = resolve<RetrieveFn>(library, "rubberband_retrieve");
@@ -130,7 +152,7 @@ struct StretchApi {
 
   bool valid() const {
     return library != nullptr && create != nullptr && destroy != nullptr && reset != nullptr &&
-        get_engine_version != nullptr && set_time_ratio != nullptr &&
+        get_engine_version != nullptr && set_time_ratio != nullptr && set_pitch_scale != nullptr &&
         get_preferred_start_pad != nullptr && get_start_delay != nullptr &&
         get_samples_required != nullptr && set_max_process_size != nullptr &&
         process != nullptr && available != nullptr && retrieve != nullptr;
@@ -182,6 +204,9 @@ struct StretchHandle {
     start_delay = api->get_start_delay(state);
     uint32_t remaining = preferred_start_pad;
     remaining_start_delay = start_delay;
+    for (auto& channel : input) {
+      std::fill_n(channel.begin(), std::min(preferred_start_pad, kMaxProcessFrames), 0.0f);
+    }
     while (remaining > 0) {
       const uint32_t block = std::min(remaining, kMaxProcessFrames);
       api->process(state, input_ptrs.data(), block, 0);
@@ -214,10 +239,16 @@ extern "C" void* frkb_r3_stretch_create_with_mode(
     uint32_t sample_rate,
     double tempo,
     uint32_t mode) {
+  if (mode > kModeFaster) return nullptr;
+  return frkb_r3_stretch_create_pitched(channels, sample_rate, tempo, mode, 1.0);
+}
+
+extern "C" void* frkb_r3_stretch_create_pitched(
+    uint32_t channels, uint32_t sample_rate, double tempo, uint32_t mode, double pitch) {
   if (channels == 0 || channels > 2 || sample_rate == 0) {
     return nullptr;
   }
-  if (mode > kModeFaster) {
+  if (mode > kModePitch || !std::isfinite(pitch) || pitch <= 0.0) {
     return nullptr;
   }
   StretchApi& api = stretch_api();
@@ -233,8 +264,10 @@ extern "C" void* frkb_r3_stretch_create_with_mode(
   if (mode == kModeR3ShortWindow) {
     options |= kWindowShort;
   }
+  // Dynamic key changes should cross unity continuously (Rubber Band's HighConsistency mode).
+  if (mode == kModePitch) options |= kPitchHighConsistency;
   handle->state = api.create(
-      sample_rate, channels, options, time_ratio_from_tempo(tempo), 1.0);
+      sample_rate, channels, options, time_ratio_from_tempo(tempo), pitch);
   if (handle->state == nullptr) {
     return nullptr;
   }
@@ -247,6 +280,59 @@ extern "C" void* frkb_r3_stretch_create_with_mode(
   api.set_max_process_size(handle->state, kMaxProcessFrames);
   handle->process_start_pad();
   return handle.release();
+}
+
+// Offline mode studies the complete edit first and returns a sample-aligned render.
+extern "C" int32_t frkb_render_pitch(const float* input, uint32_t frames, uint32_t channels,
+                                     uint32_t sample_rate, double pitch, float* output) {
+  auto& api = stretch_api();
+  if (!api.valid() || !api.study || !api.set_expected_input_duration || !input || !output ||
+      !frames || !channels || !sample_rate || !(pitch > 0.0)) return 0;
+  const uint32_t out_channels = std::min(channels, 2u);
+  const int options = kEngineFiner | kChannelsTogether | kThreadingNever;
+  std::unique_ptr<void, DeleteFn> state(api.create(sample_rate, out_channels, options, 1.0, pitch), api.destroy);
+  if (!state || api.get_engine_version(state.get()) != 3) return 0;
+  constexpr uint32_t block_size = 4096;
+  // At extreme ratios Rubber Band can round its final block down by a frame.
+  // Give the last sample a real filter tail, then crop to the edit's exact duration.
+  constexpr uint32_t tail = 128;
+  if (frames > UINT32_MAX - tail) return 0;
+  const uint32_t padded_frames = std::max(frames + tail, block_size);
+  api.set_expected_input_duration(state.get(), padded_frames);
+  api.set_max_process_size(state.get(), block_size);
+  StretchHandle buffers(&api, out_channels);
+  uint32_t written = 0;
+  for (const bool studying : {true, false}) {
+    for (uint32_t offset = 0; offset < padded_frames;) {
+      const uint32_t count = std::min(block_size, padded_frames - offset);
+      for (uint32_t ch = 0; ch < out_channels; ++ch) {
+        for (uint32_t i = 0; i < count; ++i) {
+          buffers.input[ch][i] = offset + i < frames
+              ? input[static_cast<size_t>(offset + i) * channels + ch] : 0.0f;
+        }
+      }
+      offset += count;
+      if (studying) {
+        api.study(state.get(), buffers.input_ptrs.data(), count, offset == padded_frames);
+        continue;
+      }
+      api.process(state.get(), buffers.input_ptrs.data(), count, offset == padded_frames);
+      while (const int available = api.available(state.get())) {
+        if (available < 0) break;
+        const uint32_t got = api.retrieve(state.get(), buffers.output_ptrs.data(),
+            std::min(block_size, static_cast<uint32_t>(available)));
+        if (!got) return 0;
+        const uint32_t keep = std::min(got, frames - written);
+        for (uint32_t i = 0; i < keep; ++i) {
+          for (uint32_t ch = 0; ch < out_channels; ++ch) {
+            output[static_cast<size_t>(written + i) * out_channels + ch] = buffers.output[ch][i];
+          }
+        }
+        written += keep;
+      }
+    }
+  }
+  return written == frames ? 1 : 0;
 }
 
 extern "C" void frkb_r3_stretch_destroy(void* opaque) {
@@ -284,6 +370,13 @@ extern "C" void frkb_r3_stretch_reset(void* opaque, double tempo) {
   handle->api->reset(handle->state);
   handle->finished = false;
   handle->process_start_pad();
+}
+
+extern "C" void frkb_r3_stretch_set_pitch(void* opaque, double pitch) {
+  auto* handle = as_handle(opaque);
+  if (handle && !handle->finished && std::isfinite(pitch) && pitch > 0.0) {
+    handle->api->set_pitch_scale(handle->state, pitch);
+  }
 }
 
 extern "C" void frkb_r3_stretch_set_tempo(void* opaque, double tempo) {

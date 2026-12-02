@@ -34,9 +34,15 @@ export const loadR3WasmBinary = async () => {
 export const createTransportR3Source = async (
   audioCtx: TransportPlayableAudioContext,
   buffer: AudioBuffer,
-  sequence?: TransportPlaybackSequence
-): Promise<TransportPlayableSource> => {
-  const planBuffer = createTransportPlanBuffer(audioCtx, buffer, sequence)
+  sequence?: TransportPlaybackSequence,
+  editPitch?: number
+): Promise<
+  TransportPlayableSource & {
+    setPitchScale: (scale: number) => void
+    seekTo: (offset: number) => void
+  }
+> => {
+  const planBuffer = createTransportPlanBuffer(audioCtx, buffer, sequence, editPitch !== undefined)
   const channels = Math.max(1, Math.min(2, planBuffer.numberOfChannels || 1))
   const wasmBinary = await loadR3WasmBinary()
   const processorUrl = R3_PROCESSOR_URL
@@ -44,10 +50,13 @@ export const createTransportR3Source = async (
     processorUrl,
     wasmBinary: wasmBinary.slice(),
     channelCount: channels,
-    options: R3_MW_OPTIONS
+    options:
+      editPitch === undefined
+        ? R3_MW_OPTIONS
+        : R3_MW_OPTIONS | RubberBandOption.RubberBandOptionPitchHighConsistency
   })
   node.setBuffer(planBuffer)
-  node.setPitchScale(1)
+  node.setPitchScale(editPitch ?? 1)
 
   const tempoParam = node.parameters.get('tempo')
   if (!tempoParam) {
@@ -109,7 +118,13 @@ export const createTransportR3Source = async (
 
   return {
     buffer: planBuffer,
-    startOffsetKind: sequence && sequence.segments.length > 1 ? 'plan' : 'source',
+    seekTo(offset) {
+      latestPositionSec = Math.min(planBuffer.duration, Math.max(0, offset))
+      node.seek(latestPositionSec)
+    },
+    setPitchScale: (scale) => node.setPitchScale(scale),
+    startOffsetKind:
+      editPitch !== undefined || (sequence && sequence.segments.length > 1) ? 'plan' : 'source',
     // Worklet removes the stretcher's start delay before emitting audio. The ring
     // buffer is look-ahead capacity, not an extra delay on the scheduled output.
     resolveLatencySec: () => 0,

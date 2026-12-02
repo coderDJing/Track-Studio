@@ -145,6 +145,8 @@ export interface HorizontalBrowseTransportDeckInput {
   playing: boolean
   playbackRate: number
   masterTempoEnabled: boolean
+  pitchSemitones?: number
+  auditionOriginalKey?: boolean
 }
 export interface HorizontalBrowseTransportBeatGridInput {
   filePath?: string
@@ -346,6 +348,8 @@ export declare function horizontalBrowseTransportSetMasterTempoEnabled(
   nowMs: number,
   enabled: boolean
 ): HorizontalBrowseTransportSnapshot
+export declare function horizontalBrowseTransportSetPitch(deck: string, filePath: string, semitones: number, original: boolean): HorizontalBrowseTransportSnapshot
+export declare function renderAudioEditPitch(pcm: Float32Array, sampleRate: number, channels: number, semitones: number): Promise<Float32Array>
 export declare function horizontalBrowseTransportSetBeatGrid(
   deck: string,
   nowMs: number | undefined | null,

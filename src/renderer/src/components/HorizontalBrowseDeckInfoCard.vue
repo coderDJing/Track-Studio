@@ -189,7 +189,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="deck-info-card">
+  <div class="deck-info-card" :class="{ 'deck-info-card--header-action': $slots['header-action'] }">
     <div class="deck-info-card__cover-anchor">
       <div class="deck-info-card__cover">
         <img v-if="coverUrl" :src="coverUrl" alt="" draggable="false" />
@@ -283,8 +283,9 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <slot v-if="$slots['header-action']" name="header-action" />
     <div
-      v-if="!props.hideSyncControls"
+      v-else-if="!props.hideSyncControls"
       class="deck-info-card__actions"
       :data-user-guide-target="props.userGuideTarget"
     >
@@ -434,6 +435,11 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+.deck-info-card--header-action .deck-info-card__content {
+  container: deck-summary / inline-size;
+  overflow: clip;
+}
+
 .deck-info-card__compact-label {
   display: none;
 }
@@ -511,6 +517,15 @@ onUnmounted(() => {
   background: var(--border);
   opacity: 0.72;
   margin: 0 9px;
+}
+
+@container deck-summary (max-width: 240px) {
+  .deck-info-card__meta-gap {
+    width: 6px;
+  }
+  .deck-info-card__meta-separator {
+    margin-inline: 4px;
+  }
 }
 
 .deck-info-card__actions {

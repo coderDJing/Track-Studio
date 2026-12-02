@@ -103,6 +103,8 @@ struct DeckState {
   playing: bool,
   playback_rate: f64,
   master_tempo_enabled: bool,
+  pitch_semitones: i32,
+  audition_original_key: bool,
   decode_request_id: u64,
   full_decode_request_id: u64,
   pcm_data: Arc<Vec<f32>>,
@@ -282,6 +284,8 @@ impl Default for DeckState {
       playing: false,
       playback_rate: 1.0,
       master_tempo_enabled: true,
+      pitch_semitones: 0,
+      audition_original_key: false,
       decode_request_id: 0,
       full_decode_request_id: 0,
       pcm_data: Arc::new(Vec::new()),
@@ -955,6 +959,7 @@ impl HorizontalBrowseTransportEngine {
       return;
     }
     if was_active || force_reset {
+      horizontal_browse_transport_audio::begin_pitch_fade(target);
       horizontal_browse_transport_audio::clear_master_tempo_state(target);
     }
   }
