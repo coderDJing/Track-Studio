@@ -15,6 +15,8 @@
     "strategy": "输出策略",
     "newFile": "生成新文件",
     "replaceOriginal": "替换原文件",
+    "startConversion": "开始转换",
+    "convertAndReplace": "转换并替换原文件",
     "preserveMetadata": "保留元数据",
     "metadataHint": "我们会尽量保留标签，但部分格式可能天然不支持，勾选后若无效请知悉。",
     "addFingerprint": "将新文件指纹加入指纹库",
@@ -26,6 +28,13 @@
     "noNonMp3Files": "没有可转换的非 MP3 音频文件，或 MP3 副本已存在",
     "errorDetails": "失败详情",
     "userCancelled": "已取消",
-    "outputDetails": "输出详情"
+    "outputDetails": "输出详情",
+    "resultConverted": "已转换 {count} 首",
+    "resultFailed": "{count} 首失败",
+    "resultSkipped": "已跳过 {count} 首同格式文件",
+    "resultSeparator": "，",
+    "resultDuration": "耗时 {seconds} 秒",
+    "resultDetails": "详情",
+    "backupFiles": "备份文件"
   }
 }

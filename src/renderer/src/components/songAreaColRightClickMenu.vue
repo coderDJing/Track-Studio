@@ -142,14 +142,11 @@ const updateMenuPosition = async () => {
   positionTop.value = y
 }
 
-watch(
-  () => props.clickEvent,
-  () => {
-    if (props.modelValue) {
-      void updateMenuPosition()
-    }
+watch([() => props.clickEvent, () => props.showResetToSharedSettings], () => {
+  if (props.modelValue) {
+    void updateMenuPosition()
   }
-)
+})
 
 const handleGlobalPointerDown = (event: PointerEvent) => {
   if (!props.modelValue) return
@@ -187,6 +184,7 @@ onUnmounted(() => {
           overflow: { x: 'hidden', y: 'scroll' }
         }"
       >
+        <slot name="settings" />
         <button
           v-if="props.showResetToSharedSettings"
           type="button"

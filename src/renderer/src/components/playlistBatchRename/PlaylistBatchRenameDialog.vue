@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
@@ -154,12 +155,13 @@ const handleGeneratePreview = async () => {
         </OverlayScrollbarsComponent>
       </div>
 
-      <div class="dialog-footer">
-        <div class="button primary" @click="handleGeneratePreview">
-          {{ t('batchRename.generatePreview') }}
-        </div>
-        <div class="button" @click="handleClose">{{ t('common.close') }}</div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('batchRename.generatePreview')"
+        hide-shortcuts
+        :cancel-label="t('common.close')"
+        @confirm="handleGeneratePreview"
+        @cancel="handleClose"
+      />
     </div>
   </div>
 </template>
@@ -316,11 +318,6 @@ const handleGeneratePreview = async () => {
 
 .sample-target {
   color: var(--text-weak);
-}
-
-.button.primary {
-  min-width: 132px;
-  text-align: center;
 }
 
 .button.danger {

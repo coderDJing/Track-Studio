@@ -1,5 +1,6 @@
 {
   "recycleBin": {
+    "moveToRecycleBin": "Move to recycle bin",
     "recycleBin": "Recycle Bin",
     "tooltipWithTrackCount": "Recycle Bin ({count} track(s))",
     "emptyRecycleBin": "Empty Recycle Bin",

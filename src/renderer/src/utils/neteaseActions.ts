@@ -273,11 +273,12 @@ export const syncNeteaseLibrary = async (
 
 export const logoutNetease = async (): Promise<void> => {
   const answer = await confirm({
+    confirmText: t('netease.logout'),
     title: t('netease.loggingOut'),
     content: [t('netease.logoutConfirm')],
     confirmShow: true
   })
-  if (!answer) return
+  if (answer !== 'confirm') return
   await invoke('netease:logout')
   neteaseLoggedIn.value = false
   const runtime = useRuntimeStore()
@@ -473,6 +474,7 @@ export const removeNeteasePlaylistTracks = async (input: {
                 t('netease.removeFromPlaylistPrefHint')
               ]
       const answer = await confirm({
+        confirmText: t('netease.removeFromPlaylist'),
         title: t('netease.removeFromPlaylist'),
         content,
         confirmShow: true
@@ -640,6 +642,7 @@ const persistNeteaseLibraryIconVisible = async (visible: boolean) => {
 export const hideNeteaseLibraryIcon = async (): Promise<boolean> => {
   const runtime = useRuntimeStore()
   const answer = await confirm({
+    confirmText: t('netease.hideLibraryIcon'),
     title: t('netease.hideLibraryIcon'),
     content: [t('netease.hideLibraryIconConfirm')],
     confirmShow: true
@@ -795,6 +798,7 @@ export const deleteNeteasePlaylist = async (uuid: string): Promise<boolean> => {
               t('netease.removeFromPlaylistPrefHint')
             ]
     const answer = await confirm({
+      confirmText: t(headingKey),
       title: t(headingKey),
       content,
       confirmShow: true

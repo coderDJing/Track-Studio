@@ -82,6 +82,7 @@ export const deleteNeteaseLocalFiles = async (
   if (ids.length === 0) return false
   if (options?.confirm !== false) {
     const answer = await confirm({
+      confirmText: t('netease.removeLocalFile'),
       title: t('netease.removeLocalFile'),
       content: [t('netease.deleteLocalConfirm', { count: ids.length })],
       confirmShow: true

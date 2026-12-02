@@ -17,6 +17,7 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
     }
 
     const result = await confirm({
+      confirmText: t('settings.clearDirtyData.button'),
       title: t('common.warning'),
       content: [
         t('settings.clearDirtyData.confirmLine1'),
@@ -62,6 +63,7 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
     }
 
     const result = await confirm({
+      confirmText: t('settings.clearAnalysisRuntime.button'),
       title: t('common.warning'),
       content: [
         t('settings.clearAnalysisRuntime.confirmLine1'),

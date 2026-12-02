@@ -70,7 +70,37 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
         )
       : undefined
   )
-  const independentSettings = computed(() => playlistSettings.value?.enabled === true)
+  const independentSettings = computed({
+    get: () => playlistSettings.value?.enabled === true,
+    set: (enabled: boolean) => {
+      if (!canCustomize.value) return
+      store.setIndependent(
+        libraryUuid.value,
+        songsAreaState.songListUUID,
+        columnMode.value,
+        enabled,
+        songsAreaState.compatibleKeyOnly,
+        runtime.setting.persistSongFilters
+      )
+    }
+  })
+  const independentSettingsHint = computed(() => {
+    if (!canCustomize.value) return ''
+    if (savedViewScope.value) {
+      return independentSettings.value
+        ? 'savedFilters.independentOnHint'
+        : 'savedFilters.independentOffHint'
+    }
+    const netease = columnMode.value === 'netease'
+    if (independentSettings.value) {
+      return netease
+        ? 'tracks.independentListSettingsOnHintNetease'
+        : 'tracks.independentListSettingsOnHint'
+    }
+    return netease
+      ? 'tracks.independentListSettingsOffHintNetease'
+      : 'tracks.independentListSettingsOffHint'
+  })
   const viewSettings = computed(() =>
     savedViewScope.value || independentSettings.value ? playlistSettings.value : undefined
   )
@@ -244,5 +274,11 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
     )
   }
 
-  return { columnData, persistColumnData, independentSettings, resetToSharedSettings }
+  return {
+    columnData,
+    persistColumnData,
+    independentSettings,
+    independentSettingsHint,
+    resetToSharedSettings
+  }
 }

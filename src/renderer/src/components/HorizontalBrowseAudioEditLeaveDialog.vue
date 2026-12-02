@@ -31,7 +31,10 @@ const finish = (event: 'save' | 'discard' | 'cancel') => {
 }
 
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => finish('save'))
+  hotkeys('E,Enter', uuid, (event) => {
+    event.preventDefault()
+    finish('save')
+  })
   hotkeys('Esc', uuid, () => finish('cancel'))
   utils.setHotkeysScpoe(uuid)
   runtime.confirmShow = true
@@ -56,39 +59,42 @@ onUnmounted(() => {
       </div>
       <div class="audio-edit-leave">{{ t('audioEdit.unsavedContent') }}</div>
       <div class="dialog-footer">
-        <button ref="saveButtonRef" type="button" class="button" @click="finish('save')">
-          {{ t('audioEdit.saveAction') }} (E)
-        </button>
-        <button type="button" class="button audio-edit-leave__discard" @click="finish('discard')">
+        <button
+          type="button"
+          class="button button--danger discard"
+          @keydown.enter.stop.prevent="finish('discard')"
+          @click="finish('discard')"
+        >
           {{ t('audioEdit.discardAction') }}
         </button>
-        <button type="button" class="button" @click="finish('cancel')">
-          {{ t('audioEdit.cancelAction') }} (Esc)
+        <button
+          type="button"
+          class="button"
+          @keydown.enter.stop.prevent="finish('cancel')"
+          @click="finish('cancel')"
+        >
+          {{ t('audioEdit.cancelAction') }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
+        <button
+          ref="saveButtonRef"
+          type="button"
+          class="button button--primary"
+          @click="finish('save')"
+        >
+          {{ t('audioEdit.saveAction') }} <kbd aria-hidden="true">E</kbd>
         </button>
       </div>
     </div>
   </div>
 </template>
-
-<style scoped lang="scss">
+<style lang="scss" scoped src="../styles/confirmationDialog.scss"></style>
+<style scoped>
 .audio-edit-leave {
-  padding: 18px 20px;
-  text-align: center;
-  color: var(--text);
+  padding: 8px 18px 18px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
-
-.audio-edit-leave__discard {
-  color: var(--danger, #d84a4a) !important;
-}
-
-.dialog-footer {
-  justify-content: center;
-  flex-wrap: wrap;
-}
-
-.dialog-footer .button {
-  border: 0;
-  color: var(--text);
-  cursor: pointer;
+.discard {
+  margin-inline-end: auto;
 }
 </style>

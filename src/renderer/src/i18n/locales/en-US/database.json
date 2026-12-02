@@ -39,7 +39,7 @@
     "invalidManifestFile": "Not a valid music library manifest",
     "incompatibleManifest": "This music library requires Track Studio {minVersion} or later. Current version: {currentVersion}. Please update and try again.",
     "dirHasDatabase": "The selected folder already contains a music library.",
-    "dirHasDatabaseOptions": "Confirm: enter as existing; Cancel: choose to reset to a brand-new music library.",
+    "dirHasDatabaseOptions": "Open the existing library to use its contents. Reset and rebuild clears its tracks, playlists and fingerprints. Cancel to go back.",
     "parentIsInsideDb": "The selected parent path is inside an existing music library. Creating a new one inside is not allowed. Please choose:",
     "enterExisting": "Enter existing music library",
     "resetRebuild": "Reset and rebuild",

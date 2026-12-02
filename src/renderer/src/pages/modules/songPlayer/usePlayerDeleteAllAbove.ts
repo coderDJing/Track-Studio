@@ -244,6 +244,9 @@ export const createDelAllAbove = (params: {
       }
       const res = await confirm({
         title: t('common.delete'),
+        confirmText: t(
+          isInRecycleBin ? 'recycleBin.permanentlyDelete' : 'recycleBin.moveToRecycleBin'
+        ),
         content
       })
       if (res !== 'confirm') return

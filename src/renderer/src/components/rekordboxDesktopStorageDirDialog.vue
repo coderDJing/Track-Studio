@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
@@ -99,10 +100,11 @@ onUnmounted(() => {
           </bubbleBoxTrigger>
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button dialog-button" @click="confirm">{{ textKey('confirmButton') }} (E)</div>
-        <div class="button dialog-button" @click="cancel">{{ t('common.cancel') }} (Esc)</div>
-      </div>
+      <DialogActionFooter
+        :action-label="textKey('confirmButton')"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>
@@ -178,16 +180,5 @@ onUnmounted(() => {
 
 .is-flashing {
   border-color: var(--accent);
-}
-
-.dialog-footer {
-  justify-content: center;
-  gap: 12px;
-  padding: 16px 20px 20px;
-}
-
-.dialog-button {
-  width: 110px;
-  text-align: center;
 }
 </style>

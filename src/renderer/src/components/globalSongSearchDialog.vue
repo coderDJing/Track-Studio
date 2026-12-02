@@ -41,6 +41,7 @@ const emits = defineEmits<{
 }>()
 
 const scope = uuidV4()
+const playShortcut = window.electron.process.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter'
 const keyword = ref('')
 const loading = ref(false)
 const results = ref<GlobalSongSearchDialogItem[]>([])
@@ -404,10 +405,6 @@ onUnmounted(() => {
           :placeholder="t('search.globalSongPlaceholder')"
           @keydown="handleInputKeydown"
         />
-        <div class="search-hint">
-          <span>{{ t('search.globalSongLocateHint') }}</span>
-          <span>{{ t('search.globalSongPlayHint') }}</span>
-        </div>
       </div>
       <div class="result-panel">
         <div v-if="loading" class="result-placeholder">{{ t('common.loading') }}</div>
@@ -464,15 +461,17 @@ onUnmounted(() => {
           </div>
         </OverlayScrollbarsComponent>
       </div>
-      <div class="dialog-footer">
+      <div class="dialog-footer" @keydown.enter.exact.stop>
         <div v-if="actionFeedback" class="action-feedback">{{ actionFeedback }}</div>
-        <div class="button" @click="locateSelected()">
-          {{ t('search.globalSongLocateNow') }} (Enter)
-        </div>
-        <div class="button" @click="playSelected()">
-          {{ t('search.globalSongPlayNow') }} (Ctrl+Enter)
-        </div>
-        <div class="button" @click="closeDialog()">{{ t('common.cancel') }} (Esc)</div>
+        <button type="button" class="button button--primary" @click="locateSelected()">
+          {{ t('search.globalSongLocateNow') }} <kbd>Enter</kbd>
+        </button>
+        <button type="button" class="button" @click="playSelected()">
+          {{ t('search.globalSongPlayNow') }} <kbd>{{ playShortcut }}</kbd>
+        </button>
+        <button type="button" class="button search-cancel" @click="closeDialog()">
+          {{ t('common.cancel') }} <kbd>Esc</kbd>
+        </button>
       </div>
     </div>
   </div>
@@ -501,13 +500,6 @@ onUnmounted(() => {
   &:focus {
     border-color: var(--accent);
   }
-}
-
-.search-hint {
-  display: flex;
-  gap: 14px;
-  font-size: 12px;
-  color: var(--text-weak);
 }
 
 .result-panel {
@@ -662,5 +654,30 @@ onUnmounted(() => {
   margin-right: auto;
   font-size: 12px;
   color: var(--text-weak);
+}
+
+.dialog-footer {
+  align-items: center;
+
+  kbd {
+    margin-inline-start: 4px;
+    font: inherit;
+    font-size: 11px;
+  }
+
+  .button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .search-cancel {
+    background: transparent;
+    color: var(--text-weak);
+
+    &:hover {
+      color: var(--text);
+      background: var(--hover);
+    }
+  }
 }
 </style>

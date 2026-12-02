@@ -824,6 +824,7 @@ export function useLibraryContextMenu({
           return
         }
         const confirmResult = await confirm({
+          confirmText: t('playlist.fingerprintDeduplicate'),
           title: t('playlist.deduplicateConfirmTitle'),
           content: [t('playlist.deduplicateConfirm')]
         })
@@ -900,6 +901,7 @@ export function useLibraryContextMenu({
       }
       case 'recycleBin.permanentlyDelete': {
         const res = await confirm({
+          confirmText: t('recycleBin.permanentlyDelete'),
           title: t('common.delete'),
           content: [t('tracks.confirmDelete'), t('tracks.deleteHint')]
         })

@@ -1,5 +1,6 @@
 {
   "rekordboxXmlExport": {
+    "exportAndMoveSource": "Export and move source files",
     "menuExportSelectedTracks": "Export to Rekordbox XML",
     "menuExportPlaylist": "Export to Rekordbox XML",
     "dialogTitleTracks": "Export Selected Tracks to Rekordbox XML",

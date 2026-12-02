@@ -78,7 +78,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
   const handleInsideExistingLibrary = async (root: string) => {
     const key = await choice({
       title: t('common.warning'),
-      content: [t('database.parentIsInsideDb')],
+      content: [t('database.parentIsInsideDb'), t('database.dirHasDatabaseOptions')],
       options: [
         { key: 'enter', label: t('database.enterExisting') },
         { key: 'reset', label: t('database.resetRebuild') },

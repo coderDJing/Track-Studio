@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -132,10 +133,11 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="confirm">{{ t('mixtape.outputAction') }} (E)</div>
-        <div class="button" @click="cancel">{{ t('common.cancel') }} (Esc)</div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('mixtape.outputAction')"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

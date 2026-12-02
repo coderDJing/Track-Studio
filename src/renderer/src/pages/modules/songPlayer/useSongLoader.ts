@@ -228,6 +228,11 @@ export function useSongLoader(params: {
       if (!isSavedFilter) content.push(t('tracks.cannotPlayHint'))
 
       const res = await confirm({
+        confirmText: t(
+          runtime.playingData.playingSongListUUID === RECYCLE_BIN_UUID
+            ? 'recycleBin.permanentlyDelete'
+            : 'recycleBin.moveToRecycleBin'
+        ),
         title: t('common.error'),
         content,
         confirmShow: !isSavedFilter

@@ -150,8 +150,22 @@
             </div>
           </div>
           <div class="dtp-dropdown__footer">
-            <div class="dtp-action" @click.stop="confirmPanel">{{ t('common.confirm') }}</div>
-            <div class="dtp-action" @click.stop="cancelPanel">{{ t('common.cancel') }}</div>
+            <button
+              type="button"
+              class="button"
+              @keydown.enter.stop.prevent="cancelPanel"
+              @click.stop="cancelPanel"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button
+              type="button"
+              class="button button--primary"
+              @keydown.enter.stop.prevent="confirmPanel"
+              @click.stop="confirmPanel"
+            >
+              {{ t('common.apply') }}
+            </button>
           </div>
         </div>
       </transition>
@@ -497,6 +511,12 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     cancelPanel()
     return
   }
+  if (
+    event.key === 'Enter' &&
+    event.target instanceof HTMLButtonElement &&
+    event.target.closest('.dtp-dropdown__footer')
+  )
+    return
   if (event.key === 'Enter' || event.key === 'e' || event.key === 'E') {
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -856,24 +876,6 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 8px;
   padding-top: 2px;
-}
-
-.dtp-action {
-  height: 25px;
-  line-height: 25px;
-  padding: 0 10px;
-  border-radius: 5px;
-  background-color: var(--hover);
-  color: var(--text);
-  font-size: 14px;
-  cursor: pointer;
-  text-align: center;
-  box-sizing: border-box;
-
-  &:hover {
-    color: #ffffff;
-    background-color: var(--accent);
-  }
 }
 
 .dtp-fade-enter-active,

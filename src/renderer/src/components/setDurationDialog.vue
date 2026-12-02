@@ -190,7 +190,7 @@ onUnmounted(() => {
       </div>
       <div class="dialog-footer">
         <div class="button set-duration-dialog__close" @click="close">
-          {{ t('common.close') }} (Esc)
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
         </div>
       </div>
     </div>

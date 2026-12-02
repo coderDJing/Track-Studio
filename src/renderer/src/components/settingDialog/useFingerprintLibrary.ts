@@ -33,6 +33,7 @@ export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
     }
 
     const result = await confirm({
+      confirmText: t('fingerprints.clear'),
       title: t('common.warning'),
       content: [t('fingerprints.confirmClear')]
     })

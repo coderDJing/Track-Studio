@@ -63,15 +63,9 @@ const mount = (uuid = 'a', pane: SongsAreaPaneKey = 'single') => {
     })
   )!
   columns.applyFiltersAndSorting()
-  const toggle = (enabled: boolean) =>
-    usePlaylistViewSettingsStore().setIndependent(
-      runtime.libraryTree.uuid,
-      state.songListUUID,
-      'default',
-      enabled,
-      state.compatibleKeyOnly,
-      runtime.setting.persistSongFilters
-    )
+  const toggle = (enabled: boolean) => {
+    columns.independentSettings.value = enabled
+  }
   const update = (key: string, patch: Partial<ISongsAreaColumn>) => {
     columns.handleColumnsUpdate(
       columns.columnData.value.map((column) =>

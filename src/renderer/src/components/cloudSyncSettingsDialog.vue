@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -177,10 +178,10 @@ const resetCloudCuratedLibrary = async () => {
   }
   const danger = await dangerConfirmWithInput({
     title: t('cloudSync.curatedLibrary.reset.title'),
+    confirmText: t('cloudSync.curatedLibrary.reset.short'),
     description: t('cloudSync.curatedLibrary.reset.description'),
     confirmKeyword: 'DELETE',
     placeholder: 'DELETE',
-    innerHeight: 340,
     innerWidth: 480
   })
   if (danger === 'cancel') return
@@ -323,26 +324,24 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           </section>
         </div>
       </OverlayScrollbarsComponent>
-      <div class="dialog-footer">
-        <div
-          class="button footer-button"
-          :class="{ disabled: testing }"
-          @click="testing ? undefined : void clickTest()"
-        >
-          {{ t('cloudSync.testConnectivity') }} (T)
-        </div>
-        <button
-          type="button"
-          class="button footer-button footer-save"
-          :class="{ disabled: saving }"
-          :disabled="saving"
-          :aria-busy="saving"
-          @click="clickSave"
-        >
-          {{ saving ? t('cloudSync.saving') : t('common.save') }} (E)
-        </button>
-        <div class="button footer-button" @click="cancel">{{ t('common.cancel') }} (Esc)</div>
-      </div>
+      <DialogActionFooter
+        :action-label="saving ? t('cloudSync.saving') : t('common.save')"
+        :action-disabled="saving"
+        :aria-busy="saving"
+        @confirm="clickSave"
+        @cancel="cancel"
+        ><template #secondary
+          ><button
+            type="button"
+            class="button"
+            :disabled="testing"
+            @keydown.enter.stop.prevent="clickTest"
+            @click="clickTest"
+          >
+            {{ t('cloudSync.testConnectivity') }} <kbd aria-hidden="true">T</kbd>
+          </button></template
+        ></DialogActionFooter
+      >
     </div>
   </div>
 </template>
@@ -512,29 +511,5 @@ label.setting-block {
 .danger-button.disabled {
   opacity: 0.5;
   pointer-events: none;
-}
-
-.footer-button {
-  width: 120px;
-  text-align: center;
-  height: 25px;
-  line-height: 25px;
-}
-
-.footer-button.disabled {
-  opacity: 0.5;
-  pointer-events: none;
-}
-
-.footer-save {
-  box-sizing: content-box;
-  border: 0;
-  color: var(--text);
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.footer-save:hover:enabled {
-  color: #ffffff;
 }
 </style>

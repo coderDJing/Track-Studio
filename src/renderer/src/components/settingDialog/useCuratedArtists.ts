@@ -21,6 +21,7 @@ export const useCuratedArtists = (runtime: SettingDialogRuntimeStore) => {
     }
 
     const result = await confirm({
+      confirmText: t('settings.curatedArtistTracking.clearButton'),
       title: t('common.warning'),
       content: [
         t('settings.curatedArtistTracking.clearConfirmLine1'),

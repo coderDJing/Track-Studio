@@ -60,6 +60,11 @@ async function sync(resolution?: SetSyncResolution) {
   if (resolution) {
     try {
       const choice = await confirm({
+        confirmText: t(
+          resolution === 'local'
+            ? 'cloudSync.setLibrary.keepLocal'
+            : 'cloudSync.setLibrary.keepCloud'
+        ),
         title: t('cloudSync.setLibrary.conflicts'),
         content: [t(`cloudSync.setLibrary.confirm${resolution === 'local' ? 'Local' : 'Cloud'}`)],
         confirmShow: true

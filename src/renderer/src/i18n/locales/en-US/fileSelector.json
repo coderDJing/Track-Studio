@@ -1,5 +1,6 @@
 {
   "fileSelector": {
+    "useSelection": "Use selection",
     "title": "Select Files/Folders",
     "searchPlaceholder": "Search files/folders...",
     "loading": "Loading...",

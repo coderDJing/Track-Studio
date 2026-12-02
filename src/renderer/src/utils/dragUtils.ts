@@ -351,6 +351,7 @@ export const handleDrop = async (
         if (existingItem) {
           const shouldReplace = await confirm({
             title: t('common.move'),
+            confirmText: t('common.replace'),
             content: [
               t('tracks.fileExistsReplace', { name: dragItemData.dirName }),
               t('tracks.replaceHint')
@@ -391,6 +392,7 @@ export const handleDrop = async (
         if (existingItem) {
           const shouldReplace = await confirm({
             title: t('common.move'),
+            confirmText: t('common.replace'),
             content: [
               t('tracks.fileExistsReplace', { name: dragItemData.dirName }),
               t('tracks.replaceHint')
@@ -526,6 +528,7 @@ export async function handleLibraryAreaEmptySpaceDrop(
         // 处理同名冲突
         const shouldReplace = await confirm({
           title: t('common.move'),
+          confirmText: t('common.replace'),
           content: [
             t('tracks.fileExistsReplace', { name: dragItemData.dirName }),
             t('tracks.replaceHint')

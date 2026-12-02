@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { ref, watchEffect, PropType } from 'vue'
 import { ISongsAreaColumn } from '../../../../../types/globals'
+import SongListSettingsToggle from './SongListSettingsToggle.vue'
+import { t } from '@renderer/utils/translate'
 import SongAreaColRightClickMenu from '@renderer/components/songAreaColRightClickMenu.vue'
 
 const props = defineProps({
   modelValue: Boolean, // for v-model
   independentSettings: Boolean,
+  settingsHintKey: String,
   resetSettingsLabelKey: {
     type: String,
     default: 'tracks.resetIndependentListSettings'
@@ -24,6 +27,7 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'toggle-column-visibility', columnKey: string): void
   (e: 'reset-to-shared-settings'): void
+  (e: 'update:independentSettings', enabled: boolean): void
 }>()
 
 const internalShow = ref(props.modelValue)
@@ -51,7 +55,15 @@ const onMenuVModelUpdate = (value: boolean) => {
     @update:model-value="onMenuVModelUpdate"
     @col-menu-handle-click="handleMenuItemClick"
     @reset-to-shared-settings="emit('reset-to-shared-settings')"
-  />
+  >
+    <template v-if="settingsHintKey" #settings>
+      <SongListSettingsToggle
+        :model-value="independentSettings"
+        :hint="t(settingsHintKey)"
+        @update:model-value="emit('update:independentSettings', $event)"
+      />
+    </template>
+  </SongAreaColRightClickMenu>
 </template>
 
 <style scoped>

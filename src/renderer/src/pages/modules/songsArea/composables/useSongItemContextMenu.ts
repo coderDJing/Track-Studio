@@ -627,6 +627,7 @@ export function useSongItemContextMenu(
         let artistToRemove = matchedCuratedArtist
         if (matchedCuratedArtists.length === 1) {
           const res = await confirm({
+            confirmText: t('library.removeCuratedArtistFavoriteTitle'),
             title: t('library.removeCuratedArtistFavoriteTitle'),
             content: [t('library.removeCuratedArtistFavoriteConfirm', { artist: artistToRemove })]
           })
@@ -640,7 +641,7 @@ export function useSongItemContextMenu(
             ],
             options: [
               ...matchedCuratedArtists.map((artist) => ({
-                key: normalizeArtistName(artist),
+                key: `artist:${normalizeArtistName(artist)}`,
                 label: artist
               })),
               { key: 'cancel', label: t('common.cancel') }
@@ -651,7 +652,7 @@ export function useSongItemContextMenu(
           if (selectedArtistKey === 'cancel') return null
           artistToRemove =
             matchedCuratedArtists.find(
-              (artist) => normalizeArtistName(artist) === selectedArtistKey
+              (artist) => `artist:${normalizeArtistName(artist)}` === selectedArtistKey
             ) || ''
           if (!artistToRemove) return null
         }

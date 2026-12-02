@@ -1,5 +1,6 @@
 {
   "library": {
+    "setPackageImportAndDeleteSource": "导入并删除源文件夹",
     "setPackagePlaylistNotFound": "SET 歌单不存在，请重新选择。",
     "setPackagePlaylistNotEmpty": "目标 SET 歌单不是空的，请选择空歌单。",
     "setPackageInvalidImportRequest": "导入参数缺失，请重新操作。",
@@ -100,8 +101,7 @@
     "externalWritePlaylistEmpty": "暂无可用播放列表",
     "externalWriteSeratoSection": "Serato 播放列表",
     "externalWriteTraktorSection": "Traktor 播放列表",
-    "externalWriteConfirm": "确定 (Enter)",
-    "externalWriteCancel": "取消 (Esc)",
+    "externalWriteConfirm": "写入播放列表",
     "externalWriteSuccessTitle": "已写入 Serato 播放列表",
     "externalWriteSkippedGrid": "有 {count} 首的音频格式暂不支持导出拍网，已保留源曲目。",
     "seratoChooseLocalStorage": "请选择本机 Serato 曲库所在磁盘上的文件夹来存放歌曲副本。原曲可以放在外置盘。",

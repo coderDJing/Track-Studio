@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import DialogActionFooter from './DialogActionFooter.vue'
 
 const props = defineProps<{
   visible: boolean
@@ -62,18 +63,13 @@ const handleCancel = () => {
           {{ t('errors.diskFullInterruptedHint', { done: totalDone, pending: pendingAll }) }}
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" style="width: 90px; text-align: center" @click="handleCancel">
-          {{ t('common.skip') }}
-        </div>
-        <div
-          class="button"
-          style="width: 90px; text-align: center; margin-left: 10px"
-          @click="handleResume"
-        >
-          {{ t('common.retry') }}
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('common.retry')"
+        :cancel-label="t('common.skip')"
+        hide-shortcuts
+        @confirm="handleResume"
+        @cancel="handleCancel"
+      />
     </div>
   </div>
 </template>
@@ -85,12 +81,9 @@ const handleCancel = () => {
   display: flex;
   flex-direction: column;
 }
-.title {
-  color: #e5e5e5;
-}
 .content {
   padding: 20px;
   font-size: 13px;
-  color: #d0d0d0;
+  color: var(--text);
 }
 </style>

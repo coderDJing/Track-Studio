@@ -1,5 +1,6 @@
 {
   "mixtape": {
+    "applyGain": "应用增益",
     "zoomIn": "放大",
     "zoomOut": "缩小",
     "laneCountActionLabel": "泳道数",

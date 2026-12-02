@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import {
@@ -357,20 +358,11 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="action-bar">
-          <div class="action-buttons import-dialog-style">
-            <div
-              class="button"
-              style="margin-right: 10px; width: 90px; text-align: center"
-              @click="confirm"
-            >
-              {{ t('common.confirm') }} (E)
-            </div>
-            <div class="button" style="width: 90px; text-align: center" @click="cancel">
-              {{ t('common.cancel') }} (Esc)
-            </div>
-          </div>
-        </div>
+        <DialogActionFooter
+          :action-label="t('fileSelector.useSelection')"
+          @confirm="confirm"
+          @cancel="cancel"
+        />
       </div>
       <bubbleBox :dom="tooltipAnchor || undefined" :title="tooltipTitle" :max-width="320" />
     </div>
@@ -805,66 +797,6 @@ onUnmounted(() => {
     color: var(--text-weak);
     font-size: 12px;
     font-style: italic;
-  }
-}
-
-/* 操作栏 */
-.action-bar {
-  padding: 8px 12px;
-  background: var(--bg-elev);
-  border-top: 1px solid var(--border);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-
-  .action-buttons {
-    display: flex;
-    gap: 8px;
-
-    .cancel-btn {
-      height: 25px;
-      line-height: 25px;
-      padding: 0 10px;
-      border-radius: 5px;
-      background-color: var(--hover);
-      color: var(--text);
-      border: 1px solid var(--border);
-      font-size: 14px;
-      cursor: pointer;
-      transition: all 0.2s;
-
-      &:hover {
-        color: #ffffff;
-        background-color: var(--accent);
-        border-color: var(--accent);
-      }
-    }
-
-    .confirm-btn {
-      height: 25px;
-      line-height: 25px;
-      padding: 0 10px;
-      border-radius: 5px;
-      background-color: var(--hover);
-      color: var(--text);
-      border: 1px solid var(--border);
-      font-size: 14px;
-      cursor: pointer;
-      transition: all 0.2s;
-
-      &:hover:not(:disabled) {
-        color: #ffffff;
-        background-color: var(--accent);
-        border-color: var(--accent);
-      }
-
-      &:disabled {
-        background: var(--bg);
-        cursor: not-allowed;
-        color: var(--text-secondary);
-        border-color: var(--border);
-      }
-    }
   }
 }
 

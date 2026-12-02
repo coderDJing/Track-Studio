@@ -1,5 +1,8 @@
 {
   "fingerprints": {
+    "importAction": "Import fingerprints",
+    "exportAction": "Export fingerprints",
+    "addAction": "Add fingerprints",
     "manualAdd": "Add fingerprint manually",
     "analyzeAndAdd": "Analyze fingerprints & add to fingerprint library",
     "updateCompleted": "Fingerprint library updated",

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -245,22 +246,13 @@ const {
         </div>
       </div>
 
-      <div class="dialog-footer">
-        <div
-          class="button"
-          :class="{ disabled: loading || submitting }"
-          @click="loading || submitting ? null : onConfirm()"
-        >
-          {{ submitting ? t('metadata.saving') : t('common.save') }} (E)
-        </div>
-        <div
-          class="button"
-          :class="{ disabled: submitting }"
-          @click="submitting ? null : onCancel()"
-        >
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="submitting ? t('metadata.saving') : t('common.save')"
+        :action-disabled="loading || submitting"
+        :cancel-disabled="submitting"
+        @confirm="onConfirm"
+        @cancel="onCancel"
+      />
     </div>
 
     <input

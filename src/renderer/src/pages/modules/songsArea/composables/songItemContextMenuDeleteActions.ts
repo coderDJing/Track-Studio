@@ -171,6 +171,7 @@ const handleDeleteAllAbove = async (
   if (ctx.isRecycleBinView) {
     const res = await confirm({
       title: t('common.delete'),
+      confirmText: t('recycleBin.permanentlyDelete'),
       content: [t('tracks.confirmDeleteAllAbove'), t('tracks.deleteHint')]
     })
     if (res !== 'confirm') {
@@ -305,6 +306,7 @@ const handleDeleteSelected = async (
   if (ctx.isRecycleBinView) {
     const res = await confirm({
       title: t('common.delete'),
+      confirmText: t('recycleBin.permanentlyDelete'),
       content: [t('tracks.confirmDeleteSelected'), t('tracks.deleteHint')]
     })
     shouldDelete = res === 'confirm'

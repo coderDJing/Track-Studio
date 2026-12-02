@@ -84,11 +84,14 @@
 }
 
 .mixtape-auto-gain-dialog__actions button {
+  min-width: 88px;
+  height: 28px;
+}
+
+.mixtape-auto-gain-dialog__actions button:not(.button--primary) {
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  min-width: 88px;
-  height: 28px;
   border-radius: 4px;
   cursor: pointer;
 }

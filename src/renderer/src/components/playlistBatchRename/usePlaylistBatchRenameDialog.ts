@@ -561,7 +561,7 @@ export function usePlaylistBatchRenameDialog(props: {
         title: t('batchRename.renamePreset'),
         value: currentPreset.name,
         placeholder: t('batchRename.presetNameLabel'),
-        confirmText: t('common.confirm')
+        confirmText: t('common.rename')
       })
       if (input === 'cancel') return
       const name = String(input || '').trim()
@@ -599,7 +599,7 @@ export function usePlaylistBatchRenameDialog(props: {
     const result = await confirm({
       title: t('batchRename.deletePresetTitle'),
       content: [t('batchRename.deletePresetDescription')],
-      confirmText: t('common.confirm'),
+      confirmText: t('batchRename.deletePreset'),
       cancelText: t('common.cancel')
     })
     if (result !== 'confirm') return

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import hotkeys from 'hotkeys-js'
+import DialogActionFooter from './DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -244,10 +245,14 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="confirm()">{{ t('common.confirm') }} (E)</div>
-        <div class="button" @click="cancel()">{{ t('common.cancel') }} (Esc)</div>
-      </div>
+      <DialogActionFooter
+        :action-label="
+          t(mode === 'move' ? 'rekordboxXmlExport.exportAndMoveSource' : 'common.export')
+        "
+        :destructive="mode === 'move'"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

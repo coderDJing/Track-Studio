@@ -57,7 +57,6 @@ import { dropLocalSongsOnIcloud } from '@renderer/utils/icloudDrag'
 import { ICLOUD_DRAG_MIME } from '@shared/icloudLibrary'
 import type { IcloudEntry, IcloudListing, IcloudDownloadProgress } from '@shared/icloudLibrary'
 import type { ISongInfo } from 'src/types/globals'
-import SongListSettingsToggle from './songsArea/SongListSettingsToggle.vue'
 import SongListPaneChrome from './songsArea/SongListPaneChrome.vue'
 import SongListViewport from './songsArea/SongListViewport.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -112,6 +111,7 @@ const { externalScrollTop, externalViewportHeight } = useParentRafSampler({ song
 const {
   columns,
   independentSettings,
+  independentSettingsHint,
   rowsVisibleColumns,
   handleColumnDragPreview,
   updateColumns,
@@ -902,16 +902,6 @@ onUnmounted(() => {
       :title="icloudDirectory || 'iCloud Drive'"
       :closable="false"
     >
-      <SongListSettingsToggle
-        v-model="independentSettings"
-        :hint="
-          t(
-            independentSettings
-              ? 'tracks.independentListSettingsOnHint'
-              : 'tracks.independentListSettingsOffHint'
-          )
-        "
-      />
       <bubbleBoxTrigger
         tag="button"
         type="button"
@@ -1037,7 +1027,8 @@ onUnmounted(() => {
       v-model="menuOpen"
       :target-event="menuEvent"
       :columns="columns"
-      :independent-settings="independentSettings"
+      v-model:independent-settings="independentSettings"
+      :settings-hint-key="independentSettingsHint"
       @reset-to-shared-settings="resetColumns"
       @toggle-column-visibility="toggleColumn"
     />

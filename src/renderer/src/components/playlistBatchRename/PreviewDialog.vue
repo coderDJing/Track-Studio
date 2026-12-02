@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import choiceDialog from '@renderer/components/choiceDialog'
@@ -344,12 +345,14 @@ const handleClose = async () => {
         </div>
       </div>
 
-      <div class="dialog-footer">
-        <div class="button primary" :class="{ disabled: !canExecute }" @click="executeRename">
-          {{ t('batchRename.startRename') }}
-        </div>
-        <div class="button" @click="handleClose">{{ t('common.close') }}</div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('batchRename.startRename')"
+        hide-shortcuts
+        :cancel-label="t('common.close')"
+        :action-disabled="!canExecute"
+        @confirm="executeRename"
+        @cancel="handleClose"
+      />
     </div>
   </div>
 </template>
@@ -569,16 +572,6 @@ const handleClose = async () => {
   justify-content: center;
   font-size: 12px;
   color: var(--text-weak);
-}
-
-.button.primary {
-  min-width: 132px;
-  text-align: center;
-}
-
-.button.disabled {
-  opacity: 0.45;
-  pointer-events: none;
 }
 
 @media (max-width: 900px) {

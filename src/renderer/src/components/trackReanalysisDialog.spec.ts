@@ -59,9 +59,11 @@ class HostNode {
 }
 const renderer = createRenderer<HostNode, HostNode>({
   createElement: (type) => new HostNode(type),
-  createText: () => new HostNode('#text'),
+  createText: (text) => Object.assign(new HostNode('#text'), { props: { text } }),
   createComment: () => new HostNode('#comment'),
-  setText: () => {},
+  setText: (node, text) => {
+    node.props.text = text
+  },
   setElementText: (node, text) => {
     node.props.text = text
   },
@@ -126,7 +128,16 @@ const mount = async (
     await (node.props.onClick as (() => unknown) | undefined)?.()
     await nextTick()
   }
-  const button = (text: string) => find(root, (node) => String(node.props.text).includes(text))
+  const button = (text: string) =>
+    find(
+      root,
+      (node) =>
+        node.type !== '#text' &&
+        (String(node.props.text).includes(text) ||
+          node.children.some(
+            (child) => child.type === '#text' && String(child.props.text).includes(text)
+          ))
+    )
   return { checkbox, click, button, confirmCallback, cancelCallback }
 }
 

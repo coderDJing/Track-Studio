@@ -235,6 +235,19 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
   background-color: var(--bg);
 }
 
+.dialog-footer kbd,
+.library-setup-actions kbd {
+  font: inherit;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.dialog-footer button:focus-visible,
+.library-setup-actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* 视觉定义而非尺寸定义：同时供 <div class="button"> 与真正的 <button> 使用。
    <button> 自带 UA 的 1px 边框、3D 外观与不继承的 color（深色主题下是黑字），
    这里必须显式抹平，否则同一个类在两种元素上会长得完全不一样。 */

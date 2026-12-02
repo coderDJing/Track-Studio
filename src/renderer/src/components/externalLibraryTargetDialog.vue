@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { isSeratoV4SourcePath } from '@shared/externalLibrary'
-import { isExternalLibraryKind } from '@shared/externalLibrary'
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import { isExternalLibraryKind, isSeratoV4SourcePath } from '@shared/externalLibrary'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -213,7 +213,7 @@ const openCreatePlaylistDialog = async (parentId = 0, defaultValue = '') => {
     dialogTitle: sourceText('library.createSeratoPlaylistDialogTitle'),
     placeholder: sourceText('library.seratoPlaylistNamePlaceholder'),
     defaultValue,
-    confirmText: t('common.confirm'),
+    confirmText: t('common.create'),
     confirmCallback: async (value) => await createNode('create-playlist', value, parentId)
   })
 }
@@ -223,7 +223,7 @@ const openCreateFolderDialog = async (parentId = 0) => {
   await openRekordboxDesktopCreateNodeDialog({
     dialogTitle: sourceText('library.createSeratoFolderTitle'),
     placeholder: sourceText('library.seratoFolderNamePlaceholder'),
-    confirmText: t('common.confirm'),
+    confirmText: t('common.create'),
     confirmCallback: async (value) => await createNode('create-folder', value, parentId)
   })
 }
@@ -238,7 +238,7 @@ const openRenameDialog = async (node: IPioneerPlaylistTreeNode) => {
       ? sourceText('library.seratoFolderNamePlaceholder')
       : sourceText('library.seratoPlaylistNamePlaceholder'),
     defaultValue: node.name,
-    confirmText: t('common.confirm'),
+    confirmText: t('common.rename'),
     confirmCallback: async (value) => await renameNode(node, value)
   })
 }
@@ -262,6 +262,9 @@ const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
         sourceText('library.deleteSeratoPlaylistConfirmLine2')
       ]
   const result = await confirmDialog({
+    confirmText: t(
+      node.isFolder ? 'rekordboxDesktop.deleteFolderAction' : 'playlist.deletePlaylist'
+    ),
     title: node.isFolder
       ? sourceText('library.deleteSeratoFolderTitle')
       : sourceText('library.deleteSeratoPlaylistTitle'),
@@ -473,7 +476,9 @@ const confirm = () => {
   )
 }
 
-const cancel = () => closeWithAnimation(() => props.cancelCallback())
+const cancel = () => {
+  if (!writing.value) closeWithAnimation(() => props.cancelCallback())
+}
 
 onMounted(() => {
   void loadTree()
@@ -585,18 +590,14 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
           </OverlayScrollbarsComponent>
         </div>
       </div>
-      <div class="dialog-footer footer-centered">
-        <div
-          class="button dialogActionButton"
-          :class="{ disabledAction: writing || !selectedExternalId }"
-          @click="confirm"
-        >
-          {{ t('library.externalWriteConfirm') }}
-        </div>
-        <div class="button dialogActionButton" :class="{ disabledAction: writing }" @click="cancel">
-          {{ t('library.externalWriteCancel') }}
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('library.externalWriteConfirm')"
+        action-shortcut="Enter"
+        :action-disabled="writing || !selectedExternalId"
+        :cancel-disabled="writing"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

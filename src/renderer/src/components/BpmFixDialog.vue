@@ -431,10 +431,10 @@ onUnmounted(() => {
           {{ t(cancelling ? 'bpmFix.cancelling' : 'bpmFix.cancel') }}
         </button>
         <button v-if="canMinimize" class="button" @click="minimize">
-          {{ t('bpmFix.minimize') }} (Esc)
+          {{ t('bpmFix.minimize') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
         <button v-if="!busy" class="button" :disabled="submitting" @click="close">
-          {{ t('bpmFix.close') }}{{ canMinimize ? '' : ' (Esc)' }}
+          {{ t('bpmFix.close') }}<kbd v-if="!canMinimize" aria-hidden="true">Esc</kbd>
         </button>
       </div>
     </div>

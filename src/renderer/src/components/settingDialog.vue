@@ -331,7 +331,9 @@ provide(settingDialogContextKey, settingDialogContext)
       </div>
 
       <div class="dialog-footer settings-footer">
-        <div class="button" @click="cancel">{{ t('common.close') }} (Esc)</div>
+        <div class="button" @click="cancel">
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        </div>
       </div>
     </div>
   </div>

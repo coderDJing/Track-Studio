@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from './DialogActionFooter.vue'
 import { ref, computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
@@ -127,14 +128,11 @@ onUnmounted(() => {
           {{ t('fingerprints.importMergeHint') }}
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" style="width: 90px; text-align: center" @click="handleConfirm()">
-          {{ t('common.confirm') }} (E)
-        </div>
-        <div class="button" style="width: 90px; text-align: center" @click="cancel()">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('fingerprints.importAction')"
+        @confirm="handleConfirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

@@ -375,6 +375,7 @@ export function usePlayerControlsLogic({
           // 在回收站，询问是否彻底删除
           const res = await confirm({
             title: t('common.delete'),
+            confirmText: t('recycleBin.permanentlyDelete'),
             content: [t('tracks.confirmDeletePlaying'), t('tracks.deleteHint')]
           })
           if (res === 'confirm') {

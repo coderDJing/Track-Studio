@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
+import DialogActionFooter from '../DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import confirm from '@renderer/components/confirmDialog'
@@ -418,16 +419,12 @@ onUnmounted(() => {
         </OverlayScrollbarsComponent>
       </div>
 
-      <div class="dialog-footer">
-        <div
-          class="button"
-          :class="{ disabled: !!templateLiteralInvalidCharsMessage }"
-          @click="handleConfirm"
-        >
-          {{ t('common.confirm') }}
-        </div>
-        <div class="button" @click="handleCancel">{{ t('common.cancel') }}</div>
-      </div>
+      <DialogActionFooter
+        :action-label="t(draftChanged ? 'batchRename.savePreset' : 'batchRename.usePreset')"
+        hide-shortcuts
+        @confirm="handleConfirm"
+        @cancel="handleCancel"
+      />
     </div>
   </div>
 </template>

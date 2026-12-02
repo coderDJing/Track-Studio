@@ -178,6 +178,7 @@ export const usePioneerDesktopPlaylistActions = (params: {
             )
           ]
     const confirmResult = await confirm({
+      confirmText: t('rekordboxDesktop.removeTracksFromPlaylistAction'),
       title: sourceText(
         'rekordboxDesktop.removeTracksFromPlaylistTitle',
         'library.removeTracksFromSeratoPlaylistTitle'

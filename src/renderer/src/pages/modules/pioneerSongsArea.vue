@@ -94,17 +94,22 @@ const savedFilterColumns = computed(() =>
       )
     : undefined
 )
-const { columnData, persistColumnData, independentSettings, resetToSharedSettings } =
-  usePlaylistColumnSettings({
-    runtime,
-    songsAreaState: pioneerSongsAreaState,
-    columnMode: computed(() => 'default' as const),
-    savedFilterQuery: savedFilter,
-    shouldPersistToLocalStorage: () => true,
-    onSettingsChange: () => {
-      void applyFiltersAndSorting('view-settings-changed')
-    }
-  })
+const {
+  columnData,
+  persistColumnData,
+  independentSettings,
+  independentSettingsHint,
+  resetToSharedSettings
+} = usePlaylistColumnSettings({
+  runtime,
+  songsAreaState: pioneerSongsAreaState,
+  columnMode: computed(() => 'default' as const),
+  savedFilterQuery: savedFilter,
+  shouldPersistToLocalStorage: () => true,
+  onSettingsChange: () => {
+    void applyFiltersAndSorting('view-settings-changed')
+  }
+})
 const harmonicReferenceKey = useHarmonicReferenceKey(runtime)
 
 const ascendingOrder = ascendingOrderAsset
@@ -998,7 +1003,8 @@ onUnmounted(() => {
       v-model="colRightClickMenuShow"
       :target-event="triggeringColContextEvent"
       :columns="columnData"
-      :independent-settings="independentSettings"
+      v-model:independent-settings="independentSettings"
+      :settings-hint-key="independentSettingsHint"
       @toggle-column-visibility="handleToggleColumnVisibility"
       @reset-to-shared-settings="resetToSharedSettings"
     />

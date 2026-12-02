@@ -323,6 +323,7 @@ const {
   persistColumnData,
   resetToSharedSettings,
   independentSettings,
+  independentSettingsHint,
   columnMode
 } = useSongsAreaColumns({
   runtime,
@@ -1049,7 +1050,8 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
       v-model="colRightClickMenuShow"
       :target-event="triggeringColContextEvent"
       :columns="columnData"
-      :independent-settings="independentSettings"
+      v-model:independent-settings="independentSettings"
+      :settings-hint-key="independentSettingsHint"
       :reset-settings-label-key="
         savedFilterActive
           ? 'savedFilters.resetIndependentLayout'

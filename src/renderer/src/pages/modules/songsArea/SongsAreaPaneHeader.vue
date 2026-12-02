@@ -3,19 +3,12 @@ import { computed } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import SongListPaneChrome from './SongListPaneChrome.vue'
 import EmptyRecycleBinIcon from '@renderer/components/EmptyRecycleBinIcon.vue'
-import SongListSettingsToggle from './SongListSettingsToggle.vue'
 import SetAutoOrderButton from './SetAutoOrderButton.vue'
 import PioneerHistorySetAction from '../pioneerSongsArea/PioneerHistorySetAction.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime'
-import {
-  isPlaylistViewNode,
-  usePlaylistViewSettingsStore
-} from '@renderer/stores/playlistViewSettings'
-import { isSavedSongFilterUuid, useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import { resolveSongsAreaColumnMode } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
 import { isHarmonicMixCompatible } from '@shared/keyDisplay'
 import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
@@ -33,8 +26,6 @@ const props = defineProps<{
 const searchQuery = defineModel<string>('searchQuery', { required: true })
 const compatibleKeyOnly = defineModel<boolean>('compatibleKeyOnly', { required: true })
 const runtime = useRuntimeStore()
-const viewSettings = usePlaylistViewSettingsStore()
-const savedFilters = useSavedSongFiltersStore()
 const paneState = computed(() => runtime.songsAreaPanels.panes[props.pane])
 const historySource = computed<PioneerUsbHistorySource | null>(() => {
   const browser = paneState.value.djPlaylist?.browser
@@ -56,56 +47,6 @@ const historySource = computed<PioneerUsbHistorySource | null>(() => {
   }
 })
 const playlistNode = computed(() => libraryUtils.getLibraryTreeByUUID(paneState.value.songListUUID))
-const savedFilter = computed(() => {
-  const uuid = paneState.value.songListUUID
-  return isSavedSongFilterUuid(uuid) && !!savedFilters.get(runtime.libraryTree.uuid, uuid)
-})
-const canCustomize = computed(
-  () =>
-    !!runtime.libraryTree.uuid &&
-    (savedFilter.value ||
-      Boolean(paneState.value.djPlaylist) ||
-      isPlaylistViewNode(playlistNode.value))
-)
-const listColumnMode = computed(() =>
-  resolveSongsAreaColumnMode(paneState.value.songListUUID, playlistNode.value?.type)
-)
-const independentSettings = computed({
-  get: () =>
-    canCustomize.value &&
-    viewSettings.getPlaylist(
-      runtime.libraryTree.uuid,
-      paneState.value.songListUUID,
-      runtime.setting.persistSongFilters
-    )?.enabled === true,
-  set: (enabled: boolean) => {
-    if (!canCustomize.value) return
-    viewSettings.setIndependent(
-      runtime.libraryTree.uuid,
-      paneState.value.songListUUID,
-      listColumnMode.value,
-      enabled,
-      compatibleKeyOnly.value,
-      runtime.setting.persistSongFilters
-    )
-  }
-})
-const independentSettingsHint = computed(() => {
-  if (savedFilter.value) {
-    return independentSettings.value
-      ? 'savedFilters.independentOnHint'
-      : 'savedFilters.independentOffHint'
-  }
-  const netease = listColumnMode.value === 'netease'
-  if (independentSettings.value) {
-    return netease
-      ? 'tracks.independentListSettingsOnHintNetease'
-      : 'tracks.independentListSettingsOnHint'
-  }
-  return netease
-    ? 'tracks.independentListSettingsOffHintNetease'
-    : 'tracks.independentListSettingsOffHint'
-})
 const harmonicReferenceKey = useHarmonicReferenceKey(runtime)
 const hasHarmonicReference = computed(() =>
   isHarmonicMixCompatible(harmonicReferenceKey.value, harmonicReferenceKey.value)
@@ -161,11 +102,6 @@ const emit = defineEmits<{
     >
       <EmptyRecycleBinIcon />
     </bubbleBoxTrigger>
-    <SongListSettingsToggle
-      v-if="canCustomize"
-      v-model="independentSettings"
-      :hint="t(independentSettingsHint)"
-    />
     <bubbleBoxTrigger
       v-if="runtime.mainWindowBrowseMode !== 'browser'"
       class="songs-pane-header__key-filter"

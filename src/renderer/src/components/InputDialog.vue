@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { onMounted, ref } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
@@ -47,10 +48,12 @@ onMounted(() => {
           @keydown.esc.prevent="handleCancel"
         />
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="handleConfirm">{{ confirmText || t('common.confirm') }}</div>
-        <div class="button" @click="handleCancel">{{ t('common.cancel') }}</div>
-      </div>
+      <DialogActionFooter
+        :action-label="confirmText || t('common.save')"
+        hide-shortcuts
+        @confirm="handleConfirm"
+        @cancel="handleCancel"
+      />
     </div>
   </div>
 </template>

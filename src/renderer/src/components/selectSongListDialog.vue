@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import {
   onMounted,
   onUnmounted,
@@ -285,7 +286,7 @@ const dialogTitleText = computed(() => {
 })
 const confirmActionText = computed(() => {
   if (props.libraryName === 'MixtapeLibrary' || props.libraryName === 'SetLibrary') {
-    return t('common.confirm')
+    return t('library.selectPlaylist')
   }
   return props.actionMode === 'copy' ? t('common.copy') : t('common.move')
 })
@@ -946,19 +947,12 @@ watch(
       <p v-if="setDestinationNotice" class="set-destination-notice" role="status">
         {{ t(setDestinationNotice) }}
       </p>
-      <div class="dialog-footer footer-centered">
-        <div
-          class="button"
-          style="width: 90px; text-align: center"
-          :aria-disabled="confirmBusy"
-          @click="confirmHandle()"
-        >
-          {{ confirmActionText }} (E)
-        </div>
-        <div class="button" style="width: 90px; text-align: center" @click="cancel()">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="confirmActionText"
+        :action-disabled="confirmBusy"
+        @confirm="confirmHandle"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

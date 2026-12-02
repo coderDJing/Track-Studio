@@ -123,6 +123,7 @@ async function showMenu(event: MouseEvent, entryId: string) {
     return
   }
   const decision = await confirm({
+    confirmText: t('savedFilters.remove'),
     title: t('savedFilters.remove'),
     content: [t('savedFilters.removeConfirm', { name: entry.name })]
   })

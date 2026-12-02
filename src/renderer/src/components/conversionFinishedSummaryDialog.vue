@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed, nextTick, ref, useId } from 'vue'
+import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -38,12 +40,51 @@ const getFileName = (filePath?: string) => {
   const parts = raw.split(/[/\\\\]/)
   return parts[parts.length - 1] || raw
 }
+
+const expanded = ref(false)
+const detailsId = useId()
+const detailList = ref<HTMLElement | null>(null)
+const toggleDetails = async () => {
+  expanded.value = !expanded.value
+  if (expanded.value) {
+    await nextTick()
+    detailList.value?.scrollIntoView({ block: 'nearest' })
+  }
+}
+const failed = computed(() => props.summary?.failed ?? props.errors?.length ?? 0)
+const headline = computed(() => {
+  const result = props.summary
+  if (!result)
+    return failed.value
+      ? t('convert.resultFailed', { count: failed.value })
+      : t('convert.completed')
+  const parts: string[] = []
+  if (result.cancelled) parts.push(t('convert.userCancelled'))
+  if (result.success > 0) parts.push(t('convert.resultConverted', { count: result.success }))
+  if (failed.value > 0) parts.push(t('convert.resultFailed', { count: failed.value }))
+  if (!parts.length && result.skipped) return t('convert.resultSkipped', { count: result.skipped })
+  return parts.join(t('convert.resultSeparator')) || t('convert.completed')
+})
+const detailRows = computed(() => {
+  const result = props.summary
+  if (!result) return []
+  return [
+    { label: t('convert.createdNew'), value: result.renamed },
+    { label: t('convert.replaced'), value: result.overwritten },
+    { label: t('convert.backupFiles'), value: result.backupCount },
+    { label: t('import.newFingerprints'), value: result.fingerprintAddedCount },
+    { label: t('convert.skippedSameFormat'), value: result.skipped },
+    ...(result.cancelled
+      ? [{ label: t('convert.userCancelled'), value: result.cancelledCount ?? 0 }]
+      : [])
+  ]
+})
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="title dialog-title dialog-header">{{ t('convert.completed') }}</div>
+      <div class="dialog-title dialog-header">{{ t('convert.title') }}</div>
       <OverlayScrollbarsComponent
         class="stats-body"
         :options="{
@@ -51,172 +92,188 @@ const getFileName = (filePath?: string) => {
           overflow: { x: 'hidden', y: 'scroll' }
         }"
       >
-        <div class="stats">
-          <div class="section">
-            <div class="section-title">{{ t('import.overview') }}</div>
-            <div class="chips">
-              <div class="chip">
-                <div class="num">{{ summary?.success || 0 }}</div>
-                <div class="cap">{{ t('convert.converted') }}</div>
-              </div>
-              <div class="chip">
-                <div class="num">{{ summary?.skipped || 0 }}</div>
-                <div class="cap">{{ t('convert.skippedSameFormat') }}</div>
-              </div>
-              <div class="chip" :class="{ danger: (summary?.failed || 0) > 0 }">
-                <div class="num">{{ summary?.failed || 0 }}</div>
-                <div class="cap">{{ t('convert.failed') }}</div>
-              </div>
-              <div v-if="summary?.cancelled" class="chip warn">
-                <div class="num">{{ summary?.cancelledCount || 0 }}</div>
-                <div class="cap">{{ t('convert.userCancelled') }}</div>
-              </div>
-              <div class="chip">
-                <div class="num">{{ formatDurationSec(summary?.durationMs) }}</div>
-                <div class="cap">{{ t('cloudSync.duration') }} ({{ t('player.seconds') }})</div>
-              </div>
+        <div :id="detailsId" class="stats">
+          <div class="result">
+            <span
+              class="status-mark"
+              :class="{
+                warning: failed || summary?.cancelled,
+                success: !failed && !summary?.cancelled && summary?.success
+              }"
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path v-if="failed || summary?.cancelled" d="M12 6v7m0 4v.2" />
+                <path v-else-if="summary?.success" d="m5 12 4.5 4.5L19 7" />
+                <path v-else d="M7 12h10" />
+              </svg>
+            </span>
+            <div>
+              <h2>{{ headline }}</h2>
+              <span v-if="summary?.durationMs != null" class="elapsed">{{
+                t('convert.resultDuration', { seconds: formatDurationSec(summary.durationMs) })
+              }}</span>
             </div>
           </div>
-          <div class="section">
-            <div class="section-title">{{ t('convert.outputDetails') }}</div>
-            <div class="chips">
-              <div class="chip">
-                <div class="num">{{ summary?.renamed || 0 }}</div>
-                <div class="cap">{{ t('convert.createdNew') }}</div>
-              </div>
-              <div class="chip">
-                <div class="num">{{ summary?.overwritten || 0 }}</div>
-                <div class="cap">{{ t('convert.replaced') }}</div>
-              </div>
-              <div class="chip" :class="{ success: (summary?.fingerprintAddedCount || 0) > 0 }">
-                <div class="num">{{ summary?.fingerprintAddedCount || 0 }}</div>
-                <div class="cap">{{ t('import.newFingerprints') }}</div>
-              </div>
+          <dl v-if="expanded && detailRows.length" ref="detailList" class="detail-list">
+            <div v-for="row in detailRows" :key="row.label">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
             </div>
-          </div>
-          <div v-if="(props.errors || []).length > 0" class="section">
-            <div class="section-title">{{ t('convert.errorDetails') }}</div>
-            <div class="error-list">
-              <div v-for="item in props.errors" :key="item.filePath" class="error-item">
-                <div class="error-file">{{ getFileName(item.filePath) }}</div>
-                <div class="error-msg">{{ item.message }}</div>
-                <div v-if="item.stderr" class="error-stderr">{{ item.stderr }}</div>
-              </div>
-            </div>
-          </div>
+          </dl>
+          <ul v-if="errors?.length" class="error-list" :aria-label="t('convert.errorDetails')">
+            <li v-for="(item, index) in errors" :key="index">
+              <bubbleBoxTrigger class="error-file" :title="item.filePath">{{
+                getFileName(item.filePath)
+              }}</bubbleBoxTrigger>
+              <div class="error-msg">{{ item.message }}</div>
+              <div v-if="expanded && item.stderr" class="error-stderr">{{ item.stderr }}</div>
+            </li>
+          </ul>
         </div>
       </OverlayScrollbarsComponent>
       <div class="dialog-footer">
-        <div class="button" @click="close">{{ t('common.close') }}</div>
+        <button
+          v-if="detailRows.length || errors?.some((item) => item.stderr)"
+          class="details-toggle"
+          type="button"
+          :aria-expanded="expanded"
+          :aria-controls="detailsId"
+          @click="toggleDetails"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>
+          {{ t('convert.resultDetails') }}
+        </button>
+        <button class="button" type="button" @click="close">{{ t('common.close') }}</button>
       </div>
     </div>
   </div>
 </template>
-
 <style scoped lang="scss">
 .inner {
-  width: 520px;
+  width: 465px;
   padding: 0;
   display: flex;
   flex-direction: column;
 }
-.title {
-  color: var(--text);
-}
 .stats-body {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
 }
 .stats {
-  padding: 20px;
+  padding: 18px;
   overflow-wrap: anywhere;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  font-size: 12px;
   color: var(--text);
 }
-.section {
+.result {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.section-title {
-  font-size: 13px;
-  color: var(--text);
-  font-weight: 700;
-}
-.chips {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.chip {
-  min-width: 96px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-elev);
-  display: inline-flex;
-  flex-direction: column;
   align-items: center;
+  gap: 12px;
 }
-.chip .num {
-  font-size: 18px;
-  color: var(--text);
-  font-weight: 700;
-  line-height: 1;
-}
-.chip .cap {
-  font-size: 11px;
+.status-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
   color: var(--text-weak);
-  margin-top: 4px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
-.chip.danger .num {
-  color: var(--danger-text);
+.status-mark svg {
+  width: 19px;
+  height: 19px;
 }
-.chip.success .num {
+.status-mark.success {
   color: var(--success-text);
 }
-.chip.warn .num {
+.status-mark.warning {
   color: var(--warning-text);
 }
-.chip.warn .cap {
-  color: var(--warning-text);
+h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.elapsed,
+.error-msg,
+.error-stderr {
+  color: var(--text-weak);
+  font-size: 12px;
+}
+.detail-list,
+.error-list {
+  margin: 14px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+}
+.detail-list div {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+  font-size: 12px;
+}
+dt {
+  color: var(--text-weak);
+}
+dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 .error-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px;
-  background: var(--bg-elev);
+  list-style: none;
 }
-.error-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed var(--border);
-}
-.error-item:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
+.error-list li + li {
+  margin-top: 8px;
 }
 .error-file {
-  font-size: 12px;
-  color: var(--text);
+  font-size: 13px;
   font-weight: 600;
 }
-.error-msg {
-  font-size: 11px;
-  color: var(--danger-text);
-}
 .error-stderr {
-  font-size: 10px;
-  color: var(--text-weak);
   white-space: pre-wrap;
-  word-break: break-word;
+  margin-top: 4px;
+}
+.dialog-footer {
+  align-items: center;
+  padding: 10px 16px;
+}
+.details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: auto;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-weak);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.details-toggle:hover {
+  color: var(--text);
+}
+.details-toggle svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.details-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.dialog-footer button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>

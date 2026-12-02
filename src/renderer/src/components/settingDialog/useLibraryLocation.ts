@@ -27,6 +27,7 @@ export const useLibraryLocation = (
     }
 
     const result = await confirm({
+      confirmText: t('dialog.reselect'),
       title: t('dialog.hint'),
       content: [t('database.locationRetain'), t('database.reselectConfirm')],
       confirmShow: true

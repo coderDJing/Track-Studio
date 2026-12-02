@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
@@ -87,17 +88,21 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
         style="padding: 10px 20px; flex: 1; overflow-y: auto"
         @submit="handleConfirm"
       />
-      <div class="dialog-footer" style="padding: 10px 20px 18px; gap: 10px">
-        <div class="button" style="width: 90px; text-align: center" @click="handleConfirm">
-          {{ t('common.confirm') }} (E)
-        </div>
-        <div class="button" style="width: 120px; text-align: center" @click="handleClear">
-          {{ t('filters.clearThisColumn') }} (Q)
-        </div>
-        <div class="button" style="width: 90px; text-align: center" @click="handleCancel">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('filters.applyFilter')"
+        @confirm="handleConfirm"
+        @cancel="handleCancel"
+        ><template #secondary
+          ><button
+            type="button"
+            class="button"
+            @keydown.enter.stop.prevent="handleClear"
+            @click="handleClear"
+          >
+            {{ t('filters.clearThisColumn') }} <kbd aria-hidden="true">Q</kbd>
+          </button></template
+        ></DialogActionFooter
+      >
     </div>
   </div>
 </template>

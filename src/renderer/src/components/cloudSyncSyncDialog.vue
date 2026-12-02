@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { onMounted, onUnmounted, computed, ref } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
@@ -78,7 +79,7 @@ onMounted(async () => {
   runtime.setCloudSyncMinimized(false)
   const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
   configured.value = !!cfg?.userKey
-  hotkeys('Esc', uuid, () => cancelDialog())
+  hotkeys('Esc', uuid, () => (syncing.value ? minimize() : cancelDialog()))
   utils.setHotkeysScpoe(uuid)
 })
 onUnmounted(() => {
@@ -136,32 +137,14 @@ onUnmounted(() => {
         </div>
         <div v-if="logMsg" class="log">{{ logMsg }}</div>
       </div>
-      <div class="dialog-footer">
-        <div
-          class="button"
-          :class="{ disabled: syncing }"
-          style="width: 90px; text-align: center; height: 25px; line-height: 25px"
-          @click="startSync"
-        >
-          {{ t('cloudSync.startSync') }}
-        </div>
-        <div
-          v-if="syncing"
-          class="button"
-          style="width: 90px; text-align: center; height: 25px; line-height: 25px"
-          @click="minimize"
-        >
-          {{ t('cloudSync.minimize') }}
-        </div>
-        <div
-          v-if="!syncing"
-          class="button"
-          style="width: 90px; text-align: center; height: 25px; line-height: 25px"
-          @click="cancelDialog()"
-        >
-          {{ t('common.close') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('cloudSync.startSync')"
+        action-shortcut=""
+        :cancel-label="syncing ? t('cloudSync.minimize') : t('common.close')"
+        :action-disabled="syncing"
+        @confirm="startSync"
+        @cancel="syncing ? minimize() : cancelDialog()"
+      />
     </div>
   </div>
 </template>

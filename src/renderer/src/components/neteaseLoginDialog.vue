@@ -162,7 +162,7 @@ onUnmounted(() => {
           {{ t('netease.loginRefresh') }}
         </div>
         <div class="button login-footer-button" @click="cancel">
-          {{ t('netease.loginClose') }} (Esc)
+          {{ t('netease.loginClose') }} <kbd aria-hidden="true">Esc</kbd>
         </div>
       </div>
     </div>

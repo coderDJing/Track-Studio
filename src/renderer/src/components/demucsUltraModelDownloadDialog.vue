@@ -239,7 +239,7 @@ onUnmounted(() => {
           {{ primaryLabel }}
         </div>
         <div class="button" :class="{ disabled: starting }" @click="closeDialog">
-          {{ t('common.close') }} (Esc)
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
         </div>
       </div>
     </div>

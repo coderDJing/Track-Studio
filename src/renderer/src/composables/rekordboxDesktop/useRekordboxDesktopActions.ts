@@ -159,7 +159,7 @@ export function useRekordboxDesktopActions(
       dialogTitle: t('rekordboxDesktop.createPlaylistDialogTitle'),
       placeholder: t('rekordboxDesktop.playlistNamePlaceholder'),
       defaultValue,
-      confirmText: t('common.confirm'),
+      confirmText: t('common.create'),
       confirmCallback: async (value) => {
         if (!value) return false
         return await createEmptyPlaylist(value, parentId)
@@ -171,7 +171,7 @@ export function useRekordboxDesktopActions(
     await openRekordboxDesktopCreateNodeDialog({
       dialogTitle: t('rekordboxDesktop.createFolderTitle'),
       placeholder: t('rekordboxDesktop.folderNamePlaceholder'),
-      confirmText: t('common.confirm'),
+      confirmText: t('common.create'),
       confirmCallback: async (value) => {
         if (!value) return false
         return await createFolder(value, parentId)
@@ -189,7 +189,7 @@ export function useRekordboxDesktopActions(
         ? t('rekordboxDesktop.folderNamePlaceholder')
         : t('rekordboxDesktop.playlistNamePlaceholder'),
       defaultValue: String(node.name || '').trim(),
-      confirmText: t('common.confirm'),
+      confirmText: t('common.rename'),
       confirmCallback: async (value) => {
         if (!value) return false
         return await renameNode(node, value)
@@ -223,6 +223,9 @@ export function useRekordboxDesktopActions(
         ]
 
     const result = await confirm({
+      confirmText: t(
+        node.isFolder ? 'rekordboxDesktop.deleteFolderAction' : 'playlist.deletePlaylist'
+      ),
       title: node.isFolder
         ? t('rekordboxDesktop.deleteFolderTitle')
         : t('rekordboxDesktop.deletePlaylistTitle'),

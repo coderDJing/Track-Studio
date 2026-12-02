@@ -281,14 +281,6 @@
   min-height: 0;
   background-color: var(--bg);
 }
-.footer-centered {
-  justify-content: center;
-
-  .button[aria-disabled='true'] {
-    opacity: 0.55;
-    cursor: default;
-  }
-}
 
 .librarySearchWrapper {
   padding: 6px 5px 6px 5px;

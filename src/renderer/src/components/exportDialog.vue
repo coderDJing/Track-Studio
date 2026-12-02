@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import singleCheckbox from './singleCheckbox.vue'
+import DialogActionFooter from './DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '../utils/utils'
-import { ref, onUnmounted, onMounted } from 'vue'
+import { computed, ref, onUnmounted, onMounted } from 'vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -60,6 +61,7 @@ const clickChooseDir = async () => {
   }
 }
 const deleteSongsAfterExport = ref(false)
+const willDeleteSource = computed(() => !props.forceCopyOnly && deleteSongsAfterExport.value)
 const useSetOrderFileNames = ref(true)
 const generateM3u8 = ref(true)
 const localStorageKey = 'exportDialog'
@@ -95,7 +97,7 @@ const saveLocalStorage = () => {
   localStorage.setItem(
     localStorageKey,
     JSON.stringify({
-      deleteSongsAfterExport: props.forceCopyOnly ? false : deleteSongsAfterExport.value,
+      deleteSongsAfterExport: willDeleteSource.value,
       useSetOrderFileNames: useSetOrderFileNames.value,
       folderPathVal: folderPathVal.value
     })
@@ -121,7 +123,7 @@ const confirm = async () => {
   closeWithAnimation(() => {
     props.confirmCallback({
       folderPathVal: folderPathVal.value,
-      deleteSongsAfterExport: props.forceCopyOnly ? false : deleteSongsAfterExport.value,
+      deleteSongsAfterExport: willDeleteSource.value,
       useSetOrderFileNames: props.allowSetOrderFileNames && useSetOrderFileNames.value,
       generateM3u8: props.allowSetOrderFileNames && generateM3u8.value
     })
@@ -230,10 +232,12 @@ onUnmounted(() => {
           <div class="copyOnlyHint wplHint">{{ t('tracks.generateWplHint') }}</div>
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="confirm()">{{ t('common.confirm') }} (E)</div>
-        <div class="button" @click="cancel()">{{ t('common.cancel') }} (Esc)</div>
-      </div>
+      <DialogActionFooter
+        :action-label="t(willDeleteSource ? 'tracks.exportAndDeleteSource' : 'common.export')"
+        :destructive="willDeleteSource"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

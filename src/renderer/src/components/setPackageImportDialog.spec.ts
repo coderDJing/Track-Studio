@@ -117,7 +117,7 @@ const mount = async () => {
   unmount = () => app.unmount()
   await nextTick()
   const button = (key: string) => {
-    const node = find(root, (node) => node.type === 'button' && node.text.includes(key))
+    const node = find(root, (node) => node.type === 'button' && content(node).includes(key))
     if (!node) throw new Error(`Missing button: ${key}`)
     return node
   }
@@ -149,7 +149,9 @@ describe('SET import dialog', () => {
     expect(dialog.confirmCallback).not.toHaveBeenCalled()
     expect(dialog.button('library.setPackageStartImport').props.disabled).toBe(false)
     await click(dialog.checkbox)
-    await click(dialog.button('library.setPackageStartImport'))
+    const destructiveAction = dialog.button('library.setPackageImportAndDeleteSource')
+    expect(destructiveAction.props.class).toContain('button--danger')
+    await click(destructiveAction)
     expect(dialog.confirmCallback).toHaveBeenCalledWith({
       picked: selected,
       deleteSourceAfterImport: true

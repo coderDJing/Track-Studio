@@ -62,7 +62,6 @@
       "joinConfirmLocalFewer": "This computer has far fewer tracks than the cloud. Continuing will discard the extra cloud content.",
       "joinConfirmIrreversible": "This cannot be undone automatically.",
       "joinConfirmBack": "Back",
-      "joinConfirmSubmit": "Confirm this alignment",
       "overwriteTitle": "Replace the cloud curated library",
       "overwriteWarning": "This computer has only {local} tracks, while the cloud already has {cloud}. Continuing will overwrite the cloud.",
       "overwriteConfirmHint": "This cannot be undone automatically. Still replace the cloud with this computer?",

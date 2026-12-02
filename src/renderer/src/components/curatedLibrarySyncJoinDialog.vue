@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '../utils/utils'
@@ -139,74 +140,85 @@ onUnmounted(() => {
           pendingMode ? t('cloudSync.curatedLibrary.joinConfirmTitle') : props.title
         }}</span>
       </div>
-      <div class="join-dialog__body">
-        <template v-if="!pendingMode">
-          <p class="join-dialog__intro">{{ props.intro }}</p>
-          <div class="join-dialog__counts">
-            <div class="join-dialog__count">
-              <span class="join-dialog__count-label">{{ props.localCountLabel }}</span>
-              <span class="join-dialog__count-value">
-                {{ props.localCount }} {{ props.countUnit }}
-              </span>
-            </div>
-            <div class="join-dialog__count">
-              <span class="join-dialog__count-label">{{ props.cloudCountLabel }}</span>
-              <span class="join-dialog__count-value">
-                {{ props.cloudCount }} {{ props.countUnit }}
-              </span>
-            </div>
-          </div>
-          <div class="join-dialog__options">
-            <div
-              v-for="item in options"
-              :key="item.mode"
-              class="join-dialog__option"
-              :class="{ 'join-dialog__option--recommended': item.recommended }"
-              @click="requestChoose(item.mode)"
-            >
-              <div class="join-dialog__option-head">
-                <span class="join-dialog__option-title">{{ item.label() }}</span>
-                <span v-if="item.recommended" class="join-dialog__badge">{{
-                  props.mergeBadge
-                }}</span>
+      <OverlayScrollbarsComponent
+        class="join-dialog__body"
+        :options="{
+          scrollbars: { autoHide: 'leave', clickScroll: true },
+          overflow: { x: 'hidden', y: 'scroll' }
+        }"
+      >
+        <div class="join-dialog__content">
+          <template v-if="!pendingMode">
+            <p class="join-dialog__intro">{{ props.intro }}</p>
+            <div class="join-dialog__counts">
+              <div class="join-dialog__count">
+                <span class="join-dialog__count-label">{{ props.localCountLabel }}</span>
+                <span class="join-dialog__count-value">
+                  {{ props.localCount }} {{ props.countUnit }}
+                </span>
               </div>
-              <span class="join-dialog__option-hint">{{ item.hint() }}</span>
+              <div class="join-dialog__count">
+                <span class="join-dialog__count-label">{{ props.cloudCountLabel }}</span>
+                <span class="join-dialog__count-value">
+                  {{ props.cloudCount }} {{ props.countUnit }}
+                </span>
+              </div>
             </div>
-          </div>
-        </template>
-        <div
-          v-else
-          class="join-dialog__confirm"
-          :class="{ 'join-dialog__confirm--danger': pendingDangerous }"
-        >
-          <p class="join-dialog__confirm-warn">
-            {{ t('cloudSync.curatedLibrary.joinConfirmWarn') }}
-          </p>
-          <p v-for="(line, index) in confirmLines" :key="index" class="join-dialog__confirm-line">
-            {{ line }}
-          </p>
-        </div>
-      </div>
-      <div class="dialog-footer join-dialog__footer">
-        <template v-if="pendingMode">
-          <div class="button join-dialog__cancel" @click="backToChoose()">
-            {{ t('cloudSync.curatedLibrary.joinConfirmBack') }} (Esc)
-          </div>
+            <div class="join-dialog__options">
+              <button
+                type="button"
+                v-for="item in options"
+                :key="item.mode"
+                class="join-dialog__option"
+                :class="{ 'join-dialog__option--recommended': item.recommended }"
+                @click="requestChoose(item.mode)"
+              >
+                <span class="join-dialog__option-head">
+                  <span class="join-dialog__option-title">{{ item.label() }}</span>
+                  <span v-if="item.recommended" class="join-dialog__badge">{{
+                    props.mergeBadge
+                  }}</span>
+                </span>
+                <span class="join-dialog__option-hint">{{ item.hint() }}</span>
+              </button>
+            </div>
+          </template>
           <div
-            class="button join-dialog__submit"
-            :class="{ 'join-dialog__submit--danger': pendingDangerous }"
+            v-else
+            class="join-dialog__confirm"
+            :class="{ 'join-dialog__confirm--danger': pendingDangerous }"
+          >
+            <p class="join-dialog__confirm-warn">
+              {{ t('cloudSync.curatedLibrary.joinConfirmWarn') }}
+            </p>
+            <p v-for="(line, index) in confirmLines" :key="index" class="join-dialog__confirm-line">
+              {{ line }}
+            </p>
+          </div>
+        </div>
+      </OverlayScrollbarsComponent>
+      <div class="dialog-footer">
+        <template v-if="pendingMode">
+          <button type="button" class="button" @click="backToChoose()">
+            {{ t('cloudSync.curatedLibrary.joinConfirmBack') }} <kbd aria-hidden="true">Esc</kbd>
+          </button>
+          <button
+            type="button"
+            class="button"
+            :class="pendingDangerous ? 'button--danger' : 'button--primary'"
             @click="confirmPending()"
           >
-            {{ t('cloudSync.curatedLibrary.joinConfirmSubmit') }}
-          </div>
+            {{ pendingOption?.label() }}
+          </button>
         </template>
-        <div v-else class="button join-dialog__cancel" @click="cancel()">
-          {{ props.cancelLabel }} (Esc)
-        </div>
+        <button v-else type="button" class="button" @click="cancel()">
+          {{ props.cancelLabel }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
       </div>
     </div>
   </div>
 </template>
+<style lang="scss" scoped src="../styles/confirmationDialog.scss"></style>
 <style lang="scss" scoped>
 .join-dialog {
   display: flex;
@@ -219,8 +231,9 @@ onUnmounted(() => {
 .join-dialog__body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+}
+
+.join-dialog__content {
   padding: 16px 18px 8px;
   box-sizing: border-box;
 }
@@ -282,6 +295,7 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+.join-dialog__option:focus-visible,
 .join-dialog__option:hover {
   border-color: var(--accent);
   background: var(--hover);
@@ -340,13 +354,13 @@ onUnmounted(() => {
 }
 
 .join-dialog__confirm--danger {
-  border-color: color-mix(in srgb, var(--error, #f56c6c) 48%, var(--border));
-  background: color-mix(in srgb, var(--error, #f56c6c) 9%, var(--bg));
+  border-color: color-mix(in srgb, var(--danger-text) 48%, var(--border));
+  background: color-mix(in srgb, var(--danger-text) 9%, var(--bg));
 }
 
 .join-dialog__confirm-warn {
   margin: 0;
-  color: var(--error, #f56c6c);
+  color: var(--danger-text);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
@@ -357,27 +371,5 @@ onUnmounted(() => {
   color: var(--text);
   font-size: 13px;
   line-height: 1.55;
-}
-
-.join-dialog__footer {
-  justify-content: center;
-  gap: 10px;
-}
-
-.join-dialog__cancel,
-.join-dialog__submit {
-  min-width: 110px;
-  width: fit-content;
-  text-align: center;
-}
-
-.join-dialog__submit--danger {
-  border: 1px solid color-mix(in srgb, var(--error, #f56c6c) 55%, var(--border));
-  color: var(--error, #f56c6c);
-}
-
-.join-dialog__submit--danger:hover {
-  color: #ffffff;
-  background-color: var(--error, #f56c6c);
 }
 </style>

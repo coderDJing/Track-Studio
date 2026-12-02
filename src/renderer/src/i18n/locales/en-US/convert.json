@@ -15,6 +15,8 @@
     "strategy": "Output strategy",
     "newFile": "Create new file",
     "replaceOriginal": "Replace original file",
+    "startConversion": "Start conversion",
+    "convertAndReplace": "Convert and replace originals",
     "preserveMetadata": "Preserve metadata",
     "metadataHint": "We'll try to keep the tags, but some formats simply don't support metadata.",
     "addFingerprint": "Add fingerprint of new file",
@@ -26,6 +28,13 @@
     "noNonMp3Files": "No non-MP3 files are available to convert, or MP3 copies already exist",
     "errorDetails": "Failure details",
     "userCancelled": "Cancelled",
-    "outputDetails": "Output details"
+    "outputDetails": "Output details",
+    "resultConverted": "Converted: {count}",
+    "resultFailed": "Failed: {count}",
+    "resultSkipped": "Skipped (same format): {count}",
+    "resultSeparator": ", ",
+    "resultDuration": "Elapsed: {seconds} s",
+    "resultDetails": "Details",
+    "backupFiles": "Backups"
   }
 }

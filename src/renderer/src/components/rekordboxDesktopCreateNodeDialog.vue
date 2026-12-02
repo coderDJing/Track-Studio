@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { onMounted, ref } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
@@ -75,22 +76,19 @@ onMounted(() => {
           @keydown.esc.prevent="handleCancel"
         />
       </div>
-      <div class="dialog-footer">
-        <div
-          class="button dialog-button"
-          :class="{ disabled: isSubmitting }"
-          @click="void handleConfirm()"
-        >
-          <span v-if="!isSubmitting">{{ confirmText || t('common.confirm') }}</span>
-          <span v-else class="loadingWrap">
-            <span class="loadingSpinner"></span>
-            <span>{{ t('rekordboxDesktop.writingInProgress') }}</span>
-          </span>
-        </div>
-        <div class="button dialog-button" :class="{ disabled: isSubmitting }" @click="handleCancel">
-          {{ t('common.cancel') }}
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="confirmText || t('common.create')"
+        hide-shortcuts
+        :action-disabled="isSubmitting"
+        :cancel-disabled="isSubmitting"
+        @confirm="handleConfirm"
+        @cancel="handleCancel"
+        ><template v-if="isSubmitting" #action
+          ><span class="loadingWrap" role="status"
+            ><span class="loadingSpinner"></span>{{ t('rekordboxDesktop.writingInProgress') }}</span
+          ></template
+        ></DialogActionFooter
+      >
     </div>
   </div>
 </template>
@@ -126,20 +124,6 @@ onMounted(() => {
 
 .dialog-input.is-flashing {
   border-color: var(--accent);
-}
-
-.dialog-button {
-  min-width: 132px;
-  text-align: center;
-}
-
-.dialog-footer {
-  justify-content: center;
-}
-
-.dialog-button.disabled {
-  opacity: 0.6;
-  pointer-events: none;
 }
 
 .loadingWrap {

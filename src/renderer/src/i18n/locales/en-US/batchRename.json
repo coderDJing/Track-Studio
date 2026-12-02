@@ -1,5 +1,6 @@
 {
   "batchRename": {
+    "usePreset": "Use preset",
     "dialogTitle": "Batch Rename",
     "presetListTitle": "Presets",
     "presetNameLabel": "Preset name",

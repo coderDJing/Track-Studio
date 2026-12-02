@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from './DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
@@ -728,64 +729,55 @@ onUnmounted(() => {
           </div>
         </template>
       </div>
-      <footer class="dialog-footer library-merge-dialog__footer">
-        <template v-if="step === 'intro'">
-          <button class="button library-merge-dialog__button" type="button" @click="openSetup">
-            {{ t(`${dialogTextPrefix}.startSetup`) }} (Enter)
-          </button>
-          <button class="button library-merge-dialog__button" type="button" @click="close">
-            {{ t('common.cancel') }} (Esc)
-          </button>
-        </template>
-        <template v-else-if="step === 'setup' || step === 'checking'">
+      <DialogActionFooter
+        v-if="step === 'intro'"
+        :action-label="t(`${dialogTextPrefix}.startSetup`)"
+        action-shortcut="Enter"
+        @confirm="openSetup"
+        @cancel="close"
+      />
+      <DialogActionFooter
+        v-else-if="step === 'setup' || step === 'checking'"
+        :action-label="t(`${dialogTextPrefix}.startMerge`)"
+        :action-disabled="!canStart"
+        :cancel-disabled="!canClose"
+        action-shortcut="Enter"
+        @confirm="startMerge"
+        @cancel="close"
+      >
+        <template #secondary>
           <button
-            class="button library-merge-dialog__button"
-            :class="{ 'library-merge-dialog__button--disabled': isWorking }"
             type="button"
+            class="button"
             :disabled="isWorking"
+            @keydown.enter.stop.prevent="step = 'intro'"
             @click="step = 'intro'"
           >
             {{ t(`${dialogTextPrefix}.back`) }}
           </button>
-          <button
-            class="button library-merge-dialog__button library-merge-dialog__button--primary"
-            :class="{ 'library-merge-dialog__button--disabled': !canStart }"
-            type="button"
-            :disabled="!canStart"
-            @click="startMerge"
-          >
-            {{ t(`${dialogTextPrefix}.startMerge`) }} (Enter)
-          </button>
-          <button
-            class="button library-merge-dialog__button"
-            :class="{ 'library-merge-dialog__button--disabled': !canClose }"
-            type="button"
-            :disabled="!canClose"
-            @click="close"
-          >
-            {{ t('common.cancel') }} (Esc)
-          </button>
         </template>
-        <template v-else-if="step === 'running'">
-          <div class="library-merge-dialog__running-hint">{{ t(lockedHintKey) }}</div>
-        </template>
-        <template v-else-if="step === 'completed'">
-          <button
-            class="button library-merge-dialog__button library-merge-dialog__button--primary"
-            type="button"
-            @click="close"
-          >
-            {{ t('common.close') }} (Esc)
-          </button>
-        </template>
-        <template v-else-if="step === 'failed'">
-          <button class="button library-merge-dialog__button" type="button" @click="returnToSetup">
-            {{ t(`${dialogTextPrefix}.returnToSetup`) }}
-          </button>
-          <button class="button library-merge-dialog__button" type="button" @click="close">
-            {{ t('common.close') }} (Esc)
-          </button>
-        </template>
+      </DialogActionFooter>
+      <DialogActionFooter
+        v-else-if="step === 'failed'"
+        :action-label="t(`${dialogTextPrefix}.returnToSetup`)"
+        :cancel-label="t('common.close')"
+        action-shortcut=""
+        @confirm="returnToSetup"
+        @cancel="close"
+      />
+      <footer v-else class="dialog-footer library-merge-dialog__footer">
+        <div v-if="step === 'running'" class="library-merge-dialog__running-hint">
+          {{ t(lockedHintKey) }}
+        </div>
+        <button
+          v-else-if="step === 'completed'"
+          type="button"
+          class="button button--primary"
+          @keydown.enter.stop.prevent="close"
+          @click="close"
+        >
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
       </footer>
     </section>
   </div>
@@ -847,11 +839,6 @@ onUnmounted(() => {
   border: 0;
   color: var(--text);
   cursor: pointer;
-}
-
-.library-merge-dialog__button--primary {
-  background: var(--accent);
-  color: #fff;
 }
 
 .library-merge-dialog__button--disabled {

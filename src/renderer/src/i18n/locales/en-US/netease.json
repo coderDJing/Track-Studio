@@ -1,5 +1,6 @@
 {
   "netease": {
+    "copyAndRemoveFromPlaylist": "Copy and remove from playlist",
     "downloaded": "Downloaded",
     "viewDownloaded": "View downloaded",
     "sync": "Sync now",

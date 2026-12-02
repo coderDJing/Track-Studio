@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -69,14 +70,11 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="dialog-footer">
-        <div class="button analysis-bpm-range-dialog__button" @click="confirm">
-          {{ t('settings.analysisBpmRange.start') }} (E)
-        </div>
-        <div class="button analysis-bpm-range-dialog__button" @click="cancel">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('settings.analysisBpmRange.start')"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>
@@ -115,13 +113,5 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.6;
   text-align: center;
-}
-
-.analysis-bpm-range-dialog__button {
-  min-width: 132px;
-  padding: 0 14px;
-  box-sizing: border-box;
-  text-align: center;
-  white-space: nowrap;
 }
 </style>

@@ -48,6 +48,7 @@ const clearCloudFingerprints = async () => {
 
   const danger = await dangerConfirmWithInput({
     title: t('cloudSync.reset.title'),
+    confirmText: t('cloudSync.reset.short'),
     description: t('cloudSync.reset.description'),
     confirmKeyword: 'DELETE',
     placeholder: 'DELETE'

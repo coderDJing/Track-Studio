@@ -7,6 +7,7 @@ import { t, tLabel } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
+import DialogActionFooter from './DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import utils from '../utils/utils'
 import { v4 as uuidV4 } from 'uuid'
@@ -78,9 +79,8 @@ const selectedFilesTooltip = computed(() => {
 })
 const outputDirLabel = computed(() => outputDir.value || t('convert.selectOutputDir'))
 const outputDirTooltip = computed(() => outputDir.value || t('convert.selectOutputDir'))
-const shouldShowOutputDir = computed(
-  () => !isStandaloneMode.value || form.value.strategy === 'new_file'
-)
+const strategy = computed(() => (props.lockNewFile ? 'new_file' : form.value.strategy))
+const shouldShowOutputDir = computed(() => !isStandaloneMode.value || strategy.value === 'new_file')
 const preserveMetadataModel = computed<boolean>({
   get: () => form.value.preserveMetadata !== false,
   set: (value) => {
@@ -273,7 +273,6 @@ const confirm = async () => {
     if (!flashArea.value) flashBorder('selectedFiles')
     return
   }
-  if (props.lockNewFile) form.value.strategy = 'new_file'
   const needsOutputDir =
     Boolean(props.requireOutputDir) || (isStandaloneMode.value && shouldShowOutputDir.value)
   if (needsOutputDir && outputDir.value.trim().length === 0) {
@@ -287,12 +286,16 @@ const confirm = async () => {
   }
   const payloadOptions: ConvertOptions = {
     ...form.value,
+    strategy: strategy.value,
     outputDir:
       shouldShowOutputDir.value && outputDir.value.trim() ? outputDir.value.trim() : undefined
   }
   try {
     const setting = await window.electron.ipcRenderer.invoke('getSetting')
-    const nextConvertDefaults: ConvertDefaults = { ...form.value }
+    const nextConvertDefaults: ConvertDefaults = {
+      ...form.value,
+      strategy: payloadOptions.strategy
+    }
     const persistedTargetFormat = setting?.convertDefaults?.targetFormat
     if (
       targetFormatLocked.value &&
@@ -492,14 +495,14 @@ const cancel = () => {
           </div>
         </div>
       </OverlayScrollbarsComponent>
-      <div class="dialog-footer">
-        <div class="button" style="width: 90px; text-align: center" @click="confirm()">
-          {{ t('common.confirm') }} (E)
-        </div>
-        <div class="button" style="width: 90px; text-align: center" @click="cancel()">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="
+          t(strategy === 'replace' ? 'convert.convertAndReplace' : 'convert.startConversion')
+        "
+        :destructive="strategy === 'replace'"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

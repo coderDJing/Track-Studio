@@ -337,6 +337,14 @@ onUnmounted(() => {
       </div>
 
       <div class="dialog-footer">
+        <button
+          type="button"
+          @keydown.enter.stop.prevent="cancel"
+          class="button track-reanalysis-dialog__button"
+          @click="cancel"
+        >
+          {{ t('common.cancel') }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
         <bubbleBoxTrigger
           v-if="!canConfirm"
           tag="div"
@@ -347,14 +355,17 @@ onUnmounted(() => {
               : t('tracks.reanalysisSelectAtLeastOne')
           "
         >
-          {{ startButtonText }} (E)
+          {{ startButtonText }} <kbd aria-hidden="true">E</kbd>
         </bubbleBoxTrigger>
-        <div v-else class="button button--primary track-reanalysis-dialog__button" @click="confirm">
-          {{ startButtonText }} (E)
-        </div>
-        <div class="button track-reanalysis-dialog__button" @click="cancel">
-          {{ t('common.cancel') }} (Esc)
-        </div>
+        <button
+          type="button"
+          @keydown.enter.stop.prevent="confirm"
+          v-else
+          class="button button--primary track-reanalysis-dialog__button"
+          @click="confirm"
+        >
+          {{ startButtonText }} <kbd aria-hidden="true">E</kbd>
+        </button>
       </div>
     </div>
   </div>

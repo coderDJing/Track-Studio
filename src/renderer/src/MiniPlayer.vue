@@ -446,9 +446,7 @@ const showHint = async (content: string[]) => {
   await showOverlay('confirm', {
     title: t('dialog.hint'),
     content,
-    confirmShow: false,
-    innerHeight: 220,
-    innerWidth: 400
+    confirmShow: false
   })
 }
 
@@ -499,9 +497,7 @@ const handleDelete = async () => {
     const result = await showOverlay('confirm', {
       title: t('common.delete'),
       content: [t('tracks.confirmDeletePlaying'), t('tracks.deleteHint')],
-      confirmShow: true,
-      innerHeight: 220,
-      innerWidth: 400
+      confirmText: t('recycleBin.permanentlyDelete')
     })
     if (result.type !== 'confirm' || !result.ok) return
   }
@@ -524,9 +520,7 @@ const handleDeleteAllAbove = async () => {
   const result = await showOverlay('confirm', {
     title: t('common.delete'),
     content,
-    confirmShow: true,
-    innerHeight: isRecycle ? 260 : 220,
-    innerWidth: 400
+    confirmText: t(isRecycle ? 'recycleBin.permanentlyDelete' : 'tracks.deleteAllAbove')
   })
   if (result.type !== 'confirm' || !result.ok) return
   sendCommand({ type: 'deleteAllAbove', confirmed: true })

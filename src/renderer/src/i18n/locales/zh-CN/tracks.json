@@ -40,6 +40,7 @@
     "recyclingDuplicates": "将重复曲目移动到回收站",
     "exportToFolder": "导出到文件夹",
     "deleteAfterExport": "导出后删除曲目",
+    "exportAndDeleteSource": "导出并删除源文件",
     "useSetOrderFileNames": "按顺序命名为 01 曲名 - 作者",
     "generateM3u8": "同时生成 M3U8 歌单",
     "generateWplHint": "文件名含中文等字符时，也会生成适用于旧版 Windows Media Player 的 WPL 歌单。",

@@ -40,6 +40,7 @@
     "recyclingDuplicates": "Moving duplicates to Recycle Bin",
     "exportToFolder": "Export to folder",
     "deleteAfterExport": "Delete after export",
+    "exportAndDeleteSource": "Export and delete source files",
     "useSetOrderFileNames": "Name files as 01 Title - Artist in set order",
     "generateM3u8": "Also generate an M3U8 playlist",
     "generateWplHint": "Non-ASCII filenames also generate a WPL playlist for classic Windows Media Player.",

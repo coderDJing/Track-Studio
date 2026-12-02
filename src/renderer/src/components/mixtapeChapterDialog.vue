@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -183,10 +184,13 @@ onUnmounted(() => {
         </OverlayScrollbarsComponent>
         <div v-if="copyFailed" class="copy-error">{{ t('mixtape.chaptersCopyFailed') }}</div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="copyText">{{ copyLabel }}</div>
-        <div class="button" @click="close">{{ t('common.close') }} (Esc)</div>
-      </div>
+      <DialogActionFooter
+        :action-label="copyLabel"
+        action-shortcut=""
+        :cancel-label="t('common.close')"
+        @confirm="copyText"
+        @cancel="close"
+      />
     </div>
   </div>
 </template>

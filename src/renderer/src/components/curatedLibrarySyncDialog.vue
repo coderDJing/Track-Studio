@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
@@ -212,18 +213,14 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           </span>
         </div>
       </div>
-      <div class="dialog-footer">
-        <div
-          class="button action-button"
-          :class="{ disabled: invoking || syncing }"
-          @click="void startSync()"
-        >
-          {{ t('cloudSync.startSync') }}
-        </div>
-        <div class="button action-button" @click="cancelDialog()">
-          {{ t('common.close') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('cloudSync.startSync')"
+        action-shortcut=""
+        :action-disabled="invoking || syncing"
+        :cancel-label="t('common.close')"
+        @confirm="startSync"
+        @cancel="cancelDialog"
+      />
     </div>
   </div>
 </template>
@@ -344,26 +341,6 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
   display: flex;
   justify-content: center;
   gap: 18px;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--border);
-}
-
-.action-button {
-  width: 90px;
-  height: 25px;
-  line-height: 25px;
-  text-align: center;
-}
-
-.disabled {
-  opacity: 0.6;
-  pointer-events: none;
 }
 
 @keyframes move-stripes {

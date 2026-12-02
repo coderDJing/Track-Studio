@@ -671,7 +671,8 @@ onUnmounted(() => {
           :class="{ disabled: closing }"
           @click="closeDialog"
         >
-          {{ closing ? t('common.loading') : `${t('common.close')} (Esc)` }}
+          {{ closing ? t('common.loading') : t('common.close') }}
+          <kbd v-if="!closing" aria-hidden="true">Esc</kbd>
         </div>
       </div>
     </div>

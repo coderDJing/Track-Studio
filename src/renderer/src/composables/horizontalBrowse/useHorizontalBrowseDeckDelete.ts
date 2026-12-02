@@ -102,6 +102,7 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
 
       if (isInRecycleBin) {
         const result = await confirm({
+          confirmText: t('recycleBin.permanentlyDelete'),
           title: t('common.delete'),
           content: [t('tracks.confirmDelete'), t('tracks.deleteHint')]
         })

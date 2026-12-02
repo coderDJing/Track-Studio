@@ -443,6 +443,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     if (isInRecycleBin) {
       const res = await confirm({
         title: t('common.delete'),
+        confirmText: t('recycleBin.permanentlyDelete'),
         content: [t('tracks.confirmDeleteSelected'), t('tracks.deleteHint')]
       })
       shouldDelete = res === 'confirm'

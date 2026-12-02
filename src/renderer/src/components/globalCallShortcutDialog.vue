@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '../utils/utils'
@@ -112,10 +113,7 @@ onUnmounted(() => {
       <div class="shortcut-preview">
         {{ shortcutValue }}
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="confirm()">{{ t('common.confirm') }} (E)</div>
-        <div class="button" @click="cancel()">{{ t('common.cancel') }} (Esc)</div>
-      </div>
+      <DialogActionFooter :action-label="t('common.save')" @confirm="confirm" @cancel="cancel" />
     </div>
   </div>
 </template>

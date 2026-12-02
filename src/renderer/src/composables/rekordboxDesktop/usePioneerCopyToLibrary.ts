@@ -335,6 +335,7 @@ export const copyPioneerNodeToLibrary = async ({
           count: playlistCount
         })
   const confirmResult = await confirm({
+    confirmText: t('common.copy'),
     title: t('pioneer.copyToLibraryTitle'),
     content: [confirmMessage]
   })

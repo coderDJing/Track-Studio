@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from './DialogActionFooter.vue'
 import { ref, computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { v4 as uuidV4 } from 'uuid'
@@ -118,14 +119,11 @@ onUnmounted(() => {
           {{ t('fingerprints.analysisHint') }}
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" style="width: 90px; text-align: center" @click="confirm()">
-          {{ t('common.confirm') }} (E)
-        </div>
-        <div class="button" style="width: 90px; text-align: center" @click="cancel()">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('fingerprints.addAction')"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

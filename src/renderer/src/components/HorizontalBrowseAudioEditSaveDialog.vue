@@ -7,6 +7,7 @@ import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
+import DialogActionFooter from './DialogActionFooter.vue'
 
 const props = defineProps<{
   originalTitle: string
@@ -28,7 +29,7 @@ const runtime = useRuntimeStore()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const target = ref<'overwrite' | 'new-version'>('new-version')
 const format = ref<'original' | 'wav'>('original')
-const confirmButtonRef = ref<HTMLElement | null>(null)
+const footer = ref<InstanceType<typeof DialogActionFooter> | null>(null)
 
 const effectiveCanOverwrite = computed(() => {
   if (format.value === 'original') return true
@@ -60,15 +61,13 @@ watch(format, () => {
 })
 
 watch(dialogVisible, (visible) => {
-  if (visible) void nextTick(() => confirmButtonRef.value?.focus())
+  if (visible) void nextTick(() => footer.value?.focusAction())
 })
 
-const confirmLabel = computed(() =>
-  target.value === 'overwrite' ? t('audioEdit.confirmOverwrite') : t('audioEdit.confirmNewVersion')
-)
+const willOverwrite = computed(() => effectiveCanOverwrite.value && target.value === 'overwrite')
 
 const confirm = () => {
-  const nextTarget = effectiveCanOverwrite.value ? target.value : 'new-version'
+  const nextTarget = willOverwrite.value ? 'overwrite' : 'new-version'
   closeWithAnimation(() => {
     emit('confirm', { target: nextTarget, format: format.value })
   })
@@ -153,20 +152,15 @@ onUnmounted(() => {
           </template>
         </singleRadioGroup>
       </div>
-      <div class="dialog-footer">
-        <div
-          ref="confirmButtonRef"
-          class="button audio-edit-save__confirm"
-          :class="{ 'audio-edit-save__confirm--danger': target === 'overwrite' }"
-          tabindex="0"
-          @click="confirm()"
-        >
-          {{ confirmLabel }} (E)
-        </div>
-        <div class="button audio-edit-save__confirm" tabindex="0" @click="cancel()">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        ref="footer"
+        :action-label="
+          t(willOverwrite ? 'audioEdit.confirmOverwrite' : 'audioEdit.confirmNewVersion')
+        "
+        :destructive="willOverwrite"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>
@@ -244,21 +238,5 @@ onUnmounted(() => {
 
 .audio-edit-save__option-hint {
   margin: 0;
-}
-
-.audio-edit-save__confirm {
-  min-width: 132px;
-  padding: 0 14px;
-  box-sizing: border-box;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.audio-edit-save__confirm--danger {
-  color: var(--danger, #d84a4a);
-}
-
-.dialog-footer {
-  justify-content: center;
 }
 </style>

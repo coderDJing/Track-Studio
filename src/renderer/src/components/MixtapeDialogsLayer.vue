@@ -256,10 +256,11 @@ const autoGainColumnMenuVisibleModel = computed({
         </button>
         <button
           type="button"
+          class="button button--primary"
           :disabled="autoGainBusy || !autoGainReferenceTrackId"
           @click="handleAutoGainDialogConfirmClick"
         >
-          {{ t('common.confirm') }}
+          {{ t('mixtape.applyGain') }}
         </button>
       </div>
       <div v-if="autoGainBusy" class="mixtape-auto-gain-dialog__busy-mask">

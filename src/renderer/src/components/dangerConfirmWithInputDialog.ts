@@ -5,6 +5,7 @@ import { attachAppContext } from '@renderer/utils/appContext'
 interface DangerConfirmOptions {
   title: string
   description: string
+  confirmText: string
   confirmKeyword?: string
   placeholder?: string
   innerHeight?: number

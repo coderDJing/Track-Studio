@@ -1,5 +1,6 @@
 {
   "netease": {
+    "copyAndRemoveFromPlaylist": "复制并从歌单移除",
     "downloaded": "已下载",
     "viewDownloaded": "查看已下载",
     "sync": "立即同步",

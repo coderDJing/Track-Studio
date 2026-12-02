@@ -6,13 +6,14 @@ const value = defineModel<boolean>({ required: true })
 defineProps<{ hint: string }>()
 </script>
 <template>
-  <bubbleBoxTrigger class="songs-pane-header__key-filter" :title="hint" @click.stop @keydown.stop
-    ><singleCheckbox v-model="value"
-      ><span class="songs-pane-header__label-full">{{ t('tracks.independentListSettings') }}</span
-      ><span class="songs-pane-header__label-compact">{{
-        t('tracks.independentListSettingsCompact')
-      }}</span></singleCheckbox
-    ></bubbleBoxTrigger
-  >
+  <bubbleBoxTrigger class="settings-row" :title="hint" @click.stop>
+    <singleCheckbox v-model="value">{{ t('tracks.independentListSettings') }}</singleCheckbox>
+  </bubbleBoxTrigger>
 </template>
-<style scoped lang="scss" src="./SongListPaneChrome.scss"></style>
+<style scoped>
+.settings-row {
+  padding: 6px 8px 9px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+</style>

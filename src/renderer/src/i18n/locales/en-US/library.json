@@ -1,5 +1,6 @@
 {
   "library": {
+    "setPackageImportAndDeleteSource": "Import and delete source folder",
     "setPackagePlaylistNotFound": "The SET playlist no longer exists. Please select it again.",
     "setPackagePlaylistNotEmpty": "The destination SET playlist is not empty. Choose an empty playlist.",
     "setPackageInvalidImportRequest": "Import parameters are missing. Please try again.",
@@ -100,8 +101,7 @@
     "externalWritePlaylistEmpty": "No usable playlists",
     "externalWriteSeratoSection": "Serato Playlists",
     "externalWriteTraktorSection": "Traktor Playlists",
-    "externalWriteConfirm": "Confirm (Enter)",
-    "externalWriteCancel": "Cancel (Esc)",
+    "externalWriteConfirm": "Write to playlist",
     "externalWriteSuccessTitle": "Tracks written to Serato playlist",
     "externalWriteSkippedGrid": "The audio format of {count} tracks does not support beatgrid export. Source tracks were kept.",
     "seratoChooseLocalStorage": "Choose a folder on the same drive as your local Serato library for the song copies. The original tracks can be on an external drive.",

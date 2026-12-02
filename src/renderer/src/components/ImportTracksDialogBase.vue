@@ -4,6 +4,7 @@ import type { ComponentPublicInstance } from 'vue'
 import type { PropType } from 'vue'
 import type { LibraryTransferActionMode } from '@renderer/utils/libraryTransfer'
 import singleCheckbox from './singleCheckbox.vue'
+import DialogActionFooter from './DialogActionFooter.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import selectSongListDialog from './selectSongListDialog.vue'
@@ -64,6 +65,18 @@ const settingData = ref<SettingData>({
   removeFromPlaylist: false
 })
 const isNeteaseCopyMode = () => props.mode === 'neteaseCopy'
+const willDeleteSource = computed(
+  () => (props.mode === 'scan' || props.mode === 'drop') && settingData.value.isDeleteSourceFile
+)
+const willRemoveFromPlaylist = computed(
+  () => isNeteaseCopyMode() && props.canRemoveFromPlaylist && settingData.value.removeFromPlaylist
+)
+const actionLabel = computed(() => {
+  if (willDeleteSource.value) return t('import.importAndDeleteSource')
+  if (willRemoveFromPlaylist.value) return t('netease.copyAndRemoveFromPlaylist')
+  if (isNeteaseCopyMode()) return t('netease.copyConfirm')
+  return t('common.import')
+})
 if (isNeteaseCopyMode()) {
   try {
     const raw = localStorage.getItem(COPY_SETTINGS_KEY)
@@ -250,7 +263,7 @@ const confirm = () => {
           songListPath: songListSelectedPath,
           isPushSongFingerprintLibrary: settingData.value.isPushSongFingerprintLibrary,
           deduplicateMode: settingData.value.deduplicateMode === 'none' ? 'none' : 'library',
-          removeFromPlaylist: props.canRemoveFromPlaylist && settingData.value.removeFromPlaylist
+          removeFromPlaylist: willRemoveFromPlaylist.value
         })
         return
       }
@@ -274,7 +287,7 @@ const confirm = () => {
     window.electron.ipcRenderer.send('startImportSongs', {
       selectedPaths: JSON.parse(JSON.stringify(selectedPaths.value)),
       songListPath: songListSelectedPath,
-      isDeleteSourceFile: settingData.value.isDeleteSourceFile,
+      isDeleteSourceFile: willDeleteSource.value,
       isComparisonSongFingerprint: settingData.value.deduplicateMode === 'library',
       isPushSongFingerprintLibrary: settingData.value.isPushSongFingerprintLibrary,
       deduplicateMode: settingData.value.deduplicateMode,
@@ -292,7 +305,7 @@ const confirm = () => {
       ;(props.confirmCallback as Function)({
         importingSongListUUID: importingSongListUUID,
         songListPath: songListSelectedPath,
-        isDeleteSourceFile: settingData.value.isDeleteSourceFile,
+        isDeleteSourceFile: willDeleteSource.value,
         isComparisonSongFingerprint: settingData.value.deduplicateMode === 'library',
         isPushSongFingerprintLibrary: settingData.value.isPushSongFingerprintLibrary,
         deduplicateMode: settingData.value.deduplicateMode
@@ -561,21 +574,12 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="dialog-footer">
-        <div class="button" style="width: 90px; text-align: center" @click="confirm()">
-          {{
-            props.mode === 'neteaseCopy'
-              ? t('netease.copyConfirm')
-              : props.mode === 'netease'
-                ? t('netease.importConfirm')
-                : t('common.confirm')
-          }}
-          (E)
-        </div>
-        <div class="button" style="width: 90px; text-align: center" @click="cancel()">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="actionLabel"
+        :destructive="willDeleteSource || willRemoveFromPlaylist"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
   <selectSongListDialog

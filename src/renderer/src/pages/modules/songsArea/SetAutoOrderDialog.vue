@@ -521,7 +521,7 @@ onUnmounted(() => {
           {{ t('playlist.setAutoOrderApply') }}
         </button>
         <button type="button" class="button" :disabled="busy" @click="close">
-          {{ t('common.cancel') }} (Esc)
+          {{ t('common.cancel') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
       </footer>
     </section>

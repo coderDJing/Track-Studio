@@ -68,7 +68,7 @@ const timingText = computed(() =>
 )
 
 const cancelLabel = computed(() =>
-  cancelRequested.value ? t('mixtape.outputProgressCancelling') : `${t('common.cancel')} (Esc)`
+  cancelRequested.value ? t('mixtape.outputProgressCancelling') : t('common.cancel')
 )
 
 const requestCancel = () => {
@@ -131,7 +131,7 @@ onUnmounted(() => {
           :class="{ 'is-busy': cancelRequested }"
           @click="requestCancel"
         >
-          {{ cancelLabel }}
+          {{ cancelLabel }} <kbd v-if="!cancelRequested" aria-hidden="true">Esc</kbd>
         </div>
       </div>
     </div>

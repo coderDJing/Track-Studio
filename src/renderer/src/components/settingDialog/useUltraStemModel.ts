@@ -99,6 +99,7 @@ export const useUltraStemModel = () => {
   const remove = async () => {
     if (!info.value?.alreadyAvailable) return
     const confirmed = await confirm({
+      confirmText: t('settings.ultraStemModel.removeButton'),
       title: t('common.warning'),
       content: [
         t('settings.ultraStemModel.removeConfirmLine1', {

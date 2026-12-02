@@ -102,8 +102,9 @@ const runAction = async (work: () => Promise<unknown>) => {
   }
 }
 
-const acceptRisk = async (key: string) =>
-  (await confirm({ title: t('dialog.hint'), content: [t(key)] })) === 'confirm'
+const acceptRisk = async (key: string, actionKey: string) =>
+  (await confirm({ title: t('dialog.hint'), content: [t(key)], confirmText: t(actionKey) })) ===
+  'confirm'
 
 const prepareSelected = async (songs: ISongInfo[], onLocalized?: (relative: string) => void) => {
   const prepared = await prepareIcloudSongsForLocalAction(songs)
@@ -327,7 +328,7 @@ export async function handleIcloudSongMenuChoice(params: {
         ? songsAboveAnchor(params.anchor, params.visibleSongs || [])
         : songs
     if (!targets.length) return
-    if (!(await acceptRisk('icloud.confirmRemove'))) return
+    if (!(await acceptRisk('icloud.confirmRemove', 'recycleBin.moveToRecycleBin'))) return
     const prepared = await prepareSelected(targets, params.onLocalized)
     if (!prepared) return
     const summary = await delSongsViaSend({
@@ -344,7 +345,7 @@ export async function handleIcloudSongMenuChoice(params: {
   }
 
   if (params.menuName === 'library.moveToFilter' || params.menuName === 'library.moveToCurated') {
-    if (!songs.length || !(await acceptRisk('icloud.confirmMove'))) return
+    if (!songs.length || !(await acceptRisk('icloud.confirmMove', 'common.move'))) return
     const choice = await selectSongListDialog({
       libraryName: params.menuName === 'library.moveToFilter' ? 'FilterLibrary' : 'CuratedLibrary',
       actionMode: 'move'
@@ -374,7 +375,11 @@ export async function handleIcloudSongMenuChoice(params: {
 
   if (params.menuName === 'tracks.editMetadata') {
     const target = anchorSong(songs, params.anchor)
-    if (!target?.icloudOrigin || !(await acceptRisk('icloud.confirmRewrite'))) return
+    if (
+      !target?.icloudOrigin ||
+      !(await acceptRisk('icloud.confirmRewrite', 'tracks.editMetadata'))
+    )
+      return
     const prepared = await prepareSelected([target], params.onLocalized)
     if (!prepared?.[0]) return
     const { default: openEditMetadataDialog } =
@@ -386,7 +391,8 @@ export async function handleIcloudSongMenuChoice(params: {
   }
 
   if (params.menuName === 'metadata.autoFillMenu') {
-    if (!songs.length || !(await acceptRisk('icloud.confirmRewrite'))) return
+    if (!songs.length || !(await acceptRisk('icloud.confirmRewrite', 'metadata.autoFillMenu')))
+      return
     const prepared = await prepareSelected(songs, params.onLocalized)
     if (!prepared) return
     let summary: Awaited<ReturnType<typeof invokeMetadataAutoFill>>
@@ -476,7 +482,13 @@ export async function handleIcloudSongMenuChoice(params: {
       writesInsideIcloudDrive(choice.outputDir)
     if (inCloud) {
       const key = choice.strategy === 'replace' ? 'icloud.confirmReplace' : 'icloud.confirmNewFile'
-      if (!(await acceptRisk(key))) return
+      if (
+        !(await acceptRisk(
+          key,
+          choice.strategy === 'replace' ? 'convert.replaceOriginal' : 'convert.newFile'
+        ))
+      )
+        return
     }
     const prepared = await prepareSelected(songs, params.onLocalized)
     if (!prepared) return
@@ -509,7 +521,7 @@ export async function handleIcloudSongMenuChoice(params: {
   }
 
   if (params.menuName === 'bpmFix.menu') {
-    if (!songs.length || !(await acceptRisk('icloud.confirmNewFile'))) return
+    if (!songs.length || !(await acceptRisk('icloud.confirmNewFile', 'bpmFix.menu'))) return
     const prepared = await prepareSelected(songs, params.onLocalized)
     if (!prepared) return
     await startBpmFix({

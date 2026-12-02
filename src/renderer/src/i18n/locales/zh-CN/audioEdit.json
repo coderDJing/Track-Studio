@@ -68,7 +68,7 @@
     "pcmWav": "PCM WAV",
     "pcmWavHint": "不增加有损压缩；文件明显变大，标签兼容性有限，封面不能嵌入 WAV，新文件没有封面。",
     "formatChangeForced": "输出格式与原文件不同，只能生成新版本。",
-    "confirmOverwrite": "确认覆盖原歌曲",
+    "confirmOverwrite": "覆盖原曲",
     "confirmNewVersion": "生成新版本",
     "saving": "正在保存…",
     "saveFailed": "保存失败，原文件未改动。"

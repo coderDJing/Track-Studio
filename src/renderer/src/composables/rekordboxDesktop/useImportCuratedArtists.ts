@@ -168,6 +168,7 @@ export const importCuratedArtistsFromPioneerSource = async ({
           })
         : t('pioneer.importArtistsSinglePlaylistConfirm', { name: displayName })
   const confirmResult = await confirm({
+    confirmText: t('common.import'),
     title: t('pioneer.importArtistsToCuratedTitle'),
     content: [confirmMessage]
   })

@@ -125,6 +125,7 @@ const parseConfirmPayload = (value: unknown): MiniPlayerOverlayConfirmPayload | 
     title: String(value.title || ''),
     content,
     confirmShow: value.confirmShow !== false,
+    confirmText: typeof value.confirmText === 'string' ? value.confirmText : undefined,
     innerHeight: Number(value.innerHeight) || undefined,
     innerWidth: Number(value.innerWidth) || undefined
   }

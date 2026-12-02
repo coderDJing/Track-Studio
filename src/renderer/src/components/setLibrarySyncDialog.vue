@@ -24,7 +24,9 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
       <div class="title dialog-title dialog-header">{{ t('cloudSync.syncSetLibrary') }}</div>
       <div class="body"><SetLibrarySyncSettings /></div>
       <div class="dialog-footer">
-        <button class="button" @click="close">{{ t('common.close') }} (Esc)</button>
+        <button class="button" @click="close">
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
       </div>
     </div>
   </div>

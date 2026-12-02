@@ -430,7 +430,7 @@ const openCreatePlaylistDialog = async (parentId = 0, defaultValue = '') => {
       'library.seratoPlaylistNamePlaceholder'
     ),
     defaultValue,
-    confirmText: t('common.confirm'),
+    confirmText: t('common.create'),
     confirmCallback: async (value) => {
       if (!value) return false
       return await createEmptyPlaylist(value, parentId)
@@ -449,7 +449,7 @@ const openCreateFolderDialog = async (parentId = 0) => {
       'rekordboxDesktop.folderNamePlaceholder',
       'library.seratoFolderNamePlaceholder'
     ),
-    confirmText: t('common.confirm'),
+    confirmText: t('common.create'),
     confirmCallback: async (value) => {
       if (!value) return false
       return await createFolder(value, parentId)
@@ -471,7 +471,7 @@ const openRenameNodeDialog = async (node: IPioneerPlaylistTreeNode) => {
           'library.seratoPlaylistNamePlaceholder'
         ),
     defaultValue: String(node.name || '').trim(),
-    confirmText: t('common.confirm'),
+    confirmText: t('common.rename'),
     confirmCallback: async (value) => {
       if (!value) return false
       return await renameNode(node, value)
@@ -524,6 +524,9 @@ const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
       ]
 
   const result = await confirm({
+    confirmText: t(
+      node.isFolder ? 'rekordboxDesktop.deleteFolderAction' : 'playlist.deletePlaylist'
+    ),
     title: node.isFolder
       ? sourceText('rekordboxDesktop.deleteFolderTitle', 'library.deleteSeratoFolderTitle')
       : sourceText('rekordboxDesktop.deletePlaylistTitle', 'library.deleteSeratoPlaylistTitle'),

@@ -93,7 +93,14 @@ const fingerprintOptions = computed(() => [
           </button>
         </div>
         <div class="library-setup-actions">
-          <div class="button" @click="cancelOrExit()">{{ footerExitLabel }} (Esc)</div>
+          <button
+            type="button"
+            class="button"
+            @keydown.enter.stop.prevent="cancelOrExit()"
+            @click="cancelOrExit()"
+          >
+            {{ footerExitLabel }} <kbd aria-hidden="true">Esc</kbd>
+          </button>
         </div>
       </div>
 
@@ -105,7 +112,14 @@ const fingerprintOptions = computed(() => [
           }}</span>
         </button>
         <div class="library-setup-actions">
-          <div class="button" @click="goBack()">{{ t('common.back') }}</div>
+          <button
+            type="button"
+            class="button"
+            @keydown.enter.stop.prevent="goBack()"
+            @click="goBack()"
+          >
+            {{ t('common.back') }}
+          </button>
         </div>
       </div>
 
@@ -141,8 +155,22 @@ const fingerprintOptions = computed(() => [
         </bubbleBoxTrigger>
         <div class="library-setup-hint">{{ t('database.storageHint') }}</div>
         <div class="library-setup-actions">
-          <div class="button" @click="goBack()">{{ t('common.back') }}</div>
-          <div class="button" @click="goNextFromPath()">{{ t('common.next') }}</div>
+          <button
+            type="button"
+            class="button"
+            @keydown.enter.stop.prevent="goBack()"
+            @click="goBack()"
+          >
+            {{ t('common.back') }}
+          </button>
+          <button
+            type="button"
+            class="button button--primary"
+            @keydown.enter.stop.prevent="goNextFromPath()"
+            @click="goNextFromPath()"
+          >
+            {{ t('common.next') }}
+          </button>
         </div>
       </div>
 
@@ -175,8 +203,22 @@ const fingerprintOptions = computed(() => [
           </singleRadioGroup>
         </div>
         <div class="library-setup-actions">
-          <div class="button" @click="goBack()">{{ t('common.back') }}</div>
-          <div class="button" @click="submitCreate()">{{ t('common.confirm') }} (E)</div>
+          <button
+            type="button"
+            class="button"
+            @keydown.enter.stop.prevent="goBack()"
+            @click="goBack()"
+          >
+            {{ t('common.back') }}
+          </button>
+          <button
+            type="button"
+            class="button button--primary"
+            @keydown.enter.stop.prevent="submitCreate()"
+            @click="submitCreate()"
+          >
+            {{ t('database.createNewDb') }} <kbd aria-hidden="true">E</kbd>
+          </button>
         </div>
       </div>
     </div>

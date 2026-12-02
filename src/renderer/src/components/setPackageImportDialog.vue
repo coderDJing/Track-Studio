@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -99,14 +100,20 @@ onUnmounted(() => {
           </singleCheckbox>
         </div>
       </div>
-      <div class="dialog-footer">
-        <button class="button" :disabled="!picked || isPicking" @click="confirm">
-          {{ t('library.setPackageStartImport') }} (E)
-        </button>
-        <button class="button" :disabled="isPicking" @click="cancel">
-          {{ t('common.cancel') }} (Esc)
-        </button>
-      </div>
+      <DialogActionFooter
+        :action-label="
+          t(
+            deleteSourceAfterImport
+              ? 'library.setPackageImportAndDeleteSource'
+              : 'library.setPackageStartImport'
+          )
+        "
+        :destructive="deleteSourceAfterImport"
+        :action-disabled="!picked || isPicking"
+        :cancel-disabled="isPicking"
+        @confirm="confirm"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

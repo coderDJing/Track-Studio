@@ -2,18 +2,16 @@ import { createVNode, render } from 'vue'
 import confirmDialog from './confirmDialog.vue'
 import { attachAppContext } from '@renderer/utils/appContext'
 
-interface DialogOptions {
+type DialogOptions = {
   title: string
   content: string[]
-  confirmShow?: boolean
   textAlign?: string
   innerHeight?: number
   innerWidth?: number
   canCopyText?: boolean
-  confirmText?: string
   cancelText?: string
   confirmOnEnter?: boolean
-}
+} & ({ confirmShow: false; confirmText?: string } | { confirmShow?: boolean; confirmText: string })
 
 export default (options: DialogOptions) => {
   return new Promise<string>((resolve, _reject) => {

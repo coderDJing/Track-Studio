@@ -574,7 +574,9 @@ onUnmounted(() => {
 
       <div class="dialog-footer">
         <div class="button" @click="retrySearch">{{ t('similarTracks.retry') }}</div>
-        <div class="button" @click="closeDialog">{{ t('common.close') }} (Esc)</div>
+        <div class="button" @click="closeDialog">
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        </div>
       </div>
     </div>
   </div>

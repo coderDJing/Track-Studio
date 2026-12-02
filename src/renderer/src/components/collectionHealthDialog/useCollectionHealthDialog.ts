@@ -259,6 +259,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     if (!hits.length || !requestId.value) return
     if (hits.length > 120) {
       const result = await confirm({
+        confirmText: t('collectionHealth.noCover.tooManyTitle'),
         title: t('collectionHealth.noCover.tooManyTitle'),
         content: [t('collectionHealth.noCover.tooManyConfirm', { count: hits.length })],
         textAlign: 'left'
@@ -371,6 +372,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const undoCoverWrite = async () => {
     if (!coverUndo.value.length || !requestId.value) return
     const result = await confirm({
+      confirmText: t('collectionHealth.noCover.undoTitle'),
       title: t('collectionHealth.noCover.undoTitle'),
       content: [t('collectionHealth.noCover.undoConfirm', { count: coverUndo.value.length })],
       textAlign: 'left'
@@ -426,6 +428,11 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     if (!requestId.value) return
     const versions = group.confidence === 'versions'
     const result = await confirm({
+      confirmText: t(
+        versions
+          ? 'collectionHealth.duplicates.markVersions'
+          : 'collectionHealth.duplicates.markNotDuplicate'
+      ),
       title: t(
         versions
           ? 'collectionHealth.duplicates.markVersions'
@@ -471,7 +478,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         t('collectionHealth.removeTrackConfirm', { name: hit.title || hit.fileName }),
         t('collectionHealth.removeTrackHint')
       ],
-      textAlign: 'left'
+      confirmText: t('collectionHealth.removeTrack')
     })
     if (result !== 'confirm') return
     actionBusy.value = true
@@ -511,6 +518,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       .filter((hit) => hit.album !== variant.album)
     if (!targets.length) return
     const result = await confirm({
+      confirmText: t('collectionHealth.album.unifyTitle'),
       title: t('collectionHealth.album.unifyTitle'),
       content: [
         t('collectionHealth.album.unifyConfirm', {

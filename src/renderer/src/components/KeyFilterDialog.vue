@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
@@ -48,17 +49,21 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
     >
       <div class="dialog-title dialog-header">{{ t('filters.filterByKey') }}</div>
       <SongKeyFilterWheel v-model="selected" :style-name="styleName" />
-      <div class="dialog-footer key-actions">
-        <button type="button" class="button" @click="close(() => emit('confirm', [...selected]))">
-          {{ t('common.confirm') }} (E)
-        </button>
-        <button type="button" class="button" @click="close(() => emit('clear'))">
-          {{ t('filters.clearThisColumn') }} (Q)
-        </button>
-        <button type="button" class="button" @click="close(() => emit('cancel'))">
-          {{ t('common.cancel') }} (Esc)
-        </button>
-      </div>
+      <DialogActionFooter
+        :action-label="t('filters.applyFilter')"
+        @confirm="close(() => emit('confirm', [...selected]))"
+        @cancel="close(() => emit('cancel'))"
+        ><template #secondary
+          ><button
+            type="button"
+            class="button"
+            @keydown.enter.stop.prevent="close(() => emit('clear'))"
+            @click="close(() => emit('clear'))"
+          >
+            {{ t('filters.clearThisColumn') }} <kbd aria-hidden="true">Q</kbd>
+          </button></template
+        ></DialogActionFooter
+      >
     </div>
   </div>
 </template>
@@ -69,27 +74,5 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
   color: var(--text);
   display: flex;
   flex-direction: column;
-}
-.key-actions {
-  gap: 10px;
-  padding: 10px 20px 18px;
-}
-.key-actions button {
-  box-sizing: content-box;
-  width: 90px;
-  border: 0;
-  color: inherit;
-  font-family: inherit;
-  cursor: pointer;
-}
-.key-actions button:nth-child(2) {
-  width: 120px;
-}
-.key-actions button:hover {
-  color: #fff;
-}
-.key-actions button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 </style>

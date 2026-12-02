@@ -1,5 +1,6 @@
 {
   "fileSelector": {
+    "useSelection": "使用所选项",
     "title": "选择文件和文件夹",
     "searchPlaceholder": "搜索文件和文件夹...",
     "loading": "正在加载...",

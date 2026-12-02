@@ -1,5 +1,6 @@
 {
   "batchRename": {
+    "usePreset": "使用预设",
     "dialogTitle": "批量重命名",
     "presetListTitle": "预设",
     "presetNameLabel": "预设名称",

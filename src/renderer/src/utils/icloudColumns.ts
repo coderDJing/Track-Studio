@@ -145,7 +145,8 @@ export function useIcloudColumns(
     columnData: columns,
     persistColumnData,
     resetToSharedSettings: resetColumns,
-    independentSettings: independent
+    independentSettings,
+    independentSettingsHint
   } = usePlaylistColumnSettings({
     runtime,
     songsAreaState: pane,
@@ -161,18 +162,6 @@ export function useIcloudColumns(
     },
     { flush: 'sync' }
   )
-  const independentSettings = computed({
-    get: () => independent.value,
-    set: (enabled: boolean) =>
-      store.setIndependent(
-        libraryUuid.value,
-        pane.songListUUID,
-        'default',
-        enabled,
-        false,
-        runtime.setting.persistSongFilters
-      )
-  })
   // Previous versions always kept their own snapshot. Keep it as an independent preference on migration.
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
@@ -222,6 +211,7 @@ export function useIcloudColumns(
   return {
     columns,
     independentSettings,
+    independentSettingsHint,
     visibleColumns,
     rowsVisibleColumns,
     handleColumnDragPreview,

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import hotkeys from 'hotkeys-js'
-import utils from '../utils/utils'
 import { v4 as uuidV4 } from 'uuid'
+import utils from '../utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
 const uuid = uuidV4()
-const emits = defineEmits(['select'])
+const emit = defineEmits<{ select: [key: string] }>()
 const props = defineProps<{
   title?: string
   content?: string[]
@@ -15,72 +16,111 @@ const props = defineProps<{
   innerWidth?: number
 }>()
 
+const shortcuts = new Map([
+  ['enter', 'Q'],
+  ['reset', 'E'],
+  ['cancel', 'Esc']
+])
+const listOptions = computed(() => props.options.filter((option) => !shortcuts.has(option.key)))
+const actions = computed(() =>
+  ['cancel', 'reset', 'enter'].flatMap((key) =>
+    props.options.filter((option) => option.key === key)
+  )
+)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const clickOption = (key: string) => {
-  closeWithAnimation(() => emits('select', key))
-}
-
-// 为常见三选项设置快捷键：enter=Q, reset=E, cancel=Esc
-const keyHint = (key: string, _index: number) => {
-  if (key === 'enter') return 'Q'
-  if (key === 'reset') return 'E'
-  if (key === 'cancel') return 'Esc'
-  // 其它情况不显示默认数字，保持简洁
-  return ''
-}
+const select = (key: string) => closeWithAnimation(() => emit('select', key))
 
 onMounted(() => {
-  hotkeys('q,Q', uuid, () => clickOption('enter'))
-  hotkeys('e,E', uuid, () => clickOption('reset'))
-  hotkeys('Esc', uuid, () => clickOption('cancel'))
+  for (const [key, shortcut] of shortcuts) {
+    hotkeys(shortcut, uuid, (event) => {
+      if (!actions.value.some((option) => option.key === key) || event.repeat) return
+      event.preventDefault()
+      select(key)
+    })
+  }
   utils.setHotkeysScpoe(uuid)
 })
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
-})
+onUnmounted(() => utils.delHotkeysScope(uuid))
 </script>
+
 <template>
-  <div
-    class="dialog unselectable"
-    :class="{ 'dialog-visible': dialogVisible }"
-    style="font-size: 14px"
-  >
+  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
       v-dialog-drag="'.dialog-title'"
-      class="inner"
-      :style="'height:' + (innerHeight || 220) + 'px;' + 'width:' + (innerWidth || 460) + 'px;'"
-      style="display: flex; flex-direction: column"
+      class="inner choice-dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      :style="{ width: (innerWidth || 460) + 'px' }"
     >
-      <div class="dialog-title dialog-header">
-        <span>{{ props.title }}</span>
-      </div>
-      <div style="padding: 0 20px; flex: 1; overflow-y: auto">
-        <div v-for="line in props.content || []" style="margin-top: 10px; text-align: left">
-          <span>{{ line }}</span>
+      <div :id="uuid" class="dialog-title dialog-header">{{ title }}</div>
+      <OverlayScrollbarsComponent
+        class="choice-body"
+        :style="{ maxHeight: innerHeight ? innerHeight + 'px' : undefined }"
+        :options="{
+          scrollbars: { autoHide: 'leave', clickScroll: true },
+          overflow: { x: 'hidden', y: 'scroll' }
+        }"
+      >
+        <div class="choice-content">
+          <p v-for="(line, index) in content" :key="index">{{ line }}</p>
+          <div v-if="listOptions.length" class="choice-list">
+            <button
+              v-for="option in listOptions"
+              :key="option.key"
+              type="button"
+              class="button"
+              @click="select(option.key)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
         </div>
-      </div>
-      <div class="dialog-footer">
-        <div
-          v-for="(opt, i) in props.options"
-          :key="opt.key"
-          class="button choice-dialog__button"
-          @click="clickOption(opt.key)"
+      </OverlayScrollbarsComponent>
+      <div v-if="actions.length" class="dialog-footer">
+        <button
+          v-for="action in actions"
+          :key="action.key"
+          type="button"
+          class="button"
+          :class="{ 'button--primary': action.key === 'enter' }"
+          @click="select(action.key)"
         >
-          {{ opt.label }}<span v-if="keyHint(opt.key, i)"> ({{ keyHint(opt.key, i) }})</span>
-        </div>
+          {{ action.label }} <kbd aria-hidden="true">{{ shortcuts.get(action.key) }}</kbd>
+        </button>
       </div>
     </div>
   </div>
 </template>
-<style lang="scss" scoped>
-.dialog-footer {
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
 
-.choice-dialog__button {
-  min-width: 120px;
-  text-align: center;
+<style lang="scss" scoped src="../styles/confirmationDialog.scss"></style>
+<style scoped>
+.choice-dialog {
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+}
+.choice-body {
+  min-height: 0;
+}
+.choice-content {
+  padding: 8px 18px 18px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.choice-content p {
+  margin: 0;
+}
+.choice-content p + p {
+  margin-top: 6px;
+}
+.choice-list {
+  margin-top: 12px;
+  display: grid;
+  gap: 4px;
+}
+.choice-list .button {
+  justify-content: flex-start;
+  text-align: left;
 }
 </style>

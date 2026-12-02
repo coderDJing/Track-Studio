@@ -1,5 +1,6 @@
 {
   "import": {
+    "importAndDeleteSource": "导入并删除源文件",
     "completed": "导入完成",
     "overview": "结果概览",
     "importedToPlaylist": "导入到歌单",

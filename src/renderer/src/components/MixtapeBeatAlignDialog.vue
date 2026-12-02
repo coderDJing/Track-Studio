@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch, type PropType } from 'vue'
@@ -1024,10 +1025,12 @@ onBeforeUnmount(() => {
           />
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="save">{{ t('mixtape.gridAdjustApply') }}</div>
-        <div class="button" @click="cancel">{{ t('common.cancel') }}</div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('mixtape.gridAdjustApply')"
+        hide-shortcuts
+        @confirm="save"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>

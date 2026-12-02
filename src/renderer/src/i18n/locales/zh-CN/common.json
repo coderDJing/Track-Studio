@@ -1,5 +1,8 @@
 {
   "common": {
+    "apply": "应用",
+    "create": "创建",
+    "replace": "替换",
     "menuMoveTo": "移动到",
     "menuCopyTo": "复制到",
     "menuPane": "在窗格中显示",

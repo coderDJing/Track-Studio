@@ -141,8 +141,9 @@ export async function emptyRecycleBinWithOptimisticUpdate(
   }
 
   const res = await confirm({
-    title: t('recycleBin.emptyRecycleBin'),
-    content: [t('recycleBin.confirmEmpty'), t('tracks.deleteHint')]
+    title: t('recycleBin.confirmEmpty'),
+    confirmText: t('recycleBin.emptyRecycleBin'),
+    content: [t('tracks.deleteHint')]
   })
   if (res !== 'confirm') return
 

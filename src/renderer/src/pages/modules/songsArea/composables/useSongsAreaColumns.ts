@@ -77,8 +77,13 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     )
   })
 
-  const { columnData, persistColumnData, resetToSharedSettings, independentSettings } =
-    usePlaylistColumnSettings({ ...params, columnMode, onSettingsChange: applyChangedSettings })
+  const {
+    columnData,
+    persistColumnData,
+    resetToSharedSettings,
+    independentSettings,
+    independentSettingsHint
+  } = usePlaylistColumnSettings({ ...params, columnMode, onSettingsChange: applyChangedSettings })
 
   function applyChangedSettings() {
     applyFiltersAndSorting()
@@ -414,6 +419,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     persistColumnData,
     resetToSharedSettings,
     independentSettings,
+    independentSettingsHint,
     columnMode
   }
 }

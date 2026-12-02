@@ -1,5 +1,6 @@
 {
   "mixtape": {
+    "applyGain": "Apply gain",
     "zoomIn": "Zoom In",
     "zoomOut": "Zoom Out",
     "laneCountActionLabel": "Lane count",

@@ -53,6 +53,7 @@ export const useCleanMissingFiles = (params: {
           return
         }
         const confirmResult = await confirm({
+          confirmText: t('pioneer.cleanMissingFiles'),
           title: t('pioneer.cleanMissingFilesConfirmTitle'),
           content: [t('pioneer.cleanMissingFilesConfirm', { count: rowKeys.length })]
         })

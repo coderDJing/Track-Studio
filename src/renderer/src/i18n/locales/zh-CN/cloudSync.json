@@ -62,7 +62,6 @@
       "joinConfirmLocalFewer": "本机比云端少很多。继续会丢掉云端多出来的内容。",
       "joinConfirmIrreversible": "这个操作不能自动撤销。",
       "joinConfirmBack": "返回",
-      "joinConfirmSubmit": "确认这样对齐",
       "overwriteTitle": "用本机覆盖云端精选库",
       "overwriteWarning": "本机只有 {local} 首，云端已有 {cloud} 首。继续会用本机覆盖云端。",
       "overwriteConfirmHint": "这个操作不可自动撤销。确定仍要用本机覆盖云端吗？",

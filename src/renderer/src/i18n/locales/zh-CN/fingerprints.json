@@ -1,5 +1,8 @@
 {
   "fingerprints": {
+    "importAction": "导入指纹",
+    "exportAction": "导出指纹",
+    "addAction": "添加指纹",
     "manualAdd": "手动添加曲目指纹",
     "analyzeAndAdd": "分析指纹并加入指纹库",
     "updateCompleted": "指纹库更新完成",

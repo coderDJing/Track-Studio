@@ -1,5 +1,6 @@
 {
   "import": {
+    "importAndDeleteSource": "Import and delete source files",
     "completed": "Import done",
     "overview": "Overview",
     "importedToPlaylist": "Imported to playlist",

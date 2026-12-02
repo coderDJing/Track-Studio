@@ -1,5 +1,8 @@
 {
   "common": {
+    "apply": "Apply",
+    "create": "Create",
+    "replace": "Replace",
     "menuMoveTo": "Move to",
     "menuCopyTo": "Copy to",
     "menuPane": "Show in pane",

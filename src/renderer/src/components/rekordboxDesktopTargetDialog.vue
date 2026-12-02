@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import {
   computed,
   nextTick,
@@ -786,22 +787,13 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="dialog-footer footer-centered">
-        <div
-          class="button dialogActionButton"
-          :class="{ disabledAction: dialogWriting }"
-          @click="confirmHandle()"
-        >
-          {{ t('rekordboxDesktop.confirmAction') }} (E)
-        </div>
-        <div
-          class="button dialogActionButton"
-          :class="{ disabledAction: dialogWriting }"
-          @click="cancel()"
-        >
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('rekordboxDesktop.confirmAction')"
+        :action-disabled="dialogWriting"
+        :cancel-disabled="dialogWriting"
+        @confirm="confirmHandle"
+        @cancel="cancel"
+      />
 
       <div v-if="dialogWriting" class="dialogBusyMask" data-dialog-drag-ignore="true">
         <div class="dialogBusyCard">

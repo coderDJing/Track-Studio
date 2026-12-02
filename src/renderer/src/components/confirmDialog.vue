@@ -22,13 +22,14 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  confirmDisabled: Boolean,
   textAlign: {
     type: String,
-    default: 'center'
+    default: 'left'
   },
   innerHeight: {
     type: Number,
-    default: 220
+    default: 0
   },
   innerWidth: {
     type: Number,
@@ -60,6 +61,7 @@ const props = defineProps({
 const emits = defineEmits(['confirm', 'cancel'])
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const confirm = () => {
+  if (props.confirmDisabled) return
   closeWithAnimation(() => {
     emits('confirm')
     props.confirmCallback?.()
@@ -106,11 +108,13 @@ const confirmDialogScrollOptions = {
 onMounted(() => {
   hotkeys(props.confirmOnEnter ? 'E,Enter' : 'E', uuid, (event) => {
     if (props.confirmShow && (props.confirmOnEnter || !event.repeat)) {
+      event.preventDefault()
       confirm()
     }
   })
 
-  hotkeys(props.confirmOnEnter ? 'Esc' : 'Esc,Enter', uuid, () => {
+  hotkeys(props.confirmOnEnter ? 'Esc' : 'Esc,Enter', uuid, (event) => {
+    event.preventDefault()
     cancel()
   })
   utils.setHotkeysScpoe(uuid)
@@ -131,9 +135,12 @@ onUnmounted(() => {
       v-dialog-drag="'.dialog-title'"
       style="display: flex; flex-direction: column"
       class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
       :style="innerStyle"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ props.title }}</span>
       </div>
       <OverlayScrollbarsComponent
@@ -151,45 +158,49 @@ onUnmounted(() => {
           >
             <span>{{ item }}</span>
           </div>
+          <slot :confirm="confirm" :cancel="cancel" />
         </div>
       </OverlayScrollbarsComponent>
-      <div v-if="confirmShow" class="dialog-footer">
-        <div class="button confirm-dialog__button" @click="confirm()">{{ confirmLabel }} (E)</div>
-        <div class="button confirm-dialog__button" @click="cancel()">{{ cancelLabel }} (Esc)</div>
-      </div>
-      <div v-if="!confirmShow" class="dialog-footer">
-        <div class="button confirm-dialog__button" @click="cancel()">
-          {{ t('common.close') }} (Esc)
-        </div>
+      <div class="dialog-footer">
+        <button
+          type="button"
+          class="button"
+          :class="{ 'button--primary': confirmShow && !confirmOnEnter }"
+          @keydown.enter.stop.prevent="cancel"
+          @click="cancel"
+        >
+          {{ confirmShow ? cancelLabel : t('common.close') }}
+          <kbd aria-hidden="true">Esc</kbd>
+        </button>
+        <button
+          v-if="confirmShow"
+          type="button"
+          class="button"
+          :class="{ 'button--primary': confirmOnEnter }"
+          :disabled="confirmDisabled"
+          @click="confirm"
+        >
+          {{ confirmLabel }} <kbd aria-hidden="true">E</kbd>
+        </button>
       </div>
     </div>
   </div>
 </template>
-<style lang="scss" scoped>
-.dialog-footer {
-  justify-content: center;
-  flex-wrap: wrap;
-}
-
+<style lang="scss" scoped src="../styles/confirmationDialog.scss"></style>
+<style scoped>
 .confirm-dialog__scroll-shell {
   flex: 1 1 auto;
   min-height: 0;
 }
 
 .confirm-dialog__scroll-content {
-  padding: 10px 20px 20px;
+  padding: 8px 18px 18px;
   box-sizing: border-box;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
-.confirm-dialog__scroll-line {
-  margin-top: 10px;
-}
-
-.confirm-dialog__button {
-  min-width: 132px;
-  padding: 0 14px;
-  box-sizing: border-box;
-  text-align: center;
-  white-space: nowrap;
+.confirm-dialog__scroll-line + .confirm-dialog__scroll-line {
+  margin-top: 6px;
 }
 </style>

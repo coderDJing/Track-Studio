@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -311,18 +312,13 @@ const {
         </OverlayScrollbarsComponent>
       </div>
 
-      <div class="dialog-footer">
-        <div
-          class="button"
-          :class="{ disabled: !canConfirm }"
-          @click="canConfirm ? handleConfirm() : null"
-        >
-          {{ t('metadata.musicbrainzApplySelection') }}
-        </div>
-        <div class="button" @click="handleCancel">
-          {{ t('common.cancel') }}
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('metadata.musicbrainzApplySelection')"
+        hide-shortcuts
+        :action-disabled="!canConfirm"
+        @confirm="handleConfirm"
+        @cancel="handleCancel"
+      />
     </div>
   </div>
 </template>

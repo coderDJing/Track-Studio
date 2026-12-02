@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import {
   computed,
   nextTick,
@@ -176,6 +177,7 @@ const removeEntry = async (id: string) => {
   isRemoving.value = true
   try {
     const result = await confirm({
+      confirmText: t('library.removeCuratedArtistFavoriteTitle'),
       title: t('common.warning'),
       content: [
         t('settings.curatedArtistTracking.managerDeleteConfirm', { artist: artistName }),
@@ -406,14 +408,12 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" style="width: 110px; text-align: center" @click="clickSave()">
-          {{ t('common.save') }}
-        </div>
-        <div class="button" style="width: 110px; text-align: center" @click="clickCancel()">
-          {{ t('common.cancel') }} (Esc)
-        </div>
-      </div>
+      <DialogActionFooter
+        :action-label="t('common.save')"
+        action-shortcut=""
+        @confirm="clickSave"
+        @cancel="clickCancel"
+      />
     </div>
   </div>
 </template>

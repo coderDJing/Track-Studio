@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -260,18 +261,14 @@ onUnmounted(() => {
           <p v-if="error" role="alert" class="cue-overlap-dialog__error">{{ error }}</p>
         </div>
       </OverlayScrollbarsComponent>
-      <div class="dialog-footer">
-        <button class="button" :disabled="busy" @click="cancel">
-          {{ t('common.cancel') }} (Esc)
-        </button>
-        <button
-          class="button cue-overlap-dialog__apply"
-          :disabled="busy || !plan.valid"
-          @click="apply"
-        >
-          {{ t(busy ? 'mixtape.cueOverlapApplying' : 'mixtape.cueOverlapApply') }}
-        </button>
-      </div>
+      <DialogActionFooter
+        :action-label="t(busy ? 'mixtape.cueOverlapApplying' : 'mixtape.cueOverlapApply')"
+        action-shortcut=""
+        :action-disabled="busy || !plan.valid"
+        :cancel-disabled="busy"
+        @confirm="apply"
+        @cancel="cancel"
+      />
     </div>
   </div>
 </template>
@@ -383,23 +380,6 @@ th:nth-child(2) {
 .has-error {
   background: color-mix(in srgb, var(--danger-text) 7%, var(--bg));
 }
-.dialog-footer {
-  flex-shrink: 0;
-  gap: 12px;
-}
-.dialog-footer button {
-  min-width: 100px;
-  font: inherit;
-  color: var(--text);
-  border: 1px solid var(--border);
-  background: var(--hover);
-  appearance: none;
-  cursor: pointer;
-}
-.dialog-footer button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .cue-overlap-dialog__body-scroll {
   min-height: 0;
 }
@@ -425,14 +405,6 @@ th:nth-child(2) {
   font-size: 11px;
   color: var(--text-secondary);
 }
-.dialog-footer .cue-overlap-dialog__apply {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 15%, var(--bg-elev));
-}
-.dialog-footer button:hover:not(:disabled) {
-  background: var(--hover);
-}
-.dialog-footer button:focus-visible,
 .cue-overlap-dialog__settings input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
