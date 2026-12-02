@@ -367,6 +367,7 @@ module.exports.calculateAudioHashesWithProgress = calculateAudioHashesWithProgre
 module.exports.calculateFileHashes = calculateFileHashes
 module.exports.calculateFileHashesWithProgress = calculateFileHashesWithProgress
 module.exports.decodeAudioFile = decodeAudioFile
+module.exports.decryptQqMusicFlac = nativeBinding.decryptQqMusicFlac
 module.exports.decodeAudioFileNativePcm = decodeAudioFileNativePcm
 module.exports.generateChromaprintFingerprint = generateChromaprintFingerprint
 module.exports.computeMixxxWaveform = computeMixxxWaveform

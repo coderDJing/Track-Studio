@@ -16,15 +16,10 @@ import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '../utils/utils'
 import { t, tLabel, toLibraryDisplayName } from '@renderer/utils/translate'
-import {
-  formatNeteaseImportEstimate,
-  loadNeteaseImportEstimate,
-  type NeteaseImportEstimate
-} from '@renderer/utils/neteaseLocalFiles'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 const hintIcon = hintIconAsset
 
-type Mode = 'scan' | 'drop' | 'netease' | 'neteaseCopy'
+type Mode = 'scan' | 'drop' | 'playlistImport' | 'neteaseCopy'
 
 const uuid = uuidV4()
 const props = defineProps({
@@ -32,11 +27,11 @@ const props = defineProps({
   libraryName: { type: String, default: 'FilterLibrary' },
   songListUuid: { type: String },
   openSongListAfterImport: { type: Boolean, default: false },
-  /** netease 模式：源歌单 id；文件来自网易云，没有可选路径 */
-  neteasePlaylistId: { type: String, default: '' },
+  getPlaylistEstimate: Function as PropType<() => string | Promise<string>>,
   /** 只影响歌单选择框上那个确认按钮的措辞：网易云导入一律是复制 */
   actionMode: { type: String as PropType<LibraryTransferActionMode>, default: 'move' },
   /** neteaseCopy：当前源歌单是否允许复制后移除（自建 / 我喜欢） */
+  copySource: { type: String, default: 'netease' },
   canRemoveFromPlaylist: { type: Boolean, default: false },
   confirmCallback: { type: Function, required: true },
   cancelCallback: { type: Function, required: true }
@@ -252,9 +247,7 @@ const confirm = () => {
     return
   }
 
-  if (props.mode === 'netease' || props.mode === 'neteaseCopy') {
-    // 网易云导入 / 复制：不移动、不删除源文件（源是 .store 缓存），也没有 selectedPaths。
-    // 具体搬运在主进程做，这里只把选项交出去。
+  if (props.mode === 'playlistImport' || props.mode === 'neteaseCopy') {
     persistSettings()
     closeWithAnimation(() => {
       if (props.mode === 'neteaseCopy') {
@@ -271,8 +264,7 @@ const confirm = () => {
         songListUuid: importingSongListUUID,
         songListPath: songListSelectedPath,
         isPushSongFingerprintLibrary: settingData.value.isPushSongFingerprintLibrary,
-        deduplicateMode: settingData.value.deduplicateMode,
-        neteasePlaylistId: props.neteasePlaylistId
+        deduplicateMode: settingData.value.deduplicateMode
       })
     })
     return
@@ -336,12 +328,15 @@ const bindDedupOptionHintRef =
   (value: string) => (el: Element | ComponentPublicInstance | null) => {
     setDedupOptionHintRef(value, el instanceof HTMLImageElement ? el : null)
   }
-const neteaseEstimate = ref<NeteaseImportEstimate | null>(null)
-const neteaseEstimateText = computed(() =>
-  neteaseEstimate.value ? formatNeteaseImportEstimate(neteaseEstimate.value) : ''
+const estimateText = ref('')
+const showFingerprintOptions = computed(
+  () =>
+    props.mode !== 'playlistImport' ||
+    props.libraryName === 'FilterLibrary' ||
+    props.libraryName === 'CuratedLibrary'
 )
 const innerStyle = computed(() =>
-  props.mode === 'netease' || props.mode === 'neteaseCopy'
+  props.mode === 'playlistImport' || props.mode === 'neteaseCopy'
     ? 'width: 500px; height: auto; display: flex; flex-direction: column'
     : 'width: 500px; height: 530px; display: flex; flex-direction: column'
 )
@@ -355,10 +350,13 @@ onMounted(() => {
     cancel()
   })
   utils.setHotkeysScpoe(uuid)
-  if (props.mode === 'netease' && props.neteasePlaylistId) {
-    void loadNeteaseImportEstimate(props.neteasePlaylistId).then((estimate) => {
-      neteaseEstimate.value = estimate
-    })
+  if (props.getPlaylistEstimate) {
+    Promise.resolve()
+      .then(props.getPlaylistEstimate)
+      .then((estimate) => {
+        estimateText.value = estimate
+      })
+      .catch((error: unknown) => console.error('Failed to read playlist import estimate', error))
   }
 })
 
@@ -377,8 +375,8 @@ onUnmounted(() => {
             })
           }}
         </span>
-        <span v-else-if="props.mode === 'netease'">
-          {{ t('netease.importTitle') }}
+        <span v-else-if="props.mode === 'playlistImport'">
+          {{ t(props.copySource === 'qqmusic' ? 'qqMusic.importTitle' : 'netease.importTitle') }}
           ·
           {{ toLibraryDisplayName(props.libraryName) }}
         </span>
@@ -387,20 +385,26 @@ onUnmounted(() => {
         }}</span>
       </div>
       <div style="padding: 20px; font-size: 14px; flex: 1; overflow-y: auto">
-        <template v-if="props.mode === 'netease'">
+        <template v-if="props.mode === 'playlistImport'">
           <div class="netease-import-estimate">
-            <div v-if="neteaseEstimateText" class="netease-import-estimate__summary">
-              {{ neteaseEstimateText }}
+            <div v-if="estimateText" class="netease-import-estimate__summary">
+              {{ estimateText }}
             </div>
-            {{ t('netease.importHint') }}
-            <div v-if="neteaseEstimateText" class="netease-import-estimate__note">
-              {{ t('netease.importEstimateCopyNote') }}
+            {{ t(props.copySource === 'qqmusic' ? 'qqMusic.importHint' : 'netease.importHint') }}
+            <div v-if="estimateText" class="netease-import-estimate__note">
+              {{
+                t(
+                  props.copySource === 'qqmusic'
+                    ? 'qqMusic.importEstimateCopyNote'
+                    : 'netease.importEstimateCopyNote'
+                )
+              }}
             </div>
           </div>
         </template>
         <template v-else-if="props.mode === 'neteaseCopy'">
           <div class="netease-import-estimate">
-            {{ t('netease.copyHint') }}
+            {{ t(props.copySource === 'qqmusic' ? 'qqMusic.copyHint' : 'netease.copyHint') }}
           </div>
         </template>
         <template v-if="props.mode === 'scan'">
@@ -440,7 +444,7 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-if="props.mode !== 'netease' && props.mode !== 'neteaseCopy'"
+          v-if="props.mode !== 'playlistImport' && props.mode !== 'neteaseCopy'"
           style="margin-top: 20px"
         >
           <label for="import-checkbox-deleteAfterImport" style="user-select: none">{{
@@ -448,7 +452,7 @@ onUnmounted(() => {
           }}</label>
         </div>
         <div
-          v-if="props.mode !== 'netease' && props.mode !== 'neteaseCopy'"
+          v-if="props.mode !== 'playlistImport' && props.mode !== 'neteaseCopy'"
           style="margin-top: 10px"
         >
           <singleCheckbox
@@ -460,7 +464,11 @@ onUnmounted(() => {
         <template v-if="props.mode === 'neteaseCopy' && props.canRemoveFromPlaylist">
           <div style="margin-top: 20px">
             <label for="import-checkbox-removeAfterCopy" style="user-select: none">{{
-              tLabel('netease.removeAfterCopy')
+              tLabel(
+                props.copySource === 'qqmusic'
+                  ? 'qqMusic.removeAfterCopy'
+                  : 'netease.removeAfterCopy'
+              )
             }}</label>
           </div>
           <div style="margin-top: 10px; display: inline-flex; align-items: center; gap: 6px">
@@ -477,18 +485,27 @@ onUnmounted(() => {
             />
             <bubbleBox
               :dom="removeAfterCopyHintRef || undefined"
-              :title="t('netease.removeAfterCopyHint')"
+              :title="
+                t(
+                  props.copySource === 'qqmusic'
+                    ? 'qqMusic.removeAfterCopyHint'
+                    : 'netease.removeAfterCopyHint'
+                )
+              "
               :max-width="280"
             />
           </div>
         </template>
 
-        <div style="margin-top: 20px">
+        <div v-if="showFingerprintOptions" style="margin-top: 20px">
           <label for="import-checkbox-addToFingerprintLibrary" style="user-select: none">{{
             tLabel('library.addToFingerprintLibrary')
           }}</label>
         </div>
-        <div style="margin-top: 10px; display: inline-flex; align-items: center; gap: 6px">
+        <div
+          v-if="showFingerprintOptions"
+          style="margin-top: 10px; display: inline-flex; align-items: center; gap: 6px"
+        >
           <singleCheckbox
             id="import-checkbox-addToFingerprintLibrary"
             v-model="settingData.isPushSongFingerprintLibrary"
@@ -535,10 +552,10 @@ onUnmounted(() => {
           />
         </div>
 
-        <div v-if="props.mode !== 'neteaseCopy'" style="margin-top: 20px">
+        <div v-if="showFingerprintOptions && props.mode !== 'neteaseCopy'" style="margin-top: 20px">
           {{ tLabel('library.deduplicateMode') }}
         </div>
-        <div v-if="props.mode !== 'neteaseCopy'" style="margin-top: 10px">
+        <div v-if="showFingerprintOptions && props.mode !== 'neteaseCopy'" style="margin-top: 10px">
           <singleRadioGroup
             v-model="settingData.deduplicateMode"
             :options="[

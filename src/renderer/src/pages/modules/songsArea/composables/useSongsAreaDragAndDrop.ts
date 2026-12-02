@@ -17,7 +17,10 @@ import {
 } from '@renderer/utils/mixtapeDragSession'
 import type { ISongInfo } from '../../../../../../types/globals'
 import { isNeteasePendingPath, isNeteasePreviewUrl } from '@shared/netease'
+import { isQqVirtualTrackPath } from '@shared/qqMusic'
 import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
+import { useSongsAreaDragHint } from './useSongsAreaDragHint'
+import { acceptsQqDrop, dropQqSelection, qqDragMime } from '@renderer/utils/qqMusic'
 
 type StartDragSongsOptions = {
   songFilePaths?: string[]
@@ -47,8 +50,7 @@ type UseSongsAreaDragAndDropOptions = {
 
 export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions) => {
   const runtime = useRuntimeStore()
-  const dragHintVisible = ref(false)
-  const dragHintMode = ref<'internal' | 'external'>('internal')
+  const { dragHintVisible, showDragHint, hideDragHint } = useSongsAreaDragHint()
   const paneDropHover = ref(false)
   const paneDropHoverMode = ref<'internal' | 'external' | ''>('')
   const clipboardHintVisible = ref(false)
@@ -57,42 +59,8 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   const isCtrlPressed = ref(false)
 
   let paneDropEnterDepth = 0
-  let dragHintCleanup: (() => void) | null = null
   let clipboardHintTimer: ReturnType<typeof setTimeout> | null = null
   let modifierKeyCleanup: (() => void) | null = null
-
-  const hideDragHint = () => {
-    dragHintVisible.value = false
-    if (dragHintCleanup) {
-      dragHintCleanup()
-      dragHintCleanup = null
-    }
-  }
-
-  const attachDragHintListeners = () => {
-    if (dragHintCleanup) return
-    const onMouseUp = () => hideDragHint()
-    const onDragEnd = () => hideDragHint()
-    const onBlur = () => hideDragHint()
-    window.addEventListener('mouseup', onMouseUp)
-    window.addEventListener('dragend', onDragEnd)
-    window.addEventListener('blur', onBlur)
-    dragHintCleanup = () => {
-      window.removeEventListener('mouseup', onMouseUp)
-      window.removeEventListener('dragend', onDragEnd)
-      window.removeEventListener('blur', onBlur)
-    }
-  }
-
-  const showDragHint = (mode: 'internal' | 'external') => {
-    if (mode === 'external') {
-      hideDragHint()
-      return
-    }
-    dragHintMode.value = mode
-    dragHintVisible.value = true
-    attachDragHintListeners()
-  }
 
   const showClipboardHint = (message: string) => {
     clipboardHintText.value = message
@@ -175,10 +143,21 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   )
 
   const shouldBlockParentDropZone = computed(() => runtime.songsAreaPanels.splitEnabled)
+  const isQqDrag = (event: DragEvent) => event.dataTransfer?.types.includes(qqDragMime)
+  const resolveQqDrop = () => {
+    const uuid = options.songsAreaState.songListUUID
+    const library = options.resolveCoreLibraryNameBySongListUUID(uuid)
+    const type = libraryUtils.getLibraryTreeByUUID(uuid)?.type
+    return acceptsQqDrop(library, type) ? { uuid, library, type } : null
+  }
 
   const acceptPaneDrag = (
     event: DragEvent
   ): { accepted: boolean; mode: 'internal' | 'external' | '' } => {
+    if (isQqDrag(event)) {
+      const target = resolveQqDrop()
+      return { accepted: Boolean(target), mode: target ? 'internal' : '' }
+    }
     if (isInternalSongDragEvent(event)) {
       if (
         (!isPlainSongListDropTarget.value && !isSetListDropTarget.value) ||
@@ -219,7 +198,8 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
         mode === 'external'
           ? 'copy'
           : mode === 'internal'
-            ? isSetListDropTarget.value ||
+            ? isQqDrag(event) ||
+              isSetListDropTarget.value ||
               isNeteaseStoreCopyOnlySource(runtime.dragSourceSongListUUID)
               ? 'copy'
               : 'move'
@@ -251,6 +231,12 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
     resetPaneDropHover()
     if (!mode) return
     options.activatePaneIfNeeded()
+
+    if (isQqDrag(event)) {
+      const target = resolveQqDrop()
+      if (target) await dropQqSelection(event, target.library, target.uuid, target.type)
+      return
+    }
 
     if (mode === 'internal') {
       const sourceSongListUUID = runtime.dragSourceSongListUUID
@@ -302,18 +288,12 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   const dragHintTarget = computed(() =>
     isMacPlatform.value ? t('tracks.dragHintTargetFinder') : t('tracks.dragHintTargetExplorer')
   )
-  const dragHintTitle = computed(() =>
-    dragHintMode.value === 'external'
-      ? t('tracks.dragHintExternalTitle')
-      : t('tracks.dragHintInternalTitle')
-  )
+  const dragHintTitle = computed(() => t('tracks.dragHintInternalTitle'))
   const dragHintDesc = computed(() =>
-    dragHintMode.value === 'external'
-      ? t('tracks.dragHintExternalSub', { target: dragHintTarget.value })
-      : t('tracks.dragHintInternalSub', {
-          modifier: dragHintModifier.value,
-          target: dragHintTarget.value
-        })
+    t('tracks.dragHintInternalSub', {
+      modifier: dragHintModifier.value,
+      target: dragHintTarget.value
+    })
   )
 
   let activeMixtapeDragSessionToken = ''
@@ -407,6 +387,11 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
         (typeof event.getModifierState === 'function' && event.getModifierState('Control'))
 
     if (hasExternalModifier) {
+      if (isQqVirtualTrackPath(song.filePath) || songFilePaths.some(isQqVirtualTrackPath)) {
+        event.preventDefault()
+        showClipboardHint(t('qqMusic.externalDragRequiresDownload'))
+        return
+      }
       if (isStreamOnlyDrag) {
         event.preventDefault()
         showClipboardHint(t('netease.streamOnlyDragHint'))
@@ -422,7 +407,7 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
           dragMode: 'external'
         }
       )
-      showDragHint('external')
+      hideDragHint()
       event.preventDefault()
       window.electron.ipcRenderer.send('startExternalSongDrag', {
         filePaths: songFilePaths
@@ -469,7 +454,7 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
           })
         )
         .filter((item): item is NonNullable<typeof item> => item !== null)
-      showDragHint('internal')
+      showDragHint()
       options.startDragSongs(
         song,
         runtime.libraryAreaSelected,
@@ -521,7 +506,7 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
         })
       )
       .filter((item): item is NonNullable<typeof item> => item !== null)
-    showDragHint('internal')
+    showDragHint()
     options.startDragSongs(song, runtime.libraryAreaSelected, options.songsAreaState.songListUUID)
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = isNeteaseStoreCopyOnlySource(
@@ -598,7 +583,6 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   attachModifierKeyListeners()
 
   onUnmounted(() => {
-    hideDragHint()
     if (clipboardHintTimer) {
       clearTimeout(clipboardHintTimer)
       clipboardHintTimer = null
@@ -611,7 +595,6 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
 
   return {
     dragHintVisible,
-    dragHintMode,
     dragHintTitle,
     dragHintDesc,
     paneDropHover,

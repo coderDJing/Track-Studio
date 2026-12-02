@@ -138,6 +138,22 @@ describe('playlist list settings', () => {
     ])
   })
 
+  it('restores private QQ columns after a local tree refresh and application restart', () => {
+    const store = usePlaylistViewSettingsStore()
+    const root = tree()
+    const uuid = 'qqmusic:pl:liked'
+    store.setIndependent(root.uuid, uuid, 'netease', true, false, true)
+    const settings = store.getPlaylist(root.uuid, uuid, true)!
+    const columns = settings.columns.map((col) =>
+      col.key === 'title' ? { ...col, width: 517 } : col
+    )
+    store.updatePlaylist(root.uuid, uuid, columns, true)
+    store.pruneDeletedPlaylists(root, true)
+    setActivePinia(createPinia())
+    const restored = usePlaylistViewSettingsStore().getPlaylist(root.uuid, uuid, true)
+    expect(restored).toMatchObject({ enabled: true, compatibleKeyOnly: true })
+    expect(restored?.columns.find((col) => col.key === 'title')?.width).toBe(517)
+  })
   it('persists independent USB playlist settings separately from local playlists and survives local tree pruning', () => {
     const runtime = useRuntimeStore()
     const state = runtime.songsAreaPanels.panes.left

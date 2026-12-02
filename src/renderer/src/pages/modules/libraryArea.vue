@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, type PropType } from 'vue'
 import SavedFilterEntries from './librarySelectArea/SavedFilterEntries.vue'
 import { isLocalSavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 import libraryItem from '@renderer/components/libraryItem/index.vue'
@@ -39,9 +39,14 @@ const props = defineProps({
   uuid: {
     type: String,
     required: true
-  }
+  },
+  virtualRoot: Object as PropType<IDir>,
+  virtualEmptyHint: String,
+  virtualSyncing: Boolean
 })
+const emit = defineEmits<{ 'virtual-menu': [event: MouseEvent] }>()
 const libraryData = computed(() => {
+  if (props.virtualRoot) return props.virtualRoot
   const data = libraryUtils.getLibraryTreeByUUID(props.uuid)
   if (data === null) {
     throw new Error(`libraryData error: ${JSON.stringify(data)}`)
@@ -80,6 +85,7 @@ const showHint = computed(() => {
 
 /** 空库时的那行提示：各库建歌单的方式不同，不能一律说"右键新建" */
 const emptyHintText = computed(() => {
+  if (props.virtualRoot) return props.virtualEmptyHint || ''
   if (runtime.libraryAreaSelected === 'RecycleBin') return t('recycleBin.noDeletionRecords')
   // 网易云歌单只能从服务器同步下来，右键建不出来
   if (libraryData.value.dirName === NETEASE_LIBRARY_NAME) {
@@ -199,6 +205,7 @@ const directNameConflictExists = computed(() => {
   )
 })
 const showCreateNow = computed(() => {
+  if (props.virtualRoot) return false
   const keyword = String(playlistSearch.value || '').trim()
   if (!keyword) return false
   // 回收站中不显示立即创建
@@ -289,6 +296,10 @@ const revealLibraryRootInExplorer = () => {
   window.electron.ipcRenderer.send('openFileExplorer', libraryPath)
 }
 const contextmenuEvent = async (event: MouseEvent) => {
+  if (props.virtualRoot) {
+    emit('virtual-menu', event)
+    return
+  }
   if (libraryData.value.dirName === NETEASE_LIBRARY_NAME) {
     await handleNeteaseLibraryContextMenu(event)
     return
@@ -478,16 +489,14 @@ const handleContentClick = () => {
   runtime.selectedPlaylistIds = []
   // 清空歌曲列表选中状态
   runtime.songsArea.selectedSongFilePath.length = 0
-  if (runtime.songsAreaPanels.splitEnabled) {
-    runtime.songsAreaPanels.panes.left.selectedSongFilePath.length = 0
-    runtime.songsAreaPanels.panes.right.selectedSongFilePath.length = 0
-  }
 }
 </script>
 <template>
   <div class="content" @contextmenu.stop="contextmenuEvent" @click="handleContentClick">
     <div class="unselectable libraryTitle">
-      <span>{{ libraryTitleText }}</span>
+      <span
+        ><slot name="title">{{ libraryTitleText }}</slot></span
+      >
       <div class="libraryTitleActions">
         <div
           v-if="showSortButton"
@@ -593,17 +602,17 @@ const handleContentClick = () => {
           <div
             class="libraryDropSpace"
             :class="{ borderTop: dragApproach == 'top' }"
-            @dragover.stop.prevent="dragover"
-            @dragenter.stop.prevent="dragenter"
-            @drop.stop="drop"
-            @dragleave.stop="dragleave"
+            @dragover.stop.prevent="!virtualRoot && dragover($event)"
+            @dragenter.stop.prevent="!virtualRoot && dragenter($event)"
+            @drop.stop="!virtualRoot && drop($event)"
+            @dragleave.stop="!virtualRoot && dragleave($event)"
           >
             <span
               v-show="showHint && runtime.layoutConfig.libraryAreaWidth !== 0"
               class="libraryStatusText"
             >
               <span
-                v-if="isNeteaseSyncing"
+                v-if="isNeteaseSyncing || virtualSyncing"
                 class="trackCountSortLoadingSpinner"
                 aria-hidden="true"
               ></span>

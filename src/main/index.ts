@@ -91,6 +91,8 @@ import { registerRekordboxDesktopLibraryHandlers } from './ipc/rekordboxDesktopL
 import { registerExternalLibraryHandlers } from './ipc/externalLibraryHandlers'
 import { registerIcloudLibraryHandlers } from './ipc/icloudLibraryHandlers'
 import { icloudPlayback } from './services/icloudLibrary/playback'
+import { registerQqMusicHandlers } from './qqMusic/ipc'
+import { previewResponse as qqMusicPreview } from './qqMusic/audio'
 import { registerNeteaseHandlers } from './netease/ipc'
 import { handleNeteasePreview } from './netease/stream'
 import { registerRekordboxXmlExportHandlers } from './ipc/rekordboxXmlExportHandlers'
@@ -389,6 +391,7 @@ registerExternalLibraryHandlers()
 registerIcloudLibraryHandlers()
 registerRekordboxXmlExportHandlers()
 registerNeteaseHandlers(() => mainWindow.instance)
+registerQqMusicHandlers(() => mainWindow.instance)
 registerHorizontalBrowseTransportHandlers()
 registerHotCueHandlers()
 registerMemoryCueHandlers()
@@ -614,6 +617,12 @@ app.whenReady().then(async () => {
           }
           // 网易云试听：frkb-preview://netease/?netease=<songId>[&level=<档位>]
           // 已下载读本地文件，未下载透传上游 CDN，Range 都支持。
+          if (request.url.startsWith('frkb-preview://qqmusic/')) {
+            const ticket = new URL(request.url).pathname.slice(1)
+            const range = request.headers?.range || request.headers?.Range
+            callback(await qqMusicPreview(ticket, typeof range === 'string' ? range : undefined))
+            return
+          }
           const neteaseMatch = String(request.url || '').match(/[?&]netease=([^&]+)/i)
           if (neteaseMatch) {
             const songId = safeDecode(neteaseMatch[1] || '')

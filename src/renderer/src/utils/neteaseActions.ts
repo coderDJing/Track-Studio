@@ -2,8 +2,14 @@ import { ref } from 'vue'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import rightClickMenu from '@renderer/components/rightClickMenu'
+import {
+  openStreamingLibraryMenu,
+  playlistImportMenuItems,
+  playlistImportTarget
+} from './streamingLibraryMenu'
+import { showSongListInPane } from './songsAreaSplit'
 import openNeteaseLoginDialog from '@renderer/components/neteaseLoginDialog'
-import openNeteaseImportDialog from '@renderer/components/neteaseImportDialog'
+import openPlaylistImportDialog from '@renderer/components/streamingPlaylistImportDialog'
 import openNeteaseCopyToLibraryDialog from '@renderer/components/neteaseCopyToLibraryDialog'
 import openNeteaseRemovePlaylistDialog from '@renderer/components/neteaseRemovePlaylistDialog'
 import {
@@ -28,6 +34,8 @@ import { invoke } from './neteaseIpc'
 import {
   buildRowFromDownloaded,
   deleteNeteaseLocalFiles,
+  formatNeteaseImportEstimate,
+  loadNeteaseImportEstimate,
   neteaseSongLookupId,
   refreshNeteaseViews,
   resolveExistingNeteaseLocalPaths
@@ -308,9 +316,11 @@ export const importNeteasePlaylistInto = async (options: {
   if (!playlistId) return
   if (!(await ensureNeteaseLoggedIn())) return
 
-  const result = await openNeteaseImportDialog({
+  const result = await openPlaylistImportDialog({
     libraryName: target,
-    neteasePlaylistId: playlistId
+    source: 'netease',
+    getEstimate: async () =>
+      formatNeteaseImportEstimate(await loadNeteaseImportEstimate(playlistId))
   })
   if (!result) return
   const runtime = useRuntimeStore()
@@ -660,33 +670,25 @@ const handleNeteaseLibraryMenu = async (
   options?: { includeHideIcon?: boolean }
 ): Promise<void> => {
   const status = await getNeteaseStatus()
-  const menuArr = [
-    [{ menuName: 'netease.viewDownloaded' }],
-    [
-      ...(status.loggedIn ? [{ menuName: 'netease.sync' }] : []),
-      ...(status.loggedIn
-        ? [{ menuName: 'netease.relogin' }, { menuName: 'netease.logout' }]
-        : [{ menuName: 'netease.login' }])
-    ],
-    ...(options?.includeHideIcon ? [[{ menuName: 'netease.hideLibraryIcon' }]] : [])
-  ]
-  const result = await rightClickMenu({ menuArr, clickEvent: event })
-  if (result === 'cancel') return
-  switch (result.menuName) {
-    case 'netease.viewDownloaded':
+  const action = await openStreamingLibraryMenu(event, {
+    loggedIn: Boolean(status.loggedIn),
+    loginLabel: 'netease.login',
+    includeHideIcon: options?.includeHideIcon
+  })
+  switch (action) {
+    case 'downloaded':
       openNeteaseDownloadedView()
       break
-    case 'netease.sync':
+    case 'sync':
       await syncNeteaseLibrary()
       break
-    case 'netease.login':
-    case 'netease.relogin':
+    case 'login':
       if (await openNeteaseLoginDialog()) await syncNeteaseLibrary()
       break
-    case 'netease.logout':
+    case 'logout':
       await logoutNetease()
       break
-    case 'netease.hideLibraryIcon':
+    case 'hide':
       await hideNeteaseLibraryIcon()
       break
   }
@@ -846,12 +848,8 @@ export const handleNeteasePlaylistContextMenu = async (
   const playlistId = getNeteasePlaylistId(uuid)
   const action = getNeteasePlaylistDeletionAction(useRuntimeStore().libraryTree, uuid)
   const menuArr = [
-    [
-      { menuName: 'netease.importToFilter' },
-      { menuName: 'netease.importToCurated' },
-      { menuName: 'netease.importToSet' },
-      { menuName: 'netease.importToMixtape' }
-    ],
+    [{ menuName: 'playlist.showInLeftPane' }, { menuName: 'playlist.showInRightPane' }],
+    playlistImportMenuItems,
     ...(action === 'delete'
       ? [[{ menuName: 'netease.deletePlaylist' }]]
       : action === 'unsubscribe'
@@ -861,13 +859,18 @@ export const handleNeteasePlaylistContextMenu = async (
   ]
   const result = await rightClickMenu({ menuArr, clickEvent: event })
   if (result === 'cancel') return
-  const targetByMenu: Record<string, NeteaseImportTarget> = {
-    'netease.importToFilter': 'FilterLibrary',
-    'netease.importToCurated': 'CuratedLibrary',
-    'netease.importToSet': 'SetLibrary',
-    'netease.importToMixtape': 'MixtapeLibrary'
+  if (
+    result.menuName === 'playlist.showInLeftPane' ||
+    result.menuName === 'playlist.showInRightPane'
+  ) {
+    showSongListInPane(
+      useRuntimeStore(),
+      result.menuName === 'playlist.showInLeftPane' ? 'left' : 'right',
+      uuid
+    )
+    return
   }
-  const target = targetByMenu[result.menuName as string]
+  const target = playlistImportTarget(result.menuName)
   if (target) {
     await importNeteasePlaylistInto({ playlistId, target })
     return

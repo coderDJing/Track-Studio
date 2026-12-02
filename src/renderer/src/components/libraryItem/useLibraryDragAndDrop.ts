@@ -1,3 +1,4 @@
+import { qqDragMime, acceptsQqDrop, dropQqSelection } from '@renderer/utils/qqMusic'
 import { ICLOUD_DRAG_MIME, dropIcloudOnPlaylist } from '@renderer/utils/icloudDrag'
 import { reactive, ref, watch, type Ref } from 'vue'
 import {
@@ -154,6 +155,14 @@ export function useLibraryDragAndDrop({
 
   const dragover = (e: DragEvent) => {
     const dirData = getDirData()
+    if (e.dataTransfer?.types.includes(qqDragMime)) {
+      const allowed = acceptsQqDrop(props.libraryName, dirData?.type)
+      e.stopPropagation()
+      if (allowed) e.preventDefault()
+      e.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
+      dragState.dragApproach = allowed ? 'center' : ''
+      return
+    }
     if (e.dataTransfer?.types.includes(ICLOUD_DRAG_MIME)) {
       e.stopPropagation()
       const allowed =
@@ -260,6 +269,11 @@ export function useLibraryDragAndDrop({
 
   const drop = async (e: DragEvent) => {
     const dirData = getDirData()
+    if (e.dataTransfer?.types.includes(qqDragMime)) {
+      dragState.dragApproach = ''
+      await dropQqSelection(e, props.libraryName, props.uuid, dirData?.type)
+      return
+    }
     if (e.dataTransfer?.types.includes(ICLOUD_DRAG_MIME)) {
       dragState.dragApproach = ''
       await dropIcloudOnPlaylist(e, props.uuid, dirData?.type || '', props.libraryName)

@@ -3,6 +3,7 @@ import { reactive, shallowReactive } from 'vue'
 import type { IDir, ISongsAreaColumn } from 'src/types/globals'
 import type { SongsAreaColumnMode } from './runtime'
 import { isDjPlaylistKey } from '@renderer/utils/djPlaylist'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
 import {
   captureColumnFilters,
   isSavedSongFilterUuid,
@@ -297,7 +298,9 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
     walk(tree)
     removePlaylists(
       tree.uuid,
-      Object.keys(settings).filter((uuid) => !isDjPlaylistKey(uuid) && !keep.has(uuid)),
+      Object.keys(settings).filter(
+        (uuid) => !isDjPlaylistKey(uuid) && !isQqPlaylistUuid(uuid) && !keep.has(uuid)
+      ),
       persistFilters
     )
   }

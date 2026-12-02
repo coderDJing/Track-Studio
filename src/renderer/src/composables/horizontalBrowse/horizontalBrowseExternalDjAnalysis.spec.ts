@@ -27,6 +27,19 @@ const makeSong = (kind: 'serato' | 'traktor'): ISongInfo => ({
 describe('external DJ deck waveform analysis', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it.each([
+    'qqmusic-track:liked/00123456789abc',
+    'frkb-preview://qqmusic/ticket',
+    'qqmusic-pending:liked:00123456789abc'
+  ])('keeps %s out of the deck analysis queues', (filePath) => {
+    const send = vi.fn()
+    vi.stubGlobal('window', { electron: { ipcRenderer: { send } } })
+    const song = { ...makeSong('traktor'), filePath, externalLibraryKind: undefined }
+    queueHorizontalBrowseDeckAnalysis('top', song)
+    queueHorizontalBrowseDeckAnalysis('bottom', song, true)
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it.each(['serato', 'traktor'] as const)(
     'analyzes %s waveforms while keeping its native grid',
     (kind) => {

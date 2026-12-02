@@ -4,8 +4,16 @@ import { log } from '../log'
 import store from '../store'
 import { createProgressSender } from '../window/mainWindow/progress'
 import { neteaseClient, type NeteaseLevel } from './client'
-import { createQrDataUrl } from './qr'
-import { clearSession, loadSession, restoreSessionIntoClient, saveSession } from './session'
+import {
+  beginLogin,
+  cancelLogin,
+  logout,
+  pollLogin,
+  sendSms,
+  showWebLogin,
+  submitLogin
+} from './login'
+import { loadSession, restoreSessionIntoClient } from './session'
 import {
   getDownloadedSummary,
   getLocalFilePath,
@@ -97,30 +105,23 @@ export function registerNeteaseHandlers(getWindow: () => BrowserWindow | null): 
     }
   })
 
-  ipcMain.handle('netease:login-start', async () => {
-    const { unikey, url } = await neteaseClient.createQrKey()
-    return { unikey, url, qrDataUrl: createQrDataUrl(url, { scale: 8 }) }
+  ipcMain.handle('netease:login-start', (_event, payload) => beginLogin(payload?.channel ?? 'app'))
+  ipcMain.handle('netease:login-poll', (_event, payload) => pollLogin(payload?.unikey))
+  ipcMain.handle('netease:login-cancel', (_event, id) => {
+    if (typeof id === 'string') cancelLogin(id)
   })
-
-  ipcMain.handle('netease:login-poll', async (_event, payload: { unikey?: string }) => {
-    const unikey = String(payload?.unikey || '')
-    if (!unikey) throw new Error('缺少 unikey')
-    const state = await neteaseClient.checkQr(unikey)
-    if (state.code === 803 && state.account) {
-      log.info(
-        `[netease-diag] 扫码登录成功 userId=${state.account.userId} nickname=${state.account.nickname}`
-      )
-      await saveSession({
-        cookie: neteaseClient.exportCookies(),
-        userId: state.account.userId,
-        nickname: state.account.nickname
-      })
-    }
-    return state
+  ipcMain.handle('netease:login-web', (event, id) => {
+    const parent = getWindow()
+    if (!parent || parent.isDestroyed() || parent.webContents !== event.sender)
+      throw new Error('登录窗口不可用')
+    showWebLogin(id, parent)
   })
-
+  ipcMain.handle('netease:login-sms', (_event, payload) => sendSms(payload?.unikey, payload ?? {}))
+  ipcMain.handle('netease:login-submit', (_event, payload) =>
+    submitLogin(payload?.unikey, payload ?? {})
+  )
   ipcMain.handle('netease:logout', async () => {
-    await clearSession()
+    await logout()
     return { ok: true }
   })
 
@@ -357,7 +358,7 @@ export function registerNeteaseHandlers(getWindow: () => BrowserWindow | null): 
         return result
       } catch (error) {
         if (error instanceof NeteaseApiError && error.loginExpired) {
-          throw new Error('登录态已失效，请重新扫码后再试')
+          throw new Error('登录态已失效，请重新登录后再试')
         }
         throw error
       }
@@ -386,7 +387,7 @@ export function registerNeteaseHandlers(getWindow: () => BrowserWindow | null): 
       return { ...result, groups }
     } catch (error) {
       if (error instanceof NeteaseApiError && error.loginExpired) {
-        throw new Error('登录态已失效，请重新扫码后再试')
+        throw new Error('登录态已失效，请重新登录后再试')
       }
       throw error
     }

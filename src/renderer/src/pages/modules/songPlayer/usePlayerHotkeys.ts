@@ -7,6 +7,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isEditablePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
+import { isQqDownloadsPlayback } from '@shared/qqMusic'
 import { resolveSeekPercentHotkeyRatio } from '@shared/playerSeekHotkeyRatio'
 import type { ISongInfo } from '../../../../../types/globals'
 
@@ -74,6 +75,7 @@ export function usePlayerHotkeys(
     sourcePane: SongsAreaPaneKey | ''
   } | null>(null)
   const isReadOnlyPlaybackSource = () =>
+    Boolean(runtime.playingData.playingSong?.qqMusicOrigin) ||
     isExternalDjPlaybackSource(
       runtime.playingData.playingSongListUUID,
       runtime.playingData.playingSong
@@ -236,6 +238,10 @@ export function usePlayerHotkeys(
       }
       if (
         isReadOnlyPlaybackSource() &&
+        !isQqDownloadsPlayback(
+          runtime.playingData.playingSongListUUID,
+          runtime.playingData.playingSong
+        ) &&
         !isEditablePioneerUsbSong(runtime.playingData.playingSong)
       ) {
         return

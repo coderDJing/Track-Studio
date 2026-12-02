@@ -4,6 +4,7 @@ export type PlaybackDeleteAllAboveSong = {
   filePath?: string | null
   setItemId?: string | null
   mixtapeItemId?: string | null
+  qqMusicOrigin?: { mid: string }
 }
 
 export type PlaybackDeleteAllAboveTarget<
@@ -39,6 +40,10 @@ export const findPlayingSongIndexInList = <T extends PlaybackDeleteAllAboveSong>
   if (mixtapeItemId) {
     const index = list.findIndex((item) => String(item.mixtapeItemId || '') === mixtapeItemId)
     if (index !== -1) return index
+  }
+  if (playingSong.qqMusicOrigin) {
+    const mid = playingSong.qqMusicOrigin.mid
+    return list.findIndex((item) => item.qqMusicOrigin?.mid === mid)
   }
   const filePath = normalizePlaybackFilePath(playingSong.filePath, caseInsensitiveFilePath)
   if (!filePath) return -1

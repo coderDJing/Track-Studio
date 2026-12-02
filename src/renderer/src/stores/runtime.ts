@@ -37,6 +37,7 @@ export type LibrarySelection =
   | 'PioneerDeviceLibrary'
   /** 网易云音乐：有库图标，但没有磁盘目录，歌单子节点是运行时注入的 */
   | 'NeteaseLibrary'
+  | 'QqMusicLibrary'
 
 export type SongsAreaPaneKey = 'single' | 'left' | 'right'
 export type SplitSongsAreaPaneKey = 'left' | 'right'
@@ -185,6 +186,7 @@ interface Runtime {
     SetLibrary: string
     MixtapeLibrary: string
     NeteaseLibrary: string
+    QqMusicLibrary: string
   }
   importingSongListUUID: string
   openSongListAfterImportUUID: string
@@ -314,7 +316,8 @@ export const useRuntimeStore = defineStore('runtime', {
         CuratedLibrary: '',
         SetLibrary: '',
         MixtapeLibrary: '',
-        NeteaseLibrary: ''
+        NeteaseLibrary: '',
+        QqMusicLibrary: ''
       },
       importingSongListUUID: '', //正在执行导入中的歌单
       openSongListAfterImportUUID: '', //导入完成后需要打开的歌单

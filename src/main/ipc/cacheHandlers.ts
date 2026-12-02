@@ -16,6 +16,7 @@ import { enqueueKeyAnalysisList, enqueueManualKeyAnalysisBatch } from '../servic
 import { isInRecordingLibraryAbsPath } from '../recordingLibraryService'
 import { normalizeAnalysisBpmRangeId } from '../../shared/analysisBpmRange'
 import store from '../store'
+import { getQqDownloadRoot } from '../qqMusic/downloadPath'
 import {
   isAnalysisGridModeSupported,
   isDynamicGridReanalysis,
@@ -227,7 +228,11 @@ export function registerCacheHandlers() {
         await LibraryCacheDb.removeWaveformCacheEntry(listRoot, filePath)
         return data
       }
-      if (options.queueIfMissing === true) {
+      // QQ Music downloads are analyzed when the waveform first enters view.
+      if (
+        options.queueIfMissing === true ||
+        (store.databaseDir && listRoot === getQqDownloadRoot(store.databaseDir))
+      ) {
         await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
         await LibraryCacheDb.removeWaveformCacheEntry(listRoot, filePath)
         queueSurfaceAnalysis(filePath, priority)

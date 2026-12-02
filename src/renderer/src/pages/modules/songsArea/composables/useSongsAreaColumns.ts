@@ -41,6 +41,8 @@ interface UseSongsAreaColumnsParams {
   importSubset?: ComputedRef<ReadonlySet<string> | null>
   savedFilterQuery?: ComputedRef<SavedSongFilter | undefined>
   savedFilterColumns?: ComputedRef<ISongsAreaColumn[]>
+  externalScope?: Parameters<typeof usePlaylistColumnSettings>[0]['externalScope']
+  downloadStatusRank?: (song: ISongInfo) => number | null
 }
 
 export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
@@ -263,9 +265,10 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
           return sortedCol.order === 'asc' ? valueA - valueB : valueB - valueA
         })
       } else if (sortedCol.key === 'neteaseDownloadStatus') {
+        const getDownloadStatusRank = params.downloadStatusRank || getNeteaseDownloadStatusRank
         filtered = [...filtered].sort((a, b) => {
-          const valueA = getNeteaseDownloadStatusRank(a)
-          const valueB = getNeteaseDownloadStatusRank(b)
+          const valueA = getDownloadStatusRank(a)
+          const valueB = getDownloadStatusRank(b)
           const validA = valueA !== null
           const validB = valueB !== null
           if (!validA && !validB) return 0

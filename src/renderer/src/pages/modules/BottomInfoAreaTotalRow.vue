@@ -7,7 +7,11 @@ import { icloudOpen } from '@renderer/utils/icloudLibrary'
 import { icloudListPresentation } from '@renderer/utils/icloudListPresentation'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { i18n } from '@renderer/i18n'
-import { type SongsAreaPaneKey, useRuntimeStore } from '@renderer/stores/runtime'
+import {
+  type ISongsAreaPaneRuntimeState,
+  type SongsAreaPaneKey,
+  useRuntimeStore
+} from '@renderer/stores/runtime'
 import { activateSongsAreaPane } from '@renderer/utils/songsAreaSplit'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
@@ -46,19 +50,19 @@ const splitRightSelectedCount = computed(
   () => runtime.songsAreaPanels.panes.right.selectedSongFilePath.filter(Boolean).length
 )
 
-const collectPendingAnalysisFiles = (songInfoArr: ISongInfo[]): string[] =>
+const collectPendingAnalysisFiles = (pane: ISongsAreaPaneRuntimeState): string[] =>
   collectMissingAnalysisFilesFromSongs(
-    songInfoArr,
+    pane.songInfoArr,
     runtime.analysisRuntime.available === true,
     undefined,
     {
       includeSongStructure: true,
-      missingWaveformFilePaths: runtime.songsArea?.missingWaveformFilePaths || []
+      missingWaveformFilePaths: pane.missingWaveformFilePaths
     }
   )
 
 const pendingAnalysisFiles = computed(() =>
-  cloud.value ? [] : collectPendingAnalysisFiles(runtime.songsArea?.songInfoArr || [])
+  cloud.value ? [] : collectPendingAnalysisFiles(runtime.songsArea)
 )
 const pendingAnalysisCount = computed(() =>
   isPioneerView.value ? 0 : pendingAnalysisFiles.value.length
@@ -76,10 +80,10 @@ const manualPendingAnalysisPathSet = computed(
 const manualPendingAnalysisCount = computed(() => manualPendingAnalysisPathSet.value.size)
 const pioneerPendingAnalysisCount = computed(() => pendingAnalysisFiles.value.length)
 const splitLeftPendingFiles = computed(() =>
-  collectPendingAnalysisFiles(runtime.songsAreaPanels.panes.left.songInfoArr)
+  collectPendingAnalysisFiles(runtime.songsAreaPanels.panes.left)
 )
 const splitRightPendingFiles = computed(() =>
-  collectPendingAnalysisFiles(runtime.songsAreaPanels.panes.right.songInfoArr)
+  collectPendingAnalysisFiles(runtime.songsAreaPanels.panes.right)
 )
 const splitLeftPendingCount = computed(() => splitLeftPendingFiles.value.length)
 const splitRightPendingCount = computed(() => splitRightPendingFiles.value.length)

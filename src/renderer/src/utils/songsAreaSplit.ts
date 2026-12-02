@@ -7,6 +7,8 @@ import type {
 } from '@renderer/stores/runtime'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { NETEASE_DOWNLOADED_UUID } from '@shared/netease'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
 
 type RuntimeStore = ReturnType<typeof useRuntimeStore>
 
@@ -55,6 +57,7 @@ const buildPaneStateWithSongList = (
 })
 
 const isPanePlaylistUUID = (uuid: string) => {
+  if (uuid === NETEASE_DOWNLOADED_UUID || isQqPlaylistUuid(uuid)) return true
   if (/^(usb|desktop|serato|traktor|engineDj):/.test(uuid)) return true
   const type = libraryUtils.getLibraryTreeByUUID(uuid)?.type
   return type === 'songList' || type === 'setList' || type === 'mixtapeList'
@@ -63,6 +66,8 @@ const isPanePlaylistUUID = (uuid: string) => {
 const syncPlayingSongListDataFromVisiblePane = (runtime: RuntimeStore) => {
   const playingSongListUUID = String(runtime.playingData.playingSongListUUID || '')
   if (!playingSongListUUID || playingSongListUUID === EXTERNAL_PLAYLIST_UUID) return
+  // 保留开始播放时的 QQ 筛选顺序及已解析的试听地址。
+  if (isQqPlaylistUuid(playingSongListUUID)) return
 
   const paneOrder = runtime.songsAreaPanels.splitEnabled
     ? (['left', 'right', 'single'] as const)

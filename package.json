@@ -413,6 +413,7 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@xmldom/xmldom": "^0.8.15",
+    "@yakult-green-tea/qq-music-api": "3.3.9",
     "better-sqlite3": "^13.0.3",
     "better-sqlite3-multiple-ciphers": "^13.0.3",
     "dompurify": "^3.4.17",

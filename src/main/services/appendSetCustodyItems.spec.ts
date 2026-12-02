@@ -28,6 +28,7 @@ vi.mock('../libraryCacheDb', () => ({
   removeSongCacheEntry: vi.fn(async () => true)
 }))
 vi.mock('./scanSongs', () => ({ scanSongList: vi.fn() }))
+vi.mock('../netease/importAnalysisTransfer', () => ({ transferCopiedTrackAnalysisCaches: vi.fn() }))
 
 let root = ''
 const song = (filePath: string): ISongInfo => ({

@@ -19,7 +19,11 @@ import type {
   RekordboxXmlExportRequest,
   RekordboxXmlExportResponse
 } from '../../../shared/rekordboxXmlExport'
-import { stageTrackFiles, rollbackAppliedOperations, resolveUniqueDirectoryPath } from './fileStage'
+import {
+  stageTrackFiles,
+  rollbackAppliedOperations,
+  createUniqueExportDirectory
+} from './fileStage'
 import { buildRekordboxXml } from './xmlBuilder'
 import {
   normalizePlaylistName,
@@ -406,11 +410,10 @@ export async function runRekordboxXmlExportJob(
 
     throwIfCancelled()
     await fs.ensureDir(rootValidation.resolvedTarget)
-    exportDirPath = await resolveUniqueDirectoryPath(
+    exportDirPath = await createUniqueExportDirectory(
       rootValidation.resolvedTarget,
       normalizedExportDirName
     )
-    await fs.ensureDir(exportDirPath)
 
     const stageResult = await stageTrackFiles({
       tracks: sourceTracks,

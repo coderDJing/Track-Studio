@@ -362,6 +362,12 @@ export function useSongItemContextMenu(
     }
 
     if (result.menuName === 'netease.downloadToLocal') {
+      if (setHasNeteaseStream) {
+        if (songsAreaState.songListUUID !== songListUUID) return null
+        const rows = resolveSelectedSongs(selectedSongsForMenu.map(getRowKey))
+        await mapNeteaseSongsToLocalFiles(rows.filter(isNeteaseStreamSong))
+        return null
+      }
       const songId = song.neteaseSongId || ''
       if (songId) await downloadNeteaseTracks([songId])
       return null

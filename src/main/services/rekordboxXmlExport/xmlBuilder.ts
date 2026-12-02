@@ -13,6 +13,7 @@ import { PRODUCT_DISPLAY_NAME } from '../../../shared/productBrand'
 
 const escapeXmlAttribute = (value: string) =>
   String(value || '')
+    .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '')
     .replace(/&/g, '&amp;')
     .replace(/'/g, '&apos;')
     .replace(/"/g, '&quot;')

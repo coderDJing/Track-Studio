@@ -1,4 +1,5 @@
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
+import { qqCatalog } from '@renderer/utils/qqMusicCatalogView'
 import { guardPlayerActions } from '@renderer/utils/activeSongListContext'
 import { exportPlayingSong } from './exportPlayingSong'
 import { usePlayerQueueNavigation } from './usePlayerQueueNavigation'
@@ -20,6 +21,8 @@ import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
 import { appendExternalSongsToSet } from '@renderer/utils/setCustody'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
+import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { importQqTracks, exportQqTracks } from '@renderer/utils/qqMusic'
 import { isNeteaseStreamSong, parseNeteaseSongId } from '@renderer/utils/neteaseSongs'
 import {
   appendNeteaseSongsToSet,
@@ -42,6 +45,8 @@ import {
   type LibraryTransferTarget
 } from '@renderer/utils/libraryTransfer'
 import { createDelAllAbove } from './usePlayerDeleteAllAbove'
+import { isQqDownloadsPlayback } from '@shared/qqMusic'
+import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 
 type DeleteSummary = {
@@ -109,6 +114,7 @@ export function usePlayerControlsLogic({
       isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
     )
   const isReadOnlyPlaybackSource = () =>
+    Boolean(runtime.playingData.playingSong?.qqMusicOrigin) ||
     isExternalDjPlaybackSource(
       runtime.playingData.playingSongListUUID,
       runtime.playingData.playingSong
@@ -343,6 +349,8 @@ export function usePlayerControlsLogic({
       return
     }
     const usbSong = runtime.playingData.playingSong
+    if (isQqDownloadsPlayback(runtime.playingData.playingSongListUUID, usbSong))
+      return removeQqPlayerDownloads(false)
     if (isEditablePioneerUsbSong(usbSong)) {
       isFileOperationInProgress.value = true
       const listUUID = runtime.playingData.playingSongListUUID
@@ -567,6 +575,18 @@ export function usePlayerControlsLogic({
   ) => {
     const targetSong = song || runtime.playingData.playingSong
     if (!targetSong) return
+    if (targetSong.qqMusicOrigin) {
+      try {
+        const { id, mid } = targetSong.qqMusicOrigin
+        const editable = qqCatalog.lists.some(
+          (p) => p.id === id && (p.kind === 'liked' || p.kind === 'created')
+        )
+        await importQqTracks(id, [mid], libraryName, undefined, editable)
+      } catch (error) {
+        await confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
+      }
+      return
+    }
     const sourceListUuid = String(runtime.playingData.playingSongListUUID || '')
     const isNeteaseSource =
       isNeteasePlaylistUuid(sourceListUuid) ||
@@ -998,6 +1018,13 @@ export function usePlayerControlsLogic({
     }
     let sourceSong: ISongInfo = runtime.playingData.playingSong
     // 网易云的曲目先落地再导出；源歌单在服务器上，导出后也不可能"删掉"它
+    if (sourceSong.qqMusicOrigin) {
+      const { id, mid } = sourceSong.qqMusicOrigin
+      await exportQqTracks(id, [mid]).catch((error) =>
+        confirm({ title: t('dialog.hint'), content: [String(error)], confirmShow: false })
+      )
+      return
+    }
     const streamOnlySource = isNeteaseStreamSong(sourceSong)
     const listUUID = runtime.playingData.playingSongListUUID
     const copyOnly = isReadOnlyPlaybackSource() || streamOnlySource

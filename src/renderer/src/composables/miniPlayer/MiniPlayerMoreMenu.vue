@@ -8,7 +8,9 @@ const shortcutIcon = shortcutIconAsset
 const props = defineProps<{
   isAudition?: boolean
   isReadOnly: boolean
+  canDeleteLocalDownload?: boolean
   canDeleteAllAbove?: boolean
+  canReveal?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -66,10 +68,12 @@ const mixtapeLabel = computed(() =>
         <span>{{ mixtapeLabel }}</span>
       </div>
     </div>
-    <div v-if="!isReadOnly" class="more-menu__section">
+    <div v-if="!isReadOnly || canDeleteLocalDownload" class="more-menu__section">
       <div class="menuButton" @click="emit('action', 'delete')">
         <div>
-          <span>{{ t(isAudition ? 'tracks.removeFromAudition' : 'tracks.deleteTracks') }} </span>
+          <span
+            >{{ t(canDeleteLocalDownload ? 'netease.removeLocalFile' : isAudition ? 'tracks.removeFromAudition' : 'tracks.deleteTracks') }}
+          </span>
         </div>
         <div class="shortcut"><img :src="shortcutIcon" draggable="false" /><span>F</span></div>
       </div>
@@ -79,7 +83,7 @@ const mixtapeLabel = computed(() =>
         }}</span>
       </div>
     </div>
-    <div class="more-menu__section more-menu__section--last">
+    <div v-if="canReveal" class="more-menu__section more-menu__section--last">
       <div class="menuButton" @click="emit('action', 'showInExplorer')">
         <span>{{ t('tracks.showInFileExplorer') }}</span>
       </div>

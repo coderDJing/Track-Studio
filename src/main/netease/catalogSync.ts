@@ -56,7 +56,7 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
     log.warn(
       `[netease-diag] 同步中止：登录态无效 hasMUSIC_U=${neteaseClient.hasCookie('MUSIC_U')} cachedUserId=${getLoggedInUserId() || '(空)'}`
     )
-    throw new Error('登录态无效，请重新扫码登录')
+    throw new Error('登录态无效，请重新登录')
   }
 
   await ensureNeteaseDirs()

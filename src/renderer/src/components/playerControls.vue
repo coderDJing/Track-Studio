@@ -21,16 +21,13 @@ import confirm from '@renderer/components/confirmDialog'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isEditablePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
-import { isNeteaseStreamSong, parseNeteaseSongId } from '@renderer/utils/neteaseSongs'
+import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import {
-  deleteNeteaseLocalFiles,
-  downloadNeteaseTracks,
   mapExistingNeteaseSongsToLocalFiles,
   mapNeteaseSongsToLocalFiles
 } from '@renderer/utils/neteaseLocalFiles'
-import { removeNeteasePlaylistTracks } from '@renderer/utils/neteaseActions'
 import {
-  exportNeteaseTracksToRekordboxXml,
+  exportStreamingTracksToRekordboxXml,
   showNeteaseSongInFolder,
   startNeteaseAudioConvert,
   startNeteaseBpmFix
@@ -47,18 +44,18 @@ import { startAudioConvertFromFiles } from '@renderer/utils/audioConvertActions'
 import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
-import { resolvePlaybackDeleteAllAboveTarget } from '@shared/playbackDeleteAllAbove'
+import { useStreamingPlayerMenu } from './useStreamingPlayerMenu'
+import {
+  findPlayingSongIndexInList,
+  resolvePlaybackDeleteAllAboveTarget
+} from '@shared/playbackDeleteAllAbove'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 import {
   type ISongInfo,
   type IMetadataAutoFillSummary,
   type IMetadataAutoFillItemResult
 } from '../../../types/globals'
-import {
-  canRemoveTracksFromNeteasePlaylist,
-  findNeteasePlaylistContext
-} from '@renderer/utils/neteasePlaylistContext'
-import { getNeteasePlaylistId } from '@shared/netease'
+import { canRemoveTracksFromNeteasePlaylist } from '@renderer/utils/neteasePlaylistContext'
 const previousSong = previousSongAsset
 const fastBackward = fastBackwardAsset
 const play = playAsset
@@ -87,22 +84,24 @@ const isReadOnlyPlaybackSource = computed(() =>
     runtime.playingData.playingSong
   )
 )
-/**
- * 网易云歌单里正在播的这一首：列表行仍是试听流地址，本地文件要另外解析。
- *
- * 菜单和歌单右键同一套：转码 / 修 BPM / XML 先选存放位置；重新分析和在文件夹中显示
- * 只对已下载开放，不为了分析去下载；指纹和改元数据藏掉；不提供删除上方全部、移动；自建歌单可从歌单中移除。
- */
-const isStreamOnlySong = computed(() => isNeteaseStreamSong(runtime.playingData.playingSong))
-const streamOnlySongId = computed(() => {
-  const filePath = String(runtime.playingData.playingSong?.filePath || '')
-  return isStreamOnlySong.value ? parseNeteaseSongId(filePath) : null
-})
-const streamOnlyDownloaded = computed(
-  () => runtime.playingData.playingSong?.neteaseDownloaded === true
+const moreMenuShow = ref(false)
+const streamingMenu = useStreamingPlayerMenu(moreMenuShow, () => closeMoreMenu())
+const isStreamOnlySong = computed(
+  () => !!streamingMenu.origin.value || isNeteaseStreamSong(runtime.playingData.playingSong)
 )
+const streamOnlyDownloaded = computed(() => {
+  if (!streamingMenu.origin.value)
+    return runtime.playingData.playingSong?.neteaseDownloaded === true
+  const path = streamingMenu.localPath.value
+  return path === undefined ? undefined : Boolean(path)
+})
 const streamOnlyCanRemoveFromPlaylist = computed(() =>
-  canRemoveTracksFromNeteasePlaylist(runtime.libraryTree, runtime.playingData.playingSongListUUID)
+  streamingMenu.origin.value
+    ? streamingMenu.editable.value
+    : canRemoveTracksFromNeteasePlaylist(
+        runtime.libraryTree,
+        runtime.playingData.playingSongListUUID
+      )
 )
 const markPlayingSongDownloaded = () => {
   if (runtime.playingData.playingSong) {
@@ -155,7 +154,6 @@ const {
   handlePreviousSong
 } = usePlayerTransportButtons(emits)
 
-const moreMenuShow = ref(false)
 const handelMoreClick = () => {
   if (moreMenuShow.value) {
     runtime.activeMenuUUID = ''
@@ -229,49 +227,6 @@ const showInFileExplorer = () => {
     return
   }
   window.electron.ipcRenderer.send('show-item-in-folder', song.filePath)
-}
-
-/**
- * 网易云流媒体的本地动作（下载 / 删除本地文件）。
- *
- * 下载成功后把当前播放行的「已下载」标记跟着改掉，纯粹是为了让菜单立刻变对——
- * 列表里的徽标走的是另一条重载路径，管不到播放器手上这份快照。
- * 换音质不另开入口：删掉已下载的，再按当前设置重新下载。
- */
-const handleRemoveFromNeteasePlaylist = async () => {
-  const songId = streamOnlySongId.value
-  const listUuid = runtime.playingData.playingSongListUUID
-  if (!songId) return
-  closeMoreMenu()
-  const context = findNeteasePlaylistContext(runtime.libraryTree, listUuid)
-  const removed = await removeNeteasePlaylistTracks({
-    playlistId: context?.playlistId || getNeteasePlaylistId(listUuid),
-    songIds: [songId],
-    title: context?.title
-  })
-  if (!removed) return
-  runtime.playingData.playingSongListData = runtime.playingData.playingSongListData.filter(
-    (item) => {
-      const itemId = String(item.neteaseSongId || parseNeteaseSongId(item.filePath) || '')
-      return itemId !== songId
-    }
-  )
-}
-
-const handleStreamOnlyLocalAction = async (action: 'download' | 'delete') => {
-  const songId = streamOnlySongId.value
-  if (!songId) return
-  closeMoreMenu()
-  try {
-    const changed =
-      action === 'delete'
-        ? await deleteNeteaseLocalFiles([songId])
-        : await downloadNeteaseTracks([songId])
-    if (!changed || !runtime.playingData.playingSong) return
-    runtime.playingData.playingSong.neteaseDownloaded = action !== 'delete'
-  } catch {
-    // 失败由 neteaseActions 内部弹窗说明，这里只保持菜单状态不变
-  }
 }
 
 const closeMoreMenu = () => {
@@ -631,7 +586,7 @@ const handleRekordboxXmlExport = async () => {
   }
   if (isNeteaseStreamSong(song)) {
     closeMoreMenu()
-    await exportNeteaseTracksToRekordboxXml({
+    await exportStreamingTracksToRekordboxXml({
       tracks: [song],
       songListUUID: sourceListUuid || ''
     })
@@ -890,23 +845,30 @@ onUnmounted(() => {
           style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
         >
           <div
-            v-if="!streamOnlyDownloaded"
+            v-if="streamOnlyDownloaded === false"
             class="menuButton"
-            @click="handleStreamOnlyLocalAction('download')"
+            @click="streamingMenu.runLocal('download')"
           >
             <span>{{ t('netease.downloadToLocal') }}</span>
           </div>
           <div
             v-if="streamOnlyDownloaded"
             class="menuButton"
-            @click="handleStreamOnlyLocalAction('delete')"
+            @click="streamingMenu.runLocal('delete')"
           >
             <span>{{ t('netease.removeLocalFile') }}</span>
           </div>
           <div
+            v-if="streamingMenu.origin.value?.id === 'downloaded' && canDeleteAllAbove"
+            class="menuButton"
+            @click="delAllAbove()"
+          >
+            <span>{{ t('tracks.deleteAllAbove') }}</span>
+          </div>
+          <div
             v-if="streamOnlyCanRemoveFromPlaylist"
             class="menuButton"
-            @click="handleRemoveFromNeteasePlaylist()"
+            @click="streamingMenu.runLocal('remove')"
           >
             <span>{{ t('netease.removeFromPlaylist') }}</span>
           </div>
@@ -925,22 +887,27 @@ onUnmounted(() => {
           </div>
         </div>
         <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div class="menuButton" @click="handleDesktopPlaylist('rekordbox')">
+          <div class="menuButton" @click="streamingMenu.run('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks', () => handleDesktopPlaylist('rekordbox'))">
             <span>{{ t('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks') }}</span>
           </div>
-          <div class="menuButton" @click="handleDesktopPlaylist('serato')">
+          <div class="menuButton" @click="streamingMenu.run('library.writeToSeratoPlaylist', () => handleDesktopPlaylist('serato'))">
             <span>{{ t('library.writeToSeratoPlaylist') }}</span>
           </div>
-          <div class="menuButton" @click="handleDesktopPlaylist('traktor')">
+          <div class="menuButton" @click="streamingMenu.run('library.writeToTraktorPlaylist', () => handleDesktopPlaylist('traktor'))">
             <span>{{ t('library.writeToTraktorPlaylist') }}</span>
           </div>
-          <div class="menuButton" @click="handleDesktopPlaylist('engineDj')">
+          <div class="menuButton" @click="streamingMenu.run('library.writeToEngineDjPlaylist', () => handleDesktopPlaylist('engineDj'))">
             <span>{{ t('library.writeToEngineDjPlaylist') }}</span>
           </div>
           <div
             v-if="!isReadOnlyPlaybackSource"
             class="menuButton"
-            @click="handleRekordboxXmlExport()"
+            @click="
+              streamingMenu.run(
+                'rekordboxXmlExport.menuExportSelectedTracks',
+                handleRekordboxXmlExport
+              )
+            "
           >
             <span>{{ t('rekordboxXmlExport.menuExportSelectedTracks') }}</span>
           </div>
@@ -1030,7 +997,7 @@ onUnmounted(() => {
           v-if="!isStreamOnlySong || streamOnlyDownloaded"
           style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
         >
-          <div class="menuButton" @click="showInFileExplorer()">
+          <div class="menuButton" @click="streamingMenu.run('reveal', showInFileExplorer)">
             <span>{{ t('tracks.showInFileExplorer') }}</span>
           </div>
         </div>
@@ -1060,10 +1027,13 @@ onUnmounted(() => {
           </div>
         </div>
         <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div class="menuButton" @click="handleConvertFormat()">
+          <div
+            class="menuButton"
+            @click="streamingMenu.run('tracks.convertFormat', handleConvertFormat)"
+          >
             <span>{{ t('tracks.convertFormat') }}</span>
           </div>
-          <div class="menuButton" @click="handleBpmFix()">
+          <div class="menuButton" @click="streamingMenu.run('bpmFix.menu', handleBpmFix)">
             <span>{{ t('bpmFix.menu') }}</span>
           </div>
         </div>
@@ -1071,11 +1041,14 @@ onUnmounted(() => {
           <div
             v-if="!isStreamOnlySong || streamOnlyDownloaded"
             class="menuButton"
-            @click="handleClearTrackCache()"
+            @click="streamingMenu.run('tracks.clearTrackCache', handleClearTrackCache)"
           >
             <span>{{ t('tracks.clearTrackCache') }}</span>
           </div>
-          <div class="menuButton" @click="handleStemSeparation()">
+          <div
+            class="menuButton"
+            @click="streamingMenu.run('stemSeparation.menu', handleStemSeparation)"
+          >
             <span>{{ t('stemSeparation.menu') }}</span>
           </div>
         </div>

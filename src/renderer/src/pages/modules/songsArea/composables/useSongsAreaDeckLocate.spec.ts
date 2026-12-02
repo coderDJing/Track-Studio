@@ -225,6 +225,20 @@ describe('dual-deck song location', () => {
     expect(ctx.state.selectedSongFilePath).toEqual(['D:/Music/Track.mp3'])
     expect(ctx.scroll).toHaveBeenCalledWith(0)
   })
+
+  it('locates a filtered QQ row by song MID after the deck obtained its local file', async () => {
+    const origin = { id: 'liked', mid: '00123456789abc', title: 'Song', canDownload: true }
+    const row = { ...song('qqmusic-track:liked/00123456789abc'), qqMusicOrigin: origin }
+    const ctx = setup([row])
+    ctx.runtime.horizontalBrowseDecks.bottomSong = { ...row, filePath: 'D:/cache/track.flac' }
+    ctx.state.searchQuery = 'hidden'
+    ctx.state.songInfoArr = []
+    ctx.locateDeckSong('bottom')
+    await settle()
+    expect(ctx.state.searchQuery).toBe('')
+    expect(ctx.state.selectedSongFilePath).toEqual([row.filePath])
+    expect(ctx.play).not.toHaveBeenCalled()
+  })
 })
 
 describe('global song search actions', () => {

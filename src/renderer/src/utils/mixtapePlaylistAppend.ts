@@ -211,9 +211,13 @@ const filterExistingPioneerTracks = async (tracks: IPioneerPlaylistTrack[]) => {
  */
 export const appendDownloadedFilesToMixtape = async ({
   playlistId,
+  originPathSnapshot = '网易云音乐',
+  vaultErrorKey = 'netease.mixtapeVaultCopyFailed',
   entries
 }: {
   playlistId: string
+  originPathSnapshot?: string
+  vaultErrorKey?: string
   entries: Array<{ filePath: string; song?: SongSnapshotInput | null }>
 }) => {
   const sourcePaths = entries
@@ -249,7 +253,7 @@ export const appendDownloadedFilesToMixtape = async ({
       return {
         filePath: targetPath,
         originPlaylistUuid: null,
-        originPathSnapshot: '网易云音乐',
+        originPathSnapshot,
         info: buildSongSnapshot(targetPath, entry.song)
       }
     })
@@ -258,7 +262,7 @@ export const appendDownloadedFilesToMixtape = async ({
   if (!rawItems.length) {
     await confirm({
       title: t('dialog.hint'),
-      content: [t('netease.mixtapeVaultCopyFailed')],
+      content: [t(vaultErrorKey)],
       confirmShow: false
     })
     return

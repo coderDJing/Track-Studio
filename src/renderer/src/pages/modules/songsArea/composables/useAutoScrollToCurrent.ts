@@ -1,10 +1,10 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { nextTick } from 'vue'
-import type { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import { nextTick, onScopeDispose, watch } from 'vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import { detectSongsAreaScrollCarrier } from './scrollCarrier'
 
-type OverlayScrollbarsComponentRef = InstanceType<typeof OverlayScrollbarsComponent> | null
+type OverlayScrollbarsComponentRef = { osInstance: () => OverlayScrollbars | undefined } | null
 
 interface UseAutoScrollParams {
   runtime: ReturnType<typeof useRuntimeStore>
@@ -21,6 +21,24 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
   const MAX_SCROLL_RETRIES = 8
   const FOLLOW_UP_CHECK_DELAY_MS = 120
   let activeScrollToken = 0
+  let interactionHost: HTMLElement | null = null
+  let interactions: AbortController | undefined
+  const cancelScroll = () => {
+    activeScrollToken += 1
+  }
+  watch(
+    () => [
+      songsAreaState.songListUUID,
+      songsAreaState.searchQuery,
+      songsAreaState.compatibleKeyOnly
+    ],
+    cancelScroll,
+    { flush: 'sync' }
+  )
+  onScopeDispose(() => {
+    cancelScroll()
+    interactions?.abort()
+  })
 
   const resolveScrollContext = () => {
     const scrollElements = songsAreaRef.value?.osInstance()?.elements()
@@ -220,6 +238,18 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
     const scrollContext = resolveScrollContext()
     if (!scrollContext) return 'retry'
     const { viewportElement, scrollElement } = scrollContext
+    if (interactionHost !== viewportElement) {
+      interactions?.abort()
+      interactions = new AbortController()
+      interactionHost = viewportElement
+      for (const event of ['wheel', 'pointerdown', 'keydown']) {
+        viewportElement.addEventListener(event, cancelScroll, {
+          capture: true,
+          passive: true,
+          signal: interactions.signal
+        })
+      }
+    }
 
     const align = options?.align ?? 'center'
     if (options?.onlyIfNeeded && isIndexVisible(index, viewportElement, scrollElement))

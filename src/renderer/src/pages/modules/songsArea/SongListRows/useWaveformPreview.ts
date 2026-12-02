@@ -1,8 +1,7 @@
 import {
   RendererFilePathMap,
   RendererFilePathSet,
-  rendererFilePathKey,
-  sameRendererFilePath
+  rendererFilePathKey
 } from '@renderer/utils/filePathComparison'
 
 import { computed, markRaw, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
@@ -43,6 +42,7 @@ import { createWaveformPreviewRetry, type WaveformPlaceholderState } from './wav
 import { loadManualExternalWaveformPreviews } from './loadManualExternalWaveformPreviews'
 import { loadWaveformPreviewBatch } from './loadWaveformPreviewBatch'
 import { toWaveformPreviewWorkerData, type WaveformCacheEntry } from './waveformPreviewWorkerData'
+import { useWaveformPreviewPlayhead } from './useWaveformPreviewPlayhead'
 import { parseDurationToSeconds } from './waveformPreviewDuration'
 import { neteaseSongMatchesPath } from '@shared/netease'
 type VisibleSongItem = { song: ISongInfo; idx: number }
@@ -103,9 +103,8 @@ export function useWaveformPreview(params: {
   let themeClassObserver: MutationObserver | null = null
   const pendingDrawFilePaths = new RendererFilePathSet()
   let lastPixelRatio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
-  const previewActive = ref(false)
-  const previewFilePath = ref<string | null>(null)
-  const previewPercent = ref(0)
+  const { previewPercent, beginPreview, isWaveformPreviewActive, getWaveformPreviewPlayheadStyle } =
+    useWaveformPreviewPlayhead(visibleSongsWithIndex, (filePath) => drawWaveform(filePath))
   const placeholderVersion = ref(0)
   let activePioneerStreamRequestId = ''
   const pioneerStreamFilePathMap = markRaw(new Map<string, string[]>())
@@ -314,7 +313,7 @@ export function useWaveformPreview(params: {
     const filePath = typeof song?.filePath === 'string' ? song.filePath : ''
     if (!filePath) return
     const start = clamp01(startPercent)
-    previewPercent.value = start
+    beginPreview(song, start)
     emitter.emit('waveform-preview:play', {
       filePath,
       startPercent: start,
@@ -323,8 +322,6 @@ export function useWaveformPreview(params: {
       sourceSongListUUID: String(sourceSongListUUID.value || ''),
       sourcePane: sourcePaneKey.value
     })
-    previewActive.value = true
-    previewFilePath.value = filePath
   }
   const requestWaveformPreviewAtSeconds = (song: ISongInfo, startSeconds: number) => {
     const durationSec = parseDurationToSeconds(song?.duration)
@@ -336,15 +333,6 @@ export function useWaveformPreview(params: {
   }
   const stopWaveformPreview = () => {
     emitter.emit('waveform-preview:stop', { reason: 'explicit' })
-  }
-  const isWaveformPreviewActive = (filePath: string) =>
-    previewActive.value && sameRendererFilePath(previewFilePath.value, filePath)
-  const getWaveformPreviewPlayheadStyle = (filePath: string) => {
-    if (!isWaveformPreviewActive(filePath)) return {}
-    const percent = clamp01(previewPercent.value)
-    return {
-      left: `${percent * 100}%`
-    }
   }
   const setWaveformPlaceholderLoading = (filePath: string) => {
     if (!filePath) return
@@ -926,44 +914,6 @@ export function useWaveformPreview(params: {
     resetPioneerStreamState()
     scheduleDrawForFilePaths(affectedFilePaths)
   }
-  const handleWaveformPreviewState = (payload: { filePath?: string; active?: boolean }) => {
-    const filePath = typeof payload?.filePath === 'string' ? payload.filePath : ''
-    const isActive = Boolean(payload?.active)
-    if (!isActive) {
-      const previousFilePath = previewFilePath.value
-      if (!filePath || sameRendererFilePath(previewFilePath.value, filePath)) {
-        previewActive.value = false
-        previewFilePath.value = null
-        previewPercent.value = 0
-      }
-      if (previousFilePath) {
-        drawWaveform(previousFilePath)
-      }
-      return
-    }
-    if (filePath) {
-      const previousFilePath = previewFilePath.value
-      previewActive.value = true
-      previewFilePath.value = filePath
-      if (previousFilePath && !sameRendererFilePath(previousFilePath, filePath)) {
-        drawWaveform(previousFilePath)
-      }
-      drawWaveform(filePath)
-    }
-  }
-  const handleWaveformPreviewProgress = (payload: { filePath?: string; percent?: number }) => {
-    const filePath = typeof payload?.filePath === 'string' ? payload.filePath : ''
-    if (!filePath) return
-    const percentRaw = typeof payload?.percent === 'number' ? payload.percent : 0
-    const previousFilePath = previewFilePath.value
-    previewActive.value = true
-    previewFilePath.value = filePath
-    previewPercent.value = clamp01(percentRaw)
-    if (previousFilePath && !sameRendererFilePath(previousFilePath, filePath)) {
-      drawWaveform(previousFilePath)
-    }
-    drawWaveform(filePath)
-  }
   watch(
     () =>
       visibleSongsWithIndex.value.map((item) => getVisibleSongCanvasIdentity(item.song)).join('|'),
@@ -1059,8 +1009,7 @@ export function useWaveformPreview(params: {
     handlePioneerPreviewWaveformDone
   )
   bindThemeClassObserver()
-  emitter.on('waveform-preview:state', handleWaveformPreviewState)
-  emitter.on('waveform-preview:progress', handleWaveformPreviewProgress)
+
   onBeforeUnmount(() => {
     if (loadTimer) clearTimeout(loadTimer)
     if (drawRaf) cancelAnimationFrame(drawRaf)
@@ -1078,8 +1027,6 @@ export function useWaveformPreview(params: {
     unsubscribeWaveformUpdated()
     unsubscribePioneerPreviewWaveformItem()
     unsubscribePioneerPreviewWaveformDone()
-    emitter.off('waveform-preview:state', handleWaveformPreviewState)
-    emitter.off('waveform-preview:progress', handleWaveformPreviewProgress)
   })
   return {
     setWaveformCanvasRef,

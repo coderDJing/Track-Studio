@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, watch, shallowRef, onUnmounted } from 'vue'
+import { inject, ref, computed, watch, shallowRef, onUnmounted } from 'vue'
+import { virtualLibraryTreeKey } from './virtualLibraryTree'
 import libraryItem from '@renderer/components/libraryItem/index.vue'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -73,11 +74,17 @@ const { handleDropToSongList } = useDragSongs()
 const dirDataRef = shallowRef<IDir | null>(null)
 const fatherDirDataRef = shallowRef<IDir | null>(null)
 
+const virtualTree = inject(virtualLibraryTreeKey, null)
 const syncNodeRefs = () => {
+  if (virtualTree) {
+    dirDataRef.value = virtualTree.lookup(props.uuid)
+    return
+  }
   dirDataRef.value = libraryUtils.getLibraryTreeByUUID(props.uuid)
   fatherDirDataRef.value = libraryUtils.getFatherLibraryTreeByUUID(props.uuid)
 }
 syncNodeRefs()
+if (virtualTree) watch(() => virtualTree.lookup(props.uuid), syncNodeRefs)
 
 watch(
   () => props.uuid,
@@ -178,13 +185,6 @@ const dirHandleClick = async (event: MouseEvent) => {
   if (runtime.songDragSuppressClickUntilMs > Date.now()) return
   runtime.activeMenuUUID = ''
   runtime.focusArea = 'library'
-  // 清空歌曲列表选中状态
-  runtime.songsArea.selectedSongFilePath.length = 0
-  if (runtime.songsAreaPanels.splitEnabled) {
-    runtime.songsAreaPanels.panes.left.selectedSongFilePath.length = 0
-    runtime.songsAreaPanels.panes.right.selectedSongFilePath.length = 0
-  }
-
   // 获取当前节点及其所有子项的 UUID
   const selfAndChildIds = libraryUtils.getAllUuids(currentDirData)
   const isFolder = !isPlaylist.value
@@ -205,9 +205,11 @@ const dirHandleClick = async (event: MouseEvent) => {
     return
   } else if (event.shiftKey && runtime.selectedPlaylistIds.length > 0) {
     // Shift+Click: 范围选中（从最后一个选中的到当前），不打开歌单
-    const currentLibrary = (runtime.libraryTree.children || []).find(
-      (lib) => lib.dirName === runtime.libraryAreaSelected
-    )
+    const currentLibrary =
+      virtualTree?.root() ??
+      (runtime.libraryTree.children || []).find(
+        (lib) => lib.dirName === runtime.libraryAreaSelected
+      )
     const allPlaylists = currentLibrary
       ? libraryUtils.collectSelectableLibraryUuids(currentLibrary, false)
       : []
@@ -232,7 +234,7 @@ const dirHandleClick = async (event: MouseEvent) => {
   }
   // 网易云分组/歌单是虚拟节点，没有磁盘目录。不能走本地库那套
   // dirPathExists + 失败就从树里删掉，否则一点「创建的歌单」就会误删。
-  if (!isNeteaseVirtualUuid(props.uuid)) {
+  if (!virtualTree && !isNeteaseVirtualUuid(props.uuid)) {
     const songListPath = libraryUtils.findDirPathByUuid(props.uuid)
     const isSongListPathExist = await window.electron.ipcRenderer.invoke(
       'dirPathExists',
@@ -249,6 +251,10 @@ const dirHandleClick = async (event: MouseEvent) => {
     }
   }
   if (isPlaylist.value) {
+    if (virtualTree) {
+      virtualTree.open(props.uuid)
+      return
+    }
     if (runtime.songsAreaPanels.splitEnabled) {
       const pane = resolveSongsAreaPaneForLibraryClick(runtime)
       replaceSongsAreaPaneSongList(runtime, pane, props.uuid)
@@ -259,6 +265,7 @@ const dirHandleClick = async (event: MouseEvent) => {
       runtime.songsArea.songListUUID = ''
       return
     }
+    runtime.songsArea.selectedSongFilePath.length = 0
     runtime.songsArea.songListUUID = props.uuid
   } else {
     dirChildRendered.value = true
@@ -275,6 +282,10 @@ emitter.on('collapseButtonHandleClick', handleCollapseButtonClick)
 
 const indentWidth = ref(0)
 const syncIndentWidth = () => {
+  if (virtualTree) {
+    indentWidth.value = virtualTree.depth(props.uuid) * 10
+    return
+  }
   const depth = libraryUtils.getDepthByUuid(props.uuid)
   indentWidth.value = typeof depth === 'number' ? (depth - 2) * 10 : 0
 }
@@ -299,7 +310,9 @@ const activePlaybackSongListUUIDs = computed(() => {
 
 const isPlaying = computed(() => {
   if (activePlaybackSongListUUIDs.value.length === 0) return false
-  const libraryTree = libraryUtils.getLibraryTreeByUUID(props.uuid)
+  const libraryTree = virtualTree
+    ? virtualTree.lookup(props.uuid)
+    : libraryUtils.getLibraryTreeByUUID(props.uuid)
   if (libraryTree === null) return false
   const uuids = libraryUtils.getAllUuids(libraryTree)
   return activePlaybackSongListUUIDs.value.some((uuid) => uuids.includes(uuid))
@@ -371,6 +384,7 @@ const openMixtapeHandleClick = () => {
 const canStartLibraryItemDrag = computed(() => {
   void libraryTreeSortRuleVersion.value
   return (
+    !virtualTree &&
     !!dirData.value?.dirName &&
     !renameDivShow.value &&
     runtime.libraryAreaSelected !== 'RecycleBin' &&
@@ -426,14 +440,16 @@ onUnmounted(() => {
       selectedLibrary: runtime.selectedPlaylistIds.includes(props.uuid),
       welcomeCreatedPlaylist: runtime.welcomeCreatedPlaylistUUID === props.uuid
     }"
-    @contextmenu.stop="contextmenuEvent"
+    @contextmenu.stop.prevent="
+      virtualTree ? virtualTree.menu($event, props.uuid) : contextmenuEvent($event)
+    "
     @click.stop="dirHandleClick($event)"
-    @touchstart="handleTouchStart"
-    @dragover.stop.prevent="dragover"
+    @touchstart="!virtualTree && handleTouchStart($event)"
+    @dragover.stop.prevent="!virtualTree && dragover($event)"
     @dragstart.stop="handleDragStartGuard"
-    @dragenter.stop.prevent="dragenter"
-    @drop.stop.prevent="drop"
-    @dragleave.stop="dragleave"
+    @dragenter.stop.prevent="!virtualTree && dragenter($event)"
+    @drop.stop.prevent="!virtualTree && drop($event)"
+    @dragleave.stop="!virtualTree && dragleave()"
   >
     <div class="prefixIcon" :class="{ isPlaying: isPlaying }">
       <svg

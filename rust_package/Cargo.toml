@@ -21,6 +21,7 @@ rekordcrate = { version = "0.3.0", default-features = false }
 serde_json = "1.0.134"
 symphonia = { version = "0.5.5", features = ["aac", "adpcm", "aiff", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 ring = "0.17.7"
+qmc2-crypto = { git = "https://github.com/bczhc/qmc-dec", rev = "12d758a6a08635b4ab85b6dca05025fdbcc26520" }
 bytemuck = "1.14"
 hex = "0.4.3"
 rayon = "1.8.1"

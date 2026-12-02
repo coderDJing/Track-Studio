@@ -11,6 +11,11 @@ import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import { resolveNeteaseLocalPath } from '@renderer/utils/neteaseLocalFiles'
 import { normalizeMiniPlayerSeekRatio } from '@shared/miniPlayerWindow'
 import { exportPlayingSong } from './exportPlayingSong'
+import { exportQqTracks, importQqTracks } from '@renderer/utils/qqMusic'
+import confirm from '@renderer/components/confirmDialog'
+import { t } from '@renderer/utils/translate'
+import emitter from '@renderer/utils/mitt'
+import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
 
 type MainPlayerActions = {
   pause: () => void
@@ -62,6 +67,13 @@ export function useMainPlayerMiniPlayer(params: {
   const exportTrackWithFolder = async (folderPath: string, deleteAfter: boolean) => {
     let song = params.runtime.playingData.playingSong
     if (!song?.filePath || !folderPath) return
+    if (song.qqMusicOrigin) {
+      const { id, mid } = song.qqMusicOrigin
+      await exportQqTracks(id, [mid], folderPath).catch((error) =>
+        confirm({ title: t('qqMusic.name'), content: [String(error)], confirmShow: false })
+      )
+      return
+    }
     const listUUID = params.runtime.playingData.playingSongListUUID
     const copyOnly = isExternalDjPlaybackSource(listUUID, song) || isNeteaseStreamSong(song)
     // 小窗菜单走的是命令通道，绕开了主播放器菜单的显隐：
@@ -92,7 +104,13 @@ export function useMainPlayerMiniPlayer(params: {
       fastBackward: params.actions.fastBackward,
       delSong: params.actions.delSong,
       delAllAbove: params.actions.delAllAbove,
-      handleMoveSong: params.actions.handleMoveSong,
+      handleMoveSong: async (targetUuid, remote) => {
+        const origin = params.runtime.playingData.playingSong?.qqMusicOrigin
+        if (!origin || !remote) return params.actions.handleMoveSong(targetUuid, remote)
+        await importQqTracks(origin.id, [origin.mid], remote.libraryName, targetUuid).catch((error) =>
+          confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
+        )
+      },
       exportTrackWithFolder,
       playAtSeconds: params.actions.playAtSeconds,
       seekPercent,

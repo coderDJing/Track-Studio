@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { showSongListInPane, exitSongsAreaSplit } from '@renderer/utils/songsAreaSplit'
 import { NETEASE_DOWNLOADED_UUID } from '@shared/netease'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
 import { useSongsAreaPaneViews } from './useSongsAreaPaneViews'
 
 vi.mock('@renderer/utils/libraryUtils', () => ({
@@ -94,6 +95,7 @@ it.each(['left', 'right'] as const)(
     const app = renderer.createApp({
       components: {
         songsArea: List,
+        QqMusicLibrary: List,
         pioneerSongsArea: Empty,
         SongsAreaPaneHeader: Empty,
         SongsAreaPreviewHost: Empty
@@ -113,6 +115,7 @@ it.each(['left', 'right'] as const)(
           resolveSongsPaneTitle: () => '',
           resolveSetPendingText: () => '',
           NETEASE_DOWNLOADED_UUID,
+          isQqPlaylistUuid,
           handleSplitPaneMouseDown: () => {},
           handleSinglePaneClose: () => {},
           handleSplitPaneClose: () => {},

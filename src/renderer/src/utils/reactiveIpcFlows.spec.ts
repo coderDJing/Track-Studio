@@ -1,10 +1,15 @@
 // Run: pnpm exec vitest run src/renderer/src/utils/reactiveIpcFlows.spec.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, defineComponent, ref } from 'vue'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
-import confirm from '@renderer/components/confirmDialog'
+import { HostNode, renderer } from '../../../../tests/vueHost'
+import {
+  MINI_PLAYER_CHANNELS,
+  miniPlayerTrackTarget,
+  type MiniPlayerCommand
+} from '@shared/miniPlayerWindow'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from './libraryUtils'
 import emitter from './mitt'
@@ -14,6 +19,11 @@ import { usePlayerControlsLogic } from '@renderer/pages/modules/songPlayer/usePl
 import { useHorizontalBrowseDeckMove } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckMove'
 import { useHorizontalBrowseDeckDelete } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckDelete'
 import { useMainPlayerMiniPlayer } from '@renderer/pages/modules/songPlayer/useMainPlayerMiniPlayer'
+import { removeQqPlayerDownloads } from './qqMusicSourceActions'
+import { importQqPlaylist } from './qqMusicPlaylistImport'
+import { importQqTracks, queueRow } from './qqMusic'
+import confirm from '@renderer/components/confirmDialog'
+import openPlaylistImportDialog from '@renderer/components/streamingPlaylistImportDialog'
 import { useMiniPlayerHost } from '@renderer/composables/miniPlayer/useMiniPlayerHost'
 import { usePioneerTrackCopyDialog } from '@renderer/pages/modules/pioneerSongsArea/usePioneerTrackCopyDialog'
 import { useI18n } from '@renderer/composables/useI18n'
@@ -29,6 +39,7 @@ vi.mock('@renderer/utils/libraryUtils', () => ({
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 vi.mock('@renderer/components/confirmDialog', () => ({ default: vi.fn() }))
 vi.mock('@renderer/components/exportDialog', () => ({ default: vi.fn() }))
+vi.mock('@renderer/components/streamingPlaylistImportDialog', () => ({ default: vi.fn() }))
 vi.mock('@renderer/components/selectSongListDialog', () => ({
   default: vi.fn(async () => ({ uuid: 'target-list' }))
 }))
@@ -50,7 +61,7 @@ vi.mock('vue-i18n', () => ({
 vi.mock('@renderer/i18n', () => ({ setLocale: vi.fn() }))
 
 const songPath = 'D:/Music/Track.mp3'
-const invoke = vi.fn((channel: string, ...args: unknown[]) => {
+const invoke = vi.fn((channel: string, ...args: unknown[]): Promise<unknown> => {
   // Electron rejects Proxy values anywhere inside its argument graph.
   structuredClone(args)
   if (channel === 'songList:resolve-by-file-path') {
@@ -284,6 +295,88 @@ describe('reactive data crossing IPC boundaries', () => {
       expect(setDeckSong).not.toHaveBeenCalled()
     }
   )
+  it('shows the source position in a QQ playlist and the actual filename in Downloads', () => {
+    const track = {
+      mid: '00123456789abc',
+      artist: 'Artist',
+      title: 'Track',
+      album: '',
+      seconds: 60,
+      canDownload: true,
+      playlistTrackNumber: 4
+    }
+    expect(queueRow('liked', track)).toMatchObject({
+      fileName: 'Artist - Track',
+      playlistTrackNumber: 4
+    })
+    const localTrack = {
+      ...track,
+      playlistTrackNumber: undefined,
+      downloaded: true,
+      localFilePath: 'D:\\downloads\\cached.flac'
+    }
+    expect(queueRow('downloaded', localTrack)).toMatchObject({
+      fileName: 'cached.flac',
+      fileFormat: 'FLAC',
+      container: 'FLAC',
+      playlistTrackNumber: undefined
+    })
+  })
+
+  it('copies an entire QQ playlist in source order with batch deduplication and preserves the source', async () => {
+    const destination = {
+      songListPath: 'library/FilterLibrary/Local',
+      songListUuid: 'target-list',
+      isPushSongFingerprintLibrary: true,
+      deduplicateMode: 'batch' as const
+    }
+    const mids = ['00123456789012', '00123456789013']
+    invoke.mockResolvedValueOnce(mids.map((mid) => ({ mid }))).mockResolvedValueOnce({
+      imported: 1,
+      skippedDuplicate: 1,
+      skippedUnavailable: 0,
+      failed: 0,
+      importedSongIds: mids.slice(0, 1),
+      skippedDuplicateSongIds: mids.slice(1),
+      errorSamples: []
+    })
+    vi.mocked(openPlaylistImportDialog).mockResolvedValueOnce(destination)
+    await importQqPlaylist('liked', 'FilterLibrary')
+    expect(invoke.mock.calls).toEqual([
+      ['qqmusic:tracks', 'liked'],
+      [
+        'qqmusic:import',
+        {
+          playlistId: 'liked',
+          mids,
+          songListPath: destination.songListPath,
+          songListUUID: destination.songListUuid,
+          pushFingerprintLibrary: true,
+          deduplicateMode: 'batch'
+        }
+      ]
+    ])
+  })
+
+  it.each([0, 1])(
+    'reports missing QQ selection entries when %i tracks reach the SET',
+    async (added) => {
+      const hint = vi.fn()
+      emitter.on('songsArea/clipboardHint', hint)
+      invoke.mockResolvedValueOnce({ added, missing: 2 - added })
+      await importQqTracks(
+        'liked',
+        ['00123456789012', '00123456789013'],
+        'SetLibrary',
+        'target-set'
+      )
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({ content: ['qqMusic.setSelectionChanged'] })
+      )
+      expect(hint).not.toHaveBeenCalled()
+    }
+  )
+
   it.each(['set', 'mixtape', 'usb-set', 'desktop-set'] as const)(
     'main player adds a song to %s',
     async (target) => {
@@ -645,6 +738,185 @@ describe('reactive data crossing IPC boundaries', () => {
     expect(runtime.playingData.playingSong).toEqual(next)
     expect(runtime.playingData.playingSongListData).toEqual([next])
     expect(requestLoadSong).not.toHaveBeenCalled()
+  })
+
+  const miniPlayer = (runtime: ReturnType<typeof useRuntimeStore>) => {
+    const action = vi.fn()
+    useMainPlayerMiniPlayer({
+      runtime,
+      audioPlayer: ref(null),
+      isPlaying: computed(() => false),
+      playerCurrentSeconds: ref(0),
+      playerWaveformDurationSec: computed(() => 180),
+      playerWaveformRenderRevision: ref(0),
+      waveformShow: ref(false),
+      bpm: ref<number | string>(''),
+      isInternalSongChange: ref(false),
+      requestLoadSong: action,
+      play: action,
+      actions: {
+        pause: action,
+        playAtSeconds: action,
+        togglePlayPause: action,
+        nextSong: action,
+        previousSong: action,
+        fastForward: action,
+        fastBackward: action,
+        delSong: action,
+        delAllAbove: action,
+        handleMoveSong: async () => {},
+        setPlaybackRangeStartPercent: action,
+        setPlaybackRangeEndPercent: action,
+        savePlaybackRange: action,
+        togglePlaybackRange: action
+      },
+      setVolume: action,
+      getVolume: () => 1
+    })
+    return vi.mocked(useMiniPlayerHost).mock.calls[0][0].actions
+  }
+  it('exports a reactive playing song from the mini player with its binary cover intact', async () => {
+    const runtime = prepareRuntime()
+    const actions = miniPlayer(runtime)
+    await actions.exportTrackWithFolder('D:/Export', false)
+    const call = invoke.mock.calls.find(([name]) => name === 'exportSongsToDir')
+    expect(() => structuredClone(call)).not.toThrow()
+    expect(call?.[3]).toEqual([createSong()])
+    expect(runtime.playingData.playingSong?.filePath).toBe(songPath)
+  })
+
+  it('exports a full QQ file from the mini player and keeps it when the command requested a move', async () => {
+    const runtime = prepareRuntime()
+    const origin = { id: 'liked', mid: '00123456789abc', title: 'Track', canDownload: true }
+    runtime.playingData.playingSong = {
+      ...createSong(),
+      qqMusicOrigin: origin,
+      filePath: 'frkb-preview://qqmusic/test'
+    }
+    const actions = miniPlayer(runtime)
+    const track = { ...origin, artist: 'Artist', album: '', seconds: 180 }
+    invoke.mockResolvedValueOnce({
+      items: [{ track, filePath: songPath }],
+      errors: [],
+      failures: []
+    })
+    await actions.exportTrackWithFolder('D:/Export', true)
+    expect(invoke).toHaveBeenCalledWith('qqmusic:localize', 'liked', [origin.mid])
+    expect(invoke).toHaveBeenCalledWith('exportSongsToDir', 'D:/Export', false, [
+      expect.objectContaining({ filePath: songPath })
+    ])
+    invoke.mockResolvedValueOnce({ added: 1, missing: 0 })
+    await actions.handleMoveSong('target-set', {libraryName: 'SetLibrary', actionMode: 'copy'})
+    expect(invoke).toHaveBeenCalledWith('qqmusic:append-set', 'target-set', 'liked', [origin.mid])
+    expect(runtime.playingData.playingSong?.filePath).toBe('frkb-preview://qqmusic/test')
+  })
+
+  it('only deletes the confirmed local QQ downloads above the playing row and retains playback', async () => {
+    const runtime = prepareRuntime()
+    const songs = ['a', 'b', 'c'].map((mid) => ({
+      ...createSong(),
+      filePath: 'D:/cache/' + mid + '.flac',
+      qqMusicOrigin: { id: 'downloaded', mid, title: mid }
+    }))
+    const data = runtime.playingData
+    data.playingSongListUUID = 'qqmusic:pl:downloaded'
+    data.playingSongListData = songs
+    data.playingSong = songs[2]
+    const ask = vi.fn(async () => false)
+    await removeQqPlayerDownloads(true, ask)
+    expect(invoke).not.toHaveBeenCalled()
+    expect(data.playingSongListData).toEqual(songs)
+    ask.mockResolvedValue(true)
+    await removeQqPlayerDownloads(true, ask)
+    expect(invoke.mock.calls).toEqual([['qqmusic:delete-local', ['a', 'b'], undefined]])
+    expect(data.playingSongListData).toEqual([songs[2]])
+    expect(data.playingSong).toEqual(songs[2])
+    await removeQqPlayerDownloads(false, ask)
+    expect(data.playingSong).toBeNull()
+  })
+
+  it('confirms a mini-player deletion in its overlay and ignores an old menu after switching tracks', async () => {
+    const runtime = prepareRuntime()
+    const data = runtime.playingData
+    const song = {
+      ...createSong(),
+      qqMusicOrigin: { id: 'downloaded', mid: 'current', title: 'Current' }
+    }
+    data.playingSongListUUID = 'qqmusic:pl:downloaded'
+    data.playingSongListData = [song]
+    data.playingSong = song
+    miniPlayer(runtime)
+    const params = vi.mocked(useMiniPlayerHost).mock.calls[0][0]
+    const actual = await vi.importActual<
+      typeof import('@renderer/composables/miniPlayer/useMiniPlayerHost')
+    >('@renderer/composables/miniPlayer/useMiniPlayerHost')
+    let handle!: (event: unknown, command: MiniPlayerCommand) => Promise<void>
+    vi.stubGlobal('window', {
+      electron: {
+        ipcRenderer: {
+          invoke,
+          removeListener: vi.fn(),
+          on: (channel: string, fn: typeof handle) => {
+            if (channel === MINI_PLAYER_CHANNELS.command) handle = fn
+          }
+        }
+      }
+    })
+    const app = renderer.createApp(
+      defineComponent({
+        setup() {
+          actual.useMiniPlayerHost(params)
+          return () => null
+        }
+      })
+    )
+    app.mount(new HostNode('root'))
+    const command = {
+      type: 'deleteQqDownloads',
+      above: false,
+      mid: 'current',
+      anchor: { x: 0, y: 0, width: 32, height: 32 }
+    } as const
+    try {
+      const target = miniPlayerTrackTarget(data.playingSongListUUID, data.playingSong)
+      const transfer = {
+        type: 'applyTransfer',
+        libraryName: 'SetLibrary',
+        actionMode: 'copy',
+        targetUuid: 'target-set',
+        target
+      } as const
+      await handle(null, {
+        type: 'export',
+        folderPath: 'D:/Export',
+        deleteAfter: false,
+        target: 'previous'
+      })
+      await handle(null, { ...transfer, target: 'previous' })
+      await handle(null, { ...command, mid: 'old' })
+      expect(invoke).not.toHaveBeenCalled()
+      invoke.mockImplementationOnce(async () => {
+        data.playingSongListUUID = 'qqmusic:pl:another'
+        return null
+      })
+      await handle(null, transfer)
+      expect(invoke).toHaveBeenCalledExactlyOnceWith('getLibrary')
+      data.playingSongListUUID = 'qqmusic:pl:downloaded'
+      invoke.mockClear()
+      invoke.mockResolvedValueOnce({ type: 'confirm', ok: false })
+      await handle(null, command)
+      expect(invoke).toHaveBeenCalledExactlyOnceWith(
+        MINI_PLAYER_CHANNELS.showOverlay,
+        expect.objectContaining({ kind: 'confirm', anchor: command.anchor })
+      )
+      expect(data.playingSong).toEqual(song)
+      invoke.mockResolvedValueOnce({ type: 'confirm', ok: true }).mockResolvedValueOnce(undefined)
+      await handle(null, command)
+      expect(invoke).toHaveBeenLastCalledWith('qqmusic:delete-local', ['current'], undefined)
+      expect(data.playingSong).toBeNull()
+    } finally {
+      app.unmount()
+    }
   })
 
   it('persists language changes with a plain settings snapshot', async () => {

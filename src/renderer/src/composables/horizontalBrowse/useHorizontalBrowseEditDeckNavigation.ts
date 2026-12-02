@@ -23,6 +23,12 @@ type UseHorizontalBrowseEditDeckNavigationParams = {
   handleDeckPlayPauseToggle: (deck: DeckKey) => void
 }
 
+const resolveSongQueueKey = (song: ISongInfo | null | undefined) => {
+  const origin = song?.qqMusicOrigin
+  const qqTrackKey = origin && `qqmusic-track:${origin.id}/${origin.mid}`
+  return String(song?.mixtapeItemId || qqTrackKey || song?.filePath || '').trim()
+}
+
 const resolveSongFilePath = (song: ISongInfo | null | undefined) =>
   String(song?.filePath || '').trim()
 

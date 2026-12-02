@@ -89,6 +89,23 @@ const readLocalStat = async (filePath: string): Promise<CacheStat | null> => {
   }
 }
 
+export async function loadCachedTrackAnalysis(
+  listRoot: string,
+  localPath: string,
+  stat: CacheStat
+): Promise<NeteaseAnalysisHydrationItem['analysis']> {
+  if (!listRoot) return null
+  try {
+    const entry = await LibraryCacheDb.loadSongCacheEntry(listRoot, localPath)
+    if (!entry || !isCacheStatMatch(entry, stat) || !entry.info) return null
+    return pickNeteaseAnalysisFields(
+      discardStaleAnalysisFields({ ...entry.info, filePath: localPath })
+    )
+  } catch {
+    return null
+  }
+}
+
 /**
  * 按 `.store` 真实路径从 NeteaseLibrary 的 song_cache 取出分析字段。
  *
@@ -111,20 +128,8 @@ export const loadNeteaseAnalysisHydration = async (
     if (seen.has(dedupeKey)) continue
     seen.add(dedupeKey)
 
-    let analysis: NeteaseAnalysisHydrationItem['analysis'] = null
     const stat = await readLocalStat(localPath)
-    if (stat && listRoot) {
-      try {
-        const entry = await LibraryCacheDb.loadSongCacheEntry(listRoot, localPath)
-        if (entry && isCacheStatMatch(entry, stat) && entry.info) {
-          analysis = pickNeteaseAnalysisFields(
-            discardStaleAnalysisFields({ ...entry.info, filePath: localPath })
-          )
-        }
-      } catch {
-        analysis = null
-      }
-    }
+    const analysis = stat ? await loadCachedTrackAnalysis(listRoot, localPath, stat) : null
 
     results.push({ songId, localPath, listRoot, analysis })
   }

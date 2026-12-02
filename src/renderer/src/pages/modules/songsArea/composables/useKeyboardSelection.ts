@@ -22,6 +22,8 @@ import { canRemoveTracksFromNeteasePlaylist } from '@renderer/utils/neteasePlayl
 import { deleteNeteaseLocalFiles } from '@renderer/utils/neteaseLocalFiles'
 import { removeNeteasePlaylistTracks } from '@renderer/utils/neteaseActions'
 import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
+import { isQqVirtualTrackPath, isQqPlaylistUuid } from '@shared/qqMusic'
+import { virtualLibraryRoot } from '@renderer/components/libraryItem/virtualLibraryTree'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { createRepeatSingleClickDeselect } from './repeatSingleClickDeselect'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
@@ -60,6 +62,8 @@ interface UseKeyboardSelectionParams {
 
 export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
   const { runtime, songsAreaState, externalViewportHeight } = params
+  const isSeparateLibraryActive = () =>
+    isCloudListActive() || isQqPlaylistUuid(runtime.songsArea.songListUUID)
   const readOnly = params.readOnly ?? false
   let pendingShiftSelectTimer: ReturnType<typeof setTimeout> | null = null
   const CUT_POLL_INTERVAL_MS = 1500
@@ -152,7 +156,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     // 清空歌单列表选中状态
     runtime.selectedPlaylistIds = []
     const rowKey = getRowKey(song)
-    if (event.ctrlKey) {
+    if (event.ctrlKey || event.metaKey) {
       cancelPendingRepeatSingleClickDeselect()
       cancelPendingShiftSelect()
       const index = getSelectedKeys().indexOf(rowKey)
@@ -302,7 +306,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
   }
 
   async function handleDeleteKey() {
-    if (isCloudListActive() || isSavedSongFilterUuid(songsAreaState.songListUUID)) return
+    if (isSeparateLibraryActive() || isSavedSongFilterUuid(songsAreaState.songListUUID)) return
     const activeSongsAreaState = songsAreaState
     const selectedKeys = [...activeSongsAreaState.selectedSongFilePath]
     if (!selectedKeys.length) return false
@@ -451,7 +455,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       shouldDelete = res === 'confirm'
     }
 
-    if (shouldDelete && !isCloudListActive()) {
+    if (shouldDelete && !isSeparateLibraryActive()) {
       const selectedSnapshot = [...activeSongsAreaState.songInfoArr]
       const resolvedSelectedPaths = resolveSelectedFilePathsForState(
         activeSongsAreaState,
@@ -634,9 +638,13 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       if (windowPreviewHotkeysLocked) return false
 
       if (runtime.focusArea === 'library') {
-        const currentLibrary = (runtime.libraryTree.children || []).find(
-          (lib) => lib.dirName === runtime.libraryAreaSelected
-        )
+        const virtualRoot = virtualLibraryRoot.value
+        const currentLibrary =
+          virtualRoot?.dirName === runtime.libraryAreaSelected
+            ? virtualRoot
+            : runtime.libraryTree.children?.find(
+                (lib) => lib.dirName === runtime.libraryAreaSelected
+              )
         runtime.selectedPlaylistIds = currentLibrary
           ? libraryUtils.collectSelectableLibraryUuids(currentLibrary, false)
           : []
@@ -669,52 +677,45 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
         handleDeleteKey()
         return false
       })
-      bindHotkey('ctrl+c, command+c', 'windowGlobal', (event) => {
-        if (shouldSkipClipboardHotkey(event)) return true
-        if (windowPreviewHotkeysLocked) return false
-        const selectedKeys = [...songsAreaState.selectedSongFilePath]
-        if (selectedKeys.length === 0) return true
-        const selectedPaths = resolveSelectedFilePathsForState(songsAreaState, selectedKeys)
-        if (selectedPaths.length === 0) return true
-        if (
-          selectedPaths.some(
-            (filePath) => isNeteasePreviewUrl(filePath) || isNeteasePendingPath(filePath)
-          )
-        ) {
-          try {
-            emitter.emit('songsArea/clipboardHint', { message: t('netease.streamOnlyDragHint') })
-          } catch {}
+    }
+    if (!readOnly || isQqPlaylistUuid(songsAreaState.songListUUID)) {
+      const clipboardShortcut =
+        (operation: ClipboardOperation): KeyHandler =>
+        (event) => {
+          if (shouldSkipClipboardHotkey(event)) return true
+          if (windowPreviewHotkeysLocked) return false
+          if (runtime.focusArea !== 'songsArea' && isQqPlaylistUuid(songsAreaState.songListUUID))
+            return true
+          if (operation === 'cut' && isSavedSongFilterUuid(songsAreaState.songListUUID))
+            return false
+          const selectedKeys = [...songsAreaState.selectedSongFilePath]
+          if (selectedKeys.length === 0) return true
+          const selectedPaths = resolveSelectedFilePathsForState(songsAreaState, selectedKeys)
+          if (selectedPaths.length === 0) return true
+          if (selectedPaths.some(isQqVirtualTrackPath)) {
+            emitter.emit('songsArea/clipboardHint', {
+              message: t('qqMusic.clipboardRequiresDownload')
+            })
+            return false
+          }
+          if (
+            selectedPaths.some(
+              (filePath) => isNeteasePreviewUrl(filePath) || isNeteasePendingPath(filePath)
+            )
+          ) {
+            try {
+              emitter.emit('songsArea/clipboardHint', { message: t('netease.streamOnlyDragHint') })
+            } catch {}
+            return false
+          }
+          const copyOnly =
+            isQqPlaylistUuid(songsAreaState.songListUUID) ||
+            isNeteaseStoreCopyOnlySource(songsAreaState.songListUUID)
+          void writeFilesToClipboard(copyOnly ? 'copy' : operation, selectedPaths)
           return false
         }
-        void writeFilesToClipboard('copy', selectedPaths)
-        return false
-      })
-      bindHotkey('ctrl+x, command+x', 'windowGlobal', (event) => {
-        if (windowPreviewHotkeysLocked || isSavedSongFilterUuid(songsAreaState.songListUUID))
-          return false
-        if (shouldSkipClipboardHotkey(event)) return true
-        const selectedKeys = [...songsAreaState.selectedSongFilePath]
-        if (selectedKeys.length === 0) return true
-        const selectedPaths = resolveSelectedFilePathsForState(songsAreaState, selectedKeys)
-        if (selectedPaths.length === 0) return true
-        if (
-          selectedPaths.some(
-            (filePath) => isNeteasePreviewUrl(filePath) || isNeteasePendingPath(filePath)
-          )
-        ) {
-          try {
-            emitter.emit('songsArea/clipboardHint', { message: t('netease.streamOnlyDragHint') })
-          } catch {}
-          return false
-        }
-        const clipboardOp: ClipboardOperation = isNeteaseStoreCopyOnlySource(
-          songsAreaState.songListUUID
-        )
-          ? 'copy'
-          : 'cut'
-        void writeFilesToClipboard(clipboardOp, selectedPaths)
-        return false
-      })
+      bindHotkey('ctrl+c, command+c', 'windowGlobal', clipboardShortcut('copy'))
+      bindHotkey('ctrl+x, command+x', 'windowGlobal', clipboardShortcut('cut'))
     }
     bindHotkey('shift+home', 'windowGlobal', () => {
       if (windowPreviewHotkeysLocked) return false

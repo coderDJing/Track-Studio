@@ -244,6 +244,7 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
   if (retentionChoice === 'cancel') return null
   const deleteSourceAfterWrite = retentionChoice === 'reset'
 
+  if (!(await ensureRekordboxDesktopWriteAvailable('write'))) return null
   let selectedTracks = params.tracks
   if (params.prepareTracks) {
     const prepared = await params.prepareTracks(params.tracks)
@@ -253,9 +254,6 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
   const originalTracks = sortByPlaylistTrackNumber(selectedTracks).map((track) =>
     buildTrackInput(track)
   )
-  if (!(await ensureRekordboxDesktopWriteAvailable('write'))) {
-    return null
-  }
   const copyResponse = await copyTracksToStorage({
     reuseIdenticalAudio: true,
     targetRootDir: storageDir,

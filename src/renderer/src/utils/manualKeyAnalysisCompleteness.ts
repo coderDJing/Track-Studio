@@ -10,6 +10,7 @@ import {
   normalizeFilePathForComparison
 } from '../../../shared/filePathComparison'
 import { isNeteasePendingPath, isNeteasePreviewUrl } from '../../../shared/netease'
+import { isQqVirtualTrackPath } from '../../../shared/qqMusic'
 
 export type AnalysisCandidate = {
   filePath?: unknown
@@ -34,6 +35,9 @@ export type MissingAnalysisOptions = {
 
 const normalizeFilePathKey = (filePath: string) =>
   normalizeFilePathForComparison(filePath, isCurrentRendererWindowsPathPlatform())
+
+const isVirtualTrackPath = (filePath: string) =>
+  isNeteasePreviewUrl(filePath) || isNeteasePendingPath(filePath) || isQqVirtualTrackPath(filePath)
 
 const resolveMissingWaveformFilePathKeys = (options: MissingAnalysisOptions) => {
   if (options.missingWaveformFilePathKeys) return options.missingWaveformFilePathKeys
@@ -97,7 +101,7 @@ export const collectMissingAnalysisFilesFromSongs = (
     const key = normalizeFilePathKey(filePath)
     if (!filePath || seen.has(key)) continue
     // 试听地址和 SET 占位路径不是本地文件，不能算进「待分析」或自动入队。
-    if (isNeteasePreviewUrl(filePath) || isNeteasePendingPath(filePath)) continue
+    if (isVirtualTrackPath(filePath)) continue
     if (hasRequiredAnalysis(song, requiresRuntimeAnalysis, resolvedOptions)) continue
     seen.add(key)
     files.push(filePath)
@@ -139,7 +143,7 @@ export const collectFilesNeedingSelectedAnalysis = (
     if (song.fileMissing) continue
     const filePath = String(song.filePath || '').trim()
     const key = normalizeFilePathKey(filePath)
-    if (!filePath || seen.has(key)) continue
+    if (!filePath || seen.has(key) || isVirtualTrackPath(filePath)) continue
     if (
       !songNeedsSelectedMissingAnalysis(song, selection, requiresRuntimeAnalysis, resolvedOptions)
     ) {

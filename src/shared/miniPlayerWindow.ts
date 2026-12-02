@@ -140,6 +140,7 @@ export type MiniPlayerOverlayMenuAction =
 export type MiniPlayerOverlayMenuPayload = {
   isAudition?: boolean
   isReadOnly: boolean
+  canDeleteLocalDownload?: boolean
   filePath: string
   canDeleteAllAbove: boolean
 }
@@ -223,6 +224,7 @@ export type MiniPlayerCommand =
   | { type: 'savePlaybackRange' }
   | { type: 'togglePlaybackRange' }
   | { type: 'setVolume'; value: number }
+  | { type: 'deleteQqDownloads'; above: boolean; mid: string; anchor: MiniPlayerCoverPopupAnchor }
   | { type: 'delete'; target: string }
   | { type: 'deleteAllAbove'; target: string; aboveRevision: string; confirmed?: boolean }
   | {

@@ -1,4 +1,5 @@
 import { createIcloudCovers } from '@renderer/utils/icloudCovers'
+import { qqCoverPath } from '@shared/qqMusic'
 import { isIcloudPlaybackUrl, type IcloudPicture } from '@shared/icloudLibrary'
 import { icloudInvoke } from '@renderer/utils/icloudLibrary'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
@@ -158,7 +159,7 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
       const rootDir = songListUUID ? libraryUtils.findDirPathByUuid(songListUUID) : undefined
       const thumb = await window.electron.ipcRenderer.invoke(
         'getSongCoverThumb',
-        filePath,
+        qqCoverPath(runtime.playingData.playingSong?.qqMusicOrigin) || filePath,
         size,
         rootDir || ''
       )

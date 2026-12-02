@@ -154,6 +154,17 @@
   text-shadow: 0 0 10px rgba(200, 162, 60, 0.18);
 }
 
+.qq-set-download-state {
+  flex: 0 0 auto;
+}
+
+.cell-title--qq-pending :deep(.playlist-search-text) {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .cell-title--harmonic-match {
   color: var(--song-harmonic-match-color);
   font-weight: 600;

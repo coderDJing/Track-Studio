@@ -689,7 +689,7 @@ onUnmounted(() => {
 // 切歌响应（含预加载命中）
 watch(
   () => runtime.playingData.playingSong,
-  (newSong, oldSong) => {
+  (newSong, oldSong, onCleanup) => {
     if (newSong?.filePath && !sameRendererFilePath(newSong.filePath, oldSong?.filePath)) {
       keyboardPercentSeek.clear('song-change')
       if (

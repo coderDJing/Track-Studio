@@ -51,4 +51,12 @@ describe('findSongListRoot for NeteaseLibrary', () => {
     await fs.mkdir(otherDir, { recursive: true })
     await expect(findSongListRoot(otherDir)).resolves.toBeNull()
   })
+
+  it('resolves QQ Music downloads to a single cache root', async () => {
+    const downloadRoot = path.resolve(root, '.qqmusic', 'downloads')
+    const trackDir = path.join(downloadRoot, '00123456789abc')
+    await fs.mkdir(trackDir, { recursive: true })
+    await expect(findSongListRoot(trackDir)).resolves.toBe(downloadRoot)
+    await expect(findSongListRoot(downloadRoot + '-backup')).resolves.toBeNull()
+  })
 })

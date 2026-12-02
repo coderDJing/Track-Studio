@@ -148,7 +148,9 @@ onUnmounted(() => {
       v-if="kind === 'menu' && menuPayload"
       :is-audition="menuPayload.isAudition"
       :is-read-only="menuPayload.isReadOnly"
+      :can-reveal="Boolean(menuPayload.filePath)"
       :can-delete-all-above="menuPayload.canDeleteAllAbove"
+      :can-delete-local-download="menuPayload.canDeleteLocalDownload"
       @action="handleMenuAction"
     />
     <selectSongListDialog

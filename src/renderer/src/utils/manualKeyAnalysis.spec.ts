@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../../shared/songBeatGridMapV2'
 import { CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION } from '../../../shared/songStructure'
+import { DEFAULT_TRACK_REANALYSIS_SELECTION } from '../../../shared/trackReanalysisSelection'
 import {
   collectFilesNeedingSelectedAnalysis,
   collectMissingAnalysisFilesFromSongs,
@@ -16,6 +17,19 @@ const FIXED_GRID_V2 = createSongBeatGridMapV2FromFixedGrid({
 })
 
 describe('manual key analysis completeness', () => {
+  it('only queues the local file from a mix of QQ sources in automatic and manual analysis', () => {
+    const paths = [
+      'qqmusic-track:liked/00123456789abc',
+      'frkb-preview://qqmusic/preview-ticket',
+      'qqmusic-pending:liked:00123456789abc',
+      'D:/library/track.flac'
+    ]
+    const rows = paths.map((filePath) => ({ filePath }))
+    expect(collectMissingAnalysisFilesFromSongs(rows, true)).toEqual(paths.slice(-1))
+    expect(
+      collectFilesNeedingSelectedAnalysis(rows, DEFAULT_TRACK_REANALYSIS_SELECTION, true)
+    ).toEqual(paths.slice(-1))
+  })
   it('treats a missing v23 structure result as pending analysis', () => {
     const filePath = 'D:\\music\\stale-techno.wav'
     expect(

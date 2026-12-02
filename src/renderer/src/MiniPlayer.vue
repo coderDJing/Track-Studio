@@ -22,11 +22,14 @@ import {
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
+import { isQqDownloadsPlayback, isQqPlaybackUrl } from '@shared/qqMusic'
+import { readLocalQqTrack } from '@renderer/utils/qqMusic'
 import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { useMiniPlayerTrackActions } from '@renderer/composables/miniPlayer/useMiniPlayerTrackActions'
 import {
   MINI_PLAYER_CHANNELS,
+  miniPlayerTrackTarget,
   miniPlayerControlsWidth,
   miniPlayerPlaybackTarget,
   type MiniPlayerCommand,
@@ -58,6 +61,9 @@ const windowFocused = ref(false)
 const selectSongListDialogShow = overlayBusy
 const alwaysOnTop = computed(() => runtime.miniPlayerSession.alwaysOnTop !== false)
 const song = computed(() => hostState.value?.song || runtime.playingData.playingSong)
+const trackKey = computed(() =>
+  miniPlayerTrackTarget(runtime.playingData.playingSongListUUID, song.value)
+)
 const isPlaying = computed(() => !!hostState.value?.isPlaying)
 const currentSeconds = computed(() => Number(hostState.value?.currentSeconds) || 0)
 const durationSeconds = computed(() => Number(hostState.value?.durationSeconds) || 0)
@@ -89,17 +95,24 @@ const focusKeyboardTarget = () => {
   if (!el) return
   el.focus({ preventScroll: true })
 }
-const isReadOnlyPlaybackSource = computed(() =>
-  isExternalDjPlaybackSource(
-    runtime.playingData.playingSongListUUID,
-    runtime.playingData.playingSong
-  )
+const isReadOnlyPlaybackSource = computed(
+  () =>
+    Boolean(song.value?.qqMusicOrigin) ||
+    isExternalDjPlaybackSource(
+      runtime.playingData.playingSongListUUID,
+      runtime.playingData.playingSong
+    )
 )
-/**
- * 网易云歌单里的曲目：盘上没有文件，只有 frkb-preview 流地址。
- * 小窗菜单是按文件路径干活的，这类行点下去只会失败，所以统一挡在这里。
- */
-const isStreamOnlySong = computed(() => isNeteaseStreamSong(song.value))
+const isStreamOnlySong = computed(
+  () => isNeteaseStreamSong(song.value) || isQqPlaybackUrl(song.value?.filePath)
+)
+const isQqDownloads = computed(() =>
+  isQqDownloadsPlayback(hostState.value?.playingSongListUUID, song.value)
+)
+const removeQqDownloads = (above: boolean) => {
+  const mid = song.value?.qqMusicOrigin?.mid
+  if (mid) sendCommand({ type: 'deleteQqDownloads', above, mid, anchor: getBarAnchor() })
+}
 const { coverBlobUrl, setCoverByIPC } = useCover(runtime)
 const timeText = computed(() => formatPlayerTime(currentSeconds.value))
 const durationText = computed(() => formatPlayerTime(durationSeconds.value))
@@ -183,7 +196,12 @@ const getBarAnchor = (): MiniPlayerCoverPopupAnchor => {
 }
 
 let ignoreMoreToggleUntil = 0
-let menuRequestOpen = false
+let menuRequest: symbol | undefined
+
+watch(trackKey, () => {
+  menuRequest = undefined
+  if (overlayOpen.value) void window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.hideOverlay)
+})
 
 const showOverlay = async (
   kind: MiniPlayerOverlayKind,
@@ -459,24 +477,36 @@ const { trackTarget, handleExport, openTransferDialog, handleDelete, handleMenuA
 
 const handleToggleMiniMoreMenu = async (anchor: MiniPlayerCoverPopupAnchor | null) => {
   if (Date.now() < ignoreMoreToggleUntil) return
-  if (menuRequestOpen) {
-    await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.hideOverlay)
+  if (menuRequest) {
+    menuRequest = undefined
+    if (overlayOpen.value)
+      await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.hideOverlay)
     return
   }
   const target = trackTarget()
   const aboveRevision = hostState.value?.aboveRevision
-  menuRequestOpen = true
+  const request = Symbol()
+  const key = target
+  if (!key) return
+  const active = () => menuRequest === request && key === trackTarget()
+  menuRequest = request
   try {
+    const filePath = song.value?.qqMusicOrigin
+      ? (await readLocalQqTrack(song.value.qqMusicOrigin.mid))?.localFilePath || ''
+      : String(song.value?.filePath || '')
+    if (!active()) return
     const result = await showOverlay(
       'menu',
       {
         isReadOnly: isReadOnlyPlaybackSource.value,
-        filePath: String(song.value?.filePath || ''),
+        canDeleteLocalDownload: isQqDownloads.value,
+        filePath,
         isAudition: hostState.value?.playingSongListUUID === EXTERNAL_PLAYLIST_UUID,
         canDeleteAllAbove: !!hostState.value?.canDeleteAllAbove
       },
       anchor
     )
+    if (!active()) return
     if (result.type === 'dismiss') {
       ignoreMoreToggleUntil = Date.now() + 280
       return
@@ -484,9 +514,14 @@ const handleToggleMiniMoreMenu = async (anchor: MiniPlayerCoverPopupAnchor | nul
     if (result.type !== 'menu' || !target || target !== trackTarget()) return
     if (result.action === 'deleteAllAbove' && aboveRevision !== hostState.value?.aboveRevision)
       return
-    handleMenuAction(result.action)
+    if (isQqDownloads.value && ['delete', 'deleteAllAbove'].includes(result.action)) removeQqDownloads(result.action === 'deleteAllAbove')
+    else if (result.action === 'showInExplorer' && song.value?.qqMusicOrigin) {
+      if (filePath) window.electron.ipcRenderer.send('show-item-in-folder', filePath)
+    } else handleMenuAction(result.action)
+  } catch (error) {
+    if (active()) await showOverlay('confirm', { title: t('dialog.hint'), content: [String(error)], confirmShow: false })
   } finally {
-    menuRequestOpen = false
+    if (menuRequest === request) menuRequest = undefined
   }
 }
 
@@ -713,281 +748,4 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style lang="scss" scoped>
-.mini-player {
-  --mini-player-inset: 5px;
-  --task-progress-start: var(--accent);
-  --task-progress-end: color-mix(in srgb, var(--accent) 74%, #ffffff);
-  --task-progress-stripe-strong: rgba(255, 255, 255, 0.12);
-  --task-progress-stripe-soft: rgba(255, 255, 255, 0.04);
-  --task-progress-shine: rgba(255, 255, 255, 0.25);
-  --task-progress-track: color-mix(in srgb, var(--accent) 28%, transparent);
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  background: var(--bg);
-  color: var(--text);
-  overflow: hidden;
-}
-
-:global(.theme-light) .mini-player {
-  --task-progress-start: var(--accent);
-  --task-progress-end: color-mix(in srgb, var(--accent) 74%, #ffffff);
-  --task-progress-stripe-strong: rgba(255, 255, 255, 0.18);
-  --task-progress-stripe-soft: rgba(255, 255, 255, 0.08);
-  --task-progress-shine: rgba(255, 255, 255, 0.32);
-  --task-progress-track: color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-.mini-player__task-progress {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  z-index: 20;
-  pointer-events: none;
-  overflow: hidden;
-  background: var(--task-progress-track);
-}
-
-.mini-player__task-progress-bar {
-  position: relative;
-  height: 100%;
-  background: linear-gradient(90deg, var(--task-progress-start), var(--task-progress-end));
-  background-size: 200% 100%;
-  animation: mini-player-task-slide-bg 3s linear infinite;
-  overflow: hidden;
-  will-change: background-position, width;
-  transition: width 0.2s ease;
-}
-
-.mini-player__task-progress-bar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: repeating-linear-gradient(
-    45deg,
-    var(--task-progress-stripe-strong) 0 8px,
-    var(--task-progress-stripe-soft) 8px 16px
-  );
-  mix-blend-mode: overlay;
-  animation: mini-player-task-move-stripes 2s linear infinite;
-  will-change: background-position;
-}
-
-.mini-player__task-progress-bar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0) 0%,
-    var(--task-progress-shine) 50%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  transform: translateX(-100%);
-  animation: mini-player-task-shine 3.6s ease-in-out infinite;
-  will-change: transform;
-}
-
-@keyframes mini-player-task-slide-bg {
-  0% {
-    background-position: 0 0;
-  }
-
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-@keyframes mini-player-task-move-stripes {
-  0% {
-    background-position: 0 0;
-  }
-
-  100% {
-    background-position: 100px 0;
-  }
-}
-
-@keyframes mini-player-task-shine {
-  0% {
-    transform: translateX(-100%);
-  }
-
-  50% {
-    transform: translateX(0);
-  }
-
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-.mini-player__bar {
-  display: flex;
-  align-items: center;
-  flex: 0 0 62px;
-  height: 62px;
-  padding: var(--mini-player-inset) 8px var(--mini-player-inset) var(--mini-player-inset);
-  box-sizing: border-box;
-  position: relative;
-}
-
-.mini-player__focus-source {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  display: block;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 220ms ease;
-}
-
-.mini-player.is-window-focused .mini-player__focus-source {
-  opacity: 1;
-}
-
-.mini-player__cover {
-  flex: 0 0 52px;
-  width: 52px;
-  height: 52px;
-  overflow: hidden;
-}
-
-.mini-player__controls {
-  flex: 0 0 auto;
-}
-
-.mini-player__waveform {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 52px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  padding: 0 var(--mini-player-inset);
-  box-sizing: border-box;
-  position: relative;
-}
-
-.mini-player__waveform :deep(.player-structure-rail) {
-  border-radius: 2px;
-}
-
-.mini-player__waveform :deep(.player-structure-rail--empty) {
-  display: none;
-}
-
-#waveform {
-  position: relative;
-  flex: 0 0 40px;
-  width: 100%;
-  height: 40px;
-  min-height: 40px;
-  background: var(--waveform-bg);
-  overflow: hidden;
-}
-
-#waveform::after {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--seek-preview-width, 0%);
-  pointer-events: none;
-  background: var(--waveform-playhead-veil);
-}
-
-#waveform:focus {
-  outline: none;
-}
-
-#time,
-#duration {
-  pointer-events: none;
-  position: absolute;
-  z-index: 11;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 11px;
-  background: rgba(0, 0, 0, 0.75);
-  padding: 2px;
-  color: #ddd;
-}
-
-#time {
-  left: 0;
-}
-
-#duration {
-  right: 0;
-}
-
-.mini-player__side {
-  --mini-player-side-gap: 4px;
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: var(--mini-player-side-gap);
-  padding-left: 4px;
-}
-
-.mini-player__icon {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--hover);
-  }
-
-  &.is-active {
-    color: var(--accent);
-  }
-}
-
-.mini-player__icon-mask {
-  width: 18px;
-  height: 18px;
-  display: block;
-  background: currentColor;
-  -webkit-mask-position: center;
-  mask-position: center;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
-.mini-player__icon--pin {
-  // 图钉 SVG 的实际轮廓较窄，向右校正以平衡三项的可见间距。
-  transform: translateX(2px);
-}
-
-.mini-player__icon-mask--pin {
-  -webkit-mask-image: url('./assets/miniPlayerPin.svg');
-  mask-image: url('./assets/miniPlayerPin.svg');
-}
-
-.mini-player__icon-mask--close {
-  -webkit-mask-image: url('./assets/miniPlayerClose.svg');
-  mask-image: url('./assets/miniPlayerClose.svg');
-}
-
-.mini-player__controls :deep(.buttonIcon),
-.mini-player__side :deep(.bpm-tap),
-.mini-player__side :deep(.windowVolumeDial) {
-  -webkit-app-region: no-drag;
-}
-</style>
+<style scoped lang="scss" src="./MiniPlayer.scss"></style>

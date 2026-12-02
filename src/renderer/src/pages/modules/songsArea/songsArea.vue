@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNeteasePreviewUrl, isNeteasePendingPath } from '@shared/netease'
 import { RendererFilePathMap, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import {
@@ -30,7 +31,11 @@ import { requestUserGuideStep } from '@renderer/composables/userGuideBridge'
 import { waitForUserGuideHole } from '@renderer/composables/userGuideTargets'
 import { activateSongsAreaPane } from '@renderer/utils/songsAreaSplit'
 import { queueMainPlayerPlayingAnalysis } from '@renderer/utils/playlistAnalysisGate'
-import { isNeteasePendingPath, isNeteasePreviewUrl } from '@shared/netease'
+import {
+  fulfillNeteasePendingSetSong,
+  isNeteasePendingSetSong
+} from '@renderer/utils/neteaseLocalFiles'
+import { beginQqPlaybackRequest } from '@renderer/utils/qqMusicCatalogView'
 import type { MoveSongsLibraryName } from '@renderer/pages/modules/songsArea/composables/useSelectAndMoveSongs'
 import { usePlaylistAnalysisPrompt } from '@renderer/pages/modules/songsArea/composables/usePlaylistAnalysisPrompt'
 import { useSongsAreaEmptyState } from '@renderer/pages/modules/songsArea/composables/useSongsAreaEmptyState'
@@ -45,6 +50,7 @@ import { useSavedFilterPane } from './composables/useSavedFilterPane'
 import SongListRows from './SongListRows.vue'
 import ColumnHeaderContextMenu from './ColumnHeaderContextMenu.vue'
 import SongsAreaFloatingActions from './SongsAreaFloatingActions.vue'
+import SongsAreaDragHint from './SongsAreaDragHint.vue'
 import { useSongsAreaDeckLocate } from './composables/useSongsAreaDeckLocate'
 
 import { useSongItemContextMenu } from '@renderer/pages/modules/songsArea/composables/useSongItemContextMenu'
@@ -453,7 +459,6 @@ const { scrollToIndex, scrollToIndexIfNeeded } = useAutoScrollToCurrent({
 
 const {
   dragHintVisible,
-  dragHintMode,
   dragHintTitle,
   dragHintDesc,
   paneDropHover,
@@ -725,15 +730,6 @@ const handleSongContextMenuEvent = async (event: MouseEvent, song: ISongInfo) =>
   }
 }
 
-const requestImmediateAnalysis = async (song: ISongInfo) => {
-  const filePath = song?.filePath
-  if (!filePath) return
-  if (runtime.mainWindowBrowseMode !== 'browser') return
-  // 浏览器模式双击只试听。下载额度珍贵，不能为了分析去下正式文件。
-  if (isNeteasePreviewUrl(filePath) || isNeteasePendingPath(filePath)) return
-  queueMainPlayerPlayingAnalysis(runtime, filePath)
-}
-
 const songDblClick = async (song: ISongInfo, event?: MouseEvent) => {
   cancelPendingRepeatSingleClickDeselect()
   cancelPendingShiftSelect()
@@ -753,17 +749,13 @@ const songDblClick = async (song: ISongInfo, event?: MouseEvent) => {
   songsAreaState.selectedSongFilePath = []
 
   let normalizedSong = { ...song }
-  if (
-    normalizedSong.neteasePendingDownload ||
-    (normalizedSong.filePath || '').startsWith('netease-pending:')
-  ) {
-    const { fulfillNeteasePendingSetSong } = await import('@renderer/utils/neteaseLocalFiles')
+  if (isNeteasePendingSetSong(normalizedSong)) {
     if (!isCurrent()) return
-    const ready = await fulfillNeteasePendingSetSong(normalizedSong)
+    const ready = await fulfillNeteasePendingSetSong(normalizedSong, isCurrent)
     if (!ready || !isCurrent()) return
     normalizedSong = ready
   }
-  requestImmediateAnalysis(normalizedSong)
+  if (mode === 'browser' && !isNeteasePreviewUrl(normalizedSong.filePath) && !isNeteasePendingPath(normalizedSong.filePath)) queueMainPlayerPlayingAnalysis(runtime, normalizedSong.filePath)
   if (selection.target !== 'browser') {
     const deck = selection.target
     const sourceSongListData = clonePlaybackQueue(getViewPlaybackQueue())
@@ -771,7 +763,7 @@ const songDblClick = async (song: ISongInfo, event?: MouseEvent) => {
     sendHorizontalBrowseInteractionTrace('song-dblclick', {
       source: 'songsArea',
       deck,
-      filePath: String(normalizedSong.filePath || '').trim()
+      filePath: String(song.filePath || '').trim()
     })
     emitter.emit('horizontalBrowse/load-song', {
       deck,
@@ -1028,21 +1020,12 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
           @analyze="analyzeDismissedPlaylist"
         />
 
-        <Transition name="songs-area-drag-hint">
-          <div
-            v-if="dragHintVisible"
-            class="songs-area-drag-hint"
-            :class="{ 'is-external': dragHintMode === 'external' }"
-          >
-            <div class="title">{{ dragHintTitle }}</div>
-            <div class="desc">{{ dragHintDesc }}</div>
-          </div>
-        </Transition>
-        <Transition name="songs-area-drag-hint">
-          <div v-if="clipboardHintVisible" class="songs-area-drag-hint songs-area-clipboard-hint">
-            <div class="title">{{ clipboardHintText }}</div>
-          </div>
-        </Transition>
+        <SongsAreaDragHint
+          :visible="dragHintVisible"
+          :title="dragHintTitle"
+          :description="dragHintDesc"
+        />
+        <SongsAreaDragHint :visible="clipboardHintVisible" :title="clipboardHintText" />
 
         <!-- Empty State Overlay: 鐙珛浜庢粴鍔ㄥ唴瀹癸紝濮嬬粓灞呬腑鍦ㄥ彲瑙嗗尯鍩?-->
         <SongListState

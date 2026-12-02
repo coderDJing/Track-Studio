@@ -60,6 +60,10 @@ export type SettingId =
   | 'enableExplorerContextMenu'
   | 'icloudLibraryIcon'
   | 'neteaseLibraryIcon'
+  | 'qqMusicRemoveLocalFiles'
+  | 'qqMusicCache'
+  | 'qqMusicQuality'
+  | 'qqMusicLibraryIcon'
   | 'neteaseQuality'
   | 'neteaseCache'
   | 'neteaseRemovePlaylistLocalFiles'
@@ -420,6 +424,30 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     labelKey: 'icloud.showIcon',
     aliases: ['iCloud', '图标', 'icloud icon'],
     platforms: ['darwin']
+  },
+  {
+    id: 'qqMusicRemoveLocalFiles',
+    page: 'integrations',
+    labelKey: 'netease.settings.removePlaylistLocalFiles',
+    aliases: ['QQ 音乐', 'QQ Music', '本地下载']
+  },
+  {
+    id: 'qqMusicCache',
+    page: 'integrations',
+    labelKey: 'netease.settings.cache',
+    aliases: ['QQ 音乐', 'QQ Music', '试听缓存']
+  },
+  {
+    id: 'qqMusicQuality',
+    page: 'integrations',
+    labelKey: 'qqMusic.quality',
+    aliases: ['QQ音乐', 'QQ Music', '音质']
+  },
+  {
+    id: 'qqMusicLibraryIcon',
+    page: 'integrations',
+    labelKey: 'qqMusic.showIcon',
+    aliases: ['QQ音乐', 'QQ Music', '图标']
   },
   {
     id: 'neteaseLibraryIcon',

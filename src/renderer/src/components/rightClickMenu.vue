@@ -25,6 +25,7 @@ const props = defineProps({
     type: Object,
     required: true
   },
+  isValid: Function as PropType<() => boolean>,
   confirmCallback: {
     type: Function,
     required: true
@@ -49,6 +50,18 @@ const requestClose = (result: IMenu | 'cancel') => {
     runtime.activeMenuUUID = ''
   }
   isVisible.value = false
+}
+
+if (props.isValid) {
+  watch(
+    props.isValid,
+    (valid) => {
+      if (valid) return
+      closeResult.value = 'cancel'
+      requestClose('cancel')
+    },
+    { immediate: true }
+  )
 }
 
 watch(

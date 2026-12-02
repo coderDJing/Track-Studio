@@ -176,8 +176,8 @@
     "analyzePlaylistConfirm": "Analyze all",
     "analyzePlaylistCancel": "Not now",
     "analyzingPlaylist": "Analyzing playlist",
-    "independentListSettingsOnHintNetease": "Save sorting, columns and filters for this playlist. Uncheck to use NetEase library settings while keeping this playlist's settings.",
-    "independentListSettingsOffHintNetease": "Using NetEase library list settings. Changes affect other NetEase playlists that are not using playlist settings. Check to customize only this playlist.",
-    "resetIndependentListSettingsNetease": "Reset this playlist to NetEase library settings"
+    "independentListSettingsOnHintNetease": "Save sorting, columns and filters for this playlist. Uncheck to use the shared streaming library settings.",
+    "independentListSettingsOffHintNetease": "QQ Music and NetEase share list settings. Check to customize this playlist.",
+    "resetIndependentListSettingsNetease": "Reset this playlist to the shared streaming library settings"
   }
 }

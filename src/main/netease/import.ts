@@ -139,16 +139,26 @@ type PendingTrack = { songId: string; title: string; artist: string }
 export async function importNeteasePlaylist(
   options: NeteaseImportOptions
 ): Promise<NeteaseImportResult> {
-  const progressId = options.progressId || `netease_import_${Date.now()}`
+  return importOnlineTracks(options, resolvePendingTracks(options), (songId) =>
+    downloadTrack(songId, options.level || 'lossless')
+  )
+}
+
+export async function importOnlineTracks(
+  options: NeteaseImportOptions,
+  pending: PendingTrack[],
+  obtain: (songId: string) => Promise<{ filePath: string }>,
+  source: 'netease' | 'qqMusic' = 'netease'
+): Promise<NeteaseImportResult> {
+  const progressId = options.progressId || `${source}_import_${Date.now()}`
+  const downloadTitle = `${source}.downloadingTracks`
   const progress = options.sendProgress || (() => {})
   const dedupMode: 'library' | 'batch' | 'none' = options.deduplicateMode || 'library'
-  const level: NeteaseLevel = options.level || 'lossless'
   const pushFingerprintLibrary = options.pushFingerprintLibrary === true
 
   const importStartedAt = Date.now()
   const target = resolveLibraryPath(options.songListPath)
   assertAllowedImportTarget(target.mappedPath)
-  const pending = resolvePendingTracks(options)
   const result: NeteaseImportResult = {
     total: pending.length,
     imported: 0,
@@ -164,16 +174,15 @@ export async function importNeteasePlaylist(
   if (pending.length === 0) return result
 
   // ── 1. 下载缺失的曲目（串行：同一账号并发拉直链更容易被限流） ────────────────
-  progress({ id: progressId, titleKey: 'netease.downloadingTracks', now: 0, total: pending.length })
+  progress({ id: progressId, titleKey: downloadTitle, now: 0, total: pending.length })
   const downloaded: Array<PendingTrack & { filePath: string }> = []
   for (let index = 0; index < pending.length; index += 1) {
     const track = pending[index]
     try {
-      const outcome = await downloadTrack(track.songId, level)
+      const outcome = await obtain(track.songId)
       downloaded.push({ ...track, filePath: outcome.filePath })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      log.warn(`[netease] 下载 ${track.songId} 失败`, error)
       result.skippedUnavailable += 1
       if (result.errorSamples.length < 5) {
         result.errorSamples.push(`${track.title || track.songId}: ${message}`)
@@ -181,7 +190,7 @@ export async function importNeteasePlaylist(
     }
     progress({
       id: progressId,
-      titleKey: 'netease.downloadingTracks',
+      titleKey: downloadTitle,
       now: index + 1,
       total: pending.length
     })
@@ -326,7 +335,7 @@ export async function importNeteasePlaylist(
       result.fingerprintAdded = Math.max(0, store.songFingerprintList.length - before)
     }
 
-    markGlobalSongSearchDirty('neteaseImport', { songListUUID: options.songListUUID })
+    markGlobalSongSearchDirty(`${source}Import`, { songListUUID: options.songListUUID })
 
     if (isCuratedTargetPath(target.mappedPath)) {
       if (importedPaths.length > 0) scheduleCuratedLibrarySyncAfterLocalChange()

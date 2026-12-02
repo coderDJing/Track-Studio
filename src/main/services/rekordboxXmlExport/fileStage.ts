@@ -14,15 +14,16 @@ const throwIfCancelledInternal = (throwIfCancelled?: () => void) => {
   }
 }
 
-export const resolveUniqueDirectoryPath = async (targetRootDir: string, directoryName: string) => {
+export const createUniqueExportDirectory = async (targetRootDir: string, directoryName: string) => {
   const baseName = sanitizePathSegment(directoryName, 'Track Studio Rekordbox Export')
-  const initialPath = path.join(targetRootDir, baseName)
-  if (!(await fs.pathExists(initialPath))) return initialPath
-  let counter = 1
-  while (true) {
-    const candidate = path.join(targetRootDir, `${baseName} (${counter})`)
-    if (!(await fs.pathExists(candidate))) return candidate
-    counter += 1
+  for (let counter = 0; ; counter += 1) {
+    const candidate = path.join(targetRootDir, counter ? `${baseName} (${counter})` : baseName)
+    try {
+      await fs.mkdir(candidate)
+      return candidate
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
   }
 }
 

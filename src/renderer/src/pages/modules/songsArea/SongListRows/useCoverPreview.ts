@@ -189,6 +189,8 @@ export function useCoverPreview({
     if (!song) return false
     const el = coverCellRefMap.get(song.filePath) || null
     if (!el) return false
+    coverPreviewState.anchorIndex = idx
+    coverPreviewState.anchorFilePath = song.filePath
     return applyCoverPreviewRect(el.getBoundingClientRect())
   }
 

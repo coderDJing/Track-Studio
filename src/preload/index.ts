@@ -28,6 +28,28 @@ const resolveDevInstanceId = (): string => {
 }
 
 const exactInvokeChannels = new Set([
+  'qqmusic:status',
+  'qqmusic:membership',
+  'qqmusic:login-start',
+  'qqmusic:login-poll',
+  'qqmusic:login-cancel',
+  'qqmusic:logout',
+  'qqmusic:playlists',
+  'qqmusic:albums',
+  'qqmusic:tracks',
+  'qqmusic:local-track',
+  'qqmusic:play',
+  'qqmusic:import',
+  'qqmusic:download',
+  'qqmusic:localize',
+  'qqmusic:delete-local',
+  'qqmusic:edit',
+  'qqmusic:orphans',
+  'qqmusic:remove-local-candidates',
+  'qqmusic:cache-usage',
+  'qqmusic:clear-cache',
+  'qqmusic:append-set',
+  'qqmusic:fulfill-set',
   'pioneer-device-library:import-history',
   'track-versions:list',
   'icloud:state',
@@ -318,6 +340,7 @@ const isAllowedIpcChannel = (method: IpcMethod, channel: string): boolean => {
   return (
     exactListenChannels.has(channel) ||
     channel.startsWith('mini-player:') ||
+    channel === 'qqmusic:set-updated' ||
     channel.startsWith('netease:') ||
     sourceChannelPrefixes.some(
       (prefix) =>

@@ -166,7 +166,11 @@ export class NeteaseClient {
     }
   }
 
-  async weapi<T extends Json = Json>(path: string, fields: Json = {}): Promise<T> {
+  async weapi<T extends Json = Json>(
+    path: string,
+    fields: Json = {},
+    policy: 'retry' | 'once' = 'retry'
+  ): Promise<T> {
     // 官方网页和 pyncm 会把 csrf_token 同时放进加密 body 和 URL；
     // 只放 body、或没有这字段时，部分写接口会回 200 却不改数据。
     const csrf = String(this.jar.get('__csrf') || this.jar.get('_csrf') || '')
@@ -219,6 +223,8 @@ export class NeteaseClient {
         }
         return parsed as T
       } catch (error) {
+        // Never repeat credential submissions or SMS delivery after an ambiguous response.
+        if (policy === 'once') throw error
         lastError = error
         // 登录失效 / 资源不存在 / 被限流这几种，重试只会把 30 秒拖成 90 秒
         if (error instanceof NeteaseApiError && error.definitive) {

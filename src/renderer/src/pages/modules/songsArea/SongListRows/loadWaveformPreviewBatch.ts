@@ -1,4 +1,5 @@
 import type { WaveformListPreviewData } from '@shared/waveformSurfaceCache'
+import { isQqOnlineTrackPath } from '@shared/qqMusic'
 import {
   isIcloudWaveformPath,
   loadIcloudWaveformPreviewBatch
@@ -11,7 +12,9 @@ export const loadWaveformPreviewBatch = async (
   resolveListRoot: (filePath: string) => string
 ): Promise<WaveformPreviewItem[] | null> => {
   const cloudPaths = filePaths.filter(isIcloudWaveformPath)
-  const libraryPaths = filePaths.filter((filePath) => !isIcloudWaveformPath(filePath))
+  const libraryPaths = filePaths.filter(
+    (filePath) => !isIcloudWaveformPath(filePath) && !isQqOnlineTrackPath(filePath)
+  )
   const cloudItems = cloudPaths.length ? await loadIcloudWaveformPreviewBatch(cloudPaths) : []
   if (!libraryPaths.length) return cloudItems
   const groups = new Map<string, string[]>()

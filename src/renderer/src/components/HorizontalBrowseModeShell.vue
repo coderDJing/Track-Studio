@@ -136,6 +136,7 @@ const {
 const setDeckSong = (deck: DeckKey, song: ISongInfo | null) => {
   deckTempoInputDirty[deck] = false
   if (!song) {
+    cancelDeckAssignment(deck)
     if (deck === 'top') {
       topDeckCuePointSeconds.value = 0
     } else {
@@ -419,7 +420,7 @@ const { assignSongToDeck: assignSongToDeckBase } = createHorizontalBrowseDeckAss
   commitDeckStateToNative
 })
 
-const { assignSongToDeck, requestSongForDeck } = useHorizontalBrowseDeckAssignment({
+const { assignSongToDeck, requestSongForDeck, cancelDeckAssignment } = useHorizontalBrowseDeckAssignment({
   confirmSongReplacement: () => audioEdit.confirmSongReplacement(),
   assignSongToDeckBase,
   isEditMode,

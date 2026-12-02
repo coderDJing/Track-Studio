@@ -11,6 +11,7 @@ import {
 } from './coverExtractionWorker'
 import { runPlaybackAwareBackgroundFileIo, type FileIoPriority } from './playbackForegroundActivity'
 import { isNeteaseRemoteCoverPath, tryLoadNeteaseCover } from '../netease/covers'
+import { isQqCoverPath, tryLoadQqCover } from '../qqMusic/covers'
 
 const DISPLAY_CACHE_MARKER = '.display-v1'
 const COVER_THUMB_MAX_CONCURRENCY = 3
@@ -196,6 +197,7 @@ export async function getSongCover(
   filePath: string
 ): Promise<{ format: string; data: Buffer } | null> {
   try {
+    if (isQqCoverPath(filePath)) return toBasicCover(await tryLoadQqCover(filePath, 500))
     if (isNeteaseRemoteCoverPath(filePath)) {
       return toBasicCover(await tryLoadNeteaseCover(filePath))
     }
@@ -208,6 +210,7 @@ export async function getSongCover(
     if (embedded) return embedded
     return toBasicCover(await tryLoadNeteaseCover(filePath))
   } catch {
+    if (isQqCoverPath(filePath)) return null
     const remote = await tryLoadNeteaseCover(filePath)
     if (remote) return toBasicCover(remote)
     return null
@@ -300,8 +303,10 @@ async function loadSongCoverThumb(
 ): Promise<CoverThumbResult | null> {
   try {
     if (context?.shouldAbort?.()) return null
-    if (isNeteaseRemoteCoverPath(filePath)) {
-      const remote = await tryLoadNeteaseCover(filePath)
+    if (isQqCoverPath(filePath) || isNeteaseRemoteCoverPath(filePath)) {
+      const remote = isQqCoverPath(filePath)
+        ? await tryLoadQqCover(filePath, _size)
+        : await tryLoadNeteaseCover(filePath)
       if (!remote) return null
       return {
         format: remote.format,
@@ -444,6 +449,7 @@ async function loadSongCoverThumb(
       legacyExt: useDiskCache && dbEntry ? dbEntry.ext : undefined
     }
   } catch {
+    if (isQqCoverPath(filePath)) return null
     const remote = await tryLoadNeteaseCover(filePath)
     if (!remote) return null
     return {

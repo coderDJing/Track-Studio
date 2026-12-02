@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import librarySelectArea from './modules/librarySelectArea.vue'
+import QqMusicLibrary from './modules/QqMusicLibrary.vue'
 import IcloudLibraryPanel from './modules/IcloudLibraryPanel.vue'
 import IcloudFolderTree from './modules/IcloudFolderTree.vue'
 import { icloudOpen, icloudSongDragging } from '@renderer/utils/icloudLibrary'
@@ -36,6 +37,8 @@ import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDeskt
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
+import { qqDragMime, qqDropTarget } from '@renderer/utils/qqMusic'
 import {
   NETEASE_DOWNLOADED_UUID,
   isNeteasePlaylistUuid,
@@ -190,9 +193,12 @@ onUnmounted(() => {
 
 let librarySelected = ref('FilterLibrary')
 type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary'
+type RestorableLibraryName = CoreLibraryName | 'NeteaseLibrary' | 'QqMusicLibrary'
 const normalizeLibraryPath = (value: string) => (value || '').replace(/\\/g, '/')
 const isCoreLibraryName = (value: string): value is CoreLibraryName =>
   ['FilterLibrary', 'CuratedLibrary', 'SetLibrary', 'MixtapeLibrary'].includes(value)
+const isRestorableLibraryName = (value: string): value is RestorableLibraryName =>
+  isCoreLibraryName(value) || value === 'NeteaseLibrary' || value === 'QqMusicLibrary'
 const isPlaylistUnderLibrary = (uuid: string, libraryName: CoreLibraryName): boolean => {
   if (!uuid) return false
   const node = libraryUtils.getLibraryTreeByUUID(uuid)
@@ -297,6 +303,10 @@ watch(
     if (runtime.songsArea.djPlaylist && !isDjPlaylistKey(uuid) && !isSavedSongFilterUuid(uuid)) {
       runtime.songsArea.djPlaylist = undefined
     }
+    if (runtime.libraryAreaSelected === 'QqMusicLibrary' && isQqPlaylistUuid(uuid)) {
+      runtime.lastSongListUUIDByLibrary.QqMusicLibrary = uuid
+      return
+    }
     if (
       runtime.libraryAreaSelected === 'NeteaseLibrary' &&
       (uuid === NETEASE_DOWNLOADED_UUID || isNeteasePlaylistUuid(uuid))
@@ -341,6 +351,12 @@ const isRecordingLibraryView = computed(() => runtime.libraryAreaSelected === 'R
 const isMixtapeLibraryView = computed(() => runtime.libraryAreaSelected === 'MixtapeLibrary')
 const isPioneerDeviceLibraryView = computed(
   () => runtime.libraryAreaSelected === 'PioneerDeviceLibrary'
+)
+const qqLibraryOpen = computed(
+  () => runtime.libraryAreaSelected === 'QqMusicLibrary' && !icloudOpen.value
+)
+const qqDestinationLibrary = computed(() =>
+  runtime.libraryTree.children?.find((item) => item.dirName === qqDropTarget.value)
 )
 const isLibraryPanelHidden = computed(
   () =>
@@ -428,6 +444,16 @@ const handleNeteaseSetPendingUpdated = (
   }
   emitter.emit('netease/downloadedChanged')
 }
+const handleQqSetUpdated = (_event: unknown, payload: { playlistUuids: string[] }) => {
+  const uuids = payload.playlistUuids
+  emitter.emit('setList/itemsChanged', { uuids })
+  emitter.emit('playlistContentChanged', { uuids })
+  emitter.emit('qqmusic/downloadedChanged')
+}
+window.electron.ipcRenderer.on('qqmusic:set-updated', handleQqSetUpdated)
+onUnmounted(() =>
+  window.electron.ipcRenderer.removeListener('qqmusic:set-updated', handleQqSetUpdated)
+)
 window.electron.ipcRenderer.on('netease:set-pending-updated', handleNeteaseSetPendingUpdated)
 onUnmounted(() => {
   emitter.off('netease/downloadedChanged', handleNeteaseDownloadedChanged)
@@ -518,7 +544,8 @@ watch(
 const isInternalSongDrag = (e: DragEvent) => {
   return (
     (runtime.songDragActive && runtime.draggingSongFilePaths.length > 0) ||
-    e.dataTransfer?.types?.includes('application/x-song-drag')
+    e.dataTransfer?.types?.includes('application/x-song-drag') ||
+    e.dataTransfer?.types?.includes(qqDragMime)
   )
 }
 const isExternalFileDrag = (e: DragEvent) => {
@@ -769,8 +796,16 @@ const drop = async (e: DragEvent) => {
           :class="{ librarySwitching }"
           :style="'width:' + runtime.layoutConfig.libraryAreaWidth + 'px'"
         >
+          <QqMusicLibrary v-if="qqLibraryOpen" />
+          <libraryArea
+            v-else-if="qqDestinationLibrary"
+            :key="qqDestinationLibrary.uuid"
+            :uuid="qqDestinationLibrary.uuid"
+          />
           <IcloudFolderTree v-if="icloudOpen" v-show="!icloudSongDragging" />
-          <template v-if="!icloudOpen || icloudSongDragging">
+          <template
+            v-if="!qqLibraryOpen && !qqDestinationLibrary && (!icloudOpen || icloudSongDragging)"
+          >
             <pioneerDeviceLibraryArea
               v-if="isPioneerDeviceLibraryView && !icloudOpen"
               style="width: 100%; height: 100%"
@@ -846,33 +881,42 @@ const drop = async (e: DragEvent) => {
               :style="!isSongsAreaSplit ? { flex: 1, minHeight: 0 } : undefined"
               @mousedown.capture="handleSplitPaneMouseDown(pane)"
             >
-              <SongsAreaPaneHeader
-                v-if="isSongsAreaSplit || showSingleSongsAreaHeader"
+              <QqMusicLibrary
+                v-if="isQqPlaylistUuid(runtime.songsAreaPanels.panes[pane].songListUUID)"
                 :pane="pane"
-                v-model:search-query="runtime.songsAreaPanels.panes[pane].searchQuery"
-                v-model:compatible-key-only="runtime.songsAreaPanels.panes[pane].compatibleKeyOnly"
-                :title="resolveSongsPaneTitle(pane)"
-                :show-empty-recycle-bin-button="showEmptyRecycleBinButton"
-                :netease-summary-text="
-                  runtime.songsAreaPanels.panes[pane].songListUUID === NETEASE_DOWNLOADED_UUID
-                    ? neteaseSummaryText.total
-                    : resolveSetPendingText(pane)
-                "
-                :netease-orphan-count="
-                  runtime.songsAreaPanels.panes[pane].songListUUID === NETEASE_DOWNLOADED_UUID
-                    ? neteaseDownloadedSummary.orphanCount
-                    : 0
-                "
-                @empty-recycle-bin="emptyRecycleBinWithOptimisticUpdate(runtime)"
-                @cleanup-netease-orphans="cleanupNeteaseOrphans(neteaseDownloadedSummary)"
                 @close="pane === 'single' ? handleSinglePaneClose() : handleSplitPaneClose(pane)"
               />
-              <pioneerSongsArea
-                v-if="runtime.songsAreaPanels.panes[pane].djPlaylist"
-                :pane="pane"
-                style="flex: 1; min-width: 0; min-height: 0"
-              />
-              <songsArea v-else :pane="pane" style="flex: 1; min-width: 0; min-height: 0" />
+              <template v-else>
+                <SongsAreaPaneHeader
+                  v-if="isSongsAreaSplit || showSingleSongsAreaHeader"
+                  :pane="pane"
+                  v-model:search-query="runtime.songsAreaPanels.panes[pane].searchQuery"
+                  v-model:compatible-key-only="
+                    runtime.songsAreaPanels.panes[pane].compatibleKeyOnly
+                  "
+                  :title="resolveSongsPaneTitle(pane)"
+                  :show-empty-recycle-bin-button="showEmptyRecycleBinButton"
+                  :netease-summary-text="
+                    runtime.songsAreaPanels.panes[pane].songListUUID === NETEASE_DOWNLOADED_UUID
+                      ? neteaseSummaryText.total
+                      : resolveSetPendingText(pane)
+                  "
+                  :netease-orphan-count="
+                    runtime.songsAreaPanels.panes[pane].songListUUID === NETEASE_DOWNLOADED_UUID
+                      ? neteaseDownloadedSummary.orphanCount
+                      : 0
+                  "
+                  @empty-recycle-bin="emptyRecycleBinWithOptimisticUpdate(runtime)"
+                  @cleanup-netease-orphans="cleanupNeteaseOrphans(neteaseDownloadedSummary)"
+                  @close="pane === 'single' ? handleSinglePaneClose() : handleSplitPaneClose(pane)"
+                />
+                <pioneerSongsArea
+                  v-if="runtime.songsAreaPanels.panes[pane].djPlaylist"
+                  :pane="pane"
+                  style="flex: 1; min-width: 0; min-height: 0"
+                />
+                <songsArea v-else :pane="pane" style="flex: 1; min-width: 0; min-height: 0" />
+              </template>
             </div>
             <div
               v-if="isSongsAreaSplit"

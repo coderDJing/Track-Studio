@@ -31,8 +31,8 @@ interface PlaylistColumnSettingsParams {
   externalScope?: {
     libraryUuid: ComputedRef<string>
     canCustomize: ComputedRef<boolean>
-    project: (columns: ISongsAreaColumn[]) => ISongsAreaColumn[]
-    mergeShared: (columns: ISongsAreaColumn[], shared: ISongsAreaColumn[]) => ISongsAreaColumn[]
+    project?: (columns: ISongsAreaColumn[]) => ISongsAreaColumn[]
+    mergeShared?: (columns: ISongsAreaColumn[], shared: ISongsAreaColumn[]) => ISongsAreaColumn[]
   }
 }
 
@@ -128,7 +128,7 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
     const columns =
       viewSettings.value?.columns ??
       store.getSharedColumns(columnMode.value, runtime.setting.persistSongFilters)
-    return params.externalScope?.project(columns) ?? columns
+    return params.externalScope?.project?.(columns) ?? columns
   })
   const columnData = ref(cloneSongColumns(effectiveColumns.value))
   let applyingSettings = false
@@ -257,7 +257,7 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
       songsAreaState.columnCacheByMode[columnMode.value] = cloneSongColumns(columnData.value)
       store.updateSharedColumns(
         columnMode.value,
-        params.externalScope?.mergeShared(
+        params.externalScope?.mergeShared?.(
           columnData.value,
           store.getSharedColumns(columnMode.value, runtime.setting.persistSongFilters)
         ) ?? columnData.value

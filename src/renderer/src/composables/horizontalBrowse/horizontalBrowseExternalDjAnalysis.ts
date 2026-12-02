@@ -2,6 +2,7 @@ import type { ISongInfo } from 'src/types/globals'
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
 import { isNeteasePendingPath, isNeteasePreviewUrl } from '@shared/netease'
+import { isQqVirtualTrackPath } from '@shared/qqMusic'
 import type { HorizontalBrowseDeckKey } from './horizontalBrowseNativeTransport'
 
 export const resolveExternalDjAnalysisTargets = (song: ISongInfo | null | undefined) => {
@@ -22,6 +23,7 @@ export const queueHorizontalBrowseDeckAnalysis = (
 ) => {
   if (isRekordboxExternalPlaybackSource('', song)) return
   const rawPath = String(song?.filePath || '').trim()
+  if (isQqVirtualTrackPath(rawPath)) return
   const filePath =
     rawPath && !isNeteasePreviewUrl(rawPath) && !isNeteasePendingPath(rawPath)
       ? rawPath

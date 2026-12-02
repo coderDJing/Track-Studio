@@ -6,6 +6,8 @@ import {
 } from '@renderer/utils/externalDjPlaybackSource'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { t } from './translate'
+import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
 import { NETEASE_DOWNLOADED_UUID, isNeteasePlaylistUuid } from '@shared/netease'
 
 export type LibraryTransferActionMode = 'move' | 'copy'
@@ -45,7 +47,7 @@ export const resolveLibraryTransferActionModeForSongList = (
 ): LibraryTransferActionMode => {
   if (isNeteaseStoreCopyOnlySource(songListUUID)) return 'copy'
   // 网易云歌单是虚拟节点：只复制、不移动，否则会把试听流地址当成磁盘来源搬走。
-  if (isNeteasePlaylistUuid(songListUUID)) return 'copy'
+  if (isNeteasePlaylistUuid(songListUUID) || isQqPlaylistUuid(songListUUID)) return 'copy'
   const node = libraryUtils.getLibraryTreeByUUID(songListUUID)
   if (node?.type === 'mixtapeList' || node?.type === 'setList') return 'copy'
   return 'move'

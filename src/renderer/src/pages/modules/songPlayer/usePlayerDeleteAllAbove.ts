@@ -19,6 +19,8 @@ import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/f
 import { showDeleteSummaryIfNeeded } from '@renderer/pages/modules/songsArea/composables/songItemContextMenuSummaries'
 import { deleteNeteaseLocalFiles } from '@renderer/utils/neteaseLocalFiles'
 import { removeNeteasePlaylistTracks } from '@renderer/utils/neteaseActions'
+import { isQqDownloadsPlayback } from '@shared/qqMusic'
+import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
 
 type DeleteSummary = {
   total?: number
@@ -172,6 +174,20 @@ export const createDelAllAbove = (params: {
 
   const delAllAbove = async (options?: DelAllAboveOptions) => {
     if (isFileOperationInProgress.value || !runtime.playingData.playingSong) return
+    if (
+      isQqDownloadsPlayback(
+        runtime.playingData.playingSongListUUID,
+        runtime.playingData.playingSong
+      )
+    ) {
+      isFileOperationInProgress.value = true
+      try {
+        await removeQqPlayerDownloads(true)
+      } finally {
+        isFileOperationInProgress.value = false
+      }
+      return
+    }
     if (isReadOnlyPlaybackSource()) {
       if (!options?.confirmed) {
         await confirm({

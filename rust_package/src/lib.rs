@@ -58,6 +58,7 @@ mod pioneer_cues;
 mod pioneer_export;
 mod playlist_scan;
 mod qm_key;
+mod qq_music_flac;
 mod key_detector;
 mod windows_device_probe;
 pub use crate::windows_device_probe::*;

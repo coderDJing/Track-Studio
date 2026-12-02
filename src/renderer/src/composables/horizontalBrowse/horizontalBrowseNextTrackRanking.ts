@@ -1,6 +1,7 @@
 import type { ISongInfo } from 'src/types/globals'
 import { isHarmonicMixCompatible, normalizeCamelotKey } from '@shared/keyDisplay'
 import { normalizeSongEnergyScore } from '@shared/songEnergy'
+import { isQqVirtualTrackPath } from '@shared/qqMusic'
 import { hasUsableSongStructureAnalysis } from '@shared/songStructure'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import type { NextTrackSpeedRange } from '@shared/uiSettings'
@@ -46,6 +47,7 @@ export const nextTrackSongId = (song: ISongInfo) =>
 export const isNextTrackCandidatePlayable = (song: ISongInfo) =>
   Boolean(song.filePath?.trim()) &&
   !song.fileMissing &&
+  !isQqVirtualTrackPath(song.filePath) &&
   song.neteaseDownloaded !== false &&
   !song.neteasePendingDownload &&
   !song.filePath.startsWith('netease-pending:')

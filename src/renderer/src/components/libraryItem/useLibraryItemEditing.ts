@@ -14,7 +14,7 @@ interface UseLibraryItemEditingOptions {
   dirDataRef: Ref<IDir | null>
   fatherDirDataRef: Ref<IDir | null>
   runtime: ReturnType<typeof useRuntimeStore>
-  props: { uuid: string }
+  props: { uuid: string; libraryName: string }
   emitter: {
     on: (event: string, handler: (payload: unknown) => void) => void
     off: (event: string, handler: (payload: unknown) => void) => void
@@ -222,6 +222,7 @@ export function useLibraryItemEditing({
   }
 
   const startRename = async () => {
+    if (props.libraryName === 'QqMusicLibrary' || props.libraryName === 'NeteaseLibrary') return
     const dirData = getDirData()
     if (!dirData?.dirName) return
     renameDivShow.value = true

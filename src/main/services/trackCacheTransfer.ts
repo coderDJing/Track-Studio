@@ -114,7 +114,7 @@ export async function transferTrackCoreCache(
 
   try {
     if (cacheEntry && reuseCache) {
-      const nextInfo = { ...cacheEntry.info, filePath: toPath }
+      const nextInfo = { ...cacheEntry.info, filePath: toPath, fileName: path.basename(toPath) }
       const updated = await LibraryCacheDb.upsertSongCacheEntry(toRoot, toPath, {
         size: toStat.size,
         mtimeMs: toStat.mtimeMs,

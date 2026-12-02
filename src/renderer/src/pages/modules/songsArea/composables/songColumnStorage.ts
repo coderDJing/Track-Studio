@@ -5,6 +5,7 @@ import type { SongsAreaColumnMode } from '@renderer/stores/runtime'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { NETEASE_DOWNLOADED_UUID, isNeteasePlaylistUuid } from '@shared/netease'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
 import { isDjSavedFilterLibrary, type SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 export type { SongsAreaColumnMode } from '@renderer/stores/runtime'
 
@@ -18,7 +19,11 @@ export const resolveSongsAreaColumnMode = (
   if (songListUUID === RECYCLE_BIN_UUID) return 'recycle'
   if (songListUUID === RECORDING_LIBRARY_UUID) return 'recording'
   if (nodeType === 'mixtapeList') return 'mixtape'
-  if (isNeteasePlaylistUuid(songListUUID) || songListUUID === NETEASE_DOWNLOADED_UUID) {
+  if (
+    isNeteasePlaylistUuid(songListUUID) ||
+    songListUUID === NETEASE_DOWNLOADED_UUID ||
+    isQqPlaylistUuid(songListUUID)
+  ) {
     return 'netease'
   }
   return 'default'

@@ -46,7 +46,7 @@ beforeEach(() => {
 
 describe('entering playlist split view', () => {
   for (const pane of ['left', 'right'] as const) {
-    it.each(['songs', 'set', 'mixtape'])(
+    it.each(['songs', 'set', 'mixtape', 'qqmusic:pl:liked'])(
       `keeps the current %s playlist opposite a new playlist on the ${pane}`,
       (uuid) => {
         const runtime = setupCurrentPlaylist(uuid)

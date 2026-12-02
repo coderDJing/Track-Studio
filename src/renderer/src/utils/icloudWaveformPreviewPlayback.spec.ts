@@ -53,6 +53,29 @@ it('never wraps a logical iCloud key as a local preview file and keeps ticket UR
   expect(shouldSkipPcmWaveformPreview('/Music/track.wav')).toBe(false)
 })
 
+it('resolves an online QQ waveform click through playback and keeps downloaded audio local', async () => {
+  const mid = '00123456789abc'
+  const filePath = 'qqmusic-track:liked/' + mid
+  const qqTicket = 'frkb-preview://qqmusic/preview-ticket'
+  const qqSong: ISongInfo = {
+    ...song,
+    icloudOrigin: undefined,
+    filePath,
+    qqMusicOrigin: { id: 'liked', mid, title: 'track' }
+  }
+  invoke.mockResolvedValue({ url: qqTicket, preview: false })
+  expect(toSafePreviewUrl(filePath)).toBe('')
+  expect(toSafePreviewUrl(qqTicket)).toBe(qqTicket)
+  expect(shouldSkipPcmWaveformPreview(qqTicket)).toBe(true)
+  expect(await resolveWaveformPreviewPlayUrl(qqSong, filePath)).toBe(qqTicket)
+  expect(invoke).toHaveBeenCalledWith('qqmusic:play', 'liked', mid)
+  invoke.mockClear()
+  expect(await resolveWaveformPreviewPlayUrl(qqSong, 'D:/music/track.flac')).toBe(
+    'D:/music/track.flac'
+  )
+  expect(invoke).not.toHaveBeenCalled()
+})
+
 it('resolves a resident iCloud song through prepare-play and rejects a raw filesystem path', async () => {
   expect(await resolveWaveformPreviewPlayUrl(song, song.filePath)).toBe(ticket)
   expect(

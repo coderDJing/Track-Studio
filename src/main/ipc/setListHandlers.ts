@@ -46,6 +46,8 @@ import {
 import type { ISongInfo } from '../../types/globals'
 import { normalizeAddedAtMs } from '../../shared/songAddedAt'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
+import { isQqPendingPath } from '@shared/qqMusic'
+import { isQqSetDownloading } from '../qqMusic/setPending'
 import { isNeteasePendingPath, parseNeteasePendingSongId } from '../../shared/netease'
 import { buildSetAnalysisSnapshot } from '../services/setAnalysisSnapshot'
 import { mergeSetSongGridAnalysis } from '../services/setSongGridAnalysis'
@@ -180,6 +182,7 @@ function createPendingSetSong(item: SetItemRecord): ISongInfo {
     durationMs?: number
   }
   const songId = parseNeteasePendingSongId(item.filePath) || String(meta.neteaseSongId || '')
+  const isQq = isQqPendingPath(item.filePath)
   const status = meta.neteasePendingStatus === 'failed' ? 'failed' : 'pending'
   const title = typeof meta.title === 'string' && meta.title.trim() ? meta.title : undefined
   return {
@@ -201,7 +204,11 @@ function createPendingSetSong(item: SetItemRecord): ISongInfo {
     neteaseSongId: songId || undefined,
     neteasePendingDownload: true,
     neteasePendingStatus: status,
-    neteasePendingError: meta.neteasePendingError
+    neteasePendingError: meta.neteasePendingError,
+    qqMusicDownloadIssue:
+      isQq && status === 'failed' ? meta.qqMusicDownloadIssue || 'failed' : undefined,
+    qqMusicDownloadActive:
+      isQq && status === 'pending' ? isQqSetDownloading(item.filePath) : undefined
   }
 }
 
@@ -754,7 +761,7 @@ export async function loadSetPlaylistSongs(
     const audioExts = store.settingConfig?.audioExt || []
     const pendingIndices = new Set<number>()
     const located = items.map((item, index) => {
-      if (isNeteasePendingPath(item.filePath)) {
+      if (isQqPendingPath(item.filePath) || isNeteasePendingPath(item.filePath)) {
         pendingIndices.add(index)
         return { item, absPath: '' }
       }

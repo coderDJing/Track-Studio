@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, onMounted, ref } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -44,6 +44,43 @@ const acoustIdStepsOpen = ref(false)
 
 const { chooseDirectory } = useDjStorageDirs(runtime, setSetting)
 
+const qqCacheSize = ref(0)
+const readQqCache = async () => {
+  qqCacheSize.value = await window.electron.ipcRenderer.invoke('qqmusic:cache-usage')
+}
+onMounted(readQqCache)
+const qqCacheLimit = computed({
+  get: () => runtime.setting.qqMusicPreviewCacheMiB ?? 32,
+  set: (value: number) => {
+    runtime.setting.qqMusicPreviewCacheMiB = value
+  }
+})
+async function changeQqCache() {
+  await setSetting('qqMusicCache')
+  await readQqCache()
+}
+async function clearQqCache() {
+  await window.electron.ipcRenderer.invoke('qqmusic:clear-cache')
+  await readQqCache()
+}
+const qqRemovePref = computed({
+  get: () => runtime.setting.qqMusicRemoveLocalFiles || 'ask',
+  set: (value: 'ask' | 'delete' | 'keep') => {
+    runtime.setting.qqMusicRemoveLocalFiles = value
+  }
+})
+const qqMusicIcon = computed({
+  get: () => runtime.setting.showQqMusicLibraryIcon !== false,
+  set: (value: boolean) => {
+    runtime.setting.showQqMusicLibraryIcon = value
+  }
+})
+const qqMusicQuality = computed({
+  get: () => runtime.setting.qqMusicQuality || 'best',
+  set: (value: 'best' | 'flac' | '320' | '128') => {
+    runtime.setting.qqMusicQuality = value
+  }
+})
 const enableExplorerContextMenuModel = computed<boolean>({
   get: () => runtime.setting.enableExplorerContextMenu === true,
   set: (value) => {
@@ -55,6 +92,64 @@ const enableExplorerContextMenuModel = computed<boolean>({
 <template>
   <SettingsPage page="integrations">
     <IcloudLibrarySettings v-if="isSettingVisible('icloudLibraryIcon')" />
+    <SettingsGroup
+      v-if="
+        isSettingVisible('qqMusicQuality') ||
+        isSettingVisible('qqMusicLibraryIcon') ||
+        isSettingVisible('qqMusicCache') ||
+        isSettingVisible('qqMusicRemoveLocalFiles')
+      "
+      title-key="qqMusic.name"
+    >
+      <BooleanSettingRow id="qqMusicLibraryIcon" control-id="setting-qq-icon">
+        <singleCheckbox
+          id="setting-qq-icon"
+          v-model="qqMusicIcon"
+          @change="setSetting('qqMusicLibraryIcon')"
+        />
+      </BooleanSettingRow>
+      <SettingRow id="qqMusicRemoveLocalFiles" inline>
+        <BaseSelect
+          v-model="qqRemovePref"
+          :options="neteaseRemovePlaylistLocalFilesOptions"
+          :aria-label="t('netease.settings.removePlaylistLocalFiles')"
+          @change="setSetting('qqMusicRemoveLocalFiles')"
+        />
+      </SettingRow>
+      <SettingRow id="qqMusicCache" inline stacked>
+        <BaseSelect
+          v-model="qqCacheLimit"
+          :options="[0, 32, 64, 128].map((value) => ({ value, label: value + ' MiB' }))"
+          :aria-label="t('netease.settings.cache')"
+          @change="changeQqCache"
+        />
+        <template #details
+          ><div class="settings-hint">
+            {{
+              t('netease.settings.cacheUsage', {
+                size: (qqCacheSize / 1048576).toFixed(1) + ' MiB'
+              })
+            }}
+          </div>
+          <button type="button" class="settings-inline-button" @click="clearQqCache">
+            {{ t('netease.settings.clearCache') }}
+          </button></template
+        >
+      </SettingRow>
+      <SettingRow id="qqMusicQuality" inline>
+        <BaseSelect
+          v-model="qqMusicQuality"
+          :options="[
+            { value: 'best', label: t('qqMusic.best') },
+            { value: 'flac', label: 'FLAC' },
+            { value: '320', label: 'MP3 · 320 kbps' },
+            { value: '128', label: 'MP3 · 128 kbps' }
+          ]"
+          :aria-label="t('qqMusic.quality')"
+          @change="setSetting('qqMusicQuality')"
+        />
+      </SettingRow>
+    </SettingsGroup>
     <SettingsGroup title-key="settings.groups.netease">
       <BooleanSettingRow
         id="neteaseLibraryIcon"

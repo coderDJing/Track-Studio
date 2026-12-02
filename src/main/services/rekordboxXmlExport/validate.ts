@@ -14,6 +14,7 @@ const SUPPORTED_SOURCE_LIBRARIES = new Set<RekordboxXmlExportSourceLibraryName>(
   'CuratedLibrary',
   'SetLibrary',
   'NeteaseLibrary',
+  'QqMusicLibrary',
   'IcloudLibrary'
 ])
 
@@ -141,6 +142,13 @@ export const validateRequestLibrary = (request: RekordboxXmlExportRequest) => {
       ok: false as const,
       code: 'MOVE_NOT_ALLOWED',
       message: 'iCloud 曲目只能复制导出，不能移动原文件。'
+    }
+  }
+  if (request.sourceLibraryName === 'QqMusicLibrary' && request.mode === 'move') {
+    return {
+      ok: false as const,
+      code: 'MOVE_NOT_ALLOWED',
+      message: 'QQ 音乐曲目只能复制导出，不能移动缓存文件。'
     }
   }
   return { ok: true as const }

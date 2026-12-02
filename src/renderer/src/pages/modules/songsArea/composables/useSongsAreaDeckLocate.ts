@@ -30,7 +30,9 @@ export function useSongsAreaDeckLocate(params: {
       if (!song?.filePath) continue
       const filePath = normalizePath(song.filePath)
       const matches = originalSongInfoArr.value.filter(
-        (item) => normalizePath(item.filePath) === filePath
+        (item) =>
+          normalizePath(item.filePath) === filePath ||
+          (!!song.qqMusicOrigin && item.qqMusicOrigin?.mid === song.qqMusicOrigin.mid)
       )
       // SET / mixtape 同文件可有多行，优先定位载入轨道时的那一条。
       const target = matches.find((item) => getRowKey(item) === getRowKey(song)) || matches[0]

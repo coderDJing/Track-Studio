@@ -20,7 +20,8 @@ const LIBRARY_NAME_TO_I18N_KEY: Record<string, string> = {
   RecordingLibrary: 'library.recordingLibrary',
   MixtapeLibrary: 'library.mixtapeLibrary',
   RecycleBin: 'recycleBin.recycleBin',
-  NeteaseLibrary: 'library.neteaseLibrary'
+  NeteaseLibrary: 'library.neteaseLibrary',
+  QqMusicLibrary: 'qqMusic.name'
 }
 type RuntimeI18nGlobal = {
   locale: string | { value: string }

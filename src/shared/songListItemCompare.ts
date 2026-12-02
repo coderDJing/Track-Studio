@@ -105,6 +105,11 @@ export function createSongListItemComparator(
     normalizeComparableText(left.title) === normalizeComparableText(right.title) &&
     normalizeComparableText(left.artist) === normalizeComparableText(right.artist) &&
     normalizeComparableText(left.album) === normalizeComparableText(right.album) &&
+    left.qqMusicOrigin?.downloaded === right.qqMusicOrigin?.downloaded &&
+    left.qqMusicOrigin?.albumMid === right.qqMusicOrigin?.albumMid &&
+    left.qqMusicOrigin?.canDownload === right.qqMusicOrigin?.canDownload &&
+    left.qqMusicDownloadIssue === right.qqMusicDownloadIssue &&
+    left.qqMusicDownloadActive === right.qqMusicDownloadActive &&
     normalizeComparableText(left.duration) === normalizeComparableText(right.duration) &&
     normalizeComparableText(left.comment) === normalizeComparableText(right.comment) &&
     normalizeComparableText(left.genre) === normalizeComparableText(right.genre) &&
@@ -233,6 +238,16 @@ export function createSongListItemComparator(
     pushIfTextDiff('title')
     pushIfTextDiff('artist')
     pushIfTextDiff('album')
+    if (
+      left.qqMusicOrigin?.downloaded !== right.qqMusicOrigin?.downloaded ||
+      left.qqMusicOrigin?.albumMid !== right.qqMusicOrigin?.albumMid ||
+      left.qqMusicOrigin?.canDownload !== right.qqMusicOrigin?.canDownload
+    )
+      fields.push('qqMusicOrigin')
+    if (left.qqMusicDownloadIssue !== right.qqMusicDownloadIssue)
+      fields.push('qqMusicDownloadIssue')
+    if (left.qqMusicDownloadActive !== right.qqMusicDownloadActive)
+      fields.push('qqMusicDownloadActive')
     pushIfTextDiff('duration')
     pushIfTextDiff('comment')
     pushIfTextDiff('genre')

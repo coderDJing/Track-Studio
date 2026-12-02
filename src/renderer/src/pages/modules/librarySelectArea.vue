@@ -2,6 +2,11 @@
 import listIconAsset from '@renderer/assets/list.svg?asset'
 import likeIconAsset from '@renderer/assets/like.svg?asset'
 import trashIconAsset from '@renderer/assets/trash.svg?asset'
+import { qqLibraryRequest, qqDropTarget, qqDragMime, isQqTarget } from '@renderer/utils/qqMusic'
+import { openStreamingLibraryMenu } from '@renderer/utils/streamingLibraryMenu'
+import qqMusicIcon from '@renderer/assets/qqMusicSidebar.svg?asset'
+import confirmDialog from '@renderer/components/confirmDialog'
+import openMusicLoginDialog from '@renderer/components/neteaseLoginDialog'
 import neteaseIconAsset from '@renderer/assets/netease.svg?asset'
 import mixtapeIconAsset from '@renderer/assets/mixtape.svg?asset'
 import setListIconAsset from '@renderer/assets/setList.svg?asset'
@@ -146,6 +151,14 @@ const baseIcons: Icon[] = [
     src: neteaseIconAsset,
     showAlt: false,
     i18nKey: 'library.neteaseLibrary'
+  },
+  {
+    name: 'QqMusicLibrary',
+    grey: qqMusicIcon,
+    white: qqMusicIcon,
+    src: qqMusicIcon,
+    showAlt: false,
+    i18nKey: 'qqMusic.name'
   }
 ]
 
@@ -156,12 +169,15 @@ const coreIconNameSet = new Set([
   'SetLibrary',
   'MixtapeLibrary',
   'RecycleBin',
-  'NeteaseLibrary'
+  'NeteaseLibrary',
+  'QqMusicLibrary'
 ])
 const runtime = useRuntimeStore()
 const coreIconArr = computed(() =>
   iconArr.value.filter((item) => {
     if (!coreIconNameSet.has(item.name)) return false
+    if (item.name === 'QqMusicLibrary' && runtime.setting.showQqMusicLibraryIcon === false)
+      return false
     if (item.name === 'NeteaseLibrary' && !isNeteaseLibraryIconVisible(runtime.setting)) {
       return false
     }
@@ -309,7 +325,25 @@ const activateNeteaseLibrary = async () => {
   }
 }
 
+let enteringQq = false
+const activateQq = async (item: Icon) => {
+  if (enteringQq) return
+  enteringQq = true
+  try {
+    const status = await window.electron.ipcRenderer.invoke('qqmusic:status')
+    if (status.loggedIn || status.downloaded || (await openMusicLoginDialog('qqmusic')))
+      selectLibraryIcon(item)
+  } catch (error) {
+    await confirmDialog({ title: t('qqMusic.name'), content: [String(error)], confirmShow: false })
+  } finally {
+    enteringQq = false
+  }
+}
 const clickIcon = (item: Icon) => {
+  if (item.name === 'QqMusicLibrary') {
+    void activateQq(item)
+    return
+  }
   if (item.name === 'RecycleBin') {
     scheduleRecycleBinTrackCountRefresh()
   }
@@ -374,6 +408,8 @@ const activePlaybackSongListUUIDs = computed(() => resolveActivePlaybackSongList
 const isPlayingLibraryIcon = (item: Icon) => {
   const playingUuids = activePlaybackSongListUUIDs.value
   if (playingUuids.length === 0) return false
+  if (item.name === 'QqMusicLibrary')
+    return playingUuids.some((uuid) => uuid.startsWith('qqmusic:pl:'))
   if (item.name === 'ExternalPlaylist') return playingUuids.includes(EXTERNAL_PLAYLIST_UUID)
   if (item.name === 'RecycleBin') return playingUuids.includes(RECYCLE_BIN_UUID)
   if (item.name === 'RecordingLibrary') return playingUuids.includes(RECORDING_LIBRARY_UUID)
@@ -387,7 +423,44 @@ const findLibraryNode = (libraryName: string): IDir | undefined => {
   return runtime.libraryTree.children?.find((item: IDir) => item.dirName === libraryName)
 }
 
-const { handleIconContextmenu } = useLibraryBatchActions({ runtime, findLibraryNode })
+const { handleIconContextmenu: handleLocalIconContextmenu } = useLibraryBatchActions({
+  runtime,
+  findLibraryNode
+})
+async function handleIconContextmenu(event: MouseEvent, item: Icon) {
+  if (item.name !== 'QqMusicLibrary') return handleLocalIconContextmenu(event, item)
+  try {
+    const status = await window.electron.ipcRenderer.invoke('qqmusic:status')
+    const action = await openStreamingLibraryMenu(event, {
+      loggedIn: status.loggedIn,
+      loginLabel: 'qqMusic.login',
+      includeHideIcon: true
+    })
+    if (!action) return
+    if (action === 'hide') {
+      const answer = await confirmDialog({
+        title: t('netease.hideLibraryIcon'),
+        content: [t('qqMusic.hideIconConfirm')], confirmText: t('netease.hideLibraryIcon'),
+        confirmShow: true
+      })
+      if (answer !== 'confirm') return
+      runtime.setting.showQqMusicLibraryIcon = false
+      await window.electron.ipcRenderer.invoke(
+        'setSetting',
+        JSON.parse(JSON.stringify(runtime.setting))
+      )
+      return
+    }
+    selectLibraryIcon(item)
+    qqLibraryRequest.value = { action }
+  } catch (error) {
+    await confirmDialog({
+      title: t('qqMusic.name'),
+      content: [String(error)],
+      confirmShow: false
+    })
+  }
+}
 
 const {
   pioneerDriveGroups,
@@ -519,7 +592,7 @@ onUnmounted(() => {
 
 const libraryHandleClick = (item: Icon) => {
   // 网易云未登录时不能先切面板；选中由 activateNeteaseLibrary 在登录成功后写入。
-  if (item.name === 'NeteaseLibrary') return
+  if (item.name === 'NeteaseLibrary' || item.name === 'QqMusicLibrary') return
   emit('librarySelectedChange', item)
 }
 
@@ -537,7 +610,12 @@ const isMixtapeSourceSongDrag = () => {
 
 // 拖拽时的库切换逻辑
 const iconDragEnter = (event: DragEvent, item: Icon) => {
+  if (event.dataTransfer?.types.includes(qqDragMime)) {
+    qqDropTarget.value = isQqTarget(item.name) ? item.name : ''
+    return
+  }
   // 检查是否是歌曲拖拽
+  if (item.name === 'QqMusicLibrary') return
   const isSongDrag = event.dataTransfer?.types?.includes('application/x-song-drag')
   if (!isSongDrag || item.name === selectedIcon.value.name) return
   // Mixtape 自动录制歌单来源仅允许在 Mixtape 自动录制库内投放，不应悬浮切换到其他库
@@ -638,6 +716,13 @@ onUnmounted(() => {
   emitter.off(RECORDING_LIBRARY_CHANGED_EVENT, handleRecordingLibraryChanged)
 })
 
+watch(
+  () => runtime.setting.showQqMusicLibraryIcon,
+  (visible) => {
+    if (visible === false && runtime.libraryAreaSelected === 'QqMusicLibrary')
+      runtime.libraryAreaSelected = 'FilterLibrary'
+  }
+)
 watch(
   () => runtime.setting.showNeteaseLibraryIcon,
   (visible) => {

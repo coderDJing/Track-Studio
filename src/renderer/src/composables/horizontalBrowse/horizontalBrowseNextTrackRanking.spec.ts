@@ -45,6 +45,17 @@ describe('next-track recommendation ranking', () => {
     expect(collect(track('ref', { bpm: 107 }), [song])).toHaveLength(0)
   })
 
+  it('only recommends the playable local version of a QQ track', () => {
+    const local = track('local')
+    const rows = [
+      'qqmusic-track:liked/00123456789abc',
+      'frkb-preview://qqmusic/preview-ticket',
+      'qqmusic-pending:liked:00123456789abc'
+    ].map((filePath) => track('online', { filePath }))
+    expect(collect(track('reference'), [...rows, local]).map((match) => match.song)).toEqual([
+      local
+    ])
+  })
   it('keeps playable compatible rows and recognizes double time', () => {
     const ref = track('reference')
     const half = track('half', { bpm: 64, key: '9A' })

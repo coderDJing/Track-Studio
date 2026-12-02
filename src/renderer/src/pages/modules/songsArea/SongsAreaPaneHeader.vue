@@ -18,6 +18,7 @@ const props = defineProps<{
   title: string | string[]
   showEmptyRecycleBinButton: boolean
   pane: SongsAreaPaneKey
+  virtualPlaylistUuid?: string
   /** 「查看已下载」的合计文案（共 N 首 · 12.3GB）；空串表示不显示 */
   neteaseSummaryText?: string
   /** 已不在任何歌单的缓存数量；0 表示没有可清理的 */
@@ -27,7 +28,9 @@ const searchQuery = defineModel<string>('searchQuery', { required: true })
 const compatibleKeyOnly = defineModel<boolean>('compatibleKeyOnly', { required: true })
 const runtime = useRuntimeStore()
 const paneState = computed(() => runtime.songsAreaPanels.panes[props.pane])
+const playlistUuid = computed(() => props.virtualPlaylistUuid ?? paneState.value.songListUUID)
 const historySource = computed<PioneerUsbHistorySource | null>(() => {
+  if (props.virtualPlaylistUuid !== undefined) return null
   const browser = paneState.value.djPlaylist?.browser
   if (!browser || browser.selectedSourceKind !== 'usb') return null
   const { selectedLibraryType, selectedPlaylistId, selectedSourceRootPath } = browser
@@ -46,7 +49,7 @@ const historySource = computed<PioneerUsbHistorySource | null>(() => {
     sourceName: browser.selectedSourceName
   }
 })
-const playlistNode = computed(() => libraryUtils.getLibraryTreeByUUID(paneState.value.songListUUID))
+const playlistNode = computed(() => libraryUtils.getLibraryTreeByUUID(playlistUuid.value))
 const harmonicReferenceKey = useHarmonicReferenceKey(runtime)
 const hasHarmonicReference = computed(() =>
   isHarmonicMixCompatible(harmonicReferenceKey.value, harmonicReferenceKey.value)

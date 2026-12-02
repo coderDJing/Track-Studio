@@ -7,6 +7,7 @@ import {
   type CoverDisplayWorkerResult
 } from './coverDisplayWorkerClient'
 import { resolveCoverPathIdentity } from './coverPathIdentity'
+import { qqCoverPath } from '@shared/qqMusic'
 
 interface UseCoverThumbnailsOptions {
   songs: Ref<ISongInfo[] | undefined>
@@ -335,7 +336,7 @@ export function useCoverThumbnails({
               )) as CoverThumbResponse | null)
             : ((await window.electron.ipcRenderer.invoke(
                 'getSongCoverThumb',
-                requestFilePath,
+                qqCoverPath(taskSong?.qqMusicOrigin) || requestFilePath,
                 48,
                 resolveRootDir(),
                 { clientKey, generation: taskGeneration, priority: runningPriority }

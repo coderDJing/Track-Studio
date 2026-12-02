@@ -30,7 +30,8 @@ export const pickNeteaseOutputDir = async (): Promise<string | null> => {
 
 export const startNeteaseAudioConvert = async (
   songs: ISongInfo[],
-  allowedSourceExts: string[]
+  allowedSourceExts: string[],
+  prepareTracks = mapNeteaseSongsToLocalFiles
 ): Promise<void> => {
   const list = Array.isArray(songs) ? songs : []
   if (list.length === 0) return
@@ -54,7 +55,7 @@ export const startNeteaseAudioConvert = async (
   })) as AudioConvertDialogResult
   if (dialogResult === 'cancel' || 'files' in dialogResult) return
   if (dialogResult.strategy !== 'new_file' || !String(dialogResult.outputDir || '').trim()) return
-  const mapped = await mapNeteaseSongsToLocalFiles(list)
+  const mapped = await prepareTracks(list)
   if (mapped.length === 0) return
   await window.electron.ipcRenderer.invoke('audio:convert:start', {
     files: mapped.map((song) => song.filePath).filter((filePath) => Boolean(filePath)),
@@ -66,12 +67,15 @@ export const startNeteaseAudioConvert = async (
   })
 }
 
-export const startNeteaseBpmFix = async (songs: ISongInfo[]): Promise<void> => {
+export const startNeteaseBpmFix = async (
+  songs: ISongInfo[],
+  prepareTracks = mapNeteaseSongsToLocalFiles
+): Promise<void> => {
   const list = Array.isArray(songs) ? songs : []
   if (list.length === 0) return
   const outputDir = await pickNeteaseOutputDir()
   if (!outputDir) return
-  const mapped = await mapNeteaseSongsToLocalFiles(list)
+  const mapped = await prepareTracks(list)
   const filePaths = mapped.map((song) => song.filePath).filter((filePath) => Boolean(filePath))
   if (filePaths.length === 0) return
   await startBpmFix({
@@ -82,7 +86,7 @@ export const startNeteaseBpmFix = async (songs: ISongInfo[]): Promise<void> => {
   })
 }
 
-export const exportNeteaseTracksToRekordboxXml = async (options: {
+export const exportStreamingTracksToRekordboxXml = async (options: {
   tracks: ISongInfo[]
   songListUUID: string
   playlistName?: string
@@ -91,7 +95,7 @@ export const exportNeteaseTracksToRekordboxXml = async (options: {
   if (tracks.length === 0) return
   await openRekordboxXmlExportForSelectedTracks({
     tracks,
-    sourceLibraryName: 'NeteaseLibrary',
+    sourceLibraryName: tracks.some((song) => song.setItemId) ? 'SetLibrary' : 'NeteaseLibrary',
     songListUUID: options.songListUUID,
     playlistName: options.playlistName,
     lockMode: 'copy',

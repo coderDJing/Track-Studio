@@ -1,3 +1,4 @@
+import { isQqPendingPath } from '@shared/qqMusic'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo } from '../../../../../../types/globals'
 import { isNeteasePendingPath, isNeteasePreviewUrl } from '@shared/netease'
@@ -9,7 +10,7 @@ import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/ex
 import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { mapNeteaseSongsToLocalFiles } from '@renderer/utils/neteaseLocalFiles'
-import { exportNeteaseTracksToRekordboxXml } from '@renderer/utils/neteaseLocalActions'
+import { exportStreamingTracksToRekordboxXml } from '@renderer/utils/neteaseLocalActions'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
 
@@ -101,7 +102,7 @@ async function exportToDirectory(ctx: ExportContext) {
 
   const streamOnlyExport = songsToExportObjects.some(
     (item) =>
-      isNeteasePreviewUrl(item.filePath) ||
+      isQqPendingPath(item.filePath) || isNeteasePreviewUrl(item.filePath) ||
       isNeteasePendingPath(item.filePath) ||
       Boolean(item.neteasePendingDownload)
   )
@@ -163,7 +164,7 @@ async function exportToXml(ctx: ExportContext) {
     return null
   }
   if (!sourceLibraryName) {
-    await exportNeteaseTracksToRekordboxXml({
+    await exportStreamingTracksToRekordboxXml({
       tracks: selectedSongs,
       songListUUID: songsAreaState.songListUUID
     })

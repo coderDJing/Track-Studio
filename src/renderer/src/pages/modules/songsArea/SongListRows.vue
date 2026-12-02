@@ -36,6 +36,8 @@ import { createTouchLongPressDrag } from '@renderer/utils/touchLongPressDrag'
 import { createInternalMouseDrag } from '@renderer/utils/internalMouseDrag'
 import { getBottomDropPad } from './SongListRows/dropPadGeometry'
 import { getNeteaseDownloadStatus } from '@renderer/utils/neteaseDownloadStatus'
+import { isQqPendingPath } from '@shared/qqMusic'
+import QqMusicDownloadStatus from '../QqMusicDownloadStatus.vue'
 
 const gridReviewNotice = vRef<InstanceType<typeof GridReviewNotice>>()
 const props = defineProps({
@@ -900,21 +902,23 @@ const importBadgeColumn = computed(() =>
                   class="cell-title cell-netease-status"
                   :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
                 >
-                  <span
-                    v-if="getNeteaseDownloadStatus(item.song) === 'downloaded'"
-                    class="netease-downloaded-badge"
-                    >{{ t('netease.downloadedBadge') }}</span
-                  >
-                  <span
-                    v-else-if="getNeteaseDownloadStatus(item.song) === 'pending'"
-                    class="netease-pending-badge"
-                    >{{ t('netease.setPendingBadge') }}</span
-                  >
-                  <span
-                    v-else-if="getNeteaseDownloadStatus(item.song) === 'failed'"
-                    class="netease-pending-badge netease-pending-badge--failed"
-                    >{{ t('netease.setPendingFailedBadge') }}</span
-                  >
+                  <slot name="cell-neteaseDownloadStatus" :song="item.song">
+                    <span
+                      v-if="getNeteaseDownloadStatus(item.song) === 'downloaded'"
+                      class="netease-downloaded-badge"
+                      >{{ t('netease.downloadedBadge') }}</span
+                    >
+                    <span
+                      v-else-if="getNeteaseDownloadStatus(item.song) === 'pending'"
+                      class="netease-pending-badge"
+                      >{{ t('netease.setPendingBadge') }}</span
+                    >
+                    <span
+                      v-else-if="getNeteaseDownloadStatus(item.song) === 'failed'"
+                      class="netease-pending-badge netease-pending-badge--failed"
+                      >{{ t('netease.setPendingFailedBadge') }}</span
+                    >
+                  </slot>
                 </div>
                 <div
                   v-else
@@ -922,7 +926,9 @@ const importBadgeColumn = computed(() =>
                   class="cell-title"
                   :class="{
                     'cell-title--curated-artist-hit': isCuratedArtistHit(item.song, col.key),
-                    'cell-title--harmonic-match': isHarmonicKeyMatch(item.song, col.key)
+                    'cell-title--harmonic-match': isHarmonicKeyMatch(item.song, col.key),
+                    'cell-title--qq-pending':
+                      col.key === 'title' && isQqPendingPath(item.song.filePath)
                   }"
                   :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
                   :data-key="getCellKey(item.song, col.key)"
@@ -940,6 +946,14 @@ const importBadgeColumn = computed(() =>
                       v-else
                       :value="getCellValue(item.song, col.key)"
                       :query="props.searchQuery"
+                    />
+                    <QqMusicDownloadStatus
+                      v-if="col.key === 'title' && isQqPendingPath(item.song.filePath)"
+                      class="qq-set-download-state"
+                      :status="
+                        item.song.qqMusicDownloadIssue ||
+                        (item.song.qqMusicDownloadActive ? 'pending' : 'queued')
+                      "
                     />
                     <span
                       v-if="

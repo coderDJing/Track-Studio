@@ -53,6 +53,14 @@ describe('browser main player analysis gate', () => {
     expect(buildMainPlayerPlayingAnalysisPayload('', createRuntime('browser'))).toBeNull()
   })
 
+  it.each([
+    'qqmusic-track:liked/00123456789abc',
+    'qqmusic-pending:liked:00123456789abc',
+    'frkb-preview://qqmusic/test'
+  ])('keeps QQ non-file path %s out of local analysis', (path) => {
+    expect(buildMainPlayerPlayingAnalysisPayload(path, createRuntime('horizontal'))).toBeNull()
+  })
+
   it('does not enqueue NetEase preview or pending placeholder paths', () => {
     expect(
       buildMainPlayerPlayingAnalysisPayload('frkb-preview://?netease=123456', createRuntime('edit'))

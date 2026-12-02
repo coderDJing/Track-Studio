@@ -22,9 +22,11 @@ const fixture = vi.hoisted(() => ({
 }))
 vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => fixture.runtime }))
 vi.mock('@renderer/utils/libraryUtils', () => ({ default: { getLibraryTreeByUUID: () => null } }))
-vi.mock('@renderer/utils/manualKeyAnalysis', () => ({
-  collectMissingAnalysisFilesFromSongs: () => []
-}))
+vi.mock('@renderer/utils/manualKeyAnalysis', async () => {
+  const { collectMissingAnalysisFilesFromSongs } =
+    await import('@renderer/utils/manualKeyAnalysisCompleteness')
+  return { collectMissingAnalysisFilesFromSongs }
+})
 vi.mock('@renderer/components/bubbleBoxTrigger.vue', () => ({
   default: defineComponent({
     props: { tag: { type: String, default: 'span' }, title: String },
@@ -119,6 +121,25 @@ it('uses the same compact duration format for ordinary lists and does not invent
     for (const key of leaked) expect(en).not.toContain(key)
   } finally {
     view.unmount()
+  }
+})
+
+it('counts only local files in a QQ playlist with online tracks', async () => {
+  const previous = fixture.runtime.songsArea
+  fixture.runtime.songsArea = {
+    songListUUID: 'qqmusic:pl:liked',
+    songInfoArr: [
+      { filePath: 'qqmusic-track:liked/00123456789abc', duration: '0:04' },
+      { filePath: 'D:/fixture/00123456789abd.flac', duration: '0:04' }
+    ],
+    selectedSongFilePath: []
+  }
+  const view = await mountFooter()
+  try {
+    expect(view.text()).toContain('1 首待分析')
+  } finally {
+    view.unmount()
+    fixture.runtime.songsArea = previous
   }
 })
 

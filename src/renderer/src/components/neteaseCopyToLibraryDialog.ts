@@ -18,6 +18,7 @@ export type NeteaseCopyToLibraryDialogResult = {
  */
 export default (options: {
   libraryName: 'FilterLibrary' | 'CuratedLibrary'
+  source?: 'netease' | 'qqmusic'
   canRemoveFromPlaylist: boolean
 }): Promise<NeteaseCopyToLibraryDialogResult | null> =>
   new Promise((resolve) => {
@@ -30,6 +31,7 @@ export default (options: {
     }
     const vnode = createVNode(ImportTracksDialogBase, {
       mode: 'neteaseCopy',
+      copySource: options.source || 'netease',
       libraryName: options.libraryName,
       canRemoveFromPlaylist: options.canRemoveFromPlaylist,
       actionMode: 'copy',

@@ -17,6 +17,7 @@ import { getCoreFsDirName } from '../coreLibraries'
 import { resolveCanonicalSongBeatGridV2 } from '../../shared/songAnalysisCompleteness'
 import type { TrackReanalysisPlan } from '../../shared/trackReanalysisSelection'
 import type { CacheFileStat } from './trackCacheTransfer'
+import { getQqDownloadRoot } from '../qqMusic/downloadPath'
 
 export {
   transferTrackCaches,
@@ -53,6 +54,7 @@ const isCacheStatMatch = (
 function fixedSongCacheRoots(rootDir: string): string[] {
   const lib = path.join(rootDir, 'library')
   return [
+    getQqDownloadRoot(rootDir),
     path.join(lib, getCoreFsDirName('RecycleBin')),
     path.join(lib, getCoreFsDirName('RecordingLibrary')),
     path.join(lib, getCoreFsDirName('SetLibrary'), SET_CUSTODY_DIR_NAME),

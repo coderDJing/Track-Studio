@@ -143,36 +143,48 @@ export const withoutRecordingAnalysisMenus = (groups: IMenu[][]): IMenu[][] =>
 export const createNeteaseStreamMenuArr = (
   downloaded: boolean,
   options?: { canRemoveFromPlaylist?: boolean }
-): IMenu[][] => {
-  const localActions: IMenu[] = downloaded
-    ? [{ menuName: 'netease.removeLocalFile' }]
-    : [{ menuName: 'netease.downloadToLocal' }]
-  return [
-    [{ menuName: 'tracks.exportTracks' }],
-    [
-      { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
-      { menuName: 'rekordboxXmlExport.menuExportSelectedTracks' },
-      { menuName: 'library.writeToSeratoPlaylist' },
-      { menuName: 'library.writeToTraktorPlaylist' },
-      { menuName: 'library.writeToEngineDjPlaylist' }
-    ],
-    [
-      ...createFilterCuratedTransferMenus('copy'),
-      { menuName: 'library.addToSet' },
-      { menuName: 'library.addToMixtape' }
-    ],
-    localActions,
-    ...(options?.canRemoveFromPlaylist
-      ? [[{ menuName: 'netease.removeFromPlaylist', shortcutKey: 'Delete' }]]
-      : []),
-    ...(downloaded ? [[{ menuName: 'tracks.showInFileExplorer' }]] : []),
-    createMusicSearchMenuItems(),
-    [{ menuName: 'similarTracks.menu' }],
-    [{ menuName: 'tracks.convertFormat' }],
-    ...(downloaded ? [[{ menuName: 'tracks.clearTrackCache' }]] : []),
-    [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
-  ]
-}
+): IMenu[][] =>
+  createStreamingTrackMenuArr({
+    downloadAction: downloaded ? undefined : 'netease.downloadToLocal',
+    removeLocal: downloaded,
+    removeFromPlaylist: options?.canRemoveFromPlaylist,
+    reveal: downloaded
+  })
+
+export const createStreamingTrackMenuArr = (options: {
+  downloadAction?: 'netease.downloadToLocal' | 'qqMusic.download'
+  removeLocal: boolean
+  removeLocalShortcut?: string
+  removeFromPlaylist?: boolean
+  reveal: boolean
+}): IMenu[][] => [
+  [{ menuName: 'tracks.exportTracks' }],
+  [
+    { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
+    { menuName: 'rekordboxXmlExport.menuExportSelectedTracks' },
+    { menuName: 'library.writeToSeratoPlaylist' },
+    { menuName: 'library.writeToTraktorPlaylist' },
+    { menuName: 'library.writeToEngineDjPlaylist' }
+  ],
+  [
+    ...createFilterCuratedTransferMenus('copy'),
+    { menuName: 'library.addToSet' },
+    { menuName: 'library.addToMixtape' }
+  ],
+  ...(options.downloadAction ? [[{ menuName: options.downloadAction }]] : []),
+  ...(options.removeLocal
+    ? [[{ menuName: 'netease.removeLocalFile', shortcutKey: options.removeLocalShortcut }]]
+    : []),
+  ...(options.removeFromPlaylist
+    ? [[{ menuName: 'netease.removeFromPlaylist', shortcutKey: 'Delete' }]]
+    : []),
+  ...(options.reveal ? [[{ menuName: 'tracks.showInFileExplorer' }]] : []),
+  createMusicSearchMenuItems(),
+  [{ menuName: 'similarTracks.menu' }],
+  [{ menuName: 'tracks.convertFormat' }],
+  ...(options.removeLocal ? [[{ menuName: 'tracks.clearTrackCache' }]] : []),
+  [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
+]
 
 /**
  * SET 里还在待下载（或仍是预览地址）的一行。

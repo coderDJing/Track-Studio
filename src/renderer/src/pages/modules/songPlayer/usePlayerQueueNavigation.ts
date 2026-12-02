@@ -1,4 +1,11 @@
 import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
+import { prepareQqTrack } from '@renderer/utils/qqMusic'
+import { beginQqPlaybackRequest } from '@renderer/utils/qqMusicCatalogView'
+import {
+  fulfillNeteasePendingSetSong,
+  isNeteasePendingSetSong
+} from '@renderer/utils/neteaseLocalFiles'
+import emitter from '@renderer/utils/mitt'
 import { prepareCloudTransition } from '@renderer/utils/icloudPlayback'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
@@ -18,13 +25,6 @@ export function usePlayerQueueNavigation({
   isInternalSongChange: Ref<boolean>
   requestLoadSong: (path: string) => void
 }) {
-  const adjacentSong = (direction: 1 | -1) =>
-    adjacentPlayableSong(
-      runtime.playingData.playingSongListData,
-      runtime.playingData.playingSong,
-      direction
-    )
-
   const fastForward = () => {
     const player = audioPlayer.value
     if (!player) return
@@ -45,8 +45,10 @@ export function usePlayerQueueNavigation({
     const epsilon = 0.01
 
     if (targetTime >= endTime - epsilon) {
-      if (runtime.setting.autoPlayNextSong && adjacentSong(1)) {
-        void nextSong()
+      if (runtime.setting.autoPlayNextSong && findAdjacentSong(1)) {
+        runtime.playerReady = false
+        runtime.isSwitchingSong = true
+        nextSong()
       } else {
         player.seek(endTime, true)
         player.pause()
@@ -61,9 +63,57 @@ export function usePlayerQueueNavigation({
     audioPlayer.value?.skip(runtime.setting.fastBackwardTime, true)
   }
 
+  const findAdjacentSong = (direction: 1 | -1) => adjacentPlayableSong(runtime.playingData.playingSongListData, runtime.playingData.playingSong, direction)
+
+  let pendingStreamingStep = false
   let transitionEpoch = 0
-  async function transition(candidate: ISongInfo) {
-    const version = ++transitionEpoch
+  async function transition(candidate: ISongInfo, version: number) {
+    const before = runtime.playingData.playingSong
+    const list = runtime.playingData.playingSongListUUID
+    const current = () =>
+      version === transitionEpoch &&
+      runtime.playingData.playingSong === before &&
+      runtime.playingData.playingSongListUUID === list
+    const finishWithoutSwitching = () => {
+      if (!current()) return
+      runtime.playerReady = true
+      runtime.isSwitchingSong = false
+    }
+    if (candidate.qqMusicOrigin || isNeteasePendingSetSong(candidate)) {
+      pendingStreamingStep = true
+      const latest = beginQqPlaybackRequest()
+      const { qqMusicOrigin, setItemId } = candidate
+      try {
+        const ready = qqMusicOrigin
+          ? await prepareQqTrack(candidate)
+          : await fulfillNeteasePendingSetSong(candidate)
+        if (!current()) return
+        const rows = runtime.playingData.playingSongListData
+        const index = rows.findIndex((row) => {
+          if (setItemId) return row.setItemId === setItemId
+          if (qqMusicOrigin) return row.qqMusicOrigin?.mid === qqMusicOrigin.mid
+          return sameRendererFilePath(row.filePath, candidate.filePath)
+        })
+        if (!latest() || !ready || index < 0) {
+          finishWithoutSwitching()
+          return
+        }
+        candidate = qqMusicOrigin
+          ? { ...rows[index], filePath: ready.filePath, title: ready.title }
+          : ready
+        rows.splice(index, 1, candidate)
+      } catch (error) {
+        if (current() && latest()) {
+          emitter.emit('songsArea/clipboardHint', {
+            message: error instanceof Error ? error.message : String(error)
+          })
+        }
+        finishWithoutSwitching()
+        return
+      } finally {
+        if (version === transitionEpoch) pendingStreamingStep = false
+      }
+    }
     if (candidate.icloudOrigin) {
       const { playingSong, playingSongListUUID } = runtime.playingData
       const ready = await prepareCloudTransition(runtime, candidate)
@@ -90,6 +140,11 @@ export function usePlayerQueueNavigation({
   }
   let stopWaiting: (() => void) | undefined
   const cancelPendingNavigation = () => {
+    if (pendingStreamingStep) {
+      pendingStreamingStep = false
+      runtime.playerReady = true
+      runtime.isSwitchingSong = false
+    }
     transitionEpoch++
     stopWaiting?.()
     stopWaiting = undefined
@@ -98,16 +153,16 @@ export function usePlayerQueueNavigation({
 
   const navigate = async (direction: 1 | -1) => {
     cancelPendingNavigation()
-    const candidate = adjacentSong(direction)
-    if (candidate) await transition(candidate)
+    const candidate = findAdjacentSong(direction)
+    if (candidate) await transition(candidate, transitionEpoch)
   }
   const nextSong = () => navigate(1)
   const previousSong = () => navigate(-1)
 
   const autoAdvance = () => {
     cancelPendingNavigation()
-    const candidate = adjacentSong(1)
-    if (candidate) return transition(candidate)
+    const candidate = findAdjacentSong(1)
+    if (candidate) return transition(candidate, transitionEpoch)
     const { playingSong, playingSongListUUID } = runtime.playingData
     if (
       !playingSong ||
@@ -123,7 +178,7 @@ export function usePlayerQueueNavigation({
         runtime.playingData.playingSong?.filePath,
         runtime.setting.autoPlayNextSong,
         externalScanStatus.value,
-        adjacentSong(1),
+        findAdjacentSong(1),
         audioPlayer.value?.playingState.value
       ],
       () => {
@@ -136,9 +191,9 @@ export function usePlayerQueueNavigation({
           cancelPendingNavigation()
           return
         }
-        const next = adjacentSong(1)
+        const next = findAdjacentSong(1)
         if (next || !externalScanStatus.value?.pending) cancelPendingNavigation()
-        if (next) void transition(next)
+        if (next) void transition(next, transitionEpoch)
       }
     )
   }

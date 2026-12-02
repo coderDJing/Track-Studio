@@ -97,6 +97,7 @@ const parseMenuPayload = (value: unknown): MiniPlayerOverlayMenuPayload | null =
   return {
     isAudition: value.isAudition === true,
     isReadOnly: !!value.isReadOnly,
+    canDeleteLocalDownload: value.canDeleteLocalDownload === true,
     filePath: String(value.filePath || ''),
     canDeleteAllAbove: !!value.canDeleteAllAbove
   }

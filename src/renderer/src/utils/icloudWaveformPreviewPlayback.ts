@@ -1,5 +1,6 @@
 import type { ISongInfo } from 'src/types/globals'
 import { isIcloudPlaybackUrl } from '@shared/icloudLibrary'
+import { isQqOnlineTrackPath, isQqPendingPath, isQqVirtualTrackPath } from '@shared/qqMusic'
 import { isIcloudWaveformPath } from './icloudWaveformPreview'
 import { prepareCloudPlayback } from './icloudPlayback'
 
@@ -17,7 +18,13 @@ export function toSafePreviewUrl(filePath: string) {
     if (raw.startsWith('frkb-preview://icloud/') && !isIcloudPlaybackUrl(raw)) return ''
     return raw
   }
-  if (isIcloudWaveformPath(raw) || raw.startsWith('icloud-song:')) return ''
+  if (
+    isIcloudWaveformPath(raw) ||
+    raw.startsWith('icloud-song:') ||
+    isQqOnlineTrackPath(raw) ||
+    isQqPendingPath(raw)
+  )
+    return ''
   return `frkb-preview://local/?path=${encodeURIComponent(raw)}`
 }
 
@@ -27,7 +34,8 @@ export function shouldSkipPcmWaveformPreview(filePath: string) {
     raw.startsWith('blob:') ||
     isIcloudPlaybackUrl(raw) ||
     isIcloudWaveformPath(raw) ||
-    raw.startsWith('icloud-song:')
+    raw.startsWith('icloud-song:') ||
+    isQqVirtualTrackPath(raw)
   )
 }
 
@@ -39,6 +47,11 @@ export async function resolveWaveformPreviewPlayUrl(
 ): Promise<string | null> {
   const path = (filePath || song?.filePath || '').trim()
   if (!path) return null
+  if (isQqOnlineTrackPath(path)) {
+    if (!song?.qqMusicOrigin) return null
+    const { prepareQqTrack } = await import('./qqMusic')
+    return (await prepareQqTrack(song)).filePath || null
+  }
   if (isIcloudPlaybackUrl(path)) return path
   if (!isIcloudWaveformPreviewSource(song, path)) return path
   if (!song?.icloudOrigin) return null

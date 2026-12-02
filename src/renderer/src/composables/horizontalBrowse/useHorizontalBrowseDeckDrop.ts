@@ -5,6 +5,7 @@ import { buildHorizontalBrowseSongSnapshot } from '@renderer/composables/horizon
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import type { HorizontalBrowseDeckSongSourceOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSourceState'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { qqDeckDrag, qqDragMime } from '@renderer/utils/qqMusic'
 
 type DeckKey = HorizontalBrowseDeckKey
 
@@ -41,8 +42,9 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
     }
   }
 
+  const isQqDrag = (event: DragEvent) => event.dataTransfer?.types.includes(qqDragMime)
   const isSongDrag = (event: DragEvent) =>
-    Boolean(event.dataTransfer?.types?.includes('application/x-song-drag'))
+    isQqDrag(event) || event.dataTransfer?.types.includes('application/x-song-drag')
 
   const resolveDraggedSong = () => {
     const externalSong = runtime.externalLibraryDrag?.selected[0]
@@ -96,6 +98,12 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
 
   const handleRegionDrop = (regionId: number, event: DragEvent) => {
     if (!isSongDrag(event)) return
+    if (isQqDrag(event)) {
+      const source = qqDeckDrag.value
+      resetRegionDragState()
+      if (source) void params.assignSongToDeck(resolveDeckByRegion(regionId), source.song, source)
+      return
+    }
     const song = resolveDraggedSong()
     const sourceSongListUUID = String(runtime.dragSourceSongListUUID || '').trim()
     const sourceSongListData =

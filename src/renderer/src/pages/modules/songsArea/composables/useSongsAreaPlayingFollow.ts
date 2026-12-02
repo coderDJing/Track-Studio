@@ -15,6 +15,7 @@ export function useSongsAreaPlayingFollow(params: {
   getRowKey: (song: ISongInfo) => string
   scrollToIndex: (index: number) => void
   scrollToIndexIfNeeded: (index: number) => void
+  resolvePlayingRowKeys?: (song: ISongInfo | null | undefined) => string[]
 }) {
   const { runtime, songsAreaState, viewState, getRowKey, scrollToIndex, scrollToIndexIfNeeded } =
     params
@@ -27,7 +28,9 @@ export function useSongsAreaPlayingFollow(params: {
   const playingRowLookup = computed(() =>
     createSongRowPlaybackLookup(songsAreaState.songInfoArr, getRowKey, normalizePath)
   )
-  const resolvePlayingRowKeys = (song: ISongInfo | null | undefined) => playingRowLookup.value(song)
+  const resolvePlayingRowKeys =
+    params.resolvePlayingRowKeys ??
+    ((song: ISongInfo | null | undefined) => playingRowLookup.value(song))
   const playingSongFilePathForRows = computed(
     () => resolvePlayingRowKeys(runtime.playingData.playingSong)[0]
   )

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSongsAreaDefaultColumns,
   normalizeSongColumns,
+  resolveSongsAreaColumnMode,
   songColumnStorageKey
 } from './songColumnStorage'
 
@@ -23,6 +24,12 @@ it('adds My Tags beside the title in an older local layout and remembers an expl
 })
 
 describe('netease library default columns', () => {
+  it('uses the same column mode for QQ Music and NetEase playlists', () => {
+    expect(resolveSongsAreaColumnMode('qqmusic:pl:liked', 'songList')).toBe(
+      resolveSongsAreaColumnMode('netease:pl:1', 'songList')
+    )
+  })
+
   it('uses a slim default set and keeps other columns available but hidden', () => {
     const columns = buildSongsAreaDefaultColumns('netease')
     expect(visibleKeys('netease')).toEqual([

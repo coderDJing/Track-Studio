@@ -6,8 +6,10 @@ import { IMenu } from 'src/types/globals'
 interface IArgs {
   menuArr: IMenu[][]
   clickEvent: MouseEvent
+  isValid?: () => boolean
 }
-export default ({ menuArr, clickEvent }: IArgs): Promise<IMenu | 'cancel'> => {
+export default ({ menuArr, clickEvent, isValid }: IArgs): Promise<IMenu | 'cancel'> => {
+  if (isValid && !isValid()) return Promise.resolve('cancel')
   return new Promise((resolve, _reject) => {
     const div = document.createElement('div')
     document.body.appendChild(div)
@@ -15,7 +17,7 @@ export default ({ menuArr, clickEvent }: IArgs): Promise<IMenu | 'cancel'> => {
     const confirmCallback = (item: IMenu) => {
       render(null, div)
       div.remove()
-      resolve(item)
+      resolve(!isValid || isValid() ? item : 'cancel')
     }
 
     const cancelCallback = () => {
@@ -26,6 +28,7 @@ export default ({ menuArr, clickEvent }: IArgs): Promise<IMenu | 'cancel'> => {
     const vnode = createVNode(rightClickMenu, {
       menuArr,
       clickEvent,
+      isValid,
       confirmCallback,
       cancelCallback
     })

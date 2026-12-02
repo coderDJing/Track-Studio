@@ -40,6 +40,7 @@ export default defineConfig({
         external: ['strtok3'],
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
+          qqMusicWorker: resolve(__dirname, 'src/main/qqMusic/worker.ts'),
           icloudMetadataWorker: resolve(__dirname, 'src/main/workers/icloudMetadataWorker.ts'),
           setAutoOrderWorker: resolve(__dirname, 'src/main/workers/setAutoOrderWorker.ts'),
           audioDecodeWorker: resolve(__dirname, 'src/main/workers/audioDecodeWorker.ts'),
@@ -86,6 +87,7 @@ export default defineConfig({
         output: {
           format: 'cjs',
           entryFileNames: (chunk) => {
+            if (chunk.name === 'qqMusicWorker') return 'workers/qqMusicWorker.js'
             if (chunk.name === 'icloudMetadataWorker') return 'workers/icloudMetadataWorker.js'
             if (chunk.name === 'setAutoOrderWorker') return 'workers/setAutoOrderWorker.js'
             if (chunk.name === 'audioDecodeWorker') {

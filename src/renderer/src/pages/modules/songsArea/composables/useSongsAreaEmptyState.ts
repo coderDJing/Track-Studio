@@ -1,6 +1,8 @@
 import { computed, type Ref } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { isNeteaseVirtualUuid } from '@shared/netease'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 
@@ -44,7 +46,13 @@ export function useSongsAreaEmptyState({
   })
   const emptyHintText = computed(() => {
     if (hasActiveFilter.value) return t('filters.noResultsHint')
-    if (isRecycleBinView.value || isRecordingLibraryView.value) return ''
+    if (
+      isRecycleBinView.value ||
+      isRecordingLibraryView.value ||
+      isNeteaseVirtualUuid(songsAreaState.songListUUID) ||
+      isQqPlaylistUuid(songsAreaState.songListUUID)
+    )
+      return ''
     return t('tracks.noTracksHint')
   })
 

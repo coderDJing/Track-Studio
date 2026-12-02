@@ -48,6 +48,14 @@ declare global {
 }
 
 interface ISongInfo {
+  qqMusicOrigin?: {
+    id: string
+    mid: string
+    albumMid?: string
+    title: string
+    downloaded?: boolean
+    canDownload?: boolean
+  }
   icloudOrigin?: { relativePath: string; rootToken: string; key: string }
 
   filePath: string
@@ -128,6 +136,8 @@ interface ISongInfo {
   neteasePendingDownload?: boolean
   neteasePendingStatus?: 'pending' | 'failed'
   neteasePendingError?: string
+  qqMusicDownloadIssue?: import('../shared/qqMusic').QqDownloadIssue
+  qqMusicDownloadActive?: boolean
 }
 
 export interface ISongHotCue {
@@ -715,6 +725,10 @@ interface ISettingConfig {
   audioExt: string[]
   databaseUrl: string
   // 网易云音乐库：取音频的目标档位。jymaster 可能是 24bit/96k，也可能是 16/44.1 的回退
+  qqMusicPreviewCacheMiB?: number
+  qqMusicRemoveLocalFiles?: 'ask' | 'keep' | 'delete'
+  qqMusicQuality?: 'best' | 'flac' | '320' | '128'
+  showQqMusicLibraryIcon?: boolean
   neteaseLevel?: 'jymaster' | 'lossless' | 'exhigh' | 'standard'
   // 网易云试听缓存上限（字节），默认 10GB
   neteasePreviewCacheBytes?: number
@@ -923,6 +937,7 @@ type Icon = {
     | 'RecycleBin'
     | 'ExternalPlaylist'
     | 'NeteaseLibrary'
+    | 'QqMusicLibrary'
   grey: string
   white: string
   src: string

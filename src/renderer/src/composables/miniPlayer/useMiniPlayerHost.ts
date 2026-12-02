@@ -25,6 +25,8 @@ import {
 import { resolvePlaybackDeleteAllAboveTarget } from '@shared/playbackDeleteAllAbove'
 import { isWindowsPathPlatform } from '@shared/filePathComparison'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { isQqDownloadsPlayback } from '@shared/qqMusic'
+import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
 import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
 
 type MiniPlayerHostActions = {
@@ -81,7 +83,10 @@ export function useMiniPlayerHost(params: {
   const aboveTarget = computed(() => {
     const playingSong = params.runtime.playingData.playingSong
     const listUuid = String(params.runtime.playingData.playingSongListUUID || '')
-    if (isRekordboxExternalPlaybackSource(listUuid, playingSong)) {
+    if (
+      (playingSong?.qqMusicOrigin && !isQqDownloadsPlayback(listUuid, playingSong)) ||
+      isRekordboxExternalPlaybackSource(listUuid, playingSong)
+    ) {
       return null
     }
     return resolvePlaybackDeleteAllAboveTarget({
@@ -257,6 +262,26 @@ export function useMiniPlayerHost(params: {
       case 'delete':
         await params.actions.delSong()
         break
+      case 'deleteQqDownloads': {
+        const data = params.runtime.playingData
+        if (
+          !isQqDownloadsPlayback(data.playingSongListUUID, data.playingSong) ||
+          data.playingSong?.qqMusicOrigin?.mid !== command.mid
+        )
+          break
+        await removeQqPlayerDownloads(command.above, async (prompt) => {
+          const result = await window.electron.ipcRenderer.invoke(
+            MINI_PLAYER_CHANNELS.showOverlay,
+            {
+              kind: 'confirm',
+              payload: prompt,
+              anchor: command.anchor
+            }
+          )
+          return result?.type === 'confirm' && result.ok === true
+        })
+        break
+      }
       case 'deleteAllAbove':
         if (command.aboveRevision !== aboveRevision.value.id) return
         await params.actions.delAllAbove({ confirmed: command.confirmed === true })

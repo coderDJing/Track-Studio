@@ -1,4 +1,5 @@
 import type { IDir, ISongInfo } from '../../../types/globals'
+import { isQqPendingPath } from '@shared/qqMusic'
 import {
   NETEASE_DOWNLOADED_UUID,
   NETEASE_GROUP_PREFIX,
@@ -183,6 +184,7 @@ export function isNeteaseStreamSong(song: ISongInfo | null | undefined): boolean
   return (
     isNeteasePreviewUrl(filePath) ||
     isNeteasePendingPath(filePath) ||
+    isQqPendingPath(filePath) ||
     Boolean(song?.neteasePendingDownload)
   )
 }

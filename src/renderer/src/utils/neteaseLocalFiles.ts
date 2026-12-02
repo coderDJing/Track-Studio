@@ -1,3 +1,4 @@
+import { isQqPendingPath } from '@shared/qqMusic'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -221,35 +222,51 @@ export const appendNeteaseSongsToSet = async (options: {
   } catch {}
 }
 
-export const fulfillNeteasePendingSetSong = async (song: ISongInfo): Promise<ISongInfo | null> => {
+let pendingSetLoads = 0
+let ownsSetLoadProgress = false
+
+export const fulfillNeteasePendingSetSong = async (
+  song: ISongInfo,
+  isCurrent = () => true
+): Promise<ISongInfo | null> => {
   const songId = String(
     song.neteaseSongId ||
       parseNeteasePendingSongId(song.filePath) ||
       parseNeteaseSongId(song.filePath) ||
       ''
   )
-  if (!songId) return null
+  const qqPending = isQqPendingPath(song.filePath)
+  if (!songId && !qqPending) return null
   const runtime = useRuntimeStore()
-  runtime.isProgressing = true
+  const sourceListUuid = runtime.songsArea.songListUUID
+  if (pendingSetLoads === 0) {
+    ownsSetLoadProgress = !runtime.isProgressing
+    runtime.isProgressing = true
+  }
+  pendingSetLoads++
   try {
     const result = await invoke<{ filePath?: string; error?: string }>(
-      'netease:fulfill-pending-set',
-      { songId }
+      qqPending ? 'qqmusic:fulfill-set' : 'netease:fulfill-pending-set',
+      qqPending
+        ? song.setItemId
+          ? { filePath: song.filePath, setItemId: song.setItemId }
+          : song.filePath
+        : { songId }
     )
+    if (!isCurrent()) return null
     if (!result?.filePath) {
       await confirm({
-        title: t('netease.downloadFailedTitle'),
+        title: t(qqPending ? 'qqMusic.downloadState.failed' : 'netease.downloadFailedTitle'),
         content: [String(result?.error || t('common.unknownError'))],
         confirmShow: false
       })
       return null
     }
-    refreshNeteaseViews()
-    if (song.setItemId) {
-      const listUuid = runtime.songsArea.songListUUID
-      if (listUuid) {
-        emitter.emit('setList/itemsChanged', { uuids: [listUuid] })
-        emitter.emit('playlistContentChanged', { uuids: [listUuid] })
+    if (!qqPending) {
+      refreshNeteaseViews()
+      if (song.setItemId && sourceListUuid) {
+        emitter.emit('setList/itemsChanged', { uuids: [sourceListUuid] })
+        emitter.emit('playlistContentChanged', { uuids: [sourceListUuid] })
       }
     }
     const fileName = result.filePath.split(/[/\\]/).pop() || song.fileName
@@ -259,26 +276,32 @@ export const fulfillNeteasePendingSetSong = async (song: ISongInfo): Promise<ISo
       filePath: result.filePath,
       fileName,
       fileFormat: ext ? ext.toUpperCase() : song.fileFormat,
-      neteaseDownloaded: true,
+      neteaseDownloaded: qqPending ? undefined : true,
       neteasePendingDownload: false,
       neteasePendingStatus: undefined,
-      neteasePendingError: undefined
+      neteasePendingError: undefined,
+      qqMusicDownloadIssue: undefined,
+      qqMusicDownloadActive: undefined
     }
   } catch (error) {
+    if (!isCurrent()) return null
     const message = error instanceof Error ? error.message : t('common.unknownError')
     await confirm({
-      title: t('netease.downloadFailedTitle'),
+      title: t(qqPending ? 'qqMusic.downloadState.failed' : 'netease.downloadFailedTitle'),
       content: [message],
       confirmShow: false
     })
     return null
   } finally {
-    runtime.isProgressing = false
+    pendingSetLoads--
+    if (pendingSetLoads === 0 && ownsSetLoadProgress) runtime.isProgressing = false
   }
 }
 
 export const isNeteasePendingSetSong = (song: ISongInfo | null | undefined): boolean =>
-  Boolean(song?.neteasePendingDownload) || isNeteasePendingPath(song?.filePath)
+  Boolean(song?.neteasePendingDownload) ||
+  isNeteasePendingPath(song?.filePath) ||
+  isQqPendingPath(song?.filePath)
 
 type DownloadedItem = { songId?: string; filePath?: string }
 
@@ -433,6 +456,11 @@ export const mapNeteaseSongsToLocalFiles = async (songs: ISongInfo[]): Promise<I
       : new Map<string, string>()
   const ready: ISongInfo[] = []
   for (const song of list) {
+    if (isQqPendingPath(song.filePath)) {
+      const resolved = await fulfillNeteasePendingSetSong(song)
+      if (resolved) ready.push(resolved)
+      continue
+    }
     if (!needsNeteaseLocalFile(song)) {
       ready.push(song)
       continue
@@ -615,7 +643,7 @@ export const formatNeteaseDownloadedSummary = (
   }
 }
 
-const formatBytes = (bytes: number): string => {
+export const formatBytes = (bytes: number): string => {
   const value = Number(bytes) || 0
   if (value <= 0) return ''
   const units = ['B', 'KB', 'MB', 'GB', 'TB']

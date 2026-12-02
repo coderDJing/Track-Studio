@@ -1,5 +1,6 @@
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
+import { isQqPlaybackUrl } from '@shared/qqMusic'
 import { isIcloudPlaybackUrl } from '@shared/icloudLibrary'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
@@ -206,6 +207,19 @@ export function useSongLoader(params: {
     failedRequest = request
     cancelReadyListener?.()
     clearHtmlPlaybackForegroundActivity()
+    const current = runtime.playingData.playingSong
+    const qqDownload = current?.qqMusicOrigin && sameRendererFilePath(current.filePath, filePath)
+    if (isQqPlaybackUrl(filePath) || qqDownload) {
+      isLoadingBlob.value = false
+      runtime.isSwitchingSong = false
+      runtime.playerReady = false
+      audioPlayer.value?.pause()
+      const key = isQqPlaybackUrl(filePath)
+        ? 'qqMusic.unavailable'
+        : 'qqMusic.downloadPlaybackFailed'
+      emitter.emit('songsArea/clipboardHint', { message: t(key) })
+      return
+    }
     if (isIcloudPlaybackUrl(filePath)) {
       isLoadingBlob.value = false
       runtime.isSwitchingSong = false
@@ -217,7 +231,6 @@ export function useSongLoader(params: {
     const localFilePath = filePath
     const external = currentListUUID === EXTERNAL_PLAYLIST_UUID
 
-    const current = runtime.playingData.playingSong
     const stream = isNeteaseStreamSong(current)
     const recycleBin = currentListUUID === RECYCLE_BIN_UUID
     const managedPath =
@@ -546,6 +559,7 @@ export function useSongLoader(params: {
         if (requestId === failedRequest) return
         startPlaybackWhenReady(playerInstance, filePath, requestId)
         // 播放票只出声。波形用已经落在本机的列表预览，不排队曲库分析，也不把票地址当本地文件去读。
+        if (isQqPlaybackUrl(filePath)) return
         if (cloudPlayback) {
           void loadIcloudPlayerWaveform(runtime.playingData.playingSong).then((data) => {
             if (!data || requestId !== currentLoadRequestId.value) return

@@ -1,3 +1,8 @@
+import { resolveQqDeckTrack } from '@renderer/utils/qqMusic'
+import { isQqPendingPath, isQqVirtualTrackPath, qqPlaylistUuid } from '@shared/qqMusic'
+import type { QqTracksRemoved } from '@renderer/utils/qqMusicCatalogView'
+import confirm from '@renderer/components/confirmDialog'
+import { t } from '@renderer/utils/translate'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { captureExternalPlaybackQueue } from '@renderer/utils/externalPlaylist'
 import { beginPlaybackSelection } from '@renderer/utils/songListPlaybackSelection'
@@ -9,6 +14,7 @@ import { retainQueueOrigin } from '@renderer/utils/playbackQueueSnapshot'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
   mapNeteaseSongsToLocalFiles,
+  fulfillNeteasePendingSetSong,
   hydrateNeteaseSongAnalysis
 } from '@renderer/utils/neteaseLocalFiles'
 import { resolveInitialPlaybackRangeStartSec } from '@shared/playbackRange'
@@ -67,7 +73,7 @@ export function useHorizontalBrowseDeckAssignment({
       const currentSelection = beginPlaybackSelection(deck)
       const isCurrent = () => !disposed && currentSelection()
       const decks = runtime.horizontalBrowseDecks
-      const source =
+      const inheritedSource =
         sourceOptions ??
         (decks[`${deck}SongListUUID`]
           ? {
@@ -75,6 +81,7 @@ export function useHorizontalBrowseDeckAssignment({
               sourceSongListData: decks[`${deck}SongListData`]
             }
           : undefined)
+      const source = { ...inheritedSource }
       const externalQueue =
         source?.sourceSongListUUID === EXTERNAL_PLAYLIST_UUID
           ? captureExternalPlaybackQueue(
@@ -90,12 +97,57 @@ export function useHorizontalBrowseDeckAssignment({
       pendingExternal.delete(deck)
       if (externalQueue) pendingExternal.set(deck, onRemoved)
       try {
-        const mappedSongs = await mapNeteaseSongsToLocalFiles([song])
-        let nextSong = mappedSongs[0]
-        if (!nextSong) return
-        if (nextSong.neteaseSongId || nextSong.neteaseLocalPath) {
-          nextSong = (await hydrateNeteaseSongAnalysis([nextSong]))[0] || nextSong
+    let nextSong: ISongInfo | undefined
+    if (song.qqMusicOrigin) {
+      const mid = song.qqMusicOrigin.mid
+      let removed = false
+      const onTracksRemoved = ({ id, mids }: QqTracksRemoved) => {
+        const fromList = source.sourceSongListUUID === qqPlaylistUuid(id)
+        const fromFile = id === 'downloaded' && !isQqVirtualTrackPath(song.filePath)
+        if ((fromList || fromFile) && (!mids || mids.includes(mid))) {
+          removed = true
+        } else if (fromList && mids && source.sourceSongListData) {
+          const deleted = new Set(mids)
+          source.sourceSongListData = source.sourceSongListData.filter(
+            (row) => !deleted.has(row.qqMusicOrigin?.mid || '')
+          )
         }
+      }
+      emitter.on('qqmusic/tracksRemoved', onTracksRemoved)
+      const resolved = await resolveQqDeckTrack(song).finally(() => {
+        emitter.off('qqmusic/tracksRemoved', onTracksRemoved)
+      })
+      if (!resolved || removed || !isCurrent()) return
+      if ('issue' in resolved) {
+        void confirm({
+          title: t('qqMusic.deckLoadFailed'),
+          content: [song.qqMusicOrigin.title, t('qqMusic.downloadHint.' + resolved.issue)],
+          confirmShow: false
+        })
+        return
+      }
+      nextSong = resolved.song
+    } else if (isQqPendingPath(song.filePath)) {
+      const ready = await fulfillNeteasePendingSetSong(song, () => isCurrent())
+      if (!ready) return
+      nextSong = ready
+    } else {
+      nextSong = (await mapNeteaseSongsToLocalFiles([song]))[0]
+      if (nextSong?.neteaseSongId || nextSong?.neteaseLocalPath) {
+        nextSong = (await hydrateNeteaseSongAnalysis([nextSong]))[0] || nextSong
+      }
+    }
+    if (!nextSong || !isCurrent()) return
+    if (
+      song.setItemId &&
+      !sameRendererFilePath(song.filePath, nextSong.filePath) &&
+      source.sourceSongListData
+    ) {
+      const ready = nextSong
+      source.sourceSongListData = source.sourceSongListData.map((row) =>
+        row.setItemId === song.setItemId ? ready : row
+      )
+    }
         if (!isCurrent()) return
         if (userRequested && deck === 'top' && isEditMode.value) {
           if (!(await confirmSongReplacement()) || !isCurrent()) return
@@ -145,6 +197,7 @@ export function useHorizontalBrowseDeckAssignment({
       }
     }
   return {
+    cancelDeckAssignment: (deck: DeckKey) => { beginPlaybackSelection(deck) },
     assignSongToDeck: createAssignment(false),
     requestSongForDeck: createAssignment(true)
   }

@@ -8,6 +8,9 @@ import { removeSongCacheEntry, upsertSongCacheEntry } from '../libraryCacheDb'
 import { scanSongList } from './scanSongs'
 import { buildSetAnalysisSnapshot } from './setAnalysisSnapshot'
 import { getSetCustodyDirAbs } from './setCustody'
+import { getQqDownloadRoot } from '../qqMusic/downloadPath'
+import { isUnderPath } from '../libraryCacheDb/pathResolvers'
+import { transferCopiedTrackAnalysisCaches } from '../netease/importAnalysisTransfer'
 import { mainFilePathKey } from '../filePathComparison'
 import { getNodeAbsPath } from '../curatedLibrarySync/paths'
 import type { SetCustodyAppendPayload } from '../../shared/setCustody'
@@ -21,7 +24,7 @@ export class SetCustodyDestinationUnavailableError extends Error {
   }
 }
 
-async function assertSetCustodyDestination(playlistUuid: string) {
+export async function assertSetCustodyDestination(playlistUuid: string) {
   const node = (loadLibraryNodes() || []).find((row) => row.uuid === playlistUuid)
   if (node?.nodeType !== 'setList') throw new SetCustodyDestinationUnavailableError()
   const directory = getNodeAbsPath(playlistUuid)
@@ -40,6 +43,8 @@ export async function appendSetCustodyItems(
   if (!Array.isArray(payload.items) || !payload.items.length) return []
 
   const custodyRoot = getSetCustodyDirAbs()
+  const qqDownloadRoot = getQqDownloadRoot(store.databaseDir)
+  const qqCopies: Array<{ sourcePath: string; destPath: string }> = []
   const batchDir = path.join(custodyRoot, `external_${uuidV4()}`)
   const sources = new Map<
     string,
@@ -52,6 +57,7 @@ export async function appendSetCustodyItems(
     if (!sources.has(key)) sources.set(key, { filePath, song })
   }
   const copies = new Map<string, { filePath: string; size: number; mtimeMs: number }>()
+  let inserted: ReturnType<typeof appendSetItems>
   try {
     onProgress?.({ phase: 'copying', done: 0, total: sources.size })
     // 独立子目录保留文件名；同一文件的重复歌单行共用一份托管音频。
@@ -69,6 +75,9 @@ export async function appendSetCustodyItems(
       )
         throw new Error(`复制期间音频文件发生变化：${sourcePath}`)
       copies.set(key, { filePath: targetPath, size: copied.size, mtimeMs: copied.mtimeMs })
+      if (isUnderPath(qqDownloadRoot, sourcePath)) {
+        qqCopies.push({ sourcePath, destPath: targetPath })
+      }
       onProgress?.({ phase: 'copying', done: copies.size, total: sources.size })
     }
 
@@ -109,7 +118,7 @@ export async function appendSetCustodyItems(
       if (!saved) throw new Error('写入托管歌曲缓存失败')
     }
     await assertSetCustodyDestination(payload.playlistUuid)
-    const inserted = appendSetItems(
+    inserted = appendSetItems(
       payload.playlistUuid,
       payload.items.map(({ song, originPathSnapshot }) => ({
         filePath: copies.get(mainFilePathKey(song.filePath))!.filePath,
@@ -118,7 +127,6 @@ export async function appendSetCustodyItems(
       }))
     )
     if (inserted.length !== payload.items.length) throw new Error('加入 SET 歌单失败')
-    return inserted
   } catch (error) {
     for (const copied of copies.values()) {
       await removeSongCacheEntry(custodyRoot, copied.filePath).catch(() => false)
@@ -126,4 +134,6 @@ export async function appendSetCustodyItems(
     await fs.remove(batchDir)
     throw error
   }
+  if (qqCopies.length) await transferCopiedTrackAnalysisCaches(qqCopies)
+  return inserted
 }
