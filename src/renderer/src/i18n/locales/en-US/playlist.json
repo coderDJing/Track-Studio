@@ -1,5 +1,18 @@
 {
   "playlist": {
+    "recentImports": "Recent imports",
+    "batchTime": "Imported {time}",
+    "batchCount": "In playlist {remaining} / {total}",
+    "switchBatch": "Switch batch",
+    "locateBatch": "Locate in full playlist",
+    "clearBatch": "Clear marks",
+    "batchMark": "Batch",
+    "batchEmpty": "All tracks from this batch have left the playlist",
+    "noBatches": "No imports recorded yet. Your next import into this playlist will appear here.",
+    "batchLoading": "Loading import history…",
+    "batchError": "Could not load import history",
+    "batchToday": "today at {time}",
+    "batchYesterday": "yesterday at {time}",
     "showInLeftPane": "Show on left",
     "showInRightPane": "Show on right",
     "noPanePlaylist": "No playlist selected",

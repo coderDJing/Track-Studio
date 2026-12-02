@@ -13,6 +13,12 @@ export type LibraryMergeRowTransformContext = {
   sourceFilePathToTarget: Map<string, string>
   sourceNodePaths: Array<{ sourceAbs: string; targetAbs: string }>
   nodeUuidMap: Map<string, string>
+  importPlaylists?: Iterable<{
+    sourceUuid: string
+    targetUuid: string
+    sourceAbs: string
+    targetAbs: string
+  }>
   setItemIdMap?: Map<string, string>
 }
 

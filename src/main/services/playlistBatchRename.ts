@@ -481,6 +481,11 @@ const createTempRenameTarget = async (sourcePath: string) => {
   throw new Error('BATCH_RENAME_TEMP_TARGET_FAILED')
 }
 
+async function renameTrackedFile(from: string, to: string) {
+  await fs.rename(from, to)
+  remapTrackVersionFile(from, to)
+}
+
 const finalizeUpdatedSong = async (oldFilePath: string, newFilePath: string) => {
   const songInfo = await readTrackSongInfo(newFilePath)
   if (!songInfo) {
@@ -497,7 +502,6 @@ const finalizeUpdatedSong = async (oldFilePath: string, newFilePath: string) => 
   remapKeyAnalysisTrackedPath(oldFilePath, newFilePath)
   replaceMixtapeFilePath(oldFilePath, newFilePath)
   updateSetItemFilePathReferences(oldFilePath, newFilePath)
-  remapTrackVersionFile(oldFilePath, newFilePath)
   notifyCuratedFilePathChanged(oldFilePath, newFilePath)
   return songInfo
 }
@@ -653,7 +657,7 @@ export async function executePlaylistBatchRename(params: {
       for (const item of component) {
         try {
           const tempPath = await createTempRenameTarget(item.filePath)
-          await fs.rename(item.filePath, tempPath)
+          await renameTrackedFile(item.filePath, tempPath)
           tempEntries.push({ item, tempPath })
         } catch (error) {
           componentPhaseFailed = true
@@ -665,7 +669,7 @@ export async function executePlaylistBatchRename(params: {
           })
           for (const tempEntry of tempEntries.reverse()) {
             try {
-              await fs.rename(tempEntry.tempPath, tempEntry.item.filePath)
+              await renameTrackedFile(tempEntry.tempPath, tempEntry.item.filePath)
             } catch (rollbackError) {
               log.error('[batchRename] phase1 rollback failed', {
                 filePath: tempEntry.item.filePath,
@@ -689,7 +693,7 @@ export async function executePlaylistBatchRename(params: {
         const item = tempEntry.item
         const targetPath = path.join(path.dirname(item.filePath), item.targetFileName)
         try {
-          await fs.rename(tempEntry.tempPath, targetPath)
+          await renameTrackedFile(tempEntry.tempPath, targetPath)
           const updatedSong = await finalizeUpdatedSong(item.filePath, targetPath)
           if (updatedSong) {
             updates.push({
@@ -707,7 +711,7 @@ export async function executePlaylistBatchRename(params: {
           const failureStatus = mapRenameError(error)
           try {
             if (await fs.pathExists(tempEntry.tempPath)) {
-              await fs.rename(tempEntry.tempPath, item.filePath)
+              await renameTrackedFile(tempEntry.tempPath, item.filePath)
             }
           } catch (rollbackError) {
             log.error('[batchRename] phase2 rollback failed', {

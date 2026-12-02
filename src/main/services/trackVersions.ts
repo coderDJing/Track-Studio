@@ -1,3 +1,4 @@
+import { remapImportedFile } from './playlistImportBatches'
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -70,6 +71,7 @@ export function remapTrackVersionFileInTransaction(
   const from = absToLibraryRelative(fromFilePath)
   if (!from) return
   const to = absToLibraryRelative(toFilePath)
+  remapImportedFile(db, fromFilePath, toFilePath, replaceDestination)
   const source = findVersionFile(db, from)
   if (!source && !replaceDestination) return
   const destination = to ? findVersionFile(db, to) : undefined

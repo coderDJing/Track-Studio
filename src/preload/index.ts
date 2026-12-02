@@ -107,6 +107,7 @@ const exactInvokeChannels = new Set([
   'playerGlobalShortcut:updateSeekPercentModifier',
   'playlist:batchTrackCount',
   'playlist:fast-open',
+  'playlist:recent-imports',
   'playlist:verify-tracks',
   'probe-database-dir',
   'reSelectLibrary',

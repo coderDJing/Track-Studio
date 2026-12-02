@@ -1,5 +1,6 @@
 import { applyCuratedLibrarySyncSchema } from './curatedLibrarySync/schema'
 import { applyNeteaseSchema } from './netease/schema'
+import { ensurePlaylistImportSchema } from './services/playlistImportBatchStore'
 import { TRACK_VERSION_KINDS } from '../shared/trackVersions'
 import type { SqliteDatabase } from './libraryDb'
 
@@ -983,6 +984,7 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
         DELETE FROM meta WHERE key = 'managed_audio_cleanup_v1'; END`)
     }
   }
+  ensurePlaylistImportSchema(instance)
   applyTrackVersionSchema(instance)
   applyCuratedLibrarySyncSchema(instance)
   // 网易云音乐库：独立表族，幂等 DDL，不升 user_version（旧版本忽略这几张表即可）

@@ -1,0 +1,151 @@
+<script setup lang="ts">
+import { ref, watchEffect } from 'vue'
+import { useI18n } from 'vue-i18n'
+import type { usePlaylistImports } from './composables/usePlaylistImports'
+
+const props = defineProps<{ model: ReturnType<typeof usePlaylistImports>; ready: boolean }>()
+const { t, locale } = useI18n()
+const dialog = ref<HTMLDialogElement | null>(null)
+watchEffect(
+  () => {
+    if (props.model.picker.value && !dialog.value?.open) dialog.value?.showModal()
+    else if (!props.model.picker.value && dialog.value?.open) dialog.value.close()
+  },
+  { flush: 'post' }
+)
+function formatTime(ms: number) {
+  const d = new Date(ms),
+    today = new Date(),
+    yesterday = new Date()
+  yesterday.setDate(today.getDate() - 1)
+  const time = d.toLocaleTimeString(locale.value, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  })
+  if (d.toDateString() === today.toDateString()) return t('playlist.batchToday', { time })
+  if (d.toDateString() === yesterday.toDateString()) return t('playlist.batchYesterday', { time })
+  return (
+    d.toLocaleDateString(locale.value, { year: 'numeric', month: 'short', day: 'numeric' }) +
+    ' ' +
+    time
+  )
+}
+function count(id: string, total: number) {
+  return t('playlist.batchCount', {
+    remaining: props.ready ? (props.model.remaining.value.get(id) ?? 0) : '…',
+    total
+  })
+}
+</script>
+<template>
+  <div v-if="model.active.value" class="import-batch-toolbar">
+    <span
+      >{{ t('playlist.batchTime', { time: formatTime(model.active.value.startedAt) }) }} ·
+      {{ count(model.active.value.id, model.active.value.imported) }}</span
+    >
+    <button type="button" class="button" @click="model.open">
+      {{ t('playlist.switchBatch') }}
+    </button>
+    <button v-if="model.marked.value" type="button" class="button" @click="model.clear">
+      {{ t('playlist.clearBatch') }}
+    </button>
+    <button v-else type="button" class="button" @click="model.showFull">
+      {{ t('playlist.locateBatch') }}
+    </button>
+  </div>
+  <dialog
+    ref="dialog"
+    class="import-batch-dialog"
+    :aria-label="t('playlist.recentImports')"
+    @cancel.prevent="model.picker.value = false"
+    @keydown.stop
+  >
+    <header>
+      <h2>{{ t('playlist.recentImports') }}</h2>
+      <button type="button" class="button" @click="model.picker.value = false">
+        {{ t('common.close') }}
+      </button>
+    </header>
+    <div v-if="model.error.value" role="alert">
+      {{ t('playlist.batchError') }}
+      <button class="button" @click="model.refresh">{{ t('savedFilters.retry') }}</button>
+    </div>
+    <p v-else-if="model.busy.value && !model.batches.value.length">
+      {{ t('playlist.batchLoading') }}
+    </p>
+    <p v-else-if="!model.batches.value.length">{{ t('playlist.noBatches') }}</p>
+    <div v-else-if="model.picker.value" class="import-batch-list">
+      <button
+        v-for="batch in model.batches.value"
+        :key="batch.id"
+        type="button"
+        :disabled="!ready"
+        @click="model.choose(batch.id)"
+      >
+        <span>{{ formatTime(batch.startedAt) }}</span
+        ><small>{{ count(batch.id, batch.imported) }}</small>
+      </button>
+    </div>
+  </dialog>
+</template>
+<style scoped>
+.import-batch-toolbar,
+.import-batch-dialog header,
+.import-batch-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.import-batch-toolbar {
+  flex-wrap: wrap;
+  background: var(--bg-elev);
+  color: var(--text);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.import-batch-toolbar span {
+  margin-right: auto;
+}
+.import-batch-dialog {
+  width: min(400px, 82vw);
+  max-height: 70vh;
+  box-sizing: border-box;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+}
+.import-batch-dialog::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+.import-batch-dialog header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.import-batch-list button {
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 12px 6px;
+  width: 100%;
+  justify-content: space-between;
+  cursor: pointer;
+  font: inherit;
+}
+.import-batch-list button:hover,
+.import-batch-list button:focus-visible {
+  background: var(--hover);
+}
+small {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+</style>

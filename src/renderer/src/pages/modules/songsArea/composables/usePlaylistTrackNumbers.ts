@@ -12,6 +12,7 @@ type UsePlaylistTrackNumbersParams = {
   songsAreaState: ISongsAreaPaneRuntimeState
   originalSongInfoArr: ShallowRef<ISongInfo[]>
   columnData: Ref<ISongsAreaColumn[]>
+  importSubset?: Ref<ReadonlySet<string> | null>
   isRequesting: Ref<boolean>
   applyFiltersAndSorting: () => void
   resolveCoreLibraryNameBySongListUUID: (uuid: string) => string
@@ -38,6 +39,7 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
   const trackNumberMutationPending = ref(false)
 
   const isSupportedPlaylistTrackNumberList = computed(() => {
+    if (params.importSubset?.value) return false
     const libraryName = resolveCoreLibraryNameBySongListUUID(songsAreaState.songListUUID)
     const nodeType = libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type
     return (

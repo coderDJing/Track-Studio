@@ -39,6 +39,7 @@ import { getNeteaseDownloadStatus } from '@renderer/utils/neteaseDownloadStatus'
 
 const gridReviewNotice = vRef<InstanceType<typeof GridReviewNotice>>()
 const props = defineProps({
+  importMarks: { type: Object as PropType<ReadonlySet<string> | null>, default: null },
   coverProvider: { type: Object as PropType<SongCoverProvider>, default: undefined },
   searchQuery: {
     type: String,
@@ -753,6 +754,9 @@ onUnmounted(() => {
   touchSongDrag.cancel()
   coverCellRefMap.clear()
 })
+const importBadgeColumn = computed(() =>
+  props.visibleColumns.some((col) => col.key === 'title') ? 'title' : 'fileName'
+)
 </script>
 
 <template>
@@ -937,6 +941,14 @@ onUnmounted(() => {
                       :value="getCellValue(item.song, col.key)"
                       :query="props.searchQuery"
                     />
+                    <span
+                      v-if="
+                        col.key === importBadgeColumn &&
+                        importMarks?.has(rendererFilePathKey(item.song.filePath))
+                      "
+                      class="import-member-badge"
+                      >{{ t('playlist.batchMark') }}</span
+                    >
                     <BeatGridQualityBadge
                       v-if="col.key === 'bpm'"
                       :song="item.song"

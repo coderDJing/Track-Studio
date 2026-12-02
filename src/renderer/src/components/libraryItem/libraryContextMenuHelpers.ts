@@ -132,7 +132,13 @@ const availableLibraryActions = ({
   }
   const isCoreLibrary = libraryName === 'FilterLibrary' || libraryName === 'CuratedLibrary'
   return [
-    [{ menuName: 'tracks.importTracks' }, { menuName: 'tracks.exportTracks' }],
+    [
+      { menuName: 'tracks.importTracks' },
+      ...(dirData.type === 'songList' && libraryName === 'FilterLibrary'
+        ? [{ menuName: 'playlist.recentImports' }]
+        : []),
+      { menuName: 'tracks.exportTracks' }
+    ],
     [
       { menuName: 'rekordboxDesktop.menuCreatePlaylistFromPlaylist' },
       { menuName: 'library.writeToSeratoPlaylist' },

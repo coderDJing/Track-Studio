@@ -1,3 +1,4 @@
+import { listPlaylistImports } from '../services/playlistImportBatches'
 import { ipcMain } from 'electron'
 import path = require('path')
 import fs = require('fs-extra')
@@ -108,6 +109,9 @@ const summarizeScanPaths = (scanPath: string | string[]) => {
 }
 
 export function registerPlaylistHandlers() {
+  ipcMain.handle('playlist:recent-imports', (_e, playlist: string, listPath: string) =>
+    listPlaylistImports(resolveLibraryPath(listPath).absPath, playlist)
+  )
   const runSongListScan = async (
     scanPath: string | string[],
     songListUUID: string,

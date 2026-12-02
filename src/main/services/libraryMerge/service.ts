@@ -874,6 +874,7 @@ export async function mergeFrkbLibraries(
           targetRoot,
           sourceFilePathToTarget: plan.sourceFilePathToTarget,
           sourceNodePaths: plan.nodePathMappings,
+          importPlaylists: plan.sourceListRootToTarget.values(),
           nodeUuidMap: plan.nodeUuidMap
         })
       }

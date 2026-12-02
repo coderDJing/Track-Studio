@@ -1,3 +1,4 @@
+import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import {
   createAuditionViewQueue,
@@ -37,6 +38,7 @@ interface UseSongsAreaColumnsParams {
   songsAreaState: ISongsAreaPaneRuntimeState
   originalSongInfoArr: ShallowRef<ISongInfo[]>
   shouldPersistToLocalStorage: () => boolean
+  importSubset?: ComputedRef<ReadonlySet<string> | null>
   savedFilterQuery?: ComputedRef<SavedSongFilter | undefined>
   savedFilterColumns?: ComputedRef<ISongsAreaColumn[]>
 }
@@ -119,6 +121,10 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     () => [...columnData.value, ...(params.savedFilterColumns?.value ?? [])],
     () => runtime.libraryTree.uuid
   )
+  if (params.importSubset)
+    watch([() => songsAreaState.songListUUID, params.importSubset], ([uuid], [previousUuid]) => {
+      if (uuid === previousUuid) applyChangedSettings()
+    })
   watch(tagMembership, applyChangedSettings)
   function applyChangedSettings() {
     applyFiltersAndSorting()
@@ -155,7 +161,10 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
       tagMembership: tagMembership.value,
       curatedArtists: runtime.curatedArtistFavorites
     }
-    let filtered = [...originalSongInfoArr.value]
+    const subset = params.importSubset?.value
+    let filtered = subset
+      ? originalSongInfoArr.value.filter((song) => subset.has(rendererFilePathKey(song.filePath)))
+      : [...originalSongInfoArr.value]
     if (params.savedFilterQuery?.value && params.savedFilterColumns) {
       filtered = filterSongColumns(filtered, params.savedFilterColumns.value, columnFilterOptions)
     }

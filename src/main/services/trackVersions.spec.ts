@@ -18,6 +18,8 @@ import {
 } from './bpmFixPlaylist'
 import { exportLibraryStems } from './libraryStemExport'
 import { listPlaylistAudioFilesWithStat } from './playlistScanPrepare'
+import { listPlaylistImports } from './playlistImportBatches'
+import { stampPlaylistSongsAddedAt } from './playlistAddedAt'
 import { listTrackVersions, recordTrackVersion, remapTrackVersionFile } from './trackVersions'
 
 vi.mock('electron', () => ({
@@ -111,6 +113,23 @@ const publishBpmRepair = async (
       })
   })
 }
+
+it('retains import history across reopening the library, renaming and moving imported tracks', async () => {
+  const a = await createTrack('a.wav')
+  const b = await createTrack('b.wav')
+  await stampPlaylistSongsAddedAt({ listRoot: filter, filePaths: [a, b, a], importStartedAt: 100 })
+  const renamed = path.join(filter, 'renamed.wav')
+  const moved = path.join(curated, 'b.wav')
+  await fs.rename(a, renamed)
+  remapTrackVersionFile(a, renamed)
+  await fs.rename(b, moved)
+  remapTrackVersionFile(b, moved)
+  closeLibraryDb()
+  expect(listPlaylistImports(filter, 'inbox')).toEqual([
+    { id: expect.any(String), startedAt: 100, imported: 2, filePaths: [renamed] }
+  ])
+  expect(listPlaylistImports(filter, 'sets')).toEqual([])
+})
 
 it('finds the source and sibling edits and preserves identity across an in-app move', async () => {
   const [original, first, second] = await Promise.all([

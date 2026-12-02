@@ -20,6 +20,15 @@
   }
 }
 
+.songs-area-root.has-import-batch {
+  display: flex;
+  flex-direction: column;
+  > .songs-area-shell {
+    flex: 1;
+    min-height: 0;
+  }
+}
+
 .songs-area-shell {
   position: relative;
   width: 100%;

@@ -1,3 +1,5 @@
+import { recordPlaylistImport } from './playlistImportBatches'
+import { log } from '../log'
 import fs from 'node:fs/promises'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { normalizeAddedAtMs } from '../../shared/songAddedAt'
@@ -6,6 +8,7 @@ import { applyLiteDefaults, buildLiteSongInfo } from './songInfoLite'
 export async function stampPlaylistSongsAddedAt(params: {
   listRoot: string | null | undefined
   filePaths: string[]
+  importStartedAt?: number
   addedAtMs?: number
 }): Promise<void> {
   const listRoot = String(params.listRoot || '').trim()
@@ -15,6 +18,13 @@ export async function stampPlaylistSongsAddedAt(params: {
   )
   if (!listRoot || uniquePaths.length === 0) return
 
+  if (params.importStartedAt !== undefined) {
+    try {
+      recordPlaylistImport(listRoot, uniquePaths, params.importStartedAt)
+    } catch (error) {
+      log.error('[playlist-import] Failed to record import batch', { listRoot, error })
+    }
+  }
   for (const filePath of uniquePaths) {
     try {
       const stat = await fs.stat(filePath)

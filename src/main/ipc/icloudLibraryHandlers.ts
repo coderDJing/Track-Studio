@@ -602,6 +602,7 @@ export function registerIcloudLibraryHandlers() {
     shell.showItemInFolder(file)
   })
   handle('icloud:copy', async (event, requestInput) => {
+    const importStartedAt = Date.now()
     if (copying) throw new Error('busy')
     if (!requestInput || typeof requestInput !== 'object') throw new Error('invalid')
     const input = requestInput as Partial<IcloudCopyRequest>
@@ -715,7 +716,7 @@ export function registerIcloudLibraryHandlers() {
           // Preserve the normal FRKB playlist ordering / added-at bookkeeping.
           try {
             await appendSongListTrackNumbers({ listRoot: local, appendedFilePaths: added })
-            await stampPlaylistSongsAddedAt({ listRoot: local, filePaths: added })
+            await stampPlaylistSongsAddedAt({ listRoot: local, filePaths: added, importStartedAt })
           } catch {
             for (const item of results) if (item.status === 'copied') item.warning = 'metadata'
           }

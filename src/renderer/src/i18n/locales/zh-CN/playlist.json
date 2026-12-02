@@ -1,5 +1,18 @@
 {
   "playlist": {
+    "recentImports": "最近导入",
+    "batchTime": "{time} 导入",
+    "batchCount": "仍在歌单 {remaining} / {total}",
+    "switchBatch": "切换批次",
+    "locateBatch": "在完整歌单中定位",
+    "clearBatch": "清除标记",
+    "batchMark": "本批",
+    "batchEmpty": "这批歌曲已全部移出歌单",
+    "noBatches": "还没有导入记录。下次向这个歌单导入歌曲后，批次会显示在这里。",
+    "batchLoading": "正在读取导入记录…",
+    "batchError": "导入记录读取失败",
+    "batchToday": "今天 {time}",
+    "batchYesterday": "昨天 {time}",
     "showInLeftPane": "在左侧显示",
     "showInRightPane": "在右侧显示",
     "noPanePlaylist": "未选择歌单",

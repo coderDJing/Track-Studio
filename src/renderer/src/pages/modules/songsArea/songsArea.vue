@@ -38,6 +38,8 @@ import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
 
 import selectSongListDialog from '@renderer/components/selectSongListDialog.vue'
 import welcomePage from '@renderer/components/welcomePage.vue'
+import RecentImports from './RecentImports.vue'
+import { usePlaylistImports } from './composables/usePlaylistImports'
 import SongListHeader from './SongListHeader.vue'
 import { useSavedFilterPane } from './composables/useSavedFilterPane'
 import SongListRows from './SongListRows.vue'
@@ -127,6 +129,7 @@ const handleOverlayClick = (e: MouseEvent) => {
   }
 }
 const handleEmptyOverlayClick = () => {
+  if (imports.subset.value) return
   if (
     savedFilterActive.value ||
     songsAreaState.searchQuery.trim() ||
@@ -220,6 +223,13 @@ const resolvePaneScrollCarrier = () => {
     explicitHost || null
   ).carrier
 }
+const imports = usePlaylistImports(
+  props.pane,
+  songsAreaState,
+  originalSongInfoArr,
+  resolvePaneScrollCarrier,
+  (i) => scrollToIndex(i, 'auto')
+)
 const persistPaneScrollPosition = () => {
   const carrier = resolvePaneScrollCarrier()
   if (!carrier) return
@@ -334,6 +344,7 @@ const {
   runtime,
   songsAreaState,
   originalSongInfoArr,
+  importSubset: imports.subset,
   shouldPersistToLocalStorage: shouldPersistColumnsToLocalStorage,
   savedFilterQuery: savedFilter.query,
   savedFilterColumns: savedFilter.definitionColumns
@@ -389,6 +400,7 @@ const {
   handlePlaylistReorder,
   handleRenumberTracksByVisibleOrder
 } = usePlaylistTrackNumbers({
+  importSubset: imports.subset,
   runtime,
   songsAreaState,
   originalSongInfoArr,
@@ -919,6 +931,7 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
     class="songs-area-root"
     data-user-guide-target="songs-list"
     :class="{
+      'has-import-batch': !!imports.active.value,
       'is-drop-target': paneDropHover,
       'is-drop-target-external': paneDropHoverMode === 'external'
     }"
@@ -928,6 +941,10 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
     @dragleave="handlePaneDragLeave"
     @drop="handlePaneDrop"
   >
+    <RecentImports
+      :model="imports"
+      :ready="lastAppliedSongListUUID === songsAreaState.songListUUID"
+    />
     <Transition name="songs-area-switch" mode="out-in">
       <div v-if="viewState === 'welcome'" key="welcome" class="unselectable welcomeContainer">
         <welcomePage />
@@ -968,6 +985,7 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
                 <SongListRows
                   v-if="displaySongs.length > 0"
                   :songs="displaySongs"
+                  :import-marks="imports.marked.value ? imports.members.value : null"
                   :search-query="songsAreaState.searchQuery"
                   :visible-columns="rowsVisibleColumns"
                   :selected-song-file-paths="songsAreaState.selectedSongFilePath"
@@ -1029,8 +1047,12 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
         <!-- Empty State Overlay: 鐙珛浜庢粴鍔ㄥ唴瀹癸紝濮嬬粓灞呬腑鍦ㄥ彲瑙嗗尯鍩?-->
         <SongListState
           v-if="shouldShowEmptyState || savedFilterLoadError"
-          :title="savedFilter.emptyState.value?.title ?? emptyTitleText"
-          :hint="savedFilter.emptyState.value?.hint ?? emptyHintText"
+          :title="
+            imports.subset.value && !imports.remaining.value.get(imports.active.value?.id ?? '')
+              ? t('playlist.batchEmpty')
+              : (savedFilter.emptyState.value?.title ?? emptyTitleText)
+          "
+          :hint="imports.subset.value ? '' : (savedFilter.emptyState.value?.hint ?? emptyHintText)"
           :compact="!shouldShowEmptyState"
           :alert="savedFilterLoadError"
           data-user-guide-target="songs-source"

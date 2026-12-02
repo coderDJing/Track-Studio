@@ -40,6 +40,15 @@ export const ensureCollectionHealthPathIndexes = (
   }
 }
 
+export function ensureImportMemberPathIndex(db: IndexDatabase) {
+  ensurePathIndexes(db, 'playlist_import_members', [
+    {
+      name: 'idx_import_member_path',
+      expressions: ['playlist_uuid', normalizedSongCachePathSql('relative_path')]
+    }
+  ])
+}
+
 // 索引记录建库时的大小写模式，跨平台打开时只重建表达式已变化的索引。
 function ensurePathIndexes(db: IndexDatabase, table: string, indexes: PathIndex[]): void {
   for (const index of indexes) {

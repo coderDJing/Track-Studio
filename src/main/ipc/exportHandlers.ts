@@ -511,6 +511,7 @@ export function registerExportHandlers() {
   )
 
   ipcMain.handle('moveSongsToDir', async (_e, srcs, dest, options: MoveSongsToDirOptions = {}) => {
+    const importStartedAt = Date.now()
     assertLibraryMergeMutationAllowed()
     const isMove = options?.mode !== 'copy'
     const normalizeRelativePath = (value: string) => value.replace(/\\/g, '/')
@@ -642,7 +643,8 @@ export function registerExportHandlers() {
     }
     await stampPlaylistSongsAddedAt({
       listRoot: targetListRoot,
-      filePaths: movedPaths
+      filePaths: movedPaths,
+      importStartedAt
     })
     if (isMove) {
       const sourceRoots = new Set<string>()

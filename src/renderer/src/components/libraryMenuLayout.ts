@@ -50,6 +50,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
             'library.createEqMixtape',
             'common.rename',
             'tracks.importTracks',
+            'playlist.recentImports',
             'library.importSetPackage'
           )
         ]

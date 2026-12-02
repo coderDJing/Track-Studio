@@ -253,7 +253,8 @@ export function registerImportHandlers(
       }
       await stampPlaylistSongsAddedAt({
         listRoot: targetSongListRoot,
-        filePaths: importedPaths
+        filePaths: importedPaths,
+        importStartedAt: importStartAt
       })
 
       markGlobalSongSearchDirty('importSongs', { songListUUID: formData.songListUUID })

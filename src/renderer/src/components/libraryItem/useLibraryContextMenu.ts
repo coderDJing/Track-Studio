@@ -1,3 +1,4 @@
+import { requestPlaylistImports } from '@renderer/pages/modules/songsArea/composables/usePlaylistImports'
 import { ref, type Ref } from 'vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import { v4 as uuidV4 } from 'uuid'
@@ -21,6 +22,8 @@ import {
 } from '@renderer/utils/manualKeyAnalysis'
 import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
 import {
+  resolveSongsAreaPaneForLibraryClick,
+  replaceSongsAreaPaneSongList,
   clearSongsAreaPaneBySongListUUID,
   showSongListInPane
 } from '@renderer/utils/songsAreaSplit'
@@ -446,6 +449,14 @@ export function useLibraryContextMenu({
       case 'playlist.showInRightPane': {
         showSongListInPane(runtime, 'right', props.uuid)
         break
+      }
+      case 'playlist.recentImports': {
+        const pane = resolveSongsAreaPaneForLibraryClick(runtime)
+        if (runtime.songsAreaPanels.panes[pane].songListUUID !== props.uuid) {
+          replaceSongsAreaPaneSongList(runtime, pane, props.uuid)
+        }
+        requestPlaylistImports(pane, props.uuid)
+        return
       }
       case 'tracks.importTracks': {
         if (runtime.isProgressing) {

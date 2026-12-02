@@ -145,6 +145,7 @@ export async function importNeteasePlaylist(
   const level: NeteaseLevel = options.level || 'lossless'
   const pushFingerprintLibrary = options.pushFingerprintLibrary === true
 
+  const importStartedAt = Date.now()
   const target = resolveLibraryPath(options.songListPath)
   assertAllowedImportTarget(target.mappedPath)
   const pending = resolvePendingTracks(options)
@@ -308,7 +309,11 @@ export async function importNeteasePlaylist(
           appendedFilePaths: importedPaths
         })
       }
-      await stampPlaylistSongsAddedAt({ listRoot: target.absPath, filePaths: importedPaths })
+      await stampPlaylistSongsAddedAt({
+        listRoot: target.absPath,
+        filePaths: importedPaths,
+        importStartedAt
+      })
     }
 
     if (pushFingerprintLibrary && fingerprintsToAdd.length > 0) {

@@ -1,3 +1,4 @@
+import { mergePlaylistImports } from './playlistImports'
 import { LIBRARY_MERGEABLE_METADATA_CONTRACTS } from '../../../shared/libraryMetadataContracts'
 import {
   mergeMixtapeItems,
@@ -166,6 +167,12 @@ export const LIBRARY_MERGE_TABLE_PARTICIPANTS: readonly LibraryMergeTablePartici
     rowTransform: mergeSetAutoOrderViews
   },
   // File IDs must be mapped together with the relations using them.
+  { table: 'playlist_import_members', strategy: 'row-transform' },
+  {
+    table: 'playlist_import_batches',
+    strategy: 'row-transform',
+    rowTransform: mergePlaylistImports
+  },
   { table: 'track_version_files', strategy: 'row-transform' },
   { table: 'track_versions', strategy: 'row-transform', rowTransform: mergeTrackVersions },
   { table: 'mixtape_items', strategy: 'row-transform', rowTransform: mergeMixtapeItems },
