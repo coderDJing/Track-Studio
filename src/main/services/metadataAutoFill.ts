@@ -1,4 +1,6 @@
 import path = require('path')
+import { stat } from 'node:fs/promises'
+import { planVersionReview, isEmptyTag, reviewFields } from '../../shared/metadataVersionReview'
 import mainWindow from '../window/mainWindow'
 import { log } from '../log'
 import {
@@ -260,6 +262,7 @@ export async function autoFillTrackMetadata(
         fileName: path.basename(filePath)
       })
       try {
+        const { size, mtimeMs } = await stat(filePath)
         const detail = await diagnostics.measure('read-metadata', () => readTrackMetadata(filePath))
         if (!detail) {
           item.status = 'error'
@@ -409,6 +412,32 @@ export async function autoFillTrackMetadata(
           continue
         }
 
+        const revision = { size, mtimeMs }
+        if (detail.fileExtension.toLowerCase() === '.wav') {
+          delete suggestion.suggestion.coverDataUrl
+          delete updatePayload.coverDataUrl
+        }
+        const plan = planVersionReview(detail, suggestion.suggestion, match, revision)
+        if (plan.review) {
+          item.status = 'review'
+          item.review = plan.review
+          item.method = method
+          continue
+        }
+        if (plan.fillEmptyOnly) {
+          for (const key of reviewFields) {
+            const existing = key === 'coverDataUrl' ? detail.cover?.dataUrl : detail[key]
+            if (key === 'title' || !isEmptyTag(existing)) delete updatePayload[key]
+          }
+        }
+        if (plan.preserveTitle) delete updatePayload.title
+        if (!reviewFields.some((key) => !isEmptyTag(updatePayload[key]))) {
+          item.status = 'skipped'
+          item.messageCode = 'NO_FIELDS_TO_FILL'
+          summary.skipped++
+          continue
+        }
+        updatePayload.patchRevision = revision
         try {
           const result = await diagnostics.measure('update-metadata', () =>
             updateTrackMetadata(updatePayload)

@@ -636,10 +636,12 @@ interface ITrackMetadataUpdatePayload {
   /** 重写标签时去掉内嵌封面，且不要把刚读到的封面再补回去。 */
   dropCover?: boolean
   // 标记此次更新来自 MusicBrainz 补齐（自动或手动搜索）
+  patchRevision?: import('../shared/metadataVersionReview').FileRevision
   markAsAutoFilled?: boolean
 }
 
-type IMetadataAutoFillStatus = 'applied' | 'no-match' | 'skipped' | 'error' | 'cancelled'
+type IMetadataAutoFillStatus =
+  'review' | 'kept' | 'applied' | 'no-match' | 'skipped' | 'error' | 'cancelled'
 type IMetadataAutoFillMethod = 'fingerprint' | 'search'
 
 interface IMetadataAutoFillRequest {
@@ -650,6 +652,7 @@ interface IMetadataAutoFillRequest {
 interface IMetadataAutoFillItemResult {
   filePath: string
   displayName: string
+  review?: import('../shared/metadataVersionReview').MetadataVersionReview
   status: IMetadataAutoFillStatus
   method?: IMetadataAutoFillMethod
   messageCode?: string

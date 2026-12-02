@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import MetadataVersionReview from './MetadataVersionReview.vue'
+import type { ISongInfo } from 'src/types/globals'
 import { t } from '@renderer/utils/translate'
 import type { IMetadataAutoFillSummary, IMetadataAutoFillItemResult } from 'src/types/globals'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -10,6 +12,34 @@ const props = defineProps<{
 const emits = defineEmits(['close'])
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const close = () => closeWithAnimation(() => emits('close'))
+
+const queue = ref<IMetadataAutoFillItemResult[]>([])
+const cursor = ref(0)
+const current = computed(() => queue.value[cursor.value])
+const reviews = computed(() => props.summary?.items.filter((item) => item.review) ?? [])
+const pending = computed(() => reviews.value.filter((item) => item.status === 'review'))
+const kept = computed(() => reviews.value.filter((item) => item.status === 'kept').length)
+const written = computed(() => reviews.value.filter((item) => item.status === 'applied').length)
+const visited = ref(false)
+function startReview() {
+  queue.value = [...pending.value]
+  cursor.value = 0
+  visited.value = true
+}
+function finishItem(action: 'keep' | 'skip' | 'write', song?: ISongInfo) {
+  const item = current.value
+  const summary = props.summary
+  if (!item || !summary) return
+  if (action === 'keep') item.status = 'kept'
+  if (action === 'write' && song) {
+    item.updatedSongInfo = song
+    item.status = 'applied'
+    summary.applied++
+    if (item.method === 'fingerprint') summary.fingerprintApplied++
+    else summary.searchApplied++
+  }
+  cursor.value++
+}
 
 type SummaryChip = {
   label: string
@@ -84,6 +114,8 @@ const hasItems = computed(() => {
 
 const orderedItems = computed(() => {
   const statusOrder: Record<IMetadataAutoFillItemResult['status'], number> = {
+    review: -1,
+    kept: 1,
     applied: 0,
     'no-match': 1,
     skipped: 2,
@@ -100,6 +132,8 @@ const orderedItems = computed(() => {
 })
 
 const statusClassMap: Record<IMetadataAutoFillItemResult['status'], string> = {
+  review: 'tag-pending',
+  kept: 'tag-neutral',
   applied: 'tag-good',
   'no-match': 'tag-neutral',
   cancelled: 'tag-neutral',
@@ -108,6 +142,7 @@ const statusClassMap: Record<IMetadataAutoFillItemResult['status'], string> = {
 }
 
 const statusLabel = (status: IMetadataAutoFillItemResult['status']) => {
+  if (status === 'review' || status === 'kept') return t('metadata.review.' + status)
   if (status === 'applied') return t('metadata.autoFillStatus.applied')
   if (status === 'no-match') return t('metadata.autoFillStatus.noMatch')
   if (status === 'skipped') return t('metadata.autoFillStatus.skipped')
@@ -137,6 +172,9 @@ const normalizeResultValue = (value?: string | number | null) => {
 }
 
 const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
+  if (item.status === 'review' || item.status === 'kept') {
+    return [{ value: [item.review?.localVersion, item.review?.candidateVersion].join(' / ') }]
+  }
   if (item.status === 'applied' && item.updatedSongInfo) {
     const info = item.updatedSongInfo
     const lines = [
@@ -162,10 +200,51 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
       <div class="dialog-title dialog-header">
         {{ t('metadata.autoFillSummaryTitle') }}
       </div>
-      <div class="auto-summary-body">
+      <MetadataVersionReview
+        v-if="current && current.review"
+        :key="current.filePath"
+        :item="current"
+        :review="current.review"
+        :position="cursor + 1"
+        :total="queue.length"
+        @back="queue = []"
+        @skip="finishItem('skip')"
+        @keep="finishItem('keep')"
+        @written="(song) => finishItem('write', song)"
+      />
+      <div v-else class="auto-summary-body">
+        <div v-if="reviews.length" class="review-banner" :class="{ pending: pending.length }">
+          <div aria-live="polite">
+            <strong>{{
+              t(pending.length ? 'metadata.review.pending' : 'metadata.review.complete', {
+                count: pending.length || reviews.length
+              })
+            }}</strong>
+            <div v-if="kept || written" class="review-caption">
+              {{ t('metadata.review.counts', { kept, written }) }}
+            </div>
+            <div v-else-if="pending.length" class="review-caption">
+              {{ t('metadata.review.unchanged') }}
+            </div>
+          </div>
+          <button v-if="pending.length" class="button button--primary" @click="startReview">
+            {{ t(visited ? 'metadata.review.resume' : 'metadata.review.start') }}
+          </button>
+        </div>
         <div class="stats">
-          <div class="section">
-            <div class="section-title">{{ t('metadata.autoFillSummaryStatsTitle') }}</div>
+          <details class="section">
+            <summary class="section-title">
+              {{
+                t('metadata.review.stats', {
+                  total: summary?.total ?? 0,
+                  applied: summary?.applied ?? 0
+                })
+              }}
+              <span v-if="pending.length">
+                · {{ t('metadata.review.pendingCount', { count: pending.length }) }}</span
+              >
+              <span class="stats-toggle">{{ t('metadata.autoFillSummaryStatsTitle') }}</span>
+            </summary>
             <div class="chips">
               <div
                 v-for="chip in chips"
@@ -177,7 +256,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
                 <div class="cap">{{ chip.label }}</div>
               </div>
             </div>
-          </div>
+          </details>
         </div>
         <div class="list-container">
           <div class="list-header">{{ t('metadata.autoFillSummaryListHeader') }}</div>
@@ -218,8 +297,8 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
           </div>
         </div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="close">{{ t('common.close') }}</div>
+      <div v-if="!current" class="dialog-footer">
+        <button class="button" @click="close">{{ t('common.close') }}</button>
       </div>
     </div>
   </div>
@@ -247,6 +326,40 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
 }
 .dialog-title {
   flex-shrink: 0;
+}
+.review-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--text);
+}
+.review-banner.pending {
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--warning-text);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--warning-text) 7%, var(--bg-elev));
+}
+.review-caption,
+.stats-toggle {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.review-caption {
+  margin-top: 4px;
+}
+.stats-toggle {
+  float: right;
+}
+.section-title {
+  cursor: pointer;
+}
+.section[open] .chips {
+  margin-top: 10px;
+}
+.tag-pending {
+  color: var(--warning-text);
 }
 .stats {
   display: flex;
@@ -301,7 +414,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
   line-height: 1.25;
 }
 .chip.danger .num {
-  color: #ff6b6b;
+  color: var(--danger-text, var(--warning-text));
 }
 .list-container {
   display: flex;

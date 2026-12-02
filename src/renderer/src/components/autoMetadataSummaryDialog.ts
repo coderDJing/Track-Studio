@@ -1,4 +1,4 @@
-import { createVNode, render } from 'vue'
+import { createVNode, reactive, render } from 'vue'
 import AutoMetadataSummaryDialog from './autoMetadataSummaryDialog.vue'
 import { attachAppContext } from '@renderer/utils/appContext'
 import type { IMetadataAutoFillSummary } from 'src/types/globals'
@@ -15,7 +15,7 @@ export default (summary: IMetadataAutoFillSummary) => {
     }
 
     const vnode = createVNode(AutoMetadataSummaryDialog, {
-      summary,
+      summary: reactive(summary),
       onClose: handleClose
     })
     attachAppContext(vnode)

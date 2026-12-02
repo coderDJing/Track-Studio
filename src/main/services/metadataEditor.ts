@@ -216,11 +216,13 @@ function buildFfmpegArgs(
     args.push('-i', coverPath)
   }
 
-  args.push('-map_metadata', '-1')
+  args.push('-map_metadata', payload.patchRevision ? '0' : '-1')
   args.push('-map', '0:a?')
 
   if (coverInputEnabled) {
     args.push('-map', '1:0')
+  } else if (payload.patchRevision && !payload.dropCover && ext !== '.wav') {
+    args.push('-map', '0:v?', '-c:v', 'copy')
   }
 
   args.push('-c:a', 'copy')
@@ -343,7 +345,21 @@ export async function readTrackSongInfo(filePath: string): Promise<ISongInfo | n
   }
 }
 
-export async function updateTrackMetadata(
+const metadataWrites = new Set<string>()
+
+export async function updateTrackMetadata(payload: ITrackMetadataUpdatePayload) {
+  const absolute = path.resolve(payload.filePath)
+  const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute
+  if (metadataWrites.has(key)) throw new Error('METADATA_WRITE_BUSY')
+  metadataWrites.add(key)
+  try {
+    return await writeTrackMetadata(payload)
+  } finally {
+    metadataWrites.delete(key)
+  }
+}
+
+async function writeTrackMetadata(
   payload: ITrackMetadataUpdatePayload
 ): Promise<{ songInfo: ISongInfo; detail: ITrackMetadataDetail; renamedFrom?: string }> {
   let filePath = payload.filePath
@@ -368,6 +384,40 @@ export async function updateTrackMetadata(
       originalMetadata = await diagnostics.measure('read-original', () => parseMetadata(filePath))
     } catch {
       originalMetadata = null
+    }
+    const checkRevision = async () => {
+      if (!payload.patchRevision) return
+      const current = await fs.stat(filePath)
+      if (
+        current.size !== payload.patchRevision.size ||
+        current.mtimeMs !== payload.patchRevision.mtimeMs
+      ) {
+        throw new Error('METADATA_FILE_CHANGED')
+      }
+    }
+    if (payload.patchRevision) {
+      await checkRevision()
+      if (!originalMetadata || payload.newBaseName) throw new Error('METADATA_FILE_CHANGED')
+      // Track and disc numbers share one physical tag with their totals.
+      const common = originalMetadata.common
+      if (payload.trackNo != null || payload.trackTotal != null) {
+        payload.trackNo ??= common.track.no
+        payload.trackTotal ??= common.track.of
+      }
+      if (payload.discNo != null || payload.discTotal != null) {
+        payload.discNo ??= common.disk.no
+        payload.discTotal ??= common.disk.of
+      }
+      if (process.platform === 'win32' && lowerExt === '.wav') {
+        const riff = await readWavRiffInfoWindows(filePath)
+        const detail = buildDetail(
+          filePath,
+          riff ? mergeWavInfoMetadata(originalMetadata, riff) : originalMetadata
+        )
+        for (const key of ['title', 'artist', 'album', 'genre', 'year', 'comment'] as const) {
+          payload[key] ??= detail[key]
+        }
+      }
     }
     const newBaseName = typeof payload.newBaseName === 'string' ? payload.newBaseName.trim() : ''
     if (newBaseName && newBaseName !== path.basename(filePath, ext)) {
@@ -425,6 +475,7 @@ export async function updateTrackMetadata(
         })
     )
 
+    await checkRevision()
     await diagnostics.measure('replace-audio-file', () =>
       fs.move(tempOutput, filePath, { overwrite: true })
     )
