@@ -7,7 +7,7 @@ export default (options: {
   value?: string
   placeholder?: string
   confirmText?: string
-}): Promise<string | 'cancel'> =>
+}): Promise<string | null> =>
   new Promise((resolve) => {
     const div = document.createElement('div')
     document.body.appendChild(div)
@@ -21,7 +21,7 @@ export default (options: {
     const onCancel = () => {
       render(null, div)
       div.remove()
-      resolve('cancel')
+      resolve(null)
     }
 
     const vnode = createVNode(InputDialog, {

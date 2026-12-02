@@ -36,32 +36,16 @@ export function shiftYearMonth(
 
 export function buildCalendarCells(year: number, month: number): CalendarCell[] {
   const firstWeekday = new Date(year, month - 1, 1).getDay()
-  const thisDays = daysInMonth(year, month)
-  const prev = shiftYearMonth(year, month, -1)
-  const next = shiftYearMonth(year, month, 1)
-  const prevDays = daysInMonth(prev.year, prev.month)
-  const cells: CalendarCell[] = []
-  for (let index = 0; index < 42; index++) {
-    const dayNum = index - firstWeekday + 1
-    if (dayNum < 1) {
-      cells.push({
-        year: prev.year,
-        month: prev.month,
-        day: prevDays + dayNum,
-        outside: true
-      })
-    } else if (dayNum > thisDays) {
-      cells.push({
-        year: next.year,
-        month: next.month,
-        day: dayNum - thisDays,
-        outside: true
-      })
-    } else {
-      cells.push({ year, month, day: dayNum, outside: false })
+  return Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(year, month - 1, index - firstWeekday + 1)
+    const cellMonth = date.getMonth() + 1
+    return {
+      year: date.getFullYear(),
+      month: cellMonth,
+      day: date.getDate(),
+      outside: cellMonth !== month
     }
-  }
-  return cells
+  })
 }
 
 export function buildYearPage(anchorYear: number): number[] {

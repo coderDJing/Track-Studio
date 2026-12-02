@@ -28,6 +28,13 @@ const handleCancel = () => {
   closeWithAnimation(() => emits('cancel'))
 }
 
+const handleInputKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  if (event.key === 'Enter') handleConfirm()
+  else handleCancel()
+}
+
 onMounted(() => {
   inputRef.value?.focus()
   inputRef.value?.select()
@@ -44,8 +51,8 @@ onMounted(() => {
           v-model="inputValue"
           class="dialog-input"
           :placeholder="placeholder || ''"
-          @keydown.enter.prevent="handleConfirm"
-          @keydown.esc.prevent="handleCancel"
+          @keydown.enter.stop="handleInputKeydown"
+          @keydown.esc.stop="handleInputKeydown"
         />
       </div>
       <DialogActionFooter

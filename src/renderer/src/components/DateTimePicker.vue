@@ -84,19 +84,21 @@
             <div v-for="weekday in 7" :key="`wd-${weekday}`" class="dtp-weekday">
               {{ t(`filters.dateTimeWeekdays.${weekday - 1}`) }}
             </div>
-            <div
-              v-for="(cell, index) in calendarCells"
-              :key="`day-${index}`"
-              class="dtp-day"
-              :class="{
-                'is-outside': cell.outside,
-                'is-today': isToday(cell),
-                'is-selected': isSelectedDay(cell)
-              }"
-              @click="selectDay(cell)"
-            >
-              {{ cell.day }}
-            </div>
+            <template v-for="(cell, index) in calendarCells" :key="`day-${index}`">
+              <div
+                v-if="cell.year >= MIN_PICKER_YEAR && cell.year <= MAX_PICKER_YEAR"
+                class="dtp-day"
+                :class="{
+                  'is-outside': cell.outside,
+                  'is-today': isToday(cell),
+                  'is-selected': isSelectedDay(cell)
+                }"
+                @click="selectDay(cell)"
+              >
+                {{ cell.day }}
+              </div>
+              <div v-else aria-hidden="true"></div>
+            </template>
           </div>
 
           <div v-else-if="viewMode === 'month'" class="dtp-grid">

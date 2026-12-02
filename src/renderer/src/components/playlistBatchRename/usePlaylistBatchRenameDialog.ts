@@ -461,8 +461,8 @@ export function usePlaylistBatchRenameDialog(props: {
         placeholder: t('batchRename.presetNameLabel'),
         confirmText: t('common.save')
       })
-      if (input === 'cancel') return false
-      name = String(input || '').trim()
+      if (input === null) return false
+      name = input.trim()
     }
     if (!name) {
       await confirm({
@@ -563,8 +563,8 @@ export function usePlaylistBatchRenameDialog(props: {
         placeholder: t('batchRename.presetNameLabel'),
         confirmText: t('common.rename')
       })
-      if (input === 'cancel') return
-      const name = String(input || '').trim()
+      if (input === null) return
+      const name = input.trim()
       if (!name) {
         await confirm({
           title: t('dialog.hint'),

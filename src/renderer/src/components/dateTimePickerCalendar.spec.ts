@@ -36,6 +36,21 @@ describe('dateTimePickerCalendar', () => {
     expect(cells[6]).toEqual({ year: 2026, month: 8, day: 1, outside: false })
   })
 
+  it('首月与末月的补位格保留真实年份', () => {
+    expect(buildCalendarCells(MIN_PICKER_YEAR, 1)[0]).toEqual({
+      year: MIN_PICKER_YEAR - 1,
+      month: 12,
+      day: 28,
+      outside: true
+    })
+    expect(buildCalendarCells(MAX_PICKER_YEAR, 12)[41]).toEqual({
+      year: MAX_PICKER_YEAR + 1,
+      month: 1,
+      day: 8,
+      outside: true
+    })
+  })
+
   it('年份面板按 12 年分页', () => {
     expect(buildYearPage(2026)[0]).toBe(2018)
     expect(buildYearPage(2026)).toHaveLength(12)
