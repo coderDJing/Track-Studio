@@ -145,7 +145,7 @@
       "resultsTitle": "搜索结果",
       "resultsCount": "找到 {count} 项",
       "emptyTitle": "没有找到匹配的设置",
-      "emptyDesc": "换个关键词试试，或直接在左侧分类里浏览。",
+      "emptyDesc": "试试其他关键词，或按分类浏览设置。",
       "pinned": "常用设置",
       "commonHint": "这些是最常调整的项目，也可以从左侧分类浏览全部设置。",
       "recent": "最近修改",

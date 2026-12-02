@@ -145,7 +145,7 @@
       "resultsTitle": "Search Results",
       "resultsCount": "{count} found",
       "emptyTitle": "No matching settings",
-      "emptyDesc": "Try another keyword, or browse the categories on the left.",
+      "emptyDesc": "Try another keyword or browse settings by category.",
       "pinned": "Frequently Used",
       "commonHint": "These are the settings you adjust most often. Browse all settings from the categories on the left.",
       "recent": "Recently Changed",
