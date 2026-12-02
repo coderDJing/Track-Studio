@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { probeExternalLibraries } from './detect'
@@ -66,18 +67,40 @@ describe('external library source probe', () => {
     expect(traktor?.sourcePath).toBe(path.join(root, 'collection.nml'))
   })
 
-  it('lists the current desktop library first and retains independent legacy sources', async () => {
-    const musicRoot = path.resolve('test-source-probe/music/_Serato_')
+  it('shows one desktop source when the current and local legacy libraries coexist', async () => {
+    vi.mocked(isSeratoV4Library).mockResolvedValueOnce(true)
+    const legacy = path.resolve('test-source-probe/music/_Serato_/Subcrates')
     vi.mocked(fs.access).mockImplementation(async (target) => {
-      if (String(target) !== path.join(musicRoot, 'Subcrates')) throw new Error('absent')
+      if (target !== legacy) throw new Error('absent')
     })
-    vi.mocked(isSeratoV4Library).mockResolvedValue(true)
     const serato = (await probeExternalLibraries()).filter((probe) => probe.kind === 'serato')
-    expect(serato.map((p) => p.sourcePath)).toEqual([
-      path.resolve('test-source-probe/serato-v4/Library'),
-      musicRoot
+    expect(serato.map((probe) => probe.sourcePath)).toEqual([
+      path.resolve('test-source-probe/serato-v4/Library')
     ])
   })
+
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')(
+    'retains a drive-root crate library alongside the current desktop library',
+    async () => {
+      const volume = process.platform === 'darwin' ? '/Volumes/DJ USB' : 'G:/'
+      if (process.platform === 'darwin') {
+        const entry = Object.assign(new Dirent(), { name: 'DJ USB', isDirectory: () => true })
+        const readVolumes: (path: string, options: { withFileTypes: true }) => Promise<Dirent[]> =
+          fs.readdir
+        vi.mocked(readVolumes).mockResolvedValueOnce([entry])
+      }
+      const root = path.join(volume, '_Serato_')
+      vi.mocked(isSeratoV4Library).mockResolvedValueOnce(true)
+      vi.mocked(fs.access).mockImplementation(async (target) => {
+        if (target !== path.join(root, 'database V2')) throw new Error('absent')
+      })
+      const serato = (await probeExternalLibraries()).filter((probe) => probe.kind === 'serato')
+      expect(serato.map((probe) => probe.sourcePath)).toEqual([
+        path.resolve('test-source-probe/serato-v4/Library'),
+        root
+      ])
+    }
+  )
 
   it('finds the Serato 4 database with no legacy source', async () => {
     vi.mocked(fs.access).mockRejectedValue(new Error('absent'))

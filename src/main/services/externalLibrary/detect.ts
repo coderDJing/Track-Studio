@@ -55,9 +55,12 @@ const findSeratoRoots = async (): Promise<string[]> => {
     path.join(app.getPath('home'), 'Music', '_Serato_'),
     path.join(app.getPath('home'), '_Serato_')
   ]
-  const volumeRoots = await listMountedVolumeRoots()
+  const [hasCurrentLibrary, volumeRoots] = await Promise.all([
+    isSeratoV4Library(currentLibrary),
+    listMountedVolumeRoots()
+  ])
   const candidates = uniquePaths([
-    ...localCandidates,
+    ...(hasCurrentLibrary ? [] : localCandidates),
     ...volumeRoots.map((root) => path.join(root, '_Serato_'))
   ])
   const available = await Promise.all(
@@ -68,7 +71,7 @@ const findSeratoRoots = async (): Promise<string[]> => {
     )
   )
   const crateRoots = candidates.filter((_candidate, index) => available[index])
-  return (await isSeratoV4Library(currentLibrary)) ? [currentLibrary, ...crateRoots] : crateRoots
+  return hasCurrentLibrary ? [currentLibrary, ...crateRoots] : crateRoots
 }
 
 const findTraktorCollections = async (): Promise<string[]> => {
