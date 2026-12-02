@@ -20,6 +20,7 @@
 | 普通歌单后台刷新时闪动、丢选区或跳动滚动位置 | 从 [useSongsLoader](src/renderer/src/pages/modules/songsArea/composables/useSongsLoader.ts) 跟踪加载与刷新。行是否等价看 [songListItemCompare](src/shared/songListItemCompare.ts)，旧行引用如何复用看 [planSongListMerge](src/shared/playlistViewMerge.ts)，主进程如何核对视图快照看 [playlistViewSnapshotService](src/main/services/playlistViewSnapshotService.ts)。刷新约束见 §4.2。 |
 | 手动批量分析没有启动，或选中的 BPM、波形等分析项没有入队 | 从 [manualKeyAnalysis](src/renderer/src/utils/manualKeyAnalysis.ts) 查看发往 `key-analysis:queue-manual-batch` 的分析目标，在 [keyAnalysisHandlers](src/main/ipc/keyAnalysisHandlers.ts) 核对主进程接收的参数。任务已入队但迟迟未执行时，再看 [keyAnalysisQueue](src/main/services/keyAnalysisQueue.ts) 的调度和并发限制。 |
 | 写入 Engine DJ、Serato 或 Traktor 歌单失败 | 从[外部歌单写入入口](src/renderer/src/utils/externalLibraryPlaylist.ts)确认目标曲库。Engine DJ 走 `external-library:mutate`，Serato 和 Traktor 走 `external-library:import-tracks`。沿相应通道进入[主进程处理代码](src/main/ipc/externalLibraryHandlers.ts)。 |
+| 只有某个独立窗口显示异常或打不开 | 在[构建配置](electron.vite.config.ts)的 renderer 输入列表找到该窗口的 HTML。显示异常时，从 HTML 的模块脚本跟到 Vue 根组件；打不开时，用 HTML 文件名在主进程反查加载位置。例如迷你播放器封面可搜 `rg -n -F 'miniPlayerCover.html' src/main`。 |
 
 ## 2. 环境与命令
 
