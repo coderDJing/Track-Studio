@@ -186,6 +186,7 @@ it('uses ordinary-list labels, including writes that need confirmation, and omit
     'library.copyToFilter',
     'library.copyToCurated',
     'library.addToSet',
+    'library.viewSetLocations',
     'library.addToMixtape',
     'tracks.deleteTracks',
     'tracks.deleteAllAbove',

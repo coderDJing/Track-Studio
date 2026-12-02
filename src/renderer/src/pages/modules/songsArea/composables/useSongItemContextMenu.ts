@@ -262,6 +262,7 @@ export function useSongItemContextMenu(
       ? withoutRecordingAnalysisMenus(baseMenuArr)
       : baseMenuArr
     let menuArr = buildSongItemMenuArr(menuWithSourceLabel, matchedCuratedArtists)
+    menuArr.push([{ menuName: 'library.viewSetLocations' }])
     let versions: RelatedTrackVersion[] = []
     if (selectedSongsForMenu.length > 1) {
       menuArr.push([{ menuName: 'playlist.calculateSetDuration' }])
@@ -342,6 +343,12 @@ export function useSongItemContextMenu(
     })
 
     if (result === 'cancel' || isCloudListActive() || isCloudSong(song)) return null
+    if (result.menuName === 'library.viewSetLocations') {
+      const { default: showSetTrackLocations } =
+        await import('@renderer/components/setTrackLocationsDialog')
+      showSetTrackLocations(song)
+      return null
+    }
     if (result.menuName === 'tracks.viewTrackVersions') {
       const { default: showTrackVersionsDialog } =
         await import('@renderer/components/trackVersionsDialog')

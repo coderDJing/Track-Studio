@@ -113,12 +113,17 @@ export function useSavedFilterPane(
       menuArr: [
         ...(isMixtape ? [[{ menuName: 'savedFilters.locateInMixtape' }]] : []),
         [{ menuName: addAction }],
+        [{ menuName: 'library.viewSetLocations' }],
         [{ menuName: 'tracks.showInFileExplorer' }]
       ],
       clickEvent: event
     })
     if (result === 'cancel' || pane.songListUUID !== uuid || sourceChanging.value) return
-    if (result.menuName === addAction) {
+    if (result.menuName === 'library.viewSetLocations') {
+      const { default: showSetTrackLocations } =
+        await import('@renderer/components/setTrackLocationsDialog')
+      showSetTrackLocations(song)
+    } else if (result.menuName === addAction) {
       addTo(isMixtape ? 'MixtapeLibrary' : 'SetLibrary')
     } else if (result.menuName === 'savedFilters.locateInMixtape') {
       const playlistId = song.savedFilterSourceUuid

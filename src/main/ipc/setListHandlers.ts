@@ -5,11 +5,12 @@ import { v4 as uuidV4 } from 'uuid'
 import { log } from '../log'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import store from '../store'
+import { findSetTrackLocations } from '../services/setTrackLocations'
 import {
   createLibraryDirectoryCheck,
   readManagedAudioReferences
 } from '../services/managedAudioReferences'
-import { getSetCustodyDirAbs } from '../services/setCustody'
+import { getSetCustodyDirAbs, resolveSetItemAbsPath } from '../services/setCustody'
 import { appendSetCustodyItems } from '../services/appendSetCustodyItems'
 import { withSetCustodyProgress } from './setCustodyProgress'
 import { registerSetAutoOrderHandlers } from './setAutoOrderHandlers'
@@ -400,12 +401,6 @@ async function enrichSetSongFromSourceAnalysis(
   return foundCurrentCache
     ? next
     : mergeSetAnalysisFields(next, parseSetItemAnalysisJson(item.analysisJson))
-}
-
-function resolveSetItemAbsPath(filePath: string): string {
-  return path.isAbsolute(filePath)
-    ? filePath
-    : path.join(store.databaseDir || '', 'library', filePath)
 }
 
 function toCachedSetSong(info: ISongInfo, filePath: string, waveformRoot: string): ISongInfo {
@@ -899,6 +894,7 @@ export async function loadSetPlaylistSongs(
 }
 
 export function registerSetListHandlers() {
+  ipcMain.handle('setList:track-locations', (_event, query) => findSetTrackLocations(query))
   // preload 的 invokePrefixes 已放行 setList:，复制和加入在主进程统一完成。
   registerSetAutoOrderHandlers(loadSetPlaylistSongs)
   ipcMain.handle(

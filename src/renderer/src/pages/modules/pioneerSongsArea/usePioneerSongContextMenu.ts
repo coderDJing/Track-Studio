@@ -66,6 +66,7 @@ const buildPioneerSongMenuGroups = (
     { menuName: 'library.copyToFilter' },
     { menuName: 'library.copyToCurated' },
     { menuName: 'library.addToSet' },
+    { menuName: 'library.viewSetLocations' },
     { menuName: 'library.addToMixtapeByCopy' }
   ])
   groups.push([{ menuName: 'tracks.showInFileExplorer' }])
@@ -118,6 +119,14 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
         menuPlaylistKey !== params.currentPlaybackListKey.value)
     )
       return
+
+    if (result.menuName === 'library.viewSetLocations') {
+      const { updatedTracks } = await params.resolveExistingOperationTracks([song])
+      const { default: showSetTrackLocations } =
+        await import('@renderer/components/setTrackLocationsDialog')
+      showSetTrackLocations(updatedTracks[0] || song)
+      return
+    }
 
     if (result.menuName === 'playlist.calculateSetDuration') {
       const { default: openSetDurationDialog } =

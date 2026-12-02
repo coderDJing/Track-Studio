@@ -52,6 +52,7 @@ export function createIcloudSongMenuArr(options?: { canRemoveDownload?: boolean 
       { menuName: 'library.copyToFilter' },
       { menuName: 'library.copyToCurated' },
       { menuName: 'library.addToSet' },
+      { menuName: 'library.viewSetLocations' },
       { menuName: 'library.addToMixtape' }
     ],
     [
@@ -168,6 +169,14 @@ export async function handleIcloudSongMenuChoice(params: {
   onAnalysisBound?: (items: Array<{ relative: string; filePath: string }>) => void
 }) {
   const songs = params.songs.filter((song) => song?.icloudOrigin)
+  if (params.menuName === 'library.viewSetLocations') {
+    const song = anchorSong(songs, params.anchor)
+    if (!song) return
+    const { default: showSetTrackLocations } =
+      await import('@renderer/components/setTrackLocationsDialog')
+    showSetTrackLocations(song)
+    return
+  }
   if (params.menuName === 'icloud.removeDownload') {
     const local = new Set(params.localRelativePaths || [])
     const targets = songs.filter((song) => local.has(song.icloudOrigin?.relativePath || ''))

@@ -31,6 +31,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
             'recycleBin.restoreToOriginal',
             'netease.downloadToLocal',
             'library.addToSet',
+            'library.viewSetLocations',
             'library.addToMixtape'
           ),
           ...section('common.menuMoveTo', 'library.moveToFilter', 'library.moveToCurated'),
