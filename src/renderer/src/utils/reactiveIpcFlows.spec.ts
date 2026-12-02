@@ -174,7 +174,7 @@ describe('reactive data crossing IPC boundaries', () => {
     await controls.delSong()
     expect(invoke).not.toHaveBeenCalled()
     expect(ejectDeckSong).not.toHaveBeenCalled()
-    // Saved filter rows can retain the source metadata under a different list UUID.
+    // Smart playlist rows can retain the source metadata under a different list UUID.
     song.externalLibraryKind = kind
     runtime.playingData.playingSongListUUID = 'saved-filter'
     controls.moveToSetLibrary()

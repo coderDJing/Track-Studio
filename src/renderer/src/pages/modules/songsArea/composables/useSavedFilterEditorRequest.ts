@@ -24,6 +24,6 @@ export function provideSavedFilterEditor() {
 
 export function useOpenSavedFilterEditor() {
   const openEditor = inject(openEditorKey)
-  if (!openEditor) throw new Error('Saved filter editor has no host')
+  if (!openEditor) throw new Error('Smart playlist editor has no host')
   return openEditor
 }

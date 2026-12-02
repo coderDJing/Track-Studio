@@ -290,7 +290,7 @@ watch(
   () => runtime.songsArea.songListUUID,
   (uuid) => {
     // Local navigation can set the active list ID directly. Release the previous DJ source
-    // before rendering the new list. DJ saved filters also use their own list IDs.
+    // before rendering the new list. DJ smart playlists also use their own list IDs.
     if (runtime.songsArea.djPlaylist && !isDjPlaylistKey(uuid) && !isSavedSongFilterUuid(uuid)) {
       runtime.songsArea.djPlaylist = undefined
     }

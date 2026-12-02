@@ -1,7 +1,7 @@
 import type { ISongInfo } from 'src/types/globals'
 import { isRekordboxExternalPlaybackSource } from './rekordboxExternalSource'
 
-// A saved filter can carry the source on the row. Older snapshots may only have the list key.
+// A smart playlist can carry the source on the row. Older snapshots may only have the list key.
 export function externalDjSourceName(
   listUUID: string | null | undefined,
   song: ISongInfo | null | undefined

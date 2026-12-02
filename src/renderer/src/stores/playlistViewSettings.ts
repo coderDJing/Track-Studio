@@ -70,7 +70,7 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
       const raw = localStorage.getItem(savedSharedStorageKeys[layout])
       if (raw) columns = JSON.parse(raw)
     } catch (error) {
-      console.error('读取常用筛选公共列布局失败:', error)
+      console.error('读取智能歌单公共列布局失败:', error)
     }
     const normalized = normalizeSongColumns(
       columns ?? (layout === 'local' ? getSharedColumns('default', persistFilters) : undefined),
