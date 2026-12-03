@@ -1,63 +1,90 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { ISongInfo } from 'src/types/globals'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import {
-  normalizeSongStructureAnalysis,
-  type SongStructureSection,
-  type SongStructureSectionKind
-} from '@shared/songStructure'
+  buildAudioEditPlaybackSequence,
+  roundAudioEditSec,
+  type AudioEditClip
+} from '@shared/audioEditTimeline'
+import { PLAYBACK_RANGE_SECTION_LABELS } from '@shared/playbackRange'
+import { formatPlayerTime } from '@shared/playerTime'
+import { normalizeSongStructureAnalysis } from '@shared/songStructure'
 
 const props = defineProps<{
   song: ISongInfo | null
   currentSeconds: number
   durationSeconds: number
+  audioEditClips?: readonly AudioEditClip[]
 }>()
 
 const emit = defineEmits<{
   (event: 'seek-play', seconds: number): void
 }>()
 
-const resolveStructureLabel = (kind: SongStructureSectionKind) => {
-  if (kind === 'breakdown') return 'BREAK'
-  return kind.toUpperCase()
-}
+const { t } = useI18n()
+const structure = computed(() => normalizeSongStructureAnalysis(props.song?.songStructure))
+const totalSeconds = computed(() =>
+  Number.isFinite(props.durationSeconds) && props.durationSeconds > 0
+    ? props.durationSeconds
+    : (structure.value?.durationSec ?? 0)
+)
+
+const timelineSections = computed(() => {
+  const sections = structure.value?.sections ?? []
+  if (!props.audioEditClips?.length) return sections
+  const { segments } = buildAudioEditPlaybackSequence(props.audioEditClips)
+  return segments.flatMap((segment) =>
+    sections.flatMap((section) => {
+      const startSec = Math.max(section.startSec, segment.sourceStartSec)
+      const endSec = Math.min(section.endSec, segment.sourceEndSec)
+      if (endSec <= startSec) return []
+      return [
+        {
+          ...section,
+          startSec: roundAudioEditSec(segment.planStartSec + startSec - segment.sourceStartSec),
+          endSec: roundAudioEditSec(segment.planStartSec + endSec - segment.sourceStartSec)
+        }
+      ]
+    })
+  )
+})
 
 const structureSections = computed(() => {
-  const structure = normalizeSongStructureAnalysis(props.song?.songStructure)
-  const structureDuration = Math.max(0, Number(structure?.durationSec) || 0)
-  const totalSeconds = structureDuration || Math.max(0, Number(props.durationSeconds) || 0)
-  if (!props.song || !structure || totalSeconds <= 0) return []
-  return structure.sections
-    .map((section: SongStructureSection) => {
-      const startSec = Math.max(0, Math.min(totalSeconds, Number(section.startSec) || 0))
-      const endSec = Math.max(startSec, Math.min(totalSeconds, Number(section.endSec) || 0))
-      if (endSec - startSec <= 0.2) return null
-      return {
-        key: `${section.kind}-${section.startSec}-${section.endSec}`,
+  const duration = totalSeconds.value
+  if (duration <= 0) return []
+  return timelineSections.value.flatMap((section, index) => {
+    const startSec = section.startSec
+    const endSec = Math.min(duration, section.endSec)
+    if (endSec <= startSec) return []
+    const label = PLAYBACK_RANGE_SECTION_LABELS[section.kind]
+    return [
+      {
+        key: `${section.kind}-${startSec}-${index}`,
         kind: section.kind,
-        label: resolveStructureLabel(section.kind),
+        label,
+        tooltip: t('player.seekToSection', { section: label, time: formatPlayerTime(startSec) }),
         startSec,
-        active:
-          props.currentSeconds >= startSec && props.currentSeconds < Math.max(endSec, startSec),
+        endSec,
         style: {
-          left: `${(startSec / totalSeconds) * 100}%`,
-          width: `${((endSec - startSec) / totalSeconds) * 100}%`,
+          left: `${(startSec / duration) * 100}%`,
+          width: `${((endSec - startSec) / duration) * 100}%`,
           '--structure-strength': String(Math.max(0.36, Math.min(0.76, section.confidence)))
-        } as Record<string, string>
+        }
       }
-    })
-    .filter(
-      (
-        section
-      ): section is {
-        key: string
-        kind: SongStructureSectionKind
-        label: string
-        startSec: number
-        active: boolean
-        style: Record<string, string>
-      } => section !== null
-    )
+    ]
+  })
+})
+
+const activeSection = computed(() => {
+  const position = props.currentSeconds
+  return structureSections.value.find(
+    (section) =>
+      position >= section.startSec &&
+      (position < section.endSec ||
+        (position === totalSeconds.value && position === section.endSec))
+  )
 })
 </script>
 
@@ -66,21 +93,24 @@ const structureSections = computed(() => {
     class="player-structure-rail"
     :class="{ 'player-structure-rail--empty': !structureSections.length }"
   >
-    <button
+    <bubbleBoxTrigger
+      tag="button"
       v-for="section in structureSections"
       :key="section.key"
       type="button"
       class="player-structure-rail__segment"
-      :aria-label="`Seek to ${section.label}`"
+      :title="section.tooltip"
+      :aria-label="section.tooltip"
+      :aria-current="section === activeSection ? 'true' : undefined"
       :class="[
         `player-structure-rail__segment--${section.kind}`,
-        { 'player-structure-rail__segment--active': section.active }
+        { 'player-structure-rail__segment--active': section === activeSection }
       ]"
       :style="section.style"
       @click.stop="emit('seek-play', section.startSec)"
     >
       <span class="player-structure-rail__label">{{ section.label }}</span>
-    </button>
+    </bubbleBoxTrigger>
   </div>
 </template>
 
@@ -98,7 +128,7 @@ const structureSections = computed(() => {
   height: 8px;
   overflow: hidden;
   border-radius: 0;
-  background: color-mix(in srgb, var(--waveform-bg) 86%, var(--border));
+  background: color-mix(in srgb, var(--structure-rail-bg, var(--waveform-bg)) 86%, var(--border));
   pointer-events: auto;
 }
 
@@ -114,7 +144,8 @@ const structureSections = computed(() => {
   align-items: center;
   justify-content: center;
   height: 8px;
-  min-width: 3px;
+  min-width: 0;
+  container-type: inline-size;
   overflow: hidden;
   border: 0;
   border-radius: 0;
@@ -159,6 +190,12 @@ const structureSections = computed(() => {
   text-shadow: 0 1px 1px rgba(255, 255, 255, 0.26);
   white-space: nowrap;
   pointer-events: none;
+}
+
+@container (width < 36px) {
+  .player-structure-rail__label {
+    visibility: hidden;
+  }
 }
 
 .player-structure-rail__segment--intro {

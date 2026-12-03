@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { songDurationSecondsOrZero } from '@shared/songDuration'
 import { loadExternalLibraryOverviews } from '@renderer/utils/externalLibraryWaveform'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
@@ -12,6 +13,7 @@ import type {
 } from 'src/types/globals'
 import HotCueMarkersLayer from '@renderer/components/HotCueMarkersLayer.vue'
 import MemoryCueMarkersLayer from '@renderer/components/MemoryCueMarkersLayer.vue'
+import PlayerStructureRail from '@renderer/pages/modules/songPlayer/PlayerStructureRail.vue'
 import PlaybackRangeHandles from '@renderer/pages/modules/songPlayer/PlaybackRangeHandles.vue'
 import { isSameHorizontalBrowseSongFilePath } from '@renderer/composables/horizontalBrowse/horizontalBrowseShellSongs'
 import {
@@ -32,13 +34,13 @@ import {
   drawWaveformTimelineTicks,
   resolveWaveformTimelineTickThemeVariant
 } from '@renderer/components/waveformTimelineTicks'
-import {
-  normalizeSongStructureAnalysis,
-  type SongStructureSection,
-  type SongStructureSectionKind
-} from '@shared/songStructure'
+import { normalizeSongStructureAnalysis } from '@shared/songStructure'
 import type { HorizontalBrowsePlaybackRangeOverlay } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseEditPlaybackRange'
-import type { AudioEditClip, AudioEditRange } from '@shared/audioEditTimeline'
+import {
+  resolveAudioEditPlanDuration,
+  type AudioEditClip,
+  type AudioEditRange
+} from '@shared/audioEditTimeline'
 import { remapAudioEditOverviewWaveform } from '@renderer/composables/horizontalBrowse/audioEditCompactWaveform'
 
 const props = defineProps<{
@@ -90,20 +92,6 @@ const SEEK_EMIT_DUPLICATE_WINDOW_MS = 350
 const SEEK_EMIT_DUPLICATE_EPSILON_SEC = 0.05
 const SEEK_EMIT_DUPLICATE_EPSILON_PX = 2
 
-const parseDurationToSeconds = (input: unknown) => {
-  const raw = String(input || '').trim()
-  if (!raw) return 0
-  if (/^\d+(\.\d+)?$/.test(raw)) return Math.max(0, Number(raw) || 0)
-  const parts = raw
-    .split(':')
-    .map((part) => Number(part))
-    .filter((part) => Number.isFinite(part))
-  if (!parts.length) return 0
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
-  if (parts.length === 2) return parts[0] * 60 + parts[1]
-  return parts[0]
-}
-
 const resolvePositiveSeconds = (input: unknown) => {
   const value = Number(input)
   return Number.isFinite(value) && value > 0 ? value : 0
@@ -113,19 +101,27 @@ const normalizedStructure = computed(() =>
   normalizeSongStructureAnalysis(props.song?.songStructure)
 )
 
-const displayWaveformData = computed(() => {
-  if (!props.audioEditHasEdits || !props.audioEditClips?.length) return compactVisualData.value
-  return remapAudioEditOverviewWaveform(compactVisualData.value, props.audioEditClips)
-})
+const overviewEditClips = computed(() =>
+  props.audioEditHasEdits && props.audioEditClips?.length ? props.audioEditClips : undefined
+)
+const displayWaveformData = computed(() =>
+  overviewEditClips.value
+    ? remapAudioEditOverviewWaveform(compactVisualData.value, overviewEditClips.value)
+    : compactVisualData.value
+)
 
 const totalSeconds = computed(() => {
-  const compactDuration = resolvePositiveSeconds(displayWaveformData.value?.duration)
-  if (compactDuration > 0) return compactDuration
-  const structureDuration = resolvePositiveSeconds(normalizedStructure.value?.durationSec)
-  if (structureDuration > 0) return structureDuration
-  const explicit = resolvePositiveSeconds(props.durationSeconds)
-  if (explicit > 0) return explicit
-  return parseDurationToSeconds(props.song?.duration)
+  const editDuration = overviewEditClips.value
+    ? resolveAudioEditPlanDuration(overviewEditClips.value)
+    : 0
+  return (
+    editDuration ||
+    resolvePositiveSeconds(displayWaveformData.value?.duration) ||
+    resolvePositiveSeconds(props.durationSeconds) ||
+    songDurationSecondsOrZero(props.song?.duration) ||
+    normalizedStructure.value?.durationSec ||
+    0
+  )
 })
 
 const playheadLeft = computed(() => {
@@ -178,49 +174,6 @@ const audioEditInsertedStyles = computed(() => {
       }
     ]
   })
-})
-
-const resolveStructureLabel = (kind: SongStructureSectionKind) => {
-  if (kind === 'breakdown') return 'BREAK'
-  return kind.toUpperCase()
-}
-
-const structureSections = computed(() => {
-  const structure = normalizedStructure.value
-  if (!structure || totalSeconds.value <= 0) return []
-  return structure.sections
-    .map((section: SongStructureSection) => {
-      const startSec = Math.max(0, Math.min(totalSeconds.value, Number(section.startSec) || 0))
-      const endSec = Math.max(startSec, Math.min(totalSeconds.value, Number(section.endSec) || 0))
-      if (endSec - startSec <= 0.2) return null
-      return {
-        key: `${section.kind}-${section.startSec}-${section.endSec}`,
-        kind: section.kind,
-        label: resolveStructureLabel(section.kind),
-        startSec,
-        active:
-          Number.isFinite(Number(props.currentSeconds)) &&
-          Number(props.currentSeconds) >= startSec &&
-          Number(props.currentSeconds) < endSec,
-        style: {
-          left: `${(startSec / totalSeconds.value) * 100}%`,
-          width: `${((endSec - startSec) / totalSeconds.value) * 100}%`,
-          '--structure-strength': String(Math.max(0.38, Math.min(0.78, section.confidence)))
-        } as Record<string, string>
-      }
-    })
-    .filter(
-      (
-        section
-      ): section is {
-        key: string
-        kind: SongStructureSectionKind
-        label: string
-        startSec: number
-        active: boolean
-        style: Record<string, string>
-      } => section !== null
-    )
 })
 
 const handleStructureSectionClick = (startSec: number) => {
@@ -287,34 +240,37 @@ const resolveSeekSecondsByClientX = (clientX: number) => {
 }
 
 const handlePointerMove = (event: PointerEvent) => {
-  if (!scrubbing.value) return
-  if (activeScrubPointerId !== null && event.pointerId !== activeScrubPointerId) return
+  if (event.pointerId !== activeScrubPointerId) return
+  if (!(event.buttons & 1)) {
+    cancelScrubbing()
+    return
+  }
   const seconds = resolveSeekSecondsByClientX(event.clientX)
   if (seconds === null) return
   scheduleSeek(seconds)
 }
 
-const stopScrubbing = () => {
-  if (!scrubbing.value) return
+const cancelScrubbing = () => {
   scrubbing.value = false
   activeScrubPointerId = null
   window.removeEventListener('pointermove', handlePointerMove)
   window.removeEventListener('pointerup', handlePointerUp)
   window.removeEventListener('pointercancel', handlePointerCancel)
+  window.removeEventListener('blur', cancelScrubbing)
+  if (seekRaf) cancelAnimationFrame(seekRaf)
+  seekRaf = 0
+  pendingSeekSeconds = null
 }
 
 const handlePointerUp = (event: PointerEvent) => {
-  if (activeScrubPointerId !== null && event.pointerId !== activeScrubPointerId) return
+  if (event.pointerId !== activeScrubPointerId) return
   const seconds = resolveSeekSecondsByClientX(event.clientX)
-  if (seconds !== null && !isDuplicateSeekSeconds(seconds)) {
-    scheduleSeek(seconds, true)
-  }
-  stopScrubbing()
+  cancelScrubbing()
+  if (seconds !== null) scheduleSeek(seconds, true)
 }
 
 const handlePointerCancel = (event: PointerEvent) => {
-  if (activeScrubPointerId !== null && event.pointerId !== activeScrubPointerId) return
-  stopScrubbing()
+  if (event.pointerId === activeScrubPointerId) cancelScrubbing()
 }
 
 const beginScrubbing = (event: PointerEvent) => {
@@ -322,14 +278,23 @@ const beginScrubbing = (event: PointerEvent) => {
   if (seconds === null) return
   scrubbing.value = true
   activeScrubPointerId = event.pointerId
+  lastSeekEmitSeconds = null
   scheduleSeek(seconds, true)
   window.addEventListener('pointermove', handlePointerMove, { passive: true })
   window.addEventListener('pointerup', handlePointerUp, { passive: true })
   window.addEventListener('pointercancel', handlePointerCancel, { passive: true })
+  window.addEventListener('blur', cancelScrubbing)
 }
 
 const handlePointerDown = (event: PointerEvent) => {
-  if (event.button !== 0 || !props.song || totalSeconds.value <= 0) return
+  if (
+    scrubbing.value ||
+    !event.isPrimary ||
+    event.button !== 0 ||
+    !props.song ||
+    totalSeconds.value <= 0
+  )
+    return
   beginScrubbing(event)
   event.preventDefault()
 }
@@ -589,6 +554,7 @@ watch(
     () => props.song?.externalWaveformRootPath ?? props.song?.pioneerDeviceRootPath ?? ''
   ],
   () => {
+    cancelScrubbing()
     void loadWaveform()
   },
   { immediate: true }
@@ -623,8 +589,9 @@ watch(
 )
 
 watch(
-  () => [props.audioEditHasEdits, props.audioEditClips],
+  overviewEditClips,
   () => {
+    cancelScrubbing()
     drawWaveform()
   },
   { deep: true }
@@ -681,11 +648,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   loadToken += 1
-  stopScrubbing()
-  if (seekRaf) {
-    cancelAnimationFrame(seekRaf)
-    seekRaf = 0
-  }
+  cancelScrubbing()
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
@@ -766,29 +729,15 @@ onUnmounted(() => {
         :style="{ left: playheadLeft }"
       ></div>
     </div>
-    <div
+    <PlayerStructureRail
       class="overview-waveform__structure"
-      :class="{ 'overview-waveform__structure--empty': !structureSections.length }"
+      :song="props.song"
+      :current-seconds="props.currentSeconds ?? 0"
+      :duration-seconds="totalSeconds"
+      :audio-edit-clips="overviewEditClips"
       @pointerdown.stop
-    >
-      <button
-        v-for="section in structureSections"
-        :key="section.key"
-        type="button"
-        class="overview-waveform__structure-segment"
-        :aria-label="`Seek to ${section.label}`"
-        :class="[
-          `overview-waveform__structure-segment--${section.kind}`,
-          { 'overview-waveform__structure-segment--active': section.active }
-        ]"
-        :style="section.style"
-        @click.stop="handleStructureSectionClick(section.startSec)"
-      >
-        <span class="overview-waveform__structure-label">
-          {{ section.label }}
-        </span>
-      </button>
-    </div>
+      @seek-play="handleStructureSectionClick"
+    />
   </div>
 </template>
 
@@ -837,119 +786,8 @@ onUnmounted(() => {
 }
 
 .overview-waveform__structure {
-  --structure-intro: rgba(125, 211, 252, 0.74);
-  --structure-groove: rgba(52, 211, 153, 0.72);
-  --structure-breakdown: rgba(196, 181, 253, 0.74);
-  --structure-build: rgba(251, 191, 36, 0.76);
-  --structure-drop: rgba(248, 113, 113, 0.78);
-  --structure-outro: rgba(148, 163, 184, 0.68);
-  position: relative;
-  flex: 0 0 8px;
-  width: 100%;
-  height: 8px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--shell-waveform-bg, var(--waveform-bg)) 86%, var(--border));
-  border-radius: 0;
-  pointer-events: auto;
+  --structure-rail-bg: var(--shell-waveform-bg, var(--waveform-bg));
   z-index: 2;
-}
-
-.overview-waveform__structure--empty {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.overview-waveform__structure-segment {
-  position: absolute;
-  top: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 8px;
-  min-width: 3px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  appearance: none;
-  opacity: var(--structure-strength, 0.62);
-  background: var(--structure-groove);
-  cursor: pointer;
-  box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.34),
-    inset -1px 0 0 rgba(0, 0, 0, 0.18),
-    0 1px 2px rgba(0, 0, 0, 0.2);
-}
-
-.overview-waveform__structure-segment:focus-visible {
-  outline: none;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.72),
-    0 0 0 1px rgba(0, 0, 0, 0.34);
-}
-
-.overview-waveform__structure-segment--active {
-  opacity: min(1, calc(var(--structure-strength, 0.62) + 0.22));
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.44),
-    0 0 0 1px rgba(255, 255, 255, 0.16),
-    0 1px 4px rgba(0, 0, 0, 0.32);
-}
-
-.overview-waveform__structure-label {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 0 3px;
-  color: rgba(12, 18, 28, 0.9);
-  font-size: 7px;
-  font-weight: 800;
-  line-height: 8px;
-  text-align: center;
-  text-overflow: clip;
-  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.26);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.overview-waveform__structure-segment--intro {
-  background: var(--structure-intro);
-}
-
-.overview-waveform__structure-segment--groove {
-  background: var(--structure-groove);
-}
-
-.overview-waveform__structure-segment--breakdown {
-  background: var(--structure-breakdown);
-}
-
-.overview-waveform__structure-segment--build {
-  background: var(--structure-build);
-}
-
-.overview-waveform__structure-segment--drop {
-  background: var(--structure-drop);
-}
-
-.overview-waveform__structure-segment--outro {
-  background: var(--structure-outro);
-}
-
-:global(.theme-light) .overview-waveform__structure,
-:global(.theme-light) .overview-waveform {
-  --structure-intro: rgba(2, 132, 199, 0.62);
-  --structure-groove: rgba(5, 150, 105, 0.62);
-  --structure-breakdown: rgba(124, 58, 237, 0.6);
-  --structure-build: rgba(217, 119, 6, 0.64);
-  --structure-drop: rgba(220, 38, 38, 0.66);
-  --structure-outro: rgba(71, 85, 105, 0.58);
-}
-
-:global(.theme-light) .overview-waveform__structure-label {
-  color: rgba(255, 255, 255, 0.96);
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.24);
 }
 
 .overview-waveform__loop-mask {
