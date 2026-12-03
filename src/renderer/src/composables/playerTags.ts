@@ -27,20 +27,17 @@ export async function readPlayerTags(filePath?: string): Promise<PlayerTagView> 
   playerTagGroups.value = view.groups
   return view
 }
-export function reportTagError(e: unknown) {
-  tagError.value = String(e instanceof Error ? e.message : e).replace(
-    /^Error invoking remote method '[^']+': (Error: )?/,
-    ''
-  )
-}
-export async function runTagAction(action: () => Promise<void>) {
+export async function runTagAction(action: () => Promise<void>, actionError = tagError) {
   if (tagBusy.value) return
   tagBusy.value = true
-  tagError.value = ''
+  actionError.value = ''
   try {
     await action()
   } catch (e) {
-    reportTagError(e)
+    actionError.value = String(e instanceof Error ? e.message : e).replace(
+      /^Error invoking remote method '[^']+': (Error: )?/,
+      ''
+    )
   } finally {
     tagBusy.value = false
   }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue'
 import { t } from '@renderer/utils/translate'
+import BaseSelect from './BaseSelect.vue'
 import SingleCheckbox from './singleCheckbox.vue'
 import utils from '@renderer/utils/utils'
 import {
@@ -25,11 +26,14 @@ const dialog = ref<HTMLDialogElement>()
 const deleteTarget = ref<PlayerTag>()
 const cancelDeleteButton = ref<HTMLButtonElement>()
 const newGroupInput = ref<HTMLInputElement>()
-const groupSelect = ref<HTMLSelectElement>()
+const groupSelect = ref<HTMLDivElement>()
 const newTagInput = ref<HTMLInputElement>()
 const categories = computed(() => [
   ...new Set(['', ...playerTagGroups.value, ...playerTagCatalog.value.map((t) => t.category || '')])
 ])
+const groupOptions = computed(() =>
+  categories.value.map((value) => ({ value, label: value || t('myTags.local') }))
+)
 const previousFocus = document.activeElement
 function close() {
   if (!tagBusy.value) tagDialog.value = false
@@ -131,7 +135,7 @@ async function startMove(tag: PlayerTag) {
   moving.value = tag
   group.value = tag.category || ''
   await nextTick()
-  groupSelect.value?.focus()
+  groupSelect.value?.querySelector<HTMLElement>('[role="combobox"]')?.focus()
 }
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
@@ -176,16 +180,14 @@ onUnmounted(() => {
             </button>
           </template>
           <template v-else>
-            <select
-              ref="groupSelect"
-              v-model="group"
-              :aria-label="t('myTags.group')"
-              @focus="bindingTag = ''"
-            >
-              <option v-for="category in categories" :key="category" :value="category">
-                {{ category || t('myTags.local') }}
-              </option>
-            </select>
+            <div ref="groupSelect" class="group-select" @focusin="bindingTag = ''">
+              <BaseSelect
+                v-model="group"
+                :options="groupOptions"
+                :aria-label="t('myTags.group')"
+                width="100%"
+              />
+            </div>
             <button type="button" class="button button--compact" @click="startGroup">
               {{ t('myTags.createGroup') }}
             </button>
@@ -329,15 +331,11 @@ form {
   padding: 14px 18px 6px;
   flex-wrap: wrap;
 }
-form select {
-  min-width: 0;
-  max-width: 65%;
-  height: 27px;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font: inherit;
+.group-select {
+  width: min(180px, 65%);
+}
+.group-select :deep(.base-select) {
+  box-sizing: border-box;
 }
 .tag-entry {
   width: 100%;

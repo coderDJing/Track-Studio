@@ -361,7 +361,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <teleport to="body">
+  <teleport :to="dom?.closest('dialog') ?? 'body'">
     <transition name="fade">
       <div
         v-if="visible"

@@ -1,4 +1,5 @@
 import type { ITrackMetadataUpdatePayload } from '../../../types/globals'
+import { isWavAudioFile } from '../../../shared/audioFormats'
 import type {
   CollectionHealthAcoustIdStatus,
   CollectionHealthActionFailure,
@@ -49,13 +50,6 @@ const beginCoverOp = (): CancelToken => {
   const token: CancelToken = { cancelled: false }
   activeToken = token
   return token
-}
-
-const isWav = (extension: string | undefined): boolean => {
-  const text = String(extension || '')
-    .trim()
-    .toLowerCase()
-  return text === '.wav' || text === 'wav'
 }
 
 const isCoverDataUrl = (value: string): boolean =>
@@ -145,14 +139,14 @@ export async function previewCollectionHealthCovers(
   for (const track of targets) {
     if (token.cancelled) break
     try {
+      if (isWavAudioFile(track.absFilePath)) {
+        misses.push(coverMiss(track, 'wav'))
+        continue
+      }
       const detail = await readTrackMetadata(track.absFilePath)
       if (token.cancelled) break
       if (!detail) {
         misses.push(coverMiss(track, 'failed'))
-        continue
-      }
-      if (isWav(detail.fileExtension)) {
-        misses.push(coverMiss(track, 'wav', detail))
         continue
       }
       let recordingId = ''
@@ -283,13 +277,13 @@ const writeCoverChange = async (
   onProgress?.(0, total)
   for (const track of targets) {
     try {
+      if (isWavAudioFile(track.absFilePath)) {
+        failed.push({ filePath: track.absFilePath, error: 'WAV_COVER_UNSUPPORTED' })
+        continue
+      }
       const detail = await readTrackMetadata(track.absFilePath)
       if (!detail) {
         failed.push({ filePath: track.absFilePath, error: 'READ_FAILED' })
-        continue
-      }
-      if (isWav(detail.fileExtension)) {
-        failed.push({ filePath: track.absFilePath, error: 'WAV_COVER_UNSUPPORTED' })
         continue
       }
       const coverDataUrl = coverByKey.get(`${track.listRoot}\u0000${track.filePath}`) || ''

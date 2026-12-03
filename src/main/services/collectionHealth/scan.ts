@@ -5,6 +5,7 @@ import {
 } from './duplicateCueReview'
 import { isLibraryMergeMutationLocked } from '../libraryMerge/runtime'
 import { mainFilePathKey } from '../../filePathComparison'
+import { isWavAudioFile } from '../../../shared/audioFormats'
 import type {
   CollectionHealthRemoveDuplicatesRequest,
   CollectionHealthActionFailure,
@@ -106,9 +107,15 @@ const probeStatus = (current: Session): CollectionHealthCheckStatus => {
 const buildNoCoverResult = (current: Session): CollectionHealthCheckResult => {
   const hits: LibraryTrack[] = []
   const ignoredTracks: CollectionHealthTrackHit[] = []
+  let total = 0
+  let done = 0
   for (const track of current.tracks) {
+    if (isWavAudioFile(track.absFilePath)) continue
+    total += 1
     const state = current.probeByRuntimeKey.get(trackRuntimeKey(track))
-    if (!state || state.hasCover !== false) continue
+    if (!state) continue
+    done += 1
+    if (state.hasCover !== false) continue
     if (current.ignoredKeys.has(ignoreKey(track.listRoot, track.filePath, 'noCover'))) {
       ignoredTracks.push(toTrackHit(track))
     } else {
@@ -117,15 +124,15 @@ const buildNoCoverResult = (current: Session): CollectionHealthCheckResult => {
   }
   hits.sort((left, right) => left.fileName.localeCompare(right.fileName))
   return {
-    status: probeStatus(current),
+    status: done === total ? 'ready' : 'working',
     hitCount: hits.length,
     ignoredCount: ignoredTracks.length,
     trackHits: hits.map(toTrackHit),
     ignoredTracks,
     albumGroups: [],
     duplicateGroups: [],
-    done: current.probeByRuntimeKey.size,
-    total: current.tracks.length
+    done,
+    total
   }
 }
 
@@ -182,7 +189,7 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
     scannedAtMs: Date.now(),
     checks: {
       lowBitrate: fast.lowBitrate,
-      noCover: { ...current.noCoverResult, status },
+      noCover: current.noCoverResult,
       albumTags: fast.albumTags,
       genreTags: fast.genreTags,
       duplicates: { ...duplicates, status }

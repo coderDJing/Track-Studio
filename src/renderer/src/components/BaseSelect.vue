@@ -28,7 +28,7 @@
         <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" />
       </svg>
     </div>
-    <Teleport to="body">
+    <Teleport :to="triggerRef?.closest('dialog') ?? 'body'">
       <transition name="base-select-fade">
         <div
           v-if="isOpen"

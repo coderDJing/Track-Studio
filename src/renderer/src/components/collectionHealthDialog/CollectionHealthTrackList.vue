@@ -51,14 +51,14 @@ const emptyText = computed(() => {
         overflow: { x: 'hidden', y: 'scroll' } as const
       }"
     >
-      <div v-if="rows.length" class="track-columns" aria-hidden="true">
-        <span>{{ t('collectionHealth.track') }}</span
-        ><span>{{ t('collectionHealth.playlistLabel') }}</span
-        ><span v-if="showBitrate">{{ t('collectionHealth.audio') }}</span
-        ><span>{{ t('collectionHealth.duration') }}</span
-        ><span>{{ t('collectionHealth.actions') }}</span>
-      </div>
-      <div class="track-list">
+      <div v-if="rows.length" class="track-list">
+        <div class="track-columns" aria-hidden="true">
+          <span>{{ t('collectionHealth.track') }}</span>
+          <span>{{ t('collectionHealth.playlistLabel') }}</span>
+          <span v-if="showBitrate">{{ t('collectionHealth.audio') }}</span>
+          <span>{{ t('collectionHealth.duration') }}</span>
+          <span>{{ t('collectionHealth.actions') }}</span>
+        </div>
         <div v-for="hit in rows" :key="rowKey(hit)" class="track-row">
           <div class="track-info">
             <bubbleBoxTrigger
@@ -171,12 +171,15 @@ const emptyText = computed(() => {
   flex: 1;
 }
 .track-scroll {
-  flex: 1;
   min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
 }
 .track-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: var(--track-columns);
+  column-gap: 14px;
 }
 .empty-state {
   flex: 1;
@@ -196,9 +199,9 @@ const emptyText = computed(() => {
 .track-columns,
 .track-row {
   display: grid;
-  grid-template-columns: var(--track-columns);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 14px;
   padding: 9px 12px;
 }
 .track-columns {
@@ -208,13 +211,15 @@ const emptyText = computed(() => {
   background: var(--bg);
   font-size: 11px;
   color: var(--text-secondary);
-  border-block: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
 }
 .track-columns > :last-child {
-  text-align: end;
+  text-align: center;
 }
 .track-row {
   min-height: 49px;
+}
+.track-row:not(:last-child) {
   border-bottom: 1px solid var(--divider);
 }
 .track-row:hover {
@@ -227,9 +232,6 @@ const emptyText = computed(() => {
 .track-row .duration {
   text-align: start;
   font-variant-numeric: tabular-nums;
-}
-.track-actions {
-  justify-content: flex-end;
 }
 .track-row .track-title {
   font-weight: 600;
@@ -293,6 +295,7 @@ const emptyText = computed(() => {
 .track-actions {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   flex-shrink: 0;
 }
@@ -357,6 +360,9 @@ const emptyText = computed(() => {
   color: var(--text-secondary);
 }
 @media (max-width: 760px) {
+  .track-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .track-columns {
     display: none;
   }
@@ -379,6 +385,7 @@ const emptyText = computed(() => {
   .track-row .track-actions {
     grid-column: 2;
     grid-row: 1 / span 3;
+    justify-content: flex-end;
   }
 }
 </style>

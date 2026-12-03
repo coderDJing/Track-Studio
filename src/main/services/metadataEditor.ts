@@ -4,6 +4,7 @@ import fs = require('fs-extra')
 import child_process = require('child_process')
 import { v4 as uuidV4 } from 'uuid'
 import { resolveBundledFfmpegPath, ensureExecutableOnMac } from '../ffmpeg'
+import { isWavAudioFile } from '../../shared/audioFormats'
 import { ISongInfo, ITrackMetadataDetail, ITrackMetadataUpdatePayload } from '../../types/globals'
 import { extFromMime } from './covers'
 import { writeWavRiffInfoWindows, readWavRiffInfoWindows } from './wavRiffInfo'
@@ -196,8 +197,9 @@ function buildFfmpegArgs(
 ) {
   const args: string[] = ['-y', '-i', filePath]
   const ext = path.extname(filePath).toLowerCase()
+  const isWav = isWavAudioFile(filePath)
   // WAV 不支持封面写入，直接忽略封面输入避免 FFmpeg 报错
-  const coverInputEnabled = !!coverPath && ext !== '.wav'
+  const coverInputEnabled = !!coverPath && !isWav
 
   if (coverInputEnabled) {
     args.push('-i', coverPath)
@@ -208,7 +210,7 @@ function buildFfmpegArgs(
 
   if (coverInputEnabled) {
     args.push('-map', '1:0')
-  } else if (!payload.dropCover && ext !== '.wav') {
+  } else if (!payload.dropCover && !isWav) {
     args.push('-map', '0:v?')
     // 完整编辑只保留封面图片，排除常规视频流。
     if (!payload.patchRevision) args.push('-map', '-0:V?')
@@ -359,6 +361,7 @@ async function writeTrackMetadata(
   })
   const ext = path.extname(filePath)
   const lowerExt = ext.toLowerCase()
+  const isWav = isWavAudioFile(originalFilePath)
   const ffmpegPath = resolveBundledFfmpegPath()
   await ensureExecutableOnMac(ffmpegPath)
 
@@ -430,8 +433,7 @@ async function writeTrackMetadata(
     const dropCover = payload.dropCover === true
     const coverDataUrl = dropCover ? undefined : payload.coverDataUrl
     // WAV 不写入封面，避免因封面编码器缺失导致整体失败
-    const coverAllowed =
-      typeof coverDataUrl === 'string' && coverDataUrl !== '' && lowerExt !== '.wav'
+    const coverAllowed = typeof coverDataUrl === 'string' && coverDataUrl !== '' && !isWav
     if (coverAllowed) {
       const { buffer, mime } = dataUrlToBuffer(coverDataUrl)
       const extension = mime.includes('png') ? '.png' : mime.includes('webp') ? '.webp' : '.jpg'
@@ -479,7 +481,7 @@ async function writeTrackMetadata(
 
     // 如果没有提供新的封面但原文件包含封面，尝试从备份恢复。
     // dropCover 是明确去掉封面，不能把刚读到的图再嵌回去。
-    if (!dropCover && !payload.coverDataUrl && originalMetadata && lowerExt !== '.wav') {
+    if (!dropCover && !payload.coverDataUrl && originalMetadata && !isWav) {
       try {
         const originalCover = (await import('music-metadata')).selectCover(
           originalMetadata.common?.picture

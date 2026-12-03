@@ -32,6 +32,8 @@ export function libraryAudioFileExtensions(configured: readonly string[] = []): 
 
 export type SupportedAudioFormat = (typeof SUPPORTED_AUDIO_FORMATS)[number]
 
+export const isWavAudioFile = (filePath: string): boolean => /\.wav$/i.test(filePath)
+
 export const TARGET_ENCODERS: Record<SupportedAudioFormat, string> = {
   mp3: 'libmp3lame',
   wav: 'pcm_s16le',

@@ -309,6 +309,10 @@ onUnmounted(() => {
         &:hover {
           background-color: var(--accent);
           color: #ffffff;
+
+          .menuButtonIcon {
+            color: inherit;
+          }
         }
       }
 

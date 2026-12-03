@@ -1,9 +1,14 @@
 // Run: pnpm exec vitest run src/renderer/src/components/SongListTagPanel.spec.ts
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 import { flush, HostNode, nodes, renderer, text } from '../../../../tests/vueHost'
 import SongListTagPanel from './SongListTagPanel.vue'
-import { playerTagCatalog, tagPanelOpen } from '@renderer/composables/playerTags'
+import {
+  playerTagCatalog,
+  playerTagGroups,
+  tagPanelOpen,
+  tagRevision
+} from '@renderer/composables/playerTags'
 import type { PlayerTagSelection } from '@shared/playerTags'
 
 const pane = reactive({
@@ -27,10 +32,76 @@ vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 vi.mock('./bubbleBoxTrigger.vue', () => ({ default: { template: '<span><slot /></span>' } }))
 vi.mock('./CommentTagImportDialog.vue', () => ({ default: {} }))
 
+beforeEach(() => {
+  vi.stubGlobal('Document', class {})
+  vi.stubGlobal('ShadowRoot', class {})
+})
+
 afterEach(() => {
   tagPanelOpen.value = false
   playerTagCatalog.value = []
+  playerTagGroups.value = []
+  tagRevision.value = 0
+  pane.selectedSongFilePath = ['a']
   vi.unstubAllGlobals()
+})
+
+it('creates a local pinned tag without selected tracks and retains the draft on failure', async () => {
+  const tag = { id: 'new-tag', name: 'Deep House', key: '', pinned: true }
+  let finishSave!: () => void
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({ tags: [], tracks: [] })
+    .mockRejectedValueOnce(new Error('Could not save'))
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSave = resolve
+        })
+    )
+    .mockResolvedValueOnce({ tags: [tag], groups: [] })
+    .mockResolvedValueOnce({ tags: [tag], tracks: [] })
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    electron: { ipcRenderer: { invoke } }
+  })
+  tagPanelOpen.value = true
+  pane.selectedSongFilePath = []
+  const root = new HostNode('root')
+  const app = renderer.createApp(SongListTagPanel)
+  app.mount(root)
+  try {
+    await flush()
+    const input = nodes(root).find((node) => node.type === 'input' && node.props.type === 'text')
+    const update = input?.props['onUpdate:modelValue']
+    const submit = nodes(root).find((node) => node.type === 'form')?.props.onSubmit
+    if (typeof update !== 'function' || typeof submit !== 'function') {
+      throw new Error('Missing quick tag form')
+    }
+
+    update('  Deep House  ')
+    submit(new Event('submit'))
+    await flush()
+    expect(text(root)).toContain('Could not save')
+    expect(input?.value).toBe('  Deep House  ')
+
+    submit(new Event('submit'))
+    submit(new Event('submit'))
+    expect(invoke.mock.calls).toEqual([
+      ['song:my-tags-selection', []],
+      ['song:my-tags-edit', { kind: 'add', name: 'Deep House' }],
+      ['song:my-tags-edit', { kind: 'add', name: 'Deep House' }]
+    ])
+    finishSave()
+    await flush()
+    expect(input?.value).toBe('')
+    expect(text(root)).toContain('Deep House')
+    expect(text(root)).not.toContain('Could not save')
+    expect(invoke).toHaveBeenLastCalledWith('song:my-tags-selection', [])
+  } finally {
+    app.unmount()
+  }
 })
 
 it('keeps the current selection after a late load, retries failed reads, and ignores tag keys behind dialogs', async () => {
@@ -77,7 +148,7 @@ it('keeps the current selection after a late load, retries failed reads, and ign
     retry()
     await flush()
     expect(invoke).toHaveBeenLastCalledWith('song:my-tags-selection', ['b'])
-    expect(nodes(root).find((n) => n.type === 'input')?.props.checked).toBe(true)
+    expect(nodes(root).find((n) => n.props.type === 'checkbox')?.props.checked).toBe(true)
     events.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyH' }))
     expect(invoke).toHaveBeenCalledTimes(3)
     modalOpen = false
@@ -93,7 +164,7 @@ it('keeps the current selection after a late load, retries failed reads, and ign
       'tag',
       undefined
     )
-    expect(nodes(root).find((n) => n.type === 'input')?.props.checked).toBe(false)
+    expect(nodes(root).find((n) => n.props.type === 'checkbox')?.props.checked).toBe(false)
   } finally {
     app.unmount()
   }

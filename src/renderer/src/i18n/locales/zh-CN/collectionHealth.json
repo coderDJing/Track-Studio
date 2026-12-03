@@ -57,7 +57,7 @@
       "autoFill": "预览可补封面（{count} 首）",
       "autoFillOne": "预览封面",
       "hint": "先联网查找，确认后只写入封面，不改标题、艺人和专辑。声纹匹配默认勾选，文字搜索需要你确认。",
-      "empty": "所有曲目都已有封面",
+      "empty": "没有可补封面的曲目",
       "tooManyTitle": "查找封面",
       "tooManyConfirm": "将联网查找 {count} 首，可能需要几分钟。继续？",
       "noneTitle": "没找到封面",

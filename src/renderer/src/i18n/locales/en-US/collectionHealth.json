@@ -57,7 +57,7 @@
       "autoFill": "Preview covers ({count})",
       "autoFillOne": "Preview cover",
       "hint": "Lookup runs online first. Confirming writes the cover only, and leaves title, artist and album unchanged. Fingerprint matches start checked; text matches wait for you.",
-      "empty": "Every track has a cover",
+      "empty": "No tracks eligible for cover lookup",
       "tooManyTitle": "Look up covers",
       "tooManyConfirm": "Look up {count} tracks online? This can take a few minutes.",
       "noneTitle": "No covers found",

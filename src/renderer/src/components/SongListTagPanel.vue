@@ -7,9 +7,12 @@ import SingleCheckbox from './singleCheckbox.vue'
 import settingsIcon from '@renderer/assets/setting.svg?asset'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import {
+  editTag,
   openPlayerTags,
   playerTagCatalog,
   readPlayerTags,
+  runTagAction,
+  tagBusy,
   tagDialog,
   tagRevision,
   readTagSelection,
@@ -28,6 +31,8 @@ const panel = ref<HTMLElement>()
 const selection = shallowRef<PlayerTagSelection>()
 const writes = ref(0)
 const error = ref('')
+const newTagName = ref('')
+const newTagError = ref('')
 const loading = ref(false)
 const reload = ref(0)
 const pane = computed(
@@ -105,6 +110,14 @@ async function setOpen(value: boolean) {
   showTagPanel(value)
   await nextTick()
   panel.value?.querySelector<HTMLButtonElement>('.toggle')?.focus({ preventScroll: true })
+}
+function createLocalTag() {
+  const name = newTagName.value.trim()
+  if (!name) return
+  void runTagAction(async () => {
+    await editTag({ kind: 'add', name })
+    newTagName.value = ''
+  }, newTagError)
 }
 async function apply(id: string, enabled?: boolean) {
   const files = paths.value
@@ -210,6 +223,24 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
         }}</span>
         <span v-else class="empty">{{ t('myTags.selectTracks') }}</span>
       </div>
+      <form class="quick-tag-form" @submit.prevent="createLocalTag">
+        <input
+          v-model="newTagName"
+          type="text"
+          maxlength="64"
+          :readonly="tagBusy"
+          :placeholder="t('myTags.new')"
+          :aria-label="t('myTags.new')"
+        />
+        <button
+          type="submit"
+          class="button button--compact"
+          :disabled="tagBusy || !newTagName.trim()"
+        >
+          {{ t('myTags.add') }}
+        </button>
+        <p v-if="newTagError" role="alert">{{ newTagError }}</p>
+      </form>
       <div class="groups">
         <section v-for="[category, tags] in groups" :key="category">
           <h3>{{ category }}</h3>
@@ -340,6 +371,34 @@ button:focus-visible {
   padding: 8px 10px;
   min-width: 0;
   border-bottom: 1px solid var(--divider);
+}
+.quick-tag-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 2px;
+}
+.quick-tag-form input {
+  min-width: 0;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+}
+.quick-tag-form input::placeholder {
+  color: var(--text-weak);
+}
+.quick-tag-form input:focus {
+  border-color: var(--accent);
+}
+.quick-tag-form p {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .context-label,
 h3,
