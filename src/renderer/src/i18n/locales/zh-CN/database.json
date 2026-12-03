@@ -2,6 +2,9 @@
   "database": {
     "selectLocation": "请选择音乐库位置",
     "reselectLocation": "重新选择音乐库所在位置",
+    "reselectSaveFailed": "设置保存失败，请重试。",
+    "reselectFailed": "无法打开音乐库选择界面，请重试。",
+    "reselectRelocating": "请先完成当前音乐库迁移，再重新选择位置。",
     "reselectConfirm": "确认重新选择音乐库所在位置？",
     "notConfigured": "尚未配置音乐库位置",
     "storageHint": "用户的曲目及曲目指纹信息将储存在所选音乐库中，请确保目标位置有足够空间",

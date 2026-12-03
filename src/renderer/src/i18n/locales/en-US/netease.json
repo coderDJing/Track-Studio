@@ -111,6 +111,7 @@
       "cacheUsage": "Currently using {size}.",
       "cacheCustom": "Current {size}",
       "cacheReadFailed": "Could not read preview cache usage.",
+      "cacheLimitFailed": "Could not apply the preview cache limit.",
       "cacheClearFailed": "Could not clear the preview cache. Try again.",
       "clearCache": "Clear preview cache",
       "removePlaylistLocalFiles": "Local files when removing or deleting a playlist",

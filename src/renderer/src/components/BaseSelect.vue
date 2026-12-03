@@ -45,7 +45,13 @@
             :style="{ maxHeight: panelStyle.maxHeight }"
             @click.stop
           >
-            <ul :id="listboxId" class="base-select__dropdown-list" role="listbox">
+            <ul
+              :id="listboxId"
+              class="base-select__dropdown-list"
+              role="listbox"
+              :aria-label="ariaLabel"
+              :aria-labelledby="ariaLabel ? undefined : fieldLabelId"
+            >
               <li
                 v-for="(option, index) in normalizedOptions"
                 :id="optionId(index)"
@@ -238,6 +244,24 @@ const closeDropdown = () => {
   isOpen.value = false
   highlightIndex.value = -1
 }
+
+// 设备热插拔等操作会改变选项顺序，高亮应跟随选项本身。
+watch(
+  () => normalizedOptions.value.map(({ value, disabled }) => ({ value, disabled })),
+  (options, previous) => {
+    if (!isOpen.value) return
+    if (!options.length) {
+      closeDropdown()
+      return
+    }
+    const active = previous[highlightIndex.value]
+    const index = active
+      ? options.findIndex((item) => !item.disabled && item.value === active.value)
+      : -1
+    if (index >= 0) highlightIndex.value = index
+    else openDropdown()
+  }
+)
 
 const toggleDropdown = () => {
   if (props.disabled) {

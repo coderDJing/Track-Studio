@@ -45,27 +45,25 @@ const {
 } = useAcoustIdKey(runtime, setSetting)
 const acoustIdStepsOpen = ref(false)
 
-const { chooseDirectory } = useDjStorageDirs(runtime, setSetting)
+const { chooseDirectory, choosing, errors: directoryErrors } = useDjStorageDirs(runtime, setSetting)
 
 const {
   bytes: qqCacheSize,
   errorKey: qqCacheError,
   clearing: qqClearing,
-  refresh: readQqCache,
+  runAndRefresh: updateQqCache,
   clear: clearQqCache
 } = usePreviewCacheUsage(
   () => window.electron.ipcRenderer.invoke('qqmusic:cache-usage'),
   () => window.electron.ipcRenderer.invoke('qqmusic:clear-cache')
 )
-const qqCacheLimit = computed({
-  get: () => runtime.setting.qqMusicPreviewCacheMiB ?? 32,
-  set: (value: number) => {
-    runtime.setting.qqMusicPreviewCacheMiB = value
-  }
-})
-async function changeQqCache() {
-  await setSetting('qqMusicCache')
-  await readQqCache()
+const qqCacheLimit = computed(() => runtime.setting.qqMusicPreviewCacheMiB ?? 32)
+async function changeQqCache(limit: unknown) {
+  if (typeof limit !== 'number') return
+  await updateQqCache(
+    () => setSetting('qqMusicCache', { qqMusicPreviewCacheMiB: limit }),
+    'netease.settings.cacheLimitFailed'
+  )
 }
 const qqRemovePref = computed({
   get: () => runtime.setting.qqMusicRemoveLocalFiles || 'ask',
@@ -122,7 +120,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
       </SettingRow>
       <SettingRow id="qqMusicCache" inline stacked>
         <BaseSelect
-          v-model="qqCacheLimit"
+          :model-value="qqCacheLimit"
           :options="[0, 32, 64, 128].map((value) => ({ value, label: value + ' MiB' }))"
           :aria-label="t('netease.settings.cache')"
           @change="changeQqCache"
@@ -191,10 +189,10 @@ const enableExplorerContextMenuModel = computed<boolean>({
 
       <SettingRow id="neteaseCache" inline stacked>
         <BaseSelect
-          v-model="neteaseCacheModel"
+          :model-value="neteaseCacheModel"
           :options="neteaseCacheOptions"
           :width="260"
-          @change="handleNeteaseCacheLimitChange()"
+          @change="handleNeteaseCacheLimitChange"
         />
         <template #details>
           <div class="settings-hint">
@@ -312,10 +310,18 @@ const enableExplorerContextMenuModel = computed<boolean>({
             type="button"
             class="settings-inline-button"
             :aria-label="`${dir.name} · ${t(`settings.${dir.id}.chooseButton`)}`"
+            :aria-disabled="choosing"
             @click="chooseDirectory(dir.id)"
           >
             {{ t(`settings.${dir.id}.chooseButton`) }}
           </button>
+          <div
+            v-if="directoryErrors[dir.id]"
+            class="dj-directory-error settings-error-text"
+            role="alert"
+          >
+            {{ t(directoryErrors[dir.id]!) }}
+          </div>
         </SettingRow>
       </div>
     </SettingsGroup>
@@ -364,6 +370,11 @@ const enableExplorerContextMenuModel = computed<boolean>({
     gap: 12px;
     align-items: center;
   }
+}
+
+.dj-directory-error {
+  grid-column: 1 / -1;
+  margin-top: 0;
 }
 
 .dj-directory-path {

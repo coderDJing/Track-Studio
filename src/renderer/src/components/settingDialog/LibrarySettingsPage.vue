@@ -22,8 +22,13 @@ const {
   clearCuratedArtistFavorites,
   openCuratedArtistFavoritesDialog
 } = useCuratedArtists(runtime)
-const { currentLibraryPathText, openCurrentLibraryInExplorer, reSelectLibrary } =
-  useLibraryLocation(runtime, setSetting, closeImmediately)
+const {
+  currentLibraryPathText,
+  openCurrentLibraryInExplorer,
+  reSelectLibrary,
+  reselecting,
+  reselectError
+} = useLibraryLocation(runtime, setSetting, closeImmediately)
 
 const songListBubbleMode = computed<'overflowOnly' | 'always'>({
   get() {
@@ -142,9 +147,17 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
       </SettingRow>
 
       <SettingRow id="reselectLibrary" stacked inline>
-        <button type="button" class="settings-inline-button" @click="reSelectLibrary()">
+        <button
+          type="button"
+          class="settings-inline-button"
+          :aria-disabled="reselecting"
+          @click="reSelectLibrary()"
+        >
           {{ t('dialog.reselect') }}
         </button>
+        <template v-if="reselectError" #details
+          ><div class="settings-error-text" role="alert">{{ t(reselectError) }}</div></template
+        >
       </SettingRow>
     </SettingsGroup>
   </SettingsPage>

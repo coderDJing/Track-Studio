@@ -12,7 +12,9 @@ const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error || '')
 
 export const useAudioOutputDevices = (
-  runtime: SettingDialogRuntimeStore,
+  runtime: {
+    setting: Pick<SettingDialogRuntimeStore['setting'], 'language' | 'audioOutputDeviceId'>
+  },
   persist: SettingPersist
 ) => {
   const devices = ref<AudioOutputOption[]>([])
@@ -25,6 +27,7 @@ export const useAudioOutputDevices = (
       typeof navigator.mediaDevices.enumerateDevices === 'function'
   )
 
+  let refreshRevision = 0
   let cleanupDeviceListener: (() => void) | null = null
 
   const options = computed<SettingDialogOption[]>(() => {
@@ -39,6 +42,7 @@ export const useAudioOutputDevices = (
   })
 
   const refresh = async () => {
+    const revision = ++refreshRevision
     error.value = null
     if (!supported.value || !navigator.mediaDevices) {
       devices.value = []
@@ -53,6 +57,7 @@ export const useAudioOutputDevices = (
     isEnumerating.value = true
     try {
       const allDevices = await navigator.mediaDevices.enumerateDevices()
+      if (revision !== refreshRevision) return
       const outputs = allDevices.filter(
         (device) =>
           device.kind === 'audiooutput' && device.deviceId && device.deviceId !== 'default'
@@ -69,11 +74,12 @@ export const useAudioOutputDevices = (
         await persist('audioOutputDeviceId')
       }
     } catch (refreshError) {
+      if (revision !== refreshRevision) return
       error.value = t('player.audioOutputRefreshFailed', {
         reason: getErrorMessage(refreshError)
       })
     } finally {
-      isEnumerating.value = false
+      if (revision === refreshRevision) isEnumerating.value = false
     }
   }
 
@@ -120,6 +126,7 @@ export const useAudioOutputDevices = (
   })
 
   onUnmounted(() => {
+    refreshRevision++
     if (cleanupDeviceListener) {
       cleanupDeviceListener()
       cleanupDeviceListener = null

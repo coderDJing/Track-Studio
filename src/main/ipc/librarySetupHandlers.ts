@@ -52,13 +52,14 @@ export const registerLibrarySetupHandlers = (): void => {
   )
 
   ipcMain.handle('reSelectLibrary', async () => {
-    if (isLibraryRelocateActive() || hasLibraryRelocateJournalSync()) return
+    if (isLibraryRelocateActive() || hasLibraryRelocateJournalSync()) return { ok: false }
+    await persistMainWindowLayout()
     try {
       stopCuratedLibraryLiveSync()
       await cancelCuratedLibrarySync()
     } catch {}
-    await persistMainWindowLayout()
     beginLibrarySetup({ mode: 'reselect' })
     sendLibrarySetupState(mainWindow.instance)
+    return { ok: true }
   })
 }

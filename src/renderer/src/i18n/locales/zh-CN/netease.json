@@ -111,6 +111,7 @@
       "cacheUsage": "当前占用 {size}。",
       "cacheCustom": "当前 {size}",
       "cacheReadFailed": "无法读取试听缓存用量。",
+      "cacheLimitFailed": "未能应用试听缓存容量上限。",
       "cacheClearFailed": "未能清空试听缓存，请重试。",
       "clearCache": "清空试听缓存",
       "removePlaylistLocalFiles": "移出或删除歌单时的本地文件",

@@ -2,6 +2,9 @@
   "database": {
     "selectLocation": "Choose music library location",
     "reselectLocation": "Reselect music library",
+    "reselectSaveFailed": "Could not save settings. Try again.",
+    "reselectFailed": "Could not open library selection. Try again.",
+    "reselectRelocating": "Finish the current library relocation before choosing a new location.",
     "reselectConfirm": "Reselect the music library location?",
     "notConfigured": "Music library location is not configured yet.",
     "storageHint": "Tracks and fingerprints will be stored in the selected music library. Ensure sufficient space.",

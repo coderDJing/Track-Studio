@@ -1,10 +1,13 @@
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import type { SettingDialogRuntimeStore, SettingPersist } from './context'
 
 export const useLibraryLocation = (
-  runtime: SettingDialogRuntimeStore,
+  runtime: {
+    isProgressing: boolean
+    setting: Pick<SettingDialogRuntimeStore['setting'], 'databaseUrl'>
+  },
   persist: SettingPersist,
   closeImmediately: () => void
 ) => {
@@ -16,31 +19,49 @@ export const useLibraryLocation = (
     window.electron.ipcRenderer.send('open-current-library-root-in-explorer')
   }
 
+  const reselecting = ref(false)
+  const errorKey = ref('')
   const reselect = async () => {
-    if (runtime.isProgressing) {
-      await confirm({
-        title: t('common.setting'),
-        content: [t('import.waitForTask')],
-        confirmShow: false
+    if (reselecting.value) return
+    reselecting.value = true
+    errorKey.value = ''
+    let failureKey = 'database.reselectFailed'
+    try {
+      if (runtime.isProgressing) {
+        errorKey.value = 'import.waitForTask'
+        return
+      }
+      const result = await confirm({
+        confirmText: t('dialog.reselect'),
+        title: t('dialog.hint'),
+        content: [t('database.locationRetain'), t('database.reselectConfirm')],
+        confirmShow: true
       })
-      return
+      if (result !== 'confirm') return
+      failureKey = 'database.reselectSaveFailed'
+      await persist()
+      if (runtime.isProgressing) {
+        errorKey.value = 'import.waitForTask'
+        return
+      }
+      failureKey = 'database.reselectFailed'
+      const response = await window.electron.ipcRenderer.invoke('reSelectLibrary')
+      if (!response.ok) {
+        errorKey.value = 'database.reselectRelocating'
+        return
+      }
+      closeImmediately()
+    } catch {
+      errorKey.value = failureKey
+    } finally {
+      reselecting.value = false
     }
-
-    const result = await confirm({
-      confirmText: t('dialog.reselect'),
-      title: t('dialog.hint'),
-      content: [t('database.locationRetain'), t('database.reselectConfirm')],
-      confirmShow: true
-    })
-    if (result !== 'confirm') return
-
-    void persist()
-    closeImmediately()
-    await window.electron.ipcRenderer.invoke('reSelectLibrary')
   }
 
   return {
     currentLibraryPathText,
+    reselecting,
+    reselectError: errorKey,
     openCurrentLibraryInExplorer: openInExplorer,
     reSelectLibrary: reselect
   }

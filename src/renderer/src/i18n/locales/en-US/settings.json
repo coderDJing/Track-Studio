@@ -72,6 +72,8 @@
       "always": "Always show on hover",
       "hint": "Controls how tooltips appear in track lists"
     },
+    "djDirectoryChooseFailed": "Could not open the folder picker. Try again.",
+    "djDirectorySaveFailed": "Could not save the selected folder. Try again.",
     "djDirectoryHint": "Before writing to a DJ app, tracks are copied to its folder.",
     "rekordboxDesktopTrackStorageDir": {
       "title": "Rekordbox track storage directory",

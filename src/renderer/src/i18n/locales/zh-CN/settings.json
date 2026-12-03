@@ -72,6 +72,8 @@
       "always": "悬停时总是显示气泡",
       "hint": "影响歌单中文案悬停时的提示气泡显示规则"
     },
+    "djDirectoryChooseFailed": "无法打开文件夹选择窗口，请重试。",
+    "djDirectorySaveFailed": "未能保存所选目录，请重试。",
     "djDirectoryHint": "写入 DJ 软件时，会先将歌曲复制到该软件对应的目录。",
     "rekordboxDesktopTrackStorageDir": {
       "title": "Rekordbox 歌曲存放目录",

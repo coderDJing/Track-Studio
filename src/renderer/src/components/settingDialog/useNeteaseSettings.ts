@@ -75,14 +75,9 @@ export const useNeteaseSettings = (runtime: SettingDialogRuntimeStore, persist: 
     return presets
   })
 
-  const cacheModel = computed({
-    get: () => {
-      const value = Number(runtime.setting.neteasePreviewCacheBytes || 0)
-      return value > 0 ? value : 10 * 1024 ** 3
-    },
-    set: (value: number) => {
-      runtime.setting.neteasePreviewCacheBytes = Number(value) || 10 * 1024 ** 3
-    }
+  const cacheModel = computed(() => {
+    const value = Number(runtime.setting.neteasePreviewCacheBytes || 0)
+    return value > 0 ? value : 10 * 1024 ** 3
   })
 
   const cache = usePreviewCacheUsage(
@@ -93,12 +88,12 @@ export const useNeteaseSettings = (runtime: SettingDialogRuntimeStore, persist: 
     cache.bytes.value === null ? '' : formatCacheLimitLabel(cache.bytes.value)
   )
 
-  const handleCacheLimitChange = async () => {
-    await persist('neteaseCache')
-    try {
+  const handleCacheLimitChange = async (limit: unknown) => {
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) return
+    await cache.runAndRefresh(async () => {
+      await persist('neteaseCache', { neteasePreviewCacheBytes: limit })
       await window.electron.ipcRenderer.invoke('netease:enforce-preview-cache')
-    } catch {}
-    await cache.refresh()
+    }, 'netease.settings.cacheLimitFailed')
   }
 
   return {
