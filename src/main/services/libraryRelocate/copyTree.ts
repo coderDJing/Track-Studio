@@ -1,8 +1,9 @@
 import fs from 'fs-extra'
 import path from 'node:path'
+import { hashFileSha256 } from '../../curatedLibrarySync/hashFile'
 import { LibraryRelocateError, type LibraryInventoryFile } from './types'
 import { LIBRARY_RELOCATE_DEST_MARKER } from './types'
-import { toRelativePathKey } from './paths'
+import { pathsEqual, toRelativePathKey } from './paths'
 import { collectLibraryInventory, isIgnoredRelocateName } from './inventory'
 
 const COPY_RETRY_LIMIT = 3
@@ -13,6 +14,28 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const throwIfAborted = (signal?: AbortSignal) => {
   if (signal?.aborted) {
     throw new LibraryRelocateError('CANCELED', '已取消移动音乐库')
+  }
+}
+
+const isMissing = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
+
+const statIfPresent = (filePath: string) =>
+  fs.lstat(filePath).catch((error: unknown) => {
+    if (isMissing(error)) return null
+    throw error
+  })
+
+const sameContent = async (source: string, dest: string, signal?: AbortSignal) => {
+  try {
+    const [sourceHash, destHash] = await Promise.all([
+      hashFileSha256(source, signal),
+      hashFileSha256(dest, signal)
+    ])
+    return sourceHash === destHash
+  } catch (error) {
+    throwIfAborted(signal)
+    throw error
   }
 }
 
@@ -32,22 +55,57 @@ const copyFileWithRetry = async (source: string, dest: string, signal?: AbortSig
   throw lastError instanceof Error ? lastError : new Error(String(lastError || 'copy failed'))
 }
 
-export const writeRelocateDestMarker = async (params: {
+type RelocatePaths = {
   destPath: string
   sourcePath: string
-}): Promise<void> => {
-  await fs.ensureDir(params.destPath)
-  await fs.outputJson(path.join(params.destPath, LIBRARY_RELOCATE_DEST_MARKER), {
-    sourcePath: params.sourcePath,
-    destPath: params.destPath,
-    updatedAt: new Date().toISOString()
-  })
 }
 
-export const removeRelocateDestMarker = async (destPath: string): Promise<void> => {
+export const isOwnedRelocateDestination = async ({ destPath, sourcePath }: RelocatePaths) => {
+  if (!(await statIfPresent(destPath))?.isDirectory()) return false
+  const markerPath = path.join(destPath, LIBRARY_RELOCATE_DEST_MARKER)
+  if (!(await statIfPresent(markerPath))?.isFile()) return false
   try {
-    await fs.remove(path.join(destPath, LIBRARY_RELOCATE_DEST_MARKER))
-  } catch {}
+    const marker: unknown = await fs.readJson(markerPath)
+    return (
+      typeof marker === 'object' &&
+      marker !== null &&
+      'sourcePath' in marker &&
+      typeof marker.sourcePath === 'string' &&
+      'destPath' in marker &&
+      typeof marker.destPath === 'string' &&
+      pathsEqual(marker.sourcePath, sourcePath) &&
+      pathsEqual(marker.destPath, destPath)
+    )
+  } catch (error) {
+    if (error instanceof SyntaxError || isMissing(error)) return false
+    throw error
+  }
+}
+
+const claimCopyDestination = async (paths: RelocatePaths) => {
+  try {
+    await fs.mkdir(paths.destPath)
+  } catch (error) {
+    if (typeof error !== 'object' || !error || !('code' in error) || error.code !== 'EEXIST') {
+      throw error
+    }
+    if (!(await isOwnedRelocateDestination(paths))) {
+      throw new LibraryRelocateError('DEST_EXISTS', paths.destPath)
+    }
+    await collectLibraryInventory(paths.destPath)
+    return
+  }
+  await fs.writeJson(
+    path.join(paths.destPath, LIBRARY_RELOCATE_DEST_MARKER),
+    { ...paths, updatedAt: new Date().toISOString() },
+    { flag: 'wx' }
+  )
+}
+
+export const removeRelocateDestMarker = async (paths: RelocatePaths): Promise<void> => {
+  if (await isOwnedRelocateDestination(paths)) {
+    await fs.remove(path.join(paths.destPath, LIBRARY_RELOCATE_DEST_MARKER))
+  }
 }
 
 export const copyLibraryTree = async (params: {
@@ -55,7 +113,11 @@ export const copyLibraryTree = async (params: {
   destPath: string
   files?: LibraryInventoryFile[]
   signal?: AbortSignal
-  onProgress?: (copiedBytes: number, copiedFiles: number, currentPath: string) => void
+  onProgress?: (
+    copiedBytes: number,
+    copiedFiles: number,
+    currentPath: string
+  ) => void | Promise<void>
 }): Promise<{
   copiedBytes: number
   copiedFiles: number
@@ -66,27 +128,23 @@ export const copyLibraryTree = async (params: {
   let copiedBytes = 0
   let copiedFiles = 0
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
-  await writeRelocateDestMarker({ destPath: params.destPath, sourcePath: params.sourcePath })
+  await claimCopyDestination({ destPath: params.destPath, sourcePath: params.sourcePath })
 
   for (const file of files) {
     throwIfAborted(params.signal)
     const destFile = path.join(params.destPath, file.relativePath)
-    let skip = false
-    try {
-      const destStat = await fs.stat(destFile)
-      if (destStat.isFile() && destStat.size === file.size) skip = true
-    } catch {
-      skip = false
+    const destStat = await statIfPresent(destFile)
+    if (destStat && !destStat.isFile()) {
+      throw new LibraryRelocateError('UNSUPPORTED_ENTRY', destFile)
     }
-    if (!skip) {
-      try {
-        await fs.remove(destFile)
-      } catch {}
+    const alreadyCopied =
+      destStat?.size === file.size && (await sameContent(file.absPath, destFile, params.signal))
+    if (!alreadyCopied) {
       await copyFileWithRetry(file.absPath, destFile, params.signal)
     }
     copiedBytes += file.size
     copiedFiles += 1
-    params.onProgress?.(copiedBytes, copiedFiles, file.relativePath)
+    await params.onProgress?.(copiedBytes, copiedFiles, file.relativePath)
   }
 
   return { copiedBytes, copiedFiles, totalBytes, totalFiles: files.length }
@@ -95,6 +153,7 @@ export const copyLibraryTree = async (params: {
 export const verifyLibraryTree = async (params: {
   sourcePath: string
   destPath: string
+  signal?: AbortSignal
 }): Promise<void> => {
   const source = await collectLibraryInventory(params.sourcePath)
   const dest = await collectLibraryInventory(params.destPath)
@@ -110,9 +169,14 @@ export const verifyLibraryTree = async (params: {
     dest.files.map((file) => [toRelativePathKey(params.destPath, file.absPath), file])
   )
   for (const file of source.files) {
+    throwIfAborted(params.signal)
     const key = toRelativePathKey(params.sourcePath, file.absPath)
     const matched = destByKey.get(key)
-    if (!matched || matched.size !== file.size) {
+    if (
+      !matched ||
+      matched.size !== file.size ||
+      !(await sameContent(file.absPath, matched.absPath, params.signal))
+    ) {
       throw new LibraryRelocateError('VERIFY_FAILED', `文件校验失败：${file.relativePath}`)
     }
   }
@@ -125,9 +189,10 @@ export const renameLibraryRoot = async (params: {
 }): Promise<void> => {
   throwIfAborted(params.signal)
   await fs.ensureDir(path.dirname(params.destPath))
-  if (await fs.pathExists(params.destPath)) {
+  if (await statIfPresent(params.destPath)) {
     throw new LibraryRelocateError('DEST_EXISTS', `目标目录已存在：${params.destPath}`)
   }
+  throwIfAborted(params.signal)
   try {
     await fs.rename(params.sourcePath, params.destPath)
   } catch (error) {

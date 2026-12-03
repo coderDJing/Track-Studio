@@ -42,7 +42,7 @@ const phaseTitle = computed(() => t(`migration.movePhase.${phaseI18nKey.value}`)
 const formatError = (code?: string, message?: string) => {
   if (!code) return message || ''
   const key = `migration.moveDialog.issues.${code}`
-  const translated = t(key)
+  const translated = t(key, { path: message || '' })
   return translated === key ? message || '' : translated
 }
 const errorText = computed(() =>
@@ -69,6 +69,12 @@ const showCancel = computed(() => progress.value?.canCancel === true)
 const showPromptActions = computed(() => phase.value === 'prompt')
 const showAbortOnly = computed(() => phase.value === 'abort-only')
 const showFailedActions = computed(() => phase.value === 'failed')
+const showAbort = computed(
+  () =>
+    showPromptActions.value ||
+    showAbortOnly.value ||
+    (showFailedActions.value && progress.value?.canAbort !== false)
+)
 const showEnterLibrary = computed(() => phase.value === 'source-cleanup-failed')
 
 const formatBytes = (value: number) => {
@@ -224,7 +230,7 @@ onBeforeUnmount(() => {
       <div v-if="actionErrorText" class="relocate-error" role="alert">{{ actionErrorText }}</div>
       <div class="relocate-actions" :aria-busy="action !== null">
         <button
-          v-if="showPromptActions || showAbortOnly || showFailedActions"
+          v-if="showAbort"
           type="button"
           class="button"
           :disabled="action !== null"

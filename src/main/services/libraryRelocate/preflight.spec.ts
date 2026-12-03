@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { previewLibraryRelocate } from './preflight'
+import { copyLibraryTree } from './copyTree'
 import { LibraryRelocateError } from './types'
 
 const tempRoots: string[] = []
@@ -49,13 +50,33 @@ describe('previewLibraryRelocate', () => {
     await expect(
       previewLibraryRelocate({ sourcePath: source, parentPath: parent })
     ).rejects.toMatchObject({ code: 'DEST_EXISTS' })
+    await expect(
+      previewLibraryRelocate({
+        sourcePath: source,
+        parentPath: parent,
+        resumeDestPath: dest
+      })
+    ).rejects.toMatchObject({ code: 'DEST_EXISTS' })
+    await fs.rmdir(dest)
+    await copyLibraryTree({ sourcePath: source, destPath: dest })
     const preview = await previewLibraryRelocate({
       sourcePath: source,
       parentPath: parent,
       resumeDestPath: dest
     })
     expect(preview.destPath).toBe(dest)
+    expect(preview.sameVolume).toBe(false)
     expect(preview.totalFiles).toBeGreaterThan(0)
+  })
+
+  it('拒绝经目录链接进入现有音乐库', async () => {
+    const source = await makeLibrary('linked-source')
+    const outside = await makeDir('outside')
+    const linkedParent = path.join(outside, 'alias')
+    await fs.symlink(path.join(source, 'library'), linkedParent, 'junction')
+    await expect(
+      previewLibraryRelocate({ sourcePath: source, parentPath: linkedParent })
+    ).rejects.toMatchObject({ code: 'PARENT_INSIDE_LIBRARY' })
   })
 
   it('拒绝所选父目录已经是音乐库', async () => {

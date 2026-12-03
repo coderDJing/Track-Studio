@@ -41,6 +41,7 @@ export type LibraryRelocateErrorCode =
   | 'VERIFY_FAILED'
   | 'DELETE_SOURCE_FAILED'
   | 'JOURNAL_INVALID'
+  | 'UNSUPPORTED_ENTRY'
   | 'PARENT_NOT_DIRECTORY'
 
 export type LibraryRelocateJournal = {
@@ -83,6 +84,7 @@ export type LibraryRelocateProgress = {
   errorMessage?: string
   leftoverSourcePath?: string
   canCancel: boolean
+  canAbort?: boolean
 }
 
 export type LibraryInventoryFile = {
@@ -98,7 +100,7 @@ export type LibraryInventory = {
 
 export type PendingRelocateInspection =
   | { kind: 'none' }
-  | { kind: 'orphan' }
+  | { kind: 'orphan'; journal: LibraryRelocateJournal }
   | {
       kind: 'prompt'
       journal: LibraryRelocateJournal

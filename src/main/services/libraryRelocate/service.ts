@@ -1,6 +1,7 @@
 import fs from 'fs-extra'
+import path from 'node:path'
 import store from '../../store'
-import { persistSettingConfig } from '../../settingsPersistence'
+import { persistSettingConfig, queueSettingUpdate } from '../../settingsPersistence'
 import { closeLibraryDb } from '../../libraryDb'
 import {
   discardPendingLibraryTreeReconcile,
@@ -22,12 +23,14 @@ import {
 } from './journal'
 import {
   collectLibraryInventory,
+  assertNotNestedRelocate,
   hasIncompleteLibraryMergeWork,
   isFrkbLibraryRoot
 } from './inventory'
 import { previewLibraryRelocate } from './preflight'
 import {
   copyLibraryTree,
+  isOwnedRelocateDestination,
   removeRelocateDestMarker,
   removeRelocateDirectory,
   renameLibraryRoot,
@@ -50,11 +53,23 @@ let enterResolver: (() => void) | null = null
 let lastJournalWriteAt = 0
 
 const JOURNAL_WRITE_INTERVAL_MS = 1500
+const committedPhases = new Set<LibraryRelocateJournal['phase']>([
+  'switching',
+  'deleting-source',
+  'source-cleanup-failed',
+  'completed'
+])
 
 const nowIso = () => new Date().toISOString()
 
 const getSourceRoot = (): string =>
   String(store.databaseDir || store.settingConfig?.databaseUrl || '').trim()
+
+const ensureDistinctRoots = async (sourcePath: string, destPath: string) => {
+  const [source, dest] = await Promise.all([fs.realpath(sourcePath), fs.realpath(destPath)])
+  const conflict = assertNotNestedRelocate(source, dest, path.dirname(dest))
+  if (conflict) throw new LibraryRelocateError(conflict, '源目录和目标目录重叠')
+}
 
 const buildProgress = (
   patch: Partial<LibraryRelocateProgress> &
@@ -95,25 +110,24 @@ export const hasPendingLibraryRelocateJournal = async (): Promise<boolean> => {
   return !!journal
 }
 
+const isCommittedRelocate = async (
+  journal: LibraryRelocateJournal,
+  sourceExists: boolean,
+  destExists: boolean
+) =>
+  committedPhases.has(journal.phase) ||
+  (journal.phase === 'renaming' &&
+    destExists &&
+    !sourceExists &&
+    (await isFrkbLibraryRoot(journal.destPath)))
+
 export const inspectPendingLibraryRelocate = async (): Promise<PendingRelocateInspection> => {
   const journal = await readLibraryRelocateJournal()
   if (!journal) return { kind: 'none' }
   const sourceExists = await fs.pathExists(journal.sourcePath)
   const destExists = await fs.pathExists(journal.destPath)
-  if (!sourceExists && !destExists) return { kind: 'orphan' }
-  if (
-    journal.phase === 'switching' ||
-    journal.phase === 'deleting-source' ||
-    journal.phase === 'source-cleanup-failed'
-  ) {
-    return { kind: 'auto-finish', journal }
-  }
-  if (
-    journal.phase === 'renaming' &&
-    destExists &&
-    !sourceExists &&
-    (await isFrkbLibraryRoot(journal.destPath))
-  ) {
+  if (!sourceExists && !destExists) return { kind: 'orphan', journal }
+  if (await isCommittedRelocate(journal, sourceExists, destExists)) {
     return { kind: 'auto-finish', journal }
   }
   if (!sourceExists) {
@@ -133,12 +147,15 @@ export const notifyRelocateUserEnter = (): void => {
 }
 
 const switchDatabaseUrl = async (destPath: string): Promise<void> => {
-  store.settingConfig.databaseUrl = destPath
-  store.databaseDir = destPath
-  await persistSettingConfig()
-  if (String(process.env.FRKB_DEV_DATABASE_URL || '').trim()) {
-    process.env.FRKB_DEV_DATABASE_URL = destPath
-  }
+  await queueSettingUpdate(async () => {
+    const nextSetting = { ...store.settingConfig, databaseUrl: destPath }
+    await persistSettingConfig(nextSetting)
+    store.settingConfig = nextSetting
+    store.databaseDir = destPath
+    if (String(process.env.FRKB_DEV_DATABASE_URL || '').trim()) {
+      process.env.FRKB_DEV_DATABASE_URL = destPath
+    }
+  })
 }
 
 const flushJournal = async (
@@ -212,7 +229,8 @@ export const checkLibraryRelocateReady = async (): Promise<{ sourcePath: string 
 
 const deleteSourceAfterSwitch = async (
   preview: LibraryRelocatePreview,
-  onProgress?: (progress: LibraryRelocateProgress) => void
+  onProgress?: (progress: LibraryRelocateProgress) => void,
+  verifiedSource?: { dev: number; ino: number }
 ): Promise<string | null> => {
   emitProgress(
     {
@@ -237,6 +255,22 @@ const deleteSourceAfterSwitch = async (
     throw new LibraryRelocateError('VERIFY_FAILED', '目标目录不是完整音乐库，拒绝删除旧目录')
   }
   try {
+    await ensureDistinctRoots(preview.sourcePath, preview.destPath)
+    if (!(await isOwnedRelocateDestination(preview))) {
+      throw new LibraryRelocateError('VERIFY_FAILED', '目标目录缺少本次移动的标记，保留旧目录')
+    }
+    if (verifiedSource) {
+      const source = await fs.lstat(preview.sourcePath)
+      if (
+        !source.isDirectory() ||
+        source.dev !== verifiedSource.dev ||
+        source.ino !== verifiedSource.ino
+      ) {
+        throw new LibraryRelocateError('VERIFY_FAILED', '源目录在校验后已改变，保留旧目录')
+      }
+    } else {
+      await verifyLibraryTree(preview)
+    }
     await removeRelocateDirectory(preview.sourcePath)
     return null
   } catch (error) {
@@ -250,7 +284,7 @@ const completeRelocate = async (
   leftoverMessage: string | null,
   onProgress?: (progress: LibraryRelocateProgress) => void
 ) => {
-  await removeRelocateDestMarker(preview.destPath)
+  await removeRelocateDestMarker(preview)
   await clearLibraryRelocateJournal()
   relocateActive = false
   abortController = null
@@ -295,6 +329,7 @@ const runCopyRelocate = async (
   signal: AbortSignal,
   onProgress?: (progress: LibraryRelocateProgress) => void
 ) => {
+  preview.sameVolume = false
   emitProgress(
     {
       phase: 'copying',
@@ -316,7 +351,7 @@ const runCopyRelocate = async (
     destPath: preview.destPath,
     files: inventory.files,
     signal,
-    onProgress: (copiedBytes, copiedFiles, currentPath) => {
+    onProgress: async (copiedBytes, copiedFiles, currentPath) => {
       emitProgress(
         {
           phase: 'copying',
@@ -332,7 +367,7 @@ const runCopyRelocate = async (
         },
         onProgress
       )
-      void flushJournal(preview, {
+      await flushJournal(preview, {
         phase: 'copying',
         copiedBytes,
         copiedFiles,
@@ -357,7 +392,8 @@ const runCopyRelocate = async (
     onProgress
   )
   await flushJournal(preview, { phase: 'verifying' }, true)
-  await verifyLibraryTree({ sourcePath: preview.sourcePath, destPath: preview.destPath })
+  const verifiedSource = await fs.lstat(preview.sourcePath)
+  await verifyLibraryTree({ ...preview, signal })
   throwIfAborted(signal)
   emitProgress(
     {
@@ -375,7 +411,7 @@ const runCopyRelocate = async (
   )
   await flushJournal(preview, { phase: 'switching' }, true)
   await switchDatabaseUrl(preview.destPath)
-  const leftoverMessage = await deleteSourceAfterSwitch(preview, onProgress)
+  const leftoverMessage = await deleteSourceAfterSwitch(preview, onProgress, verifiedSource)
   await completeRelocate(
     preview,
     leftoverMessage ? preview.sourcePath : null,
@@ -440,7 +476,7 @@ export const runLibraryRelocate = async (params: {
   const signal = params.signal || abortController?.signal
   relocateActive = true
   try {
-    if (preview.sameVolume) {
+    if (preview.sameVolume && !(await isOwnedRelocateDestination(preview))) {
       try {
         await runRenameRelocate(preview, signal || new AbortController().signal, params.onProgress)
         return latestProgress as LibraryRelocateProgress
@@ -487,8 +523,19 @@ export const runLibraryRelocate = async (params: {
 export const abortLibraryRelocate = async (params?: {
   onProgress?: (progress: LibraryRelocateProgress) => void
 }): Promise<{ sourceExists: boolean; destPath: string; sourcePath: string }> => {
-  abortController?.abort()
   const journal = await readLibraryRelocateJournal()
+  const [journalSourceExists, journalDestExists] = journal
+    ? await Promise.all([fs.pathExists(journal.sourcePath), fs.pathExists(journal.destPath)])
+    : [false, false]
+  if (
+    journal &&
+    (journalSourceExists || journalDestExists) &&
+    (pathsEqual(getSourceRoot(), journal.destPath) ||
+      (await isCommittedRelocate(journal, journalSourceExists, journalDestExists)))
+  ) {
+    throw new LibraryRelocateError('RELOCATE_ACTIVE', '音乐库已开始切换，不能放弃移动')
+  }
+  abortController?.abort()
   const progress = latestProgress
   const sourcePath = journal?.sourcePath || progress?.sourcePath || getSourceRoot()
   const destPath = journal?.destPath || progress?.destPath || ''
@@ -503,12 +550,16 @@ export const abortLibraryRelocate = async (params?: {
     params?.onProgress
   )
   if (
-    destPath &&
-    sourcePath &&
+    journal &&
+    journalDestExists &&
+    path.isAbsolute(sourcePath) &&
+    path.isAbsolute(destPath) &&
+    pathsEqual(path.join(journal.parentPath, journal.folderName), destPath) &&
     !pathsEqual(sourcePath, destPath) &&
-    (await fs.pathExists(destPath))
+    (await isOwnedRelocateDestination(journal))
   ) {
     try {
+      if (await fs.pathExists(sourcePath)) await ensureDistinctRoots(sourcePath, destPath)
       await removeRelocateDirectory(destPath)
     } catch (error) {
       throw new LibraryRelocateError(
@@ -547,10 +598,19 @@ export const autoFinishPendingRelocate = async (
     if (!(await fs.pathExists(preview.destPath)) || !(await isFrkbLibraryRoot(preview.destPath))) {
       throw new LibraryRelocateError('VERIFY_FAILED', '目标音乐库不完整，无法完成收尾')
     }
+    let verifiedSource: { dev: number; ino: number } | undefined
     if (!pathsEqual(String(store.settingConfig.databaseUrl || ''), preview.destPath)) {
+      if (await fs.pathExists(preview.sourcePath)) {
+        await ensureDistinctRoots(preview.sourcePath, preview.destPath)
+        if (!(await isOwnedRelocateDestination(preview))) {
+          throw new LibraryRelocateError('VERIFY_FAILED', '目标目录缺少本次移动的标记')
+        }
+        verifiedSource = await fs.lstat(preview.sourcePath)
+        await verifyLibraryTree(preview)
+      }
       await switchDatabaseUrl(preview.destPath)
     }
-    const leftoverMessage = await deleteSourceAfterSwitch(preview, onProgress)
+    const leftoverMessage = await deleteSourceAfterSwitch(preview, onProgress, verifiedSource)
     await completeRelocate(
       preview,
       leftoverMessage ? preview.sourcePath : null,
@@ -568,6 +628,7 @@ export const autoFinishPendingRelocate = async (
 export const beginRelocateAbortSignal = (): AbortSignal => {
   abortController?.abort()
   abortController = new AbortController()
+  latestProgress = null
   relocateActive = true
   return abortController.signal
 }

@@ -300,7 +300,8 @@
         "CANCELED": "已取消移动音乐库。",
         "COPY_FAILED": "复制音乐库失败。",
         "VERIFY_FAILED": "复制结果校验失败，未删除旧目录。",
-        "DELETE_SOURCE_FAILED": "音乐库已改到新位置，但旧目录删除失败，请手动删除。",
+        "DELETE_SOURCE_FAILED": "应用已使用新位置，旧目录已保留。",
+        "UNSUPPORTED_ENTRY": "无法安全复制此文件或目录：{path}",
         "JOURNAL_INVALID": "没有可继续的音乐库移动任务。"
       }
     },
@@ -323,7 +324,7 @@
       "prompt": "上次移动尚未完成。继续将从中断处接着拷贝；放弃会清理不完整的新目录，并继续使用旧位置。",
       "abortOnly": "旧音乐库已不可访问。放弃后会清理不完整的新目录，然后重新选择音乐库。",
       "locked": "移动期间请勿关闭 Track Studio。中断后下次启动可以继续或放弃。",
-      "sourceCleanupFailed": "请手动删除旧目录：",
+      "sourceCleanupFailed": "已保留旧目录：",
       "enterLibrary": "进入音乐库",
       "continue": "继续移动",
       "abort": "放弃迁移",

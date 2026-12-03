@@ -40,7 +40,7 @@ const isSuccess = (value: unknown): value is RelocateErrorPayload =>
 const getIssueText = (payload: RelocateErrorPayload) => {
   const code = String(payload.code || '')
   const key = `migration.moveDialog.issues.${code}`
-  const translated = t(key)
+  const translated = t(key, { path: payload.message || '' })
   return translated === key ? payload.message || t('common.unknownError') : translated
 }
 

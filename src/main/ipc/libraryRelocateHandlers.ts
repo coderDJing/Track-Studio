@@ -12,16 +12,15 @@ import { openLibraryRelocateDialog } from '../services/libraryRelocate/openDialo
 import {
   LibraryRelocateError,
   abortLibraryRelocate,
+  autoFinishPendingRelocate,
   beginRelocateAbortSignal,
   checkLibraryRelocateReady,
-  getLibraryRelocateProgress,
   getRelocateBusyDetails,
+  inspectPendingLibraryRelocate,
   isLibraryRelocateActive,
-  journalToPreview,
   notifyRelocateUserEnter,
   prepareLibraryRuntimeForRelocate,
   previewLibraryRelocate,
-  readLibraryRelocateJournal,
   requestRelocateCancel,
   runLibraryRelocate,
   toRelocateErrorCode,
@@ -32,6 +31,7 @@ import {
 } from '../services/libraryRelocate'
 
 let runningRelocate: Promise<void> | null = null
+let actionInFlight = false
 
 const getErrorPayload = (error: unknown) => {
   if (error instanceof LibraryRelocateError) {
@@ -66,9 +66,38 @@ const closeMainWindowAndWait = async () => {
   const win = mainWindow.instance
   if (!win || win.isDestroyed()) return
   await persistMainLayout()
-  await new Promise<void>((resolve) => {
-    win.once('closed', () => resolve())
-    win.close()
+  if (win.isDestroyed()) return
+  const contents = win.webContents
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer)
+      if (!win.isDestroyed()) {
+        win.removeListener('closed', onClosed)
+        win.removeListener('close', onClose)
+      }
+      if (!contents.isDestroyed()) contents.removeListener('will-prevent-unload', onBlocked)
+    }
+    const onClosed = () => {
+      cleanup()
+      resolve()
+    }
+    const onBlocked = () => {
+      cleanup()
+      reject(new LibraryRelocateError('LIBRARY_BUSY', '主窗口尚未关闭'))
+    }
+    const onClose = (event: Electron.Event) => {
+      if (event.defaultPrevented) onBlocked()
+    }
+    const timer = setTimeout(onBlocked, 10000)
+    win.once('closed', onClosed)
+    win.once('close', onClose)
+    contents.once('will-prevent-unload', onBlocked)
+    try {
+      win.close()
+    } catch (error) {
+      cleanup()
+      reject(error)
+    }
   })
 }
 
@@ -94,9 +123,21 @@ const finishToInitWindow = async () => {
   libraryRelocateWindow.closeWindow()
 }
 
+const abortAndRestore = async () => {
+  const aborted = await abortLibraryRelocate({ onProgress: pushProgress })
+  const main = mainWindow.instance
+  if (aborted.sourceExists && main && !main.isDestroyed()) {
+    libraryRelocateWindow.closeWindow()
+    main.focus()
+    return
+  }
+  if (aborted.sourceExists) await finishToMainWindow()
+  else await finishToInitWindow()
+}
+
 const runRelocateSession = async (
   preview: LibraryRelocatePreview,
-  options: { closeMain: boolean }
+  options: { finishCommit?: boolean }
 ) => {
   const signal = beginRelocateAbortSignal()
   pushProgress({
@@ -111,22 +152,36 @@ const runRelocateSession = async (
     sameVolume: preview.sameVolume,
     canCancel: false
   })
-  if (options.closeMain) {
-    await closeMainWindowAndWait()
-  }
-  await prepareLibraryRuntimeForRelocate()
   try {
-    const result = await runLibraryRelocate({ preview, signal, onProgress: pushProgress })
+    await closeMainWindowAndWait()
+    await prepareLibraryRuntimeForRelocate()
+    const result = options.finishCommit
+      ? await autoFinishPendingRelocate(pushProgress)
+      : await runLibraryRelocate({ preview, signal, onProgress: pushProgress })
     if (result.phase === 'source-cleanup-failed') {
       await waitForRelocateUserEnter()
     }
     await finishToMainWindow()
   } catch (error) {
     if (error instanceof LibraryRelocateError && error.code === 'CANCELED') {
-      const aborted = await abortLibraryRelocate({ onProgress: pushProgress })
-      if (aborted.sourceExists) await finishToMainWindow()
-      else await finishToInitWindow()
-      return
+      try {
+        await abortAndRestore()
+        return
+      } catch (cleanupError) {
+        error = cleanupError
+      }
+    }
+    const snapshot = libraryRelocateWindow.progress
+    if (snapshot) {
+      const pending = await inspectPendingLibraryRelocate()
+      pushProgress({
+        ...snapshot,
+        phase: 'failed',
+        canCancel: false,
+        canAbort: pending.kind !== 'auto-finish',
+        errorCode: toRelocateErrorCode(error),
+        errorMessage: toRelocateErrorMessage(error)
+      })
     }
     log.error('[library-relocate] 移动音乐库失败', {
       code: toRelocateErrorCode(error),
@@ -139,11 +194,34 @@ const runRelocateSession = async (
 
 const enqueueRelocateSession = (
   preview: LibraryRelocatePreview,
-  options: { closeMain: boolean }
+  options: { finishCommit?: boolean } = {}
 ) => {
   runningRelocate = runRelocateSession(preview, options).finally(() => {
     runningRelocate = null
   })
+}
+
+const registerRelocateAction = <Args extends unknown[]>(
+  channel: string,
+  action: (...args: Args) => Promise<unknown>
+) => {
+  ipcMain.handle(channel, async (_event, ...args: Args) => {
+    if (actionInFlight) {
+      return getErrorPayload(new LibraryRelocateError('RELOCATE_ACTIVE', '有移动操作正在处理'))
+    }
+    actionInFlight = true
+    try {
+      return await action(...args)
+    } catch (error) {
+      return getErrorPayload(error)
+    } finally {
+      actionInFlight = false
+    }
+  })
+}
+
+const requireIdleSession = () => {
+  if (runningRelocate) throw new LibraryRelocateError('RELOCATE_ACTIVE', '有移动任务正在执行')
 }
 
 export function registerLibraryRelocateHandlers(): void {
@@ -199,8 +277,9 @@ export function registerLibraryRelocateHandlers(): void {
     }
   })
 
-  ipcMain.handle('library-relocate:start', async (_event, payload?: { parentPath?: unknown }) => {
+  registerRelocateAction('library-relocate:start', async (payload?: { parentPath?: unknown }) => {
     try {
+      requireIdleSession()
       const ready = await checkLibraryRelocateReady()
       const parentPath = String(payload?.parentPath || '').trim()
       if (!parentPath) {
@@ -211,7 +290,7 @@ export function registerLibraryRelocateHandlers(): void {
         parentPath
       })
       await libraryRelocateWindow.createWindow()
-      enqueueRelocateSession(preview, { closeMain: true })
+      enqueueRelocateSession(preview)
       return { success: true as const }
     } catch (error) {
       log.error('[library-relocate] 无法开始移动音乐库', {
@@ -224,18 +303,20 @@ export function registerLibraryRelocateHandlers(): void {
 
   ipcMain.handle('library-relocate:get-state', () => ({ progress: libraryRelocateWindow.progress }))
 
-  ipcMain.handle('library-relocate:continue', async () => {
+  registerRelocateAction('library-relocate:continue', async () => {
     try {
-      const journal = await readLibraryRelocateJournal()
-      if (!journal) {
+      requireIdleSession()
+      const pending = await inspectPendingLibraryRelocate()
+      if (pending.kind !== 'prompt') {
         throw new LibraryRelocateError('JOURNAL_INVALID', '没有可继续的音乐库移动任务')
       }
+      const { journal } = pending
       const preview = await previewLibraryRelocate({
         sourcePath: journal.sourcePath,
         parentPath: journal.parentPath,
         resumeDestPath: journal.destPath
       })
-      enqueueRelocateSession(preview, { closeMain: false })
+      enqueueRelocateSession(preview)
       return { success: true as const }
     } catch (error) {
       log.error('[library-relocate] 无法继续移动音乐库', {
@@ -246,38 +327,27 @@ export function registerLibraryRelocateHandlers(): void {
     }
   })
 
-  ipcMain.handle('library-relocate:cancel', async () => {
-    try {
-      const current = getLibraryRelocateProgress()
-      if (runningRelocate && current && !current.canCancel) {
-        return { success: false as const, code: 'RELOCATE_ACTIVE', message: '当前阶段无法取消' }
-      }
-      requestRelocateCancel()
-      if (runningRelocate) {
-        await runningRelocate.catch(() => {})
-        return { success: true as const }
-      }
-      const aborted = await abortLibraryRelocate({ onProgress: pushProgress })
-      if (aborted.sourceExists) await finishToMainWindow()
-      else await finishToInitWindow()
-      return { success: true as const }
-    } catch (error) {
-      return getErrorPayload(error)
+  registerRelocateAction('library-relocate:cancel', async () => {
+    const current = libraryRelocateWindow.progress
+    if (!runningRelocate || current?.canCancel !== true) {
+      throw new LibraryRelocateError('RELOCATE_ACTIVE', '当前阶段无法取消')
     }
+    requestRelocateCancel()
+    pushProgress({ ...current, canCancel: false })
+    return { success: true as const }
   })
 
-  ipcMain.handle('library-relocate:abort', async () => {
+  registerRelocateAction('library-relocate:abort', async () => {
+    requireIdleSession()
+    const previous = libraryRelocateWindow.progress
+    if (!previous || !['prompt', 'abort-only', 'failed'].includes(previous.phase)) {
+      throw new LibraryRelocateError('RELOCATE_ACTIVE', '当前阶段无法放弃移动')
+    }
     try {
-      if (runningRelocate) {
-        requestRelocateCancel()
-        await runningRelocate.catch(() => {})
-        return { success: true as const }
-      }
-      const aborted = await abortLibraryRelocate({ onProgress: pushProgress })
-      if (aborted.sourceExists) await finishToMainWindow()
-      else await finishToInitWindow()
+      await abortAndRestore()
       return { success: true as const }
     } catch (error) {
+      if (libraryRelocateWindow.progress?.phase === 'cleanup') pushProgress(previous)
       log.error('[library-relocate] 放弃移动音乐库失败', {
         code: toRelocateErrorCode(error),
         message: toRelocateErrorMessage(error)
@@ -286,25 +356,24 @@ export function registerLibraryRelocateHandlers(): void {
     }
   })
 
-  ipcMain.handle('library-relocate:retry', async () => {
+  registerRelocateAction('library-relocate:retry', async () => {
     try {
-      const journal = await readLibraryRelocateJournal()
-      const progress = getLibraryRelocateProgress()
-      if (!journal && !progress) {
+      requireIdleSession()
+      const progress = libraryRelocateWindow.progress
+      if (progress?.phase !== 'failed') {
         throw new LibraryRelocateError('JOURNAL_INVALID', '没有可重试的音乐库移动任务')
       }
-      const preview = journal
-        ? journalToPreview(journal)
-        : {
-            sourcePath: progress?.sourcePath || '',
-            destPath: progress?.destPath || '',
-            parentPath: path.dirname(progress?.destPath || ''),
-            folderName: path.basename(progress?.destPath || ''),
-            totalBytes: progress?.totalBytes || 0,
-            totalFiles: progress?.totalFiles || 0,
-            sameVolume: progress?.sameVolume === true
-          }
-      enqueueRelocateSession(preview, { closeMain: false })
+      const pending = await inspectPendingLibraryRelocate()
+      if (pending.kind === 'auto-finish') {
+        enqueueRelocateSession(pending.journal, { finishCommit: true })
+        return { success: true as const }
+      }
+      const preview = await previewLibraryRelocate({
+        sourcePath: progress.sourcePath,
+        parentPath: path.dirname(progress.destPath),
+        resumeDestPath: progress.destPath
+      })
+      enqueueRelocateSession(preview)
       return { success: true as const }
     } catch (error) {
       return getErrorPayload(error)
@@ -312,6 +381,9 @@ export function registerLibraryRelocateHandlers(): void {
   })
 
   ipcMain.handle('library-relocate:enter-library', () => {
+    if (libraryRelocateWindow.progress?.phase !== 'source-cleanup-failed') {
+      return getErrorPayload(new LibraryRelocateError('RELOCATE_ACTIVE', '音乐库尚未切换完成'))
+    }
     notifyRelocateUserEnter()
     return { success: true as const }
   })

@@ -1,9 +1,12 @@
 import fs from 'fs-extra'
 import { statfs } from 'node:fs/promises'
-import type { Dirent } from 'node:fs'
 import path from 'node:path'
 import { MANIFEST_FILE_NAME } from '../../databaseManifest'
-import { LIBRARY_RELOCATE_DEST_MARKER, LIBRARY_RELOCATE_MERGE_MARKERS } from './types'
+import {
+  LIBRARY_RELOCATE_DEST_MARKER,
+  LIBRARY_RELOCATE_MERGE_MARKERS,
+  LibraryRelocateError
+} from './types'
 import { isPathInside, pathsEqual } from './paths'
 import type { LibraryInventory, LibraryInventoryFile } from './types'
 
@@ -49,35 +52,33 @@ export const hasIncompleteLibraryMergeWork = async (libraryRoot: string): Promis
   return false
 }
 
-export const collectLibraryInventory = async (root: string): Promise<LibraryInventory> => {
+export const collectLibraryInventory = async (
+  root: string,
+  options: { allowLinks?: boolean } = {}
+): Promise<LibraryInventory> => {
   const files: LibraryInventoryFile[] = []
   let totalBytes = 0
 
   const walk = async (dirPath: string): Promise<void> => {
-    let entries: Dirent[] = []
-    try {
-      entries = await fs.readdir(dirPath, { withFileTypes: true })
-    } catch {
-      return
-    }
+    const entries = await fs.readdir(dirPath, { withFileTypes: true })
     for (const entry of entries) {
       if (isIgnoredRelocateName(entry.name)) continue
       const absPath = path.join(dirPath, entry.name)
-      if (entry.isDirectory()) {
+      const stat = await fs.lstat(absPath)
+      if (entry.isDirectory() && stat.isDirectory()) {
         await walk(absPath)
         continue
       }
-      if (!entry.isFile()) continue
-      try {
-        const stat = await fs.stat(absPath)
-        if (!stat.isFile()) continue
-        files.push({
-          relativePath: path.relative(root, absPath),
-          absPath,
-          size: stat.size
-        })
-        totalBytes += stat.size
-      } catch {}
+      if (entry.isSymbolicLink() && options.allowLinks) continue
+      if (!entry.isFile() || !stat.isFile()) {
+        throw new LibraryRelocateError('UNSUPPORTED_ENTRY', absPath)
+      }
+      files.push({
+        relativePath: path.relative(root, absPath),
+        absPath,
+        size: stat.size
+      })
+      totalBytes += stat.size
     }
   }
 

@@ -40,4 +40,36 @@ describe('copyLibraryTree', () => {
     expect(second.copiedFiles).toBe(3)
     expect(after.totalBytes).toBe(before.totalBytes)
   })
+
+  it('拒绝使用未标记的目标目录，并修复同体积的错误内容', async () => {
+    const source = await makeDir('source')
+    const dest = path.join(await makeDir('target'), 'Lib')
+    await fs.writeFile(path.join(source, 'track.wav'), 'good')
+    await fs.mkdir(dest)
+    await fs.writeFile(path.join(dest, 'track.wav'), 'user')
+    await expect(copyLibraryTree({ sourcePath: source, destPath: dest })).rejects.toMatchObject({
+      code: 'DEST_EXISTS'
+    })
+    expect(await fs.readFile(path.join(dest, 'track.wav'), 'utf8')).toBe('user')
+
+    const ownedDest = path.join(path.dirname(dest), 'Owned')
+    await copyLibraryTree({ sourcePath: source, destPath: ownedDest })
+    await fs.writeFile(path.join(ownedDest, 'track.wav'), 'bad!')
+    await expect(
+      verifyLibraryTree({ sourcePath: source, destPath: ownedDest })
+    ).rejects.toMatchObject({
+      code: 'VERIFY_FAILED'
+    })
+    let persistedFiles = 0
+    await copyLibraryTree({
+      sourcePath: source,
+      destPath: ownedDest,
+      onProgress: async (_bytes, files) => {
+        await fs.stat(path.join(ownedDest, 'track.wav'))
+        persistedFiles = files
+      }
+    })
+    expect(persistedFiles).toBe(1)
+    expect(await fs.readFile(path.join(ownedDest, 'track.wav'), 'utf8')).toBe('good')
+  })
 })

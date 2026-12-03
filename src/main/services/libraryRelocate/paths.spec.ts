@@ -14,6 +14,7 @@ describe('libraryRelocate paths', () => {
     const parent = path.resolve('/tmp/frkb-lib')
     const child = path.join(parent, 'library', 'FilterLibrary')
     expect(isPathInside(child, parent)).toBe(true)
+    expect(isPathInside(path.join(parent, '..staging', 'track.wav'), parent)).toBe(true)
     expect(isPathInside(parent, child)).toBe(false)
     expect(isPathInside(parent, parent)).toBe(false)
   })

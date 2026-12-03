@@ -7,6 +7,7 @@ import {
   type LibraryRelocatePreview
 } from './types'
 import { pathsEqual } from './paths'
+import { isOwnedRelocateDestination } from './copyTree'
 import {
   assertNotNestedRelocate,
   collectLibraryInventory,
@@ -28,12 +29,18 @@ export const buildRelocateDestPath = (parentPath: string, sourcePath: string): s
 export const previewLibraryRelocate = async (
   options: LibraryRelocatePreflightOptions
 ): Promise<LibraryRelocatePreview> => {
-  const sourcePath = path.resolve(String(options.sourcePath || '').trim())
-  const parentPath = path.resolve(String(options.parentPath || '').trim())
-  if (!sourcePath) {
+  const sourceInput = options.sourcePath.trim()
+  const parentInput = options.parentPath.trim()
+  if (!sourceInput) {
     throw new LibraryRelocateError('SOURCE_NOT_READY', '当前音乐库路径无效')
   }
-  if (!(await fs.pathExists(sourcePath))) {
+  if (!parentInput) {
+    throw new LibraryRelocateError('PARENT_MISSING', '未选择目标父目录')
+  }
+  const sourcePath = path.resolve(sourceInput)
+  const parentPath = path.resolve(parentInput)
+  const sourceStat = await fs.lstat(sourcePath).catch(() => null)
+  if (!sourceStat?.isDirectory()) {
     throw new LibraryRelocateError('SOURCE_NOT_READY', '当前音乐库不存在或无法访问')
   }
   if (!(await isFrkbLibraryRoot(sourcePath))) {
@@ -53,7 +60,11 @@ export const previewLibraryRelocate = async (
   if (await isFrkbLibraryRoot(parentPath)) {
     throw new LibraryRelocateError('PARENT_IS_LIBRARY', '所选目录已经是音乐库，不能作为目标父目录')
   }
-  const enclosingRoot = await findLibraryRootUpwards(parentPath)
+  const [sourceRealPath, parentRealPath] = await Promise.all([
+    fs.realpath(sourcePath),
+    fs.realpath(parentPath)
+  ])
+  const enclosingRoot = await findLibraryRootUpwards(parentRealPath)
   if (enclosingRoot) {
     throw new LibraryRelocateError(
       'PARENT_INSIDE_LIBRARY',
@@ -63,7 +74,11 @@ export const previewLibraryRelocate = async (
 
   const folderName = path.basename(sourcePath)
   const destPath = buildRelocateDestPath(parentPath, sourcePath)
-  const nestedCode = assertNotNestedRelocate(sourcePath, destPath, parentPath)
+  const nestedCode = assertNotNestedRelocate(
+    sourceRealPath,
+    path.join(parentRealPath, folderName),
+    parentRealPath
+  )
   if (nestedCode === 'SAME_PATH') {
     throw new LibraryRelocateError('SAME_PATH', '新位置与当前音乐库相同')
   }
@@ -74,12 +89,14 @@ export const previewLibraryRelocate = async (
   const destExists = await fs.pathExists(destPath)
   const resumeDest = String(options.resumeDestPath || '').trim()
   const isResumeDest = !!resumeDest && pathsEqual(destPath, resumeDest)
-  if (destExists && !isResumeDest) {
+  const ownedResume =
+    destExists && isResumeDest && (await isOwnedRelocateDestination({ sourcePath, destPath }))
+  if (destExists && !ownedResume) {
     throw new LibraryRelocateError('DEST_EXISTS', `目标目录已存在：${destPath}`)
   }
 
-  const inventory = await collectLibraryInventory(sourcePath)
-  const sameVolume = await isSameVolume(sourcePath, parentPath)
+  const sameVolume = !ownedResume && (await isSameVolume(sourcePath, parentPath))
+  const inventory = await collectLibraryInventory(sourcePath, { allowLinks: sameVolume })
   if (!sameVolume) {
     const available = await getAvailableBytes(parentPath)
     if (available === null) {

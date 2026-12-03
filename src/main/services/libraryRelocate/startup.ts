@@ -7,6 +7,7 @@ import {
   toRelocateErrorCode,
   toRelocateErrorMessage,
   waitForRelocateUserEnter,
+  type LibraryRelocateJournal,
   type LibraryRelocateProgress
 } from './index'
 
@@ -16,12 +17,41 @@ const pushProgress = (progress: LibraryRelocateProgress) => {
   libraryRelocateWindow.setProgress(progress)
 }
 
+const showRecovery = (
+  journal: LibraryRelocateJournal,
+  phase: LibraryRelocateProgress['phase'],
+  details?: Pick<LibraryRelocateProgress, 'errorCode' | 'errorMessage' | 'canAbort'>
+) => {
+  pushProgress({
+    phase,
+    sourcePath: journal.sourcePath,
+    destPath: journal.destPath,
+    copiedBytes: journal.copiedBytes,
+    totalBytes: journal.totalBytes,
+    copiedFiles: journal.copiedFiles,
+    totalFiles: journal.totalFiles,
+    currentPath: '',
+    sameVolume: journal.sameVolume,
+    canCancel: false,
+    ...details
+  })
+}
+
 export const handleLibraryRelocateStartup = async (): Promise<LibraryRelocateStartupResult> => {
   const pending = await inspectPendingLibraryRelocate()
   if (pending.kind === 'none') return 'continue'
   await libraryRelocateWindow.createWindow()
   if (pending.kind === 'orphan') {
-    await clearLibraryRelocateJournal()
+    try {
+      await clearLibraryRelocateJournal()
+    } catch (error) {
+      log.error('[library-relocate] 清理孤立移动记录失败', error)
+      showRecovery(pending.journal, 'abort-only', {
+        errorCode: toRelocateErrorCode(error),
+        errorMessage: toRelocateErrorMessage(error)
+      })
+      return 'wait-ui'
+    }
     libraryRelocateWindow.closeWindow()
     return 'continue'
   }
@@ -37,34 +67,14 @@ export const handleLibraryRelocateStartup = async (): Promise<LibraryRelocateSta
         code: toRelocateErrorCode(error),
         message: toRelocateErrorMessage(error)
       })
-      pushProgress({
-        phase: 'failed',
-        sourcePath: pending.journal.sourcePath,
-        destPath: pending.journal.destPath,
-        copiedBytes: pending.journal.copiedBytes,
-        totalBytes: pending.journal.totalBytes,
-        copiedFiles: pending.journal.copiedFiles,
-        totalFiles: pending.journal.totalFiles,
-        currentPath: '',
-        sameVolume: pending.journal.sameVolume,
-        canCancel: false,
+      showRecovery(pending.journal, 'failed', {
+        canAbort: false,
         errorCode: toRelocateErrorCode(error),
         errorMessage: toRelocateErrorMessage(error)
       })
       return 'wait-ui'
     }
   }
-  pushProgress({
-    phase: pending.kind === 'abort-only' ? 'abort-only' : 'prompt',
-    sourcePath: pending.journal.sourcePath,
-    destPath: pending.journal.destPath,
-    copiedBytes: pending.journal.copiedBytes,
-    totalBytes: pending.journal.totalBytes,
-    copiedFiles: pending.journal.copiedFiles,
-    totalFiles: pending.journal.totalFiles,
-    currentPath: '',
-    sameVolume: pending.journal.sameVolume,
-    canCancel: false
-  })
+  showRecovery(pending.journal, pending.kind === 'abort-only' ? 'abort-only' : 'prompt')
   return 'wait-ui'
 }

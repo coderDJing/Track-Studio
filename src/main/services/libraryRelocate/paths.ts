@@ -13,7 +13,12 @@ export const isPathInside = (child: string, parent: string): boolean => {
   const parentPath = normalizeFsPath(parent)
   if (childPath === parentPath) return false
   const relative = path.relative(parentPath, childPath)
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  )
 }
 
 export const toRelativePathKey = (root: string, absPath: string): string => {

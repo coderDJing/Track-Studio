@@ -90,17 +90,13 @@ export const writeLibraryRelocateJournal = async (
   await fs.ensureDir(path.dirname(journalPath))
   const tempPath = `${journalPath}.tmp`
   await fs.outputJson(tempPath, next)
-  await fs.move(tempPath, journalPath, { overwrite: true })
+  await fs.rename(tempPath, journalPath)
 }
 
 export const clearLibraryRelocateJournal = async (): Promise<void> => {
   const journalPath = getJournalPath()
-  try {
-    await fs.remove(journalPath)
-  } catch {}
-  try {
-    await fs.remove(`${journalPath}.tmp`)
-  } catch {}
+  await fs.remove(`${journalPath}.tmp`)
+  await fs.remove(journalPath)
 }
 
 export const patchLibraryRelocateJournal = async (
