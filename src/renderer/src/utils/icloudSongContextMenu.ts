@@ -1,7 +1,8 @@
-import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { RendererFilePathSet, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import confirm from '@renderer/components/confirmDialog'
 import exportDialog from '@renderer/components/exportDialog'
 import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
+import { requestAudioConversion } from '@renderer/utils/audioConvertActions'
 import openConvertDialog from '@renderer/components/audioConvertDialog'
 import selectSongListDialog from '@renderer/components/selectSongListDialog'
 import { createMusicSearchMenuItems } from '@renderer/utils/musicSearch'
@@ -497,17 +498,16 @@ export async function handleIcloudSongMenuChoice(params: {
     }
     const prepared = await prepareSelected(songs, params.onLocalized)
     if (!prepared) return
-    const started = await runAction(() =>
-      window.electron.ipcRenderer.invoke('audio:convert:start', {
-        files: prepared.map((song) => song.filePath),
-        options: choice,
-        songListUUID: ICLOUD_SONG_LIST_UUID
-      })
-    )
-    if (!started) return
-    params.onChanged?.(
-      choice.strategy === 'replace' ? { stopRelativePaths: relativePaths(songs) } : {}
-    )
+    const result = await requestAudioConversion({
+      files: prepared.map((song) => song.filePath),
+      options: choice,
+      songListUUID: ICLOUD_SONG_LIST_UUID
+    })
+    if (!inCloud || !result?.convertedPaths?.length) return
+    const removed = new RendererFilePathSet(result.removedSourcePaths)
+    params.onChanged?.({
+      stopRelativePaths: relativePaths(prepared.filter((song) => removed.has(song.filePath)))
+    })
     return
   }
 

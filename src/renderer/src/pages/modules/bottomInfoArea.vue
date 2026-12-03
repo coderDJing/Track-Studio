@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { AudioConversionReceipt } from '@shared/audioConversion'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
@@ -771,15 +772,16 @@ const handleNoAudioFileWasScanned = async (
 }
 window.electron.ipcRenderer.on('noAudioFileWasScanned', handleNoAudioFileWasScanned)
 
-// 音频转换完成摘要弹窗（简要）
-const handleAudioConvertDone = async (
-  _e: unknown,
-  payload: { jobId?: string; summary?: unknown; errors?: unknown[] }
-) => {
-  // 清理转换进度行
-  scheduleRemoval(String(payload?.jobId || 'audio.convert'), 500)
+const handleAudioConvertDone = async (_event: unknown, payload: AudioConversionReceipt) => {
+  scheduleRemoval(payload.jobId, 500)
+  if (payload.songListUUID && payload.convertedPaths.length) {
+    emitter.emit('playlistContentChanged', {
+      uuids: [payload.songListUUID],
+      source: 'audio-conversion'
+    })
+  }
   const openSummary = (await import('@renderer/components/conversionFinishedSummaryDialog')).default
-  await openSummary(payload?.summary || null, payload?.errors || [])
+  await openSummary(payload.summary, payload.errors)
 }
 window.electron.ipcRenderer.on('audio:convert:done', handleAudioConvertDone)
 

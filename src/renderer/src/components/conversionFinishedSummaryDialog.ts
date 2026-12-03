@@ -1,8 +1,9 @@
+import type { AudioConversionIssue, AudioConversionSummary } from '@shared/audioConversion'
 import { createVNode, render } from 'vue'
 import Dialog from './conversionFinishedSummaryDialog.vue'
 import { attachAppContext } from '@renderer/utils/appContext'
 
-export default (summary: unknown, errors?: unknown[]) => {
+export default (summary: AudioConversionSummary, errors: AudioConversionIssue[]) => {
   return new Promise((resolve) => {
     const div = document.createElement('div')
     document.body.appendChild(div)

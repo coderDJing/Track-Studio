@@ -605,12 +605,17 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
       )
     }, 150)
   }
-  const refreshChangedMixtape = (payload: { uuids?: string[]; source?: string }) => {
+  const refreshChangedVirtualPlaylist = (payload: { uuids?: string[]; source?: string }) => {
     if (payload?.source === 'view-refresh') return
-    if (isMixtapeListUUID(songsAreaState.songListUUID))
+    const listUUID = songsAreaState.songListUUID
+    if (
+      isMixtapeListUUID(listUUID) ||
+      (payload.source === 'audio-conversion' && isSetListUUID(listUUID))
+    ) {
       scheduleVirtualPlaylistRefresh(payload.uuids)
+    }
   }
-  emitter.on('playlistContentChanged', refreshChangedMixtape)
+  emitter.on('playlistContentChanged', refreshChangedVirtualPlaylist)
   const disposeBpmRefreshListener = window.electron.ipcRenderer.on(
     'audio:bpm-fix:files-changed',
     (_event, payload: { playlistUuids?: string[] }) =>
@@ -724,7 +729,7 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
   onUnmounted(() => {
     disposeViewRefreshListener?.()
     disposeBpmRefreshListener?.()
-    emitter.off('playlistContentChanged', refreshChangedMixtape)
+    emitter.off('playlistContentChanged', refreshChangedVirtualPlaylist)
     virtualRefreshDisposed = true
     if (virtualRefreshTimer) clearTimeout(virtualRefreshTimer)
     emitter.off('songsArea/optimistic-remove', onSongsOptimisticallyRemoved)

@@ -549,6 +549,26 @@ it('asks before saving a converted file inside iCloud, and skips the warning out
   )
 })
 
+it('refreshes iCloud after a partial replacement and stops only replaced tracks', async () => {
+  openConvertDialog.mockResolvedValue({ strategy: 'replace', targetFormat: 'wav' })
+  invoke.mockImplementation(async (channel: string, relative: string) => {
+    if (channel === 'icloud:prepare-local') {
+      return { ok: true, value: { relative, filePath: `/tmp/icloud/${relative}` } }
+    }
+    return {
+      convertedPaths: ['/tmp/icloud/a.wav'],
+      removedSourcePaths: ['/tmp/icloud/a.mp3']
+    }
+  })
+  const onChanged = vi.fn()
+  await handleIcloudSongMenuChoice({
+    menuName: 'tracks.convertFormat',
+    songs: [song('a.mp3'), song('b.mp3')],
+    onChanged
+  })
+  expect(onChanged).toHaveBeenCalledExactlyOnceWith({ stopRelativePaths: ['a.mp3'] })
+})
+
 it('does not download when the convert dialog is cancelled', async () => {
   openConvertDialog.mockResolvedValue('cancel')
   await handleIcloudSongMenuChoice({ menuName: 'tracks.convertFormat', songs: [song('a.mp3')] })

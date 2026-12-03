@@ -1,5 +1,5 @@
-import { BrowserWindow } from 'electron'
-import { constants as fsConstants } from 'node:fs'
+import type { BrowserWindow } from 'electron'
+import { constants as fsConstants, type Stats } from 'node:fs'
 import path = require('path')
 import fs = require('fs-extra')
 import { v4 as uuidV4 } from 'uuid'
@@ -7,8 +7,17 @@ import child_process = require('child_process')
 import store from '../store'
 import FingerprintStore from '../fingerprintStore'
 import { resolveBundledFfmpegPath, ensureExecutableOnMac } from '../ffmpeg'
-import { getSongsAnalyseResult, runWithConcurrency } from '../utils'
+import { getSongsAnalyseResult } from '../utils'
 import { log } from '../log'
+import { statIfPresent } from '../fileStat'
+import { mainFilePathKey, uniqueMainFilePaths } from '../filePathComparison'
+import { beginPlaylistViewSnapshotMutationByPaths } from './playlistViewSnapshotService'
+import {
+  isSameAudioConversionFormat,
+  type AudioConversionOptions,
+  type AudioConversionRequest,
+  type AudioConversionReceipt
+} from '../../shared/audioConversion'
 import {
   SUPPORTED_AUDIO_FORMATS,
   TARGET_ENCODERS,
@@ -24,50 +33,74 @@ import { recordConvertedTrackVersion, remapTrackVersionFile } from './trackVersi
 import { registerChildProcess, terminateChildProcess } from './childProcessRegistry'
 import type { IAudioMetadata } from 'music-metadata'
 
-type ConvertJobOptions = {
-  src: string
-  targetFormat: SupportedAudioFormat
-  bitrateKbps?: number
-  sampleRate?: 44100 | 48000
-  channels?: 1 | 2
-  preserveMetadata?: boolean
-  normalize?: boolean
-  strategy: 'new_file' | 'replace'
-  outputDir?: string
-  overwrite?: boolean
-  backupOnReplace?: boolean
-  addFingerprint?: boolean
+type ConversionJob = {
+  cancelled: boolean
+  child?: child_process.ChildProcess
 }
 
-type StartPayload = {
-  files: string[]
-  options: ConvertJobOptions
-  songListUUID?: string
-}
-
-const jobIdToChildren = new Map<string, child_process.ChildProcess>()
-const cancelledJobIds = new Set<string>()
+const activeJobs = new Map<string, ConversionJob>()
+const activeSources = new Set<string>()
 
 export function isAudioConversionBusy(): boolean {
-  return jobIdToChildren.size > 0
+  return activeJobs.size > 0
 }
 
-const spawnFfmpegForJob = (
+function checkCancelled(job: ConversionJob) {
+  if (job.cancelled) throw new Error('AUDIO_CONVERSION_CANCELLED')
+}
+
+function sameSourceRevision(initial: Stats, current: Stats) {
+  return (
+    initial.dev === current.dev &&
+    initial.ino === current.ino &&
+    initial.size === current.size &&
+    initial.mtimeMs === current.mtimeMs &&
+    initial.ctimeMs === current.ctimeMs
+  )
+}
+
+async function checkSourceRevision(source: string, initial: Stats, replacing: boolean) {
+  const current = replacing
+    ? await fs.lstat(source).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+    : await statIfPresent(source)
+  if (!current?.isFile() || !sameSourceRevision(initial, current)) {
+    throw new Error('AUDIO_CONVERSION_SOURCE_CHANGED')
+  }
+}
+
+async function encodeAudio(
   ffmpegPath: string,
   args: string[],
-  jobId: string
-): child_process.ChildProcess => {
-  const child = child_process.spawn(ffmpegPath, args, { windowsHide: true })
+  job: ConversionJob,
+  onStderr: (text: string) => void
+) {
+  checkCancelled(job)
+  const child = child_process.spawn(ffmpegPath, args, {
+    windowsHide: true,
+    stdio: ['ignore', 'ignore', 'pipe']
+  })
   registerChildProcess(child, 'audio-convert:ffmpeg')
-  jobIdToChildren.set(jobId, child)
-  const clearJobChild = () => {
-    if (jobIdToChildren.get(jobId) === child) {
-      jobIdToChildren.delete(jobId)
-    }
+  job.child = child
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let stderr = ''
+      child.stderr?.on('data', (chunk) => {
+        stderr = (stderr + chunk.toString()).slice(-4000)
+      })
+      child.once('error', reject)
+      child.once('close', (code) => {
+        onStderr(stderr)
+        if (code === 0) resolve()
+        else reject(new Error('AUDIO_CONVERSION_ENCODER_FAILED'))
+      })
+    })
+    checkCancelled(job)
+  } finally {
+    if (job.child === child) job.child = undefined
   }
-  child.once('exit', clearJobChild)
-  child.once('error', clearJobChild)
-  return child
 }
 
 const getStringComment = (value: unknown): string | undefined => {
@@ -100,32 +133,35 @@ const buildWavInfoTags = (meta: IAudioMetadata | null) => {
   }
 }
 
-function buildNonConflictTarget(src: string, fmt: string, outputDir?: string): string {
+function getOutputPath(src: string, fmt: string, outputDir?: string, copyIndex?: number): string {
   const dir = outputDir || path.dirname(src)
   const base = path.basename(src, path.extname(src))
-  const suffix = ` [${fmt}]`
-  let candidate = path.join(dir, `${base}${suffix}.${fmt}`)
-  let idx = 1
-  while (fs.pathExistsSync(candidate)) {
-    candidate = path.join(dir, `${base}${suffix} (${idx}).${fmt}`)
-    idx++
-  }
-  return candidate
+  const suffix =
+    copyIndex === undefined ? '' : copyIndex === 0 ? ` [${fmt}]` : ` [${fmt}] (${copyIndex})`
+  return path.join(dir, `${base}${suffix}.${fmt}`)
 }
 
-async function publishConvertedCopy(
+async function publishConvertedFile(
   tempPath: string,
   src: string,
-  targetFormat: SupportedAudioFormat,
-  outputDir?: string
+  options: AudioConversionOptions,
+  job: ConversionJob
 ): Promise<string> {
-  while (true) {
-    const dest = buildNonConflictTarget(src, targetFormat, outputDir)
+  const replacing = options.strategy === 'replace'
+  for (let index = 0; ; index++) {
+    checkCancelled(job)
+    const dest = getOutputPath(
+      src,
+      options.targetFormat,
+      replacing ? undefined : options.outputDir,
+      replacing ? undefined : index
+    )
     try {
-      await fs.copyFile(tempPath, dest, fsConstants.COPYFILE_EXCL)
+      await fs.copyFile(tempPath, dest, fsConstants.COPYFILE_EXCL | fsConstants.COPYFILE_FICLONE)
       return dest
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (replacing) throw new Error('AUDIO_CONVERSION_TARGET_EXISTS', { cause: error })
     }
   }
 }
@@ -137,11 +173,7 @@ export async function filterOutFilesWithExistingConvertedCopies(
   targetFormat: SupportedAudioFormat,
   outputDir?: string
 ): Promise<string[]> {
-  const uniqueFiles = Array.from(
-    new Set(files.map((item) => String(item || '').trim()).filter(Boolean))
-  )
-  if (uniqueFiles.length === 0) return []
-
+  const uniqueFiles = uniqueMainFilePaths(files.filter((file) => typeof file === 'string'))
   const filesByDir = new Map<string, Array<{ src: string; base: string }>>()
   for (const src of uniqueFiles) {
     const dir = outputDir || path.dirname(src)
@@ -151,49 +183,49 @@ export async function filterOutFilesWithExistingConvertedCopies(
     filesByDir.set(dir, current)
   }
 
+  const format = escapeRegExp(targetFormat)
+  const outputName = new RegExp(`^(.*) \\[${format}\\](?: \\(\\d+\\))?\\.${format}$`, 'i')
   const keptFiles: string[] = []
   for (const [dir, items] of filesByDir) {
-    let entries: string[] = []
-    try {
-      if (await fs.pathExists(dir)) {
-        entries = await fs.readdir(dir)
-      }
-    } catch {}
-    const loweredEntrySet = new Set(entries.map((item) => item.toLowerCase()))
-    for (const item of items) {
-      const exactName = `${item.base} [${targetFormat}].${targetFormat}`.toLowerCase()
-      if (loweredEntrySet.has(exactName)) {
-        continue
-      }
-      const numberedPattern = new RegExp(
-        `^${escapeRegExp(item.base)} \\[${escapeRegExp(targetFormat)}\\] \\(\\d+\\)\\.${escapeRegExp(
-          targetFormat
-        )}$`,
-        'i'
-      )
-      if (entries.some((entry) => numberedPattern.test(entry))) {
-        continue
-      }
-      keptFiles.push(item.src)
+    const entries = await fs
+      .readdir(dir, { withFileTypes: true })
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })
+    const requestedNames = new Set(items.map(({ base }) => base.toLowerCase()))
+    const existingOutputs = new Set<string>()
+    for (const entry of entries) {
+      const base = entry.isFile() ? outputName.exec(entry.name)?.[1]?.toLowerCase() : undefined
+      if (base === undefined || !requestedNames.has(base) || existingOutputs.has(base)) continue
+      const stat = await statIfPresent(path.join(dir, entry.name))
+      if (stat?.isFile() && stat.size > 0) existingOutputs.add(base)
+    }
+    for (const { src, base } of items) {
+      if (!existingOutputs.has(base.toLowerCase())) keptFiles.push(src)
     }
   }
 
   return keptFiles
 }
 
-async function backupOriginalIfNeeded(src: string) {
-  const result = await moveFileToRecycleBin(src, { sourceType: 'conversion_backup' })
-  if (result.status === 'failed') {
-    throw new Error(result.error || 'backup to recycle bin failed')
-  }
-  return result
-}
-
-function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): string[] {
-  const args: string[] = ['-y', '-i', src]
+function buildFfmpegArgs(src: string, dest: string, opts: AudioConversionOptions): string[] {
+  const args: string[] = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostats',
+    '-nostdin',
+    '-abort_on',
+    'empty_output+empty_output_stream',
+    '-y',
+    '-i',
+    src
+  ]
   let sampleRateApplied = false
   let channelsApplied = false
-  const shouldMapCover = opts.preserveMetadata && opts.targetFormat === 'mp3'
+  const preserveMetadata = opts.preserveMetadata !== false
+  const shouldMapCover = preserveMetadata && opts.targetFormat === 'mp3'
   const applySampleRate = (rate: number) => {
     args.push('-ar', String(rate))
     sampleRateApplied = true
@@ -206,11 +238,12 @@ function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): st
   // 默认只处理音频流；保留元数据且目标为 mp3 时尝试保留封面
   args.push('-map', '0:a:0')
   if (shouldMapCover) {
-    args.push('-map', '0:v?', '-c:v', 'copy')
+    args.push('-map', '0:v?', '-map', '-0:V?', '-c:v', 'copy')
   } else {
     args.push('-vn')
   }
-  if (opts.preserveMetadata) args.push('-map_metadata', '0')
+  args.push('-map_metadata', preserveMetadata ? '0' : '-1')
+  if (!preserveMetadata) args.push('-map_metadata:s:a', '-1', '-map_chapters', '-1')
   // 编码器与比特率
   args.push('-c:a', TARGET_ENCODERS[opts.targetFormat])
   switch (opts.targetFormat) {
@@ -221,20 +254,20 @@ function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): st
       break
     case 'wav':
       // WAV 默认 RIFF LIST/INFO 非 Unicode，改用 ID3v2.3
-      if (opts.preserveMetadata) {
+      if (preserveMetadata) {
         args.push('-write_id3v2', '1', '-id3v2_version', '3')
       }
       break
     case 'aiff':
       // AIFF 常用大端 PCM；如需与特定设备兼容可改成 pcm_s16le
       // AIFF 也启用 ID3v2.3 存储标签，保证中文
-      if (opts.preserveMetadata) {
+      if (preserveMetadata) {
         args.push('-write_id3v2', '1', '-id3v2_version', '3')
       }
       break
     case 'aif':
       // 与 AIFF 保持一致，启用 ID3v2.3
-      if (opts.preserveMetadata) {
+      if (preserveMetadata) {
         args.push('-write_id3v2', '1', '-id3v2_version', '3')
       }
       break
@@ -362,362 +395,267 @@ export async function listAvailableTargetFormats(): Promise<SupportedAudioFormat
 
 export async function startAudioConversion(
   mainWindow: BrowserWindow | null,
-  payload: StartPayload
-): Promise<{ jobId: string }> {
+  payload: AudioConversionRequest
+): Promise<AudioConversionReceipt> {
+  const files = Array.isArray(payload?.files)
+    ? uniqueMainFilePaths(
+        payload.files.filter((item) => typeof item === 'string' && path.isAbsolute(item))
+      )
+    : []
+  const options = payload?.options
+  if (
+    files.length === 0 ||
+    !options ||
+    !SUPPORTED_AUDIO_FORMATS.includes(options.targetFormat) ||
+    (options.strategy !== 'new_file' && options.strategy !== 'replace') ||
+    (options.outputDir !== undefined &&
+      (typeof options.outputDir !== 'string' || !path.isAbsolute(options.outputDir)))
+  ) {
+    throw new Error('AUDIO_CONVERSION_INVALID_REQUEST')
+  }
+  const sourceKeys = files.map((src) => mainFilePathKey(path.resolve(src)))
+  if (sourceKeys.some((key) => activeSources.has(key))) {
+    throw new Error('AUDIO_CONVERSION_SOURCE_BUSY')
+  }
+
   const jobId = `convert_${Date.now()}_${uuidV4()}`
-  const { files, options, songListUUID } = payload
-  const ffmpegPath = resolveBundledFfmpegPath()
-  await ensureExecutableOnMac(ffmpegPath)
-  if (options.strategy === 'new_file' && options.outputDir) {
-    await fs.ensureDir(options.outputDir)
-  }
+  const job: ConversionJob = { cancelled: false }
+  activeJobs.set(jobId, job)
+  for (const key of sourceKeys) activeSources.add(key)
 
-  const startedAt = Date.now()
-  // 任务开始即推送一次全局进度，确保底部进度条立刻显示
-  try {
-    if (mainWindow) {
-      mainWindow.webContents.send('progressSet', {
-        id: jobId,
-        titleKey: 'audio.convert',
-        now: 0,
-        total: files.length,
-        isInitial: files.length === 0,
-        cancelable: true,
-        cancelChannel: 'audio:convert:cancel',
-        cancelPayload: jobId
-      })
-    }
-  } catch {}
-  let success = 0
-  let failed = 0
-  let renamed = 0
-  let overwritten = 0
-  let backupCount = 0
-  let fingerprintAddedCount = 0
-  let skipped = 0
-  const errors: Array<{ filePath: string; message: string; stderr?: string }> = []
-  const convertedDestPaths: string[] = []
-
-  const pushError = (filePath: string, err: unknown, stderr?: string, args?: string[]) => {
-    const message = err instanceof Error ? err.message : String(err || 'unknown error')
-    const trimmedStderr = String(stderr || '').trim()
-    const clippedStderr = trimmedStderr ? trimmedStderr.slice(0, 1200) : undefined
-    errors.push({ filePath, message, stderr: clippedStderr })
-    log.error('[audio-convert] failed', {
-      filePath,
-      message,
-      stderr: trimmedStderr,
-      args
-    })
-  }
-
-  const tasks: Array<() => Promise<void>> = files.map((src) => async () => {
-    if (cancelledJobIds.has(jobId)) return
-    let lastFfmpegArgs: string[] = []
-    let lastFfmpegStderr = ''
-    let tmpPaths: string[] = []
-    let copyPendingValidation: string | undefined
+  const send = (channel: string, value: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
     try {
-      // 同格式跳过（aif/aiff 互认为同类）
-      const ext = path.extname(src).toLowerCase()
-      const tgt = options.targetFormat
-      const isAifFamily = (e: string) => e === '.aif' || e === '.aiff'
-      const sameFormat =
-        (tgt === 'mp3' && ext === '.mp3') ||
-        (tgt === 'flac' && ext === '.flac') ||
-        (tgt === 'wav' && ext === '.wav') ||
-        ((tgt === 'aif' || tgt === 'aiff') && isAifFamily(ext)) ||
-        (tgt === 'ogg' && ext === '.ogg') ||
-        (tgt === 'opus' && ext === '.opus') ||
-        (tgt === 'aac' && ext === '.aac') ||
-        (tgt === 'm4a' && ext === '.m4a') ||
-        (tgt === 'mp4' && ext === '.mp4') ||
-        (tgt === 'wma' && ext === '.wma') ||
-        (tgt === 'ac3' && ext === '.ac3') ||
-        (tgt === 'dts' && ext === '.dts') ||
-        (tgt === 'mka' && ext === '.mka') ||
-        (tgt === 'webm' && ext === '.webm') ||
-        (tgt === 'wv' && ext === '.wv') ||
-        (tgt === 'tta' && ext === '.tta')
-      if (sameFormat) {
-        skipped += 1
-        if (mainWindow) mainWindow.webContents.send('audio:convert:progress', { jobId })
-        return
-      }
-      // 目标路径
-      let dest = ''
-      let originalVersionPath = src
-      if (options.strategy === 'replace') {
-        dest = path.join(
-          path.dirname(src),
-          `${path.basename(src, path.extname(src))}.${options.targetFormat}`
-        )
-        if (path.extname(src).toLowerCase() !== `.${options.targetFormat}`.toLowerCase()) {
-          // 不同格式替换：输出临时文件，备份原文件后覆盖同名目标
-          const tmp = path.join(
-            path.dirname(src),
-            `.${path.basename(src)}.tmp.${options.targetFormat}`
-          )
-          const args = buildFfmpegArgs(src, tmp, options)
-          lastFfmpegArgs = args
-          tmpPaths.push(tmp)
-          const child = spawnFfmpegForJob(ffmpegPath, args, jobId)
-          let stderrData = ''
-          child.stderr?.on('data', (chunk) => {
-            stderrData += chunk.toString()
-          })
-          await new Promise<void>((resolve, reject) => {
-            child.on('error', (err) => {
-              lastFfmpegStderr = stderrData
-              reject(err)
-            })
-            child.on('exit', (code) => {
-              if (code === 0) {
-                resolve()
-              } else {
-                lastFfmpegStderr = stderrData
-                reject(new Error(`ffmpeg exit ${code}`))
-              }
-            })
-          })
-          // 备份并覆盖
-          const backup = await backupOriginalIfNeeded(src)
-          originalVersionPath = backup.destPath ?? src
-          backupCount += 1
-          await fs.move(tmp, dest, { overwrite: true })
-          overwritten += 1
-          // Windows: 追加 LIST/INFO（GBK）
-          try {
-            if (
-              process.platform === 'win32' &&
-              options.targetFormat === 'wav' &&
-              options.preserveMetadata
-            ) {
-              const mm = await import('music-metadata')
-              const meta = await mm.parseFile(src).catch(() => null)
-              await writeWavRiffInfoWindows(dest, buildWavInfoTags(meta))
-            }
-          } catch {}
-        } else {
-          // 同格式重新编码直接覆盖：备份原文件，再输出到原路径
-          const tmp = path.join(
-            path.dirname(src),
-            `.${path.basename(src)}.tmp.${options.targetFormat}`
-          )
-          const args = buildFfmpegArgs(src, tmp, options)
-          lastFfmpegArgs = args
-          tmpPaths.push(tmp)
-          const child = spawnFfmpegForJob(ffmpegPath, args, jobId)
-          let stderrData = ''
-          child.stderr?.on('data', (chunk) => {
-            stderrData += chunk.toString()
-          })
-          await new Promise<void>((resolve, reject) => {
-            child.on('error', (err) => {
-              lastFfmpegStderr = stderrData
-              reject(err)
-            })
-            child.on('exit', (code) => {
-              if (code === 0) {
-                resolve()
-              } else {
-                lastFfmpegStderr = stderrData
-                reject(new Error(`ffmpeg exit ${code}`))
-              }
-            })
-          })
-          const backup = await backupOriginalIfNeeded(src)
-          originalVersionPath = backup.destPath ?? src
-          backupCount += 1
-          await fs.move(tmp, src, { overwrite: true })
-          dest = src
-          overwritten += 1
-          // Windows: 追加 LIST/INFO（GBK）
-          try {
-            if (
-              process.platform === 'win32' &&
-              options.targetFormat === 'wav' &&
-              options.preserveMetadata
-            ) {
-              const mm = await import('music-metadata')
-              const meta = await mm.parseFile(src).catch(() => null)
-              await writeWavRiffInfoWindows(dest, buildWavInfoTags(meta))
-            }
-          } catch {}
-        }
-      } else {
-        const tmp = path.join(
-          options.outputDir || path.dirname(src),
-          `.frkb-convert-${uuidV4()}.${options.targetFormat}`
-        )
-        const args = buildFfmpegArgs(src, tmp, options)
-        lastFfmpegArgs = args
-        tmpPaths.push(tmp)
-        const child = spawnFfmpegForJob(ffmpegPath, args, jobId)
-        let stderrData = ''
-        child.stderr?.on('data', (chunk) => {
-          stderrData += chunk.toString()
-        })
-        await new Promise<void>((resolve, reject) => {
-          child.on('error', (err) => {
-            lastFfmpegStderr = stderrData
-            reject(err)
-          })
-          child.on('exit', (code) => {
-            if (code === 0) {
-              resolve()
-            } else {
-              lastFfmpegStderr = stderrData
-              reject(new Error(`ffmpeg exit ${code}`))
-            }
-          })
-        })
-        if (cancelledJobIds.has(jobId)) throw new Error('conversion cancelled')
-        dest = await publishConvertedCopy(tmp, src, options.targetFormat, options.outputDir)
-        copyPendingValidation = dest
-        await fs.remove(tmp).catch((error: unknown) => {
-          log.error('[audio-convert] remove temporary file failed', { filePath: tmp, error })
-        })
-        // Windows: 追加 LIST/INFO（GBK），兼容 foobar2000/资源管理器
-        try {
-          if (
-            process.platform === 'win32' &&
-            options.targetFormat === 'wav' &&
-            options.preserveMetadata
-          ) {
-            const mm = await import('music-metadata')
-            const meta = await mm.parseFile(src).catch(() => null)
-            await writeWavRiffInfoWindows(dest, buildWavInfoTags(meta))
-          }
-        } catch (error) {
-          log.error('[audio-convert] add fingerprint failed', {
-            filePath: dest,
-            error
-          })
-        }
-      }
-
-      const output = await fs.stat(dest)
-      if (!output.isFile() || output.size === 0) throw new Error('converted file is empty')
-      if (copyPendingValidation) {
-        await recordConvertedTrackVersion(src, dest)
-        copyPendingValidation = undefined
-        renamed += 1
-      } else {
-        if (dest !== src) updateSetItemFilePathReferences(src, dest)
-        remapTrackVersionFile(originalVersionPath, dest, { replaceDestination: true })
-      }
-
-      // 指纹入库（可选）
-      if (options.addFingerprint) {
-        try {
-          const res = await getSongsAnalyseResult([dest], () => {})
-          const list = (res?.songsAnalyseResult || []).map((x) => x.sha256_Hash)
-          if (list.length > 0) {
-            const merge = await FingerprintStore.unionFingerprintListWithStats(
-              list,
-              store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
-            )
-            fingerprintAddedCount += merge.addedCount
-          }
-        } catch {}
-      }
-
-      success += 1
-      if (dest) {
-        convertedDestPaths.push(dest)
-      }
-      if (mainWindow) mainWindow.webContents.send('audio:convert:progress', { jobId })
-    } catch (e) {
-      if (copyPendingValidation) {
-        await fs.unlink(copyPendingValidation).catch((error: unknown) => {
-          log.error('[audio-convert] remove incomplete copy failed', {
-            filePath: copyPendingValidation,
-            error
-          })
-        })
-      }
-      if (!cancelledJobIds.has(jobId)) {
-        failed += 1
-        pushError(src, e, lastFfmpegStderr, lastFfmpegArgs)
-      }
-      // 清理临时文件
-      for (const tmpPath of tmpPaths) {
-        try {
-          await fs.remove(tmpPath)
-        } catch {}
-      }
-      if (mainWindow) mainWindow.webContents.send('audio:convert:progress', { jobId })
+      mainWindow.webContents.send(channel, value)
+    } catch (error) {
+      log.error('[audio-convert] could not send conversion update', { jobId, channel, error })
     }
-  })
-
-  await runWithConcurrency(tasks, {
-    concurrency: 1,
-    onProgress: (done, total) => {
-      if (mainWindow)
-        mainWindow.webContents.send('progressSet', {
-          id: jobId,
-          titleKey: 'audio.convert',
-          now: done,
-          total,
-          isInitial: done === 0,
-          cancelable: true,
-          cancelChannel: 'audio:convert:cancel',
-          cancelPayload: jobId
-        })
-    }
-  })
-
-  const wasCancelled = cancelledJobIds.has(jobId)
-  cancelledJobIds.delete(jobId)
-
-  if (success > 0 || backupCount > 0) {
-    const compactResult = await compactSongListTrackNumbersByFilePaths([
-      ...files,
-      ...convertedDestPaths
-    ])
-    if (compactResult.roots > 0) {
-      markGlobalSongSearchDirty('audio:convert')
-    }
-    scheduleCuratedLibrarySyncIfUnderCurated([...files, ...convertedDestPaths])
   }
 
-  if (mainWindow) {
-    mainWindow.webContents.send('progressSet', {
+  const progress = (now: number, cancelable: boolean, isInitial = false) =>
+    send('progressSet', {
       id: jobId,
       titleKey: 'audio.convert',
-      now: files.length,
-      total: files.length
+      now,
+      total: files.length,
+      isInitial,
+      cancelable,
+      cancelChannel: 'audio:convert:cancel',
+      cancelPayload: jobId
     })
-    mainWindow.webContents.send('audio:convert:done', {
-      jobId,
-      songListUUID,
-      summary: {
-        total: files.length,
-        success,
-        failed,
-        skipped,
-        overwritten,
-        renamed,
-        backupCount,
-        fingerprintAddedCount,
-        durationMs: Date.now() - startedAt,
-        cancelledCount: wasCancelled ? files.length - success - failed - skipped : 0,
-        cancelled: wasCancelled
-      },
-      errors
-    })
+  const receipt: AudioConversionReceipt = {
+    jobId,
+    songListUUID: payload.songListUUID,
+    summary: {
+      total: files.length,
+      success: 0,
+      failed: 0,
+      skipped: 0,
+      overwritten: 0,
+      renamed: 0,
+      backupCount: 0,
+      fingerprintAddedCount: 0,
+      durationMs: 0,
+      cancelledCount: 0,
+      cancelled: false
+    },
+    errors: [],
+    convertedPaths: [],
+    removedSourcePaths: []
+  }
+  const { summary, convertedPaths, removedSourcePaths, errors } = receipt
+  const startedAt = Date.now()
+  const replacing = options.strategy === 'replace'
+  let releaseSnapshots: (() => void) | undefined
+
+  const updateLibrary = async (filePath: string, update: () => unknown | Promise<unknown>) => {
+    try {
+      await update()
+    } catch (error) {
+      summary.libraryUpdateFailed = true
+      log.error('[audio-convert] file converted but a library update failed', { filePath, error })
+    }
   }
 
-  jobIdToChildren.delete(jobId)
-  return { jobId }
+  try {
+    const ffmpegPath = resolveBundledFfmpegPath()
+    await ensureExecutableOnMac(ffmpegPath)
+    if (!replacing && options.outputDir) await fs.ensureDir(options.outputDir)
+
+    const pathsForRefresh = [...files]
+    if (!replacing && options.outputDir) {
+      pathsForRefresh.push(getOutputPath(files[0], options.targetFormat, options.outputDir, 0))
+    }
+    releaseSnapshots = beginPlaylistViewSnapshotMutationByPaths(pathsForRefresh)
+    progress(0, true, true)
+
+    for (const src of files) {
+      if (job.cancelled) break
+      if (isSameAudioConversionFormat(src, options.targetFormat)) {
+        summary.skipped++
+        progress(summary.success + summary.failed + summary.skipped, true)
+        continue
+      }
+
+      const outputFolder = replacing ? path.dirname(src) : options.outputDir || path.dirname(src)
+      const temp = path.join(outputFolder, `.frkb-convert-${uuidV4()}.${options.targetFormat}`)
+      let publishedPath: string | undefined
+      let publishedStat: Stats | undefined
+      let committed = false
+      let recyclingSource = false
+      let stderr = ''
+      try {
+        const stat = replacing ? await fs.lstat(src) : await fs.stat(src)
+        if (!stat.isFile()) throw new Error('AUDIO_CONVERSION_INVALID_SOURCE')
+        if (replacing && (await fs.pathExists(getOutputPath(src, options.targetFormat)))) {
+          throw new Error('AUDIO_CONVERSION_TARGET_EXISTS')
+        }
+        await encodeAudio(ffmpegPath, buildFfmpegArgs(src, temp, options), job, (text) => {
+          stderr = text
+        })
+
+        if (
+          process.platform === 'win32' &&
+          options.targetFormat === 'wav' &&
+          options.preserveMetadata !== false
+        ) {
+          const mm = await import('music-metadata')
+          const meta = await mm.parseFile(src).catch((error) => {
+            summary.metadataUpdateFailed = true
+            log.error('[audio-convert] could not read tags for WAV INFO', { filePath: src, error })
+            return null
+          })
+          if (meta) await writeWavRiffInfoWindows(temp, buildWavInfoTags(meta))
+        }
+        const output = await fs.stat(temp)
+        if (!output.isFile() || output.size === 0) throw new Error('AUDIO_CONVERSION_EMPTY_OUTPUT')
+        await checkSourceRevision(src, stat, replacing)
+        publishedPath = await publishConvertedFile(temp, src, options, job)
+        publishedStat = await fs.lstat(publishedPath)
+        checkCancelled(job)
+
+        let backupPath: string | undefined
+        if (replacing) {
+          await checkSourceRevision(src, stat, true)
+          checkCancelled(job)
+          recyclingSource = true
+          const backup = await moveFileToRecycleBin(src, { sourceType: 'conversion_backup' })
+          if (backup.status !== 'moved' || !backup.destPath) {
+            throw new Error('AUDIO_CONVERSION_BACKUP_FAILED', { cause: backup.error })
+          }
+          backupPath = backup.destPath
+          removedSourcePaths.push(src)
+          summary.overwritten++
+          summary.backupCount++
+        } else {
+          summary.renamed++
+        }
+        committed = true
+        const dest = publishedPath
+        convertedPaths.push(dest)
+        summary.success++
+
+        if (backupPath) {
+          const originalVersionPath = backupPath
+          await updateLibrary(dest, () => updateSetItemFilePathReferences(src, dest))
+          await updateLibrary(dest, () =>
+            remapTrackVersionFile(originalVersionPath, dest, { replaceDestination: true })
+          )
+        } else {
+          await updateLibrary(dest, () => recordConvertedTrackVersion(src, dest))
+        }
+
+        if (options.addFingerprint) {
+          await updateLibrary(dest, async () => {
+            const result = await getSongsAnalyseResult([dest], () => {})
+            const hashes = result.songsAnalyseResult.map((item) => item.sha256_Hash)
+            if (hashes.length === 0) {
+              throw new Error(
+                result.errorSongsAnalyseResult[0]?.error || 'No fingerprint generated'
+              )
+            }
+            const merge = await FingerprintStore.unionFingerprintListWithStats(
+              hashes,
+              store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
+            )
+            summary.fingerprintAddedCount += merge.addedCount
+          })
+        }
+      } catch (error) {
+        let retainedOutputPath: string | undefined
+        if (publishedPath && !committed) {
+          try {
+            const [original, output] = await Promise.all([
+              statIfPresent(src),
+              statIfPresent(publishedPath)
+            ])
+            if (recyclingSource && !original) removedSourcePaths.push(src)
+            if (original && output && publishedStat && sameSourceRevision(publishedStat, output)) {
+              await fs.unlink(publishedPath)
+            } else if (output) {
+              retainedOutputPath = publishedPath
+            }
+          } catch (cleanupError) {
+            retainedOutputPath = publishedPath
+            log.error('[audio-convert] could not roll back published output', {
+              filePath: publishedPath,
+              error: cleanupError
+            })
+          }
+          if (retainedOutputPath) convertedPaths.push(retainedOutputPath)
+        }
+        if (!job.cancelled || recyclingSource || retainedOutputPath) {
+          summary.failed++
+          const message = error instanceof Error ? error.message : String(error)
+          errors.push({
+            filePath: src,
+            message,
+            stderr: stderr.trim().slice(-1200) || undefined,
+            retainedOutputPath
+          })
+          log.error('[audio-convert] failed', { filePath: src, error, stderr })
+        }
+      } finally {
+        await fs.remove(temp).catch((error) => {
+          log.error('[audio-convert] could not remove temporary file', { filePath: temp, error })
+        })
+      }
+      progress(summary.success + summary.failed + summary.skipped, true)
+    }
+
+    const finished = summary.success + summary.failed + summary.skipped
+    summary.cancelledCount = files.length - finished
+    summary.cancelled = summary.cancelledCount > 0
+    progress(finished, false)
+    const changedPaths = [...removedSourcePaths, ...convertedPaths]
+    if (changedPaths.length) {
+      await updateLibrary(changedPaths[0], () =>
+        compactSongListTrackNumbersByFilePaths(changedPaths)
+      )
+      await updateLibrary(changedPaths[0], () => markGlobalSongSearchDirty('audio:convert'))
+      await updateLibrary(changedPaths[0], () =>
+        scheduleCuratedLibrarySyncIfUnderCurated(changedPaths)
+      )
+    }
+    if (releaseSnapshots) await updateLibrary(changedPaths[0] || files[0], releaseSnapshots)
+    releaseSnapshots = undefined
+
+    summary.durationMs = Date.now() - startedAt
+    send('audio:convert:done', receipt)
+    return receipt
+  } finally {
+    try {
+      releaseSnapshots?.()
+    } finally {
+      activeJobs.delete(jobId)
+      for (const key of sourceKeys) activeSources.delete(key)
+    }
+  }
 }
 
 export function cancelAudioConversion(jobId: string) {
-  cancelledJobIds.add(jobId)
-  const child = jobIdToChildren.get(jobId)
-  if (child) {
-    terminateChildProcess(child, 'audio-convert:ffmpeg')
-    jobIdToChildren.delete(jobId)
-  }
+  const job = activeJobs.get(jobId)
+  if (!job || job.cancelled) return
+  job.cancelled = true
+  if (job.child) terminateChildProcess(job.child, 'audio-convert:ffmpeg')
 }

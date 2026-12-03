@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { requestAudioConversion } from '@renderer/utils/audioConvertActions'
 import homePage from './pages/homePage.vue'
 import titleComponent from './components/titleComponent.vue'
 import TitleBarAudioVisualizer from '@renderer/components/TitleBarAudioVisualizer.vue'
@@ -439,12 +440,7 @@ const openDialog = async (item: string) => {
       'files' in dialogResult &&
       'options' in dialogResult
     ) {
-      try {
-        await window.electron.ipcRenderer.invoke('audio:convert:start', {
-          files: dialogResult.files,
-          options: dialogResult.options
-        })
-      } catch {}
+      await requestAudioConversion({ files: dialogResult.files, options: dialogResult.options })
     }
     return
   }

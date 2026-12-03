@@ -906,23 +906,6 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     } catch {}
   }
 
-  const onAudioConvertDone = async (_event: unknown, payload?: { songListUUID?: string }) => {
-    const listUUID = payload?.songListUUID
-    if (!listUUID) return
-    if (listUUID === songsAreaState.songListUUID) {
-      setTimeout(async () => {
-        await openSongList()
-        try {
-          emitter.emit('playlistContentChanged', { uuids: [listUUID] })
-        } catch {}
-      }, 300)
-      return
-    }
-    try {
-      emitter.emit('playlistContentChanged', { uuids: [listUUID] })
-    } catch {}
-  }
-
   const onReloadCurrentSongList = (payload?: { uuid?: string; scanData?: ISongInfo[] }) => {
     const listUUID = String(payload?.uuid || '').trim()
     if (!listUUID || listUUID !== songsAreaState.songListUUID) return
@@ -1003,7 +986,6 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     window.electron.ipcRenderer.on('song-memory-cues-updated', onSongMemoryCuesUpdated)
     window.electron.ipcRenderer.on('importFinished', onImportFinished)
     window.electron.ipcRenderer.on('noAudioFileWasScanned', onNoAudioFileWasScanned)
-    window.electron.ipcRenderer.on('audio:convert:done', onAudioConvertDone)
     window.electron.ipcRenderer.on(RECORDING_LIBRARY_CHANGED_EVENT, onRecordingLibraryChanged)
     emitter.on(RECORDING_LIBRARY_CHANGED_EVENT, onRecordingLibraryChanged)
     emitter.on('songsArea/reload-if-current', onReloadCurrentSongList)
@@ -1029,7 +1011,6 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     window.electron.ipcRenderer.removeListener('song-memory-cues-updated', onSongMemoryCuesUpdated)
     window.electron.ipcRenderer.removeListener('importFinished', onImportFinished)
     window.electron.ipcRenderer.removeListener('noAudioFileWasScanned', onNoAudioFileWasScanned)
-    window.electron.ipcRenderer.removeListener('audio:convert:done', onAudioConvertDone)
     window.electron.ipcRenderer.removeListener(
       RECORDING_LIBRARY_CHANGED_EVENT,
       onRecordingLibraryChanged

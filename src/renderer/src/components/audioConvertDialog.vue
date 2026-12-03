@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RendererFilePathSet, sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { sameRendererFilePath, uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
 
 import { ref, onMounted, onUnmounted, computed, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -8,9 +8,8 @@ import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
-import hotkeys from 'hotkeys-js'
-import utils from '../utils/utils'
-import { v4 as uuidV4 } from 'uuid'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import hintIconAsset from '@renderer/assets/hint.svg?asset'
@@ -29,7 +28,8 @@ const props = defineProps<{
   lockNewFile?: boolean
   requireOutputDir?: boolean
 }>()
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => cancel())
 
 const isSupportedAudioFormat = (fmt: string): fmt is SupportedAudioFormat =>
   (SUPPORTED_AUDIO_FORMATS as readonly string[]).includes(fmt)
@@ -38,6 +38,8 @@ type ConvertDefaults = ConvertOptions
 const isStandaloneMode = computed(() => Boolean(props.standaloneMode))
 const selectedFiles = ref<string[]>([])
 const submitting = ref(false)
+const choosing = ref(false)
+const formError = ref('')
 let dismissed = false
 const outputDir = ref('')
 const supportedFormats = ref<SupportedAudioFormat[]>([])
@@ -131,7 +133,7 @@ const formatHint = computed(() => {
 const requiredHint = computed(() => {
   if (formatHint.value) return formatHint.value
   if (isStandaloneMode.value && !selectedFiles.value.length) return t('convert.selectSourceFiles')
-  if (shouldShowOutputDir.value && !outputDir.value.trim()) return t('convert.selectOutputDir')
+  if (shouldShowOutputDir.value && !outputDir.value) return t('convert.selectOutputDir')
   return ''
 })
 
@@ -198,40 +200,37 @@ watch(resolvedSourceExts, () => {
   applySupportedFormats()
 })
 
-const normalizeUniquePaths = (values: string[]) =>
-  Array.from(
-    new RendererFilePathSet(values.map((item) => String(item || '').trim()).filter(Boolean))
+const choosePaths = async (pick: () => Promise<unknown>, apply: (paths: string[]) => void) => {
+  if (choosing.value || submitting.value || dismissed) return
+  choosing.value = true
+  formError.value = ''
+  try {
+    const paths = await pick()
+    if (!dismissed && Array.isArray(paths)) {
+      apply(paths.filter((file): file is string => typeof file === 'string' && file.length > 0))
+    }
+  } catch {
+    if (!dismissed) formError.value = t('convert.pickerFailed')
+  } finally {
+    choosing.value = false
+  }
+}
+
+const clickChooseFiles = () =>
+  choosePaths(
+    () => window.electron.ipcRenderer.invoke('select-audio-files'),
+    (paths) => {
+      selectedFiles.value = uniqueRendererFilePaths([...selectedFiles.value, ...paths])
+    }
   )
 
-let clickChooseFileFlag = false
-const clickChooseFiles = async () => {
-  if (clickChooseFileFlag) return
-  clickChooseFileFlag = true
-  try {
-    const filePaths = (await window.electron.ipcRenderer.invoke('select-audio-files')) as
-      string[] | null
-    if (Array.isArray(filePaths) && filePaths.length > 0) {
-      selectedFiles.value = normalizeUniquePaths([...selectedFiles.value, ...filePaths])
+const clickChooseOutputDir = () =>
+  choosePaths(
+    () => window.electron.ipcRenderer.invoke('select-folder', false),
+    ([folder]) => {
+      if (folder) outputDir.value = folder
     }
-  } finally {
-    clickChooseFileFlag = false
-  }
-}
-
-let clickChooseOutputDirFlag = false
-const clickChooseOutputDir = async () => {
-  if (clickChooseOutputDirFlag) return
-  clickChooseOutputDirFlag = true
-  try {
-    const folderPath = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
-      string[] | null
-    if (Array.isArray(folderPath) && folderPath[0]) {
-      outputDir.value = folderPath[0]
-    }
-  } finally {
-    clickChooseOutputDirFlag = false
-  }
-}
+  )
 
 const removeSelectedFile = (filePath: string) => {
   selectedFiles.value = selectedFiles.value.filter((item) => !sameRendererFilePath(item, filePath))
@@ -240,20 +239,6 @@ const removeSelectedFile = (filePath: string) => {
 const clearSelectedFiles = () => {
   selectedFiles.value = []
 }
-
-onMounted(async () => {
-  hotkeys('E,Enter', uuid, () => {
-    confirm()
-    return false
-  })
-  hotkeys('Esc', uuid, () => {
-    cancel()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
-
-  await loadOptions()
-})
 
 const loadOptions = async () => {
   loadState.value = 'loading'
@@ -276,21 +261,33 @@ const loadOptions = async () => {
   }
 }
 
+onMounted(loadOptions)
 onUnmounted(() => {
   dismissed = true
-  utils.delHotkeysScope(uuid)
 })
 
 const confirm = async () => {
-  if (requiredHint.value || submitting.value || dismissed) return
+  if (requiredHint.value || choosing.value || submitting.value || dismissed) return
   submitting.value = true
+  formError.value = ''
   const files = [...selectedFiles.value]
   const nextConvertDefaults = { ...form.value }
   const payloadOptions: ConvertOptions = {
     ...form.value,
     strategy: strategy.value,
-    outputDir:
-      shouldShowOutputDir.value && outputDir.value.trim() ? outputDir.value.trim() : undefined
+    outputDir: shouldShowOutputDir.value ? outputDir.value : undefined
+  }
+  if (payloadOptions.outputDir) {
+    const isDirectory = await window.electron.ipcRenderer
+      .invoke('check-path-exists', payloadOptions.outputDir, 'directory')
+      .catch(() => false)
+    if (dismissed) return
+    if (!isDirectory) {
+      formError.value = t('convert.outputUnavailable')
+      submitting.value = false
+      shell.value?.focus({ preventScroll: true })
+      return
+    }
   }
   try {
     const setting = await window.electron.ipcRenderer.invoke('getSetting')
@@ -307,6 +304,7 @@ const confirm = async () => {
     await window.electron.ipcRenderer.invoke('setSetting', next)
   } catch {}
   if (dismissed) return
+  dismissed = true
   closeWithAnimation(() => {
     if (isStandaloneMode.value) {
       props.confirmCallback?.({
@@ -320,10 +318,23 @@ const confirm = async () => {
   })
 }
 const cancel = () => {
+  if (dismissed) return
   dismissed = true
   closeWithAnimation(() => {
     props.cancelCallback?.()
   })
+}
+const handleKeydown = (event: KeyboardEvent) => {
+  if (strategy.value === 'replace' || event.ctrlKey || event.altKey || event.metaKey) return
+  const fromTextField =
+    event.target instanceof HTMLElement &&
+    !!event.target.closest('input, select, textarea, [contenteditable], [role="combobox"]')
+  if (
+    (!fromTextField && event.key.toLowerCase() === 'e') ||
+    (event.target === shell.value && event.key === 'Enter')
+  ) {
+    runDialogShortcut(event, confirm)
+  }
 }
 </script>
 
@@ -338,9 +349,17 @@ const cancel = () => {
         display: flex;
         flex-direction: column;
       "
+      ref="shell"
       class="inner"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+      @keydown="handleKeydown"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="titleId" class="dialog-title dialog-header">
         <span>{{ t(isStandaloneMode ? 'menu.formatConversionTool' : 'convert.title') }}</span>
       </div>
       <OverlayScrollbarsComponent
@@ -368,6 +387,7 @@ const cancel = () => {
                 tag="button"
                 type="button"
                 class="picker-box"
+                :aria-disabled="choosing"
                 :title="selectedFilesTooltip"
                 @keydown.enter.stop
                 @click="clickChooseFiles"
@@ -443,6 +463,7 @@ const cancel = () => {
                 type="button"
                 @keydown.enter.stop
                 class="picker-box"
+                :aria-disabled="choosing"
                 :title="outputDirTooltip"
                 @click="clickChooseOutputDir()"
               >
@@ -482,6 +503,8 @@ const cancel = () => {
             />
           </div>
 
+          <p v-if="strategy === 'replace'" class="replace-hint">{{ t('convert.replaceHint') }}</p>
+
           <div style="margin-top: 20px">
             <label for="convert-checkbox-preserveMetadata" style="user-select: none">{{
               tLabel('convert.preserveMetadata')
@@ -512,12 +535,14 @@ const cancel = () => {
           </div>
         </div>
       </OverlayScrollbarsComponent>
+      <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
       <DialogActionFooter
         :action-label="
           t(strategy === 'replace' ? 'convert.convertAndReplace' : 'convert.startConversion')
         "
         :destructive="strategy === 'replace'"
-        :action-disabled="!!requiredHint || submitting"
+        :action-shortcut="strategy === 'replace' ? '' : 'E'"
+        :action-disabled="!!requiredHint || choosing || submitting"
         :action-disabled-hint="requiredHint"
         @confirm="confirm"
         @cancel="cancel"
@@ -527,10 +552,20 @@ const cancel = () => {
 </template>
 
 <style lang="scss" scoped>
-.formLabel {
-  text-align: left;
-  font-size: 14px;
-  width: 140px;
+.form-error,
+.replace-hint {
+  color: var(--warning-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.form-error {
+  flex: none;
+  margin: 0;
+  padding: 8px 20px;
+  border-top: 1px solid var(--border);
+}
+.replace-hint {
+  margin: 8px 0 0;
 }
 
 .dialog-content-scroll {
@@ -548,8 +583,8 @@ const cancel = () => {
 .picker-box {
   min-height: 36px;
   width: 100%;
-  display: flex;
-  align-items: center;
+  display: block;
+  text-align: start;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -561,7 +596,12 @@ const cancel = () => {
   white-space: nowrap;
   cursor: pointer;
 
-  &:hover {
+  &[aria-disabled='true'] {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  &:hover:not([aria-disabled='true']) {
     background-color: var(--hover);
     border-color: var(--accent);
   }
@@ -576,6 +616,7 @@ const cancel = () => {
 
 .standalone-actions .picker-box {
   flex: 1;
+  min-width: 0;
 }
 
 .action-button {

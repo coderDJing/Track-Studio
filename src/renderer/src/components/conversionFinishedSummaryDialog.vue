@@ -1,52 +1,32 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
-import hotkeys from 'hotkeys-js'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
-import utils from '../utils/utils'
+import { audioConversionErrorLabel } from '@renderer/utils/audioConvertActions'
+import type { AudioConversionIssue, AudioConversionSummary } from '@shared/audioConversion'
+import type { OverlayScrollbars } from 'overlayscrollbars'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
 const props = defineProps<{
-  summary: {
-    total: number
-    success: number
-    failed: number
-    skipped: number
-    overwritten: number
-    renamed: number
-    backupCount: number
-    fingerprintAddedCount: number
-    durationMs?: number
-    cancelled?: boolean
-    cancelledCount?: number
-  } | null
-  errors?: Array<{
-    filePath: string
-    message: string
-    stderr?: string
-  }>
+  summary: AudioConversionSummary
+  errors: AudioConversionIssue[]
 }>()
 const emits = defineEmits(['close'])
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const close = () => closeWithAnimation(() => emits('close'))
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const titleId = uuidV4()
-const { keepTabInDialog } = useDialogFocus(shell)
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
 useConfirmDialogPresence()
-onMounted(() => {
-  shell.value?.focus({ preventScroll: true })
-  hotkeys('esc', titleId, (event) => {
-    event.preventDefault()
-    close()
-  })
-  utils.setHotkeysScpoe(titleId)
-})
-onUnmounted(() => utils.delHotkeysScope(titleId))
+const makeResultsScrollableWithKeyboard = (instance: OverlayScrollbars) => {
+  const { viewport } = instance.elements()
+  viewport.tabIndex = 0
+  viewport.setAttribute('role', 'region')
+  viewport.setAttribute('aria-labelledby', titleId)
+}
 
 const formatDurationSec = (ms?: number) => {
   const s = (ms || 0) / 1000
@@ -70,13 +50,17 @@ const toggleDetails = async () => {
     detailList.value?.scrollIntoView({ block: 'nearest' })
   }
 }
-const failed = computed(() => props.summary?.failed ?? props.errors?.length ?? 0)
+const failed = computed(() => props.summary.failed)
+const warning = computed(() =>
+  Boolean(
+    failed.value ||
+    props.summary.cancelled ||
+    props.summary.libraryUpdateFailed ||
+    props.summary.metadataUpdateFailed
+  )
+)
 const headline = computed(() => {
   const result = props.summary
-  if (!result)
-    return failed.value
-      ? t('convert.resultFailed', { count: failed.value })
-      : t('convert.completed')
   const parts: string[] = []
   if (result.cancelled) parts.push(t('convert.userCancelled'))
   if (result.success > 0) parts.push(t('convert.resultConverted', { count: result.success }))
@@ -86,7 +70,6 @@ const headline = computed(() => {
 })
 const detailRows = computed(() => {
   const result = props.summary
-  if (!result) return []
   return [
     { label: t('convert.createdNew'), value: result.renamed },
     { label: t('convert.replaced'), value: result.overwritten },
@@ -111,10 +94,12 @@ const detailRows = computed(() => {
       aria-modal="true"
       :aria-labelledby="titleId"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div :id="titleId" class="dialog-title dialog-header">{{ t('convert.title') }}</div>
       <OverlayScrollbarsComponent
         class="stats-body"
+        @os-initialized="makeResultsScrollableWithKeyboard"
         :options="{
           scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
           overflow: { x: 'hidden', y: 'scroll' }
@@ -125,8 +110,8 @@ const detailRows = computed(() => {
             <span
               class="status-mark"
               :class="{
-                warning: failed || summary?.cancelled,
-                success: !failed && !summary?.cancelled && summary?.success
+                warning,
+                success: !warning && summary.success
               }"
               aria-hidden="true"
             >
@@ -138,18 +123,24 @@ const detailRows = computed(() => {
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <path v-if="failed || summary?.cancelled" d="M12 6v7m0 4v.2" />
-                <path v-else-if="summary?.success" d="m5 12 4.5 4.5L19 7" />
+                <path v-if="warning" d="M12 6v7m0 4v.2" />
+                <path v-else-if="summary.success" d="m5 12 4.5 4.5L19 7" />
                 <path v-else d="M7 12h10" />
               </svg>
             </span>
             <div>
               <h2>{{ headline }}</h2>
-              <span v-if="summary?.durationMs != null" class="elapsed">{{
+              <span v-if="summary.durationMs != null" class="elapsed">{{
                 t('convert.resultDuration', { seconds: formatDurationSec(summary.durationMs) })
               }}</span>
             </div>
           </div>
+          <p v-if="summary.libraryUpdateFailed" class="result-warning">
+            {{ t('convert.libraryUpdateFailed') }}
+          </p>
+          <p v-if="summary.metadataUpdateFailed" class="result-warning">
+            {{ t('convert.metadataUpdateFailed') }}
+          </p>
           <dl v-if="expanded && detailRows.length" ref="detailList" class="detail-list">
             <div v-for="row in detailRows" :key="row.label">
               <dt>{{ row.label }}</dt>
@@ -166,7 +157,10 @@ const detailRows = computed(() => {
               <bubbleBoxTrigger v-else class="error-file" :title="item.filePath">{{
                 getFileName(item.filePath)
               }}</bubbleBoxTrigger>
-              <div class="error-msg">{{ item.message }}</div>
+              <div class="error-msg">{{ audioConversionErrorLabel(item.message) }}</div>
+              <div v-if="item.retainedOutputPath" class="retained-output selectable">
+                {{ t('convert.retainedOutput', { path: item.retainedOutputPath }) }}
+              </div>
               <div v-if="expanded && item.stderr" class="error-stderr">{{ item.stderr }}</div>
             </li>
           </ul>
@@ -235,6 +229,11 @@ h2 {
   font-size: 19px;
   font-weight: 600;
   line-height: 1.4;
+}
+.result-warning,
+.retained-output {
+  color: var(--warning-text);
+  font-size: 12px;
 }
 .elapsed,
 .error-msg,

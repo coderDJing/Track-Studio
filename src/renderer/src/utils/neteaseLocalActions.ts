@@ -1,3 +1,4 @@
+import { requestAudioConversion } from '@renderer/utils/audioConvertActions'
 import type { ISongInfo } from '../../../types/globals'
 import type { AudioConvertDialogResult } from '@renderer/components/audioConvertDialog.types'
 import { startBpmFix } from '@renderer/utils/bpmFixActions'
@@ -54,16 +55,12 @@ export const startNeteaseAudioConvert = async (
     requireOutputDir: true
   })) as AudioConvertDialogResult
   if (dialogResult === 'cancel' || 'files' in dialogResult) return
-  if (dialogResult.strategy !== 'new_file' || !String(dialogResult.outputDir || '').trim()) return
+  if (dialogResult.strategy !== 'new_file' || !dialogResult.outputDir) return
   const mapped = await prepareTracks(list)
   if (mapped.length === 0) return
-  await window.electron.ipcRenderer.invoke('audio:convert:start', {
+  await requestAudioConversion({
     files: mapped.map((song) => song.filePath).filter((filePath) => Boolean(filePath)),
-    options: {
-      ...dialogResult,
-      strategy: 'new_file',
-      outputDir: String(dialogResult.outputDir || '').trim()
-    }
+    options: dialogResult
   })
 }
 

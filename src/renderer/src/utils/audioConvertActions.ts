@@ -1,6 +1,12 @@
 import type { AudioConvertDialogResult } from '@renderer/components/audioConvertDialog.types'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
+import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
+import {
+  isSameAudioConversionFormat,
+  type AudioConversionReceipt,
+  type AudioConversionRequest
+} from '@shared/audioConversion'
 import type { SupportedAudioFormat } from '@shared/audioFormats'
 
 type StartAudioConvertFromFilesArgs = {
@@ -15,7 +21,7 @@ type StartAudioConvertFromFilesArgs = {
 
 type StartAudioConvertFromFilesResult =
   | { status: 'started'; files: string[] }
-  | { status: 'cancel'; files: string[] }
+  | { status: 'cancel' | 'failed'; files: string[] }
   | { status: 'no-files'; files: string[] }
 
 type SongListScanRequest = {
@@ -36,18 +42,43 @@ const getFileExtension = (filePath: string) => {
   return normalizedPath.match(/\.[^\\/.]+$/)?.[0] || ''
 }
 
-const isSameFormatAsTarget = (filePath: string, targetFormat: SupportedAudioFormat) => {
-  const ext = getFileExtension(filePath)
-  if (targetFormat === 'aif' || targetFormat === 'aiff') {
-    return ext === '.aif' || ext === '.aiff'
+const conversionErrorKeys = {
+  AUDIO_CONVERSION_INVALID_REQUEST: 'invalidRequest',
+  AUDIO_CONVERSION_SOURCE_BUSY: 'sourceBusy',
+  AUDIO_CONVERSION_SOURCE_CHANGED: 'sourceChanged',
+  AUDIO_CONVERSION_TARGET_EXISTS: 'targetExists',
+  AUDIO_CONVERSION_INVALID_SOURCE: 'invalidSource',
+  AUDIO_CONVERSION_ENCODER_FAILED: 'encoderFailed',
+  AUDIO_CONVERSION_EMPTY_OUTPUT: 'emptyOutput',
+  AUDIO_CONVERSION_BACKUP_FAILED: 'backupFailed',
+  LIBRARY_MERGE_IN_PROGRESS: 'libraryBusy'
+} as const
+
+export const audioConversionErrorLabel = (message: string) => {
+  const code = message.match(/\b(?:AUDIO_CONVERSION_[A-Z_]+|LIBRARY_MERGE_IN_PROGRESS)\b/)?.[0]
+  if (code && Object.hasOwn(conversionErrorKeys, code)) {
+    return t(`convert.${conversionErrorKeys[code as keyof typeof conversionErrorKeys]}`)
   }
-  return ext === `.${targetFormat}`
+  return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
 }
 
-const filterFilesByTargetFormat = (files: string[], targetFormat: SupportedAudioFormat) =>
-  Array.from(new Set(files.map((item) => String(item || '').trim()).filter(Boolean))).filter(
-    (filePath) => !isSameFormatAsTarget(filePath, targetFormat)
-  )
+const showAudioConversionStartError = (error: unknown) =>
+  confirm({
+    title: t('convert.startFailed'),
+    content: [audioConversionErrorLabel(error instanceof Error ? error.message : String(error))],
+    confirmShow: false
+  })
+
+export const requestAudioConversion = async (
+  payload: AudioConversionRequest
+): Promise<AudioConversionReceipt | null> => {
+  try {
+    return await window.electron.ipcRenderer.invoke('audio:convert:start', payload)
+  } catch (error) {
+    await showAudioConversionStartError(error)
+    return null
+  }
+}
 
 const collectSourceExts = (files: string[], allowedSourceExts: string[]) => {
   const allowedExtSet = new Set(allowedSourceExts.map((item) => String(item || '').toLowerCase()))
@@ -72,7 +103,7 @@ export const collectFilesForAudioConvert = async (songLists: SongListScanRequest
     })
     return null
   }
-  return result.files.map((item) => String(item || '').trim()).filter(Boolean)
+  return uniqueRendererFilePaths(result.files.filter((file) => typeof file === 'string'))
 }
 
 export const startAudioConvertFromFiles = async ({
@@ -84,12 +115,10 @@ export const startAudioConvertFromFiles = async ({
   excludeSameFormatAsTarget = false,
   skipExistingTargetCopies = false
 }: StartAudioConvertFromFilesArgs): Promise<StartAudioConvertFromFilesResult> => {
-  const uniqueFiles = Array.from(
-    new Set(files.map((item) => String(item || '').trim()).filter(Boolean))
-  )
+  const uniqueFiles = uniqueRendererFilePaths(files)
   const filteredFiles =
     excludeSameFormatAsTarget && presetTargetFormat
-      ? filterFilesByTargetFormat(uniqueFiles, presetTargetFormat)
+      ? uniqueFiles.filter((file) => !isSameAudioConversionFormat(file, presetTargetFormat))
       : uniqueFiles
 
   if (filteredFiles.length === 0) {
@@ -115,23 +144,26 @@ export const startAudioConvertFromFiles = async ({
       targetFormat: dialogResult.targetFormat,
       outputDir: dialogResult.outputDir
     }
-    const result = (await window.electron.ipcRenderer.invoke(
-      'audio:convert:filter-existing-target-copies',
-      payload
-    )) as string[] | null
-    filesToConvert = Array.isArray(result)
-      ? result.map((item) => String(item || '').trim()).filter(Boolean)
-      : filteredFiles
+    try {
+      const result: string[] = await window.electron.ipcRenderer.invoke(
+        'audio:convert:filter-existing-target-copies',
+        payload
+      )
+      filesToConvert = uniqueRendererFilePaths(result)
+    } catch (error) {
+      await showAudioConversionStartError(error)
+      return { status: 'failed', files: filteredFiles }
+    }
     if (filesToConvert.length === 0) {
       return { status: 'no-files', files: filesToConvert }
     }
   }
 
-  await window.electron.ipcRenderer.invoke('audio:convert:start', {
+  const receipt = await requestAudioConversion({
     files: filesToConvert,
     options: dialogResult,
     songListUUID
   })
 
-  return { status: 'started', files: filesToConvert }
+  return { status: receipt ? 'started' : 'failed', files: filesToConvert }
 }

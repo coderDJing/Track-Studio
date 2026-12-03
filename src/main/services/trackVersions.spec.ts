@@ -1,5 +1,9 @@
 // Run: pnpm exec vitest run src/main/services/trackVersions.spec.ts
 import fs from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import type { BrowserWindow } from 'electron'
+import fsExtra from 'fs-extra'
+import { parseFile } from 'music-metadata'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,7 +13,14 @@ import { TRACK_VERSION_STEM_IDS } from '../../shared/trackVersions'
 import { closeLibraryDb, initLibraryDb } from '../libraryDb'
 import { findLibraryNodeByPath, syncLibraryTreeFromDisk } from '../libraryTreeDb'
 import store from '../store'
-import { startAudioConversion } from './audioConversion'
+import {
+  cancelAudioConversion,
+  filterOutFilesWithExistingConvertedCopies,
+  isAudioConversionBusy,
+  startAudioConversion
+} from './audioConversion'
+import { resolveBundledFfmpegPath } from '../ffmpeg'
+import * as recycleBinService from '../recycleBinService'
 import { publishBpmFixOutput, readBpmFixSourceIdentity } from './bpmFixFiles'
 import {
   chooseBpmFixDestination,
@@ -41,7 +52,7 @@ let curated: string
 let recycle: string
 
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-track-versions-'))
+  root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'frkb-track-versions-'))
   filter = path.join(root, 'library', 'FilterLibrary', 'Inbox')
   curated = path.join(root, 'library', 'CuratedLibrary', 'Sets')
   recycle = path.join(root, 'library', 'RecycleBin')
@@ -60,6 +71,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   closeLibraryDb()
   store.databaseDir = originalDatabaseDir
   await fs.rm(root, { recursive: true, force: true })
@@ -197,7 +209,7 @@ it('links an actual converted copy and keeps its source relationship after repla
   const convert = (strategy: 'new_file' | 'replace', outputDir?: string) =>
     startAudioConversion(null, {
       files: [source],
-      options: { src: '.wav', targetFormat: 'flac', strategy, outputDir }
+      options: { targetFormat: 'flac', strategy, outputDir }
     })
 
   await convert('new_file', path.join(root, 'Export'))
@@ -229,6 +241,212 @@ it('links an actual converted copy and keeps its source relationship after repla
     { filePath: edited, kind: 'edit', isSource: false }
   ])
   await expect(fs.stat(path.join(recycle, 'source.wav'))).resolves.toBeDefined()
+})
+
+const createWav = async (name: string) => {
+  const source = path.join(filter, name)
+  await fs.writeFile(source, encodeInterleavedPcmToWavBytes(new Float32Array(4096), 44_100, 1))
+  return source
+}
+
+it('keeps existing targets, reports partial replacement precisely, and saves the replaced original', async () => {
+  const firstSource = await createWav('existing.wav')
+  const secondSource = await createWav('replace.wav')
+  const existing = await createTrack('existing.flac')
+  const result = await startAudioConversion(null, {
+    files: [firstSource, secondSource],
+    options: { targetFormat: 'flac', strategy: 'replace' }
+  })
+
+  expect(result).toMatchObject({
+    summary: { success: 1, failed: 1, backupCount: 1, cancelledCount: 0 },
+    errors: [{ filePath: firstSource, message: 'AUDIO_CONVERSION_TARGET_EXISTS' }],
+    convertedPaths: [path.join(filter, 'replace.flac')],
+    removedSourcePaths: [secondSource]
+  })
+  await expect(fs.readFile(existing, 'utf8')).resolves.toBe('existing.flac')
+  await expect(fs.stat(firstSource)).resolves.toBeDefined()
+  await expect(fs.stat(secondSource)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await fs.readdir(recycle)).toEqual(['replace.wav'])
+})
+
+it('leaves both files in place when a target appears during conversion', async () => {
+  const source = await createWav('collision.wav')
+  const destination = path.join(filter, 'collision.flac')
+  const copyFile = fsExtra.copyFile.bind(fsExtra)
+  vi.spyOn(fsExtra, 'copyFile').mockImplementation(async (from, to, mode) => {
+    if (to === destination) await fs.writeFile(destination, 'another application')
+    return copyFile(from, to, mode)
+  })
+
+  const result = await startAudioConversion(null, {
+    files: [source],
+    options: { targetFormat: 'flac', strategy: 'replace' }
+  })
+  expect(result.errors).toMatchObject([{ message: 'AUDIO_CONVERSION_TARGET_EXISTS' }])
+  expect(result.convertedPaths).toEqual([])
+  await expect(fs.readFile(destination, 'utf8')).resolves.toBe('another application')
+  await expect(fs.stat(source)).resolves.toBeDefined()
+  expect(await fs.readdir(recycle)).toEqual([])
+})
+
+it('rejects a concurrent job on the same source and cancels a replacement during publication', async () => {
+  const source = await createWav('cancel.wav')
+  const request = {
+    files: [source],
+    options: { targetFormat: 'flac', strategy: 'replace' }
+  } as const
+  const payload = { ...request, files: [...request.files] }
+  let jobId = ''
+  const window = {
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => false,
+      send: (channel: string, update: { id?: string }) => {
+        if (channel === 'progressSet' && update.id) jobId = update.id
+      }
+    }
+  } as unknown as BrowserWindow
+  const copyFile = fsExtra.copyFile.bind(fsExtra)
+  vi.spyOn(fsExtra, 'copyFile').mockImplementation(async (from, to, mode) => {
+    await copyFile(from, to, mode)
+    if (to === path.join(filter, 'cancel.flac')) {
+      expect(isAudioConversionBusy()).toBe(true)
+      await expect(startAudioConversion(null, payload)).rejects.toThrow(
+        'AUDIO_CONVERSION_SOURCE_BUSY'
+      )
+      cancelAudioConversion(jobId)
+    }
+  })
+  const result = await startAudioConversion(window, payload)
+
+  expect(jobId).toBeTruthy()
+  expect(isAudioConversionBusy()).toBe(false)
+  expect(result.summary).toMatchObject({
+    success: 0,
+    failed: 0,
+    cancelled: true,
+    cancelledCount: 1
+  })
+  expect(result.convertedPaths).toEqual([])
+  expect(result.removedSourcePaths).toEqual([])
+  expect(await fs.readdir(filter)).toEqual(['cancel.wav'])
+  expect(await fs.readdir(recycle)).toEqual([])
+})
+
+it('keeps converted audio when recycling moved the source but failed to finish bookkeeping', async () => {
+  const source = await createWav('backup.wav')
+  const backupPath = path.join(recycle, 'backup.wav')
+  const output = path.join(filter, 'backup.flac')
+  vi.spyOn(recycleBinService, 'moveFileToRecycleBin').mockImplementation(async (srcPath) => {
+    await fs.rename(srcPath, backupPath)
+    return { status: 'failed', srcPath, error: 'bookkeeping failure' }
+  })
+  const result = await startAudioConversion(null, {
+    files: [source],
+    options: { targetFormat: 'flac', strategy: 'replace' }
+  })
+
+  expect(result).toMatchObject({
+    summary: { success: 0, failed: 1, cancelledCount: 0 },
+    removedSourcePaths: [source],
+    convertedPaths: [output],
+    errors: [{ message: 'AUDIO_CONVERSION_BACKUP_FAILED', retainedOutputPath: output }]
+  })
+  expect((await parseFile(output)).format.duration).toBeGreaterThan(0)
+  expect((await parseFile(backupPath)).format.duration).toBeGreaterThan(0)
+})
+
+it('ignores empty files and directories when checking for existing converted copies', async () => {
+  const source = await createWav('source.wav')
+  const completed = await createWav('done.wav')
+  await fs.writeFile(path.join(filter, 'source [flac].flac'), '')
+  await fs.mkdir(path.join(filter, 'source [flac] (1).flac'))
+  await fs.writeFile(path.join(filter, 'done [flac] (1).flac'), 'existing')
+  await expect(
+    filterOutFilesWithExistingConvertedCopies([source, completed], 'flac')
+  ).resolves.toEqual([source])
+  const conversion = await startAudioConversion(null, {
+    files: [source],
+    options: { targetFormat: 'flac', strategy: 'new_file' }
+  })
+  expect(conversion.convertedPaths).toEqual([path.join(filter, 'source [flac] (2).flac')])
+  await expect(fs.readFile(path.join(filter, 'source [flac].flac'), 'utf8')).resolves.toBe('')
+})
+
+it('converts video audio to MP3 and respects the metadata option', async () => {
+  const source = path.join(filter, 'video.mp4')
+  execFileSync(resolveBundledFfmpegPath(), [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=size=32x32',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440',
+    '-t',
+    '0.25',
+    '-c:v',
+    'mpeg4',
+    '-c:a',
+    'aac',
+    '-metadata',
+    'title=Source title',
+    source
+  ])
+  const convert = (preserveMetadata: boolean) =>
+    startAudioConversion(null, {
+      files: [source],
+      options: { targetFormat: 'mp3', strategy: 'new_file', preserveMetadata }
+    })
+
+  const tagged = await convert(true)
+  expect(tagged.summary.success).toBe(1)
+  expect((await parseFile(tagged.convertedPaths[0])).common.title).toBe('Source title')
+  const untagged = await convert(false)
+  expect(untagged.summary.success).toBe(1)
+  const { common, format } = await parseFile(untagged.convertedPaths[0])
+  expect(common.title).toBeUndefined()
+  expect(common.picture).toBeUndefined()
+  expect(format.duration).toBeGreaterThan(0)
+})
+
+it('keeps an embedded cover when converting tagged audio to MP3', async () => {
+  const wav = await createWav('original.wav')
+  const cover = path.join(root, 'cover.png')
+  const source = path.join(filter, 'tagged.m4a')
+  const ffmpeg = (args: string[]) =>
+    execFileSync(resolveBundledFfmpegPath(), ['-hide_banner', '-loglevel', 'error', ...args])
+  ffmpeg(['-f', 'lavfi', '-i', 'color=size=32x32', '-frames:v', '1', cover])
+  ffmpeg([
+    '-i',
+    wav,
+    '-i',
+    cover,
+    '-map',
+    '0:a',
+    '-map',
+    '1:v',
+    '-c:a',
+    'aac',
+    '-c:v',
+    'copy',
+    '-disposition:v',
+    'attached_pic',
+    source
+  ])
+  const result = await startAudioConversion(null, {
+    files: [source],
+    options: { targetFormat: 'mp3', strategy: 'new_file', preserveMetadata: true }
+  })
+
+  expect(result.summary.success).toBe(1)
+  const { common } = await parseFile(result.convertedPaths[0])
+  expect(Buffer.from(common.picture?.[0]?.data ?? [])).toEqual(await fs.readFile(cover))
 })
 
 it('preserves earlier edit relationships when the version kind is added to an existing library', async () => {
