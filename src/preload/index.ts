@@ -148,7 +148,6 @@ const exactSendChannels = new Set([
   'addSongFingerprint',
   'cancelSongCoverSession',
   'checkForUpdates',
-  'cloudSync/cancel',
   'databaseSchemaMigrationWindow-close',
   'external-open:renderer-ready',
   'file-op-control',

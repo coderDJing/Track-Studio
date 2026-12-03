@@ -2,11 +2,29 @@
 // 由 store / cloudSyncSyncDialog / cloudSyncSummaryDialog / App.vue 等复用
 
 export type CloudSyncPhase =
-  'checking' | 'diffing' | 'analyzing' | 'pulling' | 'committing' | 'finalizing' | 'idle'
+  | 'waiting'
+  | 'checking'
+  | 'diffing'
+  | 'analyzing'
+  | 'pulling'
+  | 'committing'
+  | 'finalizing'
+  | 'idle'
 
-export type CloudSyncState = 'syncing' | 'success' | 'failed' | 'cancelled'
+export type CloudSyncState = 'syncing' | 'success' | 'failed' | 'cancelled' | 'partial'
 
 export type CloudSyncTrigger = 'manual' | 'scheduled'
+
+export type CloudSyncResult =
+  | 'success'
+  | 'already_latest'
+  | 'partial'
+  | 'cancelled'
+  | 'failed'
+  | 'sync_in_progress'
+  | 'rate_limited'
+  | 'already_running'
+  | 'not_configured'
 
 export type CloudSyncProgressDetails = {
   clientCount?: number
@@ -19,10 +37,17 @@ export type CloudSyncProgressDetails = {
 export type CloudSyncProgressPayload = {
   phase: CloudSyncPhase
   percent: number
+  cancelable?: boolean
   details?: CloudSyncProgressDetails
 }
 
 export type CloudSyncSummary = {
+  partial?: boolean
+  verifiedHashMatched?: boolean
+  fingerprintMode?: import('../shared/fingerprints').FingerprintMode
+  fingerprintIssue?: string
+  uploadUnconfirmed?: boolean
+  curatedArtistIssue?: string
   curatedArtistSkippedUnsupported?: boolean
   addedToServerCount?: number
   pulledToClientCount?: number

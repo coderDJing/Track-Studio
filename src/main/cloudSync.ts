@@ -1,8 +1,9 @@
 import { isSetLibrarySyncEnabled } from './setLibrarySync/state'
 import { ipcMain } from 'electron'
+import { setTimeout as delay } from 'node:timers/promises'
 import { is } from '@electron-toolkit/utils'
 import store from './store'
-import { getCollectionHashForSync, unionFingerprintList } from './fingerprintStore'
+import { getCollectionHashForSync, unionFingerprintListWithStats } from './fingerprintStore'
 import { log } from './log'
 import mainWindow from './window/mainWindow'
 import { persistSettingConfig } from './settingsPersistence'
@@ -13,7 +14,15 @@ import {
   syncCuratedArtistCloudSnapshot
 } from './curatedArtistCloudSync'
 import { resolveBaseUrl } from './serverDiscovery'
-import type { CloudSyncTrigger } from '../types/cloudSync'
+import type {
+  CloudSyncProgressDetails,
+  CloudSyncPhase,
+  CloudSyncResult,
+  CloudSyncState,
+  CloudSyncSummary,
+  CloudSyncTrigger
+} from '../types/cloudSync'
+import { resolveFingerprintMode, type FingerprintMode } from '../shared/fingerprints'
 import { resolveDevCloudSyncUserKey } from '../shared/cloudSyncDevUserKey'
 import {
   forgetCuratedLibrarySyncJoinState,
@@ -24,23 +33,24 @@ import { bindCloudSyncScheduler, restartCloudSyncScheduler } from './cloudSyncSc
 import { syncCuratedLibraryLiveSync } from './curatedLibrarySync/liveSync'
 import { enqueueCloudWork } from './curatedLibrarySync/queue'
 import { clearPendingCuratedLibraryJoinPrompt } from './curatedLibrarySync/joinPrompt'
+import { isLibraryMergeMutationLocked } from './services/libraryMerge/mutationGate'
+import {
+  FingerprintSyncError,
+  getCloudErrorCode,
+  isCloudRecord as isRecord,
+  pullFingerprintDiff,
+  readCloudCount,
+  readFingerprintBatch,
+  type CloudRecord
+} from './cloudSyncFingerprintProtocol'
 
 const CLOUD_SYNC = {
   PREFIX: '/frkbapi/v1/fingerprint-sync',
   API_SECRET_KEY: process.env.CLOUD_SYNC_API_SECRET_KEY || ''
 }
 
-type CloudSyncConfig = { userKey?: string }
-let cloudSyncConfig: CloudSyncConfig = {}
-type RecordLike = Record<string, unknown>
 type FetchInput = Parameters<typeof fetch>[0]
 type FetchInit = Parameters<typeof fetch>[1]
-type FingerprintMode = 'pcm' | 'file'
-type ErrorLike = {
-  message?: unknown
-  code?: unknown
-  cause?: unknown
-}
 type ValidateUserKeyResponse = {
   success?: boolean
   data?: {
@@ -52,11 +62,9 @@ type ValidateUserKeyResponse = {
   status?: number
 }
 
-const isRecord = (value: unknown): value is RecordLike =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
-
-const getFingerprintMode = (): FingerprintMode =>
-  store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
+const currentMode = () => resolveFingerprintMode(store.settingConfig?.fingerprintMode)
+const currentUserKey = () =>
+  resolveDevCloudSyncUserKey(String(store.settingConfig?.cloudSyncUserKey || '').trim(), is.dev)
 
 // 简单的全局节流器：相邻请求至少间隔 650ms，保证每分钟 <= 100 次
 const RATE_LIMIT_MIN_INTERVAL_MS = 650
@@ -64,27 +72,42 @@ const VALIDATE_USER_KEY_MAX_ATTEMPTS = 2
 const VALIDATE_USER_KEY_RETRY_STATUSES = new Set([502, 503, 504])
 function createRateLimiter(minIntervalMs: number) {
   let nextAvailableAt = 0
-  return async function limitOnce() {
+  return async function limitOnce(signal?: AbortSignal) {
+    signal?.throwIfAborted()
     const now = Date.now()
     const scheduledAt = Math.max(now, nextAvailableAt)
     const waitMs = Math.max(0, scheduledAt - now)
     nextAvailableAt = scheduledAt + minIntervalMs
     if (waitMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      await delay(waitMs, undefined, { signal })
     }
   }
 }
 const limitRequestOnce = createRateLimiter(RATE_LIMIT_MIN_INTERVAL_MS)
 async function limitedFetch(input: FetchInput, init?: FetchInit) {
-  await limitRequestOnce()
-  return await fetchWithSystemProxy(input, init)
+  const signal = init?.signal ?? undefined
+  await limitRequestOnce(signal)
+  const timeout = AbortSignal.timeout(45_000)
+  return fetchWithSystemProxy(input, {
+    ...init,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+  })
 }
 
 // 同步启动频控：5 分钟内最多 10 次
 const SYNC_WINDOW_MS = 5 * 60 * 1000
 const SYNC_MAX_IN_WINDOW = 10
 let syncStartTimestamps: number[] = []
-let cloudSyncRunning = false
+type CloudSyncJob = {
+  controller: AbortController
+  started: boolean
+  committing: boolean
+  mode: FingerprintMode
+  userKey: string
+  databaseDir: string
+  trigger: CloudSyncTrigger
+}
+let activeJob: CloudSyncJob | undefined
 
 function isScheduledTrigger(trigger: CloudSyncTrigger): boolean {
   return trigger === 'scheduled'
@@ -109,19 +132,10 @@ function isActionableScheduledFailure(message: string, error?: unknown): boolean
     code === 'FINGERPRINT_LIMIT_EXCEEDED'
   )
 }
-function canStartSyncNow() {
-  const now = Date.now()
-  syncStartTimestamps = syncStartTimestamps.filter((t) => now - t < SYNC_WINDOW_MS)
-  return syncStartTimestamps.length < SYNC_MAX_IN_WINDOW
-}
-function markSyncStarted() {
-  syncStartTimestamps.push(Date.now())
-}
-
 // 将后端错误结构标准化为前端 i18n key（避免直接透传中文 message）
 function mapBackendErrorToI18nKey(payload: unknown): string {
   const body = isRecord(payload) ? payload : null
-  const error = String(body?.error || '').toUpperCase()
+  const error = getCloudErrorCode(payload)
   switch (error) {
     case 'INVALID_API_KEY':
       return 'cloudSync.errors.cannotConnect'
@@ -130,6 +144,8 @@ function mapBackendErrorToI18nKey(payload: unknown): string {
       return 'cloudSync.errors.keyInvalid'
     case 'USER_KEY_INACTIVE':
       return 'cloudSync.errors.keyDisabled'
+    case 'SYNC_IN_PROGRESS':
+      return 'cloudSync.errors.syncInProgress'
     case 'DIFF_SESSION_NOT_FOUND':
       return 'cloudSync.errors.sessionNotExist'
     case 'DIFF_SESSION_USER_MISMATCH':
@@ -138,6 +154,8 @@ function mapBackendErrorToI18nKey(payload: unknown): string {
       return 'cloudSync.errors.requestTooLarge'
     case 'VALIDATION_ERROR':
       return 'cloudSync.errors.validationFailed'
+    case 'CURATED_ARTIST_LOCAL_CHANGED':
+      return 'cloudSync.errors.curatedArtistsChanged'
     case 'INVALID_CURATED_ARTIST_SNAPSHOT':
       return 'cloudSync.errors.curatedArtistValidationFailed'
     case 'SYNC_RATE_LIMIT_EXCEEDED':
@@ -157,13 +175,15 @@ function mapBackendErrorToI18nKey(payload: unknown): string {
 
 async function validateUserKeyRequest(
   userKeyRaw: string,
-  baseUrl: string
+  baseUrl: string,
+  signal?: AbortSignal
 ): Promise<ValidateUserKeyResponse> {
   const userKey = (userKeyRaw || '').trim()
   const requestBody = { userKey }
   for (let attempt = 1; attempt <= VALIDATE_USER_KEY_MAX_ATTEMPTS; attempt += 1) {
     const res = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/validate-user-key`, {
       method: 'POST',
+      signal,
       headers: {
         Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
         'Content-Type': 'application/json'
@@ -185,6 +205,9 @@ async function validateUserKeyRequest(
       if (!isRecord(parsed)) {
         return { success: false, error: 'INVALID_RESPONSE', status: res.status }
       }
+      if (!res.ok && parsed.success === true) {
+        return { success: false, error: 'INVALID_RESPONSE', status: res.status }
+      }
       return parsed as ValidateUserKeyResponse
     } catch {
       return { success: false, error: 'INVALID_JSON_RESPONSE', status: res.status }
@@ -202,48 +225,41 @@ const persistDevUserKeyIfNeeded = (userKey: string) => {
 }
 
 ipcMain.handle('cloudSync/config/get', () => {
-  const storedUserKey = resolveDevCloudSyncUserKey(
-    String(store.settingConfig?.cloudSyncUserKey || '').trim(),
-    is.dev
-  )
-  persistDevUserKeyIfNeeded(storedUserKey)
-  cloudSyncConfig.userKey = storedUserKey
-  // 同步当前指纹模式给渲染层
-  const mode = getFingerprintMode()
-  return { userKey: storedUserKey, mode }
+  const userKey = currentUserKey()
+  persistDevUserKeyIfNeeded(userKey)
+  return { userKey, mode: currentMode() }
 })
 
 // 重置用户云端数据（不重置使用统计）
-ipcMain.handle('cloudSync/resetUserData', async (_e, payload: { notes?: string }) => {
-  try {
-    const userKey = (cloudSyncConfig.userKey || '').trim()
-    if (!userKey) {
-      return { success: false, message: 'cloudSync.notConfigured' }
+ipcMain.handle('cloudSync/resetUserData', (_e, payload: { notes?: string }) => {
+  const userKey = currentUserKey()
+  if (!userKey) return { success: false, message: 'cloudSync.notConfigured' }
+  return enqueueCloudWork(async () => {
+    try {
+      if (userKey !== currentUserKey()) {
+        return { success: false, message: 'cloudSync.errors.syncContextChanged' }
+      }
+      const baseUrl = await resolveBaseUrl()
+      const body: { userKey: string; notes?: string } = { userKey }
+      if (typeof payload?.notes === 'string' && payload.notes.trim()) {
+        body.notes = payload.notes.trim()
+      }
+      const res = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/reset`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+      })
+      const json = await res.json()
+      if (res.ok && json?.success === true) return { success: true, data: json }
+      return { success: false, message: mapBackendErrorToI18nKey(json), error: json }
+    } catch (error) {
+      log.error('[cloudSync] reset failed', error)
+      return { success: false, message: 'cloudSync.errors.cannotConnect' }
     }
-    const baseUrl = await resolveBaseUrl()
-    const body: { userKey: string; notes?: string } = { userKey }
-    if (payload && typeof payload.notes === 'string' && payload.notes.trim()) {
-      body.notes = payload.notes.trim()
-    }
-    const res = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/reset`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(body)
-    })
-    const json = await res.json()
-    if (json?.success === true) {
-      return { success: true, data: json }
-    }
-    // 失败：按后端错误码映射提示
-    const messageKey = mapBackendErrorToI18nKey(json)
-    return { success: false, message: messageKey, error: json }
-  } catch (e) {
-    log.error('[cloudSync] /reset failed', e)
-    return { success: false, message: 'cloudSync.errors.cannotConnect' }
-  }
+  })
 })
 
 const immediateConfigSaveResult = (userKey: string) => {
@@ -251,7 +267,6 @@ const immediateConfigSaveResult = (userKey: string) => {
   // Library switches persist immediately. Closing settings with the saved key must not
   // wait behind a potentially hours-long audio transfer or restart an existing sync.
   if (currentKey && currentKey === userKey) {
-    cloudSyncConfig.userKey = currentKey
     return { success: true, userKey: currentKey }
   }
   if (isSetLibrarySyncEnabled() && currentKey !== userKey) {
@@ -279,17 +294,16 @@ ipcMain.handle('cloudSync/config/save', (_e, payload: { userKey: string }) => {
         const validatedKey = json?.data?.userKey || userKey
         const validatedResult = immediateConfigSaveResult(validatedKey)
         if (validatedResult) return validatedResult
-        cloudSyncConfig.userKey = validatedKey
-        store.settingConfig.cloudSyncUserKey = cloudSyncConfig.userKey
+        store.settingConfig.cloudSyncUserKey = validatedKey
         await persistSettingConfig()
         await saveLibrarySettingsFromConfig()
-        if (currentKey !== cloudSyncConfig.userKey) {
+        if (currentKey !== validatedKey) {
           forgetCuratedLibrarySyncJoinState()
           clearPendingCuratedLibraryJoinPrompt()
         }
         restartCloudSyncScheduler({ immediate: true })
         syncCuratedLibraryLiveSync()
-        return { success: true, userKey: cloudSyncConfig.userKey }
+        return { success: true, userKey: validatedKey }
       }
       const error = String(json?.error || '').toUpperCase()
       if (error === 'INVALID_USER_KEY' || error === 'USER_KEY_NOT_FOUND') {
@@ -330,701 +344,404 @@ ipcMain.handle('cloudSync/testConnectivity', async (_e, payload: { userKey: stri
   }
 })
 
-async function startCloudSync(trigger: CloudSyncTrigger = 'manual') {
-  const silent = isScheduledTrigger(trigger)
-  // 频控：限制 5 分钟内最多 10 次同步启动
-  // 在接近上限时（第 9 次或第 10 次）给出友好提示并告知下一次安全操作时间
-  {
-    const now = Date.now()
-    const windowTs = syncStartTimestamps.filter((t) => now - t < SYNC_WINDOW_MS)
-    if (windowTs.length >= SYNC_MAX_IN_WINDOW) {
-      const oldestTs = windowTs[0] ?? now
-      const retryAfterMs = Math.max(0, SYNC_WINDOW_MS - (now - oldestTs))
-      if (!silent && mainWindow.instance) {
-        mainWindow.instance.webContents.send('cloudSync/error', {
-          message: '操作过于频繁：5 分钟内最多允许发起 10 次同步',
-          error: {
-            code: 'RATE_LIMITED',
-            scope: 'sync_start',
-            windowMs: SYNC_WINDOW_MS,
-            max: SYNC_MAX_IN_WINDOW,
-            retryAfterMs
-          }
-        })
-        mainWindow.instance.webContents.send('cloudSync/state', 'failed')
-      }
-      return 'rate_limited'
-    }
-    // 第 9 次（窗口内已有 8 次，将要发起第 9 次）或第 10 次（已有 9 次，将要发起第 10 次）给提示
-    if (
-      !silent &&
-      (windowTs.length === SYNC_MAX_IN_WINDOW - 2 || windowTs.length === SYNC_MAX_IN_WINDOW - 1)
-    ) {
-      const oldestTs = windowTs[0] ?? now
-      const retryAfterMs = Math.max(0, SYNC_WINDOW_MS - (now - oldestTs))
-      const seconds = Math.ceil(retryAfterMs / 1000)
-      const msg =
-        windowTs.length === SYNC_MAX_IN_WINDOW - 2
-          ? `温馨提示：5 分钟内已累计 8 次同步，本次为第 9 次。为避免触发限制，建议在 ${seconds} 秒后再次发起同步。`
-          : `温馨提示：5 分钟内已累计 9 次同步，本次为第 10 次。再次发起同步前，请等待 ${seconds} 秒。`
-      if (mainWindow.instance) {
-        mainWindow.instance.webContents.send('cloudSync/notice', {
-          message: msg,
-          code: 'rate_limit_warning',
-          currentInWindow: windowTs.length,
-          windowMs: SYNC_WINDOW_MS,
-          max: SYNC_MAX_IN_WINDOW,
-          retryAfterMs
-        })
-      }
-    }
+function send(channel: string, payload: unknown) {
+  const window = mainWindow.instance
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+    window.webContents.send(channel, payload)
   }
-  if (!canStartSyncNow()) {
-    const now = Date.now()
-    // 重新清理一次，确保时间戳窗口准确
-    syncStartTimestamps = syncStartTimestamps.filter((t) => now - t < SYNC_WINDOW_MS)
-    const oldestTs = syncStartTimestamps[0] ?? now
-    const retryAfterMs = Math.max(0, SYNC_WINDOW_MS - (now - oldestTs))
-    if (!silent && mainWindow.instance) {
-      mainWindow.instance.webContents.send('cloudSync/error', {
-        message: '操作过于频繁：5 分钟内最多允许发起 10 次同步',
-        error: {
-          code: 'RATE_LIMITED',
-          scope: 'sync_start',
-          windowMs: SYNC_WINDOW_MS,
-          max: SYNC_MAX_IN_WINDOW,
-          retryAfterMs
-        }
+}
+
+function sendSyncError(job: CloudSyncJob, error: FingerprintSyncError) {
+  if (
+    isScheduledTrigger(job.trigger) &&
+    !isActionableScheduledFailure(error.messageKey, error.payload)
+  ) {
+    return
+  }
+  const body = isRecord(error.payload) ? error.payload : {}
+  const detail = isRecord(body.error) ? body.error : body
+  send('cloudSync/error', { message: error.messageKey, error: detail })
+}
+
+function normalizeSyncError(error: unknown) {
+  if (error instanceof FingerprintSyncError) return error
+  if (error instanceof SyntaxError)
+    return new FingerprintSyncError('cloudSync.errors.invalidSyncResponse')
+  if (
+    error instanceof TypeError ||
+    (error instanceof Error && /^(?:TimeoutError|AbortError)$/.test(error.name))
+  ) {
+    return new FingerprintSyncError('cloudSync.errors.cannotConnect')
+  }
+  return new FingerprintSyncError('cloudSync.errors.syncFailed')
+}
+
+function checkJobContext(job: CloudSyncJob) {
+  job.controller.signal.throwIfAborted()
+  if (job.databaseDir !== store.databaseDir || job.userKey !== currentUserKey()) {
+    throw new FingerprintSyncError('cloudSync.errors.syncContextChanged')
+  }
+  if (isLibraryMergeMutationLocked()) {
+    throw new FingerprintSyncError('cloudSync.errors.libraryBusy')
+  }
+}
+
+function checkRateLimit(job: CloudSyncJob) {
+  const now = Date.now()
+  syncStartTimestamps = syncStartTimestamps.filter((time) => now - time < SYNC_WINDOW_MS)
+  const remainingMs = Math.max(0, SYNC_WINDOW_MS - (now - (syncStartTimestamps[0] ?? now)))
+  if (syncStartTimestamps.length >= SYNC_MAX_IN_WINDOW) {
+    sendSyncError(
+      job,
+      new FingerprintSyncError('cloudSync.errors.sensitiveOperationTooFrequent', {
+        code: 'RATE_LIMITED',
+        scope: 'sync_start',
+        retryAfterMs: remainingMs
       })
-      mainWindow.instance.webContents.send('cloudSync/state', 'failed')
-    }
-    return 'rate_limited'
-  }
-  markSyncStarted()
-  const baseUrl = await resolveBaseUrl()
-  if (!cloudSyncConfig.userKey) {
-    cloudSyncConfig.userKey = resolveDevCloudSyncUserKey(
-      String(store.settingConfig?.cloudSyncUserKey || '').trim(),
-      is.dev
     )
+    return false
   }
-  if (!cloudSyncConfig.userKey) {
-    return 'not_configured'
+  if (job.trigger === 'manual' && syncStartTimestamps.length >= SYNC_MAX_IN_WINDOW - 2) {
+    send('cloudSync/notice', {
+      code: 'rate_limit_warning',
+      currentInWindow: syncStartTimestamps.length,
+      retryAfterMs: remainingMs
+    })
+  }
+  syncStartTimestamps.push(now)
+  return true
+}
+
+async function startCloudSync(job: CloudSyncJob): Promise<CloudSyncResult> {
+  const startedAt = Date.now()
+  const { mode, userKey, controller } = job
+  const signal = controller.signal
+  let progressPercent = 0
+  let verifiedHash: string | undefined
+  let uploadUnconfirmed = false
+  const summary: CloudSyncSummary = {
+    fingerprintMode: mode,
+    addedToServerCount: 0,
+    pulledToClientCount: 0
   }
 
-  let cancelRequested = false
-  const onCancel = () => {
-    cancelRequested = true
+  const progress = (phase: CloudSyncPhase, percent: number, details?: CloudSyncProgressDetails) => {
+    progressPercent = Math.max(progressPercent, percent)
+    send('cloudSync/progress', {
+      phase,
+      percent: progressPercent,
+      details,
+      cancelable: !job.committing
+    })
   }
-  ipcMain.once('cloudSync/cancel', onCancel)
-
-  let lastProgressPercent = 0
-  const sendProgress = (phase: string, percent: number, details?: unknown) => {
-    if (mainWindow.instance) {
-      const normalizedPercent = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
-      const nextPercent = Math.max(lastProgressPercent, normalizedPercent)
-      lastProgressPercent = nextPercent
-      mainWindow.instance.webContents.send('cloudSync/progress', {
-        phase,
-        percent: nextPercent,
-        details
-      })
-    }
+  const publishSummary = () => {
+    summary.durationMs = Date.now() - startedAt
+    if (job.trigger === 'manual') send('cloudSync/summary', summary)
   }
-  const sendState = (state: 'syncing' | 'success' | 'failed' | 'cancelled') => {
-    if (mainWindow.instance) {
-      mainWindow.instance.webContents.send('cloudSync/state', state)
-    }
-  }
-  const sendError = (message: string, error?: unknown) => {
-    if (silent && !isActionableScheduledFailure(message, error)) return
-    if (mainWindow.instance) {
-      mainWindow.instance.webContents.send('cloudSync/error', { message, error })
-    }
-  }
-  const sendNotice = (payload: Record<string, unknown>) => {
-    if (silent) return
-    if (mainWindow.instance) {
-      mainWindow.instance.webContents.send('cloudSync/notice', payload)
-    }
-  }
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
   try {
-    sendState('syncing')
-    const startAt = Date.now()
-    const pad = (n: number) => String(n).padStart(2, '0')
-    const formatTs = (ms: number) => {
-      const d = new Date(ms)
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-    }
-    let addedToServerTotal = 0
-    let curatedArtistClientInitialCount = 0
-    let curatedArtistClientCountAfter = 0
-    let curatedArtistServerInitialCount = 0
-    let curatedArtistServerCountAfter = 0
-    let curatedArtistSkippedUnsupported = false
-    let curatedArtistNeedSync = false
-    const toNumber = (v: unknown, fallback = 0) => {
-      const n = Number(v)
-      return Number.isFinite(n) ? n : fallback
-    }
-    // 服务器端为当前 userKey 设置的上限（来自 /check）
-    let serverLimit: number | null = null
-    // 0) validate-user-key：在进入流程前快速校验 userKey 是否有效且启用
-    try {
-      const valid = await validateUserKeyRequest(cloudSyncConfig.userKey, baseUrl)
-      if (!(valid?.success === true && valid?.data?.isActive === true)) {
-        const errorCode = String(valid?.error || 'INVALID_USER_KEY').toUpperCase()
-        const msg =
-          errorCode === 'USER_KEY_INACTIVE'
-            ? 'cloudSync.errors.keyDisabled'
-            : errorCode === 'USER_KEY_NOT_FOUND' || errorCode === 'INVALID_USER_KEY'
-              ? 'cloudSync.errors.keyInvalid'
-              : 'cloudSync.errors.cannotConnect'
-        log.error('[cloudSync] /validate-user-key error', {
-          request: {
-            url: `${baseUrl}${CLOUD_SYNC.PREFIX}/validate-user-key`,
-            userKeyLength: String(cloudSyncConfig.userKey || '').length
-          },
-          response: {
-            success: valid.success,
-            error: valid.error,
-            status: valid.status
-          }
-        })
-        sendError(msg, { error: errorCode })
-        sendState('failed')
-        return 'failed'
-      }
-    } catch (_e) {
-      log.error('[cloudSync] /validate-user-key network error', {
-        request: {
-          url: `${baseUrl}${CLOUD_SYNC.PREFIX}/validate-user-key`,
-          userKeyLength: String(cloudSyncConfig.userKey || '').length
-        },
-        error: _e
-      })
-      sendError('cloudSync.errors.cannotConnect', { error: 'NETWORK' })
-      sendState('failed')
-      return 'failed'
-    }
-
-    // 1) /check（集合哈希：小写、升序、无分隔符；空数组等价于 sha256('')）
-    const mode = getFingerprintMode()
-    const { hash, fingerprints: clientFingerprints } = await getCollectionHashForSync(mode)
-    const checkRes = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/check`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        userKey: cloudSyncConfig.userKey,
-        count: clientFingerprints.length,
-        hash,
-        mode
-      })
-    })
-    const checkJson = await checkRes.json()
-    if (!checkJson?.success) {
-      log.error('[cloudSync] /check error', {
-        request: {
-          url: `${baseUrl}${CLOUD_SYNC.PREFIX}/check`,
-          userKeyLength: String(cloudSyncConfig.userKey || '').length,
-          count: clientFingerprints.length,
-          hash,
-          mode
-        },
-        status: checkRes.status,
-        response: checkJson
-      })
-      sendError(mapBackendErrorToI18nKey(checkJson), checkJson)
-      sendState('failed')
-      return 'failed'
-    }
-    // 最新后端返回顶层字段
-    const serverCount = toNumber(checkJson?.serverCount)
-    const clientCount = toNumber(checkJson?.clientCount)
-    const limitFromServer = toNumber(checkJson?.limit, 0)
-    if (Number.isFinite(limitFromServer) && limitFromServer > 0) {
-      serverLimit = limitFromServer
-    }
-    const fingerprintNeedSync = checkJson?.needSync === true
-    if (String(checkJson?.reason || '') === 'sync_in_progress') {
-      if (silent) {
-        sendState('cancelled')
-        return 'sync_in_progress'
-      }
-      sendError('cloudSync.errors.syncInProgress', checkJson)
-      sendState('failed')
-      return 'sync_in_progress'
-    }
-    sendProgress('checking', 5, { clientCount, serverCount })
-    // 配额上限预检查：若客户端集合数量已大于上限，直接终止
-    if (serverLimit && clientCount > serverLimit) {
-      log.error('[cloudSync] limit exceeded on /check precheck', {
-        limit: serverLimit,
-        clientCount,
-        serverCount
-      })
-      sendError('cloudSync.errors.limitExceededOnCheck', {
-        code: 'FINGERPRINT_LIMIT_EXCEEDED',
-        details: {
-          phase: 'check',
-          limit: serverLimit,
-          clientCount,
-          serverCount
-        }
-      })
-      sendState('failed')
-      return 'failed'
-    }
-    const batchSize = 1000
-    let mergedList = [...clientFingerprints]
-    let serverFinalCount = toNumber(serverCount)
-    let clientFinalCount = toNumber(clientCount)
-    let pulledToClientTotal = 0
-    let verifiedHashMatched = !fingerprintNeedSync
-
-    if (fingerprintNeedSync) {
-      // 2) diff_up 分批
-      const toAdd: string[] = []
-      for (let i = 0; i < clientFingerprints.length; i += batchSize) {
-        if (cancelRequested) {
-          sendState('cancelled')
-          return 'cancelled'
-        }
-        const batch = clientFingerprints.slice(i, i + batchSize)
-        const diffRes = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/bidirectional-diff`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            userKey: cloudSyncConfig.userKey,
-            clientFingerprints: batch,
-            batchIndex: Math.floor(i / batchSize),
-            batchSize,
-            mode
-          })
-        })
-        const diffJson = await diffRes.json()
-        // 最新后端返回顶层字段
-        const missingServer: string[] = diffJson?.serverMissingFingerprints
-        if (!diffJson?.success) {
-          log.error('[cloudSync] /bidirectional-diff error', {
-            request: {
-              url: `${baseUrl}${CLOUD_SYNC.PREFIX}/bidirectional-diff`,
-              userKeyLength: String(cloudSyncConfig.userKey || '').length,
-              fingerprintCount: batch.length,
-              batchIndex: Math.floor(i / batchSize),
-              batchSize,
-              mode
-            },
-            status: diffRes.status,
-            response: diffJson
-          })
-          sendError(mapBackendErrorToI18nKey(diffJson), diffJson)
-          sendState('failed')
-          return 'failed'
-        }
-        if (Array.isArray(missingServer)) {
-          for (const m of missingServer) toAdd.push(String(m).toLowerCase())
-        }
-        const progressBase = 5
-        const diffPortion = 30
-        const progress =
-          progressBase +
-          Math.min(
-            ((i + batch.length) / Math.max(clientFingerprints.length, 1)) * diffPortion,
-            diffPortion
-          )
-        sendProgress('diffing', Math.round(progress), { toAddCount: toAdd.length })
-      }
-      const uploadList = Array.from(new Set(toAdd))
-      // 3) analyze-diff
-      const clientForAnalyze = clientFingerprints
-      const analyzeRes = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/analyze-diff`, {
+    checkJobContext(job)
+    if (!checkRateLimit(job)) return 'rate_limited'
+    progress('checking', 0)
+    const baseUrl = await resolveBaseUrl(signal)
+    const request = async (
+      endpoint: string,
+      body: CloudRecord,
+      beforeRequest?: () => void
+    ): Promise<CloudRecord> => {
+      checkJobContext(job)
+      beforeRequest?.()
+      const response = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/${endpoint}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          userKey: cloudSyncConfig.userKey,
-          clientFingerprints: clientForAnalyze,
-          mode
-        })
+        body: JSON.stringify({ ...body, userKey, mode }),
+        signal
       })
-      const analyzeJson = await analyzeRes.json()
-      // 最新后端返回顶层字段
-      let diffSessionId: string = analyzeJson?.diffSessionId
-      const stats = analyzeJson?.diffStats || {}
-      const clientMissingCount = Number(stats.clientMissingCount ?? 0)
-      const pageSizeFromAnalysis = Number(stats.pageSize ?? 1000)
-      if (!analyzeJson?.success) {
-        log.error('[cloudSync] /analyze-diff error', {
-          request: {
-            url: `${baseUrl}${CLOUD_SYNC.PREFIX}/analyze-diff`,
-            userKeyLength: String(cloudSyncConfig.userKey || '').length,
-            fingerprintCount: clientForAnalyze.length,
-            mode
-          },
-          status: analyzeRes.status,
-          response: analyzeJson
-        })
-        sendError(mapBackendErrorToI18nKey(analyzeJson), analyzeJson)
-        sendState('failed')
-        return 'failed'
+      const data: unknown = await response.json()
+      checkJobContext(job)
+      if (!isRecord(data)) throw new FingerprintSyncError('cloudSync.errors.invalidSyncResponse')
+      if (!response.ok || data.success !== true) {
+        throw new FingerprintSyncError(mapBackendErrorToI18nKey(data), data)
       }
-      sendProgress('analyzing', 40)
+      return data
+    }
+    const readCheck = (data: CloudRecord) => {
+      if (data.reason === 'sync_in_progress') {
+        throw new FingerprintSyncError('cloudSync.errors.syncInProgress', data)
+      }
+      const serverCount = readCloudCount(data.serverCount)
+      if (typeof data.needSync !== 'boolean' || serverCount === undefined) {
+        throw new FingerprintSyncError('cloudSync.errors.invalidSyncResponse')
+      }
+      return { needSync: data.needSync, serverCount, limit: readCloudCount(data.limit) }
+    }
+    const commit = (percent: number) => {
+      checkJobContext(job)
+      job.committing = true
+      progress('committing', percent)
+    }
 
-      // 4) pull-diff-page 分页
-      const totalPages: number = Math.ceil(clientMissingCount / Math.max(pageSizeFromAnalysis, 1))
-      const mergedSet = new Set<string>(clientFingerprints)
-      for (let page = 0; page < totalPages; page++) {
-        if (cancelRequested) {
-          sendState('cancelled')
-          return 'cancelled'
-        }
-        const pageRes = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/pull-diff-page`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            userKey: cloudSyncConfig.userKey,
-            diffSessionId,
-            pageIndex: page,
-            mode
-          })
+    const key = await validateUserKeyRequest(userKey, baseUrl, signal)
+    if (key.success !== true || key.data?.isActive !== true) {
+      const code = getCloudErrorCode(key)
+      const messageKey =
+        code === 'USER_KEY_INACTIVE' || key.data?.isActive === false
+          ? 'cloudSync.errors.keyDisabled'
+          : ['USER_KEY_NOT_FOUND', 'INVALID_USER_KEY'].includes(code)
+            ? 'cloudSync.errors.keyInvalid'
+            : 'cloudSync.errors.cannotConnect'
+      throw new FingerprintSyncError(messageKey, { error: code })
+    }
+
+    checkJobContext(job)
+    const initial = await getCollectionHashForSync(mode)
+    const clientCount = initial.fingerprints.length
+    const check = readCheck(await request('check', { count: clientCount, hash: initial.hash }))
+    const { limit, serverCount } = check
+    summary.clientInitialCount = clientCount
+    summary.totalClientCountAfter = clientCount
+    summary.serverInitialCount = serverCount
+    summary.totalServerCountAfter = serverCount
+    if (limit && clientCount > limit) {
+      throw new FingerprintSyncError('cloudSync.errors.limitExceededOnCheck', {
+        code: 'FINGERPRINT_LIMIT_EXCEEDED',
+        details: { phase: 'check', limit, clientCount, serverCount }
+      })
+    }
+    progress('checking', 5, { clientCount, serverCount })
+    if (!check.needSync) verifiedHash = initial.hash
+
+    if (check.needSync) {
+      const batchSize = 1000
+      const upload = new Set<string>()
+      for (let offset = 0; offset < clientCount; offset += batchSize) {
+        const batch = initial.fingerprints.slice(offset, offset + batchSize)
+        const diff = await request('bidirectional-diff', {
+          clientFingerprints: batch,
+          batchIndex: Math.floor(offset / batchSize),
+          batchSize
         })
-        const pageJson = await pageRes.json()
-        // 最新后端返回顶层字段
-        const missingArr: string[] = pageJson?.missingFingerprints
-        if (!pageJson?.success) {
-          if (pageJson?.error === 'DIFF_SESSION_NOT_FOUND') {
-            page = -1
-            log.error('[cloudSync] /pull-diff-page error: diff session expired', {
-              request: {
-                url: `${baseUrl}${CLOUD_SYNC.PREFIX}/pull-diff-page`,
-                userKeyLength: String(cloudSyncConfig.userKey || '').length,
-                diffSessionId,
-                pageIndex: page,
-                mode
-              },
-              status: pageRes.status,
-              response: pageJson
-            })
-            const retryAnalyze = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/analyze-diff`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({
-                userKey: cloudSyncConfig.userKey,
-                clientFingerprints: clientForAnalyze
-              })
-            })
-            const retryAnalyzeJson = await retryAnalyze.json()
-            if (!retryAnalyzeJson?.success) {
-              log.error('[cloudSync] /analyze-diff retry error', {
-                request: {
-                  url: `${baseUrl}${CLOUD_SYNC.PREFIX}/analyze-diff`,
-                  userKeyLength: String(cloudSyncConfig.userKey || '').length,
-                  fingerprintCount: clientForAnalyze.length
-                },
-                status: retryAnalyze.status,
-                response: retryAnalyzeJson
-              })
-              sendError(mapBackendErrorToI18nKey(retryAnalyzeJson), retryAnalyzeJson)
-              sendState('failed')
-              return 'failed'
+        const requested = new Set(batch)
+        for (const hash of readFingerprintBatch(diff.serverMissingFingerprints)) {
+          if (!requested.has(hash))
+            throw new FingerprintSyncError('cloudSync.errors.invalidSyncResponse')
+          upload.add(hash)
+        }
+        progress('diffing', 5 + Math.round(((offset + batch.length) / clientCount) * 30), {
+          toAddCount: upload.size
+        })
+      }
+
+      progress('analyzing', 40)
+      const pull = await pullFingerprintDiff(
+        initial.fingerprints,
+        request,
+        (pulledPages, totalPages) =>
+          progress(
+            'pulling',
+            totalPages > 0 ? 45 + Math.round((pulledPages / totalPages) * 30) : 45,
+            {
+              pulledPages,
+              totalPages
             }
-            diffSessionId = retryAnalyzeJson?.diffSessionId
-            continue
-          }
-          log.error('[cloudSync] /pull-diff-page error', {
-            request: {
-              url: `${baseUrl}${CLOUD_SYNC.PREFIX}/pull-diff-page`,
-              userKeyLength: String(cloudSyncConfig.userKey || '').length,
-              diffSessionId,
-              pageIndex: page,
-              mode
-            },
-            status: pageRes.status,
-            response: pageJson
-          })
-          sendError(mapBackendErrorToI18nKey(pageJson), pageJson)
-          sendState('failed')
-          return 'failed'
-        }
-        const missing: string[] = Array.isArray(missingArr) ? missingArr : []
-        for (const m of missing) {
-          const fingerprint = String(m).toLowerCase()
-          if (!mergedSet.has(fingerprint)) {
-            mergedSet.add(fingerprint)
-            pulledToClientTotal += 1
-          }
-        }
-        const pullPortion = 30
-        const progress = 45 + ((page + 1) / Math.max(totalPages, 1)) * pullPortion
-        sendProgress('pulling', Math.round(progress), { pulledPages: page + 1, totalPages })
-      }
+          )
+      )
 
-      // 5) commit：先 /add 再本地原子替换
-      // 在提交到服务端之前进行本地上限预估
-      if (serverLimit && serverLimit > 0) {
-        const uniqueNewCount = uploadList.length
-        const allowedAddCount = Math.max(0, serverLimit - serverCount)
-        if (serverCount + uniqueNewCount > serverLimit) {
-          log.error('[cloudSync] pre-add limit exceeded', {
-            limit: serverLimit,
+      const uniqueNewCount = upload.size
+      if (limit && uniqueNewCount && serverCount + uniqueNewCount > limit) {
+        throw new FingerprintSyncError('cloudSync.errors.limitExceeded', {
+          code: 'FINGERPRINT_LIMIT_EXCEEDED',
+          details: {
+            phase: 'batch_add',
+            limit,
             currentCount: serverCount,
             uniqueNewCount,
-            allowedAddCount
-          })
-          sendError('cloudSync.errors.limitExceeded', {
-            code: 'FINGERPRINT_LIMIT_EXCEEDED',
-            details: {
-              phase: 'batch_add',
-              limit: serverLimit,
-              currentCount: serverCount,
-              uniqueNewCount,
-              allowedAddCount
-            }
-          })
-          sendState('failed')
-          return 'failed'
-        }
-      }
-      sendProgress('committing', 78)
-      let committedCount = 0
-      for (let i = 0; i < uploadList.length; i += batchSize) {
-        const slice = uploadList.slice(i, i + batchSize)
-        const addRes = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/add`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ userKey: cloudSyncConfig.userKey, addFingerprints: slice, mode })
+            allowedAddCount: Math.max(0, limit - serverCount)
+          }
         })
-        const addJson = await addRes.json()
-        const addedCount = toNumber(addJson?.addedCount)
-        if (!addJson?.success) {
-          log.error('[cloudSync] /add error', {
-            request: {
-              url: `${baseUrl}${CLOUD_SYNC.PREFIX}/add`,
-              userKeyLength: String(cloudSyncConfig.userKey || '').length,
-              fingerprintCount: slice.length,
-              mode
-            },
-            status: addRes.status,
-            response: addJson
-          })
-          sendError(mapBackendErrorToI18nKey(addJson), addJson)
-          sendState('failed')
-          return 'failed'
+      }
+
+      const uploadList = [...upload]
+      commit(78)
+      for (let offset = 0; offset < uploadList.length; offset += batchSize) {
+        const batch = uploadList.slice(offset, offset + batchSize)
+        const add = await request('add', { addFingerprints: batch }, () => {
+          uploadUnconfirmed = true
+        }).catch((error) => {
+          if (error instanceof FingerprintSyncError && getCloudErrorCode(error.payload)) {
+            uploadUnconfirmed = false
+          }
+          throw error
+        })
+        const added = readCloudCount(add.addedCount)
+        if (added === undefined || added > batch.length) {
+          throw new FingerprintSyncError('cloudSync.errors.invalidSyncResponse')
         }
-        addedToServerTotal += addedCount
-        serverFinalCount = toNumber(addJson?.serverCountAfter, serverFinalCount)
-        committedCount += slice.length
-        const ratio = uploadList.length > 0 ? Math.min(committedCount / uploadList.length, 1) : 1
-        const progress = 78 + Math.round(ratio * 14) // 78 -> 92
-        sendProgress('committing', progress)
-      }
-      if (uploadList.length === 0) {
-        sendProgress('committing', 85)
+        uploadUnconfirmed = false
+        summary.addedToServerCount = (summary.addedToServerCount ?? 0) + added
+        summary.totalServerCountAfter =
+          readCloudCount(add.serverCountAfter) ??
+          (summary.totalServerCountAfter ?? serverCount) + added
+        progress('committing', 78 + Math.round(((offset + batch.length) / uploadList.length) * 14))
       }
 
-      // 本地保存（多版本+指针，原子切换）
-      mergedList = await unionFingerprintList(Array.from(mergedSet), mode)
-      clientFinalCount = mergedList.length
-
-      // 6) 提交后复查 /check
-      sendProgress('finalizing', 93)
-      const verifyHash = (await getCollectionHashForSync(mode)).hash
+      const merge = await unionFingerprintListWithStats(pull, mode, () => checkJobContext(job))
+      summary.pulledToClientCount = merge.addedCount
+      summary.totalClientCountAfter = merge.totalAfter
+      progress('finalizing', 93)
       try {
-        const verifyRes = await limitedFetch(`${baseUrl}${CLOUD_SYNC.PREFIX}/check`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${CLOUD_SYNC.API_SECRET_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            userKey: cloudSyncConfig.userKey,
-            count: mergedList.length,
-            hash: verifyHash,
-            mode
-          })
-        })
-        const verifyJson = await verifyRes.json()
-        if (!verifyJson?.success) {
-          log.error('[cloudSync] /check verify error', {
-            request: {
-              url: `${baseUrl}${CLOUD_SYNC.PREFIX}/check`,
-              userKeyLength: String(cloudSyncConfig.userKey || '').length,
-              count: mergedList.length,
-              hash: verifyHash,
-              mode
-            },
-            status: verifyRes.status,
-            response: verifyJson
-          })
-        }
-        if (verifyJson?.success) {
-          verifiedHashMatched = verifyJson?.needSync === false
-          serverFinalCount = toNumber(verifyJson?.serverCount, serverFinalCount)
-          clientFinalCount = toNumber(verifyJson?.clientCount, clientFinalCount)
-        }
-      } catch (_e) {
-        // 错误需记录日志，但不影响主流程
-        log.error('[cloudSync] /check verify network error', {
-          request: {
-            url: `${baseUrl}${CLOUD_SYNC.PREFIX}/check`,
-            userKeyLength: String(cloudSyncConfig.userKey || '').length,
-            count: mergedList.length,
-            hash: verifyHash,
-            mode
-          },
-          error: _e
-        })
+        const latest = await getCollectionHashForSync(mode)
+        const verified = readCheck(
+          await request('check', { count: latest.fingerprints.length, hash: latest.hash })
+        )
+        summary.totalServerCountAfter = verified.serverCount
+        if (verified.needSync) summary.fingerprintIssue = 'cloudSync.errors.verificationMismatch'
+        else verifiedHash = latest.hash
+      } catch (error) {
+        log.error('[cloudSync] verification failed', error)
+        summary.fingerprintIssue = 'cloudSync.errors.verificationUnavailable'
       }
-    } else {
-      sendProgress('finalizing', 85)
     }
 
-    sendProgress('finalizing', 96)
+    commit(96)
+    let artistChanged = false
     try {
-      const curatedArtistResult = await syncCuratedArtistCloudSnapshot({
-        config: {
-          baseUrl: baseUrl,
-          apiSecretKey: CLOUD_SYNC.API_SECRET_KEY,
-          userKey: cloudSyncConfig.userKey
-        },
-        limitedFetch
+      const artist = await syncCuratedArtistCloudSnapshot({
+        config: { baseUrl, apiSecretKey: CLOUD_SYNC.API_SECRET_KEY, userKey },
+        limitedFetch: (input, init) => limitedFetch(input, { ...init, signal }),
+        beforeApply: () => checkJobContext(job)
       })
-      curatedArtistClientInitialCount = toNumber(curatedArtistResult.localSnapshot.count)
-      curatedArtistClientCountAfter = toNumber(curatedArtistResult.mergedSnapshot.count)
-      curatedArtistServerInitialCount = toNumber(
-        curatedArtistResult.response?.serverSnapshotBefore?.artistCount
+      summary.curatedArtistClientInitialCount = artist.localSnapshot.count
+      summary.curatedArtistClientCountAfter = artist.mergedSnapshot.count
+      summary.curatedArtistServerInitialCount = readCloudCount(
+        artist.response?.serverSnapshotBefore?.artistCount
       )
-      curatedArtistServerCountAfter = toNumber(
-        curatedArtistResult.response?.mergedSnapshot?.artistCount,
-        curatedArtistClientCountAfter
+      summary.curatedArtistServerCountAfter = readCloudCount(
+        artist.response?.mergedSnapshot?.artistCount
       )
-      curatedArtistNeedSync = curatedArtistResult.response?.needSync === true
-    } catch (curatedError) {
-      const responsePayload = getCuratedArtistSyncErrorPayload(curatedError)
-      if (responsePayload) {
-        if (isCuratedArtistSyncUnsupportedServer(responsePayload)) {
-          sendNotice({
-            message: 'cloudSync.curatedArtistSkippedUnsupported'
-          })
-          curatedArtistSkippedUnsupported = true
-        } else {
-          log.error('[cloudSync] /curated-artist-sync error', {
-            request: {
-              url: `${baseUrl}/frkbapi/v1/curated-artist-sync/sync`,
-              userKeyLength: String(cloudSyncConfig.userKey || '').length
-            },
-            response: responsePayload
-          })
-          sendError(mapBackendErrorToI18nKey(responsePayload), responsePayload)
-          sendState('failed')
-          return 'failed'
-        }
+      artistChanged =
+        artist.response?.needSync === true ||
+        artist.localSnapshot.hash !== artist.mergedSnapshot.hash
+    } catch (error) {
+      const payload = getCuratedArtistSyncErrorPayload(error)
+      if (isCuratedArtistSyncUnsupportedServer(payload)) {
+        summary.curatedArtistSkippedUnsupported = true
       } else {
-        log.error('[cloudSync] /curated-artist-sync network error', {
-          request: {
-            url: `${baseUrl}/frkbapi/v1/curated-artist-sync/sync`,
-            userKeyLength: String(cloudSyncConfig.userKey || '').length
-          },
-          error: curatedError
-        })
-        sendError('cloudSync.errors.cannotConnect', {
-          error: 'NETWORK',
-          scope: 'curated_artist_sync'
-        })
-        sendState('failed')
-        return 'failed'
+        log.error('[cloudSync] curated artist synchronization failed', error)
+        const issue = payload
+          ? new FingerprintSyncError(mapBackendErrorToI18nKey(payload), payload)
+          : normalizeSyncError(error)
+        summary.curatedArtistIssue = issue.messageKey
+        if (job.trigger === 'scheduled') sendSyncError(job, issue)
       }
     }
 
-    sendProgress('finalizing', 98)
-    await wait(120)
-    sendProgress('finalizing', 100)
-    const alreadyLatest = !fingerprintNeedSync && !curatedArtistNeedSync
-    const endAt = Date.now()
-    const pulledToClientCount = toNumber(pulledToClientTotal)
-    const addedToServerCount = toNumber(addedToServerTotal)
-    const summary = {
-      startAt: formatTs(startAt),
-      endAt: formatTs(endAt),
-      durationMs: endAt - startAt,
-      clientInitialCount: toNumber(clientFingerprints.length),
-      serverInitialCount: toNumber(serverCount),
-      addedToServerCount,
-      pulledToClientCount,
-      curatedArtistSkippedUnsupported,
-      curatedArtistClientInitialCount,
-      curatedArtistClientCountAfter,
-      curatedArtistServerInitialCount,
-      curatedArtistServerCountAfter,
-      totalClientCountAfter: toNumber(clientFinalCount),
-      totalServerCountAfter: toNumber(serverFinalCount),
-      verifiedHashMatched
+    summary.verifiedHashMatched = false
+    if (verifiedHash) {
+      try {
+        checkJobContext(job)
+        const local = await getCollectionHashForSync(mode)
+        summary.totalClientCountAfter = local.fingerprints.length
+        summary.verifiedHashMatched = local.hash === verifiedHash
+        if (!summary.verifiedHashMatched) {
+          summary.fingerprintIssue = 'cloudSync.errors.verificationMismatch'
+        }
+      } catch (error) {
+        log.error('[cloudSync] could not check the final local snapshot', error)
+        summary.fingerprintIssue = 'cloudSync.errors.verificationUnavailable'
+      }
     }
-    if (!alreadyLatest && !silent && mainWindow.instance) {
-      mainWindow.instance.webContents.send('cloudSync/summary', summary)
+    if (summary.fingerprintIssue || summary.curatedArtistIssue) {
+      summary.partial = true
+      publishSummary()
+      return 'partial'
     }
-    sendState('success')
-    return alreadyLatest ? 'already_latest' : 'success'
-  } catch (e: unknown) {
-    const error = (isRecord(e) ? e : null) as ErrorLike | null
-    const cause = (isRecord(error?.cause) ? error?.cause : null) as ErrorLike | null
-    const msg = (() => {
-      const rawMsg = String(error?.message || '')
-      const code = String(cause?.code || error?.code || '')
-      const isNetwork =
-        rawMsg.includes('fetch failed') ||
-        code === 'ECONNREFUSED' ||
-        code === 'ENOTFOUND' ||
-        code === 'ETIMEDOUT' ||
-        code === 'EAI_AGAIN'
-      if (isNetwork) return 'cloudSync.errors.cannotConnect'
-      return 'common.error'
-    })()
-    // 捕获到的最终错误需记录
-    log.error('[cloudSync] sync failed', { error: e, message: msg })
-    sendError(msg, e)
-    sendState('failed')
+
+    progress('finalizing', 100)
+    if (check.needSync || artistChanged || summary.curatedArtistSkippedUnsupported) {
+      publishSummary()
+      return 'success'
+    }
+    return 'already_latest'
+  } catch (error) {
+    if (signal.aborted) return 'cancelled'
+    const issue = normalizeSyncError(error)
+    if (issue.messageKey === 'cloudSync.errors.syncInProgress') {
+      sendSyncError(job, issue)
+      return 'sync_in_progress'
+    }
+    log.error('[cloudSync] synchronization failed', { error, message: issue.messageKey })
+    if (summary.addedToServerCount || summary.pulledToClientCount || uploadUnconfirmed) {
+      summary.partial = true
+      summary.fingerprintIssue = issue.messageKey
+      summary.uploadUnconfirmed = uploadUnconfirmed
+      publishSummary()
+      if (job.trigger === 'scheduled') sendSyncError(job, issue)
+      return 'partial'
+    }
+    sendSyncError(job, issue)
     return 'failed'
-  } finally {
-    ipcMain.removeListener('cloudSync/cancel', onCancel)
   }
 }
 
-export async function runCloudSync(trigger: CloudSyncTrigger = 'manual'): Promise<string> {
-  return enqueueCloudWork(async () => {
-    if (cloudSyncRunning) return 'already_running'
-    cloudSyncRunning = true
-    try {
-      return await startCloudSync(trigger)
-    } finally {
-      cloudSyncRunning = false
-    }
-  })
+ipcMain.handle('cloudSync/cancel', () => {
+  if (!activeJob || activeJob.committing) return false
+  activeJob.controller.abort()
+  return true
+})
+
+export async function runCloudSync(trigger: CloudSyncTrigger = 'manual'): Promise<CloudSyncResult> {
+  if (activeJob) return 'already_running'
+  const userKey = currentUserKey()
+  if (!userKey) return 'not_configured'
+  const job: CloudSyncJob = {
+    controller: new AbortController(),
+    started: false,
+    committing: false,
+    mode: currentMode(),
+    userKey,
+    databaseDir: store.databaseDir,
+    trigger
+  }
+  activeJob = job
+  const { signal } = job.controller
+  let result: CloudSyncResult = 'failed'
+  try {
+    send('cloudSync/state', 'syncing' satisfies CloudSyncState)
+    send('cloudSync/progress', { phase: 'waiting', percent: 0, cancelable: true })
+    const cancelledBeforeStart = new Promise<'cancelled'>((resolve) => {
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (!job.started) resolve('cancelled')
+        },
+        { once: true }
+      )
+    })
+    const queued = enqueueCloudWork(async () => {
+      if (signal.aborted) return 'cancelled'
+      job.started = true
+      return startCloudSync(job)
+    })
+    result = await Promise.race([cancelledBeforeStart, queued])
+    return result
+  } finally {
+    activeJob = undefined
+    const state: CloudSyncState =
+      result === 'success' || result === 'already_latest'
+        ? 'success'
+        : result === 'cancelled' || result === 'partial'
+          ? result
+          : 'failed'
+    send('cloudSync/state', state)
+  }
 }
 
 bindCloudSyncScheduler(runCloudSync)
 
-ipcMain.handle('cloudSync/start', async (_e, payload?: { trigger?: CloudSyncTrigger }) => {
-  const trigger = payload?.trigger === 'scheduled' ? 'scheduled' : 'manual'
-  return runCloudSync(trigger)
-})
+ipcMain.handle('cloudSync/start', (_e, payload?: { trigger?: CloudSyncTrigger }) =>
+  runCloudSync(payload?.trigger === 'scheduled' ? 'scheduled' : 'manual')
+)

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { is } from '@electron-toolkit/utils'
 import { log } from './log'
 import store from './store'
@@ -9,6 +10,7 @@ const BOOTSTRAP_PROD_BASE_URL = 'http://47.116.100.222:3001'
 const RETIRED_PROD_BASE_URL = 'http://106.54.200.160:3119'
 const DISCOVERY_MAX_ATTEMPTS = 2
 const DISCOVERY_RETRY_DELAY_MS = 400
+const DISCOVERY_REQUEST_TIMEOUT_MS = 6_000
 
 const normalizeBaseUrl = (value: unknown): string => {
   const candidate = typeof value === 'string' ? value.trim().replace(/\/+$/, '') : ''
@@ -38,11 +40,6 @@ const DEFAULT_BASE_URL = is.dev
     ? configuredProdBaseUrl
     : BOOTSTRAP_PROD_BASE_URL
 
-const wait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-
 const getFallbackBaseUrl = (): string => {
   const lastKnownBaseUrl = normalizeBaseUrl(store.settingConfig?.cloudSyncLastKnownBaseUrl)
   if (lastKnownBaseUrl && !isRetiredProdBaseUrl(lastKnownBaseUrl)) return lastKnownBaseUrl
@@ -65,7 +62,8 @@ const describeDiscoveryFailure = (error: unknown): string =>
  * 每次操作开始时重新获取，避免服务器迁移后继续请求旧地址。
  * 内容格式：{"baseUrl":"http://xxx"}
  */
-export async function resolveBaseUrl(): Promise<string> {
+export async function resolveBaseUrl(signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
   // 开发态不走线上 server.json，避免自测打到生产
   if (is.dev) {
     return DEFAULT_BASE_URL
@@ -78,9 +76,11 @@ export async function resolveBaseUrl(): Promise<string> {
   let lastFailure = 'unknown error'
   for (let attempt = 1; attempt <= DISCOVERY_MAX_ATTEMPTS; attempt += 1) {
     try {
+      const timeout = AbortSignal.timeout(DISCOVERY_REQUEST_TIMEOUT_MS)
       const res = await fetchWithSystemProxy(DISCOVERY_URL, {
         method: 'GET',
-        headers: { Accept: 'application/json' }
+        headers: { Accept: 'application/json' },
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout
       })
       if (!res.ok) {
         lastFailure = `HTTP ${res.status}`
@@ -96,11 +96,13 @@ export async function resolveBaseUrl(): Promise<string> {
         lastFailure = '响应缺少有效的服务器地址'
       }
     } catch (error) {
+      signal?.throwIfAborted()
       lastFailure = describeDiscoveryFailure(error)
     }
 
+    signal?.throwIfAborted()
     if (attempt < DISCOVERY_MAX_ATTEMPTS) {
-      await wait(DISCOVERY_RETRY_DELAY_MS)
+      await delay(DISCOVERY_RETRY_DELAY_MS, undefined, { signal })
     }
   }
 

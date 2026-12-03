@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from '@renderer/composables/useI18n'
 import type { CloudSyncSummary } from 'src/types/cloudSync'
+import { fingerprintModeLabel } from '@renderer/utils/fingerprintUi'
 import SummaryDialogFrame from './SummaryDialogFrame.vue'
 
 const props = defineProps<{ summary: CloudSyncSummary | null }>()
@@ -16,6 +17,10 @@ const sections = computed(() => {
     {
       title: t('cloudSync.audioFingerprintCount'),
       skipped: false,
+      issue: s?.fingerprintIssue,
+      uploadUnconfirmed: s?.uploadUnconfirmed,
+      mode: s?.fingerprintMode,
+      verified: s?.verifiedHashMatched,
       metrics: [
         { label: t('cloudSync.uploadedNew'), value: s?.addedToServerCount },
         { label: t('cloudSync.pulledNew'), value: s?.pulledToClientCount }
@@ -36,6 +41,7 @@ const sections = computed(() => {
     {
       title: t('cloudSync.curatedArtistCount'),
       skipped: s?.curatedArtistSkippedUnsupported,
+      issue: s?.curatedArtistIssue,
       metrics: [
         {
           label: t('cloudSync.curatedArtistUploadedNew'),
@@ -64,11 +70,19 @@ const sections = computed(() => {
 </script>
 
 <template>
-  <SummaryDialogFrame :title="t('cloudSync.syncCompleted')" @close="emit('close')">
+  <SummaryDialogFrame
+    :title="t(summary?.partial ? 'cloudSync.syncPartial' : 'cloudSync.syncCompleted')"
+    @close="emit('close')"
+  >
     <section v-for="section in sections" :key="section.title">
       <h2>{{ section.title }}</h2>
+      <p v-if="section.mode" class="section-note">
+        {{ t('fingerprints.backupMode', { mode: fingerprintModeLabel(section.mode) }) }}
+      </p>
+      <p v-if="section.issue" class="warning">{{ t(section.issue) }}</p>
+      <p v-if="section.uploadUnconfirmed" class="warning">{{ t('cloudSync.uploadUnconfirmed') }}</p>
       <p v-if="section.skipped">{{ t('cloudSync.curatedArtistSkippedUnsupported') }}</p>
-      <template v-else>
+      <template v-else-if="section.metrics.some((metric) => metric.value !== undefined)">
         <dl class="metrics">
           <div v-for="metric in section.metrics" :key="metric.label">
             <dt>{{ metric.label }}</dt>
@@ -81,6 +95,7 @@ const sections = computed(() => {
             <dd>{{ row.before ?? '—' }} → {{ row.after ?? '—' }}</dd>
           </div>
         </dl>
+        <p v-if="section.verified" class="section-note">{{ t('cloudSync.inSyncWithServer') }}</p>
       </template>
     </section>
   </SummaryDialogFrame>
@@ -126,6 +141,13 @@ p {
 .metrics dd {
   font-size: 18px;
   font-weight: 600;
+}
+.warning,
+.section-note {
+  margin-bottom: 8px;
+}
+.warning {
+  color: var(--warning-text);
 }
 .positive {
   color: var(--success-text);

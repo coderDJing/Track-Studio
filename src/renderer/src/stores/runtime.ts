@@ -15,6 +15,7 @@ import type {
 import type {
   CloudSyncPhase,
   CloudSyncProgressDetails,
+  CloudSyncState,
   CloudSyncSummary
 } from 'src/types/cloudSync'
 import { DEFAULT_BROWSER_PLAYER_RIGHT_TRACK_INFO } from '@shared/browserPlayerRightTrackInfo'
@@ -199,6 +200,8 @@ interface Runtime {
   cloudSync: {
     minimized: boolean // 是否已最小化到底部进度区
     syncing: boolean // 是否正在同步
+    cancelable: boolean
+    status: CloudSyncState | null
     phase: CloudSyncPhase // 当前阶段
     percent: number // 进度百分比
     details: CloudSyncProgressDetails // 当前阶段明细
@@ -359,6 +362,8 @@ export const useRuntimeStore = defineStore('runtime', {
       cloudSync: {
         minimized: false,
         syncing: false,
+        cancelable: false,
+        status: null,
         phase: 'idle',
         percent: 0,
         details: {},
@@ -509,13 +514,16 @@ export const useRuntimeStore = defineStore('runtime', {
     setCloudSyncMinimized(minimized: boolean) {
       this.cloudSync.minimized = minimized
     },
-    setCloudSyncSyncing(syncing: boolean) {
-      this.cloudSync.syncing = syncing
+    setCloudSyncState(status: CloudSyncState) {
+      this.cloudSync.status = status
+      this.cloudSync.syncing = status === 'syncing'
+      if (status !== 'syncing') this.cloudSync.cancelable = false
     },
     setCloudSyncProgress(
       phase: CloudSyncPhase,
       percent: number,
-      details?: CloudSyncProgressDetails
+      details?: CloudSyncProgressDetails,
+      cancelable = false
     ) {
       const nextPercent = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
       this.cloudSync.phase = phase
@@ -524,10 +532,13 @@ export const useRuntimeStore = defineStore('runtime', {
           ? Math.max(this.cloudSync.percent, nextPercent)
           : nextPercent
       this.cloudSync.details = details || {}
+      this.cloudSync.cancelable = cancelable
     },
     resetCloudSync() {
       this.cloudSync.minimized = false
       this.cloudSync.syncing = false
+      this.cloudSync.cancelable = false
+      this.cloudSync.status = null
       this.cloudSync.phase = 'idle'
       this.cloudSync.percent = 0
       this.cloudSync.details = {}

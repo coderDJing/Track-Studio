@@ -111,6 +111,7 @@ beforeEach(() => {
   mocks.validate.mockImplementation(async (_url: string, init: { body: string }) => {
     const body = JSON.parse(init.body) as { userKey: string }
     return {
+      ok: true,
       status: 200,
       text: async () =>
         JSON.stringify({ success: true, data: { isActive: true, userKey: body.userKey } })
@@ -201,6 +202,7 @@ describe('cloud sync userKey lifecycle', () => {
     mocks.validate.mockImplementation(async () => {
       mocks.setSyncEnabled = true
       return {
+        ok: true,
         status: 200,
         text: async () =>
           JSON.stringify({ success: true, data: { isActive: true, userKey: newKey } })
@@ -218,6 +220,7 @@ describe('cloud sync userKey lifecycle', () => {
     mocks.store.settingConfig.curatedLibrarySyncEnabled = false
     mocks.store.settingConfig.cloudSyncUserKey = ''
     mocks.validate.mockResolvedValue({
+      ok: false,
       status: 400,
       text: async () => JSON.stringify({ success: false, error: 'INVALID_USER_KEY' })
     })
@@ -264,6 +267,7 @@ describe('cloud sync userKey lifecycle', () => {
   it('密钥校验失败时保留原密钥与对齐状态', async () => {
     mocks.store.settingConfig.curatedLibrarySyncEnabled = false
     mocks.validate.mockResolvedValue({
+      ok: true,
       status: 200,
       text: async () => JSON.stringify({ success: false, error: 'INVALID_USER_KEY' })
     })
@@ -277,6 +281,7 @@ describe('cloud sync userKey lifecycle', () => {
   it('保存服务端返回的规范密钥', async () => {
     mocks.store.settingConfig.curatedLibrarySyncEnabled = false
     mocks.validate.mockResolvedValue({
+      ok: true,
       status: 200,
       text: async () => JSON.stringify({ success: true, data: { isActive: true, userKey: newKey } })
     })

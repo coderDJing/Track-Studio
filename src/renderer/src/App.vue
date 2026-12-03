@@ -324,23 +324,39 @@ const requestMainWindowClose = async () => {
   if (runtime.cloudSync.syncing) {
     if (isExitCloudSyncConfirmOpen) return
     isExitCloudSyncConfirmOpen = true
-    try {
-      const result = await confirm({
+    const confirmExitDuringCommit = () =>
+      confirm({
         title: t('common.exit'),
-        content: [t('cloudSync.exitWhileSyncing'), t('cloudSync.exitWhileSyncingDetail')],
-        confirmText: t('cloudSync.exitAndCancelSync'),
-        cancelText: t('common.cancel'),
-        innerHeight: 240
+        content: [t('cloudSync.exitWhileCommitting')],
+        confirmText: t('common.exit'),
+        cancelText: t('common.cancel')
       })
-      if (result !== 'confirm') return
+    try {
+      if (runtime.cloudSync.cancelable) {
+        const result = await confirm({
+          title: t('common.exit'),
+          content: [t('cloudSync.exitWhileSyncing'), t('cloudSync.exitWhileSyncingDetail')],
+          confirmText: t('cloudSync.exitAndCancelSync'),
+          cancelText: t('common.cancel'),
+          innerHeight: 240
+        })
+        if (result !== 'confirm') return
+        const accepted = await window.electron.ipcRenderer
+          .invoke('cloudSync/cancel')
+          .catch(() => false)
+        if (
+          !accepted &&
+          runtime.cloudSync.syncing &&
+          (await confirmExitDuringCommit()) !== 'confirm'
+        ) {
+          return
+        }
+      } else if ((await confirmExitDuringCommit()) !== 'confirm') {
+        return
+      }
     } finally {
       isExitCloudSyncConfirmOpen = false
     }
-
-    window.electron.ipcRenderer.send('cloudSync/cancel')
-    runtime.setCloudSyncSyncing(false)
-    runtime.setCloudSyncMinimized(false)
-    runtime.setCloudSyncProgress('idle', 0, {})
   }
 
   try {

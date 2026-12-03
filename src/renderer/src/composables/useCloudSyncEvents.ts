@@ -61,35 +61,24 @@ export function useCloudSyncEvents(options: { runtime: RuntimeStore; activeDialo
   const { runtime, activeDialog } = options
 
   const handleCloudSyncState = (_e: unknown, state: CloudSyncState) => {
+    const wasSyncing = runtime.cloudSync.syncing
+    runtime.setCloudSyncState(state)
     if (state === 'syncing') {
-      if (!runtime.cloudSync.syncing) {
-        runtime.setCloudSyncProgress('idle', 0, {})
-      }
-      runtime.setCloudSyncSyncing(true)
+      if (!wasSyncing) runtime.setCloudSyncProgress('idle', 0, {})
       return
     }
-    if (state === 'success' || state === 'failed' || state === 'cancelled') {
-      runtime.setCloudSyncSyncing(false)
-      runtime.setCloudSyncMinimized(false)
-      if (state !== 'success') {
-        // 失败/取消：复位进度并收起底部进度行
-        runtime.setCloudSyncProgress('idle', 0, {})
-      } else if (!runtime.cloudSync.summaryVisible) {
-        // 已是最新时不会弹汇总窗，成功态自己清掉进度残留
-        runtime.setCloudSyncProgress('idle', 0, {})
-      }
+    runtime.setCloudSyncMinimized(false)
+    if ((state !== 'success' && state !== 'partial') || !runtime.cloudSync.summaryVisible) {
+      runtime.setCloudSyncProgress('idle', 0, {})
     }
   }
 
   const handleCloudSyncProgress = (_e: unknown, p: CloudSyncProgressPayload) => {
-    runtime.setCloudSyncProgress(p.phase, p.percent, p.details || {})
+    runtime.setCloudSyncProgress(p.phase, p.percent, p.details, p.cancelable === true)
   }
 
   const handleCloudSyncSummary = (_e: unknown, s: CloudSyncSummary) => {
-    // summary 在 state:'success' 之前到达，这里负责收起同步窗、停 syncing、收起底部行并弹报告
     if (activeDialog.value === 'cloudSync.syncFingerprints') activeDialog.value = ''
-    runtime.setCloudSyncSyncing(false)
-    runtime.setCloudSyncMinimized(false)
     runtime.openCloudSyncSummary(s)
   }
 
@@ -134,7 +123,7 @@ export function useCloudSyncEvents(options: { runtime: RuntimeStore; activeDialo
   let isCloudSyncErrorPromptOpen = false
   const handleCloudSyncError = async (_e: unknown, err: CloudSyncErrorPayload | null) => {
     // 网络错误或其他错误：复位状态并收起底部行，关闭对话框后提示
-    runtime.setCloudSyncSyncing(false)
+    runtime.setCloudSyncState('failed')
     runtime.setCloudSyncProgress('idle', 0, {})
     closeCloudSyncDialogIfOpen()
     if (isCloudSyncErrorPromptOpen) return

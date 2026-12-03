@@ -1,318 +1,277 @@
 <script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { onMounted, onUnmounted, computed, ref } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
-import hotkeys from 'hotkeys-js'
-import utils from '@renderer/utils/utils'
 import { useI18n } from '@renderer/composables/useI18n'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-const emits = defineEmits(['cancel'])
-const uuid = uuidV4()
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import type { CloudSyncResult } from 'src/types/cloudSync'
+
+const emit = defineEmits<{ cancel: [] }>()
 const runtime = useRuntimeStore()
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const cancelDialog = () => {
-  closeWithAnimation(() => emits('cancel'))
-}
-// 最小化：保留同步状态到底部进度区，仅隐藏对话框
-const minimize = () => {
-  runtime.setCloudSyncMinimized(true)
-  closeWithAnimation(() => emits('cancel'))
-}
-
 const { t } = useI18n()
-
+const shell = useTemplateRef<HTMLElement>('shell')
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => closeDialog())
 const configured = ref<boolean | null>(null)
-const logMsg = ref('')
-const completedAlreadyLatest = ref(false)
+const message = ref('')
+const starting = ref(false)
+const cancelRequested = ref(false)
+const alreadyLatest = ref(false)
+let disposed = false
 
-// 同步状态全部来自 store（单一数据源，最小化后由 App.vue 常驻监听器维护）
 const syncing = computed(() => runtime.cloudSync.syncing)
 const phase = computed(() => runtime.cloudSync.phase)
-const percent = computed(() => runtime.cloudSync.percent)
+const percent = computed(() => (alreadyLatest.value ? 100 : runtime.cloudSync.percent))
 const progressDetails = computed(() => runtime.cloudSync.details)
-const displayPercent = computed(() => (completedAlreadyLatest.value ? 100 : percent.value))
+const stages = ['checking', 'diffing', 'analyzing', 'pulling', 'committing', 'finalizing'] as const
+const currentPhaseIndex = computed(() => stages.findIndex((stage) => stage === phase.value))
+const cancelled = computed(() => runtime.cloudSync.status === 'cancelled')
 
-const stages = [
-  { key: 'checking', label: 'cloudSync.phases.checking' },
-  { key: 'diffing', label: 'cloudSync.phases.diffing' },
-  { key: 'analyzing', label: 'cloudSync.phases.analyzing' },
-  { key: 'pulling', label: 'cloudSync.phases.pulling' },
-  { key: 'committing', label: 'cloudSync.phases.committing' },
-  { key: 'finalizing', label: 'cloudSync.phases.finalizing' }
-]
-const phaseIndexMap: Record<string, number> = stages.reduce(
-  (acc, s, i) => {
-    acc[s.key] = i
-    return acc
-  },
-  {} as Record<string, number>
-)
-const currentPhaseIndex = computed(() => phaseIndexMap[phase.value] ?? -1)
-
-const startSync = async () => {
-  logMsg.value = ''
-  completedAlreadyLatest.value = false
-  const res = await window.electron.ipcRenderer.invoke('cloudSync/start')
-  if (res === 'not_configured') {
-    logMsg.value = t('cloudSync.notConfiguredHint')
-    window.setTimeout(() => {
-      closeWithAnimation(() => {
-        emits('cancel')
-        window.setTimeout(() => {
-          const evt = new CustomEvent('openDialogFromChild', { detail: 'cloudSync.settings' })
-          window.dispatchEvent(evt)
-        }, 50)
-      })
-    }, 300)
-    return
-  }
-  if (res === 'already_latest') {
-    completedAlreadyLatest.value = true
-    return
-  }
-  // syncing 状态由主进程回送的 cloudSync/state:'syncing' 驱动（App.vue 常驻监听）
+function closeDialog() {
+  if (syncing.value) runtime.setCloudSyncMinimized(true)
+  closeWithAnimation(() => emit('cancel'))
 }
 
+const openSettings = () => {
+  closeWithAnimation(() => {
+    emit('cancel')
+    window.dispatchEvent(new CustomEvent('openDialogFromChild', { detail: 'cloudSync.settings' }))
+  })
+}
+
+const startSync = async () => {
+  if (starting.value || syncing.value || configured.value !== true) return
+  message.value = ''
+  alreadyLatest.value = false
+  starting.value = true
+  try {
+    const result: CloudSyncResult = await window.electron.ipcRenderer.invoke('cloudSync/start')
+    if (disposed) return
+    if (result === 'not_configured') configured.value = false
+    if (result === 'already_latest') alreadyLatest.value = true
+  } catch {
+    if (!disposed) message.value = t('cloudSync.errors.syncFailed')
+  } finally {
+    starting.value = false
+  }
+}
+
+const cancelSync = async () => {
+  if (cancelRequested.value || !runtime.cloudSync.cancelable) return
+  cancelRequested.value = true
+  shell.value?.focus({ preventScroll: true })
+  message.value = ''
+  try {
+    const accepted = await window.electron.ipcRenderer.invoke('cloudSync/cancel')
+    if (!accepted) cancelRequested.value = false
+  } catch {
+    cancelRequested.value = false
+    if (!disposed) message.value = t('cloudSync.errors.cancelFailed')
+  }
+}
+watch(
+  syncing,
+  (active) => {
+    if (!active) cancelRequested.value = false
+    if (!shell.value?.contains(document.activeElement)) shell.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+
 onMounted(async () => {
-  // 从底部进度区再次打开对话框时回到前台
   runtime.setCloudSyncMinimized(false)
-  const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
-  configured.value = !!cfg?.userKey
-  hotkeys('Esc', uuid, () => (syncing.value ? minimize() : cancelDialog()))
-  utils.setHotkeysScpoe(uuid)
+  try {
+    const config = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
+    if (!disposed) configured.value = !!config?.userKey
+  } catch {
+    if (!disposed) {
+      configured.value = false
+      message.value = t('cloudSync.errors.loadConfigFailed')
+    }
+  }
 })
 onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
+  disposed = true
 })
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="title dialog-title dialog-header">{{ t('cloudSync.syncFingerprints') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
+        {{ t('cloudSync.syncFingerprints') }}
+      </div>
       <div class="body">
-        <div v-if="configured === false" class="hint">{{ t('cloudSync.notConfigured') }}</div>
-        <div class="hint hint-secondary">{{ t('cloudSync.syncIncludesCuratedArtists') }}</div>
-        <div class="stages">
-          <div
-            v-for="(s, i) in stages"
-            :key="s.key"
-            class="stage"
-            :class="{ active: i <= currentPhaseIndex, current: i === currentPhaseIndex }"
-          >
-            <div class="dot"></div>
-            <div class="label">{{ t(s.label) }}</div>
+        <p v-if="configured === false && !syncing && !message" class="hint">
+          {{ t('cloudSync.notConfigured') }}
+        </p>
+        <div v-if="configured || syncing" class="status">
+          <ol class="stages">
+            <li
+              v-for="(stage, index) in stages"
+              :key="stage"
+              :class="{ active: index <= currentPhaseIndex }"
+              :aria-current="index === currentPhaseIndex ? 'step' : undefined"
+            >
+              {{ t(`cloudSync.phases.${stage}`) }}
+            </li>
+          </ol>
+          <div class="progress">
+            <progress :value="percent" max="100" :aria-label="t('cloudSync.syncFingerprints')" />
+            <span>{{ percent }}%</span>
           </div>
-        </div>
-        <div class="progress">
-          <div class="bar">
-            <div class="fill" :style="{ width: displayPercent + '%' }">
-              <div class="gloss"></div>
-            </div>
-            <div class="percentText">{{ displayPercent }}%</div>
-          </div>
-          <div class="progress-details">
-            <template v-if="completedAlreadyLatest">
-              <span>{{ t('cloudSync.alreadyLatest') }}</span>
-            </template>
-            <template v-else-if="phase === 'checking'">
-              <span
-                >{{ t('cloudSync.clientCount') }}: {{ progressDetails.clientCount ?? '-' }}</span
-              >
-              <span class="sep">|</span>
-              <span
-                >{{ t('cloudSync.serverCount') }}: {{ progressDetails.serverCount ?? '-' }}</span
-              >
+          <div class="progress-details" role="status">
+            <template v-if="cancelRequested">{{ t('cloudSync.canceling') }}</template>
+            <template v-else-if="alreadyLatest">{{ t('cloudSync.alreadyLatest') }}</template>
+            <template v-else-if="cancelled">{{ t('cloudSync.syncCancelled') }}</template>
+            <template v-else-if="phase === 'waiting'">{{ t('cloudSync.waiting') }}</template>
+            <template v-else-if="phase === 'checking' && progressDetails.clientCount != null">
+              <span>{{ t('cloudSync.clientCount') }} {{ progressDetails.clientCount }}</span>
+              <span>{{ t('cloudSync.serverCount') }} {{ progressDetails.serverCount ?? '—' }}</span>
             </template>
             <template v-else-if="phase === 'diffing'">
-              <span>{{ t('cloudSync.toUpload') }}: {{ progressDetails.toAddCount ?? 0 }}</span>
+              <span>{{ t('cloudSync.toUpload') }} {{ progressDetails.toAddCount ?? 0 }}</span>
             </template>
-            <template v-else-if="phase === 'pulling'">
-              <span>{{ t('cloudSync.pulledPages') }}: {{ progressDetails.pulledPages ?? 0 }}</span>
-              <span class="sep">/</span>
-              <span>{{ t('cloudSync.totalPages') }}: {{ progressDetails.totalPages ?? 0 }}</span>
+            <template v-else-if="phase === 'pulling' && progressDetails.totalPages">
+              <span>
+                {{ t('cloudSync.pulledPages') }} {{ progressDetails.pulledPages }} /
+                {{ progressDetails.totalPages }}
+              </span>
             </template>
           </div>
         </div>
-        <div v-if="logMsg" class="log">{{ logMsg }}</div>
+        <p v-if="message" class="error" role="alert">{{ message }}</p>
+      </div>
+      <div v-if="syncing" class="dialog-footer">
+        <button
+          v-if="runtime.cloudSync.cancelable"
+          type="button"
+          class="button"
+          :disabled="cancelRequested"
+          @click="cancelSync"
+        >
+          {{ t(cancelRequested ? 'cloudSync.canceling' : 'cloudSync.cancelSync') }}
+        </button>
+        <button type="button" class="button" @click="closeDialog">
+          {{ t('cloudSync.minimize') }}
+        </button>
       </div>
       <DialogActionFooter
-        :action-label="t('cloudSync.startSync')"
+        v-else
+        :action-label="t(configured === false ? 'cloudSync.settings' : 'cloudSync.startSync')"
         action-shortcut=""
-        :cancel-label="syncing ? t('cloudSync.minimize') : t('common.close')"
-        :action-disabled="syncing"
-        @confirm="startSync"
-        @cancel="syncing ? minimize() : cancelDialog()"
+        :cancel-label="t('common.close')"
+        :action-disabled="starting || configured === null"
+        @confirm="configured === false ? openSettings() : startSync()"
+        @cancel="closeDialog"
       />
     </div>
   </div>
 </template>
-<style scoped lang="scss">
+
+<style scoped>
 .inner {
   width: 520px;
-  padding: 0;
   display: flex;
   flex-direction: column;
-}
-.title {
-  color: var(--text);
 }
 .body {
   min-height: 0;
-  overflow-y: auto;
+  overflow: auto;
   overflow-wrap: anywhere;
   padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  flex: 1;
+}
+.status {
+  display: grid;
+  gap: 12px;
 }
 .stages {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
-.stage {
+.stages li {
   display: flex;
-  align-items: center;
   gap: 6px;
-  opacity: 0.6;
+  color: var(--text-weak);
+  font-size: 12px;
 }
-.stage .dot {
-  width: 8px;
-  height: 8px;
+.stages li::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-top: 4px;
+  flex: none;
   border-radius: 50%;
   background: var(--border);
 }
-.stage .label {
-  font-size: 11px;
-  color: var(--text-weak);
-  white-space: nowrap;
+.stages li.active {
+  color: var(--text);
 }
-.stage.active {
-  opacity: 1;
-}
-.stage.active .dot {
+.stages li.active::before {
   background: var(--accent);
 }
-.stage.current .dot {
-  background: var(--accent);
+.stages li[aria-current='step'] {
+  font-weight: 600;
 }
-
 .progress {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.bar {
-  position: relative;
+.progress progress {
+  flex: 1;
+  min-width: 0;
   height: 10px;
-  background: var(--bg-elev);
-  border-radius: 3px;
-  overflow: hidden;
+  appearance: none;
+}
+.progress progress::-webkit-progress-bar {
+  border-radius: 5px;
+  background: var(--bg);
   border: 1px solid var(--border);
 }
-.fill {
-  position: relative;
-  height: 100%;
-  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 74%, #ffffff));
-  background-size: 200% 100%;
-  animation: slideBg 2.2s linear infinite;
-  transition: width 0.3s ease-in-out;
-}
-.fill::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: repeating-linear-gradient(
-    45deg,
-    rgba(255, 255, 255, 0.12) 0 8px,
-    rgba(255, 255, 255, 0.04) 8px 16px
-  );
-  mix-blend-mode: overlay;
-  animation: moveStripes 1.2s linear infinite;
-}
-.gloss {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.25) 50%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  transform: translateX(-100%);
-  animation: shine 2.8s ease-in-out infinite;
-}
-.percentText {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 10px;
-  color: var(--text);
-}
-@keyframes slideBg {
-  0% {
-    background-position: 0 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-@keyframes moveStripes {
-  0% {
-    background-position: 0 0;
-  }
-  100% {
-    background-position: 100px 0;
-  }
-}
-@keyframes shine {
-  0% {
-    transform: translateX(-100%);
-  }
-  50% {
-    transform: translateX(0);
-  }
-  100% {
-    transform: translateX(100%);
-  }
-}
-.phase {
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-weak);
+.progress progress::-webkit-progress-value {
+  border-radius: 5px;
+  background: var(--accent);
+  transition: width 0.2s ease;
 }
 .progress-details {
-  text-align: center;
-  font-size: 11px;
   color: var(--text-weak);
-  height: 16px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-.progress-details .sep {
-  margin: 0 6px;
-  color: var(--text-weak);
-}
-.disabled {
-  opacity: 0.6;
-  pointer-events: none;
-}
-.hint {
-  text-align: center;
-  color: var(--text);
   font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
-.hint-secondary {
-  color: var(--text-weak);
+.progress-details:empty {
+  display: none;
 }
-.log {
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-weak);
+.hint,
+.error {
+  margin: 0;
+  font-size: 13px;
+}
+.error {
+  margin-top: 8px;
+  color: var(--danger-text);
+}
+.dialog-footer .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>
