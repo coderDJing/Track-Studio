@@ -30,6 +30,9 @@
     "ignoredCount": "{count} ignored",
     "empty": "No issues found",
     "unifyAlbumProgress": "Unifying album tags",
+    "tagWriteResult": "Tag update results",
+    "tagChanged": "The track or scan results changed. Review them again.",
+    "tagCacheFailed": "Tags were saved to {count} files. Rescan them from their playlists to update the library.",
     "coverLookupProgress": "Looking up covers",
     "coverApplyProgress": "Writing covers",
     "coverUndoProgress": "Removing the covers just written",
@@ -40,8 +43,7 @@
       "apply": "Change {count} tracks to {genre}",
       "confirm": "Change the genre on {count} tracks to “{genre}”?",
       "progress": "Updating genres",
-      "failed": "Could not update {count} tracks",
-      "changed": "The file or review changed. Scan the library again."
+      "failed": "Could not update {count} tracks"
     },
     "checks": {
       "genreTags": "Genre spelling variants",

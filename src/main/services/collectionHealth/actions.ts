@@ -6,13 +6,15 @@ import type {
 } from '../../../shared/collectionHealth'
 import { readTrackMetadataForEdit, updateTrackMetadata } from '../metadataEditor'
 import { mainFilePathKey } from '../../filePathComparison'
-import { loadSongCacheEntry, upsertSongCacheEntry } from '../../libraryCacheDb'
 import { isLibraryMergeMutationLocked } from '../libraryMerge/runtime'
 import {
   getCollectionHealthSnapshot,
   notifyCollectionHealthTracksChanged,
   resolveCollectionHealthTrack
 } from './scan'
+import { patchReviewedTagCache } from './reviewedTagCache'
+import { getCollectionHealthLibraryRoot } from './libraryTracks'
+import { resolveReviewedTagPath } from './reviewedTagPath'
 
 type ErrorLike = { message?: unknown; code?: unknown; stderr?: unknown }
 
@@ -44,7 +46,8 @@ export async function unifyAlbumTags(
   const group = snapshot.checks.albumTags.albumGroups.find(
     (item) => item.groupKey === params.groupKey
   )
-  if (!targetAlbum || !group?.variants.some((variant) => variant.album === params.album))
+  const root = getCollectionHealthLibraryRoot(snapshot.libraryName)
+  if (!root || !targetAlbum || !group?.variants.some((variant) => variant.album === params.album))
     return null
   const expectedByPath = new Map(
     group.variants.flatMap((variant) =>
@@ -55,59 +58,87 @@ export async function unifyAlbumTags(
   const targets = []
   for (const ref of params.tracks) {
     const track = resolveCollectionHealthTrack(params.requestId, ref)
-    if (!track) return null
-    const key = mainFilePathKey(track.absFilePath)
-    if (expectedByPath.get(key) !== ref.expectedAlbum || ref.expectedAlbum === params.album)
-      return null
+    const key = mainFilePathKey(ref.filePath)
     if (seen.has(key)) continue
     seen.add(key)
-    targets.push({ track, expectedAlbum: ref.expectedAlbum })
+    targets.push({
+      track,
+      ref,
+      eligible:
+        track &&
+        mainFilePathKey(track.absFilePath) === key &&
+        expectedByPath.get(key) === ref.expectedAlbum &&
+        ref.expectedAlbum !== targetAlbum
+    })
   }
   if (!targets.length) return null
 
   const failed: CollectionHealthActionFailure[] = []
+  const libraryUpdateFailed: string[] = []
   const updates: CollectionHealthMetadataUpdate[] = []
   const total = targets.length
   let done = 0
-  const canWrite = () =>
-    !isLibraryMergeMutationLocked() && getCollectionHealthSnapshot()?.requestId === params.requestId
   batchActive = true
   try {
     onProgress?.(0, total)
-    for (const { track, expectedAlbum } of targets) {
+    for (const { track, ref, eligible } of targets) {
+      const filePath = track?.absFilePath ?? ref.filePath
+      const expectedAlbum = ref.expectedAlbum
       try {
-        const detail = await readTrackMetadataForEdit(track.absFilePath)
-        if (!canWrite() || !detail?.editRevision) {
-          throw new Error('REVIEW_CHANGED')
+        if (!track || !eligible) throw new Error('REVIEW_CHANGED')
+        const canWrite = () =>
+          !isLibraryMergeMutationLocked() &&
+          resolveCollectionHealthTrack(params.requestId, ref) === track &&
+          !!getCollectionHealthSnapshot()?.checks.albumTags.albumGroups.includes(group)
+        const canonical = resolveReviewedTagPath(root, filePath)
+        const assertCurrent = () => {
+          if (
+            !canWrite() ||
+            mainFilePathKey(resolveReviewedTagPath(root, filePath)) !== mainFilePathKey(canonical)
+          ) {
+            throw new Error('REVIEW_CHANGED')
+          }
+        }
+        assertCurrent()
+        const detail = await readTrackMetadataForEdit(filePath)
+        const source = detail?.editRevision
+        assertCurrent()
+        if (!source) throw new Error('READ_FAILED')
+        const cachePatch = {
+          field: 'album' as const,
+          expected: expectedAlbum,
+          source,
+          isCurrent: canWrite
         }
         if ((detail.album ?? '') !== expectedAlbum) {
           track.album = detail.album ?? ''
-          const cached = await loadSongCacheEntry(track.listRoot, track.absFilePath)
-          if (cached) {
-            await upsertSongCacheEntry(track.listRoot, track.absFilePath, cached, undefined, {
-              shouldPersist: canWrite,
-              decide: ({ info, size, mtimeMs }) => ({
-                info:
-                  info &&
-                  size === cached.size &&
-                  mtimeMs === cached.mtimeMs &&
-                  (info.album ?? '') === expectedAlbum
-                    ? { ...info, album: detail.album }
-                    : null
-              })
-            })
+          if (await patchReviewedTagCache(track, { ...cachePatch, value: detail.album })) {
+            updates.push({ song: { filePath, album: detail.album } })
           }
           throw new Error('REVIEW_CHANGED')
         }
-        const result = await updateTrackMetadata({
-          filePath: track.absFilePath,
-          album: targetAlbum,
-          patchRevision: detail.editRevision
-        })
-        track.album = result.detail.album ?? targetAlbum
-        updates.push({ song: result.songInfo, oldFilePath: result.renamedFrom })
+        const result = await updateTrackMetadata(
+          { filePath, album: targetAlbum, editRevision: source },
+          {
+            assertCurrent,
+            verifyStaged: (staged) => {
+              if (staged.album !== targetAlbum) throw new Error('ALBUM_VERIFY_FAILED')
+              if (
+                staged.coverCount !== detail.coverCount ||
+                staged.cover?.dataUrl !== detail.cover?.dataUrl
+              ) {
+                throw new Error('COVER_VERIFY_FAILED')
+              }
+            },
+            syncLibrary: (written) =>
+              patchReviewedTagCache(track, { ...cachePatch, value: targetAlbum, written })
+          }
+        )
+        track.album = targetAlbum
+        updates.push({ song: { filePath, album: targetAlbum } })
+        if (result.libraryUpdateFailed) libraryUpdateFailed.push(filePath)
       } catch (error) {
-        failed.push({ filePath: track.absFilePath, error: summarizeError(error) })
+        failed.push({ filePath, error: summarizeError(error) })
       } finally {
         onProgress?.(++done, total)
       }
@@ -115,6 +146,7 @@ export async function unifyAlbumTags(
     return {
       snapshot: notifyCollectionHealthTracksChanged(params.requestId) ?? snapshot,
       failed,
+      libraryUpdateFailed,
       updates
     }
   } finally {

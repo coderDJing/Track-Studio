@@ -14,6 +14,7 @@ import type {
 const props = defineProps<{
   groups: CollectionHealthAlbumGroup[]
   ignored: CollectionHealthTrackHit[]
+  busy: boolean
 }>()
 
 const emits = defineEmits<{
@@ -46,6 +47,10 @@ const isExpanded = (group: CollectionHealthAlbumGroup, variant: CollectionHealth
   expanded.value.has(variantKey(group, variant))
 
 const displayName = (hit: CollectionHealthTrackHit) => hit.title || hit.fileName
+const displayAlbum = (album: string) =>
+  album.replace(/^\s+|\s+$/gu, (whitespace) =>
+    Array.from(whitespace, (char) => (char === '\t' ? '⇥' : '␠')).join('')
+  ) || t('collectionHealth.album.emptyAlbum')
 
 const variantArtistsText = (variant: CollectionHealthAlbumVariant) =>
   variant.artists.length ? variant.artists.join(' / ') : t('collectionHealth.unknownArtist')
@@ -57,7 +62,7 @@ const totalHits = computed(() => props.groups.length)
 
 <template>
   <div class="album-panel">
-    <div v-if="!totalHits" class="empty-state">
+    <div v-if="!totalHits && !ignored.length" class="empty-state">
       {{ t('collectionHealth.album.empty') }}
     </div>
     <OverlayScrollbarsComponent
@@ -108,11 +113,11 @@ const totalHits = computed(() => props.groups.length)
                   <bubbleBoxTrigger
                     tag="span"
                     class="variant-name"
-                    :title="variant.album || t('collectionHealth.album.emptyAlbum')"
+                    :title="displayAlbum(variant.album)"
                     :max-width="380"
                     only-when-overflow
                   >
-                    {{ variant.album || t('collectionHealth.album.emptyAlbum') }}
+                    {{ displayAlbum(variant.album) }}
                   </bubbleBoxTrigger>
                   <span class="variant-count">{{
                     t('collectionHealth.album.trackCount', { count: variant.count })
@@ -132,6 +137,7 @@ const totalHits = computed(() => props.groups.length)
                     v-if="group.variants.length > 1"
                     type="button"
                     class="mini-button primary"
+                    :disabled="busy"
                     @click="emits('unify', group, variant)"
                   >
                     {{ t('collectionHealth.album.unifyToThis') }}
@@ -139,6 +145,7 @@ const totalHits = computed(() => props.groups.length)
                   <button
                     type="button"
                     class="mini-button muted"
+                    :disabled="busy"
                     @click="emits('ignore', group, variant)"
                   >
                     {{ t('collectionHealth.album.ignoreVariant', { count: variant.count }) }}
@@ -194,12 +201,15 @@ const totalHits = computed(() => props.groups.length)
                 >
                   {{ displayName(hit) }}
                 </bubbleBoxTrigger>
-                <span class="variant-track-sub">{{
-                  hit.album || t('collectionHealth.album.emptyAlbum')
-                }}</span>
+                <span class="variant-track-sub">{{ displayAlbum(hit.album ?? '') }}</span>
               </div>
               <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
-              <button type="button" class="mini-button" @click="emits('restore', hit)">
+              <button
+                type="button"
+                class="mini-button"
+                :disabled="busy"
+                @click="emits('restore', hit)"
+              >
                 {{ t('collectionHealth.restoreIgnore') }}
               </button>
             </div>

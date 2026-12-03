@@ -1,6 +1,11 @@
-import { copyFile, lstat, mkdtemp, realpath, rename, rmdir, unlink } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdtemp, rename, rmdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { parseFile } from 'music-metadata'
+import type { TrackMetadataRevision } from '../../../shared/trackMetadataEdit'
+import { mainFilePathKey } from '../../filePathComparison'
+import { log } from '../../log'
+import { sameFileRevision } from '../trackFileRevision'
+import { resolveReviewedTagPath } from './reviewedTagPath'
 
 /** Edit a sibling copy so an unsupported format or failed verification cannot damage the original. */
 export async function writeReviewedGenre(
@@ -8,21 +13,21 @@ export async function writeReviewedGenre(
   filePath: string,
   expected: string,
   target: string,
-  canWrite: () => boolean
+  canWrite: () => boolean,
+  expectedRevision?: TrackMetadataRevision
 ) {
   const original = await lstat(filePath)
-  const relative = path.relative(await realpath(root), await realpath(filePath))
+  const canonical = resolveReviewedTagPath(root, filePath)
   if (
+    !canWrite() ||
     !original.isFile() ||
-    !relative ||
-    relative === '..' ||
-    relative.startsWith('..' + path.sep) ||
-    path.isAbsolute(relative)
+    (expectedRevision && !sameFileRevision(original, expectedRevision))
   ) {
     throw new Error('REVIEW_CHANGED')
   }
   const directory = await mkdtemp(path.join(path.dirname(filePath), '.frkb-genre-'))
   const staged = path.join(directory, path.basename(filePath))
+  let committed = false
   try {
     await copyFile(filePath, staged)
     const { File, ReadStyle } = await import('node-taglib-sharp')
@@ -53,19 +58,28 @@ export async function writeReviewedGenre(
     }
     const metadata = await parseFile(staged, { skipCovers: true, duration: false })
     if (metadata.common.genre?.[0] !== target) throw new Error('GENRE_VERIFY_FAILED')
+    await chmod(staged, original.mode & 0o777)
+    const written = await lstat(staged)
     const latest = await lstat(filePath)
     if (
       !canWrite() ||
-      latest.ino !== original.ino ||
-      latest.ctimeMs !== original.ctimeMs ||
-      latest.size !== original.size
+      mainFilePathKey(resolveReviewedTagPath(root, filePath)) !== mainFilePathKey(canonical) ||
+      !sameFileRevision(latest, original)
     )
       throw new Error('REVIEW_CHANGED')
     await rename(staged, filePath)
+    committed = true
+    return written
   } finally {
-    await unlink(staged).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    await rmdir(directory)
+    try {
+      if (!committed) {
+        await unlink(staged).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+        })
+      }
+      await rmdir(directory)
+    } catch (error) {
+      log.error('[collection-health] could not clean up staged genre edit', { directory, error })
+    }
   }
 }

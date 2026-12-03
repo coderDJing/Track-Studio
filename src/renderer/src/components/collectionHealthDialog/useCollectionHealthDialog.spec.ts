@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type {
+  CollectionHealthAlbumGroup,
   CollectionHealthCheckResult,
   CollectionHealthSnapshot
 } from '@shared/collectionHealth'
@@ -182,4 +183,81 @@ it('keeps earlier undo receipts when a partially written review is retried', asy
   await model.applyCoverProposals([second])
   expect(model.coverPreview.value).toBeNull()
   expect(model.coverUndo.value).toEqual([firstReceipt, secondReceipt])
+})
+
+it('submits the displayed album review once and separates disk errors from cache warnings', async () => {
+  let scan: CollectionHealthSnapshot
+  const invoke = vi.fn(async (channel: string, payload: { clientToken: string }) => {
+    if (channel === 'collection-health:start') {
+      scan = snapshot(payload.clientToken, 2, 1)
+      return scan
+    }
+    if (channel === 'collection-health:unify-album') {
+      return {
+        snapshot: scan,
+        updates: [{ song: { filePath: '/music/one.flac', album: 'Mix' } }],
+        failed: [{ filePath: '/music/two.flac', error: 'REVIEW_CHANGED' }],
+        libraryUpdateFailed: ['/music/one.flac']
+      }
+    }
+    return null
+  })
+  const { model } = setup(invoke)
+  await vi.waitFor(() => expect(model.requestId.value).toBe(2))
+  let confirmReview!: (answer: string) => void
+  hooks.confirm.mockImplementationOnce(
+    () =>
+      new Promise<string>((resolve) => {
+        confirmReview = resolve
+      })
+  )
+  const group: CollectionHealthAlbumGroup = {
+    kind: 'albumGroup',
+    groupKey: 'mix',
+    displayName: 'Mix',
+    artistConflict: false,
+    trackCount: 3,
+    variants: [' Mix ', 'Mix', 'mix'].map((album, index) => ({
+      album,
+      count: 1,
+      artists: [],
+      tracks: [
+        {
+          kind: 'track',
+          listRoot: '/music',
+          filePath: '/music/' + ['one', 'clean', 'two'][index] + '.flac',
+          fileName: album,
+          songListName: '',
+          songListPath: '',
+          songListUuid: ''
+        }
+      ]
+    }))
+  }
+  const pending = model.unifyAlbum(group, group.variants[0])
+  await model.unifyAlbum(group, group.variants[1])
+  expect(hooks.confirm).toHaveBeenCalledTimes(1)
+  confirmReview('confirm')
+  await pending
+  expect(invoke).toHaveBeenCalledWith('collection-health:unify-album', {
+    requestId: 2,
+    groupKey: 'mix',
+    album: ' Mix ',
+    tracks: [
+      { listRoot: '/music', filePath: '/music/one.flac', expectedAlbum: ' Mix ' },
+      { listRoot: '/music', filePath: '/music/two.flac', expectedAlbum: 'mix' }
+    ]
+  })
+  expect(hooks.confirm).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      title: 'collectionHealth.tagWriteResult',
+      content: [
+        'collectionHealth.album.unifyFailed',
+        '/music/two.flac · collectionHealth.tagChanged',
+        'collectionHealth.tagCacheFailed',
+        '/music/one.flac'
+      ]
+    })
+  )
+  expect(model.actionBusy.value).toBe(false)
 })

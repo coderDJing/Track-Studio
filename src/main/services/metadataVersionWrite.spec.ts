@@ -77,6 +77,60 @@ it.skipIf(!existsSync(executable))(
 )
 
 it.skipIf(!existsSync(executable))(
+  'checks the staged album and the live review before replacing the source',
+  async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'frkb-reviewed-album-'))
+    try {
+      const filePath = path.join(dir, 'song.flac')
+      ffmpeg([
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=duration=0.2',
+        '-metadata',
+        'album= Mix ',
+        '-metadata',
+        'USER_CATALOG=keep this',
+        filePath
+      ])
+      const before = await readFile(filePath)
+      const detail = (await readTrackMetadataForEdit(filePath))!
+      expect(detail.album).toBe(' Mix ')
+      const payload = { filePath, album: 'Mix', editRevision: detail.editRevision }
+      const expired = vi.fn(() => {
+        throw new Error('REVIEW_CHANGED')
+      })
+      const syncLibrary = vi.fn(async () => false)
+      const verifyStaged = vi.fn()
+      await expect(
+        updateTrackMetadata(payload, {
+          assertCurrent: expired,
+          verifyStaged,
+          syncLibrary
+        })
+      ).rejects.toThrow('REVIEW_CHANGED')
+      expect(verifyStaged).toHaveBeenCalledWith(expect.objectContaining({ album: 'Mix' }))
+      expect(syncLibrary).not.toHaveBeenCalled()
+      expect(await readFile(filePath)).toEqual(before)
+      const result = await updateTrackMetadata(payload, {
+        assertCurrent: vi.fn(),
+        verifyStaged,
+        syncLibrary
+      })
+      expect(result.libraryUpdateFailed).toBe(true)
+      const { parseFile } = await import('music-metadata')
+      const parsed = await parseFile(filePath)
+      expect(parsed.common.album).toBe('Mix')
+      expect(Object.values(parsed.native).flat()).toContainEqual(
+        expect.objectContaining({ id: 'USER_CATALOG', value: 'keep this' })
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+)
+
+it.skipIf(!existsSync(executable))(
   'clears only the edited tags and preserves cover-independent DJ metadata',
   async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'frkb-manual-edit-'))

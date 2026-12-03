@@ -85,7 +85,7 @@ it.each(['CuratedLibrary', 'FilterLibrary'] as const)(
         await upsertSongCacheEntry(list, file, {
           size: stat.size,
           mtimeMs: stat.mtimeMs,
-          info: info!
+          info: { ...info!, hotCues: [{ sec: 0.1, slot: 1 }] }
         })
       ).toBe(true)
     }
@@ -129,11 +129,18 @@ it.each(['CuratedLibrary', 'FilterLibrary'] as const)(
     expect(applied?.failed.map((f) => ({ ...f, filePath: mainFilePathKey(f.filePath) }))).toEqual([
       { filePath: mainFilePathKey(paths[2]), error: 'REVIEW_CHANGED' }
     ])
-    expect(applied?.updates?.map((u) => mainFilePathKey(u.song.filePath))).toEqual([
-      mainFilePathKey(paths[1])
-    ])
+    expect(applied?.updates?.map(({ song }) => song)).toEqual(
+      expect.arrayContaining([
+        { filePath: paths[1], genre: 'Hip-Hop' },
+        { filePath: paths[2], genre: 'Hip.Hop' }
+      ])
+    )
     expect((await parseFile(paths[1])).common.genre).toEqual(['Hip-Hop'])
-    expect((await loadSongCacheEntry(list, paths[1]))?.info.genre).toBe('Hip-Hop')
+    expect((await loadSongCacheEntry(list, paths[1]))?.info).toMatchObject({
+      genre: 'Hip-Hop',
+      title: 'Track 1',
+      hotCues: [{ sec: 0.1, slot: 1 }]
+    })
     expect(await hash(paths[2])).toBe(changedHash)
     for (const i of [0, 3, 4]) expect(await hash(paths[i])).toBe(before[i])
 

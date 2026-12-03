@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { parseFile } from 'music-metadata'
 import { File, Picture } from 'node-taglib-sharp'
 import type { LibraryTrack } from './libraryTracks'
-import { buildGenreTagsResult } from './fastChecks'
+import { buildAlbumTagsResult, buildGenreTagsResult } from './fastChecks'
 import { writeReviewedGenre } from './writeReviewedGenre'
 
 vi.mock('./store', () => ({ ignoreKey: vi.fn() }))
@@ -51,6 +51,23 @@ it('groups spelling variants, retaining their roster and leaving distinct styles
   expect(group.variants[0].genre).toBe('Hip-Hop')
   expect(group.variants[0].tracks.map((t) => t.fileName)).toEqual(['0', '3'])
   expect(group.trackCount - group.variants[0].tracks.length).toBe(3)
+})
+
+it('keeps distinct exact spellings when album tags only vary in boundary whitespace', () => {
+  const values = ['Album', ' Album', 'Album ', 'Album']
+  const result = buildAlbumTagsResult(
+    values.map((album, index) => ({ ...track('', index), album })),
+    new Set()
+  )
+  const [group] = result.albumGroups
+  expect(group.displayName).toBe('Album')
+  expect(group.variants.map((v) => [v.album, v.count])).toEqual(
+    expect.arrayContaining([
+      ['Album', 2],
+      [' Album', 1],
+      ['Album ', 1]
+    ])
+  )
 })
 
 const dirs: string[] = []

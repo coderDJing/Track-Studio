@@ -18,6 +18,7 @@ import { registerChildProcess } from './childProcessRegistry'
 import { createStageDiagnostics } from './stageDiagnostics'
 import { moveFileWithoutOverwrite } from './moveFileWithoutOverwrite'
 import { fileRevision } from './trackFileRevision'
+import { withTrackMetadataWriteLock } from './trackMetadataWriteLock'
 import { log } from '../log'
 import {
   metadataNumberFields,
@@ -387,21 +388,25 @@ export async function readTrackSongInfo(filePath: string): Promise<ISongInfo | n
   }
 }
 
-const metadataWrites = new Set<string>()
-
-export async function updateTrackMetadata(payload: ITrackMetadataUpdatePayload) {
-  const absolute = path.resolve(payload.filePath)
-  const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute
-  if (metadataWrites.has(key)) throw new Error('METADATA_WRITE_BUSY')
-  metadataWrites.add(key)
-  try {
-    return await writeTrackMetadata({ ...payload })
-  } finally {
-    metadataWrites.delete(key)
-  }
+type ReviewedMetadataWrite = {
+  assertCurrent: () => void
+  verifyStaged: (detail: ITrackMetadataDetail) => void
+  syncLibrary: (written: Stats) => Promise<boolean>
 }
 
-async function writeTrackMetadata(payload: ITrackMetadataUpdatePayload): Promise<{
+export async function updateTrackMetadata(
+  payload: ITrackMetadataUpdatePayload,
+  review?: ReviewedMetadataWrite
+) {
+  return await withTrackMetadataWriteLock(payload.filePath, () =>
+    writeTrackMetadata({ ...payload }, review)
+  )
+}
+
+async function writeTrackMetadata(
+  payload: ITrackMetadataUpdatePayload,
+  review?: ReviewedMetadataWrite
+): Promise<{
   songInfo: ISongInfo
   detail: ITrackMetadataDetail
   renamedFrom?: string
@@ -654,8 +659,11 @@ async function writeTrackMetadata(payload: ITrackMetadataUpdatePayload): Promise
     ) {
       throw new Error('COVER_VERIFY_FAILED')
     }
+    review?.verifyStaged(detail)
     await fs.chmod(tempOutput, sourceStat.mode & 0o777)
+    const stagedStat = review ? await fs.stat(tempOutput) : undefined
     await checkRevision()
+    review?.assertCurrent()
     await diagnostics.measure('replace-audio-file', async () => {
       if (!renamedFrom) {
         await fs.rename(tempOutput, filePath)
@@ -681,6 +689,15 @@ async function writeTrackMetadata(payload: ITrackMetadataUpdatePayload): Promise
         throw error
       }
     })
+    if (review && stagedStat) {
+      let cacheSaved = false
+      try {
+        cacheSaved = await review.syncLibrary(stagedStat)
+      } catch (error) {
+        log.error('[metadata] File saved, but updating the library failed', { filePath, error })
+      }
+      return { songInfo, detail, ...(cacheSaved ? {} : { libraryUpdateFailed: true }) }
+    }
     return await finishMetadataWrite(
       songInfo,
       detail,

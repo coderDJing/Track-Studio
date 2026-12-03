@@ -137,7 +137,7 @@ export function buildAlbumTagsResult(
 
     const variants: CollectionHealthAlbumVariant[] = [...variantMap.entries()]
       .map(([album, variant]) => ({
-        album: album.trim(),
+        album,
         count: variant.tracks.length,
         artists: [...new Set(variant.tracks.map((track) => track.artist.trim()).filter(Boolean))],
         tracks: variant.tracks.map(toTrackHit)
@@ -147,7 +147,7 @@ export function buildAlbumTagsResult(
     groups.push({
       kind: 'albumGroup',
       groupKey: bucket.groupKey,
-      displayName: variants[0]?.album || bucket.groupKey,
+      displayName: variants[0]?.album.trim() || bucket.groupKey,
       trackCount: bucket.tracks.length,
       variants,
       artistConflict

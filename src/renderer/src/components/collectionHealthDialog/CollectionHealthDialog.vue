@@ -73,6 +73,9 @@ const checkLabels: Record<CollectionHealthCheck, string> = {
 }
 
 const coverReview = computed(() => activeCheck.value === 'noCover' && !!coverPreview.value)
+const tagActionBusy = computed(
+  () => actionBusy.value && (activeCheck.value === 'albumTags' || activeCheck.value === 'genreTags')
+)
 watch(
   coverReview,
   (reviewing) => {
@@ -175,7 +178,7 @@ const onRemoveTrack = (hit: CollectionHealthTrackHit) => {
 }
 
 const closeDialog = () => {
-  if (cueMerge.progress.value) return
+  if (cueMerge.progress.value || tagActionBusy.value) return
   if (cueMerge.review.value) {
     cueMerge.cancel()
     return
@@ -394,6 +397,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               v-else-if="activeCheck === 'albumTags'"
               :groups="albumGroups"
               :ignored="ignoredTracks"
+              :busy="actionBusy"
               @unify="unifyAlbum"
               @locate="onLocate"
               @edit="editTrack"
@@ -462,7 +466,9 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
           >
             {{ t('collectionHealth.refresh') }}
           </button>
-          <button type="button" class="button" @click="closeDialog">{{ t('common.close') }}</button>
+          <button type="button" class="button" :disabled="tagActionBusy" @click="closeDialog">
+            {{ t('common.close') }}
+          </button>
         </div>
       </div>
     </div>

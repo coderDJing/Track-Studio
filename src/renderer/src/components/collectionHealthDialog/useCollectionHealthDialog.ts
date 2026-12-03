@@ -19,7 +19,9 @@ import type {
   CollectionHealthDuplicateGroup,
   CollectionHealthSnapshot,
   CollectionHealthTrackHit,
-  CollectionHealthTrackRef
+  CollectionHealthTrackRef,
+  CollectionHealthUnifyAlbumRequest,
+  CollectionHealthUnifyGenreRequest
 } from '@shared/collectionHealth'
 import {
   isCurrentRendererWindowsPathPlatform,
@@ -640,123 +642,100 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     }
   }
 
-  const unifyGenre = async (group: CollectionHealthGenreGroup, genre: string) => {
-    const id = requestId.value
-    if (!id || actionBusy.value) return
-    const tracks = group.variants
-      .filter((v) => v.genre !== genre)
-      .flatMap((v) => v.tracks.map((hit) => ({ ...refOf(hit), expectedGenre: v.genre })))
-    if (!tracks.length) return
+  const writeReviewedTags = async (
+    payload: CollectionHealthUnifyAlbumRequest | CollectionHealthUnifyGenreRequest,
+    prompt: Parameters<typeof confirm>[0],
+    failureKey: string
+  ) => {
+    if (disposed || actionBusy.value || !payload.requestId || !payload.tracks.length) return
+    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+    const id = payload.requestId
     actionBusy.value = true
+    let writing = false
     try {
-      const result = await confirm({
-        title: t('collectionHealth.checks.genreTags'),
-        confirmText: t('collectionHealth.genre.apply', { count: tracks.length, genre }),
-        content: [t('collectionHealth.genre.confirm', { count: tracks.length, genre })],
-        textAlign: 'left'
-      })
-      if (result !== 'confirm') return
-      const response = (await window.electron.ipcRenderer.invoke('collection-health:unify-genre', {
-        requestId: id,
-        groupKey: group.groupKey,
-        genre,
-        tracks
-      })) as CollectionHealthActionResponse | null
+      const answer = await confirm(prompt)
+      if (answer !== 'confirm' || disposed || requestId.value !== id) return
+      if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+      runtime.isProgressing = true
+      writing = true
+      const channel =
+        'album' in payload ? 'collection-health:unify-album' : 'collection-health:unify-genre'
+      const response = (await window.electron.ipcRenderer.invoke(
+        channel,
+        payload
+      )) as CollectionHealthActionResponse | null
       if (!response) throw new Error('REVIEW_CHANGED')
-      if (requestId.value === id) setSnapshot(response.snapshot)
-      if (response.updates?.length)
-        emitter.emit('metadataBatchUpdated', { updates: response.updates })
+      applyHealthUpdates(response)
+      if (disposed || requestId.value !== id) return
+      const content: string[] = []
       if (response.failed.length) {
+        content.push(t(failureKey, { count: response.failed.length }))
+        for (const { filePath, error } of response.failed) {
+          const changed = error === 'REVIEW_CHANGED' || error === 'METADATA_FILE_CHANGED'
+          content.push(filePath + ' · ' + (changed ? t('collectionHealth.tagChanged') : error))
+        }
+      }
+      const cacheFailures = response.libraryUpdateFailed ?? []
+      if (cacheFailures.length) {
+        content.push(
+          t('collectionHealth.tagCacheFailed', { count: cacheFailures.length }),
+          ...cacheFailures
+        )
+      }
+      if (content.length) {
         await confirm({
-          title: t('collectionHealth.genre.failed', { count: response.failed.length }),
-          content: response.failed.map(
-            (f) =>
-              f.filePath +
-              ' · ' +
-              (f.error === 'REVIEW_CHANGED' ? t('collectionHealth.genre.changed') : f.error)
-          ),
-          textAlign: 'left',
+          title: t('collectionHealth.tagWriteResult'),
+          content,
           confirmShow: false,
+          textAlign: 'left',
           canCopyText: true
         })
       }
     } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [
-          error instanceof Error && error.message !== 'REVIEW_CHANGED'
-            ? error.message
-            : t('collectionHealth.genre.changed')
-        ],
-        confirmShow: false
-      })
+      const message = error instanceof Error ? error.message : ''
+      await showActionFailure(
+        message && message !== 'REVIEW_CHANGED' ? message : t('collectionHealth.tagChanged')
+      )
     } finally {
+      if (writing) runtime.isProgressing = false
       actionBusy.value = false
     }
   }
 
-  const unifyAlbum = async (
-    group: CollectionHealthAlbumGroup,
-    variant: CollectionHealthAlbumVariant
-  ) => {
-    const id = requestId.value
-    if (!id || actionBusy.value) return
-    const targets = group.variants
-      .filter((item) => item.album !== variant.album)
-      .flatMap((item) => item.tracks.map((hit) => ({ ...refOf(hit), expectedAlbum: item.album })))
-    if (!targets.length) return
-    const result = await confirm({
-      confirmText: t('collectionHealth.album.unifyTitle'),
-      title: t('collectionHealth.album.unifyTitle'),
-      content: [
-        t('collectionHealth.album.unifyConfirm', {
-          count: targets.length,
-          album: variant.album
-        }),
-        t('collectionHealth.album.unifyHint')
-      ],
-      textAlign: 'left'
-    })
-    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
-    actionBusy.value = true
-    try {
-      const response = (await window.electron.ipcRenderer.invoke('collection-health:unify-album', {
-        requestId: id,
-        groupKey: group.groupKey,
-        album: variant.album,
-        tracks: targets
-      })) as CollectionHealthActionResponse | null
-      if (!response) {
-        await showActionFailure(t('collectionHealth.actionUnavailable'))
-        return
-      }
-      setSnapshot(response?.snapshot ?? null)
-      if (response?.updates?.length) {
-        emitter.emit('metadataBatchUpdated', { updates: response.updates })
-      }
-      if (response?.failed?.length) {
-        await confirm({
-          title: t('common.error'),
-          content: [
-            t('collectionHealth.album.unifyFailed', { count: response.failed.length }),
-            ...response.failed
-              .slice(0, 5)
-              .map(
-                (item) =>
-                  `${item.filePath} · ${item.error === 'REVIEW_CHANGED' ? t('collectionHealth.actionUnavailable') : item.error}`
-              )
-          ],
-          confirmShow: false,
-          textAlign: 'left',
-          canCopyText: true
-        })
-      }
-    } catch (error) {
-      console.error('[collection-health] unify album failed', error)
-      await showActionFailure(t('collectionHealth.actionUnavailable'))
-    } finally {
-      actionBusy.value = false
-    }
+  const unifyGenre = (group: CollectionHealthGenreGroup, genre: string) => {
+    const tracks = group.variants
+      .filter((v) => v.genre !== genre)
+      .flatMap((v) => v.tracks.map((hit) => ({ ...refOf(hit), expectedGenre: v.genre })))
+    return writeReviewedTags(
+      { requestId: requestId.value, groupKey: group.groupKey, genre, tracks },
+      {
+        title: t('collectionHealth.checks.genreTags'),
+        confirmText: t('collectionHealth.genre.apply', { count: tracks.length, genre }),
+        content: [t('collectionHealth.genre.confirm', { count: tracks.length, genre })],
+        textAlign: 'left'
+      },
+      'collectionHealth.genre.failed'
+    )
+  }
+
+  const unifyAlbum = (group: CollectionHealthAlbumGroup, variant: CollectionHealthAlbumVariant) => {
+    const album = variant.album.trim()
+    const tracks = group.variants
+      .filter((v) => v.album !== album)
+      .flatMap((v) => v.tracks.map((hit) => ({ ...refOf(hit), expectedAlbum: v.album })))
+    return writeReviewedTags(
+      { requestId: requestId.value, groupKey: group.groupKey, album: variant.album, tracks },
+      {
+        confirmText: t('collectionHealth.album.unifyTitle'),
+        title: t('collectionHealth.album.unifyTitle'),
+        content: [
+          t('collectionHealth.album.unifyConfirm', { count: tracks.length, album }),
+          t('collectionHealth.album.unifyHint')
+        ],
+        textAlign: 'left'
+      },
+      'collectionHealth.album.unifyFailed'
+    )
   }
 
   return {

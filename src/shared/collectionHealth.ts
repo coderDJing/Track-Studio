@@ -164,7 +164,7 @@ export type CollectionHealthRemoveTracksRequest = {
 export type CollectionHealthUnifyAlbumRequest = {
   requestId: number
   groupKey: string
-  /** 基准专辑名，写回时使用这条原始标签值。 */
+  /** 选中的原始专辑名，写回时去除首尾空白。 */
   album: string
   tracks: Array<CollectionHealthTrackRef & { expectedAlbum: string }>
 }
@@ -175,13 +175,14 @@ export type CollectionHealthActionFailure = {
 }
 
 export type CollectionHealthMetadataUpdate = {
-  song: ISongInfo
+  song: Pick<ISongInfo, 'filePath'> & Partial<ISongInfo>
   oldFilePath?: string
 }
 
 export type CollectionHealthActionResponse = {
   snapshot: CollectionHealthSnapshot
   failed: CollectionHealthActionFailure[]
+  libraryUpdateFailed?: string[]
   updates?: CollectionHealthMetadataUpdate[]
   /** 封面写入或撤销实际改到的曲目。 */
   applied?: CollectionHealthTrackRef[]

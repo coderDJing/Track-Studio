@@ -30,6 +30,9 @@
     "ignoredCount": "已忽略 {count} 项",
     "empty": "没有发现问题",
     "unifyAlbumProgress": "正在统一专辑标签",
+    "tagWriteResult": "标签统一结果",
+    "tagChanged": "曲目或体检结果已变化，请重新核对。",
+    "tagCacheFailed": "{count} 首曲目的标签已写入文件，曲库尚未同步。可在歌单中重新扫描这些曲目。",
     "coverLookupProgress": "正在查找封面",
     "coverApplyProgress": "正在写入封面",
     "coverUndoProgress": "正在撤掉刚才写入的封面",
@@ -40,8 +43,7 @@
       "apply": "将 {count} 首改为 {genre}",
       "confirm": "将 {count} 首曲目的流派标签统一为“{genre}”？",
       "progress": "正在统一流派标签",
-      "failed": "{count} 首曲目未能完成归并",
-      "changed": "曲目或体检结果已变化，请重新体检。"
+      "failed": "{count} 首曲目未能完成归并"
     },
     "checks": {
       "genreTags": "流派写法不一致",
