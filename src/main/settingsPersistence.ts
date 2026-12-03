@@ -4,6 +4,14 @@ import url from './url'
 import type { ISettingConfig } from '../types/globals'
 import { STRIPPED_UI_SETTING_KEYS } from '../shared/uiSettings'
 
+let settingUpdateQueue: Promise<unknown> = Promise.resolve()
+
+export function queueSettingUpdate<T>(update: () => Promise<T> | T): Promise<T> {
+  const task = settingUpdateQueue.then(update)
+  settingUpdateQueue = task.catch(() => undefined)
+  return task
+}
+
 export function stripUiSettings<T>(setting: T): T {
   const next = { ...(setting as object) } as T & Record<string, unknown>
   for (const key of STRIPPED_UI_SETTING_KEYS) {

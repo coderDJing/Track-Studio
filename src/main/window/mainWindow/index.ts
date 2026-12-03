@@ -30,13 +30,15 @@ import {
   startKeyAnalysisBackground
 } from '../../services/keyAnalysisQueue'
 import { horizontalBrowseTransportBridge } from '../../ipc/horizontalBrowseTransportBridge'
-import type { IPlayerGlobalShortcuts, PlayerGlobalShortcutAction } from 'src/types/globals'
+import type { ISettingConfig, PlayerGlobalShortcutAction } from 'src/types/globals'
 import {
   PLAYER_GLOBAL_SHORTCUT_ACTIONS,
   buildSeekPercentAccelerators,
+  isPlayerGlobalShortcutAction,
   parseSeekPercentModifierInput,
   sanitizePlayerGlobalShortcuts,
-  type PlayerGlobalShortcutIpcPayload
+  type PlayerGlobalShortcutIpcPayload,
+  type ShortcutChangeResult
 } from '../../../shared/playerGlobalShortcuts'
 import {
   MAIN_WINDOW_MIN_HEIGHT,
@@ -44,7 +46,8 @@ import {
   mergeLayoutConfig,
   persistLayoutConfigSync
 } from '../../layoutConfig'
-import { persistSettingConfig } from '../../settingsPersistence'
+import { persistSettingConfig, queueSettingUpdate } from '../../settingsPersistence'
+import { createShortcutRegistration } from './shortcutRegistration'
 import {
   WINDOW_SCREENSHOT_SHORTCUT,
   isWindowScreenshotFeatureAvailable
@@ -69,8 +72,6 @@ const stopHorizontalBrowseTransportForMainWindowClose = () => {
   notifyPlaybackStateChange(false)
 }
 
-const playerShortcutActions: PlayerGlobalShortcutAction[] = [...PLAYER_GLOBAL_SHORTCUT_ACTIONS]
-const playerShortcutActionsSet = new Set<PlayerGlobalShortcutAction>(playerShortcutActions)
 const transparentDragIcon = nativeImage.createFromDataURL(
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQImWNgYGD4DwABBAEAHFqRSgAAAABJRU5ErkJggg=='
 )
@@ -118,8 +119,15 @@ const normalizeExistingExternalDragPaths = (rawPaths: unknown): string[] => {
   }
   return existingPaths
 }
-const registeredPlaybackShortcuts = new Map<PlayerGlobalShortcutAction, string>()
-const registeredSeekPercentShortcuts = new Map<string, number>()
+const windowShortcut = createShortcutRegistration(globalShortcut, process.platform)
+const playbackShortcuts = new Map(
+  PLAYER_GLOBAL_SHORTCUT_ACTIONS.map((action) => [
+    action,
+    createShortcutRegistration(globalShortcut, process.platform)
+  ])
+)
+const seekShortcuts = createShortcutRegistration(globalShortcut, process.platform)
+const screenshotShortcuts = createShortcutRegistration(globalShortcut, process.platform)
 const screenshotCss = `
   html,
   body,
@@ -128,7 +136,6 @@ const screenshotCss = `
   }
 `
 let screenshotInProgress = false
-let registeredScreenshotShortcut = ''
 
 const toggleMainWindowVisibility = () => {
   if (!mainWindow) return
@@ -163,131 +170,74 @@ const getWindowScreenshotShortcut = () =>
 const isWindowScreenshotShortcutEnabled = () =>
   store.settingConfig.enableWindowScreenshotShortcut !== false
 
-const ensurePlayerShortcutConfig = (): IPlayerGlobalShortcuts => {
-  const safeValue = sanitizePlayerGlobalShortcuts(store.settingConfig.playerGlobalShortcuts)
-  store.settingConfig.playerGlobalShortcuts = safeValue
-  return safeValue
-}
-
 const sendPlayerGlobalShortcut = (payload: PlayerGlobalShortcutIpcPayload) => {
   try {
     mainWindow?.webContents.send('player/global-shortcut', payload)
   } catch {}
 }
 
-const registerPlaybackShortcut = (
-  action: PlayerGlobalShortcutAction,
-  accelerator: string
-): boolean => {
-  if (!mainWindow) return false
-  const prevShortcut = registeredPlaybackShortcuts.get(action)
-  if (prevShortcut === accelerator) {
-    return true
-  }
-  if (prevShortcut) {
-    try {
-      globalShortcut.unregister(prevShortcut)
-    } catch {}
-    registeredPlaybackShortcuts.delete(action)
-  }
-  if (!accelerator) {
-    return true
-  }
-  const success = globalShortcut.register(accelerator, () => {
-    sendPlayerGlobalShortcut({ action })
-  })
-  if (!success) {
-    if (prevShortcut) {
-      const reverted = globalShortcut.register(prevShortcut, () => {
-        sendPlayerGlobalShortcut({ action })
-      })
-      if (reverted) {
-        registeredPlaybackShortcuts.set(action, prevShortcut)
-      }
+const stageWindowShortcut = (accelerator: string) =>
+  windowShortcut.stage(accelerator ? [{ accelerator, onPress: handleGlobalCallShortcut }] : [])
+
+const stagePlaybackShortcut = (action: PlayerGlobalShortcutAction, accelerator: string) =>
+  playbackShortcuts
+    .get(action)!
+    .stage([{ accelerator, onPress: () => sendPlayerGlobalShortcut({ action }) }])
+
+const stageSeekShortcuts = (modifier: string) =>
+  seekShortcuts.stage(
+    buildSeekPercentAccelerators(modifier).map(({ accelerator, percent, optional }) => ({
+      accelerator,
+      optional,
+      onPress: () => sendPlayerGlobalShortcut({ action: 'seekPercent', percent })
+    }))
+  )
+
+const syncGlobalShortcuts = (owner: BrowserWindow, includeWindow: boolean) =>
+  queueSettingUpdate(() => {
+    if (mainWindow !== owner || owner.isDestroyed()) return
+    if (includeWindow) {
+      const result = stageWindowShortcut(store.settingConfig.globalCallShortcut)
+      if (result.success) result.commit()
     }
-    return false
-  }
-  registeredPlaybackShortcuts.set(action, accelerator)
-  return true
-}
-
-const unregisterSeekPercentShortcuts = () => {
-  registeredSeekPercentShortcuts.forEach((_percent, accelerator) => {
-    try {
-      globalShortcut.unregister(accelerator)
-    } catch {}
+    if (!isLibrarySetupActive()) {
+      const config = sanitizePlayerGlobalShortcuts(store.settingConfig.playerGlobalShortcuts)
+      for (const action of PLAYER_GLOBAL_SHORTCUT_ACTIONS) {
+        const result = stagePlaybackShortcut(action, config[action])
+        if (result.success) result.commit()
+      }
+      const result = stageSeekShortcuts(config.seekPercentModifier)
+      if (result.success) result.commit()
+    }
+    if (includeWindow) syncWindowScreenshotShortcut()
   })
-  registeredSeekPercentShortcuts.clear()
-}
 
-const restoreSeekPercentShortcuts = (snapshot: Map<string, number>) => {
-  unregisterSeekPercentShortcuts()
-  snapshot.forEach((percent, accelerator) => {
-    const restored = globalShortcut.register(accelerator, () => {
-      sendPlayerGlobalShortcut({ action: 'seekPercent', percent })
-    })
-    if (restored) {
-      registeredSeekPercentShortcuts.set(accelerator, percent)
+type ShortcutSettings = Pick<ISettingConfig, 'globalCallShortcut' | 'playerGlobalShortcuts'>
+type StagedShortcut = ReturnType<ReturnType<typeof createShortcutRegistration>['stage']>
+
+const updateGlobalShortcut = (
+  owner: BrowserWindow | null,
+  stage: () => StagedShortcut,
+  update: () => Partial<ShortcutSettings>
+): Promise<ShortcutChangeResult> =>
+  queueSettingUpdate(async () => {
+    if (!owner || mainWindow !== owner || owner.isDestroyed()) {
+      return { success: false, reason: 'unavailable' }
+    }
+    const result = stage()
+    if (!result.success) return result
+    try {
+      const changes = update()
+      await persistSettingConfig({ ...store.settingConfig, ...changes })
+      Object.assign(store.settingConfig, changes)
+      result.commit()
+      return { success: true }
+    } catch (error) {
+      result.rollback()
+      log.error('[shortcut] could not save global shortcut', error)
+      return { success: false, reason: 'save' }
     }
   })
-}
-
-const registerSeekPercentShortcuts = (
-  modifier: string
-): { success: boolean; conflictAccelerator?: string } => {
-  if (!mainWindow) return { success: false }
-  const previous = new Map(registeredSeekPercentShortcuts)
-  const bindings = buildSeekPercentAccelerators(modifier)
-  unregisterSeekPercentShortcuts()
-  if (bindings.length === 0) {
-    return { success: true }
-  }
-
-  const registeredNow: string[] = []
-  for (const binding of bindings) {
-    const percent = binding.percent
-    const success = globalShortcut.register(binding.accelerator, () => {
-      sendPlayerGlobalShortcut({ action: 'seekPercent', percent })
-    })
-    if (!success) {
-      // 反引号在部分键盘布局上可能对不上 OEM 映射，允许单独跳过。
-      if (binding.optional) {
-        continue
-      }
-      for (const accelerator of registeredNow) {
-        try {
-          globalShortcut.unregister(accelerator)
-        } catch {}
-      }
-      registeredSeekPercentShortcuts.clear()
-      restoreSeekPercentShortcuts(previous)
-      return { success: false, conflictAccelerator: binding.accelerator }
-    }
-    registeredNow.push(binding.accelerator)
-    registeredSeekPercentShortcuts.set(binding.accelerator, percent)
-  }
-  return { success: true }
-}
-
-const unregisterPlaybackGlobalShortcuts = () => {
-  registeredPlaybackShortcuts.forEach((shortcut) => {
-    try {
-      globalShortcut.unregister(shortcut)
-    } catch {}
-  })
-  registeredPlaybackShortcuts.clear()
-  unregisterSeekPercentShortcuts()
-}
-
-const registerPlaybackGlobalShortcuts = () => {
-  unregisterPlaybackGlobalShortcuts()
-  if (!mainWindow) return
-  const config = ensurePlayerShortcutConfig()
-  playerShortcutActions.forEach((action) => {
-    registerPlaybackShortcut(action, config[action])
-  })
-  registerSeekPercentShortcuts(config.seekPercentModifier)
-}
 
 const formatScreenshotTimestamp = () => {
   const now = new Date()
@@ -394,36 +344,14 @@ const captureFocusedWindowScreenshot = async () => {
   }
 }
 
-const registerScreenshotShortcut = () => {
-  const screenshotShortcut = getWindowScreenshotShortcut()
-  if (!mainWindow || !screenshotShortcut || !isWindowScreenshotShortcutEnabled()) {
-    unregisterScreenshotShortcut()
-    return
-  }
-  unregisterScreenshotShortcut()
-  if (globalShortcut.isRegistered(screenshotShortcut)) return
-  const success = globalShortcut.register(screenshotShortcut, () => {
-    void captureFocusedWindowScreenshot()
-  })
-  if (success) {
-    registeredScreenshotShortcut = screenshotShortcut
-  }
-}
-
-const unregisterScreenshotShortcut = () => {
-  if (!registeredScreenshotShortcut) return
-  try {
-    globalShortcut.unregister(registeredScreenshotShortcut)
-  } catch {}
-  registeredScreenshotShortcut = ''
-}
-
 export const syncWindowScreenshotShortcut = () => {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    unregisterScreenshotShortcut()
-    return
-  }
-  registerScreenshotShortcut()
+  const accelerator = getWindowScreenshotShortcut()
+  const enabled =
+    mainWindow && !mainWindow.isDestroyed() && accelerator && isWindowScreenshotShortcutEnabled()
+  const result = screenshotShortcuts.stage(
+    enabled ? [{ accelerator, onPress: () => void captureFocusedWindowScreenshot() }] : []
+  )
+  if (result.success) result.commit()
 }
 
 function ensureSharedHandlersRegistered() {
@@ -484,11 +412,7 @@ function createWindow() {
     }
     startupWindow.closeWindow()
     mainWindow?.show()
-    globalShortcut.register(store.settingConfig.globalCallShortcut, handleGlobalCallShortcut)
-    if (!isLibrarySetupActive()) {
-      registerPlaybackGlobalShortcuts()
-    }
-    syncWindowScreenshotShortcut()
+    if (mainWindow) void syncGlobalShortcuts(mainWindow, true)
   })
 
   restrictExternalNavigation(mainWindow.webContents)
@@ -538,9 +462,7 @@ function createWindow() {
     mainWindow?.webContents.send('mainWin-max', !!mainWindow?.isMaximized())
     mainWindow?.webContents.send('layoutConfigReaded', store.layoutConfig)
     mainWindow?.webContents.send('library-setup:state', getLibrarySetupState())
-    if (!isLibrarySetupActive()) {
-      registerPlaybackGlobalShortcuts()
-    }
+    if (mainWindow) void syncGlobalShortcuts(mainWindow, false)
     // 启动后台分析和清理任务
     // 延迟启动，避免影响初始加载性能
     setTimeout(() => {
@@ -601,57 +523,53 @@ function createWindow() {
     mainWindow?.close()
   })
 
-  ipcMain.handle('changeGlobalShortcut', (_e, shortCutValue: string) => {
-    const ret = globalShortcut.register(shortCutValue, handleGlobalCallShortcut)
-    if (!ret) return false
-    globalShortcut.unregister(store.settingConfig.globalCallShortcut)
-    store.settingConfig.globalCallShortcut = shortCutValue
-    void persistSettingConfig()
-    return true
+  ipcMain.handle('changeGlobalShortcut', (_event, value: unknown) => {
+    const accelerator = typeof value === 'string' ? value.trim() : ''
+    if (!accelerator) return { success: false, reason: 'invalid' }
+    return updateGlobalShortcut(
+      mainWindow,
+      () => stageWindowShortcut(accelerator),
+      () => ({ globalCallShortcut: accelerator })
+    )
   })
 
   ipcMain.handle(
     'playerGlobalShortcut:update',
-    async (
-      _e,
-      payload: { action: PlayerGlobalShortcutAction; accelerator: string } | undefined
-    ) => {
+    (_event, payload?: { action?: unknown; accelerator?: unknown }) => {
       const action = payload?.action
       const accelerator = typeof payload?.accelerator === 'string' ? payload.accelerator.trim() : ''
-      if (!action || !playerShortcutActionsSet.has(action) || !accelerator) {
-        return { success: false }
+      if (!isPlayerGlobalShortcutAction(action) || !accelerator) {
+        return { success: false, reason: 'invalid' }
       }
-      const success = registerPlaybackShortcut(action, accelerator)
-      if (!success) {
-        return { success: false }
-      }
-      const config = ensurePlayerShortcutConfig()
-      config[action] = accelerator
-      await persistSettingConfig()
-      return { success: true }
+      return updateGlobalShortcut(
+        mainWindow,
+        () => stagePlaybackShortcut(action, accelerator),
+        () => ({
+          playerGlobalShortcuts: {
+            ...sanitizePlayerGlobalShortcuts(store.settingConfig.playerGlobalShortcuts),
+            [action]: accelerator
+          }
+        })
+      )
     }
   )
 
   ipcMain.handle(
     'playerGlobalShortcut:updateSeekPercentModifier',
-    async (_e, payload: { modifier?: unknown } | undefined) => {
-      const raw = typeof payload?.modifier === 'string' ? payload.modifier : ''
-      const parsed = parseSeekPercentModifierInput(raw)
-      if (!parsed.ok) {
-        return { success: false, reason: 'invalid' as const }
-      }
-      const result = registerSeekPercentShortcuts(parsed.modifier)
-      if (!result.success) {
-        return {
-          success: false,
-          reason: 'conflict' as const,
-          accelerator: result.conflictAccelerator || ''
-        }
-      }
-      const config = ensurePlayerShortcutConfig()
-      config.seekPercentModifier = parsed.modifier
-      await persistSettingConfig()
-      return { success: true }
+    (_event, payload?: { modifier?: unknown }) => {
+      if (typeof payload?.modifier !== 'string') return { success: false, reason: 'invalid' }
+      const parsed = parseSeekPercentModifierInput(payload.modifier)
+      if (!parsed.ok) return { success: false, reason: 'invalid' }
+      return updateGlobalShortcut(
+        mainWindow,
+        () => stageSeekShortcuts(parsed.modifier),
+        () => ({
+          playerGlobalShortcuts: {
+            ...sanitizePlayerGlobalShortcuts(store.settingConfig.playerGlobalShortcuts),
+            seekPercentModifier: parsed.modifier
+          }
+        })
+      )
     }
   )
 
@@ -671,9 +589,10 @@ function createWindow() {
     ipcMain.removeHandler('playerGlobalShortcut:update')
     ipcMain.removeHandler('playerGlobalShortcut:updateSeekPercentModifier')
     ipcMain.removeAllListeners('startExternalSongDrag')
-    globalShortcut.unregister(store.settingConfig.globalCallShortcut)
-    unregisterPlaybackGlobalShortcuts()
-    unregisterScreenshotShortcut()
+    windowShortcut.clear()
+    for (const registration of playbackShortcuts.values()) registration.clear()
+    seekShortcuts.clear()
+    screenshotShortcuts.clear()
     mainWindow = null
   })
 }

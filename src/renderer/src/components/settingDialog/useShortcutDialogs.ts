@@ -2,8 +2,9 @@ import globalCallShortcutDialog from '@renderer/components/globalCallShortcutDia
 import playerGlobalShortcutDialog from '@renderer/components/playerGlobalShortcutDialog'
 import { ensurePlayerGlobalShortcuts } from '@renderer/components/settingDialogRuntimeDefaults'
 import type { PlayerGlobalShortcutAction } from 'src/types/globals'
-import type { SettingDialogRuntimeStore, SettingPersist } from './context'
+import type { SettingDialogRuntimeStore } from './context'
 import type { SettingId } from './settingsCatalog'
+import { useRecentSettings } from './useRecentSettings'
 
 const settingIdByShortcutAction: Record<
   PlayerGlobalShortcutAction | 'seekPercentModifier',
@@ -17,20 +18,27 @@ const settingIdByShortcutAction: Record<
   seekPercentModifier: 'shortcutSeekPercent'
 }
 
-export const useShortcutDialogs = (runtime: SettingDialogRuntimeStore, persist: SettingPersist) => {
-  const openGlobalCallShortcut = async () => {
-    const result = await globalCallShortcutDialog()
-    if (result === 'success') await persist('globalCallShortcut')
+export const useShortcutDialogs = (runtime: SettingDialogRuntimeStore) => {
+  const { rememberRecentSetting } = useRecentSettings()
+  let open = false
+  const edit = async (setting: SettingId, show: () => Promise<'success' | 'cancel'>) => {
+    if (open) return
+    open = true
+    try {
+      if ((await show()) === 'success') rememberRecentSetting(setting)
+    } finally {
+      open = false
+    }
   }
 
-  const openPlayerShortcut = async (action: PlayerGlobalShortcutAction | 'seekPercentModifier') => {
-    ensurePlayerGlobalShortcuts(runtime)
-    const result = await playerGlobalShortcutDialog(action)
-    if (result === 'success') await persist(settingIdByShortcutAction[action])
-  }
+  const openPlayerShortcut = (action: PlayerGlobalShortcutAction | 'seekPercentModifier') =>
+    edit(settingIdByShortcutAction[action], () => {
+      ensurePlayerGlobalShortcuts(runtime)
+      return playerGlobalShortcutDialog(action)
+    })
 
   return {
-    globalCallShortcutHandle: openGlobalCallShortcut,
+    globalCallShortcutHandle: () => edit('globalCallShortcut', globalCallShortcutDialog),
     playerGlobalShortcutHandle: openPlayerShortcut
   }
 }

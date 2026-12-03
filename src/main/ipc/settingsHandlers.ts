@@ -10,7 +10,7 @@ import {
 } from '../platform/windowsContextMenu'
 import { rebuildMacMenusForCurrentFocus } from '../menu/macMenu'
 import { saveLibrarySettingsFromConfig } from '../librarySettingsDb'
-import { persistSettingConfig } from '../settingsPersistence'
+import { persistSettingConfig, queueSettingUpdate } from '../settingsPersistence'
 import { syncWindowScreenshotShortcut } from '../window/mainWindow'
 import mainWindow from '../window/mainWindow'
 import { CURATED_ARTIST_IMPORT_PROGRESS_ID } from '../../shared/curatedArtistProgress'
@@ -45,117 +45,108 @@ export function registerSettingsHandlers(deps: Dependencies) {
     return store.settingConfig
   })
 
-  // 串行化队列，防止快速连续调用导致 prevMode/prevContextMenu 比较不准确
-  let setSettingQueue: Promise<unknown> = Promise.resolve()
-
   ipcMain.handle('setSetting', async (_event, setting) => {
     assertLibraryMergeMutationAllowed()
-    const task = setSettingQueue
-      .catch(() => undefined)
-      .then(async () => {
-        assertLibraryMergeMutationAllowed()
-        const requestedGridMode = normalizeAnalysisGridMode(setting?.analysisGridMode)
-        const storedGridMode = normalizeAnalysisGridMode(store.settingConfig?.analysisGridMode)
-        if (
-          requestedGridMode !== storedGridMode &&
-          !isAnalysisGridModeSupported(requestedGridMode, { isDevelopment: is.dev })
-        ) {
-          // 已存 dynamic 不会被静默改回 normal，但禁止在发布启用开关关闭时新写入该模式。
-          return { blocked: true, reason: 'dynamic-grid-unavailable' }
-        }
-        const prevAutoEnabled = normalizeCloudSyncAutoEnabled(
-          store.settingConfig?.cloudSyncAutoEnabled
-        )
-        const prevAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(
-          store.settingConfig?.cloudSyncAutoIntervalMs
-        )
-        const prevContextMenu = !!store.settingConfig?.enableExplorerContextMenu
-        const prevMode = store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
-        const prevCuratedLibrarySyncEnabled =
-          store.settingConfig?.curatedLibrarySyncEnabled === true
-        const normalizedSetting = {
-          ...setting,
-          // userKey 只能由 cloudSync/config/save 校验后修改，不能被 renderer 的旧设置覆盖。
-          cloudSyncUserKey: store.settingConfig.cloudSyncUserKey,
-          analysisBpmRange: normalizeAnalysisBpmRangeId(setting?.analysisBpmRange),
-          analysisGridMode: normalizeAnalysisGridMode(setting?.analysisGridMode),
-          keyDetectorMode: normalizeKeyDetectorMode(setting?.keyDetectorMode),
-          trackAnalysisSelection: normalizeTrackReanalysisSelection(
-            setting?.trackAnalysisSelection
-          ),
-          trackReanalysisSelection: normalizeTrackReanalysisSelection(
-            setting?.trackReanalysisSelection
-          ),
-          cloudSyncAutoEnabled: normalizeCloudSyncAutoEnabled(setting?.cloudSyncAutoEnabled),
-          cloudSyncAutoIntervalMs: normalizeCloudSyncAutoIntervalMs(
-            setting?.cloudSyncAutoIntervalMs
-          ),
-          curatedLibrarySyncEnabled: setting?.curatedLibrarySyncEnabled === true
-        }
-        const nextMode = normalizedSetting.fingerprintMode === 'file' ? 'file' : 'pcm'
-        if (nextMode !== prevMode && store.databaseDir) {
-          await withFingerprintListMutation(async () => {
-            const list = await deps.loadFingerprintList(nextMode)
-            await persistSettingConfig(normalizedSetting)
-            store.settingConfig = normalizedSetting
-            store.songFingerprintList = list
-          })
-        } else {
+    return queueSettingUpdate(async () => {
+      assertLibraryMergeMutationAllowed()
+      const requestedGridMode = normalizeAnalysisGridMode(setting?.analysisGridMode)
+      const storedGridMode = normalizeAnalysisGridMode(store.settingConfig?.analysisGridMode)
+      if (
+        requestedGridMode !== storedGridMode &&
+        !isAnalysisGridModeSupported(requestedGridMode, { isDevelopment: is.dev })
+      ) {
+        // 已存 dynamic 不会被静默改回 normal，但禁止在发布启用开关关闭时新写入该模式。
+        return { blocked: true, reason: 'dynamic-grid-unavailable' }
+      }
+      const prevAutoEnabled = normalizeCloudSyncAutoEnabled(
+        store.settingConfig?.cloudSyncAutoEnabled
+      )
+      const prevAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(
+        store.settingConfig?.cloudSyncAutoIntervalMs
+      )
+      const prevContextMenu = !!store.settingConfig?.enableExplorerContextMenu
+      const prevMode = store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
+      const prevCuratedLibrarySyncEnabled = store.settingConfig?.curatedLibrarySyncEnabled === true
+      const normalizedSetting = {
+        ...setting,
+        // userKey 只能由 cloudSync/config/save 校验后修改，不能被 renderer 的旧设置覆盖。
+        cloudSyncUserKey: store.settingConfig.cloudSyncUserKey,
+        // 全局快捷键跟随主进程注册结果，普通设置保存不改变它们。
+        globalCallShortcut: store.settingConfig.globalCallShortcut,
+        playerGlobalShortcuts: store.settingConfig.playerGlobalShortcuts,
+        analysisBpmRange: normalizeAnalysisBpmRangeId(setting?.analysisBpmRange),
+        analysisGridMode: normalizeAnalysisGridMode(setting?.analysisGridMode),
+        keyDetectorMode: normalizeKeyDetectorMode(setting?.keyDetectorMode),
+        trackAnalysisSelection: normalizeTrackReanalysisSelection(setting?.trackAnalysisSelection),
+        trackReanalysisSelection: normalizeTrackReanalysisSelection(
+          setting?.trackReanalysisSelection
+        ),
+        cloudSyncAutoEnabled: normalizeCloudSyncAutoEnabled(setting?.cloudSyncAutoEnabled),
+        cloudSyncAutoIntervalMs: normalizeCloudSyncAutoIntervalMs(setting?.cloudSyncAutoIntervalMs),
+        curatedLibrarySyncEnabled: setting?.curatedLibrarySyncEnabled === true
+      }
+      const nextMode = normalizedSetting.fingerprintMode === 'file' ? 'file' : 'pcm'
+      if (nextMode !== prevMode && store.databaseDir) {
+        await withFingerprintListMutation(async () => {
+          const list = await deps.loadFingerprintList(nextMode)
           await persistSettingConfig(normalizedSetting)
           store.settingConfig = normalizedSetting
+          store.songFingerprintList = list
+        })
+      } else {
+        await persistSettingConfig(normalizedSetting)
+        store.settingConfig = normalizedSetting
+      }
+      await saveLibrarySettingsFromConfig()
+
+      try {
+        applyThemeFromSettings()
+        broadcastSystemThemeIfNeeded()
+        // 向所有窗口广播设置变更，确保主题同步
+        const allWindows = BrowserWindow.getAllWindows()
+        for (const win of allWindows) {
+          try {
+            win.webContents.send('setting-changed', normalizedSetting)
+          } catch {}
         }
-        await saveLibrarySettingsFromConfig()
+      } catch {}
 
-        try {
-          applyThemeFromSettings()
-          broadcastSystemThemeIfNeeded()
-          // 向所有窗口广播设置变更，确保主题同步
-          const allWindows = BrowserWindow.getAllWindows()
-          for (const win of allWindows) {
-            try {
-              win.webContents.send('setting-changed', normalizedSetting)
-            } catch {}
-          }
-        } catch {}
+      syncWindowScreenshotShortcut()
 
-        syncWindowScreenshotShortcut()
+      if (process.platform === 'darwin') {
+        rebuildMacMenusForCurrentFocus()
+      }
 
-        if (process.platform === 'darwin') {
-          rebuildMacMenusForCurrentFocus()
+      if (process.platform === 'win32') {
+        const nextContextMenu = !!store.settingConfig?.enableExplorerContextMenu
+        if (nextContextMenu) {
+          await ensureWindowsContextMenuIfNeeded()
+        } else if (prevContextMenu) {
+          await removeWindowsContextMenu()
+          await clearWindowsContextMenuSignature()
         }
+      }
 
-        if (process.platform === 'win32') {
-          const nextContextMenu = !!store.settingConfig?.enableExplorerContextMenu
-          if (nextContextMenu) {
-            await ensureWindowsContextMenuIfNeeded()
-          } else if (prevContextMenu) {
-            await removeWindowsContextMenu()
-            await clearWindowsContextMenuSignature()
-          }
-        }
+      const nextAutoEnabled = normalizeCloudSyncAutoEnabled(
+        store.settingConfig?.cloudSyncAutoEnabled
+      )
+      const nextAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(
+        store.settingConfig?.cloudSyncAutoIntervalMs
+      )
+      if (nextAutoEnabled !== prevAutoEnabled || nextAutoIntervalMs !== prevAutoIntervalMs) {
+        restartCloudSyncScheduler({
+          immediate: nextAutoEnabled && !prevAutoEnabled
+        })
+      }
 
-        const nextAutoEnabled = normalizeCloudSyncAutoEnabled(
-          store.settingConfig?.cloudSyncAutoEnabled
-        )
-        const nextAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(
-          store.settingConfig?.cloudSyncAutoIntervalMs
-        )
-        if (nextAutoEnabled !== prevAutoEnabled || nextAutoIntervalMs !== prevAutoIntervalMs) {
-          restartCloudSyncScheduler({
-            immediate: nextAutoEnabled && !prevAutoEnabled
-          })
+      if (normalizedSetting.curatedLibrarySyncEnabled !== prevCuratedLibrarySyncEnabled) {
+        syncCuratedLibraryLiveSync()
+        restartCloudSyncScheduler({ immediate: false })
+        if (normalizedSetting.curatedLibrarySyncEnabled) {
+          void runCuratedLibrarySyncTick()
         }
-
-        if (normalizedSetting.curatedLibrarySyncEnabled !== prevCuratedLibrarySyncEnabled) {
-          syncCuratedLibraryLiveSync()
-          restartCloudSyncScheduler({ immediate: false })
-          if (normalizedSetting.curatedLibrarySyncEnabled) {
-            void runCuratedLibrarySyncTick()
-          }
-        }
-      })
-    setSettingQueue = task.catch(() => undefined)
-    return task
+      }
+    })
   })
 
   ipcMain.handle('curatedArtists:get', () => {

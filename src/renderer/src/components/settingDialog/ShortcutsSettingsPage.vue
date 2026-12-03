@@ -12,11 +12,8 @@ import SettingRow from './SettingRow.vue'
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
-const { runtime, setSetting } = ctx
-const { globalCallShortcutHandle, playerGlobalShortcutHandle } = useShortcutDialogs(
-  runtime,
-  setSetting
-)
+const { runtime } = ctx
+const { globalCallShortcutHandle, playerGlobalShortcutHandle } = useShortcutDialogs(runtime)
 
 const seekPercentModifierDisplay = computed(() => {
   const formatted = formatSeekPercentModifierSettingValue(

@@ -1,78 +1,45 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
 import { shortcutMainKey, shortcutModifiers } from '@renderer/utils/shortcutKeyboardEvent'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
-import utils from '../utils/utils'
-import { ref, onUnmounted, onMounted } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
-import confirmDialog from '@renderer/components/confirmDialog'
-import { useShortcutDialogFocus } from '@renderer/composables/useShortcutDialogFocus'
-import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useShortcutDialogControls } from '@renderer/composables/useShortcutDialogControls'
+import type { ShortcutChangeResult } from '@shared/playerGlobalShortcuts'
+
+const props = defineProps<{ confirmCallback: () => void; cancelCallback: () => void }>()
 const uuid = uuidV4()
-const props = defineProps({
-  confirmCallback: {
-    type: Function,
-    required: true
-  },
-  cancelCallback: {
-    type: Function,
-    required: true
-  }
-})
 const runtime = useRuntimeStore()
 const shortcutValue = ref(runtime.setting.globalCallShortcut)
 
-const { dialog: shortcutDialog, cycleButtons } = useShortcutDialogFocus()
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
-
-const confirm = async () => {
-  if (shortcutValue.value !== runtime.setting.globalCallShortcut) {
-    const result = await window.electron.ipcRenderer.invoke(
+const {
+  dialog: shortcutDialog,
+  dialogVisible,
+  locked,
+  saving,
+  confirm,
+  cancel,
+  handleKeyDown
+} = useShortcutDialogControls({
+  scope: uuid,
+  onConfirm: props.confirmCallback,
+  onCancel: props.cancelCallback,
+  capture(event) {
+    const key = shortcutMainKey(event)
+    if (!key) return
+    event.preventDefault()
+    shortcutValue.value = [...shortcutModifiers(event, runtime.setting.platform), key].join('+')
+  },
+  async submit() {
+    const accelerator = shortcutValue.value
+    const result: ShortcutChangeResult = await window.electron.ipcRenderer.invoke(
       'changeGlobalShortcut',
-      shortcutValue.value
+      accelerator
     )
-    if (result) {
-      runtime.setting.globalCallShortcut = shortcutValue.value
-    } else {
-      await confirmDialog({
-        title: t('common.error'),
-        innerWidth: 350,
-        innerHeight: 200,
-        content: [t('shortcuts.shortcutSetFailed'), t('shortcuts.tryOtherCombinations')],
-        confirmShow: false
-      })
-      shortcutDialog.value?.focus()
-      return
-    }
+    if (result.success) runtime.setting.globalCallShortcut = accelerator
+    return result
   }
-  closeWithAnimation(() => props.confirmCallback())
-}
-
-const cancel = () => {
-  closeWithAnimation(() => props.cancelCallback())
-}
-function handleKeyDown(event: KeyboardEvent) {
-  const key = shortcutMainKey(event)
-  if (!key) return
-  event.preventDefault()
-  shortcutValue.value = [...shortcutModifiers(event, runtime.setting.platform), key].join('+')
-}
-
-onMounted(() => {
-  hotkeys('Enter', uuid, () => {
-    confirm()
-    return false
-  })
-  hotkeys('Esc', uuid, () => {
-    cancel()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
 })
 </script>
 <template>
@@ -87,7 +54,7 @@ onUnmounted(() => {
       :inert="runtime.confirmShow"
       :aria-labelledby="uuid"
       tabindex="-1"
-      @keydown.tab.stop.prevent="cycleButtons"
+      :aria-busy="saving"
       @keydown="handleKeyDown"
     >
       <div :id="uuid" class="dialog-title dialog-header">
@@ -98,7 +65,9 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         action-shortcut="Enter"
-        :action-label="t('common.save')"
+        :action-label="t(saving ? 'shortcuts.shortcutSaving' : 'common.save')"
+        :action-disabled="locked"
+        :cancel-disabled="locked"
         @confirm="confirm"
         @cancel="cancel"
       />

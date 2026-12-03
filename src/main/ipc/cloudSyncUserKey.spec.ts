@@ -27,7 +27,10 @@ vi.mock('electron', () => ({
 }))
 vi.mock('@electron-toolkit/utils', () => ({ is: mocks.is }))
 vi.mock('../store', () => ({ default: mocks.store }))
-vi.mock('../settingsPersistence', () => ({ persistSettingConfig: mocks.persist }))
+vi.mock('../settingsPersistence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../settingsPersistence')>()),
+  persistSettingConfig: mocks.persist
+}))
 vi.mock('../setLibrarySync/state', () => ({
   isSetLibrarySyncEnabled: () => mocks.setSyncEnabled
 }))
@@ -88,6 +91,8 @@ import '../cloudSync'
 import { registerSettingsHandlers } from './settingsHandlers'
 import { DEV_DEFAULT_CLOUD_SYNC_USER_KEY } from '../../shared/cloudSyncDevUserKey'
 import { enqueueCloudWork } from '../curatedLibrarySync/queue'
+import { queueSettingUpdate } from '../settingsPersistence'
+import { DEFAULT_PLAYER_GLOBAL_SHORTCUTS } from '../../shared/playerGlobalShortcuts'
 
 const invoke = async (channel: string, payload?: unknown) => {
   const handler = mocks.handlers.get(channel)
@@ -262,6 +267,37 @@ describe('cloud sync userKey lifecycle', () => {
     expect(mocks.store.settingConfig.cloudSyncUserKey).toBe(oldKey)
     await invoke('setSetting', { curatedLibrarySyncEnabled: false })
     expect(mocks.store.settingConfig.cloudSyncUserKey).toBe(oldKey)
+  })
+
+  it('waits for the shortcut update and preserves it when another settings window saves old values', async () => {
+    const stale = {
+      ...mocks.store.settingConfig,
+      globalCallShortcut: 'Ctrl+Alt+F',
+      playerGlobalShortcuts: { ...DEFAULT_PLAYER_GLOBAL_SHORTCUTS }
+    }
+    let release!: () => void
+    const change = queueSettingUpdate(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      mocks.store.settingConfig.globalCallShortcut = 'Ctrl+Alt+B'
+      mocks.store.settingConfig.playerGlobalShortcuts = {
+        ...DEFAULT_PLAYER_GLOBAL_SHORTCUTS,
+        nextSong: 'Ctrl+Alt+N'
+      }
+    })
+    const save = invoke('setSetting', { ...stale, language: 'en-US' })
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    expect(mocks.persist).not.toHaveBeenCalled()
+    release()
+    await Promise.all([change, save])
+    expect(mocks.persist).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        language: 'en-US',
+        globalCallShortcut: 'Ctrl+Alt+B',
+        playerGlobalShortcuts: expect.objectContaining({ nextSong: 'Ctrl+Alt+N' })
+      })
+    )
   })
 
   it('密钥校验失败时保留原密钥与对齐状态', async () => {

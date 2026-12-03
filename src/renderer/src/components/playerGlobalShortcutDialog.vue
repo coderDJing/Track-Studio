@@ -1,21 +1,18 @@
 <script setup lang="ts">
 import { shortcutMainKey, shortcutModifiers } from '@renderer/utils/shortcutKeyboardEvent'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
-import utils from '../utils/utils'
-import { ref, onUnmounted, onMounted, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
-import confirmDialog from '@renderer/components/confirmDialog'
 import type { PlayerGlobalShortcutAction } from 'src/types/globals'
 import {
   formatSeekPercentModifierSettingValue,
   parseSeekPercentModifierInput,
-  sanitizePlayerGlobalShortcuts
+  sanitizePlayerGlobalShortcuts,
+  type ShortcutChangeResult
 } from '@shared/playerGlobalShortcuts'
-import { useShortcutDialogFocus } from '@renderer/composables/useShortcutDialogFocus'
-import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useShortcutDialogControls } from '@renderer/composables/useShortcutDialogControls'
 
 const props = withDefaults(
   defineProps<{
@@ -30,17 +27,15 @@ const props = withDefaults(
 )
 
 const runtime = useRuntimeStore()
-runtime.setting.playerGlobalShortcuts = sanitizePlayerGlobalShortcuts(
-  runtime.setting.playerGlobalShortcuts
-)
+const initialShortcuts = sanitizePlayerGlobalShortcuts(runtime.setting.playerGlobalShortcuts)
 
 const uuid = uuidV4()
 const isModifierMode = props.mode === 'seekPercentModifier'
 const shortcutValue = ref(
   isModifierMode
-    ? runtime.setting.playerGlobalShortcuts.seekPercentModifier || ''
+    ? initialShortcuts.seekPercentModifier
     : props.actionKey
-      ? runtime.setting.playerGlobalShortcuts[props.actionKey]
+      ? initialShortcuts[props.actionKey]
       : ''
 )
 
@@ -70,86 +65,28 @@ const previewExampleText = computed(() => {
   return t('shortcuts.seekPercentModifierPreviewExample', { modifier: parsed.modifier })
 })
 
-const { dialog: shortcutDialog, cycleButtons } = useShortcutDialogFocus()
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
-
-const showShortcutError = async (content: string[]) => {
-  await confirmDialog({
-    title: t('common.error'),
-    innerWidth: 350,
-    innerHeight: 220,
-    content,
-    confirmShow: false
-  })
-  shortcutDialog.value?.focus()
-}
-
-const confirmActionShortcut = async () => {
-  const actionKey = props.actionKey
-  if (!actionKey) return
-  const current = runtime.setting.playerGlobalShortcuts?.[actionKey] || ''
-  if (shortcutValue.value === current) {
-    closeWithAnimation(() => props.confirmCallback())
-    return
-  }
-  const result = await window.electron.ipcRenderer.invoke('playerGlobalShortcut:update', {
-    action: actionKey,
-    accelerator: shortcutValue.value
-  })
-  if (result?.success) {
-    runtime.setting.playerGlobalShortcuts[actionKey] = shortcutValue.value
-    closeWithAnimation(() => props.confirmCallback())
-    return
-  }
-  await showShortcutError([t('shortcuts.shortcutSetFailed'), t('shortcuts.tryOtherCombinations')])
-}
-
-const confirmSeekPercentModifier = async () => {
-  const parsed = parseSeekPercentModifierInput(shortcutValue.value)
-  if (!parsed.ok) {
-    await showShortcutError([t('shortcuts.seekPercentModifierInvalid')])
-    return
-  }
-  const current = runtime.setting.playerGlobalShortcuts.seekPercentModifier || ''
-  if (parsed.modifier === current) {
-    closeWithAnimation(() => props.confirmCallback())
-    return
-  }
-  const result = await window.electron.ipcRenderer.invoke(
-    'playerGlobalShortcut:updateSeekPercentModifier',
-    {
-      modifier: parsed.modifier
-    }
-  )
-  if (result?.success) {
-    runtime.setting.playerGlobalShortcuts.seekPercentModifier = parsed.modifier
-    closeWithAnimation(() => props.confirmCallback())
-    return
-  }
-  if (result?.reason === 'invalid') {
-    await showShortcutError([t('shortcuts.seekPercentModifierInvalid')])
-    return
-  }
-  const conflictLines = [t('shortcuts.shortcutSetFailed')]
-  if (result?.accelerator) {
-    conflictLines.push(
-      t('shortcuts.shortcutConflictKey', { accelerator: String(result.accelerator) })
-    )
-  }
-  conflictLines.push(t('shortcuts.tryOtherCombinations'))
-  await showShortcutError(conflictLines)
-}
-
-const confirm = async () => {
+async function submit(): Promise<ShortcutChangeResult> {
   if (isModifierMode) {
-    await confirmSeekPercentModifier()
-    return
+    const parsed = parseSeekPercentModifierInput(shortcutValue.value)
+    if (!parsed.ok) return { success: false, reason: 'invalid' }
+    const result: ShortcutChangeResult = await window.electron.ipcRenderer.invoke(
+      'playerGlobalShortcut:updateSeekPercentModifier',
+      { modifier: parsed.modifier }
+    )
+    if (result.success) {
+      runtime.setting.playerGlobalShortcuts.seekPercentModifier = parsed.modifier
+    }
+    return result
   }
-  await confirmActionShortcut()
-}
-
-const cancel = () => {
-  closeWithAnimation(() => props.cancelCallback())
+  const action = props.actionKey
+  const accelerator = shortcutValue.value
+  if (!action) return { success: false, reason: 'invalid' }
+  const result: ShortcutChangeResult = await window.electron.ipcRenderer.invoke(
+    'playerGlobalShortcut:update',
+    { action, accelerator }
+  )
+  if (result.success) runtime.setting.playerGlobalShortcuts[action] = accelerator
+  return result
 }
 
 const normalizeKey = (event: KeyboardEvent): string | null => {
@@ -168,17 +105,14 @@ const normalizeKey = (event: KeyboardEvent): string | null => {
 
 let beforeShift: string | null = null
 const handleModifierKeyDown = (event: KeyboardEvent) => {
-  if (event.key === 'Tab') {
-    if (event.shiftKey && beforeShift !== null) shortcutValue.value = beforeShift
-    return
-  }
-  if (event.key === 'Enter' || event.key === 'Escape') return
-  if (event.key === 'Shift' && !event.repeat) beforeShift = shortcutValue.value
-  event.preventDefault()
   if (event.key === 'Backspace' || event.key === 'Delete') {
+    event.preventDefault()
     shortcutValue.value = ''
     return
   }
+  if (!['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return
+  if (event.key === 'Shift') beforeShift = shortcutValue.value
+  event.preventDefault()
   const modifiers = shortcutModifiers(event, runtime.setting.platform)
   if (modifiers.length === 0) return
   const raw = modifiers.join('+')
@@ -190,7 +124,7 @@ function clearReleasedShift(event: KeyboardEvent) {
   if (event.key === 'Shift') beforeShift = null
 }
 
-function handleKeyDown(event: KeyboardEvent) {
+function captureShortcut(event: KeyboardEvent) {
   if (
     event.key === ' ' &&
     event.target instanceof HTMLButtonElement &&
@@ -218,20 +152,24 @@ function handleKeyDown(event: KeyboardEvent) {
   shortcutValue.value = modifiers.join('+')
 }
 
-onMounted(() => {
-  hotkeys('Enter', uuid, () => {
-    void confirm()
-    return false
-  })
-  hotkeys('Esc', uuid, () => {
-    cancel()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
+const {
+  dialog: shortcutDialog,
+  dialogVisible,
+  locked,
+  saving,
+  confirm,
+  cancel,
+  handleKeyDown
+} = useShortcutDialogControls({
+  scope: uuid,
+  modifierMode: isModifierMode,
+  submit,
+  onConfirm: props.confirmCallback,
+  onCancel: props.cancelCallback,
+  capture: captureShortcut,
+  beforeTab(event) {
+    if (isModifierMode && event.shiftKey && beforeShift !== null) shortcutValue.value = beforeShift
+  }
 })
 </script>
 
@@ -252,7 +190,7 @@ onUnmounted(() => {
       :inert="runtime.confirmShow"
       :aria-labelledby="uuid"
       tabindex="-1"
-      @keydown.tab.stop.prevent="cycleButtons"
+      :aria-busy="saving"
       @keydown="handleKeyDown"
       @keyup="clearReleasedShift"
     >
@@ -272,7 +210,9 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         action-shortcut="Enter"
-        :action-label="t('common.save')"
+        :action-label="t(saving ? 'shortcuts.shortcutSaving' : 'common.save')"
+        :action-disabled="locked"
+        :cancel-disabled="locked"
         @confirm="confirm"
         @cancel="cancel"
       />

@@ -18,8 +18,15 @@ export const PLAYER_GLOBAL_SHORTCUT_ACTIONS: PlayerGlobalShortcutAction[] = [
 ]
 
 export type PlayerGlobalShortcutIpcPayload =
-  | { action: PlayerGlobalShortcutAction }
-  | { action: 'seekPercent'; percent: number }
+  { action: PlayerGlobalShortcutAction } | { action: 'seekPercent'; percent: number }
+
+export type ShortcutRegistrationFailure = {
+  success: false
+  reason: 'invalid' | 'conflict' | 'unavailable' | 'save'
+  accelerator?: string
+}
+
+export type ShortcutChangeResult = { success: true } | ShortcutRegistrationFailure
 
 export type PlayerGlobalSeekPercentBinding = {
   key: string
