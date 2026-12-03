@@ -1,5 +1,5 @@
 import { bindWaveformSeek } from '@renderer/utils/bindWaveformSeek'
-import { onMounted, onUnmounted, watch, type Ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import type { CompactVisualWaveformData } from '@shared/compactVisualWaveform'
 import type { MiniPlayerPioneerPreviewWaveform } from '@shared/miniPlayerWindow'
 import { drawPlayerCompactVisualWaveform } from '@renderer/pages/modules/songPlayer/playerCompactVisualWaveformRenderer'
@@ -56,6 +56,7 @@ export function useMiniPlayerRemoteWaveform(params: {
   target: () => string
   onSeekPercent: (percent: number, target: string) => void
 }) {
+  const seekPreviewRatio = ref<number | null>(null)
   const baseCanvas = document.createElement('canvas')
   const progressCanvas = document.createElement('canvas')
   const progressWrapper = document.createElement('div')
@@ -254,10 +255,10 @@ export function useMiniPlayerRemoteWaveform(params: {
     if (!container || mounted) return
     container.prepend(canvasContainer)
     detachSeek = bindWaveformSeek(interactionLayer, {
-      target: params.target,
+      target: () => (params.durationSeconds.value > 0 ? params.target() : ''),
       commit: params.onSeekPercent,
       preview: (ratio) => {
-        container.style.setProperty('--seek-preview-width', `${(ratio ?? 0) * 100}%`)
+        seekPreviewRatio.value = ratio
       }
     })
     resizeObserver = new ResizeObserver(() => drawWaveform())
@@ -300,9 +301,7 @@ export function useMiniPlayerRemoteWaveform(params: {
   onMounted(mountCanvas)
   onUnmounted(unmountCanvas)
 
-  return {
-    drawWaveform
-  }
+  return { seekPreviewRatio }
 }
 
 export const miniPlayerWaveformHeight = WAVEFORM_HEIGHT

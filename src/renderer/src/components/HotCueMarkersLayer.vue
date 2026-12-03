@@ -108,7 +108,8 @@ const visibleMarkers = computed(() => {
       :class="[
         props.anchor === 'bottom' ? 'hotcue-marker--bottom' : 'hotcue-marker--top',
         props.size === 'tiny' ? 'is-tiny' : props.size === 'compact' ? 'is-compact' : '',
-        marker.source === 'rekordbox' ? 'is-rekordbox' : ''
+        marker.source === 'rekordbox' ? 'is-rekordbox' : '',
+        { 'is-clickable': props.clickable }
       ]"
       :style="{
         left: marker.left,
@@ -122,6 +123,7 @@ const visibleMarkers = computed(() => {
         class="hotcue-marker__label"
         :class="{ 'is-clickable': props.clickable, 'is-loop': marker.isLoop }"
         :type="props.clickable ? 'button' : undefined"
+        :aria-label="props.clickable ? marker.title : undefined"
         @pointerdown.stop
         @click.stop="
           props.clickable && emit('marker-click', { slot: marker.slot, sec: marker.sec })
@@ -142,6 +144,10 @@ const visibleMarkers = computed(() => {
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 4;
+}
+
+.hotcue-marker.is-clickable {
+  z-index: var(--waveform-hotcue-button-layer, 4);
 }
 
 .hotcue-marker__label {

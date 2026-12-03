@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type { PlaybackRangePercentRange } from '@shared/playbackRange'
 
 interface Props {
@@ -20,12 +20,19 @@ const emit = defineEmits<{
   (e: 'dragEnd'): void
 }>()
 
-const isDraggingStart = ref(false)
-const isDraggingEnd = ref(false)
-const dragStartX = ref(0)
-const startPercentAtDragStart = ref(0)
-const endPercentAtDragStart = ref(0)
+type Handle = 'start' | 'end'
+const drag = shallowRef<{
+  handle: Handle
+  element: HTMLElement
+  pointerId: number
+  startX: number
+  startPercent: number
+  lastPercent: number
+} | null>(null)
 
+const canDrag = computed(
+  () => props.enablePlaybackRange && props.waveformShow && !props.locked && props.containerWidth > 0
+)
 const startHandleLeftPercent = computed(() => props.modelValueStart)
 const endHandleLeftPercent = computed(() => props.modelValueEnd)
 const normalizePercent = (value: unknown) => {
@@ -47,64 +54,62 @@ const lockedDisplayRanges = computed(() => {
 })
 const useLockedDisplayRanges = computed(() => props.locked && lockedDisplayRanges.value.length > 0)
 
-const handleGlobalMouseMove = (event: MouseEvent) => {
-  if ((!isDraggingStart.value && !isDraggingEnd.value) || props.containerWidth <= 0) return
-  const currentX = event.clientX
-  const deltaX = currentX - dragStartX.value
-  const deltaPercent = (deltaX / props.containerWidth) * 100
-
-  if (isDraggingStart.value) {
-    let newStartPercent = startPercentAtDragStart.value + deltaPercent
-    newStartPercent = Math.max(0, newStartPercent)
-    // 确保开始不超过结束 - 1% (或一个很小的间隔)
-    newStartPercent = Math.min(props.modelValueEnd - 0.1, newStartPercent)
-    emit('update:modelValueStart', newStartPercent)
-  } else if (isDraggingEnd.value) {
-    let newEndPercent = endPercentAtDragStart.value + deltaPercent
-    // 确保结束不小于开始 + 0.1%
-    newEndPercent = Math.max(props.modelValueStart + 0.1, newEndPercent)
-    newEndPercent = Math.min(100, newEndPercent)
-    emit('update:modelValueEnd', newEndPercent)
+const endDrag = () => {
+  const current = drag.value
+  if (!current) return
+  drag.value = null
+  window.removeEventListener('blur', endDrag)
+  if (current.element.hasPointerCapture(current.pointerId)) {
+    current.element.releasePointerCapture(current.pointerId)
   }
+  if (current.lastPercent !== current.startPercent) emit('dragEnd')
 }
 
-const handleGlobalMouseUp = () => {
-  if (isDraggingStart.value || isDraggingEnd.value) {
-    isDraggingStart.value = false
-    isDraggingEnd.value = false
-    window.removeEventListener('mousemove', handleGlobalMouseMove)
-    window.removeEventListener('mouseup', handleGlobalMouseUp)
-    emit('dragEnd')
-  }
-}
-
-const handleMouseDown = (event: MouseEvent, handleType: 'start' | 'end') => {
-  if (props.locked) return
+const handlePointerDown = (event: PointerEvent, handle: Handle) => {
+  if (!canDrag.value || drag.value || !event.isPrimary || event.button !== 0) return
+  const element = event.currentTarget
+  if (!(element instanceof HTMLElement)) return
   event.preventDefault()
-  event.stopPropagation()
-  if (props.containerWidth <= 0) {
-    console.error('[PlaybackHandles] Container width is 0 or less, cannot start drag.')
+  element.setPointerCapture(event.pointerId)
+  const percent = handle === 'start' ? props.modelValueStart : props.modelValueEnd
+  drag.value = {
+    handle,
+    element,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startPercent: percent,
+    lastPercent: percent
+  }
+  window.addEventListener('blur', endDrag)
+}
+
+const handlePointerMove = (event: PointerEvent) => {
+  const current = drag.value
+  if (!current || event.pointerId !== current.pointerId) return
+  if (!(event.buttons & 1) || !canDrag.value) {
+    endDrag()
     return
   }
-
-  dragStartX.value = event.clientX
-  startPercentAtDragStart.value = props.modelValueStart
-  endPercentAtDragStart.value = props.modelValueEnd
-
-  if (handleType === 'start') {
-    isDraggingStart.value = true
-  } else {
-    isDraggingEnd.value = true
-  }
-
-  window.addEventListener('mousemove', handleGlobalMouseMove)
-  window.addEventListener('mouseup', handleGlobalMouseUp)
+  const delta = ((event.clientX - current.startX) / props.containerWidth) * 100
+  const limit = current.handle === 'start' ? props.modelValueEnd - 0.1 : props.modelValueStart + 0.1
+  const target = current.startPercent + delta
+  const percent = normalizePercent(
+    current.handle === 'start' ? Math.min(target, limit) : Math.max(target, limit)
+  )
+  if (percent === current.lastPercent) return
+  current.lastPercent = percent
+  if (current.handle === 'start') emit('update:modelValueStart', percent)
+  else emit('update:modelValueEnd', percent)
 }
 
-onUnmounted(() => {
-  window.removeEventListener('mousemove', handleGlobalMouseMove)
-  window.removeEventListener('mouseup', handleGlobalMouseUp)
+const handlePointerEnd = (event: PointerEvent) => {
+  if (drag.value?.pointerId === event.pointerId) endDrag()
+}
+
+watch(canDrag, (enabled) => {
+  if (!enabled) endDrag()
 })
+onBeforeUnmount(endDrag)
 </script>
 
 <template>
@@ -135,20 +140,28 @@ onUnmounted(() => {
     <div
       v-show="waveformShow && enablePlaybackRange"
       class="manual-handle start-handle"
-      :class="{ dragging: isDraggingStart, 'is-locked': locked }"
+      :class="{ dragging: drag?.handle === 'start', 'is-locked': locked }"
       :style="{ left: startHandleLeftPercent + '%' }"
       :aria-disabled="locked"
-      @mousedown="(event) => handleMouseDown(event, 'start')"
+      @pointerdown.stop="handlePointerDown($event, 'start')"
+      @pointermove="handlePointerMove"
+      @pointerup="handlePointerEnd"
+      @pointercancel="handlePointerEnd"
+      @lostpointercapture="handlePointerEnd"
     >
       <span class="handle-line"></span>
     </div>
     <div
       v-show="waveformShow && enablePlaybackRange"
       class="manual-handle end-handle"
-      :class="{ dragging: isDraggingEnd, 'is-locked': locked }"
+      :class="{ dragging: drag?.handle === 'end', 'is-locked': locked }"
       :style="{ left: endHandleLeftPercent + '%' }"
       :aria-disabled="locked"
-      @mousedown="(event) => handleMouseDown(event, 'end')"
+      @pointerdown.stop="handlePointerDown($event, 'end')"
+      @pointermove="handlePointerMove"
+      @pointerup="handlePointerEnd"
+      @pointercancel="handlePointerEnd"
+      @lostpointercapture="handlePointerEnd"
     >
       <span class="handle-line"></span>
     </div>
@@ -164,6 +177,7 @@ onUnmounted(() => {
   width: 20px;
   transform: translateX(-50%);
   cursor: ew-resize;
+  touch-action: none;
   z-index: 12;
   transition: opacity 0.15s ease;
 }

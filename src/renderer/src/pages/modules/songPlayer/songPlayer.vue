@@ -964,6 +964,7 @@ watch(
 }
 
 #waveform {
+  --waveform-hotcue-button-layer: 13;
   position: relative;
   flex: 0 0 40px;
   width: 100%;

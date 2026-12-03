@@ -472,7 +472,7 @@ const playAtSeconds = (seconds: number) => {
     sendCommand({ type: 'playAtSeconds', seconds, target: playbackTarget.value })
 }
 
-useMiniPlayerRemoteWaveform({
+const { seekPreviewRatio } = useMiniPlayerRemoteWaveform({
   waveformEl: waveform,
   compactVisualWaveform,
   pioneerPreviewWaveform,
@@ -711,6 +711,12 @@ onUnmounted(() => {
         <div id="waveform" ref="waveform" class="canNotDrag" tabindex="0">
           <div id="time">{{ timeText }}</div>
           <div id="duration">{{ durationText }}</div>
+          <span
+            v-if="seekPreviewRatio !== null"
+            class="mini-player__seek-preview"
+            :style="{ '--seek-position': `${seekPreviewRatio * 100}%` }"
+            aria-hidden="true"
+          ></span>
           <MemoryCueMarkersLayer
             :memory-cues="song?.memoryCues || []"
             :visible-duration-sec="durationSeconds"

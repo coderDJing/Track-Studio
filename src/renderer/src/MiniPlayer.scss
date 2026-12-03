@@ -170,6 +170,7 @@
 }
 
 #waveform {
+  --waveform-hotcue-button-layer: 13;
   position: relative;
   flex: 0 0 40px;
   width: 100%;
@@ -177,6 +178,15 @@
   min-height: 40px;
   background: var(--waveform-bg);
   overflow: hidden;
+}
+
+.mini-player__seek-preview {
+  position: absolute;
+  inset-block: 0;
+  left: clamp(0px, var(--seek-position), calc(100% - 2px));
+  border-left: 2px dashed var(--waveform-playhead-needle);
+  pointer-events: none;
+  z-index: 10;
 }
 
 #waveform:focus {
@@ -190,9 +200,10 @@
   top: 50%;
   transform: translateY(-50%);
   font-size: 11px;
-  background: rgba(0, 0, 0, 0.75);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
   padding: 2px;
-  color: #ddd;
+  color: var(--text);
+  pointer-events: none;
 }
 
 #time {

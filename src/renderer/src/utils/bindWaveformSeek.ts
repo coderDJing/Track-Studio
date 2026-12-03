@@ -1,3 +1,5 @@
+import { watch } from 'vue'
+
 type WaveformSeekOptions = {
   target: () => string
   commit: (ratio: number, target: string) => void
@@ -13,6 +15,14 @@ export function bindWaveformSeek(layer: HTMLElement, options: WaveformSeekOption
       ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
       : null
   }
+  const reset = () => {
+    const previous = drag
+    drag = null
+    if (previous && layer.hasPointerCapture(previous.pointerId)) {
+      layer.releasePointerCapture(previous.pointerId)
+    }
+    options.preview(null)
+  }
   const down = (event: PointerEvent) => {
     if (drag || event.button !== 0 || !event.isPrimary) return
     const target = options.target()
@@ -25,15 +35,18 @@ export function bindWaveformSeek(layer: HTMLElement, options: WaveformSeekOption
   }
   const move = (event: PointerEvent) => {
     if (!event.isPrimary || (drag && drag.pointerId !== event.pointerId)) return
-    options.preview(ratioAt(event))
+    const target = options.target()
+    if (drag && (!(event.buttons & 1) || target !== drag.target)) {
+      reset()
+      return
+    }
+    options.preview(target ? ratioAt(event) : null)
     if (drag) options.deferPreload?.(false)
   }
   const end = (event: PointerEvent) => {
     if (!drag || drag.pointerId !== event.pointerId) return
     const { target } = drag
-    drag = null
-    if (layer.hasPointerCapture(event.pointerId)) layer.releasePointerCapture(event.pointerId)
-    options.preview(null)
+    reset()
     if (event.type !== 'pointerup' || options.target() !== target) return
     const ratio = ratioAt(event)
     if (ratio !== null) options.commit(ratio, target)
@@ -41,6 +54,9 @@ export function bindWaveformSeek(layer: HTMLElement, options: WaveformSeekOption
   const leave = () => {
     if (!drag) options.preview(null)
   }
+  const view = layer.ownerDocument.defaultView
+  const stopWatchingTarget = watch(options.target, reset, { flush: 'sync' })
+  view?.addEventListener('blur', reset)
   layer.addEventListener('pointerdown', down)
   layer.addEventListener('pointermove', move)
   layer.addEventListener('pointerup', end)
@@ -54,7 +70,8 @@ export function bindWaveformSeek(layer: HTMLElement, options: WaveformSeekOption
     layer.removeEventListener('pointercancel', end)
     layer.removeEventListener('lostpointercapture', end)
     layer.removeEventListener('pointerleave', leave)
-    if (drag && layer.hasPointerCapture(drag.pointerId)) layer.releasePointerCapture(drag.pointerId)
-    drag = null
+    view?.removeEventListener('blur', reset)
+    stopWatchingTarget()
+    reset()
   }
 }
