@@ -1,4 +1,5 @@
 import fs from 'fs-extra'
+import { createHash } from 'node:crypto'
 import { powerMonitor } from 'electron'
 import store from '../store'
 import mainWindow from '../window/mainWindow'
@@ -12,7 +13,8 @@ import {
 import {
   mergeSetSnapshots,
   sameSetValue,
-  type SetSyncResolution,
+  stableSetJson,
+  type SetSyncDecision,
   type SetSyncStatus
 } from '../../shared/setLibrarySync'
 import { assertSetDiskUnchanged, scanSetLibrary, setLocalGuard, type SetLocalScan } from './scan'
@@ -37,6 +39,7 @@ const idle = (): SetSyncStatus => ({
   result: 'idle',
   error: '',
   conflicts: [],
+  conflictToken: null,
   lastSuccessAt: 0
 })
 let status = idle()
@@ -76,7 +79,7 @@ const cacheCurrent = (): boolean => {
 }
 
 export function enqueueSetLibrarySync(
-  resolution?: SetSyncResolution,
+  decision?: SetSyncDecision,
   automatic = false
 ): Promise<SetSyncStatus> {
   if (flight) return flight
@@ -139,10 +142,23 @@ export function enqueueSetLibrarySync(
       if (cloud.revision < base.revision) throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
       for (let attempt = 0; attempt < 4; attempt++) {
         assertContext()
-        const merged = mergeSetSnapshots(base, scan.snapshot, cloud, resolution)
-        if (merged.conflicts.length && !resolution) {
-          update({ result: 'conflicts', conflicts: merged.conflicts })
-          return status
+        let merged = mergeSetSnapshots(base, scan.snapshot, cloud)
+        if (merged.conflicts.length) {
+          const conflictToken = createHash('sha256')
+            .update(stableSetJson({ library, key, base, local: scan.snapshot, cloud }))
+            .digest('hex')
+          if (decision?.conflictToken !== conflictToken) {
+            update({
+              result: 'conflicts',
+              conflicts: merged.conflicts,
+              conflictToken,
+              error: decision ? 'SET_SYNC_CONFLICTS_CHANGED' : ''
+            })
+            return status
+          }
+          if (decision.resolution === 'local') {
+            merged = mergeSetSnapshots(base, scan.snapshot, cloud, 'local')
+          }
         }
         const target = parseSetSnapshot(merged.snapshot)
         const content = (s: typeof target) => ({ nodes: s.nodes, items: s.items })
@@ -228,6 +244,7 @@ export function enqueueSetLibrarySync(
     result: 'idle',
     error: '',
     conflicts: [],
+    conflictToken: null,
     done: 0,
     total: 0
   })

@@ -298,6 +298,8 @@
         "LOCAL_CHANGED": "Local content changed during sync. The next check will retry.",
         "BUSY_TRACK": "A related track is playing or being analyzed. Sync will retry.",
         "BUSY_LIBRARY": "The library is busy. Sync will retry.",
+        "CONFLICTS_CHANGED": "Sync conflicts changed. Review the list and confirm again.",
+        "RECOVERY": "SET folder recovery is blocked. The recovery record and existing files were kept.",
         "CLOUD_HISTORY_CHANGED": "Cloud sync history changed. Sync stopped and local data was preserved.",
         "SERVER_UPGRADE": "The server needs an update to support SET library sync.",
         "FAILED": "Sync did not complete. Check your connection and retry."

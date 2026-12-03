@@ -2,52 +2,105 @@ import fs from 'fs-extra'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { getLibraryDb, initLibraryDb, getMetaValue, setMetaValue } from '../libraryDb'
+import { getCoreFsDirName } from '../coreLibraries'
 import store from '../store'
 import { invalidateLibraryNodeCache } from '../libraryNodeCache'
 import type { SetLocalScan } from './scan'
 import { SET_SYNC_ROOT, sameSetValue, type SetSyncSnapshot } from '../../shared/setLibrarySync'
 
-type Action = { kind: 'move'; from: string; to: string } | { kind: 'create'; dir: string }
+type Action =
+  { kind: 'move'; from: string; to: string } | { kind: 'create'; dir: string; uuid?: string }
 type Journal = { id: string; actions: Action[] }
 const COMMITTED = 'set_library_sync_tree_transaction_v1'
 
-function rollback(journal: Journal): void {
-  for (const action of [...journal.actions].reverse()) {
+function saveJournal(file: string, journal: Journal): void {
+  const temporary = `${file}.tmp`
+  fs.writeJsonSync(temporary, journal)
+  fs.renameSync(temporary, file)
+}
+
+function rollback(file: string, journal: Journal): void {
+  for (let action = journal.actions.at(-1); action; action = journal.actions.at(-1)) {
     if (action.kind === 'move') {
-      if (fs.existsSync(action.to) && !fs.existsSync(action.from)) {
+      const from = fs.lstatSync(action.from, { throwIfNoEntry: false })
+      const to = fs.lstatSync(action.to, { throwIfNoEntry: false })
+      if (
+        (from && to) ||
+        (!from && !to) ||
+        (from && !from.isDirectory()) ||
+        (to && !to.isDirectory())
+      )
+        throw new Error('SET_SYNC_RECOVERY_DIRECTORY_COLLISION')
+      if (to) {
         fs.mkdirSync(path.dirname(action.from), { recursive: true })
         fs.renameSync(action.to, action.from)
       }
-    } else if (fs.existsSync(action.dir)) {
-      const entries = fs.readdirSync(action.dir)
-      if (!entries.every((name) => name === '.frkb.uuid'))
-        throw new Error('SET_SYNC_RECOVERY_DIRECTORY_NOT_EMPTY')
-      for (const name of entries) fs.unlinkSync(path.join(action.dir, name))
-      fs.rmdirSync(action.dir)
+    } else {
+      const dir = fs.lstatSync(action.dir, { throwIfNoEntry: false })
+      if (dir) {
+        if (!dir.isDirectory()) throw new Error('SET_SYNC_RECOVERY_DIRECTORY_COLLISION')
+        const entries = fs.readdirSync(action.dir)
+        if (!entries.every((name) => name === '.frkb.uuid'))
+          throw new Error('SET_SYNC_RECOVERY_DIRECTORY_NOT_EMPTY')
+        if (entries.length) {
+          const marker = path.join(action.dir, '.frkb.uuid')
+          if (
+            !fs.lstatSync(marker).isFile() ||
+            (action.uuid && fs.readFileSync(marker, 'utf8').trim() !== action.uuid)
+          )
+            throw new Error('SET_SYNC_RECOVERY_DIRECTORY_COLLISION')
+          fs.unlinkSync(marker)
+        }
+        fs.rmdirSync(action.dir)
+      }
     }
+    // A second recovery resumes here even when a later move is blocked.
+    journal.actions.pop()
+    saveJournal(file, journal)
   }
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+const isUuid = (uuid: unknown): uuid is string =>
+  typeof uuid === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(uuid)
 
 export async function recoverSetTreeTransaction(libraryDir = store.databaseDir): Promise<void> {
   if (!libraryDir) return
   const root = path.join(libraryDir, '.set-sync-cache')
   const file = path.join(root, 'tree-journal.json')
   if (!fs.existsSync(file)) return
-  const journal: Journal = fs.readJSONSync(file)
-  const db = initLibraryDb(libraryDir)
-  if (!db) throw new Error('SET_SYNC_LIBRARY_NOT_READY')
-  // Only paths generated inside this library may be touched during recovery.
-  const libraryRoot = path.resolve(root, '..') + path.sep
-  const inside = (p: string) => path.resolve(p).startsWith(libraryRoot)
-  if (
-    !journal ||
-    !Array.isArray(journal.actions) ||
-    !journal.actions.every((a) =>
-      a.kind === 'move' ? inside(a.from) && inside(a.to) : a.kind === 'create' && inside(a.dir)
+  const journal: unknown = fs.readJSONSync(file)
+  const setRoot = path.join(libraryDir, 'library', getCoreFsDirName('SetLibrary'))
+  const inside = (value: unknown, dir: string): value is string =>
+    typeof value === 'string' &&
+    path.isAbsolute(value) &&
+    path.resolve(value).startsWith(path.resolve(dir) + path.sep)
+  const validAction = (action: unknown): action is Action => {
+    if (!isRecord(action)) return false
+    if (action.kind === 'move') {
+      return (
+        (inside(action.from, setRoot) && inside(action.to, root)) ||
+        (inside(action.from, root) && inside(action.to, setRoot))
+      )
+    }
+    return (
+      action.kind === 'create' &&
+      inside(action.dir, setRoot) &&
+      (action.uuid === undefined || isUuid(action.uuid))
     )
+  }
+  if (
+    !isRecord(journal) ||
+    !isUuid(journal.id) ||
+    !Array.isArray(journal.actions) ||
+    !journal.actions.every(validAction)
   )
     throw new Error('SET_SYNC_INVALID_RECOVERY_JOURNAL')
-  if (getMetaValue(db, COMMITTED) !== journal.id) rollback(journal)
+  const db = initLibraryDb(libraryDir)
+  if (!db) throw new Error('SET_SYNC_LIBRARY_NOT_READY')
+  if (getMetaValue(db, COMMITTED) !== journal.id)
+    rollback(file, { id: journal.id, actions: journal.actions })
   fs.unlinkSync(file)
   invalidateLibraryNodeCache()
 }
@@ -69,11 +122,7 @@ export function commitSetTree(
   const journalPath = path.join(root, 'tree-journal.json')
   const backup = path.join(root, `tree-${journal.id}`)
   fs.mkdirSync(backup)
-  const save = () => {
-    const temporary = `${journalPath}.tmp`
-    fs.writeJsonSync(temporary, journal)
-    fs.renameSync(temporary, journalPath)
-  }
+  const save = () => saveJournal(journalPath, journal)
   const move = (from: string, to: string) => {
     if (fs.existsSync(to)) throw new Error('SET_SYNC_DIRECTORY_COLLISION')
     journal.actions.push({ kind: 'move', from, to })
@@ -101,7 +150,7 @@ export function commitSetTree(
       if (fs.existsSync(saved)) move(saved, dest)
       else {
         if (fs.existsSync(dest)) throw new Error('SET_SYNC_DIRECTORY_COLLISION')
-        journal.actions.push({ kind: 'create', dir: dest })
+        journal.actions.push({ kind: 'create', dir: dest, uuid: n.id })
         save()
         fs.mkdirSync(dest)
         fs.writeFileSync(path.join(dest, '.frkb.uuid'), n.id)
@@ -114,8 +163,8 @@ export function commitSetTree(
       if (getMetaValue(db, COMMITTED) !== journal.id) throw new Error('SET_SYNC_STATE_WRITE_FAILED')
     })()
   } catch (error) {
-    rollback(journal)
-    fs.unlinkSync(journalPath)
+    rollback(journalPath, journal)
+    fs.rmSync(journalPath, { force: true })
     throw error
   }
   // Deleted containers stay in the recovery directory; source audio is never removed here.

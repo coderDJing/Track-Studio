@@ -157,3 +157,73 @@ describe('SET library three-way sync', () => {
     ).not.toThrow()
   })
 })
+
+it('reserves existing sibling names before creating a unique name for a duplicate', () => {
+  const reserved = { ...node(row), name: `SET (${second})` }
+  const local = snapshot([node(), reserved], [])
+  const cloud = snapshot([node(second)], [])
+  const result = mergeSetSnapshots(emptySetSnapshot(), local, cloud)
+  expect(result.snapshot.nodes.find(({ id }) => id === row)?.name).toBe(reserved.name)
+  expect(result.snapshot.nodes.find(({ id }) => id === second)?.name).toBe(`SET (${second}-2)`)
+  expect(mergeSetSnapshots(emptySetSnapshot(), cloud, local).snapshot).toEqual(result.snapshot)
+  expect(() => parseSetSnapshot(result.snapshot)).not.toThrow()
+})
+
+it('disambiguates Unicode-equivalent sibling names within the generated filename budget', () => {
+  const name = '歌'.repeat(80) + 'é'
+  const local = snapshot([{ ...node(), name }], [])
+  const cloud = snapshot([{ ...node(second), name: name.normalize('NFD') }], [])
+  const result = mergeSetSnapshots(emptySetSnapshot(), local, cloud)
+  const generated = result.snapshot.nodes.find(({ id }) => id === second)!.name
+  expect(generated.endsWith(` (${second})`)).toBe(true)
+  expect(new TextEncoder().encode(generated).length).toBeLessThanOrEqual(255)
+  expect(() => parseSetSnapshot(result.snapshot)).not.toThrow()
+})
+
+it('keeps a moved folder and track at their selected locations when their targets were deleted', () => {
+  const oldFolder = { ...node(folder, SET_SYNC_ROOT, 'dir'), name: 'Folder being removed' }
+  const movedFolder = { ...node(second, SET_SYNC_ROOT, 'dir'), name: 'Folder being moved' }
+  const targetList = { ...node(row, folder), name: 'Target' }
+  const track = { ...item('55555555-5555-4555-8555-555555555555'), order: 1 }
+  const base = snapshot([oldFolder, movedFolder, node(), targetList], [track])
+  const local = snapshot([movedFolder, node()], [track])
+  const cloud = snapshot(
+    [oldFolder, { ...movedFolder, name: 'Renamed', parentId: folder }, node(), targetList],
+    [{ ...track, playlistId: targetList.id, order: 5 }]
+  )
+
+  expect(mergeSetSnapshots(base, local, cloud).conflicts.map(({ id }) => id)).toContain(folder)
+  const result = mergeSetSnapshots(base, local, cloud, 'local')
+  expect(result.snapshot.nodes).toEqual([node(), { ...movedFolder, name: 'Renamed' }])
+  expect(result.snapshot.items).toEqual([{ ...track, order: 5 }])
+  expect(() => parseSetSnapshot(result.snapshot)).not.toThrow()
+})
+
+it('restores an ancestor when resolving a cycle returns a folder to that ancestor', () => {
+  const ancestor = { ...node(row, SET_SYNC_ROOT, 'dir'), name: 'Ancestor' }
+  const a = { ...node(folder, row, 'dir'), name: 'A' }
+  const b = { ...node(second, SET_SYNC_ROOT, 'dir'), name: 'B' }
+  const base = snapshot([ancestor, a, b], [])
+  const local = snapshot([{ ...a, parentId: second }, b], [])
+  const cloud = snapshot([ancestor, a, { ...b, parentId: folder }], [])
+  const result = mergeSetSnapshots(base, local, cloud, 'cloud')
+
+  expect(result.conflicts.map(({ field }) => field)).toEqual(['parentId', 'parentId'])
+  expect(result.snapshot.nodes).toContainEqual(ancestor)
+  expect(result.snapshot.nodes).toContainEqual(a)
+  expect(() => parseSetSnapshot(result.snapshot)).not.toThrow()
+})
+
+it('keeps a newly added folder after resolving the concurrent moves that formed a cycle', () => {
+  const a = { ...node(folder, SET_SYNC_ROOT, 'dir'), name: 'A' }
+  const b = { ...node(second, SET_SYNC_ROOT, 'dir'), name: 'B' }
+  const added = { ...node(row, second, 'dir'), name: 'New folder' }
+  const base = snapshot([a, b], [])
+  const local = snapshot([{ ...a, parentId: row }, b, added], [])
+  const cloud = snapshot([a, { ...b, parentId: folder }], [])
+  const result = mergeSetSnapshots(base, local, cloud, 'cloud')
+
+  expect(result.conflicts.some(({ field }) => field === 'parentId')).toBe(true)
+  expect(result.snapshot.nodes).toContainEqual(added)
+  expect(() => parseSetSnapshot(result.snapshot)).not.toThrow()
+})

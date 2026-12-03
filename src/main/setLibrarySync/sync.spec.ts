@@ -335,3 +335,52 @@ it('applies remote Cue edits to the existing relative cache key of a mapped sour
     .all()
   expect(cache).toEqual([{ file_path: 'track.mp3' }])
 })
+
+it('keeps both directories and resumes the recovery journal after a collision is cleared', async () => {
+  const a = await buildSource()
+  const dir = path.dirname(a.scan.directory)
+  const from = path.join(a.scan.rootPath, 'Friday')
+  const to = path.join(dir, 'interrupted')
+  const staged = path.join(a.scan.rootPath, 'Staged')
+  const file = path.join(dir, 'tree-journal.json')
+  const uuid = randomUUID()
+  const move = { kind: 'move', from, to }
+  await fs.move(from, to)
+  await fs.ensureDir(from)
+  await fs.writeFile(path.join(from, 'other.txt'), 'keep')
+  await fs.ensureDir(staged)
+  await fs.writeFile(path.join(staged, '.frkb.uuid'), uuid)
+  await fs.writeJSON(file, {
+    id: randomUUID(),
+    actions: [move, { kind: 'create', dir: staged, uuid }]
+  })
+
+  await expect(recoverSetTreeTransaction()).rejects.toThrow('RECOVERY_DIRECTORY_COLLISION')
+  expect(await fs.readJSON(file)).toMatchObject({ actions: [move] })
+  expect(await fs.pathExists(staged)).toBe(false)
+  expect(await fs.readFile(path.join(from, 'other.txt'), 'utf8')).toBe('keep')
+  expect(await fs.pathExists(to)).toBe(true)
+
+  await fs.move(from, path.join(a.scan.rootPath, 'External'))
+  await recoverSetTreeTransaction()
+  expect(await fs.pathExists(file)).toBe(false)
+  expect(await fs.pathExists(from)).toBe(true)
+  expect(await fs.pathExists(to)).toBe(false)
+})
+
+it('keeps the journal when a directory has a different UUID than the recorded creation', async () => {
+  const a = await buildSource()
+  const file = path.join(path.dirname(a.scan.directory), 'tree-journal.json')
+  const dir = path.join(a.scan.rootPath, 'Friday')
+  const marker = path.join(dir, '.frkb.uuid')
+  const uuid = randomUUID()
+  await fs.writeFile(marker, uuid)
+  await fs.writeJSON(file, {
+    id: randomUUID(),
+    actions: [{ kind: 'create', dir, uuid: randomUUID() }]
+  })
+
+  await expect(recoverSetTreeTransaction()).rejects.toThrow('RECOVERY_DIRECTORY_COLLISION')
+  expect(await fs.readFile(marker, 'utf8')).toBe(uuid)
+  expect(await fs.pathExists(file)).toBe(true)
+})

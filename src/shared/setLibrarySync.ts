@@ -26,6 +26,7 @@ export type SetSyncSnapshot = {
   items: SetSyncItem[]
 }
 export type SetSyncResolution = 'local' | 'cloud'
+export type SetSyncDecision = { resolution: SetSyncResolution; conflictToken: string }
 export type SetSyncConflict = {
   id: string
   name: string
@@ -41,6 +42,7 @@ export type SetSyncStatus = {
   result: 'idle' | 'success' | 'unchanged' | 'conflicts' | 'failed' | 'cancelled'
   error: string
   conflicts: SetSyncConflict[]
+  conflictToken: string | null
   lastSuccessAt: number
 }
 
@@ -147,91 +149,174 @@ export function mergeSetSnapshots(
       sameSetValue(left.audio, right.audio) ? [] : ['audio', 'fileName', 'analysis', 'waveform']
     )
   }
-  // A concurrent child addition keeps its deleted parent visible until the conflict is resolved.
-  const sourceNodes = new Map([...base.nodes, ...local.nodes, ...cloud.nodes].map((n) => [n.id, n]))
-  const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]))
-  const removeSubtree = (id: string): void => {
-    const removed = new Set([id])
-    for (let changed = true; changed;) {
-      changed = false
-      for (const n of snapshot.nodes) {
-        if (removed.has(n.parentId) && !removed.has(n.id)) {
-          removed.add(n.id)
-          changed = true
-        }
-      }
-    }
-    snapshot.nodes = snapshot.nodes.filter((n) => !removed.has(n.id))
-    snapshot.items = snapshot.items.filter((i) => !removed.has(i.playlistId))
-    for (const key of removed) nodes.delete(key)
+  reconcileSetTopology(snapshot, local, cloud, conflicts, resolution)
+  snapshot.nodes = resolveSetSiblingNames(snapshot.nodes)
+  return { snapshot, conflicts }
+}
+
+type SetNodeType = SetSyncNode['type']
+type SetNodeMap = Map<string, SetSyncNode>
+
+function reconcileSetTopology(
+  snapshot: SetSyncSnapshot,
+  local: SetSyncSnapshot,
+  cloud: SetSyncSnapshot,
+  conflicts: SetSyncConflict[],
+  resolution?: SetSyncResolution
+): void {
+  const localNodes = new Map(local.nodes.map((node) => [node.id, node]))
+  const cloudNodes = new Map(cloud.nodes.map((node) => [node.id, node]))
+  const [preferred, other] =
+    resolution === 'local' ? [localNodes, cloudNodes] : [cloudNodes, localNodes]
+  const preferredItems = new Map(
+    (resolution === 'local' ? local : cloud).items.map((item) => [item.id, item])
+  )
+  const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]))
+  const items = new Map(snapshot.items.map((item) => [item.id, item]))
+  const reported = new Set(conflicts.map(({ field, id }) => field + '/' + id))
+  const report = (conflict: SetSyncConflict) => {
+    const key = conflict.field + '/' + conflict.id
+    if (reported.has(key)) return
+    reported.add(key)
+    conflicts.push(conflict)
   }
-  const requireParent = (id: string, childId: string): void => {
-    if (id === SET_SYNC_ROOT || nodes.has(id)) return
-    const parent = sourceNodes.get(id)
-    if (!parent) return
-    conflicts.push({
+  const parentFrom = (source: SetNodeMap, id: string, type: SetNodeType) => {
+    const parent = source.get(id)
+    return parent?.type === type ? parent : undefined
+  }
+  const parentExists = (id: string, type: SetNodeType) =>
+    (id === SET_SYNC_ROOT && type === 'dir') || nodes.get(id)?.type === type
+  let changed: boolean
+  const restorePreferredAncestors = (start: SetSyncNode) => {
+    let parent: SetSyncNode | undefined = start
+    while (parent && !parentExists(parent.id, parent.type)) {
+      nodes.set(parent.id, parent)
+      changed = true
+      parent = preferred.get(parent.parentId)
+    }
+  }
+  const requireParent = (
+    id: string,
+    type: SetNodeType,
+    preferredLocation: string | undefined
+  ): string | undefined => {
+    if (parentExists(id, type)) return id
+
+    const chosen = parentFrom(preferred, id, type)
+    const alternate = parentFrom(other, id, type)
+    const parent = chosen ?? alternate
+    if (!parent) return undefined
+    report({
       id,
       name: parent.name,
       field: 'children',
-      local: local.nodes.find((n) => n.id === id) || null,
-      cloud: cloud.nodes.find((n) => n.id === id) || null
+      local: localNodes.get(id) ?? null,
+      cloud: cloudNodes.get(id) ?? null
     })
-    const preferred = resolution === 'local' ? local.nodes : cloud.nodes
-    if (resolution && !preferred.some((n) => n.id === id)) {
-      removeSubtree(id)
-      return
-    }
-    nodes.set(id, parent)
-    snapshot.nodes.push(parent)
-    requireParent(parent.parentId, id)
-  }
-  for (const n of [...snapshot.nodes]) requireParent(n.parentId, n.id)
-  for (const i of [...snapshot.items]) requireParent(i.playlistId, i.id)
-  // Two individually valid moves may together form a cycle (A into B, B into A).
-  const cycleIds = new Set<string>()
-  for (const node of snapshot.nodes) {
-    const chain: string[] = []
-    let id = node.id
-    while (id !== SET_SYNC_ROOT && nodes.has(id)) {
-      const index = chain.indexOf(id)
-      if (index >= 0) {
-        for (const key of chain.slice(index)) cycleIds.add(key)
-        break
-      }
-      chain.push(id)
-      id = nodes.get(id)!.parentId
-    }
-  }
-  for (const id of cycleIds) {
-    const n = nodes.get(id)!
-    const l = local.nodes.find((v) => v.id === id)
-    const r = cloud.nodes.find((v) => v.id === id)
-    conflicts.push({
-      id,
-      name: n.name,
-      field: 'parentId',
-      local: l?.parentId || null,
-      cloud: r?.parentId || null
-    })
-    const chosen = resolution === 'local' ? l : r
     if (chosen) {
-      const next = { ...n, parentId: chosen.parentId }
-      nodes.set(id, next)
-      snapshot.nodes = snapshot.nodes.map((v) => (v.id === id ? next : v))
+      restorePreferredAncestors(chosen)
+      return id
     }
+
+    // The selected side may still contain the child in its previous location.
+    if (preferredLocation) {
+      const previous = parentFrom(preferred, preferredLocation, type)
+      if (previous) restorePreferredAncestors(previous)
+    }
+    return preferredLocation
   }
-  // Independent new folders with the same display name are both preserved.
-  const usedNames = new Set<string>()
-  snapshot.nodes.sort((a, b) => a.id.localeCompare(b.id))
-  snapshot.nodes = snapshot.nodes.map((n) => {
-    let name = n.name
-    let key = `${n.parentId}/${name.toLowerCase()}`
-    if (usedNames.has(key)) {
-      name = `${name.slice(0, 210)} (${n.id})`
-      key = `${n.parentId}/${name.toLowerCase()}`
+
+  const findCycles = () => {
+    const visited = new Set<string>()
+    const cycles: string[] = []
+    for (const node of nodes.values()) {
+      const chain = new Map<string, number>()
+      let current: SetSyncNode | undefined = node
+      while (current && !visited.has(current.id)) {
+        visited.add(current.id)
+        chain.set(current.id, chain.size)
+        current = nodes.get(current.parentId)
+      }
+      if (!current) continue
+      const start = chain.get(current.id)
+      if (start !== undefined) cycles.push(...[...chain.keys()].slice(start))
     }
-    usedNames.add(key)
-    return name === n.name ? n : { ...n, name }
+    return cycles
+  }
+
+  // A reparented node can expose another missing ancestor or a cycle formed by independent moves.
+  do {
+    changed = false
+    for (const node of nodes.values()) {
+      const parentId = requireParent(node.parentId, 'dir', preferred.get(node.id)?.parentId)
+      if (parentId === node.parentId) continue
+      if (parentId) nodes.set(node.id, { ...node, parentId })
+      else nodes.delete(node.id)
+      changed = true
+    }
+    for (const item of items.values()) {
+      const playlistId = requireParent(
+        item.playlistId,
+        'setList',
+        preferredItems.get(item.id)?.playlistId
+      )
+      if (playlistId === item.playlistId) continue
+      if (playlistId) items.set(item.id, { ...item, playlistId })
+      else items.delete(item.id)
+      changed = true
+    }
+    for (const id of findCycles()) {
+      const node = nodes.get(id)!
+      const chosen = preferred.get(id)
+      report({
+        id,
+        name: node.name,
+        field: 'parentId',
+        local: localNodes.get(id)?.parentId ?? null,
+        cloud: cloudNodes.get(id)?.parentId ?? null
+      })
+      if (!chosen || chosen.parentId === node.parentId) continue
+      nodes.set(id, { ...node, parentId: chosen.parentId })
+      const parent = preferred.get(chosen.parentId)
+      if (parent) restorePreferredAncestors(parent)
+      changed = true
+    }
+  } while (changed)
+
+  snapshot.nodes = [...nodes.values()].sort((a, b) => a.id.localeCompare(b.id))
+  snapshot.items = [...items.values()].sort((a, b) => a.id.localeCompare(b.id))
+}
+
+const setSyncSiblingNameKey = (parentId: string, name: string): string =>
+  parentId + '/' + name.normalize('NFC').toLowerCase()
+
+function resolveSetSiblingNames(nodes: SetSyncNode[]): SetSyncNode[] {
+  const originalNames = new Set(
+    nodes.map(({ parentId, name }) => setSyncSiblingNameKey(parentId, name))
+  )
+  const usedNames = new Set<string>()
+  const encoder = new TextEncoder()
+  return nodes.map((node) => {
+    const key = setSyncSiblingNameKey(node.parentId, node.name)
+    if (!usedNames.has(key)) {
+      usedNames.add(key)
+      return node
+    }
+
+    for (let index = 1; ; index++) {
+      const suffix = index === 1 ? ` (${node.id})` : ` (${node.id}-${index})`
+      let bytes = encoder.encode(suffix).length
+      let prefix = ''
+      for (const character of node.name) {
+        bytes += encoder.encode(character).length
+        if (bytes > 255) break
+        prefix += character
+      }
+      const name = prefix + suffix
+      const candidate = setSyncSiblingNameKey(node.parentId, name)
+      if (originalNames.has(candidate) || usedNames.has(candidate)) continue
+      usedNames.add(candidate)
+      return { ...node, name }
+    }
   })
-  return { snapshot, conflicts }
 }

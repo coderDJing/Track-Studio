@@ -298,6 +298,8 @@
         "LOCAL_CHANGED": "同步期间本机内容发生变化，将在下一次检查时重试。",
         "BUSY_TRACK": "相关曲目正在播放或分析，稍后自动重试。",
         "BUSY_LIBRARY": "音乐库正在执行其他操作，稍后自动重试。",
+        "CONFLICTS_CHANGED": "同步冲突已变化，请重新查看列表并确认。",
+        "RECOVERY": "SET 目录恢复受阻，已保留恢复记录和现有文件。",
         "CLOUD_HISTORY_CHANGED": "云端同步历史发生变化，已停止同步并保留本机数据。",
         "SERVER_UPGRADE": "服务端需要升级后才能同步 SET 库。",
         "FAILED": "同步未完成，请检查网络后重试。"

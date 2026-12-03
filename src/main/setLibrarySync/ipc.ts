@@ -21,10 +21,18 @@ export function registerSetLibrarySyncIpc(): void {
     else cancelSetLibrarySync()
     return { enabled: value }
   })
-  ipcMain.handle('setLibrarySync/start', (_event, resolution?: unknown) => {
-    if (resolution !== undefined && resolution !== 'local' && resolution !== 'cloud')
+  ipcMain.handle('setLibrarySync/start', (_event, decision?: unknown) => {
+    if (decision === undefined) return enqueueSetLibrarySync()
+    if (!decision || typeof decision !== 'object' || Array.isArray(decision))
       throw new Error('SET_SYNC_INVALID_RESOLUTION')
-    return enqueueSetLibrarySync(resolution)
+    const { resolution, conflictToken } = decision as Record<string, unknown>
+    if (
+      (resolution !== 'local' && resolution !== 'cloud') ||
+      typeof conflictToken !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(conflictToken)
+    )
+      throw new Error('SET_SYNC_INVALID_RESOLUTION')
+    return enqueueSetLibrarySync({ resolution, conflictToken })
   })
   ipcMain.handle('setLibrarySync/cancel', () => cancelSetLibrarySync())
   void app.whenReady().then(startSetLibrarySync)

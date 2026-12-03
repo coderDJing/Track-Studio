@@ -174,3 +174,70 @@ it('never runs a queued request using a newly selected sync key', async () => {
   expect(mocks.scan).not.toHaveBeenCalled()
   expect(mocks.request).not.toHaveBeenCalled()
 })
+
+it('requires a new confirmation when the conflicts change while awaiting the decision', async () => {
+  mocks.base.mockReturnValue(content(1, 1))
+  mocks.scan.mockResolvedValue(scanned(content(2)))
+  let cloud = content(3, 2)
+  mocks.request.mockImplementation(async (endpoint, body) =>
+    endpoint === 'pull' ? cloud : { ...body, revision: 4 }
+  )
+  const engine = await import('./engine')
+  const first = await engine.enqueueSetLibrarySync()
+  expect(first.conflictToken).toMatch(/^[a-f0-9]{64}$/)
+  cloud = content(4, 3)
+
+  const changed = await engine.enqueueSetLibrarySync({
+    resolution: 'local',
+    conflictToken: first.conflictToken!
+  })
+  expect(changed).toMatchObject({
+    result: 'conflicts',
+    error: 'SET_SYNC_CONFLICTS_CHANGED',
+    conflicts: [expect.objectContaining({ local: 2, cloud: 4 })]
+  })
+  expect(changed.conflictToken).not.toBe(first.conflictToken)
+  expect(mocks.request.mock.calls.every(([method]) => method === 'pull')).toBe(true)
+  expect(mocks.apply).not.toHaveBeenCalled()
+
+  expect(
+    (
+      await engine.enqueueSetLibrarySync({
+        resolution: 'local',
+        conflictToken: changed.conflictToken!
+      })
+    ).result
+  ).toBe('success')
+  expect(mocks.apply.mock.calls[0][1].nodes[0].order).toBe(2)
+})
+
+it('asks for a new conflict decision if a server revision race changes the conflicts', async () => {
+  mocks.base.mockReturnValue(content(1, 1))
+  mocks.scan.mockResolvedValue(scanned(content(2)))
+  let cloud = content(3, 2)
+  mocks.request.mockImplementation(async (endpoint) => {
+    if (endpoint === 'pull') return cloud
+    cloud = content(5, 3)
+    throw new Error('SET_SYNC_REVISION_CONFLICT')
+  })
+  const engine = await import('./engine')
+  const first = await engine.enqueueSetLibrarySync()
+  const next = await engine.enqueueSetLibrarySync({
+    resolution: 'local',
+    conflictToken: first.conflictToken!
+  })
+
+  expect(next).toMatchObject({
+    result: 'conflicts',
+    error: 'SET_SYNC_CONFLICTS_CHANGED',
+    conflicts: [expect.objectContaining({ cloud: 5 })]
+  })
+  expect(next.conflictToken).not.toBe(first.conflictToken)
+  expect(mocks.request.mock.calls.map(([method]) => method)).toEqual([
+    'pull',
+    'pull',
+    'push',
+    'pull'
+  ])
+  expect(mocks.apply).not.toHaveBeenCalled()
+})

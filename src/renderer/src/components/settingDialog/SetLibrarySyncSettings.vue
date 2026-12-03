@@ -23,7 +23,9 @@ const errorMessage = computed(() => {
     'BUSY_TRACK',
     'BUSY_LIBRARY',
     'CONTEXT_CHANGED',
-    'CLOUD_HISTORY_CHANGED'
+    'CLOUD_HISTORY_CHANGED',
+    'CONFLICTS_CHANGED',
+    'RECOVERY'
   ]
   const name =
     names.find((name) => code.includes(name)) ||
@@ -84,6 +86,9 @@ async function changeEnabled(value: boolean) {
 }
 async function sync(resolution?: SetSyncResolution) {
   if (busy.value || status.value?.running) return
+  const conflictToken = status.value?.conflictToken
+  if (resolution && !conflictToken) return
+  const decision = resolution && conflictToken ? { resolution, conflictToken } : undefined
   busy.value = true
   error.value = ''
   try {
@@ -99,11 +104,15 @@ async function sync(resolution?: SetSyncResolution) {
         confirmShow: true
       })
       if (choice !== 'confirm' || !mounted) return
+      if (status.value?.conflictToken !== conflictToken) {
+        error.value = 'SET_SYNC_CONFLICTS_CHANGED'
+        return
+      }
     }
     const revision = statusRevision
     const next: SetSyncStatus = await window.electron.ipcRenderer.invoke(
       'setLibrarySync/start',
-      resolution
+      decision
     )
     if (mounted && revision === statusRevision) applyStatus(next)
   } catch (e) {

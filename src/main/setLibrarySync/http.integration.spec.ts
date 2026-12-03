@@ -74,7 +74,7 @@ import { beginBlobUpload, downloadBlobFile, uploadBlobChunk } from '../curatedLi
 import { uploadBlobWithResume } from '../curatedLibrarySync/blobTransfer'
 import { setSyncRequest } from './api'
 import type { ISongInfo } from '../../types/globals'
-import { SET_SYNC_ROOT } from '../../shared/setLibrarySync'
+import { SET_SYNC_ROOT, type SetSyncDecision } from '../../shared/setLibrarySync'
 
 const base = process.env.FRKB_TEST_HTTP_BASE_URL || ''
 const enabled = !!base
@@ -116,8 +116,8 @@ async function open(name: string) {
   await syncLibraryTreeFromDisk(store.databaseDir, { coreDirNames })
   setSetLibrarySyncEnabled(true)
 }
-async function sync(resolution?: 'cloud' | 'local') {
-  const result = await enqueueSetLibrarySync(resolution)
+async function sync(decision?: SetSyncDecision) {
+  const result = await enqueueSetLibrarySync(decision)
   expect(result.error, JSON.stringify(result)).toBe('')
   expect(['success', 'unchanged'], JSON.stringify(result)).toContain(result.result)
   return result
@@ -351,7 +351,8 @@ it.skipIf(!enabled)(
     const conflict = await enqueueSetLibrarySync()
     expect(conflict.result).toBe('conflicts')
     expect(loadLibraryNodes()!.find((n) => n.uuid === playlist)!.dirName).toBe('B edit')
-    await sync('cloud')
+    expect(conflict.conflictToken).toMatch(/^[a-f0-9]{64}$/)
+    await sync({ resolution: 'cloud', conflictToken: conflict.conflictToken! })
     expect(loadLibraryNodes()!.find((n) => n.uuid === playlist)!.dirName).toBe('A edit')
     record('PASS: real concurrent edits pause before applying, explicit cloud choice resolves')
 
