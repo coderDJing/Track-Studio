@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises'
 import type {
   MixtapeArrangementRequest,
-  MixtapeArrangementResult
+  MixtapeArrangementResult,
+  MixtapeProjectBpmPoint
 } from '../../shared/mixtapeArrangement'
 import { getLibraryDb } from '../libraryDb'
 import { listMixtapeItems } from '../mixtapeDb'
@@ -11,13 +12,16 @@ import { assertLibraryMergeMutationAllowed } from './libraryMerge/runtime'
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
-const parseRequest = (value: unknown): MixtapeArrangementRequest => {
+const parseRequest = (
+  value: unknown,
+  kind: 'arrangement' | 'tempoEdit'
+): MixtapeArrangementRequest => {
   if (
     !isRecord(value) ||
     typeof value.playlistId !== 'string' ||
     !value.playlistId.trim() ||
     !Array.isArray(value.entries) ||
-    value.entries.length < 2 ||
+    (kind === 'arrangement' && value.entries.length < 2) ||
     !Array.isArray(value.bpmEnvelope) ||
     value.bpmEnvelope.length < 2
   ) {
@@ -38,7 +42,7 @@ const parseRequest = (value: unknown): MixtapeArrangementRequest => {
   })
   if (new Set(entries.map((entry) => entry.itemId)).size !== entries.length)
     throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
-  const bpmEnvelope = value.bpmEnvelope.map((point) => {
+  const bpmEnvelope = value.bpmEnvelope.map((point): MixtapeProjectBpmPoint => {
     if (
       !isRecord(point) ||
       typeof point.sec !== 'number' ||
@@ -46,16 +50,20 @@ const parseRequest = (value: unknown): MixtapeArrangementRequest => {
       point.sec < 0 ||
       typeof point.bpm !== 'number' ||
       !Number.isFinite(point.bpm) ||
-      point.bpm <= 1 ||
-      point.bpm > 999
+      point.bpm <= 0 ||
+      (kind === 'arrangement' && (point.bpm <= 1 || point.bpm > 999))
     ) {
       throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
     }
-    return { sec: Number(point.sec.toFixed(4)), bpm: Number(point.bpm.toFixed(4)) }
+    return {
+      sec: Number(point.sec.toFixed(4)),
+      bpm: Number(point.bpm.toFixed(4)),
+      source: point.source === 'auto' || point.source === 'manual' ? point.source : undefined
+    }
   })
   if (
     bpmEnvelope[0].sec !== 0 ||
-    bpmEnvelope.some((point, i) => i > 0 && point.sec <= bpmEnvelope[i - 1].sec) ||
+    bpmEnvelope.some((point, i) => i > 0 && point.sec < bpmEnvelope[i - 1].sec) ||
     typeof value.bpmEnvelopeDurationSec !== 'number' ||
     !Number.isFinite(value.bpmEnvelopeDurationSec) ||
     value.bpmEnvelopeDurationSec <= 0 ||
@@ -78,7 +86,7 @@ export const applyMixtapeArrangement = async (
   payload: unknown
 ): Promise<MixtapeArrangementResult> => {
   assertLibraryMergeMutationAllowed()
-  const request = parseRequest(payload)
+  const request = parseRequest(payload, 'arrangement')
   const items = listMixtapeItems(request.playlistId)
   const ids = new Set(items.map((item) => item.id))
   if (
@@ -110,43 +118,62 @@ export const applyMixtapeArrangement = async (
     ) {
       throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     }
-    getMixtapeProjectBpmEnvelope(request.playlistId) // 确保工程行存在，仍在同一事务中。
-    const project = db
-      .prepare('SELECT info_json FROM mixtape_projects WHERE playlist_uuid = ?')
-      .get(request.playlistId) as { info_json: string | null } | undefined
-    if (!project) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
-    const projectInfo: unknown = project.info_json ? JSON.parse(project.info_json) : {}
-    if (!isRecord(projectInfo)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
-    Object.assign(projectInfo, {
-      mixBpmEnvelope: request.bpmEnvelope,
-      mixBpmEnvelopeDurationSec: request.bpmEnvelopeDurationSec,
-      mixBpmEnvelopePhaseOffsetSec: request.gridPhaseOffsetSec,
-      mixBpmEnvelopeUpdatedAt: Date.now()
-    })
-    const update = db.prepare(
-      'UPDATE mixtape_items SET info_json = ? WHERE id = ? AND playlist_uuid = ?'
-    )
-    const byId = new Map(current.map((item) => [item.id, item]))
-    for (const entry of request.entries) {
-      const item = byId.get(entry.itemId)
-      const info: unknown = item?.infoJson ? JSON.parse(item.infoJson) : {}
-      if (!isRecord(info)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
-      info.startSec = entry.startSec
-      info.startSecUpdatedAt = Date.now()
-      if (update.run(JSON.stringify(info), entry.itemId, request.playlistId).changes !== 1) {
-        throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
-      }
-    }
-    if (
-      db
-        .prepare(
-          'UPDATE mixtape_projects SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?'
-        )
-        .run(JSON.stringify(projectInfo), Date.now(), request.playlistId).changes !== 1
-    ) {
+    return writeArrangement(db, request)
+  })()
+}
+
+function writeArrangement(
+  db: NonNullable<ReturnType<typeof getLibraryDb>>,
+  request: MixtapeArrangementRequest
+): MixtapeArrangementResult {
+  getMixtapeProjectBpmEnvelope(request.playlistId) // 确保工程行存在，仍在同一事务中。
+  const project = db
+    .prepare('SELECT info_json FROM mixtape_projects WHERE playlist_uuid = ?')
+    .get(request.playlistId) as { info_json: string | null } | undefined
+  if (!project) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
+  const projectInfo: unknown = project.info_json ? JSON.parse(project.info_json) : {}
+  if (!isRecord(projectInfo)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
+  Object.assign(projectInfo, {
+    mixBpmEnvelope: request.bpmEnvelope,
+    mixBpmEnvelopeDurationSec: request.bpmEnvelopeDurationSec,
+    mixBpmEnvelopePhaseOffsetSec: request.gridPhaseOffsetSec,
+    mixBpmEnvelopeUpdatedAt: Date.now()
+  })
+  const update = db.prepare(
+    'UPDATE mixtape_items SET info_json = ? WHERE id = ? AND playlist_uuid = ?'
+  )
+  const readItem = db.prepare(
+    'SELECT info_json FROM mixtape_items WHERE id = ? AND playlist_uuid = ?'
+  )
+  for (const entry of request.entries) {
+    const item = readItem.get(entry.itemId, request.playlistId) as
+      { info_json: string | null } | undefined
+    if (!item) throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+    const info: unknown = item.info_json ? JSON.parse(item.info_json) : {}
+    if (!isRecord(info)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
+    info.startSec = entry.startSec
+    info.startSecUpdatedAt = Date.now()
+    if (update.run(JSON.stringify(info), entry.itemId, request.playlistId).changes !== 1) {
       throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
     }
-    const { playlistId: _playlistId, ...snapshot } = request
-    return { updated: current.length, snapshot }
-  })()
+  }
+  if (
+    db
+      .prepare(
+        'UPDATE mixtape_projects SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?'
+      )
+      .run(JSON.stringify(projectInfo), Date.now(), request.playlistId).changes !== 1
+  ) {
+    throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
+  }
+  const { playlistId: _playlistId, ...snapshot } = request
+  return { updated: request.entries.length, snapshot }
+}
+
+export function saveMixtapeTempoEdit(payload: unknown) {
+  assertLibraryMergeMutationAllowed()
+  const request = parseRequest(payload, 'tempoEdit')
+  const db = getLibraryDb()
+  if (!db) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
+  return db.transaction(() => writeArrangement(db, request))()
 }

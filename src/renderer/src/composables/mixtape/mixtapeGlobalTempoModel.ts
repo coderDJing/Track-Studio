@@ -495,7 +495,7 @@ export const normalizeMixtapeGlobalBpmEnvelopePoints = (
 
   if (
     normalizedPoints.length >= 2 &&
-    normalizedPoints.every((point) => point.bpm === normalizedPoints[0]?.bpm)
+    normalizedPoints.every((point) => !point.source && point.bpm === normalizedPoints[0]?.bpm)
   ) {
     return buildFlatMixtapeGlobalBpmEnvelope(
       durationSec,

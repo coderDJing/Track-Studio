@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyMixtapeGlobalTempoTargetsToTracks,
-  buildDefaultMixtapeGlobalBpmEnvelopeSnapshot
+  buildDefaultMixtapeGlobalBpmEnvelopeSnapshot,
+  normalizeMixtapeGlobalBpmEnvelopePoints
 } from './mixtapeGlobalTempoModel'
 import type { MixtapeTrack } from './types'
 
@@ -47,4 +48,13 @@ describe('generated mixtape global BPM envelope', () => {
       applyMixtapeGlobalTempoTargetsToTracks(tracks, snapshot.bpmEnvelope).map((track) => track.bpm)
     ).toEqual([128, 128])
   })
+})
+
+it('keeps a manually inserted point on a flat master BPM line editable', () => {
+  const points = [
+    { sec: 0, bpm: 128, source: 'auto' },
+    { sec: 32, bpm: 128, source: 'manual' },
+    { sec: 120, bpm: 128, source: 'auto' }
+  ]
+  expect(normalizeMixtapeGlobalBpmEnvelopePoints(points, 120, 128)).toEqual(points)
 })

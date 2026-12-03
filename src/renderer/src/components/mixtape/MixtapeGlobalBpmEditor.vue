@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useI18n } from '@renderer/composables/useI18n'
 import {
@@ -28,13 +28,13 @@ import {
   mapTrackBpmYPercentToValue
 } from '@renderer/composables/mixtape/trackTempoVisual'
 import {
+  BPM_POINT_SEC_EPSILON,
   formatTrackBpmDisplay,
   normalizeTrackBpmValue,
   roundTrackTempoSec
 } from '@renderer/composables/mixtape/trackTempoModel'
 import {
   MASTER_BPM_DRAG_STEP_PX,
-  buildPointGridBeatMap,
   buildTrackStartBeatById,
   buildTrackTargetSignature,
   clonePoints,
@@ -49,6 +49,7 @@ import { resizeCanvasWithScaleMetrics } from '@renderer/utils/canvasScale'
 const props = defineProps<{
   visible: boolean
   expanded: boolean
+  isLightTheme: boolean
   playlistId: string
   tracks: MixtapeTrack[]
   heightPx: number
@@ -66,14 +67,15 @@ const props = defineProps<{
   onEnvelopeCommitted?: () => void
 }>()
 
+const emit = defineEmits<{ saveFailed: [] }>()
+
 type DragState = {
-  pointIndices: number[]
+  pointIndex: number
   undoPoints: MixtapeBpmPoint[]
   basePoints: MixtapeBpmPoint[]
   beforeTracks: MixtapeTrack[]
   startBeatByTrackId: Map<string, number>
   startPointer?: BpmDragPointer
-  pointGridBeats: Map<number, number>
 }
 
 type PointDot = {
@@ -83,7 +85,6 @@ type PointDot = {
   yPx: number
   bpm: number
   labelPlacement: 'above' | 'below'
-  labelAlign: 'center' | 'left' | 'right'
   isBoundary: boolean
   isActive: boolean
   isAuto: boolean
@@ -91,6 +92,7 @@ type PointDot = {
 }
 
 type CollapsedPointChip = {
+  width: number
   key: string
   xPx: number
   label: string
@@ -107,25 +109,26 @@ const dragState = ref<DragState | null>(null)
 const ghostPointState = ref<{ sec: number; bpm: number } | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const gridCanvasRef = ref<HTMLCanvasElement | null>(null)
-let persistTimer: ReturnType<typeof setTimeout> | null = null
+let dragListeners: AbortController | null = null
 let previewTrackSyncRaf = 0
 let gridCanvasRaf = 0
-const pendingTrackStartSecPersist = new Map<string, number>()
+let pendingTrackStartSecPersist = new Map<string, number>()
 const { t } = useI18n()
 
 const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
-const timelineDurationSec = computed(() =>
+const durationForTracks = (tracks: MixtapeTrack[]) =>
   Math.max(
     0,
-    ...props.tracks.map((track) => {
+    ...tracks.map((track) => {
       const startSec = Number(track.startSec)
       const durationSec = Math.max(0, Number(props.resolveTrackDurationSeconds(track)) || 0)
       const safeStartSec = Number.isFinite(startSec) && startSec >= 0 ? startSec : 0
       return safeStartSec + durationSec
     })
   )
-)
+
+const timelineDurationSec = computed(() => durationForTracks(props.tracks))
 
 const shouldShowLane = computed(() => props.visible && timelineDurationSec.value > 0)
 const shouldRenderEditor = computed(() => shouldShowLane.value && props.expanded)
@@ -201,7 +204,7 @@ const bpmPolygon = computed(() => {
 })
 
 const pointDots = computed<PointDot[]>(() => {
-  const dragIndices = dragState.value?.pointIndices || []
+  const dragIndex = dragState.value?.pointIndex
   return effectivePoints.value.map((point, index) => {
     const xPx = resolveTimelineXPx(Number(point.sec))
     const y = mapTrackBpmToYPercent(
@@ -211,10 +214,8 @@ const pointDots = computed<PointDot[]>(() => {
       visualRange.value.maxBpm
     )
     const yPx = resolvePlotYPx(y)
-    const totalWidth = Math.max(1, Number(props.timelineContentWidth) || 1)
-    const xRatio = xPx / totalWidth
     const isBoundary = index === 0 || index === effectivePoints.value.length - 1
-    const isActive = dragIndices.includes(index)
+    const isActive = dragIndex === index
     return {
       index,
       xPx,
@@ -222,7 +223,6 @@ const pointDots = computed<PointDot[]>(() => {
       yPx,
       bpm: Number(point.bpm),
       labelPlacement: yPx <= 34 ? 'below' : 'above',
-      labelAlign: xRatio <= 0.08 ? 'left' : xRatio >= 0.92 ? 'right' : 'center',
       isBoundary,
       isActive,
       isAuto: point.source === 'auto',
@@ -233,13 +233,10 @@ const pointDots = computed<PointDot[]>(() => {
 
 const estimateCollapsedChipWidth = (label: string) => Math.max(58, 18 + label.length * 6)
 
-const buildCollapsedChipLabel = (bpms: number[]) => {
-  const labels = Array.from(new Set(bpms.map((bpm) => formatBpmLabel(bpm))))
-  if (!labels.length) return currentBpmText.value
-  if (labels.length === 1) return `BPM ${labels[0]}`
-  return labels.length === 2
-    ? `BPM ${labels[0]}/${labels[1]}`
-    : `BPM ${labels[0]}+${labels.length - 1}`
+const buildCollapsedChipLabel = (labels: Set<string>) => {
+  const [first, second] = labels.values()
+  if (labels.size === 1) return `BPM ${first}`
+  return labels.size === 2 ? `BPM ${first}/${second}` : `BPM ${first}+${labels.size - 1}`
 }
 
 const collapsedPointChips = computed<CollapsedPointChip[]>(() => {
@@ -252,42 +249,30 @@ const collapsedPointChips = computed<CollapsedPointChip[]>(() => {
   const displayPoints = transitionPoints.length
     ? transitionPoints
     : effectivePoints.value.slice(0, 1)
-  if (!displayPoints.length) return []
-
-  const chips: CollapsedPointChip[] = []
-  const gapPx = 10
-  let cluster: { indices: number[]; startXPx: number; bpms: number[] } | null = null
-
-  const flushCluster = () => {
-    if (!cluster) return
-    const label = buildCollapsedChipLabel(cluster.bpms)
-    chips.push({ key: `collapsed-bpm-${cluster.indices.join('-')}`, xPx: cluster.startXPx, label })
-    cluster = null
-  }
-
-  for (let index = 0; index < displayPoints.length; index += 1) {
-    const point = displayPoints[index]
-    const xPx = resolveTimelineXPx(Number(point.sec))
-    if (!cluster) {
-      cluster = { indices: [index], startXPx: xPx, bpms: [Number(point.bpm)] }
-      continue
+  const laneWidth = Math.max(0, props.timelineContentWidth)
+  const chips: (CollapsedPointChip & { labels: Set<string> })[] = []
+  for (const [index, point] of displayPoints.entries()) {
+    const labels = new Set([formatBpmLabel(point.bpm)])
+    let chip = {
+      labels,
+      label: buildCollapsedChipLabel(labels),
+      key: `collapsed-bpm-${index}`,
+      width: 0,
+      xPx: resolveTimelineXPx(point.sec)
     }
+    while (true) {
+      chip.width = Math.min(laneWidth, estimateCollapsedChipWidth(chip.label))
+      chip.xPx = Math.min(chip.xPx, laneWidth - chip.width)
+      const previous = chips.at(-1)
+      if (!previous || previous.xPx + previous.width + 10 < chip.xPx) break
 
-    const clusterLabel = buildCollapsedChipLabel(cluster.bpms)
-    const clusterWidth = estimateCollapsedChipWidth(clusterLabel)
-    const clusterRight = cluster.startXPx + clusterWidth
-    const nextLeft = xPx
-    if (nextLeft <= clusterRight + gapPx) {
-      cluster.indices.push(index)
-      cluster.bpms.push(Number(point.bpm))
-      continue
+      chips.pop()
+      for (const label of chip.labels) previous.labels.add(label)
+      previous.label = buildCollapsedChipLabel(previous.labels)
+      chip = previous
     }
-
-    flushCluster()
-    cluster = { indices: [index], startXPx: xPx, bpms: [Number(point.bpm)] }
+    chips.push(chip)
   }
-
-  flushCluster()
   return chips
 })
 
@@ -320,7 +305,7 @@ const visibleGridLines = computed<ProjectedTrackGridLine[]>(() => {
   })
   const beatBufferSec = (32 * 60) / Math.max(1, defaultBpm.value)
   const minSec = Math.max(0, viewportStartSec - beatBufferSec)
-  const maxSec = Math.max(Math.max(0, timelineDurationSec.value), viewportEndSec + beatBufferSec)
+  const maxSec = Math.min(timelineDurationSec.value, viewportEndSec + beatBufferSec)
   return masterGrid
     .buildVisibleGridLines(Number(props.renderZoomLevel) || 0, {
       minSec,
@@ -337,46 +322,22 @@ const visibleGridLines = computed<ProjectedTrackGridLine[]>(() => {
     })
 })
 
-const resolveSnappedTimelineSec = (
-  sec: number,
-  range?: {
-    minSec?: number
-    maxSec?: number
-  }
-) => {
-  const safeDurationSec = Math.max(0, timelineDurationSec.value)
-  const safeMinSec = clampNumber(Number(range?.minSec) || 0, 0, safeDurationSec)
-  const safeMaxSec = clampNumber(
-    Number.isFinite(Number(range?.maxSec)) ? Number(range?.maxSec) : safeDurationSec,
-    safeMinSec,
-    safeDurationSec
-  )
-  const safeSec = clampNumber(Number(sec) || 0, safeMinSec, safeMaxSec)
-  const candidateMap = new Map<number, number>()
-  const pushCandidate = (candidateSec: number) => {
-    const roundedSec = roundTrackTempoSec(candidateSec)
-    if (roundedSec < safeMinSec - 0.0001 || roundedSec > safeMaxSec + 0.0001) return
-    candidateMap.set(Math.round(roundedSec * 10000), roundedSec)
-  }
+const resolveSnappedTimelineSec = (sec: number) => {
+  const safeSec = resolveRoundedTimelineSec(sec)
+  const lines = visibleGridLines.value
+  if (!lines.length || safeSec === 0 || safeSec === roundTrackTempoSec(timelineDurationSec.value))
+    return safeSec
 
-  for (const line of visibleGridLines.value) {
-    pushCandidate(line.sec)
+  let low = 0
+  let high = lines.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (lines[mid].sec < safeSec) low = mid + 1
+    else high = mid
   }
-
-  const candidates = Array.from(candidateMap.values())
-  if (!candidates.length) return roundTrackTempoSec(safeSec)
-
-  let nearest = candidates[0]
-  let minDiff = Math.abs(nearest - safeSec)
-  for (let index = 1; index < candidates.length; index += 1) {
-    const candidate = candidates[index]
-    const diff = Math.abs(candidate - safeSec)
-    if (diff < minDiff) {
-      nearest = candidate
-      minDiff = diff
-    }
-  }
-  return roundTrackTempoSec(clampNumber(nearest, safeMinSec, safeMaxSec))
+  const left = lines[Math.max(0, low - 1)].sec
+  const right = lines[Math.min(low, lines.length - 1)].sec
+  return safeSec - left <= right - safeSec ? left : right
 }
 
 const currentPlayheadSec = computed(() =>
@@ -388,20 +349,34 @@ const currentBpmValue = computed(() =>
 )
 
 const formatBpmLabel = (value: number) => formatTrackBpmDisplay(value, '--')
-const resolvePointTooltip = (point: Pick<PointDot, 'bpm'>) =>
-  t('mixtape.masterTempoLanePointTooltip', { bpm: formatBpmLabel(point.bpm) })
+const resolvePointTooltip = (point: PointDot) =>
+  t(
+    point.isBoundary
+      ? 'mixtape.masterTempoLaneBoundaryTooltip'
+      : 'mixtape.masterTempoLanePointTooltip',
+    {
+      bpm: formatBpmLabel(point.bpm)
+    }
+  )
 
 const currentBpmLabel = computed(() => formatBpmLabel(currentBpmValue.value))
 const currentBpmText = computed(() => `BPM ${currentBpmLabel.value}`)
 
-const playheadMarker = computed(() => {
-  const xPx = resolveTimelineXPx(currentPlayheadSec.value)
-  const width = Math.max(1, Number(props.timelineContentWidth) || 1)
-  const ratio = xPx / width
+const labelViewportStyle = (xPx: number): CSSProperties => {
+  const left = props.timelineScrollLeft - xPx
+  const right =
+    Math.min(props.timelineContentWidth, props.timelineScrollLeft + props.timelineViewportWidth) -
+    xPx
   return {
-    xPx,
-    align: ratio <= 0.08 ? 'left' : ratio >= 0.92 ? 'right' : 'center'
+    '--label-left-limit': `${left}px`,
+    '--label-right-limit': `${right}px`,
+    visibility: left <= 0 && right >= 0 ? 'visible' : 'hidden'
   }
+}
+
+const playheadMarkerStyle = computed(() => {
+  const xPx = resolveTimelineXPx(currentPlayheadSec.value)
+  return { left: `${xPx}px`, ...labelViewportStyle(xPx) }
 })
 
 const laneStyle = computed(() => ({
@@ -415,16 +390,6 @@ const gridCanvasStyle = computed(() => ({
   height: `${Math.max(0, Number(props.heightPx) || 0)}px`
 }))
 
-const resolveGridLineVisual = (level: ProjectedTrackGridLine['level']) => {
-  if (level === 'downbeat') {
-    return {
-      width: resolveTimelineGridBarWidth(Number(props.renderZoomLevel) || 0),
-      color: 'var(--mixtape-grid-line-downbeat)'
-    }
-  }
-  return { width: GRID_BEAT_LINE_WIDTH, color: 'var(--mixtape-grid-line-beat)' }
-}
-
 const drawGridCanvas = () => {
   const canvas = gridCanvasRef.value
   if (!canvas || !shouldRenderEditor.value) return
@@ -435,8 +400,19 @@ const drawGridCanvas = () => {
   if (!ctx) return
   resizeCanvasWithScaleMetrics(canvas, ctx, width, height, window.devicePixelRatio || 1)
   const scrollLeft = Math.max(0, Number(props.timelineScrollLeft) || 0)
+  const style = getComputedStyle(canvas)
+  const visuals = {
+    downbeat: {
+      width: resolveTimelineGridBarWidth(props.renderZoomLevel),
+      color: style.getPropertyValue('--mixtape-grid-line-downbeat').trim()
+    },
+    beat: {
+      width: GRID_BEAT_LINE_WIDTH,
+      color: style.getPropertyValue('--mixtape-grid-line-beat').trim()
+    }
+  }
   for (const line of visibleGridLines.value) {
-    const visual = resolveGridLineVisual(line.level)
+    const visual = visuals[line.level]
     const x = line.leftPx - scrollLeft - visual.width / 2
     if (x + visual.width < -2 || x > width + 2) continue
     ctx.fillStyle = visual.color
@@ -462,14 +438,13 @@ const queueTrackStartSecPersist = (beforeTracks: MixtapeTrack[], afterTracks: Mi
     const beforeStartSec = beforeStartSecById.get(itemId) ?? 0
     const afterStartSec = resolveTrackStartSec(track)
     if (Math.abs(beforeStartSec - afterStartSec) <= 0.0001) {
-      pendingTrackStartSecPersist.delete(itemId)
       continue
     }
     pendingTrackStartSecPersist.set(itemId, afterStartSec)
   }
 }
 
-const applyPoints = (points: MixtapeBpmPoint[], options?: { persist?: boolean }) => {
+const applyPoints = (points: MixtapeBpmPoint[]) => {
   const nextPoints = normalizeMixtapeGlobalBpmEnvelopePoints(
     points,
     timelineDurationSec.value,
@@ -485,68 +460,39 @@ const applyPoints = (points: MixtapeBpmPoint[], options?: { persist?: boolean })
     source: 'user'
   })
   props.onEnvelopePreviewChanged?.()
-  if (options?.persist) {
-    props.onEnvelopeCommitted?.()
-    schedulePersist()
-  }
 }
 
-const flushPersist = async () => {
-  if (persistTimer) {
-    clearTimeout(persistTimer)
-    persistTimer = null
-  }
+const persistEdit = async (tracks: MixtapeTrack[]) => {
   const playlistId = String(props.playlistId || '').trim()
   if (!playlistId || !window?.electron?.ipcRenderer?.invoke) return
-  const startSecEntries = Array.from(pendingTrackStartSecPersist.entries()).map(
-    ([itemId, startSec]) => ({
-      itemId,
-      startSec
-    })
-  )
-  const [bpmEnvelopePersistResult, trackStartPersistResult] = await Promise.allSettled([
-    window.electron.ipcRenderer.invoke('mixtape:project:set-bpm-envelope', {
+  const pendingStarts = pendingTrackStartSecPersist
+  const startSecEntries = Array.from(pendingStarts.entries()).map(([itemId, startSec]) => ({
+    itemId,
+    startSec
+  }))
+  const durationSec = durationForTracks(tracks)
+  try {
+    await window.electron.ipcRenderer.invoke('mixtape:project:save-tempo-edit', {
+      entries: startSecEntries,
       playlistId,
-      bpmEnvelope: effectivePoints.value.map((point) => ({
-        sec: Number(point.sec),
-        bpm: Number(point.bpm)
-      })),
-      bpmEnvelopeDurationSec: timelineDurationSec.value,
+      bpmEnvelope: normalizeMixtapeGlobalBpmEnvelopePoints(
+        mixtapeGlobalTempoEnvelope.value,
+        durationSec,
+        resolveDefaultGlobalBpmFromTracks(tracks)
+      ),
+      bpmEnvelopeDurationSec: durationSec,
       gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
-    }),
-    startSecEntries.length > 0
-      ? window.electron.ipcRenderer.invoke('mixtape:update-track-start-sec', {
-          entries: startSecEntries
-        })
-      : Promise.resolve(null)
-  ])
-  if (bpmEnvelopePersistResult.status === 'rejected') {
-    console.error('[mixtape] persist global bpm envelope failed', {
-      playlistId,
-      error: bpmEnvelopePersistResult.reason
     })
-  }
-  if (trackStartPersistResult.status === 'rejected') {
-    console.error('[mixtape] persist track start sec after global bpm edit failed', {
-      playlistId,
-      count: startSecEntries.length,
-      error: trackStartPersistResult.reason
-    })
+  } catch (error) {
+    console.error('[mixtape] persist global bpm edit failed', { playlistId, error })
+    if (props.playlistId === playlistId) emit('saveFailed')
     return
   }
   for (const entry of startSecEntries) {
-    pendingTrackStartSecPersist.delete(entry.itemId)
+    if (pendingStarts.get(entry.itemId) === entry.startSec) {
+      pendingStarts.delete(entry.itemId)
+    }
   }
-}
-
-const schedulePersist = () => {
-  if (persistTimer) {
-    clearTimeout(persistTimer)
-  }
-  persistTimer = setTimeout(() => {
-    persistTimer = null
-    void flushPersist()
-  }, 220)
 }
 
 const syncTrackTargets = (params?: {
@@ -555,7 +501,7 @@ const syncTrackTargets = (params?: {
   sourceStartBeatByTrackId?: Map<string, number>
   preview?: boolean
 }) => {
-  if (!effectivePoints.value.length) return
+  if (!effectivePoints.value.length) return props.tracks
   const previousGlobalPoints = params?.previousGlobalPoints || effectivePoints.value
   const sourceTracks = params?.sourceTracks || props.tracks
   const sourceStartBeatByTrackId =
@@ -584,19 +530,15 @@ const syncTrackTargets = (params?: {
   const nextTracks = applyMixtapeGlobalTempoTargetsToTracks(warpedTracks, effectivePoints.value)
   const nextSignature = buildTrackTargetSignature(nextTracks)
   const currentSignature = buildTrackTargetSignature(props.tracks)
-  const sourceSignature = buildTrackTargetSignature(sourceTracks)
   const changedFromCurrent = nextSignature !== currentSignature
-  const changedFromSource = nextSignature !== sourceSignature
 
   if (!params?.preview) {
     queueTrackStartSecPersist(sourceTracks, nextTracks)
   }
-  if (!changedFromSource && !changedFromCurrent) {
-    return
-  }
   if (changedFromCurrent) {
     props.onTracksSync?.(nextTracks)
   }
+  return nextTracks
 }
 
 const cancelPreviewTrackSync = () => {
@@ -631,38 +573,61 @@ const schedulePreviewTrackSync = () => {
   })
 }
 
-const pushUndoSnapshot = (beforePoints: MixtapeBpmPoint[]) => {
+const pushUndoSnapshot = (beforePoints: MixtapeBpmPoint[], beforeTracks: MixtapeTrack[]) => {
+  const starts = new Map(beforeTracks.map((track) => [track.id, track.startSec]))
   const snapshot = clonePoints(beforePoints)
+  const playlistId = props.playlistId
   props.pushExternalUndoStep(() => {
+    if (props.playlistId !== playlistId) return false
     applyMixtapeGlobalTempoSnapshot({
       playlistId: props.playlistId,
       snapshot: {
         bpmEnvelope: snapshot,
-        bpmEnvelopeDurationSec: timelineDurationSec.value,
+        bpmEnvelopeDurationSec: snapshot.at(-1)?.sec ?? timelineDurationSec.value,
         gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
       },
       source: 'user'
     })
-    syncTrackTargets({
-      previousGlobalPoints: snapshot
-    })
+    const restoredTracks = applyMixtapeGlobalTempoTargetsToTracks(
+      props.tracks.map((track) =>
+        starts.has(track.id) ? { ...track, startSec: starts.get(track.id) } : track
+      ),
+      snapshot
+    )
+    queueTrackStartSecPersist(props.tracks, restoredTracks)
+    props.onTracksSync?.(restoredTracks)
     props.onEnvelopePreviewChanged?.()
     props.onEnvelopeCommitted?.()
-    void flushPersist()
+    void persistEdit(restoredTracks)
     return true
   })
 }
 
+const listenForPointDrag = () => {
+  dragListeners?.abort()
+  dragListeners = new AbortController()
+  const { signal } = dragListeners
+  window.addEventListener('mousemove', handleWindowMouseMove, { signal, passive: false })
+  window.addEventListener(
+    'mouseup',
+    (event) => {
+      if (event.button === 0) handleWindowMouseUp()
+    },
+    { signal }
+  )
+  window.addEventListener('blur', handleWindowMouseUp, { signal })
+}
+
 const resolvePointIndexFromEvent = (
   event: MouseEvent,
-  pointIndices: number[],
+  pointIndex: number,
   startPointer?: BpmDragPointer
 ) => {
   event.preventDefault()
   event.stopPropagation()
   const currentPoints = clonePoints(effectivePoints.value)
   dragState.value = {
-    pointIndices,
+    pointIndex,
     undoPoints: currentPoints,
     basePoints: currentPoints,
     beforeTracks: cloneTracks(props.tracks),
@@ -672,15 +637,9 @@ const resolvePointIndexFromEvent = (
       defaultBpm.value,
       mixtapeGlobalTempoPhaseOffsetSec.value
     ),
-    startPointer,
-    pointGridBeats: buildPointGridBeatMap(
-      currentPoints,
-      defaultBpm.value,
-      mixtapeGlobalTempoPhaseOffsetSec.value
-    )
+    startPointer
   }
-  window.addEventListener('mousemove', handleWindowMouseMove, { passive: false })
-  window.addEventListener('mouseup', handleWindowMouseUp, { passive: true })
+  listenForPointDrag()
 }
 
 const resolveStagePointFromMouse = (event: MouseEvent) => {
@@ -728,27 +687,38 @@ const handleStageMouseDown = (event: MouseEvent) => {
   if (!point) return
   point.sec = resolveSnappedTimelineSec(point.sec)
 
-  point.bpm =
-    normalizeTrackBpmValue(
-      sampleMixtapeGlobalBpmAtSec(effectivePoints.value, point.sec, defaultBpm.value)
-    ) ?? defaultBpm.value
+  const points = effectivePoints.value
+  const first = points.findIndex((item) => item.sec >= point.sec - BPM_POINT_SEC_EPSILON)
+  if (first < 0) return
+  let insertAt = first
+  while (
+    insertAt < points.length &&
+    Math.abs(points[insertAt].sec - point.sec) <= BPM_POINT_SEC_EPSILON
+  ) {
+    insertAt++
+  }
+  if (insertAt > first) {
+    const last = insertAt - 1
+    if (first === 0 || last === points.length - 1 || last > first) {
+      const nearest =
+        Math.abs(points[first].bpm - point.bpm) <= Math.abs(points[last].bpm - point.bpm)
+          ? first
+          : last
+      resolvePointIndexFromEvent(event, nearest, point)
+      return
+    }
+    point.sec = points[first].sec
+  }
 
-  const undoPoints = clonePoints(effectivePoints.value)
-  const manualPoint: MixtapeBpmPoint = { ...point, source: 'manual' }
-  const nextPoints = normalizeMixtapeGlobalBpmEnvelopePoints(
-    [...effectivePoints.value, manualPoint],
-    timelineDurationSec.value,
+  const bpm =
+    normalizeTrackBpmValue(sampleMixtapeGlobalBpmAtSec(points, point.sec, defaultBpm.value)) ??
     defaultBpm.value
-  )
-  const pointIndex = nextPoints.findIndex(
-    (item) =>
-      Math.abs(Number(item.sec) - Number(point.sec)) <= 0.0001 &&
-      Math.abs(Number(item.bpm) - Number(point.bpm)) <= 0.0001
-  )
+  const undoPoints = clonePoints(points)
+  const nextPoints = clonePoints(points)
+  nextPoints.splice(insertAt, 0, { sec: point.sec, bpm, source: 'manual' })
   applyPoints(nextPoints)
-  const resolvedIndex = pointIndex >= 0 ? pointIndex : nextPoints.length - 1
   dragState.value = {
-    pointIndices: [resolvedIndex],
+    pointIndex: insertAt,
     undoPoints,
     basePoints: clonePoints(nextPoints),
     beforeTracks: cloneTracks(props.tracks),
@@ -758,56 +728,36 @@ const handleStageMouseDown = (event: MouseEvent) => {
       defaultBpm.value,
       mixtapeGlobalTempoPhaseOffsetSec.value
     ),
-    startPointer: point,
-    pointGridBeats: buildPointGridBeatMap(
-      nextPoints,
-      defaultBpm.value,
-      mixtapeGlobalTempoPhaseOffsetSec.value
-    )
+    startPointer: point
   }
   schedulePreviewTrackSync()
-  window.addEventListener('mousemove', handleWindowMouseMove, { passive: false })
-  window.addEventListener('mouseup', handleWindowMouseUp, { passive: true })
+  listenForPointDrag()
+}
+
+const adjustPointValues = (basePoints: MixtapeBpmPoint[], index: number, deltaBpm: number) => {
+  const point = basePoints[index]
+  const bpm = normalizeTrackBpmValue(
+    clampNumber(point.bpm + deltaBpm, visualRange.value.minBpm, visualRange.value.maxBpm)
+  )
+  if (bpm === null || bpm === point.bpm) return basePoints
+  const nextPoints = clonePoints(basePoints)
+  nextPoints[index] = { bpm, source: 'manual', sec: resolveLockedPointSec(basePoints, index, bpm) }
+  return nextPoints
 }
 
 const handleWindowMouseMove = (event: MouseEvent) => {
   const currentDragState = dragState.value
-  if (!currentDragState || !currentDragState.pointIndices.length || !currentDragState.startPointer)
+  if (!currentDragState?.startPointer) return
+  if (!(event.buttons & 1)) {
+    handleWindowMouseUp()
     return
+  }
   event.preventDefault()
-  const nextPoints = clonePoints(currentDragState.basePoints)
   const deltaBpm =
     ((currentDragState.startPointer.clientY ?? event.clientY) - event.clientY) /
     MASTER_BPM_DRAG_STEP_PX
 
-  for (const pointIndex of currentDragState.pointIndices) {
-    const targetPoint = nextPoints[pointIndex]
-    const basePoint = currentDragState.basePoints[pointIndex]
-    if (!targetPoint || !basePoint) continue
-    targetPoint.bpm =
-      normalizeTrackBpmValue(
-        clampNumber(basePoint.bpm + deltaBpm, visualRange.value.minBpm, visualRange.value.maxBpm)
-      ) ?? basePoint.bpm
-    targetPoint.source = 'manual'
-  }
-
-  if (currentDragState.pointGridBeats.size > 0) {
-    const sortedIndices = [...currentDragState.pointIndices]
-      .filter((idx) => idx > 0 && idx < nextPoints.length - 1)
-      .sort((a, b) => a - b)
-    for (const pointIndex of sortedIndices) {
-      const targetPoint = nextPoints[pointIndex]
-      if (!targetPoint) continue
-      targetPoint.sec = resolveLockedPointSec({
-        points: nextPoints,
-        pointIndex,
-        pointGridBeats: currentDragState.pointGridBeats,
-        durationSec: timelineDurationSec.value
-      })
-    }
-  }
-
-  applyPoints(nextPoints)
+  applyPoints(adjustPointValues(currentDragState.basePoints, currentDragState.pointIndex, deltaBpm))
   schedulePreviewTrackSync()
 }
 
@@ -815,62 +765,76 @@ const handleWindowMouseUp = () => {
   const currentDragState = dragState.value
   cancelPreviewTrackSync()
   dragState.value = null
-  window.removeEventListener('mousemove', handleWindowMouseMove as EventListener)
-  window.removeEventListener('mouseup', handleWindowMouseUp as EventListener)
+  dragListeners?.abort()
+  dragListeners = null
   if (!currentDragState) return
-  syncTrackTargets({
+  const pointsChanged =
+    JSON.stringify(currentDragState.undoPoints) !== JSON.stringify(effectivePoints.value)
+  if (
+    !pointsChanged &&
+    buildTrackTargetSignature(props.tracks) ===
+      buildTrackTargetSignature(currentDragState.beforeTracks)
+  )
+    return
+  const tracks = syncTrackTargets({
     previousGlobalPoints: currentDragState.undoPoints,
     sourceTracks: currentDragState.beforeTracks,
     sourceStartBeatByTrackId: currentDragState.startBeatByTrackId
   })
+  if (!pointsChanged) return
   props.onEnvelopeCommitted?.()
-  schedulePersist()
-  if (JSON.stringify(currentDragState.undoPoints) !== JSON.stringify(effectivePoints.value)) {
-    pushUndoSnapshot(currentDragState.undoPoints)
-  }
+  void persistEdit(tracks)
+  pushUndoSnapshot(currentDragState.undoPoints, currentDragState.beforeTracks)
+}
+
+const commitPointEdit = (nextPoints: MixtapeBpmPoint[]) => {
+  const beforePoints = clonePoints(effectivePoints.value)
+  const beforeTracks = props.tracks
+  applyPoints(nextPoints)
+  const tracks = syncTrackTargets({ previousGlobalPoints: beforePoints })
+  props.onEnvelopeCommitted?.()
+  void persistEdit(tracks)
+  pushUndoSnapshot(beforePoints, beforeTracks)
 }
 
 const removePointAtIndex = (pointIndex: number) => {
-  if (pointIndex <= 0 || pointIndex >= effectivePoints.value.length - 1) return
-  const beforePoints = clonePoints(effectivePoints.value)
-  applyPoints(
-    effectivePoints.value.filter((_, index) => index !== pointIndex),
-    { persist: true }
-  )
-  syncTrackTargets({
-    previousGlobalPoints: beforePoints
-  })
-  pushUndoSnapshot(beforePoints)
+  if (dragState.value || pointIndex <= 0 || pointIndex >= effectivePoints.value.length - 1) return
+  commitPointEdit(effectivePoints.value.filter((_, index) => index !== pointIndex))
+}
+
+const stepPointBpm = (event: KeyboardEvent, index: number, step: number) => {
+  if (event.repeat || dragState.value) return
+  const points = effectivePoints.value
+  const next = adjustPointValues(points, index, step)
+  if (next[index].bpm !== points[index].bpm) commitPointEdit(next)
 }
 
 const handlePointMouseDown = (event: MouseEvent, index: number) => {
   if (event.button !== 0) return
   const pointer = resolveStagePointFromMouse(event)
-  resolvePointIndexFromEvent(event, [index], pointer || undefined)
+  resolvePointIndexFromEvent(event, index, pointer || undefined)
 }
 
-const handlePointDoubleClick = (pointIndex: number) => {
-  removePointAtIndex(pointIndex)
-}
-
-const handlePointContextMenu = (pointIndex: number, event: MouseEvent) => {
-  event.preventDefault()
-  event.stopPropagation()
-  removePointAtIndex(pointIndex)
-}
+watch(
+  () => props.playlistId,
+  () => {
+    dragListeners?.abort()
+    dragListeners = null
+    cancelPreviewTrackSync()
+    dragState.value = null
+    pendingTrackStartSecPersist = new Map()
+  },
+  { flush: 'sync' }
+)
 
 onBeforeUnmount(() => {
   if (gridCanvasRaf) {
     cancelAnimationFrame(gridCanvasRaf)
     gridCanvasRaf = 0
   }
-  if (persistTimer) {
-    clearTimeout(persistTimer)
-    persistTimer = null
-  }
   cancelPreviewTrackSync()
-  window.removeEventListener('mousemove', handleWindowMouseMove as EventListener)
-  window.removeEventListener('mouseup', handleWindowMouseUp as EventListener)
+  dragListeners?.abort()
+  dragListeners = null
 })
 
 onMounted(() => {
@@ -881,6 +845,7 @@ watch(
   () => [
     props.visible,
     props.expanded,
+    props.isLightTheme,
     props.timelineScrollLeft,
     props.timelineViewportWidth,
     props.heightPx,
@@ -909,8 +874,8 @@ watch(
     }
     cancelPreviewTrackSync()
     dragState.value = null
-    window.removeEventListener('mousemove', handleWindowMouseMove as EventListener)
-    window.removeEventListener('mouseup', handleWindowMouseUp as EventListener)
+    dragListeners?.abort()
+    dragListeners = null
   }
 )
 </script>
@@ -961,8 +926,7 @@ watch(
       <div
         v-if="props.playheadVisible"
         class="timeline-master-bpm__playhead-chip"
-        :class="[`is-align-${playheadMarker.align}`]"
-        :style="{ left: `${playheadMarker.xPx}px` }"
+        :style="playheadMarkerStyle"
       >
         {{ currentBpmText }}
       </div>
@@ -986,17 +950,22 @@ watch(
               point.edge ? `is-edge-${point.edge}` : ''
             ]"
             :title="resolvePointTooltip(point)"
+            :aria-label="resolvePointTooltip(point)"
             :show-delay="250"
             :max-width="240"
             type="button"
             @mousedown.stop.prevent="handlePointMouseDown($event, point.index)"
-            @dblclick.stop.prevent="handlePointDoubleClick(point.index)"
-            @contextmenu.stop.prevent="handlePointContextMenu(point.index, $event)"
+            @keydown.up.exact.stop.prevent="stepPointBpm($event, point.index, 1)"
+            @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
+            @keydown.delete.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
+            @dblclick.stop.prevent="removePointAtIndex(point.index)"
+            @contextmenu.stop.prevent="removePointAtIndex(point.index)"
           ></bubbleBoxTrigger>
           <span
             v-if="point.isActive"
             class="timeline-master-bpm__point-label"
-            :class="[`is-${point.labelPlacement}`, `is-align-${point.labelAlign}`]"
+            :class="`is-${point.labelPlacement}`"
+            :style="labelViewportStyle(point.xPx)"
           >
             {{ formatBpmLabel(point.bpm) }}
           </span>
@@ -1015,7 +984,7 @@ watch(
           v-for="chip in collapsedPointChips"
           :key="chip.key"
           class="timeline-master-bpm__collapsed-chip"
-          :style="{ left: `${chip.xPx}px` }"
+          :style="{ left: `${chip.xPx}px`, width: `${chip.width}px` }"
         >
           {{ chip.label }}
         </div>

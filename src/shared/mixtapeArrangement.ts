@@ -1,6 +1,8 @@
+export type MixtapeProjectBpmPoint = { sec: number; bpm: number; source?: 'auto' | 'manual' }
+
 export type MixtapeArrangementSnapshot = {
   entries: Array<{ itemId: string; startSec: number }>
-  bpmEnvelope: Array<{ sec: number; bpm: number }>
+  bpmEnvelope: MixtapeProjectBpmPoint[]
   bpmEnvelopeDurationSec: number
   gridPhaseOffsetSec: number
 }

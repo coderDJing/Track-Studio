@@ -9,7 +9,7 @@ import {
   getMixtapeProjectBpmEnvelope,
   upsertMixtapeProjectBpmEnvelope
 } from '../mixtapeProjectTempoDb'
-import { applyMixtapeArrangement } from './mixtapeArrangement'
+import { applyMixtapeArrangement, saveMixtapeTempoEdit } from './mixtapeArrangement'
 import type { MixtapeArrangementRequest } from '../../shared/mixtapeArrangement'
 
 vi.mock('./libraryMerge/runtime', () => ({ assertLibraryMergeMutationAllowed: vi.fn() }))
@@ -58,7 +58,8 @@ beforeEach(async () => {
     playlistId: 'mix',
     entries: rows.map((row, index) => ({ itemId: row.id, startSec: index * 80 })),
     bpmEnvelope: [
-      { sec: 0, bpm: 128 },
+      { sec: 0, bpm: 128, source: 'auto' },
+      { sec: 80, bpm: 128, source: 'manual' },
       { sec: 200, bpm: 128 }
     ],
     bpmEnvelopeDurationSec: 200,
@@ -84,6 +85,57 @@ describe('atomic Mixtape arrangement persistence', () => {
       expect(info.loopSegment).toEqual(before[index].loopSegment)
     })
     expect(getMixtapeProjectBpmEnvelope('mix').bpmEnvelope).toEqual(request.bpmEnvelope)
+  })
+
+  it('saves an edit that changes only the point source and loads it after reopening the database', () => {
+    const saved = getMixtapeProjectBpmEnvelope('mix')
+    saved.bpmEnvelope[0].source = 'manual'
+    expect(upsertMixtapeProjectBpmEnvelope('mix', saved).updated).toBe(1)
+    closeLibraryDb()
+    expect(initLibraryDb(root)).toBeTruthy()
+    expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(saved)
+    expect(upsertMixtapeProjectBpmEnvelope('mix', saved).updated).toBe(0)
+  })
+
+  it('commits tempo-only and single-track edits and preserves a downward BPM step on reload', () => {
+    const entries = [request.entries[1]]
+    const bpmEnvelope = [
+      { sec: 0, bpm: 128 },
+      { sec: 80, bpm: 128 },
+      { sec: 80, bpm: 110 },
+      { sec: 200, bpm: 110 }
+    ]
+    saveMixtapeTempoEdit({ ...request, entries: [], bpmEnvelope })
+    saveMixtapeTempoEdit({ ...request, entries, bpmEnvelope })
+    closeLibraryDb()
+    expect(initLibraryDb(root)).toBeTruthy()
+    expect(getMixtapeProjectBpmEnvelope('mix').bpmEnvelope).toEqual(bpmEnvelope)
+    expect(
+      listMixtapeItems('mix').map((item) => JSON.parse(item.infoJson || '{}').startSec)
+    ).toEqual([0, 80])
+  })
+
+  it('rolls back moved tracks when saving the BPM curve fails', () => {
+    const before = listMixtapeItems('mix')
+    const tempo = getMixtapeProjectBpmEnvelope('mix')
+    getLibraryDb()?.exec(`CREATE TRIGGER fail_tempo BEFORE UPDATE ON mixtape_projects
+      BEGIN SELECT RAISE(ABORT, 'tempo write failed'); END`)
+    expect(() => saveMixtapeTempoEdit(request)).toThrow('tempo write failed')
+    expect(listMixtapeItems('mix')).toEqual(before)
+    expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(tempo)
+  })
+
+  it('rejects a moved or missing item without applying the rest of the edit', () => {
+    const before = listMixtapeItems('mix')
+    const tempo = getMixtapeProjectBpmEnvelope('mix')
+    expect(() =>
+      saveMixtapeTempoEdit({
+        ...request,
+        entries: [request.entries[1], { itemId: 'absent', startSec: 80 }]
+      })
+    ).toThrow('CHANGED')
+    expect(listMixtapeItems('mix')).toEqual(before)
+    expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(tempo)
   })
 
   it('rolls back every update if a track write fails', async () => {

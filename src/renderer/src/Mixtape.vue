@@ -614,8 +614,10 @@ onBeforeUnmount(() => {
                       </div>
                     </div>
                     <MixtapeGlobalBpmEditor
+                      @save-failed="showTransportToast(t('mixtape.masterBpmSaveFailed'))"
                       :visible="tracks.length > 0"
                       :expanded="masterTempoLaneExpanded || expandBpmLane"
+                      :is-light-theme="isLightTheme"
                       :playlist-id="mixtapePlaylistId"
                       :tracks="tracks"
                       :height-px="masterTempoLaneHeight"

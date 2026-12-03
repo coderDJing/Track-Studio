@@ -1,3 +1,4 @@
+import type { MixtapeProjectBpmPoint } from '../shared/mixtapeArrangement'
 import { getLibraryDb } from './libraryDb'
 import { log } from './log'
 
@@ -17,11 +18,6 @@ export const normalizeMixtapeProjectLaneCount = (value: unknown): number => {
   return Math.floor(numeric) >= MAX_MIXTAPE_PROJECT_LANE_COUNT
     ? MAX_MIXTAPE_PROJECT_LANE_COUNT
     : DEFAULT_MIXTAPE_PROJECT_LANE_COUNT
-}
-
-type MixtapeProjectBpmPoint = {
-  sec: number
-  bpm: number
 }
 
 export type MixtapeProjectBpmEnvelopeSnapshot = {
@@ -56,26 +52,16 @@ const normalizeProjectBpmEnvelope = (raw: unknown): MixtapeProjectBpmPoint[] => 
           if (!Number.isFinite(bpm) || bpm <= 0) return null
           return {
             sec: Number(sec.toFixed(4)),
-            bpm: Number(bpm.toFixed(4))
+            bpm: Number(bpm.toFixed(4)),
+            source:
+              entry?.source === 'auto' || entry?.source === 'manual' ? entry.source : undefined
           } satisfies MixtapeProjectBpmPoint
         })
-        .filter((item): item is MixtapeProjectBpmPoint => !!item)
+        .filter((item) => item !== null)
     : []
   if (!points.length) return []
-  const sorted = points.sort((left, right) => {
-    if (Math.abs(left.sec - right.sec) > SAME_SEC_EPSILON) return left.sec - right.sec
-    return left.bpm - right.bpm
-  })
-  const deduped: MixtapeProjectBpmPoint[] = []
-  for (const point of sorted) {
-    const last = deduped[deduped.length - 1]
-    if (!last || Math.abs(last.sec - point.sec) > SAME_SEC_EPSILON) {
-      deduped.push(point)
-      continue
-    }
-    deduped[deduped.length - 1] = point
-  }
-  return deduped
+  // 同一时刻的两个控制点分别代表跳变前后的 BPM，必须保留原始顺序。
+  return points.sort((left, right) => left.sec - right.sec)
 }
 
 const normalizeDurationSec = (value: unknown) => {

@@ -234,6 +234,7 @@ export const createMixtapeMasterGrid = (params: {
 
   const buildVisibleGridLines = (zoom: number, range?: MixtapeMasterGridRange) => {
     const visibility = resolveMasterGridVisibility(Number(zoom) || 0)
+    if (!visibility.showDownbeat && !visibility.showBeat) return []
     const minSec = Math.max(0, Number(range?.minSec) || 0)
     const maxSec = Math.max(
       minSec,
@@ -388,6 +389,7 @@ export const buildTrackVisibleGridLinesOnMasterGrid = (params: {
     return []
   }
   const visibility = resolveMasterGridVisibility(Number(params.zoom) || 0)
+  if (!visibility.showDownbeat && !visibility.showBeat) return []
   const normalizedDownbeatOffset = normalizeBeatOffset(params.downbeatBeatOffset, 4)
   const minBeatIndex = Math.ceil((0 - firstBeatSourceSec) / beatSourceSec)
   const maxBeatIndex = Math.floor((sourceDurationSec - firstBeatSourceSec) / beatSourceSec)

@@ -14,12 +14,6 @@ export type BpmDragPointer = {
 
 export const MASTER_BPM_DRAG_STEP_PX = 8
 
-const resolveLockedGridBeat = (beat: number) => {
-  const numeric = Number(beat)
-  if (!Number.isFinite(numeric) || numeric <= 0) return 0
-  return Math.max(0, Math.round(numeric))
-}
-
 export const clonePoints = (points: MixtapeBpmPoint[]) =>
   points.map((point) => ({
     sec: Number(point.sec),
@@ -57,65 +51,21 @@ export const buildTrackStartBeatById = (
   )
 }
 
-export const buildPointGridBeatMap = (
-  points: MixtapeBpmPoint[],
-  fallbackBpm: number,
-  phaseOffsetSec: number = 0
-) => {
-  const grid = createMixtapeMasterGrid({ points, fallbackBpm, phaseOffsetSec })
-  const map = new Map<number, number>()
-  for (let index = 0; index < points.length; index += 1) {
-    const point = points[index]
-    if (!point) continue
-    map.set(index, resolveLockedGridBeat(grid.mapSecToBeats(point.sec)))
-  }
-  return map
-}
+export const resolveLockedPointSec = (points: MixtapeBpmPoint[], index: number, bpm: number) => {
+  const point = points[index]
+  const previous = points[index - 1]
+  const next = points[index + 1]
+  if (!previous || !next) return point.sec
 
-export const resolveLockedPointSec = (params: {
-  points: MixtapeBpmPoint[]
-  pointIndex: number
-  pointGridBeats: Map<number, number>
-  durationSec: number
-}) => {
-  const targetPoint = params.points[params.pointIndex]
-  const prevPoint = params.points[params.pointIndex - 1]
-  if (!targetPoint || !prevPoint) return 0
+  // A pair at one timestamp represents a vertical tempo change.
+  const gapBefore = point.sec - previous.sec
+  const gapAfter = next.sec - point.sec
+  const minimumGap = 2 * BPM_POINT_SEC_EPSILON
+  if (Math.min(gapBefore, gapAfter) < minimumGap) return point.sec
 
-  const targetBeat = params.pointGridBeats.get(params.pointIndex)
-  const prevBeat = params.pointGridBeats.get(params.pointIndex - 1) ?? 0
-  if (
-    targetBeat === undefined ||
-    !Number.isFinite(targetBeat) ||
-    !Number.isFinite(prevBeat) ||
-    targetBeat < prevBeat - BPM_POINT_SEC_EPSILON
-  ) {
-    return roundTrackTempoSec(
-      clampTrackTempoNumber(
-        Number(targetPoint.sec) || 0,
-        Number(prevPoint.sec) || 0,
-        Math.max(0, Number(params.durationSec) || 0)
-      )
-    )
-  }
-  const safeTargetBeat = Number(targetBeat)
-
-  const bpmSum = Number(prevPoint.bpm) + Number(targetPoint.bpm)
-  if (bpmSum <= BPM_POINT_SEC_EPSILON) {
-    return roundTrackTempoSec(
-      clampTrackTempoNumber(
-        Number(targetPoint.sec) || 0,
-        Number(prevPoint.sec) || 0,
-        Math.max(0, Number(params.durationSec) || 0)
-      )
-    )
-  }
-
+  // The beat count of a linear ramp is its duration times its average BPM / 60.
+  const duration = (gapBefore * (previous.bpm + point.bpm)) / (previous.bpm + bpm)
   return roundTrackTempoSec(
-    clampTrackTempoNumber(
-      (Number(prevPoint.sec) || 0) + ((safeTargetBeat - prevBeat) * 120) / bpmSum,
-      Number(prevPoint.sec) || 0,
-      Math.max(Number(prevPoint.sec) || 0, Math.max(0, Number(params.durationSec) || 0))
-    )
+    clampTrackTempoNumber(previous.sec + duration, previous.sec + minimumGap, next.sec - minimumGap)
   )
 }

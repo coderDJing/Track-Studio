@@ -1,12 +1,16 @@
+import type { MixtapeProjectBpmPoint } from '../../shared/mixtapeArrangement'
 import { ipcMain } from 'electron'
 import {
   getMixtapeProjectBpmEnvelope,
   upsertMixtapeProjectBpmEnvelope
 } from '../mixtapeProjectTempoDb'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
-import { applyMixtapeArrangement } from '../services/mixtapeArrangement'
+import { applyMixtapeArrangement, saveMixtapeTempoEdit } from '../services/mixtapeArrangement'
 
 export function registerMixtapeProjectTempoHandlers() {
+  ipcMain.handle('mixtape:project:save-tempo-edit', (_e, payload: unknown) =>
+    saveMixtapeTempoEdit(payload)
+  )
   ipcMain.handle('mixtape:project:apply-arrangement', (_e, payload: unknown) =>
     applyMixtapeArrangement(payload)
   )
@@ -24,7 +28,7 @@ export function registerMixtapeProjectTempoHandlers() {
       _e,
       payload?: {
         playlistId?: string
-        bpmEnvelope?: Array<{ sec?: number; bpm?: number }>
+        bpmEnvelope?: MixtapeProjectBpmPoint[]
         bpmEnvelopeDurationSec?: number
         gridPhaseOffsetSec?: number
       }
@@ -32,12 +36,7 @@ export function registerMixtapeProjectTempoHandlers() {
       assertLibraryMergeMutationAllowed()
       const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
       return upsertMixtapeProjectBpmEnvelope(playlistId, {
-        bpmEnvelope: Array.isArray(payload?.bpmEnvelope)
-          ? payload.bpmEnvelope.map((point) => ({
-              sec: Number(point?.sec),
-              bpm: Number(point?.bpm)
-            }))
-          : [],
+        bpmEnvelope: Array.isArray(payload?.bpmEnvelope) ? payload.bpmEnvelope : [],
         bpmEnvelopeDurationSec: Number(payload?.bpmEnvelopeDurationSec),
         gridPhaseOffsetSec: Number(payload?.gridPhaseOffsetSec)
       })
