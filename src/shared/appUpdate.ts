@@ -2,7 +2,14 @@ import type { ReleaseNotesRangePayload } from './releaseNotes'
 
 /** 统一下载卡片式更新的状态机取值，Windows 与 macOS 共用。 */
 export type AppUpdateStatus =
-  'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'downloaded' | 'error'
+  | 'idle'
+  | 'checking'
+  | 'latest'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'error'
 
 export type AppUpdateChannel = 'stable' | 'rc'
 
@@ -14,7 +21,8 @@ export type AppUpdateChannel = 'stable' | 'rc'
  */
 export type AppUpdateInstallMode = 'auto' | 'manual'
 
-export type AppUpdateErrorKind = '' | 'network' | 'signature' | 'install' | 'gone' | 'unknown'
+export type AppUpdateErrorKind =
+  '' | 'network' | 'signature' | 'install' | 'gone' | 'unknown' | 'busy' | 'unsupported'
 
 export type AppUpdateState = {
   status: AppUpdateStatus
@@ -32,6 +40,7 @@ export type AppUpdateState = {
   releaseNotesLoading: boolean
   /** 本次检查是启动时的静默检查：结果不主动打扰用户。 */
   silent: boolean
+  revealRequest: number
   updatedAt: number
 }
 
@@ -50,6 +59,7 @@ export const EMPTY_APP_UPDATE_STATE: AppUpdateState = {
   releaseNotes: null,
   releaseNotesLoading: false,
   silent: false,
+  revealRequest: 0,
   updatedAt: 0
 }
 
@@ -60,6 +70,7 @@ const STATUSES: readonly AppUpdateStatus[] = [
   'available',
   'downloading',
   'downloaded',
+  'installing',
   'error'
 ]
 
@@ -69,7 +80,9 @@ const ERROR_KINDS: readonly AppUpdateErrorKind[] = [
   'signature',
   'install',
   'gone',
-  'unknown'
+  'unknown',
+  'busy',
+  'unsupported'
 ]
 
 const readString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -113,6 +126,7 @@ export const normalizeAppUpdateState = (value: unknown): AppUpdateState => {
     releaseNotes: normalizeReleaseNotes(record.releaseNotes),
     releaseNotesLoading: record.releaseNotesLoading === true,
     silent: record.silent === true,
-    updatedAt: Math.max(0, Math.floor(Number(record.updatedAt) || 0))
+    revealRequest: Math.floor(readNumber(record.revealRequest)),
+    updatedAt: Math.floor(readNumber(record.updatedAt))
   }
 }

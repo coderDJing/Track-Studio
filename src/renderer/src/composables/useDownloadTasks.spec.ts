@@ -112,6 +112,28 @@ describe('下载任务卡片聚合', () => {
     expect(action?.disabled).toBe(true)
   })
 
+  it('总大小未知时显示下载中的状态和已传输数据', () => {
+    const [task] = compose({ appUpdate: { status: 'downloading', transferredBytes: 1024 } })
+    expect(task).toMatchObject({ status: 'downloading', percent: null })
+    expect(task.detail).not.toBe('')
+    expect(task.actions).toEqual([])
+  })
+
+  it('安装启动后显示进行中，签名不兼容时保留手动安装入口', () => {
+    const [installing] = compose({ appUpdate: { status: 'installing', version: '1.2.9' } })
+    expect(installing).toMatchObject({ status: 'installing', percent: null, actions: [] })
+    const [manual] = compose({
+      appUpdate: {
+        status: 'downloaded',
+        installMode: 'manual',
+        errorKind: 'signature',
+        error: 'Invalid signature'
+      }
+    })
+    expect(manual.actions[0]?.id).toBe('manual-download')
+    expect(manual.error).toBe('Invalid signature')
+  })
+
   it('用户选择稍后时不展示该行', () => {
     const tasks = compose({
       appUpdate: { status: 'available', version: '1.2.9' },

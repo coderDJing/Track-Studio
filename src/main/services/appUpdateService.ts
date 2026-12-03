@@ -1,71 +1,49 @@
 import { app, ipcMain } from 'electron'
-import electronUpdater = require('electron-updater')
-import type { UpdateInfo } from 'electron-updater'
+import { autoUpdater, type UpdateInfo } from 'electron-updater'
 import {
   EMPTY_APP_UPDATE_STATE,
   type AppUpdateState,
-  type AppUpdateChannel,
   type AppUpdateInstallMode
 } from '@shared/appUpdate'
 import { GITHUB_RELEASES_URL } from '@shared/productBrand'
-import { log } from '../log'
+import { resolveReleaseNotesChannel, type ReleaseNotesRangePayload } from '@shared/releaseNotes'
 import { fetchReleaseNotesRange } from './releaseNotes'
-import { classifyUpdateError, logIfUnexpectedUpdateError } from './updateError'
+import { logIfUnexpectedUpdateError } from './updateError'
 import { isLibraryMergeActive } from './libraryMerge'
+import { isLibraryRelocateActive } from './libraryRelocate'
 import { installResumableAutoUpdaterDownload } from './resumableAutoUpdaterDownload'
 import { installPublishedReleaseUpdateProvider } from './publishedReleaseUpdateProvider'
 import { updateDownloadDiagnosticLogger } from './updateDownloadDiagnostic'
 import { openSafeExternalUrl } from '../window/externalNavigation'
 import { resolveMacUpdateStrategy } from './macInPlaceUpdate'
 
-const autoUpdater = electronUpdater.autoUpdater
-const RELEASES_BASE_URL = GITHUB_RELEASES_URL
-const DEFAULT_MANUAL_URL = `${RELEASES_BASE_URL}/latest`
-
-type AutoUpdaterWithExtras = typeof autoUpdater & {
-  allowPrerelease?: boolean
-  channel?: string
-}
+const DEFAULT_MANUAL_URL = `${GITHUB_RELEASES_URL}/latest`
+const NOTES_TIMEOUT_MS = 15_000
 
 let state: AppUpdateState = { ...EMPTY_APP_UPDATE_STATE }
 let sendEvent: ((channel: string, payload: unknown) => void) | null = null
 let listenersRegistered = false
 let handlersRegistered = false
-let downloadInProgress = false
-let downloadStarting = false
-let checkInProgress = false
-/** 静默检查期间（启动自动检查）失败不打扰用户，也不留错误行。 */
-let silentPhase = false
-/** 静默检查进行中用户又手动点了检查：等静默那次结束后补一次真实反馈。 */
-let pendingManualCheck = false
-let manualUrl = DEFAULT_MANUAL_URL
-/**
- * 当前环境能否用 electron-updater 原地替换。
- * macOS 上从 DMG 直接运行、应用目录不可写、或当前应用不是 Developer ID 签名时无法原地替换，
- * 这些机器只能引导用户手动下载安装包，不能在卡片里给「下载 + 重启安装」。
- * Windows 的 NSIS 安装器自己会覆盖旧版本，恒为 auto。
- */
-let installMode: AppUpdateInstallMode = 'auto'
+let startingDownload = false
+let activeCheck: { silent: boolean; task: Promise<AppUpdateState> } | null = null
+let activeNotes: AbortController | null = null
 
-const refreshInstallMode = () => {
-  installMode =
-    process.platform === 'darwin' && resolveMacUpdateStrategy() === 'manual' ? 'manual' : 'auto'
-  return installMode
-}
+const resolveInstallMode = (): AppUpdateInstallMode =>
+  process.platform === 'darwin' && resolveMacUpdateStrategy() === 'manual' ? 'manual' : 'auto'
 
-const publish = (patch: Partial<AppUpdateState>, options?: { silent?: boolean }) => {
-  state = { ...state, ...patch, updatedAt: Date.now() }
-  if (options?.silent === true) return
+const publish = (patch: Partial<AppUpdateState>) => {
+  state = { ...state, ...patch, updatedAt: Math.max(Date.now(), state.updatedAt + 1) }
   sendEvent?.('app-update:state', state)
 }
 
-const resolveChannel = (version: string): AppUpdateChannel =>
-  String(version || '').includes('-') ? 'rc' : 'stable'
+const freshState = () => ({
+  ...EMPTY_APP_UPDATE_STATE,
+  channel: resolveReleaseNotesChannel(app.getVersion()),
+  installMode: resolveInstallMode(),
+  revealRequest: state.revealRequest,
+  updatedAt: state.updatedAt
+})
 
-/**
- * 主窗口创建 / 关闭时挂载或摘除事件接收器。
- * 通过回调注入，避免主进程窗口模块与本服务互相 import 形成环。
- */
 export const setUpdateEventSender = (
   sender: ((channel: string, payload: unknown) => void) | null
 ) => {
@@ -73,74 +51,96 @@ export const setUpdateEventSender = (
   if (sender) sender('app-update:state', state)
 }
 
-const normalizeProgress = (progressObj: {
-  percent?: unknown
-  transferred?: unknown
-  transferredBytes?: unknown
-  total?: unknown
-  totalBytes?: unknown
-}) => ({
-  percent: Math.max(0, Math.min(100, Number(progressObj?.percent) || 0)),
-  transferredBytes: Math.max(
-    0,
-    Number(progressObj?.transferredBytes ?? progressObj?.transferred) || 0
-  ),
-  totalBytes: Math.max(0, Number(progressObj?.totalBytes ?? progressObj?.total) || 0)
-})
-
-const publishError = (tag: string, error: unknown) => {
-  const classified = classifyUpdateError(error)
-  manualUrl = `${RELEASES_BASE_URL}/latest`
-  downloadInProgress = false
-  downloadStarting = false
-  logIfUnexpectedUpdateError(tag, error, { kind: classified.kind, message: classified.message })
-  if (silentPhase) {
-    // 只清掉本次静默检查留下的中间态，不能把已有的“发现新版本/已下载”抹掉。
-    if (state.status === 'checking') state = { ...EMPTY_APP_UPDATE_STATE, updatedAt: Date.now() }
+const publishError = (error: unknown, phase: 'check' | 'download' | 'install', silent = false) => {
+  const { kind, message } = logIfUnexpectedUpdateError(`[appUpdate] ${phase} failed`, error)
+  if (silent) {
+    publish(freshState())
     return
   }
   publish({
-    status: 'error',
-    errorKind: classified.kind,
-    error: classified.message || String(error || ''),
-    manualUrl,
+    status: phase === 'install' ? 'downloaded' : 'error',
+    installMode: phase === 'install' && kind === 'signature' ? 'manual' : state.installMode,
+    errorKind: phase === 'install' && kind === 'unknown' ? 'install' : kind,
+    error: message,
+    manualUrl: kind === 'gone' ? DEFAULT_MANUAL_URL : state.manualUrl || DEFAULT_MANUAL_URL,
     silent: false
   })
 }
 
-const rememberAvailable = (info: UpdateInfo) => {
-  manualUrl = info?.version
-    ? `${RELEASES_BASE_URL}/tag/${encodeURIComponent(String(info.version).trim())}`
-    : DEFAULT_MANUAL_URL
+const notesFromManifest = (
+  info: UpdateInfo,
+  tag: string,
+  manualUrl: string,
+  currentVersion: string
+): ReleaseNotesRangePayload | null => {
+  const body = typeof info.releaseNotes === 'string' ? info.releaseNotes.trim() : ''
+  if (!body) return null
+  return {
+    currentVersion,
+    latestVersion: info.version,
+    channel: resolveReleaseNotesChannel(currentVersion),
+    releases: [
+      {
+        title: info.releaseName || tag,
+        tagName: tag,
+        version: info.version,
+        publishedAt: info.releaseDate || '',
+        htmlUrl: manualUrl,
+        body
+      }
+    ]
+  }
+}
+
+const fetchNotesForUpdate = async (fallback: ReleaseNotesRangePayload | null) => {
+  const { version } = state
+  const currentVersion = app.getVersion()
+  const controller = new AbortController()
+  activeNotes = controller
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        resolve(null)
+      }, NOTES_TIMEOUT_MS)
+    })
+    const notes = await Promise.race([
+      fetchReleaseNotesRange(currentVersion, version, controller.signal),
+      timeout
+    ])
+    if (activeNotes === controller) {
+      publish({
+        releaseNotes: notes?.releases.length ? notes : fallback,
+        releaseNotesLoading: false
+      })
+    }
+  } catch (error) {
+    if (activeNotes === controller) {
+      publish({ releaseNotes: fallback, releaseNotesLoading: false })
+      logIfUnexpectedUpdateError('[appUpdate] fetch release notes failed', error)
+    }
+  } finally {
+    clearTimeout(timer)
+    if (activeNotes === controller) activeNotes = null
+  }
+}
+
+const rememberAvailable = (info: UpdateInfo & { tag?: string }) => {
+  const tag = info.tag?.trim() || info.version
+  const manualUrl = `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(tag)}`
+  const fallback = notesFromManifest(info, tag, manualUrl, app.getVersion())
   publish({
     status: 'available',
-    version: typeof info?.version === 'string' ? info.version : '',
-    releaseDate: typeof info?.releaseDate === 'string' ? info.releaseDate : '',
-    channel: resolveChannel(info?.version || ''),
-    installMode: refreshInstallMode(),
-    percent: 0,
-    transferredBytes: 0,
-    totalBytes: 0,
-    errorKind: '',
-    error: '',
+    version: info.version,
+    releaseDate: info.releaseDate || '',
+    channel: resolveReleaseNotesChannel(info.version),
     manualUrl,
-    releaseNotes: null,
+    releaseNotes: fallback,
     releaseNotesLoading: true,
     silent: false
   })
-  void fetchReleaseNotesRange(app.getVersion(), String(info?.version || ''))
-    .then((notes) => publish({ releaseNotes: notes, releaseNotesLoading: false }))
-    .catch((error) => {
-      publish({ releaseNotes: null, releaseNotesLoading: false })
-      logIfUnexpectedUpdateError('[appUpdate] fetch release notes failed', error)
-    })
-}
-
-const publishLatest = (version: string) => {
-  publish(
-    { status: 'latest', version, silent: silentPhase },
-    silentPhase ? { silent: true } : undefined
-  )
+  void fetchNotesForUpdate(fallback)
 }
 
 const registerListeners = () => {
@@ -150,135 +150,139 @@ const registerListeners = () => {
   installResumableAutoUpdaterDownload(autoUpdater)
   installPublishedReleaseUpdateProvider(autoUpdater)
 
-  autoUpdater.on('update-available', (info) => {
-    const currentIsPrerelease = app.getVersion().includes('-')
-    const remoteIsPrerelease = typeof info?.version === 'string' && info.version.includes('-')
-    if (currentIsPrerelease !== remoteIsPrerelease) return
-    rememberAvailable(info)
-  })
-
-  autoUpdater.on('update-not-available', (info) => {
-    const currentIsPrerelease = app.getVersion().includes('-')
-    const remoteVersion = info?.version
-    const remoteIsPrerelease = !!(remoteVersion && remoteVersion.includes('-'))
-    if (remoteVersion && currentIsPrerelease === remoteIsPrerelease) {
-      publishLatest(String(remoteVersion))
-      return
-    }
-    if (!remoteVersion) publishLatest(app.getVersion())
-  })
-
-  autoUpdater.on('download-progress', (progressObj) => {
-    publish({ status: 'downloading', ...normalizeProgress(progressObj), silent: false })
-  })
-
-  autoUpdater.on('update-downloaded', () => {
-    downloadInProgress = false
-    publish({ status: 'downloaded', percent: 100, silent: false })
+  autoUpdater.on('download-progress', (progress) => {
+    if (state.status !== 'downloading') return
+    const totalBytes = Math.max(0, Number(progress.total) || 0)
+    const transferredBytes = Math.max(0, Number(progress.transferred) || 0)
+    const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0))
+    publish({ totalBytes, transferredBytes, percent })
   })
 
   autoUpdater.on('error', (error) => {
-    publishError('[appUpdate] autoUpdater error', error)
+    // 检查和下载的 Promise 会拒绝并报告同一个错误。
+    if (activeCheck || state.status === 'downloading') return
+    if (state.status === 'installing' || state.status === 'downloaded') {
+      publishError(error, 'install')
+    } else {
+      logIfUnexpectedUpdateError('[appUpdate] autoUpdater error', error)
+    }
   })
 }
 
 const applyChannelConfig = () => {
-  const versionString = app.getVersion()
-  const isPrerelease = versionString.includes('-')
-  try {
-    ;(autoUpdater as AutoUpdaterWithExtras).allowPrerelease = isPrerelease
-  } catch {}
-  try {
-    if (isPrerelease && /-rc[.-]/i.test(versionString)) {
-      ;(autoUpdater as AutoUpdaterWithExtras).channel = 'rc'
-    }
-  } catch {}
+  const isPrerelease = resolveReleaseNotesChannel(app.getVersion()) === 'rc'
+  autoUpdater.allowPrerelease = isPrerelease
+  if (isPrerelease && /-rc[.-]/i.test(app.getVersion())) autoUpdater.channel = 'rc'
 }
 
-export const checkForUpdates = async (options?: { silent?: boolean }) => {
+const canRevealWithoutChecking = () =>
+  state.status === 'downloading' || state.status === 'downloaded' || state.status === 'installing'
+
+export const checkForUpdates = (options?: { silent?: boolean }): Promise<AppUpdateState> => {
   init()
   const silent = options?.silent === true
-  if (checkInProgress) {
-    if (!silent) pendingManualCheck = true
-    return state
-  }
-  checkInProgress = true
-  silentPhase = silent
-  autoUpdater.autoDownload = false
-  applyChannelConfig()
-  publish(
-    {
-      status: 'checking',
-      installMode: refreshInstallMode(),
-      errorKind: '',
-      error: '',
-      silent: silentPhase
-    },
-    silentPhase ? { silent: true } : undefined
-  )
-  try {
-    await autoUpdater.checkForUpdates()
-  } catch (error) {
-    publishError('[appUpdate] checkForUpdates failed', error)
-  } finally {
-    checkInProgress = false
-    silentPhase = false
-    if (pendingManualCheck) {
-      pendingManualCheck = false
-      void checkForUpdates()
+  const revealRequest = silent ? state.revealRequest : state.revealRequest + 1
+  if (activeCheck) {
+    if (!silent) {
+      activeCheck.silent = false
+      publish({ silent: false, revealRequest })
     }
+    return activeCheck.task
   }
-  return state
+  if (canRevealWithoutChecking()) {
+    if (!silent) publish({ revealRequest })
+    return Promise.resolve(state)
+  }
+
+  activeNotes?.abort()
+  activeNotes = null
+  const check = {
+    silent,
+    task: Promise.resolve().then(async () => {
+      try {
+        const result = await autoUpdater.checkForUpdates()
+        const currentVersion = app.getVersion()
+        if (!result) {
+          if (check.silent) publish(freshState())
+          else publish({ status: 'error', errorKind: 'unsupported', manualUrl: DEFAULT_MANUAL_URL })
+        } else if (
+          result.isUpdateAvailable &&
+          result.updateInfo.version &&
+          resolveReleaseNotesChannel(result.updateInfo.version) ===
+            resolveReleaseNotesChannel(currentVersion)
+        ) {
+          rememberAvailable(result.updateInfo)
+        } else {
+          publish({ status: 'latest', version: currentVersion, silent: check.silent })
+        }
+      } catch (error) {
+        publishError(error, 'check', check.silent)
+      } finally {
+        activeCheck = null
+      }
+      return state
+    })
+  }
+  activeCheck = check
+  publish({ ...freshState(), status: 'checking', silent, revealRequest })
+  return check.task
 }
 
 export const startDownload = async () => {
   init()
-  // 当前环境没法原地替换时电子更新器装不上，卡片只给手动下载入口，不能真的去下载。
-  if (refreshInstallMode() === 'manual') {
-    log.error('[appUpdate] 当前环境不支持原地更新，已跳过自动下载')
+  if (startingDownload || activeCheck || !['available', 'error'].includes(state.status))
     return state
-  }
-  // downloadStarting 覆盖“重试时先重新检查”的那几秒，避免连点触发重复下载。
-  if (downloadInProgress || downloadStarting) return state
-  downloadStarting = true
+  startingDownload = true
   try {
-    // 上一次失败后重试：先重新确认版本可用，再进入下载。
-    if (state.status === 'error') {
-      await checkForUpdates()
-    }
+    if (state.status === 'error') await checkForUpdates()
     if (state.status !== 'available') return state
-    downloadInProgress = true
+    const installMode = resolveInstallMode()
+    if (installMode === 'manual') {
+      if (state.installMode !== installMode) publish({ installMode })
+      return state
+    }
+
     publish({
       status: 'downloading',
       percent: 0,
       transferredBytes: 0,
       totalBytes: 0,
+      errorKind: '',
       error: '',
       silent: false
     })
-    // 下载耗时很长，不能 await：否则 IPC 会一直挂到下载结束才返回。
-    void autoUpdater
-      .downloadUpdate()
-      .catch((error) => publishError('[appUpdate] downloadUpdate failed', error))
+    void Promise.resolve()
+      .then(() => autoUpdater.downloadUpdate())
+      .then(() => publish({ status: 'downloaded', percent: 100 }))
+      .catch((error) => publishError(error, 'download'))
     return state
   } finally {
-    downloadStarting = false
+    startingDownload = false
   }
 }
 
 export const installAndRestart = () => {
   if (state.status !== 'downloaded') return state
-  // 合并进行中不能退出，避免中断写库。
-  if (isLibraryMergeActive()) {
-    log.error('[appUpdate] 资料库合并进行中，已跳过重启安装')
+  if (isLibraryMergeActive() || isLibraryRelocateActive()) {
+    publish({ errorKind: 'busy', error: '' })
     return state
   }
-  autoUpdater.quitAndInstall()
+  const installMode = resolveInstallMode()
+  if (installMode === 'manual') {
+    publish({ installMode, errorKind: '', error: '' })
+    return state
+  }
+  publish({ status: 'installing', errorKind: '', error: '' })
+  try {
+    autoUpdater.quitAndInstall()
+  } catch (error) {
+    publishError(error, 'install')
+  }
   return state
 }
 
 export const openManualDownload = () => {
-  openSafeExternalUrl(manualUrl || DEFAULT_MANUAL_URL)
+  openSafeExternalUrl(state.manualUrl || DEFAULT_MANUAL_URL)
 }
 
 export const getState = () => state
@@ -302,6 +306,7 @@ export const registerHandlers = () => {
 export const init = () => {
   registerHandlers()
   registerListeners()
+  autoUpdater.autoDownload = false
   applyChannelConfig()
 }
 

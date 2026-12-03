@@ -130,8 +130,11 @@ const normalizeModelStatus = (value: unknown): ModelDownloadState['status'] => {
 
 const applyAppUpdateState = (payload: unknown) => {
   const next = normalizeAppUpdateState(payload)
-  // 用户主动触发的检查要重新展示，即使上一次点了“稍后”。
-  if (next.status === 'checking' && !next.silent) dismissedIds.delete('update')
+  if (next.updatedAt <= appUpdate.updatedAt) return
+  if (next.revealRequest > appUpdate.revealRequest) {
+    dismissedIds.delete('update')
+    collapsed.value = false
+  }
   Object.assign(appUpdate, next)
 }
 
@@ -196,7 +199,7 @@ const startUpdateDownload = async () => {
 
 const installUpdate = async () => {
   try {
-    await invoke('app-update:install')
+    applyAppUpdateState(await invoke('app-update:install'))
   } catch {
     // 同上。
   }
@@ -227,14 +230,15 @@ const retryComponent = async (id: OptionalComponentId) => {
 }
 
 const openReleaseNotes = async () => {
+  const { version, releaseDate, channel, releaseNotes, releaseNotesLoading } = appUpdate
   const { default: openReleaseNotesDialog } =
     await import('@renderer/components/releaseNotesDialog')
   await openReleaseNotesDialog({
-    version: appUpdate.version,
-    releaseDate: appUpdate.releaseDate,
-    channel: appUpdate.channel,
-    releaseNotes: appUpdate.releaseNotes,
-    loading: appUpdate.releaseNotesLoading
+    version,
+    releaseDate,
+    channel,
+    releaseNotes,
+    loading: releaseNotesLoading && !releaseNotes
   })
 }
 
@@ -326,7 +330,7 @@ const buildUpdateTask = (
           {
             id: 'release-notes',
             label: t('downloadTasks.viewReleaseNotes'),
-            disabled: appUpdate.releaseNotesLoading
+            disabled: appUpdate.releaseNotesLoading && !appUpdate.releaseNotes
           },
           { id: 'dismiss', label: t('downloadTasks.later') }
         ]
@@ -335,15 +339,36 @@ const buildUpdateTask = (
   }
 
   if (status === 'downloading') {
+    const knownSize = appUpdate.totalBytes > 0
     return [
       {
         ...base,
         status: 'downloading',
-        statusText: t('downloadTasks.updateDownloading', {
-          percent: Math.round(appUpdate.percent)
-        }),
-        percent: appUpdate.percent,
-        detail: formatBytesPair(appUpdate.transferredBytes, appUpdate.totalBytes),
+        statusText: knownSize
+          ? t('downloadTasks.updateDownloading', { percent: Math.round(appUpdate.percent) })
+          : t('downloadTasks.updateDownloadingUnknown'),
+        percent: knownSize ? appUpdate.percent : null,
+        detail: knownSize
+          ? formatBytesPair(appUpdate.transferredBytes, appUpdate.totalBytes)
+          : appUpdate.transferredBytes > 0
+            ? t('downloadTasks.updateTransferred', {
+                size: formatAnalysisRuntimeBytes(appUpdate.transferredBytes)
+              })
+            : '',
+        error: '',
+        actions: []
+      }
+    ]
+  }
+
+  if (status === 'installing') {
+    return [
+      {
+        ...base,
+        status: 'installing',
+        statusText: t('downloadTasks.updateInstalling'),
+        percent: null,
+        detail: appUpdate.version ? `v${appUpdate.version}` : '',
         error: '',
         actions: []
       }
@@ -351,20 +376,35 @@ const buildUpdateTask = (
   }
 
   if (status === 'downloaded') {
+    const manualOnly = appUpdate.installMode === 'manual'
     return [
       {
         ...base,
         status: 'downloaded',
-        statusText: t('downloadTasks.updateDownloaded'),
+        statusText: t(
+          appUpdate.error ? 'downloadTasks.updateInstallFailed' : 'downloadTasks.updateDownloaded'
+        ),
         percent: 100,
-        detail: appUpdate.version ? `v${appUpdate.version}` : '',
-        error: '',
+        detail:
+          appUpdate.errorKind === 'busy'
+            ? t('downloadTasks.updateInstallBusy')
+            : manualOnly
+              ? t('downloadTasks.updateManualInstall')
+              : appUpdate.version
+                ? `v${appUpdate.version}`
+                : '',
+        error: appUpdate.error,
         actions: [
-          { id: 'install-update', label: t('downloadTasks.installNow'), primary: true },
+          manualOnly
+            ? { id: 'manual-download', label: t('downloadTasks.manualDownload'), primary: true }
+            : { id: 'install-update', label: t('downloadTasks.installNow'), primary: true },
+          ...(!manualOnly && appUpdate.error
+            ? [{ id: 'manual-download' as const, label: t('downloadTasks.manualDownload') }]
+            : []),
           {
             id: 'release-notes',
             label: t('downloadTasks.viewReleaseNotes'),
-            disabled: appUpdate.releaseNotesLoading
+            disabled: appUpdate.releaseNotesLoading && !appUpdate.releaseNotes
           },
           { id: 'dismiss', label: t('downloadTasks.later') }
         ]
@@ -377,14 +417,18 @@ const buildUpdateTask = (
       ...base,
       status: 'failed',
       statusText:
-        appUpdate.errorKind === 'network'
-          ? t('downloadTasks.updateNetworkFailed')
-          : t('downloadTasks.updateFailed'),
+        appUpdate.errorKind === 'unsupported'
+          ? t('downloadTasks.updateUnavailable')
+          : appUpdate.errorKind === 'network'
+            ? t('downloadTasks.updateNetworkFailed')
+            : t('downloadTasks.updateFailed'),
       percent: null,
       detail: '',
       error: appUpdate.error,
       actions: [
-        { id: 'retry', label: t('downloadTasks.retry'), primary: true },
+        ...(appUpdate.errorKind === 'unsupported'
+          ? []
+          : [{ id: 'retry' as const, label: t('downloadTasks.retry'), primary: true }]),
         { id: 'manual-download', label: t('downloadTasks.manualDownload') },
         { id: 'dismiss', label: t('downloadTasks.later') }
       ]

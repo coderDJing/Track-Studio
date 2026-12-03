@@ -15,7 +15,7 @@ const barStyle = (task: DownloadTaskView) => ({
 })
 
 const isIndeterminate = (task: DownloadTaskView) =>
-  task.percent === null && task.status === 'installing'
+  task.percent === null && (task.status === 'installing' || task.status === 'downloading')
 
 // 只有真实百分比或安装中的不确定态才画进度条，避免“待下载/已最新”下面挂一条空条。
 const hasBar = (task: DownloadTaskView) =>
@@ -73,14 +73,29 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
             {{ task.statusText }}
           </span>
         </div>
-        <div v-if="hasBar(task)" class="download-tasks__bar">
+        <div
+          v-if="hasBar(task)"
+          class="download-tasks__bar"
+          role="progressbar"
+          :aria-label="task.label"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="task.percent ?? undefined"
+        >
           <div
             class="download-tasks__bar-fill"
             :class="{ 'download-tasks__bar-fill--indeterminate': isIndeterminate(task) }"
             :style="isIndeterminate(task) ? undefined : barStyle(task)"
           ></div>
         </div>
-        <div v-if="task.detail" class="download-tasks__detail">{{ task.detail }}</div>
+        <bubbleBoxTrigger
+          v-if="task.detail"
+          class="download-tasks__detail"
+          :title="task.detail"
+          only-when-overflow
+        >
+          {{ task.detail }}
+        </bubbleBoxTrigger>
         <div v-if="task.actions.length" class="download-tasks__actions">
           <button
             v-for="action of task.actions"
@@ -181,7 +196,7 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
 
 .download-tasks__row-main {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
@@ -196,12 +211,15 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
 
 .download-tasks__status {
   flex: 0 0 auto;
+  max-width: 72%;
   color: var(--text-weak);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: end;
 }
 
 .download-tasks__status--failed {
-  color: var(--danger, #d9534f);
+  color: var(--danger-text);
 }
 
 .download-tasks__status--ready {
@@ -306,6 +324,14 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
 @keyframes download-tasks-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .download-tasks__bar-fill,
+  .download-tasks__spinner {
+    animation: none;
+    transition: none;
   }
 }
 </style>

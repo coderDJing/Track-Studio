@@ -45,14 +45,16 @@ const normalizeGitHubRelease = (release: GitHubReleaseRecord): ReleaseNotesEntry
 
 async function fetchReleasePage(
   page: number,
-  currentVersion: string
+  currentVersion: string,
+  signal?: AbortSignal
 ): Promise<GitHubReleaseRecord[]> {
   const url = `${RELEASES_URL}?per_page=${RELEASES_PER_PAGE}&page=${page}`
   const res = await fetchWithSystemProxy(url, {
     headers: {
       Accept: 'application/vnd.github+json',
       'User-Agent': buildProductUserAgent(currentVersion)
-    }
+    },
+    signal
   })
   if (!res.ok) {
     log.error('[releaseNotes] 拉取 GitHub releases 失败', { status: res.status, page })
@@ -65,7 +67,8 @@ async function fetchReleasePage(
 
 export async function fetchReleaseNotesRange(
   currentVersion: string,
-  latestVersion: string
+  latestVersion: string,
+  signal?: AbortSignal
 ): Promise<ReleaseNotesRangePayload | null> {
   const normalizedCurrent = normalizeReleaseVersion(currentVersion)
   const normalizedLatest = normalizeReleaseVersion(latestVersion)
@@ -84,7 +87,7 @@ export async function fetchReleaseNotesRange(
     const releases: ReleaseNotesEntry[] = []
 
     for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
-      const records = await fetchReleasePage(page, normalizedCurrent)
+      const records = await fetchReleasePage(page, normalizedCurrent, signal)
       if (!records.length) break
 
       for (const record of records) {
@@ -109,7 +112,7 @@ export async function fetchReleaseNotesRange(
       releases
     }
   } catch (error) {
-    log.error('[releaseNotes] 拉取版本区间更新日志异常', error)
+    if (!signal?.aborted) log.error('[releaseNotes] 拉取版本区间更新日志异常', error)
     return null
   }
 }
