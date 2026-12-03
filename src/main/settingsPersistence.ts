@@ -1,4 +1,4 @@
-import fs = require('fs-extra')
+import { writeConfigFile, writeConfigFileSync } from './configFileWriter'
 import store from './store'
 import url from './url'
 import type { ISettingConfig } from '../types/globals'
@@ -14,10 +14,10 @@ export function stripUiSettings<T>(setting: T): T {
 
 export async function persistSettingConfig(setting?: ISettingConfig): Promise<void> {
   const target = stripUiSettings((setting ?? store.settingConfig) as ISettingConfig)
-  await fs.outputJson(url.settingConfigFileUrl, target)
+  await writeConfigFile(url.settingConfigFileUrl, target)
 }
 
 export function persistSettingConfigSync(setting?: ISettingConfig): void {
   const target = stripUiSettings((setting ?? store.settingConfig) as ISettingConfig)
-  fs.outputJsonSync(url.settingConfigFileUrl, target)
+  writeConfigFileSync(url.settingConfigFileUrl, target)
 }

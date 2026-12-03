@@ -7,7 +7,8 @@ import { registerLibrarySetupHandlers } from './librarySetupHandlers'
 const f = vi.hoisted(() => ({
   handlers: new Map<string, () => unknown>(),
   relocate: vi.fn(() => false),
-  persist: vi.fn(async () => {}),
+  persist: vi.fn(async (_layout: unknown) => {}),
+  maximized: vi.fn(() => false),
   stop: vi.fn(),
   sync: vi.fn()
 }))
@@ -19,8 +20,8 @@ vi.mock('../window/mainWindow', () => ({
   default: {
     instance: {
       isDestroyed: () => false,
-      getSize: () => [900, 600],
-      isMaximized: () => false,
+      getNormalBounds: () => ({ width: 900, height: 600 }),
+      isMaximized: f.maximized,
       webContents: { send: vi.fn() }
     }
   }
@@ -30,7 +31,10 @@ vi.mock('../services/libraryRelocate', () => ({
   isLibraryRelocateActive: f.relocate,
   hasLibraryRelocateJournalSync: () => false
 }))
-vi.mock('../layoutConfig', () => ({ mergeLayoutConfig: vi.fn(), persistLayoutConfig: f.persist }))
+vi.mock('../layoutConfig', () => ({
+  mergeLayoutConfig: (_base: unknown, patch: unknown) => patch,
+  persistLayoutConfig: f.persist
+}))
 vi.mock('../curatedLibrarySync/liveSync', () => ({
   stopCuratedLibraryLiveSync: f.stop,
   syncCuratedLibraryLiveSync: f.sync
@@ -78,4 +82,14 @@ it('does not cancel or start a second switch during library initialization', asy
   finish()
   await first
   expect(f.handlers.get('library-setup:cancel')!()).toMatchObject({ ok: true })
+})
+
+it('saves the restored window dimensions when starting setup from a maximized window', async () => {
+  f.maximized.mockReturnValueOnce(true)
+  await f.handlers.get('reSelectLibrary')!()
+  expect(f.persist).toHaveBeenCalledWith({
+    isMaxMainWin: true,
+    mainWindowWidth: 900,
+    mainWindowHeight: 600
+  })
 })

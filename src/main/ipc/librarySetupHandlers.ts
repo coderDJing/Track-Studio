@@ -23,10 +23,11 @@ import { cancelCuratedLibrarySync } from '../curatedLibrarySync/engine'
 const persistMainWindowLayout = async () => {
   const win = mainWindow.instance
   if (!win || win.isDestroyed()) return
-  const size = win.getSize()
+  const { width, height } = win.getNormalBounds()
   const next = mergeLayoutConfig(store.layoutConfig, {
     isMaxMainWin: !!win.isMaximized(),
-    ...(size ? { mainWindowWidth: size[0], mainWindowHeight: size[1] } : {})
+    mainWindowWidth: width,
+    mainWindowHeight: height
   })
   store.layoutConfig = next
   await persistLayoutConfig(next)

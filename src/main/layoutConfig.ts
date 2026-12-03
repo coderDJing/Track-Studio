@@ -1,4 +1,5 @@
 import fs = require('fs-extra')
+import { writeConfigFile, writeConfigFileSync } from './configFileWriter'
 import type { ILayoutConfig } from 'src/types/globals'
 import { log } from './log'
 import url from './url'
@@ -105,12 +106,16 @@ export function loadLayoutConfigSync(): ILayoutConfig {
     }
   }
   const finalConfig = normalizeLayoutConfig(loaded)
-  fs.outputJsonSync(url.layoutConfigFileUrl, finalConfig)
+  writeConfigFileSync(url.layoutConfigFileUrl, finalConfig)
   return finalConfig
 }
 
 export async function persistLayoutConfig(config: unknown): Promise<ILayoutConfig> {
   const finalConfig = normalizeLayoutConfig(config)
-  await fs.outputJson(url.layoutConfigFileUrl, finalConfig)
+  await writeConfigFile(url.layoutConfigFileUrl, finalConfig)
   return finalConfig
+}
+
+export function persistLayoutConfigSync(config: ILayoutConfig): void {
+  writeConfigFileSync(url.layoutConfigFileUrl, normalizeLayoutConfig(config))
 }

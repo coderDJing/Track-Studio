@@ -365,12 +365,12 @@ export function registerFilesystemHandlers() {
     }
   })
 
-  ipcMain.on('layoutConfigChanged', (_e, layoutConfig) => {
+  ipcMain.on('layoutConfigChanged', async (_e, layoutConfig) => {
     try {
       const parsed = JSON.parse(layoutConfig)
       const nextLayoutConfig = mergeLayoutConfig(store.layoutConfig, parsed)
       store.layoutConfig = nextLayoutConfig
-      void persistLayoutConfig(nextLayoutConfig)
+      await persistLayoutConfig(nextLayoutConfig)
     } catch (error) {
       log.error('[layoutConfig] 保存布局配置失败', error)
     }

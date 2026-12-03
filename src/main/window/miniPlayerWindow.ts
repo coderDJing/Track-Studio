@@ -7,7 +7,7 @@ import { isPackagedRcBuild } from '../services/rcDiagnostics'
 import { getMainProcessStallContext } from '../services/mainProcessActivityTrace'
 import { createMiniPlayerForwardDiagnostics } from './miniPlayerForwardDiagnostics'
 import store from '../store'
-import { mergeLayoutConfig, persistLayoutConfig } from '../layoutConfig'
+import { mergeLayoutConfig, persistLayoutConfig, persistLayoutConfigSync } from '../layoutConfig'
 import { restrictExternalNavigation } from './externalNavigation'
 import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
 import {
@@ -112,7 +112,7 @@ const notifySession = (target?: BrowserWindow | null) => {
   }
 }
 
-const persistBounds = () => {
+const persistBounds = (closing = false) => {
   if (!isUsableWindow(miniPlayerWindow)) return
   const bounds = miniPlayerWindow.getBounds()
   const next = mergeLayoutConfig(store.layoutConfig, {
@@ -123,7 +123,22 @@ const persistBounds = () => {
     miniPlayerWindowAlwaysOnTop: resolveAlwaysOnTop()
   })
   store.layoutConfig = next
-  void persistLayoutConfig(next)
+  if (closing) {
+    try {
+      persistLayoutConfigSync(next)
+    } catch (error) {
+      log.error('[mini-player] 保存布局配置失败', error)
+    }
+    return
+  }
+  void persistLayoutConfig(next).catch((error) => {
+    log.error('[mini-player] 保存布局配置失败', error)
+  })
+}
+
+const cancelPendingBoundsSave = () => {
+  if (persistTimer) clearTimeout(persistTimer)
+  persistTimer = null
 }
 
 const schedulePersistBounds = () => {
@@ -251,6 +266,9 @@ const showMainWindow = () => {
 }
 
 const destroyMiniWindow = (restoreMainWindow: boolean) => {
+  cancelPendingBoundsSave()
+  if (isUsableWindow(miniPlayerWindow)) rememberManualResize(miniPlayerWindow)
+  persistBounds(true)
   destroyCoverPopup()
   destroyMiniPlayerOverlay()
   const target = miniPlayerWindow
@@ -335,7 +353,6 @@ export const restoreMain = () => {
     showMainWindow()
     return
   }
-  persistBounds()
   destroyMiniWindow(true)
 }
 
@@ -345,7 +362,6 @@ const attachMainWindowListeners = () => {
   mainListenersAttached = true
   main.on('show', () => {
     if (restoringMain || !isOpen()) return
-    persistBounds()
     destroyMiniWindow(false)
   })
   main.on('closed', () => {
@@ -480,6 +496,7 @@ const createMiniPlayerWindow = (controlsHidden: boolean) => {
   })
   target.on('closed', () => {
     if (miniPlayerWindow === target) {
+      cancelPendingBoundsSave()
       miniPlayerWindow = null
       notifySession()
     }
@@ -509,7 +526,9 @@ const setAlwaysOnTop = (next: boolean) => {
   store.layoutConfig = mergeLayoutConfig(store.layoutConfig, {
     miniPlayerWindowAlwaysOnTop: enabled
   })
-  void persistLayoutConfig(store.layoutConfig)
+  void persistLayoutConfig(store.layoutConfig).catch((error) => {
+    log.error('[mini-player] 保存布局配置失败', error)
+  })
   if (!isUsableWindow(miniPlayerWindow)) {
     notifySession()
     return enabled

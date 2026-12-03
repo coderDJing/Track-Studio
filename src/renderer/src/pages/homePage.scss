@@ -1,4 +1,5 @@
 .mainContent {
+  --library-visible-width: clamp(0px, var(--library-preferred-width), max(0px, 100% - 100px));
   display: flex;
   height: 100%;
   min-width: 0;
@@ -39,6 +40,8 @@
 }
 
 .libraryPanel {
+  box-sizing: border-box;
+  width: var(--library-visible-width);
   height: 100%;
 
   &.librarySwitching {
@@ -188,6 +191,7 @@
 }
 
 .dragBar {
+  left: var(--library-visible-width);
   position: absolute;
   top: 0;
   height: 100%;

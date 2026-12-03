@@ -42,7 +42,7 @@ import {
   MAIN_WINDOW_MIN_HEIGHT,
   MAIN_WINDOW_MIN_WIDTH,
   mergeLayoutConfig,
-  persistLayoutConfig
+  persistLayoutConfigSync
 } from '../../layoutConfig'
 import { persistSettingConfig } from '../../settingsPersistence'
 import {
@@ -556,26 +556,6 @@ function createWindow() {
     mainWindow?.webContents.send('mainWin-max', false)
   })
 
-  let mainWindowWidth = store.layoutConfig.mainWindowWidth
-  let mainWindowHeight = store.layoutConfig.mainWindowHeight
-  const persistMainWindowLayout = async () => {
-    const nextLayoutConfig = mergeLayoutConfig(store.layoutConfig, {
-      isMaxMainWin: !!mainWindow?.isMaximized(),
-      mainWindowWidth,
-      mainWindowHeight
-    })
-    store.layoutConfig = nextLayoutConfig
-    await persistLayoutConfig(nextLayoutConfig)
-  }
-
-  mainWindow.on('resized', () => {
-    const size = mainWindow?.getSize()
-    if (size) {
-      mainWindowWidth = size[0]
-      mainWindowHeight = size[1]
-    }
-  })
-
   mainWindow.on('blur', () => {
     mainWindow?.webContents.send('mainWindowBlur')
   })
@@ -587,6 +567,19 @@ function createWindow() {
         mainWindow?.focus()
       } catch {}
       return
+    }
+    if (mainWindow) {
+      const { width, height } = mainWindow.getNormalBounds()
+      store.layoutConfig = mergeLayoutConfig(store.layoutConfig, {
+        isMaxMainWin: mainWindow.isMaximized(),
+        mainWindowWidth: width,
+        mainWindowHeight: height
+      })
+      try {
+        persistLayoutConfigSync(store.layoutConfig)
+      } catch (error) {
+        log.error('[layoutConfig] 保存主窗口布局失败', error)
+      }
     }
     stopHorizontalBrowseTransportForMainWindowClose()
   })
@@ -603,9 +596,8 @@ function createWindow() {
     mainWindow?.minimize()
   })
 
-  ipcMain.on('toggle-close', async () => {
+  ipcMain.on('toggle-close', () => {
     if (isLibraryMergeActive()) return
-    await persistMainWindowLayout()
     mainWindow?.close()
   })
 

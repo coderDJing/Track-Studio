@@ -24,6 +24,7 @@ export const useSongsAreaSplitDivider = (params: UseSongsAreaSplitDividerParams)
   let splitSongsAreaResizeObserver: ResizeObserver | null = null
   let splitResizeStartX = 0
   let splitResizeStartLeftWidth = 0
+  let splitResizeStartRatio = 0.5
 
   const normalizeSongsAreaSplitRatio = (value: unknown) => {
     const parsed = Number(value)
@@ -96,6 +97,10 @@ export const useSongsAreaSplitDivider = (params: UseSongsAreaSplitDividerParams)
 
   const handleSongsAreaSplitResizeMove = (event: MouseEvent) => {
     if (!isSongsAreaSplitDividerResizing.value) return
+    if (!(event.buttons & 1)) {
+      stopSongsAreaSplitResize()
+      return
+    }
     event.preventDefault()
     const width =
       splitSongsAreaRef.value?.getBoundingClientRect().width || splitSongsAreaWidth.value
@@ -106,31 +111,38 @@ export const useSongsAreaSplitDivider = (params: UseSongsAreaSplitDividerParams)
     )
   }
 
+  const handleSongsAreaSplitMouseUp = (event: MouseEvent) => {
+    if (event.button === 0) stopSongsAreaSplitResize()
+  }
+
   const stopSongsAreaSplitResize = () => {
     if (!isSongsAreaSplitDividerResizing.value) return
     isSongsAreaSplitDividerResizing.value = false
     splitDividerHovered.value = false
     document.removeEventListener('mousemove', handleSongsAreaSplitResizeMove)
-    document.removeEventListener('mouseup', stopSongsAreaSplitResize)
+    document.removeEventListener('mouseup', handleSongsAreaSplitMouseUp)
     window.removeEventListener('blur', stopSongsAreaSplitResize)
     document.body.classList.remove(SONGS_AREA_SPLIT_RESIZE_BODY_CLASS)
-    params.persistLayoutConfig()
+    if (params.runtime.layoutConfig.songsAreaSplitLeftRatio !== splitResizeStartRatio) {
+      params.persistLayoutConfig()
+    }
   }
 
   const startSongsAreaSplitResize = (event: MouseEvent) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || isSongsAreaSplitDividerResizing.value) return
     event.preventDefault()
     event.stopPropagation()
     syncSongsAreaSplitWidth()
     const width = splitSongsAreaWidth.value
     if (!width) return
     splitResizeStartX = event.clientX
+    splitResizeStartRatio = params.runtime.layoutConfig.songsAreaSplitLeftRatio
     splitResizeStartLeftWidth = resolveSongsAreaSplitLeftWidth(width)
     isSongsAreaSplitDividerResizing.value = true
     splitDividerHovered.value = true
     document.body.classList.add(SONGS_AREA_SPLIT_RESIZE_BODY_CLASS)
     document.addEventListener('mousemove', handleSongsAreaSplitResizeMove)
-    document.addEventListener('mouseup', stopSongsAreaSplitResize)
+    document.addEventListener('mouseup', handleSongsAreaSplitMouseUp)
     window.addEventListener('blur', stopSongsAreaSplitResize)
   }
 

@@ -17,7 +17,7 @@ import {
   type SongsAreaPaneKey,
   useRuntimeStore
 } from '@renderer/stores/runtime'
-import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
+import { onUnmounted, ref, computed, watch } from 'vue'
 import songPlayer from './modules/songPlayer/songPlayer.vue'
 import SongListTagPanel from '@renderer/components/SongListTagPanel.vue'
 import PlayerTagsDialog from '@renderer/components/PlayerTagsDialog.vue'
@@ -60,7 +60,10 @@ import {
 import { useSongsAreaSplitDivider } from './homePage/useSongsAreaSplitDivider'
 const runtime = useRuntimeStore()
 const savedFilterEditor = provideSavedFilterEditor()
+const mainContentRef = ref<HTMLDivElement | null>(null)
 let startX = 0
+let startWidth = 0
+let savedWidth = 0
 let isResizing = false
 const isHovered = ref(false)
 let hoverTimeout: NodeJS.Timeout
@@ -72,13 +75,12 @@ let singlePaneHeaderRevealTimer: ReturnType<typeof setTimeout> | null = null
 useSpecialLibraryPanes(runtime)
 
 const persistRuntimeLayoutConfig = () => {
-  window.electron.ipcRenderer.send('layoutConfigChanged', JSON.stringify(runtime.layoutConfig))
+  const { libraryAreaWidth, songsAreaSplitLeftRatio } = runtime.layoutConfig
+  window.electron.ipcRenderer.send(
+    'layoutConfigChanged',
+    JSON.stringify({ libraryAreaWidth, songsAreaSplitLeftRatio })
+  )
 }
-
-// 计算 dragBar 的 left 样式
-const dragBarLeft = computed(() => {
-  return runtime.layoutConfig.libraryAreaWidth + 'px'
-})
 
 const handleMouseEnter = () => {
   // 清除之前的定时器，以防用户频繁移动鼠标进出 div
@@ -99,41 +101,49 @@ const handleMouseLeave = () => {
   }
 }
 function startResize(e: MouseEvent) {
-  e.preventDefault && e.preventDefault()
+  if (e.button !== 0 || !mainContentRef.value || isResizing) return
+  e.preventDefault()
+  clearTimeout(hoverTimeout)
   isResizing = true
   isHovered.value = true
   startX = e.clientX
+  savedWidth = runtime.layoutConfig.libraryAreaWidth
+  startWidth = Math.min(savedWidth, Math.max(0, mainContentRef.value.clientWidth - 100))
   document.addEventListener('mousemove', resize)
-  document.addEventListener('mouseup', stopResize)
+  document.addEventListener('mouseup', handleResizeMouseUp)
+  window.addEventListener('blur', stopResize)
 }
 
 function resize(e: MouseEvent) {
-  if (!isResizing) return
+  if (!isResizing || !mainContentRef.value) return
+  if (!(e.buttons & 1)) {
+    stopResize()
+    return
+  }
   const deltaX = e.clientX - startX
-
-  // 获取窗口宽度
-  const windowWidth = window.innerWidth
-
-  const maxWidth = windowWidth - 100
-
-  // 新宽度需要在最小值150和最大值之间
-  const newWidth = Math.min(maxWidth, Math.max(150, runtime.layoutConfig.libraryAreaWidth + deltaX))
-
-  if (runtime.layoutConfig.libraryAreaWidth + deltaX < 50) {
-    runtime.layoutConfig.libraryAreaWidth = 0
+  if (deltaX === 0) {
+    runtime.layoutConfig.libraryAreaWidth = savedWidth
+    return
   }
-  if (newWidth != 150) {
-    runtime.layoutConfig.libraryAreaWidth = newWidth
-    startX = e.clientX
-  }
+  const requestedWidth = startWidth + deltaX
+  const maxWidth = Math.max(0, mainContentRef.value.clientWidth - 100)
+  runtime.layoutConfig.libraryAreaWidth =
+    requestedWidth < 50 ? 0 : Math.min(maxWidth, Math.max(150, requestedWidth))
+}
+
+function handleResizeMouseUp(event: MouseEvent) {
+  if (event.button === 0) stopResize()
 }
 
 function stopResize() {
+  if (!isResizing) return
   isResizing = false
+  clearTimeout(hoverTimeout)
   isHovered.value = false
   document.removeEventListener('mousemove', resize)
-  document.removeEventListener('mouseup', stopResize)
-  persistRuntimeLayoutConfig()
+  document.removeEventListener('mouseup', handleResizeMouseUp)
+  window.removeEventListener('blur', stopResize)
+  if (runtime.layoutConfig.libraryAreaWidth !== savedWidth) persistRuntimeLayoutConfig()
 }
 
 const triggerLibrarySwitchAnimation = (shouldSkip = false) => {
@@ -165,25 +175,8 @@ const deferSinglePaneHeaderReveal = () => {
   }, SONGS_AREA_WELCOME_EXIT_MS)
 }
 
-const adjustLibraryWidth = () => {
-  const windowWidth = window.innerWidth
-  const maxWidth = windowWidth - 100
-
-  // 如果当前宽度超过最大允许宽度，才进行调整
-  if (runtime.layoutConfig.libraryAreaWidth > maxWidth) {
-    runtime.layoutConfig.libraryAreaWidth = maxWidth
-    persistRuntimeLayoutConfig()
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('resize', adjustLibraryWidth)
-})
-
 onUnmounted(() => {
-  window.removeEventListener('resize', adjustLibraryWidth)
-  document.removeEventListener('mousemove', resize)
-  document.removeEventListener('mouseup', stopResize)
+  stopResize()
   clearTimeout(hoverTimeout)
   if (librarySwitchTimer) {
     clearTimeout(librarySwitchTimer)
@@ -787,14 +780,18 @@ const drop = async (e: DragEvent) => {
       @library-selected-change="librarySelectedChange"
     ></librarySelectArea>
     <div style="flex-grow: 1; min-width: 0; overflow: hidden">
-      <div class="mainContent" :class="{ 'mainContent--with-player': showMainSongPlayer }">
+      <div
+        ref="mainContentRef"
+        class="mainContent"
+        :class="{ 'mainContent--with-player': showMainSongPlayer }"
+        :style="{ '--library-preferred-width': runtime.layoutConfig.libraryAreaWidth + 'px' }"
+      >
         <div
           v-show="!isLibraryPanelHidden"
           class="libraryPanel"
           data-user-guide-target="library-tree"
           style="border-right: 1px solid var(--border); flex-shrink: 0"
           :class="{ librarySwitching }"
-          :style="'width:' + runtime.layoutConfig.libraryAreaWidth + 'px'"
         >
           <QqMusicLibrary v-if="qqLibraryOpen" />
           <libraryArea
@@ -839,7 +836,6 @@ const drop = async (e: DragEvent) => {
         <div
           v-show="!isLibraryPanelHidden"
           class="dragBar"
-          :style="{ left: dragBarLeft }"
           :class="{ dragBarHovered: isHovered }"
           @mousedown="startResize"
           @mouseenter="handleMouseEnter"
