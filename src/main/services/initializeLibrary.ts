@@ -49,9 +49,6 @@ export type InitializeLibraryResult =
   | { status: 'schema-migration-failed' }
   | { status: 'canceled' }
 
-const getFingerprintMode = (): 'pcm' | 'file' =>
-  store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
-
 const getHostWindow = (): BrowserWindow | null => {
   const win = mainWindow.instance
   if (!win || win.isDestroyed()) return null
@@ -122,8 +119,12 @@ export const initializeLibraryAtPath = async (
       if (databaseVersion === 39) {
         await migrateLibrarySchemaV39ToV40(databasePath)
       }
-    } catch {
-      return { status: 'schema-migration-failed' }
+    } catch (error) {
+      if (databaseSchemaMigrationWindow.hasFailedMigration()) {
+        return { status: 'schema-migration-failed' }
+      }
+      databaseSchemaMigrationWindow.close()
+      throw error
     }
   }
 
@@ -155,18 +156,34 @@ export const initializeLibraryAtPath = async (
     closeLibraryDb()
   }
 
+  const previousRoot = store.databaseDir
+  const {
+    fingerprintMode,
+    audioExt,
+    persistSongFilters,
+    cloudSyncUserKey,
+    cloudSyncAutoEnabled,
+    cloudSyncAutoIntervalMs,
+    curatedLibrarySyncEnabled
+  } = store.settingConfig
+  const pendingSettings = {
+    fingerprintMode:
+      options?.fingerprintMode === 'pcm' || options?.fingerprintMode === 'file'
+        ? options.fingerprintMode
+        : fingerprintMode,
+    audioExt,
+    persistSongFilters,
+    cloudSyncUserKey,
+    cloudSyncAutoEnabled,
+    cloudSyncAutoIntervalMs,
+    curatedLibrarySyncEnabled
+  }
+  let committed = false
   try {
-    if (options?.fingerprintMode === 'pcm' || options?.fingerprintMode === 'file') {
-      store.settingConfig.fingerprintMode = options.fingerprintMode
-      await persistSettingConfig()
-    }
-  } catch {}
+    const initResult = await initDatabaseStructure(dirPath, {
+      createSamples: options?.createSamples !== false
+    })
 
-  const initResult = await initDatabaseStructure(dirPath, {
-    createSamples: options?.createSamples !== false
-  })
-
-  try {
     if (options?.reset === true) {
       await writeManifest(dirPath, app.getVersion())
     } else {
@@ -176,20 +193,30 @@ export const initializeLibraryAtPath = async (
       }
     }
     await ensureManifestMinVersion(dirPath, app.getVersion())
-  } catch {}
 
-  const proceed = await ensureLegacyMigration(dirPath, getHostWindow())
-  if (!proceed) return { status: 'canceled' }
+    const proceed = await ensureLegacyMigration(dirPath, getHostWindow(), pendingSettings)
+    if (!proceed) return { status: 'canceled' }
 
-  store.databaseDir = dirPath
-  // 必须在 databaseDir 生效之后：缓存键要按当前库根解析，才能落到示例歌单的相对键上。
-  if (initResult.samplesCreated) {
-    await seedDemoAnalysis(dirPath)
+    store.databaseDir = dirPath
+    // 必须在 databaseDir 生效之后：缓存键要按当前库根解析，才能落到示例歌单的相对键上。
+    if (initResult.samplesCreated) {
+      await seedDemoAnalysis(dirPath)
+    }
+    const mode = pendingSettings.fingerprintMode === 'file' ? 'file' : 'pcm'
+    const list = await FingerprintStore.loadList(mode)
+    const nextSettings = { ...store.settingConfig, ...pendingSettings, databaseUrl: dirPath }
+    await persistSettingConfig(nextSettings)
+    store.settingConfig = nextSettings
+    store.songFingerprintList = Array.isArray(list) ? list : []
+    committed = true
+  } finally {
+    databaseSchemaMigrationWindow.close()
+    if (!committed) {
+      closeLibraryDb()
+      store.databaseDir = previousRoot
+      if (previousRoot) startLibraryTreeWatcher(getHostWindow())
+    }
   }
-  const mode = getFingerprintMode()
-  const list = await FingerprintStore.loadList(mode)
-  store.songFingerprintList = Array.isArray(list) ? list : []
-  databaseSchemaMigrationWindow.close()
   completeLibrarySetup()
   return { status: 'ok' }
 }

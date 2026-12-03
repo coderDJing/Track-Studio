@@ -14,7 +14,7 @@ import {
   LegacyCacheRoots
 } from './libraryCacheDb'
 import FingerprintStore from './fingerprintStore'
-import { syncLibrarySettingsFromDb } from './librarySettingsDb'
+import { syncLibrarySettingsFromDb, type LibrarySettingValues } from './librarySettingsDb'
 import { log } from './log'
 import { moveFileToRecycleBin, resolvePortableLibraryPath } from './recycleBinService'
 import {
@@ -146,7 +146,11 @@ async function needsRecycleBinMigration(dbRoot: string, db: SqliteDatabase): Pro
   return entries.some((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
 }
 
-export async function migrateLegacyRecycleBin(dbRoot: string, db: SqliteDatabase): Promise<void> {
+export async function migrateLegacyRecycleBin(
+  dbRoot: string,
+  db: SqliteDatabase,
+  audioExt = store.settingConfig.audioExt
+): Promise<void> {
   if (!dbRoot || !db) return
   const libraryRoot = path.join(dbRoot, 'library')
   const recycleRoot = path.join(libraryRoot, getCoreFsDirName('RecycleBin'))
@@ -155,7 +159,7 @@ export async function migrateLegacyRecycleBin(dbRoot: string, db: SqliteDatabase
     return
   }
 
-  const audioExts = new Set(libraryAudioFileExtensions(store.settingConfig.audioExt))
+  const audioExts = new Set(libraryAudioFileExtensions(audioExt))
   const entries = await fs.readdir(recycleRoot, { withFileTypes: true })
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
@@ -373,7 +377,8 @@ async function cleanupLegacyWaveformCache(db: SqliteDatabase): Promise<void> {
 
 export async function ensureLegacyMigration(
   dbRoot: string,
-  parent?: BrowserWindow | null
+  parent?: BrowserWindow | null,
+  pendingSettings?: LibrarySettingValues
 ): Promise<boolean> {
   if (!dbRoot) return true
   let db = initLibraryDb(dbRoot)
@@ -415,11 +420,11 @@ export async function ensureLegacyMigration(
       setLibraryTreeMigrationDone(db, true)
       setLibraryTreeMigrationInProgress(db, false)
     }
-    await syncLibrarySettingsFromDb(dbRoot)
+    await syncLibrarySettingsFromDb(dbRoot, pendingSettings)
     await FingerprintStore.healAndPrepare()
     await cleanupLegacyWaveformCache(db)
     try {
-      await migrateLegacyRecycleBin(dbRoot, db)
+      await migrateLegacyRecycleBin(dbRoot, db, pendingSettings?.audioExt)
     } catch (error) {
       log.error('[migration] recycle bin migrate failed', error)
     }
@@ -431,7 +436,7 @@ export async function ensureLegacyMigration(
     setLibraryTreeMigrationInProgress(db, true)
   }
   try {
-    await syncLibrarySettingsFromDb(dbRoot)
+    await syncLibrarySettingsFromDb(dbRoot, pendingSettings)
     await FingerprintStore.healAndPrepare()
     if (plan.libraryTreeNeeded || treeInProgress) {
       const nodes = await migrateLegacyLibraryTree(dbRoot, db)
@@ -452,7 +457,7 @@ export async function ensureLegacyMigration(
       setMetaValue(db, CACHE_MIGRATION_DONE_KEY, '1')
     }
     if (plan.recycleBinNeeded) {
-      await migrateLegacyRecycleBin(dbRoot, db)
+      await migrateLegacyRecycleBin(dbRoot, db, pendingSettings?.audioExt)
     }
     await cleanupLegacyFiles(dbRoot)
     await cleanupLegacyWaveformCache(db)

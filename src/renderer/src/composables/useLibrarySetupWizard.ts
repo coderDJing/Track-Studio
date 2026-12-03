@@ -22,14 +22,6 @@ const readTrimmedString = (record: Record<string, unknown>, key: string): string
   return typeof value === 'string' ? value.trim() : ''
 }
 
-const persistCurrentSetting = async () => {
-  const runtime = useRuntimeStore()
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
-}
-
 const initLibrary = async (
   dirPath: string,
   options?: { createSamples?: boolean; reset?: boolean; fingerprintMode?: FingerprintMode }
@@ -88,36 +80,44 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
       innerWidth: 520
     })
     if (key === 'enter') {
-      runtime.setting.databaseUrl = root
-      await persistCurrentSetting()
       await initLibrary(root, { createSamples: false })
       return true
     }
     if (key === 'reset') {
-      runtime.setting.databaseUrl = root
-      await persistCurrentSetting()
       await initLibrary(root, { createSamples: true, reset: true })
       return true
     }
     return false
   }
 
-  let clickChooseDirFlag = false
-  const clickChooseDir = async () => {
-    if (clickChooseDirFlag || submitting.value) return
-    clickChooseDirFlag = true
+  const runSetupAction = async (action: () => Promise<void>) => {
+    if (submitting.value) return
+    submitting.value = true
+    try {
+      await action()
+    } catch (error) {
+      await confirm({
+        title: t('common.error'),
+        content: [
+          t('database.setupActionFailed'),
+          ...(error instanceof Error ? [error.message] : [])
+        ],
+        confirmShow: false
+      })
+    } finally {
+      submitting.value = false
+    }
+  }
+
+  const chooseDir = async () => {
     const folderPath = await window.electron.ipcRenderer.invoke(
       'select-folder',
       false,
       folderPathVal.value.trim() || undefined
     )
-    clickChooseDirFlag = false
-    if (!folderPath) return
+    if (!Array.isArray(folderPath) || typeof folderPath[0] !== 'string' || !folderPath[0]) return
     const selected = folderPath[0]
-    let root: string | null = null
-    try {
-      root = await window.electron.ipcRenderer.invoke('find-db-root-upwards', selected)
-    } catch {}
+    const root = await window.electron.ipcRenderer.invoke('find-db-root-upwards', selected)
     if (root) {
       await handleInsideExistingLibrary(root)
       return
@@ -125,8 +125,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     folderPathVal.value = selected
   }
 
-  const clickChooseExistingDb = async () => {
-    if (submitting.value) return
+  const chooseExistingDb = async () => {
     const result: unknown = await window.electron.ipcRenderer.invoke(
       'select-existing-database-file'
     )
@@ -154,18 +153,11 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     }
     const rootDir = isRecord(result) ? readTrimmedString(result, 'rootDir') : ''
     if (!rootDir) return
-    submitting.value = true
-    try {
-      runtime.setting.databaseUrl = rootDir
-      await persistCurrentSetting()
-      await initLibrary(rootDir, { createSamples: false })
-    } finally {
-      submitting.value = false
-    }
+
+    await initLibrary(rootDir, { createSamples: false })
   }
 
-  const submitCreate = async () => {
-    if (submitting.value) return
+  const create = async () => {
     if (folderPathVal.value.length === 0) {
       if (!flashArea.value) flashBorder('folderPathVal')
       step.value = 'create-path'
@@ -182,29 +174,18 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
       return
     }
 
-    try {
-      const root = await window.electron.ipcRenderer.invoke(
-        'find-db-root-upwards',
-        folderPathVal.value
-      )
-      if (root) {
-        await handleInsideExistingLibrary(root)
-        return
-      }
-    } catch {}
-
     const dirForCreate = targetDir.value
     if (!dirForCreate) return
-
-    let probe: { hasManifest: boolean; isLegacy: boolean; isEmpty: boolean } = {
-      hasManifest: false,
-      isLegacy: false,
-      isEmpty: false
+    const root = await window.electron.ipcRenderer.invoke(
+      'find-db-root-upwards',
+      folderPathVal.value
+    )
+    if (root) {
+      await handleInsideExistingLibrary(root)
+      return
     }
-    try {
-      probe = await window.electron.ipcRenderer.invoke('probe-database-dir', dirForCreate)
-    } catch {}
 
+    const probe = await window.electron.ipcRenderer.invoke('probe-database-dir', dirForCreate)
     if (probe.hasManifest) {
       const key = await choice({
         title: t('common.warning'),
@@ -218,47 +199,39 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
         innerWidth: 520
       })
       if (key === 'enter') {
-        runtime.setting.databaseUrl = dirForCreate
-        await persistCurrentSetting()
         await initLibrary(dirForCreate, { createSamples: false })
         return
       }
       if (key === 'reset') {
-        runtime.setting.databaseUrl = dirForCreate
-        await persistCurrentSetting()
         await initLibrary(dirForCreate, { createSamples: true, reset: true })
         return
       }
       return
     }
 
-    submitting.value = true
-    try {
-      runtime.setting.databaseUrl = dirForCreate
-      await persistCurrentSetting()
-      if (probe.isLegacy) {
-        await initLibrary(dirForCreate, {
-          createSamples: false,
-          fingerprintMode: normalizeFingerprintMode(fingerprintMode.value, 'file')
-        })
-        return
-      }
-      await initLibrary(dirForCreate, {
-        createSamples: true,
-        fingerprintMode: normalizeFingerprintMode(fingerprintMode.value)
-      })
-    } finally {
-      submitting.value = false
-    }
+    await initLibrary(dirForCreate, {
+      createSamples: !probe.isLegacy,
+      fingerprintMode: normalizeFingerprintMode(
+        fingerprintMode.value,
+        probe.isLegacy ? 'file' : 'pcm'
+      )
+    })
   }
 
+  const clickChooseDir = () => runSetupAction(chooseDir)
+  const clickChooseExistingDb = () => runSetupAction(chooseExistingDb)
+  const submitCreate = () => runSetupAction(create)
+
   const goCreate = () => {
+    if (submitting.value) return
     step.value = 'create-path'
   }
   const goExisting = () => {
+    if (submitting.value) return
     step.value = 'existing'
   }
   const goBack = () => {
+    if (submitting.value) return
     if (step.value === 'create-fingerprint') {
       step.value = 'create-path'
       return
@@ -266,6 +239,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     step.value = 'choice'
   }
   const goNextFromPath = () => {
+    if (submitting.value) return
     if (folderPathVal.value.length === 0) {
       if (!flashArea.value) flashBorder('folderPathVal')
       return
@@ -284,12 +258,12 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
       return
     }
     if (runtime.librarySetupMode === 'reselect') {
-      const result: unknown = await window.electron.ipcRenderer.invoke('library-setup:cancel')
-      const state =
-        result && typeof result === 'object' && 'state' in result
-          ? (result as { state?: unknown }).state
-          : result
-      applyLibrarySetupState(state)
+      await runSetupAction(async () => {
+        const result: unknown = await window.electron.ipcRenderer.invoke('library-setup:cancel')
+        if (isRecord(result) && result.ok === true && isRecord(result.state)) {
+          applyLibrarySetupState(result.state)
+        }
+      })
       return
     }
     window.electron.ipcRenderer.send('toggle-close')

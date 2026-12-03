@@ -1,5 +1,6 @@
 {
   "database": {
+    "setupActionFailed": "Could not complete the library setup action. Try again.",
     "selectLocation": "Choose music library location",
     "reselectLocation": "Reselect music library",
     "reselectSaveFailed": "Could not save settings. Try again.",

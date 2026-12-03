@@ -4,6 +4,7 @@ import path = require('path')
 import fs = require('fs-extra')
 import { execFile } from 'child_process'
 import { log } from '../log'
+import { statIfPresent } from '../fileStat'
 import {
   readManifestFile,
   MANIFEST_FILE_NAME,
@@ -67,6 +68,13 @@ const resolveDefaultDatabaseParentDir = () => {
     if (homePath) return homePath
   } catch {}
   return os.homedir()
+}
+
+const hasLibraryManifest = async (directory: string) => {
+  const manifestPath = path.join(directory, MANIFEST_FILE_NAME)
+  const entry = await statIfPresent(manifestPath)
+  if (entry && !entry.isFile()) throw new Error(`音乐库声明路径不是文件：${manifestPath}`)
+  return entry !== null
 }
 
 export function registerFilesystemHandlers() {
@@ -297,41 +305,24 @@ export function registerFilesystemHandlers() {
   })
 
   ipcMain.handle('probe-database-dir', async (_e, dirPath: string) => {
-    try {
-      const manifestPath = path.join(dirPath, MANIFEST_FILE_NAME)
-      const hasManifest = await fs.pathExists(manifestPath)
-      let isEmpty = false
-      const exists = await fs.pathExists(dirPath)
-      if (!exists) {
-        return { hasManifest: false, isLegacy: false, isEmpty: true }
-      }
-      try {
-        const items = await fs.readdir(dirPath)
-        isEmpty = items.length === 0
-      } catch {}
-      const isLegacy = hasManifest ? false : await looksLikeLegacyStructure(dirPath)
-      return { hasManifest, isLegacy, isEmpty }
-    } catch {
-      return { hasManifest: false, isLegacy: false, isEmpty: false }
+    if (!(await statIfPresent(dirPath))) {
+      return { hasManifest: false, isLegacy: false, isEmpty: true }
     }
+    const items = await fs.readdir(dirPath)
+    const hasManifest = await hasLibraryManifest(dirPath)
+    const isLegacy = !hasManifest && (await looksLikeLegacyStructure(dirPath))
+    return { hasManifest, isLegacy, isEmpty: items.length === 0 }
   })
 
   ipcMain.handle('find-db-root-upwards', async (_e, startDir: string) => {
-    try {
-      let current = startDir
-      for (let i = 0; i < 30; i++) {
-        const manifestPath = path.join(current, MANIFEST_FILE_NAME)
-        if (await fs.pathExists(manifestPath)) {
-          return current
-        }
-        const parent = path.dirname(current)
-        if (!parent || parent === current) break
-        current = parent
-      }
-      return null
-    } catch {
-      return null
+    let current = startDir
+    while (current) {
+      if (await hasLibraryManifest(current)) return current
+      const parent = path.dirname(current)
+      if (parent === current) break
+      current = parent
     }
+    return null
   })
 
   ipcMain.handle('get-windows-hide-ext', async () => {

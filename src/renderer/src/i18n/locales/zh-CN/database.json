@@ -1,5 +1,6 @@
 {
   "database": {
+    "setupActionFailed": "此次音乐库操作未完成，请重试。",
     "selectLocation": "请选择音乐库位置",
     "reselectLocation": "重新选择音乐库所在位置",
     "reselectSaveFailed": "设置保存失败，请重试。",

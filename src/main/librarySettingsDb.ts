@@ -13,7 +13,7 @@ import {
 import { resolveDevCloudSyncUserKey } from '../shared/cloudSyncDevUserKey'
 import { is } from '@electron-toolkit/utils'
 
-type LibrarySettingValues = Pick<
+export type LibrarySettingValues = Pick<
   ISettingConfig,
   | 'fingerprintMode'
   | 'audioExt'
@@ -415,10 +415,13 @@ export function forgetCuratedLibrarySyncJoinState(): void {
   })
 }
 
-export async function syncLibrarySettingsFromDb(dirPath?: string): Promise<void> {
+export async function syncLibrarySettingsFromDb(
+  dirPath?: string,
+  pending?: LibrarySettingValues
+): Promise<void> {
   const db = dirPath ? initLibraryDb(dirPath) : getLibraryDb()
   if (!db) return
-  const current = store.settingConfig || ({} as ISettingConfig)
+  const current = pending ?? store.settingConfig
   const dbValues = readLibrarySettings(db)
   const toWrite: Partial<LibrarySettingValues> = {}
   let changed = false
@@ -516,10 +519,9 @@ export async function syncLibrarySettingsFromDb(dirPath?: string): Promise<void>
     writeLibrarySettings(db, toWrite)
   }
 
-  if (changed) {
+  if (changed && !pending) {
     try {
-      store.settingConfig = current
-      await persistSettingConfig(current)
+      await persistSettingConfig()
     } catch (error) {
       log.error('[library-settings] persist config failed', error)
     }

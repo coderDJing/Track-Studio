@@ -14,7 +14,10 @@ import {
 } from '../librarySetupState'
 import { isLibraryRelocateActive, hasLibraryRelocateJournalSync } from '../services/libraryRelocate'
 import { persistLayoutConfig, mergeLayoutConfig } from '../layoutConfig'
-import { stopCuratedLibraryLiveSync } from '../curatedLibrarySync/liveSync'
+import {
+  stopCuratedLibraryLiveSync,
+  syncCuratedLibraryLiveSync
+} from '../curatedLibrarySync/liveSync'
 import { cancelCuratedLibrarySync } from '../curatedLibrarySync/engine'
 
 const persistMainWindowLayout = async () => {
@@ -30,16 +33,18 @@ const persistMainWindowLayout = async () => {
 }
 
 export const registerLibrarySetupHandlers = (): void => {
+  let initializing = false
   ipcMain.handle('library-setup:getState', () => getLibrarySetupState())
 
   ipcMain.handle('library-setup:clearErrorHint', () => clearLibrarySetupErrorHint())
 
   ipcMain.handle('library-setup:cancel', () => {
     const current = getLibrarySetupState()
-    if (!current.active || current.mode !== 'reselect') {
+    if (initializing || !current.active || current.mode !== 'reselect') {
       return { ok: false as const }
     }
     const next = clearLibrarySetup()
+    syncCuratedLibraryLiveSync()
     sendLibrarySetupState(mainWindow.instance)
     return { ok: true as const, state: next }
   })
@@ -47,7 +52,13 @@ export const registerLibrarySetupHandlers = (): void => {
   ipcMain.handle(
     'library-setup:init',
     async (_event, dirPath: string, options?: InitializeLibraryOptions) => {
-      return await initializeLibraryAtPath(String(dirPath || '').trim(), options)
+      if (initializing) return { status: 'canceled' }
+      initializing = true
+      try {
+        return await initializeLibraryAtPath(String(dirPath || '').trim(), options)
+      } finally {
+        initializing = false
+      }
     }
   )
 
