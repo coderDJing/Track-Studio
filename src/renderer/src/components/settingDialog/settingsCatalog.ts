@@ -139,6 +139,7 @@ export interface SettingMeta {
   id: SettingId
   page: SettingsCategoryId
   labelKey: string
+  groupLabelKey?: string
   aliases: string[]
   order: number
   pinned?: boolean
@@ -428,36 +429,42 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
   {
     id: 'qqMusicRemoveLocalFiles',
     page: 'integrations',
+    groupLabelKey: 'qqMusic.name',
     labelKey: 'netease.settings.removePlaylistLocalFiles',
     aliases: ['QQ 音乐', 'QQ Music', '本地下载']
   },
   {
     id: 'qqMusicCache',
     page: 'integrations',
+    groupLabelKey: 'qqMusic.name',
     labelKey: 'netease.settings.cache',
     aliases: ['QQ 音乐', 'QQ Music', '试听缓存']
   },
   {
     id: 'qqMusicQuality',
     page: 'integrations',
+    groupLabelKey: 'qqMusic.name',
     labelKey: 'qqMusic.quality',
     aliases: ['QQ音乐', 'QQ Music', '音质']
   },
   {
     id: 'qqMusicLibraryIcon',
     page: 'integrations',
+    groupLabelKey: 'qqMusic.name',
     labelKey: 'qqMusic.showIcon',
     aliases: ['QQ音乐', 'QQ Music', '图标']
   },
   {
     id: 'neteaseLibraryIcon',
     page: 'integrations',
+    groupLabelKey: 'settings.groups.netease',
     labelKey: 'netease.settings.showLibraryIcon',
     aliases: ['网易云', '图标', 'netease icon']
   },
   {
     id: 'neteaseQuality',
     page: 'integrations',
+    groupLabelKey: 'settings.groups.netease',
     labelKey: 'netease.settings.quality',
     aliases: ['网易云音质', '音质', '无损', 'lossless', 'quality'],
     pinned: true
@@ -465,12 +472,14 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
   {
     id: 'neteaseCache',
     page: 'integrations',
+    groupLabelKey: 'settings.groups.netease',
     labelKey: 'netease.settings.cache',
     aliases: ['网易云缓存', '试听缓存', '缓存上限', 'cache']
   },
   {
     id: 'neteaseRemovePlaylistLocalFiles',
     page: 'integrations',
+    groupLabelKey: 'settings.groups.netease',
     labelKey: 'netease.settings.removePlaylistLocalFiles',
     aliases: ['网易云歌单', '移除本地文件', '删除本地', 'playlist local files']
   },

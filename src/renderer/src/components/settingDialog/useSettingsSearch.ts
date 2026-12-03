@@ -36,6 +36,7 @@ const collectSearchFields = (meta: SettingMeta) => {
   const label = normalizeText(t(meta.labelKey))
   const pageLabel = normalizeText(t(page.labelKey))
   const aliases = meta.aliases.map(normalizeText).filter(Boolean)
+  if (meta.groupLabelKey) aliases.push(normalizeText(t(meta.groupLabelKey)))
   return { label, pageLabel, aliases }
 }
 

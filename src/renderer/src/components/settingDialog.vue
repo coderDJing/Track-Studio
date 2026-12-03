@@ -23,6 +23,7 @@ import {
   type SettingsPageId
 } from './settingDialog/settingsCatalog'
 import { searchSettings } from './settingDialog/useSettingsSearch'
+import { useRecentSettings } from './settingDialog/useRecentSettings'
 import SettingsSidebar from './settingDialog/SettingsSidebar.vue'
 import SettingsSearchResults from './settingDialog/SettingsSearchResults.vue'
 import CommonSettingsPage from './settingDialog/CommonSettingsPage.vue'
@@ -45,13 +46,10 @@ const uuid = uuidV4()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
-const RECENT_STORAGE_KEY = 'frkb_settings_recent_v1'
-const MAX_RECENT_SETTINGS = 5
-
 const activePage = ref<SettingsPageId>(props.initialPage || 'common')
 const searchQuery = ref('')
 const highlightedSettingId = ref<SettingId | ''>('')
-const recentSettingIds = ref<SettingId[]>(loadRecentSettingIds())
+const { recentSettingIds, rememberRecentSetting } = useRecentSettings()
 const opener = document.activeElement
 const closeButton = ref<HTMLButtonElement | null>(null)
 const resultsRef = ref<InstanceType<typeof SettingsSearchResults> | null>(null)
@@ -61,36 +59,6 @@ const contentScrollRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | n
 
 let highlightTimer: number | null = null
 let pendingScrollId: SettingId | null = null
-
-function loadRecentSettingIds(): SettingId[] {
-  try {
-    const raw = localStorage.getItem(RECENT_STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter(
-        (value): value is SettingId =>
-          typeof value === 'string' && Object.prototype.hasOwnProperty.call(SETTINGS_BY_ID, value)
-      )
-      .slice(0, MAX_RECENT_SETTINGS)
-  } catch {
-    return []
-  }
-}
-
-const rememberRecentSetting = (settingId: SettingId) => {
-  const next = [settingId, ...recentSettingIds.value.filter((id) => id !== settingId)].slice(
-    0,
-    MAX_RECENT_SETTINGS
-  )
-  recentSettingIds.value = next
-  try {
-    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage failures
-  }
-}
 
 const isWindowsPlatform = computed(() => runtime.setting.platform === 'win32')
 const isDevOrPrerelease = computed(() => {
@@ -119,7 +87,6 @@ ensureSettingDialogRuntimeDefaults(runtime)
 
 let pendingSave = Promise.resolve()
 const setSetting: SettingPersist = (settingId, changes) => {
-  if (settingId) rememberRecentSetting(settingId)
   // 等 v-model 把控件的新值写回 runtime 后再落盘，避免 checkbox/radio 的 change
   // 早于 update:modelValue 触发时把旧值写进配置。
   const save = pendingSave.then(async () => {
@@ -128,10 +95,12 @@ const setSetting: SettingPersist = (settingId, changes) => {
       'setSetting',
       JSON.parse(JSON.stringify({ ...runtime.setting, ...changes }))
     )
-    if (changes) {
-      if (result?.blocked) throw new Error(result.reason)
-      Object.assign(runtime.setting, changes)
+    if (result?.blocked) {
+      if (changes || !settingId) throw new Error(result.reason)
+      return
     }
+    if (changes) Object.assign(runtime.setting, changes)
+    if (settingId) rememberRecentSetting(settingId)
   })
   pendingSave = save.catch(() => {})
   return save
@@ -147,9 +116,14 @@ const closeImmediately = () => {
   emits('cancel')
 }
 
-const handleSearchEscape = () => {
+const handleSearchEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.repeat) return
   if (searchQuery.value) {
     searchQuery.value = ''
+    sidebarRef.value?.focusSearch()
     return
   }
   cancel()
@@ -157,13 +131,13 @@ const handleSearchEscape = () => {
 
 function handleEditorShortcut(event: KeyboardEvent) {
   if (event.isComposing || hotkeys.getScope() !== uuid) return
+  if (event.key === 'Escape') {
+    handleSearchEscape(event)
+    return
+  }
   if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement))
     return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    handleSearchEscape()
-  } else if (
+  if (
     (event.ctrlKey || event.metaKey) &&
     !event.altKey &&
     !event.shiftKey &&
@@ -203,7 +177,7 @@ const openPage = (page: SettingsPageId) => {
 // 设置页滚动条是延迟初始化的。直接 scrollIntoView 会滚在它接管之前，随后被重置回顶部。
 const scrollSettingAnchorIntoView = (settingId: SettingId) => {
   const viewport = settingsViewport()
-  const element = document.querySelector(`[data-setting-id="${settingId}"]`)
+  const element = viewport?.querySelector(`[data-setting-id="${settingId}"]`)
   if (!viewport || !(element instanceof HTMLElement) || viewport.clientHeight <= 0) return false
   const hostRect = viewport.getBoundingClientRect()
   if (!viewport.offsetHeight || !hostRect.height) return false
@@ -299,14 +273,12 @@ onMounted(() => {
 
   utils.setHotkeysScpoe(uuid)
 
-  if (props.initialSettingId) {
-    navigateToSetting(props.initialSettingId)
-  } else {
-    sidebarRef.value?.focusSearch()
-  }
+  sidebarRef.value?.focusSearch()
+  if (props.initialSettingId) navigateToSetting(props.initialSettingId)
 })
 
 onUnmounted(() => {
+  pendingScrollId = null
   if (highlightTimer !== null) {
     window.clearTimeout(highlightTimer)
   }
@@ -355,7 +327,6 @@ provide(settingDialogContextKey, settingDialogContext)
           :active-page="activePage"
           :search-active="searchActive"
           @open-page="openPage"
-          @escape="handleSearchEscape"
           @search-result="resultsRef?.selectFirst($event)"
           @previous-control="closeButton?.focus()"
         />

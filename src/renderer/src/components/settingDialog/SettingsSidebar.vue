@@ -13,7 +13,6 @@ const props = defineProps<{
 const emits = defineEmits<{
   (e: 'update:searchQuery', value: string): void
   (e: 'openPage', page: SettingsPageId): void
-  (e: 'escape'): void
   (e: 'searchResult', activate: boolean): void
   (e: 'previousControl'): void
 }>()
@@ -56,13 +55,6 @@ const clearSearch = () => {
   focusSearch()
 }
 
-const handleInputEscape = (event: KeyboardEvent) => {
-  if (event.isComposing) return
-  event.preventDefault()
-  event.stopPropagation()
-  emits('escape')
-}
-
 function handleResultKey(event: KeyboardEvent) {
   if (!props.searchActive || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
@@ -81,10 +73,10 @@ defineExpose({ focusSearch })
         class="settings-search__input"
         type="text"
         :value="props.searchQuery"
+        :aria-label="t('settings.shell.searchPlaceholder')"
         :placeholder="t('settings.shell.searchPlaceholder')"
         spellcheck="false"
         @input="handleInput"
-        @keydown.esc="handleInputEscape"
         @keydown.shift.tab.prevent="emits('previousControl')"
         @keydown.enter="handleResultKey"
         @keydown.down="handleResultKey"

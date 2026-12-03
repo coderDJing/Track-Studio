@@ -4,16 +4,10 @@ import { t } from '@renderer/utils/translate'
 import { SETTINGS_BY_ID, SETTINGS_PAGE_BY_ID, type SettingId } from './settingsCatalog'
 import { settingDialogContextKey, type SettingDialogContext } from './context'
 
-const props = withDefaults(
-  defineProps<{
-    settingIds: SettingId[]
-    columns?: 1 | 2
-    showCategory?: boolean
-  }>(),
-  {
-    showCategory: true
-  }
-)
+const props = defineProps<{
+  settingIds: SettingId[]
+  columns?: 1 | 2
+}>()
 
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
@@ -27,7 +21,7 @@ const items = computed(() =>
       return {
         id,
         label: t(meta.labelKey),
-        pageLabel: t(page.labelKey)
+        pageLabel: t(meta.groupLabelKey || page.labelKey)
       }
     })
     .filter((item): item is { id: SettingId; label: string; pageLabel: string } => item !== null)
@@ -44,9 +38,7 @@ const items = computed(() =>
       @click="ctx.navigateToSetting(item.id)"
     >
       <span class="settings-jump-item__label">{{ item.label }}</span>
-      <span v-if="showCategory !== false" class="settings-jump-item__meta">{{
-        item.pageLabel
-      }}</span>
+      <span class="settings-jump-item__meta">{{ item.pageLabel }}</span>
       <span class="settings-jump-item__arrow" aria-hidden="true">›</span>
     </button>
   </div>
