@@ -160,3 +160,15 @@ describe('libraryMerge mutationGate', () => {
     releaseSecond?.()
   })
 })
+
+it('removes a cancelled waiter without taking the library lock when maintenance ends', async () => {
+  const releaseMaintenance = tryBeginLibraryMaintenanceMutation()!
+  const controller = new AbortController()
+  const acquiring = acquireLibraryMergeLockAfterMaintenanceIdle(controller.signal)
+  controller.abort()
+  await expect(acquiring).rejects.toMatchObject({ name: 'AbortError' })
+  releaseMaintenance()
+  expect(isLibraryMergeMutationLocked()).toBe(false)
+  const release = await acquireLibraryMergeLockAfterMaintenanceIdle()
+  release()
+})

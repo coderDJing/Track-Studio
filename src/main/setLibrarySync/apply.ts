@@ -1,6 +1,7 @@
 import path from 'node:path'
 import fs from 'fs-extra'
 import { createHash, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import store from '../store'
 import mainWindow from '../window/mainWindow'
 import { log } from '../log'
@@ -50,21 +51,28 @@ export async function getSetAsset(
   asset: SetSyncAsset,
   directory: string,
   local: Map<string, string>,
-  signal: AbortSignal
+  userKey: string,
+  signal: AbortSignal,
+  assertContext?: () => void
 ): Promise<string> {
+  signal.throwIfAborted()
   const available = local.get(asset.sha256)
   if (available) return available
   const target = path.join(directory, asset.sha256)
   if (await fs.pathExists(target)) {
     const stat = await fs.stat(target)
-    if (stat.size === asset.size && (await hashFileSha256(target)) === asset.sha256) return target
+    if (stat.size === asset.size && (await hashFileSha256(target, signal)) === asset.sha256)
+      return target
     // The downloader writes partial bytes at this cache path. Preserve short files for Range
     // continuation; complete/corrupt cache entries must be fetched and verified again.
+    signal.throwIfAborted()
     if (stat.size >= asset.size) await fs.remove(target)
   }
   await downloadBlobFile({
     ...asset,
     scope: 'set',
+    userKey,
+    assertContext,
     expectedSize: asset.size,
     destPath: target,
     signal
@@ -77,13 +85,20 @@ export async function applySetSnapshot(
   target: SetSyncSnapshot,
   userKey: string,
   signal: AbortSignal,
-  progress: (done: number, total: number) => void
+  progress: (done: number, total: number) => void,
+  assertSyncContext: () => void = () => {}
 ): Promise<void> {
   const databaseDir = store.databaseDir
   const db = getLibraryDb()
   const created = new Map<string, string>()
+  const assertContext = () => {
+    signal.throwIfAborted()
+    assertSyncContext()
+    if (getLibraryDb() !== db || store.databaseDir !== databaseDir)
+      throw new Error('SET_SYNC_CONTEXT_CHANGED')
+  }
   try {
-    await applyPreparedSnapshot(local, target, userKey, signal, progress, created)
+    await applyPreparedSnapshot(local, target, userKey, signal, progress, created, assertContext)
   } catch (error) {
     if (db && getLibraryDb() === db && store.databaseDir === databaseDir) {
       for (const [filePath, signature] of created) {
@@ -112,8 +127,10 @@ async function applyPreparedSnapshot(
   userKey: string,
   signal: AbortSignal,
   progress: (done: number, total: number) => void,
-  created: Map<string, string>
+  created: Map<string, string>,
+  assertContext: () => void
 ): Promise<void> {
+  assertContext()
   const db = getLibraryDb()
   if (!db) throw new Error('SET_SYNC_LIBRARY_NOT_READY')
   const before = new Map(local.snapshot.items.map((i) => [i.id, i]))
@@ -132,10 +149,22 @@ async function applyPreparedSnapshot(
     wave: Awaited<ReturnType<typeof decodeSetPackageWaveforms>> | null
     detail: Buffer | null
   }> = []
+  const getAsset = async (asset: SetSyncAsset) => {
+    assertContext()
+    const file = await getSetAsset(
+      asset,
+      local.directory,
+      local.files,
+      userKey,
+      signal,
+      assertContext
+    )
+    assertContext()
+    return file
+  }
   assertSetDiskUnchanged(local)
   for (const [index, item] of changed.entries()) {
-    signal.throwIfAborted()
-    const audio = await getSetAsset(item.audio, local.directory, local.files, signal)
+    const audio = await getAsset(item.audio)
     const record = local.records.get(item.id)
     const old = before.get(item.id)
     let filePath =
@@ -158,7 +187,7 @@ async function applyPreparedSnapshot(
             (await hashFileSha256(temporary, signal)) !== item.audio.sha256
           )
             throw new Error('SET_SYNC_HASH_MISMATCH')
-          signal.throwIfAborted()
+          assertContext()
           if (!fs.existsSync(filePath)) {
             fs.renameSync(temporary, filePath)
             created.set(filePath, setDiskSignature(filePath))
@@ -178,8 +207,7 @@ async function applyPreparedSnapshot(
     )
       throw new Error('SET_SYNC_HASH_MISMATCH')
     if (isPathBusyForRemoteMutation(filePath)) throw new Error('SET_SYNC_BUSY_TRACK')
-    const rawPath = await getSetAsset(item.analysis, local.directory, local.files, signal)
-    const payload = await fs.readFile(rawPath)
+    const payload = await readFile(await getAsset(item.analysis), { signal })
     if (
       payload.byteLength !== item.analysis.size ||
       createHash('sha256').update(payload).digest('hex') !== item.analysis.sha256
@@ -207,9 +235,7 @@ async function applyPreparedSnapshot(
     if (!root) throw new Error('SET_SYNC_CACHE_ROOT_MISSING')
     let wave: Awaited<ReturnType<typeof decodeSetPackageWaveforms>> | null = null
     if (item.waveform) {
-      const bytes = await fs.readFile(
-        await getSetAsset(item.waveform, local.directory, local.files, signal)
-      )
+      const bytes = await readFile(await getAsset(item.waveform), { signal })
       if (
         bytes.byteLength !== item.waveform.size ||
         createHash('sha256').update(bytes).digest('hex') !== item.waveform.sha256
@@ -222,11 +248,14 @@ async function applyPreparedSnapshot(
     progress(index + 1, changed.length)
   }
   if (!changed.length) progress(0, 0)
-  if (!(await waitForLibraryTreeWatcherIdle())) throw new Error('SET_SYNC_BUSY_LIBRARY')
-  const release = await acquireLibraryMergeLockAfterMaintenanceIdle()
+  assertContext()
+  if (!(await waitForLibraryTreeWatcherIdle(undefined, signal)))
+    throw new Error('SET_SYNC_BUSY_LIBRARY')
+  assertContext()
+  const release = await acquireLibraryMergeLockAfterMaintenanceIdle(signal)
   const releaseWatcher = beginLibraryTreeWatcherBulkOperation()
   try {
-    signal.throwIfAborted()
+    assertContext()
     assertSetDiskUnchanged(local)
     if (
       store.databaseDir !== path.dirname(path.dirname(local.directory)) ||

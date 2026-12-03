@@ -86,6 +86,16 @@ const cacheCurrent = (): boolean => {
   }
 }
 
+function setSyncErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.name === 'TimeoutError') return 'SET_SYNC_TIMEOUT'
+  if (error && typeof error === 'object') {
+    const status =
+      'httpStatus' in error ? error.httpStatus : 'statusCode' in error ? error.statusCode : null
+    if (status === 401 || status === 403 || status === 429) return `SET_SYNC_HTTP_${status}`
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
 export function enqueueSetLibrarySync(
   decision?: SetSyncDecision,
   automatic = false
@@ -124,6 +134,8 @@ export function enqueueSetLibrarySync(
       if (store.databaseDir !== library || setSyncUserKey() !== key || !isSetLibrarySyncEnabled())
         throw new Error('SET_SYNC_CONTEXT_CHANGED')
     }
+    const request = (endpoint: 'pull' | 'push', body: Record<string, unknown>) =>
+      setSyncRequest(endpoint, body, signal, key, assertContext)
     try {
       assertContext()
       update({ phase: 'scanning' })
@@ -151,7 +163,7 @@ export function enqueueSetLibrarySync(
       }
       assertContext()
       const base = readSetSyncBase(key)
-      let cloud = await setSyncRequest('pull', {}, signal)
+      let cloud = await request('pull', {})
       if (cloud.revision < base.revision) throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
       for (let attempt = 0; attempt < 4; attempt++) {
         assertContext()
@@ -198,19 +210,24 @@ export function enqueueSetLibrarySync(
             if (!source) throw new Error('SET_SYNC_LOCAL_ASSET_MISSING')
             if (cache?.stats.get(source) !== statKey(source))
               throw new Error('SET_SYNC_LOCAL_CHANGED')
-            await uploadBlobWithResume({ ...asset, filePath: source, scope: 'set', signal })
+            await uploadBlobWithResume({
+              ...asset,
+              filePath: source,
+              scope: 'set',
+              signal,
+              userKey: key,
+              throwIfCancelled: assertContext
+            })
             update({ done: index + 1 })
           }
+          assertContext()
           if (!cacheCurrent()) throw new Error('SET_SYNC_LOCAL_CHANGED')
           try {
-            cloud = await setSyncRequest(
-              'push',
-              { ...target, baseRevision: cloud.revision },
-              signal
-            )
+            cloud = await request('push', { ...target, baseRevision: cloud.revision })
           } catch (error) {
             if (error instanceof Error && error.message === 'SET_SYNC_REVISION_CONFLICT') {
-              cloud = await setSyncRequest('pull', {}, signal)
+              assertContext()
+              cloud = await request('pull', {})
               if (cloud.revision < base.revision) throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
               continue
             }
@@ -221,8 +238,14 @@ export function enqueueSetLibrarySync(
         update({ phase: 'downloading', done: 0, total: target.items.length })
         releaseMaintenance()
         releaseMaintenance = null
-        await applySetSnapshot(scan, upload ? cloud : target, key, signal, (done, total) =>
-          update({ done, total, phase: done === total ? 'applying' : 'downloading' })
+        await applySetSnapshot(
+          scan,
+          upload ? cloud : target,
+          key,
+          signal,
+          (done, total) =>
+            update({ done, total, phase: done === total ? 'applying' : 'downloading' }),
+          assertContext
         )
         update({
           result: upload || localChange ? 'success' : 'unchanged',
@@ -236,8 +259,7 @@ export function enqueueSetLibrarySync(
     } catch (error) {
       if (signal.aborted) update({ result: 'cancelled', error: '' })
       else {
-        const message = error instanceof Error ? error.message : String(error)
-        update({ result: 'failed', error: message })
+        update({ result: 'failed', error: setSyncErrorMessage(error) })
         log.error('[setLibrarySync] sync failed', error)
       }
       return status

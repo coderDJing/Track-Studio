@@ -303,10 +303,13 @@ it('continues a cancelled download instead of rejecting its partial cache file',
   const destination = path.join(temporary, asset.sha256)
   await fs.writeFile(destination, payload.subarray(0, 8))
   vi.mocked(downloadBlobFile).mockImplementationOnce(async (params) => {
+    expect(params.userKey).toBe(userKey)
     expect(await fs.readFile(params.destPath)).toEqual(payload.subarray(0, 8))
     await fs.appendFile(params.destPath, payload.subarray(8))
   })
-  await expect(getSetAsset(asset, temporary, new Map(), signal())).resolves.toBe(destination)
+  await expect(getSetAsset(asset, temporary, new Map(), userKey, signal())).resolves.toBe(
+    destination
+  )
   expect(await fs.readFile(destination)).toEqual(payload)
 })
 
@@ -383,4 +386,28 @@ it('keeps the journal when a directory has a different UUID than the recorded cr
   await expect(recoverSetTreeTransaction()).rejects.toThrow('RECOVERY_DIRECTORY_COLLISION')
   expect(await fs.readFile(marker, 'utf8')).toBe(uuid)
   expect(await fs.pathExists(file)).toBe(true)
+})
+
+it('does not apply prepared data after the sync context changes', async () => {
+  const a = await buildSource()
+  await open(path.join(temporary, 'B'))
+  const b = await scan()
+  shareAssets(a.scan, b)
+  let contextChanged = false
+  await expect(
+    applySetSnapshot(
+      b,
+      a.scan.snapshot,
+      userKey,
+      signal(),
+      () => {
+        contextChanged = true
+      },
+      () => {
+        if (contextChanged) throw new Error('SET_SYNC_CONTEXT_CHANGED')
+      }
+    )
+  ).rejects.toThrow('SET_SYNC_CONTEXT_CHANGED')
+  expect(listSetItemsByPlaylist(a.playlist)).toEqual([])
+  expect(readSetSyncBase(userKey).revision).toBe(0)
 })

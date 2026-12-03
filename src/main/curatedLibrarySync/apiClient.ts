@@ -49,18 +49,25 @@ async function postJson(
   pathName: string,
   body: Record<string, unknown>,
   signal?: AbortSignal,
-  prefix = PREFIX
+  prefix = PREFIX,
+  assertContext?: () => void
 ): Promise<RecordLike> {
-  const baseUrl = await resolveBaseUrl()
+  const requestSignal = combineSignals(signal)
+  const baseUrl = await resolveBaseUrl(requestSignal)
+  requestSignal.throwIfAborted()
+  assertContext?.()
   const res = await fetchWithSystemProxy(`${baseUrl}${prefix}${pathName}`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify(body),
-    signal: combineSignals(signal)
+    signal: requestSignal
   })
   const json = await res.json().catch(() => null)
+  requestSignal.throwIfAborted()
   if (!isRecord(json)) {
-    throw new Error(`CURATED_SYNC_BAD_RESPONSE:${res.status}`)
+    throw Object.assign(new Error(`CURATED_SYNC_BAD_RESPONSE:${res.status}`), {
+      httpStatus: res.status
+    })
   }
   json._httpStatus = res.status
   return json
@@ -227,31 +234,53 @@ export type CuratedBlobBeginResult = {
   chunkSize: number
 }
 
-export const beginBlobUpload = async (params: {
+export type BlobRequestContext = {
   scope?: 'set'
-  sha256: string
-  size: number
   signal?: AbortSignal
-}): Promise<CuratedBlobBeginResult> => {
+  userKey?: string
+  assertContext?: () => void
+}
+
+const validUploadOffset = (value: unknown, size: number): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= size
+
+export const beginBlobUpload = async (
+  params: BlobRequestContext & {
+    sha256: string
+    size: number
+  }
+): Promise<CuratedBlobBeginResult> => {
   const json = await postJson(
     '/blob/begin',
     {
-      userKey: getUserKey(),
+      userKey: params.userKey ?? getUserKey(),
       sha256: params.sha256,
       size: params.size
     },
     params.signal,
-    params.scope === 'set' ? '/frkbapi/v1/set-library-sync' : PREFIX
+    params.scope === 'set' ? '/frkbapi/v1/set-library-sync' : PREFIX,
+    params.assertContext
   )
-  if (json.success !== true || !isRecord(json.data)) {
+  if (Number(json._httpStatus) >= 400 || json.success !== true || !isRecord(json.data)) {
     throw Object.assign(new Error(String(json.error || 'CURATED_SYNC_BLOB_BEGIN_FAILED')), {
-      payload: json
+      payload: json,
+      httpStatus: json._httpStatus
     })
   }
+  const uploadedBytes = json.data.uploadedBytes ?? 0
+  if (!validUploadOffset(uploadedBytes, params.size))
+    throw new Error('CURATED_SYNC_BLOB_INVALID_OFFSET')
+  const configuredChunkSize = json.data.chunkSize
+  const chunkSize =
+    typeof configuredChunkSize === 'number' &&
+    Number.isSafeInteger(configuredChunkSize) &&
+    configuredChunkSize > 0
+      ? configuredChunkSize
+      : CURATED_LIBRARY_SYNC_BLOB_CHUNK_SIZE
   return {
     needed: json.data.needed !== false,
-    uploadedBytes: Math.max(0, Number(json.data.uploadedBytes) || 0),
-    chunkSize: Math.max(1, Number(json.data.chunkSize) || CURATED_LIBRARY_SYNC_BLOB_CHUNK_SIZE)
+    uploadedBytes,
+    chunkSize
   }
 }
 
@@ -270,17 +299,20 @@ export class CuratedBlobOffsetMismatchError extends Error {
   }
 }
 
-export const uploadBlobChunk = async (params: {
-  scope?: 'set'
-  sha256: string
-  size: number
-  offset: number
-  chunk: Buffer
-  signal?: AbortSignal
-}): Promise<CuratedBlobChunkResult> => {
-  const baseUrl = await resolveBaseUrl()
-  const userKey = encodeURIComponent(getUserKey())
-  const start = Math.max(0, params.offset)
+export const uploadBlobChunk = async (
+  params: BlobRequestContext & {
+    sha256: string
+    size: number
+    offset: number
+    chunk: Buffer
+  }
+): Promise<CuratedBlobChunkResult> => {
+  const userKey = encodeURIComponent(params.userKey ?? getUserKey())
+  const requestSignal = combineSignals(params.signal)
+  const baseUrl = await resolveBaseUrl(requestSignal)
+  requestSignal.throwIfAborted()
+  params.assertContext?.()
+  const start = params.offset
   const end = start + params.chunk.byteLength - 1
   const res = await fetchWithSystemProxy(
     `${baseUrl}${params.scope === 'set' ? '/frkbapi/v1/set-library-sync' : PREFIX}/blob/${params.sha256}?userKey=${userKey}&size=${params.size}`,
@@ -293,25 +325,41 @@ export const uploadBlobChunk = async (params: {
         'Content-Range': `bytes ${start}-${end}/${params.size}`
       },
       body: params.chunk as unknown as BodyInit,
-      signal: params.signal
+      signal: requestSignal
     }
   )
   const json = await res.json().catch(() => null)
-  if (res.status === 409 && isRecord(json)) {
-    const uploadedBytes = isRecord(json.data) ? Number(json.data.uploadedBytes) || 0 : 0
-    throw new CuratedBlobOffsetMismatchError(uploadedBytes)
+  requestSignal.throwIfAborted()
+  const code = isRecord(json) && typeof json.error === 'string' ? json.error : ''
+  if (
+    res.status === 409 &&
+    (!code || code.toUpperCase().includes('OFFSET')) &&
+    isRecord(json) &&
+    isRecord(json.data) &&
+    json.data.uploadedBytes !== undefined
+  ) {
+    if (!validUploadOffset(json.data.uploadedBytes, params.size))
+      throw new Error('CURATED_SYNC_BLOB_INVALID_OFFSET')
+    throw new CuratedBlobOffsetMismatchError(json.data.uploadedBytes)
   }
   if (!res.ok || !isRecord(json) || json.success !== true) {
-    const code = isRecord(json) ? String(json.error || '') : ''
     throw Object.assign(new Error(code || `CURATED_SYNC_BLOB_UPLOAD_FAILED:${res.status}`), {
       payload: json,
       httpStatus: res.status
     })
   }
   const data = isRecord(json.data) ? json.data : {}
+  const uploadedBytes = data.uploadedBytes ?? end + 1
+  const ready = data.ready === true
+  if (
+    !validUploadOffset(uploadedBytes, params.size) ||
+    uploadedBytes < end + 1 ||
+    (ready && uploadedBytes !== params.size)
+  )
+    throw new Error('CURATED_SYNC_BLOB_INVALID_OFFSET')
   return {
-    uploadedBytes: Math.max(start + params.chunk.byteLength, Number(data.uploadedBytes) || 0),
-    ready: data.ready === true
+    uploadedBytes,
+    ready
   }
 }
 
@@ -328,15 +376,17 @@ const proxyFetch: ResumableDownloadFetch = async (url, init) => {
   }
 }
 
-export const downloadBlobFile = async (params: {
-  scope?: 'set'
-  sha256: string
-  destPath: string
-  expectedSize?: number
-  signal?: AbortSignal
-}): Promise<void> => {
-  const baseUrl = await resolveBaseUrl()
-  const userKey = encodeURIComponent(getUserKey())
+export const downloadBlobFile = async (
+  params: BlobRequestContext & {
+    sha256: string
+    destPath: string
+    expectedSize?: number
+  }
+): Promise<void> => {
+  const userKey = encodeURIComponent(params.userKey ?? getUserKey())
+  const baseUrl = await resolveBaseUrl(params.signal)
+  params.signal?.throwIfAborted()
+  params.assertContext?.()
   await downloadResumableFile(
     {
       url: `${baseUrl}${params.scope === 'set' ? '/frkbapi/v1/set-library-sync' : PREFIX}/blob/${params.sha256}?userKey=${userKey}`,

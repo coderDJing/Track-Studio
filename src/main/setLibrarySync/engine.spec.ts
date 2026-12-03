@@ -122,7 +122,9 @@ it('re-pulls and re-merges a revision race rather than overwriting another devic
       baseRevision: 2,
       nodes: [expect.objectContaining({ order: 2, name: 'Renamed elsewhere' })]
     }),
-    expect.any(AbortSignal)
+    expect.any(AbortSignal),
+    'key',
+    expect.any(Function)
   )
   expect(mocks.apply).toHaveBeenCalledTimes(1)
 })
@@ -324,4 +326,22 @@ it('does not expose last library state while another context has a queued sync',
   expect(engine.getSetLibrarySyncStatus()).toMatchObject({ running: false, result: 'idle' })
   open()
   await pending
+})
+
+it('reports timeout and throttling as specific, retryable sync failures', async () => {
+  const engine = await import('./engine')
+  mocks.request.mockRejectedValueOnce(
+    new DOMException('Request exceeded its deadline', 'TimeoutError')
+  )
+  expect(await engine.enqueueSetLibrarySync()).toMatchObject({
+    result: 'failed',
+    error: 'SET_SYNC_TIMEOUT'
+  })
+  mocks.request.mockRejectedValueOnce(
+    Object.assign(new Error('Remote throttled'), { httpStatus: 429 })
+  )
+  expect(await engine.enqueueSetLibrarySync()).toMatchObject({
+    result: 'failed',
+    error: 'SET_SYNC_HTTP_429'
+  })
 })

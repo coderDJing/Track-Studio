@@ -48,10 +48,20 @@ export const tryBeginLibraryMaintenanceMutation = (): (() => void) | null => {
   }
 }
 
-const waitForLibraryMaintenanceMutationsIdle = async (): Promise<void> => {
+const waitForLibraryMaintenanceMutationsIdle = async (signal?: AbortSignal): Promise<void> => {
+  signal?.throwIfAborted()
   if (activeMaintenanceCount === 0) return
-  await new Promise<void>((resolve) => {
-    maintenanceIdleWaiters.add(resolve)
+  await new Promise<void>((resolve, reject) => {
+    const resume = () => {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }
+    const abort = () => {
+      maintenanceIdleWaiters.delete(resume)
+      reject(signal?.reason)
+    }
+    maintenanceIdleWaiters.add(resume)
+    signal?.addEventListener('abort', abort, { once: true })
   })
 }
 
@@ -65,10 +75,13 @@ const waitForLibraryMaintenanceMutationsIdle = async (): Promise<void> => {
  * 不要改回「先 `await` 等空闲、再在别处 `mutationLocked = true`」——那样 await 与置锁之间
  * 会被别的微任务插进来，互斥就破了。也不要额外暴露一个能直接改 `mutationLocked` 的 setter。
  */
-export const acquireLibraryMergeLockAfterMaintenanceIdle = async (): Promise<() => void> => {
+export const acquireLibraryMergeLockAfterMaintenanceIdle = async (
+  signal?: AbortSignal
+): Promise<() => void> => {
   while (activeMaintenanceCount > 0) {
-    await waitForLibraryMaintenanceMutationsIdle()
+    await waitForLibraryMaintenanceMutationsIdle(signal)
   }
+  signal?.throwIfAborted()
   if (mutationLocked) {
     throw new LibraryMergeError('MERGE_ALREADY_ACTIVE', '当前库已有合并任务正在运行')
   }

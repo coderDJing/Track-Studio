@@ -29,12 +29,26 @@ const errorMessage = computed(() => {
     'CONTEXT_CHANGED',
     'CLOUD_HISTORY_CHANGED',
     'CONFLICTS_CHANGED',
+    'TIMEOUT',
     'SUSPENDED',
     'RECOVERY'
   ]
+  if (code.includes('HTTP_401') || code.includes('HTTP_403'))
+    return t('cloudSync.setLibrary.errors.ACCESS_DENIED')
+  if (code.includes('HTTP_429')) return t('cloudSync.setLibrary.errors.RATE_LIMITED')
+  if (code.includes('INVALID_RESPONSE') || code.includes('INVALID_SNAPSHOT'))
+    return t('cloudSync.setLibrary.errors.INVALID_DATA')
+  if (
+    code.includes('BLOB_NOT_READY') ||
+    code.includes('INVALID_OFFSET') ||
+    code.includes('OFFSET_MISMATCH')
+  )
+    return t('cloudSync.setLibrary.errors.UPLOAD_INCOMPLETE')
   const name =
     names.find((name) => code.includes(name)) ||
-    (code.includes('404') || code.includes('PROTOCOL') ? 'SERVER_UPGRADE' : 'FAILED')
+    (code.includes('HTTP_404') || code.includes('HTTP_501') || code.includes('PROTOCOL')
+      ? 'SERVER_UPGRADE'
+      : 'FAILED')
   return t(`cloudSync.setLibrary.errors.${name}`)
 })
 let timer: ReturnType<typeof setInterval> | null = null

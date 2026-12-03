@@ -1,5 +1,6 @@
 import fs = require('fs-extra')
 import path = require('path')
+import { setTimeout as delay } from 'node:timers/promises'
 import type { BrowserWindow, WebContents } from 'electron'
 import store from './store'
 import { log } from './log'
@@ -135,12 +136,17 @@ export function discardPendingLibraryTreeReconcile(): void {
  * Wait until reconcile / bulk depth drain. Does not treat debounce as busy;
  * call discardPendingLibraryTreeReconcile first when preparing a mutation lock.
  */
-export async function waitForLibraryTreeWatcherIdle(timeoutMs = 30000): Promise<boolean> {
+export async function waitForLibraryTreeWatcherIdle(
+  timeoutMs = 30000,
+  signal?: AbortSignal
+): Promise<boolean> {
   const deadline = Date.now() + Math.max(0, timeoutMs)
   while (isLibraryTreeWatcherBusy()) {
+    signal?.throwIfAborted()
     if (Date.now() >= deadline) return false
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await delay(50, undefined, { signal })
   }
+  signal?.throwIfAborted()
   return true
 }
 
