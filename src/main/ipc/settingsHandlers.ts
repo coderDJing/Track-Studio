@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import store from '../store'
+import { withFingerprintListMutation } from '../fingerprintStore'
 import { applyThemeFromSettings, broadcastSystemThemeIfNeeded } from '../bootstrap/settings'
 import {
   clearWindowsContextMenuSignature,
@@ -91,8 +92,18 @@ export function registerSettingsHandlers(deps: Dependencies) {
           ),
           curatedLibrarySyncEnabled: setting?.curatedLibrarySyncEnabled === true
         }
-        await persistSettingConfig(normalizedSetting)
-        store.settingConfig = normalizedSetting
+        const nextMode = normalizedSetting.fingerprintMode === 'file' ? 'file' : 'pcm'
+        if (nextMode !== prevMode && store.databaseDir) {
+          await withFingerprintListMutation(async () => {
+            const list = await deps.loadFingerprintList(nextMode)
+            await persistSettingConfig(normalizedSetting)
+            store.settingConfig = normalizedSetting
+            store.songFingerprintList = list
+          })
+        } else {
+          await persistSettingConfig(normalizedSetting)
+          store.settingConfig = normalizedSetting
+        }
         await saveLibrarySettingsFromConfig()
 
         try {
@@ -104,14 +115,6 @@ export function registerSettingsHandlers(deps: Dependencies) {
             try {
               win.webContents.send('setting-changed', normalizedSetting)
             } catch {}
-          }
-        } catch {}
-
-        try {
-          const nextMode = store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
-          if (nextMode !== prevMode) {
-            const list = await deps.loadFingerprintList(nextMode)
-            store.songFingerprintList = Array.isArray(list) ? list : []
           }
         } catch {}
 

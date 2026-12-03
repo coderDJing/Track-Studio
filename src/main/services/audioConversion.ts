@@ -32,6 +32,7 @@ import { updateSetItemFilePathReferences } from '../setListDb'
 import { recordConvertedTrackVersion, remapTrackVersionFile } from './trackVersions'
 import { registerChildProcess, terminateChildProcess } from './childProcessRegistry'
 import type { IAudioMetadata } from 'music-metadata'
+import { resolveFingerprintMode } from '../../shared/fingerprints'
 
 type ConversionJob = {
   cancelled: boolean
@@ -465,6 +466,7 @@ export async function startAudioConversion(
   }
   const { summary, convertedPaths, removedSourcePaths, errors } = receipt
   const startedAt = Date.now()
+  const fingerprintMode = resolveFingerprintMode(store.settingConfig?.fingerprintMode)
   const replacing = options.strategy === 'replace'
   let releaseSnapshots: (() => void) | undefined
 
@@ -567,7 +569,7 @@ export async function startAudioConversion(
 
         if (options.addFingerprint) {
           await updateLibrary(dest, async () => {
-            const result = await getSongsAnalyseResult([dest], () => {})
+            const result = await getSongsAnalyseResult([dest], () => {}, fingerprintMode)
             const hashes = result.songsAnalyseResult.map((item) => item.sha256_Hash)
             if (hashes.length === 0) {
               throw new Error(
@@ -576,7 +578,7 @@ export async function startAudioConversion(
             }
             const merge = await FingerprintStore.unionFingerprintListWithStats(
               hashes,
-              store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
+              fingerprintMode
             )
             summary.fingerprintAddedCount += merge.addedCount
           })

@@ -752,7 +752,8 @@ export function registerPlaylistHandlers() {
           (processed: number) => {
             const current = Math.min(processed, analysisTotal)
             pushProgress('playlist.deduplicateProgressAnalyzing', current, analysisTotal)
-          }
+          },
+          mode
         )
 
         pushProgress('playlist.deduplicateProgressAnalyzing', analysisTotal, analysisTotal)

@@ -1,12 +1,18 @@
 import { ipcMain, type BrowserWindow } from 'electron'
-import path = require('path')
-import fs = require('fs-extra')
+import { randomUUID } from 'node:crypto'
+import path from 'node:path'
+import fs from 'node:fs/promises'
 import { uniqueScanPaths } from '../../filePathComparison'
 import { log } from '../../log'
 import store from '../../store'
 import FingerprintStore from '../../fingerprintStore'
 import { collectFilesWithExtensions, getSongsAnalyseResult } from '../../utils'
 import { assertLibraryMergeMutationAllowed } from '../../services/libraryMerge/runtime'
+import {
+  resolveFingerprintMode,
+  type FingerprintAnalysisIssue,
+  type FingerprintSummary
+} from '../../../shared/fingerprints'
 import type { SendProgress } from './progress'
 
 interface RegisterFingerprintHandlersOptions {
@@ -14,210 +20,206 @@ interface RegisterFingerprintHandlersOptions {
   getWindow: () => BrowserWindow | null
 }
 
-type FingerprintSummary = {
-  startAt: string
-  endAt: string
-  durationMs: number
-  scannedCount: number
-  analyzeFailedCount: number
-  duplicatesRemovedCount: number
-  fingerprintAddedCount: number
-  fingerprintTotalBefore: number
-  fingerprintTotalAfter: number
-  fingerprintMode?: 'pcm' | 'file'
-  importedToPlaylistCount?: number
-  fingerprintAlreadyExistingCount?: number
-  isComparisonSongFingerprint?: boolean
-  isPushSongFingerprintLibrary?: boolean
-  hideOverviewSection?: boolean
-}
+const ANALYSIS_BATCH_SIZE = 32
+const DISPLAYED_ISSUE_LIMIT = 20
 
-const getFingerprintMode = (): 'pcm' | 'file' =>
-  store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
+const toPaths = (input: unknown): string[] =>
+  Array.isArray(input)
+    ? uniqueScanPaths(input.filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)))
+    : []
+
+type FingerprintJob = {
+  id: string
+  controller: AbortController
+  committing: boolean
+}
 
 export function registerFingerprintHandlers({
   sendProgress,
   getWindow
 }: RegisterFingerprintHandlersOptions) {
-  ipcMain.on('addSongFingerprint', async (_e, folderPath: string[]) => {
-    const progressId = `fingerprints_${Date.now()}`
-    try {
-      assertLibraryMergeMutationAllowed()
-      const fingerprintStartAt = Date.now()
+  let activeJob: FingerprintJob | undefined
+
+  const notify = (channel: string, ...args: unknown[]) => {
+    const window = getWindow()
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return
+    window.webContents.send(channel, ...args)
+  }
+
+  const run = async (input: unknown, origin: 'folders' | 'selection') => {
+    assertLibraryMergeMutationAllowed()
+    if (activeJob) throw new Error('FINGERPRINT_TASK_RUNNING')
+    const paths = toPaths(input)
+    if (!paths.length) throw new Error('NO_ELIGIBLE_AUDIO')
+
+    const job: FingerprintJob = {
+      id: `fingerprints_${randomUUID()}`,
+      controller: new AbortController(),
+      committing: false
+    }
+    activeJob = job
+
+    const { signal } = job.controller
+    const startedAt = Date.now()
+    const databaseDir = store.databaseDir
+    const fingerprintMode = resolveFingerprintMode(store.settingConfig?.fingerprintMode)
+    const extensions = (store.settingConfig?.audioExt ?? []).map((ext) => ext.toLowerCase())
+    const selectedFiles: string[] = []
+    const issues: FingerprintAnalysisIssue[] = []
+    let scanFailedCount = 0
+    let skippedCount = 0
+    let analyzeFailedCount = 0
+
+    const addIssue = (
+      stage: FingerprintAnalysisIssue['stage'],
+      filePath: string,
+      error?: unknown
+    ) => {
+      if (stage === 'scan') scanFailedCount++
+      if (stage === 'eligibility') skippedCount++
+      if (stage === 'analysis') analyzeFailedCount++
+      if (issues.length < DISPLAYED_ISSUE_LIMIT) {
+        const reason = error instanceof Error ? error.message : String(error ?? '')
+        issues.push({ stage, path: filePath, reason: reason || undefined })
+      }
+    }
+    const progress = (titleKey: string, now: number, total: number, isInitial = false) =>
       sendProgress({
-        id: progressId,
-        titleKey: 'fingerprints.scanningFiles',
-        now: 0,
-        total: 1,
-        isInitial: true
+        id: job.id,
+        titleKey,
+        now,
+        total,
+        isInitial,
+        cancelable: !job.committing,
+        cancelChannel: 'fingerprints:cancel',
+        cancelPayload: job.id
       })
-      const folderFiles = (
-        await Promise.all(
-          uniqueScanPaths(folderPath).map((item) =>
-            collectFilesWithExtensions(item, store.settingConfig.audioExt, { throwOnError: true })
-          )
-        )
-      ).flat()
-      const songFileUrls = uniqueScanPaths(folderFiles)
-      sendProgress({ id: progressId, titleKey: 'fingerprints.scanningFiles', now: 1, total: 1 })
-      if (songFileUrls.length === 0) {
-        sendProgress({ id: progressId, dismiss: true })
-        getWindow()?.webContents.send('noAudioFileWasScanned', progressId)
+    const doneChannel =
+      origin === 'folders' ? 'addSongFingerprintFinished' : 'fingerprints:addExistingFinished'
+
+    try {
+      progress('fingerprints.scanningFiles', 0, paths.length, true)
+      for (const [index, filePath] of paths.entries()) {
+        if (signal.aborted) break
+        if (origin === 'folders') {
+          const onError = (failedPath: string, error: unknown) =>
+            addIssue('scan', failedPath, error)
+          const files = await collectFilesWithExtensions(filePath, extensions, {
+            signal,
+            onError
+          }).catch((error) => {
+            onError(filePath, error)
+            return []
+          })
+          for (const file of files) selectedFiles.push(file)
+        } else {
+          try {
+            if (
+              extensions.includes(path.extname(filePath).toLowerCase()) &&
+              (await fs.stat(filePath)).isFile()
+            ) {
+              selectedFiles.push(filePath)
+            } else {
+              addIssue('eligibility', filePath)
+            }
+          } catch (error) {
+            addIssue('eligibility', filePath, error)
+          }
+        }
+        progress('fingerprints.scanningFiles', index + 1, paths.length)
+      }
+
+      const uniquePaths = uniqueScanPaths(selectedFiles)
+      if (!signal.aborted && !uniquePaths.length && !scanFailedCount) {
+        if (origin === 'selection') throw new Error('NO_ELIGIBLE_AUDIO')
+        notify('noAudioFileWasScanned', job.id)
         return
       }
-      sendProgress({
-        id: progressId,
-        titleKey: 'fingerprints.analyzeInit',
-        now: 0,
-        total: songFileUrls.length
-      })
-      const { songsAnalyseResult, errorSongsAnalyseResult } = await getSongsAnalyseResult(
-        songFileUrls,
-        (resultLength: number) => {
-          sendProgress({
-            id: progressId,
-            titleKey: 'fingerprints.analyzingFingerprints',
-            now: resultLength,
-            total: songFileUrls.length
-          })
-        }
-      )
-      const fingerprintMode = getFingerprintMode()
-      const merge = await FingerprintStore.unionFingerprintListWithStats(
-        songsAnalyseResult.map((item) => item.sha256_Hash),
-        fingerprintMode
-      )
-      const fingerprintEndAt = Date.now()
-      const duplicatesRemovedCount = songsAnalyseResult.length - merge.addedCount
-      const fingerprintSummary = {
-        startAt: new Date(fingerprintStartAt).toISOString(),
-        endAt: new Date(fingerprintEndAt).toISOString(),
-        durationMs: fingerprintEndAt - fingerprintStartAt,
-        scannedCount: songFileUrls.length,
-        analyzeFailedCount: errorSongsAnalyseResult.length,
-        duplicatesRemovedCount,
-        fingerprintAddedCount: merge.addedCount,
-        fingerprintTotalBefore: merge.totalBefore,
-        fingerprintTotalAfter: merge.totalAfter,
-        fingerprintMode
-      }
-      sendProgress({ id: progressId, dismiss: true })
-      getWindow()?.webContents.send('addSongFingerprintFinished', fingerprintSummary, progressId)
-    } catch (error) {
-      log.error('[fingerprints] folder scan failed', error)
-      sendProgress({ id: progressId, dismiss: true })
-      getWindow()?.webContents.send(
-        'addSongFingerprintFinished',
-        {
-          error: error instanceof Error ? error.message : String(error)
-        },
-        progressId
-      )
-    }
-  })
 
-  ipcMain.handle('fingerprints:addExistingFromPaths', async (_event, payload) => {
-    assertLibraryMergeMutationAllowed()
-    const rawInput = Array.isArray(payload?.filePaths) ? (payload.filePaths as unknown[]) : []
-    const normalizedPaths = uniqueScanPaths(
-      rawInput.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-    )
-    const audioExts = new Set(
-      (store.settingConfig?.audioExt || []).map((ext: string) => ext.toLowerCase())
-    )
-    const eligibilityResults = await Promise.all(
-      normalizedPaths.map(async (filePath) => {
-        try {
-          const stats = await fs.stat(filePath)
-          if (!stats.isFile()) return null
-          const ext = path.extname(filePath).toLowerCase()
-          if (!audioExts.has(ext)) return null
-          return filePath
-        } catch {
-          return null
-        }
-      })
-    )
-    const eligiblePaths = eligibilityResults.filter((p): p is string => typeof p === 'string')
-    if (eligiblePaths.length === 0) {
-      throw new Error('NO_ELIGIBLE_AUDIO')
-    }
-    const progressId = `fingerprints_${Date.now()}`
-    const fingerprintStartAt = Date.now()
-    const finalize = (summary: FingerprintSummary | null) => {
-      sendProgress({ id: progressId, dismiss: true })
-      getWindow()?.webContents.send('fingerprints:addExistingFinished', summary, progressId)
-    }
-    sendProgress({
-      id: progressId,
-      titleKey: 'fingerprints.scanningFiles',
-      now: 0,
-      total: 1,
-      isInitial: true
-    })
-    sendProgress({
-      id: progressId,
-      titleKey: 'fingerprints.scanningFiles',
-      now: 1,
-      total: 1
-    })
-    try {
-      sendProgress({
-        id: progressId,
-        titleKey: 'fingerprints.analyzeInit',
-        now: 0,
-        total: eligiblePaths.length
-      })
-      const { songsAnalyseResult, errorSongsAnalyseResult } = await getSongsAnalyseResult(
-        eligiblePaths,
-        (resultLength: number) => {
-          sendProgress({
-            id: progressId,
-            titleKey: 'fingerprints.analyzingFingerprints',
-            now: resultLength,
-            total: eligiblePaths.length
-          })
-        }
-      )
-      const fingerprintMode = getFingerprintMode()
-      const uniqueFingerprints = Array.from(
-        new Set(
-          songsAnalyseResult
-            .map((item) => item?.sha256_Hash)
-            .filter((sha): sha is string => typeof sha === 'string' && sha.length > 0)
+      const allHashes: string[] = []
+      progress('fingerprints.analyzeInit', 0, uniquePaths.length)
+      for (
+        let offset = 0;
+        offset < uniquePaths.length && !signal.aborted;
+        offset += ANALYSIS_BATCH_SIZE
+      ) {
+        const batch = uniquePaths.slice(offset, offset + ANALYSIS_BATCH_SIZE)
+        let reported = 0
+        let pending = true
+        const analyzed = await getSongsAnalyseResult(
+          batch,
+          (processed) => {
+            if (!pending || signal.aborted || processed <= reported) return
+            reported = Math.min(batch.length, processed)
+            progress('fingerprints.analyzingFingerprints', offset + reported, uniquePaths.length)
+          },
+          fingerprintMode
         )
-      )
+        pending = false
+        for (const item of analyzed.songsAnalyseResult) allHashes.push(item.sha256_Hash)
+        for (const item of analyzed.errorSongsAnalyseResult) {
+          addIssue('analysis', item.file_path, item.error)
+        }
+        progress('fingerprints.analyzingFingerprints', offset + batch.length, uniquePaths.length)
+      }
+
+      if (signal.aborted) {
+        notify(doneChannel, { cancelled: true }, job.id)
+        return
+      }
+
+      job.committing = true
+      progress('fingerprints.savingFingerprints', uniquePaths.length, uniquePaths.length)
+      const hashes = [...new Set(allHashes)]
       const merge = await FingerprintStore.unionFingerprintListWithStats(
-        uniqueFingerprints,
-        fingerprintMode
+        hashes,
+        fingerprintMode,
+        () => {
+          assertLibraryMergeMutationAllowed()
+          if (store.databaseDir !== databaseDir) throw new Error('FINGERPRINT_DATABASE_CHANGED')
+        }
       )
-      const fingerprintEndAt = Date.now()
-      const duplicatesRemovedCount = Math.max(
-        0,
-        songsAnalyseResult.length - uniqueFingerprints.length
-      )
-      const errorCount = Array.isArray(errorSongsAnalyseResult) ? errorSongsAnalyseResult.length : 0
-      const summary = {
-        startAt: new Date(fingerprintStartAt).toISOString(),
-        endAt: new Date(fingerprintEndAt).toISOString(),
-        durationMs: fingerprintEndAt - fingerprintStartAt,
-        scannedCount: eligiblePaths.length,
-        analyzeFailedCount: errorCount,
-        importedToPlaylistCount: 0,
-        duplicatesRemovedCount,
+      const summary: FingerprintSummary = {
+        durationMs: Date.now() - startedAt,
+        scannedCount: uniquePaths.length,
+        analyzeFailedCount,
+        skippedCount,
+        scanFailedCount,
+        duplicatesRemovedCount: allHashes.length - hashes.length,
         fingerprintAddedCount: merge.addedCount,
         fingerprintAlreadyExistingCount: merge.alreadyExistingCount,
         fingerprintTotalBefore: merge.totalBefore,
         fingerprintTotalAfter: merge.totalAfter,
-        isComparisonSongFingerprint: false,
-        isPushSongFingerprintLibrary: true,
-        hideOverviewSection: true
+        fingerprintMode,
+        issues
       }
-      finalize(summary)
-      return { ok: true }
+      notify(doneChannel, summary, job.id)
     } catch (error) {
-      finalize(null)
-      throw error
+      if (!signal.aborted) throw error
+      notify(doneChannel, { cancelled: true }, job.id)
+    } finally {
+      activeJob = undefined
+      sendProgress({ id: job.id, dismiss: true })
     }
+  }
+
+  ipcMain.on('addSongFingerprint', async (_event, folders: unknown) => {
+    try {
+      await run(folders, 'folders')
+    } catch (error) {
+      log.error('[fingerprints] folder analysis failed', error)
+      notify('addSongFingerprintFinished', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  })
+
+  ipcMain.handle('fingerprints:addExistingFromPaths', async (_event, payload) => {
+    await run(payload?.filePaths, 'selection')
+    return { ok: true }
+  })
+
+  ipcMain.handle('fingerprints:cancel', (_event, jobId: unknown) => {
+    if (activeJob && activeJob.id === jobId && !activeJob.committing) activeJob.controller.abort()
   })
 }

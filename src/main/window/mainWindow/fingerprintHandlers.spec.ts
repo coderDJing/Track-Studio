@@ -1,96 +1,181 @@
 // Run: pnpm exec vitest run src/main/window/mainWindow/fingerprintHandlers.spec.ts
 import path from 'node:path'
+import os from 'node:os'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { BrowserWindow } from 'electron'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { registerFingerprintHandlers } from './fingerprintHandlers'
+import store from '../../store'
 
-const { on, collect, analyze, save, checkMerge } = vi.hoisted(() => ({
+const { on, handle, collect, analyze, save, checkMerge } = vi.hoisted(() => ({
   on: vi.fn(),
+  handle: vi.fn(),
   collect: vi.fn(),
   analyze: vi.fn(),
   save: vi.fn(),
   checkMerge: vi.fn()
 }))
-vi.mock('electron', () => ({ ipcMain: { on, handle: vi.fn() } }))
+vi.mock('electron', () => ({ ipcMain: { on, handle } }))
 vi.mock('../../log', () => ({ log: { error: vi.fn() } }))
 vi.mock('../../utils', () => ({
   collectFilesWithExtensions: collect,
   getSongsAnalyseResult: analyze
 }))
 vi.mock('../../store', () => ({
-  default: { settingConfig: { audioExt: ['.mp3'] }, songFingerprintList: [] }
+  default: { databaseDir: '/db', settingConfig: { audioExt: ['.mp3'] }, songFingerprintList: [] }
 }))
 vi.mock('../../fingerprintStore', () => ({ default: { unionFingerprintListWithStats: save } }))
 vi.mock('../../services/libraryMerge/runtime', () => ({
   assertLibraryMergeMutationAllowed: checkMerge
 }))
 
-beforeEach(() => vi.resetAllMocks())
+const music = path.resolve('Music')
+const song = (name: string) => path.join(music, `${name}.mp3`)
+const standardMerge = { totalBefore: 3, totalAfter: 4, addedCount: 1, alreadyExistingCount: 0 }
 
-it.each(['merge', 'scan', 'database'])(
-  'clears progress and reports %s errors on the manual scan channel',
-  async (step) => {
-    const send = vi.fn()
-    const sendProgress = vi.fn()
-    registerFingerprintHandlers({
-      sendProgress,
-      getWindow: () => ({ webContents: { send } }) as unknown as BrowserWindow
-    })
-    collect.mockResolvedValue(['song.mp3'])
-    analyze.mockResolvedValue({
-      songsAnalyseResult: [{ sha256_Hash: 'hash' }],
-      errorSongsAnalyseResult: []
-    })
-    const error = new Error(step)
-    if (step === 'merge')
-      checkMerge.mockImplementation(() => {
-        throw error
-      })
-    if (step === 'scan') collect.mockRejectedValue(error)
-    if (step === 'database') save.mockRejectedValue(error)
-    const [, run] = on.mock.calls.find(([channel]) => channel === 'addSongFingerprint')!
-    await run({}, ['Folder'])
-    const id = sendProgress.mock.lastCall?.[0].id
-    expect(id).toMatch(/^fingerprints_/)
-    expect(sendProgress).toHaveBeenLastCalledWith({ id, dismiss: true })
-    expect(send.mock.calls).toEqual([['addSongFingerprintFinished', { error: step }, id]])
-    if (step !== 'merge')
-      expect(collect).toHaveBeenCalledWith('Folder', ['.mp3'], { throwOnError: true })
-  }
-)
+beforeEach(() => {
+  vi.resetAllMocks()
+  store.settingConfig.fingerprintMode = 'pcm'
+  collect.mockResolvedValue([song('valid')])
+  analyze.mockResolvedValue({
+    songsAnalyseResult: [{ sha256_Hash: 'hash' }],
+    errorSongsAnalyseResult: []
+  })
+  save.mockResolvedValue(standardMerge)
+})
 
-it('analyzes overlapping folder results once per file while retaining separate copies', async () => {
+const fixture = () => {
   const send = vi.fn()
   const sendProgress = vi.fn()
   registerFingerprintHandlers({
     sendProgress,
-    getWindow: () => ({ webContents: { send } }) as unknown as BrowserWindow
+    getWindow: () =>
+      ({
+        isDestroyed: () => false,
+        webContents: { send, isDestroyed: () => false }
+      }) as unknown as BrowserWindow
   })
-  const track = 'Music/Set/live.mp3'
-  const copy = 'Music/Set/live-copy.mp3'
-  collect.mockResolvedValueOnce([track, copy]).mockResolvedValueOnce([track, copy])
-  analyze.mockImplementation(async (paths: string[]) => ({
-    songsAnalyseResult: paths.map(() => ({ sha256_Hash: 'same' })),
-    errorSongsAnalyseResult: []
-  }))
-  save.mockResolvedValue({ totalBefore: 3, totalAfter: 4, addedCount: 1, alreadyExistingCount: 0 })
-  const [, run] = on.mock.calls.find(([channel]) => channel === 'addSongFingerprint')!
-  await run({}, ['Music', 'Music/Set', 'Music'])
-  expect(collect).toHaveBeenCalledTimes(2)
-  expect(analyze).toHaveBeenCalledWith(
-    [path.normalize(track), path.normalize(copy)],
-    expect.any(Function)
-  )
-  expect(sendProgress).toHaveBeenCalledWith(
-    expect.objectContaining({ titleKey: 'fingerprints.analyzeInit', total: 2 })
-  )
-  expect(send).toHaveBeenCalledWith(
+  return {
+    send,
+    sendProgress,
+    run: on.mock.calls.find(([channel]) => channel === 'addSongFingerprint')![1],
+    runSelection: handle.mock.calls.find(
+      ([channel]) => channel === 'fingerprints:addExistingFromPaths'
+    )![1],
+    cancel: handle.mock.calls.find(([channel]) => channel === 'fingerprints:cancel')![1]
+  }
+}
+
+it.each(['merge', 'database'])(
+  'reports %s errors without leaving progress running',
+  async (step) => {
+    const { run, send, sendProgress } = fixture()
+    if (step === 'merge')
+      checkMerge.mockImplementation(() => {
+        throw new Error(step)
+      })
+    if (step === 'database') save.mockRejectedValue(new Error(step))
+    await run({}, [music])
+    if (step === 'database') {
+      const id = sendProgress.mock.lastCall?.[0].id
+      expect(id).toMatch(/^fingerprints_/)
+      expect(sendProgress).toHaveBeenLastCalledWith({ id, dismiss: true })
+    } else {
+      expect(sendProgress).not.toHaveBeenCalled()
+    }
+    expect(send).toHaveBeenCalledExactlyOnceWith('addSongFingerprintFinished', { error: step })
+  }
+)
+
+it('pins the mode, scans shared paths once, and reports a partial scan', async () => {
+  const { run, send, sendProgress } = fixture()
+  const first = song('track')
+  const copy = song('copy')
+  const broken = path.join(music, 'unreadable')
+  collect
+    .mockResolvedValueOnce([first, copy])
+    .mockResolvedValueOnce([first])
+    .mockRejectedValueOnce(new Error('denied'))
+  analyze.mockImplementation(async (paths: string[]) => {
+    store.settingConfig.fingerprintMode = 'file'
+    return {
+      songsAnalyseResult: paths.map(() => ({ sha256_Hash: 'same' })),
+      errorSongsAnalyseResult: []
+    }
+  })
+  await run({}, [music, path.join(music, 'Set'), broken, music])
+  expect(collect).toHaveBeenCalledTimes(3)
+  expect(analyze).toHaveBeenCalledExactlyOnceWith([first, copy], expect.any(Function), 'pcm')
+  expect(save).toHaveBeenCalledExactlyOnceWith(['same'], 'pcm', expect.any(Function))
+  expect(sendProgress).toHaveBeenLastCalledWith({ id: expect.any(String), dismiss: true })
+  expect(send).toHaveBeenCalledExactlyOnceWith(
     'addSongFingerprintFinished',
     expect.objectContaining({
       scannedCount: 2,
       duplicatesRemovedCount: 1,
-      fingerprintAddedCount: 1
+      fingerprintAddedCount: 1,
+      scanFailedCount: 1,
+      fingerprintMode: 'pcm',
+      issues: [{ stage: 'scan', path: broken, reason: 'denied' }]
     }),
     expect.any(String)
   )
+})
+
+it('keeps scanning in a batch, rejects a competing job, and cancels before writing', async () => {
+  const { run, runSelection, cancel, send, sendProgress } = fixture()
+  const paths = Array.from({ length: 40 }, (_, index) => song(String(index)))
+  collect.mockResolvedValue(paths)
+  analyze.mockImplementation(async (firstBatch: string[]) => {
+    expect(firstBatch).toHaveLength(32)
+    const progressId = sendProgress.mock.lastCall?.[0].id
+    await expect(runSelection({}, { filePaths: paths })).rejects.toThrow('FINGERPRINT_TASK_RUNNING')
+    cancel({}, 'stale-job-id')
+    cancel({}, progressId)
+    return { songsAnalyseResult: [{ sha256_Hash: 'hash' }], errorSongsAnalyseResult: [] }
+  })
+  await run({}, [music])
+  expect(analyze).toHaveBeenCalledTimes(1)
+  expect(save).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    'addSongFingerprintFinished',
+    { cancelled: true },
+    expect.any(String)
+  )
+  expect(sendProgress).toHaveBeenLastCalledWith({ id: expect.any(String), dismiss: true })
+})
+
+it('reports skipped selection entries independently of codec failures', async () => {
+  const { runSelection, send } = fixture()
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'frkb-fingerprint-selection-'))
+  try {
+    const valid = path.join(dir, 'valid.mp3')
+    const unreadableAudio = path.join(dir, 'broken.mp3')
+    const missing = path.join(dir, 'missing.mp3')
+    const mislabeledFolder = path.join(dir, 'folder.mp3')
+    await Promise.all([
+      mkdir(mislabeledFolder),
+      writeFile(valid, ''),
+      writeFile(unreadableAudio, '')
+    ])
+    analyze.mockResolvedValue({
+      songsAnalyseResult: [{ sha256_Hash: 'hash' }],
+      errorSongsAnalyseResult: [{ file_path: unreadableAudio, error: 'codec' }]
+    })
+    await runSelection({}, { filePaths: [valid, unreadableAudio, missing, mislabeledFolder] })
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      'fingerprints:addExistingFinished',
+      expect.objectContaining({
+        scannedCount: 2,
+        skippedCount: 2,
+        analyzeFailedCount: 1,
+        issues: expect.arrayContaining([
+          { stage: 'analysis', path: unreadableAudio, reason: 'codec' }
+        ])
+      }),
+      expect.any(String)
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

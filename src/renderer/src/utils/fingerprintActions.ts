@@ -1,5 +1,6 @@
 import { t } from '@renderer/utils/translate'
-import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
+import { fingerprintErrorLabel } from '@renderer/utils/fingerprintUi'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
 
@@ -9,24 +10,12 @@ interface AnalyzeOptions {
   origin?: FingerprintActionOrigin
 }
 
-type ErrorLike = {
-  message?: unknown
-}
-
-const normalizePaths = (paths: string[]): string[] => {
-  return Array.from(
-    new RendererFilePathSet(
-      (paths || []).map((p) => (typeof p === 'string' ? p.trim() : '')).filter((p) => p.length > 0)
-    )
-  )
-}
-
 export const analyzeFingerprintsForPaths = async (
   filePaths: string[],
   options?: AnalyzeOptions
 ) => {
   const runtime = useRuntimeStore()
-  const normalized = normalizePaths(filePaths)
+  const normalized = uniqueRendererFilePaths(filePaths)
 
   if (normalized.length === 0) {
     await confirm({
@@ -53,19 +42,9 @@ export const analyzeFingerprintsForPaths = async (
       origin: options?.origin || 'selection'
     })
   } catch (error) {
-    let message: string
-    const detail = error && typeof error === 'object' ? (error as ErrorLike) : null
-    const errorMessage = String(detail?.message || '')
-    if (errorMessage === 'NO_ELIGIBLE_AUDIO') {
-      message = t('fingerprints.noEligibleTracks')
-    } else if (errorMessage === 'FINGERPRINT_TASK_RUNNING') {
-      message = t('import.waitForTask')
-    } else {
-      message = errorMessage || t('common.unknownError')
-    }
     await confirm({
       title: t('common.error'),
-      content: [message],
+      content: [fingerprintErrorLabel(error)],
       confirmShow: false
     })
   } finally {

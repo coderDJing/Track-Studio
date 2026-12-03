@@ -1,3 +1,4 @@
+import { resolveFingerprintMode } from '../shared/fingerprints'
 import { randomUUID } from 'node:crypto'
 import store from './store'
 import { IDir, md5 } from '../types/globals'
@@ -131,15 +132,14 @@ export function resolveLibraryChildPath(parentAbsPath: string, childName: string
 
 export async function getSongsAnalyseResult(
   songFilePaths: string[],
-  processFunc: Function
+  processFunc: (processed: number) => void,
+  mode = resolveFingerprintMode(store.settingConfig?.fingerprintMode)
 ): Promise<SongsAnalyseResult> {
   function progressCallback(err: Error | null, progress: ProcessProgress) {
     if (!err && progress) {
       processFunc(progress.processed)
     }
   }
-  // 根据 fingerprintMode 决定调用哪种分析器（暂时仅 PCM，稍后加入整文件哈希）
-  const mode = store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
   const { calculateAudioHashesWithProgress, calculateFileHashesWithProgress } =
     loadRustHashBinding()
   let results: AudioFileResult[]
@@ -298,8 +298,13 @@ export async function getLibrary(options: { skipSync?: boolean; skipPreparation?
 export const collectFilesWithExtensions = async (
   dir: string,
   extensions: string[] = [],
-  options?: { throwOnError?: boolean }
+  options?: {
+    throwOnError?: boolean
+    signal?: AbortSignal
+    onError?: (filePath: string, error: unknown) => void
+  }
 ) => {
+  if (options?.signal?.aborted) return []
   let files: string[] = []
   try {
     const stats = await fs.stat(dir)
@@ -317,6 +322,7 @@ export const collectFilesWithExtensions = async (
     const directoryEntries = await fs.readdir(dir, { withFileTypes: true })
 
     for (const entry of directoryEntries) {
+      if (options?.signal?.aborted) break
       const fullPath = path.join(dir, entry.name)
 
       // 如果是文件，检查扩展名
@@ -334,7 +340,8 @@ export const collectFilesWithExtensions = async (
 
     return files
   } catch (error) {
-    if (options?.throwOnError) throw error
+    if (options?.onError) options.onError(dir, error)
+    else if (options?.throwOnError) throw error
     return []
   }
 }

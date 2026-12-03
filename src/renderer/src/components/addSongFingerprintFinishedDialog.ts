@@ -2,18 +2,7 @@ import { createVNode, render } from 'vue'
 import AddSongFingerprintFinishedDialog from './addSongFingerprintFinishedDialog.vue'
 import { attachAppContext } from '@renderer/utils/appContext'
 
-export interface FingerprintSummary {
-  startAt: string
-  endAt: string
-  durationMs: number
-  scannedCount: number
-  analyzeFailedCount: number
-  duplicatesRemovedCount: number
-  fingerprintAlreadyExistingCount?: number
-  fingerprintAddedCount: number
-  fingerprintTotalBefore: number
-  fingerprintTotalAfter: number
-}
+import type { FingerprintSummary } from '@shared/fingerprints'
 
 export default (summary: FingerprintSummary) => {
   return new Promise<void>((resolve) => {

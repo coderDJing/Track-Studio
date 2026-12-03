@@ -2,6 +2,7 @@ import path from 'node:path'
 import fs = require('fs-extra')
 import { log } from '../log'
 import store from '../store'
+import { resolveFingerprintMode } from '../../shared/fingerprints'
 import FingerprintStore from '../fingerprintStore'
 import { getCoreFsDirName } from '../coreLibraries'
 import {
@@ -157,6 +158,7 @@ export async function importOnlineTracks(
   const pushFingerprintLibrary = options.pushFingerprintLibrary === true
 
   const importStartedAt = Date.now()
+  const fingerprintMode = resolveFingerprintMode(store.settingConfig?.fingerprintMode)
   const target = resolveLibraryPath(options.songListPath)
   assertAllowedImportTarget(target.mappedPath)
   const result: NeteaseImportResult = {
@@ -215,13 +217,17 @@ export async function importOnlineTracks(
           titleKey: 'netease.analyzingTracks',
           now: processed,
           total: downloaded.length
-        })
+        }),
+      fingerprintMode
     )
     const hashByPath = new Map<string, string>()
     for (const item of analyse.songsAnalyseResult) {
       hashByPath.set(item.file_path, item.sha256_Hash)
     }
-    const libraryHashes = new Set(store.songFingerprintList)
+    const libraryHashes =
+      dedupMode === 'library'
+        ? new Set(await FingerprintStore.getFingerprintListForMode(fingerprintMode))
+        : new Set<string>()
     const seenInBatch = new Set<string>()
     const kept: typeof candidates = []
     for (const item of candidates) {
@@ -252,7 +258,8 @@ export async function importOnlineTracks(
     // 不比对也要入指纹库：单独跑一遍分析，只取哈希
     const analyse = await getSongsAnalyseResult(
       downloaded.map((item) => item.filePath),
-      () => {}
+      () => {},
+      fingerprintMode
     )
     for (const item of analyse.songsAnalyseResult) fingerprintsToAdd.push(item.sha256_Hash)
   }
@@ -328,7 +335,7 @@ export async function importOnlineTracks(
     if (pushFingerprintLibrary && fingerprintsToAdd.length > 0) {
       const merge = await FingerprintStore.unionFingerprintListWithStats(
         fingerprintsToAdd,
-        store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
+        fingerprintMode
       )
       result.fingerprintAdded = merge.addedCount
     }

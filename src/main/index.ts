@@ -19,7 +19,7 @@ import { stopCloudSyncScheduler } from './cloudSyncScheduler'
 import { stopCuratedLibraryLiveSync } from './curatedLibrarySync/liveSync'
 import { cancelCuratedLibrarySync } from './curatedLibrarySync/engine'
 import errorReport from './errorReport'
-import { replaceFingerprintList } from './fingerprintStore'
+import { loadList as loadFingerprintList, replaceFingerprintList } from './fingerprintStore'
 import mainWindow from './window/mainWindow'
 import mixtapeWindow from './window/mixtapeWindow'
 import startupWindow from './window/startupWindow'
@@ -359,11 +359,7 @@ registerLibraryMergeHandlers()
 registerLibraryRelocateHandlers()
 registerLibrarySetupHandlers()
 registerSettingsHandlers({
-  loadFingerprintList: async (mode) => {
-    const FingerprintStore = require('./fingerprintStore')
-    const list = await FingerprintStore.loadList(mode)
-    return Array.isArray(list) ? list : []
-  }
+  loadFingerprintList: (mode) => loadFingerprintList(mode, { throwOnError: true })
 })
 registerCuratedLibrarySyncIpc()
 registerSetLibrarySyncIpc()

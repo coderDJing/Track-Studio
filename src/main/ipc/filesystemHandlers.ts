@@ -361,8 +361,9 @@ export function registerFilesystemHandlers() {
       const filePath = result.filePaths[0]
       await readFingerprintFile(filePath)
       return [filePath]
-    } catch {
-      return 'error'
+    } catch (error) {
+      if (error instanceof SyntaxError) return 'error'
+      throw error
     }
   })
 

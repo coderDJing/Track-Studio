@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { FingerprintSummary } from '@shared/fingerprints'
+import { fingerprintErrorLabel } from '@renderer/utils/fingerprintUi'
 import type { AudioConversionReceipt } from '@shared/audioConversion'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
@@ -728,12 +730,17 @@ const handleAddSongFingerprintFinished = async (
     maybeProgressId
   )
   runtime.isProgressing = false
-  // 清理导入/指纹相关进度行
-  removeFinishedProgressTask(progressId)
-  if (isRecord(fingerprintSummary) && typeof fingerprintSummary.error === 'string') {
+  if (typeof progressId === 'string') removeTask(progressId)
+  if (!isRecord(fingerprintSummary)) return
+  if (fingerprintSummary.cancelled === true || typeof fingerprintSummary.error === 'string') {
+    const cancelled = fingerprintSummary.cancelled === true
     await confirm({
-      title: t('fingerprints.scanFailed'),
-      content: [fingerprintSummary.error],
+      title: t(cancelled ? 'fingerprints.scanCancelled' : 'fingerprints.scanFailed'),
+      content: [
+        cancelled
+          ? t('fingerprints.scanCancelledDetail')
+          : fingerprintErrorLabel(fingerprintSummary.error)
+      ],
       confirmShow: false,
       canCopyText: true
     })
@@ -742,11 +749,7 @@ const handleAddSongFingerprintFinished = async (
   const openFingerprintSummary = (
     await import('@renderer/components/addSongFingerprintFinishedDialog')
   ).default
-  if (isRecord(fingerprintSummary)) {
-    await openFingerprintSummary(
-      fingerprintSummary as unknown as import('@renderer/components/addSongFingerprintFinishedDialog').FingerprintSummary
-    )
-  }
+  await openFingerprintSummary(fingerprintSummary as unknown as FingerprintSummary)
 }
 window.electron.ipcRenderer.on('addSongFingerprintFinished', handleAddSongFingerprintFinished)
 

@@ -16,7 +16,9 @@ vi.mock('../../utils', () => ({ collectFilesWithExtensions: scan, getSongsAnalys
 vi.mock('../../services/libraryMerge/runtime', () => ({
   assertLibraryMergeMutationAllowed: checkLock
 }))
-vi.mock('../../store', () => ({ default: { settingConfig: { audioExt: ['.mp3'] } } }))
+vi.mock('../../store', () => ({
+  default: { settingConfig: { audioExt: ['.mp3'] }, songFingerprintList: [] }
+}))
 vi.mock('../../log', () => ({ log: { error: vi.fn() } }))
 vi.mock('../../fingerprintStore', () => ({ default: {} }))
 vi.mock('../../recycleBinService', () => ({}))
@@ -78,7 +80,8 @@ it.each(['empty', 'unreadable', 'locked', 'overlap'])(
     if (scenario === 'overlap')
       expect(analyze).toHaveBeenCalledWith(
         [path.normalize('Music/Set/song.mp3')],
-        expect.any(Function)
+        expect.any(Function),
+        'pcm'
       )
   }
 )

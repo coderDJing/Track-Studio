@@ -15,6 +15,7 @@ import {
 } from '../utils'
 import { log } from '../log'
 import mainWindow from '../window/mainWindow'
+import { resolveFingerprintMode } from '../../shared/fingerprints'
 import { exportSnapshot, importFromJsonFile } from '../fingerprintStore'
 import { deleteRecycleBinRecord } from '../recycleBinDb'
 import {
@@ -322,17 +323,19 @@ async function withExclusiveFolderExport<T>(action: () => Promise<T>): Promise<T
 export function registerExportHandlers() {
   ipcMain.handle('exportSongFingerprint', async (_e, folderPath) => {
     assertLibraryMergeMutationAllowed()
-    const toPath = path.join(
-      folderPath,
-      'songFingerprint' + getCurrentTimeYYYYMMDDHHMMSSSSS() + '.json'
-    )
-    await exportSnapshot(toPath, store.songFingerprintList || [])
+    const mode = resolveFingerprintMode(store.settingConfig?.fingerprintMode)
+    const fileName = `songFingerprint${getCurrentTimeYYYYMMDDHHMMSSSSS()}-${mode}.json`
+    return exportSnapshot(folderPath, fileName, mode)
   })
 
   ipcMain.handle('importSongFingerprint', async (_e, filePath: string) => {
     assertLibraryMergeMutationAllowed()
     try {
-      return await importFromJsonFile(filePath)
+      return await importFromJsonFile(
+        filePath,
+        resolveFingerprintMode(store.settingConfig?.fingerprintMode),
+        assertLibraryMergeMutationAllowed
+      )
     } catch (error) {
       if (error instanceof SyntaxError) return 'error'
       throw error

@@ -53,6 +53,8 @@ export function registerImportHandlers(
     const finishImportActivity = beginImportSongsActivity()
     try {
       const importStartAt = Date.now()
+      const fingerprintMode = getFingerprintMode()
+      const fingerprintTotalAtStart = store.songFingerprintList.length
       assertLibraryMergeMutationAllowed()
       sendProgress('fingerprints.scanningFiles', 0, 1, true, progressId)
       const filePaths = formData.selectedPaths || formData.filePaths || formData.folderPath || []
@@ -82,22 +84,28 @@ export function registerImportHandlers(
       let alreadyExistInSongFingerprintList = new Set()
       if (needAnalyze) {
         sendProgress('fingerprints.analyzeInit', 0, songFileUrls.length, false, progressId)
-        const analyseResult = await getSongsAnalyseResult(songFileUrls, (resultLength: number) =>
-          sendProgress(
-            'fingerprints.analyzingFingerprints',
-            resultLength,
-            songFileUrls.length,
-            false,
-            progressId
-          )
+        const analyseResult = await getSongsAnalyseResult(
+          songFileUrls,
+          (resultLength) =>
+            sendProgress(
+              'fingerprints.analyzingFingerprints',
+              resultLength,
+              songFileUrls.length,
+              false,
+              progressId
+            ),
+          fingerprintMode
         )
         songsAnalyseResult = analyseResult.songsAnalyseResult
         errorSongsAnalyseResult = analyseResult.errorSongsAnalyseResult
         if (dedupMode === 'library') {
+          const libraryHashes = new Set(
+            await FingerprintStore.getFingerprintListForMode(fingerprintMode)
+          )
           const uniqueSongs = new Map()
           delList = songsAnalyseResult
             .filter((song) => {
-              if (store.songFingerprintList.includes(song.sha256_Hash)) {
+              if (libraryHashes.has(song.sha256_Hash)) {
                 alreadyExistInSongFingerprintList.add(song.sha256_Hash)
                 return true
               }
@@ -199,12 +207,16 @@ export function registerImportHandlers(
         progressId
       )
 
-      const fingerprintMode = getFingerprintMode()
       const merge =
         isPushSongFingerprintLibrary && fingerprintsToAdd.length > 0
           ? await FingerprintStore.unionFingerprintListWithStats(fingerprintsToAdd, fingerprintMode)
           : undefined
 
+      const libraryTotal =
+        merge?.totalAfter ??
+        (fingerprintMode === getFingerprintMode()
+          ? store.songFingerprintList.length
+          : fingerprintTotalAtStart)
       const importEndAt = Date.now()
       const importSummary = {
         startAt: new Date(importStartAt).toISOString(),
@@ -223,8 +235,8 @@ export function registerImportHandlers(
         duplicatesRemovedCount: dedupMode !== 'none' ? delList.length : 0,
         fingerprintAddedCount: merge?.addedCount ?? 0,
         fingerprintAlreadyExistingCount: merge?.alreadyExistingCount ?? 0,
-        fingerprintTotalBefore: merge?.totalBefore ?? store.songFingerprintList.length,
-        fingerprintTotalAfter: merge?.totalAfter ?? store.songFingerprintList.length,
+        fingerprintTotalBefore: merge?.totalBefore ?? libraryTotal,
+        fingerprintTotalAfter: libraryTotal,
         isComparisonSongFingerprint: dedupMode !== 'none',
         isPushSongFingerprintLibrary,
         fingerprintMode

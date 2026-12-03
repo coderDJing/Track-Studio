@@ -1,10 +1,21 @@
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs = require('fs-extra')
 import path = require('path')
 import store from './store'
 import { getLibraryDb, getMetaValue, setMetaValue } from './libraryDb'
 import { log } from './log'
 import type { SqliteDatabase } from './libraryDb'
+import {
+  copyTrackForFolderExport,
+  readFolderExportDestination
+} from './services/folderExportTargets'
+import {
+  resolveFingerprintMode,
+  type FingerprintBackup,
+  type FingerprintExportReceipt,
+  type FingerprintImportReceipt,
+  type FingerprintMode
+} from '../shared/fingerprints'
 
 // 旧版指纹文件仅用于迁移读取：
 // - 数据文件：songFingerprintV2_YYYYMMDDHHMMSSSSS_UUID.json
@@ -13,15 +24,9 @@ import type { SqliteDatabase } from './libraryDb'
 const DATA_PREFIX = 'songFingerprintV2_'
 const META_FILE = 'latest.meta'
 
-type FingerprintMode = 'pcm' | 'file'
-
 const MIGRATION_META_PREFIX = 'fingerprints_migrated_'
 const COLLECTION_HASH_CACHE_PREFIX = 'fingerprints_collection_hash_cache_'
 const COLLECTION_HASH_REGEX = /^[a-f0-9]{64}$/
-
-function resolveMode(mode?: FingerprintMode): FingerprintMode {
-  return mode === 'file' ? 'file' : 'pcm'
-}
 
 function normalizeList(list: string[]): string[] {
   return Array.from(new Set(list.map((m) => String(m))))
@@ -92,17 +97,6 @@ export function calculateCollectionHashForSet(fingerprints: string[]): string {
   return createHash('sha256').update(concatenated, 'utf8').digest('hex')
 }
 
-// 简单串行化队列，确保同一时间仅一次写入 / 读缓存
-let writeQueue: Promise<unknown> = Promise.resolve()
-function enqueue<T>(task: () => Promise<T>): Promise<T> {
-  const nextTask = writeQueue.then(task, task)
-  writeQueue = nextTask.then(
-    () => undefined,
-    () => undefined
-  )
-  return nextTask
-}
-
 let mutationQueue: Promise<unknown> = Promise.resolve()
 export function withFingerprintListMutation<T>(task: () => Promise<T> | T): Promise<T> {
   const nextTask = mutationQueue.then(task, task)
@@ -113,29 +107,34 @@ export function withFingerprintListMutation<T>(task: () => Promise<T> | T): Prom
   return nextTask
 }
 
-export async function getCollectionHashForSync(mode?: FingerprintMode): Promise<{
+const getCurrentMode = () => resolveFingerprintMode(store.settingConfig?.fingerprintMode)
+
+function requireDatabase() {
+  const db = getLibraryDb()
+  if (!db) throw new Error('FINGERPRINT_DATABASE_UNAVAILABLE')
+  return db
+}
+
+export function getFingerprintListForMode(mode: FingerprintMode): Promise<string[]> {
+  return withFingerprintListMutation(() => loadList(mode, { throwOnError: true }))
+}
+
+export async function getCollectionHashForSync(mode = getCurrentMode()): Promise<{
   hash: string
   fingerprints: string[]
 }> {
-  const resolvedMode = resolveMode(mode)
   return withFingerprintListMutation(async () => {
+    const db = requireDatabase()
+    await migrateLegacyIfNeeded(db, mode)
     const fingerprints = Array.from(
-      new Set((store.songFingerprintList || []).map((item) => String(item).toLowerCase()))
+      new Set(readListFromDb(db, mode).map((item) => item.toLowerCase()))
     )
-    const hash = await enqueue(async () => {
-      const db = getLibraryDb()
-      if (db) {
-        const cached = readCollectionHashCache(db, resolvedMode)
-        if (cached && cached.dirty === false && isValidCollectionHash(cached.hash)) {
-          return cached.hash
-        }
-      }
-      const nextHash = calculateCollectionHashForSet(fingerprints)
-      if (db) {
-        writeCollectionHashCache(db, resolvedMode, { hash: nextHash, dirty: false })
-      }
-      return nextHash
-    })
+    const cached = readCollectionHashCache(db, mode)
+    if (cached && !cached.dirty && isValidCollectionHash(cached.hash)) {
+      return { hash: cached.hash, fingerprints }
+    }
+    const hash = calculateCollectionHashForSet(fingerprints)
+    writeCollectionHashCache(db, mode, { hash, dirty: false })
     return { hash, fingerprints }
   })
 }
@@ -178,18 +177,6 @@ function readListFromDb(db: SqliteDatabase, mode: FingerprintMode): string[] {
   return rows.map((row) => String(row.hash || ''))
 }
 
-function writeListToDb(db: SqliteDatabase, mode: FingerprintMode, list: string[]): void {
-  const insert = db.prepare('INSERT OR IGNORE INTO fingerprints (mode, hash) VALUES (?, ?)')
-  const wipe = db.prepare('DELETE FROM fingerprints WHERE mode = ?')
-  const run = db.transaction((items: string[]) => {
-    wipe.run(mode)
-    for (const hash of items) {
-      insert.run(mode, hash)
-    }
-  })
-  run(list)
-}
-
 async function migrateLegacyIfNeeded(db: SqliteDatabase, mode: FingerprintMode): Promise<void> {
   const key = getMigrationKey(mode)
   if (getMetaValue(db, key) === '1') return
@@ -216,99 +203,145 @@ export async function healAndPrepare(): Promise<void> {
   if (await fs.pathExists(base)) await fs.remove(base)
 }
 
-export async function loadList(mode?: FingerprintMode): Promise<string[]> {
-  const resolvedMode = resolveMode(mode)
-  const db = getLibraryDb()
-  if (!db) {
-    log.error('[fingerprint] sqlite not available, load skipped')
+export async function loadList(
+  mode = getCurrentMode(),
+  options?: { throwOnError?: boolean }
+): Promise<string[]> {
+  try {
+    const db = requireDatabase()
+    await migrateLegacyIfNeeded(db, mode)
+    return readListFromDb(db, mode)
+  } catch (error) {
+    if (options?.throwOnError) throw error
+    log.error('[fingerprint] sqlite load failed', error)
     return []
   }
-  try {
-    await migrateLegacyIfNeeded(db, resolvedMode)
-    return readListFromDb(db, resolvedMode)
-  } catch (error) {
-    log.error('[fingerprint] sqlite load failed', error)
-  }
-  return []
-}
-
-export async function saveList(list: string[], mode?: FingerprintMode): Promise<void> {
-  const resolvedMode = resolveMode(mode)
-  return enqueue(async () => {
-    const normalized = normalizeList(list)
-    const db = getLibraryDb()
-    if (!db) throw new Error('指纹数据库未打开，无法保存。')
-    db.transaction(() => {
-      writeListToDb(db, resolvedMode, normalized)
-      setMetaValue(db, getMigrationKey(resolvedMode), '1')
-      markCollectionHashDirty(db, resolvedMode)
-    })()
-  })
 }
 
 export async function replaceFingerprintList(
   list: string[],
-  mode?: FingerprintMode
+  mode = getCurrentMode()
 ): Promise<string[]> {
   return withFingerprintListMutation(async () => {
     const next = normalizeList(list)
-    await saveList(next, mode)
-    store.songFingerprintList = next
+    const db = requireDatabase()
+    await migrateLegacyIfNeeded(db, mode)
+    db.transaction(() => {
+      db.prepare('DELETE FROM fingerprints WHERE mode = ?').run(mode)
+      const insert = db.prepare('INSERT OR IGNORE INTO fingerprints (mode, hash) VALUES (?, ?)')
+      for (const hash of next) insert.run(mode, hash)
+      markCollectionHashDirty(db, mode)
+    })()
+    if (mode === getCurrentMode()) store.songFingerprintList = next
     return next
   })
 }
 
-export async function unionFingerprintList(
-  extra: string[],
-  mode?: FingerprintMode
-): Promise<string[]> {
+export async function unionFingerprintList(extra: string[], mode = getCurrentMode()) {
   return (await unionFingerprintListWithStats(extra, mode)).fingerprints
 }
 
-export function unionFingerprintListWithStats(extra: string[], mode?: FingerprintMode) {
+export function unionFingerprintListWithStats(
+  extra: string[],
+  mode = getCurrentMode(),
+  beforeWrite?: () => void
+) {
   return withFingerprintListMutation(async () => {
-    const current = store.songFingerprintList || []
-    const merged = new Set(current)
-    const totalBefore = merged.size
-    const incoming = new Set(extra.map(String))
-    for (const fingerprint of incoming) merged.add(fingerprint)
-    const addedCount = merged.size - totalBefore
-    if (addedCount || current.length !== merged.size) {
-      const next = Array.from(merged)
-      await saveList(next, mode)
-      store.songFingerprintList = next
+    const db = requireDatabase()
+    beforeWrite?.()
+    await migrateLegacyIfNeeded(db, mode)
+    beforeWrite?.()
+    const current = readListFromDb(db, mode)
+    const existing = new Set(current)
+    const incoming = normalizeList(extra)
+    const additions = incoming.filter((item) => !existing.has(item))
+    if (additions.length) {
+      db.transaction(() => {
+        const insert = db.prepare('INSERT OR IGNORE INTO fingerprints (mode, hash) VALUES (?, ?)')
+        for (const hash of additions) insert.run(mode, hash)
+        markCollectionHashDirty(db, mode)
+      })()
     }
+    const fingerprints = [...current, ...additions]
+    if (mode === getCurrentMode()) store.songFingerprintList = fingerprints
     return {
-      fingerprints: store.songFingerprintList,
-      totalBefore,
-      totalAfter: merged.size,
-      addedCount,
-      alreadyExistingCount: incoming.size - addedCount
+      fingerprints,
+      totalBefore: current.length,
+      totalAfter: fingerprints.length,
+      addedCount: additions.length,
+      alreadyExistingCount: incoming.length - additions.length
     }
   })
 }
 
-export async function exportSnapshot(toFilePath: string, list: string[]): Promise<void> {
-  await fs.outputJSON(toFilePath, normalizeList(list))
-}
+const isFingerprintList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string')
 
 export async function readFingerprintFile(filePath: string): Promise<string[]> {
-  const entries: unknown = await fs.readJSON(filePath)
-  if (!Array.isArray(entries) || !entries.every((item) => typeof item === 'string')) {
-    throw new SyntaxError('Invalid fingerprint file')
-  }
-  return entries
+  const file = await readFingerprintBackup(filePath)
+  return file.fingerprints
 }
 
-export async function importFromJsonFile(filePath: string): Promise<string[]> {
-  const entries = await readFingerprintFile(filePath)
-  return unionFingerprintList(entries, resolveMode(store.settingConfig?.fingerprintMode))
+async function readFingerprintBackup(
+  filePath: string
+): Promise<FingerprintBackup | { fingerprints: string[]; mode?: undefined }> {
+  const entries: unknown = await fs.readJSON(filePath)
+  if (isFingerprintList(entries)) return { fingerprints: entries }
+  if (entries && typeof entries === 'object' && !Array.isArray(entries)) {
+    const { version, mode, fingerprints } = entries as Partial<FingerprintBackup>
+    if (version === 1 && (mode === 'pcm' || mode === 'file') && isFingerprintList(fingerprints)) {
+      return { version, mode, fingerprints }
+    }
+  }
+  throw new SyntaxError('FINGERPRINT_INVALID_BACKUP')
+}
+
+export async function exportSnapshot(
+  destination: unknown,
+  fileName: string,
+  mode = getCurrentMode()
+): Promise<FingerprintExportReceipt> {
+  const folder = await readFolderExportDestination(destination).catch((error) => {
+    throw new Error('FINGERPRINT_EXPORT_DESTINATION_UNAVAILABLE', { cause: error })
+  })
+  const fingerprints = await getFingerprintListForMode(mode)
+  const backup: FingerprintBackup = { version: 1, mode, fingerprints }
+  const staged = path.join(folder, `.frkb-fingerprints-${randomUUID()}.tmp`)
+  const file = await fs.open(staged, 'wx')
+  try {
+    try {
+      await fs.writeFile(file, JSON.stringify(backup) + '\n', 'utf8')
+    } finally {
+      await fs.close(file)
+    }
+    const filePath = await copyTrackForFolderExport(staged, path.join(folder, fileName))
+    return { filePath, count: fingerprints.length, mode }
+  } finally {
+    await fs.remove(staged).catch((error) => {
+      log.error('[fingerprint] could not remove staged backup', { staged, error })
+    })
+  }
+}
+
+export async function importFromJsonFile(
+  filePath: string,
+  mode = getCurrentMode(),
+  beforeWrite?: () => void
+): Promise<FingerprintImportReceipt> {
+  const backup = await readFingerprintBackup(filePath)
+  if (backup.mode && backup.mode !== mode) throw new Error('FINGERPRINT_MODE_MISMATCH')
+  const { addedCount, alreadyExistingCount, totalAfter } = await unionFingerprintListWithStats(
+    backup.fingerprints,
+    mode,
+    beforeWrite
+  )
+  return { addedCount, alreadyExistingCount, totalAfter, mode }
 }
 
 export default {
   healAndPrepare,
+  getFingerprintListForMode,
   loadList,
-  saveList,
   exportSnapshot,
   importFromJsonFile,
   replaceFingerprintList,
