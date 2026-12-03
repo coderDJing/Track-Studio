@@ -287,9 +287,16 @@ const restoreMiniPlayerFocus = () => {
   } catch {}
 }
 
-const finishOverlay = (result: MiniPlayerOverlayResult) => {
+const finishOverlay = (result: MiniPlayerOverlayResult, restoreMenuFocus = false) => {
   const kind = latestOverlay?.state.kind
-  const shouldRestoreMiniFocus = kind === 'song-list' || kind === 'confirm' || kind === 'export'
+  const shouldRestoreMiniFocus =
+    kind === 'song-list' ||
+    kind === 'confirm' ||
+    kind === 'export' ||
+    (kind === 'menu' &&
+      restoreMenuFocus &&
+      isUsableWindow(overlayWindow) &&
+      overlayWindow.isFocused())
   const resolve = pendingResolve
   pendingResolve = null
   pendingRequestId = ''
@@ -320,7 +327,9 @@ const applyOverlayBounds = (windowBounds?: Rectangle | null, options?: { notify?
   if (!screenAnchor) return false
   applyExactContentBounds(
     overlayWindow,
-    resolveAnchoredPopupBounds(screenAnchor, latestOverlay.size, MINI_PLAYER_OVERLAY_GAP)
+    resolveAnchoredPopupBounds(screenAnchor, latestOverlay.size, MINI_PLAYER_OVERLAY_GAP, {
+      fitToWorkArea: latestOverlay.state.kind === 'menu'
+    })
   )
   applyAlwaysOnTop(overlayWindow)
   if (options?.notify !== false) sendOverlayState(latestOverlay.state)
@@ -536,19 +545,24 @@ export const bindMiniPlayerOverlay = (params: {
     presentOverlay(overlayWindow, latestOverlay.state.kind)
   })
 
-  ipcMain.handle(MINI_PLAYER_CHANNELS.overlayComplete, (_event, raw: unknown) => {
+  ipcMain.handle(MINI_PLAYER_CHANNELS.overlayComplete, (event, raw: unknown) => {
+    if (!isUsableWindow(overlayWindow) || event.sender !== overlayWindow.webContents) return false
     if (!isRecord(raw) || String(raw.requestId || '') !== pendingRequestId) return false
     const result = parseOverlayResult(raw.result)
     if (!result) return false
-    finishOverlay(result)
+    finishOverlay(result, true)
     return true
   })
 
-  ipcMain.on(MINI_PLAYER_CHANNELS.overlayContentSize, (_event, raw: unknown) => {
-    if (!latestOverlay || !isRecord(raw)) return
-    const width = Math.ceil(Number(raw.width) || 0)
-    const height = Math.ceil(Number(raw.height) || 0)
-    if (width < 80 || height < 40) return
+  ipcMain.on(MINI_PLAYER_CHANNELS.overlayContentSize, (event, raw: unknown) => {
+    if (!latestOverlay || !isRecord(raw) || raw.requestId !== latestOverlay.state.requestId) return
+    if (!isUsableWindow(overlayWindow) || event.sender !== overlayWindow.webContents) return
+    const width =
+      latestOverlay.state.kind === 'menu'
+        ? MINI_PLAYER_OVERLAY_MENU_WIDTH
+        : Math.ceil(Number(raw.width))
+    const height = Math.ceil(Number(raw.height))
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 80 || height < 40) return
     if (
       Math.abs(latestOverlay.size.width - width) < 1 &&
       Math.abs(latestOverlay.size.height - height) < 1

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { clampVolumeValue, formatVolumePercent } from '@renderer/utils/windowVolume'
 
@@ -61,6 +61,7 @@ const cleanupPointerTracking = () => {
   window.removeEventListener('pointermove', handlePointerMove)
   window.removeEventListener('pointerup', handlePointerUp)
   window.removeEventListener('pointercancel', handlePointerUp)
+  window.removeEventListener('blur', cleanupPointerTracking)
 }
 
 const handlePointerDown = (event: PointerEvent) => {
@@ -74,10 +75,15 @@ const handlePointerDown = (event: PointerEvent) => {
   window.addEventListener('pointermove', handlePointerMove)
   window.addEventListener('pointerup', handlePointerUp)
   window.addEventListener('pointercancel', handlePointerUp)
+  window.addEventListener('blur', cleanupPointerTracking)
 }
 
 const handlePointerMove = (event: PointerEvent) => {
   if (event.pointerId !== dragPointer.value) return
+  if (!(event.buttons & 1)) {
+    cleanupPointerTracking()
+    return
+  }
   updateDragVolume(event.clientX, event.clientY)
 }
 
@@ -125,9 +131,15 @@ const handleKeydown = (event: KeyboardEvent) => {
   event.stopPropagation()
 }
 
-onUnmounted(() => {
-  cleanupPointerTracking()
-})
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled && dragging.value) cleanupPointerTracking()
+  },
+  { flush: 'sync' }
+)
+
+onUnmounted(cleanupPointerTracking)
 </script>
 
 <template>

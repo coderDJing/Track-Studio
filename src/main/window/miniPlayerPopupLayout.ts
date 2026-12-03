@@ -16,11 +16,18 @@ export const resolveWorkAreaNear = (point: { x: number; y: number }): Rectangle 
 export const resolveAnchoredPopupBounds = (
   anchor: PopupAnchor,
   size: { width: number; height: number },
-  gap = 2
+  gap = 2,
+  options?: { fitToWorkArea?: boolean }
 ): Rectangle => {
   const workArea = resolveWorkAreaNear({ x: anchor.x, y: anchor.y })
-  const width = Math.max(1, Math.round(size.width))
-  const height = Math.max(1, Math.round(size.height))
+  const width = Math.max(
+    1,
+    Math.round(options?.fitToWorkArea ? Math.min(size.width, workArea.width) : size.width)
+  )
+  const height = Math.max(
+    1,
+    Math.round(options?.fitToWorkArea ? Math.min(size.height, workArea.height) : size.height)
+  )
   const spaceBelow = workArea.y + workArea.height - (anchor.y + anchor.height)
   const spaceAbove = anchor.y - workArea.y
   const belowY = anchor.y + anchor.height + gap

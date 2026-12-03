@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, useTemplateRef } from 'vue'
 import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 import { t } from '@renderer/utils/translate'
 import type { MiniPlayerOverlayMenuAction } from '@shared/miniPlayerWindow'
@@ -23,69 +23,135 @@ const exportTrackLabel = computed(() =>
 const mixtapeLabel = computed(() =>
   props.isReadOnly ? t('library.addToMixtapeByCopy') : t('library.addToMixtape')
 )
+const menu = useTemplateRef<HTMLDivElement>('menu')
+onMounted(() => menu.value?.querySelector('button')?.focus())
+
+const handleKeydown = (event: KeyboardEvent) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+  const buttons = Array.from(menu.value?.querySelectorAll('button') ?? [])
+  const index = buttons.findIndex((button) => button === document.activeElement)
+  switch (event.key.toLowerCase()) {
+    case 'arrowdown':
+      buttons[(index + 1) % buttons.length]?.focus()
+      break
+    case 'arrowup':
+      buttons[(index + buttons.length - 1) % buttons.length]?.focus()
+      break
+    case 'home':
+      buttons[0]?.focus()
+      break
+    case 'end':
+      buttons.at(-1)?.focus()
+      break
+    case 'q':
+      if (!event.repeat) emit('action', props.isReadOnly ? 'copyToFilter' : 'moveToFilter')
+      break
+    case 'e':
+      if (!event.repeat) emit('action', props.isReadOnly ? 'copyToCurated' : 'moveToCurated')
+      break
+    case 'f':
+      if (!event.repeat && (!props.isReadOnly || props.canDeleteLocalDownload))
+        emit('action', 'delete')
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+}
 </script>
 
 <template>
-  <div class="more-menu unselectable">
-    <div class="more-menu__section">
-      <div class="menuButton" @click="emit('action', 'export')">
-        <span>{{ exportTrackLabel }}</span>
+  <div ref="menu" class="more-menu unselectable" @keydown="handleKeydown">
+    <div class="more-menu__content">
+      <div class="more-menu__section">
+        <button type="button" class="menuButton" @click="emit('action', 'export')">
+          <span>{{ exportTrackLabel }}</span>
+        </button>
       </div>
-    </div>
-    <div class="more-menu__section">
-      <div v-if="!isReadOnly" class="menuButton" @click="emit('action', 'moveToFilter')">
-        <div>
-          <span>{{ t('library.moveToFilter') }}</span>
-        </div>
-        <div class="shortcut"><img :src="shortcutIcon" draggable="false" /><span>Q</span></div>
+      <div class="more-menu__section">
+        <button
+          type="button"
+          v-if="!isReadOnly"
+          class="menuButton"
+          @click="emit('action', 'moveToFilter')"
+        >
+          <div>
+            <span>{{ t('library.moveToFilter') }}</span>
+          </div>
+          <div class="shortcut">
+            <img alt="" :src="shortcutIcon" draggable="false" /><span>Q</span>
+          </div>
+        </button>
+        <button
+          type="button"
+          v-if="!isReadOnly"
+          class="menuButton"
+          @click="emit('action', 'moveToCurated')"
+        >
+          <div>
+            <span>{{ t('library.moveToCurated') }}</span>
+          </div>
+          <div class="shortcut">
+            <img alt="" :src="shortcutIcon" draggable="false" /><span>E</span>
+          </div>
+        </button>
+        <button type="button" class="menuButton" @click="emit('action', 'copyToFilter')">
+          <div>
+            <span>{{ t('library.copyToFilter') }}</span>
+          </div>
+          <div v-if="isReadOnly" class="shortcut">
+            <img alt="" :src="shortcutIcon" draggable="false" /><span>Q</span>
+          </div>
+        </button>
+        <button type="button" class="menuButton" @click="emit('action', 'copyToCurated')">
+          <div>
+            <span>{{ t('library.copyToCurated') }}</span>
+          </div>
+          <div v-if="isReadOnly" class="shortcut">
+            <img alt="" :src="shortcutIcon" draggable="false" /><span>E</span>
+          </div>
+        </button>
+        <button type="button" class="menuButton" @click="emit('action', 'addToSet')">
+          <span>{{ t('library.addToSet') }}</span>
+        </button>
+        <button type="button" class="menuButton" @click="emit('action', 'addToMixtape')">
+          <span>{{ mixtapeLabel }}</span>
+        </button>
       </div>
-      <div v-if="!isReadOnly" class="menuButton" @click="emit('action', 'moveToCurated')">
-        <div>
-          <span>{{ t('library.moveToCurated') }}</span>
-        </div>
-        <div class="shortcut"><img :src="shortcutIcon" draggable="false" /><span>E</span></div>
+      <div v-if="!isReadOnly || canDeleteLocalDownload" class="more-menu__section">
+        <button type="button" class="menuButton" @click="emit('action', 'delete')">
+          <div>
+            <span
+              >{{
+                t(
+                  canDeleteLocalDownload
+                    ? 'netease.removeLocalFile'
+                    : isAudition
+                      ? 'tracks.removeFromAudition'
+                      : 'tracks.deleteTracks'
+                )
+              }}
+            </span>
+          </div>
+          <div class="shortcut">
+            <img alt="" :src="shortcutIcon" draggable="false" /><span>F</span>
+          </div>
+        </button>
+        <button
+          type="button"
+          v-if="canDeleteAllAbove"
+          class="menuButton"
+          @click="emit('action', 'deleteAllAbove')"
+        >
+          <span>{{
+            t(isAudition ? 'tracks.removeAboveFromAudition' : 'tracks.deleteAllAbove')
+          }}</span>
+        </button>
       </div>
-      <div class="menuButton" @click="emit('action', 'copyToFilter')">
-        <div>
-          <span>{{ t('library.copyToFilter') }}</span>
-        </div>
-        <div v-if="isReadOnly" class="shortcut">
-          <img :src="shortcutIcon" draggable="false" /><span>Q</span>
-        </div>
-      </div>
-      <div class="menuButton" @click="emit('action', 'copyToCurated')">
-        <div>
-          <span>{{ t('library.copyToCurated') }}</span>
-        </div>
-        <div v-if="isReadOnly" class="shortcut">
-          <img :src="shortcutIcon" draggable="false" /><span>E</span>
-        </div>
-      </div>
-      <div class="menuButton" @click="emit('action', 'addToSet')">
-        <span>{{ t('library.addToSet') }}</span>
-      </div>
-      <div class="menuButton" @click="emit('action', 'addToMixtape')">
-        <span>{{ mixtapeLabel }}</span>
-      </div>
-    </div>
-    <div v-if="!isReadOnly || canDeleteLocalDownload" class="more-menu__section">
-      <div class="menuButton" @click="emit('action', 'delete')">
-        <div>
-          <span
-            >{{ t(canDeleteLocalDownload ? 'netease.removeLocalFile' : isAudition ? 'tracks.removeFromAudition' : 'tracks.deleteTracks') }}
-          </span>
-        </div>
-        <div class="shortcut"><img :src="shortcutIcon" draggable="false" /><span>F</span></div>
-      </div>
-      <div v-if="canDeleteAllAbove" class="menuButton" @click="emit('action', 'deleteAllAbove')">
-        <span>{{
-          t(isAudition ? 'tracks.removeAboveFromAudition' : 'tracks.deleteAllAbove')
-        }}</span>
-      </div>
-    </div>
-    <div v-if="canReveal" class="more-menu__section more-menu__section--last">
-      <div class="menuButton" @click="emit('action', 'showInExplorer')">
-        <span>{{ t('tracks.showInFileExplorer') }}</span>
+      <div v-if="canReveal" class="more-menu__section">
+        <button type="button" class="menuButton" @click="emit('action', 'showInExplorer')">
+          <span>{{ t('tracks.showInFileExplorer') }}</span>
+        </button>
       </div>
     </div>
   </div>
@@ -93,11 +159,12 @@ const mixtapeLabel = computed(() =>
 
 <style lang="scss" scoped>
 .more-menu {
-  width: 280px;
+  width: 100vw;
+  max-height: 100vh;
   background-color: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: 8px;
-  overflow: hidden;
+  overflow-y: auto;
   font-size: 14px;
   color: var(--text);
   box-sizing: border-box;
@@ -107,18 +174,26 @@ const mixtapeLabel = computed(() =>
   padding: 5px;
   border-bottom: 1px solid var(--border);
 
-  &--last {
+  &:last-child {
     border-bottom: none;
   }
 }
 
 .menuButton {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: start;
   display: flex;
   justify-content: space-between;
   padding: 5px 20px;
   border-radius: 5px;
 
-  &:hover {
+  &:hover,
+  &:focus-visible {
     background-color: var(--accent);
     color: #ffffff;
   }

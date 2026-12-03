@@ -70,11 +70,13 @@ const props = withDefaults(
     variant?: 'main' | 'mini'
     hidePlaybackControls?: boolean
     playing?: boolean
+    miniMoreMenuOpen?: boolean
   }>(),
   {
     variant: 'main',
     hidePlaybackControls: false,
-    playing: false
+    playing: false,
+    miniMoreMenuOpen: false
   }
 )
 const isReadOnlyPlaybackSource = computed(() =>
@@ -175,7 +177,9 @@ const miniWindowRef = useTemplateRef('miniWindowRef')
 const handleMoreButtonClick = () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
   if (props.variant === 'mini') {
-    const rect = moreButtonRef.value?.getBoundingClientRect()
+    const button = moreButtonRef.value
+    button?.focus({ preventScroll: true })
+    const rect = button?.getBoundingClientRect()
     emits(
       'toggleMiniMoreMenu',
       rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null
@@ -795,7 +799,7 @@ onUnmounted(() => {
         type="button"
         class="buttonIcon moreButton"
         :aria-label="t('player.moreTrackActions')"
-        :aria-expanded="props.variant === 'main' ? moreMenuShow : undefined"
+        :aria-expanded="props.variant === 'main' ? moreMenuShow : props.miniMoreMenuOpen"
         @click.stop="handleMoreButtonClick()"
       >
         <span class="moreIcon" aria-hidden="true"></span>

@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, toRef, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  toRef,
+  useTemplateRef,
+  watch
+} from 'vue'
 import { formatPlayerTime } from '@shared/playerTime'
 import playerControls from '@renderer/components/playerControls.vue'
 import BpmTap from '@renderer/pages/modules/songPlayer/BpmTap.vue'
@@ -52,13 +61,14 @@ const controlsWidth = computed(
 const miniPlayerPlaceholderCover = logoAsset
 const waveform = useTemplateRef<HTMLDivElement>('waveform')
 const focusCanvas = useTemplateRef<HTMLCanvasElement>('focusCanvas')
-const pinRef = useTemplateRef<HTMLDivElement>('pinRef')
-const closeRef = useTemplateRef<HTMLDivElement>('closeRef')
+const pinRef = useTemplateRef<HTMLButtonElement>('pinRef')
+const closeRef = useTemplateRef<HTMLButtonElement>('closeRef')
 const coverAnchorRef = useTemplateRef<HTMLDivElement>('coverAnchorRef')
 const hostState = ref<MiniPlayerHostState | null>(null)
 const { notePlaybackUpdate } = useMiniPlayerPlayheadDiagnostics(hostState)
-const overlayBusy = ref(false)
-const overlayOpen = ref(false)
+const activeOverlay = shallowRef<{ kind: MiniPlayerOverlayKind } | null>(null)
+const overlayBusy = computed(() => !!activeOverlay.value && activeOverlay.value.kind !== 'menu')
+const overlayOpen = computed(() => !!activeOverlay.value)
 const windowFocused = ref(false)
 const selectSongListDialogShow = overlayBusy
 const alwaysOnTop = computed(() => runtime.miniPlayerSession.alwaysOnTop !== false)
@@ -96,6 +106,17 @@ const focusKeyboardTarget = () => {
   const el = waveform.value
   if (!el) return
   el.focus({ preventScroll: true })
+}
+const isPlayerControl = (target: EventTarget | null) =>
+  target instanceof Element &&
+  !!target.closest('button, input, select, textarea, [role="button"], [role="slider"]')
+
+const handlePlayerPointerDown = (event: PointerEvent) => {
+  if (!isPlayerControl(event.target)) focusKeyboardTarget()
+}
+
+const handleKeyboardFocusRequest = () => {
+  if (!isPlayerControl(document.activeElement)) focusKeyboardTarget()
 }
 const isReadOnlyPlaybackSource = computed(
   () =>
@@ -211,8 +232,8 @@ const showOverlay = async (
   anchor?: MiniPlayerCoverPopupAnchor | null
 ) => {
   void hideCoverPopup()
-  overlayOpen.value = true
-  overlayBusy.value = kind !== 'menu'
+  const request = { kind }
+  activeOverlay.value = request
   try {
     return (await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.showOverlay, {
       kind,
@@ -220,8 +241,7 @@ const showOverlay = async (
       anchor: anchor || getBarAnchor()
     })) as MiniPlayerOverlayResult
   } finally {
-    overlayOpen.value = false
-    overlayBusy.value = false
+    if (activeOverlay.value === request) activeOverlay.value = null
   }
 }
 
@@ -588,7 +608,10 @@ onMounted(() => {
   window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.session, handleSession)
   window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.windowFocus, handleWindowFocus)
   window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.coverPopupPointer, handleCoverPopupPointer)
-  window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.requestKeyboardFocus, focusKeyboardTarget)
+  window.electron.ipcRenderer.on(
+    MINI_PLAYER_CHANNELS.requestKeyboardFocus,
+    handleKeyboardFocusRequest
+  )
   window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.rendererReady)
   updateWaveformContainerWidth()
   focusKeyboardTarget()
@@ -626,7 +649,7 @@ onUnmounted(() => {
   )
   window.electron.ipcRenderer.removeListener(
     MINI_PLAYER_CHANNELS.requestKeyboardFocus,
-    focusKeyboardTarget
+    handleKeyboardFocusRequest
   )
 })
 </script>
@@ -635,7 +658,7 @@ onUnmounted(() => {
   <div
     class="mini-player unselectable canDrag"
     :class="{ 'is-window-focused': windowFocused }"
-    @pointerdown="focusKeyboardTarget"
+    @pointerdown="handlePlayerPointerDown"
   >
     <canvas ref="focusCanvas" class="mini-player__focus-source" aria-hidden="true"></canvas>
     <div
@@ -661,6 +684,7 @@ onUnmounted(() => {
       <div class="mini-player__controls" :style="{ flexBasis: controlsWidth }">
         <playerControls
           variant="mini"
+          :mini-more-menu-open="activeOverlay?.kind === 'menu'"
           :playing="isPlaying"
           :hide-playback-controls="runtime.setting.hiddenPlayControlArea"
           @pause="sendCommand({ type: 'pause' })"
@@ -735,21 +759,30 @@ onUnmounted(() => {
           :size="26"
           @update:model-value="sendCommand({ type: 'setVolume', value: $event })"
         />
-        <div
+        <button
           ref="pinRef"
+          type="button"
+          :aria-label="t('player.miniWindowPin')"
+          :aria-pressed="alwaysOnTop"
           class="mini-player__icon mini-player__icon--pin canNotDrag"
           :class="{ 'is-active': alwaysOnTop }"
           @click="toggleAlwaysOnTop"
         >
           <span class="mini-player__icon-mask mini-player__icon-mask--pin"></span>
-        </div>
+        </button>
         <bubbleBox
           :dom="pinRef || undefined"
           :title="alwaysOnTop ? t('player.miniWindowUnpin') : t('player.miniWindowPin')"
         />
-        <div ref="closeRef" class="mini-player__icon canNotDrag" @click="restoreMainWindow">
+        <button
+          type="button"
+          :aria-label="t('player.miniWindowRestore')"
+          ref="closeRef"
+          class="mini-player__icon canNotDrag"
+          @click="restoreMainWindow"
+        >
           <span class="mini-player__icon-mask mini-player__icon-mask--close"></span>
-        </div>
+        </button>
         <bubbleBox :dom="closeRef || undefined" :title="t('player.miniWindowRestore')" />
       </div>
     </div>

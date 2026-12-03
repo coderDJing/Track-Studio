@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, type CSSProperties } from 'vue'
-import hotkeys from 'hotkeys-js'
 import selectSongListDialog from '@renderer/components/selectSongListDialog.vue'
 import confirmDialog from '@renderer/components/confirmDialog.vue'
 import exportDialog from '@renderer/components/exportDialog.vue'
@@ -63,13 +62,20 @@ const resolveMeasureEl = () => {
 }
 
 const reportContentSize = async () => {
+  const requestId = state.value?.requestId
+  if (!requestId) return
   await nextTick()
+  if (requestId !== state.value?.requestId) return
   const el = resolveMeasureEl()
   if (!el) return
   const rect = el.getBoundingClientRect()
   window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.overlayContentSize, {
+    requestId,
     width: Math.ceil(rect.width),
-    height: Math.ceil(rect.height)
+    height:
+      kind.value === 'menu'
+        ? el.scrollHeight + el.offsetHeight - el.clientHeight
+        : Math.ceil(rect.height)
   })
 }
 
@@ -81,22 +87,12 @@ const observeContent = () => {
     void reportContentSize()
   })
   resizeObserver.observe(el)
+  const menuContent = el.querySelector('.more-menu__content')
+  if (menuContent) resizeObserver.observe(menuContent)
 }
 
 const handleMenuAction = (action: MiniPlayerOverlayMenuAction) => {
   void complete({ type: 'menu', action })
-}
-
-const handleMenuHotkeyQ = (event: KeyboardEvent) => {
-  event.preventDefault()
-  if (kind.value !== 'menu' || !menuPayload.value) return
-  handleMenuAction(menuPayload.value.isReadOnly ? 'copyToFilter' : 'moveToFilter')
-}
-
-const handleMenuHotkeyE = (event: KeyboardEvent) => {
-  event.preventDefault()
-  if (kind.value !== 'menu' || !menuPayload.value) return
-  handleMenuAction(menuPayload.value.isReadOnly ? 'copyToCurated' : 'moveToCurated')
 }
 
 const handleState = (_event: unknown, next: MiniPlayerOverlayState | null) => {
@@ -123,16 +119,12 @@ onMounted(() => {
   window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.overlayState, handleState)
   window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.overlayReady)
   window.addEventListener('keydown', handleKeydown)
-  hotkeys('q', 'windowGlobal', handleMenuHotkeyQ)
-  hotkeys('e', 'windowGlobal', handleMenuHotkeyE)
 })
 
 onUnmounted(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
   window.removeEventListener('keydown', handleKeydown)
-  hotkeys.unbind('q', 'windowGlobal')
-  hotkeys.unbind('e', 'windowGlobal')
   window.electron.ipcRenderer.removeListener(MINI_PLAYER_CHANNELS.overlayState, handleState)
 })
 </script>
