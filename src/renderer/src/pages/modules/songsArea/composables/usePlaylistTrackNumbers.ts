@@ -1,5 +1,5 @@
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
-import { computed, markRaw, ref, type Ref, type ShallowRef } from 'vue'
+import { computed, markRaw, onScopeDispose, ref, type Ref, type ShallowRef } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -13,7 +13,9 @@ type UsePlaylistTrackNumbersParams = {
   originalSongInfoArr: ShallowRef<ISongInfo[]>
   columnData: Ref<ISongsAreaColumn[]>
   importSubset?: Ref<ReadonlySet<string> | null>
+  compatibleKeyFilterActive: Ref<boolean>
   isRequesting: Ref<boolean>
+  lastAppliedSongListUUID: Ref<string>
   applyFiltersAndSorting: () => void
   resolveCoreLibraryNameBySongListUUID: (uuid: string) => string
 }
@@ -37,9 +39,12 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
   } = params
 
   const trackNumberMutationPending = ref(false)
+  let disposed = false
+  onScopeDispose(() => {
+    disposed = true
+  })
 
   const isSupportedPlaylistTrackNumberList = computed(() => {
-    if (params.importSubset?.value) return false
     const libraryName = resolveCoreLibraryNameBySongListUUID(songsAreaState.songListUUID)
     const nodeType = libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type
     return (
@@ -53,31 +58,36 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
     () => libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'setList'
   )
 
-  const hasActiveTrackFilters = computed(() =>
-    columnData.value.some((column) => Boolean(column.filterActive))
+  const hasActiveTrackFilters = computed(
+    () =>
+      !!params.importSubset?.value ||
+      !!songsAreaState.searchQuery.trim() ||
+      params.compatibleKeyFilterActive.value ||
+      columnData.value.some((column) => Boolean(column.filterActive))
   )
 
   const sortedTrackColumn = computed(
     () => columnData.value.find((column) => Boolean(column.order)) || null
   )
 
-  const canReorderPlaylistTracks = computed(
+  const canChangeTrackNumbers = computed(
     () =>
       isSupportedPlaylistTrackNumberList.value &&
+      params.lastAppliedSongListUUID.value === songsAreaState.songListUUID &&
       !isRequesting.value &&
       !trackNumberMutationPending.value &&
       songsAreaState.songInfoArr.length > 1 &&
-      !hasActiveTrackFilters.value &&
-      Boolean(sortedTrackColumn.value?.key === 'index' && sortedTrackColumn.value.order)
+      songsAreaState.songInfoArr.length === originalSongInfoArr.value.length &&
+      !hasActiveTrackFilters.value
+  )
+
+  const canReorderPlaylistTracks = computed(
+    () => canChangeTrackNumbers.value && sortedTrackColumn.value?.key === 'index'
   )
 
   const canRenumberPlaylistTracks = computed(
     () =>
-      isSupportedPlaylistTrackNumberList.value &&
-      !isRequesting.value &&
-      !trackNumberMutationPending.value &&
-      songsAreaState.songInfoArr.length > 1 &&
-      !hasActiveTrackFilters.value &&
+      canChangeTrackNumbers.value &&
       Boolean(sortedTrackColumn.value) &&
       sortedTrackColumn.value?.key !== 'index'
   )
@@ -112,46 +122,18 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
   const getOrderedTrackNumberIds = (songs: ISongInfo[]) =>
     songs.map(getTrackNumberId).filter(Boolean)
 
-  const isSameOrderAsCurrentTrackNumbers = (orderedIds: string[]) => {
-    const currentOrderedIds = getOrderedTrackNumberIds(originalSongInfoArr.value)
-    if (currentOrderedIds.length !== orderedIds.length) return false
-    return currentOrderedIds.every(
-      (id, index) => normalizeTrackNumberId(id) === normalizeTrackNumberId(orderedIds[index])
-    )
-  }
-
-  const applyOptimisticTrackNumbers = (orderedIds: string[]) => {
-    const numberMap = buildNumberMap(orderedIds, normalizeTrackNumberId)
-    const songMap = new Map(
-      originalSongInfoArr.value.map(
-        (song) => [normalizeTrackNumberId(getTrackNumberId(song)), song] as const
-      )
-    )
-    const nextSongs: ISongInfo[] = []
-    const used = new Set<string>()
-    for (const id of orderedIds) {
-      const normalizedId = normalizeTrackNumberId(id)
-      const song = songMap.get(normalizedId)
-      if (!song || used.has(normalizedId)) continue
-      used.add(normalizedId)
-      const nextNumber = numberMap.get(normalizedId)
-      nextSongs.push({
-        ...song,
-        playlistTrackNumber: nextNumber
-      })
+  const applyTrackNumbers = (numberMap: ReadonlyMap<string, number>) => {
+    const songs = originalSongInfoArr.value
+    if (songs.length !== numberMap.size) return
+    const nextSongs = new Array<ISongInfo>(songs.length)
+    for (const song of songs) {
+      const number = numberMap.get(normalizeTrackNumberId(getTrackNumberId(song)))
+      if (number === undefined || nextSongs[number - 1]) return
+      nextSongs[number - 1] =
+        song.playlistTrackNumber === number ? song : { ...song, playlistTrackNumber: number }
     }
-    for (const song of originalSongInfoArr.value) {
-      const normalizedId = normalizeTrackNumberId(getTrackNumberId(song))
-      if (used.has(normalizedId)) continue
-      nextSongs.push({ ...song })
-    }
+    if (nextSongs.every((song, index) => song === songs[index])) return
     originalSongInfoArr.value = markRaw(nextSongs)
-    applyFiltersAndSorting()
-    syncPlayingSongListSnapshot()
-  }
-
-  const restoreSnapshot = (snapshot: ISongInfo[]) => {
-    originalSongInfoArr.value = markRaw(snapshot.map((song) => ({ ...song })))
     applyFiltersAndSorting()
     syncPlayingSongListSnapshot()
   }
@@ -167,13 +149,31 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
   }
 
   const persistTrackNumbers = async (orderedIds: string[]) => {
-    const songListPath = isSetPlaylistTrackNumberList.value
-      ? ''
-      : libraryUtils.findDirPathByUuid(songsAreaState.songListUUID)
-    if (!isSetPlaylistTrackNumberList.value && !songListPath) {
-      throw new Error(t('tracks.playlistTrackNumbersMissingPath'))
+    const uuid = songsAreaState.songListUUID
+    const libraryUuid = runtime.libraryTree.uuid
+    const isSet = isSetPlaylistTrackNumberList.value
+    const numberMap = buildNumberMap(orderedIds, normalizeTrackNumberId)
+    const songs = originalSongInfoArr.value
+    if (numberMap.size !== songs.length || orderedIds.length !== songs.length) return
+    const currentIds = getOrderedTrackNumberIds(songs).map(normalizeTrackNumberId)
+    const uniqueCurrentIds = new Set(currentIds)
+    if (uniqueCurrentIds.size !== numberMap.size || currentIds.some((id) => !numberMap.has(id))) {
+      return
     }
-    const isNoop = isSameOrderAsCurrentTrackNumbers(orderedIds)
+    const isCurrentPane = () =>
+      !disposed &&
+      libraryUuid === runtime.libraryTree.uuid &&
+      uuid === songsAreaState.songListUUID &&
+      uuid === params.lastAppliedSongListUUID.value
+    const songListPath = isSet ? '' : libraryUtils.findDirPathByUuid(uuid)
+    if (!isSet && !songListPath) {
+      await showTrackNumberError(new Error(t('tracks.playlistTrackNumbersMissingPath')))
+      return
+    }
+    const isNoop = songs.every(
+      (song) =>
+        song.playlistTrackNumber === numberMap.get(normalizeTrackNumberId(getTrackNumberId(song)))
+    )
     if (isNoop) {
       try {
         emitter.emit('songsArea/clipboardHint', {
@@ -183,35 +183,31 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
       return
     }
     trackNumberMutationPending.value = true
-    const snapshotBeforeUpdate = originalSongInfoArr.value.map((song) => ({ ...song }))
     try {
-      applyOptimisticTrackNumbers(orderedIds)
-      const result = isSetPlaylistTrackNumberList.value
+      const result = isSet
         ? await window.electron.ipcRenderer.invoke('setList:reorder', {
-            playlistUuid: songsAreaState.songListUUID,
+            playlistUuid: uuid,
             orderedIds
           })
         : await window.electron.ipcRenderer.invoke('songList:reorder-track-numbers', {
             songListPath,
             orderedFilePaths: orderedIds
           })
-      if (
-        isSetPlaylistTrackNumberList.value
-          ? result !== true
-          : !result?.updated || Number(result?.total || 0) <= 0
-      ) {
+      if (isSet ? result !== true : !result?.updated || Number(result?.total || 0) <= 0) {
         throw new Error(t('tracks.playlistTrackNumbersWriteFailed'))
       }
+      if (isCurrentPane()) applyTrackNumbers(numberMap)
       try {
-        emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-        emitter.emit('songsArea/clipboardHint', {
-          message: t('tracks.playlistTrackNumbersRenumberedHint', {
-            count: orderedIds.length
+        emitter.emit('playlistContentChanged', { uuids: [uuid] })
+        if (isCurrentPane()) {
+          emitter.emit('songsArea/clipboardHint', {
+            message: t('tracks.playlistTrackNumbersRenumberedHint', {
+              count: orderedIds.length
+            })
           })
-        })
+        }
       } catch {}
     } catch (error) {
-      restoreSnapshot(snapshotBeforeUpdate)
       await showTrackNumberError(error)
     } finally {
       trackNumberMutationPending.value = false

@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, shallowRef, watch, type ShallowRef } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, shallowRef, watch, type ShallowRef } from 'vue'
 import type { ISongsAreaPaneRuntimeState, SongsAreaPaneKey } from '@renderer/stores/runtime'
 import type { ISongInfo } from '../../../../../../types/globals'
 import type { PlaylistImportBatch } from '@shared/playlistImportBatch'
@@ -25,6 +25,11 @@ export function usePlaylistImports(
   const marked = ref(false)
   let savedTop = 0
   let generation = 0
+  let scrollAction = 0
+  onScopeDispose(() => {
+    ++generation
+    ++scrollAction
+  })
   const active = computed(() => batches.value.find((b) => b.id === activeId.value))
   const members = computed<ReadonlySet<string> | null>((previous) => {
     if (!active.value) return null
@@ -77,21 +82,25 @@ export function usePlaylistImports(
     void refresh()
   }
   function choose(id: string) {
+    if (!batches.value.some((batch) => batch.id === id)) return
+    const action = ++scrollAction
     if (!subset.value) savedTop = viewport()?.scrollTop ?? 0
     activeId.value = id
     marked.value = false
     picker.value = false
     nextTick(() => {
+      if (action !== scrollAction) return
       const el = viewport()
       if (el) el.scrollTop = 0
     })
   }
   async function showFull() {
-    const uuid = state.songListUUID
+    if (!subset.value) return
+    const action = ++scrollAction
     const selected = state.selectedSongFilePath.at(-1)
     marked.value = true
     await nextTick()
-    if (uuid !== state.songListUUID) return
+    if (action !== scrollAction) return
     const index = selected
       ? state.songInfoArr.findIndex((s) => sameRendererFilePath(s.filePath, selected))
       : -1
@@ -100,6 +109,7 @@ export function usePlaylistImports(
     else if (el) el.scrollTop = savedTop
   }
   function clear() {
+    ++scrollAction
     activeId.value = ''
     marked.value = false
   }

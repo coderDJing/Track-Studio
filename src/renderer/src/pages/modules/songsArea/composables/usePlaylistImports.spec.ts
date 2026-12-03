@@ -84,3 +84,44 @@ it('filters the normal pane, updates remaining totals, locates the selection and
     vi.unstubAllGlobals()
   }
 })
+
+it('keeps queued batch scrolls from moving a different list or a superseded view', async () => {
+  setActivePinia(createPinia())
+  const scope = effectScope()
+  const state = useRuntimeStore().songsAreaPanels.panes.single
+  const viewport = { scrollTop: 85 } as HTMLElement
+  const batch = { id: 'recent', startedAt: 200, imported: 1, filePaths: ['one'] }
+  const invoke = vi.fn().mockResolvedValue([batch])
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  try {
+    state.songListUUID = 'first'
+    const locate = vi.fn()
+    const model = scope.run(() =>
+      usePlaylistImports('single', state, shallowRef([]), () => viewport, locate)
+    )!
+    await model.refresh()
+    model.choose(batch.id)
+    state.songListUUID = 'second'
+    viewport.scrollTop = 34
+    await nextTick()
+    expect(viewport.scrollTop).toBe(34)
+    expect(model.active.value).toBeUndefined()
+
+    await model.refresh()
+    model.choose(batch.id)
+    await nextTick()
+    expect(viewport.scrollTop).toBe(0)
+    state.songInfoArr = [{ filePath: 'one' } as ISongInfo]
+    state.selectedSongFilePath = ['one']
+    const restoring = model.showFull()
+    model.choose(batch.id)
+    await restoring
+    await nextTick()
+    expect(viewport.scrollTop).toBe(0)
+    expect(model.marked.value).toBe(false)
+    expect(locate).not.toHaveBeenCalled()
+  } finally {
+    scope.stop()
+    vi.unstubAllGlobals()
+  }
+})

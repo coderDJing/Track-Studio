@@ -412,7 +412,9 @@ const {
   songsAreaState,
   originalSongInfoArr,
   columnData,
+  compatibleKeyFilterActive,
   isRequesting,
+  lastAppliedSongListUUID,
   applyFiltersAndSorting,
   resolveCoreLibraryNameBySongListUUID
 })
