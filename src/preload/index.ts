@@ -181,6 +181,8 @@ const exactSendChannels = new Set([
   'toggle-maximize',
   'toggle-minimize',
   'whatsNew-acknowledge',
+  'whatsNew-rendered',
+  'whatsNew-retry',
   'whatsNew-toggle-close',
   'whatsNew-toggle-minimize'
 ])

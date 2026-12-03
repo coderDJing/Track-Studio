@@ -45,7 +45,7 @@ const isConfiguredDevDatabase = (): boolean => {
 }
 
 // 幂等准备数据库并打开主窗口；异常或缺少数据库则进入初始化窗口
-export const prepareAndOpenMainWindow = async (coldStart = false): Promise<void> => {
+const prepareDatabase = async (coldStart: boolean): Promise<void> => {
   const relocateStartup = await handleLibraryRelocateStartup()
   if (relocateStartup === 'wait-ui') {
     startupWindow.closeWindow()
@@ -168,14 +168,13 @@ export const prepareAndOpenMainWindow = async (coldStart = false): Promise<void>
     if (coldStart && existingDatabase) await cleanOrphanDataOnStartup()
     // 创建主窗口
     startupWindow.setStage('opening-main-window')
-    databaseSchemaMigrationWindow.close()
     mainWindow.createWindow()
+    databaseSchemaMigrationWindow.close()
     libraryRelocateWindow.closeWindow()
     restartCloudSyncScheduler({ immediate: true })
     syncCuratedLibraryLiveSync()
   } catch (error) {
     if (databaseSchemaMigrationWindow.hasFailedMigration()) return
-    databaseSchemaMigrationWindow.close()
     if (isConfiguredDevDatabase()) {
       console.error(
         `[frkb-dev] Configured database failed the library merge contract check: ${
@@ -183,6 +182,7 @@ export const prepareAndOpenMainWindow = async (coldStart = false): Promise<void>
         }`
       )
       startupWindow.closeWindow()
+      databaseSchemaMigrationWindow.close()
       app.exit(1)
       return
     }
@@ -197,6 +197,7 @@ export const prepareAndOpenMainWindow = async (coldStart = false): Promise<void>
           maximumSupportedVersion: error.maximumSupportedVersion
         }
       })
+      databaseSchemaMigrationWindow.close()
       startupWindow.closeWindow()
       return
     }
@@ -207,6 +208,16 @@ export const prepareAndOpenMainWindow = async (coldStart = false): Promise<void>
         databaseUrl: store.settingConfig.databaseUrl
       }
     })
+    databaseSchemaMigrationWindow.close()
     startupWindow.closeWindow()
   }
+}
+
+let preparation: Promise<void> | null = null
+
+export const prepareAndOpenMainWindow = (coldStart = false): Promise<void> => {
+  preparation ??= prepareDatabase(coldStart).finally(() => {
+    preparation = null
+  })
+  return preparation
 }

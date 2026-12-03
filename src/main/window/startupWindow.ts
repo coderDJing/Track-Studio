@@ -3,6 +3,7 @@ import { is } from '@electron-toolkit/utils'
 import path = require('path')
 import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
 import store from '../store'
+import { log } from '../log'
 
 type StartupStage =
   | 'starting'
@@ -52,6 +53,7 @@ const startupMessages: Record<StartupStage, { zhCN: string; enUS: string }> = {
 
 let startupWindow: BrowserWindow | null = null
 let currentStage: StartupStage = 'starting'
+let canSendState = false
 
 const resolveState = (): StartupState => {
   const language = store.settingConfig?.language === 'enUS' ? 'enUS' : 'zhCN'
@@ -68,14 +70,16 @@ const resolveState = (): StartupState => {
 }
 
 const sendState = () => {
-  if (!startupWindow || startupWindow.isDestroyed()) return
+  if (!canSendState || !startupWindow || startupWindow.isDestroyed()) return
   startupWindow.webContents.send('startup:state', resolveState())
 }
 
-const createWindow = async (): Promise<void> => {
+const createWindow = (): void => {
   if (startupWindow && !startupWindow.isDestroyed()) return
 
-  startupWindow = new BrowserWindow({
+  currentStage = 'starting'
+  canSendState = false
+  const target = new BrowserWindow({
     width: 460,
     height: 160,
     resizable: false,
@@ -92,21 +96,36 @@ const createWindow = async (): Promise<void> => {
       backgroundThrottling: false
     }
   })
-
-  startupWindow.webContents.on('did-finish-load', sendState)
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    void startupWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/startup.html`)
-  } else {
-    void startupWindow.loadFile(path.join(__dirname, '../renderer/startup.html'))
+  startupWindow = target
+  let loadFailed = false
+  const failed = (error: unknown) => {
+    if (startupWindow !== target || loadFailed) return
+    loadFailed = true
+    canSendState = false
+    log.error('[startup-window] 启动画面加载失败', error)
+    target.hide()
   }
-
-  await new Promise<void>((resolve) => {
-    startupWindow?.once('ready-to-show', () => {
-      startupWindow?.show()
-      resolve()
-    })
+  target.webContents.on('render-process-gone', (_event, details) => failed(details))
+  target.webContents.on('did-finish-load', () => {
+    if (startupWindow !== target || loadFailed) return
+    canSendState = true
+    sendState()
   })
+  target.once('ready-to-show', () => {
+    if (startupWindow === target && !loadFailed) target.show()
+  })
+  target.once('closed', () => {
+    if (startupWindow === target) {
+      startupWindow = null
+      canSendState = false
+    }
+  })
+  const rendererUrl = process.env.ELECTRON_RENDERER_URL
+  const load =
+    is.dev && rendererUrl
+      ? target.loadURL(`${rendererUrl}/startup.html`)
+      : target.loadFile(path.join(__dirname, '../renderer/startup.html'))
+  void load.catch(failed)
 }
 
 const setStage = (stage: StartupStage): void => {
@@ -117,6 +136,7 @@ const setStage = (stage: StartupStage): void => {
 const closeWindow = (): void => {
   const target = startupWindow
   startupWindow = null
+  canSendState = false
   if (!target || target.isDestroyed()) return
   target.hide()
   target.destroy()

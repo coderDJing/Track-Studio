@@ -4,7 +4,7 @@
     "minimize": "最小化窗口",
     "subtitle": "发布日期：{date}",
     "ok": "我知道了",
-    "empty": "暂未获取到发布信息",
+    "loadFailed": "更新日志加载失败，请重试。",
     "noChangelog": "此版本未提供更新日志内容"
   }
 }

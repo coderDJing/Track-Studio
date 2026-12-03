@@ -243,10 +243,13 @@ const attachExternalOpenRendererLifecycle = (): void => {
   wc.on('destroyed', handleExternalOpenDestroyed)
 }
 
+let initialWindowSetupComplete = false
+
 const ensurePrimaryWindowVisible = async (): Promise<void> => {
   if (focusWindowIfPossible(databaseSchemaMigrationWindow.instance)) return
   if (focusWindowIfPossible(libraryRelocateWindow.instance)) return
   if (focusWindowIfPossible(mainWindow.instance)) return
+  if (!initialWindowSetupComplete) return
   await prepareAndOpenMainWindow()
   attachExternalOpenRendererLifecycle()
   processExternalOpenQueue()
@@ -714,9 +717,13 @@ app.whenReady().then(async () => {
   }
   // 数据库准备与主窗口：统一调用幂等流程
   if (store.settingConfig.databaseUrl) {
-    await startupWindow.createWindow()
+    startupWindow.createWindow()
   }
-  await prepareAndOpenMainWindow(true)
+  try {
+    await prepareAndOpenMainWindow(true)
+  } finally {
+    initialWindowSetupComplete = true
+  }
   attachExternalOpenRendererLifecycle()
   startBackgroundOrchestrator()
   if (!isLibrarySetupActive()) {

@@ -4,7 +4,7 @@
     "minimize": "Minimize window",
     "subtitle": "Published: {date}",
     "ok": "Got it",
-    "empty": "No release information available yet",
+    "loadFailed": "Could not load the release notes. Try again.",
     "noChangelog": "This release does not provide changelog details"
   }
 }

@@ -1,125 +1,133 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, nativeTheme, type WebContents } from 'electron'
 import { is } from '@electron-toolkit/utils'
-import icon from '../../../resources/icon.png?asset'
-import path = require('path')
+import path from 'node:path'
+import type { WhatsNewRelease, WhatsNewState } from '@shared/whatsNew'
+import { log } from '../log'
 import { restrictExternalNavigation } from './externalNavigation'
 
-export type WhatsNewReleasePayload = {
-  title: string
-  tagName: string
-  body: string
-  publishedAt: string
-  htmlUrl: string
-  currentVersion: string
+type ReleaseWindow = {
+  target: BrowserWindow
+  state: WhatsNewState
+  loaded: boolean
+  presented: boolean
+  rendered: boolean
 }
 
-let whatsNewWindow: BrowserWindow | null = null
-let lastPayload: WhatsNewReleasePayload | null = null
+let current: ReleaseWindow | null = null
+let onSeen: ((release: WhatsNewRelease) => void) | undefined
 
-const setVisualEffectMaterial = (target: BrowserWindow, material: string) => {
-  const setter = Reflect.get(target, 'setVisualEffectMaterial')
-  if (typeof setter !== 'function') return
-  Reflect.apply(setter, target, [material])
+const sendState = (view: ReleaseWindow) => {
+  if (view === current && view.loaded && !view.target.isDestroyed()) {
+    view.target.webContents.send('whatsNew-data', view.state)
+  }
 }
 
-const createWindow = () => {
-  whatsNewWindow = new BrowserWindow({
+const createWindow = (state: WhatsNewState): ReleaseWindow => {
+  const target = new BrowserWindow({
     resizable: true,
     width: 650,
     height: 400,
     minWidth: 480,
     minHeight: 300,
-    frame: process.platform === 'darwin' ? true : false,
+    frame: process.platform === 'darwin',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
     transparent: false,
     show: false,
-    backgroundColor: '#000000',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#181818' : '#f7f7f7',
     maximizable: false,
-
-    ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index'),
       sandbox: false,
       backgroundThrottling: false
     }
   })
-
+  const view: ReleaseWindow = { target, state, loaded: false, presented: false, rendered: false }
+  current = view
   if (process.platform === 'darwin') {
     try {
-      whatsNewWindow.setVibrancy('under-window')
+      target.setVibrancy('under-window')
     } catch {}
     try {
-      setVisualEffectMaterial(whatsNewWindow, 'under-window')
+      const setter = Reflect.get(target, 'setVisualEffectMaterial')
+      if (typeof setter === 'function') Reflect.apply(setter, target, ['under-window'])
     } catch {}
   }
+  restrictExternalNavigation(target.webContents)
 
-  restrictExternalNavigation(whatsNewWindow.webContents)
-
-  whatsNewWindow.webContents.on('did-finish-load', () => {
-    sendPayloadIfAny()
-  })
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    whatsNewWindow.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/whatsNew.html`)
-  } else {
-    whatsNewWindow.loadFile(path.join(__dirname, '../renderer/whatsNew.html'))
+  const handleFailure = (error: unknown) => {
+    if (current !== view) return
+    log.error('[whats-new] 更新日志窗口加载失败', error)
+    view.rendered = false
+    target.destroy()
   }
-
-  whatsNewWindow.on('ready-to-show', () => {
-    whatsNewWindow?.show()
+  const timer = setTimeout(() => handleFailure(new Error('Window did not become ready')), 15_000)
+  target.webContents.on('did-finish-load', () => {
+    view.loaded = true
+    sendState(view)
+  })
+  target.webContents.on('render-process-gone', (_event, details) => handleFailure(details))
+  target.once('ready-to-show', () => {
+    if (current !== view) return
+    clearTimeout(timer)
+    view.presented = true
+    target.show()
+  })
+  target.once('closed', () => {
+    clearTimeout(timer)
+    if (current !== view) return
+    current = null
+    if (view.presented && view.rendered && view.state.status === 'ready')
+      onSeen?.(view.state.release)
   })
 
-  whatsNewWindow.on('close', () => {
-    try {
-      ipcMain.emit('whatsNew-acknowledge', undefined, { skipClose: true })
-    } catch {}
-  })
-
-  whatsNewWindow.on('closed', () => {
-    whatsNewWindow = null
-  })
-
-  return whatsNewWindow
+  const rendererUrl = process.env.ELECTRON_RENDERER_URL
+  const load =
+    is.dev && rendererUrl
+      ? target.loadURL(`${rendererUrl}/whatsNew.html`)
+      : target.loadFile(path.join(__dirname, '../renderer/whatsNew.html'))
+  void load.catch(handleFailure)
+  return view
 }
 
-function sendPayloadIfAny() {
-  if (!whatsNewWindow || !lastPayload) return
-  try {
-    whatsNewWindow.webContents.send('whatsNew-data', lastPayload)
-  } catch {}
+function open(state: WhatsNewState = { status: 'loading' }): BrowserWindow {
+  if (!current) return createWindow(state).target
+  const { target } = current
+  if (target.isMinimized()) target.restore()
+  if (current.presented) target.focus()
+  return target
 }
 
-function open(payload: WhatsNewReleasePayload) {
-  lastPayload = payload
-  if (whatsNewWindow) {
-    try {
-      if (whatsNewWindow.isMinimized()) {
-        whatsNewWindow.restore()
-      }
-      whatsNewWindow.focus()
-    } catch {}
-    sendPayloadIfAny()
-    return whatsNewWindow
+function setState(target: BrowserWindow, state: WhatsNewState) {
+  if (current?.target !== target || current.state === state) return
+  current.state = state
+  current.rendered = false
+  sendState(current)
+}
+
+const isSender = (sender: WebContents) => current?.target.webContents === sender
+
+function markRendered(sender: WebContents, tagName: unknown) {
+  if (
+    current?.state.status === 'ready' &&
+    isSender(sender) &&
+    current.state.release.tagName === tagName
+  ) {
+    current.rendered = true
   }
-  return createWindow()
 }
 
 export default {
   get instance() {
-    return whatsNewWindow
+    return current?.target ?? null
+  },
+  get status() {
+    return current?.state.status
+  },
+  setOnSeen(handler: NonNullable<typeof onSeen>) {
+    onSeen = handler
   },
   open,
-  sendPayloadIfAny
+  setState,
+  isSender,
+  markRendered
 }
-
-ipcMain.on('whatsNew-toggle-close', () => {
-  try {
-    ipcMain.emit('whatsNew-acknowledge')
-  } catch {}
-})
-
-ipcMain.on('whatsNew-toggle-minimize', () => {
-  try {
-    whatsNewWindow?.minimize()
-  } catch {}
-})

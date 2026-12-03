@@ -368,6 +368,7 @@ function ensureSharedHandlersRegistered() {
 }
 
 function createWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) return
   ensureSharedHandlersRegistered()
 
   mainWindow = new BrowserWindow({
@@ -410,8 +411,8 @@ function createWindow() {
     if (store.layoutConfig.isMaxMainWin) {
       mainWindow?.maximize()
     }
-    startupWindow.closeWindow()
     mainWindow?.show()
+    startupWindow.closeWindow()
     if (mainWindow) void syncGlobalShortcuts(mainWindow, true)
   })
 

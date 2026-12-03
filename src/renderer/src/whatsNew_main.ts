@@ -7,14 +7,14 @@ import { i18n } from '@renderer/i18n'
 import 'overlayscrollbars/overlayscrollbars.css'
 import { installConsoleLogBridge } from '@renderer/utils/installConsoleLogBridge'
 import { applyAccentColor } from '@renderer/utils/accentColor'
-import type { WhatsNewReleasePayload } from 'src/main/window/whatsNewWindow'
+import type { WhatsNewState } from '@shared/whatsNew'
 
 const pinia = createPinia()
-const release = shallowRef<WhatsNewReleasePayload | null>()
+const state = shallowRef<WhatsNewState>({ status: 'loading' })
 window.electron.ipcRenderer.on('whatsNew-data', (_event, payload) => {
-  release.value = payload && typeof payload === 'object' ? payload : null
+  state.value = payload
 })
-const app = createApp({ render: () => h(App, { release: release.value }) })
+const app = createApp({ render: () => h(App, { state: state.value }) })
 
 installConsoleLogBridge('whats-new')
 

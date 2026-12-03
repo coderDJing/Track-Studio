@@ -107,7 +107,7 @@ const pushProgress = (progress: LibraryRelocateProgress) => {
 
 const finishToMainWindow = async () => {
   // 先建立接替窗口，再关闭移动窗；否则会短暂触发 window-all-closed 并退出应用。
-  await startupWindow.createWindow()
+  startupWindow.createWindow()
   libraryRelocateWindow.closeWindow()
   await prepareAndOpenMainWindow()
 }

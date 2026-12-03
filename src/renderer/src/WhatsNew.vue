@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import chromeMinimizeAsset from '@renderer/assets/chrome-minimize.svg?asset'
 import logoAsset from '@renderer/assets/logo.png?asset'
@@ -7,11 +7,12 @@ import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { formatWindowTitle } from '@renderer/utils/windowTitle'
 import { renderMarkdownToHtml } from '@renderer/utils/releaseNotesMarkdown'
-import type { WhatsNewReleasePayload } from 'src/main/window/whatsNewWindow'
+import type { WhatsNewState } from '@shared/whatsNew'
 const chromeMinimize = chromeMinimizeAsset
 const logo = logoAsset
 
-const props = defineProps<{ release: WhatsNewReleasePayload | null | undefined }>()
+const props = defineProps<{ state: WhatsNewState }>()
+const release = computed(() => (props.state.status === 'ready' ? props.state.release : null))
 
 const runtime = useRuntimeStore()
 const loading = ref(true)
@@ -41,16 +42,25 @@ const acknowledge = () => {
   window.electron.ipcRenderer.send('whatsNew-acknowledge')
 }
 
+const retry = () => {
+  window.electron.ipcRenderer.send('whatsNew-retry')
+}
+
 watch(
-  () => props.release,
+  () => props.state,
   async (payload, _previous, onCleanup) => {
     let current = true
     onCleanup(() => {
       current = false
     })
     loading.value = true
-    if (payload === undefined) return
-    const rawBody = typeof payload?.body === 'string' ? payload.body : ''
+    if (payload.status === 'loading') return
+    if (payload.status === 'error') {
+      bodyHtml.value = ''
+      loading.value = false
+      return
+    }
+    const rawBody = payload.release.body
     const html = rawBody
       ? await renderMarkdownToHtml(rawBody).catch((error: unknown) => {
           console.error('[whats-new] could not render release notes', error)
@@ -60,19 +70,21 @@ watch(
     if (!current) return
     bodyHtml.value = html
     loading.value = false
+    await nextTick()
+    if (current) window.electron.ipcRenderer.send('whatsNew-rendered', payload.release.tagName)
   },
   { immediate: true }
 )
 
 const releaseTitle = computed(() => {
-  const title = props.release?.title?.trim()
+  const title = release.value?.title.trim()
   if (title) return title
-  const tag = props.release?.tagName?.trim()
+  const tag = release.value?.tagName.trim()
   return tag || ''
 })
 
 const publishedText = computed(() => {
-  const publishedAt = props.release?.publishedAt
+  const publishedAt = release.value?.publishedAt
   if (!publishedAt) return ''
   try {
     const dt = new Date(publishedAt)
@@ -139,13 +151,17 @@ watch(
     </div>
     <div class="content-wrapper">
       <template v-if="loading">
-        <div class="content-empty" role="status" :aria-label="t('common.loading')">
+        <div class="content-empty" role="status">
           <div class="loading" aria-hidden="true"></div>
+          <span>{{ t('common.loading') }}</span>
         </div>
       </template>
       <template v-else-if="!release">
         <div class="content-empty">
-          <div class="empty-text">{{ t('whatsNew.empty') }}</div>
+          <div class="empty-text" role="status">{{ t('whatsNew.loadFailed') }}</div>
+          <button type="button" class="button button--primary action-button" @click="retry">
+            {{ t('common.retry') }}
+          </button>
         </div>
       </template>
       <template v-else>
@@ -297,8 +313,13 @@ watch(
 .content-empty {
   flex: 1;
   display: flex;
+  flex-direction: column;
+  gap: 14px;
   align-items: center;
   justify-content: center;
+  color: var(--text-weak);
+  font-size: 14px;
+  text-align: center;
 }
 
 .info-block {
@@ -327,16 +348,14 @@ watch(
 }
 
 .loading {
-  width: 60px;
-  height: 60px;
-  border: 5px solid var(--text);
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--accent);
   border-top-color: transparent;
   border-radius: 100%;
-  margin: auto;
 }
 
 .empty-text {
-  margin: auto;
   font-size: 14px;
   color: var(--text-weak);
 }
