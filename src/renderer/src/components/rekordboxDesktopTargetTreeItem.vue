@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import type { IPioneerPlaylistTreeNode } from '../../../types/globals'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
+import { isWritablePlaylistNode } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
 
 const listIcon = listIconAsset
 
@@ -12,6 +13,7 @@ const props = defineProps<{
   expandedIds: Set<number>
   selectedPlaylistId: number
   interactionDisabled?: boolean
+  keyboardSelection?: boolean
   dragTargetNodeId?: number | null
   dragTargetApproach?: '' | 'top' | 'center' | 'bottom'
   dragSourceId?: number | null
@@ -38,6 +40,9 @@ const hasChildren = computed(
   () => Array.isArray(props.node.children) && props.node.children.length > 0
 )
 const isExpanded = computed(() => props.expandedIds.has(props.node.id))
+const keyboardEnabled = computed(
+  () => props.keyboardSelection && (props.node.isFolder || isWritablePlaylistNode(props.node))
+)
 const indentWidth = computed(() => `${Math.max(0, Number(props.depth) || 0) * 10}px`)
 const isSelected = computed(
   () =>
@@ -77,6 +82,30 @@ const handleDblClick = () => {
   if (props.interactionDisabled) return
   if (props.node.isFolder || props.node.isSmartPlaylist) return
   emit('dblClickSongList', props.node)
+}
+
+const handleKeydown = (event: KeyboardEvent) => {
+  if (
+    !keyboardEnabled.value ||
+    props.interactionDisabled ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229
+  )
+    return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) handleClick()
+  } else if (
+    (props.node.isFolder || props.node.acceptsChildPlaylists) &&
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat && isExpanded.value !== (event.key === 'ArrowRight'))
+      emit('toggleFolder', props.node)
+  }
 }
 
 const handleContextmenu = (event: MouseEvent) => {
@@ -136,8 +165,16 @@ const handleDragStart = (event: DragEvent) => {
         disabled: interactionDisabled
       }"
       :draggable="canDrag && !interactionDisabled"
+      :role="keyboardEnabled ? 'button' : undefined"
+      :tabindex="keyboardEnabled && !interactionDisabled ? 0 : undefined"
+      :aria-disabled="keyboardEnabled && interactionDisabled ? true : undefined"
+      :aria-pressed="keyboardEnabled && !node.isFolder ? isSelected : undefined"
+      :aria-expanded="
+        keyboardEnabled && (node.isFolder || node.acceptsChildPlaylists) ? isExpanded : undefined
+      "
       @click.stop="handleClick"
       @dblclick.stop="handleDblClick"
+      @keydown="handleKeydown"
       @contextmenu.stop.prevent="handleContextmenu"
       @dragstart.stop="handleDragStart"
       @dragover.stop.prevent="emit('dragoverNode', $event, node)"
@@ -193,6 +230,7 @@ const handleDragStart = (event: DragEvent) => {
           :expanded-ids="expandedIds"
           :selected-playlist-id="selectedPlaylistId"
           :interaction-disabled="interactionDisabled"
+          :keyboard-selection="keyboardSelection"
           :drag-target-node-id="dragTargetNodeId"
           :drag-target-approach="dragTargetApproach"
           :drag-source-id="dragSourceId"
@@ -219,6 +257,11 @@ const handleDragStart = (event: DragEvent) => {
 
   &:hover {
     background-color: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
   }
 }
 

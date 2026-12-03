@@ -62,6 +62,7 @@ import {
   type SeratoHotCue
 } from '../services/externalLibrary/seratoMarkersWriter'
 import { getPlaylistNumericId } from '../services/externalLibrary/browserAdapter'
+import { log } from '../log'
 
 const SERATO_TRACK_METADATA_CACHE_TTL_MS = 5 * 60_000
 const snapshotCache = new Map<string, { snapshot: ExternalLibrarySnapshot; sourceStamp?: string }>()
@@ -463,7 +464,6 @@ export function registerExternalLibraryHandlers() {
   ): Promise<ExternalLibraryMutationResponse> => {
     const { kind, sourcePath } = parseRequest(request)
     let copiedPaths: string[] = []
-    let committed = false
     try {
       const seratoRoot = kind === 'serato' && isSeratoV4SourcePath(sourcePath)
       if (seratoRoot) await checkSeratoRootWrite(sourcePath)
@@ -633,50 +633,53 @@ export function registerExternalLibraryHandlers() {
           trackMetadata: request.trackMetadata
         })
       }
-      committed = true
-      invalidateExternalLibrarySnapshot(kind, sourcePath)
-      const snapshot = request.returnStoredPaths
-        ? await readCurrentLibrary(kind, sourcePath)
-        : await readLibrary(kind, sourcePath, false)
-      const selected = summary.externalId
-        ? snapshot.playlists.find((item) => item.id === summary.externalId)
-        : undefined
-      const written =
-        request.returnStoredPaths && request.operation === 'write-tracks'
-          ? kind === 'engineDj'
-            ? summary.storedPaths
-            : request.trackPaths
+      const writtenSummary = { errorMessage: '', ...summary, skippedGridCount }
+      try {
+        invalidateExternalLibrarySnapshot(kind, sourcePath)
+        const snapshot = request.returnStoredPaths
+          ? await readCurrentLibrary(kind, sourcePath)
+          : await readLibrary(kind, sourcePath, false)
+        const selected = summary.externalId
+          ? snapshot.playlists.find((item) => item.id === summary.externalId)
           : undefined
-      const recyclableSourcePaths =
-        !skippedGridCount && written && selected && Array.isArray(request.sourcePathsForRetention)
-          ? await recyclableSources(
-              request.sourcePathsForRetention,
-              written,
-              selectSnapshotTracks(snapshot, getPlaylistNumericId(selected)).map((t) => t.filePath)
-            )
+        const written =
+          request.returnStoredPaths && request.operation === 'write-tracks'
+            ? kind === 'engineDj'
+              ? summary.storedPaths
+              : request.trackPaths
+            : undefined
+        const recyclableSourcePaths =
+          !skippedGridCount && written && selected && Array.isArray(request.sourcePathsForRetention)
+            ? await recyclableSources(
+                request.sourcePathsForRetention,
+                written,
+                selectSnapshotTracks(snapshot, getPlaylistNumericId(selected)).map(
+                  (t) => t.filePath
+                )
+              )
+            : undefined
+        const parent = summary.parentExternalId
+          ? snapshot.playlists.find((item) => item.id === summary.parentExternalId)
           : undefined
-      const parent = summary.parentExternalId
-        ? snapshot.playlists.find((item) => item.id === summary.parentExternalId)
-        : undefined
-      return {
-        ok: true,
-        summary: {
-          errorMessage: '',
-          ...summary,
-          skippedGridCount,
-          recyclableSourcePaths,
-          playlistId: selected ? getPlaylistNumericId(selected) : undefined,
-          parentExternalId: parent?.id || summary.parentExternalId
+        return {
+          ok: true,
+          summary: {
+            ...writtenSummary,
+            recyclableSourcePaths,
+            playlistId: selected ? getPlaylistNumericId(selected) : undefined,
+            parentExternalId: parent?.id || summary.parentExternalId
+          }
         }
+      } catch (error) {
+        log.error('[external-library] failed to refresh after a committed write', error)
+        return { ok: true, summary: { ...writtenSummary, refreshFailed: true } }
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error)
       return {
         ok: false,
         summary: {
-          errorMessage: committed
-            ? errorMessage
-            : await cleanupExternalLibraryImport(copiedPaths, errorMessage)
+          errorMessage: await cleanupExternalLibraryImport(copiedPaths, errorMessage)
         }
       }
     }

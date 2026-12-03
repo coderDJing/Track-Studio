@@ -73,6 +73,7 @@ export type ExternalLibraryMutationResponse = {
     removedCount?: number
     addedCount?: number
     skippedGridCount?: number
+    refreshFailed?: boolean
     mappedMemoryCueCount?: number
     recyclableSourcePaths?: string[]
     storedPaths?: string[]

@@ -35,18 +35,50 @@ const parseDurationSec = (value: string) => {
   return parts.reduce((total, part) => total * 60 + part, 0)
 }
 
-export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
+type ExternalLibraryPlaylistWriteParams = {
   tracks: ISongInfo[]
   playlistName?: string
   localSource?: DjWriteSource
   kind?: ExternalLibraryKind
   prepareTracks?: (tracks: ISongInfo[]) => Promise<ISongInfo[] | null>
-}): Promise<ExternalLibraryPlaylistWriteResult | null> => {
-  const runtime = useRuntimeStore()
-  const kind: ExternalLibraryKind = params.kind || 'serato'
+}
+
+let writeActive = false
+export const openExternalLibraryPlaylistForSelectedTracks = async (
+  params: ExternalLibraryPlaylistWriteParams
+): Promise<ExternalLibraryPlaylistWriteResult | null> => {
+  if (writeActive || !params.tracks.length) return null
+  writeActive = true
+  const kind = params.kind ?? 'serato'
   const failureTitle = t(
     kind === 'serato' ? 'library.seratoFailureTitle' : `library.${kind}FailureTitle`
   )
+  try {
+    return await writeExternalLibraryPlaylist(params, kind, failureTitle)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    await confirm({
+      title: failureTitle,
+      content: [message || t('library.externalPlaylistOperationFailed')],
+      confirmShow: false
+    })
+    return null
+  } finally {
+    writeActive = false
+  }
+}
+
+const hasMissingAudio = (tracks: ISongInfo[]) =>
+  tracks.some((track) => !track.filePath?.trim() || track.fileMissing)
+
+async function writeExternalLibraryPlaylist(
+  params: ExternalLibraryPlaylistWriteParams,
+  kind: ExternalLibraryKind,
+  failureTitle: string
+): Promise<ExternalLibraryPlaylistWriteResult | null> {
+  if (!params.prepareTracks && hasMissingAudio(params.tracks))
+    throw new Error(t('library.djExportMissingAudio'))
+  const runtime = useRuntimeStore()
   let sourcePath =
     runtime.externalDjLibrary.selectedKind === kind
       ? String(runtime.externalDjLibrary.selectedSourcePath || '').trim()
@@ -59,36 +91,15 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
       probes.find((item) => item.kind === kind && item.available)?.sourcePath || ''
     ).trim()
   }
-  const trackPaths = Array.from(
-    new RendererFilePathSet(
-      params.tracks.map((track) => String(track.filePath || '').trim()).filter(Boolean)
-    )
-  )
   if (!sourcePath) {
-    await confirm({
-      title: failureTitle,
-      content: [
-        t(kind === 'serato' ? 'library.seratoLibraryNotFound' : `library.${kind}LibraryNotFound`)
-      ],
-      confirmShow: false
-    })
-    return null
+    throw new Error(
+      t(kind === 'serato' ? 'library.seratoLibraryNotFound' : `library.${kind}LibraryNotFound`)
+    )
   }
-  if (!trackPaths.length) return null
-
-  try {
-    await window.electron.ipcRenderer.invoke('external-library:check-write', {
-      kind,
-      path: sourcePath
-    })
-  } catch (error) {
-    await confirm({
-      title: failureTitle,
-      content: [error instanceof Error ? error.message : String(error)],
-      confirmShow: false
-    })
-    return null
-  }
+  await window.electron.ipcRenderer.invoke('external-library:check-write', {
+    kind,
+    path: sourcePath
+  })
 
   const target = await externalLibraryTargetDialog({
     kind,
@@ -97,39 +108,29 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
       kind === 'serato' ? 'library.externalWriteDialogTitle' : `library.${kind}WriteDialogTitle`
     ),
     defaultPlaylistName: params.playlistName || t('library.externalWriteDefaultPlaylistName'),
-    trackCount: trackPaths.length
+    trackCount: params.tracks.length
   })
   if (target === 'cancel') return null
 
-  let storageDir: string
-  try {
-    storageDir = await ensureExternalTrackStorageDirConfigured(
-      kind,
-      kind === 'serato'
-        ? async (dir) => {
-            const valid = await window.electron.ipcRenderer.invoke('external-library:check-write', {
-              kind,
-              path: sourcePath,
-              storageDir: dir
+  const storageDir = await ensureExternalTrackStorageDirConfigured(
+    kind,
+    kind === 'serato'
+      ? async (dir) => {
+          const valid = await window.electron.ipcRenderer.invoke('external-library:check-write', {
+            kind,
+            path: sourcePath,
+            storageDir: dir
+          })
+          if (!valid)
+            await confirm({
+              title: failureTitle,
+              content: [t('library.seratoChooseLocalStorage')],
+              confirmShow: false
             })
-            if (!valid)
-              await confirm({
-                title: failureTitle,
-                content: [t('library.seratoChooseLocalStorage')],
-                confirmShow: false
-              })
-            return valid === true
-          }
-        : undefined
-    )
-  } catch (error) {
-    await confirm({
-      title: failureTitle,
-      content: [error instanceof Error ? error.message : String(error)],
-      confirmShow: false
-    })
-    return null
-  }
+          return valid === true
+        }
+      : undefined
+  )
   if (!storageDir) return null
   let selectedTracks = params.tracks
   if (params.prepareTracks) {
@@ -138,14 +139,7 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
     selectedTracks = prepared
   }
   selectedTracks = sortByPlaylistTrackNumber(selectedTracks)
-  if (selectedTracks.some((track) => !track.filePath?.trim() || track.fileMissing)) {
-    await confirm({
-      title: failureTitle,
-      content: [t('library.djExportMissingAudio')],
-      confirmShow: false
-    })
-    return null
-  }
+  if (hasMissingAudio(selectedTracks)) throw new Error(t('library.djExportMissingAudio'))
   const retention =
     params.localSource && !selectedTracks.some((track) => isExternalDjPlaybackSource('', track))
       ? await chooseSourceRetentionMode({
@@ -223,29 +217,33 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
         })
       : await window.electron.ipcRenderer.invoke('external-library:import-tracks', importRequest)
   ) as ExternalLibraryMutationResponse
-  if (!response.ok) {
-    await confirm({
-      title: failureTitle,
-      content: [
-        t('library.externalLibraryFailedReason', { message: response.summary.errorMessage })
-      ],
-      confirmShow: false
-    })
-    return null
+  if (!response?.ok) {
+    const message = response?.summary?.errorMessage
+    throw new Error(
+      message
+        ? t('library.externalLibraryFailedReason', { message })
+        : t('library.externalPlaylistOperationFailed')
+    )
   }
-  const recyclable = new Set(response.summary.recyclableSourcePaths)
+  const recyclable = new RendererFilePathSet(response.summary.recyclableSourcePaths)
   let removed: Awaited<ReturnType<typeof deleteSourceTracksAfterWrite>> = {
     removedPaths: [],
     removedSetItemIds: []
   }
-  if (retention === 'reset' && recyclable.size) {
+  let recyclingFailed = false
+  if (retention === 'reset' && !response.summary.refreshFailed && recyclable.size) {
     const eligible = selectedTracks.filter((track) => recyclable.has(track.filePath))
-    if (eligible.length)
-      removed = await deleteSourceTracksAfterWrite({
-        sourceFilePaths: eligible.map((track) => track.filePath),
-        setItemIds: eligible.flatMap((track) => (track.setItemId ? [track.setItemId] : [])),
-        deletePayload: params.localSource
-      })
+    if (eligible.length) {
+      try {
+        removed = await deleteSourceTracksAfterWrite({
+          sourceFilePaths: eligible.map((track) => track.filePath),
+          setItemIds: eligible.flatMap((track) => (track.setItemId ? [track.setItemId] : [])),
+          deletePayload: params.localSource
+        })
+      } catch {
+        recyclingFailed = true
+      }
+    }
   }
   await confirm({
     title: t(
@@ -270,7 +268,9 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (params: {
             )
           ]
         : []),
-      ...(retention === 'reset'
+      ...(response.summary.refreshFailed ? [t('library.externalWriteRefreshWarning')] : []),
+      ...(recyclingFailed ? [t('library.externalWriteSourceCleanupWarning')] : []),
+      ...(retention === 'reset' && !response.summary.refreshFailed && !recyclingFailed
         ? [t('rekordboxDesktop.successDeletedSourceTracks', { count: removed.removedPaths.length })]
         : [])
     ],

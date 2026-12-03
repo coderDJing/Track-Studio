@@ -7,6 +7,7 @@ import { isExternalLibraryKind, isSeratoV4SourcePath } from '@shared/externalLib
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import {
   calculateDragApproach,
@@ -19,6 +20,7 @@ import {
   flattenPlayableNodes,
   isDescendantNode,
   isMovableTreeNode,
+  isWritablePlaylistNode,
   moveTreeNode,
   moveTreeNodeToRootEnd,
   normalizeKeyword,
@@ -55,6 +57,8 @@ const search = ref('')
 const dialogRef = useTemplateRef<HTMLElement>('dialogRef')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
 const scope = uuidV4()
+const titleId = `external-target-${scope}`
+const { keepTabInDialog } = useDialogFocus(dialogRef)
 useSearchFocusTarget({
   getInput: () => searchInputRef.value,
   scope,
@@ -65,6 +69,7 @@ const treeState = ref<'loading' | 'ready' | 'failed'>('loading')
 const errorMessage = ref('')
 const phase = ref<'ready' | 'writing' | 'closing'>('ready')
 const interactionLocked = computed(() => phase.value !== 'ready' || treeState.value !== 'ready')
+const isEditable = computed(() => isExternalLibraryKind(props.kind))
 const expandedIds = ref(new Set<number>())
 const dragSourceId = ref<number | null>(null)
 const dragTarget = ref<{
@@ -85,31 +90,32 @@ const renderedExpandedIds = computed(() =>
 const selectablePlaylists = computed(() =>
   flattenPlayableNodes(visibleNodes.value, renderedExpandedIds.value)
 )
-const matchingPlaylists = computed(() =>
-  selectablePlaylists.value.filter(
-    (node) => node.externalId && normalizeKeyword(node.name).includes(keyword.value)
-  )
-)
-const exactMatch = computed(() =>
-  playlists.value.some((node) => normalizeKeyword(node.name) === keyword.value)
+const canCreateAtRoot = computed(
+  () =>
+    isEditable.value &&
+    !interactionLocked.value &&
+    !!keyword.value &&
+    !nodes.value.some((node) => node.externalId && normalizeKeyword(node.name) === keyword.value)
 )
 const selectedNode = computed(() =>
   selectablePlaylists.value.find((node) => node.externalId && String(node.id) === selectedId.value)
 )
-watch([matchingPlaylists, keyword], ([matches, query], [, previousQuery]) => {
-  if (!query) return
-  const current = matches.find((node) => String(node.id) === selectedId.value)
-  if (query === previousQuery && current) return
-  const next =
-    matches.find((node) => normalizeKeyword(node.name) === query) ?? current ?? matches[0]
-  selectedId.value = next ? String(next.id) : ''
+const selectedPath = computed(() => {
+  if (!selectedNode.value) return ''
+  const pathTo = (items: IPioneerPlaylistTreeNode[]): string[] | undefined => {
+    for (const node of items) {
+      if (node.externalId === selectedNode.value?.externalId) return [node.name]
+      const path = node.children && pathTo(node.children)
+      if (path) return [node.name, ...path]
+    }
+  }
+  return pathTo(nodes.value)?.join(' / ') || selectedNode.value.name
 })
 
 const showFailure = (message: string) => {
   errorMessage.value = message
 }
 
-const isEditable = computed(() => isExternalLibraryKind(props.kind))
 const sourceText = (key: string, values?: Record<string, unknown>) =>
   t(externalLibraryTextKey(props.kind, key), values)
 
@@ -150,12 +156,19 @@ const revealSelectedPlaylist = () => {
 
 watch(keyword, (value, previous) => {
   if (!value && previous) revealSelectedPlaylist()
+  else if (!selectedNode.value) selectedId.value = ''
 })
 
 type TargetSelection = { id?: string; externalId?: string }
 let requestedSelection: TargetSelection = {}
+let treeLoadVersion = 0
+const currentSelection = (): TargetSelection => {
+  const node = playlists.value.find(({ id }) => String(id) === selectedId.value)
+  return node?.externalId ? { externalId: node.externalId } : {}
+}
 
 const loadTree = async (target: TargetSelection = requestedSelection) => {
+  const version = ++treeLoadVersion
   requestedSelection = target
   treeState.value = 'loading'
   errorMessage.value = ''
@@ -164,18 +177,19 @@ const loadTree = async (target: TargetSelection = requestedSelection) => {
       kind: props.kind,
       path: props.sourcePath
     })) as { treeNodes?: IPioneerPlaylistTreeNode[] }
+    if (version !== treeLoadVersion) return
     if (!Array.isArray(result?.treeNodes)) throw new Error(t('library.externalTreeReadFailed'))
     nodes.value = result.treeNodes
-    const next =
-      target.id === undefined && target.externalId === undefined
-        ? playlists.value.find((node) => node.externalId)
-        : (playlists.value.find(
-            (node) => target.externalId && node.externalId === target.externalId
-          ) ?? playlists.value.find((node) => node.externalId && String(node.id) === target.id))
+    const next = playlists.value.find((node) =>
+      target.externalId
+        ? node.externalId === target.externalId
+        : node.externalId && String(node.id) === target.id
+    )
     selectedId.value = next ? String(next.id) : ''
     treeState.value = 'ready'
     revealSelectedPlaylist()
   } catch (error) {
+    if (version !== treeLoadVersion) return
     nodes.value = []
     selectedId.value = ''
     treeState.value = 'failed'
@@ -184,8 +198,8 @@ const loadTree = async (target: TargetSelection = requestedSelection) => {
 }
 
 const createPlaylist = async () => {
-  const name = String(search.value || props.defaultPlaylistName || '').trim()
-  if (!name || interactionLocked.value || !isEditable.value) return
+  if (!canCreateAtRoot.value) return
+  const name = search.value.trim()
   await runMutation(async () => {
     const response = await mutate({ operation: 'create-playlist', name })
     if (!response?.ok) {
@@ -223,7 +237,7 @@ const createNode = async (
         externalId: response.summary.externalId
       })
     } else {
-      await loadTree({ id: selectedId.value })
+      await loadTree(currentSelection())
     }
     if (parentId > 0) expandedIds.value = new Set(expandedIds.value).add(parentId)
     if (operation === 'create-folder' && response.summary.playlistId) {
@@ -243,10 +257,11 @@ const renameNode = async (node: IPioneerPlaylistTreeNode, nextName: string) => {
     if (!response.ok) {
       throw new Error(response.summary.errorMessage || t('library.externalPlaylistRenameFailed'))
     }
+    const selected = currentSelection()
     await loadTree(
-      node.isFolder
-        ? { id: selectedId.value }
-        : { id: String(response.summary.playlistId || ''), externalId: response.summary.externalId }
+      selected.externalId === node.externalId && response.summary.externalId
+        ? { externalId: response.summary.externalId }
+        : selected
     )
     return true
   })
@@ -261,7 +276,7 @@ const deleteNode = async (node: IPioneerPlaylistTreeNode) => {
       showFailure(response.summary.errorMessage || t('library.externalPlaylistDeleteFailed'))
       return false
     }
-    await loadTree({ id: selectedId.value })
+    await loadTree(currentSelection())
     return true
   })
   return result === true
@@ -351,7 +366,8 @@ const openRootContextMenu = async (event: MouseEvent) => {
     clickEvent: event
   })
   if (result === 'cancel') return
-  if (result.menuName === 'library.createPlaylist') await openCreatePlaylistDialog()
+  if (result.menuName === 'library.createPlaylist')
+    await openCreatePlaylistDialog(0, props.defaultPlaylistName)
   else if (result.menuName === 'library.createFolder') await openCreateFolderDialog()
 }
 
@@ -443,6 +459,7 @@ const updateDragTarget = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
 }
 
 const persistMove = async (moved: MoveTreeNodeResult) => {
+  const selected = currentSelection()
   const previousTree = cloneTreeNodes(nodes.value)
   nodes.value = moved.nodes
   const result = await runMutation(async () => {
@@ -459,7 +476,11 @@ const persistMove = async (moved: MoveTreeNodeResult) => {
       showFailure(response.summary.errorMessage || t('library.externalPlaylistMoveFailed'))
       return false
     }
-    await loadTree({ id: movedNode?.isFolder ? selectedId.value : String(moved.playlistId) })
+    await loadTree(
+      selected.externalId === movedNode?.externalId && response.summary.externalId
+        ? { externalId: response.summary.externalId }
+        : selected
+    )
     return true
   })
   if (result !== true) nodes.value = previousTree
@@ -521,7 +542,7 @@ const toggleFolder = (node: IPioneerPlaylistTreeNode) => {
 }
 
 const selectPlaylist = (node: IPioneerPlaylistTreeNode) => {
-  if (!node.readOnly && !node.isFolder && !node.isSmartPlaylist && node.externalId)
+  if (!interactionLocked.value && isWritablePlaylistNode(node) && node.externalId)
     selectedId.value = String(node.id)
 }
 
@@ -560,16 +581,19 @@ const handleKeydown = (event: KeyboardEvent) => {
   event.stopPropagation()
   if (event.repeat || (interactionLocked.value && event.key === 'Enter')) return
   if (event.key === 'Escape') cancel()
-  else if (keyword.value && !visibleNodes.value.length) void createPlaylist()
   else confirm()
 }
 
 onMounted(() => {
   hotkeys('Enter,Esc', scope, handleKeydown)
   utils.setHotkeysScpoe(scope)
+  searchInputRef.value?.focus({ preventScroll: true })
   void loadTree()
 })
-onUnmounted(() => utils.delHotkeysScope(scope))
+onUnmounted(() => {
+  treeLoadVersion += 1
+  utils.delHotkeysScope(scope)
+})
 </script>
 
 <template>
@@ -577,11 +601,16 @@ onUnmounted(() => utils.delHotkeysScope(scope))
     ref="dialogRef"
     class="dialog unselectable rekordboxDesktopTargetDialog"
     :class="{ 'dialog-visible': dialogVisible }"
+    role="dialog"
+    aria-modal="true"
+    :aria-labelledby="titleId"
+    tabindex="-1"
+    @keydown.tab="keepTabInDialog"
   >
     <div class="content inner" @contextmenu.stop.prevent="openRootContextMenu">
       <div class="unselectable libraryTitle dialog-title dialog-header">
         <div class="collapseButtonPlaceholder"></div>
-        <span>{{ props.dialogTitle }}</span>
+        <span :id="titleId">{{ props.dialogTitle }}</span>
         <div class="collapseButtonPlaceholder"></div>
       </div>
       <div class="dialog-body">
@@ -592,17 +621,20 @@ onUnmounted(() => utils.delHotkeysScope(scope))
               v-model="search"
               class="searchInput"
               :disabled="phase !== 'ready'"
-              :placeholder="props.defaultPlaylistName"
+              :placeholder="t('library.externalWriteSearch')"
+              :aria-label="t('library.externalWriteSearch')"
               @keydown.enter="handleKeydown"
               @keydown.esc="handleKeydown"
             />
-            <div
-              v-if="isEditable && !interactionLocked && search.trim() && !exactMatch"
+            <button
+              v-if="canCreateAtRoot"
+              type="button"
               class="createNowBtn"
+              @keydown.enter.stop
               @click="createPlaylist"
             >
-              {{ t('library.externalWritePlaylistCreate') }}
-            </div>
+              {{ t('library.externalWriteCreateAtRoot') }}
+            </button>
           </div>
         </div>
         <div class="unselectable libraryArea">
@@ -633,6 +665,7 @@ onUnmounted(() => utils.delHotkeysScope(scope))
                       :expanded-ids="renderedExpandedIds"
                       :selected-playlist-id="Number(selectedId) || 0"
                       :interaction-disabled="interactionLocked"
+                      keyboard-selection
                       :drag-target-node-id="dragTarget?.nodeId || null"
                       :drag-target-approach="dragTarget?.approach || ''"
                       :drag-source-id="dragSourceId"
@@ -655,8 +688,14 @@ onUnmounted(() => utils.delHotkeysScope(scope))
                     <span v-if="treeState === 'loading'">{{
                       t('library.externalWritePlaylistLoading')
                     }}</span
-                    ><span v-else-if="errorMessage">{{ errorMessage }}</span
-                    ><span v-else>{{ t('library.externalWritePlaylistEmpty') }}</span>
+                    ><span v-else-if="errorMessage" role="alert">{{ errorMessage }}</span
+                    ><span v-else>{{
+                      t(
+                        keyword
+                          ? 'library.externalWriteNoSearchResults'
+                          : 'library.externalWritePlaylistEmpty'
+                      )
+                    }}</span>
                     <button
                       v-if="treeState === 'failed'"
                       type="button"
@@ -678,6 +717,12 @@ onUnmounted(() => utils.delHotkeysScope(scope))
           </OverlayScrollbarsComponent>
         </div>
       </div>
+      <div class="target-summary" aria-live="polite">
+        <span>{{ selectedPath || t('library.externalWriteChoosePlaylist') }}</span>
+        <span v-if="trackCount">{{
+          t('library.externalWriteTrackCount', { count: trackCount })
+        }}</span>
+      </div>
       <DialogActionFooter
         :action-label="t('library.externalWriteConfirm')"
         action-shortcut="Enter"
@@ -689,3 +734,22 @@ onUnmounted(() => utils.delHotkeysScope(scope))
     </div>
   </div>
 </template>
+
+<style scoped>
+.target-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.target-summary span + span {
+  color: var(--text-secondary);
+}
+</style>
