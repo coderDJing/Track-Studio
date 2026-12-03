@@ -3,6 +3,8 @@
     "scanIncomplete": "未能完整读取所选歌单，请检查歌单目录和源文件后重试。",
     "recentImports": "最近导入",
     "batchTime": "{time} 导入",
+    "batchFiltered": "当前筛选条件下没有这一批的曲目",
+    "batchWaitingForTracks": "歌单曲目加载后即可选择批次。",
     "batchCount": "仍在歌单 {remaining} / {total}",
     "switchBatch": "切换批次",
     "locateBatch": "在完整歌单中定位",

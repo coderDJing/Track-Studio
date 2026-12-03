@@ -43,7 +43,8 @@ export function recordPlaylistImport(root: string, files: string[], startedAt: n
   insertImportBatch(db, playlist, [...names.values()], startedAt)
 }
 export function listPlaylistImports(root: string, playlist: string) {
-  if (playlistAt(root) !== playlist) return []
+  if (!playlist || playlistAt(root) !== playlist)
+    throw new Error('playlist-import-source-unavailable')
   const db = getLibraryDb()
   if (!db) throw new Error('library-database-unavailable')
   return readImportBatches(db, playlist, root)

@@ -3,6 +3,8 @@
     "scanIncomplete": "Some tracks in the selected playlists could not be read. Check the playlist folders and source files, then try again.",
     "recentImports": "Recent imports",
     "batchTime": "Imported {time}",
+    "batchFiltered": "No tracks from this batch match the current filters",
+    "batchWaitingForTracks": "You can select a batch once the playlist tracks have loaded.",
     "batchCount": "In playlist {remaining} / {total}",
     "switchBatch": "Switch batch",
     "locateBatch": "Locate in full playlist",

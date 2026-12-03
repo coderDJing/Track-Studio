@@ -27,11 +27,7 @@ import {
   type SongListLoadTicket
 } from './songListLoadGeneration'
 import { createPlaylistOptimisticRemovalGuard } from './playlistOptimisticRemovalGuard'
-import {
-  createSongListScanTraceId,
-  writeSongListOpenPerf,
-  writeSongListScanError
-} from './songListLoadDiagnostics'
+import { scanSongListWithDiagnostics, writeSongListOpenPerf } from './songListLoadDiagnostics'
 import { useSetListBackgroundRefresh } from './useSetListBackgroundRefresh'
 import { getSavedFilterTrackKey, isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { libraryTreeTrackCountMap } from '@renderer/utils/libraryTreeSort'
@@ -47,6 +43,7 @@ interface UseSongsLoaderParams {
 interface LoadSongListFromDiskOptions {
   forceNotifySongSearchDirty?: boolean
   diagnosticSource?: string
+  selectionRevision?: number
 }
 
 export interface OpenSongListOptions {
@@ -57,16 +54,6 @@ export interface OpenSongListOptions {
 interface SongListDiffSummary {
   hasIgnoredOnlyDiffs: boolean
   hasMeaningfulDiffs: boolean
-}
-
-type SongListScanResult = {
-  scanData?: ISongInfo[]
-  songListUUID?: string
-  missingWaveformFilePaths?: unknown
-  playlistTrackNumbering?: {
-    initialized?: boolean
-    repaired?: boolean
-  } | null
 }
 
 type PlaylistFastOpenPayload = {
@@ -92,6 +79,16 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
   const loadingShow = ref(false)
   const isRequesting = ref<boolean>(false)
   const loadGenerationGuard = createSongListLoadGenerationGuard(() => songsAreaState.songListUUID)
+  let selectionRevision = 0
+  watch(
+    [
+      () => runtime.setting.databaseUrl,
+      () => runtime.libraryTree.uuid,
+      () => songsAreaState.songListUUID
+    ],
+    () => selectionRevision++,
+    { flush: 'sync' }
+  )
   const hydrateFromPaneSnapshot = () => {
     if (originalSongInfoArr.value.length > 0) return false
     if (!songsAreaState.songListUUID || songsAreaState.songInfoArr.length === 0) return false
@@ -492,7 +489,8 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
       if (originalSongInfoArr.value !== baseline) continue
       if (!isCurrent() || songListUUID !== songsAreaState.songListUUID) return
 
-      rememberAppliedViewRevision(songListUUID, payload.revision)
+      if (payload.revision !== undefined)
+        rememberAppliedViewRevision(songListUUID, payload.revision)
       if (!sameStringList(songsAreaState.missingWaveformFilePaths, nextMissing)) {
         songsAreaState.missingWaveformFilePaths = nextMissing
       }
@@ -746,34 +744,38 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
     ticket: SongListLoadTicket,
     options?: LoadSongListFromDiskOptions
   ) => {
-    const traceId = createSongListScanTraceId()
-    const diagnosticSource = options?.diagnosticSource || 'disk-load'
-    const rendererStartedAtMs = Date.now()
-    let result: SongListScanResult
-    try {
-      result = (await window.electron.ipcRenderer.invoke(
-        'scanSongList',
-        songListPath,
-        ticket.songListUUID,
-        {
-          traceId,
-          source: diagnosticSource
-        }
-      )) as SongListScanResult
-    } catch (error) {
-      writeSongListScanError('request failed', {
-        traceId,
-        diagnosticSource,
-        songListUUID: ticket.songListUUID,
-        rendererDurationMs: Date.now() - rendererStartedAtMs,
-        error: error instanceof Error ? error.message : String(error)
-      })
-      throw error
-    }
+    const result = await scanSongListWithDiagnostics(
+      songListPath,
+      ticket.songListUUID,
+      options?.diagnosticSource || 'disk-load'
+    )
     if (!loadGenerationGuard.isCurrent(ticket)) return false
     const scanData = Array.isArray(result?.scanData) ? result.scanData : []
     const loadedUUID = String(result?.songListUUID || '')
     if (loadedUUID !== ticket.songListUUID) return false
+    if (options?.selectionRevision !== undefined) {
+      const isCurrent = () =>
+        options.selectionRevision === selectionRevision &&
+        loadGenerationGuard.isCurrent(ticket) &&
+        songListPath === libraryUtils.findDirPathByUuid(ticket.songListUUID)
+      if (!isCurrent()) return false
+      if (
+        !Array.isArray(result.scanData) ||
+        result.perf?.failedCount !== 0 ||
+        result.perf.skippedCount !== 0
+      ) {
+        throw new Error('playlist-scan-incomplete')
+      }
+      await applyViewRefreshPayload(
+        {
+          songListUUID: loadedUUID,
+          items: scanData,
+          missingWaveformFilePaths: result.missingWaveformFilePaths
+        },
+        isCurrent
+      )
+      return isCurrent()
+    }
     songsAreaState.missingWaveformFilePaths = normalizeMissingWaveformFilePaths(
       result?.missingWaveformFilePaths
     )
@@ -804,6 +806,7 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
   }
 
   const openSongList = async (options: OpenSongListOptions = {}) => {
+    if (options.background && isRequesting.value) return
     const requestUUID = songsAreaState.songListUUID
     const ticket = loadGenerationGuard.begin(requestUUID)
     const wasAlreadyApplied = lastAppliedSongListUUID.value === requestUUID
@@ -836,6 +839,16 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           cancelLoading()
           settleSongListRequest(ticket)
         }
+      }
+      return
+    }
+    if (options.background && wasAlreadyApplied) {
+      const songListPath = libraryUtils.findDirPathByUuid(requestUUID)
+      if (songListPath) {
+        await loadSongListFromDisk(songListPath, ticket, {
+          selectionRevision,
+          diagnosticSource: 'import-refresh'
+        })
       }
       return
     }

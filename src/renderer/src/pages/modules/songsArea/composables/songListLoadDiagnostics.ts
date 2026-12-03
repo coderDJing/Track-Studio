@@ -1,3 +1,16 @@
+import type { ISongInfo } from '../../../../../../types/globals'
+
+type SongListScanResult = {
+  scanData?: ISongInfo[]
+  songListUUID?: string
+  missingWaveformFilePaths?: unknown
+  playlistTrackNumbering?: {
+    initialized?: boolean
+    repaired?: boolean
+  } | null
+  perf?: { skippedCount: number; failedCount: number }
+}
+
 let songListScanDiagnosticSequence = 0
 
 export const createSongListScanTraceId = () => {
@@ -14,6 +27,30 @@ export const writeSongListScanError = (message: string, details: Record<string, 
       message: `${message} ${JSON.stringify(details)}`
     })
   } catch {}
+}
+
+export const scanSongListWithDiagnostics = async (
+  songListPath: string,
+  songListUUID: string,
+  diagnosticSource: string
+): Promise<SongListScanResult> => {
+  const traceId = createSongListScanTraceId()
+  const rendererStartedAtMs = Date.now()
+  try {
+    return await window.electron.ipcRenderer.invoke('scanSongList', songListPath, songListUUID, {
+      traceId,
+      source: diagnosticSource
+    })
+  } catch (error) {
+    writeSongListScanError('request failed', {
+      traceId,
+      diagnosticSource,
+      songListUUID,
+      rendererDurationMs: Date.now() - rendererStartedAtMs,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    throw error
+  }
 }
 
 /**

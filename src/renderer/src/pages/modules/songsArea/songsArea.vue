@@ -537,6 +537,7 @@ useSongsAreaEvents({
   invalidatePendingSongListLoads,
   scheduleSweepCovers,
   activeWaveformPreviewFilePath: activePreviewFilePath,
+  isSongListRequesting: isRequesting,
   onUserOpenedSongList: handleUserOpenedSongList
 })
 emitter.on('songsArea/clipboardHint', handleClipboardHint)
@@ -948,11 +949,21 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
         <SongListState
           v-if="shouldShowEmptyState || savedFilterLoadError || savedFilterSourceMissing"
           :title="
-            imports.subset.value && !imports.remaining.value.get(imports.active.value?.id ?? '')
-              ? t('playlist.batchEmpty')
+            imports.subset.value
+              ? t(
+                  imports.remaining.value.get(imports.active.value?.id ?? '')
+                    ? 'playlist.batchFiltered'
+                    : 'playlist.batchEmpty'
+                )
               : (savedFilter.emptyState.value?.title ?? emptyTitleText)
           "
-          :hint="imports.subset.value ? '' : (savedFilter.emptyState.value?.hint ?? emptyHintText)"
+          :hint="
+            imports.subset.value
+              ? imports.remaining.value.get(imports.active.value?.id ?? '')
+                ? t('filters.noResultsHint')
+                : ''
+              : (savedFilter.emptyState.value?.hint ?? emptyHintText)
+          "
           :compact="!shouldShowEmptyState"
           :alert="savedFilterLoadError || savedFilterSourceMissing"
           data-user-guide-target="songs-source"

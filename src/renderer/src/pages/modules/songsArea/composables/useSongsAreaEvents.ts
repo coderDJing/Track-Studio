@@ -36,6 +36,7 @@ interface UseSongsAreaEventsParams {
   invalidatePendingSongListLoads: () => void
   scheduleSweepCovers: () => void
   activeWaveformPreviewFilePath?: Ref<string>
+  isSongListRequesting?: Ref<boolean>
   // 用户主动打开/切换到某个歌单（首次挂载或点击切换）后触发；
   // 后台刷新（导入/转换/录音库变化等）不会触发，用于决定是否弹框询问分析。
   onUserOpenedSongList?: (
@@ -55,6 +56,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     invalidatePendingSongListLoads,
     scheduleSweepCovers,
     activeWaveformPreviewFilePath,
+    isSongListRequesting,
     onUserOpenedSongList
   } = params
   const normalizePath = (value: string | undefined | null) =>
@@ -871,13 +873,32 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     patchExternalPlaylistSongByPath(normalizedTargetPath, applyMemoryCuePatch)
   }
 
-  const onImportFinished = async (_event: unknown, songListUUID: string, summary: unknown) => {
+  let importRefreshTimer: ReturnType<typeof setTimeout> | undefined
+  let importRefreshRevision = 0
+  const cancelImportRefresh = () => {
+    ++importRefreshRevision
+    if (importRefreshTimer) clearTimeout(importRefreshTimer)
+    importRefreshTimer = undefined
+  }
+  watch(
+    [
+      () => runtime.setting.databaseUrl,
+      () => runtime.libraryTree.uuid,
+      () => songsAreaState.songListUUID
+    ],
+    cancelImportRefresh,
+    { flush: 'sync' }
+  )
+  const onImportFinished = (_event: unknown, songListUUID: string, summary: unknown) => {
     if (summary && typeof summary === 'object' && 'error' in summary) {
       if (runtime.openSongListAfterImportUUID === songListUUID) {
         runtime.openSongListAfterImportUUID = ''
       }
       return
     }
+    try {
+      emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
+    } catch {}
     if (runtime.openSongListAfterImportUUID === songListUUID) {
       runtime.openSongListAfterImportUUID = ''
       if (!songsAreaState.songListUUID) {
@@ -886,24 +907,32 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
       return
     }
     if (songListUUID === songsAreaState.songListUUID) {
-      setTimeout(async () => {
-        await openSongList({ waitForFreshAnalysisFields: true })
-        // 通知库侧刷新歌单曲目数量徽标
-        try {
-          emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
-        } catch {}
-        // 导入到当前歌单后，复用“用户主动打开歌单”的询问分析逻辑：
-        // 列表已刷新且用户仍停留在该歌单时，弹框询问是否分析新导入的曲目。
-        notifyUserOpenedSongList(songListUUID, {
-          forceAnalysisPrompt: true,
-          source: 'import-finished-current-list'
+      cancelImportRefresh()
+      const revision = importRefreshRevision
+      const refreshAfterImport = () => {
+        importRefreshTimer = undefined
+        if (revision !== importRefreshRevision) return
+        if (isSongListRequesting?.value) {
+          importRefreshTimer = setTimeout(refreshAfterImport, 200)
+          return
+        }
+        void openSongList({
+          waitForFreshAnalysisFields: true,
+          background: isSupportedPlaylistTrackNumberList()
         })
-      }, 1000)
-      return
+          .then(() => {
+            if (revision !== importRefreshRevision || isSongListRequesting?.value) return
+            notifyUserOpenedSongList(songListUUID, {
+              forceAnalysisPrompt: true,
+              source: 'import-finished-current-list'
+            })
+          })
+          .catch(() => {
+            // 扫描 IPC 的错误由 useSongsLoader 落盘。
+          })
+      }
+      importRefreshTimer = setTimeout(refreshAfterImport, 1000)
     }
-    try {
-      emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
-    } catch {}
   }
 
   const onReloadCurrentSongList = (payload?: { uuid?: string; scanData?: ISongInfo[] }) => {
@@ -996,6 +1025,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
   })
 
   onUnmounted(() => {
+    cancelImportRefresh()
     emitter.off('songsArea/optimistic-remove', onSongsOptimisticallyRemoved)
     emitter.off('songsArea/optimistic-restore', onSongsOptimisticallyRestored)
     emitter.off('songsArea/sync-fields', onSongsFieldsPatched)

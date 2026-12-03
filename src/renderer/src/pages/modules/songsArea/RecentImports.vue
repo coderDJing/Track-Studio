@@ -67,15 +67,22 @@ function count(id: string, total: number) {
         {{ t('common.close') }}
       </button>
     </header>
-    <div v-if="model.error.value" role="alert">
+    <div v-if="model.error.value" class="import-batch-error" role="alert">
       {{ t('playlist.batchError') }}
-      <button class="button" @click="model.refresh">{{ t('savedFilters.retry') }}</button>
+      <button type="button" class="button" :disabled="model.busy.value" @click="model.refresh">
+        {{ t('savedFilters.retry') }}
+      </button>
     </div>
-    <p v-else-if="model.busy.value && !model.batches.value.length">
+    <p v-if="model.busy.value" class="import-batch-status" role="status">
       {{ t('playlist.batchLoading') }}
     </p>
-    <p v-else-if="!model.batches.value.length">{{ t('playlist.noBatches') }}</p>
-    <div v-else-if="model.picker.value" class="import-batch-list">
+    <p v-else-if="!model.error.value && !model.batches.value.length" role="status">
+      {{ t('playlist.noBatches') }}
+    </p>
+    <p v-if="!ready && model.batches.value.length" class="import-batch-status" role="status">
+      {{ t('playlist.batchWaitingForTracks') }}
+    </p>
+    <div v-if="model.picker.value && model.batches.value.length" class="import-batch-list">
       <button
         v-for="batch in model.batches.value"
         :key="batch.id"
@@ -147,5 +154,21 @@ h2 {
 small {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+.import-batch-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--danger-text);
+}
+.import-batch-status {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.import-batch-list button:disabled {
+  color: var(--text-weak);
+  cursor: default;
+  background: transparent;
 }
 </style>

@@ -1,8 +1,9 @@
 // Run: pnpm exec vitest run src/renderer/src/pages/modules/songsArea/composables/useSongsAreaPlaybackMembership.spec.ts
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope, nextTick, shallowRef } from 'vue'
+import { effectScope, nextTick, ref, shallowRef } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { IpcRendererEvent } from 'electron'
 import type { ISongInfo } from 'src/types/globals'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
@@ -64,6 +65,7 @@ const setup = () => {
   const scope = effectScope()
   scopes.push(scope)
   const openSongList = vi.fn(async () => {})
+  const isSongListRequesting = ref(false)
   const columns = scope.run(() => {
     const columns = useSongsAreaColumns({
       runtime,
@@ -78,6 +80,7 @@ const setup = () => {
       applyFiltersAndSorting: columns.applyFiltersAndSorting,
       shouldApplyFiltersAndSortingForSongChange: columns.shouldApplyFiltersAndSortingForSongChange,
       openSongList,
+      isSongListRequesting,
       invalidatePendingSongListLoads: vi.fn(),
       scheduleSweepCovers: vi.fn()
     })
@@ -89,7 +92,7 @@ const setup = () => {
     sourceSongListData: initial
   })
   lifecycle.mounted.splice(0).forEach((mount) => mount())
-  return { runtime, state, original, columns, deckSources, openSongList }
+  return { runtime, state, original, columns, deckSources, openSongList, isSongListRequesting }
 }
 
 beforeEach(() => {
@@ -230,4 +233,89 @@ it('reopens the audition view without replacing the playing queue, then removes 
   expect(runtime.playingData.playingSong?.filePath).toBe(visible.filePath)
   expect(state.songInfoArr).toBe(rows)
   expect(state.selectedSongFilePath).toBe(selected)
+})
+
+it('does not reopen a playlist when the delayed import refresh is superseded by navigation', async () => {
+  vi.useFakeTimers()
+  try {
+    const { state, openSongList, isSongListRequesting } = setup()
+    const onImportFinished = vi
+      .mocked(window.electron.ipcRenderer.on)
+      .mock.calls.find(([channel]) => channel === 'importFinished')?.[1]
+    expect(onImportFinished).toBeTypeOf('function')
+    const event = {} as IpcRendererEvent
+    onImportFinished?.(event, 'playlist', { importedToPlaylistCount: 2 })
+    state.songListUUID = 'another playlist'
+    state.songListUUID = 'playlist'
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(openSongList).toHaveBeenCalledTimes(1)
+
+    isSongListRequesting.value = true
+    onImportFinished?.(event, 'playlist', { importedToPlaylistCount: 1 })
+    onImportFinished?.(event, 'playlist', { importedToPlaylistCount: 1 })
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(openSongList).toHaveBeenCalledTimes(1)
+    isSongListRequesting.value = false
+    await vi.advanceTimersByTimeAsync(200)
+    expect(openSongList).toHaveBeenCalledTimes(2)
+    expect(openSongList).toHaveBeenLastCalledWith({
+      waitForFreshAnalysisFields: true,
+      background: true
+    })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('merges imported rows into an open playlist and preserves it on an incomplete read', async () => {
+  const { runtime, state, original, columns } = setup()
+  const previous = state.songInfoArr[0]
+  state.selectedSongFilePath = [previous.filePath]
+  state.scrollTop = 120
+  const added = makeSong(16)
+  const scanData = [...state.songInfoArr.map((song) => ({ ...song })), added]
+  original.value = []
+  const scan = vi
+    .fn()
+    .mockResolvedValueOnce({
+      songListUUID: 'playlist',
+      scanData,
+      perf: { failedCount: 0, skippedCount: 0 }
+    })
+    .mockResolvedValueOnce({
+      songListUUID: 'playlist',
+      scanData: [],
+      perf: { failedCount: 0, skippedCount: 1 }
+    })
+  Object.assign(window.electron.ipcRenderer, {
+    invoke: vi.fn(async (channel: string) =>
+      channel === 'scanSongList' ? scan() : { scheduled: false }
+    ),
+    send: vi.fn()
+  })
+  const scope = effectScope()
+  scopes.push(scope)
+  const loader = scope.run(() =>
+    useSongsLoader({
+      runtime,
+      songsAreaState: state,
+      originalSongInfoArr: original,
+      applyFiltersAndSorting: columns.applyFiltersAndSorting
+    })
+  )!
+  await loader.openSongList({ background: true })
+  expect(original.value).toHaveLength(17)
+  expect(state.songInfoArr).toHaveLength(17)
+  expect(original.value[0]).toBe(previous)
+  expect(original.value.at(-1)).toBe(added)
+  expect(loader.loadingShow.value).toBe(false)
+  expect(loader.isRequesting.value).toBe(false)
+  expect(state.selectedSongFilePath).toEqual([previous.filePath])
+  expect(state.scrollTop).toBe(120)
+
+  const previousRows = original.value
+  await expect(loader.openSongList({ background: true })).rejects.toThrow(
+    'playlist-scan-incomplete'
+  )
+  expect(original.value).toBe(previousRows)
 })

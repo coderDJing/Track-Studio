@@ -1,13 +1,24 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, watch, type ShallowRef } from 'vue'
-import type { ISongsAreaPaneRuntimeState, SongsAreaPaneKey } from '@renderer/stores/runtime'
+import {
+  useRuntimeStore,
+  type ISongsAreaPaneRuntimeState,
+  type SongsAreaPaneKey
+} from '@renderer/stores/runtime'
 import type { ISongInfo } from '../../../../../../types/globals'
 import type { PlaylistImportBatch } from '@shared/playlistImportBatch'
-import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import emitter from '@renderer/utils/mitt'
 
-const requests = shallowRef<Partial<Record<SongsAreaPaneKey, { uuid: string }>>>({})
+const playlistIdentity = (runtime: ReturnType<typeof useRuntimeStore>, uuid: string) =>
+  JSON.stringify([runtime.setting.databaseUrl, runtime.libraryTree.uuid, uuid])
+
+const requests = shallowRef<Partial<Record<SongsAreaPaneKey, string>>>({})
 export function requestPlaylistImports(pane: SongsAreaPaneKey, uuid: string) {
-  requests.value = { ...requests.value, [pane]: { uuid } }
+  requests.value = {
+    ...requests.value,
+    [pane]: playlistIdentity(useRuntimeStore(), uuid)
+  }
 }
 
 export function usePlaylistImports(
@@ -17,6 +28,11 @@ export function usePlaylistImports(
   viewport: () => HTMLElement | null,
   locate: (index: number) => void
 ) {
+  const runtime = useRuntimeStore()
+  const identity = computed(() => playlistIdentity(runtime, state.songListUUID))
+  const directory = computed(() =>
+    state.songListUUID ? libraryUtils.findDirPathByUuid(state.songListUUID) : ''
+  )
   const picker = ref(false)
   const busy = ref(false)
   const error = ref(false)
@@ -26,10 +42,7 @@ export function usePlaylistImports(
   let savedTop = 0
   let generation = 0
   let scrollAction = 0
-  onScopeDispose(() => {
-    ++generation
-    ++scrollAction
-  })
+  let disposed = false
   const active = computed(() => batches.value.find((b) => b.id === activeId.value))
   const members = computed<ReadonlySet<string> | null>((previous) => {
     if (!active.value) return null
@@ -44,11 +57,13 @@ export function usePlaylistImports(
     return new Map(
       batches.value.map((b) => [
         b.id,
-        b.filePaths.reduce((n, p) => n + Number(present.has(rendererFilePathKey(p))), 0)
+        new Set(b.filePaths.map(rendererFilePathKey).filter((key) => present.has(key))).size
       ])
     )
   })
   let pending = false
+  let refreshScheduled = false
+  const watchingHistory = () => !disposed && (picker.value || !!activeId.value)
   async function refresh() {
     if (busy.value) {
       pending = true
@@ -56,15 +71,19 @@ export function usePlaylistImports(
     }
     const token = ++generation
     const uuid = state.songListUUID
+    const path = directory.value
     busy.value = true
-    error.value = false
     try {
+      if (!path) throw new Error('playlist-import-source-unavailable')
       const rows: PlaylistImportBatch[] = await window.electron.ipcRenderer.invoke(
         'playlist:recent-imports',
         uuid,
-        libraryUtils.findDirPathByUuid(uuid)
+        path
       )
-      if (token === generation && uuid === state.songListUUID) batches.value = rows
+      if (token !== generation) return
+      if (!Array.isArray(rows)) throw new Error('playlist-import-response-invalid')
+      batches.value = rows
+      error.value = false
     } catch {
       if (token === generation) error.value = true
     } finally {
@@ -72,7 +91,7 @@ export function usePlaylistImports(
         busy.value = false
         if (pending) {
           pending = false
-          void refresh()
+          if (watchingHistory()) void refresh()
         }
       }
     }
@@ -95,15 +114,27 @@ export function usePlaylistImports(
     })
   }
   async function showFull() {
-    if (!subset.value) return
+    const batchPaths = subset.value
+    if (!batchPaths) return
     const action = ++scrollAction
-    const selected = state.selectedSongFilePath.at(-1)
+    const selected = state.selectedSongFilePath
+      .map(rendererFilePathKey)
+      .reverse()
+      .find((file) => batchPaths.has(file))
     marked.value = true
     await nextTick()
     if (action !== scrollAction) return
-    const index = selected
-      ? state.songInfoArr.findIndex((s) => sameRendererFilePath(s.filePath, selected))
-      : -1
+    let firstMember = -1
+    let index = -1
+    for (const [i, song] of state.songInfoArr.entries()) {
+      const key = rendererFilePathKey(song.filePath)
+      if (key === selected) {
+        index = i
+        break
+      }
+      if (firstMember < 0 && batchPaths.has(key)) firstMember = i
+    }
+    if (index < 0) index = firstMember
     const el = viewport()
     if (index >= 0) locate(index)
     else if (el) el.scrollTop = savedTop
@@ -114,12 +145,17 @@ export function usePlaylistImports(
     marked.value = false
   }
   watch(
-    () => state.songListUUID,
-    () => {
+    [identity, directory],
+    ([nextIdentity], [previousIdentity]) => {
       ++generation
       pending = false
       busy.value = false
+      if (nextIdentity === previousIdentity) {
+        if (watchingHistory()) void refresh()
+        return
+      }
       picker.value = false
+      error.value = false
       batches.value = []
       clear()
     },
@@ -128,14 +164,31 @@ export function usePlaylistImports(
   watch(
     () => requests.value[pane],
     (request) => {
-      if (!request || request.uuid !== state.songListUUID) return
+      if (!request) return
       requests.value = { ...requests.value, [pane]: undefined }
-      open()
+      if (request === identity.value) open()
     },
     { immediate: true }
   )
-  watch(songs, () => {
-    if (picker.value || activeId.value) void refresh()
+  const refreshVisibleHistory = () => {
+    if (refreshScheduled || !watchingHistory()) return
+    refreshScheduled = true
+    const current = identity.value
+    void nextTick(() => {
+      refreshScheduled = false
+      if (identity.value === current && watchingHistory()) void refresh()
+    })
+  }
+  const onContent = (payload: { uuids?: string[] } | undefined) => {
+    if (payload?.uuids?.includes(state.songListUUID)) refreshVisibleHistory()
+  }
+  watch(songs, refreshVisibleHistory)
+  emitter.on('playlistContentChanged', onContent)
+  onScopeDispose(() => {
+    disposed = true
+    ++generation
+    ++scrollAction
+    emitter.off('playlistContentChanged', onContent)
   })
   return {
     picker,

@@ -140,7 +140,7 @@ it('retains import history across reopening the library, renaming and moving imp
   expect(listPlaylistImports(filter, 'inbox')).toEqual([
     { id: expect.any(String), startedAt: 100, imported: 2, filePaths: [renamed] }
   ])
-  expect(listPlaylistImports(filter, 'sets')).toEqual([])
+  expect(() => listPlaylistImports(filter, 'sets')).toThrow('playlist-import-source-unavailable')
 })
 
 it('finds the source and sibling edits and preserves identity across an in-app move', async () => {

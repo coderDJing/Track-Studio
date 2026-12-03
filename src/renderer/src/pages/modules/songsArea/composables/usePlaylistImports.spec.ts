@@ -1,17 +1,20 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope, nextTick, shallowRef } from 'vue'
+import { effectScope, nextTick, ref, shallowRef } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo } from 'src/types/globals'
 import { requestPlaylistImports, usePlaylistImports } from './usePlaylistImports'
 import { useSongsAreaColumns } from './useSongsAreaColumns'
+import emitter from '@renderer/utils/mitt'
 
 vi.mock('@renderer/utils/libraryUtils', () => ({
   default: {
-    findDirPathByUuid: () => 'library/FilterLibrary/Inbox',
+    findDirPathByUuid: () => directory.value,
     getLibraryTreeByUUID: () => ({ type: 'songList' })
   }
 }))
+
+const directory = ref('library/FilterLibrary/Inbox')
 
 it('filters the normal pane, updates remaining totals, locates the selection and restores the previous scroll position', async () => {
   setActivePinia(createPinia())
@@ -76,9 +79,90 @@ it('filters the normal pane, updates remaining totals, locates the selection and
     await nextTick()
     state.selectedSongFilePath = []
     await model.showFull()
+    expect(locate).toHaveBeenLastCalledWith(0)
+    model.clear()
+    state.searchQuery = 'does not match'
+    columns.applyFiltersAndSorting()
+    viewport.scrollTop = 42
+    model.choose('old')
+    await nextTick()
+    await model.showFull()
     expect(viewport.scrollTop).toBe(42)
     state.songListUUID = 'other'
     expect(model.active.value).toBeUndefined()
+  } finally {
+    scope.stop()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('ignores stale reads after a path or library change and retains good data on error', async () => {
+  setActivePinia(createPinia())
+  const runtime = useRuntimeStore()
+  runtime.libraryTree.uuid = 'original'
+  const state = runtime.songsAreaPanels.panes.single
+  state.songListUUID = 'inbox'
+  const old = { id: 'old', startedAt: 100, imported: 1, filePaths: ['old'] }
+  const renamed = { id: 'fresh', startedAt: 200, imported: 1, filePaths: ['renamed'] }
+  let finishOld!: (batches: (typeof old)[]) => void
+  const invoke = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve
+        })
+    )
+    .mockResolvedValueOnce([renamed])
+    .mockRejectedValueOnce(new Error('history read failed'))
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  const scope = effectScope()
+  try {
+    const model = scope.run(() =>
+      usePlaylistImports('single', state, shallowRef([]), () => null, vi.fn())
+    )!
+    model.open()
+    directory.value = 'library/FilterLibrary/Renamed'
+    await vi.waitFor(() => expect(model.batches.value).toEqual([renamed]))
+    finishOld([old])
+    await nextTick()
+    expect(model.batches.value).toEqual([renamed])
+    expect(invoke).toHaveBeenLastCalledWith('playlist:recent-imports', 'inbox', directory.value)
+
+    await model.refresh()
+    expect(model.error.value).toBe(true)
+    expect(model.batches.value).toEqual([renamed])
+    runtime.libraryTree.uuid = 'different library'
+    expect(model.picker.value).toBe(false)
+    expect(model.batches.value).toEqual([])
+    expect(model.error.value).toBe(false)
+  } finally {
+    scope.stop()
+    directory.value = 'library/FilterLibrary/Inbox'
+    vi.unstubAllGlobals()
+  }
+})
+
+it('refreshes history on matching updates even when the playlist rows stay the same', async () => {
+  setActivePinia(createPinia())
+  const state = useRuntimeStore().songsAreaPanels.panes.single
+  state.songListUUID = 'inbox'
+  const batch = { id: 'recorded', startedAt: 100, imported: 1, filePaths: ['one'] }
+  const rows = shallowRef([{ filePath: 'one' } as ISongInfo])
+  const invoke = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([batch])
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  const scope = effectScope()
+  try {
+    const model = scope.run(() => usePlaylistImports('single', state, rows, () => null, vi.fn()))!
+    model.open()
+    await vi.waitFor(() => expect(model.busy.value).toBe(false))
+    emitter.emit('playlistContentChanged', { uuids: ['other'] })
+    await nextTick()
+    expect(invoke).toHaveBeenCalledTimes(1)
+    emitter.emit('playlistContentChanged', { uuids: ['inbox'] })
+    emitter.emit('playlistContentChanged', { uuids: ['inbox'] })
+    await vi.waitFor(() => expect(model.batches.value).toEqual([batch]))
+    expect(invoke).toHaveBeenCalledTimes(2)
   } finally {
     scope.stop()
     vi.unstubAllGlobals()
