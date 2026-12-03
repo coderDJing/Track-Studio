@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import singleCheckbox from './singleCheckbox.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
-import hotkeys from 'hotkeys-js'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '../utils/utils'
 import { computed, ref, onUnmounted, onMounted, useTemplateRef } from 'vue'
@@ -41,11 +41,11 @@ const choosing = ref(false)
 const checking = ref(false)
 
 async function clickChooseDir() {
-  if (choosing.value || checking.value) return
+  if (choosing.value || checking.value || !dialogVisible.value) return
   choosing.value = true
   try {
     const paths = await window.electron.ipcRenderer.invoke('select-folder', false)
-    if (paths?.[0]) {
+    if (dialogVisible.value && typeof paths?.[0] === 'string') {
       folderPathVal.value = paths[0]
       error.value = ''
     }
@@ -55,58 +55,56 @@ async function clickChooseDir() {
     choosing.value = false
   }
 }
-const deleteSongsAfterExport = ref(false)
-const willDeleteSource = computed(() => !props.forceCopyOnly && deleteSongsAfterExport.value)
-const useSetOrderFileNames = ref(true)
-const generateM3u8 = ref(true)
 const localStorageKey = 'exportDialog'
-let localStorageData = localStorage.getItem(localStorageKey)
-if (localStorageData === null) {
-  localStorage.setItem(
-    localStorageKey,
-    JSON.stringify({
-      deleteSongsAfterExport: true,
-      useSetOrderFileNames: true,
-      folderPathVal: ''
-    })
-  )
-  deleteSongsAfterExport.value = true
-  useSetOrderFileNames.value = true
-} else {
-  const parsedLocalStorageData = JSON.parse(localStorageData) as {
-    deleteSongsAfterExport: boolean
-    useSetOrderFileNames?: boolean
-    folderPathVal?: string
-  }
-  deleteSongsAfterExport.value = parsedLocalStorageData.deleteSongsAfterExport
-  useSetOrderFileNames.value = parsedLocalStorageData.useSetOrderFileNames !== false
-  if (parsedLocalStorageData.folderPathVal) {
-    folderPathVal.value = parsedLocalStorageData.folderPathVal
+function readExportPreferences() {
+  try {
+    return JSON.parse(localStorage.getItem(localStorageKey) ?? '{}') as {
+      deleteSongsAfterExport?: boolean
+      useSetOrderFileNames?: boolean
+      generateM3u8?: boolean
+      folderPathVal?: string
+    } | null
+  } catch {
+    return null
   }
 }
 
+const preferences = readExportPreferences()
+const deleteSongsAfterExport = ref(preferences?.deleteSongsAfterExport === true)
+const willDeleteSource = computed(() => !props.forceCopyOnly && deleteSongsAfterExport.value)
+const useSetOrderFileNames = ref(preferences?.useSetOrderFileNames !== false)
+const generateM3u8 = ref(preferences?.generateM3u8 !== false)
+if (typeof preferences?.folderPathVal === 'string') folderPathVal.value = preferences.folderPathVal
+
 const saveLocalStorage = () => {
-  localStorage.setItem(
-    localStorageKey,
-    JSON.stringify({
-      deleteSongsAfterExport: deleteSongsAfterExport.value,
-      useSetOrderFileNames: useSetOrderFileNames.value,
-      folderPathVal: folderPathVal.value
-    })
-  )
+  try {
+    localStorage.setItem(
+      localStorageKey,
+      JSON.stringify({
+        deleteSongsAfterExport: deleteSongsAfterExport.value,
+        useSetOrderFileNames: useSetOrderFileNames.value,
+        generateM3u8: generateM3u8.value,
+        folderPathVal: folderPathVal.value
+      })
+    )
+  } catch {
+    // 浏览器存储不可用时，不影响用户确认的导出。
+  }
 }
 
 const confirm = async () => {
   if (!folderPathVal.value || choosing.value || checking.value || !dialogVisible.value) return
   checking.value = true
+  error.value = ''
   try {
     const exists = await window.electron.ipcRenderer.invoke(
       'check-path-exists',
-      folderPathVal.value
+      folderPathVal.value,
+      'directory'
     )
     if (!dialogVisible.value) return
     if (!exists) {
-      error.value = t('tracks.exportPathNotExist')
+      error.value = t('tracks.exportPathNotDirectory')
       return
     }
   } catch (e) {
@@ -127,23 +125,22 @@ const confirm = async () => {
 }
 
 const cancel = () => {
-  saveLocalStorage()
-  closeWithAnimation(() => {
-    props.cancelCallback()
-  })
+  closeWithAnimation(() => props.cancelCallback())
+}
+
+const handleKeydown = (event: KeyboardEvent) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.key === 'Escape') runDialogShortcut(event, cancel)
+  else if (
+    event.key.toLowerCase() === 'e' ||
+    (event.key === 'Enter' && event.target === shell.value)
+  ) {
+    runDialogShortcut(event, () => void confirm())
+  }
 }
 
 onMounted(() => {
-  shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus()
-  hotkeys('E,Enter', uuid, (event) => {
-    if (event.repeat || event.isComposing) return
-    confirm()
-    return false
-  })
-  hotkeys('Esc', uuid, () => {
-    cancel()
-    return false
-  })
+  shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus({ preventScroll: true })
   utils.setHotkeysScpoe(uuid)
 })
 onUnmounted(() => {
@@ -153,13 +150,15 @@ onUnmounted(() => {
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
-      v-dialog-drag="'.dialog-title'"
       ref="shell"
+      v-dialog-drag="'.dialog-title'"
       class="inner export-dialog"
+      tabindex="-1"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown="handleKeydown"
     >
       <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ t(props.title) }} {{ t('export.exportTo') }}</span>
@@ -169,10 +168,11 @@ onUnmounted(() => {
           <label :for="uuid + '-folder'">{{ tLabel('tracks.exportToFolder') }}</label>
           <bubbleBoxTrigger
             tag="button"
-            type="button"
             :id="uuid + '-folder'"
+            type="button"
             class="chooseDirDiv"
             :title="folderPathVal"
+            :aria-disabled="choosing || checking"
             :aria-label="[t('library.selectFolder'), folderPathVal].filter(Boolean).join(' · ')"
             @keydown.enter.stop
             @click="clickChooseDir"
@@ -181,15 +181,23 @@ onUnmounted(() => {
           </bubbleBoxTrigger>
           <p v-if="error" class="pathNotExistHint" role="alert">{{ error }}</p>
         </div>
-        <singleCheckbox v-if="!props.forceCopyOnly" v-model="deleteSongsAfterExport">
+        <singleCheckbox
+          v-if="!props.forceCopyOnly"
+          v-model="deleteSongsAfterExport"
+          :disabled="checking"
+        >
           {{ t('tracks.deleteAfterExport') }}
         </singleCheckbox>
         <div v-else class="copyOnlyHint">{{ t('tracks.exportCopyOnlyHint') }}</div>
-        <singleCheckbox v-if="props.allowSetOrderFileNames" v-model="useSetOrderFileNames">
+        <singleCheckbox
+          v-if="props.allowSetOrderFileNames"
+          v-model="useSetOrderFileNames"
+          :disabled="checking"
+        >
           {{ t('tracks.useSetOrderFileNames') }}
         </singleCheckbox>
         <div v-if="props.allowSetOrderFileNames">
-          <singleCheckbox v-model="generateM3u8">
+          <singleCheckbox v-model="generateM3u8" :disabled="checking">
             {{ t('tracks.generateM3u8') }}
           </singleCheckbox>
           <div class="copyOnlyHint wplHint">{{ t('tracks.generateWplHint') }}</div>
@@ -217,6 +225,7 @@ onUnmounted(() => {
   overflow: auto;
   padding: 16px 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 .chooseDirDiv {
@@ -236,7 +245,11 @@ onUnmounted(() => {
   border-radius: 3px;
   box-sizing: border-box;
 
-  &:hover {
+  &[aria-disabled='true'] {
+    cursor: wait;
+  }
+
+  &:hover:not([aria-disabled='true']) {
     background-color: var(--hover);
     border-color: var(--accent);
   }

@@ -5,6 +5,12 @@ import { v4 as uuidV4 } from 'uuid'
 import confirm from '@renderer/components/confirmDialog'
 import scanNewSongDialog from '@renderer/components/scanNewSongDialog'
 import exportDialog from '@renderer/components/exportDialog'
+import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import {
+  exportPlaylistToFolder,
+  exportTracksToFolder,
+  showFolderExportSummary
+} from '@renderer/utils/folderExport'
 import { handleDjPlaylistExport } from './handleDjPlaylistExport'
 import { externalDjWriteMenuKind } from '@shared/externalLibrary'
 import { t } from '@renderer/utils/translate'
@@ -52,11 +58,6 @@ import {
   handleNeteaseLibraryContextMenu,
   handleNeteasePlaylistContextMenu
 } from '@renderer/utils/neteaseActions'
-
-type ExportSongsToDirSummary = {
-  removedSetItemIds?: string[]
-  playlistWriteFailed?: boolean
-}
 
 type PlaylistDedupSummary = {
   removedFilePaths?: string[]
@@ -487,107 +488,109 @@ export function useLibraryContextMenu({
         }
         const operateUuids = getOperateUuids()
         const setListUuids = collectSetListUuids(operateUuids)
-        const dialogResult = await exportDialog({
+        const songListUuids = collectSongListUuids(operateUuids)
+        const choice = await exportDialog({
           title: 'tracks.title',
           allowSetOrderFileNames: setListUuids.length > 0
         })
-        if (dialogResult !== 'cancel') {
-          const setExportItems: Array<{
-            filePath: string
-            setItemId?: string
-            title?: string
-            artist?: string
-          }> = []
-          const setItemPlaylistUuid = new Map<string, string>()
-          for (const uuid of setListUuids) {
-            const songs = await loadSetPlaylistSongs(uuid)
-            for (const song of songs) {
-              if (song.fileMissing || !song.filePath) continue
-              const setItemId = String(song.setItemId || '').trim()
-              if (setItemId) {
-                setItemPlaylistUuid.set(setItemId, uuid)
-              }
-              setExportItems.push({
-                filePath: song.filePath,
-                setItemId: setItemId || undefined,
-                title: song.title,
-                artist: song.artist
-              })
-            }
-          }
-          if (setExportItems.length > 0) {
-            const exportSummary = (await window.electron.ipcRenderer.invoke(
-              'exportSongsToDir',
-              dialogResult.folderPathVal,
-              dialogResult.deleteSongsAfterExport,
-              setExportItems,
-              {
-                fileNameStyle: dialogResult.useSetOrderFileNames ? 'setOrder' : 'original',
-                generateM3u8: dialogResult.generateM3u8
-              }
-            )) as ExportSongsToDirSummary | undefined
-            if (dialogResult.deleteSongsAfterExport) {
-              const removedByUuid = new Map<string, string[]>()
-              for (const itemId of exportSummary?.removedSetItemIds ?? []) {
-                const uuid = setItemPlaylistUuid.get(itemId)
-                if (!uuid) continue
-                const list = removedByUuid.get(uuid) || []
-                list.push(itemId)
-                removedByUuid.set(uuid, list)
-              }
-              for (const [uuid, itemIds] of removedByUuid.entries()) {
-                emitter.emit('songsRemoved', {
-                  listUUID: uuid,
-                  itemIds
-                })
-                if (
-                  runtime.playingData.playingSongListUUID === uuid &&
-                  runtime.playingData.playingSong?.setItemId &&
-                  itemIds.includes(runtime.playingData.playingSong.setItemId)
-                ) {
-                  runtime.playingData.playingSong = null
-                }
-              }
-              if (runtime.setting.showPlaylistTrackCount && removedByUuid.has(props.uuid)) {
-                trackCount.value = Math.max(
-                  0,
-                  Number(trackCount.value || 0) - (removedByUuid.get(props.uuid)?.length || 0)
-                )
-              }
-              if (removedByUuid.size > 0) {
-                try {
-                  emitter.emit('playlistContentChanged', { uuids: [...removedByUuid.keys()] })
-                } catch {}
+        if (choice === 'cancel') break
+        if (runtime.isProgressing) {
+          await confirmTaskBusy()
+          return
+        }
+        runtime.isProgressing = true
+        try {
+          const { folderPathVal, deleteSongsAfterExport } = choice
+          const publishRemoval = (
+            uuid: string,
+            removed: { paths: string[] } | { itemIds: string[] }
+          ) => {
+            const { playingData } = runtime
+            if (playingData.playingSongListUUID === uuid) {
+              const keys =
+                'paths' in removed
+                  ? new RendererFilePathSet(removed.paths)
+                  : new Set(removed.itemIds)
+              const remains = (song: (typeof playingData.playingSongListData)[number]) =>
+                !keys.has(('paths' in removed ? song.filePath : song.setItemId) || '')
+              playingData.playingSongListData = playingData.playingSongListData.filter(remains)
+              if (playingData.playingSong && !remains(playingData.playingSong)) {
+                playingData.playingSong = null
               }
             }
-            if (exportSummary?.playlistWriteFailed) {
-              await confirm({
-                title: t('tracks.title'),
-                content: [t('tracks.writeExportedPlaylistsFailed')],
-                confirmShow: false
-              })
-            }
+            emitter.emit('songsRemoved', { listUUID: uuid, ...removed })
+            emitter.emit('playlistContentChanged', { uuids: [uuid] })
           }
 
-          const songListUuids = collectSongListUuids(operateUuids)
+          if (setListUuids.length) {
+            const entries: {
+              filePath: string
+              setItemId?: string
+              title?: string
+              artist?: string
+            }[] = []
+            const playlistByItem = new Map<string, string>()
+            for (const uuid of setListUuids) {
+              for (const song of await loadSetPlaylistSongs(uuid)) {
+                if (song.setItemId) playlistByItem.set(song.setItemId, uuid)
+                entries.push({
+                  filePath: song.filePath,
+                  setItemId: song.setItemId,
+                  title: song.title,
+                  artist: song.artist
+                })
+              }
+            }
+            const summary = await exportTracksToFolder(
+              folderPathVal,
+              deleteSongsAfterExport,
+              entries,
+              {
+                fileNameStyle: choice.useSetOrderFileNames ? 'setOrder' : 'original',
+                generateM3u8: choice.generateM3u8
+              }
+            )
+            const removedByUuid = new Map<string, string[]>()
+            for (const id of summary?.removedSetItemIds ?? []) {
+              const uuid = playlistByItem.get(id)
+              if (!uuid) continue
+              const ids = removedByUuid.get(uuid)
+              if (ids) ids.push(id)
+              else removedByUuid.set(uuid, [id])
+            }
+            for (const [uuid, itemIds] of removedByUuid) {
+              publishRemoval(uuid, { itemIds })
+            }
+            if (runtime.setting.showPlaylistTrackCount && removedByUuid.has(props.uuid)) {
+              trackCount.value = Math.max(
+                0,
+                Number(trackCount.value || 0) - (removedByUuid.get(props.uuid)?.length || 0)
+              )
+            }
+            await showFolderExportSummary(summary)
+            if (!summary || summary.cancelled) break
+          }
+
           for (const uuid of songListUuids) {
             const dirPath = libraryUtils.findDirPathByUuid(uuid)
-            await window.electron.ipcRenderer.invoke(
-              'exportSongListToDir',
-              dialogResult.folderPathVal,
-              dialogResult.deleteSongsAfterExport,
+            if (!dirPath) continue
+            const summary = await exportPlaylistToFolder(
+              folderPathVal,
+              deleteSongsAfterExport,
               dirPath
             )
-            if (dialogResult.deleteSongsAfterExport) {
-              clearSongsAreaPaneBySongListUUID(runtime, uuid)
-              if (runtime.playingData.playingSongListUUID === uuid) {
-                runtime.playingData.playingSongListUUID = ''
-                runtime.playingData.playingSongListData = []
-                runtime.playingData.playingSong = null
-              }
-              emitter.emit('playlistContentChanged', { uuids: [uuid] })
-            }
+            if (summary?.removedPaths.length) publishRemoval(uuid, { paths: summary.removedPaths })
+            await showFolderExportSummary(summary)
+            if (!summary || summary.cancelled) break
           }
+        } catch (error) {
+          await confirm({
+            title: t('tracks.exportFailed'),
+            content: [getErrorMessage(error)],
+            confirmShow: false
+          })
+        } finally {
+          runtime.isProgressing = false
         }
         break
       }

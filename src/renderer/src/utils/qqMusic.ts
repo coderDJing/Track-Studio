@@ -346,8 +346,10 @@ export async function exportQqTracks(playlistId: string, mids: string[], folderP
     folderPath = result.folderPathVal
   }
   const { items, errors } = await localizeQqTracks(playlistId, mids)
-  if (items.length)
-    await window.electron.ipcRenderer.invoke('exportSongsToDir', folderPath, false, items)
+  if (items.length) {
+    const { exportTracksToFolder, showFolderExportSummary } = await import('./folderExport')
+    await showFolderExportSummary(await exportTracksToFolder(folderPath, false, items))
+  }
   if (errors.length) {
     const { default: confirm } = await import('@renderer/components/confirmDialog')
     await confirm({

@@ -8,12 +8,14 @@ import { registerFilesystemHandlers } from './filesystemHandlers'
 import { MANIFEST_FILE_NAME } from '../databaseManifest'
 
 const handlers = vi.hoisted(
-  () => new Map<string, (event: unknown, dir: string) => Promise<unknown>>()
+  () => new Map<string, (event: unknown, dir: string, kind?: 'directory') => Promise<unknown>>()
 )
 vi.mock('electron', () => ({
   ipcMain: {
-    handle: (channel: string, fn: (event: unknown, dir: string) => Promise<unknown>) =>
-      handlers.set(channel, fn),
+    handle: (
+      channel: string,
+      fn: (event: unknown, dir: string, kind?: 'directory') => Promise<unknown>
+    ) => handlers.set(channel, fn),
     on: vi.fn()
   }
 }))
@@ -34,6 +36,16 @@ it('distinguishes an absent target from a file occupying its path', async () => 
   expect(await probe(null, target)).toEqual({ hasManifest: false, isLegacy: false, isEmpty: true })
   await writeFile(target, 'existing file')
   await expect(probe(null, target)).rejects.toMatchObject({ code: 'ENOTDIR' })
+})
+
+it('only accepts directories when checking an export destination', async () => {
+  const file = path.join(root, 'file.txt')
+  await writeFile(file, 'existing')
+  const exists = handlers.get('check-path-exists')!
+  expect(await exists(null, file)).toBe(true)
+  expect(await exists(null, file, 'directory')).toBe(false)
+  expect(await exists(null, root, 'directory')).toBe(true)
+  expect(await exists(null, path.join(root, 'missing'), 'directory')).toBe(false)
 })
 
 it('detects the enclosing library beyond thirty nested folders', async () => {

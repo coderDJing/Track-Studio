@@ -703,7 +703,6 @@ export function useSongItemContextMenu(
           hasStreamSong:
             isNeteaseStreamSong(song) || selectedSongsForMenu.some(isNeteaseStreamSong),
           resolveSelectedSongs,
-          resolveSelectedFilePaths,
           resolveLocalSongsForAction
         })
       case 'tracks.showInFileExplorer':

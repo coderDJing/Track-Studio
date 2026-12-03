@@ -15,6 +15,7 @@ import libraryUtils from './libraryUtils'
 import emitter from './mitt'
 import { appendOrderedTracksToMixtape } from './mixtapePlaylistAppend'
 import { exportPlayingSong } from '@renderer/pages/modules/songPlayer/exportPlayingSong'
+import { handleSongExportMenuAction } from '@renderer/pages/modules/songsArea/composables/songItemContextMenuExportActions'
 import { usePlayerControlsLogic } from '@renderer/pages/modules/songPlayer/usePlayerControlsLogic'
 import { useHorizontalBrowseDeckMove } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckMove'
 import { useHorizontalBrowseDeckDelete } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckDelete'
@@ -23,6 +24,7 @@ import { removeQqPlayerDownloads } from './qqMusicSourceActions'
 import { importQqPlaylist } from './qqMusicPlaylistImport'
 import { importQqTracks, queueRow } from './qqMusic'
 import confirm from '@renderer/components/confirmDialog'
+import exportDialog from '@renderer/components/exportDialog'
 import openPlaylistImportDialog from '@renderer/components/streamingPlaylistImportDialog'
 import { useMiniPlayerHost } from '@renderer/composables/miniPlayer/useMiniPlayerHost'
 import { usePioneerTrackCopyDialog } from '@renderer/pages/modules/pioneerSongsArea/usePioneerTrackCopyDialog'
@@ -740,6 +742,69 @@ describe('reactive data crossing IPC boundaries', () => {
     expect(requestLoadSong).not.toHaveBeenCalled()
   })
 
+  it.each([true, false])(
+    'applies only removals reported for the original playlist (removed: %s)',
+    async (removed) => {
+      const runtime = prepareRuntime()
+      const source = runtime.songsArea.songInfoArr[0]
+      const other = { ...source, filePath: 'D:/Music/Other.mp3' }
+      runtime.songsArea.selectedSongFilePath = [source.filePath, other.filePath]
+      runtime.playingData.playingSongListData = [source, other]
+      runtime.playingData.playingSong = other
+      vi.mocked(exportDialog).mockResolvedValueOnce({
+        folderPathVal: 'D:/Export',
+        deleteSongsAfterExport: true,
+        useSetOrderFileNames: false,
+        generateM3u8: false
+      })
+      const event = vi.fn()
+      emitter.on('songsRemoved', event)
+      invoke.mockImplementationOnce(async () => {
+        expect(runtime.isProgressing).toBe(true)
+        runtime.songsArea.songListUUID = 'other-list'
+        runtime.songsArea.selectedSongFilePath = [other.filePath]
+        return {
+          total: 2,
+          failed: 1,
+          skipped: 0,
+          errorMessages: ['copy denied'],
+          exportedPaths: ['D:/Export/Track.mp3'],
+          removedSetItemIds: [],
+          removedPaths: removed ? [source.filePath] : []
+        }
+      })
+      const result = await handleSongExportMenuAction('tracks.exportTracks', {
+        runtime,
+        songsAreaState: runtime.songsArea,
+        isSetView: () => false,
+        isMixtapeView: () => false,
+        isExternalView: false,
+        isNeteaseView: false,
+        hasStreamSong: false,
+        resolveSelectedSongs: () => [source, other],
+        resolveLocalSongsForAction: async () => [source, other]
+      })
+      expect(result).toBeNull()
+      expect(runtime.songsArea.selectedSongFilePath).toEqual([other.filePath])
+      expect(runtime.playingData.playingSongListData).toEqual(removed ? [other] : [source, other])
+      if (removed) {
+        expect(event).toHaveBeenCalledExactlyOnceWith({
+          listUUID: 'source-list',
+          paths: [source.filePath]
+        })
+      } else {
+        expect(event).not.toHaveBeenCalled()
+      }
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          confirmShow: false,
+          content: ['tracks.exportIncompleteSummary', 'copy denied']
+        })
+      )
+      expect(runtime.isProgressing).toBe(false)
+    }
+  )
+
   const miniPlayer = (runtime: ReturnType<typeof useRuntimeStore>) => {
     const action = vi.fn()
     useMainPlayerMiniPlayer({
@@ -806,7 +871,7 @@ describe('reactive data crossing IPC boundaries', () => {
       expect.objectContaining({ filePath: songPath })
     ])
     invoke.mockResolvedValueOnce({ added: 1, missing: 0 })
-    await actions.handleMoveSong('target-set', {libraryName: 'SetLibrary', actionMode: 'copy'})
+    await actions.handleMoveSong('target-set', { libraryName: 'SetLibrary', actionMode: 'copy' })
     expect(invoke).toHaveBeenCalledWith('qqmusic:append-set', 'target-set', 'liked', [origin.mid])
     expect(runtime.playingData.playingSong?.filePath).toBe('frkb-preview://qqmusic/test')
   })

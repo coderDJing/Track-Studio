@@ -8,7 +8,8 @@ import exportDialog from '@renderer/components/exportDialog'
 import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/rekordboxDesktopPlaylist'
 import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
 import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
-import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import { mapNeteaseSongsToLocalFiles } from '@renderer/utils/neteaseLocalFiles'
 import { exportStreamingTracksToRekordboxXml } from '@renderer/utils/neteaseLocalActions'
 import emitter from '@renderer/utils/mitt'
@@ -34,13 +35,7 @@ interface ExportContext {
   isNeteaseView: boolean
   hasStreamSong: boolean
   resolveSelectedSongs: () => ISongInfo[]
-  resolveSelectedFilePaths: () => string[]
   resolveLocalSongsForAction: () => Promise<ISongInfo[] | null>
-}
-
-type ExportSongsToDirSummary = {
-  removedPaths?: string[]
-  removedSetItemIds?: string[]
 }
 
 const resolveCoreLibraryName = (
@@ -61,48 +56,47 @@ const resolveCoreLibraryName = (
 
 function applyExportRemoval(
   { songsAreaState, runtime, isMixtapeView }: ExportContext,
-  removed: { itemIds: string[] } | { paths: string[] }
+  removed: { itemIds: string[] } | { paths: string[] },
+  songListUUID = songsAreaState.songListUUID
 ) {
   const { playingData } = runtime
-  const { songListUUID, selectedSongFilePath } = songsAreaState
-  if ('itemIds' in removed) {
-    songsAreaState.selectedSongFilePath = selectedSongFilePath.filter(
-      (key) => !removed.itemIds.includes(key)
+  const active = songListUUID === songsAreaState.songListUUID
+  const removedKeys =
+    'itemIds' in removed ? new Set(removed.itemIds) : new RendererFilePathSet(removed.paths)
+  const isRemoved = (song: ISongInfo) => {
+    const key = 'itemIds' in removed ? song.setItemId : song.filePath
+    return !!key && removedKeys.has(key)
+  }
+
+  if (active) {
+    songsAreaState.selectedSongFilePath =
+      isMixtapeView() && 'paths' in removed
+        ? []
+        : songsAreaState.selectedSongFilePath.filter((key) => !removedKeys.has(key))
+  }
+  if (songListUUID === playingData.playingSongListUUID) {
+    playingData.playingSongListData = playingData.playingSongListData.filter(
+      (song) => !isRemoved(song)
     )
-    if (
-      songListUUID === playingData.playingSongListUUID &&
-      playingData.playingSong?.setItemId &&
-      removed.itemIds.includes(playingData.playingSong.setItemId)
-    ) {
+    if (playingData.playingSong && isRemoved(playingData.playingSong))
       playingData.playingSong = null
-    }
-  } else {
-    if (isMixtapeView()) selectedSongFilePath.length = 0
-    else
-      songsAreaState.selectedSongFilePath = selectedSongFilePath.filter(
-        (path) => !removed.paths.includes(path)
-      )
-    if (
-      songListUUID === playingData.playingSongListUUID &&
-      playingData.playingSong &&
-      removed.paths.some((path) => sameRendererFilePath(path, playingData.playingSong?.filePath))
-    ) {
-      playingData.playingSong = null
-    }
   }
   emitter.emit('songsRemoved', { listUUID: songListUUID, ...removed })
   emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
-  return { action: 'songsRemoved' as const, ...removed }
+  return active ? { action: 'songsRemoved' as const, ...removed } : null
 }
 
 async function exportToDirectory(ctx: ExportContext) {
-  const songsToExportFilePaths = ctx.resolveSelectedFilePaths()
-  const songsToExportObjects = ctx.resolveSelectedSongs()
-  if (songsToExportObjects.length === 0) return null
+  const { runtime, songsAreaState } = ctx
+  const sourceUuid = songsAreaState.songListUUID
+  const isSet = ctx.isSetView()
+  const songsToExport = ctx.resolveSelectedSongs()
+  if (!songsToExport.length) return null
 
-  const streamOnlyExport = songsToExportObjects.some(
+  const streamOnlyExport = songsToExport.some(
     (item) =>
-      isQqPendingPath(item.filePath) || isNeteasePreviewUrl(item.filePath) ||
+      isQqPendingPath(item.filePath) ||
+      isNeteasePreviewUrl(item.filePath) ||
       isNeteasePendingPath(item.filePath) ||
       Boolean(item.neteasePendingDownload)
   )
@@ -111,35 +105,34 @@ async function exportToDirectory(ctx: ExportContext) {
     forceCopyOnly: streamOnlyExport
   })
   if (exportResult === 'cancel') return null
-  const { folderPathVal, deleteSongsAfterExport } = exportResult
-  const resolvedSongs = streamOnlyExport
-    ? await mapNeteaseSongsToLocalFiles(songsToExportObjects)
-    : songsToExportObjects
-  if (resolvedSongs.length === 0) return null
+  if (runtime.isProgressing) {
+    await exportActionBusy(runtime)
+    return null
+  }
 
-  const exportSummary = (await window.electron.ipcRenderer.invoke(
-    'exportSongsToDir',
-    folderPathVal,
-    streamOnlyExport ? false : deleteSongsAfterExport,
-    JSON.parse(JSON.stringify(resolvedSongs))
-  )) as ExportSongsToDirSummary | undefined
-  if (!deleteSongsAfterExport || !songsToExportFilePaths.length) return null
-  const removedPaths =
-    Array.isArray(exportSummary?.removedPaths) && exportSummary.removedPaths.length > 0
-      ? exportSummary.removedPaths
-      : songsToExportFilePaths
-  const removedSetItemIds =
-    Array.isArray(exportSummary?.removedSetItemIds) && exportSummary.removedSetItemIds.length > 0
-      ? exportSummary.removedSetItemIds
-      : songsToExportObjects
-          .map((item) => item.setItemId)
-          .filter((id): id is string => typeof id === 'string' && id.length > 0)
-  return applyExportRemoval(
-    ctx,
-    ctx.isSetView() && removedSetItemIds.length
-      ? { itemIds: removedSetItemIds }
-      : { paths: removedPaths }
-  )
+  runtime.isProgressing = true
+  try {
+    const resolvedSongs = streamOnlyExport
+      ? await mapNeteaseSongsToLocalFiles(songsToExport)
+      : songsToExport
+    if (!resolvedSongs.length) return null
+
+    const result = await exportTracksToFolder(
+      exportResult.folderPathVal,
+      !streamOnlyExport && exportResult.deleteSongsAfterExport,
+      resolvedSongs
+    )
+    let removal: ReturnType<typeof applyExportRemoval> = null
+    if (isSet && result?.removedSetItemIds.length) {
+      removal = applyExportRemoval(ctx, { itemIds: result.removedSetItemIds }, sourceUuid)
+    } else if (!isSet && result?.removedPaths.length) {
+      removal = applyExportRemoval(ctx, { paths: result.removedPaths }, sourceUuid)
+    }
+    await showFolderExportSummary(result)
+    return songsAreaState.songListUUID === sourceUuid ? removal : null
+  } finally {
+    runtime.isProgressing = false
+  }
 }
 
 async function exportToXml(ctx: ExportContext) {
@@ -246,15 +239,18 @@ async function writePlaylist(menuName: PlaylistAction, ctx: ExportContext) {
   }
 }
 
+async function exportActionBusy(runtime: ExportContext['runtime']) {
+  if (!runtime.isProgressing) return false
+  await confirm({
+    title: t('dialog.hint'),
+    content: [t('import.waitForTask')],
+    confirmShow: false
+  })
+  return true
+}
+
 export async function handleSongExportMenuAction(menuName: ExportAction, ctx: ExportContext) {
-  if (ctx.runtime.isProgressing) {
-    await confirm({
-      title: t('dialog.hint'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-    return null
-  }
+  if (await exportActionBusy(ctx.runtime)) return null
   switch (menuName) {
     case 'tracks.exportTracks':
       return exportToDirectory(ctx)

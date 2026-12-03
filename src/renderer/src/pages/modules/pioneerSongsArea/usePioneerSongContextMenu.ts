@@ -1,6 +1,7 @@
 import type { ComputedRef, Ref } from 'vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import exportDialog from '@renderer/components/exportDialog'
+import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import confirm from '@renderer/components/confirmDialog'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
 import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/rekordboxDesktopPlaylist'
@@ -288,11 +289,8 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
           forceCopyOnly: true
         })
         if (exportResult === 'cancel') return
-        await window.electron.ipcRenderer.invoke(
-          'exportSongsToDir',
-          exportResult.folderPathVal,
-          false,
-          JSON.parse(JSON.stringify(existingTracks))
+        await showFolderExportSummary(
+          await exportTracksToFolder(exportResult.folderPathVal, false, existingTracks)
         )
         return
       }

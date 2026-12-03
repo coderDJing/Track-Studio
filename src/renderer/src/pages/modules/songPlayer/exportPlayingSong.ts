@@ -4,7 +4,7 @@ import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { WebAudioPlayer } from './webAudioPlayer'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
+import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import emitter from '@renderer/utils/mitt'
 
@@ -24,15 +24,13 @@ export async function exportPlayingSong(
   folder: string,
   deleteAfter: boolean
 ) {
-  const summary = (await window.electron.ipcRenderer.invoke(
-    'exportSongsToDir',
-    folder,
-    deleteAfter,
-    toIpcCloneablePayload([song])
-  )) as { removedSetItemIds: string[]; removedPaths: string[] } | undefined
-  if (!deleteAfter || !summary) return
+  const summary = await exportTracksToFolder(folder, deleteAfter, [song])
+  if (!summary) return
   const { removedSetItemIds, removedPaths } = summary
-  if (!removedSetItemIds?.length && !removedPaths?.length) return
+  if (!deleteAfter || (!removedSetItemIds?.length && !removedPaths?.length)) {
+    await showFolderExportSummary(summary)
+    return
+  }
   const removed = (item: ISongInfo) =>
     removedSetItemIds?.length
       ? !!item.setItemId && removedSetItemIds.includes(item.setItemId)
@@ -65,4 +63,5 @@ export async function exportPlayingSong(
       : { listUUID, paths: removedPaths }
   )
   emitter.emit('playlistContentChanged', { uuids: [listUUID] })
+  await showFolderExportSummary(summary)
 }

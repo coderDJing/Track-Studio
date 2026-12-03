@@ -1,6 +1,7 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import confirm from '@renderer/components/confirmDialog'
 import exportDialog from '@renderer/components/exportDialog'
+import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import openConvertDialog from '@renderer/components/audioConvertDialog'
 import selectSongListDialog from '@renderer/components/selectSongListDialog'
 import { createMusicSearchMenuItems } from '@renderer/utils/musicSearch'
@@ -234,14 +235,9 @@ export async function handleIcloudSongMenuChoice(params: {
     if (exportResult === 'cancel') return
     const prepared = await prepareSelected(songs, params.onLocalized)
     if (!prepared) return
-    await runAction(async () => {
-      await window.electron.ipcRenderer.invoke(
-        'exportSongsToDir',
-        exportResult.folderPathVal,
-        false,
-        JSON.parse(JSON.stringify(prepared))
-      )
-    })
+    await showFolderExportSummary(
+      await exportTracksToFolder(exportResult.folderPathVal, false, prepared)
+    )
     return
   }
 

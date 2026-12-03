@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { randomUUID } from 'node:crypto'
 import path = require('path')
 import fs = require('fs-extra')
 import store from '../store'
@@ -24,7 +25,11 @@ import {
 } from '../recycleBinService'
 import { findSongListRoot, transferTrackCaches } from '../services/cacheMaintenance'
 import { replaceMixtapeFilePath } from '../mixtapeDb'
-import { removeSetItemsByIds, updateSetItemFilePathReferences } from '../setListDb'
+import {
+  findSetItemsByFilePath,
+  removeSetItemsByIds,
+  updateSetItemFilePathReferences
+} from '../setListDb'
 import { rememberCuratedArtistsForAddedTracks } from '../curatedArtistLibrary'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
 import { remapTrackVersionFile } from '../services/trackVersions'
@@ -47,6 +52,12 @@ import { stampPlaylistSongsAddedAt } from '../services/playlistAddedAt'
 import { scheduleCuratedLibrarySyncIfUnderCurated } from '../cloudSyncScheduler'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import { writeSetFolderPlaylists } from '../services/setFolderPlaylists'
+import {
+  copyTrackForFolderExport,
+  createFolderForPlaylistExport,
+  readFolderExportDestination
+} from '../services/folderExportTargets'
+import type { FolderExportOptions, FolderExportSummary } from '../../shared/folderExport'
 
 type MoveSongsToDirOptions = {
   mode?: 'copy' | 'move'
@@ -61,21 +72,17 @@ type ExportSongInput = {
   artist?: unknown
 }
 
-type ExportSongsToDirOptions = {
-  fileNameStyle?: 'original' | 'setOrder'
-  generateM3u8?: boolean
+type PreparedExportTrack = {
+  sourcePath: string
+  targetPath: string
+  setItemId?: string
+  exportedPath?: string
 }
 
-type ExportTaskResult = {
-  exportedPaths: string[]
-  removedPaths: string[]
-  removedSetItemIds: string[]
-}
-
-type ExportSongsSummary = {
-  exportedPaths: string[]
-  removedPaths: string[]
-  removedSetItemIds: string[]
+type SourceRemoval = {
+  removedPath?: string
+  setItemIds: string[]
+  libraryUpdateFailed: boolean
 }
 
 type ErrorSample = {
@@ -99,16 +106,8 @@ const listExistingFileNameKeys = async (
   folderPath: string,
   caseInsensitive: boolean
 ): Promise<Set<string>> => {
-  const usedKeys = new Set<string>()
-  try {
-    const entries = await fs.readdir(folderPath)
-    for (const name of entries) {
-      usedKeys.add(caseInsensitive ? name.toLowerCase() : name)
-    }
-  } catch {
-    // Destination may not exist yet; the copy helper will create it.
-  }
-  return usedKeys
+  const names = await fs.readdir(folderPath)
+  return new Set(caseInsensitive ? names.map((name) => name.toLowerCase()) : names)
 }
 
 const resolveExportFileName = (
@@ -135,111 +134,189 @@ const resolveExportFileName = (
   )
 }
 
-const createExportTaskResult = (
-  exportedPaths: string[],
-  removedPaths: string[] = [],
-  removedSetItemIds: string[] = []
-): ExportTaskResult => ({
-  exportedPaths,
-  removedPaths,
-  removedSetItemIds
+async function removeSourceAfterExport(
+  sourcePath: string,
+  itemIds: string[],
+  originalPlaylistPath: string | null
+): Promise<SourceRemoval> {
+  const chosenIds = new Set(itemIds)
+  const references = itemIds.length > 0 ? findSetItemsByFilePath(sourcePath) : []
+  const itemsToRemove = references.filter((item) => chosenIds.has(item.id)).map((item) => item.id)
+  if (chosenIds.size > 0 && itemsToRemove.length !== chosenIds.size) {
+    throw new Error('The SET items changed during export')
+  }
+  const hasOtherReferences =
+    itemIds.length === 0 || references.some((item) => !chosenIds.has(item.id))
+  let protectedSource = false
+  let fileRemoved = true
+  if (hasOtherReferences) {
+    const protection = await protectSetReferencedFilesForDeletion([sourcePath])
+    const protectedFile = protection.protectedFiles[0]
+    if (protectedFile && !protectedFile.success) {
+      throw new Error(protectedFile.error || 'Could not protect tracks used by a SET')
+    }
+    protectedSource = Boolean(protectedFile)
+    if (protectedFile?.movedTo === sourcePath) fileRemoved = false
+  }
+  if (!protectedSource) {
+    const result = await moveFileToRecycleBin(sourcePath, {
+      originalPlaylistPath,
+      sourceType: 'export_after_delete'
+    })
+    if (result.status !== 'moved') {
+      throw new Error(
+        result.error || `Could not move the source to the recycle bin: ${result.status}`
+      )
+    }
+  }
+
+  const libraryUpdateFailed =
+    itemsToRemove.length > 0 && removeSetItemsByIds(itemsToRemove) !== itemsToRemove.length
+  return {
+    removedPath: fileRemoved ? sourcePath : undefined,
+    setItemIds: libraryUpdateFailed ? [] : itemsToRemove,
+    libraryUpdateFailed
+  }
+}
+
+const newFolderExportSummary = (skipped = 0): FolderExportSummary => ({
+  total: skipped,
+  failed: 0,
+  skipped,
+  errorMessages: [],
+  exportedPaths: [],
+  removedPaths: [],
+  removedSetItemIds: []
 })
 
-const collectExportSummary = (results: Array<ExportTaskResult | Error>): ExportSongsSummary => {
-  const summary: ExportSongsSummary = {
-    exportedPaths: [],
-    removedPaths: [],
-    removedSetItemIds: []
-  }
-  for (const result of results) {
-    if (result instanceof Error) continue
-    summary.exportedPaths.push(...result.exportedPaths)
-    summary.removedPaths.push(...result.removedPaths)
-    summary.removedSetItemIds.push(...result.removedSetItemIds)
-  }
-  summary.exportedPaths = Array.from(new Set(summary.exportedPaths))
-  summary.removedPaths = Array.from(new Set(summary.removedPaths))
-  summary.removedSetItemIds = Array.from(new Set(summary.removedSetItemIds))
-  return summary
-}
-
-const moveSourceToRecycleBinAfterExport = async (
-  sourcePath: string,
-  originalPlaylistPath: string | null
-): Promise<void> => {
-  const result = await moveFileToRecycleBin(sourcePath, {
-    originalPlaylistPath,
-    sourceType: 'export_after_delete'
-  })
-  if (result.status !== 'moved') {
-    throw new Error(result.error || `move to recycle bin ${result.status}`)
-  }
-}
-
-const removeSourceAfterExport = async (
-  sourcePath: string,
+async function runFolderExport(
+  tracks: PreparedExportTrack[],
   options: {
+    deleteSource: boolean
     originalPlaylistPath?: string | null
-    setItemIds?: string[]
-  } = {}
-): Promise<{ removedPaths: string[]; removedSetItemIds: string[] }> => {
-  const setItemIds = Array.isArray(options.setItemIds)
-    ? Array.from(new Set(options.setItemIds.map(normalizeNonEmptyString).filter(Boolean)))
-    : []
-  if (setItemIds.length > 0) {
-    await moveSourceToRecycleBinAfterExport(sourcePath, options.originalPlaylistPath ?? null)
-    removeSetItemsByIds(setItemIds)
-    return { removedPaths: [sourcePath], removedSetItemIds: setItemIds }
+    skipped?: number
+    context: 'exportSongs' | 'exportSongList'
+  }
+): Promise<FolderExportSummary> {
+  const summary = newFolderExportSummary(options.skipped)
+  if (!tracks.length) return summary
+
+  const tasks: Array<() => Promise<SourceRemoval | null>> = []
+  const copyTrack = async (track: PreparedExportTrack) => {
+    track.exportedPath ??= await copyTrackForFolderExport(track.sourcePath, track.targetPath)
   }
 
-  const setProtection = await protectSetReferencedFilesForDeletion([sourcePath])
-  const protectedFile = setProtection.protectedFiles[0]
-  if (protectedFile) {
-    if (!protectedFile.success) {
-      throw new Error(protectedFile.error || 'move to set custody failed')
+  if (options.deleteSource) {
+    const sourceGroups = new Map<string, PreparedExportTrack[]>()
+    for (const track of tracks) {
+      const key = normalizeFilePathForComparison(
+        path.resolve(track.sourcePath),
+        process.platform === 'win32'
+      )
+      const group = sourceGroups.get(key)
+      if (group) group.push(track)
+      else sourceGroups.set(key, [track])
     }
-    return { removedPaths: [sourcePath], removedSetItemIds: [] }
+    for (const group of sourceGroups.values()) {
+      tasks.push(async () => {
+        for (const track of group) await copyTrack(track)
+        return await removeSourceAfterExport(
+          group[0].sourcePath,
+          group.flatMap((track) => (track.setItemId ? [track.setItemId] : [])),
+          options.originalPlaylistPath ?? null
+        )
+      })
+    }
+  } else {
+    for (const track of tracks) {
+      tasks.push(async () => {
+        await copyTrack(track)
+        return null
+      })
+    }
   }
 
-  await moveSourceToRecycleBinAfterExport(sourcePath, options.originalPlaylistPath ?? null)
-  return { removedPaths: [sourcePath], removedSetItemIds: [] }
-}
-
-const copySourceForExport = async (sourcePath: string, targetPath: string): Promise<string> => {
-  return await moveOrCopyItemWithCheckIsExist(sourcePath, targetPath, false)
-}
-
-const exportThenRemoveSource = async (
-  sourcePath: string,
-  targetPaths: string[],
-  options: {
-    originalPlaylistPath?: string | null
-    setItemIds?: string[]
-  } = {}
-): Promise<ExportTaskResult> => {
-  const exportedPaths: string[] = []
-  for (const targetPath of targetPaths) {
-    exportedPaths.push(await copySourceForExport(sourcePath, targetPath))
+  const batchId = options.context + '_' + randomUUID()
+  const targetWindow = mainWindow.instance
+  const sendProgress = (now: number, total: number, isInitial = false) => {
+    if (targetWindow && !targetWindow.isDestroyed() && !targetWindow.webContents.isDestroyed()) {
+      targetWindow.webContents.send('progressSet', {
+        id: batchId,
+        titleKey: 'tracks.copyingTracks',
+        now,
+        total,
+        isInitial
+      })
+    }
   }
-  const removed = await removeSourceAfterExport(sourcePath, options)
-  return createExportTaskResult(exportedPaths, removed.removedPaths, removed.removedSetItemIds)
+
+  sendProgress(0, tasks.length, true)
+  try {
+    const batch = await runWithConcurrency(tasks, {
+      concurrency: 16,
+      onProgress: sendProgress,
+      stopOnENOSPC: true,
+      onInterrupted: async (payload) => {
+        try {
+          const decision = await waitForUserDecision(
+            targetWindow ?? null,
+            batchId,
+            options.context,
+            payload
+          )
+          if (decision === 'cancel') summary.cancelled = true
+          return decision
+        } catch (error) {
+          summary.cancelled = true
+          log.error('[folderExport] Could not show the interrupted export', error)
+          return 'cancel'
+        }
+      }
+    })
+    summary.total += tasks.length
+    summary.failed = batch.failed
+    summary.skipped += batch.skipped
+    summary.errorMessages = batch.results
+      .filter((result): result is Error => result instanceof Error)
+      .slice(0, 3)
+      .map((error) => error.message)
+    summary.exportedPaths = tracks.flatMap((track) =>
+      track.exportedPath ? [track.exportedPath] : []
+    )
+    for (const result of batch.results) {
+      if (!result || result instanceof Error) continue
+      if (result.removedPath) summary.removedPaths.push(result.removedPath)
+      summary.removedSetItemIds.push(...result.setItemIds)
+      if (result.libraryUpdateFailed) summary.libraryUpdateFailed = true
+    }
+    if (summary.removedPaths.length) {
+      try {
+        invalidatePlaylistViewSnapshotsByPaths(summary.removedPaths)
+        markGlobalSongSearchDirty(options.context)
+        scheduleCuratedLibrarySyncIfUnderCurated(summary.removedPaths)
+        await compactSongListTrackNumbersByFilePaths(summary.removedPaths)
+      } catch (error) {
+        summary.libraryUpdateFailed = true
+        log.error('[folderExport] Could not refresh removed tracks', error)
+      }
+    }
+    return summary
+  } finally {
+    sendProgress(tasks.length, tasks.length)
+  }
 }
 
-async function findUniqueFolder(inputFolderPath: string) {
-  const parts = path.parse(inputFolderPath)
-  const dirPath = parts.dir
-  const folderName = parts.name
-  const baseCheckPath = path.join(dirPath, folderName)
-  if (await fs.pathExists(baseCheckPath)) {
-    let count = 1
-    let newFolderPath
-    do {
-      newFolderPath = path.join(dirPath, `${folderName}(${count})`)
-      count++
-    } while (await fs.pathExists(newFolderPath))
-    return newFolderPath
+let folderExportRunning = false
+
+async function withExclusiveFolderExport<T>(action: () => Promise<T>): Promise<T> {
+  if (folderExportRunning) throw new Error('A folder export is already running')
+  folderExportRunning = true
+  try {
+    assertLibraryMergeMutationAllowed()
+    return await action()
+  } finally {
+    folderExportRunning = false
   }
-  return inputFolderPath
 }
 
 export function registerExportHandlers() {
@@ -264,254 +341,83 @@ export function registerExportHandlers() {
 
   ipcMain.handle(
     'exportSongListToDir',
-    async (_e, folderPathVal, deleteSongsAfterExport, dirPath) => {
-      assertLibraryMergeMutationAllowed()
-      const { absPath: scanPath } = resolveLibraryPath(dirPath)
-      const songFileUrls = await collectFilesWithExtensions(scanPath, store.settingConfig.audioExt)
-      const folderName = path.basename(scanPath)
-      const targetPath = await findUniqueFolder(path.join(folderPathVal, folderName))
-      await fs.ensureDir(targetPath)
-      const originalPlaylistPath = normalizeRendererPlaylistPath(dirPath)
-      const tasks: Array<() => Promise<ExportTaskResult>> = []
-      for (const item of songFileUrls) {
-        const fileName = path.basename(item)
-        if (fileName) {
-          const dest = path.join(targetPath, fileName)
-          tasks.push(() =>
-            deleteSongsAfterExport
-              ? exportThenRemoveSource(item, [dest], { originalPlaylistPath })
-              : copySourceForExport(item, dest).then((exportedPath) =>
-                  createExportTaskResult([exportedPath])
-                )
-          )
-        }
-      }
-      const batchId = `exportSongList_${Date.now()}`
-      if (mainWindow.instance) {
-        mainWindow.instance.webContents.send('progressSet', {
-          id: batchId,
-          titleKey: 'tracks.copyingTracks',
-          now: 0,
-          total: tasks.length,
-          isInitial: true
+    async (_e, folderPathVal, deleteSongsAfterExport, dirPath: string) =>
+      await withExclusiveFolderExport(async () => {
+        const folder = await readFolderExportDestination(folderPathVal)
+        const { absPath: scanPath } = resolveLibraryPath(dirPath)
+        const files = await collectFilesWithExtensions(scanPath, store.settingConfig.audioExt, {
+          throwOnError: true
         })
-      }
-      const { success, failed, hasENOSPC, skipped, results } = await runWithConcurrency(tasks, {
-        concurrency: 16,
-        onProgress: (done, total) => {
-          if (mainWindow.instance) {
-            mainWindow.instance.webContents.send('progressSet', {
-              id: batchId,
-              titleKey: 'tracks.copyingTracks',
-              now: done,
-              total
-            })
+        if (!files.length) return newFolderExportSummary()
+
+        const target = await createFolderForPlaylistExport(folder, path.basename(scanPath))
+        return await runFolderExport(
+          files.map((sourcePath) => ({
+            sourcePath,
+            targetPath: path.join(target, path.basename(sourcePath))
+          })),
+          {
+            deleteSource: deleteSongsAfterExport === true,
+            originalPlaylistPath: normalizeRendererPlaylistPath(dirPath),
+            context: 'exportSongList'
           }
-        },
-        stopOnENOSPC: true,
-        onInterrupted: async (payload) =>
-          waitForUserDecision(mainWindow.instance ?? null, batchId, 'exportSongList', payload)
+        )
       })
-      if (hasENOSPC && mainWindow.instance) {
-        mainWindow.instance.webContents.send('file-batch-summary', {
-          context: 'exportSongList',
-          total: tasks.length,
-          success,
-          failed,
-          hasENOSPC,
-          skipped,
-          errorSamples: results
-            .map((r, i) => toErrorSample(r, i))
-            .filter(Boolean)
-            .slice(0, 3)
-        })
-      }
-      if (mainWindow.instance) {
-        mainWindow.instance.webContents.send('progressSet', {
-          id: batchId,
-          titleKey: 'tracks.copyingTracks',
-          now: tasks.length,
-          total: tasks.length
-        })
-      }
-      if (
-        deleteSongsAfterExport &&
-        success > 0 &&
-        isSupportedPlaylistTrackNumberListRoot(scanPath)
-      ) {
-        await compactSongListTrackNumbers(scanPath)
-        markGlobalSongSearchDirty('exportSongListToDir')
-      }
-      const summary = collectExportSummary(results)
-      if (failed > 0) {
-        throw new Error('exportSongListToDir failed')
-      }
-      return summary
-    }
   )
 
   ipcMain.handle(
     'exportSongsToDir',
-    async (_e, folderPathVal, deleteSongsAfterExport, songs, options?: ExportSongsToDirOptions) => {
-      assertLibraryMergeMutationAllowed()
-      const songItems: ExportSongInput[] = Array.isArray(songs) ? songs : []
-      const fileNameStyle = options?.fileNameStyle === 'setOrder' ? 'setOrder' : 'original'
-      const generateM3u8 = options?.generateM3u8 === true
-      const caseInsensitive = generateM3u8 || process.platform === 'win32'
-      const usedKeys =
-        fileNameStyle === 'setOrder' || generateM3u8
-          ? await listExistingFileNameKeys(String(folderPathVal || ''), caseInsensitive)
-          : new Set<string>()
-      const validItems = songItems.filter((item) => {
-        const sourcePath = normalizeNonEmptyString(item?.filePath)
-        return Boolean(sourcePath && path.basename(sourcePath))
-      })
-      const prepared = validItems.map((item, index) => {
-        const sourcePath = normalizeNonEmptyString(item.filePath)
-        let fileName = resolveExportFileName(
-          item,
-          sourcePath,
-          index + 1,
-          validItems.length,
-          fileNameStyle,
-          usedKeys,
-          caseInsensitive
+    async (_e, folderPathVal, deleteSongsAfterExport, songs, options?: FolderExportOptions) =>
+      await withExclusiveFolderExport(async () => {
+        const folder = await readFolderExportDestination(folderPathVal)
+        const items: ExportSongInput[] = Array.isArray(songs) ? songs : []
+        const fileNameStyle = options?.fileNameStyle === 'setOrder' ? 'setOrder' : 'original'
+        const generateM3u8 = options?.generateM3u8 === true
+        const caseInsensitive = generateM3u8 || process.platform === 'win32'
+        const usedKeys =
+          fileNameStyle === 'setOrder' || generateM3u8
+            ? await listExistingFileNameKeys(folder, caseInsensitive)
+            : new Set<string>()
+        const validItems = items.filter(
+          (item): item is ExportSongInput & { filePath: string } =>
+            typeof item?.filePath === 'string' &&
+            path.isAbsolute(item.filePath) &&
+            Boolean(path.basename(item.filePath))
         )
-        if (generateM3u8 && fileNameStyle === 'original') {
-          fileName = allocateUniqueFileName(fileName, usedKeys, { caseInsensitive })
+        const prepared = validItems.map((item, index) => {
+          let fileName = resolveExportFileName(
+            item,
+            item.filePath,
+            index + 1,
+            validItems.length,
+            fileNameStyle,
+            usedKeys,
+            caseInsensitive
+          )
+          if (generateM3u8 && fileNameStyle === 'original') {
+            fileName = allocateUniqueFileName(fileName, usedKeys, { caseInsensitive })
+          }
+          return {
+            sourcePath: item.filePath,
+            targetPath: path.join(folder, fileName),
+            setItemId: normalizeNonEmptyString(item.setItemId)
+          }
+        })
+        const summary = await runFolderExport(prepared, {
+          deleteSource: deleteSongsAfterExport === true,
+          skipped: items.length - validItems.length,
+          context: 'exportSongs'
+        })
+        if (generateM3u8 && !summary.failed && !summary.skipped && summary.exportedPaths.length) {
+          try {
+            await writeSetFolderPlaylists(folder, summary.exportedPaths)
+          } catch (error) {
+            log.error('[exportSongsToDir] 歌单文件写入失败', error)
+            summary.playlistWriteFailed = true
+          }
         }
-        return {
-          sourcePath,
-          targetPath: path.join(folderPathVal, fileName),
-          setItemId: normalizeNonEmptyString(item?.setItemId),
-          exportedPath: ''
-        }
+        return summary
       })
-      const copyPreparedItem = async (item: (typeof prepared)[number]): Promise<string> => {
-        if (!item.exportedPath) {
-          item.exportedPath = await copySourceForExport(item.sourcePath, item.targetPath)
-        }
-        return item.exportedPath
-      }
-      const tasks: Array<() => Promise<ExportTaskResult>> = []
-      if (deleteSongsAfterExport) {
-        const groups = new Map<
-          string,
-          {
-            sourcePath: string
-            items: typeof prepared
-            setItemIds: string[]
-          }
-        >()
-        for (const item of prepared) {
-          const key = normalizeFilePathForComparison(
-            path.resolve(item.sourcePath),
-            process.platform === 'win32'
-          )
-          const group = groups.get(key) || {
-            sourcePath: item.sourcePath,
-            items: [],
-            setItemIds: []
-          }
-          group.items.push(item)
-          if (item.setItemId) group.setItemIds.push(item.setItemId)
-          groups.set(key, group)
-        }
-        for (const group of groups.values()) {
-          tasks.push(async () => {
-            const exportedPaths: string[] = []
-            for (const item of group.items) {
-              exportedPaths.push(await copyPreparedItem(item))
-            }
-            const removed = await removeSourceAfterExport(group.sourcePath, {
-              setItemIds: group.setItemIds
-            })
-            return createExportTaskResult(
-              exportedPaths,
-              removed.removedPaths,
-              removed.removedSetItemIds
-            )
-          })
-        }
-      } else {
-        for (const item of prepared) {
-          tasks.push(() =>
-            copyPreparedItem(item).then((exportedPath) => createExportTaskResult([exportedPath]))
-          )
-        }
-      }
-      const batchId = `exportSongs_${Date.now()}`
-      if (mainWindow.instance) {
-        mainWindow.instance.webContents.send('progressSet', {
-          id: batchId,
-          titleKey: 'tracks.copyingTracks',
-          now: 0,
-          total: tasks.length,
-          isInitial: true
-        })
-      }
-      const { success, failed, hasENOSPC, skipped, results } = await runWithConcurrency(tasks, {
-        concurrency: 16,
-        onProgress: (done, total) => {
-          if (mainWindow.instance) {
-            mainWindow.instance.webContents.send('progressSet', {
-              id: batchId,
-              titleKey: 'tracks.copyingTracks',
-              now: done,
-              total
-            })
-          }
-        },
-        stopOnENOSPC: true,
-        onInterrupted: async (payload) =>
-          waitForUserDecision(mainWindow.instance ?? null, batchId, 'exportSongs', payload)
-      })
-      if (hasENOSPC && mainWindow.instance) {
-        mainWindow.instance.webContents.send('file-batch-summary', {
-          context: 'exportSongs',
-          total: tasks.length,
-          success,
-          failed,
-          hasENOSPC,
-          skipped,
-          errorSamples: results
-            .map((r, i) => toErrorSample(r, i))
-            .filter(Boolean)
-            .slice(0, 3)
-        })
-      }
-      if (mainWindow.instance) {
-        mainWindow.instance.webContents.send('progressSet', {
-          id: batchId,
-          titleKey: 'tracks.copyingTracks',
-          now: tasks.length,
-          total: tasks.length
-        })
-      }
-      const summary = collectExportSummary(results)
-      if (deleteSongsAfterExport && success > 0) {
-        const compactResult = await compactSongListTrackNumbersByFilePaths(summary.removedPaths)
-        if (compactResult.roots > 0) {
-          markGlobalSongSearchDirty('exportSongsToDir')
-        }
-        scheduleCuratedLibrarySyncIfUnderCurated(summary.removedPaths)
-      }
-      if (failed > 0) {
-        throw new Error('exportSongsToDir failed')
-      }
-      if (generateM3u8 && skipped === 0 && prepared.length > 0) {
-        try {
-          await writeSetFolderPlaylists(
-            folderPathVal,
-            prepared.map((item) => item.exportedPath)
-          )
-        } catch (error) {
-          log.error('[exportSongsToDir] 歌单文件写入失败', error)
-          return { ...summary, playlistWriteFailed: true }
-        }
-      }
-      return summary
-    }
   )
 
   ipcMain.handle('moveSongsToDir', async (_e, srcs, dest, options: MoveSongsToDirOptions = {}) => {

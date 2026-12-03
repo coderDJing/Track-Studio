@@ -97,8 +97,9 @@ export function registerFilesystemHandlers() {
     return resolveDefaultDatabaseParentDir()
   })
 
-  ipcMain.handle('check-path-exists', async (_event, pathToCheck: string) => {
+  ipcMain.handle('check-path-exists', async (_event, pathToCheck: string, kind?: 'directory') => {
     try {
+      if (kind === 'directory') return (await fs.stat(pathToCheck)).isDirectory()
       return await fs.pathExists(pathToCheck)
     } catch {
       return false
