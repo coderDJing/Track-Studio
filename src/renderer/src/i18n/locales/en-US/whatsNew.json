@@ -1,6 +1,7 @@
 {
   "whatsNew": {
     "title": "Track Studio Release Notes",
+    "minimize": "Minimize window",
     "subtitle": "Published: {date}",
     "ok": "Got it",
     "empty": "No release information available yet",

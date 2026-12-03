@@ -319,6 +319,7 @@
       "sourceCleanupFailed": "Now using the new location"
     },
     "moveHint": {
+      "actionFailed": "Could not complete the action. Try again.",
       "prompt": "The previous move did not finish. Continue resumes the copy; abort removes the incomplete new folder and keeps the old location.",
       "abortOnly": "The old music library is no longer accessible. Abort will clean up the incomplete new folder, then you can choose a music library again.",
       "locked": "Do not close Track Studio while moving. If interrupted, the next launch can continue or abort.",

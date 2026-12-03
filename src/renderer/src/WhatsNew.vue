@@ -7,21 +7,14 @@ import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { formatWindowTitle } from '@renderer/utils/windowTitle'
 import { renderMarkdownToHtml } from '@renderer/utils/releaseNotesMarkdown'
+import type { WhatsNewReleasePayload } from 'src/main/window/whatsNewWindow'
 const chromeMinimize = chromeMinimizeAsset
 const logo = logoAsset
 
-type ReleasePayload = {
-  title: string
-  tagName: string
-  body: string
-  publishedAt: string
-  htmlUrl: string
-  currentVersion: string
-}
+const props = defineProps<{ release: WhatsNewReleasePayload | null | undefined }>()
 
 const runtime = useRuntimeStore()
 const loading = ref(true)
-const release = ref<ReleasePayload | null>(null)
 const bodyHtml = ref('')
 const whatsNewWindowTitle = computed(() => formatWindowTitle(t('whatsNew.title')))
 const overlayOptions = {
@@ -48,26 +41,38 @@ const acknowledge = () => {
   window.electron.ipcRenderer.send('whatsNew-acknowledge')
 }
 
-window.electron.ipcRenderer.on('whatsNew-data', async (_event, payload: ReleasePayload) => {
-  release.value = payload
-  const rawBody = typeof payload?.body === 'string' ? payload.body : ''
-  try {
-    bodyHtml.value = rawBody ? await renderMarkdownToHtml(rawBody) : ''
-  } catch {
-    bodyHtml.value = ''
-  }
-  loading.value = false
-})
+watch(
+  () => props.release,
+  async (payload, _previous, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+    loading.value = true
+    if (payload === undefined) return
+    const rawBody = typeof payload?.body === 'string' ? payload.body : ''
+    const html = rawBody
+      ? await renderMarkdownToHtml(rawBody).catch((error: unknown) => {
+          console.error('[whats-new] could not render release notes', error)
+          return ''
+        })
+      : ''
+    if (!current) return
+    bodyHtml.value = html
+    loading.value = false
+  },
+  { immediate: true }
+)
 
 const releaseTitle = computed(() => {
-  const title = release.value?.title?.trim()
+  const title = props.release?.title?.trim()
   if (title) return title
-  const tag = release.value?.tagName?.trim()
+  const tag = props.release?.tagName?.trim()
   return tag || ''
 })
 
 const publishedText = computed(() => {
-  const publishedAt = release.value?.publishedAt
+  const publishedAt = props.release?.publishedAt
   if (!publishedAt) return ''
   try {
     const dt = new Date(publishedAt)
@@ -97,14 +102,24 @@ watch(
       <div class="title">{{ whatsNewWindowTitle }}</div>
       <div class="toolbar">
         <div v-if="runtime.setting.platform !== 'darwin'" class="logo-area">
-          <img :src="logo" style="width: 20px" :draggable="false" class="theme-icon" />
+          <img :src="logo" alt="" style="width: 20px" :draggable="false" class="theme-icon" />
         </div>
         <div class="drag-zone canDrag"></div>
         <div v-if="runtime.setting.platform !== 'darwin'" class="toolbar-actions">
-          <div class="toolbar-button" @click="toggleMinimize">
-            <img :src="chromeMinimize" :draggable="false" />
-          </div>
-          <div class="toolbar-button close-button" @click="toggleClose">
+          <button
+            type="button"
+            class="toolbar-button canNotDrag"
+            :aria-label="t('whatsNew.minimize')"
+            @click="toggleMinimize"
+          >
+            <img :src="chromeMinimize" alt="" :draggable="false" />
+          </button>
+          <button
+            type="button"
+            class="toolbar-button close-button canNotDrag"
+            :aria-label="t('common.close')"
+            @click="toggleClose"
+          >
             <svg
               width="15"
               height="15"
@@ -118,14 +133,14 @@ watch(
                 d="M7.116 8l-4.558 4.558.884.884L8 8.884l4.558 4.558.884-.884L8.884 8l4.558-4.558-.884-.884L8 7.116 3.442 2.558l-.884.884L7.116 8z"
               />
             </svg>
-          </div>
+          </button>
         </div>
       </div>
     </div>
     <div class="content-wrapper">
       <template v-if="loading">
-        <div class="content-empty">
-          <div class="loading"></div>
+        <div class="content-empty" role="status" :aria-label="t('common.loading')">
+          <div class="loading" aria-hidden="true"></div>
         </div>
       </template>
       <template v-else-if="!release">
@@ -134,20 +149,21 @@ watch(
         </div>
       </template>
       <template v-else>
-        <div class="info-block">
-          <div class="version">{{ releaseTitle }}</div>
-          <div v-if="publishedText" class="published">
-            {{ t('whatsNew.subtitle', { date: publishedText }) }}
-          </div>
-        </div>
         <OverlayScrollbarsComponent
           class="body-scroll"
           :options="overlayOptions"
           element="div"
-          style="height: 100%; width: 100%"
+          tabindex="0"
+          :aria-label="t('whatsNew.title')"
           defer
         >
           <div class="body-text">
+            <div class="info-block">
+              <div v-if="releaseTitle" class="version">{{ releaseTitle }}</div>
+              <div v-if="publishedText" class="published">
+                {{ t('whatsNew.subtitle', { date: publishedText }) }}
+              </div>
+            </div>
             <!-- eslint-disable-next-line vue/no-v-html -->
             <div v-if="bodyHtml" class="markdown-body" v-html="bodyHtml"></div>
             <div v-else class="empty-text">{{ t('whatsNew.noChangelog') }}</div>
@@ -156,7 +172,9 @@ watch(
       </template>
     </div>
     <div v-if="!loading && release" class="footer">
-      <div class="button action-button" @click="acknowledge">{{ t('whatsNew.ok') }}</div>
+      <button type="button" class="button button--primary action-button" @click="acknowledge">
+        {{ t('whatsNew.ok') }}
+      </button>
     </div>
   </div>
 </template>
@@ -240,6 +258,10 @@ watch(
 
 .toolbar-button {
   width: 47px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -284,6 +306,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-wrap: anywhere;
 }
 
 .body-scroll {
@@ -292,22 +315,9 @@ watch(
   width: 100%;
 }
 
-.body-text {
-  padding: 16px;
-  font-size: 14px;
-  line-height: 1.6;
-  min-height: 100%;
-  box-sizing: border-box;
-}
-
 .version {
   font-size: 20px;
   font-weight: 600;
-}
-
-.tag {
-  font-size: 14px;
-  color: var(--text-secondary, var(--border));
 }
 
 .published {
@@ -322,29 +332,30 @@ watch(
   border: 5px solid var(--text);
   border-top-color: transparent;
   border-radius: 100%;
-  animation: circle infinite 0.75s linear;
   margin: auto;
 }
 
 .empty-text {
   margin: auto;
   font-size: 14px;
-  color: var(--text-secondary, var(--border));
+  color: var(--text-weak);
 }
 
 .body-text {
-  flex: 1;
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 16px;
+  gap: 12px;
+  padding-bottom: 8px;
+  min-height: 100%;
+  box-sizing: border-box;
+  user-select: text;
   font-size: 14px;
   line-height: 1.6;
 
   .empty-text {
     margin: auto;
     font-size: 14px;
-    color: var(--text-secondary, var(--border));
+    color: var(--text-weak);
     text-align: center;
   }
 
@@ -390,6 +401,17 @@ watch(
       overflow: auto;
     }
 
+    img {
+      max-width: 100%;
+      height: auto;
+    }
+
+    table {
+      display: block;
+      max-width: 100%;
+      overflow-x: auto;
+    }
+
     a {
       color: var(--whats-new-link);
       text-decoration: none;
@@ -413,6 +435,19 @@ watch(
 .action-button {
   width: 110px;
   text-align: center;
+}
+
+.body-scroll:focus-visible,
+.toolbar-button:focus-visible,
+.action-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading {
+    animation: circle infinite 0.75s linear;
+  }
 }
 
 @keyframes circle {

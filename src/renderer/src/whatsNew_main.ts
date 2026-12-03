@@ -1,4 +1,4 @@
-import { createApp, watch } from 'vue'
+import { createApp, h, shallowRef, watch } from 'vue'
 import { createPinia } from 'pinia'
 import App from './WhatsNew.vue'
 import './styles/main.scss'
@@ -6,9 +6,15 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { i18n } from '@renderer/i18n'
 import 'overlayscrollbars/overlayscrollbars.css'
 import { installConsoleLogBridge } from '@renderer/utils/installConsoleLogBridge'
+import { applyAccentColor } from '@renderer/utils/accentColor'
+import type { WhatsNewReleasePayload } from 'src/main/window/whatsNewWindow'
 
 const pinia = createPinia()
-const app = createApp(App)
+const release = shallowRef<WhatsNewReleasePayload | null>()
+window.electron.ipcRenderer.on('whatsNew-data', (_event, payload) => {
+  release.value = payload && typeof payload === 'object' ? payload : null
+})
+const app = createApp({ render: () => h(App, { release: release.value }) })
 
 installConsoleLogBridge('whats-new')
 
@@ -50,6 +56,7 @@ const initializeApp = async () => {
   }
   // 首次启动按设置（默认 system）或用户选择
   applyThemeClass(runtime.setting.themeMode || 'system', getSystemDark())
+  watch(() => runtime.setting.accentColor, applyAccentColor, { immediate: true })
   try {
     watch(
       () => runtime.setting.themeMode,

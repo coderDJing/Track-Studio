@@ -1,6 +1,7 @@
 {
   "whatsNew": {
     "title": "Track Studio 更新日志",
+    "minimize": "最小化窗口",
     "subtitle": "发布日期：{date}",
     "ok": "我知道了",
     "empty": "暂未获取到发布信息",

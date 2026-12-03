@@ -2,48 +2,31 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import type { LibraryRelocateProgress } from 'src/main/services/libraryRelocate/types'
 
-type RelocatePhase =
-  | 'prompt'
-  | 'abort-only'
-  | 'preparing'
-  | 'copying'
-  | 'renaming'
-  | 'verifying'
-  | 'switching'
-  | 'deleting-source'
-  | 'cleanup'
-  | 'completed'
-  | 'failed'
-  | 'source-cleanup-failed'
-
-type RelocateProgress = {
-  phase: RelocatePhase
-  copiedBytes: number
-  totalBytes: number
-  copiedFiles: number
-  totalFiles: number
-  currentPath: string
-  sameVolume: boolean
-  sourcePath: string
-  destPath: string
-  errorCode?: string
-  errorMessage?: string
-  leftoverSourcePath?: string
-  canCancel: boolean
+type RelocateAction = 'continue' | 'abort' | 'retry' | 'cancel' | 'enter-library' | 'get-state'
+type ActionFailure = {
+  code?: string
+  message?: string
 }
 
-const progress = ref<RelocateProgress | null>(null)
-const busy = ref(false)
+const progress = ref<LibraryRelocateProgress | null>(null)
+const action = ref<RelocateAction | null>(null)
+const actionFailure = ref<ActionFailure | null>(null)
+let progressRevision = 0
 
 const phase = computed(() => progress.value?.phase || 'preparing')
 const percent = computed(() => {
-  const total = progress.value?.totalBytes || 0
-  if (total <= 0) return 0
-  return Math.max(0, Math.min(100, Math.round(((progress.value?.copiedBytes || 0) / total) * 100)))
+  const state = progress.value
+  if (state?.phase !== 'copying') return undefined
+  const byBytes = state.totalBytes > 0
+  const total = byBytes ? state.totalBytes : state.totalFiles
+  if (total <= 0) return undefined
+  const copied = byBytes ? state.copiedBytes : state.copiedFiles
+  return Math.max(0, Math.min(100, Math.round((copied / total) * 100)))
 })
-const percentText = computed(() => `${percent.value}%`)
 const sizeText = computed(() => {
+  if (percent.value === undefined) return ''
   const copied = progress.value?.copiedBytes || 0
   const total = progress.value?.totalBytes || 0
   if (total <= 0) return ''
@@ -56,12 +39,20 @@ const phaseI18nKey = computed(() => {
   return phase.value
 })
 const phaseTitle = computed(() => t(`migration.movePhase.${phaseI18nKey.value}`))
-const errorText = computed(() => {
-  const code = progress.value?.errorCode
-  if (!code) return progress.value?.errorMessage || ''
+const formatError = (code?: string, message?: string) => {
+  if (!code) return message || ''
   const key = `migration.moveDialog.issues.${code}`
   const translated = t(key)
-  return translated === key ? progress.value?.errorMessage || '' : translated
+  return translated === key ? message || '' : translated
+}
+const errorText = computed(() =>
+  formatError(progress.value?.errorCode, progress.value?.errorMessage)
+)
+const actionErrorText = computed(() => {
+  const failure = actionFailure.value
+  return failure
+    ? formatError(failure.code, failure.message) || t('migration.moveHint.actionFailed')
+    : ''
 })
 const showProgressBar = computed(() =>
   [
@@ -94,28 +85,47 @@ const formatBytes = (value: number) => {
 }
 
 const applyProgress = (payload: unknown) => {
-  if (!payload || typeof payload !== 'object') return
-  progress.value = payload as RelocateProgress
+  if (payload && typeof payload !== 'object') return
+  const next = (payload || null) as LibraryRelocateProgress | null
+  if (progress.value?.phase !== next?.phase) actionFailure.value = null
+  progress.value = next
 }
 
-const invokeAction = async (channel: string) => {
-  if (busy.value) return
-  busy.value = true
+const loadState = async () => {
+  const revision = progressRevision
+  const state: { progress: LibraryRelocateProgress | null } =
+    await window.electron.ipcRenderer.invoke('library-relocate:get-state')
+  if (revision === progressRevision) applyProgress(state.progress)
+}
+
+const invokeAction = async (next: RelocateAction) => {
+  if (action.value) return
+  action.value = next
+  actionFailure.value = null
   try {
-    await window.electron.ipcRenderer.invoke(channel)
+    if (next === 'get-state') {
+      await loadState()
+      return
+    }
+    const result: { success: boolean; code?: string; message?: string } =
+      await window.electron.ipcRenderer.invoke(`library-relocate:${next}`)
+    if (!result.success) actionFailure.value = result
+  } catch (error) {
+    console.error('[library-relocate] action failed', next, error)
+    if (next !== 'get-state' || !progress.value) actionFailure.value = {}
   } finally {
-    busy.value = false
+    action.value = null
   }
 }
 
 const handleProgress = (_event: unknown, payload: unknown) => {
+  progressRevision += 1
   applyProgress(payload)
 }
 
-onMounted(async () => {
+onMounted(() => {
   window.electron.ipcRenderer.on('library-relocate:progress', handleProgress)
-  const state = await window.electron.ipcRenderer.invoke('library-relocate:get-state')
-  if (state?.progress) applyProgress(state.progress)
+  void invokeAction('get-state')
 })
 
 onBeforeUnmount(() => {
@@ -124,42 +134,63 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relocate-root unselectable">
+  <div class="relocate-root">
     <div class="relocate-titlebar canDrag">
       <span class="title unselectable">{{ t('migration.moveDialog.title') }}</span>
     </div>
-    <div class="relocate-body">
-      <div class="relocate-status">{{ phaseTitle }}</div>
+    <main class="relocate-body" tabindex="0" :aria-label="t('migration.moveDialog.title')">
+      <div id="relocate-status" class="relocate-status" role="status">{{ phaseTitle }}</div>
 
       <div v-if="showPromptActions" class="relocate-hint">{{ t('migration.moveHint.prompt') }}</div>
       <div v-else-if="showAbortOnly" class="relocate-hint">
         {{ t('migration.moveHint.abortOnly') }}
       </div>
-      <div v-else class="relocate-hint">{{ t('migration.moveHint.locked') }}</div>
+      <div v-else-if="showProgressBar" class="relocate-hint">
+        {{ t('migration.moveHint.locked') }}
+      </div>
 
-      <div v-if="progress?.sourcePath" class="relocate-path">
+      <bubbleBoxTrigger
+        v-if="progress?.sourcePath"
+        class="relocate-path relocate-path-summary"
+        :title="progress.sourcePath"
+        :max-width="480"
+        only-when-overflow
+        tabindex="0"
+      >
         {{ t('migration.moveDialog.currentPath', { path: progress.sourcePath }) }}
-      </div>
-      <div v-if="progress?.destPath" class="relocate-path">
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        v-if="progress?.destPath"
+        class="relocate-path relocate-path-summary"
+        :title="progress.destPath"
+        :max-width="480"
+        only-when-overflow
+        tabindex="0"
+      >
         {{ t('migration.moveDialog.newPath', { path: progress.destPath }) }}
-      </div>
+      </bubbleBoxTrigger>
 
       <div
         v-if="showProgressBar"
         class="relocate-progress"
+        :class="{ 'relocate-progress--indeterminate': percent === undefined }"
         role="progressbar"
+        aria-labelledby="relocate-status"
         :aria-valuenow="percent"
         aria-valuemin="0"
         aria-valuemax="100"
       >
-        <div class="relocate-progress-fill" :style="{ width: `${percent}%` }" />
+        <div
+          class="relocate-progress-fill"
+          :style="percent === undefined ? undefined : { width: `${percent}%` }"
+        />
       </div>
-      <div v-if="showProgressBar" class="relocate-percent">
-        {{ percentText }}
+      <div v-if="percent !== undefined" class="relocate-percent">
+        {{ percent }}%
         <span v-if="sizeText"> · {{ sizeText }}</span>
       </div>
       <bubbleBoxTrigger
-        v-if="progress?.currentPath"
+        v-if="progress?.currentPath && phase === 'copying'"
         class="relocate-current"
         tag="div"
         :title="progress.currentPath"
@@ -168,46 +199,86 @@ onBeforeUnmount(() => {
         {{ progress.currentPath }}
       </bubbleBoxTrigger>
 
-      <div v-if="errorText" class="relocate-error">{{ errorText }}</div>
+      <div
+        v-if="errorText && (showFailedActions || showAbortOnly || showEnterLibrary)"
+        class="relocate-error"
+      >
+        {{ errorText }}
+      </div>
       <div v-if="progress?.leftoverSourcePath" class="relocate-path">
         {{ t('migration.moveHint.sourceCleanupFailed') }}
         {{ progress.leftoverSourcePath }}
       </div>
-
-      <div class="relocate-actions canNotDrag">
-        <div
-          v-if="showPromptActions"
-          class="button"
-          @click="invokeAction('library-relocate:continue')"
-        >
-          {{ t('migration.moveHint.continue') }}
-        </div>
-        <div
+    </main>
+    <footer
+      v-if="
+        showPromptActions ||
+        showAbortOnly ||
+        showFailedActions ||
+        showCancel ||
+        showEnterLibrary ||
+        actionErrorText
+      "
+      class="relocate-footer canNotDrag"
+    >
+      <div v-if="actionErrorText" class="relocate-error" role="alert">{{ actionErrorText }}</div>
+      <div class="relocate-actions" :aria-busy="action !== null">
+        <button
           v-if="showPromptActions || showAbortOnly || showFailedActions"
+          type="button"
           class="button"
-          @click="invokeAction('library-relocate:abort')"
+          :disabled="action !== null"
+          @click="invokeAction('abort')"
         >
           {{ t('migration.moveHint.abort') }}
-        </div>
-        <div
+        </button>
+        <button
+          v-if="showPromptActions"
+          type="button"
+          class="button button--primary"
+          :disabled="action !== null"
+          @click="invokeAction('continue')"
+        >
+          {{ t('migration.moveHint.continue') }}
+        </button>
+        <button
           v-if="showFailedActions"
-          class="button"
-          @click="invokeAction('library-relocate:retry')"
+          type="button"
+          class="button button--primary"
+          :disabled="action !== null"
+          @click="invokeAction('retry')"
         >
           {{ t('migration.moveHint.retry') }}
-        </div>
-        <div v-if="showCancel" class="button" @click="invokeAction('library-relocate:cancel')">
-          {{ t('common.cancel') }}
-        </div>
-        <div
-          v-if="showEnterLibrary"
+        </button>
+        <button
+          v-if="!progress && actionErrorText"
+          type="button"
           class="button"
-          @click="invokeAction('library-relocate:enter-library')"
+          :disabled="action !== null"
+          @click="invokeAction('get-state')"
+        >
+          {{ t('common.retry') }}
+        </button>
+        <button
+          v-if="showCancel"
+          type="button"
+          class="button"
+          :disabled="action !== null"
+          @click="invokeAction('cancel')"
+        >
+          {{ t('common.cancel') }}
+        </button>
+        <button
+          v-if="showEnterLibrary"
+          type="button"
+          class="button button--primary"
+          :disabled="action !== null"
+          @click="invokeAction('enter-library')"
         >
           {{ t('migration.moveHint.enterLibrary') }}
-        </div>
+        </button>
       </div>
-    </div>
+    </footer>
   </div>
 </template>
 
@@ -264,6 +335,9 @@ body {
   min-height: 0;
   min-width: 0;
   padding: 12px 20px 18px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  user-select: text;
 }
 
 .relocate-status {
@@ -282,7 +356,9 @@ body {
   overflow-wrap: anywhere;
 }
 
-.relocate-current {
+.relocate-current,
+.relocate-path-summary {
+  flex-shrink: 0;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -290,11 +366,11 @@ body {
 }
 
 .relocate-error {
-  color: var(--danger, #dc3545);
+  color: var(--danger-text);
 }
 
 .relocate-progress {
-  height: 8px;
+  flex: 0 0 8px;
   margin-top: 14px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -309,13 +385,53 @@ body {
   transition: width 180ms ease-out;
 }
 
+.relocate-progress--indeterminate .relocate-progress-fill {
+  width: 32%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .relocate-progress--indeterminate .relocate-progress-fill {
+    animation: relocate-progress 1.2s ease-in-out infinite alternate;
+  }
+
+  @keyframes relocate-progress {
+    to {
+      transform: translateX(212.5%);
+    }
+  }
+}
+
+.relocate-footer {
+  flex-shrink: 0;
+  display: grid;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.relocate-footer .relocate-error {
+  max-height: 4.8em;
+  overflow-y: auto;
+  margin: 0;
+}
+
+.relocate-body:focus-visible,
+.relocate-path-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.relocate-actions .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .relocate-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
-  margin-top: auto;
-  padding-top: 18px;
 }
 
 .relocate-actions .button {

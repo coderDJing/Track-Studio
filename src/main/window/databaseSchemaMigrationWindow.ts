@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, type IpcMainEvent } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import path from 'node:path'
 import { type LibrarySchemaV36MigrationProgress } from '../librarySchemaV36Migration'
@@ -70,9 +70,9 @@ const createWindow = () => {
   databaseSchemaMigrationWindow.on('close', (event) => {
     if (!canClose) event.preventDefault()
   })
-  ipcMain.on('databaseSchemaMigrationWindow-close', close)
+  ipcMain.on('databaseSchemaMigrationWindow-close', closeFailedMigration)
   databaseSchemaMigrationWindow.on('closed', () => {
-    ipcMain.removeListener('databaseSchemaMigrationWindow-close', close)
+    ipcMain.removeListener('databaseSchemaMigrationWindow-close', closeFailedMigration)
     databaseSchemaMigrationWindow = null
     schemaMigrationProgress = null
     canClose = false
@@ -92,6 +92,10 @@ const close = () => {
 }
 
 const hasFailedMigration = () => schemaMigrationProgress?.phase === 'failed'
+
+const closeFailedMigration = (event: IpcMainEvent) => {
+  if (event.sender === databaseSchemaMigrationWindow?.webContents && hasFailedMigration()) close()
+}
 
 export default {
   get instance() {

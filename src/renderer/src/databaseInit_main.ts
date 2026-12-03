@@ -1,4 +1,4 @@
-import { createApp, watch } from 'vue'
+import { createApp, h, shallowRef, watch } from 'vue'
 import { createPinia } from 'pinia'
 import App from './DatabaseInit.vue'
 import './styles/main.scss'
@@ -6,9 +6,14 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { i18n } from '@renderer/i18n'
 import { installConsoleLogBridge } from '@renderer/utils/installConsoleLogBridge'
 import { applyAccentColor } from '@renderer/utils/accentColor'
+import type { LibrarySchemaV36MigrationProgress } from 'src/main/librarySchemaV36Migration'
 
 const pinia = createPinia()
-const app = createApp(App)
+const progress = shallowRef<LibrarySchemaV36MigrationProgress | null>(null)
+window.electron.ipcRenderer.on('databaseInitWindow-schemaMigrationProgress', (_event, payload) => {
+  progress.value = payload && typeof payload === 'object' ? payload : null
+})
+const app = createApp({ render: () => h(App, { progress: progress.value }) })
 
 installConsoleLogBridge('database-init')
 

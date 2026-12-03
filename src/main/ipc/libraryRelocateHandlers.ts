@@ -16,7 +16,6 @@ import {
   checkLibraryRelocateReady,
   getLibraryRelocateProgress,
   getRelocateBusyDetails,
-  inspectPendingLibraryRelocate,
   isLibraryRelocateActive,
   journalToPreview,
   notifyRelocateUserEnter,
@@ -223,15 +222,7 @@ export function registerLibraryRelocateHandlers(): void {
     }
   })
 
-  ipcMain.handle('library-relocate:get-state', async () => {
-    const pending = await inspectPendingLibraryRelocate()
-    return {
-      success: true as const,
-      pending,
-      progress: getLibraryRelocateProgress(),
-      active: isLibraryRelocateActive()
-    }
-  })
+  ipcMain.handle('library-relocate:get-state', () => ({ progress: libraryRelocateWindow.progress }))
 
   ipcMain.handle('library-relocate:continue', async () => {
     try {

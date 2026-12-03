@@ -112,6 +112,9 @@ export default {
   get instance() {
     return relocateWindow
   },
+  get progress() {
+    return latestProgress
+  },
   createWindow,
   setProgress,
   closeWindow
