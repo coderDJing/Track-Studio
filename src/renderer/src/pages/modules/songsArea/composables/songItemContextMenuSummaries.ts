@@ -11,6 +11,7 @@ export const showDeleteSummaryIfNeeded = async (
     total?: number
     success?: number
     failed?: number
+    error?: string
   },
   options?: {
     restoredFailed?: boolean
@@ -19,7 +20,7 @@ export const showDeleteSummaryIfNeeded = async (
   const total = Number(summary?.total || 0)
   const success = Number(summary?.success || 0)
   const failed = Number(summary?.failed || 0)
-  if (total <= 1 && failed === 0) return
+  if (total <= 1 && failed === 0 && !summary.error) return
   const content: string[] = []
   content.push(t('recycleBin.deleteSummarySuccess', { count: success }))
   if (failed > 0) {
@@ -28,6 +29,7 @@ export const showDeleteSummaryIfNeeded = async (
       content.push(t('recycleBin.deleteSummaryRestoredFailed', { count: failed }))
     }
   }
+  if (summary.error) content.push(summary.error)
   await confirm({
     title: t('recycleBin.deleteSummaryTitle'),
     content,
@@ -42,6 +44,7 @@ export const showRestoreSummaryIfNeeded = async (summary: {
   missingFile?: number
   missingRecord?: number
   failed?: number
+  libraryUpdateFailed?: boolean
 }) => {
   const total = Number(summary?.total || 0)
   const restored = Number(summary?.restored || 0)
@@ -54,7 +57,8 @@ export const showRestoreSummaryIfNeeded = async (summary: {
     missingPlaylist === 0 &&
     missingFile === 0 &&
     missingRecord === 0 &&
-    failed === 0
+    failed === 0 &&
+    !summary?.libraryUpdateFailed
   )
     return
   const content: string[] = []
@@ -72,6 +76,7 @@ export const showRestoreSummaryIfNeeded = async (summary: {
   if (failed > 0) {
     content.push(t('recycleBin.restoreSummaryFailed', { count: failed }))
   }
+  if (summary?.libraryUpdateFailed) content.push(t('recycleBin.restoreSummaryUpdateFailed'))
   await confirm({
     title: t('recycleBin.restoreSummaryTitle'),
     content,

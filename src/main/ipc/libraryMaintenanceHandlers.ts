@@ -1,6 +1,7 @@
 import { statIfPresent } from '../fileStat'
 import { app, ipcMain } from 'electron'
 import { mainFilePathKey, uniqueMainFilePaths } from '../filePathComparison'
+import { randomUUID } from 'node:crypto'
 import path = require('path')
 import fs = require('fs-extra')
 import { performance } from 'node:perf_hooks'
@@ -64,7 +65,10 @@ import {
   deferLibraryMaintenanceAfterMergeLockReleased,
   tryBeginLibraryMaintenanceMutation
 } from '../services/libraryMerge/runtime'
-import { beginPlaylistViewSnapshotMutationByPaths } from '../services/playlistViewSnapshotService'
+import {
+  beginPlaylistViewSnapshotMutationByPaths,
+  invalidatePlaylistViewSnapshotsByPaths
+} from '../services/playlistViewSnapshotService'
 
 export const RECYCLE_BIN_BACKGROUND_DELETE_COMPLETED_CHANNEL =
   'recycle-bin:background-delete-completed'
@@ -567,7 +571,9 @@ export function registerLibraryMaintenanceHandlers() {
 
   const executePermanentlyDelSongs = async (songFilePaths: string[]) => {
     const uniquePaths = Array.isArray(songFilePaths)
-      ? Array.from(new Set(songFilePaths.filter(Boolean)))
+      ? uniqueMainFilePaths(
+          songFilePaths.filter((item) => typeof item === 'string' && !!item.trim())
+        )
       : []
     if (uniquePaths.length === 0) {
       return {
@@ -587,7 +593,7 @@ export function registerLibraryMaintenanceHandlers() {
         }
         return item
       })
-      const batchId = `permanentlyDelSongs_${Date.now()}`
+      const batchId = `permanentlyDelSongs_${randomUUID()}`
       if (mainWindow.instance) {
         mainWindow.instance.webContents.send('progressSet', {
           id: batchId,
@@ -652,7 +658,9 @@ export function registerLibraryMaintenanceHandlers() {
       return { accepted: false, jobId: activeRecycleBinBackgroundDeleteJobId }
     }
     const uniquePaths = Array.isArray(songFilePaths)
-      ? Array.from(new Set(songFilePaths.filter(Boolean)))
+      ? uniqueMainFilePaths(
+          songFilePaths.filter((item) => typeof item === 'string' && !!item.trim())
+        )
       : []
     if (uniquePaths.length === 0) return { accepted: false, jobId: '' }
 
@@ -693,7 +701,16 @@ export function registerLibraryMaintenanceHandlers() {
       return { scanData: [], songListUUID: RECYCLE_BIN_UUID }
     }
     const recycleRoot = getRecycleBinRootAbs()
-    const recycleRootExists = recycleRoot ? Boolean(await statIfPresent(recycleRoot)) : false
+    const recycleRootStat = recycleRoot
+      ? await fs.lstat(recycleRoot).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return null
+          throw error
+        })
+      : null
+    if (recycleRootStat && !recycleRootStat.isDirectory()) {
+      throw new Error('The recycle bin is not a directory')
+    }
+    const recycleRootExists = recycleRootStat !== null
     if (recycleRootExists && recycleRoot) {
       const audioExts = normalizeAudioExtensions(store.settingConfig?.audioExt || [])
       const entries = await fs.readdir(recycleRoot, { withFileTypes: true })
@@ -723,7 +740,7 @@ export function registerLibraryMaintenanceHandlers() {
     const missingRecords: string[] = []
     for (const record of records) {
       const absPath = resolveRecycleBinRecordAbsPath(record.filePath)
-      if (!absPath) continue
+      if (!absPath || !isPathInside(path.dirname(absPath), recycleRoot)) continue
       if (!(await statIfPresent(absPath))) {
         missingRecords.push(record.filePath)
       } else {
@@ -782,8 +799,9 @@ export function registerLibraryMaintenanceHandlers() {
       : Array.isArray(payload?.filePaths)
         ? payload.filePaths
         : []
-    const rootDir = store.databaseDir
-    const uniquePaths = uniqueMainFilePaths(filePaths.filter(Boolean))
+    const uniquePaths = uniqueMainFilePaths(
+      filePaths.filter((item) => typeof item === 'string' && !!item.trim())
+    )
     if (uniquePaths.length === 0) {
       return {
         total: 0,
@@ -796,7 +814,7 @@ export function registerLibraryMaintenanceHandlers() {
         playlistUuids: []
       }
     }
-    const progressId = `recycle_bin_restore_${Date.now()}`
+    const progressId = `recycle_bin_restore_${randomUUID()}`
     sendRestoreProgress({
       id: progressId,
       titleKey: 'recycleBin.restoreProgressRestoring',
@@ -826,8 +844,10 @@ export function registerLibraryMaintenanceHandlers() {
       let missingRecord = 0
       let missingFile = 0
       let failed = 0
+      let libraryUpdateFailed = false
       const removedPaths: string[] = []
       const playlistUuids = new Set<string>()
+      const restoredByDirectory = new Map<string, string[]>()
       for (const res of results) {
         if (res instanceof Error || !res) {
           failed += 1
@@ -836,9 +856,12 @@ export function registerLibraryMaintenanceHandlers() {
         if (res.status === 'restored') {
           restored += 1
           removedPaths.push(res.srcPath)
-          if (res.playlistPath) {
-            const node = findLibraryNodeByPath(path.join('library', res.playlistPath))
-            if (node?.uuid) playlistUuids.add(node.uuid)
+          if (res.libraryUpdateFailed) libraryUpdateFailed = true
+          if (res.destPath) {
+            const listRoot = path.dirname(res.destPath)
+            const paths = restoredByDirectory.get(listRoot)
+            if (paths) paths.push(res.destPath)
+            else restoredByDirectory.set(listRoot, [res.destPath])
           }
           continue
         }
@@ -860,26 +883,33 @@ export function registerLibraryMaintenanceHandlers() {
         }
       }
       if (restored > 0) {
-        const restoredByPlaylist = new Map<string, string[]>()
-        for (const res of results) {
-          if (res instanceof Error || !res || res.status !== 'restored') continue
-          const playlistPath = String(res.playlistPath || '').trim()
-          const destPath = String(res.destPath || '').trim()
-          if (!playlistPath || !destPath) continue
-          const list = restoredByPlaylist.get(playlistPath) || []
-          list.push(destPath)
-          restoredByPlaylist.set(playlistPath, list)
+        for (const [listRoot, destPaths] of restoredByDirectory) {
+          try {
+            const relativeRoot = toLibraryRelativePath(listRoot)
+            const node = relativeRoot
+              ? findLibraryNodeByPath(path.join('library', relativeRoot))
+              : null
+            if (node?.uuid) playlistUuids.add(node.uuid)
+            if (!isSupportedPlaylistTrackNumberListRoot(listRoot)) continue
+            const order = await appendSongListTrackNumbers({
+              listRoot,
+              appendedFilePaths: destPaths
+            })
+            if (!order.updated) libraryUpdateFailed = true
+          } catch (error) {
+            libraryUpdateFailed = true
+            log.error('[recycleBin] could not update restored track numbers', { listRoot, error })
+          }
         }
-        for (const [playlistPath, destPaths] of restoredByPlaylist) {
-          const playlistRoot = path.join(rootDir, playlistPath)
-          if (!isSupportedPlaylistTrackNumberListRoot(playlistRoot)) continue
-          await appendSongListTrackNumbers({
-            listRoot: playlistRoot,
-            appendedFilePaths: destPaths
-          })
+        const destinations = [...restoredByDirectory.values()].flat()
+        try {
+          invalidatePlaylistViewSnapshotsByPaths(destinations)
+          markGlobalSongSearchDirty('recycleBin:restore')
+          scheduleCuratedLibrarySyncIfUnderCurated(destinations)
+        } catch (error) {
+          libraryUpdateFailed = true
+          log.error('[recycleBin] could not refresh restored playlists', error)
         }
-        markGlobalSongSearchDirty('recycleBin:restore')
-        scheduleCuratedLibrarySyncIfUnderCurated([...restoredByPlaylist.values()].flat())
       }
       return {
         total: uniquePaths.length,
@@ -889,7 +919,8 @@ export function registerLibraryMaintenanceHandlers() {
         missingFile,
         failed,
         removedPaths,
-        playlistUuids: Array.from(playlistUuids)
+        playlistUuids: Array.from(playlistUuids),
+        ...(libraryUpdateFailed ? { libraryUpdateFailed } : {})
       }
     } finally {
       sendRestoreProgress({

@@ -8,7 +8,11 @@ import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import { delSongsViaSend, permanentlyDelSongsViaSend } from '@renderer/utils/recycleBinActions'
+import {
+  applyRecycleBinRemoval,
+  delSongsViaSend,
+  permanentlyDelSongsViaSend
+} from '@renderer/utils/recycleBinActions'
 import { showDeleteSummaryIfNeeded } from './songItemContextMenuSummaries'
 import { detectSongsAreaScrollCarrier } from './scrollCarrier'
 
@@ -23,13 +27,6 @@ export type SongDeleteActionResult = {
   action: 'songsRemoved'
   paths?: string[]
   itemIds?: string[]
-}
-
-type DeleteSummary = {
-  total?: number
-  success?: number
-  failed?: number
-  removedPaths?: string[]
 }
 
 type OptimisticRestoreItem = {
@@ -110,6 +107,38 @@ const buildDelSongsPayload = (ctx: SongDeleteActionContext, paths: string[]) => 
 const requestDeleteSongs = async (ctx: SongDeleteActionContext, paths: string[]) =>
   await delSongsViaSend(buildDelSongsPayload(ctx, paths))
 
+const deleteRecycleBinPaths = async (
+  runtime: SongDeleteActionContext['runtime'],
+  paths: string[],
+  messageKey: string
+): Promise<SongDeleteActionResult | null> => {
+  const res = await confirm({
+    title: t('common.delete'),
+    confirmText: t('recycleBin.permanentlyDelete'),
+    content: [t(messageKey), t('tracks.deleteHint')],
+    confirmOnEnter: false
+  })
+  if (res !== 'confirm') return null
+  if (runtime.isProgressing) {
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('import.waitForTask')],
+      confirmShow: false
+    })
+    return null
+  }
+  runtime.isProgressing = true
+  try {
+    const summary = await permanentlyDelSongsViaSend(paths)
+    const removed = summary.removedPaths ?? []
+    applyRecycleBinRemoval(runtime, removed)
+    await showDeleteSummaryIfNeeded(summary)
+    return removed.length ? { action: 'songsRemoved', paths: removed } : null
+  } finally {
+    runtime.isProgressing = false
+  }
+}
+
 /**
  * 「删除上方全部」。
  *
@@ -166,16 +195,8 @@ const handleDeleteAllAbove = async (
     return null
   }
 
-  // 2. 用户确认 (如果需要)
   if (ctx.isRecycleBinView) {
-    const res = await confirm({
-      title: t('common.delete'),
-      confirmText: t('recycleBin.permanentlyDelete'),
-      content: [t('tracks.confirmDeleteAllAbove'), t('tracks.deleteHint')]
-    })
-    if (res !== 'confirm') {
-      return null
-    }
+    return await deleteRecycleBinPaths(runtime, delPaths, 'tracks.confirmDeleteAllAbove')
   }
 
   let removedPathsForEvent: string[]
@@ -186,7 +207,6 @@ const handleDeleteAllAbove = async (
       index
     })
   )
-  const canOptimisticallyUpdate = true
   clearPlayingStateIfTouched(ctx, removedPathSet)
   emitter.emit('songsArea/optimistic-remove', {
     listUUID: sourceSongListUUID,
@@ -196,18 +216,13 @@ const handleDeleteAllAbove = async (
 
   // 4. IPC 调用执行文件删除
   try {
-    let deleteSummary: DeleteSummary
-    if (ctx.isRecycleBinView) {
-      deleteSummary = await permanentlyDelSongsViaSend([...delPaths])
-    } else {
-      deleteSummary = await requestDeleteSongs(ctx, [...delPaths])
-    }
+    const deleteSummary = await requestDeleteSongs(ctx, delPaths)
     removedPathsForEvent = deleteSummary.removedPaths || []
     const removedNormalizedSet = new Set(
       removedPathsForEvent.map((item) => ctx.normalizePath(item))
     )
     const failedRestoreItems =
-      canOptimisticallyUpdate && Number(deleteSummary.failed || 0) > 0
+      Number(deleteSummary.failed || 0) > 0
         ? optimisticRestoreItems.filter(
             (item) => !removedNormalizedSet.has(ctx.normalizePath(item.song.filePath))
           )
@@ -218,13 +233,13 @@ const handleDeleteAllAbove = async (
         items: failedRestoreItems
       })
     }
-    if (ctx.isRecycleBinView || Number(deleteSummary.failed || 0) > 0) {
+    if (Number(deleteSummary.failed || 0) > 0) {
       await showDeleteSummaryIfNeeded(deleteSummary, {
         restoredFailed: failedRestoreItems.length > 0
       })
     }
   } catch {
-    if (canOptimisticallyUpdate && optimisticRestoreItems.length > 0) {
+    if (optimisticRestoreItems.length > 0) {
       emitter.emit('songsArea/optimistic-restore', {
         listUUID: sourceSongListUUID,
         items: optimisticRestoreItems
@@ -236,14 +251,11 @@ const handleDeleteAllAbove = async (
         success: 0,
         failed: delPaths.length
       },
-      { restoredFailed: canOptimisticallyUpdate && optimisticRestoreItems.length > 0 }
+      { restoredFailed: optimisticRestoreItems.length > 0 }
     )
     return null
   }
 
-  if (!canOptimisticallyUpdate && removedPathsForEvent.length > 0) {
-    scrollSongsAreaToTop(ctx)
-  }
   // 通知全局，保证其他视图也能同步（包含当前 songsArea 监听的统一删除处理）
   if (removedPathsForEvent.length > 0) {
     emitter.emit('songsRemoved', {
@@ -301,20 +313,17 @@ const handleDeleteSelected = async (
     return { action: 'songsRemoved', itemIds: [...itemIds] }
   }
 
-  let shouldDelete = true
+  const resolvedSelectedPaths = resolveSelectedFilePaths(currentSelectedKeys)
+  if (resolvedSelectedPaths.length === 0) return null
   if (ctx.isRecycleBinView) {
-    const res = await confirm({
-      title: t('common.delete'),
-      confirmText: t('recycleBin.permanentlyDelete'),
-      content: [t('tracks.confirmDeleteSelected'), t('tracks.deleteHint')]
-    })
-    shouldDelete = res === 'confirm'
+    return await deleteRecycleBinPaths(
+      runtime,
+      resolvedSelectedPaths,
+      'tracks.confirmDeleteSelected'
+    )
   }
 
-  if (!shouldDelete) return null
-
   const selectedSnapshot = [...songsAreaState.songInfoArr]
-  const resolvedSelectedPaths = resolveSelectedFilePaths(currentSelectedKeys)
   let removedPathsForEvent: string[]
   const selectedPathSet = new Set(resolvedSelectedPaths.map((item) => ctx.normalizePath(item)))
   const optimisticRestoreItems: OptimisticRestoreItem[] = selectedSnapshot
@@ -328,12 +337,7 @@ const handleDeleteSelected = async (
   })
 
   try {
-    let deleteSummary: DeleteSummary
-    if (ctx.isRecycleBinView) {
-      deleteSummary = await permanentlyDelSongsViaSend([...resolvedSelectedPaths])
-    } else {
-      deleteSummary = await requestDeleteSongs(ctx, [...resolvedSelectedPaths])
-    }
+    const deleteSummary = await requestDeleteSongs(ctx, resolvedSelectedPaths)
     removedPathsForEvent = deleteSummary.removedPaths || []
     const removedNormalizedSet = new Set(
       removedPathsForEvent.map((item) => ctx.normalizePath(item))
@@ -350,7 +354,7 @@ const handleDeleteSelected = async (
         items: failedRestoreItems
       })
     }
-    if (ctx.isRecycleBinView || Number(deleteSummary.failed || 0) > 0) {
+    if (Number(deleteSummary.failed || 0) > 0) {
       await showDeleteSummaryIfNeeded(deleteSummary, {
         restoredFailed: failedRestoreItems.length > 0
       })

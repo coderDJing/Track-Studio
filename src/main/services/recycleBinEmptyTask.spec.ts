@@ -84,11 +84,19 @@ it('keeps an existing legacy record outside the scanned folder and clears a miss
     const missing = path.join(root, 'missing.wav')
     await fs.writeFile(track, 'audio')
     list.mockReturnValue([{ filePath: track }, { filePath: missing }])
-    expect(await run()).toMatchObject({ failed: 0, success: 0 })
+    expect(await run()).toMatchObject({ failed: 0, success: 0, removedPaths: [missing] })
     expect(removeRecords.mock.calls).toEqual([[[missing]]])
   } finally {
     await fs.rm(elsewhere, { recursive: true, force: true })
   }
+})
+
+it('reports stale rows even when the recycle bin directory is already gone', async () => {
+  const missing = path.join(root, 'gone.mp3')
+  list.mockReturnValue([{ filePath: missing }])
+  await fs.rmdir(root)
+  expect(await run()).toMatchObject({ total: 0, success: 0, failed: 0, removedPaths: [missing] })
+  expect(removeRecords).toHaveBeenCalledExactlyOnceWith([missing])
 })
 
 it('reports a final scan failure alongside the paths already removed', async () => {

@@ -25,6 +25,7 @@
     "restoreSummaryMissingFile": "File missing: {count}",
     "restoreSummaryMissingRecord": "Record missing: {count}",
     "restoreSummaryFailed": "Failed to restore: {count}",
+    "restoreSummaryUpdateFailed": "The files were restored. Some playlist information could not be updated.",
     "restoreMissingPlaylistHint": "Original playlist no longer exists. Please move it to Filter/Curated manually."
   }
 }

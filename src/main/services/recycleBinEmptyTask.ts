@@ -25,6 +25,7 @@ import {
   type RecycleBinDeleteEntry
 } from './recycleBinDeleteWorker'
 import { waitForRecycleBinCacheTransfers } from './recycleBinCacheTransferQueue'
+import { isPathInside } from '../curatedLibrarySync/paths'
 
 export const RECYCLE_BIN_EMPTY_COMPLETED_CHANNEL = 'recycle-bin:empty-completed'
 
@@ -95,15 +96,6 @@ const runRecycleBinEmptyJob = async (
     const initialScan = await scanRecycleBinOffMainThread(recycleBinPath, {
       priority: 'foreground'
     })
-    if (!initialScan.rootExists) {
-      sendProgress({
-        id: progressId,
-        titleKey: 'recycleBin.progressFinished',
-        now: 1,
-        total: 1
-      })
-      return emptySummary()
-    }
     const filePaths = initialScan.filePaths
     await waitForRecycleBinCacheTransfers(filePaths)
     total = filePaths.length
@@ -224,9 +216,9 @@ const runRecycleBinEmptyJob = async (
     await removeRecycleBinDirectoriesOffMainThread(initialScan.directories, {
       priority: 'foreground'
     })
-    const remainingScan = await scanRecycleBinOffMainThread(recycleBinPath, {
-      priority: 'foreground'
-    })
+    const remainingScan = initialScan.rootExists
+      ? await scanRecycleBinOffMainThread(recycleBinPath, { priority: 'foreground' })
+      : initialScan
     const remainingPathKeys = new Set(remainingScan.filePaths.map(normalizePathKey))
     const missingRecords: string[] = []
     const alreadyRemoved = new Set(removedRecordKeys)
@@ -235,10 +227,12 @@ const runRecycleBinEmptyJob = async (
       const absPath = resolveRecycleBinRecordAbsPath(recordKey)
       if (
         absPath &&
+        isPathInside(absPath, recycleBinPath) &&
         !remainingPathKeys.has(normalizePathKey(absPath)) &&
         !(await statIfPresent(absPath))
       ) {
         missingRecords.push(recordKey)
+        removedPaths.push(absPath)
       }
     }
     if (missingRecords.length > 0) deleteRecycleBinRecords(missingRecords)

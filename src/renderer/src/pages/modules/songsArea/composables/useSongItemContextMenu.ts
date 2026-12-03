@@ -42,6 +42,7 @@ import {
 } from '@renderer/utils/neteaseLocalFiles'
 import { removeNeteasePlaylistTracks } from '@renderer/utils/neteaseActions'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { applyRecycleBinRemoval } from '@renderer/utils/recycleBinActions'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import {
   getMusicSearchOpenFailedMessageKey,
@@ -441,30 +442,34 @@ export function useSongItemContextMenu(
       case 'recycleBin.restoreToOriginal': {
         const currentSelectedPaths = resolveSelectedFilePaths()
         if (!currentSelectedPaths.length) return null
-        const summary = await window.electron.ipcRenderer.invoke('recycleBin:restore', {
-          filePaths: [...currentSelectedPaths]
-        })
-        const removedPaths = Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
-        if (removedPaths.length > 0) {
-          emitter.emit('songsRemoved', {
-            listUUID: songsAreaState.songListUUID,
-            paths: removedPaths
+        if (runtime.isProgressing) {
+          await confirm({
+            title: t('dialog.hint'),
+            content: [t('import.waitForTask')],
+            confirmShow: false
           })
+          return null
         }
-        const playlistUuids = Array.isArray(summary?.playlistUuids) ? summary.playlistUuids : []
-        if (removedPaths.length > 0) {
-          emitter.emit('playlistContentChanged', {
-            uuids: Array.from(new Set([RECYCLE_BIN_UUID, ...playlistUuids]))
+        runtime.isProgressing = true
+        try {
+          const summary = await window.electron.ipcRenderer.invoke('recycleBin:restore', {
+            filePaths: currentSelectedPaths
           })
+          const paths = Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
+          const uuids = Array.isArray(summary?.playlistUuids) ? summary.playlistUuids : []
+          applyRecycleBinRemoval(runtime, paths, uuids)
+          await showRestoreSummaryIfNeeded(summary)
+          return paths.length ? { action: 'songsRemoved', paths } : null
+        } catch (error) {
+          await confirm({
+            title: t('recycleBin.restoreSummaryTitle'),
+            content: [error instanceof Error ? error.message : String(error)],
+            confirmShow: false
+          })
+          return null
+        } finally {
+          runtime.isProgressing = false
         }
-        songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.filter(
-          (path) => !removedPaths.includes(path)
-        )
-        await showRestoreSummaryIfNeeded(summary)
-        if (removedPaths.length > 0) {
-          return { action: 'songsRemoved', paths: removedPaths }
-        }
-        return null
       }
       case 'tracks.editMetadata': {
         const { default: openEditMetadataDialog } =

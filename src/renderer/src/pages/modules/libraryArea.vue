@@ -19,7 +19,7 @@ import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { DEFAULT_MIXTAPE_STEM_PROFILE } from '@shared/mixtapeStemProfiles'
 import { useLibraryTreeSortUi } from '@renderer/composables/useLibraryTreeSortUi'
 import { canRevealLibraryRootInExplorer } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
-import { emptyRecycleBinWithOptimisticUpdate } from '@renderer/utils/recycleBinActions'
+import { emptyRecycleBin } from '@renderer/utils/recycleBinActions'
 import {
   persistMixtapeProjectMode,
   setPendingMixtapeProjectMode
@@ -102,7 +102,7 @@ const emptyHintText = computed(() => {
 const libraryTitleText = computed(() => toLibraryDisplayName(libraryData.value.dirName))
 
 const emptyRecycleBinHandleClick = async () => {
-  await emptyRecycleBinWithOptimisticUpdate(runtime)
+  await emptyRecycleBin(runtime)
 }
 
 let welcomeCreatedPlaylistTimer: ReturnType<typeof setTimeout> | null = null

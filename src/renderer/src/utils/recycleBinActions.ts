@@ -1,11 +1,9 @@
 import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
-import { nextTick } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
-import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 
 export type DeleteSummary = {
   total?: number
@@ -25,15 +23,6 @@ type EmptyRecycleBinJobCompletion = {
   summary?: unknown
 }
 
-const normalizePath = (
-  runtime: ReturnType<typeof useRuntimeStore>,
-  value: string | undefined | null
-) =>
-  normalizeFilePathForComparison(
-    value,
-    isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
-  )
-
 export const normalizeDeleteSummary = (summary: unknown): DeleteSummary => {
   const payload = summary && typeof summary === 'object' ? (summary as DeleteSummary) : {}
   return {
@@ -45,11 +34,15 @@ export const normalizeDeleteSummary = (summary: unknown): DeleteSummary => {
   }
 }
 
-const EMPTY_DELETE_SUMMARY: DeleteSummary = {
-  total: 0,
-  success: 0,
-  failed: 0,
-  removedPaths: []
+const createDeleteFailure = (paths: readonly string[], error: unknown): DeleteSummary => {
+  const count = new RendererFilePathSet(paths).size
+  return {
+    total: count,
+    success: 0,
+    failed: count,
+    removedPaths: [],
+    error: error instanceof Error ? error.message : String(error)
+  }
 }
 
 const notifyRecycleBinContentChanged = () => {
@@ -68,71 +61,44 @@ export async function delSongsViaSend(
       notifyRecycleBinContentChanged()
     }
     return normalizedSummary
-  } catch {
-    return { ...EMPTY_DELETE_SUMMARY }
+  } catch (error) {
+    return createDeleteFailure(Array.isArray(payload) ? payload : payload.filePaths, error)
   }
 }
 
 export async function permanentlyDelSongsViaSend(filePaths: string[]): Promise<DeleteSummary> {
   try {
-    const summary = await window.electron.ipcRenderer.invoke('permanentlyDelSongs', filePaths)
-    const normalizedSummary = normalizeDeleteSummary(summary)
-    if (Number(normalizedSummary.success || 0) > 0) {
-      notifyRecycleBinContentChanged()
-    }
-    return normalizedSummary
-  } catch {
-    return { ...EMPTY_DELETE_SUMMARY }
+    return normalizeDeleteSummary(
+      await window.electron.ipcRenderer.invoke('permanentlyDelSongs', filePaths)
+    )
+  } catch (error) {
+    return createDeleteFailure(filePaths, error)
   }
 }
 
-const showDeleteSummaryIfNeeded = async (
-  summary: {
-    total?: number
-    success?: number
-    failed?: number
-  },
-  options?: {
-    restoredFailed?: boolean
-  }
-) => {
-  const success = Number(summary?.success || 0)
-  const failed = Number(summary?.failed || 0)
-  if (failed <= 0) return
-  const content: string[] = []
-  content.push(t('recycleBin.deleteSummarySuccess', { count: success }))
-  content.push(t('recycleBin.deleteSummaryFailed', { count: failed }))
-  if (options?.restoredFailed) {
-    content.push(t('recycleBin.deleteSummaryRestoredFailed', { count: failed }))
-  }
-  await confirm({
-    title: t('recycleBin.deleteSummaryTitle'),
-    content,
-    confirmShow: false
-  })
-}
-
-const clearRecycleBinPlayback = (runtime: ReturnType<typeof useRuntimeStore>) => {
-  if (runtime.playingData.playingSongListUUID !== RECYCLE_BIN_UUID) return
-  try {
-    emitter.emit('waveform-preview:stop', { reason: 'switch' })
-  } catch {}
-  runtime.playingData.playingSong = null
-  runtime.playingData.playingSongListUUID = ''
-  runtime.playingData.playingSongListData = []
-}
-
-const reloadRecycleBinSongsAreaIfNeeded = async (runtime: ReturnType<typeof useRuntimeStore>) => {
-  if (runtime.songsArea.songListUUID !== RECYCLE_BIN_UUID) return
-  runtime.songsArea.songListUUID = ''
-  runtime.songsArea.selectedSongFilePath.length = 0
-  await nextTick()
-  runtime.songsArea.songListUUID = RECYCLE_BIN_UUID
-}
-
-export async function emptyRecycleBinWithOptimisticUpdate(
-  runtime: ReturnType<typeof useRuntimeStore>
+export function applyRecycleBinRemoval(
+  runtime: ReturnType<typeof useRuntimeStore>,
+  removedPaths: string[],
+  playlistUuids: string[] = []
 ) {
+  if (removedPaths.length === 0 && playlistUuids.length === 0) return
+  if (removedPaths.length > 0) {
+    emitter.emit('songsRemoved', { listUUID: RECYCLE_BIN_UUID, paths: removedPaths })
+    const { playingData } = runtime
+    if (playingData.playingSongListUUID === RECYCLE_BIN_UUID) {
+      const removed = new RendererFilePathSet(removedPaths)
+      playingData.playingSongListData = playingData.playingSongListData.filter(
+        (song) => !removed.has(song.filePath)
+      )
+      if (playingData.playingSong && removed.has(playingData.playingSong.filePath)) {
+        playingData.playingSong = null
+      }
+    }
+  }
+  emitter.emit('playlistContentChanged', { uuids: [RECYCLE_BIN_UUID, ...playlistUuids] })
+}
+
+export async function emptyRecycleBin(runtime: ReturnType<typeof useRuntimeStore>) {
   if (runtime.isProgressing) {
     await confirm({
       title: t('dialog.hint'),
@@ -145,31 +111,22 @@ export async function emptyRecycleBinWithOptimisticUpdate(
   const res = await confirm({
     title: t('recycleBin.confirmEmpty'),
     confirmText: t('recycleBin.emptyRecycleBin'),
-    content: [t('tracks.deleteHint')]
+    content: [t('tracks.deleteHint')],
+    confirmOnEnter: false
   })
   if (res !== 'confirm') return
 
-  const isRecycleBinView = runtime.songsArea.songListUUID === RECYCLE_BIN_UUID
-  const optimisticPaths = isRecycleBinView
-    ? Array.from(
-        new RendererFilePathSet(
-          runtime.songsArea.songInfoArr.map((song) => song.filePath).filter(Boolean)
-        )
-      )
-    : []
-
-  if (isRecycleBinView && optimisticPaths.length === 0) return
+  if (runtime.isProgressing) {
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('import.waitForTask')],
+      confirmShow: false
+    })
+    return
+  }
 
   runtime.isProgressing = true
   try {
-    if (optimisticPaths.length > 0) {
-      emitter.emit('songsArea/optimistic-remove', {
-        listUUID: RECYCLE_BIN_UUID,
-        paths: optimisticPaths
-      })
-    }
-    clearRecycleBinPlayback(runtime)
-
     let expectedJobId = ''
     const bufferedCompletions = new Map<string, unknown>()
     let resolveCompletion: (summary: unknown) => void = () => {}
@@ -203,31 +160,28 @@ export async function emptyRecycleBinWithOptimisticUpdate(
       unsubscribe()
     }
 
-    await reloadRecycleBinSongsAreaIfNeeded(runtime)
+    applyRecycleBinRemoval(runtime, deleteSummary.removedPaths ?? [])
+    if (!deleteSummary.removedPaths?.length) notifyRecycleBinContentChanged()
 
-    notifyRecycleBinContentChanged()
-
-    if (deleteSummary.error) {
+    const failed = deleteSummary.failed ?? 0
+    if (failed || deleteSummary.error) {
+      const content: string[] = []
+      if (deleteSummary.success) {
+        content.push(t('recycleBin.deleteSummarySuccess', { count: deleteSummary.success }))
+      }
+      if (failed) content.push(t('recycleBin.deleteSummaryFailed', { count: failed }))
+      if (deleteSummary.error) content.push(deleteSummary.error)
       await confirm({
         title: t('recycleBin.progressFailed'),
-        content: [deleteSummary.error],
+        content,
         confirmShow: false,
         canCopyText: true
       })
-    } else if (Number(deleteSummary.failed || 0) > 0) {
-      const removedNormalizedSet = new Set(
-        (deleteSummary.removedPaths || []).map((item) => normalizePath(runtime, item))
-      )
-      const restoredFailed = optimisticPaths.some(
-        (item) => !removedNormalizedSet.has(normalizePath(runtime, item))
-      )
-      await showDeleteSummaryIfNeeded(deleteSummary, { restoredFailed })
     }
-  } catch {
-    await reloadRecycleBinSongsAreaIfNeeded(runtime)
+  } catch (error) {
     await confirm({
-      title: t('common.error'),
-      content: [t('recycleBin.progressFailed')],
+      title: t('recycleBin.progressFailed'),
+      content: [error instanceof Error ? error.message : String(error)],
       confirmShow: false
     })
   } finally {

@@ -42,6 +42,17 @@ vi.mock('../../services/libraryMerge/runtime', () => ({
   assertLibraryMergeMutationAllowed: () => {}
 }))
 vi.mock('../../cloudSyncScheduler', () => ({ scheduleCuratedLibrarySyncIfUnderCurated: () => {} }))
+vi.mock('../../services/songCacheReadWorker', async () => {
+  const { readSongCacheRows, readSongCacheTrackFieldRows } =
+    await import('../../libraryCacheDb/songCacheRead')
+  return {
+    readSongCacheOffMainThread: async (...args: Parameters<typeof readSongCacheRows>) =>
+      readSongCacheRows(...args),
+    readSongCacheTrackFieldsOffMainThread: async (
+      ...args: Parameters<typeof readSongCacheTrackFieldRows>
+    ) => readSongCacheTrackFieldRows(...args)
+  }
+})
 
 import { closeLibraryDb, initLibraryDb } from '../../libraryDb'
 import { writeProbe } from '../../services/collectionHealth/store'
@@ -56,6 +67,8 @@ import {
   upsertRecycleBinRecord
 } from '../../recycleBinDb'
 import { restoreRecycleBinFile } from '../../recycleBinService'
+import { loadSongCacheEntry } from '../../libraryCacheDb'
+import * as playlistTrackNumbers from '../../services/playlistTrackNumbers'
 import { registerMainWindowFilesystemHandlers } from './mainWindowFilesystemHandlers'
 
 const previousDatabaseDir = store.databaseDir
@@ -741,6 +754,110 @@ it('removes a restore record when the source is confirmed missing', async () => 
     status: 'missing_file'
   })
   expect(getRecycleBinRecord(key)).toBeNull()
+})
+
+it('restores two tracks with colliding names and appends them to the original playlist order', async () => {
+  const relativeDir = 'FilterLibrary/Restore Order'
+  const existing = await writeSong(relativeDir + '/mix.mp3')
+  const rootDir = path.dirname(existing)
+  await fs.writeFile(existing, 'original track')
+  await syncLibraryTreeFromDisk(root)
+  const keys = ['RecycleBin/first.mp3', 'RecycleBin/second.mp3']
+  const sources = await Promise.all(keys.map(writeSong))
+  for (const [index, file] of sources.entries()) {
+    await fs.writeFile(file, 'restore track ' + index)
+    upsertRecycleBinRecord({
+      filePath: keys[index],
+      deletedAtMs: 100,
+      originalPlaylistPath: relativeDir,
+      originalFileName: 'mix.mp3'
+    })
+  }
+  const { registerLibraryMaintenanceHandlers } =
+    await import('../../ipc/libraryMaintenanceHandlers')
+  registerLibraryMaintenanceHandlers()
+  const summary = await ipcHandlers.get('recycleBin:restore')!({}, { filePaths: sources })
+  expect(summary).toMatchObject({ restored: 2, failed: 0, removedPaths: sources })
+  expect(summary).not.toHaveProperty('libraryUpdateFailed')
+  expect(await fs.readFile(existing, 'utf8')).toBe('original track')
+  const restored = [path.join(rootDir, 'mix(1).mp3'), path.join(rootDir, 'mix(2).mp3')]
+  const contents = await Promise.all(restored.map((file) => fs.readFile(file, 'utf8')))
+  expect(await loadSongCacheEntry(rootDir, existing)).toMatchObject({
+    info: { playlistTrackNumber: 1 }
+  })
+  for (const [index, file] of restored.entries()) {
+    const originalIndex = contents[index].endsWith('0') ? 0 : 1
+    expect(await loadSongCacheEntry(rootDir, file)).toMatchObject({
+      info: { playlistTrackNumber: originalIndex + 2 }
+    })
+  }
+  expect(contents.sort()).toEqual(['restore track 0', 'restore track 1'])
+  expect(keys.map(getRecycleBinRecord)).toEqual([null, null])
+})
+
+it('reports a restored file even when the playlist order could not be saved', async () => {
+  const key = 'RecycleBin/track.mp3'
+  const source = await writeSong(key)
+  const original = 'FilterLibrary/Restore Target'
+  await fs.mkdir(path.join(root, 'library', original), { recursive: true })
+  upsertRecycleBinRecord({ filePath: key, deletedAtMs: 100, originalPlaylistPath: original })
+  const { registerLibraryMaintenanceHandlers } =
+    await import('../../ipc/libraryMaintenanceHandlers')
+  registerLibraryMaintenanceHandlers()
+  const rewrite = vi
+    .spyOn(playlistTrackNumbers, 'appendSongListTrackNumbers')
+    .mockRejectedValueOnce(new Error('playlist order busy'))
+  try {
+    expect(await ipcHandlers.get('recycleBin:restore')!({}, [source])).toMatchObject({
+      restored: 1,
+      failed: 0,
+      removedPaths: [source],
+      libraryUpdateFailed: true
+    })
+  } finally {
+    rewrite.mockRestore()
+  }
+  expect(getRecycleBinRecord(key)).toBeNull()
+  expect(await fs.readFile(path.join(root, 'library', original, 'track.mp3'), 'utf8')).toBe(
+    'test audio'
+  )
+})
+
+it('keeps a restore record when its original playlist is absent or redirected outside the library', async () => {
+  const key = 'RecycleBin/restore.mp3'
+  const source = await writeSong(key)
+  const outside = path.join(root, 'outside')
+  await fs.mkdir(outside)
+  await fs.symlink(
+    outside,
+    path.join(root, 'library', 'Linked'),
+    process.platform === 'win32' ? 'junction' : 'dir'
+  )
+  for (const originalPlaylistPath of ['FilterLibrary/Gone', 'Linked']) {
+    upsertRecycleBinRecord({ filePath: key, deletedAtMs: 100, originalPlaylistPath })
+    expect(await restoreRecycleBinFile(source)).toMatchObject({ status: 'missing_playlist' })
+    expect(getRecycleBinRecord(key)?.originalPlaylistPath).toBe(originalPlaylistPath)
+    expect(await fs.readFile(source, 'utf8')).toBe('test audio')
+  }
+  expect(await fs.readdir(outside)).toEqual([])
+})
+
+it('permanently deletes only real entries in the recycle bin', async () => {
+  const saved = await writeSong('FilterLibrary/Live/song.mp3')
+  const removed = await writeSong('RecycleBin/removed.mp3')
+  const alias = path.join(root, 'library', 'RecycleBin', 'link')
+  await fs.symlink(path.dirname(saved), alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const { registerLibraryMaintenanceHandlers } =
+    await import('../../ipc/libraryMaintenanceHandlers')
+  registerLibraryMaintenanceHandlers()
+  const summary = await ipcHandlers.get('permanentlyDelSongs')!({}, [
+    saved,
+    path.join(alias, 'song.mp3'),
+    removed
+  ])
+  expect(summary).toMatchObject({ total: 3, success: 1, failed: 2, removedPaths: [removed] })
+  expect(await fs.readFile(saved, 'utf8')).toBe('test audio')
+  await expect(fs.stat(removed)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('keeps restore records when listing an unreadable recycle bin', async () => {

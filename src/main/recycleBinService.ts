@@ -39,6 +39,7 @@ import { replaceMixtapeStemAssetFilePath } from './mixtapeStemDb'
 import { updateSetItemFilePathReferences } from './setListDb'
 import { remapTrackVersionFile } from './services/trackVersions'
 import { runPlaybackAwareBackgroundFileIo } from './services/playbackForegroundActivity'
+import { moveFileWithoutOverwrite } from './services/moveFileWithoutOverwrite'
 import {
   enqueueRecycleBinCacheTransfer,
   waitForRecycleBinCacheTransfers
@@ -84,6 +85,7 @@ type RecycleBinRestoreResult = {
   destPath?: string
   error?: string
   playlistPath?: string | null
+  libraryUpdateFailed?: boolean
 }
 
 type RecordLookup = { record: RecycleBinRecord | null; recordKey: string | null }
@@ -211,12 +213,20 @@ async function resolveUniqueFileName(dirPath: string, fileName: string): Promise
   const ext = path.extname(fileName)
   const base = path.basename(fileName, ext)
   const { stem, index } = parseRenameSeed(base)
-  const candidate = path.join(dirPath, fileName)
-  if (!(await fs.pathExists(candidate))) return fileName
+  const isOccupied = async (name: string) => {
+    try {
+      await fs.lstat(path.join(dirPath, name))
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
+    }
+  }
+  if (!(await isOccupied(fileName))) return fileName
   let counter = index && index > 0 ? index + 1 : 1
   while (true) {
     const nextName = `${stem}(${counter})${ext}`
-    if (!(await fs.pathExists(path.join(dirPath, nextName)))) {
+    if (!(await isOccupied(nextName))) {
       return nextName
     }
     counter += 1
@@ -251,7 +261,9 @@ function isDestinationAlreadyExistsError(error: unknown): boolean {
 async function moveFileToUniqueDestination(
   srcPath: string,
   destDir: string,
-  desiredName: string
+  desiredName: string,
+  move: (source: string, target: string) => Promise<void> = (source, target) =>
+    fs.move(source, target, { overwrite: false })
 ): Promise<string> {
   const sanitizedName =
     path.basename((desiredName || path.basename(srcPath)).trim()) || path.basename(srcPath)
@@ -270,7 +282,7 @@ async function moveFileToUniqueDestination(
           srcPath,
           destPath
         },
-        () => fs.move(srcPath, destPath, { overwrite: false }),
+        () => move(srcPath, destPath),
         { priority: 'foreground' }
       )
       return destPath
@@ -282,6 +294,27 @@ async function moveFileToUniqueDestination(
   }
 
   throw new Error('unable to allocate unique destination path')
+}
+
+async function checkRecycleBinFile(filePath: string, recycleRoot: string) {
+  if (!path.isAbsolute(filePath) || !isPathInside(path.dirname(filePath), recycleRoot)) {
+    throw new Error('The file is outside the recycle bin')
+  }
+  const stats = await statIfPresent(filePath)
+  if (!stats) return null
+  const [root, parent, link] = await Promise.all([
+    fs.lstat(recycleRoot),
+    fs.realpath(path.dirname(filePath)),
+    fs.lstat(filePath)
+  ])
+  if (
+    !root.isDirectory() ||
+    !isPathInside(parent, await fs.realpath(recycleRoot)) ||
+    !link.isFile()
+  ) {
+    throw new Error('The recycle bin entry is not a regular file in the recycle bin')
+  }
+  return stats
 }
 
 function syncMixtapeFilePathReference(fromPath: string, toPath: string): number {
@@ -605,7 +638,8 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
   if (!srcPath) return { status: 'missing_file', srcPath: filePath }
   try {
     await waitForRecycleBinCacheTransfers([srcPath])
-    if (!(await statIfPresent(srcPath))) {
+    const sourceStat = await checkRecycleBinFile(srcPath, recycleRoot)
+    if (!sourceStat) {
       if (recordKey) deleteRecycleBinRecord(recordKey)
       return { status: 'missing_file', srcPath }
     }
@@ -614,15 +648,41 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
       return { status: 'missing_playlist', srcPath, playlistPath: null }
     }
     const destDir = resolveRecycleBinRecordAbsPath(playlistRel)
-    if (!destDir) {
+    if (
+      !destDir ||
+      !isPathInside(destDir, libraryRoot) ||
+      sameAbsPath(destDir, libraryRoot) ||
+      isPathInside(destDir, recycleRoot)
+    ) {
       return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
     }
     const destDirStat = await statIfPresent(destDir)
     if (!destDirStat || !destDirStat.isDirectory()) {
       return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
     }
+    const canonicalLibrary = await fs.realpath(libraryRoot)
+    const canonicalDestination = await fs.realpath(destDir)
+    if (
+      !isPathInside(canonicalDestination, canonicalLibrary) ||
+      sameAbsPath(canonicalDestination, canonicalLibrary) ||
+      isPathInside(canonicalDestination, path.join(canonicalLibrary, path.basename(recycleRoot)))
+    ) {
+      return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
+    }
     const desiredName = record.originalFileName || path.basename(srcPath)
-    const destPath = await moveFileToUniqueDestination(srcPath, destDir, desiredName)
+    const destPath = await moveFileToUniqueDestination(
+      srcPath,
+      destDir,
+      desiredName,
+      (source, target) => moveFileWithoutOverwrite(source, target, sourceStat)
+    )
+    const result: RecycleBinRestoreResult = {
+      status: 'restored',
+      srcPath,
+      destPath,
+      playlistPath: playlistRel
+    }
+    if (recordKey && !deleteRecycleBinRecord(recordKey)) result.libraryUpdateFailed = true
     try {
       await transferTrackCaches({
         fromRoot: recycleRoot,
@@ -631,18 +691,21 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
         toPath: destPath
       })
     } catch {}
-    await stampPlaylistSongsAddedAt({
-      listRoot: destDir,
-      filePaths: [destPath]
-    })
+    try {
+      await stampPlaylistSongsAddedAt({ listRoot: destDir, filePaths: [destPath] })
+      syncMixtapeFilePathReference(srcPath, destPath)
+      syncSetFilePathReference(srcPath, destPath)
+      remapTrackVersionFile(srcPath, destPath, { replaceDestination: true })
+    } catch (error) {
+      result.libraryUpdateFailed = true
+      log.error('[recycleBin] could not update library after restoring', {
+        srcPath,
+        destPath,
+        error
+      })
+    }
     try {
       invalidateKeyAnalysisCache([srcPath, destPath])
-    } catch {}
-    syncMixtapeFilePathReference(srcPath, destPath)
-    syncSetFilePathReference(srcPath, destPath)
-    remapTrackVersionFile(srcPath, destPath, { replaceDestination: true })
-    if (recordKey) deleteRecycleBinRecord(recordKey)
-    try {
       notifyCuratedFilePathChanged(srcPath, destPath)
     } catch {}
     if (isPathInside(destPath, getCuratedLibraryAbsRoot())) {
@@ -650,7 +713,7 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
         notifyLibraryFsChanged(destPath)
       } catch {}
     }
-    return { status: 'restored', srcPath, destPath, playlistPath: playlistRel }
+    return result
   } catch (error) {
     log.error('[recycleBin] restore failed', { srcPath, error })
     return { status: 'failed', srcPath, error: getErrorMessage(error) }
@@ -667,6 +730,17 @@ export async function permanentlyDeleteFile(
   const srcPath = path.isAbsolute(filePath)
     ? filePath
     : resolveRecycleBinRecordAbsPath(record?.filePath || filePath) || filePath
+  const recycleRoot = getRecycleBinRootAbs()
+  if (!recycleRoot) return false
+  try {
+    if (!(await checkRecycleBinFile(srcPath, recycleRoot))) {
+      if (recordKey && !options.deferRecordDelete) deleteRecycleBinRecord(recordKey)
+      return true
+    }
+  } catch (error) {
+    log.error('[recycleBin] invalid permanent delete source', { filePath: srcPath, error })
+    return false
+  }
   await waitForRecycleBinCacheTransfers([srcPath])
   let referencedMixtapePath = options.referencedMixtapePath
   if (referencedMixtapePath === undefined) {

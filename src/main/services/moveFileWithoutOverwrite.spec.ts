@@ -1,0 +1,43 @@
+// Run: pnpm exec vitest run src/main/services/moveFileWithoutOverwrite.spec.ts
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import fs from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { moveFileWithoutOverwrite } from './moveFileWithoutOverwrite'
+
+let root: string
+let source: string
+let target: string
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(tmpdir(), 'frkb-recycle-restore-'))
+  source = path.join(root, 'source.mp3')
+  target = path.join(root, 'target.mp3')
+  await fs.writeFile(source, 'original')
+})
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+const differentVolume = () => Object.assign(new Error('different volume'), { code: 'EXDEV' })
+
+it('leaves both files intact when a cross-volume destination is already in use', async () => {
+  vi.spyOn(fs, 'link').mockRejectedValueOnce(differentVolume())
+  await fs.writeFile(target, 'existing')
+  await expect(
+    moveFileWithoutOverwrite(source, target, await fs.stat(source))
+  ).rejects.toMatchObject({ code: 'EEXIST' })
+  expect(await fs.readFile(target, 'utf8')).toBe('existing')
+  expect(await fs.readFile(source, 'utf8')).toBe('original')
+})
+
+it('rolls back the newly created target if it cannot remove the recycle bin source', async () => {
+  vi.spyOn(fs, 'unlink').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+  await expect(
+    moveFileWithoutOverwrite(source, target, await fs.stat(source))
+  ).rejects.toMatchObject({ code: 'EBUSY' })
+  expect(await fs.readFile(source, 'utf8')).toBe('original')
+  await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+})

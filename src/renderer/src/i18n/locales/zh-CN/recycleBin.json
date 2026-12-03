@@ -25,6 +25,7 @@
     "restoreSummaryMissingFile": "文件已不存在 {count} 首曲目",
     "restoreSummaryMissingRecord": "记录缺失 {count} 首曲目",
     "restoreSummaryFailed": "恢复失败 {count} 首曲目",
+    "restoreSummaryUpdateFailed": "文件已恢复，部分歌单信息未能更新。",
     "restoreMissingPlaylistHint": "原来的歌单不存在了，请自行移动到筛选库或精选库"
   }
 }

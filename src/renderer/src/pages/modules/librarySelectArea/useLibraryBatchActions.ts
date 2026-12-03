@@ -15,7 +15,7 @@ import {
   promptAndQueueManualKeyAnalysisBatch,
   scanSongListsForMissingAnalysisFiles
 } from '@renderer/utils/manualKeyAnalysis'
-import { emptyRecycleBinWithOptimisticUpdate } from '@renderer/utils/recycleBinActions'
+import { emptyRecycleBin } from '@renderer/utils/recycleBinActions'
 import { collectSongsForSimilarBatch } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import { importSetPackageIntoLibrary } from '@renderer/components/libraryItem/setPackageTransfer'
 import { openBatchSimilarTracksDialogForSeeds } from '@renderer/utils/similarTracksActions'
@@ -166,7 +166,7 @@ export function useLibraryBatchActions(options: {
   }
 
   const emptyRecycleBinHandleClick = async () => {
-    await emptyRecycleBinWithOptimisticUpdate(runtime)
+    await emptyRecycleBin(runtime)
   }
 
   const buildMenuArr = (item: Icon) => {

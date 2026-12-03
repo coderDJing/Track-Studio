@@ -50,7 +50,7 @@ import {
   loadNeteaseDownloadedSummary,
   type NeteaseDownloadedSummary
 } from '@renderer/utils/neteaseLocalFiles'
-import { emptyRecycleBinWithOptimisticUpdate } from '@renderer/utils/recycleBinActions'
+import { emptyRecycleBin } from '@renderer/utils/recycleBinActions'
 import emitter from '@renderer/utils/mitt'
 import {
   activateSongsAreaPane,
@@ -902,7 +902,7 @@ const drop = async (e: DragEvent) => {
                       ? neteaseDownloadedSummary.orphanCount
                       : 0
                   "
-                  @empty-recycle-bin="emptyRecycleBinWithOptimisticUpdate(runtime)"
+                  @empty-recycle-bin="emptyRecycleBin(runtime)"
                   @cleanup-netease-orphans="cleanupNeteaseOrphans(neteaseDownloadedSummary)"
                   @close="pane === 'single' ? handleSinglePaneClose() : handleSplitPaneClose(pane)"
                 />

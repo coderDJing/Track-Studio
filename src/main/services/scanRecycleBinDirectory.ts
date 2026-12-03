@@ -1,11 +1,13 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { statIfPresent } from '../fileStat'
 
 export const scanRecycleBinDirectory = async (rootPath: string) => {
   const filePaths: string[] = []
   const directories: string[] = []
-  const rootStat = await statIfPresent(rootPath)
+  const rootStat = await fs.lstat(rootPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
   if (!rootStat) return { rootExists: false, filePaths, directories }
   if (!rootStat.isDirectory()) throw new Error(`Expected recycle bin directory: ${rootPath}`)
   const pending = [rootPath]
