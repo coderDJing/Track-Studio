@@ -16,6 +16,7 @@ import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '../utils/utils'
 import { t, tLabel, toLibraryDisplayName } from '@renderer/utils/translate'
+import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 const hintIcon = hintIconAsset
 
@@ -133,15 +134,7 @@ const clickChooseDir = async () => {
 }
 
 const onFileSelectorConfirm = (paths: string[]) => {
-  if (paths.length === 0) {
-    // 允许 0 项确认：清空已选
-    selectedPaths.value = []
-  } else {
-    // 合并新选择的路径（去重）
-    const existingPaths = new Set(selectedPaths.value)
-    const newPaths = paths.filter((path) => !existingPaths.has(path))
-    selectedPaths.value = [...selectedPaths.value, ...newPaths]
-  }
+  selectedPaths.value = uniqueRendererFilePaths(paths)
   customFileSelectorVisible.value = false
 }
 
@@ -340,7 +333,7 @@ const innerStyle = computed(() =>
     ? 'width: 500px; height: auto; display: flex; flex-direction: column'
     : 'width: 500px; height: 530px; display: flex; flex-direction: column'
 )
-const fileSelectRef = useTemplateRef<HTMLDivElement>('fileSelectRef')
+const fileSelectRef = useTemplateRef<HTMLButtonElement>('fileSelectRef')
 const songListSelectRef = useTemplateRef<HTMLDivElement>('songListSelectRef')
 onMounted(() => {
   hotkeys('E,Enter', uuid, () => {
@@ -410,14 +403,16 @@ onUnmounted(() => {
         <template v-if="props.mode === 'scan'">
           <div>{{ tLabel('library.selectFilesAndFolders') }}</div>
           <div style="margin-top: 10px">
-            <div
+            <button
               ref="fileSelectRef"
               class="chooseDirDiv flashing-border"
               :class="{ 'is-flashing': flashArea == 'selectedPaths' }"
+              type="button"
+              @keydown.enter.stop
               @click="clickChooseDir()"
             >
               {{ selectedPathsDisplay || t('library.clickToSelect') }}
-            </div>
+            </button>
             <bubbleBox
               :dom="fileSelectRef || undefined"
               :title="selectedPathsDisplay || t('library.clickToSelect')"
@@ -700,6 +695,16 @@ onUnmounted(() => {
   border-radius: 4px;
   background-color: var(--bg);
   border: 1px solid var(--border);
+}
+
+button.chooseDirDiv {
+  color: var(--text);
+  text-align: left;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 .netease-import-estimate__summary {

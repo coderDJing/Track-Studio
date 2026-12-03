@@ -13,11 +13,6 @@ export type SelectedItem = {
   size?: number | null
 }
 
-export type SelectionModifiers = {
-  shift: boolean
-  ctrlOrMeta: boolean
-}
-
 export type CustomFileSelectorProps = {
   visible: boolean
   multiSelect: boolean

@@ -1,17 +1,11 @@
-import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
-  computed,
-  nextTick,
-  onMounted,
-  onUnmounted,
-  reactive,
-  ref,
-  shallowRef,
-  triggerRef,
-  watch
-} from 'vue'
+  RendererFilePathMap,
+  RendererFilePathSet,
+  sameRendererFilePath
+} from '@renderer/utils/filePathComparison'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
+import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
-import hotkeys from 'hotkeys-js'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import utils from '@renderer/utils/utils'
@@ -23,8 +17,7 @@ import type {
   CustomFileSelectorEmits,
   CustomFileSelectorProps,
   FileSystemItem,
-  SelectedItem,
-  SelectionModifiers
+  SelectedItem
 } from './types'
 
 type DriveInfo = {
@@ -127,28 +120,32 @@ export function useCustomFileSelector(
   const currentPath = ref('')
   const fileTree = shallowRef<FileSystemItem[]>([])
   const selectedItems = shallowRef<SelectedItem[]>([])
-  const selectedPathSet = new Set<string>()
+  const selectedPathSet = new RendererFilePathSet()
+  const knownItemTypes = new RendererFilePathMap<FileSystemItem['type']>()
   const selectionRevision = ref(0)
   const selectedFilesCount = ref(0)
   const selectedFoldersCount = ref(0)
   const searchQuery = ref('')
   const isLoading = ref(false)
-  const selectionModifiers = ref<SelectionModifiers>({ shift: false, ctrlOrMeta: false })
+  const directoryLoadFailed = ref(false)
+  const attemptedPath = ref('')
+  const selectionEdited = ref(false)
   const lastActiveIndex = ref<number | null>(null)
   const anchorIndex = ref<number | null>(null)
   const modalRef = ref<HTMLDivElement | null>(null)
+  const fileListRef = ref<HTMLDivElement | null>(null)
   const fileSizeByPath = reactive(new Map<string, number | null>())
   const pendingFileSizePaths = new Set<string>()
 
   let directoryLoadRequestId = 0
+  let visibilityGeneration = 0
+  let scopeActive = false
+  let opener: HTMLElement | null = null
   let fileSizeRequestGeneration = 0
   let directorySelectionTimer: ReturnType<typeof setTimeout> | null = null
-  let pendingDirectorySelection: {
-    item: FileSystemItem
-    index: number
-    modifiers: SelectionModifiers
-  } | null = null
+  let pendingDirectorySelection: { item: FileSystemItem; extendRange: boolean } | null = null
   let scrollToIndexHandler: ((index: number) => void) | null = null
+  let lastLocationRequest: (() => string | Promise<string>) | null = null
 
   const visible = computed({
     get: () => props.visible,
@@ -162,12 +159,17 @@ export function useCustomFileSelector(
   })
 
   const filteredIndexByPath = computed(() => {
-    const indexByPath = new Map<string, number>()
+    const indexByPath = new RendererFilePathMap<number>()
     filteredTree.value.forEach((item, index) => indexByPath.set(item.path, index))
     return indexByPath
   })
 
   const selectedCount = computed(() => selectedItems.value.length)
+  const canNavigateUp = computed(
+    () =>
+      !isLoading.value &&
+      Boolean(currentPath.value || (directoryLoadFailed.value && attemptedPath.value))
+  )
 
   const getFlatItems = () => filteredTree.value
   const findItemIndex = (target: Pick<FileSystemItem, 'path'>) =>
@@ -181,22 +183,9 @@ export function useCustomFileSelector(
     if (index >= 0) scrollToIndexHandler?.(index)
   }
 
-  const setActiveIndexAndFocus = (index: number) => {
-    if (index < 0) return
+  const setActiveIndex = (index: number) => {
     lastActiveIndex.value = index
-    anchorIndex.value = index
-    nextTick(() => adjustScrollToItem(index))
-  }
-
-  const updateSelectionModifiers = (event: KeyboardEvent | MouseEvent) => {
-    selectionModifiers.value = {
-      shift: !!event.shiftKey,
-      ctrlOrMeta: !!(event.ctrlKey || event.metaKey)
-    }
-  }
-
-  const clearSelectionModifiers = () => {
-    selectionModifiers.value = { shift: false, ctrlOrMeta: false }
+    adjustScrollToItem(index)
   }
 
   const getItemSize = (item: FileSystemItem | SelectedItem): number | null | undefined => {
@@ -204,12 +193,10 @@ export function useCustomFileSelector(
     return fileSizeByPath.get(item.path)
   }
 
-  const createSelectedItem = (item: FileSystemItem): SelectedItem => ({
-    name: item.name,
-    path: item.path,
-    type: item.type,
-    size: getItemSize(item)
-  })
+  const createSelectedItem = (item: FileSystemItem): SelectedItem => {
+    knownItemTypes.set(item.path, item.type)
+    return { name: item.name, path: item.path, type: item.type, size: getItemSize(item) }
+  }
 
   const addSelection = (item: FileSystemItem) => {
     if (selectedPathSet.has(item.path)) return
@@ -229,7 +216,9 @@ export function useCustomFileSelector(
     if (!selectedPathSet.delete(path)) return
     selectionRevision.value++
 
-    const existingIndex = selectedItems.value.findIndex((selected) => selected.path === path)
+    const existingIndex = selectedItems.value.findIndex((selected) =>
+      sameRendererFilePath(selected.path, path)
+    )
     if (existingIndex === -1) return
     const [removedItem] = selectedItems.value.splice(existingIndex, 1)
     triggerRef(selectedItems)
@@ -256,10 +245,14 @@ export function useCustomFileSelector(
     selectedPathSet.clear()
     for (const item of items) {
       if (selectedPathSet.has(item.path)) continue
+      if (!props.allowMixedSelection && nextItems.length > 0 && nextItems[0].type !== item.type) {
+        continue
+      }
       selectedPathSet.add(item.path)
       nextItems.push(createSelectedItem(item))
       if (item.type === 'file') fileCount++
       else folderCount++
+      if (!props.multiSelect) break
     }
 
     selectedItems.value = nextItems
@@ -269,17 +262,17 @@ export function useCustomFileSelector(
   }
 
   const clearSelection = () => {
+    clearPendingDirectorySelection()
+    selectionEdited.value = true
     clearSelectionInternal()
-    lastActiveIndex.value = null
     anchorIndex.value = null
   }
 
   const removeSelectionByPath = (path: string) => {
+    clearPendingDirectorySelection()
+    selectionEdited.value = true
     removeSelectionInternal(path)
-    if (selectedItems.value.length === 0) {
-      lastActiveIndex.value = null
-      anchorIndex.value = null
-    }
+    if (selectedItems.value.length === 0) anchorIndex.value = null
   }
 
   const isItemSelected = (item: Pick<FileSystemItem, 'path'>) => {
@@ -295,105 +288,72 @@ export function useCustomFileSelector(
     pendingDirectorySelection = null
   }
 
-  const toggleItemSelection = (
-    item: FileSystemItem,
-    modifiers: SelectionModifiers = selectionModifiers.value,
-    knownIndex?: number
-  ) => {
-    const items = getFlatItems()
-    const currentIndex = knownIndex ?? findItemIndex(item)
-    if (currentIndex < 0) return
-
-    if (!props.allowMixedSelection && !isItemSelected(item) && selectedItems.value.length > 0) {
-      const firstType = selectedItems.value[0]?.type
-      if (firstType && firstType !== item.type) return
-    }
-
-    if (modifiers.shift && anchorIndex.value !== null) {
-      const start = Math.min(anchorIndex.value, currentIndex)
-      const end = Math.max(anchorIndex.value, currentIndex)
-      let rangeItems = items.slice(start, end + 1)
-      if (!props.allowMixedSelection && rangeItems.length > 0) {
-        const rangeType = rangeItems[0]?.type
-        rangeItems = rangeItems.filter((rangeItem) => rangeItem.type === rangeType)
-      }
-      replaceSelection(rangeItems)
-      setActiveIndexAndFocus(currentIndex)
-      return
-    }
-
-    if (props.multiSelect || modifiers.ctrlOrMeta) {
-      if (isItemSelected(item)) removeSelectionInternal(item.path)
-      else addSelection(item)
-      setActiveIndexAndFocus(currentIndex)
-      return
-    }
-
-    replaceSelection([item])
-    setActiveIndexAndFocus(currentIndex)
+  const selectVisibleRange = (start: number, end: number) => {
+    const otherItems = selectedItems.value.filter((item) => findItemIndex(item) < 0)
+    const range = getFlatItems().slice(Math.min(start, end), Math.max(start, end) + 1)
+    const rangeType = selectedItems.value[0]?.type ?? getFlatItems()[start]?.type
+    selectionEdited.value = true
+    replaceSelection([
+      ...otherItems,
+      ...range.filter((item) => props.allowMixedSelection || item.type === rangeType)
+    ])
   }
 
-  const handleItemClick = (item: FileSystemItem, index: number, event?: MouseEvent) => {
-    if (event) updateSelectionModifiers(event)
-    else clearSelectionModifiers()
-    if (event && event.button !== 0) return
-    modalRef.value?.focus({ preventScroll: true })
+  const toggleItemSelection = (item: FileSystemItem, extendRange: boolean) => {
+    const index = findItemIndex(item)
+    if (index < 0) return
+    if (props.multiSelect && extendRange && anchorIndex.value !== null) {
+      selectVisibleRange(anchorIndex.value, index)
+      return
+    }
+    if (props.multiSelect && !props.allowMixedSelection && selectedItems.value.length > 0) {
+      if (selectedItems.value[0].type !== item.type) return
+    }
 
-    const modifiers = selectionModifiers.value
+    selectionEdited.value = true
+    anchorIndex.value = index
+    if (!props.multiSelect) replaceSelection([item])
+    else if (isItemSelected(item)) removeSelectionInternal(item.path)
+    else addSelection(item)
+  }
+
+  const commitPendingDirectorySelection = () => {
+    const pending = pendingDirectorySelection
+    clearPendingDirectorySelection()
+    if (pending) toggleItemSelection(pending.item, pending.extendRange)
+  }
+
+  const handleItemClick = (item: FileSystemItem, index: number, event: MouseEvent) => {
+    if (event.button !== 0 || isLoading.value) return
+    fileListRef.value?.focus({ preventScroll: true })
+    setActiveIndex(index)
+
+    if (pendingDirectorySelection && pendingDirectorySelection.item !== item) {
+      commitPendingDirectorySelection()
+    }
     if (item.type === 'directory') {
       clearPendingDirectorySelection()
-      pendingDirectorySelection = { item, index, modifiers }
-      directorySelectionTimer = setTimeout(() => {
-        if (pendingDirectorySelection?.item === item) {
-          toggleItemSelection(item, modifiers, index)
-        }
-        clearPendingDirectorySelection()
-      }, DIRECTORY_CLICK_DELAY)
+      pendingDirectorySelection = { item, extendRange: event.shiftKey }
+      directorySelectionTimer = setTimeout(commitPendingDirectorySelection, DIRECTORY_CLICK_DELAY)
       return
     }
 
-    toggleItemSelection(item, modifiers, index)
+    toggleItemSelection(item, event.shiftKey)
   }
 
-  const loadDirectory = async (dirPath: string) => {
-    const requestId = ++directoryLoadRequestId
-    isLoading.value = true
-    try {
-      const items = await window.electron.ipcRenderer.invoke('read-directory', dirPath)
-      if (requestId !== directoryLoadRequestId) return
-
-      const treeItems: FileSystemItem[] = (items as RawDirectoryItem[]).map((item) => ({
+  const readDirectory = async (dirPath: string): Promise<FileSystemItem[]> => {
+    const items: RawDirectoryItem[] = await window.electron.ipcRenderer.invoke(
+      'read-directory',
+      dirPath
+    )
+    return sortDirectoryItems(
+      items.map((item) => ({
         name: item.name,
         path: item.path,
         type: item.isDirectory ? 'directory' : 'file',
-        size: item.isDirectory ? null : undefined,
-        isSpecial: false
+        size: item.isDirectory ? null : undefined
       }))
-
-      fileTree.value = sortDirectoryItems(treeItems)
-      lastActiveIndex.value = null
-      anchorIndex.value = null
-    } catch (error) {
-      if (requestId === directoryLoadRequestId) {
-        console.error('加载目录失败:', error)
-      }
-    } finally {
-      if (requestId === directoryLoadRequestId) isLoading.value = false
-    }
-  }
-
-  const navigateTo = async (item: FileSystemItem) => {
-    if (item.type !== 'directory') return
-    currentPath.value = item.path
-    saveLastUsedPath(item.path)
-    await loadDirectory(item.path)
-  }
-
-  const handleItemDoubleClick = async (item: FileSystemItem, event?: MouseEvent) => {
-    if (event) updateSelectionModifiers(event)
-    if (item.type !== 'directory') return
-    clearPendingDirectorySelection()
-    await navigateTo(item)
+    )
   }
 
   const getDesktopPath = (userHome: string): string => {
@@ -401,90 +361,93 @@ export function useCustomFileSelector(
     return `${userHome}/Desktop`
   }
 
-  const loadDrives = async () => {
-    const requestId = ++directoryLoadRequestId
-    isLoading.value = true
-    try {
-      const drives = (await window.electron.ipcRenderer.invoke('get-drives')) as DriveInfo[]
-      const userHome = await window.electron.ipcRenderer.invoke('get-user-home')
-      if (requestId !== directoryLoadRequestId) return
-
-      const desktopItem: FileSystemItem = {
+  const readDrives = async (): Promise<FileSystemItem[]> => {
+    const [drives, userHome]: [DriveInfo[], string] = await Promise.all([
+      window.electron.ipcRenderer.invoke('get-drives'),
+      window.electron.ipcRenderer.invoke('get-user-home')
+    ])
+    return [
+      {
         name: t('fileSelector.desktop'),
-        path: getDesktopPath(String(userHome || '')),
+        path: getDesktopPath(userHome),
         type: 'directory',
         size: null,
         isSpecial: true
-      }
-      const driveItems: FileSystemItem[] = drives.map((drive) => ({
+      },
+      ...drives.map((drive) => ({
         name: drive.name,
         path: drive.path,
-        type: 'directory',
-        size: drive.size ?? null,
-        isSpecial: false
+        type: 'directory' as const,
+        size: drive.size ?? null
       }))
+    ]
+  }
 
-      fileTree.value = [desktopItem, ...driveItems]
-      currentPath.value = ''
+  const loadLocation = async (resolvePath: () => string | Promise<string>) => {
+    const requestId = ++directoryLoadRequestId
+    const previousQuery = searchQuery.value
+    lastLocationRequest = resolvePath
+    clearPendingDirectorySelection()
+    directoryLoadFailed.value = false
+    attemptedPath.value = ''
+    isLoading.value = true
+    try {
+      const path = await resolvePath()
+      if (requestId !== directoryLoadRequestId || !props.visible) return
+      attemptedPath.value = path
+      const items = await (path ? readDirectory(path) : readDrives())
+      if (requestId !== directoryLoadRequestId || !props.visible) return
+
+      fileTree.value = items
+      currentPath.value = path
+      if (path) saveLastUsedPath(path)
+      if (searchQuery.value === previousQuery) searchQuery.value = ''
       lastActiveIndex.value = null
       anchorIndex.value = null
     } catch (error) {
-      if (requestId === directoryLoadRequestId) {
-        console.error('加载驱动器列表失败:', error)
+      if (requestId === directoryLoadRequestId && props.visible) {
+        directoryLoadFailed.value = true
+        console.error('加载目录失败:', error)
       }
     } finally {
       if (requestId === directoryLoadRequestId) isLoading.value = false
     }
   }
 
+  const handleItemDoubleClick = (item: FileSystemItem) => {
+    if (item.type === 'directory' && !isLoading.value) void loadLocation(() => item.path)
+  }
+
   const markInitialSelections = () => {
-    const currentItemByPath = new Map(fileTree.value.map((item) => [item.path, item]))
+    const currentItemByPath = new RendererFilePathMap(
+      fileTree.value.map((item) => [item.path, item])
+    )
     const initialItems = props.initialSelectedPaths.map(
       (path): FileSystemItem =>
         currentItemByPath.get(path) ?? {
           name: getPathName(path),
           path,
-          type: 'file',
-          size: fileSizeByPath.get(path)
+          type: knownItemTypes.get(path) ?? 'file'
         }
     )
     replaceSelection(initialItems)
   }
 
-  const initialize = async () => {
-    const requestId = ++directoryLoadRequestId
-    fileSizeRequestGeneration++
-    isLoading.value = true
-    fileSizeByPath.clear()
-    pendingFileSizePaths.clear()
-    const lastPath = getLastUsedPath()
-    if (lastPath) {
-      const existingPath = await findExistingPath(lastPath)
-      if (requestId !== directoryLoadRequestId || !props.visible) return
-      if (existingPath) {
-        currentPath.value = existingPath
-        await loadDirectory(existingPath)
-        return
-      }
+  const navigateUp = () => {
+    if (canNavigateUp.value) {
+      const parentPath = getParentPath(currentPath.value || attemptedPath.value)
+      fileListRef.value?.focus({ preventScroll: true })
+      void loadLocation(() => parentPath)
     }
-    if (requestId !== directoryLoadRequestId || !props.visible) return
-    await loadDrives()
   }
 
-  const navigateUp = async () => {
-    clearPendingDirectorySelection()
-    const parentPath = getParentPath(currentPath.value)
-    if (!currentPath.value || !parentPath) {
-      await loadDrives()
-      return
-    }
-
-    currentPath.value = parentPath
-    saveLastUsedPath(parentPath)
-    await loadDirectory(parentPath)
+  const retryLocation = () => {
+    if (lastLocationRequest && !isLoading.value) void loadLocation(lastLocationRequest)
+    fileListRef.value?.focus({ preventScroll: true })
   }
 
   const requestFileSizes = async (items: readonly FileSystemItem[]) => {
+    if (!props.visible || isLoading.value) return
     const filePaths = items
       .filter(
         (item) =>
@@ -537,147 +500,170 @@ export function useCustomFileSelector(
   }
 
   const confirm = () => {
+    if (isLoading.value) return
+    commitPendingDirectorySelection()
     const selectedPaths = selectedItems.value.map((item) => item.path)
-    emit(
-      'confirm',
-      selectedPaths.length > 0 || !currentPath.value ? selectedPaths : [currentPath.value]
-    )
-    close()
+    if (
+      selectedPaths.length === 0 &&
+      !selectionEdited.value &&
+      !directoryLoadFailed.value &&
+      currentPath.value
+    ) {
+      selectedPaths.push(currentPath.value)
+      knownItemTypes.set(currentPath.value, 'directory')
+    }
+    emit('confirm', selectedPaths)
+    visible.value = false
   }
 
   const cancel = () => {
     emit('cancel')
-    close()
-  }
-
-  const close = () => {
     visible.value = false
-    searchQuery.value = ''
-    clearSelection()
-    clearPendingDirectorySelection()
-    directoryLoadRequestId++
-    fileSizeRequestGeneration++
-    isLoading.value = false
-    if (currentPath.value) saveLastUsedPath(currentPath.value)
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey) return
+    if (runtime.hotkeysScopesHeap.at(-1) !== uuid) return
+    const command = event.ctrlKey || event.metaKey
+    if (event.key === 'Escape' && !command && !event.shiftKey) {
+      runDialogShortcut(event, cancel)
+      return
+    }
     const eventTarget = event.target
     if (
-      eventTarget instanceof HTMLInputElement ||
-      eventTarget instanceof HTMLTextAreaElement ||
-      eventTarget instanceof HTMLButtonElement ||
-      (eventTarget instanceof HTMLElement && eventTarget.isContentEditable)
+      !(eventTarget instanceof HTMLElement) ||
+      eventTarget.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+      )
     ) {
       return
     }
+    if (!command && !event.shiftKey && event.key.toLowerCase() === 'e') {
+      runDialogShortcut(event, confirm)
+      return
+    }
+    if (eventTarget !== fileListRef.value && eventTarget !== modalRef.value) return
+    if (isLoading.value) return
 
-    updateSelectionModifiers(event)
     const items = getFlatItems()
+    const currentIndex = lastActiveIndex.value
+    if (event.key === 'Enter' && !command && !event.shiftKey) {
+      const item = currentIndex === null ? undefined : items[currentIndex]
+      runDialogShortcut(event, () => {
+        if (item?.type === 'directory') handleItemDoubleClick(item)
+        else confirm()
+      })
+      return
+    }
     if (items.length === 0) return
 
-    const selectedFallbackIndex = selectedItems.value.length
-      ? findItemIndex(selectedItems.value[selectedItems.value.length - 1] as SelectedItem)
-      : -1
-    const currentIndex = lastActiveIndex.value ?? Math.max(0, selectedFallbackIndex)
-    let newIndex = currentIndex
+    let newIndex: number
 
     switch (event.key) {
       case 'ArrowUp':
-        newIndex = Math.max(0, currentIndex - 1)
-        event.preventDefault()
+        newIndex = currentIndex === null ? items.length - 1 : Math.max(0, currentIndex - 1)
         break
       case 'ArrowDown':
-        newIndex = Math.min(items.length - 1, currentIndex + 1)
-        event.preventDefault()
+        newIndex = Math.min(items.length - 1, (currentIndex ?? -1) + 1)
         break
       case 'PageUp':
-        newIndex = Math.max(0, currentIndex - 10)
-        event.preventDefault()
+        newIndex = Math.max(0, (currentIndex ?? 0) - 10)
         break
       case 'PageDown':
-        newIndex = Math.min(items.length - 1, currentIndex + 10)
-        event.preventDefault()
+        newIndex = Math.min(items.length - 1, (currentIndex ?? 0) + 10)
         break
       case 'Home':
         newIndex = 0
-        event.preventDefault()
         break
       case 'End':
         newIndex = items.length - 1
-        event.preventDefault()
         break
       case 'a':
       case 'A':
-        if (event.ctrlKey || event.metaKey) {
-          replaceSelection(items)
-          lastActiveIndex.value = items.length - 1
-          anchorIndex.value = items.length - 1
-          adjustScrollToItem(items.length - 1)
-          event.preventDefault()
+        if (command && !event.shiftKey) {
+          runDialogShortcut(event, () => {
+            if (props.multiSelect) selectVisibleRange(0, items.length - 1)
+          })
         }
-        return
-      case 'Escape':
-        clearSelection()
         return
       case ' ':
-        if (items[currentIndex]) {
-          toggleItemSelection(
-            items[currentIndex],
-            !event.shiftKey
-              ? selectionModifiers.value
-              : {
-                  shift: true,
-                  ctrlOrMeta: event.ctrlKey || event.metaKey
-                },
-            currentIndex
-          )
-          event.preventDefault()
-        }
+        runDialogShortcut(event, () => {
+          const index = currentIndex ?? 0
+          setActiveIndex(index)
+          toggleItemSelection(items[index], event.shiftKey)
+        })
         return
       default:
         return
     }
 
-    const targetItem = items[newIndex]
-    if (!targetItem) return
-    toggleItemSelection(
-      targetItem,
-      {
-        shift: event.shiftKey,
-        ctrlOrMeta: event.ctrlKey || event.metaKey
-      },
-      newIndex
-    )
+    event.preventDefault()
+    event.stopPropagation()
+    commitPendingDirectorySelection()
+    setActiveIndex(newIndex)
+    if (event.shiftKey && props.multiSelect) {
+      anchorIndex.value ??= currentIndex ?? newIndex
+      selectVisibleRange(anchorIndex.value, newIndex)
+    }
+  }
+
+  const finishSession = () => {
+    directoryLoadRequestId++
+    fileSizeRequestGeneration++
+    clearPendingDirectorySelection()
+    clearSelectionInternal()
+    fileSizeByPath.clear()
+    pendingFileSizePaths.clear()
+    lastLocationRequest = null
+    isLoading.value = false
+    utils.delHotkeysScope(uuid)
+    scopeActive = false
+    const previousFocus = opener
+    opener = null
+    if (previousFocus?.isConnected && document.activeElement === document.body) {
+      previousFocus.focus({ preventScroll: true })
+    }
   }
 
   watch(
     () => props.visible,
     async (newVisible) => {
-      if (!newVisible) return
-      await initialize()
-      if (!props.visible) return
-      if (props.initialSelectedPaths.length > 0) markInitialSelections()
+      const generation = ++visibilityGeneration
+      if (!newVisible) {
+        await nextTick()
+        if (scopeActive && generation === visibilityGeneration) finishSession()
+        return
+      }
+
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      if (!scopeActive) utils.setHotkeysScpoe(uuid)
+      scopeActive = true
+      lastActiveIndex.value = null
+      anchorIndex.value = null
+      currentPath.value = ''
+      searchQuery.value = ''
+      selectionEdited.value = false
+      fileTree.value = []
+      markInitialSelections()
+      const loading = loadLocation(() => findExistingPath(getLastUsedPath()))
       await nextTick()
-      modalRef.value?.focus()
-    }
+      if (generation !== visibilityGeneration) return
+      fileListRef.value?.focus({ preventScroll: true })
+      await loading
+      if (generation === visibilityGeneration && !selectionEdited.value) markInitialSelections()
+    },
+    { immediate: true }
   )
 
   watch(searchQuery, () => {
+    clearPendingDirectorySelection()
     lastActiveIndex.value = null
     anchorIndex.value = null
   })
 
-  onMounted(() => {
-    hotkeys('Esc', uuid, cancel)
-    hotkeys('E,Enter', uuid, confirm)
-    utils.setHotkeysScpoe(uuid)
-  })
-
   onUnmounted(() => {
-    directoryLoadRequestId++
-    clearPendingDirectorySelection()
-    utils.delHotkeysScope(uuid)
+    visibilityGeneration++
+    if (scopeActive) finishSession()
   })
 
   return {
@@ -687,6 +673,7 @@ export function useCustomFileSelector(
     selectedItems,
     searchQuery,
     isLoading,
+    directoryLoadFailed,
     filteredTree,
     selectedCount,
     selectedFilesCount,
@@ -700,11 +687,16 @@ export function useCustomFileSelector(
     confirm,
     cancel,
     modalRef,
+    fileListRef,
+    lastActiveIndex,
+    shortcutScope: uuid,
     formatFileSize,
     getItemIcon,
     getItemSize,
     requestFileSizes,
     navigateUp,
+    canNavigateUp,
+    retryLocation,
     isDrive,
     isItemSelected,
     setScrollToIndexHandler
