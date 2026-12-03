@@ -1,6 +1,6 @@
 import type { ISongHotCue, ISongMemoryCue } from '../types/globals'
 import { HOT_CUE_SLOT_COUNT, normalizeSongHotCues } from './hotCues'
-import { normalizeSongMemoryCues } from './memoryCues'
+import { normalizeSongMemoryCues, songMemoryCueKey } from './memoryCues'
 
 import type { WaveformListPreviewData } from './waveformSurfaceCache'
 
@@ -73,7 +73,7 @@ export function planDuplicateCues(members: CueMember[], choices: CueChoices = {}
       const hot = 'slot' in cue
       const existing = hot
         ? hotCues.find((c) => c.slot === cue.slot)
-        : memoryCues.find((c) => c.sec === cue.sec && c.loopEndSec === cue.loopEndSec)
+        : memoryCues.find((c) => songMemoryCueKey(c) === songMemoryCueKey(cue))
       if (existing && JSON.stringify(existing) === signature) continue
       const id = i + ':' + signature + ':' + JSON.stringify(existing)
       let free: number | undefined

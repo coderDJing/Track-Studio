@@ -41,3 +41,21 @@ it('rolls back the newly created target if it cannot remove the recycle bin sour
   expect(await fs.readFile(source, 'utf8')).toBe('original')
   await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
 })
+
+it('keeps the source and removes the temporary copy if the review expires while copying', async () => {
+  vi.spyOn(fs, 'link').mockRejectedValueOnce(differentVolume())
+  let current = true
+  const copyFile = fs.copyFile.bind(fs)
+  vi.spyOn(fs, 'copyFile').mockImplementationOnce(async (...args) => {
+    await copyFile(...args)
+    current = false
+  })
+  const beforeUnlink = () => {
+    if (!current) throw new Error('stale-cue-preview')
+  }
+  await expect(
+    moveFileWithoutOverwrite(source, target, await fs.stat(source), beforeUnlink)
+  ).rejects.toThrow('stale-cue-preview')
+  expect(await fs.readFile(source, 'utf8')).toBe('original')
+  await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+})

@@ -49,4 +49,28 @@ describe('duplicate cue decisions', () => {
         .comment
     ).toBe('two')
   })
+
+  it('asks which Engine cue to keep when both recordings use the same address', () => {
+    const engineCue = { kind: 'main' }
+    const rows = [
+      member('keeper', [], [{ engineCue, sec: 1 }]),
+      member(
+        'copy',
+        [],
+        [
+          { engineCue, sec: 2 },
+          { sec: 1, comment: 'Independent cue' }
+        ]
+      )
+    ]
+    const plan = planDuplicateCues(rows)
+    expect(plan.conflicts).toHaveLength(1)
+    expect(plan.unresolved).toBe(true)
+    expect(plan.additions.map(({ cue }) => cue.comment)).toEqual(['Independent cue'])
+    const chosen = planDuplicateCues(rows, { [plan.conflicts[0].id]: 'replace' })
+    expect(chosen.cues.memoryCues).toMatchObject([
+      { sec: 1, comment: 'Independent cue' },
+      { sec: 2, engineCue }
+    ])
+  })
 })

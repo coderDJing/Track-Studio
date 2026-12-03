@@ -1,4 +1,5 @@
 import { statIfPresent } from './fileStat'
+import type { Stats } from 'node:fs'
 import path = require('path')
 import fs = require('fs-extra')
 import store from './store'
@@ -67,6 +68,8 @@ type RecycleBinMoveOptions = {
    * 批量操作内复用，跨批次缓存会在歌单被移动/改名后给出过期结果。
    */
   listRootByDirCache?: Map<string, string | null>
+  /** Run the caller's review checks once the file operation can actually start. */
+  verifySource?: () => Promise<{ stat: Stats; beforeUnlink(): Promise<void> }>
 }
 
 export type RecycleBinMoveResult = {
@@ -534,13 +537,26 @@ export async function moveFileToRecycleBin(
     options.listRootByDirCache
   )
   const fromCurated = isPathInside(srcPath, getCuratedLibraryAbsRoot())
+  let movedTo: string | undefined
   try {
     if (!(await statIfPresent(srcPath))) {
       return { status: 'skipped', srcPath }
     }
     await fs.ensureDir(recycleRoot)
     const originalFileName = options.originalFileName || path.basename(srcPath)
-    const destPath = await moveFileToUniqueDestination(srcPath, recycleRoot, originalFileName)
+    const verifySource = options.verifySource
+    const destPath = await moveFileToUniqueDestination(
+      srcPath,
+      recycleRoot,
+      originalFileName,
+      verifySource
+        ? async (source, target) => {
+            const { stat, beforeUnlink } = await verifySource()
+            await moveFileWithoutOverwrite(source, target, stat, beforeUnlink)
+          }
+        : undefined
+    )
+    movedTo = destPath
     const cacheTransferParams = {
       fromRoot: sourceListRoot,
       toRoot: recycleRoot,
@@ -619,7 +635,12 @@ export async function moveFileToRecycleBin(
     }
   } catch (error) {
     log.error('[recycleBin] move failed', { srcPath, error })
-    return { status: 'failed', srcPath, error: getErrorMessage(error) }
+    return {
+      status: 'failed',
+      srcPath,
+      ...(movedTo ? { destPath: movedTo } : {}),
+      error: getErrorMessage(error)
+    }
   }
 }
 

@@ -3,7 +3,12 @@ import fs from 'node:fs/promises'
 
 const linkUnavailable = new Set(['EXDEV', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM'])
 
-export async function moveFileWithoutOverwrite(source: string, target: string, stat: Stats) {
+export async function moveFileWithoutOverwrite(
+  source: string,
+  target: string,
+  stat: Stats,
+  beforeUnlink?: () => void | Promise<void>
+) {
   let copied = false
   try {
     await fs.link(source, target)
@@ -15,14 +20,16 @@ export async function moveFileWithoutOverwrite(source: string, target: string, s
 
   try {
     if (copied) await fs.utimes(target, stat.atime, stat.mtime)
+    if (beforeUnlink) await beforeUnlink()
     const current = await fs.lstat(source)
     if (
       current.dev !== stat.dev ||
       current.ino !== stat.ino ||
       current.size !== stat.size ||
-      current.mtimeMs !== stat.mtimeMs
+      current.mtimeMs !== stat.mtimeMs ||
+      (copied && current.ctimeMs !== stat.ctimeMs)
     ) {
-      throw new Error('The source changed while it was being restored')
+      throw new Error('The source changed during the move')
     }
     await fs.unlink(source)
   } catch (error) {
@@ -31,7 +38,7 @@ export async function moveFileWithoutOverwrite(source: string, target: string, s
     } catch (cleanupError) {
       throw new AggregateError(
         [error, cleanupError],
-        `Restore could not remove the source or clean up the copy at ${target}`
+        `Could not remove the source or clean up the copy at ${target}`
       )
     }
     throw error

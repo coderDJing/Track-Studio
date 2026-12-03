@@ -1,4 +1,4 @@
-import { ref, shallowRef, type Ref } from 'vue'
+import { ref, shallowRef, watch, type Ref } from 'vue'
 import type {
   CollectionHealthActionResponse,
   CollectionHealthDuplicateGroup,
@@ -31,6 +31,10 @@ export function useDuplicateCueReview(
   const review = shallowRef<DuplicateReview | null>(null)
   const progress = ref('')
   const heldGroups = ref<string[]>([])
+  watch(requestId, () => {
+    review.value = null
+    heldGroups.value = []
+  })
   const showFailures = (paths: string[]) =>
     confirm({
       title: t('collectionHealth.cues.failed'),
@@ -78,34 +82,50 @@ export function useDuplicateCueReview(
     if (!pending || busy.value || requestId.value !== pending.requestId) return
     busy.value = true
     const failed: string[] = []
+    const held = new Set(pending.unavailable)
     try {
       const jobs = pending.batch ? pending.groups.filter(readyForBatch) : pending.groups
+      if (pending.batch) {
+        for (const group of pending.groups) {
+          if (!readyForBatch(group)) held.add(group.members[0].filePath)
+        }
+      }
       for (const [i, job] of jobs.entries()) {
+        if (requestId.value !== pending.requestId) return
         progress.value = t('collectionHealth.cues.applying', { now: i + 1, total: jobs.length })
+        const keepFilePath = job.members[0].filePath
         try {
           const result: CollectionHealthActionResponse | null =
             await window.electron.ipcRenderer.invoke('collection-health:remove-duplicates', {
               requestId: pending.requestId,
               groupId: job.groupId,
-              keepFilePath: job.members[0].filePath,
+              keepFilePath,
               token: job.token,
               choices: { ...choices },
               discard
             })
           if (!result) throw Error('expired-preview')
           setSnapshot(result.snapshot)
-          failed.push(...result.failed.map((f) => f.filePath))
+          if (result.failed.length) {
+            held.add(keepFilePath)
+            for (const { filePath, error } of result.failed) {
+              const reason = [
+                'duplicate-file-changed',
+                'stale-cue-preview',
+                'expired-scan'
+              ].includes(error)
+                ? t('collectionHealth.cues.sourceChanged')
+                : error
+              failed.push(t('collectionHealth.cues.failureDetail', { filePath, reason }))
+            }
+          }
         } catch {
-          failed.push(job.members[0].filePath)
+          held.add(keepFilePath)
+          failed.push(keepFilePath)
         }
       }
-      heldGroups.value = pending.batch
-        ? [
-            ...pending.unavailable,
-            ...pending.groups.filter((g) => !readyForBatch(g)).map((g) => g.members[0].filePath),
-            ...failed
-          ]
-        : []
+      if (requestId.value !== pending.requestId) return
+      if (pending.batch) heldGroups.value = [...held]
       review.value = null
       if (failed.length) await showFailures(failed)
     } finally {

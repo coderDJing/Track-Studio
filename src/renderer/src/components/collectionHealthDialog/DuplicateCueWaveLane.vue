@@ -191,7 +191,9 @@ watch(
     </div>
     <div v-if="error" role="status">
       {{ t('collectionHealth.cues.clipFailed') }}
-      <button type="button" @click="retry++">{{ t('collectionHealth.retry') }}</button>
+      <button type="button" :disabled="busy" @click="retry++">
+        {{ t('collectionHealth.retry') }}
+      </button>
     </div>
     <WaveformPreviewSurface
       v-else-if="state"

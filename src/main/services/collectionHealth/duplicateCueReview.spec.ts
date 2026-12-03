@@ -6,10 +6,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   applyDuplicateCueReview,
+  clearDuplicateCueReviews,
   previewDuplicateCues,
   readCueAudition,
   translateCueTimeBasis
 } from './duplicateCueReview'
+import { decodeCueTimeline } from './cueTimeline'
 import { readDuplicateCues } from './duplicateCueStore'
 import type { LibraryTrack } from './libraryTracks'
 import { mainFilePathKey } from '../../filePathComparison'
@@ -38,7 +40,7 @@ vi.mock('../../libraryCacheDb/playlistViewSnapshot', () => ({
   markPlaylistViewSnapshotContentStale: vi.fn()
 }))
 vi.mock('./cueTimeline', () => ({
-  decodeCueTimeline: async () => Buffer.alloc(2),
+  decodeCueTimeline: vi.fn(async () => Buffer.alloc(2)),
   alignedCueTimelines: () => true
 }))
 vi.mock('../audioTimeBasisOffset', () => ({ resolveBundledFfprobePath: () => process.execPath }))
@@ -86,8 +88,62 @@ beforeEach(async () => {
   db.prepare('INSERT INTO mixtape_items VALUES(?,?)').run(tracks[0].absFilePath, '{"volume":0.7}')
 })
 afterEach(async () => {
+  clearDuplicateCueReviews()
+  vi.clearAllMocks()
   db.close()
   await rm(dir, { recursive: true, force: true })
+})
+
+function delayOnce<T>() {
+  let release!: (value: T) => void
+  const pending = new Promise<T>((resolve) => {
+    release = resolve
+  })
+  return { pending, release }
+}
+
+it('rejects an obsolete preview after a newer preview finishes or the scan closes', async () => {
+  const delayed = delayOnce<Awaited<ReturnType<typeof decodeCueTimeline>>>()
+  vi.mocked(decodeCueTimeline).mockReturnValueOnce(delayed.pending)
+  const older = previewDuplicateCues('g', tracks)
+  const rejected = expect(older).rejects.toThrow('stale-cue-preview')
+  await vi.waitFor(() => expect(decodeCueTimeline).toHaveBeenCalledTimes(1))
+  const newer = await previewDuplicateCues('g', tracks)
+  delayed.release(Buffer.alloc(2))
+  await rejected
+  await expect(
+    applyDuplicateCueReview('g', newer.token, tracks, {}, false, () => true)
+  ).resolves.toBeTypeOf('function')
+
+  const next = delayOnce<Awaited<ReturnType<typeof decodeCueTimeline>>>()
+  const calls = vi.mocked(decodeCueTimeline).mock.calls.length
+  // Restore a missing cue so this preview actually decodes the timeline again.
+  db.prepare("UPDATE song_cache SET info_json='{}' WHERE file_path='keeper'").run()
+  db.prepare("UPDATE mixtape_items SET info_json='{}'").run()
+  vi.mocked(decodeCueTimeline).mockReturnValueOnce(next.pending)
+  const closing = previewDuplicateCues('g', tracks)
+  const closed = expect(closing).rejects.toThrow('stale-cue-preview')
+  await vi.waitFor(() => expect(decodeCueTimeline).toHaveBeenCalledTimes(calls + 1))
+  clearDuplicateCueReviews()
+  next.release(Buffer.alloc(2))
+  await closed
+})
+
+it('rejects keeper audition if the copy cues changed while decoding', async () => {
+  const review = await previewDuplicateCues('g', tracks)
+  const pending = delayOnce<{ duration: number }>()
+  mockAudition.mockReturnValueOnce(pending.pending)
+  const result = readCueAudition({
+    groupId: 'g',
+    token: review.token,
+    onKeeper: true,
+    point: { member: 1, kind: 'hotCues', index: 0 }
+  })
+  const rejected = expect(result).rejects.toThrow('stale-cue-preview')
+  await vi.waitFor(() => expect(mockAudition).toHaveBeenCalledTimes(1))
+  db.prepare("UPDATE song_cache SET info_json='{}' WHERE file_path='copy'").run()
+  pending.release({ duration: 1 })
+  await rejected
 })
 
 it('copies both cue types, verifies them and preserves unrelated song and mixtape fields', async () => {

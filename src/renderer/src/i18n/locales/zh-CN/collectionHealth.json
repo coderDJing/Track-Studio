@@ -144,6 +144,8 @@
       "checking": "正在核对 Cue 和音频时间轴（{now}/{total}）",
       "applying": "正在合并（{now}/{total}）",
       "failed": "这些文件未完成合并，请重新核对",
+      "failureDetail": "{filePath} · {reason}",
+      "sourceChanged": "文件、Cue 或复核状态已变化。",
       "title": "合并重复音频",
       "batchTitle": "确认批量合并",
       "batchCovered": "{count} 组的保留文件已包含全部 Cue",

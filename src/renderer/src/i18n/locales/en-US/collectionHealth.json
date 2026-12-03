@@ -144,6 +144,8 @@
       "checking": "Checking cues and audio timing ({now}/{total})",
       "applying": "Merging ({now}/{total})",
       "failed": "Merge incomplete for these files. Review them again.",
+      "failureDetail": "{filePath} · {reason}",
+      "sourceChanged": "The file, cues or review changed.",
       "title": "Review duplicate merge",
       "batchTitle": "Review batch merge",
       "batchCovered": "Keepers already contain every cue in {count} groups",

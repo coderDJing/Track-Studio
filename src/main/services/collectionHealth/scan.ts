@@ -523,26 +523,35 @@ const moveTracksToRecycleBin = async (
   current: Session,
   refs: CollectionHealthTrackRef[],
   skipTrack?: LibraryTrack,
-  verify?: (track: LibraryTrack) => Promise<void>
+  verify?: Awaited<ReturnType<typeof applyDuplicateCueReview>>
 ): Promise<CollectionHealthActionFailure[]> => {
   const failed: CollectionHealthActionFailure[] = []
   const listRootByDirCache = new Map<string, string | null>()
   const seen = new Set<string>()
   for (const ref of refs) {
     const track = resolveRef(current, ref)
-    if (!track || track === skipTrack) continue
+    if (!track) {
+      failed.push({ filePath: ref.filePath, error: 'duplicate-file-changed' })
+      continue
+    }
+    if (track === skipTrack) continue
     const runtimeKey = trackRuntimeKey(track)
     if (seen.has(runtimeKey)) continue
     seen.add(runtimeKey)
     try {
-      if (verify) await verify(track)
+      if (current.closed || isLibraryMergeMutationLocked()) throw Error('expired-scan')
       const result = await moveFileToRecycleBin(track.absFilePath, {
         sourceType: 'unknown',
-        listRootByDirCache
+        listRootByDirCache,
+        verifySource: verify ? () => verify(track) : undefined
       })
       if (result.status === 'failed') {
         failed.push({ filePath: track.absFilePath, error: result.error || 'recycle-bin-failed' })
+        if (result.destPath) removeTrackFromSession(current, runtimeKey)
         continue
+      }
+      if (verify && result.status === 'skipped') {
+        failed.push({ filePath: track.absFilePath, error: 'duplicate-file-changed' })
       }
       removeTrackFromSession(current, runtimeKey)
     } catch (error) {
@@ -572,29 +581,35 @@ function resolveCueMergeGroup(requestId: number, groupId: string, keepFilePath: 
   return { current, tracks }
 }
 
+const mergingGroups = new Set<string>()
+
+const canReviewGroup = (current: Session, groupId: string) =>
+  session === current &&
+  !current.closed &&
+  !isLibraryMergeMutationLocked() &&
+  !!current.duplicateScan?.result.duplicateGroups.some((g) => g.groupId === groupId)
+
 export async function previewDuplicateGroup(
   requestId: number,
   groupId: string,
   keepFilePath: string
 ) {
-  const { tracks } = resolveCueMergeGroup(requestId, groupId, keepFilePath)
-  return previewDuplicateCues(groupId, tracks)
+  const { current, tracks } = resolveCueMergeGroup(requestId, groupId, keepFilePath)
+  if (mergingGroups.has(groupId)) throw Error('duplicate-merge-busy')
+  return previewDuplicateCues(groupId, tracks, () => canReviewGroup(current, groupId))
 }
 
-const mergingGroups = new Set<string>()
 export async function removeDuplicateTracks(
   params: CollectionHealthRemoveDuplicatesRequest
 ): Promise<CollectionHealthActionResponse | null> {
   const { requestId, groupId, keepFilePath, token, choices, discard } = params
   const { current, tracks } = resolveCueMergeGroup(requestId, groupId, keepFilePath)
+  const baseline = latestSnapshot
+  if (!baseline || baseline.requestId !== requestId) return null
   if (mergingGroups.has(groupId)) throw Error('duplicate-merge-busy')
   mergingGroups.add(groupId)
   try {
-    const stillCurrent = () =>
-      session === current &&
-      !current.closed &&
-      !isLibraryMergeMutationLocked() &&
-      !!current.duplicateScan?.result.duplicateGroups.some((g) => g.groupId === groupId)
+    const stillCurrent = () => canReviewGroup(current, groupId)
     const verify = await applyDuplicateCueReview(
       groupId,
       token,
@@ -605,11 +620,12 @@ export async function removeDuplicateTracks(
     )
     const refs = tracks.slice(1).map((t) => ({ listRoot: t.listRoot, filePath: t.absFilePath }))
     const failed = await moveTracksToRecycleBin(current, refs, tracks[0], verify)
+    if (session !== current || current.closed) return { snapshot: baseline, failed }
     recomputeFastChecks(current)
     current.noCoverDirty = true
     recomputeDuplicates(current)
     scheduleEmit(current, true)
-    return latestSnapshot ? { snapshot: latestSnapshot, failed } : null
+    return { snapshot: latestSnapshot ?? baseline, failed }
   } finally {
     mergingGroups.delete(groupId)
   }

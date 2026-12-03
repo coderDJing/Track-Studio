@@ -60,6 +60,12 @@ const lanes = computed(() => {
   return lanes
 })
 const times = ref<number[]>([])
+const laneKey = computed(
+  () =>
+    props.group.token +
+    ':' +
+    lanes.value.map((lane) => key(lane.point) + '/' + lane.onKeeper).join(':')
+)
 const delta = computed(() => {
   if (
     !active.value?.conflict ||
@@ -74,12 +80,9 @@ const delta = computed(() => {
     seconds: Math.abs(difference).toFixed(3)
   })
 })
-watch(
-  () => active.value && key(active.value.point),
-  () => {
-    times.value = []
-  }
-)
+watch(laneKey, () => {
+  times.value = []
+})
 </script>
 <template>
   <section v-if="active" class="comparison">
@@ -95,7 +98,7 @@ watch(
             ><button
               type="button"
               :aria-label="t('collectionHealth.cues.previous')"
-              :disabled="index === 0"
+              :disabled="busy || index === 0"
               @click="move(-1)"
             >
               <i class="arrow prev" aria-hidden="true"></i></button
@@ -105,7 +108,7 @@ watch(
             ><button
               type="button"
               :aria-label="t('collectionHealth.cues.next')"
-              :disabled="index + 1 === items.length"
+              :disabled="busy || index + 1 === items.length"
               @click="move(1)"
             >
               <i class="arrow" aria-hidden="true"></i></button
@@ -113,7 +116,7 @@ watch(
         </nav>
       </div>
     </header>
-    <div :key="group.token + key(active.point)" class="lanes">
+    <div :key="laneKey" class="lanes">
       <CueWaveLane
         v-for="(lane, i) in lanes"
         :key="key(lane.point) + lane.onKeeper"

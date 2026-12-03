@@ -41,7 +41,6 @@ const keepByGroup = reactive(new Map<string, string>())
 const ignoredOpen = ref(false)
 const filters = ['all', 'sure', 'likely', 'versions'] as const
 const showHeld = ref(false)
-const held = computed(() => new Set(props.heldPaths))
 const filter = ref<(typeof filters)[number]>('all')
 const setFilter = (value: (typeof filters)[number]) => {
   showHeld.value = false
@@ -111,9 +110,15 @@ const formatSize = (bytes: number): string => {
 }
 
 const totalGroups = computed(() => props.groups.length)
+const held = computed(() => {
+  const paths = new Set(props.heldPaths.map(filePathKey))
+  return props.groups.filter((g) =>
+    g.tracks.some((track) => paths.has(filePathKey(track.filePath)))
+  )
+})
 const visibleGroups = computed(() =>
-  showHeld.value && held.value.size
-    ? props.groups.filter((g) => g.tracks.some((track) => held.value.has(track.filePath)))
+  showHeld.value && held.value.length
+    ? held.value
     : filter.value === 'all'
       ? props.groups
       : props.groups.filter((group) => group.confidence === filter.value)
@@ -159,7 +164,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
       </button>
       <div class="filter-row">
         <button
-          v-if="held.size"
+          v-if="held.length"
           type="button"
           class="filter-chip"
           :class="{ active: showHeld }"
