@@ -1,4 +1,3 @@
-import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import {
   ref,
   shallowRef,
@@ -10,7 +9,8 @@ import {
   onUnmounted
 } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
-import hotkeys from 'hotkeys-js'
+import { metadataNumberFields as numberFields } from '@shared/trackMetadataEdit'
+import { buildMetadataChanges, createMetadataDraft } from './metadataEditDraft'
 import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
@@ -22,7 +22,6 @@ import type {
   IMusicBrainzApplyPayload
 } from 'src/types/globals'
 
-const WAV_COVER_HINT_KEY = 'FRKB_HIDE_WAV_COVER_HINT'
 const invalidFileNameRegex = /[<>:"/\\|?*\u0000-\u001F]/
 
 interface DialogProps {
@@ -49,9 +48,9 @@ type MetadataUpdateResponse = {
   message?: string
   errorCode?: string
   errorDetail?: string
+  libraryUpdateFailed?: boolean
 }
 
-const numberFields = ['trackNo', 'trackTotal', 'discNo', 'discTotal'] as const
 const numberErrors = {
   trackNo: 'metadata.trackNumberError',
   trackTotal: 'metadata.trackTotalError',
@@ -66,6 +65,10 @@ export function useEditMetadataDialog(props: DialogProps) {
   const loadError = ref('')
   const submitting = ref(false)
   const errorMessage = ref('')
+  const needsReload = ref(false)
+  const closing = ref(false)
+  let active = true
+  let loadGeneration = 0
 
   const currentFilePath = ref(props.filePath)
   const fileName = ref('')
@@ -75,44 +78,18 @@ export function useEditMetadataDialog(props: DialogProps) {
 
   const metadataDetail = ref<ITrackMetadataDetail | null>(null)
   const coverReader = shallowRef<FileReader | null>(null)
-  const canSave = computed(
-    () =>
-      !loading.value &&
-      !submitting.value &&
-      !coverReader.value &&
-      !loadError.value &&
-      !!metadataDetail.value
-  )
   const coverDataUrl = ref<string | null>(null)
   const originalCoverDataUrl = ref<string | null>(null)
-
-  const form = reactive({
-    title: '',
-    artist: '',
-    album: '',
-    albumArtist: '',
-    trackNo: '',
-    trackTotal: '',
-    discNo: '',
-    discTotal: '',
-    year: '',
-    genre: '',
-    composer: '',
-    lyricist: '',
-    label: '',
-    isrc: '',
-    comment: '',
-    lyrics: ''
-  })
+  const form = reactive(createMetadataDraft())
 
   const isWavFile = computed(() => fileExtension.value.toLowerCase() === '.wav')
 
   const fileInputRef = ref<HTMLInputElement | null>(null)
-  const isRemoveDisabled = computed(() => submitting.value || !coverDataUrl.value)
+  const isRemoveDisabled = computed(() => !canEdit.value || !coverDataUrl.value)
   const showRestoreButton = computed(() => !!originalCoverDataUrl.value)
   const isRestoreDisabled = computed(
     () =>
-      submitting.value ||
+      !canEdit.value ||
       !originalCoverDataUrl.value ||
       coverDataUrl.value === originalCoverDataUrl.value
   )
@@ -121,49 +98,44 @@ export function useEditMetadataDialog(props: DialogProps) {
   const musicBrainzDialogOpening = ref(false)
   const appliedMusicBrainzData = ref(false)
 
-  async function showMetadataErrorDialog(message: string) {
-    errorMessage.value = message
-    await confirm({
-      title: t('common.error'),
-      content: [message],
-      confirmShow: false,
-      innerWidth: 420,
-      canCopyText: true,
-      textAlign: 'left'
-    })
-  }
+  const canEdit = computed(
+    () =>
+      active &&
+      !closing.value &&
+      !loading.value &&
+      !submitting.value &&
+      !musicBrainzDialogOpening.value &&
+      !loadError.value &&
+      !needsReload.value &&
+      !!metadataDetail.value
+  )
 
-  function resetForm(detail: ITrackMetadataDetail) {
-    form.title = detail.title ?? ''
-    form.artist = detail.artist ?? ''
-    form.album = detail.album ?? ''
-    form.albumArtist = detail.albumArtist ?? ''
-    form.trackNo =
-      detail.trackNo !== undefined && detail.trackNo !== null ? String(detail.trackNo) : ''
-    form.trackTotal =
-      detail.trackTotal !== undefined && detail.trackTotal !== null ? String(detail.trackTotal) : ''
-    form.discNo = detail.discNo !== undefined && detail.discNo !== null ? String(detail.discNo) : ''
-    form.discTotal =
-      detail.discTotal !== undefined && detail.discTotal !== null ? String(detail.discTotal) : ''
-    form.year = detail.year ?? ''
-    form.genre = detail.genre ?? ''
-    form.composer = detail.composer ?? ''
-    form.lyricist = detail.lyricist ?? ''
-    form.label = detail.label ?? ''
-    form.isrc = detail.isrc ?? ''
-    form.comment = detail.comment ?? ''
-    form.lyrics = detail.lyrics ?? ''
-    coverDataUrl.value = detail.cover?.dataUrl ?? null
-    originalCoverDataUrl.value = detail.cover?.dataUrl ?? null
-    updateFileNameState(detail.filePath, detail.fileName, detail.fileExtension)
-  }
-
-  async function ensureCover(detail: ITrackMetadataDetail) {
-    if (detail.cover && detail.cover.dataUrl) {
-      coverDataUrl.value = detail.cover.dataUrl
-      originalCoverDataUrl.value = detail.cover.dataUrl
-      return
+  const changes = computed(() => {
+    const detail = metadataDetail.value
+    if (!detail) return {}
+    const patch = buildMetadataChanges(detail, form)
+    const trimmed = fileName.value.trim()
+    if (fileName.value !== originalFileName.value && trimmed !== originalFileName.value) {
+      patch.newBaseName = trimmed
     }
+    if (!isWavFile.value && coverDataUrl.value !== originalCoverDataUrl.value) {
+      if (coverDataUrl.value) patch.coverDataUrl = coverDataUrl.value
+      else patch.dropCover = true
+    }
+    if (appliedMusicBrainzData.value) patch.markAsAutoFilled = true
+    return patch
+  })
+  const hasChanges = computed(
+    () => Object.keys(changes.value).length > 0 || numberFields.some(invalidNumber)
+  )
+  const canSave = computed(
+    () => canEdit.value && !coverReader.value && !needsReload.value && hasChanges.value
+  )
+
+  async function resolveCover(detail: ITrackMetadataDetail): Promise<string | null> {
+    if (detail.cover?.dataUrl) return detail.cover.dataUrl
+    // WAV 可能有同名的外部封面，只预览它，保存标签时不会把它嵌入音频。
+    if (!/\.wav$/i.test(detail.filePath)) return null
     try {
       const thumb = (await window.electron.ipcRenderer.invoke(
         'getSongCoverThumb',
@@ -171,33 +143,22 @@ export function useEditMetadataDialog(props: DialogProps) {
         256,
         ''
       )) as CoverThumbResponse | null
-      if (thumb) {
-        if (thumb.dataUrl) {
-          coverDataUrl.value = thumb.dataUrl
-          originalCoverDataUrl.value = thumb.dataUrl
-        } else if (thumb.data) {
-          const raw = thumb.data
-          const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw.data || [])
-          let binary = ''
-          for (let i = 0; i < bytes.length; i++) {
-            binary += String.fromCharCode(bytes[i])
-          }
-          const base64 = window.btoa(binary)
-          const dataUrl = `data:${thumb.format || 'image/jpeg'};base64,${base64}`
-          coverDataUrl.value = dataUrl
-          originalCoverDataUrl.value = dataUrl
-        } else {
-          coverDataUrl.value = null
-          originalCoverDataUrl.value = null
-        }
-      } else {
-        coverDataUrl.value = null
-        originalCoverDataUrl.value = null
-      }
+      if (thumb?.dataUrl) return thumb.dataUrl
+      const raw = thumb?.data
+      if (!raw) return null
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw.data || [])
+      let binary = ''
+      for (const byte of bytes) binary += String.fromCharCode(byte)
+      return `data:${thumb.format || 'image/jpeg'};base64,${window.btoa(binary)}`
     } catch {
-      coverDataUrl.value = null
-      originalCoverDataUrl.value = null
+      return null
     }
+  }
+
+  function cancelCoverRead() {
+    const reader = coverReader.value
+    coverReader.value = null
+    reader?.abort()
   }
 
   function updateFileNameState(filePath: string, baseName?: string, extension?: string) {
@@ -282,61 +243,66 @@ export function useEditMetadataDialog(props: DialogProps) {
       form.discTotal = payload.discTotal === null ? '' : String(payload.discTotal)
     }
     if (payload.coverDataUrl !== undefined) {
-      coverReader.value?.abort()
+      cancelCoverRead()
       coverDataUrl.value = payload.coverDataUrl ?? null
     }
   }
 
   async function onOpenMusicBrainzDialog() {
-    if (loading.value || submitting.value || musicBrainzDialogOpening.value) return
+    if (!canEdit.value) return
     musicBrainzDialogOpening.value = true
     try {
       const result = await showMusicBrainzDialog({
         filePath: currentFilePath.value,
         initialQuery: buildMusicBrainzInitialQuery()
       })
-      if (result !== 'cancel') {
-        applyMusicBrainzPayload(result.payload)
-      }
+      if (active && !closing.value && result !== 'cancel') applyMusicBrainzPayload(result.payload)
+    } catch {
+      if (active && !closing.value) errorMessage.value = t('metadata.musicbrainzUnavailable')
     } finally {
       musicBrainzDialogOpening.value = false
     }
   }
 
   async function loadMetadata() {
+    if (!active || closing.value || submitting.value) return
+    const generation = ++loadGeneration
+    const isCurrent = () => active && !closing.value && generation === loadGeneration
     loading.value = true
     loadError.value = ''
     errorMessage.value = ''
+    cancelCoverRead()
     try {
       const detail = (await window.electron.ipcRenderer.invoke(
         'audio:metadata:get',
-        props.filePath
+        currentFilePath.value
       )) as ITrackMetadataDetail | null
-      if (detail) {
-        metadataDetail.value = detail
-        resetForm(detail)
-        await ensureCover(detail)
-      } else {
+      if (!isCurrent()) return
+      if (!detail?.editRevision) {
         loadError.value = t('metadata.loadFailed')
+        return
       }
+      const cover = await resolveCover(detail)
+      if (!isCurrent()) return
+      metadataDetail.value = detail
+      Object.assign(form, createMetadataDraft(detail))
+      updateFileNameState(detail.filePath, detail.fileName, detail.fileExtension)
+      coverDataUrl.value = cover
+      originalCoverDataUrl.value = cover
+      appliedMusicBrainzData.value = false
+      needsReload.value = false
+      showNumberErrors.value = false
     } catch {
-      loadError.value = t('metadata.loadFailed')
+      if (isCurrent()) loadError.value = t('metadata.loadFailed')
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
   function onFileButtonClick() {
-    if (fileInputRef.value) {
-      fileInputRef.value.value = ''
-      fileInputRef.value.click()
-    }
-  }
-
-  function normalizeText(value: string | undefined | null): string | undefined {
-    if (typeof value !== 'string') return undefined
-    const trimmed = value.trim()
-    return trimmed === '' ? undefined : trimmed
+    if (!canEdit.value || isWavFile.value || !fileInputRef.value) return
+    fileInputRef.value.value = ''
+    fileInputRef.value.click()
   }
 
   const showNumberErrors = ref(false)
@@ -348,12 +314,35 @@ export function useEditMetadataDialog(props: DialogProps) {
     )
   }
 
+  function showSaveError(code?: string, message?: string, detail?: string) {
+    if (code === 'INVALID_FILE_NAME' || code === 'FILE_NAME_EXISTS') {
+      fileNameError.value = t(
+        code === 'INVALID_FILE_NAME' ? 'metadata.fileNameInvalid' : 'metadata.fileNameExists'
+      )
+      focusFileNameInput()
+    } else if (code === 'METADATA_FILE_CHANGED' || code === 'ENOENT') {
+      needsReload.value = true
+      errorMessage.value = t('metadata.fileChangedDuringEdit')
+    } else if (code === 'METADATA_WRITE_BUSY') {
+      errorMessage.value = t('metadata.writeInProgress')
+    } else if (code === 'FFMPEG_METADATA_FAILED') {
+      const reason = detail?.trim()
+      errorMessage.value = reason
+        ? t('metadata.ffmpegFailedWithReason', { reason })
+        : t('metadata.ffmpegFailed')
+    } else {
+      errorMessage.value = t('metadata.saveFailed', {
+        message: detail?.trim() || message?.trim() || t('common.error')
+      })
+    }
+  }
+
   async function onConfirm() {
-    if (!canSave.value) return
+    const editRevision = metadataDetail.value?.editRevision
+    if (!canSave.value || !editRevision) return
     errorMessage.value = ''
     fileNameError.value = ''
-
-    if (!validateFileName(fileName.value)) {
+    if (changes.value.newBaseName !== undefined && !validateFileName(fileName.value)) {
       focusFileNameInput()
       return
     }
@@ -366,179 +355,103 @@ export function useEditMetadataDialog(props: DialogProps) {
       return
     }
 
-    const trimmedFileName = fileName.value.trim()
-
     const payload: ITrackMetadataUpdatePayload = {
       filePath: currentFilePath.value,
-      title: normalizeText(form.title),
-      artist: normalizeText(form.artist),
-      album: normalizeText(form.album),
-      albumArtist: normalizeText(form.albumArtist),
-      trackNo: Number(form.trackNo) || undefined,
-      trackTotal: Number(form.trackTotal) || undefined,
-      discNo: Number(form.discNo) || undefined,
-      discTotal: Number(form.discTotal) || undefined,
-      year: normalizeText(form.year),
-      genre: normalizeText(form.genre),
-      composer: normalizeText(form.composer),
-      lyricist: normalizeText(form.lyricist),
-      label: normalizeText(form.label),
-      isrc: normalizeText(form.isrc),
-      comment: normalizeText(form.comment),
-      lyrics: normalizeText(form.lyrics),
-      markAsAutoFilled: appliedMusicBrainzData.value || undefined
+      editRevision: { ...editRevision },
+      ...changes.value
     }
-
-    if (!isWavFile.value && coverDataUrl.value !== originalCoverDataUrl.value) {
-      if (coverDataUrl.value) payload.coverDataUrl = coverDataUrl.value
-      else payload.dropCover = true
-    }
-
-    if (trimmedFileName !== originalFileName.value) {
-      payload.newBaseName = trimmedFileName
-    }
-
     submitting.value = true
+    let response: MetadataUpdateResponse | undefined
     try {
-      const response = (await window.electron.ipcRenderer.invoke(
+      response = (await window.electron.ipcRenderer.invoke(
         'audio:metadata:update',
         payload
       )) as MetadataUpdateResponse
-      if (!response || response.success !== true || !response.songInfo || !response.detail) {
-        const code = response?.errorCode || response?.message
-        if (code === 'INVALID_FILE_NAME') {
-          fileNameError.value = t('metadata.fileNameInvalid')
-          focusFileNameInput()
-          submitting.value = false
-          return
-        }
-        if (code === 'FILE_NAME_EXISTS') {
-          fileNameError.value = t('metadata.fileNameExists')
-          focusFileNameInput()
-          submitting.value = false
-          return
-        }
-        if (code === 'FFMPEG_METADATA_FAILED') {
-          const detail = response?.errorDetail?.trim()
-          const message = detail
-            ? t('metadata.ffmpegFailedWithReason', { reason: detail })
-            : t('metadata.ffmpegFailed')
-          await showMetadataErrorDialog(message)
-          submitting.value = false
-          return
-        }
-        const fallbackDetail = response?.errorDetail?.trim() || response?.message?.trim() || ''
-        const fallback = fallbackDetail !== '' ? fallbackDetail : t('common.error')
-        await showMetadataErrorDialog(t('metadata.saveFailed', { message: fallback }))
-        submitting.value = false
-        return
-      }
-
-      const previousFilePath = currentFilePath.value
-      updateFileNameState(
-        response.detail.filePath,
-        response.detail.fileName,
-        response.detail.fileExtension
+    } catch (error) {
+      showSaveError(undefined, error instanceof Error ? error.message : String(error))
+      return
+    } finally {
+      if (!response?.success || !response.songInfo || !response.detail) submitting.value = false
+    }
+    if (!response?.success || !response.songInfo || !response.detail) {
+      showSaveError(
+        response?.errorCode || response?.message,
+        response?.message,
+        response?.errorDetail
       )
-      metadataDetail.value = response.detail
-      await ensureCover(response.detail)
-      submitting.value = false
+      return
+    }
+
+    closing.value = true
+    try {
+      if (response.libraryUpdateFailed) {
+        await confirm({
+          title: t('metadata.dialogTitle'),
+          content: [t('metadata.savedLibraryUpdateFailed')],
+          confirmShow: false
+        })
+      }
+    } finally {
       props.confirmCallback({
         updatedSongInfo: response.songInfo,
         detail: response.detail,
-        oldFilePath: response.renamedFrom ?? previousFilePath
+        oldFilePath: response.renamedFrom ?? payload.filePath
       })
-      await maybeShowWavCoverHint()
-    } catch (err: unknown) {
-      const error = (err && typeof err === 'object' ? err : null) as {
-        errorCode?: string
-        message?: string
-        errorDetail?: string
-      } | null
-      const code = error?.errorCode || error?.message
-      if (code === 'INVALID_FILE_NAME') {
-        fileNameError.value = t('metadata.fileNameInvalid')
-        focusFileNameInput()
-      } else if (code === 'FILE_NAME_EXISTS') {
-        fileNameError.value = t('metadata.fileNameExists')
-        focusFileNameInput()
-      } else if (code === 'FFMPEG_METADATA_FAILED') {
-        const detail = error?.errorDetail?.trim()
-        const message = detail
-          ? t('metadata.ffmpegFailedWithReason', { reason: detail })
-          : t('metadata.ffmpegFailed')
-        await showMetadataErrorDialog(message)
-      } else {
-        const fallback = code && String(code).trim() !== '' ? code : t('common.error')
-        await showMetadataErrorDialog(t('metadata.saveFailed', { message: fallback }))
-      }
-      submitting.value = false
     }
   }
 
   function onCancel() {
-    if (submitting.value) return
+    if (!active || closing.value || submitting.value || musicBrainzDialogOpening.value) return
+    closing.value = true
+    cancelCoverRead()
     props.cancelCallback()
   }
 
   function onRemoveCover() {
     if (isRemoveDisabled.value || isWavFile.value) return
-    coverReader.value?.abort()
+    cancelCoverRead()
+    errorMessage.value = ''
     coverDataUrl.value = null
   }
 
-  async function maybeShowWavCoverHint() {
-    if (!isWavFile.value) return
-    try {
-      if (localStorage.getItem(WAV_COVER_HINT_KEY) === '1') return
-    } catch {}
-    const result = await confirm({
-      title: t('metadata.cover'),
-      content: [t('metadata.coverHintWav')],
-      confirmShow: true,
-      confirmText: t('metadata.coverHintDontAsk'),
-      cancelText: t('common.close'),
-      textAlign: 'left',
-      innerWidth: 420,
-      canCopyText: true
-    })
-    if (result === 'confirm') {
-      try {
-        localStorage.setItem(WAV_COVER_HINT_KEY, '1')
-      } catch {}
-    }
-  }
-
   function onRestoreCover() {
-    if (isRestoreDisabled.value) return
-    coverReader.value?.abort()
+    if (isRestoreDisabled.value || isWavFile.value) return
+    cancelCoverRead()
+    errorMessage.value = ''
     coverDataUrl.value = originalCoverDataUrl.value
   }
 
-  async function onCoverSelected(event: Event) {
-    errorMessage.value = ''
-    const target = event.target as HTMLInputElement
-    const file = target?.files?.[0]
+  function onCoverSelected(event: Event) {
+    if (!canEdit.value || isWavFile.value) return
+    const file = (event.target as HTMLInputElement | null)?.files?.[0]
     if (!file) return
+    cancelCoverRead()
+    errorMessage.value = ''
     if (file.size > 5 * 1024 * 1024) {
-      errorMessage.value = t('metadata.saveFailed', { message: t('metadata.coverTooLarge') })
+      errorMessage.value = t('metadata.coverTooLarge')
       return
     }
-    coverReader.value?.abort()
     const reader = new FileReader()
     coverReader.value = reader
-    reader.onloadend = () => {
-      if (coverReader.value === reader) coverReader.value = null
+    const isCurrent = () => active && !closing.value && coverReader.value === reader
+    const showInvalidCover = () => {
+      if (!isCurrent()) return
+      errorMessage.value = t('metadata.coverInvalid')
+      coverReader.value = null
     }
-    reader.onerror = () => {
-      errorMessage.value = t('metadata.saveFailed', {
-        message: reader.error?.message || t('common.error')
-      })
-    }
-    reader.onload = () => {
+    reader.onerror = showInvalidCover
+    reader.onload = async () => {
       const result = reader.result
-      if (typeof result === 'string') {
-        coverDataUrl.value = result
+      if (typeof result !== 'string') return showInvalidCover()
+      try {
+        const image = new Image()
+        image.src = result
+        await image.decode()
+        if (isCurrent()) coverDataUrl.value = result
+      } catch {
+        showInvalidCover()
+      } finally {
+        if (isCurrent()) coverReader.value = null
       }
     }
     reader.readAsDataURL(file)
@@ -546,14 +459,13 @@ export function useEditMetadataDialog(props: DialogProps) {
 
   onMounted(() => {
     updateFileNameState(props.filePath)
-    loadMetadata()
-    hotkeys('E,Enter', uuid, (event) => runDialogShortcut(event, onConfirm))
-    hotkeys('Esc', uuid, (event) => runDialogShortcut(event, onCancel))
+    void loadMetadata()
     utils.setHotkeysScpoe(uuid)
   })
 
   onUnmounted(() => {
-    coverReader.value?.abort()
+    active = false
+    cancelCoverRead()
     utils.delHotkeysScope(uuid)
   })
 
@@ -564,6 +476,9 @@ export function useEditMetadataDialog(props: DialogProps) {
     invalidNumber,
     showNumberErrors,
     canSave,
+    canEdit,
+    needsReload,
+    hasChanges,
     loading,
     loadError,
     submitting,
@@ -576,7 +491,6 @@ export function useEditMetadataDialog(props: DialogProps) {
     isWavFile,
     metadataDetail,
     coverDataUrl,
-    originalCoverDataUrl,
     fileInputRef,
     isRemoveDisabled,
     showRestoreButton,

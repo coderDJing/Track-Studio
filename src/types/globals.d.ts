@@ -204,6 +204,7 @@ interface ITrackMetadataDetail {
   filePath: string
   fileName: string
   fileExtension: string
+  editRevision?: import('../shared/trackMetadataEdit').TrackMetadataRevision
   durationSeconds?: number
   title?: string
   artist?: string
@@ -637,6 +638,8 @@ interface IBatchRenameExecutionResult {
 interface ITrackMetadataUpdatePayload {
   filePath: string
   newBaseName?: string
+  /** 标签编辑器只提交变动字段。空字符串和 null 表示明确清除。 */
+  editRevision?: import('../shared/trackMetadataEdit').TrackMetadataRevision
   title?: string
   artist?: string
   album?: string
@@ -656,8 +659,8 @@ interface ITrackMetadataUpdatePayload {
   coverDataUrl?: string | null
   /** 重写标签时去掉内嵌封面，且不要把刚读到的封面再补回去。 */
   dropCover?: boolean
-  // 标记此次更新来自 MusicBrainz 补齐（自动或手动搜索）
   patchRevision?: import('../shared/metadataVersionReview').FileRevision
+  // 标记此次更新来自 MusicBrainz 补齐（自动或手动搜索）
   markAsAutoFilled?: boolean
 }
 

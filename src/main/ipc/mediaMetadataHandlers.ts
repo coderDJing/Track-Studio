@@ -7,7 +7,7 @@ import {
   sweepSongListCovers as svcSweepSongListCovers
 } from '../services/covers'
 import {
-  readTrackMetadata as svcReadTrackMetadata,
+  readTrackMetadataForEdit,
   updateTrackMetadata as svcUpdateTrackMetadata
 } from '../services/metadataEditor'
 import { autoFillTrackMetadata, cancelMetadataAutoFill } from '../services/metadataAutoFill'
@@ -139,7 +139,7 @@ export function registerMediaMetadataHandlers() {
   )
 
   ipcMain.handle('audio:metadata:get', async (_e, filePath: string) => {
-    return await svcReadTrackMetadata(filePath)
+    return await readTrackMetadataForEdit(filePath)
   })
 
   ipcMain.handle('audio:metadata:update', async (_e, payload: ITrackMetadataUpdatePayload) => {
@@ -153,16 +153,23 @@ export function registerMediaMetadataHandlers() {
     }
     try {
       const result = await svcUpdateTrackMetadata(payload)
-      scheduleCuratedLibrarySyncIfUnderCurated([
-        payload?.filePath,
-        result.renamedFrom,
-        result.songInfo?.filePath
-      ])
+      let libraryUpdateFailed = result.libraryUpdateFailed
+      try {
+        scheduleCuratedLibrarySyncIfUnderCurated([
+          payload?.filePath,
+          result.renamedFrom,
+          result.songInfo?.filePath
+        ])
+      } catch (error) {
+        libraryUpdateFailed = true
+        log.error('[metadata] Could not schedule sync for the saved track', error)
+      }
       return {
         success: true,
         songInfo: result.songInfo,
         detail: result.detail,
-        renamedFrom: result.renamedFrom
+        renamedFrom: result.renamedFrom,
+        libraryUpdateFailed
       }
     } catch (error) {
       const detail = error && typeof error === 'object' ? (error as MetadataUpdateError) : null

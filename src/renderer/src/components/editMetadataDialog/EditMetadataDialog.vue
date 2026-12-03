@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef } from 'vue'
+import { onMounted, useTemplateRef, watch } from 'vue'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useEditMetadataDialog } from './useEditMetadataDialog'
@@ -33,6 +34,9 @@ const {
   invalidNumber,
   showNumberErrors,
   canSave,
+  canEdit,
+  needsReload,
+  hasChanges,
   loading,
   loadError,
   submitting,
@@ -49,7 +53,6 @@ const {
   showRestoreButton,
   isRestoreDisabled,
   musicBrainzDialogOpening,
-  metadataDetail,
   onFileNameInput,
   onOpenMusicBrainzDialog,
   loadMetadata,
@@ -64,6 +67,41 @@ const {
   confirmCallback: (payload) => closeWithAnimation(() => props.confirmCallback(payload)),
   cancelCallback: () => closeWithAnimation(() => props.cancelCallback())
 })
+
+const saveAlert = useTemplateRef<HTMLElement>('saveAlert')
+watch(
+  errorMessage,
+  (message) => {
+    if (message && document.activeElement === document.body)
+      saveAlert.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+function handleKeydown(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const target = event.target
+  if (
+    (event.key === 'Enter' && target === shell.value) ||
+    (event.key.toLowerCase() === 'e' &&
+      target instanceof HTMLElement &&
+      !target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
+  ) {
+    runDialogShortcut(event, onConfirm)
+  }
+}
+
+function updateScrollFocus(instance: OverlayScrollbars) {
+  const { viewport } = instance.elements()
+  const scrollable = instance.state().overflowAmount.y > 0
+  viewport.tabIndex = scrollable ? 0 : -1
+  if (scrollable) {
+    viewport.setAttribute('role', 'region')
+    viewport.setAttribute('aria-labelledby', `${formId}-heading`)
+  } else {
+    viewport.removeAttribute('role')
+    viewport.removeAttribute('aria-labelledby')
+  }
+}
 </script>
 
 <template>
@@ -74,13 +112,14 @@ const {
       class="inner"
       role="dialog"
       aria-modal="true"
-      :aria-labelledby="`${formId}-title`"
+      :aria-labelledby="`${formId}-heading`"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
       @keydown.esc.stop="runDialogShortcut($event, onCancel)"
+      @keydown="handleKeydown"
     >
       <div class="top-block">
-        <div :id="`${formId}-title`" class="dialog-title dialog-header">
+        <div :id="`${formId}-heading`" class="dialog-title dialog-header">
           {{ t('metadata.dialogTitle') }}
         </div>
         <div class="body">
@@ -99,6 +138,8 @@ const {
             element="div"
             style="height: 100%; width: 100%"
             defer
+            @os-initialized="updateScrollFocus"
+            @os-updated="updateScrollFocus"
           >
             <div class="content">
               <div class="section">
@@ -108,13 +149,13 @@ const {
                 <div class="filename-row">
                   <div class="filename-input-wrapper">
                     <input
-                      ref="fileNameInput"
                       :id="`${formId}-fileName`"
+                      ref="fileNameInput"
                       v-model="fileName"
                       :aria-invalid="!!fileNameError"
                       :aria-describedby="fileNameError ? `${formId}-fileName-error` : undefined"
                       class="myInput"
-                      :disabled="!canSave"
+                      :disabled="!canEdit"
                       @input="onFileNameInput"
                       @keydown.enter.stop="runDialogShortcut($event, onConfirm)"
                     />
@@ -153,10 +194,8 @@ const {
                     <button
                       type="button"
                       class="button"
-                      :disabled="loading || submitting || !metadataDetail"
-                      :aria-disabled="
-                        loading || submitting || musicBrainzDialogOpening || !metadataDetail
-                      "
+                      :disabled="!canEdit && !musicBrainzDialogOpening"
+                      :aria-disabled="!canEdit"
                       @keydown.enter.stop="runDialogShortcut($event, onOpenMusicBrainzDialog)"
                       @click="onOpenMusicBrainzDialog"
                     >
@@ -169,16 +208,16 @@ const {
                   <div class="section-title">{{ t('metadata.basicInfo') }}</div>
                   <div class="form-grid">
                     <label :for="`${formId}-title`">{{ t('metadata.title') }}</label>
-                    <input :id="`${formId}-title`" v-model="form.title" :disabled="submitting" />
+                    <input :id="`${formId}-title`" v-model="form.title" :disabled="!canEdit" />
 
                     <label :for="`${formId}-artist`">{{ t('metadata.artist') }}</label>
-                    <input :id="`${formId}-artist`" v-model="form.artist" :disabled="submitting" />
+                    <input :id="`${formId}-artist`" v-model="form.artist" :disabled="!canEdit" />
 
                     <label :for="`${formId}-genre`">{{ t('metadata.genre') }}</label>
-                    <input :id="`${formId}-genre`" v-model="form.genre" :disabled="submitting" />
+                    <input :id="`${formId}-genre`" v-model="form.genre" :disabled="!canEdit" />
 
                     <label :for="`${formId}-year`">{{ t('metadata.year') }}</label>
-                    <input :id="`${formId}-year`" v-model="form.year" :disabled="submitting" />
+                    <input :id="`${formId}-year`" v-model="form.year" :disabled="!canEdit" />
                   </div>
                 </div>
 
@@ -186,13 +225,13 @@ const {
                   <div class="section-title">{{ t('metadata.albumInfo') }}</div>
                   <div class="form-grid">
                     <label :for="`${formId}-album`">{{ t('metadata.album') }}</label>
-                    <input :id="`${formId}-album`" v-model="form.album" :disabled="submitting" />
+                    <input :id="`${formId}-album`" v-model="form.album" :disabled="!canEdit" />
 
                     <label :for="`${formId}-albumArtist`">{{ t('metadata.albumArtist') }}</label>
                     <input
                       :id="`${formId}-albumArtist`"
                       v-model="form.albumArtist"
-                      :disabled="submitting"
+                      :disabled="!canEdit"
                     />
 
                     <template v-for="field in numberFields" :key="field">
@@ -202,7 +241,7 @@ const {
                           :id="`${formId}-${field}`"
                           v-model="form[field]"
                           inputmode="numeric"
-                          :disabled="submitting"
+                          :disabled="!canEdit"
                           :aria-invalid="showNumberErrors && invalidNumber(field)"
                           :aria-describedby="
                             showNumberErrors && invalidNumber(field)
@@ -229,21 +268,21 @@ const {
                     <input
                       :id="`${formId}-composer`"
                       v-model="form.composer"
-                      :disabled="submitting"
+                      :disabled="!canEdit"
                     />
 
                     <label :for="`${formId}-lyricist`">{{ t('metadata.lyricist') }}</label>
                     <input
                       :id="`${formId}-lyricist`"
                       v-model="form.lyricist"
-                      :disabled="submitting"
+                      :disabled="!canEdit"
                     />
 
                     <label :for="`${formId}-label`">{{ t('metadata.label') }}</label>
-                    <input :id="`${formId}-label`" v-model="form.label" :disabled="submitting" />
+                    <input :id="`${formId}-label`" v-model="form.label" :disabled="!canEdit" />
 
                     <label :for="`${formId}-isrc`">{{ t('metadata.isrc') }}</label>
-                    <input :id="`${formId}-isrc`" v-model="form.isrc" :disabled="submitting" />
+                    <input :id="`${formId}-isrc`" v-model="form.isrc" :disabled="!canEdit" />
                   </div>
                 </div>
 
@@ -255,7 +294,7 @@ const {
                       :id="`${formId}-comment`"
                       v-model="form.comment"
                       rows="2"
-                      :disabled="submitting"
+                      :disabled="!canEdit"
                     ></textarea>
 
                     <label :for="`${formId}-lyrics`">{{ t('metadata.lyrics') }}</label>
@@ -263,7 +302,7 @@ const {
                       :id="`${formId}-lyrics`"
                       v-model="form.lyrics"
                       rows="4"
-                      :disabled="submitting"
+                      :disabled="!canEdit"
                     ></textarea>
                   </div>
                 </div>
@@ -279,7 +318,7 @@ const {
                       <button
                         type="button"
                         class="button"
-                        :disabled="submitting || isWavFile"
+                        :disabled="!canEdit || isWavFile"
                         @keydown.enter.stop="runDialogShortcut($event, onFileButtonClick)"
                         @click="onFileButtonClick"
                       >
@@ -311,16 +350,21 @@ const {
                   </div>
                 </div>
               </div>
-
-              <div v-if="errorMessage" class="error-text">{{ errorMessage }}</div>
             </div>
           </OverlayScrollbarsComponent>
         </div>
       </div>
 
+      <div v-if="errorMessage" class="save-status">
+        <span ref="saveAlert" role="alert" tabindex="-1">{{ errorMessage }}</span>
+        <button v-if="needsReload" type="button" class="button" @click="loadMetadata">
+          {{ t('metadata.reloadFromDisk') }}
+        </button>
+      </div>
       <DialogActionFooter
         :action-label="submitting ? t('metadata.saving') : t('common.save')"
         :action-disabled="!canSave"
+        :action-disabled-hint="canEdit && !hasChanges ? t('metadata.noChanges') : ''"
         :cancel-disabled="submitting"
         @confirm="onConfirm"
         @cancel="onCancel"
@@ -529,8 +573,8 @@ const {
 }
 
 .cover-preview {
-  width: 140px;
-  height: 140px;
+  flex: 0 0 min(140px, 42%);
+  aspect-ratio: 1;
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
@@ -562,10 +606,24 @@ const {
   gap: 10px;
 }
 
-.error-text {
-  margin-top: 8px;
+.save-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 18px;
+  max-height: 25vh;
+  overflow: auto;
   color: var(--danger-text);
   font-size: 13px;
+  overflow-wrap: anywhere;
+
+  span {
+    user-select: text;
+  }
+
+  .button {
+    flex-shrink: 0;
+  }
 }
 
 .hidden-input {
@@ -589,5 +647,15 @@ const {
   font-size: 12px;
   color: var(--text-secondary, #888);
   flex: 1;
+}
+@media (max-width: 420px) {
+  .musicbrainz-launch-row,
+  .save-status {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .filename-extension {
+    min-width: auto;
+  }
 }
 </style>

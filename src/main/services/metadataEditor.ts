@@ -2,20 +2,27 @@ import path = require('path')
 import os = require('os')
 import fs = require('fs-extra')
 import child_process = require('child_process')
+import type { Stats } from 'node:fs'
 import { v4 as uuidV4 } from 'uuid'
 import { resolveBundledFfmpegPath, ensureExecutableOnMac } from '../ffmpeg'
 import { isWavAudioFile } from '../../shared/audioFormats'
 import { ISongInfo, ITrackMetadataDetail, ITrackMetadataUpdatePayload } from '../../types/globals'
 import { extFromMime } from './covers'
 import { writeWavRiffInfoWindows, readWavRiffInfoWindows } from './wavRiffInfo'
-import { updateSongCacheEntry, purgeCoverCacheForTrack, findSongListRoot } from './cacheMaintenance'
-import * as LibraryCacheDb from '../libraryCacheDb'
+import { updateSongCacheEntry, purgeCoverCacheForTrack } from './cacheMaintenance'
 import type { IAudioMetadata, IPicture } from 'music-metadata'
 import { updateSetItemFilePathReferences } from '../setListDb'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
 import { remapTrackVersionFile } from './trackVersions'
 import { registerChildProcess } from './childProcessRegistry'
 import { createStageDiagnostics } from './stageDiagnostics'
+import { moveFileWithoutOverwrite } from './moveFileWithoutOverwrite'
+import { log } from '../log'
+import {
+  metadataNumberFields,
+  metadataTextFields,
+  type TrackMetadataRevision
+} from '../../shared/trackMetadataEdit'
 
 import { firstString } from './metadataText'
 
@@ -169,6 +176,12 @@ function sanitizeMetadataValue(value: string | undefined): string | undefined {
   return value.replace(/\u0000/g, '').trim()
 }
 
+function formatNumberTag(number?: number | null, total?: number | null): string | undefined {
+  if (number === undefined && total === undefined) return undefined
+  if (typeof total === 'number' && total > 0) return `${number || 0}/${total}`
+  return typeof number === 'number' && number > 0 ? String(number) : ''
+}
+
 function summarizeFfmpegStderr(output?: string): string {
   if (!output) return ''
   return output
@@ -205,16 +218,40 @@ function buildFfmpegArgs(
     args.push('-i', coverPath)
   }
 
-  args.push('-map_metadata', payload.patchRevision ? '0' : '-1')
+  args.push('-map_metadata', payload.patchRevision || payload.editRevision ? '0' : '-1')
   args.push('-map', '0:a?')
 
   if (coverInputEnabled) {
     args.push('-map', '1:0')
+    if (payload.editRevision) args.push('-map', '0:V?')
+    args.push('-c:v', 'copy')
+    if (payload.coverDataUrl && !/^data:image\/(?:png|jpe?g);base64,/i.test(payload.coverDataUrl)) {
+      args.push('-c:v:0', 'png')
+    }
+  } else if (payload.editRevision && !isWav) {
+    args.push('-map', payload.dropCover ? '0:V?' : '0:v?', '-c:v', 'copy')
   } else if (!payload.dropCover && !isWav) {
     args.push('-map', '0:v?')
     // 完整编辑只保留封面图片，排除常规视频流。
     if (!payload.patchRevision) args.push('-map', '-0:V?')
     args.push('-c:v', 'copy')
+  }
+
+  if (payload.editRevision) {
+    args.push(
+      '-map',
+      '0:s?',
+      '-map',
+      '0:d?',
+      '-map',
+      '0:t?',
+      '-c:s',
+      'copy',
+      '-c:d',
+      'copy',
+      '-c:t',
+      'copy'
+    )
   }
 
   args.push('-c:a', 'copy')
@@ -253,28 +290,11 @@ function buildFfmpegArgs(
     ['lyrics', sanitizeMetadataValue(payload.lyrics)]
   ]
 
-  const trackParts: string[] = []
-  if (typeof payload.trackNo === 'number' && payload.trackNo > 0) {
-    trackParts.push(String(payload.trackNo))
-  }
-  if (typeof payload.trackTotal === 'number' && payload.trackTotal > 0) {
-    if (!trackParts.length) trackParts.push('')
-    trackParts[1] = String(payload.trackTotal)
-  }
-  if (trackParts.length) entries.push(['track', trackParts.join('/')])
-
-  const discParts: string[] = []
-  if (typeof payload.discNo === 'number' && payload.discNo > 0) {
-    discParts.push(String(payload.discNo))
-  }
-  if (typeof payload.discTotal === 'number' && payload.discTotal > 0) {
-    if (!discParts.length) discParts.push('')
-    discParts[1] = String(payload.discTotal)
-  }
-  if (discParts.length) entries.push(['disc', discParts.join('/')])
+  entries.push(['track', formatNumberTag(payload.trackNo, payload.trackTotal)])
+  entries.push(['disc', formatNumberTag(payload.discNo, payload.discTotal)])
 
   for (const [key, value] of entries) {
-    if (value !== undefined && value !== '') {
+    if (value !== undefined && (value !== '' || payload.editRevision)) {
       args.push('-metadata', `${key}=${value}`)
     }
   }
@@ -296,8 +316,40 @@ function dataUrlToBuffer(dataUrl: string): { buffer: Buffer; mime: string } {
 async function writeTempFile(buffer: Buffer, extension: string): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-meta-'))
   const target = path.join(dir, `${uuidV4()}${extension}`)
-  await fs.outputFile(target, buffer)
-  return target
+  try {
+    await fs.outputFile(target, buffer)
+    return target
+  } catch (error) {
+    await fs.remove(dir)
+    throw error
+  }
+}
+
+function fileRevision({ size, mtimeMs, ctimeMs, dev, ino }: Stats): TrackMetadataRevision {
+  return { size, mtimeMs, ctimeMs, dev, ino }
+}
+
+function assertMatchingRevision(current: Stats, expected?: Partial<TrackMetadataRevision>) {
+  const revision = fileRevision(current)
+  if (
+    expected &&
+    (Object.keys(revision) as Array<keyof TrackMetadataRevision>).some(
+      (key) => expected[key] !== undefined && revision[key] !== expected[key]
+    )
+  ) {
+    throw new Error('METADATA_FILE_CHANGED')
+  }
+}
+
+export async function readTrackMetadataForEdit(
+  filePath: string
+): Promise<ITrackMetadataDetail | null> {
+  const stats = await fs.lstat(filePath)
+  if (!stats.isFile()) return null
+  const editRevision = fileRevision(stats)
+  const detail = await readTrackMetadata(filePath)
+  assertMatchingRevision(await fs.lstat(filePath), editRevision)
+  return detail ? { ...detail, editRevision } : null
 }
 
 export async function readTrackMetadata(filePath: string): Promise<ITrackMetadataDetail | null> {
@@ -345,15 +397,18 @@ export async function updateTrackMetadata(payload: ITrackMetadataUpdatePayload) 
   if (metadataWrites.has(key)) throw new Error('METADATA_WRITE_BUSY')
   metadataWrites.add(key)
   try {
-    return await writeTrackMetadata(payload)
+    return await writeTrackMetadata({ ...payload })
   } finally {
     metadataWrites.delete(key)
   }
 }
 
-async function writeTrackMetadata(
-  payload: ITrackMetadataUpdatePayload
-): Promise<{ songInfo: ISongInfo; detail: ITrackMetadataDetail; renamedFrom?: string }> {
+async function writeTrackMetadata(payload: ITrackMetadataUpdatePayload): Promise<{
+  songInfo: ISongInfo
+  detail: ITrackMetadataDetail
+  renamedFrom?: string
+  libraryUpdateFailed?: boolean
+}> {
   const originalFilePath = payload.filePath
   let filePath = originalFilePath
   const diagnostics = createStageDiagnostics('metadata-editor-perf', {
@@ -362,8 +417,10 @@ async function writeTrackMetadata(
   const ext = path.extname(filePath)
   const lowerExt = ext.toLowerCase()
   const isWav = isWavAudioFile(originalFilePath)
-  const ffmpegPath = resolveBundledFfmpegPath()
-  await ensureExecutableOnMac(ffmpegPath)
+  const sourceStat = await fs.lstat(filePath)
+  if (!sourceStat.isFile()) throw new Error('METADATA_FILE_CHANGED')
+  const initialRevision = fileRevision(sourceStat)
+  assertMatchingRevision(sourceStat, payload.editRevision ?? payload.patchRevision)
 
   const tempOutput = path.join(
     path.dirname(filePath),
@@ -371,25 +428,13 @@ async function writeTrackMetadata(
   )
 
   let coverTempPath: string | null = null
-  let originalMetadata: IAudioMetadata | null = null
   try {
-    try {
-      originalMetadata = await diagnostics.measure('read-original', () => parseMetadata(filePath))
-    } catch {
-      originalMetadata = null
-    }
-    const checkRevision = async () => {
-      if (!payload.patchRevision) return
-      const current = await fs.stat(filePath)
-      if (
-        current.size !== payload.patchRevision.size ||
-        current.mtimeMs !== payload.patchRevision.mtimeMs
-      ) {
-        throw new Error('METADATA_FILE_CHANGED')
-      }
-    }
+    const originalMetadata = await diagnostics
+      .measure('read-original', () => parseMetadata(filePath))
+      .catch(() => null)
+    const checkRevision = async () =>
+      assertMatchingRevision(await fs.lstat(originalFilePath), initialRevision)
     if (payload.patchRevision) {
-      await checkRevision()
       if (!originalMetadata || payload.newBaseName) throw new Error('METADATA_FILE_CHANGED')
       // Track and disc numbers share one physical tag with their totals.
       const common = originalMetadata.common
@@ -400,16 +445,6 @@ async function writeTrackMetadata(
       if (payload.discNo != null || payload.discTotal != null) {
         payload.discNo ??= common.disk.no
         payload.discTotal ??= common.disk.of
-      }
-      if (process.platform === 'win32' && lowerExt === '.wav') {
-        const riff = await readWavRiffInfoWindows(filePath)
-        const detail = buildDetail(
-          filePath,
-          riff ? mergeWavInfoMetadata(originalMetadata, riff) : originalMetadata
-        )
-        for (const key of ['title', 'artist', 'album', 'genre', 'year', 'comment'] as const) {
-          payload[key] ??= detail[key]
-        }
       }
     }
     const newBaseName = typeof payload.newBaseName === 'string' ? payload.newBaseName.trim() : ''
@@ -429,6 +464,60 @@ async function writeTrackMetadata(
       }
       filePath = targetPath
     }
+
+    const renamedFrom = originalFilePath === filePath ? undefined : originalFilePath
+    const metadataChanged =
+      [...metadataTextFields, ...metadataNumberFields].some(
+        (field) => payload[field] !== undefined
+      ) ||
+      !!payload.coverDataUrl ||
+      payload.dropCover === true
+    if (payload.editRevision && !metadataChanged && !payload.markAsAutoFilled) {
+      if (!originalMetadata) throw new Error('METADATA_FILE_CHANGED')
+      let detailMetadata = originalMetadata
+      if (process.platform === 'win32' && isWav) {
+        const riff = await readWavRiffInfoWindows(originalFilePath)
+        if (riff) detailMetadata = mergeWavInfoMetadata(originalMetadata, riff)
+      }
+      const songInfo = buildSongInfo(filePath, detailMetadata)
+      const detail = buildDetail(filePath, detailMetadata)
+      await checkRevision()
+      if (!renamedFrom) return { songInfo, detail }
+      try {
+        await moveFileWithoutOverwrite(renamedFrom, filePath, sourceStat)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          throw new Error('FILE_NAME_EXISTS', { cause: error })
+        }
+        throw error
+      }
+      return await finishMetadataWrite(
+        songInfo,
+        detail,
+        renamedFrom,
+        payload,
+        sourceStat,
+        diagnostics
+      )
+    }
+
+    if (
+      originalMetadata &&
+      (payload.patchRevision || payload.editRevision) &&
+      process.platform === 'win32' &&
+      isWav
+    ) {
+      const riff = await readWavRiffInfoWindows(originalFilePath)
+      const detail = buildDetail(
+        originalFilePath,
+        riff ? mergeWavInfoMetadata(originalMetadata, riff) : originalMetadata
+      )
+      for (const key of ['title', 'artist', 'album', 'genre', 'year', 'comment'] as const) {
+        payload[key] ??= detail[key]
+      }
+    }
+    const ffmpegPath = resolveBundledFfmpegPath()
+    await ensureExecutableOnMac(ffmpegPath)
 
     const dropCover = payload.dropCover === true
     const coverDataUrl = dropCover ? undefined : payload.coverDataUrl
@@ -556,7 +645,10 @@ async function writeTrackMetadata(
       } catch {}
     }
     const songInfo = buildSongInfo(filePath, songInfoMeta)
-    const renamedFrom = originalFilePath === filePath ? undefined : originalFilePath
+    const detail = diagnostics.measureSync('build-detail', () =>
+      buildDetail(filePath, songInfoMeta)
+    )
+    await fs.chmod(tempOutput, sourceStat.mode & 0o777)
     await checkRevision()
     await diagnostics.measure('replace-audio-file', async () => {
       if (!renamedFrom) {
@@ -570,47 +662,27 @@ async function writeTrackMetadata(
           fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE
         )
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('FILE_NAME_EXISTS')
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          throw new Error('FILE_NAME_EXISTS', { cause: error })
+        }
         throw error
       }
       try {
+        await checkRevision()
         await fs.unlink(renamedFrom)
       } catch (error) {
         await fs.unlink(filePath)
         throw error
       }
     })
-    await diagnostics.measure('update-song-cache', () =>
-      updateSongCacheEntry(filePath, songInfo, renamedFrom)
-    )
-    await diagnostics.measure('purge-cover-cache', () =>
-      purgeCoverCacheForTrack(filePath, renamedFrom)
-    )
-    if (renamedFrom) {
-      updateSetItemFilePathReferences(renamedFrom, filePath)
-      remapTrackVersionFile(renamedFrom, filePath)
-      notifyCuratedFilePathChanged(renamedFrom, filePath)
-    }
-
-    // Mark track as auto-filled if requested (from MusicBrainz search)
-    if (payload.markAsAutoFilled) {
-      try {
-        const listRoot = await findSongListRoot(path.dirname(filePath))
-        if (listRoot) {
-          const cached = await LibraryCacheDb.loadSongCacheEntry(listRoot, filePath)
-          if (cached?.info) {
-            cached.info.autoFilled = true
-            await LibraryCacheDb.upsertSongCacheEntry(listRoot, filePath, cached)
-          }
-        }
-      } catch {}
-    }
-
-    return {
+    return await finishMetadataWrite(
       songInfo,
-      detail: diagnostics.measureSync('build-detail', () => buildDetail(filePath, metadata)),
-      renamedFrom
-    }
+      detail,
+      renamedFrom,
+      payload,
+      sourceStat,
+      diagnostics
+    )
   } finally {
     try {
       if (coverTempPath) {
@@ -626,4 +698,40 @@ async function writeTrackMetadata(
       }
     } catch {}
   }
+}
+
+async function finishMetadataWrite(
+  songInfo: ISongInfo,
+  detail: ITrackMetadataDetail,
+  renamedFrom: string | undefined,
+  payload: ITrackMetadataUpdatePayload,
+  sourceStat: Stats,
+  diagnostics: ReturnType<typeof createStageDiagnostics>
+) {
+  const { filePath } = songInfo
+  let libraryUpdateFailed = false
+  const updateLibrary = async (step: string, update: () => unknown | Promise<unknown>) => {
+    try {
+      const result = await diagnostics.measure(step, async () => update())
+      if (result === false) libraryUpdateFailed = true
+    } catch (error) {
+      libraryUpdateFailed = true
+      log.error('[metadata] File saved, but updating the library failed', { filePath, step, error })
+    }
+  }
+  if (payload.markAsAutoFilled) songInfo.autoFilled = true
+  await updateLibrary('update-song-cache', () =>
+    updateSongCacheEntry(filePath, songInfo, renamedFrom, sourceStat)
+  )
+  await updateLibrary('purge-cover-cache', () => purgeCoverCacheForTrack(filePath, renamedFrom))
+  if (renamedFrom) {
+    await updateLibrary('remap-set-items', () =>
+      updateSetItemFilePathReferences(renamedFrom, filePath)
+    )
+    await updateLibrary('remap-track-versions', () => remapTrackVersionFile(renamedFrom, filePath))
+    await updateLibrary('remap-curated-files', () =>
+      notifyCuratedFilePathChanged(renamedFrom, filePath)
+    )
+  }
+  return { songInfo, detail, renamedFrom, ...(libraryUpdateFailed ? { libraryUpdateFailed } : {}) }
 }

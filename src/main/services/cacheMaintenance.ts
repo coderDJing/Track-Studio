@@ -134,28 +134,27 @@ function buildNodePathMap(
 export async function updateSongCacheEntry(
   filePath: string,
   info: ISongInfo,
-  oldFilePath?: string
+  oldFilePath?: string,
+  previousStat?: CacheFileStat
 ) {
   try {
     const songListRoot = await findSongListRoot(path.dirname(filePath))
-    if (!songListRoot) return
+    if (!songListRoot) return true
     const stat = await fs.stat(filePath)
-    const normalizedInfo = normalizeSongInfoForCache(info)
-
-    // Preserve existing bpm and key if not provided in new info
-    // These are computed by audio analysis and should not be lost during metadata updates
     const lookupPath = oldFilePath || filePath
     const existingEntry = await LibraryCacheDb.loadSongCacheEntry(songListRoot, lookupPath)
-    if (existingEntry?.info) {
-      if (normalizedInfo.bpm === undefined && existingEntry.info.bpm !== undefined) {
-        normalizedInfo.bpm = existingEntry.info.bpm
-      }
-      if (normalizedInfo.key === undefined && existingEntry.info.key !== undefined) {
-        normalizedInfo.key = existingEntry.info.key
-      }
-    }
+    const existing =
+      existingEntry?.info && (!previousStat || isCacheStatMatch(existingEntry, previousStat))
+        ? existingEntry.info
+        : undefined
+    const normalizedInfo = normalizeSongInfoForCache({
+      ...existing,
+      ...info,
+      key: info.key ?? existing?.key,
+      bpm: info.bpm ?? existing?.bpm
+    })
 
-    await LibraryCacheDb.upsertSongCacheEntry(
+    const saved = await LibraryCacheDb.upsertSongCacheEntry(
       songListRoot,
       filePath,
       {
@@ -165,6 +164,7 @@ export async function updateSongCacheEntry(
       },
       oldFilePath
     )
+    if (!saved) return false
 
     // Update waveform cache stat to match new file stat after metadata update
     // This prevents cache invalidation when FFmpeg rewrites the file
@@ -201,19 +201,22 @@ export async function updateSongCacheEntry(
         mtimeMs: stat.mtimeMs
       })
     }
-  } catch {}
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function purgeCoverCacheForTrack(filePath: string, oldFilePath?: string) {
   try {
     const songListRoot = await findSongListRoot(path.dirname(filePath))
-    if (!songListRoot) return
+    if (!songListRoot) return true
     const coversDir = path.join(songListRoot, '.frkb_covers')
     const targets = [filePath]
     if (oldFilePath && oldFilePath !== filePath) targets.push(oldFilePath)
     for (const target of targets) {
       const removed = await LibraryCacheDb.removeCoverIndexEntry(songListRoot, target)
-      if (removed === undefined) return
+      if (removed === undefined) return false
       if (!removed) continue
       const remaining = await LibraryCacheDb.countCoverIndexByHash(songListRoot, removed.hash)
       if (remaining === 0) {
@@ -223,7 +226,10 @@ export async function purgeCoverCacheForTrack(filePath: string, oldFilePath?: st
         } catch {}
       }
     }
-  } catch {}
+    return true
+  } catch {
+    return false
+  }
 }
 
 export type TrackCoreAnalysisClearResult =
