@@ -78,7 +78,9 @@
       "undoTitle": "Undo covers",
       "undoConfirm": "Remove the {count} covers just written? Other tags stay as they are.",
       "applyFailed": "{count} covers failed to write",
-      "undoFailed": "Could not undo {count} cover changes. They are still available to retry."
+      "applySourceChanged": "Some files changed or already have cover art. Refresh the health check and look them up again.",
+      "undoFailed": "Could not undo {count} cover changes. They are still available to retry.",
+      "undoCoverChanged": "Skipped undo for {count} tracks whose cover art changed."
     },
     "coverPreview": {
       "title": "Covers to write",
@@ -88,6 +90,7 @@
       "missUnmatched": "No cover on Cover Art Archive",
       "missWav": "WAV files cannot store a cover",
       "missFailed": "Lookup did not finish",
+      "missCovered": "File already has embedded cover art",
       "hint": "Only the cover is written. Fingerprint matches start checked; leave text matches unchecked unless you recognize the image.",
       "fingerprint": "Fingerprint",
       "search": "Text search",

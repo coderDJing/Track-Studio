@@ -205,6 +205,7 @@ interface ITrackMetadataDetail {
   fileName: string
   fileExtension: string
   editRevision?: import('../shared/trackMetadataEdit').TrackMetadataRevision
+  coverCount?: number
   durationSeconds?: number
   title?: string
   artist?: string

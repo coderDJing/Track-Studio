@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import SingleCheckbox from '../singleCheckbox.vue'
-import hotkeys from 'hotkeys-js'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
 import emitter from '@renderer/utils/mitt'
@@ -27,9 +26,12 @@ const emits = defineEmits<{
 }>()
 
 const scope = `collection_health_cover_${Math.random().toString(36).slice(2)}`
+const previewRoot = useTemplateRef<HTMLElement>('previewRoot')
+const reviewButton = useTemplateRef<HTMLButtonElement>('reviewButton')
 const checked = ref(new Set<string>())
 const mode = ref<'table' | 'card'>('table')
 const cardIndex = ref(0)
+let auditioning = false
 
 const rowKey = (proposal: CollectionHealthCoverProposal) =>
   `${proposal.listRoot}\u0000${proposal.filePath}`
@@ -38,6 +40,7 @@ const misses = computed(() => props.preview.misses || [])
 const missKey = (miss: CollectionHealthCoverMiss) => `${miss.listRoot}\u0000${miss.filePath}`
 const reasonLabel = (reason: CollectionHealthCoverMissReason) => {
   if (reason === 'wav') return t('collectionHealth.coverPreview.missWav')
+  if (reason === 'covered') return t('collectionHealth.coverPreview.missCovered')
   if (reason === 'failed') return t('collectionHealth.coverPreview.missFailed')
   return t('collectionHealth.coverPreview.missUnmatched')
 }
@@ -88,7 +91,8 @@ const toggle = (proposal: CollectionHealthCoverProposal) => {
 }
 
 const playProposal = (proposal: CollectionHealthCoverProposal | null) => {
-  if (!proposal) return
+  if (!proposal || props.busy) return
+  auditioning = true
   emitter.emit('waveform-preview:play', {
     filePath: proposal.absolutePath || proposal.filePath,
     startPercent: 0
@@ -96,6 +100,8 @@ const playProposal = (proposal: CollectionHealthCoverProposal | null) => {
 }
 
 const stopPreview = () => {
+  if (!auditioning) return
+  auditioning = false
   emitter.emit('waveform-preview:stop', { reason: 'explicit', resumeMain: true })
 }
 
@@ -110,39 +116,59 @@ const closeCard = () => {
   mode.value = 'table'
 }
 
+watch(currentCard, stopPreview)
+watch(
+  mode,
+  (next) => {
+    if (next === 'table' && reviewButton.value && !reviewButton.value.disabled) {
+      reviewButton.value.focus()
+    } else {
+      previewRoot.value?.focus()
+    }
+  },
+  { flush: 'post' }
+)
+
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
-  hotkeys('esc', scope, () => {
-    if (props.busy) return false
+  previewRoot.value?.focus()
+})
+
+const handlePreviewKey = (event: KeyboardEvent) => {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (props.busy || event.repeat) return
     if (mode.value === 'card') closeCard()
     else emits('close')
-    return false
-  })
-  hotkeys('enter', scope, () => {
-    if (!props.busy && mode.value === 'card' && currentCard.value)
-      emits('apply', [currentCard.value])
-    return false
-  })
-  hotkeys('right', scope, () => {
-    if (props.busy || mode.value !== 'card' || !cardItems.value.length) return false
-    cardIndex.value = (cardIndex.value + 1) % cardItems.value.length
-    return false
-  })
-  hotkeys('left', scope, () => {
-    if (props.busy || mode.value !== 'card' || !cardItems.value.length) return false
-    cardIndex.value = (cardIndex.value - 1 + cardItems.value.length) % cardItems.value.length
-    return false
-  })
-  hotkeys('i', scope, () => {
-    if (!props.busy && mode.value === 'card' && currentCard.value)
-      emits('ignore', currentCard.value)
-    return false
-  })
-  hotkeys('space', scope, () => {
-    if (!props.busy && mode.value === 'card') playProposal(currentCard.value)
-    return false
-  })
-})
+    return
+  }
+  const proposal = currentCard.value
+  if (
+    props.busy ||
+    mode.value !== 'card' ||
+    !proposal ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return
+  }
+  const key = event.key.toLowerCase()
+  if (!['arrowleft', 'arrowright', 'enter', 'i', ' '].includes(key)) return
+  if ((key === 'enter' || key === ' ') && event.target !== previewRoot.value) return
+  event.preventDefault()
+  if (event.repeat) return
+  if (key === 'enter') emits('apply', [proposal])
+  else if (key === 'i') emits('ignore', proposal)
+  else if (key === ' ') playProposal(proposal)
+  else {
+    const step = key === 'arrowright' ? 1 : -1
+    cardIndex.value = (cardIndex.value + step + cardItems.value.length) % cardItems.value.length
+  }
+}
 
 onUnmounted(() => {
   stopPreview()
@@ -151,7 +177,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="cover-preview" :class="{ inspecting: mode === 'card' }" :aria-busy="busy">
+  <div
+    ref="previewRoot"
+    class="cover-preview"
+    :class="{ inspecting: mode === 'card' }"
+    :aria-busy="busy"
+    tabindex="-1"
+    @keydown="handlePreviewKey"
+  >
     <div class="cover-heading">
       <div class="cover-title">
         {{
@@ -178,6 +211,7 @@ onUnmounted(() => {
           v-if="canConfigureAcoustId"
           type="button"
           class="key-notice-action"
+          :disabled="busy"
           @click="emits('configure')"
         >
           {{ t('collectionHealth.noCover.configureKey') }}
@@ -229,17 +263,28 @@ onUnmounted(() => {
             >
               {{ t('collectionHealth.coverPreview.useThis') }}
             </button>
-            <button type="button" class="mini-button" @click="playProposal(currentCard)">
+            <button
+              type="button"
+              class="mini-button"
+              :disabled="busy"
+              @click="playProposal(currentCard)"
+            >
               {{ t('collectionHealth.coverPreview.preview') }}
             </button>
             <button
               type="button"
               class="mini-button"
+              :disabled="busy"
               @click="cardIndex = (cardIndex + 1) % cardItems.length"
             >
               {{ t('collectionHealth.coverPreview.skip') }}
             </button>
-            <button type="button" class="mini-button muted" @click="emits('ignore', currentCard)">
+            <button
+              type="button"
+              class="mini-button muted"
+              :disabled="busy"
+              @click="emits('ignore', currentCard)"
+            >
               {{ t('collectionHealth.ignore') }}
             </button>
           </div>
@@ -328,14 +373,22 @@ onUnmounted(() => {
         v-if="mode === 'card'"
         type="button"
         class="mini-button muted back"
+        :disabled="busy"
         @click="closeCard"
       >
         {{ t('collectionHealth.coverPreview.backToList') }}
       </button>
-      <button v-else type="button" class="mini-button muted back" @click="emits('close')">
+      <button
+        v-else
+        type="button"
+        class="mini-button muted back"
+        :disabled="busy"
+        @click="emits('close')"
+      >
         {{ t('collectionHealth.coverPreview.back') }}
       </button>
       <button
+        ref="reviewButton"
         type="button"
         class="mini-button"
         v-if="mode === 'table'"

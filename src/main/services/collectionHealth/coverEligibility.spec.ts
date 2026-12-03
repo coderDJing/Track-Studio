@@ -1,9 +1,13 @@
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { readTrackMetadata, updateTrackMetadata } from '../metadataEditor'
-import { searchMusicBrainz } from '../musicBrainz'
+import { readTrackMetadataForEdit, updateTrackMetadata } from '../metadataEditor'
+import { fetchMusicBrainzSuggestion, searchMusicBrainz } from '../musicBrainz'
 import { requestBackgroundTaskExecution } from '../backgroundOrchestrator'
-import { applyCollectionHealthCovers, previewCollectionHealthCovers } from './coverLookup'
+import {
+  applyCollectionHealthCovers,
+  dropCollectionHealthCovers,
+  previewCollectionHealthCovers
+} from './coverLookup'
 import { enumerateLibraryTracks, type LibraryTrack } from './libraryTracks'
 import {
   getCollectionHealthSnapshot,
@@ -16,7 +20,7 @@ import { probeAudioOffMainThread } from './probeWorker'
 import { moveFileToRecycleBin } from '../../recycleBinService'
 
 vi.mock('../backgroundOrchestrator', () => ({ requestBackgroundTaskExecution: vi.fn() }))
-vi.mock('../libraryMerge/runtime', () => ({}))
+vi.mock('../libraryMerge/runtime', () => ({ isLibraryMergeMutationLocked: () => false }))
 vi.mock('../../recycleBinService', () => ({ moveFileToRecycleBin: vi.fn() }))
 vi.mock('./duplicateCueReview', () => ({ clearDuplicateCueReviews: vi.fn() }))
 vi.mock('./probeWorker', () => ({
@@ -32,14 +36,22 @@ vi.mock('./store', async (importOriginal) => ({
   writeProbe: vi.fn(),
   pruneIgnores: vi.fn()
 }))
-vi.mock('../metadataEditor', () => ({ readTrackMetadata: vi.fn(), updateTrackMetadata: vi.fn() }))
+vi.mock('../metadataEditor', () => ({
+  readTrackMetadataForEdit: vi.fn(),
+  updateTrackMetadata: vi.fn()
+}))
 vi.mock('../acoustId', () => ({
   getAcoustIdKeyStatus: () => ({ hasAppKey: false }),
   hasEffectiveAcoustIdLookup: () => false
 }))
-vi.mock('../musicBrainz', () => ({ searchMusicBrainz: vi.fn() }))
+vi.mock('../musicBrainz', () => ({
+  fetchMusicBrainzSuggestion: vi.fn(),
+  searchMusicBrainz: vi.fn()
+}))
 
 const listRoot = path.resolve('test-data', 'Cover Eligibility')
+const revision = { size: 100, mtimeMs: 1000, ctimeMs: 1000, dev: 1, ino: 1 }
+const cover = { dataUrl: 'data:image/png;base64,YQ==' }
 
 const track = (fileName: string): LibraryTrack => ({
   listRoot,
@@ -56,6 +68,25 @@ const track = (fileName: string): LibraryTrack => ({
   songListName: 'Playlist',
   songListPath: 'Playlist',
   songListUuid: 'playlist'
+})
+
+const metadata = (song: LibraryTrack) => ({
+  filePath: song.absFilePath,
+  fileName: song.fileName,
+  fileExtension: path.extname(song.fileName),
+  title: 'Title',
+  editRevision: revision,
+  coverCount: 0
+})
+
+const songInfo = (song: LibraryTrack) => ({
+  ...song,
+  bitrate: song.bitrate ?? undefined,
+  fileFormat: path.extname(song.fileName),
+  cover: null,
+  label: undefined,
+  container: undefined,
+  genre: undefined
 })
 
 it('keeps a new scan alive when an older dialog closes', async () => {
@@ -191,12 +222,7 @@ it('looks up the remaining tracks and skips WAV submitted directly for preview o
   vi.mocked(enumerateLibraryTracks).mockResolvedValue([wav, mp3])
   vi.mocked(loadProbes).mockReturnValue([cachedProbe(wav, false), cachedProbe(mp3, false)])
   vi.mocked(loadIgnoreRows).mockReturnValue([])
-  vi.mocked(readTrackMetadata).mockResolvedValue({
-    filePath: mp3.absFilePath,
-    fileName: mp3.fileName,
-    fileExtension: '.mp3',
-    title: 'Title'
-  })
+  vi.mocked(readTrackMetadataForEdit).mockResolvedValue(metadata(mp3))
   vi.mocked(searchMusicBrainz).mockResolvedValue([])
   const scan = await startCollectionHealthScan({ libraryName: 'CuratedLibrary' })
   if (!scan) throw new Error('Expected collection health scan')
@@ -206,16 +232,144 @@ it('looks up the remaining tracks and skips WAV submitted directly for preview o
     tracks: [wav, mp3]
   })
   expect(preview).toMatchObject({ unmatched: 1, skippedWav: 1, failed: 0 })
-  expect(readTrackMetadata).toHaveBeenCalledExactlyOnceWith(mp3.absFilePath)
+  expect(readTrackMetadataForEdit).toHaveBeenCalledExactlyOnceWith(mp3.absFilePath)
   expect(searchMusicBrainz).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ filePath: mp3.absFilePath })
   )
 
   const write = await applyCollectionHealthCovers({
     requestId: scan.requestId,
-    covers: [{ ...wav, coverDataUrl: 'data:image/png;base64,YQ==' }]
+    covers: [{ ...wav, coverDataUrl: cover.dataUrl, sourceRevision: revision }]
   })
   expect(write?.failed).toEqual([{ filePath: wav.absFilePath, error: 'WAV_COVER_UNSUPPORTED' }])
-  expect(readTrackMetadata).toHaveBeenCalledTimes(1)
+  expect(readTrackMetadataForEdit).toHaveBeenCalledTimes(1)
   expect(updateTrackMetadata).not.toHaveBeenCalled()
+})
+
+it('binds the lookup to the source file and skips tracks that already have artwork', async () => {
+  const song = track('missing.mp3')
+  const covered = { ...track('already-covered.mp3'), filePath: 'already-covered.mp3' }
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song, covered])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(song, false), cachedProbe(covered, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(readTrackMetadataForEdit)
+    .mockResolvedValueOnce(metadata(song))
+    .mockResolvedValueOnce({ ...metadata(covered), cover, coverCount: 1 })
+  vi.mocked(searchMusicBrainz).mockResolvedValue([
+    { recordingId: 'id', title: 'Title', artist: 'Artist', score: 100, matchedFields: [] }
+  ])
+  vi.mocked(fetchMusicBrainzSuggestion).mockResolvedValue({
+    suggestion: { coverDataUrl: cover.dataUrl },
+    source: { recordingId: 'id' }
+  })
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const preview = await previewCollectionHealthCovers({
+    requestId,
+    tracks: [song, { ...covered, filePath: covered.absFilePath }]
+  })
+  expect(preview).toMatchObject({
+    proposals: [{ filePath: song.filePath, sourceRevision: revision }],
+    misses: [{ filePath: covered.absFilePath, reason: 'covered' }]
+  })
+  expect(searchMusicBrainz).toHaveBeenCalledTimes(1)
+})
+
+it('reports partial writes and only removes the exact artwork previously written', async () => {
+  const song = track('missing.mp3')
+  const stale = track('changed.mp3')
+  const gone = track('gone.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song, stale])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(song, false), cachedProbe(stale, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(readTrackMetadataForEdit)
+    .mockResolvedValueOnce(metadata(song))
+    .mockResolvedValueOnce({ ...metadata(stale), editRevision: { ...revision, ino: 2 } })
+  vi.mocked(updateTrackMetadata).mockResolvedValueOnce({
+    songInfo: songInfo(song),
+    detail: { ...metadata(song), cover, coverCount: 1 }
+  })
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const progress = vi.fn()
+  const response = await applyCollectionHealthCovers(
+    {
+      requestId,
+      covers: [song, stale, gone].map((ref) => ({
+        ...ref,
+        sourceRevision: revision,
+        coverDataUrl: cover.dataUrl
+      }))
+    },
+    progress
+  )
+  expect(response).toMatchObject({
+    applied: [{ filePath: song.filePath }],
+    failed: [
+      { filePath: stale.filePath, error: 'METADATA_FILE_CHANGED' },
+      { filePath: gone.filePath, error: 'REVIEW_CHANGED' }
+    ]
+  })
+  expect(progress.mock.calls).toEqual([
+    [0, 3],
+    [1, 3],
+    [2, 3],
+    [3, 3]
+  ])
+  expect(updateTrackMetadata).toHaveBeenCalledExactlyOnceWith({
+    filePath: song.filePath,
+    editRevision: revision,
+    coverDataUrl: cover.dataUrl
+  })
+  const tracks = response!.coverUndo!
+  const written = { ...metadata(song), cover, coverCount: 1 }
+  vi.mocked(readTrackMetadataForEdit)
+    .mockResolvedValueOnce({ ...written, cover: { dataUrl: 'data:image/png;base64,Yg==' } })
+    .mockResolvedValueOnce({ ...written, coverCount: 2 })
+    .mockResolvedValueOnce({ ...written, editRevision: { ...revision, mtimeMs: 2000 } })
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    expect((await dropCollectionHealthCovers({ requestId, tracks }))?.failed).toEqual([
+      { filePath: song.filePath, error: 'COVER_CHANGED' }
+    ])
+  }
+  expect(updateTrackMetadata).toHaveBeenCalledTimes(1)
+  vi.mocked(updateTrackMetadata).mockResolvedValueOnce({
+    songInfo: songInfo(song),
+    detail: metadata(song)
+  })
+  expect((await dropCollectionHealthCovers({ requestId, tracks }))?.applied).toMatchObject([
+    { filePath: song.filePath }
+  ])
+  expect(updateTrackMetadata).toHaveBeenLastCalledWith({
+    filePath: song.filePath,
+    editRevision: { ...revision, mtimeMs: 2000 },
+    dropCover: true
+  })
+})
+
+it('returns the completed write if the scan ends and skips the rest of the batch', async () => {
+  const first = track('first.mp3')
+  const second = track('second.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([first, second])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(first, false), cachedProbe(second, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(readTrackMetadataForEdit).mockResolvedValueOnce(metadata(first))
+  vi.mocked(updateTrackMetadata).mockImplementationOnce(async () => {
+    stopCollectionHealthScan()
+    return { songInfo: songInfo(first), detail: { ...metadata(first), cover, coverCount: 1 } }
+  })
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const response = await applyCollectionHealthCovers({
+    requestId,
+    covers: [first, second].map((ref) => ({
+      ...ref,
+      sourceRevision: revision,
+      coverDataUrl: cover.dataUrl
+    }))
+  })
+  expect(response).toMatchObject({
+    snapshot: { requestId },
+    coverUndo: [{ filePath: first.filePath }],
+    failed: [{ filePath: second.filePath, error: 'REVIEW_CHANGED' }],
+    updates: [{ song: { filePath: first.filePath } }]
+  })
+  expect(updateTrackMetadata).toHaveBeenCalledTimes(1)
 })

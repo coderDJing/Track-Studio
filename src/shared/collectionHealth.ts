@@ -1,5 +1,6 @@
 import type { CueSet } from './duplicateCueMerge'
 import type { ISongInfo } from '../types/globals'
+import type { TrackMetadataRevision } from './trackMetadataEdit'
 
 export type CollectionHealthCheck =
   'lowBitrate' | 'noCover' | 'albumTags' | 'genreTags' | 'duplicates'
@@ -184,21 +185,27 @@ export type CollectionHealthActionResponse = {
   updates?: CollectionHealthMetadataUpdate[]
   /** 封面写入或撤销实际改到的曲目。 */
   applied?: CollectionHealthTrackRef[]
+  coverUndo?: CollectionHealthCoverUndoRef[]
 }
 
-export type CollectionHealthCoverProposal = {
-  listRoot: string
-  filePath: string
+type CollectionHealthCoverWrite = CollectionHealthTrackRef & {
+  coverDataUrl: string
+  sourceRevision: TrackMetadataRevision
+}
+
+export type CollectionHealthCoverUndoRef = CollectionHealthTrackRef & {
+  coverDigest: string
+}
+
+export type CollectionHealthCoverProposal = CollectionHealthCoverWrite & {
   absolutePath: string
   displayName: string
   artist: string
   method: 'fingerprint' | 'search'
   releaseTitle: string
-  coverDataUrl: string
 }
 
-/** 这次没补上封面的原因。unmatched 是 Cover Art Archive 没有图，wav 是文件存不了封面，failed 是这次查询没完成。 */
-export type CollectionHealthCoverMissReason = 'unmatched' | 'wav' | 'failed'
+export type CollectionHealthCoverMissReason = 'unmatched' | 'wav' | 'covered' | 'failed'
 
 export type CollectionHealthCoverMiss = {
   listRoot: string
@@ -228,10 +235,10 @@ export type CollectionHealthCoverPreviewResponse = {
 
 export type CollectionHealthApplyCoversRequest = {
   requestId: number
-  covers: Array<CollectionHealthTrackRef & { coverDataUrl: string }>
+  covers: CollectionHealthCoverWrite[]
 }
 
 export type CollectionHealthDropCoversRequest = {
   requestId: number
-  tracks: CollectionHealthTrackRef[]
+  tracks: CollectionHealthCoverUndoRef[]
 }

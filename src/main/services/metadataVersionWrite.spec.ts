@@ -134,6 +134,68 @@ it.skipIf(!existsSync(executable))(
 )
 
 it.skipIf(!existsSync(executable))(
+  'adds and removes FLAC artwork without replacing the original tags',
+  async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'frkb-cover-tags-'))
+    try {
+      const filePath = path.join(dir, 'tagged.flac')
+      const coverPath = path.join(dir, 'cover.png')
+      ffmpeg([
+        '-f',
+        'lavfi',
+        '-i',
+        'anullsrc',
+        '-t',
+        '0.2',
+        '-metadata',
+        'title=  Keep spacing  ',
+        '-metadata',
+        'BPM=124',
+        '-metadata',
+        'INITIALKEY=Am',
+        '-metadata',
+        'USER_CATALOG=Keep this',
+        filePath
+      ])
+      ffmpeg(['-f', 'lavfi', '-i', 'color=red:s=32x32', '-frames:v', '1', '-c:v', 'png', coverPath])
+      const dataUrl = 'data:image/png;base64,' + (await readFile(coverPath)).toString('base64')
+      const editRevision = async () => (await readTrackMetadataForEdit(filePath))!.editRevision!
+      const { parseFile } = await import('music-metadata')
+      const assertTags = async () => {
+        const parsed = await parseFile(filePath)
+        const raw = Object.fromEntries(
+          Object.values(parsed.native)
+            .flat()
+            .map(({ id, value }) => [id.toLowerCase(), value])
+        )
+        expect(raw).toMatchObject({
+          title: '  Keep spacing  ',
+          bpm: '124',
+          initialkey: 'Am',
+          user_catalog: 'Keep this'
+        })
+      }
+      const withArtwork = await updateTrackMetadata({
+        filePath,
+        editRevision: await editRevision(),
+        coverDataUrl: dataUrl
+      })
+      expect(withArtwork.detail).toMatchObject({ coverCount: 1, cover: { dataUrl } })
+      await assertTags()
+      const withoutArtwork = await updateTrackMetadata({
+        filePath,
+        editRevision: await editRevision(),
+        dropCover: true
+      })
+      expect(withoutArtwork.detail).toMatchObject({ coverCount: 0, cover: null })
+      await assertTags()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+)
+
+it.skipIf(!existsSync(executable))(
   'keeps video playable while adding and removing a separate cover',
   async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'frkb-video-tags-'))

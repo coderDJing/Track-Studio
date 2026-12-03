@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from 'vue'
+import { computed, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -73,6 +73,19 @@ const checkLabels: Record<CollectionHealthCheck, string> = {
 }
 
 const coverReview = computed(() => activeCheck.value === 'noCover' && !!coverPreview.value)
+watch(
+  coverReview,
+  (reviewing) => {
+    if (!reviewing && document.activeElement === document.body) {
+      const target =
+        shell.value?.querySelector<HTMLButtonElement>(
+          '.panel-toolbar button:not(:disabled), .check-item.active:not(:disabled)'
+        ) ?? shell.value
+      target?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
 const sectionTitle = computed(() =>
   t('collectionHealth.headings.' + activeCheck.value, { count: checkCount(activeCheck.value) })
 )

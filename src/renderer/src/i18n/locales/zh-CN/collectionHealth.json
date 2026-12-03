@@ -78,7 +78,9 @@
       "undoTitle": "撤销封面",
       "undoConfirm": "撤掉刚才写入的 {count} 张封面？其他标签保持不变。",
       "applyFailed": "{count} 首封面写入失败",
-      "undoFailed": "有 {count} 首曲目的封面未能撤销，仍可重试。"
+      "applySourceChanged": "部分文件已变化或已有封面，请刷新体检后重新查找。",
+      "undoFailed": "有 {count} 首曲目的封面未能撤销，仍可重试。",
+      "undoCoverChanged": "有 {count} 首曲目的封面已变化，已跳过撤销。"
     },
     "coverPreview": {
       "title": "确认要写入的封面",
@@ -88,6 +90,7 @@
       "missUnmatched": "Cover Art Archive 没有封面",
       "missWav": "WAV，存不了封面",
       "missFailed": "这次没查成",
+      "missCovered": "文件已有内嵌封面",
       "hint": "只写入封面。声纹匹配默认勾选；文字搜索先不要写入，除非你认出这张图。",
       "fingerprint": "声纹",
       "search": "文字搜索",

@@ -15,6 +15,7 @@ import type {
   CollectionHealthCheck,
   CollectionHealthCoverPreviewResponse,
   CollectionHealthCoverProposal,
+  CollectionHealthCoverUndoRef,
   CollectionHealthDuplicateGroup,
   CollectionHealthSnapshot,
   CollectionHealthTrackHit,
@@ -78,7 +79,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const actionBusy = ref(false)
   const loadError = ref('')
   const coverPreview = ref<CollectionHealthCoverPreviewResponse | null>(null)
-  const coverUndo = ref<CollectionHealthTrackRef[]>([])
+  const coverUndo = ref<CollectionHealthCoverUndoRef[]>([])
+  let wroteInCurrentReview = false
   const acoustIdStatus = ref<CollectionHealthAcoustIdStatus | null>(null)
   const threshold = ref<number>(readStoredThreshold())
 
@@ -305,7 +307,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const sameRef = (left: CollectionHealthTrackRef, right: CollectionHealthTrackRef) =>
-    left.listRoot === right.listRoot && filePathKey(left.filePath) === filePathKey(right.filePath)
+    filePathKey(left.listRoot) === filePathKey(right.listRoot) &&
+    filePathKey(left.filePath) === filePathKey(right.filePath)
 
   const applyHealthUpdates = (response: CollectionHealthActionResponse | null) => {
     if (!response) return
@@ -318,6 +321,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const previewCovers = async (hits: CollectionHealthTrackHit[]) => {
     const id = requestId.value
     if (!hits.length || !id || actionBusy.value) return
+    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     if (hits.length > 120) {
       const result = await confirm({
         confirmText: t('collectionHealth.noCover.tooManyTitle'),
@@ -326,6 +330,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         textAlign: 'left'
       })
       if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
+      if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     }
     actionBusy.value = true
     runtime.isProgressing = true
@@ -355,6 +360,9 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         if (preview.failed > 0) {
           content.push(t('collectionHealth.noCover.noneFailedOne'))
         }
+        if (preview.misses.some((miss) => miss.reason === 'covered')) {
+          content.push(t('collectionHealth.coverPreview.missCovered'))
+        }
         const notice = acoustIdNoticeText(preview.acoustIdStatus)
         if (notice) content.push(notice)
         await confirm({
@@ -365,6 +373,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         })
         return
       }
+      wroteInCurrentReview = false
       coverPreview.value = preview
     } catch (error) {
       await confirm({
@@ -383,20 +392,24 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const closeCoverPreview = () => {
+    if (actionBusy.value) return
     coverPreview.value = null
   }
 
   const applyCoverProposals = async (proposals: CollectionHealthCoverProposal[]) => {
-    if (!proposals.length || !requestId.value || actionBusy.value) return
+    const id = requestId.value
+    if (!proposals.length || !id || actionBusy.value) return
+    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     actionBusy.value = true
     runtime.isProgressing = true
     try {
       const response = (await window.electron.ipcRenderer.invoke('collection-health:apply-covers', {
-        requestId: requestId.value,
+        requestId: id,
         covers: proposals.map((proposal) => ({
           listRoot: proposal.listRoot,
           filePath: proposal.filePath,
-          coverDataUrl: proposal.coverDataUrl
+          coverDataUrl: proposal.coverDataUrl,
+          sourceRevision: proposal.sourceRevision
         }))
       })) as CollectionHealthActionResponse | null
       if (!response) {
@@ -404,8 +417,16 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         return
       }
       applyHealthUpdates(response)
-      const applied = response?.applied || []
-      if (applied.length) coverUndo.value = applied
+      if (disposed || requestId.value !== id) return
+      const applied = response.applied ?? []
+      const receipts = response.coverUndo ?? []
+      if (receipts.length) {
+        const previous = wroteInCurrentReview
+          ? coverUndo.value.filter((ref) => !receipts.some((item) => sameRef(ref, item)))
+          : []
+        coverUndo.value = [...previous, ...receipts]
+        wroteInCurrentReview = true
+      }
       if (coverPreview.value) {
         const remaining = coverPreview.value.proposals.filter(
           (proposal) => !applied.some((ref) => sameRef(ref, proposal))
@@ -415,10 +436,20 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
             ? { ...coverPreview.value, proposals: remaining }
             : null
       }
-      if (response?.failed?.length) {
+      if (response.failed.length) {
+        const content = [
+          t('collectionHealth.noCover.applyFailed', { count: response.failed.length })
+        ]
+        if (
+          response.failed.some(({ error }) =>
+            ['COVER_ALREADY_PRESENT', 'METADATA_FILE_CHANGED', 'REVIEW_CHANGED'].includes(error)
+          )
+        ) {
+          content.push(t('collectionHealth.noCover.applySourceChanged'))
+        }
         await confirm({
           title: t('common.error'),
-          content: [t('collectionHealth.noCover.applyFailed', { count: response.failed.length })],
+          content,
           confirmShow: false
         })
       }
@@ -441,6 +472,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const undoCoverWrite = async () => {
     const id = requestId.value
     if (!coverUndo.value.length || !id || actionBusy.value) return
+    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     const result = await confirm({
       confirmText: t('collectionHealth.noCover.undoTitle'),
       title: t('collectionHealth.noCover.undoTitle'),
@@ -448,6 +480,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       textAlign: 'left'
     })
     if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
+    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     actionBusy.value = true
     runtime.isProgressing = true
     try {
@@ -460,12 +493,24 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         return
       }
       applyHealthUpdates(response)
+      if (disposed || requestId.value !== id) return
       const applied = response.applied ?? []
-      coverUndo.value = coverUndo.value.filter((ref) => !applied.some((item) => sameRef(ref, item)))
-      if (response.failed.length) {
-        await showActionFailure(
-          t('collectionHealth.noCover.undoFailed', { count: response.failed.length })
-        )
+      const changed = response.failed.filter(({ error }) => error === 'COVER_CHANGED')
+      const changedPaths = new Set(changed.map(({ filePath }) => filePathKey(filePath)))
+      coverUndo.value = coverUndo.value.filter(
+        (ref) =>
+          !applied.some((item) => sameRef(ref, item)) &&
+          !changedPaths.has(filePathKey(ref.filePath))
+      )
+      const incomplete = response.failed.length - changed.length
+      if (changed.length || incomplete) {
+        const content: string[] = []
+        if (changed.length) {
+          content.push(t('collectionHealth.noCover.undoCoverChanged', { count: changed.length }))
+        }
+        if (incomplete)
+          content.push(t('collectionHealth.noCover.undoFailed', { count: incomplete }))
+        await confirm({ title: t('common.error'), content, confirmShow: false })
       }
     } catch (error) {
       await confirm({

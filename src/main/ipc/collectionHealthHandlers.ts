@@ -282,12 +282,7 @@ export function registerCollectionHealthHandlers() {
       if (!payload || typeof payload.requestId !== 'number') return null
       if (isLibraryMergeMutationLocked()) return null
       if (!Array.isArray(payload.covers)) return null
-      const covers = payload.covers.filter(
-        (item) =>
-          isValidRef(item) &&
-          typeof item.coverDataUrl === 'string' &&
-          item.coverDataUrl.startsWith('data:image/')
-      )
+      const covers = payload.covers.filter(isValidRef)
       if (!covers.length) return null
       return await withProgress('collectionHealth.coverApplyProgress', (progress) =>
         applyCollectionHealthCovers({ requestId: payload.requestId, covers }, progress)

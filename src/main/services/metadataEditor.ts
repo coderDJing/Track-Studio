@@ -143,7 +143,7 @@ function buildDetail(filePath: string, metadata: IAudioMetadata): ITrackMetadata
   const dotIndex = baseName.lastIndexOf('.')
   const nameWithoutExt = dotIndex >= 0 ? baseName.slice(0, dotIndex) : baseName
   const extension = dotIndex >= 0 ? baseName.slice(dotIndex) : ''
-  const pictureSource = Array.isArray(metadata.common?.picture) ? metadata.common.picture[0] : null
+  const pictures = metadata.common?.picture ?? []
   const durationSeconds =
     typeof metadata.format?.duration === 'number' ? Math.round(metadata.format.duration) : undefined
 
@@ -168,7 +168,8 @@ function buildDetail(filePath: string, metadata: IAudioMetadata): ITrackMetadata
     isrc: firstString(metadata.common?.isrc),
     comment: firstString(metadata.common?.comment),
     lyrics: extractLyricsText(metadata.common?.lyrics),
-    cover: convertCoverToDataUrl(pictureSource)
+    coverCount: pictures.length,
+    cover: convertCoverToDataUrl(pictures[0])
   }
 }
 
@@ -645,6 +646,14 @@ async function writeTrackMetadata(payload: ITrackMetadataUpdatePayload): Promise
     const detail = diagnostics.measureSync('build-detail', () =>
       buildDetail(filePath, songInfoMeta)
     )
+    if (
+      payload.editRevision &&
+      !isWav &&
+      ((dropCover && detail.coverCount !== 0) ||
+        (coverAllowed && (detail.coverCount !== 1 || !detail.cover)))
+    ) {
+      throw new Error('COVER_VERIFY_FAILED')
+    }
     await fs.chmod(tempOutput, sourceStat.mode & 0o777)
     await checkRevision()
     await diagnostics.measure('replace-audio-file', async () => {

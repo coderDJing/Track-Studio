@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { ITrackMetadataUpdatePayload } from '../../../types/globals'
 import { isWavAudioFile } from '../../../shared/audioFormats'
 import type {
@@ -10,24 +11,33 @@ import type {
   CollectionHealthCoverPreviewRequest,
   CollectionHealthCoverPreviewResponse,
   CollectionHealthCoverProposal,
+  CollectionHealthCoverUndoRef,
   CollectionHealthDropCoversRequest,
   CollectionHealthMetadataUpdate,
   CollectionHealthTrackRef
 } from '../../../shared/collectionHealth'
+import { mainFilePathKey } from '../../filePathComparison'
 import { log } from '../../log'
 import {
   getAcoustIdKeyStatus,
   hasEffectiveAcoustIdLookup,
   matchTrackWithAcoustId
 } from '../acoustId'
-import { readTrackMetadata, updateTrackMetadata } from '../metadataEditor'
+import { isLibraryMergeMutationLocked } from '../libraryMerge/runtime'
+import { readTrackMetadataForEdit, updateTrackMetadata } from '../metadataEditor'
 import { fetchMusicBrainzSuggestion, searchMusicBrainz } from '../musicBrainz'
+import { sameFileRevision } from '../trackFileRevision'
 import type { LibraryTrack } from './libraryTracks'
-import { markCollectionHealthCovers, resolveCollectionHealthTrack } from './scan'
+import {
+  getCollectionHealthSnapshot,
+  markCollectionHealthCovers,
+  resolveCollectionHealthTrack
+} from './scan'
 
 type CancelToken = { cancelled: boolean }
 
 let activeToken: CancelToken | null = null
+let coverWriteActive = false
 
 const isCancelledCode = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error || '')
@@ -45,8 +55,16 @@ const beginCoverOp = (): CancelToken => {
   return token
 }
 
-const isCoverDataUrl = (value: string): boolean =>
-  value.startsWith('data:image/') && value.includes(';base64,') && value.length < 3_000_000
+const isCoverDataUrl = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.startsWith('data:image/') &&
+  value.includes(';base64,') &&
+  value.length < 3_000_000
+
+const coverDigest = (dataUrl: string): string =>
+  createHash('sha256')
+    .update(Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'))
+    .digest('hex')
 
 const coverMiss = (
   track: LibraryTrack,
@@ -54,7 +72,7 @@ const coverMiss = (
   detail?: { title?: string | null; artist?: string | null } | null
 ): CollectionHealthCoverMiss => ({
   listRoot: track.listRoot,
-  filePath: track.filePath,
+  filePath: track.absFilePath,
   displayName: detail?.title?.trim() || track.title || track.fileName,
   artist: detail?.artist?.trim() || track.artist || '',
   reason
@@ -66,39 +84,13 @@ const summarizeError = (error: unknown): string => {
   return text || 'UNKNOWN'
 }
 
-const preservePayload = (
-  filePath: string,
-  detail: NonNullable<Awaited<ReturnType<typeof readTrackMetadata>>>,
-  cover: { coverDataUrl?: string; dropCover?: boolean }
-): ITrackMetadataUpdatePayload => ({
-  filePath,
-  title: detail.title,
-  artist: detail.artist,
-  album: detail.album,
-  albumArtist: detail.albumArtist,
-  trackNo: detail.trackNo,
-  trackTotal: detail.trackTotal,
-  discNo: detail.discNo,
-  discTotal: detail.discTotal,
-  year: detail.year,
-  genre: detail.genre,
-  composer: detail.composer,
-  lyricist: detail.lyricist,
-  label: detail.label,
-  isrc: detail.isrc,
-  comment: detail.comment,
-  lyrics: detail.lyrics,
-  coverDataUrl: cover.coverDataUrl,
-  dropCover: cover.dropCover
-})
-
 const resolveTargets = (requestId: number, refs: CollectionHealthTrackRef[]) => {
   const seen = new Set<string>()
   const targets: NonNullable<ReturnType<typeof resolveCollectionHealthTrack>>[] = []
   for (const ref of refs) {
     const track = resolveCollectionHealthTrack(requestId, ref)
     if (!track) continue
-    const key = `${track.listRoot}\u0000${track.filePath}`
+    const key = mainFilePathKey(track.absFilePath)
     if (seen.has(key)) continue
     seen.add(key)
     targets.push(track)
@@ -129,7 +121,11 @@ export async function previewCollectionHealthCovers(
   let done = 0
   onProgress?.(0, total)
   const stopped = (track: LibraryTrack) => {
-    if (!resolveCollectionHealthTrack(params.requestId, track)) token.cancelled = true
+    const current = resolveCollectionHealthTrack(params.requestId, {
+      listRoot: track.listRoot,
+      filePath: track.absFilePath
+    })
+    if (current !== track) token.cancelled = true
     return token.cancelled
   }
 
@@ -140,10 +136,14 @@ export async function previewCollectionHealthCovers(
         misses.push(coverMiss(track, 'wav'))
         continue
       }
-      const detail = await readTrackMetadata(track.absFilePath)
+      const detail = await readTrackMetadataForEdit(track.absFilePath)
       if (stopped(track)) break
-      if (!detail) {
+      if (!detail?.editRevision) {
         misses.push(coverMiss(track, 'failed'))
+        continue
+      }
+      if (detail.coverCount || detail.cover) {
+        misses.push(coverMiss(track, 'covered', detail))
         continue
       }
       let recordingId = ''
@@ -226,13 +226,14 @@ export async function previewCollectionHealthCovers(
       }
       proposals.push({
         listRoot: track.listRoot,
-        filePath: track.filePath,
+        filePath: track.absFilePath,
         absolutePath: track.absFilePath,
         displayName: detail.title?.trim() || track.title || track.fileName,
         artist: detail.artist?.trim() || track.artist || '',
         method,
         releaseTitle: suggestion.releaseTitle || releaseTitle,
-        coverDataUrl
+        coverDataUrl,
+        sourceRevision: detail.editRevision
       })
     } catch (error) {
       if (isCancelledCode(error)) token.cancelled = true
@@ -260,74 +261,138 @@ export async function previewCollectionHealthCovers(
   }
 }
 
+type CoverWrite = CollectionHealthApplyCoversRequest['covers'][number]
+type CoverWriteBatch =
+  { covers: CoverWrite[]; undo?: never } | { undo: CollectionHealthCoverUndoRef[]; covers?: never }
+
 const writeCoverChange = async (
   requestId: number,
-  refs: Array<CollectionHealthTrackRef & { coverDataUrl?: string }>,
-  dropCover: boolean,
+  batch: CoverWriteBatch,
   onProgress?: (done: number, total: number) => void
 ): Promise<CollectionHealthActionResponse | null> => {
-  const targets = resolveTargets(requestId, refs)
-  if (!targets.length) return null
-  const coverByKey = new Map(
-    refs.map((ref) => [`${ref.listRoot}\u0000${ref.filePath}`, ref.coverDataUrl || ''])
-  )
+  const baseline = getCollectionHealthSnapshot()
+  const refs = batch.covers ?? batch.undo
+  if (
+    !refs.length ||
+    baseline?.requestId !== requestId ||
+    coverWriteActive ||
+    isLibraryMergeMutationLocked()
+  ) {
+    return null
+  }
   const failed: CollectionHealthActionFailure[] = []
   const updates: CollectionHealthMetadataUpdate[] = []
   const changed: CollectionHealthTrackRef[] = []
-  const total = targets.length
+  const receipts: CollectionHealthCoverUndoRef[] = []
+  const seen = new Set<string>()
+  const total = refs.length
   let done = 0
-  onProgress?.(0, total)
-  for (const track of targets) {
-    try {
-      if (isWavAudioFile(track.absFilePath)) {
-        failed.push({ filePath: track.absFilePath, error: 'WAV_COVER_UNSUPPORTED' })
-        continue
+  coverWriteActive = true
+  try {
+    onProgress?.(0, total)
+    for (const ref of refs) {
+      const fail = (error: string) => failed.push({ filePath: ref.filePath, error })
+      try {
+        const track = resolveCollectionHealthTrack(requestId, ref)
+        if (!track || isLibraryMergeMutationLocked()) {
+          fail('REVIEW_CHANGED')
+          continue
+        }
+        const filePath = track.absFilePath
+        const key = mainFilePathKey(filePath)
+        if (seen.has(key)) continue
+        seen.add(key)
+        if (isWavAudioFile(filePath)) {
+          fail('WAV_COVER_UNSUPPORTED')
+          continue
+        }
+        const detail = await readTrackMetadataForEdit(filePath)
+        if (
+          isLibraryMergeMutationLocked() ||
+          resolveCollectionHealthTrack(requestId, ref) !== track
+        ) {
+          fail('REVIEW_CHANGED')
+          continue
+        }
+        const editRevision = detail?.editRevision
+        if (!editRevision) {
+          fail('READ_FAILED')
+          continue
+        }
+        const payload: ITrackMetadataUpdatePayload = { filePath, editRevision }
+        if (batch.covers && 'coverDataUrl' in ref) {
+          if (!isCoverDataUrl(ref.coverDataUrl)) {
+            fail('COVER_INVALID')
+            continue
+          }
+          if (!ref.sourceRevision || !sameFileRevision(editRevision, ref.sourceRevision)) {
+            fail('METADATA_FILE_CHANGED')
+            continue
+          }
+          if (detail.coverCount || detail.cover) {
+            fail('COVER_ALREADY_PRESENT')
+            continue
+          }
+          payload.coverDataUrl = ref.coverDataUrl
+        } else if (batch.undo && 'coverDigest' in ref) {
+          const cover = detail.cover?.dataUrl
+          if (detail.coverCount !== 1 || !cover || coverDigest(cover) !== ref.coverDigest) {
+            fail('COVER_CHANGED')
+            continue
+          }
+          payload.dropCover = true
+        } else {
+          fail('COVER_INVALID')
+          continue
+        }
+        const result = await updateTrackMetadata(payload)
+        updates.push({ song: result.songInfo, oldFilePath: result.renamedFrom })
+        const trackRef = { listRoot: track.listRoot, filePath }
+        changed.push(trackRef)
+        const writtenCover = result.detail.cover?.dataUrl
+        if (batch.covers && writtenCover) {
+          receipts.push({ ...trackRef, coverDigest: coverDigest(writtenCover) })
+        }
+      } catch (error) {
+        const code = summarizeError(error)
+        const missing = (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+        fail(missing ? 'METADATA_FILE_CHANGED' : code)
+        if (code !== 'METADATA_FILE_CHANGED' && !missing) {
+          log.error('[collection-health] cover write failed', {
+            filePath: ref.filePath,
+            error: code
+          })
+        }
+      } finally {
+        done += 1
+        onProgress?.(done, total)
       }
-      const detail = await readTrackMetadata(track.absFilePath)
-      if (!detail) {
-        failed.push({ filePath: track.absFilePath, error: 'READ_FAILED' })
-        continue
-      }
-      const coverDataUrl = coverByKey.get(`${track.listRoot}\u0000${track.filePath}`) || ''
-      if (!dropCover && !isCoverDataUrl(coverDataUrl)) {
-        failed.push({ filePath: track.absFilePath, error: 'COVER_INVALID' })
-        continue
-      }
-      const result = await updateTrackMetadata(
-        preservePayload(
-          track.absFilePath,
-          detail,
-          dropCover ? { dropCover: true } : { coverDataUrl }
-        )
-      )
-      updates.push({ song: result.songInfo, oldFilePath: result.renamedFrom })
-      changed.push({ listRoot: track.listRoot, filePath: track.filePath })
-    } catch (error) {
-      failed.push({ filePath: track.absFilePath, error: summarizeError(error) })
-      log.error('[collection-health] cover write failed', {
-        filePath: track.absFilePath,
-        error: summarizeError(error)
-      })
-    } finally {
-      done += 1
-      onProgress?.(done, total)
     }
+    const snapshot = changed.length
+      ? markCollectionHealthCovers(requestId, changed, !!batch.covers)
+      : getCollectionHealthSnapshot()
+    return {
+      snapshot: snapshot?.requestId === requestId ? snapshot : baseline,
+      failed,
+      updates,
+      applied: changed,
+      coverUndo: receipts
+    }
+  } finally {
+    coverWriteActive = false
   }
-  const snapshot = markCollectionHealthCovers(requestId, changed, !dropCover)
-  if (!snapshot) return null
-  return { snapshot, failed, updates, applied: changed }
 }
 
 export async function applyCollectionHealthCovers(
   params: CollectionHealthApplyCoversRequest,
   onProgress?: (done: number, total: number) => void
 ): Promise<CollectionHealthActionResponse | null> {
-  return await writeCoverChange(params.requestId, params.covers, false, onProgress)
+  return await writeCoverChange(params.requestId, { covers: params.covers }, onProgress)
 }
 
 export async function dropCollectionHealthCovers(
   params: CollectionHealthDropCoversRequest,
   onProgress?: (done: number, total: number) => void
 ): Promise<CollectionHealthActionResponse | null> {
-  return await writeCoverChange(params.requestId, params.tracks, true, onProgress)
+  return await writeCoverChange(params.requestId, { undo: params.tracks }, onProgress)
 }

@@ -5,7 +5,10 @@ export function fileRevision({ size, mtimeMs, ctimeMs, dev, ino }: Stats): Track
   return { size, mtimeMs, ctimeMs, dev, ino }
 }
 
-export function sameFileRevision(current: Stats, expected: TrackMetadataRevision): boolean {
+export function sameFileRevision(
+  current: TrackMetadataRevision,
+  expected: TrackMetadataRevision
+): boolean {
   return (
     current.dev === expected.dev &&
     current.ino === expected.ino &&

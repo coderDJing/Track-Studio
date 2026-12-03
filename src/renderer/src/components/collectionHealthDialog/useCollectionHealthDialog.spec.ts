@@ -38,6 +38,17 @@ const check: CollectionHealthCheckResult = {
   albumGroups: [],
   duplicateGroups: []
 }
+const proposal = {
+  listRoot: '/music',
+  filePath: '/music/song.mp3',
+  absolutePath: '/music/song.mp3',
+  displayName: 'Song',
+  artist: 'Artist',
+  method: 'search' as const,
+  releaseTitle: '',
+  coverDataUrl: 'data:image/png;base64,YQ==',
+  sourceRevision: { size: 100, mtimeMs: 1000, ctimeMs: 1000, dev: 1, ino: 1 }
+}
 const snapshot = (
   clientToken: string,
   requestId: number,
@@ -108,16 +119,6 @@ it('keeps a cover proposal when ignoring that track fails', async () => {
   )
   const { model } = setup(invoke)
   await vi.waitFor(() => expect(model.requestId.value).toBe(2))
-  const proposal = {
-    listRoot: '/music',
-    filePath: '/music/song.mp3',
-    absolutePath: '/music/song.mp3',
-    displayName: 'Song',
-    artist: 'Artist',
-    method: 'search' as const,
-    releaseTitle: '',
-    coverDataUrl: 'data:image/png;base64,YQ=='
-  }
   model.coverPreview.value = {
     proposals: [proposal],
     misses: [],
@@ -132,4 +133,53 @@ it('keeps a cover proposal when ignoring that track fails', async () => {
   expect(hooks.confirm).toHaveBeenCalledWith(
     expect.objectContaining({ content: ['collectionHealth.ignoreFailed'] })
   )
+})
+
+it('keeps earlier undo receipts when a partially written review is retried', async () => {
+  const second = { ...proposal, filePath: '/music/second.mp3', absolutePath: '/music/second.mp3' }
+  const firstReceipt = {
+    listRoot: proposal.listRoot,
+    filePath: proposal.filePath,
+    coverDigest: 'first'
+  }
+  const secondReceipt = {
+    listRoot: second.listRoot,
+    filePath: second.filePath,
+    coverDigest: 'second'
+  }
+  let scan: CollectionHealthSnapshot
+  let applying = 0
+  const invoke = vi.fn(async (channel: string, payload: { clientToken: string }) => {
+    if (channel === 'collection-health:start') {
+      scan = snapshot(payload.clientToken, 2, 1)
+      return scan
+    }
+    if (channel === 'collection-health:apply-covers') {
+      applying++
+      const receipt = applying === 1 ? firstReceipt : secondReceipt
+      return {
+        snapshot: scan,
+        applied: [receipt],
+        coverUndo: [receipt],
+        failed: applying === 1 ? [{ filePath: second.filePath, error: 'METADATA_WRITE_BUSY' }] : []
+      }
+    }
+    return null
+  })
+  const { model } = setup(invoke)
+  await vi.waitFor(() => expect(model.requestId.value).toBe(2))
+  model.coverPreview.value = {
+    proposals: [proposal, second],
+    misses: [],
+    cancelled: false,
+    unmatched: 0,
+    failed: 0,
+    skippedWav: 0,
+    acoustIdStatus: 'ready'
+  }
+  await model.applyCoverProposals([proposal, second])
+  expect(model.coverPreview.value?.proposals).toEqual([second])
+  await model.applyCoverProposals([second])
+  expect(model.coverPreview.value).toBeNull()
+  expect(model.coverUndo.value).toEqual([firstReceipt, secondReceipt])
 })
