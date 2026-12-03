@@ -476,7 +476,7 @@ export class NeteaseClient {
       trial: Boolean(row.freeTrialInfo),
       bitrate: asNum(row.br),
       sizeBytes: asNum(row.size),
-      level: asStr(row.level) || level
+      level: asStr(row.level)
     }
   }
 }

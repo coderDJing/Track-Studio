@@ -94,6 +94,7 @@ import { icloudPlayback } from './services/icloudLibrary/playback'
 import { registerQqMusicHandlers } from './qqMusic/ipc'
 import { previewResponse as qqMusicPreview } from './qqMusic/audio'
 import { registerNeteaseHandlers } from './netease/ipc'
+import { previewFileResponse } from './services/previewFileResponse'
 import { handleNeteasePreview } from './netease/stream'
 import { registerRekordboxXmlExportHandlers } from './ipc/rekordboxXmlExportHandlers'
 import { registerHorizontalBrowseTransportHandlers } from './ipc/horizontalBrowseTransportHandlers'
@@ -673,49 +674,14 @@ app.whenReady().then(async () => {
           if (request.url.startsWith('frkb-preview://icloud/')) {
             await icloudPlayback.validate(request.url, decodedPath)
           }
-          const stat = await fs.stat(decodedPath)
-          const size = stat.size
-          const rangeHeader = request.headers?.range || request.headers?.Range
-          const mimeType = getPreviewMimeType(decodedPath)
-
-          if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
-            const range = rangeHeader.replace('bytes=', '').split('-')
-            const start = Math.max(0, parseInt(range[0] || '0', 10))
-            const end = range[1] ? Math.min(parseInt(range[1], 10), size - 1) : size - 1
-            if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) {
-              callback({ statusCode: 416 })
-              return
-            }
-            const stream = fs.createReadStream(decodedPath, { start, end })
-            callback({
-              statusCode: 206,
-              data: stream,
-              mimeType,
-              headers: {
-                'Content-Type': mimeType,
-                'Content-Range': `bytes ${start}-${end}/${size}`,
-                'Accept-Ranges': 'bytes',
-                'Content-Length': String(end - start + 1),
-                'Access-Control-Allow-Origin': '*',
-                'Cross-Origin-Resource-Policy': 'cross-origin'
-              }
-            })
-            return
-          }
-
-          const stream = fs.createReadStream(decodedPath)
-          callback({
-            statusCode: 200,
-            data: stream,
-            mimeType,
-            headers: {
-              'Content-Type': mimeType,
-              'Accept-Ranges': 'bytes',
-              'Content-Length': String(size),
-              'Access-Control-Allow-Origin': '*',
-              'Cross-Origin-Resource-Policy': 'cross-origin'
-            }
-          })
+          const range = request.headers?.range || request.headers?.Range
+          callback(
+            await previewFileResponse(
+              decodedPath,
+              getPreviewMimeType(decodedPath),
+              typeof range === 'string' ? range : undefined
+            )
+          )
         } catch (error) {
           callback({ statusCode: 404 })
         }

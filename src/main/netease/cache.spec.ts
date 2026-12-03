@@ -8,6 +8,9 @@ import * as paths from './paths'
 import {
   clearPreviewCache,
   getPreviewCacheUsage,
+  enforcePreviewCacheLimit,
+  findPreviewCacheFile,
+  invalidatePreviewCacheIndex,
   teeStreamToFile,
   teeToPreviewCache
 } from './cache'
@@ -34,14 +37,50 @@ describe('netease preview cache tee', () => {
     const location = vi.spyOn(paths, 'getNeteasePreviewCacheDir').mockReturnValue(cacheDir)
     try {
       expect(await getPreviewCacheUsage()).toEqual({ count: 0, bytes: 0 })
+      expect(await enforcePreviewCacheLimit()).toEqual({ removed: 0, freedBytes: 0 })
       expect(await clearPreviewCache()).toEqual({ removed: 0, freedBytes: 0 })
       await fs.writeFile(cacheDir, 'not a directory')
       await expect(getPreviewCacheUsage()).rejects.toMatchObject({ code: 'ENOTDIR' })
+      await expect(enforcePreviewCacheLimit()).rejects.toMatchObject({ code: 'ENOTDIR' })
       await expect(clearPreviewCache()).rejects.toMatchObject({ code: 'ENOTDIR' })
       expect(await fs.readFile(cacheDir, 'utf8')).toBe('not a directory')
     } finally {
       location.mockRestore()
     }
+  })
+
+  it('uses legacy caches for offline playback only and matches verified levels exactly', async () => {
+    const location = vi.spyOn(paths, 'getNeteasePreviewCacheDir').mockReturnValue(dir)
+    try {
+      await fs.writeFile(path.join(dir, '41.lossless.mp3'), 'legacy')
+      await fs.writeFile(path.join(dir, '42.v2.standard.mp3'), 'standard')
+      invalidatePreviewCacheIndex()
+      expect(await findPreviewCacheFile('41', 'lossless')).toBeNull()
+      expect(await findPreviewCacheFile('41')).toBe(path.join(dir, '41.lossless.mp3'))
+      expect(await findPreviewCacheFile('42', 'lossless')).toBeNull()
+      expect(await findPreviewCacheFile('42', 'standard')).toBe(
+        path.join(dir, '42.v2.standard.mp3')
+      )
+    } finally {
+      invalidatePreviewCacheIndex()
+      location.mockRestore()
+    }
+  })
+
+  it('finds the exact verified quality when legacy and other versions coexist', async () => {
+    await fs.writeFile(path.join(dir, '42.v2.lossless.flac'), 'lossless')
+    await fs.writeFile(path.join(dir, '42.v2.standard.mp3'), 'standard')
+    await fs.writeFile(path.join(dir, '42.z-old.mp3'), 'legacy')
+    const lossless = await findPreviewCacheFile('42', 'lossless', dir)
+    expect(lossless).toBe(path.join(dir, '42.v2.lossless.flac'))
+    expect(await findPreviewCacheFile('42', 'standard', dir)).toBe(
+      path.join(dir, '42.v2.standard.mp3')
+    )
+    await fs.unlink(lossless!)
+    expect(await findPreviewCacheFile('42', 'lossless', dir)).toBeNull()
+    expect(await findPreviewCacheFile('42', undefined, dir)).toBe(
+      path.join(dir, '42.v2.standard.mp3')
+    )
   })
 
   const consume = async (stream: Readable): Promise<Buffer> => {
@@ -63,6 +102,37 @@ describe('netease preview cache tee', () => {
     throw new Error('teeStreamToFile did not settle in time')
   }
 
+  it('keeps a pending cache write and its cleanup in the originating library', async () => {
+    const first = path.join(dir, 'first')
+    const second = path.join(dir, 'second')
+    const name = '42.v2.standard.mp3'
+    const location = vi.spyOn(paths, 'getNeteasePreviewCacheDir').mockReturnValue(first)
+    const source = new PassThrough()
+    try {
+      await fs.outputFile(path.join(first, '42.mp3'), 'legacy')
+      await fs.outputFile(path.join(second, name), 'other')
+      expect(await findPreviewCacheFile('42')).toBe(path.join(first, '42.mp3'))
+      const playback = consume(
+        teeToPreviewCache('42', 'standard', 'audio/mpeg', source, 3) as Readable
+      )
+      source.write('o')
+      location.mockReturnValue(second)
+      expect(await findPreviewCacheFile('42')).toBe(path.join(second, name))
+      await clearPreviewCache()
+      await fs.writeFile(path.join(second, name), 'new')
+      source.end('ld')
+      expect(await playback).toEqual(Buffer.from('old'))
+      await vi.waitFor(async () => expect(await fs.readdir(first)).toEqual([name]))
+      expect(await fs.readFile(path.join(first, name), 'utf8')).toBe('old')
+      expect(await fs.readFile(path.join(second, name), 'utf8')).toBe('new')
+      expect(await findPreviewCacheFile('42')).toBe(path.join(second, name))
+    } finally {
+      source.destroy()
+      invalidatePreviewCacheIndex()
+      location.mockRestore()
+    }
+  })
+
   it('clears a pending write without interrupting playback or deleting a later cache for the same song', async () => {
     const location = vi.spyOn(paths, 'getNeteasePreviewCacheDir').mockReturnValue(dir)
     const original = new PassThrough()
@@ -80,9 +150,9 @@ describe('netease preview cache tee', () => {
       ).toEqual(Buffer.from('latest'))
       original.end('end')
       expect(await playback).toEqual(Buffer.from('oldend'))
-      const finalPath = path.join(dir, '42.standard.mp3')
+      const finalPath = path.join(dir, '42.v2.standard.mp3')
       await vi.waitFor(async () => expect(await fs.readFile(finalPath, 'utf8')).toBe('latest'))
-      expect(await fs.readdir(dir)).toEqual(['42.standard.mp3'])
+      expect(await fs.readdir(dir)).toEqual(['42.v2.standard.mp3'])
     } finally {
       original.destroy()
       location.mockRestore()
@@ -148,11 +218,9 @@ describe('netease preview cache tee', () => {
       expectedBytes: 9,
       onSettled: (ok) => settled.push(ok)
     })
-    out.on('data', () => {})
-    out.on('error', () => {})
-    // 上游错误不会 end 掉 transform（pipe 不转发 error），等它跑完再收尾
+    await expect(consume(out)).rejects.toThrow('upstream broke')
     await waitForSettled(settled)
-    if (!out.destroyed) out.destroy()
+    expect(settled).toEqual([false])
 
     expect(await fs.pathExists(finalPath)).toBe(false)
     expect(await fs.pathExists(`${finalPath}.part`)).toBe(false)

@@ -18,7 +18,7 @@ import { getNeteasePreviewCacheDir } from './paths'
  * 只在**从第 0 字节开始的整段请求**上落缓存：音频元素 seek 时发的是
  * `bytes=NNN-` 的局部请求，那类请求直接透传，否则会把半截文件当成完整缓存。
  *
- * 文件名带上音质档位（`<songId>.<level>.<ext>`）：下载要判断"缓存里这份
+ * 文件名带上音质档位（`<songId>.v2.<level>.<ext>`）：下载要判断"缓存里这份
  * 是不是我想要的规格"，只看 songId 会把 MP3 当成无损拷进 `.store`。
  */
 
@@ -28,10 +28,11 @@ const MIN_LIMIT_BYTES = 256 * 1024 * 1024
 type CacheEntry = { path: string; level: string }
 
 /** songId → 缓存文件；启动后第一次用到时扫描一次 */
-let index: Map<string, CacheEntry> | null = null
+type CacheIndex = Map<string, CacheEntry[]>
+let index: { dir: string; entries: Promise<CacheIndex> } | null = null
 const activeWrites = new Map<string, { controller: AbortController; done: Promise<void> }>()
-let clearCount = 0
-let enforceTimer: ReturnType<typeof setTimeout> | null = null
+const clearing = new Map<string, number>()
+const scheduledEnforcement = new Set<string>()
 
 export function getPreviewCacheLimitBytes(): number {
   const configured = Number(store.settingConfig?.neteasePreviewCacheBytes || 0)
@@ -47,32 +48,32 @@ const extFromContentType = (contentType: string): string => {
   return ''
 }
 
-/** `<songId>.<level>.<ext>`；老文件没有档位段，按空档位处理 */
+/** `<songId>.v2.<level>.<ext>`；旧缓存按请求档位命名，无法证明实际音质，只供离线试听 */
 const parseCacheName = (name: string): { songId: string; level: string } | null => {
   const parts = name.split('.')
   if (parts.length < 2) return null
   const songId = parts[0]
   if (!songId) return null
-  const level = parts.length >= 3 ? parts[parts.length - 2] : ''
+  const level = parts.length === 4 && parts[1] === 'v2' ? parts[2] : ''
   return { songId, level }
 }
 
-async function ensureIndex(): Promise<Map<string, CacheEntry>> {
-  if (index) return index
-  const map = new Map<string, CacheEntry>()
-  const dir = getNeteasePreviewCacheDir()
+async function scanIndex(dir: string): Promise<CacheIndex> {
+  const map: CacheIndex = new Map()
   try {
     const entries = await readdir(dir)
     for (const name of entries) {
       if (name.endsWith('.part')) continue
       const parsed = parseCacheName(name)
       if (!parsed) continue
-      map.set(parsed.songId, { path: path.join(dir, name), level: parsed.level })
+      const entry = { path: path.join(dir, name), level: parsed.level }
+      const siblings = map.get(parsed.songId)
+      if (siblings) siblings.push(entry)
+      else map.set(parsed.songId, [entry])
     }
   } catch {
     // 目录还不存在：当作空缓存
   }
-  index = map
   return map
 }
 
@@ -86,25 +87,27 @@ export function invalidatePreviewCacheIndex(): void {
  */
 export async function findPreviewCacheFile(
   songId: string,
-  preferredLevel?: string
+  preferredLevel?: string,
+  dir = getNeteasePreviewCacheDir()
 ): Promise<string | null> {
-  const map = await ensureIndex()
-  const entry = map.get(String(songId))
-  if (!entry) return null
-  if (preferredLevel && entry.level && entry.level !== preferredLevel) return null
-  try {
-    const info = await stat(entry.path)
-    if (!info.isFile() || info.size === 0) {
-      map.delete(String(songId))
-      return null
+  if (index?.dir !== dir) index = { dir, entries: scanIndex(dir) }
+  const map = await index.entries
+  const entries = map.get(String(songId))
+  if (!entries) return null
+  const candidates = preferredLevel
+    ? entries.filter((entry) => entry.level === preferredLevel)
+    : [...entries.filter((entry) => entry.level), ...entries.filter((entry) => !entry.level)]
+  for (const entry of candidates) {
+    const info = await stat(entry.path).catch(() => null)
+    if (info?.isFile() && info.size > 0) {
+      const now = new Date()
+      await utimes(entry.path, now, now).catch(() => {})
+      return entry.path
     }
-    const now = new Date()
-    await utimes(entry.path, now, now).catch(() => {})
-    return entry.path
-  } catch {
-    map.delete(String(songId))
-    return null
+    const currentIndex = entries.indexOf(entry)
+    if (currentIndex >= 0) entries.splice(currentIndex, 1)
   }
+  return null
 }
 
 /**
@@ -233,7 +236,14 @@ export function teeStreamToFile(options: {
     abort()
   })
   tee.on('error', abort)
-  source.on('error', abort)
+  source.once('error', (error) => tee.destroy(error))
+  source.once('close', () => {
+    if (!source.readableEnded && !tee.destroyed)
+      tee.destroy(new Error('Preview stream closed before completion'))
+  })
+  tee.once('close', () => {
+    if (!source.destroyed && !source.readableEnded) source.destroy()
+  })
 
   return source.pipe(tee) as unknown as Readable
 }
@@ -251,28 +261,29 @@ export function teeToPreviewCache(
   level: string,
   contentType: string,
   source: Readable,
-  expectedBytes: number
+  expectedBytes: number,
+  dir = getNeteasePreviewCacheDir()
 ): NodeJS.ReadableStream {
-  if (clearCount || !Number.isFinite(expectedBytes) || expectedBytes <= 0) return source
+  if (clearing.has(dir) || !Number.isFinite(expectedBytes) || expectedBytes <= 0) return source
   const ext = extFromContentType(contentType)
   if (!ext) return source
 
-  const dir = getNeteasePreviewCacheDir()
   try {
     fsExtra.ensureDirSync(dir)
   } catch {
     return source
   }
   const safeLevel = /^[a-z0-9]+$/i.test(level) ? level.toLowerCase() : 'unknown'
-  const finalPath = path.join(dir, `${songId}.${safeLevel}.${ext}`)
+  const finalPath = path.join(dir, `${songId}.v2.${safeLevel}.${ext}`)
 
-  if (activeWrites.has(finalPath)) return source
+  const writeKey = path.join(dir, songId)
+  if (activeWrites.has(writeKey)) return source
   const controller = new AbortController()
   let finishWrite!: () => void
   const done = new Promise<void>((resolve) => {
     finishWrite = resolve
   })
-  activeWrites.set(finalPath, { controller, done })
+  activeWrites.set(writeKey, { controller, done })
 
   return teeStreamToFile({
     finalPath,
@@ -282,12 +293,14 @@ export function teeToPreviewCache(
     onSettled: async (ok) => {
       try {
         if (!ok || controller.signal.aborted) return
-        const map = await ensureIndex()
-        map.set(String(songId), { path: finalPath, level: safeLevel })
         await removeSiblingCacheFiles(songId, finalPath)
-        scheduleEnforce()
+        if (index?.dir === dir) {
+          const map = await index.entries
+          map.set(String(songId), [{ path: finalPath, level: safeLevel }])
+        }
+        scheduleEnforce(dir)
       } finally {
-        activeWrites.delete(finalPath)
+        activeWrites.delete(writeKey)
         finishWrite()
       }
     }
@@ -295,7 +308,7 @@ export function teeToPreviewCache(
 }
 
 async function removeSiblingCacheFiles(songId: string, keepPath: string): Promise<void> {
-  const dir = getNeteasePreviewCacheDir()
+  const dir = path.dirname(keepPath)
   try {
     const names = await readdir(dir)
     for (const name of names) {
@@ -310,36 +323,35 @@ async function removeSiblingCacheFiles(songId: string, keepPath: string): Promis
   } catch {}
 }
 
-function scheduleEnforce(): void {
-  if (enforceTimer) return
-  enforceTimer = setTimeout(() => {
-    enforceTimer = null
-    void enforcePreviewCacheLimit()
+function scheduleEnforce(dir: string): void {
+  if (scheduledEnforcement.has(dir)) return
+  scheduledEnforcement.add(dir)
+  const timer = setTimeout(() => {
+    scheduledEnforcement.delete(dir)
+    void enforcePreviewCacheLimit(dir).catch((error) =>
+      log.error('[netease] 试听缓存容量清理失败', error)
+    )
   }, 2000)
-  enforceTimer.unref?.()
+  timer.unref?.()
 }
 
 /** 超过上限就按 mtime 从旧到新删，直到降回上限的 90% */
-export async function enforcePreviewCacheLimit(): Promise<{ removed: number; freedBytes: number }> {
-  const dir = getNeteasePreviewCacheDir()
+export async function enforcePreviewCacheLimit(
+  dir = getNeteasePreviewCacheDir()
+): Promise<{ removed: number; freedBytes: number }> {
   const limit = getPreviewCacheLimitBytes()
   const now = Date.now()
   let entries: Array<{ filePath: string; size: number; mtimeMs: number }> = []
-  try {
-    const names = await readdir(dir)
-    for (const name of names) {
-      const filePath = path.join(dir, name)
-      try {
-        const info = await stat(filePath)
-        if (!info.isFile()) continue
-        // 正在写入的 .part 不能删：删了那一路 tee 会在 rename 时扑空，
-        // 播放本身不受影响，但缓存白写一遍。只有明显是崩溃残留（很久没动）的才收。
-        if (name.endsWith('.part') && now - info.mtimeMs < 5 * 60 * 1000) continue
-        entries.push({ filePath, size: info.size, mtimeMs: info.mtimeMs })
-      } catch {}
+  for (const name of await listPreviewCacheFiles(dir)) {
+    const filePath = path.join(dir, name)
+    const info = await statIfPresent(filePath)
+    if (!info?.isFile()) continue
+    if (name.endsWith('.part')) {
+      const songId = parseCacheName(name)?.songId
+      if (songId && activeWrites.has(path.join(dir, songId))) continue
+      if (now - info.mtimeMs < 5 * 60 * 1000) continue
     }
-  } catch {
-    return { removed: 0, freedBytes: 0 }
+    entries.push({ filePath, size: info.size, mtimeMs: info.mtimeMs })
   }
 
   const total = entries.reduce((sum, item) => sum + item.size, 0)
@@ -350,6 +362,7 @@ export async function enforcePreviewCacheLimit(): Promise<{ removed: number; fre
   let current = total
   let removed = 0
   let freedBytes = 0
+  let firstError: unknown
   for (const entry of entries) {
     if (current <= target) break
     try {
@@ -357,9 +370,13 @@ export async function enforcePreviewCacheLimit(): Promise<{ removed: number; fre
       current -= entry.size
       removed += 1
       freedBytes += entry.size
-    } catch {}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') current -= entry.size
+      else firstError ??= error
+    }
   }
-  invalidatePreviewCacheIndex()
+  if (index?.dir === dir) invalidatePreviewCacheIndex()
+  if (current > limit && firstError) throw firstError
   return { removed, freedBytes }
 }
 
@@ -377,9 +394,11 @@ export async function clearPreviewCache(): Promise<{ removed: number; freedBytes
   let removed = 0
   let freedBytes = 0
   let firstError: unknown
-  clearCount++
+  clearing.set(dir, (clearing.get(dir) ?? 0) + 1)
   try {
-    const writes = Array.from(activeWrites.values())
+    const writes = Array.from(activeWrites)
+      .filter(([key]) => path.dirname(key) === dir)
+      .map(([, write]) => write)
     for (const write of writes) write.controller.abort()
     await Promise.all(writes.map((write) => write.done))
     for (const name of await listPreviewCacheFiles(dir)) {
@@ -397,8 +416,10 @@ export async function clearPreviewCache(): Promise<{ removed: number; freedBytes
     if (firstError) throw firstError
     return { removed, freedBytes }
   } finally {
-    clearCount--
-    invalidatePreviewCacheIndex()
+    const remaining = clearing.get(dir)! - 1
+    if (remaining) clearing.set(dir, remaining)
+    else clearing.delete(dir)
+    if (index?.dir === dir) invalidatePreviewCacheIndex()
   }
 }
 

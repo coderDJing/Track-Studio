@@ -1,5 +1,4 @@
-import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { previewFileResponse } from '../services/previewFileResponse'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import store from '../store'
@@ -7,7 +6,7 @@ import { neteaseClient, type NeteaseLevel } from './client'
 import { fetchNeteaseCdn } from './cdn'
 import { getLocalFilePath } from './library'
 import { findPreviewCacheFile, teeToPreviewCache } from './cache'
-import { isSafeSongId } from './paths'
+import { getNeteasePreviewCacheDir, isSafeSongId } from './paths'
 import { log } from '../log'
 
 /**
@@ -28,7 +27,8 @@ const URL_CACHE_TTL_MS = 5 * 60 * 1000
 /** 直链缓存条数上限：一次试听会 seek 很多次，但不能一辈子不清 */
 const URL_CACHE_MAX_ENTRIES = 200
 
-const urlCache = new Map<string, { url: string; expiresAt: number }>()
+type DirectUrl = { url: string; level: string; expiresAt: number }
+const urlCache = new Map<string, DirectUrl>()
 
 function resolveLevel(): NeteaseLevel {
   const level = store.settingConfig?.neteaseLevel
@@ -45,17 +45,6 @@ export type PreviewResponse = {
   headers?: Record<string, string>
 }
 
-type Range = { start: number; end: number; total: number } | null
-
-function parseRange(rangeHeader: string | undefined, total: number): Range {
-  if (!rangeHeader || !rangeHeader.startsWith('bytes=')) return null
-  const [rawStart, rawEnd] = rangeHeader.replace('bytes=', '').split('-')
-  const start = Math.max(0, Number.parseInt(rawStart || '0', 10))
-  const end = rawEnd ? Math.min(Number.parseInt(rawEnd, 10), total - 1) : total - 1
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return null
-  return { start, end, total }
-}
-
 function mimeOf(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase()
   if (ext === '.flac') return 'audio/flac'
@@ -69,10 +58,10 @@ function dropDirectUrl(songId: string, level: NeteaseLevel): void {
   urlCache.delete(`${songId}:${level}`)
 }
 
-async function getDirectUrl(songId: string, level: NeteaseLevel): Promise<string | null> {
+async function getDirectUrl(songId: string, level: NeteaseLevel): Promise<DirectUrl | null> {
   const cacheKey = `${songId}:${level}`
   const cached = urlCache.get(cacheKey)
-  if (cached && cached.expiresAt > Date.now()) return cached.url
+  if (cached && cached.expiresAt > Date.now()) return cached
   const detail = await neteaseClient.songUrl(songId, level)
   if (!detail || !detail.url || detail.trial) return null
   const now = Date.now()
@@ -83,8 +72,9 @@ async function getDirectUrl(songId: string, level: NeteaseLevel): Promise<string
     const oldest = urlCache.keys().next().value
     if (oldest) urlCache.delete(oldest)
   }
-  urlCache.set(cacheKey, { url: detail.url, expiresAt: now + URL_CACHE_TTL_MS })
-  return detail.url
+  const entry = { url: detail.url, level: detail.level, expiresAt: now + URL_CACHE_TTL_MS }
+  urlCache.set(cacheKey, entry)
+  return entry
 }
 
 /**
@@ -97,22 +87,21 @@ async function getDirectUrl(songId: string, level: NeteaseLevel): Promise<string
 async function fetchUpstream(
   songId: string,
   level: NeteaseLevel,
+  directUrl: DirectUrl,
   rangeHeader: string | undefined
-): Promise<{ response: Response; directUrl: string } | null> {
-  const directUrl = await getDirectUrl(songId, level)
-  if (!directUrl) return null
-  const response = await fetchNeteaseCdn(directUrl, { range: rangeHeader })
+): Promise<{ response: Response; actualLevel: string }> {
+  const response = await fetchNeteaseCdn(directUrl.url, { range: rangeHeader })
   if (response.status === 401 || response.status === 403 || response.status === 404) {
     dropDirectUrl(songId, level)
     const refreshed = await getDirectUrl(songId, level)
-    if (refreshed && refreshed !== directUrl) {
+    if (refreshed && refreshed.url !== directUrl.url) {
       return {
-        response: await fetchNeteaseCdn(refreshed, { range: rangeHeader }),
-        directUrl: refreshed
+        response: await fetchNeteaseCdn(refreshed.url, { range: rangeHeader }),
+        actualLevel: refreshed.level
       }
     }
   }
-  return { response, directUrl }
+  return { response, actualLevel: directUrl.level }
 }
 
 /** 主进程流协议里调用；songId 来自 URL 的 netease 参数 */
@@ -126,20 +115,48 @@ export async function handleNeteasePreview(
   if (!isSafeSongId(songId)) return { statusCode: 400 }
 
   // 1. 已下载：与本地曲目同一条路径
+  const cacheDir = store.databaseDir ? getNeteasePreviewCacheDir() : undefined
   const local = await serveLocalFile(songId, rangeHeader)
   if (local) return local
 
   // 2. 试听缓存命中：同样是本地文件，只是这份随时可能被 LRU 清掉
-  const cached = await serveCachedPreview(songId, rangeHeader)
+  const level = resolveLevel()
+  const cached =
+    cacheDir &&
+    (await serveCachedPreview(
+      songId,
+      rangeHeader,
+      neteaseClient.isLoggedIn ? level : undefined,
+      cacheDir
+    ))
   if (cached) return cached
 
   // 3. 都没有：透传上游，顺手把"从 0 开始的整段请求"写进缓存
   if (!neteaseClient.isLoggedIn) return { statusCode: 401 }
-  const level = resolveLevel()
-  const upstreamResult = await fetchUpstream(songId, level, rangeHeader)
-  if (!upstreamResult) return { statusCode: 404 }
+  const directUrl = await getDirectUrl(songId, level)
+  if (!directUrl) return { statusCode: 404 }
+  if (cacheDir && directUrl.level && directUrl.level !== level) {
+    const available = await serveCachedPreview(songId, rangeHeader, directUrl.level, cacheDir)
+    if (available) return available
+  }
+  const upstreamResult = await fetchUpstream(songId, level, directUrl, rangeHeader)
   const upstream = upstreamResult.response
-  if (!upstream.ok || !upstream.body) return { statusCode: 502 }
+  if (!upstream.ok) {
+    if (upstream.status === 416) {
+      const contentRange = upstream.headers.get('content-range')
+      return {
+        statusCode: 416,
+        headers: {
+          'Accept-Ranges': 'bytes',
+          'Access-Control-Allow-Origin': '*',
+          'Cross-Origin-Resource-Policy': 'cross-origin',
+          ...(contentRange ? { 'Content-Range': contentRange } : {})
+        }
+      }
+    }
+    return { statusCode: 502 }
+  }
+  if (!upstream.body) return { statusCode: 502 }
 
   const contentType = upstream.headers.get('content-type') || 'audio/flac'
   const contentRange = upstream.headers.get('content-range')
@@ -149,9 +166,16 @@ export async function handleNeteasePreview(
 
   // 只有整段请求（没带 Range）才有资格落缓存：局部请求拿到的半截文件不能当完整缓存用。
   const isWholeFile = !rangeHeader && upstream.status === 200 && totalBytes > 0
-  if (isWholeFile) {
+  if (isWholeFile && cacheDir) {
     try {
-      data = teeToPreviewCache(songId, level, contentType, data as Readable, totalBytes)
+      data = teeToPreviewCache(
+        songId,
+        upstreamResult.actualLevel,
+        contentType,
+        data as Readable,
+        totalBytes,
+        cacheDir
+      )
     } catch (error) {
       log.warn('[netease] 试听缓存写入失败，改为纯流式', error)
     }
@@ -182,7 +206,7 @@ async function serveLocalFile(
   try {
     const localPath = getLocalFilePath(songId)
     if (!localPath) return null
-    return await serveFileRange(localPath, rangeHeader)
+    return await previewFileResponse(localPath, mimeOf(localPath), rangeHeader)
   } catch (error) {
     log.warn('[netease] 读取本地文件失败，回退流式', error)
     return null
@@ -192,50 +216,16 @@ async function serveLocalFile(
 /** 试听缓存命中 */
 async function serveCachedPreview(
   songId: string,
-  rangeHeader: string | undefined
+  rangeHeader: string | undefined,
+  preferredLevel: string | undefined,
+  cacheDir: string
 ): Promise<PreviewResponse | null> {
   try {
-    const cachePath = await findPreviewCacheFile(songId)
+    const cachePath = await findPreviewCacheFile(songId, preferredLevel, cacheDir)
     if (!cachePath) return null
-    return await serveFileRange(cachePath, rangeHeader)
+    return await previewFileResponse(cachePath, mimeOf(cachePath), rangeHeader)
   } catch {
     return null
-  }
-}
-
-async function serveFileRange(
-  filePath: string,
-  rangeHeader: string | undefined
-): Promise<PreviewResponse> {
-  const fileStat = await stat(filePath)
-  const mimeType = mimeOf(filePath)
-  const range = parseRange(rangeHeader, fileStat.size)
-  if (range) {
-    return {
-      statusCode: 206,
-      data: createReadStream(filePath, { start: range.start, end: range.end }),
-      mimeType,
-      headers: {
-        'Content-Type': mimeType,
-        'Content-Range': `bytes ${range.start}-${range.end}/${range.total}`,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': String(range.end - range.start + 1),
-        'Access-Control-Allow-Origin': '*',
-        'Cross-Origin-Resource-Policy': 'cross-origin'
-      }
-    }
-  }
-  return {
-    statusCode: 200,
-    data: createReadStream(filePath),
-    mimeType,
-    headers: {
-      'Content-Type': mimeType,
-      'Accept-Ranges': 'bytes',
-      'Content-Length': String(fileStat.size),
-      'Access-Control-Allow-Origin': '*',
-      'Cross-Origin-Resource-Policy': 'cross-origin'
-    }
   }
 }
 

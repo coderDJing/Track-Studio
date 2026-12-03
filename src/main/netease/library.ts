@@ -642,22 +642,24 @@ async function downloadTrackInner(
   let contentType = ''
   let fileLevel: string = level
   let sourceUrl = ''
+  let copiedFromCache = false
   if (cachedSource) {
     try {
       await fsExtra.copy(cachedSource, tempPath, { overwrite: true })
       const cachedExt = path.extname(cachedSource).slice(1).toLowerCase()
       contentType = CONTENT_TYPE_BY_EXT[cachedExt] || ''
+      copiedFromCache = true
     } catch (error) {
       log.warn('[netease] 复用试听缓存失败，改为重新下载', error)
     }
   }
 
-  if (!(await fsExtra.pathExists(tempPath))) {
+  if (!copiedFromCache) {
     const detail = await neteaseClient.songUrl(songId, level)
     if (!detail || !detail.url) throw new Error('没有可用地址（可能需要会员，或该曲已下架）')
     if (detail.trial) throw new Error('只能取到试听片段，这首需要会员')
     sourceUrl = detail.url
-    fileLevel = detail.level || level
+    fileLevel = detail.level
 
     const response = await fetchNeteaseCdn(detail.url, { retries: 3 })
     if (!response.ok || !response.body) throw new Error(`下载失败 HTTP ${response.status}`)

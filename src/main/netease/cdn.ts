@@ -20,6 +20,7 @@ export type CdnFetchOptions = {
   retries?: number
 }
 
+/** 成功时由调用方消费音频或图片，失败时只返回状态和响应头。 */
 export async function fetchNeteaseCdn(
   url: string,
   options: CdnFetchOptions = {}
@@ -32,7 +33,8 @@ export async function fetchNeteaseCdn(
 
   const retries = Math.max(0, options.retries ?? 0)
   for (let attempt = 0; ; attempt += 1) {
-    const response = await fetchWithSystemProxy(url, { headers } as never)
+    const response = await fetchWithSystemProxy(url, { headers })
+    if (!response.ok) await response.body?.cancel().catch(() => undefined)
     const retriable = response.status === 429 || response.status >= 500
     if (!retriable || attempt >= retries) {
       if (response.status === 429) log.warn('[netease] CDN 限流（429）')
