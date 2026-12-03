@@ -52,15 +52,17 @@ vi.mock('../services/externalLibrary', async (importOriginal) => {
   return {
     ...actual,
     readSeratoLibrary: async (sourcePath: string) => {
-      const hasTrack =
-        (await fs.readFile(path.join(sourcePath, 'Subcrates', '4444.crate'), 'utf8')) ===
-        'with-track'
+      const contents = await fs.readFile(path.join(sourcePath, 'Subcrates', '4444.crate'), 'utf8')
+      const storedTrack = contents.startsWith('track:') ? contents.slice('track:'.length) : ''
+      const hasTrack = contents === 'with-track' || !!storedTrack
       const trackId = 'serato-track:1'
       return {
         kind: 'serato',
         rootPath: sourcePath,
         libraryPath: sourcePath,
-        tracks: hasTrack ? [{ id: trackId, filePath: 'C:\\Music\\Track.mp3', cues: [] }] : [],
+        tracks: hasTrack
+          ? [{ id: trackId, filePath: storedTrack || 'C:\\Music\\Track.mp3', cues: [] }]
+          : [],
         playlists: [
           {
             id: 'serato:4444',
@@ -263,6 +265,47 @@ describe('Serato crate snapshot', () => {
     })
     expect(await fs.readFile(path.join(targetRootDir, 'Track.mp3'), 'utf8')).toBe('original audio')
     expect(await fs.readFile(filePath, 'utf8')).toBe('original audio')
+  })
+
+  it('does not offer to recycle an original changed after the copy was made', async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-serato-retention-'))
+    const sourcePath = path.join(tempDir, '_Serato_')
+    const targetRootDir = path.join(tempDir, 'storage')
+    const crate = path.join(sourcePath, 'Subcrates', '4444.crate')
+    const filePath = path.join(tempDir, 'Track.mp3')
+    await fs.mkdir(path.dirname(crate), { recursive: true })
+    await fs.writeFile(crate, 'without-track')
+    await fs.writeFile(filePath, 'old source')
+    registerExternalLibraryHandlers()
+    const event = { sender: { send: vi.fn(), isDestroyed: () => false } }
+    const submit = () =>
+      handlers.get('external-library:import-tracks')!(event, {
+        kind: 'serato',
+        path: sourcePath,
+        externalId: 'serato:4444',
+        targetRootDir,
+        tracks: [{ filePath }],
+        returnStoredPaths: true
+      })
+    vi.mocked(mutateSeratoCrate).mockImplementationOnce(async ({ trackPaths }) => {
+      await fs.writeFile(crate, 'track:' + trackPaths![0])
+      await fs.writeFile(filePath, 'updated source after staging')
+      return { addedCount: 1, externalId: 'serato:4444' }
+    })
+    await expect(submit()).resolves.toMatchObject({
+      ok: true,
+      summary: { recyclableSourcePaths: [] }
+    })
+
+    vi.mocked(mutateSeratoCrate).mockImplementationOnce(async ({ trackPaths }) => {
+      await fs.writeFile(crate, 'track:' + trackPaths![0])
+      return { addedCount: 1, externalId: 'serato:4444' }
+    })
+    await expect(submit()).resolves.toMatchObject({
+      ok: true,
+      summary: { recyclableSourcePaths: [filePath] }
+    })
+    expect(await fs.readFile(filePath, 'utf8')).toBe('updated source after staging')
   })
 
   it('does not send legacy crate writes into a Serato 4 SQLite source', async () => {

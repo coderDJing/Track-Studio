@@ -1,4 +1,7 @@
-import { recyclableSources } from '../services/externalLibrary/sourceRetention'
+import {
+  captureSourceVersions,
+  recyclableSources
+} from '../services/externalLibrary/sourceRetention'
 import { assertSeratoClosed } from '../services/externalLibrary/seratoPresence'
 import {
   checkSeratoRootWrite,
@@ -468,6 +471,31 @@ export function registerExternalLibraryHandlers() {
       const seratoRoot = kind === 'serato' && isSeratoV4SourcePath(sourcePath)
       if (seratoRoot) await checkSeratoRootWrite(sourcePath)
       else if (kind === 'serato') await assertSeratoClosed()
+      const importedTracks = request.importRequest?.tracks
+      const inputPaths = request.importRequest
+        ? Array.isArray(importedTracks)
+          ? importedTracks.map((track) => track?.filePath)
+          : []
+        : request.trackPaths
+      const requestedSources = request.sourcePathsForRetention
+      const retentionSources =
+        request.returnStoredPaths &&
+        request.operation === 'write-tracks' &&
+        Array.isArray(inputPaths) &&
+        inputPaths.every((file) => typeof file === 'string' && file.trim()) &&
+        (request.importRequest ||
+          (Array.isArray(requestedSources) &&
+            requestedSources.length === inputPaths.length &&
+            inputPaths.every(
+              (file, index) =>
+                typeof requestedSources[index] === 'string' &&
+                normalizeAbsolutePathKey(file) === normalizeAbsolutePathKey(requestedSources[index])
+            )))
+          ? inputPaths
+          : []
+      const sourceVersions = retentionSources.length
+        ? await captureSourceVersions(retentionSources)
+        : undefined
       if (request.importRequest) {
         if (kind === 'engineDj') throw new Error('Engine DJ 使用曲库自身的导入流程。')
         if (kind === 'traktor') await assertTraktorClosed()
@@ -485,9 +513,6 @@ export function registerExternalLibraryHandlers() {
         request = {
           ...request,
           trackPaths: copiedPaths,
-          sourcePathsForRetention: request.returnStoredPaths
-            ? tracks.map((track) => track.filePath)
-            : undefined,
           trackMetadata: tracks.map(({ filePath, ...track }, index) => ({
             ...track,
             storedPath: copiedPaths[index]
@@ -649,13 +674,15 @@ export function registerExternalLibraryHandlers() {
               : request.trackPaths
             : undefined
         const recyclableSourcePaths =
-          !skippedGridCount && written && selected && Array.isArray(request.sourcePathsForRetention)
+          !skippedGridCount && written && selected && sourceVersions
             ? await recyclableSources(
-                request.sourcePathsForRetention,
+                retentionSources,
                 written,
                 selectSnapshotTracks(snapshot, getPlaylistNumericId(selected)).map(
                   (t) => t.filePath
-                )
+                ),
+                sourceVersions,
+                snapshot.tracks.map((track) => track.filePath)
               )
             : undefined
         const parent = summary.parentExternalId

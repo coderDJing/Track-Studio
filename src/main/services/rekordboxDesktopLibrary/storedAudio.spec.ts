@@ -22,7 +22,7 @@ describe('rekordbox storage for repeat playlist writes', () => {
       expect(b).toBe(a)
       await releaseStagedAudio([a])
       expect(await fs.readFile(b, 'utf8')).toBe('audio')
-      finishRekordboxStorageWrite([b])
+      await finishRekordboxStorageWrite([b])
       expect(await stage()).toBe(b)
       await releaseStagedAudio([b])
       expect(await fs.readFile(b, 'utf8')).toBe('audio')
@@ -35,4 +35,32 @@ describe('rekordbox storage for repeat playlist writes', () => {
       await fs.rm(directory, { recursive: true, force: true })
     }
   })
+})
+
+it('does not let a failed write remove replacement audio or a copy staged through a directory alias', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-staged-replacement-'))
+  try {
+    const storage = path.join(directory, 'storage')
+    const alias = path.join(directory, 'alias')
+    await fs.mkdir(storage)
+    await fs.symlink(storage, alias, 'junction')
+    const source = path.join(directory, 'song.mp3')
+    await fs.writeFile(source, 'audio')
+    const first = await stageRekordboxAudio(source, storage)
+    const second = await stageRekordboxAudio(source, alias)
+    await releaseStagedAudio([first])
+    expect(await fs.readFile(second, 'utf8')).toBe('audio')
+
+    await fs.rename(first, first + '.original')
+    await fs.writeFile(first, 'replacement')
+    const current = await stageRekordboxAudio(source, storage)
+    expect(current).not.toBe(first)
+    await releaseStagedAudio([second])
+    expect(await fs.readFile(first, 'utf8')).toBe('replacement')
+    expect(await fs.readFile(current, 'utf8')).toBe('audio')
+    await releaseStagedAudio([current])
+    await expect(fs.access(current)).rejects.toThrow()
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true })
+  }
 })

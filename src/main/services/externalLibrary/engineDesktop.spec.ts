@@ -355,3 +355,86 @@ describe('Engine DJ desktop', () => {
     ).toThrow()
   })
 })
+
+it('allows a playlist edit while audio is staged outside the Engine write transaction', async () => {
+  const { sourcePath, dir, storageDir, create, mutate } = await fixture()
+  const target = await create('Target')
+  const file = await audio(dir, 'Background.wav')
+  let prepared!: () => void
+  let continueImport!: () => void
+  const entered = new Promise<void>((resolve) => {
+    prepared = resolve
+  })
+  const hold = new Promise<void>((resolve) => {
+    continueImport = resolve
+  })
+  const importJob = mutateEngineDesktop(
+    {
+      sourcePath,
+      operation: 'write-tracks',
+      externalId: target,
+      storageDir,
+      trackPaths: [file]
+    },
+    async () => {
+      prepared()
+      await hold
+      throw new Error('Audio analysis cancelled')
+    }
+  )
+  const failed = expect(importJob).rejects.toThrow('Audio analysis cancelled')
+  await entered
+  try {
+    await expect(
+      mutate({ operation: 'rename', externalId: target, name: 'Renamed target' })
+    ).resolves.toMatchObject({ externalId: target })
+  } finally {
+    continueImport()
+  }
+  await failed
+  expect(await readdir(storageDir)).toEqual([])
+  expect((await readEngineDesktop(sourcePath)).playlists[0].name).toBe('Renamed target')
+})
+
+it('keeps audio committed to a second Engine database when the first import rolls back', async () => {
+  const a = await fixture()
+  const b = await fixture()
+  const aTarget = await a.create('First')
+  const bTarget = await b.create('Second')
+  const file = await audio(a.dir, 'Shared.wav')
+  let prepared!: () => void
+  let releaseImport!: () => void
+  const entered = new Promise<void>((resolve) => {
+    prepared = resolve
+  })
+  const hold = new Promise<void>((resolve) => {
+    releaseImport = resolve
+  })
+  const request = {
+    operation: 'write-tracks' as const,
+    storageDir: a.storageDir,
+    trackPaths: [file]
+  }
+  const importJob = mutateEngineDesktop(
+    { ...request, sourcePath: a.sourcePath, externalId: aTarget },
+    async () => {
+      prepared()
+      await hold
+      throw new Error('First import failed')
+    }
+  )
+  const failed = expect(importJob).rejects.toThrow('First import failed')
+  await entered
+  try {
+    await expect(b.mutate({ ...request, externalId: bTarget })).resolves.toMatchObject({
+      addedCount: 1
+    })
+  } finally {
+    releaseImport()
+  }
+  await failed
+  expect(await readdir(a.storageDir)).toEqual(['Shared.wav'])
+  expect((await readEngineDesktop(b.sourcePath)).tracks[0].filePath).toBe(
+    path.join(a.storageDir, 'Shared.wav')
+  )
+})

@@ -6,7 +6,7 @@ import { getTrackMetadata } from 'serato-connect'
 import { createSongBeatGridMapV2FromClips } from '../../../shared/songBeatGridMapV2'
 import { hydrateSeratoTracks } from './serato'
 import { writeSeratoHotCues } from './seratoMarkersWriter'
-import { recyclableSources } from './sourceRetention'
+import { captureSourceVersions, recyclableSources } from './sourceRetention'
 
 it('writes Serato cue and tempo changes inside a WAV ID3 chunk and keeps PCM intact', async () => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'serato-tags-'))
@@ -112,10 +112,16 @@ it('recycles only confirmed independent source files, including when paths alias
     await fs.writeFile(a, 'song')
     await fs.copyFile(a, b)
     await fs.link(b, alias)
-    expect(await recyclableSources([a, alias], [b, b], [b])).toEqual([a])
-    expect(await recyclableSources([a], [b], [])).toEqual([])
+    const versions = await captureSourceVersions([a, alias])
+    expect(await recyclableSources([a, alias], [b, b], [b], versions)).toEqual([a])
+    expect(await recyclableSources([a], [b], [], versions)).toEqual([])
     expect(
-      await recyclableSources([a], [path.join(folder, 'gone')], [path.join(folder, 'gone')])
+      await recyclableSources(
+        [a],
+        [path.join(folder, 'gone')],
+        [path.join(folder, 'gone')],
+        versions
+      )
     ).toEqual([])
   } finally {
     await fs.rm(folder, { recursive: true, force: true })

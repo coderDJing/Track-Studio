@@ -2,7 +2,7 @@ import { enginePlaylistStructure } from './enginePlaylistStructure'
 import { engineSmartlistMembers, smartPrefix } from './engineSmartlists'
 import type { WaveformSurfaceData } from '../../../shared/waveformSurfaceCache'
 import path from 'node:path'
-import { stat } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { assertEngineClosed } from './engineDesktopPresence'
 import type { DatabaseSync } from 'node:sqlite'
 import type { ExternalPlaylistMutationRequest } from '../../../shared/externalLibrary'
@@ -12,9 +12,12 @@ import type {
 } from '../../../shared/externalLibrary'
 import { getPlaylistNumericId } from './browserAdapter'
 import { normalizeCamelotKey } from '../../../shared/keyDisplay'
-import { storeEngineAudio, removeFailedEngineCopies } from './engineImportStorage'
 import {
-  openEngineTransaction,
+  finishRekordboxStorageWrite,
+  releaseStagedAudio,
+  stageRekordboxAudio
+} from '../rekordboxDesktopLibrary/storedAudio'
+import {
   enginePlaylists,
   engineEntities,
   enginePerformanceTable,
@@ -305,43 +308,59 @@ export async function mutateEngineDesktop(
     if (!request.storageDir || !path.isAbsolute(request.storageDir))
       throw new Error('请选择 Engine DJ 歌曲存放目录。')
     const metadata = new Map(request.trackMetadata?.map((m) => [mainFilePathKey(m.storedPath), m]))
-    const created: string[] = []
-    const prepared = new Map<string, Audio>()
-    const files: string[] = []
-    const db = openEngineTransaction(request.sourcePath, true)
-    try {
-      const root = engineRoot(request.sourcePath)
-      const existingPaths = new Set(
+    const root = engineRoot(request.sourcePath)
+    const existingPaths = withEngineDb(request.sourcePath, false, (db) => {
+      if (!db.prepare('SELECT id FROM Playlist WHERE id=?').get(Number(request.externalId)))
+        throw new Error('歌单已变化，请刷新后重试。')
+      return new Set(
         db
           .prepare('SELECT path FROM Track WHERE path IS NOT NULL')
           .all()
           .map((row) => mainFilePathKey(path.resolve(root, String(row.path))))
       )
-      for (const source of request.trackPaths || []) {
-        const file = await storeEngineAudio(source, request.storageDir, created)
+    })
+    const sources = request.trackPaths ?? []
+    if (sources.some((file) => !path.isAbsolute(file))) throw new Error('音频路径无效。')
+    const prepared = new Map<string, Audio>()
+    const files: string[] = []
+    const copiesBySource = new Map<string, string>()
+    await mkdir(request.storageDir, { recursive: true })
+    let summary: Summary
+    try {
+      for (const source of sources) {
+        const sourceKey = mainFilePathKey(source)
+        const previous = copiesBySource.get(sourceKey)
+        if (previous) {
+          files.push(previous)
+          continue
+        }
+        const file = await stageRekordboxAudio(source, request.storageDir)
+        copiesBySource.set(sourceKey, file)
+        files.push(file)
         const key = mainFilePathKey(file)
         if (!existingPaths.has(key) && !prepared.has(key))
           prepared.set(
             key,
-            await prepareAudio(
-              file,
-              metadata.get(mainFilePathKey(source)),
-              await loadOverview?.(source)
-            )
+            await prepareAudio(file, metadata.get(sourceKey), await loadOverview?.(source))
           )
-        files.push(file)
       }
       await assertEngineClosed()
-      const summary = mutateEntries(db, { ...request, trackPaths: files }, prepared)
-      if (request.returnStoredPaths) summary.storedPaths = files
-      db.exec('COMMIT')
-      return summary
+      summary = withEngineDb(request.sourcePath, true, (db) =>
+        mutateEntries(db, { ...request, trackPaths: files }, prepared)
+      )
     } catch (error) {
-      await removeFailedEngineCopies(created)
+      const remaining = await releaseStagedAudio([...copiesBySource.values()])
+      if (remaining.length) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new Error(`${message}。无法清理本次复制的文件：${remaining.join('、')}`, {
+          cause: error
+        })
+      }
       throw error
-    } finally {
-      db.close()
     }
+    await finishRekordboxStorageWrite([...copiesBySource.values()])
+    if (request.returnStoredPaths) summary.storedPaths = files
+    return summary
   }
   return withEngineDb(request.sourcePath, true, (db) =>
     ['write-tracks', 'reorder-tracks', 'remove-tracks'].includes(request.operation)

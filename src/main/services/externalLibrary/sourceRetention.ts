@@ -1,31 +1,87 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
+import { mainFilePathKey } from '../../filePathComparison'
+import { readAudioFileVersion } from '../audioCopyIdentity'
 
-async function fileIdentity(file: string) {
-  const stat = await fs.stat(file, { bigint: true })
-  if (!stat.isFile()) return undefined
-  if (stat.ino) return `inode:${stat.dev}:${stat.ino}`
-  const resolved = await fs.realpath(file)
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+const pathKey = (file: string) => mainFilePathKey(path.resolve(file))
+const STAT_CONCURRENCY = 32
+
+const versionIfPresent = (file: string) =>
+  readAudioFileVersion(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined
+    throw error
+  })
+
+export async function captureSourceVersions(sources: string[]) {
+  const versions = new Map<string, string>()
+  const distinctSources = [...new Map(sources.map((file) => [pathKey(file), file])).values()]
+  for (let i = 0; i < distinctSources.length; i += STAT_CONCURRENCY) {
+    await Promise.all(
+      distinctSources.slice(i, i + STAT_CONCURRENCY).map(async (file) => {
+        const info = await versionIfPresent(file).catch(() => undefined)
+        if (info) versions.set(pathKey(file), info.version)
+      })
+    )
+  }
+  return versions
 }
 
-// Only release originals once all destinations are present in the saved playlist.
-// File identity protects aliases and case variants on case-insensitive volumes.
+// Originals remain eligible only if the saved playlist contains every confirmed copy.
 export async function recyclableSources(
   sources: string[],
   destinations: string[],
-  members: string[]
+  members: string[],
+  sourceVersions: ReadonlyMap<string, string>,
+  libraryReferences = members
 ) {
   if (!sources.length || sources.length !== destinations.length) return []
-  const normalize = (file: string) =>
-    process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file)
-  const stored = new Set(members.map(normalize))
-  if (destinations.some((file) => !stored.has(normalize(file)))) return []
+  const stored = new Set(members.map(pathKey))
+  if (destinations.some((file) => !stored.has(pathKey(file)))) return []
+
   try {
-    const protectedFiles = new Set(await Promise.all(destinations.map(fileIdentity)))
-    if (protectedFiles.has(undefined)) return []
-    const identities = await Promise.all(sources.map(fileIdentity))
-    return sources.filter((_source, i) => identities[i] && !protectedFiles.has(identities[i]))
+    const verifiedDestinations = await captureSourceVersions(destinations)
+    if (destinations.some((file) => !verifiedDestinations.has(pathKey(file)))) return []
+    const references = [
+      ...new Map(
+        [...destinations, ...members, ...libraryReferences].map((file) => [pathKey(file), file])
+      ).values()
+    ]
+    const referencedPaths = new Set(references.map(pathKey))
+    const candidates = new Map<string, { file: string; identity: string }>()
+    for (const file of sources) {
+      const key = pathKey(file)
+      if (referencedPaths.has(key) || candidates.has(key)) continue
+      const current = await versionIfPresent(file)
+      if (current && sourceVersions.get(key) === current.version)
+        candidates.set(key, { file, identity: current.identity })
+    }
+
+    // A member with another name can still point to the same file.
+    const eligibleIdentities = new Set(Array.from(candidates.values(), ({ identity }) => identity))
+    for (let i = 0; i < references.length && eligibleIdentities.size; i += STAT_CONCURRENCY) {
+      await Promise.all(
+        references.slice(i, i + STAT_CONCURRENCY).map(async (file) => {
+          const info = await versionIfPresent(file)
+          if (info) eligibleIdentities.delete(info.identity)
+        })
+      )
+    }
+    const recyclable: string[] = []
+    for (const [key, candidate] of candidates) {
+      if (!eligibleIdentities.has(candidate.identity)) continue
+      if ((await versionIfPresent(candidate.file))?.version === sourceVersions.get(key))
+        recyclable.push(candidate.file)
+    }
+    if (recyclable.length) {
+      const currentDestinations = await captureSourceVersions(destinations)
+      if (
+        destinations.some(
+          (file) =>
+            currentDestinations.get(pathKey(file)) !== verifiedDestinations.get(pathKey(file))
+        )
+      )
+        return []
+    }
+    return recyclable
   } catch {
     return []
   }

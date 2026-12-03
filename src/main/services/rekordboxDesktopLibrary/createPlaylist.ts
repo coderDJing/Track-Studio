@@ -579,7 +579,7 @@ export async function createRekordboxDesktopPlaylist(
       }
     )
 
-    finishRekordboxStorageWrite(sourceTracks.map((track) => track.sourcePath))
+    await finishRekordboxStorageWrite(sourceTracks.map((track) => track.sourcePath))
     if (payload.tagBindings?.length && libraryDb && libraryDb === getLibraryDb()) {
       try {
         rememberWrittenTagIds(libraryDb, probe.dbPath, payload.tagBindings)

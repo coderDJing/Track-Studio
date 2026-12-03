@@ -1,6 +1,7 @@
 import fs from 'fs-extra'
 import path from 'path'
 import { mainFilePathKey } from '../../filePathComparison'
+import { readAudioFileVersion } from '../audioCopyIdentity'
 import { stageRekordboxAudio, releaseStagedAudio, copyExclusive } from './storedAudio'
 import { buildRekordboxDesktopFailureSummary, logRekordboxDesktopFailure } from './failure'
 import type {
@@ -88,10 +89,19 @@ export async function copyTracksToRekordboxDesktopStorage(
     return buildFailureResponse('NO_TRACKS', '没有可复制到 Rekordbox 目录的曲目。')
   }
 
-  const sourcePaths = new Set(tracks.map((t) => mainFilePathKey(path.resolve(t.filePath))))
+  const sourcePaths = new Set(tracks.map((t) => path.resolve(t.filePath)))
+  const protectedSources = new Set<string>()
   const copiedPaths: string[] = []
   try {
     await fs.ensureDir(targetRootDir)
+    if (request.reuseIdenticalAudio) {
+      for (const source of sourcePaths) {
+        const original = await readAudioFileVersion(source)
+        if (!original) throw new Error(`源文件不存在：${source}`)
+        protectedSources.add(mainFilePathKey(source))
+        protectedSources.add(original.identity)
+      }
+    }
     await reportProgress(options, {
       titleKey: 'tracks.copyingTracks',
       now: 0,
@@ -107,7 +117,7 @@ export async function copyTracksToRekordboxDesktopStorage(
         throw new Error(`源文件不存在：${sourcePath}`)
       }
       const copiedPath = request.reuseIdenticalAudio
-        ? await stageRekordboxAudio(sourcePath, targetRootDir, sourcePaths)
+        ? await stageRekordboxAudio(sourcePath, targetRootDir, protectedSources)
         : await copyAudioToUniquePath(sourcePath, targetRootDir)
       copiedPaths.push(copiedPath)
       copiedTracks.push({

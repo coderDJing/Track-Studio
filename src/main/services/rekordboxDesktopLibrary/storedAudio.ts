@@ -3,9 +3,27 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { mainFilePathKey } from '../../filePathComparison'
 import { hashFileSha256 } from '../../curatedLibrarySync/hashFile'
+import { readAudioFileVersion } from '../audioCopyIdentity'
 
 // A copy may be shared by overlapping exports before either write finishes.
-const pending = new Map<string, number>()
+type StagedAudio = { identity: string; version: string; count: number; paths: Set<string> }
+const pendingByIdentity = new Map<string, StagedAudio>()
+const pendingByPath = new Map<string, StagedAudio>()
+
+const pathKey = async (file: string) => {
+  const directory = await fs.realpath(path.dirname(file)).catch(() => path.dirname(file))
+  return mainFilePathKey(path.join(directory, path.basename(file)))
+}
+
+const associatePath = (key: string, entry: StagedAudio) => {
+  entry.paths.add(key)
+  pendingByPath.set(key, entry)
+}
+
+const forget = (entry: StagedAudio) => {
+  for (const key of entry.paths) pendingByPath.delete(key)
+  if (pendingByIdentity.get(entry.identity) === entry) pendingByIdentity.delete(entry.identity)
+}
 let tail: Promise<unknown> = Promise.resolve()
 function serialized<T>(action: () => Promise<T>) {
   const result = tail.then(action)
@@ -26,54 +44,92 @@ export async function copyExclusive(source: string, dest: string) {
   }
 }
 
-export function stageRekordboxAudio(source: string, directory: string, sourcePaths: Set<string>) {
+export function stageRekordboxAudio(
+  source: string,
+  directory: string,
+  protectedSources: ReadonlySet<string> = new Set()
+) {
   return serialized(async () => {
     const { name, ext } = path.parse(source)
-    const sourceSize = (await fs.stat(source)).size
+    const original = await readAudioFileVersion(source)
+    if (!original) throw new Error(`音频文件不存在：${source}`)
     let sourceHash: string | undefined
     for (let n = 0; ; n++) {
       const dest = path.resolve(directory, n ? `${name}(${n})${ext}` : name + ext)
-      const key = mainFilePathKey(dest)
-      if (sourcePaths.has(key)) continue
-      try {
-        await copyExclusive(source, dest)
-        pending.set(key, 1)
-        return dest
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const key = await pathKey(dest)
+      if (protectedSources.has(key)) continue
+      const held = pendingByPath.get(key)
+      if (!held) {
+        try {
+          await copyExclusive(source, dest)
+          const saved = await readAudioFileVersion(dest, false)
+          if (!saved) throw new Error(`无法确认已复制的音频：${dest}`)
+          const entry: StagedAudio = { ...saved, count: 1, paths: new Set() }
+          pendingByIdentity.set(saved.identity, entry)
+          associatePath(key, entry)
+          const current = await readAudioFileVersion(source).catch(() => undefined)
+          if (current?.version !== original.version) {
+            await releaseInSerial([dest])
+            throw new Error(`复制期间源音频发生变化：${source}`)
+          }
+          return dest
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
       }
-      const stat = await fs.lstat(dest)
-      if (!stat.isFile() || stat.size !== sourceSize) continue
+      const saved = await readAudioFileVersion(dest, false).catch(() => undefined)
+      if (!saved || saved.size !== original.size || protectedSources.has(saved.identity)) continue
+      if (held && held.version !== saved.version) continue
       sourceHash ??= await hashFileSha256(source)
       if ((await hashFileSha256(dest)) !== sourceHash) continue
-      const count = pending.get(key)
-      if (count) pending.set(key, count + 1)
+      const current = await readAudioFileVersion(dest, false).catch(() => undefined)
+      if (current?.version !== saved.version) continue
+      if ((await readAudioFileVersion(source))?.version !== original.version)
+        throw new Error(`复制期间源音频发生变化：${source}`)
+      const staged = pendingByIdentity.get(saved.identity)
+      if (staged?.version === saved.version) {
+        staged.count += 1
+        associatePath(key, staged)
+      }
       return dest
     }
   })
 }
 
 export function finishRekordboxStorageWrite(paths: string[]) {
-  for (const file of paths) pending.delete(mainFilePathKey(file))
+  return serialized(async () => {
+    for (const file of paths) {
+      const entry = pendingByPath.get(await pathKey(file))
+      if (entry) forget(entry)
+    }
+  })
+}
+
+async function releaseInSerial(paths: string[]) {
+  const remaining: string[] = []
+  for (const file of paths) {
+    const entry = pendingByPath.get(await pathKey(file))
+    if (!entry) continue
+    if (entry.count > 1) {
+      entry.count -= 1
+      continue
+    }
+    try {
+      const current = await readAudioFileVersion(file, false).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return undefined
+          throw error
+        }
+      )
+      if (current?.version === entry.version) await fs.rm(file, { force: true })
+      forget(entry)
+    } catch {
+      remaining.push(file)
+    }
+  }
+  return remaining
 }
 
 export function releaseStagedAudio(paths: string[]) {
-  return serialized(async () => {
-    const remaining: string[] = []
-    for (const file of paths) {
-      const key = mainFilePathKey(file)
-      const count = pending.get(key)
-      if (!count) continue
-      if (count > 1) pending.set(key, count - 1)
-      else {
-        try {
-          await fs.rm(file, { force: true })
-          pending.delete(key)
-        } catch {
-          remaining.push(file)
-        }
-      }
-    }
-    return remaining
-  })
+  return serialized(() => releaseInSerial(paths))
 }
