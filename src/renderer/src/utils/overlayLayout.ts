@@ -2,6 +2,15 @@
 export const OVERLAY_TOP = 43
 export const OVERLAY_GAP = 8
 
+export function isOverlayAnchorVisible(anchor: HTMLElement): boolean {
+  return (
+    anchor.isConnected &&
+    !anchor.closest('dialog:not([open]), .dialog:not(.dialog-visible), [inert]') &&
+    anchor.getClientRects().length > 0 &&
+    anchor.ownerDocument.defaultView?.getComputedStyle(anchor).visibility === 'visible'
+  )
+}
+
 export function constrainDialog(
   left: number,
   top: number,

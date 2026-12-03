@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch, nextTick, computed } from 'vue'
+import { onUnmounted, ref, watch, nextTick, computed } from 'vue'
 import type { PropType } from 'vue'
 import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
+import { isOverlayAnchorVisible, OVERLAY_GAP } from '@renderer/utils/overlayLayout'
 const shortcutIcon = shortcutIconAsset
 
 type BoundaryType = 'window' | 'element'
@@ -88,6 +89,8 @@ const mouseY = ref<number | null>(null)
 const resizeListenerOptions: AddEventListenerOptions = { passive: true }
 
 const effectiveInteractive = computed(() => props.interactive)
+let anchorObserver: IntersectionObserver | undefined
+let keyboardHint = false
 
 function clearTimers() {
   if (hoverTimer.value) {
@@ -110,17 +113,18 @@ function queueShowForAnchor(anchor: HTMLElement | null) {
     clearTimeout(hideTimer.value)
     hideTimer.value = null
   }
-  if (hoverTimer.value) clearTimeout(hoverTimer.value)
+  if (hoverTimer.value) {
+    clearTimeout(hoverTimer.value)
+    hoverTimer.value = null
+  }
+  if (visible.value) return
   hoverTimer.value = setTimeout(async () => {
-    if (props.dom !== anchor) return
+    hoverTimer.value = null
+    if (props.dom !== anchor || !isOverlayAnchorVisible(anchor)) return
     if (props.onlyWhenOverflow && !isAnchorOverflow(anchor)) return
     visible.value = true
     await nextTick()
     updatePosition()
-    if (hideTimer.value) {
-      clearTimeout(hideTimer.value)
-      hideTimer.value = null
-    }
   }, props.showDelay)
 }
 
@@ -132,11 +136,15 @@ function onAnchorMouseEnter(e: MouseEvent) {
 }
 
 function onAnchorMouseLeave(e: MouseEvent) {
+  if (keyboardHint) return
   if (hoverTimer.value) {
     clearTimeout(hoverTimer.value)
     hoverTimer.value = null
   }
-  if (hideTimer.value) clearTimeout(hideTimer.value)
+  if (hideTimer.value) {
+    clearTimeout(hideTimer.value)
+    hideTimer.value = null
+  }
   const rt = (e && (e.relatedTarget as Node | null)) || null
   // 若移入的是气泡本身或其子元素，则不触发隐藏
   if (rt && bubbleEl.value && bubbleEl.value.contains(rt)) {
@@ -149,7 +157,7 @@ function onAnchorMouseMove(e: MouseEvent) {
   // 总是记录最新鼠标位置
   mouseX.value = e.clientX
   mouseY.value = e.clientY
-  if (props.showWhenMouseIdle) {
+  if (props.showWhenMouseIdle && !keyboardHint) {
     if (visible.value) {
       visible.value = false
     }
@@ -158,6 +166,28 @@ function onAnchorMouseMove(e: MouseEvent) {
   }
   // 仅在需要跟随且已显示时才实时更新
   if (props.followMouse && visible.value) updatePosition()
+}
+
+function onAnchorFocusIn(event: FocusEvent) {
+  if (props.interactive || !(event.target instanceof HTMLElement)) return
+  if (!event.target.matches(':focus-visible')) return
+  keyboardHint = true
+  queueShowForAnchor(props.dom)
+}
+
+function onAnchorFocusOut(event: FocusEvent) {
+  if (!keyboardHint || isInside(event.relatedTarget, props.dom)) return
+  keyboardHint = false
+  if (!props.dom?.matches(':hover')) hideImmediately()
+}
+
+function onAnchorKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+  if (keyboardHint && (visible.value || hoverTimer.value)) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  hideImmediately()
 }
 
 function onBubbleMouseEnter() {
@@ -169,6 +199,7 @@ function onBubbleMouseEnter() {
 
 function hideImmediately() {
   clearTimers()
+  keyboardHint = false
   visible.value = false
 }
 
@@ -186,7 +217,7 @@ function onWindowPointerMove(event: PointerEvent) {
   if (!visible.value) return
   // 锚点被重建或窗口边界切换时，浏览器不一定会补发 mouseleave。
   // 用下一次指针事件校正状态，避免气泡脱离锚点后永久残留。
-  if (props.dom?.matches(':hover') || isInside(event.target, bubbleEl.value)) return
+  if (keyboardHint || props.dom?.matches(':hover') || isInside(event.target, bubbleEl.value)) return
   if (effectiveInteractive.value) {
     if (!hideTimer.value) queueHide()
     return
@@ -214,15 +245,32 @@ function onBubbleMouseLeave() {
 }
 
 function getBoundaryRect(): DOMRect {
+  const left = OVERLAY_GAP
+  const top = OVERLAY_GAP
+  const right = window.innerWidth - OVERLAY_GAP
+  const bottom = window.innerHeight - OVERLAY_GAP
   if (props.boundary === 'element' && props.boundaryEl) {
-    return props.boundaryEl.getBoundingClientRect()
+    const rect = props.boundaryEl.getBoundingClientRect()
+    const x = Math.max(rect.left, left)
+    const y = Math.max(rect.top, top)
+    return new DOMRect(
+      x,
+      y,
+      Math.max(0, Math.min(rect.right, right) - x),
+      Math.max(0, Math.min(rect.bottom, bottom) - y)
+    )
   }
-  return new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+  return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top))
 }
 
 function getAnchorBasePoint() {
   const boundary = getBoundaryRect()
-  if (mouseX.value !== null && mouseY.value !== null) {
+  if (
+    !keyboardHint &&
+    (props.followMouse || props.showWhenMouseIdle) &&
+    mouseX.value !== null &&
+    mouseY.value !== null
+  ) {
     return { x: mouseX.value, y: mouseY.value, boundary }
   }
   if (props.dom) {
@@ -240,8 +288,18 @@ function clamp(n: number, min: number, max: number) {
 
 function updatePosition() {
   const el = bubbleEl.value
-  if (!el) return
+  if (!visible.value || !el) return
+  if (!props.dom || !isOverlayAnchorVisible(props.dom)) {
+    hideImmediately()
+    return
+  }
   const { x, y, boundary } = getAnchorBasePoint()
+  if (!boundary.width || !boundary.height) {
+    hideImmediately()
+    return
+  }
+  el.style.maxWidth = `${Math.min(props.maxWidth, boundary.width)}px`
+  el.style.maxHeight = `${boundary.height}px`
   // 先确保元素渲染后再量尺寸
   const w = el.offsetWidth
   const h = el.offsetHeight
@@ -300,6 +358,9 @@ function addAnchorListeners(anchor: HTMLElement | null) {
   anchor.addEventListener('mouseenter', onAnchorMouseEnter)
   anchor.addEventListener('mouseleave', onAnchorMouseLeave)
   anchor.addEventListener('mousemove', onAnchorMouseMove)
+  anchor.addEventListener('focusin', onAnchorFocusIn)
+  anchor.addEventListener('focusout', onAnchorFocusOut)
+  anchor.addEventListener('keydown', onAnchorKeydown)
   // 条件渲染下，气泡组件挂载时锚点可能已经处于 hover 中，这里补一次显示调度。
   if (anchor.matches(':hover')) {
     mouseX.value = null
@@ -313,6 +374,9 @@ function removeAnchorListeners(anchor: HTMLElement | null) {
   anchor.removeEventListener('mouseenter', onAnchorMouseEnter)
   anchor.removeEventListener('mouseleave', onAnchorMouseLeave)
   anchor.removeEventListener('mousemove', onAnchorMouseMove)
+  anchor.removeEventListener('focusin', onAnchorFocusIn)
+  anchor.removeEventListener('focusout', onAnchorFocusOut)
+  anchor.removeEventListener('keydown', onAnchorKeydown)
 }
 
 watch(
@@ -326,34 +390,48 @@ watch(
 )
 
 const bindDragHideListeners = () => {
+  window.addEventListener('scroll', updatePosition, true)
+  window.addEventListener('resize', updatePosition, resizeListenerOptions)
   window.addEventListener('dragstart', hideImmediately, true)
   window.addEventListener('pointerdown', onWindowPointerDown, true)
   window.addEventListener('pointermove', onWindowPointerMove, true)
+  window.addEventListener('keydown', onAnchorKeydown, true)
   window.addEventListener('blur', onWindowBlur)
   document.addEventListener('visibilitychange', onDocumentVisibilityChange)
 }
 
 const unbindDragHideListeners = () => {
+  window.removeEventListener('scroll', updatePosition, true)
+  window.removeEventListener('resize', updatePosition)
   window.removeEventListener('dragstart', hideImmediately, true)
   window.removeEventListener('pointerdown', onWindowPointerDown, true)
   window.removeEventListener('pointermove', onWindowPointerMove, true)
+  window.removeEventListener('keydown', onAnchorKeydown, true)
   window.removeEventListener('blur', onWindowBlur)
   document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
 }
 
 watch(visible, (isVisible) => {
-  if (isVisible) bindDragHideListeners()
-  else unbindDragHideListeners()
-})
-
-onMounted(() => {
-  window.addEventListener('scroll', updatePosition, true)
-  window.addEventListener('resize', updatePosition, resizeListenerOptions)
+  if (!isVisible) {
+    anchorObserver?.disconnect()
+    anchorObserver = undefined
+    unbindDragHideListeners()
+    return
+  }
+  bindDragHideListeners()
+  if (!props.dom) return
+  const current = new IntersectionObserver(([entry]) => {
+    if (anchorObserver !== current || !entry) return
+    if (!entry.isIntersecting || !entry.intersectionRect.width || !entry.intersectionRect.height) {
+      hideImmediately()
+    }
+  })
+  anchorObserver = current
+  current.observe(props.dom)
 })
 
 onUnmounted(() => {
-  window.removeEventListener('scroll', updatePosition, true)
-  window.removeEventListener('resize', updatePosition)
+  anchorObserver?.disconnect()
   unbindDragHideListeners()
   removeAnchorListeners(props.dom)
   clearTimers()
@@ -367,11 +445,12 @@ onUnmounted(() => {
         v-if="visible"
         ref="bubbleEl"
         class="frkb-bubble"
+        :class="{ 'frkb-bubble--interactive': effectiveInteractive }"
+        :role="effectiveInteractive ? undefined : 'tooltip'"
         :draggable="false"
         :style="{
           top: topPx + 'px',
           left: leftPx + 'px',
-          maxWidth: maxWidth + 'px',
           zIndex: zIndex,
           pointerEvents: effectiveInteractive ? 'auto' : 'none',
           userSelect: effectiveInteractive ? 'text' : 'none'
@@ -396,6 +475,7 @@ onUnmounted(() => {
 <style scoped lang="scss">
 .frkb-bubble {
   position: fixed;
+  box-sizing: border-box;
   background-color: var(--bg-elev);
   color: var(--text);
   border: 1px solid var(--border);
@@ -407,6 +487,14 @@ onUnmounted(() => {
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+.frkb-bubble--interactive {
+  overflow: auto;
+}
+
+.frkb-bubble:not(.frkb-bubble--interactive) {
+  overflow: hidden;
 }
 
 .frkb-bubble-row {

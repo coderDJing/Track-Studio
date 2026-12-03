@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref, watch, type CSSProperties, type Ref } from 'vue'
-import { positionPopover } from '../utils/overlayLayout'
+import { isOverlayAnchorVisible, positionPopover } from '../utils/overlayLayout'
 
 /** Body-teleported panels follow their anchor even while a dialog is dragged. */
 export function useAnchoredPopover(
@@ -16,24 +16,18 @@ export function useAnchoredPopover(
 ) {
   const style = ref<CSSProperties>({ visibility: 'hidden' })
   let frame = 0
+  let observer: IntersectionObserver | undefined
   let previous = ''
   const update = () => {
     if (!open.value) return
     const trigger = anchor.value
     const element = panel.value
-    if (trigger && element) {
-      const dialog = trigger.closest('.dialog')
-      if (!trigger.isConnected || (dialog && !dialog.classList.contains('dialog-visible'))) {
-        open.value = false
-        return
-      }
+    if (!trigger || !isOverlayAnchorVisible(trigger)) {
+      open.value = false
+      return
+    }
+    if (element) {
       const rect = trigger.getBoundingClientRect()
-      const scrollViewport = trigger.closest('[data-overlayscrollbars-viewport]')
-      const clip = scrollViewport?.getBoundingClientRect()
-      if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom)) {
-        open.value = false
-        return
-      }
       const { left, top, width, maxHeight } = positionPopover({
         anchor: rect,
         width: options.width ?? rect.width,
@@ -44,6 +38,10 @@ export function useAnchoredPopover(
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight
       })
+      if (!width || !maxHeight) {
+        open.value = false
+        return
+      }
       const next = `${left},${top},${width},${maxHeight}`
       if (next !== previous) {
         previous = next
@@ -59,16 +57,38 @@ export function useAnchoredPopover(
     }
     frame = requestAnimationFrame(update)
   }
+  const stopTracking = () => {
+    cancelAnimationFrame(frame)
+    observer?.disconnect()
+    observer = undefined
+  }
   watch(
-    open,
-    (visible) => {
-      cancelAnimationFrame(frame)
+    [open, anchor],
+    ([visible, trigger]) => {
+      stopTracking()
       previous = ''
       style.value = { visibility: 'hidden' }
-      if (visible) frame = requestAnimationFrame(update)
+      if (!visible) return
+      if (!trigger) {
+        open.value = false
+        return
+      }
+      const current = new IntersectionObserver(([entry]) => {
+        if (observer !== current || !entry) return
+        if (
+          !entry.isIntersecting ||
+          !entry.intersectionRect.width ||
+          !entry.intersectionRect.height
+        ) {
+          open.value = false
+        }
+      })
+      observer = current
+      current.observe(trigger)
+      frame = requestAnimationFrame(update)
     },
     { flush: 'post' }
   )
-  onBeforeUnmount(() => cancelAnimationFrame(frame))
+  onBeforeUnmount(stopTracking)
   return style
 }
