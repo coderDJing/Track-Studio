@@ -261,6 +261,7 @@ export function useLibraryBatchActions(options: {
       return
     }
     const files = await collectFilesForAudioConvert(buildSongListScanRequests(songLists))
+    if (files === null) return
     const result = await startAudioConvertFromFiles({
       files,
       allowedSourceExts: runtime.setting.audioExt,

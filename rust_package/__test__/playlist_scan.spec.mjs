@@ -12,7 +12,7 @@ const AUDIO_EXTS = ['.mp3', '.flac', '.wav']
  * src/main/nodeTaskUtils.ts 里 collectFilesWithExtensions 的同步参照实现。
  *
  * 原生实现的输出顺序必须和它逐字一致：歌单序号初始化、封面扫描都依赖这个顺序，
- * 所以两边都不许排序，子目录内容出现在"该子目录这条目录项"的位置上。
+ * 子目录内容出现在该子目录的目录项位置，顺序与 Node readdir 一致。
  */
 const referenceWalk = (dir, extensions) => {
   const allowed = new Set(extensions.map((ext) => String(ext || '').toLowerCase()).filter(Boolean))

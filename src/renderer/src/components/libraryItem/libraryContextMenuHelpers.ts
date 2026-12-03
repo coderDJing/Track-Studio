@@ -425,7 +425,7 @@ export const collectFilesForCurrentTrackOperation = async (operateUuids: string[
     songLists.length ? collectFilesForAudioConvert(songLists) : Promise.resolve([]),
     setListUuids.length ? collectSetPlaylistFiles(setListUuids) : Promise.resolve([])
   ])
-  return [...songListFiles, ...setPlaylistFiles]
+  return songListFiles === null ? null : [...songListFiles, ...setPlaylistFiles]
 }
 
 export const collectSongListTargets = (root: IDir): SongListTarget[] => {

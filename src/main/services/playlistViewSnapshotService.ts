@@ -23,6 +23,7 @@ import { planSongListMerge } from '../../shared/playlistViewMerge'
 import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
 import { needsMetadataRetry } from './songMetadataRetry'
 import { listPlaylistAudioFilesWithStat, PLAYLIST_STAT_CONCURRENCY } from './playlistScanPrepare'
+import { isCompletePlaylistScan } from './playlistScanCompleteness'
 import {
   onDeferredWaveformAvailability,
   scanSongListOffMainThread,
@@ -271,7 +272,7 @@ export function savePlaylistViewSnapshotFromScan(
   // 完整扫描即使解析了新文件，cacheIdentityVerified 也会是 false；能否落快照要看
   // 本次扫描是否完整，而不是是否纯缓存命中。枚举/stat 跳过或任务失败时拒绝落盘，
   // 防止把半份列表当成权威快照。
-  if (result.perf.skippedCount > 0 || result.perf.failedCount > 0) return
+  if (!isCompletePlaylistScan(result)) return
   if (!result.identityDigest) return
   savePlaylistViewSnapshot({
     songListUUID: uuid,
@@ -398,7 +399,7 @@ async function verifyOnce(request: VerificationRequest): Promise<void> {
     return
   }
   if (!Array.isArray(result?.scanData)) return
-  if (result.perf.skippedCount > 0 || result.perf.failedCount > 0) return
+  if (!isCompletePlaylistScan(result)) return
   const resultIdentityDigest = String(result.identityDigest || '')
   if (!resultIdentityDigest) return
 

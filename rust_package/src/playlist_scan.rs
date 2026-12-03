@@ -7,8 +7,8 @@
 //!
 //! 三条红线（改这个文件之前必须先读）：
 //!  1. **输出顺序必须与 `src/main/nodeTaskUtils.ts` 的 `collectFilesWithExtensions` 逐字一致。**
-//!     歌单序号初始化、封面扫描都依赖这个顺序。所以：绝不排序；子目录并发展开，但严格按
-//!     目录项下标回填。
+//!     libuv 的 readdir 按文件名的 UTF-8 字节序返回；Rust 的 read_dir 不保证顺序。
+//!     每层先按名称对齐 libuv，子目录并发展开后仍按目录项下标回填。
 //!  2. **`mtime_ms` 必须和 Node `fs.stat().mtimeMs` 是同一个 double。** Node 算的是
 //!     `tv_sec * 1000 + tv_nsec / 1e6`，这里照抄同样的两步浮点运算，不做任何取整。
 //!  3. **条目分类必须与 libuv `uv__fs_scandir` 一致**：先判 DIRECTORY，再判 REPARSE_POINT。
@@ -147,25 +147,24 @@ fn walk_dir(dir: &Path, allowed_exts: &HashSet<String>, depth: u32) -> WalkOutco
     return outcome;
   };
 
-  let mut slots: Vec<WalkSlot> = Vec::new();
+  let mut slots: Vec<(String, WalkSlot)> = Vec::new();
   for entry in entries {
     let Ok(entry) = entry else {
       outcome.skipped = outcome.skipped.saturating_add(1);
       continue;
     };
-    let raw_name = entry.file_name();
-    let Some(name) = raw_name.to_str() else {
+    let Ok(name) = entry.file_name().into_string() else {
       outcome.skipped = outcome.skipped.saturating_add(1);
       continue;
     };
-    match classify_entry(&entry) {
-      EntryKind::Dir => slots.push(WalkSlot::Dir(dir.join(name))),
+    let slot = match classify_entry(&entry) {
+      EntryKind::Dir => WalkSlot::Dir(dir.join(&name)),
       EntryKind::File => {
         // 先过后缀再取 metadata：非 Windows 上 metadata 是一次真实 lstat。
-        if !matches_ext(name, allowed_exts) {
+        if !matches_ext(&name, allowed_exts) {
           continue;
         }
-        let joined = dir.join(name);
+        let joined = dir.join(&name);
         let Some(file) = joined.to_str() else {
           outcome.skipped = outcome.skipped.saturating_add(1);
           continue;
@@ -174,22 +173,27 @@ fn walk_dir(dir: &Path, allowed_exts: &HashSet<String>, depth: u32) -> WalkOutco
           outcome.skipped = outcome.skipped.saturating_add(1);
           continue;
         };
-        slots.push(WalkSlot::File(NativeAudioFileStat {
+        WalkSlot::File(NativeAudioFileStat {
           file: file.to_owned(),
           size: metadata.len() as f64,
           mtime_ms: metadata_mtime_ms(&metadata),
-        }));
+        })
       }
-      EntryKind::Ignored => {}
-      EntryKind::Unknown => outcome.skipped = outcome.skipped.saturating_add(1),
-    }
+      EntryKind::Ignored => continue,
+      EntryKind::Unknown => {
+        outcome.skipped = outcome.skipped.saturating_add(1);
+        continue;
+      }
+    };
+    slots.push((name, slot));
   }
+  slots.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
 
   // 子目录并发展开；`par_iter().collect()` 保序，收回来的顺序与 slots 里的目录顺序一致。
   let expanded: Vec<WalkOutcome> = {
     let child_dirs: Vec<&PathBuf> = slots
       .iter()
-      .filter_map(|slot| match slot {
+      .filter_map(|(_, slot)| match slot {
         WalkSlot::Dir(child) => Some(child),
         WalkSlot::File(_) => None,
       })
@@ -201,7 +205,7 @@ fn walk_dir(dir: &Path, allowed_exts: &HashSet<String>, depth: u32) -> WalkOutco
   };
 
   let mut expanded_iter = expanded.into_iter();
-  for slot in slots {
+  for (_, slot) in slots {
     match slot {
       WalkSlot::File(stat) => outcome.files.push(stat),
       WalkSlot::Dir(_) => {

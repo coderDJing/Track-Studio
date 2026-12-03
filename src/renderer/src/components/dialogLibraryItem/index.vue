@@ -625,9 +625,9 @@ async function ensureTrackCount() {
     fetchingCount = true
     const songListPath = libraryUtils.findDirPathByUuid(props.uuid)
     const count = await window.electron.ipcRenderer.invoke('getSongListTrackCount', songListPath)
-    trackCount.value = typeof count === 'number' ? count : 0
+    if (typeof count === 'number' && Number.isFinite(count)) trackCount.value = count
   } catch {
-    trackCount.value = 0
+    // 保留上一次成功读取的数量。
   } finally {
     fetchingCount = false
   }

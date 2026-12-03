@@ -8,6 +8,7 @@ import { finishRekordboxStorageWrite } from './storedAudio'
 import { tagsForPlaylistWrite, rememberWrittenTagIds } from '../playerTags'
 import { readTrackMetadata } from '../metadataEditor'
 import { scanSongListOffMainThread } from '../songListScanWorker'
+import { isCompletePlaylistScan } from '../playlistScanCompleteness'
 import { loadSharedSongHotCueDefinition } from '../sharedSongHotCues'
 import { loadSharedSongMemoryCueDefinition } from '../sharedSongMemoryCues'
 import { normalizeSongHotCues } from '../../../shared/hotCues'
@@ -230,6 +231,13 @@ const resolvePlaylistTracks = async (
     songListUUID: request.source.songListUUID,
     databaseDir: store.databaseDir
   })
+  if (!isCompletePlaylistScan(result)) {
+    return {
+      ok: false,
+      code: 'PLAYLIST_SCAN_INCOMPLETE',
+      message: '歌单曲目未完整读取，请检查源文件后重新写入 Rekordbox。'
+    }
+  }
   const scanData = Array.isArray(result?.scanData) ? result.scanData : []
   if (scanData.length === 0) {
     return {
@@ -474,7 +482,15 @@ export async function createRekordboxDesktopPlaylist(
     )
   }
 
-  const sourceTracksResult = await resolveSourceTracks(request)
+  let sourceTracksResult: SourceTracksResult
+  try {
+    sourceTracksResult = await resolveSourceTracks(request)
+  } catch (error) {
+    return await fail('PLAYLIST_SCAN_FAILED', getErrorMessage(error, '读取歌单失败。'), {
+      sourceKind: request.source.kind,
+      target
+    })
+  }
   if (!sourceTracksResult.ok) {
     return await fail(sourceTracksResult.code, sourceTracksResult.message, {
       sourceKind: request.source.kind,

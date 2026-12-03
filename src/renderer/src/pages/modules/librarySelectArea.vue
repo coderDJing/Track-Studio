@@ -200,12 +200,11 @@ const refreshRecycleBinTrackCount = async (requestId: number) => {
       'library/RecycleBin'
     )
     if (requestId !== recycleBinTrackCountRequestId) return
-    recycleBinTrackCount.value =
-      typeof count === 'number' && Number.isFinite(count) ? Math.max(0, count) : 0
-  } catch {
-    if (requestId === recycleBinTrackCountRequestId) {
-      recycleBinTrackCount.value = 0
+    if (typeof count === 'number' && Number.isFinite(count)) {
+      recycleBinTrackCount.value = Math.max(0, count)
     }
+  } catch {
+    // 保留上一次成功读取的数量。
   }
 }
 
@@ -440,7 +439,8 @@ async function handleIconContextmenu(event: MouseEvent, item: Icon) {
     if (action === 'hide') {
       const answer = await confirmDialog({
         title: t('netease.hideLibraryIcon'),
-        content: [t('qqMusic.hideIconConfirm')], confirmText: t('netease.hideLibraryIcon'),
+        content: [t('qqMusic.hideIconConfirm')],
+        confirmText: t('netease.hideLibraryIcon'),
         confirmShow: true
       })
       if (answer !== 'confirm') return

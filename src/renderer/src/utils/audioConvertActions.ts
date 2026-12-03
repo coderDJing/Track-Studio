@@ -1,4 +1,6 @@
 import type { AudioConvertDialogResult } from '@renderer/components/audioConvertDialog.types'
+import confirm from '@renderer/components/confirmDialog'
+import { t } from '@renderer/utils/translate'
 import type { SupportedAudioFormat } from '@shared/audioFormats'
 
 type StartAudioConvertFromFilesArgs = {
@@ -21,9 +23,7 @@ type SongListScanRequest = {
   songListUUID: string
 }
 
-type CollectFilesForAudioConvertResult = {
-  files: string[]
-}
+type CollectFilesForAudioConvertResult = { files: string[] } | { failed: true }
 
 type FilterExistingTargetCopiesPayload = {
   files: string[]
@@ -61,14 +61,18 @@ const collectSourceExts = (files: string[], allowedSourceExts: string[]) => {
 }
 
 export const collectFilesForAudioConvert = async (songLists: SongListScanRequest[]) => {
-  const result = (await window.electron.ipcRenderer.invoke('audio:convert:collect-files', {
-    songLists,
-    titleKey: 'convert.scanningSourceFiles'
-  })) as CollectFilesForAudioConvertResult | null
-
-  return Array.isArray(result?.files)
-    ? result.files.map((item) => String(item || '').trim()).filter(Boolean)
-    : []
+  const result: CollectFilesForAudioConvertResult | null = await window.electron.ipcRenderer
+    .invoke('audio:convert:collect-files', { songLists, titleKey: 'convert.scanningSourceFiles' })
+    .catch(() => null)
+  if (!result || !('files' in result) || !Array.isArray(result.files)) {
+    await confirm({
+      title: t('common.error'),
+      content: [t('playlist.scanIncomplete')],
+      confirmShow: false
+    })
+    return null
+  }
+  return result.files.map((item) => String(item || '').trim()).filter(Boolean)
 }
 
 export const startAudioConvertFromFiles = async ({

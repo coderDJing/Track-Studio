@@ -121,8 +121,12 @@ watch(
           const path = libraryUtils.findDirPathByUuid(obj.uuid)
           window.electron.ipcRenderer
             .invoke('getSongListTrackCount', path)
-            .then((n: number) => (recentCounts.value[obj.uuid] = n || 0))
-            .catch(() => (recentCounts.value[obj.uuid] = 0))
+            .then((count: number | null) => {
+              if (typeof count === 'number' && Number.isFinite(count)) {
+                recentCounts.value[obj.uuid] = count
+              }
+            })
+            .catch(() => undefined)
         }
       }
     }
@@ -823,9 +827,13 @@ watch(
                         </bubbleBoxTrigger>
                       </span>
                       <span
-                        v-if="runtime.setting.showPlaylistTrackCount && item.type === 'songList'"
+                        v-if="
+                          runtime.setting.showPlaylistTrackCount &&
+                          item.type === 'songList' &&
+                          typeof recentCounts[item.uuid] === 'number'
+                        "
                         class="countBadge"
-                        >{{ recentCounts[item.uuid] ?? 0 }}</span
+                        >{{ recentCounts[item.uuid] }}</span
                       >
                     </div>
                   </div>

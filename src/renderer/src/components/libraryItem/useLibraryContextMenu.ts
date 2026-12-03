@@ -674,6 +674,7 @@ export function useLibraryContextMenu({
         ]
         if (!refreshUuids.length) break
         const files = await collectFilesForCurrentTrackOperation(operateUuids)
+        if (files === null) return
         if (!files.length) {
           await confirm({
             title: t('dialog.hint'),
@@ -781,6 +782,7 @@ export function useLibraryContextMenu({
       case 'tracks.convertFormat': {
         try {
           const files = await collectFilesForCurrentTrackOperation()
+          if (files === null) return
           await startAudioConvertFromFiles({
             files,
             allowedSourceExts: runtime.setting.audioExt,
@@ -792,6 +794,7 @@ export function useLibraryContextMenu({
       case 'tracks.convertNonMp3ToMp3': {
         try {
           const files = await collectFilesForCurrentTrackOperation()
+          if (files === null) return
           const result = await startAudioConvertFromFiles({
             files,
             allowedSourceExts: runtime.setting.audioExt,
@@ -1011,7 +1014,9 @@ export function useLibraryContextMenu({
           ...collectSetListUuids(operateUuids)
         ]
         if (!refreshUuids.length) break
-        const files = uniqueFilePaths(await collectFilesForCurrentTrackOperation(operateUuids))
+        const collectedFiles = await collectFilesForCurrentTrackOperation(operateUuids)
+        if (collectedFiles === null) return
+        const files = uniqueFilePaths(collectedFiles)
         if (!files.length) {
           await confirm({
             title: t('dialog.hint'),

@@ -6,10 +6,14 @@ import { DOMParser } from '@xmldom/xmldom'
 import { expect, it, vi } from 'vitest'
 import type { RekordboxXmlExportRequest } from '../../../shared/rekordboxXmlExport'
 import { moveFileToRecycleBin } from '../../recycleBinService'
+import { resolveLibraryPath } from '../../utils'
+import { scanSongListOffMainThread } from '../songListScanWorker'
 import { requestCancelRekordboxXmlExport, runRekordboxXmlExportJob } from './execute'
 
 vi.mock('electron', () => ({ app: { getVersion: () => '1' } }))
-vi.mock('../../store', () => ({ default: { databaseDir: process.cwd() } }))
+vi.mock('../../store', () => ({
+  default: { databaseDir: process.cwd(), settingConfig: { audioExt: ['.wav'] } }
+}))
 vi.mock('../../log', () => ({ log: { error: vi.fn() }, getLogPath: () => '' }))
 vi.mock('../../utils', () => ({ resolveLibraryPath: vi.fn() }))
 vi.mock('../globalSongSearch', () => ({ markGlobalSongSearchDirty: vi.fn() }))
@@ -21,6 +25,48 @@ vi.mock('../sharedSongMemoryCues', () => ({ loadSharedSongMemoryCueDefinition: a
 vi.mock('../../recycleBinService', () => ({ moveFileToRecycleBin: vi.fn() }))
 vi.mock('../../setListDb', () => ({ removeSetItemsByIds: vi.fn() }))
 vi.mock('../../ipc/setListHandlers', () => ({ protectSetReferencedFilesForDeletion: vi.fn() }))
+
+it('stops a whole-playlist export when the disk scan returns only some tracks', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'frkb-xml-incomplete-'))
+  const first = path.join(root, 'first.wav')
+  try {
+    await writeFile(first, 'audio')
+    vi.mocked(resolveLibraryPath).mockReturnValueOnce({
+      absPath: root,
+      mappedPath: 'library/FilterLibrary/Playlist'
+    })
+    vi.mocked(scanSongListOffMainThread).mockResolvedValueOnce({
+      scanData: [{ filePath: first }],
+      perf: { skippedCount: 1, failedCount: 0 }
+    } as Awaited<ReturnType<typeof scanSongListOffMainThread>>)
+    const result = await runRekordboxXmlExportJob({
+      request: {
+        jobId: 'incomplete',
+        targetRootDir: root,
+        exportDirName: 'Playlist',
+        xmlFileName: 'list.xml',
+        xmlPlaylistName: 'Playlist',
+        mode: 'move',
+        sourceLibraryName: 'FilterLibrary',
+        source: {
+          kind: 'playlist',
+          songListPath: 'library/FilterLibrary/Playlist',
+          songListUUID: 'list',
+          playlistName: 'Playlist'
+        }
+      },
+      control: { cancelled: false }
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.summary.errorCode, result.summary.errorMessage).toBe('PLAYLIST_SCAN_INCOMPLETE')
+    }
+    expect(await readdir(root)).toEqual(['first.wav'])
+    expect(moveFileToRecycleBin).not.toHaveBeenCalled()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('writes independent, ordered mixed SET exports with playable paths and per-entry cues', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'frkb-xml-'))

@@ -11,15 +11,17 @@ type BatchCountWorkerRequest = {
   audioExt: string[]
 }
 
+type TrackCount = number | null
+
 type CountWorkerResponse = {
-  count?: number
-  counts?: number[]
+  count?: TrackCount
+  counts?: TrackCount[]
   error?: string
 }
 
 type PendingCountRequest = {
   request: CountWorkerRequest | BatchCountWorkerRequest
-  resolve: (counts: number[]) => void
+  resolve: (counts: TrackCount[]) => void
   reject: (error: Error) => void
 }
 
@@ -33,16 +35,17 @@ const MAX_CONCURRENT_COUNT_WORKERS = 1
 
 let activeWorkerCount = 0
 const pendingRequests: PendingCountRequest[] = []
-const inFlightByKey = new Map<string, Promise<number>>()
+const inFlightByKey = new Map<string, Promise<TrackCount>>()
 
 const createRequestKey = (request: CountWorkerRequest) =>
   `${request.scanPath}\u0000${[...request.audioExt].sort().join('\u0000')}`
 
-const normalizeCount = (value: number) => Math.max(0, Math.floor(value))
+const normalizeCount = (value: unknown): TrackCount =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null
 
 const countFilesInWorker = (
   request: CountWorkerRequest | BatchCountWorkerRequest
-): Promise<number[]> =>
+): Promise<TrackCount[]> =>
   new Promise((resolve, reject) => {
     const workerPath = resolveMainWorkerPath(__dirname, 'songListTrackCountWorker.js')
     const worker = new Worker(workerPath)
@@ -53,7 +56,7 @@ const countFilesInWorker = (
       worker.removeAllListeners()
       void worker.terminate()
     }
-    const finishResolve = (counts: number[]) => {
+    const finishResolve = (counts: TrackCount[]) => {
       if (settled) return
       settled = true
       cleanup()
@@ -77,18 +80,15 @@ const countFilesInWorker = (
           finishReject(new Error('songListTrackCount worker returned invalid batch counts'))
           return
         }
-        finishResolve(
-          counts.map((count) =>
-            typeof count === 'number' && Number.isFinite(count) ? normalizeCount(count) : 0
-          )
-        )
+        finishResolve(counts.map(normalizeCount))
         return
       }
-      if (typeof payload?.count !== 'number' || !Number.isFinite(payload.count)) {
+      const count = normalizeCount(payload?.count)
+      if (count === null && payload?.count !== null) {
         finishReject(new Error('songListTrackCount worker returned invalid count'))
         return
       }
-      finishResolve([normalizeCount(payload.count)])
+      finishResolve([count])
     })
     worker.once('error', (error) => {
       finishReject(error instanceof Error ? error : new Error(String(error || 'unknown error')))
@@ -119,10 +119,12 @@ const normalizeExtensions = (audioExt: unknown) =>
     ? audioExt.filter((extension): extension is string => typeof extension === 'string')
     : []
 
-export const countSongListTracksOffMainThread = (request: CountWorkerRequest): Promise<number> => {
+export const countSongListTracksOffMainThread = (
+  request: CountWorkerRequest
+): Promise<TrackCount> => {
   const normalizedPath = String(request.scanPath || '').trim()
   const normalizedExtensions = normalizeExtensions(request.audioExt)
-  if (!normalizedPath) return Promise.resolve(0)
+  if (!normalizedPath) return Promise.resolve(null)
 
   const normalizedRequest = {
     scanPath: normalizedPath,
@@ -132,10 +134,10 @@ export const countSongListTracksOffMainThread = (request: CountWorkerRequest): P
   const existing = inFlightByKey.get(key)
   if (existing) return existing
 
-  const task = new Promise<number[]>((resolve, reject) => {
+  const task = new Promise<TrackCount[]>((resolve, reject) => {
     pendingRequests.push({ request: normalizedRequest, resolve, reject })
     drainCountQueue()
-  }).then((counts) => counts[0] ?? 0)
+  }).then((counts) => counts[0] ?? null)
   inFlightByKey.set(key, task)
   void task.then(
     () => inFlightByKey.delete(key),
@@ -151,7 +153,7 @@ export const countSongListTracksOffMainThread = (request: CountWorkerRequest): P
 export const countSongListTracksBatchOffMainThread = async (request: {
   scanPaths: string[]
   audioExt: string[]
-}): Promise<number[]> => {
+}): Promise<TrackCount[]> => {
   const scanPaths = Array.isArray(request.scanPaths)
     ? request.scanPaths.map((scanPath) => String(scanPath || '').trim())
     : []
@@ -160,7 +162,7 @@ export const countSongListTracksBatchOffMainThread = async (request: {
     scanPaths,
     audioExt: normalizeExtensions(request.audioExt)
   }
-  return new Promise<number[]>((resolve, reject) => {
+  return new Promise<TrackCount[]>((resolve, reject) => {
     pendingRequests.push({ request: normalizedRequest, resolve, reject })
     drainCountQueue()
   })

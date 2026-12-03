@@ -1,5 +1,6 @@
 {
   "playlist": {
+    "scanIncomplete": "未能完整读取所选歌单，请检查歌单目录和源文件后重试。",
     "recentImports": "最近导入",
     "batchTime": "{time} 导入",
     "batchCount": "仍在歌单 {remaining} / {total}",

@@ -1,5 +1,6 @@
 {
   "playlist": {
+    "scanIncomplete": "Some tracks in the selected playlists could not be read. Check the playlist folders and source files, then try again.",
     "recentImports": "Recent imports",
     "batchTime": "Imported {time}",
     "batchCount": "In playlist {remaining} / {total}",

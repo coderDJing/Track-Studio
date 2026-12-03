@@ -9,9 +9,14 @@ type CountWorkerRequest = {
 
 const countOne = async (scanPath: string, audioExt: string[]) => {
   const normalized = String(scanPath || '').trim()
-  if (!normalized) return 0
-  const files = await collectPlaylistAudioFiles(normalized, audioExt)
-  return files.length
+  if (!normalized) return null
+  let incomplete = false
+  const files = await collectPlaylistAudioFiles(normalized, audioExt, {
+    onSkippedDirectory: () => {
+      incomplete = true
+    }
+  })
+  return incomplete ? null : files.length
 }
 
 parentPort?.on('message', async (payload: CountWorkerRequest) => {
@@ -19,7 +24,7 @@ parentPort?.on('message', async (payload: CountWorkerRequest) => {
     const audioExt = Array.isArray(payload?.audioExt) ? payload.audioExt : []
     // 批量模式：一个 worker 顺序遍历多个歌单目录，省掉逐歌单启停 worker 的开销
     if (Array.isArray(payload?.scanPaths)) {
-      const counts: number[] = []
+      const counts: Array<number | null> = []
       for (const scanPath of payload.scanPaths) {
         counts.push(await countOne(scanPath, audioExt))
       }

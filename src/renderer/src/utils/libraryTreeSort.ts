@@ -323,10 +323,7 @@ const runPrefetchLibraryTreeTrackCounts = async (rootKey: string, root?: IDir | 
     // 新建歌单尚未命名时，路径解析会指向父目录；绝不能把它送进递归统计。
     if (!String(node.dirName || '').trim()) continue
     const songListPath = libraryUtils.findDirPathByUuid(node.uuid)
-    if (!songListPath) {
-      setLibraryTreeTrackCount(node.uuid, 0)
-      continue
-    }
+    if (!songListPath) continue
     songListNodes.push({ uuid: node.uuid, songListPath })
   }
 
@@ -338,17 +335,15 @@ const runPrefetchLibraryTreeTrackCounts = async (rootKey: string, root?: IDir | 
           const counts = await window.electron.ipcRenderer.invoke('playlist:batchTrackCount', {
             songLists: songListNodes
           })
-          if (isStale()) return
-          if (!isCountRecord(counts)) {
-            for (const node of songListNodes) setLibraryTreeTrackCount(node.uuid, 0)
-            return
-          }
+          if (isStale() || !isCountRecord(counts)) return
           for (const node of songListNodes) {
-            setLibraryTreeTrackCount(node.uuid, readCountFromRecord(counts, node.uuid))
+            const count = counts[node.uuid]
+            if (typeof count === 'number' && Number.isFinite(count)) {
+              setLibraryTreeTrackCount(node.uuid, count)
+            }
           }
         } catch {
-          if (isStale()) return
-          for (const node of songListNodes) setLibraryTreeTrackCount(node.uuid, 0)
+          // 保留上一次成功读取的数量。
         }
       })(),
       (async () => {

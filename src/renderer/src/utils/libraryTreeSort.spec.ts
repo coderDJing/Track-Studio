@@ -66,6 +66,24 @@ describe('libraryTreeSort track counts', () => {
     expect(mod.hasCompleteLibraryTreeTrackCounts(root)).toBe(false)
   })
 
+  it('retains known counts and leaves unread playlists unknown when a batch is incomplete', async () => {
+    installGlobals({ cached: 12, empty: 4 })
+    const mod = await loadModule()
+    const root = library([
+      playlist('cached', 'Cached'),
+      playlist('unknown', 'Unknown'),
+      playlist('empty', 'Empty')
+    ])
+    invoke.mockResolvedValue({ empty: 0 })
+
+    await mod.prefetchLibraryTreeTrackCounts(root)
+
+    expect(mod.libraryTreeTrackCountMap.cached).toBe(12)
+    expect(mod.libraryTreeTrackCountMap.unknown).toBeUndefined()
+    expect(mod.libraryTreeTrackCountMap.empty).toBe(0)
+    expect(mod.hasCompleteLibraryTreeTrackCounts(root)).toBe(false)
+  })
+
   it('prefetches every playlist in one batch call and bumps the version once', async () => {
     installGlobals()
     const mod = await loadModule()

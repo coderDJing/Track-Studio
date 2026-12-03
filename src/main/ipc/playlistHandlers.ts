@@ -8,6 +8,7 @@ import mainWindow from '../window/mainWindow'
 import { EXTERNAL_PLAYLIST_UUID } from '../../shared/externalPlayback'
 import { scheduleSongListPostScanTasks } from '../services/scanSongs'
 import { scanSongListOffMainThread } from '../services/songListScanWorker'
+import { isCompletePlaylistScan } from '../services/playlistScanCompleteness'
 import { beginPlaylistScanDiagnostic } from '../services/playlistScanDiagnostics'
 import { recordPlaylistOpenPath } from '../services/playlistOpenPerfTrace'
 import {
@@ -460,6 +461,7 @@ export function registerPlaylistHandlers() {
       const files: string[] = []
       for (let index = 0; index < requests.length; index++) {
         const request = requests[index]
+        let failed = false
         try {
           const rawSongListPath = request?.songListPath
           const songListUUID = String(request?.songListUUID || '')
@@ -468,23 +470,26 @@ export function registerPlaylistHandlers() {
             (Array.isArray(rawSongListPath) &&
               rawSongListPath.some((item) => String(item || '').trim()))
           if (!hasValidPath) {
-            continue
+            throw new Error('缺少待扫描的歌单路径')
           }
           const scanPath = Array.isArray(rawSongListPath)
             ? rawSongListPath.map((item) => resolveLibraryPath(item).absPath)
             : resolveLibraryPath(String(rawSongListPath || '')).absPath
           const result = await runSongListScan(scanPath, songListUUID)
+          if (!isCompletePlaylistScan(result)) throw new Error('歌单曲目未完整读取')
           const songFiles = Array.isArray(result?.scanData)
             ? result.scanData.map((item) => item.filePath).filter((item): item is string => !!item)
             : []
           files.push(...songFiles)
         } catch (error) {
           log.error('audio:convert:collect-files scan failed', error)
+          failed = true
+          return { failed: true }
         } finally {
           mainWindow.instance?.webContents.send('progressSet', {
             id: progressId,
             titleKey,
-            now: index + 1,
+            now: failed ? total : index + 1,
             total,
             isInitial: true,
             noProgress: true
@@ -532,6 +537,7 @@ export function registerPlaylistHandlers() {
   })
 
   ipcMain.handle('getSongListTrackCount', async (_e, songListPath: string) => {
+    if (typeof songListPath !== 'string' || !songListPath.trim()) return null
     try {
       const scanPath = resolveLibraryPath(songListPath).absPath
       return await countSongListTracksOffMainThread({
@@ -539,7 +545,7 @@ export function registerPlaylistHandlers() {
         audioExt: store.settingConfig.audioExt
       })
     } catch {
-      return 0
+      return null
     }
   })
 
@@ -551,16 +557,17 @@ export function registerPlaylistHandlers() {
       try {
         const requests = Array.isArray(payload?.songLists) ? payload.songLists : []
         const resolved: Array<{ uuid: string; scanPath: string }> = []
+        const seen = new Set<string>()
         for (const item of requests) {
           const uuid = String(item?.uuid || '').trim()
           const songListPath = String(item?.songListPath || '').trim()
           if (!uuid || !songListPath) continue
-          if (result[uuid] !== undefined) continue
-          result[uuid] = 0
+          if (seen.has(uuid)) continue
+          seen.add(uuid)
           try {
             resolved.push({ uuid, scanPath: resolveLibraryPath(songListPath).absPath })
           } catch {
-            // 路径已失效的节点保持 0，不影响其余歌单
+            // 路径无效时保留界面上一次统计结果。
           }
         }
         if (!resolved.length) return result
@@ -569,7 +576,8 @@ export function registerPlaylistHandlers() {
           audioExt: store.settingConfig.audioExt
         })
         resolved.forEach((item, index) => {
-          result[item.uuid] = counts[index] ?? 0
+          const count = counts[index]
+          if (typeof count === 'number') result[item.uuid] = count
         })
         return result
       } catch (error) {
