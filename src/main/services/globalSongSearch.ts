@@ -1,9 +1,10 @@
 import path from 'node:path'
+import fs from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { isMainThread } from 'node:worker_threads'
-import { getLibraryDb } from '../libraryDb'
+import { getLibraryDb, type SqliteDatabase } from '../libraryDb'
 import { loadLibraryNodes, type LibraryNodeRow } from '../libraryTreeDb'
-import { resolveCacheListRootAbs } from '../libraryCacheDb'
+import { resolveCacheFilePath, resolveCacheListRootAbs } from '../libraryCacheDb'
 import store from '../store'
 import { getCoreFsDirName } from '../utils'
 import type { ISongInfo } from '../../types/globals'
@@ -23,6 +24,7 @@ import {
   songSearchTerm
 } from '../../shared/songSearchText'
 import { collectSongSearchTerms } from './songSearchProjection'
+import { RECYCLE_BIN_UUID } from '../../shared/recycleBin'
 
 type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'MixtapeLibrary' | 'RecycleBin'
 
@@ -89,6 +91,7 @@ type GlobalSongSearchResultItem = {
 
 type GlobalSongSearchQueryResult = {
   items: GlobalSongSearchResultItem[]
+  matchedCount: number
   tookMs: number
   indexedCount: number
   snapshotAt: number
@@ -118,7 +121,6 @@ const SEARCH_REBUILD_DB_PAGE_ROWS = 160
 const PLAYLIST_SCAN_PAUSE_MS = 15_000
 
 type EnsureReadyOptions = {
-  allowDirtyStale?: boolean
   allowAgedStale?: boolean
 }
 
@@ -200,10 +202,8 @@ const resolveCoreLibraryName = (value: string): CoreLibraryName => {
 }
 
 const buildNodePathMap = (rows: readonly LibraryNodeRow[]) => {
-  const byUuid = new Map<string, LibraryNodeRow>()
   const childrenByParent = new Map<string, LibraryNodeRow[]>()
   for (const row of rows) {
-    byUuid.set(row.uuid, row)
     if (!row.parentUuid) continue
     const list = childrenByParent.get(row.parentUuid)
     if (list) {
@@ -224,9 +224,8 @@ const buildNodePathMap = (rows: readonly LibraryNodeRow[]) => {
     const children = childrenByParent.get(current.uuid) || []
     for (const child of children) {
       const childPath = path.join(basePath, child.dirName)
-      if (!pathByUuid.has(child.uuid)) {
-        pathByUuid.set(child.uuid, childPath)
-      }
+      if (pathByUuid.has(child.uuid)) continue
+      pathByUuid.set(child.uuid, childPath)
       queue.push(child)
     }
   }
@@ -269,6 +268,8 @@ class GlobalSongSearchEngine {
   private knownPlaylists = new Set<string>()
 
   private dirty = true
+  private revision = 0
+  private snapshotDb: SqliteDatabase | null = null
   private dirtyPlaylists = new Set<string>()
   private ready = false
   private lastBuiltAt = 0
@@ -283,6 +284,7 @@ class GlobalSongSearchEngine {
       .filter(Boolean)
 
     this.dirty = true
+    this.revision++
     if (uuids.length === 0) {
       for (const uuid of this.knownPlaylists) this.dirtyPlaylists.add(uuid)
       return
@@ -308,20 +310,14 @@ class GlobalSongSearchEngine {
 
   async query(keyword: string, limit = DEFAULT_LIMIT): Promise<GlobalSongSearchQueryResult> {
     const started = Date.now()
-    await this.ensureReady(false, { allowDirtyStale: true, allowAgedStale: true })
+    const tokens = [...new Set(splitQueryTokens(normalizeText(keyword)))].map(songSearchTerm)
+    if (!tokens.length)
+      return { items: [], matchedCount: 0, tookMs: 0, indexedCount: 0, snapshotAt: 0 }
+    await this.ensureReady(false, { allowAgedStale: true })
 
-    const normalizedKeyword = normalizeText(keyword)
-    const tokens = splitQueryTokens(normalizedKeyword).map(songSearchTerm)
-    if (!tokens.length) {
-      return {
-        items: [],
-        tookMs: Date.now() - started,
-        indexedCount: this.docs.length,
-        snapshotAt: this.lastBuiltAt
-      }
-    }
-
-    const safeLimit = Math.max(1, Math.min(SEARCH_MAX_LIMIT, Number(limit) || DEFAULT_LIMIT))
+    const safeLimit = Number.isFinite(limit)
+      ? Math.max(1, Math.min(SEARCH_MAX_LIMIT, Math.trunc(limit)))
+      : DEFAULT_LIMIT
     let candidateSet: Set<number> | null = null
     for (const token of tokens) {
       const indexedCandidates = this.getIndexedCandidatesByToken(token.folded || token.literal)
@@ -333,6 +329,7 @@ class GlobalSongSearchEngine {
       if (candidateSet && candidateSet.size === 0) {
         return {
           items: [],
+          matchedCount: 0,
           tookMs: Date.now() - started,
           indexedCount: this.docs.length,
           snapshotAt: this.lastBuiltAt
@@ -391,14 +388,37 @@ class GlobalSongSearchEngine {
 
     return {
       items,
+      matchedCount: exactMatches.length + foldedMatches.length,
       tookMs: Date.now() - started,
       indexedCount: this.docs.length,
       snapshotAt: this.lastBuiltAt
     }
   }
 
+  async validateTarget(
+    songListUUID: string,
+    filePath: string,
+    libraryName: string
+  ): Promise<boolean> {
+    if (!songListUUID || !path.isAbsolute(filePath)) return false
+    const db = getLibraryDb()
+    if (!db) return false
+    const playlists = this.buildPlaylistMeta().byAbsPath
+    const playlist = this.findPlaylistByPrefix(playlists, normalizePathForCompare(filePath))
+    if (!playlist || playlist.uuid !== songListUUID || playlist.libraryName !== libraryName)
+      return false
+    const stats = await fs.stat(filePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+      throw error
+    })
+    if (getLibraryDb() !== db || !stats?.isFile()) return false
+    const current = this.findPlaylistMetaByUuid(songListUUID)
+    return current?.absPath === playlist.absPath && current.libraryName === libraryName
+  }
+
   async getSetMatchCatalog(isCanceled: () => boolean): Promise<SetMatchTrack[]> {
     const databaseDir = store.databaseDir
+    const database = getLibraryDb()
     const libraries = new Set([
       getCoreFsDirName('FilterLibrary'),
       getCoreFsDirName('CuratedLibrary')
@@ -406,7 +426,8 @@ class GlobalSongSearchEngine {
     const catalog: SetMatchTrack[] = []
     for (const playlist of this.buildPlaylistMeta().byAbsPath.values()) {
       if (isCanceled()) return []
-      if (store.databaseDir !== databaseDir) throw new Error('Source library changed')
+      if (store.databaseDir !== databaseDir || getLibraryDb() !== database)
+        throw new Error('Source library changed')
       const songListPath = playlist.relPath.split(path.sep).join('/')
       if (!libraries.has(songListPath.split('/')[1])) continue
       // The search index only contains previously opened playlists. Scan on the existing worker
@@ -417,6 +438,10 @@ class GlobalSongSearchEngine {
         songListUUID: playlist.uuid,
         audioExt: store.settingConfig.audioExt || []
       })
+      if (isCanceled()) return []
+      if (store.databaseDir !== databaseDir || getLibraryDb() !== database) {
+        throw new Error('Source library changed')
+      }
       for (const song of scanned.scanData)
         catalog.push({
           filePath: song.filePath,
@@ -449,8 +474,9 @@ class GlobalSongSearchEngine {
     if (!this.ready) this.startBackgroundRebuild('playlist-fast-load-cold')
     else if (this.dirty) this.startBackgroundRebuild('playlist-fast-load-dirty')
 
+    const db = getLibraryDb()
     const playlistMeta = this.findPlaylistMetaByUuid(normalizedUuid)
-    if (!playlistMeta?.absPath) return miss()
+    if (!db || !playlistMeta?.absPath) return miss()
 
     try {
       const verified = await verifyPlaylistCacheOffMainThread({
@@ -459,9 +485,12 @@ class GlobalSongSearchEngine {
         songListUUID: normalizedUuid,
         databaseDir: store.databaseDir
       })
-      if (!verified?.cacheIdentityVerified) return miss()
-      this.dirtyPlaylists.delete(normalizedUuid)
-      this.indexedPlaylistIds.add(normalizedUuid)
+      if (
+        !verified?.cacheIdentityVerified ||
+        getLibraryDb() !== db ||
+        this.findPlaylistMetaByUuid(normalizedUuid)?.absPath !== playlistMeta.absPath
+      )
+        return miss()
       return {
         hit: true,
         items: verified.scanData,
@@ -500,37 +529,26 @@ class GlobalSongSearchEngine {
   }
 
   private async ensureReady(force = false, options?: EnsureReadyOptions) {
-    const stale = Date.now() - this.lastBuiltAt > AUTO_REBUILD_AGE_MS
-    const allowDirtyStale = options?.allowDirtyStale === true
-    const allowAgedStale = options?.allowAgedStale === true
-    const canUseCurrentSnapshot = this.ready && this.docs.length > 0
-
-    if (force || !this.ready) {
+    const currentDb = getLibraryDb()
+    if (force || !this.ready || this.dirty || this.snapshotDb !== currentDb) {
       await this.getOrCreateRebuildTask()
+      // A rebuild already in flight may belong to the previous database.
+      if (this.snapshotDb !== getLibraryDb()) await this.getOrCreateRebuildTask()
+      if (this.snapshotDb !== getLibraryDb()) throw new Error('SONG_SEARCH_LIBRARY_CHANGED')
       return
     }
 
-    if (this.dirty) {
-      if (allowDirtyStale && canUseCurrentSnapshot) {
-        this.startBackgroundRebuild('dirty')
-        return
-      }
-      await this.getOrCreateRebuildTask()
-      return
-    }
-
-    if (stale) {
-      if (allowAgedStale && canUseCurrentSnapshot) {
-        this.startBackgroundRebuild('stale')
-        return
-      }
-      await this.getOrCreateRebuildTask()
-    }
+    if (Date.now() - this.lastBuiltAt <= AUTO_REBUILD_AGE_MS) return
+    if (options?.allowAgedStale && this.docs.length) this.startBackgroundRebuild('stale')
+    else await this.getOrCreateRebuildTask()
+    if (this.snapshotDb !== getLibraryDb()) throw new Error('SONG_SEARCH_LIBRARY_CHANGED')
   }
 
   private async rebuild() {
     const db = getLibraryDb()
+    const revision = this.revision
     if (!db) {
+      this.snapshotDb = null
       this.docs = []
       this.allDocIndices = []
       this.trigramIndex = new Map()
@@ -552,6 +570,8 @@ class GlobalSongSearchEngine {
     const charIndex = new Map<string, Set<number>>()
     const indexedPlaylistIds = new Set<string>()
     const knownPlaylists = new Set<string>(playlistInfo.knownUuids)
+    const indexedPaths = new Set<string>()
+    const listRoots = new Map<string, string>()
 
     let processedRows = 0
     let lastRowId = 0
@@ -600,27 +620,23 @@ class GlobalSongSearchEngine {
             if (Number.isFinite(row.rowId) && row.rowId > lastRowId) lastRowId = row.rowId
             if (!row.listRoot) continue
 
-            const listRootAbs = resolveListRootAbsolute(row.listRoot)
-            const normalizedListRoot = normalizePathForCompare(listRootAbs)
-            let playlist = playlistInfo.byAbsPath.get(normalizedListRoot)
-            if (!playlist) {
-              playlist = this.findPlaylistByPrefix(playlistInfo.byAbsPath, normalizedListRoot)
+            let listRoot = listRoots.get(row.listRoot)
+            if (listRoot === undefined) {
+              listRoot = normalizePathForCompare(resolveListRootAbsolute(row.listRoot))
+              listRoots.set(row.listRoot, listRoot)
             }
+            const cachedPlaylist = this.findPlaylistByPrefix(playlistInfo.byAbsPath, listRoot)
+            if (!cachedPlaylist) continue
 
-            if (!playlist?.uuid) continue
-
-            const filePathRaw = row.filePathColumn.trim()
-            const fallbackAbsPath = !filePathRaw
-              ? ''
-              : path.isAbsolute(filePathRaw)
-                ? filePathRaw
-                : listRootAbs
-                  ? path.join(listRootAbs, filePathRaw)
-                  : filePathRaw
-            const filePath = String(row.parsedFilePath || fallbackAbsPath).trim()
-            if (!filePath) continue
-
+            const filePath = resolveCacheFilePath(row.listRoot, row.filePathColumn)
+            if (!filePath || !path.isAbsolute(filePath)) continue
+            const normalizedFile = normalizePathForCompare(filePath)
+            const playlist = this.findPlaylistByPrefix(playlistInfo.byAbsPath, normalizedFile)
+            if (!playlist || playlist.uuid !== cachedPlaylist.uuid) continue
             const songListUUID = playlist.uuid
+            const id = JSON.stringify([songListUUID, normalizedFile])
+            if (indexedPaths.has(id)) continue
+            indexedPaths.add(id)
             const songListName = playlist.dirName
             const songListPath = playlist.relPath.replace(/\\/g, '/')
             const libraryName = playlist.libraryName
@@ -652,7 +668,7 @@ class GlobalSongSearchEngine {
             const searchFolded = foldSongSearchText(searchText)
             const docIndex = docs.length
             docs.push({
-              id: `${songListUUID}|${filePath}|${docIndex}`,
+              id,
               filePath,
               fileName,
               title: row.title || fileName,
@@ -739,6 +755,7 @@ class GlobalSongSearchEngine {
 
     if (getLibraryDb() !== db) return
 
+    this.snapshotDb = db
     this.docs = docs
     this.allDocIndices = docs.map((_, index) => index)
     this.trigramIndex = trigramIndex
@@ -748,8 +765,8 @@ class GlobalSongSearchEngine {
     this.knownPlaylists = knownPlaylists
     this.lastBuiltAt = Date.now()
     this.ready = true
-    this.dirty = false
-    this.dirtyPlaylists = new Set()
+    this.dirty = revision !== this.revision
+    if (!this.dirty) this.dirtyPlaylists.clear()
     if (rcDiagnostics && performance.now() - rebuildStartedAt >= 5000) {
       // 临时诊断：没有进度日志不代表已完成，慢重建需要明确的完成记录。
       log.warn('[song-search] slow rebuild completed', {
@@ -824,15 +841,17 @@ class GlobalSongSearchEngine {
 
     const pathByUuid = buildNodePathMap(rows)
     for (const row of rows) {
-      if (row.nodeType !== 'songList' && row.nodeType !== 'mixtapeList') continue
       const relPath = pathByUuid.get(row.uuid)
       if (!relPath) continue
       const absPath = path.join(store.databaseDir, relPath)
       const normalizedAbsPath = normalizePathForCompare(absPath)
       const libraryName = resolveLibraryNameByRelativePath(relPath)
-      knownUuids.add(row.uuid)
+      const isRecycleRoot = libraryName === 'RecycleBin' && relPath.split(path.sep).length === 2
+      if (!isRecycleRoot && row.nodeType !== 'songList' && row.nodeType !== 'mixtapeList') continue
+      const uuid = isRecycleRoot ? RECYCLE_BIN_UUID : row.uuid
+      knownUuids.add(uuid)
       byAbsPath.set(normalizedAbsPath, {
-        uuid: row.uuid,
+        uuid,
         dirName: row.dirName,
         relPath,
         absPath,
@@ -847,20 +866,15 @@ class GlobalSongSearchEngine {
     map: Map<string, PlaylistMeta>,
     normalizedListRoot: string
   ): PlaylistMeta | undefined {
-    if (!normalizedListRoot) return undefined
-    let matched: PlaylistMeta | undefined
-    for (const meta of map.values()) {
-      if (!meta.normalizedAbsPath) continue
-      if (
-        normalizedListRoot === meta.normalizedAbsPath ||
-        normalizedListRoot.startsWith(`${meta.normalizedAbsPath}/`)
-      ) {
-        if (!matched || meta.normalizedAbsPath.length > matched.normalizedAbsPath.length) {
-          matched = meta
-        }
-      }
+    let current = normalizedListRoot
+    while (current) {
+      const meta = map.get(current)
+      if (meta) return meta
+      const separator = current.lastIndexOf('/')
+      if (separator < 0) return undefined
+      current = current.slice(0, separator)
     }
-    return matched
+    return undefined
   }
 
   private findPlaylistMetaByUuid(uuid: string): PlaylistMeta | undefined {

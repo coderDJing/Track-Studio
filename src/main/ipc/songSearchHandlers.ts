@@ -19,6 +19,23 @@ export function registerSongSearchHandlers() {
   )
 
   ipcMain.handle(
+    'song-search:validate-target',
+    (_event, target?: { songListUUID?: unknown; filePath?: unknown; libraryName?: unknown }) => {
+      if (
+        typeof target?.songListUUID !== 'string' ||
+        typeof target.filePath !== 'string' ||
+        typeof target.libraryName !== 'string'
+      )
+        return false
+      return globalSongSearchEngine.validateTarget(
+        target.songListUUID,
+        target.filePath,
+        target.libraryName
+      )
+    }
+  )
+
+  ipcMain.handle(
     'song-search:playlist-fast-load',
     async (_event, payload?: { songListUUID?: string }) => {
       const songListUUID =

@@ -45,12 +45,17 @@ function pendingSearch() {
 function mountSearch() {
   vi.useFakeTimers()
   const query = vi.fn<(keyword: string) => Promise<SearchResponse>>()
+  const validate = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
   vi.stubGlobal('window', {
     electron: {
       process: { platform: 'darwin' },
       ipcRenderer: {
         invoke: (channel: string, payload?: { keyword: string }) =>
-          channel === 'song-search:query' && payload ? query(payload.keyword) : Promise.resolve()
+          channel === 'song-search:query' && payload
+            ? query(payload.keyword)
+            : channel === 'song-search:validate-target'
+              ? validate()
+              : Promise.resolve()
       }
     }
   })
@@ -64,6 +69,7 @@ function mountSearch() {
   const input = nodes(root).find((node) => node.type === 'input')!
   return {
     query,
+    validate,
     root,
     onLocate,
     onPlay,
@@ -104,8 +110,10 @@ it('只允许定位和播放当前查询已返回的曲目', async () => {
   await flush()
   search.enter()
   search.enter(true)
-  expect(search.onLocate).toHaveBeenCalledWith({ title: 'Closing' })
-  expect(search.onPlay).toHaveBeenCalledWith({ title: 'Closing' })
+  await flush()
+  expect(search.onLocate).toHaveBeenCalledExactlyOnceWith({ title: 'Closing' })
+  expect(search.onPlay).not.toHaveBeenCalled()
+  expect(search.validate).toHaveBeenCalledOnce()
 })
 
 it('清空时立即恢复空态，忽略迟到的结果', async () => {
@@ -137,6 +145,7 @@ it('按下结果行播放按钮的回车只播放该行', async () => {
     stopPropagation,
     preventDefault
   })
+  await flush()
   expect(stopPropagation).toHaveBeenCalled()
   expect(preventDefault).toHaveBeenCalled()
   expect(search.onPlay).toHaveBeenCalledExactlyOnceWith({ title: 'Second' })
@@ -160,4 +169,43 @@ it('查询失败时显示错误，重试相同关键词后恢复正常空结果'
   expect(search.query.mock.calls).toEqual([['song'], ['song']])
   expect(text(search.root)).toContain('search.globalSongNoResults')
   expect(text(search.root)).not.toContain('search.globalSongQueryFailed')
+})
+
+it('removes a missing result and keeps the search open with an explanation', async () => {
+  const search = mountSearch()
+  search.validate.mockResolvedValueOnce(false)
+  search.query.mockResolvedValueOnce({ items: [{ title: 'Gone' }, { title: 'Available' }] })
+  search.type('track')
+  await vi.advanceTimersByTimeAsync(70)
+  search.enter()
+  await flush()
+  expect(search.onLocate).not.toHaveBeenCalled()
+  expect(text(search.root)).toContain('search.globalSongTargetMissing')
+  expect(text(search.root)).not.toContain('Gone')
+  search.enter()
+  await flush()
+  expect(search.onLocate).toHaveBeenCalledExactlyOnceWith({ title: 'Available' })
+})
+
+it('ignores a successful target check after the query changes', async () => {
+  const search = mountSearch()
+  let complete!: (exists: boolean) => void
+  search.validate.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      complete = resolve
+    })
+  )
+  search.query
+    .mockResolvedValueOnce({ items: [{ title: 'First' }] })
+    .mockResolvedValueOnce({ items: [{ title: 'Second' }] })
+  search.type('first')
+  await vi.advanceTimersByTimeAsync(70)
+  search.enter(true)
+  search.type('second')
+  complete(true)
+  await vi.advanceTimersByTimeAsync(70)
+  expect(search.onPlay).not.toHaveBeenCalled()
+  search.enter(true)
+  await flush()
+  expect(search.onPlay).toHaveBeenCalledExactlyOnceWith({ title: 'Second' })
 })

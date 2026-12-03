@@ -263,6 +263,33 @@ describe('global song search actions', () => {
     expect(left.scroll).not.toHaveBeenCalled()
   })
 
+  it('drops a pending global search request when the user changes playlists', async () => {
+    vi.useFakeTimers()
+    try {
+      const ctx = setup([])
+      await focusSongFromGlobalSearch(
+        ctx.runtime,
+        'left',
+        {
+          songListUUID: 'search-target',
+          filePath: 'A.mp3',
+          libraryName: 'FilterLibrary'
+        },
+        true
+      )
+      ctx.state.songListUUID = 'manually-selected'
+      ctx.state.songInfoArr = [song('B.mp3')]
+      await vi.advanceTimersByTimeAsync(120)
+      ctx.state.songListUUID = 'search-target'
+      ctx.state.songInfoArr = [song('A.mp3')]
+      await vi.advanceTimersByTimeAsync(120)
+      expect(ctx.play).not.toHaveBeenCalled()
+      expect(ctx.scroll).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('waits for the song to load and respects the next manual selection', async () => {
     vi.useFakeTimers()
     try {

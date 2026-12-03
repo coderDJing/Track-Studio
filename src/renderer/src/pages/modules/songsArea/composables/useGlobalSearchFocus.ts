@@ -1,7 +1,7 @@
 import {
   nextTick,
   onUnmounted,
-  ref,
+  shallowRef,
   watch,
   toValue,
   type MaybeRefOrGetter,
@@ -26,6 +26,7 @@ export type FocusSongPayload = {
   flash?: boolean
   waitForListStabilize?: boolean
   onMiss?: () => void
+  stopOnPlaylistChange?: boolean
 }
 
 interface UseGlobalSearchFocusParams {
@@ -64,11 +65,10 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
       isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
     )
 
-  const pendingFocusPayload = ref<FocusSongPayload | null>(null)
+  const pendingFocusPayload = shallowRef<FocusSongPayload | null>(null)
   let focusRetryTimer: ReturnType<typeof setInterval> | null = null
   let focusRetryDeadline = 0
   let focusApplying = false
-  let focusAttemptSeq = 0
   let focusHasHit = false
   let focusAutoPlayed = false
   let focusStabilizeUntil = 0
@@ -113,7 +113,11 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     return true
   }
 
-  const applyFocusSongPayload = async (payload: FocusSongPayload, _attemptNo: number) => {
+  const isCurrent = (payload: FocusSongPayload): boolean =>
+    pendingFocusPayload.value === payload &&
+    (!payload.songListUUID || payload.songListUUID === songsAreaState.songListUUID)
+
+  const applyFocusSongPayload = async (payload: FocusSongPayload) => {
     if (payload.pane && payload.pane !== toValue(pane)) return false
     const targetPath = normalizeSongPath(payload?.filePath)
     const targetListUUID = String(payload?.songListUUID || '')
@@ -133,6 +137,7 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
       const didClearFilters = clearColumnFiltersForGlobalLocate()
       if (didClearFilters) {
         await nextTick()
+        if (!isCurrent(payload)) return false
         targetIndex = findTargetIndex()
       }
     }
@@ -143,10 +148,14 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     const rowKey = getRowKey(targetSong)
     songsAreaState.selectedSongFilePath = [rowKey]
     await nextTick()
-    scrollToIndex(targetIndex)
+    if (!isCurrent(payload) || !songsAreaState.selectedSongFilePath.includes(rowKey)) return false
+    const visibleIndex = findTargetIndex()
+    if (visibleIndex < 0) return false
+    scrollToIndex(visibleIndex)
     if (payload.autoPlay && !focusAutoPlayed) {
       focusAutoPlayed = true
       await songDblClick(targetSong)
+      if (!isCurrent(payload)) return false
     }
     if (!focusHasHit) {
       focusHasHit = true
@@ -184,17 +193,24 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     if (focusApplying) return
 
     focusApplying = true
-    focusAttemptSeq += 1
-    const attemptNo = focusAttemptSeq
-    void applyFocusSongPayload(payload, attemptNo)
+    void applyFocusSongPayload(payload)
       .then((done) => {
         if (done && pendingFocusPayload.value === payload) {
           pendingFocusPayload.value = null
           stopFocusRetryLoop()
         }
       })
+      .catch(() => {
+        if (pendingFocusPayload.value === payload) {
+          pendingFocusPayload.value = null
+          stopFocusRetryLoop()
+          payload.onMiss?.()
+        }
+      })
       .finally(() => {
         focusApplying = false
+        if (pendingFocusPayload.value && pendingFocusPayload.value !== payload)
+          runPendingFocusAttempt()
       })
   }
 
@@ -207,7 +223,6 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
   const handleFocusSongRequest = (payload?: FocusSongPayload) => {
     if (!payload) return
     if (payload.pane && payload.pane !== toValue(pane)) return
-    focusAttemptSeq = 0
     focusHasHit = false
     focusAutoPlayed = false
     focusStabilizeUntil = 0
@@ -217,6 +232,18 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
   }
 
   emitter.on('songsArea/focus-song', handleFocusSongRequest)
+
+  watch(
+    () => songsAreaState.songListUUID,
+    (next, previous) => {
+      const request = pendingFocusPayload.value
+      if (request?.stopOnPlaylistChange && previous === request.songListUUID && next !== previous) {
+        pendingFocusPayload.value = null
+        stopFocusRetryLoop()
+      }
+    },
+    { flush: 'sync' }
+  )
 
   watch(
     () => [
@@ -232,6 +259,7 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
 
   onUnmounted(() => {
     emitter.off('songsArea/focus-song', handleFocusSongRequest)
+    pendingFocusPayload.value = null
     stopFocusRetryLoop()
   })
 

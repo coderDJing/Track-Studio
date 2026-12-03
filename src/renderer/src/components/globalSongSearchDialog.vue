@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
 import { formatBpmDisplay } from '@renderer/utils/bpm'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
@@ -47,6 +47,11 @@ const playShortcut = window.electron.process.platform === 'darwin' ? '⌘ Enter'
 const keyword = ref('')
 const loading = ref(false)
 const queryFailed = ref(false)
+const resultNotice = ref('')
+const checkingTarget = ref(false)
+const matchedCount = ref(0)
+let actionSequence = 0
+const closing = ref(false)
 const retryCount = ref(0)
 const results = ref<GlobalSongSearchDialogItem[]>([])
 const selectedIndex = ref(0)
@@ -58,8 +63,9 @@ useSearchFocusTarget({
 })
 const resultRows = ref<HTMLElement | null>(null)
 const resultListRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
-const cancelButton = ref<HTMLButtonElement | null>(null)
-const opener = props.embedded ? null : document.activeElement
+const shell = ref<HTMLElement | null>(null)
+const focusTrap = props.embedded ? undefined : useDialogFocus(shell)
+const resultHeadingId = `${scope}-results`
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
@@ -121,10 +127,17 @@ const queryTokens = computed(() => {
 })
 
 const closeDialog = () => {
-  closeWithAnimation(() => {
-    emits('cancel')
-    if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
-  })
+  if (closing.value) return
+  closing.value = true
+  actionSequence++
+  closeWithAnimation(() => emits('cancel'))
+}
+
+const handleDialogEscape = (event: KeyboardEvent) => {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeDialog()
 }
 
 const focusInput = () => {
@@ -135,29 +148,26 @@ const focusInput = () => {
   })
 }
 
-function focusSearchFromCancel(event: KeyboardEvent) {
-  if (props.embedded) return
-  event.preventDefault()
-  inputRef.value?.focus()
-}
-
 const keepSelectionVisible = () => {
   nextTick(() => {
     const host = resultListRef.value?.osInstance()?.elements().viewport
     if (!host) return
     const active = host.querySelector<HTMLElement>('.result-item.active')
     if (!active) return
-    if (props.embedded) scrollIntoContainerView(active, host)
-    else active.scrollIntoView({ block: 'nearest' })
+    scrollIntoContainerView(active, host)
   })
 }
 
 watch(
   [() => keyword.value.trim(), retryCount],
   ([query], _previous, onCleanup) => {
+    actionSequence++
+    checkingTarget.value = false
     results.value = []
+    matchedCount.value = 0
     selectedIndex.value = 0
     queryFailed.value = false
+    resultNotice.value = ''
     loading.value = Boolean(query)
     if (!query) return
 
@@ -169,8 +179,15 @@ watch(
           limit: 80
         })
         if (!active) return
-        if (Array.isArray(response?.items)) results.value = response.items
-        else queryFailed.value = true
+        if (Array.isArray(response?.items)) {
+          results.value = response.items
+          matchedCount.value =
+            typeof response.matchedCount === 'number'
+              ? response.matchedCount
+              : response.items.length
+        } else {
+          queryFailed.value = true
+        }
       } catch {
         if (active) queryFailed.value = true
       } finally {
@@ -222,25 +239,50 @@ function focusAdjacentPlayButton(delta: number) {
   })
 }
 
-const locateSelected = () => {
-  const item = selectedItem.value
-  if (!item) return
-  closeWithAnimation(() => emits('locate', item))
+const activateResult = async (
+  item: GlobalSongSearchDialogItem | null,
+  action: 'locate' | 'play'
+) => {
+  if (!item || closing.value || checkingTarget.value || loading.value) return
+  const attempt = ++actionSequence
+  checkingTarget.value = true
+  resultNotice.value = ''
+  try {
+    const exists = await window.electron.ipcRenderer.invoke('song-search:validate-target', {
+      songListUUID: item.songListUUID,
+      filePath: item.filePath,
+      libraryName: item.libraryName
+    })
+    if (attempt !== actionSequence) return
+    if (exists !== true) {
+      const previousIndex = results.value.indexOf(item)
+      results.value = results.value.filter((result) => result !== item)
+      matchedCount.value = Math.max(0, matchedCount.value - 1)
+      if (previousIndex >= 0 && previousIndex < selectedIndex.value) selectedIndex.value--
+      selectedIndex.value = Math.max(0, Math.min(selectedIndex.value, results.value.length - 1))
+      resultNotice.value = t('search.globalSongTargetMissing')
+      inputRef.value?.focus()
+      return
+    }
+    closing.value = true
+    closeWithAnimation(() => {
+      if (action === 'locate') emits('locate', item)
+      else emits('play', item)
+    })
+  } catch {
+    if (attempt === actionSequence) {
+      resultNotice.value = t('search.globalSongTargetCheckFailed')
+      inputRef.value?.focus()
+    }
+  } finally {
+    if (attempt === actionSequence && !closing.value) checkingTarget.value = false
+  }
 }
 
-const playSelected = () => {
-  const item = selectedItem.value
-  if (!item) return
-  closeWithAnimation(() => emits('play', item))
-}
-
-const locateByMouse = (item: GlobalSongSearchDialogItem) => {
-  closeWithAnimation(() => emits('locate', item))
-}
-
-const playResult = (item: GlobalSongSearchDialogItem) => {
-  closeWithAnimation(() => emits('play', item))
-}
+const locateSelected = () => activateResult(selectedItem.value, 'locate')
+const playSelected = () => activateResult(selectedItem.value, 'play')
+const locateByMouse = (item: GlobalSongSearchDialogItem) => activateResult(item, 'locate')
+const playResult = (item: GlobalSongSearchDialogItem) => activateResult(item, 'play')
 
 const selectHoveredRow = (index: number) => {
   if (resultRows.value?.contains(document.activeElement)) return
@@ -249,11 +291,6 @@ const selectHoveredRow = (index: number) => {
 
 const handleInputKeydown = (event: KeyboardEvent) => {
   if (event.isComposing || event.keyCode === 229) return
-  if (event.key === 'Tab' && event.shiftKey && !props.embedded) {
-    event.preventDefault()
-    cancelButton.value?.focus()
-    return
-  }
   if (event.key === 'ArrowUp') {
     event.preventDefault()
     moveSelection(-1)
@@ -266,6 +303,7 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   }
   if (event.key === 'Enter') {
     event.preventDefault()
+    if (event.repeat) return
     if (event.ctrlKey || event.metaKey) {
       playSelected()
       return
@@ -273,39 +311,16 @@ const handleInputKeydown = (event: KeyboardEvent) => {
     locateSelected()
     return
   }
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    closeDialog()
-  }
 }
 
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
-  hotkeys('esc', scope, () => {
-    closeDialog()
-    return false
-  })
-  hotkeys('enter', scope, () => {
-    locateSelected()
-    return false
-  })
-  hotkeys('ctrl+enter,command+enter', scope, () => {
-    playSelected()
-    return false
-  })
-  hotkeys('up', scope, () => {
-    moveSelection(-1)
-    return false
-  })
-  hotkeys('down', scope, () => {
-    moveSelection(1)
-    return false
-  })
   focusInput()
   void window.electron.ipcRenderer.invoke('song-search:warmup').catch(() => {})
 })
 
 onUnmounted(() => {
+  actionSequence++
   utils.delHotkeysScope(scope)
 })
 </script>
@@ -313,9 +328,13 @@ onUnmounted(() => {
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
+      ref="shell"
+      :inert="closing"
       v-dialog-drag="'.dialog-title'"
       class="inner"
       role="dialog"
+      @keydown.tab.capture="focusTrap?.keepTabInDialog($event)"
+      @keydown.esc="handleDialogEscape"
       :aria-modal="!embedded"
       :aria-labelledby="scope"
       style="width: 820px; height: 560px; display: flex; flex-direction: column"
@@ -328,12 +347,25 @@ onUnmounted(() => {
           ref="inputRef"
           v-model="keyword"
           class="search-input"
-          type="text"
+          type="search"
+          :aria-label="t('menu.globalSongSearch')"
+          :aria-controls="resultHeadingId"
           :placeholder="t('search.globalSongPlaceholder')"
           @keydown="handleInputKeydown"
         />
       </div>
-      <div class="result-panel">
+      <p v-if="resultNotice" class="result-notice" role="alert">{{ resultNotice }}</p>
+      <p v-else-if="checkingTarget" class="result-notice" role="status">
+        {{ t('search.globalSongCheckingTarget') }}
+      </p>
+      <p
+        v-else-if="matchedCount > results.length && results.length"
+        class="result-notice"
+        role="status"
+      >
+        {{ t('search.globalSongLimitedResults', { shown: results.length, total: matchedCount }) }}
+      </p>
+      <div :id="resultHeadingId" class="result-panel" :aria-busy="loading">
         <div v-if="!results.length" class="result-placeholder">
           <span role="status">{{ placeholder }}</span>
           <button
@@ -414,7 +446,9 @@ onUnmounted(() => {
                     t('search.globalSongPlayTrack', { track: item.title || item.fileName })
                   "
                   @focus="selectedIndex = index"
-                  @keydown.enter.stop.prevent="playResult(item)"
+                  :aria-disabled="checkingTarget"
+                  :tabindex="index === selectedIndex ? 0 : -1"
+                  @keydown.enter.stop.prevent="!$event.repeat && playResult(item)"
                   @click.stop="playResult(item)"
                 >
                   {{ t('search.globalSongPlayNow') }}
@@ -448,24 +482,23 @@ onUnmounted(() => {
           <button
             type="button"
             class="button button--primary"
-            :disabled="!selectedItem"
+            :disabled="!selectedItem || checkingTarget"
             @click="locateSelected()"
           >
             {{ t('search.globalSongLocateNow') }} <kbd>Enter</kbd>
           </button>
         </BubbleBoxTrigger>
         <BubbleBoxTrigger tag="span" :title="selectedItem ? '' : placeholder">
-          <button type="button" class="button" :disabled="!selectedItem" @click="playSelected()">
+          <button
+            type="button"
+            class="button"
+            :disabled="!selectedItem || checkingTarget"
+            @click="playSelected()"
+          >
             {{ t('search.globalSongPlayNow') }} <kbd>{{ playShortcut }}</kbd>
           </button>
         </BubbleBoxTrigger>
-        <button
-          ref="cancelButton"
-          type="button"
-          class="button search-cancel"
-          @keydown.tab.exact="focusSearchFromCancel"
-          @click="closeDialog()"
-        >
+        <button type="button" class="button search-cancel" @click="closeDialog()">
           {{ t('common.cancel') }} <kbd>Esc</kbd>
         </button>
       </div>
@@ -495,6 +528,16 @@ onUnmounted(() => {
 
   &:focus {
     border-color: var(--accent);
+  }
+}
+
+.result-notice {
+  color: var(--text-weak);
+  font-size: 12px;
+  margin: 8px 16px 0;
+
+  &[role='alert'] {
+    color: var(--warning-text);
   }
 }
 
@@ -646,13 +689,20 @@ onUnmounted(() => {
   cursor: pointer;
 
   &:hover {
-    background-color: var(--accent);
-    color: #ffffff;
+    background-color: var(--hover);
+    border-color: var(--accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 }
 
 .dialog-footer {
   align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 
   .button:focus-visible {
     outline: 2px solid var(--accent);

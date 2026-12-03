@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 import { log } from '../log'
+import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import {
   getSongCover as svcGetSongCover,
   getSongCoverThumb as svcGetSongCoverThumb,
@@ -152,6 +153,7 @@ export function registerMediaMetadataHandlers() {
     }
     try {
       const result = await svcUpdateTrackMetadata(payload)
+      markGlobalSongSearchDirty('audio:metadata:update')
       let libraryUpdateFailed = result.libraryUpdateFailed
       try {
         scheduleCuratedLibrarySyncIfUnderCurated([
@@ -194,6 +196,7 @@ export function registerMediaMetadataHandlers() {
     return await autoFillTrackMetadata(
       payload && Array.isArray(payload.filePaths) ? payload : { filePaths: [] }
     ).then((result) => {
+      if (result.applied > 0) markGlobalSongSearchDirty('metadata:autoFill')
       scheduleCuratedLibrarySyncIfUnderCurated(
         payload && Array.isArray(payload.filePaths) ? payload.filePaths : []
       )

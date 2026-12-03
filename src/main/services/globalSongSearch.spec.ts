@@ -1,27 +1,42 @@
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import engine from './globalSongSearch'
 import { projectSongSearchRow } from './songSearchProjection'
 import { readSongSearchPageResilient } from './songSearchRebuildWorker'
 
-vi.mock('../libraryDb', () => {
-  const db = { memory: true }
-  return { getLibraryDb: () => db }
-})
-vi.mock('../libraryTreeDb', () => ({
-  loadLibraryNodes: () => [
-    { uuid: 'root', parentUuid: null, nodeType: 'root', dirName: 'library' },
+const mocks = vi.hoisted(() => ({
+  state: { databaseDir: '/probe', settingConfig: { audioExt: ['.mp3'] } },
+  db: { memory: true },
+  nodes: [
+    { uuid: 'root', parentUuid: null as string | null, nodeType: 'root', dirName: 'library' },
     { uuid: 'list1', parentUuid: 'root', nodeType: 'songList', dirName: 'songs' }
-  ]
+  ],
+  verify: vi.fn()
 }))
-vi.mock('../libraryCacheDb', () => ({ resolveCacheListRootAbs: (root: string) => root }))
-vi.mock('../store', () => ({ default: { databaseDir: '/probe' } }))
+
+vi.mock('../libraryDb', () => ({ getLibraryDb: () => mocks.db }))
+vi.mock('../libraryTreeDb', () => ({ loadLibraryNodes: () => mocks.nodes }))
+vi.mock('../libraryCacheDb', () => ({
+  resolveCacheListRootAbs: (root: string) => root,
+  resolveCacheFilePath: (root: string, file: string) => path.resolve(root, file)
+}))
+vi.mock('../store', () => ({ default: mocks.state }))
 vi.mock('../utils', () => ({ getCoreFsDirName: (name: string) => name }))
 vi.mock('../log', () => ({ log: {} }))
-vi.mock('./songListScanWorker', () => ({ verifyPlaylistCacheOffMainThread: vi.fn() }))
+vi.mock('./songListScanWorker', () => ({ verifyPlaylistCacheOffMainThread: mocks.verify }))
 vi.mock('./songSearchRebuildWorker', () => ({
   readSongSearchPageResilient: vi.fn(),
   releaseSongSearchRebuildConnection: async () => {}
 }))
+
+beforeEach(() => {
+  mocks.state.databaseDir = '/probe'
+  mocks.db = { memory: true }
+  mocks.verify.mockReset()
+  vi.mocked(readSongSearchPageResilient).mockReset().mockResolvedValue([])
+})
 
 it('finds tolerant matches through the index, preserves literal ranking and checks every token', async () => {
   const artists = ['AC/DC', 'ACDC', 'Tiësto', 'Beyoncé', 'Other']
@@ -69,4 +84,79 @@ it('only indexes tracks with a playlist and keeps each search term within a fiel
   const result = await engine.query('sunset bluesky echo')
   expect(result.indexedCount).toBe(1)
   expect(result.items.map((item) => item.songListUUID)).toEqual(['list1'])
+})
+
+const cacheRow = (rowId: number, title: string, filePath = `${rowId}.mp3`, parsedFilePath = '') =>
+  projectSongSearchRow({
+    row_id: rowId,
+    list_root: path.join(mocks.state.databaseDir, 'library/songs'),
+    file_path: filePath,
+    info_json: JSON.stringify({ title, filePath: parsedFilePath })
+  })
+
+it('uses the current library and resumes rebuilding after a mutation during an in-flight read', async () => {
+  vi.mocked(readSongSearchPageResilient).mockResolvedValueOnce([cacheRow(1, 'old-only')])
+  expect((await engine.query('old-only')).items).toHaveLength(1)
+  const original = mocks.db
+  mocks.db = { memory: true }
+  mocks.state.databaseDir = '/new-library'
+  vi.mocked(readSongSearchPageResilient)
+    .mockImplementationOnce(async (db) => {
+      expect(db).not.toBe(original)
+      engine.markDirty('rename-during-rebuild', { songListUUID: 'list1' })
+      return [cacheRow(1, 'intermediate')]
+    })
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([cacheRow(1, 'new-only')])
+
+  expect((await engine.query('old-only')).items).toEqual([])
+  expect(engine.getStats().dirty).toBe(true)
+  expect((await engine.query('new-only')).items.map((item) => item.filePath)).toEqual([
+    path.join('/new-library/library/songs', '1.mp3')
+  ])
+  expect(engine.getStats().dirty).toBe(false)
+})
+
+it('uses the current cache key, suppresses duplicate rows and exposes the uncapped match count', async () => {
+  vi.mocked(readSongSearchPageResilient).mockResolvedValueOnce([
+    cacheRow(1, 'needle', 'same.mp3', '/previous/library/songs/same.mp3'),
+    cacheRow(2, 'needle', './same.mp3'),
+    cacheRow(3, 'needle', 'other.mp3'),
+    cacheRow(4, 'needle', '../outside.mp3')
+  ])
+  const result = await engine.query('needle', 1)
+  expect(result).toMatchObject({
+    indexedCount: 2,
+    matchedCount: 2,
+    items: [{ filePath: '/probe/library/songs/other.mp3' }]
+  })
+  const same = (await engine.query('same')).items[0]
+  expect(same.filePath).toBe('/probe/library/songs/same.mp3')
+  expect((await engine.query('same')).items[0].id).toBe(same.id)
+})
+
+it('validates file existence and playlist ownership before opening a search result', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-search-'))
+  mocks.state.databaseDir = root
+  const song = path.join(root, 'library/songs/track.mp3')
+  try {
+    await fs.mkdir(path.dirname(song), { recursive: true })
+    await fs.writeFile(song, '')
+    await expect(engine.validateTarget('list1', song, 'FilterLibrary')).resolves.toBe(true)
+    await expect(engine.validateTarget('other', song, 'FilterLibrary')).resolves.toBe(false)
+    await expect(engine.validateTarget('list1', song, 'CuratedLibrary')).resolves.toBe(false)
+    await fs.unlink(song)
+    await expect(engine.validateTarget('list1', song, 'FilterLibrary')).resolves.toBe(false)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+it('discards a verified fast load when the current library changes during its disk check', async () => {
+  mocks.verify.mockImplementation(async () => {
+    mocks.db = { memory: true }
+    mocks.state.databaseDir = '/switched'
+    return { cacheIdentityVerified: true, identityDigest: 'old-library', scanData: [{}] }
+  })
+  expect(await engine.getPlaylistFastLoad('list1')).toMatchObject({ hit: false, items: [] })
 })

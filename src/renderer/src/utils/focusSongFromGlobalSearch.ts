@@ -2,6 +2,7 @@ import { nextTick } from 'vue'
 import type { SongsAreaPaneKey, useRuntimeStore } from '@renderer/stores/runtime'
 import type { GlobalSongSearchDialogItem } from '@renderer/components/globalSongSearchDialog.vue'
 import emitter from './mitt'
+import { t } from './translate'
 
 export type GlobalSongSearchTarget = Pick<
   GlobalSongSearchDialogItem,
@@ -27,6 +28,22 @@ export async function focusSongFromGlobalSearch(
     filePath: item.filePath,
     autoPlay,
     flash: !autoPlay,
-    waitForListStabilize: false
+    waitForListStabilize: false,
+    stopOnPlaylistChange: true,
+    onMiss: () => {
+      if (
+        runtime.songsAreaPanels.activePane !== pane ||
+        runtime.songsArea.songListUUID !== item.songListUUID
+      )
+        return
+      void import('@renderer/components/confirmDialog').then(({ default: confirm }) =>
+        confirm({
+          title: t('dialog.hint'),
+          content: [t('search.globalSongLocateFailed'), item.filePath],
+          confirmShow: false,
+          canCopyText: true
+        })
+      )
+    }
   })
 }

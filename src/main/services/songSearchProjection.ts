@@ -34,7 +34,6 @@ export type ProjectedSongSearchRow = {
   rowId: number
   listRoot: string
   filePathColumn: string
-  parsedFilePath: string
   fileName: string
   title: string
   artist: string
@@ -104,9 +103,8 @@ const textOrEmpty = (value: unknown): string => {
  */
 export const projectSongSearchRow = (row: SongSearchPageSourceRow): ProjectedSongSearchRow => {
   const parsed = tryParseSongInfo(row.info_json)
-  const filePathColumn = String(row.file_path || '').trim()
-  const parsedFilePath = textOrEmpty(parsed?.filePath)
-  const nameSource = parsedFilePath || filePathColumn
+  const filePathColumn = String(row.file_path || '')
+  const nameSource = filePathColumn || textOrEmpty(parsed?.filePath)
   const fileName = textOrEmpty(parsed?.fileName) || (nameSource ? path.basename(nameSource) : '')
   const fileFormat = textOrEmpty(parsed?.fileFormat) || fallbackFileFormat(nameSource)
   const title = textOrEmpty(parsed?.title) || fileName
@@ -120,7 +118,6 @@ export const projectSongSearchRow = (row: SongSearchPageSourceRow): ProjectedSon
     rowId: Number(row.row_id) || 0,
     listRoot: String(row.list_root || ''),
     filePathColumn,
-    parsedFilePath,
     fileName,
     title,
     artist: textOrEmpty(parsed?.artist),
