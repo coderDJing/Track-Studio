@@ -10,6 +10,13 @@ type InterruptedDecision = 'resume' | 'cancel'
 
 /** 子目录并发上限。libuv 线程池默认 4，开太大只会排队，还会抢走 stat 的额度。 */
 const DIRECTORY_SCAN_CONCURRENCY = 8
+// 与 rust_package/src/playlist_scan.rs 的遍历边界保持一致。
+const MAX_DIRECTORY_SCAN_DEPTH = 64
+
+export type DirectoryScanOptions = {
+  failOnReadError?: boolean
+  onSkippedDirectory?: () => void
+}
 
 /**
  * 递归枚举目录下的指定后缀文件。
@@ -20,7 +27,7 @@ const DIRECTORY_SCAN_CONCURRENCY = 8
 export const collectFilesWithExtensions = async (
   dir: string,
   extensions: string[] = [],
-  options: { failOnReadError?: boolean } = {}
+  options: DirectoryScanOptions = {}
 ) => {
   const allowedExts = new Set(
     extensions.map((ext) => String(ext || '').toLowerCase()).filter(Boolean)
@@ -45,14 +52,22 @@ export const collectFilesWithExtensions = async (
     active -= 1
   }
 
-  const walk = async (current: string): Promise<string[]> => {
+  const skipDirectory = (error: unknown): string[] => {
+    if (options.failOnReadError) throw error
+    options.onSkippedDirectory?.()
+    return []
+  }
+
+  const walk = async (current: string, depth: number): Promise<string[]> => {
+    if (depth >= MAX_DIRECTORY_SCAN_DEPTH) {
+      return skipDirectory(new Error(`目录层级超过扫描上限: ${current}`))
+    }
     let entries: fs.Dirent[]
     await acquire()
     try {
       entries = await fs.readdir(current, { withFileTypes: true })
     } catch (error) {
-      if (options.failOnReadError) throw error
-      return []
+      return skipDirectory(error)
     } finally {
       release()
     }
@@ -63,7 +78,7 @@ export const collectFilesWithExtensions = async (
       if (!entry.isDirectory()) continue
       const childPath = path.join(current, entry.name)
       pending.push(
-        walk(childPath).then((files) => {
+        walk(childPath, depth + 1).then((files) => {
           subDirFiles.set(index, files)
         })
       )
@@ -91,11 +106,10 @@ export const collectFilesWithExtensions = async (
     if (stats.isFile()) {
       return allowedExts.has(path.extname(dir).toLowerCase()) ? [dir] : []
     }
-    return await walk(dir)
   } catch (error) {
-    if (options.failOnReadError) throw error
-    return []
+    return skipDirectory(error)
   }
+  return walk(dir, 0)
 }
 
 export async function runWithConcurrency<T>(

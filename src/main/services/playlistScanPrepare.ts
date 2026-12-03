@@ -1,7 +1,8 @@
 import path from 'node:path'
 import fs from 'fs-extra'
-import { collectFilesWithExtensions, runWithConcurrency } from '../nodeTaskUtils'
-import { SUPPORTED_AUDIO_FORMATS } from '../../shared/audioFormats'
+import { runWithConcurrency } from '../nodeTaskUtils'
+import { uniqueScanPaths } from '../filePathComparison'
+import { collectPlaylistAudioFiles, isAudioConversionTempFile } from './playlistAudioFiles'
 
 export type PlaylistFileStat = {
   file: string
@@ -13,7 +14,7 @@ export type PlaylistFileStat = {
 /** 一次"枚举 + stat"的完整产出。perf 字段只用于埋点，别拿去做业务判断。 */
 export type PlaylistFileStatScan = {
   files: PlaylistFileStat[]
-  /** 枚举到了却没能拿到 size / mtime 的条目数。> 0 说明这份列表不完整，身份摘要不可用。 */
+  /** 未能读取的目录或文件条目数。> 0 说明这份列表不完整，身份摘要不可用。 */
   skipped: number
   /** 'native' = 枚举与 stat 在原生层一遍做完；'js' = 原生模块不可用，走两轮 JS 实现。 */
   mode: 'native' | 'js'
@@ -70,46 +71,30 @@ export const normalizePlaylistPathKey = (value: string): string => {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-const cleanupConversionTempFiles = async (dir: string, cleanedDirs: Set<string>) => {
-  if (cleanedDirs.has(dir)) return
-  cleanedDirs.add(dir)
-  try {
-    const entries = await fs.readdir(dir, { withFileTypes: true })
-    for (const entry of entries) {
-      if (!entry.isFile()) continue
-      const name = entry.name
-      if (!name.startsWith('.') || !name.includes('.tmp.')) continue
-      const matched = SUPPORTED_AUDIO_FORMATS.find((fmt) => name.toLowerCase().endsWith(`.${fmt}`))
-      if (!matched) continue
-      const fullPath = path.join(dir, name)
-      try {
-        await fs.remove(fullPath)
-      } catch {}
-    }
-  } catch {}
-}
-
-async function listPlaylistAudioFiles(
-  scanPath: string | string[],
-  audioExt: string[]
-): Promise<string[]> {
-  const songFileUrls: string[] = []
-  const cleanedDirs = new Set<string>()
-  const pathsToScan = Array.isArray(scanPath) ? scanPath : [scanPath]
+async function listPlaylistAudioFiles(pathsToScan: string[], audioExt: string[]) {
+  const filesByKey = new Map<string, string>()
+  let skipped = 0
+  const append = (file: string) => {
+    const key = normalizePlaylistPathKey(file)
+    if (!filesByKey.has(key)) filesByKey.set(key, file)
+  }
   for (const filePath of pathsToScan) {
     const stats = await fs.stat(filePath)
     if (stats.isFile()) {
       const ext = path.extname(filePath).toLowerCase()
-      if (audioExt.includes(ext)) {
-        songFileUrls.push(filePath)
+      if (audioExt.includes(ext) && !isAudioConversionTempFile(filePath)) {
+        append(filePath)
       }
     } else if (stats.isDirectory()) {
-      await cleanupConversionTempFiles(filePath, cleanedDirs)
-      const files = await collectFilesWithExtensions(filePath, audioExt)
-      songFileUrls.push(...files)
+      const files = await collectPlaylistAudioFiles(filePath, audioExt, {
+        onSkippedDirectory: () => {
+          skipped += 1
+        }
+      })
+      for (const file of files) append(file)
     }
   }
-  return songFileUrls
+  return { files: [...filesByKey.values()], skipped }
 }
 
 async function statPlaylistAudioFiles(songFileUrls: string[]): Promise<PlaylistFileStat[]> {
@@ -169,64 +154,64 @@ export async function listPlaylistAudioFilesWithStat(
   audioExt: string[]
 ): Promise<PlaylistFileStatScan> {
   const startedAt = Date.now()
+  const pathsToScan = uniqueScanPaths(
+    (Array.isArray(scanPath) ? scanPath : [scanPath]).filter(Boolean)
+  )
+  const normalizedExts = audioExt.map((ext) => String(ext || '').toLowerCase()).filter(Boolean)
   const binding = loadRustPlaylistScanBinding()
   const listAudioFilesWithStat = binding?.listAudioFilesWithStat
   if (!listAudioFilesWithStat) {
-    const songFileUrls = await listPlaylistAudioFiles(scanPath, audioExt)
+    const listed = await listPlaylistAudioFiles(pathsToScan, normalizedExts)
     const listMs = Date.now() - startedAt
     const statStartedAt = Date.now()
-    const files = await statPlaylistAudioFiles(songFileUrls)
+    const files = await statPlaylistAudioFiles(listed.files)
     return {
       files,
-      skipped: Math.max(0, songFileUrls.length - files.length),
+      skipped: listed.skipped + listed.files.length - files.length,
       mode: 'js',
       listMs,
       statMs: Date.now() - statStartedAt
     }
   }
 
-  const normalizedExts = audioExt.map((ext) => String(ext || '').toLowerCase()).filter(Boolean)
-  const files: PlaylistFileStat[] = []
-  const cleanedDirs = new Set<string>()
-  const pathsToScan = Array.isArray(scanPath) ? scanPath : [scanPath]
+  const filesByKey = new Map<string, PlaylistFileStat>()
+  const append = (entry: NativeAudioFileStat) => {
+    const key = normalizePlaylistPathKey(entry.file)
+    if (!filesByKey.has(key) && !isAudioConversionTempFile(entry.file)) {
+      filesByKey.set(key, { file: entry.file, key, size: entry.size, mtimeMs: entry.mtimeMs })
+    }
+  }
   let skipped = 0
   for (const filePath of pathsToScan) {
     const stats = await fs.stat(filePath)
     if (stats.isFile()) {
       if (normalizedExts.includes(path.extname(filePath).toLowerCase())) {
-        files.push({
-          file: filePath,
-          key: normalizePlaylistPathKey(filePath),
-          size: stats.size,
-          mtimeMs: stats.mtimeMs
-        })
+        append({ file: filePath, size: stats.size, mtimeMs: stats.mtimeMs })
       }
       continue
     }
     if (!stats.isDirectory()) continue
-    // 必须在枚举之前清临时文件，否则 `.xxx.tmp.mp3` 会命中后缀过滤混进列表。
-    await cleanupConversionTempFiles(filePath, cleanedDirs)
     // 原生侧用 Path::join 拼路径，只有分隔符已经规整时才和 path.join 逐字一致。
     const scanned = await listAudioFilesWithStat(path.normalize(filePath), normalizedExts)
-    for (const item of scanned?.files || []) {
-      files.push({
-        file: item.file,
-        key: normalizePlaylistPathKey(item.file),
-        size: item.size,
-        mtimeMs: item.mtimeMs
-      })
-    }
-    skipped += Math.max(0, Number(scanned?.skipped) || 0)
+    for (const item of scanned.files) append(item)
+    skipped += scanned.skipped
   }
-  return { files, skipped, mode: 'native', listMs: Date.now() - startedAt, statMs: 0 }
+  return {
+    files: [...filesByKey.values()],
+    skipped,
+    mode: 'native',
+    listMs: Date.now() - startedAt,
+    statMs: 0
+  }
 }
 
 export async function resolvePlaylistCacheRoot(scanPath: string | string[]): Promise<string> {
-  const cacheBase =
-    typeof scanPath === 'string' ? scanPath : Array.isArray(scanPath) ? (scanPath[0] ?? '') : ''
+  const roots =
+    typeof scanPath === 'string' ? [scanPath] : uniqueScanPaths(scanPath.filter(Boolean))
+  const cacheBase = roots.length === 1 ? roots[0] : ''
   if (!cacheBase) return ''
   try {
-    if ((await fs.pathExists(cacheBase)) && (await fs.stat(cacheBase)).isDirectory()) {
+    if ((await fs.stat(cacheBase)).isDirectory()) {
       return cacheBase
     }
   } catch {}

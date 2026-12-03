@@ -1,5 +1,5 @@
 import { parentPort } from 'node:worker_threads'
-import { collectFilesWithExtensions } from '../nodeTaskUtils'
+import { collectPlaylistAudioFiles } from '../services/playlistAudioFiles'
 
 type CountWorkerRequest = {
   scanPath?: string
@@ -10,7 +10,7 @@ type CountWorkerRequest = {
 const countOne = async (scanPath: string, audioExt: string[]) => {
   const normalized = String(scanPath || '').trim()
   if (!normalized) return 0
-  const files = await collectFilesWithExtensions(normalized, audioExt)
+  const files = await collectPlaylistAudioFiles(normalized, audioExt)
   return files.length
 }
 

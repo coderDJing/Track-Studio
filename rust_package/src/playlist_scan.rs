@@ -19,8 +19,7 @@
 //!  - 文件名不是合法 UTF-8 时跳过并计入 `skipped`。JS 侧会拿到一个有损名字、随后 stat 失败
 //!    被静默丢弃，最终效果一致：列表不完整 ⇒ 身份摘要不可用。
 //!  - 1970 年以前的 mtime 这里饱和到 0，libuv 是无符号回绕成一个巨大值。
-//!  - 递归深度上限 `MAX_WALK_DEPTH`，超限计入 `skipped`（JS 是无限递归，遇到目录环会直接把
-//!    进程拖死）。
+//!  - 与 JS 枚举使用相同的 64 层深度上限，超限计入 `skipped`。
 
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, Metadata};
@@ -41,7 +40,7 @@ pub struct NativeAudioFileStat {
 #[napi(object)]
 pub struct NativeAudioFileScanResult {
   pub files: Vec<NativeAudioFileStat>,
-  /// 枚举到了却没能产出完整记录的条目数（拿不到 stat、名字不是 UTF-8、深度超限）。
+  /// 枚举不完整的条目数（目录不可读、拿不到 stat、名字不是 UTF-8、深度超限）。
   /// 只要 > 0，这份列表就是不完整的，调用方不许拿它算身份摘要。
   pub skipped: u32,
 }
@@ -143,8 +142,8 @@ fn walk_dir(dir: &Path, allowed_exts: &HashSet<String>, depth: u32) -> WalkOutco
     outcome.skipped = 1;
     return outcome;
   }
-  // JS 侧 walk 读不到目录就返回空数组（不报错、不计数），这里保持一致。
   let Ok(entries) = fs::read_dir(dir) else {
+    outcome.skipped = 1;
     return outcome;
   };
 

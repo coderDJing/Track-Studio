@@ -3,7 +3,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import store from '../store'
 import { getCoreFsDirName } from '../coreLibraries'
-import { collectFilesWithExtensions, runWithConcurrency } from '../nodeTaskUtils'
+import { runWithConcurrency } from '../nodeTaskUtils'
+import { collectPlaylistAudioFiles } from './playlistAudioFiles'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { findSongListRootByPath } from '../libraryTreeDb'
 import type { SongCacheEntry } from '../libraryCacheDb/types'
@@ -208,7 +209,7 @@ const writeTrackNumberOrder = async (
     if (databaseDir !== store.databaseDir) return { updated: false, total: 0 }
     const root = await fs.stat(listRoot)
     if (!root.isDirectory()) throw new Error('目标歌单目录已不存在')
-    const files = await collectFilesWithExtensions(listRoot, store.settingConfig.audioExt || [], {
+    const files = await collectPlaylistAudioFiles(listRoot, store.settingConfig.audioExt || [], {
       failOnReadError: true
     })
     const filesByKey = new Map<string, string>()

@@ -118,9 +118,13 @@ test('空后缀列表返回空结果', async (t) => {
   })
 })
 
-test('目录不存在时返回空结果而不是抛错', async (t) => {
-  const missing = path.join(tmpdir(), 'frkb-playlist-scan-missing-0f3a9c')
-  const scanned = await listAudioFilesWithStat(missing, AUDIO_EXTS)
-  t.deepEqual(scanned.files, [])
-  t.is(scanned.skipped, 0)
+test('目录读取失败与空目录可区分', async (t) => {
+  await withFixture(async (root) => {
+    const missing = await listAudioFilesWithStat(path.join(root, 'missing'), AUDIO_EXTS)
+    const empty = await listAudioFilesWithStat(path.join(root, 'empty-dir'), AUDIO_EXTS)
+    t.deepEqual(missing.files, [])
+    t.is(missing.skipped, 1)
+    t.deepEqual(empty.files, [])
+    t.is(empty.skipped, 0)
+  })
 })
