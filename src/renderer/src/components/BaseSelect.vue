@@ -340,23 +340,28 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const handleClickOutside = (event: MouseEvent) => {
+const handleInteractionOutside = (event: Event) => {
   if (!isOpen.value || !triggerRef.value) {
     return
   }
-  const target = event.target as Node | null
-  if (target && (triggerRef.value.contains(target) || panelRef.value?.contains(target))) {
+  const target = event.target
+  if (
+    target instanceof Node &&
+    (triggerRef.value.contains(target) || panelRef.value?.contains(target))
+  ) {
     return
   }
   closeDropdown()
 }
 
 onMounted(() => {
-  document.addEventListener('click', handleClickOutside)
+  document.addEventListener('pointerdown', handleInteractionOutside, true)
+  document.addEventListener('focusin', handleInteractionOutside)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('click', handleClickOutside)
+  document.removeEventListener('pointerdown', handleInteractionOutside, true)
+  document.removeEventListener('focusin', handleInteractionOutside)
 })
 </script>
 
@@ -365,7 +370,10 @@ onBeforeUnmount(() => {
   position: relative;
   display: inline-flex;
   align-items: center;
-  height: 28px;
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 30px 0 10px;
   border: 1px solid var(--border);
   border-radius: 5px;

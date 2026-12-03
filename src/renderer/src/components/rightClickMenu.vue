@@ -130,6 +130,18 @@ const submenuParent = computed(() => {
         (item === hovered || item.children.includes(hovered))
     )
 })
+const stackedSubmenuOpen = computed(
+  () =>
+    submenuStacked.value && !!submenuParent.value && explicitParent.value === submenuParent.value
+)
+watch(
+  stackedSubmenuOpen,
+  (stacked) => {
+    if (isVisible.value)
+      (stacked ? submenuRef.value : menuRef.value)?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
 const itemIds = new WeakMap<IMenu, string>()
 let nextItemId = 0
 const menuItemId = (item: IMenu) => {
@@ -198,6 +210,10 @@ const updateSubmenuPosition = async () => {
   if (!anchor || !submenu || !menuRef.value) return
   const rect = anchor.getBoundingClientRect()
   const menuRect = menuRef.value.getBoundingClientRect()
+  if (rect.bottom <= menuRect.top || rect.top >= menuRect.bottom) {
+    returnToMain()
+    return
+  }
   const openLeft = menuRect.right + submenu.offsetWidth > window.innerWidth - 8
   submenuStacked.value = openLeft && menuRect.left - submenu.offsetWidth < 8
   await nextTick()
@@ -260,7 +276,6 @@ const returnToMain = () => {
   collapsedParent.value = parent
   explicitParent.value = null
   hoverItem.value = parent
-  menuRef.value?.focus({ preventScroll: true })
 }
 const handleEscape = () => {
   if (submenuParent.value) returnToMain()
@@ -370,7 +385,7 @@ onUnmounted(() => {
       @keydown.esc.stop.prevent="handleEscape"
       :class="{
         withIcons: hasRootIcons,
-        stackedBehind: submenuStacked && explicitParent && submenuParent
+        stackedBehind: stackedSubmenuOpen
       }"
       :style="{
         top: positionTop + 'px',
@@ -381,6 +396,7 @@ onUnmounted(() => {
       @mouseenter="cancelMenuLeave"
       @mouseleave.stop="mouseleave"
       @wheel.passive="hoverItem = null"
+      @scroll.passive="updateSubmenuPosition"
     >
       <div v-for="item of props.menuArr" :key="item[0]?.menuName" class="menuGroup">
         <div
@@ -427,6 +443,10 @@ onUnmounted(() => {
       class="submenu unselectable"
       :id="`${uuid}-submenu`"
       role="menu"
+      tabindex="-1"
+      :aria-activedescendant="
+        hoverItem && hoverItem !== submenuParent ? menuItemId(hoverItem) : undefined
+      "
       @keydown.tab="requestClose('cancel')"
       @keydown.esc.stop.prevent="handleEscape"
       :class="{ withIcons: hasChildIcons, measuring: submenuStacked && !explicitParent }"

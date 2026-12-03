@@ -171,25 +171,46 @@ const emitColor = (commit: boolean) => {
   }
 }
 
+let finishDrag: ((commit: boolean) => void) | null = null
+
 const bindDrag = (
   targetRef: typeof svRef,
   draggingRef: typeof svDragging,
   update: (event: PointerEvent) => void,
   event: PointerEvent
 ) => {
+  const target = targetRef.value
+  if (!target || event.button !== 0 || finishDrag) return
   event.preventDefault()
-  targetRef.value?.setPointerCapture(event.pointerId)
+  const pointerId = event.pointerId
+  target.setPointerCapture(pointerId)
+  const initial = { ...hsv }
+  const listeners = new AbortController()
+  const { signal } = listeners
   draggingRef.value = true
-  update(event)
-  const onMove = (moveEvent: PointerEvent) => update(moveEvent)
-  const onUp = () => {
+  finishDrag = (commit) => {
+    finishDrag = null
+    listeners.abort()
     draggingRef.value = false
-    window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerup', onUp)
-    emitColor(true)
+    if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
+    if (!commit) Object.assign(hsv, initial)
+    emitColor(commit)
   }
-  window.addEventListener('pointermove', onMove)
-  window.addEventListener('pointerup', onUp)
+  const finishPointer = (pointer: PointerEvent) => {
+    if (pointer.pointerId === pointerId) finishDrag?.(pointer.type === 'pointerup')
+  }
+  target.addEventListener(
+    'pointermove',
+    (move) => {
+      if (move.pointerId === pointerId) update(move)
+    },
+    { signal }
+  )
+  target.addEventListener('pointerup', finishPointer, { signal })
+  target.addEventListener('pointercancel', finishPointer, { signal })
+  target.addEventListener('lostpointercapture', finishPointer, { signal })
+  window.addEventListener('blur', () => finishDrag?.(false), { signal })
+  update(event)
 }
 
 const onSvPointerDown = (event: PointerEvent) => {
@@ -283,6 +304,13 @@ const closePanel = () => {
   if (!isOpen.value) return
   isOpen.value = false
 }
+watch(
+  isOpen,
+  (open) => {
+    if (!open) finishDrag?.(false)
+  },
+  { flush: 'sync' }
+)
 
 const dismissPanel = () => {
   triggerRef.value?.focus({ preventScroll: true })
@@ -310,6 +338,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleClickOutside)
+  finishDrag?.(false)
 })
 </script>
 

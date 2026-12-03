@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/renderer/src/components/rightClickMenu.spec.ts
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRenderer, nextTick, reactive } from 'vue'
+import { createRenderer, nextTick, reactive, toRaw } from 'vue'
 import type { IMenu } from '../../../types/globals'
 import RightClickMenu from './rightClickMenu.vue'
 
@@ -35,6 +35,7 @@ vi.mock('vue', async (importOriginal) => {
   }
 })
 
+const ownerDocument = { activeElement: null as HostNode | null }
 class HostNode {
   props: Record<string, unknown> = {}
   children: HostNode[] = []
@@ -46,8 +47,13 @@ class HostNode {
     return { left: 8, top: 43, right: 228, bottom: 163, width: 220, height: 120 }
   }
   scrollIntoView() {}
-  ownerDocument = { activeElement: null }
-  focus() {}
+  ownerDocument = ownerDocument
+  focus() {
+    ownerDocument.activeElement = this
+  }
+  contains(node: HostNode): boolean {
+    return toRaw(this) === toRaw(node) || this.children.some((child) => child.contains(node))
+  }
 }
 const body = new HostNode('body')
 const renderer = createRenderer<HostNode, HostNode>({
@@ -92,15 +98,16 @@ afterEach(() => {
   unmount?.()
   unmount = undefined
   body.children = []
+  ownerDocument.activeElement = null
   mocks.handlers.clear()
   vi.unstubAllGlobals()
 })
 
 describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kind) => {
-  const mount = async () => {
+  const mount = async (width = 1260) => {
     vi.stubGlobal('HTMLElement', HostNode)
     vi.stubGlobal('window', {
-      innerWidth: 1260,
+      innerWidth: width,
       innerHeight: 650,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn()
@@ -177,6 +184,46 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
     expect(find(body, 'menuButtonOver')).toEqual([child])
     expect(find(root, 'menu')[0].props['aria-activedescendant']).toBe(child.props.id)
     expect(parent.props['aria-owns']).toBe(find(body, 'submenu')[0].props.id)
+  })
+
+  it('moves keyboard focus into a stacked submenu and returns it to the visible root', async () => {
+    const root = await mount(420)
+    const main = find(root, 'menu')[0]
+    mocks.handlers.get('down')?.()
+    mocks.handlers.get('right')?.()
+    await nextTick()
+    await nextTick()
+    await nextTick()
+    const childMenu = find(body, 'submenu')[0]
+    expect(toRaw(ownerDocument.activeElement) === childMenu).toBe(true)
+    expect(childMenu.props['aria-activedescendant']).toBe(find(body, 'submenuButton')[0].props.id)
+
+    mocks.handlers.get('left')?.()
+    await nextTick()
+    expect(toRaw(ownerDocument.activeElement) === main).toBe(true)
+    expect(find(body, 'submenu')).toHaveLength(0)
+  })
+
+  it('closes a submenu when its parent scrolls out of the menu viewport', async () => {
+    const root = await mount()
+    const main = find(root, 'menu')[0]
+    const parent = find(root, 'menuButton')[0]
+    const hover = parent.props.onMouseover as (event: { stopPropagation: () => void }) => void
+    hover({ stopPropagation() {} })
+    await nextTick()
+    expect(find(body, 'submenu')).toHaveLength(1)
+
+    parent.getBoundingClientRect = () => ({
+      left: 8,
+      top: 10,
+      right: 228,
+      bottom: 39,
+      width: 220,
+      height: 29
+    })
+    await (main.props.onScrollPassive as () => Promise<void>)()
+    await nextTick()
+    expect(find(body, 'submenu')).toHaveLength(0)
   })
 
   it('advances into children, skips disabled items and reverses with W/S', async () => {
