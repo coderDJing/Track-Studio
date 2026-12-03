@@ -61,10 +61,14 @@ describe('sequential BPM model worker', () => {
     child.stdout.write(
       JSON.stringify({ requestId: 1, type: 'progress', stage: 'rendering', percent: 50 }) + '\n'
     )
+    child.stdout.write(
+      JSON.stringify({ requestId: 1, type: 'progress', stage: 'refining', percent: 81 }) + '\n'
+    )
     await expect(worker.run([], undefined, vi.fn())).rejects.toThrow('BPM_FIX_BUSY')
     respond('result', { good: true })
     await expect(result).resolves.toEqual({ good: true })
     expect(progress).toHaveBeenCalledWith('rendering', 50)
+    expect(progress).toHaveBeenCalledWith('refining', 81)
     await worker.close()
   })
 

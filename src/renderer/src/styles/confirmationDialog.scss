@@ -18,7 +18,6 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
   max-width: 100%;
   height: auto;
   min-height: 29px;
@@ -37,12 +36,6 @@
 .button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-kbd {
-  font: inherit;
-  font-size: 11px;
-  opacity: 0.8;
 }
 
 .button--danger {

@@ -53,7 +53,7 @@ def fix(args, models=None):
     from bpm_fix_grid import analyze_grid, plan_correction, verify_grid, verification_diagnostics
     from bpm_fix_rubberband import render_r3
     from bpm_fix_detection import detect_verification_beats
-    from bpm_fix_transients import refine_time_map
+    from bpm_fix_transients import RETRY_MAP_TOLERANCE_SEC, refine_time_map
     from bpm_fix_verification import audio_features, verify_audio
 
     source, output = (Path(p).resolve() for p in (args.input, args.output))
@@ -88,7 +88,7 @@ def fix(args, models=None):
             raw, downbeats = detect(audio, sr)
             mono = np.mean(audio, axis=1, dtype=np.float32)
             analysis = analyze_grid(raw, downbeats, len(audio) / sr, mono, sr)
-            emit({"type": "progress", "stage": "crosschecking", "percent": 65})
+            emit({"type": "progress", "stage": "crosschecking", "percent": 65 if args.mode == "analyze" else 25})
             checked = cross_check(raw, mono, sr)
             analysis = merge_cross_check(analysis, checked)
             indices = analysis["indices"]
@@ -115,86 +115,111 @@ def fix(args, models=None):
                 analysis[key] = np.asarray(analysis[key])
         if analysis["confidence"] < 0.5 and not args.allow_low_confidence and not args.automatic:
             raise ValueError("BPM_FIX_LOW_CONFIDENCE")
-        plan = plan_correction(analysis, len(audio), sr, args.target_bpm, args.tempo_factor)
+        base_plan = plan_correction(analysis, len(audio), sr, args.target_bpm, args.tempo_factor)
         emit({"type": "progress", "stage": "planning", "percent": 35,
-              "sourceBpm": round(analysis["bpm"], 4), "targetBpm": plan["targetBpm"]})
-        plan = refine_time_map(plan, audio, sr)
-        last_progress = [-1]
-
-        def render_progress(value):
-            percent = int(36 + value * 38)
-            if percent != last_progress[0]:
-                emit({"type": "progress", "stage": "rendering", "percent": percent})
-                last_progress[0] = percent
-
-        rendered = render_r3(audio, sr, plan, args.rubberband, render_progress)
-        peak = float(np.max(np.abs(rendered)))
-        gain = min(1.0, 0.999 / max(peak, 1e-9))
-        rendered *= gain
-        pcm = workdir / "rendered.f32"
-        rendered.astype("<f4", copy=False).tofile(pcm)
-        del rendered
+              "sourceBpm": round(analysis["bpm"], 4), "targetBpm": base_plan["targetBpm"]})
         candidate = workdir / ("fixed" + output.suffix.lower())
-        emit({"type": "progress", "stage": "encoding", "percent": 76})
-        encode_audio(pcm, source, candidate, sr, audio.shape[1], plan["targetBpm"], args.ffmpeg, args.ffprobe)
-        emit({"type": "progress", "stage": "verifying", "percent": 80})
-        actual, output_sr = decode_audio(candidate, workdir, args.ffmpeg, args.ffprobe, "verify")
-        checked_beats, raw_checked_count = detect_verification_beats(
-            predictor, np.mean(actual, axis=1, dtype=np.float32), output_sr,
-            cpu_spect, plan["targetBpm"], args.tempo_factor)
-        suppressed_count = raw_checked_count - len(checked_beats)
-        if args.tempo_factor == 0.5:
-            checked_beats = checked_beats[::2]
-        verification = None
-        beat_verification = None
-        try:
+        source_features = audio_features(audio, sr)
+
+        def render_and_verify(plan, *, retry=False):
+            render_stage, start, span = ("refining", 82, 8) if retry else ("rendering", 36, 38)
+            last_progress = -1
+
+            def render_progress(value):
+                nonlocal last_progress
+                percent = int(start + value * span)
+                if percent != last_progress:
+                    emit({"type": "progress", "stage": render_stage, "percent": percent})
+                    last_progress = percent
+
+            rendered = render_r3(audio, sr, plan, args.rubberband, render_progress)
+            peak = float(np.max(np.abs(rendered)))
+            gain = min(1.0, 0.999 / max(peak, 1e-9))
+            rendered *= gain
+            pcm = workdir / "rendered.f32"
+            rendered.astype("<f4", copy=False).tofile(pcm)
+            del rendered
+            emit({"type": "progress", "stage": "encoding", "percent": 91 if retry else 76})
+            encode_audio(pcm, source, candidate, sr, audio.shape[1], plan["targetBpm"], args.ffmpeg, args.ffprobe)
+            emit({"type": "progress", "stage": "verifying", "percent": 94 if retry else 80})
+            actual, output_sr = decode_audio(candidate, workdir, args.ffmpeg, args.ffprobe, "verify")
+            checked_beats, raw_checked_count = detect_verification_beats(
+                predictor, np.mean(actual, axis=1, dtype=np.float32), output_sr,
+                cpu_spect, plan["targetBpm"], args.tempo_factor)
+            suppressed_count = raw_checked_count - len(checked_beats)
+            if args.tempo_factor == 0.5:
+                checked_beats = checked_beats[::2]
+            details = None
+            verification = None
+            beat_verification = None
             try:
-                beat_verification = verify_grid(checked_beats, plan["targetBpm"], plan["gridOffsetSec"])
-            except ValueError:
-                # Too few model detections is diagnostic. The independent
-                # source-to-output audio match still measures the actual render.
-                pass
-            verification = verify_audio(audio_features(audio, sr), audio_features(actual, output_sr),
-                                        analysis, plan, sr, args.tempo_factor)
-        finally:
-            if args.diagnostics:
-                details = verification_diagnostics(
-                    checked_beats, plan["targetBpm"], plan["gridOffsetSec"], beat_verification)
-                details.update({"beatRedetection": beat_verification,
-                                "passed": bool(verification and verification["passed"]),
-                                "metrics": verification,
-                                "reasons": verification["reasons"] if verification else ["verification_error"]})
-                details["redetectionThresholds"] = details.pop("thresholds")
-                details["verificationMethod"] = "source-output-audio-match"
-                planned_beats = np.interp(analysis["beats"] * sr, plan["from"], plan["to"]) / sr
-                planned_grid = (plan["gridOffsetSec"] +
-                                (analysis["indices"] - analysis["indices"][0]) *
-                                60.0 / plan["targetBpm"] * args.tempo_factor)
-                planned_errors = (planned_beats - planned_grid) * 1000
-                details.update({
-                    "sourceBpm": float(analysis["bpm"] * args.tempo_factor),
-                    "targetBpm": plan["targetBpm"], "requestedTargetBpm": args.target_bpm,
-                    "tempoFactor": args.tempo_factor, "confidence": analysis["confidence"],
-                    "gridOffsetSec": plan["gridOffsetSec"], "anchorCount": len(plan["from"]),
-                    "anchorsBeforeRefinement": plan["anchorsBeforeRefinement"],
-                    "transientAlignedAnchors": plan["transientAlignedAnchors"],
-                    "timeMapDeviationMs": plan["timeMapDeviationMs"],
-                    "sourceBeatCount": len(analysis["beats"]), "rawOutputBeatCount": raw_checked_count,
-                    "suppressedCompetingBeats": suppressed_count,
-                    "plannedDetectedBeatRmsMs": float(np.sqrt(np.mean(planned_errors ** 2))),
-                    "plannedDetectedBeatMaxErrorMs": float(np.max(np.abs(planned_errors))),
-                    "inputSampleRate": sr, "outputSampleRate": output_sr,
-                    "inputDurationSec": len(audio) / sr, "outputDurationSec": len(actual) / output_sr,
-                    "outputFormat": output.suffix.lower(),
-                })
-                emit({"type": "diagnostic", "event": "verification", "details": details})
+                try:
+                    beat_verification = verify_grid(checked_beats, plan["targetBpm"], plan["gridOffsetSec"])
+                except ValueError:
+                    # Too few model detections is diagnostic. The independent
+                    # source-to-output audio match still measures the actual render.
+                    pass
+                verification = verify_audio(source_features, audio_features(actual, output_sr),
+                                            analysis, plan, sr, args.tempo_factor)
+            finally:
+                if args.diagnostics:
+                    details = verification_diagnostics(
+                        checked_beats, plan["targetBpm"], plan["gridOffsetSec"], beat_verification)
+                    details.update({"beatRedetection": beat_verification,
+                                    "passed": bool(verification and verification["passed"]),
+                                    "metrics": verification,
+                                    "reasons": verification["reasons"] if verification else ["verification_error"]})
+                    details["redetectionThresholds"] = details.pop("thresholds")
+                    details["verificationMethod"] = "source-output-audio-match"
+                    planned_beats = np.interp(analysis["beats"] * sr, plan["from"], plan["to"]) / sr
+                    planned_grid = (plan["gridOffsetSec"] +
+                                    (analysis["indices"] - analysis["indices"][0]) *
+                                    60.0 / plan["targetBpm"] * args.tempo_factor)
+                    planned_errors = (planned_beats - planned_grid) * 1000
+                    details.update({
+                        "sourceBpm": float(analysis["bpm"] * args.tempo_factor),
+                        "targetBpm": plan["targetBpm"], "requestedTargetBpm": args.target_bpm,
+                        "tempoFactor": args.tempo_factor, "confidence": analysis["confidence"],
+                        "gridOffsetSec": plan["gridOffsetSec"], "anchorCount": len(plan["from"]),
+                        "anchorsBeforeRefinement": plan["anchorsBeforeRefinement"],
+                        "transientAlignedAnchors": plan["transientAlignedAnchors"],
+                        "timeMapDeviationMs": plan["timeMapDeviationMs"],
+                        "sourceBeatCount": len(analysis["beats"]), "rawOutputBeatCount": raw_checked_count,
+                        "suppressedCompetingBeats": suppressed_count,
+                        "plannedDetectedBeatRmsMs": float(np.sqrt(np.mean(planned_errors ** 2))),
+                        "plannedDetectedBeatMaxErrorMs": float(np.max(np.abs(planned_errors))),
+                        "inputSampleRate": sr, "outputSampleRate": output_sr,
+                        "inputDurationSec": len(audio) / sr, "outputDurationSec": len(actual) / output_sr,
+                        "outputFormat": output.suffix.lower(),
+                    })
+                    if verification is None:
+                        emit({"type": "diagnostic", "event": "verification", "details": details})
+            return gain, len(actual) / output_sr, verification, details
+
+        plan = refine_time_map(base_plan, audio, sr)
+        gain, output_duration, verification, details = render_and_verify(plan)
+        if not verification["passed"] and verification["reasons"] == ["grid_rms"]:
+            refined = refine_time_map(base_plan, audio, sr, tolerance_sec=RETRY_MAP_TOLERANCE_SEC)
+            if not all(np.array_equal(refined[key], plan[key]) for key in ("from", "to")):
+                emit({"type": "progress", "stage": "refining", "percent": 81})
+                initial_rms = verification["gridRmsMs"]
+                candidate.unlink()
+                plan = refined
+                gain, output_duration, verification, details = render_and_verify(plan, retry=True)
+                if details is not None:
+                    details["initialGridRmsMs"] = initial_rms
+        if details is not None:
+            emit({"type": "diagnostic", "event": "verification", "details": details})
+        if not verification["passed"]:
+            raise ValueError("BPM_FIX_VERIFICATION_FAILED: " + json.dumps({
+                "reasons": verification["reasons"], "metrics": verification}))
         # Retain diagnostic evidence in the result, but never report a failed
         # grid verification as a successful correction.
         result = {
             "sourceBpm": round(analysis["bpm"] * args.tempo_factor, 4), "targetBpm": plan["targetBpm"],
             "confidence": round(analysis["confidence"], 4), "renderer": "rubberband-r3",
             "sampleRate": sr, "channels": int(audio.shape[1]), "bitDepth": 24,
-            "durationInSec": len(audio) / sr, "durationOutSec": len(actual) / output_sr,
+            "durationInSec": len(audio) / sr, "durationOutSec": output_duration,
             "gridOffsetSec": plan["gridOffsetSec"], "anchors": len(plan["from"]),
             "ignoredDetections": analysis["ignored"], "filledBeats": analysis["filled"],
             "noticeableSegments": plan["noticeableSegments"], "peakGain": gain,
@@ -206,9 +231,6 @@ def fix(args, models=None):
             "from": plan["from"].tolist(), "to": plan["to"].tolist(), "sampleRate": sr,
             "downbeatBeatOffset": int(round(-analysis["indices"][first_downbeat] * args.tempo_factor)) % 4,
         }
-        if not verification["passed"]:
-            raise ValueError("BPM_FIX_VERIFICATION_FAILED: " + json.dumps({
-                "reasons": verification["reasons"], "metrics": verification}))
         emit({"type": "progress", "stage": "saving", "percent": 96})
         # Electron gives us private staging paths. The main process rechecks
         # source identity and publishes to a new destination without overwrite.

@@ -235,6 +235,14 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
   background-color: var(--bg);
 }
 
+.dialog-footer .button:has(> kbd),
+.library-setup-actions .button:has(> kbd) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  column-gap: 9px;
+}
+
 .dialog-footer kbd,
 .library-setup-actions kbd {
   font: inherit;

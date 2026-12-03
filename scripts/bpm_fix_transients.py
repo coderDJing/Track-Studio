@@ -8,6 +8,7 @@ Both forward and inverse map deviation are bounded over every linear segment.
 import numpy as np
 
 MAP_TOLERANCE_SEC = 0.005
+RETRY_MAP_TOLERANCE_SEC = 0.002
 TRANSIENT_SEARCH_SEC = 0.050
 
 
@@ -83,7 +84,7 @@ def _map_error(source, target, reference_source, reference_target):
     return max(float(forward), float(inverse))
 
 
-def align_time_map(plan, sr, transients):
+def align_time_map(plan, sr, transients, *, tolerance_sec=MAP_TOLERANCE_SEC):
     source = np.asarray(plan["from"], dtype=float)
     target = np.asarray(plan["to"], dtype=float)
     attacks = np.asarray(transients, dtype=float)
@@ -101,7 +102,7 @@ def align_time_map(plan, sr, transients):
     source, target = source.astype(np.int64), target.astype(np.int64)
     attacks = attacks[(attacks >= 0) & (attacks <= source[-1] / sr)]
     attacks = np.unique(np.rint(attacks * sr).astype(np.int64))
-    tolerance = sr * MAP_TOLERANCE_SEC
+    tolerance = sr * tolerance_sec
     # Retain the lead-in and tail joins as well as exact file endpoints.
     retained = {0, 1, len(source) - 2, len(source) - 1}
     edges = sorted(retained)
@@ -155,5 +156,5 @@ def align_time_map(plan, sr, transients):
     }
 
 
-def refine_time_map(plan, samples, sr):
-    return align_time_map(plan, sr, transient_times(samples, sr))
+def refine_time_map(plan, samples, sr, *, tolerance_sec=MAP_TOLERANCE_SEC):
+    return align_time_map(plan, sr, transient_times(samples, sr), tolerance_sec=tolerance_sec)

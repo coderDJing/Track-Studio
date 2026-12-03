@@ -14,6 +14,7 @@ const stages = new Set([
   'rendering',
   'encoding',
   'verifying',
+  'refining',
   'saving'
 ])
 type Request = {

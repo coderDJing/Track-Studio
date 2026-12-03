@@ -654,12 +654,6 @@ onUnmounted(() => {
 .dialog-footer {
   align-items: center;
 
-  kbd {
-    margin-inline-start: 4px;
-    font: inherit;
-    font-size: 11px;
-  }
-
   .button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;

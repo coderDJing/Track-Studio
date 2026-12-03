@@ -56,11 +56,19 @@ const tableScrollbarOptions = {
 const busy = computed(
   () => snapshot.value?.status === 'analyzing' || snapshot.value?.status === 'repairing'
 )
-const editable = computed(() => snapshot.value?.status === 'ready' && !submitting.value)
-const canConfigure = computed(
-  () => ['pending', 'ready'].includes(snapshot.value?.status || '') && !submitting.value
+const canStart = computed(
+  () => snapshot.value?.status === 'pending' || snapshot.value?.status === 'ready'
 )
-const canMinimize = computed(() => busy.value || snapshot.value?.status === 'ready')
+const starting = computed(() => submitting.value && canStart.value)
+const statusKey = computed(() => {
+  if (starting.value) return snapshot.value?.status === 'pending' ? 'checkingRuntime' : 'starting'
+  return snapshot.value?.stage
+})
+const editable = computed(() => snapshot.value?.status === 'ready' && !submitting.value)
+const canConfigure = computed(() => canStart.value && !submitting.value)
+const canMinimize = computed(
+  () => busy.value || (snapshot.value?.status === 'ready' && !starting.value)
+)
 const focused = computed(
   () =>
     snapshot.value?.tracks.find((track) => track.id === focusedId.value) ||
@@ -107,6 +115,7 @@ const selectReliable = (checked: boolean) => {
   }
 }
 const start = async () => {
+  if (!canConfigure.value) return
   submitting.value = true
   error.value = ''
   try {
@@ -127,7 +136,10 @@ const cancel = async () => {
     cancelling.value = false
   }
 }
-const close = () => closeWithAnimation(() => (busy.value ? emit('minimize') : emit('close')))
+const close = () => {
+  if (starting.value) return
+  closeWithAnimation(() => (busy.value ? emit('minimize') : emit('close')))
+}
 const minimize = () => closeWithAnimation(() => emit('minimize'))
 const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-folder', path)
 onMounted(() => {
@@ -159,7 +171,7 @@ onUnmounted(() => {
         <div class="bpm-body">
           <div class="task-card">
             <div class="task-status" role="status">
-              <strong>{{ t(`bpmFix.${snapshot.stage}`) }}</strong>
+              <strong>{{ t(`bpmFix.${statusKey}`) }}</strong>
               <span v-if="busy"
                 >{{ snapshot.current }} / {{ snapshot.tracks.length }} ·
                 {{
@@ -170,8 +182,9 @@ onUnmounted(() => {
                 t('bpmFix.counts', { complete, failed, total: snapshot.tracks.length })
               }}</span>
             </div>
-            <div v-if="busy" class="bpm-progress">
-              <div :style="{ width: `${snapshot.percent}%` }" />
+            <div v-if="starting || busy" class="bpm-progress" aria-hidden="true">
+              <div v-if="starting" class="bpm-progress-indeterminate" />
+              <div v-else :style="{ width: `${snapshot.percent}%` }" />
             </div>
           </div>
           <div v-if="snapshot.status === 'pending'" class="analysis-options">
@@ -418,14 +431,16 @@ onUnmounted(() => {
       </OverlayScrollbarsComponent>
       <div v-if="snapshot" class="dialog-footer bpm-footer">
         <button
-          v-if="snapshot.status === 'pending' || snapshot.status === 'ready'"
+          v-if="canStart"
           class="button button-primary"
           :disabled="(snapshot.status === 'ready' && !selected) || submitting"
           @click="start"
         >
-          {{
-            t(snapshot.status === 'pending' && advanced ? 'bpmFix.startAnalysis' : 'bpmFix.start')
-          }}
+          <template v-if="starting">{{ t('bpmFix.starting') }}</template>
+          <template v-else-if="snapshot.status === 'pending' && advanced">
+            {{ t('bpmFix.startAnalysis') }}
+          </template>
+          <template v-else>{{ t('bpmFix.start') }}</template>
         </button>
         <button v-if="busy" class="button" :disabled="cancelling" @click="cancel">
           {{ t(cancelling ? 'bpmFix.cancelling' : 'bpmFix.cancel') }}
@@ -434,7 +449,8 @@ onUnmounted(() => {
           {{ t('bpmFix.minimize') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
         <button v-if="!busy" class="button" :disabled="submitting" @click="close">
-          {{ t('bpmFix.close') }}<kbd v-if="!canMinimize" aria-hidden="true">Esc</kbd>
+          {{ t('bpmFix.close') }}
+          <kbd v-if="!canMinimize" aria-hidden="true">Esc</kbd>
         </button>
       </div>
     </div>
@@ -527,6 +543,23 @@ onUnmounted(() => {
   height: 100%;
   background: var(--accent);
   transition: width 0.2s;
+}
+.bpm-progress-indeterminate {
+  width: 35%;
+  animation: bpm-fix-starting 1.2s ease-in-out infinite alternate;
+}
+@keyframes bpm-fix-starting {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(185%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bpm-progress-indeterminate {
+    animation: none;
+  }
 }
 .track-table {
   flex: none;
