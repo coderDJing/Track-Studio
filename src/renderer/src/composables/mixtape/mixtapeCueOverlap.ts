@@ -21,6 +21,7 @@ export type MixtapeCueOverlapRow = {
   error: 'duration' | 'grid' | 'cueOrder' | 'negativeStart' | null
 }
 export type MixtapeCueOverlapPlan = {
+  trackCount: number
   rows: MixtapeCueOverlapRow[]
   valid: boolean
   missingStartCount: number
@@ -170,6 +171,7 @@ export const buildMixtapeCueOverlapPlan = (params: {
     Math.max(1, ...rows.map((row) => row.startSec + row.durationSec)).toFixed(4)
   )
   return {
+    trackCount: params.tracks.length,
     rows,
     valid: settingsValid && rows.length >= 2 && rows.every((row) => !row.error),
     missingStartCount: rows.filter((row) => row.missingStart).length,

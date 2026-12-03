@@ -333,6 +333,7 @@ onBeforeUnmount(() => {
                       ? t('mixtape.loopEditHint')
                       : undefined
                 "
+                :aria-pressed="selectedMixParam === item.id"
                 @click="selectedMixParam = item.id"
               >
                 {{ t(item.labelKey) }}
@@ -452,6 +453,7 @@ onBeforeUnmount(() => {
                   ? t('mixtape.followPlayheadActionHintDisable')
                   : t('mixtape.followPlayheadActionHintEnable')
               "
+              :aria-pressed="followPlayheadEnabled"
               @click="handleToggleFollowPlayhead"
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -486,6 +488,7 @@ onBeforeUnmount(() => {
               class="button mixtape-param-bar__action-btn"
               :class="{ 'is-active': isSegmentSelectionActive }"
               type="button"
+              :aria-pressed="isSegmentSelectionActive"
               @click="handleToggleSegmentSelectionMode"
             >
               {{ t(isVolumeParamMode ? 'mixtape.segmentMuteAction' : 'mixtape.stemSegmentAction') }}

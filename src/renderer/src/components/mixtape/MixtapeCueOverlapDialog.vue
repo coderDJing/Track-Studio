@@ -22,6 +22,7 @@ import {
 
 const props = defineProps<{
   initialBpm: number
+  isCurrentProject: () => boolean
   buildPlan: (settings: MixtapeCueOverlapSettings) => MixtapeCueOverlapPlan
   confirm: (settings: MixtapeCueOverlapSettings) => Promise<void>
 }>()
@@ -59,7 +60,7 @@ const settings = computed(() => ({
   endCue: endCue.value,
   bpm: Number(bpm.value)
 }))
-const plan = computed(() => props.buildPlan(settings.value))
+const plan = computed(() => (props.isCurrentProject() ? props.buildPlan(settings.value) : null))
 const startOptions = computed(() => [
   { label: t('playlist.setDurationTrackStart'), value: 'start' },
   ...Array.from({ length: 8 }, (_, value) => ({
@@ -80,7 +81,7 @@ const cancel = () => {
   if (!busy.value) closeWithAnimation(() => emit('close'))
 }
 const apply = async () => {
-  if (busy.value || !plan.value.valid) return
+  if (busy.value || !plan.value?.valid) return
   busy.value = true
   error.value = ''
   try {
@@ -148,7 +149,7 @@ onUnmounted(() => {
                 :options="startOptions"
                 :aria-label="t('playlist.setDurationStartCue')"
                 width="100%"
-                :disabled="busy"
+                :disabled="busy || !plan"
                 :show-bubble="false"
               />
             </label>
@@ -159,7 +160,7 @@ onUnmounted(() => {
                 :options="endOptions"
                 :aria-label="t('playlist.setDurationEndCue')"
                 width="100%"
-                :disabled="busy"
+                :disabled="busy || !plan"
                 :show-bubble="false"
               />
             </label>
@@ -171,7 +172,7 @@ onUnmounted(() => {
                 min="1.01"
                 max="999"
                 step="0.01"
-                :disabled="busy"
+                :disabled="busy || !plan"
                 :aria-label="t('mixtape.cueOverlapBpm')"
               />
             </label>
@@ -180,89 +181,96 @@ onUnmounted(() => {
             <p>{{ t('mixtape.cueOverlapBoundaryNotice') }}</p>
             <p>{{ t('mixtape.cueOverlapTempoNotice') }}</p>
           </div>
-          <h3 class="cue-overlap-dialog__section-title">{{ t('mixtape.cueOverlapPreview') }}</h3>
-          <div class="cue-overlap-dialog__summary">
-            <strong>{{
-              t('mixtape.cueOverlapDuration', {
-                duration: formatCueOverlapTime(plan.snapshot.bpmEnvelopeDurationSec)
-              })
-            }}</strong>
-            <span>{{ t('playlist.setDurationTrackCount', { count: plan.rows.length }) }}</span>
-            <span v-if="plan.missingStartCount">{{
-              t('mixtape.cueOverlapStartFallback', { count: plan.missingStartCount })
-            }}</span>
-            <span v-if="plan.missingEndCount">{{
-              t('mixtape.cueOverlapEndFallback', { count: plan.missingEndCount })
-            }}</span>
-          </div>
-          <p class="cue-overlap-dialog__preview-hint">{{ t('mixtape.cueOverlapPreviewHint') }}</p>
-          <OverlayScrollbarsComponent
-            class="cue-overlap-dialog__table-wrap"
-            :options="tableScrollbarOptions"
-            element="div"
-          >
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>{{ t('mixtape.cueOverlapTrack') }}</th>
-                  <th>{{ t('mixtape.cueOverlapPosition') }}</th>
-                  <th>{{ t('mixtape.cueOverlapStartPoint') }}</th>
-                  <th>{{ t('mixtape.cueOverlapEndPoint') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="(row, index) in plan.rows"
-                  :key="row.id"
-                  :class="{ 'has-error': row.error }"
-                >
-                  <td>{{ index + 1 }}</td>
-                  <td>
-                    <bubbleBoxTrigger
-                      tag="span"
-                      :title="row.title"
-                      class="cue-overlap-dialog__track"
-                      >{{ row.title }}</bubbleBoxTrigger
-                    >
-                    <span v-if="row.error" class="cue-overlap-dialog__error">{{
-                      t(`mixtape.cueOverlapError_${row.error}`)
-                    }}</span>
-                  </td>
-                  <td>{{ row.error ? '—' : formatCueOverlapPointTime(row.startSec) }}</td>
-                  <td>
-                    {{ row.error ? '—' : formatCueOverlapPointTime(row.inSec) }}
-                    <span
-                      v-if="!row.error && (row.missingStart || startCue === 'start')"
-                      class="cue-overlap-dialog__boundary"
-                      >{{ t('mixtape.cueOverlapUsesStart') }}</span
-                    >
-                  </td>
-                  <td>
-                    {{ row.error ? '—' : formatCueOverlapPointTime(row.outSec) }}
-                    <span
-                      v-if="!row.error && (row.missingEnd || endCue === 'end')"
-                      class="cue-overlap-dialog__boundary"
-                      >{{ t('mixtape.cueOverlapUsesEnd') }}</span
-                    >
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </OverlayScrollbarsComponent>
-          <p
-            v-if="!plan.valid && !plan.rows.some((row) => row.error)"
-            class="cue-overlap-dialog__error"
-          >
-            {{ t('mixtape.cueOverlapInvalid') }}
+          <template v-if="plan">
+            <h3 class="cue-overlap-dialog__section-title">{{ t('mixtape.cueOverlapPreview') }}</h3>
+            <div class="cue-overlap-dialog__summary">
+              <strong>{{
+                t('mixtape.cueOverlapDuration', {
+                  duration: plan.valid
+                    ? formatCueOverlapTime(plan.snapshot.bpmEnvelopeDurationSec)
+                    : '—'
+                })
+              }}</strong>
+              <span>{{ t('playlist.setDurationTrackCount', { count: plan.trackCount }) }}</span>
+              <span v-if="plan.missingStartCount">{{
+                t('mixtape.cueOverlapStartFallback', { count: plan.missingStartCount })
+              }}</span>
+              <span v-if="plan.missingEndCount">{{
+                t('mixtape.cueOverlapEndFallback', { count: plan.missingEndCount })
+              }}</span>
+            </div>
+            <p class="cue-overlap-dialog__preview-hint">{{ t('mixtape.cueOverlapPreviewHint') }}</p>
+            <OverlayScrollbarsComponent
+              class="cue-overlap-dialog__table-wrap"
+              :options="tableScrollbarOptions"
+              element="div"
+            >
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>{{ t('mixtape.cueOverlapTrack') }}</th>
+                    <th>{{ t('mixtape.cueOverlapPosition') }}</th>
+                    <th>{{ t('mixtape.cueOverlapStartPoint') }}</th>
+                    <th>{{ t('mixtape.cueOverlapEndPoint') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(row, index) in plan.rows"
+                    :key="row.id"
+                    :class="{ 'has-error': row.error }"
+                  >
+                    <td>{{ index + 1 }}</td>
+                    <td>
+                      <bubbleBoxTrigger
+                        tag="span"
+                        :title="row.title"
+                        class="cue-overlap-dialog__track"
+                        >{{ row.title }}</bubbleBoxTrigger
+                      >
+                      <span v-if="row.error" class="cue-overlap-dialog__error">{{
+                        t(`mixtape.cueOverlapError_${row.error}`)
+                      }}</span>
+                    </td>
+                    <td>{{ row.error ? '—' : formatCueOverlapPointTime(row.startSec) }}</td>
+                    <td>
+                      {{ row.error ? '—' : formatCueOverlapPointTime(row.inSec) }}
+                      <span
+                        v-if="!row.error && (row.missingStart || startCue === 'start')"
+                        class="cue-overlap-dialog__boundary"
+                        >{{ t('mixtape.cueOverlapUsesStart') }}</span
+                      >
+                    </td>
+                    <td>
+                      {{ row.error ? '—' : formatCueOverlapPointTime(row.outSec) }}
+                      <span
+                        v-if="!row.error && (row.missingEnd || endCue === 'end')"
+                        class="cue-overlap-dialog__boundary"
+                        >{{ t('mixtape.cueOverlapUsesEnd') }}</span
+                      >
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </OverlayScrollbarsComponent>
+            <p
+              v-if="!plan.valid && !plan.rows.some((row) => row.error)"
+              class="cue-overlap-dialog__error"
+            >
+              {{ t('mixtape.cueOverlapInvalid') }}
+            </p>
+          </template>
+          <p v-else role="alert" class="cue-overlap-dialog__error">
+            {{ t('mixtape.cueOverlapChanged') }}
           </p>
-          <p v-if="error" role="alert" class="cue-overlap-dialog__error">{{ error }}</p>
+          <p v-if="plan && error" role="alert" class="cue-overlap-dialog__error">{{ error }}</p>
         </div>
       </OverlayScrollbarsComponent>
       <DialogActionFooter
         :action-label="t(busy ? 'mixtape.cueOverlapApplying' : 'mixtape.cueOverlapApply')"
         action-shortcut=""
-        :action-disabled="busy || !plan.valid"
+        :action-disabled="busy || !plan?.valid"
         :cancel-disabled="busy"
         @confirm="apply"
         @cancel="cancel"

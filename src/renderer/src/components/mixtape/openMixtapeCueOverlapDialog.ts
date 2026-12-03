@@ -8,6 +8,7 @@ import type {
 
 export const openMixtapeCueOverlapDialog = (options: {
   initialBpm: number
+  isCurrentProject: () => boolean
   buildPlan: (settings: MixtapeCueOverlapSettings) => MixtapeCueOverlapPlan
   confirm: (settings: MixtapeCueOverlapSettings) => Promise<void>
 }) =>

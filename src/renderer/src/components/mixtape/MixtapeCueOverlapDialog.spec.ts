@@ -73,13 +73,14 @@ const tracks: MixtapeTrack[] = Array.from({ length: 7 }, (_, index) => ({
           { slot: 1, sec: 190 }
         ]
 }))
-const render = async (theme: string) => {
+const render = async (theme: string, initialBpm = 128, isCurrentProject = true) => {
   const app = createSSRApp({
     render: () =>
       h('section', { class: `preview-theme ${theme}` }, [
         h('h3', theme),
         h(MixtapeCueOverlapDialog, {
-          initialBpm: 128,
+          initialBpm,
+          isCurrentProject: () => isCurrentProject,
           buildPlan: (settings) =>
             buildMixtapeCueOverlapPlan({ tracks, settings, resolveSourceDuration: () => 240 }),
           confirm: vi.fn(async () => {})
@@ -104,6 +105,26 @@ describe('manual cue overlap dialog', () => {
       expect(html).toContain('替换当前主 BPM 变化曲线')
       expect(html).toContain('1 首缺少结束 Cue，使用结尾附近拍线')
       expect(html).not.toMatch(/\stitle=/)
+    }
+  )
+
+  it.each(['theme-light', 'theme-dark'])(
+    'retains the track count while BPM is invalid in %s',
+    async (theme) => {
+      const html = await render(theme, 0)
+      expect(html).toContain('7 首')
+      expect(html).toContain('—')
+      expect(html).not.toContain('0:01')
+    }
+  )
+
+  it.each(['theme-light', 'theme-dark'])(
+    'hides the old preview and disables alignment after the project changes in %s',
+    async (theme) => {
+      const html = await render(theme, 128, false)
+      expect(html).toContain('role="alert"')
+      expect(html).toContain('disabled')
+      expect(html).not.toContain('<table')
     }
   )
 

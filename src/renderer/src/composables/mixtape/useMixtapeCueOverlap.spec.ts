@@ -29,7 +29,8 @@ beforeEach(() => {
     source: 'user',
     snapshot: {
       bpmEnvelope: [
-        { sec: 0, bpm: 100 },
+        { sec: 0, bpm: 100, source: 'auto' },
+        { sec: 85, bpm: 100, source: 'manual' },
         { sec: 300, bpm: 100 }
       ],
       bpmEnvelopeDurationSec: 300,
@@ -75,16 +76,17 @@ const setup = () => {
   const blocked = ref(false),
     pushUndo = vi.fn(),
     refresh = vi.fn()
+  const playlistId = ref('mix')
   const controller = useMixtapeCueOverlap({
     tracks,
-    playlistId: ref('mix'),
+    playlistId,
     isBlocked: () => blocked.value,
     resolveSourceDuration: () => 120,
     pushUndo,
     refresh
   })
   const dialog = () => vi.mocked(openMixtapeCueOverlapDialog).mock.calls.at(-1)?.[0]
-  return { controller, tracks, blocked, pushUndo, refresh, dialog }
+  return { controller, playlistId, tracks, blocked, pushUndo, refresh, dialog }
 }
 const settings = { startCue: 0, endCue: 1, bpm: 128 }
 
@@ -122,6 +124,30 @@ describe('manual Mixtape cue overlap workflow', () => {
     expect(invoke).toHaveBeenCalledTimes(2)
     expect(JSON.stringify(s.tracks.value)).toBe(before)
     expect(readMixtapeGlobalTempoSnapshot()).toEqual(tempo)
+  })
+
+  it('does not apply an open dialog to a newly selected project', async () => {
+    const s = setup()
+    await s.controller.open()
+    s.playlistId.value = 'another'
+    expect(s.dialog()?.isCurrentProject()).toBe(false)
+    s.playlistId.value = 'mix'
+    expect(s.dialog()?.isCurrentProject()).toBe(false)
+    await expect(s.dialog()?.confirm(settings)).rejects.toThrow('CHANGED')
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('keeps a completed save out of the view and undo stack after reopening the project', async () => {
+    const s = setup()
+    await s.controller.open()
+    invoke.mockImplementationOnce(async (_channel, request: MixtapeArrangementRequest) => {
+      s.playlistId.value = 'another'
+      s.playlistId.value = 'mix'
+      return { updated: request.entries.length, snapshot: request }
+    })
+    await s.dialog()?.confirm(settings)
+    expect(s.pushUndo).not.toHaveBeenCalled()
+    expect(s.refresh).not.toHaveBeenCalled()
   })
 
   it('keeps the previous state and undo stack if saving fails', async () => {
