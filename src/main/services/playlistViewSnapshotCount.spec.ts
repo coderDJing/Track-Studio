@@ -1,8 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { openPlaylistViewFast } from './playlistViewSnapshotService'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
+import {
+  beginPlaylistViewSnapshotMutationByRoot,
+  openPlaylistViewFast,
+  schedulePlaylistViewVerification
+} from './playlistViewSnapshotService'
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), scan: vi.fn() }))
-vi.mock('../window/mainWindow', () => ({ default: { instance: null } }))
+const mocks = vi.hoisted(() => ({
+  load: vi.fn(),
+  scan: vi.fn(),
+  loadMeta: vi.fn(),
+  findUuids: vi.fn(),
+  save: vi.fn(),
+  send: vi.fn()
+}))
+vi.mock('../window/mainWindow', () => ({
+  default: { instance: { isDestroyed: () => false, webContents: { send: mocks.send } } }
+}))
+vi.mock('./playlistScanPrepare', () => ({
+  listPlaylistAudioFilesWithStat: async () => ({ skipped: 0, files: [] })
+}))
 vi.mock('./songListScanWorker', () => ({
   onDeferredWaveformAvailability: vi.fn(),
   scanSongListOffMainThread: mocks.scan
@@ -10,10 +30,10 @@ vi.mock('./songListScanWorker', () => ({
 vi.mock('../libraryCacheDb/playlistViewSnapshot', () => ({
   loadPlaylistViewSnapshot: mocks.load,
   normalizeSnapshotListRoot: (value: string) => value.replace(/\\/g, '/').toLowerCase(),
-  loadPlaylistViewSnapshotMeta: vi.fn(),
-  findPlaylistViewSnapshotUuidsByRoot: vi.fn(),
+  loadPlaylistViewSnapshotMeta: mocks.loadMeta,
+  findPlaylistViewSnapshotUuidsByRoot: mocks.findUuids,
   listPlaylistViewSnapshotVerificationCandidates: vi.fn(),
-  savePlaylistViewSnapshot: vi.fn(),
+  savePlaylistViewSnapshot: mocks.save,
   touchPlaylistViewSnapshotIdentity: vi.fn(),
   touchPlaylistViewSnapshotVerified: vi.fn(),
   updatePlaylistViewSnapshotMissingWaveformFilePaths: vi.fn()
@@ -22,7 +42,7 @@ vi.mock('../libraryCacheDb/playlistViewSnapshot', () => ({
 const listRoot = 'E:/FRKB_database/library/FilterLibrary/AI歌曲'
 beforeEach(() => {
   vi.useFakeTimers()
-  mocks.scan.mockReset()
+  vi.resetAllMocks()
   mocks.load.mockReturnValue({
     items: Array.from({ length: 1001 }, (_, index) => ({ filePath: `${listRoot}/${index}.wav` })),
     itemCount: 1001,
@@ -32,6 +52,35 @@ beforeEach(() => {
     missingWaveformFilePaths: [],
     verifiedAtMs: 1
   })
+})
+
+it('refreshes reordered rows even when the disk identity matches a queued verification', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-track-order-snapshot-'))
+  const songListUUID = 'reordered-list'
+  const identityDigest = computePlaylistIdentityDigest([])
+  const previous = [{ filePath: path.join(root, 'song.mp3'), playlistTrackNumber: 1 }]
+  const items = [{ ...previous[0], playlistTrackNumber: 2 }]
+  try {
+    mocks.findUuids.mockReturnValue([songListUUID])
+    mocks.loadMeta.mockReturnValue({ verifiedAtMs: 1, identityDigest })
+    mocks.load.mockReturnValue({ items: previous, missingWaveformFilePaths: [] })
+    mocks.scan.mockResolvedValue({ scanData: items, identityDigest })
+    mocks.save.mockReturnValue(2)
+    schedulePlaylistViewVerification({ songListUUID, listRootAbs: root, delayMs: 0 })
+    const release = beginPlaylistViewSnapshotMutationByRoot(root)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mocks.scan).not.toHaveBeenCalled()
+    release()
+    await vi.runAllTimersAsync()
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1))
+    expect(mocks.scan).toHaveBeenCalledTimes(1)
+    expect(mocks.send).toHaveBeenCalledWith(
+      'playlist:view-refreshed',
+      expect.objectContaining({ songListUUID, items, reason: 'content-stale' })
+    )
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 afterEach(() => {
   vi.clearAllTimers()

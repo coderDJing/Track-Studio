@@ -17,7 +17,11 @@ const DIRECTORY_SCAN_CONCURRENCY = 8
  * 子目录并发展开（上限 DIRECTORY_SCAN_CONCURRENCY），但拼接时严格按目录项顺序回填，
  * 因此输出顺序与串行版本逐字一致——歌单序号初始化、封面扫描都依赖这个顺序。
  */
-export const collectFilesWithExtensions = async (dir: string, extensions: string[] = []) => {
+export const collectFilesWithExtensions = async (
+  dir: string,
+  extensions: string[] = [],
+  options: { failOnReadError?: boolean } = {}
+) => {
   const allowedExts = new Set(
     extensions.map((ext) => String(ext || '').toLowerCase()).filter(Boolean)
   )
@@ -46,7 +50,8 @@ export const collectFilesWithExtensions = async (dir: string, extensions: string
     await acquire()
     try {
       entries = await fs.readdir(current, { withFileTypes: true })
-    } catch {
+    } catch (error) {
+      if (options.failOnReadError) throw error
       return []
     } finally {
       release()
@@ -87,7 +92,8 @@ export const collectFilesWithExtensions = async (dir: string, extensions: string
       return allowedExts.has(path.extname(dir).toLowerCase()) ? [dir] : []
     }
     return await walk(dir)
-  } catch {
+  } catch (error) {
+    if (options.failOnReadError) throw error
     return []
   }
 }

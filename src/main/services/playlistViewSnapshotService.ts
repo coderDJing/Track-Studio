@@ -510,7 +510,16 @@ const findAffectedPlaylistRootsByPaths = (
 export function beginPlaylistViewSnapshotMutationByPaths(
   changedAbsPaths: Iterable<string>
 ): () => void {
-  const affected = findAffectedPlaylistRootsByPaths(changedAbsPaths)
+  return beginPlaylistViewSnapshotMutation(findAffectedPlaylistRootsByPaths(changedAbsPaths))
+}
+
+export function beginPlaylistViewSnapshotMutationByRoot(listRootAbs: string): () => void {
+  return beginPlaylistViewSnapshotMutation(
+    new Map(findPlaylistViewSnapshotUuidsByRoot(listRootAbs).map((uuid) => [uuid, listRootAbs]))
+  )
+}
+
+function beginPlaylistViewSnapshotMutation(affected: ReadonlyMap<string, string>): () => void {
   for (const songListUUID of affected.keys()) {
     bumpVerificationEpoch(songListUUID)
     activeMutationCounts.set(songListUUID, (activeMutationCounts.get(songListUUID) || 0) + 1)
@@ -533,7 +542,7 @@ export function beginPlaylistViewSnapshotMutationByPaths(
       schedulePlaylistViewVerification({
         songListUUID,
         listRootAbs: pending?.listRootAbs || listRootAbs,
-        reason: pending?.reason || 'content-stale',
+        reason: 'content-stale',
         delayMs: VERIFY_AFTER_WATCH_DELAY_MS
       })
     }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import type { SongCacheEntry } from '../libraryCacheDb/types'
 
 const mocks = vi.hoisted(() => ({
   findSongListRootByPath: vi.fn(),
@@ -14,7 +15,8 @@ vi.mock('../libraryTreeDb', () => ({
   findSongListRootByPath: mocks.findSongListRootByPath
 }))
 
-vi.mock('../nodeTaskUtils', () => ({
+vi.mock('../nodeTaskUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../nodeTaskUtils')>()),
   collectFilesWithExtensions: mocks.collectFilesWithExtensions
 }))
 
@@ -36,8 +38,12 @@ vi.mock('../store', () => ({
 }))
 
 const store = (await import('../store')).default
-const { compactSongListTrackNumbers, compactSongListTrackNumbersByFilePaths } =
-  await import('./playlistTrackNumbers')
+const {
+  appendSongListTrackNumbers,
+  compactSongListTrackNumbers,
+  compactSongListTrackNumbersByFilePaths,
+  setSongListTrackNumbersByOrder
+} = await import('./playlistTrackNumbers')
 
 const temporaryRoots: string[] = []
 
@@ -170,5 +176,139 @@ describe('compactSongListTrackNumbers 的落库顺序', () => {
 
     expect([...first].sort()).toEqual([...fileNames].sort())
     expect(second).toEqual(first)
+  })
+})
+
+describe('歌单序号写入', () => {
+  async function createPlaylist(names = ['a.mp3', 'b.mp3', 'c.mp3']) {
+    const listRoot = await createPlaylistDir(names)
+    const files = names.map((name) => path.join(listRoot, name))
+    mocks.collectFilesWithExtensions.mockResolvedValue(files)
+    return { listRoot, files }
+  }
+
+  it.each(['added', 'removed', 'duplicate'])(
+    '完整重排遇到过期曲目集合时拒绝写入 (%s)',
+    async (change) => {
+      const {
+        listRoot,
+        files: [a, b]
+      } = await createPlaylist()
+      const order =
+        change === 'added'
+          ? [b, a]
+          : change === 'removed'
+            ? [b, a, path.join(listRoot, 'removed.mp3')]
+            : [b, a, b]
+      await expect(
+        setSongListTrackNumbersByOrder({
+          listRoot,
+          orderedFilePaths: order,
+          requireCompletePlaylist: true
+        })
+      ).rejects.toThrow('歌单曲目已变化')
+      expect(mocks.replaceSongCache).not.toHaveBeenCalled()
+    }
+  )
+
+  it('点名排序仍支持把未指定的曲目留在后面', async () => {
+    const { listRoot, files } = await createPlaylist()
+    await expect(
+      setSongListTrackNumbersByOrder({ listRoot, orderedFilePaths: [files[2]] })
+    ).resolves.toEqual({ updated: true, total: 3 })
+    expect(capturedOrder()).toEqual(['c.mp3', 'a.mp3', 'b.mp3'])
+  })
+
+  it('保留已改文件的旧缓存签名，让下一次核对重新读标签', async () => {
+    const {
+      listRoot,
+      files: [a, b]
+    } = await createPlaylist()
+    const stat = await fs.stat(a)
+    const cached = {
+      size: stat.size + 5,
+      mtimeMs: stat.mtimeMs - 1000,
+      info: { filePath: a, title: '旧标题', playlistTrackNumber: 1 }
+    }
+    mocks.loadSongCache.mockResolvedValue(new Map([[a, cached]]))
+    await setSongListTrackNumbersByOrder({ listRoot, orderedFilePaths: [b, a] })
+    const entries = mocks.replaceSongCache.mock.calls[0][1] as Map<string, SongCacheEntry>
+    expect(entries.get(a)).toMatchObject({
+      size: cached.size,
+      mtimeMs: cached.mtimeMs,
+      info: { title: '旧标题', playlistTrackNumber: 2 }
+    })
+  })
+
+  it('目录或曲目无法核对时保留完整的原缓存', async () => {
+    const {
+      listRoot,
+      files: [a]
+    } = await createPlaylist()
+    await fs.unlink(a)
+    await expect(compactSongListTrackNumbers(listRoot)).rejects.toMatchObject({ code: 'ENOENT' })
+    await fs.rm(listRoot, { recursive: true })
+    await expect(compactSongListTrackNumbers(listRoot)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(mocks.replaceSongCache).not.toHaveBeenCalled()
+  })
+
+  it('缓存读取失败时不使用缺少元数据的条目覆盖原缓存', async () => {
+    const { listRoot, files } = await createPlaylist()
+    mocks.loadSongCache.mockResolvedValue(null)
+
+    await expect(
+      setSongListTrackNumbersByOrder({ listRoot, orderedFilePaths: [...files].reverse() })
+    ).resolves.toEqual({ updated: false, total: 0 })
+    expect(mocks.replaceSongCache).not.toHaveBeenCalled()
+  })
+
+  it('同歌单的追加等待较早的重排写完，再读取最新序号', async () => {
+    const {
+      listRoot,
+      files: [a, b, c]
+    } = await createPlaylist()
+    let data = new Map<string, SongCacheEntry>()
+    mocks.loadSongCache.mockImplementation(async () => data)
+    let resume!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    let started!: () => void
+    const firstWrite = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const diskStats = new Map(
+      await Promise.all(
+        [listRoot, a, b, c].map(async (file) => [file, await fs.stat(file)] as const)
+      )
+    )
+    const disk = vi
+      .spyOn(fs, 'stat')
+      .mockImplementation(async (file) => diskStats.get(String(file))!)
+    mocks.replaceSongCache
+      .mockImplementationOnce(async (_root, entries) => {
+        started()
+        await blocked
+        data = entries
+        return true
+      })
+      .mockResolvedValueOnce(true)
+    const reorder = setSongListTrackNumbersByOrder({
+      listRoot,
+      orderedFilePaths: [c, b, a],
+      requireCompletePlaylist: true
+    })
+    await firstWrite
+    const append = appendSongListTrackNumbers({ listRoot, appendedFilePaths: [a] })
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(mocks.loadSongCache).toHaveBeenCalledTimes(1)
+      expect(mocks.collectFilesWithExtensions).toHaveBeenCalledTimes(1)
+    } finally {
+      resume()
+      await Promise.all([reorder, append])
+      disk.mockRestore()
+    }
+    expect(capturedOrder()).toEqual(['c.mp3', 'b.mp3', 'a.mp3'])
   })
 })

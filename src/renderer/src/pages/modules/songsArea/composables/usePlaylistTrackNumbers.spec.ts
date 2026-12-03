@@ -11,7 +11,7 @@ vi.mock('@renderer/components/confirmDialog', () => ({ default: vi.fn() }))
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 vi.mock('@renderer/utils/libraryUtils', () => ({
   default: {
-    getLibraryTreeByUUID: () => ({ type: 'songList' }),
+    getLibraryTreeByUUID: (uuid: string) => ({ type: uuid === 'set' ? 'setList' : 'songList' }),
     findDirPathByUuid: (uuid: string) => `library/FilterLibrary/${uuid}`
   }
 }))
@@ -22,14 +22,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function setup() {
+function setup(uuid = 'first') {
   setActivePinia(createPinia())
   const runtime = useRuntimeStore()
   const pane = runtime.songsAreaPanels.panes.single
-  pane.songListUUID = 'first'
+  pane.songListUUID = uuid
   const rows = ['a', 'b', 'c'].map(
     (filePath, index) =>
-      ({ filePath, title: filePath, playlistTrackNumber: index + 1 }) as ISongInfo
+      ({
+        filePath,
+        title: filePath,
+        setItemId: uuid === 'set' ? `item-${index}` : undefined,
+        playlistTrackNumber: index + 1
+      }) as ISongInfo
   )
   const original = shallowRef(rows)
   pane.songInfoArr = rows
@@ -40,7 +45,7 @@ function setup() {
   vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
   const applyFiltersAndSorting = vi.fn()
   const compatibleKeyFilterActive = ref(false)
-  const lastAppliedSongListUUID = ref('first')
+  const lastAppliedSongListUUID = ref(uuid)
   const scope = effectScope()
   const model = scope.run(() =>
     usePlaylistTrackNumbers({
@@ -127,6 +132,21 @@ it('publishes successful edits for the playlist that was saved', async () => {
   expect(emit).toHaveBeenCalledWith('playlistContentChanged', { uuids: ['first'] })
   expect(emit).not.toHaveBeenCalledWith('songsArea/clipboardHint', expect.anything())
   expect(applyFiltersAndSorting).not.toHaveBeenCalled()
+})
+
+it('notifies other SET panes after saving a manually reordered SET', async () => {
+  const { model, pane, rows, invoke } = setup('set')
+  const emit = vi.spyOn(emitter, 'emit')
+  pane.songInfoArr = [...rows].reverse()
+  invoke.mockResolvedValue(true)
+
+  await model.handleRenumberTracksByVisibleOrder()
+
+  expect(invoke).toHaveBeenCalledWith('setList:reorder', {
+    playlistUuid: 'set',
+    orderedIds: ['item-2', 'item-1', 'item-0']
+  })
+  expect(emit).toHaveBeenCalledWith('setList/itemsChanged', { uuids: ['set'] })
 })
 
 it('merges confirmed numbering into the current metadata and reuses unchanged rows', async () => {

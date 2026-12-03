@@ -199,6 +199,7 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
       if (isCurrentPane()) applyTrackNumbers(numberMap)
       try {
         emitter.emit('playlistContentChanged', { uuids: [uuid] })
+        if (isSet) emitter.emit('setList/itemsChanged', { uuids: [uuid] })
         if (isCurrentPane()) {
           emitter.emit('songsArea/clipboardHint', {
             message: t('tracks.playlistTrackNumbersRenumberedHint', {

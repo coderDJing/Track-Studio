@@ -35,6 +35,7 @@ import {
 } from '../services/playlistBatchRename'
 import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import {
+  beginPlaylistViewSnapshotMutationByRoot,
   openPlaylistViewFast,
   savePlaylistViewSnapshotFromScan,
   verifyPlaylistViewTracks
@@ -370,10 +371,12 @@ export function registerPlaylistHandlers() {
         throw new Error('缺少排序后的曲目列表')
       }
       const resolvedPlaylist = resolveLibraryPath(songListPath)
+      const releaseSnapshot = beginPlaylistViewSnapshotMutationByRoot(resolvedPlaylist.absPath)
       const result = await setSongListTrackNumbersByOrder({
         listRoot: resolvedPlaylist.absPath,
-        orderedFilePaths
-      })
+        orderedFilePaths,
+        requireCompletePlaylist: true
+      }).finally(releaseSnapshot)
       if (!result.updated || result.total <= 0) {
         throw new Error('重排序号未写入，目标歌单可能不支持真实序号或没有可写入曲目')
       }
@@ -392,7 +395,10 @@ export function registerPlaylistHandlers() {
       const songListPath = String(payload?.songListPath || '').trim()
       if (songListPath) {
         const resolvedPlaylist = resolveLibraryPath(songListPath)
-        const result = await compactSongListTrackNumbers(resolvedPlaylist.absPath)
+        const releaseSnapshot = beginPlaylistViewSnapshotMutationByRoot(resolvedPlaylist.absPath)
+        const result = await compactSongListTrackNumbers(resolvedPlaylist.absPath).finally(
+          releaseSnapshot
+        )
         markGlobalSongSearchDirty('songList:compact-track-numbers', {
           songListUUID: findLibraryNodeByPath(resolvedPlaylist.mappedPath)?.uuid
         })

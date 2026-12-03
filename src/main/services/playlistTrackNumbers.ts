@@ -1,8 +1,9 @@
+import type { Stats } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import store from '../store'
 import { getCoreFsDirName } from '../coreLibraries'
-import { collectFilesWithExtensions } from '../nodeTaskUtils'
+import { collectFilesWithExtensions, runWithConcurrency } from '../nodeTaskUtils'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { findSongListRootByPath } from '../libraryTreeDb'
 import type { SongCacheEntry } from '../libraryCacheDb/types'
@@ -10,6 +11,7 @@ import type { ISongInfo } from '../../types/globals'
 import { buildLiteSongInfo, applyLiteDefaults } from './songInfoLite'
 
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+const pendingTrackNumberWrites = new Map<string, Promise<unknown>>()
 
 type PlaylistTrackNumberEnsureResult = {
   changed: boolean
@@ -132,19 +134,6 @@ export const sortSongsByPlaylistTrackNumber = (songs: ISongInfo[], listRoot: str
   })
 }
 
-const uniqueExistingFiles = async (listRoot: string) => {
-  const files = await collectFilesWithExtensions(listRoot, store.settingConfig.audioExt || [])
-  const normalizedByPath = new Map<string, string>()
-  for (const filePath of files) {
-    const resolved = path.resolve(filePath)
-    const key = normalizePath(resolved)
-    if (!normalizedByPath.has(key)) {
-      normalizedByPath.set(key, resolved)
-    }
-  }
-  return [...normalizedByPath.values()]
-}
-
 type PlaylistOrderKey = {
   filePath: string
   trackNumber: number | undefined
@@ -199,166 +188,127 @@ const resolveExistingOrder = (
     .sort(comparePlaylistOrderKey)
     .map((key) => key.filePath)
 
-const buildEntryForFile = async (
-  filePath: string,
-  entry: SongCacheEntry | undefined,
-  playlistTrackNumber: number
-): Promise<[string, SongCacheEntry] | null> => {
-  try {
-    const stat = await fs.stat(filePath)
-    const nextInfo = entry?.info
-      ? applyLiteDefaults({ ...entry.info }, filePath)
-      : buildLiteSongInfo(filePath)
-    nextInfo.filePath = filePath
-    nextInfo.playlistTrackNumber = playlistTrackNumber
-    return [
-      filePath,
-      {
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        info: nextInfo
-      }
-    ]
-  } catch {
-    return null
-  }
-}
-
 const toNormalizedCacheMap = (cacheMap: Map<string, SongCacheEntry>) =>
   new Map(
     [...cacheMap.entries()].map(([filePath, entry]) => [normalizePath(filePath), entry] as const)
   )
 
-/**
- * 写入真实序号。
- *
- * `preloadedCacheMap` 用于复用调用方刚加载过的歌单缓存：`loadSongCache` 是全量同步 SQLite 读 +
- * 逐行 JSON.parse，一次序号整理里重复读两遍会在主进程上白等一份全表加载。调用方若在加载后、
- * 落盘前改过缓存，必须重新传 undefined。
- */
-const persistSongListTrackNumberOrder = async (
+const writeTrackNumberOrder = async (
   listRoot: string,
-  finalOrder: string[],
-  preloadedCacheMap?: Map<string, SongCacheEntry>
+  resolveOrder: (existingOrder: string[], filesByKey: ReadonlyMap<string, string>) => string[]
 ) => {
   if (!isSupportedPlaylistTrackNumberListRoot(listRoot)) {
     return { updated: false, total: 0 }
   }
-  const cacheMap =
-    preloadedCacheMap ||
-    (await LibraryCacheDb.loadSongCache(listRoot)) ||
-    new Map<string, SongCacheEntry>()
-  const cacheMapByNormalizedPath = toNormalizedCacheMap(cacheMap)
-  const nextEntries = new Map<string, SongCacheEntry>()
-  for (let index = 0; index < finalOrder.length; index += 1) {
-    const filePath = finalOrder[index]
-    const resolved = await buildEntryForFile(
-      filePath,
-      cacheMapByNormalizedPath.get(normalizePath(filePath)),
-      index + 1
+  const databaseDir = store.databaseDir
+  const key = normalizePath(listRoot)
+  const previous = pendingTrackNumberWrites.get(key)
+  const write = async () => {
+    if (databaseDir !== store.databaseDir) return { updated: false, total: 0 }
+    const root = await fs.stat(listRoot)
+    if (!root.isDirectory()) throw new Error('目标歌单目录已不存在')
+    const files = await collectFilesWithExtensions(listRoot, store.settingConfig.audioExt || [], {
+      failOnReadError: true
+    })
+    const filesByKey = new Map<string, string>()
+    for (const file of files) {
+      const filePath = path.resolve(file)
+      const key = normalizePath(filePath)
+      if (!filesByKey.has(key)) filesByKey.set(key, filePath)
+    }
+    const { results: stats } = await runWithConcurrency(
+      [...filesByKey.values()].map((filePath) => async () => {
+        const stat = await fs.stat(filePath)
+        if (!stat.isFile()) throw new Error('歌单曲目已变化，请重试')
+        return [filePath, stat] as const
+      }),
+      { concurrency: 8 }
     )
-    if (!resolved) continue
-    nextEntries.set(resolved[0], resolved[1])
+    const fileStats = new Map<string, Stats>()
+    for (const result of stats) {
+      if (result instanceof Error) throw result
+      fileStats.set(...result)
+    }
+    const currentRoot = await fs.stat(listRoot)
+    if (
+      !currentRoot.isDirectory() ||
+      currentRoot.dev !== root.dev ||
+      currentRoot.ino !== root.ino
+    ) {
+      throw new Error('目标歌单目录已变化，请重试')
+    }
+    if (databaseDir !== store.databaseDir) return { updated: false, total: 0 }
+    const cacheMap = await LibraryCacheDb.loadSongCache(listRoot)
+    if (!cacheMap || databaseDir !== store.databaseDir) return { updated: false, total: 0 }
+    const cacheByKey = toNormalizedCacheMap(cacheMap)
+    const existingOrder = resolveExistingOrder([...filesByKey.values()], cacheByKey, listRoot)
+    const finalOrder = resolveOrder(existingOrder, filesByKey)
+    const nextEntries = new Map<string, SongCacheEntry>()
+    finalOrder.forEach((filePath, index) => {
+      const cached = cacheByKey.get(normalizePath(filePath))
+      const stat = fileStats.get(filePath)!
+      const info = cached?.info
+        ? applyLiteDefaults({ ...cached.info }, filePath)
+        : buildLiteSongInfo(filePath)
+      info.filePath = filePath
+      info.playlistTrackNumber = index + 1
+      // 序号更新未重新读取标签，旧元数据必须保留原来的文件身份。
+      nextEntries.set(filePath, {
+        size: cached?.size ?? stat.size,
+        mtimeMs: cached?.mtimeMs ?? stat.mtimeMs,
+        info
+      })
+    })
+    const updated = await LibraryCacheDb.replaceSongCache(listRoot, nextEntries)
+    return { updated, total: nextEntries.size }
   }
-  const updated = await LibraryCacheDb.replaceSongCache(listRoot, nextEntries)
-  return { updated, total: nextEntries.size }
+  const task = previous ? previous.then(write, write) : write()
+  pendingTrackNumberWrites.set(key, task)
+  try {
+    return await task
+  } finally {
+    if (pendingTrackNumberWrites.get(key) === task) pendingTrackNumberWrites.delete(key)
+  }
 }
 
-export const setSongListTrackNumbersByOrder = async (params: {
+const findOrderedFiles = (order: string[], filesByKey: ReadonlyMap<string, string>) => {
+  const matched = new Set<string>()
+  for (const file of order) {
+    const filePath = filesByKey.get(normalizePath(file))
+    if (filePath) matched.add(filePath)
+  }
+  return matched
+}
+
+export const setSongListTrackNumbersByOrder = (params: {
   listRoot: string
   orderedFilePaths: string[]
+  requireCompletePlaylist?: boolean
 }) => {
-  const { listRoot, orderedFilePaths } = params
-  if (!isSupportedPlaylistTrackNumberListRoot(listRoot)) {
-    return { updated: false, total: 0 }
-  }
-  const currentFiles = await uniqueExistingFiles(listRoot)
-  const currentFileMap = new Map(
-    currentFiles.map((filePath) => [normalizePath(filePath), filePath])
-  )
-  const orderedUnique: string[] = []
-  const seen = new Set<string>()
-  for (const item of orderedFilePaths || []) {
-    const filePath = currentFileMap.get(normalizePath(item))
-    if (!filePath) continue
-    const key = normalizePath(filePath)
-    if (seen.has(key)) continue
-    seen.add(key)
-    orderedUnique.push(filePath)
-  }
-  const cacheMap =
-    (await LibraryCacheDb.loadSongCache(listRoot)) || new Map<string, SongCacheEntry>()
-  const cacheMapByNormalizedPath = toNormalizedCacheMap(cacheMap)
-  const existingOrder = resolveExistingOrder(currentFiles, cacheMapByNormalizedPath, listRoot)
-  const remaining = existingOrder.filter((filePath) => !seen.has(normalizePath(filePath)))
-  const finalOrder = [...orderedUnique, ...remaining]
-  const persisted = await persistSongListTrackNumberOrder(listRoot, finalOrder, cacheMap)
-  const persistedCache =
-    (await LibraryCacheDb.loadSongCache(listRoot)) || new Map<string, SongCacheEntry>()
-  const persistedCacheByNormalizedPath = toNormalizedCacheMap(persistedCache)
-  const persistedSample = finalOrder.slice(0, 5).map((filePath, index) => {
-    const entry = persistedCacheByNormalizedPath.get(normalizePath(filePath))
-    return {
-      expectedNumber: index + 1,
-      persistedNumber: normalizePlaylistTrackNumber(entry?.info?.playlistTrackNumber) || null,
-      filePath
+  const { listRoot, orderedFilePaths, requireCompletePlaylist } = params
+  return writeTrackNumberOrder(listRoot, (existing, files) => {
+    const ordered = findOrderedFiles(orderedFilePaths, files)
+    if (
+      requireCompletePlaylist &&
+      (ordered.size !== files.size || ordered.size !== orderedFilePaths.length)
+    ) {
+      throw new Error('歌单曲目已变化，请重试')
     }
+    return [...ordered, ...existing.filter((filePath) => !ordered.has(filePath))]
   })
-  const mismatch = persistedSample.find((item) => item.expectedNumber !== item.persistedNumber)
-  if (mismatch) {
-    throw new Error('真实序号写入后校验失败')
-  }
-  return persisted
 }
 
-export const appendSongListTrackNumbers = async (params: {
+export const appendSongListTrackNumbers = (params: {
   listRoot: string
   appendedFilePaths: string[]
-}) => {
-  const { listRoot, appendedFilePaths } = params
-  if (!isSupportedPlaylistTrackNumberListRoot(listRoot)) {
-    return { updated: false, total: 0 }
-  }
-  const currentFiles = await uniqueExistingFiles(listRoot)
-  const currentFileMap = new Map(
-    currentFiles.map((filePath) => [normalizePath(filePath), filePath])
-  )
-  const appendedUnique: string[] = []
-  const appendedSet = new Set<string>()
-  for (const item of appendedFilePaths || []) {
-    const filePath = currentFileMap.get(normalizePath(item))
-    if (!filePath) continue
-    const key = normalizePath(filePath)
-    if (appendedSet.has(key)) continue
-    appendedSet.add(key)
-    appendedUnique.push(filePath)
-  }
-  const cacheMap =
-    (await LibraryCacheDb.loadSongCache(listRoot)) || new Map<string, SongCacheEntry>()
-  const cacheMapByNormalizedPath = toNormalizedCacheMap(cacheMap)
-  const remainingExisting = resolveExistingOrder(
-    currentFiles.filter((filePath) => !appendedSet.has(normalizePath(filePath))),
-    cacheMapByNormalizedPath,
-    listRoot
-  )
-  return await persistSongListTrackNumberOrder(
-    listRoot,
-    [...remainingExisting, ...appendedUnique],
-    cacheMap
-  )
-}
+}) =>
+  writeTrackNumberOrder(params.listRoot, (existing, files) => {
+    const appended = findOrderedFiles(params.appendedFilePaths, files)
+    return [...existing.filter((filePath) => !appended.has(filePath)), ...appended]
+  })
 
-export const compactSongListTrackNumbers = async (listRoot: string) => {
-  if (!isSupportedPlaylistTrackNumberListRoot(listRoot)) {
-    return { updated: false, total: 0 }
-  }
-  const currentFiles = await uniqueExistingFiles(listRoot)
-  const cacheMap =
-    (await LibraryCacheDb.loadSongCache(listRoot)) || new Map<string, SongCacheEntry>()
-  const cacheMapByNormalizedPath = toNormalizedCacheMap(cacheMap)
-  const existingOrder = resolveExistingOrder(currentFiles, cacheMapByNormalizedPath, listRoot)
-  return await persistSongListTrackNumberOrder(listRoot, existingOrder, cacheMap)
-}
+export const compactSongListTrackNumbers = (listRoot: string) =>
+  writeTrackNumberOrder(listRoot, (existing) => existing)
 
 export const compactSongListTrackNumbersByFilePaths = async (filePaths: string[]) => {
   const roots = new Map<string, string>()
