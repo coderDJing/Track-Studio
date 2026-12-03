@@ -36,6 +36,7 @@ import {
 import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import {
   beginPlaylistViewSnapshotMutationByRoot,
+  guardPlaylistViewSnapshotSave,
   openPlaylistViewFast,
   savePlaylistViewSnapshotFromScan,
   verifyPlaylistViewTracks
@@ -119,6 +120,7 @@ export function registerPlaylistHandlers() {
     diagnosticContext?: PlaylistScanDiagnosticContext
   ) => {
     const traceId = createPlaylistScanTraceId(diagnosticContext?.traceId)
+    const canSaveSnapshot = guardPlaylistViewSnapshotSave(songListUUID)
     const source = normalizeDiagnosticText(diagnosticContext?.source, 40) || 'unknown'
     const startedAtMs = Date.now()
     const pathSummary = summarizeScanPaths(scanPath)
@@ -153,9 +155,11 @@ export function registerPlaylistHandlers() {
       // 放在这里而不是 renderer，是因为只有主进程知道真实的 list_root。
       stage = 'snapshot-save'
       const snapshotStartedAtMs = Date.now()
-      stageDiagnostics.measureSync('snapshot-save', () =>
-        savePlaylistViewSnapshotFromScan(songListUUID, scanPath, result)
-      )
+      if (canSaveSnapshot()) {
+        stageDiagnostics.measureSync('snapshot-save', () =>
+          savePlaylistViewSnapshotFromScan(songListUUID, scanPath, result)
+        )
+      }
       const snapshotSaveMs = Date.now() - snapshotStartedAtMs
 
       stage = 'time-basis-plan'
@@ -378,7 +382,7 @@ export function registerPlaylistHandlers() {
         requireCompletePlaylist: true
       }).finally(releaseSnapshot)
       if (!result.updated || result.total <= 0) {
-        throw new Error('重排序号未写入，目标歌单可能不支持真实序号或没有可写入曲目')
+        throw new Error('重排序号未写入，请刷新歌单后重试')
       }
       markGlobalSongSearchDirty('songList:reorder-track-numbers', {
         songListUUID: findLibraryNodeByPath(resolvedPlaylist.mappedPath)?.uuid

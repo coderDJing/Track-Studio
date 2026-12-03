@@ -5,6 +5,7 @@ import path from 'node:path'
 import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
 import {
   beginPlaylistViewSnapshotMutationByRoot,
+  guardPlaylistViewSnapshotSave,
   openPlaylistViewFast,
   schedulePlaylistViewVerification
 } from './playlistViewSnapshotService'
@@ -64,13 +65,22 @@ it('refreshes reordered rows even when the disk identity matches a queued verifi
     mocks.findUuids.mockReturnValue([songListUUID])
     mocks.loadMeta.mockReturnValue({ verifiedAtMs: 1, identityDigest })
     mocks.load.mockReturnValue({ items: previous, missingWaveformFilePaths: [] })
-    mocks.scan.mockResolvedValue({ scanData: items, identityDigest })
+    mocks.scan.mockResolvedValue({
+      scanData: items,
+      identityDigest,
+      perf: { skippedCount: 0, failedCount: 0 }
+    })
     mocks.save.mockReturnValue(2)
     schedulePlaylistViewVerification({ songListUUID, listRootAbs: root, delayMs: 0 })
+    const beforeMutation = guardPlaylistViewSnapshotSave(songListUUID)
     const release = beginPlaylistViewSnapshotMutationByRoot(root)
+    const duringMutation = guardPlaylistViewSnapshotSave(songListUUID)
     await vi.advanceTimersByTimeAsync(1)
     expect(mocks.scan).not.toHaveBeenCalled()
     release()
+    expect(beforeMutation()).toBe(false)
+    expect(duringMutation()).toBe(false)
+    expect(guardPlaylistViewSnapshotSave(songListUUID)()).toBe(true)
     await vi.runAllTimersAsync()
     await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1))
     expect(mocks.scan).toHaveBeenCalledTimes(1)

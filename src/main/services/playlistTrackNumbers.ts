@@ -195,7 +195,8 @@ const toNormalizedCacheMap = (cacheMap: Map<string, SongCacheEntry>) =>
 
 const writeTrackNumberOrder = async (
   listRoot: string,
-  resolveOrder: (existingOrder: string[], filesByKey: ReadonlyMap<string, string>) => string[]
+  resolveOrder: (existingOrder: string[], filesByKey: ReadonlyMap<string, string>) => string[],
+  requireFullOrder = false
 ) => {
   if (!isSupportedPlaylistTrackNumberListRoot(listRoot)) {
     return { updated: false, total: 0 }
@@ -259,7 +260,9 @@ const writeTrackNumberOrder = async (
         info
       })
     })
-    const updated = await LibraryCacheDb.replaceSongCache(listRoot, nextEntries)
+    const updated = await LibraryCacheDb.replaceSongCache(listRoot, nextEntries, {
+      update: { kind: 'track-numbers', baseline: cacheMap, requireFullOrder }
+    })
     return { updated, total: nextEntries.size }
   }
   const task = previous ? previous.then(write, write) : write()
@@ -286,16 +289,20 @@ export const setSongListTrackNumbersByOrder = (params: {
   requireCompletePlaylist?: boolean
 }) => {
   const { listRoot, orderedFilePaths, requireCompletePlaylist } = params
-  return writeTrackNumberOrder(listRoot, (existing, files) => {
-    const ordered = findOrderedFiles(orderedFilePaths, files)
-    if (
-      requireCompletePlaylist &&
-      (ordered.size !== files.size || ordered.size !== orderedFilePaths.length)
-    ) {
-      throw new Error('歌单曲目已变化，请重试')
-    }
-    return [...ordered, ...existing.filter((filePath) => !ordered.has(filePath))]
-  })
+  return writeTrackNumberOrder(
+    listRoot,
+    (existing, files) => {
+      const ordered = findOrderedFiles(orderedFilePaths, files)
+      if (
+        requireCompletePlaylist &&
+        (ordered.size !== files.size || ordered.size !== orderedFilePaths.length)
+      ) {
+        throw new Error('歌单曲目已变化，请重试')
+      }
+      return [...ordered, ...existing.filter((filePath) => !ordered.has(filePath))]
+    },
+    requireCompletePlaylist
+  )
 }
 
 export const appendSongListTrackNumbers = (params: {

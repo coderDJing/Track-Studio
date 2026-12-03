@@ -114,6 +114,18 @@ const bumpVerificationEpoch = (songListUUID: string): number => {
 const hasActiveSnapshotMutation = (songListUUID: string): boolean =>
   (activeMutationCounts.get(songListUUID) || 0) > 0
 
+export function guardPlaylistViewSnapshotSave(songListUUID: string): () => boolean {
+  const uuid = normalizeUuid(songListUUID)
+  const epoch = getVerificationEpoch(uuid)
+  const databaseDir = store.databaseDir
+  const startedDuringMutation = hasActiveSnapshotMutation(uuid)
+  return () =>
+    !startedDuringMutation &&
+    databaseDir === store.databaseDir &&
+    !hasActiveSnapshotMutation(uuid) &&
+    getVerificationEpoch(uuid) === epoch
+}
+
 const sameStringList = (left: readonly string[], right: readonly string[]): boolean => {
   if (left.length !== right.length) return false
   for (let index = 0; index < left.length; index += 1) {
@@ -386,6 +398,7 @@ async function verifyOnce(request: VerificationRequest): Promise<void> {
     return
   }
   if (!Array.isArray(result?.scanData)) return
+  if (result.perf.skippedCount > 0 || result.perf.failedCount > 0) return
   const resultIdentityDigest = String(result.identityDigest || '')
   if (!resultIdentityDigest) return
 

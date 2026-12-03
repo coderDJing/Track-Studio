@@ -440,6 +440,7 @@ export async function scanSongList(
     }
   }
   const perfCacheLoadMs = Date.now() - perfCacheLoadStart
+  const cacheBaseline = cacheMap
 
   const perfCacheCheckStart = Date.now()
   const perfIdentityDigestStart = Date.now()
@@ -606,7 +607,7 @@ export async function scanSongList(
     }
   }
 
-  const writeSongCacheIfNeeded = async (songs: ISongInfo[]) => {
+  const writeSongCacheIfNeeded = async (songs: ISongInfo[], failedCount = 0) => {
     if (!cacheRoot || !cacheFromDb) return
     const performWrite: DeferredSongCacheWrite = async () => {
       const startedAt = Date.now()
@@ -632,7 +633,12 @@ export async function scanSongList(
         await LibraryCacheDb.replaceSongCache(cacheRoot, newEntriesMap, {
           // 首开主进程会在收到扫描结果后立即保存同一份视图快照；异步写缓存不能再把
           // 这份新快照标脏，否则会徒增一次后台重扫。
-          markSnapshotStale: !options.enqueueDeferredSongCacheWrite
+          markSnapshotStale: !options.enqueueDeferredSongCacheWrite,
+          update: {
+            kind: 'scan',
+            baseline: cacheBaseline,
+            complete: fileScan.skipped === 0 && failedCount === 0
+          }
         })
       } catch {
       } finally {
@@ -664,14 +670,15 @@ export async function scanSongList(
       preserveCachedUserListFields(info, cachedInfo)
     }
     if (cacheRoot) {
-      const ensureResult = ensurePlaylistTrackNumbers(verifiedSongs, cacheRoot)
-      if (ensureResult.changed) {
+      const ensureResult =
+        fileScan.skipped === 0 ? ensurePlaylistTrackNumbers(verifiedSongs, cacheRoot) : null
+      if (ensureResult?.changed) {
         playlistTrackNumbering = {
           initialized: ensureResult.initialized,
           repaired: ensureResult.repaired
         }
       }
-      if (ensureResult.changed || perfRefreshMissing.changed > 0) {
+      if (ensureResult?.changed || perfRefreshMissing.changed > 0) {
         await writeSongCacheIfNeeded(verifiedSongs)
       }
       verifiedSongs = sortSongsByPlaylistTrackNumber(verifiedSongs, cacheRoot)
@@ -714,6 +721,7 @@ export async function scanSongList(
       }
       if (JSON.stringify(nextInfo) === before) continue
       const refreshed = { ...entry, info: nextInfo }
+      if (cacheMap === cacheBaseline) cacheMap = new Map(cacheMap)
       cacheMap.set(key, refreshed)
       perfRefreshMissing.changed += 1
       if (nextInfo.analysisOnly) {
@@ -917,8 +925,11 @@ export async function scanSongList(
 
   const trackFinalizeStartedAt = Date.now()
   if (cacheRoot) {
-    const ensureResult = ensurePlaylistTrackNumbers(songInfoArr, cacheRoot)
-    if (ensureResult.changed) {
+    const ensureResult =
+      fileScan.skipped === 0 && failed === 0
+        ? ensurePlaylistTrackNumbers(songInfoArr, cacheRoot)
+        : null
+    if (ensureResult?.changed) {
       playlistTrackNumbering = {
         initialized: ensureResult.initialized,
         repaired: ensureResult.repaired
@@ -929,7 +940,7 @@ export async function scanSongList(
   perfTrackFinalizeMs += Date.now() - trackFinalizeStartedAt
 
   // 回写缓存
-  await writeSongCacheIfNeeded(songInfoArr)
+  await writeSongCacheIfNeeded(songInfoArr, failed)
 
   if (!external && options.enablePostScanTasks !== false) {
     void scheduleSongListPostScanTasks(scanPath, songInfoArr, { missingWaveformFilePaths })
