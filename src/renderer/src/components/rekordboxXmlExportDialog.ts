@@ -19,6 +19,7 @@ export default (params: {
   defaultXmlFileName: string
   defaultXmlPlaylistName: string
   lockMode?: RekordboxXmlExportMode
+  movesSetItems?: boolean
 }): Promise<RekordboxXmlExportDialogResult> => {
   return new Promise((resolve) => {
     const div = document.createElement('div')

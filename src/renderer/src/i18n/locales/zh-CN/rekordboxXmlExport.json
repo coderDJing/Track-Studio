@@ -1,11 +1,14 @@
 {
   "rekordboxXmlExport": {
     "exportAndMoveSource": "导出并移动源文件",
+    "exportAndRemoveSetItems": "导出并从 SET 移除",
     "menuExportSelectedTracks": "导出到 Rekordbox XML",
     "menuExportPlaylist": "导出到 Rekordbox XML",
     "dialogTitleTracks": "导出选中曲目到 Rekordbox XML",
     "dialogTitlePlaylist": "导出歌单到 Rekordbox XML",
     "directoryRequired": "请选择导出目录。",
+    "directoryPickerFailed": "无法打开目录选择器，请重试。",
+    "setMoveModeHint": "导出完成后，所选曲目将从当前 SET 移除。其他歌单仍引用的音频会保留。",
     "nameRequired": "请输入名称。",
     "exportRootDir": "导出目录",
     "selectExportRootDir": "点击选择导出目录",

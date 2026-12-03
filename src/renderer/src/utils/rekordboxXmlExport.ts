@@ -163,7 +163,8 @@ export const openRekordboxXmlExportForSelectedTracks = async (params: {
     defaultExportDirName: buildDefaultExportDirName(defaultPlaylistName),
     defaultXmlFileName: buildDefaultXmlFileName(defaultPlaylistName),
     defaultXmlPlaylistName: defaultPlaylistName,
-    lockMode: params.lockMode
+    lockMode: params.lockMode,
+    movesSetItems: params.sourceLibraryName === 'SetLibrary'
   })
   if (dialogResult === 'cancel') return null
 

@@ -1,8 +1,9 @@
 import path from 'path'
-import fs from 'fs-extra'
+import { open } from 'node:fs/promises'
 import store from '../../store'
 import { getLogPath, log } from '../../log'
 import { resolveLibraryPath } from '../../utils'
+import { runWithConcurrency } from '../../nodeTaskUtils'
 import { markGlobalSongSearchDirty } from '../globalSongSearch'
 import { compactSongListTrackNumbersByFilePaths } from '../playlistTrackNumbers'
 import { readTrackMetadata } from '../metadataEditor'
@@ -11,8 +12,12 @@ import { isCompletePlaylistScan } from '../playlistScanCompleteness'
 import { loadSharedSongHotCueDefinition } from '../sharedSongHotCues'
 import { loadSharedSongMemoryCueDefinition } from '../sharedSongMemoryCues'
 import { moveFileToRecycleBin } from '../../recycleBinService'
-import { removeSetItemsByIds } from '../../setListDb'
-import { protectSetReferencedFilesForDeletion } from '../../ipc/setListHandlers'
+import { listSetItemsByIds } from '../../setListDb'
+import {
+  protectSetReferencedFilesForDeletion,
+  removeSetItemsByIdsWithCustodyCleanup
+} from '../../ipc/setListHandlers'
+import { resolveSetItemAbsPath } from '../setCustody'
 import { normalizeSongHotCues } from '../../../shared/hotCues'
 import { normalizeSongMemoryCues } from '../../../shared/memoryCues'
 import { sortByPlaylistTrackNumber } from '../../../shared/playlistTrackOrder'
@@ -22,8 +27,10 @@ import type {
 } from '../../../shared/rekordboxXmlExport'
 import {
   stageTrackFiles,
-  rollbackAppliedOperations,
-  createUniqueExportDirectory
+  removeStagedExportFiles,
+  createUniqueExportDirectory,
+  readExportSourceVersion,
+  assertExportSourceUnchanged
 } from './fileStage'
 import { buildRekordboxXml } from './xmlBuilder'
 import {
@@ -32,13 +39,11 @@ import {
   sanitizePathSegment,
   validateExportRootDir,
   validateRequestLibrary,
-  validateSelectedTrackInputs,
-  collectMissingSourcePaths
+  validateSelectedTrackInputs
 } from './validate'
 import {
   REKORDBOX_XML_EXPORT_CANCELLED,
   RekordboxXmlExportCancelledError,
-  RekordboxXmlExportAppliedOperation,
   RekordboxXmlExportJobControl,
   RekordboxXmlExportResolvedTrack,
   RekordboxXmlExportStagedTrack,
@@ -189,86 +194,78 @@ const resolveSourceTracks = async (request: RekordboxXmlExportRequest) => {
   return await resolvePlaylistTracks(request)
 }
 
-const enrichTracksWithMetadata = async (tracks: RekordboxXmlExportResolvedTrack[]) => {
-  return await Promise.all(
-    tracks.map(async (track) => {
-      try {
-        const detail = await readTrackMetadata(track.sourcePath)
-        if (!detail) return track
-        const title = String(detail.title || '').trim()
-        const artist = String(detail.artist || '').trim()
-        const composer = String(detail.composer || '').trim()
-        const album = String(detail.album || '').trim()
-        const genre = String(detail.genre || '').trim()
-        const label = String(detail.label || '').trim()
-        const comment = String(detail.comment || '').trim()
-        const year = String(detail.year || '').trim()
-        const trackNumber =
-          typeof detail.trackNo === 'number' && Number.isFinite(detail.trackNo) ? detail.trackNo : 0
-        const discNumber =
-          typeof detail.discNo === 'number' && Number.isFinite(detail.discNo) ? detail.discNo : 0
-        const duration =
-          typeof detail.durationSeconds === 'number' && Number.isFinite(detail.durationSeconds)
-            ? `${String(Math.floor(detail.durationSeconds / 60)).padStart(2, '0')}:${String(
-                detail.durationSeconds % 60
-              ).padStart(2, '0')}`
-            : track.duration
-        return {
-          ...track,
-          displayName: title || track.displayName,
-          artist: artist || track.artist,
-          composer: composer || track.composer,
-          album: album || track.album,
-          genre: genre || track.genre,
-          label: label || track.label,
-          comment: comment || track.comment,
-          year: year || track.year,
-          trackNumber: trackNumber || track.trackNumber,
-          discNumber: discNumber || track.discNumber,
-          duration
-        }
-      } catch {
-        return track
-      }
-    })
-  )
+const enrichTrackWithMetadata = async (track: RekordboxXmlExportResolvedTrack) => {
+  try {
+    const detail = await readTrackMetadata(track.sourcePath)
+    if (!detail) return track
+    const title = String(detail.title || '').trim()
+    const artist = String(detail.artist || '').trim()
+    const composer = String(detail.composer || '').trim()
+    const album = String(detail.album || '').trim()
+    const genre = String(detail.genre || '').trim()
+    const label = String(detail.label || '').trim()
+    const comment = String(detail.comment || '').trim()
+    const year = String(detail.year || '').trim()
+    const trackNumber =
+      typeof detail.trackNo === 'number' && Number.isFinite(detail.trackNo) ? detail.trackNo : 0
+    const discNumber =
+      typeof detail.discNo === 'number' && Number.isFinite(detail.discNo) ? detail.discNo : 0
+    const duration =
+      typeof detail.durationSeconds === 'number' && Number.isFinite(detail.durationSeconds)
+        ? `${String(Math.floor(detail.durationSeconds / 60)).padStart(2, '0')}:${String(
+            detail.durationSeconds % 60
+          ).padStart(2, '0')}`
+        : track.duration
+    return {
+      ...track,
+      displayName: title || track.displayName,
+      artist: artist || track.artist,
+      composer: composer || track.composer,
+      album: album || track.album,
+      genre: genre || track.genre,
+      label: label || track.label,
+      comment: comment || track.comment,
+      year: year || track.year,
+      trackNumber: trackNumber || track.trackNumber,
+      discNumber: discNumber || track.discNumber,
+      duration
+    }
+  } catch {
+    return track
+  }
 }
 
-const enrichTracksWithSharedCues = async (tracks: RekordboxXmlExportResolvedTrack[]) => {
-  return await Promise.all(
-    tracks.map(async (track) => {
-      const existingHotCues = normalizeSongHotCues(track.hotCues)
-      const existingMemoryCues = normalizeSongMemoryCues(track.memoryCues)
-      if (existingHotCues.length > 0 && existingMemoryCues.length > 0) {
-        return {
-          ...track,
-          hotCues: existingHotCues,
-          memoryCues: existingMemoryCues
-        }
-      }
+const enrichTrackWithSharedCues = async (track: RekordboxXmlExportResolvedTrack) => {
+  const existingHotCues = normalizeSongHotCues(track.hotCues)
+  const existingMemoryCues = normalizeSongMemoryCues(track.memoryCues)
+  if (existingHotCues.length > 0 && existingMemoryCues.length > 0) {
+    return {
+      ...track,
+      hotCues: existingHotCues,
+      memoryCues: existingMemoryCues
+    }
+  }
 
-      const [sharedHotCueDefinition, sharedMemoryCueDefinition] = await Promise.all([
-        existingHotCues.length > 0
-          ? Promise.resolve(null)
-          : loadSharedSongHotCueDefinition(track.sourcePath),
-        existingMemoryCues.length > 0
-          ? Promise.resolve(null)
-          : loadSharedSongMemoryCueDefinition(track.sourcePath)
-      ])
+  const [sharedHotCueDefinition, sharedMemoryCueDefinition] = await Promise.all([
+    existingHotCues.length > 0
+      ? Promise.resolve(null)
+      : loadSharedSongHotCueDefinition(track.sourcePath),
+    existingMemoryCues.length > 0
+      ? Promise.resolve(null)
+      : loadSharedSongMemoryCueDefinition(track.sourcePath)
+  ])
 
-      return {
-        ...track,
-        hotCues:
-          existingHotCues.length > 0
-            ? existingHotCues
-            : normalizeSongHotCues(sharedHotCueDefinition?.hotCues),
-        memoryCues:
-          existingMemoryCues.length > 0
-            ? existingMemoryCues
-            : normalizeSongMemoryCues(sharedMemoryCueDefinition?.memoryCues)
-      }
-    })
-  )
+  return {
+    ...track,
+    hotCues:
+      existingHotCues.length > 0
+        ? existingHotCues
+        : normalizeSongHotCues(sharedHotCueDefinition?.hotCues),
+    memoryCues:
+      existingMemoryCues.length > 0
+        ? existingMemoryCues
+        : normalizeSongMemoryCues(sharedMemoryCueDefinition?.memoryCues)
+  }
 }
 
 const normalizeSourcePathKey = (value: string) => {
@@ -276,59 +273,56 @@ const normalizeSourcePathKey = (value: string) => {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-const removeSourceFilesAfterMoveExport = async (stagedTracks: RekordboxXmlExportStagedTrack[]) => {
-  const groups = new Map<string, { sourcePath: string; setItemIds: string[] }>()
-  for (const track of stagedTracks) {
-    const sourcePath = String(track.sourcePath || '').trim()
-    if (!sourcePath) continue
-    const key = normalizeSourcePathKey(sourcePath)
-    const group = groups.get(key) || { sourcePath, setItemIds: [] }
-    const setItemId = String(track.setItemId || '').trim()
-    if (setItemId) group.setItemIds.push(setItemId)
-    groups.set(key, group)
-  }
-
-  const removedSourceFilePaths: string[] = []
-  const removedSetItemIds: string[] = []
-  for (const group of groups.values()) {
-    const setItemIds = Array.from(new Set(group.setItemIds.filter(Boolean)))
-    if (setItemIds.length > 0) {
-      const result = await moveFileToRecycleBin(group.sourcePath, {
-        originalPlaylistPath: null,
-        sourceType: 'rekordbox_xml_export_move'
-      })
-      if (result.status !== 'moved') {
-        throw new Error(result.error || `move to recycle bin ${result.status}`)
-      }
-      removeSetItemsByIds(setItemIds)
-      removedSourceFilePaths.push(group.sourcePath)
-      removedSetItemIds.push(...setItemIds)
-      continue
+const findExportedSetItems = (tracks: RekordboxXmlExportResolvedTrack[], songListUUID: string) => {
+  const ids = new Set(tracks.map((track) => track.setItemId || ''))
+  if (ids.has('')) throw new Error('缺少要从 SET 移除的曲目，请刷新歌单后再试。')
+  const items = new Map(listSetItemsByIds([...ids]).map((item) => [item.id, item]))
+  for (const track of tracks) {
+    const item = items.get(track.setItemId || '')
+    if (
+      !item ||
+      item.playlistUuid !== songListUUID ||
+      normalizeSourcePathKey(resolveSetItemAbsPath(item.filePath)) !==
+        normalizeSourcePathKey(track.sourcePath)
+    ) {
+      throw new Error('SET 曲目已发生变化，请刷新歌单后再试。')
     }
+  }
+  return [...ids]
+}
 
-    const setProtection = await protectSetReferencedFilesForDeletion([group.sourcePath])
+const removeSourceFilesAfterMoveExport = async (
+  stagedTracks: RekordboxXmlExportStagedTrack[],
+  assertLibraryUnchanged: () => void
+) => {
+  const groups = new Map(
+    stagedTracks.map((track) => [normalizeSourcePathKey(track.sourcePath), track])
+  )
+  const removedSourceFilePaths: string[] = []
+  for (const track of groups.values()) {
+    await assertExportSourceUnchanged(track)
+    assertLibraryUnchanged()
+    const setProtection = await protectSetReferencedFilesForDeletion([track.sourcePath])
     const protectedFile = setProtection.protectedFiles[0]
     if (protectedFile) {
       if (!protectedFile.success) {
         throw new Error(protectedFile.error || 'move to set custody failed')
       }
-      removedSourceFilePaths.push(group.sourcePath)
+      removedSourceFilePaths.push(track.sourcePath)
       continue
     }
 
-    const result = await moveFileToRecycleBin(group.sourcePath, {
+    await assertExportSourceUnchanged(track)
+    assertLibraryUnchanged()
+    const result = await moveFileToRecycleBin(track.sourcePath, {
       sourceType: 'rekordbox_xml_export_move'
     })
     if (result.status !== 'moved') {
       throw new Error(result.error || `move to recycle bin ${result.status}`)
     }
-    removedSourceFilePaths.push(group.sourcePath)
+    removedSourceFilePaths.push(track.sourcePath)
   }
-
-  return {
-    removedSourceFilePaths: Array.from(new Set(removedSourceFilePaths)),
-    removedSetItemIds: Array.from(new Set(removedSetItemIds))
-  }
+  return removedSourceFilePaths
 }
 
 export const requestCancelRekordboxXmlExport = (jobId: string) => {
@@ -342,7 +336,8 @@ export async function runRekordboxXmlExportJob(
   options: RekordboxXmlExportRunOptions
 ): Promise<RekordboxXmlExportResponse> {
   const { request, control } = options
-  let appliedOperations: RekordboxXmlExportAppliedOperation[] = []
+  const databaseDir = store.databaseDir
+  const stagedTracks: RekordboxXmlExportStagedTrack[] = []
   let exportDirPath = ''
   let xmlPath = ''
   let sourceCleanupStarted = false
@@ -352,6 +347,9 @@ export async function runRekordboxXmlExportJob(
     if (control.cancelled) {
       throw new RekordboxXmlExportCancelledError()
     }
+  }
+  const assertLibraryUnchanged = () => {
+    if (databaseDir !== store.databaseDir) throw new Error('音乐库已切换，请重新导出。')
   }
 
   try {
@@ -365,7 +363,16 @@ export async function runRekordboxXmlExportJob(
       })
     }
 
-    const rootValidation = await validateExportRootDir(request.targetRootDir, store.databaseDir)
+    await reportProgress(options, {
+      titleKey: 'rekordboxXmlExport.preparing',
+      now: 0,
+      total: 0,
+      isInitial: true,
+      noProgress: true
+    })
+    throwIfCancelled()
+    const rootValidation = await validateExportRootDir(request.targetRootDir, databaseDir)
+    throwIfCancelled()
     if (!rootValidation.ok) {
       return buildFailureResponse({
         errorCode: rootValidation.code,
@@ -376,6 +383,7 @@ export async function runRekordboxXmlExportJob(
     }
 
     const sourceTracksResult = await resolveSourceTracks(request)
+    throwIfCancelled()
     if (!sourceTracksResult.ok) {
       return buildFailureResponse({
         errorCode: sourceTracksResult.code,
@@ -385,20 +393,29 @@ export async function runRekordboxXmlExportJob(
       })
     }
 
-    const sourceTracks = await enrichTracksWithSharedCues(
-      await enrichTracksWithMetadata(sourceTracksResult.tracks)
-    )
-    const missingPaths = await collectMissingSourcePaths(
-      sourceTracks.map((track) => track.sourcePath)
-    )
-    if (missingPaths.length > 0) {
-      return buildFailureResponse({
-        errorCode: 'SOURCE_FILE_MISSING',
-        errorMessage: `存在缺失文件，已阻止导出。缺失数量：${missingPaths.length}`,
-        rolledBack: true,
-        cancelled: false
-      })
+    assertLibraryUnchanged()
+    const movesSetItems = request.mode === 'move' && request.sourceLibraryName === 'SetLibrary'
+    if (movesSetItems) {
+      findExportedSetItems(sourceTracksResult.tracks, request.source.songListUUID)
     }
+    const preparation = await runWithConcurrency(
+      sourceTracksResult.tracks.map((track) => async () => {
+        throwIfCancelled()
+        const sourceVersion = await readExportSourceVersion(track.sourcePath)
+        throwIfCancelled()
+        const withMetadata = await enrichTrackWithMetadata(track)
+        throwIfCancelled()
+        const withCues = await enrichTrackWithSharedCues(withMetadata)
+        return { ...withCues, sourceVersion }
+      }),
+      { concurrency: 8, onInterrupted: async () => 'cancel', yieldEvery: 32 }
+    )
+    throwIfCancelled()
+    if (preparation.hasENOSPC) throw new Error('准备导出时磁盘空间不足。')
+    const sourceTracks = preparation.results.map((track) => {
+      if (track instanceof Error) throw track
+      return track
+    })
 
     const totalSteps = sourceTracks.length + 1
     const fallbackDirBase =
@@ -415,26 +432,23 @@ export async function runRekordboxXmlExportJob(
       request.source.kind === 'playlist' ? request.source.playlistName : 'Track Studio Export'
     )
 
-    await reportProgress(options, {
-      titleKey: 'rekordboxXmlExport.preparing',
-      now: 0,
-      total: totalSteps,
-      isInitial: true
-    })
-
     throwIfCancelled()
-    await fs.ensureDir(rootValidation.resolvedTarget)
+    assertLibraryUnchanged()
     exportDirPath = await createUniqueExportDirectory(
       rootValidation.resolvedTarget,
       normalizedExportDirName
     )
 
-    const stageResult = await stageTrackFiles({
+    await reportProgress(options, {
+      titleKey: 'rekordboxXmlExport.copyingTracks',
+      now: 0,
+      total: totalSteps,
+      isInitial: true
+    })
+    await stageTrackFiles({
       tracks: sourceTracks,
       exportDirPath,
-      mode: request.mode,
-      stagedTracks: [],
-      appliedOperations,
+      stagedTracks,
       throwIfCancelled,
       onTrackDone: async (done, total) => {
         await reportProgress(options, {
@@ -444,27 +458,37 @@ export async function runRekordboxXmlExportJob(
         })
       }
     })
-    const stagedTracks = stageResult.stagedTracks
-    appliedOperations = stageResult.appliedOperations
-
     throwIfCancelled()
     await reportProgress(options, {
       titleKey: 'rekordboxXmlExport.buildingXml',
       now: sourceTracks.length,
       total: totalSteps
     })
+    throwIfCancelled()
 
     const xmlContent = buildRekordboxXml({
       playlistName: normalizedPlaylistName,
       tracks: stagedTracks
     })
-    xmlPath = path.join(exportDirPath, normalizedXmlFileName)
-    await fs.writeFile(xmlPath, xmlContent, 'utf8')
+    const outputXmlPath = path.join(exportDirPath, normalizedXmlFileName)
+    const xmlFile = await open(outputXmlPath, 'wx')
+    xmlPath = outputXmlPath
+    try {
+      await xmlFile.writeFile(xmlContent, 'utf8')
+    } finally {
+      await xmlFile.close()
+    }
 
     throwIfCancelled()
-    activeJobControls.delete(request.jobId)
     let removedSetItemIds: string[] = []
     if (request.mode === 'move') {
+      for (const track of stagedTracks) {
+        throwIfCancelled()
+        await assertExportSourceUnchanged(track)
+      }
+      assertLibraryUnchanged()
+      throwIfCancelled()
+      activeJobControls.delete(request.jobId)
       await reportProgress(options, {
         titleKey: 'rekordboxXmlExport.movingTracks',
         now: 0,
@@ -473,10 +497,18 @@ export async function runRekordboxXmlExportJob(
         noProgress: true,
         cancelable: false
       })
-      sourceCleanupStarted = true
-      const removeSummary = await removeSourceFilesAfterMoveExport(stagedTracks)
-      removedSetItemIds = removeSummary.removedSetItemIds
-      await compactSongListTrackNumbersByFilePaths(removeSummary.removedSourceFilePaths)
+      assertLibraryUnchanged()
+      if (movesSetItems) {
+        const setItemIds = findExportedSetItems(stagedTracks, request.source.songListUUID)
+        sourceCleanupStarted = true
+        const removed = await removeSetItemsByIdsWithCustodyCleanup(setItemIds)
+        if (removed !== setItemIds.length) throw new Error('无法从 SET 移除导出的曲目。')
+        removedSetItemIds = setItemIds
+      } else {
+        sourceCleanupStarted = true
+        const removed = await removeSourceFilesAfterMoveExport(stagedTracks, assertLibraryUnchanged)
+        await compactSongListTrackNumbersByFilePaths(removed)
+      }
       markGlobalSongSearchDirty('rekordbox-xml-export-move')
     }
 
@@ -510,40 +542,9 @@ export async function runRekordboxXmlExportJob(
     const isCancelled =
       error instanceof RekordboxXmlExportCancelledError ||
       (error as { code?: unknown } | null)?.code === REKORDBOX_XML_EXPORT_CANCELLED
-    let rolledBack = true
-    const rollbackErrors: string[] = []
-
-    if (xmlPath) {
-      try {
-        await fs.remove(xmlPath)
-      } catch (removeError) {
-        const removeMessage =
-          removeError instanceof Error
-            ? removeError.message
-            : String(removeError || 'unknown error')
-        rollbackErrors.push(`remove_xml:${xmlPath}: ${removeMessage}`)
-        rolledBack = false
-      }
-    }
-
-    if (appliedOperations.length > 0) {
-      const rollbackResult = await rollbackAppliedOperations(appliedOperations)
-      rolledBack = rolledBack && rollbackResult.rolledBack
-      rollbackErrors.push(...rollbackResult.errors)
-    }
-
-    if (exportDirPath) {
-      try {
-        await fs.remove(exportDirPath)
-      } catch (removeDirError) {
-        const removeDirMessage =
-          removeDirError instanceof Error
-            ? removeDirError.message
-            : String(removeDirError || 'unknown error')
-        rollbackErrors.push(`remove_dir:${exportDirPath}: ${removeDirMessage}`)
-        rolledBack = false
-      }
-    }
+    const stagedPaths = stagedTracks.map((track) => track.outputPath)
+    if (xmlPath) stagedPaths.push(xmlPath)
+    const rollbackErrors = await removeStagedExportFiles(exportDirPath, stagedPaths)
 
     const message =
       error instanceof Error && error.message.trim()
@@ -560,7 +561,7 @@ export async function runRekordboxXmlExportJob(
     return buildFailureResponse({
       errorCode: isCancelled ? REKORDBOX_XML_EXPORT_CANCELLED : 'EXPORT_FAILED',
       errorMessage: message,
-      rolledBack,
+      rolledBack: rollbackErrors.length === 0,
       cancelled: isCancelled
     })
   } finally {

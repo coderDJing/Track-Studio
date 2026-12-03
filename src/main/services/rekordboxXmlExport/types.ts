@@ -3,6 +3,7 @@ import type {
   RekordboxXmlExportRequest
 } from '../../../shared/rekordboxXmlExport'
 import type { ISongHotCue, ISongMemoryCue } from '../../../types/globals'
+import type { BigIntStats } from 'node:fs'
 
 export const REKORDBOX_XML_EXPORT_CANCELLED = 'REKORDBOX_XML_EXPORT_CANCELLED'
 
@@ -39,30 +40,17 @@ export type RekordboxXmlExportResolvedTrack = {
   setItemId?: string
 }
 
-export type RekordboxXmlExportStagedTrack = {
-  trackId: number
-  sourcePath: string
-  outputPath: string
-  displayName: string
-  artist?: string
-  composer?: string
-  album?: string
-  genre?: string
-  label?: string
-  comment?: string
-  year?: string
-  trackNumber?: number
-  discNumber?: number
-  bitrate?: number
-  duration?: string
-  hotCues?: ISongHotCue[]
-  memoryCues?: ISongMemoryCue[]
-  setItemId?: string
+export type RekordboxXmlExportSourceVersion = Pick<
+  BigIntStats,
+  'dev' | 'ino' | 'size' | 'mtimeNs' | 'ctimeNs'
+>
+
+export type RekordboxXmlExportPreparedTrack = RekordboxXmlExportResolvedTrack & {
+  sourceVersion: RekordboxXmlExportSourceVersion
 }
 
-export type RekordboxXmlExportAppliedOperation = {
-  mode: RekordboxXmlExportMode
-  sourcePath: string
+export type RekordboxXmlExportStagedTrack = RekordboxXmlExportPreparedTrack & {
+  trackId: number
   outputPath: string
 }
 

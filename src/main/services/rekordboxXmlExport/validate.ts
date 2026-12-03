@@ -64,9 +64,22 @@ export const validateExportRootDir = async (targetRootDir: string, databaseDir: 
   if (!normalizedTarget) {
     return { ok: false as const, code: 'TARGET_ROOT_REQUIRED', message: '缺少导出目录。' }
   }
-  const resolvedTarget = path.resolve(normalizedTarget)
-  const resolvedDatabaseDir = path.resolve(String(databaseDir || '').trim() || process.cwd())
-  if (isPathInside(resolvedTarget, resolvedDatabaseDir)) {
+  let resolvedTarget: string
+  try {
+    resolvedTarget = await fs.realpath(path.resolve(normalizedTarget))
+    if (!(await fs.stat(resolvedTarget)).isDirectory()) throw new Error('Not a directory')
+  } catch {
+    return {
+      ok: false as const,
+      code: 'TARGET_UNAVAILABLE',
+      message: '导出目录已不可用，请重新选择。'
+    }
+  }
+  const resolvedDatabaseDir = await fs.realpath(databaseDir)
+  if (
+    isPathInside(normalizedTarget, databaseDir) ||
+    isPathInside(resolvedTarget, resolvedDatabaseDir)
+  ) {
     return {
       ok: false as const,
       code: 'TARGET_INSIDE_LIBRARY',
@@ -107,19 +120,6 @@ export const validateSelectedTrackInputs = (tracks: RekordboxXmlExportTrackInput
       setItemId: String(item.setItemId || '').trim() || undefined
     }))
   }
-}
-
-export const collectMissingSourcePaths = async (sourcePaths: string[]) => {
-  const missing: string[] = []
-  for (const sourcePath of sourcePaths) {
-    try {
-      const exists = await fs.pathExists(sourcePath)
-      if (!exists) missing.push(sourcePath)
-    } catch {
-      missing.push(sourcePath)
-    }
-  }
-  return missing
 }
 
 export const validateRequestLibrary = (request: RekordboxXmlExportRequest) => {

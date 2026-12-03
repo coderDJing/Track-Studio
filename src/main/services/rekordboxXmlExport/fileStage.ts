@@ -1,133 +1,105 @@
-import fs from 'fs-extra'
-import path from 'path'
-import type { RekordboxXmlExportMode } from '../../../shared/rekordboxXmlExport'
-import {
-  RekordboxXmlExportAppliedOperation,
-  RekordboxXmlExportResolvedTrack,
+import { constants } from 'node:fs'
+import { copyFile, mkdir, stat, rmdir, unlink } from 'node:fs/promises'
+import path from 'node:path'
+import type {
+  RekordboxXmlExportPreparedTrack,
+  RekordboxXmlExportSourceVersion,
   RekordboxXmlExportStagedTrack
 } from './types'
 import { sanitizePathSegment } from './validate'
 
-const throwIfCancelledInternal = (throwIfCancelled?: () => void) => {
-  if (typeof throwIfCancelled === 'function') {
-    throwIfCancelled()
-  }
-}
+const isAlreadyOccupied = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'EEXIST'
 
 export const createUniqueExportDirectory = async (targetRootDir: string, directoryName: string) => {
   const baseName = sanitizePathSegment(directoryName, 'Track Studio Rekordbox Export')
   for (let counter = 0; ; counter += 1) {
     const candidate = path.join(targetRootDir, counter ? `${baseName} (${counter})` : baseName)
     try {
-      await fs.mkdir(candidate)
+      await mkdir(candidate)
       return candidate
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (!isAlreadyOccupied(error)) throw error
     }
   }
 }
 
-const resolveUniqueFilePath = async (targetDirPath: string, fileName: string) => {
-  const ext = path.extname(fileName)
-  const baseName = sanitizePathSegment(path.basename(fileName, ext), 'track')
-  const normalizedExt = ext || ''
-  const initialPath = path.join(targetDirPath, `${baseName}${normalizedExt}`)
-  if (!(await fs.pathExists(initialPath))) return initialPath
-  let counter = 1
-  while (true) {
-    const candidate = path.join(targetDirPath, `${baseName} (${counter})${normalizedExt}`)
-    if (!(await fs.pathExists(candidate))) return candidate
-    counter += 1
+export const readExportSourceVersion = async (
+  filePath: string
+): Promise<RekordboxXmlExportSourceVersion> => {
+  const version = await stat(filePath, { bigint: true })
+  if (!version.isFile()) throw new Error(`源曲目不是普通文件：${filePath}`)
+  return version
+}
+
+export const assertExportSourceUnchanged = async (track: RekordboxXmlExportPreparedTrack) => {
+  const before = track.sourceVersion
+  const after = await readExportSourceVersion(track.sourcePath)
+  if (
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.size !== after.size ||
+    before.mtimeNs !== after.mtimeNs ||
+    before.ctimeNs !== after.ctimeNs
+  ) {
+    throw new Error(`源曲目在导出期间发生变化，请重新导出：${track.sourcePath}`)
+  }
+}
+
+const copyToUniqueFilePath = async (
+  track: RekordboxXmlExportPreparedTrack,
+  targetDirPath: string
+) => {
+  const ext = path.extname(track.sourcePath)
+  const sourceName = sanitizePathSegment(path.basename(track.sourcePath, ext), 'track')
+  const baseName = sanitizePathSegment(track.displayName, sourceName)
+  for (let counter = 0; ; counter += 1) {
+    const candidate = path.join(
+      targetDirPath,
+      counter ? `${baseName} (${counter})${ext}` : `${baseName}${ext}`
+    )
+    try {
+      await copyFile(track.sourcePath, candidate, constants.COPYFILE_EXCL)
+      return candidate
+    } catch (error) {
+      if (!isAlreadyOccupied(error)) throw error
+    }
   }
 }
 
 export const stageTrackFiles = async (params: {
-  tracks: RekordboxXmlExportResolvedTrack[]
+  tracks: RekordboxXmlExportPreparedTrack[]
   exportDirPath: string
-  mode: RekordboxXmlExportMode
-  stagedTracks?: RekordboxXmlExportStagedTrack[]
-  appliedOperations?: RekordboxXmlExportAppliedOperation[]
-  throwIfCancelled?: () => void
-  onTrackDone?: (done: number, total: number) => void | Promise<void>
+  stagedTracks: RekordboxXmlExportStagedTrack[]
+  throwIfCancelled: () => void
+  onTrackDone: (done: number, total: number) => Promise<void>
 }) => {
-  const {
-    tracks,
-    exportDirPath,
-    stagedTracks = [],
-    appliedOperations = [],
-    throwIfCancelled,
-    onTrackDone
-  } = params
-
+  const { tracks, exportDirPath, stagedTracks, throwIfCancelled, onTrackDone } = params
   for (let index = 0; index < tracks.length; index += 1) {
     const track = tracks[index]
-    throwIfCancelledInternal(throwIfCancelled)
-    const sourcePath = path.resolve(track.sourcePath)
-    const sourceExt = path.extname(sourcePath)
-    const fallbackName = path.basename(sourcePath, sourceExt)
-    const preferredName = sanitizePathSegment(track.displayName || fallbackName, fallbackName)
-    const outputPath = await resolveUniqueFilePath(exportDirPath, `${preferredName}${sourceExt}`)
-    await fs.copy(sourcePath, outputPath)
-    stagedTracks.push({
-      trackId: index + 1,
-      sourcePath,
-      outputPath,
-      displayName: track.displayName || fallbackName,
-      artist: track.artist,
-      composer: track.composer,
-      album: track.album,
-      genre: track.genre,
-      label: track.label,
-      comment: track.comment,
-      year: track.year,
-      trackNumber: track.trackNumber,
-      discNumber: track.discNumber,
-      bitrate: track.bitrate,
-      duration: track.duration,
-      hotCues: track.hotCues,
-      memoryCues: track.memoryCues,
-      setItemId: track.setItemId
-    })
-    appliedOperations.push({
-      mode: 'copy',
-      sourcePath,
-      outputPath
-    })
-    if (typeof onTrackDone === 'function') {
-      await onTrackDone(index + 1, tracks.length)
-    }
-  }
-
-  return {
-    stagedTracks,
-    appliedOperations
+    throwIfCancelled()
+    await assertExportSourceUnchanged(track)
+    const outputPath = await copyToUniqueFilePath(track, exportDirPath)
+    stagedTracks.push({ ...track, trackId: index + 1, outputPath })
+    await assertExportSourceUnchanged(track)
+    await onTrackDone(index + 1, tracks.length)
   }
 }
 
-export const rollbackAppliedOperations = async (
-  operations: RekordboxXmlExportAppliedOperation[]
-): Promise<{ rolledBack: boolean; errors: string[] }> => {
+export const removeStagedExportFiles = async (exportDirPath: string, outputPaths: string[]) => {
   const errors: string[] = []
-  for (let index = operations.length - 1; index >= 0; index -= 1) {
-    const operation = operations[index]
+  for (const outputPath of outputPaths) {
     try {
-      if (operation.mode === 'move') {
-        const outputExists = await fs.pathExists(operation.outputPath)
-        if (outputExists) {
-          await fs.move(operation.outputPath, operation.sourcePath, { overwrite: false })
-        }
-      } else {
-        await fs.remove(operation.outputPath)
-      }
+      await unlink(outputPath)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error || 'unknown error')
-      errors.push(
-        `${operation.mode}:${operation.outputPath} -> ${operation.sourcePath || '<empty>'}: ${message}`
-      )
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(String(error))
     }
   }
-  return {
-    rolledBack: errors.length === 0,
-    errors
+  if (exportDirPath) {
+    try {
+      await rmdir(exportDirPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(String(error))
+    }
   }
+  return errors
 }

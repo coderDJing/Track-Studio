@@ -29,6 +29,7 @@ const props = defineProps<{
   defaultXmlFileName: string
   defaultXmlPlaylistName: string
   lockMode?: RekordboxXmlExportMode
+  movesSetItems?: boolean
   confirmCallback: (payload: DialogPayload) => void
   cancelCallback: () => void
 }>()
@@ -90,25 +91,41 @@ loadPersistedDefaults()
 const previousMode = mode.value
 if (props.lockMode) mode.value = props.lockMode
 
-let choosingDir = false
+const choosingDir = ref(false)
+const directoryError = ref(false)
 const chooseDirectory = async () => {
-  if (choosingDir) return
-  choosingDir = true
+  if (choosingDir.value || !dialogVisible.value) return
+  choosingDir.value = true
+  directoryError.value = false
   try {
     const folderPath = await window.electron.ipcRenderer.invoke('select-folder', false)
-    if (Array.isArray(folderPath) && folderPath[0]) {
-      targetRootDir.value = String(folderPath[0] || '').trim()
+    if (dialogVisible.value && Array.isArray(folderPath) && typeof folderPath[0] === 'string') {
+      targetRootDir.value = folderPath[0].trim()
     }
+  } catch {
+    if (dialogVisible.value) directoryError.value = true
   } finally {
-    choosingDir = false
+    choosingDir.value = false
   }
 }
 
-const modeHint = computed(() =>
-  t(mode.value === 'copy' ? 'rekordboxXmlExport.copyModeHint' : 'rekordboxXmlExport.moveModeHint')
-)
+const modeHint = computed(() => {
+  if (mode.value === 'copy') return t('rekordboxXmlExport.copyModeHint')
+  return t(
+    props.movesSetItems ? 'rekordboxXmlExport.setMoveModeHint' : 'rekordboxXmlExport.moveModeHint'
+  )
+})
+const actionLabel = computed(() => {
+  if (mode.value === 'copy') return t('common.export')
+  return t(
+    props.movesSetItems
+      ? 'rekordboxXmlExport.exportAndRemoveSetItems'
+      : 'rekordboxXmlExport.exportAndMoveSource'
+  )
+})
 
 const confirm = () => {
+  if (choosingDir.value || !dialogVisible.value) return
   for (const field of Object.keys(requiredFields) as RequiredField[]) {
     if (!requiredFields[field].value.trim()) {
       reportedField.value = field
@@ -117,7 +134,11 @@ const confirm = () => {
     }
   }
 
-  persistStableDefaults()
+  try {
+    persistStableDefaults()
+  } catch {
+    // 导出使用当前表单，无法记住偏好不影响本次请求。
+  }
   closeWithAnimation(() => {
     props.confirmCallback({
       targetRootDir: targetRootDir.value.trim(),
@@ -176,9 +197,13 @@ onUnmounted(() => {
           <div class="form-control">
             <bubbleBoxTrigger
               tag="button"
+              wrapper-tag="span"
+              wrapper-style="width: 100%"
               :id="uuid + 'targetRootDir'"
               type="button"
               @keydown.enter.stop
+              :disabled="choosingDir"
+              :aria-busy="choosingDir"
               :aria-label="
                 [t('rekordboxXmlExport.selectExportRootDir'), targetRootDir]
                   .filter(Boolean)
@@ -187,18 +212,26 @@ onUnmounted(() => {
               class="choose-dir"
               :title="targetRootDir"
               :aria-invalid="invalidField === 'targetRootDir'"
-              :aria-describedby="invalidField === 'targetRootDir' ? uuid + '-error' : undefined"
+              :aria-describedby="
+                invalidField === 'targetRootDir' || directoryError ? uuid + '-error' : undefined
+              "
               @click="chooseDirectory()"
             >
               {{ targetRootDir || t('rekordboxXmlExport.selectExportRootDir') }}
             </bubbleBoxTrigger>
             <p
-              v-if="invalidField === 'targetRootDir'"
+              v-if="invalidField === 'targetRootDir' || directoryError"
               :id="uuid + '-error'"
               class="field-error"
               role="alert"
             >
-              {{ t('rekordboxXmlExport.directoryRequired') }}
+              {{
+                t(
+                  directoryError
+                    ? 'rekordboxXmlExport.directoryPickerFailed'
+                    : 'rekordboxXmlExport.directoryRequired'
+                )
+              }}
             </p>
           </div>
         </div>
@@ -298,10 +331,9 @@ onUnmounted(() => {
         </div>
       </div>
       <DialogActionFooter
-        :action-label="
-          t(mode === 'move' ? 'rekordboxXmlExport.exportAndMoveSource' : 'common.export')
-        "
+        :action-label="actionLabel"
         :destructive="mode === 'move'"
+        :action-disabled="choosingDir"
         @confirm="confirm"
         @cancel="cancel"
       />
