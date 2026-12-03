@@ -37,17 +37,26 @@ const props = defineProps({
 })
 
 const menuRef = ref<HTMLDivElement | null>(null)
+let opener: HTMLElement | null = null
 const isVisible = ref(true)
 const isClosing = ref(false)
 const closeResult = ref<IMenu | 'cancel'>('cancel')
 const menuButtonRefs = ref<Record<string, HTMLElement | null>>({})
 
-const requestClose = (result: IMenu | 'cancel') => {
+const requestClose = (result: IMenu | 'cancel', restoreFocus = true) => {
   if (isClosing.value) return
   isClosing.value = true
   closeResult.value = result
   if (runtime.activeMenuUUID === uuid) {
     runtime.activeMenuUUID = ''
+  }
+  const focused = menuRef.value?.ownerDocument.activeElement
+  if (
+    restoreFocus &&
+    focused &&
+    (menuRef.value?.contains(focused) || submenuRef.value?.contains(focused))
+  ) {
+    if (opener?.isConnected) opener.focus({ preventScroll: true })
   }
   isVisible.value = false
 }
@@ -107,21 +116,32 @@ positionLeft.value = -9999
 
 // Preserve the identity used by submenu lookup and keyboard traversal for raw and reactive menus.
 const hoverItem = shallowRef<IMenu | null>(null)
+const collapsedParent = shallowRef<IMenu | null>(null)
 const submenuParent = computed(() => {
   const hovered = hoverItem.value
   return props.menuArr
     .flat()
     .find(
       (item) =>
+        item !== collapsedParent.value &&
         !item.disabled &&
         item.children?.length &&
         hovered &&
         (item === hovered || item.children.includes(hovered))
     )
 })
-const getMenuItemRefKey = (item: IMenu) => item.menuName
+const itemIds = new WeakMap<IMenu, string>()
+let nextItemId = 0
+const menuItemId = (item: IMenu) => {
+  let id = itemIds.get(item)
+  if (!id) {
+    id = `${uuid}-item-${++nextItemId}`
+    itemIds.set(item, id)
+  }
+  return id
+}
 const setMenuItemRef = (item: IMenu, element: Element | ComponentPublicInstance | null) => {
-  const key = getMenuItemRefKey(item)
+  const key = menuItemId(item)
   if (element instanceof HTMLElement) {
     menuButtonRefs.value[key] = element
     return
@@ -136,17 +156,13 @@ const resolveTrailingText = (item: IMenu) => {
   if (item.disabled) return menuText(item.disabledStatusKey || 'common.loading')
   return item.children?.length ? '›' : item.shortcutKey
 }
-const isMenuItemOver = (item: IMenu) => {
-  if (hoverItem.value === null) return false
-  return (
-    hoverItem.value.menuName === item.menuName ||
-    !!item.children?.some((child) => child.menuName === hoverItem.value?.menuName)
-  )
-}
+const isMenuItemOver = (item: IMenu) =>
+  item === hoverItem.value || (hoverItem.value !== null && item.children?.includes(hoverItem.value))
 const isMenuItemEnabled = (item: IMenu) => !item.disabled
 const menuButtonClick = (item: IMenu) => {
   if (item.disabled) return
   if (item.children?.length) {
+    collapsedParent.value = null
     explicitParent.value = item
     hoverItem.value = item
     void updateSubmenuPosition()
@@ -159,6 +175,7 @@ const cancelMenuLeave = () => {
 }
 const mouseover = (item: IMenu) => {
   cancelMenuLeave()
+  collapsedParent.value = null
   hoverItem.value = item
 }
 const mouseleave = (event: MouseEvent) => {
@@ -177,7 +194,7 @@ const updateSubmenuPosition = async () => {
   await nextTick()
   const parent = submenuParent.value
   const submenu = submenuRef.value
-  const anchor = parent && menuButtonRefs.value[getMenuItemRefKey(parent)]
+  const anchor = parent && menuButtonRefs.value[menuItemId(parent)]
   if (!anchor || !submenu || !menuRef.value) return
   const rect = anchor.getBoundingClientRect()
   const menuRect = menuRef.value.getBoundingClientRect()
@@ -228,31 +245,50 @@ const updateMenuPosition = async () => {
 const revealKeyboardItem = async () => {
   const item = hoverItem.value
   if (!item) return
+  cancelMenuLeave()
+  if (collapsedParent.value !== item) collapsedParent.value = null
   const parent = submenuParent.value
-  if (parent) menuButtonRefs.value[getMenuItemRefKey(parent)]?.scrollIntoView({ block: 'nearest' })
+  if (parent) menuButtonRefs.value[menuItemId(parent)]?.scrollIntoView({ block: 'nearest' })
   if (parent && item !== parent) explicitParent.value = parent
   await updateSubmenuPosition()
-  menuButtonRefs.value[getMenuItemRefKey(item)]?.scrollIntoView({ block: 'nearest' })
+  menuButtonRefs.value[menuItemId(item)]?.scrollIntoView({ block: 'nearest' })
 }
 const returnToMain = () => {
+  const parent = submenuParent.value
+  if (!parent) return
+  cancelMenuLeave()
+  collapsedParent.value = parent
   explicitParent.value = null
-  hoverItem.value = null
+  hoverItem.value = parent
+  menuRef.value?.focus({ preventScroll: true })
+}
+const handleEscape = () => {
+  if (submenuParent.value) returnToMain()
+  else requestClose('cancel')
+  return false
 }
 const handleGlobalPointerDown = (event: MouseEvent) => {
   if (!isVisible.value) return
   const target = event.target as Node | null
   if (target && (menuRef.value?.contains(target) || submenuRef.value?.contains(target))) return
-  requestClose('cancel')
+  requestClose('cancel', false)
 }
 onMounted(() => {
+  const focused = menuRef.value?.ownerDocument.activeElement
+  opener = focused instanceof HTMLElement ? focused : null
+  menuRef.value?.focus({ preventScroll: true })
   void updateMenuPosition()
   window.addEventListener('resize', updateMenuPosition)
 
   const getNavigableItems = () =>
     props.menuArr
       .flat(1)
-      .flatMap((item) => [item, ...(item.children || [])])
       .filter(isMenuItemEnabled)
+      .flatMap((item) =>
+        item === collapsedParent.value
+          ? [item]
+          : [item, ...(item.children || []).filter(isMenuItemEnabled)]
+      )
 
   hotkeys('w,up', uuid, () => {
     let menuArr = getNavigableItems()
@@ -278,20 +314,37 @@ onMounted(() => {
     void revealKeyboardItem()
     return false
   })
-  hotkeys('E,Enter', uuid, () => {
+  const enterSubmenu = (item: IMenu) => {
+    const child = item.children?.find(isMenuItemEnabled)
+    if (!child) return
+    collapsedParent.value = null
+    explicitParent.value = item
+    hoverItem.value = child
+    void revealKeyboardItem()
+  }
+  hotkeys('right', uuid, () => {
+    if (hoverItem.value && isMenuItemEnabled(hoverItem.value)) enterSubmenu(hoverItem.value)
+    return false
+  })
+  hotkeys('left', uuid, () => {
+    returnToMain()
+    return false
+  })
+  hotkeys('E,Enter', uuid, (event) => {
+    if (event.repeat || isClosing.value) return false
     if (hoverItem.value === null) {
       const flattened = getNavigableItems()
       if (flattened.length === 0) return false
       hoverItem.value = flattened[0]
     }
-    if (hoverItem.value) menuButtonClick(hoverItem.value)
+    const item = hoverItem.value
+    if (item && isMenuItemEnabled(item)) {
+      if (item.children?.some(isMenuItemEnabled)) enterSubmenu(item)
+      else menuButtonClick(item)
+    }
     return false
   })
-  hotkeys('esc', uuid, () => {
-    if (submenuParent.value) returnToMain()
-    else requestClose('cancel')
-    return false
-  })
+  hotkeys('esc', uuid, handleEscape)
   utils.setHotkeysScpoe(uuid)
   window.addEventListener('pointerdown', handleGlobalPointerDown, true)
 })
@@ -310,6 +363,11 @@ onUnmounted(() => {
       ref="menuRef"
       data-frkb-context-menu="true"
       class="menu unselectable"
+      role="menu"
+      :aria-activedescendant="hoverItem ? menuItemId(hoverItem) : undefined"
+      tabindex="-1"
+      @keydown.tab="requestClose('cancel')"
+      @keydown.esc.stop.prevent="handleEscape"
       :class="{
         withIcons: hasRootIcons,
         stackedBehind: submenuStacked && explicitParent && submenuParent
@@ -330,6 +388,11 @@ onUnmounted(() => {
           :key="button.menuName"
           :ref="(el) => setMenuItemRef(button, el)"
           class="menuButton"
+          role="menuitem"
+          :id="menuItemId(button)"
+          :aria-expanded="button.children?.length ? submenuParent === button : undefined"
+          :aria-owns="submenuParent === button ? `${uuid}-submenu` : undefined"
+          :aria-haspopup="button.children?.length ? 'menu' : undefined"
           :class="{
             menuButtonOver: isMenuItemOver(button),
             menuButtonDisabled: button.disabled
@@ -347,7 +410,7 @@ onUnmounted(() => {
           }}</span>
           <bubbleBox
             v-if="button.disabled && resolveDisabledReason(button)"
-            :dom="menuButtonRefs[getMenuItemRefKey(button)] || undefined"
+            :dom="menuButtonRefs[menuItemId(button)] || undefined"
             :title="resolveDisabledReason(button)"
             :show-delay="250"
             :z-index="'calc(var(--z-context-menu) + 1)'"
@@ -362,6 +425,10 @@ onUnmounted(() => {
       ref="submenuRef"
       data-frkb-context-menu="true"
       class="submenu unselectable"
+      :id="`${uuid}-submenu`"
+      role="menu"
+      @keydown.tab="requestClose('cancel')"
+      @keydown.esc.stop.prevent="handleEscape"
       :class="{ withIcons: hasChildIcons, measuring: submenuStacked && !explicitParent }"
       :style="{ top: submenuTop + 'px', left: submenuLeft + 'px', maxHeight: maxMenuHeight + 'px' }"
       @mouseenter="cancelMenuLeave"
@@ -377,8 +444,10 @@ onUnmounted(() => {
         :key="child.menuName"
         :ref="(el) => setMenuItemRef(child, el)"
         class="submenuButton"
+        role="menuitem"
+        :id="menuItemId(child)"
         :class="{
-          menuButtonOver: hoverItem?.menuName === child.menuName,
+          menuButtonOver: hoverItem === child,
           submenuButtonDisabled: child.disabled
         }"
         :data-permanent="child.menuName.startsWith('recycleBin.permanentlyDelete') || undefined"
@@ -392,7 +461,7 @@ onUnmounted(() => {
         <span :class="{ menuButtonStatus: child.disabled }">{{ resolveTrailingText(child) }}</span>
         <bubbleBox
           v-if="child.disabled && resolveDisabledReason(child)"
-          :dom="menuButtonRefs[getMenuItemRefKey(child)] || undefined"
+          :dom="menuButtonRefs[menuItemId(child)] || undefined"
           :title="resolveDisabledReason(child)"
           :show-delay="250"
           :z-index="'calc(var(--z-context-menu) + 1)'"

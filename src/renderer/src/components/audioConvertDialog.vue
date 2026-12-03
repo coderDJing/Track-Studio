@@ -37,16 +37,17 @@ const isSupportedAudioFormat = (fmt: string): fmt is SupportedAudioFormat =>
 type ConvertDefaults = ConvertOptions
 const isStandaloneMode = computed(() => Boolean(props.standaloneMode))
 const selectedFiles = ref<string[]>([])
+const submitting = ref(false)
+let dismissed = false
 const outputDir = ref('')
 const supportedFormats = ref<SupportedAudioFormat[]>([])
-const availableTargetFormats = ref<SupportedAudioFormat[]>(
-  SUPPORTED_AUDIO_FORMATS.filter(isSupportedAudioFormat)
-)
+const loadState = ref<'loading' | 'ready' | 'failed'>('loading')
+const availableTargetFormats = ref<SupportedAudioFormat[]>([])
 const formatOptions = computed(() =>
-  supportedFormats.value.map((fmt) => ({
-    label: fmt.toUpperCase(),
-    value: fmt
-  }))
+  (targetFormatLocked.value && props.presetTargetFormat
+    ? [props.presetTargetFormat]
+    : supportedFormats.value
+  ).map((fmt) => ({ label: fmt.toUpperCase(), value: fmt }))
 )
 const targetFormatLocked = computed(() =>
   Boolean(props.lockTargetFormat && props.presetTargetFormat)
@@ -79,8 +80,16 @@ const selectedFilesTooltip = computed(() => {
 })
 const outputDirLabel = computed(() => outputDir.value || t('convert.selectOutputDir'))
 const outputDirTooltip = computed(() => outputDir.value || t('convert.selectOutputDir'))
-const strategy = computed(() => (props.lockNewFile ? 'new_file' : form.value.strategy))
-const shouldShowOutputDir = computed(() => !isStandaloneMode.value || strategy.value === 'new_file')
+const strategy = computed({
+  get: () => (props.lockNewFile ? 'new_file' : form.value.strategy),
+  set: (value: string) => {
+    if (!props.lockNewFile && (value === 'replace' || value === 'new_file'))
+      form.value.strategy = value
+  }
+})
+const shouldShowOutputDir = computed(
+  () => props.requireOutputDir || (isStandaloneMode.value && strategy.value === 'new_file')
+)
 const preserveMetadataModel = computed<boolean>({
   get: () => form.value.preserveMetadata !== false,
   set: (value) => {
@@ -110,19 +119,21 @@ const scrollbarOptions = {
   overflow: { x: 'hidden', y: 'scroll' } as const
 }
 
-// 必填闪烁提示（参考项目其他弹窗）
-const flashArea = ref('')
-const flashBorder = (flashAreaName: string) => {
-  flashArea.value = flashAreaName
-  let count = 0
-  const interval = setInterval(() => {
-    count++
-    if (count >= 3) {
-      clearInterval(interval)
-      flashArea.value = ''
-    }
-  }, 500)
-}
+const formatHint = computed(() => {
+  if (loadState.value === 'loading') return t('common.loading')
+  if (loadState.value === 'failed') return t('convert.loadFailed')
+  if (supportedFormats.value.includes(form.value.targetFormat)) return ''
+  return targetFormatLocked.value
+    ? t('convert.targetUnavailable', { format: form.value.targetFormat.toUpperCase() })
+    : t('convert.noTargetFormat')
+})
+
+const requiredHint = computed(() => {
+  if (formatHint.value) return formatHint.value
+  if (isStandaloneMode.value && !selectedFiles.value.length) return t('convert.selectSourceFiles')
+  if (shouldShowOutputDir.value && !outputDir.value.trim()) return t('convert.selectOutputDir')
+  return ''
+})
 
 const filterSupportedFormats = (available: SupportedAudioFormat[], sourceExts: string[]) => {
   // 过滤与源相同的格式（简单化：移除所有所选文件扩展名对应的目标格式）
@@ -163,13 +174,17 @@ const applySupportedFormats = () => {
     availableTargetFormats.value,
     resolvedSourceExts.value
   )
+  if (targetFormatLocked.value && props.presetTargetFormat) {
+    form.value.targetFormat = props.presetTargetFormat
+    return
+  }
   if (supportedFormats.value.length === 0) {
     return
   }
   if (
     props.presetTargetFormat &&
     supportedFormats.value.includes(props.presetTargetFormat) &&
-    (targetFormatLocked.value || !supportedFormats.value.includes(form.value.targetFormat))
+    !supportedFormats.value.includes(form.value.targetFormat)
   ) {
     form.value.targetFormat = props.presetTargetFormat
     return
@@ -237,53 +252,40 @@ onMounted(async () => {
   })
   utils.setHotkeysScpoe(uuid)
 
-  // 先给一个可用列表，避免弹窗首次打开卡顿
-  availableTargetFormats.value = SUPPORTED_AUDIO_FORMATS.filter(isSupportedAudioFormat)
-  applySupportedFormats()
-
-  const setting = await window.electron.ipcRenderer.invoke('getSetting')
-  try {
-    // 询问主进程：FFmpeg 可编码的目标格式
-    const targetFormats: string[] = await window.electron.ipcRenderer.invoke(
-      'audio:convert:list-target-formats'
-    )
-    availableTargetFormats.value = targetFormats.filter(isSupportedAudioFormat)
-    applySupportedFormats()
-  } catch (err) {
-    console.error('[AudioConvertDialog] list-target-formats failed:', err)
-  }
-  if (setting?.convertDefaults) {
-    const persisted = setting.convertDefaults
-    const next: Partial<ConvertDefaults> = { ...persisted }
-    if (next.targetFormat && !isSupportedAudioFormat(next.targetFormat)) {
-      delete next.targetFormat
-    }
-    form.value = { ...form.value, ...next }
-  }
-  applySupportedFormats()
-  if (props.lockNewFile) form.value.strategy = 'new_file'
+  await loadOptions()
 })
 
+const loadOptions = async () => {
+  loadState.value = 'loading'
+  try {
+    const [setting, targetFormats] = await Promise.all([
+      window.electron.ipcRenderer.invoke('getSetting'),
+      window.electron.ipcRenderer.invoke('audio:convert:list-target-formats') as Promise<string[]>
+    ])
+    availableTargetFormats.value = targetFormats.filter(isSupportedAudioFormat)
+    if (setting?.convertDefaults) {
+      const next: Partial<ConvertDefaults> = { ...setting.convertDefaults }
+      if (next.targetFormat && !isSupportedAudioFormat(next.targetFormat)) delete next.targetFormat
+      form.value = { ...form.value, ...next }
+    }
+    applySupportedFormats()
+    loadState.value = 'ready'
+  } catch (err) {
+    console.error('[AudioConvertDialog] load options failed:', err)
+    loadState.value = 'failed'
+  }
+}
+
 onUnmounted(() => {
+  dismissed = true
   utils.delHotkeysScope(uuid)
 })
 
 const confirm = async () => {
-  if (isStandaloneMode.value && selectedFiles.value.length === 0) {
-    if (!flashArea.value) flashBorder('selectedFiles')
-    return
-  }
-  const needsOutputDir =
-    Boolean(props.requireOutputDir) || (isStandaloneMode.value && shouldShowOutputDir.value)
-  if (needsOutputDir && outputDir.value.trim().length === 0) {
-    if (!flashArea.value) flashBorder('outputDir')
-    return
-  }
-  // 校验：目标格式必选且在可选列表中
-  if (!supportedFormats.value.includes(form.value.targetFormat)) {
-    if (!flashArea.value) flashBorder('targetFormat')
-    return
-  }
+  if (requiredHint.value || submitting.value || dismissed) return
+  submitting.value = true
+  const files = [...selectedFiles.value]
+  const nextConvertDefaults = { ...form.value }
   const payloadOptions: ConvertOptions = {
     ...form.value,
     strategy: strategy.value,
@@ -292,10 +294,7 @@ const confirm = async () => {
   }
   try {
     const setting = await window.electron.ipcRenderer.invoke('getSetting')
-    const nextConvertDefaults: ConvertDefaults = {
-      ...form.value,
-      strategy: payloadOptions.strategy
-    }
+    if (dismissed) return
     const persistedTargetFormat = setting?.convertDefaults?.targetFormat
     if (
       targetFormatLocked.value &&
@@ -307,11 +306,12 @@ const confirm = async () => {
     const next = { ...setting, convertDefaults: nextConvertDefaults }
     await window.electron.ipcRenderer.invoke('setSetting', next)
   } catch {}
+  if (dismissed) return
   closeWithAnimation(() => {
     if (isStandaloneMode.value) {
       props.confirmCallback?.({
-        files: [...selectedFiles.value],
-        outputDir: outputDir.value.trim(),
+        files,
+        outputDir: payloadOptions.outputDir,
         options: payloadOptions
       })
       return
@@ -320,6 +320,7 @@ const confirm = async () => {
   })
 }
 const cancel = () => {
+  dismissed = true
   closeWithAnimation(() => {
     props.cancelCallback?.()
   })
@@ -333,7 +334,7 @@ const cancel = () => {
       style="
         width: 560px;
         height: min(90vh, 800px);
-        min-height: 520px;
+        min-height: min(520px, var(--dialog-available-height));
         display: flex;
         flex-direction: column;
       "
@@ -347,33 +348,47 @@ const cancel = () => {
         :options="scrollbarOptions"
         element="div"
       >
-        <div class="dialog-content">
+        <div v-if="loadState !== 'ready'" class="dialog-content">
+          <p role="status">{{ formatHint }}</p>
+          <button
+            v-if="loadState === 'failed'"
+            type="button"
+            class="button action-button"
+            @keydown.enter.stop
+            @click="loadOptions"
+          >
+            {{ t('common.retry') }}
+          </button>
+        </div>
+        <div v-else class="dialog-content" :inert="submitting">
           <template v-if="isStandaloneMode">
             <div>{{ tLabel('convert.sourceFiles') }}</div>
             <div class="standalone-actions">
               <bubbleBoxTrigger
-                tag="div"
-                class="picker-box flashing-border"
-                :class="{ 'is-flashing': flashArea == 'selectedFiles' }"
+                tag="button"
+                type="button"
+                class="picker-box"
                 :title="selectedFilesTooltip"
-                @click="clickChooseFiles()"
+                @keydown.enter.stop
+                @click="clickChooseFiles"
               >
-                {{ selectedFilesLabel }}
-              </bubbleBoxTrigger>
-              <div class="button action-button" @click="clickChooseFiles()">
                 {{ t('convert.chooseFiles') }}
-              </div>
-              <div
+              </bubbleBoxTrigger>
+              <button
+                type="button"
                 class="button action-button"
-                :class="{ 'action-button-disabled': selectedFiles.length === 0 }"
-                @click="selectedFiles.length > 0 && clearSelectedFiles()"
+                :disabled="!selectedFiles.length"
+                @keydown.enter.stop
+                @click="clearSelectedFiles"
               >
                 {{ t('fileSelector.clearAll') }}
-              </div>
+              </button>
             </div>
 
             <div class="selected-files-panel">
-              <div class="selected-files-header">{{ t('convert.selectedFilesTitle') }}</div>
+              <div class="selected-files-header">
+                {{ selectedFiles.length ? selectedFilesLabel : t('convert.selectedFilesTitle') }}
+              </div>
               <div class="selected-files-body">
                 <div v-if="selectedFileItems.length === 0" class="selected-files-empty">
                   {{ t('convert.noSelectedFiles') }}
@@ -406,32 +421,34 @@ const cancel = () => {
                           {{ item.parentPath || item.filePath }}
                         </bubbleBoxTrigger>
                       </div>
-                      <div
+                      <button
+                        type="button"
+                        @keydown.enter.stop
                         class="button action-button delete-button"
                         @click="removeSelectedFile(item.filePath)"
                       >
-                        {{ t('common.delete') }}
-                      </div>
+                        {{ t('convert.removeFile') }}
+                      </button>
                     </div>
                   </div>
                 </OverlayScrollbarsComponent>
               </div>
             </div>
-
-            <template v-if="shouldShowOutputDir">
-              <div style="margin-top: 20px">{{ tLabel('convert.outputDir') }}</div>
-              <div style="margin-top: 10px">
-                <bubbleBoxTrigger
-                  tag="div"
-                  class="picker-box flashing-border"
-                  :class="{ 'is-flashing': flashArea == 'outputDir' }"
-                  :title="outputDirTooltip"
-                  @click="clickChooseOutputDir()"
-                >
-                  {{ outputDirLabel }}
-                </bubbleBoxTrigger>
-              </div>
-            </template>
+          </template>
+          <template v-if="shouldShowOutputDir">
+            <div style="margin-top: 20px">{{ tLabel('convert.outputDir') }}</div>
+            <div style="margin-top: 10px">
+              <bubbleBoxTrigger
+                tag="button"
+                type="button"
+                @keydown.enter.stop
+                class="picker-box"
+                :title="outputDirTooltip"
+                @click="clickChooseOutputDir()"
+              >
+                {{ outputDirLabel }}
+              </bubbleBoxTrigger>
+            </div>
           </template>
 
           <div :style="{ marginTop: isStandaloneMode ? '20px' : '0' }">
@@ -443,15 +460,15 @@ const cancel = () => {
               :options="formatOptions"
               :width="220"
               :disabled="targetFormatLocked"
-              class="flashing-border"
-              :class="{ 'is-flashing': flashArea == 'targetFormat' }"
+              :aria-label="t('convert.targetFormat')"
             />
+            <p v-if="formatHint" role="status">{{ formatHint }}</p>
           </div>
 
           <div style="margin-top: 20px">{{ tLabel('convert.strategy') }}</div>
           <div style="margin-top: 10px">
             <singleRadioGroup
-              v-model="form.strategy"
+              v-model="strategy"
               name="convertStrategy"
               :options="
                 props.lockNewFile
@@ -500,6 +517,8 @@ const cancel = () => {
           t(strategy === 'replace' ? 'convert.convertAndReplace' : 'convert.startConversion')
         "
         :destructive="strategy === 'replace'"
+        :action-disabled="!!requiredHint || submitting"
+        :action-disabled-hint="requiredHint"
         @confirm="confirm"
         @cancel="cancel"
       />
@@ -563,12 +582,6 @@ const cancel = () => {
   min-width: 68px;
   text-align: center;
   flex-shrink: 0;
-}
-
-.action-button-disabled {
-  pointer-events: none;
-  color: var(--text-weak);
-  background-color: var(--bg);
 }
 
 .selected-files-panel {
@@ -649,12 +662,10 @@ const cancel = () => {
 
 .delete-button {
   min-width: 56px;
-  background-color: #dc3545;
-  color: #ffffff;
 }
-
-.delete-button:hover {
-  background-color: #c82333;
-  color: #ffffff;
+.picker-box:focus-visible,
+.action-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

@@ -15,6 +15,7 @@ import { runTracedSync } from './services/mainProcessActivityTraceState'
 import { mainFilePathKey, registerFilePathComparison } from './filePathComparison'
 import {
   ensureImportMemberPathIndex,
+  ensureRecycleBinPathIndex,
   ensureCollectionHealthPathIndexes,
   ensureSongCachePathIndexes
 } from './libraryCacheDb/songCachePathSql'
@@ -138,6 +139,7 @@ function createDatabase(dbPath: string): SqliteDatabase {
       ensureSongCachePathIndexes(instance)
       ensureCollectionHealthPathIndexes(instance)
       ensureImportMemberPathIndex(instance)
+      ensureRecycleBinPathIndex(instance)
       if (userVersion < FILE_PATH_COMPARISON_SCHEMA_VERSION) {
         instance.pragma('user_version = ' + FILE_PATH_COMPARISON_SCHEMA_VERSION)
       }

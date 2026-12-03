@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { t } from '@renderer/utils/translate'
 import {
   SETTINGS_BY_ID,
@@ -13,6 +13,14 @@ const props = defineProps<{
   query: string
   resultIds: SettingId[]
 }>()
+
+const results = ref<HTMLElement | null>(null)
+function selectFirst(activate: boolean) {
+  const first = results.value?.querySelector<HTMLButtonElement>('.settings-jump-item')
+  if (activate) first?.click()
+  else first?.focus()
+}
+defineExpose({ selectFirst })
 
 type ResultGroup = {
   page: SettingsPageMeta
@@ -33,7 +41,7 @@ const groups = computed<ResultGroup[]>(() => {
 </script>
 
 <template>
-  <section class="settings-search-results">
+  <section ref="results" class="settings-search-results">
     <header class="settings-search-results__header">
       <div>
         <h2 class="settings-search-results__title">{{ t('settings.shell.resultsTitle') }}</h2>

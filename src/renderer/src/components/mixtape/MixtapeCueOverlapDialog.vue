@@ -7,7 +7,7 @@ import { v4 as uuidV4 } from 'uuid'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import { resolveSongHotCueLabel } from '@shared/hotCues'
@@ -26,7 +26,7 @@ const props = defineProps<{
   confirm: (settings: MixtapeCueOverlapSettings) => Promise<void>
 }>()
 const emit = defineEmits<{ close: [] }>()
-const runtime = useRuntimeStore()
+useConfirmDialogPresence()
 const scope = uuidV4()
 const dialogRef = ref<HTMLElement | null>(null)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
@@ -109,12 +109,10 @@ watch(settings, () => {
 })
 onMounted(() => {
   dialogRef.value?.focus({ preventScroll: true })
-  runtime.confirmShow = true
   hotkeys('Esc', scope, cancel)
   utils.setHotkeysScpoe(scope)
 })
 onUnmounted(() => {
-  runtime.confirmShow = false
   utils.delHotkeysScope(scope)
 })
 </script>

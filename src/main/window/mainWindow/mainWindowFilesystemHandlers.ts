@@ -1,4 +1,8 @@
+import { libraryAudioFileExtensions } from '../../../shared/audioFormats'
+import { libraryNodeNameError } from '../../../shared/libraryNodeName'
 import { ipcMain, shell, type BrowserWindow } from 'electron'
+import { NODE_UUID_MARKER_FILE } from '../../libraryTreeDbHelpers'
+import { lstat } from 'node:fs/promises'
 import path = require('path')
 import fs = require('fs-extra')
 import store from '../../store'
@@ -101,7 +105,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
     await cleanupOrphanedMixtapeVaultFiles(filePaths)
   }
 
-  const collectDeletionPlaylists = (rootUuid: string) => {
+  const collectDeletionPlaylists = (rootUuid: string, excluded?: Set<string>) => {
     const result = { setList: [] as string[], mixtapeList: [] as string[] }
     if (!rootUuid) return result
     const nodes = loadLibraryNodes() || []
@@ -119,6 +123,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
     const queue = [rootUuid]
     for (let i = 0; i < queue.length; i += 1) {
       const uuid = queue[i]
+      if (excluded?.has(uuid)) continue
       const node = byUuid.get(uuid)
       if (node?.nodeType === 'setList' || node?.nodeType === 'mixtapeList')
         result[node.nodeType].push(uuid)
@@ -175,8 +180,9 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
 
     try {
       const { absPath } = resolveLibraryPath(targetPath)
-      const audioExts = store.settingConfig.audioExt
-      const songFileUrls = await collectFilesWithExtensions(absPath, audioExts)
+      const audioExts = libraryAudioFileExtensions(store.settingConfig.audioExt)
+      const songFileUrls = await scanPlaylistForRemoval(absPath, audioExts)
+      if (!songFileUrls) throw new Error(`Playlist folder missing: ${absPath}`)
       const originalPlaylistPath = normalizeRendererPlaylistPath(targetPath)
       const compactTrackNumbersIfSupported = async () => {
         if (!isSupportedPlaylistTrackNumberListRoot(absPath)) return
@@ -225,7 +231,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         total: songFileUrls.length,
         noProgress: false
       })
-      const { success, failed, hasENOSPC, skipped } = await runWithConcurrency(tasks, {
+      const { success, failed, hasENOSPC, skipped, results } = await runWithConcurrency(tasks, {
         concurrency: FILE_BATCH_CONCURRENCY,
         stopOnENOSPC: true,
         yieldEvery: FILE_BATCH_YIELD_EVERY,
@@ -241,7 +247,8 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         onInterrupted: async (payload) =>
           waitForUserDecision(getWindow(), batchId, 'emptyDir', payload)
       })
-      await removeNonAudioEntries(absPath, audioExts)
+      if (!failed && !skipped && !protectedFailedCount)
+        await removeNonAudioEntries(absPath, audioExts)
       await compactTrackNumbersIfSupported()
       scheduleCuratedLibrarySyncIfUnderCurated([absPath, ...protectedMovedPaths])
       const totalSuccess = success + protectedMovedPaths.length
@@ -268,6 +275,10 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         total: 1
       })
       return {
+        removedFilePaths: [
+          ...protectedMovedPaths,
+          ...results.flatMap((result) => (result instanceof Error ? [] : [result.srcPath]))
+        ],
         total: songFileUrls.length,
         success: totalSuccess,
         failed: totalFailed,
@@ -294,6 +305,16 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
     assertLibraryMergeMutationAllowed()
     const results: Array<{ uuid: string; status: string }> = []
     let releaseLibraryTreeWatcherBulk: (() => void) | null = null
+    for (const item of operateArray) {
+      if (item.type !== 'create' && item.type !== 'rename') continue
+      const target = item.type === 'create' ? item.path : item.newPath
+      const name =
+        target === undefined
+          ? item.newName
+          : target.split(process.platform === 'win32' ? /[\\/]/ : '/').pop()
+      const error = libraryNodeNameError(name ?? '', process.platform)
+      if (error) return { success: false, error, details: results }
+    }
     const deleteProgressItems = operateArray.filter((item) => item.type === 'delete')
     const deleteProgressBatch =
       deleteProgressItems.length > 1
@@ -372,11 +393,20 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         noProgress: false
       })
     }
-    const deletionPlaylists = new Map<string, ReturnType<typeof collectDeletionPlaylists>>()
+    const nameConflict = (name: string) => {
+      failDeleteProgressBatch()
+      return { success: false, errorCode: 'LIBRARY_NAME_EXISTS', name, details: results }
+    }
+    const precedingMoves: FileSystemOperation[] = []
     for (const item of operateArray) {
+      if (item.type === 'move') precedingMoves.push(item)
       if (item.type !== 'delete' && item.type !== 'permanentlyDelete') continue
-      const playlists = collectDeletionPlaylists(item.uuid)
-      deletionPlaylists.set(item.uuid, playlists)
+      const movedOutside = new Set<string>()
+      for (const move of precedingMoves) {
+        if (!move.newPath) continue
+        if (!move.newPath.startsWith(item.path + '/')) movedOutside.add(move.uuid)
+      }
+      const playlists = collectDeletionPlaylists(item.uuid, movedOutside)
       const blockedPlaylistId = (
         item.nodeType === 'mixtapeList' ? [item.uuid] : playlists.mixtapeList
       ).find(isMixtapeWindowOpenByPlaylistId)
@@ -398,30 +428,30 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         if (item.type === 'create') {
           const { mappedPath, absPath: createPath } = resolveLibraryPath(item.path)
           const parentNode = findLibraryNodeByPath(path.dirname(mappedPath))
-          const creatingSet = item.nodeType === 'setList'
-          if (creatingSet) {
-            if (!parentNode) throw new Error('SET 歌单的父目录不存在')
-            const existing = findLibraryNodeByPath(mappedPath)
-            if (existing && (existing.uuid !== item.uuid || existing.nodeType !== 'setList')) {
-              throw new Error('此位置已存在同名歌单或文件夹')
-            }
+          if (!parentNode) throw new Error('目标父目录不存在')
+          const nodeType = normalizeLibraryNodeType(item.nodeType)
+          const existing = findLibraryNodeByPath(mappedPath)
+          const name = path.basename(mappedPath)
+          if (existing && (existing.uuid !== item.uuid || existing.nodeType !== nodeType)) {
+            return nameConflict(name)
           }
           await fs.ensureDir(path.dirname(createPath))
-          await fs.ensureDir(createPath)
-          if (parentNode) {
-            insertLibraryNode({
-              uuid: item.uuid,
-              parentUuid: parentNode.uuid,
-              dirName: path.basename(mappedPath),
-              nodeType: normalizeLibraryNodeType(item.nodeType),
-              order: item.order
-            })
+          try {
+            await fs.mkdir(createPath)
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+            if (!existing || !(await lstat(createPath)).isDirectory()) return nameConflict(name)
           }
-          if (creatingSet) {
-            const persisted = findLibraryNodeByPath(mappedPath)
-            if (persisted?.uuid !== item.uuid || persisted.nodeType !== 'setList') {
-              throw new Error('无法保存目标 SET 歌单')
-            }
+          insertLibraryNode({
+            uuid: item.uuid,
+            parentUuid: parentNode.uuid,
+            dirName: name,
+            nodeType,
+            order: item.order
+          })
+          const persisted = findLibraryNodeByPath(mappedPath)
+          if (persisted?.uuid !== item.uuid || persisted.nodeType !== nodeType) {
+            throw new Error('无法保存目标曲库目录')
           }
           operationStatus = 'created'
         } else if (item.type === 'reorder') {
@@ -447,6 +477,17 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
           const oldFullPath = oldTarget.absPath
           const newFullPath = newTarget.absPath
           if (await fs.pathExists(oldFullPath)) {
+            const existing = findLibraryNodeByPath(mappedNewPath)
+            const name = path.basename(mappedNewPath)
+            if (existing && existing.uuid !== item.uuid) return nameConflict(name)
+            const target = await lstat(newFullPath, { bigint: true }).catch((error) => {
+              if (error.code === 'ENOENT') return null
+              throw error
+            })
+            if (target) {
+              const source = await lstat(oldFullPath, { bigint: true })
+              if (source.dev !== target.dev || source.ino !== target.ino) return nameConflict(name)
+            }
             await fs.rename(oldFullPath, newFullPath)
             updateLibraryNodeName(item.uuid, path.basename(mappedNewPath))
             await transferCachesAfterDirChange({
@@ -462,7 +503,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
         } else if (item.type === 'delete') {
           const progressId =
             deleteProgressBatch?.id || createProgressId(`library_delete_${item.uuid}`)
-          const setListUuidsToClear = deletionPlaylists.get(item.uuid)!.setList
+          const { setList: setListUuidsToClear, mixtapeList } = collectDeletionPlaylists(item.uuid)
           sendDeleteProgress(progressId, {
             titleKey: 'library.deleteProgressScanning',
             now: 0,
@@ -470,17 +511,16 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             isInitial: true,
             noProgress: true
           })
-          const mixtapeFilePaths = deletionPlaylists
-            .get(item.uuid)!
-            .mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
+          const mixtapeFilePaths = mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
           const { absPath: dirPath } = resolveLibraryPath(item.path)
           // 删除会持续搬运大量音频；快照若还活着，后台核对可能把中间态推回界面。
           // 快照是可丢弃的读缓存，即使后续删除失败也只会在下次打开时重建。
           deletePlaylistViewSnapshotsUnderRoot(dirPath)
-          const isEmpty = await isDirectoryEffectivelyEmpty(dirPath, store.settingConfig.audioExt)
-          if (isEmpty) {
+          const audioExts = libraryAudioFileExtensions(store.settingConfig.audioExt)
+          const audioFiles = await scanPlaylistForRemoval(dirPath, audioExts)
+          if (!audioFiles?.length) {
+            if (audioFiles) await removeNonAudioEntries(dirPath, audioExts, false)
             rememberCuratedLibraryNodeDeletion(item.uuid, dirPath)
-            await fs.remove(dirPath)
             await clearSetMappingsForPlaylists(setListUuidsToClear)
             removeLibraryNode(item.uuid)
             operationStatus = 'removed'
@@ -492,8 +532,6 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             })
           } else {
             try {
-              const audioExts = store.settingConfig.audioExt
-              const audioFiles = await collectFilesWithExtensions(dirPath, audioExts)
               const setProtection = await protectSetReferencedFilesForDeletion(audioFiles)
               const protectedMovedPaths = setProtection.protectedFiles
                 .filter((protectedFile) => protectedFile.success)
@@ -542,15 +580,14 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
                 )
                 .map((result) => result.srcPath)
                 .concat(protectedMovedPaths)
-              await removeNonAudioEntries(dirPath, audioExts)
               const allAudioMoved =
                 failed === 0 &&
                 skipped === 0 &&
                 success === tasks.length &&
                 protectedFailedCount === 0
               if (allAudioMoved) {
+                await removeNonAudioEntries(dirPath, audioExts, false)
                 rememberCuratedLibraryNodeDeletion(item.uuid, dirPath)
-                await fs.remove(dirPath)
                 await clearSetMappingsForPlaylists(setListUuidsToClear)
                 removeLibraryNode(item.uuid)
                 await finalizeMixtapePlaylistRemoval(mixtapeFilePaths)
@@ -591,22 +628,23 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
           }
           completeDeleteProgressItem(operationStatus)
         } else if (item.type === 'permanentlyDelete') {
-          const mixtapeFilePaths = deletionPlaylists
-            .get(item.uuid)!
-            .mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
-          const setListUuidsToClear = deletionPlaylists.get(item.uuid)!.setList
+          const { setList: setListUuidsToClear, mixtapeList } = collectDeletionPlaylists(item.uuid)
+          const mixtapeFilePaths = mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
           const { absPath } = resolveLibraryPath(item.path)
           deletePlaylistViewSnapshotsUnderRoot(absPath)
-          const audioFiles = await collectFilesWithExtensions(absPath, store.settingConfig.audioExt)
-          const setProtection = await protectSetReferencedFilesForDeletion(audioFiles)
+          const audioFiles = await scanPlaylistForRemoval(
+            absPath,
+            libraryAudioFileExtensions(store.settingConfig.audioExt)
+          )
+          const setProtection = await protectSetReferencedFilesForDeletion(audioFiles ?? [])
           const protectedFailedCount = setProtection.protectedFiles.filter(
             (protectedFile) => !protectedFile.success
           ).length
           if (protectedFailedCount > 0) {
             operationStatus = 'permanent_delete_failed'
           } else {
+            if (audioFiles) await fs.remove(absPath)
             rememberCuratedLibraryNodeDeletion(item.uuid, absPath)
-            await fs.remove(absPath)
             await clearSetMappingsForPlaylists(setListUuidsToClear)
             removeLibraryNode(item.uuid)
             operationStatus = 'permanently_deleted'
@@ -618,14 +656,22 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
           const srcFullPath = oldTarget.absPath
           const destFullPath = newTarget.absPath
           if (await fs.pathExists(srcFullPath)) {
-            await fs.ensureDir(path.dirname(destFullPath))
-            await fs.move(srcFullPath, destFullPath, { overwrite: true })
             const parentNode = findLibraryNodeByPath(path.dirname(newTarget.mappedPath))
-            if (parentNode) {
-              moveLibraryNode(item.uuid, parentNode.uuid, path.basename(newTarget.mappedPath))
-              if (item.order !== undefined) {
-                updateLibraryNodeOrder(item.uuid, item.order)
-              }
+            if (!parentNode) throw new Error('目标父目录不存在')
+            const name = path.basename(newTarget.mappedPath)
+            const existing = findLibraryNodeByPath(newTarget.mappedPath)
+            if (existing && existing.uuid !== item.uuid) return nameConflict(name)
+            const occupied = await lstat(destFullPath).catch((error) => {
+              if (error.code === 'ENOENT') return null
+              throw error
+            })
+            if (occupied) return nameConflict(name)
+            await fs.move(srcFullPath, destFullPath, { overwrite: false })
+            if (!moveLibraryNode(item.uuid, parentNode.uuid, name)) {
+              throw new Error('无法保存移动后的曲库目录')
+            }
+            if (item.order !== undefined) {
+              updateLibraryNodeOrder(item.uuid, item.order)
             }
             await transferCachesAfterDirChange({
               nodeType: item.nodeType,
@@ -635,7 +681,9 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             notifyCuratedDirectoryPathChanged(srcFullPath, destFullPath)
             operationStatus = 'moved'
           } else {
-            operationStatus = 'move_failed_source_not_found'
+            failDeleteProgressBatch()
+            results.push({ uuid: item.uuid, status: 'move_failed_source_not_found' })
+            return { success: false, error: 'move source not found', details: results }
           }
         }
         results.push({ uuid: item.uuid, status: operationStatus })
@@ -741,13 +789,13 @@ async function transferCachesAfterDirChange(params: {
 
   if (nodeType === 'songList') {
     try {
-      const audioExts = store.settingConfig.audioExt || []
+      const audioExts = libraryAudioFileExtensions(store.settingConfig.audioExt)
       const files = await collectFilesWithExtensions(newFullPath, audioExts)
       await syncMappedPathReferencesAfterDirChange(oldFullPath, newFullPath, files)
       if (files.length === 0) return
       const tasks: Array<() => Promise<void>> = files.map((filePath) => async () => {
         const rel = path.relative(newFullPath, filePath)
-        if (!rel || rel.startsWith('..')) return
+        if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return
         const oldFilePath = path.join(oldFullPath, rel)
         await transferTrackCaches({
           fromRoot: oldFullPath,
@@ -762,7 +810,7 @@ async function transferCachesAfterDirChange(params: {
   }
 
   try {
-    const audioExts = store.settingConfig.audioExt || []
+    const audioExts = libraryAudioFileExtensions(store.settingConfig.audioExt)
     const files = await collectFilesWithExtensions(newFullPath, audioExts)
     await syncMappedPathReferencesAfterDirChange(oldFullPath, newFullPath, files)
     const rootDir = store.databaseDir
@@ -785,7 +833,7 @@ async function transferCachesAfterDirChange(params: {
     if (songListRoots.length === 0) return
     const tasks: Array<() => Promise<void>> = songListRoots.map((songListRoot) => async () => {
       const rel = path.relative(newFullPath, songListRoot)
-      if (!rel || rel.startsWith('..')) return
+      if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return
       const oldRoot = path.join(oldFullPath, rel)
       await renameCacheRoot(oldRoot, songListRoot)
     })
@@ -803,7 +851,7 @@ async function syncMappedPathReferencesAfterDirChange(
     const libraryRoot = getLibraryRootAbs()
     const tasks: Array<() => Promise<void>> = movedFiles.map((newFilePath) => async () => {
       const rel = path.relative(newFullPath, newFilePath)
-      if (!rel || rel.startsWith('..')) return
+      if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return
       const oldFilePath = path.join(oldFullPath, rel)
       replaceMixtapeFilePath(oldFilePath, newFilePath)
       updateSetItemFilePathReferences(oldFilePath, newFilePath)
@@ -823,81 +871,32 @@ async function syncMappedPathReferencesAfterDirChange(
   }
 }
 
-async function isDirectoryEffectivelyEmpty(dirPath: string, audioExtensions: string[]) {
-  try {
-    if (!(await fs.pathExists(dirPath))) {
-      return true
-    }
-    const items = await fs.readdir(dirPath, { withFileTypes: true })
-    for (const item of items) {
-      const fullPath = path.join(dirPath, item.name)
-      if (item.isFile()) {
-        const lowerExt = path.extname(item.name).toLowerCase()
-        if (audioExtensions.includes(lowerExt)) {
-          return false
-        }
-      } else if (item.isDirectory()) {
-        if (!(await isDirectoryEffectivelyEmpty(fullPath, audioExtensions))) {
-          return false
-        }
-      }
-    }
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return true
-    }
-    log.error(`Error checking directory emptiness for ${dirPath}:`, error)
-    return false
-  }
+async function scanPlaylistForRemoval(dir: string, audioExtensions: string[]) {
+  const info = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!info) return null
+  if (!info.isDirectory()) throw new Error(`Expected a playlist directory: ${dir}`)
+  return collectFilesWithExtensions(dir, audioExtensions, { throwOnError: true })
 }
 
-function normalizeAudioExtensions(input?: string[]): Set<string> {
-  const result = new Set<string>()
-  if (!Array.isArray(input)) return result
-  for (const raw of input) {
-    if (!raw) continue
-    let ext = String(raw).trim().toLowerCase()
-    if (!ext) continue
-    if (!ext.startsWith('.')) ext = `.${ext}`
-    result.add(ext)
-  }
-  return result
-}
-
-async function removeNonAudioEntries(dirPath: string, audioExtensions: string[]) {
-  const audioSet = normalizeAudioExtensions(audioExtensions)
-  await removeNonAudioRecursive(dirPath, audioSet, true)
-}
-
-async function removeNonAudioRecursive(dirPath: string, audioSet: Set<string>, keepRoot: boolean) {
-  let entries: fs.Dirent[] = []
-  try {
-    entries = await fs.readdir(dirPath, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    const fullPath = path.join(dirPath, entry.name)
-    if (entry.isDirectory()) {
-      await removeNonAudioRecursive(fullPath, audioSet, false)
-      continue
-    }
-    if (entry.isFile()) {
-      const ext = path.extname(entry.name).toLowerCase()
-      if (!audioSet.has(ext)) {
-        try {
-          await fs.remove(fullPath)
-        } catch {}
+async function removeNonAudioEntries(dirPath: string, audioExtensions: string[], keepRoot = true) {
+  const audioSet = new Set(audioExtensions)
+  async function clean(dir: string) {
+    if (!(await lstat(dir)).isDirectory()) throw new Error(`Expected a directory: ${dir}`)
+    const entries = await fs.readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      const file = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        await clean(file)
+      } else if (keepRoot && dir === dirPath && entry.name === NODE_UUID_MARKER_FILE) {
+        continue
+      } else if (!audioSet.has(path.extname(entry.name).toLowerCase()) || entry.isSymbolicLink()) {
+        await fs.unlink(file)
       }
     }
+    if (!keepRoot || dir !== dirPath) await fs.rmdir(dir)
   }
-  if (!keepRoot) {
-    try {
-      const remain = await fs.readdir(dirPath)
-      if (remain.length === 0) {
-        await fs.remove(dirPath)
-      }
-    } catch {}
-  }
+  await clean(dirPath)
 }

@@ -2,6 +2,8 @@ import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   batchRenamePathKey,
+  validateBatchRenameBaseName,
+  isBatchRenamePathTooLong,
   createBatchRenameSourceLookup,
   isBatchRenameCaseAlias
 } from './playlistBatchRenamePaths'
@@ -83,5 +85,26 @@ describe('library merge source and destination identity', () => {
     const second = await uniqueTargetFilePath('/target', 'track.mp3', 'Source', reserved)
     expect(path.basename(first)).toBe('Track.mp3')
     expect(path.basename(second)).toBe('track (from Source).mp3')
+  })
+})
+
+describe('batch rename target limits', () => {
+  it('recognizes Windows device names before the first extension', () => {
+    for (const name of ['nUL.mix', 'COM¹', 'lpT³.live', 'aux.radio.edit']) {
+      expect(validateBatchRenameBaseName(name, 'win32')).toBe('invalid_name')
+      expect(validateBatchRenameBaseName(name, 'darwin')).toBeNull()
+    }
+    for (const name of ['Console', 'Com10.mix', 'auxiliary', 'Song.NUL']) {
+      expect(validateBatchRenameBaseName(name, 'win32')).toBeNull()
+    }
+  })
+
+  it('counts UTF-8 bytes for the full macOS path while allowing long CJK filenames', () => {
+    const dir = '/' + '曲'.repeat(170) + '/'
+    const target = dir + '歌'.repeat(168) + '.flac'
+    expect(Buffer.byteLength(target)).toBe(1021)
+    expect(isBatchRenamePathTooLong(target + 'ab', 'darwin')).toBe(false)
+    expect(isBatchRenamePathTooLong(target + 'abc', 'darwin')).toBe(true)
+    expect(isBatchRenamePathTooLong('/' + '歌'.repeat(251) + '.mp3', 'darwin')).toBe(false)
   })
 })

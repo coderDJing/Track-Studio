@@ -4,7 +4,7 @@
     "keyWheelRings": "Inner A · Minor / Outer B · Major",
     "filterByKey": "Filter by key",
     "selectedKeys": "Selected keys",
-    "keyWheelHint": "Click keys to select or deselect them. Multiple keys can be selected.",
+    "keyWheelHint": "Click to select multiple keys. Use the arrow keys to move and Space to toggle.",
     "filterByText": "Filter by text (include/exclude)",
     "filterByDuration": "Filter by duration",
     "filterByBpm": "Filter by BPM",

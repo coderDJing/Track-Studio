@@ -127,13 +127,6 @@ export const initializeLibraryAtPath = async (
     }
   }
 
-  try {
-    const v1 = path.join(dirPath, 'songFingerprint', 'songFingerprint.json')
-    if (fs.pathExistsSync(v1)) {
-      fs.removeSync(v1)
-    }
-  } catch {}
-
   if (options?.reset === true) {
     try {
       stopCuratedLibraryLiveSync()

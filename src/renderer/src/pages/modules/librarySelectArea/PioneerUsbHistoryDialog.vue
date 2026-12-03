@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { onMounted, ref, useTemplateRef } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { t } from '@renderer/utils/translate'
 import type { IPioneerPlaylistTreeNode } from '../../../../../types/globals'
 
@@ -14,10 +14,9 @@ const props = defineProps<{
   deleteSession: (session: IPioneerPlaylistTreeNode) => Promise<boolean>
 }>()
 const emit = defineEmits<{ select: [sessionId: number]; cancel: [] }>()
-const runtime = useRuntimeStore()
+const runtime = useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const previousConfirmShow = runtime.confirmShow
 const sessions = ref([...props.sessions])
 const busy = ref(false)
 const select = (id: number) => {
@@ -40,17 +39,12 @@ async function openSessionMenu(event: MouseEvent, session: IPioneerPlaylistTreeN
       sessions.value = sessions.value.filter((item) => item.id !== session.id)
     }
   } finally {
-    runtime.confirmShow = true
     busy.value = false
   }
 }
 
 onMounted(() => {
-  runtime.confirmShow = true
   shell.value?.focus()
-})
-onUnmounted(() => {
-  runtime.confirmShow = previousConfirmShow
 })
 </script>
 

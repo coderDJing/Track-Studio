@@ -82,20 +82,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
-  .collapseButton {
-    color: var(--text);
-    width: 20px;
-    height: 20px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    border-radius: 5px;
-
-    &:hover {
-      background-color: var(--hover);
-    }
-  }
 }
 
 .disabledAction {
@@ -161,29 +147,4 @@
 .searchInputWrapper .searchInput {
   width: 100%;
   padding-right: 24px;
-}
-
-.clearBtn {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  border-radius: 50%;
-  color: var(--text-weak);
-  cursor: pointer;
-
-  &:hover {
-    color: var(--text);
-    background-color: var(--hover);
-  }
-}
-
-.clearBtnDisabled {
-  pointer-events: none;
-  opacity: 0.45;
 }

@@ -28,6 +28,8 @@ const panel = ref<HTMLElement>()
 const selection = shallowRef<PlayerTagSelection>()
 const writes = ref(0)
 const error = ref('')
+const loading = ref(false)
+const reload = ref(0)
 const pane = computed(
   () =>
     runtime.songsAreaPanels.panes[
@@ -73,7 +75,7 @@ const groups = computed(() => {
   return result
 })
 watch(
-  [paths, open, tagRevision],
+  [paths, open, tagRevision, reload],
   async ([files, expanded], _, onCleanup) => {
     let current = true
     onCleanup(() => {
@@ -81,6 +83,7 @@ watch(
     })
     selection.value = undefined
     error.value = ''
+    loading.value = expanded
     if (!expanded && (!files.length || playerTagCatalog.value.length)) return
     try {
       if (!expanded) {
@@ -91,6 +94,8 @@ watch(
       if (current) displaySelection(view, files)
     } catch (e) {
       if (current) error.value = String(e)
+    } finally {
+      if (current) loading.value = false
     }
   },
   { immediate: true }
@@ -126,6 +131,7 @@ function onKey(e: KeyboardEvent) {
   if (
     !paths.value.length ||
     tagDialog.value ||
+    runtime.confirmShow ||
     importPaths.value ||
     runtime.focusArea !== 'songsArea' ||
     runtime.hotkeysScopesHeap.at(-1) !== 'windowGlobal' ||
@@ -143,7 +149,7 @@ function onKey(e: KeyboardEvent) {
   )
     return
   const tag = playerTagCatalog.value.find((tag) => tag.key && e.code === 'Key' + tag.key)
-  if (!tag) return
+  if (!tag || document.querySelector('.dialog-visible')) return
   e.preventDefault()
   e.stopImmediatePropagation()
   void apply(tag.id)
@@ -223,8 +229,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
             <kbd v-if="tag.key">{{ tag.key }}</kbd>
           </SingleCheckbox>
         </section>
-        <p v-if="!groups.size" class="empty">{{ t('myTags.noPinned') }}</p>
-        <p v-if="error" role="alert">{{ error }}</p>
+        <p v-if="loading" class="empty" role="status">{{ t('common.loading') }}</p>
+        <p v-else-if="!groups.size && !error" class="empty">{{ t('myTags.noPinned') }}</p>
+        <div v-if="error" class="tag-error">
+          <p role="alert">{{ error }}</p>
+          <button v-if="!selection" type="button" class="button button--compact" @click="reload++">
+            {{ t('common.retry') }}
+          </button>
+        </div>
       </div>
       <footer>
         <button
@@ -356,12 +368,14 @@ section + section {
   margin-top: 8px;
 }
 h3 {
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 3px 4px;
   font-size: 12px;
   font-weight: 500;
 }
 .tag-row {
+  box-sizing: border-box;
   display: flex;
   min-height: 26px;
   padding-inline: 5px;
@@ -442,5 +456,8 @@ p {
 }
 [role='alert'] {
   color: var(--danger-text);
+}
+.tag-error .button {
+  margin-inline: 4px;
 }
 </style>

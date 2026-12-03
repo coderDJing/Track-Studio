@@ -1,6 +1,7 @@
 <template>
   <div ref="rootRef" class="color-picker">
     <button
+      ref="triggerRef"
       type="button"
       class="color-picker__trigger"
       :class="{ 'color-picker__trigger--active': active }"
@@ -19,7 +20,8 @@
           class="color-picker__panel"
           :style="panelStyle"
           @click.stop
-          @keydown.esc.stop="closePanel"
+          @keydown.esc.stop.prevent="dismissPanel"
+          @keydown.tab.stop.prevent="hexInput?.focus()"
         >
           <div
             ref="svRef"
@@ -37,6 +39,7 @@
           <div class="color-picker__row">
             <span class="color-picker__preview" :style="{ backgroundColor: normalizedValue }" />
             <input
+              ref="hexInput"
               class="color-picker__hex"
               :value="hexDraft"
               spellcheck="false"
@@ -45,7 +48,6 @@
               @focus="hexFocused = true"
               @blur="onHexBlur"
               @keydown.enter.prevent="commitHex"
-              @keydown.esc.stop="closePanel"
             />
           </div>
         </div>
@@ -119,6 +121,8 @@ const hsvToHex = ({ h, s, v }: Hsv): string => {
 }
 
 const rootRef = ref<HTMLElement | null>(null)
+const triggerRef = ref<HTMLButtonElement | null>(null)
+const hexInput = ref<HTMLInputElement | null>(null)
 const svRef = ref<HTMLElement | null>(null)
 const hueRef = ref<HTMLElement | null>(null)
 const isOpen = ref(false)
@@ -217,8 +221,11 @@ const onHuePointerDown = (event: PointerEvent) => {
   )
 }
 
+let hexEdited = false
+
 const onHexInput = (event: Event) => {
   const raw = (event.target as HTMLInputElement).value.trim()
+  hexEdited = true
   hexDraft.value = raw
   const color = normalizeAccentColor(raw.startsWith('#') ? raw : `#${raw}`)
   if (!color) return
@@ -230,6 +237,8 @@ const onHexInput = (event: Event) => {
 }
 
 const commitHex = () => {
+  if (!hexEdited) return
+  hexEdited = false
   const raw = hexDraft.value.trim()
   const color = normalizeAccentColor(raw.startsWith('#') ? raw : `#${raw}`)
   if (color) {
@@ -259,9 +268,25 @@ const openPanel = () => {
   isOpen.value = true
 }
 
+watch(
+  () => panelStyle.value.visibility,
+  (visibility) => {
+    if (visibility === 'visible' && isOpen.value) {
+      hexInput.value?.focus({ preventScroll: true })
+      hexInput.value?.select()
+    }
+  },
+  { flush: 'post' }
+)
+
 const closePanel = () => {
   if (!isOpen.value) return
   isOpen.value = false
+}
+
+const dismissPanel = () => {
+  triggerRef.value?.focus({ preventScroll: true })
+  closePanel()
 }
 
 const togglePanel = () => {
@@ -279,20 +304,12 @@ const handleClickOutside = (event: MouseEvent) => {
   closePanel()
 }
 
-const handleKeydown = (event: KeyboardEvent) => {
-  if (event.key === 'Escape') {
-    closePanel()
-  }
-}
-
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
-  document.addEventListener('keydown', handleKeydown)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleClickOutside)
-  document.removeEventListener('keydown', handleKeydown)
 })
 </script>
 

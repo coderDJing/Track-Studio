@@ -15,6 +15,8 @@ export default defineConfig({
             '**/rust_package/**',
             '**/CoverThumbnailImage.spec.ts',
             '**/CuratedLibrarySyncSettings.spec.ts',
+            '**/TagFilterPicker.spec.ts',
+            '**/SongListTagPanel.spec.ts',
             '**/trackReanalysisDialog.spec.ts',
             '**/globalSongSearchDialog.spec.ts',
             '**/setPackageImportDialog.spec.ts',
@@ -35,6 +37,8 @@ export default defineConfig({
           include: [
             '**/CoverThumbnailImage.spec.ts',
             '**/CuratedLibrarySyncSettings.spec.ts',
+            '**/TagFilterPicker.spec.ts',
+            '**/SongListTagPanel.spec.ts',
             '**/trackReanalysisDialog.spec.ts',
             '**/globalSongSearchDialog.spec.ts',
             '**/setPackageImportDialog.spec.ts',

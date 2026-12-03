@@ -24,6 +24,8 @@ const moving = ref<PlayerTag>()
 const dialog = ref<HTMLDialogElement>()
 const deleteTarget = ref<PlayerTag>()
 const cancelDeleteButton = ref<HTMLButtonElement>()
+const newGroupInput = ref<HTMLInputElement>()
+const groupSelect = ref<HTMLSelectElement>()
 const newTagInput = ref<HTMLInputElement>()
 const categories = computed(() => [
   ...new Set(['', ...playerTagGroups.value, ...playerTagCatalog.value.map((t) => t.category || '')])
@@ -59,23 +61,26 @@ function confirmDelete() {
   })
 }
 function keydown(event: KeyboardEvent) {
-  if (event.isComposing || event.repeat) return
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
   if (event.key === 'Escape') {
     event.preventDefault()
     if (deleteTarget.value) void cancelDelete()
-    else if (bindingTag.value) bindingTag.value = ''
+    else if (bindingTag.value) stopBinding(bindingTag.value)
+    else if (creatingGroup.value) creatingGroup.value = false
+    else if (moving.value) moving.value = undefined
     else close()
     return
   }
   if (!bindingTag.value || tagBusy.value || event.key === 'Tab') return
   event.preventDefault()
-  const key = event.key === 'Backspace' || event.key === 'Delete' ? '' : event.key.toUpperCase()
+  const clearing = event.key === 'Backspace' || event.key === 'Delete'
+  const key = clearing ? '' : event.code.replace(/^Key/, '')
   if (
     event.ctrlKey ||
     event.altKey ||
     event.metaKey ||
     event.shiftKey ||
-    (key &&
+    (!clearing &&
       (!playerTagKeyAvailable(key) ||
         playerTagCatalog.value.some((t) => t.id !== bindingTag.value && t.key === key)))
   ) {
@@ -109,15 +114,24 @@ function startBinding(id: string) {
   bindingTag.value = id
   tagError.value = ''
 }
-function startGroup() {
+function stopBinding(id: string) {
+  if (bindingTag.value !== id || tagBusy.value) return
+  bindingTag.value = ''
+  tagError.value = ''
+}
+async function startGroup() {
   bindingTag.value = ''
   creatingGroup.value = true
+  await nextTick()
+  newGroupInput.value?.focus()
 }
-function startMove(tag: PlayerTag) {
+async function startMove(tag: PlayerTag) {
   bindingTag.value = ''
   creatingGroup.value = false
   moving.value = tag
   group.value = tag.category || ''
+  await nextTick()
+  groupSelect.value?.focus()
 }
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
@@ -148,6 +162,7 @@ onUnmounted(() => {
         <form @submit.prevent="add">
           <template v-if="creatingGroup">
             <input
+              ref="newGroupInput"
               v-model="groupName"
               maxlength="64"
               :placeholder="t('myTags.groupName')"
@@ -161,7 +176,12 @@ onUnmounted(() => {
             </button>
           </template>
           <template v-else>
-            <select v-model="group" :aria-label="t('myTags.group')" @focus="bindingTag = ''">
+            <select
+              ref="groupSelect"
+              v-model="group"
+              :aria-label="t('myTags.group')"
+              @focus="bindingTag = ''"
+            >
               <option v-for="category in categories" :key="category" :value="category">
                 {{ category || t('myTags.local') }}
               </option>
@@ -214,10 +234,13 @@ onUnmounted(() => {
               <button
                 class="button button--compact"
                 :class="{ 'button--primary': bindingTag === tag.id }"
+                :aria-pressed="bindingTag === tag.id"
+                :aria-label="t('myTags.bindNamed', { name: tag.name })"
                 :disabled="tagBusy"
+                @blur="stopBinding(tag.id)"
                 @click="startBinding(tag.id)"
               >
-                {{ bindingTag === tag.id ? t('myTags.press') : tag.key || t('myTags.bind') }}
+                {{ tag.key || t('myTags.bind') }}
               </button>
               <button
                 type="button"
@@ -237,6 +260,9 @@ onUnmounted(() => {
               >
                 {{ t('common.delete') }}
               </button>
+              <small v-if="bindingTag === tag.id" class="binding-hint" role="status">
+                {{ t('myTags.press') }}
+              </small>
             </div>
           </section>
         </div>
@@ -261,7 +287,13 @@ onUnmounted(() => {
         <button v-else class="button" :disabled="tagBusy" @click="runTagAction(importTags)">
           {{ t('myTags.import') }}
         </button>
-        <button v-if="!deleteTarget" type="button" class="button" @click="close">
+        <button
+          v-if="!deleteTarget"
+          type="button"
+          class="button"
+          :disabled="tagBusy"
+          @click="close"
+        >
           {{ t('common.close') }}
         </button>
       </footer>
@@ -290,13 +322,10 @@ onUnmounted(() => {
 .player-tags-dialog::backdrop {
   background: rgb(0 0 0 / 45%);
 }
-form,
-.tag-row {
+form {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-form {
   padding: 14px 18px 6px;
   flex-wrap: wrap;
 }
@@ -343,12 +372,17 @@ form input:focus {
   margin-top: 12px;
 }
 h3 {
+  overflow-wrap: anywhere;
   margin: 0 0 4px;
   font-size: 12px;
   color: var(--text-weak);
   font-weight: 500;
 }
 .tag-row {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   min-height: 30px;
 }
 .tag-row :deep(.checkBoxContainer) {
@@ -366,8 +400,20 @@ h3 {
 .tag-row :deep(.text) {
   overflow-wrap: anywhere;
 }
-.tag-row button {
-  flex-shrink: 0;
+.binding-hint {
+  grid-column: 1 / -1;
+  margin-bottom: 6px;
+}
+@media (max-width: 420px) {
+  .tag-row {
+    grid-template-columns: auto auto 1fr;
+    justify-items: start;
+    padding-block: 5px;
+    row-gap: 4px;
+  }
+  .tag-row :deep(.checkBoxContainer) {
+    grid-column: 1 / -1;
+  }
 }
 small {
   font-size: 12px;

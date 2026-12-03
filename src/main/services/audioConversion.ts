@@ -11,7 +11,7 @@ import { getSongsAnalyseResult, runWithConcurrency } from '../utils'
 import { log } from '../log'
 import {
   SUPPORTED_AUDIO_FORMATS,
-  ENCODER_REQUIREMENTS,
+  TARGET_ENCODERS,
   type SupportedAudioFormat
 } from '../../shared/audioFormats'
 import { writeWavRiffInfoWindows } from './wavRiffInfo'
@@ -26,24 +26,7 @@ import type { IAudioMetadata } from 'music-metadata'
 
 type ConvertJobOptions = {
   src: string
-  targetFormat:
-    | 'mp3'
-    | 'flac'
-    | 'wav'
-    | 'aiff'
-    | 'aif'
-    | 'ogg'
-    | 'opus'
-    | 'aac'
-    | 'm4a'
-    | 'mp4'
-    | 'wma'
-    | 'ac3'
-    | 'dts'
-    | 'mka'
-    | 'webm'
-    | 'wv'
-    | 'tta'
+  targetFormat: SupportedAudioFormat
   bitrateKbps?: number
   sampleRate?: 44100 | 48000
   channels?: 1 | 2
@@ -229,18 +212,14 @@ function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): st
   }
   if (opts.preserveMetadata) args.push('-map_metadata', '0')
   // 编码器与比特率
+  args.push('-c:a', TARGET_ENCODERS[opts.targetFormat])
   switch (opts.targetFormat) {
     case 'mp3':
-      args.push('-c:a', 'libmp3lame')
       // 确保使用 ID3v2.3，避免中文乱码（ID3v1 不支持 Unicode）
       args.push('-id3v2_version', '3')
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       break
-    case 'flac':
-      args.push('-c:a', 'flac')
-      break
     case 'wav':
-      args.push('-c:a', 'pcm_s16le')
       // WAV 默认 RIFF LIST/INFO 非 Unicode，改用 ID3v2.3
       if (opts.preserveMetadata) {
         args.push('-write_id3v2', '1', '-id3v2_version', '3')
@@ -248,26 +227,22 @@ function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): st
       break
     case 'aiff':
       // AIFF 常用大端 PCM；如需与特定设备兼容可改成 pcm_s16le
-      args.push('-c:a', 'pcm_s16be')
       // AIFF 也启用 ID3v2.3 存储标签，保证中文
       if (opts.preserveMetadata) {
         args.push('-write_id3v2', '1', '-id3v2_version', '3')
       }
       break
     case 'aif':
-      args.push('-c:a', 'pcm_s16be')
       // 与 AIFF 保持一致，启用 ID3v2.3
       if (opts.preserveMetadata) {
         args.push('-write_id3v2', '1', '-id3v2_version', '3')
       }
       break
     case 'aac':
-      args.push('-c:a', 'aac')
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       break
     case 'm4a':
     case 'mp4':
-      args.push('-c:a', 'aac')
       if (!channelsApplied) applyChannels(2)
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       // m4a/mp4 容器
@@ -275,7 +250,6 @@ function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): st
       break
     case 'ogg':
       // 选择 Vorbis 作为编码（更通用）
-      args.push('-c:a', 'libvorbis')
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       break
     case 'opus':
@@ -289,7 +263,6 @@ function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): st
         applySampleRate(desiredSampleRate)
         applyChannels(opts.channels ?? 2)
       }
-      args.push('-c:a', 'libopus')
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       break
     case 'webm':
@@ -297,36 +270,28 @@ function buildFfmpegArgs(src: string, dest: string, opts: ConvertJobOptions): st
       applySampleRate(48000)
       if (!channelsApplied) applyChannels(2)
       if (!opts.bitrateKbps) args.push('-b:a', '160k')
-      args.push('-c:a', 'libopus', '-f', 'webm', '-content_type', 'audio/webm')
+      args.push('-f', 'webm', '-content_type', 'audio/webm')
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       break
     case 'mka':
       // Matroska 容器采用 FLAC（无损，兼容性较好）
-      args.push('-c:a', 'flac', '-f', 'matroska')
+      args.push('-f', 'matroska')
       break
     case 'wma':
-      args.push('-c:a', 'wmav2')
       if (!channelsApplied) applyChannels(2)
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       break
     case 'ac3':
-      args.push('-c:a', 'ac3')
       if (opts.bitrateKbps) args.push('-b:a', `${opts.bitrateKbps}k`)
       break
     case 'dts':
-      args.push('-c:a', 'dca', '-strict', '-2')
+      args.push('-strict', '-2')
       // DTS 的比特率通常固定在 768k/1536k：若未指定则给 768k
       if (opts.bitrateKbps) {
         args.push('-b:a', `${opts.bitrateKbps}k`)
       } else {
         args.push('-b:a', '768k')
       }
-      break
-    case 'wv':
-      args.push('-c:a', 'wavpack')
-      break
-    case 'tta':
-      args.push('-c:a', 'tta')
       break
   }
   if (!sampleRateApplied && opts.sampleRate) {
@@ -379,29 +344,18 @@ export async function listAvailableTargetFormats(): Promise<SupportedAudioFormat
         }
       }
 
-      const uniqueFormats = new Set<SupportedAudioFormat>()
-      for (const fmt of SUPPORTED_AUDIO_FORMATS) {
-        const requirements = ENCODER_REQUIREMENTS[fmt] || []
-        if (
-          requirements.length === 0 ||
-          requirements.some((encoder) => availableEncoders.has(encoder))
-        ) {
-          if (fmt === 'dts' && !availableEncoders.has('dca')) continue
-          uniqueFormats.add(fmt)
-        }
-      }
-
-      const result = SUPPORTED_AUDIO_FORMATS.filter((fmt) => uniqueFormats.has(fmt))
+      const result = SUPPORTED_AUDIO_FORMATS.filter((fmt) =>
+        availableEncoders.has(TARGET_ENCODERS[fmt])
+      )
       cachedTargetFormats = result
       return result
     } catch (error) {
       log.error('[audio-convert] list target formats failed', error)
-      cachedTargetFormats = [...SUPPORTED_AUDIO_FORMATS]
-      return cachedTargetFormats
-    } finally {
-      cachedTargetFormatsPromise = null
+      throw error
     }
-  })()
+  })().finally(() => {
+    cachedTargetFormatsPromise = null
+  })
 
   return cachedTargetFormatsPromise
 }
@@ -660,14 +614,11 @@ export async function startAudioConversion(
           const res = await getSongsAnalyseResult([dest], () => {})
           const list = (res?.songsAnalyseResult || []).map((x) => x.sha256_Hash)
           if (list.length > 0) {
-            const beforeLen = store.songFingerprintList.length
-            const nextList = await FingerprintStore.unionFingerprintList(
+            const merge = await FingerprintStore.unionFingerprintListWithStats(
               list,
               store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
             )
-            if (nextList.length !== beforeLen) {
-              fingerprintAddedCount += nextList.length - beforeLen
-            }
+            fingerprintAddedCount += merge.addedCount
           }
         } catch {}
       }

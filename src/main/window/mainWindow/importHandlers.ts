@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { ipcMain, type BrowserWindow } from 'electron'
 import path = require('path')
-import fs = require('fs-extra')
+import { uniqueScanPaths } from '../../filePathComparison'
 import store from '../../store'
 import FingerprintStore from '../../fingerprintStore'
 import {
@@ -27,7 +28,7 @@ import {
 import { stampPlaylistSongsAddedAt } from '../../services/playlistAddedAt'
 import { updateSetItemFilePathReferences } from '../../setListDb'
 import { remapTrackVersionFile } from '../../services/trackVersions'
-import { isLibraryMergeMutationLocked } from '../../services/libraryMerge/runtime'
+import { assertLibraryMergeMutationAllowed } from '../../services/libraryMerge/runtime'
 import { beginImportSongsActivity } from '../../services/libraryMerge/operationActivity'
 import { scheduleCuratedLibrarySyncAfterLocalChange } from '../../cloudSyncScheduler'
 
@@ -48,42 +49,32 @@ export function registerImportHandlers(
   getWindow: () => BrowserWindow | null
 ) {
   ipcMain.on('startImportSongs', async (_e, formData: IImportSongsFormData) => {
-    if (isLibraryMergeMutationLocked()) return
+    const progressId = `import_${randomUUID()}`
     const finishImportActivity = beginImportSongsActivity()
     try {
       const importStartAt = Date.now()
-      const progressId = `import_${Date.now()}`
+      assertLibraryMergeMutationAllowed()
       sendProgress('fingerprints.scanningFiles', 0, 1, true, progressId)
-      let filePaths = formData.selectedPaths || formData.filePaths || formData.folderPath
-      if (filePaths === undefined) {
-        filePaths = []
+      const filePaths = formData.selectedPaths || formData.filePaths || formData.folderPath || []
+      const scanned: string[] = []
+      for (const source of uniqueScanPaths(filePaths)) {
+        const files = await collectFilesWithExtensions(source, store.settingConfig.audioExt, {
+          throwOnError: true
+        })
+        for (const file of files) scanned.push(file)
       }
-      let songFileUrls: string[] = []
-      for (const filePath of filePaths) {
-        const stats = await fs.stat(filePath)
-        if (stats.isFile()) {
-          const ext = path.extname(filePath).toLowerCase()
-          if (store.settingConfig.audioExt.includes(ext)) {
-            songFileUrls.push(filePath)
-          }
-        } else if (stats.isDirectory()) {
-          const files = await collectFilesWithExtensions(filePath, store.settingConfig.audioExt)
-          songFileUrls = songFileUrls.concat(files)
-        }
-      }
+      const songFileUrls = uniqueScanPaths(scanned)
       sendProgress('fingerprints.scanningFiles', 1, 1, true, progressId)
       if (songFileUrls.length === 0) {
         getWindow()?.webContents.send('noAudioFileWasScanned', progressId)
         return
       }
-      songFileUrls = Array.from(new Set(songFileUrls))
       let { isComparisonSongFingerprint, isPushSongFingerprintLibrary, isDeleteSourceFile } =
         formData
       const incomingDedupMode = formData.deduplicateMode
       const dedupMode: 'library' | 'batch' | 'none' =
         incomingDedupMode ?? (isComparisonSongFingerprint ? 'library' : 'none')
       const needAnalyze = dedupMode !== 'none' || isPushSongFingerprintLibrary
-      const songFingerprintListLengthBefore = store.songFingerprintList.length
       let toBeDealSongs: ImportItem[] = []
       let delList: string[] = []
       let songsAnalyseResult: md5[] = []
@@ -184,7 +175,7 @@ export function registerImportHandlers(
         })
       }
 
-      const batchId = `import_${Date.now()}`
+      const batchId = progressId
       const { success, failed, hasENOSPC, skipped, results } = await runWithConcurrency(tasks, {
         concurrency: 16,
         onProgress: (done, total) =>
@@ -208,22 +199,13 @@ export function registerImportHandlers(
         progressId
       )
 
-      if (isPushSongFingerprintLibrary && fingerprintsToAdd.length > 0) {
-        const uniqueToAdd = Array.from(new Set(fingerprintsToAdd))
-        await FingerprintStore.unionFingerprintList(uniqueToAdd, getFingerprintMode())
-      }
+      const fingerprintMode = getFingerprintMode()
+      const merge =
+        isPushSongFingerprintLibrary && fingerprintsToAdd.length > 0
+          ? await FingerprintStore.unionFingerprintListWithStats(fingerprintsToAdd, fingerprintMode)
+          : undefined
 
       const importEndAt = Date.now()
-      const attemptedUniqueToAdd = isPushSongFingerprintLibrary
-        ? Array.from(new Set(fingerprintsToAdd)).length
-        : 0
-      const actualAddedCount = isPushSongFingerprintLibrary
-        ? Math.max(0, store.songFingerprintList.length - songFingerprintListLengthBefore)
-        : 0
-      const alreadyExistingCount = isPushSongFingerprintLibrary
-        ? Math.max(0, attemptedUniqueToAdd - actualAddedCount)
-        : 0
-
       const importSummary = {
         startAt: new Date(importStartAt).toISOString(),
         endAt: new Date(importEndAt).toISOString(),
@@ -231,14 +213,21 @@ export function registerImportHandlers(
         scannedCount: songFileUrls.length,
         analyzeFailedCount: errorSongsAnalyseResult.length,
         importedToPlaylistCount: success,
+        transferFailedCount: failed,
+        transferSkippedCount: skipped,
+        transferFailures: results.flatMap((result, index) => {
+          if (!(result instanceof Error)) return []
+          const source = toBeDealSongs[index]
+          return [{ path: isMd5Item(source) ? source.file_path : source, reason: result.message }]
+        }),
         duplicatesRemovedCount: dedupMode !== 'none' ? delList.length : 0,
-        fingerprintAddedCount: actualAddedCount,
-        fingerprintAlreadyExistingCount: alreadyExistingCount,
-        fingerprintTotalBefore: songFingerprintListLengthBefore,
-        fingerprintTotalAfter: store.songFingerprintList.length,
+        fingerprintAddedCount: merge?.addedCount ?? 0,
+        fingerprintAlreadyExistingCount: merge?.alreadyExistingCount ?? 0,
+        fingerprintTotalBefore: merge?.totalBefore ?? store.songFingerprintList.length,
+        fingerprintTotalAfter: merge?.totalAfter ?? store.songFingerprintList.length,
         isComparisonSongFingerprint: dedupMode !== 'none',
         isPushSongFingerprintLibrary,
-        fingerprintMode: getFingerprintMode()
+        fingerprintMode
       }
 
       const importedPaths = results
@@ -285,6 +274,14 @@ export function registerImportHandlers(
           errorSamples: []
         })
       }
+    } catch (error) {
+      log.error('[importSongs] import failed', error)
+      getWindow()?.webContents.send(
+        'importFinished',
+        formData.songListUUID,
+        { error: error instanceof Error ? error.message : String(error) },
+        progressId
+      )
     } finally {
       finishImportActivity()
     }
@@ -313,7 +310,7 @@ async function moveToRecycleBin(
       }
     }
   )
-  const batchId = `import_recycle_duplicates_${Date.now()}`
+  const batchId = `${progressId}_recycle_duplicates`
   const { success, failed, hasENOSPC, skipped } = await runWithConcurrency(tasks, {
     concurrency: 16,
     onProgress: (done, total) =>

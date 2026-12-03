@@ -420,7 +420,15 @@ export function useLibraryContextMenu({
         try {
           for (const uuid of operateUuids) {
             const dirPath = libraryUtils.findDirPathByUuid(uuid)
-            await window.electron.ipcRenderer.invoke('emptyDir', dirPath)
+            const result = await window.electron.ipcRenderer.invoke('emptyDir', dirPath)
+            if (result.removedFilePaths?.length) {
+              emitter.emit('songsRemoved', { listUUID: uuid, paths: result.removedFilePaths })
+            }
+            emitter.emit('playlistContentChanged', { uuids: [uuid] })
+            if (result.failed || result.skipped) {
+              if (result.hasENOSPC) break
+              continue
+            }
             for (const pane of ['single', 'left', 'right'] as const) {
               const paneState = runtime.songsAreaPanels.panes[pane]
               if (paneState.songListUUID === uuid) {
@@ -434,9 +442,6 @@ export function useLibraryContextMenu({
               runtime.playingData.playingSong = null
             }
           }
-          try {
-            emitter.emit('playlistContentChanged', { uuids: operateUuids })
-          } catch {}
         } finally {
           runtime.isProgressing = false
         }

@@ -156,7 +156,7 @@
       "preview": "Preview changes",
       "field": "Field",
       "before": "Current value",
-      "after": "New value",
+      "after": "Value to write if selected",
       "local": "Local file",
       "candidate": "MusicBrainz match",
       "duration": "Duration",

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { onMounted, ref } from 'vue'
-import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { computed, onMounted, ref } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
+import ConfirmDialog from './confirmDialog.vue'
+import { handleNameInputKey } from '@renderer/utils/nameInputKey'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps<{
@@ -9,73 +10,52 @@ const props = defineProps<{
   value?: string
   placeholder?: string
   confirmText?: string
+  validate?: (value: string) => string
 }>()
 
 const emits = defineEmits<{
-  (event: 'confirm', value: string): void
-  (event: 'cancel'): void
+  confirm: [value: string]
+  cancel: []
 }>()
 
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const inputValue = ref(props.value || '')
 const inputRef = ref<HTMLInputElement | null>(null)
+const error = computed(() => props.validate?.(inputValue.value) || '')
+const errorId = uuidV4()
 
-const handleConfirm = () => {
-  closeWithAnimation(() => emits('confirm', inputValue.value))
-}
-
-const handleCancel = () => {
-  closeWithAnimation(() => emits('cancel'))
-}
-
-const handleInputKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return
-  event.preventDefault()
-  if (event.key === 'Enter') handleConfirm()
-  else handleCancel()
-}
-
-onMounted(() => {
-  inputRef.value?.focus()
-  inputRef.value?.select()
-})
+onMounted(() => inputRef.value?.select())
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ title }}</div>
-      <div class="content">
-        <input
-          ref="inputRef"
-          v-model="inputValue"
-          class="dialog-input"
-          :placeholder="placeholder || ''"
-          @keydown.enter.stop="handleInputKeydown"
-          @keydown.esc.stop="handleInputKeydown"
-        />
-      </div>
-      <DialogActionFooter
-        :action-label="confirmText || t('common.save')"
-        hide-shortcuts
-        @confirm="handleConfirm"
-        @cancel="handleCancel"
-      />
-    </div>
-  </div>
+  <ConfirmDialog
+    v-slot="{ confirm, cancel }"
+    :title="title"
+    :confirm-text="confirmText || t('common.save')"
+    :confirm-disabled="!!error"
+    :inner-width="420"
+    @confirm="emits('confirm', inputValue)"
+    @cancel="emits('cancel')"
+  >
+    <input
+      ref="inputRef"
+      v-model="inputValue"
+      class="dialog-input"
+      :placeholder="placeholder"
+      :aria-label="placeholder || title"
+      :aria-invalid="!!error"
+      :aria-describedby="error ? errorId : undefined"
+      @keydown.stop="handleNameInputKey($event, confirm, cancel)"
+    />
+    <div :id="errorId" aria-live="polite" class="input-error">{{ error }}</div>
+  </ConfirmDialog>
 </template>
 
 <style scoped lang="scss">
-.inner {
-  width: 420px;
-  max-width: calc(100vw - 20px);
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.content {
-  padding: 18px;
+.input-error:not(:empty) {
+  margin-top: 6px;
+  color: var(--danger-text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .dialog-input {

@@ -1,12 +1,14 @@
-import fs from 'fs-extra'
+import fs from 'node:fs/promises'
+import { libraryAudioFileExtensions } from '../../shared/audioFormats'
 import path from 'node:path'
 import store from '../store'
+import { NODE_UUID_MARKER_FILE, readUuidMarker } from '../libraryTreeDbHelpers'
 import { loadLibraryNodes, removeLibraryNode } from '../libraryTreeDb'
 import {
   readCuratedLibrarySyncPendingDeletedNodeIds,
   writeCuratedLibrarySyncPendingDeletedNodeIds
 } from '../librarySettingsDb'
-import { getCuratedLibraryAbsRoot, getNodeAbsPath, isPathInside } from './paths'
+import { getCuratedLibraryAbsRoot, getNodeAbsPath, isPathInside, sameAbsPath } from './paths'
 
 const collectDescendantUuids = (rootUuid: string): string[] => {
   if (!rootUuid) return []
@@ -38,7 +40,7 @@ export const rememberCuratedLibraryNodeDeletion = (uuid: string, absPath: string
   const id = String(uuid || '').trim()
   const abs = String(absPath || '').trim()
   if (!root || !id || !abs) return
-  if (!isPathInside(abs, root)) return
+  if (!isPathInside(abs, root) || sameAbsPath(abs, root)) return
   const next = listPendingDeletedCuratedNodeIds()
   next.add(id)
   for (const child of collectDescendantUuids(id)) next.add(child)
@@ -59,31 +61,33 @@ export const prunePendingDeletedCuratedNodes = (
   writeCuratedLibrarySyncPendingDeletedNodeIds(next)
 }
 
-const audioExtSet = (): Set<string> => {
-  const list = store.settingConfig?.audioExt
-  const result = new Set<string>()
-  if (!Array.isArray(list)) return result
-  for (const raw of list) {
-    const ext = String(raw || '')
-      .trim()
-      .toLowerCase()
-    if (!ext) continue
-    result.add(ext.startsWith('.') ? ext : `.${ext}`)
-  }
-  return result
-}
-
-const dirHasAudioFiles = async (dirPath: string, audioExts: Set<string>): Promise<boolean> => {
-  const items = await fs.readdir(dirPath, { withFileTypes: true }).catch(() => [])
-  for (const item of items) {
-    const full = path.join(dirPath, item.name)
-    if (item.isFile()) {
-      if (audioExts.has(path.extname(item.name).toLowerCase())) return true
-    } else if (item.isDirectory() && (await dirHasAudioFiles(full, audioExts))) {
-      return true
+// 先完整检查，再逐项清理。rmdir 遇到扫描后新加入的文件会停止。
+const collectShellEntries = async (
+  dir: string,
+  audioExts: Set<string>,
+  pendingIds: Set<string>,
+  files: string[],
+  directories: string[]
+): Promise<boolean> => {
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (!(await collectShellEntries(fullPath, audioExts, pendingIds, files, directories)))
+        return false
+    } else if (entry.isFile() && !audioExts.has(path.extname(entry.name).toLowerCase())) {
+      if (entry.name === NODE_UUID_MARKER_FILE) {
+        const marker = await readUuidMarker(dir)
+        if (!marker || !pendingIds.has(marker)) return false
+        const registeredPath = getNodeAbsPath(marker)
+        if (registeredPath && !sameAbsPath(registeredPath, dir)) return false
+      }
+      files.push(fullPath)
+    } else {
+      return false
     }
   }
-  return false
+  directories.push(dir)
+  return true
 }
 
 export const removeLocalPendingCuratedNodeShell = async (
@@ -91,14 +95,30 @@ export const removeLocalPendingCuratedNodeShell = async (
   curatedRoot: string
 ): Promise<void> => {
   const abs = getNodeAbsPath(uuid)
-  if (abs && isPathInside(abs, curatedRoot) && (await fs.pathExists(abs))) {
-    const leftover = await fs.readdir(abs).catch(() => [])
-    const meaningful = leftover.filter((name) => name !== '.frkb.uuid')
-    // 没有音频就整目录删（封面不能挡住待删空壳，否则 watcher 会按磁盘把歌单建回）。
-    if (meaningful.length === 0 || !(await dirHasAudioFiles(abs, audioExtSet()))) {
-      await fs.remove(abs)
+  if (!abs || sameAbsPath(abs, curatedRoot) || !isPathInside(abs, curatedRoot)) return
+  if (!(await fs.stat(curatedRoot)).isDirectory()) return
+  let current = curatedRoot
+  for (const segment of path.relative(curatedRoot, abs).split(path.sep)) {
+    current = path.join(current, segment)
+    const info = await fs.lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (!info) {
+      removeLibraryNode(uuid)
+      return
     }
+    if (!info.isDirectory()) return
   }
+
+  const pendingIds = listPendingDeletedCuratedNodeIds()
+  pendingIds.add(uuid)
+  const files: string[] = []
+  const directories: string[] = []
+  const audioExts = new Set(libraryAudioFileExtensions(store.settingConfig.audioExt))
+  if (!(await collectShellEntries(abs, audioExts, pendingIds, files, directories))) return
+  for (const file of files) await fs.unlink(file)
+  for (const dir of directories) await fs.rmdir(dir)
   removeLibraryNode(uuid)
 }
 

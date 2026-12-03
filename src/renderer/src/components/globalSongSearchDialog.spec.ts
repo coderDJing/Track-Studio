@@ -4,6 +4,7 @@ import { defineComponent, h, ref } from 'vue'
 import { flush, HostNode, nodes, renderer, text } from '../../../../tests/vueHost'
 import GlobalSongSearchDialog from './globalSongSearchDialog.vue'
 
+vi.mock('./bubbleBox.vue', () => ({ default: defineComponent({ render: () => null }) }))
 vi.mock('hotkeys-js', () => ({ default: vi.fn() }))
 vi.mock('@renderer/utils/utils', () => ({
   default: { setHotkeysScpoe: vi.fn(), delHotkeysScope: vi.fn() }
@@ -81,15 +82,22 @@ function mountSearch() {
 
 it('只允许定位和播放当前查询已返回的曲目', async () => {
   const search = mountSearch()
+  const disabledActions = () =>
+    nodes(search.root)
+      .filter((node) => node.type === 'button' && node.props.onClick && 'disabled' in node.props)
+      .map((node) => node.props.disabled)
+  expect(disabledActions()).toEqual([true, true])
   search.query.mockResolvedValueOnce({ items: [{ title: 'Warmup' }] })
   search.type('Warmup')
   await vi.advanceTimersByTimeAsync(70)
+  expect(disabledActions()).toEqual([false, false])
   const pending = pendingSearch()
   search.query.mockReturnValueOnce(pending.promise)
   search.type('Closing')
   search.enter()
   await vi.advanceTimersByTimeAsync(70)
   search.enter(true)
+  expect(disabledActions()).toEqual([true, true])
   expect(search.onLocate).not.toHaveBeenCalled()
   expect(search.onPlay).not.toHaveBeenCalled()
   pending.resolve({ items: [{ title: 'Closing' }] })
@@ -143,13 +151,13 @@ it('查询失败时显示错误，重试相同关键词后恢复正常空结果'
   search.enter()
   await flush()
   expect(text(search.root)).toContain('search.globalSongQueryFailed')
-  expect(text(search.root)).not.toContain('filters.noResults')
+  expect(text(search.root)).not.toContain('search.globalSongNoResults')
   const retry = nodes(search.root).find(
     (node) => node.type === 'button' && text(node) === 'common.retry'
   )!
   ;(retry.props.onClick as () => void)()
   await vi.advanceTimersByTimeAsync(70)
   expect(search.query.mock.calls).toEqual([['song'], ['song']])
-  expect(text(search.root)).toContain('filters.noResults')
+  expect(text(search.root)).toContain('search.globalSongNoResults')
   expect(text(search.root)).not.toContain('search.globalSongQueryFailed')
 })

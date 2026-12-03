@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isNeteasePreviewUrl, isNeteasePendingPath } from '@shared/netease'
-import { RendererFilePathMap, sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import type { indexSongMetadataUpdates } from '@renderer/composables/useSongMetadataBatch'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import {
   ref,
@@ -416,30 +417,31 @@ const {
   resolveCoreLibraryNameBySongListUUID
 })
 
-const handleMetadataBatchUpdatedFromEvent = async (payload: {
-  updates?: Array<{ song: ISongInfo; oldFilePath?: string }>
-}) => {
-  const updates = Array.isArray(payload?.updates) ? payload.updates : []
-  if (!updates.length) return
-  const renameMap = new RendererFilePathMap<string>()
-  let touchedCurrentList = false
-  for (const update of updates) {
-    if (!update?.song) continue
-    const oldPath = update.oldFilePath ?? update.song.filePath
-    renameMap.set(oldPath, update.song.filePath)
-    const didTouch = await applyMetadataUpdate(update.song, update.oldFilePath, {
-      rescan: false
-    })
-    if (didTouch) touchedCurrentList = true
+const handleMetadataBatchUpdatedFromEvent = (
+  batch: ReturnType<typeof indexSongMetadataUpdates>
+) => {
+  const selected = songsAreaState.selectedSongFilePath
+  const nextSelection = selected.map((key) => batch.sources.get(key)?.filePath ?? key)
+  if (nextSelection.some((key, index) => selected[index] !== key)) {
+    songsAreaState.selectedSongFilePath = nextSelection
   }
-  if (!touchedCurrentList) return
-  const selectionBeforeReload = [...songsAreaState.selectedSongFilePath]
-  await openSongList()
-  songsAreaState.selectedSongFilePath = selectionBeforeReload.map(
-    (path) => renameMap.get(path) || path
-  )
+  const original = originalSongInfoArr.value
+  const next = batch.patchRows(original)
+  if (next !== original) {
+    originalSongInfoArr.value = next
+    applyFiltersAndSorting()
+  } else {
+    const visible = songsAreaState.songInfoArr
+    const nextVisible = batch.patchRows(visible)
+    if (nextVisible === visible) return
+    songsAreaState.songInfoArr = nextVisible
+  }
+  scheduleSweepCovers()
+  if (songsAreaState.songListUUID) {
+    emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
+  }
 }
-emitter.on('metadataBatchUpdated', handleMetadataBatchUpdatedFromEvent)
+emitter.on('songsArea/metadataBatch', handleMetadataBatchUpdatedFromEvent)
 
 // 键盘与鼠标选择
 const { songClick, cancelPendingRepeatSingleClickDeselect, cancelPendingShiftSelect } =
@@ -586,102 +588,12 @@ onUnmounted(() => {
   persistPaneScrollPosition()
   detachPaneScrollListener?.()
   detachPaneScrollListener = null
-  emitter.off('metadataBatchUpdated', handleMetadataBatchUpdatedFromEvent)
+  emitter.off('songsArea/metadataBatch', handleMetadataBatchUpdatedFromEvent)
   emitter.off('songsArea/clipboardHint', handleClipboardHint)
   emitter.off('waveform-preview:state', handleWaveformPreviewState)
   emitter.off('preview-transfer:open-dialog', handlePreviewMoveRequest)
   emitter.off('songsArea/scrollToTop', handleSongsAreaScrollToTop)
 })
-const applyMetadataUpdate = async (
-  updatedSong: ISongInfo | undefined,
-  incomingOldFilePath?: string,
-  options?: { rescan?: boolean }
-) => {
-  if (!updatedSong) return false
-  const oldFilePath = incomingOldFilePath ?? updatedSong.filePath
-  let touchedCurrentList = false
-  const arr = [...originalSongInfoArr.value]
-  let idx = arr.findIndex((item) => sameRendererFilePath(item.filePath, oldFilePath))
-  if (idx === -1)
-    idx = arr.findIndex((item) => sameRendererFilePath(item.filePath, updatedSong.filePath))
-  if (idx !== -1) {
-    arr.splice(idx, 1, { ...arr[idx], ...updatedSong })
-    originalSongInfoArr.value = arr
-    applyFiltersAndSorting()
-    touchedCurrentList = true
-  }
-
-  let runtimeListTouched = false
-  songsAreaState.songInfoArr = songsAreaState.songInfoArr.map((item) => {
-    if (sameRendererFilePath(item.filePath, oldFilePath)) {
-      runtimeListTouched = true
-      return { ...item, ...updatedSong }
-    }
-    if (sameRendererFilePath(item.filePath, updatedSong.filePath)) {
-      runtimeListTouched = true
-      return { ...item, ...updatedSong }
-    }
-    return item
-  })
-  if (runtimeListTouched) touchedCurrentList = true
-
-  let selectionTouched = false
-  songsAreaState.selectedSongFilePath = songsAreaState.selectedSongFilePath.map((path) => {
-    if (sameRendererFilePath(path, oldFilePath)) {
-      selectionTouched = true
-      return updatedSong.filePath
-    }
-    return path
-  })
-  if (selectionTouched) touchedCurrentList = true
-
-  if (
-    runtime.playingData.playingSong &&
-    (sameRendererFilePath(runtime.playingData.playingSong.filePath, updatedSong.filePath) ||
-      sameRendererFilePath(runtime.playingData.playingSong.filePath, oldFilePath))
-  ) {
-    runtime.playingData.playingSong = {
-      ...runtime.playingData.playingSong,
-      ...updatedSong
-    }
-    runtime.playingData.playingSong.filePath = updatedSong.filePath
-  }
-
-  if (runtime.playingData.playingSongListUUID === songsAreaState.songListUUID) {
-    runtime.playingData.playingSongListData = runtime.playingData.playingSongListData.map((item) =>
-      sameRendererFilePath(item.filePath, oldFilePath) ||
-      sameRendererFilePath(item.filePath, updatedSong.filePath)
-        ? { ...item, ...updatedSong }
-        : item
-    )
-  }
-
-  if (touchedCurrentList && songsAreaState.songListUUID) {
-    try {
-      emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
-    } catch {}
-  }
-  try {
-    emitter.emit('songMetadataUpdated', {
-      filePath: updatedSong.filePath,
-      oldFilePath
-    })
-  } catch {}
-
-  if (touchedCurrentList) {
-    scheduleSweepCovers()
-  }
-
-  if (options?.rescan === false || !touchedCurrentList) return touchedCurrentList
-
-  const selectionBeforeReload = [...songsAreaState.selectedSongFilePath]
-  await openSongList()
-  songsAreaState.selectedSongFilePath = selectionBeforeReload.map((path) =>
-    sameRendererFilePath(path, oldFilePath) ? updatedSong.filePath : path
-  )
-  return touchedCurrentList
-}
-
 const handleSongContextMenuEvent = async (event: MouseEvent, song: ISongInfo) => {
   cancelPendingRepeatSingleClickDeselect()
   if (savedFilterActive.value) {
@@ -702,31 +614,13 @@ const handleSongContextMenuEvent = async (event: MouseEvent, song: ISongInfo) =>
   }
 
   if (result.action === 'metadataUpdated') {
-    await applyMetadataUpdate(result.song, result.oldFilePath)
+    emitter.emit('metadataBatchUpdated', {
+      updates: [{ song: result.song, oldFilePath: result.oldFilePath }]
+    })
     return
   }
-
   if (result.action === 'metadataBatchUpdated') {
-    const updates = Array.isArray(result.updates) ? result.updates : []
-    if (!updates.length) return
-    const renameMap = new RendererFilePathMap<string>()
-    let touchedCurrentList = false
-    for (const update of updates) {
-      if (!update?.song) continue
-      const oldPath = update.oldFilePath ?? update.song.filePath
-      renameMap.set(oldPath, update.song.filePath)
-      const didTouch = await applyMetadataUpdate(update.song, update.oldFilePath, {
-        rescan: false
-      })
-      if (didTouch) touchedCurrentList = true
-    }
-    if (!touchedCurrentList) return
-    const selectionBeforeReload = [...songsAreaState.selectedSongFilePath]
-    await openSongList()
-    songsAreaState.selectedSongFilePath = selectionBeforeReload.map(
-      (path) => renameMap.get(path) || path
-    )
-    return
+    emitter.emit('metadataBatchUpdated', { updates: result.updates })
   }
 }
 
@@ -755,7 +649,12 @@ const songDblClick = async (song: ISongInfo, event?: MouseEvent) => {
     if (!ready || !isCurrent()) return
     normalizedSong = ready
   }
-  if (mode === 'browser' && !isNeteasePreviewUrl(normalizedSong.filePath) && !isNeteasePendingPath(normalizedSong.filePath)) queueMainPlayerPlayingAnalysis(runtime, normalizedSong.filePath)
+  if (
+    mode === 'browser' &&
+    !isNeteasePreviewUrl(normalizedSong.filePath) &&
+    !isNeteasePendingPath(normalizedSong.filePath)
+  )
+    queueMainPlayerPlayingAnalysis(runtime, normalizedSong.filePath)
   if (selection.target !== 'browser') {
     const deck = selection.target
     const sourceSongListData = clonePlaybackQueue(getViewPlaybackQueue())

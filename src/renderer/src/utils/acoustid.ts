@@ -50,7 +50,7 @@ export async function explainAcoustIdLookupBlock(): Promise<string[] | null> {
 
 export function mapAcoustIdClientError(code?: string): string {
   if (!code) return t('metadata.acoustidKeyVerifyUnknown')
-  const normalized = String(code || '').split(':')[0]
+  const normalized = code.match(/\bACOUSTID_[A-Z0-9_]+\b/)?.[0] || ''
   switch (normalized) {
     case 'ACOUSTID_USER_KEY_INVALID':
     case 'ACOUSTID_CLIENT_INVALID':

@@ -72,6 +72,7 @@
     "setDurationTrackCount": "共 {count} 首",
     "setDurationStartFallback": "{count} 首从开头开始",
     "setDurationEndFallback": "{count} 首算至结尾",
+    "setDurationEmptyRange": "{count} 首的结束位置早于或等于开始位置，未计入",
     "setDurationUnknownDuration": "{count} 首缺少时长，未计入",
     "deduplicateConfirmTitle": "去重确认",
     "deduplicateConfirm": "将按当前指纹模式（内容哈希/整文件哈希）分析该歌单，并把重复项移至回收站。是否继续？",

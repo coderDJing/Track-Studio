@@ -1,6 +1,7 @@
 <template>
   <div
     ref="triggerRef"
+    :id="id"
     class="base-select"
     :class="{
       'base-select--open': isOpen && !disabled,
@@ -9,11 +10,14 @@
     :style="wrapperStyle"
     role="combobox"
     :aria-expanded="isOpen"
+    :aria-controls="isOpen ? listboxId : undefined"
+    :aria-activedescendant="isOpen && highlightIndex >= 0 ? optionId(highlightIndex) : undefined"
     :aria-disabled="disabled"
     :aria-label="ariaLabel"
+    :aria-labelledby="ariaLabel ? undefined : fieldLabelId"
     :tabindex="disabled ? -1 : 0"
     @click="toggleDropdown"
-    @keydown.stop="handleKeydown"
+    @keydown="handleKeydown"
   >
     <div class="base-select__value">
       <span v-if="selectedLabel">{{ selectedLabel }}</span>
@@ -31,7 +35,7 @@
           ref="panelRef"
           class="base-select__floating"
           :style="panelStyle"
-          @keydown.stop="handleKeydown"
+          @keydown="handleKeydown"
         >
           <OverlayScrollbarsComponent
             v-if="isOpen"
@@ -41,9 +45,10 @@
             :style="{ maxHeight: panelStyle.maxHeight }"
             @click.stop
           >
-            <ul class="base-select__dropdown-list" role="listbox">
+            <ul :id="listboxId" class="base-select__dropdown-list" role="listbox">
               <li
                 v-for="(option, index) in normalizedOptions"
+                :id="optionId(index)"
                 :key="getOptionKey(option, index)"
                 class="base-select__option"
                 :class="{
@@ -52,6 +57,7 @@
                   'is-disabled': option.disabled
                 }"
                 role="option"
+                :aria-disabled="!!option.disabled"
                 :aria-selected="option.value === modelValue"
                 @click.stop="selectOption(option)"
               >
@@ -76,7 +82,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from 'vue'
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type PropType
+} from 'vue'
+import { v4 as uuidV4 } from 'uuid'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
@@ -90,6 +106,7 @@ export interface SelectOption {
 }
 
 const props = defineProps({
+  id: String,
   modelValue: {
     type: [String, Number, Boolean, Object] as PropType<SelectValue>,
     default: undefined
@@ -133,6 +150,9 @@ const emit = defineEmits<{
   (event: 'change', value: SelectValue): void
 }>()
 
+const fieldLabelId = inject<string | undefined>('formFieldLabelId', undefined)
+const listboxId = uuidV4()
+const optionId = (index: number) => `${listboxId}-option-${index}`
 const isOpen = ref(false)
 const highlightIndex = ref(-1)
 const triggerRef = ref<HTMLElement | null>(null)
@@ -142,7 +162,7 @@ const panelStyle = useAnchoredPopover(isOpen, triggerRef, panelRef, {
   maxHeight: () => props.maxHeight,
   contentHeight: () => (panelRef.value?.querySelector('ul')?.scrollHeight ?? 0) + 2
 })
-watch(highlightIndex, async () => {
+watch([highlightIndex, () => panelStyle.value.maxHeight], async () => {
   await nextTick()
   panelRef.value?.querySelector('.is-highlighted')?.scrollIntoView({ block: 'nearest' })
 })
@@ -195,34 +215,22 @@ const getOptionKey = (option: SelectOption, index: number) => {
 }
 
 const findSelectableIndex = (start: number, direction: 1 | -1) => {
-  if (!normalizedOptions.value.length) {
-    return -1
+  const options = normalizedOptions.value
+  for (let i = start + direction; i >= 0 && i < options.length; i += direction) {
+    if (!options[i].disabled) return i
   }
-
-  let newIndex = start
-  do {
-    newIndex += direction
-  } while (
-    newIndex >= 0 &&
-    newIndex < normalizedOptions.value.length &&
-    normalizedOptions.value[newIndex]?.disabled
-  )
-
-  if (newIndex < 0 || newIndex >= normalizedOptions.value.length) {
-    return start
-  }
-
-  return newIndex
+  return start >= 0 && start < options.length && !options[start].disabled ? start : -1
 }
 
-const openDropdown = () => {
-  if (props.disabled || !normalizedOptions.value.length) {
-    return
-  }
+const edgeIndex = (direction: 1 | -1) =>
+  findSelectableIndex(direction === 1 ? -1 : normalizedOptions.value.length, direction)
+
+const openDropdown = (direction: 1 | -1 = 1) => {
+  if (props.disabled || !normalizedOptions.value.length) return
   const currentIndex = normalizedOptions.value.findIndex(
-    (option) => option.value === props.modelValue
+    (option) => option.value === props.modelValue && !option.disabled
   )
-  highlightIndex.value = currentIndex
+  highlightIndex.value = currentIndex < 0 ? edgeIndex(direction) : currentIndex
   isOpen.value = true
 }
 
@@ -247,12 +255,12 @@ const selectOption = (option: SelectOption) => {
     return
   }
   const changed = option.value !== props.modelValue
+  closeDropdown()
+  triggerRef.value?.focus()
   emit('update:modelValue', option.value)
   if (changed) {
     emit('change', option.value)
   }
-  closeDropdown()
-  triggerRef.value?.focus()
 }
 
 const selectByIndex = (index: number) => {
@@ -264,61 +272,46 @@ const selectByIndex = (index: number) => {
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
-  if (props.disabled) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+    if (isOpen.value) closeDropdown()
     return
   }
-
-  if (!normalizedOptions.value.length) {
-    if (event.key === 'Escape') {
-      closeDropdown()
-    }
-    return
-  }
-
-  if (event.key === 'ArrowDown') {
+  if (event.key === 'Escape' && !isOpen.value) return
+  event.stopPropagation()
+  if (event.key === 'Escape') {
     event.preventDefault()
-    if (!isOpen.value) {
-      openDropdown()
-      if (highlightIndex.value === -1) {
-        highlightIndex.value = 0
-      }
-      return
-    }
-    highlightIndex.value = findSelectableIndex(highlightIndex.value, 1)
+    closeDropdown()
+    triggerRef.value?.focus()
+    return
+  }
+  if (props.disabled || !normalizedOptions.value.length) {
     return
   }
 
-  if (event.key === 'ArrowUp') {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
-    if (!isOpen.value) {
-      openDropdown()
-      if (highlightIndex.value === -1) {
-        highlightIndex.value = normalizedOptions.value.length - 1
-      }
-      return
-    }
-    if (highlightIndex.value <= 0) {
-      return
-    }
-    highlightIndex.value = findSelectableIndex(highlightIndex.value, -1)
+    const direction = event.key === 'ArrowDown' ? 1 : -1
+    if (!isOpen.value) openDropdown(direction)
+    else highlightIndex.value = findSelectableIndex(highlightIndex.value, direction)
     return
   }
 
-  if (event.key === 'Enter') {
+  if (event.key === 'Home' || event.key === 'End') {
     event.preventDefault()
-    if (!isOpen.value) {
-      openDropdown()
-      return
-    }
-    selectByIndex(
-      highlightIndex.value > -1
-        ? highlightIndex.value
-        : normalizedOptions.value.findIndex((option) => option.value === props.modelValue)
-    )
+    if (!isOpen.value) openDropdown()
+    highlightIndex.value = edgeIndex(event.key === 'Home' ? 1 : -1)
     return
   }
 
-  if (event.key === 'Escape' || event.key === 'Tab') {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
+    if (!isOpen.value) openDropdown()
+    else selectByIndex(highlightIndex.value)
+    return
+  }
+
+  if (event.key === 'Tab') {
     closeDropdown()
   }
 }
@@ -375,9 +368,9 @@ onBeforeUnmount(() => {
 
 .base-select--disabled {
   cursor: not-allowed;
-  color: var(--text-secondary, #8c8c8c);
+  color: var(--text-weak);
   border-color: var(--border);
-  background-color: var(--bg, #1b1b1b);
+  background-color: var(--bg);
 }
 
 .base-select--open {
@@ -393,7 +386,7 @@ onBeforeUnmount(() => {
 }
 
 .base-select__placeholder {
-  color: var(--text-secondary, #8c8c8c);
+  color: var(--text-weak);
 }
 
 .base-select__arrow {
@@ -403,7 +396,7 @@ onBeforeUnmount(() => {
   transform: translateY(-50%);
   width: 16px;
   height: 16px;
-  color: var(--text-secondary, #8c8c8c);
+  color: var(--text-weak);
   transition: transform 0.2s ease;
   pointer-events: none;
 
@@ -438,6 +431,7 @@ onBeforeUnmount(() => {
 }
 
 .base-select__option {
+  overflow-wrap: anywhere;
   padding: 6px 12px;
   font-size: 13px;
   line-height: 1.4;
@@ -457,7 +451,7 @@ onBeforeUnmount(() => {
   }
 
   &.is-disabled {
-    color: var(--text-secondary, #8c8c8c);
+    color: var(--text-weak);
     cursor: not-allowed;
   }
 
@@ -469,7 +463,7 @@ onBeforeUnmount(() => {
 .base-select__empty {
   padding: 8px 12px;
   font-size: 12px;
-  color: var(--text-secondary, #8c8c8c);
+  color: var(--text-weak);
   text-align: center;
 }
 

@@ -1,74 +1,69 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { useTemplateRef } from 'vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import DialogActionFooter from './DialogActionFooter.vue'
 
 const props = defineProps<{
-  visible: boolean
+  batchId: string
   context: string
   done: number
   running: number
   pending: number
-  successSoFar?: number
-  failedSoFar?: number
 }>()
-const emit = defineEmits<{
-  (e: 'resume'): void
-  (e: 'cancel'): void
-}>()
+const emit = defineEmits<{ decide: [batchId: string, action: 'resume' | 'cancel'] }>()
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const decide = (action: 'resume' | 'cancel') =>
+  closeWithAnimation(() => emit('decide', props.batchId, action))
 
-// 将“进行中”合并进待处理，避免歧义
-const pendingAll = computed(() => props.pending + props.running)
-const totalDone = computed(() => props.done)
-const shouldRender = ref(false)
-const { dialogVisible, closeWithAnimation, show } = useDialogTransition()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { titleId, keepTabInDialog } = useScopedDialogFocus(shell)
+useConfirmDialogPresence()
 
-watch(
-  () => props.visible,
-  (visible) => {
-    if (visible) {
-      shouldRender.value = true
-      show()
-    } else if (shouldRender.value) {
-      closeWithAnimation(() => {
-        shouldRender.value = false
-      })
-    }
-  },
-  { immediate: true }
-)
-
-const handleResume = () => {
-  closeWithAnimation(() => {
-    shouldRender.value = false
-    emit('resume')
-  })
-}
-
-const handleCancel = () => {
-  closeWithAnimation(() => {
-    shouldRender.value = false
-    emit('cancel')
-  })
+const contextLabels: Record<string, string> = {
+  importSongs: 'tracks.importTracks',
+  recycleDuplicatesOnImport: 'tracks.recyclingDuplicates',
+  exportSongs: 'tracks.exportTracks',
+  exportSongList: 'errors.exportPlaylist',
+  moveSongs: 'tracks.movingTracks',
+  copySongs: 'tracks.copyingTracks',
+  mixtapeCopyToVault: 'tracks.copyingTracks',
+  emptyDir: 'errors.emptyFolder',
+  delSongs: 'tracks.deleteTracks',
+  recycleMove: 'recycleBin.moveToRecycleBin'
 }
 </script>
 
 <template>
-  <div v-if="shouldRender" class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="title dialog-title dialog-header">{{ t('errors.diskFullTitle') }}</div>
-      <div class="content">
+  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="alertdialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      :aria-describedby="`${titleId}-details`"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+    >
+      <div :id="titleId" class="title dialog-title dialog-header">
+        {{ t('errors.diskFullTitle') }}
+      </div>
+      <div :id="`${titleId}-details`" class="content">
+        <strong v-if="contextLabels[context]">{{ t(contextLabels[context]) }}</strong>
         <div style="margin-top: 6px">
-          {{ t('errors.diskFullInterruptedHint', { done: totalDone, pending: pendingAll }) }}
+          {{ t('errors.diskFullInterruptedHint', { done, pending: pending + running }) }}
         </div>
       </div>
       <DialogActionFooter
         :action-label="t('common.retry')"
         :cancel-label="t('common.skip')"
         hide-shortcuts
-        @confirm="handleResume"
-        @cancel="handleCancel"
+        @confirm="decide('resume')"
+        @cancel="decide('cancel')"
       />
     </div>
   </div>

@@ -134,6 +134,11 @@ export function usePlayerHotkeys(
     const scope = 'windowGlobal' // 定义快捷键作用域
 
     const spaceHandler: KeyHandler = (event) => {
+      if (
+        event.defaultPrevented ||
+        (event.target instanceof Element && event.target.closest('button'))
+      )
+        return
       event.preventDefault()
       if (!areHotkeysEnabled() || !state.waveformShow.value || isPreviewMoveActive()) {
         return

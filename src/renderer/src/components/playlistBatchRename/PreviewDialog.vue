@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
+import utils from '@renderer/utils/utils'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import choiceDialog from '@renderer/components/choiceDialog'
+import ChoiceDialog from '@renderer/components/choiceDialog.vue'
 import confirm from '@renderer/components/confirmDialog'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import emitter from '@renderer/utils/mitt'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import {
-  SEARCH_FOCUS_PRIORITY,
-  SEARCH_FOCUS_WINDOW_SCOPE,
-  useSearchFocusTarget
-} from '@renderer/composables/useSearchFocus'
+import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import openResultDialog from './resultDialog'
@@ -36,9 +35,23 @@ type PreviewFilter = 'all' | 'issues' | 'checked' | 'unchecked'
 const previewFilter = ref<PreviewFilter>('all')
 const previewSearch = ref('')
 const previewSearchInputRef = useTemplateRef<HTMLInputElement>('previewSearchInputRef')
+const shell = useTemplateRef<HTMLElement>('shell')
+const footer = useTemplateRef<InstanceType<typeof DialogActionFooter>>('footer')
+const titleId = uuidV4()
+const { keepTabInDialog } = useDialogFocus(shell)
+watch(
+  shell,
+  (element, _, onCleanup) => {
+    if (!element) return
+    utils.setHotkeysScpoe(titleId)
+    previewSearchInputRef.value?.focus({ preventScroll: true })
+    onCleanup(() => utils.delHotkeysScope(titleId))
+  },
+  { flush: 'post' }
+)
 useSearchFocusTarget({
   getInput: () => previewSearchInputRef.value,
-  scope: SEARCH_FOCUS_WINDOW_SCOPE,
+  scope: titleId,
   priority: SEARCH_FOCUS_PRIORITY.dialog
 })
 const selectionMap = ref<Record<string, boolean>>(
@@ -46,68 +59,128 @@ const selectionMap = ref<Record<string, boolean>>(
 )
 const executing = ref(false)
 const executionTaskId = ref('')
-const closeRequestedDuringExecution = ref(false)
+const backgrounded = ref(false)
+const cancelError = ref('')
+const choosingCloseAction = ref(false)
 
 const scrollbarOptions = {
   scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
   overflow: { x: 'hidden', y: 'scroll' } as const
 }
 
-const selectedCount = computed(
-  () => props.items.filter((item) => selectionMap.value[item.id]).length
-)
-const issueCount = computed(() => props.items.filter((item) => item.status !== 'executable').length)
-const blockingCount = computed(
+const blockedBySelection = computed(() => {
+  const dependents = new Map<string, string[]>()
+  const unavailable: string[] = []
+  for (const item of props.items) {
+    if (!selectionMap.value[item.id] || item.status !== 'executable') unavailable.push(item.id)
+    if (item.requiresRenameId) {
+      const ids = dependents.get(item.requiresRenameId) ?? []
+      ids.push(item.id)
+      dependents.set(item.requiresRenameId, ids)
+    }
+  }
+  const blocked = new Set<string>()
+  for (let i = 0; i < unavailable.length; i++) {
+    for (const id of dependents.get(unavailable[i]) ?? []) {
+      if (!selectionMap.value[id] || blocked.has(id)) continue
+      blocked.add(id)
+      unavailable.push(id)
+    }
+  }
+  return blocked
+})
+
+const hasIssue = (item: IBatchRenamePreviewItem) =>
+  blockedBySelection.value.has(item.id) ||
+  (item.status !== 'executable' && item.status !== 'unchanged')
+const renameCount = computed(
   () =>
     props.items.filter(
       (item) =>
         selectionMap.value[item.id] &&
-        ['invalid_chars', 'too_long', 'source_missing', 'invalid_name'].includes(item.status)
+        item.status === 'executable' &&
+        !blockedBySelection.value.has(item.id)
     ).length
 )
+const blockingCount = computed(
+  () => props.items.filter((item) => selectionMap.value[item.id] && hasIssue(item)).length
+)
 
-const hasPreview = computed(() => props.items.length > 0)
-
-const sortedPreviewItems = computed(() => {
+const matchingItems = computed(() => {
   const keyword = previewSearch.value.trim().toLocaleLowerCase()
-  const filtered = props.items.filter((item) => {
-    if (previewFilter.value === 'issues' && item.status === 'executable') return false
-    if (previewFilter.value === 'checked' && !selectionMap.value[item.id]) return false
-    if (previewFilter.value === 'unchecked' && selectionMap.value[item.id]) return false
-    if (!keyword) return true
-    return (
+  if (!keyword) return props.items
+  return props.items.filter(
+    (item) =>
       item.originalFileName.toLocaleLowerCase().includes(keyword) ||
       item.targetFileName.toLocaleLowerCase().includes(keyword)
-    )
+  )
+})
+const sortedPreviewItems = computed(() => {
+  const filtered = matchingItems.value.filter((item) => {
+    if (previewFilter.value === 'issues') return hasIssue(item)
+    if (previewFilter.value === 'checked') return selectionMap.value[item.id]
+    if (previewFilter.value === 'unchecked') return !selectionMap.value[item.id]
+    return true
   })
   return [...filtered].sort((left, right) => {
-    const leftIssue = left.status === 'executable' ? 1 : 0
-    const rightIssue = right.status === 'executable' ? 1 : 0
+    const leftIssue = hasIssue(left) ? 0 : 1
+    const rightIssue = hasIssue(right) ? 0 : 1
     if (leftIssue !== rightIssue) return leftIssue - rightIssue
     return left.order - right.order
   })
 })
 
-const canExecute = computed(
-  () => !executing.value && selectedCount.value > 0 && blockingCount.value === 0
+const pageSize = 50
+const page = ref(1)
+const pageCount = computed(() => Math.max(1, Math.ceil(sortedPreviewItems.value.length / pageSize)))
+const pageStart = computed(() => (page.value - 1) * pageSize)
+const pageItems = computed(() =>
+  sortedPreviewItems.value.slice(pageStart.value, pageStart.value + pageSize)
+)
+const previewScroll =
+  useTemplateRef<InstanceType<typeof OverlayScrollbarsComponent>>('previewScroll')
+watch([previewSearch, previewFilter], () => {
+  page.value = 1
+})
+watch(pageCount, (count) => {
+  if (page.value > count) page.value = count
+})
+watch(
+  [page, previewSearch, previewFilter],
+  () => {
+    const viewport = previewScroll.value?.osInstance()?.elements().viewport
+    if (viewport) viewport.scrollTop = 0
+  },
+  { flush: 'post' }
 )
 
-const filterTabs = computed(
-  (): Array<{
-    key: PreviewFilter
-    label: string
-    count: number
-  }> => [
-    { key: 'all', label: t('batchRename.filterAll'), count: props.items.length },
-    { key: 'issues', label: t('batchRename.filterIssues'), count: issueCount.value },
-    { key: 'checked', label: t('batchRename.filterChecked'), count: selectedCount.value },
-    {
-      key: 'unchecked',
-      label: t('batchRename.filterUnchecked'),
-      count: Math.max(0, props.items.length - selectedCount.value)
-    }
-  ]
+async function turnPage(delta: number) {
+  page.value = Math.max(1, Math.min(pageCount.value, page.value + delta))
+  await nextTick()
+  const next =
+    shell.value?.querySelector<HTMLElement>('.preview-row input:enabled') ??
+    shell.value?.querySelector<HTMLElement>('.pagination span')
+  next?.focus({ preventScroll: true })
+}
+
+const canExecute = computed(
+  () => !executing.value && renameCount.value > 0 && blockingCount.value === 0
 )
+
+const filterTabs = computed(() => {
+  const items = matchingItems.value
+  const checked = items.filter((item) => selectionMap.value[item.id]).length
+  return [
+    { key: 'all', label: t('batchRename.filterAll'), count: items.length },
+    {
+      key: 'issues',
+      label: t('batchRename.filterIssues'),
+      count: items.filter(hasIssue).length
+    },
+    { key: 'checked', label: t('batchRename.filterChecked'), count: checked },
+    { key: 'unchecked', label: t('batchRename.filterUnchecked'), count: items.length - checked }
+  ] as const
+})
 
 const buildExecutionItemsPayload = (): IBatchRenameExecutionRequestItem[] =>
   props.items.map((item) => ({
@@ -145,6 +218,8 @@ const resolvePreviewStatusLabel = (status: IBatchRenamePreviewStatus) => {
       return t('batchRename.status.invalidChars')
     case 'too_long':
       return t('batchRename.status.tooLong')
+    case 'metadata_unreadable':
+      return t('batchRename.status.metadataUnreadable')
     case 'source_missing':
       return t('batchRename.status.sourceMissing')
     case 'invalid_name':
@@ -154,14 +229,21 @@ const resolvePreviewStatusLabel = (status: IBatchRenamePreviewStatus) => {
   }
 }
 
-const handlePreviewSelection = (itemId: string, checked: boolean) => {
-  selectionMap.value = {
-    ...selectionMap.value,
-    [itemId]: checked
-  }
+const handlePreviewSelection = async (itemId: string, event: Event) => {
+  const input = event.target as HTMLInputElement
+  const focused = document.activeElement === input
+  const index = pageStart.value + pageItems.value.findIndex((item) => item.id === itemId)
+  selectionMap.value[itemId] = input.checked
+  await nextTick()
+  if (!focused || input.isConnected || document.activeElement !== document.body) return
+  const remaining = shell.value?.querySelectorAll<HTMLInputElement>('.preview-row input')
+  const next =
+    remaining?.[Math.min(Math.max(0, index - pageStart.value), remaining.length - 1)] ??
+    shell.value?.querySelector<HTMLButtonElement>('.filter-tab.active')
+  next?.focus()
 }
 
-const applyBulkSelection = (mode: 'all' | 'none' | 'valid' | 'invert') => {
+const applyBulkSelection = async (mode: 'all' | 'none' | 'valid' | 'invert') => {
   const next = { ...selectionMap.value }
   for (const item of sortedPreviewItems.value) {
     if (mode === 'all') next[item.id] = true
@@ -169,7 +251,15 @@ const applyBulkSelection = (mode: 'all' | 'none' | 'valid' | 'invert') => {
     else if (mode === 'valid') next[item.id] = item.status === 'executable'
     else next[item.id] = !next[item.id]
   }
+  const active = document.activeElement
   selectionMap.value = next
+  await nextTick()
+  if (
+    active instanceof HTMLButtonElement &&
+    active.disabled &&
+    document.activeElement === document.body
+  )
+    shell.value?.querySelector<HTMLButtonElement>('.filter-tab.active')?.focus()
 }
 
 const finalizeExecution = async (result: IBatchRenameExecutionResult) => {
@@ -178,11 +268,12 @@ const finalizeExecution = async (result: IBatchRenameExecutionResult) => {
       emitter.emit('metadataBatchUpdated', { updates: result.updates })
     } catch {}
   }
+  executionTaskId.value = ''
   runtime.isProgressing = false
-  if (closeRequestedDuringExecution.value) {
-    window.setTimeout(() => {
-      void openResultDialog(result).finally(() => emits('close'))
-    }, 280)
+  choosingCloseAction.value = false
+  if (backgrounded.value) {
+    await openResultDialog(result)
+    emits('close')
     return
   }
   closeWithAnimation(() => {
@@ -202,8 +293,9 @@ const executeRename = async () => {
     }
     return
   }
+  cancelError.value = ''
+  footer.value?.focusCancel()
   executing.value = true
-  closeRequestedDuringExecution.value = false
   runtime.isProgressing = true
   executionTaskId.value = `playlist_batch_rename_${Date.now()}`
   try {
@@ -213,59 +305,89 @@ const executeRename = async () => {
     })) as IBatchRenameExecutionResult
     await finalizeExecution(result)
   } catch (error) {
+    executionTaskId.value = ''
     runtime.isProgressing = false
+    choosingCloseAction.value = false
     await confirm({
       title: t('common.error'),
       content: [error instanceof Error ? error.message : t('common.unknownError')],
       confirmShow: false
     })
-  } finally {
-    executing.value = false
+    if (backgrounded.value) emits('close')
+    else executing.value = false
   }
 }
 
-const handleClose = async () => {
-  if (executing.value) {
-    const action = await choiceDialog({
-      title: t('batchRename.executingCloseTitle'),
-      content: [t('batchRename.executingCloseDescription')],
-      options: [
-        { key: 'enter', label: t('batchRename.continueInBackground') },
-        { key: 'reset', label: t('batchRename.cancelExecution') },
-        { key: 'cancel', label: t('batchRename.backToDialog') }
-      ],
-      innerHeight: 220,
-      innerWidth: 520
-    })
-    if (action === 'cancel') return
-    if (action === 'reset') {
-      void window.electron.ipcRenderer.invoke('playlist:batchRename:cancel', {
-        taskId: executionTaskId.value
-      })
-    }
-    closeRequestedDuringExecution.value = true
-    dialogVisible.value = false
+const handleClose = () => {
+  if (!dialogVisible.value) return
+  if (executing.value) choosingCloseAction.value = true
+  else closeWithAnimation(() => emits('close'))
+}
+
+const handleEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  event.stopPropagation()
+  handleClose()
+}
+
+const selectCloseAction = async (action: string) => {
+  if (!choosingCloseAction.value) return
+  choosingCloseAction.value = false
+  if (action === 'cancel') {
+    await nextTick()
+    footer.value?.focusCancel()
     return
   }
-  closeWithAnimation(() => emits('close'))
+  backgrounded.value = true
+  dialogVisible.value = false
+  if (action === 'reset') {
+    cancelError.value = ''
+    try {
+      await window.electron.ipcRenderer.invoke('playlist:batchRename:cancel', {
+        taskId: executionTaskId.value
+      })
+    } catch (error) {
+      if (executionTaskId.value && backgrounded.value) {
+        backgrounded.value = false
+        dialogVisible.value = true
+        cancelError.value = error instanceof Error ? error.message : t('common.unknownError')
+      }
+    }
+  }
 }
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ title }}</div>
+  <div
+    v-if="!backgrounded"
+    class="dialog unselectable"
+    :inert="choosingCloseAction"
+    :class="{ 'dialog-visible': dialogVisible }"
+  >
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      ref="shell"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">{{ title }}</div>
       <div class="content">
         <div class="control-panel">
-          <div class="control-row control-row-search">
-            <div class="control-label">{{ t('batchRename.searchSectionTitle') }}</div>
+          <label class="control-row control-row-search">
+            <span class="control-label">{{ t('batchRename.searchSectionTitle') }}</span>
             <input
               ref="previewSearchInputRef"
               v-model="previewSearch"
               class="search-input"
               :placeholder="t('batchRename.searchPlaceholder')"
             />
-          </div>
+          </label>
 
           <div class="control-row">
             <div class="control-label">{{ t('batchRename.filterSectionTitle') }}</div>
@@ -275,6 +397,7 @@ const handleClose = async () => {
                 :key="tab.key"
                 class="filter-tab"
                 :class="{ active: previewFilter === tab.key }"
+                :aria-pressed="previewFilter === tab.key"
                 @click="previewFilter = tab.key"
               >
                 <span class="filter-label">{{ tab.label }}</span>
@@ -286,17 +409,36 @@ const handleClose = async () => {
 
         <div class="preview-table">
           <div class="table-toolbar">
+            <span v-if="pageCount > 1" class="bulk-scope">
+              {{ t('batchRename.bulkScope', { count: sortedPreviewItems.length }) }}
+            </span>
             <div class="action-list">
-              <button class="action-button" @click="applyBulkSelection('all')">
+              <button
+                class="action-button"
+                :disabled="executing || !sortedPreviewItems.length"
+                @click="applyBulkSelection('all')"
+              >
                 {{ t('batchRename.selectAll') }}
               </button>
-              <button class="action-button" @click="applyBulkSelection('none')">
+              <button
+                class="action-button"
+                :disabled="executing || !sortedPreviewItems.length"
+                @click="applyBulkSelection('none')"
+              >
                 {{ t('batchRename.selectNone') }}
               </button>
-              <button class="action-button" @click="applyBulkSelection('valid')">
+              <button
+                class="action-button"
+                :disabled="executing || !sortedPreviewItems.length"
+                @click="applyBulkSelection('valid')"
+              >
                 {{ t('batchRename.selectValidOnly') }}
               </button>
-              <button class="action-button" @click="applyBulkSelection('invert')">
+              <button
+                class="action-button"
+                :disabled="executing || !sortedPreviewItems.length"
+                @click="applyBulkSelection('invert')"
+              >
                 {{ t('batchRename.selectInvert') }}
               </button>
             </div>
@@ -307,46 +449,91 @@ const handleClose = async () => {
             <div>{{ t('batchRename.columnTarget') }}</div>
             <div>{{ t('batchRename.columnStatus') }}</div>
           </div>
-          <div v-if="!hasPreview || sortedPreviewItems.length === 0" class="preview-empty">
+          <div v-if="sortedPreviewItems.length === 0" class="preview-empty">
             {{ t('batchRename.previewNoMatches') }}
           </div>
           <OverlayScrollbarsComponent
             v-else
             class="preview-scroll"
+            ref="previewScroll"
             :options="scrollbarOptions"
             element="div"
             defer
           >
             <div class="preview-rows">
-              <div v-for="item in sortedPreviewItems" :key="item.id" class="preview-row">
+              <div v-for="item in pageItems" :key="item.id" class="preview-row">
                 <div class="cell checkbox-cell">
                   <input
                     type="checkbox"
+                    :disabled="executing"
+                    :aria-label="item.originalFileName"
                     :checked="!!selectionMap[item.id]"
-                    @change="
-                      handlePreviewSelection(item.id, ($event.target as HTMLInputElement).checked)
-                    "
+                    @change="handlePreviewSelection(item.id, $event)"
                   />
                 </div>
-                <bubbleBoxTrigger tag="div" class="cell ellipsis" :title="item.originalFileName">
+                <bubbleBoxTrigger
+                  tag="div"
+                  class="cell ellipsis"
+                  :data-label="t('batchRename.columnOriginal')"
+                  :title="item.filePath"
+                >
                   {{ item.originalFileName }}
                 </bubbleBoxTrigger>
-                <bubbleBoxTrigger tag="div" class="cell ellipsis" :title="item.targetFileName">
-                  {{ item.targetFileName }}
+                <bubbleBoxTrigger
+                  tag="div"
+                  class="cell ellipsis"
+                  :data-label="t('batchRename.columnTarget')"
+                  :title="item.targetFileName"
+                >
+                  {{ item.targetFileName || '—' }}
                 </bubbleBoxTrigger>
-                <div class="cell status-cell">{{ resolvePreviewStatusLabel(item.status) }}</div>
+                <div class="cell status-cell">
+                  {{
+                    blockedBySelection.has(item.id)
+                      ? t('batchRename.status.targetExists')
+                      : resolvePreviewStatusLabel(item.status)
+                  }}
+                </div>
               </div>
             </div>
           </OverlayScrollbarsComponent>
+          <div v-if="pageCount > 1" class="pagination">
+            <span aria-live="polite"
+              >{{ pageStart + 1 }}–{{ pageStart + pageItems.length }} /
+              {{ sortedPreviewItems.length }}</span
+            >
+            <button
+              type="button"
+              class="action-button"
+              :disabled="page === 1"
+              @click="turnPage(-1)"
+            >
+              {{ t('batchRename.previousPage') }}
+            </button>
+            <button
+              type="button"
+              class="action-button"
+              :disabled="page === pageCount"
+              @click="turnPage(1)"
+            >
+              {{ t('batchRename.nextPage') }}
+            </button>
+          </div>
         </div>
 
         <div v-if="blockingCount > 0" class="inline-hint danger-text">
-          {{ t('batchRename.needUncheckInvalidSelection') }}
+          {{
+            blockedBySelection.size
+              ? t('batchRename.renameDependencyHint')
+              : t('batchRename.needUncheckInvalidSelection')
+          }}
         </div>
       </div>
 
+      <p v-if="cancelError" class="cancel-error danger-text" role="alert">{{ cancelError }}</p>
       <DialogActionFooter
-        :action-label="t('batchRename.startRename')"
+        ref="footer"
+        :action-label="t('batchRename.renameTrackCount', { count: renameCount })"
         hide-shortcuts
         :cancel-label="t('common.close')"
         :action-disabled="!canExecute"
@@ -355,6 +542,19 @@ const handleClose = async () => {
       />
     </div>
   </div>
+  <ChoiceDialog
+    v-if="choosingCloseAction"
+    :title="t('batchRename.executingCloseTitle')"
+    :content="[t('batchRename.executingCloseDescription')]"
+    :options="[
+      { key: 'enter', label: t('batchRename.continueInBackground') },
+      { key: 'reset', label: t('batchRename.cancelExecution') },
+      { key: 'cancel', label: t('batchRename.backToDialog') }
+    ]"
+    :inner-height="220"
+    :inner-width="520"
+    @select="selectCloseAction"
+  />
 </template>
 
 <style scoped lang="scss">
@@ -391,8 +591,13 @@ const handleClose = async () => {
   color: var(--text-weak);
 }
 
+.cancel-error {
+  margin: 0 16px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .danger-text {
-  color: #ff8f8f;
+  color: var(--danger-text);
 }
 
 .control-row {
@@ -492,10 +697,9 @@ const handleClose = async () => {
   font-size: 12px;
 }
 
-.action-button:hover {
+.action-button:enabled:hover {
   border-color: var(--accent);
-  color: #ffffff;
-  background: var(--accent);
+  background: var(--hover);
 }
 
 .preview-table {
@@ -511,6 +715,9 @@ const handleClose = async () => {
 
 .table-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
   justify-content: flex-start;
   align-items: center;
   padding: 10px 12px;
@@ -518,6 +725,24 @@ const handleClose = async () => {
   background: var(--bg-elev);
 }
 
+.bulk-scope {
+  font-size: 12px;
+  color: var(--text-weak);
+}
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-weak);
+  font-variant-numeric: tabular-nums;
+}
+.pagination span {
+  margin-inline-end: auto;
+}
 .preview-header,
 .preview-row {
   display: grid;
@@ -593,6 +818,43 @@ const handleClose = async () => {
   .preview-row {
     grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 92px;
     gap: 8px;
+  }
+}
+@media (max-width: 600px), (max-height: 480px) {
+  .content {
+    overflow-y: auto;
+  }
+  .preview-table {
+    flex: 1 0 220px;
+  }
+  .preview-table:has(.pagination) {
+    flex-basis: 320px;
+  }
+}
+@media (max-width: 600px) {
+  .preview-header {
+    display: none;
+  }
+  .preview-row {
+    grid-template-columns: 22px minmax(0, 1fr);
+    align-items: start;
+  }
+  .checkbox-cell {
+    grid-row: span 3;
+  }
+  .preview-row .ellipsis,
+  .status-cell {
+    grid-column: 2;
+  }
+  .preview-row .ellipsis {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .preview-row .ellipsis::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--text-weak);
+    font-size: 11px;
   }
 }
 </style>

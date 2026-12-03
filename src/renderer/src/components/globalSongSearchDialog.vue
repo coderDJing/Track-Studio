@@ -56,9 +56,10 @@ useSearchFocusTarget({
   scope,
   priority: SEARCH_FOCUS_PRIORITY.dialog
 })
+const resultRows = ref<HTMLElement | null>(null)
 const resultListRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
-const actionFeedback = ref('')
-let feedbackTimer: ReturnType<typeof setTimeout> | null = null
+const cancelButton = ref<HTMLButtonElement | null>(null)
+const opener = props.embedded ? null : document.activeElement
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
@@ -71,7 +72,7 @@ const selectedItem = computed(() => {
 const placeholder = computed(() => {
   if (loading.value) return t('common.loading')
   if (queryFailed.value) return t('search.globalSongQueryFailed')
-  return keyword.value.trim() ? t('filters.noResults') : t('search.globalSongEmptyHint')
+  return keyword.value.trim() ? t('search.globalSongNoResults') : t('search.globalSongEmptyHint')
 })
 
 const retrySearch = () => {
@@ -120,7 +121,10 @@ const queryTokens = computed(() => {
 })
 
 const closeDialog = () => {
-  closeWithAnimation(() => emits('cancel'))
+  closeWithAnimation(() => {
+    emits('cancel')
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+  })
 }
 
 const focusInput = () => {
@@ -129,6 +133,12 @@ const focusInput = () => {
     inputRef.value?.focus()
     inputRef.value?.select()
   })
+}
+
+function focusSearchFromCancel(event: KeyboardEvent) {
+  if (props.embedded) return
+  event.preventDefault()
+  inputRef.value?.focus()
 }
 
 const keepSelectionVisible = () => {
@@ -142,24 +152,11 @@ const keepSelectionVisible = () => {
   })
 }
 
-const showActionFeedback = (message: string) => {
-  actionFeedback.value = message
-  if (feedbackTimer) {
-    clearTimeout(feedbackTimer)
-    feedbackTimer = null
-  }
-  feedbackTimer = setTimeout(() => {
-    actionFeedback.value = ''
-    feedbackTimer = null
-  }, 1200)
-}
-
 watch(
   [() => keyword.value.trim(), retryCount],
   ([query], _previous, onCleanup) => {
     results.value = []
     selectedIndex.value = 0
-    actionFeedback.value = ''
     queryFailed.value = false
     loading.value = Boolean(query)
     if (!query) return
@@ -179,7 +176,6 @@ watch(
       } finally {
         if (active) {
           loading.value = false
-          actionFeedback.value = ''
         }
       }
     }, 60)
@@ -219,21 +215,22 @@ const moveSelection = (delta: number) => {
   selectedIndex.value = next
 }
 
+function focusAdjacentPlayButton(delta: number) {
+  moveSelection(delta)
+  resultRows.value?.querySelectorAll<HTMLButtonElement>('.play-btn')[selectedIndex.value]?.focus({
+    preventScroll: true
+  })
+}
+
 const locateSelected = () => {
   const item = selectedItem.value
-  if (!item) {
-    showActionFeedback(placeholder.value)
-    return
-  }
+  if (!item) return
   closeWithAnimation(() => emits('locate', item))
 }
 
 const playSelected = () => {
   const item = selectedItem.value
-  if (!item) {
-    showActionFeedback(placeholder.value)
-    return
-  }
+  if (!item) return
   closeWithAnimation(() => emits('play', item))
 }
 
@@ -245,12 +242,18 @@ const playResult = (item: GlobalSongSearchDialogItem) => {
   closeWithAnimation(() => emits('play', item))
 }
 
-const setSelectedIndex = (index: number) => {
+const selectHoveredRow = (index: number) => {
+  if (resultRows.value?.contains(document.activeElement)) return
   selectedIndex.value = index
 }
 
 const handleInputKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing) return
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Tab' && event.shiftKey && !props.embedded) {
+    event.preventDefault()
+    cancelButton.value?.focus()
+    return
+  }
   if (event.key === 'ArrowUp') {
     event.preventDefault()
     moveSelection(-1)
@@ -304,10 +307,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   utils.delHotkeysScope(scope)
-  if (feedbackTimer) {
-    clearTimeout(feedbackTimer)
-    feedbackTimer = null
-  }
 })
 </script>
 
@@ -316,10 +315,13 @@ onUnmounted(() => {
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner"
+      role="dialog"
+      :aria-modal="!embedded"
+      :aria-labelledby="scope"
       style="width: 820px; height: 560px; display: flex; flex-direction: column"
     >
       <div class="dialog-title dialog-header">
-        <span>{{ t('menu.globalSongSearch') }}</span>
+        <span :id="scope">{{ t('menu.globalSongSearch') }}</span>
       </div>
       <div class="search-bar">
         <input
@@ -353,25 +355,42 @@ onUnmounted(() => {
             overflow: { x: 'hidden', y: 'scroll' }
           }"
         >
-          <div class="result-rows">
+          <div
+            ref="resultRows"
+            class="result-rows"
+            @keydown.up.stop.prevent="focusAdjacentPlayButton(-1)"
+            @keydown.down.stop.prevent="focusAdjacentPlayButton(1)"
+          >
             <div
               v-for="(item, index) in results"
               :key="item.id"
               class="result-item"
               :class="{ active: index === selectedIndex }"
-              @mouseenter="setSelectedIndex(index)"
+              @mousemove="selectHoveredRow(index)"
               @click="locateByMouse(item)"
             >
               <div class="main-line">
-                <span class="title"
+                <BubbleBoxTrigger
+                  tag="span"
+                  :title="item.title || item.fileName"
+                  only-when-overflow
+                  class="title"
                   ><PlaylistSearchText :value="item.title || item.fileName" :query="queryTokens"
-                /></span>
-                <span class="meta"
+                /></BubbleBoxTrigger>
+                <BubbleBoxTrigger
+                  tag="span"
+                  :title="item.artist || '-'"
+                  only-when-overflow
+                  class="meta"
                   ><PlaylistSearchText :value="item.artist || '-'" :query="queryTokens"
-                /></span>
-                <span class="meta"
+                /></BubbleBoxTrigger>
+                <BubbleBoxTrigger
+                  tag="span"
+                  :title="item.album || '-'"
+                  only-when-overflow
+                  class="meta"
                   ><PlaylistSearchText :value="item.album || '-'" :query="queryTokens"
-                /></span>
+                /></BubbleBoxTrigger>
               </div>
               <div class="sub-line">
                 <div class="playlist-location">
@@ -380,13 +399,21 @@ onUnmounted(() => {
                       :value="getLibraryLabel(item.libraryName)"
                       :query="queryTokens"
                   /></span>
-                  <span class="path"
+                  <BubbleBoxTrigger
+                    tag="span"
+                    :title="getSongListPathText(item)"
+                    only-when-overflow
+                    class="path"
                     ><PlaylistSearchText :value="getSongListPathText(item)" :query="queryTokens"
-                  /></span>
+                  /></BubbleBoxTrigger>
                 </div>
                 <button
                   type="button"
                   class="play-btn"
+                  :aria-label="
+                    t('search.globalSongPlayTrack', { track: item.title || item.fileName })
+                  "
+                  @focus="selectedIndex = index"
                   @keydown.enter.stop.prevent="playResult(item)"
                   @click.stop="playResult(item)"
                 >
@@ -394,9 +421,14 @@ onUnmounted(() => {
                 </button>
               </div>
               <div class="extra-line">
-                <span v-if="getMetaLineText(item)" class="meta-pack"
+                <BubbleBoxTrigger
+                  tag="span"
+                  :title="getMetaLineText(item)"
+                  only-when-overflow
+                  v-if="getMetaLineText(item)"
+                  class="meta-pack"
                   ><PlaylistSearchText :value="getMetaLineText(item)" :query="queryTokens"
-                /></span>
+                /></BubbleBoxTrigger>
                 <BubbleBoxTrigger
                   tag="span"
                   class="file-path"
@@ -412,14 +444,28 @@ onUnmounted(() => {
         </OverlayScrollbarsComponent>
       </div>
       <div class="dialog-footer" @keydown.enter.exact.stop>
-        <div v-if="actionFeedback" class="action-feedback">{{ actionFeedback }}</div>
-        <button type="button" class="button button--primary" @click="locateSelected()">
-          {{ t('search.globalSongLocateNow') }} <kbd>Enter</kbd>
-        </button>
-        <button type="button" class="button" @click="playSelected()">
-          {{ t('search.globalSongPlayNow') }} <kbd>{{ playShortcut }}</kbd>
-        </button>
-        <button type="button" class="button search-cancel" @click="closeDialog()">
+        <BubbleBoxTrigger tag="span" :title="selectedItem ? '' : placeholder">
+          <button
+            type="button"
+            class="button button--primary"
+            :disabled="!selectedItem"
+            @click="locateSelected()"
+          >
+            {{ t('search.globalSongLocateNow') }} <kbd>Enter</kbd>
+          </button>
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger tag="span" :title="selectedItem ? '' : placeholder">
+          <button type="button" class="button" :disabled="!selectedItem" @click="playSelected()">
+            {{ t('search.globalSongPlayNow') }} <kbd>{{ playShortcut }}</kbd>
+          </button>
+        </BubbleBoxTrigger>
+        <button
+          ref="cancelButton"
+          type="button"
+          class="button search-cancel"
+          @keydown.tab.exact="focusSearchFromCancel"
+          @click="closeDialog()"
+        >
           {{ t('common.cancel') }} <kbd>Esc</kbd>
         </button>
       </div>
@@ -481,6 +527,7 @@ onUnmounted(() => {
 }
 
 .result-item {
+  container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: 5px;
   padding: 8px 10px;
@@ -490,7 +537,6 @@ onUnmounted(() => {
   background-color: var(--bg-elev);
   cursor: pointer;
 
-  &:hover,
   &.active {
     border-color: var(--accent);
     background-color: var(--hover);
@@ -502,6 +548,17 @@ onUnmounted(() => {
   grid-template-columns: minmax(220px, 2fr) minmax(120px, 1fr) minmax(120px, 1fr);
   gap: 10px;
   min-width: 0;
+}
+
+@container (max-width: 480px) {
+  .main-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 10px;
+  }
+
+  .title {
+    grid-column: 1 / -1;
+  }
 }
 
 .title,
@@ -592,12 +649,6 @@ onUnmounted(() => {
     background-color: var(--accent);
     color: #ffffff;
   }
-}
-
-.action-feedback {
-  margin-right: auto;
-  font-size: 12px;
-  color: var(--text-weak);
 }
 
 .dialog-footer {

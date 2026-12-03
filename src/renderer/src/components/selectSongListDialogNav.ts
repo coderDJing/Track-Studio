@@ -80,6 +80,27 @@ export const resolveDialogNavMove = (
   return (currentIndex + direction + listLength) % listLength
 }
 
+export function handlePlaylistSearchKey(
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'isComposing' | 'keyCode' | 'repeat' | 'preventDefault' | 'stopPropagation'
+  >,
+  move: (direction: 1 | -1) => void,
+  accept: () => void,
+  cancel: () => void
+) {
+  if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(event.key)) return
+  event.stopPropagation()
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (event.key === 'ArrowUp') move(-1)
+  else if (event.key === 'ArrowDown') move(1)
+  else if (!event.repeat) {
+    if (event.key === 'Enter') accept()
+    else cancel()
+  }
+}
+
 export const loadRecentDialogSelectedSongListUUIDs = (
   libraryName: string,
   maxCount: number
@@ -92,7 +113,7 @@ export const loadRecentDialogSelectedSongListUUIDs = (
     .filter((item): item is string => typeof item === 'string')
     .map((item) => item.trim())
     .filter(Boolean)
-  const safeMaxCount = Math.max(1, Math.floor(Number(maxCount) || 10))
+  const safeMaxCount = Number.isFinite(maxCount) ? Math.max(0, Math.floor(maxCount)) : 10
   if (normalized.length <= safeMaxCount) return normalized
   const next = normalized.slice(0, safeMaxCount)
   persistRecentDialogSelectedSongListUUIDs(libraryName, next)

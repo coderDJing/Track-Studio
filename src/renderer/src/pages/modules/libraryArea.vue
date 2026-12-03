@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { libraryNodeNameError } from '@shared/libraryNodeName'
+import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
+import PlaylistCollapseButton from '@renderer/components/PlaylistCollapseButton.vue'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, type PropType } from 'vue'
 import SavedFilterEntries from './librarySelectArea/SavedFilterEntries.vue'
 import { isLocalSavedFilterLibrary } from '@renderer/stores/savedSongFilters'
@@ -164,6 +167,11 @@ onUnmounted(() => {
 // 歌单筛选关键词（仅匹配歌单名）
 const playlistSearch = ref('')
 const playlistSearchInputRef = useTemplateRef<HTMLInputElement>('playlistSearchInputRef')
+const clearPlaylistSearch = () => {
+  playlistSearch.value = ''
+  playlistSearchInputRef.value?.focus()
+}
+
 useSearchFocusTarget({
   getInput: () => playlistSearchInputRef.value,
   scope: SEARCH_FOCUS_WINDOW_SCOPE,
@@ -238,11 +246,11 @@ const createPendingMixtapeList = (mixMode: 'stem' | 'eq') => {
 const createNow = async () => {
   const name = String(playlistSearch.value || '').trim()
   if (!name) return
-  const invalidCharsRegex = /[<>:"/\\|?*\u0000-\u001F]/
-  if (invalidCharsRegex.test(name)) {
+  const nameError = libraryNodeNameError(name, runtime.setting.platform || runtime.platform)
+  if (nameError) {
     await confirm({
       title: t('common.error'),
-      content: [t('library.nameInvalidChars')],
+      content: [t(nameError)],
       confirmShow: false
     })
     return
@@ -382,8 +390,7 @@ const collapseButtonHandleClick = async () => {
   emitter.emit('collapseButtonHandleClick', libraryData.value.dirName)
 }
 
-const sortButtonRef = useTemplateRef<HTMLDivElement>('sortButtonRef')
-const collapseButtonRef = useTemplateRef<HTMLDivElement>('collapseButtonRef')
+const sortButtonRef = useTemplateRef<HTMLButtonElement>('sortButtonRef')
 
 const dragApproach = ref('')
 const dragover = (e: DragEvent) => {
@@ -498,7 +505,11 @@ const handleContentClick = () => {
         ><slot name="title">{{ libraryTitleText }}</slot></span
       >
       <div class="libraryTitleActions">
-        <div
+        <button
+          type="button"
+          @keydown.enter.stop
+          :aria-label="sortButtonBubbleTitle"
+          aria-haspopup="menu"
           v-if="showSortButton"
           ref="sortButtonRef"
           class="titleActionButton"
@@ -506,29 +517,13 @@ const handleContentClick = () => {
           @click.stop="openSortMenu"
         >
           <span class="sortIcon" :style="sortIconMaskStyle"></span>
-        </div>
+        </button>
         <bubbleBox
           v-if="showSortButton"
           :dom="sortButtonRef || undefined"
           :title="sortButtonBubbleTitle"
         />
-        <div ref="collapseButtonRef" class="titleActionButton" @click="collapseButtonHandleClick()">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            xmlns="http://www.w3.org/2000/svg"
-            fill="currentColor"
-          >
-            <path d="M9 9H4v1h5V9z" />
-            <path
-              fill-rule="evenodd"
-              clip-rule="evenodd"
-              d="M5 3l1-1h7l1 1v7l-1 1h-2v2l-1 1H3l-1-1V6l1-1h2V3zm1 2h4l1 1v4h2V3H6v2zm4 1H3v7h7V6z"
-            />
-          </svg>
-        </div>
-        <bubbleBox :dom="collapseButtonRef || undefined" :title="t('playlist.collapsibleFolder')" />
+        <PlaylistCollapseButton @collapse="collapseButtonHandleClick" />
       </div>
     </div>
     <!-- 顶部筛选输入框 -->
@@ -541,32 +536,17 @@ const handleContentClick = () => {
             class="searchInput"
             :placeholder="t('playlist.searchPlaylists')"
           />
-          <div
-            v-show="String(playlistSearch || '').length"
-            class="clearBtn"
-            @click="playlistSearch = ''"
-          >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 12 12"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              shape-rendering="geometricPrecision"
-            >
-              <path
-                d="M3 3 L9 9 M9 3 L3 9"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                vector-effect="non-scaling-stroke"
-              />
-            </svg>
-          </div>
+          <PlaylistSearchClearButton v-if="playlistSearch" @clear="clearPlaylistSearch" />
         </div>
-        <div v-if="showCreateNow" class="createNowBtn" @click="createNow">
+        <button
+          type="button"
+          v-if="showCreateNow"
+          class="createNowBtn"
+          @keydown.enter.stop
+          @click.stop="createNow"
+        >
           {{ t('playlist.createNow') }}
-        </div>
+        </button>
       </div>
     </div>
     <div class="unselectable libraryArea">
@@ -721,6 +701,9 @@ const handleContentClick = () => {
     }
 
     .titleActionButton {
+      border: 0;
+      padding: 0;
+      background: transparent;
       color: var(--text);
       width: 20px;
       height: 20px;
@@ -811,21 +794,11 @@ const handleContentClick = () => {
   padding-right: 24px; // 为清空按钮预留空间
 }
 
-.clearBtn {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-weak);
-  cursor: pointer;
-  z-index: 1;
+.createNowBtn:focus-visible,
+.titleActionButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
-
 .createNowBtn {
   height: 22px;
   line-height: 22px;

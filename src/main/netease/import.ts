@@ -326,13 +326,11 @@ export async function importOnlineTracks(
     }
 
     if (pushFingerprintLibrary && fingerprintsToAdd.length > 0) {
-      const unique = Array.from(new Set(fingerprintsToAdd))
-      const before = store.songFingerprintList.length
-      await FingerprintStore.unionFingerprintList(
-        unique,
+      const merge = await FingerprintStore.unionFingerprintListWithStats(
+        fingerprintsToAdd,
         store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
       )
-      result.fingerprintAdded = Math.max(0, store.songFingerprintList.length - before)
+      result.fingerprintAdded = merge.addedCount
     }
 
     markGlobalSongSearchDirty(`${source}Import`, { songListUUID: options.songListUUID })

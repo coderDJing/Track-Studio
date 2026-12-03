@@ -28,7 +28,8 @@ const DRAG_DISTANCE = 180
 const dragStartX = ref(0)
 const dragStartY = ref(0)
 const dragStartValue = ref(0)
-const dragging = ref(false)
+const dragPointer = ref<number | null>(null)
+const dragging = computed(() => dragPointer.value !== null)
 
 const safeVolume = computed(() => clampVolumeValue(props.modelValue))
 const volumePercent = computed(() => Math.round(safeVolume.value * 100))
@@ -56,30 +57,32 @@ const updateDragVolume = (clientX: number, clientY: number) => {
 }
 
 const cleanupPointerTracking = () => {
-  dragging.value = false
+  dragPointer.value = null
   window.removeEventListener('pointermove', handlePointerMove)
   window.removeEventListener('pointerup', handlePointerUp)
   window.removeEventListener('pointercancel', handlePointerUp)
 }
 
 const handlePointerDown = (event: PointerEvent) => {
-  if (props.disabled || event.button !== 0) return
+  if (props.disabled || dragging.value || event.button !== 0 || !event.isPrimary) return
   event.preventDefault()
   dragStartX.value = event.clientX
   dragStartY.value = event.clientY
   dragStartValue.value = safeVolume.value
-  dragging.value = true
+  dragPointer.value = event.pointerId
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
   window.addEventListener('pointermove', handlePointerMove)
   window.addEventListener('pointerup', handlePointerUp)
   window.addEventListener('pointercancel', handlePointerUp)
 }
 
 const handlePointerMove = (event: PointerEvent) => {
-  if (!dragging.value) return
+  if (event.pointerId !== dragPointer.value) return
   updateDragVolume(event.clientX, event.clientY)
 }
 
-const handlePointerUp = () => {
+const handlePointerUp = (event: PointerEvent) => {
+  if (event.pointerId !== dragPointer.value) return
   cleanupPointerTracking()
 }
 
@@ -97,31 +100,29 @@ const handleKeydown = (event: KeyboardEvent) => {
   switch (event.key) {
     case 'ArrowUp':
     case 'ArrowRight':
-      event.preventDefault()
       adjustByStep(1)
-      return
+      break
     case 'ArrowDown':
     case 'ArrowLeft':
-      event.preventDefault()
       adjustByStep(-1)
-      return
+      break
     case 'PageUp':
-      event.preventDefault()
       adjustByStep(1, 2)
-      return
+      break
     case 'PageDown':
-      event.preventDefault()
       adjustByStep(-1, 2)
-      return
+      break
     case 'Home':
-      event.preventDefault()
       emitVolume(0)
-      return
+      break
     case 'End':
-      event.preventDefault()
       emitVolume(1)
+      break
+    default:
       return
   }
+  event.preventDefault()
+  event.stopPropagation()
 }
 
 onUnmounted(() => {
@@ -202,7 +203,8 @@ onUnmounted(() => {
 }
 
 .windowVolumeDial:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .windowVolumeDial.is-dragging {

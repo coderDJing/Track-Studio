@@ -4,9 +4,10 @@ import DialogActionFooter from './DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '../utils/utils'
-import { computed, ref, onUnmounted, onMounted } from 'vue'
+import { computed, ref, onUnmounted, onMounted, useTemplateRef } from 'vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 const uuid = uuidV4()
 const props = defineProps({
@@ -31,33 +32,27 @@ const props = defineProps({
     default: false
   }
 })
-const flashArea = ref('') // 控制动画是否正在播放
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const folderPathVal = ref('')
+const error = ref('')
+const choosing = ref(false)
+const checking = ref(false)
 
-// 模拟闪烁三次的逻辑（使用 setTimeout）
-const flashBorder = (flashAreaName: string) => {
-  flashArea.value = flashAreaName
-  let count = 0
-  const interval = setInterval(() => {
-    count++
-    if (count >= 3) {
-      clearInterval(interval)
-      flashArea.value = '' // 动画结束，不再闪烁
+async function clickChooseDir() {
+  if (choosing.value || checking.value) return
+  choosing.value = true
+  try {
+    const paths = await window.electron.ipcRenderer.invoke('select-folder', false)
+    if (paths?.[0]) {
+      folderPathVal.value = paths[0]
+      error.value = ''
     }
-  }, 500) // 每次闪烁间隔 500 毫秒
-}
-const folderPathVal = ref('') //文件夹路径
-const pathNotExist = ref(false)
-let clickChooseDirFlag = false
-const clickChooseDir = async () => {
-  if (clickChooseDirFlag) {
-    return
-  }
-  clickChooseDirFlag = true
-  const folderPath = await window.electron.ipcRenderer.invoke('select-folder', false)
-  clickChooseDirFlag = false
-  if (folderPath) {
-    folderPathVal.value = folderPath[0]
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    choosing.value = false
   }
 }
 const deleteSongsAfterExport = ref(false)
@@ -89,15 +84,12 @@ if (localStorageData === null) {
     folderPathVal.value = parsedLocalStorageData.folderPathVal
   }
 }
-if (props.forceCopyOnly) {
-  deleteSongsAfterExport.value = false
-}
 
 const saveLocalStorage = () => {
   localStorage.setItem(
     localStorageKey,
     JSON.stringify({
-      deleteSongsAfterExport: willDeleteSource.value,
+      deleteSongsAfterExport: deleteSongsAfterExport.value,
       useSetOrderFileNames: useSetOrderFileNames.value,
       folderPathVal: folderPathVal.value
     })
@@ -105,19 +97,23 @@ const saveLocalStorage = () => {
 }
 
 const confirm = async () => {
-  if (folderPathVal.value === '') {
-    if (!flashArea.value) {
-      flashBorder('folderPathVal')
+  if (!folderPathVal.value || choosing.value || checking.value || !dialogVisible.value) return
+  checking.value = true
+  try {
+    const exists = await window.electron.ipcRenderer.invoke(
+      'check-path-exists',
+      folderPathVal.value
+    )
+    if (!dialogVisible.value) return
+    if (!exists) {
+      error.value = t('tracks.exportPathNotExist')
+      return
     }
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
     return
-  }
-  const exists = await window.electron.ipcRenderer.invoke('check-path-exists', folderPathVal.value)
-  if (!exists) {
-    pathNotExist.value = true
-    setTimeout(() => {
-      pathNotExist.value = false
-    }, 3000)
-    return
+  } finally {
+    checking.value = false
   }
   saveLocalStorage()
   closeWithAnimation(() => {
@@ -138,7 +134,9 @@ const cancel = () => {
 }
 
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
+  shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus()
+  hotkeys('E,Enter', uuid, (event) => {
+    if (event.repeat || event.isComposing) return
     confirm()
     return false
   })
@@ -156,75 +154,40 @@ onUnmounted(() => {
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
       v-dialog-drag="'.dialog-title'"
-      :style="{
-        width: '450px',
-        height: props.allowSetOrderFileNames ? '430px' : '300px',
-        display: 'flex',
-        flexDirection: 'column'
-      }"
-      class="inner"
+      ref="shell"
+      class="inner export-dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      @keydown.tab.capture="keepTabInDialog"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ t(props.title) }} {{ t('export.exportTo') }}</span>
       </div>
-      <div
-        style="
-          padding: 20px 20px 0;
-          flex: 1 1 auto;
-          display: flex;
-          flex-direction: column;
-          justify-content: flex-start;
-          gap: 30px;
-        "
-      >
-        <div style="display: flex">
-          <div class="formLabel">
-            <span>{{ tLabel('tracks.exportToFolder') }}</span>
-          </div>
-          <div style="width: 290px">
-            <bubbleBoxTrigger
-              tag="div"
-              class="chooseDirDiv flashing-border"
-              :title="folderPathVal"
-              :class="{ 'is-flashing': flashArea == 'folderPathVal' }"
-              @click="clickChooseDir()"
-            >
-              {{ folderPathVal }}
-            </bubbleBoxTrigger>
-            <div v-if="pathNotExist" class="pathNotExistHint">
-              {{ t('tracks.exportPathNotExist') }}
-            </div>
-          </div>
+      <div class="export-fields">
+        <div>
+          <label :for="uuid + '-folder'">{{ tLabel('tracks.exportToFolder') }}</label>
+          <bubbleBoxTrigger
+            tag="button"
+            type="button"
+            :id="uuid + '-folder'"
+            class="chooseDirDiv"
+            :title="folderPathVal"
+            :aria-label="[t('library.selectFolder'), folderPathVal].filter(Boolean).join(' · ')"
+            @keydown.enter.stop
+            @click="clickChooseDir"
+          >
+            {{ folderPathVal || t('library.selectFolder') }}
+          </bubbleBoxTrigger>
+          <p v-if="error" class="pathNotExistHint" role="alert">{{ error }}</p>
         </div>
-        <div v-if="!props.forceCopyOnly" style="display: flex">
-          <div class="formLabel" style="text-align: right">
-            <label for="export-checkbox-deleteAfterExport" style="user-select: none">{{
-              tLabel('tracks.deleteAfterExport')
-            }}</label>
-          </div>
-          <div style="flex: 1; width: 21px; height: 21px; display: flex; align-items: center">
-            <singleCheckbox
-              id="export-checkbox-deleteAfterExport"
-              v-model="deleteSongsAfterExport"
-            />
-          </div>
-        </div>
-        <div v-else class="copyOnlyHint">
-          {{ t('tracks.exportCopyOnlyHint') }}
-        </div>
-        <div v-if="props.allowSetOrderFileNames" style="display: flex">
-          <div class="formLabel" style="text-align: right">
-            <label for="export-checkbox-useSetOrderFileNames" style="user-select: none">{{
-              tLabel('tracks.useSetOrderFileNames')
-            }}</label>
-          </div>
-          <div style="flex: 1; width: 21px; height: 21px; display: flex; align-items: center">
-            <singleCheckbox
-              id="export-checkbox-useSetOrderFileNames"
-              v-model="useSetOrderFileNames"
-            />
-          </div>
-        </div>
+        <singleCheckbox v-if="!props.forceCopyOnly" v-model="deleteSongsAfterExport">
+          {{ t('tracks.deleteAfterExport') }}
+        </singleCheckbox>
+        <div v-else class="copyOnlyHint">{{ t('tracks.exportCopyOnlyHint') }}</div>
+        <singleCheckbox v-if="props.allowSetOrderFileNames" v-model="useSetOrderFileNames">
+          {{ t('tracks.useSetOrderFileNames') }}
+        </singleCheckbox>
         <div v-if="props.allowSetOrderFileNames">
           <singleCheckbox v-model="generateM3u8">
             {{ t('tracks.generateM3u8') }}
@@ -235,6 +198,8 @@ onUnmounted(() => {
       <DialogActionFooter
         :action-label="t(willDeleteSource ? 'tracks.exportAndDeleteSource' : 'common.export')"
         :destructive="willDeleteSource"
+        :action-disabled="!folderPathVal || choosing || checking"
+        :action-disabled-hint="!folderPathVal ? t('library.selectFolder') : ''"
         @confirm="confirm"
         @cancel="cancel"
       />
@@ -242,9 +207,24 @@ onUnmounted(() => {
   </div>
 </template>
 <style lang="scss" scoped>
+.export-dialog {
+  width: 450px;
+  display: flex;
+  flex-direction: column;
+}
+.export-fields {
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px;
+  display: grid;
+  gap: 14px;
+}
 .chooseDirDiv {
   width: 100%;
-  height: 100%;
+  min-height: 30px;
+  margin-top: 4px;
+  text-align: start;
+  cursor: pointer;
   background-color: var(--bg-elev);
   border: 1px solid var(--border);
   color: var(--text);
@@ -252,7 +232,7 @@ onUnmounted(() => {
   overflow: hidden;
   white-space: nowrap;
   font-size: 14px;
-  padding-left: 5px;
+  padding: 4px 8px;
   border-radius: 3px;
   box-sizing: border-box;
 
@@ -262,9 +242,9 @@ onUnmounted(() => {
   }
 }
 
-.formLabel {
-  text-align: left;
-  font-size: 14px;
+.chooseDirDiv:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .copyOnlyHint {
@@ -279,8 +259,9 @@ onUnmounted(() => {
 
 .pathNotExistHint {
   font-size: 12px;
-  color: var(--error, #f56c6c);
-  margin-top: 4px;
+  color: var(--danger-text);
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
   line-height: 1.4;
 }
 </style>

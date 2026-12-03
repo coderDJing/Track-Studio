@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 import { settingDialogContextKey, type SettingDialogContext } from './context'
+import { usePreviewCacheUsage } from './usePreviewCacheUsage'
 import { useNeteaseSettings } from './useNeteaseSettings'
 import IcloudLibrarySettings from './IcloudLibrarySettings.vue'
 import { useAcoustIdKey } from './useAcoustIdKey'
@@ -27,13 +28,15 @@ const {
   showNeteaseLibraryIconModel,
   neteaseCacheOptions,
   neteaseCacheModel,
-  neteaseCacheUsage,
+  neteaseCacheError,
+  neteaseClearing,
   neteaseCacheUsageText,
   handleNeteaseCacheLimitChange,
   clearNeteasePreviewCache
 } = useNeteaseSettings(runtime, setSetting)
 
 const {
+  acoustIdKeyDraft,
   acoustIdKeyValidating,
   acoustIdKeyErrorText,
   acoustIdHasAppKey,
@@ -44,11 +47,16 @@ const acoustIdStepsOpen = ref(false)
 
 const { chooseDirectory } = useDjStorageDirs(runtime, setSetting)
 
-const qqCacheSize = ref(0)
-const readQqCache = async () => {
-  qqCacheSize.value = await window.electron.ipcRenderer.invoke('qqmusic:cache-usage')
-}
-onMounted(readQqCache)
+const {
+  bytes: qqCacheSize,
+  errorKey: qqCacheError,
+  clearing: qqClearing,
+  refresh: readQqCache,
+  clear: clearQqCache
+} = usePreviewCacheUsage(
+  () => window.electron.ipcRenderer.invoke('qqmusic:cache-usage'),
+  () => window.electron.ipcRenderer.invoke('qqmusic:clear-cache')
+)
 const qqCacheLimit = computed({
   get: () => runtime.setting.qqMusicPreviewCacheMiB ?? 32,
   set: (value: number) => {
@@ -57,10 +65,6 @@ const qqCacheLimit = computed({
 })
 async function changeQqCache() {
   await setSetting('qqMusicCache')
-  await readQqCache()
-}
-async function clearQqCache() {
-  await window.electron.ipcRenderer.invoke('qqmusic:clear-cache')
   await readQqCache()
 }
 const qqRemovePref = computed({
@@ -124,14 +128,22 @@ const enableExplorerContextMenuModel = computed<boolean>({
           @change="changeQqCache"
         />
         <template #details
-          ><div class="settings-hint">
+          ><div v-if="qqCacheSize !== null" class="settings-hint">
             {{
               t('netease.settings.cacheUsage', {
                 size: (qqCacheSize / 1048576).toFixed(1) + ' MiB'
               })
             }}
           </div>
-          <button type="button" class="settings-inline-button" @click="clearQqCache">
+          <div v-if="qqCacheError" class="settings-error-text" role="alert">
+            {{ t(qqCacheError) }}
+          </div>
+          <button
+            type="button"
+            class="settings-inline-button"
+            :disabled="qqClearing"
+            @click="clearQqCache"
+          >
             {{ t('netease.settings.clearCache') }}
           </button></template
         >
@@ -187,14 +199,18 @@ const enableExplorerContextMenuModel = computed<boolean>({
         <template #details>
           <div class="settings-hint">
             {{ t('netease.settings.cacheHint') }}
-            <template v-if="neteaseCacheUsage">
+            <template v-if="neteaseCacheUsageText">
               {{ t('netease.settings.cacheUsage', { size: neteaseCacheUsageText }) }}
             </template>
+          </div>
+          <div v-if="neteaseCacheError" class="settings-error-text" role="alert">
+            {{ t(neteaseCacheError) }}
           </div>
           <div class="settings-button-row">
             <button
               type="button"
               class="settings-inline-button"
+              :disabled="neteaseClearing"
               @click="clearNeteasePreviewCache()"
             >
               {{ t('netease.settings.clearCache') }}
@@ -217,7 +233,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.metadataRecognition">
-      <SettingRow id="acoustIdUserKey" stacked>
+      <SettingRow id="acoustIdUserKey" control-id="setting-acoustid-key" stacked>
         <div class="settings-hint settings-hint--first">
           {{ t('metadata.acoustidSettingSummary') }}
         </div>
@@ -244,7 +260,10 @@ const enableExplorerContextMenuModel = computed<boolean>({
         </template>
         <div class="settings-acoustid-row">
           <input
-            v-model="runtime.setting.acoustIdUserKey"
+            id="setting-acoustid-key"
+            v-model="acoustIdKeyDraft"
+            :aria-describedby="acoustIdKeyErrorText ? 'setting-acoustid-key-error' : undefined"
+            @input="acoustIdKeyErrorText = ''"
             class="settings-text-input"
             :class="{ 'settings-text-input--invalid': acoustIdKeyErrorText }"
             :placeholder="t('metadata.acoustidSettingPlaceholder')"
@@ -255,7 +274,12 @@ const enableExplorerContextMenuModel = computed<boolean>({
         <div v-if="acoustIdKeyValidating" class="settings-hint">
           {{ t('metadata.acoustidKeyValidating') }}
         </div>
-        <div v-else-if="acoustIdKeyErrorText" class="settings-error-text">
+        <div
+          v-else-if="acoustIdKeyErrorText"
+          id="setting-acoustid-key-error"
+          class="settings-error-text"
+          role="alert"
+        >
           {{ acoustIdKeyErrorText }}
         </div>
         <div v-if="!acoustIdHasAppKey" class="settings-hint">

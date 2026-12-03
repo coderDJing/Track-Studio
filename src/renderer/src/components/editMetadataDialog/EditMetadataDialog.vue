@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { onMounted, useTemplateRef } from 'vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
@@ -17,9 +20,19 @@ const props = defineProps<{
   cancelCallback: () => void
 }>()
 
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
+onMounted(() => shell.value?.focus({ preventScroll: true }))
+
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const {
+  formId,
+  numberFields,
+  numberErrors,
+  invalidNumber,
+  showNumberErrors,
+  canSave,
   loading,
   loadError,
   submitting,
@@ -35,7 +48,6 @@ const {
   isRemoveDisabled,
   showRestoreButton,
   isRestoreDisabled,
-  flashArea,
   musicBrainzDialogOpening,
   metadataDetail,
   onFileNameInput,
@@ -56,9 +68,21 @@ const {
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="`${formId}-title`"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="runDialogShortcut($event, onCancel)"
+    >
       <div class="top-block">
-        <div class="dialog-title dialog-header">{{ t('metadata.dialogTitle') }}</div>
+        <div :id="`${formId}-title`" class="dialog-title dialog-header">
+          {{ t('metadata.dialogTitle') }}
+        </div>
         <div class="body">
           <OverlayScrollbarsComponent
             :options="{
@@ -78,22 +102,24 @@ const {
           >
             <div class="content">
               <div class="section">
-                <div class="section-title">{{ t('metadata.fileName') }}</div>
+                <label class="section-title" :for="`${formId}-fileName`">{{
+                  t('metadata.fileName')
+                }}</label>
                 <div class="filename-row">
                   <div class="filename-input-wrapper">
                     <input
+                      ref="fileNameInput"
+                      :id="`${formId}-fileName`"
                       v-model="fileName"
-                      class="myInput flashing-border"
-                      :class="{
-                        myInputRedBorder: fileNameError,
-                        'is-flashing-error': flashArea === 'fileName'
-                      }"
-                      :disabled="submitting"
+                      :aria-invalid="!!fileNameError"
+                      :aria-describedby="fileNameError ? `${formId}-fileName-error` : undefined"
+                      class="myInput"
+                      :disabled="!canSave"
                       @input="onFileNameInput"
-                      @keydown.enter.prevent="onConfirm"
+                      @keydown.enter.stop="runDialogShortcut($event, onConfirm)"
                     />
-                    <div v-if="fileNameError" class="myInputHint">
-                      <div>{{ fileNameError }}</div>
+                    <div v-if="fileNameError" :id="`${formId}-fileName-error`" class="myInputHint">
+                      {{ fileNameError }}
                     </div>
                   </div>
                   <span class="filename-extension">{{ fileExtension }}</span>
@@ -101,104 +127,144 @@ const {
               </div>
 
               <div class="path-row">
-                <label>{{ t('metadata.filePath') }}</label>
+                <span>{{ t('metadata.filePath') }}</span>
                 <bubbleBoxTrigger tag="div" class="path-value" :title="currentFilePath">
-                  {{ currentFilePath }}
+                  <span class="path-text">{{ currentFilePath }}</span>
                 </bubbleBoxTrigger>
               </div>
 
               <div v-if="loading" class="loading">{{ t('metadata.loading') }}</div>
               <div v-else-if="loadError" class="error-block">
                 <span>{{ loadError }}</span>
-                <div class="button text-button" @click="loadMetadata">{{ t('common.retry') }}</div>
+                <button
+                  type="button"
+                  class="button text-button"
+                  @keydown.enter.stop="runDialogShortcut($event, loadMetadata)"
+                  @click="loadMetadata"
+                >
+                  {{ t('common.retry') }}
+                </button>
               </div>
               <div v-else class="form-body">
                 <div class="section">
                   <div class="section-title">{{ t('metadata.musicbrainzTitle') }}</div>
                   <div class="musicbrainz-launch-row">
                     <div class="musicbrainz-hint">{{ t('metadata.musicbrainzHint') }}</div>
-                    <div
+                    <button
+                      type="button"
                       class="button"
-                      :class="{
-                        disabled:
-                          loading || submitting || musicBrainzDialogOpening || !metadataDetail
-                      }"
-                      @click="
+                      :disabled="loading || submitting || !metadataDetail"
+                      :aria-disabled="
                         loading || submitting || musicBrainzDialogOpening || !metadataDetail
-                          ? null
-                          : onOpenMusicBrainzDialog()
                       "
+                      @keydown.enter.stop="runDialogShortcut($event, onOpenMusicBrainzDialog)"
+                      @click="onOpenMusicBrainzDialog"
                     >
                       {{ t('metadata.musicbrainzOpenDialog') }}
-                    </div>
+                    </button>
                   </div>
                 </div>
 
                 <div class="section">
                   <div class="section-title">{{ t('metadata.basicInfo') }}</div>
                   <div class="form-grid">
-                    <label>{{ t('metadata.title') }}</label>
-                    <input v-model="form.title" :disabled="submitting" />
+                    <label :for="`${formId}-title`">{{ t('metadata.title') }}</label>
+                    <input :id="`${formId}-title`" v-model="form.title" :disabled="submitting" />
 
-                    <label>{{ t('metadata.artist') }}</label>
-                    <input v-model="form.artist" :disabled="submitting" />
+                    <label :for="`${formId}-artist`">{{ t('metadata.artist') }}</label>
+                    <input :id="`${formId}-artist`" v-model="form.artist" :disabled="submitting" />
 
-                    <label>{{ t('metadata.genre') }}</label>
-                    <input v-model="form.genre" :disabled="submitting" />
+                    <label :for="`${formId}-genre`">{{ t('metadata.genre') }}</label>
+                    <input :id="`${formId}-genre`" v-model="form.genre" :disabled="submitting" />
 
-                    <label>{{ t('metadata.year') }}</label>
-                    <input v-model="form.year" :disabled="submitting" />
+                    <label :for="`${formId}-year`">{{ t('metadata.year') }}</label>
+                    <input :id="`${formId}-year`" v-model="form.year" :disabled="submitting" />
                   </div>
                 </div>
 
                 <div class="section">
                   <div class="section-title">{{ t('metadata.albumInfo') }}</div>
                   <div class="form-grid">
-                    <label>{{ t('metadata.album') }}</label>
-                    <input v-model="form.album" :disabled="submitting" />
+                    <label :for="`${formId}-album`">{{ t('metadata.album') }}</label>
+                    <input :id="`${formId}-album`" v-model="form.album" :disabled="submitting" />
 
-                    <label>{{ t('metadata.albumArtist') }}</label>
-                    <input v-model="form.albumArtist" :disabled="submitting" />
+                    <label :for="`${formId}-albumArtist`">{{ t('metadata.albumArtist') }}</label>
+                    <input
+                      :id="`${formId}-albumArtist`"
+                      v-model="form.albumArtist"
+                      :disabled="submitting"
+                    />
 
-                    <label>{{ t('metadata.trackNo') }}</label>
-                    <input v-model="form.trackNo" :disabled="submitting" />
-
-                    <label>{{ t('metadata.trackTotal') }}</label>
-                    <input v-model="form.trackTotal" :disabled="submitting" />
-
-                    <label>{{ t('metadata.discNo') }}</label>
-                    <input v-model="form.discNo" :disabled="submitting" />
-
-                    <label>{{ t('metadata.discTotal') }}</label>
-                    <input v-model="form.discTotal" :disabled="submitting" />
+                    <template v-for="field in numberFields" :key="field">
+                      <label :for="`${formId}-${field}`">{{ t(`metadata.${field}`) }}</label>
+                      <div>
+                        <input
+                          :id="`${formId}-${field}`"
+                          v-model="form[field]"
+                          inputmode="numeric"
+                          :disabled="submitting"
+                          :aria-invalid="showNumberErrors && invalidNumber(field)"
+                          :aria-describedby="
+                            showNumberErrors && invalidNumber(field)
+                              ? `${formId}-${field}-error`
+                              : undefined
+                          "
+                        />
+                        <div
+                          v-if="showNumberErrors && invalidNumber(field)"
+                          :id="`${formId}-${field}-error`"
+                          class="myInputHint"
+                        >
+                          {{ t(numberErrors[field]) }}
+                        </div>
+                      </div>
+                    </template>
                   </div>
                 </div>
 
                 <div class="section">
                   <div class="section-title">{{ t('metadata.peopleInfo') }}</div>
                   <div class="form-grid">
-                    <label>{{ t('metadata.composer') }}</label>
-                    <input v-model="form.composer" :disabled="submitting" />
+                    <label :for="`${formId}-composer`">{{ t('metadata.composer') }}</label>
+                    <input
+                      :id="`${formId}-composer`"
+                      v-model="form.composer"
+                      :disabled="submitting"
+                    />
 
-                    <label>{{ t('metadata.lyricist') }}</label>
-                    <input v-model="form.lyricist" :disabled="submitting" />
+                    <label :for="`${formId}-lyricist`">{{ t('metadata.lyricist') }}</label>
+                    <input
+                      :id="`${formId}-lyricist`"
+                      v-model="form.lyricist"
+                      :disabled="submitting"
+                    />
 
-                    <label>{{ t('metadata.label') }}</label>
-                    <input v-model="form.label" :disabled="submitting" />
+                    <label :for="`${formId}-label`">{{ t('metadata.label') }}</label>
+                    <input :id="`${formId}-label`" v-model="form.label" :disabled="submitting" />
 
-                    <label>{{ t('metadata.isrc') }}</label>
-                    <input v-model="form.isrc" :disabled="submitting" />
+                    <label :for="`${formId}-isrc`">{{ t('metadata.isrc') }}</label>
+                    <input :id="`${formId}-isrc`" v-model="form.isrc" :disabled="submitting" />
                   </div>
                 </div>
 
                 <div class="section">
                   <div class="section-title">{{ t('metadata.otherInfo') }}</div>
                   <div class="form-grid">
-                    <label>{{ t('metadata.comment') }}</label>
-                    <textarea v-model="form.comment" rows="2" :disabled="submitting"></textarea>
+                    <label :for="`${formId}-comment`">{{ t('metadata.comment') }}</label>
+                    <textarea
+                      :id="`${formId}-comment`"
+                      v-model="form.comment"
+                      rows="2"
+                      :disabled="submitting"
+                    ></textarea>
 
-                    <label>{{ t('metadata.lyrics') }}</label>
-                    <textarea v-model="form.lyrics" rows="4" :disabled="submitting"></textarea>
+                    <label :for="`${formId}-lyrics`">{{ t('metadata.lyrics') }}</label>
+                    <textarea
+                      :id="`${formId}-lyrics`"
+                      v-model="form.lyrics"
+                      rows="4"
+                      :disabled="submitting"
+                    ></textarea>
                   </div>
                 </div>
 
@@ -206,32 +272,38 @@ const {
                   <div class="section-title">{{ t('metadata.cover') }}</div>
                   <div class="cover-row">
                     <div class="cover-preview">
-                      <img v-if="coverDataUrl" :src="coverDataUrl" alt="cover" />
+                      <img v-if="coverDataUrl" :src="coverDataUrl" :alt="t('metadata.cover')" />
                       <div v-else class="cover-placeholder">{{ t('metadata.noCover') }}</div>
                     </div>
                     <div class="cover-actions">
-                      <div
+                      <button
+                        type="button"
                         class="button"
-                        :class="{ disabled: submitting || isWavFile }"
-                        @click="submitting || isWavFile ? null : onFileButtonClick()"
+                        :disabled="submitting || isWavFile"
+                        @keydown.enter.stop="runDialogShortcut($event, onFileButtonClick)"
+                        @click="onFileButtonClick"
                       >
                         {{ t('metadata.chooseCover') }}
-                      </div>
-                      <div
+                      </button>
+                      <button
+                        type="button"
                         class="button"
-                        :class="{ disabled: isRemoveDisabled || isWavFile }"
-                        @click="isRemoveDisabled || isWavFile ? null : onRemoveCover()"
+                        :disabled="isRemoveDisabled || isWavFile"
+                        @keydown.enter.stop="runDialogShortcut($event, onRemoveCover)"
+                        @click="onRemoveCover"
                       >
                         {{ t('metadata.removeCover') }}
-                      </div>
-                      <div
+                      </button>
+                      <button
                         v-if="showRestoreButton"
+                        type="button"
                         class="button"
-                        :class="{ disabled: isRestoreDisabled || isWavFile }"
-                        @click="isRestoreDisabled || isWavFile ? null : onRestoreCover()"
+                        :disabled="isRestoreDisabled || isWavFile"
+                        @keydown.enter.stop="runDialogShortcut($event, onRestoreCover)"
+                        @click="onRestoreCover"
                       >
                         {{ t('metadata.restoreCover') }}
-                      </div>
+                      </button>
                     </div>
                   </div>
                   <div class="cover-hint">
@@ -248,7 +320,7 @@ const {
 
       <DialogActionFooter
         :action-label="submitting ? t('metadata.saving') : t('common.save')"
-        :action-disabled="loading || submitting"
+        :action-disabled="!canSave"
         :cancel-disabled="submitting"
         @confirm="onConfirm"
         @cancel="onCancel"
@@ -323,6 +395,7 @@ const {
 
 .filename-input-wrapper {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -345,41 +418,10 @@ const {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
-.myInputRedBorder {
-  border: 1px solid #be1100;
-  box-shadow: 0 0 0 2px rgba(190, 17, 0, 0.2);
-}
-
 .myInputHint {
   margin-top: 4px;
-  div {
-    width: 100%;
-    min-height: 25px;
-    line-height: 25px;
-    background-color: #5a1d1d;
-    border: 1px solid #be1100;
-    color: #ffffff;
-    font-size: 12px;
-    padding: 0 8px;
-    border-radius: 4px;
-    box-sizing: border-box;
-  }
-}
-
-.is-flashing-error {
-  animation: flash-error 0.5s linear infinite;
-}
-
-@keyframes flash-error {
-  0%,
-  100% {
-    box-shadow: 0 0 0 1px transparent;
-  }
-
-  33.33%,
-  66.66% {
-    box-shadow: inset 0 0 0 1px #be1100;
-  }
+  font-size: 12px;
+  color: var(--danger-text);
 }
 
 .path-value {
@@ -387,7 +429,14 @@ const {
   padding: 8px;
   border-radius: 4px;
   border: 1px solid var(--border);
-  word-break: break-all;
+}
+
+.path-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .loading {
@@ -398,12 +447,17 @@ const {
   display: flex;
   align-items: center;
   gap: 12px;
-  color: var(--accent);
+  color: var(--danger-text);
 }
 
 .error-block .text-button {
   padding: 0 12px;
   min-width: 80px;
+}
+
+.content .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .form-body {
@@ -425,7 +479,7 @@ const {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 120px 1fr;
+  grid-template-columns: min(120px, 32%) minmax(0, 1fr);
   gap: 8px 12px;
   align-items: center;
 }
@@ -454,21 +508,18 @@ const {
   }
 }
 
+.myInput[aria-invalid='true'],
+.form-grid input[aria-invalid='true'] {
+  border-color: var(--danger-text);
+
+  &:focus {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-text) 25%, transparent);
+  }
+}
+
 .form-grid textarea {
   resize: vertical;
   min-height: 60px;
-}
-
-.filename-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.filename-extension {
-  font-size: 14px;
-  color: var(--text-secondary, #888);
-  min-width: 60px;
 }
 
 .cover-row {
@@ -492,7 +543,7 @@ const {
 .cover-preview img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .cover-placeholder {
@@ -513,17 +564,12 @@ const {
 
 .error-text {
   margin-top: 8px;
-  color: var(--accent);
+  color: var(--danger-text);
   font-size: 13px;
 }
 
 .hidden-input {
   display: none;
-}
-
-.button.disabled {
-  opacity: 0.6;
-  pointer-events: none;
 }
 
 .cover-hint {

@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
+import {
+  isCurrentRendererWindowsPathPlatform,
+  normalizeFilePathForComparison
+} from '@shared/filePathComparison'
+import bubbleBox from './bubbleBox.vue'
 import MetadataVersionReview from './MetadataVersionReview.vue'
 import type { ISongInfo } from 'src/types/globals'
 import { t } from '@renderer/utils/translate'
@@ -39,6 +44,19 @@ function finishItem(action: 'keep' | 'skip' | 'write', song?: ISongInfo) {
     else summary.searchApplied++
   }
   cursor.value++
+}
+
+const hoveredFile = shallowRef<{ anchor: HTMLElement; path: string } | null>(null)
+function showFilePath(event: MouseEvent, item: IMetadataAutoFillItemResult) {
+  const caseInsensitive = isCurrentRendererWindowsPathPlatform()
+  if (
+    event.currentTarget instanceof HTMLElement &&
+    item.displayName &&
+    normalizeFilePathForComparison(item.displayName, caseInsensitive) !==
+      normalizeFilePathForComparison(item.filePath, caseInsensitive)
+  ) {
+    hoveredFile.value = { anchor: event.currentTarget, path: item.filePath }
+  }
 }
 
 type SummaryChip = {
@@ -102,10 +120,9 @@ const durationText = computed(() => {
   if (ms < 1000) return `${ms}ms`
   const seconds = ms / 1000
   if (seconds < 10) return `${Math.round(seconds * 10) / 10}s`
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  const minutes = Math.floor(seconds / 60)
-  const rest = Math.round(seconds % 60)
-  return `${minutes}m ${rest}s`
+  const rounded = Math.round(seconds)
+  if (rounded < 60) return `${rounded}s`
+  return `${Math.floor(rounded / 60)}m ${rounded % 60}s`
 })
 
 const hasItems = computed(() => {
@@ -268,7 +285,13 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
                 class="item"
               >
                 <div class="item-main">
-                  <div class="name">{{ item.displayName || item.filePath }}</div>
+                  <div
+                    class="name selectable"
+                    @mouseenter="showFilePath($event, item)"
+                    @mouseleave="hoveredFile = null"
+                  >
+                    {{ item.displayName || item.filePath }}
+                  </div>
                   <div class="tags">
                     <span class="tag" :class="statusClassMap[item.status]">
                       {{ statusLabel(item.status) }}
@@ -297,6 +320,11 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
           </div>
         </div>
       </div>
+      <bubbleBox
+        v-if="!current && hoveredFile"
+        :dom="hoveredFile.anchor"
+        :title="hoveredFile.path"
+      />
       <div v-if="!current" class="dialog-footer">
         <button class="button" @click="close">{{ t('common.close') }}</button>
       </div>
@@ -357,9 +385,6 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
 }
 .section[open] .chips {
   margin-top: 10px;
-}
-.tag-pending {
-  color: var(--warning-text);
 }
 .stats {
   display: flex;
@@ -511,13 +536,16 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
   white-space: nowrap;
   flex-shrink: 0;
 }
+.tag-pending {
+  color: var(--warning-text);
+}
 .tag-good {
   border-color: var(--accent);
   color: var(--accent);
 }
 .tag-warn {
-  border-color: #d13438;
-  color: #d13438;
+  border-color: var(--danger-text);
+  color: var(--danger-text);
 }
 .tag-neutral {
   border-color: var(--border);
@@ -586,6 +614,23 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
   .item-result {
     border-left: none;
     border-top: 1px solid var(--border);
+  }
+}
+
+@media (max-height: 620px), (max-width: 760px) {
+  .auto-summary-body {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .list-container,
+  .list-wrapper {
+    flex: none;
+  }
+  .list-wrapper {
+    overflow: visible;
+  }
+  .review-banner {
+    flex-wrap: wrap;
   }
 }
 </style>

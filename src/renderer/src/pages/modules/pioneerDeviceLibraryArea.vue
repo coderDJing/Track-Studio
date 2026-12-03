@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
+import PlaylistCollapseButton from '@renderer/components/PlaylistCollapseButton.vue'
 import { usePioneerUsbPlaylistDrop } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaylistDrop'
 import { isSeratoV4SourcePath } from '@shared/externalLibrary'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import pioneerDeviceLibraryItem from '@renderer/components/pioneerDeviceLibraryItem.vue'
-import bubbleBox from '@renderer/components/bubbleBox.vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import confirm from '@renderer/components/confirmDialog'
 import openRekordboxDesktopCreateNodeDialog from '@renderer/components/rekordboxDesktopCreateNodeDialog'
@@ -56,9 +57,13 @@ import {
 } from '@renderer/composables/useSearchFocus'
 
 const runtime = useRuntimeStore()
-const collapseButtonRef = useTemplateRef<HTMLDivElement>('collapseButtonRef')
 const playlistSearch = ref('')
 const playlistSearchInputRef = useTemplateRef<HTMLInputElement>('playlistSearchInputRef')
+const clearPlaylistSearch = () => {
+  playlistSearch.value = ''
+  playlistSearchInputRef.value?.focus()
+}
+
 useSearchFocusTarget({
   getInput: () => playlistSearchInputRef.value,
   scope: SEARCH_FOCUS_WINDOW_SCOPE,
@@ -864,30 +869,7 @@ watch(
   <div class="content" @contextmenu.stop.prevent="contextmenuEvent($event)">
     <div class="unselectable libraryTitle">
       <span class="libraryTitleText">{{ title }}</span>
-      <div style="display: flex; justify-content: center; align-items: center">
-        <div
-          ref="collapseButtonRef"
-          class="collapseButton"
-          :class="{ disabledAction: dialogWriting }"
-          @click="collapseAllHandleClick()"
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            xmlns="http://www.w3.org/2000/svg"
-            fill="currentColor"
-          >
-            <path d="M9 9H4v1h5V9z" />
-            <path
-              fill-rule="evenodd"
-              clip-rule="evenodd"
-              d="M5 3l1-1h7l1 1v7l-1 1h-2v2l-1 1H3l-1-1V6l1-1h2V3zm1 2h4l1 1v4h2V3H6v2zm4 1H3v7h7V6z"
-            />
-          </svg>
-        </div>
-        <bubbleBox :dom="collapseButtonRef || undefined" :title="t('playlist.collapsibleFolder')" />
-      </div>
+      <PlaylistCollapseButton :disabled="dialogWriting" @collapse="collapseAllHandleClick" />
     </div>
 
     <div class="librarySearchWrapper">
@@ -900,29 +882,11 @@ watch(
             :placeholder="t('playlist.searchPlaylists')"
             :disabled="dialogWriting"
           />
-          <div
-            v-show="String(playlistSearch || '').length"
-            class="clearBtn"
-            :class="{ clearBtnDisabled: dialogWriting }"
-            @click="!dialogWriting && (playlistSearch = '')"
-          >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 12 12"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              shape-rendering="geometricPrecision"
-            >
-              <path
-                d="M3 3 L9 9 M9 3 L3 9"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                vector-effect="non-scaling-stroke"
-              />
-            </svg>
-          </div>
+          <PlaylistSearchClearButton
+            v-if="playlistSearch"
+            :disabled="dialogWriting"
+            @clear="clearPlaylistSearch"
+          />
         </div>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { statIfPresent } from '../fileStat'
 import { app, ipcMain } from 'electron'
 import { mainFilePathKey, uniqueMainFilePaths } from '../filePathComparison'
 import path = require('path')
@@ -692,15 +693,10 @@ export function registerLibraryMaintenanceHandlers() {
       return { scanData: [], songListUUID: RECYCLE_BIN_UUID }
     }
     const recycleRoot = getRecycleBinRootAbs()
-    const recycleRootExists = recycleRoot ? await fs.pathExists(recycleRoot) : false
+    const recycleRootExists = recycleRoot ? Boolean(await statIfPresent(recycleRoot)) : false
     if (recycleRootExists && recycleRoot) {
       const audioExts = normalizeAudioExtensions(store.settingConfig?.audioExt || [])
-      let entries: fs.Dirent[] = []
-      try {
-        entries = await fs.readdir(recycleRoot, { withFileTypes: true })
-      } catch {
-        entries = []
-      }
+      const entries = await fs.readdir(recycleRoot, { withFileTypes: true })
       for (const entry of entries) {
         if (!entry.isFile()) continue
         const ext = path.extname(entry.name).toLowerCase()
@@ -708,8 +704,9 @@ export function registerLibraryMaintenanceHandlers() {
         const absPath = path.join(recycleRoot, entry.name)
         const rel = toLibraryRelativePath(absPath)
         if (!rel || recordMap.has(mainFilePathKey(rel))) continue
-        const stat = await fs.stat(absPath).catch(() => null)
-        const deletedAtMs = stat && Number.isFinite(stat.mtimeMs) ? stat.mtimeMs : Date.now()
+        const stat = await statIfPresent(absPath)
+        if (!stat) continue
+        const deletedAtMs = stat.mtimeMs
         const newRecord = {
           filePath: rel,
           deletedAtMs,
@@ -726,7 +723,8 @@ export function registerLibraryMaintenanceHandlers() {
     const missingRecords: string[] = []
     for (const record of records) {
       const absPath = resolveRecycleBinRecordAbsPath(record.filePath)
-      if (!absPath || !(await fs.pathExists(absPath))) {
+      if (!absPath) continue
+      if (!(await statIfPresent(absPath))) {
         missingRecords.push(record.filePath)
       } else {
         existing.push({ record, absPath })

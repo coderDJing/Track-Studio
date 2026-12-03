@@ -2,13 +2,7 @@
 // 由 store / cloudSyncSyncDialog / cloudSyncSummaryDialog / App.vue 等复用
 
 export type CloudSyncPhase =
-  | 'checking'
-  | 'diffing'
-  | 'analyzing'
-  | 'pulling'
-  | 'committing'
-  | 'finalizing'
-  | 'idle'
+  'checking' | 'diffing' | 'analyzing' | 'pulling' | 'committing' | 'finalizing' | 'idle'
 
 export type CloudSyncState = 'syncing' | 'success' | 'failed' | 'cancelled'
 
@@ -29,6 +23,7 @@ export type CloudSyncProgressPayload = {
 }
 
 export type CloudSyncSummary = {
+  curatedArtistSkippedUnsupported?: boolean
   addedToServerCount?: number
   pulledToClientCount?: number
   curatedArtistClientInitialCount?: number

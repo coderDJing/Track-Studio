@@ -140,68 +140,35 @@ export async function getCollectionHashForSync(mode?: FingerprintMode): Promise<
   })
 }
 
-function getDir(mode?: FingerprintMode): string {
-  const root = store.databaseDir || store.settingConfig?.databaseUrl || ''
-  if (!root) return ''
-  const base = path.join(root, 'songFingerprint')
-  const sub = mode === 'file' ? 'file' : 'pcm'
-  return path.join(base, sub)
+async function legacyDirectoryNames(dir: string): Promise<string[]> {
+  return fs.readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
 }
 
-async function listVersionFiles(dir: string): Promise<string[]> {
-  const names = await fs.readdir(dir).catch(() => [])
-  return names.filter((n) => n.startsWith(DATA_PREFIX) && n.endsWith('.json'))
-}
-
-async function selectLatestFile(dir: string, candidates: string[]): Promise<string | null> {
-  if (candidates.length === 0) return null
-  // 优先按文件名（时间戳前缀）排序，降序；相同则按 mtime 降序
-  const withStats = await Promise.all(
-    candidates.map(async (name) => {
-      const full = path.join(dir, name)
-      let mtime = 0
-      try {
-        const st = await fs.stat(full)
-        mtime = st.mtimeMs || 0
-      } catch {
-        mtime = 0
-      }
-      return { name, mtime }
-    })
-  )
-  withStats.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : b.mtime - a.mtime))
-  return withStats[0]?.name || null
-}
-
-function toStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value.filter((item) => typeof item === 'string').map((item) => String(item))
-}
-
-async function readJsonArrayIfExists(filePath: string): Promise<string[]> {
-  try {
-    if (await fs.pathExists(filePath)) {
-      const json = await fs.readJSON(filePath)
-      return toStringArray(json)
-    }
-  } catch {}
-  return []
-}
-
-async function loadLegacyRootList(baseDir: string): Promise<string[]> {
-  const collected: string[] = []
-  const v1 = await readJsonArrayIfExists(path.join(baseDir, 'songFingerprint.json'))
-  const v2 = await readJsonArrayIfExists(path.join(baseDir, 'songFingerprintV2.json'))
-  collected.push(...v1, ...v2)
-  const candidates = await listVersionFiles(baseDir)
-  if (candidates.length > 0) {
-    const latest = await selectLatestFile(baseDir, candidates)
-    if (latest) {
-      const json = await readJsonArrayIfExists(path.join(baseDir, latest))
-      collected.push(...json)
-    }
+async function readLatestSnapshot(dir: string, names: string[], usePointer: boolean) {
+  const versions = names.filter((name) => name.startsWith(DATA_PREFIX) && name.endsWith('.json'))
+  if (usePointer && names.includes(META_FILE)) {
+    const target = (await fs.readFile(path.join(dir, META_FILE), 'utf8')).trim()
+    if (versions.includes(target)) return readFingerprintFile(path.join(dir, target))
+    if (!versions.length) throw new Error(`找不到指纹快照：${path.join(dir, target)}`)
   }
-  return normalizeList(collected)
+  const latest = versions.sort().pop()
+  return latest ? readFingerprintFile(path.join(dir, latest)) : []
+}
+
+async function readLegacyFingerprints(base: string, mode: FingerprintMode) {
+  const dir = path.join(base, mode)
+  const names = await legacyDirectoryNames(dir)
+  const list = await readLatestSnapshot(dir, names, true)
+  if (mode === 'file') return list
+  const rootNames = await legacyDirectoryNames(base)
+  const lists = [list, await readLatestSnapshot(base, rootNames, false)]
+  for (const name of ['songFingerprint.json', 'songFingerprintV2.json']) {
+    if (rootNames.includes(name)) lists.push(await readFingerprintFile(path.join(base, name)))
+  }
+  return normalizeList(lists.flat())
 }
 
 function readListFromDb(db: SqliteDatabase, mode: FingerprintMode): string[] {
@@ -223,86 +190,30 @@ function writeListToDb(db: SqliteDatabase, mode: FingerprintMode, list: string[]
   run(list)
 }
 
-async function loadListFromFiles(mode?: FingerprintMode): Promise<string[]> {
-  const dir = getDir(mode)
-  if (!dir) return []
-  try {
-    if (!(await fs.pathExists(dir))) return []
-  } catch {
-    return []
-  }
-  const metaPath = path.join(dir, META_FILE)
-  try {
-    if (await fs.pathExists(metaPath)) {
-      const fileName = String(await fs.readFile(metaPath, 'utf8')).trim()
-      const target = path.join(dir, fileName)
-      if (await fs.pathExists(target)) {
-        const json = await fs.readJSON(target)
-        if (Array.isArray(json)) return json
-      }
-    }
-  } catch {}
-  const candidates = await listVersionFiles(dir)
-  const latest = await selectLatestFile(dir, candidates)
-  if (latest) {
-    try {
-      const json = await fs.readJSON(path.join(dir, latest))
-      if (Array.isArray(json)) return json
-    } catch {}
-  }
-  return []
-}
-
-async function migrateLegacyIfNeeded(
-  db: SqliteDatabase,
-  mode: FingerprintMode,
-  fallbackList?: string[]
-): Promise<void> {
+async function migrateLegacyIfNeeded(db: SqliteDatabase, mode: FingerprintMode): Promise<void> {
   const key = getMigrationKey(mode)
-  const migrated = getMetaValue(db, key)
-  if (migrated === '1') return
-  const existing = readListFromDb(db, mode)
-  if (existing.length > 0) {
+  if (getMetaValue(db, key) === '1') return
+  const root = store.databaseDir || store.settingConfig?.databaseUrl
+  if (!root) throw new Error('指纹资料库路径不可用。')
+  const legacy = await readLegacyFingerprints(path.join(root, 'songFingerprint'), mode)
+  db.transaction(() => {
+    if (getMetaValue(db, key) === '1') return
+    const insert = db.prepare('INSERT OR IGNORE INTO fingerprints (mode, hash) VALUES (?, ?)')
+    for (const hash of legacy) insert.run(mode, hash)
+    if (legacy.length) markCollectionHashDirty(db, mode)
     setMetaValue(db, key, '1')
-    return
-  }
-  let legacy = await loadListFromFiles(mode)
-  if (fallbackList && fallbackList.length > 0) {
-    legacy = normalizeList([...legacy, ...fallbackList])
-  }
-  if (legacy.length > 0) {
-    writeListToDb(db, mode, normalizeList(legacy))
-  }
-  setMetaValue(db, key, '1')
+  })()
 }
 
 export async function healAndPrepare(): Promise<void> {
-  const root = store.databaseDir || store.settingConfig?.databaseUrl || ''
+  const root = store.databaseDir || store.settingConfig?.databaseUrl
   if (!root) return
-  const base = path.join(root, 'songFingerprint')
-  let legacyRootList: string[] = []
-  try {
-    if (await fs.pathExists(base)) {
-      legacyRootList = await loadLegacyRootList(base)
-    }
-  } catch {}
-
   const db = getLibraryDb()
-  if (!db) {
-    log.error('[fingerprint] sqlite not available, skip migration')
-    return
-  }
-  try {
-    await migrateLegacyIfNeeded(db, 'pcm', legacyRootList)
-    await migrateLegacyIfNeeded(db, 'file')
-  } catch (error) {
-    log.error('[fingerprint] sqlite migration failed', error)
-  }
-  try {
-    if (await fs.pathExists(base)) {
-      await fs.remove(base)
-    }
-  } catch {}
+  if (!db) throw new Error('指纹数据库未打开，无法迁移。')
+  await migrateLegacyIfNeeded(db, 'pcm')
+  await migrateLegacyIfNeeded(db, 'file')
+  const base = path.join(root, 'songFingerprint')
+  if (await fs.pathExists(base)) await fs.remove(base)
 }
 
 export async function loadList(mode?: FingerprintMode): Promise<string[]> {
@@ -326,18 +237,12 @@ export async function saveList(list: string[], mode?: FingerprintMode): Promise<
   return enqueue(async () => {
     const normalized = normalizeList(list)
     const db = getLibraryDb()
-    if (!db) {
-      log.error('[fingerprint] sqlite not available, save skipped')
-      return
-    }
-    try {
+    if (!db) throw new Error('指纹数据库未打开，无法保存。')
+    db.transaction(() => {
       writeListToDb(db, resolvedMode, normalized)
       setMetaValue(db, getMigrationKey(resolvedMode), '1')
       markCollectionHashDirty(db, resolvedMode)
-      return
-    } catch (error) {
-      log.error('[fingerprint] sqlite save failed', error)
-    }
+    })()
   })
 }
 
@@ -347,8 +252,8 @@ export async function replaceFingerprintList(
 ): Promise<string[]> {
   return withFingerprintListMutation(async () => {
     const next = normalizeList(list)
-    store.songFingerprintList = next
     await saveList(next, mode)
+    store.songFingerprintList = next
     return next
   })
 }
@@ -357,13 +262,29 @@ export async function unionFingerprintList(
   extra: string[],
   mode?: FingerprintMode
 ): Promise<string[]> {
+  return (await unionFingerprintListWithStats(extra, mode)).fingerprints
+}
+
+export function unionFingerprintListWithStats(extra: string[], mode?: FingerprintMode) {
   return withFingerprintListMutation(async () => {
     const current = store.songFingerprintList || []
-    const next = normalizeList([...current, ...extra])
-    if (next.length === current.length) return current
-    store.songFingerprintList = next
-    await saveList(next, mode)
-    return next
+    const merged = new Set(current)
+    const totalBefore = merged.size
+    const incoming = new Set(extra.map(String))
+    for (const fingerprint of incoming) merged.add(fingerprint)
+    const addedCount = merged.size - totalBefore
+    if (addedCount || current.length !== merged.size) {
+      const next = Array.from(merged)
+      await saveList(next, mode)
+      store.songFingerprintList = next
+    }
+    return {
+      fingerprints: store.songFingerprintList,
+      totalBefore,
+      totalAfter: merged.size,
+      addedCount,
+      alreadyExistingCount: incoming.size - addedCount
+    }
   })
 }
 
@@ -371,15 +292,17 @@ export async function exportSnapshot(toFilePath: string, list: string[]): Promis
   await fs.outputJSON(toFilePath, normalizeList(list))
 }
 
-export async function importFromJsonFile(filePath: string): Promise<string[]> {
-  const json: unknown = await fs.readJSON(filePath)
-  if (Array.isArray(json)) {
-    return await unionFingerprintList(
-      toStringArray(json),
-      resolveMode(store.settingConfig?.fingerprintMode)
-    )
+export async function readFingerprintFile(filePath: string): Promise<string[]> {
+  const entries: unknown = await fs.readJSON(filePath)
+  if (!Array.isArray(entries) || !entries.every((item) => typeof item === 'string')) {
+    throw new SyntaxError('Invalid fingerprint file')
   }
-  return store.songFingerprintList || []
+  return entries
+}
+
+export async function importFromJsonFile(filePath: string): Promise<string[]> {
+  const entries = await readFingerprintFile(filePath)
+  return unionFingerprintList(entries, resolveMode(store.settingConfig?.fingerprintMode))
 }
 
 export default {
@@ -390,6 +313,7 @@ export default {
   importFromJsonFile,
   replaceFingerprintList,
   unionFingerprintList,
+  unionFingerprintListWithStats,
   getCollectionHashForSync,
   calculateCollectionHashForSet,
   withFingerprintListMutation

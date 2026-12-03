@@ -18,6 +18,8 @@ import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { v4 as uuidV4 } from 'uuid'
 import confirm from '@renderer/components/confirmDialog'
+import { handleNameInputKey } from '@renderer/utils/nameInputKey'
+import { libraryNodeNameError } from '@shared/libraryNodeName'
 import { t } from '@renderer/utils/translate'
 import emitter from '../../utils/mitt'
 import { DEFAULT_MIXTAPE_STEM_PROFILE } from '@shared/mixtapeStemProfiles'
@@ -104,19 +106,17 @@ const createFolderMenuKey = 'library.createFolder'
 const renameMenuKey = 'common.rename'
 const deleteMenuKey = 'common.delete'
 const deletePlaylistMenuKey = 'playlist.deletePlaylist'
-const myInputHandleInput = () => {
+const myInputHandleInput = (event: Event) => {
+  if (event instanceof InputEvent && event.isComposing) return
   const newName = operationInputValue.value
-  const invalidCharsRegex = /[<>:"/\\|?*\u0000-\u001F]/
+  const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
   let hintShouldShow = false
   let hintText = ''
 
   if (!fatherDirData) return // Keep existing null check
 
-  if (newName === '') {
-    hintText = t('library.nameRequired')
-    hintShouldShow = true
-  } else if (invalidCharsRegex.test(newName)) {
-    hintText = t('library.nameInvalidChars')
+  if (nameError) {
+    hintText = t(nameError)
     hintShouldShow = true
   } else {
     const exists = fatherDirData.children?.some((obj) => obj.dirName === newName)
@@ -130,8 +130,7 @@ const myInputHandleInput = () => {
   inputHintShow.value = hintShouldShow
 }
 
-const inputKeyDownEnter = (event: KeyboardEvent) => {
-  if (isSetDialog.value) event.stopPropagation()
+const inputKeyDownEnter = () => {
   // Rely on inputHintShow which is now correctly updated
   if (inputHintShow.value || operationInputValue.value === '') {
     if (!inputHintShow.value) {
@@ -143,8 +142,7 @@ const inputKeyDownEnter = (event: KeyboardEvent) => {
   myInput.value?.blur() // Proceed to blur if valid
 }
 
-const inputKeyDownEsc = (event: KeyboardEvent) => {
-  if (isSetDialog.value) event.stopPropagation()
+const inputKeyDownEsc = () => {
   operationInputValue.value = '' // Clear value on Esc
   inputHintShow.value = false // Hide hint
   inputBlurHandle() // Trigger blur logic (which handles cleanup if needed)
@@ -155,9 +153,11 @@ let disposed = false
 const inputBlurHandle = async () => {
   if (inputHintShow.value || operationInputValue.value == '') {
     if (dirData && dirData.dirName == '') {
-      if (fatherDirData && fatherDirData.children && fatherDirData.children[0]?.dirName == '') {
-        clearPendingMixtapeProjectMode(dirData?.uuid || '')
-        fatherDirData.children.shift()
+      const siblings = fatherDirData?.children
+      const index = siblings?.findIndex((item) => item.uuid === props.uuid) ?? -1
+      if (siblings && index >= 0) {
+        clearPendingMixtapeProjectMode(props.uuid)
+        siblings.splice(index, 1)
       }
     }
     operationInputValue.value = ''
@@ -362,6 +362,7 @@ const contextmenuEvent = async (event: MouseEvent) => {
         type: 'dir'
       })
     } else if (result.menuName == renameMenuKey) {
+      renameInputHintShow.value = false
       renameDivShow.value = true
       renameDivValue.value = dirData.dirName
       await nextTick()
@@ -494,19 +495,17 @@ const renameInputKeyDownEsc = () => {
   renameInputHintShow.value = false // Hide hint
   renameInputBlurHandle() // Trigger blur logic (which handles cleanup if needed)
 }
-const renameMyInputHandleInput = () => {
+const renameMyInputHandleInput = (event: Event) => {
+  if (event instanceof InputEvent && event.isComposing) return
   const newName = renameDivValue.value
-  const invalidCharsRegex = /[<>:"/\\|?*\u0000-\u001F]/
+  const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
   let hintShouldShow = false
   let hintText = ''
 
   if (!fatherDirData) return // Keep existing null check
 
-  if (newName === '') {
-    hintText = t('library.nameRequired')
-    hintShouldShow = true
-  } else if (invalidCharsRegex.test(newName)) {
-    hintText = t('library.nameInvalidChars')
+  if (nameError) {
+    hintText = t(nameError)
     hintShouldShow = true
   } else {
     // Check if the new name exists AND it's not the original name of this item
@@ -528,6 +527,7 @@ const handleDialogTriggerRename = async (targetUuid: unknown) => {
   try {
     if (targetUuid !== props.uuid) return
     if (!dirData?.dirName) return
+    renameInputHintShow.value = false
     renameDivShow.value = true
     renameDivValue.value = dirData.dirName
     await nextTick()
@@ -849,8 +849,7 @@ watch(
           class="myInput"
           :class="{ myInputRedBorder: inputHintShow }"
           @blur="inputBlurHandle"
-          @keydown.enter="inputKeyDownEnter"
-          @keydown.esc="inputKeyDownEsc"
+          @keydown="handleNameInputKey($event, inputKeyDownEnter, inputKeyDownEsc)"
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="myInputHandleInput"
@@ -866,8 +865,7 @@ watch(
           class="myInput"
           :class="{ myInputRedBorder: renameInputHintShow }"
           @blur="renameInputBlurHandle"
-          @keydown.enter="renameInputKeyDownEnter"
-          @keydown.esc="renameInputKeyDownEsc"
+          @keydown="handleNameInputKey($event, renameInputKeyDownEnter, renameInputKeyDownEsc)"
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="renameMyInputHandleInput"

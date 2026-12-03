@@ -1,4 +1,5 @@
 import { nextTick, onUnmounted, ref, useTemplateRef, type Ref } from 'vue'
+import { libraryNodeNameError } from '@shared/libraryNodeName'
 import { t } from '@renderer/utils/translate'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import {
@@ -42,17 +43,15 @@ export function useLibraryItemEditing({
     })
   }
 
-  const myInputHandleInput = () => {
+  const myInputHandleInput = (event: Event) => {
+    if (event instanceof InputEvent && event.isComposing) return
     const newName = operationInputValue.value
-    const invalidCharsRegex = /[<>:"/\\|?*\u0000-\u001F]/
+    const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
     let hintShouldShow = false
     let hintText = ''
 
-    if (newName === '') {
-      hintText = t('library.nameRequired')
-      hintShouldShow = true
-    } else if (invalidCharsRegex.test(newName)) {
-      hintText = t('library.nameInvalidChars')
+    if (nameError) {
+      hintText = t(nameError)
       hintShouldShow = true
     } else {
       const fatherDirData = getFatherDirData()
@@ -81,18 +80,19 @@ export function useLibraryItemEditing({
   const resetDraftNode = () => {
     const dirData = getDirData()
     const fatherDirData = getFatherDirData()
-    if (dirData?.dirName === '' && fatherDirData?.children?.[0]?.dirName === '') {
-      clearPendingMixtapeProjectMode(dirData?.uuid || '')
-      fatherDirData.children.shift()
+    const siblings = fatherDirData?.children
+    if (dirData?.dirName === '' && siblings) {
+      const index = siblings.findIndex((item) => item.uuid === props.uuid)
+      if (index >= 0) {
+        clearPendingMixtapeProjectMode(props.uuid)
+        siblings.splice(index, 1)
+      }
     }
     operationInputValue.value = ''
     inputHintShow.value = false
   }
 
-  const inputKeyDownEsc = () => {
-    resetDraftNode()
-    inputBlurHandle()
-  }
+  const inputKeyDownEsc = resetDraftNode
 
   const inputBlurHandle = async () => {
     const dirData = getDirData()
@@ -193,19 +193,17 @@ export function useLibraryItemEditing({
     renameInputBlurHandle()
   }
 
-  const renameMyInputHandleInput = () => {
+  const renameMyInputHandleInput = (event: Event) => {
+    if (event instanceof InputEvent && event.isComposing) return
     const fatherDirData = getFatherDirData()
     if (!fatherDirData) return
     const newName = renameDivValue.value
-    const invalidCharsRegex = /[<>:"/\\|?*\u0000-\u001F]/
+    const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
     let hintShouldShow = false
     let hintText = ''
 
-    if (newName === '') {
-      hintText = t('library.nameRequired')
-      hintShouldShow = true
-    } else if (invalidCharsRegex.test(newName)) {
-      hintText = t('library.nameInvalidChars')
+    if (nameError) {
+      hintText = t(nameError)
       hintShouldShow = true
     } else {
       const exists = fatherDirData.children?.some(
@@ -225,6 +223,7 @@ export function useLibraryItemEditing({
     if (props.libraryName === 'QqMusicLibrary' || props.libraryName === 'NeteaseLibrary') return
     const dirData = getDirData()
     if (!dirData?.dirName) return
+    renameInputHintShow.value = false
     renameDivShow.value = true
     renameDivValue.value = dirData.dirName
     await nextTick()

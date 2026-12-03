@@ -10,6 +10,7 @@ const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const preview = shallowRef<CommentTagPreview>()
 const choices = ref(new Map<string, string>())
+const editedTerms = new Set<string>()
 const rows = computed(() => countCommentTags(preview.value?.tracks ?? []))
 const mappings = computed(() =>
   [...choices.value]
@@ -34,7 +35,16 @@ async function scan() {
     const defaults = new Map<string, string>()
     for (const [term] of countCommentTags(result.tracks)) {
       const matching = result.tags.filter((tag) => tag.name.toLowerCase() === term.toLowerCase())
-      defaults.set(term, matching.length === 1 ? matching[0].id : matching.length ? 'skip' : 'new')
+      const previous = choices.value.get(term)
+      let choice = matching.length === 1 ? matching[0].id : matching.length ? 'skip' : 'new'
+      if (editedTerms.has(term) && previous !== undefined) {
+        if (previous === 'new') {
+          choice = matching.find((tag) => !tag.category && tag.name === term)?.id ?? 'new'
+        } else {
+          choice = result.tags.some((tag) => tag.id === previous) ? previous : 'skip'
+        }
+      }
+      defaults.set(term, choice)
     }
     choices.value = defaults
     preview.value = result
@@ -63,6 +73,7 @@ async function apply() {
   }
 }
 function select(term: string, e: Event) {
+  editedTerms.add(term)
   choices.value.set(term, (e.target as HTMLSelectElement).value)
 }
 onMounted(() => {
@@ -94,7 +105,7 @@ onUnmounted(() => {
           {{ t('myTags.readingComments', { n: paths.length }) }}
         </p>
         <template v-else-if="preview">
-          <p v-if="!rows.length">{{ t('myTags.noCommentTags') }}</p>
+          <p v-if="!rows.length && !preview.unreadable.length">{{ t('myTags.noCommentTags') }}</p>
           <div v-for="[term, count] in rows" :key="term" class="mapping">
             <label :for="'comment-term-' + term"
               >#{{ term }} <small>{{ t('myTags.trackCount', { n: count }) }}</small></label
@@ -128,10 +139,17 @@ onUnmounted(() => {
         <button class="button" :disabled="saving" @click="emit('close')">
           {{ t('common.close') }}
         </button>
-        <button v-if="error" class="button" @click="scan">{{ t('myTags.rescan') }}</button>
+        <button
+          v-if="done === undefined && (error || preview?.unreadable.length)"
+          class="button"
+          :disabled="saving"
+          @click="scan"
+        >
+          {{ t('myTags.rescan') }}
+        </button>
         <button
           v-if="rows.length && done === undefined"
-          class="button"
+          class="button button--primary"
           :disabled="!mappings.length || saving"
           @click="apply"
         >
@@ -168,7 +186,7 @@ main {
 }
 .mapping {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   padding: 5px 0;
@@ -190,7 +208,9 @@ select {
   border-radius: 4px;
 }
 footer {
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 16px;
@@ -202,7 +222,14 @@ summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+@media (max-width: 440px) {
+  .mapping {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
 [role='alert'] {
+  overflow-wrap: anywhere;
   color: var(--danger-text);
 }
 </style>

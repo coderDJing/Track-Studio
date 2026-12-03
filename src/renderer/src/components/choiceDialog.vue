@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '../utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
+useConfirmDialogPresence()
 const uuid = uuidV4()
 const emit = defineEmits<{ select: [key: string] }>()
 const props = defineProps<{
@@ -31,9 +36,16 @@ const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const select = (key: string) => closeWithAnimation(() => emit('select', key))
 
 onMounted(() => {
+  shell.value?.focus({ preventScroll: true })
   for (const [key, shortcut] of shortcuts) {
     hotkeys(shortcut, uuid, (event) => {
-      if (!actions.value.some((option) => option.key === key) || event.repeat) return
+      if (
+        !actions.value.some((option) => option.key === key) ||
+        event.repeat ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return
       event.preventDefault()
       select(key)
     })
@@ -48,6 +60,9 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner choice-dialog"
+      ref="shell"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"

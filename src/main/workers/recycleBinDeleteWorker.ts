@@ -1,3 +1,4 @@
+import { scanRecycleBinDirectory } from '../services/scanRecycleBinDirectory'
 import { parentPort } from 'node:worker_threads'
 import fs = require('fs-extra')
 import path = require('node:path')
@@ -33,34 +34,6 @@ type WorkerRequest =
   | { id: number; type: 'scan'; rootPath: string }
   | { id: number; type: 'delete'; databaseDir: string; entries: DeleteEntry[] }
   | { id: number; type: 'remove-directories'; directories: string[] }
-
-const scanDirectory = async (rootPath: string) => {
-  const filePaths: string[] = []
-  const directories: string[] = []
-  const rootStat = await fs.stat(rootPath).catch(() => null)
-  if (!rootStat?.isDirectory()) return { rootExists: false, filePaths, directories }
-  const pending = [rootPath]
-  while (pending.length > 0) {
-    const current = pending.pop()
-    if (!current) continue
-    let entries: fs.Dirent[] = []
-    try {
-      entries = await fs.readdir(current, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      const entryPath = path.join(current, entry.name)
-      if (entry.isDirectory()) {
-        pending.push(entryPath)
-        directories.push(entryPath)
-      } else if (entry.isFile()) {
-        filePaths.push(entryPath)
-      }
-    }
-  }
-  return { rootExists: true, filePaths, directories }
-}
 
 const deleteEntries = async (databaseDir: string, entries: DeleteEntry[]) => {
   store.databaseDir = databaseDir
@@ -139,7 +112,10 @@ const clearTrackCaches = async (listRoot: string, filePath: string, databaseDir:
 parentPort?.on('message', async (payload: WorkerRequest) => {
   try {
     if (payload.type === 'scan') {
-      parentPort?.postMessage({ id: payload.id, result: await scanDirectory(payload.rootPath) })
+      parentPort?.postMessage({
+        id: payload.id,
+        result: await scanRecycleBinDirectory(payload.rootPath)
+      })
       return
     }
     if (payload.type === 'remove-directories') {

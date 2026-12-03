@@ -561,9 +561,16 @@ interface IBatchRenameTrackInput {
 }
 
 type IBatchRenamePreviewStatus =
-  'executable' | 'unchanged' | 'invalid_chars' | 'too_long' | 'source_missing' | 'invalid_name'
+  | 'executable'
+  | 'unchanged'
+  | 'invalid_chars'
+  | 'too_long'
+  | 'source_missing'
+  | 'metadata_unreadable'
+  | 'invalid_name'
 
 interface IBatchRenamePreviewItem {
+  requiresRenameId?: string
   id: string
   order: number
   songListUUID?: string
@@ -580,6 +587,7 @@ interface IBatchRenamePreviewResult {
 }
 
 type IBatchRenameExecutionStatus =
+  | 'library_update_incomplete'
   | 'success'
   | 'hand_skipped'
   | 'unchanged'
@@ -587,6 +595,7 @@ type IBatchRenameExecutionStatus =
   | 'too_long'
   | 'invalid_name'
   | 'source_missing'
+  | 'metadata_unreadable'
   | 'file_in_use'
   | 'permission_denied'
   | 'target_exists'
@@ -598,6 +607,7 @@ interface IBatchRenameExecutionRequestItem extends IBatchRenamePreviewItem {
 }
 
 interface IBatchRenameExecutionResultItem {
+  recoveryFilePath?: string
   id: string
   order: number
   filePath: string

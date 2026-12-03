@@ -9,7 +9,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplat
 import { useFixedVirtualList } from '@renderer/components/customFileSelector/useFixedVirtualList'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '@renderer/utils/utils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
@@ -30,7 +30,7 @@ const props = defineProps<{
   playlistName: string
 }>()
 const emit = defineEmits<{ close: []; locate: [rowKey: string] }>()
-const runtime = useRuntimeStore()
+const runtime = useConfirmDialogPresence()
 const scope = 'setAutoOrderDialog'
 const undoKey = JSON.stringify([runtime.libraryTree.uuid, props.playlistUuid])
 const undo = shallowRef(undoByPlaylist.get(undoKey))
@@ -309,14 +309,12 @@ function keepTabWithinDialog(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  runtime.confirmShow = true
   utils.setHotkeysScpoe(scope)
   panel.value?.focus()
   void loadPreview()
 })
 
 onUnmounted(() => {
-  runtime.confirmShow = false
   utils.delHotkeysScope(scope)
 })
 </script>

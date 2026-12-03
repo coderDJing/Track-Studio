@@ -325,7 +325,8 @@ export const useUserGuide = (options?: { surface?: 'main' | 'mixtape' }) => {
     requestCurrentModeGuide(runtime.mainWindowBrowseMode)
   }
 
-  const handleImportFinished = (_event: unknown, songListUUID: unknown) => {
+  const handleImportFinished = (_event: unknown, songListUUID: unknown, summary?: unknown) => {
+    if (summary && typeof summary === 'object' && 'error' in summary) return
     const uuid = typeof songListUUID === 'string' ? songListUUID : ''
     if (!uuid || !isFilterLibrarySongList(uuid)) return
     void requestStep('filterCurated')

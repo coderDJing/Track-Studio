@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/renderer/src/components/settingDialog/CuratedLibrarySyncSettings.spec.ts
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRenderer, defineComponent, h, reactive, ref } from 'vue'
+import { createRenderer, defineComponent, reactive, ref } from 'vue'
 import CuratedLibrarySyncSettings from './CuratedLibrarySyncSettings.vue'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -20,24 +20,6 @@ vi.mock('@renderer/composables/useCuratedLibrarySyncStatus', () => ({
     status: ref({ running: false, phase: 'idle', terminalStatus: 'idle' })
   })
 }))
-// Reproduce singleCheckbox's change-before-watcher-update event order.
-vi.mock('@renderer/components/singleCheckbox.vue', () => ({
-  default: defineComponent({
-    props: { modelValue: Boolean },
-    emits: ['change', 'update:modelValue'],
-    setup(props, { emit }) {
-      return () =>
-        h('checkbox', {
-          onChange: () => {
-            const value = !props.modelValue
-            emit('change', value)
-            emit('update:modelValue', value)
-          }
-        })
-    }
-  })
-}))
-
 type HostNode = {
   type: string
   props: Record<string, unknown>
@@ -67,7 +49,7 @@ const renderer = createRenderer<HostNode, HostNode>({
   }
 })
 const findCheckbox = (root: HostNode): HostNode | undefined => {
-  if (root.type === 'checkbox') return root
+  if (root.type === 'input' && root.props.type === 'checkbox') return root
   for (const child of root.children) {
     const match = findCheckbox(child)
     if (match) return match
@@ -100,7 +82,7 @@ describe('curated library sync checkbox persistence', () => {
     const checkbox = findCheckbox(root)
     const change = checkbox?.props.onChange
     if (typeof change !== 'function') throw new Error('Checkbox change handler missing')
-    change()
+    change({ currentTarget: { checked: !previous } })
     expect(mocks.invoke).toHaveBeenCalledWith('setSetting', {
       curatedLibrarySyncEnabled: !previous
     })

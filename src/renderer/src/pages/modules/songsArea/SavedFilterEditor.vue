@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch
+} from 'vue'
 import hotkeys from 'hotkeys-js'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import SavedFilterScopePicker from './SavedFilterScopePicker.vue'
@@ -15,7 +24,7 @@ import {
   type ColumnFilterPayload
 } from '@renderer/utils/songColumnFilterEdit'
 import type { ISongsAreaColumn } from 'src/types/globals'
-import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
@@ -43,6 +52,7 @@ const emit = defineEmits<{
   apply: [name: string]
 }>()
 const dialog = useTemplateRef<HTMLElement>('dialog')
+const { keepTabInDialog } = useDialogFocus(dialog)
 const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
 const scopePicker = useTemplateRef<InstanceType<typeof SavedFilterScopePicker>>('scopePicker')
 const name = ref(props.entryName ?? '')
@@ -122,15 +132,38 @@ function toggleCondition(key: string) {
   expanded.value = column && expanded.value?.key !== key ? { ...column } : undefined
 }
 
-function changeCondition(key: string, payload?: ColumnFilterPayload) {
+function changeCondition(key: string, payload: ColumnFilterPayload) {
   emit(
     'filterChange',
-    props.columns.map((column) => {
-      if (column.key !== key) return column
-      return payload ? applyColumnFilter(column, payload) : clearColumnFilter(column)
-    })
+    props.columns.map((column) =>
+      column.key === key ? applyColumnFilter(column, payload) : column
+    )
   )
-  if (!payload) expanded.value = undefined
+}
+
+async function removeCondition(key: string) {
+  const index = rows.value.findIndex((row) => row.key === key)
+  expanded.value = undefined
+  emit(
+    'filterChange',
+    props.columns.map((column) => (column.key === key ? clearColumnFilter(column) : column))
+  )
+  await nextTick()
+  const buttons = dialog.value?.querySelectorAll<HTMLButtonElement>(
+    '.saved-filter-editor__condition'
+  )
+  const next =
+    buttons?.[index] ??
+    buttons?.[index - 1] ??
+    dialog.value?.querySelector<HTMLElement>('.saved-filter-editor__add [role="combobox"]')
+  next?.focus()
+}
+
+function cancelOnEscape(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  close(false)
 }
 
 function focusFirstField() {
@@ -175,7 +208,8 @@ watch(
       role="dialog"
       aria-modal="true"
       :aria-label="dialogTitle"
-      @keydown.esc.prevent.stop="close(false)"
+      @keydown.esc="cancelOnEscape"
+      @keydown.tab.capture="keepTabInDialog"
     >
       <div v-dialog-drag="'.dialog-title'" class="inner">
         <div class="dialog-title dialog-header">{{ dialogTitle }}</div>
@@ -240,7 +274,7 @@ watch(
                   v-if="conditions.some((item) => item.key === condition.key)"
                   type="button"
                   class="button button--compact saved-filter-editor__remove"
-                  @click="changeCondition(condition.key)"
+                  @click="removeCondition(condition.key)"
                 >
                   {{ t('savedFilters.removeCondition') }}
                 </button>
@@ -259,19 +293,17 @@ watch(
           </div>
         </div>
         <div class="dialog-footer">
-          <bubbleBoxTrigger
-            tag="button"
+          <p v-if="saveHint" class="saved-filter-editor__save-hint" role="status">{{ saveHint }}</p>
+          <button type="button" class="button" @click="close(false)">
+            {{ t('common.cancel') }}
+          </button>
+          <button
             type="button"
-            class="button"
-            :title="saveHint"
+            class="button button--primary"
             :disabled="!!saveHint"
-            wrapper-tag="span"
             @click="close(true)"
           >
             {{ t(creating ? 'savedFilters.save' : 'savedFilters.apply') }}
-          </bubbleBoxTrigger>
-          <button type="button" class="button" @click="close(false)">
-            {{ t('common.cancel') }}
           </button>
         </div>
       </div>
@@ -301,6 +333,13 @@ watch(
   :deep(.base-select) {
     box-sizing: border-box;
   }
+}
+.saved-filter-editor__save-hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-weak);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .saved-filter-editor__name {
   box-sizing: border-box;

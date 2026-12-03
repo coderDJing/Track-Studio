@@ -1,10 +1,16 @@
 // Run: pnpm exec vitest run src/main/netease/cache.spec.ts
 import os from 'node:os'
 import path from 'node:path'
-import { Readable } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import fs from 'fs-extra'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { teeStreamToFile } from './cache'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as paths from './paths'
+import {
+  clearPreviewCache,
+  getPreviewCacheUsage,
+  teeStreamToFile,
+  teeToPreviewCache
+} from './cache'
 
 /**
  * 试听缓存的落盘时序。
@@ -21,6 +27,21 @@ describe('netease preview cache tee', () => {
 
   afterEach(async () => {
     await fs.remove(dir)
+  })
+
+  it('distinguishes an absent cache from a directory read failure', async () => {
+    const cacheDir = path.join(dir, 'cache')
+    const location = vi.spyOn(paths, 'getNeteasePreviewCacheDir').mockReturnValue(cacheDir)
+    try {
+      expect(await getPreviewCacheUsage()).toEqual({ count: 0, bytes: 0 })
+      expect(await clearPreviewCache()).toEqual({ removed: 0, freedBytes: 0 })
+      await fs.writeFile(cacheDir, 'not a directory')
+      await expect(getPreviewCacheUsage()).rejects.toMatchObject({ code: 'ENOTDIR' })
+      await expect(clearPreviewCache()).rejects.toMatchObject({ code: 'ENOTDIR' })
+      expect(await fs.readFile(cacheDir, 'utf8')).toBe('not a directory')
+    } finally {
+      location.mockRestore()
+    }
   })
 
   const consume = async (stream: Readable): Promise<Buffer> => {
@@ -41,6 +62,32 @@ describe('netease preview cache tee', () => {
     }
     throw new Error('teeStreamToFile did not settle in time')
   }
+
+  it('clears a pending write without interrupting playback or deleting a later cache for the same song', async () => {
+    const location = vi.spyOn(paths, 'getNeteasePreviewCacheDir').mockReturnValue(dir)
+    const original = new PassThrough()
+    try {
+      const playback = consume(
+        teeToPreviewCache('42', 'standard', 'audio/mpeg', original, 6) as Readable
+      )
+      original.write('old')
+      await clearPreviewCache()
+      expect(await fs.readdir(dir)).toEqual([])
+
+      const later = Readable.from([Buffer.from('latest')])
+      expect(
+        await consume(teeToPreviewCache('42', 'standard', 'audio/mpeg', later, 6) as Readable)
+      ).toEqual(Buffer.from('latest'))
+      original.end('end')
+      expect(await playback).toEqual(Buffer.from('oldend'))
+      const finalPath = path.join(dir, '42.standard.mp3')
+      await vi.waitFor(async () => expect(await fs.readFile(finalPath, 'utf8')).toBe('latest'))
+      expect(await fs.readdir(dir)).toEqual(['42.standard.mp3'])
+    } finally {
+      original.destroy()
+      location.mockRestore()
+    }
+  })
 
   it('字节数到齐时落盘，并清掉 .part', async () => {
     const finalPath = path.join(dir, '42.lossless.flac')

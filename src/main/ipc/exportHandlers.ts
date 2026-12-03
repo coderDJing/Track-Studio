@@ -254,8 +254,12 @@ export function registerExportHandlers() {
 
   ipcMain.handle('importSongFingerprint', async (_e, filePath: string) => {
     assertLibraryMergeMutationAllowed()
-    const merged = await importFromJsonFile(filePath)
-    return merged
+    try {
+      return await importFromJsonFile(filePath)
+    } catch (error) {
+      if (error instanceof SyntaxError) return 'error'
+      throw error
+    }
   })
 
   ipcMain.handle(

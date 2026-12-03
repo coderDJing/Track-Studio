@@ -12,6 +12,47 @@ import type {
 
 type RuntimeStore = ReturnType<typeof import('@renderer/stores/runtime').useRuntimeStore>
 
+function quotaCount(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return
+  const count = Number(value)
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined
+}
+
+function quotaSummary(details: Record<string, unknown>) {
+  const count = (value: unknown) => quotaCount(value) ?? '—'
+  switch (details.phase) {
+    case 'check':
+      return t('cloudSync.errors.limit.summary.check', {
+        client: count(details.clientCount),
+        server: count(details.serverCount)
+      })
+    case 'analyze_diff':
+      return t('cloudSync.errors.limit.summary.analyze', { final: count(details.finalTotal) })
+    case 'bidirectional_diff':
+      return t('cloudSync.errors.limit.summary.bidirectional', {
+        current: count(details.currentServerCount),
+        add: count(details.requestedAddCount),
+        allowed: count(details.allowedAddCount)
+      })
+    default: {
+      const batch = details.phase === 'batch_add'
+      const current = quotaCount(
+        batch ? details.currentCount : (details.currentServerCount ?? details.currentCount)
+      )
+      const add = quotaCount(
+        batch ? details.uniqueNewCount : (details.requestedAddCount ?? details.uniqueNewCount)
+      )
+      const allowed = quotaCount(details.allowedAddCount)
+      if (current == null && add == null && allowed == null) return ''
+      return t('cloudSync.errors.limit.summary.batchAdd', {
+        current: current ?? '—',
+        add: add ?? '—',
+        allowed: allowed ?? '—'
+      })
+    }
+  }
+}
+
 /**
  * 主窗口云同步相关的 IPC 事件处理（状态/进度/汇总/通知/错误）。
  * 从 App.vue 抽出，依赖通过参数注入，保持原有职责与行为不变。
@@ -107,49 +148,20 @@ export function useCloudSyncEvents(options: { runtime: RuntimeStore; activeDialo
       }
       if (code === 'FINGERPRINT_LIMIT_EXCEEDED') {
         const details = err?.error?.details || {}
-        const limitNum = Number(details?.limit)
-        const baseMsg = t('cloudSync.errors.limit.willExceedHint')
-        const phase = String(details?.phase || '')
-        let summaryLine = ''
-        if (phase === 'check') {
-          summaryLine = t('cloudSync.errors.limit.summary.check', {
-            limit: Number.isFinite(limitNum) ? limitNum : '-',
-            client: Number(details?.clientCount) || '-',
-            server: Number(details?.serverCount) || '-'
-          })
-        } else if (phase === 'bidirectional_diff') {
-          summaryLine = t('cloudSync.errors.limit.summary.bidirectional', {
-            limit: Number.isFinite(limitNum) ? limitNum : '-',
-            current: Number(details?.currentServerCount) || '-',
-            add: Number(details?.requestedAddCount) || '-',
-            allowed: Number(details?.allowedAddCount) || '-'
-          })
-        } else if (phase === 'analyze_diff') {
-          summaryLine = t('cloudSync.errors.limit.summary.analyze', {
-            limit: Number.isFinite(limitNum) ? limitNum : '-',
-            final: Number(details?.finalTotal) || '-'
-          })
-        } else if (phase === 'batch_add') {
-          summaryLine = t('cloudSync.errors.limit.summary.batchAdd', {
-            limit: Number.isFinite(limitNum) ? limitNum : '-',
-            current: Number(details?.currentCount) || '-',
-            add: Number(details?.uniqueNewCount) || '-',
-            allowed: Number(details?.allowedAddCount) || '-'
-          })
-        } else {
-          summaryLine = t('cloudSync.errors.limit.summary.batchAdd', {
-            limit: Number.isFinite(limitNum) ? limitNum : '-',
-            current: Number(details?.currentServerCount || details?.currentCount) || '-',
-            add: Number(details?.requestedAddCount || details?.uniqueNewCount) || '-',
-            allowed: Number(details?.allowedAddCount) || '-'
-          })
-        }
+        const limit = quotaCount(details.limit)
         const lines = [
-          baseMsg,
-          summaryLine || t('cloudSync.errors.limit.willExceedHint'),
+          limit == null
+            ? t('cloudSync.errors.limit.willExceedHint')
+            : t('cloudSync.errors.limitExceededOnCheck', { limit }),
+          quotaSummary(details),
           t('cloudSync.errors.limit.contactToIncreaseLimit', { email: CONTACT_EMAIL })
-        ]
-        await confirm({ title: t('common.error'), content: lines, confirmShow: false })
+        ].filter(Boolean)
+        await confirm({
+          title: t('common.error'),
+          content: lines,
+          confirmShow: false,
+          canCopyText: true
+        })
         return
       }
       const logMsg = t(err?.message || 'error')

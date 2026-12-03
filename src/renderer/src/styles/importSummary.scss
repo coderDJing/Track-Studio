@@ -1,0 +1,90 @@
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text);
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.section-title {
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+.section-body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+@container (max-width: 400px) {
+  .chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.chip {
+  text-align: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+.chip .num {
+  font-size: 18px;
+  color: var(--text);
+  font-weight: 700;
+  line-height: 1;
+}
+.chip .cap {
+  font-size: 11px;
+  color: var(--text-weak);
+  margin-top: 4px;
+}
+.chip.danger .num {
+  color: var(--danger-text);
+}
+.chip.success .num {
+  color: var(--success-text);
+}
+.count-pair {
+  display: inline-flex;
+  align-items: center;
+  line-height: 14px;
+  height: 14px;
+  color: var(--text);
+}
+.count-pair > .count-text {
+  display: inline-flex;
+  align-items: center;
+  line-height: 14px;
+  height: 14px;
+  color: var(--text);
+}
+.arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 0 6px;
+  line-height: 14px;
+  vertical-align: middle;
+}
+.arrow svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}

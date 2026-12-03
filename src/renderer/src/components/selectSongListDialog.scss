@@ -28,6 +28,9 @@
 }
 
 .titleActionButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text);
   width: 20px;
   height: 20px;
@@ -257,21 +260,6 @@
       align-items: center;
       flex-shrink: 0;
     }
-
-    .collapseButton {
-      color: var(--text);
-      width: 20px;
-      height: 20px;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-
-      border-radius: 5px;
-
-      &:hover {
-        background-color: var(--hover);
-      }
-    }
   }
 }
 .dialog-body {
@@ -335,19 +323,10 @@
   padding-right: 24px; // 为清空按钮预留空间
 }
 
-.clearBtn {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-weak);
-  cursor: pointer;
-  z-index: 1;
+.createNowBtn:focus-visible,
+.titleActionButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .createNowBtn {

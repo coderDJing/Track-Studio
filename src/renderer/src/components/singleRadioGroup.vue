@@ -112,6 +112,10 @@ const currentModel = computed<string>({
 .radio input[type='radio']:checked + .dot {
   border-color: var(--accent);
 }
+.radio input:focus-visible + .dot {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .radio:hover .dot {
   border-color: var(--accent);
 }

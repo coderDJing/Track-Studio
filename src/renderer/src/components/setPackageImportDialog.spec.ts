@@ -5,7 +5,9 @@ import type { SetPackagePickResult } from '@shared/setPackage'
 import SetPackageImportDialog from './setPackageImportDialog.vue'
 
 vi.mock('hotkeys-js', () => ({ default: vi.fn() }))
-vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => ({ confirmShow: false }) }))
+vi.mock('@renderer/stores/runtime', () => ({
+  useRuntimeStore: () => ({ openConfirmDialogCount: 0 })
+}))
 vi.mock('@renderer/utils/utils', () => ({
   default: { setHotkeysScpoe: vi.fn(), delHotkeysScope: vi.fn() }
 }))

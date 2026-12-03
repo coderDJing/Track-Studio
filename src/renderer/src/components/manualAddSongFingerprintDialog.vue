@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import DialogActionFooter from './DialogActionFooter.vue'
-import { ref, computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { computed, ref, onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
 import utils from '../utils/utils'
@@ -9,77 +10,57 @@ import { t, tLabel } from '@renderer/utils/translate'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 const uuid = uuidV4()
-const runtime = useRuntimeStore()
 const emits = defineEmits(['cancel'])
 
-const flashArea = ref('') // 控制动画是否正在播放
-
-// 模拟闪烁三次的逻辑（使用 setTimeout）
-const flashBorder = (flashAreaName: string) => {
-  flashArea.value = flashAreaName
-  let count = 0
-  const interval = setInterval(() => {
-    count++
-    if (count >= 3) {
-      clearInterval(interval)
-      flashArea.value = '' // 动画结束，不再闪烁
-    }
-  }, 500) // 每次闪烁间隔 500 毫秒
-}
-
-const folderPathVal = ref<string[]>([]) //文件夹路径
-let clickChooseDirFlag = false
-const clickChooseDir = async () => {
-  if (clickChooseDirFlag) {
-    return
-  }
-  clickChooseDirFlag = true
-  const folderPath: string[] | null = await window.electron.ipcRenderer.invoke('select-folder')
-  clickChooseDirFlag = false
-  if (folderPath) {
-    folderPathVal.value = folderPath
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
+const chooseDirRef = useTemplateRef<HTMLButtonElement>('chooseDirRef')
+const runtime = useRuntimeStore()
+const directories = ref<string[]>([])
+const selectionLabel = computed(() =>
+  directories.value.length > 1
+    ? t('fingerprints.selectedFolders', { count: directories.value.length })
+    : directories.value[0] || t('library.clickToSelect')
+)
+const busy = ref(false)
+const errorText = ref('')
+const chooseDirectory = async () => {
+  if (busy.value) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    const result: string[] | null = await window.electron.ipcRenderer.invoke('select-folder')
+    if (result?.length) directories.value = result
+  } catch (error) {
+    errorText.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    busy.value = false
   }
 }
-
-const folderPathDisplay = computed(() => {
-  let newPaths = folderPathVal.value.map((path) => {
-    let parts = path.split(/[/\\]/)
-    return parts[parts.length - 1] ? parts[parts.length - 1] : parts[parts.length - 2]
-  })
-  let str = []
-  for (let item of newPaths) {
-    str.push('"' + item + '"')
-  }
-  return str.join(',')
-})
-const folderPathDisplayWithPlaceholder = computed(() => {
-  return folderPathDisplay.value || t('library.clickToSelect')
-})
-const folderPathTooltip = computed(() => {
-  return folderPathDisplay.value || t('library.clickToSelect')
-})
-const chooseDirRef = useTemplateRef<HTMLDivElement>('chooseDirRef')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const confirm = () => {
-  if (folderPathVal.value.length === 0) {
-    if (!flashArea.value) {
-      flashBorder('folderPathVal')
-    }
+const handleConfirm = () => {
+  if (busy.value || !directories.value.length) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    window.electron.ipcRenderer.send('addSongFingerprint', [...directories.value])
+    runtime.isProgressing = true
+  } catch (error) {
+    errorText.value = error instanceof Error ? error.message : String(error)
+    busy.value = false
     return
   }
-  runtime.isProgressing = true
-  window.electron.ipcRenderer.send(
-    'addSongFingerprint',
-    JSON.parse(JSON.stringify(folderPathVal.value))
-  )
-  cancel()
+  closeWithAnimation(() => emits('cancel'))
 }
 const cancel = () => {
+  if (busy.value) return
   closeWithAnimation(() => emits('cancel'))
 }
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
-    confirm()
+  shell.value?.focus({ preventScroll: true })
+  hotkeys('E,Enter', uuid, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
+    handleConfirm()
   })
   hotkeys('Esc', uuid, () => {
     cancel()
@@ -96,24 +77,42 @@ onUnmounted(() => {
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
       v-dialog-drag="'.dialog-title'"
-      style="width: 500px; height: 320px; display: flex; flex-direction: column"
+      style="width: 500px; display: flex; flex-direction: column"
       class="inner"
+      ref="shell"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      @keydown.tab.capture="keepTabInDialog"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ t('fingerprints.manualAdd') }}</span>
       </div>
       <div style="padding: 20px; font-size: 14px; flex: 1; overflow-y: auto">
         <div>{{ tLabel('fingerprints.scanLocation') }}</div>
         <div style="margin-top: 10px">
-          <div
+          <button
+            type="button"
             ref="chooseDirRef"
-            class="chooseDirDiv flashing-border"
-            :class="{ 'is-flashing': flashArea == 'folderPathVal' }"
-            @click="clickChooseDir()"
+            class="chooseDirDiv"
+            :aria-disabled="busy"
+            :aria-label="[t('fingerprints.scanLocation'), selectionLabel].join(' — ')"
+            @keydown.enter.stop
+            @click="chooseDirectory"
           >
-            {{ folderPathDisplayWithPlaceholder }}
-          </div>
-          <bubbleBox :dom="chooseDirRef || undefined" :title="folderPathTooltip" :max-width="320" />
+            {{ selectionLabel }}
+          </button>
+          <bubbleBox
+            v-if="directories.length === 1"
+            :dom="chooseDirRef || undefined"
+            :title="directories[0]"
+            :max-width="320"
+          />
+          <ul v-if="directories.length > 1" class="selected-folders">
+            <li v-for="path in directories" :key="path">{{ path }}</li>
+          </ul>
+          <p v-if="errorText" role="alert" class="file-error">{{ errorText }}</p>
         </div>
         <div style="margin-top: 20px; font-size: 12px; color: var(--text-secondary)">
           {{ t('fingerprints.analysisHint') }}
@@ -121,32 +120,21 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         :action-label="t('fingerprints.addAction')"
-        @confirm="confirm"
+        :action-disabled="busy || !directories.length"
+        :action-disabled-hint="!directories.length ? t('library.clickToSelect') : ''"
+        :cancel-disabled="busy"
+        @confirm="handleConfirm"
         @cancel="cancel"
       />
     </div>
   </div>
 </template>
-<style lang="scss" scoped>
-.chooseDirDiv {
-  width: 100%;
-  height: 25px;
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  color: var(--text);
-  text-overflow: ellipsis;
-  overflow: hidden;
-  word-break: break-all;
-  white-space: nowrap;
-  max-width: 100%;
-  font-size: 14px;
-  padding-left: 5px;
-  border-radius: 3px;
-  box-sizing: border-box;
-  line-height: 25px;
-  &:hover {
-    background-color: var(--hover);
-    border-color: var(--accent);
-  }
+<style lang="scss" scoped src="../styles/fingerprintFileDialog.scss"></style>
+<style scoped>
+.selected-folders {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 </style>

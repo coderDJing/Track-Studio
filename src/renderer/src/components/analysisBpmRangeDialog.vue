@@ -1,14 +1,9 @@
 <script setup lang="ts">
-import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import hotkeys from 'hotkeys-js'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
+import { computed, ref } from 'vue'
+import ConfirmDialog from './confirmDialog.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
-import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
 import { buildAnalysisBpmRangeOptions } from '@renderer/utils/analysisBpmRangeUi'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import {
   normalizeAnalysisBpmRangeId,
   type AnalysisBpmRangePresetId
@@ -21,97 +16,47 @@ const props = defineProps<{
   cancelCallback?: () => void
 }>()
 
-const runtime = useRuntimeStore()
-const uuid = uuidV4()
 const selectedRangeId = ref<AnalysisBpmRangePresetId>(
   normalizeAnalysisBpmRangeId(props.initialRangeId)
 )
-const options = computed(() => buildAnalysisBpmRangeOptions(selectedRangeId.value))
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
-
-const confirm = () => {
-  closeWithAnimation(() => props.confirmCallback?.(selectedRangeId.value))
-}
-
-const cancel = () => {
-  closeWithAnimation(() => props.cancelCallback?.())
-}
-
-onMounted(() => {
-  runtime.confirmShow = true
-  hotkeys('E,Enter', uuid, confirm)
-  hotkeys('Esc', uuid, cancel)
-  utils.setHotkeysScpoe(uuid)
-})
-
-onUnmounted(() => {
-  runtime.confirmShow = false
-  utils.delHotkeysScope(uuid)
-})
+const options = computed(() => buildAnalysisBpmRangeOptions(props.initialRangeId))
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner analysis-bpm-range-dialog">
-      <div class="dialog-title dialog-header">
-        <span>{{ t('settings.analysisBpmRange.dialogTitle') }}</span>
-      </div>
-
-      <div class="analysis-bpm-range-dialog__content">
-        <div class="analysis-bpm-range-dialog__summary">
-          {{ t('settings.analysisBpmRange.dialogSummary', { count: props.count }) }}
-        </div>
-        <div class="analysis-bpm-range-dialog__field">
-          <span>{{ t('settings.analysisBpmRange.label') }}</span>
-          <BaseSelect v-model="selectedRangeId" :options="options" :width="180" :max-height="280" />
-        </div>
-        <div class="analysis-bpm-range-dialog__hint">
-          {{ t('settings.analysisBpmRange.dialogHint') }}
-        </div>
-      </div>
-
-      <DialogActionFooter
-        :action-label="t('settings.analysisBpmRange.start')"
-        @confirm="confirm"
-        @cancel="cancel"
+  <ConfirmDialog
+    :title="t('settings.analysisBpmRange.dialogTitle')"
+    :content="[t('settings.analysisBpmRange.dialogSummary', { count })]"
+    :confirm-text="t('settings.analysisBpmRange.start')"
+    :inner-width="430"
+    @confirm="confirmCallback?.(selectedRangeId)"
+    @cancel="cancelCallback?.()"
+  >
+    <div class="range-field">
+      <span>{{ t('settings.analysisBpmRange.label') }}</span>
+      <BaseSelect
+        v-model="selectedRangeId"
+        :options="options"
+        :aria-label="t('settings.analysisBpmRange.label')"
+        width="min(180px, 100%)"
+        :max-height="280"
       />
     </div>
-  </div>
+    <p class="range-hint">{{ t('settings.analysisBpmRange.dialogHint') }}</p>
+  </ConfirmDialog>
 </template>
 
-<style scoped lang="scss">
-.analysis-bpm-range-dialog {
-  width: 430px;
-  height: auto;
-  min-height: 260px;
+<style scoped>
+.range-field {
   display: flex;
-  flex-direction: column;
-}
-
-.analysis-bpm-range-dialog__content {
-  flex: 1;
-  padding: 24px 28px 18px;
-  color: var(--text);
-}
-
-.analysis-bpm-range-dialog__summary {
-  margin-bottom: 22px;
-  text-align: center;
-  line-height: 1.6;
-}
-
-.analysis-bpm-range-dialog__field {
-  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   align-items: center;
-  justify-content: center;
-  gap: 18px;
+  margin-top: 12px;
 }
 
-.analysis-bpm-range-dialog__hint {
-  margin-top: 20px;
-  color: var(--text-secondary, #8c8c8c);
+.range-hint {
+  margin: 8px 0 0;
+  color: var(--text-weak);
   font-size: 12px;
-  line-height: 1.6;
-  text-align: center;
 }
 </style>

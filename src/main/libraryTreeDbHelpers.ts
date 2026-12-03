@@ -30,7 +30,7 @@ export type LegacyLibraryNode = LibraryNodeRow & {
   fullPath: string
 }
 
-const NODE_UUID_MARKER_FILE = '.frkb.uuid'
+export const NODE_UUID_MARKER_FILE = '.frkb.uuid'
 
 export function normalizeOrder(value: unknown): number | null {
   if (value === null || value === undefined) return null

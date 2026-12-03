@@ -74,3 +74,43 @@ describe('collectDialogSongLists sort order', () => {
     ])
   })
 })
+
+it('clears stored recent playlists when their limit is zero', async () => {
+  const { persistRecentDialogSelectedSongListUUIDs, loadRecentDialogSelectedSongListUUIDs } =
+    await import('./selectSongListDialogNav')
+  vi.stubGlobal('localStorage', createLocalStorageStub())
+  try {
+    persistRecentDialogSelectedSongListUUIDs('SetLibrary', ['one', 'two'])
+    expect(loadRecentDialogSelectedSongListUUIDs('SetLibrary', 0)).toEqual([])
+    expect(loadRecentDialogSelectedSongListUUIDs('SetLibrary', 10)).toEqual([])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('leaves IME navigation and confirmation to the input method', async () => {
+  const { handlePlaylistSearchKey } = await import('./selectSongListDialogNav')
+  const move = vi.fn()
+  const accept = vi.fn()
+  const cancel = vi.fn()
+  for (const key of ['Enter', 'ArrowDown', 'ArrowUp', 'Escape']) {
+    for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+      const preventDefault = vi.fn()
+      const event = {
+        key,
+        isComposing: false,
+        keyCode: 0,
+        repeat: false,
+        ...ime,
+        preventDefault,
+        stopPropagation: vi.fn()
+      }
+      handlePlaylistSearchKey(event, move, accept, cancel)
+      expect(preventDefault).not.toHaveBeenCalled()
+      expect(event.stopPropagation).toHaveBeenCalledOnce()
+    }
+  }
+  expect(move).not.toHaveBeenCalled()
+  expect(accept).not.toHaveBeenCalled()
+  expect(cancel).not.toHaveBeenCalled()
+})

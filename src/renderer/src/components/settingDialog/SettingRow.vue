@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, provide, useId } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { SETTINGS_BY_ID, type SettingId } from './settingsCatalog'
 import { settingDialogContextKey, type SettingDialogContext } from './context'
@@ -16,6 +16,9 @@ const props = defineProps<{
 
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
+
+const labelId = useId()
+provide('formFieldLabelId', labelId)
 
 const meta = computed(() => SETTINGS_BY_ID[props.id])
 const labelText = computed(() => props.label || (meta.value ? t(meta.value.labelKey) : props.id))
@@ -34,7 +37,9 @@ const isHighlighted = computed(() => ctx.highlightedSettingId.value === props.id
     :data-setting-id="id"
   >
     <div class="settings-row__text">
-      <label v-if="labelText" class="settings-row__label" :for="controlId">{{ labelText }}</label>
+      <label v-if="labelText" :id="labelId" class="settings-row__label" :for="controlId">{{
+        labelText
+      }}</label>
       <div v-if="description || $slots.description" class="settings-row__description">
         <slot name="description">{{ description }}</slot>
       </div>

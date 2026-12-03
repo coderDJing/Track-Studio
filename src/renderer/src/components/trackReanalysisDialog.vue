@@ -7,7 +7,7 @@ import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { buildAnalysisBpmRangeOptions } from '@renderer/utils/analysisBpmRangeUi'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
@@ -59,7 +59,7 @@ const props = defineProps<{
   cancelCallback?: () => void
 }>()
 
-const runtime = useRuntimeStore()
+useConfirmDialogPresence()
 const uuid = uuidV4()
 const purpose = computed(() => props.purpose || 'reanalysis')
 const selection = ref(
@@ -71,7 +71,7 @@ const selection = ref(
 const selectedBpmRangeId = ref<AnalysisBpmRangePresetId>(
   normalizeAnalysisBpmRangeId(props.initialBpmRangeId)
 )
-const bpmRangeOptions = computed(() => buildAnalysisBpmRangeOptions(selectedBpmRangeId.value))
+const bpmRangeOptions = computed(() => buildAnalysisBpmRangeOptions(props.initialBpmRangeId))
 const selectedGridMode = ref<AnalysisGridMode>(normalizeAnalysisGridMode(props.initialGridMode))
 const gateBusy = ref(false)
 const gridModeAvailable = isDynamicAnalysisGridAvailable({ isDevelopment: import.meta.env.DEV })
@@ -171,7 +171,6 @@ watch(beatGridLocked, (locked) => {
 })
 
 onMounted(() => {
-  runtime.confirmShow = true
   // hotkeys 的 handler 不能返回 Promise，门禁等待期间的重复触发由 gateBusy 拦截。
   hotkeys('E,Enter', uuid, () => {
     void confirm()
@@ -181,7 +180,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  runtime.confirmShow = false
   utils.delHotkeysScope(uuid)
 })
 </script>

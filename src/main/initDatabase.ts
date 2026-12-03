@@ -44,13 +44,6 @@ export async function initDatabaseStructure(
   try {
     await ensureEnglishCoreLibraries(dirPath)
   } catch {}
-  // 清理旧版 V1 指纹文件
-  try {
-    const v1 = path.join(dirPath, 'songFingerprint', 'songFingerprint.json')
-    if (fs.pathExistsSync(v1)) {
-      fs.removeSync(v1)
-    }
-  } catch {}
 
   // 库根目录
   await fs.ensureDir(path.join(dirPath, 'library'))

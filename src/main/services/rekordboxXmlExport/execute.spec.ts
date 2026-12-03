@@ -1,11 +1,12 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DOMParser } from '@xmldom/xmldom'
 import { expect, it, vi } from 'vitest'
 import type { RekordboxXmlExportRequest } from '../../../shared/rekordboxXmlExport'
-import { runRekordboxXmlExportJob } from './execute'
+import { moveFileToRecycleBin } from '../../recycleBinService'
+import { requestCancelRekordboxXmlExport, runRekordboxXmlExportJob } from './execute'
 
 vi.mock('electron', () => ({ app: { getVersion: () => '1' } }))
 vi.mock('../../store', () => ({ default: { databaseDir: process.cwd() } }))
@@ -83,6 +84,105 @@ it('writes independent, ordered mixed SET exports with playable paths and per-en
       ).toEqual([[['0', '4']], [], [['-1', '12']]])
     }
     expect(dirs.size).toBe(2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('keeps the completed XML and every audio file if moving the second source fails', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'frkb-move-'))
+  const first = path.join(root, 'first.wav')
+  const second = path.join(root, 'second.wav')
+  try {
+    await Promise.all([writeFile(first, 'first audio'), writeFile(second, 'second audio')])
+    vi.mocked(moveFileToRecycleBin)
+      .mockImplementationOnce(async (srcPath) => {
+        await rename(srcPath, path.join(root, 'recycled.wav'))
+        return { status: 'moved', srcPath }
+      })
+      .mockResolvedValueOnce({ status: 'failed', srcPath: second, error: 'source busy' })
+    let cleanupReported = false
+    const response = await runRekordboxXmlExportJob({
+      control: { cancelled: false },
+      reportProgress: (progress) => {
+        if (progress.titleKey !== 'rekordboxXmlExport.movingTracks') return
+        cleanupReported = true
+        expect(progress).toMatchObject({ cancelable: false, noProgress: true })
+        expect(requestCancelRekordboxXmlExport('move-failure')).toBe(false)
+      },
+      request: {
+        jobId: 'move-failure',
+        mode: 'move',
+        sourceLibraryName: 'SetLibrary',
+        targetRootDir: root,
+        exportDirName: 'Output',
+        xmlFileName: 'set.xml',
+        xmlPlaylistName: 'Set',
+        source: {
+          kind: 'selected-tracks',
+          songListUUID: 'set',
+          tracks: [
+            { filePath: first, displayName: 'First', setItemId: '1', playlistTrackNumber: 1 },
+            { filePath: second, displayName: 'Second', setItemId: '2', playlistTrackNumber: 2 }
+          ]
+        }
+      }
+    })
+    expect(cleanupReported).toBe(true)
+    const output = path.join(root, 'Output')
+    expect(response).toMatchObject({
+      ok: false,
+      summary: {
+        errorCode: 'SOURCE_CLEANUP_FAILED',
+        rolledBack: false,
+        libraryChanged: null,
+        retainedExportDir: output
+      }
+    })
+    expect(await readFile(path.join(output, 'First.wav'), 'utf8')).toBe('first audio')
+    expect(await readFile(path.join(output, 'Second.wav'), 'utf8')).toBe('second audio')
+    expect(await readFile(path.join(output, 'set.xml'), 'utf8')).toContain('Second')
+    expect(await readFile(second, 'utf8')).toBe('second audio')
+    expect(await readFile(path.join(root, 'recycled.wav'), 'utf8')).toBe('first audio')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('honors cancellation before source cleanup and removes the staged export', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'frkb-cancel-'))
+  try {
+    const source = path.join(root, 'original.wav')
+    await writeFile(source, 'source audio')
+    const response = await runRekordboxXmlExportJob({
+      control: { cancelled: false },
+      request: {
+        jobId: 'cancel-at-xml',
+        mode: 'move',
+        sourceLibraryName: 'SetLibrary',
+        targetRootDir: root,
+        exportDirName: 'Output',
+        xmlFileName: 'set.xml',
+        xmlPlaylistName: 'Demo',
+        source: {
+          kind: 'selected-tracks',
+          songListUUID: 'set',
+          tracks: [{ filePath: source, setItemId: '1' }]
+        }
+      },
+      reportProgress: (progress) => {
+        if (progress.titleKey === 'rekordboxXmlExport.buildingXml') {
+          expect(progress.cancelable).toBe(true)
+          expect(requestCancelRekordboxXmlExport('cancel-at-xml')).toBe(true)
+        }
+      }
+    })
+    expect(response).toMatchObject({
+      ok: false,
+      summary: { cancelled: true, rolledBack: true, libraryChanged: false }
+    })
+    expect(await readFile(source, 'utf8')).toBe('source audio')
+    expect(await readdir(root)).toEqual(['original.wav'])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

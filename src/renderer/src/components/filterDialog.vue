@@ -4,6 +4,8 @@ import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '@renderer/utils/utils'
 import SongColumnFilterFields from './SongColumnFilterFields.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -20,6 +22,9 @@ const emit = defineEmits<{
   clear: []
 }>()
 const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
+useConfirmDialogPresence()
 const fields = useTemplateRef<InstanceType<typeof SongColumnFilterFields>>('fields')
 const rangeMode = computed(() => fields.value?.rangeMode ?? props.initOp === 'between')
 useSearchFocusTarget({
@@ -35,7 +40,16 @@ const handleConfirm = () => {
 const handleCancel = () => closeWithAnimation(() => emit('cancel'))
 const handleClear = () => closeWithAnimation(() => emit('clear'))
 
+function handleEscape(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  handleCancel()
+}
+
 onMounted(() => {
+  const initial = fields.value?.getSearchInput() ?? shell.value
+  initial?.focus({ preventScroll: true })
   utils.setHotkeysScpoe(uuid)
   hotkeys('E,Enter', uuid, () => {
     handleConfirm()
@@ -61,16 +75,25 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
   >
     <div
       v-dialog-drag="'.dialog-title'"
+      ref="shell"
       class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
       :style="{
         width: '420px',
-        minHeight: rangeMode ? '340px' : '240px',
+        minHeight: rangeMode
+          ? 'min(340px, var(--dialog-available-height))'
+          : 'min(240px, var(--dialog-available-height))',
         maxHeight: props.type === 'tags' ? '85vh' : undefined,
         display: 'flex',
         flexDirection: 'column'
       }"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>{{
           props.type === 'tags'
             ? t('myTags.filterTitle')

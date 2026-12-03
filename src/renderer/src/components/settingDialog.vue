@@ -12,6 +12,7 @@ import { ensureSettingDialogRuntimeDefaults } from './settingDialogRuntimeDefaul
 import {
   settingDialogContextKey,
   type SettingDialogContext,
+  type SettingPersist,
   type SettingDialogRuntimeStore
 } from './settingDialog/context'
 import {
@@ -51,6 +52,9 @@ const activePage = ref<SettingsPageId>(props.initialPage || 'common')
 const searchQuery = ref('')
 const highlightedSettingId = ref<SettingId | ''>('')
 const recentSettingIds = ref<SettingId[]>(loadRecentSettingIds())
+const opener = document.activeElement
+const closeButton = ref<HTMLButtonElement | null>(null)
+const resultsRef = ref<InstanceType<typeof SettingsSearchResults> | null>(null)
 const sidebarRef = ref<InstanceType<typeof SettingsSidebar> | null>(null)
 const contentTop = ref<HTMLElement | null>(null)
 const contentScrollRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
@@ -113,15 +117,24 @@ const isSettingVisible = (settingId: SettingId): boolean => {
 
 ensureSettingDialogRuntimeDefaults(runtime)
 
-const setSetting = async (settingId?: SettingId) => {
+let pendingSave = Promise.resolve()
+const setSetting: SettingPersist = (settingId, changes) => {
   if (settingId) rememberRecentSetting(settingId)
   // 等 v-model 把控件的新值写回 runtime 后再落盘，避免 checkbox/radio 的 change
   // 早于 update:modelValue 触发时把旧值写进配置。
-  await nextTick()
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
+  const save = pendingSave.then(async () => {
+    await nextTick()
+    const result = await window.electron.ipcRenderer.invoke(
+      'setSetting',
+      JSON.parse(JSON.stringify({ ...runtime.setting, ...changes }))
+    )
+    if (changes) {
+      if (result?.blocked) throw new Error(result.reason)
+      Object.assign(runtime.setting, changes)
+    }
+  })
+  pendingSave = save.catch(() => {})
+  return save
 }
 
 const cancel = () => {
@@ -140,6 +153,26 @@ const handleSearchEscape = () => {
     return
   }
   cancel()
+}
+
+function handleEditorShortcut(event: KeyboardEvent) {
+  if (event.isComposing || hotkeys.getScope() !== uuid) return
+  if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement))
+    return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    handleSearchEscape()
+  } else if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === 'f'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    sidebarRef.value?.focusSearch()
+  }
 }
 
 const settingsViewport = () => {
@@ -268,6 +301,8 @@ onMounted(() => {
 
   if (props.initialSettingId) {
     navigateToSetting(props.initialSettingId)
+  } else {
+    sidebarRef.value?.focusSearch()
   }
 })
 
@@ -276,6 +311,7 @@ onUnmounted(() => {
     window.clearTimeout(highlightTimer)
   }
   utils.delHotkeysScope(uuid)
+  if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
 })
 
 const settingDialogContext: SettingDialogContext = {
@@ -300,9 +336,16 @@ provide(settingDialogContextKey, settingDialogContext)
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner settings-shell">
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner settings-shell"
+      @keydown="handleEditorShortcut"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+    >
       <div class="dialog-title dialog-header">
-        <span>{{ t('settings.shell.title') }}</span>
+        <span :id="uuid">{{ t('settings.shell.title') }}</span>
       </div>
 
       <div class="settings-layout">
@@ -313,6 +356,8 @@ provide(settingDialogContextKey, settingDialogContext)
           :search-active="searchActive"
           @open-page="openPage"
           @escape="handleSearchEscape"
+          @search-result="resultsRef?.selectFirst($event)"
+          @previous-control="closeButton?.focus()"
         />
 
         <OverlayScrollbarsComponent
@@ -335,6 +380,7 @@ provide(settingDialogContextKey, settingDialogContext)
         >
           <div ref="contentTop" class="settings-content__top"></div>
           <SettingsSearchResults
+            ref="resultsRef"
             v-if="searchActive"
             :query="searchQuery"
             :result-ids="searchResultIds"
@@ -344,9 +390,15 @@ provide(settingDialogContextKey, settingDialogContext)
       </div>
 
       <div class="dialog-footer settings-footer">
-        <div class="button" @click="cancel">
+        <button
+          ref="closeButton"
+          type="button"
+          class="button"
+          @keydown.tab.exact.prevent="sidebarRef?.focusSearch()"
+          @click="cancel"
+        >
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
-        </div>
+        </button>
       </div>
     </div>
   </div>

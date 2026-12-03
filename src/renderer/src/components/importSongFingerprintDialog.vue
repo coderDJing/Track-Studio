@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import DialogActionFooter from './DialogActionFooter.vue'
 import { ref, computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
 import utils from '../utils/utils'
@@ -11,84 +12,69 @@ import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 const uuid = uuidV4()
 const emits = defineEmits(['cancel'])
 
-const flashArea = ref('') // 控制动画是否正在播放
-
-// 模拟闪烁三次的逻辑（使用 setTimeout）
-const flashBorder = (flashAreaName: string) => {
-  flashArea.value = flashAreaName
-  let count = 0
-  const interval = setInterval(() => {
-    count++
-    if (count >= 3) {
-      clearInterval(interval)
-      flashArea.value = '' // 动画结束，不再闪烁
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
+const chooseDirRef = useTemplateRef<HTMLButtonElement>('chooseDirRef')
+const selectedFile = ref('')
+const busy = ref(false)
+const errorText = ref('')
+const fileName = computed(() => selectedFile.value.split(/[/\\]/).pop())
+const chooseFile = async () => {
+  if (busy.value) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    const result = await window.electron.ipcRenderer.invoke('select-songFingerprintFile')
+    if (result === 'error') {
+      selectedFile.value = ''
+      errorText.value = t('fingerprints.notValidFile')
+    } else if (Array.isArray(result) && typeof result[0] === 'string') {
+      selectedFile.value = result[0]
     }
-  }, 500) // 每次闪烁间隔 500 毫秒
-}
-
-const folderPathVal = ref<string[]>([]) //文件夹路径
-let clickChooseDirFlag = false
-const clickChooseDir = async () => {
-  if (clickChooseDirFlag) {
-    return
-  }
-  clickChooseDirFlag = true
-  const folderPath = (await window.electron.ipcRenderer.invoke('select-songFingerprintFile')) as
-    string[] | 'error' | null
-  clickChooseDirFlag = false
-  if (folderPath) {
-    if (folderPath === 'error') {
-      await confirm({
-        title: t('common.error'),
-        content: [t('fingerprints.notValidFile')],
-        confirmShow: false
-      })
-    } else {
-      folderPathVal.value = folderPath
-    }
+  } catch (error) {
+    errorText.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    busy.value = false
   }
 }
-
-const folderPathDisplay = computed(() => {
-  let newPaths = folderPathVal.value.map((path) => {
-    let parts = path.split(/[/\\]/)
-    return parts[parts.length - 1] ? parts[parts.length - 1] : parts[parts.length - 2]
-  })
-  let str = []
-  for (let item of newPaths) {
-    str.push('"' + item + '"')
-  }
-  return str.join(',')
-})
-const folderPathDisplayWithPlaceholder = computed(() => {
-  return folderPathDisplay.value || t('library.clickToSelect')
-})
-const folderPathTooltip = computed(() => {
-  return folderPathDisplay.value || t('library.clickToSelect')
-})
-const chooseDirRef = useTemplateRef<HTMLDivElement>('chooseDirRef')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const handleConfirm = async () => {
-  if (folderPathVal.value.length === 0) {
-    if (!flashArea.value) {
-      flashBorder('folderPathVal')
+  if (busy.value || !selectedFile.value) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    const result = await window.electron.ipcRenderer.invoke(
+      'importSongFingerprint',
+      selectedFile.value
+    )
+    if (result === 'error') {
+      selectedFile.value = ''
+      errorText.value = t('fingerprints.notValidFile')
+      busy.value = false
+      chooseDirRef.value?.focus()
+      return
     }
+  } catch (error) {
+    errorText.value = error instanceof Error ? error.message : String(error)
+    busy.value = false
     return
   }
-  await window.electron.ipcRenderer.invoke('importSongFingerprint', folderPathVal.value[0])
   await confirm({
     title: t('common.success'),
     content: [t('import.completed')],
     confirmShow: false
   })
-  cancel()
+  closeWithAnimation(() => emits('cancel'))
 }
 const cancel = () => {
+  if (busy.value) return
   closeWithAnimation(() => emits('cancel'))
 }
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
-    handleConfirm()
+  shell.value?.focus({ preventScroll: true })
+  hotkeys('E,Enter', uuid, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
+    void handleConfirm()
   })
   hotkeys('Esc', uuid, () => {
     cancel()
@@ -105,24 +91,41 @@ onUnmounted(() => {
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
       v-dialog-drag="'.dialog-title'"
-      style="width: 500px; height: 320px; display: flex; flex-direction: column"
+      style="width: 500px; display: flex; flex-direction: column"
       class="inner"
+      ref="shell"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      @keydown.tab.capture="keepTabInDialog"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ t('fingerprints.importDatabase') }}</span>
       </div>
       <div style="padding: 20px; font-size: 14px; flex: 1; overflow-y: auto">
         <div>{{ tLabel('fingerprints.selectDatabaseFile') }}</div>
         <div style="margin-top: 10px">
-          <div
+          <button
+            type="button"
             ref="chooseDirRef"
-            class="chooseDirDiv flashing-border"
-            :class="{ 'is-flashing': flashArea == 'folderPathVal' }"
-            @click="clickChooseDir()"
+            class="chooseDirDiv"
+            :aria-disabled="busy"
+            :aria-label="
+              [t('fingerprints.selectDatabaseFile'), selectedFile].filter(Boolean).join(' — ')
+            "
+            @keydown.enter.stop
+            @click="chooseFile"
           >
-            {{ folderPathDisplayWithPlaceholder }}
-          </div>
-          <bubbleBox :dom="chooseDirRef || undefined" :title="folderPathTooltip" :max-width="320" />
+            {{ fileName || t('library.clickToSelect') }}
+          </button>
+          <bubbleBox
+            v-if="selectedFile"
+            :dom="chooseDirRef || undefined"
+            :title="selectedFile"
+            :max-width="320"
+          />
+          <p v-if="errorText" role="alert" class="file-error">{{ errorText }}</p>
         </div>
         <div style="margin-top: 20px; font-size: 12px; color: var(--text-secondary)">
           {{ t('fingerprints.importMergeHint') }}
@@ -130,32 +133,13 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         :action-label="t('fingerprints.importAction')"
+        :action-disabled="busy || !selectedFile"
+        :action-disabled-hint="!selectedFile ? t('fingerprints.selectDatabaseFile') : ''"
+        :cancel-disabled="busy"
         @confirm="handleConfirm"
         @cancel="cancel"
       />
     </div>
   </div>
 </template>
-<style lang="scss" scoped>
-.chooseDirDiv {
-  width: 100%;
-  height: 25px;
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  color: var(--text);
-  text-overflow: ellipsis;
-  overflow: hidden;
-  word-break: break-all;
-  white-space: nowrap;
-  max-width: 100%;
-  font-size: 14px;
-  padding-left: 5px;
-  border-radius: 3px;
-  box-sizing: border-box;
-  line-height: 25px;
-  &:hover {
-    background-color: var(--hover);
-    border-color: var(--accent);
-  }
-}
-</style>
+<style lang="scss" scoped src="../styles/fingerprintFileDialog.scss"></style>

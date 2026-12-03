@@ -164,7 +164,8 @@ function isForeignEditable(target: EventTarget | null, input: HTMLInputElement) 
   const element = target as HTMLElement | null
   if (!element || element === input) return false
   const tagName = element.tagName
-  if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') return true
+  if (element instanceof HTMLInputElement) return !['checkbox', 'radio'].includes(element.type)
+  if (tagName === 'TEXTAREA' || tagName === 'SELECT') return true
   return element.isContentEditable
 }
 

@@ -91,8 +91,8 @@ export function registerSettingsHandlers(deps: Dependencies) {
           ),
           curatedLibrarySyncEnabled: setting?.curatedLibrarySyncEnabled === true
         }
-        store.settingConfig = normalizedSetting
         await persistSettingConfig(normalizedSetting)
+        store.settingConfig = normalizedSetting
         await saveLibrarySettingsFromConfig()
 
         try {
@@ -152,7 +152,7 @@ export function registerSettingsHandlers(deps: Dependencies) {
         }
       })
     setSettingQueue = task.catch(() => undefined)
-    await task
+    return task
   })
 
   ipcMain.handle('curatedArtists:get', () => {

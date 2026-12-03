@@ -7,6 +7,7 @@ import {
   focusSongFromGlobalSearch,
   type GlobalSongSearchTarget
 } from '@renderer/utils/focusSongFromGlobalSearch'
+import { useSongMetadataBatch } from '@renderer/composables/useSongMetadataBatch'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bottomInfoArea from './pages/modules/bottomInfoArea.vue'
 import manualAddSongFingerprintDialog from './components/manualAddSongFingerprintDialog.vue'
@@ -25,6 +26,7 @@ import { t } from '@renderer/utils/translate'
 import pkg from '../../../package.json'
 import CloudSyncDialogs from './components/CloudSyncDialogs.vue'
 import cloudSyncSummaryDialog from './components/cloudSyncSummaryDialog.vue'
+import { useFileOpInterruptions } from './composables/useFileOpInterruptions'
 import FileOpInterruptedDialog from './components/fileOpInterruptedDialog.vue'
 import emitter from './utils/mitt'
 import {
@@ -87,6 +89,7 @@ const LIBRARY_SETUP_ALLOWED_DIALOGS = new Set([
   'menu.whatsNew'
 ])
 const runtime = useRuntimeStore()
+useSongMetadataBatch()
 const contextMenuClickThroughGuard = createClickThroughGuard()
 const CONTEXT_MENU_SELECTOR = '[data-frkb-context-menu="true"]'
 const handleLayoutConfigReaded = createLayoutConfigReadHandler(runtime)
@@ -116,14 +119,13 @@ const openCuratedLibraryMergeDialog = () => {
 const openLibraryRelocateDialog = () => {
   void startLibraryRelocateFromMenu()
 }
-const fileOpDialogVisible = ref(false)
-const fileOpContext = ref('')
-const fileOpDone = ref(0)
-const fileOpRunning = ref(0)
-const fileOpPending = ref(0)
-const fileOpBatchId = ref('')
-const fileOpSuccessSoFar = ref(0)
-const fileOpFailedSoFar = ref(0)
+const {
+  current: interruptedFileOp,
+  enqueue: handleFileOpInterrupted,
+  decide: sendFileOpControl
+} = useFileOpInterruptions((batchId, action) =>
+  window.electron.ipcRenderer.send('file-op-control', { batchId, action })
+)
 let songSearchWarmupTimer: ReturnType<typeof setTimeout> | null = null
 const CTRL_DOUBLE_TAP_MS = 260
 const mainWindowTopGapHeight = 41
@@ -288,14 +290,6 @@ const handleMetadataBatchUpdatedForGlobalSearch = () => {
 
 const handleSongMetadataUpdatedForGlobalSearch = () => {
   markGlobalSongSearchDirty('song-metadata-updated')
-}
-
-const sendFileOpControl = (action: 'resume' | 'cancel') => {
-  fileOpDialogVisible.value = false
-  window.electron.ipcRenderer.send('file-op-control', {
-    batchId: fileOpBatchId.value,
-    action
-  })
 }
 
 const {
@@ -491,17 +485,42 @@ const handleGlobalSongSearchPlay = async (item: GlobalSongSearchTarget) => {
   await focusSongFromGlobalSearch(runtime, searchPane, item, true)
 }
 
-const closeMainWindowBrowseModeMenu = () => {
+const closeMainWindowBrowseModeMenu = (restoreFocus = false) => {
+  if (!mainWindowBrowseModeMenuOpen.value) return
+  if (restoreFocus)
+    mainWindowBrowseModeMenuRef.value
+      ?.querySelector<HTMLButtonElement>('.topToolbarModeButton')
+      ?.focus()
   mainWindowBrowseModeMenuOpen.value = false
 }
 
-const toggleMainWindowBrowseModeMenu = () => {
+const openMainWindowBrowseModeMenu = async () => {
   if (runtime.librarySetupActive) return
-  mainWindowBrowseModeMenuOpen.value = !mainWindowBrowseModeMenuOpen.value
+  mainWindowBrowseModeMenuOpen.value = true
+  await nextTick()
+  mainWindowBrowseModeMenuRef.value
+    ?.querySelector<HTMLButtonElement>('[aria-checked="true"]')
+    ?.focus()
+}
+
+const toggleMainWindowBrowseModeMenu = () => {
+  if (mainWindowBrowseModeMenuOpen.value) closeMainWindowBrowseModeMenu(true)
+  else void openMainWindowBrowseModeMenu()
+}
+
+const moveBrowseModeFocus = (step: number) => {
+  const items = Array.from(
+    mainWindowBrowseModeMenuRef.value?.querySelectorAll<HTMLButtonElement>(
+      '[role="menuitemradio"]'
+    ) || []
+  )
+  if (!items.length) return
+  const index = items.findIndex((item) => item === document.activeElement)
+  items[(index + step + items.length) % items.length].focus()
 }
 
 const selectMainWindowBrowseMode = async (mode: MainWindowBrowseMode) => {
-  closeMainWindowBrowseModeMenu()
+  closeMainWindowBrowseModeMenu(true)
   await switchMainWindowBrowseMode(mode)
 }
 
@@ -619,28 +638,6 @@ const handleTrayAction = async (_e: unknown, action: string) => {
     return
   }
 }
-const handleFileOpInterrupted = async (
-  _e: unknown,
-  payload: {
-    context?: string
-    successSoFar?: number
-    failedSoFar?: number
-    running?: number
-    pending?: number
-    batchId?: string
-  }
-) => {
-  try {
-    fileOpDialogVisible.value = true
-    fileOpContext.value = payload?.context || ''
-    fileOpSuccessSoFar.value = payload?.successSoFar || 0
-    fileOpFailedSoFar.value = payload?.failedSoFar || 0
-    fileOpDone.value = fileOpSuccessSoFar.value + fileOpFailedSoFar.value
-    fileOpRunning.value = payload?.running || 0
-    fileOpPending.value = payload?.pending || 0
-    fileOpBatchId.value = payload?.batchId || ''
-  } catch (_err) {}
-}
 const handleOpenDialogFromChild = (e: Event) => {
   const detail = (e as CustomEvent<string>).detail
   if (typeof detail === 'string') {
@@ -716,6 +713,11 @@ onMounted(() => {
   }
   if (runtime.platform === 'Mac') {
     hotkeys('enter', 'windowGlobal', (e) => {
+      if (
+        e.defaultPrevented ||
+        (e.target instanceof Element && e.target.closest('button, a[href]'))
+      )
+        return
       e.preventDefault()
       triggerRename()
       return false
@@ -882,6 +884,8 @@ onBeforeUnmount(() => {
             :aria-expanded="mainWindowBrowseModeMenuOpen ? 'true' : 'false'"
             aria-haspopup="menu"
             type="button"
+            @keydown.down.stop.prevent="openMainWindowBrowseModeMenu"
+            @keydown.up.stop.prevent="openMainWindowBrowseModeMenu"
             @click.stop="toggleMainWindowBrowseModeMenu"
           >
             <span class="topToolbarModeButtonLabel" aria-live="polite" aria-atomic="true">
@@ -908,6 +912,11 @@ onBeforeUnmount(() => {
             v-if="mainWindowBrowseModeMenuOpen"
             class="topToolbarModeMenu"
             role="menu"
+            :aria-label="mainWindowBrowseModeButtonLabel"
+            @keydown.down.stop.prevent="moveBrowseModeFocus(1)"
+            @keydown.up.stop.prevent="moveBrowseModeFocus(-1)"
+            @keydown.esc.stop.prevent="closeMainWindowBrowseModeMenu(true)"
+            @keydown.tab="closeMainWindowBrowseModeMenu(true)"
             @click.stop="() => {}"
           >
             <button
@@ -917,6 +926,7 @@ onBeforeUnmount(() => {
               :class="{ 'is-active': runtime.mainWindowBrowseMode === item.value }"
               type="button"
               role="menuitemradio"
+              tabindex="-1"
               :aria-checked="runtime.mainWindowBrowseMode === item.value ? 'true' : 'false'"
               @click="void selectMainWindowBrowseMode(item.value)"
             >
@@ -1007,15 +1017,14 @@ onBeforeUnmount(() => {
     @play="handleGlobalSongSearchPlay"
   />
   <FileOpInterruptedDialog
-    :visible="fileOpDialogVisible"
-    :context="fileOpContext"
-    :done="fileOpDone"
-    :running="fileOpRunning"
-    :pending="fileOpPending"
-    :success-so-far="fileOpSuccessSoFar"
-    :failed-so-far="fileOpFailedSoFar"
-    @resume="sendFileOpControl('resume')"
-    @cancel="sendFileOpControl('cancel')"
+    v-if="interruptedFileOp"
+    :key="interruptedFileOp.batchId"
+    :batch-id="interruptedFileOp.batchId"
+    :context="interruptedFileOp.context"
+    :done="interruptedFileOp.done"
+    :running="interruptedFileOp.running"
+    :pending="interruptedFileOp.pending"
+    @decide="sendFileOpControl"
   />
   <UserGuideIdentityOverlay v-if="userGuideIdentityVisible" @select="chooseUserGuideIdentity" />
   <UserGuideCard

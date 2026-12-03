@@ -2,7 +2,6 @@
 import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
 import { localPlayerActionsAllowed } from '@renderer/utils/activeSongListContext'
 import { usePlayerTransportButtons } from './usePlayerTransportButtons'
-import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import previousSongAsset from '@renderer/assets/previousSong.svg?asset'
 import fastBackwardAsset from '@renderer/assets/fastBackward.svg?asset'
@@ -378,29 +377,8 @@ const handleAutoFillMetadata = async () => {
   applyMetadataChangesToPlayingSong(summary.items)
 }
 
-const applyMetadataUpdateToPlayingSong = (updatedSong: ISongInfo, oldFilePath?: string) => {
-  const current = runtime.playingData.playingSong
-  if (!current) return
-  if (
-    !sameRendererFilePath(current.filePath, updatedSong.filePath) &&
-    !sameRendererFilePath(current.filePath, oldFilePath ?? '')
-  )
-    return
-  runtime.playingData.playingSong = { ...current, ...updatedSong }
-  runtime.playingData.playingSong.filePath = updatedSong.filePath
-  runtime.playingData.playingSongListData = runtime.playingData.playingSongListData.map((item) =>
-    sameRendererFilePath(item.filePath, oldFilePath ?? updatedSong.filePath) ||
-    sameRendererFilePath(item.filePath, updatedSong.filePath)
-      ? { ...item, ...updatedSong }
-      : item
-  )
-}
-
 const emitMetadataUpdates = (updates: Array<{ song: ISongInfo; oldFilePath?: string }>) => {
   if (!updates.length) return
-  for (const update of updates) {
-    applyMetadataUpdateToPlayingSong(update.song, update.oldFilePath)
-  }
   try {
     emitter.emit('metadataBatchUpdated', { updates })
   } catch {}
@@ -887,16 +865,44 @@ onUnmounted(() => {
           </div>
         </div>
         <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div class="menuButton" @click="streamingMenu.run('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks', () => handleDesktopPlaylist('rekordbox'))">
+          <div
+            class="menuButton"
+            @click="
+              streamingMenu.run('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks', () =>
+                handleDesktopPlaylist('rekordbox')
+              )
+            "
+          >
             <span>{{ t('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks') }}</span>
           </div>
-          <div class="menuButton" @click="streamingMenu.run('library.writeToSeratoPlaylist', () => handleDesktopPlaylist('serato'))">
+          <div
+            class="menuButton"
+            @click="
+              streamingMenu.run('library.writeToSeratoPlaylist', () =>
+                handleDesktopPlaylist('serato')
+              )
+            "
+          >
             <span>{{ t('library.writeToSeratoPlaylist') }}</span>
           </div>
-          <div class="menuButton" @click="streamingMenu.run('library.writeToTraktorPlaylist', () => handleDesktopPlaylist('traktor'))">
+          <div
+            class="menuButton"
+            @click="
+              streamingMenu.run('library.writeToTraktorPlaylist', () =>
+                handleDesktopPlaylist('traktor')
+              )
+            "
+          >
             <span>{{ t('library.writeToTraktorPlaylist') }}</span>
           </div>
-          <div class="menuButton" @click="streamingMenu.run('library.writeToEngineDjPlaylist', () => handleDesktopPlaylist('engineDj'))">
+          <div
+            class="menuButton"
+            @click="
+              streamingMenu.run('library.writeToEngineDjPlaylist', () =>
+                handleDesktopPlaylist('engineDj')
+              )
+            "
+          >
             <span>{{ t('library.writeToEngineDjPlaylist') }}</span>
           </div>
           <div

@@ -8,6 +8,9 @@ export interface ImportSummary {
   durationMs: number
   scannedCount: number
   analyzeFailedCount: number
+  transferFailedCount?: number
+  transferSkippedCount?: number
+  transferFailures?: { path: string; reason: string }[]
   importedToPlaylistCount: number
   duplicatesRemovedCount: number
   fingerprintAddedCount: number

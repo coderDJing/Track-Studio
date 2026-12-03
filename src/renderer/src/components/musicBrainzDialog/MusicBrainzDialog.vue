@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { onMounted, useTemplateRef } from 'vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
@@ -13,10 +16,16 @@ const props = withDefaults(defineProps<MusicBrainzDialogProps>(), {
   initialQuery: () => ({})
 })
 
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
+onMounted(() => shell.value?.focus({ preventScroll: true }))
+
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
+const queryFields = ['title', 'artist', 'album'] as const
+
 const {
-  flashArea,
+  queryId,
   query,
   durationSeconds,
   state,
@@ -29,7 +38,8 @@ const {
   hasQueryTextInput,
   fingerprintStatusText,
   displayedResults,
-  currentSelectedRecordingId,
+  currentSelectedMatchKey,
+  matchKey,
   currentSuggestion,
   currentSuggestionError,
   currentSuggestionLoading,
@@ -72,8 +82,20 @@ const {
 
 <template>
   <div class="dialog musicbrainz-dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ t('metadata.musicbrainzDialogTitle') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="`${queryId}-title`"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="runDialogShortcut($event, handleCancel)"
+    >
+      <div :id="`${queryId}-title`" class="dialog-title dialog-header">
+        {{ t('metadata.musicbrainzDialogTitle') }}
+      </div>
       <div class="body">
         <OverlayScrollbarsComponent
           :options="{
@@ -86,46 +108,57 @@ const {
         >
           <div class="content">
             <div class="tabs">
-              <div class="tab" :class="{ active: isTextTab }" @click="onTabClick('text')">
+              <button
+                type="button"
+                class="tab"
+                :aria-pressed="isTextTab"
+                @keydown.enter.stop="runDialogShortcut($event, () => onTabClick('text'))"
+                @click="onTabClick('text')"
+              >
                 {{ t('metadata.musicbrainzTabText') }}
-              </div>
-              <div class="tab" :class="{ active: !isTextTab }" @click="onTabClick('fingerprint')">
+              </button>
+              <button
+                type="button"
+                class="tab"
+                :aria-pressed="!isTextTab"
+                @keydown.enter.stop="runDialogShortcut($event, () => onTabClick('fingerprint'))"
+                @click="onTabClick('fingerprint')"
+              >
                 {{ t('metadata.musicbrainzTabFingerprint') }}
-              </div>
+              </button>
             </div>
 
             <div v-if="isTextTab" class="section">
               <div class="section-title">{{ t('metadata.musicbrainzQueryTitle') }}</div>
               <div class="musicbrainz-query-grid">
-                <label>{{ t('metadata.title') }}</label>
-                <input v-model="query.title" :disabled="state.searching" />
-                <label>{{ t('metadata.artist') }}</label>
-                <input v-model="query.artist" :disabled="state.searching" />
-                <label>{{ t('metadata.album') }}</label>
-                <input v-model="query.album" :disabled="state.searching" />
+                <template v-for="field in queryFields" :key="field">
+                  <label :for="`${queryId}-${field}`">{{ t(`metadata.${field}`) }}</label>
+                  <input
+                    :id="`${queryId}-${field}`"
+                    v-model="query[field]"
+                    :disabled="state.searching"
+                    @keydown.enter.stop="runDialogShortcut($event, searchMusicBrainz)"
+                  />
+                </template>
                 <label>{{ t('columns.duration') }}</label>
                 <div class="musicbrainz-duration">
                   {{ formatSeconds(durationSeconds) }}
                 </div>
               </div>
               <div class="musicbrainz-panel-actions">
-                <div
+                <button
+                  type="button"
                   class="button"
-                  :class="{
-                    disabled: state.searching || !hasQueryTextInput || state.fingerprintMatching
-                  }"
-                  @click="
-                    state.searching || !hasQueryTextInput || state.fingerprintMatching
-                      ? null
-                      : searchMusicBrainz()
-                  "
+                  :disabled="state.searching || !hasQueryTextInput || state.fingerprintMatching"
+                  @keydown.enter.stop="runDialogShortcut($event, searchMusicBrainz)"
+                  @click="searchMusicBrainz"
                 >
                   {{
                     state.searching
                       ? t('metadata.musicbrainzSearching')
                       : t('metadata.musicbrainzSearch')
                   }}
-                </div>
+                </button>
               </div>
             </div>
 
@@ -144,34 +177,61 @@ const {
                 <div class="acoustid-input-row">
                   <input
                     v-model="acoustIdKeyInput"
-                    class="flashing-border"
-                    :class="{ 'is-flashing': flashArea === 'acoustidKey' }"
+                    :aria-label="t('metadata.acoustidKeyPlaceholder')"
+                    :aria-describedby="acoustIdKeyError ? `${queryId}-key-error` : undefined"
+                    @input="acoustIdKeyError = ''"
+                    @keydown.enter.stop="runDialogShortcut($event, saveAcoustIdKey)"
                     :placeholder="t('metadata.acoustidKeyPlaceholder')"
                     :disabled="savingAcoustIdKey"
                   />
-                  <div class="button secondary" @click="openAcoustIdRegister">
+                  <button
+                    type="button"
+                    class="button secondary"
+                    @keydown.enter.stop="runDialogShortcut($event, openAcoustIdRegister)"
+                    @click="openAcoustIdRegister"
+                  >
                     {{ t('metadata.acoustidOpenRegister') }}
-                  </div>
+                  </button>
                 </div>
-                <div v-if="acoustIdKeyError" class="error-text">{{ acoustIdKeyError }}</div>
+                <div
+                  v-if="acoustIdKeyError"
+                  :id="`${queryId}-key-error`"
+                  role="alert"
+                  class="error-text"
+                >
+                  {{ acoustIdKeyError }}
+                </div>
                 <div class="acoustid-panel-actions">
-                  <div
+                  <button
+                    type="button"
                     class="button"
-                    :class="{ disabled: savingAcoustIdKey || !acoustIdKeyInput.trim() }"
+                    :disabled="savingAcoustIdKey || !acoustIdKeyInput.trim()"
+                    @keydown.enter.stop="runDialogShortcut($event, saveAcoustIdKey)"
                     @click="saveAcoustIdKey"
                   >
                     {{ savingAcoustIdKey ? t('metadata.saving') : t('metadata.acoustidSaveKey') }}
-                  </div>
-                  <div class="button secondary" @click="cancelAcoustIdSetup">
+                  </button>
+                  <button
+                    type="button"
+                    class="button secondary"
+                    :disabled="savingAcoustIdKey"
+                    @keydown.enter.stop="runDialogShortcut($event, cancelAcoustIdSetup)"
+                    @click="cancelAcoustIdSetup"
+                  >
                     {{ t('common.cancel') }}
-                  </div>
+                  </button>
                 </div>
               </div>
               <div v-else-if="!hasAcoustIdKey" class="hint-text acoustid-inline-hint">
                 {{ t('metadata.acoustidMissingHint') }}
-                <span class="link-like" @click="openAcoustIdPanelManually">
+                <button
+                  type="button"
+                  class="link-like"
+                  @keydown.enter.stop="runDialogShortcut($event, openAcoustIdPanelManually)"
+                  @click="openAcoustIdPanelManually"
+                >
                   {{ t('metadata.acoustidConfigureNow') }}
-                </span>
+                </button>
               </div>
               <div v-else class="hint-text acoustid-inline-hint">
                 {{ t('metadata.acoustidSetupDesc3') }}
@@ -182,46 +242,48 @@ const {
             </div>
 
             <div v-if="displayedResults.length" class="musicbrainz-results">
-              <div
+              <button
                 v-for="match in displayedResults"
-                :key="match.recordingId"
+                :key="matchKey(match)"
+                type="button"
                 class="musicbrainz-result"
-                :class="{ active: match.recordingId === currentSelectedRecordingId }"
+                :aria-pressed="matchKey(match) === currentSelectedMatchKey"
+                @keydown.enter.stop="runDialogShortcut($event, () => selectMatch(match))"
                 @click="selectMatch(match)"
               >
-                <div class="result-title-row">
-                  <div class="result-title">{{ match.title }}</div>
-                  <div class="result-score">
+                <span class="result-title-row">
+                  <span class="result-title">{{ match.title }}</span>
+                  <span class="result-score">
                     {{ t('metadata.musicbrainzScore', { score: match.score }) }}
-                  </div>
-                </div>
-                <div class="result-meta-lines">
-                  <div v-if="match.artist" class="result-meta-line">
+                  </span>
+                </span>
+                <span class="result-meta-lines">
+                  <span v-if="match.artist" class="result-meta-line">
                     <span class="result-meta-label">{{ t('metadata.artist') }}</span>
                     <span class="result-meta-value">{{ match.artist }}</span>
-                  </div>
-                  <div v-if="match.releaseTitle" class="result-meta-line">
+                  </span>
+                  <span v-if="match.releaseTitle" class="result-meta-line">
                     <span class="result-meta-label">{{ t('metadata.album') }}</span>
                     <span class="result-meta-value">{{ match.releaseTitle }}</span>
-                  </div>
-                  <div v-if="match.durationSeconds" class="result-meta-line">
+                  </span>
+                  <span v-if="match.durationSeconds" class="result-meta-line">
                     <span class="result-meta-label">{{ t('columns.duration') }}</span>
                     <span class="result-meta-value">
                       {{ formatSeconds(match.durationSeconds) }}
                     </span>
-                  </div>
-                </div>
-                <div v-if="match.releaseDate" class="result-meta small">
+                  </span>
+                </span>
+                <span v-if="match.releaseDate" class="result-meta small">
                   {{ t('metadata.musicbrainzReleaseDate') }}: {{ match.releaseDate }}
-                </div>
-                <div v-if="match.matchedFields.length" class="result-meta small">
+                </span>
+                <span v-if="match.matchedFields.length" class="result-meta small">
                   {{
                     t('metadata.musicbrainzMatchedFields', {
                       fields: describeMatchedFields(match.matchedFields)
                     })
                   }}
-                </div>
-                <div
+                </span>
+                <span
                   v-if="
                     match.source ||
                     shouldShowDurationDiff(match) ||
@@ -246,8 +308,8 @@ const {
                   <span v-if="hasIsrcMatch(match)" class="tag tag-good">
                     {{ t('metadata.musicbrainzIsrcMatch') }}
                   </span>
-                </div>
-              </div>
+                </span>
+              </button>
             </div>
             <div v-else-if="currentErrorMessage" class="error-text">
               {{ currentErrorMessage }}
@@ -283,7 +345,7 @@ const {
                     <img
                       v-if="suggestionCoverDataUrl"
                       :src="suggestionCoverDataUrl"
-                      alt="cover"
+                      :alt="t('metadata.cover')"
                       draggable="false"
                     />
                     <div v-else class="cover-placeholder">
@@ -291,13 +353,11 @@ const {
                     </div>
                   </div>
                   <div class="musicbrainz-field-grid">
-                    <div
-                      v-for="field in fieldMeta"
-                      :key="field.key"
-                      class="musicbrainz-field-row"
-                      :class="{ disabled: !hasMusicBrainzValue(field.key) }"
-                    >
-                      <singleCheckbox v-model="fieldSelections[field.key]">
+                    <div v-for="field in fieldMeta" :key="field.key" class="musicbrainz-field-row">
+                      <singleCheckbox
+                        v-model="fieldSelections[field.key]"
+                        :disabled="!hasMusicBrainzValue(field.key)"
+                      >
                         <div class="field-slot">
                           <span class="field-name">{{ field.label }}</span>
                           <span class="field-value">{{ getFieldText(field.key) }}</span>
@@ -360,6 +420,15 @@ const {
   padding-bottom: 6px;
 }
 
+.tab,
+.link-like {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+
 .tab {
   padding: 6px 12px;
   cursor: pointer;
@@ -368,7 +437,7 @@ const {
   border-bottom: 2px solid transparent;
 }
 
-.tab.active {
+.tab[aria-pressed='true'] {
   color: var(--accent);
   border-color: var(--accent);
 }
@@ -413,6 +482,11 @@ const {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.content button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .musicbrainz-panel-actions .button.secondary {
@@ -462,7 +536,7 @@ const {
   border-radius: 6px;
   padding: 10px;
   margin-top: 12px;
-  background-color: rgba(0, 0, 0, 0.03);
+  background-color: var(--bg);
 }
 
 .acoustid-panel .panel-title {
@@ -518,6 +592,12 @@ const {
 }
 
 .musicbrainz-result {
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px;
@@ -527,7 +607,12 @@ const {
   gap: 4px;
 }
 
-.musicbrainz-result.active {
+.musicbrainz-result:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.musicbrainz-result[aria-pressed='true'] {
   border-color: var(--accent);
   background-color: color-mix(in srgb, var(--accent) 10%, transparent);
 }
@@ -535,6 +620,7 @@ const {
 .result-title-row {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-weight: bold;
 }
 
@@ -598,8 +684,8 @@ const {
 }
 
 .tag-warn {
-  border-color: #be1100;
-  color: #be1100;
+  border-color: var(--warning-text);
+  color: var(--warning-text);
 }
 
 .musicbrainz-suggestion-body {
@@ -611,6 +697,7 @@ const {
 }
 
 .musicbrainz-suggestion-meta {
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--text-secondary, #888);
   display: flex;
@@ -620,6 +707,7 @@ const {
 
 .musicbrainz-suggestion-content {
   display: flex;
+  flex-wrap: wrap;
   gap: 20px;
   align-items: flex-start;
 }
@@ -640,7 +728,7 @@ const {
 .musicbrainz-cover-preview img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .cover-placeholder {
@@ -649,7 +737,8 @@ const {
 }
 
 .musicbrainz-field-grid {
-  flex: 1;
+  flex: 1 1 310px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -664,11 +753,6 @@ const {
   border-bottom: none;
 }
 
-.musicbrainz-field-row.disabled {
-  opacity: 0.5;
-  pointer-events: none;
-}
-
 .musicbrainz-field-grid :deep(.checkBoxContainer) {
   width: 100%;
   display: flex;
@@ -677,7 +761,7 @@ const {
 }
 
 .musicbrainz-field-grid :deep(.text) {
-  width: 100%;
+  flex: 1;
 }
 
 .musicbrainz-field-grid :deep(.field-slot) {
@@ -688,15 +772,14 @@ const {
 }
 
 .musicbrainz-field-grid :deep(.field-name) {
-  width: 120px;
+  flex: 0 0 min(120px, 36%);
   font-size: 13px;
 }
 
 .musicbrainz-field-grid :deep(.field-value) {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--text-secondary, #888);
 }
@@ -708,7 +791,7 @@ const {
 }
 
 .error-text {
-  color: #e81123;
+  color: var(--danger-text);
   font-size: 12px;
   margin-top: 6px;
 }

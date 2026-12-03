@@ -1,6 +1,8 @@
 import { ipcMain, type BrowserWindow } from 'electron'
 import path = require('path')
 import fs = require('fs-extra')
+import { uniqueScanPaths } from '../../filePathComparison'
+import { log } from '../../log'
 import store from '../../store'
 import FingerprintStore from '../../fingerprintStore'
 import { collectFilesWithExtensions, getSongsAnalyseResult } from '../../utils'
@@ -38,81 +40,87 @@ export function registerFingerprintHandlers({
   getWindow
 }: RegisterFingerprintHandlersOptions) {
   ipcMain.on('addSongFingerprint', async (_e, folderPath: string[]) => {
-    assertLibraryMergeMutationAllowed()
     const progressId = `fingerprints_${Date.now()}`
-    const fingerprintStartAt = Date.now()
-    sendProgress({
-      id: progressId,
-      titleKey: 'fingerprints.scanningFiles',
-      now: 0,
-      total: 1,
-      isInitial: true
-    })
-    const songFileUrls = (
-      await Promise.all(
-        folderPath.map((item) => collectFilesWithExtensions(item, store.settingConfig.audioExt))
-      )
-    ).flat()
-    sendProgress({ id: progressId, titleKey: 'fingerprints.scanningFiles', now: 1, total: 1 })
-    if (songFileUrls.length === 0) {
-      sendProgress({ id: progressId, dismiss: true })
-      getWindow()?.webContents.send('noAudioFileWasScanned', progressId)
-      return
-    }
-    sendProgress({
-      id: progressId,
-      titleKey: 'fingerprints.analyzeInit',
-      now: 0,
-      total: songFileUrls.length
-    })
-    const { songsAnalyseResult, errorSongsAnalyseResult } = await getSongsAnalyseResult(
-      songFileUrls,
-      (resultLength: number) => {
-        sendProgress({
-          id: progressId,
-          titleKey: 'fingerprints.analyzingFingerprints',
-          now: resultLength,
-          total: songFileUrls.length
-        })
+    try {
+      assertLibraryMergeMutationAllowed()
+      const fingerprintStartAt = Date.now()
+      sendProgress({
+        id: progressId,
+        titleKey: 'fingerprints.scanningFiles',
+        now: 0,
+        total: 1,
+        isInitial: true
+      })
+      const folderFiles = (
+        await Promise.all(
+          uniqueScanPaths(folderPath).map((item) =>
+            collectFilesWithExtensions(item, store.settingConfig.audioExt, { throwOnError: true })
+          )
+        )
+      ).flat()
+      const songFileUrls = uniqueScanPaths(folderFiles)
+      sendProgress({ id: progressId, titleKey: 'fingerprints.scanningFiles', now: 1, total: 1 })
+      if (songFileUrls.length === 0) {
+        sendProgress({ id: progressId, dismiss: true })
+        getWindow()?.webContents.send('noAudioFileWasScanned', progressId)
+        return
       }
-    )
-    const uniqueFingerprints = new Set(songsAnalyseResult.map((item) => item.sha256_Hash))
-    const removeDuplicatesFingerprintResults = Array.from(uniqueFingerprints)
-    const beforeSongFingerprintListLength = store.songFingerprintList.length
-    await FingerprintStore.unionFingerprintList(
-      removeDuplicatesFingerprintResults,
-      getFingerprintMode()
-    )
-    const fingerprintEndAt = Date.now()
-    const duplicatesRemovedCount =
-      songFileUrls.length -
-      (store.songFingerprintList.length - beforeSongFingerprintListLength) -
-      errorSongsAnalyseResult.length
-    const fingerprintSummary = {
-      startAt: new Date(fingerprintStartAt).toISOString(),
-      endAt: new Date(fingerprintEndAt).toISOString(),
-      durationMs: fingerprintEndAt - fingerprintStartAt,
-      scannedCount: songFileUrls.length,
-      analyzeFailedCount: errorSongsAnalyseResult.length,
-      duplicatesRemovedCount,
-      fingerprintAddedCount: store.songFingerprintList.length - beforeSongFingerprintListLength,
-      fingerprintTotalBefore: beforeSongFingerprintListLength,
-      fingerprintTotalAfter: store.songFingerprintList.length,
-      fingerprintMode: getFingerprintMode()
+      sendProgress({
+        id: progressId,
+        titleKey: 'fingerprints.analyzeInit',
+        now: 0,
+        total: songFileUrls.length
+      })
+      const { songsAnalyseResult, errorSongsAnalyseResult } = await getSongsAnalyseResult(
+        songFileUrls,
+        (resultLength: number) => {
+          sendProgress({
+            id: progressId,
+            titleKey: 'fingerprints.analyzingFingerprints',
+            now: resultLength,
+            total: songFileUrls.length
+          })
+        }
+      )
+      const fingerprintMode = getFingerprintMode()
+      const merge = await FingerprintStore.unionFingerprintListWithStats(
+        songsAnalyseResult.map((item) => item.sha256_Hash),
+        fingerprintMode
+      )
+      const fingerprintEndAt = Date.now()
+      const duplicatesRemovedCount = songsAnalyseResult.length - merge.addedCount
+      const fingerprintSummary = {
+        startAt: new Date(fingerprintStartAt).toISOString(),
+        endAt: new Date(fingerprintEndAt).toISOString(),
+        durationMs: fingerprintEndAt - fingerprintStartAt,
+        scannedCount: songFileUrls.length,
+        analyzeFailedCount: errorSongsAnalyseResult.length,
+        duplicatesRemovedCount,
+        fingerprintAddedCount: merge.addedCount,
+        fingerprintTotalBefore: merge.totalBefore,
+        fingerprintTotalAfter: merge.totalAfter,
+        fingerprintMode
+      }
+      sendProgress({ id: progressId, dismiss: true })
+      getWindow()?.webContents.send('addSongFingerprintFinished', fingerprintSummary, progressId)
+    } catch (error) {
+      log.error('[fingerprints] folder scan failed', error)
+      sendProgress({ id: progressId, dismiss: true })
+      getWindow()?.webContents.send(
+        'addSongFingerprintFinished',
+        {
+          error: error instanceof Error ? error.message : String(error)
+        },
+        progressId
+      )
     }
-    sendProgress({ id: progressId, dismiss: true })
-    getWindow()?.webContents.send('addSongFingerprintFinished', fingerprintSummary, progressId)
   })
 
   ipcMain.handle('fingerprints:addExistingFromPaths', async (_event, payload) => {
     assertLibraryMergeMutationAllowed()
     const rawInput = Array.isArray(payload?.filePaths) ? (payload.filePaths as unknown[]) : []
-    const normalizedPaths: string[] = Array.from(
-      new Set(
-        rawInput
-          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-          .map((p) => path.normalize(p))
-      )
+    const normalizedPaths = uniqueScanPaths(
+      rawInput.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
     )
     const audioExts = new Set(
       (store.settingConfig?.audioExt || []).map((ext: string) => ext.toLowerCase())
@@ -172,8 +180,6 @@ export function registerFingerprintHandlers({
         }
       )
       const fingerprintMode = getFingerprintMode()
-      const beforeSongFingerprintListLength = store.songFingerprintList.length
-      const existingSet = new Set(store.songFingerprintList)
       const uniqueFingerprints = Array.from(
         new Set(
           songsAnalyseResult
@@ -181,14 +187,11 @@ export function registerFingerprintHandlers({
             .filter((sha): sha is string => typeof sha === 'string' && sha.length > 0)
         )
       )
-      let fingerprintAlreadyExistingCount = 0
-      for (const fingerprint of uniqueFingerprints) {
-        if (existingSet.has(fingerprint)) fingerprintAlreadyExistingCount++
-      }
-      await FingerprintStore.unionFingerprintList(uniqueFingerprints, fingerprintMode)
+      const merge = await FingerprintStore.unionFingerprintListWithStats(
+        uniqueFingerprints,
+        fingerprintMode
+      )
       const fingerprintEndAt = Date.now()
-      const fingerprintAddedCount =
-        store.songFingerprintList.length - beforeSongFingerprintListLength
       const duplicatesRemovedCount = Math.max(
         0,
         songsAnalyseResult.length - uniqueFingerprints.length
@@ -202,10 +205,10 @@ export function registerFingerprintHandlers({
         analyzeFailedCount: errorCount,
         importedToPlaylistCount: 0,
         duplicatesRemovedCount,
-        fingerprintAddedCount,
-        fingerprintAlreadyExistingCount,
-        fingerprintTotalBefore: beforeSongFingerprintListLength,
-        fingerprintTotalAfter: store.songFingerprintList.length,
+        fingerprintAddedCount: merge.addedCount,
+        fingerprintAlreadyExistingCount: merge.alreadyExistingCount,
+        fingerprintTotalBefore: merge.totalBefore,
+        fingerprintTotalAfter: merge.totalAfter,
         isComparisonSongFingerprint: false,
         isPushSongFingerprintLibrary: true,
         hideOverviewSection: true

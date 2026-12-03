@@ -463,6 +463,7 @@ async function startCloudSync(trigger: CloudSyncTrigger = 'manual') {
     let curatedArtistClientCountAfter = 0
     let curatedArtistServerInitialCount = 0
     let curatedArtistServerCountAfter = 0
+    let curatedArtistSkippedUnsupported = false
     let curatedArtistNeedSync = false
     const toNumber = (v: unknown, fallback = 0) => {
       const n = Number(v)
@@ -925,11 +926,7 @@ async function startCloudSync(trigger: CloudSyncTrigger = 'manual') {
           sendNotice({
             message: 'cloudSync.curatedArtistSkippedUnsupported'
           })
-          curatedArtistClientInitialCount = 0
-          curatedArtistClientCountAfter = 0
-          curatedArtistServerInitialCount = 0
-          curatedArtistServerCountAfter = 0
-          curatedArtistNeedSync = false
+          curatedArtistSkippedUnsupported = true
         } else {
           log.error('[cloudSync] /curated-artist-sync error', {
             request: {
@@ -974,6 +971,7 @@ async function startCloudSync(trigger: CloudSyncTrigger = 'manual') {
       serverInitialCount: toNumber(serverCount),
       addedToServerCount,
       pulledToClientCount,
+      curatedArtistSkippedUnsupported,
       curatedArtistClientInitialCount,
       curatedArtistClientCountAfter,
       curatedArtistServerInitialCount,

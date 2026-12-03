@@ -1,5 +1,10 @@
 {
   "import": {
+    "transferIssues": "Files not imported",
+    "transferFailed": "Failed to copy or move: {count}",
+    "transferSkipped": "Skipped after cancellation: {count}",
+    "failedFiles": "Failed files",
+    "failed": "Import failed",
     "importAndDeleteSource": "Import and delete source files",
     "completed": "Import done",
     "overview": "Overview",

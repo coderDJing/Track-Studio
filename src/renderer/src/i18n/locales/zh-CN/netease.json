@@ -110,6 +110,8 @@
       "cacheHint": "试听时临时缓存的音频，随时可以清掉；和「已下载」是两回事。",
       "cacheUsage": "当前占用 {size}。",
       "cacheCustom": "当前 {size}",
+      "cacheReadFailed": "无法读取试听缓存用量。",
+      "cacheClearFailed": "未能清空试听缓存，请重试。",
       "clearCache": "清空试听缓存",
       "removePlaylistLocalFiles": "移出或删除歌单时的本地文件",
       "removePlaylistLocalFilesHint": "从自建歌单或「我喜欢的音乐」里移除歌曲，以及删除或取消收藏整张歌单时，是否把仅属于这些歌单的已下载本地文件放进回收站。也可以在确认框里勾选「记住我的选择」。Delete 键和批量选择同样走这个设置。",

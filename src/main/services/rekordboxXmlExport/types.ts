@@ -73,6 +73,7 @@ type RekordboxXmlExportProgressPayload = {
   total: number
   isInitial?: boolean
   dismiss?: boolean
+  noProgress?: boolean
   cancelable?: boolean
   cancelChannel?: string
   cancelPayload?: unknown

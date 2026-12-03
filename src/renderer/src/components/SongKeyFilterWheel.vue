@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { KEY_FILTER_OPTIONS } from '@shared/keyDisplay'
 import { t } from '@renderer/utils/translate'
 
@@ -37,6 +37,35 @@ const wheelOptions = KEY_FILTER_OPTIONS.map((option) => ({
   ...optionGeometry(option.camelot),
   hue: (Number.parseInt(option.camelot) * 30 + 210) % 360
 }))
+const wheel = useTemplateRef<SVGSVGElement>('wheel')
+const activeKey = ref(
+  wheelOptions.find((option) => selection.value.has(option.camelot))?.camelot ?? '1A'
+)
+
+function navigate(event: KeyboardEvent, key: string) {
+  const number = Number.parseInt(key)
+  const ring = key.slice(-1)
+  let next: string
+  switch (event.key) {
+    case 'ArrowRight':
+      next = (number % 12) + 1 + ring
+      break
+    case 'ArrowLeft':
+      next = ((number + 10) % 12) + 1 + ring
+      break
+    case 'ArrowUp':
+      next = number + 'B'
+      break
+    case 'ArrowDown':
+      next = number + 'A'
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  event.stopPropagation()
+  wheel.value?.querySelector<SVGGElement>(`[data-key="${next}"]`)?.focus()
+}
 function toggle(key: string) {
   const next = new Set(selected.value)
   if (next.has(key)) next.delete(key)
@@ -50,7 +79,13 @@ function toggle(key: string) {
     <div class="wheel-hint">{{ t('filters.keyWheelHint') }}</div>
     <div class="wheel-legend">{{ t('filters.keyWheelRings') }}</div>
     <div class="wheel-wrap">
-      <svg class="key-wheel" viewBox="0 0 500 500" :aria-label="t('filters.filterByKey')">
+      <svg
+        ref="wheel"
+        role="group"
+        class="key-wheel"
+        viewBox="0 0 500 500"
+        :aria-label="t('filters.filterByKey')"
+      >
         <g
           v-for="option in wheelOptions"
           :key="option.camelot"
@@ -58,12 +93,15 @@ function toggle(key: string) {
           :class="{ selected: selection.has(option.camelot) }"
           :style="{ '--key-hue': option.hue }"
           role="button"
-          tabindex="0"
+          :data-key="option.camelot"
+          :tabindex="activeKey === option.camelot ? 0 : -1"
+          @focus="activeKey = option.camelot"
+          @keydown="navigate($event, option.camelot)"
           :aria-label="`${option.camelot} ${option.classic}`"
           :aria-pressed="selection.has(option.camelot)"
           @click="toggle(option.camelot)"
-          @keydown.enter.stop.prevent="toggle(option.camelot)"
-          @keydown.space.stop.prevent="toggle(option.camelot)"
+          @keydown.enter.stop.prevent="!$event.repeat && toggle(option.camelot)"
+          @keydown.space.stop.prevent="!$event.repeat && toggle(option.camelot)"
         >
           <path :d="option.path" />
           <text :x="option.label.x" :y="option.label.y - 3" class="key-label">
@@ -162,7 +200,8 @@ function toggle(key: string) {
 }
 .key-sector:focus-visible path {
   stroke: var(--text);
-  stroke-width: 3.5;
+  stroke-width: 4;
+  stroke-dasharray: 6 3;
 }
 .key-sector text,
 .wheel-center,

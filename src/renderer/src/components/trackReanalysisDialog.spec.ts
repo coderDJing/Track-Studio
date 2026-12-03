@@ -6,7 +6,7 @@ import TrackReanalysisDialog from './trackReanalysisDialog.vue'
 
 vi.mock('hotkeys-js', () => ({ default: vi.fn() }))
 vi.mock('@renderer/stores/runtime', () => ({
-  useRuntimeStore: () => ({ confirmShow: false, analysisRuntime: { available: true } })
+  useRuntimeStore: () => ({ openConfirmDialogCount: 0, analysisRuntime: { available: true } })
 }))
 const runtimeGateMock = vi.hoisted(() => ({ ensure: vi.fn(async () => true) }))
 vi.mock('@renderer/utils/trackReanalysisRuntimeGate', () => ({

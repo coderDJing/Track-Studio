@@ -4,7 +4,9 @@ import { createRenderer, nextTick, reactive } from 'vue'
 import type { IMenu } from '../../../types/globals'
 import RightClickMenu from './rightClickMenu.vue'
 
-const mocks = vi.hoisted(() => ({ handlers: new Map<string, () => unknown>() }))
+const mocks = vi.hoisted(() => ({
+  handlers: new Map<string, (event?: { repeat?: boolean }) => unknown>()
+}))
 vi.mock('hotkeys-js', () => ({
   default: (keys: string, _scope: string, callback: () => unknown) => {
     for (const key of keys.split(',')) mocks.handlers.set(key, callback)
@@ -44,6 +46,8 @@ class HostNode {
     return { left: 8, top: 43, right: 228, bottom: 163, width: 220, height: 120 }
   }
   scrollIntoView() {}
+  ownerDocument = { activeElement: null }
+  focus() {}
 }
 const body = new HostNode('body')
 const renderer = createRenderer<HostNode, HostNode>({
@@ -111,6 +115,7 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
             { menuName: 'Child 2' }
           ]
         },
+        { menuName: 'Disabled group', disabled: true, children: [{ menuName: 'Unavailable' }] },
         { menuName: 'Last' }
       ]
     ]
@@ -127,6 +132,36 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
     return root
   }
 
+  it('skips the children of a disabled parent when navigating backwards', async () => {
+    const root = await mount()
+    mocks.handlers.get('up')?.()
+    mocks.handlers.get('up')?.()
+    await nextTick()
+    const selected = find(body, 'menuButtonOver')[0]
+    expect(selected && find(selected, 'label')[0]?.props.text).toBe('Child 2')
+    expect(find(root, 'menuButtonDisabled')).toHaveLength(1)
+  })
+
+  it('returns to the parent and can reopen or move to the next root action', async () => {
+    const root = await mount()
+    mocks.handlers.get('down')?.()
+    mocks.handlers.get('right')?.()
+    await nextTick()
+    expect(find(find(body, 'menuButtonOver')[0], 'label')[0].props.text).toBe('Child 1')
+    mocks.handlers.get('left')?.()
+    await nextTick()
+    expect(find(body, 'submenuButton')).toHaveLength(0)
+    expect(find(find(root, 'menuButtonOver')[0], 'label')[0].props.text).toBe('Parent')
+    mocks.handlers.get('Enter')?.({})
+    mocks.handlers.get('Enter')?.({ repeat: true })
+    await nextTick()
+    expect(find(body, 'submenuButton')).toHaveLength(3)
+    mocks.handlers.get('esc')?.()
+    mocks.handlers.get('down')?.()
+    await nextTick()
+    expect(find(find(root, 'menuButtonOver')[0], 'label')[0].props.text).toBe('Last')
+  })
+
   it('opens a child panel on hover and keeps it open over a child', async () => {
     const root = await mount()
     const parent = find(root, 'menuButton')[0]
@@ -140,6 +175,8 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
     await nextTick()
     expect(find(body, 'submenuButton')).toHaveLength(3)
     expect(find(body, 'menuButtonOver')).toEqual([child])
+    expect(find(root, 'menu')[0].props['aria-activedescendant']).toBe(child.props.id)
+    expect(parent.props['aria-owns']).toBe(find(body, 'submenu')[0].props.id)
   })
 
   it('advances into children, skips disabled items and reverses with W/S', async () => {
@@ -156,7 +193,7 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
     mocks.handlers.get('w')?.()
     await nextTick()
     expect(find(find(body, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Child 1')
-    mocks.handlers.get('Enter')?.()
+    mocks.handlers.get('Enter')?.({})
     await nextTick()
     expect(find(root, 'menuButton')).toHaveLength(0)
     expect(find(body, 'submenuButton')).toHaveLength(0)

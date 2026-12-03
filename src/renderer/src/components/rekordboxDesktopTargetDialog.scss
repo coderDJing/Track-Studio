@@ -163,20 +163,6 @@
         align-items: center;
         flex-shrink: 0;
       }
-
-      .collapseButton {
-        color: var(--text);
-        width: 20px;
-        height: 20px;
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        border-radius: 5px;
-
-        &:hover {
-          background-color: var(--hover);
-        }
-      }
     }
   }
 
@@ -245,24 +231,9 @@
     padding-right: 24px;
   }
 
-  .clearBtn {
-    position: absolute;
-    right: 6px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 16px;
-    height: 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-weak);
-    cursor: pointer;
-    z-index: 1;
-  }
-
-  .clearBtnDisabled {
-    pointer-events: none;
-    opacity: 0.45;
+  .createNowBtn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 
   .createNowBtn {

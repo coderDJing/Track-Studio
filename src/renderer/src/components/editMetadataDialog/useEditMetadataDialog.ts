@@ -1,4 +1,14 @@
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
+import {
+  ref,
+  shallowRef,
+  reactive,
+  computed,
+  nextTick,
+  useTemplateRef,
+  onMounted,
+  onUnmounted
+} from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
 import utils from '@renderer/utils/utils'
@@ -41,6 +51,14 @@ type MetadataUpdateResponse = {
   errorDetail?: string
 }
 
+const numberFields = ['trackNo', 'trackTotal', 'discNo', 'discTotal'] as const
+const numberErrors = {
+  trackNo: 'metadata.trackNumberError',
+  trackTotal: 'metadata.trackTotalError',
+  discNo: 'metadata.discNumberError',
+  discTotal: 'metadata.discTotalError'
+}
+
 export function useEditMetadataDialog(props: DialogProps) {
   const uuid = uuidV4()
 
@@ -56,6 +74,15 @@ export function useEditMetadataDialog(props: DialogProps) {
   const fileNameError = ref('')
 
   const metadataDetail = ref<ITrackMetadataDetail | null>(null)
+  const coverReader = shallowRef<FileReader | null>(null)
+  const canSave = computed(
+    () =>
+      !loading.value &&
+      !submitting.value &&
+      !coverReader.value &&
+      !loadError.value &&
+      !!metadataDetail.value
+  )
   const coverDataUrl = ref<string | null>(null)
   const originalCoverDataUrl = ref<string | null>(null)
 
@@ -90,9 +117,7 @@ export function useEditMetadataDialog(props: DialogProps) {
       coverDataUrl.value === originalCoverDataUrl.value
   )
 
-  const flashArea = ref('')
-  let flashTimer: ReturnType<typeof setInterval> | null = null
-  let flashCount = 0
+  const fileNameInput = useTemplateRef<HTMLInputElement>('fileNameInput')
   const musicBrainzDialogOpening = ref(false)
   const appliedMusicBrainzData = ref(false)
 
@@ -219,27 +244,18 @@ export function useEditMetadataDialog(props: DialogProps) {
     validateFileName(fileName.value)
   }
 
-  function flashFileNameInput() {
-    flashArea.value = 'fileName'
-    flashCount = 0
-    if (flashTimer) clearInterval(flashTimer)
-    flashTimer = setInterval(() => {
-      flashCount++
-      if (flashCount >= 3) {
-        if (flashTimer) clearInterval(flashTimer)
-        flashArea.value = ''
-      }
-    }, 500)
+  function focusFileNameInput() {
+    void nextTick(() => fileNameInput.value?.focus())
   }
 
   function buildMusicBrainzInitialQuery(): MusicBrainzDialogInitialQuery {
     const detail = metadataDetail.value
     return {
-      title: form.title || detail?.title || undefined,
-      artist: form.artist || detail?.artist || undefined,
-      album: form.album || detail?.album || undefined,
+      title: form.title || undefined,
+      artist: form.artist || undefined,
+      album: form.album || undefined,
       durationSeconds: detail?.durationSeconds,
-      isrc: form.isrc || detail?.isrc || undefined
+      isrc: form.isrc || undefined
     }
   }
 
@@ -266,6 +282,7 @@ export function useEditMetadataDialog(props: DialogProps) {
       form.discTotal = payload.discTotal === null ? '' : String(payload.discTotal)
     }
     if (payload.coverDataUrl !== undefined) {
+      coverReader.value?.abort()
       coverDataUrl.value = payload.coverDataUrl ?? null
     }
   }
@@ -322,36 +339,32 @@ export function useEditMetadataDialog(props: DialogProps) {
     return trimmed === '' ? undefined : trimmed
   }
 
-  function parsePositiveInt(value: string | undefined | null, errorKey: string) {
-    if (typeof value !== 'string') return undefined
-    const trimmed = value.trim()
-    if (trimmed === '') return undefined
-    const num = Number(trimmed)
-    if (!Number.isInteger(num) || num <= 0) {
-      errorMessage.value = t(errorKey)
-      return null
-    }
-    return num
+  const showNumberErrors = ref(false)
+  function invalidNumber(field: (typeof numberFields)[number]) {
+    const value = form[field].trim()
+    return (
+      value !== '' &&
+      (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0)
+    )
   }
 
   async function onConfirm() {
-    if (loading.value || submitting.value) return
+    if (!canSave.value) return
     errorMessage.value = ''
     fileNameError.value = ''
 
     if (!validateFileName(fileName.value)) {
-      flashFileNameInput()
+      focusFileNameInput()
       return
     }
 
-    const trackNo = parsePositiveInt(form.trackNo, 'metadata.trackNumberError')
-    if (trackNo === null) return
-    const trackTotal = parsePositiveInt(form.trackTotal, 'metadata.trackTotalError')
-    if (trackTotal === null) return
-    const discNo = parsePositiveInt(form.discNo, 'metadata.discNumberError')
-    if (discNo === null) return
-    const discTotal = parsePositiveInt(form.discTotal, 'metadata.discTotalError')
-    if (discTotal === null) return
+    showNumberErrors.value = true
+    const invalidField = numberFields.find(invalidNumber)
+    if (invalidField) {
+      await nextTick()
+      document.getElementById(`${uuid}-${invalidField}`)?.focus()
+      return
+    }
 
     const trimmedFileName = fileName.value.trim()
 
@@ -361,10 +374,10 @@ export function useEditMetadataDialog(props: DialogProps) {
       artist: normalizeText(form.artist),
       album: normalizeText(form.album),
       albumArtist: normalizeText(form.albumArtist),
-      trackNo: trackNo,
-      trackTotal: trackTotal,
-      discNo: discNo,
-      discTotal: discTotal,
+      trackNo: Number(form.trackNo) || undefined,
+      trackTotal: Number(form.trackTotal) || undefined,
+      discNo: Number(form.discNo) || undefined,
+      discTotal: Number(form.discTotal) || undefined,
       year: normalizeText(form.year),
       genre: normalizeText(form.genre),
       composer: normalizeText(form.composer),
@@ -373,8 +386,12 @@ export function useEditMetadataDialog(props: DialogProps) {
       isrc: normalizeText(form.isrc),
       comment: normalizeText(form.comment),
       lyrics: normalizeText(form.lyrics),
-      coverDataUrl: !isWavFile.value ? coverDataUrl.value : undefined,
       markAsAutoFilled: appliedMusicBrainzData.value || undefined
+    }
+
+    if (!isWavFile.value && coverDataUrl.value !== originalCoverDataUrl.value) {
+      if (coverDataUrl.value) payload.coverDataUrl = coverDataUrl.value
+      else payload.dropCover = true
     }
 
     if (trimmedFileName !== originalFileName.value) {
@@ -391,13 +408,13 @@ export function useEditMetadataDialog(props: DialogProps) {
         const code = response?.errorCode || response?.message
         if (code === 'INVALID_FILE_NAME') {
           fileNameError.value = t('metadata.fileNameInvalid')
-          flashFileNameInput()
+          focusFileNameInput()
           submitting.value = false
           return
         }
         if (code === 'FILE_NAME_EXISTS') {
           fileNameError.value = t('metadata.fileNameExists')
-          flashFileNameInput()
+          focusFileNameInput()
           submitting.value = false
           return
         }
@@ -441,10 +458,10 @@ export function useEditMetadataDialog(props: DialogProps) {
       const code = error?.errorCode || error?.message
       if (code === 'INVALID_FILE_NAME') {
         fileNameError.value = t('metadata.fileNameInvalid')
-        flashFileNameInput()
+        focusFileNameInput()
       } else if (code === 'FILE_NAME_EXISTS') {
         fileNameError.value = t('metadata.fileNameExists')
-        flashFileNameInput()
+        focusFileNameInput()
       } else if (code === 'FFMPEG_METADATA_FAILED') {
         const detail = error?.errorDetail?.trim()
         const message = detail
@@ -465,10 +482,8 @@ export function useEditMetadataDialog(props: DialogProps) {
   }
 
   function onRemoveCover() {
-    if (isRemoveDisabled.value || isWavFile.value) {
-      coverDataUrl.value = null
-      return
-    }
+    if (isRemoveDisabled.value || isWavFile.value) return
+    coverReader.value?.abort()
     coverDataUrl.value = null
   }
 
@@ -496,6 +511,7 @@ export function useEditMetadataDialog(props: DialogProps) {
 
   function onRestoreCover() {
     if (isRestoreDisabled.value) return
+    coverReader.value?.abort()
     coverDataUrl.value = originalCoverDataUrl.value
   }
 
@@ -508,7 +524,17 @@ export function useEditMetadataDialog(props: DialogProps) {
       errorMessage.value = t('metadata.saveFailed', { message: t('metadata.coverTooLarge') })
       return
     }
+    coverReader.value?.abort()
     const reader = new FileReader()
+    coverReader.value = reader
+    reader.onloadend = () => {
+      if (coverReader.value === reader) coverReader.value = null
+    }
+    reader.onerror = () => {
+      errorMessage.value = t('metadata.saveFailed', {
+        message: reader.error?.message || t('common.error')
+      })
+    }
     reader.onload = () => {
       const result = reader.result
       if (typeof result === 'string') {
@@ -521,23 +547,23 @@ export function useEditMetadataDialog(props: DialogProps) {
   onMounted(() => {
     updateFileNameState(props.filePath)
     loadMetadata()
-    hotkeys('E,Enter', uuid, () => {
-      onConfirm()
-      return false
-    })
-    hotkeys('Esc', uuid, () => {
-      onCancel()
-      return false
-    })
+    hotkeys('E,Enter', uuid, (event) => runDialogShortcut(event, onConfirm))
+    hotkeys('Esc', uuid, (event) => runDialogShortcut(event, onCancel))
     utils.setHotkeysScpoe(uuid)
   })
 
   onUnmounted(() => {
+    coverReader.value?.abort()
     utils.delHotkeysScope(uuid)
-    if (flashTimer) clearInterval(flashTimer)
   })
 
   return {
+    formId: uuid,
+    numberFields,
+    numberErrors,
+    invalidNumber,
+    showNumberErrors,
+    canSave,
     loading,
     loadError,
     submitting,
@@ -555,7 +581,6 @@ export function useEditMetadataDialog(props: DialogProps) {
     isRemoveDisabled,
     showRestoreButton,
     isRestoreDisabled,
-    flashArea,
     musicBrainzDialogOpening,
     onFileNameInput,
     onOpenMusicBrainzDialog,

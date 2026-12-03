@@ -11,6 +11,7 @@ export type DeleteSummary = {
   total?: number
   success?: number
   failed?: number
+  error?: string
   removedPaths?: string[]
 }
 
@@ -36,6 +37,7 @@ const normalizePath = (
 export const normalizeDeleteSummary = (summary: unknown): DeleteSummary => {
   const payload = summary && typeof summary === 'object' ? (summary as DeleteSummary) : {}
   return {
+    ...(typeof payload.error === 'string' ? { error: payload.error } : {}),
     total: Number(payload.total || 0),
     success: Number(payload.success || 0),
     failed: Number(payload.failed || 0),
@@ -205,7 +207,14 @@ export async function emptyRecycleBinWithOptimisticUpdate(
 
     notifyRecycleBinContentChanged()
 
-    if (Number(deleteSummary.failed || 0) > 0) {
+    if (deleteSummary.error) {
+      await confirm({
+        title: t('recycleBin.progressFailed'),
+        content: [deleteSummary.error],
+        confirmShow: false,
+        canCopyText: true
+      })
+    } else if (Number(deleteSummary.failed || 0) > 0) {
       const removedNormalizedSet = new Set(
         (deleteSummary.removedPaths || []).map((item) => normalizePath(runtime, item))
       )

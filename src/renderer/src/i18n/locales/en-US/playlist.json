@@ -72,6 +72,7 @@
     "setDurationTrackCount": "{count} tracks",
     "setDurationStartFallback": "{count} from track start",
     "setDurationEndFallback": "{count} to track end",
+    "setDurationEmptyRange": "Excluded because the end is at or before the start: {count}",
     "setDurationUnknownDuration": "{count} missing duration, excluded",
     "deduplicateConfirmTitle": "Deduplication confirmation",
     "deduplicateConfirm": "We will analyze this playlist using the current fingerprint mode (content hash / file hash) and move duplicates to the recycle bin. Continue?",

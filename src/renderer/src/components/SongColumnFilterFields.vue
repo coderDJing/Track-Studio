@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import TagFilterPicker from './TagFilterPicker.vue'
@@ -193,8 +194,17 @@ function getPayload(): ColumnFieldPayload {
             } as const)
 }
 
+const radioName = uuidV4()
+const operators = {
+  gte: 'filters.greaterOrEqual',
+  lte: 'filters.lessOrEqual',
+  eq: 'filters.equals',
+  between: 'filters.between'
+} as const
 const rangeMode = computed(() => op.value === 'between')
-const handleConfirm = () => {
+const handleConfirm = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
   if (!props.live) emit('submit')
 }
 watch(
@@ -213,14 +223,20 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
 
 <template>
   <div ref="root">
+    <div v-if="props.type !== 'text' && props.type !== 'tags'" class="radio-group">
+      <label v-for="(label, value) in operators" :key="value" class="radio">
+        <input v-model="op" type="radio" :name="radioName" :value="value" />
+        <span class="dot"></span>{{ t(label) }}
+      </label>
+    </div>
     <TagFilterPicker
       v-if="props.type === 'tags'"
       :selected="parseTagFilter(text)"
       @change="(tags) => (text = JSON.stringify(tags))"
     />
     <template v-else-if="props.type === 'text'">
-      <div class="filter-field">
-        <div class="filter-label">{{ t('filters.includeKeyword') }}</div>
+      <label class="filter-field">
+        <span class="filter-label">{{ t('filters.includeKeyword') }}</span>
         <input
           ref="includeKeywordInputRef"
           v-model="text"
@@ -228,72 +244,53 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
           type="text"
           :placeholder="t('filters.keywordPlaceholder')"
           style="width: 100%"
-          @keydown.enter.prevent.stop="handleConfirm"
+          @keydown.enter.stop="handleConfirm"
         />
-      </div>
-      <div class="filter-field" style="margin-top: 10px">
-        <div class="filter-label">{{ t('filters.excludeKeyword') }}</div>
+      </label>
+      <label class="filter-field" style="margin-top: 10px">
+        <span class="filter-label">{{ t('filters.excludeKeyword') }}</span>
         <input
           v-model="excludeText"
           class="filter-input"
           type="text"
           :placeholder="t('filters.excludeKeywordPlaceholder')"
           style="width: 100%"
-          @keydown.enter.prevent.stop="handleConfirm"
+          @keydown.enter.stop="handleConfirm"
         />
-      </div>
+      </label>
       <div
         v-if="showCuratedOnly"
         style="margin-top: 10px; display: inline-flex; align-items: center; gap: 4px"
       >
-        <singleCheckbox id="filter-checkbox-curatedOnly" v-model="curatedOnly" />
-        <label class="checkbox-text" for="filter-checkbox-curatedOnly">{{
-          t('filters.onlyCuratedArtists')
-        }}</label>
+        <singleCheckbox v-model="curatedOnly" class="checkbox-text">
+          {{ t('filters.onlyCuratedArtists') }}
+        </singleCheckbox>
       </div>
     </template>
     <template v-else-if="props.type === 'duration'">
-      <div class="radio-group">
-        <label class="radio"
-          ><input v-model="op" type="radio" value="gte" /><span class="dot"></span
-          >{{ t('filters.greaterOrEqual') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="lte" /><span class="dot"></span
-          >{{ t('filters.lessOrEqual') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="eq" /><span class="dot"></span
-          >{{ t('filters.equals') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="between" /><span class="dot"></span
-          >{{ t('filters.between') }}</label
-        >
-      </div>
       <div v-if="op === 'between'" class="filter-range">
-        <div class="filter-field">
-          <div class="filter-label">{{ t('filters.rangeFrom') }}</div>
+        <label class="filter-field">
+          <span class="filter-label">{{ t('filters.rangeFrom') }}</span>
           <input
             v-model="duration"
             class="filter-input"
             type="text"
             :placeholder="t('filters.durationPlaceholder')"
             @blur="duration = duration.trim() ? normalizeMmSs(duration) : ''"
-            @keydown.enter.prevent.stop="handleConfirm"
+            @keydown.enter.stop="handleConfirm"
           />
-        </div>
-        <div class="filter-field">
-          <div class="filter-label">{{ t('filters.rangeTo') }}</div>
+        </label>
+        <label class="filter-field">
+          <span class="filter-label">{{ t('filters.rangeTo') }}</span>
           <input
             v-model="durationTo"
             class="filter-input"
             type="text"
             :placeholder="t('filters.durationPlaceholder')"
             @blur="durationTo = durationTo.trim() ? normalizeMmSs(durationTo) : ''"
-            @keydown.enter.prevent.stop="handleConfirm"
+            @keydown.enter.stop="handleConfirm"
           />
-        </div>
+        </label>
       </div>
       <template v-else>
         <input
@@ -303,34 +300,22 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
           :placeholder="t('filters.durationPlaceholder')"
           style="width: 100%"
           @blur="duration = live && !duration.trim() ? '' : normalizeMmSs(duration)"
-          @keydown.enter.prevent.stop="handleConfirm"
+          @keydown.enter.stop="handleConfirm"
         />
         <div style="margin-top: 8px; display: flex; gap: 8px">
-          <div class="tag" @click="duration = '01:30'">01:30</div>
-          <div class="tag" @click="duration = '03:00'">03:00</div>
-          <div class="tag" @click="duration = '05:00'">05:00</div>
+          <button type="button" class="tag" @keydown.enter.stop @click="duration = '01:30'">
+            01:30
+          </button>
+          <button type="button" class="tag" @keydown.enter.stop @click="duration = '03:00'">
+            03:00
+          </button>
+          <button type="button" class="tag" @keydown.enter.stop @click="duration = '05:00'">
+            05:00
+          </button>
         </div>
       </template>
     </template>
     <template v-else-if="props.type === 'date'">
-      <div class="radio-group">
-        <label class="radio"
-          ><input v-model="op" type="radio" value="gte" /><span class="dot"></span
-          >{{ t('filters.greaterOrEqual') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="lte" /><span class="dot"></span
-          >{{ t('filters.lessOrEqual') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="eq" /><span class="dot"></span
-          >{{ t('filters.equals') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="between" /><span class="dot"></span
-          >{{ t('filters.between') }}</label
-        >
-      </div>
       <div v-if="op === 'between'" class="filter-range">
         <div class="filter-field">
           <div class="filter-label">{{ t('filters.rangeFrom') }}</div>
@@ -344,27 +329,9 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
       <DateTimePicker v-else v-model="dateValue" />
     </template>
     <template v-else>
-      <div class="radio-group">
-        <label class="radio"
-          ><input v-model="op" type="radio" value="gte" /><span class="dot"></span
-          >{{ t('filters.greaterOrEqual') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="lte" /><span class="dot"></span
-          >{{ t('filters.lessOrEqual') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="eq" /><span class="dot"></span
-          >{{ t('filters.equals') }}</label
-        >
-        <label class="radio"
-          ><input v-model="op" type="radio" value="between" /><span class="dot"></span
-          >{{ t('filters.between') }}</label
-        >
-      </div>
       <div v-if="op === 'between'" class="filter-range">
-        <div class="filter-field">
-          <div class="filter-label">{{ t('filters.rangeFrom') }}</div>
+        <label class="filter-field">
+          <span class="filter-label">{{ t('filters.rangeFrom') }}</span>
           <input
             v-model="numberValue"
             class="filter-input"
@@ -372,11 +339,11 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
             inputmode="decimal"
             :placeholder="props.numberPlaceholder || t('filters.numberPlaceholder')"
             @blur="numberValue = normalizeNumberInput(numberValue)"
-            @keydown.enter.prevent.stop="handleConfirm"
+            @keydown.enter.stop="handleConfirm"
           />
-        </div>
-        <div class="filter-field">
-          <div class="filter-label">{{ t('filters.rangeTo') }}</div>
+        </label>
+        <label class="filter-field">
+          <span class="filter-label">{{ t('filters.rangeTo') }}</span>
           <input
             v-model="numberValueTo"
             class="filter-input"
@@ -384,9 +351,9 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
             inputmode="decimal"
             :placeholder="props.numberPlaceholder || t('filters.numberPlaceholder')"
             @blur="numberValueTo = normalizeNumberInput(numberValueTo)"
-            @keydown.enter.prevent.stop="handleConfirm"
+            @keydown.enter.stop="handleConfirm"
           />
-        </div>
+        </label>
       </div>
       <input
         v-else
@@ -397,7 +364,7 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
         :placeholder="props.numberPlaceholder || t('filters.numberPlaceholder')"
         style="width: 100%"
         @blur="numberValue = normalizeNumberInput(numberValue)"
-        @keydown.enter.prevent.stop="handleConfirm"
+        @keydown.enter.stop="handleConfirm"
       />
     </template>
   </div>
@@ -489,11 +456,17 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
 .radio input[type='radio']:checked + .dot::after {
   opacity: 1; /* 勾选时显示蓝色内圈 */
 }
+.radio input:focus-visible + .dot,
+.tag:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .radio:hover .dot {
   border-color: var(--text-weak);
   background: rgba(0, 0, 0, 0.02);
 }
 .tag {
+  font: inherit;
   height: 24px;
   line-height: 24px;
   padding: 0 8px;

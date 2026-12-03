@@ -3,75 +3,45 @@ import type { FileSystemOperation } from '@shared/fileSystemOperation'
 
 export type { FileSystemOperation }
 
+// Empty names are inline creation drafts. They can be present in either UI snapshot.
+const namedChildren = (node: IDir) => node.children?.filter((child) => child.dirName !== '') ?? []
+
 export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): FileSystemOperation[] {
   const operations: FileSystemOperation[] = []
   const deletedPaths = new Set<string>() // 跟踪已删除的路径
-  const movedNodes = new Map<string, { oldPath: string; newPath: string; node: IDir }>() // 跟踪移动的节点
-  const processedForMove = new Set<string>() // 专门跟踪已处理的移动节点
+  const processedForMove = new Set<string>()
 
-  // 检查路径是否在回收站节点下
   function isInTrash(path: string): boolean {
-    return path.startsWith('library/RecycleBin')
+    return path === 'library/RecycleBin' || path.startsWith('library/RecycleBin/')
   }
 
-  // 预处理：构建UUID到路径的映射
-  function buildUuidPathMap(
-    node: IDir,
-    parentPath: string = '',
-    map = new Map<string, string>()
-  ): Map<string, string> {
-    const fullPath = parentPath ? `${parentPath}/${node.dirName}` : node.dirName
-    map.set(node.uuid, fullPath)
-
-    if (node.children && node.children.length > 0) {
-      node.children.forEach((child) => buildUuidPathMap(child, fullPath, map))
+  function indexTree(root: IDir) {
+    const index = new Map<string, { node: IDir; path: string; parentUuid?: string }>()
+    function visit(node: IDir, path: string, parentUuid?: string) {
+      index.set(node.uuid, { node, path, parentUuid })
+      for (const child of namedChildren(node)) visit(child, path + '/' + child.dirName, node.uuid)
     }
-
-    return map
+    visit(root, root.dirName)
+    return index
   }
 
-  // 构建UUID到路径的映射
-  const oldUuidPathMap = buildUuidPathMap(oldTree)
-  const newUuidPathMap = buildUuidPathMap(newTree)
-
-  // 首先检测移动的节点
-  oldUuidPathMap.forEach((oldPath, uuid) => {
-    const newPath = newUuidPathMap.get(uuid)
-    if (newPath && oldPath !== newPath) {
-      // 如果节点在新旧树中路径不同，可能是移动操作
-      // 但需要排除仅由于父节点重命名导致的路径变化
-
-      const oldParts = oldPath.split('/')
-      const newParts = newPath.split('/')
-
-      // 如果只是末尾节点名称变化，这是重命名而非移动
-      if (
-        oldParts.length === newParts.length &&
-        oldParts.slice(0, -1).join('/') === newParts.slice(0, -1).join('/')
-      ) {
-        // 这是重命名操作，不记录为移动
-        return
-      }
-
-      // 否则，这是一个移动操作
-      const getNodeByUuid = (tree: IDir, targetUuid: string): IDir | null => {
-        if (tree.uuid === targetUuid) return tree
-        if (!tree.children) return null
-
-        for (const child of tree.children) {
-          const found = getNodeByUuid(child, targetUuid)
-          if (found) return found
-        }
-
-        return null
-      }
-
-      const node = getNodeByUuid(newTree, uuid)
-      if (node) {
-        movedNodes.set(uuid, { oldPath, newPath, node })
-      }
+  const before = indexTree(oldTree)
+  const after = indexTree(newTree)
+  const movedNodes = new Map<
+    string,
+    { oldPath: string; newPath: string; node: IDir; oldNode: IDir }
+  >()
+  for (const [uuid, from] of before) {
+    const to = after.get(uuid)
+    if (to && from.parentUuid !== to.parentUuid) {
+      movedNodes.set(uuid, {
+        oldPath: from.path,
+        newPath: to.path,
+        node: to.node,
+        oldNode: from.node
+      })
     }
-  })
+  }
 
   // 递归处理目录树
   function processTree(
@@ -106,14 +76,8 @@ export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): Fil
           processedForMove.add(newNode.uuid)
         }
 
-        // 如果有子节点，仍然需要处理
-        if (newNode.children && newNode.children.length > 0) {
-          const nextParentPath = newPath
-          newNode.children.forEach((child) => {
-            processTree(undefined, child, nextParentPath)
-          })
-        }
-
+        // 目录移动本身会携带整个子树。对照旧节点，只为独立变化生成子操作。
+        processTree(moveInfo.oldNode, newNode, parentPath)
         return
       }
 
@@ -128,13 +92,13 @@ export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): Fil
       // 递归处理子节点
       if (newNode.children) {
         const nextParentPath = newPath
-        newNode.children.forEach((child) => {
+        namedChildren(newNode).forEach((child) => {
           processTree(undefined, child, nextParentPath)
         })
       }
     } else if (oldNode && !newNode) {
       // 删除节点 - 检查父路径是否已被删除
-      const oldPath = getFullPath(oldNode)
+      const oldPath = before.get(oldNode.uuid)!.path
 
       // 如果这个节点已经被处理为移动操作，跳过删除
       if (processedForMove.has(oldNode.uuid)) {
@@ -182,47 +146,11 @@ export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): Fil
       const oldPath = getFullPath(oldNode)
       const newPath = getFullPath(newNode)
 
-      // 如果这个节点已经作为移动操作处理，则跳过重命名和重排序
-      if (processedForMove.has(oldNode.uuid)) {
-        // 但仍然需要处理子节点
-        if (oldNode.children || newNode.children) {
-          const oldChildren = oldNode.children || []
-          const newChildren = newNode.children || []
-
-          // 创建子节点映射
-          const oldMap = new Map(oldChildren.map((child) => [child.uuid, child]))
-          const newMap = new Map(newChildren.map((child) => [child.uuid, child]))
-
-          // 处理新增的子节点
-          newChildren.forEach((newChild) => {
-            if (!oldMap.has(newChild.uuid)) {
-              processTree(undefined, newChild, newPath)
-            }
-          })
-
-          // 处理删除的子节点
-          oldChildren.forEach((oldChild) => {
-            if (!newMap.has(oldChild.uuid)) {
-              processTree(oldChild, undefined, oldPath)
-            }
-          })
-
-          // 处理保留的子节点
-          oldChildren.forEach((oldChild) => {
-            const newChild = newMap.get(oldChild.uuid)
-            if (newChild) {
-              processTree(oldChild, newChild, newPath)
-            }
-          })
-        }
-        return
-      }
-
-      if (oldNode.dirName !== newNode.dirName) {
+      if (!processedForMove.has(oldNode.uuid) && oldNode.dirName !== newNode.dirName) {
         operations.push({
           type: 'rename',
           path: oldPath,
-          newPath: newPath,
+          newPath,
           newName: newNode.dirName,
           uuid: newNode.uuid,
           nodeType: newNode.type
@@ -230,7 +158,7 @@ export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): Fil
       }
 
       // 检查order是否发生变化 - 这是唯一需要更新 SQLite 顺序的情况
-      if (oldNode.order !== newNode.order) {
+      if (!processedForMove.has(oldNode.uuid) && oldNode.order !== newNode.order) {
         operations.push({
           type: 'reorder',
           path: newPath,
@@ -243,38 +171,15 @@ export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): Fil
 
       // 处理子节点
       if (oldNode.children || newNode.children) {
-        const oldChildren = oldNode.children || []
-        const newChildren = newNode.children || []
+        const oldChildren = namedChildren(oldNode)
+        const newChildren = namedChildren(newNode)
 
         // 创建子节点映射
         const oldMap = new Map(oldChildren.map((child) => [child.uuid, child]))
         const newMap = new Map(newChildren.map((child) => [child.uuid, child]))
 
-        // 创建名称到节点的映射，用于检测同名冲突
-        const oldNameMap = new Map(oldChildren.map((child) => [child.dirName, child]))
-
-        // 处理新增的子节点
         newChildren.forEach((newChild) => {
           if (!oldMap.has(newChild.uuid)) {
-            // 检查是否存在同名节点
-            const existingNode = oldNameMap.get(newChild.dirName)
-            if (existingNode && !newMap.has(existingNode.uuid)) {
-              // 如果存在同名节点，先删除它
-              const childOldPath = `${newPath}/${existingNode.dirName}`
-
-              // 如果这个节点已经作为移动操作处理，则跳过删除
-              if (processedForMove.has(existingNode.uuid)) {
-                return
-              }
-
-              operations.push({
-                type: isInTrash(childOldPath) ? 'permanentlyDelete' : 'delete',
-                path: childOldPath,
-                uuid: existingNode.uuid,
-                nodeType: existingNode.type
-              })
-              deletedPaths.add(childOldPath) // 标记此路径已被删除
-            }
             processTree(undefined, newChild, newPath)
           }
         })
@@ -300,7 +205,7 @@ export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): Fil
   processTree(oldTree, newTree)
 
   // 按照操作类型和路径深度排序
-  return operations.sort((a, b) => {
+  operations.sort((a, b) => {
     // 如果两个操作都是删除相关操作，按路径深度排序（更深的路径先删除）
     if (
       (a.type === 'delete' || a.type === 'permanentlyDelete') &&
@@ -342,4 +247,68 @@ export function calculateFileSystemOperations(oldTree: IDir, newTree: IDir): Fil
 
     return 0
   })
+
+  // 拖入新建目录时，目标的每一级父目录都要先落盘。order 只表示同级显示顺序。
+  const placements = new Map(
+    operations
+      .filter((item) => item.type === 'create' || item.type === 'move')
+      .map((item) => [item.uuid, item] as const)
+  )
+  const deletes = new Set(
+    operations
+      .filter((item) => item.type === 'delete' || item.type === 'permanentlyDelete')
+      .map((item) => item.uuid)
+  )
+  const movesBeforeDelete = new Map<string, FileSystemOperation[]>()
+  for (const item of placements.values()) {
+    if (item.type !== 'move') continue
+    let parent = before.get(item.uuid)?.parentUuid
+    while (parent) {
+      if (deletes.has(parent)) {
+        const moves = movesBeforeDelete.get(parent) ?? []
+        moves.push(item)
+        movesBeforeDelete.set(parent, moves)
+      }
+      parent = before.get(parent)?.parentUuid
+    }
+  }
+  const placed = new Set<string>()
+  function currentPath(uuid: string): string {
+    const entry = (placed.has(uuid) ? after : before).get(uuid)!
+    return entry.parentUuid
+      ? currentPath(entry.parentUuid) + '/' + entry.node.dirName
+      : entry.node.dirName
+  }
+  const ordered: FileSystemOperation[] = []
+  const emitted = new Set<FileSystemOperation>()
+  function emit(item: FileSystemOperation) {
+    if (emitted.has(item)) return
+    for (const move of movesBeforeDelete.get(item.uuid) ?? []) emit(move)
+    if (placements.get(item.uuid) === item) {
+      let parent = after.get(item.uuid)?.parentUuid
+      while (parent) {
+        const placement = placements.get(parent)
+        if (placement) {
+          emit(placement)
+          break
+        }
+        parent = after.get(parent)?.parentUuid
+      }
+    }
+    // 上一步可能已移动或重命名了祖先，子操作须读取此时的实际源路径。
+    if (item.type === 'move' || item.type === 'rename') {
+      item.path = currentPath(item.uuid)
+      if (item.type === 'rename') {
+        const parent = before.get(item.uuid)?.parentUuid
+        item.newPath = parent ? currentPath(parent) + '/' + item.newName : item.newName
+      }
+    }
+    if (item.type === 'create' || item.type === 'move' || item.type === 'rename') {
+      placed.add(item.uuid)
+    }
+    emitted.add(item)
+    ordered.push(item)
+  }
+  for (const item of operations) emit(item)
+  return ordered
 }

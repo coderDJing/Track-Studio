@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import hotkeys from 'hotkeys-js'
 import DialogActionFooter from './DialogActionFooter.vue'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t, tLabel } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
@@ -19,6 +20,8 @@ type DialogPayload = {
 
 const STORAGE_KEY = 'rekordboxXmlExportDialog'
 const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
 
 const props = defineProps<{
   dialogTitle: string
@@ -36,7 +39,13 @@ const exportDirName = ref(String(props.defaultExportDirName || '').trim())
 const xmlFileName = ref(String(props.defaultXmlFileName || '').trim())
 const xmlPlaylistName = ref(String(props.defaultXmlPlaylistName || '').trim())
 const mode = ref<RekordboxXmlExportMode>('copy')
-const flashArea = ref('')
+const requiredFields = { targetRootDir, exportDirName, xmlFileName, xmlPlaylistName }
+type RequiredField = keyof typeof requiredFields
+const reportedField = ref<RequiredField>()
+const invalidField = computed(() => {
+  const field = reportedField.value
+  return field && !requiredFields[field].value.trim() ? field : undefined
+})
 
 const modeOptions = computed(() => {
   if (props.lockMode === 'copy') {
@@ -72,87 +81,69 @@ const persistStableDefaults = () => {
     STORAGE_KEY,
     JSON.stringify({
       targetRootDir: targetRootDir.value,
-      mode: mode.value
+      mode: props.lockMode ? previousMode : mode.value
     })
   )
 }
 
 loadPersistedDefaults()
+const previousMode = mode.value
 if (props.lockMode) mode.value = props.lockMode
-
-const flashBorder = (field: string) => {
-  flashArea.value = field
-  let count = 0
-  const interval = setInterval(() => {
-    count += 1
-    if (count >= 3) {
-      clearInterval(interval)
-      flashArea.value = ''
-    }
-  }, 500)
-}
 
 let choosingDir = false
 const chooseDirectory = async () => {
   if (choosingDir) return
   choosingDir = true
-  const folderPath = await window.electron.ipcRenderer.invoke('select-folder', false)
-  choosingDir = false
-  if (Array.isArray(folderPath) && folderPath[0]) {
-    targetRootDir.value = String(folderPath[0] || '').trim()
+  try {
+    const folderPath = await window.electron.ipcRenderer.invoke('select-folder', false)
+    if (Array.isArray(folderPath) && folderPath[0]) {
+      targetRootDir.value = String(folderPath[0] || '').trim()
+    }
+  } finally {
+    choosingDir = false
   }
 }
 
-const moveHint = computed(() => t('rekordboxXmlExport.moveModeHint'))
+const modeHint = computed(() =>
+  t(mode.value === 'copy' ? 'rekordboxXmlExport.copyModeHint' : 'rekordboxXmlExport.moveModeHint')
+)
 
 const confirm = () => {
-  const normalizedRoot = String(targetRootDir.value || '').trim()
-  const normalizedExportDirName = String(exportDirName.value || '').trim()
-  const normalizedXmlFileName = String(xmlFileName.value || '').trim()
-  const normalizedPlaylistName = String(xmlPlaylistName.value || '').trim()
-
-  if (!normalizedRoot) {
-    if (!flashArea.value) flashBorder('targetRootDir')
-    return
-  }
-  if (!normalizedExportDirName) {
-    if (!flashArea.value) flashBorder('exportDirName')
-    return
-  }
-  if (!normalizedXmlFileName) {
-    if (!flashArea.value) flashBorder('xmlFileName')
-    return
-  }
-  if (!normalizedPlaylistName) {
-    if (!flashArea.value) flashBorder('xmlPlaylistName')
-    return
+  for (const field of Object.keys(requiredFields) as RequiredField[]) {
+    if (!requiredFields[field].value.trim()) {
+      reportedField.value = field
+      document.getElementById(uuid + field)?.focus()
+      return
+    }
   }
 
   persistStableDefaults()
   closeWithAnimation(() => {
     props.confirmCallback({
-      targetRootDir: normalizedRoot,
-      exportDirName: normalizedExportDirName,
-      xmlFileName: normalizedXmlFileName,
-      xmlPlaylistName: normalizedPlaylistName,
+      targetRootDir: targetRootDir.value.trim(),
+      exportDirName: exportDirName.value.trim(),
+      xmlFileName: xmlFileName.value.trim(),
+      xmlPlaylistName: xmlPlaylistName.value.trim(),
       mode: mode.value
     })
   })
 }
 
 const cancel = () => {
-  persistStableDefaults()
   closeWithAnimation(() => {
     props.cancelCallback()
   })
 }
 
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
+  shell.value?.focus({ preventScroll: true })
+  hotkeys('E,Enter', uuid, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
     confirm()
     return false
   })
-  hotkeys('Esc', uuid, () => {
+  hotkeys('Esc', uuid, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
     cancel()
     return false
   })
@@ -168,10 +159,15 @@ onUnmounted(() => {
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
       v-dialog-drag="'.dialog-title'"
-      style="width: 560px; min-height: 420px; display: flex; flex-direction: column"
-      class="inner"
+      class="inner xml-export-dialog"
+      ref="shell"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      @keydown.tab.capture="keepTabInDialog"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ props.dialogTitle }}</span>
       </div>
       <div class="dialog-content">
@@ -179,21 +175,41 @@ onUnmounted(() => {
           <div class="form-label">{{ tLabel('rekordboxXmlExport.exportRootDir') }}</div>
           <div class="form-control">
             <bubbleBoxTrigger
-              tag="div"
-              class="choose-dir flashing-border"
+              tag="button"
+              :id="uuid + 'targetRootDir'"
+              type="button"
+              @keydown.enter.stop
+              :aria-label="
+                [t('rekordboxXmlExport.selectExportRootDir'), targetRootDir]
+                  .filter(Boolean)
+                  .join(' — ')
+              "
+              class="choose-dir"
               :title="targetRootDir"
-              :class="{ 'is-flashing': flashArea === 'targetRootDir' }"
+              :aria-invalid="invalidField === 'targetRootDir'"
+              :aria-describedby="invalidField === 'targetRootDir' ? uuid + '-error' : undefined"
               @click="chooseDirectory()"
             >
               {{ targetRootDir || t('rekordboxXmlExport.selectExportRootDir') }}
             </bubbleBoxTrigger>
+            <p
+              v-if="invalidField === 'targetRootDir'"
+              :id="uuid + '-error'"
+              class="field-error"
+              role="alert"
+            >
+              {{ t('rekordboxXmlExport.directoryRequired') }}
+            </p>
           </div>
         </div>
 
         <div class="form-row">
           <div class="form-label">{{ tLabel('rekordboxXmlExport.exportMode') }}</div>
           <div class="form-control mode-options">
-            <div
+            <button
+              type="button"
+              @keydown.enter.stop
+              :aria-pressed="mode === option.key"
               v-for="option in modeOptions"
               :key="option.key"
               class="mode-option"
@@ -201,47 +217,83 @@ onUnmounted(() => {
               @click="mode = props.lockMode || option.key"
             >
               {{ t(option.labelKey) }}
-            </div>
+            </button>
           </div>
         </div>
 
         <div class="mode-hint" :class="{ danger: mode === 'move' }">
-          {{ moveHint }}
+          {{ modeHint }}
         </div>
 
         <div class="form-row">
-          <div class="form-label">{{ tLabel('rekordboxXmlExport.exportDirName') }}</div>
+          <label class="form-label" :for="uuid + 'exportDirName'">{{
+            tLabel('rekordboxXmlExport.exportDirName')
+          }}</label>
           <div class="form-control">
             <input
+              :id="uuid + 'exportDirName'"
               v-model.trim="exportDirName"
-              class="text-input flashing-border"
-              :class="{ 'is-flashing': flashArea === 'exportDirName' }"
+              class="text-input"
+              :aria-invalid="invalidField === 'exportDirName'"
+              :aria-describedby="invalidField === 'exportDirName' ? uuid + '-error' : undefined"
               type="text"
             />
+            <p
+              v-if="invalidField === 'exportDirName'"
+              :id="uuid + '-error'"
+              class="field-error"
+              role="alert"
+            >
+              {{ t('rekordboxXmlExport.nameRequired') }}
+            </p>
           </div>
         </div>
 
         <div class="form-row">
-          <div class="form-label">{{ tLabel('rekordboxXmlExport.xmlFileName') }}</div>
+          <label class="form-label" :for="uuid + 'xmlFileName'">{{
+            tLabel('rekordboxXmlExport.xmlFileName')
+          }}</label>
           <div class="form-control">
             <input
+              :id="uuid + 'xmlFileName'"
               v-model.trim="xmlFileName"
-              class="text-input flashing-border"
-              :class="{ 'is-flashing': flashArea === 'xmlFileName' }"
+              class="text-input"
+              :aria-invalid="invalidField === 'xmlFileName'"
+              :aria-describedby="invalidField === 'xmlFileName' ? uuid + '-error' : undefined"
               type="text"
             />
+            <p
+              v-if="invalidField === 'xmlFileName'"
+              :id="uuid + '-error'"
+              class="field-error"
+              role="alert"
+            >
+              {{ t('rekordboxXmlExport.nameRequired') }}
+            </p>
           </div>
         </div>
 
         <div class="form-row">
-          <div class="form-label">{{ tLabel('rekordboxXmlExport.xmlPlaylistName') }}</div>
+          <label class="form-label" :for="uuid + 'xmlPlaylistName'">{{
+            tLabel('rekordboxXmlExport.xmlPlaylistName')
+          }}</label>
           <div class="form-control">
             <input
+              :id="uuid + 'xmlPlaylistName'"
               v-model.trim="xmlPlaylistName"
-              class="text-input flashing-border"
-              :class="{ 'is-flashing': flashArea === 'xmlPlaylistName' }"
+              class="text-input"
+              :aria-invalid="invalidField === 'xmlPlaylistName'"
+              :aria-describedby="invalidField === 'xmlPlaylistName' ? uuid + '-error' : undefined"
               type="text"
             />
+            <p
+              v-if="invalidField === 'xmlPlaylistName'"
+              :id="uuid + '-error'"
+              class="field-error"
+              role="alert"
+            >
+              {{ t('rekordboxXmlExport.nameRequired') }}
+            </p>
           </div>
         </div>
       </div>
@@ -258,7 +310,16 @@ onUnmounted(() => {
 </template>
 
 <style lang="scss" scoped>
+.xml-export-dialog {
+  width: 560px;
+  min-height: min(420px, var(--dialog-available-height));
+  display: flex;
+  flex-direction: column;
+}
+
 .dialog-content {
+  min-height: 0;
+  overflow-y: auto;
   padding: 18px 20px 12px;
   display: flex;
   flex-direction: column;
@@ -280,6 +341,7 @@ onUnmounted(() => {
 }
 
 .form-control {
+  min-width: 0;
   flex: 1 1 auto;
 }
 
@@ -296,6 +358,8 @@ onUnmounted(() => {
 }
 
 .choose-dir {
+  text-align: left;
+  cursor: pointer;
   padding: 7px 10px;
   overflow: hidden;
   white-space: nowrap;
@@ -322,6 +386,7 @@ onUnmounted(() => {
 }
 
 .mode-option {
+  color: var(--text);
   min-width: 110px;
   min-height: 36px;
   display: inline-flex;
@@ -345,6 +410,12 @@ onUnmounted(() => {
   }
 }
 
+.choose-dir:focus-visible,
+.mode-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .mode-hint {
   margin-left: 144px;
   font-size: 13px;
@@ -352,11 +423,37 @@ onUnmounted(() => {
   line-height: 1.5;
 
   &.danger {
-    color: #c05c34;
+    color: var(--warning-text);
   }
 }
 
-.is-flashing {
-  border-color: #be1100 !important;
+.xml-export-dialog [aria-invalid='true'] {
+  border-color: var(--danger-text);
+}
+
+.field-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--danger-text);
+}
+@media (max-width: 520px) {
+  .form-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .form-label {
+    width: auto;
+    text-align: left;
+  }
+
+  .mode-options {
+    flex-wrap: wrap;
+  }
+
+  .mode-hint {
+    margin-left: 0;
+  }
 }
 </style>

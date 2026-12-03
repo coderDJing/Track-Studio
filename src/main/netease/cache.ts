@@ -3,6 +3,7 @@ import { createWriteStream } from 'node:fs'
 import { readdir, rename, stat, unlink, utimes } from 'node:fs/promises'
 import { Readable, Transform } from 'node:stream'
 import fsExtra = require('fs-extra')
+import { statIfPresent } from '../fileStat'
 import store from '../store'
 import { log } from '../log'
 import { getNeteasePreviewCacheDir } from './paths'
@@ -28,6 +29,8 @@ type CacheEntry = { path: string; level: string }
 
 /** songId → 缓存文件；启动后第一次用到时扫描一次 */
 let index: Map<string, CacheEntry> | null = null
+const activeWrites = new Map<string, { controller: AbortController; done: Promise<void> }>()
+let clearCount = 0
 let enforceTimer: ReturnType<typeof setTimeout> | null = null
 
 export function getPreviewCacheLimitBytes(): number {
@@ -119,6 +122,7 @@ export function teeStreamToFile(options: {
   finalPath: string
   source: Readable
   expectedBytes: number
+  signal?: AbortSignal
   onSettled?: (ok: boolean) => void
 }): Readable {
   const { finalPath, source, expectedBytes } = options
@@ -128,16 +132,20 @@ export function teeStreamToFile(options: {
   let bytes = 0
   let settled = false
   let cacheBroken = false
+  let publishing = false
 
   const settle = (ok: boolean) => {
     if (settled) return
     settled = true
+    options.signal?.removeEventListener('abort', abort)
     options.onSettled?.(ok)
   }
 
   const abort = () => {
-    if (settled) return
+    if (settled || publishing) return
     settled = true
+    cacheBroken = true
+    options.signal?.removeEventListener('abort', abort)
     // Windows 上 destroy() 不会立刻放开文件句柄，先等 close 再删，否则 .part 会留下。
     const removePart = () => {
       void unlink(partPath)
@@ -153,6 +161,9 @@ export function teeStreamToFile(options: {
     fileStream.destroy()
   }
 
+  options.signal?.addEventListener('abort', abort, { once: true })
+  if (options.signal?.aborted) abort()
+
   // 缓存写失败绝不能影响播放：出错就闭嘴，继续把字节转发给播放器。
   fileStream.on('error', (error) => {
     cacheBroken = true
@@ -165,12 +176,13 @@ export function teeStreamToFile(options: {
       abort()
       return
     }
+    publishing = true
     void rename(partPath, finalPath)
       .then(() => settle(true))
       .catch((error) => {
         log.warn('[netease] 试听缓存落盘失败', error)
-        void unlink(partPath).catch(() => {})
-        settle(false)
+        publishing = false
+        abort()
       })
   }
 
@@ -217,7 +229,7 @@ export function teeStreamToFile(options: {
   tee.on('close', () => {
     // 正常结束这一路已经交给 'end' 了，别在这里抢着删
     if (settled) return
-    if (!cacheBroken && bytes === expectedBytes) return
+    if (tee.readableEnded) return
     abort()
   })
   tee.on('error', abort)
@@ -241,7 +253,7 @@ export function teeToPreviewCache(
   source: Readable,
   expectedBytes: number
 ): NodeJS.ReadableStream {
-  if (!Number.isFinite(expectedBytes) || expectedBytes <= 0) return source
+  if (clearCount || !Number.isFinite(expectedBytes) || expectedBytes <= 0) return source
   const ext = extFromContentType(contentType)
   if (!ext) return source
 
@@ -254,19 +266,30 @@ export function teeToPreviewCache(
   const safeLevel = /^[a-z0-9]+$/i.test(level) ? level.toLowerCase() : 'unknown'
   const finalPath = path.join(dir, `${songId}.${safeLevel}.${ext}`)
 
+  if (activeWrites.has(finalPath)) return source
+  const controller = new AbortController()
+  let finishWrite!: () => void
+  const done = new Promise<void>((resolve) => {
+    finishWrite = resolve
+  })
+  activeWrites.set(finalPath, { controller, done })
+
   return teeStreamToFile({
     finalPath,
     source,
     expectedBytes,
-    onSettled: (ok) => {
-      if (!ok) return
-      void (async () => {
+    signal: controller.signal,
+    onSettled: async (ok) => {
+      try {
+        if (!ok || controller.signal.aborted) return
         const map = await ensureIndex()
         map.set(String(songId), { path: finalPath, level: safeLevel })
-        // 同一首歌的其它档位缓存已经过时：留着只会被 LRU 慢慢清，不如现在收掉
         await removeSiblingCacheFiles(songId, finalPath)
         scheduleEnforce()
-      })()
+      } finally {
+        activeWrites.delete(finalPath)
+        finishWrite()
+      }
     }
   })
 }
@@ -340,40 +363,54 @@ export async function enforcePreviewCacheLimit(): Promise<{ removed: number; fre
   return { removed, freedBytes }
 }
 
+async function listPreviewCacheFiles(dir: string) {
+  try {
+    return await readdir(dir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+}
+
 export async function clearPreviewCache(): Promise<{ removed: number; freedBytes: number }> {
   const dir = getNeteasePreviewCacheDir()
   let removed = 0
   let freedBytes = 0
+  let firstError: unknown
+  clearCount++
   try {
-    const names = await readdir(dir)
-    for (const name of names) {
+    const writes = Array.from(activeWrites.values())
+    for (const write of writes) write.controller.abort()
+    await Promise.all(writes.map((write) => write.done))
+    for (const name of await listPreviewCacheFiles(dir)) {
       const filePath = path.join(dir, name)
       try {
-        const info = await stat(filePath)
+        const info = await statIfPresent(filePath)
+        if (!info?.isFile()) continue
         await unlink(filePath)
         removed += 1
         freedBytes += info.size
-      } catch {}
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') firstError ??= error
+      }
     }
-  } catch {}
-  invalidatePreviewCacheIndex()
-  return { removed, freedBytes }
+    if (firstError) throw firstError
+    return { removed, freedBytes }
+  } finally {
+    clearCount--
+    invalidatePreviewCacheIndex()
+  }
 }
 
 export async function getPreviewCacheUsage(): Promise<{ count: number; bytes: number }> {
   const dir = getNeteasePreviewCacheDir()
   let count = 0
   let bytes = 0
-  try {
-    const names = await readdir(dir)
-    for (const name of names) {
-      try {
-        const info = await stat(path.join(dir, name))
-        if (!info.isFile()) continue
-        count += 1
-        bytes += info.size
-      } catch {}
-    }
-  } catch {}
+  for (const name of await listPreviewCacheFiles(dir)) {
+    const info = await statIfPresent(path.join(dir, name))
+    if (!info?.isFile()) continue
+    count += 1
+    bytes += info.size
+  }
   return { count, bytes }
 }

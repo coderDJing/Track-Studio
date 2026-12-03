@@ -5,7 +5,7 @@ import { v4 as uuidV4 } from 'uuid'
 import { t, tLabel } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 
@@ -26,7 +26,7 @@ const emit = defineEmits<{
 }>()
 
 const uuid = uuidV4()
-const runtime = useRuntimeStore()
+useConfirmDialogPresence()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const target = ref<'overwrite' | 'new-version'>('new-version')
 const format = ref<'original' | 'wav'>('original')
@@ -82,11 +82,9 @@ onMounted(() => {
   hotkeys('E,Enter', uuid, () => confirm())
   hotkeys('Esc', uuid, () => cancel())
   utils.setHotkeysScpoe(uuid)
-  runtime.confirmShow = true
 })
 onUnmounted(() => {
   utils.delHotkeysScope(uuid)
-  runtime.confirmShow = false
 })
 </script>
 

@@ -7,6 +7,7 @@ export default (options: {
   value?: string
   placeholder?: string
   confirmText?: string
+  validate?: (value: string) => string
 }): Promise<string | null> =>
   new Promise((resolve) => {
     const div = document.createElement('div')

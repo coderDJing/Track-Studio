@@ -236,7 +236,7 @@ interface Runtime {
   pioneerSelectedDurations: string[]
   manualKeyAnalysisPendingFilePaths: string[]
   playlistAnalysisPromptDismissedSongListUUIDs: string[]
-  confirmShow: boolean
+  openConfirmDialogCount: number
   librarySetupActive: boolean
   librarySetupMode: LibrarySetupMode | null
   librarySetupErrorHint: LibrarySetupErrorHint | null
@@ -412,7 +412,7 @@ export const useRuntimeStore = defineStore('runtime', {
       pioneerSelectedDurations: [],
       manualKeyAnalysisPendingFilePaths: [],
       playlistAnalysisPromptDismissedSongListUUIDs: [],
-      confirmShow: false, //是否有确认框正在显示
+      openConfirmDialogCount: 0,
       librarySetupActive: false,
       librarySetupMode: null,
       librarySetupErrorHint: null,
@@ -501,6 +501,9 @@ export const useRuntimeStore = defineStore('runtime', {
       focusArea: 'none',
       selectedPlaylistIds: []
     }
+  },
+  getters: {
+    confirmShow: (state) => state.openConfirmDialogCount > 0
   },
   actions: {
     setCloudSyncMinimized(minimized: boolean) {

@@ -1,3 +1,5 @@
+import { statIfPresent } from '../fileStat'
+import { libraryAudioFileExtensions } from '../../shared/audioFormats'
 import path = require('node:path')
 import type { BrowserWindow } from 'electron'
 import store from '../store'
@@ -31,6 +33,7 @@ export type RecycleBinDeleteSummary = {
   success: number
   failed: number
   removedPaths: string[]
+  error?: string
 }
 
 export type RecycleBinEmptyJobStart = {
@@ -225,19 +228,22 @@ const runRecycleBinEmptyJob = async (
       priority: 'foreground'
     })
     const remainingPathKeys = new Set(remainingScan.filePaths.map(normalizePathKey))
-    const missingRecords = records
-      .filter((record) => {
-        const absPath = resolveRecycleBinRecordAbsPath(record.filePath)
-        return !absPath || !remainingPathKeys.has(normalizePathKey(absPath))
-      })
-      .map((record) => record.filePath)
+    const missingRecords: string[] = []
+    const alreadyRemoved = new Set(removedRecordKeys)
+    for (const { recordKey } of recordByAbsPath.values()) {
+      if (alreadyRemoved.has(recordKey)) continue
+      const absPath = resolveRecycleBinRecordAbsPath(recordKey)
+      if (
+        absPath &&
+        !remainingPathKeys.has(normalizePathKey(absPath)) &&
+        !(await statIfPresent(absPath))
+      ) {
+        missingRecords.push(recordKey)
+      }
+    }
     if (missingRecords.length > 0) deleteRecycleBinRecords(missingRecords)
 
-    const audioExtensions = new Set(
-      (store.settingConfig.audioExt || []).map((extension) =>
-        extension.startsWith('.') ? extension.toLowerCase() : `.${extension.toLowerCase()}`
-      )
-    )
+    const audioExtensions = new Set(libraryAudioFileExtensions(store.settingConfig.audioExt))
     const hasAudioFiles = remainingScan.filePaths.some((filePath) =>
       audioExtensions.has(path.extname(filePath).toLowerCase())
     )
@@ -263,7 +269,13 @@ const runRecycleBinEmptyJob = async (
       total: 1
     })
     log.error('清空回收站后台任务失败:', error)
-    return { total, success, failed, removedPaths }
+    return {
+      total,
+      success,
+      failed,
+      removedPaths,
+      error: error instanceof Error ? error.message : String(error)
+    }
   }
 }
 
@@ -281,7 +293,7 @@ export function startRecycleBinEmptyTask(
     }
     void runRecycleBinEmptyJob(jobId, sendProgress).then(finish, (error) => {
       log.error('清空回收站后台任务异常退出:', error)
-      finish(emptySummary())
+      finish({ ...emptySummary(), error: error instanceof Error ? error.message : String(error) })
     })
   })
   return { accepted: true, jobId }

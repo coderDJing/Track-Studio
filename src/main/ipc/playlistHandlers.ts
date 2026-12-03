@@ -623,10 +623,13 @@ export function registerPlaylistHandlers() {
         items: Array.isArray(payload?.items) ? payload.items : []
       }).then((result) => {
         if (result.summary.success > 0) {
-          scheduleCuratedLibrarySyncIfUnderCurated([
-            ...result.updates.map((item) => item.oldFilePath),
-            ...result.updates.map((item) => item.song.filePath)
-          ])
+          const renamedPaths = result.items
+            .filter(
+              (item) => item.status === 'success' || item.status === 'library_update_incomplete'
+            )
+            .map((item) => item.filePath)
+          // Batch renames keep the file in the same library directory.
+          scheduleCuratedLibrarySyncIfUnderCurated(renamedPaths)
         }
         return result
       })

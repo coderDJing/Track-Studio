@@ -20,6 +20,15 @@ const inputText = ref('')
 const valid = computed(
   () => inputText.value.trim().toLowerCase() === props.confirmKeyword.toLowerCase()
 )
+
+function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () => void) {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (event.key === 'Enter' || event.key === 'Escape') {
+    event.preventDefault()
+    if (event.key === 'Enter') confirm()
+    else cancel()
+  }
+}
 </script>
 
 <template>
@@ -43,9 +52,7 @@ const valid = computed(
         :placeholder="placeholder"
         autocomplete="off"
         spellcheck="false"
-        @keydown.stop
-        @keydown.enter.prevent="!$event.isComposing && confirm()"
-        @keydown.esc="!$event.isComposing && cancel()"
+        @keydown.stop="handleKeywordKey($event, confirm, cancel)"
       />
     </label>
   </ConfirmDialog>

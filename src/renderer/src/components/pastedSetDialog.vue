@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, toRaw, watch } from 'vue'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
@@ -14,7 +14,7 @@ const props = defineProps<{
   save: (name: string, tracks: SetMatchTrack[]) => Promise<void>
   close: () => void
 }>()
-const runtime = useRuntimeStore()
+useConfirmDialogPresence()
 const scope = uuidV4()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const input = ref<HTMLTextAreaElement>()
@@ -141,7 +141,6 @@ async function copyRest() {
   }
 }
 onMounted(() => {
-  runtime.confirmShow = true
   utils.setHotkeysScpoe(scope)
   void nextTick(() => input.value?.focus())
 })
@@ -150,7 +149,6 @@ onUnmounted(() => {
   if (loadingCatalog) void window.electron.ipcRenderer.invoke('setList:cancel-match-catalog', scope)
   clearTimeout(timer)
   worker?.terminate()
-  runtime.confirmShow = false
   utils.delHotkeysScope(scope)
 })
 </script>

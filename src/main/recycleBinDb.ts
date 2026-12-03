@@ -1,3 +1,5 @@
+import { mainFilePathKey } from './filePathComparison'
+import { normalizedSongCachePathSql } from './libraryCacheDb/songCachePathSql'
 import { getLibraryDb, isSqliteRow, type SqliteDatabase } from './libraryDb'
 import { log } from './log'
 import { runTracedSync } from './services/mainProcessActivityTraceState'
@@ -28,35 +30,10 @@ export const normalizeRecycleBinStoredPath = (value: string): string => {
   return normalized.replace(/\\/g, '/')
 }
 
-export const normalizeRecycleBinRecordPathKey = (
-  value: string,
-  platform = process.platform
-): string => {
-  const normalized = String(value || '')
-    .trim()
-    .replace(/\\/g, '/')
-  return platform === 'win32' ? normalized.toLowerCase() : normalized
-}
+export const normalizeRecycleBinRecordPathKey = mainFilePathKey
 
-const getPathLookupCandidates = (value: string): string[] => {
-  const raw = String(value || '').trim()
-  if (!raw) return []
-  const canonical = normalizeRecycleBinStoredPath(raw)
-  return Array.from(new Set([raw, canonical, canonical.replace(/\//g, '\\')]))
-}
-
-const buildPathLookup = (value: string): { clause: string; params: string[] } => {
-  const candidates = getPathLookupCandidates(value)
-  const column = process.platform === 'win32' ? 'LOWER(file_path)' : 'file_path'
-  const params =
-    process.platform === 'win32'
-      ? candidates.map((candidate) => candidate.toLowerCase())
-      : candidates
-  return {
-    clause: `${column} IN (${params.map(() => '?').join(', ')})`,
-    params
-  }
-}
+const pathLookupClause = () =>
+  `${normalizedSongCachePathSql('file_path')} = ${normalizedSongCachePathSql('?')}`
 
 function normalizeRecord(row: unknown): RecycleBinRecord | null {
   if (!isSqliteRow(row) || !row.file_path) return null
@@ -97,18 +74,21 @@ export function listRecycleBinRecords(): RecycleBinRecord[] {
   }
 }
 
+function readRecycleBinRecord(db: SqliteDatabase, filePath: string): RecycleBinRecord | null {
+  if (!filePath.trim()) return null
+  const row = db
+    .prepare(
+      `SELECT ${SELECT_COLUMNS} FROM ${TABLE} WHERE ${pathLookupClause()} ORDER BY deleted_at_ms DESC LIMIT 1`
+    )
+    .get(filePath)
+  return normalizeRecord(row)
+}
+
 export function getRecycleBinRecord(filePath: string): RecycleBinRecord | null {
   const db = getLibraryDb()
   if (!db || !filePath) return null
   try {
-    const lookup = buildPathLookup(filePath)
-    if (lookup.params.length === 0) return null
-    const row = db
-      .prepare(
-        `SELECT ${SELECT_COLUMNS} FROM ${TABLE} WHERE ${lookup.clause} ORDER BY deleted_at_ms DESC LIMIT 1`
-      )
-      .get(...lookup.params)
-    return normalizeRecord(row)
+    return readRecycleBinRecord(db, filePath)
   } catch (error) {
     log.error('[sqlite] recycle bin get failed', error)
     return null
@@ -158,18 +138,10 @@ const INSERT_SQL = `INSERT INTO ${TABLE} (
           content_sha256 = COALESCE(excluded.content_sha256, ${TABLE}.content_sha256),
           content_size = COALESCE(excluded.content_size, ${TABLE}.content_size)`
 
-const writeRecycleBinRecord = (
-  db: SqliteDatabase,
-  canonicalRecord: RecycleBinRecord,
-  existing: RecycleBinRecord | null
-) => {
-  const lookup = buildPathLookup(canonicalRecord.filePath)
-  if (lookup.params.length > 0) {
-    db.prepare(`DELETE FROM ${TABLE} WHERE ${lookup.clause}`).run(...lookup.params)
-  }
-  // DELETE 使用 Windows 不区分大小写匹配，INSERT 却受 SQLite 主键的字节比较约束。
-  // 因此路径仅大小写不同（或 legacy 路径别名）时，旧实现会漏删并触发 UNIQUE(file_path)。
-  // 此处以同一个 canonical 路径做查找和写入，再用 ON CONFLICT 作为最终原子兜底。
+const writeRecycleBinRecord = (db: SqliteDatabase, canonicalRecord: RecycleBinRecord) => {
+  const existing = readRecycleBinRecord(db, canonicalRecord.filePath)
+  if (existing && existing.deletedAtMs > canonicalRecord.deletedAtMs) return false
+  db.prepare(`DELETE FROM ${TABLE} WHERE ${pathLookupClause()}`).run(canonicalRecord.filePath)
   db.prepare(INSERT_SQL).run(
     canonicalRecord.filePath,
     canonicalRecord.deletedAtMs,
@@ -180,6 +152,7 @@ const writeRecycleBinRecord = (
     canonicalRecord.contentSha256 || existing?.contentSha256 || null,
     canonicalRecord.contentSize ?? existing?.contentSize ?? null
   )
+  return true
 }
 
 export function upsertRecycleBinRecord(record: RecycleBinRecord): boolean {
@@ -188,16 +161,8 @@ export function upsertRecycleBinRecord(record: RecycleBinRecord): boolean {
   try {
     const canonicalRecord = buildCanonicalRecord(record)
     if (!canonicalRecord) return false
-    const existing = getRecycleBinRecord(canonicalRecord.filePath)
-    const existingMs = existing?.deletedAtMs ?? null
-    if (existingMs !== null && existingMs > canonicalRecord.deletedAtMs) {
-      return false
-    }
-    const write = db.transaction(() => {
-      writeRecycleBinRecord(db, canonicalRecord, existing)
-    })
-    runTracedSync('sqlite:recycle-bin-record-upsert', () => write())
-    return true
+    const write = db.transaction(() => writeRecycleBinRecord(db, canonicalRecord))
+    return runTracedSync('sqlite:recycle-bin-record-upsert', () => write())
   } catch (error) {
     log.error('[sqlite] recycle bin upsert failed', error)
     return false
@@ -221,22 +186,14 @@ export function upsertRecycleBinRecords(records: RecycleBinRecord[]): number {
 
   try {
     return runTracedSync('sqlite:recycle-bin-record-batch-upsert', () => {
-      const existingByPath = new Map<string, RecycleBinRecord | null>()
-      for (const record of list) {
-        if (!existingByPath.has(record.filePath)) {
-          existingByPath.set(record.filePath, getRecycleBinRecord(record.filePath))
-        }
-      }
       const write = db.transaction(() => {
+        let written = 0
         for (const record of list) {
-          const existing = existingByPath.get(record.filePath) ?? null
-          const existingMs = existing?.deletedAtMs ?? null
-          if (existingMs !== null && existingMs > record.deletedAtMs) continue
-          writeRecycleBinRecord(db, record, existing)
+          if (writeRecycleBinRecord(db, record)) written++
         }
+        return written
       })
-      write()
-      return list.length
+      return write()
     })
   } catch (error) {
     log.error('[sqlite] recycle bin batch upsert failed, falling back to per-record', error)
@@ -252,9 +209,8 @@ export function deleteRecycleBinRecord(filePath: string): boolean {
   const db = getLibraryDb()
   if (!db || !filePath) return false
   try {
-    const lookup = buildPathLookup(filePath)
-    if (lookup.params.length === 0) return false
-    db.prepare(`DELETE FROM ${TABLE} WHERE ${lookup.clause}`).run(...lookup.params)
+    if (!filePath.trim()) return false
+    db.prepare(`DELETE FROM ${TABLE} WHERE ${pathLookupClause()}`).run(filePath)
     return true
   } catch (error) {
     log.error('[sqlite] recycle bin delete failed', error)
@@ -268,12 +224,10 @@ export function deleteRecycleBinRecords(filePaths: string[]): number {
   try {
     let deleted = 0
     const run = db.transaction((items: string[]) => {
+      const remove = db.prepare(`DELETE FROM ${TABLE} WHERE ${pathLookupClause()}`)
       for (const fp of items) {
-        const lookup = buildPathLookup(fp)
-        if (lookup.params.length === 0) continue
-        const result = db
-          .prepare(`DELETE FROM ${TABLE} WHERE ${lookup.clause}`)
-          .run(...lookup.params)
+        if (!fp?.trim()) continue
+        const result = remove.run(fp)
         deleted += Number(result.changes || 0)
       }
     })

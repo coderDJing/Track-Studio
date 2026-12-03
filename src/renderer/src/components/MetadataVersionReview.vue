@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import type {
   IMetadataAutoFillItemResult,
   ISongInfo,
@@ -31,6 +31,7 @@ const preview = ref(false)
 const expanded = ref(false)
 const busy = ref(false)
 const error = ref('')
+const errorMessage = useTemplateRef<HTMLElement>('errorMessage')
 const changed = computed(() => changedReviewFields(props.review))
 const selected = ref<ReviewField[]>(
   changed.value.filter((key) => isEmptyTag(props.review.local[key]))
@@ -96,6 +97,10 @@ async function write() {
     })
   } finally {
     busy.value = false
+    if (error.value) {
+      await nextTick()
+      errorMessage.value?.scrollIntoView({ block: 'nearest' })
+    }
   }
 }
 </script>
@@ -108,8 +113,13 @@ async function write() {
       </button>
       <span>{{ t('metadata.review.position', { current: position, total }) }}</span>
     </nav>
-    <h3>{{ preview ? t('metadata.review.preview') : item.displayName }}</h3>
-    <div class="review-scroll">
+    <div
+      class="review-scroll"
+      tabindex="0"
+      role="region"
+      :aria-label="preview ? t('metadata.review.preview') : t('metadata.autoFillSummaryTitle')"
+    >
+      <h3>{{ item.displayName || item.filePath }}</h3>
       <table>
         <thead>
           <tr>
@@ -184,13 +194,14 @@ async function write() {
         }}</span>
         <button
           v-if="extraFields.length"
+          :aria-expanded="expanded"
           class="button button--compact"
           @click="expanded = !expanded"
         >
           {{ t(expanded ? 'metadata.review.collapse' : 'metadata.review.expand') }}
         </button>
       </div>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="error" ref="errorMessage" role="alert">{{ error }}</p>
     </div>
   </div>
   <div class="dialog-footer actions">
@@ -234,7 +245,7 @@ nav,
   color: var(--text-secondary);
 }
 h3 {
-  margin: 0;
+  margin: 0 0 12px;
   font-size: 16px;
   overflow-wrap: anywhere;
 }
@@ -256,6 +267,11 @@ td {
   text-align: start;
   overflow-wrap: anywhere;
   vertical-align: top;
+}
+thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev);
 }
 th:first-child {
   width: 23%;
@@ -291,6 +307,12 @@ img {
 [role='alert'] {
   color: var(--warning-text);
   overflow-wrap: anywhere;
+}
+.review-scroll:focus-visible,
+.button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .actions {
   flex-wrap: wrap;

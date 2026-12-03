@@ -96,24 +96,28 @@ const showSuccessSummary = async (summary: RekordboxXmlExportSuccessSummary) => 
 }
 
 const showFailureSummary = async (response: Extract<RekordboxXmlExportResponse, { ok: false }>) => {
+  const { summary } = response
   const lines: string[] = []
-  if (response.summary.cancelled) {
-    lines.push(t('rekordboxXmlExport.failedCancelled'))
+  if (!summary.cancelled) {
+    lines.push(t('rekordboxXmlExport.failedReason', { message: summary.errorMessage }))
   }
-  lines.push(t('rekordboxXmlExport.failedReason', { message: response.summary.errorMessage }))
-  lines.push(
-    response.summary.rolledBack
-      ? t('rekordboxXmlExport.rollbackDone')
-      : t('rekordboxXmlExport.rollbackBestEffort')
-  )
-  lines.push(t('rekordboxXmlExport.failureLibraryUnchanged'))
-  lines.push(t('rekordboxXmlExport.failureLogHint', { path: response.summary.logPath }))
+  if (summary.retainedExportDir) {
+    lines.push(t('rekordboxXmlExport.sourceCleanupFailed', { path: summary.retainedExportDir }))
+  } else {
+    if (!summary.rolledBack) lines.push(t('rekordboxXmlExport.rollbackBestEffort'))
+    if (summary.libraryChanged === false)
+      lines.push(t('rekordboxXmlExport.failureLibraryUnchanged'))
+  }
+  if (summary.logPath && (!summary.cancelled || !summary.rolledBack)) {
+    lines.push(t('rekordboxXmlExport.failureLogHint', { path: summary.logPath }))
+  }
   await confirm({
-    title: t('rekordboxXmlExport.failureTitle'),
+    title: t(
+      summary.cancelled ? 'rekordboxXmlExport.cancelledTitle' : 'rekordboxXmlExport.failureTitle'
+    ),
     content: lines,
     confirmShow: false,
     innerWidth: 620,
-    innerHeight: 340,
     textAlign: 'left',
     canCopyText: true
   })

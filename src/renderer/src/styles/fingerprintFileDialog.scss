@@ -1,0 +1,33 @@
+.chooseDirDiv {
+  width: 100%;
+  height: 32px;
+  background-color: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  word-break: break-all;
+  white-space: nowrap;
+  max-width: 100%;
+  font-size: 14px;
+  padding: 0 8px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 3px;
+  box-sizing: border-box;
+  line-height: 25px;
+  &:hover {
+    background-color: var(--hover);
+    border-color: var(--accent);
+  }
+}
+.chooseDirDiv:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.file-error {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--danger-text);
+}

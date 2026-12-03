@@ -12,6 +12,7 @@ import {
 } from '../databaseManifest'
 import { mergeLayoutConfig, persistLayoutConfig } from '../layoutConfig'
 import store from '../store'
+import { readFingerprintFile } from '../fingerprintStore'
 import { SUPPORTED_AUDIO_FORMATS } from '../../shared/audioFormats'
 
 type DriveInfo = {
@@ -366,11 +367,8 @@ export function registerFilesystemHandlers() {
     }
     try {
       const filePath = result.filePaths[0]
-      const json = await fs.readJSON(filePath)
-      if (Array.isArray(json) && json.every((item) => typeof item === 'string')) {
-        return [filePath]
-      }
-      return 'error'
+      await readFingerprintFile(filePath)
+      return [filePath]
     } catch {
       return 'error'
     }

@@ -1,6 +1,7 @@
+import { libraryAudioFileExtensions } from '../../../shared/audioFormats'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, type Stats } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { createReadStream } from 'node:fs'
 import { LibraryMergeError } from './types'
@@ -17,29 +18,10 @@ type LibraryNodeRow = {
 }
 
 const SET_CUSTODY_DIR_NAME = '__set_custody__'
-const CONTROL_FILE_NAMES = new Set(['.frkb.uuid', '.description.json', '.description.json.legacy'])
-const DEFAULT_AUDIO_EXTS = [
-  '.mp3',
-  '.wav',
-  '.flac',
-  '.aiff',
-  '.aif',
-  '.m4a',
-  '.aac',
-  '.ogg',
-  '.wma',
-  '.alac'
-]
-
 const normalizeNameKey = (value: string): string =>
   String(value || '')
     .normalize('NFC')
     .toLocaleLowerCase()
-
-const normalizePathKey = (value: string): string => {
-  const normalized = path.resolve(String(value || ''))
-  return process.platform === 'win32' ? normalized.toLocaleLowerCase() : normalized
-}
 
 const isPathInside = (parentPath: string, targetPath: string): boolean => {
   const parent = path.resolve(parentPath)
@@ -146,37 +128,6 @@ const hasTable = (db: SqliteDatabase, tableName: string): boolean => {
   return typeof row?.name === 'string'
 }
 
-const listSetItemsByFilePath = (
-  db: SqliteDatabase,
-  filePath: string
-): Array<{ id: string; filePath: string }> => {
-  if (!hasTable(db, 'set_items')) return []
-  const candidates = [filePath, path.normalize(filePath)]
-  if (process.platform === 'win32') {
-    candidates.push(filePath.replace(/\//g, '\\'), filePath.replace(/\\/g, '/'))
-  }
-  const whereClause = process.platform === 'win32' ? 'LOWER(file_path) = LOWER(?)' : 'file_path = ?'
-  const stmt = db.prepare(
-    `SELECT id, file_path FROM set_items WHERE ${whereClause} ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
-  )
-  const seen = new Set<string>()
-  const result: Array<{ id: string; filePath: string }> = []
-  for (const candidate of candidates) {
-    const rows = stmt.all(candidate) as Array<Record<string, unknown>>
-    for (const row of rows) {
-      const id = String(row.id || '')
-      if (!id || seen.has(id)) continue
-      seen.add(id)
-      result.push({ id, filePath: String(row.file_path || '') })
-    }
-  }
-  return result
-}
-
-const updateSetItemFilePath = (db: SqliteDatabase, id: string, nextPath: string): void => {
-  db.prepare('UPDATE set_items SET file_path = ? WHERE id = ?').run(nextPath, id)
-}
-
 const upsertRecycleRecord = (
   db: SqliteDatabase,
   record: {
@@ -206,27 +157,56 @@ const upsertRecycleRecord = (
   )
 }
 
-const collectAudioFiles = async (dirPath: string, audioExts: string[]): Promise<string[]> => {
-  const extensions = new Set(audioExts.map((ext) => ext.toLowerCase()))
-  const result: string[] = []
-  const walk = async (current: string): Promise<void> => {
-    const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries) {
-      if (CONTROL_FILE_NAMES.has(entry.name)) continue
-      const abs = path.join(current, entry.name)
-      const stat = await fs.lstat(abs).catch(() => null)
-      if (!stat || stat.isSymbolicLink()) continue
+async function scanCuratedContents(root: string, audioExts: string[]) {
+  const extensions = new Set(audioExts)
+  const audioFiles: string[] = []
+  const cleanupEntries = new Map<string, Stats>()
+  async function walk(dir: string) {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name)
+      const stat = await fs.lstat(file)
       if (stat.isDirectory()) {
-        await walk(abs)
-        continue
+        cleanupEntries.set(file, stat)
+        await walk(file)
+      } else if (stat.isFile() && extensions.has(path.extname(entry.name).toLowerCase())) {
+        audioFiles.push(file)
+      } else {
+        cleanupEntries.set(file, stat)
       }
-      if (!stat.isFile()) continue
-      const ext = path.extname(entry.name).toLowerCase()
-      if (extensions.has(ext)) result.push(abs)
     }
   }
-  await walk(dirPath)
-  return result
+  if (!(await fs.lstat(root)).isDirectory()) {
+    throw new LibraryMergeError('SOURCE_DELETE_FAILED', `来源精选库目录无效：${root}`)
+  }
+  await walk(root)
+  return { audioFiles, cleanupEntries }
+}
+
+async function removeScannedEntry(file: string, entries: Map<string, Stats>) {
+  const current = await fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!current) return
+  const scanned = entries.get(file)
+  if (
+    !scanned ||
+    scanned.dev !== current.dev ||
+    scanned.ino !== current.ino ||
+    scanned.isDirectory() !== current.isDirectory() ||
+    (!current.isDirectory() &&
+      (scanned.mtimeMs !== current.mtimeMs || scanned.size !== current.size))
+  ) {
+    throw new LibraryMergeError('SOURCE_DELETE_FAILED', `来源库内容已变化，停止清理：${file}`)
+  }
+  if (!current.isDirectory()) {
+    await fs.unlink(file)
+    return
+  }
+  for (const name of await fs.readdir(file)) {
+    await removeScannedEntry(path.join(file, name), entries)
+  }
+  await fs.rmdir(file)
 }
 
 const ensureUniqueDestination = async (dirPath: string, fileName: string): Promise<string> => {
@@ -278,10 +258,7 @@ export async function clearSourceCuratedLibrarySubtree(params: {
   const sourceRoot = path.resolve(params.sourceRoot)
   const sourceDb = params.sourceDb
   sourceDb.pragma('foreign_keys = ON')
-  const audioExts =
-    Array.isArray(params.audioExts) && params.audioExts.length > 0
-      ? params.audioExts
-      : DEFAULT_AUDIO_EXTS
+  const audioExts = libraryAudioFileExtensions([...(params.audioExts ?? []), '.alac'])
 
   const nodes = listNodes(sourceDb)
   const children = buildChildren(nodes)
@@ -313,29 +290,28 @@ export async function clearSourceCuratedLibrarySubtree(params: {
     }
   }
 
-  const audioFiles = await collectAudioFiles(curatedAbs, audioExts)
-  const protectedKeys = new Set<string>()
-  for (const filePath of audioFiles) {
-    const refs = listSetItemsByFilePath(sourceDb, filePath)
-    if (refs.length === 0) continue
-    await fs.mkdir(custodyAbs, { recursive: true })
-    const destPath = await ensureUniqueDestination(custodyAbs, path.basename(filePath))
-    await moveFile(filePath, destPath)
-    for (const ref of refs) {
-      updateSetItemFilePath(sourceDb, ref.id, destPath)
+  const { audioFiles, cleanupEntries } = await scanCuratedContents(curatedAbs, audioExts)
+  const protectedPaths = new Set<string>()
+  if (hasTable(sourceDb, 'set_items')) {
+    const samePath = 'frkb_file_path_key(file_path) = frkb_file_path_key(?)'
+    const hasReference = sourceDb.prepare(`SELECT 1 FROM set_items WHERE ${samePath} LIMIT 1`)
+    const updateReferences = sourceDb.prepare(
+      `UPDATE set_items SET file_path = ? WHERE ${samePath}`
+    )
+    for (const filePath of audioFiles) {
+      if (!hasReference.get(filePath)) continue
+      await fs.mkdir(custodyAbs, { recursive: true })
+      const destPath = await ensureUniqueDestination(custodyAbs, path.basename(filePath))
+      await moveFile(filePath, destPath)
+      updateReferences.run(destPath, filePath)
+      protectedPaths.add(filePath)
     }
-    protectedKeys.add(normalizePathKey(filePath))
   }
 
   await fs.mkdir(recycleAbs, { recursive: true })
   const deletedAtMs = Date.now()
   for (const filePath of audioFiles) {
-    if (protectedKeys.has(normalizePathKey(filePath))) continue
-    const exists = await fs
-      .access(filePath)
-      .then(() => true)
-      .catch(() => false)
-    if (!exists) continue
+    if (protectedPaths.has(filePath)) continue
     const destPath = await ensureUniqueDestination(recycleAbs, path.basename(filePath))
     await moveFile(filePath, destPath)
     const relative = toLibraryRelativePath(libraryRoot, destPath)
@@ -356,7 +332,7 @@ export async function clearSourceCuratedLibrarySubtree(params: {
     if (!isPathInside(curatedAbs, childAbs)) {
       throw new LibraryMergeError('SOURCE_DELETE_FAILED', `拒绝删除精选库外路径：${childAbs}`)
     }
-    await fs.rm(childAbs, { recursive: true, force: true })
+    await removeScannedEntry(childAbs, cleanupEntries)
     sourceDb.prepare('DELETE FROM library_nodes WHERE uuid = ?').run(child.uuid)
     invalidateLibraryNodeCache()
   }

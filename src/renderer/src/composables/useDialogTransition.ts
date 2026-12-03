@@ -21,6 +21,10 @@ export function useDialogTransition(duration = DIALOG_TRANSITION_DURATION, autoS
   // 这是故意的设计：快速连续触发关闭是异常操作，丢弃回调比执行多次更安全。
   const closeWithAnimation = (afterClose: () => void) => {
     if (closeTimer !== null) return
+    if (openFrame !== null) {
+      window.cancelAnimationFrame(openFrame)
+      openFrame = null
+    }
     dialogVisible.value = false
     closeTimer = window.setTimeout(() => {
       closeTimer = null

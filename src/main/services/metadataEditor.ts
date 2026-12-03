@@ -208,8 +208,11 @@ function buildFfmpegArgs(
 
   if (coverInputEnabled) {
     args.push('-map', '1:0')
-  } else if (payload.patchRevision && !payload.dropCover && ext !== '.wav') {
-    args.push('-map', '0:v?', '-c:v', 'copy')
+  } else if (!payload.dropCover && ext !== '.wav') {
+    args.push('-map', '0:v?')
+    // 完整编辑只保留封面图片，排除常规视频流。
+    if (!payload.patchRevision) args.push('-map', '-0:V?')
+    args.push('-c:v', 'copy')
   }
 
   args.push('-c:a', 'copy')
@@ -349,8 +352,8 @@ export async function updateTrackMetadata(payload: ITrackMetadataUpdatePayload) 
 async function writeTrackMetadata(
   payload: ITrackMetadataUpdatePayload
 ): Promise<{ songInfo: ISongInfo; detail: ITrackMetadataDetail; renamedFrom?: string }> {
-  let filePath = payload.filePath
-  const originalFilePath = filePath
+  const originalFilePath = payload.filePath
+  let filePath = originalFilePath
   const diagnostics = createStageDiagnostics('metadata-editor-perf', {
     fileName: path.basename(filePath)
   })
@@ -421,9 +424,7 @@ async function writeTrackMetadata(
       if (exists) {
         throw new Error('FILE_NAME_EXISTS')
       }
-      await fs.rename(filePath, targetPath)
       filePath = targetPath
-      payload.filePath = targetPath
     }
 
     const dropCover = payload.dropCover === true
@@ -439,7 +440,7 @@ async function writeTrackMetadata(
       )
     }
 
-    const args = buildFfmpegArgs(filePath, tempOutput, payload, coverTempPath)
+    const args = buildFfmpegArgs(originalFilePath, tempOutput, payload, coverTempPath)
     await diagnostics.measure(
       'ffmpeg-remux',
       () =>
@@ -462,15 +463,10 @@ async function writeTrackMetadata(
         })
     )
 
-    await checkRevision()
-    await diagnostics.measure('replace-audio-file', () =>
-      fs.move(tempOutput, filePath, { overwrite: true })
-    )
-
     // Windows: WAV 写入 LIST/INFO（GBK），与 ID3v2.3 同步
     try {
       if (process.platform === 'win32' && lowerExt === '.wav') {
-        await writeWavRiffInfoWindows(filePath, {
+        await writeWavRiffInfoWindows(tempOutput, {
           title: payload.title,
           artist: payload.artist,
           album: payload.album,
@@ -488,7 +484,7 @@ async function writeTrackMetadata(
         const originalCover = (await import('music-metadata')).selectCover(
           originalMetadata.common?.picture
         )
-        const currentMetadata = await parseMetadata(filePath)
+        const currentMetadata = await parseMetadata(tempOutput)
         const currentCover = (await import('music-metadata')).selectCover(
           currentMetadata.common?.picture
         )
@@ -507,7 +503,7 @@ async function writeTrackMetadata(
             )
             try {
               const patchArgs = buildFfmpegArgs(
-                filePath,
+                tempOutput,
                 patchOutput,
                 {
                   ...payload,
@@ -532,7 +528,7 @@ async function writeTrackMetadata(
                   else reject(createFfmpegError(code ?? null, stderrOutput))
                 })
               })
-              await fs.move(patchOutput, filePath, { overwrite: true })
+              await fs.rename(patchOutput, tempOutput)
             } catch {
             } finally {
               try {
@@ -546,12 +542,12 @@ async function writeTrackMetadata(
       } catch {}
     }
 
-    const metadata = await diagnostics.measure('read-updated', () => parseMetadata(filePath))
+    const metadata = await diagnostics.measure('read-updated', () => parseMetadata(tempOutput))
     // 构造返回给列表的简要信息时，也应用与读取时相同的 WAV INFO 合并逻辑，避免出现 '0!0!0!'
     let songInfoMeta = metadata
     if (process.platform === 'win32' && lowerExt === '.wav') {
       try {
-        const info = await readWavRiffInfoWindows(filePath)
+        const info = await readWavRiffInfoWindows(tempOutput)
         if (info) {
           songInfoMeta = mergeWavInfoMetadata(metadata, info)
         }
@@ -559,6 +555,29 @@ async function writeTrackMetadata(
     }
     const songInfo = buildSongInfo(filePath, songInfoMeta)
     const renamedFrom = originalFilePath === filePath ? undefined : originalFilePath
+    await checkRevision()
+    await diagnostics.measure('replace-audio-file', async () => {
+      if (!renamedFrom) {
+        await fs.rename(tempOutput, filePath)
+        return
+      }
+      try {
+        await fs.copyFile(
+          tempOutput,
+          filePath,
+          fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE
+        )
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('FILE_NAME_EXISTS')
+        throw error
+      }
+      try {
+        await fs.unlink(renamedFrom)
+      } catch (error) {
+        await fs.unlink(filePath)
+        throw error
+      }
+    })
     await diagnostics.measure('update-song-cache', () =>
       updateSongCacheEntry(filePath, songInfo, renamedFrom)
     )

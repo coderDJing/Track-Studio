@@ -63,7 +63,7 @@ export const absToCuratedRelative = (absPath: string): string | null => {
   if (!root || !absPath) return null
   if (!isPathInside(absPath, root)) return null
   const rel = path.relative(root, absPath)
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+  if (!rel) return null
   return toPosixRelative(rel)
 }
 
@@ -72,7 +72,7 @@ export const absToLibraryRelative = (absPath: string): string | null => {
   if (!root || !absPath) return null
   if (!isPathInside(absPath, root)) return null
   const rel = path.relative(root, absPath)
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+  if (!rel) return null
   return toPosixRelative(rel)
 }
 

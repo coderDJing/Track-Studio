@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import PlaylistScanNotice from './PlaylistScanNotice.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
 import type { BatchRenameSongListTarget } from './index'
@@ -23,17 +25,30 @@ const emits = defineEmits<{
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const closing = ref(false)
+const shell = useTemplateRef<HTMLElement>('shell')
+const footer = useTemplateRef<InstanceType<typeof DialogActionFooter>>('footer')
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => handleClose())
 const {
   draftChanged,
   formulaSummary,
   generatePreview,
+  previewDisabledHint,
+  previewLoading,
   isTemplateBlank,
   presets,
   reloadPresetState,
+  sampleFailed,
+  requestSamplePreview,
+  resolvePreviewStatusLabel,
   sampleItems,
   sampleLoading,
   scanNow,
   scanTotal,
+  failedPlaylists,
+  scannedTrackCount,
+  scanTracks,
+  stopPreviewWork,
   scanning,
   scrollbarOptions,
   selectedPresetId,
@@ -51,7 +66,11 @@ const presetOptions = computed(() =>
   }))
 )
 
-const handleClose = () => closeWithAnimation(() => emits('close'))
+const handleClose = () => {
+  stopPreviewWork()
+  closing.value = true
+  closeWithAnimation(() => emits('close'))
+}
 
 const handleManagePresets = async () => {
   const nextPresetId = await openPresetManagerDialog({
@@ -60,22 +79,34 @@ const handleManagePresets = async () => {
     tracks: props.tracks || [],
     selectedPresetId: selectedPresetId.value
   })
-  if (nextPresetId) {
-    reloadPresetState(nextPresetId)
-  }
+  reloadPresetState(nextPresetId ?? selectedPresetId.value)
 }
 
 const handleGeneratePreview = async () => {
+  if (previewLoading.value || previewDisabledHint.value || closing.value) return
+  footer.value?.focusCancel()
   const result = await generatePreview()
-  if (!result || !Array.isArray(result.items) || result.items.length === 0) return
+  if (!dialogVisible.value || !result?.items?.length) return
+  stopPreviewWork()
+  closing.value = true
   closeWithAnimation(() => emits('proceed', result))
 }
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ title }}</div>
+  <div class="dialog unselectable" :inert="closing" :class="{ 'dialog-visible': dialogVisible }">
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      ref="shell"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">{{ title }}</div>
 
       <div class="content">
         <div v-if="scanning" class="scan-panel">
@@ -93,22 +124,31 @@ const handleGeneratePreview = async () => {
           defer
         >
           <div class="body">
+            <PlaylistScanNotice
+              v-if="failedPlaylists.length"
+              :failed="failedPlaylists"
+              :track-count="scannedTrackCount"
+              :disabled="previewLoading"
+              @retry="scanTracks"
+            />
             <div class="toolbar">
               <BaseSelect
                 :model-value="selectedPresetId"
                 :options="presetOptions"
-                :width="'220px'"
+                width="min(220px, 100%)"
+                :disabled="previewLoading"
+                :aria-label="t('batchRename.presetListTitle')"
                 @change="(value) => (typeof value === 'string' ? switchPreset(value) : null)"
               />
-              <div class="toolbar-actions">
-                <div class="button" @click="handleManagePresets">
-                  {{ t('batchRename.managePresets') }}
-                </div>
-              </div>
-            </div>
-
-            <div class="status-line">
-              <span v-if="draftChanged">{{ t('batchRename.unsaved') }}</span>
+              <button
+                type="button"
+                class="button manage-presets"
+                :disabled="previewLoading"
+                @click="handleManagePresets"
+              >
+                {{ t('batchRename.managePresets') }}
+              </button>
+              <span v-if="draftChanged" class="status-line">{{ t('batchRename.unsaved') }}</span>
             </div>
 
             <div class="formula-box">
@@ -122,6 +162,12 @@ const handleGeneratePreview = async () => {
               <div class="sample-title">{{ t('batchRename.sampleTitle') }}</div>
               <div v-if="sampleLoading" class="sample-empty">
                 {{ t('batchRename.sampleLoading') }}
+              </div>
+              <div v-else-if="sampleFailed" class="sample-empty" role="status">
+                {{ t('batchRename.sampleFailed') }}
+                <button type="button" class="button" @click="requestSamplePreview">
+                  {{ t('common.retry') }}
+                </button>
               </div>
               <div v-else-if="sampleItems.length === 0" class="sample-empty">
                 {{
@@ -144,8 +190,12 @@ const handleGeneratePreview = async () => {
                   </div>
                   <div class="sample-line sample-line-target">
                     <span class="sample-label">{{ t('batchRename.sampleTargetLabel') }}</span>
-                    <bubbleBoxTrigger tag="span" class="sample-target" :title="item.targetFileName">
-                      {{ item.targetFileName }}
+                    <bubbleBoxTrigger
+                      tag="span"
+                      class="sample-target"
+                      :title="item.targetFileName || resolvePreviewStatusLabel(item.status)"
+                    >
+                      {{ item.targetFileName || resolvePreviewStatusLabel(item.status) }}
                     </bubbleBoxTrigger>
                   </div>
                 </div>
@@ -156,7 +206,12 @@ const handleGeneratePreview = async () => {
       </div>
 
       <DialogActionFooter
-        :action-label="t('batchRename.generatePreview')"
+        ref="footer"
+        :action-label="
+          t(previewLoading ? 'batchRename.previewGenerating' : 'batchRename.generatePreview')
+        "
+        :action-disabled="previewLoading || !!previewDisabledHint"
+        :action-disabled-hint="previewDisabledHint"
         hide-shortcuts
         :cancel-label="t('common.close')"
         @confirm="handleGeneratePreview"
@@ -229,17 +284,9 @@ const handleGeneratePreview = async () => {
   min-width: 0;
 }
 
-.toolbar-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.status-line {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  min-height: 16px;
+.manage-presets:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .formula-box {
@@ -253,6 +300,7 @@ const handleGeneratePreview = async () => {
 }
 
 .formula-name {
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--text-weak);
 }
@@ -293,10 +341,6 @@ const handleGeneratePreview = async () => {
   align-items: center;
 }
 
-.sample-line-source {
-  grid-template-columns: 52px minmax(0, 1fr);
-}
-
 .sample-label,
 .sample-source,
 .sample-target {
@@ -320,21 +364,8 @@ const handleGeneratePreview = async () => {
   color: var(--text-weak);
 }
 
-.button.danger {
-  color: #ff9f9f;
-}
-
-@media (max-width: 900px) {
-  .toolbar {
-    align-items: stretch;
-  }
-
-  .toolbar :deep(.base-select) {
-    width: 100% !important;
-  }
-
-  .sample-line,
-  .sample-line-source {
+@media (max-width: 480px) {
+  .sample-line {
     grid-template-columns: 1fr;
     gap: 4px;
   }

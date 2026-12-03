@@ -121,9 +121,16 @@ export function useLibraryTreeSortUi(options: {
 
   const openSortMenu = async (event: MouseEvent) => {
     if (forceManual.value) return
+    const button = event.currentTarget
+    const rect =
+      event.detail === 0 && button instanceof HTMLButtonElement
+        ? button.getBoundingClientRect()
+        : null
     const result = await rightClickMenu({
       menuArr: buildLibraryTreeSortMenuArr(currentSortRule.value),
-      clickEvent: event
+      clickEvent: rect
+        ? new MouseEvent('click', { clientX: rect.left, clientY: rect.bottom })
+        : event
     })
     if (result === 'cancel') return
     const nextRule = resolveLibraryTreeSortRuleFromMenuName(result.menuName)

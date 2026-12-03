@@ -61,8 +61,7 @@ export const getCuratedSyncFileById = (fileId: string): CuratedSyncFileRow | nul
   if (!db || !normalized) return null
   try {
     const row = db.prepare(`SELECT * FROM ${TABLE} WHERE file_id = ? LIMIT 1`).get(normalized) as
-      | Record<string, unknown>
-      | undefined
+      Record<string, unknown> | undefined
     return toRow(row)
   } catch (error) {
     log.error('[curated-sync] get identity failed', error)
@@ -194,6 +193,52 @@ export const notifyCuratedFilePathChanged = (fromAbs: string, toAbs: string): vo
     next.fileName = toAbs.split(/[/\\]/).pop() || row.fileName
   }
   upsertCuratedSyncFile(next)
+}
+
+// Batch renames stay in the same directory. Resolve identities before writing any destination.
+export function renameCuratedSyncFiles(changes: { fromPath: string; toPath: string }[]) {
+  const db = getLibraryDb()
+  if (!db) throw new Error('Curated sync database unavailable')
+  db.transaction(() => {
+    const findCurated = db.prepare(
+      `SELECT file_id FROM ${TABLE} WHERE location = 'curated'
+       AND frkb_file_path_key(relative_path) = frkb_file_path_key(?)`
+    )
+    const findLocated = db.prepare(
+      `SELECT file_id FROM ${TABLE} WHERE location = ?
+       AND frkb_file_path_key(location_path) = frkb_file_path_key(?)`
+    )
+    const updateCurated = db.prepare(
+      `UPDATE ${TABLE} SET relative_path = ?, location_path = ?, file_name = ?, updated_at_ms = ?
+       WHERE file_id = ?`
+    )
+    const updateLocated = db.prepare(
+      `UPDATE ${TABLE} SET location_path = ?, updated_at_ms = ? WHERE file_id = ?`
+    )
+    const writes = changes.flatMap(({ fromPath, toPath }) => {
+      const from = detectCuratedFileLocation(fromPath)
+      const to = detectCuratedFileLocation(toPath)
+      if (!from.locationPath || !to.locationPath) return []
+      const curated = from.location === 'curated'
+      const ids = (
+        curated
+          ? findCurated.all(from.locationPath)
+          : findLocated.all(from.location, from.locationPath)
+      ) as { file_id: string }[]
+      const locationPath = to.locationPath
+      return ids.map(({ file_id }) => ({
+        fileId: file_id,
+        locationPath,
+        fileName: path.basename(toPath),
+        curated
+      }))
+    })
+    const now = Date.now()
+    for (const { fileId, locationPath, fileName, curated } of writes) {
+      if (curated) updateCurated.run(locationPath, locationPath, fileName, now, fileId)
+      else updateLocated.run(locationPath, now, fileId)
+    }
+  })()
 }
 
 export const notifyCuratedDirectoryPathChanged = (fromAbs: string, toAbs: string): void => {

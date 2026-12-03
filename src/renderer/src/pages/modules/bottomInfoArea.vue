@@ -724,6 +724,15 @@ const handleImportFinished = async (
   // 有 progressId 则按 id 清理；否则清理整组 import
   removeFinishedProgressTask(progressId)
   try {
+    if (isRecord(importSummary) && typeof importSummary.error === 'string') {
+      await confirm({
+        title: t('import.failed'),
+        content: [importSummary.error],
+        confirmShow: false,
+        canCopyText: true
+      })
+      return
+    }
     if (isRecord(importSummary)) {
       const openImportSummary = (await import('@renderer/components/importFinishedSummaryDialog'))
         .default
@@ -750,6 +759,15 @@ const handleAddSongFingerprintFinished = async (
   runtime.isProgressing = false
   // 清理导入/指纹相关进度行
   removeFinishedProgressTask(progressId)
+  if (isRecord(fingerprintSummary) && typeof fingerprintSummary.error === 'string') {
+    await confirm({
+      title: t('fingerprints.scanFailed'),
+      content: [fingerprintSummary.error],
+      confirmShow: false,
+      canCopyText: true
+    })
+    return
+  }
   const openFingerprintSummary = (
     await import('@renderer/components/addSongFingerprintFinishedDialog')
   ).default
@@ -761,30 +779,7 @@ const handleAddSongFingerprintFinished = async (
 }
 window.electron.ipcRenderer.on('addSongFingerprintFinished', handleAddSongFingerprintFinished)
 
-const handleFingerprintsAddExistingFinished = async (
-  eventOrSummary: unknown,
-  summaryOrProgressId: unknown,
-  maybeProgressId?: string
-) => {
-  const [summary, progressId] = resolveFinishedIpcArgs(
-    eventOrSummary,
-    summaryOrProgressId,
-    maybeProgressId
-  )
-  runtime.isProgressing = false
-  removeFinishedProgressTask(progressId)
-  const openImportSummary = (await import('@renderer/components/importFinishedSummaryDialog'))
-    .default
-  if (isRecord(summary)) {
-    await openImportSummary(
-      summary as unknown as import('@renderer/components/importFinishedSummaryDialog').ImportSummary
-    )
-  }
-}
-window.electron.ipcRenderer.on(
-  'fingerprints:addExistingFinished',
-  handleFingerprintsAddExistingFinished
-)
+window.electron.ipcRenderer.on('fingerprints:addExistingFinished', handleAddSongFingerprintFinished)
 const handleNoAudioFileWasScanned = async (
   eventOrProgressId: unknown,
   maybeProgressId?: string
@@ -853,7 +848,7 @@ onBeforeUnmount(() => {
   )
   window.electron?.ipcRenderer?.removeListener(
     'fingerprints:addExistingFinished',
-    handleFingerprintsAddExistingFinished
+    handleAddSongFingerprintFinished
   )
   window.electron?.ipcRenderer?.removeListener('noAudioFileWasScanned', handleNoAudioFileWasScanned)
   window.electron?.ipcRenderer?.removeListener('audio:convert:done', handleAudioConvertDone)

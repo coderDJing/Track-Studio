@@ -1,4 +1,5 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
+import { usePreviewCacheUsage } from './usePreviewCacheUsage'
 import { t } from '@renderer/utils/translate'
 import {
   normalizeNeteaseRemovePlaylistLocalFilesPref,
@@ -84,41 +85,21 @@ export const useNeteaseSettings = (runtime: SettingDialogRuntimeStore, persist: 
     }
   })
 
-  const cacheUsage = ref<{ count: number; bytes: number } | null>(null)
-
-  const cacheUsageText = computed(() => {
-    const bytes = cacheUsage.value?.bytes || 0
-    return formatCacheLimitLabel(bytes)
-  })
-
-  const refreshCacheUsage = async () => {
-    try {
-      cacheUsage.value = (await window.electron.ipcRenderer.invoke(
-        'netease:preview-cache-usage'
-      )) as { count: number; bytes: number }
-    } catch {
-      cacheUsage.value = null
-    }
-  }
+  const cache = usePreviewCacheUsage(
+    async () => (await window.electron.ipcRenderer.invoke('netease:preview-cache-usage')).bytes,
+    () => window.electron.ipcRenderer.invoke('netease:clear-preview-cache')
+  )
+  const cacheUsageText = computed(() =>
+    cache.bytes.value === null ? '' : formatCacheLimitLabel(cache.bytes.value)
+  )
 
   const handleCacheLimitChange = async () => {
     await persist('neteaseCache')
     try {
       await window.electron.ipcRenderer.invoke('netease:enforce-preview-cache')
     } catch {}
-    await refreshCacheUsage()
+    await cache.refresh()
   }
-
-  const clearPreviewCache = async () => {
-    try {
-      await window.electron.ipcRenderer.invoke('netease:clear-preview-cache')
-    } catch {}
-    await refreshCacheUsage()
-  }
-
-  onMounted(() => {
-    void refreshCacheUsage()
-  })
 
   return {
     neteaseQualityOptions: qualityOptions,
@@ -128,9 +109,10 @@ export const useNeteaseSettings = (runtime: SettingDialogRuntimeStore, persist: 
     showNeteaseLibraryIconModel: showLibraryIcon,
     neteaseCacheOptions: cacheOptions,
     neteaseCacheModel: cacheModel,
-    neteaseCacheUsage: cacheUsage,
+    neteaseCacheError: cache.errorKey,
+    neteaseClearing: cache.clearing,
     neteaseCacheUsageText: cacheUsageText,
     handleNeteaseCacheLimitChange: handleCacheLimitChange,
-    clearNeteasePreviewCache: clearPreviewCache
+    clearNeteasePreviewCache: cache.clear
   }
 }

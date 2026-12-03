@@ -7,6 +7,7 @@ import type { FilterTag } from '@renderer/utils/tagFilter'
 
 const props = defineProps<{ selected: FilterTag[] }>()
 const emit = defineEmits<{ change: [FilterTag[]] }>()
+const loading = ref(true)
 const error = ref('')
 const selectedIds = computed(() => new Set(props.selected.map((tag) => tag.id)))
 const options = computed(() => {
@@ -20,7 +21,11 @@ const options = computed(() => {
     })),
     ...props.selected
       .filter((tag) => !existing.has(tag.id))
-      .map((tag) => ({ ...tag, label: t('myTags.deletedFilterTag', { name: tag.name }) }))
+      .map((tag) => ({
+        ...tag,
+        label:
+          loading.value || error.value ? tag.name : t('myTags.deletedFilterTag', { name: tag.name })
+      }))
   ]
 })
 function toggle(tag: FilterTag) {
@@ -31,13 +36,19 @@ function toggle(tag: FilterTag) {
       : [...props.selected, { id: tag.id, name: tag.name }]
   )
 }
-onMounted(async () => {
+async function loadCatalog() {
+  loading.value = true
+  error.value = ''
   try {
     await readPlayerTags()
   } catch (e) {
-    error.value = String(e)
+    error.value =
+      e instanceof Error ? e.message || t('myTags.loadFailed') : String(e) || t('myTags.loadFailed')
+  } finally {
+    loading.value = false
   }
-})
+}
+onMounted(loadCatalog)
 </script>
 <template>
   <div class="tag-filter">
@@ -50,13 +61,20 @@ onMounted(async () => {
       @change="toggle(tag)"
       >{{ tag.label }}</SingleCheckbox
     >
-    <small v-if="error" role="alert">{{ error }}</small>
+    <small v-if="loading" role="status">{{ t('common.loading') }}</small>
+    <div v-else-if="error" class="load-error">
+      <small role="alert">{{ error }}</small>
+      <button type="button" class="button button--compact" @keydown.enter.stop @click="loadCatalog">
+        {{ t('common.retry') }}
+      </button>
+    </div>
     <small v-else-if="!options.length">{{ t('myTags.emptyCatalog') }}</small>
   </div>
 </template>
 <style scoped>
 .tag-filter {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
 }
 .tag-filter > span,
@@ -66,5 +84,19 @@ small {
 }
 .tag-filter :deep(.text) {
   overflow-wrap: anywhere;
+}
+.load-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.load-error small {
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+.load-error button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>

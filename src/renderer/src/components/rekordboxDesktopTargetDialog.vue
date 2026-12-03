@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PlaylistCollapseButton from '@renderer/components/PlaylistCollapseButton.vue'
+import PlaylistSearchClearButton from './PlaylistSearchClearButton.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import {
   computed,
@@ -10,7 +12,6 @@ import {
   watch,
   type ComponentPublicInstance
 } from 'vue'
-import bubbleBox from '@renderer/components/bubbleBox.vue'
 import hotkeys from 'hotkeys-js'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import RekordboxDesktopTargetTreeItem from '@renderer/components/rekordboxDesktopTargetTreeItem.vue'
@@ -19,6 +20,7 @@ import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import {
   buildVisibleCombinedNavList,
+  handlePlaylistSearchKey,
   loadRecentDialogSelectedSongListUUIDs,
   persistRecentDialogSelectedSongListUUIDs,
   resolveDialogNavIndexByUUID,
@@ -81,7 +83,6 @@ runtime.activeMenuUUID = ''
 runtime.selectSongListDialogShow = true
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const collapseButtonRef = useTemplateRef<HTMLDivElement>('collapseButtonRef')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
 useSearchFocusTarget({
   getInput: () => searchInputRef.value,
@@ -350,6 +351,7 @@ const createNow = async () => {
 const clearSearch = () => {
   if (dialogWriting.value) return
   playlistSearch.value = ''
+  searchInputRef.value?.focus()
 }
 
 const collapseButtonHandleClick = async () => {
@@ -435,28 +437,16 @@ const handleSearchEnter = async () => {
     confirmHandle()
     return
   }
-  const firstRecent = recentPlaylistArr.value.find((item) =>
-    String(item.dirName || '')
-      .toLowerCase()
-      .includes(normalizeKeyword(playlistSearch.value))
-  )
-  const firstAll = allSongListArr.value.find((item) =>
-    String(item.dirName || '')
-      .toLowerCase()
-      .includes(normalizeKeyword(playlistSearch.value))
-  )
-  if (!firstRecent && !firstAll) {
+  syncNavIndexByUUID()
+  const list = visibleCombinedNavList.value
+  const target = list[navIndex.value] ?? list[0]
+  if (!target) {
     await openCreatePlaylistDialog(0, String(playlistSearch.value || '').trim())
     searchInputRef.value?.blur()
     return
   }
-  if (firstRecent) {
-    runtime.dialogSelectedSongListUUID = firstRecent.uuid
-    selectedArea.value = 'recent'
-  } else if (firstAll) {
-    runtime.dialogSelectedSongListUUID = firstAll.uuid
-    selectedArea.value = 'tree'
-  }
+  runtime.dialogSelectedSongListUUID = target.uuid
+  selectedArea.value = target.area
   syncNavIndexByUUID()
   searchInputRef.value?.blur()
 }
@@ -540,8 +530,8 @@ onMounted(() => {
   hotkeys('up', uuid, (e) => {
     handleMoveUp(e)
   })
-  hotkeys('E,Enter', uuid, () => {
-    confirmHandle()
+  hotkeys('E,Enter', uuid, (event) => {
+    if (!event.repeat && !event.isComposing && event.keyCode !== 229) confirmHandle()
     return false
   })
   hotkeys('Esc', uuid, () => {
@@ -573,33 +563,7 @@ onUnmounted(() => {
         <div class="collapseButtonPlaceholder"></div>
         <span>{{ props.dialogTitle }}</span>
         <div class="collapseButtonWrapper">
-          <div style="display: flex; justify-content: center; align-items: center">
-            <div
-              ref="collapseButtonRef"
-              class="collapseButton"
-              data-dialog-drag-ignore="true"
-              @click="collapseButtonHandleClick()"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="currentColor"
-              >
-                <path d="M9 9H4v1h5V9z" />
-                <path
-                  fill-rule="evenodd"
-                  clip-rule="evenodd"
-                  d="M5 3l1-1h7l1 1v7l-1 1h-2v2l-1 1H3l-1-1V6l1-1h2V3zm1 2h4l1 1v4h2V3H6v2zm4 1H3v7h7V6z"
-                />
-              </svg>
-            </div>
-            <bubbleBox
-              :dom="collapseButtonRef || undefined"
-              :title="t('playlist.collapsibleFolder')"
-            />
-          </div>
+          <PlaylistCollapseButton :disabled="dialogWriting" @collapse="collapseButtonHandleClick" />
         </div>
       </div>
 
@@ -613,42 +577,25 @@ onUnmounted(() => {
                 class="searchInput"
                 :placeholder="t('playlist.searchPlaylists')"
                 :disabled="dialogWriting"
-                @keydown.down.prevent="handleMoveDown"
-                @keydown.up.prevent="handleMoveUp"
-                @keydown.enter.prevent.stop="handleSearchEnter"
+                @keydown="handlePlaylistSearchKey($event, moveSelection, handleSearchEnter, cancel)"
               />
-              <div
-                v-show="String(playlistSearch || '').length"
-                class="clearBtn"
-                :class="{ clearBtnDisabled: dialogWriting }"
-                @click="clearSearch()"
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  shape-rendering="geometricPrecision"
-                >
-                  <path
-                    d="M3 3 L9 9 M9 3 L3 9"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    vector-effect="non-scaling-stroke"
-                  />
-                </svg>
-              </div>
+              <PlaylistSearchClearButton
+                v-if="playlistSearch"
+                :disabled="dialogWriting"
+                @clear="clearSearch"
+              />
             </div>
-            <div
+            <button
+              type="button"
+              @keydown.enter.stop
               v-if="showCreateNow"
               class="createNowBtn"
+              :aria-disabled="dialogWriting"
               :class="{ disabledAction: dialogWriting }"
               @click="createNow()"
             >
               {{ t('playlist.createNow') }}
-            </div>
+            </button>
           </div>
         </div>
 

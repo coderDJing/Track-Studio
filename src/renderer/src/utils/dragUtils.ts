@@ -10,6 +10,14 @@ export interface DragState {
   dragApproach: 'top' | 'center' | 'bottom' | ''
 }
 
+const confirmLibraryReplacement = (name: string) =>
+  confirm({
+    title: t('common.move'),
+    confirmText: t('common.replace'),
+    confirmOnEnter: false,
+    content: [t('tracks.fileExistsReplace', { name }), t('tracks.replaceHint')]
+  })
+
 // 拖拽开始时的验证和初始化
 export const handleDragStart = async (event: DragEvent, uuid: string): Promise<boolean> => {
   try {
@@ -349,14 +357,7 @@ export const handleDrop = async (
 
         // 处理同名文件冲突
         if (existingItem) {
-          const shouldReplace = await confirm({
-            title: t('common.move'),
-            confirmText: t('common.replace'),
-            content: [
-              t('tracks.fileExistsReplace', { name: dragItemData.dirName }),
-              t('tracks.replaceHint')
-            ]
-          })
+          const shouldReplace = await confirmLibraryReplacement(dragItemData.dirName)
 
           if (shouldReplace !== 'confirm') return false
 
@@ -390,14 +391,7 @@ export const handleDrop = async (
 
         // 处理同名文件冲突
         if (existingItem) {
-          const shouldReplace = await confirm({
-            title: t('common.move'),
-            confirmText: t('common.replace'),
-            content: [
-              t('tracks.fileExistsReplace', { name: dragItemData.dirName }),
-              t('tracks.replaceHint')
-            ]
-          })
+          const shouldReplace = await confirmLibraryReplacement(dragItemData.dirName)
 
           if (shouldReplace !== 'confirm') return false
 
@@ -526,14 +520,7 @@ export async function handleLibraryAreaEmptySpaceDrop(
 
       if (existingItem) {
         // 处理同名冲突
-        const shouldReplace = await confirm({
-          title: t('common.move'),
-          confirmText: t('common.replace'),
-          content: [
-            t('tracks.fileExistsReplace', { name: dragItemData.dirName }),
-            t('tracks.replaceHint')
-          ]
-        })
+        const shouldReplace = await confirmLibraryReplacement(dragItemData.dirName)
 
         if (shouldReplace !== 'confirm') {
           return false

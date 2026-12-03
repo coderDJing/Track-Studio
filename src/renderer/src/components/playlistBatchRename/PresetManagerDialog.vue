@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
+import PlaylistScanNotice from './PlaylistScanNotice.vue'
 import DialogActionFooter from '../DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import type { BatchRenameSongListTarget } from './index'
 import { usePlaylistBatchRenameDialog } from './usePlaylistBatchRenameDialog'
-import { createTextSegment, createTokenSegment, normalizeTemplateSegments } from './storage'
+import { createTextSegment, normalizeTemplateSegments } from './storage'
 import { v4 as uuidV4 } from 'uuid'
 import type {
   IBatchRenameTemplateSegment,
@@ -29,25 +31,39 @@ const emits = defineEmits<{
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(
+  shell,
+  () => void handleCancel()
+)
 const {
   TOKEN_ORDER,
+  canLeavePreset,
   beginRenamePreset,
-  deletePreset,
+  isBuiltinPresetSelected,
+  removeOrResetPreset,
   draftChanged,
   handleCreatePreset,
   handleSavePreset,
   isTemplateBlank,
   presets,
   replaceTemplateSegments,
+  sampleFailed,
+  requestSamplePreview,
+  resolvePreviewStatusLabel,
   sampleItems,
   sampleLoading,
+  failedPlaylists,
+  scannedTrackCount,
+  scanTracks,
+  stopPreviewWork,
   scanning,
   scrollbarOptions,
   selectedPreset,
   selectedPresetId,
   switchPreset,
   templateSegments,
-  templateLiteralInvalidCharsMessage,
+  templateError,
   tokenLabelMap
 } = usePlaylistBatchRenameDialog({
   songLists: props.songLists,
@@ -74,7 +90,9 @@ const buildTokenElement = (segment: Extract<IBatchRenameTemplateSegment, { type:
   span.dataset.token = segment.token
   const label = document.createElement('span')
   label.textContent = tokenLabelMap[segment.token]
-  const close = document.createElement('span')
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.setAttribute('aria-label', t('batchRename.removeToken', { token: label.textContent }))
   close.className = 'token-close'
   close.textContent = '×'
   span.append(label, close)
@@ -96,8 +114,9 @@ const renderEditorFromSegments = () => {
   editor.append(fragment)
 }
 
-const parseSegmentsFromEditor = (): IBatchRenameTemplateSegment[] => {
-  const editor = editorRef.value
+const parseSegmentsFromEditor = (
+  editor: Node | null = editorRef.value
+): IBatchRenameTemplateSegment[] => {
   if (!editor) return normalizeTemplateSegments([createTextSegment('')])
   const rawSegments: IBatchRenameTemplateSegment[] = []
   const pushText = (value: string) => {
@@ -118,11 +137,13 @@ const parseSegmentsFromEditor = (): IBatchRenameTemplateSegment[] => {
       pushText(node.textContent || '')
       return
     }
-    if (node instanceof HTMLElement && node.dataset.token) {
+    const token =
+      node instanceof HTMLElement && TOKEN_ORDER.find((key) => key === node.dataset.token)
+    if (node instanceof HTMLElement && token) {
       rawSegments.push({
         id: node.dataset.segmentId || uuidV4(),
         type: 'token',
-        token: node.dataset.token as never
+        token
       })
       return
     }
@@ -145,18 +166,7 @@ const saveSelection = () => {
   const selection = window.getSelection()
   if (!editor || !selection || selection.rangeCount === 0) return
   const range = selection.getRangeAt(0)
-  if (!editor.contains(range.startContainer)) return
-  lastSelectionRange = range.cloneRange()
-}
-
-const setCursorAfterNode = (node: Node) => {
-  const selection = window.getSelection()
-  if (!selection) return
-  const range = document.createRange()
-  range.setStartAfter(node)
-  range.collapse(true)
-  selection.removeAllRanges()
-  selection.addRange(range)
+  if (!editor.contains(range.commonAncestorContainer)) return
   lastSelectionRange = range.cloneRange()
 }
 
@@ -165,7 +175,90 @@ const handleEditorInput = () => {
   saveSelection()
 }
 
+const removeToken = (node: HTMLElement) => {
+  const editor = editorRef.value
+  const selection = window.getSelection()
+  if (!editor?.contains(node) || !selection) return
+  editor.focus({ preventScroll: true })
+  const range = document.createRange()
+  range.selectNode(node)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  document.execCommand('delete')
+}
+
+const templateClipboardType = 'application/x-frkb-rename-template'
+
+function copyTemplate(event: ClipboardEvent) {
+  const selection = window.getSelection()
+  if (!selection?.rangeCount || selection.isCollapsed || !event.clipboardData) return
+  const range = selection.getRangeAt(0)
+  if (!editorRef.value?.contains(range.commonAncestorContainer)) return
+  const segments = parseSegmentsFromEditor(range.cloneContents())
+  event.preventDefault()
+  event.clipboardData.setData(
+    'text/plain',
+    segments.map((s) => (s.type === 'text' ? s.value : tokenLabelMap[s.token])).join('')
+  )
+  event.clipboardData.setData(templateClipboardType, JSON.stringify(segments))
+  if (event.type === 'cut') document.execCommand('delete')
+}
+
+function pasteTemplate(event: ClipboardEvent) {
+  event.preventDefault()
+  const data = event.clipboardData
+  if (!data) return
+  const encoded = data.getData(templateClipboardType)
+  const singleLine = (text: string) => text.replace(/[\r\n\u2028\u2029]+/g, ' ')
+  if (encoded) {
+    let segments: unknown
+    try {
+      segments = JSON.parse(encoded)
+    } catch {
+      /* Other applications can supply clipboard data. */
+    }
+    if (Array.isArray(segments)) {
+      const container = document.createElement('div')
+      for (const segment of segments) {
+        if (segment?.type === 'text' && typeof segment.value === 'string') {
+          container.append(singleLine(segment.value))
+        } else {
+          const token = TOKEN_ORDER.find(
+            (key) => segment?.type === 'token' && segment.token === key
+          )
+          if (!token) break
+          container.append(buildTokenElement({ type: 'token', id: uuidV4(), token }))
+        }
+      }
+      if (
+        container.querySelector('.segment-token') &&
+        container.childNodes.length === segments.length
+      ) {
+        // Insert through Chromium's editing command so paste remains undoable.
+        document.execCommand('insertHTML', false, container.innerHTML)
+        return
+      }
+    }
+  }
+  const text = singleLine(data.getData('text/plain'))
+  if (text) document.execCommand('insertText', false, text)
+}
+
+function handleEditorClick(event: MouseEvent) {
+  const token =
+    event.target instanceof Element &&
+    event.target.closest('.token-close')?.closest<HTMLElement>('.segment-token')
+  if (token) removeToken(token)
+  else saveSelection()
+}
+
+function handleBeforeInput(event: InputEvent) {
+  if (!event.isComposing && ['insertParagraph', 'insertLineBreak'].includes(event.inputType))
+    event.preventDefault()
+}
+
 const handleEditorKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key !== 'Backspace' && event.key !== 'Delete') return
   const editor = editorRef.value
   const selection = window.getSelection()
@@ -194,83 +287,65 @@ const handleEditorKeydown = (event: KeyboardEvent) => {
   const tokenNode = getAdjacentToken(event.key === 'Backspace' ? 'backward' : 'forward')
   if (!tokenNode) return
   event.preventDefault()
-  const anchor = event.key === 'Backspace' ? tokenNode.previousSibling : tokenNode.nextSibling
-  tokenNode.remove()
-  syncSegmentsFromEditor()
-  if (anchor) {
-    if (anchor.nodeType === Node.TEXT_NODE) {
-      const text = anchor.textContent || ''
-      const selectionAfter = window.getSelection()
-      if (selectionAfter) {
-        const nextRange = document.createRange()
-        const offset = event.key === 'Backspace' ? text.length : 0
-        nextRange.setStart(anchor, offset)
-        nextRange.collapse(true)
-        selectionAfter.removeAllRanges()
-        selectionAfter.addRange(nextRange)
-        lastSelectionRange = nextRange.cloneRange()
-      }
-      return
-    }
-    setCursorAfterNode(anchor)
-  } else if (editor) {
-    const selectionAfter = window.getSelection()
-    if (selectionAfter) {
-      const nextRange = document.createRange()
-      nextRange.selectNodeContents(editor)
-      nextRange.collapse(event.key === 'Delete')
-      selectionAfter.removeAllRanges()
-      selectionAfter.addRange(nextRange)
-      lastSelectionRange = nextRange.cloneRange()
-    }
-  }
+  removeToken(tokenNode)
 }
 
 const handleTokenInsert = (token: IBatchRenameTemplateToken) => {
   const editor = editorRef.value
   if (!editor) return
-  editor.focus()
   const selection = window.getSelection()
   if (!selection) return
-  if (!lastSelectionRange || !editor.contains(lastSelectionRange.startContainer)) {
-    const fallbackRange = document.createRange()
-    fallbackRange.selectNodeContents(editor)
-    fallbackRange.collapse(false)
-    selection.removeAllRanges()
-    selection.addRange(fallbackRange)
-    lastSelectionRange = fallbackRange.cloneRange()
-  } else {
-    selection.removeAllRanges()
-    selection.addRange(lastSelectionRange)
+  let range = lastSelectionRange
+  if (!range || !editor.contains(range.commonAncestorContainer)) {
+    range = document.createRange()
+    range.selectNodeContents(editor)
+    range.collapse(false)
   }
-  const range = selection.getRangeAt(0)
-  range.deleteContents()
-  const tokenNode = buildTokenElement(
-    createTokenSegment(token) as Extract<IBatchRenameTemplateSegment, { type: 'token' }>
-  )
-  range.insertNode(tokenNode)
-  const trailingText = document.createTextNode('')
-  tokenNode.after(trailingText)
-  setCursorAfterNode(tokenNode)
-  syncSegmentsFromEditor()
+  editor.focus({ preventScroll: true })
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const node = buildTokenElement({ type: 'token', id: uuidV4(), token })
+  document.execCommand('insertHTML', false, node.outerHTML)
 }
 
-const handleCancel = () => closeWithAnimation(() => emits('close', null))
+const closing = ref(false)
+function closeManager(presetId: string | null) {
+  stopPreviewWork()
+  closing.value = true
+  closeWithAnimation(() => emits('close', presetId))
+}
+
+let deciding = false
+const handleCancel = async () => {
+  if (deciding || closing.value) return
+  deciding = true
+  try {
+    if (await canLeavePreset()) closeManager(null)
+  } finally {
+    deciding = false
+  }
+}
 
 const handleConfirm = async () => {
-  if (templateLiteralInvalidCharsMessage.value) {
-    await confirm({
-      title: t('dialog.hint'),
-      content: [templateLiteralInvalidCharsMessage.value],
-      confirmShow: false
-    })
-    return
+  if (deciding || closing.value) return
+  deciding = true
+  try {
+    if (templateError.value) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [templateError.value],
+        confirmShow: false
+      })
+      return
+    }
+    if (draftChanged.value) {
+      const saved = await handleSavePreset()
+      if (!saved) return
+    }
+    closeManager(selectedPresetId.value)
+  } finally {
+    deciding = false
   }
-  if (draftChanged.value) {
-    const saved = await handleSavePreset()
-    if (!saved) return
-  }
-  closeWithAnimation(() => emits('close', selectedPresetId.value))
 }
 
 watch(
@@ -308,9 +383,21 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ t('batchRename.managePresets') }}</div>
+  <div class="dialog unselectable" :inert="closing" :class="{ 'dialog-visible': dialogVisible }">
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      ref="shell"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
+        {{ t('batchRename.managePresets') }}
+      </div>
       <div class="content">
         <div v-if="scanning" class="scan-panel">
           <div class="scan-title">{{ t('batchRename.scanningTitle') }}</div>
@@ -324,28 +411,44 @@ onUnmounted(() => {
           defer
         >
           <div class="body">
+            <PlaylistScanNotice
+              v-if="failedPlaylists.length"
+              :failed="failedPlaylists"
+              :track-count="scannedTrackCount"
+              @retry="scanTracks"
+            />
             <div class="toolbar">
               <BaseSelect
                 :model-value="selectedPresetId"
                 :options="presetOptions"
-                :width="'240px'"
+                width="min(240px, 100%)"
+                :aria-label="t('batchRename.presetListTitle')"
                 @change="(value) => (typeof value === 'string' ? switchPreset(value) : null)"
               />
               <div class="toolbar-actions">
-                <div class="button" @click="handleCreatePreset">
+                <button type="button" class="button" @click="handleCreatePreset">
                   {{ t('batchRename.createPreset') }}
-                </div>
-                <div class="button" @click="beginRenamePreset">
+                </button>
+                <button type="button" class="button" @click="beginRenamePreset">
                   {{ t('batchRename.renamePreset') }}
-                </div>
-                <div class="button danger" @click="deletePreset">
-                  {{ t('batchRename.deletePreset') }}
-                </div>
+                </button>
+                <button type="button" class="button danger" @click="removeOrResetPreset">
+                  {{
+                    t(
+                      isBuiltinPresetSelected
+                        ? 'batchRename.resetPreset'
+                        : 'batchRename.deletePreset'
+                    )
+                  }}
+                </button>
               </div>
             </div>
 
             <div class="status-line">
               <span>{{ selectedPreset?.name || '' }}</span>
+              <span v-if="selectedPreset?.isDefault">{{
+                t('batchRename.currentDefaultPreset')
+              }}</span>
               <span v-if="draftChanged">{{ t('batchRename.unsaved') }}</span>
             </div>
 
@@ -356,14 +459,21 @@ onUnmounted(() => {
                   ref="editorRef"
                   class="template-editor"
                   contenteditable="true"
+                  role="textbox"
+                  :aria-label="t('batchRename.templateSectionTitle')"
                   spellcheck="false"
+                  aria-multiline="false"
+                  @copy="copyTemplate"
+                  @cut="copyTemplate"
+                  @paste="pasteTemplate"
+                  @beforeinput="handleBeforeInput"
                   @input="handleEditorInput"
                   @keydown="handleEditorKeydown"
-                  @click="saveSelection"
+                  @click="handleEditorClick"
                   @keyup="saveSelection"
                 ></div>
-                <div v-if="templateLiteralInvalidCharsMessage" class="template-warning">
-                  {{ templateLiteralInvalidCharsMessage }}
+                <div v-if="templateError" class="template-warning">
+                  {{ templateError }}
                 </div>
               </div>
 
@@ -387,6 +497,12 @@ onUnmounted(() => {
               <div v-if="sampleLoading" class="sample-empty">
                 {{ t('batchRename.sampleLoading') }}
               </div>
+              <div v-else-if="sampleFailed" class="sample-empty" role="status">
+                {{ t('batchRename.sampleFailed') }}
+                <button type="button" class="button" @click="requestSamplePreview">
+                  {{ t('common.retry') }}
+                </button>
+              </div>
               <div v-else-if="sampleItems.length === 0" class="sample-empty">
                 {{
                   isTemplateBlank
@@ -408,8 +524,12 @@ onUnmounted(() => {
                   </div>
                   <div class="sample-line sample-line-target">
                     <span class="sample-label">{{ t('batchRename.sampleTargetLabel') }}</span>
-                    <bubbleBoxTrigger tag="span" class="sample-target" :title="item.targetFileName">
-                      {{ item.targetFileName }}
+                    <bubbleBoxTrigger
+                      tag="span"
+                      class="sample-target"
+                      :title="item.targetFileName || resolvePreviewStatusLabel(item.status)"
+                    >
+                      {{ item.targetFileName || resolvePreviewStatusLabel(item.status) }}
                     </bubbleBoxTrigger>
                   </div>
                 </div>
@@ -421,6 +541,8 @@ onUnmounted(() => {
 
       <DialogActionFooter
         :action-label="t(draftChanged ? 'batchRename.savePreset' : 'batchRename.usePreset')"
+        :action-disabled="scanning || !!templateError"
+        :action-disabled-hint="scanning ? t('batchRename.scanningTitle') : templateError"
         hide-shortcuts
         @confirm="handleConfirm"
         @cancel="handleCancel"
@@ -487,6 +609,7 @@ onUnmounted(() => {
   gap: 12px;
   flex-wrap: wrap;
   min-height: 16px;
+  overflow-wrap: anywhere;
 }
 
 .editor-layout {
@@ -515,7 +638,7 @@ onUnmounted(() => {
 .template-warning {
   margin-top: 8px;
   font-size: 12px;
-  color: #ff8f8f;
+  color: var(--danger-text);
   line-height: 1.5;
 }
 
@@ -602,7 +725,34 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.toolbar-actions .danger {
+  color: var(--danger-text);
+}
+
+.toolbar-actions .danger:hover,
+:deep(.token-close:hover) {
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger-text) 14%, var(--bg-elev));
+}
+
+:deep(.token-close:focus-visible),
+.toolbar-actions button:focus-visible,
+.token-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 :deep(.token-close) {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
   color: var(--text-weak);
   font-size: 11px;
   opacity: 0.85;

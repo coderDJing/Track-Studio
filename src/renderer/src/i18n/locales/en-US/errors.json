@@ -1,7 +1,9 @@
 {
   "errors": {
+    "exportPlaylist": "Export playlist",
+    "emptyFolder": "Empty folder",
     "diskFullTitle": "Not enough disk space",
     "diskFullHint": "Free up disk space and try again.",
-    "diskFullInterruptedHint": "Insufficient space. Completed {0}, pending {1}. Free up space, then retry or skip the rest."
+    "diskFullInterruptedHint": "Insufficient space. Completed {done}, pending {pending}. Free up space, then retry or skip the rest."
   }
 }

@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
+import hotkeys from 'hotkeys-js'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import utils from '../utils/utils'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
@@ -29,6 +34,20 @@ const emits = defineEmits(['close'])
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const close = () => closeWithAnimation(() => emits('close'))
 
+const shell = useTemplateRef<HTMLElement>('shell')
+const titleId = uuidV4()
+const { keepTabInDialog } = useDialogFocus(shell)
+useConfirmDialogPresence()
+onMounted(() => {
+  shell.value?.focus({ preventScroll: true })
+  hotkeys('esc', titleId, (event) => {
+    event.preventDefault()
+    close()
+  })
+  utils.setHotkeysScpoe(titleId)
+})
+onUnmounted(() => utils.delHotkeysScope(titleId))
+
 const formatDurationSec = (ms?: number) => {
   const s = (ms || 0) / 1000
   if (s >= 10) return String(Math.round(s))
@@ -42,7 +61,7 @@ const getFileName = (filePath?: string) => {
 }
 
 const expanded = ref(false)
-const detailsId = useId()
+const detailsId = `${titleId}-details`
 const detailList = ref<HTMLElement | null>(null)
 const toggleDetails = async () => {
   expanded.value = !expanded.value
@@ -83,8 +102,17 @@ const detailRows = computed(() => {
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ t('convert.title') }}</div>
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      ref="shell"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">{{ t('convert.title') }}</div>
       <OverlayScrollbarsComponent
         class="stats-body"
         :options="{
@@ -128,9 +156,14 @@ const detailRows = computed(() => {
               <dd>{{ row.value }}</dd>
             </div>
           </dl>
-          <ul v-if="errors?.length" class="error-list" :aria-label="t('convert.errorDetails')">
+          <ul
+            v-if="errors?.length"
+            class="error-list selectable"
+            :aria-label="t('convert.errorDetails')"
+          >
             <li v-for="(item, index) in errors" :key="index">
-              <bubbleBoxTrigger class="error-file" :title="item.filePath">{{
+              <div v-if="expanded" class="error-file">{{ item.filePath }}</div>
+              <bubbleBoxTrigger v-else class="error-file" :title="item.filePath">{{
                 getFileName(item.filePath)
               }}</bubbleBoxTrigger>
               <div class="error-msg">{{ item.message }}</div>
@@ -141,7 +174,7 @@ const detailRows = computed(() => {
       </OverlayScrollbarsComponent>
       <div class="dialog-footer">
         <button
-          v-if="detailRows.length || errors?.some((item) => item.stderr)"
+          v-if="detailRows.length || errors?.length"
           class="details-toggle"
           type="button"
           :aria-expanded="expanded"

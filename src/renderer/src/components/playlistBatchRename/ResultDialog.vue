@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
+import ConfirmDialog from '../confirmDialog.vue'
 import { t } from '@renderer/utils/translate'
-import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import bubbleBox from '@renderer/components/bubbleBox.vue'
 import type {
   IBatchRenameExecutionResult,
   IBatchRenameExecutionResultItem,
@@ -13,64 +12,76 @@ import type {
 const props = defineProps<{
   result: IBatchRenameExecutionResult
 }>()
+const hoveredSource = shallowRef<{ anchor: HTMLElement; path: string } | null>(null)
+function showSource(event: MouseEvent, path: string) {
+  if (event.currentTarget instanceof HTMLElement && path) {
+    hoveredSource.value = { anchor: event.currentTarget, path }
+  }
+}
 const emits = defineEmits(['close'])
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const groupTitles = {
+  incomplete: 'batchRename.resultLibraryUpdateTitle',
+  failed: 'batchRename.resultFailedTitle',
+  skipped: 'batchRename.resultSkippedTitle',
+  cancelled: 'batchRename.resultCancelledTitle',
+  success: 'batchRename.renamedFiles'
+} as const
+type ResultGroup = keyof typeof groupTitles
 
-const close = () => closeWithAnimation(() => emits('close'))
-
-const scrollbarOptions = {
-  scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
-  overflow: { x: 'hidden', y: 'scroll' } as const
+function groupForStatus(status: IBatchRenameExecutionStatus): ResultGroup {
+  switch (status) {
+    case 'success':
+    case 'cancelled':
+      return status
+    case 'library_update_incomplete':
+      return 'incomplete'
+    case 'hand_skipped':
+    case 'unchanged':
+    case 'invalid_chars':
+    case 'too_long':
+    case 'invalid_name':
+      return 'skipped'
+    default:
+      return 'failed'
+  }
 }
-
-type GroupItem = {
-  title: string
-  items: IBatchRenameExecutionResultItem[]
-}
-
-const isFailedStatus = (status: IBatchRenameExecutionStatus) =>
-  ['source_missing', 'file_in_use', 'permission_denied', 'target_exists', 'failed'].includes(status)
-
-const isSkippedStatus = (status: IBatchRenameExecutionStatus) =>
-  ['hand_skipped', 'unchanged', 'invalid_chars', 'too_long', 'invalid_name'].includes(status)
-
-const failedItems = computed(() =>
-  (props.result?.items || []).filter((item) => isFailedStatus(item.status))
-)
-
-const skippedItems = computed(() =>
-  (props.result?.items || []).filter((item) => isSkippedStatus(item.status))
-)
-
-const cancelledItems = computed(() =>
-  (props.result?.items || []).filter((item) => item.status === 'cancelled')
-)
-
-const groups = computed<GroupItem[]>(() => {
-  const output: GroupItem[] = []
-  if (failedItems.value.length > 0) {
-    output.push({
-      title: t('batchRename.resultFailedTitle'),
-      items: failedItems.value
-    })
+const batchSize = 50
+const limits = ref<Partial<Record<ResultGroup, number>>>({})
+const showSuccess = ref(false)
+const groups = computed(() => {
+  const items: Record<ResultGroup, IBatchRenameExecutionResultItem[]> = {
+    failed: [],
+    incomplete: [],
+    skipped: [],
+    cancelled: [],
+    success: []
   }
-  if (skippedItems.value.length > 0) {
-    output.push({
-      title: t('batchRename.resultSkippedTitle'),
-      items: skippedItems.value
-    })
-  }
-  if (cancelledItems.value.length > 0) {
-    output.push({
-      title: t('batchRename.resultCancelledTitle'),
-      items: cancelledItems.value
-    })
-  }
-  return output
+  for (const item of props.result.items) items[groupForStatus(item.status)].push(item)
+  return (Object.keys(groupTitles) as ResultGroup[])
+    .filter((key) => items[key].length)
+    .map((key) => ({ key, title: t(groupTitles[key]), items: items[key] }))
 })
+
+const incompleteCount = computed(
+  () => groups.value.find((group) => group.key === 'incomplete')?.items.length ?? 0
+)
+const completedCount = computed(() => props.result.summary.success - incompleteCount.value)
+
+async function showMore(key: ResultGroup, event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
+  const group = button.closest('.group')
+  const start = limits.value[key] ?? batchSize
+  limits.value[key] = start + batchSize
+  await nextTick()
+  group?.querySelectorAll<HTMLElement>('.row')[start]?.focus()
+}
 
 const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
   switch (status) {
+    case 'success':
+      return t('batchRename.status.renamed')
+    case 'library_update_incomplete':
+      return t('batchRename.status.libraryUpdateIncomplete')
     case 'hand_skipped':
       return t('batchRename.status.handSkipped')
     case 'unchanged':
@@ -81,6 +92,8 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
       return t('batchRename.status.tooLong')
     case 'invalid_name':
       return t('batchRename.status.invalidName')
+    case 'metadata_unreadable':
+      return t('batchRename.status.metadataUnreadable')
     case 'source_missing':
       return t('batchRename.status.sourceMissing')
     case 'file_in_use':
@@ -100,88 +113,120 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">
-        {{ t('batchRename.resultTitle') }}
+  <ConfirmDialog
+    :title="t('batchRename.resultTitle')"
+    :confirm-show="false"
+    can-copy-text
+    :inner-width="groups.some((group) => group.key !== 'success') ? 840 : 520"
+    @cancel="emits('close')"
+  >
+    <div class="chips">
+      <div class="chip">
+        <div class="num">{{ result.summary.total }}</div>
+        <div class="cap">{{ t('batchRename.summaryTotal') }}</div>
       </div>
-      <div class="content">
-        <div class="chips">
-          <div class="chip">
-            <div class="num">{{ result.summary.total }}</div>
-            <div class="cap">{{ t('batchRename.summaryTotal') }}</div>
-          </div>
-          <div class="chip success">
-            <div class="num">{{ result.summary.success }}</div>
-            <div class="cap">{{ t('batchRename.summarySuccess') }}</div>
-          </div>
-          <div class="chip danger">
-            <div class="num">{{ result.summary.failed }}</div>
-            <div class="cap">{{ t('batchRename.summaryFailed') }}</div>
-          </div>
-          <div class="chip">
-            <div class="num">{{ result.summary.skipped }}</div>
-            <div class="cap">{{ t('batchRename.summarySkipped') }}</div>
-          </div>
-        </div>
-
-        <div v-if="groups.length > 0" class="groups">
-          <div v-for="group in groups" :key="group.title" class="group">
-            <div class="group-title">{{ group.title }}</div>
-            <OverlayScrollbarsComponent
-              class="group-scroll"
-              :options="scrollbarOptions"
-              element="div"
-            >
-              <div class="rows">
-                <div v-for="item in group.items" :key="item.id" class="row">
-                  <bubbleBoxTrigger tag="div" class="name" :title="item.originalFileName">
-                    {{ item.originalFileName }}
-                  </bubbleBoxTrigger>
-                  <bubbleBoxTrigger tag="div" class="target" :title="item.targetFileName">
-                    {{ item.targetFileName }}
-                  </bubbleBoxTrigger>
-                  <div class="status">{{ resolveStatusLabel(item.status) }}</div>
-                </div>
-              </div>
-            </OverlayScrollbarsComponent>
-          </div>
-        </div>
+      <div class="chip" :class="{ success: completedCount > 0 }">
+        <div class="num">{{ completedCount }}</div>
+        <div class="cap">{{ t('batchRename.summarySuccess') }}</div>
       </div>
-      <div class="dialog-footer">
-        <div class="button" @click="close">{{ t('common.close') }}</div>
+      <div v-if="incompleteCount" class="chip">
+        <div class="num">{{ incompleteCount }}</div>
+        <div class="cap">{{ t('batchRename.summaryLibraryIncomplete') }}</div>
+      </div>
+      <div class="chip" :class="{ danger: result.summary.failed > 0 }">
+        <div class="num">{{ result.summary.failed }}</div>
+        <div class="cap">{{ t('batchRename.summaryFailed') }}</div>
+      </div>
+      <div class="chip">
+        <div class="num">{{ result.summary.skipped }}</div>
+        <div class="cap">{{ t('batchRename.summarySkipped') }}</div>
+      </div>
+      <div v-if="result.summary.cancelled" class="chip">
+        <div class="num">{{ result.summary.cancelled }}</div>
+        <div class="cap">{{ t('batchRename.resultCancelledTitle') }}</div>
       </div>
     </div>
-  </div>
+
+    <div v-if="groups.length > 0" class="groups">
+      <div v-for="group in groups" :key="group.key" class="group">
+        <button
+          v-if="group.key === 'success'"
+          type="button"
+          class="group-title success-toggle"
+          :aria-expanded="showSuccess"
+          @click="showSuccess = !showSuccess"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>
+          {{ group.title }} ({{ group.items.length }})
+        </button>
+        <div v-else class="group-title">{{ group.title }} ({{ group.items.length }})</div>
+        <template v-if="group.key !== 'success' || showSuccess">
+          <div class="columns" aria-hidden="true">
+            <span>{{ t('batchRename.columnOriginal') }}</span>
+            <span>{{ t('batchRename.columnTarget') }}</span>
+            <span>{{ t('batchRename.columnStatus') }}</span>
+          </div>
+          <div class="rows">
+            <dl
+              v-for="item in group.items.slice(0, limits[group.key] ?? batchSize)"
+              :key="item.id"
+              class="row"
+              tabindex="-1"
+            >
+              <div>
+                <dt>{{ t('batchRename.columnOriginal') }}</dt>
+                <dd
+                  class="name"
+                  @mouseenter="showSource($event, item.filePath)"
+                  @mouseleave="hoveredSource = null"
+                >
+                  {{ item.originalFileName }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('batchRename.columnTarget') }}</dt>
+                <dd class="target">{{ item.targetFileName || '—' }}</dd>
+              </div>
+              <div>
+                <dt>{{ t('batchRename.columnStatus') }}</dt>
+                <dd class="status">
+                  {{ resolveStatusLabel(item.status) }}
+                  <div v-if="item.recoveryFilePath">
+                    {{ t('batchRename.recoveryLocation', { path: item.recoveryFilePath }) }}
+                  </div>
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <button
+            v-if="(limits[group.key] ?? batchSize) < group.items.length"
+            class="more-rows"
+            type="button"
+            @click="showMore(group.key, $event)"
+          >
+            {{
+              t('batchRename.showNextRows', {
+                count: Math.min(batchSize, group.items.length - (limits[group.key] ?? batchSize))
+              })
+            }}
+          </button>
+        </template>
+      </div>
+    </div>
+    <bubbleBox v-if="hoveredSource" :dom="hoveredSource.anchor" :title="hoveredSource.path" />
+  </ConfirmDialog>
 </template>
 
 <style scoped lang="scss">
-.inner {
-  width: 840px;
-  max-height: 82vh;
-  min-height: 480px;
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-}
-
-.content {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 20px;
-  min-height: 0;
-  flex: 1;
-}
-
 .chips {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(88px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .chip {
-  min-width: 110px;
+  min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -213,8 +258,9 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
 }
 
 .groups {
+  container-type: inline-size;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 14px;
   gap: 12px;
   min-height: 0;
   flex: 1;
@@ -229,10 +275,6 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
   min-height: 0;
 }
 
-.group:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
-}
-
 .group-title {
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
@@ -242,51 +284,94 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
   color: var(--text);
 }
 
-.group-scroll {
-  min-height: 0;
-  flex: 1;
-  width: 100%;
+.success-toggle,
+.more-rows {
+  border: 0;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.success-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.success-toggle svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.success-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.more-rows {
+  padding: 8px 12px;
+  background: var(--bg-elev);
+  color: var(--text);
+}
+.success-toggle:hover,
+.more-rows:hover {
+  color: var(--accent);
+}
+.group :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
-.rows {
-  width: 100%;
-  min-width: 100%;
-}
-
-.group-scroll :deep(.os-host),
-.group-scroll :deep(.os-content) {
-  width: 100% !important;
-}
-
+.columns,
 .row {
+  margin: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(90px, 0.55fr);
   gap: 10px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
-  align-items: center;
+  align-items: start;
 }
 
 .row:last-child {
   border-bottom: none;
 }
 
-.name,
-.target {
+.columns,
+dt {
   font-size: 12px;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.target {
   color: var(--text-weak);
 }
-
-.status {
-  font-size: 12px;
+dt {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+dd {
+  margin: 0;
+  font-size: 13px;
   color: var(--text);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 540px) {
+  .columns {
+    display: none;
+  }
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .row > div {
+    display: grid;
+    grid-template-columns: minmax(64px, 25%) minmax(0, 1fr);
+    gap: 8px;
+  }
+  dt {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    overflow: visible;
+  }
 }
 </style>

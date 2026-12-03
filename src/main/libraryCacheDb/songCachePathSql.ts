@@ -40,6 +40,15 @@ export const ensureCollectionHealthPathIndexes = (
   }
 }
 
+export function ensureRecycleBinPathIndex(db: IndexDatabase) {
+  ensurePathIndexes(db, 'recycle_bin_records', [
+    {
+      name: 'idx_recycle_bin_path_deleted_at',
+      expressions: [normalizedSongCachePathSql('file_path'), 'deleted_at_ms DESC']
+    }
+  ])
+}
+
 export function ensureImportMemberPathIndex(db: IndexDatabase) {
   ensurePathIndexes(db, 'playlist_import_members', [
     {

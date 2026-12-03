@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PlaylistCollapseButton from '@renderer/components/PlaylistCollapseButton.vue'
+import PlaylistSearchClearButton from './PlaylistSearchClearButton.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import {
   onMounted,
@@ -41,6 +43,7 @@ import {
 } from '@renderer/composables/mixtape/stemMode'
 import {
   buildVisibleCombinedNavList,
+  handlePlaylistSearchKey,
   collectDialogSongLists,
   filterSongListsByKeyword,
   isDialogListNode,
@@ -258,8 +261,7 @@ watch(
 
 // libraryData 已提前定义
 
-const collapseButtonRef = useTemplateRef<HTMLDivElement>('collapseButtonRef')
-const sortButtonRef = useTemplateRef<HTMLDivElement>('sortButtonRef')
+const sortButtonRef = useTemplateRef<HTMLButtonElement>('sortButtonRef')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
 useSearchFocusTarget({
   getInput: () => searchInputRef.value,
@@ -524,8 +526,8 @@ onMounted(() => {
       return false
     } catch {}
   })
-  hotkeys('E,Enter', uuid, () => {
-    confirmHandle()
+  hotkeys('E,Enter', uuid, (event) => {
+    if (!event.repeat && !event.isComposing && event.keyCode !== 229) confirmHandle()
   })
   hotkeys('Esc', uuid, () => {
     cancel()
@@ -633,25 +635,26 @@ const cancel = () => {
   closing = true
   closeWithAnimation(() => emits('cancel'))
 }
+const clearSearch = () => {
+  playlistSearch.value = ''
+  searchInputRef.value?.focus()
+}
+
 const handleSearchEnter = () => {
   if (!searchKeyword.value) {
     confirmHandle()
     return
   }
-  const firstRecent = filteredRecentSongListArr.value[0]
-  const firstAll = filteredAllSongListArr.value[0]
-  if (!firstRecent && !firstAll) {
+  syncNavIndexByUUID()
+  const list = visibleCombinedNavList.value
+  const target = list[navIndex.value] ?? list[0]
+  if (!target) {
     createNow()
     searchInputRef.value?.blur()
     return
   }
-  if (firstRecent) {
-    runtime.dialogSelectedSongListUUID = firstRecent.uuid
-    selectedArea.value = 'recent'
-  } else if (firstAll) {
-    runtime.dialogSelectedSongListUUID = firstAll.uuid
-    selectedArea.value = 'tree'
-  }
+  runtime.dialogSelectedSongListUUID = target.uuid
+  selectedArea.value = target.area
   syncNavIndexByUUID()
   searchInputRef.value?.blur()
 }
@@ -718,33 +721,7 @@ watch(
         <div class="collapseButtonPlaceholder"></div>
         <span>{{ dialogTitleText }}</span>
         <div class="collapseButtonWrapper">
-          <div style="display: flex; justify-content: center; align-items: center">
-            <div
-              ref="collapseButtonRef"
-              class="collapseButton"
-              data-dialog-drag-ignore="true"
-              @click="collapseButtonHandleClick()"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="currentColor"
-              >
-                <path d="M9 9H4v1h5V9z" />
-                <path
-                  fill-rule="evenodd"
-                  clip-rule="evenodd"
-                  d="M5 3l1-1h7l1 1v7l-1 1h-2v2l-1 1H3l-1-1V6l1-1h2V3zm1 2h4l1 1v4h2V3H6v2zm4 1H3v7h7V6z"
-                />
-              </svg>
-            </div>
-            <bubbleBox
-              :dom="collapseButtonRef || undefined"
-              :title="t('playlist.collapsibleFolder')"
-            />
-          </div>
+          <PlaylistCollapseButton @collapse="collapseButtonHandleClick" />
         </div>
       </div>
       <div class="dialog-body">
@@ -757,36 +734,19 @@ watch(
                 v-model="playlistSearch"
                 class="searchInput"
                 :placeholder="t('playlist.searchPlaylists')"
-                @keydown.down.prevent="handleMoveDown"
-                @keydown.up.prevent="handleMoveUp"
-                @keydown.enter.prevent.stop="handleSearchEnter"
+                @keydown="handlePlaylistSearchKey($event, moveSelection, handleSearchEnter, cancel)"
               />
-              <div
-                v-show="String(playlistSearch || '').length"
-                class="clearBtn"
-                @click="playlistSearch = ''"
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  shape-rendering="geometricPrecision"
-                >
-                  <path
-                    d="M3 3 L9 9 M9 3 L3 9"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    vector-effect="non-scaling-stroke"
-                  />
-                </svg>
-              </div>
+              <PlaylistSearchClearButton v-if="playlistSearch" @clear="clearSearch" />
             </div>
-            <div v-if="showCreateNow" class="createNowBtn" @click="createNow">
+            <button
+              type="button"
+              @keydown.enter.stop
+              v-if="showCreateNow"
+              class="createNowBtn"
+              @click="createNow"
+            >
               {{ t('playlist.createNow') }}
-            </div>
+            </button>
           </div>
         </div>
         <div
@@ -878,14 +838,18 @@ watch(
                     <span>{{ t('library.allPlaylists') }}</span>
                   </div>
                   <div v-if="showSortButton" class="sectionHeaderActions">
-                    <div
+                    <button
+                      type="button"
+                      @keydown.enter.stop
+                      :aria-label="sortButtonBubbleTitle"
+                      aria-haspopup="menu"
                       ref="sortButtonRef"
                       class="titleActionButton"
                       :class="{ isActive: !isManualSort }"
                       @click.stop="openSortMenu"
                     >
                       <span class="sortIcon" :style="sortIconMaskStyle"></span>
-                    </div>
+                    </button>
                     <bubbleBox :dom="sortButtonRef || undefined" :title="sortButtonBubbleTitle" />
                   </div>
                 </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import ColorPicker from '@renderer/components/ColorPicker.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
@@ -105,14 +105,26 @@ const userGuideAudienceOptions = computed(() => [
   { label: t('userGuide.identity.veteran'), value: 'veteran' }
 ])
 
+const recentCacheCountDraft = ref<number | string>(
+  runtime.setting.recentDialogSelectedSongListMaxCount
+)
+
 // 更新“最近使用歌单缓存数量”并按需截断本地缓存
 const updateRecentDialogCacheMaxCount = async () => {
-  runtime.setting.recentDialogSelectedSongListMaxCount = Math.max(
-    0,
-    Math.floor(Number(runtime.setting.recentDialogSelectedSongListMaxCount || 0))
-  )
-  const maxCount = runtime.setting.recentDialogSelectedSongListMaxCount
-  const keys = ['FilterLibrary', 'CuratedLibrary', 'MixtapeLibrary']
+  const previous = runtime.setting.recentDialogSelectedSongListMaxCount
+  const draft = recentCacheCountDraft.value
+  const maxCount =
+    typeof draft === 'number' && Number.isFinite(draft) ? Math.max(0, Math.floor(draft)) : previous
+  recentCacheCountDraft.value = maxCount
+  if (maxCount === previous) return
+  runtime.setting.recentDialogSelectedSongListMaxCount = maxCount
+  const keys = [
+    'FilterLibrary',
+    'CuratedLibrary',
+    'MixtapeLibrary',
+    'SetLibrary',
+    'RekordboxDesktopLibrary'
+  ]
   for (const name of keys) {
     const key = 'recentDialogSelectedSongListUUID' + name
     const raw = localStorage.getItem(key)
@@ -200,17 +212,11 @@ const updateRecentDialogCacheMaxCount = async () => {
       >
         <input
           id="setting-input-recentSongListCache"
-          v-model="runtime.setting.recentDialogSelectedSongListMaxCount"
+          v-model.number="recentCacheCountDraft"
           class="settings-number-input"
           type="number"
           min="0"
           step="1"
-          @input="
-            runtime.setting.recentDialogSelectedSongListMaxCount = Math.max(
-              0,
-              Math.floor(Number(runtime.setting.recentDialogSelectedSongListMaxCount || 0))
-            )
-          "
           @blur="updateRecentDialogCacheMaxCount()"
         />
       </SettingRow>

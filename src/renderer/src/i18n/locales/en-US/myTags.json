@@ -14,6 +14,7 @@
     "add": "Add",
     "local": "Local tags",
     "press": "Press a letter, Backspace to clear",
+    "bindNamed": "Bind shortcut for “{name}”",
     "bind": "Bind shortcut",
     "conflict": "Choose an unused letter key.",
     "pinHint": "Check the tags to show in the sidebar. Click a shortcut to change it.",

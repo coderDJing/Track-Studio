@@ -1,4 +1,5 @@
 import path from 'node:path'
+import type { IBatchRenamePreviewItem } from '../../types/globals'
 import { stat } from 'node:fs/promises'
 import { mainFilePathKey } from '../filePathComparison'
 
@@ -42,4 +43,44 @@ export const createBatchRenameSourceLookup = (
     }
     return undefined
   }
+}
+
+const INVALID_WINDOWS_CHARS = /[<>:"/\\|?*\u0000-\u001F]/
+const INVALID_MAC_CHARS = /[:/\u0000]/
+const MAX_FILE_NAME_LENGTH = 255
+const MAX_WINDOWS_PATH_LENGTH = 259
+const MAX_MAC_PATH_LENGTH = 1023
+
+export const validateBatchRenameBaseName = (
+  baseName: string,
+  platform: NodeJS.Platform = process.platform
+): Extract<IBatchRenamePreviewItem['status'], 'invalid_chars' | 'invalid_name'> | null => {
+  if (!baseName) return 'invalid_name'
+  if (baseName === '.' || baseName === '..') return 'invalid_name'
+  if (platform === 'win32') {
+    if (INVALID_WINDOWS_CHARS.test(baseName)) return 'invalid_chars'
+    if (/[ .]$/.test(baseName)) return 'invalid_name'
+    if (/^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])(?:\.|$)/i.test(baseName)) return 'invalid_name'
+    return null
+  }
+  if (platform === 'darwin') {
+    if (INVALID_MAC_CHARS.test(baseName)) return 'invalid_chars'
+    return null
+  }
+  return null
+}
+
+export const isBatchRenamePathTooLong = (
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform
+) => {
+  const fileName = (platform === 'win32' ? path.win32 : path.posix).basename(targetPath)
+  if (fileName.length > MAX_FILE_NAME_LENGTH) return true
+  if (platform === 'win32') {
+    return targetPath.length > MAX_WINDOWS_PATH_LENGTH
+  }
+  if (platform === 'darwin') {
+    return Buffer.byteLength(targetPath) > MAX_MAC_PATH_LENGTH
+  }
+  return false
 }

@@ -156,7 +156,7 @@
       "preview": "准备写入",
       "field": "字段",
       "before": "本地值",
-      "after": "写入后",
+      "after": "勾选后写入的值",
       "local": "本地文件",
       "candidate": "匹配结果 · MusicBrainz",
       "duration": "时长",

@@ -9,6 +9,7 @@ export interface FingerprintSummary {
   scannedCount: number
   analyzeFailedCount: number
   duplicatesRemovedCount: number
+  fingerprintAlreadyExistingCount?: number
   fingerprintAddedCount: number
   fingerprintTotalBefore: number
   fingerprintTotalAfter: number

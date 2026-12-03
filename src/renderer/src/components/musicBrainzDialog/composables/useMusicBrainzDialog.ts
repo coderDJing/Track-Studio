@@ -52,6 +52,10 @@ type ErrorLike = {
   message?: unknown
 }
 
+function matchKey(match: IMusicBrainzMatch) {
+  return `${match.recordingId}:${match.releaseId ?? ''}`
+}
+
 export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   const getErrorMessage = (error: unknown) =>
     error instanceof Error
@@ -60,23 +64,10 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
 
   const uuid = uuidV4()
   const runtime = useRuntimeStore()
-  const flashArea = ref('')
-  const flashBorder = (flashAreaName: string) => {
-    flashArea.value = flashAreaName
-    let count = 0
-    const interval = setInterval(() => {
-      count++
-      if (count >= 3) {
-        clearInterval(interval)
-        flashArea.value = ''
-      }
-    }, 500)
-  }
-
   const query = reactive({
     title: props.initialQuery?.title || '',
     artist: props.initialQuery?.artist || '',
-    album: ''
+    album: props.initialQuery?.album || ''
   })
   const durationSeconds = ref<number | undefined>(props.initialQuery?.durationSeconds)
   const localIsrc = computed(() => normalizeIsrcValue(props.initialQuery?.isrc))
@@ -100,7 +91,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       text: false,
       fingerprint: false
     } as Record<TabKey, boolean>,
-    selectedRecordingIdByTab: {
+    selectedMatchKeyByTab: {
       text: '',
       fingerprint: ''
     } as Record<TabKey, string>,
@@ -109,6 +100,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     fingerprintError: ''
   })
 
+  const suggestionRevision = { text: 0, fingerprint: 0 }
   const activeTab = ref<TabKey>('text')
   const showAcoustIdPanel = ref(false)
   const acoustIdKeyInput = ref('')
@@ -194,11 +186,15 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     fingerprint: createDefaultFieldSelections()
   })
 
-  const currentSelectedRecordingId = computed(() => state.selectedRecordingIdByTab[activeTab.value])
+  const currentSelectedMatchKey = computed(() => state.selectedMatchKeyByTab[activeTab.value])
   const currentSuggestion = computed(() => state.suggestionByTab[activeTab.value])
   const currentSuggestionError = computed(() => state.suggestionErrorByTab[activeTab.value])
   const currentSuggestionLoading = computed(() => state.suggestionLoadingByTab[activeTab.value])
-  const canConfirm = computed(() => !!currentSuggestion.value && !currentSuggestionLoading.value)
+  const canConfirm = computed(
+    () =>
+      !currentSuggestionLoading.value &&
+      FIELD_KEYS_WITH_COVER.some((key) => fieldSelections[key] && hasMusicBrainzValue(key))
+  )
   const suggestionCoverDataUrl = computed(() => currentSuggestion.value?.suggestion.coverDataUrl)
   const displayedResults = computed(() =>
     activeTab.value === 'fingerprint' ? state.fingerprintResults : state.textResults
@@ -242,7 +238,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
 
   function mapError(code?: string) {
     if (!code) return t('metadata.musicbrainzGenericError')
-    const normalized = String(code || '').split(':')[0]
+    const normalized = code.match(/\b(?:MUSICBRAINZ|ACOUSTID)_[A-Z0-9_]+\b/)?.[0] || ''
     switch (normalized) {
       case 'MUSICBRAINZ_RATE_LIMITED':
         return t('metadata.musicbrainzRateLimited')
@@ -280,6 +276,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       case 'ACOUSTID_ABORTED':
         return ''
     }
+    if (/^MUSICBRAINZ_HTTP_5\d{2}$/.test(normalized)) return t('metadata.musicbrainzUnavailable')
     if (normalized.startsWith('ACOUSTID_HTTP_') || normalized === 'ACOUSTID_LOOKUP_FAILED') {
       return t('metadata.musicbrainzAcoustIdUnavailable')
     }
@@ -303,34 +300,36 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     showAcoustIdPanel.value = true
   }
 
-  const persistRuntimeSetting = async () => {
-    await window.electron.ipcRenderer.invoke(
-      'setSetting',
-      JSON.parse(JSON.stringify(runtime.setting))
-    )
-  }
-
   async function saveAcoustIdKey() {
+    if (savingAcoustIdKey.value) return
     const value = acoustIdKeyInput.value.trim()
     if (!value) {
       acoustIdKeyError.value = t('metadata.acoustidKeyRequired')
-      flashBorder('acoustidKey')
       return
     }
     acoustIdKeyError.value = ''
     savingAcoustIdKey.value = true
     try {
-      await window.electron.ipcRenderer.invoke('acoustid:validateClientKey', value)
+      try {
+        await window.electron.ipcRenderer.invoke('acoustid:validateClientKey', value)
+      } catch (error: unknown) {
+        acoustIdKeyError.value = mapAcoustIdClientError(getErrorMessage(error))
+        return
+      }
+      const setting = JSON.parse(JSON.stringify({ ...runtime.setting, acoustIdUserKey: value }))
+      const result = await window.electron.ipcRenderer.invoke('setSetting', setting)
+      if (result?.blocked) {
+        acoustIdKeyError.value = t('metadata.acoustidKeySaveFailed')
+        return
+      }
       runtime.setting.acoustIdUserKey = value
-      await persistRuntimeSetting()
       showAcoustIdPanel.value = false
       if (pendingFingerprintAfterKey.value) {
         pendingFingerprintAfterKey.value = false
-        await matchFingerprint()
+        await triggerFingerprintMatch()
       }
-    } catch (error: unknown) {
-      acoustIdKeyError.value =
-        mapAcoustIdClientError(getErrorMessage(error)) || t('metadata.acoustidKeySaveFailed')
+    } catch {
+      acoustIdKeyError.value = t('metadata.acoustidKeySaveFailed')
     } finally {
       savingAcoustIdKey.value = false
     }
@@ -344,13 +343,6 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
 
   function openAcoustIdRegister() {
     window.electron.ipcRenderer.send('openLocalBrowser', ACOUSTID_USER_KEY_LOGIN_URL)
-  }
-
-  function triggerFingerprintMatch() {
-    void (async () => {
-      if (!(await ensureAcoustIdKeyReady(true))) return
-      await matchFingerprint()
-    })()
   }
 
   async function cancelBackendRequests() {
@@ -400,7 +392,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   async function searchMusicBrainz() {
-    if (state.searching) return
+    if (state.searching || state.fingerprintMatching) return
     const payload = buildSearchPayload()
     if (!payload) {
       state.searchError = t('metadata.musicbrainzNeedKeyword')
@@ -410,7 +402,8 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     state.searchError = ''
     state.textResults = []
     state.textHasSearched = false
-    state.selectedRecordingIdByTab.text = ''
+    suggestionRevision.text++
+    state.selectedMatchKeyByTab.text = ''
     state.suggestionByTab.text = null
     state.suggestionErrorByTab.text = ''
     state.suggestionLoadingByTab.text = false
@@ -425,35 +418,35 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       selectMatch(results[0], 'text')
     } catch (err: unknown) {
       state.searchError = mapError(getErrorMessage(err))
-      state.textHasSearched = true
     } finally {
       state.searching = false
     }
   }
 
-  async function matchFingerprint() {
+  async function triggerFingerprintMatch() {
     if (state.fingerprintMatching || state.searching) return
-    if (!(await ensureAcoustIdKeyReady(true))) {
-      state.fingerprintError = ''
-      return
-    }
-    state.fingerprintError = ''
-    pendingFingerprintAfterKey.value = false
     state.fingerprintMatching = true
-    state.fingerprintStatus = 'analyzing'
-    state.suggestionByTab.fingerprint = null
-    state.suggestionErrorByTab.fingerprint = ''
-    state.suggestionLoadingByTab.fingerprint = false
-    state.selectedRecordingIdByTab.fingerprint = ''
-    state.fingerprintResults = []
-    state.fingerprintHasSearched = false
     let lookupPhaseTimer: ReturnType<typeof setTimeout> | null = null
-    lookupPhaseTimer = setTimeout(() => {
-      if (state.fingerprintMatching) {
-        state.fingerprintStatus = 'lookup'
-      }
-    }, 2000)
     try {
+      if (!(await ensureAcoustIdKeyReady(true))) {
+        state.fingerprintError = ''
+        return
+      }
+      state.fingerprintError = ''
+      pendingFingerprintAfterKey.value = false
+      state.fingerprintStatus = 'analyzing'
+      state.suggestionByTab.fingerprint = null
+      state.suggestionErrorByTab.fingerprint = ''
+      state.suggestionLoadingByTab.fingerprint = false
+      suggestionRevision.fingerprint++
+      state.selectedMatchKeyByTab.fingerprint = ''
+      state.fingerprintResults = []
+      state.fingerprintHasSearched = false
+      lookupPhaseTimer = setTimeout(() => {
+        if (state.fingerprintMatching) {
+          state.fingerprintStatus = 'lookup'
+        }
+      }, 2000)
       const matches = (await window.electron.ipcRenderer.invoke('musicbrainz:acoustidMatch', {
         filePath: props.filePath,
         durationSeconds: durationSeconds.value
@@ -465,7 +458,6 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       }
     } catch (err: unknown) {
       state.fingerprintError = mapError(getErrorMessage(err))
-      state.fingerprintHasSearched = true
     } finally {
       if (lookupPhaseTimer) {
         clearTimeout(lookupPhaseTimer)
@@ -476,7 +468,8 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   async function selectMatch(match: IMusicBrainzMatch, tab: TabKey = activeTab.value) {
-    state.selectedRecordingIdByTab[tab] = match.recordingId
+    const revision = ++suggestionRevision[tab]
+    state.selectedMatchKeyByTab[tab] = matchKey(match)
     state.suggestionLoadingByTab[tab] = true
     state.suggestionErrorByTab[tab] = ''
     state.suggestionByTab[tab] = null
@@ -485,12 +478,15 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
         recordingId: match.recordingId,
         releaseId: match.releaseId
       })) as IMusicBrainzSuggestionResult
+      if (revision !== suggestionRevision[tab]) return
       state.suggestionByTab[tab] = result
       applyFieldSelectionsForSuggestion(result, tab)
     } catch (err: unknown) {
-      state.suggestionErrorByTab[tab] = mapError(getErrorMessage(err))
+      if (revision === suggestionRevision[tab]) {
+        state.suggestionErrorByTab[tab] = mapError(getErrorMessage(err))
+      }
     } finally {
-      state.suggestionLoadingByTab[tab] = false
+      if (revision === suggestionRevision[tab]) state.suggestionLoadingByTab[tab] = false
     }
   }
 
@@ -514,15 +510,8 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   ) {
     const cache = fieldSelectionsCache[tab]
     FIELD_KEYS_WITH_COVER.forEach((key) => {
-      cache[key] = false
+      cache[key] = hasMusicBrainzValue(key, result)
     })
-    if (result) {
-      FIELD_KEYS.forEach((key) => {
-        const value = result.suggestion[key]
-        cache[key] = value !== undefined && value !== null && value !== ''
-      })
-      cache.cover = result.suggestion.coverDataUrl !== undefined
-    }
     if (tab === activeTab.value) {
       restoreFieldSelections(tab)
     }
@@ -590,13 +579,13 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     return t('metadata.musicbrainzDurationDiff', { seconds: diff })
   }
 
-  function hasMusicBrainzValue(key: FieldKeyWithCover) {
-    const suggestion = currentSuggestion.value?.suggestion
+  function hasMusicBrainzValue(key: FieldKeyWithCover, result = currentSuggestion.value) {
+    const suggestion = result?.suggestion
     if (!suggestion) return false
     if (key === 'cover') {
-      return suggestion.coverDataUrl !== undefined
+      return !!suggestion.coverDataUrl?.trim()
     }
-    const value = suggestion[key as FieldKey]
+    const value = suggestion[key]
     if (value === undefined || value === null) return false
     if (typeof value === 'string') return value.trim() !== ''
     return true
@@ -609,7 +598,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       if (suggestion.coverDataUrl === undefined) return '--'
       return suggestion.coverDataUrl ? t('metadata.musicbrainzCoverReady') : t('metadata.noCover')
     }
-    const value = suggestion[key as FieldKey]
+    const value = suggestion[key]
     if (value === undefined || value === null) return '--'
     return typeof value === 'number' ? String(value) : value
   }
@@ -629,7 +618,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       assignPayloadValue(key, value)
     }
     const applyField = (key: FieldKey, getter: () => string | number | undefined | null) => {
-      if (!fieldSelections[key]) return
+      if (!fieldSelections[key] || !hasMusicBrainzValue(key)) return
       const value = getter()
       if (value === undefined || value === null) return
       if (typeof value === 'number') {
@@ -650,9 +639,8 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     applyField('trackTotal', () => suggestion.trackTotal ?? undefined)
     applyField('discNo', () => suggestion.discNo ?? undefined)
     applyField('discTotal', () => suggestion.discTotal ?? undefined)
-    if (fieldSelections.cover) {
-      payload.coverDataUrl =
-        suggestion.coverDataUrl === undefined ? undefined : suggestion.coverDataUrl || null
+    if (fieldSelections.cover && hasMusicBrainzValue('cover')) {
+      payload.coverDataUrl = suggestion.coverDataUrl
     }
     return payload
   }
@@ -709,9 +697,8 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   })
 
   return {
+    queryId: uuid,
     runtime,
-    flashArea,
-    flashBorder,
     query,
     durationSeconds,
     state,
@@ -725,7 +712,8 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     hasQueryTextInput,
     fingerprintStatusText,
     displayedResults,
-    currentSelectedRecordingId,
+    currentSelectedMatchKey,
+    matchKey,
     currentSuggestion,
     currentSuggestionError,
     currentSuggestionLoading,

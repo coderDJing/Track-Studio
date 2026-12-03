@@ -30,20 +30,39 @@ export const ensureMixtapeDeleteAllowed = async (playlistId: string): Promise<bo
   return false
 }
 
+type RuntimeStore = ReturnType<typeof useRuntimeStore>
+const pendingLibrarySaves = new WeakMap<RuntimeStore, Promise<boolean>>()
+
 export const diffLibraryTreeExecuteFileOperation = async () => {
   const runtime = useRuntimeStore()
-  // 1. 计算操作
-  const operations = calculateFileSystemOperations(runtime.oldLibraryTree, runtime.libraryTree)
+  const liveTree = runtime.libraryTree
+  const submitted: IDir = JSON.parse(JSON.stringify(liveTree))
+  const previous = pendingLibrarySaves.get(runtime)
+  const save = () =>
+    runtime.libraryTree === liveTree ? saveLibraryTree(runtime, liveTree, submitted) : false
+  const pending = previous ? previous.then(save) : Promise.resolve(save())
+  pendingLibrarySaves.set(runtime, pending)
+  try {
+    return await pending
+  } finally {
+    if (pendingLibrarySaves.get(runtime) === pending) pendingLibrarySaves.delete(runtime)
+  }
+}
 
-  // 如果没有操作，直接返回
+const saveLibraryTree = async (runtime: RuntimeStore, liveTree: IDir, submitted: IDir) => {
+  const operations = calculateFileSystemOperations(runtime.oldLibraryTree, submitted)
   if (operations.length === 0) {
-    runtime.oldLibraryTree = JSON.parse(JSON.stringify(runtime.libraryTree)) // 仍然同步 oldTree
+    runtime.oldLibraryTree = submitted
     return true
   }
 
   const libraryUuid = runtime.oldLibraryTree.uuid
   const deletedPlaylistUuids = new Set<string>()
+  const movedRoots = new Set(
+    operations.filter((item) => item.type === 'move').map((item) => item.uuid)
+  )
   const collectDeletedPlaylists = (node: IDir) => {
+    if (movedRoots.has(node.uuid)) return
     if (node.type === 'songList' || node.type === 'setList' || node.type === 'mixtapeList') {
       deletedPlaylistUuids.add(node.uuid)
     }
@@ -56,12 +75,15 @@ export const diffLibraryTreeExecuteFileOperation = async () => {
   }
 
   // 2. 发送操作到主进程
-  const result = await window.electron.ipcRenderer.invoke('operateFileSystemChange', operations)
+  const result = await window.electron.ipcRenderer
+    .invoke('operateFileSystemChange', operations)
+    .catch((error: unknown) => ({ success: false, error }))
+  if (runtime.libraryTree !== liveTree) return false
 
   // 3. 处理返回结果并更新 UI
   if (result.success && result.details) {
     // 4. 同步 oldLibraryTree
-    runtime.oldLibraryTree = JSON.parse(JSON.stringify(runtime.libraryTree))
+    runtime.oldLibraryTree = submitted
     // 只清理本次已确认删除的歌单，不拿可能已包含下一次乐观操作的树做全量清理。
     usePlaylistViewSettingsStore().removePlaylists(
       libraryUuid,
@@ -71,7 +93,9 @@ export const diffLibraryTreeExecuteFileOperation = async () => {
     return true
   } else {
     // 处理主进程报告的失败
-    console.error('File system operations failed:', result.error)
+    if (result?.errorCode !== 'LIBRARY_NAME_EXISTS') {
+      console.error('File system operations failed:', result.error)
+    }
     if (result?.errorCode === MIXTAPE_WINDOW_OPEN_ERROR_CODE) {
       runtime.libraryTree = JSON.parse(JSON.stringify(runtime.oldLibraryTree))
       await confirm({
@@ -83,6 +107,7 @@ export const diffLibraryTreeExecuteFileOperation = async () => {
     }
     try {
       const latestTree = await window.electron.ipcRenderer.invoke('getLibrary')
+      if (runtime.libraryTree !== liveTree) return false
       if (latestTree) {
         localizeNeteaseTreeTitles(latestTree)
         runtime.libraryTree = latestTree
@@ -95,7 +120,15 @@ export const diffLibraryTreeExecuteFileOperation = async () => {
         runtime.libraryTree = JSON.parse(JSON.stringify(runtime.oldLibraryTree))
       }
     } catch {
+      if (runtime.libraryTree !== liveTree) return false
       runtime.libraryTree = JSON.parse(JSON.stringify(runtime.oldLibraryTree))
+    }
+    if (result?.errorCode === 'LIBRARY_NAME_EXISTS') {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('library.nameAlreadyExists', { name: result.name })],
+        confirmShow: false
+      })
     }
     return false
   }

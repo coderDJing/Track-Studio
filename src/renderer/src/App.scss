@@ -147,6 +147,12 @@ body {
     color 0.15s ease;
 }
 
+.topToolbarModeButton:focus-visible,
+.topToolbarModeOption:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .topToolbarModeOption:hover,
 .topToolbarModeOption.is-active {
   background: color-mix(in srgb, var(--accent) 14%, transparent);

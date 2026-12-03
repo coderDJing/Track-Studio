@@ -6,6 +6,7 @@ const entries = new Map<string, Entry>()
 let used = 0
 let reserved = 0
 let generation = 0
+const pendingBuffers = new Set<Buffer[]>()
 const limit = () =>
   Math.min(128, Math.max(0, store.settingConfig?.qqMusicPreviewCacheMiB ?? 32)) * 1024 * 1024
 function enforce(extra = 0) {
@@ -32,6 +33,9 @@ export const previewCache = {
   clear() {
     generation++
     entries.clear()
+    for (const chunks of pendingBuffers) chunks.length = 0
+    pendingBuffers.clear()
+    reserved = 0
     used = 0
   },
   capture(key: string, source: Readable, meta: Metadata) {
@@ -41,13 +45,14 @@ export const previewCache = {
     const epoch = generation
     return Readable.from(
       (async function* () {
-        if (size + reserved > limit()) {
+        if (epoch !== generation || size + reserved > limit()) {
           yield* source
           return
         }
         reserved += size
         let count = 0
         const chunks: Buffer[] = []
+        pendingBuffers.add(chunks)
         try {
           for await (const chunk of source) {
             const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
@@ -60,7 +65,8 @@ export const previewCache = {
             used += size
           }
         } finally {
-          reserved -= size
+          pendingBuffers.delete(chunks)
+          if (epoch === generation) reserved -= size
           enforce()
           source.destroy()
         }

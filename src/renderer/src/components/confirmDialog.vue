@@ -1,15 +1,17 @@
 <script setup lang="ts">
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import hotkeys from 'hotkeys-js'
-import { onMounted, onUnmounted, computed } from 'vue'
+import { onMounted, onUnmounted, computed, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '../utils/utils'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
 const uuid = uuidV4()
-const runtime = useRuntimeStore()
+useConfirmDialogPresence()
 const props = defineProps({
   title: {
     type: String,
@@ -60,6 +62,10 @@ const props = defineProps({
 })
 const emits = defineEmits(['confirm', 'cancel'])
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const shell = useTemplateRef<HTMLElement>('shell')
+const cancelButton = useTemplateRef<HTMLButtonElement>('cancelButton')
+const { keepTabInDialog } = useDialogFocus(shell)
+
 const confirm = () => {
   if (props.confirmDisabled) return
   closeWithAnimation(() => {
@@ -106,24 +112,22 @@ const confirmDialogScrollOptions = {
 }
 
 onMounted(() => {
+  const field = shell.value?.querySelector<HTMLInputElement>(
+    'input:not([type="checkbox"], [type="radio"], [type="hidden"], :disabled)'
+  )
+  const initial =
+    field || (!props.confirmShow || !props.confirmOnEnter ? cancelButton.value : shell.value)
+  initial?.focus({ preventScroll: true })
   hotkeys(props.confirmOnEnter ? 'E,Enter' : 'E', uuid, (event) => {
-    if (props.confirmShow && (props.confirmOnEnter || !event.repeat)) {
-      event.preventDefault()
-      confirm()
-    }
+    if (props.confirmShow) runDialogShortcut(event, confirm)
   })
 
   hotkeys(props.confirmOnEnter ? 'Esc' : 'Esc,Enter', uuid, (event) => {
-    event.preventDefault()
-    cancel()
+    runDialogShortcut(event, cancel)
   })
   utils.setHotkeysScpoe(uuid)
 })
-runtime.confirmShow = true
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
-  runtime.confirmShow = false
-})
+onUnmounted(() => utils.delHotkeysScope(uuid))
 </script>
 <template>
   <div
@@ -135,6 +139,10 @@ onUnmounted(() => {
       v-dialog-drag="'.dialog-title'"
       style="display: flex; flex-direction: column"
       class="inner"
+      ref="shell"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="runDialogShortcut($event, cancel)"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
@@ -165,8 +173,9 @@ onUnmounted(() => {
         <button
           type="button"
           class="button"
-          :class="{ 'button--primary': confirmShow && !confirmOnEnter }"
-          @keydown.enter.stop.prevent="cancel"
+          ref="cancelButton"
+          :class="{ 'button--primary': !confirmShow || !confirmOnEnter }"
+          @keydown.enter.stop="runDialogShortcut($event, cancel)"
           @click="cancel"
         >
           {{ confirmShow ? cancelLabel : t('common.close') }}
@@ -178,7 +187,7 @@ onUnmounted(() => {
           class="button"
           :class="{ 'button--primary': confirmOnEnter }"
           :disabled="confirmDisabled"
-          @keydown.enter.stop.prevent="!$event.repeat && confirm()"
+          @keydown.enter.stop="runDialogShortcut($event, confirm)"
           @click="confirm"
         >
           {{ confirmLabel }} <kbd aria-hidden="true">E</kbd>

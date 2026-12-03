@@ -9,7 +9,11 @@ import { areSongHotCuesEqual, normalizeSongHotCues } from '@shared/hotCues'
 import { areSongMemoryCuesEqual, normalizeSongMemoryCues } from '@shared/memoryCues'
 import { normalizeSongEnergyScore } from '@shared/songEnergy'
 import { normalizeSongStructureAnalysis, type SongStructureAnalysis } from '@shared/songStructure'
-import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+import {
+  prepareSongGridPatch,
+  type SongGridUpdatePayload,
+  type PreparedSongGridPatch
+} from './prepareSongGridPatch'
 import { isSameSongBeatGridQuality, normalizeSongBeatGridQuality } from '@shared/beatGridQuality'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { markGlobalSongSearchDirty } from '@renderer/utils/globalSongSearchEvents'
@@ -581,54 +585,6 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     return true
   }
 
-  type SongGridUpdatePayload = {
-    filePath?: string
-    timeBasisOffsetMs?: number
-    beatGridMap?: ISongInfo['beatGridMap'] | null
-    beatGridQuality?: ISongInfo['beatGridQuality'] | null
-  }
-
-  type PreparedSongGridPatch = {
-    eventFilePath: string
-    normalizedTargetPath: string
-    timeBasisOffsetMs?: number
-    hasTimeBasisOffsetMs: boolean
-    hasBeatGridMapPayload: boolean
-    nextBeatGridMap: ISongInfo['beatGridMap'] | null
-    shouldClearBeatGridMap: boolean
-    hasBeatGridQualityPayload: boolean
-    nextBeatGridQuality: ISongInfo['beatGridQuality']
-  }
-
-  const prepareSongGridPatch = (
-    payload: SongGridUpdatePayload | null | undefined
-  ): PreparedSongGridPatch | null => {
-    const filePath = typeof payload?.filePath === 'string' ? payload.filePath : ''
-    if (!filePath) return null
-    const hasTimeBasisOffsetMs =
-      typeof payload?.timeBasisOffsetMs === 'number' && Number.isFinite(payload.timeBasisOffsetMs)
-    const hasBeatGridMapPayload = Object.prototype.hasOwnProperty.call(payload, 'beatGridMap')
-    const hasBeatGridQualityPayload = Object.prototype.hasOwnProperty.call(
-      payload,
-      'beatGridQuality'
-    )
-    if (!hasTimeBasisOffsetMs && !hasBeatGridMapPayload && !hasBeatGridQualityPayload) return null
-    const nextBeatGridMap = normalizeSongBeatGridMapV2(payload?.beatGridMap, {
-      allowSingleClip: true
-    })
-    return {
-      eventFilePath: filePath,
-      normalizedTargetPath: normalizePath(filePath),
-      timeBasisOffsetMs: payload?.timeBasisOffsetMs,
-      hasTimeBasisOffsetMs,
-      hasBeatGridMapPayload,
-      nextBeatGridMap,
-      shouldClearBeatGridMap: hasBeatGridMapPayload && payload?.beatGridMap === null,
-      hasBeatGridQualityPayload,
-      nextBeatGridQuality: normalizeSongBeatGridQuality(payload?.beatGridQuality)
-    }
-  }
-
   const applyPreparedSongGridPatch = (song: ISongInfo, patch: PreparedSongGridPatch) => {
     let touched = false
     const nextSong: ISongInfo = { ...song }
@@ -691,7 +647,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
 
   const applySongGridUpdates = (payloads: SongGridUpdatePayload[]) => {
     const preparedPatches = payloads
-      .map((payload) => prepareSongGridPatch(payload))
+      .map((payload) => prepareSongGridPatch(payload, normalizePath))
       .filter((patch): patch is PreparedSongGridPatch => patch !== null)
     if (preparedPatches.length === 0) return
     const patchByPath = new Map(
@@ -915,7 +871,13 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     patchExternalPlaylistSongByPath(normalizedTargetPath, applyMemoryCuePatch)
   }
 
-  const onImportFinished = async (_event: unknown, songListUUID: string, _summary: unknown) => {
+  const onImportFinished = async (_event: unknown, songListUUID: string, summary: unknown) => {
+    if (summary && typeof summary === 'object' && 'error' in summary) {
+      if (runtime.openSongListAfterImportUUID === songListUUID) {
+        runtime.openSongListAfterImportUUID = ''
+      }
+      return
+    }
     if (runtime.openSongListAfterImportUUID === songListUUID) {
       runtime.openSongListAfterImportUUID = ''
       if (!songsAreaState.songListUUID) {

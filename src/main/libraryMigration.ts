@@ -5,7 +5,9 @@ import path = require('path')
 import store from './store'
 import { getMetaValue, initLibraryDb, setMetaValue } from './libraryDb'
 import type { SqliteDatabase } from './libraryDb'
-import { collectFilesWithExtensions, getCoreFsDirName } from './utils'
+import { libraryAudioFileExtensions } from '../shared/audioFormats'
+import { statIfPresent } from './fileStat'
+import { getCoreFsDirName } from './utils'
 import {
   scanLegacyCacheRoots,
   migrateLegacyCachesInLibrary,
@@ -17,6 +19,7 @@ import { log } from './log'
 import { moveFileToRecycleBin, resolvePortableLibraryPath } from './recycleBinService'
 import {
   listRecycleBinRecords,
+  normalizeRecycleBinRecordPathKey,
   upsertRecycleBinRecord,
   deleteRecycleBinRecords
 } from './recycleBinDb'
@@ -106,19 +109,6 @@ async function hasVersionedFiles(dirPath: string): Promise<boolean> {
   }
 }
 
-function normalizeAudioExts(input: string[] | undefined | null): string[] {
-  if (!Array.isArray(input)) return []
-  const set = new Set<string>()
-  for (const raw of input) {
-    if (!raw) continue
-    let ext = String(raw).trim().toLowerCase()
-    if (!ext) continue
-    if (!ext.startsWith('.')) ext = `.${ext}`
-    set.add(ext)
-  }
-  return Array.from(set)
-}
-
 function parseLegacyRecycleTimeDir(name: string): number | null {
   const match = String(name).match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})$/)
   if (!match) return null
@@ -151,67 +141,59 @@ function toLibraryRelativePathWithRoot(libraryRoot: string, absPath: string): st
 async function needsRecycleBinMigration(dbRoot: string, db: SqliteDatabase): Promise<boolean> {
   if (!dbRoot || !db) return false
   const recycleRoot = path.join(dbRoot, 'library', getCoreFsDirName('RecycleBin'))
-  if (!(await fs.pathExists(recycleRoot))) return false
-  let entries: fs.Dirent[] = []
-  try {
-    entries = await fs.readdir(recycleRoot, { withFileTypes: true })
-  } catch {
-    return false
-  }
+  if (!(await statIfPresent(recycleRoot))) return false
+  const entries = await fs.readdir(recycleRoot, { withFileTypes: true })
   return entries.some((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
 }
 
-async function migrateLegacyRecycleBin(dbRoot: string, db: SqliteDatabase): Promise<void> {
+export async function migrateLegacyRecycleBin(dbRoot: string, db: SqliteDatabase): Promise<void> {
   if (!dbRoot || !db) return
   const libraryRoot = path.join(dbRoot, 'library')
   const recycleRoot = path.join(libraryRoot, getCoreFsDirName('RecycleBin'))
-  if (!(await fs.pathExists(recycleRoot))) {
+  if (!(await statIfPresent(recycleRoot))) {
     setMetaValue(db, RECYCLE_BIN_MIGRATED_KEY, '1')
     return
   }
 
-  const audioExts = normalizeAudioExts(store.settingConfig?.audioExt || [])
-  let entries: fs.Dirent[] = []
-  try {
-    entries = await fs.readdir(recycleRoot, { withFileTypes: true })
-  } catch {
-    entries = []
-  }
-
-  let hadFailures = false
+  const audioExts = new Set(libraryAudioFileExtensions(store.settingConfig.audioExt))
+  const entries = await fs.readdir(recycleRoot, { withFileTypes: true })
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const dirPath = path.join(recycleRoot, entry.name)
     const deletedAtFromDir = parseLegacyRecycleTimeDir(entry.name)
-    const audioFiles = await collectFilesWithExtensions(dirPath, audioExts)
+    const audioFiles: string[] = []
+    const otherFiles: string[] = []
+    const directories: string[] = []
+    async function scan(dir: string) {
+      for (const item of await fs.readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, item.name)
+        if (item.isDirectory()) await scan(file)
+        else if (item.isFile() && audioExts.has(path.extname(item.name).toLowerCase()))
+          audioFiles.push(file)
+        else otherFiles.push(file)
+      }
+      directories.push(dir)
+    }
+    await scan(dirPath)
     for (const filePath of audioFiles) {
-      const stat = await fs.stat(filePath).catch(() => null)
-      const deletedAtMs =
-        deletedAtFromDir ?? (stat && Number.isFinite(stat.mtimeMs) ? stat.mtimeMs : Date.now())
+      const deletedAtMs = deletedAtFromDir ?? (await fs.stat(filePath)).mtimeMs
       const result = await moveFileToRecycleBin(filePath, {
         deletedAtMs,
         originalPlaylistPath: null,
         sourceType: 'legacy',
         originalFileName: path.basename(filePath)
       })
-      if (result.status === 'failed') {
-        log.error('[migration] recycle bin move failed', { filePath, error: result.error })
-        hadFailures = true
-      }
+      if (result.status === 'failed') throw new Error(result.error || `回收站迁移失败：${filePath}`)
     }
-    try {
-      const remaining = await collectFilesWithExtensions(dirPath, audioExts)
-      if (remaining.length === 0) {
-        await fs.remove(dirPath)
-      }
-    } catch {}
+    for (const file of otherFiles) await fs.unlink(file)
+    for (const dir of directories) await fs.rmdir(dir)
   }
 
   const missingRecords: string[] = []
   const existingRecords = listRecycleBinRecords()
   for (const record of existingRecords) {
     const absPath = resolvePortableLibraryPath(libraryRoot, record.filePath)
-    if (!absPath || !(await fs.pathExists(absPath))) {
+    if (absPath && !(await statIfPresent(absPath))) {
       missingRecords.push(record.filePath)
     }
   }
@@ -219,49 +201,36 @@ async function migrateLegacyRecycleBin(dbRoot: string, db: SqliteDatabase): Prom
     deleteRecycleBinRecords(missingRecords)
   }
   const records = listRecycleBinRecords()
-  const recordSet = new Set<string>(records.map((r) => r.filePath))
+  const recordSet = new Set<string>(
+    records.map((r) => normalizeRecycleBinRecordPathKey(r.filePath))
+  )
 
-  let rootEntries: fs.Dirent[] = []
-  try {
-    rootEntries = await fs.readdir(recycleRoot, { withFileTypes: true })
-  } catch {
-    rootEntries = []
-  }
+  const rootEntries = await fs.readdir(recycleRoot, { withFileTypes: true })
   for (const entry of rootEntries) {
     if (!entry.isFile()) continue
     const ext = path.extname(entry.name).toLowerCase()
-    if (!audioExts.includes(ext)) continue
+    if (!audioExts.has(ext)) continue
     const absPath = path.join(recycleRoot, entry.name)
     const rel = toLibraryRelativePathWithRoot(libraryRoot, absPath)
-    if (!rel || recordSet.has(rel)) continue
-    const stat = await fs.stat(absPath).catch(() => null)
-    const deletedAtMs = stat && Number.isFinite(stat.mtimeMs) ? stat.mtimeMs : Date.now()
-    upsertRecycleBinRecord({
+    if (!rel || recordSet.has(normalizeRecycleBinRecordPathKey(rel))) continue
+    const deletedAtMs = (await fs.stat(absPath)).mtimeMs
+    const written = upsertRecycleBinRecord({
       filePath: rel,
       deletedAtMs,
       originalPlaylistPath: null,
       originalFileName: entry.name,
       sourceType: 'legacy'
     })
+    if (!written) throw new Error(`回收站记录写入失败：${absPath}`)
   }
 
+  const postEntries = await fs.readdir(recycleRoot, { withFileTypes: true })
+  if (postEntries.some((entry) => entry.isDirectory() && !entry.name.startsWith('.'))) {
+    throw new Error(`回收站迁移期间目录已变化：${recycleRoot}`)
+  }
   const recycleNode = findLibraryNodeByPath(path.join('library', getCoreFsDirName('RecycleBin')))
-  if (recycleNode) {
-    removeLibraryNodesByParentUuid(recycleNode.uuid)
-  }
-
-  let postEntries: fs.Dirent[] = []
-  try {
-    postEntries = await fs.readdir(recycleRoot, { withFileTypes: true })
-  } catch {
-    postEntries = []
-  }
-  const legacyRemaining = postEntries.some(
-    (entry) => entry.isDirectory() && !entry.name.startsWith('.')
-  )
-  if (!legacyRemaining && !hadFailures) {
-    setMetaValue(db, RECYCLE_BIN_MIGRATED_KEY, '1')
-  }
+  if (recycleNode) removeLibraryNodesByParentUuid(recycleNode.uuid)
+  setMetaValue(db, RECYCLE_BIN_MIGRATED_KEY, '1')
 }
 
 async function detectLegacyFingerprints(
@@ -370,33 +339,6 @@ async function collectLegacyCacheFiles(dbRoot: string): Promise<string[]> {
   return result
 }
 
-async function collectLegacyFingerprintFiles(dbRoot: string): Promise<string[]> {
-  const result: string[] = []
-  if (!dbRoot) return result
-  const base = path.join(dbRoot, 'songFingerprint')
-  if (!(await fs.pathExists(base))) return result
-  const staticNames = [
-    'songFingerprint.json',
-    'songFingerprintV2.json',
-    'latest.meta',
-    '.fingerprint_healed'
-  ]
-  for (const name of staticNames) {
-    const full = path.join(base, name)
-    if (await fs.pathExists(full)) result.push(full)
-  }
-  try {
-    const names = await fs.readdir(base)
-    for (const name of names) {
-      if (!name.startsWith(DATA_PREFIX) || !name.endsWith('.json')) continue
-      const full = path.join(base, name)
-      const stat = await fs.stat(full).catch(() => null)
-      if (stat && stat.isFile()) result.push(full)
-    }
-  } catch {}
-  return result
-}
-
 async function deleteLegacyFiles(dbRoot: string, files: string[]): Promise<number> {
   const unique = Array.from(new Set(files.filter((item) => !!item)))
   if (!dbRoot || unique.length === 0) return 0
@@ -414,16 +356,7 @@ async function deleteLegacyFiles(dbRoot: string, files: string[]): Promise<numbe
 async function cleanupLegacyFiles(dbRoot: string): Promise<number> {
   const descFiles = await collectLegacyDescriptionFiles(dbRoot)
   const cacheFiles = await collectLegacyCacheFiles(dbRoot)
-  const fingerprintFiles = await collectLegacyFingerprintFiles(dbRoot)
-  const targets = [...descFiles, ...cacheFiles, ...fingerprintFiles]
-  const deleted = await deleteLegacyFiles(dbRoot, targets)
-  try {
-    const base = path.join(dbRoot, 'songFingerprint')
-    if (await fs.pathExists(base)) {
-      await fs.remove(base)
-    }
-  } catch {}
-  return deleted
+  return deleteLegacyFiles(dbRoot, [...descFiles, ...cacheFiles])
 }
 
 async function cleanupLegacyWaveformCache(db: SqliteDatabase): Promise<void> {
@@ -443,11 +376,8 @@ export async function ensureLegacyMigration(
   parent?: BrowserWindow | null
 ): Promise<boolean> {
   if (!dbRoot) return true
-  if (!store.databaseDir) {
-    store.databaseDir = dbRoot
-  }
-  const db = initLibraryDb(dbRoot)
-  if (!db) return true
+  let db = initLibraryDb(dbRoot)
+  if (!db) throw new Error(`无法打开待迁移的资料库：${dbRoot}`)
 
   const inProgress = hasMetaFlag(db, MIGRATION_IN_PROGRESS_KEY)
   const treeDone = isLibraryTreeMigrationDone(db)
@@ -456,6 +386,29 @@ export async function ensureLegacyMigration(
   const plan = await buildLegacyMigrationPlan(dbRoot, db)
   const needsPrompt = inProgress || treeInProgress || plan.reasons.length > 0
 
+  if (needsPrompt) {
+    const message = buildPromptMessage(inProgress || treeInProgress)
+    const dialogOptions: MessageBoxOptions = {
+      type: 'warning',
+      buttons: [tMigration('migration.legacyConfirm'), tMigration('migration.legacyExit')],
+      defaultId: 0,
+      cancelId: 1,
+      title: tMigration('migration.legacyTitle'),
+      message,
+      noLink: true
+    }
+    const result = parent
+      ? await dialog.showMessageBox(parent, dialogOptions)
+      : await dialog.showMessageBox(dialogOptions)
+    if (result.response !== 0) {
+      app.quit()
+      return false
+    }
+  }
+
+  db = initLibraryDb(dbRoot)
+  if (!db) throw new Error(`无法打开待迁移的资料库：${dbRoot}`)
+  store.databaseDir = dbRoot
   if (!needsPrompt) {
     setMetaValue(db, MIGRATION_DONE_KEY, '1')
     if (!treeDone) {
@@ -471,24 +424,6 @@ export async function ensureLegacyMigration(
       log.error('[migration] recycle bin migrate failed', error)
     }
     return true
-  }
-
-  const message = buildPromptMessage(inProgress || treeInProgress)
-  const dialogOptions: MessageBoxOptions = {
-    type: 'warning',
-    buttons: [tMigration('migration.legacyConfirm'), tMigration('migration.legacyExit')],
-    defaultId: 0,
-    cancelId: 1,
-    title: tMigration('migration.legacyTitle'),
-    message,
-    noLink: true
-  }
-  const result = parent
-    ? await dialog.showMessageBox(parent, dialogOptions)
-    : await dialog.showMessageBox(dialogOptions)
-  if (result.response !== 0) {
-    app.quit()
-    return false
   }
 
   setMetaValue(db, MIGRATION_IN_PROGRESS_KEY, '1')
@@ -525,6 +460,7 @@ export async function ensureLegacyMigration(
     setMetaValue(db, MIGRATION_IN_PROGRESS_KEY, '0')
   } catch (error) {
     log.error('[migration] legacy migration failed', error)
+    throw error
   }
 
   return true

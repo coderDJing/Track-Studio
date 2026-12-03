@@ -6,7 +6,7 @@ import { v4 as uuidV4 } from 'uuid'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import singleCheckbox from './singleCheckbox.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { getSetPackageFailureLines } from '@renderer/utils/setPackageMessages'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
@@ -16,7 +16,7 @@ const props = defineProps<{
   confirmCallback?: (value: SetPackageImportDialogResult) => void
   cancelCallback?: () => void
 }>()
-const runtime = useRuntimeStore()
+useConfirmDialogPresence()
 const uuid = uuidV4()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const picked = ref<SetPackageImportDialogResult['picked'] | null>(null)
@@ -55,13 +55,11 @@ const cancel = () => {
   if (!isPicking.value) closeWithAnimation(() => props.cancelCallback?.())
 }
 onMounted(() => {
-  runtime.confirmShow = true
   hotkeys('E,Enter', uuid, confirm)
   hotkeys('Esc', uuid, cancel)
   utils.setHotkeysScpoe(uuid)
 })
 onUnmounted(() => {
-  runtime.confirmShow = false
   utils.delHotkeysScope(uuid)
 })
 </script>

@@ -19,6 +19,7 @@ import {
   cloneMiniPlayerTaskProgress,
   type MiniPlayerTaskProgress
 } from '@shared/miniPlayerTaskProgress'
+import { useSongMetadataBatch } from '@renderer/composables/useSongMetadataBatch'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
@@ -44,6 +45,7 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import logoAsset from '@renderer/assets/logo.png?asset'
 
 const runtime = useRuntimeStore()
+useSongMetadataBatch()
 const controlsWidth = computed(
   () => `${miniPlayerControlsWidth(runtime.setting.hiddenPlayControlArea)}px`
 )
@@ -514,12 +516,18 @@ const handleToggleMiniMoreMenu = async (anchor: MiniPlayerCoverPopupAnchor | nul
     if (result.type !== 'menu' || !target || target !== trackTarget()) return
     if (result.action === 'deleteAllAbove' && aboveRevision !== hostState.value?.aboveRevision)
       return
-    if (isQqDownloads.value && ['delete', 'deleteAllAbove'].includes(result.action)) removeQqDownloads(result.action === 'deleteAllAbove')
+    if (isQqDownloads.value && ['delete', 'deleteAllAbove'].includes(result.action))
+      removeQqDownloads(result.action === 'deleteAllAbove')
     else if (result.action === 'showInExplorer' && song.value?.qqMusicOrigin) {
       if (filePath) window.electron.ipcRenderer.send('show-item-in-folder', filePath)
     } else handleMenuAction(result.action)
   } catch (error) {
-    if (active()) await showOverlay('confirm', { title: t('dialog.hint'), content: [String(error)], confirmShow: false })
+    if (active())
+      await showOverlay('confirm', {
+        title: t('dialog.hint'),
+        content: [String(error)],
+        confirmShow: false
+      })
   } finally {
     if (menuRequest === request) menuRequest = undefined
   }

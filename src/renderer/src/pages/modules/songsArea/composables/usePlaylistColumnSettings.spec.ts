@@ -342,6 +342,27 @@ describe('confirmed playlist deletion cleanup', () => {
     expect(memory.has('playlistViewSettings:v1:library-id')).toBe(false)
   })
 
+  it('preserves a moved playlist profile when its former parent is deleted', async () => {
+    const view = mount('c')
+    view.toggle(true)
+    view.update('title', { width: 550 })
+    view.runtime.oldLibraryTree = structuredClone(tree())
+    const siblings = view.runtime.libraryTree.children![0].children!
+    const folder = siblings.pop()!
+    siblings.push(folder.children![0])
+    vi.stubGlobal('window', {
+      electron: {
+        ipcRenderer: { invoke: vi.fn().mockResolvedValue({ success: true, details: [] }) }
+      }
+    })
+    expect(await diffLibraryTreeExecuteFileOperation()).toBe(true)
+    expect(
+      usePlaylistViewSettingsStore()
+        .getPlaylist('library-id', 'c', false)
+        ?.columns.find((column) => column.key === 'title')?.width
+    ).toBe(550)
+  })
+
   it('keeps settings when deletion fails and the confirmed tree still has the playlist', async () => {
     prepare()
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -397,6 +418,65 @@ describe('confirmed playlist deletion cleanup', () => {
     expect(Object.keys(JSON.parse(memory.get('playlistViewSettings:v1:library-id')!))).toEqual([
       'a'
     ])
+  })
+
+  it('serializes successive renames using the last confirmed name', async () => {
+    const { runtime } = mount()
+    runtime.oldLibraryTree = structuredClone(tree())
+    const playlist = runtime.libraryTree.children![0].children![0]
+    let finish!: (result: unknown) => void
+    const invoke = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          })
+      )
+      .mockResolvedValue({ success: true, details: [] })
+    vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+    playlist.dirName = 'First'
+    const first = diffLibraryTreeExecuteFileOperation()
+    playlist.dirName = 'Second'
+    const second = diffLibraryTreeExecuteFileOperation()
+    expect(invoke).toHaveBeenCalledTimes(1)
+    finish({ success: true, details: [] })
+    expect(await Promise.all([first, second])).toEqual([true, true])
+    expect(
+      invoke.mock.calls.map(([, ops]) =>
+        ops.map((op: { path: string; newName: string }) => [op.path, op.newName])
+      )
+    ).toEqual([[['library/FilterLibrary/A', 'First']], [['library/FilterLibrary/First', 'Second']]])
+    expect(runtime.oldLibraryTree.children![0].children![0].dirName).toBe('Second')
+  })
+
+  it('discards queued edits after a rejected save reloads the authoritative tree', async () => {
+    const { runtime } = mount()
+    runtime.oldLibraryTree = structuredClone(tree())
+    const playlist = runtime.libraryTree.children![0].children![0]
+    let fail!: (error: Error) => void
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const invoke = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject
+          })
+      )
+      .mockResolvedValueOnce(tree())
+    vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+    playlist.dirName = 'First'
+    const first = diffLibraryTreeExecuteFileOperation()
+    playlist.dirName = 'Second'
+    const second = diffLibraryTreeExecuteFileOperation()
+    fail(new Error('IPC unavailable'))
+    expect(await Promise.all([first, second])).toEqual([false, false])
+    expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
+      'operateFileSystemChange',
+      'getLibrary'
+    ])
+    expect(runtime.libraryTree.children![0].children![0].dirName).toBe('A')
   })
 
   it('does not clean a later optimistic deletion when an earlier operation succeeds', async () => {

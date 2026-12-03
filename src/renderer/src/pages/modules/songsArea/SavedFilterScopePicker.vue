@@ -3,6 +3,7 @@ import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
 import folderIcon from '@renderer/assets/folder.svg?asset'
 import playlistIcon from '@renderer/assets/listIcon.svg?asset'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import SingleCheckbox from '@renderer/components/singleCheckbox.vue'
 import {
   resolveSavedFilterTargets,
@@ -115,10 +116,25 @@ async function revealMissing() {
 
 defineExpose({ revealMissing })
 
-function closePanel(event?: KeyboardEvent) {
+function clearSearch() {
+  search.value = ''
+  searchInput.value?.focus()
+}
+
+function handleEscape(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) {
+    event.stopPropagation()
+    return
+  }
+  if (!open.value || (!search.value && props.scopeOnly)) return
+  event.stopPropagation()
+  event.preventDefault()
+  if (search.value) clearSearch()
+  else closePanel()
+}
+
+function closePanel() {
   if (!open.value || props.scopeOnly) return
-  event?.stopPropagation()
-  event?.preventDefault()
   open.value = false
   flashMissing.value = false
   search.value = ''
@@ -146,9 +162,11 @@ function removeTarget(uuid: string) {
 }
 
 async function removeMissingTarget(uuid: string) {
+  const index = selection.value.missing.findIndex((item) => item.uuid === uuid)
   removeTarget(uuid)
   await nextTick()
-  const focusTarget = missingTargets.value?.querySelector('button') ?? searchInput.value
+  const buttons = missingTargets.value?.querySelectorAll('button')
+  const focusTarget = buttons?.[index] ?? buttons?.[index - 1] ?? searchInput.value
   focusTarget?.focus()
 }
 
@@ -164,7 +182,7 @@ function toggleTarget(option: SavedFilterScopeOption) {
 </script>
 
 <template>
-  <div class="saved-scope" :style="icons" @keydown.esc="closePanel($event)">
+  <div class="saved-scope" :style="icons" @keydown.esc="handleEscape">
     <div v-if="!scopeOnly" ref="summaryButton">
       <bubbleBoxTrigger
         tag="button"
@@ -193,14 +211,17 @@ function toggleTarget(option: SavedFilterScopeOption) {
       >
         {{ wholeLibrary }}
       </SingleCheckbox>
-      <input
-        ref="searchInput"
-        v-model="search"
-        type="search"
-        class="saved-scope__search"
-        :aria-label="t('savedFilters.searchTargets')"
-        :placeholder="t('savedFilters.searchTargets')"
-      />
+      <div class="saved-scope__search-wrap">
+        <input
+          ref="searchInput"
+          v-model="search"
+          type="search"
+          class="saved-scope__search"
+          :aria-label="t('savedFilters.searchTargets')"
+          :placeholder="t('savedFilters.searchTargets')"
+        />
+        <PlaylistSearchClearButton v-if="search" @clear="clearSearch" />
+      </div>
       <div class="saved-scope__scroll" role="group" :aria-label="t('savedFilters.scope')">
         <div
           v-for="option in visibleOptions"
@@ -328,6 +349,16 @@ function toggleTarget(option: SavedFilterScopeOption) {
   background: var(--bg-elev);
   color: var(--text);
   font: inherit;
+}
+.saved-scope__search-wrap {
+  position: relative;
+  min-width: 0;
+}
+.saved-scope__search {
+  padding-inline-end: 30px;
+}
+.saved-scope__search::-webkit-search-cancel-button {
+  appearance: none;
 }
 .saved-scope__summary {
   display: flex;

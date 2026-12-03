@@ -110,6 +110,8 @@
       "cacheHint": "Audio buffered while previewing. Safe to clear at any time — unrelated to Downloaded.",
       "cacheUsage": "Currently using {size}.",
       "cacheCustom": "Current {size}",
+      "cacheReadFailed": "Could not read preview cache usage.",
+      "cacheClearFailed": "Could not clear the preview cache. Try again.",
       "clearCache": "Clear preview cache",
       "removePlaylistLocalFiles": "Local files when removing or deleting a playlist",
       "removePlaylistLocalFilesHint": "When you remove tracks from a playlist you created or from Liked Songs, or when you delete or unsubscribe a playlist, choose whether downloaded local files that belong only to that playlist also go to the recycle bin. You can also check “Remember this choice” in the confirmation dialog. The Delete key and multi-select use the same setting.",

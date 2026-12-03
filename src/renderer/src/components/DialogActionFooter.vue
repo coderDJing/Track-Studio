@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { useTemplateRef } from 'vue'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
@@ -18,17 +19,22 @@ withDefaults(
 )
 const emit = defineEmits<{ cancel: []; confirm: [] }>()
 const actionButton = useTemplateRef<HTMLButtonElement>('actionButton')
-defineExpose({ focusAction: () => actionButton.value?.focus() })
+const cancelButton = useTemplateRef<HTMLButtonElement>('cancelButton')
+defineExpose({
+  focusAction: () => actionButton.value?.focus(),
+  focusCancel: () => cancelButton.value?.focus()
+})
 </script>
 
 <template>
   <div class="dialog-footer">
     <slot name="secondary" />
     <button
+      ref="cancelButton"
       type="button"
       class="button"
       :disabled="cancelDisabled"
-      @keydown.enter.stop.prevent="emit('cancel')"
+      @keydown.enter.stop="runDialogShortcut($event, () => emit('cancel'))"
       @click="emit('cancel')"
     >
       {{ cancelLabel || t('common.cancel') }}
@@ -46,7 +52,7 @@ defineExpose({ focusAction: () => actionButton.value?.focus() })
         class="button"
         :class="destructive ? 'button--danger' : 'button--primary'"
         :disabled="actionDisabled"
-        @keydown.enter.stop.prevent="emit('confirm')"
+        @keydown.enter.stop="runDialogShortcut($event, () => emit('confirm'))"
         @click="emit('confirm')"
       >
         <slot name="action">{{ actionLabel }}</slot>

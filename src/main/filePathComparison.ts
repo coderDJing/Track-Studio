@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '../shared/filePathComparison'
 
 export const mainFilePathKey = (
@@ -12,6 +13,11 @@ export const uniqueMainFilePaths = (values: readonly string[]): string[] => {
     if (key && !paths.has(key)) paths.set(key, value)
   }
   return [...paths.values()]
+}
+
+export const uniqueScanPaths = (paths: string[]) => {
+  const normalized = paths.map((value) => path.normalize(value))
+  return process.platform === 'win32' ? uniqueMainFilePaths(normalized) : [...new Set(normalized)]
 }
 
 // 同一 JS 比较规则也用于 SQL，避免 SQLite LOWER 只处理 ASCII 大小写。

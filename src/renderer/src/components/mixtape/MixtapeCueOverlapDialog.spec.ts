@@ -10,7 +10,9 @@ import { buildMixtapeCueOverlapPlan } from '../../composables/mixtape/mixtapeCue
 import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
 
-vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => ({ confirmShow: false }) }))
+vi.mock('@renderer/stores/runtime', () => ({
+  useRuntimeStore: () => ({ openConfirmDialogCount: 0 })
+}))
 vi.mock('@renderer/utils/utils', () => ({
   default: { setHotkeysScpoe: vi.fn(), delHotkeysScope: vi.fn() }
 }))

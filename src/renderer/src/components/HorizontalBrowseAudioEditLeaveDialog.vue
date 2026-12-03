@@ -5,7 +5,7 @@ import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 
 const emit = defineEmits<{
   (event: 'save'): void
@@ -14,7 +14,7 @@ const emit = defineEmits<{
 }>()
 
 const uuid = uuidV4()
-const runtime = useRuntimeStore()
+useConfirmDialogPresence()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const saveButtonRef = ref<HTMLButtonElement | null>(null)
 
@@ -37,11 +37,9 @@ onMounted(() => {
   })
   hotkeys('Esc', uuid, () => finish('cancel'))
   utils.setHotkeysScpoe(uuid)
-  runtime.confirmShow = true
 })
 onUnmounted(() => {
   utils.delHotkeysScope(uuid)
-  runtime.confirmShow = false
 })
 </script>
 

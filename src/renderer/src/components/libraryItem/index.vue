@@ -8,6 +8,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import confirm from '@renderer/components/confirmDialog'
+import { handleNameInputKey } from '@renderer/utils/nameInputKey'
 import { t } from '@renderer/utils/translate'
 import emitter from '../../utils/mitt'
 import { useDragSongs } from '@renderer/pages/modules/songsArea/composables/useDragSongs'
@@ -579,8 +580,7 @@ onUnmounted(() => {
           "
           :class="{ myInputRedBorder: inputHintShow }"
           @blur="inputBlurHandle"
-          @keydown.enter="inputKeyDownEnter"
-          @keydown.esc="inputKeyDownEsc"
+          @keydown="handleNameInputKey($event, inputKeyDownEnter, inputKeyDownEsc)"
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="myInputHandleInput"
@@ -596,8 +596,7 @@ onUnmounted(() => {
           class="myInput"
           :class="{ myInputRedBorder: renameInputHintShow }"
           @blur="renameInputBlurHandle"
-          @keydown.enter="renameInputKeyDownEnter"
-          @keydown.esc="renameInputKeyDownEsc"
+          @keydown="handleNameInputKey($event, renameInputKeyDownEnter, renameInputKeyDownEsc)"
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="renameMyInputHandleInput"

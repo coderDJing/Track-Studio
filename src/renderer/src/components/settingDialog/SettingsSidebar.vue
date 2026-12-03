@@ -14,6 +14,8 @@ const emits = defineEmits<{
   (e: 'update:searchQuery', value: string): void
   (e: 'openPage', page: SettingsPageId): void
   (e: 'escape'): void
+  (e: 'searchResult', activate: boolean): void
+  (e: 'previousControl'): void
 }>()
 
 const searchInput = ref<HTMLInputElement | null>(null)
@@ -61,6 +63,13 @@ const handleInputEscape = (event: KeyboardEvent) => {
   emits('escape')
 }
 
+function handleResultKey(event: KeyboardEvent) {
+  if (!props.searchActive || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  emits('searchResult', event.key === 'Enter')
+}
+
 defineExpose({ focusSearch })
 </script>
 
@@ -76,6 +85,9 @@ defineExpose({ focusSearch })
         spellcheck="false"
         @input="handleInput"
         @keydown.esc="handleInputEscape"
+        @keydown.shift.tab.prevent="emits('previousControl')"
+        @keydown.enter="handleResultKey"
+        @keydown.down="handleResultKey"
       />
       <button
         v-if="props.searchQuery"
@@ -94,6 +106,7 @@ defineExpose({ focusSearch })
         :key="page.id"
         type="button"
         class="settings-nav-item"
+        :aria-current="!props.searchActive && props.activePage === page.id ? 'page' : undefined"
         :class="{
           'settings-nav-item--active': !props.searchActive && props.activePage === page.id,
           'settings-nav-item--common': page.id === 'common'

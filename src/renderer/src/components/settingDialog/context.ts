@@ -21,7 +21,10 @@ export type AudioOutputOption = {
   label: string
 }
 
-export type SettingPersist = (settingId?: SettingId) => Promise<void>
+export type SettingPersist = (
+  settingId?: SettingId,
+  changes?: Partial<ISettingConfig>
+) => Promise<void>
 
 export type SettingDialogContext = {
   dialogVisible: Ref<boolean>

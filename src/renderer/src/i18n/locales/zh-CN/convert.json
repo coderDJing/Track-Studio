@@ -2,8 +2,12 @@
   "convert": {
     "title": "转换格式",
     "completed": "转换完成",
+    "loadFailed": "无法读取转换设置或可用编码器。",
+    "targetUnavailable": "当前无法转换为 {format}。",
+    "noTargetFormat": "没有可用的目标格式",
     "targetFormat": "目标格式",
     "sourceFiles": "源文件",
+    "removeFile": "移除",
     "chooseFiles": "选择文件",
     "selectedFilesTitle": "已选择文件",
     "noSelectedFiles": "未选择任何文件",

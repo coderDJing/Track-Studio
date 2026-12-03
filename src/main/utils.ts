@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import store from './store'
 import { IDir, md5 } from '../types/globals'
 import fs = require('fs-extra')
@@ -294,7 +295,11 @@ export async function getLibrary(options: { skipSync?: boolean; skipPreparation?
   return resolvedRoot
 }
 
-export const collectFilesWithExtensions = async (dir: string, extensions: string[] = []) => {
+export const collectFilesWithExtensions = async (
+  dir: string,
+  extensions: string[] = [],
+  options?: { throwOnError?: boolean }
+) => {
   let files: string[] = []
   try {
     const stats = await fs.stat(dir)
@@ -322,13 +327,14 @@ export const collectFilesWithExtensions = async (dir: string, extensions: string
         }
       } else if (entry.isDirectory()) {
         // 如果是目录，递归调用
-        const subFiles = await collectFilesWithExtensions(fullPath, extensions)
+        const subFiles = await collectFilesWithExtensions(fullPath, extensions, options)
         files = files.concat(subFiles)
       }
     }
 
     return files
   } catch (error) {
+    if (options?.throwOnError) throw error
     return []
   }
 }
@@ -403,121 +409,54 @@ export async function runWithConcurrency<T>(
   let inFlight = 0
   let completed = 0
   let hasENOSPC = false
-  let interrupted = false
   let cancelled = false
-  let skipped = 0
-
+  let decision: Promise<InterruptedDecision> | undefined
   const retryQueue: number[] = []
 
-  // gate 用于在中断时阻塞调度；resume/cancel 后放行
-  let gateResolve: (() => void) | null = null
-  let gate: Promise<void> | null = null
-  const closeGate = () => {
-    if (gateResolve) gateResolve()
-    gateResolve = null
-    gate = null
-  }
-  const openGate = () => {
-    if (!gate) {
-      gate = new Promise<void>((resolve) => {
-        gateResolve = resolve
-      })
-    }
-  }
-
-  const maybeYieldToEventLoop = async () => {
-    if (yieldEvery <= 0 || completed === 0 || completed % yieldEvery !== 0) return
-    await new Promise<void>((resolve) => setImmediate(resolve))
-  }
-
-  const getNextTaskIndex = async (): Promise<number | null> => {
-    // 若取消，停止调度
-    if (cancelled) return null
-    // 中断时阻塞，直到 resume/cancel
-    if (interrupted && gate) {
-      await gate
-      if (cancelled) return null
-    }
-    if (retryQueue.length > 0) {
-      return retryQueue.shift() as number
-    }
-    if (nextIndex < total) {
-      const idx = nextIndex
-      nextIndex++
-      return idx
-    }
-    return null
-  }
-
-  async function handleENOSPC(idx: number, _err: unknown) {
-    hasENOSPC = true
-    // 记录待重试
-    retryQueue.push(idx)
-    if (options.stopOnENOSPC !== false) {
-      // 首次进入中断
-      if (!interrupted) {
-        interrupted = true
-        openGate()
-        if (typeof options.onInterrupted === 'function') {
-          const successSoFar = results.filter(
-            (r) => r !== undefined && !(r instanceof Error)
-          ).length
-          const failedSoFar = results.filter((r) => r instanceof Error).length
-          const decision = await options.onInterrupted({
-            total,
-            done: completed,
-            running: inFlight,
-            pending: total - completed - inFlight,
-            successSoFar,
-            failedSoFar
-          })
-          if (decision === 'resume') {
-            interrupted = false
-            closeGate()
-          } else {
-            cancelled = true
-            // 统计剩余未开始的任务为 skipped（包括重试队列 + 未派发）
-            const remaining = total - completed - inFlight
-            skipped += remaining
-            closeGate()
-          }
-        }
-      }
-    }
-  }
-
   async function worker() {
-    while (true) {
-      const idx = await getNextTaskIndex()
-      if (idx === null) break
+    while (!cancelled) {
+      while (decision) {
+        if ((await decision) !== 'resume') return
+      }
+      const idx = retryQueue.shift() ?? nextIndex++
+      if (idx >= total) return
       inFlight++
       try {
-        const val = await tasks[idx]()
-        // 成功：若无返回值也要标记成功，避免统计为 0
-        results[idx] = val === undefined ? (true as unknown as T) : val
-        completed++
-        if (options.onProgress) options.onProgress(completed, total)
-        await maybeYieldToEventLoop()
-      } catch (err: unknown) {
-        if (isENOSPCError(err)) {
-          await handleENOSPC(idx, err)
-          // ENOSPC 情况下不计入完成，等待重试或取消
-          if (cancelled) {
-            // 取消时，本次失败计入失败
-            results[idx] = err instanceof Error ? err : new Error(String(err))
-            completed++
-            if (options.onProgress) options.onProgress(completed, total)
-            await maybeYieldToEventLoop()
+        const value = await tasks[idx]()
+        results[idx] = value === undefined ? (true as unknown as T) : value
+      } catch (error) {
+        if (isENOSPCError(error)) {
+          hasENOSPC = true
+          if (!cancelled && options.stopOnENOSPC !== false && options.onInterrupted) {
+            decision ??= options
+              .onInterrupted({
+                total,
+                done: completed,
+                running: inFlight,
+                pending: total - completed - inFlight,
+                successSoFar: results.filter((r) => r !== undefined && !(r instanceof Error))
+                  .length,
+                failedSoFar: results.filter((r) => r instanceof Error).length
+              })
+              .then((choice) => {
+                cancelled = choice !== 'resume'
+                decision = undefined
+                return choice
+              })
+            if ((await decision) === 'resume') {
+              retryQueue.push(idx)
+              continue
+            }
           }
-        } else {
-          // 非 ENOSPC 失败，立即记入结果
-          results[idx] = err instanceof Error ? err : new Error(String(err))
-          completed++
-          if (options.onProgress) options.onProgress(completed, total)
-          await maybeYieldToEventLoop()
         }
+        results[idx] = error instanceof Error ? error : new Error(String(error))
       } finally {
         inFlight--
+      }
+      completed++
+      options.onProgress?.(completed, total)
+      if (yieldEvery > 0 && completed % yieldEvery === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
       }
     }
   }
@@ -527,7 +466,7 @@ export async function runWithConcurrency<T>(
 
   const failed = results.filter((r) => r instanceof Error).length
   const success = results.filter((r) => r !== undefined && !(r instanceof Error)).length
-  return { results, success, failed, hasENOSPC, skipped }
+  return { results, success, failed, hasENOSPC, skipped: total - success - failed }
 }
 
 // ===== 用户交互：等待渲染层对中断批处理的决策（resume / cancel） =====
@@ -540,19 +479,40 @@ export function waitForUserDecision(
   context: string,
   payload: { total: number; done: number; running: number; pending: number }
 ): Promise<InterruptedDecision> {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return Promise.resolve('cancel')
   if (!fileOpIpcRegistered) {
     ipcMain.on('file-op-control', (_e, data: { batchId: string; action: InterruptedDecision }) => {
       const resolve = fileOpControllers.get(data?.batchId)
       if (resolve) {
         resolve(data.action)
-        fileOpControllers.delete(data.batchId)
       }
     })
     fileOpIpcRegistered = true
   }
-  return new Promise<InterruptedDecision>((resolve) => {
-    fileOpControllers.set(batchId, resolve)
-    win?.webContents.send('file-op-interrupted', { batchId, context, ...payload })
+  return new Promise<InterruptedDecision>((resolve, reject) => {
+    const decisionId = `${batchId}:${randomUUID()}`
+    const contents = win.webContents
+    const cleanup = () => {
+      fileOpControllers.delete(decisionId)
+      contents.removeListener('did-navigate', cancel)
+      contents.removeListener('destroyed', cancel)
+      contents.removeListener('render-process-gone', cancel)
+    }
+    const finish = (decision: InterruptedDecision) => {
+      cleanup()
+      resolve(decision)
+    }
+    const cancel = () => finish('cancel')
+    fileOpControllers.set(decisionId, finish)
+    contents.once('did-navigate', cancel)
+    contents.once('destroyed', cancel)
+    contents.once('render-process-gone', cancel)
+    try {
+      contents.send('file-op-interrupted', { ...payload, batchId: decisionId, context })
+    } catch (error) {
+      cleanup()
+      reject(error)
+    }
   })
 }
 

@@ -1,3 +1,4 @@
+import { statIfPresent } from './fileStat'
 import path = require('path')
 import fs = require('fs-extra')
 import store from './store'
@@ -274,7 +275,7 @@ async function moveFileToUniqueDestination(
       )
       return destPath
     } catch (error) {
-      if (!isDestinationAlreadyExistsError(error) || !(await fs.pathExists(srcPath))) {
+      if (!isDestinationAlreadyExistsError(error) || !(await statIfPresent(srcPath))) {
         throw error
       }
     }
@@ -453,7 +454,7 @@ async function moveReferencedMixtapeFileToVault(
   if (!sourcePath) return { moved: false, error: 'invalid source path' }
   const vaultRoot = getMixtapeVaultRootAbs()
   if (!vaultRoot) return { moved: false, error: 'vault root unavailable' }
-  if (!(await fs.pathExists(sourcePath))) {
+  if (!(await statIfPresent(sourcePath))) {
     return { moved: false, error: 'source file missing' }
   }
   await fs.ensureDir(vaultRoot)
@@ -501,7 +502,7 @@ export async function moveFileToRecycleBin(
   )
   const fromCurated = isPathInside(srcPath, getCuratedLibraryAbsRoot())
   try {
-    if (!(await fs.pathExists(srcPath))) {
+    if (!(await statIfPresent(srcPath))) {
       return { status: 'skipped', srcPath }
     }
     await fs.ensureDir(recycleRoot)
@@ -604,7 +605,7 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
   if (!srcPath) return { status: 'missing_file', srcPath: filePath }
   try {
     await waitForRecycleBinCacheTransfers([srcPath])
-    if (!(await fs.pathExists(srcPath))) {
+    if (!(await statIfPresent(srcPath))) {
       if (recordKey) deleteRecycleBinRecord(recordKey)
       return { status: 'missing_file', srcPath }
     }
@@ -616,7 +617,7 @@ export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBi
     if (!destDir) {
       return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
     }
-    const destDirStat = await fs.stat(destDir).catch(() => null)
+    const destDirStat = await statIfPresent(destDir)
     if (!destDirStat || !destDirStat.isDirectory()) {
       return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
     }
@@ -734,9 +735,9 @@ export async function permanentlyDeleteFile(
     }
   }
   try {
-    if (await fs.pathExists(srcPath)) {
-      await fs.remove(srcPath)
-    }
+    await fs.unlink(srcPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
   } catch (error) {
     log.error('[recycleBin] delete file failed', { filePath: srcPath, error })
     return false

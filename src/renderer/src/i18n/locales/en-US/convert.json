@@ -2,8 +2,12 @@
   "convert": {
     "title": "Format conversion",
     "completed": "Conversion completed",
+    "loadFailed": "Could not load conversion settings or available encoders.",
+    "targetUnavailable": "Conversion to {format} is unavailable.",
+    "noTargetFormat": "No target format is available",
     "targetFormat": "Target format",
     "sourceFiles": "Source files",
+    "removeFile": "Remove",
     "chooseFiles": "Choose files",
     "selectedFilesTitle": "Selected files",
     "noSelectedFiles": "No files selected",

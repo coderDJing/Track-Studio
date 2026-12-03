@@ -12,6 +12,7 @@ vi.mock('electron', () => ({
   app: {
     getVersion: () => '0.0.0-test',
     isPackaged: false,
+    quit: vi.fn(),
     getPath: () => os.tmpdir(),
     isReady: () => true,
     whenReady: () => Promise.resolve()
@@ -29,7 +30,7 @@ vi.mock('electron', () => ({
   },
   screen: {},
   shell: {},
-  dialog: {},
+  dialog: { showMessageBox: vi.fn() },
   nativeImage: {},
   Notification: class {}
 }))
@@ -49,7 +50,12 @@ import { appendMixtapeItems } from '../../mixtapeDb'
 import store from '../../store'
 import { insertLibraryNode, loadLibraryNodes, syncLibraryTreeFromDisk } from '../../libraryTreeDb'
 import { appendSetItems, listSetItemsByPlaylist } from '../../setListDb'
-import { listRecycleBinRecords } from '../../recycleBinDb'
+import {
+  getRecycleBinRecord,
+  listRecycleBinRecords,
+  upsertRecycleBinRecord
+} from '../../recycleBinDb'
+import { restoreRecycleBinFile } from '../../recycleBinService'
 import { registerMainWindowFilesystemHandlers } from './mainWindowFilesystemHandlers'
 
 const previousDatabaseDir = store.databaseDir
@@ -428,3 +434,430 @@ it('removes the probe with its cache key and rejects a late result from the dele
   db.prepare('DELETE FROM song_cache WHERE list_root=?').run(listRoot)
   expect(count()).toEqual({ n: 0 })
 })
+
+it('checks names before applying any filesystem changes in a batch', async () => {
+  const handler = ipcHandlers.get('operateFileSystemChange')!
+  const base = 'library/SetLibrary'
+  const valid = { type: 'create', uuid: 'valid', nodeType: 'setList', path: base + '/Set.2' }
+  for (const operation of [
+    { ...valid, uuid: 'hidden', path: base + '/.hidden' },
+    { type: 'rename', uuid: 'other', path: base + '/Other', newPath: base + '/..' }
+  ]) {
+    expect(await handler({}, [valid, operation])).toMatchObject({ success: false, details: [] })
+    expect(await fs.readdir(path.join(root, base))).not.toContain('Set.2')
+  }
+})
+
+it.each(['create', 'rename'] as const)(
+  'protects an unindexed directory during %s',
+  async (type) => {
+    const source = await createSet('source')
+    const target = 'library/SetLibrary/Occupied'
+    const targetPath = path.join(root, target)
+    await fs.mkdir(targetPath)
+    const before = await fs.stat(targetPath, { bigint: true })
+    const result = await operate({
+      type,
+      path: type === 'create' ? target : source,
+      newPath: type === 'rename' ? target : undefined,
+      nodeType: type === 'create' ? 'dir' : 'setList',
+      uuid: type === 'create' ? 'new-dir' : 'source'
+    })
+    expect(result).toMatchObject({
+      success: false,
+      errorCode: 'LIBRARY_NAME_EXISTS',
+      name: 'Occupied'
+    })
+    expect((await fs.stat(targetPath, { bigint: true })).ino).toBe(before.ino)
+    expect((await fs.stat(path.join(root, source))).isDirectory()).toBe(true)
+    expect(loadLibraryNodes()?.some((node) => node.dirName === 'Occupied')).toBe(false)
+  }
+)
+
+it('keeps the playlist identity on a case-only rename', async () => {
+  const source = await createSet('lowercase')
+  const result = await operate({
+    type: 'rename',
+    uuid: 'lowercase',
+    path: source,
+    newName: 'Lowercase',
+    nodeType: 'setList'
+  })
+  expect(result).toMatchObject({ success: true })
+  expect(await fs.readdir(path.dirname(path.join(root, source)))).toContain('Lowercase')
+  expect(loadLibraryNodes()?.find((node) => node.uuid === 'lowercase')?.dirName).toBe('Lowercase')
+})
+
+it.each([false, true])(
+  'protects both playlists on a move collision (indexed: %s)',
+  async (indexed) => {
+    const source = await createSet('Original')
+    const folder = 'library/SetLibrary/Folder'
+    await fs.mkdir(path.join(root, folder))
+    insertLibraryNode({
+      uuid: 'folder',
+      parentUuid: setLibraryUuid,
+      dirName: 'Folder',
+      nodeType: 'dir'
+    })
+    const destination = folder + '/Original'
+    await fs.mkdir(path.join(root, destination))
+    if (indexed) {
+      insertLibraryNode({
+        uuid: 'occupied',
+        parentUuid: 'folder',
+        dirName: 'Original',
+        nodeType: 'setList'
+      })
+    }
+    await fs.writeFile(path.join(root, destination, 'existing.mp3'), 'destination audio')
+    await fs.writeFile(path.join(root, source, 'source.mp3'), 'source audio')
+    const op = {
+      type: 'move',
+      uuid: 'Original',
+      path: source,
+      newPath: destination,
+      nodeType: 'setList'
+    } as const
+    expect(await operate(op)).toMatchObject({
+      success: false,
+      errorCode: 'LIBRARY_NAME_EXISTS',
+      name: 'Original'
+    })
+    expect(await fs.readFile(path.join(root, destination, 'existing.mp3'), 'utf8')).toBe(
+      'destination audio'
+    )
+    expect(await fs.readFile(path.join(root, source, 'source.mp3'), 'utf8')).toBe('source audio')
+    expect(loadLibraryNodes()?.find((node) => node.uuid === 'Original')?.parentUuid).toBe(
+      setLibraryUuid
+    )
+    if (indexed) {
+      const handler = ipcHandlers.get('operateFileSystemChange')!
+      const result = await handler({}, [
+        { type: 'delete', path: destination, uuid: 'occupied', nodeType: 'setList' },
+        op
+      ])
+      expect(result).toMatchObject({ success: true })
+      expect(await fs.readFile(path.join(root, destination, 'source.mp3'), 'utf8')).toBe(
+        'source audio'
+      )
+      expect(loadLibraryNodes()?.find((node) => node.uuid === 'Original')?.parentUuid).toBe(
+        'folder'
+      )
+      expect(listRecycleBinRecords().length).toBeGreaterThan(0)
+    }
+  }
+)
+
+it('creates every destination ancestor before placing a playlist in a new nested folder', async () => {
+  const { calculateFileSystemOperations } =
+    await import('../../../renderer/src/utils/diffLibraryTree')
+  const source = await createSet('Weekend')
+  await fs.writeFile(path.join(root, source, 'set.mp3'), 'audio')
+  const playlist = { uuid: 'Weekend', dirName: 'Weekend', type: 'setList', order: 1 } as const
+  const library = { uuid: setLibraryUuid, dirName: 'SetLibrary', type: 'library' } as const
+  const tree = { uuid: 'root', dirName: 'library', type: 'root' } as const
+  const old = { ...tree, children: [{ ...library, children: [playlist] }] }
+  const inner = {
+    uuid: 'month',
+    dirName: 'December',
+    type: 'dir' as const,
+    order: 2,
+    children: [playlist]
+  }
+  const outer = { uuid: 'year', dirName: '2026', type: 'dir' as const, order: 8, children: [inner] }
+  const next = { ...tree, children: [{ ...library, children: [outer] }] }
+  const operations = calculateFileSystemOperations(old, next)
+  const handler = ipcHandlers.get('operateFileSystemChange')!
+  expect(await handler({}, operations)).toMatchObject({ success: true })
+  expect(
+    await fs.readFile(path.join(root, 'library/SetLibrary/2026/December/Weekend/set.mp3'), 'utf8')
+  ).toBe('audio')
+  expect(loadLibraryNodes()?.find((node) => node.uuid === 'Weekend')?.parentUuid).toBe('month')
+  expect(loadLibraryNodes()?.find((node) => node.uuid === 'month')?.parentUuid).toBe('year')
+})
+
+it('evacuates a retained SET before deleting its former folder and preserves its track references', async () => {
+  const { calculateFileSystemOperations } =
+    await import('../../../renderer/src/utils/diffLibraryTree')
+  const folderPath = 'library/SetLibrary/Old'
+  await fs.mkdir(path.join(root, folderPath))
+  insertLibraryNode({ uuid: 'folder', parentUuid: setLibraryUuid, dirName: 'Old', nodeType: 'dir' })
+  await createSet('Keep', 'folder', 'SetLibrary/Old')
+  const audio = await writeSong('SetLibrary/__set_custody__/keep/song.mp3')
+  appendSetItems('Keep', [{ filePath: audio }])
+  await writeSong('SetLibrary/Old/Keep/inside.mp3')
+  const library = { uuid: setLibraryUuid, dirName: 'library/SetLibrary', type: 'library' } as const
+  const keep = { uuid: 'Keep', dirName: 'Keep', type: 'setList' } as const
+  const old = {
+    ...library,
+    children: [{ uuid: 'folder', dirName: 'Old', type: 'dir' as const, children: [keep] }]
+  }
+  const next = { ...library, children: [keep] }
+  const handler = ipcHandlers.get('operateFileSystemChange')!
+  expect(await handler({}, calculateFileSystemOperations(old, next))).toMatchObject({
+    success: true
+  })
+  expect(listSetItemsByPlaylist('Keep')).toHaveLength(1)
+  expect(await fs.readFile(audio, 'utf8')).toBe('test audio')
+  expect(await fs.readFile(path.join(root, 'library/SetLibrary/Keep/inside.mp3'), 'utf8')).toBe(
+    'test audio'
+  )
+  expect(await fsExtra.pathExists(path.join(root, folderPath))).toBe(false)
+})
+
+it.each(['empty', 'delete'] as const)(
+  'keeps companion files and node identity on a partial %s',
+  async (action) => {
+    const dir = await createSet('partial')
+    const source = await writeSong('SetLibrary/partial/keep.mp3')
+    const sidecar = path.join(root, dir, 'notes.txt')
+    const marker = path.join(root, dir, '.frkb.uuid')
+    await fs.writeFile(marker, 'partial')
+    await fs.writeFile(sidecar, 'notes')
+    const move = vi
+      .spyOn(fsExtra, 'move')
+      .mockRejectedValueOnce(new Error('ENOSPC: no space left on device'))
+    try {
+      if (action === 'empty') {
+        expect(await ipcHandlers.get('emptyDir')!({}, dir)).toMatchObject({
+          failed: 1,
+          hasENOSPC: true,
+          removedFilePaths: []
+        })
+      } else {
+        expect(await operate({ type: 'delete', path: dir, uuid: 'partial' })).toMatchObject({
+          details: [{ status: 'recycle_failed' }]
+        })
+      }
+    } finally {
+      move.mockRestore()
+    }
+    expect(await fs.readFile(source, 'utf8')).toBe('test audio')
+    expect(await fs.readFile(sidecar, 'utf8')).toBe('notes')
+    expect(await fs.readFile(marker, 'utf8')).toBe('partial')
+    expect(loadLibraryNodes()?.some((node) => node.uuid === 'partial')).toBe(true)
+  }
+)
+
+it('keeps the playlist UUID marker after successfully emptying the playlist', async () => {
+  const dir = await createSet('cleared')
+  const src = await writeSong('SetLibrary/cleared/test.mp3')
+  await fs.writeFile(path.join(root, dir, '.frkb.uuid'), 'cleared')
+  await fs.writeFile(path.join(root, dir, 'notes.txt'), 'notes')
+  expect(await ipcHandlers.get('emptyDir')!({}, dir)).toMatchObject({
+    failed: 0,
+    removedFilePaths: [src]
+  })
+  expect(await fs.readdir(path.join(root, dir))).toEqual(['.frkb.uuid'])
+})
+
+it('keeps the node and its files when the deletion scan cannot read the directory', async () => {
+  const dir = await createSet('unreadable')
+  const src = await writeSong('SetLibrary/unreadable/keep.mp3')
+  const read = vi
+    .spyOn(fsExtra, 'readdir')
+    .mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
+  try {
+    const result = await operate({ type: 'delete', path: dir, uuid: 'unreadable' })
+    expect(result).toMatchObject({ success: false })
+  } finally {
+    read.mockRestore()
+  }
+  expect(await fs.readFile(src, 'utf8')).toBe('test audio')
+  expect(loadLibraryNodes()?.some((node) => node.uuid === 'unreadable')).toBe(true)
+})
+
+it.each(['empty', 'delete', 'permanentlyDelete', 'rename'] as const)(
+  'protects hidden formats referenced by a SET during playlist %s',
+  async (action) => {
+    await createSet('listening-set')
+    const source = await writeSong('CuratedLibrary/Weekend/..intro.FLAC')
+    const unreferenced = await writeSong('CuratedLibrary/Weekend/bonus.opus')
+    await syncLibraryTreeFromDisk(root)
+    const playlist = loadLibraryNodes()?.find((node) => node.dirName === 'Weekend')
+    if (!playlist) throw new Error('source playlist missing')
+    appendSetItems('listening-set', [{ filePath: source }])
+    const dir = 'library/CuratedLibrary/Weekend'
+    if (action === 'empty') {
+      expect(await ipcHandlers.get('emptyDir')!({}, dir)).toMatchObject({ total: 2, success: 2 })
+    } else {
+      expect(
+        await operate({
+          type: action,
+          path: dir,
+          uuid: playlist.uuid,
+          nodeType: 'songList',
+          newName: 'Renamed'
+        })
+      ).toMatchObject({ success: true })
+    }
+    const [item] = listSetItemsByPlaylist('listening-set')
+    expect(item.filePath).not.toBe(source)
+    expect(await fs.readFile(item.filePath, 'utf8')).toBe('test audio')
+    if (action === 'empty' || action === 'delete') {
+      expect(
+        await fs.readFile(
+          path.join(root, 'library/RecycleBin', path.basename(unreferenced)),
+          'utf8'
+        )
+      ).toBe('test audio')
+    }
+  }
+)
+
+it.each(['file', 'playlist'])(
+  'retains the restore location after a transient %s read failure',
+  async (step) => {
+    const key = 'RecycleBin/restore.mp3'
+    const source = await writeSong(key)
+    const playlist = await createSet('restore-target')
+    expect(
+      upsertRecycleBinRecord({
+        filePath: key,
+        deletedAtMs: 100,
+        originalPlaylistPath: playlist.slice('library/'.length)
+      })
+    ).toBe(true)
+    const stat = await fs.stat(source)
+    const probe = vi.spyOn(fs, 'stat')
+    try {
+      if (step === 'playlist') probe.mockResolvedValueOnce(stat)
+      probe.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+      expect(await restoreRecycleBinFile(source)).toMatchObject({ status: 'failed', error: 'busy' })
+    } finally {
+      probe.mockRestore()
+    }
+    expect(getRecycleBinRecord(key)?.originalPlaylistPath).toBe('SetLibrary/restore-target')
+    expect(await restoreRecycleBinFile(source)).toMatchObject({ status: 'restored' })
+    expect(await fs.readFile(path.join(root, playlist, 'restore.mp3'), 'utf8')).toBe('test audio')
+  }
+)
+
+it('removes a restore record when the source is confirmed missing', async () => {
+  const key = 'RecycleBin/gone.mp3'
+  expect(upsertRecycleBinRecord({ filePath: key, deletedAtMs: 100 })).toBe(true)
+  expect(await restoreRecycleBinFile(path.join(root, 'library', key))).toMatchObject({
+    status: 'missing_file'
+  })
+  expect(getRecycleBinRecord(key)).toBeNull()
+})
+
+it('keeps restore records when listing an unreadable recycle bin', async () => {
+  const { registerLibraryMaintenanceHandlers } =
+    await import('../../ipc/libraryMaintenanceHandlers')
+  registerLibraryMaintenanceHandlers()
+  const key = 'RecycleBin/read-error.mp3'
+  await writeSong(key)
+  expect(
+    upsertRecycleBinRecord({
+      filePath: key,
+      deletedAtMs: 100,
+      originalPlaylistPath: 'CuratedLibrary/A'
+    })
+  ).toBe(true)
+  const read = vi
+    .spyOn(fsExtra, 'readdir')
+    .mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
+  try {
+    await expect(ipcHandlers.get('recycleBin:list')!({})).rejects.toMatchObject({ code: 'EACCES' })
+  } finally {
+    read.mockRestore()
+  }
+  expect(getRecycleBinRecord(key)?.originalPlaylistPath).toBe('CuratedLibrary/A')
+})
+
+it.each(['scan', 'late file'] as const)(
+  'retries legacy recycle migration after a %s interruption',
+  async (step) => {
+    const { migrateLegacyRecycleBin } = await import('../../libraryMigration')
+    const db = initLibraryDb(root)!
+    const album = 'RecycleBin/2025-12-01_09-30'
+    const first = await writeSong(album + '/hidden.FLAC')
+    const folder = path.dirname(first)
+    const late = path.join(folder, 'late.opus')
+    const migrate = () => migrateLegacyRecycleBin(root, db)
+    const done = () =>
+      db.prepare("SELECT value FROM meta WHERE key='recycle_bin_migrated_v1'").get()
+    if (step === 'scan') {
+      const read = vi.spyOn(fsExtra, 'readdir').mockRejectedValueOnce(new Error('busy'))
+      try {
+        await expect(migrate()).rejects.toThrow('busy')
+      } finally {
+        read.mockRestore()
+      }
+      expect(await fs.readFile(first, 'utf8')).toBe('test audio')
+    } else {
+      const remove = vi.spyOn(fsExtra, 'rmdir').mockImplementationOnce(async () => {
+        await fs.writeFile(late, 'late track')
+        await fs.rmdir(folder)
+      })
+      try {
+        await expect(migrate()).rejects.toThrow()
+      } finally {
+        remove.mockRestore()
+      }
+      expect(await fs.readFile(late, 'utf8')).toBe('late track')
+    }
+    expect(done()).toBeUndefined()
+    await migrate()
+    expect(done()).toEqual({ value: '1' })
+    expect(await fs.readFile(path.join(root, 'library/RecycleBin/hidden.FLAC'), 'utf8')).toBe(
+      'test audio'
+    )
+    expect(getRecycleBinRecord('RecycleBin/hidden.FLAC')?.deletedAtMs).toBe(
+      new Date(2025, 11, 1, 9, 30).getTime()
+    )
+    if (step === 'late file')
+      expect(await fs.readFile(path.join(root, 'library/RecycleBin/late.opus'), 'utf8')).toBe(
+        'late track'
+      )
+  }
+)
+
+it.each(['cancel', 'confirm'] as const)(
+  'preserves library ownership during a legacy switch (%s)',
+  async (decision) => {
+    const { app, dialog } = await import('electron')
+    const { initDatabaseStructure } = await import('../../initDatabase')
+    const { ensureLegacyMigration } = await import('../../libraryMigration')
+    const target = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-legacy-target-'))
+    try {
+      const fingerprint = path.join(target, 'songFingerprint/songFingerprint.json')
+      await fs.mkdir(path.dirname(fingerprint), { recursive: true })
+      await fs.writeFile(fingerprint, '["target-only"]')
+      await initDatabaseStructure(target)
+      expect(await fs.readFile(fingerprint, 'utf8')).toBe('["target-only"]')
+      const folder = path.join(target, 'library/RecycleBin/2020-12-01_09-00')
+      await fs.mkdir(folder, { recursive: true })
+      await fs.writeFile(path.join(folder, 'only-target.wav'), 'target audio')
+      vi.mocked(dialog.showMessageBox).mockImplementationOnce(async () => {
+        expect(store.databaseDir).toBe(root)
+        initLibraryDb(root)
+        return { response: decision === 'confirm' ? 0 : 1, checkboxChecked: false }
+      })
+      expect(await ensureLegacyMigration(target)).toBe(decision === 'confirm')
+      if (decision === 'cancel') {
+        expect(app.quit).toHaveBeenCalled()
+        expect(store.databaseDir).toBe(root)
+        expect(await fs.readFile(fingerprint, 'utf8')).toBe('["target-only"]')
+      } else {
+        expect(store.databaseDir).toBe(target)
+        expect(
+          await fs.readFile(path.join(target, 'library/RecycleBin/only-target.wav'), 'utf8')
+        ).toBe('target audio')
+        expect(
+          initLibraryDb(target)!.prepare("SELECT hash FROM fingerprints WHERE mode='pcm'").all()
+        ).toEqual([{ hash: 'target-only' }])
+      }
+      expect(await fsExtra.pathExists(path.join(root, 'library/RecycleBin/only-target.wav'))).toBe(
+        false
+      )
+      expect(initLibraryDb(root)!.prepare('SELECT hash FROM fingerprints').all()).toEqual([])
+    } finally {
+      closeLibraryDb()
+      store.databaseDir = root
+      await fs.rm(target, { recursive: true, force: true })
+    }
+  }
+)

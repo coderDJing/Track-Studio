@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
+import { computed, ref, useTemplateRef, watch } from 'vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { normalizeSongHotCues, resolveSongHotCueLabel } from '@shared/hotCues'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import type { ISongInfo } from 'src/types/globals'
 
 const STORAGE_KEY = 'frkb_set_duration_cue_slots_v1'
@@ -17,8 +15,8 @@ type CueBoundary = number | 'start' | 'end'
 const props = defineProps<{ songs: ISongInfo[] }>()
 const emits = defineEmits<{ close: [] }>()
 
-const runtime = useRuntimeStore()
-const scope = uuidV4()
+useConfirmDialogPresence()
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const isCueSlot = (value: unknown): value is number =>
@@ -98,6 +96,7 @@ const summary = computed(() => {
   let startFallbackCount = 0
   let endFallbackCount = 0
   let unknownDurationCount = 0
+  let emptyRangeCount = 0
   for (const { song } of orderedSongs.value) {
     const durationSec = parseDurationSec(song.duration)
     if (durationSec <= 0) {
@@ -113,11 +112,15 @@ const summary = computed(() => {
       : null
     const startSec = startCue?.sec ?? 0
     const endSec = endCue?.sec ?? durationSec
+    if (endSec <= startSec) {
+      emptyRangeCount += 1
+      continue
+    }
     if (startSlot.value !== 'start' && !startCue) startFallbackCount += 1
     if (endSlot.value !== 'end' && !endCue) endFallbackCount += 1
-    totalSec += Math.max(0, endSec - startSec)
+    totalSec += endSec - startSec
   }
-  return { totalSec, startFallbackCount, endFallbackCount, unknownDurationCount }
+  return { totalSec, startFallbackCount, endFallbackCount, unknownDurationCount, emptyRangeCount }
 })
 
 watch([startSlot, endSlot], ([start, end]) => {
@@ -128,22 +131,23 @@ watch([startSlot, endSlot], ([start, end]) => {
 
 const close = () => closeWithAnimation(() => emits('close'))
 
-onMounted(() => {
-  runtime.confirmShow = true
-  hotkeys('Esc', scope, close)
-  utils.setHotkeysScpoe(scope)
-})
-
-onUnmounted(() => {
-  runtime.confirmShow = false
-  utils.delHotkeysScope(scope)
-})
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner set-duration-dialog">
-      <div class="dialog-title dialog-header">
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner set-duration-dialog"
+      ref="shell"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
         <span>{{ t('playlist.setDurationTitle') }}</span>
       </div>
       <div class="set-duration-dialog__content">
@@ -155,6 +159,7 @@ onUnmounted(() => {
             <BaseSelect
               v-model="startSlot"
               :options="startCueOptions"
+              :aria-label="t('playlist.setDurationStartCue')"
               :width="100"
               :show-bubble="false"
             />
@@ -164,6 +169,7 @@ onUnmounted(() => {
             <BaseSelect
               v-model="endSlot"
               :options="endCueOptions"
+              :aria-label="t('playlist.setDurationEndCue')"
               :width="100"
               :show-bubble="false"
             />
@@ -177,11 +183,14 @@ onUnmounted(() => {
         </div>
         <div class="set-duration-dialog__details">
           <span>{{ t('playlist.setDurationTrackCount', { count: orderedSongs.length }) }}</span>
-          <span v-if="startSlot !== 'start'">
+          <span v-if="summary.startFallbackCount">
             {{ t('playlist.setDurationStartFallback', { count: summary.startFallbackCount }) }}
           </span>
-          <span v-if="endSlot !== 'end'">
+          <span v-if="summary.endFallbackCount">
             {{ t('playlist.setDurationEndFallback', { count: summary.endFallbackCount }) }}
+          </span>
+          <span v-if="summary.emptyRangeCount">
+            {{ t('playlist.setDurationEmptyRange', { count: summary.emptyRangeCount }) }}
           </span>
           <span v-if="summary.unknownDurationCount">
             {{ t('playlist.setDurationUnknownDuration', { count: summary.unknownDurationCount }) }}
@@ -189,9 +198,9 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="dialog-footer">
-        <div class="button set-duration-dialog__close" @click="close">
+        <button type="button" class="button set-duration-dialog__close" @click="close">
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
-        </div>
+        </button>
       </div>
     </div>
   </div>
@@ -200,13 +209,15 @@ onUnmounted(() => {
 <style scoped lang="scss">
 .set-duration-dialog {
   width: 700px;
-  min-height: 310px;
+  min-height: min(310px, var(--dialog-available-height));
   display: flex;
   flex-direction: column;
 }
 
 .set-duration-dialog__content {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   padding: 24px 30px 20px;
   color: var(--text);
   text-align: center;
@@ -215,7 +226,7 @@ onUnmounted(() => {
 .set-duration-dialog__total {
   font-size: 42px;
   font-weight: 600;
-  color: var(--theme);
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -232,7 +243,8 @@ onUnmounted(() => {
 .set-duration-dialog__settings {
   display: flex;
   justify-content: center;
-  gap: 28px;
+  flex-wrap: wrap;
+  gap: 12px 28px;
   margin: 26px 0 18px;
 }
 
@@ -245,7 +257,7 @@ onUnmounted(() => {
 .set-duration-dialog__hint {
   font-size: 12px;
   line-height: 1.6;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .set-duration-dialog__notice {
@@ -257,7 +269,7 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.6;
   text-align: center;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .set-duration-dialog__details {
@@ -267,11 +279,11 @@ onUnmounted(() => {
   gap: 7px 16px;
   margin-top: 20px;
   font-size: 12px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .set-duration-dialog__close {
-  width: 100px;
+  min-width: 100px;
   box-sizing: border-box;
   text-align: center;
 }

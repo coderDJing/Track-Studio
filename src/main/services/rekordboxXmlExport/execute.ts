@@ -51,13 +51,15 @@ const buildFailureResponse = (params: {
   errorMessage: string
   rolledBack: boolean
   cancelled: boolean
+  retainedExportDir?: string
 }): RekordboxXmlExportResponse => ({
   ok: false,
   summary: {
     errorCode: params.errorCode,
     errorMessage: params.errorMessage,
     rolledBack: params.rolledBack,
-    libraryChanged: false,
+    libraryChanged: params.retainedExportDir ? null : false,
+    retainedExportDir: params.retainedExportDir,
     cancelled: params.cancelled,
     logPath: getLogPath()
   }
@@ -71,6 +73,8 @@ const reportProgress = async (
     total: number
     isInitial?: boolean
     dismiss?: boolean
+    noProgress?: boolean
+    cancelable?: boolean
   }
 ) => {
   if (typeof options.reportProgress !== 'function') return
@@ -81,7 +85,8 @@ const reportProgress = async (
     total: payload.total,
     isInitial: payload.isInitial,
     dismiss: payload.dismiss,
-    cancelable: !payload.dismiss,
+    noProgress: payload.noProgress,
+    cancelable: !payload.dismiss && payload.cancelable !== false,
     cancelChannel: 'rekordbox-xml-export:cancel',
     cancelPayload: options.request.jobId
   })
@@ -332,6 +337,7 @@ export async function runRekordboxXmlExportJob(
   let appliedOperations: RekordboxXmlExportAppliedOperation[] = []
   let exportDirPath = ''
   let xmlPath = ''
+  let sourceCleanupStarted = false
   activeJobControls.set(request.jobId, control)
 
   const throwIfCancelled = () => {
@@ -424,10 +430,7 @@ export async function runRekordboxXmlExportJob(
       throwIfCancelled,
       onTrackDone: async (done, total) => {
         await reportProgress(options, {
-          titleKey:
-            request.mode === 'move'
-              ? 'rekordboxXmlExport.movingTracks'
-              : 'rekordboxXmlExport.copyingTracks',
+          titleKey: 'rekordboxXmlExport.copyingTracks',
           now: done,
           total: total + 1
         })
@@ -450,14 +453,19 @@ export async function runRekordboxXmlExportJob(
     xmlPath = path.join(exportDirPath, normalizedXmlFileName)
     await fs.writeFile(xmlPath, xmlContent, 'utf8')
 
-    await reportProgress(options, {
-      titleKey: 'rekordboxXmlExport.buildingXml',
-      now: totalSteps,
-      total: totalSteps
-    })
-
+    throwIfCancelled()
+    activeJobControls.delete(request.jobId)
     let removedSetItemIds: string[] = []
     if (request.mode === 'move') {
+      await reportProgress(options, {
+        titleKey: 'rekordboxXmlExport.movingTracks',
+        now: 0,
+        total: 0,
+        isInitial: true,
+        noProgress: true,
+        cancelable: false
+      })
+      sourceCleanupStarted = true
       const removeSummary = await removeSourceFilesAfterMoveExport(stagedTracks)
       removedSetItemIds = removeSummary.removedSetItemIds
       await compactSongListTrackNumbersByFilePaths(removeSummary.removedSourceFilePaths)
@@ -478,6 +486,19 @@ export async function runRekordboxXmlExportJob(
       }
     }
   } catch (error) {
+    activeJobControls.delete(request.jobId)
+    // 源文件或 SET 记录可能已经移动，完整导出副本此时必须保留。
+    if (sourceCleanupStarted) {
+      log.error('[rekordbox-xml-export] source cleanup failed', error)
+      markGlobalSongSearchDirty('rekordbox-xml-export-move')
+      return buildFailureResponse({
+        errorCode: 'SOURCE_CLEANUP_FAILED',
+        errorMessage: error instanceof Error ? error.message : String(error),
+        rolledBack: false,
+        cancelled: false,
+        retainedExportDir: exportDirPath
+      })
+    }
     const isCancelled =
       error instanceof RekordboxXmlExportCancelledError ||
       (error as { code?: unknown } | null)?.code === REKORDBOX_XML_EXPORT_CANCELLED
@@ -523,7 +544,10 @@ export async function runRekordboxXmlExportJob(
           ? '用户取消了导出。'
           : '导出失败。'
 
-    log.error('[rekordbox-xml-export] export failed', error)
+    if (rollbackErrors.length) {
+      log.error('[rekordbox-xml-export] rollback failed', rollbackErrors)
+    }
+    if (!isCancelled) log.error('[rekordbox-xml-export] export failed', error)
 
     return buildFailureResponse({
       errorCode: isCancelled ? REKORDBOX_XML_EXPORT_CANCELLED : 'EXPORT_FAILED',
@@ -532,12 +556,12 @@ export async function runRekordboxXmlExportJob(
       cancelled: isCancelled
     })
   } finally {
+    activeJobControls.delete(request.jobId)
     await reportProgress(options, {
       titleKey: 'rekordboxXmlExport.preparing',
       now: 0,
       total: 0,
       dismiss: true
     })
-    activeJobControls.delete(request.jobId)
   }
 }

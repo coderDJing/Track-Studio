@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { v4 as uuidV4 } from 'uuid'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 
 const uuid = uuidV4()
 const props = defineProps({
   modelValue: {
-    type: Boolean || undefined,
+    type: Boolean,
     required: true
   },
   id: {
@@ -28,24 +28,15 @@ const props = defineProps({
 
 const inputId = computed(() => props.id || 'checkBoxInput' + uuid)
 
-const value = ref(props.modelValue)
-const emits = defineEmits(['update:modelValue', 'change'])
-watch(
-  () => value.value,
-  (val) => {
-    emits('update:modelValue', val)
-  }
-)
+const emits = defineEmits<{
+  'update:modelValue': [value: boolean]
+  change: [value: boolean]
+}>()
 
-watch(
-  () => props.modelValue,
-  () => {
-    value.value = props.modelValue
-  }
-)
-
-function handleChange() {
-  emits('change', value.value)
+function handleChange(event: Event) {
+  const checked = (event.currentTarget as HTMLInputElement).checked
+  emits('update:modelValue', checked)
+  emits('change', checked)
 }
 </script>
 <template>
@@ -53,18 +44,20 @@ function handleChange() {
     <div class="checkBox">
       <input
         :id="inputId"
-        v-model="value"
+        :checked="props.modelValue"
         class="sure"
         type="checkbox"
         :value="true"
         :disabled="props.disabled"
         :indeterminate="props.indeterminate"
         :aria-label="props.ariaLabel"
+        @keydown.space.stop
+        @keyup.space.stop
         @change="handleChange"
       />
       <label class="box" :for="inputId"></label>
     </div>
-    <label class="text" :for="inputId">
+    <label v-if="$slots.default" class="text" :for="inputId">
       <slot />
     </label>
   </div>
@@ -83,6 +76,8 @@ input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .checkBoxContainer.is-disabled {
@@ -91,6 +86,7 @@ input[type='checkbox'] {
 }
 
 .checkBox {
+  flex-shrink: 0;
   position: relative;
   width: 18px;
   height: 18px;
@@ -111,7 +107,6 @@ input[type='checkbox'] {
 
 .checkBox .box:after {
   opacity: 0;
-  /*修改为0*/
   content: '';
   position: absolute;
   width: 11px;
@@ -123,10 +118,6 @@ input[type='checkbox'] {
   border-top: none;
   border-right: none;
 
-  -webkit-transform: rotate(-45deg);
-  -moz-transform: rotate(-45deg);
-  -o-transform: rotate(-45deg);
-  -ms-transform: rotate(-45deg);
   transform: rotate(-45deg);
 }
 
@@ -150,11 +141,13 @@ input[type='checkbox'] {
 }
 
 .checkBox input[type='checkbox']:focus-visible + .box {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 .text {
+  min-width: 0;
+  overflow-wrap: anywhere;
   cursor: pointer;
   user-select: none;
   color: var(--text);

@@ -56,13 +56,16 @@ export function usePlaylistBatchRenameDialog(props: {
   )
   const templateSegments = ref<IBatchRenameTemplateSegment[]>([createTextSegment('')])
   const draftChanged = ref(false)
-  const scanning = ref(true)
+  const scanning = ref(false)
+  const failedPlaylists = ref<BatchRenameSongListTarget[]>([])
   const scanNow = ref(0)
   const scanTotal = ref(props.songLists.length + (props.tracks?.length ? 1 : 0))
   const sampleLoading = ref(false)
+  const sampleFailed = ref(false)
   const previewLoading = ref(false)
   const sampleItems = ref<IBatchRenamePreviewItem[]>([])
   const sourceTracks = ref<IBatchRenameTrackInput[]>([])
+  const scannedTrackCount = computed(() => sourceTracks.value.length)
   const activeTextSelection = ref<{ segmentId: string; start: number; end: number } | null>(null)
   const textSegmentRefs = new Map<string, HTMLInputElement>()
   const pendingTextFocus = ref<{ segmentId: string; pos: number } | null>(null)
@@ -117,6 +120,11 @@ export function usePlaylistBatchRenameDialog(props: {
       chars: platformInvalidCharsLabel.value
     })
   })
+  const templateError = computed(() =>
+    isTemplateBlank.value
+      ? t('batchRename.templateEmptyError')
+      : templateLiteralInvalidCharsMessage.value
+  )
   const formulaSummary = computed(() =>
     templateSegments.value
       .map((segment) =>
@@ -358,6 +366,8 @@ export function usePlaylistBatchRenameDialog(props: {
         return t('batchRename.status.invalidChars')
       case 'too_long':
         return t('batchRename.status.tooLong')
+      case 'metadata_unreadable':
+        return t('batchRename.status.metadataUnreadable')
       case 'source_missing':
         return t('batchRename.status.sourceMissing')
       case 'invalid_name':
@@ -368,12 +378,15 @@ export function usePlaylistBatchRenameDialog(props: {
   }
 
   const requestSamplePreview = () => {
-    if (sampleTimer) {
-      clearTimeout(sampleTimer)
+    if (sampleTimer) clearTimeout(sampleTimer)
+    const currentToken = ++sampleToken
+    sampleFailed.value = false
+    sampleItems.value = []
+    sampleLoading.value =
+      !disposed && !scanning.value && sourceTracks.value.length > 0 && !isTemplateBlank.value
+    if (sampleLoading.value) {
+      sampleTimer = setTimeout(() => void refreshSamplePreview(currentToken), 160)
     }
-    sampleTimer = setTimeout(() => {
-      void refreshSamplePreview()
-    }, 160)
   }
 
   const getRepresentativeTracks = () => {
@@ -402,15 +415,7 @@ export function usePlaylistBatchRenameDialog(props: {
     return output.slice(0, 3)
   }
 
-  const refreshSamplePreview = async () => {
-    if (disposed || scanning.value || sourceTracks.value.length === 0) return
-    if (isTemplateBlank.value) {
-      sampleItems.value = []
-      return
-    }
-    const currentToken = sampleToken + 1
-    sampleToken = currentToken
-    sampleLoading.value = true
+  const refreshSamplePreview = async (currentToken: number) => {
     try {
       const result = (await window.electron.ipcRenderer.invoke('playlist:batchRename:preview', {
         tracks: buildTracksPayload(getRepresentativeTracks()),
@@ -420,7 +425,7 @@ export function usePlaylistBatchRenameDialog(props: {
       sampleItems.value = Array.isArray(result.items) ? result.items : []
     } catch {
       if (disposed || currentToken !== sampleToken) return
-      sampleItems.value = []
+      sampleFailed.value = true
     } finally {
       if (!disposed && currentToken === sampleToken) {
         sampleLoading.value = false
@@ -443,11 +448,19 @@ export function usePlaylistBatchRenameDialog(props: {
     })
   }
 
+  const presetNameError = (value: string, exceptId?: string) => {
+    const name = value.trim()
+    if (!name) return t('batchRename.presetNameRequired')
+    return presets.value.some((item) => item.name.trim() === name && item.id !== exceptId)
+      ? t('batchRename.presetNameDuplicate')
+      : ''
+  }
+
   const savePresetWithMode = async (mode: 'overwrite' | 'new') => {
-    if (templateLiteralInvalidCharsMessage.value) {
+    if (templateError.value) {
       await confirm({
         title: t('dialog.hint'),
-        content: [templateLiteralInvalidCharsMessage.value],
+        content: [templateError.value],
         confirmShow: false
       })
       return false
@@ -459,28 +472,15 @@ export function usePlaylistBatchRenameDialog(props: {
         title: t('batchRename.savePresetAsNew'),
         value: name,
         placeholder: t('batchRename.presetNameLabel'),
-        confirmText: t('common.save')
+        confirmText: t('common.save'),
+        validate: (value) => presetNameError(value)
       })
       if (input === null) return false
       name = input.trim()
     }
-    if (!name) {
-      await confirm({
-        title: t('dialog.hint'),
-        content: [t('batchRename.presetNameRequired')],
-        confirmShow: false
-      })
-      return false
-    }
-    const duplicate = presets.value.find(
-      (item) => item.name.trim() === name && (mode === 'new' || item.id !== selectedPresetId.value)
-    )
-    if (duplicate) {
-      await confirm({
-        title: t('dialog.hint'),
-        content: [t('batchRename.presetNameDuplicate')],
-        confirmShow: false
-      })
+    const error = presetNameError(name, mode === 'overwrite' ? selectedPresetId.value : undefined)
+    if (error) {
+      await confirm({ title: t('dialog.hint'), content: [error], confirmShow: false })
       return false
     }
     if (mode === 'overwrite') {
@@ -542,14 +542,14 @@ export function usePlaylistBatchRenameDialog(props: {
     return false
   }
 
+  const canLeavePreset = async () => {
+    const choice = await promptDirtyDecision()
+    if (choice === 'enter') return await savePresetWithMode('overwrite')
+    return choice !== 'cancel'
+  }
+
   const switchPreset = async (presetId: string) => {
-    if (presetId === selectedPresetId.value) return
-    const dirtyChoice = await promptDirtyDecision()
-    if (dirtyChoice === 'cancel') return
-    if (dirtyChoice === 'enter') {
-      const saved = await savePresetWithMode('overwrite')
-      if (!saved) return
-    }
+    if (presetId === selectedPresetId.value || !(await canLeavePreset())) return
     restoreDraftFromPreset(presetId)
   }
 
@@ -561,29 +561,11 @@ export function usePlaylistBatchRenameDialog(props: {
         title: t('batchRename.renamePreset'),
         value: currentPreset.name,
         placeholder: t('batchRename.presetNameLabel'),
-        confirmText: t('common.rename')
+        confirmText: t('common.rename'),
+        validate: (value) => presetNameError(value, currentPreset.id)
       })
       if (input === null) return
       const name = input.trim()
-      if (!name) {
-        await confirm({
-          title: t('dialog.hint'),
-          content: [t('batchRename.presetNameRequired')],
-          confirmShow: false
-        })
-        return
-      }
-      const duplicate = presets.value.find(
-        (item) => item.name.trim() === name && item.id !== selectedPresetId.value
-      )
-      if (duplicate) {
-        await confirm({
-          title: t('dialog.hint'),
-          content: [t('batchRename.presetNameDuplicate')],
-          confirmShow: false
-        })
-        return
-      }
       presetState.value = writeBatchRenamePresetState({
         ...presetState.value,
         presets: presets.value.map((item) =>
@@ -591,31 +573,34 @@ export function usePlaylistBatchRenameDialog(props: {
         ),
         lastUsedPresetId: selectedPresetId.value
       })
-      restoreDraftFromPreset(selectedPresetId.value)
+      syncDraftChanged()
     })()
   }
 
-  const deletePreset = async () => {
+  const isBuiltinPresetSelected = computed(() => selectedPresetId.value === BUILTIN_PRESET_ID)
+
+  const removeOrResetPreset = async () => {
+    const preset = selectedPreset.value
+    if (!preset) return
+    const reset = preset.id === BUILTIN_PRESET_ID
+    const action = t(reset ? 'batchRename.resetPreset' : 'batchRename.deletePreset')
     const result = await confirm({
-      title: t('batchRename.deletePresetTitle'),
-      content: [t('batchRename.deletePresetDescription')],
-      confirmText: t('batchRename.deletePreset'),
-      cancelText: t('common.cancel')
+      title: action,
+      content: [
+        t(reset ? 'batchRename.resetPresetDescription' : 'batchRename.deletePresetDescription', {
+          name: preset.name
+        })
+      ],
+      confirmText: action,
+      confirmOnEnter: false
     })
-    if (result !== 'confirm') return
-    const remaining = presets.value.filter((item) => item.id !== selectedPresetId.value)
+    if (result !== 'confirm' || selectedPresetId.value !== preset.id) return
+    // 写入时会重新生成缺失的内置模板，恢复其原始名称和字段。
     presetState.value = writeBatchRenamePresetState({
-      presets: remaining,
-      defaultPresetId:
-        presetState.value.defaultPresetId === selectedPresetId.value
-          ? BUILTIN_PRESET_ID
-          : presetState.value.defaultPresetId,
-      lastUsedPresetId:
-        presetState.value.lastUsedPresetId === selectedPresetId.value
-          ? BUILTIN_PRESET_ID
-          : presetState.value.lastUsedPresetId
+      ...presetState.value,
+      presets: presets.value.filter((item) => item.id !== preset.id)
     })
-    restoreDraftFromPreset(presetState.value.lastUsedPresetId || presetState.value.defaultPresetId)
+    restoreDraftFromPreset(presetState.value.lastUsedPresetId)
   }
 
   const reloadPresetState = (preferredPresetId?: string) => {
@@ -628,6 +613,9 @@ export function usePlaylistBatchRenameDialog(props: {
   }
 
   const scanTracks = async () => {
+    if (disposed || scanning.value || previewLoading.value) return
+    scanning.value = true
+    const failures: BatchRenameSongListTarget[] = []
     scanNow.value = 0
     scanTotal.value = props.songLists.length + (props.tracks?.length ? 1 : 0)
     const nextTracks: IBatchRenameTrackInput[] = []
@@ -644,6 +632,7 @@ export function usePlaylistBatchRenameDialog(props: {
     }
 
     for (let index = 0; index < props.songLists.length; index += 1) {
+      if (disposed) return
       const songList = props.songLists[index]
       scanNow.value = index + 1 + (props.tracks?.length ? 1 : 0)
       try {
@@ -652,8 +641,9 @@ export function usePlaylistBatchRenameDialog(props: {
           songList.path,
           songList.uuid
         )) as { scanData?: Array<Record<string, unknown>> } | null
-        const rows = Array.isArray(scan?.scanData) ? scan.scanData : []
-        for (const row of rows) {
+        if (disposed) return
+        if (!Array.isArray(scan?.scanData)) throw new Error('Missing playlist scan data')
+        for (const row of scan.scanData) {
           const added = pushTrackInput(
             nextTracks,
             seen,
@@ -679,12 +669,15 @@ export function usePlaylistBatchRenameDialog(props: {
           }
         }
       } catch (error) {
+        failures.push(songList)
         console.error('[batchRename] scanSongList failed', songList.path, error)
       }
     }
+    if (disposed) return
+    failedPlaylists.value = failures
     sourceTracks.value = nextTracks
     scanning.value = false
-    if (sourceTracks.value.length === 0 && !disposed) {
+    if (sourceTracks.value.length === 0 && !failures.length) {
       await confirm({
         title: t('dialog.hint'),
         content: [t('batchRename.noEligibleTracks')],
@@ -694,15 +687,16 @@ export function usePlaylistBatchRenameDialog(props: {
     requestSamplePreview()
   }
 
+  const previewDisabledHint = computed(() => {
+    if (scanning.value) return t('batchRename.scanningTitle')
+    if (!sourceTracks.value.length && failedPlaylists.value.length)
+      return t('batchRename.scanIncomplete', { failed: failedPlaylists.value.length, count: 0 })
+    if (!sourceTracks.value.length) return t('batchRename.noEligibleTracks')
+    return templateError.value
+  })
+
   const generatePreview = async () => {
-    if (isTemplateBlank.value) {
-      await confirm({
-        title: t('dialog.hint'),
-        content: [t('batchRename.templateEmptyError')],
-        confirmShow: false
-      })
-      return null
-    }
+    if (previewLoading.value || previewDisabledHint.value) return null
     previewLoading.value = true
     try {
       return (await window.electron.ipcRenderer.invoke('playlist:batchRename:preview', {
@@ -710,6 +704,7 @@ export function usePlaylistBatchRenameDialog(props: {
         templateSegments: buildTemplateSegmentsPayload()
       })) as IBatchRenamePreviewResult
     } catch (error) {
+      if (disposed) return null
       await confirm({
         title: t('common.error'),
         content: [error instanceof Error ? error.message : t('common.unknownError')],
@@ -726,22 +721,28 @@ export function usePlaylistBatchRenameDialog(props: {
     void scanTracks()
   })
 
-  onUnmounted(() => {
+  const stopPreviewWork = () => {
     disposed = true
     if (sampleTimer) {
       clearTimeout(sampleTimer)
       sampleTimer = null
     }
-  })
+  }
+  onUnmounted(stopPreviewWork)
 
   return {
     TOKEN_ORDER,
+    stopPreviewWork,
+    canLeavePreset,
     beginRenamePreset,
     formulaSummary,
     handleCreatePreset,
-    deletePreset,
+    isBuiltinPresetSelected,
+    removeOrResetPreset,
     draftChanged,
     generatePreview,
+    previewDisabledHint,
+    previewLoading,
     handleSavePreset,
     handleTextSelectionChange,
     handleTokenInsert,
@@ -750,8 +751,13 @@ export function usePlaylistBatchRenameDialog(props: {
     presets,
     replaceTemplateSegments,
     reloadPresetState,
+    sampleFailed,
+    requestSamplePreview,
     sampleItems,
     sampleLoading,
+    failedPlaylists,
+    scannedTrackCount,
+    scanTracks,
     scanNow,
     scanTotal,
     scanning,
@@ -762,7 +768,7 @@ export function usePlaylistBatchRenameDialog(props: {
     setTextSegmentRef,
     switchPreset,
     templateSegments,
-    templateLiteralInvalidCharsMessage,
+    templateError,
     tokenLabelMap,
     resolvePreviewStatusLabel,
     updateTextSegmentValue

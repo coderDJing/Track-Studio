@@ -67,7 +67,8 @@ type RekordboxXmlExportFailureSummary = {
   errorCode: string
   errorMessage: string
   rolledBack: boolean
-  libraryChanged: boolean
+  libraryChanged: boolean | null
+  retainedExportDir?: string
   cancelled: boolean
   logPath: string
 }
