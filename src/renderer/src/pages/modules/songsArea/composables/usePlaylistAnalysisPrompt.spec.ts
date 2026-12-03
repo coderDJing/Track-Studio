@@ -5,7 +5,9 @@ import { usePlaylistAnalysisPrompt } from './usePlaylistAnalysisPrompt'
 import { beginImportSummary } from '@renderer/utils/importSummaryGate'
 
 const mocks = vi.hoisted(() => ({
-  prompt: vi.fn(async () => ({ batchId: '', queued: 0, canceled: true })),
+  prompt: vi
+    .fn<typeof import('@renderer/utils/manualKeyAnalysis').promptAndQueueManualKeyAnalysisBatch>()
+    .mockResolvedValue({ batchId: '', queued: 0, canceled: true }),
   invoke: vi.fn(async () => ({ filePaths: [] as string[] }))
 }))
 
@@ -55,9 +57,10 @@ const mountPrompt = (
   })
   const scope = effectScope()
   scopes.push(scope)
-  return scope.run(() =>
+  const prompt = scope.run(() =>
     usePlaylistAnalysisPrompt({ runtime, songsAreaState, isMixtapeListView: ref(false) })
   )!
+  return { ...prompt, runtime, songsAreaState, scope }
 }
 
 beforeEach(() => {
@@ -132,6 +135,54 @@ describe('playlist entry analysis prompt', () => {
     await vi.waitFor(() => expect(mocks.prompt).toHaveBeenCalledTimes(1))
     finish({ batchId: '', queued: 0, canceled: true })
     await Promise.all([firstRequest, secondRequest])
+    expect(mocks.prompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidates the old request after a rapid switch away and back', async () => {
+    let finish!: (value: { batchId: string; queued: number; canceled: boolean }) => void
+    mocks.prompt.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const oldSong = { ...noBpmSong(1), key: undefined }
+    const newSong = { ...noBpmSong(2), key: undefined }
+    const prompt = mountPrompt([oldSong])
+    const oldRequest = prompt.handleUserOpenedSongList('ambient-playlist')
+    await vi.waitFor(() => expect(mocks.prompt).toHaveBeenCalledTimes(1))
+    const shouldContinue = mocks.prompt.mock.calls[0][2]?.shouldContinue
+
+    prompt.songsAreaState.songListUUID = 'other-playlist'
+    prompt.songsAreaState.songListUUID = 'ambient-playlist'
+    prompt.songsAreaState.songInfoArr = [newSong]
+    const newRequest = prompt.handleUserOpenedSongList('ambient-playlist')
+    expect(shouldContinue?.()).toBe(false)
+    finish({ batchId: '', queued: 0, canceled: true })
+    await Promise.all([oldRequest, newRequest])
+
+    expect(mocks.prompt).toHaveBeenCalledTimes(2)
+    expect(mocks.prompt.mock.calls[1][0]).toEqual([newSong.filePath])
+  })
+
+  it('keeps the analysis action available after work started elsewhere ends', async () => {
+    const song = { ...noBpmSong(1), key: undefined }
+    const prompt = mountPrompt([song])
+    prompt.runtime.manualKeyAnalysisPendingFilePaths = [song.filePath]
+    mocks.invoke.mockResolvedValueOnce({ filePaths: [song.filePath] })
+
+    await prompt.handleUserOpenedSongList('ambient-playlist')
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(prompt.playlistAnalysisActionVisible.value).toBe(false)
+
+    prompt.runtime.manualKeyAnalysisPendingFilePaths = []
+    expect(prompt.playlistAnalysisActionVisible.value).toBe(true)
+    mocks.invoke.mockResolvedValueOnce({ filePaths: [song.filePath] })
+    await prompt.analyzeDismissedPlaylist()
+    expect(prompt.playlistAnalysisActionVisible.value).toBe(true)
+    expect(mocks.prompt).not.toHaveBeenCalled()
+
+    await prompt.analyzeDismissedPlaylist()
     expect(mocks.prompt).toHaveBeenCalledTimes(1)
   })
 

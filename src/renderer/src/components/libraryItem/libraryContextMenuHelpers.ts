@@ -2,6 +2,7 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import { arrangeLibraryMenu } from '@renderer/components/libraryMenuLayout'
 import { collectFilesForAudioConvert } from '@renderer/utils/audioConvertActions'
 import { collectMissingAnalysisFilesFromSongs } from '@renderer/utils/manualKeyAnalysis'
+import { t } from '@renderer/utils/translate'
 import { mapMixtapeSnapshotToSongInfo } from '@renderer/composables/mixtape/mixtapeSnapshotSongMapper'
 import type { MixtapeAppendSourceEntry } from '@renderer/utils/mixtapePlaylistAppend'
 import type { IBatchRenameTrackInput, IDir, IMenu, ISongInfo } from 'src/types/globals'
@@ -15,6 +16,7 @@ const normalizePathKey = (value: string) =>
 
 type ScanSongListResult = {
   scanData?: ISongInfo[]
+  songListUUID?: string
 }
 
 export type SongListTarget = {
@@ -267,10 +269,16 @@ export const scanSongListsForSongs = async (uuids: string[]): Promise<ISongInfo[
   return songs
 }
 
-export const loadSetPlaylistSongs = async (playlistUuid: string): Promise<ISongInfo[]> => {
-  const result = (await window.electron.ipcRenderer.invoke('setList:load-items', playlistUuid)) as {
-    scanData?: ISongInfo[]
-  } | null
+export const loadSetPlaylistSongs = async (
+  playlistUuid: string,
+  options?: { requireComplete: true }
+): Promise<ISongInfo[]> => {
+  const result: ScanSongListResult | null = options
+    ? await window.electron.ipcRenderer.invoke('setList:load-items', playlistUuid, options)
+    : await window.electron.ipcRenderer.invoke('setList:load-items', playlistUuid)
+  if (options && (!Array.isArray(result?.scanData) || result.songListUUID !== playlistUuid)) {
+    throw new Error(t('tracks.analysisSourceUnavailable'))
+  }
   return Array.isArray(result?.scanData) ? result.scanData : []
 }
 
@@ -372,7 +380,7 @@ export const collectSetPlaylistMissingAnalysisFiles = async (
   const seen = new Set<string>()
   for (const uuid of uuids) {
     try {
-      const songs = await loadSetPlaylistSongs(uuid)
+      const songs = await loadSetPlaylistSongs(uuid, { requireComplete: true })
       files.push(
         ...collectMissingAnalysisFilesFromSongs(songs, requiresRuntimeAnalysis, seen, {
           includeSongStructure: true

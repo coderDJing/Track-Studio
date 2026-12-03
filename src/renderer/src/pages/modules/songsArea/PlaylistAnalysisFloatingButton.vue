@@ -14,10 +14,12 @@ const emit = defineEmits<{
 <template>
   <bubbleBoxTrigger
     tag="button"
+    wrapper-tag="span"
     class="playlist-analysis-floating-button"
     type="button"
     :disabled="pending"
-    :title="t('bottomInfo.analyzePending')"
+    :aria-busy="pending"
+    :title="t(pending ? 'tracks.analyzingPlaylist' : 'bottomInfo.analyzePending')"
     @click.stop="emit('analyze')"
   >
     <span class="playlist-analysis-floating-button__icon" aria-hidden="true">

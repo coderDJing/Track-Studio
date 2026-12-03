@@ -53,6 +53,7 @@ export const promptTrackAnalysisSelection = async (options: {
   filePaths: string[]
   songs?: Array<TrackReanalysisSongHint | null | undefined>
   purpose: TrackAnalysisDialogPurpose
+  shouldContinue?: () => boolean
 }) => {
   const files = Array.from(
     new Set(
@@ -85,7 +86,7 @@ export const promptTrackAnalysisSelection = async (options: {
     initialGridMode: normalizeAnalysisGridMode(runtime.setting.analysisGridMode),
     initialKeyDetectorMode: normalizeKeyDetectorMode(runtime.setting.keyDetectorMode)
   })
-  if (!result) return null
+  if (!result || options.shouldContinue?.() === false) return null
 
   await persistTrackAnalysisDialogSettings(
     options.purpose,

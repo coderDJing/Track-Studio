@@ -1,5 +1,14 @@
 import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
-import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
+import {
+  computed,
+  onMounted,
+  onScopeDispose,
+  onUnmounted,
+  ref,
+  shallowRef,
+  watch,
+  type Ref
+} from 'vue'
 import {
   collectMissingAnalysisFilesFromSongs,
   promptAndQueueManualKeyAnalysisBatch
@@ -30,22 +39,8 @@ type SongsAreaAnalysisState = {
   missingWaveformFilePaths: string[]
 }
 
-type QueueManualBatchResult = {
-  batchId?: string
-  queued?: number
-  canceled?: boolean
-  empty?: boolean
-  aborted?: boolean
-}
-
-type PromptOwnedManualBatch = {
-  songListUUID: string
-}
-
 type ManualBatchEndPayload = {
   batchId?: string
-  filePaths?: string[]
-  canceled?: boolean
 }
 
 type OpenSongListAnalysisPromptOptions = {
@@ -56,7 +51,7 @@ type OpenSongListAnalysisPromptOptions = {
 const normalizeFilePathKey = (filePath: string) =>
   normalizeFilePathForComparison(filePath, isCurrentRendererWindowsPathPlatform())
 
-const pendingPlaylistPrompts = new Set<string>()
+const pendingPlaylistPrompts = new Map<string, () => boolean>()
 let previousPlaylistPrompt: Promise<void> = Promise.resolve()
 
 export function usePlaylistAnalysisPrompt({
@@ -68,9 +63,23 @@ export function usePlaylistAnalysisPrompt({
   songsAreaState: SongsAreaAnalysisState
   isMixtapeListView: Ref<boolean>
 }) {
-  const manualAnalyzePending = ref(false)
   let disposed = false
-  const promptOwnedManualBatches = new Map<string, PromptOwnedManualBatch>()
+  const playlistRevision = ref(0)
+  watch(
+    () => songsAreaState.songListUUID,
+    () => playlistRevision.value++,
+    { flush: 'sync' }
+  )
+  onScopeDispose(() => {
+    disposed = true
+  })
+
+  const pendingPrompt = shallowRef<{ isCurrent: () => boolean; manual: boolean }>()
+  const analysisPromptPending = computed(() => pendingPrompt.value?.isCurrent() === true)
+  const manualAnalyzePending = computed(
+    () => analysisPromptPending.value && pendingPrompt.value?.manual === true
+  )
+  const promptOwnedManualBatches = new Map<string, string>()
   const missingAnalysisFiles = computed(() =>
     collectMissingAnalysisFilesFromSongs(
       songsAreaState.songInfoArr,
@@ -106,10 +115,7 @@ export function usePlaylistAnalysisPrompt({
     const pendingPathSet = new Set(
       pendingFiles.map((filePath) => normalizeFilePathKey(filePath)).filter(Boolean)
     )
-    return {
-      files: filePaths.filter((filePath) => !pendingPathSet.has(normalizeFilePathKey(filePath))),
-      pendingFiles
-    }
+    return filePaths.filter((filePath) => !pendingPathSet.has(normalizeFilePathKey(filePath)))
   }
 
   const shouldSkipAnalysisPrompt = (songListUUID: string) =>
@@ -139,21 +145,17 @@ export function usePlaylistAnalysisPrompt({
     ]
   }
 
-  const rememberManualBatch = (result: QueueManualBatchResult, songListUUID: string) => {
-    const batchId = String(result?.batchId || '').trim()
-    if (!batchId || !songListUUID) return
-    promptOwnedManualBatches.set(batchId, { songListUUID })
-  }
-
   const handleManualBatchEnd = (_event: unknown, payload?: ManualBatchEndPayload) => {
-    const batchId = String(payload?.batchId || '').trim()
+    const batchId = payload?.batchId
     if (!batchId) return
-    const owned = promptOwnedManualBatches.get(batchId)
-    if (!owned) return
+    const songListUUID = promptOwnedManualBatches.get(batchId)
+    if (!songListUUID) return
     promptOwnedManualBatches.delete(batchId)
-    if (songsAreaState.songListUUID !== owned.songListUUID) return
-    if (missingAnalysisFiles.value.length) markDismissedSongList(owned.songListUUID)
-    else clearDismissedSongList(owned.songListUUID)
+    if (songsAreaState.songListUUID !== songListUUID || missingAnalysisFiles.value.length) {
+      markDismissedSongList(songListUUID)
+    } else {
+      clearDismissedSongList(songListUUID)
+    }
   }
 
   const handleSongWaveformUpdated = (_event: unknown, payload?: { filePath?: string }) => {
@@ -171,7 +173,6 @@ export function usePlaylistAnalysisPrompt({
   })
 
   onUnmounted(() => {
-    disposed = true
     promptOwnedManualBatches.clear()
     window.electron.ipcRenderer.removeListener(
       'key-analysis:manual-batch-end',
@@ -180,15 +181,18 @@ export function usePlaylistAnalysisPrompt({
     window.electron.ipcRenderer.removeListener('song-waveform-updated', handleSongWaveformUpdated)
   })
 
-  const analysisPromptPending = ref(false)
-
-  const handleUserOpenedSongList = async (
-    songListUUID: string,
-    options?: OpenSongListAnalysisPromptOptions
-  ) => {
-    if (!songListUUID || pendingPlaylistPrompts.has(songListUUID)) return
-    pendingPlaylistPrompts.add(songListUUID)
-    analysisPromptPending.value = true
+  const runAnalysisPrompt = async (songListUUID: string, manual: boolean, force: boolean) => {
+    if (shouldSkipAnalysisPrompt(songListUUID)) return
+    const revision = playlistRevision.value
+    const isCurrent = () =>
+      !disposed &&
+      playlistRevision.value === revision &&
+      songsAreaState.songListUUID === songListUUID &&
+      !shouldSkipAnalysisPrompt(songListUUID)
+    if (!isCurrent() || pendingPlaylistPrompts.get(songListUUID)?.()) return
+    pendingPlaylistPrompts.set(songListUUID, isCurrent)
+    const request = { isCurrent, manual }
+    pendingPrompt.value = request
     const previous = previousPlaylistPrompt
     let releasePrompt!: () => void
     previousPlaylistPrompt = new Promise<void>((resolve) => {
@@ -196,102 +200,81 @@ export function usePlaylistAnalysisPrompt({
     })
     try {
       await previous
+      if (!isCurrent()) return
       await waitForImportSummaries(songListUUID)
-      if (disposed || songsAreaState.songListUUID !== songListUUID) return
-      if (shouldSkipAnalysisPrompt(songListUUID)) return
+      if (!isCurrent()) return
 
       const missingFilesForEvaluation = missingAnalysisFiles.value
       if (!missingFilesForEvaluation.length) {
         clearDismissedSongList(songListUUID)
         return
       }
-      const promptMissingResult = await filterManualBatchPendingFiles(missingFilesForEvaluation)
-      if (disposed || songsAreaState.songListUUID !== songListUUID) return
-      const missingFilesToPrompt = promptMissingResult.files
+      if (!force && isDismissedSongList(songListUUID)) return
+
+      const availableFiles = await filterManualBatchPendingFiles(missingFilesForEvaluation)
+      if (!isCurrent()) return
+      const currentMissing = new Set(missingAnalysisFiles.value.map(normalizeFilePathKey))
+      const missingFilesToPrompt = availableFiles.filter((filePath) =>
+        currentMissing.has(normalizeFilePathKey(filePath))
+      )
       if (!missingFilesToPrompt.length) {
-        return
-      }
-      if (options?.forceAnalysisPrompt) {
-        clearDismissedSongList(songListUUID)
-      } else if (isDismissedSongList(songListUUID)) {
+        if (currentMissing.size) markDismissedSongList(songListUUID)
+        else clearDismissedSongList(songListUUID)
         return
       }
 
-      const result = (await promptAndQueueManualKeyAnalysisBatch(
+      const result = await promptAndQueueManualKeyAnalysisBatch(
         missingFilesToPrompt,
         'tracks.analyzingPlaylist',
         {
           songs: songsAreaState.songInfoArr,
           missingWaveformFilePaths: songsAreaState.missingWaveformFilePaths,
-          shouldContinue: () => songsAreaState.songListUUID === songListUUID,
-          filterQueueFiles: async (files) => (await filterManualBatchPendingFiles(files)).files
+          getCurrentRows: () => songsAreaState,
+          shouldContinue: isCurrent,
+          filterQueueFiles: filterManualBatchPendingFiles
         }
-      )) as QueueManualBatchResult
+      )
 
-      if (result?.canceled) {
-        const stillMissingFiles = missingAnalysisFiles.value
-        if (stillMissingFiles.length) markDismissedSongList(songListUUID)
-        return
-      }
-      if (result?.aborted || result?.empty || !result?.batchId) {
+      if (result.batchId && !disposed) promptOwnedManualBatches.set(result.batchId, songListUUID)
+      if (!isCurrent()) return
+      if (!result.batchId) {
+        if (missingAnalysisFiles.value.length) markDismissedSongList(songListUUID)
         return
       }
 
       clearDismissedSongList(songListUUID)
-      rememberManualBatch(result, songListUUID)
+    } catch (error) {
+      if (isCurrent() && missingAnalysisFiles.value.length) markDismissedSongList(songListUUID)
+      console.error('queue playlist analysis failed', error)
     } finally {
-      analysisPromptPending.value = false
-      pendingPlaylistPrompts.delete(songListUUID)
+      if (pendingPrompt.value === request) pendingPrompt.value = undefined
+      if (pendingPlaylistPrompts.get(songListUUID) === isCurrent) {
+        pendingPlaylistPrompts.delete(songListUUID)
+      }
       releasePrompt()
     }
   }
 
-  const playlistAnalysisActionVisible = computed(
-    () =>
-      !manualAnalyzePending.value &&
-      !shouldSkipAnalysisPrompt(songsAreaState.songListUUID) &&
-      isDismissedSongList(songsAreaState.songListUUID) &&
-      missingAnalysisFiles.value.length > 0
-  )
+  const playlistAnalysisActionVisible = computed(() => {
+    if (shouldSkipAnalysisPrompt(songsAreaState.songListUUID)) return false
+    if (!isDismissedSongList(songsAreaState.songListUUID)) return false
+    if (manualAnalyzePending.value) return true
+    const pendingPaths = new Set(
+      runtime.manualKeyAnalysisPendingFilePaths.map(normalizeFilePathKey)
+    )
+    return missingAnalysisFiles.value.some(
+      (filePath) => !pendingPaths.has(normalizeFilePathKey(filePath))
+    )
+  })
+
+  const handleUserOpenedSongList = (
+    songListUUID: string,
+    options?: OpenSongListAnalysisPromptOptions
+  ) => runAnalysisPrompt(songListUUID, false, options?.forceAnalysisPrompt === true)
 
   const analyzeDismissedPlaylist = async () => {
-    const songListUUID = songsAreaState.songListUUID
-    const missingFiles = missingAnalysisFiles.value
-    if (
-      manualAnalyzePending.value ||
-      shouldSkipAnalysisPrompt(songListUUID) ||
-      !isDismissedSongList(songListUUID) ||
-      !missingFiles.length
-    ) {
-      return
-    }
-
-    manualAnalyzePending.value = true
-    clearDismissedSongList(songListUUID)
-    try {
-      const pendingResult = await filterManualBatchPendingFiles(missingFiles)
-      if (!pendingResult.files.length) return
-      const result = (await promptAndQueueManualKeyAnalysisBatch(
-        pendingResult.files,
-        'tracks.analyzingPlaylist',
-        {
-          songs: songsAreaState.songInfoArr,
-          missingWaveformFilePaths: songsAreaState.missingWaveformFilePaths,
-          shouldContinue: () => songsAreaState.songListUUID === songListUUID,
-          filterQueueFiles: async (files) => (await filterManualBatchPendingFiles(files)).files
-        }
-      )) as QueueManualBatchResult
-      if (result.canceled || result.empty || result.aborted || !result.batchId) {
-        markDismissedSongList(songListUUID)
-        return
-      }
-      rememberManualBatch(result, songListUUID)
-    } catch (error) {
-      markDismissedSongList(songListUUID)
-      console.error('queue playlist analysis failed', error)
-    } finally {
-      manualAnalyzePending.value = false
-    }
+    if (!playlistAnalysisActionVisible.value) return
+    await runAnalysisPrompt(songsAreaState.songListUUID, true, true)
   }
 
   return {

@@ -143,6 +143,8 @@
     "analysisBatchFailedHint": "These tracks will be retried by later analysis. If failures repeat, see log.txt for details.",
     "analysisBatchFailedDetail": "First reason: {error}",
     "noMissingAnalysisTracks": "No tracks need analysis",
+    "analysisSourceUnavailable": "Couldn't read a playlist for analysis. Refresh the library and try again.",
+    "analysisQueueFailed": "Couldn't start track analysis. Try again.",
     "clearTrackCache": "Re-analyze track",
     "prioritizeAnalysis": "Prioritize Analysis",
     "prioritizeAnalysisDone": "Moved {count} pending tracks to the front of the analysis queue.",

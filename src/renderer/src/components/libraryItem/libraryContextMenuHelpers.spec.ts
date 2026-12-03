@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildLibraryContextMenuArr,
-  canRevealLibraryRootInExplorer
+  canRevealLibraryRootInExplorer,
+  collectSetPlaylistMissingAnalysisFiles
 } from './libraryContextMenuHelpers'
 import type { IDir } from 'src/types/globals'
 
@@ -11,6 +12,21 @@ const makeNode = (type: IDir['type'], dirName = 'someFolder'): IDir => ({
   uuid: 'node-uuid',
   type,
   dirName
+})
+
+describe('SET analysis scan', () => {
+  it('surfaces a read failure instead of reporting that there is no work', async () => {
+    const invoke = vi.fn().mockRejectedValue(new Error('database unavailable'))
+    vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+    try {
+      await expect(collectSetPlaylistMissingAnalysisFiles(['set'], true)).rejects.toThrow(
+        'database unavailable'
+      )
+      expect(invoke).toHaveBeenCalledWith('setList:load-items', 'set', { requireComplete: true })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 const menuNames = (menuArr: ReturnType<typeof buildLibraryContextMenuArr>): string[] =>

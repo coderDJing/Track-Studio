@@ -3,6 +3,7 @@ import { isNeteaseVirtualUuid } from '@shared/netease'
 import confirm from '@renderer/components/confirmDialog'
 import {
   collectMissingAnalysisFilesFromSongs,
+  type AnalysisCandidate,
   type MissingAnalysisOptions
 } from './manualKeyAnalysisCompleteness'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -13,6 +14,7 @@ import {
 } from '@shared/analysisBpmRange'
 import type { AnalysisGridMode } from '@shared/analysisGridMode'
 import { t } from '@renderer/utils/translate'
+import type { TrackReanalysisSongHint } from '@shared/trackReanalysisSelection'
 
 export {
   collectFilesNeedingSelectedAnalysis,
@@ -24,17 +26,8 @@ export {
 } from './manualKeyAnalysisCompleteness'
 
 type ScanSongListResult = {
-  scanData?: Array<{
-    filePath?: string
-    key?: unknown
-    bpm?: unknown
-    firstBeatMs?: unknown
-    beatGridMap?: unknown
-    beatGridStatus?: unknown
-    energyScore?: unknown
-    energyAlgorithmVersion?: unknown
-    songStructure?: unknown
-  }>
+  songListUUID?: string
+  scanData?: AnalysisCandidate[]
   missingWaveformFilePaths?: string[]
 }
 
@@ -51,16 +44,19 @@ export const scanSongListsForMissingAnalysisFiles = async (
   const files: string[] = []
   const seen = new Set<string>()
   for (const uuid of uuids) {
-    // 网易云歌单没有磁盘目录，scanSongList 会扫到一个不存在的路径。
-    if (isNeteaseVirtualUuid(uuid)) continue
-    const dirPath = libraryUtils.findDirPathByUuid(uuid)
     try {
+      // 网易云歌单没有磁盘目录。
+      if (isNeteaseVirtualUuid(uuid)) continue
+      const dirPath = libraryUtils.findDirPathByUuid(uuid)
+      if (!dirPath) throw new Error(t('tracks.analysisSourceUnavailable'))
       const scan = (await window.electron.ipcRenderer.invoke(
         'scanSongList',
         dirPath,
         uuid
       )) as ScanSongListResult | null
-      if (!Array.isArray(scan?.scanData)) continue
+      if (!Array.isArray(scan?.scanData) || scan.songListUUID !== uuid) {
+        throw new Error(t('tracks.analysisSourceUnavailable'))
+      }
       files.push(
         ...collectMissingAnalysisFilesFromSongs(scan.scanData, requiresRuntimeAnalysis, seen, {
           ...missingAnalysisOptions,
@@ -74,6 +70,12 @@ export const scanSongListsForMissingAnalysisFiles = async (
     }
   }
   return files
+}
+
+type ManualKeyAnalysisQueueResult = {
+  batchId: string
+  queued: number
+  blocked?: boolean
 }
 
 export const queueManualKeyAnalysisBatch = async (
@@ -91,7 +93,7 @@ export const queueManualKeyAnalysisBatch = async (
       structure?: boolean
     }
   }
-) =>
+): Promise<ManualKeyAnalysisQueueResult> =>
   await window.electron.ipcRenderer.invoke('key-analysis:queue-manual-batch', {
     analysisAuthority: 'frkb',
     filePaths,
@@ -102,64 +104,69 @@ export const queueManualKeyAnalysisBatch = async (
     analysisTargets: options?.analysisTargets
   })
 
-export const promptAndQueueManualKeyAnalysisBatch = async (
+type AnalysisRows = {
+  songInfoArr: Array<TrackReanalysisSongHint | null | undefined>
+  missingWaveformFilePaths: readonly string[]
+}
+
+type PromptManualAnalysisOptions = {
+  songs?: AnalysisRows['songInfoArr']
+  missingWaveformFilePaths?: readonly string[]
+  getCurrentRows?: () => AnalysisRows
+  shouldContinue?: () => boolean
+  filterQueueFiles?: (files: string[]) => Promise<string[]> | string[]
+}
+
+const abortedBatch = { batchId: '', queued: 0, canceled: false, aborted: true }
+const emptyBatch = { batchId: '', queued: 0, canceled: false, empty: true }
+
+const selectAndQueueManualKeyAnalysis = async (
   filePaths: string[],
   titleKey: string,
-  options?: {
-    songs?: Array<
-      | {
-          filePath?: unknown
-          beatGridStatus?: unknown
-          beatGridMap?: unknown
-          key?: unknown
-          energyScore?: unknown
-          songStructure?: unknown
-          fileMissing?: boolean
-        }
-      | null
-      | undefined
-    >
-    missingWaveformFilePaths?: readonly string[]
-    shouldContinue?: () => boolean
-    filterQueueFiles?: (files: string[]) => Promise<string[]> | string[]
-  }
+  options: PromptManualAnalysisOptions
 ) => {
+  const shouldContinue = options.shouldContinue ?? (() => true)
+  if (!shouldContinue()) return abortedBatch
   const { promptTrackAnalysisSelection, filterFilesForSelectedMissingAnalysis } =
     await import('@renderer/utils/trackReanalysis')
+  if (!shouldContinue()) return abortedBatch
   const prompted = await promptTrackAnalysisSelection({
     filePaths,
-    songs: options?.songs,
-    purpose: 'missing'
+    songs: options.songs,
+    purpose: 'missing',
+    shouldContinue
   })
+  if (!shouldContinue()) return abortedBatch
   if (!prompted) {
     return { batchId: '', queued: 0, canceled: true }
   }
-  if (options?.shouldContinue && !options.shouldContinue()) {
-    return { batchId: '', queued: 0, canceled: false, aborted: true }
+  const keepMissing = (paths: string[]) => {
+    const current = options.getCurrentRows?.()
+    if (current && !current.songInfoArr.length) return []
+    return filterFilesForSelectedMissingAnalysis(
+      paths,
+      prompted.selection,
+      current?.songInfoArr ?? options.songs,
+      current?.missingWaveformFilePaths ?? options.missingWaveformFilePaths
+    )
   }
-  const files = filterFilesForSelectedMissingAnalysis(
-    prompted.files,
-    prompted.selection,
-    options?.songs,
-    options?.missingWaveformFilePaths
-  )
+  const files = keepMissing(prompted.files)
   if (!files.length) {
     await confirm({
       title: t('dialog.hint'),
       content: [t('tracks.noMissingAnalysisTracks')],
       confirmShow: false
     })
-    return { batchId: '', queued: 0, canceled: false, empty: true }
+    return emptyBatch
   }
-  const filteredFiles = options?.filterQueueFiles ? await options.filterQueueFiles(files) : files
+  const filteredFiles = options.filterQueueFiles ? await options.filterQueueFiles(files) : files
+  if (!shouldContinue()) return abortedBatch
   const { ensureNeteaseLocalFilePaths } = await import('@renderer/utils/neteaseLocalFiles')
-  const queueFiles = await ensureNeteaseLocalFilePaths(filteredFiles)
-  if (!queueFiles.length) {
-    return { batchId: '', queued: 0, canceled: false, empty: true }
-  }
-  if (options?.shouldContinue && !options.shouldContinue()) {
-    return { batchId: '', queued: 0, canceled: false, aborted: true }
-  }
+  if (!shouldContinue()) return abortedBatch
+  const localFiles = await ensureNeteaseLocalFilePaths(keepMissing(filteredFiles))
+  if (!shouldContinue()) return abortedBatch
+  const queueFiles = options.getCurrentRows ? keepMissing(localFiles) : localFiles
+  if (!queueFiles.length) return emptyBatch
   const rangeId = prompted.selection.beatGrid
     ? normalizeAnalysisBpmRangeId(prompted.analysisBpmRangeId)
     : normalizeAnalysisBpmRangeId(useRuntimeStore().setting.analysisBpmRange)
@@ -178,6 +185,27 @@ export const promptAndQueueManualKeyAnalysisBatch = async (
     ...queued,
     selection: prompted.selection
   }
+}
+
+export const promptAndQueueManualKeyAnalysisBatch = async (
+  filePaths: string[],
+  titleKey: string,
+  options: PromptManualAnalysisOptions = {}
+) => {
+  try {
+    const result = await selectAndQueueManualKeyAnalysis(filePaths, titleKey, options)
+    if (!('blocked' in result) || !result.blocked) return result
+  } catch (error) {
+    console.error('queue manual track analysis failed', error)
+  }
+  if (!options.shouldContinue || options.shouldContinue()) {
+    await confirm({
+      title: t('common.error'),
+      content: [t('tracks.analysisQueueFailed')],
+      confirmShow: false
+    })
+  }
+  return { batchId: '', queued: 0, blocked: true }
 }
 
 export const promptAnalysisBpmRangeForManualBatch = async (count: number) => {

@@ -143,6 +143,8 @@
     "analysisBatchFailedHint": "这些曲目会在后续分析中重新尝试；若反复失败，详情见 log.txt。",
     "analysisBatchFailedDetail": "首个原因：{error}",
     "noMissingAnalysisTracks": "没有需要分析的歌曲",
+    "analysisSourceUnavailable": "无法读取待分析的歌单。请刷新曲库后重试。",
+    "analysisQueueFailed": "无法启动曲目分析，请重试。",
     "clearTrackCache": "重新分析曲目",
     "prioritizeAnalysis": "优先分析",
     "prioritizeAnalysisDone": "已将 {count} 首待分析曲目移到队列前面。",

@@ -186,15 +186,18 @@ const startAnimTimer = (
   // 每 200ms 更新一次，每次增加一小步
   const intervalMs = 200
   const totalSteps = Math.ceil(phaseDurationMs / intervalMs)
-  const remaining = entry.percent - entry.displayPercent
-  const step = remaining / totalSteps
+  const startPercent = entry.displayPercent
+  const remaining = entry.percent - startPercent
+  let elapsedSteps = 0
 
   const timer = setInterval(() => {
-    entry.displayPercent = Math.min(entry.percent, entry.displayPercent + step)
+    elapsedSteps++
+    entry.displayPercent =
+      elapsedSteps >= totalSteps
+        ? entry.percent
+        : startPercent + remaining * (elapsedSteps / totalSteps)
     touchProgress()
-    if (entry.displayPercent >= entry.percent) {
-      stopAnimTimer(filePath)
-    }
+    if (elapsedSteps >= totalSteps) stopAnimTimer(filePath)
   }, intervalMs)
   animTimers.set(filePath, timer)
 }

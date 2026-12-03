@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import type { ISongInfo } from '../../../../../../types/globals'
 import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
@@ -71,7 +71,29 @@ describe('visible song analysis completeness', () => {
   )
 })
 
-describe('dynamic grid analysis progress', () => {
+describe('analysis progress', () => {
+  it('stops the phase timer on the final animation step', () => {
+    vi.useFakeTimers()
+    const filePath = 'D:/music/estimated-progress.wav'
+    try {
+      applyAnalysisStageUpdate({
+        filePath,
+        stage: 'decode-done',
+        needsKey: true
+      })
+      applyAnalysisStageUpdate({
+        filePath,
+        stage: 'analyze-start',
+        needsKey: true
+      })
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(8000)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      applyAnalysisStageUpdate({ filePath, stage: 'job-done' })
+      vi.useRealTimers()
+    }
+  })
   it('advances with real scan/refine window counts on the same track', () => {
     const filePath = 'D:\\music\\dynamic-windows.wav'
     const progress = useKeyAnalysisProgress({ visibleSongsWithIndex: ref([]) })
