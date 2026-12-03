@@ -19,6 +19,7 @@ import {
 } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import { WebAudioPlayer } from './webAudioPlayer'
+import { useBrowserOutputPreference } from './browserPlayerOutputPreference'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import logoAsset from '@renderer/assets/logo.png?asset'
 import playerControls from '../../../components/playerControls.vue'
@@ -84,8 +85,7 @@ const titleAudioVisualizerSource: TitleAudioVisualizerSource = {
 
 // 预加载
 const audioPlayer = shallowRef<WebAudioPlayer | null>(null)
-const AUDIO_FOLLOW_SYSTEM_ID = ''
-let pendingAudioOutputDeviceId = runtime.setting.audioOutputDeviceId || AUDIO_FOLLOW_SYSTEM_ID
+useBrowserOutputPreference(() => runtime.setting.audioOutputDeviceId, audioPlayer)
 const waveformShow = ref(false)
 const analyzedWaveformAvailable = computed(() => waveformShow.value)
 const waveformContainerWidth = ref(0)
@@ -218,7 +218,6 @@ const initAudioPlayer = () => {
     isIgnorablePlayerInterruptionError,
     handleSongLoadError
   })
-  void applyAudioOutputDevice(pendingAudioOutputDeviceId)
 }
 
 const isIgnorablePlayerInterruptionError = (error: unknown) => {
@@ -475,30 +474,6 @@ const togglePlaybackRange = async () => {
   await setSetting()
 }
 
-const applyAudioOutputDevice = async (deviceId: string) => {
-  pendingAudioOutputDeviceId = deviceId
-  const playerInstance = audioPlayer.value
-  if (!playerInstance) {
-    return
-  }
-  try {
-    await playerInstance.setOutputDevice(deviceId)
-  } catch (error) {
-    if (deviceId !== AUDIO_FOLLOW_SYSTEM_ID) {
-      pendingAudioOutputDeviceId = AUDIO_FOLLOW_SYSTEM_ID
-      if (runtime.setting.audioOutputDeviceId !== AUDIO_FOLLOW_SYSTEM_ID) {
-        runtime.setting.audioOutputDeviceId = AUDIO_FOLLOW_SYSTEM_ID
-        await setSetting()
-      }
-      try {
-        await playerInstance.setOutputDevice(AUDIO_FOLLOW_SYSTEM_ID)
-      } catch (_) {
-        // 回退默认输出失败时无需额外处理
-      }
-    }
-  }
-}
-
 // 热键
 const hotkeyActions = {
   play: handleUserPlay,
@@ -649,15 +624,6 @@ const handleGlobalPlayerShortcut = createMainPlayerGlobalShortcutHandler({
   previousSong: handleUserPreviousSong,
   seekPercent: (percent) => keyboardPercentSeek.request(percent, { immediate: true })
 })
-
-watch(
-  () => runtime.setting.audioOutputDeviceId,
-  (newValue) => {
-    const nextId = newValue || AUDIO_FOLLOW_SYSTEM_ID
-    void applyAudioOutputDevice(nextId)
-  },
-  { immediate: true }
-)
 
 // 初始化与销毁
 

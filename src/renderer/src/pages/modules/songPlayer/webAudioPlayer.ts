@@ -14,17 +14,19 @@ import {
   toPreviewUrl
 } from './webAudioPlayer.shared'
 import type {
+  AudioContextWithExtensions,
   AudioElementWithExtensions,
   PcmLoadPayload,
   WebAudioPlayerEvents
 } from './webAudioPlayer.shared'
 import { createBrowserPlayerMetadataPreloadPool } from './browserPlayerMetadataPreload'
 import { createBrowserPlayerHtmlSeekController } from './browserPlayerHtmlSeekController'
+import { createAudioContext, unregisterAudioContext } from './browserPlayerAudioContext'
+import { createAudioPlaybackGate, createAudioSinkRouter } from '@renderer/utils/audioSinkRouting'
 import {
-  createAudioContext,
-  unregisterAudioContext,
-  applyOutputDeviceToContext
-} from './browserPlayerAudioContext'
+  reportBrowserOutputResult,
+  showBrowserOutputBlocked
+} from './browserPlayerOutputPreference'
 
 const ACTIVE_LOAD_METADATA_PRELOAD_DEFER_MS = 2500
 const MANUAL_SEEK_METADATA_PRELOAD_DEFER_MS = 6000
@@ -54,7 +56,6 @@ export class WebAudioPlayer {
   private pendingSeekManual = false
   private pendingPlay = false
   private metadataReady = false
-  private currentOutputDeviceId: string = ''
   private activeFilePath: string | null = null
   private activeSrc = ''
   private suppressPauseEvent = false
@@ -89,6 +90,19 @@ export class WebAudioPlayer {
   private pcmStartTime = 0
   private pcmDuration = 0
   private pcmSuppressEnded = false
+
+  private output = createAudioSinkRouter(
+    () =>
+      this.mode === 'pcm'
+        ? (this.pcmContext as AudioContextWithExtensions | null)
+        : ((this.htmlAnalysisContext as AudioContextWithExtensions | null) ?? this.audioElement),
+    reportBrowserOutputResult
+  )
+  private playbackRoute = createAudioPlaybackGate(this.output, () => {
+    if (this.mode === 'pcm' && this.isPlayingFlag && !this.pcmSourceNode) this.emitPauseEvent()
+    showBrowserOutputBlocked()
+  })
+
   on<K extends keyof WebAudioPlayerEvents>(
     event: K,
     handler: (payload: WebAudioPlayerEvents[K]) => void
@@ -186,6 +200,8 @@ export class WebAudioPlayer {
     audio.autoplay = false
     audio.muted = false
     audio.volume = this.volume
+    this.ensureHtmlAnalysis(audio)
+    void this.output.sync()?.catch(() => {})
     if (sourceChanged) {
       try {
         audio.load()
@@ -193,7 +209,6 @@ export class WebAudioPlayer {
         this.emit('error', error)
       }
     }
-    this.ensureHtmlAnalysis(audio)
     if (audio.readyState >= 1) {
       this.handleMetadataReady()
     }
@@ -223,6 +238,7 @@ export class WebAudioPlayer {
       this.emit('error', new Error('AudioContext unavailable'))
       return false
     }
+    void this.output.sync()?.catch(() => {})
     const frameCount =
       totalFrames > 0 ? Math.min(totalFrames, Math.floor(pcmData.length / channels)) : 0
     const safeFrames = frameCount || Math.floor(pcmData.length / channels)
@@ -273,6 +289,7 @@ export class WebAudioPlayer {
     this.startPlayback()
   }
   pause(): void {
+    this.playbackRoute.cancel()
     this.pendingPlay = false
     this.pendingSeekedCleanup?.()
     this.pendingSeekedCleanup = null
@@ -295,6 +312,7 @@ export class WebAudioPlayer {
   }
 
   private stopInternal(resetTime = false): void {
+    this.playbackRoute.cancel()
     if (this.mode === 'pcm') {
       this.stopPcmInternal(resetTime)
       return
@@ -516,35 +534,12 @@ export class WebAudioPlayer {
   }
 
   async setOutputDevice(deviceId: string): Promise<void> {
-    const normalized = deviceId || ''
-    if (normalized === this.currentOutputDeviceId) {
-      return
-    }
-    this.currentOutputDeviceId = normalized
-    if (this.mode === 'pcm' || this.mode === 'html') {
-      const context = this.mode === 'pcm' ? this.pcmContext : this.htmlAnalysisContext
-      if (!context) {
-        return
-      }
-      await applyOutputDeviceToContext(context, normalized)
-      return
-    }
-    const audio = this.audioElement
-    if (!audio) {
-      return
-    }
-    const setSinkId = audio.setSinkId
-    if (typeof setSinkId !== 'function') {
-      throw new Error('setSinkIdUnsupported')
-    }
-    try {
-      await setSinkId.call(audio, normalized)
-    } catch (error) {
-      if (normalized) {
-        this.currentOutputDeviceId = ''
-      }
-      throw error
-    }
+    this.output.select(deviceId)
+    await this.output.sync()
+  }
+
+  async retryOutputDevice(): Promise<void> {
+    await this.output.reconnect()
   }
 
   private createAudioElement(): AudioElementWithExtensions {
@@ -718,6 +713,8 @@ export class WebAudioPlayer {
       return
     }
     if (audio !== this.audioElement) return
+    this.resumeHtmlAnalysisContext()
+    if (this.playbackRoute.wait(() => this.startHtmlPlay(audio))) return
     const playPromise = audio.play()
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch((error: unknown) => {
@@ -868,9 +865,6 @@ export class WebAudioPlayer {
       this.htmlOutputGainNode = outputGain
       this.setVisualizerAnalyserNode(analyser)
       audio.volume = 1
-      if (this.currentOutputDeviceId) {
-        void applyOutputDeviceToContext(context, this.currentOutputDeviceId).catch(() => {})
-      }
     } catch {
       try {
         void context.close()
@@ -944,10 +938,6 @@ export class WebAudioPlayer {
     this.pcmGainNode.connect(context.destination)
     this.setVisualizerAnalyserNode(this.pcmAnalyserNode)
 
-    if (this.currentOutputDeviceId) {
-      void applyOutputDeviceToContext(context, this.currentOutputDeviceId).catch(() => {})
-    }
-
     return context
   }
 
@@ -999,6 +989,8 @@ export class WebAudioPlayer {
       this.emit('error', new Error('AudioContext unavailable'))
       return
     }
+    if (context.state === 'suspended') void context.resume().catch(() => {})
+    if (this.playbackRoute.wait(() => this.startPcmPlayback())) return
 
     if (this.pendingSeekTime !== null) {
       this.pcmOffset = this.pendingSeekTime
@@ -1030,10 +1022,6 @@ export class WebAudioPlayer {
     } catch (error: unknown) {
       this.emit('error', error)
       return
-    }
-
-    if (context.state === 'suspended') {
-      void context.resume().catch(() => {})
     }
 
     this.emitPlayEvent()

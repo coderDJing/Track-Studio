@@ -1,149 +1,104 @@
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { t } from '@renderer/utils/translate'
-import { AUDIO_OUTPUT_FOLLOW_SYSTEM_ID } from '@renderer/components/settingDialogRuntimeDefaults'
-import type {
-  AudioOutputOption,
-  SettingDialogOption,
-  SettingDialogRuntimeStore,
-  SettingPersist
-} from './context'
+import { browserOutputError } from '@renderer/pages/modules/songPlayer/browserPlayerOutputPreference'
+import type { AudioOutputOption, SettingDialogOption, SettingDialogRuntimeStore } from './context'
+import { useRecentSettings } from './useRecentSettings'
 
-const getErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error || '')
+type OutputOption = SettingDialogOption & { disabled?: boolean }
 
-export const useAudioOutputDevices = (
-  runtime: {
-    setting: Pick<SettingDialogRuntimeStore['setting'], 'language' | 'audioOutputDeviceId'>
-  },
-  persist: SettingPersist
-) => {
+export const useAudioOutputDevices = (runtime: {
+  setting: Pick<SettingDialogRuntimeStore['setting'], 'audioOutputDeviceId'>
+}) => {
+  const { rememberRecentSetting } = useRecentSettings()
   const devices = ref<AudioOutputOption[]>([])
   const isEnumerating = ref(false)
-  const error = ref<string | null>(null)
-  const supported = computed(
-    () =>
-      typeof navigator !== 'undefined' &&
-      !!navigator.mediaDevices &&
-      typeof navigator.mediaDevices.enumerateDevices === 'function'
+  const enumerated = ref(false)
+  const refreshFailure = ref<string | null>(null)
+  const mediaDevices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices
+  const supported = typeof mediaDevices?.enumerateDevices === 'function'
+  let refreshRevision = 0
+  const selected = computed(() => {
+    const preference = runtime.setting.audioOutputDeviceId
+    return preference === 'default' ? '' : preference || ''
+  })
+  const missingSelection = computed(
+    () => !!selected.value && !devices.value.some((device) => device.deviceId === selected.value)
   )
 
-  let refreshRevision = 0
-  let cleanupDeviceListener: (() => void) | null = null
-
-  const options = computed<SettingDialogOption[]>(() => {
-    const unknownText = t('player.audioOutputDeviceUnknown')
-    return [
-      { label: t('player.audioOutputFollowSystem'), value: AUDIO_OUTPUT_FOLLOW_SYSTEM_ID },
+  const options = computed<OutputOption[]>(() => {
+    const list: OutputOption[] = [
+      { label: t('player.audioOutputFollowSystem'), value: '' },
       ...devices.value.map((device, index) => ({
-        label: device.label || `${unknownText} ${index + 1}`,
+        label: device.label || t('player.audioOutputDeviceUnknown') + ' ' + (index + 1),
         value: device.deviceId
       }))
     ]
+    if (missingSelection.value) {
+      const label =
+        enumerated.value && !refreshFailure.value
+          ? t('player.audioOutputUnavailableOption')
+          : t('player.audioOutputSavedDevice')
+      list.push({ label, value: selected.value, disabled: true })
+    }
+    return list
+  })
+
+  const error = computed(() => {
+    if (!supported) return t('player.audioOutputNotSupported')
+    if (refreshFailure.value !== null) {
+      return t('player.audioOutputRefreshFailed', { reason: refreshFailure.value })
+    }
+    if (enumerated.value && !isEnumerating.value && missingSelection.value) {
+      return t('player.audioOutputDeviceUnavailable')
+    }
+    if (browserOutputError.value?.deviceId === selected.value)
+      return t('player.audioOutputRouteFailed')
+    return null
   })
 
   const refresh = async () => {
+    if (!supported || !mediaDevices) return
     const revision = ++refreshRevision
-    error.value = null
-    if (!supported.value || !navigator.mediaDevices) {
-      devices.value = []
-      error.value = t('player.audioOutputNotSupported')
-      if (runtime.setting.audioOutputDeviceId) {
-        runtime.setting.audioOutputDeviceId = AUDIO_OUTPUT_FOLLOW_SYSTEM_ID
-        await persist('audioOutputDeviceId')
-      }
-      return
-    }
-
     isEnumerating.value = true
+    refreshFailure.value = null
     try {
-      const allDevices = await navigator.mediaDevices.enumerateDevices()
+      const allDevices = await mediaDevices.enumerateDevices()
       if (revision !== refreshRevision) return
-      const outputs = allDevices.filter(
-        (device) =>
-          device.kind === 'audiooutput' && device.deviceId && device.deviceId !== 'default'
-      )
-      devices.value = outputs.map((device) => ({
-        deviceId: device.deviceId,
-        label: device.label
-      }))
-
-      const current = runtime.setting.audioOutputDeviceId || AUDIO_OUTPUT_FOLLOW_SYSTEM_ID
-      if (current && !devices.value.some((device) => device.deviceId === current)) {
-        error.value = t('player.audioOutputDeviceUnavailable')
-        runtime.setting.audioOutputDeviceId = AUDIO_OUTPUT_FOLLOW_SYSTEM_ID
-        await persist('audioOutputDeviceId')
+      const outputs = new Map<string, string>()
+      for (const { kind, deviceId, label } of allDevices) {
+        if (kind !== 'audiooutput' || !deviceId || deviceId === 'default') continue
+        outputs.set(deviceId, label || outputs.get(deviceId) || '')
       }
-    } catch (refreshError) {
+      devices.value = [...outputs].map(([deviceId, label]) => ({ deviceId, label }))
+      enumerated.value = true
+    } catch (cause) {
       if (revision !== refreshRevision) return
-      error.value = t('player.audioOutputRefreshFailed', {
-        reason: getErrorMessage(refreshError)
-      })
+      refreshFailure.value = cause instanceof Error ? cause.message : String(cause || '')
     } finally {
       if (revision === refreshRevision) isEnumerating.value = false
     }
   }
 
-  const handleChange = async () => {
-    error.value = null
-    runtime.setting.audioOutputDeviceId =
-      runtime.setting.audioOutputDeviceId || AUDIO_OUTPUT_FOLLOW_SYSTEM_ID
-    await persist('audioOutputDeviceId')
+  const handleChange = (value: unknown) => {
+    if (typeof value !== 'string' || value === selected.value) return
+    if (value && !devices.value.some((device) => device.deviceId === value)) return
+    runtime.setting.audioOutputDeviceId = value
+    rememberRecentSetting('audioOutputDeviceId')
   }
 
+  const handleDeviceChange = () => void refresh()
   onMounted(() => {
-    if (!supported.value || !navigator.mediaDevices) {
-      devices.value = []
-      error.value = t('player.audioOutputNotSupported')
-      if (runtime.setting.audioOutputDeviceId) {
-        runtime.setting.audioOutputDeviceId = AUDIO_OUTPUT_FOLLOW_SYSTEM_ID
-        void persist('audioOutputDeviceId')
-      }
-      return
-    }
-
-    const handleDeviceChange = () => {
-      void refresh()
-    }
-
-    if (typeof navigator.mediaDevices.addEventListener === 'function') {
-      navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange)
-      cleanupDeviceListener = () => {
-        navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange)
-      }
-    } else {
-      const previousHandler = navigator.mediaDevices.ondevicechange
-      navigator.mediaDevices.ondevicechange = handleDeviceChange
-      cleanupDeviceListener = () => {
-        if (navigator.mediaDevices.ondevicechange === handleDeviceChange) {
-          navigator.mediaDevices.ondevicechange = previousHandler || null
-        } else if (!navigator.mediaDevices.ondevicechange && previousHandler) {
-          navigator.mediaDevices.ondevicechange = previousHandler
-        }
-      }
-    }
-
+    mediaDevices?.addEventListener?.('devicechange', handleDeviceChange)
     void refresh()
   })
-
   onUnmounted(() => {
     refreshRevision++
-    if (cleanupDeviceListener) {
-      cleanupDeviceListener()
-      cleanupDeviceListener = null
-    }
+    mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange)
   })
-
-  watch(
-    () => runtime.setting.language,
-    () => {
-      if (supported.value) {
-        void refresh()
-      }
-    }
-  )
 
   return {
     audioOutputDevices: devices,
+    selectedAudioOutputId: selected,
     isEnumeratingAudioOutputs: isEnumerating,
     audioOutputError: error,
     audioOutputSupported: supported,

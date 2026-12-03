@@ -1,11 +1,7 @@
-import type {
-  AudioContextConstructor,
-  AudioContextWithExtensions,
-  WindowWithAudioContext
-} from './webAudioPlayer.shared'
+import type { AudioContextConstructor, WindowWithAudioContext } from './webAudioPlayer.shared'
 
 /**
- * AudioContext 的创建、全局注册表管理与输出设备路由。
+ * AudioContext 的创建与全局注册表管理。
  * 从 WebAudioPlayer 抽出：这些逻辑只依赖 window 全局与传入参数，不触及播放器实例状态。
  */
 
@@ -38,16 +34,4 @@ export const unregisterAudioContext = (ctx: AudioContext): void => {
       if (idx >= 0) list.splice(idx, 1)
     }
   } catch {}
-}
-
-export const applyOutputDeviceToContext = async (
-  context: AudioContext,
-  deviceId: string
-): Promise<void> => {
-  const extendedContext = context as AudioContextWithExtensions
-  const setSinkId = extendedContext.setSinkId
-  if (typeof setSinkId !== 'function') {
-    throw new Error('setSinkIdUnsupported')
-  }
-  await setSinkId.call(extendedContext, deviceId)
 }

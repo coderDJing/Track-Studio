@@ -39,8 +39,10 @@ afterEach(() => {
   activeCloudListContext.value = null
   bus.listeners.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 it('mounted player and global window events use active cloud capabilities instead of old local mutation actions', async () => {
+  vi.stubGlobal('Element', HostNode)
   const local = vi.fn(),
     copy = vi.fn<(target: string) => Promise<void>>(async () => {}),
     toggle = vi.fn()

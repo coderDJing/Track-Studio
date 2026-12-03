@@ -45,9 +45,10 @@ const {
   audioOutputError,
   audioOutputSupported,
   audioOutputSelectOptions,
+  selectedAudioOutputId,
   isEnumeratingAudioOutputs,
   handleAudioOutputChange
-} = useAudioOutputDevices(runtime, setSetting)
+} = useAudioOutputDevices(runtime)
 
 const waveformModeOptions = computed(() => [
   { label: t('player.waveformModeHalf'), value: 'half' },
@@ -132,16 +133,23 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
         />
       </BooleanSettingRow>
 
-      <SettingRow id="audioOutputDeviceId" inline>
+      <SettingRow id="audioOutputDeviceId" control-id="setting-audio-output-device" inline>
         <BaseSelect
-          v-model="runtime.setting.audioOutputDeviceId"
+          id="setting-audio-output-device"
+          :aria-label="t('player.audioOutputDevice')"
+          :model-value="selectedAudioOutputId"
           :options="audioOutputSelectOptions"
           :width="240"
-          :disabled="!audioOutputSupported || isEnumeratingAudioOutputs"
+          :disabled="!audioOutputSupported"
           @change="handleAudioOutputChange"
         />
         <template #details>
-          <div v-if="audioOutputError" class="settings-error-text">{{ audioOutputError }}</div>
+          <div v-if="audioOutputError" class="settings-error-text" role="status">
+            {{ audioOutputError }}
+          </div>
+          <div v-else-if="isEnumeratingAudioOutputs" role="status">
+            {{ t('player.audioOutputRefreshing') }}
+          </div>
         </template>
       </SettingRow>
 
