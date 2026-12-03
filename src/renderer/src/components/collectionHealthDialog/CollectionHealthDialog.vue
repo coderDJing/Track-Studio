@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
-import hotkeys from 'hotkeys-js'
+import { computed, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import emitter from '@renderer/utils/mitt'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import CollectionHealthTrackList from './CollectionHealthTrackList.vue'
@@ -26,7 +25,7 @@ import type {
 const props = defineProps<{ libraryName: string }>()
 const emits = defineEmits<{ (e: 'close'): void }>()
 
-const scope = `collection_health_dialog_${Math.random().toString(36).slice(2)}`
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const {
@@ -174,6 +173,7 @@ const closeDialog = () => {
   }
   closeWithAnimation(() => emits('close'))
 }
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, closeDialog)
 
 const acoustIdNotice = computed(() => {
   if (acoustIdStatus.value === 'missing') return t('collectionHealth.noCover.missingKey')
@@ -196,29 +196,24 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
     if (located) closeDialog()
   })
 }
-
-onMounted(() => {
-  utils.setHotkeysScpoe(scope)
-  hotkeys('esc', scope, () => {
-    closeDialog()
-    return false
-  })
-})
-
-onUnmounted(() => {
-  utils.delHotkeysScope(scope)
-})
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
       v-dialog-drag="'.dialog-title'"
+      ref="shell"
       class="inner health-window"
       :class="{ reviewing: !!cueMerge.review.value || coverReview }"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div class="dialog-title dialog-header collection-health-header">
-        <span class="header-title">
+        <span :id="titleId" class="header-title">
           {{
             cueMerge.review.value
               ? t(
@@ -246,7 +241,9 @@ onUnmounted(() => {
             class="check-item"
             :class="{ active: activeCheck === check }"
             :aria-current="activeCheck === check ? 'page' : undefined"
-            :disabled="!!cueMerge.review.value || !!cueMerge.progress.value"
+            :disabled="
+              loading || actionBusy || !!cueMerge.review.value || !!cueMerge.progress.value
+            "
             @click="activeCheck = check"
           >
             <span class="check-label">{{ checkLabels[check] }}</span>
@@ -260,7 +257,12 @@ onUnmounted(() => {
           </button>
 
           <div v-if="probing" class="nav-progress">
-            <div class="nav-progress-bar">
+            <div
+              class="nav-progress-bar"
+              role="progressbar"
+              :aria-label="t('collectionHealth.scanning')"
+              :aria-valuenow="probePercent"
+            >
               <div class="nav-progress-fill" :style="{ width: `${probePercent}%` }" />
             </div>
             <div class="nav-progress-text">
@@ -269,15 +271,22 @@ onUnmounted(() => {
           </div>
         </nav>
 
-        <div class="health-panel" :class="{ busy: actionBusy }">
-          <div v-if="loadError" class="panel-notice error">{{ loadError }}</div>
-          <div v-else-if="loading && !snapshot" class="panel-loading">
+        <div class="health-panel" :class="{ busy: actionBusy }" :aria-busy="loading || actionBusy">
+          <div v-if="loadError" class="panel-notice error" role="alert">{{ loadError }}</div>
+          <div v-else-if="loading" class="panel-loading" role="status">
             {{ t('collectionHealth.loading') }}
           </div>
           <template v-else>
             <h2 v-if="!cueMerge.review.value && !coverReview" class="section-heading">
               {{ sectionTitle }}
             </h2>
+            <p
+              v-if="activeResult?.failed && !cueMerge.review.value && !coverReview"
+              class="probe-error"
+              role="status"
+            >
+              {{ t('collectionHealth.probeFailed', { count: activeResult.failed }) }}
+            </p>
             <div v-if="activeCheck === 'lowBitrate'" class="panel-toolbar">
               <span class="toolbar-label">{{ t('collectionHealth.lowBitrate.threshold') }}</span>
               <BaseSelect
@@ -422,21 +431,25 @@ onUnmounted(() => {
           <span v-if="actionBusy" class="busy-text">{{
             cueMerge.progress.value || t('collectionHealth.busy')
           }}</span>
-          <div
+          <button
             v-if="showNextCheck && nextCheck && !cueMerge.review.value && !cueMerge.progress.value"
+            type="button"
             class="button"
+            :disabled="loading || actionBusy"
             @click="activeCheck = nextCheck"
           >
             {{ t('collectionHealth.nextCheck', { name: checkLabels[nextCheck] }) }}
-          </div>
-          <div
+          </button>
+          <button
             v-if="!cueMerge.review.value && !cueMerge.progress.value"
+            type="button"
             class="button"
+            :disabled="loading || actionBusy"
             @click="startScan"
           >
             {{ t('collectionHealth.refresh') }}
-          </div>
-          <div class="button" @click="closeDialog">{{ t('common.close') }}</div>
+          </button>
+          <button type="button" class="button" @click="closeDialog">{{ t('common.close') }}</button>
         </div>
       </div>
     </div>
@@ -590,6 +603,11 @@ onUnmounted(() => {
 }
 .panel-notice.error {
   color: var(--danger-text);
+}
+.probe-error {
+  margin: 0 0 12px;
+  color: var(--warning-text);
+  font-size: 12px;
 }
 .panel-toolbar {
   display: flex;

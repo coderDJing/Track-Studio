@@ -5,6 +5,10 @@
     "subtitle": "共 {total} 首，已识别 {done} 首",
     "loading": "正在读取曲库…",
     "startFailed": "体检启动失败，请检查数据库后重试",
+    "probeFailed": "有 {count} 首曲目未完成探测，可刷新后重试。",
+    "actionUnavailable": "当前操作未完成，请刷新体检后重试。",
+    "ignoreFailed": "未能更新忽略状态，请重试。",
+    "ignoreBatchFailed": "有 {count} 首曲目的忽略状态未能更新。",
     "waitingIdle": "正在开始识别",
     "scanning": "正在识别音频",
     "refresh": "重新体检",
@@ -73,7 +77,8 @@
       "undo": "撤销上次写入（{count}）",
       "undoTitle": "撤销封面",
       "undoConfirm": "撤掉刚才写入的 {count} 张封面？其他标签保持不变。",
-      "applyFailed": "{count} 首封面写入失败"
+      "applyFailed": "{count} 首封面写入失败",
+      "undoFailed": "有 {count} 首曲目的封面未能撤销，仍可重试。"
     },
     "coverPreview": {
       "title": "确认要写入的封面",

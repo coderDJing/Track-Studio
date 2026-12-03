@@ -1,6 +1,7 @@
 import { readCueAudition } from '../services/collectionHealth/duplicateCueReview'
 import type { CueAuditionRequest } from '../../shared/duplicateCueMerge'
 import { ipcMain } from 'electron'
+import { randomUUID } from 'node:crypto'
 import mainWindow from '../window/mainWindow'
 import { isLibraryMergeMutationLocked } from '../services/libraryMerge/runtime'
 import {
@@ -67,16 +68,43 @@ const emitProgress = (
   titleKey: string,
   now: number,
   total: number,
-  isInitial = false
+  isInitial = false,
+  dismiss = false
 ) => {
-  if (!mainWindow.instance) return
-  mainWindow.instance.webContents.send('progressSet', {
-    id: progressId,
-    titleKey,
-    now,
-    total,
-    isInitial
-  })
+  const target = mainWindow.instance
+  if (!target || target.isDestroyed()) return
+  try {
+    target.webContents.send('progressSet', {
+      id: progressId,
+      titleKey,
+      now,
+      total,
+      isInitial,
+      dismiss
+    })
+  } catch {}
+}
+
+const withProgress = async <T>(
+  titleKey: string,
+  operation: (progress: (done: number, total: number) => void) => Promise<T>
+): Promise<T> => {
+  const progressId = `collection_health_${randomUUID()}`
+  let lastEmitAt = 0
+  let emitted = false
+  let completed = false
+  try {
+    return await operation((done, total) => {
+      const now = Date.now()
+      if (emitted && done < total && now - lastEmitAt < 200) return
+      emitted = true
+      completed = total > 0 && done >= total
+      lastEmitAt = now
+      emitProgress(progressId, titleKey, done, total, done === 0)
+    })
+  } finally {
+    if (emitted && !completed) emitProgress(progressId, titleKey, 0, 0, false, true)
+  }
 }
 
 export function registerCollectionHealthHandlers() {
@@ -87,6 +115,7 @@ export function registerCollectionHealthHandlers() {
     if (isLibraryMergeMutationLocked()) return null
     return await startCollectionHealthScan({
       libraryName: payload.libraryName,
+      clientToken: typeof payload.clientToken === 'string' ? payload.clientToken : undefined,
       lowBitrateThresholdKbps:
         typeof payload.lowBitrateThresholdKbps === 'number'
           ? payload.lowBitrateThresholdKbps
@@ -94,10 +123,17 @@ export function registerCollectionHealthHandlers() {
     })
   })
 
-  ipcMain.handle('collection-health:stop', (_e, payload?: { requestId?: number }) => {
-    cancelCollectionHealthCoverOp()
-    stopCollectionHealthScan(typeof payload?.requestId === 'number' ? payload.requestId : undefined)
-  })
+  ipcMain.handle(
+    'collection-health:stop',
+    (_e, payload?: { requestId?: number; clientToken?: string }) => {
+      const requestId = typeof payload?.requestId === 'number' ? payload.requestId : undefined
+      const clientToken = typeof payload?.clientToken === 'string' ? payload.clientToken : undefined
+      if (requestId === undefined && !clientToken) return false
+      const stopped = stopCollectionHealthScan(requestId, clientToken)
+      if (stopped) cancelCollectionHealthCoverOp()
+      return stopped
+    }
+  )
 
   ipcMain.handle(
     'collection-health:set-ignore',
@@ -183,33 +219,25 @@ export function registerCollectionHealthHandlers() {
     async (_e, payload?: CollectionHealthUnifyAlbumRequest) => {
       if (!payload || typeof payload.requestId !== 'number') return null
       if (isLibraryMergeMutationLocked()) return null
-      if (typeof payload.album !== 'string' || !payload.album.trim()) return null
-      if (!Array.isArray(payload.tracks)) return null
-      const tracks = payload.tracks.filter(isValidRef)
-      if (!tracks.length) return null
-      const progressId = `collection_health_album_${payload.requestId}_${Date.now()}`
-      let lastEmitAt = 0
-      return await unifyAlbumTags(
-        { requestId: payload.requestId, album: payload.album, tracks },
-        (done, total) => {
-          const now = Date.now()
-          if (done < total && now - lastEmitAt < 200) return
-          lastEmitAt = now
-          emitProgress(progressId, 'collectionHealth.unifyAlbumProgress', done, total, done === 0)
-        }
+      if (
+        typeof payload.groupKey !== 'string' ||
+        typeof payload.album !== 'string' ||
+        !payload.album.trim()
+      )
+        return null
+      if (
+        !Array.isArray(payload.tracks) ||
+        !payload.tracks.length ||
+        !payload.tracks.every(
+          (track) => isValidRef(track) && typeof track.expectedAlbum === 'string'
+        )
+      )
+        return null
+      return await withProgress('collectionHealth.unifyAlbumProgress', (progress) =>
+        unifyAlbumTags(payload, progress)
       )
     }
   )
-
-  const emitThrottled = (progressId: string, titleKey: string) => {
-    let lastEmitAt = 0
-    return (done: number, total: number) => {
-      const now = Date.now()
-      if (done < total && now - lastEmitAt < 200) return
-      lastEmitAt = now
-      emitProgress(progressId, titleKey, done, total, done === 0)
-    }
-  }
 
   ipcMain.handle(
     'collection-health:unify-genre',
@@ -229,12 +257,8 @@ export function registerCollectionHealthHandlers() {
         )
       )
         return null
-      return unifyGenreTags(
-        payload,
-        emitThrottled(
-          'collection_health_genre_' + payload.requestId + '_' + Date.now(),
-          'collectionHealth.genre.progress'
-        )
+      return withProgress('collectionHealth.genre.progress', (progress) =>
+        unifyGenreTags(payload, progress)
       )
     }
   )
@@ -246,10 +270,8 @@ export function registerCollectionHealthHandlers() {
       if (!Array.isArray(payload.tracks)) return null
       const tracks = payload.tracks.filter(isValidRef)
       if (!tracks.length) return null
-      const progressId = `collection_health_cover_preview_${payload.requestId}_${Date.now()}`
-      return await previewCollectionHealthCovers(
-        { requestId: payload.requestId, tracks },
-        emitThrottled(progressId, 'collectionHealth.coverLookupProgress')
+      return await withProgress('collectionHealth.coverLookupProgress', (progress) =>
+        previewCollectionHealthCovers({ requestId: payload.requestId, tracks }, progress)
       )
     }
   )
@@ -267,10 +289,8 @@ export function registerCollectionHealthHandlers() {
           item.coverDataUrl.startsWith('data:image/')
       )
       if (!covers.length) return null
-      const progressId = `collection_health_cover_apply_${payload.requestId}_${Date.now()}`
-      return await applyCollectionHealthCovers(
-        { requestId: payload.requestId, covers },
-        emitThrottled(progressId, 'collectionHealth.coverApplyProgress')
+      return await withProgress('collectionHealth.coverApplyProgress', (progress) =>
+        applyCollectionHealthCovers({ requestId: payload.requestId, covers }, progress)
       )
     }
   )
@@ -283,10 +303,8 @@ export function registerCollectionHealthHandlers() {
       if (!Array.isArray(payload.tracks)) return null
       const tracks = payload.tracks.filter(isValidRef)
       if (!tracks.length) return null
-      const progressId = `collection_health_cover_drop_${payload.requestId}_${Date.now()}`
-      return await dropCollectionHealthCovers(
-        { requestId: payload.requestId, tracks },
-        emitThrottled(progressId, 'collectionHealth.coverUndoProgress')
+      return await withProgress('collectionHealth.coverUndoProgress', (progress) =>
+        dropCollectionHealthCovers({ requestId: payload.requestId, tracks }, progress)
       )
     }
   )

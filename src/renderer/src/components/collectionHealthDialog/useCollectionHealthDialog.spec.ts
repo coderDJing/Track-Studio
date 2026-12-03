@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type {
+  CollectionHealthCheckResult,
+  CollectionHealthSnapshot
+} from '@shared/collectionHealth'
+import { useCollectionHealthDialog } from './useCollectionHealthDialog'
+
+const hooks = vi.hoisted(() => ({
+  mount: [] as Array<() => void>,
+  unmount: [] as Array<() => void>,
+  confirm: vi.fn()
+}))
+vi.mock('vue', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue')>()),
+  onMounted: (callback: () => void) => hooks.mount.push(callback),
+  onUnmounted: (callback: () => void) => hooks.unmount.push(callback)
+}))
+vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => ({ isProgressing: false }) }))
+vi.mock('@renderer/utils/translate', () => ({
+  t: (key: string) => key,
+  toLibraryDisplayName: (value: string) => value
+}))
+vi.mock('@renderer/components/confirmDialog', () => ({ default: hooks.confirm }))
+vi.mock('@renderer/components/editMetadataDialog', () => ({ default: vi.fn() }))
+vi.mock('@renderer/utils/acoustid', () => ({
+  fetchAcoustIdKeyStatus: async () => ({ hasAppKey: true, hasUserKey: true })
+}))
+vi.mock('./useDuplicateCueReview', () => ({ useDuplicateCueReview: () => ({}) }))
+
+const check: CollectionHealthCheckResult = {
+  status: 'ready',
+  hitCount: 0,
+  ignoredCount: 0,
+  done: 0,
+  total: 0,
+  trackHits: [],
+  ignoredTracks: [],
+  albumGroups: [],
+  duplicateGroups: []
+}
+const snapshot = (
+  clientToken: string,
+  requestId: number,
+  revision: number
+): CollectionHealthSnapshot => ({
+  clientToken,
+  requestId,
+  revision,
+  libraryName: 'CuratedLibrary',
+  lowBitrateThresholdKbps: 192,
+  scannedAtMs: 10,
+  checks: {
+    lowBitrate: check,
+    noCover: check,
+    albumTags: check,
+    genreTags: check,
+    duplicates: check
+  }
+})
+
+beforeEach(() => hooks.confirm.mockResolvedValue('confirm'))
+afterEach(() => {
+  hooks.mount.length = 0
+  for (const unmount of hooks.unmount.splice(0)) unmount()
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function setup(invoke: ReturnType<typeof vi.fn>) {
+  const on = vi.fn()
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke, on, removeListener: vi.fn() } } })
+  const model = useCollectionHealthDialog({ libraryName: 'CuratedLibrary' })
+  for (const mount of hooks.mount.splice(0)) mount()
+  const notify = on.mock.calls.find(
+    ([channel]) => channel === 'collection-health:snapshot-updated'
+  )![1]
+  return { model, notify: (value: CollectionHealthSnapshot) => notify({}, value) }
+}
+
+it('keeps the newest update for the dialog scan and stops its pending token on close', async () => {
+  const pending: Array<{ token: string; finish: (value: CollectionHealthSnapshot) => void }> = []
+  const invoke = vi.fn(async (channel: string, payload: { clientToken: string }) => {
+    if (channel !== 'collection-health:start') return true
+    return new Promise<CollectionHealthSnapshot>((finish) =>
+      pending.push({ token: payload.clientToken, finish })
+    )
+  })
+  const { model, notify } = setup(invoke)
+  const next = model.startScan()
+  const [first, second] = pending
+  notify(snapshot(first.token, 1, 4))
+  expect(model.snapshot.value).toBeNull()
+  expect(model.loading.value).toBe(true)
+  notify(snapshot(second.token, 2, 3))
+  second.finish(snapshot(second.token, 2, 2))
+  await next
+  first.finish(snapshot(first.token, 1, 5))
+  await Promise.resolve()
+  expect(model.snapshot.value?.revision).toBe(3)
+  expect(model.requestId.value).toBe(2)
+  for (const unmount of hooks.unmount.splice(0)) unmount()
+  expect(invoke).toHaveBeenLastCalledWith('collection-health:stop', { clientToken: second.token })
+})
+
+it('keeps a cover proposal when ignoring that track fails', async () => {
+  const invoke = vi.fn(async (channel: string, payload: { clientToken: string }) =>
+    channel === 'collection-health:start' ? snapshot(payload.clientToken, 2, 1) : null
+  )
+  const { model } = setup(invoke)
+  await vi.waitFor(() => expect(model.requestId.value).toBe(2))
+  const proposal = {
+    listRoot: '/music',
+    filePath: '/music/song.mp3',
+    absolutePath: '/music/song.mp3',
+    displayName: 'Song',
+    artist: 'Artist',
+    method: 'search' as const,
+    releaseTitle: '',
+    coverDataUrl: 'data:image/png;base64,YQ=='
+  }
+  model.coverPreview.value = {
+    proposals: [proposal],
+    misses: [],
+    cancelled: false,
+    unmatched: 0,
+    failed: 0,
+    skippedWav: 0,
+    acoustIdStatus: 'ready'
+  }
+  await model.ignoreCoverProposal(proposal)
+  expect(model.coverPreview.value?.proposals).toEqual([proposal])
+  expect(hooks.confirm).toHaveBeenCalledWith(
+    expect.objectContaining({ content: ['collectionHealth.ignoreFailed'] })
+  )
+})

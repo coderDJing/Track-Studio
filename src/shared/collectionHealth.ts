@@ -104,10 +104,13 @@ export type CollectionHealthCheckResult = {
   duplicateGroups: CollectionHealthDuplicateGroup[]
   done: number
   total: number
+  failed?: number
 }
 
 export type CollectionHealthSnapshot = {
   requestId: number
+  clientToken?: string
+  revision?: number
   libraryName: string
   lowBitrateThresholdKbps: number
   scannedAtMs: number
@@ -116,6 +119,7 @@ export type CollectionHealthSnapshot = {
 
 export type CollectionHealthStartRequest = {
   libraryName: string
+  clientToken?: string
   lowBitrateThresholdKbps?: number
 }
 
@@ -158,9 +162,10 @@ export type CollectionHealthRemoveTracksRequest = {
 
 export type CollectionHealthUnifyAlbumRequest = {
   requestId: number
+  groupKey: string
   /** 基准专辑名，写回时使用这条原始标签值。 */
   album: string
-  tracks: CollectionHealthTrackRef[]
+  tracks: Array<CollectionHealthTrackRef & { expectedAlbum: string }>
 }
 
 export type CollectionHealthActionFailure = {

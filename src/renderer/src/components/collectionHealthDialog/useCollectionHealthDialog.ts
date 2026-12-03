@@ -1,5 +1,6 @@
 import { useDuplicateCueReview } from './useDuplicateCueReview'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
 import { t, toLibraryDisplayName } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
@@ -94,7 +95,13 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     if (!list.includes(activeCheck.value)) activeCheck.value = list[0]
   })
 
-  const requestId = computed(() => snapshot.value?.requestId ?? 0)
+  const scanToken = ref('')
+  let disposed = false
+  const requestId = computed(() =>
+    !loading.value && snapshot.value?.clientToken === scanToken.value
+      ? (snapshot.value?.requestId ?? 0)
+      : 0
+  )
 
   const checkResult = (check: CollectionHealthCheck) => snapshot.value?.checks[check] ?? null
 
@@ -116,30 +123,49 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const checkCount = (check: CollectionHealthCheck): number => checkResult(check)?.hitCount ?? 0
 
   const setSnapshot = (next: CollectionHealthSnapshot | null) => {
-    if (next) snapshot.value = next
+    if (
+      disposed ||
+      !next ||
+      next.libraryName !== props.libraryName ||
+      next.clientToken !== scanToken.value
+    )
+      return
+    const current = snapshot.value
+    if (current?.requestId === next.requestId && (next.revision ?? 0) <= (current.revision ?? 0))
+      return
+    snapshot.value = next
+    loadError.value = ''
+    loading.value = false
   }
 
-  let startSeq = 0
   const startScan = async () => {
-    const seq = ++startSeq
+    if (disposed || actionBusy.value) return
+    const token = uuidV4()
+    scanToken.value = token
+    if (snapshot.value?.libraryName !== props.libraryName) {
+      snapshot.value = null
+      coverUndo.value = []
+    }
+    coverPreview.value = null
     loading.value = true
     loadError.value = ''
     try {
       const result = (await window.electron.ipcRenderer.invoke('collection-health:start', {
         libraryName: props.libraryName,
+        clientToken: token,
         lowBitrateThresholdKbps: threshold.value
       })) as CollectionHealthSnapshot | null
-      if (seq !== startSeq) return
-      if (result) snapshot.value = result
+      if (disposed || token !== scanToken.value) return
+      if (result?.clientToken === token) setSnapshot(result)
       else loadError.value = t('collectionHealth.startFailed')
     } catch (error) {
-      if (seq !== startSeq) return
+      if (disposed || token !== scanToken.value) return
       loadError.value =
         error instanceof Error && error.message.trim()
           ? error.message.trim()
           : t('collectionHealth.startFailed')
     } finally {
-      if (seq === startSeq) loading.value = false
+      if (!disposed && token === scanToken.value) loading.value = false
     }
   }
 
@@ -151,22 +177,22 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   })
 
   const handleSnapshotUpdated = (_event: unknown, next: CollectionHealthSnapshot) => {
-    if (!next || next.libraryName !== props.libraryName) return
-    snapshot.value = next
-    loading.value = false
+    setSnapshot(next)
   }
 
   const handleStop = () => {
-    void window.electron.ipcRenderer.invoke('collection-health:stop', {
-      requestId: requestId.value || undefined
-    })
+    const clientToken = scanToken.value
+    if (!clientToken) return
+    void window.electron.ipcRenderer
+      .invoke('collection-health:stop', { clientToken })
+      .catch(() => {})
   }
 
   onMounted(() => {
     window.electron.ipcRenderer.on('collection-health:snapshot-updated', handleSnapshotUpdated)
     void startScan()
     void fetchAcoustIdKeyStatus().then((status) => {
-      if (acoustIdStatus.value !== null) return
+      if (disposed || acoustIdStatus.value !== null) return
       if (!status.hasAppKey) acoustIdStatus.value = 'unavailable'
       else acoustIdStatus.value = status.hasUserKey ? 'ready' : 'missing'
     })
@@ -177,42 +203,72 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       'collection-health:snapshot-updated',
       handleSnapshotUpdated
     )
-    startSeq += 1
+    disposed = true
     handleStop()
   })
+
+  const writeIgnore = async (
+    id: number,
+    check: CollectionHealthCheck,
+    hit: CollectionHealthTrackHit,
+    ignored: boolean
+  ) => {
+    if (requestId.value !== id) return false
+    try {
+      const next = (await window.electron.ipcRenderer.invoke('collection-health:set-ignore', {
+        requestId: id,
+        check,
+        ...refOf(hit),
+        ignored
+      })) as CollectionHealthSnapshot | null
+      setSnapshot(next)
+      return next?.clientToken === scanToken.value && requestId.value === id
+    } catch (error) {
+      console.error('[collection-health] set ignore failed', error)
+      return false
+    }
+  }
+
+  const showActionFailure = async (content: string) => {
+    if (disposed) return
+    await confirm({ title: t('common.error'), content: [content], confirmShow: false })
+  }
 
   const toggleIgnore = async (
     check: CollectionHealthCheck,
     hit: CollectionHealthTrackHit,
     ignored: boolean
   ) => {
-    if (!requestId.value) return
+    const id = requestId.value
+    if (!id || actionBusy.value) return false
+    actionBusy.value = true
     try {
-      const next = (await window.electron.ipcRenderer.invoke('collection-health:set-ignore', {
-        requestId: requestId.value,
-        check,
-        ...refOf(hit),
-        ignored
-      })) as CollectionHealthSnapshot | null
-      setSnapshot(next)
-    } catch (error) {
-      console.error('[collection-health] set ignore failed', error)
+      const updated = await writeIgnore(id, check, hit, ignored)
+      if (!updated) await showActionFailure(t('collectionHealth.ignoreFailed'))
+      return updated
+    } finally {
+      actionBusy.value = false
     }
   }
 
   const ignoreTracks = async (check: CollectionHealthCheck, hits: CollectionHealthTrackHit[]) => {
-    if (!requestId.value || !hits.length) return
+    const id = requestId.value
+    if (!id || !hits.length || actionBusy.value) return
     actionBusy.value = true
     try {
+      let failed = 0
       for (const hit of hits) {
-        await toggleIgnore(check, hit, true)
+        if (!(await writeIgnore(id, check, hit, true))) failed += 1
       }
+      if (failed)
+        await showActionFailure(t('collectionHealth.ignoreBatchFailed', { count: failed }))
     } finally {
       actionBusy.value = false
     }
   }
 
   const locateTrack = async (hit: CollectionHealthTrackHit): Promise<boolean> => {
+    if (!requestId.value || actionBusy.value) return false
     const songListUUID = String(hit.songListUuid || '').trim()
     if (!songListUUID || !isHealthLocateLibrary(props.libraryName)) {
       await confirm({
@@ -239,6 +295,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const editTrack = async (hit: CollectionHealthTrackHit) => {
+    if (!requestId.value || actionBusy.value) return
     const result = await showEditMetadataDialog({ filePath: hit.filePath })
     if (result === 'cancel') return
     emitter.emit('metadataBatchUpdated', {
@@ -259,7 +316,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const previewCovers = async (hits: CollectionHealthTrackHit[]) => {
-    if (!hits.length || !requestId.value) return
+    const id = requestId.value
+    if (!hits.length || !id || actionBusy.value) return
     if (hits.length > 120) {
       const result = await confirm({
         confirmText: t('collectionHealth.noCover.tooManyTitle'),
@@ -267,7 +325,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         content: [t('collectionHealth.noCover.tooManyConfirm', { count: hits.length })],
         textAlign: 'left'
       })
-      if (result !== 'confirm') return
+      if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
     }
     actionBusy.value = true
     runtime.isProgressing = true
@@ -275,11 +333,15 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       const response = (await window.electron.ipcRenderer.invoke(
         'collection-health:preview-covers',
         {
-          requestId: requestId.value,
+          requestId: id,
           tracks: hits.map(refOf)
         }
       )) as CollectionHealthCoverPreviewResponse | null
-      if (!response || response.cancelled) return
+      if (disposed || requestId.value !== id || response?.cancelled) return
+      if (!response) {
+        await showActionFailure(t('collectionHealth.actionUnavailable'))
+        return
+      }
       acoustIdStatus.value = response.acoustIdStatus
       const preview = { ...response, misses: response.misses || [] }
       if (!preview.proposals.length && hits.length === 1) {
@@ -325,7 +387,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const applyCoverProposals = async (proposals: CollectionHealthCoverProposal[]) => {
-    if (!proposals.length || !requestId.value) return
+    if (!proposals.length || !requestId.value || actionBusy.value) return
     actionBusy.value = true
     runtime.isProgressing = true
     try {
@@ -337,6 +399,10 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
           coverDataUrl: proposal.coverDataUrl
         }))
       })) as CollectionHealthActionResponse | null
+      if (!response) {
+        await showActionFailure(t('collectionHealth.actionUnavailable'))
+        return
+      }
       applyHealthUpdates(response)
       const applied = response?.applied || []
       if (applied.length) coverUndo.value = applied
@@ -373,23 +439,34 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const undoCoverWrite = async () => {
-    if (!coverUndo.value.length || !requestId.value) return
+    const id = requestId.value
+    if (!coverUndo.value.length || !id || actionBusy.value) return
     const result = await confirm({
       confirmText: t('collectionHealth.noCover.undoTitle'),
       title: t('collectionHealth.noCover.undoTitle'),
       content: [t('collectionHealth.noCover.undoConfirm', { count: coverUndo.value.length })],
       textAlign: 'left'
     })
-    if (result !== 'confirm') return
+    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
     actionBusy.value = true
     runtime.isProgressing = true
     try {
       const response = (await window.electron.ipcRenderer.invoke('collection-health:drop-covers', {
-        requestId: requestId.value,
+        requestId: id,
         tracks: coverUndo.value
       })) as CollectionHealthActionResponse | null
+      if (!response) {
+        await showActionFailure(t('collectionHealth.actionUnavailable'))
+        return
+      }
       applyHealthUpdates(response)
-      if (response?.applied?.length) coverUndo.value = []
+      const applied = response.applied ?? []
+      coverUndo.value = coverUndo.value.filter((ref) => !applied.some((item) => sameRef(ref, item)))
+      if (response.failed.length) {
+        await showActionFailure(
+          t('collectionHealth.noCover.undoFailed', { count: response.failed.length })
+        )
+      }
     } catch (error) {
       await confirm({
         title: t('common.error'),
@@ -418,8 +495,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       songListPath: '',
       songListUuid: ''
     }
-    await toggleIgnore('noCover', hit, true)
-    if (!coverPreview.value) return
+    if (!(await toggleIgnore('noCover', hit, true)) || !coverPreview.value) return
     const remaining = coverPreview.value.proposals.filter((item) => !sameRef(item, proposal))
     coverPreview.value =
       remaining.length || coverPreview.value.misses.length
@@ -428,7 +504,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const markGroupNotDuplicate = async (group: CollectionHealthDuplicateGroup) => {
-    if (!requestId.value) return
+    const id = requestId.value
+    if (!id || actionBusy.value) return
     const versions = group.confidence === 'versions'
     const result = await confirm({
       confirmText: t(
@@ -456,16 +533,18 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       ],
       textAlign: 'left'
     })
-    if (result !== 'confirm') return
+    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
     actionBusy.value = true
     try {
       const next = (await window.electron.ipcRenderer.invoke(
         'collection-health:mark-not-duplicate',
-        { requestId: requestId.value, groupId: group.groupId }
+        { requestId: id, groupId: group.groupId }
       )) as CollectionHealthSnapshot | null
       setSnapshot(next)
+      if (!next) await showActionFailure(t('collectionHealth.actionUnavailable'))
     } catch (error) {
       console.error('[collection-health] mark not duplicate failed', error)
+      await showActionFailure(t('collectionHealth.actionUnavailable'))
     } finally {
       actionBusy.value = false
     }
@@ -474,7 +553,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const cueMerge = useDuplicateCueReview(requestId, actionBusy, setSnapshot)
 
   const removeTrack = async (hit: CollectionHealthTrackHit) => {
-    if (!requestId.value) return
+    const id = requestId.value
+    if (!id || actionBusy.value) return
     const result = await confirm({
       title: t('collectionHealth.removeTrackTitle'),
       content: [
@@ -483,13 +563,17 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       ],
       confirmText: t('collectionHealth.removeTrack')
     })
-    if (result !== 'confirm') return
+    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
     actionBusy.value = true
     try {
       const response = (await window.electron.ipcRenderer.invoke(
         'collection-health:remove-tracks',
-        { requestId: requestId.value, tracks: [refOf(hit)] }
+        { requestId: id, tracks: [refOf(hit)] }
       )) as CollectionHealthActionResponse | null
+      if (!response) {
+        await showActionFailure(t('collectionHealth.actionUnavailable'))
+        return
+      }
       setSnapshot(response?.snapshot ?? null)
       if (response?.failed?.length) {
         await confirm({
@@ -505,6 +589,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       }
     } catch (error) {
       console.error('[collection-health] remove track failed', error)
+      await showActionFailure(t('collectionHealth.actionUnavailable'))
     } finally {
       actionBusy.value = false
     }
@@ -569,11 +654,11 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     group: CollectionHealthAlbumGroup,
     variant: CollectionHealthAlbumVariant
   ) => {
-    if (!requestId.value) return
+    const id = requestId.value
+    if (!id || actionBusy.value) return
     const targets = group.variants
       .filter((item) => item.album !== variant.album)
-      .flatMap((item) => item.tracks)
-      .filter((hit) => hit.album !== variant.album)
+      .flatMap((item) => item.tracks.map((hit) => ({ ...refOf(hit), expectedAlbum: item.album })))
     if (!targets.length) return
     const result = await confirm({
       confirmText: t('collectionHealth.album.unifyTitle'),
@@ -587,14 +672,19 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       ],
       textAlign: 'left'
     })
-    if (result !== 'confirm') return
+    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
     actionBusy.value = true
     try {
       const response = (await window.electron.ipcRenderer.invoke('collection-health:unify-album', {
-        requestId: requestId.value,
+        requestId: id,
+        groupKey: group.groupKey,
         album: variant.album,
-        tracks: targets.map(refOf)
+        tracks: targets
       })) as CollectionHealthActionResponse | null
+      if (!response) {
+        await showActionFailure(t('collectionHealth.actionUnavailable'))
+        return
+      }
       setSnapshot(response?.snapshot ?? null)
       if (response?.updates?.length) {
         emitter.emit('metadataBatchUpdated', { updates: response.updates })
@@ -604,7 +694,12 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
           title: t('common.error'),
           content: [
             t('collectionHealth.album.unifyFailed', { count: response.failed.length }),
-            ...response.failed.slice(0, 5).map((item) => `${item.filePath}: ${item.error}`)
+            ...response.failed
+              .slice(0, 5)
+              .map(
+                (item) =>
+                  `${item.filePath} · ${item.error === 'REVIEW_CHANGED' ? t('collectionHealth.actionUnavailable') : item.error}`
+              )
           ],
           confirmShow: false,
           textAlign: 'left',
@@ -613,6 +708,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       }
     } catch (error) {
       console.error('[collection-health] unify album failed', error)
+      await showActionFailure(t('collectionHealth.actionUnavailable'))
     } finally {
       actionBusy.value = false
     }

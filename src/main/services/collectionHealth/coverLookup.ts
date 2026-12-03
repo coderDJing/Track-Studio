@@ -16,17 +16,12 @@ import type {
 } from '../../../shared/collectionHealth'
 import { log } from '../../log'
 import {
-  cancelAcoustIdRequests,
   getAcoustIdKeyStatus,
   hasEffectiveAcoustIdLookup,
   matchTrackWithAcoustId
 } from '../acoustId'
 import { readTrackMetadata, updateTrackMetadata } from '../metadataEditor'
-import {
-  cancelMusicBrainzRequests,
-  fetchMusicBrainzSuggestion,
-  searchMusicBrainz
-} from '../musicBrainz'
+import { fetchMusicBrainzSuggestion, searchMusicBrainz } from '../musicBrainz'
 import type { LibraryTrack } from './libraryTracks'
 import { markCollectionHealthCovers, resolveCollectionHealthTrack } from './scan'
 
@@ -41,8 +36,6 @@ const isCancelledCode = (error: unknown): boolean => {
 
 export function cancelCollectionHealthCoverOp(): void {
   if (activeToken) activeToken.cancelled = true
-  cancelMusicBrainzRequests()
-  cancelAcoustIdRequests()
 }
 
 const beginCoverOp = (): CancelToken => {
@@ -135,16 +128,20 @@ export async function previewCollectionHealthCovers(
   const total = targets.length
   let done = 0
   onProgress?.(0, total)
+  const stopped = (track: LibraryTrack) => {
+    if (!resolveCollectionHealthTrack(params.requestId, track)) token.cancelled = true
+    return token.cancelled
+  }
 
   for (const track of targets) {
-    if (token.cancelled) break
+    if (stopped(track)) break
     try {
       if (isWavAudioFile(track.absFilePath)) {
         misses.push(coverMiss(track, 'wav'))
         continue
       }
       const detail = await readTrackMetadata(track.absFilePath)
-      if (token.cancelled) break
+      if (stopped(track)) break
       if (!detail) {
         misses.push(coverMiss(track, 'failed'))
         continue
@@ -167,7 +164,8 @@ export async function previewCollectionHealthCovers(
             method = 'fingerprint'
           }
         } catch (error) {
-          if (token.cancelled || isCancelledCode(error)) break
+          if (isCancelledCode(error)) token.cancelled = true
+          if (stopped(track)) break
           const code = summarizeError(error)
           if (
             code === 'ACOUSTID_CLIENT_MISSING' ||
@@ -188,7 +186,7 @@ export async function previewCollectionHealthCovers(
           }
         }
       }
-      if (token.cancelled) break
+      if (stopped(track)) break
       if (!recordingId) {
         const title = detail.title?.trim() || ''
         const artist = detail.artist?.trim() || ''
@@ -202,6 +200,7 @@ export async function previewCollectionHealthCovers(
           artist: artist || undefined,
           durationSeconds: detail.durationSeconds
         })
+        if (stopped(track)) break
         const first = matches[0]
         if (!first?.recordingId) {
           misses.push(coverMiss(track, 'unmatched', detail))
@@ -212,13 +211,14 @@ export async function previewCollectionHealthCovers(
         releaseTitle = first.releaseTitle || ''
         method = 'search'
       }
-      if (token.cancelled) break
+      if (stopped(track)) break
       const suggestion = await fetchMusicBrainzSuggestion({
         recordingId,
         releaseId,
         allowFallback: true,
         cancelToken: token
       })
+      if (stopped(track)) break
       const coverDataUrl = suggestion.suggestion.coverDataUrl || ''
       if (!isCoverDataUrl(coverDataUrl)) {
         misses.push(coverMiss(track, 'unmatched', detail))
@@ -235,7 +235,8 @@ export async function previewCollectionHealthCovers(
         coverDataUrl
       })
     } catch (error) {
-      if (token.cancelled || isCancelledCode(error)) break
+      if (isCancelledCode(error)) token.cancelled = true
+      if (stopped(track)) break
       misses.push(coverMiss(track, 'failed'))
       log.error('[collection-health] cover preview failed', {
         filePath: track.absFilePath,
@@ -247,6 +248,7 @@ export async function previewCollectionHealthCovers(
     }
   }
 
+  if (activeToken === token) activeToken = null
   return {
     cancelled: token.cancelled,
     proposals,

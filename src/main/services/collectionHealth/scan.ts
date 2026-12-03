@@ -52,10 +52,13 @@ import { sortFingerprintPair } from './fingerprint'
 export type ProbeState = {
   hasCover: boolean | null
   fingerprint: string | null
+  failed?: true
 }
 
 type Session = {
   requestId: number
+  clientToken?: string
+  revision: number
   libraryName: CoreLibraryName
   thresholdKbps: number
   tracks: LibraryTrack[]
@@ -100,7 +103,7 @@ const pendingCount = (current: Session): number =>
   current.tracks.length - current.probeByRuntimeKey.size
 
 const probeStatus = (current: Session): CollectionHealthCheckStatus => {
-  if (pendingCount(current) <= 0) return 'ready'
+  if (!current.running && pendingCount(current) <= 0) return 'ready'
   return 'working'
 }
 
@@ -109,12 +112,14 @@ const buildNoCoverResult = (current: Session): CollectionHealthCheckResult => {
   const ignoredTracks: CollectionHealthTrackHit[] = []
   let total = 0
   let done = 0
+  let failed = 0
   for (const track of current.tracks) {
     if (isWavAudioFile(track.absFilePath)) continue
     total += 1
     const state = current.probeByRuntimeKey.get(trackRuntimeKey(track))
     if (!state) continue
     done += 1
+    if (state.failed && state.hasCover === null) failed += 1
     if (state.hasCover !== false) continue
     if (current.ignoredKeys.has(ignoreKey(track.listRoot, track.filePath, 'noCover'))) {
       ignoredTracks.push(toTrackHit(track))
@@ -132,7 +137,8 @@ const buildNoCoverResult = (current: Session): CollectionHealthCheckResult => {
     albumGroups: [],
     duplicateGroups: [],
     done,
-    total
+    total,
+    failed
   }
 }
 
@@ -184,6 +190,8 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
   const fast = current.fastChecks as NonNullable<Session['fastChecks']>
   return {
     requestId: current.requestId,
+    clientToken: current.clientToken,
+    revision: current.revision,
     libraryName: current.libraryName,
     lowBitrateThresholdKbps: current.thresholdKbps,
     scannedAtMs: Date.now(),
@@ -192,7 +200,13 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
       noCover: current.noCoverResult,
       albumTags: fast.albumTags,
       genreTags: fast.genreTags,
-      duplicates: { ...duplicates, status }
+      duplicates: {
+        ...duplicates,
+        status,
+        done: current.probeByRuntimeKey.size,
+        total: current.tracks.length,
+        failed: [...current.probeByRuntimeKey.values()].filter((state) => state.failed).length
+      }
     }
   }
 }
@@ -200,6 +214,7 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
 const emitNow = (current: Session) => {
   if (current.closed) return
   current.emittedAt = Date.now()
+  current.revision += 1
   const snapshot = buildSnapshot(current)
   latestSnapshot = snapshot
   try {
@@ -261,27 +276,38 @@ const runScanBatch = async (current: Session) => {
       let state: ProbeState
       try {
         const probed = await probeAudioOffMainThread(track.absFilePath)
-        state = { hasCover: probed.hasCover, fingerprint: probed.fingerprint }
+        state = {
+          hasCover: probed.hasCover,
+          fingerprint: probed.fingerprint,
+          failed: probed.fingerprint ? undefined : true
+        }
       } catch (error) {
         if (current.closed) return
-        state = { hasCover: null, fingerprint: null }
+        state = { hasCover: null, fingerprint: null, failed: true }
         log.error('[collection-health] probe failed', {
           filePath: track.absFilePath,
           error: error instanceof Error ? error.message : String(error)
         })
       }
       if (current.closed) return
+      if (
+        current.trackByRefKey.get(runtimeKey) !== track ||
+        current.probeByRuntimeKey.has(runtimeKey)
+      )
+        continue
       current.probeByRuntimeKey.set(runtimeKey, state)
       current.noCoverDirty = true
       try {
-        writeProbe({
-          listRoot: track.listRoot,
-          filePath: track.filePath,
-          size: track.size,
-          mtimeMs: track.mtimeMs,
-          hasCover: state.hasCover,
-          fingerprint: state.fingerprint
-        })
+        if (!state.failed) {
+          writeProbe({
+            listRoot: track.listRoot,
+            filePath: track.filePath,
+            size: track.size,
+            mtimeMs: track.mtimeMs,
+            hasCover: state.hasCover,
+            fingerprint: state.fingerprint
+          })
+        }
       } catch (error) {
         log.error('[collection-health] probe write failed', error)
       }
@@ -327,6 +353,7 @@ const resolveRef = (current: Session, ref: CollectionHealthTrackRef): LibraryTra
 export async function startCollectionHealthScan(params: {
   libraryName: CoreLibraryName
   lowBitrateThresholdKbps?: number
+  clientToken?: string
 }): Promise<CollectionHealthSnapshot | null> {
   stopCollectionHealthScan()
   const requestId = ++requestSequence
@@ -336,6 +363,8 @@ export async function startCollectionHealthScan(params: {
       : DEFAULT_LOW_BITRATE_KBPS
   const created: Session = {
     requestId,
+    clientToken: params.clientToken,
+    revision: 0,
     libraryName: params.libraryName,
     thresholdKbps: threshold,
     tracks: [],
@@ -374,6 +403,8 @@ export async function startCollectionHealthScan(params: {
   try {
     const probes = loadProbes(created.listRootKeys)
     for (const probe of probes) {
+      // 旧版本也会写入读取失败或没有取得指纹的探测记录。
+      if (probe.hasCover === null || !probe.fingerprint) continue
       const abs = resolveAbsoluteFilePath(probe.listRoot, probe.filePath)
       if (!abs) continue
       const track = created.trackByRefKey.get(trackRefKey(probe.listRoot, abs))
@@ -406,16 +437,18 @@ export async function startCollectionHealthScan(params: {
   return latestSnapshot
 }
 
-export function stopCollectionHealthScan(requestId?: number): void {
+export function stopCollectionHealthScan(requestId?: number, clientToken?: string): boolean {
   const current = session
-  if (!current) return
-  if (typeof requestId === 'number' && current.requestId !== requestId) return
+  if (!current) return false
+  if (typeof requestId === 'number' && current.requestId !== requestId) return false
+  if (clientToken !== undefined && current.clientToken !== clientToken) return false
   clearDuplicateCueReviews()
   current.closed = true
   clearTimers(current)
   session = null
   if (latestSnapshot?.requestId === current.requestId) latestSnapshot = null
   cancelCollectionHealthProbes()
+  return true
 }
 
 const touchSession = (): Session | null => (session && !session.closed ? session : null)
@@ -436,7 +469,7 @@ export function setCollectionHealthIgnore(params: {
     else removeIgnore(track.listRoot, track.filePath, params.check)
   } catch (error) {
     log.error('[collection-health] ignore write failed', error)
-    return latestSnapshot
+    return null
   }
   const key = ignoreKey(track.listRoot, track.filePath, params.check)
   if (params.ignored) current.ignoredKeys.add(key)
@@ -470,7 +503,7 @@ export function markDuplicateGroupNotDuplicate(params: {
     addDuplicateMutes(pairs)
   } catch (error) {
     log.error('[collection-health] duplicate mute write failed', error)
-    return latestSnapshot
+    return null
   }
   for (const [a, b] of pairs) current.mutedPairs.add(sortFingerprintPair(a, b))
   recomputeDuplicates(current)
@@ -627,7 +660,12 @@ export function markCollectionHealthCovers(
     seen.add(runtimeKey)
     const previous = current.probeByRuntimeKey.get(runtimeKey)
     const fingerprint = previous?.fingerprint ?? null
-    current.probeByRuntimeKey.set(runtimeKey, { hasCover, fingerprint })
+    current.probeByRuntimeKey.set(runtimeKey, {
+      hasCover,
+      fingerprint,
+      failed: fingerprint ? undefined : true
+    })
+    if (!fingerprint) continue
     try {
       writeProbe({
         listRoot: track.listRoot,

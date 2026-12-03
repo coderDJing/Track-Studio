@@ -2,22 +2,34 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readTrackMetadata, updateTrackMetadata } from '../metadataEditor'
 import { searchMusicBrainz } from '../musicBrainz'
+import { requestBackgroundTaskExecution } from '../backgroundOrchestrator'
 import { applyCollectionHealthCovers, previewCollectionHealthCovers } from './coverLookup'
 import { enumerateLibraryTracks, type LibraryTrack } from './libraryTracks'
-import { startCollectionHealthScan, stopCollectionHealthScan } from './scan'
-import { loadIgnoreRows, loadProbes } from './store'
+import {
+  getCollectionHealthSnapshot,
+  removeCollectionHealthTracks,
+  startCollectionHealthScan,
+  stopCollectionHealthScan
+} from './scan'
+import { loadIgnoreRows, loadProbes, writeProbe } from './store'
+import { probeAudioOffMainThread } from './probeWorker'
+import { moveFileToRecycleBin } from '../../recycleBinService'
 
 vi.mock('../backgroundOrchestrator', () => ({ requestBackgroundTaskExecution: vi.fn() }))
 vi.mock('../libraryMerge/runtime', () => ({}))
-vi.mock('../../recycleBinService', () => ({}))
+vi.mock('../../recycleBinService', () => ({ moveFileToRecycleBin: vi.fn() }))
 vi.mock('./duplicateCueReview', () => ({ clearDuplicateCueReviews: vi.fn() }))
-vi.mock('./probeWorker', () => ({ cancelCollectionHealthProbes: vi.fn() }))
+vi.mock('./probeWorker', () => ({
+  cancelCollectionHealthProbes: vi.fn(),
+  probeAudioOffMainThread: vi.fn()
+}))
 vi.mock('./libraryTracks', () => ({ enumerateLibraryTracks: vi.fn() }))
 vi.mock('./store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./store')>()),
   loadDuplicateMutes: () => new Set(),
   loadIgnoreRows: vi.fn(),
   loadProbes: vi.fn(),
+  writeProbe: vi.fn(),
   pruneIgnores: vi.fn()
 }))
 vi.mock('../metadataEditor', () => ({ readTrackMetadata: vi.fn(), updateTrackMetadata: vi.fn() }))
@@ -46,13 +58,87 @@ const track = (fileName: string): LibraryTrack => ({
   songListUuid: 'playlist'
 })
 
+it('keeps a new scan alive when an older dialog closes', async () => {
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([])
+  vi.mocked(loadProbes).mockReturnValue([])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  const first = await startCollectionHealthScan({
+    libraryName: 'CuratedLibrary',
+    clientToken: 'old'
+  })
+  const second = await startCollectionHealthScan({
+    libraryName: 'CuratedLibrary',
+    clientToken: 'new'
+  })
+  expect(first?.clientToken).toBe('old')
+  expect(stopCollectionHealthScan(undefined, 'old')).toBe(false)
+  expect(getCollectionHealthSnapshot()).toBe(second)
+  expect(stopCollectionHealthScan(undefined, 'new')).toBe(true)
+  expect(getCollectionHealthSnapshot()).toBeNull()
+})
+
+it('retries a legacy failed probe, reports a new failure and leaves it out of the cache', async () => {
+  const song = track('could-not-read.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(loadProbes).mockReturnValue([{ ...cachedProbe(song, false), hasCover: null }])
+  vi.mocked(probeAudioOffMainThread).mockRejectedValueOnce(new Error('read failed'))
+  const initial = await startCollectionHealthScan({ libraryName: 'CuratedLibrary' })
+  expect(initial?.checks.duplicates).toMatchObject({ total: 1, done: 0, status: 'working' })
+  await vi.mocked(requestBackgroundTaskExecution).mock.calls.at(-1)?.[0].run()
+  expect(getCollectionHealthSnapshot()?.checks.duplicates).toMatchObject({
+    total: 1,
+    done: 1,
+    failed: 1
+  })
+  expect(getCollectionHealthSnapshot()?.checks.noCover).toMatchObject({
+    total: 1,
+    done: 1,
+    failed: 1
+  })
+  expect(writeProbe).not.toHaveBeenCalled()
+
+  vi.mocked(probeAudioOffMainThread).mockResolvedValueOnce({ hasCover: false, fingerprint: null })
+  await startCollectionHealthScan({ libraryName: 'CuratedLibrary' })
+  await vi.mocked(requestBackgroundTaskExecution).mock.calls.at(-1)?.[0].run()
+  expect(getCollectionHealthSnapshot()?.checks.duplicates.failed).toBe(1)
+  expect(getCollectionHealthSnapshot()?.checks.noCover).toMatchObject({ hitCount: 1, failed: 0 })
+  expect(writeProbe).not.toHaveBeenCalled()
+})
+
+it('discards a late probe for a track that left the scan', async () => {
+  const song = track('removed.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(loadProbes).mockReturnValue([])
+  let completeProbe!: (value: { hasCover: boolean; fingerprint: null }) => void
+  vi.mocked(probeAudioOffMainThread).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        completeProbe = resolve
+      })
+  )
+  vi.mocked(moveFileToRecycleBin).mockResolvedValue({ status: 'moved', srcPath: song.absFilePath })
+  const initial = await startCollectionHealthScan({ libraryName: 'CuratedLibrary' })
+  const batch = vi.mocked(requestBackgroundTaskExecution).mock.calls.at(-1)?.[0].run()
+  await removeCollectionHealthTracks({ requestId: initial!.requestId, tracks: [song] })
+  completeProbe({ hasCover: false, fingerprint: null })
+  await batch
+  expect(getCollectionHealthSnapshot()?.checks.duplicates).toMatchObject({
+    total: 0,
+    done: 0,
+    failed: 0
+  })
+  expect(writeProbe).not.toHaveBeenCalled()
+})
+
 const cachedProbe = ({ listRoot, filePath, size, mtimeMs }: LibraryTrack, hasCover: boolean) => ({
   listRoot,
   filePath,
   size,
   mtimeMs,
   hasCover,
-  fingerprint: null
+  fingerprint: Buffer.from(filePath).toString('base64')
 })
 
 afterEach(() => {

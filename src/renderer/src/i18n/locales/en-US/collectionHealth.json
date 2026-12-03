@@ -5,6 +5,10 @@
     "subtitle": "{total} tracks, {done} scanned",
     "loading": "Reading library…",
     "startFailed": "Failed to start the health check. Please retry",
+    "probeFailed": "Could not check {count} tracks. Rescan to retry them.",
+    "actionUnavailable": "This operation did not complete. Rescan and try again.",
+    "ignoreFailed": "Could not update the ignored status. Try again.",
+    "ignoreBatchFailed": "Could not update the ignored status for {count} tracks.",
     "waitingIdle": "Starting scan",
     "scanning": "Scanning audio",
     "refresh": "Rescan",
@@ -73,7 +77,8 @@
       "undo": "Undo last write ({count})",
       "undoTitle": "Undo covers",
       "undoConfirm": "Remove the {count} covers just written? Other tags stay as they are.",
-      "applyFailed": "{count} covers failed to write"
+      "applyFailed": "{count} covers failed to write",
+      "undoFailed": "Could not undo {count} cover changes. They are still available to retry."
     },
     "coverPreview": {
       "title": "Covers to write",
