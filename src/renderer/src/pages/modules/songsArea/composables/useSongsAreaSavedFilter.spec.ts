@@ -10,7 +10,11 @@ import {
   useSavedSongFiltersStore
 } from '@renderer/stores/savedSongFilters'
 import { usePlaylistViewSettingsStore } from '@renderer/stores/playlistViewSettings'
-import { verifySavedFilterTracksForSet, verifySavedMixtapeTracks } from './savedFilterTracks'
+import {
+  loadSavedFilterTracks,
+  verifySavedFilterTracksForSet,
+  verifySavedMixtapeTracks
+} from './savedFilterTracks'
 import { useSavedFilterPane } from './useSavedFilterPane'
 import { buildSongsAreaDefaultColumns, useSongsAreaColumns } from './useSongsAreaColumns'
 
@@ -85,8 +89,8 @@ it('keeps each SET occurrence and its original position through filtering and re
     expect(pane.sourceMissing.value).toBe(false)
     const rows = (await pane.load(() => true))!
     expect(invoke.mock.calls).toEqual([
-      ['setList:load-items', 'set-a'],
-      ['setList:load-items', 'set-b']
+      ['setList:load-items', 'set-a', { requireComplete: true }],
+      ['setList:load-items', 'set-b', { requireComplete: true }]
     ])
     expect(
       rows.map((song) => [song.setItemId, song.playlistTrackNumber, song.originalPlaylistPath])
@@ -339,7 +343,10 @@ it('combines scoped sources once, follows folder moves and reads legacy scopes',
     expect(await pane.load(() => true)).toEqual([])
     filterLibrary.children = []
     expect(pane.sourceMissing.value).toBe(true)
-    expect(pane.emptyState.value).toBeUndefined()
+    expect(pane.emptyState.value).toEqual({
+      title: t('savedFilters.unavailableTargets', { count: 1 }),
+      hint: ''
+    })
     expect(await pane.load(() => true)).toEqual([])
 
     state.songListUUID = legacy.id
@@ -482,6 +489,78 @@ it('keeps both filter layers when switching and resetting the saved view layout'
     expect(visible()).toEqual([])
     columns.handleColumnsUpdate(applySavedColumnFilters(columns.columnData.value, []))
     expect(visible()).toEqual(['sunset.wav'])
+  } finally {
+    scope.stop()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps unreadable or mismatched source responses separate from a legitimately empty playlist', async () => {
+  const invoke = vi.fn()
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  try {
+    const source = [{ uuid: 'set-a', path: '' }]
+    const load = () => loadSavedFilterTracks(source, () => true, 'SetLibrary')
+    invoke.mockResolvedValueOnce({ scanData: [], songListUUID: 'another' })
+    await expect(load()).rejects.toThrow('Saved filter source did not return its track list')
+    invoke.mockRejectedValueOnce(new Error('SET read failed'))
+    await expect(load()).rejects.toThrow('SET read failed')
+    invoke.mockResolvedValueOnce({ scanData: [], songListUUID: 'set-a' })
+    await expect(load()).resolves.toEqual([])
+    invoke.mockResolvedValueOnce({ hit: true }).mockResolvedValueOnce({ scanData: [] })
+    await expect(
+      loadSavedFilterTracks([{ uuid: 'staging', path: 'source' }], () => true, 'FilterLibrary')
+    ).resolves.toEqual([])
+    expect(invoke).toHaveBeenLastCalledWith('scanSongList', 'source', 'staging')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('drops an old source response even when the smart playlist scope changes away and back', async () => {
+  setActivePinia(createPinia())
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
+  let resolve!: (result: unknown) => void
+  const invoke = vi.fn(
+    () =>
+      new Promise((done) => {
+        resolve = done
+      })
+  )
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  const scope = effectScope()
+  try {
+    const runtime = useRuntimeStore()
+    runtime.libraryTree = {
+      uuid: 'source-root',
+      type: 'root',
+      dirName: 'library',
+      children: [
+        {
+          uuid: 'set-library',
+          type: 'library',
+          dirName: 'SetLibrary',
+          children: [
+            { uuid: 'set-a', type: 'setList', dirName: 'A' },
+            { uuid: 'set-b', type: 'setList', dirName: 'B' }
+          ]
+        }
+      ]
+    }
+    const store = useSavedSongFiltersStore()
+    const rule = store.save('source-root', 'SetLibrary', 'One', {
+      scope: 'selection',
+      targets: [{ uuid: 'set-a', kind: 'playlist' }],
+      filters: titleCondition('A')
+    })
+    const state = runtime.songsAreaPanels.panes.single
+    state.songListUUID = rule.id
+    const pane = scope.run(() => useSavedFilterPane(runtime, state))!
+    const loading = pane.load(() => true)
+    store.update('source-root', { ...rule, targets: [{ uuid: 'set-b', kind: 'playlist' }] })
+    store.update('source-root', rule)
+    resolve({ scanData: [{ filePath: 'outdated.wav', setItemId: 'item' }] })
+    await expect(loading).resolves.toBeNull()
   } finally {
     scope.stop()
     vi.unstubAllGlobals()

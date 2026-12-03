@@ -752,10 +752,12 @@ export async function protectSetReferencedFilesForDeletion(
 
 export async function loadSetPlaylistSongs(
   playlistUuid: string,
-  persistSnapshot = true
+  persistSnapshot = true,
+  options?: { requireComplete?: boolean }
 ): Promise<{ scanData: ISongInfo[]; songListUUID: string }> {
+  const databaseDir = store.databaseDir
   try {
-    const items = listSetItemsByPlaylist(playlistUuid)
+    const items = listSetItemsByPlaylist(playlistUuid, options)
     if (items.length === 0) return { scanData: [], songListUUID: playlistUuid }
 
     const audioExts = store.settingConfig?.audioExt || []
@@ -776,7 +778,9 @@ export async function loadSetPlaylistSongs(
           const stats = await fs.stat(entry.absPath)
           if (!stats.isFile()) return null
           return { size: stats.size, mtimeMs: stats.mtimeMs }
-        } catch {
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          if (options?.requireComplete && code !== 'ENOENT' && code !== 'ENOTDIR') throw error
           return null
         }
       }),
@@ -786,6 +790,7 @@ export async function loadSetPlaylistSongs(
     const missingIndices = new Set<number>()
     for (let index = 0; index < located.length; index += 1) {
       const stat = statResults.results[index]
+      if (stat instanceof Error && options?.requireComplete) throw stat
       if (!stat || stat instanceof Error) {
         missingIndices.add(index)
         continue
@@ -894,6 +899,9 @@ export async function loadSetPlaylistSongs(
       )
     }
 
+    if (options?.requireComplete && databaseDir !== store.databaseDir) {
+      throw new Error('SET library changed while loading tracks')
+    }
     return { scanData: ordered, songListUUID: playlistUuid }
   } catch (error) {
     log.error('[setList] load-items failed', error)
@@ -921,13 +929,18 @@ export function registerSetListHandlers() {
     }
   )
 
-  ipcMain.handle('setList:load-items', async (_e, playlistUuid: string) => {
-    try {
-      return await loadSetPlaylistSongs(playlistUuid)
-    } catch {
-      return { scanData: [], songListUUID: playlistUuid }
+  ipcMain.handle(
+    'setList:load-items',
+    async (_e, playlistUuid: string, options?: { requireComplete?: boolean }) => {
+      try {
+        const requireComplete = options?.requireComplete === true
+        return await loadSetPlaylistSongs(playlistUuid, !requireComplete, { requireComplete })
+      } catch (error) {
+        if (options?.requireComplete === true) throw error
+        return { scanData: [], songListUUID: playlistUuid }
+      }
     }
-  })
+  )
 
   ipcMain.handle(
     'setList:append-items',

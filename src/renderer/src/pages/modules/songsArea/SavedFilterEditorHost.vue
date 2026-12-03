@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   applySavedColumnFilters,
@@ -15,11 +15,14 @@ import { getDjSavedFilterOptions } from '../pioneerSongsArea/djSavedFilterSource
 import { buildSavedFilterConditionColumns } from './composables/songColumnStorage'
 import type { SavedFilterEditorRequest } from './composables/useSavedFilterEditorRequest'
 import SavedFilterEditor from './SavedFilterEditor.vue'
+import { t } from '@renderer/utils/translate'
 
 const { request } = defineProps<{ request: SavedFilterEditorRequest }>()
 const emit = defineEmits<{ close: [] }>()
 const runtime = useRuntimeStore()
 const saved = useSavedSongFiltersStore()
+const saveError = ref('')
+let settled = false
 const libraryUuid = runtime.libraryTree.uuid
 const entry = request.kind === 'edit' ? saved.get(libraryUuid, request.entryId) : undefined
 const sourceLibrary = request.kind === 'create' ? request.sourceLibrary : entry?.sourceLibrary
@@ -57,6 +60,8 @@ const scopeOptions = computed(() => {
 })
 
 async function close(restoreFocus = true) {
+  if (settled) return
+  settled = true
   emit('close')
   if (!restoreFocus) return
   await nextTick()
@@ -64,48 +69,63 @@ async function close(restoreFocus = true) {
 }
 
 function saveEditor(name: string) {
+  if (settled || !sourceLibrary || runtime.libraryTree.uuid !== libraryUuid) return
   const { scope, targets } = target.value
-  if (
-    !sourceLibrary ||
-    runtime.libraryTree.uuid !== libraryUuid ||
-    !name ||
-    !filters.value.length ||
-    (validateScope.value &&
-      scope === 'selection' &&
-      (!targets.length || resolveSavedFilterTargets(targets, scopeOptions.value).missing.length))
-  ) {
-    void close()
-    return
+  if (!name || !filters.value.length) return
+  if (validateScope.value && scope === 'selection') {
+    const missing = resolveSavedFilterTargets(targets, scopeOptions.value).missing.length
+    if (!targets.length || missing) {
+      saveError.value = t(
+        missing ? 'savedFilters.unavailableTargets' : 'savedFilters.selectTargets',
+        {
+          count: missing
+        }
+      )
+      return
+    }
   }
   const labels = new Map(scopeOptions.value.map(({ uuid, label }) => [uuid, label]))
-  const namedTargets = targets.map((item) => ({ ...item, label: labels.get(item.uuid) }))
-  if (request.kind === 'create') {
-    const created = saved.save(
-      libraryUuid,
-      sourceLibrary,
-      name,
-      {
-        scope,
-        targets: namedTargets,
-        filters: filters.value
-      },
-      sourceKey
-    )
-    void close(false)
-    request.onCreated(created)
+  const namedTargets = targets.map((item) => ({
+    ...item,
+    label: labels.get(item.uuid) ?? item.label
+  }))
+  saveError.value = ''
+  try {
+    if (request.kind === 'create') {
+      const created = saved.save(
+        libraryUuid,
+        sourceLibrary,
+        name,
+        { scope, targets: namedTargets, filters: filters.value },
+        sourceKey
+      )
+      void close(false)
+      request.onCreated(created)
+      return
+    }
+    const current = saved.get(libraryUuid, request.entryId)
+    if (!current) {
+      saveError.value = t('savedFilters.entryUnavailable')
+      return
+    }
+    if (current.name !== name || validateScope.value) {
+      saved.update(libraryUuid, {
+        ...current,
+        name,
+        ...(scopeChanged.value ? { scope, targets: namedTargets } : {}),
+        ...(conditionsChanged.value ? { filters: filters.value } : {})
+      })
+    }
+  } catch {
+    saveError.value = t('savedFilters.saveFailed')
     return
-  }
-  const current = saved.get(libraryUuid, request.entryId)
-  if (current && (current.name !== name || validateScope.value)) {
-    saved.update(libraryUuid, {
-      ...current,
-      name,
-      ...(scopeChanged.value ? { scope, targets: namedTargets } : {}),
-      ...(conditionsChanged.value ? { filters: filters.value } : {})
-    })
   }
   void close()
 }
+
+watch([columns, target], () => {
+  saveError.value = ''
+})
 
 watch(
   () => runtime.libraryTree.uuid,
@@ -127,6 +147,8 @@ onMounted(() => {
     :scope-options="scopeOptions"
     :source-library="sourceLibrary"
     :scope-only="scopeOnly"
+    :save-error="saveError"
+    @clear-error="saveError = ''"
     @filter-change="columns = $event"
     @scope="target = $event"
     @apply="saveEditor"

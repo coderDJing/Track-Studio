@@ -287,3 +287,10 @@ describe('SET auto-order IPC', () => {
     expect(order()).toEqual(['opening', 'peak', 'warm'])
   })
 })
+
+it('distinguishes a failed SET database read from an empty list for smart playlists', () => {
+  expect(listSetItemsByPlaylist('empty', { requireComplete: true })).toEqual([])
+  db.exec('DROP TABLE set_items')
+  expect(() => listSetItemsByPlaylist('set', { requireComplete: true })).toThrow()
+  expect(listSetItemsByPlaylist('set')).toEqual([])
+})

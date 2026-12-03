@@ -47,6 +47,7 @@ import welcomePage from '@renderer/components/welcomePage.vue'
 import RecentImports from './RecentImports.vue'
 import { usePlaylistImports } from './composables/usePlaylistImports'
 import SongListHeader from './SongListHeader.vue'
+import { useOpenSavedFilterEditor } from './composables/useSavedFilterEditorRequest'
 import { useSavedFilterPane } from './composables/useSavedFilterPane'
 import SongListRows from './SongListRows.vue'
 import ColumnHeaderContextMenu from './ColumnHeaderContextMenu.vue'
@@ -93,7 +94,22 @@ const props = defineProps<{ pane: SongsAreaPaneKey }>()
 const runtime = useRuntimeStore()
 const songsAreaState = runtime.songsAreaPanels.panes[props.pane]
 const savedFilter = useSavedFilterPane(runtime, songsAreaState)
-const { active: savedFilterActive, loadError: savedFilterLoadError } = savedFilter
+const openSavedFilterEditor = useOpenSavedFilterEditor()
+const {
+  active: savedFilterActive,
+  loadError: savedFilterLoadError,
+  sourceMissing: savedFilterSourceMissing
+} = savedFilter
+const repairSavedFilterScope = (event: MouseEvent) => {
+  const entry = savedFilter.query.value
+  if (!entry) return
+  openSavedFilterEditor({
+    kind: 'edit',
+    entryId: entry.id,
+    revealMissing: true,
+    anchor: event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  })
+}
 const isPaneActive = computed(() =>
   runtime.songsAreaPanels.splitEnabled ? runtime.songsAreaPanels.activePane === props.pane : true
 )
@@ -930,7 +946,7 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
 
         <!-- Empty State Overlay: 鐙珛浜庢粴鍔ㄥ唴瀹癸紝濮嬬粓灞呬腑鍦ㄥ彲瑙嗗尯鍩?-->
         <SongListState
-          v-if="shouldShowEmptyState || savedFilterLoadError"
+          v-if="shouldShowEmptyState || savedFilterLoadError || savedFilterSourceMissing"
           :title="
             imports.subset.value && !imports.remaining.value.get(imports.active.value?.id ?? '')
               ? t('playlist.batchEmpty')
@@ -938,13 +954,26 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
           "
           :hint="imports.subset.value ? '' : (savedFilter.emptyState.value?.hint ?? emptyHintText)"
           :compact="!shouldShowEmptyState"
-          :alert="savedFilterLoadError"
+          :alert="savedFilterLoadError || savedFilterSourceMissing"
           data-user-guide-target="songs-source"
           @click.stop="handleEmptyOverlayClick"
         >
-          <template v-if="savedFilterLoadError" #actions>
-            <button type="button" class="button" @click.stop="openSongList({ background: true })">
+          <template v-if="savedFilterLoadError || savedFilterSourceMissing" #actions>
+            <button
+              v-if="savedFilterLoadError"
+              type="button"
+              class="button"
+              @click.stop="openSongList({ background: true })"
+            >
               {{ t('savedFilters.retry') }}
+            </button>
+            <button
+              v-if="savedFilterSourceMissing"
+              type="button"
+              class="button"
+              @click.stop="repairSavedFilterScope"
+            >
+              {{ t('savedFilters.editScope') }}
             </button>
           </template>
         </SongListState>

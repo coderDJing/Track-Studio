@@ -57,11 +57,20 @@ export function useSavedFilterPane(
       return path || currentQuery.sourceLibrary === 'SetLibrary' ? [{ uuid, path }] : []
     })
   })
-  const sourceMissing = computed(
-    () => query.value?.scope === 'selection' && selected.value.missing.length > 0
+  const missingScopeCount = computed(() =>
+    query.value?.scope === 'selection' && !runtime.libraryTreeLoading
+      ? selected.value.missing.length
+      : 0
   )
+  const sourceMissing = computed(() => missingScopeCount.value > 0)
   const emptyState = computed(() => {
     if (loadError.value) return { title: t('savedFilters.loadError'), hint: '' }
+    if (sourceMissing.value) {
+      return {
+        title: t('savedFilters.unavailableTargets', { count: missingScopeCount.value }),
+        hint: ''
+      }
+    }
     if (
       query.value?.scope === 'selection' &&
       !sourceMissing.value &&
@@ -72,27 +81,37 @@ export function useSavedFilterPane(
     }
   })
 
-  const sourceKey = computed(() => JSON.stringify(sources.value))
+  const identity = computed(() =>
+    JSON.stringify([runtime.libraryTree.uuid, pane.songListUUID, query.value?.sourceLibrary])
+  )
+  const sourceKey = computed(() => JSON.stringify([identity.value, sources.value]))
+  const sourceRevision = ref(0)
+  watch(
+    sourceKey,
+    () => {
+      sourceRevision.value++
+    },
+    { flush: 'sync' }
+  )
+  onScopeDispose(() => {
+    sourceRevision.value++
+  })
 
   async function load(isCurrent: () => boolean): Promise<ISongInfo[] | null> {
     const sourceLibrary = query.value?.sourceLibrary
     if (!sourceLibrary) return []
-    const sourceAtStart = sourceKey.value
-    const valid = () =>
-      isCurrent() &&
-      sourceKey.value === sourceAtStart &&
-      query.value?.sourceLibrary === sourceLibrary
+    const revisionAtStart = sourceRevision.value
+    const valid = () => isCurrent() && sourceRevision.value === revisionAtStart
     try {
       const tracks = await loadSavedFilterTracks(sources.value, valid, sourceLibrary)
       if (!valid()) return null
       loadError.value = false
+      sourceChanging.value = false
       return tracks
     } catch (error) {
       if (!valid()) return null
       loadError.value = true
       throw error
-    } finally {
-      if (valid()) sourceChanging.value = false
     }
   }
 
@@ -106,7 +125,8 @@ export function useSavedFilterPane(
     if (!pane.selectedSongFilePath.includes(rowKey)) {
       pane.selectedSongFilePath = [rowKey]
     }
-    const uuid = pane.songListUUID
+    const revisionAtOpen = sourceRevision.value
+    const isCurrent = () => sourceRevision.value === revisionAtOpen && !sourceChanging.value
     const isMixtape = query.value?.sourceLibrary === 'MixtapeLibrary'
     const addAction = isMixtape ? 'library.addToMixtape' : 'library.addToSet'
     const result = await rightClickMenu({
@@ -118,11 +138,11 @@ export function useSavedFilterPane(
       ],
       clickEvent: event
     })
-    if (result === 'cancel' || pane.songListUUID !== uuid || sourceChanging.value) return
+    if (result === 'cancel' || !isCurrent()) return
     if (result.menuName === 'library.viewSetLocations') {
       const { default: showSetTrackLocations } =
         await import('@renderer/components/setTrackLocationsDialog')
-      showSetTrackLocations(song)
+      if (isCurrent()) showSetTrackLocations(song)
     } else if (result.menuName === addAction) {
       addTo(isMixtape ? 'MixtapeLibrary' : 'SetLibrary')
     } else if (result.menuName === 'savedFilters.locateInMixtape') {
@@ -142,7 +162,7 @@ export function useSavedFilterPane(
   }
 
   watch(
-    () => pane.songListUUID,
+    identity,
     () => {
       loadError.value = false
       sourceChanging.value = false
@@ -155,7 +175,7 @@ export function useSavedFilterPane(
     requesting: Ref<boolean>
   ) {
     let timer: ReturnType<typeof setTimeout> | undefined
-    let pending = false
+    let pending: string | undefined
     let running = false
     let disposed = false
     const drain = async () => {
@@ -163,8 +183,9 @@ export function useSavedFilterPane(
       running = true
       try {
         while (pending && !disposed && !requesting.value) {
-          pending = false
-          if (active.value) await open({ background: true })
+          const requested = pending
+          pending = undefined
+          if (active.value && requested === identity.value) await open({ background: true })
         }
       } finally {
         running = false
@@ -173,8 +194,11 @@ export function useSavedFilterPane(
     const queue = () => {
       if (!active.value) return
       if (timer) clearTimeout(timer)
+      const requested = identity.value
       timer = setTimeout(() => {
-        pending = true
+        timer = undefined
+        if (identity.value !== requested) return
+        pending = requested
         void drain()
       }, 240)
     }
@@ -186,9 +210,14 @@ export function useSavedFilterPane(
       if (payload?.songListUUID) onContent({ uuids: [payload.songListUUID] })
     }
     watch(
-      () => [pane.songListUUID, sourceKey.value] as const,
-      ([id, value], [previousId, previousValue]) => {
-        if (id === previousId && value !== previousValue) {
+      [identity, sourceRevision, () => pane.songListUUID],
+      ([id, revision, list], [previousId, previousRevision, previousList]) => {
+        if (id !== previousId) {
+          if (timer) clearTimeout(timer)
+          timer = undefined
+          pending = undefined
+          if (active.value && list === previousList) queue()
+        } else if (revision !== previousRevision) {
           sourceChanging.value = true
           queue()
         }

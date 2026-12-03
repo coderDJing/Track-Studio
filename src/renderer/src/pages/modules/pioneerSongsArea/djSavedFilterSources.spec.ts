@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, effectScope, ref, shallowRef } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { IPioneerPlaylistTrack, IPioneerPlaylistTreeNode, ISongInfo } from 'src/types/globals'
 import {
@@ -9,6 +9,7 @@ import {
 import {
   applySavedColumnFilters,
   getDjSavedFilterSourceKey,
+  type SavedSongFilter,
   useSavedSongFiltersStore
 } from '@renderer/stores/savedSongFilters'
 import { clearRekordboxSourceCache } from '@renderer/utils/rekordboxLibraryCache'
@@ -22,6 +23,7 @@ import {
   readDjSourceRevision,
   resolveDjSavedFilterSources
 } from './djSavedFilterSources'
+import { useDjSavedFilter } from './useDjSavedFilter'
 import { usePioneerSongsProjection } from './usePioneerSongsProjection'
 
 const node = (
@@ -339,4 +341,74 @@ it('restores each DJ library and source key without mixing saved rules', () => {
   )
   setActivePinia(createPinia())
   expect(useSavedSongFiltersStore().list('library')).toEqual(entries)
+})
+
+it('bounds retries for a changing DJ source and publishes only a stable revision', async () => {
+  let revision = 0
+  let stable = false
+  const invoke = vi.fn(async (channel: string, playlistId: number) => {
+    if (channel.endsWith('source-revision')) {
+      return { revision: stable ? 'stable' : String(++revision) }
+    }
+    return {
+      sourceKey: source.key,
+      sourceRootPath: source.rootPath,
+      tracks: [track(playlistId, 'ready', 120, 'Validated')]
+    }
+  })
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    electron: { ipcRenderer: { invoke } }
+  })
+  const scope = effectScope()
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const query = ref<SavedSongFilter>({
+      id: 'saved-filter:unstable',
+      name: 'Test',
+      sourceLibrary: 'RekordboxDesktop',
+      sourceKey: source.key,
+      scope: 'selection',
+      targets: [
+        { uuid: '11', kind: 'playlist' },
+        { uuid: 'removed', kind: 'playlist' }
+      ],
+      filters: []
+    })
+    const tracks = ref<IPioneerPlaylistTrack[]>([])
+    const project = vi.fn(async () => true)
+    const loading = ref(false)
+    const view = scope.run(() =>
+      useDjSavedFilter({
+        query: computed(() => query.value),
+        sourceKey: computed(() => source.key),
+        rootPath: computed(() => source.rootPath),
+        cacheKey: computed(() => source.cacheKey),
+        externalKind: computed(() => null),
+        usb: computed(() => undefined),
+        treeNodes: computed(() => tree),
+        applyUsbTree: vi.fn(),
+        originalTracks: tracks,
+        visibleSongs: ref([]),
+        selectedKeys: ref([]),
+        loading,
+        project
+      })
+    )!
+    await vi.waitFor(() => expect(view.loadError.value).toBe(true))
+    expect(revision).toBe(4)
+    expect(project).not.toHaveBeenCalled()
+    expect(tracks.value).toEqual([])
+    expect(loading.value).toBe(false)
+    stable = true
+    await view.refresh()
+    expect(project).toHaveBeenCalledOnce()
+    expect(tracks.value).toMatchObject([{ rowKey: 'ready' }])
+    expect(view.loadError.value).toBe(false)
+    expect(view.notice.value).toContain('1')
+  } finally {
+    scope.stop()
+    report.mockRestore()
+  }
 })

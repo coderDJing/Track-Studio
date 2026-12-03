@@ -5,14 +5,27 @@ import {
   sameRendererFilePath
 } from '@renderer/utils/filePathComparison'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import {
-  loadMixtapePlaylistSongs,
-  loadSetPlaylistSongs
-} from '@renderer/components/libraryItem/libraryContextMenuHelpers'
+import { loadMixtapePlaylistSongs } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import type { SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 
 export type SavedFilterSource = { uuid: string; path: string; projectLabel?: string }
-type SourceResult = { scanData?: ISongInfo[] }
+type SourceResult = { scanData?: ISongInfo[]; songListUUID?: string }
+
+function requireScanData(result: SourceResult | null, uuid: string): ISongInfo[] {
+  if (
+    !Array.isArray(result?.scanData) ||
+    (result.songListUUID !== undefined && result.songListUUID !== uuid)
+  )
+    throw new Error('Saved filter source did not return its track list')
+  return result.scanData
+}
+
+async function loadSavedSetSource(uuid: string) {
+  return requireScanData(
+    await window.electron.ipcRenderer.invoke('setList:load-items', uuid, { requireComplete: true }),
+    uuid
+  )
+}
 
 const isReusableTrack = (song: ISongInfo) =>
   song.filePath && !song.fileMissing && !song.neteasePendingDownload
@@ -25,10 +38,8 @@ async function loadLocalSavedFilterSource(
     songListUUID: uuid
   })) as { hit?: boolean; items?: ISongInfo[] }
   if (!isCurrent()) return []
-  return fast?.hit
-    ? fast.items
-    : ((await window.electron.ipcRenderer.invoke('scanSongList', path, uuid)) as SourceResult)
-        .scanData
+  if (fast?.hit && Array.isArray(fast.items)) return fast.items
+  return requireScanData(await window.electron.ipcRenderer.invoke('scanSongList', path, uuid), uuid)
 }
 
 export async function loadSavedFilterTracks(
@@ -46,7 +57,7 @@ export async function loadSavedFilterTracks(
       const source = sources[slot]
       const { uuid, path } = source
       const rows = isSet
-        ? await loadSetPlaylistSongs(uuid)
+        ? await loadSavedSetSource(uuid)
         : isMixtape
           ? await loadMixtapePlaylistSongs(uuid, true)
           : await loadLocalSavedFilterSource(source, isCurrent)

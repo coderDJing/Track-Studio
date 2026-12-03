@@ -97,10 +97,16 @@ function buildFilePathLookupCandidates(filePath: string): string[] {
   })
 }
 
-export function listSetItemsByPlaylist(playlistUuid: string): SetItemRecord[] {
+export function listSetItemsByPlaylist(
+  playlistUuid: string,
+  options?: { requireComplete?: boolean }
+): SetItemRecord[] {
   if (!playlistUuid) return []
   const db = getLibraryDb()
-  if (!db) return []
+  if (!db) {
+    if (options?.requireComplete) throw new Error('SET database is unavailable')
+    return []
+  }
   try {
     const rows = db
       .prepare(
@@ -112,6 +118,7 @@ export function listSetItemsByPlaylist(playlistUuid: string): SetItemRecord[] {
       .all(playlistUuid)
     return rows.map(toRecord).filter(Boolean) as SetItemRecord[]
   } catch (error) {
+    if (options?.requireComplete) throw error
     log.error('[sqlite] set list items failed', error)
     return []
   }

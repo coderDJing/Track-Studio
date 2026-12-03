@@ -58,11 +58,27 @@ export function useDjSavedFilter(params: {
   let running = false
   let pending = false
   let disposed = false
+  const requestRevision = ref(0)
+  let retriedRevision = -1
+  watch(
+    requestKey,
+    () => {
+      requestRevision.value++
+    },
+    { flush: 'sync' }
+  )
 
   async function load() {
     const key = requestKey.value
     if (!key) return
-    const isCurrent = () => !disposed && requestKey.value === key
+    const started = requestRevision.value
+    const isCurrent = () => !disposed && requestRevision.value === started
+    const retryChangedSource = () => {
+      if (!isCurrent()) return
+      if (retriedRevision === started) throw new Error('DJ library kept changing during refresh')
+      retriedRevision = started
+      pending = true
+    }
     try {
       const { sources } = plan.value
       const externalKind = params.externalKind.value
@@ -89,7 +105,7 @@ export function useDjSavedFilter(params: {
         if (!isCurrent()) return
         if (!Array.isArray(response?.treeNodes)) throw new Error('Pioneer USB tree is unavailable')
         if ((await readRevision()) !== revision) {
-          if (isCurrent()) pending = true
+          retryChangedSource()
           return
         }
         if (!isCurrent()) return
@@ -118,7 +134,7 @@ export function useDjSavedFilter(params: {
       )
       if (!isCurrent()) return
       if (shouldCheckRevision && (await readRevision()) !== revision) {
-        if (isCurrent()) pending = true
+        retryChangedSource()
         return
       }
       if (!isCurrent()) return
@@ -152,6 +168,7 @@ export function useDjSavedFilter(params: {
     pending = true
     if (running) return
     running = true
+    retriedRevision = -1
     try {
       while (pending && !disposed) {
         pending = false
@@ -163,8 +180,8 @@ export function useDjSavedFilter(params: {
   }
 
   watch(
-    [listKey, requestKey],
-    ([list, key], [previousList, previousKey]) => {
+    [listKey, requestKey, requestRevision],
+    ([list, key, revision], [previousList, previousKey, previousRevision]) => {
       if (!list) {
         if (previousList) {
           params.loading.value = false
@@ -179,7 +196,7 @@ export function useDjSavedFilter(params: {
         params.loading.value = true
         loadError.value = false
       }
-      if (key !== previousKey) changingScope.value = true
+      if (key !== previousKey || revision !== previousRevision) changingScope.value = true
       void refresh()
     },
     { immediate: true }
@@ -202,7 +219,9 @@ export function useDjSavedFilter(params: {
     if (usbOffline.value) return t('savedFilters.usbOffline')
     if (loadError.value && source)
       return t('savedFilters.djLoadError', { library: toLibraryDisplayName(source) })
-    if (!plan.value.sources.length && !plan.value.missing) return t('savedFilters.emptyFolder')
+    if (plan.value.missing)
+      return t('savedFilters.unavailableTargets', { count: plan.value.missing })
+    if (!plan.value.sources.length) return t('savedFilters.emptyFolder')
     return ''
   })
   return { getPlaylistPath, refresh, notice, loadError, changingScope, usbOffline }

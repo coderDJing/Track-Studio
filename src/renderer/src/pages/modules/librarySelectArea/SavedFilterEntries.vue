@@ -78,7 +78,11 @@ const missingScopeCounts = computed(() => {
 
 function setExpanded(value: boolean) {
   expanded.value = value
-  localStorage.setItem(expansionKey, String(value))
+  try {
+    localStorage.setItem(expansionKey, String(value))
+  } catch {
+    // The section can still expand in the current session.
+  }
 }
 
 function open(entry: SavedSongFilter) {
@@ -128,8 +132,17 @@ async function showMenu(event: MouseEvent, entryId: string) {
     content: [t('savedFilters.removeConfirm', { name: entry.name })]
   })
   if (decision !== 'confirm' || libraryUuid !== runtime.libraryTree.uuid) return
+  try {
+    saved.remove(libraryUuid, entry.id)
+  } catch {
+    await confirm({
+      title: t('common.error'),
+      content: [t('savedFilters.removeFailed')],
+      confirmShow: false
+    })
+    return
+  }
   clearSongsAreaPaneBySongListUUID(runtime, entry.id)
-  saved.remove(libraryUuid, entry.id)
   viewSettings.removePlaylists(libraryUuid, [entry.id], runtime.setting.persistSongFilters)
 }
 </script>

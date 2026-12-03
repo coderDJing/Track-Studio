@@ -40,6 +40,7 @@ const props = defineProps<{
   entryName?: string
   target: SavedFilterScope
   validateScope: boolean
+  saveError?: string
   scopeOnly?: boolean
   sourceLibrary: SavedFilterLibrary
   scopeOptions: SavedFilterScopeOption[]
@@ -50,6 +51,7 @@ const emit = defineEmits<{
   scope: [target: SavedFilterScope]
   cancel: []
   apply: [name: string]
+  clearError: []
 }>()
 const dialog = useTemplateRef<HTMLElement>('dialog')
 const { keepTabInDialog } = useDialogFocus(dialog)
@@ -93,13 +95,16 @@ const expanded = shallowRef(firstColumn ? { ...firstColumn } : undefined)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const hotkeyScope = `saved-filter-editor:${crypto.randomUUID()}`
 
-function close(save: boolean) {
-  if (save && saveHint.value) return
-  closeWithAnimation(() => {
-    if (save) emit('apply', name.value.trim())
-    else emit('cancel')
-  })
+function close() {
+  closeWithAnimation(() => emit('cancel'))
 }
+
+function save() {
+  if (saveHint.value || !dialogVisible.value) return
+  emit('apply', name.value.trim())
+}
+
+watch(name, () => emit('clearError'))
 
 const rows = computed(() => {
   const column = expanded.value
@@ -163,7 +168,7 @@ function cancelOnEscape(event: KeyboardEvent) {
   event.stopPropagation()
   if (event.isComposing || event.keyCode === 229 || event.repeat) return
   event.preventDefault()
-  close(false)
+  close()
 }
 
 function focusFirstField() {
@@ -183,7 +188,7 @@ function focusFirstField() {
 onMounted(() => {
   utils.setHotkeysScpoe(hotkeyScope)
   hotkeys('esc', hotkeyScope, () => {
-    close(false)
+    close()
     return false
   })
 })
@@ -293,16 +298,16 @@ watch(
           </div>
         </div>
         <div class="dialog-footer">
-          <p v-if="saveHint" class="saved-filter-editor__save-hint" role="status">{{ saveHint }}</p>
-          <button type="button" class="button" @click="close(false)">
+          <p v-if="saveError" class="saved-filter-editor__save-hint" role="alert">
+            {{ saveError }}
+          </p>
+          <p v-else-if="saveHint" class="saved-filter-editor__save-hint" role="status">
+            {{ saveHint }}
+          </p>
+          <button type="button" class="button" @click="close()">
             {{ t('common.cancel') }}
           </button>
-          <button
-            type="button"
-            class="button button--primary"
-            :disabled="!!saveHint"
-            @click="close(true)"
-          >
+          <button type="button" class="button button--primary" :disabled="!!saveHint" @click="save">
             {{ t(creating ? 'savedFilters.save' : 'savedFilters.apply') }}
           </button>
         </div>
@@ -340,6 +345,10 @@ watch(
   color: var(--text-weak);
   font-size: 12px;
   overflow-wrap: anywhere;
+
+  &[role='alert'] {
+    color: var(--danger-text);
+  }
 }
 .saved-filter-editor__name {
   box-sizing: border-box;
