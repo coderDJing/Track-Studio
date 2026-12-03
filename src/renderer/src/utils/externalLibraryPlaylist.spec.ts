@@ -21,7 +21,9 @@ vi.mock('@renderer/utils/rekordboxTrackStorage', () => ({
 }))
 vi.mock('./djWriteSourceRetention', () => ({
   chooseSourceRetentionMode: mocks.chooseRetention,
-  deleteSourceTracksAfterWrite: mocks.recycle
+  deleteSourceTracksAfterWrite: mocks.recycle,
+  getDjSourceRecycleMessages: (result?: { failed: number }) =>
+    result?.failed ? ['rekordboxDesktop.deleteSourceFailedCount'] : []
 }))
 
 import { openExternalLibraryPlaylistForSelectedTracks } from './externalLibraryPlaylist'
@@ -30,7 +32,21 @@ const track = { filePath: '/audio/Track.mp3', title: 'Track', duration: '3:00' }
 const params = { tracks: [track], localSource: { songListPath: '/audio' } }
 const success = {
   ok: true,
-  summary: { addedCount: 1, errorMessage: '', recyclableSourcePaths: [track.filePath] }
+  summary: {
+    addedCount: 1,
+    errorMessage: '',
+    recyclableSourcePaths: [track.filePath],
+    recyclePlan: {
+      libraryDir: '/library',
+      files: [
+        {
+          filePath: track.filePath,
+          version: 'source-version',
+          destinations: [{ filePath: '/music/imports/Track.mp3', version: 'stored-version' }]
+        }
+      ]
+    }
+  }
 }
 
 beforeEach(() => {
@@ -48,7 +64,13 @@ beforeEach(() => {
   mocks.confirm.mockResolvedValue('cancel')
   mocks.storage.mockResolvedValue('/music/imports')
   mocks.chooseRetention.mockResolvedValue('reset')
-  mocks.recycle.mockResolvedValue({ removedPaths: [track.filePath], removedSetItemIds: [] })
+  mocks.recycle.mockResolvedValue({
+    removedPaths: [track.filePath],
+    removedSetItemIds: [],
+    recycledCount: 1,
+    retained: 0,
+    failed: 0
+  })
   mocks.target.mockResolvedValue({
     target: { mode: 'append', externalId: 'serato:friday', playlistName: 'Friday' }
   })
@@ -101,7 +123,7 @@ it('preserves write success when recycling fails or the destination cannot be ve
   })
   expect(mocks.confirm).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      content: expect.arrayContaining(['library.externalWriteSourceCleanupWarning'])
+      content: expect.arrayContaining(['rekordboxDesktop.deleteSourceFailedCount'])
     })
   )
 

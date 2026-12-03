@@ -124,7 +124,10 @@ export function listSetItemsByPlaylist(
   }
 }
 
-export function listSetItemsByIds(ids: string[]): SetItemRecord[] {
+export function listSetItemsByIds(
+  ids: string[],
+  options?: { requireComplete?: boolean }
+): SetItemRecord[] {
   const normalizedIds = Array.isArray(ids)
     ? ids
         .filter((id) => typeof id === 'string')
@@ -133,7 +136,10 @@ export function listSetItemsByIds(ids: string[]): SetItemRecord[] {
     : []
   if (normalizedIds.length === 0) return []
   const db = getLibraryDb()
-  if (!db) return []
+  if (!db) {
+    if (options?.requireComplete) throw new Error('SET database is unavailable')
+    return []
+  }
   try {
     const stmt = db.prepare(
       `SELECT id, playlist_uuid, file_path, sort_order, origin_playlist_uuid, origin_path_snapshot, analysis_json, created_at_ms
@@ -150,6 +156,7 @@ export function listSetItemsByIds(ids: string[]): SetItemRecord[] {
     }
     return result
   } catch (error) {
+    if (options?.requireComplete) throw error
     log.error('[sqlite] set list items by ids failed', error)
     return []
   }

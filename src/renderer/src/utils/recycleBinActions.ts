@@ -4,11 +4,15 @@ import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import type { DjSourceRecyclePlan } from '@shared/djSourceRecycle'
 
 export type DeleteSummary = {
   total?: number
   success?: number
   failed?: number
+  skipped?: number
+  retained?: number
+  recycledCount?: number
   error?: string
   removedPaths?: string[]
 }
@@ -30,6 +34,9 @@ export const normalizeDeleteSummary = (summary: unknown): DeleteSummary => {
     total: Number(payload.total || 0),
     success: Number(payload.success || 0),
     failed: Number(payload.failed || 0),
+    ...(typeof payload.skipped === 'number' ? { skipped: payload.skipped } : {}),
+    ...(typeof payload.retained === 'number' ? { retained: payload.retained } : {}),
+    ...(typeof payload.recycledCount === 'number' ? { recycledCount: payload.recycledCount } : {}),
     removedPaths: Array.isArray(payload.removedPaths) ? payload.removedPaths : []
   }
 }
@@ -52,7 +59,14 @@ const notifyRecycleBinContentChanged = () => {
 }
 
 export async function delSongsViaSend(
-  payload: { filePaths: string[]; songListPath?: string; sourceType?: string } | string[]
+  payload:
+    | {
+        filePaths: string[]
+        songListPath?: string
+        sourceType?: string
+        recyclePlan?: DjSourceRecyclePlan
+      }
+    | string[]
 ): Promise<DeleteSummary> {
   try {
     const summary = await window.electron.ipcRenderer.invoke('delSongsAwaitable', payload)

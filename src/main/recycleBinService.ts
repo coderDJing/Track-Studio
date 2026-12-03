@@ -532,6 +532,8 @@ export async function moveFileToRecycleBin(
   if (!recycleRoot || !libraryRoot || !srcPath) {
     return { status: 'failed', srcPath, error: 'recycle bin root unavailable' }
   }
+  if (options.verifySource && isPathInside(srcPath, recycleRoot))
+    return { status: 'skipped', srcPath }
   const sourceListRoot = await resolveSourceListRootCached(
     path.dirname(srcPath),
     options.listRootByDirCache

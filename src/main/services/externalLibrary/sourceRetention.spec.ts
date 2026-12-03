@@ -29,7 +29,11 @@ it('keeps originals already referenced in other playlists, including path aliase
     await recyclableSources([source], [destination], [destination], versions, [source])
   ).toEqual([])
   expect(await recyclableSources([source], [destination], [destination], versions)).toEqual([
-    source
+    expect.objectContaining({
+      filePath: source,
+      version: expect.any(String),
+      destinations: [{ filePath: destination, version: expect.any(String) }]
+    })
   ])
 })
 
@@ -47,5 +51,5 @@ it('keeps originals that change after copying starts and returns one entry per u
       [destination, stored],
       versions
     )
-  ).toEqual([source])
+  ).toEqual([expect.objectContaining({ filePath: source })])
 })

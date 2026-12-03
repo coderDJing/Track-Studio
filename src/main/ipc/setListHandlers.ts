@@ -11,6 +11,10 @@ import {
   readManagedAudioReferences
 } from '../services/managedAudioReferences'
 import { getSetCustodyDirAbs, resolveSetItemAbsPath } from '../services/setCustody'
+import { recycleSetSources, requestedSetRecycleIds } from '../services/setSourceRecycle'
+import type { RecycleSourceGuard } from '../services/djSourceRecycleGuard'
+import { moveFileWithoutOverwrite } from '../services/moveFileWithoutOverwrite'
+import type { SetSourceRecycleRequest } from '../../shared/djSourceRecycle'
 import { appendSetCustodyItems } from '../services/appendSetCustodyItems'
 import { withSetCustodyProgress } from './setCustodyProgress'
 import { registerSetAutoOrderHandlers } from './setAutoOrderHandlers'
@@ -504,59 +508,6 @@ export async function removeSetItemsByPlaylistWithCustodyCleanup(
   return removed
 }
 
-async function recycleSetItemFilesAndRemoveItems(ids: string[]): Promise<{
-  total: number
-  success: number
-  failed: number
-  removedPaths: string[]
-  removedSetItemIds: string[]
-}> {
-  const items = listSetItemsByIds(ids)
-  const byFilePath = new Map<string, { filePath: string; itemIds: string[] }>()
-  for (const item of items) {
-    const key = normalizeSetFilePathKey(item.filePath)
-    if (!key) continue
-    const group = byFilePath.get(key) || { filePath: item.filePath, itemIds: [] }
-    group.itemIds.push(item.id)
-    byFilePath.set(key, group)
-  }
-
-  const removedPaths: string[] = []
-  const removedSetItemIds: string[] = []
-  let failed = 0
-  for (const group of byFilePath.values()) {
-    try {
-      const result = await moveFileToRecycleBin(group.filePath, {
-        originalPlaylistPath: null,
-        sourceType: 'set_export_after_delete'
-      })
-      if (result.status !== 'moved') {
-        failed += group.itemIds.length
-        log.error('[setList] recycle set item file failed', {
-          filePath: group.filePath,
-          status: result.status,
-          error: result.error
-        })
-        continue
-      }
-      removeSetItemsByIds(group.itemIds)
-      removedPaths.push(group.filePath)
-      removedSetItemIds.push(...group.itemIds)
-    } catch (error) {
-      failed += group.itemIds.length
-      log.error('[setList] recycle set item file failed', { filePath: group.filePath, error })
-    }
-  }
-
-  return {
-    total: items.length,
-    success: removedSetItemIds.length,
-    failed,
-    removedPaths,
-    removedSetItemIds
-  }
-}
-
 function buildPlaylistUuidToNameMap(): Map<string, string> {
   const nodes = loadLibraryNodes()
   const map = new Map<string, string>()
@@ -600,7 +551,10 @@ type SetDeleteProtectionResult = {
   unprotectedFiles: string[]
 }
 
-async function moveFilesToSetCustody(filePaths: string[]): Promise<SetCustodyResult> {
+async function moveFilesToSetCustody(
+  filePaths: string[],
+  verifySource?: RecycleSourceGuard
+): Promise<SetCustodyResult> {
   const movedMap = new Map<string, string>()
   const sourceStats = new Map<string, { size: number; mtimeMs: number }>()
   const failures: Array<{ filePath: string; error: string }> = []
@@ -621,7 +575,12 @@ async function moveFilesToSetCustody(filePaths: string[]): Promise<SetCustodyRes
         const base = path.basename(fileName, ext)
         destPath = path.join(custodyDir, `${base}_${uuidV4().slice(0, 8)}${ext}`)
       }
-      await fs.move(filePath, destPath, { overwrite: false })
+      if (verifySource) {
+        const { stat, beforeUnlink } = await verifySource(filePath)
+        await moveFileWithoutOverwrite(filePath, destPath, stat, beforeUnlink)
+      } else {
+        await fs.move(filePath, destPath, { overwrite: false })
+      }
       movedMap.set(filePath, destPath)
       remapTrackVersionFile(filePath, destPath)
       try {
@@ -693,7 +652,8 @@ function findMovedDestination(movedMap: Map<string, string>, filePath: string): 
 }
 
 export async function protectSetReferencedFilesForDeletion(
-  filePaths: string[]
+  filePaths: string[],
+  verifySource?: RecycleSourceGuard
 ): Promise<SetDeleteProtectionResult> {
   const normalizedPaths = normalizeRequestedFilePaths(filePaths)
   if (normalizedPaths.length === 0) {
@@ -722,7 +682,7 @@ export async function protectSetReferencedFilesForDeletion(
   let movedMap = new Map<string, string>()
   const custodyFailures: Array<{ filePath: string; error: string }> = []
   if (protectedPaths.length > 0) {
-    const custodyResult = await moveFilesToSetCustody(protectedPaths)
+    const custodyResult = await moveFilesToSetCustody(protectedPaths, verifySource)
     movedMap = custodyResult.movedMap
     custodyFailures.push(...custodyResult.failures)
     await updateSetMappingsForMovedFiles(movedMap, custodyResult.sourceStats)
@@ -1013,15 +973,19 @@ export function registerSetListHandlers() {
     }
   })
 
-  ipcMain.handle('setList:recycle-item-files', async (_e, ids: string[]) => {
-    try {
-      assertLibraryMergeMutationAllowed()
-      return await recycleSetItemFilesAndRemoveItems(ids)
-    } catch (error) {
-      log.error('[setList] recycle item files failed', error)
-      return { total: 0, success: 0, failed: 0, removedPaths: [], removedSetItemIds: [] }
+  ipcMain.handle(
+    'setList:recycle-item-files',
+    async (_e, request: SetSourceRecycleRequest | string[]) => {
+      try {
+        assertLibraryMergeMutationAllowed()
+        return await recycleSetSources(request)
+      } catch (error) {
+        log.error('[setList] recycle item files failed', error)
+        const total = requestedSetRecycleIds(request).length
+        return { total, success: 0, failed: total, removedPaths: [], removedSetItemIds: [] }
+      }
     }
-  })
+  )
 
   ipcMain.handle(
     'setList:reorder',

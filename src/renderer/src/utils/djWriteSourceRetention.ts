@@ -1,7 +1,8 @@
 import choiceDialog from '@renderer/components/choiceDialog'
-import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
-import { delSongsViaSend } from '@renderer/utils/recycleBinActions'
+import { delSongsViaSend, type DeleteSummary } from '@renderer/utils/recycleBinActions'
+import { RendererFilePathSet } from './filePathComparison'
+import type { DjSourceRecyclePlan, SetSourceRecycleRequest } from '@shared/djSourceRecycle'
 
 export type DjWriteSource = {
   songListPath?: string
@@ -47,63 +48,76 @@ export const chooseSourceRetentionMode = async (params: {
   })
 }
 
+export type DjSourceRecycleResult = {
+  removedPaths: string[]
+  removedSetItemIds: string[]
+  recycledCount: number
+  retained: number
+  failed: number
+}
+
 export const deleteSourceTracksAfterWrite = async (params: {
   sourceFilePaths: string[]
-  setItemIds?: string[]
+  setItems?: SetSourceRecycleRequest['items']
   deletePayload?: DjWriteSource
-}) => {
-  const setItemIds = Array.isArray(params.setItemIds)
-    ? params.setItemIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-    : []
-  if (setItemIds.length > 0) {
-    const summary = (await window.electron.ipcRenderer.invoke(
-      'setList:recycle-item-files',
-      setItemIds
-    )) as {
-      success?: number
-      failed?: number
-      removedPaths?: string[]
-      removedSetItemIds?: string[]
-    }
-    const failed = Number(summary?.failed || 0)
-    if (failed > 0) {
-      await confirm({
-        title: t('rekordboxDesktop.deleteSourceFailedTitle'),
-        content: [
-          t('rekordboxDesktop.deleteSourceSuccessCount', { count: Number(summary?.success || 0) }),
-          t('rekordboxDesktop.deleteSourceFailedCount', { count: failed })
-        ],
-        confirmShow: false,
-        innerHeight: 0
-      })
-    }
-    return {
-      removedPaths: Array.isArray(summary?.removedPaths) ? summary.removedPaths : [],
-      removedSetItemIds: Array.isArray(summary?.removedSetItemIds) ? summary.removedSetItemIds : []
+  recyclePlan?: DjSourceRecyclePlan
+}): Promise<DjSourceRecycleResult> => {
+  const result: DjSourceRecycleResult = {
+    removedPaths: [],
+    removedSetItemIds: [],
+    recycledCount: 0,
+    retained: 0,
+    failed: 0
+  }
+  const sourcePaths = new RendererFilePathSet(params.sourceFilePaths)
+  const items = (params.setItems ?? []).filter((item) => sourcePaths.has(item.filePath))
+  const setPaths = new RendererFilePathSet(items.map((item) => item.filePath))
+  const collect = (summary: DeleteSummary, requestedCount: number) => {
+    const paths = Array.isArray(summary.removedPaths) ? summary.removedPaths : []
+    result.removedPaths.push(...paths)
+    result.recycledCount += summary.recycledCount ?? paths.length
+    result.retained += summary.retained ?? 0
+    result.failed += Math.max(
+      0,
+      requestedCount - (summary.success ?? 0),
+      (summary.failed ?? 0) + (summary.skipped ?? 0)
+    )
+  }
+
+  if (items.length) {
+    const itemCount = new Set(items.map((item) => item.itemId)).size
+    try {
+      const summary = (await window.electron.ipcRenderer.invoke('setList:recycle-item-files', {
+        items,
+        recyclePlan: params.recyclePlan
+      } satisfies SetSourceRecycleRequest)) as DeleteSummary & { removedSetItemIds?: string[] }
+      collect(summary, itemCount)
+      if (Array.isArray(summary.removedSetItemIds))
+        result.removedSetItemIds.push(...summary.removedSetItemIds)
+    } catch {
+      result.failed += itemCount
     }
   }
 
-  const payload =
-    params.deletePayload?.songListPath || params.deletePayload?.sourceType
-      ? {
-          filePaths: params.sourceFilePaths,
-          songListPath: params.deletePayload?.songListPath,
-          sourceType: params.deletePayload?.sourceType
-        }
-      : params.sourceFilePaths
-  const summary = await delSongsViaSend(payload)
-  const removedPaths = Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
-  const failed = Number(summary?.failed || 0)
-  if (failed > 0) {
-    await confirm({
-      title: t('rekordboxDesktop.deleteSourceFailedTitle'),
-      content: [
-        t('rekordboxDesktop.deleteSourceSuccessCount', { count: Number(summary?.success || 0) }),
-        t('rekordboxDesktop.deleteSourceFailedCount', { count: failed })
-      ],
-      confirmShow: false,
-      innerHeight: 0
-    })
+  const filePaths = [...sourcePaths].filter((file) => !setPaths.has(file))
+  if (filePaths.length) {
+    const payload =
+      params.recyclePlan || params.deletePayload?.songListPath || params.deletePayload?.sourceType
+        ? { filePaths, ...params.deletePayload, recyclePlan: params.recyclePlan }
+        : filePaths
+    collect(await delSongsViaSend(payload), filePaths.length)
   }
-  return { removedPaths, removedSetItemIds: [] }
+  return result
+}
+
+export function getDjSourceRecycleMessages(result?: DjSourceRecycleResult): string[] {
+  if (!result) return []
+  const lines: string[] = []
+  if (result.recycledCount)
+    lines.push(t('rekordboxDesktop.deleteSourceSuccessCount', { count: result.recycledCount }))
+  if (result.retained)
+    lines.push(t('rekordboxDesktop.deleteSourceRetainedCount', { count: result.retained }))
+  if (result.failed)
+    lines.push(t('rekordboxDesktop.deleteSourceFailedCount', { count: result.failed }))
+  return lines
 }

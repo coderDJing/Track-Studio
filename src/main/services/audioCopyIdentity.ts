@@ -11,6 +11,7 @@ export async function readAudioFileVersion(file: string, followLinks = true) {
     : `path:${mainFilePathKey(await fs.realpath(file))}`
   return {
     identity,
+    dataVersion: `${identity}:${stat.size}:${stat.mtimeNs}`,
     version: `${identity}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
     size: stat.size
   }

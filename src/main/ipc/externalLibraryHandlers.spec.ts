@@ -303,7 +303,21 @@ describe('Serato crate snapshot', () => {
     })
     await expect(submit()).resolves.toMatchObject({
       ok: true,
-      summary: { recyclableSourcePaths: [filePath] }
+      summary: {
+        recyclableSourcePaths: [filePath],
+        recyclePlan: {
+          libraryDir: expect.any(String),
+          files: [
+            {
+              filePath,
+              version: expect.any(String),
+              destinations: [
+                { filePath: path.join(targetRootDir, 'Track(1).mp3'), version: expect.any(String) }
+              ]
+            }
+          ]
+        }
+      }
     })
     expect(await fs.readFile(filePath, 'utf8')).toBe('updated source after staging')
   })

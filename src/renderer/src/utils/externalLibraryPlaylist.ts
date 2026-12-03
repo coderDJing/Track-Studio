@@ -1,6 +1,8 @@
 import {
   chooseSourceRetentionMode,
   deleteSourceTracksAfterWrite,
+  getDjSourceRecycleMessages,
+  type DjSourceRecycleResult,
   type DjWriteSource
 } from './djWriteSourceRetention'
 import { sortByPlaylistTrackNumber } from '@shared/playlistTrackOrder'
@@ -225,23 +227,34 @@ async function writeExternalLibraryPlaylist(
         : t('library.externalPlaylistOperationFailed')
     )
   }
-  const recyclable = new RendererFilePathSet(response.summary.recyclableSourcePaths)
-  let removed: Awaited<ReturnType<typeof deleteSourceTracksAfterWrite>> = {
-    removedPaths: [],
-    removedSetItemIds: []
-  }
-  let recyclingFailed = false
-  if (retention === 'reset' && !response.summary.refreshFailed && recyclable.size) {
+  let removed: DjSourceRecycleResult | undefined
+  if (retention === 'reset' && !response.summary.refreshFailed) {
+    const recyclePlan = response.summary.recyclePlan
+    const recyclable = new RendererFilePathSet(recyclePlan?.files.map((file) => file.filePath))
     const eligible = selectedTracks.filter((track) => recyclable.has(track.filePath))
-    if (eligible.length) {
+    const selectedPaths = new RendererFilePathSet(selectedTracks.map((track) => track.filePath))
+    removed = {
+      removedPaths: [],
+      removedSetItemIds: [],
+      recycledCount: 0,
+      retained: selectedPaths.size,
+      failed: 0
+    }
+    if (recyclePlan && eligible.length) {
+      const eligibleCount = new RendererFilePathSet(eligible.map((track) => track.filePath)).size
       try {
         removed = await deleteSourceTracksAfterWrite({
           sourceFilePaths: eligible.map((track) => track.filePath),
-          setItemIds: eligible.flatMap((track) => (track.setItemId ? [track.setItemId] : [])),
-          deletePayload: params.localSource
+          setItems: eligible.flatMap((track) =>
+            track.setItemId ? [{ itemId: track.setItemId, filePath: track.filePath }] : []
+          ),
+          deletePayload: params.localSource,
+          recyclePlan
         })
+        removed.retained += selectedPaths.size - eligibleCount
       } catch {
-        recyclingFailed = true
+        removed.failed = eligibleCount
+        removed.retained -= eligibleCount
       }
     }
   }
@@ -269,17 +282,14 @@ async function writeExternalLibraryPlaylist(
           ]
         : []),
       ...(response.summary.refreshFailed ? [t('library.externalWriteRefreshWarning')] : []),
-      ...(recyclingFailed ? [t('library.externalWriteSourceCleanupWarning')] : []),
-      ...(retention === 'reset' && !response.summary.refreshFailed && !recyclingFailed
-        ? [t('rekordboxDesktop.successDeletedSourceTracks', { count: removed.removedPaths.length })]
-        : [])
+      ...getDjSourceRecycleMessages(removed)
     ],
     confirmShow: false
   })
   return {
     ...response.summary,
-    removedSourceFilePaths: removed.removedPaths,
-    removedSetItemIds: removed.removedSetItemIds,
+    removedSourceFilePaths: removed?.removedPaths ?? [],
+    removedSetItemIds: removed?.removedSetItemIds ?? [],
     mode: 'append',
     playlistId: Number(response.summary.playlistId || 0),
     playlistName: target.target.playlistName || '',

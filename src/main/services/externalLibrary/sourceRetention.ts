@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { mainFilePathKey } from '../../filePathComparison'
 import { readAudioFileVersion } from '../audioCopyIdentity'
+import type { DjSourceRecyclePlan } from '../../../shared/djSourceRecycle'
 
 const pathKey = (file: string) => mainFilePathKey(path.resolve(file))
 const STAT_CONCURRENCY = 32
@@ -32,7 +33,7 @@ export async function recyclableSources(
   members: string[],
   sourceVersions: ReadonlyMap<string, string>,
   libraryReferences = members
-) {
+): Promise<DjSourceRecyclePlan['files']> {
   if (!sources.length || sources.length !== destinations.length) return []
   const stored = new Set(members.map(pathKey))
   if (destinations.some((file) => !stored.has(pathKey(file)))) return []
@@ -71,17 +72,31 @@ export async function recyclableSources(
       if ((await versionIfPresent(candidate.file))?.version === sourceVersions.get(key))
         recyclable.push(candidate.file)
     }
-    if (recyclable.length) {
-      const currentDestinations = await captureSourceVersions(destinations)
-      if (
-        destinations.some(
-          (file) =>
-            currentDestinations.get(pathKey(file)) !== verifiedDestinations.get(pathKey(file))
-        )
+    if (!recyclable.length) return []
+    const currentDestinations = await captureSourceVersions(destinations)
+    if (
+      destinations.some(
+        (file) => currentDestinations.get(pathKey(file)) !== verifiedDestinations.get(pathKey(file))
       )
-        return []
+    )
+      return []
+    const destinationsBySource = new Map<
+      string,
+      Map<string, { filePath: string; version: string }>
+    >()
+    for (const [index, file] of sources.entries()) {
+      const key = pathKey(file)
+      const stored = destinations[index]
+      const storedKey = pathKey(stored)
+      const versions = destinationsBySource.get(key) ?? new Map()
+      versions.set(storedKey, { filePath: stored, version: verifiedDestinations.get(storedKey)! })
+      destinationsBySource.set(key, versions)
     }
-    return recyclable
+    return recyclable.map((filePath) => ({
+      filePath,
+      version: sourceVersions.get(pathKey(filePath))!,
+      destinations: [...destinationsBySource.get(pathKey(filePath))!.values()]
+    }))
   } catch {
     return []
   }

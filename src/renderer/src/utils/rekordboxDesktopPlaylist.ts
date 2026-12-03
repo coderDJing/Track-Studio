@@ -2,6 +2,8 @@ import { isExternalDjPlaybackSource } from './externalDjPlaybackSource'
 import {
   chooseSourceRetentionMode,
   deleteSourceTracksAfterWrite,
+  getDjSourceRecycleMessages,
+  type DjSourceRecycleResult,
   type DjWriteSource
 } from './djWriteSourceRetention'
 import confirm from '@renderer/components/confirmDialog'
@@ -107,7 +109,7 @@ const refreshDesktopTreeAfterSuccess = async (summary: RekordboxDesktopPlaylistS
 
 const showSuccessSummary = async (
   summary: RekordboxDesktopPlaylistSuccessSummary,
-  removedSourceFilePaths?: string[]
+  recycleResult?: DjSourceRecycleResult
 ) => {
   await refreshDesktopTreeAfterSuccess(summary)
   const lines = [
@@ -121,11 +123,7 @@ const showSuccessSummary = async (
   for (const warning of summary.tagWarnings ?? []) {
     lines.push(`${warning.track} · ${warning.name} — ${t(`myTags.${warning.issue}`)}`)
   }
-  if (Array.isArray(removedSourceFilePaths) && removedSourceFilePaths.length > 0) {
-    lines.push(
-      t('rekordboxDesktop.successDeletedSourceTracks', { count: removedSourceFilePaths.length })
-    )
-  }
+  lines.push(...getDjSourceRecycleMessages(recycleResult))
   await confirm({
     title:
       summary.mode === 'append'
@@ -278,25 +276,22 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
     return null
   }
 
-  let removedSourceFilePaths: string[] = []
-  let removedSetItemIds: string[] = []
-  if (deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length > 0) {
-    const deleteSummary = await deleteSourceTracksAfterWrite({
-      sourceFilePaths: copyResponse.summary.sourceFilePaths,
-      setItemIds: originalTracks
-        .map((track) => track.setItemId)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0),
-      deletePayload: params.deletePayload
-    })
-    removedSourceFilePaths = deleteSummary.removedPaths
-    removedSetItemIds = deleteSummary.removedSetItemIds
-  }
+  const recycleResult =
+    deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length
+      ? await deleteSourceTracksAfterWrite({
+          sourceFilePaths: copyResponse.summary.sourceFilePaths,
+          setItems: originalTracks.flatMap((track) =>
+            track.setItemId ? [{ itemId: track.setItemId, filePath: track.filePath }] : []
+          ),
+          deletePayload: params.deletePayload
+        })
+      : undefined
 
-  await showSuccessSummary(summary, removedSourceFilePaths)
+  await showSuccessSummary(summary, recycleResult)
   return {
     ...summary,
-    removedSourceFilePaths,
-    removedSetItemIds
+    removedSourceFilePaths: recycleResult?.removedPaths ?? [],
+    removedSetItemIds: recycleResult?.removedSetItemIds ?? []
   }
 }
 
@@ -365,24 +360,21 @@ export const openRekordboxDesktopPlaylistForPlaylist = async (params: {
     return null
   }
 
-  let removedSourceFilePaths: string[] = []
-  let removedSetItemIds: string[] = []
-  if (deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length > 0) {
-    const deleteSummary = await deleteSourceTracksAfterWrite({
-      sourceFilePaths: copyResponse.summary.sourceFilePaths,
-      setItemIds: originalTracks
-        .map((track) => track.setItemId)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0),
-      deletePayload: params.deletePayload
-    })
-    removedSourceFilePaths = deleteSummary.removedPaths
-    removedSetItemIds = deleteSummary.removedSetItemIds
-  }
+  const recycleResult =
+    deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length
+      ? await deleteSourceTracksAfterWrite({
+          sourceFilePaths: copyResponse.summary.sourceFilePaths,
+          setItems: originalTracks.flatMap((track) =>
+            track.setItemId ? [{ itemId: track.setItemId, filePath: track.filePath }] : []
+          ),
+          deletePayload: params.deletePayload
+        })
+      : undefined
 
-  await showSuccessSummary(summary, removedSourceFilePaths)
+  await showSuccessSummary(summary, recycleResult)
   return {
     ...summary,
-    removedSourceFilePaths,
-    removedSetItemIds
+    removedSourceFilePaths: recycleResult?.removedPaths ?? [],
+    removedSetItemIds: recycleResult?.removedSetItemIds ?? []
   }
 }

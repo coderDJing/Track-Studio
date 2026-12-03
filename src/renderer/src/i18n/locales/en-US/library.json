@@ -107,7 +107,6 @@
     "externalWriteTrackCount": "Selected tracks ({count})",
     "externalWriteNoSearchResults": "No matching playlists",
     "externalWriteRefreshWarning": "The write completed. Refresh the destination library to see the result.",
-    "externalWriteSourceCleanupWarning": "The destination playlist was updated. Source recycling was interrupted. Check the source playlist.",
     "externalWriteConfirm": "Write to playlist",
     "externalWriteSuccessTitle": "Tracks written to Serato playlist",
     "externalWriteSkippedGrid": "The audio format of {count} tracks does not support beatgrid export. Source tracks were kept.",

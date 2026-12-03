@@ -107,7 +107,6 @@
     "externalWriteTrackCount": "待写入 {count} 首曲目",
     "externalWriteNoSearchResults": "没有匹配的播放列表",
     "externalWriteRefreshWarning": "写入已完成，但未能刷新目标曲库。请刷新后查看结果。",
-    "externalWriteSourceCleanupWarning": "目标播放列表已写入。源曲目回收未完成，请检查源歌单。",
     "externalWriteConfirm": "写入播放列表",
     "externalWriteSuccessTitle": "已写入 Serato 播放列表",
     "externalWriteSkippedGrid": "有 {count} 首的音频格式暂不支持导出拍网，已保留源曲目。",

@@ -66,6 +66,7 @@ import {
 } from '../services/externalLibrary/seratoMarkersWriter'
 import { getPlaylistNumericId } from '../services/externalLibrary/browserAdapter'
 import { log } from '../log'
+import store from '../store'
 
 const SERATO_TRACK_METADATA_CACHE_TTL_MS = 5 * 60_000
 const snapshotCache = new Map<string, { snapshot: ExternalLibrarySnapshot; sourceStamp?: string }>()
@@ -466,6 +467,7 @@ export function registerExternalLibraryHandlers() {
     }
   ): Promise<ExternalLibraryMutationResponse> => {
     const { kind, sourcePath } = parseRequest(request)
+    const libraryDir = store.databaseDir
     let copiedPaths: string[] = []
     try {
       const seratoRoot = kind === 'serato' && isSeratoV4SourcePath(sourcePath)
@@ -673,7 +675,7 @@ export function registerExternalLibraryHandlers() {
               ? summary.storedPaths
               : request.trackPaths
             : undefined
-        const recyclableSourcePaths =
+        const reusableSources =
           !skippedGridCount && written && selected && sourceVersions
             ? await recyclableSources(
                 retentionSources,
@@ -692,7 +694,10 @@ export function registerExternalLibraryHandlers() {
           ok: true,
           summary: {
             ...writtenSummary,
-            recyclableSourcePaths,
+            recyclableSourcePaths: reusableSources?.map((file) => file.filePath),
+            recyclePlan: reusableSources?.length
+              ? { libraryDir, files: reusableSources }
+              : undefined,
             playlistId: selected ? getPlaylistNumericId(selected) : undefined,
             parentExternalId: parent?.id || summary.parentExternalId
           }

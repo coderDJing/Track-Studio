@@ -1,4 +1,5 @@
 import type { SongBeatGridMapV2 } from './songBeatGridMapV2'
+import type { DjSourceRecyclePlan } from './djSourceRecycle'
 export type ExternalLibraryKind = 'serato' | 'traktor' | 'engineDj'
 
 export const isExternalLibraryKind = (value: unknown): value is ExternalLibraryKind =>
@@ -76,6 +77,7 @@ export type ExternalLibraryMutationResponse = {
     refreshFailed?: boolean
     mappedMemoryCueCount?: number
     recyclableSourcePaths?: string[]
+    recyclePlan?: DjSourceRecyclePlan
     storedPaths?: string[]
     skippedDuplicateCount?: number
   }

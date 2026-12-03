@@ -113,7 +113,9 @@ it('recycles only confirmed independent source files, including when paths alias
     await fs.copyFile(a, b)
     await fs.link(b, alias)
     const versions = await captureSourceVersions([a, alias])
-    expect(await recyclableSources([a, alias], [b, b], [b], versions)).toEqual([a])
+    expect(await recyclableSources([a, alias], [b, b], [b], versions)).toEqual([
+      expect.objectContaining({ filePath: a })
+    ])
     expect(await recyclableSources([a], [b], [], versions)).toEqual([])
     expect(
       await recyclableSources(

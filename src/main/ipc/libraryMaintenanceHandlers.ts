@@ -29,6 +29,7 @@ import {
 } from '../recycleBinDb'
 import { scanSongList as svcScanSongList } from '../services/scanSongs'
 import { RECYCLE_BIN_UUID } from '../../shared/recycleBin'
+import type { DjSourceRecyclePlan } from '../../shared/djSourceRecycle'
 import {
   RECORDING_LIBRARY_CHANGED_EVENT,
   RECORDING_LIBRARY_UUID
@@ -60,6 +61,8 @@ import {
   isSupportedPlaylistTrackNumberListRoot
 } from '../services/playlistTrackNumbers'
 import { protectSetReferencedFilesForDeletion } from './setListHandlers'
+import { findSetItemsByFilePath } from '../setListDb'
+import { createDjSourceRecycleGuard } from '../services/djSourceRecycleGuard'
 import {
   assertLibraryMergeMutationAllowed,
   deferLibraryMaintenanceAfterMergeLockReleased,
@@ -113,6 +116,7 @@ type DeleteSongsPayload = {
   songListPath?: string
   sourceType?: string
   diagnosticContext?: string
+  recyclePlan?: DjSourceRecyclePlan
 }
 
 type FileIoDiagnosticSnapshot = ReturnType<typeof getBackgroundFileIoDiagnosticSnapshot>
@@ -356,6 +360,9 @@ export function registerLibraryMaintenanceHandlers() {
         : ''
     const diagnosticsEnabled = isPackagedRcBuild() && diagnosticContext === 'delete-all-above'
     const uniquePaths = uniqueMainFilePaths(filePaths.filter(Boolean))
+    const recyclePlan = Array.isArray(payload) ? undefined : payload.recyclePlan
+    const verifySource =
+      recyclePlan === undefined ? undefined : createDjSourceRecycleGuard(recyclePlan)
     const releasePlaylistViewSnapshotMutation =
       beginPlaylistViewSnapshotMutationByPaths(uniquePaths)
     const releaseLibraryTreeWatcherBulk = beginLibraryTreeWatcherBulkOperation()
@@ -398,7 +405,7 @@ export function registerLibraryMaintenanceHandlers() {
     }
     try {
       const protectionStartedAtMs = performance.now()
-      const setProtection = await protectSetReferencedFilesForDeletion(uniquePaths)
+      const setProtection = await protectSetReferencedFilesForDeletion(uniquePaths, verifySource)
       protectionMs = performance.now() - protectionStartedAtMs
       const protectedMovedPaths = setProtection.protectedFiles
         .filter((item) => item.success)
@@ -421,7 +428,15 @@ export function registerLibraryMaintenanceHandlers() {
               sourceType,
               deferDerivedCacheTransfer: true,
               deferRecycleBinRecord: true,
-              listRootByDirCache
+              listRootByDirCache,
+              verifySource: verifySource
+                ? () =>
+                    verifySource(item, () => {
+                      assertLibraryMergeMutationAllowed()
+                      if (findSetItemsByFilePath(item, { requireComplete: true }).length)
+                        throw new Error('DJ_RECYCLE_SET_CHANGED')
+                    })
+                : undefined
             })
             if (result.status === 'failed') {
               throw new Error(result.error || 'move to recycle bin failed')
@@ -450,7 +465,7 @@ export function registerLibraryMaintenanceHandlers() {
         })
       }
       const moveBatchStartedAtMs = performance.now()
-      const { success, failed, hasENOSPC, skipped, results } = await runWithConcurrency(tasks, {
+      const { failed, hasENOSPC, skipped, results } = await runWithConcurrency(tasks, {
         concurrency: DELETE_SONGS_BATCH_CONCURRENCY,
         yieldEvery: DELETE_SONGS_BATCH_YIELD_EVERY,
         onProgress: (done, total) => {
@@ -468,9 +483,18 @@ export function registerLibraryMaintenanceHandlers() {
           waitForUserDecision(mainWindow.instance ?? null, batchId, 'delSongs', interruptPayload)
       })
       moveBatchMs = performance.now() - moveBatchStartedAtMs
-      completedSuccess = success + protectedMovedPaths.length
+      const moveResults = results.filter(
+        (item): item is RecycleBinMoveResult =>
+          !(item instanceof Error) && isRecycleBinMoveResult(item) && item.status === 'moved'
+      )
+      completedSuccess = moveResults.length + protectedMovedPaths.length
       completedFailed = failed + protectedFailedCount
-      completedSkipped = skipped
+      completedSkipped =
+        skipped +
+        results.filter(
+          (item) =>
+            !(item instanceof Error) && isRecycleBinMoveResult(item) && item.status === 'skipped'
+        ).length
       completedHasENOSPC = hasENOSPC
       // 回收站记录已在每个文件搬完后分片落库（见 deferRecycleBinRecord），这里只兜底清一次尾巴。
       flushDeferredRecycleBinRecords()
@@ -481,7 +505,7 @@ export function registerLibraryMaintenanceHandlers() {
           success: completedSuccess,
           failed: completedFailed,
           hasENOSPC,
-          skipped,
+          skipped: completedSkipped,
           errorSamples: results
             .map((r, i) =>
               r instanceof Error ? { code: getErrorCode(r), message: r.message, index: i } : null
@@ -498,10 +522,6 @@ export function registerLibraryMaintenanceHandlers() {
           total: uniquePaths.length
         })
       }
-      const moveResults = results.filter(
-        (item): item is RecycleBinMoveResult =>
-          !(item instanceof Error) && isRecycleBinMoveResult(item)
-      )
       const removedPaths = moveResults.map((item) => item.srcPath).concat(protectedMovedPaths)
       // 序号整理要 readdir 整个歌单、全量读一次缓存、逐个 stat 幸存文件、再整表写回，
       // 几百首的量级就是秒级主线程工作；而它在最后一个进度事件之后，白白占着 renderer 的
@@ -517,6 +537,8 @@ export function registerLibraryMaintenanceHandlers() {
         success: completedSuccess,
         failed: completedFailed,
         skipped: completedSkipped,
+        recycledCount: moveResults.length,
+        retained: protectedMovedPaths.length,
         hasENOSPC: completedHasENOSPC,
         removedPaths,
         protectedFiles: setProtection.protectedFiles
@@ -559,12 +581,17 @@ export function registerLibraryMaintenanceHandlers() {
   ipcMain.handle('delSongsAwaitable', async (_e, payload: DeleteSongsPayload | string[]) => {
     try {
       return await executeDelSongs(payload)
-    } catch {
+    } catch (error) {
+      const paths = Array.isArray(payload) ? payload : payload?.filePaths
+      const total = Array.isArray(paths)
+        ? uniqueMainFilePaths(paths.filter((file) => typeof file === 'string' && !!file)).length
+        : 0
       return {
-        total: 0,
+        total,
         success: 0,
-        failed: 0,
-        removedPaths: []
+        failed: total,
+        removedPaths: [],
+        error: error instanceof Error ? error.message : String(error)
       }
     }
   })
