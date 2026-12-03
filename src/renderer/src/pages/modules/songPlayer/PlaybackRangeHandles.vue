@@ -10,14 +10,15 @@ interface Props {
   waveformShow: boolean
   locked?: boolean
   lockedRanges?: PlaybackRangePercentRange[]
+  dragTarget?: string
 }
 
 const props = defineProps<Props>()
 
 const emit = defineEmits<{
-  (e: 'update:modelValueStart', value: number): void
-  (e: 'update:modelValueEnd', value: number): void
-  (e: 'dragEnd'): void
+  (e: 'update:modelValueStart', value: number, target?: string): void
+  (e: 'update:modelValueEnd', value: number, target?: string): void
+  (e: 'dragEnd', target?: string, changed?: boolean): void
 }>()
 
 type Handle = 'start' | 'end'
@@ -28,6 +29,7 @@ const drag = shallowRef<{
   startX: number
   startPercent: number
   lastPercent: number
+  target?: string
 } | null>(null)
 
 const canDrag = computed(
@@ -62,7 +64,9 @@ const endDrag = () => {
   if (current.element.hasPointerCapture(current.pointerId)) {
     current.element.releasePointerCapture(current.pointerId)
   }
-  if (current.lastPercent !== current.startPercent) emit('dragEnd')
+  const changed = current.lastPercent !== current.startPercent
+  if (current.target === props.dragTarget && (current.target !== undefined || changed))
+    emit('dragEnd', current.target, changed)
 }
 
 const handlePointerDown = (event: PointerEvent, handle: Handle) => {
@@ -78,7 +82,8 @@ const handlePointerDown = (event: PointerEvent, handle: Handle) => {
     pointerId: event.pointerId,
     startX: event.clientX,
     startPercent: percent,
-    lastPercent: percent
+    lastPercent: percent,
+    target: props.dragTarget
   }
   window.addEventListener('blur', endDrag)
 }
@@ -98,8 +103,8 @@ const handlePointerMove = (event: PointerEvent) => {
   )
   if (percent === current.lastPercent) return
   current.lastPercent = percent
-  if (current.handle === 'start') emit('update:modelValueStart', percent)
-  else emit('update:modelValueEnd', percent)
+  if (current.handle === 'start') emit('update:modelValueStart', percent, current.target)
+  else emit('update:modelValueEnd', percent, current.target)
 }
 
 const handlePointerEnd = (event: PointerEvent) => {
@@ -109,6 +114,7 @@ const handlePointerEnd = (event: PointerEvent) => {
 watch(canDrag, (enabled) => {
   if (!enabled) endDrag()
 })
+watch(() => props.dragTarget, endDrag, { flush: 'sync' })
 onBeforeUnmount(endDrag)
 </script>
 

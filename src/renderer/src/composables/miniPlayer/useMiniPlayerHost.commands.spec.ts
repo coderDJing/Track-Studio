@@ -1,4 +1,4 @@
-import { computed, effectScope, ref } from 'vue'
+import { computed, effectScope, ref, shallowRef } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -11,6 +11,7 @@ import {
 } from '@shared/miniPlayerWindow'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { buildLiteSongInfo } from '../../../../main/services/songInfoLite'
+import type { WebAudioPlayer } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 
 vi.mock('vue', async (original) => ({
   ...(await original<typeof import('vue')>()),
@@ -42,12 +43,21 @@ it('rejects stale mini-player actions including changes to the songs above the c
   const seekPercent = vi.fn()
   const delSong = vi.fn()
   const delAllAbove = vi.fn()
+  const changeRange = vi.fn()
+  const saveRange = vi.fn()
+  let loadedPath = current.filePath
+  const audioPlayer = shallowRef({
+    getLoadedFilePath: () => loadedPath,
+    isPlaying: () => false,
+    on: vi.fn(),
+    off: vi.fn()
+  } as unknown as WebAudioPlayer)
   const scope = effectScope()
   try {
     scope.run(() =>
       useMiniPlayerHost({
         runtime,
-        audioPlayer: ref(null),
+        audioPlayer,
         isPlaying: computed(() => false),
         playerCurrentSeconds: ref(0),
         playerWaveformDurationSec: computed(() => 30),
@@ -67,9 +77,9 @@ it('rejects stale mini-player actions including changes to the songs above the c
           exportTrackWithFolder: action,
           playAtSeconds,
           seekPercent,
-          setPlaybackRangeStartPercent: action,
-          setPlaybackRangeEndPercent: action,
-          savePlaybackRange: action,
+          setPlaybackRangeStartPercent: changeRange,
+          setPlaybackRangeEndPercent: changeRange,
+          savePlaybackRange: saveRange,
           togglePlaybackRange: action,
           setVolume: action,
           getVolume: () => 1
@@ -98,18 +108,32 @@ it('rejects stale mini-player actions including changes to the songs above the c
     await dispatch({ type: 'delete', target })
     expect(delSong).toHaveBeenCalledOnce()
     runtime.playerReady = true
-    const cue = { type: 'playAtSeconds', target, seconds: 12 } as const
-    const seek = { type: 'seekPercent', target, percent: 0.75 } as const
+    listener(MINI_PLAYER_CHANNELS.rendererReady)()
+    const playbackTarget = (send.mock.lastCall?.[1] as MiniPlayerHostState).playbackTarget
+    expect(playbackTarget).toBeTruthy()
+    const cue = { type: 'playAtSeconds', target: playbackTarget, seconds: 12 } as const
+    const seek = { type: 'seekPercent', target: playbackTarget, percent: 0.75 } as const
+    const range = {
+      type: 'savePlaybackRange',
+      edge: 'start',
+      target: playbackTarget,
+      value: 25
+    } as const
     await dispatch(cue)
     await dispatch(seek)
+    await dispatch(range)
     expect(playAtSeconds).toHaveBeenCalledExactlyOnceWith(12)
     expect(seekPercent).toHaveBeenCalledExactlyOnceWith(0.75)
+    expect(changeRange).toHaveBeenCalledExactlyOnceWith(25)
+    expect(saveRange).toHaveBeenCalledOnce()
     runtime.isSwitchingSong = true
     await dispatch(cue)
+    await dispatch(range)
     runtime.isSwitchingSong = false
     data.playingSong = { ...current, mixtapeItemId: 'second-entry' }
     await dispatch(cue)
     await dispatch(seek)
+    await dispatch(range)
     expect(playAtSeconds).toHaveBeenCalledTimes(1)
     expect(seekPercent).toHaveBeenCalledTimes(1)
     data.playingSong = current
@@ -122,6 +146,17 @@ it('rejects stale mini-player actions including changes to the songs above the c
     expect(playAtSeconds).toHaveBeenCalledTimes(1)
     expect(seekPercent).toHaveBeenCalledTimes(1)
     expect(action).not.toHaveBeenCalled()
+    expect(changeRange).toHaveBeenCalledOnce()
+    expect(saveRange).toHaveBeenCalledOnce()
+    loadedPath = 'previous.wav'
+    data.playingSong = { ...current, filePath: 'next.wav' }
+    listener(MINI_PLAYER_CHANNELS.rendererReady)()
+    expect(send.mock.lastCall?.[1]).toMatchObject({
+      playbackTarget: '',
+      currentSeconds: 0,
+      durationSeconds: 0,
+      isPlaying: false
+    })
   } finally {
     scope.stop()
   }

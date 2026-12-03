@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onMounted,
   onUnmounted,
   ref,
@@ -23,7 +24,8 @@ import { useCover } from '@renderer/pages/modules/songPlayer/useCover'
 import { usePlayerHotkeys } from '@renderer/pages/modules/songPlayer/usePlayerHotkeys'
 import { useMiniPlayerRemoteWaveform } from '@renderer/composables/miniPlayer/useMiniPlayerRemoteWaveform'
 import { useMiniPlayerPlayheadDiagnostics } from '@renderer/composables/miniPlayer/useMiniPlayerPlayheadDiagnostics'
-import { cloneMiniPlayerHostState } from '@renderer/composables/miniPlayer/miniPlayerStateClone'
+import { createMiniPlayerPlaybackState } from '@renderer/composables/miniPlayer/miniPlayerPlaybackState'
+import { clampVolumeValue } from '@renderer/utils/windowVolume'
 import {
   cloneMiniPlayerTaskProgress,
   type MiniPlayerTaskProgress
@@ -41,7 +43,6 @@ import {
   MINI_PLAYER_CHANNELS,
   miniPlayerTrackTarget,
   miniPlayerControlsWidth,
-  miniPlayerPlaybackTarget,
   type MiniPlayerCommand,
   type MiniPlayerCoverPopupAnchor,
   type MiniPlayerHostState,
@@ -65,6 +66,10 @@ const pinRef = useTemplateRef<HTMLButtonElement>('pinRef')
 const closeRef = useTemplateRef<HTMLButtonElement>('closeRef')
 const coverAnchorRef = useTemplateRef<HTMLDivElement>('coverAnchorRef')
 const hostState = ref<MiniPlayerHostState | null>(null)
+const playbackState = createMiniPlayerPlaybackState()
+let sentInitialState = false
+let volumeCommandSequence = 0
+const requestedVolume = shallowRef<{ id: number; value: number } | null>(null)
 const { notePlaybackUpdate } = useMiniPlayerPlayheadDiagnostics(hostState)
 const activeOverlay = shallowRef<{ kind: MiniPlayerOverlayKind } | null>(null)
 const overlayBusy = computed(() => !!activeOverlay.value && activeOverlay.value.kind !== 'menu')
@@ -79,11 +84,12 @@ const trackKey = computed(() =>
 const isPlaying = computed(() => !!hostState.value?.isPlaying)
 const currentSeconds = computed(() => Number(hostState.value?.currentSeconds) || 0)
 const durationSeconds = computed(() => Number(hostState.value?.durationSeconds) || 0)
-const volume = computed(() => Number(hostState.value?.volume) || 0)
+const volume = computed(() => requestedVolume.value?.value ?? Number(hostState.value?.volume || 0))
 const waveformMode = computed(() => hostState.value?.waveformMode || 'half')
 const compactVisualWaveform = computed(() => hostState.value?.compactVisualWaveform || null)
 const pioneerPreviewWaveform = computed(() => hostState.value?.pioneerPreviewWaveform || null)
 const playbackRange = computed(() => hostState.value?.playbackRange || null)
+const rangeDraft = shallowRef<{ edge: 'start' | 'end'; value: number; target: string } | null>(null)
 const taskProgressVisible = computed(() => !!hostState.value?.taskProgress?.visible)
 const taskProgressPercent = computed(() => {
   const percent = hostState.value?.taskProgress?.percent
@@ -142,6 +148,31 @@ const durationText = computed(() => formatPlayerTime(durationSeconds.value))
 
 const sendCommand = (command: MiniPlayerCommand) => {
   window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.command, command)
+}
+
+const setVolume = (value: number) => {
+  if (!hostState.value) return
+  const next = { id: ++volumeCommandSequence, value: clampVolumeValue(value) }
+  requestedVolume.value = next
+  sendCommand({ type: 'setVolume', value: next.value, commandId: next.id })
+}
+
+const previewRange = (edge: 'start' | 'end', value: number, target?: string) => {
+  if (target) rangeDraft.value = { edge, value, target }
+}
+
+const finishRangeDrag = (_target?: string, changed?: boolean) => {
+  const draft = rangeDraft.value
+  rangeDraft.value = null
+  if (
+    changed &&
+    draft &&
+    draft.target === playbackTarget.value &&
+    playbackRange.value?.visible &&
+    !playbackRange.value.locked
+  ) {
+    sendCommand({ type: 'savePlaybackRange', ...draft })
+  }
 }
 
 const coverPopupOpen = ref(false)
@@ -245,40 +276,44 @@ const showOverlay = async (
   }
 }
 
-const applyHostState = (payload: MiniPlayerHostState | null) => {
-  if (!payload) {
-    hostState.value = null
-    notePlaybackUpdate({ currentSeconds: 0, durationSeconds: 0, isPlaying: false })
-    runtime.playingData.playingSong = null
-    runtime.playingData.playingSongListUUID = ''
-    return
+const applyVolumeAcknowledgment = (next: MiniPlayerHostState) => {
+  if (
+    hostState.value?.streamId !== next.streamId ||
+    (requestedVolume.value && (next.volumeCommandId ?? 0) >= requestedVolume.value.id)
+  ) {
+    requestedVolume.value = null
   }
-  const next = cloneMiniPlayerHostState(payload)
-  hostState.value = next
-  notePlaybackUpdate(next)
-  runtime.playingData.playingSong = next.song
-  runtime.playingData.playingSongListUUID = next.playingSongListUUID
 }
 
 const handleHostState = (_event: unknown, payload: MiniPlayerHostState) => {
-  applyHostState(payload)
+  const next = playbackState.receiveHostState(hostState.value, payload)
+  if (!next) return
+  applyVolumeAcknowledgment(next)
+  hostState.value = next
+  notePlaybackUpdate(next, {
+    source: 'host-state',
+    sequence: next.sequence,
+    publishedAtMs: next.publishedAtMs
+  })
+  runtime.playingData.playingSong = next.song
+  runtime.playingData.playingSongListUUID = next.playingSongListUUID
+  if (!sentInitialState) {
+    sentInitialState = true
+    void nextTick(() =>
+      window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.rendererReady, 'state-applied')
+    )
+  }
 }
 
 const handlePlayhead = (_event: unknown, payload: MiniPlayerPlayhead) => {
-  if (!hostState.value) return
-  hostState.value = {
-    ...hostState.value,
-    currentSeconds: Number(payload?.currentSeconds) || 0,
-    durationSeconds: Number(payload?.durationSeconds) || 0,
-    isPlaying: !!payload?.isPlaying,
-    volume: Number(payload?.volume) || 0
-  }
-  notePlaybackUpdate(hostState.value, {
+  const next = playbackState.receivePlayhead(hostState.value, payload)
+  if (!next) return
+  applyVolumeAcknowledgment(next)
+  hostState.value = next
+  notePlaybackUpdate(next, {
     source: 'playhead',
-    sequence: Number.isFinite(Number(payload?.sequence)) ? Number(payload.sequence) : null,
-    publishedAtMs: Number.isFinite(Number(payload?.publishedAtMs))
-      ? Number(payload.publishedAtMs)
-      : null
+    sequence: next.sequence,
+    publishedAtMs: next.publishedAtMs
   })
 }
 
@@ -291,6 +326,7 @@ const handleTaskProgress = (_event: unknown, payload: MiniPlayerTaskProgress) =>
 }
 
 const handleSession = (_event: unknown, payload: MiniPlayerSession) => {
+  if (!payload?.open) requestedVolume.value = null
   runtime.miniPlayerSession = {
     open: !!payload?.open,
     alwaysOnTop: payload?.alwaysOnTop !== false
@@ -461,8 +497,13 @@ watch(
   { immediate: true }
 )
 
-const playbackTarget = computed(() =>
-  miniPlayerPlaybackTarget(hostState.value?.playingSongListUUID, hostState.value?.song)
+const playbackTarget = computed(() => hostState.value?.playbackTarget || '')
+watch(
+  playbackTarget,
+  () => {
+    rangeDraft.value = null
+  },
+  { flush: 'sync' }
 )
 const seekPercent = (percent: number, target = playbackTarget.value) => {
   if (target) sendCommand({ type: 'seekPercent', percent, target })
@@ -591,8 +632,8 @@ usePlayerHotkeys(
       openTransferDialog('CuratedLibrary', isReadOnlyPlaybackSource.value ? 'copy' : 'move'),
     seekToPercent: seekPercent,
     togglePlaybackRange: () => sendCommand({ type: 'togglePlaybackRange' }),
-    volumeUp: () => sendCommand({ type: 'setVolume', value: Math.min(1, volume.value + 0.05) }),
-    volumeDown: () => sendCommand({ type: 'setVolume', value: Math.max(0, volume.value - 0.05) })
+    volumeUp: () => setVolume(volume.value + 0.05),
+    volumeDown: () => setVolume(volume.value - 0.05)
   },
   playerState,
   runtime
@@ -612,7 +653,7 @@ onMounted(() => {
     MINI_PLAYER_CHANNELS.requestKeyboardFocus,
     handleKeyboardFocusRequest
   )
-  window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.rendererReady)
+  window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.rendererReady, 'listening')
   updateWaveformContainerWidth()
   focusKeyboardTarget()
   if (waveform.value) {
@@ -732,20 +773,21 @@ onUnmounted(() => {
             @marker-click="playAtSeconds($event.sec)"
           />
           <PlaybackRangeHandles
-            :model-value-start="playbackRange?.startPercent || 0"
-            :model-value-end="playbackRange?.endPercent || 100"
+            :model-value-start="
+              rangeDraft?.edge === 'start' ? rangeDraft.value : (playbackRange?.startPercent ?? 0)
+            "
+            :model-value-end="
+              rangeDraft?.edge === 'end' ? rangeDraft.value : (playbackRange?.endPercent ?? 100)
+            "
             :container-width="waveformContainerWidth"
             :enable-playback-range="!!playbackRange?.visible"
-            :waveform-show="!!song"
+            :waveform-show="!!playbackTarget"
+            :drag-target="playbackTarget"
             :locked="playbackRange?.locked"
             :locked-ranges="playbackRange?.lockedRanges || []"
-            @update:model-value-start="
-              sendCommand({ type: 'setPlaybackRangeStartPercent', value: $event })
-            "
-            @update:model-value-end="
-              sendCommand({ type: 'setPlaybackRangeEndPercent', value: $event })
-            "
-            @drag-end="sendCommand({ type: 'savePlaybackRange' })"
+            @update:model-value-start="(value, target) => previewRange('start', value, target)"
+            @update:model-value-end="(value, target) => previewRange('end', value, target)"
+            @drag-end="finishRangeDrag"
           />
         </div>
         <PlayerStructureRail
@@ -763,7 +805,7 @@ onUnmounted(() => {
           :model-value="volume"
           :label="t('player.volumeControl')"
           :size="26"
-          @update:model-value="sendCommand({ type: 'setVolume', value: $event })"
+          @update:model-value="setVolume"
         />
         <button
           ref="pinRef"

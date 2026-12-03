@@ -151,6 +151,10 @@ export class WebAudioPlayer {
     return this.metadataReady
   }
 
+  getLoadedFilePath(): string | null {
+    return this.activeFilePath
+  }
+
   hasSource(): boolean {
     if (this.mode === 'pcm') {
       return Boolean(this.audioBuffer)

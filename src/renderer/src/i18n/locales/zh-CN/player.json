@@ -20,6 +20,7 @@
     "seconds": "秒",
     "moreTrackActions": "更多曲目操作",
     "miniWindowOpen": "打开小窗播放器",
+    "miniWindowOpenFailed": "小窗播放器未能打开，可以从主窗口重试。",
     "miniWindowRestore": "恢复主播放器",
     "miniWindowPin": "置顶小窗",
     "miniWindowUnpin": "取消小窗置顶",

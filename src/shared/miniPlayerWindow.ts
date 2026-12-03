@@ -45,13 +45,9 @@ export type MiniPlayerPioneerPreviewWaveform = {
   columns: MiniPlayerPioneerPreviewColumn[]
 }
 
-export type MiniPlayerHostState = {
+export type MiniPlayerHostState = MiniPlayerPlayhead & {
   song: ISongInfo | null
   playingSongListUUID: string
-  isPlaying: boolean
-  currentSeconds: number
-  durationSeconds: number
-  volume: number
   waveformMode: MiniPlayerWaveformMode
   compactVisualWaveform: CompactVisualWaveformData | null
   pioneerPreviewWaveform: MiniPlayerPioneerPreviewWaveform | null
@@ -63,12 +59,15 @@ export type MiniPlayerHostState = {
 }
 
 export type MiniPlayerPlayhead = {
+  streamId: string
+  playbackTarget: string
   currentSeconds: number
   durationSeconds: number
   isPlaying: boolean
   volume: number
-  sequence?: number
+  sequence: number
   publishedAtMs?: number
+  volumeCommandId?: number
 }
 
 export type MiniPlayerPlayheadGapDiagnostic = {
@@ -219,11 +218,9 @@ export type MiniPlayerCommand =
   | { type: 'playAtSeconds'; seconds: number; target: string }
   // percent 为 0-1 比例；大于 1 时按 0-100 百分比兼容
   | { type: 'seekPercent'; percent: number; target: string }
-  | { type: 'setPlaybackRangeStartPercent'; value: number }
-  | { type: 'setPlaybackRangeEndPercent'; value: number }
-  | { type: 'savePlaybackRange' }
+  | { type: 'savePlaybackRange'; edge: 'start' | 'end'; value: number; target: string }
   | { type: 'togglePlaybackRange' }
-  | { type: 'setVolume'; value: number }
+  | { type: 'setVolume'; value: number; commandId: number }
   | { type: 'deleteQqDownloads'; above: boolean; mid: string; anchor: MiniPlayerCoverPopupAnchor }
   | { type: 'delete'; target: string }
   | { type: 'deleteAllAbove'; target: string; aboveRevision: string; confirmed?: boolean }

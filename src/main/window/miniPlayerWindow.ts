@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen, app, type Rectangle } from 'electron'
+import { BrowserWindow, ipcMain, screen, app, type Rectangle, type WebContents } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import path = require('path')
 import icon from '../../../resources/icon.png?asset'
@@ -6,6 +6,7 @@ import { log } from '../log'
 import { isPackagedRcBuild } from '../services/rcDiagnostics'
 import { getMainProcessStallContext } from '../services/mainProcessActivityTrace'
 import { createMiniPlayerForwardDiagnostics } from './miniPlayerForwardDiagnostics'
+import { createMiniPlayerHandoff } from './miniPlayerHandoff'
 import store from '../store'
 import { mergeLayoutConfig, persistLayoutConfig, persistLayoutConfigSync } from '../layoutConfig'
 import { restrictExternalNavigation } from './externalNavigation'
@@ -39,6 +40,7 @@ import {
 import type { MiniPlayerTaskProgress } from '../../shared/miniPlayerTaskProgress'
 
 let miniPlayerWindow: BrowserWindow | null = null
+let handoff: ReturnType<typeof createMiniPlayerHandoff> | null = null
 let miniPlayerControlsHidden = false
 let preferredExpandedWidth = MINI_PLAYER_WINDOW_DEFAULT_WIDTH
 let manualResizeStartWidth: number | null = null
@@ -63,6 +65,12 @@ const toNullableFiniteNumber = (value: unknown): number | null => {
 
 const isUsableWindow = (target: BrowserWindow | null): target is BrowserWindow =>
   !!target && !target.isDestroyed()
+
+const isWindowSender = (target: BrowserWindow | null, sender: WebContents) =>
+  isUsableWindow(target) && target.webContents === sender
+
+const isFromMain = (sender: WebContents) => isWindowSender(getMainWindow(), sender)
+const isFromMini = (sender: WebContents) => isWindowSender(miniPlayerWindow, sender)
 
 const resolveAlwaysOnTop = () => store.layoutConfig.miniPlayerWindowAlwaysOnTop !== false
 
@@ -95,7 +103,7 @@ const rememberManualResize = (target: BrowserWindow) => {
 
 const notifySession = (target?: BrowserWindow | null) => {
   const payload: MiniPlayerSession = {
-    open: isOpen(),
+    open: handoff?.isPresented() === true && isOpen(),
     alwaysOnTop: resolveAlwaysOnTop()
   }
   const main = getMainWindow()
@@ -273,6 +281,8 @@ const destroyMiniWindow = (restoreMainWindow: boolean) => {
   destroyMiniPlayerOverlay()
   const target = miniPlayerWindow
   miniPlayerWindow = null
+  handoff?.cancel()
+  handoff = null
   lastHostPlayheadReceivedAtMs = null
   lastHostPlayheadSenderId = null
   lastHostPlayheadSequence = null
@@ -341,12 +351,13 @@ export const isOpen = () => isUsableWindow(miniPlayerWindow)
 export const isVisible = () => isUsableWindow(miniPlayerWindow) && miniPlayerWindow.isVisible()
 
 export const focusExisting = () => {
-  if (!isUsableWindow(miniPlayerWindow)) return false
+  if (!handoff?.isPresented() || !isUsableWindow(miniPlayerWindow)) return false
   applyKeyboardFocus(miniPlayerWindow)
   return true
 }
 
-export const isPinnedOpen = () => isOpen() && resolveAlwaysOnTop()
+export const isPinnedOpen = () =>
+  handoff?.isPresented() === true && isOpen() && resolveAlwaysOnTop()
 
 export const restoreMain = () => {
   if (!isOpen()) {
@@ -372,10 +383,13 @@ const attachMainWindowListeners = () => {
 
 const loadMiniPlayerUrl = (target: BrowserWindow) => {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    target.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/miniPlayer.html`)
-    return
+    return target.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/miniPlayer.html`)
   }
-  target.loadFile(path.join(__dirname, '../renderer/miniPlayer.html'))
+  return target.loadFile(path.join(__dirname, '../renderer/miniPlayer.html'))
+}
+
+const failMiniPlayer = (target: BrowserWindow) => {
+  if (miniPlayerWindow === target) destroyMiniWindow(handoff?.isPresented() === true)
 }
 
 const createMiniPlayerWindow = (controlsHidden: boolean) => {
@@ -453,9 +467,12 @@ const createMiniPlayerWindow = (controlsHidden: boolean) => {
       rendererUnresponsiveAt === null ? null : Math.max(0, Date.now() - rendererUnresponsiveAt)
     rendererUnresponsiveAt = null
     log.error('[mini-player] render-process-gone', { details, unresponsiveDurationMs })
+    failMiniPlayer(target)
   })
-  target.webContents.on('did-fail-load', (_event, code, desc, url) => {
+  target.webContents.on('did-fail-load', (_event, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return
     log.error('[mini-player] did-fail-load', { code, desc, url })
+    failMiniPlayer(target)
   })
   target.on('moved', handleBoundsChanged)
   target.on('will-move', (_event, newBounds) => {
@@ -483,11 +500,7 @@ const createMiniPlayerWindow = (controlsHidden: boolean) => {
     pushWindowFocus(false)
   })
   target.on('ready-to-show', () => {
-    if (!isUsableWindow(target)) return
-    hideMainWindow()
-    applyKeyboardFocus(target)
-    notifySession(target)
-    pushWindowFocus(target.isFocused())
+    if (miniPlayerWindow === target) handoff?.paint()
   })
   target.on('close', (event) => {
     if (allowDestroy) return
@@ -495,30 +508,45 @@ const createMiniPlayerWindow = (controlsHidden: boolean) => {
     restoreMain()
   })
   target.on('closed', () => {
-    if (miniPlayerWindow === target) {
-      cancelPendingBoundsSave()
-      miniPlayerWindow = null
-      notifySession()
-    }
+    failMiniPlayer(target)
   })
-  loadMiniPlayerUrl(target)
   return target
 }
 
 const open = (controlsHidden = false) => {
   attachMainWindowListeners()
   if (isUsableWindow(miniPlayerWindow)) {
-    hideMainWindow()
-    applyKeyboardFocus(miniPlayerWindow)
-    notifySession(miniPlayerWindow)
+    if (handoff?.isPresented()) {
+      applyKeyboardFocus(miniPlayerWindow)
+      hideMainWindow()
+      notifySession(miniPlayerWindow)
+    }
     return miniPlayerWindow
   }
   miniPlayerControlsHidden = controlsHidden
   preferredExpandedWidth = readPreferredExpandedWidth()
   manualResizeStartWidth = null
-  miniPlayerWindow = createMiniPlayerWindow(controlsHidden)
-  notifySession(miniPlayerWindow)
-  return miniPlayerWindow
+  const target = createMiniPlayerWindow(controlsHidden)
+  miniPlayerWindow = target
+  handoff = createMiniPlayerHandoff(
+    () => {
+      if (miniPlayerWindow !== target || !isUsableWindow(target)) return
+      applyKeyboardFocus(target)
+      if (!target.isVisible()) {
+        failMiniPlayer(target)
+        return
+      }
+      hideMainWindow()
+      notifySession(target)
+      forwardToMini(MINI_PLAYER_CHANNELS.windowFocus, target.isFocused())
+    },
+    () => {
+      log.error('[mini-player] timed out waiting for the initial playback state')
+      failMiniPlayer(target)
+    }
+  )
+  void loadMiniPlayerUrl(target).catch(() => failMiniPlayer(target))
+  return target
 }
 
 const setAlwaysOnTop = (next: boolean) => {
@@ -587,24 +615,36 @@ const forwardToMain = (channel: string, payload: unknown) => {
 const ensureIpcHandlers = () => {
   if (ipcBound) return
   ipcBound = true
-  ipcMain.handle(MINI_PLAYER_CHANNELS.open, (_event, controlsHidden: unknown) => {
-    open(controlsHidden === true)
-    return { open: true, alwaysOnTop: resolveAlwaysOnTop() } satisfies MiniPlayerSession
+  ipcMain.handle(MINI_PLAYER_CHANNELS.open, async (event, controlsHidden: unknown) => {
+    if (!isFromMain(event.sender)) return { open: false, alwaysOnTop: resolveAlwaysOnTop() }
+    const target = open(controlsHidden === true)
+    const opened = await handoff?.opened
+    return {
+      open: opened === true && miniPlayerWindow === target && isOpen(),
+      alwaysOnTop: resolveAlwaysOnTop()
+    } satisfies MiniPlayerSession
   })
-  ipcMain.handle(MINI_PLAYER_CHANNELS.close, () => {
+  ipcMain.handle(MINI_PLAYER_CHANNELS.close, (event) => {
+    if (!isFromMain(event.sender) && !isFromMini(event.sender)) return
     restoreMain()
     return { open: false, alwaysOnTop: resolveAlwaysOnTop() } satisfies MiniPlayerSession
   })
-  ipcMain.handle(MINI_PLAYER_CHANNELS.toggle, (_event, controlsHidden: unknown) => {
+  ipcMain.handle(MINI_PLAYER_CHANNELS.toggle, async (event, controlsHidden: unknown) => {
+    if (!isFromMain(event.sender)) return
     if (isOpen()) {
       restoreMain()
     } else {
       open(controlsHidden === true)
+      await handoff?.opened
     }
-    return { open: isOpen(), alwaysOnTop: resolveAlwaysOnTop() } satisfies MiniPlayerSession
+    return {
+      open: handoff?.isPresented() === true && isOpen(),
+      alwaysOnTop: resolveAlwaysOnTop()
+    } satisfies MiniPlayerSession
   })
   ipcMain.handle(MINI_PLAYER_CHANNELS.isOpen, () => isOpen())
-  ipcMain.handle(MINI_PLAYER_CHANNELS.setAlwaysOnTop, (_event, next: unknown) => {
+  ipcMain.handle(MINI_PLAYER_CHANNELS.setAlwaysOnTop, (event, next: unknown) => {
+    if (!isFromMini(event.sender) || typeof next !== 'boolean') return resolveAlwaysOnTop()
     return setAlwaysOnTop(!!next)
   })
   ipcMain.on(MINI_PLAYER_CHANNELS.setControlsHidden, (event, hidden: unknown) => {
@@ -614,10 +654,12 @@ const ensureIpcHandlers = () => {
   ipcMain.handle(MINI_PLAYER_CHANNELS.setPopupHeight, () => {
     return 0
   })
-  ipcMain.on(MINI_PLAYER_CHANNELS.hostState, (_event, payload: MiniPlayerHostState) => {
+  ipcMain.on(MINI_PLAYER_CHANNELS.hostState, (event, payload: MiniPlayerHostState) => {
+    if (!isFromMain(event.sender)) return
     forwardToMini(MINI_PLAYER_CHANNELS.hostState, payload)
   })
   ipcMain.on(MINI_PLAYER_CHANNELS.playhead, (_event, payload: MiniPlayerPlayhead) => {
+    if (!isFromMain(_event.sender)) return
     const receivedAtMs = Date.now()
     lastHostPlayheadReceivedAtMs = receivedAtMs
     lastHostPlayheadSenderId = _event.sender.id
@@ -629,6 +671,7 @@ const ensureIpcHandlers = () => {
     MINI_PLAYER_CHANNELS.playheadGap,
     (_event, payload: MiniPlayerPlayheadGapDiagnostic) => {
       if (!isPackagedRcBuild() || !isVisible()) return
+      if (!isFromMini(_event.sender)) return
       const delayedMs = Number(payload?.delayedMs)
       if (!Number.isFinite(delayedMs) || delayedMs < 1500) return
       const now = Date.now()
@@ -680,6 +723,7 @@ const ensureIpcHandlers = () => {
     MINI_PLAYER_CHANNELS.hostPlayheadStall,
     (_event, payload: MiniPlayerHostPlayheadStallDiagnostic) => {
       if (!isPackagedRcBuild() || !isVisible()) return
+      if (!isFromMain(_event.sender)) return
       const stalledMs = Number(payload?.stalledMs)
       if (!Number.isFinite(stalledMs) || stalledMs < 1500) return
       const now = Date.now()
@@ -703,18 +747,21 @@ const ensureIpcHandlers = () => {
       })
     }
   )
-  ipcMain.on(MINI_PLAYER_CHANNELS.taskProgress, (_event, payload: MiniPlayerTaskProgress) => {
+  ipcMain.on(MINI_PLAYER_CHANNELS.taskProgress, (event, payload: MiniPlayerTaskProgress) => {
+    if (!isFromMain(event.sender)) return
     forwardToMini(MINI_PLAYER_CHANNELS.taskProgress, payload)
   })
-  ipcMain.on(MINI_PLAYER_CHANNELS.command, (_event, payload: MiniPlayerCommand) => {
+  ipcMain.on(MINI_PLAYER_CHANNELS.command, (event, payload: MiniPlayerCommand) => {
+    if (!isFromMini(event.sender) || !handoff?.isPresented()) return
     forwardToMain(MINI_PLAYER_CHANNELS.command, payload)
   })
-  ipcMain.on(MINI_PLAYER_CHANNELS.rendererReady, () => {
-    forwardToMain(MINI_PLAYER_CHANNELS.rendererReady, null)
-    notifySession(miniPlayerWindow)
-    forwardToMini(MINI_PLAYER_CHANNELS.windowFocus, miniPlayerWindow?.isFocused() === true)
-    if (isUsableWindow(miniPlayerWindow)) {
-      applyKeyboardFocus(miniPlayerWindow)
+  ipcMain.on(MINI_PLAYER_CHANNELS.rendererReady, (event, stage: unknown) => {
+    if (!isFromMini(event.sender)) return
+    if (stage === 'listening') {
+      forwardToMain(MINI_PLAYER_CHANNELS.rendererReady, null)
+      notifySession(miniPlayerWindow)
+    } else if (stage === 'state-applied') {
+      handoff?.hydrate()
     }
   })
 }

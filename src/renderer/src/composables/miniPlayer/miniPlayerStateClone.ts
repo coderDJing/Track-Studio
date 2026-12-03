@@ -135,6 +135,11 @@ export const cloneMiniPlayerPlaybackRange = (
 }
 
 export const cloneMiniPlayerHostState = (state: MiniPlayerHostState): MiniPlayerHostState => ({
+  streamId: state.streamId,
+  sequence: state.sequence,
+  playbackTarget: state.playbackTarget,
+  publishedAtMs: state.publishedAtMs,
+  volumeCommandId: state.volumeCommandId,
   song: cloneSong(state.song),
   playingSongListUUID: String(state.playingSongListUUID || ''),
   isPlaying: !!state.isPlaying,

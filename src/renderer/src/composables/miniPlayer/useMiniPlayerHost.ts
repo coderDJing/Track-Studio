@@ -1,11 +1,11 @@
-import { computed, onMounted, onUnmounted, watch, type Ref, type ComputedRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type Ref, type ComputedRef } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type { WebAudioPlayer } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   MINI_PLAYER_CHANNELS,
-  miniPlayerTrackTarget,
   miniPlayerPlaybackTarget,
+  miniPlayerTrackTarget,
   type MiniPlayerCommand,
   type MiniPlayerHostState,
   type MiniPlayerPlayhead,
@@ -28,6 +28,11 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import { isQqDownloadsPlayback } from '@shared/qqMusic'
 import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
 import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { MAIN_WINDOW_VOLUME_CHANGED_EVENT } from '@renderer/utils/windowVolume'
+import emitter from '@renderer/utils/mitt'
+import confirm from '@renderer/components/confirmDialog'
+import { t } from '@renderer/utils/translate'
 
 type MiniPlayerHostActions = {
   play: () => void
@@ -69,6 +74,11 @@ export function useMiniPlayerHost(params: {
 }) {
   const session = computed(() => params.runtime.miniPlayerSession)
   const isMiniPlayerOpen = computed(() => session.value.open)
+  const streamId = crypto.randomUUID()
+  const playbackTarget = ref('')
+  let volumeCommandId: number | undefined
+  let opening = false
+  let closing = false
   let playheadSequence = 0
   const HOST_PLAYHEAD_STALL_THRESHOLD_MS = 1500
   const HOST_PLAYHEAD_STALL_COOLDOWN_MS = 15_000
@@ -79,6 +89,42 @@ export function useMiniPlayerHost(params: {
   let hostWatchTimer: number | null = null
 
   const resolveIsPlaying = () => params.audioPlayer.value?.isPlaying() ?? params.isPlaying.value
+
+  const currentTrack = computed(() => {
+    const data = params.runtime.playingData
+    return miniPlayerPlaybackTarget(data.playingSongListUUID, data.playingSong)
+  })
+  const hasCurrentAudio = computed(() => {
+    const player = params.audioPlayer.value
+    const filePath = params.runtime.playingData.playingSong?.filePath
+    return (
+      !!filePath &&
+      !!player &&
+      params.runtime.playerReady &&
+      !params.runtime.isSwitchingSong &&
+      params.waveformShow.value &&
+      sameRendererFilePath(player.getLoadedFilePath(), filePath)
+    )
+  })
+  watch(
+    [currentTrack, hasCurrentAudio, params.audioPlayer],
+    () => {
+      playbackTarget.value = hasCurrentAudio.value ? crypto.randomUUID() : ''
+    },
+    { immediate: true, flush: 'sync' }
+  )
+
+  const buildPlayhead = (): MiniPlayerPlayhead => ({
+    streamId,
+    playbackTarget: playbackTarget.value,
+    durationSeconds: hasCurrentAudio.value ? params.playerWaveformDurationSec.value : 0,
+    currentSeconds: hasCurrentAudio.value ? params.playerCurrentSeconds.value : 0,
+    isPlaying: hasCurrentAudio.value && resolveIsPlaying(),
+    volume: params.actions.getVolume(),
+    volumeCommandId,
+    sequence: ++playheadSequence,
+    publishedAtMs: Date.now()
+  })
 
   const aboveTarget = computed(() => {
     const playingSong = params.runtime.playingData.playingSong
@@ -118,15 +164,16 @@ export function useMiniPlayerHost(params: {
     const player = params.audioPlayer.value
     const aboveCount = aboveTarget.value?.songs.length || 0
     return cloneMiniPlayerHostState({
+      ...buildPlayhead(),
       song: (params.runtime.playingData.playingSong as ISongInfo | null) || null,
       playingSongListUUID: String(params.runtime.playingData.playingSongListUUID || ''),
-      isPlaying: resolveIsPlaying(),
-      currentSeconds: params.playerCurrentSeconds.value,
-      durationSeconds: params.playerWaveformDurationSec.value,
-      volume: params.actions.getVolume(),
       waveformMode: params.runtime.setting.waveformMode === 'full' ? 'full' : 'half',
-      compactVisualWaveform: player?.compactVisualWaveformData ?? null,
-      pioneerPreviewWaveform: player?.pioneerPreviewWaveformData ?? null,
+      compactVisualWaveform: hasCurrentAudio.value
+        ? (player?.compactVisualWaveformData ?? null)
+        : null,
+      pioneerPreviewWaveform: hasCurrentAudio.value
+        ? (player?.pioneerPreviewWaveformData ?? null)
+        : null,
       playbackRange: resolvePlaybackRangeHandleVisual(
         params.runtime.setting,
         params.runtime.playingData.playingSong?.songStructure,
@@ -139,23 +186,15 @@ export function useMiniPlayerHost(params: {
     })
   }
 
-  const publishHostState = () => {
-    if (!isMiniPlayerOpen.value) return
+  const publishHostState = (beforePresentation = false) => {
+    if (!beforePresentation && !isMiniPlayerOpen.value) return
     window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.hostState, buildHostState())
   }
 
   const publishPlayhead = () => {
     if (!isMiniPlayerOpen.value) return
     lastHostPublishAtMs = Date.now()
-    const payload: MiniPlayerPlayhead = {
-      currentSeconds: params.playerCurrentSeconds.value,
-      durationSeconds: params.playerWaveformDurationSec.value,
-      isPlaying: resolveIsPlaying(),
-      volume: params.actions.getVolume(),
-      sequence: ++playheadSequence,
-      publishedAtMs: Date.now()
-    }
-    window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.playhead, payload)
+    window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.playhead, buildPlayhead())
   }
 
   const canEnterMiniPlayer = () =>
@@ -164,24 +203,41 @@ export function useMiniPlayerHost(params: {
     params.waveformShow.value
 
   const closeMiniPlayer = async () => {
-    if (!isMiniPlayerOpen.value) return
-    await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.close)
+    if (closing || (!opening && !isMiniPlayerOpen.value)) return
+    closing = true
+    try {
+      await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.close)
+    } finally {
+      closing = false
+    }
   }
 
   const toggleMiniPlayer = async () => {
+    if (opening || closing) return
     if (isMiniPlayerOpen.value) {
       await closeMiniPlayer()
       return
     }
     if (!canEnterMiniPlayer()) return
-    await window.electron.ipcRenderer.invoke(
-      MINI_PLAYER_CHANNELS.open,
-      params.runtime.setting.hiddenPlayControlArea
-    )
-    publishHostState()
+    opening = true
+    try {
+      const result: MiniPlayerSession = await window.electron.ipcRenderer
+        .invoke(MINI_PLAYER_CHANNELS.open, params.runtime.setting.hiddenPlayControlArea)
+        .catch(() => ({ open: false, alwaysOnTop: false }))
+      if (!result?.open && canEnterMiniPlayer()) {
+        await confirm({
+          title: t('common.error'),
+          content: [t('player.miniWindowOpenFailed')],
+          confirmShow: false
+        })
+      }
+    } finally {
+      opening = false
+    }
   }
 
   const handleSession = (_event: unknown, payload: MiniPlayerSession) => {
+    if (!payload?.open) volumeCommandId = undefined
     params.runtime.miniPlayerSession = {
       open: !!payload?.open,
       alwaysOnTop: payload?.alwaysOnTop !== false
@@ -192,7 +248,9 @@ export function useMiniPlayerHost(params: {
   }
 
   const handleRendererReady = () => {
-    publishHostState()
+    volumeCommandId = undefined
+    if (canEnterMiniPlayer()) publishHostState(true)
+    else void window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.close)
   }
 
   const handleCommand = async (_event: unknown, command: MiniPlayerCommand) => {
@@ -205,13 +263,16 @@ export function useMiniPlayerHost(params: {
       !matchesTrack(command.target)
     )
       return
-    if (command.type === 'playAtSeconds' || command.type === 'seekPercent') {
-      const { playingSong, playingSongListUUID } = params.runtime.playingData
+    if (
+      command.type === 'playAtSeconds' ||
+      command.type === 'seekPercent' ||
+      command.type === 'savePlaybackRange'
+    ) {
       if (
         params.runtime.isSwitchingSong ||
         !params.runtime.playerReady ||
         !command.target ||
-        command.target !== miniPlayerPlaybackTarget(playingSongListUUID, playingSong)
+        command.target !== playbackTarget.value
       )
         return
     }
@@ -243,20 +304,25 @@ export function useMiniPlayerHost(params: {
       case 'seekPercent':
         if (Number.isFinite(command.percent)) params.actions.seekPercent(command.percent)
         return
-      case 'setPlaybackRangeStartPercent':
-        params.actions.setPlaybackRangeStartPercent(Number(command.value) || 0)
-        break
-      case 'setPlaybackRangeEndPercent':
-        params.actions.setPlaybackRangeEndPercent(Number(command.value) || 0)
-        break
       case 'savePlaybackRange':
+        if (!Number.isFinite(command.value) || command.value < 0 || command.value > 100) return
+        if (command.edge === 'start') params.actions.setPlaybackRangeStartPercent(command.value)
+        else if (command.edge === 'end') params.actions.setPlaybackRangeEndPercent(command.value)
+        else return
         await params.actions.savePlaybackRange()
         break
       case 'togglePlaybackRange':
         await params.actions.togglePlaybackRange()
         break
       case 'setVolume':
-        params.actions.setVolume(Number(command.value) || 0)
+        if (
+          !Number.isFinite(command.value) ||
+          !Number.isSafeInteger(command.commandId) ||
+          command.commandId <= 0
+        )
+          return
+        volumeCommandId = command.commandId
+        params.actions.setVolume(command.value)
         publishPlayhead()
         return
       case 'delete':
@@ -312,16 +378,16 @@ export function useMiniPlayerHost(params: {
 
   watch(
     () => [
-      miniPlayerPlaybackTarget(
-        params.runtime.playingData.playingSongListUUID,
-        params.runtime.playingData.playingSong
-      ),
+      currentTrack.value,
+      playbackTarget.value,
       isMiniPlayerOpen.value ? aboveRevision.value.id : '',
       params.runtime.playingData.playingSong?.hotCues,
       params.runtime.playingData.playingSong?.memoryCues,
       params.runtime.playingData.playingSong?.songStructure,
       params.runtime.playingData.playingSong?.title,
       params.runtime.playingData.playingSong?.artist,
+      params.runtime.playingData.playingSong?.album,
+      params.runtime.playingData.playingSong?.label,
       params.runtime.playingData.playingSong?.bpm,
       params.runtime.playingData.playingSong?.key,
       params.isPlaying.value,
@@ -408,7 +474,7 @@ export function useMiniPlayerHost(params: {
   watch(
     () => params.runtime.playingData.playingSong,
     (song) => {
-      if (!isMiniPlayerOpen.value) return
+      if (!opening && !isMiniPlayerOpen.value) return
       if (!song) {
         void closeMiniPlayer()
       }
@@ -418,7 +484,7 @@ export function useMiniPlayerHost(params: {
   watch(
     () => params.runtime.mainWindowBrowseMode,
     (mode) => {
-      if (mode !== 'browser' && isMiniPlayerOpen.value) {
+      if (mode !== 'browser' && (opening || isMiniPlayerOpen.value)) {
         void closeMiniPlayer()
       }
     }
@@ -443,12 +509,14 @@ export function useMiniPlayerHost(params: {
   )
 
   onMounted(() => {
+    emitter.on(MAIN_WINDOW_VOLUME_CHANGED_EVENT, publishPlayhead)
     window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.session, handleSession)
     window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.rendererReady, handleRendererReady)
     window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.command, handleCommand)
   })
 
   onUnmounted(() => {
+    emitter.off(MAIN_WINDOW_VOLUME_CHANGED_EVENT, publishPlayhead)
     stopHostPlayheadWatch()
     window.electron.ipcRenderer.removeListener(MINI_PLAYER_CHANNELS.session, handleSession)
     window.electron.ipcRenderer.removeListener(

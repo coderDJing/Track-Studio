@@ -20,6 +20,7 @@
     "seconds": "s",
     "moreTrackActions": "More track actions",
     "miniWindowOpen": "Open mini player",
+    "miniWindowOpenFailed": "The mini player couldn't open. Try again from the main window.",
     "miniWindowRestore": "Restore main player",
     "miniWindowPin": "Pin mini player on top",
     "miniWindowUnpin": "Unpin mini player",
