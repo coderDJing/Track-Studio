@@ -567,10 +567,12 @@ type IBatchRenamePreviewStatus =
   | 'invalid_chars'
   | 'too_long'
   | 'source_missing'
+  | 'source_changed'
   | 'metadata_unreadable'
   | 'invalid_name'
 
 interface IBatchRenamePreviewItem {
+  sourceRevision?: import('../shared/trackMetadataEdit').TrackMetadataRevision
   requiresRenameId?: string
   id: string
   order: number
@@ -596,6 +598,7 @@ type IBatchRenameExecutionStatus =
   | 'too_long'
   | 'invalid_name'
   | 'source_missing'
+  | 'source_changed'
   | 'metadata_unreadable'
   | 'file_in_use'
   | 'permission_denied'
@@ -629,7 +632,7 @@ interface IBatchRenameExecutionResult {
   summary: IBatchRenameExecutionSummary
   items: IBatchRenameExecutionResultItem[]
   updates: Array<{
-    song: ISongInfo
+    song: Pick<ISongInfo, 'filePath' | 'fileName'> & Partial<ISongInfo>
     oldFilePath: string
   }>
 }

@@ -1,12 +1,18 @@
 import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import fs from 'fs-extra'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { renameCuratedSyncFiles } from '../curatedLibrarySync/identityDb'
 import { remapKeyAnalysisTrackedPath } from './keyAnalysisQueue'
 import { renameTrackCaches } from '../libraryCacheDb/renameTrackCaches'
 import { expect, it, vi } from 'vitest'
-import { previewPlaylistBatchRename, executePlaylistBatchRename } from './playlistBatchRename'
+import {
+  previewPlaylistBatchRename,
+  executePlaylistBatchRename,
+  cancelPlaylistBatchRename
+} from './playlistBatchRename'
+import * as fileMoves from './moveFileWithoutOverwrite'
+
+const moveFile = fileMoves.moveFileWithoutOverwrite
 
 vi.mock('../store', () => ({ default: { settingConfig: { language: 'enUS' } } }))
 vi.mock('../window/mainWindow', () => ({ default: { instance: null } }))
@@ -73,6 +79,10 @@ it.runIf(process.platform === 'darwin')(
       })
       expect(result.summary.success).toBe(1)
       expect(result.items[0].status).toBe('library_update_incomplete')
+      const target = path.join(dir, 'short.flac')
+      expect(result.updates).toEqual([
+        { oldFilePath: filePath, song: { filePath: target, fileName: 'short.flac' } }
+      ])
       expect(renameTrackCaches).toHaveBeenCalledWith(null, [
         expect.objectContaining({ fromPath: filePath })
       ])
@@ -121,7 +131,7 @@ it.each([false, true])(
     const dir = await mkdtemp(path.join(tmpdir(), 'frkb-rename-swap-'))
     const first = path.join(dir, 'a.flac')
     const second = path.join(dir, 'b.flac')
-    const fileRename = vi.spyOn(fs, 'rename')
+    const fileRename = vi.spyOn(fileMoves, 'moveFileWithoutOverwrite')
     try {
       await writeFile(first, 'first recording')
       await writeFile(second, 'second recording')
@@ -135,13 +145,13 @@ it.each([false, true])(
         { id: 'title', type: 'token', token: 'title' }
       ])
       let injected = false
-      fileRename.mockImplementation(async (from, to) => {
+      fileRename.mockImplementation(async (from, to, stat) => {
         if (!injected && to === first) {
           injected = true
           if (occupied) await writeFile(first, 'new occupant')
           throw Object.assign(new Error('injected failure'), { code: 'EBUSY' })
         }
-        await rename(from, to)
+        await moveFile(from, to, stat)
       })
       const result = await executePlaylistBatchRename({
         taskId: 'swap',
@@ -203,6 +213,97 @@ it('preserves both pending analysis jobs across a successful filename swap', asy
     )
   } finally {
     vi.mocked(remapKeyAnalysisTrackedPath).mockReset()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('preserves a new occupant that appears just before committing the rename', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'frkb-rename-collision-'))
+  const source = path.join(dir, 'old.wav')
+  const target = path.join(dir, 'new.wav')
+  const fileRename = vi.spyOn(fileMoves, 'moveFileWithoutOverwrite')
+  try {
+    await writeFile(source, 'original audio')
+    const { items } = await previewPlaylistBatchRename(
+      [{ order: 0, fileName: 'old.wav', filePath: source }],
+      [{ id: 'name', type: 'text', value: 'new' }]
+    )
+    fileRename.mockImplementation(async (from, to, stat) => {
+      if (to === target) await writeFile(target, 'new occupant')
+      await moveFile(from, to, stat)
+    })
+    const result = await executePlaylistBatchRename({
+      taskId: 'late-collision',
+      items: [{ ...items[0], selected: true }]
+    })
+    expect(result.items[0]).toMatchObject({ status: 'target_exists' })
+    expect(result.updates).toEqual([])
+    expect(await readFile(source, 'utf8')).toBe('original audio')
+    expect(await readFile(target, 'utf8')).toBe('new occupant')
+    expect((await readdir(dir)).sort()).toEqual(['new.wav', 'old.wav'])
+  } finally {
+    fileRename.mockRestore()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('rejects a stale preview after an audio file was replaced under the same name', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'frkb-rename-replaced-'))
+  const source = path.join(dir, 'old.wav')
+  const archived = path.join(dir, 'original.wav')
+  try {
+    await writeFile(source, 'original')
+    const { items } = await previewPlaylistBatchRename(
+      [{ order: 0, fileName: 'old.wav', filePath: source }],
+      [{ id: 'name', type: 'text', value: 'new' }]
+    )
+    await rename(source, archived)
+    await writeFile(source, 'replaced')
+    const result = await executePlaylistBatchRename({
+      taskId: 'stale-preview',
+      items: [{ ...items[0], selected: true }]
+    })
+    expect(result.items[0]).toMatchObject({ status: 'source_changed' })
+    expect(await readFile(source, 'utf8')).toBe('replaced')
+    expect(await readFile(archived, 'utf8')).toBe('original')
+    expect((await readdir(dir)).sort()).toEqual(['old.wav', 'original.wav'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('restores staged files when a swap is cancelled before committing', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'frkb-rename-cancel-'))
+  const a = path.join(dir, 'a.wav')
+  const b = path.join(dir, 'b.wav')
+  const fileRename = vi.spyOn(fileMoves, 'moveFileWithoutOverwrite')
+  try {
+    await Promise.all([writeFile(a, 'first'), writeFile(b, 'second')])
+    const { items } = await previewPlaylistBatchRename(
+      [a, b].map((filePath, order) => ({
+        order,
+        filePath,
+        fileName: path.basename(filePath),
+        title: order === 0 ? 'b' : 'a'
+      })),
+      [{ id: 'name', type: 'token', token: 'title' }]
+    )
+    fileRename.mockImplementationOnce(async (from, to, stat) => {
+      await moveFile(from, to, stat)
+      expect(cancelPlaylistBatchRename('cancel-before-commit')).toBe(true)
+    })
+    const result = await executePlaylistBatchRename({
+      taskId: 'cancel-before-commit',
+      items: items.map((item) => ({ ...item, selected: true }))
+    })
+    expect(result.summary).toMatchObject({ success: 0, cancelled: 2, failed: 0 })
+    expect(result.updates).toEqual([])
+    expect(await readFile(a, 'utf8')).toBe('first')
+    expect(await readFile(b, 'utf8')).toBe('second')
+    expect((await readdir(dir)).sort()).toEqual(['a.wav', 'b.wav'])
+    expect(cancelPlaylistBatchRename('cancel-before-commit')).toBe(false)
+  } finally {
+    fileRename.mockRestore()
     await rm(dir, { recursive: true, force: true })
   }
 })

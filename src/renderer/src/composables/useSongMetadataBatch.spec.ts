@@ -34,4 +34,16 @@ describe('batch metadata changes', () => {
     const unrelated = [track('/other', 'Other')]
     expect(batch.patchRows(unrelated)).toBe(unrelated)
   })
+
+  it('keeps the existing track fields when a rename only reports the new path', () => {
+    const original = { ...track('/old.wav', 'Existing title'), duration: '05:00', bpm: 126 }
+    const batch = indexSongMetadataUpdates([
+      { oldFilePath: '/old.wav', song: { filePath: '/new.wav', fileName: 'new.wav' } }
+    ])
+    expect(batch.patchRow(original)).toEqual({
+      ...original,
+      filePath: '/new.wav',
+      fileName: 'new.wav'
+    })
+  })
 })

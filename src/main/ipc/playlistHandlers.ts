@@ -38,6 +38,7 @@ import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import {
   beginPlaylistViewSnapshotMutationByRoot,
   guardPlaylistViewSnapshotSave,
+  invalidatePlaylistViewSnapshotsByPaths,
   openPlaylistViewFast,
   savePlaylistViewSnapshotFromScan,
   verifyPlaylistViewTracks
@@ -640,12 +641,17 @@ export function registerPlaylistHandlers() {
         taskId: String(payload?.taskId || ''),
         items: Array.isArray(payload?.items) ? payload.items : []
       }).then((result) => {
-        if (result.summary.success > 0) {
-          const renamedPaths = result.items
-            .filter(
-              (item) => item.status === 'success' || item.status === 'library_update_incomplete'
-            )
-            .map((item) => item.filePath)
+        const renamedPaths = result.items
+          .filter(
+            (item) =>
+              item.status === 'success' ||
+              item.status === 'library_update_incomplete' ||
+              item.recoveryFilePath
+          )
+          .map((item) => item.filePath)
+        if (renamedPaths.length) {
+          invalidatePlaylistViewSnapshotsByPaths(renamedPaths)
+          markGlobalSongSearchDirty('playlist:batchRename:execute')
           // Batch renames keep the file in the same library directory.
           scheduleCuratedLibrarySyncIfUnderCurated(renamedPaths)
         }

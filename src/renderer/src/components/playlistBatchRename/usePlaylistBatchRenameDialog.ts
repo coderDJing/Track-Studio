@@ -370,6 +370,8 @@ export function usePlaylistBatchRenameDialog(props: {
         return t('batchRename.status.metadataUnreadable')
       case 'source_missing':
         return t('batchRename.status.sourceMissing')
+      case 'source_changed':
+        return t('batchRename.status.sourceChanged')
       case 'invalid_name':
         return t('batchRename.status.invalidName')
       default:
@@ -640,9 +642,19 @@ export function usePlaylistBatchRenameDialog(props: {
           'scanSongList',
           songList.path,
           songList.uuid
-        )) as { scanData?: Array<Record<string, unknown>> } | null
+        )) as {
+          songListUUID?: string
+          scanData?: Array<Record<string, unknown>>
+          perf?: { skippedCount: number; failedCount: number }
+        } | null
         if (disposed) return
-        if (!Array.isArray(scan?.scanData)) throw new Error('Missing playlist scan data')
+        if (
+          scan?.songListUUID !== songList.uuid ||
+          !Array.isArray(scan.scanData) ||
+          scan.perf?.skippedCount !== 0 ||
+          scan.perf.failedCount !== 0
+        )
+          throw new Error('Incomplete playlist scan')
         for (const row of scan.scanData) {
           const added = pushTrackInput(
             nextTracks,

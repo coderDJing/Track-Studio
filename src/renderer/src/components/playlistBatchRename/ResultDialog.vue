@@ -96,6 +96,8 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
       return t('batchRename.status.metadataUnreadable')
     case 'source_missing':
       return t('batchRename.status.sourceMissing')
+    case 'source_changed':
+      return t('batchRename.status.sourceChanged')
     case 'file_in_use':
       return t('batchRename.status.fileInUse')
     case 'permission_denied':

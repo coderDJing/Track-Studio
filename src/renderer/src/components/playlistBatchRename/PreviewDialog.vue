@@ -164,7 +164,8 @@ async function turnPage(delta: number) {
 }
 
 const canExecute = computed(
-  () => !executing.value && renameCount.value > 0 && blockingCount.value === 0
+  () =>
+    !executing.value && !runtime.isProgressing && renameCount.value > 0 && blockingCount.value === 0
 )
 
 const filterTabs = computed(() => {
@@ -188,6 +189,7 @@ const buildExecutionItemsPayload = (): IBatchRenameExecutionRequestItem[] =>
     order: Number(item.order || 0),
     songListUUID: item.songListUUID ? String(item.songListUUID) : undefined,
     filePath: String(item.filePath || ''),
+    sourceRevision: item.sourceRevision ? { ...item.sourceRevision } : undefined,
     originalFileName: String(item.originalFileName || ''),
     targetBaseName: String(item.targetBaseName || ''),
     targetFileName: String(item.targetFileName || ''),
@@ -222,6 +224,8 @@ const resolvePreviewStatusLabel = (status: IBatchRenamePreviewStatus) => {
       return t('batchRename.status.metadataUnreadable')
     case 'source_missing':
       return t('batchRename.status.sourceMissing')
+    case 'source_changed':
+      return t('batchRename.status.sourceChanged')
     case 'invalid_name':
       return t('batchRename.status.invalidName')
     default:
@@ -297,7 +301,7 @@ const executeRename = async () => {
   footer.value?.focusCancel()
   executing.value = true
   runtime.isProgressing = true
-  executionTaskId.value = `playlist_batch_rename_${Date.now()}`
+  executionTaskId.value = `playlist_batch_rename_${uuidV4()}`
   try {
     const result = (await window.electron.ipcRenderer.invoke('playlist:batchRename:execute', {
       taskId: executionTaskId.value,
@@ -343,15 +347,21 @@ const selectCloseAction = async (action: string) => {
   dialogVisible.value = false
   if (action === 'reset') {
     cancelError.value = ''
+    const taskId = executionTaskId.value
     try {
-      await window.electron.ipcRenderer.invoke('playlist:batchRename:cancel', {
-        taskId: executionTaskId.value
+      const accepted = await window.electron.ipcRenderer.invoke('playlist:batchRename:cancel', {
+        taskId
       })
+      if (accepted !== true && executionTaskId.value === taskId) {
+        throw new Error(t('batchRename.cancelUnavailable'))
+      }
     } catch (error) {
-      if (executionTaskId.value && backgrounded.value) {
+      if (executionTaskId.value === taskId && backgrounded.value) {
         backgrounded.value = false
         dialogVisible.value = true
         cancelError.value = error instanceof Error ? error.message : t('common.unknownError')
+        await nextTick()
+        footer.value?.focusCancel()
       }
     }
   }
@@ -537,6 +547,7 @@ const selectCloseAction = async (action: string) => {
         hide-shortcuts
         :cancel-label="t('common.close')"
         :action-disabled="!canExecute"
+        :action-disabled-hint="!executing && runtime.isProgressing ? t('import.waitForTask') : ''"
         @confirm="executeRename"
         @cancel="handleClose"
       />

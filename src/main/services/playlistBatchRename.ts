@@ -19,6 +19,9 @@ import { remapKeyAnalysisTrackedPath } from './keyAnalysisQueue'
 import { readTrackMetadata, readTrackSongInfo } from './metadataEditor'
 import { renameCuratedSyncFiles } from '../curatedLibrarySync/identityDb'
 import { remapTrackVersionFile } from './trackVersions'
+import { moveFileWithoutOverwrite } from './moveFileWithoutOverwrite'
+import { fileRevision, sameFileRevision } from './trackFileRevision'
+import type { TrackMetadataRevision } from '../../shared/trackMetadataEdit'
 import type {
   IBatchRenameExecutionRequestItem,
   IBatchRenameExecutionResult,
@@ -29,7 +32,6 @@ import type {
   IBatchRenameTemplateSegment,
   IBatchRenameTemplateToken,
   IBatchRenameTrackInput,
-  ISongInfo,
   ITrackMetadataDetail
 } from '../../types/globals'
 
@@ -45,7 +47,8 @@ type ResolvedTrackRender = {
   desiredBaseName: string
   ext: string
   dirPath: string
-  sourceExists: boolean
+  sourceRevision?: TrackMetadataRevision
+  sourceChanged: boolean
 }
 
 type CancelState = {
@@ -192,19 +195,18 @@ const resolveTrackRenderData = async (
   const shouldLoadDetail = needsExtraMetadata(segments)
   const result: ResolvedTrackRender[] = []
   for (const track of tracks) {
+    const source = await fs.lstat(track.filePath).catch(() => null)
+    const sourceRevision = source?.isFile() ? fileRevision(source) : undefined
     let detail: ITrackMetadataDetail | null = null
-    if (shouldLoadDetail) {
+    let sourceChanged = false
+    if (shouldLoadDetail && sourceRevision) {
       try {
         detail = await readTrackMetadata(track.filePath)
       } catch {
         detail = null
       }
-    }
-    let sourceExists = false
-    try {
-      sourceExists = await fs.pathExists(track.filePath)
-    } catch {
-      sourceExists = false
+      const current = await fs.lstat(track.filePath).catch(() => null)
+      sourceChanged = !current?.isFile() || !sameFileRevision(current, sourceRevision)
     }
     result.push({
       input: track,
@@ -214,7 +216,8 @@ const resolveTrackRenderData = async (
         shouldLoadDetail && !detail ? '' : buildRenderedBaseName(segments, track, detail, context),
       ext: path.extname(track.filePath || ''),
       dirPath: path.dirname(track.filePath || ''),
-      sourceExists
+      sourceRevision,
+      sourceChanged
     })
   }
   return result
@@ -231,13 +234,15 @@ const buildPreviewItems = async (
     order: entry.input.order,
     songListUUID: entry.input.songListUUID,
     filePath: entry.input.filePath,
+    sourceRevision: entry.sourceRevision,
     originalFileName: entry.originalFileName,
     targetBaseName: entry.desiredBaseName,
     targetFileName: entry.metadataUnreadable
       ? ''
       : resolveSuffixFileName(entry.desiredBaseName, entry.ext, 0),
     status: (() => {
-      if (!entry.sourceExists) return 'source_missing' as const
+      if (!entry.sourceRevision) return 'source_missing' as const
+      if (entry.sourceChanged) return 'source_changed' as const
       if (entry.metadataUnreadable) return 'metadata_unreadable' as const
       const desiredStatus = validateBatchRenameBaseName(entry.desiredBaseName)
       if (desiredStatus) return desiredStatus
@@ -341,7 +346,9 @@ const pushProgress = (
     cancelable?: boolean
   }
 ) => {
-  mainWindow.instance?.webContents.send('progressSet', {
+  const target = mainWindow.instance?.webContents
+  if (!target || target.isDestroyed()) return
+  target.send('progressSet', {
     id: taskId,
     titleKey,
     now,
@@ -361,6 +368,9 @@ const mapRenameError = (error: unknown): IBatchRenameExecutionStatus => {
       ? String((error as { code?: unknown }).code)
       : ''
   if (code === 'EBUSY') return 'file_in_use'
+  if (code === 'EEXIST') return 'target_exists'
+  if (code === 'ENOENT') return 'source_missing'
+  if (code === 'BATCH_RENAME_SOURCE_CHANGED') return 'source_changed'
   if (code === 'EPERM' || code === 'EACCES') return 'permission_denied'
   return 'failed'
 }
@@ -430,8 +440,14 @@ const createTempRenameTarget = async (sourcePath: string, targets: ReadonlySet<s
   throw new Error('BATCH_RENAME_TEMP_TARGET_FAILED')
 }
 
-async function renameTrackedFile(from: string, to: string) {
-  await fs.rename(from, to)
+async function renameTrackedFile(from: string, to: string, revision?: TrackMetadataRevision) {
+  const source = await fs.lstat(from)
+  if (!source.isFile() || (revision && !sameFileRevision(source, revision))) {
+    throw Object.assign(new Error('The source file changed after preview'), {
+      code: 'BATCH_RENAME_SOURCE_CHANGED'
+    })
+  }
+  await moveFileWithoutOverwrite(from, to, source)
   remapTrackVersionFile(from, to)
 }
 
@@ -489,7 +505,8 @@ export async function executePlaylistBatchRename(params: {
   taskId: string
   items: IBatchRenameExecutionRequestItem[]
 }): Promise<IBatchRenameExecutionResult> {
-  const taskId = String(params.taskId || '').trim() || `playlist_batch_rename_${Date.now()}`
+  if (isPlaylistBatchRenameBusy()) throw new Error('BATCH_RENAME_ALREADY_RUNNING')
+  const taskId = String(params.taskId || '').trim() || `playlist_batch_rename_${randomUUID()}`
   const allItems = Array.isArray(params.items)
     ? [...params.items].sort((a, b) => a.order - b.order)
     : []
@@ -497,7 +514,7 @@ export async function executePlaylistBatchRename(params: {
   cancelStates.set(taskId, cancelState)
 
   const results = new Map<string, IBatchRenameExecutionResultItem>()
-  const updates: Array<{ song: ISongInfo; oldFilePath: string }> = []
+  const updates: IBatchRenameExecutionResult['updates'] = []
   const total = allItems.length
   let successCount = 0
   let failedCount = 0
@@ -541,12 +558,12 @@ export async function executePlaylistBatchRename(params: {
     })
   }
 
-  pushProgress(taskId, 'batchRename.progressExecuting', 0, Math.max(total, 1), {
-    cancelable: true
-  })
-
   try {
+    pushProgress(taskId, 'batchRename.progressExecuting', 0, Math.max(total, 1), {
+      cancelable: true
+    })
     const executableItems: IBatchRenameExecutionRequestItem[] = []
+    const sourcePaths = new Set<string>()
     for (const item of allItems) {
       if (!item.selected) {
         recordResult(item, item.status === 'unchanged' ? 'unchanged' : 'hand_skipped')
@@ -560,11 +577,49 @@ export async function executePlaylistBatchRename(params: {
         recordResult(item, 'cancelled')
         continue
       }
-      const sourceExists = await fs.pathExists(item.filePath).catch(() => false)
-      if (!sourceExists) {
+      if (typeof item.filePath !== 'string' || !path.isAbsolute(item.filePath)) {
         recordResult(item, 'source_missing')
         continue
       }
+      if (typeof item.targetFileName !== 'string') {
+        recordResult(item, 'invalid_name')
+        continue
+      }
+      const ext = path.extname(item.filePath)
+      const base = ext ? item.targetFileName.slice(0, -ext.length) : item.targetFileName
+      const invalidName = validateBatchRenameBaseName(base)
+      if (
+        invalidName ||
+        `${base}${ext}` !== item.targetFileName ||
+        path.basename(item.targetFileName) !== item.targetFileName
+      ) {
+        recordResult(item, invalidName || 'invalid_name')
+        continue
+      }
+      if (isBatchRenamePathTooLong(path.join(path.dirname(item.filePath), item.targetFileName))) {
+        recordResult(item, 'too_long')
+        continue
+      }
+      const sourceKey = normalizeComparablePath(item.filePath)
+      if (sourcePaths.has(sourceKey)) {
+        recordResult(item, 'hand_skipped')
+        continue
+      }
+      try {
+        const source = await fs.lstat(item.filePath)
+        if (
+          !source.isFile() ||
+          !item.sourceRevision ||
+          !sameFileRevision(source, item.sourceRevision)
+        ) {
+          recordResult(item, 'source_changed')
+          continue
+        }
+      } catch (error) {
+        recordResult(item, mapRenameError(error))
+        continue
+      }
+      sourcePaths.add(sourceKey)
       executableItems.push(item)
     }
 
@@ -616,10 +671,25 @@ export async function executePlaylistBatchRename(params: {
       try {
         for (const item of component) {
           activeItem = item
+          if (cancelState.cancelled) break
           const tempPath = await createTempRenameTarget(item.filePath, assignedTargetNames)
           const targetPath = path.join(path.dirname(item.filePath), item.targetFileName)
-          await renameTrackedFile(item.filePath, tempPath)
+          await renameTrackedFile(item.filePath, tempPath, item.sourceRevision)
           entries.push({ item, tempPath, targetPath, currentPath: tempPath })
+        }
+        if (cancelState.cancelled) {
+          await restoreStagedRenames(entries)
+          const recoveryPaths = new Map(entries.map((entry) => [entry.item.id, entry.currentPath]))
+          for (const item of component) {
+            const current = recoveryPaths.get(item.id)
+            if (
+              current &&
+              normalizeComparablePath(current) !== normalizeComparablePath(item.filePath)
+            )
+              recordResult(item, 'failed', current)
+            else recordResult(item, 'cancelled')
+          }
+          continue
         }
         for (const entry of entries) {
           activeItem = entry.item
@@ -683,7 +753,10 @@ export async function executePlaylistBatchRename(params: {
       }
       for (const { item, targetPath } of entries) {
         const song = await readTrackSongInfo(targetPath)
-        if (song) updates.push({ song, oldFilePath: item.filePath })
+        updates.push({
+          song: song ?? { filePath: targetPath, fileName: path.basename(targetPath) },
+          oldFilePath: item.filePath
+        })
         recordResult(item, referencesUpdated && song ? 'success' : 'library_update_incomplete')
       }
     }

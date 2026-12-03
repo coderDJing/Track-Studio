@@ -5,11 +5,12 @@ import { RendererFilePathMap } from '@renderer/utils/filePathComparison'
 import { retainQueueOrigin } from '@renderer/utils/playbackQueueSnapshot'
 import emitter from '@renderer/utils/mitt'
 
-export type SongMetadataUpdate = { song: ISongInfo; oldFilePath?: string }
+type SongMetadataPatch = Pick<ISongInfo, 'filePath'> & Partial<ISongInfo>
+export type SongMetadataUpdate = { song: SongMetadataPatch; oldFilePath?: string }
 
 export function indexSongMetadataUpdates(updates: SongMetadataUpdate[]) {
-  const sources = new RendererFilePathMap<ISongInfo>()
-  const targets = new RendererFilePathMap<ISongInfo>()
+  const sources = new RendererFilePathMap<SongMetadataPatch>()
+  const targets = new RendererFilePathMap<SongMetadataPatch>()
   for (const update of updates) {
     if (!update?.song?.filePath) continue
     sources.set(update.oldFilePath ?? update.song.filePath, update.song)

@@ -17,6 +17,7 @@ import { remapTrackVersionFile } from './trackVersions'
 import { registerChildProcess } from './childProcessRegistry'
 import { createStageDiagnostics } from './stageDiagnostics'
 import { moveFileWithoutOverwrite } from './moveFileWithoutOverwrite'
+import { fileRevision } from './trackFileRevision'
 import { log } from '../log'
 import {
   metadataNumberFields,
@@ -323,10 +324,6 @@ async function writeTempFile(buffer: Buffer, extension: string): Promise<string>
     await fs.remove(dir)
     throw error
   }
-}
-
-function fileRevision({ size, mtimeMs, ctimeMs, dev, ino }: Stats): TrackMetadataRevision {
-  return { size, mtimeMs, ctimeMs, dev, ino }
 }
 
 function assertMatchingRevision(current: Stats, expected?: Partial<TrackMetadataRevision>) {
