@@ -3,7 +3,7 @@ import { songDurationSecondsOrZero } from '@shared/songDuration'
 import { loadExternalLibraryOverviews } from '@renderer/utils/externalLibraryWaveform'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import type {
   IPioneerPreviewWaveformData,
@@ -73,10 +73,13 @@ type PioneerPreviewWaveformResponse = {
 const runtime = useRuntimeStore()
 const trackRef = ref<HTMLDivElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
-const compactVisualData = ref<WaveformGlobalOverviewData | null>(null)
-const pioneerPreviewData = ref<IPioneerPreviewWaveformData | null>(null)
-const seratoOverviewData = ref<SeratoWaveformOverviewData | null>(null)
-const externalOverviewData = ref<WaveformListPreviewData | null>(null)
+type OverviewWaveform =
+  | { kind: 'globalOverview'; data: WaveformGlobalOverviewData }
+  | { kind: 'rekordbox'; data: IPioneerPreviewWaveformData }
+  | { kind: 'serato'; data: SeratoWaveformOverviewData }
+  | { kind: 'compactVisual'; data: WaveformListPreviewData }
+
+const loadedWaveform = shallowRef<OverviewWaveform | null>(null)
 const scrubbing = ref(false)
 const trackWidth = ref(0)
 
@@ -104,11 +107,13 @@ const normalizedStructure = computed(() =>
 const overviewEditClips = computed(() =>
   props.audioEditHasEdits && props.audioEditClips?.length ? props.audioEditClips : undefined
 )
-const displayWaveformData = computed(() =>
-  overviewEditClips.value
-    ? remapAudioEditOverviewWaveform(compactVisualData.value, overviewEditClips.value)
-    : compactVisualData.value
-)
+const displayWaveformData = computed(() => {
+  const waveform = loadedWaveform.value
+  if (waveform?.kind !== 'globalOverview') return null
+  return overviewEditClips.value
+    ? remapAudioEditOverviewWaveform(waveform.data, overviewEditClips.value)
+    : waveform.data
+})
 
 const totalSeconds = computed(() => {
   const editDuration = overviewEditClips.value
@@ -133,48 +138,37 @@ const playheadLeft = computed(() => {
   return `${ratio * 100}%`
 })
 
-const loopMaskStyle = computed(() => {
-  const loopRange = props.loopRange
-  if (!loopRange || totalSeconds.value <= 0) return null
-  const startSec = Math.max(0, Number(loopRange.startSec) || 0)
-  const endSec = Math.max(startSec, Number(loopRange.endSec) || 0)
+const resolveRangeStyle = (range: AudioEditRange | null | undefined) => {
+  const duration = totalSeconds.value
+  if (!range || duration <= 0) return null
+  if (!Number.isFinite(range.startSec) || !Number.isFinite(range.endSec)) return null
+  const startSec = Math.max(0, range.startSec)
+  const endSec = Math.min(duration, range.endSec)
   if (endSec <= startSec) return null
   return {
-    left: `${(startSec / totalSeconds.value) * 100}%`,
-    width: `${((endSec - startSec) / totalSeconds.value) * 100}%`
+    left: `${(startSec / duration) * 100}%`,
+    width: `${((endSec - startSec) / duration) * 100}%`
   }
-})
+}
 
-const audioEditSelectionStyle = computed(() => {
-  const range = props.audioEditSelection
-  if (!range || totalSeconds.value <= 0) return null
-  const startSec = Math.max(0, Number(range.startSec) || 0)
-  const endSec = Math.max(startSec, Number(range.endSec) || 0)
-  if (endSec <= startSec) return null
-  return {
-    left: `${(startSec / totalSeconds.value) * 100}%`,
-    width: `${((endSec - startSec) / totalSeconds.value) * 100}%`
-  }
-})
-
-const audioEditInsertedStyles = computed(() => {
-  const ranges = props.audioEditInsertedRanges
-  if (!ranges?.length || totalSeconds.value <= 0) return []
-  return ranges.flatMap((range, index) => {
-    const startSec = Math.max(0, Number(range.startSec) || 0)
-    const endSec = Math.max(startSec, Number(range.endSec) || 0)
-    if (endSec <= startSec) return []
-    return [
-      {
-        key: `${startSec}-${endSec}-${index}`,
-        style: {
-          left: `${(startSec / totalSeconds.value) * 100}%`,
-          width: `${((endSec - startSec) / totalSeconds.value) * 100}%`
-        }
-      }
-    ]
+const loopMaskStyle = computed(() => resolveRangeStyle(props.loopRange))
+const audioEditSelectionStyle = computed(() => resolveRangeStyle(props.audioEditSelection))
+const audioEditInsertedStyles = computed(() =>
+  (props.audioEditInsertedRanges ?? []).flatMap((range, index) => {
+    const style = resolveRangeStyle(range)
+    return style ? [{ key: `${range.startSec}-${range.endSec}-${index}`, style }] : []
   })
-})
+)
+
+const resolveBoundPosition = (sec: number | null | undefined) => {
+  const duration = totalSeconds.value
+  if (sec == null || !Number.isFinite(sec) || duration <= 0 || sec < 0 || sec > duration) {
+    return null
+  }
+  return `${(sec / duration) * 100}%`
+}
+const audioEditStartPosition = computed(() => resolveBoundPosition(props.audioEditPendingStartSec))
+const audioEditEndPosition = computed(() => resolveBoundPosition(props.audioEditPendingEndSec))
 
 const handleStructureSectionClick = (startSec: number) => {
   if (props.sectionSeekMode === 'seek-play') {
@@ -424,21 +418,22 @@ const drawWaveform = () => {
 
   resizeCanvas(canvas, ctx, width, height)
 
-  if (pioneerPreviewData.value) {
-    drawPioneerPreviewWaveform(ctx, width, height, pioneerPreviewData.value)
+  const waveform = loadedWaveform.value
+  if (waveform?.kind === 'rekordbox') {
+    drawPioneerPreviewWaveform(ctx, width, height, waveform.data)
     return
   }
 
-  if (seratoOverviewData.value) {
-    drawSongListSeratoOverview(ctx, width, height, seratoOverviewData.value, 0, 'transparent', {
+  if (waveform?.kind === 'serato') {
+    drawSongListSeratoOverview(ctx, width, height, waveform.data, 0, 'transparent', {
       isHalf: useHalfWaveform(),
       themeVariant: resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode)
     })
     return
   }
 
-  if (externalOverviewData.value) {
-    drawSongListCompactVisualWaveform(ctx, width, height, externalOverviewData.value, {
+  if (waveform?.kind === 'compactVisual') {
+    drawSongListCompactVisualWaveform(ctx, width, height, waveform.data, {
       isHalf: useHalfWaveform(),
       playedPercent: 0,
       progressColor: 'transparent',
@@ -464,94 +459,77 @@ const drawWaveform = () => {
   drawTimelineTicks(ctx, width, height)
 }
 
-const loadWaveform = async () => {
-  const currentSong = props.song
-  const currentToken = ++loadToken
-  compactVisualData.value = null
-  pioneerPreviewData.value = null
-  seratoOverviewData.value = null
-  externalOverviewData.value = null
-  clearCanvas()
+const overviewFilePath = computed(() => String(props.song?.filePath || '').trim())
+const externalKind = computed(() => props.song?.externalLibraryKind)
+const externalRootPath = computed(() => {
+  const libraryKind = externalKind.value
+  if (!libraryKind) return ''
+  const activeLibrary = runtime.externalDjLibrary
+  const selectedPath =
+    activeLibrary.selectedKind === libraryKind ? activeLibrary.selectedSourcePath : ''
+  return String(props.song?.externalWaveformRootPath || selectedPath || '').trim()
+})
+const rekordboxOverviewSource = computed(() =>
+  externalKind.value
+    ? null
+    : resolveSongExternalWaveformSource(props.song, {
+        rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
+        sourceKind: runtime.pioneerDeviceLibrary.selectedSourceKind || undefined
+      })
+)
 
-  const filePath = String(currentSong?.filePath || '').trim()
-  if (!filePath) return
+const readOverviewWaveform = async (isCurrent: () => boolean): Promise<OverviewWaveform | null> => {
+  const filePath = overviewFilePath.value
+  const libraryKind = externalKind.value
+  const libraryRoot = externalRootPath.value
+  const rekordbox = rekordboxOverviewSource.value
+  if (!filePath) return null
 
-  const externalKind = currentSong?.externalLibraryKind
-  const externalWaveformSource = resolveSongExternalWaveformSource(currentSong, {
-    rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
-    sourceKind: runtime.pioneerDeviceLibrary.selectedSourceKind || undefined
-  })
-  if (externalKind || externalWaveformSource) {
-    const manualOverview = await loadWaveformGlobalOverviewData(filePath, undefined, true).catch(
-      () => null
-    )
-    if (currentToken !== loadToken) return
-    if (manualOverview) {
-      compactVisualData.value = manualOverview
-      drawWaveform()
-      return
-    }
+  const external = Boolean(libraryKind || rekordbox)
+  const overview = await loadWaveformGlobalOverviewData(filePath, undefined, external).catch(
+    () => null
+  )
+  if (!isCurrent()) return null
+  if (overview) return { kind: 'globalOverview', data: overview }
+
+  if (libraryKind) {
+    if (!libraryRoot) return null
+    const entries = await loadExternalLibraryOverviews(libraryKind, libraryRoot, [filePath])
+    return entries.get(filePath) ?? null
   }
-  if (externalKind) {
-    const sourcePath = String(
-      currentSong?.externalWaveformRootPath ||
-        (runtime.externalDjLibrary.selectedKind === externalKind
-          ? runtime.externalDjLibrary.selectedSourcePath
-          : '') ||
-        ''
-    ).trim()
-    if (sourcePath) {
-      const entries = await loadExternalLibraryOverviews(externalKind, sourcePath, [filePath])
-      if (currentToken !== loadToken) return
-      const entry = entries.get(filePath)
-      if (entry?.kind === 'serato') seratoOverviewData.value = entry.data
-      if (entry?.kind === 'compactVisual') externalOverviewData.value = entry.data
-    }
+  if (!rekordbox) return null
+  const response = (await window.electron.ipcRenderer.invoke(
+    getRekordboxPreviewWaveformRequestChannel(rekordbox.sourceKind),
+    rekordbox.rootPath,
+    [rekordbox.analyzePath]
+  )) as PioneerPreviewWaveformResponse | null
+  const preview = response?.items?.find((item) =>
+    sameRendererFilePath(item.analyzePath, rekordbox.analyzePath)
+  )?.data
+  return preview ? { kind: 'rekordbox', data: preview } : null
+}
+
+const loadWaveform = async (refresh = false) => {
+  const token = ++loadToken
+  const isCurrent = () => token === loadToken
+  if (!refresh) {
+    loadedWaveform.value = null
     drawWaveform()
-    return
   }
-
-  if (externalWaveformSource) {
-    try {
-      const response = (await window.electron.ipcRenderer.invoke(
-        getRekordboxPreviewWaveformRequestChannel(externalWaveformSource.sourceKind),
-        externalWaveformSource.rootPath,
-        [externalWaveformSource.analyzePath]
-      )) as PioneerPreviewWaveformResponse | null
-
-      if (currentToken !== loadToken) return
-      const preview =
-        response?.items?.find((item) =>
-          sameRendererFilePath(item.analyzePath, externalWaveformSource.analyzePath)
-        )?.data ?? null
-      if (preview) {
-        pioneerPreviewData.value = preview
-        drawWaveform()
-        return
-      }
-    } catch {}
-    drawWaveform()
-    return
-  }
-
-  // Normal file libraries still use FRKB's cached overview and may queue its analysis.
-  const globalOverview = await loadWaveformGlobalOverviewData(filePath).catch(() => null)
-  if (currentToken !== loadToken) return
-  if (globalOverview) {
-    compactVisualData.value = globalOverview
-    drawWaveform()
-    return
-  }
-
+  const result = await readOverviewWaveform(isCurrent).catch(() => null)
+  if (!isCurrent() || (refresh && !result)) return
+  loadedWaveform.value = result
   drawWaveform()
 }
 
 watch(
   [
-    () => props.song?.filePath ?? '',
-    () => props.song?.externalLibraryKind ?? '',
-    () => props.song?.externalAnalyzePath ?? props.song?.pioneerAnalyzePath ?? '',
-    () => props.song?.externalWaveformRootPath ?? props.song?.pioneerDeviceRootPath ?? ''
+    overviewFilePath,
+    externalKind,
+    externalRootPath,
+    () => rekordboxOverviewSource.value?.sourceKind,
+    () => rekordboxOverviewSource.value?.rootPath,
+    () => rekordboxOverviewSource.value?.analyzePath
   ],
   () => {
     cancelScrubbing()
@@ -577,14 +555,7 @@ watch(
 watch(
   () => [Number(props.currentSeconds) || 0, totalSeconds.value] as const,
   () => {
-    if (
-      displayWaveformData.value ||
-      pioneerPreviewData.value ||
-      seratoOverviewData.value ||
-      externalOverviewData.value
-    )
-      return
-    drawWaveform()
+    if (!loadedWaveform.value) drawWaveform()
   }
 )
 
@@ -599,29 +570,8 @@ watch(
 
 const handleSongWaveformUpdated = (_event: unknown, payload: { filePath?: string }) => {
   const filePath = String(payload?.filePath || '').trim()
-  const song = props.song
-  const currentSongFilePath = String(song?.filePath || '').trim()
-  if (!filePath || !currentSongFilePath) return
-  if (!isSameHorizontalBrowseSongFilePath(filePath, currentSongFilePath)) return
-  if (song?.externalLibraryKind || resolveSongExternalWaveformSource(song)) {
-    void loadWaveformGlobalOverviewData(filePath, undefined, true)
-      .then((manualOverview) => {
-        if (
-          !manualOverview ||
-          !isSameHorizontalBrowseSongFilePath(props.song?.filePath, filePath)
-        ) {
-          return
-        }
-        compactVisualData.value = manualOverview
-        pioneerPreviewData.value = null
-        seratoOverviewData.value = null
-        externalOverviewData.value = null
-        drawWaveform()
-      })
-      .catch(() => undefined)
-    return
-  }
-  void loadWaveform()
+  if (!isSameHorizontalBrowseSongFilePath(filePath, overviewFilePath.value)) return
+  void loadWaveform(true)
 }
 
 onMounted(() => {
@@ -714,19 +664,19 @@ onUnmounted(() => {
         :style="audioEditSelectionStyle"
       ></div>
       <div
-        v-if="audioEditPendingStartSec != null && totalSeconds > 0"
-        class="overview-waveform__audio-edit-bound"
-        :style="{ left: `${(Number(audioEditPendingStartSec) / totalSeconds) * 100}%` }"
+        v-if="audioEditStartPosition !== null"
+        class="overview-waveform__line overview-waveform__audio-edit-bound"
+        :style="{ '--overview-line-position': audioEditStartPosition }"
       ></div>
       <div
-        v-if="audioEditPendingEndSec != null && totalSeconds > 0"
-        class="overview-waveform__audio-edit-bound"
-        :style="{ left: `${(Number(audioEditPendingEndSec) / totalSeconds) * 100}%` }"
+        v-if="audioEditEndPosition !== null"
+        class="overview-waveform__line overview-waveform__audio-edit-bound"
+        :style="{ '--overview-line-position': audioEditEndPosition }"
       ></div>
       <div
         v-if="playheadLeft !== null"
-        class="overview-waveform__playhead"
-        :style="{ left: playheadLeft }"
+        class="overview-waveform__line overview-waveform__playhead"
+        :style="{ '--overview-line-position': playheadLeft }"
       ></div>
     </div>
     <PlayerStructureRail
@@ -819,23 +769,22 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-.overview-waveform__audio-edit-bound {
+.overview-waveform__line {
   position: absolute;
   top: 0;
   bottom: 0;
-  z-index: 9;
+  left: clamp(0px, calc(var(--overview-line-position) - 1px), calc(100% - 2px));
   width: 2px;
-  background: color-mix(in srgb, var(--accent) 80%, #fff);
   pointer-events: none;
-  transform: translateX(-1px);
+}
+
+.overview-waveform__audio-edit-bound {
+  z-index: 9;
+  background: color-mix(in srgb, var(--accent) 80%, #fff);
 }
 
 .overview-waveform__playhead {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--shell-playhead-bg);
-  pointer-events: none;
+  z-index: 10;
+  background: var(--shell-playhead-bg, var(--waveform-playhead-needle));
 }
 </style>
