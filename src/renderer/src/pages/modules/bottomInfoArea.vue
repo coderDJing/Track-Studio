@@ -21,6 +21,7 @@ import {
 } from '@renderer/utils/analysisRuntimeDownloadUi'
 import { useBottomInfoVisibleAnalysisProgress } from './bottomInfoAreaVisibleAnalysis'
 import { useBottomInfoTaskProgressMirror } from './useBottomInfoTaskProgressMirror'
+import { useBottomInfoTaskRemoval } from './useBottomInfoTaskRemoval'
 import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
 const runtime = useRuntimeStore()
 
@@ -143,22 +144,13 @@ const showTotalRow = ref(!hasAnyVisibleTask.value)
 const cancelMenuTaskId = ref<string | null>(null)
 const backgroundTaskId = 'key-analysis.background'
 const BACKGROUND_HIDE_DELAY_MS = 6000
-let backgroundHideTimer: ReturnType<typeof setTimeout> | null = null
+let backgroundStatusRevision = 0
 const progressTransitionRestoreFrames = new Map<string, number>()
 // 组件内部通过 CSS 控制显隐（empty => display:none），无需向上层发事件
 
-const clearBackgroundHideTimer = () => {
-  if (!backgroundHideTimer) return
-  clearTimeout(backgroundHideTimer)
-  backgroundHideTimer = null
-}
-
 const dismissBackgroundTaskNow = () => {
-  clearBackgroundHideTimer()
-  if (cancelMenuTaskId.value === backgroundTaskId) {
-    cancelMenuTaskId.value = null
-  }
-  tasks.value = tasks.value.filter((item) => item.id !== backgroundTaskId)
+  backgroundStatusRevision++
+  removeTask(backgroundTaskId)
 }
 
 const getProgressPercent = (now: number, total: number) => {
@@ -172,6 +164,11 @@ const clearProgressTransitionRestoreFrame = (taskId: string) => {
   cancelAnimationFrame(frameId)
   progressTransitionRestoreFrames.delete(taskId)
 }
+
+const { cancelRemoval, removeTask, scheduleRemoval } = useBottomInfoTaskRemoval(tasks, (id) => {
+  clearProgressTransitionRestoreFrame(id)
+  if (cancelMenuTaskId.value === id) cancelMenuTaskId.value = null
+})
 
 const scheduleProgressTransitionRestore = (taskId: string) => {
   clearProgressTransitionRestoreFrame(taskId)
@@ -231,13 +228,9 @@ function upsertTask(titleKey: string, nowNum: number, total: number, noNumFlag?:
   }
   // 完成后延迟移除
   if (nowNum >= total && total > 0) {
-    const task = tasks.value.find((t) => t.id === id)
-    if (task && !task.removing) {
-      task.removing = true
-      setTimeout(() => {
-        tasks.value = tasks.value.filter((t) => t.id !== id)
-      }, 500)
-    }
+    scheduleRemoval(id, 500)
+  } else {
+    cancelRemoval(id)
   }
 }
 
@@ -256,38 +249,21 @@ const applyProgressPayload = (payload: ProgressPayload) => {
   const hasProgressMeta = 'noProgress' in payload
   const noProgress = !!payload.noProgress
 
-  // 当前列表已有可见行内进度时，闲时提示会误导用户。
-  if (
-    id === backgroundTaskId &&
-    (!runtime.setting?.showIdleAnalysisStatus || visibleSongsHaveAnalysisProgress.value)
-  ) {
-    return true
-  }
-
-  if (id === backgroundTaskId && !dismiss) {
-    clearBackgroundHideTimer()
-    const existing = tasks.value.find((t) => t.id === id)
-    if (existing) existing.removing = false
-  }
-  if (dismiss && id === backgroundTaskId) {
-    if (cancelMenuTaskId.value === id) {
-      cancelMenuTaskId.value = null
+  if (id === backgroundTaskId) {
+    backgroundStatusRevision++
+    // 当前列表已有可见行内进度时，闲时提示会误导用户。
+    if (!runtime.setting?.showIdleAnalysisStatus || visibleSongsHaveAnalysisProgress.value) {
+      return true
     }
-    clearBackgroundHideTimer()
-    const task = tasks.value.find((t) => t.id === id)
-    if (!task) return true
-    task.removing = true
-    backgroundHideTimer = setTimeout(() => {
-      tasks.value = tasks.value.filter((t) => t.id !== id)
-      backgroundHideTimer = null
-    }, BACKGROUND_HIDE_DELAY_MS)
-    return true
+    if (dismiss) {
+      if (cancelMenuTaskId.value === id) cancelMenuTaskId.value = null
+      scheduleRemoval(id, BACKGROUND_HIDE_DELAY_MS)
+      return true
+    }
+    cancelRemoval(id)
   }
   if (dismiss && id) {
-    tasks.value = tasks.value.filter((t) => t.id !== id)
-    if (cancelMenuTaskId.value === id) {
-      cancelMenuTaskId.value = null
-    }
+    removeTask(id)
     return true
   }
   if (!id || !titleKey) return true
@@ -329,21 +305,19 @@ const applyProgressPayload = (payload: ProgressPayload) => {
   // 仅对非 import/fingerprint/convert 类任务启用“自动移除”（这些任务有独立完成事件来清理）
   const canAutoRemove = !/^import_|^fingerprints_|^convert_|^bpm_fix_/i.test(id)
   if (canAutoRemove && nowNum >= total && total > 0) {
-    const task = tasks.value.find((t) => t.id === id)
-    if (task && !task.removing) {
-      task.removing = true
-      setTimeout(() => {
-        tasks.value = tasks.value.filter((t) => t.id !== id)
-      }, 1500)
-    }
+    scheduleRemoval(id, 1500)
+  } else if (total <= 0 || nowNum < total) {
+    cancelRemoval(id)
   }
   return true
 }
 
 const syncKeyAnalysisBackgroundStatus = async () => {
+  const revision = ++backgroundStatusRevision
   try {
     const status = await window.electron.ipcRenderer.invoke('key-analysis:background-status')
-    if (visibleSongsHaveAnalysisProgress.value) {
+    if (revision !== backgroundStatusRevision) return
+    if (!runtime.setting?.showIdleAnalysisStatus || visibleSongsHaveAnalysisProgress.value) {
       dismissBackgroundTaskNow()
       return
     }
@@ -699,11 +673,7 @@ const resolveFinishedIpcArgs = (eventOrFirst: unknown, ...rest: unknown[]) =>
   looksLikeIpcEvent(eventOrFirst) ? rest : [eventOrFirst, ...rest]
 
 const removeFinishedProgressTask = (progressId: unknown) => {
-  if (typeof progressId === 'string' && progressId) {
-    tasks.value = tasks.value.filter((t) => t.id !== progressId)
-    return
-  }
-  tasks.value = tasks.value.filter((t) => t.id !== 'import')
+  removeTask(typeof progressId === 'string' && progressId ? progressId : 'import')
 }
 
 const handleImportFinished = async (
@@ -788,7 +758,7 @@ const handleNoAudioFileWasScanned = async (
   runtime.isProgressing = false
   runtime.importingSongListUUID = ''
   if (typeof progressId === 'string' && progressId) {
-    tasks.value = tasks.value.filter((t) => t.id !== progressId)
+    removeTask(progressId)
   }
   await confirm({
     title: t('common.finished'),
@@ -807,24 +777,7 @@ const handleAudioConvertDone = async (
   payload: { jobId?: string; summary?: unknown; errors?: unknown[] }
 ) => {
   // 清理转换进度行
-  const doneId = String(payload?.jobId || '')
-  const scheduleRemoval = (id: string) => {
-    if (!id) return
-    const task = tasks.value.find((t) => t.id === id)
-    if (task && !task.removing) {
-      task.removing = true
-      setTimeout(() => {
-        tasks.value = tasks.value.filter((t) => t.id !== id)
-      }, 500)
-    } else if (!task) {
-      tasks.value = tasks.value.filter((t) => t.id !== id)
-    }
-  }
-  if (doneId) {
-    scheduleRemoval(doneId)
-  } else {
-    scheduleRemoval('audio.convert')
-  }
+  scheduleRemoval(String(payload?.jobId || 'audio.convert'), 500)
   const openSummary = (await import('@renderer/components/conversionFinishedSummaryDialog')).default
   await openSummary(payload?.summary || null, payload?.errors || [])
 }
@@ -832,7 +785,7 @@ window.electron.ipcRenderer.on('audio:convert:done', handleAudioConvertDone)
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick)
-  clearBackgroundHideTimer()
+  backgroundStatusRevision++
   for (const frameId of progressTransitionRestoreFrames.values()) {
     cancelAnimationFrame(frameId)
   }

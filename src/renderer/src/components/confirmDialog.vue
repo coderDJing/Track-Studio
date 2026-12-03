@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
-import hotkeys from 'hotkeys-js'
 import { onMounted, onUnmounted, computed, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import type { OverlayScrollbars } from 'overlayscrollbars'
+import { getDialogTabStops, useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '../utils/utils'
 import { v4 as uuidV4 } from 'uuid'
@@ -111,20 +111,47 @@ const confirmDialogScrollOptions = {
   }
 }
 
-onMounted(() => {
-  const field = shell.value?.querySelector<HTMLInputElement>(
-    'input:not([type="checkbox"], [type="radio"], [type="hidden"], :disabled)'
-  )
-  const initial =
-    field || (!props.confirmShow || !props.confirmOnEnter ? cancelButton.value : shell.value)
-  initial?.focus({ preventScroll: true })
-  hotkeys(props.confirmOnEnter ? 'E,Enter' : 'E', uuid, (event) => {
-    if (props.confirmShow) runDialogShortcut(event, confirm)
-  })
+function updateScrollFocus(instance: OverlayScrollbars) {
+  const { viewport } = instance.elements()
+  const scrollable = instance.state().overflowAmount.y > 0
+  viewport.tabIndex = scrollable ? 0 : -1
+  if (scrollable) {
+    viewport.setAttribute('role', 'region')
+    viewport.setAttribute('aria-labelledby', uuid)
+  } else {
+    viewport.removeAttribute('role')
+    viewport.removeAttribute('aria-labelledby')
+  }
+}
 
-  hotkeys(props.confirmOnEnter ? 'Esc' : 'Esc,Enter', uuid, (event) => {
-    runDialogShortcut(event, cancel)
-  })
+function handleActionShortcut(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.key === 'Enter' && event.target === shell.value) {
+    runDialogShortcut(event, props.confirmShow && props.confirmOnEnter ? confirm : cancel)
+  } else if (
+    event.key.toLowerCase() === 'e' &&
+    props.confirmShow &&
+    event.target instanceof HTMLElement &&
+    !event.target.closest(
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+    )
+  ) {
+    runDialogShortcut(event, confirm)
+  }
+}
+
+onMounted(() => {
+  const field =
+    shell.value &&
+    getDialogTabStops(shell.value).find((element) =>
+      element.matches('input:not([type="checkbox"], [type="radio"], [type="hidden"])')
+    )
+  const initial =
+    field ||
+    (!props.confirmShow || !props.confirmOnEnter || props.confirmDisabled
+      ? cancelButton.value
+      : shell.value)
+  initial?.focus({ preventScroll: true })
   utils.setHotkeysScpoe(uuid)
 })
 onUnmounted(() => utils.delHotkeysScope(uuid))
@@ -143,6 +170,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
       @keydown.esc.stop="runDialogShortcut($event, cancel)"
+      @keydown="handleActionShortcut"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
@@ -156,6 +184,8 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
         element="div"
         :options="confirmDialogScrollOptions"
         defer
+        @os-initialized="updateScrollFocus"
+        @os-updated="updateScrollFocus"
       >
         <div class="confirm-dialog__scroll-content" :class="{ selectable: canCopyText }">
           <div

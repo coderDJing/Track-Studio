@@ -2,21 +2,39 @@ import { onMounted, onUnmounted, type Ref } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '@renderer/utils/utils'
 
+export function getDialogTabStops(shell: HTMLElement): HTMLElement[] {
+  const elements = shell.querySelectorAll<HTMLElement>(
+    'button, input, select, textarea, a[href], [tabindex]'
+  )
+  return Array.from(elements)
+    .filter(
+      (element) =>
+        !element.matches(':disabled') &&
+        !element.closest('[inert]') &&
+        element.tabIndex >= 0 &&
+        element.getClientRects().length > 0 &&
+        shell.ownerDocument.defaultView?.getComputedStyle(element).visibility === 'visible'
+    )
+    .sort(
+      (left, right) =>
+        (left.tabIndex || Number.MAX_SAFE_INTEGER) - (right.tabIndex || Number.MAX_SAFE_INTEGER)
+    )
+}
+
 export function useDialogFocus(shell: Readonly<Ref<HTMLElement | null>>) {
   const opener = document.activeElement
 
   function keepTabInDialog(event: KeyboardEvent) {
-    if (!shell.value) return
-    const focusable = Array.from(
-      shell.value.querySelectorAll<HTMLElement>(
-        'button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], [tabindex]'
-      )
-    ).filter((el) => !el.matches(':disabled') && el.tabIndex >= 0 && el.getClientRects().length > 0)
+    const dialog = shell.value
+    if (!dialog || event.defaultPrevented) return
+    const focusable = getDialogTabStops(dialog)
+    const active = dialog.ownerDocument.activeElement
     const edge = event.shiftKey ? focusable[0] : focusable.at(-1)
-    if (document.activeElement === edge || document.activeElement === shell.value) {
+    if (active === edge || !focusable.some((element) => element === active)) {
       event.preventDefault()
       const next = event.shiftKey ? focusable.at(-1) : focusable[0]
-      next?.focus()
+      const target = next ?? dialog
+      target.focus()
     }
   }
 
