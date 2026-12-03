@@ -35,7 +35,7 @@ export type SetSyncConflict = {
 }
 export type SetSyncStatus = {
   running: boolean
-  phase: 'idle' | 'scanning' | 'uploading' | 'downloading' | 'applying'
+  phase: 'idle' | 'queued' | 'scanning' | 'uploading' | 'downloading' | 'applying'
   done: number
   total: number
   result: 'idle' | 'success' | 'unchanged' | 'conflicts' | 'failed' | 'cancelled'
@@ -75,7 +75,12 @@ export function mergeSetSnapshots(
   resolution?: SetSyncResolution
 ): { snapshot: SetSyncSnapshot; conflicts: SetSyncConflict[] } {
   const conflicts: SetSyncConflict[] = []
-  const mergeEntities = <T extends { id: string }>(before: T[], ours: T[], theirs: T[]): T[] => {
+  const mergeEntities = <T extends { id: string }>(
+    before: T[],
+    ours: T[],
+    theirs: T[],
+    relatedFields?: (left: T, right: T) => readonly (keyof T)[]
+  ): T[] => {
     const b = new Map(before.map((item) => [item.id, item]))
     const l = new Map(ours.map((item) => [item.id, item]))
     const r = new Map(theirs.map((item) => [item.id, item]))
@@ -112,14 +117,22 @@ export function mergeSetSnapshots(
         if (selected) merged.push(selected)
       } else {
         const next = { ...right }
+        const mergeValue = <V>(field: string, pv: V, lv: V, rv: V): V => {
+          if (sameSetValue(lv, rv) || sameSetValue(pv, rv)) return lv
+          if (sameSetValue(pv, lv)) return rv
+          return choose(field, lv, rv) as V
+        }
+        const related = relatedFields?.(left, right) || []
+        if (related.length) {
+          const bundle = (entity: T) => Object.fromEntries(related.map((key) => [key, entity[key]]))
+          Object.assign(
+            next,
+            mergeValue(String(related[0]), bundle(previous), bundle(left), bundle(right))
+          )
+        }
         for (const field of Object.keys(left) as (keyof T)[]) {
-          if (field === 'id') continue
-          next[field] =
-            sameSetValue(left[field], right[field]) || sameSetValue(previous[field], right[field])
-              ? left[field]
-              : sameSetValue(previous[field], left[field])
-                ? right[field]
-                : (choose(String(field), left[field], right[field]) as T[keyof T])
+          if (field === 'id' || related.includes(field)) continue
+          next[field] = mergeValue(String(field), previous[field], left[field], right[field])
         }
         merged.push(next)
       }
@@ -130,7 +143,9 @@ export function mergeSetSnapshots(
     protocolVersion: SET_SYNC_VERSION,
     revision: cloud.revision,
     nodes: mergeEntities(base.nodes, local.nodes, cloud.nodes),
-    items: mergeEntities(base.items, local.items, cloud.items)
+    items: mergeEntities(base.items, local.items, cloud.items, (left, right) =>
+      sameSetValue(left.audio, right.audio) ? [] : ['audio', 'fileName', 'analysis', 'waveform']
+    )
   }
   // A concurrent child addition keeps its deleted parent visible until the conflict is resolved.
   const sourceNodes = new Map([...base.nodes, ...local.nodes, ...cloud.nodes].map((n) => [n.id, n]))

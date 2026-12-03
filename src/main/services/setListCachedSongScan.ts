@@ -1,6 +1,9 @@
 import path = require('path')
 import { getLibraryDb } from '../libraryDb'
 import { log } from '../log'
+import { firstString } from './metadataText'
+import { hasFailedMp3Metadata } from './songMetadataRetry'
+import { readWavRiffInfoWindows } from './wavRiffInfo'
 import type { ISongInfo } from '../../types/globals'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
 import {
@@ -68,7 +71,7 @@ export const pickCurrentSetSongCache = (
   const matches = candidates.filter(
     (candidate) =>
       !candidate.analysisOnly &&
-      typeof candidate.info.comment === 'string' &&
+      !hasFailedMp3Metadata(candidate.info) &&
       hasDisplayMetadata(candidate.info) &&
       sameFileStat(candidate, stats)
   )
@@ -174,3 +177,36 @@ export const readSetSongCacheCandidates = (
 export const loadSetSongCacheCandidates = async (
   filePaths: readonly string[]
 ): Promise<Map<string, SetSongCacheCandidate[]>> => readSetSongCacheCandidates(filePaths)
+
+export async function readMissingSetComments(
+  songs: Iterable<ISongInfo>
+): Promise<Map<string, string>> {
+  const pending = new Map<string, string>()
+  for (const song of songs) {
+    if (typeof song.comment !== 'string')
+      pending.set(setSongCacheLookupKey(song.filePath), song.filePath)
+  }
+  const comments = new Map<string, string>()
+  const entries = [...pending]
+  for (let offset = 0; offset < entries.length; offset += 8) {
+    await Promise.all(
+      entries.slice(offset, offset + 8).map(async ([key, filePath]) => {
+        try {
+          const { parseFile } = await import('music-metadata')
+          const metadata = await parseFile(filePath, { skipCovers: true })
+          const comment = firstString(metadata.common.comment)
+          const riff =
+            !comment &&
+            process.platform === 'win32' &&
+            path.extname(filePath).toLowerCase() === '.wav'
+              ? await readWavRiffInfoWindows(filePath).catch(() => null)
+              : null
+          comments.set(key, comment || riff?.comment || '')
+        } catch (error) {
+          log.error('[setList] failed to read missing comment', filePath, error)
+        }
+      })
+    )
+  }
+  return comments
+}

@@ -46,7 +46,7 @@ import { closeLibraryDb, getLibraryDb, initLibraryDb } from '../libraryDb'
 import { syncLibraryTreeFromDisk, insertLibraryNode, loadLibraryNodes } from '../libraryTreeDb'
 import { appendSetItems, listSetItemsByPlaylist, reorderSetPlaylistItems } from '../setListDb'
 import { upsertSongCacheEntry } from '../libraryCacheDb/songCache'
-import { loadSetPlaylistSongs } from '../ipc/setListHandlers'
+import * as setListHandlers from '../ipc/setListHandlers'
 import { emptySetSnapshot, mergeSetSnapshots } from '../../shared/setLibrarySync'
 import { scanSetLibrary, type SetLocalScan } from './scan'
 import { applySetSnapshot, getSetAsset } from './apply'
@@ -56,12 +56,14 @@ import { writeSetSyncBase, readSetSyncBase } from './state'
 import type { ISongInfo } from '../../types/globals'
 import { createPackageWaveformFixture } from '../services/setPackage/waveformTestFixtures'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
+import { getSetCustodyDirAbs } from '../services/setCustody'
 import {
   upsertUnifiedDisplayWaveformCacheEntry,
   loadUnifiedDisplayWaveformCacheData
 } from '../libraryCacheDb/unifiedDisplayWaveformCache'
 
 const originalRoot = store.databaseDir
+const { loadSetPlaylistSongs } = setListHandlers
 let temporary: string
 const coreDirNames = {
   FilterLibrary: 'FilterLibrary',
@@ -259,6 +261,40 @@ it('recovers an interrupted filesystem operation before a new sync', async () =>
   await recoverSetTreeTransaction()
   expect(await fs.pathExists(from)).toBe(true)
   expect(await fs.pathExists(to)).toBe(false)
+})
+
+it('detects audio replaced with the same size and modification time during metadata loading', async () => {
+  const a = await buildSource()
+  const before = await fs.stat(a.audio)
+  vi.spyOn(setListHandlers, 'loadSetPlaylistSongs').mockImplementationOnce(async (...args) => {
+    const data = await loadSetPlaylistSongs(...args)
+    await fs.writeFile(a.audio, Buffer.alloc(before.size, 1))
+    await fs.utimes(a.audio, before.atime, before.mtime)
+    return data
+  })
+  await expect(scanSetLibrary(signal())).rejects.toThrow('SET_SYNC_LOCAL_CHANGED')
+})
+
+it('removes only newly created custody audio when apply is cancelled before commit', async () => {
+  const a = await buildSource()
+  await open(path.join(temporary, 'B'))
+  const b = await scan()
+  shareAssets(a.scan, b)
+  const item = a.scan.snapshot.items[0]
+  const custodyFile = path.join(getSetCustodyDirAbs(), 'cloud', item.audio.sha256, item.fileName)
+  const cancelledApply = () => {
+    const controller = new AbortController()
+    return applySetSnapshot(b, a.scan.snapshot, userKey, controller.signal, () =>
+      controller.abort()
+    )
+  }
+  await expect(cancelledApply()).rejects.toMatchObject({ name: 'AbortError' })
+  expect(await fs.pathExists(custodyFile)).toBe(false)
+  expect(listSetItemsByPlaylist(a.playlist)).toHaveLength(0)
+  await fs.ensureDir(path.dirname(custodyFile))
+  await fs.copyFile(a.audio, custodyFile)
+  await expect(cancelledApply()).rejects.toMatchObject({ name: 'AbortError' })
+  expect(await fs.readFile(custodyFile)).toEqual(await fs.readFile(a.audio))
 })
 
 it('continues a cancelled download instead of rejecting its partial cache file', async () => {

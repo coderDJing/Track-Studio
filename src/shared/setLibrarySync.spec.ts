@@ -64,6 +64,38 @@ describe('SET library three-way sync', () => {
     )
     expect(resolved.snapshot.items).toEqual([])
   })
+  it('keeps the audio, its name and its analysis together when one side replaces the file', () => {
+    const base = snapshot()
+    const local = snapshot(
+      [node()],
+      [
+        {
+          ...item(),
+          fileName: 'replacement.mp3',
+          audio: { sha256: 'b'.repeat(64), size: 20 },
+          analysis: { sha256: 'c'.repeat(64), size: 30 },
+          waveform: { sha256: 'd'.repeat(64), size: 40 }
+        }
+      ]
+    )
+    const cloud = snapshot(
+      [node()],
+      [
+        {
+          ...item(),
+          order: 4,
+          analysis: { sha256: 'e'.repeat(64), size: 50 }
+        }
+      ]
+    )
+    const pending = mergeSetSnapshots(base, local, cloud)
+    expect(pending.conflicts.map(({ field }) => field)).toEqual(['audio'])
+    expect(mergeSetSnapshots(base, local, cloud, 'local').snapshot.items[0]).toEqual({
+      ...local.items[0],
+      order: 4
+    })
+    expect(mergeSetSnapshots(base, local, cloud, 'cloud').snapshot.items[0]).toEqual(cloud.items[0])
+  })
   it('applies a remote deletion after the local copy has joined', () => {
     const result = mergeSetSnapshots(snapshot(), snapshot(), emptySetSnapshot())
     expect(result.conflicts).toEqual([])

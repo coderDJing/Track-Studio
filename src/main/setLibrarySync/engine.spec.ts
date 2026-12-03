@@ -3,6 +3,8 @@ import { emptySetSnapshot, SET_SYNC_ROOT } from '../../shared/setLibrarySync'
 
 const mocks = vi.hoisted(() => ({
   enabled: true,
+  userKey: 'key',
+  gate: null as Promise<void> | null,
   guard: 'same',
   scan: vi.fn(),
   request: vi.fn(),
@@ -20,7 +22,7 @@ vi.mock('../store', () => ({ default: { databaseDir: 'test-library', settingConf
 vi.mock('../window/mainWindow', () => ({ default: { instance: null } }))
 vi.mock('../log', () => ({ log: { error: vi.fn() } }))
 vi.mock('../curatedLibrarySync/queue', () => ({
-  enqueueCloudWork: (fn: () => Promise<unknown>) => Promise.resolve().then(fn)
+  enqueueCloudWork: (fn: () => Promise<unknown>) => (mocks.gate || Promise.resolve()).then(fn)
 }))
 vi.mock('../curatedLibrarySync/blobTransfer', () => ({ uploadBlobWithResume: mocks.upload }))
 vi.mock('../services/libraryMerge/mutationGate', () => ({
@@ -32,7 +34,7 @@ vi.mock('./scan', () => ({
   setLocalGuard: () => mocks.guard,
   assertSetDiskUnchanged: mocks.disk
 }))
-vi.mock('./api', () => ({ setSyncRequest: mocks.request, setSyncUserKey: () => 'key' }))
+vi.mock('./api', () => ({ setSyncRequest: mocks.request, setSyncUserKey: () => mocks.userKey }))
 vi.mock('./state', () => ({
   isSetLibrarySyncEnabled: () => mocks.enabled,
   readSetSyncBase: mocks.base
@@ -62,6 +64,8 @@ beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
   mocks.enabled = true
+  mocks.userKey = 'key'
+  mocks.gate = null
   mocks.guard = 'same'
   mocks.disk.mockImplementation(() => {})
   mocks.lock.mockReturnValue(vi.fn())
@@ -134,6 +138,39 @@ it('does not run when disabled', async () => {
   mocks.enabled = false
   const engine = await import('./engine')
   expect((await engine.enqueueSetLibrarySync()).running).toBe(false)
+  expect(mocks.scan).not.toHaveBeenCalled()
+  expect(mocks.request).not.toHaveBeenCalled()
+})
+
+it('cancels a queued SET sync immediately and does no work when the queue reaches it', async () => {
+  let open!: () => void
+  mocks.gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const engine = await import('./engine')
+  const pending = engine.enqueueSetLibrarySync()
+  expect(engine.getSetLibrarySyncStatus()).toMatchObject({ running: true, phase: 'queued' })
+  engine.cancelSetLibrarySync()
+  await expect(pending).resolves.toMatchObject({ running: false, result: 'cancelled' })
+  open()
+  await mocks.gate
+  expect(mocks.scan).not.toHaveBeenCalled()
+  expect(mocks.request).not.toHaveBeenCalled()
+})
+
+it('never runs a queued request using a newly selected sync key', async () => {
+  let open!: () => void
+  mocks.gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const engine = await import('./engine')
+  const pending = engine.enqueueSetLibrarySync()
+  mocks.userKey = 'new-key'
+  open()
+  await expect(pending).resolves.toMatchObject({
+    running: false,
+    error: 'SET_SYNC_CONTEXT_CHANGED'
+  })
   expect(mocks.scan).not.toHaveBeenCalled()
   expect(mocks.request).not.toHaveBeenCalled()
 })

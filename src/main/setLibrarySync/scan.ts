@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import fs from 'fs-extra'
 import store from '../store'
 import { getCoreFsDirName } from '../coreLibraries'
@@ -22,6 +23,8 @@ import {
 } from '../../shared/setLibrarySync'
 import { parseSetSnapshot } from './validation'
 import { readSetContentGeneration } from './generation'
+import { runWithConcurrency } from '../utils'
+import { resolveSetItemAbsPath } from '../services/setCustody'
 
 export type SetLocalItem = {
   id: string
@@ -43,9 +46,21 @@ export type SetLocalScan = {
   disk: Map<string, string>
 }
 const audioHashCache = new Map<string, { signature: string; sha256: string }>()
+const diskSignature = (stat: Stats) =>
+  `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+
 export function setDiskSignature(source: string): string {
-  const stat = fs.statSync(source)
-  return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+  return diskSignature(fs.statSync(source))
+}
+
+const readAudioStat = async (source: string): Promise<Stats> => {
+  const stat = await fs.stat(source).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      throw new Error('SET_SYNC_MISSING_AUDIO')
+    throw error
+  })
+  if (!stat.isFile() || stat.size <= 0) throw new Error('SET_SYNC_MISSING_AUDIO')
+  return stat
 }
 export function assertSetDiskUnchanged(scan: SetLocalScan): void {
   assertSetTreeOnDisk(scan)
@@ -104,8 +119,10 @@ export function setLocalGuard(): string {
 }
 
 export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan> {
+  const library = store.databaseDir
   const directory = await fs.mkdtemp(path.join(await ensureCacheRoot(), 'scan-'))
   try {
+    if (store.databaseDir !== library) throw new Error('SET_SYNC_LOCAL_CHANGED')
     const tree = readSetTree()
     assertSetTreeOnDisk(tree)
     const guardBefore = setLocalGuard()
@@ -126,11 +143,6 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
     const waveformByPath = new Map<string, SetSyncAsset | null>()
     for (const node of tree.nodes.filter((n) => n.nodeType === 'setList')) {
       signal.throwIfAborted()
-      // The loader stats every file and only accepts caches matching the current disk identity.
-      const { scanData } = await loadSetPlaylistSongs(node.uuid, false)
-      const cacheCandidates = await loadSetSongCacheCandidates(
-        scanData.map((song) => song.filePath)
-      )
       const rows = db
         .prepare<{
           id: string
@@ -142,22 +154,43 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
           created_at_ms: number
         }>('SELECT * FROM set_items WHERE playlist_uuid = ? ORDER BY sort_order, created_at_ms, id')
         .all(node.uuid)
-      if (rows.length !== scanData.length) throw new Error('SET_SYNC_LOCAL_CHANGED')
+      const paths = [...new Set(rows.map((row) => resolveSetItemAbsPath(row.file_path)))]
+      const { results } = await runWithConcurrency(
+        paths.map((source) => async () => {
+          signal.throwIfAborted()
+          return diskSignature(await readAudioStat(source))
+        }),
+        { concurrency: 16 }
+      )
+      const signatures = new Map<string, string>()
+      for (const [index, source] of paths.entries()) {
+        const signature = results[index]
+        if (signature instanceof Error) throw signature
+        if (!signature) throw new Error('SET_SYNC_LOCAL_CHANGED')
+        if (disk.has(source) && disk.get(source) !== signature)
+          throw new Error('SET_SYNC_LOCAL_CHANGED')
+        signatures.set(source, signature)
+      }
+      const { scanData } = await loadSetPlaylistSongs(node.uuid, false, { requireComplete: true })
+      const cacheCandidates = await loadSetSongCacheCandidates(paths)
+      const songsByItem = new Map(scanData.map((song) => [song.setItemId, song]))
+      if (rows.length !== scanData.length || songsByItem.size !== rows.length)
+        throw new Error('SET_SYNC_LOCAL_CHANGED')
       for (const row of rows) {
         signal.throwIfAborted()
-        const song = scanData.find((s) => s.setItemId === row.id)
+        const song = songsByItem.get(row.id)
         if (!song || song.fileMissing) throw new Error('SET_SYNC_MISSING_AUDIO')
-        const source = path.isAbsolute(row.file_path)
-          ? row.file_path
-          : path.join(store.databaseDir, 'library', row.file_path)
-        const stat = await fs.stat(source)
-        if (!stat.isFile() || stat.size <= 0) throw new Error('SET_SYNC_MISSING_AUDIO')
+        const source = resolveSetItemAbsPath(row.file_path)
+        const stat = await readAudioStat(source)
+        const signature = diskSignature(stat)
+        if (signature !== signatures.get(source)) throw new Error('SET_SYNC_LOCAL_CHANGED')
         let audio = audioByPath.get(source)
         if (!audio) {
-          const signature = setDiskSignature(source)
           const cachedHash = audioHashCache.get(source)
           const sha256 =
-            cachedHash?.signature === signature ? cachedHash.sha256 : await hashFileSha256(source)
+            cachedHash?.signature === signature
+              ? cachedHash.sha256
+              : await hashFileSha256(source, signal)
           audioHashCache.set(source, { signature, sha256 })
           disk.set(source, signature)
           audio = { sha256, size: stat.size }
@@ -183,8 +216,7 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
           if (waveform)
             files.set(waveform.sha256, path.join(directory, ...waveform.path.split('/')))
         }
-        const after = await fs.stat(source)
-        if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
+        if (diskSignature(await readAudioStat(source)) !== signature)
           throw new Error('SET_SYNC_LOCAL_CHANGED')
         const data = Buffer.from(stableSetJson(stripMachineLocalSongFields(song)))
         const analysis = {
@@ -217,7 +249,8 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
     snapshot.items.sort((a, b) => a.id.localeCompare(b.id))
     parseSetSnapshot(snapshot)
     const guard = setLocalGuard()
-    if (guard !== guardBefore) throw new Error('SET_SYNC_LOCAL_CHANGED')
+    if (store.databaseDir !== library || getLibraryDb() !== db || guard !== guardBefore)
+      throw new Error('SET_SYNC_LOCAL_CHANGED')
     const result = { ...tree, snapshot, files, records, directory, guard, disk }
     assertSetDiskUnchanged(result)
     return result

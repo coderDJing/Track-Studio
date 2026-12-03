@@ -260,6 +260,7 @@
       "confirmLocal": "冲突字段将使用本机的值或删除操作，并同步到其他电脑。确认使用本机？",
       "confirmCloud": "冲突字段将使用云端的值或删除操作，并应用到本机。确认使用云端？",
       "phases": {
+        "queued": "等待其他同步任务完成",
         "idle": "等待同步",
         "scanning": "检查 SET 库",
         "uploading": "上传 SET 数据",
@@ -289,6 +290,7 @@
         "waveform": "波形"
       },
       "errors": {
+        "CONTEXT_CHANGED": "音乐库或同步设置已变化，请重新开始同步。",
         "USER_KEY_REQUIRED": "请先在云同步设置中保存同步密钥。",
         "MISSING_AUDIO": "SET 中有音频丢失，请先修复缺失文件后重试。",
         "QUOTA_EXCEEDED": "SET 库云端容量不足。",

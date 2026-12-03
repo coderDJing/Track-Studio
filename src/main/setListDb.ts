@@ -355,11 +355,17 @@ export function reorderSetPlaylistItems(
   }
 }
 
-export function findSetItemsByFilePath(filePath: string): SetItemRecord[] {
+export function findSetItemsByFilePath(
+  filePath: string,
+  options?: { requireComplete?: boolean }
+): SetItemRecord[] {
   const lookupCandidates = buildFilePathLookupCandidates(filePath)
   if (lookupCandidates.length === 0) return []
   const db = getLibraryDb()
-  if (!db) return []
+  if (!db) {
+    if (options?.requireComplete) throw new Error('SET database is unavailable')
+    return []
+  }
   try {
     const whereClause = resolveFilePathWhereClause()
     const stmt = db.prepare(
@@ -381,6 +387,7 @@ export function findSetItemsByFilePath(filePath: string): SetItemRecord[] {
     }
     return result
   } catch (error) {
+    if (options?.requireComplete) throw error
     log.error('[sqlite] set find items by file path failed', error)
     return []
   }

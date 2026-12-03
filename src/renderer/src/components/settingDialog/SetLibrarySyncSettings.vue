@@ -7,10 +7,12 @@ import type { SetSyncResolution, SetSyncStatus } from '@shared/setLibrarySync'
 
 const enabled = ref(false)
 const busy = ref(false)
+const cancelling = ref(false)
 const status = ref<SetSyncStatus | null>(null)
 const error = ref('')
+const refreshError = ref('')
 const errorMessage = computed(() => {
-  const code = error.value || status.value?.error || ''
+  const code = error.value || status.value?.error || refreshError.value
   if (!code) return ''
   const names = [
     'USER_KEY_REQUIRED',
@@ -20,6 +22,7 @@ const errorMessage = computed(() => {
     'LOCAL_CHANGED',
     'BUSY_TRACK',
     'BUSY_LIBRARY',
+    'CONTEXT_CHANGED',
     'CLOUD_HISTORY_CHANGED'
   ]
   const name =
@@ -29,27 +32,50 @@ const errorMessage = computed(() => {
 })
 let timer: ReturnType<typeof setInterval> | null = null
 let refreshing = false
+let mounted = false
+let statusRevision = 0
+let enabledRevision = 0
+const applyStatus = (next: SetSyncStatus) => {
+  status.value = next
+  if (!next.running) cancelling.value = false
+}
+const onStatus = (_event: unknown, next: SetSyncStatus) => {
+  statusRevision += 1
+  applyStatus(next)
+}
 async function refresh() {
   if (refreshing) return
   refreshing = true
+  const revision = statusRevision
+  const enabledAtRequest = enabledRevision
   try {
     const result: { enabled: boolean; status: SetSyncStatus } =
       await window.electron.ipcRenderer.invoke('setLibrarySync/getState')
-    enabled.value = result.enabled
-    status.value = result.status
+    if (!mounted) return
+    refreshError.value = ''
+    if (enabledAtRequest === enabledRevision) enabled.value = result.enabled
+    if (revision === statusRevision) applyStatus(result.status)
   } catch (e) {
-    error.value = String(e)
+    if (mounted && revision === statusRevision) refreshError.value = String(e)
   } finally {
     refreshing = false
   }
 }
 async function changeEnabled(value: boolean) {
+  if (busy.value) return
+  const previous = enabled.value
+  enabledRevision += 1
   enabled.value = value
   busy.value = true
   error.value = ''
   try {
-    await window.electron.ipcRenderer.invoke('setLibrarySync/setEnabled', enabled.value)
+    const result: { enabled: boolean } = await window.electron.ipcRenderer.invoke(
+      'setLibrarySync/setEnabled',
+      value
+    )
+    enabled.value = result.enabled
   } catch (e) {
+    enabled.value = previous
     error.value = String(e)
   } finally {
     busy.value = false
@@ -57,8 +83,11 @@ async function changeEnabled(value: boolean) {
   }
 }
 async function sync(resolution?: SetSyncResolution) {
-  if (resolution) {
-    try {
+  if (busy.value || status.value?.running) return
+  busy.value = true
+  error.value = ''
+  try {
+    if (resolution) {
       const choice = await confirm({
         confirmText: t(
           resolution === 'local'
@@ -69,15 +98,14 @@ async function sync(resolution?: SetSyncResolution) {
         content: [t(`cloudSync.setLibrary.confirm${resolution === 'local' ? 'Local' : 'Cloud'}`)],
         confirmShow: true
       })
-      if (choice !== 'confirm') return
-    } catch {
-      return
+      if (choice !== 'confirm' || !mounted) return
     }
-  }
-  busy.value = true
-  error.value = ''
-  try {
-    await window.electron.ipcRenderer.invoke('setLibrarySync/start', resolution)
+    const revision = statusRevision
+    const next: SetSyncStatus = await window.electron.ipcRenderer.invoke(
+      'setLibrarySync/start',
+      resolution
+    )
+    if (mounted && revision === statusRevision) applyStatus(next)
   } catch (e) {
     error.value = String(e)
   } finally {
@@ -86,15 +114,28 @@ async function sync(resolution?: SetSyncResolution) {
   }
 }
 onMounted(() => {
+  mounted = true
+  window.electron.ipcRenderer.on('setLibrarySync/status', onStatus)
   void refresh()
   timer = setInterval(() => {
     void refresh()
   }, 1500)
 })
 onUnmounted(() => {
+  mounted = false
+  window.electron.ipcRenderer.removeListener('setLibrarySync/status', onStatus)
   if (timer) clearInterval(timer)
 })
-const cancel = () => window.electron.ipcRenderer.invoke('setLibrarySync/cancel')
+async function cancel() {
+  if (cancelling.value) return
+  cancelling.value = true
+  try {
+    await window.electron.ipcRenderer.invoke('setLibrarySync/cancel')
+  } catch (e) {
+    error.value = String(e)
+    cancelling.value = false
+  }
+}
 </script>
 
 <template>
@@ -102,7 +143,7 @@ const cancel = () => window.electron.ipcRenderer.invoke('setLibrarySync/cancel')
     <div class="enable-row">
       <singleCheckbox
         id="set-library-cloud-sync"
-        v-model="enabled"
+        :model-value="enabled"
         :disabled="busy"
         @change="changeEnabled"
       >
@@ -119,12 +160,23 @@ const cancel = () => window.electron.ipcRenderer.invoke('setLibrarySync/cancel')
       <p v-else-if="status && status.result !== 'idle'" role="status">
         {{ t(`cloudSync.setLibrary.results.${status.result}`) }}
       </p>
+      <div
+        v-if="status?.running && status.total > 0"
+        class="sync-progress"
+        role="progressbar"
+        :aria-label="t(`cloudSync.setLibrary.phases.${status.phase}`)"
+        :aria-valuenow="Math.min(status.done, status.total)"
+        aria-valuemin="0"
+        :aria-valuemax="status.total"
+      >
+        <span :style="{ width: `${Math.min(100, (status.done / status.total) * 100)}%` }" />
+      </div>
       <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
       <div class="actions">
         <button :disabled="!enabled || busy || status?.running" @click="sync()">
           {{ t('cloudSync.startSync') }}
         </button>
-        <button v-if="status?.running" @click="cancel">
+        <button v-if="status?.running" :disabled="cancelling" @click="cancel">
           {{ t('common.cancel') }}
         </button>
       </div>
@@ -200,7 +252,22 @@ button:hover:enabled {
   border-color: var(--accent);
 }
 .error {
-  color: var(--danger, #d83b3b);
+  color: var(--danger-text);
+}
+.sync-progress {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--hover);
+}
+.sync-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .conflict-list {
   max-height: 180px;

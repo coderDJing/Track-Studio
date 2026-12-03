@@ -27,6 +27,7 @@ import {
   combineCurrentSetSongCache,
   loadSetSongCacheCandidates,
   pickCurrentSetSongCache,
+  readMissingSetComments,
   setSongCacheLookupKey
 } from '../services/setListCachedSongScan'
 import { findSongListRoot, transferTrackCaches } from '../services/cacheMaintenance'
@@ -856,6 +857,9 @@ export async function loadSetPlaylistSongs(
       }
     }
 
+    const comments = await readMissingSetComments(
+      Array.from(cachedByIndex.values(), ({ song }) => song)
+    )
     const ordered: ISongInfo[] = []
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index]
@@ -873,6 +877,7 @@ export async function loadSetPlaylistSongs(
           persistSetAnalysisSnapshotIfChanged(item, buildSetAnalysisSnapshot(cached.sourceInfo))
         ordered.push({
           ...cached.song,
+          comment: cached.song.comment ?? comments.get(setSongCacheLookupKey(cached.song.filePath)),
           setItemId: item.id,
           playlistTrackNumber: item.sortOrder,
           addedAtMs: normalizeAddedAtMs(item.createdAtMs)

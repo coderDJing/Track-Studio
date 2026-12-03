@@ -23,6 +23,7 @@ import { parseSetSnapshot } from './validation'
 import { recoverSetTreeTransaction } from './treeTransaction'
 
 let controller: AbortController | null = null
+let cancelQueued: (() => void) | null = null
 let flight: Promise<SetSyncStatus> | null = null
 let timer: NodeJS.Timeout | null = null
 let cache: { library: string; key: string; scan: SetLocalScan; stats: Map<string, string> } | null =
@@ -40,10 +41,13 @@ const idle = (): SetSyncStatus => ({
 })
 let status = idle()
 let statusLibrary = ''
+let statusUserKey = ''
 export function getSetLibrarySyncStatus(): SetSyncStatus {
-  if (statusLibrary !== store.databaseDir && !flight) {
+  const key = setSyncUserKey()
+  if (!flight && (statusLibrary !== store.databaseDir || statusUserKey !== key)) {
     status = idle()
     statusLibrary = store.databaseDir
+    statusUserKey = key
   }
   return status
 }
@@ -54,6 +58,7 @@ const update = (patch: Partial<SetSyncStatus>) => {
 }
 export function cancelSetLibrarySync(): void {
   controller?.abort()
+  cancelQueued?.()
 }
 const statKey = (p: string) => {
   const s = fs.statSync(p)
@@ -82,30 +87,30 @@ export function enqueueSetLibrarySync(
     isLibraryMergeMutationLocked()
   )
     return Promise.resolve(getSetLibrarySyncStatus())
-  if (automatic && status.result === 'conflicts') return Promise.resolve(status)
-  flight = enqueueCloudWork(async () => {
-    if (!isSetLibrarySyncEnabled() || !setSyncUserKey()) return getSetLibrarySyncStatus()
-    const library = store.databaseDir
-    const key = setSyncUserKey()
-    statusLibrary = library
-    controller = new AbortController()
-    const signal = controller.signal
+  if (automatic && getSetLibrarySyncStatus().result === 'conflicts') return Promise.resolve(status)
+  const library = store.databaseDir
+  const key = setSyncUserKey()
+  getSetLibrarySyncStatus()
+  controller = new AbortController()
+  const signal = controller.signal
+  const cancelled = new Promise<SetSyncStatus>((resolve) => {
+    cancelQueued = () => {
+      update({ running: false, phase: 'idle', result: 'cancelled', error: '' })
+      resolve(status)
+    }
+  })
+  const queued = enqueueCloudWork(async () => {
+    if (signal.aborted) return status
+    cancelQueued = null
     let releaseMaintenance: (() => void) | null = null
     const assertContext = () => {
       signal.throwIfAborted()
       if (store.databaseDir !== library || setSyncUserKey() !== key || !isSetLibrarySyncEnabled())
         throw new Error('SET_SYNC_CONTEXT_CHANGED')
     }
-    update({
-      running: true,
-      phase: 'scanning',
-      result: 'idle',
-      error: '',
-      conflicts: [],
-      done: 0,
-      total: 0
-    })
     try {
+      assertContext()
+      update({ phase: 'scanning' })
       releaseMaintenance = tryBeginLibraryMaintenanceMutation()
       if (!releaseMaintenance) throw new Error('SET_SYNC_BUSY_LIBRARY')
       await recoverSetTreeTransaction()
@@ -188,7 +193,7 @@ export function enqueueSetLibrarySync(
         releaseMaintenance()
         releaseMaintenance = null
         await applySetSnapshot(scan, upload ? cloud : target, key, signal, (done, total) =>
-          update({ done, total })
+          update({ done, total, phase: done === total ? 'applying' : 'downloading' })
         )
         update({
           result: upload || localChange ? 'success' : 'unchanged',
@@ -207,15 +212,25 @@ export function enqueueSetLibrarySync(
       return status
     } finally {
       releaseMaintenance?.()
-      controller = null
       update({ running: false, phase: 'idle' })
     }
   })
-  flight = flight
-    .then(() => getSetLibrarySyncStatus())
+  flight = Promise.race([queued, cancelled])
+    .then(() => status)
     .finally(() => {
       flight = null
+      controller = null
+      cancelQueued = null
     })
+  update({
+    running: true,
+    phase: 'queued',
+    result: 'idle',
+    error: '',
+    conflicts: [],
+    done: 0,
+    total: 0
+  })
   return flight
 }
 

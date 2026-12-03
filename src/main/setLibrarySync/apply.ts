@@ -3,6 +3,7 @@ import fs from 'fs-extra'
 import { createHash, randomUUID } from 'node:crypto'
 import store from '../store'
 import mainWindow from '../window/mainWindow'
+import { log } from '../log'
 import { getLibraryDb } from '../libraryDb'
 import { getSetCustodyDirAbs } from '../services/setCustody'
 import { findSongListRoot } from '../services/cacheMaintenance'
@@ -40,10 +41,10 @@ import {
 import { hashFileSha256 } from '../curatedLibrarySync/hashFile'
 import { downloadBlobFile } from '../curatedLibrarySync/apiClient'
 import { commitSetTree } from './treeTransaction'
-import { assertSetDiskUnchanged, setLocalGuard, type SetLocalScan } from './scan'
+import { assertSetDiskUnchanged, setDiskSignature, setLocalGuard, type SetLocalScan } from './scan'
 import { writeSetSyncBase } from './state'
 import { queueSetSyncCleanup, cleanupSetSyncCustody } from './cleanup'
-import { listSetItemsByIds } from '../setListDb'
+import { findSetItemsByFilePath, listSetItemsByIds } from '../setListDb'
 
 export async function getSetAsset(
   asset: SetSyncAsset,
@@ -78,25 +79,62 @@ export async function applySetSnapshot(
   signal: AbortSignal,
   progress: (done: number, total: number) => void
 ): Promise<void> {
+  const databaseDir = store.databaseDir
+  const db = getLibraryDb()
+  const created = new Map<string, string>()
+  try {
+    await applyPreparedSnapshot(local, target, userKey, signal, progress, created)
+  } catch (error) {
+    if (db && getLibraryDb() === db && store.databaseDir === databaseDir) {
+      for (const [filePath, signature] of created) {
+        try {
+          if (
+            fs.existsSync(filePath) &&
+            fs.lstatSync(filePath).isFile() &&
+            setDiskSignature(filePath) === signature &&
+            ![filePath, path.relative(path.join(databaseDir, 'library'), filePath)].some(
+              (itemPath) => findSetItemsByFilePath(itemPath, { requireComplete: true }).length > 0
+            )
+          )
+            fs.unlinkSync(filePath)
+        } catch (cleanupError) {
+          log.error('[setLibrarySync] failed to remove an unpublished custody file', cleanupError)
+        }
+      }
+    }
+    throw error
+  }
+}
+
+async function applyPreparedSnapshot(
+  local: SetLocalScan,
+  target: SetSyncSnapshot,
+  userKey: string,
+  signal: AbortSignal,
+  progress: (done: number, total: number) => void,
+  created: Map<string, string>
+): Promise<void> {
   const db = getLibraryDb()
   if (!db) throw new Error('SET_SYNC_LIBRARY_NOT_READY')
   const before = new Map(local.snapshot.items.map((i) => [i.id, i]))
   const changed = target.items.filter((i) => !sameSetValue(before.get(i.id), i))
-  const removed = local.snapshot.items.filter((i) => !target.items.some((t) => t.id === i.id))
+  const targetIds = new Set(target.items.map((i) => i.id))
+  const removed = local.snapshot.items.filter((i) => !targetIds.has(i.id))
   const custody = getSetCustodyDirAbs()
   const cleanupItems = listSetItemsByIds([...removed, ...changed].map((i) => i.id))
   const prepared: Array<{
     item: SetSyncItem
     filePath: string
     stat: { size: number; mtimeMs: number }
+    signature: string
     root: string
     info: ISongInfo
     wave: Awaited<ReturnType<typeof decodeSetPackageWaveforms>> | null
     detail: Buffer | null
   }> = []
+  assertSetDiskUnchanged(local)
   for (const [index, item] of changed.entries()) {
     signal.throwIfAborted()
-    assertSetDiskUnchanged(local)
     const audio = await getSetAsset(item.audio, local.directory, local.files, signal)
     const record = local.records.get(item.id)
     const old = before.get(item.id)
@@ -106,6 +144,7 @@ export async function applySetSnapshot(
           ? record.filePath
           : path.join(store.databaseDir, 'library', record.filePath)
         : ''
+    const needsVerification = !filePath
     if (!filePath) {
       filePath = path.join(custody, 'cloud', item.audio.sha256, item.fileName)
       if (!(await fs.pathExists(filePath))) {
@@ -116,20 +155,28 @@ export async function applySetSnapshot(
           await fs.copyFile(audio, temporary, fs.constants.COPYFILE_EXCL)
           if (
             (await fs.stat(temporary)).size !== item.audio.size ||
-            (await hashFileSha256(temporary)) !== item.audio.sha256
+            (await hashFileSha256(temporary, signal)) !== item.audio.sha256
           )
             throw new Error('SET_SYNC_HASH_MISMATCH')
-          await fs.rename(temporary, filePath)
+          signal.throwIfAborted()
+          if (!fs.existsSync(filePath)) {
+            fs.renameSync(temporary, filePath)
+            created.set(filePath, setDiskSignature(filePath))
+          }
         } finally {
           await fs.remove(temporary)
         }
       }
-      if (
-        (await fs.stat(filePath)).size !== item.audio.size ||
-        (await hashFileSha256(filePath)) !== item.audio.sha256
-      )
-        throw new Error('SET_SYNC_HASH_MISMATCH')
     }
+    const signature = setDiskSignature(filePath)
+    const stat = await fs.stat(filePath)
+    if (
+      needsVerification &&
+      (stat.size !== item.audio.size ||
+        (created.get(filePath) !== signature &&
+          (await hashFileSha256(filePath, signal)) !== item.audio.sha256))
+    )
+      throw new Error('SET_SYNC_HASH_MISMATCH')
     if (isPathBusyForRemoteMutation(filePath)) throw new Error('SET_SYNC_BUSY_TRACK')
     const rawPath = await getSetAsset(item.analysis, local.directory, local.files, signal)
     const payload = await fs.readFile(rawPath)
@@ -147,7 +194,6 @@ export async function applySetSnapshot(
       filePath,
       cover: null
     } as ISongInfo
-    const stat = await fs.stat(filePath)
     let root = filePath.startsWith(custody + path.sep)
       ? custody
       : await findSongListRoot(path.dirname(filePath))
@@ -172,9 +218,10 @@ export async function applySetSnapshot(
       wave = await decodeSetPackageWaveforms(bytes, item.audio.sha256)
     }
     const detail = wave?.detail ? await prepareUnifiedDisplayWaveformWrite(wave.detail) : null
-    prepared.push({ item, filePath, stat, root, info, wave, detail })
+    prepared.push({ item, filePath, stat, signature, root, info, wave, detail })
     progress(index + 1, changed.length)
   }
+  if (!changed.length) progress(0, 0)
   if (!(await waitForLibraryTreeWatcherIdle())) throw new Error('SET_SYNC_BUSY_LIBRARY')
   const release = await acquireLibraryMergeLockAfterMaintenanceIdle()
   const releaseWatcher = beginLibraryTreeWatcherBulkOperation()
@@ -187,10 +234,8 @@ export async function applySetSnapshot(
     )
       throw new Error('SET_SYNC_LOCAL_CHANGED')
     for (const entry of prepared) {
-      const stat = fs.statSync(entry.filePath)
       if (
-        stat.size !== entry.stat.size ||
-        stat.mtimeMs !== entry.stat.mtimeMs ||
+        setDiskSignature(entry.filePath) !== entry.signature ||
         isPathBusyForRemoteMutation(entry.filePath)
       )
         throw new Error('SET_SYNC_LOCAL_CHANGED')

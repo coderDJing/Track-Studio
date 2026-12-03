@@ -260,6 +260,7 @@
       "confirmLocal": "Conflicting values or deletions will use this computer and sync to other computers. Continue?",
       "confirmCloud": "Conflicting values or deletions will use the cloud and apply to this computer. Continue?",
       "phases": {
+        "queued": "Waiting for other sync tasks",
         "idle": "Waiting",
         "scanning": "Checking SET library",
         "uploading": "Uploading SET data",
@@ -289,6 +290,7 @@
         "waveform": "Waveform"
       },
       "errors": {
+        "CONTEXT_CHANGED": "The music library or sync settings changed. Start sync again.",
         "USER_KEY_REQUIRED": "Save a sync key in Cloud sync settings first.",
         "MISSING_AUDIO": "Some SET audio is missing. Restore the files and retry.",
         "QUOTA_EXCEEDED": "The cloud SET storage quota is full.",
