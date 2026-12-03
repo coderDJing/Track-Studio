@@ -9,6 +9,7 @@ import {
   createResumableDownloadCacheKey,
   downloadResumableFile,
   ResumableDownloadAbortError,
+  withExclusiveDownloadPath,
   type ResumableDownloadFetch
 } from './resumableHttpDownload'
 
@@ -21,8 +22,9 @@ type AutoUpdaterWithHttpExecutor = {
 }
 
 const UPDATE_PACKAGE_CACHE_DIRNAME = 'update-package-cache'
+const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
-let resumableDownloadInstalled = false
+const installedExecutors = new WeakSet<AutoUpdaterHttpExecutor>()
 
 const fetchWithProxy: ResumableDownloadFetch = async (url, init) => {
   const response = await fetchWithSystemProxy(url, {
@@ -50,13 +52,22 @@ const toHeaderRecord = (headers?: OutgoingHttpHeaders | null): Record<string, st
 const getUpdatePackageCacheDir = () =>
   path.join(app.getPath('userData'), UPDATE_PACKAGE_CACHE_DIRNAME)
 
-const cleanupOtherUpdatePackageCache = async (cacheDir: string, keepKey: string) => {
-  const entries = await fs.readdir(cacheDir).catch(() => [] as string[])
-  const keepName = `${keepKey}.part`
+const publishLockPath = (cachePath: string) => `${cachePath}.publish`
+
+const cleanExpiredPackages = async (cacheDir: string) => {
+  const entries = await fs.readdir(cacheDir)
   await Promise.all(
     entries
-      .filter((name) => name.endsWith('.part') && name !== keepName)
-      .map((name) => fs.rm(path.join(cacheDir, name), { force: true }).catch(() => {}))
+      .filter((name) => /^[a-f0-9]{64}\.part$/.test(name))
+      .map((name) => {
+        const cachePath = path.join(cacheDir, name)
+        return withExclusiveDownloadPath(publishLockPath(cachePath), undefined, async () => {
+          const stat = await fs.lstat(cachePath)
+          if (stat.isFile() && Date.now() - stat.mtimeMs >= CACHE_MAX_AGE_MS) {
+            await fs.rm(cachePath, { force: true })
+          }
+        }).catch(() => {})
+      })
   )
 }
 
@@ -92,10 +103,10 @@ const toUpdaterProgress = (payload: {
 })
 
 export const installResumableAutoUpdaterDownload = (autoUpdater: object) => {
-  if (resumableDownloadInstalled) return
   const executor = (autoUpdater as AutoUpdaterWithHttpExecutor).httpExecutor
-  if (!executor || typeof executor.download !== 'function') return
-  resumableDownloadInstalled = true
+  if (!executor || typeof executor.download !== 'function' || installedExecutors.has(executor))
+    return
+  installedExecutors.add(executor)
 
   executor.download = async (url, destination, options) => {
     const cancellation = bindCancellation(options.cancellationToken)
@@ -111,30 +122,41 @@ export const installResumableAutoUpdaterDownload = (autoUpdater: object) => {
         sha256: options.sha2
       })
       const cachePath = path.join(cacheDir, `${cacheKey}.part`)
-      await cleanupOtherUpdatePackageCache(cacheDir, cacheKey)
-      let lastTransferred = 0
-      await downloadResumableFile(
-        {
-          url: url.href,
-          destinationPath: cachePath,
-          sha512: options.sha512,
-          sha256: options.sha2,
-          headers: toHeaderRecord(options.headers),
-          signal: cancellation.signal,
-          onProgress: (payload) => {
-            const delta = Math.max(0, payload.transferredBytes - lastTransferred)
-            lastTransferred = payload.transferredBytes
-            options.onProgress?.({
-              ...toUpdaterProgress(payload),
-              delta
-            })
-          }
-        },
-        { fetch: fetchWithProxy }
-      )
-      await fs.mkdir(path.dirname(destination), { recursive: true })
-      await fs.copyFile(cachePath, destination)
-      await fs.rm(cachePath, { force: true }).catch(() => {})
+      await withExclusiveDownloadPath(publishLockPath(cachePath), cancellation.signal, async () => {
+        let lastTransferred = 0
+        await downloadResumableFile(
+          {
+            url: url.href,
+            destinationPath: cachePath,
+            sha512: options.sha512,
+            sha256: options.sha2,
+            headers: toHeaderRecord(options.headers),
+            signal: cancellation.signal,
+            onProgress: (payload) => {
+              const delta = Math.max(0, payload.transferredBytes - lastTransferred)
+              lastTransferred = payload.transferredBytes
+              options.onProgress?.({
+                ...toUpdaterProgress(payload),
+                delta
+              })
+            }
+          },
+          { fetch: fetchWithProxy }
+        )
+        const parent = path.dirname(destination)
+        await fs.mkdir(parent, { recursive: true })
+        const staging = await fs.mkdtemp(path.join(parent, '.frkb-update-'))
+        const stagedPackage = path.join(staging, 'package')
+        try {
+          await fs.copyFile(cachePath, stagedPackage)
+          if (cancellation.signal.aborted) throw new CancellationError()
+          await fs.rename(stagedPackage, destination)
+        } finally {
+          await fs.rm(staging, { recursive: true, force: true }).catch(() => {})
+        }
+        await fs.rm(cachePath, { force: true }).catch(() => {})
+      })
+      void cleanExpiredPackages(cacheDir).catch(() => {})
       return destination
     } catch (error) {
       if (error instanceof ResumableDownloadAbortError || options.cancellationToken.cancelled) {
