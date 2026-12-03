@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import { describe, expect, it, vi } from 'vitest'
 import { getLibraryDb } from './libraryDb'
+import { applyLibraryDbSchema } from './libraryDbSchema'
 import { registerFilePathComparison } from './filePathComparison'
 import {
   ensureRecycleBinPathIndex,
@@ -23,7 +24,7 @@ function prepareDatabase(db: InstanceType<typeof Database>) {
   registerFilePathComparison(db)
   db.exec(`CREATE TABLE recycle_bin_records (file_path TEXT PRIMARY KEY, deleted_at_ms INTEGER,
       original_playlist_path TEXT, original_file_name TEXT, source_type TEXT,
-      file_id TEXT, content_sha256 TEXT, content_size INTEGER)`)
+      file_id TEXT, content_sha256 TEXT, content_size INTEGER, original_playlist_uuid TEXT)`)
   ensureRecycleBinPathIndex(db)
 }
 
@@ -68,7 +69,12 @@ it('keeps the latest restore location and file identity across repeated batch en
           fileId: 'audio-id',
           contentSize: 500
         },
-        { filePath, deletedAtMs: 30, originalPlaylistPath: 'Library/B' },
+        {
+          filePath,
+          deletedAtMs: 30,
+          originalPlaylistPath: 'Library/B',
+          originalPlaylistUuid: 'playlist-b'
+        },
         { filePath: 'RecycleBin\\Set.wav', deletedAtMs: 10, originalPlaylistPath: 'Library/C' }
       ])
     ).toBe(2)
@@ -76,9 +82,14 @@ it('keeps the latest restore location and file identity across repeated batch en
     expect(getRecycleBinRecord(filePath)).toMatchObject({
       deletedAtMs: 30,
       originalPlaylistPath: 'Library/B',
+      originalPlaylistUuid: 'playlist-b',
       fileId: 'audio-id',
       contentSize: 500
     })
+    expect(deleteRecycleBinRecord(filePath, 20)).toBe(false)
+    expect(getRecycleBinRecord(filePath)?.deletedAtMs).toBe(30)
+    expect(deleteRecycleBinRecord(filePath, 30)).toBe(true)
+    expect(getRecycleBinRecord(filePath)).toBeNull()
   } finally {
     vi.mocked(getLibraryDb).mockReset()
     db.close()
@@ -129,3 +140,24 @@ it.each(['win32', 'darwin'])(
     }
   }
 )
+
+it('adds the optional playlist identity to existing records without losing the legacy location', () => {
+  const db = new Database(':memory:')
+  try {
+    registerFilePathComparison(db)
+    applyLibraryDbSchema(db, 0)
+    db.exec('ALTER TABLE recycle_bin_records DROP COLUMN original_playlist_uuid')
+    db.prepare(
+      'INSERT INTO recycle_bin_records(file_path, deleted_at_ms, original_playlist_path) VALUES (?, ?, ?)'
+    ).run('RecycleBin/example.wav', 1, 'FilterLibrary/Old')
+    applyLibraryDbSchema(db, 41)
+    vi.mocked(getLibraryDb).mockReturnValue(db)
+    expect(getRecycleBinRecord('RecycleBin/example.wav')).toMatchObject({
+      originalPlaylistPath: 'FilterLibrary/Old',
+      originalPlaylistUuid: null
+    })
+  } finally {
+    vi.mocked(getLibraryDb).mockReset()
+    db.close()
+  }
+})

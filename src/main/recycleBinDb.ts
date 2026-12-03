@@ -8,6 +8,7 @@ export type RecycleBinRecord = {
   filePath: string
   deletedAtMs: number
   originalPlaylistPath?: string | null
+  originalPlaylistUuid?: string | null
   originalFileName?: string | null
   sourceType?: string | null
   fileId?: string | null
@@ -17,7 +18,7 @@ export type RecycleBinRecord = {
 
 const TABLE = 'recycle_bin_records'
 
-const SELECT_COLUMNS = `file_path, deleted_at_ms, original_playlist_path, original_file_name, source_type, file_id, content_sha256, content_size`
+const SELECT_COLUMNS = `file_path, deleted_at_ms, original_playlist_path, original_file_name, source_type, file_id, content_sha256, content_size, original_playlist_uuid`
 
 const isAbsoluteOnAnySupportedPlatform = (value: string): boolean => {
   const normalized = String(value || '').trim()
@@ -46,6 +47,7 @@ function normalizeRecord(row: unknown): RecycleBinRecord | null {
     originalPlaylistPath: row.original_playlist_path
       ? normalizeRecycleBinStoredPath(String(row.original_playlist_path))
       : null,
+    originalPlaylistUuid: row.original_playlist_uuid ? String(row.original_playlist_uuid) : null,
     originalFileName: row.original_file_name ? String(row.original_file_name) : null,
     sourceType: row.source_type ? String(row.source_type) : null,
     fileId: row.file_id ? String(row.file_id) : null,
@@ -126,12 +128,13 @@ const buildCanonicalRecord = (record: RecycleBinRecord): RecycleBinRecord | null
 
 const INSERT_SQL = `INSERT INTO ${TABLE} (
          file_path, deleted_at_ms, original_playlist_path, original_file_name, source_type,
-         file_id, content_sha256, content_size
+         file_id, content_sha256, content_size, original_playlist_uuid
        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(file_path) DO UPDATE SET
           deleted_at_ms = excluded.deleted_at_ms,
           original_playlist_path = excluded.original_playlist_path,
+          original_playlist_uuid = excluded.original_playlist_uuid,
           original_file_name = excluded.original_file_name,
           source_type = excluded.source_type,
           file_id = COALESCE(excluded.file_id, ${TABLE}.file_id),
@@ -150,7 +153,8 @@ const writeRecycleBinRecord = (db: SqliteDatabase, canonicalRecord: RecycleBinRe
     canonicalRecord.sourceType ?? null,
     canonicalRecord.fileId || existing?.fileId || null,
     canonicalRecord.contentSha256 || existing?.contentSha256 || null,
-    canonicalRecord.contentSize ?? existing?.contentSize ?? null
+    canonicalRecord.contentSize ?? existing?.contentSize ?? null,
+    canonicalRecord.originalPlaylistUuid ?? null
   )
   return true
 }
@@ -205,13 +209,20 @@ export function upsertRecycleBinRecords(records: RecycleBinRecord[]): number {
   }
 }
 
-export function deleteRecycleBinRecord(filePath: string): boolean {
+export function deleteRecycleBinRecord(filePath: string, expectedDeletedAtMs?: number): boolean {
   const db = getLibraryDb()
   if (!db || !filePath) return false
   try {
     if (!filePath.trim()) return false
-    db.prepare(`DELETE FROM ${TABLE} WHERE ${pathLookupClause()}`).run(filePath)
-    return true
+    if (expectedDeletedAtMs === undefined) {
+      db.prepare(`DELETE FROM ${TABLE} WHERE ${pathLookupClause()}`).run(filePath)
+      return true
+    }
+    return (
+      db
+        .prepare(`DELETE FROM ${TABLE} WHERE ${pathLookupClause()} AND deleted_at_ms = ?`)
+        .run(filePath, expectedDeletedAtMs).changes > 0
+    )
   } catch (error) {
     log.error('[sqlite] recycle bin delete failed', error)
     return false

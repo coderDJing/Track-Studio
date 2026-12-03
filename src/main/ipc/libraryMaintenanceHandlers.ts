@@ -28,7 +28,11 @@ import {
   type RecycleBinRecord
 } from '../recycleBinDb'
 import { scanSongList as svcScanSongList } from '../services/scanSongs'
-import { RECYCLE_BIN_UUID } from '../../shared/recycleBin'
+import {
+  RECYCLE_BIN_UUID,
+  type RecycleBinRestoreRequest,
+  type RecycleBinRestoreSummary
+} from '../../shared/recycleBin'
 import type { DjSourceRecyclePlan } from '../../shared/djSourceRecycle'
 import {
   RECORDING_LIBRARY_CHANGED_EVENT,
@@ -819,7 +823,7 @@ export function registerLibraryMaintenanceHandlers() {
     return await hasRecordings()
   })
 
-  ipcMain.handle('recycleBin:restore', async (_e, payload: { filePaths?: string[] } | string[]) => {
+  ipcMain.handle('recycleBin:restore', async (_e, payload: RecycleBinRestoreRequest | string[]) => {
     assertLibraryMergeMutationAllowed()
     const filePaths = Array.isArray(payload)
       ? payload
@@ -829,6 +833,12 @@ export function registerLibraryMaintenanceHandlers() {
     const uniquePaths = uniqueMainFilePaths(
       filePaths.filter((item) => typeof item === 'string' && !!item.trim())
     )
+    const targetPlaylistUuid = Array.isArray(payload) ? undefined : payload?.targetPlaylistUuid
+    if (
+      targetPlaylistUuid !== undefined &&
+      (typeof targetPlaylistUuid !== 'string' || !targetPlaylistUuid.trim())
+    )
+      throw new Error('RECYCLE_BIN_RESTORE_INVALID_PLAYLIST')
     if (uniquePaths.length === 0) {
       return {
         total: 0,
@@ -838,21 +848,30 @@ export function registerLibraryMaintenanceHandlers() {
         missingFile: 0,
         failed: 0,
         removedPaths: [],
-        playlistUuids: []
-      }
+        playlistUuids: [],
+        missingPlaylistPaths: [],
+        failedPaths: [],
+        renamedPaths: []
+      } satisfies RecycleBinRestoreSummary
     }
+    const db = getLibraryDb()
+    const dbRoot = store.databaseDir
+    const release = tryBeginLibraryMaintenanceMutation()
+    if (!release) throw new Error('RECYCLE_BIN_RESTORE_BUSY')
     const progressId = `recycle_bin_restore_${randomUUID()}`
-    sendRestoreProgress({
-      id: progressId,
-      titleKey: 'recycleBin.restoreProgressRestoring',
-      now: 0,
-      total: uniquePaths.length,
-      isInitial: true,
-      noProgress: false
-    })
     try {
+      sendRestoreProgress({
+        id: progressId,
+        titleKey: 'recycleBin.restoreProgressRestoring',
+        now: 0,
+        total: uniquePaths.length,
+        isInitial: true,
+        noProgress: false
+      })
       const tasks = uniquePaths.map((filePath) => async () => {
-        return await restoreRecycleBinFile(filePath)
+        if (dbRoot !== store.databaseDir || db !== getLibraryDb())
+          throw new Error('RECYCLE_BIN_RESTORE_CONTEXT_CHANGED')
+        return await restoreRecycleBinFile(filePath, { targetPlaylistUuid })
       })
       const { results } = await runWithConcurrency(tasks, {
         concurrency: 8,
@@ -873,11 +892,15 @@ export function registerLibraryMaintenanceHandlers() {
       let failed = 0
       let libraryUpdateFailed = false
       const removedPaths: string[] = []
+      const missingPlaylistPaths: string[] = []
+      const failedPaths: string[] = []
+      const renamedPaths: string[] = []
       const playlistUuids = new Set<string>()
       const restoredByDirectory = new Map<string, string[]>()
-      for (const res of results) {
+      for (const [index, res] of results.entries()) {
         if (res instanceof Error || !res) {
           failed += 1
+          failedPaths.push(uniquePaths[index])
           continue
         }
         if (res.status === 'restored') {
@@ -885,6 +908,7 @@ export function registerLibraryMaintenanceHandlers() {
           removedPaths.push(res.srcPath)
           if (res.libraryUpdateFailed) libraryUpdateFailed = true
           if (res.destPath) {
+            if (res.renamed) renamedPaths.push(res.destPath)
             const listRoot = path.dirname(res.destPath)
             const paths = restoredByDirectory.get(listRoot)
             if (paths) paths.push(res.destPath)
@@ -894,6 +918,7 @@ export function registerLibraryMaintenanceHandlers() {
         }
         if (res.status === 'missing_playlist') {
           missingPlaylist += 1
+          missingPlaylistPaths.push(res.srcPath)
           continue
         }
         if (res.status === 'missing_record') {
@@ -907,9 +932,12 @@ export function registerLibraryMaintenanceHandlers() {
         }
         if (res.status === 'failed') {
           failed += 1
+          failedPaths.push(res.srcPath)
         }
       }
-      if (restored > 0) {
+      if (restored > 0 && (dbRoot !== store.databaseDir || db !== getLibraryDb())) {
+        libraryUpdateFailed = true
+      } else if (restored > 0) {
         for (const [listRoot, destPaths] of restoredByDirectory) {
           try {
             const relativeRoot = toLibraryRelativePath(listRoot)
@@ -946,10 +974,14 @@ export function registerLibraryMaintenanceHandlers() {
         missingFile,
         failed,
         removedPaths,
+        missingPlaylistPaths,
+        failedPaths,
+        renamedPaths,
         playlistUuids: Array.from(playlistUuids),
         ...(libraryUpdateFailed ? { libraryUpdateFailed } : {})
-      }
+      } satisfies RecycleBinRestoreSummary
     } finally {
+      release()
       sendRestoreProgress({
         id: progressId,
         dismiss: true

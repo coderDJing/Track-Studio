@@ -985,6 +985,12 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
     }
   }
   ensurePlaylistImportSchema(instance)
+  if (
+    hasTable(instance, 'recycle_bin_records') &&
+    !listTableColumns(instance, 'recycle_bin_records').has('original_playlist_uuid')
+  ) {
+    instance.exec('ALTER TABLE recycle_bin_records ADD COLUMN original_playlist_uuid TEXT')
+  }
   applyTrackVersionSchema(instance)
   applyCuratedLibrarySyncSchema(instance)
   // 网易云音乐库：独立表族，幂等 DDL，不升 user_version（旧版本忽略这几张表即可）

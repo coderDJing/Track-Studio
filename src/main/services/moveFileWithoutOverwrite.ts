@@ -18,7 +18,9 @@ export async function moveFileWithoutOverwrite(
     copied = true
   }
 
+  let ownedTarget: Stats | undefined
   try {
+    ownedTarget = await fs.lstat(target)
     if (copied) await fs.utimes(target, stat.atime, stat.mtime)
     if (beforeUnlink) await beforeUnlink()
     const current = await fs.lstat(source)
@@ -34,7 +36,16 @@ export async function moveFileWithoutOverwrite(
     await fs.unlink(source)
   } catch (error) {
     try {
-      await fs.unlink(target)
+      const currentTarget = await fs.lstat(target).catch((statError: NodeJS.ErrnoException) => {
+        if (statError.code === 'ENOENT') return undefined
+        throw statError
+      })
+      if (
+        ownedTarget &&
+        currentTarget?.dev === ownedTarget.dev &&
+        currentTarget.ino === ownedTarget.ino
+      )
+        await fs.unlink(target)
     } catch (cleanupError) {
       throw new AggregateError(
         [error, cleanupError],

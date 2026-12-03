@@ -11,6 +11,8 @@ type SelectSongListDialogResult = 'cancel' | { uuid: string }
 export default (params: {
   libraryName: LibraryTransferTarget
   actionMode?: LibraryTransferActionMode
+  dialogTitle?: string
+  confirmLabel?: string
 }): Promise<SelectSongListDialogResult> => {
   return new Promise((resolve) => {
     const div = document.createElement('div')
@@ -34,6 +36,8 @@ export default (params: {
     const vnode = createVNode(SelectSongListDialog, {
       libraryName: params.libraryName,
       actionMode: params.actionMode || 'move',
+      dialogTitle: params.dialogTitle,
+      confirmLabel: params.confirmLabel,
       onConfirm: confirmCallback,
       onCancel: cancelCallback
     })

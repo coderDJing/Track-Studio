@@ -59,3 +59,15 @@ it('keeps the source and removes the temporary copy if the review expires while 
   expect(await fs.readFile(source, 'utf8')).toBe('original')
   await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
 })
+
+it('does not delete someone else’s replacement when a move fails after staging', async () => {
+  await expect(
+    moveFileWithoutOverwrite(source, target, await fs.stat(source), async () => {
+      await fs.rename(target, target + '.previous')
+      await fs.writeFile(target, 'replacement')
+      throw new Error('destination moved')
+    })
+  ).rejects.toThrow('destination moved')
+  expect(await fs.readFile(source, 'utf8')).toBe('original')
+  expect(await fs.readFile(target, 'utf8')).toBe('replacement')
+})

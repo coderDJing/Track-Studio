@@ -67,7 +67,9 @@ const props = defineProps({
   actionMode: {
     type: String as PropType<LibraryTransferActionMode>,
     default: 'move'
-  }
+  },
+  dialogTitle: String,
+  confirmLabel: String
 })
 const isMixtapeDialog = computed(() => props.libraryName === 'MixtapeLibrary')
 const isSetDialog = computed(() => props.libraryName === 'SetLibrary')
@@ -275,6 +277,7 @@ useSearchFocusTarget({
 
 const libraryTitleText = computed(() => toLibraryDisplayName(libraryData.value.dirName))
 const dialogTitleText = computed(() => {
+  if (props.dialogTitle) return props.dialogTitle
   if (
     props.libraryName !== 'FilterLibrary' &&
     props.libraryName !== 'CuratedLibrary' &&
@@ -291,6 +294,7 @@ const dialogTitleText = computed(() => {
   )
 })
 const confirmActionText = computed(() => {
+  if (props.confirmLabel) return props.confirmLabel
   if (props.libraryName === 'MixtapeLibrary' || props.libraryName === 'SetLibrary') {
     return t('library.selectPlaylist')
   }

@@ -11,7 +11,7 @@ import rightClickMenu from '@renderer/components/rightClickMenu' // Assuming it'
 import confirm from '@renderer/components/confirmDialog'
 import { arrangeLibraryMenu } from '@renderer/components/libraryMenuLayout'
 import { handleSongExportMenuAction } from './songItemContextMenuExportActions'
-import { showRestoreSummaryIfNeeded } from './songItemContextMenuSummaries'
+import { restoreRecycleBinSelection } from '@renderer/utils/recycleBinRestore'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import emitter from '@renderer/utils/mitt'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
@@ -42,7 +42,6 @@ import {
 } from '@renderer/utils/neteaseLocalFiles'
 import { removeNeteasePlaylistTracks } from '@renderer/utils/neteaseActions'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
-import { applyRecycleBinRemoval } from '@renderer/utils/recycleBinActions'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import {
   getMusicSearchOpenFailedMessageKey,
@@ -440,36 +439,8 @@ export function useSongItemContextMenu(
 
     switch (result.menuName) {
       case 'recycleBin.restoreToOriginal': {
-        const currentSelectedPaths = resolveSelectedFilePaths()
-        if (!currentSelectedPaths.length) return null
-        if (runtime.isProgressing) {
-          await confirm({
-            title: t('dialog.hint'),
-            content: [t('import.waitForTask')],
-            confirmShow: false
-          })
-          return null
-        }
-        runtime.isProgressing = true
-        try {
-          const summary = await window.electron.ipcRenderer.invoke('recycleBin:restore', {
-            filePaths: currentSelectedPaths
-          })
-          const paths = Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
-          const uuids = Array.isArray(summary?.playlistUuids) ? summary.playlistUuids : []
-          applyRecycleBinRemoval(runtime, paths, uuids)
-          await showRestoreSummaryIfNeeded(summary)
-          return paths.length ? { action: 'songsRemoved', paths } : null
-        } catch (error) {
-          await confirm({
-            title: t('recycleBin.restoreSummaryTitle'),
-            content: [error instanceof Error ? error.message : String(error)],
-            confirmShow: false
-          })
-          return null
-        } finally {
-          runtime.isProgressing = false
-        }
+        const paths = await restoreRecycleBinSelection(runtime, resolveSelectedFilePaths())
+        return paths.length ? { action: 'songsRemoved', paths } : null
       }
       case 'tracks.editMetadata': {
         const { default: openEditMetadataDialog } =

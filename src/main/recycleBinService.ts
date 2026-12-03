@@ -41,6 +41,12 @@ import { updateSetItemFilePathReferences } from './setListDb'
 import { remapTrackVersionFile } from './services/trackVersions'
 import { runPlaybackAwareBackgroundFileIo } from './services/playbackForegroundActivity'
 import { moveFileWithoutOverwrite } from './services/moveFileWithoutOverwrite'
+import { getLibraryDb } from './libraryDb'
+import {
+  captureRecyclePlaylistUuid,
+  resolveRecycleRestoreTarget
+} from './services/recycleRestoreTarget'
+import { resolveUniqueRecycleFileName } from './services/recycleFileName'
 import {
   enqueueRecycleBinCacheTransfer,
   waitForRecycleBinCacheTransfers
@@ -89,6 +95,7 @@ type RecycleBinRestoreResult = {
   error?: string
   playlistPath?: string | null
   libraryUpdateFailed?: boolean
+  renamed?: boolean
 }
 
 type RecordLookup = { record: RecycleBinRecord | null; recordKey: string | null }
@@ -212,30 +219,6 @@ function parseRenameSeed(baseName: string): { stem: string; index: number | null
   return { stem: stem || baseName, index: Number.isFinite(index) ? index : null }
 }
 
-async function resolveUniqueFileName(dirPath: string, fileName: string): Promise<string> {
-  const ext = path.extname(fileName)
-  const base = path.basename(fileName, ext)
-  const { stem, index } = parseRenameSeed(base)
-  const isOccupied = async (name: string) => {
-    try {
-      await fs.lstat(path.join(dirPath, name))
-      return true
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-      throw error
-    }
-  }
-  if (!(await isOccupied(fileName))) return fileName
-  let counter = index && index > 0 ? index + 1 : 1
-  while (true) {
-    const nextName = `${stem}(${counter})${ext}`
-    if (!(await isOccupied(nextName))) {
-      return nextName
-    }
-    counter += 1
-  }
-}
-
 function resolveRecordByPath(filePath: string): RecordLookup {
   if (!filePath) return { record: null, recordKey: null }
   const rel = toLibraryRelativePath(filePath)
@@ -276,7 +259,7 @@ async function moveFileToUniqueDestination(
   }
 
   for (let attempt = 0; attempt < UNIQUE_MOVE_MAX_ATTEMPTS; attempt += 1) {
-    const targetName = await resolveUniqueFileName(destDir, sanitizedName)
+    const targetName = await resolveUniqueRecycleFileName(destDir, sanitizedName)
     const destPath = path.join(destDir, targetName)
     try {
       await runPlaybackAwareBackgroundFileIo(
@@ -546,6 +529,17 @@ export async function moveFileToRecycleBin(
     }
     await fs.ensureDir(recycleRoot)
     const originalFileName = options.originalFileName || path.basename(srcPath)
+    const hasOriginalPlaylistPath = Object.prototype.hasOwnProperty.call(
+      options,
+      'originalPlaylistPath'
+    )
+    const originalPlaylistPath = hasOriginalPlaylistPath
+      ? (options.originalPlaylistPath ?? null)
+      : await resolveOriginalPlaylistPathForFile(srcPath)
+    const originalPlaylistUuid = await captureRecyclePlaylistUuid(
+      path.dirname(libraryRoot),
+      originalPlaylistPath
+    ).catch(() => null)
     const verifySource = options.verifySource
     const destPath = await moveFileToUniqueDestination(
       srcPath,
@@ -588,18 +582,12 @@ export async function moveFileToRecycleBin(
     if (!rel) {
       return { status: 'failed', srcPath, destPath, error: 'invalid recycle bin path' }
     }
-    const hasOriginalPlaylistPath = Object.prototype.hasOwnProperty.call(
-      options,
-      'originalPlaylistPath'
-    )
-    const originalPlaylistPath = hasOriginalPlaylistPath
-      ? (options.originalPlaylistPath ?? null)
-      : await resolveOriginalPlaylistPathForFile(srcPath)
     const identity = findCuratedSyncFileByAbsPath(srcPath)
     const recycleBinRecord = {
       filePath: rel,
       deletedAtMs: options.deletedAtMs ?? Date.now(),
-      originalPlaylistPath: originalPlaylistPath ?? null,
+      originalPlaylistPath,
+      originalPlaylistUuid,
       originalFileName: originalFileName ?? null,
       sourceType: options.sourceType ?? null,
       fileId: options.fileId || identity?.fileId || null,
@@ -646,100 +634,121 @@ export async function moveFileToRecycleBin(
   }
 }
 
-export async function restoreRecycleBinFile(filePath: string): Promise<RecycleBinRestoreResult> {
+const restoringPaths = new Set<string>()
+
+export async function restoreRecycleBinFile(
+  filePath: string,
+  options: { targetPlaylistUuid?: string } = {}
+): Promise<RecycleBinRestoreResult> {
   if (!filePath) return { status: 'missing_record', srcPath: filePath }
+  const dbRoot = store.databaseDir
+  const db = getLibraryDb()
   const recycleRoot = getRecycleBinRootAbs()
-  const libraryRoot = getLibraryRootAbs()
-  if (!recycleRoot || !libraryRoot) {
+  if (!recycleRoot || !dbRoot || !db) {
     return { status: 'failed', srcPath: filePath, error: 'recycle bin root unavailable' }
   }
   const { record, recordKey } = resolveRecordByPath(filePath)
-  if (!record) return { status: 'missing_record', srcPath: filePath }
+  if (!record || !recordKey) return { status: 'missing_record', srcPath: filePath }
   const srcPath = path.isAbsolute(filePath)
     ? filePath
     : resolveRecycleBinRecordAbsPath(record.filePath)
   if (!srcPath) return { status: 'missing_file', srcPath: filePath }
+  const key = normalizePathForCompare(srcPath)
+  if (restoringPaths.has(key))
+    return { status: 'failed', srcPath, error: 'RECYCLE_BIN_RESTORE_BUSY' }
+  restoringPaths.add(key)
+
+  const sameLibrary = () => dbRoot === store.databaseDir && db === getLibraryDb()
+  const assertCurrentRecord = () => {
+    if (!sameLibrary()) throw new Error('RECYCLE_BIN_RESTORE_CONTEXT_CHANGED')
+    const current = getRecycleBinRecord(recordKey)
+    if (
+      current?.deletedAtMs !== record.deletedAtMs ||
+      current?.originalPlaylistPath !== record.originalPlaylistPath ||
+      current?.originalPlaylistUuid !== record.originalPlaylistUuid
+    )
+      throw new Error('RECYCLE_BIN_RESTORE_RECORD_CHANGED')
+  }
   try {
     await waitForRecycleBinCacheTransfers([srcPath])
+    assertCurrentRecord()
     const sourceStat = await checkRecycleBinFile(srcPath, recycleRoot)
     if (!sourceStat) {
-      if (recordKey) deleteRecycleBinRecord(recordKey)
+      assertCurrentRecord()
+      deleteRecycleBinRecord(recordKey, record.deletedAtMs)
       return { status: 'missing_file', srcPath }
     }
-    const playlistRel = record.originalPlaylistPath
-    if (!playlistRel) {
-      return { status: 'missing_playlist', srcPath, playlistPath: null }
-    }
-    const destDir = resolveRecycleBinRecordAbsPath(playlistRel)
-    if (
-      !destDir ||
-      !isPathInside(destDir, libraryRoot) ||
-      sameAbsPath(destDir, libraryRoot) ||
-      isPathInside(destDir, recycleRoot)
-    ) {
-      return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
-    }
-    const destDirStat = await statIfPresent(destDir)
-    if (!destDirStat || !destDirStat.isDirectory()) {
-      return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
-    }
-    const canonicalLibrary = await fs.realpath(libraryRoot)
-    const canonicalDestination = await fs.realpath(destDir)
-    if (
-      !isPathInside(canonicalDestination, canonicalLibrary) ||
-      sameAbsPath(canonicalDestination, canonicalLibrary) ||
-      isPathInside(canonicalDestination, path.join(canonicalLibrary, path.basename(recycleRoot)))
-    ) {
-      return { status: 'missing_playlist', srcPath, playlistPath: playlistRel }
+    const target = await resolveRecycleRestoreTarget({
+      record,
+      dbRoot,
+      recycleRoot,
+      targetPlaylistUuid: options.targetPlaylistUuid
+    })
+    if (!target)
+      return { status: 'missing_playlist', srcPath, playlistPath: record.originalPlaylistPath }
+    const assertTarget = async () => {
+      assertCurrentRecord()
+      if (!(await target.verify())) throw new Error('RECYCLE_BIN_RESTORE_PLAYLIST_CHANGED')
+      assertCurrentRecord()
     }
     const desiredName = record.originalFileName || path.basename(srcPath)
     const destPath = await moveFileToUniqueDestination(
       srcPath,
-      destDir,
+      target.directory,
       desiredName,
-      (source, target) => moveFileWithoutOverwrite(source, target, sourceStat)
+      async (source, destination) => {
+        await assertTarget()
+        if (!(await checkRecycleBinFile(srcPath, recycleRoot)))
+          throw new Error('RECYCLE_BIN_RESTORE_SOURCE_CHANGED')
+        await moveFileWithoutOverwrite(source, destination, sourceStat, assertTarget)
+      }
     )
     const result: RecycleBinRestoreResult = {
       status: 'restored',
       srcPath,
       destPath,
-      playlistPath: playlistRel
+      playlistPath: target.playlistPath,
+      renamed: path.basename(destPath) !== path.basename(desiredName)
     }
-    if (recordKey && !deleteRecycleBinRecord(recordKey)) result.libraryUpdateFailed = true
-    try {
-      await transferTrackCaches({
+    if (!sameLibrary()) return { ...result, libraryUpdateFailed: true }
+    if (!deleteRecycleBinRecord(recordKey, record.deletedAtMs)) result.libraryUpdateFailed = true
+    const refresh = async (operation: () => unknown) => {
+      try {
+        if (!sameLibrary()) throw new Error('RECYCLE_BIN_RESTORE_CONTEXT_CHANGED')
+        await operation()
+      } catch (error) {
+        result.libraryUpdateFailed = true
+        log.error('[recycleBin] could not update library after restoring', {
+          srcPath,
+          destPath,
+          error
+        })
+      }
+    }
+    await refresh(() =>
+      transferTrackCaches({
         fromRoot: recycleRoot,
-        toRoot: destDir,
+        toRoot: target.directory,
         fromPath: srcPath,
         toPath: destPath
       })
-    } catch {}
-    try {
-      await stampPlaylistSongsAddedAt({ listRoot: destDir, filePaths: [destPath] })
-      syncMixtapeFilePathReference(srcPath, destPath)
-      syncSetFilePathReference(srcPath, destPath)
-      remapTrackVersionFile(srcPath, destPath, { replaceDestination: true })
-    } catch (error) {
-      result.libraryUpdateFailed = true
-      log.error('[recycleBin] could not update library after restoring', {
-        srcPath,
-        destPath,
-        error
-      })
-    }
-    try {
-      invalidateKeyAnalysisCache([srcPath, destPath])
-      notifyCuratedFilePathChanged(srcPath, destPath)
-    } catch {}
-    if (isPathInside(destPath, getCuratedLibraryAbsRoot())) {
-      try {
-        notifyLibraryFsChanged(destPath)
-      } catch {}
-    }
+    )
+    await refresh(() =>
+      stampPlaylistSongsAddedAt({ listRoot: target.directory, filePaths: [destPath] })
+    )
+    await refresh(() => syncMixtapeFilePathReference(srcPath, destPath))
+    await refresh(() => syncSetFilePathReference(srcPath, destPath))
+    await refresh(() => remapTrackVersionFile(srcPath, destPath, { replaceDestination: true }))
+    await refresh(() => invalidateKeyAnalysisCache([srcPath, destPath]))
+    await refresh(() => notifyCuratedFilePathChanged(srcPath, destPath))
+    if (isPathInside(destPath, getCuratedLibraryAbsRoot()))
+      await refresh(() => notifyLibraryFsChanged(destPath))
     return result
   } catch (error) {
     log.error('[recycleBin] restore failed', { srcPath, error })
     return { status: 'failed', srcPath, error: getErrorMessage(error) }
+  } finally {
+    restoringPaths.delete(key)
   }
 }
 
