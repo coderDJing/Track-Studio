@@ -229,16 +229,27 @@ export function deleteRecycleBinRecord(filePath: string, expectedDeletedAtMs?: n
   }
 }
 
-export function deleteRecycleBinRecords(filePaths: string[]): number {
+type RecycleBinRecordVersion = Pick<RecycleBinRecord, 'filePath' | 'deletedAtMs'>
+
+export function deleteRecycleBinRecords(
+  filePaths: Array<string | RecycleBinRecordVersion>
+): number {
   const db = getLibraryDb()
   if (!db || !Array.isArray(filePaths) || filePaths.length === 0) return 0
   try {
     let deleted = 0
-    const run = db.transaction((items: string[]) => {
+    const run = db.transaction((items: Array<string | RecycleBinRecordVersion>) => {
       const remove = db.prepare(`DELETE FROM ${TABLE} WHERE ${pathLookupClause()}`)
-      for (const fp of items) {
-        if (!fp?.trim()) continue
-        const result = remove.run(fp)
+      const removeVersion = db.prepare(
+        `DELETE FROM ${TABLE} WHERE ${pathLookupClause()} AND deleted_at_ms = ?`
+      )
+      for (const item of items) {
+        const filePath = typeof item === 'string' ? item : item.filePath
+        if (!filePath?.trim()) continue
+        const result =
+          typeof item === 'string'
+            ? remove.run(filePath)
+            : removeVersion.run(filePath, item.deletedAtMs)
         deleted += Number(result.changes || 0)
       }
     })

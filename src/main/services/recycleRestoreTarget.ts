@@ -6,6 +6,11 @@ import { findLibraryNodeByPath, loadLibraryNodes } from '../libraryTreeDb'
 import { readUuidMarker } from '../libraryTreeDbHelpers'
 import type { RecycleBinRecord } from '../recycleBinDb'
 
+function ignoreMissingDirectory(error: NodeJS.ErrnoException) {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+  throw error
+}
+
 export async function captureRecyclePlaylistUuid(dbRoot: string, relativePath: string | null) {
   if (!relativePath || path.isAbsolute(relativePath) || path.win32.isAbsolute(relativePath))
     return null
@@ -70,7 +75,7 @@ export async function resolveRecycleRestoreTarget(params: {
     return null
 
   const canonicalLibrary = await fs.realpath(libraryRoot)
-  const canonical = await fs.realpath(directory).catch(() => null)
+  const canonical = await fs.realpath(directory).catch(ignoreMissingDirectory)
   if (
     !canonical ||
     !isPathInside(canonical, canonicalLibrary) ||
@@ -78,16 +83,26 @@ export async function resolveRecycleRestoreTarget(params: {
     isPathInside(canonical, path.join(canonicalLibrary, path.basename(recycleRoot)))
   )
     return null
-  const identity = await fs.stat(canonical, { bigint: true }).catch(() => null)
+  const identity = await fs.stat(canonical, { bigint: true }).catch(ignoreMissingDirectory)
   if (!identity?.isDirectory() || (uuid && (await readUuidMarker(canonical)) !== uuid)) return null
+  const libraryDirectory = path.join(libraryRoot, path.relative(canonicalLibrary, canonical))
   const playlistPath = toPosixRelative(path.relative(libraryRoot, directory))
   return {
-    directory: canonical,
+    directory: libraryDirectory,
     playlistPath,
     async verify() {
-      const currentCanonical = await fs.realpath(directory).catch(() => null)
-      if (!currentCanonical || !sameAbsPath(currentCanonical, canonical)) return false
-      const current = await fs.stat(canonical, { bigint: true }).catch(() => null)
+      const [currentCanonical, currentLibraryDirectory] = await Promise.all([
+        fs.realpath(directory).catch(ignoreMissingDirectory),
+        fs.realpath(libraryDirectory).catch(ignoreMissingDirectory)
+      ])
+      if (
+        !currentCanonical ||
+        !currentLibraryDirectory ||
+        !sameAbsPath(currentCanonical, canonical) ||
+        !sameAbsPath(currentLibraryDirectory, canonical)
+      )
+        return false
+      const current = await fs.stat(canonical, { bigint: true }).catch(ignoreMissingDirectory)
       return Boolean(
         current?.isDirectory() &&
         current.dev === identity.dev &&

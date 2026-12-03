@@ -61,7 +61,7 @@ import {
   removeSetItemsByPlaylistWithCustodyCleanup
 } from '../../ipc/setListHandlers'
 import { assertLibraryMergeMutationAllowed } from '../../services/libraryMerge/runtime'
-import { startRecycleBinEmptyTask } from '../../services/recycleBinEmptyTask'
+import { emptyRecycleBin } from '../../services/recycleBinEmptyTask'
 import { beginLibraryTreeWatcherBulkOperation } from '../../libraryTreeWatcher'
 
 const MIXTAPE_WINDOW_OPEN_ERROR_CODE = 'MIXTAPE_WINDOW_OPEN'
@@ -296,10 +296,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
     }
   })
 
-  ipcMain.handle('emptyRecycleBin', () => {
-    assertLibraryMergeMutationAllowed()
-    return startRecycleBinEmptyTask(getWindow, sendProgress)
-  })
+  ipcMain.handle('emptyRecycleBin', () => emptyRecycleBin(sendProgress))
 
   ipcMain.handle('operateFileSystemChange', async (_e, operateArray: FileSystemOperation[]) => {
     assertLibraryMergeMutationAllowed()

@@ -2,10 +2,13 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import type { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { RECYCLE_BIN_BUSY } from '../../shared/recycleBin'
 import { scanRecycleBinDirectory } from './scanRecycleBinDirectory'
-import { startRecycleBinEmptyTask, type RecycleBinDeleteSummary } from './recycleBinEmptyTask'
+import { emptyRecycleBin } from './recycleBinEmptyTask'
+import { beginRecycleBinMutation } from './recycleBinMutation'
+import { unlinkRecycleBinFile } from './recycleBinFile'
+import type { RecycleBinDeleteEntry } from './recycleBinDeleteWorker'
 
 const { scan, remove, removeRecords, list } = vi.hoisted(() => ({
   scan: vi.fn(),
@@ -48,17 +51,7 @@ afterEach(async () => {
 })
 
 function run() {
-  return new Promise<RecycleBinDeleteSummary>((resolve) => {
-    const win = {
-      isDestroyed: () => false,
-      webContents: {
-        isDestroyed: () => false,
-        send: (_channel: string, payload: { summary: RecycleBinDeleteSummary }) =>
-          resolve(payload.summary)
-      }
-    }
-    startRecycleBinEmptyTask(() => win as unknown as BrowserWindow, vi.fn())
-  })
+  return emptyRecycleBin(vi.fn())
 }
 
 it('reports a nested scan error before deletion and preserves the restore record', async () => {
@@ -85,7 +78,7 @@ it('keeps an existing legacy record outside the scanned folder and clears a miss
     await fs.writeFile(track, 'audio')
     list.mockReturnValue([{ filePath: track }, { filePath: missing }])
     expect(await run()).toMatchObject({ failed: 0, success: 0, removedPaths: [missing] })
-    expect(removeRecords.mock.calls).toEqual([[[missing]]])
+    expect(removeRecords.mock.calls).toEqual([[[{ filePath: missing }]]])
   } finally {
     await fs.rm(elsewhere, { recursive: true, force: true })
   }
@@ -96,7 +89,7 @@ it('reports stale rows even when the recycle bin directory is already gone', asy
   list.mockReturnValue([{ filePath: missing }])
   await fs.rmdir(root)
   expect(await run()).toMatchObject({ total: 0, success: 0, failed: 0, removedPaths: [missing] })
-  expect(removeRecords).toHaveBeenCalledExactlyOnceWith([missing])
+  expect(removeRecords).toHaveBeenCalledExactlyOnceWith([{ filePath: missing }])
 })
 
 it('reports a final scan failure alongside the paths already removed', async () => {
@@ -117,5 +110,49 @@ it('reports a final scan failure alongside the paths already removed', async () 
     removedPaths: [track],
     error: 'drive busy'
   })
-  expect(removeRecords.mock.calls).toEqual([[[track]]])
+  expect(removeRecords.mock.calls).toEqual([[[{ filePath: track }]]])
+})
+
+it('blocks a second mutation until the running clear reports its failure', async () => {
+  scan.mockRejectedValueOnce(new Error('drive unavailable'))
+  const pending = run()
+  expect(() => beginRecycleBinMutation()).toThrow(RECYCLE_BIN_BUSY)
+  await expect(run()).rejects.toThrow(RECYCLE_BIN_BUSY)
+  await expect(pending).resolves.toMatchObject({ error: 'drive unavailable' })
+  const release = beginRecycleBinMutation()
+  await expect(run()).rejects.toThrow(RECYCLE_BIN_BUSY)
+  release()
+  await expect(run()).resolves.toMatchObject({ failed: 0 })
+})
+
+it('leaves replacement audio alone when a path changes after the scan', async () => {
+  const track = path.join(root, 'track.wav')
+  await fs.writeFile(track, 'original')
+  list.mockReturnValue([{ filePath: track, deletedAtMs: 10 }])
+  remove.mockImplementationOnce(async (_databaseDir: string, [entry]: RecycleBinDeleteEntry[]) => {
+    await fs.rename(track, path.join(root, 'original.wav'))
+    await fs.writeFile(track, 'replacement')
+    await expect(
+      unlinkRecycleBinFile(entry.filePath, entry.listRoot, entry.version)
+    ).rejects.toThrow('The recycle bin file changed')
+    return [{ filePath: track, success: false }]
+  })
+  await expect(run()).resolves.toMatchObject({ total: 1, failed: 1, removedPaths: [] })
+  expect(removeRecords).not.toHaveBeenCalled()
+  expect(await fs.readFile(track, 'utf8')).toBe('replacement')
+})
+
+it('keeps a path in the UI if another track has already arrived at it', async () => {
+  const track = path.join(root, 'track.wav')
+  await fs.writeFile(track, 'original')
+  const record = { filePath: track, deletedAtMs: 20 }
+  list.mockReturnValue([record])
+  remove.mockImplementationOnce(async (_databaseDir: string, [entry]: RecycleBinDeleteEntry[]) => {
+    await unlinkRecycleBinFile(entry.filePath, entry.listRoot, entry.version)
+    await fs.writeFile(track, 'added after delete')
+    return [{ filePath: track, success: true }]
+  })
+  await expect(run()).resolves.toMatchObject({ total: 1, success: 1, removedPaths: [] })
+  expect(removeRecords).toHaveBeenCalledExactlyOnceWith([record])
+  expect(await fs.readFile(track, 'utf8')).toBe('added after delete')
 })

@@ -3,7 +3,7 @@ import type { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
-import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { RECYCLE_BIN_BUSY, RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import type { DjSourceRecyclePlan } from '@shared/djSourceRecycle'
 
 export type DeleteSummary = {
@@ -15,16 +15,6 @@ export type DeleteSummary = {
   recycledCount?: number
   error?: string
   removedPaths?: string[]
-}
-
-type EmptyRecycleBinJobStart = {
-  accepted?: unknown
-  jobId?: unknown
-}
-
-type EmptyRecycleBinJobCompletion = {
-  jobId?: unknown
-  summary?: unknown
 }
 
 export const normalizeDeleteSummary = (summary: unknown): DeleteSummary => {
@@ -41,14 +31,19 @@ export const normalizeDeleteSummary = (summary: unknown): DeleteSummary => {
   }
 }
 
-const createDeleteFailure = (paths: readonly string[], error: unknown): DeleteSummary => {
+export function recycleBinErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.endsWith(RECYCLE_BIN_BUSY) ? t('import.waitForTask') : message
+}
+
+const createDeleteFailure = (paths: readonly string[], error: string): DeleteSummary => {
   const count = new RendererFilePathSet(paths).size
   return {
     total: count,
     success: 0,
     failed: count,
     removedPaths: [],
-    error: error instanceof Error ? error.message : String(error)
+    error
   }
 }
 
@@ -76,7 +71,10 @@ export async function delSongsViaSend(
     }
     return normalizedSummary
   } catch (error) {
-    return createDeleteFailure(Array.isArray(payload) ? payload : payload.filePaths, error)
+    return createDeleteFailure(
+      Array.isArray(payload) ? payload : payload.filePaths,
+      error instanceof Error ? error.message : String(error)
+    )
   }
 }
 
@@ -86,7 +84,7 @@ export async function permanentlyDelSongsViaSend(filePaths: string[]): Promise<D
       await window.electron.ipcRenderer.invoke('permanentlyDelSongs', filePaths)
     )
   } catch (error) {
-    return createDeleteFailure(filePaths, error)
+    return createDeleteFailure(filePaths, recycleBinErrorMessage(error))
   }
 }
 
@@ -141,38 +139,9 @@ export async function emptyRecycleBin(runtime: ReturnType<typeof useRuntimeStore
 
   runtime.isProgressing = true
   try {
-    let expectedJobId = ''
-    const bufferedCompletions = new Map<string, unknown>()
-    let resolveCompletion: (summary: unknown) => void = () => {}
-    const completionPromise = new Promise<unknown>((resolve) => {
-      resolveCompletion = resolve
-    })
-    const unsubscribe = window.electron.ipcRenderer.on(
-      'recycle-bin:empty-completed',
-      (_event, payload: EmptyRecycleBinJobCompletion) => {
-        const completedJobId = typeof payload?.jobId === 'string' ? payload.jobId : ''
-        if (!completedJobId) return
-        if (!expectedJobId) {
-          bufferedCompletions.set(completedJobId, payload.summary)
-          return
-        }
-        if (completedJobId === expectedJobId) resolveCompletion(payload.summary)
-      }
+    const deleteSummary = normalizeDeleteSummary(
+      await window.electron.ipcRenderer.invoke('emptyRecycleBin')
     )
-    let deleteSummary: DeleteSummary
-    try {
-      const started = (await window.electron.ipcRenderer.invoke(
-        'emptyRecycleBin'
-      )) as EmptyRecycleBinJobStart
-      expectedJobId = typeof started?.jobId === 'string' ? started.jobId : ''
-      if (!expectedJobId) throw new Error('empty recycle bin job was not started')
-      if (bufferedCompletions.has(expectedJobId)) {
-        resolveCompletion(bufferedCompletions.get(expectedJobId))
-      }
-      deleteSummary = normalizeDeleteSummary(await completionPromise)
-    } finally {
-      unsubscribe()
-    }
 
     applyRecycleBinRemoval(runtime, deleteSummary.removedPaths ?? [])
     if (!deleteSummary.removedPaths?.length) notifyRecycleBinContentChanged()
@@ -195,7 +164,7 @@ export async function emptyRecycleBin(runtime: ReturnType<typeof useRuntimeStore
   } catch (error) {
     await confirm({
       title: t('recycleBin.progressFailed'),
-      content: [error instanceof Error ? error.message : String(error)],
+      content: [recycleBinErrorMessage(error)],
       confirmShow: false
     })
   } finally {

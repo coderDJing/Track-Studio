@@ -4,7 +4,7 @@ import selectSongListDialog from '@renderer/components/selectSongListDialog'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { RecycleBinRestoreRequest, RecycleBinRestoreSummary } from '@shared/recycleBin'
 import { RendererFilePathSet } from './filePathComparison'
-import { applyRecycleBinRemoval } from './recycleBinActions'
+import { applyRecycleBinRemoval, recycleBinErrorMessage } from './recycleBinActions'
 import { t } from './translate'
 
 function describeFiles(paths: string[]) {
@@ -126,7 +126,7 @@ export async function restoreRecycleBinSelection(
   } catch (error) {
     await confirm({
       title: t('recycleBin.restoreSummaryTitle'),
-      content: [error instanceof Error ? error.message : String(error)],
+      content: [recycleBinErrorMessage(error)],
       confirmShow: false
     })
   } finally {

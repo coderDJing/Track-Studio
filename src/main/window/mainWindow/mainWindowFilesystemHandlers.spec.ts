@@ -732,10 +732,8 @@ it.each(['file', 'playlist'])(
         originalPlaylistPath: playlist.slice('library/'.length)
       })
     ).toBe(true)
-    const stat = await fs.stat(source)
-    const probe = vi.spyOn(fs, 'stat')
+    const probe = step === 'file' ? vi.spyOn(fs, 'lstat') : vi.spyOn(fs, 'stat')
     try {
-      if (step === 'playlist') probe.mockResolvedValueOnce(stat)
       probe.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
       expect(await restoreRecycleBinFile(source)).toMatchObject({ status: 'failed', error: 'busy' })
     } finally {

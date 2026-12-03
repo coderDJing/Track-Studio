@@ -1,10 +1,12 @@
 import { Worker } from 'node:worker_threads'
 import { resolveMainWorkerPath } from '../workerPath'
 import { runPlaybackAwareBackgroundFileIo, type FileIoPriority } from './playbackForegroundActivity'
+import type { scanRecycleBinDirectory } from './scanRecycleBinDirectory'
 
 export type RecycleBinDeleteEntry = {
   filePath: string
   listRoot: string
+  version: string
   originalPath?: string | null
   originalListRoot?: string | null
 }
@@ -13,12 +15,6 @@ export type RecycleBinDeleteResult = {
   filePath: string
   success: boolean
   error?: string
-}
-
-type ScanResult = {
-  rootExists: boolean
-  filePaths: string[]
-  directories: string[]
 }
 
 type WorkerResponse = {
@@ -73,14 +69,20 @@ const requestWorker = <T>(worker: Worker, id: number, payload: object): Promise<
 
 export async function scanRecycleBinOffMainThread(
   rootPath: string,
+  captureVersions: boolean,
   options: RecycleBinWorkerFileIoOptions = {}
-): Promise<ScanResult> {
+): ReturnType<typeof scanRecycleBinDirectory> {
   const worker = createWorker()
   try {
     return await runPlaybackAwareBackgroundFileIo(
       'recycle-bin:scan',
       { rootPath },
-      () => requestWorker<ScanResult>(worker, 1, { type: 'scan', rootPath }),
+      () =>
+        requestWorker<Awaited<ReturnType<typeof scanRecycleBinDirectory>>>(worker, 1, {
+          type: 'scan',
+          rootPath,
+          captureVersions
+        }),
       { priority: options.priority ?? 'maintenance' }
     )
   } finally {
@@ -133,6 +135,7 @@ export async function deleteRecycleBinEntriesOffMainThread(
 }
 
 export async function removeRecycleBinDirectoriesOffMainThread(
+  rootPath: string,
   directories: string[],
   options: RecycleBinWorkerFileIoOptions = {}
 ): Promise<void> {
@@ -142,7 +145,7 @@ export async function removeRecycleBinDirectoriesOffMainThread(
     await runPlaybackAwareBackgroundFileIo(
       'recycle-bin:remove-directories',
       { count: directories.length },
-      () => requestWorker(worker, 1, { type: 'remove-directories', directories }),
+      () => requestWorker(worker, 1, { type: 'remove-directories', rootPath, directories }),
       { priority: options.priority ?? 'maintenance' }
     )
   } finally {

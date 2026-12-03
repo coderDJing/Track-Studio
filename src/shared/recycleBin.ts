@@ -1,4 +1,5 @@
 export const RECYCLE_BIN_UUID = '__recycle_bin__'
+export const RECYCLE_BIN_BUSY = 'RECYCLE_BIN_BUSY'
 
 export type RecycleBinRestoreRequest = { filePaths?: string[]; targetPlaylistUuid?: string }
 

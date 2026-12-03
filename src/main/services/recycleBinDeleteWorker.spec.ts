@@ -38,7 +38,7 @@ vi.mock('node:worker_threads', () => {
     postMessage(payload: WorkerRequest): void {
       const result =
         payload.type === 'scan'
-          ? { rootExists: true, filePaths: [], directories: [] }
+          ? { filePaths: [], directories: [], versions: new Map() }
           : payload.type === 'delete'
             ? []
             : true
@@ -81,16 +81,26 @@ describe('recycle bin delete worker file I/O priority', () => {
   })
 
   it('允许用户发起的清空任务走前台磁盘通道', async () => {
-    await scanRecycleBinOffMainThread('C:\\library\\RecycleBin', { priority: 'foreground' })
+    await scanRecycleBinOffMainThread('C:\\library\\RecycleBin', true, { priority: 'foreground' })
     await deleteRecycleBinEntriesOffMainThread(
       'C:\\library',
-      [{ filePath: 'C:\\library\\RecycleBin\\track.mp3', listRoot: 'C:\\library\\RecycleBin' }],
+      [
+        {
+          filePath: 'C:\\library\\RecycleBin\\track.mp3',
+          listRoot: 'C:\\library\\RecycleBin',
+          version: 'snapshot'
+        }
+      ],
       undefined,
       { priority: 'foreground' }
     )
-    await removeRecycleBinDirectoriesOffMainThread(['C:\\library\\RecycleBin\\playlist'], {
-      priority: 'foreground'
-    })
+    await removeRecycleBinDirectoriesOffMainThread(
+      'C:\\library\\RecycleBin',
+      ['C:\\library\\RecycleBin\\playlist'],
+      {
+        priority: 'foreground'
+      }
+    )
 
     expect(runPlaybackAwareBackgroundFileIoMock).toHaveBeenNthCalledWith(
       1,

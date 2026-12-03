@@ -67,6 +67,7 @@ import {
 import { protectSetReferencedFilesForDeletion } from './setListHandlers'
 import { findSetItemsByFilePath } from '../setListDb'
 import { createDjSourceRecycleGuard } from '../services/djSourceRecycleGuard'
+import { beginRecycleBinMutation } from '../services/recycleBinMutation'
 import {
   assertLibraryMergeMutationAllowed,
   deferLibraryMaintenanceAfterMergeLockReleased,
@@ -79,8 +80,6 @@ import {
 
 export const RECYCLE_BIN_BACKGROUND_DELETE_COMPLETED_CHANNEL =
   'recycle-bin:background-delete-completed'
-
-let activeRecycleBinBackgroundDeleteJobId = ''
 
 const DIRTY_DATA_SQL_TABLES = [
   'song_cache',
@@ -161,8 +160,10 @@ type RestoreProgressPayload = {
   dismiss?: boolean
 }
 
-const sendRestoreProgress = (payload: RestoreProgressPayload) => {
-  mainWindow.instance?.webContents.send('progressSet', payload)
+const sendRecycleBinProgress = (payload: RestoreProgressPayload) => {
+  const window = mainWindow.instance
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return
+  window.webContents.send('progressSet', payload)
 }
 
 const getErrorCode = (error: ErrorWithCode): string => String(error.code || '').trim()
@@ -625,36 +626,24 @@ export function registerLibraryMaintenanceHandlers() {
         return item
       })
       const batchId = `permanentlyDelSongs_${randomUUID()}`
-      if (mainWindow.instance) {
-        mainWindow.instance.webContents.send('progressSet', {
-          id: batchId,
-          titleKey: 'recycleBin.progressDeleting',
-          now: 0,
-          total: tasks.length,
-          isInitial: true
-        })
-      }
+      sendRecycleBinProgress({
+        id: batchId,
+        titleKey: 'recycleBin.progressDeleting',
+        now: 0,
+        total: tasks.length,
+        isInitial: true
+      })
       const { results, success, failed } = await runWithConcurrency(tasks, {
         concurrency: 16,
         onProgress: (done, total) => {
-          if (mainWindow.instance) {
-            mainWindow.instance.webContents.send('progressSet', {
-              id: batchId,
-              titleKey: 'recycleBin.progressDeleting',
-              now: done,
-              total
-            })
-          }
+          sendRecycleBinProgress({
+            id: batchId,
+            titleKey: 'recycleBin.progressDeleting',
+            now: done,
+            total
+          })
         }
       })
-      if (mainWindow.instance) {
-        mainWindow.instance.webContents.send('progressSet', {
-          id: batchId,
-          titleKey: 'recycleBin.progressDeleting',
-          now: tasks.length,
-          total: tasks.length
-        })
-      }
       const removedPaths = results
         .filter((item): item is string => typeof item === 'string')
         .map((item) => item)
@@ -677,17 +666,17 @@ export function registerLibraryMaintenanceHandlers() {
   }
 
   ipcMain.handle('permanentlyDelSongs', async (_e, songFilePaths: string[]) => {
-    assertLibraryMergeMutationAllowed()
-    return await executePermanentlyDelSongs(songFilePaths)
+    const release = beginRecycleBinMutation()
+    try {
+      return await executePermanentlyDelSongs(songFilePaths)
+    } finally {
+      release()
+    }
   })
 
   // “删除当前播放曲目前所有曲目”已先在 renderer 乐观移除；这里仅启动真实删除，
   // 不能让磁盘/缓存清理的完成时间继续占住播放器操作。完成后把精确摘要推回同一 renderer。
   ipcMain.handle('recycleBin:permanently-delete-background', (event, songFilePaths: string[]) => {
-    assertLibraryMergeMutationAllowed()
-    if (activeRecycleBinBackgroundDeleteJobId) {
-      return { accepted: false, jobId: activeRecycleBinBackgroundDeleteJobId }
-    }
     const uniquePaths = Array.isArray(songFilePaths)
       ? uniqueMainFilePaths(
           songFilePaths.filter((item) => typeof item === 'string' && !!item.trim())
@@ -697,7 +686,7 @@ export function registerLibraryMaintenanceHandlers() {
 
     const jobId = `recycle_bin_delete_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
     const sender = event.sender
-    activeRecycleBinBackgroundDeleteJobId = jobId
+    const release = beginRecycleBinMutation()
     setImmediate(() => {
       const finish = (summary: {
         total: number
@@ -705,9 +694,7 @@ export function registerLibraryMaintenanceHandlers() {
         failed: number
         removedPaths: string[]
       }) => {
-        if (activeRecycleBinBackgroundDeleteJobId === jobId) {
-          activeRecycleBinBackgroundDeleteJobId = ''
-        }
+        release()
         if (sender.isDestroyed()) return
         sender.send(RECYCLE_BIN_BACKGROUND_DELETE_COMPLETED_CHANNEL, { jobId, summary })
       }
@@ -768,12 +755,12 @@ export function registerLibraryMaintenanceHandlers() {
       }
     }
     const existing: Array<{ record: RecycleBinRecord; absPath: string }> = []
-    const missingRecords: string[] = []
+    const missingRecords: RecycleBinRecord[] = []
     for (const record of records) {
       const absPath = resolveRecycleBinRecordAbsPath(record.filePath)
       if (!absPath || !isPathInside(path.dirname(absPath), recycleRoot)) continue
       if (!(await statIfPresent(absPath))) {
-        missingRecords.push(record.filePath)
+        missingRecords.push(record)
       } else {
         existing.push({ record, absPath })
       }
@@ -824,7 +811,6 @@ export function registerLibraryMaintenanceHandlers() {
   })
 
   ipcMain.handle('recycleBin:restore', async (_e, payload: RecycleBinRestoreRequest | string[]) => {
-    assertLibraryMergeMutationAllowed()
     const filePaths = Array.isArray(payload)
       ? payload
       : Array.isArray(payload?.filePaths)
@@ -856,11 +842,10 @@ export function registerLibraryMaintenanceHandlers() {
     }
     const db = getLibraryDb()
     const dbRoot = store.databaseDir
-    const release = tryBeginLibraryMaintenanceMutation()
-    if (!release) throw new Error('RECYCLE_BIN_RESTORE_BUSY')
+    const release = beginRecycleBinMutation()
     const progressId = `recycle_bin_restore_${randomUUID()}`
     try {
-      sendRestoreProgress({
+      sendRecycleBinProgress({
         id: progressId,
         titleKey: 'recycleBin.restoreProgressRestoring',
         now: 0,
@@ -876,7 +861,7 @@ export function registerLibraryMaintenanceHandlers() {
       const { results } = await runWithConcurrency(tasks, {
         concurrency: 8,
         onProgress: (done: number, total: number) => {
-          sendRestoreProgress({
+          sendRecycleBinProgress({
             id: progressId,
             titleKey: 'recycleBin.restoreProgressRestoring',
             now: done,
@@ -982,7 +967,7 @@ export function registerLibraryMaintenanceHandlers() {
       } satisfies RecycleBinRestoreSummary
     } finally {
       release()
-      sendRestoreProgress({
+      sendRecycleBinProgress({
         id: progressId,
         dismiss: true
       })

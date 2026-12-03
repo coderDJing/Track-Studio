@@ -21,6 +21,7 @@ import { deleteNeteaseLocalFiles } from '@renderer/utils/neteaseLocalFiles'
 import { removeNeteasePlaylistTracks } from '@renderer/utils/neteaseActions'
 import { isQqDownloadsPlayback } from '@shared/qqMusic'
 import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
+import { recycleBinErrorMessage } from '@renderer/utils/recycleBinActions'
 
 type DeleteSummary = {
   total?: number
@@ -47,6 +48,7 @@ type BackgroundPermanentDeleteCompletion = {
 type PendingBackgroundPermanentDelete = {
   listUUID: string
   restoreItems: OptimisticRestoreItem[]
+  removedFromPlayback: ISongInfo[]
 }
 
 type DeleteAllAbovePerf = {
@@ -132,6 +134,17 @@ export const createDelAllAbove = (params: {
     const failedRestoreItems = pending.restoreItems.filter(
       (item) => !removedPathSet.has(normalizePath(item.song.filePath))
     )
+    const { playingData } = runtime
+    if (playingData.playingSongListUUID === pending.listUUID) {
+      const currentList = playingData.playingSongListData
+      const currentPaths = new Set(currentList.map((song) => normalizePath(song.filePath)))
+      const failedTracks = pending.removedFromPlayback.filter((song) => {
+        const key = normalizePath(song.filePath)
+        return !removedPathSet.has(key) && !currentPaths.has(key)
+      })
+      if (failedTracks.length > 0)
+        playingData.playingSongListData = [...failedTracks, ...currentList]
+    }
     if (failedRestoreItems.length > 0) {
       emitter.emit('songsArea/optimistic-restore', {
         listUUID: pending.listUUID,
@@ -313,7 +326,8 @@ export const createDelAllAbove = (params: {
           }
           pendingBackgroundDeletes.set(jobId, {
             listUUID: currentSongListUUID,
-            restoreItems: optimisticRestoreItems
+            restoreItems: optimisticRestoreItems,
+            removedFromPlayback: currentPlayingListSnapshot.slice(0, target.playingIndex)
           })
           const buffered = bufferedBackgroundCompletions.get(jobId)
           if (buffered !== undefined) {
@@ -387,7 +401,7 @@ export const createDelAllAbove = (params: {
       if (currentSongListUUID) changedPlaylistUuids.add(currentSongListUUID)
       emitter.emit('playlistContentChanged', { uuids: Array.from(changedPlaylistUuids) })
       await nextTick()
-    } catch {
+    } catch (error) {
       if (optimisticRestoreItems.length > 0) {
         emitter.emit('songsArea/optimistic-restore', {
           listUUID: currentSongListUUID,
@@ -398,7 +412,8 @@ export const createDelAllAbove = (params: {
         {
           total: delPaths.length,
           success: 0,
-          failed: delPaths.length
+          failed: delPaths.length,
+          ...(isInRecycleBin ? { error: recycleBinErrorMessage(error) } : {})
         },
         { restoredFailed: optimisticRestoreItems.length > 0 }
       )

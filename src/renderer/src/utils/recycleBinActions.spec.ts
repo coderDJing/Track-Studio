@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
-import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { RECYCLE_BIN_BUSY, RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import type { ISongInfo } from 'src/types/globals'
 import emitter from './mitt'
 import { emptyRecycleBin, permanentlyDelSongsViaSend } from './recycleBinActions'
@@ -34,27 +34,16 @@ it('empties the whole bin from an empty visible list and updates only confirmed 
   const removeEvent = vi.fn()
   emitter.on('songsRemoved', removeEvent)
 
-  let complete!: (event: unknown, input: unknown) => void
-  const unsubscribe = vi.fn()
   const invoke = vi.fn(async () => {
     expect(runtime.playingData.playingSong).toEqual(failedTrack)
     runtime.songsArea.songListUUID = 'opened-during-delete'
     runtime.songsArea.selectedSongFilePath = ['/another-playlist/selected.mp3']
-    complete(null, {
-      jobId: 'empty',
-      summary: { total: 2, success: 1, failed: 1, removedPaths: [removedTrack.filePath] }
-    })
-    return { accepted: true, jobId: 'empty' }
+    return { total: 2, success: 1, failed: 1, removedPaths: [removedTrack.filePath] }
   })
-  const on = vi.fn((_channel: string, callback: typeof complete) => {
-    complete = callback
-    return unsubscribe
-  })
-  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke, on } } })
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
 
   await emptyRecycleBin(runtime)
   expect(invoke).toHaveBeenCalledExactlyOnceWith('emptyRecycleBin')
-  expect(unsubscribe).toHaveBeenCalledTimes(1)
   expect(runtime.songsArea.songListUUID).toBe('opened-during-delete')
   expect(runtime.songsArea.selectedSongFilePath).toEqual(['/another-playlist/selected.mp3'])
   expect(runtime.playingData.playingSong).toEqual(failedTrack)
@@ -67,6 +56,18 @@ it('empties the whole bin from an empty visible list and updates only confirmed 
     expect.objectContaining({
       content: ['recycleBin.deleteSummarySuccess', 'recycleBin.deleteSummaryFailed']
     })
+  )
+  expect(runtime.isProgressing).toBe(false)
+})
+
+it('releases the UI and explains a concurrent recycle bin operation', async () => {
+  const runtime = useRuntimeStore()
+  vi.mocked(confirm).mockResolvedValueOnce('confirm')
+  const invoke = vi.fn().mockRejectedValueOnce(new Error(`Error: ${RECYCLE_BIN_BUSY}`))
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  await emptyRecycleBin(runtime)
+  expect(confirm).toHaveBeenLastCalledWith(
+    expect.objectContaining({ content: ['import.waitForTask'] })
   )
   expect(runtime.isProgressing).toBe(false)
 })

@@ -14,13 +14,8 @@ import { removeMixtapeRawWaveformCacheEntry } from '../libraryCacheDb/mixtapeRaw
 import { removeMixtapeStemWaveformCacheByFilePath } from '../libraryCacheDb/mixtapeStemWaveformCache'
 import { countCoverIndexByHash, removeCoverIndexEntry } from '../libraryCacheDb/coverIndex'
 import { removeMixtapeStemAssetsByFilePath } from '../mixtapeStemDb'
-
-type DeleteEntry = {
-  filePath: string
-  listRoot: string
-  originalPath?: string | null
-  originalListRoot?: string | null
-}
+import { assertRecycleBinDirectory, unlinkRecycleBinFile } from '../services/recycleBinFile'
+import type { RecycleBinDeleteEntry } from '../services/recycleBinDeleteWorker'
 
 const samePath = (left: string, right: string): boolean => {
   const leftResolved = path.resolve(left)
@@ -31,15 +26,16 @@ const samePath = (left: string, right: string): boolean => {
 }
 
 type WorkerRequest =
-  | { id: number; type: 'scan'; rootPath: string }
-  | { id: number; type: 'delete'; databaseDir: string; entries: DeleteEntry[] }
-  | { id: number; type: 'remove-directories'; directories: string[] }
+  | { id: number; type: 'scan'; rootPath: string; captureVersions: boolean }
+  | { id: number; type: 'delete'; databaseDir: string; entries: RecycleBinDeleteEntry[] }
+  | { id: number; type: 'remove-directories'; rootPath: string; directories: string[] }
 
-const deleteEntries = async (databaseDir: string, entries: DeleteEntry[]) => {
+const deleteEntries = async (databaseDir: string, entries: RecycleBinDeleteEntry[]) => {
   store.databaseDir = databaseDir
   const results: Array<{ filePath: string; success: boolean; error?: string }> = []
   for (const entry of entries) {
     try {
+      await unlinkRecycleBinFile(entry.filePath, entry.listRoot, entry.version)
       await clearTrackCaches(entry.listRoot, entry.filePath, databaseDir).catch(() => {})
       if (
         entry.originalPath &&
@@ -47,11 +43,6 @@ const deleteEntries = async (databaseDir: string, entries: DeleteEntry[]) => {
         !samePath(entry.originalPath, entry.filePath)
       ) {
         await purgeCoverCache(entry.originalListRoot, entry.originalPath).catch(() => {})
-      }
-      try {
-        await fs.unlink(entry.filePath)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
       remapTrackVersionFile(entry.filePath, '')
       results.push({ filePath: entry.filePath, success: true })
@@ -114,13 +105,14 @@ parentPort?.on('message', async (payload: WorkerRequest) => {
     if (payload.type === 'scan') {
       parentPort?.postMessage({
         id: payload.id,
-        result: await scanRecycleBinDirectory(payload.rootPath)
+        result: await scanRecycleBinDirectory(payload.rootPath, payload.captureVersions)
       })
       return
     }
     if (payload.type === 'remove-directories') {
       for (const directory of [...payload.directories].sort((a, b) => b.length - a.length)) {
         try {
+          await assertRecycleBinDirectory(directory, payload.rootPath)
           await fs.rmdir(directory)
         } catch {}
       }

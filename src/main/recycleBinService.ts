@@ -1,4 +1,6 @@
 import { statIfPresent } from './fileStat'
+import { checkRecycleBinFile, unlinkRecycleBinFile } from './services/recycleBinFile'
+import { readAudioFileVersion } from './services/audioCopyIdentity'
 import type { Stats } from 'node:fs'
 import path = require('path')
 import fs = require('fs-extra')
@@ -105,6 +107,7 @@ type PermanentDeleteFileOptions = {
   recordLookup?: RecordLookup
   referencedMixtapePath?: string | null
   deferRecordDelete?: boolean
+  expectedVersion?: string
 }
 
 const MIXTAPE_VAULT_DIR_NAME = '.mixtape_vault'
@@ -280,27 +283,6 @@ async function moveFileToUniqueDestination(
   }
 
   throw new Error('unable to allocate unique destination path')
-}
-
-async function checkRecycleBinFile(filePath: string, recycleRoot: string) {
-  if (!path.isAbsolute(filePath) || !isPathInside(path.dirname(filePath), recycleRoot)) {
-    throw new Error('The file is outside the recycle bin')
-  }
-  const stats = await statIfPresent(filePath)
-  if (!stats) return null
-  const [root, parent, link] = await Promise.all([
-    fs.lstat(recycleRoot),
-    fs.realpath(path.dirname(filePath)),
-    fs.lstat(filePath)
-  ])
-  if (
-    !root.isDirectory() ||
-    !isPathInside(parent, await fs.realpath(recycleRoot)) ||
-    !link.isFile()
-  ) {
-    throw new Error('The recycle bin entry is not a regular file in the recycle bin')
-  }
-  return stats
 }
 
 function syncMixtapeFilePathReference(fromPath: string, toPath: string): number {
@@ -764,16 +746,28 @@ export async function permanentlyDeleteFile(
     : resolveRecycleBinRecordAbsPath(record?.filePath || filePath) || filePath
   const recycleRoot = getRecycleBinRootAbs()
   if (!recycleRoot) return false
+  const dbRoot = store.databaseDir
+  const removeRecord = () => {
+    if (record && recordKey && !options.deferRecordDelete && store.databaseDir === dbRoot) {
+      deleteRecycleBinRecord(recordKey, record.deletedAtMs)
+    }
+  }
+  let version: string
   try {
     if (!(await checkRecycleBinFile(srcPath, recycleRoot))) {
-      if (recordKey && !options.deferRecordDelete) deleteRecycleBinRecord(recordKey)
+      removeRecord()
       return true
     }
+    const source = await readAudioFileVersion(srcPath, false)
+    if (!source || (options.expectedVersion && source.version !== options.expectedVersion))
+      return false
+    version = source.version
   } catch (error) {
     log.error('[recycleBin] invalid permanent delete source', { filePath: srcPath, error })
     return false
   }
   await waitForRecycleBinCacheTransfers([srcPath])
+  if (store.databaseDir !== dbRoot) return false
   let referencedMixtapePath = options.referencedMixtapePath
   if (referencedMixtapePath === undefined) {
     const mixtapeRefs = listMixtapeItemsByFilePath(srcPath)
@@ -794,15 +788,18 @@ export async function permanentlyDeleteFile(
   }
   if (referencedMixtapePath) {
     try {
+      if (!(await checkRecycleBinFile(srcPath, recycleRoot))) {
+        removeRecord()
+        return true
+      }
+      if ((await readAudioFileVersion(srcPath, false))?.version !== version) return false
       const moveResult = await moveReferencedMixtapeFileToVault(
         srcPath,
         record?.originalFileName || null
       )
       if (!moveResult.moved) {
         if (moveResult.error === 'source file missing') {
-          if (recordKey && !options.deferRecordDelete) {
-            deleteRecycleBinRecord(recordKey)
-          }
+          removeRecord()
           return true
         }
         log.error('[recycleBin] move referenced mixtape file to vault failed', {
@@ -815,9 +812,7 @@ export async function permanentlyDeleteFile(
         syncMixtapeFilePathReference(referencedMixtapePath, moveResult.destPath)
         syncSetFilePathReference(referencedMixtapePath, moveResult.destPath)
       }
-      if (recordKey && !options.deferRecordDelete) {
-        deleteRecycleBinRecord(recordKey)
-      }
+      removeRecord()
       return true
     } catch (error) {
       log.error('[recycleBin] move referenced mixtape file to vault failed', {
@@ -827,6 +822,13 @@ export async function permanentlyDeleteFile(
       return false
     }
   }
+  try {
+    await unlinkRecycleBinFile(srcPath, recycleRoot, version)
+  } catch (error) {
+    log.error('[recycleBin] delete file failed', { filePath: srcPath, error })
+    return false
+  }
+  removeRecord()
   try {
     await clearTrackCache(srcPath)
   } catch {}
@@ -840,17 +842,6 @@ export async function permanentlyDeleteFile(
       } catch {}
     }
   }
-  try {
-    await fs.unlink(srcPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
-  } catch (error) {
-    log.error('[recycleBin] delete file failed', { filePath: srcPath, error })
-    return false
-  }
   remapTrackVersionFile(srcPath, '')
-  if (recordKey && !options.deferRecordDelete) {
-    deleteRecycleBinRecord(recordKey)
-  }
   return true
 }

@@ -255,7 +255,6 @@ const exactListenChannels = new Set([
   'progressSet',
   'readSongFileError',
   'readedSongFile',
-  'recycle-bin:empty-completed',
   'recycle-bin:background-delete-completed',
   'recording-library:changed',
   'setting-changed',
