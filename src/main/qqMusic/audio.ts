@@ -79,8 +79,12 @@ export async function previewResponse(ticket: string, range?: string) {
     headers: range ? { Range: range } : {},
     redirect: 'error'
   })
+  if (value.version !== sessionVersion()) {
+    await result.body?.cancel().catch(() => undefined)
+    return { statusCode: 403 }
+  }
   const headers: Record<string, string> = {}
-  for (const key of ['accept-ranges', 'content-length', 'content-range']) {
+  for (const key of ['accept-ranges', 'content-range']) {
     const v = result.headers.get(key)
     if (v) headers[key] = v
   }
@@ -89,14 +93,15 @@ export async function previewResponse(ticket: string, range?: string) {
     headers,
     mimeType: value.audio.format === 'flac' ? 'audio/flac' : 'audio/mpeg'
   }
-  const source = result.body
-    ? Readable.fromWeb(result.body as Parameters<typeof Readable.fromWeb>[0])
-    : undefined
-  const data =
-    source && (result.status === 200 || result.status === 206)
-      ? previewCache.capture(cacheKey, source, metadata)
-      : source
-  return { ...metadata, data }
+  if (result.status !== 200 && result.status !== 206) {
+    await result.body?.cancel().catch(() => undefined)
+    return metadata
+  }
+  const length = result.headers.get('content-length')
+  if (length) headers['content-length'] = length
+  if (!result.body) return metadata
+  const source = Readable.fromWeb(result.body as Parameters<typeof Readable.fromWeb>[0])
+  return { ...metadata, data: previewCache.capture(cacheKey, source, metadata) }
 }
 
 async function* downloadSources(track: AudioTrack, version: number): AsyncGenerator<DownloadAudio> {
