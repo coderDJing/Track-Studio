@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   userKey: 'key',
   gate: null as Promise<void> | null,
   guard: 'same',
+  libraryLocked: false,
   scan: vi.fn(),
   request: vi.fn(),
   apply: vi.fn(),
@@ -26,7 +27,7 @@ vi.mock('../curatedLibrarySync/queue', () => ({
 }))
 vi.mock('../curatedLibrarySync/blobTransfer', () => ({ uploadBlobWithResume: mocks.upload }))
 vi.mock('../services/libraryMerge/mutationGate', () => ({
-  isLibraryMergeMutationLocked: () => false,
+  isLibraryMergeMutationLocked: () => mocks.libraryLocked,
   tryBeginLibraryMaintenanceMutation: mocks.lock
 }))
 vi.mock('./scan', () => ({
@@ -67,6 +68,7 @@ beforeEach(() => {
   mocks.userKey = 'key'
   mocks.gate = null
   mocks.guard = 'same'
+  mocks.libraryLocked = false
   mocks.disk.mockImplementation(() => {})
   mocks.lock.mockReturnValue(vi.fn())
   mocks.scan.mockResolvedValue(scanned())
@@ -194,7 +196,12 @@ it('requires a new confirmation when the conflicts change while awaiting the dec
   expect(changed).toMatchObject({
     result: 'conflicts',
     error: 'SET_SYNC_CONFLICTS_CHANGED',
-    conflicts: [expect.objectContaining({ local: 2, cloud: 4 })]
+    conflicts: [
+      expect.objectContaining({
+        local: { location: '', value: { kind: 'number', value: 2 } },
+        cloud: { location: '', value: { kind: 'number', value: 4 } }
+      })
+    ]
   })
   expect(changed.conflictToken).not.toBe(first.conflictToken)
   expect(mocks.request.mock.calls.every(([method]) => method === 'pull')).toBe(true)
@@ -230,7 +237,11 @@ it('asks for a new conflict decision if a server revision race changes the confl
   expect(next).toMatchObject({
     result: 'conflicts',
     error: 'SET_SYNC_CONFLICTS_CHANGED',
-    conflicts: [expect.objectContaining({ cloud: 5 })]
+    conflicts: [
+      expect.objectContaining({
+        cloud: { location: '', value: { kind: 'number', value: 5 } }
+      })
+    ]
   })
   expect(next.conflictToken).not.toBe(first.conflictToken)
   expect(mocks.request.mock.calls.map(([method]) => method)).toEqual([
@@ -240,4 +251,77 @@ it('asks for a new conflict decision if a server revision race changes the confl
     'pull'
   ])
   expect(mocks.apply).not.toHaveBeenCalled()
+})
+
+it('preserves a displayed conflict when rechecking fails or gets cancelled', async () => {
+  mocks.base.mockReturnValue(content(1, 1))
+  mocks.scan.mockResolvedValue(scanned(content(2)))
+  mocks.request.mockResolvedValue(content(3, 2))
+  const engine = await import('./engine')
+  const original = await engine.enqueueSetLibrarySync()
+  expect(original.result).toBe('conflicts')
+
+  mocks.request.mockRejectedValueOnce(new Error('offline'))
+  expect(await engine.enqueueSetLibrarySync()).toMatchObject({
+    result: 'failed',
+    conflictToken: original.conflictToken,
+    conflicts: original.conflicts
+  })
+  await engine.enqueueSetLibrarySync(undefined, true)
+  expect(mocks.request).toHaveBeenCalledTimes(2)
+
+  let open!: () => void
+  mocks.gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const pending = engine.enqueueSetLibrarySync()
+  expect(engine.getSetLibrarySyncStatus()).toMatchObject({
+    running: true,
+    conflictToken: null,
+    conflicts: []
+  })
+  engine.cancelSetLibrarySync()
+  expect(await pending).toMatchObject({
+    result: 'cancelled',
+    conflictToken: original.conflictToken,
+    conflicts: original.conflicts
+  })
+  open()
+  await mocks.gate
+
+  mocks.request.mockResolvedValue(content(2, 3))
+  expect(await engine.enqueueSetLibrarySync()).toMatchObject({
+    result: 'unchanged',
+    conflictToken: null,
+    conflicts: []
+  })
+})
+
+it('reports a locked library on manual retry without clearing conflicts or starting I/O', async () => {
+  mocks.base.mockReturnValue(content(1, 1))
+  mocks.scan.mockResolvedValue(scanned(content(2)))
+  mocks.request.mockResolvedValue(content(3, 2))
+  const engine = await import('./engine')
+  const original = await engine.enqueueSetLibrarySync()
+  mocks.libraryLocked = true
+
+  expect(await engine.enqueueSetLibrarySync()).toMatchObject({
+    result: 'failed',
+    error: 'SET_SYNC_BUSY_LIBRARY',
+    conflictToken: original.conflictToken
+  })
+  expect(mocks.request).toHaveBeenCalledTimes(1)
+})
+
+it('does not expose last library state while another context has a queued sync', async () => {
+  let open!: () => void
+  mocks.gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const engine = await import('./engine')
+  const pending = engine.enqueueSetLibrarySync()
+  mocks.userKey = 'next-key'
+  expect(engine.getSetLibrarySyncStatus()).toMatchObject({ running: false, result: 'idle' })
+  open()
+  await pending
 })

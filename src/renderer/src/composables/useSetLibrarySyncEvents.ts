@@ -1,10 +1,18 @@
-import { onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
+import type { SetSyncStatus } from '@shared/setLibrarySync'
 
-export function useSetLibrarySyncEvents(): void {
+const SET_SYNC_DIALOG = 'cloudSync.syncSetLibrary'
+
+export function useSetLibrarySyncEvents(activeDialog: Ref<string>): void {
+  const runtime = useRuntimeStore()
+  const pendingToken = ref<string | null>(null)
   let notice = ''
+  let receivedStatus = false
+  let mounted = false
   const changed = (_event: unknown, payload: unknown) => {
     if (
       payload &&
@@ -17,31 +25,43 @@ export function useSetLibrarySyncEvents(): void {
       })
     }
   }
-  const status = async (_event: unknown, payload: unknown) => {
-    if (
-      !payload ||
-      typeof payload !== 'object' ||
-      !('result' in payload) ||
-      payload.result !== 'conflicts' ||
-      !('running' in payload) ||
-      payload.running ||
-      !('conflicts' in payload)
-    )
-      return
-    const signature = JSON.stringify(payload.conflicts)
-    if (notice === signature) return
-    notice = signature
-    await confirm({
-      title: t('cloudSync.setLibrary.conflicts'),
-      content: [t('cloudSync.setLibrary.notice')],
-      confirmShow: false
-    })
+  const status = (_event: unknown, payload: SetSyncStatus) => {
+    receivedStatus = true
+    pendingToken.value = payload.running ? null : payload.conflictToken
   }
+  watch(
+    [pendingToken, activeDialog, () => runtime.confirmShow],
+    async ([token, dialog, confirmShowing]) => {
+      if (!token || token === notice) return
+      if (dialog === SET_SYNC_DIALOG) {
+        notice = token
+        return
+      }
+      if (dialog || confirmShowing) return
+      notice = token
+      const choice = await confirm({
+        title: t('cloudSync.setLibrary.conflicts'),
+        content: [t('cloudSync.setLibrary.notice')],
+        confirmText: t('cloudSync.setLibrary.reviewConflicts'),
+        cancelText: t('common.close')
+      })
+      if (choice === 'confirm' && mounted && pendingToken.value && !activeDialog.value)
+        activeDialog.value = SET_SYNC_DIALOG
+    }
+  )
   onMounted(() => {
+    mounted = true
     window.electron.ipcRenderer.on('setLibrarySync/status', status)
     window.electron.ipcRenderer.on('setLibrarySync/itemsChanged', changed)
+    void window.electron.ipcRenderer.invoke('setLibrarySync/getState').then(
+      (state: { enabled: boolean; status: SetSyncStatus }) => {
+        if (mounted && !receivedStatus && state.enabled) status(null, state.status)
+      },
+      () => {}
+    )
   })
   onUnmounted(() => {
+    mounted = false
     window.electron.ipcRenderer.removeListener('setLibrarySync/status', status)
     window.electron.ipcRenderer.removeListener('setLibrarySync/itemsChanged', changed)
   })

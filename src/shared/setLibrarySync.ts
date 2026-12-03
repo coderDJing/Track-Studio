@@ -34,6 +34,16 @@ export type SetSyncConflict = {
   local: unknown
   cloud: unknown
 }
+export type SetSyncConflictValue =
+  | { kind: 'text'; text: string }
+  | { kind: 'number' | 'date'; value: number }
+  | { kind: 'asset'; size: number; fingerprint: string }
+  | { kind: 'folder' | 'playlist' | 'root' | 'removed' | 'absent' | 'empty' }
+export type SetSyncConflictSide = { location: string; value: SetSyncConflictValue }
+export type SetSyncConflictPreview = Pick<SetSyncConflict, 'id' | 'name' | 'field'> & {
+  local: SetSyncConflictSide
+  cloud: SetSyncConflictSide
+}
 export type SetSyncStatus = {
   running: boolean
   phase: 'idle' | 'queued' | 'scanning' | 'uploading' | 'downloading' | 'applying'
@@ -41,7 +51,7 @@ export type SetSyncStatus = {
   total: number
   result: 'idle' | 'success' | 'unchanged' | 'conflicts' | 'failed' | 'cancelled'
   error: string
-  conflicts: SetSyncConflict[]
+  conflicts: SetSyncConflictPreview[]
   conflictToken: string | null
   lastSuccessAt: number
 }

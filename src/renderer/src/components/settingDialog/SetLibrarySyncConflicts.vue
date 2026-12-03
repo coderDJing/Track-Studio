@@ -1,0 +1,179 @@
+<script setup lang="ts">
+import { computed, ref, useTemplateRef, watch } from 'vue'
+import type { SetSyncConflictPreview, SetSyncConflictValue } from '@shared/setLibrarySync'
+import { t } from '@renderer/utils/translate'
+import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownloadUi'
+
+const props = defineProps<{ conflicts: SetSyncConflictPreview[]; token: string }>()
+const pageSize = 8
+const page = ref(1)
+const list = useTemplateRef<HTMLOListElement>('list')
+const pageCount = computed(() => Math.max(1, Math.ceil(props.conflicts.length / pageSize)))
+const start = computed(() => (page.value - 1) * pageSize)
+const rows = computed(() => props.conflicts.slice(start.value, start.value + pageSize))
+const sides = ['local', 'cloud'] as const
+
+watch(
+  () => props.token,
+  () => {
+    page.value = 1
+    if (list.value) list.value.scrollTop = 0
+  }
+)
+function navigate(next: number) {
+  page.value = next
+  if (list.value) list.value.scrollTop = 0
+}
+function display(value: SetSyncConflictValue): string {
+  if (value.kind === 'text') return value.text
+  if (value.kind === 'number') return String(value.value)
+  if (value.kind === 'date') {
+    const date = new Date(value.value)
+    return Number.isFinite(date.getTime())
+      ? date.toLocaleString(document.documentElement.lang)
+      : '—'
+  }
+  if (value.kind === 'asset') return formatAnalysisRuntimeBytes(value.size)
+  return t(`cloudSync.setLibrary.conflictValues.${value.kind}`)
+}
+</script>
+
+<template>
+  <section class="conflicts" :aria-label="t('cloudSync.setLibrary.conflicts')">
+    <ol ref="list" class="conflict-list" role="list" :start="start + 1" tabindex="0">
+      <li v-for="conflict in rows" :key="`${conflict.id}-${conflict.field}`" class="conflict">
+        <div class="conflict-heading">
+          <strong>{{ conflict.name }}</strong>
+          <span>{{ t(`cloudSync.setLibrary.fields.${conflict.field}`) }}</span>
+        </div>
+        <dl class="comparison">
+          <div v-for="side in sides" :key="side">
+            <dt>{{ t(`cloudSync.setLibrary.conflictValues.${side}`) }}</dt>
+            <dd :class="{ removed: conflict[side].value.kind === 'removed' }">
+              {{ display(conflict[side].value) }}
+              <code v-if="conflict[side].value.kind === 'asset'">
+                {{ conflict[side].value.fingerprint }}
+              </code>
+            </dd>
+            <dd v-if="conflict[side].location" class="location">{{ conflict[side].location }}</dd>
+          </div>
+        </dl>
+      </li>
+    </ol>
+    <div v-if="pageCount > 1" class="page-controls">
+      <button type="button" :disabled="page === 1" @click="navigate(page - 1)">
+        {{ t('cloudSync.setLibrary.previousConflicts') }}
+      </button>
+      <span aria-live="polite">
+        {{
+          t('cloudSync.setLibrary.conflictRange', {
+            start: start + 1,
+            end: start + rows.length,
+            total: conflicts.length
+          })
+        }}
+      </span>
+      <button type="button" :disabled="page === pageCount" @click="navigate(page + 1)">
+        {{ t('cloudSync.setLibrary.nextConflicts') }}
+      </button>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.conflicts {
+  min-width: 0;
+  container-type: inline-size;
+}
+.conflict-list {
+  max-height: min(37vh, 300px);
+  overflow: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.conflict {
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.conflict + .conflict {
+  border-top: 1px solid var(--border);
+}
+.conflict-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-bottom: 6px;
+}
+.conflict-heading span,
+dt,
+.location,
+code,
+.page-controls span {
+  color: var(--text-secondary);
+}
+.comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.comparison > div {
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--bg-elev);
+}
+dt {
+  margin-bottom: 2px;
+  font-size: 11px;
+}
+dd {
+  margin: 0;
+}
+dd.removed {
+  color: var(--danger-text);
+}
+dd.location {
+  margin-top: 2px;
+}
+.page-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.page-controls button {
+  font: inherit;
+  padding: 4px 8px;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.page-controls button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.page-controls button:hover:enabled {
+  border-color: var(--accent);
+}
+.conflict-list:focus-visible,
+.page-controls button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@container (max-width: 300px) {
+  .comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

@@ -23,6 +23,7 @@ import { isSetLibrarySyncEnabled, readSetSyncBase } from './state'
 import { applySetSnapshot } from './apply'
 import { parseSetSnapshot } from './validation'
 import { recoverSetTreeTransaction } from './treeTransaction'
+import { previewSetConflicts } from './conflictPreview'
 
 let controller: AbortController | null = null
 let cancelQueued: (() => void) | null = null
@@ -45,19 +46,26 @@ const idle = (): SetSyncStatus => ({
 let status = idle()
 let statusLibrary = ''
 let statusUserKey = ''
+const publicStatus = (): SetSyncStatus =>
+  status.running && status.conflictToken
+    ? { ...status, conflicts: [], conflictToken: null }
+    : status
+
 export function getSetLibrarySyncStatus(): SetSyncStatus {
   const key = setSyncUserKey()
-  if (!flight && (statusLibrary !== store.databaseDir || statusUserKey !== key)) {
+  if (statusLibrary !== store.databaseDir || statusUserKey !== key) {
+    if (flight) return idle()
     status = idle()
     statusLibrary = store.databaseDir
     statusUserKey = key
   }
-  return status
+  return publicStatus()
 }
 const update = (patch: Partial<SetSyncStatus>) => {
   status = { ...status, ...patch }
+  if (statusLibrary !== store.databaseDir || statusUserKey !== setSyncUserKey()) return
   const win = mainWindow.instance
-  if (win && !win.isDestroyed()) win.webContents.send('setLibrarySync/status', status)
+  if (win && !win.isDestroyed()) win.webContents.send('setLibrarySync/status', publicStatus())
 }
 export function cancelSetLibrarySync(): void {
   controller?.abort()
@@ -83,17 +91,22 @@ export function enqueueSetLibrarySync(
   automatic = false
 ): Promise<SetSyncStatus> {
   if (flight) return flight
-  if (
-    !isSetLibrarySyncEnabled() ||
-    !setSyncUserKey() ||
-    suspended ||
-    isLibraryMergeMutationLocked()
-  )
-    return Promise.resolve(getSetLibrarySyncStatus())
-  if (automatic && getSetLibrarySyncStatus().result === 'conflicts') return Promise.resolve(status)
+  const current = getSetLibrarySyncStatus()
+  if (!isSetLibrarySyncEnabled()) return Promise.resolve(current)
+  if (automatic && current.conflictToken) return Promise.resolve(current)
+  const blocked = !setSyncUserKey()
+    ? 'SET_SYNC_USER_KEY_REQUIRED'
+    : suspended
+      ? 'SET_SYNC_SUSPENDED'
+      : isLibraryMergeMutationLocked()
+        ? 'SET_SYNC_BUSY_LIBRARY'
+        : ''
+  if (blocked) {
+    if (!automatic) update({ result: 'failed', error: blocked })
+    return Promise.resolve(status)
+  }
   const library = store.databaseDir
   const key = setSyncUserKey()
-  getSetLibrarySyncStatus()
   controller = new AbortController()
   const signal = controller.signal
   const cancelled = new Promise<SetSyncStatus>((resolve) => {
@@ -150,7 +163,7 @@ export function enqueueSetLibrarySync(
           if (decision?.conflictToken !== conflictToken) {
             update({
               result: 'conflicts',
-              conflicts: merged.conflicts,
+              conflicts: previewSetConflicts(merged.conflicts, base, scan.snapshot, cloud),
               conflictToken,
               error: decision ? 'SET_SYNC_CONFLICTS_CHANGED' : ''
             })
@@ -213,6 +226,8 @@ export function enqueueSetLibrarySync(
         )
         update({
           result: upload || localChange ? 'success' : 'unchanged',
+          conflicts: [],
+          conflictToken: null,
           lastSuccessAt: Date.now()
         })
         return status
@@ -243,8 +258,6 @@ export function enqueueSetLibrarySync(
     phase: 'queued',
     result: 'idle',
     error: '',
-    conflicts: [],
-    conflictToken: null,
     done: 0,
     total: 0
   })

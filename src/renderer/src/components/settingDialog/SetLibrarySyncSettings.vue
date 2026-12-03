@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import singleCheckbox from '../singleCheckbox.vue'
 import confirm from '../confirmDialog'
+import SetLibrarySyncConflicts from './SetLibrarySyncConflicts.vue'
 import { t } from '@renderer/utils/translate'
 import type { SetSyncResolution, SetSyncStatus } from '@shared/setLibrarySync'
 
@@ -9,6 +10,9 @@ const enabled = ref(false)
 const busy = ref(false)
 const cancelling = ref(false)
 const status = ref<SetSyncStatus | null>(null)
+const conflictToken = computed(() =>
+  enabled.value && !status.value?.running ? status.value?.conflictToken : null
+)
 const error = ref('')
 const refreshError = ref('')
 const errorMessage = computed(() => {
@@ -25,6 +29,7 @@ const errorMessage = computed(() => {
     'CONTEXT_CHANGED',
     'CLOUD_HISTORY_CHANGED',
     'CONFLICTS_CHANGED',
+    'SUSPENDED',
     'RECOVERY'
   ]
   const name =
@@ -43,6 +48,7 @@ const applyStatus = (next: SetSyncStatus) => {
 }
 const onStatus = (_event: unknown, next: SetSyncStatus) => {
   statusRevision += 1
+  error.value = ''
   applyStatus(next)
 }
 async function refresh() {
@@ -85,10 +91,11 @@ async function changeEnabled(value: boolean) {
   }
 }
 async function sync(resolution?: SetSyncResolution) {
-  if (busy.value || status.value?.running) return
-  const conflictToken = status.value?.conflictToken
-  if (resolution && !conflictToken) return
-  const decision = resolution && conflictToken ? { resolution, conflictToken } : undefined
+  if (!enabled.value || busy.value || status.value?.running) return
+  const reviewedToken = conflictToken.value
+  if (resolution && !reviewedToken) return
+  const decision =
+    resolution && reviewedToken ? { resolution, conflictToken: reviewedToken } : undefined
   busy.value = true
   error.value = ''
   try {
@@ -101,10 +108,10 @@ async function sync(resolution?: SetSyncResolution) {
         ),
         title: t('cloudSync.setLibrary.conflicts'),
         content: [t(`cloudSync.setLibrary.confirm${resolution === 'local' ? 'Local' : 'Cloud'}`)],
-        confirmShow: true
+        confirmOnEnter: false
       })
       if (choice !== 'confirm' || !mounted) return
-      if (status.value?.conflictToken !== conflictToken) {
+      if (conflictToken.value !== reviewedToken) {
         error.value = 'SET_SYNC_CONFLICTS_CHANGED'
         return
       }
@@ -183,24 +190,15 @@ async function cancel() {
       <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
       <div class="actions">
         <button :disabled="!enabled || busy || status?.running" @click="sync()">
-          {{ t('cloudSync.startSync') }}
+          {{ t(conflictToken ? 'cloudSync.setLibrary.recheckConflicts' : 'cloudSync.startSync') }}
         </button>
         <button v-if="status?.running" :disabled="cancelling" @click="cancel">
           {{ t('common.cancel') }}
         </button>
       </div>
-      <template v-if="status?.result === 'conflicts'">
+      <template v-if="conflictToken && status">
         <p>{{ t('cloudSync.setLibrary.conflictHint') }}</p>
-        <div class="conflict-list">
-          <div
-            v-for="(conflict, index) in status.conflicts"
-            :key="`${conflict.id}-${conflict.field}-${index}`"
-            class="conflict"
-          >
-            <span>{{ conflict.name }}</span>
-            <span>{{ t(`cloudSync.setLibrary.fields.${conflict.field}`) }}</span>
-          </div>
-        </div>
+        <SetLibrarySyncConflicts :conflicts="status.conflicts" :token="conflictToken" />
         <div class="actions">
           <button :disabled="busy || !enabled" @click="sync('local')">
             {{ t('cloudSync.setLibrary.keepLocal') }}
@@ -277,18 +275,5 @@ button:hover:enabled {
 button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-.conflict-list {
-  max-height: 180px;
-  overflow: auto;
-}
-.conflict {
-  padding: 5px 8px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-  overflow-wrap: anywhere;
 }
 </style>

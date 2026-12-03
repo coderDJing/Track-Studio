@@ -670,7 +670,7 @@ const {
   consumePendingCuratedLibraryJoin
 } = useCuratedLibrarySyncEvents()
 
-useSetLibrarySyncEvents()
+useSetLibrarySyncEvents(activeDialog)
 
 const handleMainWindowBlur = async () => {
   runtime.activeMenuUUID = ''
