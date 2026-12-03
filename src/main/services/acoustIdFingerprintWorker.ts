@@ -4,6 +4,7 @@ import { log } from '../log'
 
 export type FingerprintResult = { fingerprint: string; duration: number; error?: string }
 type PendingRequest = {
+  signal?: AbortSignal
   resolve: (result: FingerprintResult) => void
   reject: (error: Error) => void
 }
@@ -75,21 +76,51 @@ const acquire = () => {
 /** 同一 worker 串行执行原生解码；主进程只接收小型指纹字符串。 */
 export const generateFingerprintOffMainThread = (
   filePath: string,
-  maxLengthSeconds: number
+  maxLengthSeconds: number,
+  signal?: AbortSignal
 ): Promise<FingerprintResult> =>
   new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
     const current = acquire()
     const requestId = ++sequence
-    current.pending.set(requestId, { resolve, reject })
+    const abort = () => {
+      current.pending.delete(requestId)
+      request.reject(new Error('ACOUSTID_ABORTED'))
+      if (current.pending.size === 0) retire(current)
+    }
+    const finish = () => signal?.removeEventListener('abort', abort)
+    const request: PendingRequest = {
+      signal,
+      resolve: (result) => {
+        finish()
+        resolve(result)
+      },
+      reject: (error) => {
+        finish()
+        reject(error)
+      }
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    current.pending.set(requestId, request)
     try {
       current.worker.postMessage({ requestId, filePath, maxLengthSeconds })
     } catch (error) {
       current.pending.delete(requestId)
-      reject(error instanceof Error ? error : new Error(String(error)))
+      request.reject(error instanceof Error ? error : new Error(String(error)))
       release(current)
     }
   })
 
 export const cancelFingerprintRequests = () => {
-  if (state) retire(state, new Error('ACOUSTID_ABORTED'))
+  if (!state) return
+  if (state.pending.size === 0) {
+    retire(state)
+    return
+  }
+  for (const [id, item] of state.pending) {
+    if (item.signal) continue
+    state.pending.delete(id)
+    item.reject(new Error('ACOUSTID_ABORTED'))
+  }
+  if (state.pending.size === 0) retire(state)
 }

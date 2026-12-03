@@ -3,8 +3,8 @@
  *
  * 背景：外部音乐数据 API 都有速率限制，必须串行 + 最小间隔，否则批量调用必撞 429/503。
  * 各渠道官方政策（已查证，2026-06）：
- *  - AcoustID：官方明文 ≤ 3 req/s（acoustId.ts 已自带 400ms 队列，未使用本工具）。
- *  - MusicBrainz：官方明文平均 1 req/s per IP，超限 503（musicBrainz.ts 已自带 1100ms 队列）。
+ *  - AcoustID：官方明文 ≤ 3 req/s（本工具按 400ms 排队）。
+ *  - MusicBrainz：官方明文平均 1 req/s per IP，超限 503（本工具按 1100ms 排队）。
  *  - ListenBrainz labs（similar-recordings）：官方无公开数字、实测不返回任何 X-RateLimit-* 头，
  *    只能用固定保守间隔 + 对 429/503 退避。
  *  - Last.fm：官方无具体数字（"several calls per second" 会被封），错误码 29 = Rate Limit。
@@ -13,7 +13,10 @@
  * 额外内置了对限流错误的指数退避，供 ListenBrainz / Last.fm 复用。
  */
 
+import { setTimeout as delay } from 'node:timers/promises'
+
 interface QueueItem<T> {
+  signal?: AbortSignal
   fn: () => Promise<T>
   resolve: (value: T | PromiseLike<T>) => void
   reject: (reason?: unknown) => void
@@ -32,11 +35,6 @@ interface RateLimitedQueueOptions {
    */
   isRateLimitError?: (error: unknown) => boolean
 }
-
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms)
-  })
 
 const getErrorMessage = (error: unknown): string => {
   if (error instanceof Error) return error.message
@@ -60,12 +58,8 @@ const defaultIsRateLimitError = (error: unknown): boolean => {
 }
 
 interface RateLimitedQueue {
-  /** 将一个异步任务排入队列，按最小间隔串行执行；限流错误自动退避重试。 */
-  schedule<T>(fn: () => Promise<T>): Promise<T>
-  /** 清空尚未开始执行的排队任务（已在执行中的不受影响）。返回被丢弃的任务数。 */
-  clear(): number
-  /** 当前排队中（尚未开始）的任务数。 */
-  size(): number
+  schedule<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T>
+  clearUnscoped(): void
 }
 
 export function createRateLimitedQueue(options: RateLimitedQueueOptions): RateLimitedQueue {
@@ -77,18 +71,19 @@ export function createRateLimitedQueue(options: RateLimitedQueueOptions): RateLi
   const queue: QueueItem<unknown>[] = []
   let processing = false
 
-  const runWithRetry = async <T>(fn: () => Promise<T>): Promise<T> => {
+  const runWithRetry = async (item: QueueItem<unknown>): Promise<unknown> => {
     let lastError: unknown = null
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      item.signal?.throwIfAborted()
       try {
-        return await fn()
+        return await item.fn()
       } catch (error) {
         lastError = error
         const canRetry = attempt < maxRetries && isRateLimitError(error)
         if (!canRetry) throw error
         // 指数退避：base * 2^(attempt-1) + 一个最小间隔，给上游喘息时间
         const backoff = retryBaseMs * Math.pow(2, attempt - 1) + minInterval
-        await sleep(backoff)
+        await delay(backoff, undefined, { signal: item.signal })
       }
     }
     throw lastError instanceof Error ? lastError : new Error(getErrorMessage(lastError))
@@ -99,7 +94,7 @@ export function createRateLimitedQueue(options: RateLimitedQueueOptions): RateLi
     const item = queue.shift()
     if (!item) return
     processing = true
-    runWithRetry(item.fn)
+    runWithRetry(item)
       .then((res) => item.resolve(res))
       .catch((err) => item.reject(err))
       .finally(() => {
@@ -112,26 +107,38 @@ export function createRateLimitedQueue(options: RateLimitedQueueOptions): RateLi
   }
 
   return {
-    schedule<T>(fn: () => Promise<T>): Promise<T> {
+    schedule<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
       return new Promise<T>((resolve, reject) => {
-        queue.push({
-          fn: fn as () => Promise<unknown>,
-          resolve: resolve as (value: unknown) => void,
-          reject
-        })
+        signal?.throwIfAborted()
+        const abort = () => {
+          const index = queue.indexOf(item)
+          if (index >= 0) queue.splice(index, 1)
+          item.reject(signal?.reason)
+        }
+        const finish = () => signal?.removeEventListener('abort', abort)
+        const item: QueueItem<unknown> = {
+          signal,
+          fn,
+          resolve: (value) => {
+            finish()
+            resolve(value as T)
+          },
+          reject: (reason) => {
+            finish()
+            reject(reason)
+          }
+        }
+        signal?.addEventListener('abort', abort, { once: true })
+        queue.push(item)
         processQueue()
       })
     },
-    clear(): number {
-      const droppedItems = queue.splice(0)
-      const dropped = droppedItems.length
-      for (const item of droppedItems) {
+    clearUnscoped() {
+      for (let index = queue.length - 1; index >= 0; index--) {
+        if (queue[index].signal) continue
+        const [item] = queue.splice(index, 1)
         item.reject(new Error('RATE_LIMITED_QUEUE_CLEARED'))
       }
-      return dropped
-    },
-    size(): number {
-      return queue.length
     }
   }
 }

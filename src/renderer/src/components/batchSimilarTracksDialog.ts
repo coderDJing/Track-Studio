@@ -1,7 +1,11 @@
 import { createVNode, render } from 'vue'
 import BatchSimilarTracksDialog from './batchSimilarTracksDialog.vue'
 import { attachAppContext } from '@renderer/utils/appContext'
-import { mapSimilarTracksError, runSimilarTracksBatch } from '@renderer/utils/similarTracksBatch'
+import {
+  mapSimilarTracksError,
+  runSimilarTracksBatch,
+  uniqueSimilarTrackSeeds
+} from '@renderer/utils/similarTracksBatch'
 import type { ISongInfo } from 'src/types/globals'
 import type { ISimilarTracksBatchResult } from 'src/types/globals'
 
@@ -9,12 +13,13 @@ import type { ISimilarTracksBatchResult } from 'src/types/globals'
  * 打开统一的「相似歌曲」对话框。
  * 单首与多首入口都走这里。初始查询只走底部进度条，完成后再弹结果框。
  */
-const openBatchSimilarTracksDialog = async (seeds: ISongInfo[]) => {
+const openBatchSimilarTracksDialog = async (selection: ISongInfo[]) => {
+  const seeds = uniqueSimilarTrackSeeds(selection)
   let initialResult: ISimilarTracksBatchResult | null = null
   let initialErrorText = ''
   try {
     initialResult = await runSimilarTracksBatch(seeds)
-    if (initialResult.canceled) return
+    if (initialResult.canceled && !initialResult.processed) return
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error || '')
     initialErrorText = mapSimilarTracksError(message)

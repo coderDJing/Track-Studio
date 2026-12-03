@@ -1,3 +1,4 @@
+import { createRateLimitedQueue } from './rateLimitedQueue'
 import path = require('path')
 import fs = require('fs-extra')
 import { app } from 'electron'
@@ -71,39 +72,8 @@ const appReady = app.isReady() ? Promise.resolve() : app.whenReady()
 const cacheDirMap = new Map<'search' | 'detail', string>()
 const memoryCache = new Map<string, { expiresAt: number; data: unknown }>()
 
-interface QueueItem<T> {
-  fn: () => Promise<T>
-  resolve: (value: T | PromiseLike<T>) => void
-  reject: (reason?: unknown) => void
-}
-
-const requestQueue: QueueItem<unknown>[] = []
-let queueProcessing = false
+const requestQueue = createRateLimitedQueue({ minInterval: MIN_INTERVAL_MS, maxRetries: 1 })
 let currentAbortController: AbortController | null = null
-
-function scheduleRequest<T>(fn: () => Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    requestQueue.push({ fn, resolve, reject })
-    processQueue()
-  })
-}
-
-function processQueue() {
-  if (queueProcessing) return
-  const item = requestQueue.shift()
-  if (!item) return
-  queueProcessing = true
-  item
-    .fn()
-    .then((res) => item.resolve(res))
-    .catch((err) => item.reject(err))
-    .finally(() => {
-      setTimeout(() => {
-        queueProcessing = false
-        processQueue()
-      }, MIN_INTERVAL_MS)
-    })
-}
 
 function getErrorCode(err: unknown) {
   const error = getJsonObject(err) as ErrorLike | undefined
@@ -241,13 +211,14 @@ function mergeHeaders(extra?: UndiciHeadersInit): UndiciHeadersInit {
 async function requestJson<T>(
   url: string,
   headers?: UndiciHeadersInit,
-  timeoutMs?: number
+  timeoutMs?: number,
+  signal?: AbortSignal
 ): Promise<T> {
   await ensureProxyInitialized()
   const attempt = () =>
-    scheduleRequest(async () => {
+    requestQueue.schedule(async () => {
       const controller = new AbortController()
-      currentAbortController = controller
+      if (!signal) currentAbortController = controller
       let abortedByTimeout = false
       const timer = setTimeout(() => {
         abortedByTimeout = true
@@ -259,7 +230,7 @@ async function requestJson<T>(
             Accept: 'application/json',
             ...headers
           }),
-          signal: controller.signal
+          signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
         }
         if (proxyDispatcher) init.dispatcher = proxyDispatcher
         const res = await undiciFetch(url, init)
@@ -286,7 +257,7 @@ async function requestJson<T>(
           currentAbortController = null
         }
       }
-    })
+    }, signal)
   return withRetry(attempt)
 }
 
@@ -300,7 +271,7 @@ async function requestBuffer(
 } | null> {
   await ensureProxyInitialized()
   const attempt = () =>
-    scheduleRequest(async () => {
+    requestQueue.schedule(async () => {
       const controller = new AbortController()
       currentAbortController = controller
       let abortedByTimeout = false
@@ -483,8 +454,10 @@ function transformRecording(
 }
 
 export async function searchMusicBrainz(
-  payload: IMusicBrainzSearchPayload
+  payload: IMusicBrainzSearchPayload,
+  signal?: AbortSignal
 ): Promise<IMusicBrainzMatch[]> {
+  signal?.throwIfAborted()
   const normalized = normalizeSearchPayload(payload)
   if (!normalized.title && !normalized.artist && !normalized.album && !normalized.durationSeconds) {
     throw new Error('MUSICBRAINZ_EMPTY_QUERY')
@@ -500,7 +473,7 @@ export async function searchMusicBrainz(
   const cached = await readCache<IMusicBrainzMatch[]>('search', cacheKey)
   if (cached) return cached
   const url = `${MUSICBRAINZ_BASE}/recording?fmt=json&limit=5&inc=releases+artists+isrcs&query=${encodeURIComponent(query)}`
-  const response = await requestJson<{ recordings?: unknown[] }>(url)
+  const response = await requestJson<{ recordings?: unknown[] }>(url, undefined, undefined, signal)
   const recordings = getJsonObjectArray(response?.recordings)
   const matches = recordings
     .map((rec) => transformRecording(rec, normalized))
@@ -729,7 +702,7 @@ export async function fetchMusicBrainzSuggestion(
 }
 
 export function cancelMusicBrainzRequests() {
-  requestQueue.length = 0
+  requestQueue.clearUnscoped()
   if (currentAbortController) {
     try {
       currentAbortController.abort()

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import hotkeys from 'hotkeys-js'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import confirm from '@renderer/components/confirmDialog'
 import {
@@ -13,6 +13,12 @@ import {
   type MusicSearchProvider
 } from '@renderer/utils/musicSearch'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import {
+  excludeSimilarTrackSeeds,
+  mergeSimilarTrackMatches,
+  normalizeSimilarTrackText as normalizeText,
+  similarTrackBlockKeys as blockKeysOfTrack
+} from '@shared/similarTrackIdentity'
 import { seedKeyOfSimilarSong } from '@renderer/utils/similarTracksBatch'
 import type {
   ISimilarTrackItem,
@@ -34,46 +40,22 @@ const props = defineProps<{
 }>()
 const emits = defineEmits(['close', 'retry'])
 
-const scope = `similar_batch_dialog_${Math.random().toString(36).slice(2)}`
+const shell = useTemplateRef<HTMLElement>('shell')
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => closeDialog())
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
-const errorText = ref(props.initialErrorText || '')
+const errorText = props.initialErrorText || ''
 const activeFilter = ref<FilterKey>('all')
 const failedCoverKeys = ref(new Set<string>())
 const blockedRecommendationKeys = ref(new Set<string>())
 const blockingTrackKeys = ref(new Set<string>())
-const batchResult = ref<ISimilarTracksBatchResult | null>(props.initialResult || null)
+const batchResult = props.initialResult ?? null
 
-// 汇总统计
-const pool = ref<ISimilarTracksPoolItem[]>([])
-const seedTotal = ref(props.seeds.length)
-const seedProcessed = ref(0)
-const seedEmptyCount = ref(0)
-const wasCanceled = ref(false)
-
-// ---- 文本归一化（与后端 normalizeKey 对齐：NFKC + 去空白 + 小写）----
-const normalizeText = (value?: string | null): string =>
-  String(value || '')
-    .normalize('NFKC')
-    .trim()
-    .replace(/\s+/g, ' ')
-const normalizeKey = (value?: string | null): string => normalizeText(value).toLocaleLowerCase()
-
-// 推荐项去重键：优先 MBID，否则 artist|title 文本
-const textKeyOfTrack = (track: Pick<ISimilarTrackItem, 'artist' | 'title'>): string =>
-  `text:${normalizeKey(track.artist)}:${normalizeKey(track.title)}`
-
-const blockKeysOfTrack = (
-  track: Pick<ISimilarTrackItem, 'artist' | 'title' | 'recordingMbid'>
-): string[] => {
-  const keys: string[] = []
-  const recordingMbid = normalizeKey(track.recordingMbid)
-  if (recordingMbid) keys.push(`mbid:${recordingMbid}`)
-  const artist = normalizeKey(track.artist)
-  const title = normalizeKey(track.title)
-  if (artist && title) keys.push(`text:${artist}:${title}`)
-  return Array.from(new Set(keys))
-}
+const blockListError = ref('')
+const seedTotal = computed(() => batchResult?.total ?? props.seeds.length)
+const seedProcessed = computed(() => batchResult?.processed ?? 0)
+const seedEmptyCount = computed(() => batchResult?.emptyCount ?? 0)
+const wasCanceled = computed(() => batchResult?.canceled ?? false)
 
 const isTrackBlocked = (track: ISimilarTrackItem): boolean =>
   blockKeysOfTrack(track).some((key) => blockedRecommendationKeys.value.has(key))
@@ -89,60 +71,30 @@ const sourceLabel = (source: ISimilarTrackSource) =>
 const sourceClass = (source: ISimilarTrackSource) =>
   source === 'listenbrainz' ? 'source-listenbrainz' : 'source-lastfm'
 
-/**
- * 把后端按种子返回的结果，合并去重成一个推荐池：
- *  - 同一首被多个种子推荐则合并，记录 recommendedBy 计数与来源
- *  - 排序：被推荐次数↓ → 综合分↓ → 标题序
- */
-const buildPool = (result: ISimilarTracksBatchResult): void => {
-  const map = new Map<string, ISimilarTracksPoolItem>()
-
-  for (const seedResult of result.perSeed || []) {
-    const seedKey = seedResult.seedKey
-    for (const track of seedResult.tracks || []) {
-      // 池内去重键：优先 MBID
-      const textKey = textKeyOfTrack(track)
-      const poolKey = track.recordingMbid ? `mbid:${normalizeKey(track.recordingMbid)}` : textKey
-      const existing = map.get(poolKey)
-      if (!existing) {
-        map.set(poolKey, {
-          ...track,
-          sources: [...track.sources],
-          recommendedBy: 1,
-          recommendedBySeeds: [seedKey]
-        })
-      } else if (!existing.recommendedBySeeds.includes(seedKey)) {
-        existing.recommendedBy += 1
-        existing.recommendedBySeeds.push(seedKey)
-        // 合并来源/封面/分数等信息，保留更高综合分
-        for (const source of track.sources) {
-          if (!existing.sources.includes(source)) existing.sources.push(source)
-        }
-        existing.coverUrl = existing.coverUrl || track.coverUrl
-        existing.album = existing.album || track.album
-        existing.recordingMbid = existing.recordingMbid || track.recordingMbid
-        existing.sourceUrls = { ...(existing.sourceUrls || {}), ...(track.sourceUrls || {}) }
-        if (track.score > existing.score) existing.score = track.score
-      }
-    }
-  }
-
-  const merged = [...map.values()].sort((a, b) => {
-    if (b.recommendedBy !== a.recommendedBy) return b.recommendedBy - a.recommendedBy
-    if (b.score !== a.score) return b.score - a.score
-    return a.title.localeCompare(b.title)
-  })
-
-  pool.value = merged
-  seedProcessed.value = result.processed
-  seedTotal.value = result.total
-  seedEmptyCount.value = result.emptyCount
-  wasCanceled.value = result.canceled
-}
-
-if (props.initialResult) {
-  buildPool(props.initialResult)
-}
+const pool = computed<ISimilarTracksPoolItem[]>(() => {
+  const rows = batchResult?.perSeed ?? []
+  const resolved = new Set(rows.filter((row) => row.seed).map((row) => row.seedKey))
+  const eligible = excludeSimilarTrackSeeds([
+    ...rows.flatMap((row) => (row.seed ? [row.seed] : [])),
+    ...props.seeds
+      .filter((song, index) => !resolved.has(seedKeyOfSimilarSong(song, index)))
+      .map((song) => ({ title: song.title || song.fileName, artist: song.artist || '' }))
+  ])
+  return mergeSimilarTrackMatches(
+    rows.flatMap((row) =>
+      row.tracks.filter(eligible).map((track) => ({ track, seedKey: row.seedKey }))
+    )
+  )
+    .map(({ track, seedKeys }) => ({
+      ...track,
+      recommendedBy: seedKeys.length,
+      recommendedBySeeds: seedKeys
+    }))
+    .sort(
+      (a, b) =>
+        b.recommendedBy - a.recommendedBy || b.score - a.score || a.title.localeCompare(b.title)
+    )
+})
 
 const visiblePool = computed(() => pool.value.filter((item) => !isTrackBlocked(item)))
 
@@ -160,6 +112,29 @@ const filteredTracks = computed(() => {
     )
   }
   return tracks
+})
+
+const page = ref(1)
+const pageSize = 24
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredTracks.value.length / pageSize)))
+const pageTracks = computed(() =>
+  filteredTracks.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+)
+let viewport: HTMLElement | undefined
+const bindViewport = (instance: OverlayScrollbars) => {
+  viewport = instance.elements().viewport
+  viewport.tabIndex = 0
+  viewport.setAttribute('role', 'region')
+  viewport.setAttribute('aria-label', t('similarTracks.title'))
+}
+
+const setPage = (next: number) => {
+  page.value = Math.min(pageCount.value, Math.max(1, next))
+  if (viewport?.isConnected) viewport.scrollTop = 0
+}
+watch(activeFilter, () => setPage(1))
+watch(pageCount, (count) => {
+  if (page.value > count) setPage(count)
 })
 
 const counts = computed<Record<FilterKey, number>>(() => {
@@ -204,7 +179,7 @@ const songDisplayName = (song?: ISongInfo | null): string => {
 
 const singleSeedText = computed(() => {
   const inputSong = props.seeds[0]
-  const resolvedSeed = batchResult.value?.perSeed?.[0]?.seed
+  const resolvedSeed = batchResult?.perSeed?.[0]?.seed
   if (resolvedSeed) {
     return [resolvedSeed.title, resolvedSeed.artist].filter(Boolean).join(' - ')
   }
@@ -228,7 +203,7 @@ const seedPanelLabel = computed(() =>
 
 const seedSourceText = computed(() => {
   if (!isSingleSeed.value) return ''
-  const source = batchResult.value?.perSeed?.[0]?.seed?.source
+  const source = batchResult?.perSeed?.[0]?.seed?.source
   if (source === 'acoustid') return t('similarTracks.seedFromAcoustId')
   if (source === 'tags') return t('similarTracks.seedFromTags')
   return ''
@@ -269,9 +244,18 @@ const providerDiagnosticText = (source: ISimilarTrackSource, status: string, cou
 }
 
 const diagnosticItems = computed(() => {
-  const result = batchResult.value
+  const result = batchResult
   if (!result) return []
   const items: Array<{ key: string; text: string; level: 'warn' | 'error' }> = []
+  const otherSeedErrors = result.perSeed.filter(
+    (item) => item.errorCode && item.errorCode !== 'SIMILAR_TRACKS_NO_SEED'
+  )
+  if (otherSeedErrors.length)
+    items.push({
+      key: 'seed-errors',
+      text: t('similarTracks.batchSeedErrors', { count: otherSeedErrors.length }),
+      level: 'error'
+    })
   const noSeedCount = result.perSeed.filter(
     (item) => item.errorCode === 'SIMILAR_TRACKS_NO_SEED'
   ).length
@@ -289,7 +273,7 @@ const diagnosticItems = computed(() => {
   for (const seedResult of result.perSeed) {
     for (const status of seedResult.providerStatus || []) {
       if (status.status === 'ok') continue
-      const key = `${status.source}:${status.status}:${status.message || ''}`
+      const key = `${status.source}:${status.status}`
       const existing = statusCounts.get(key)
       if (existing) {
         existing.count += 1
@@ -303,7 +287,7 @@ const diagnosticItems = computed(() => {
     const text = providerDiagnosticText(status.source, status.status, count)
     if (!text) continue
     items.push({
-      key: `${status.source}:${status.status}:${status.message || ''}`,
+      key: `${status.source}:${status.status}`,
       text,
       level: status.status === 'error' ? 'error' : 'warn'
     })
@@ -344,11 +328,12 @@ const loadBlockedRecommendationKeys = async () => {
     const keys = (await window.electron.ipcRenderer.invoke(
       'similarTracks:getBlockedRecommendationKeys'
     )) as string[]
-    blockedRecommendationKeys.value = new Set(
-      Array.isArray(keys) ? keys.filter((key) => typeof key === 'string' && key.length > 0) : []
-    )
-  } catch (error) {
-    console.error('[similar-tracks] load blocked recommendation keys failed', error)
+    blockedRecommendationKeys.value = new Set([
+      ...blockedRecommendationKeys.value,
+      ...keys.filter((key) => typeof key === 'string' && key.length > 0)
+    ])
+  } catch {
+    blockListError.value = t('similarTracks.blockListUnavailable')
   }
 }
 
@@ -361,6 +346,10 @@ const blockTrackRecommendation = async (track: ISimilarTrackItem) => {
   const actionKey = blockActionKey(track)
   if (blockingTrackKeys.value.has(actionKey)) return
 
+  const hadFocus =
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement.matches('.block-recommendation-button:focus')
+  blockListError.value = ''
   blockingTrackKeys.value = new Set(blockingTrackKeys.value).add(actionKey)
   try {
     const payload: ISimilarTrackBlockTarget = {
@@ -379,8 +368,13 @@ const blockTrackRecommendation = async (track: ISimilarTrackItem) => {
       if (typeof key === 'string' && key.length > 0) nextKeys.add(key)
     }
     blockedRecommendationKeys.value = nextKeys
-  } catch (error) {
-    console.error('[similar-tracks] block recommendation failed', error)
+    if (hadFocus) {
+      await nextTick()
+      const focusTarget = viewport?.isConnected ? viewport : shell.value
+      focusTarget?.focus({ preventScroll: true })
+    }
+  } catch {
+    blockListError.value = t('similarTracks.blockFailed')
   } finally {
     const nextBlockingKeys = new Set(blockingTrackKeys.value)
     nextBlockingKeys.delete(actionKey)
@@ -408,24 +402,23 @@ const retrySearch = () => {
   closeWithAnimation(() => emits('retry'))
 }
 
-onMounted(() => {
-  utils.setHotkeysScpoe(scope)
-  void loadBlockedRecommendationKeys()
-  hotkeys('esc', scope, () => {
-    closeDialog()
-    return false
-  })
-})
-
-onUnmounted(() => {
-  utils.delHotkeysScope(scope)
-})
+onMounted(() => void loadBlockedRecommendationKeys())
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ t('similarTracks.title') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">{{ t('similarTracks.title') }}</div>
 
       <div class="similar-body">
         <div class="seed-panel">
@@ -452,12 +445,13 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <div class="filter-tabs">
+        <div class="filter-tabs" :aria-label="t('similarTracks.resultFilters')" role="group">
           <button
             v-for="tab in filterTabs"
             :key="tab.key"
             class="filter-tab"
             :class="{ active: activeFilter === tab.key }"
+            :aria-pressed="activeFilter === tab.key"
             type="button"
             @click="activeFilter = tab.key"
           >
@@ -466,10 +460,13 @@ onUnmounted(() => {
           </button>
         </div>
 
+        <p v-if="blockListError" class="block-error" role="alert">{{ blockListError }}</p>
         <div class="result-panel">
-          <div v-if="errorText" class="placeholder error-text">{{ errorText }}</div>
+          <div v-if="errorText" class="placeholder error-text" role="alert">{{ errorText }}</div>
           <div v-else-if="!pool.length" class="placeholder">
-            {{ t('similarTracks.batchNoResults') }}
+            {{
+              t(wasCanceled ? 'similarTracks.noCompletedResults' : 'similarTracks.batchNoResults')
+            }}
           </div>
           <div v-else-if="!filteredTracks.length" class="placeholder">
             {{ t('similarTracks.noFilteredResults') }}
@@ -477,6 +474,7 @@ onUnmounted(() => {
           <OverlayScrollbarsComponent
             v-else
             class="result-scroll"
+            @os-initialized="bindViewport"
             element="div"
             :options="{
               scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
@@ -484,7 +482,7 @@ onUnmounted(() => {
             }"
           >
             <div class="result-list">
-              <div v-for="track in filteredTracks" :key="track.id" class="track-row">
+              <div v-for="track in pageTracks" :key="track.id" class="track-row">
                 <div class="cover-box">
                   <img
                     v-if="hasCover(track)"
@@ -492,6 +490,7 @@ onUnmounted(() => {
                     alt=""
                     draggable="false"
                     decoding="async"
+                    loading="lazy"
                     @error="markCoverFailed(track)"
                   />
                   <span v-else class="cover-fallback">{{ coverFallbackText(track) }}</span>
@@ -529,7 +528,7 @@ onUnmounted(() => {
                       tag="button"
                       class="block-recommendation-button"
                       type="button"
-                      :disabled="isBlockingTrack(track)"
+                      :aria-disabled="isBlockingTrack(track)"
                       :aria-label="t('similarTracks.blockRecommendation')"
                       :title="t('similarTracks.blockRecommendation')"
                       :show-delay="250"
@@ -573,10 +572,24 @@ onUnmounted(() => {
       </div>
 
       <div class="dialog-footer">
-        <div class="button" @click="retrySearch">{{ t('similarTracks.retry') }}</div>
-        <div class="button" @click="closeDialog">
-          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        <div v-if="pageCount > 1" class="pagination">
+          <button type="button" class="button" :disabled="page === 1" @click="setPage(page - 1)">
+            {{ t('similarTracks.previousPage') }}
+          </button>
+          <span role="status">{{ page }} / {{ pageCount }}</span>
+          <button
+            type="button"
+            class="button"
+            :disabled="page === pageCount"
+            @click="setPage(page + 1)"
+          >
+            {{ t('similarTracks.nextPage') }}
+          </button>
         </div>
+        <button type="button" class="button" @click="retrySearch">
+          {{ t('similarTracks.retry') }}
+        </button>
+        <button type="button" class="button" @click="closeDialog">{{ t('common.close') }}</button>
       </div>
     </div>
   </div>
@@ -595,6 +608,8 @@ onUnmounted(() => {
 .similar-body {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -657,9 +672,9 @@ onUnmounted(() => {
 }
 
 .rec-chip {
-  max-width: 260px;
+  max-width: min(260px, 100%);
   border-color: rgba(56, 189, 248, 0.5);
-  color: #0284c7;
+  color: var(--accent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -667,12 +682,12 @@ onUnmounted(() => {
 
 .source-listenbrainz {
   border-color: rgba(34, 197, 94, 0.45);
-  color: #15803d;
+  color: var(--success-text);
 }
 
 .source-lastfm {
   border-color: rgba(239, 68, 68, 0.42);
-  color: #dc2626;
+  color: var(--danger-text);
 }
 
 .source-status {
@@ -694,12 +709,12 @@ onUnmounted(() => {
 
   &.warn {
     border-color: rgba(245, 158, 11, 0.45);
-    color: #d97706;
+    color: var(--warning-text);
   }
 
   &.error {
     border-color: rgba(239, 68, 68, 0.42);
-    color: #dc2626;
+    color: var(--danger-text);
   }
 }
 
@@ -741,7 +756,7 @@ onUnmounted(() => {
 
 .result-panel {
   flex: 1;
-  min-height: 0;
+  min-height: 110px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background-color: var(--bg);
@@ -760,7 +775,7 @@ onUnmounted(() => {
 }
 
 .error-text {
-  color: #dc2626;
+  color: var(--danger-text);
 }
 
 .result-scroll {
@@ -838,7 +853,7 @@ onUnmounted(() => {
 
 .track-meta {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   color: var(--text-weak);
   font-size: 12px;
@@ -904,13 +919,13 @@ onUnmounted(() => {
   padding: 0;
   cursor: pointer;
 
-  &:hover:not(:disabled) {
+  &:hover:not([aria-disabled='true']) {
     border-color: rgba(239, 68, 68, 0.52);
     background-color: rgba(239, 68, 68, 0.08);
-    color: #dc2626;
+    color: var(--danger-text);
   }
 
-  &:disabled {
+  &[aria-disabled='true'] {
     cursor: default;
     opacity: 0.48;
   }
@@ -937,8 +952,8 @@ onUnmounted(() => {
   white-space: nowrap;
 
   &:hover {
-    background-color: var(--accent);
-    color: #ffffff;
+    background-color: var(--hover);
+    border-color: var(--accent);
   }
 
   &:disabled {
@@ -951,5 +966,60 @@ onUnmounted(() => {
 
 .dialog-footer {
   flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: auto;
+  color: var(--text-weak);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.block-error {
+  color: var(--danger-text);
+  margin: 0;
+}
+button:focus-visible,
+.result-scroll :deep([tabindex='0']:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@container (max-width: 560px) {
+  .track-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
+  }
+  .cover-box {
+    width: 38px;
+    height: 38px;
+  }
+  .track-side {
+    grid-column: 1 / -1;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .track-side-top,
+  .track-actions {
+    justify-content: flex-start;
+  }
+  .result-list {
+    padding: 6px;
+  }
+  .seed-panel {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .seed-main {
+    width: 100%;
+  }
+  .track-meta {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }
 </style>

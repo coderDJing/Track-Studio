@@ -68,6 +68,22 @@ describe('AcoustID fingerprint worker', () => {
     })
   })
 
+  it('只取消指定信号的任务，其他任务继续完成', async () => {
+    const first = new AbortController()
+    const second = new AbortController()
+    const cancelled = generateFingerprintOffMainThread('first-scoped', 120, first.signal)
+    const running = generateFingerprintOffMainThread('second-scoped', 120, second.signal)
+    const unscoped = generateFingerprintOffMainThread('legacy', 120)
+    const failures = Promise.all([
+      expect(cancelled).rejects.toThrow('ACOUSTID_ABORTED'),
+      expect(unscoped).rejects.toThrow('ACOUSTID_ABORTED')
+    ])
+    first.abort()
+    cancelFingerprintRequests()
+    await failures
+    await expect(running).resolves.toMatchObject({ fingerprint: 'second-scoped' })
+  })
+
   it('原生异常只拒绝对应请求，后续请求仍可完成', async () => {
     await expect(generateFingerprintOffMainThread('error', 120)).rejects.toThrow(
       'TEST_NATIVE_ERROR'

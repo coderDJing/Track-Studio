@@ -22,12 +22,11 @@ import {
   validateAcoustIdUserKeyValue,
   getAcoustIdKeyStatus
 } from '../services/acoustId'
+import { findSimilarTracksBatch, cancelSimilarTracksBatch } from '../services/similarTracks'
 import {
-  findSimilarTracksBatch,
-  cancelSimilarTracksBatch,
   getSimilarTrackBlockedRecommendationKeys,
   blockSimilarTrackRecommendation
-} from '../services/similarTracks'
+} from '../services/similarTrackBlockStore'
 import {
   IMusicBrainzSearchPayload,
   IMusicBrainzSuggestionParams,

@@ -12,6 +12,7 @@ import {
   generateFingerprintOffMainThread
 } from './acoustIdFingerprintWorker'
 import { createStageDiagnostics } from './stageDiagnostics'
+import { createRateLimitedQueue } from './rateLimitedQueue'
 
 const MAX_ANALYSIS_SECONDS = 120
 const LOOKUP_TIMEOUT = 12_000
@@ -159,33 +160,37 @@ async function writeFingerprintCache(key: string, entry: FingerprintCacheEntry):
   schedulePersist()
 }
 
-async function hashFileSha256(filePath: string): Promise<string> {
+async function hashFileSha256(filePath: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
-    const stream = fs.createReadStream(filePath)
+    const stream = fs.createReadStream(filePath, { signal })
     stream.on('data', (chunk) => hash.update(chunk))
     stream.on('error', (err) => reject(err))
     stream.on('end', () => resolve(hash.digest('hex')))
   })
 }
 
-async function buildCacheKey(filePath: string): Promise<{ key: string; size: number }> {
+async function buildCacheKey(
+  filePath: string,
+  signal?: AbortSignal
+): Promise<{ key: string; size: number }> {
   const stats = await fs.stat(filePath)
   if (!stats || !stats.isFile()) {
     throw new Error('ACOUSTID_FILE_NOT_FOUND')
   }
-  const hash = await hashFileSha256(filePath)
+  const hash = await hashFileSha256(filePath, signal)
   return { key: `${hash}:${stats.size}`, size: stats.size }
 }
 
 async function generateFingerprint(
   filePath: string,
-  maxLengthSeconds?: number
+  maxLengthSeconds?: number,
+  signal?: AbortSignal
 ): Promise<{ fingerprint: string; duration: number }> {
   const targetLength =
     maxLengthSeconds && maxLengthSeconds > 0 ? maxLengthSeconds : MAX_ANALYSIS_SECONDS
 
-  const result = await generateFingerprintOffMainThread(filePath, targetLength)
+  const result = await generateFingerprintOffMainThread(filePath, targetLength, signal)
 
   if (result.error || !result.fingerprint || result.duration <= 0) {
     throw new Error('ACOUSTID_NO_FINGERPRINT')
@@ -194,15 +199,7 @@ async function generateFingerprint(
   return { fingerprint: result.fingerprint, duration: result.duration }
 }
 
-interface QueueItem<T> {
-  fn: () => Promise<T>
-  resolve: (value: T | PromiseLike<T>) => void
-  reject: (reason?: unknown) => void
-}
-
-const requestQueue: QueueItem<unknown>[] = []
-let requestProcessing = false
-const MIN_LOOKUP_INTERVAL = 400
+const lookupQueue = createRateLimitedQueue({ minInterval: 400, maxRetries: 1 })
 let currentLookupAbort: AbortController | null = null
 
 function readBundledAcoustIdAppKey(): string {
@@ -248,33 +245,10 @@ function isInvalidUserKeyError(message?: string, code?: number | string) {
   return lower.includes('user') || lower.includes('api key')
 }
 
-function scheduleLookup<T>(fn: () => Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    requestQueue.push({ fn, resolve, reject })
-    processQueue()
-  })
-}
-
-function processQueue() {
-  if (requestProcessing) return
-  const item = requestQueue.shift()
-  if (!item) return
-  requestProcessing = true
-  item
-    .fn()
-    .then((res) => item.resolve(res))
-    .catch((err) => item.reject(err))
-    .finally(() => {
-      setTimeout(() => {
-        requestProcessing = false
-        processQueue()
-      }, MIN_LOOKUP_INTERVAL)
-    })
-}
-
 async function lookupAcoustId(
   fingerprint: string,
-  duration: number
+  duration: number,
+  signal?: AbortSignal
 ): Promise<AcoustIdLookupResponse> {
   await ensureProxyInitialized()
   const appKey = readBundledAcoustIdAppKey()
@@ -285,9 +259,9 @@ async function lookupAcoustId(
   if (!userKey) {
     throw new Error('ACOUSTID_USER_KEY_MISSING')
   }
-  return scheduleLookup(async () => {
+  return lookupQueue.schedule(async () => {
     const controller = new AbortController()
-    currentLookupAbort = controller
+    if (!signal) currentLookupAbort = controller
     let abortedByTimeout = false
     const timer = setTimeout(() => {
       abortedByTimeout = true
@@ -310,7 +284,7 @@ async function lookupAcoustId(
           'Acoustid-App-Key': appKey,
           'Acoustid-User-Key': userKey
         },
-        signal: controller.signal
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
       }
       if (proxyDispatcher) init.dispatcher = proxyDispatcher
       const res = await undiciFetch(LOOKUP_URL, init)
@@ -334,7 +308,7 @@ async function lookupAcoustId(
         currentLookupAbort = null
       }
     }
-  })
+  }, signal)
 }
 
 function joinArtists(artists?: AcoustIdRecording['artists']): string {
@@ -430,17 +404,19 @@ function transformMatches(
 }
 
 async function ensureFingerprint(
-  payload: IMusicBrainzAcoustIdPayload
+  payload: IMusicBrainzAcoustIdPayload,
+  signal?: AbortSignal
 ): Promise<{ cacheKey: string; entry: FingerprintCacheEntry }> {
+  signal?.throwIfAborted()
   const resolved = path.resolve(payload.filePath)
   const diagnostics = createStageDiagnostics('acoustid-audio-perf', {
     fileName: path.basename(resolved)
   })
-  const { key } = await diagnostics.measure('file-identity', () => buildCacheKey(resolved))
+  const { key } = await diagnostics.measure('file-identity', () => buildCacheKey(resolved, signal))
   let entry = await diagnostics.measure('cache-read', () => readFingerprintCache(key))
   if (!entry || !entry.fingerprint) {
     const result = await diagnostics.measure('fingerprint-worker', () =>
-      generateFingerprint(resolved, payload.maxLengthSeconds)
+      generateFingerprint(resolved, payload.maxLengthSeconds, signal)
     )
     entry = {
       fingerprint: result.fingerprint,
@@ -456,12 +432,13 @@ async function ensureFingerprint(
 
 async function fetchAcoustIdWithCache(
   cacheKey: string,
-  entry: FingerprintCacheEntry
+  entry: FingerprintCacheEntry,
+  signal?: AbortSignal
 ): Promise<AcoustIdLookupResponse> {
   if (entry.acoustIdResults) {
     return entry.acoustIdResults
   }
-  const response = await lookupAcoustId(entry.fingerprint, entry.duration)
+  const response = await lookupAcoustId(entry.fingerprint, entry.duration, signal)
   if (response?.status === 'ok') {
     entry.acoustIdResults = response
     entry.createdAt = Date.now()
@@ -471,13 +448,15 @@ async function fetchAcoustIdWithCache(
 }
 
 export async function matchTrackWithAcoustId(
-  payload: IMusicBrainzAcoustIdPayload
+  payload: IMusicBrainzAcoustIdPayload,
+  signal?: AbortSignal
 ): Promise<IMusicBrainzMatch[]> {
   if (!payload || !payload.filePath) {
     throw new Error('ACOUSTID_INVALID_PARAMS')
   }
-  const { cacheKey, entry } = await ensureFingerprint(payload)
-  const response = await fetchAcoustIdWithCache(cacheKey, entry)
+  const { cacheKey, entry } = await ensureFingerprint(payload, signal)
+  signal?.throwIfAborted()
+  const response = await fetchAcoustIdWithCache(cacheKey, entry, signal)
   if (response?.status === 'error') {
     const message = response?.error?.message || ''
     if (isInvalidClientError(message)) {
@@ -494,7 +473,7 @@ export async function matchTrackWithAcoustId(
 
 export function cancelAcoustIdRequests() {
   cancelFingerprintRequests()
-  requestQueue.length = 0
+  lookupQueue.clearUnscoped()
   if (currentLookupAbort) {
     try {
       currentLookupAbort.abort()
