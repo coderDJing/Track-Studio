@@ -119,7 +119,9 @@ describe('playlist list settings', () => {
       }
     }))
     const view = mount('a', 'single', rows)
-    expect(view.col('grooveScore')).toMatchObject({ show: true, filterType: 'number' })
+    expect(view.col('grooveScore')).toMatchObject({ show: false, filterType: 'number' })
+    view.columns.handleToggleColumnVisibility('grooveScore')
+    expect(view.col('grooveScore').show).toBe(true)
     view.columns.colMenuClick(view.col('grooveScore'))
     expect(view.state.songInfoArr.map((song) => song.filePath)).toEqual(
       rows.map((row) => row.filePath)

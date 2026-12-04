@@ -19,7 +19,7 @@ import {
 } from '@renderer/stores/runtime'
 import { onUnmounted, ref, computed, watch } from 'vue'
 import songPlayer from './modules/songPlayer/songPlayer.vue'
-import SongListTagPanel from '@renderer/components/SongListTagPanel.vue'
+import SongListSidePanel from '@renderer/components/SongListSidePanel.vue'
 import PlayerTagsDialog from '@renderer/components/PlayerTagsDialog.vue'
 import { tagDialog } from '@renderer/composables/playerTags'
 import dropIntoDialog from '../components/dropIntoDialog'
@@ -842,6 +842,7 @@ const drop = async (e: DragEvent) => {
           @mouseleave="handleMouseLeave"
         ></div>
         <div
+          class="songs-area-content"
           style="
             flex: 1;
             background-color: var(--bg);
@@ -929,7 +930,7 @@ const drop = async (e: DragEvent) => {
             ></div>
           </div>
         </div>
-        <SongListTagPanel v-if="!icloudOpen" />
+        <SongListSidePanel class="songs-area-side-panel" :icloud="icloudOpen" />
       </div>
       <div class="mainPlayerShell" :class="{ 'mainPlayerShell--visible': showMainSongPlayer }">
         <songPlayer />

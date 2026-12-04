@@ -1,5 +1,6 @@
 // Run: pnpm exec vitest run src/renderer/src/pages/modules/songsArea/composables/songColumnStorage.spec.ts
 import { describe, expect, it } from 'vitest'
+import { isSongEnergyAnalysisScoreKey } from '@shared/songEnergy'
 import {
   buildSongsAreaDefaultColumns,
   normalizeSongColumns,
@@ -11,6 +12,45 @@ const visibleKeys = (mode: 'default' | 'netease') =>
   buildSongsAreaDefaultColumns(mode)
     .filter((column) => column.show)
     .map((column) => column.key)
+
+it('keeps the two summary energy columns visible by default and honors saved detailed columns', () => {
+  const energyColumns = buildSongsAreaDefaultColumns('default').filter(
+    ({ key }) => key === 'energyScore' || isSongEnergyAnalysisScoreKey(key)
+  )
+  expect(energyColumns.filter(({ show }) => show).map(({ key }) => key)).toEqual([
+    'energyScore',
+    'dancefloorScore'
+  ])
+  const saved = normalizeSongColumns([{ key: 'grooveScore', show: true }], 'default', false)
+  expect(saved.find(({ key }) => key === 'grooveScore')?.show).toBe(true)
+})
+
+it.each(['default', 'recording', 'recycle', 'mixtape'] as const)(
+  'hides file details by default in %s and keeps saved choices',
+  (mode) => {
+    const keys = ['fileName', 'fileFormat', 'container', 'bitrate']
+    const details = buildSongsAreaDefaultColumns(mode).filter((column) => keys.includes(column.key))
+    expect(details).toHaveLength(keys.length)
+    expect(details.every((column) => !column.show)).toBe(true)
+    const saved = normalizeSongColumns([{ key: 'bitrate', show: true }], mode, false)
+    expect(saved.find((column) => column.key === 'bitrate')?.show).toBe(true)
+  }
+)
+
+it('hides track metadata by default while keeping album and explicit column choices', () => {
+  const keys = ['label', 'genre', 'addedAtMs', 'comment']
+  const hidden = buildSongsAreaDefaultColumns('default').filter((column) => !column.show)
+  expect(hidden.map((column) => column.key)).toEqual(expect.arrayContaining(keys))
+  expect(visibleKeys('default')).toContain('album')
+  const saved = normalizeSongColumns(
+    keys.map((key) => ({ key, show: true })),
+    'default',
+    false
+  )
+  expect(saved.filter((column) => column.show).map((column) => column.key)).toEqual(
+    expect.arrayContaining(keys)
+  )
+})
 
 it('adds My Tags beside the title in an older local layout and remembers an explicit hide', () => {
   const old = buildSongsAreaDefaultColumns('default').filter((col) => col.key !== 'myTags')

@@ -80,23 +80,23 @@ const buildSongsAreaBaseColumns = (
         filterType: 'duration'
       },
       { columnName: 'metadata.comment', key: 'comment', show: false, filterType: 'text' },
-      { columnName: 'columns.bitrate', key: 'bitrate', show: true },
+      { columnName: 'columns.bitrate', key: 'bitrate', show: false },
       {
         columnName: 'columns.fileFormat',
         key: 'fileFormat',
-        show: true,
+        show: false,
         filterType: 'text'
       },
       {
         columnName: 'columns.format',
         key: 'container',
-        show: true,
+        show: false,
         filterType: 'text'
       },
       {
         columnName: 'columns.fileName',
         key: 'fileName',
-        show: true,
+        show: false,
         filterType: 'text'
       }
     )
@@ -171,19 +171,19 @@ const buildSongsAreaBaseColumns = (
     {
       columnName: 'columns.danceability',
       key: 'danceabilityScore',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'number'
     },
     {
       columnName: 'columns.groove',
       key: 'grooveScore',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'number'
     },
     {
       columnName: 'columns.rhythmicEnergy',
       key: 'rhythmicScore',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'number'
     },
     {
@@ -243,13 +243,13 @@ const buildSongsAreaBaseColumns = (
     {
       columnName: 'columns.label',
       key: 'label',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'text'
     },
     {
       columnName: 'columns.genre',
       key: 'genre',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'text'
     },
     {
@@ -261,20 +261,20 @@ const buildSongsAreaBaseColumns = (
     {
       columnName: 'columns.fileFormat',
       key: 'fileFormat',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'text'
     },
-    { columnName: 'columns.bitrate', key: 'bitrate', show: true },
+    { columnName: 'columns.bitrate', key: 'bitrate', show: false },
     {
       columnName: 'columns.fileName',
       key: 'fileName',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'text'
     },
     {
       columnName: 'columns.format',
       key: 'container',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'text'
     }
   )
@@ -282,7 +282,7 @@ const buildSongsAreaBaseColumns = (
     columns.push({
       columnName: 'columns.energyConfidence',
       key: 'confidence',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'number'
     })
   }
@@ -290,7 +290,7 @@ const buildSongsAreaBaseColumns = (
     columns.push({
       columnName: 'columns.addedAt',
       key: 'addedAtMs',
-      show: true,
+      show: false,
       filterType: isMixtape ? undefined : 'date'
     })
   }

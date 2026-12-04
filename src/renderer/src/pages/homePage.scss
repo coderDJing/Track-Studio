@@ -104,6 +104,10 @@
   overflow: hidden;
 }
 
+.songs-area-content:not(:has(.songListHeader)) + .songs-area-side-panel {
+  display: none;
+}
+
 .splitSongsAreaPane {
   flex: 0 0 auto;
   min-width: 0;

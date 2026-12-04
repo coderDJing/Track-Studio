@@ -1,5 +1,18 @@
 {
   "tracks": {
+    "songListSidebar": "Track list sidebar",
+    "trackInfo": "Track info",
+    "collapseTrackInfo": "Collapse track info",
+    "trackInfoEmpty": "Select a track to see its file details.",
+    "trackInfoMultiple": "Select a single track to see its file details.",
+    "trackFileDetails": "File details",
+    "trackMetadata": "Track metadata",
+    "collapseEnergyPanel": "Collapse energy analysis",
+    "energyPanelEmpty": "Select a track to see its energy analysis.",
+    "energyPanelMultiple": "Select a single track to see its energy analysis.",
+    "energyPanelUnavailable": "No energy analysis available for this track.",
+    "energyRhythmGroup": "Rhythm and danceability",
+    "energyDynamicsGroup": "Structure and dynamics",
     "transferFailed": "Could not complete the transfer of {name}.",
     "removeFromAudition": "Remove from audition list",
     "removeAboveFromAudition": "Remove tracks above from audition list",

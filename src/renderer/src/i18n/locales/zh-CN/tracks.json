@@ -1,5 +1,18 @@
 {
   "tracks": {
+    "songListSidebar": "歌曲列表侧栏",
+    "trackInfo": "歌曲信息",
+    "collapseTrackInfo": "收起歌曲信息",
+    "trackInfoEmpty": "选择一首歌曲即可查看文件信息。",
+    "trackInfoMultiple": "已选择多首歌曲。请只选择一首查看文件信息。",
+    "trackFileDetails": "文件信息",
+    "trackMetadata": "曲目资料",
+    "collapseEnergyPanel": "收起能量分析",
+    "energyPanelEmpty": "选择一首歌曲即可查看能量分析。",
+    "energyPanelMultiple": "已选择多首歌曲。请只选择一首查看能量分析。",
+    "energyPanelUnavailable": "这首歌曲暂无能量分析结果。",
+    "energyRhythmGroup": "节奏与舞蹈性",
+    "energyDynamicsGroup": "段落与动态",
     "transferFailed": "未能完成「{name}」的传输。",
     "removeFromAudition": "从试听列表移除",
     "removeAboveFromAudition": "从试听列表移除上方曲目",

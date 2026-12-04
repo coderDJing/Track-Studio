@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
@@ -24,10 +24,10 @@ import type { PlayerTagSelection } from '@shared/playerTags'
 
 import CommentTagImportDialog from './CommentTagImportDialog.vue'
 
+const emit = defineEmits<{ reveal: [] }>()
 const importPaths = shallowRef<string[]>()
 const runtime = useRuntimeStore()
 const gearStyle = { maskImage: `url("${settingsIcon}")` }
-const panel = ref<HTMLElement>()
 const selection = shallowRef<PlayerTagSelection>()
 const writes = ref(0)
 const error = ref('')
@@ -106,11 +106,6 @@ watch(
   { immediate: true }
 )
 
-async function setOpen(value: boolean) {
-  showTagPanel(value)
-  await nextTick()
-  panel.value?.querySelector<HTMLButtonElement>('.toggle')?.focus({ preventScroll: true })
-}
 function createLocalTag() {
   const name = newTagName.value.trim()
   if (!name) return
@@ -133,7 +128,8 @@ async function apply(id: string, enabled?: boolean) {
     if (files === paths.value && open.value) displaySelection(result, files)
   } catch (e) {
     if (!open.value) {
-      await setOpen(true)
+      showTagPanel(true)
+      emit('reveal')
     }
     error.value = String(e)
   } finally {
@@ -171,122 +167,82 @@ onMounted(() => window.addEventListener('keydown', onKey, true))
 onUnmounted(() => window.removeEventListener('keydown', onKey, true))
 </script>
 <template>
-  <aside
-    ref="panel"
-    class="tags-panel unselectable"
-    :class="{ expanded: open }"
-    data-native-space-activation
-    :aria-label="t('myTags.title')"
-  >
-    <header :class="open ? 'songs-pane-header' : 'rail'">
-      <span v-if="open" class="songs-pane-header__title-group">
-        <span class="songs-pane-header__title">{{ t('myTags.title') }}</span>
-      </span>
-      <bubbleBoxTrigger
-        tag="button"
-        type="button"
-        class="toggle"
-        :class="open ? 'songs-pane-header__button' : 'rail-button'"
-        :aria-expanded="open"
-        aria-controls="song-list-tags-body"
-        :title="t(open ? 'myTags.collapse' : 'myTags.expand')"
-        :aria-label="t(open ? 'myTags.collapse' : 'myTags.expand')"
-        @click="setOpen(!open)"
-      >
-        <span v-if="open" class="chevron" aria-hidden="true" />
-        <svg
-          v-else
-          width="14"
-          height="14"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.25"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M2 2h5.5L14 8.5 8.5 14 2 7.5V2Z" />
-          <circle cx="5" cy="5" r=".75" fill="currentColor" stroke="none" />
-        </svg>
-      </bubbleBoxTrigger>
-    </header>
-    <div v-show="open" id="song-list-tags-body" class="panel-body">
-      <div class="song">
-        <template v-if="selected.length === 1">
-          <span class="context-label">{{ t('myTags.selectedTrack') }}</span>
-          <bubbleBoxTrigger class="track-name" :title="trackName" only-when-overflow>{{
-            trackName
-          }}</bubbleBoxTrigger>
-        </template>
-        <span v-else-if="selected.length" class="track-name">{{
-          t('myTags.selectedCount', { n: selected.length })
-        }}</span>
-        <span v-else class="empty">{{ t('myTags.selectTracks') }}</span>
-      </div>
-      <form class="quick-tag-form" @submit.prevent="createLocalTag">
-        <input
-          v-model="newTagName"
-          type="text"
-          maxlength="64"
-          :readonly="tagBusy"
-          :placeholder="t('myTags.new')"
-          :aria-label="t('myTags.new')"
-        />
-        <button
-          type="submit"
-          class="button button--compact"
-          :disabled="tagBusy || !newTagName.trim()"
-        >
-          {{ t('myTags.add') }}
-        </button>
-        <p v-if="newTagError" role="alert">{{ newTagError }}</p>
-      </form>
-      <div class="groups">
-        <section v-for="[category, tags] in groups" :key="category">
-          <h3>{{ category }}</h3>
-          <SingleCheckbox
-            v-for="tag in tags"
-            :key="tag.id + (error || '')"
-            class="tag-row"
-            :model-value="checked(tag.id)"
-            :indeterminate="counts.has(tag.id) && !checked(tag.id)"
-            :disabled="!selection?.tracks.length || writes > 0"
-            :aria-label="tag.name"
-            @change="apply(tag.id, !checked(tag.id))"
-          >
-            <bubbleBoxTrigger tag="span" class="name" :title="tag.name" only-when-overflow>{{
-              tag.name
-            }}</bubbleBoxTrigger>
-            <kbd v-if="tag.key">{{ tag.key }}</kbd>
-          </SingleCheckbox>
-        </section>
-        <p v-if="loading" class="empty" role="status">{{ t('common.loading') }}</p>
-        <p v-else-if="!groups.size && !error" class="empty">{{ t('myTags.noPinned') }}</p>
-        <div v-if="error" class="tag-error">
-          <p role="alert">{{ error }}</p>
-          <button v-if="!selection" type="button" class="button button--compact" @click="reload++">
-            {{ t('common.retry') }}
-          </button>
-        </div>
-      </div>
-      <footer>
-        <button
-          type="button"
-          class="manage"
-          :disabled="!paths.length"
-          @click="importPaths = [...paths]"
-        >
-          {{ t('myTags.fromComments') }}
-        </button>
-        <small class="save-status">{{ t('myTags.savedLocally') }}</small>
-        <button type="button" class="manage" @click="openPlayerTags()">
-          <span class="gear" :style="gearStyle" aria-hidden="true" />
-          <span>{{ t('myTags.manage') }}</span>
-          <span class="chevron" aria-hidden="true" />
-        </button>
-      </footer>
+  <div v-show="open" id="song-list-tags-body" class="panel-body unselectable">
+    <div class="song">
+      <template v-if="selected.length === 1">
+        <span class="context-label">{{ t('myTags.selectedTrack') }}</span>
+        <bubbleBoxTrigger class="track-name" :title="trackName" only-when-overflow>{{
+          trackName
+        }}</bubbleBoxTrigger>
+      </template>
+      <span v-else-if="selected.length" class="track-name">{{
+        t('myTags.selectedCount', { n: selected.length })
+      }}</span>
+      <span v-else class="empty">{{ t('myTags.selectTracks') }}</span>
     </div>
-  </aside>
+    <form class="quick-tag-form" @submit.prevent="createLocalTag">
+      <input
+        v-model="newTagName"
+        type="text"
+        maxlength="64"
+        :readonly="tagBusy"
+        :placeholder="t('myTags.new')"
+        :aria-label="t('myTags.new')"
+      />
+      <button
+        type="submit"
+        class="button button--compact"
+        :disabled="tagBusy || !newTagName.trim()"
+      >
+        {{ t('myTags.add') }}
+      </button>
+      <p v-if="newTagError" role="alert">{{ newTagError }}</p>
+    </form>
+    <div class="groups">
+      <section v-for="[category, tags] in groups" :key="category">
+        <h3>{{ category }}</h3>
+        <SingleCheckbox
+          v-for="tag in tags"
+          :key="tag.id + (error || '')"
+          class="tag-row"
+          :model-value="checked(tag.id)"
+          :indeterminate="counts.has(tag.id) && !checked(tag.id)"
+          :disabled="!selection?.tracks.length || writes > 0"
+          :aria-label="tag.name"
+          @change="apply(tag.id, !checked(tag.id))"
+        >
+          <bubbleBoxTrigger tag="span" class="name" :title="tag.name" only-when-overflow>{{
+            tag.name
+          }}</bubbleBoxTrigger>
+          <kbd v-if="tag.key">{{ tag.key }}</kbd>
+        </SingleCheckbox>
+      </section>
+      <p v-if="loading" class="empty" role="status">{{ t('common.loading') }}</p>
+      <p v-else-if="!groups.size && !error" class="empty">{{ t('myTags.noPinned') }}</p>
+      <div v-if="error" class="tag-error">
+        <p role="alert">{{ error }}</p>
+        <button v-if="!selection" type="button" class="button button--compact" @click="reload++">
+          {{ t('common.retry') }}
+        </button>
+      </div>
+    </div>
+    <footer>
+      <button
+        type="button"
+        class="manage"
+        :disabled="!paths.length"
+        @click="importPaths = [...paths]"
+      >
+        {{ t('myTags.fromComments') }}
+      </button>
+      <small class="save-status">{{ t('myTags.savedLocally') }}</small>
+      <button type="button" class="manage" @click="openPlayerTags()">
+        <span class="gear" :style="gearStyle" aria-hidden="true" />
+        <span>{{ t('myTags.manage') }}</span>
+        <span class="chevron" aria-hidden="true" />
+      </button>
+    </footer>
+  </div>
   <CommentTagImportDialog
     v-if="importPaths"
     :paths="importPaths"
@@ -294,33 +250,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
   />
 </template>
 <style scoped lang="scss">
-@use '../pages/modules/songsArea/SongListPaneChrome.scss';
-
-.tags-panel {
-  box-sizing: border-box;
-  flex: 0 0 28px;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  color: var(--text);
-  border-inline-start: 1px solid var(--divider);
-  font-size: 12px;
-}
-.tags-panel.expanded {
-  flex-basis: clamp(170px, 18%, 248px);
-}
-.songs-pane-header {
-  margin-top: 1px;
-}
-.rail {
-  display: flex;
-  justify-content: center;
-  padding: 4px 0;
-}
-.rail-button,
 .manage {
   display: flex;
   align-items: center;
@@ -332,13 +261,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
   font: inherit;
   cursor: pointer;
 }
-.rail-button {
-  width: 24px;
-  height: 24px;
-  justify-content: center;
-  padding: 0;
-}
-.rail-button:hover,
 .manage:hover:enabled,
 .tag-row:not(.is-disabled):hover {
   background: var(--hover);
