@@ -37,6 +37,26 @@
     "addedAt": "Date Added",
     "originalPlaylist": "Original Playlist",
     "mixSource": "Source path",
-    "neteaseDownloadStatus": "Download status"
+    "neteaseDownloadStatus": "Download status",
+    "short": {
+      "cover": "Cover",
+      "index": "#",
+      "mixOrder": "Rec. order",
+      "duration": "Time",
+      "energy": "Energy",
+      "dancefloorEnergy": "Dancefloor",
+      "danceability": "Dance",
+      "rhythmicEnergy": "Rhythm",
+      "drivingScore": "Drive",
+      "mainSectionScore": "Main Energy",
+      "highEnergyCoverageScore": "Coverage",
+      "dropImpact": "Drop",
+      "breakdownContrast": "Breakdown",
+      "peakEnergy": "Peak",
+      "energyRange": "Range",
+      "energyConfidence": "Conf.",
+      "fileFormat": "File Type",
+      "neteaseDownloadStatus": "Status"
+    }
   }
 }

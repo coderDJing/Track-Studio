@@ -37,6 +37,26 @@
     "addedAt": "加入时间",
     "originalPlaylist": "原歌单",
     "mixSource": "来源路径",
-    "neteaseDownloadStatus": "下载状态"
+    "neteaseDownloadStatus": "下载状态",
+    "short": {
+      "cover": "封面",
+      "index": "#",
+      "mixOrder": "序号",
+      "duration": "时长",
+      "energy": "能量",
+      "dancefloorEnergy": "舞池",
+      "danceability": "舞蹈性",
+      "rhythmicEnergy": "节奏活跃",
+      "drivingScore": "推动力",
+      "mainSectionScore": "段落能量",
+      "highEnergyCoverageScore": "高能覆盖",
+      "dropImpact": "Drop",
+      "breakdownContrast": "段落对比",
+      "peakEnergy": "峰值",
+      "energyRange": "范围",
+      "energyConfidence": "置信度",
+      "fileFormat": "类型",
+      "neteaseDownloadStatus": "状态"
+    }
   }
 }

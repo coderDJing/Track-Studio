@@ -94,7 +94,7 @@
     justify-content: center;
     align-items: center;
 
-    &:hover:not(.moreButton) {
+    &:hover > :is(img, .miniWindowIcon) {
       filter: contrast(120%) drop-shadow(0px 0px 6px var(--text));
     }
   }
@@ -108,12 +108,7 @@
     border: 0;
     border-radius: 5px;
     background: transparent;
-    color: var(--text);
     cursor: pointer;
-
-    &:hover {
-      background-color: var(--hover);
-    }
 
     &:focus-visible {
       outline: 1px solid var(--accent);
@@ -121,20 +116,11 @@
     }
   }
 
-  .moreIcon,
   .miniWindowIcon {
     width: 18px;
     height: 18px;
     display: block;
     background: currentColor;
-  }
-
-  .moreIcon {
-    -webkit-mask: url('../assets/more.svg') center / contain no-repeat;
-    mask: url('../assets/more.svg') center / contain no-repeat;
-  }
-
-  .miniWindowIcon {
     -webkit-mask: url('../assets/miniPlayerPip.svg') center / contain no-repeat;
     mask: url('../assets/miniPlayerPip.svg') center / contain no-repeat;
   }
@@ -145,11 +131,8 @@ img {
   height: 18px;
 }
 
-/* 浅色主题下：去掉阴影，用纯黑作为 hover 高亮（适用于白色 PNG 图标） */
+/* 浅色主题用加深的图标颜色表示悬停。 */
 .theme-light .playerControls {
-  .buttonIcon:hover {
-    filter: none;
-  }
   .buttonIcon img {
     filter: grayscale(1) brightness(0.58);
   }
@@ -161,5 +144,6 @@ img {
   }
   .miniWindowButton:hover .miniWindowIcon {
     background: #000000;
+    filter: none;
   }
 }

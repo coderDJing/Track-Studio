@@ -25,6 +25,26 @@ it('keeps the two summary energy columns visible by default and honors saved det
   expect(saved.find(({ key }) => key === 'grooveScore')?.show).toBe(true)
 })
 
+it('offers compact defaults while keeping widths from a saved layout', () => {
+  const oldColumns = [
+    { key: 'energyScore', width: 136 },
+    { key: 'dancefloorScore', width: 164 },
+    { key: 'duration', width: 120 },
+    { key: 'fileFormat', width: 140 }
+  ]
+  const defaults = buildSongsAreaDefaultColumns('default')
+  const saved = normalizeSongColumns(
+    [...oldColumns, { key: 'danceabilityScore', width: 90 }],
+    'default',
+    false
+  )
+  for (const { key, width } of oldColumns) {
+    expect(defaults.find((col) => col.key === key)?.width).toBeLessThan(width)
+    expect(saved.find((col) => col.key === key)?.width).toBe(width)
+  }
+  expect(saved.find((col) => col.key === 'danceabilityScore')?.width).toBe(90)
+})
+
 it.each(['default', 'recording', 'recycle', 'mixtape'] as const)(
   'hides file details by default in %s and keeps saved choices',
   (mode) => {

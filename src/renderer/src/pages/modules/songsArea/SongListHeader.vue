@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, PropType, watch, onMounted } from 'vue'
+import { ref, computed, PropType, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ISongsAreaColumn } from '../../../../../types/globals' // Corrected path
 import filterIconAsset from '@renderer/assets/filterIcon.svg?asset'
 import { UseDraggableOptions, vDraggable } from 'vue-draggable-plus'
@@ -10,6 +10,7 @@ import { parseSelectedKeyFilter, KEY_FILTER_OPTIONS } from '@shared/keyDisplay'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import SongListColumnTitle from './SongListColumnTitle.vue'
 import {
   applyColumnFilter,
   clearColumnFilter,
@@ -19,9 +20,35 @@ import {
   type ColumnFilterPayload
 } from '@renderer/utils/songColumnFilterEdit'
 const runtime = useRuntimeStore()
-const filterIcon = filterIconAsset
-const filterIconMaskStyle = {
-  '--icon-mask': `url("${filterIcon}")`
+const iconMaskStyle = (icon: string) => ({ '--icon-mask': `url("${icon}")` })
+const filterIconMaskStyle = iconMaskStyle(filterIconAsset)
+
+const shortColumnNames = new Set([
+  'cover',
+  'index',
+  'mixOrder',
+  'duration',
+  'energy',
+  'dancefloorEnergy',
+  'danceability',
+  'rhythmicEnergy',
+  'drivingScore',
+  'mainSectionScore',
+  'highEnergyCoverageScore',
+  'dropImpact',
+  'breakdownContrast',
+  'peakEnergy',
+  'energyRange',
+  'energyConfidence',
+  'fileFormat',
+  'neteaseDownloadStatus'
+])
+const unsortableKeys = new Set(['cover', 'waveformPreview', 'myTags'])
+
+function getShortTitle(columnName: string) {
+  if (!columnName.startsWith('columns.')) return undefined
+  const key = columnName.slice('columns.'.length)
+  return shortColumnNames.has(key) ? props.t(`columns.short.${key}`) : undefined
 }
 
 // 类型定义
@@ -122,24 +149,23 @@ function syncCssVarsFromColumns() {
 
 // 列宽调整逻辑
 let startX = 0
-let resizingColInternal: ISongsAreaColumn | null = null // 使用 internal 后缀避免与 props 中的命名冲突
-let isResizing = false
+let resizingColumn: ISongsAreaColumn | null = null
 let initWidth = 0
 let initTotalWidth = 0
 const isResizeClick = ref(false) // 用于防止调整大小时触发单击
-let rafId = 0
-let lastFrameWidth = -1
+let resizeFrame = 0
+let resizedWidth = 0
 
 const startResize = (e: MouseEvent, col: ISongsAreaColumn) => {
   // 封面列禁止调整宽度
   if (col.key === 'cover') return
   e.stopPropagation()
   e.preventDefault()
-  isResizing = true
   isResizeClick.value = true
   startX = e.clientX
-  resizingColInternal = col
+  resizingColumn = col
   initWidth = col.width
+  resizedWidth = col.width
   // 初始总宽
   initTotalWidth = props.columns.filter((c) => c.show).reduce((sum, c) => sum + (c.width || 0), 0)
   document.addEventListener('mousemove', resize)
@@ -149,51 +175,55 @@ const startResize = (e: MouseEvent, col: ISongsAreaColumn) => {
 const resize = (e: MouseEvent) => {
   e.stopPropagation()
   e.preventDefault()
-  if (!isResizing || !resizingColInternal) return
-  const deltaX = e.clientX - startX
-  const minWidth = MIN_WIDTH_BY_KEY[resizingColInternal.key] ?? 50
-  const newWidth = Math.max(minWidth, initWidth + deltaX) // 约束最小宽度
+  if (!resizingColumn) return
+  const { key } = resizingColumn
+  const minWidth = MIN_WIDTH_BY_KEY[key] ?? 50
+  const width = Math.max(minWidth, initWidth + e.clientX - startX)
+  if (width === resizedWidth) return
+  resizedWidth = width
 
   // 拖动中：仅更新 CSS 变量，不改动响应式数据
-  if (newWidth !== lastFrameWidth) {
-    cancelAnimationFrame(rafId)
-    rafId = requestAnimationFrame(() => {
-      setColVar(resizingColInternal!.key, newWidth)
-      const total = initTotalWidth + (newWidth - initWidth)
-      setTotalVar(total)
-      lastFrameWidth = newWidth
-    })
-  }
+  if (resizeFrame) return
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0
+    setColVar(key, resizedWidth)
+    setTotalVar(initTotalWidth + resizedWidth - initWidth)
+  })
+}
+
+const clearResize = () => {
+  resizingColumn = null
+  cancelAnimationFrame(resizeFrame)
+  resizeFrame = 0
+  document.removeEventListener('mousemove', resize)
+  document.removeEventListener('mouseup', stopResize)
 }
 
 const stopResize = (e: MouseEvent) => {
   e.stopPropagation()
   e.preventDefault()
-  if (!isResizing) return
-  isResizing = false
-  document.removeEventListener('mousemove', resize)
-  document.removeEventListener('mouseup', stopResize)
+  if (!resizingColumn) return
+  const { key } = resizingColumn
+  clearResize()
 
-  // 在调整大小结束后，发出 columns 更新事件
-  // 使用 [...props.columns] 创建一个新数组的浅拷贝以触发父组件的响应性
-  if (resizingColInternal) {
-    const finalWidth = lastFrameWidth > 0 ? lastFrameWidth : initWidth
-    const minWidth = MIN_WIDTH_BY_KEY[resizingColInternal.key] ?? 50
-    const safeWidth = Math.max(minWidth, finalWidth)
-    const updated = props.columns.map((c) =>
-      c.key === resizingColInternal!.key ? { ...c, width: safeWidth } : c
+  // 松手可能早于下一帧，用最新的鼠标位置对应的列宽结束拖拽。
+  setColVar(key, resizedWidth)
+  setTotalVar(initTotalWidth + resizedWidth - initWidth)
+  if (resizedWidth !== initWidth) {
+    emit(
+      'update:columns',
+      props.columns.map((col) => (col.key === key ? { ...col, width: resizedWidth } : col))
     )
-    emit('update:columns', updated)
-    // 同步一次 CSS 变量，避免父级回写前闪动
-    syncCssVarsFromColumns()
-  } else {
-    emit('update:columns', [...props.columns])
   }
 
   setTimeout(() => {
     isResizeClick.value = false
   }, 0)
 }
+
+onBeforeUnmount(() => {
+  if (resizingColumn) clearResize()
+})
 
 // 拖拽逻辑
 // 表头 DOM 由 Sortable 在拖动中直接换位；歌曲行不读这份 DOM。
@@ -459,42 +489,28 @@ const handleIndexActionClick = () => {
     <div
       v-for="col of draggableVisibleColumns"
       :key="col.key"
-      class="unselectable header-column"
-      :class="['lightBackground', 'titleDiv']"
+      class="unselectable header-column lightBackground"
       :data-user-guide-target="col.key === 'index' ? 'songs-index-col' : undefined"
-      :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
-      style="
-        padding-left: 10px;
-        box-sizing: border-box;
-        display: flex;
-        align-items: center;
-        position: relative;
-      "
+      :style="{
+        width: `var(--songs-col-${col.key}, ${col.width}px)`,
+        color: col.order ? 'var(--accent)' : 'var(--text)'
+      }"
     >
-      <div style="flex-grow: 1; overflow: hidden; display: flex; align-items: center">
-        <!-- 收窄排序触发区域：仅文字与其右侧少量空白响应点击 -->
-        <div
-          style="white-space: nowrap; display: inline-flex; align-items: center; padding-right: 8px"
-          :style="{ color: col.order ? 'var(--accent)' : 'var(--text)' }"
+      <SongListColumnTitle
+        :full-title="t(col.columnName)"
+        :short-title="getShortTitle(col.columnName)"
+        @activate="handleColumnClick(col)"
+      />
+      <span v-if="!unsortableKeys.has(col.key)" class="sort-slot" aria-hidden="true">
+        <span
+          v-if="col.order"
+          class="mask-icon sort-icon"
+          :style="iconMaskStyle(col.order === 'asc' ? ascendingOrder : descendingOrder)"
           @click.stop="handleColumnClick(col)"
-        >
-          {{ t(col.columnName) }}
-          <img
-            v-if="col.order === 'asc'"
-            :src="ascendingOrder"
-            style="width: 20px; height: 20px; margin-left: 4px"
-          />
-          <img
-            v-if="col.order === 'desc'"
-            :src="descendingOrder"
-            style="width: 20px; height: 20px; margin-left: 4px"
-          />
-        </div>
-      </div>
-      <!-- 筛选图标：靠右对齐、垂直居中，固定 20×20，不触发排序 -->
-      <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px">
+        ></span>
+      </span>
+      <div v-if="col.key === 'index' && props.showIndexAction" class="header-action">
         <button
-          v-if="col.key === 'index' && props.showIndexAction"
           :ref="setIndexActionButtonRef"
           class="headerActionButton"
           type="button"
@@ -532,21 +548,20 @@ const handleIndexActionClick = () => {
           </svg>
         </button>
         <bubbleBox
-          v-if="col.key === 'index' && props.showIndexAction"
           :dom="indexActionButtonRef || undefined"
           :title="props.indexActionTitle"
           :max-width="220"
         />
-        <bubbleBoxTrigger
-          v-if="col.key !== 'index' && col.filterType"
-          tag="span"
-          class="mask-icon filter-icon"
-          :class="{ 'is-active': col.filterActive }"
-          :style="filterIconMaskStyle"
-          :title="getFilterTooltip(col)"
-          @click.stop="openFilterDialog(col)"
-        />
       </div>
+      <bubbleBoxTrigger
+        v-else-if="col.key !== 'index' && col.filterType"
+        tag="span"
+        class="mask-icon filter-icon"
+        :class="{ 'is-active': col.filterActive }"
+        :style="filterIconMaskStyle"
+        :title="getFilterTooltip(col)"
+        @click.stop="openFilterDialog(col)"
+      />
       <Teleport to="body">
         <KeyFilterDialog
           v-if="filterActiveKey === col.key && col.key === 'key'"
@@ -567,7 +582,6 @@ const handleIndexActionClick = () => {
       <div
         v-if="col.key !== 'cover'"
         class="resize-handle"
-        style="width: 5px; cursor: e-resize; flex-shrink: 0; height: 100%"
         @mousedown.stop="startResize($event, col)"
       ></div>
     </div>
@@ -577,36 +591,24 @@ const handleIndexActionClick = () => {
 <style lang="scss" scoped>
 /* 从 songsArea.vue 迁移并调整的相关样式 */
 .songListHeader {
-  // 主容器特定类名
   height: 30px;
   display: flex;
   font-size: 14px;
 }
 
 .header-column {
-  // 表头中的每一列
-  flex-shrink: 0;
-  /* 确保列不会收缩 */
-  /* 其他通过 :class 和 :style 动态应用 */
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 100%;
+  padding-inline-start: 10px;
+  box-sizing: border-box;
+  border-inline-end: 1px solid var(--border);
+  line-height: 30px;
 }
 
 .lightBackground {
   background-color: var(--bg-elev);
-}
-
-/* coverDiv 和 titleDiv 的基础样式 */
-.coverDiv,
-.titleDiv {
-  height: 100%;
-  /* 占满父容器高度 */
-  box-sizing: border-box;
-  border-right: 1px solid var(--border);
-  /* padding-left 和其他在 template 中通过 style 属性设置 */
-}
-
-.titleDiv {
-  /* 表头标题单元格：占位以便后续扩展；保持非空以通过 linter */
-  line-height: 30px;
 }
 
 .unselectable {
@@ -617,8 +619,15 @@ const handleIndexActionClick = () => {
 }
 
 .resize-handle {
-  /* 右侧拖拽手柄样式补充，避免空规则 */
-  background: transparent;
+  flex: 0 0 5px;
+  height: 100%;
+  cursor: e-resize;
+}
+
+.header-action {
+  display: flex;
+  align-items: center;
+  flex: none;
 }
 
 .headerActionButton {
@@ -738,10 +747,23 @@ const handleIndexActionClick = () => {
   -webkit-mask-position: center;
   -webkit-mask-size: contain;
 }
-.filter-icon {
-  width: 20px;
+
+.sort-slot {
+  display: flex;
+  flex: 0 0 14px;
   height: 20px;
-  margin-right: 12px;
+}
+
+.sort-icon {
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.filter-icon {
+  flex: none;
+  width: 18px;
+  height: 20px;
   cursor: pointer;
   color: var(--text-weak);
 }

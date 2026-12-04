@@ -319,18 +319,26 @@ const defaultNoExtraWidthKeys = new Set([
   'bpm',
   'energyScore',
   'dancefloorScore',
-  'danceabilityScore',
   'rhythmicScore',
   'drivingScore',
   'mainSectionScore',
   'highEnergyCoverageScore',
-  'dropScore',
-  'breakdownScore',
   'peakScore',
-  'rangeScore',
-  'confidence',
+  'bitrate',
+  'container',
   'key'
 ])
+
+// 默认表头可读，用户仍可拖到更窄的最小宽度。
+const compactDefaultWidths: Record<string, number> = {
+  danceabilityScore: 100,
+  grooveScore: 108,
+  dropScore: 92,
+  breakdownScore: 128,
+  rangeScore: 96,
+  confidence: 100,
+  fileFormat: 110
+}
 
 export const getSongsAreaMinWidthByKey = (key: string, mode: SongsAreaColumnMode) => {
   const base = MIN_WIDTH_BY_KEY[key] ?? 0
@@ -343,7 +351,9 @@ export const buildSongsAreaDefaultColumns = (mode: SongsAreaColumnMode): ISongsA
     const minWidth = getSongsAreaMinWidthByKey(col.key, mode)
     return {
       ...col,
-      width: defaultNoExtraWidthKeys.has(col.key) ? minWidth : minWidth + INIT_EXTRA_WIDTH
+      width:
+        compactDefaultWidths[col.key] ??
+        (defaultNoExtraWidthKeys.has(col.key) ? minWidth : minWidth + INIT_EXTRA_WIDTH)
     }
   })
 

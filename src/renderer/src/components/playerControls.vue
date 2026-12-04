@@ -9,6 +9,7 @@ import playAsset from '@renderer/assets/play.svg?asset'
 import pauseAsset from '@renderer/assets/pause.svg?asset'
 import fastForwardAsset from '@renderer/assets/fastForward.svg?asset'
 import nextSongAsset from '@renderer/assets/nextSong.svg?asset'
+import moreAsset from '@renderer/assets/more.svg?asset'
 import { ref, onUnmounted, watch, useTemplateRef, onMounted, computed } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
@@ -802,7 +803,7 @@ onUnmounted(() => {
         :aria-expanded="props.variant === 'main' ? moreMenuShow : props.miniMoreMenuOpen"
         @click.stop="handleMoreButtonClick()"
       >
-        <span class="moreIcon" aria-hidden="true"></span>
+        <img :src="moreAsset" alt="" draggable="false" />
       </button>
       <bubbleBox :dom="moreButtonRef || undefined" :title="t('player.moreTrackActions')" />
       <template v-if="props.variant === 'main'">
