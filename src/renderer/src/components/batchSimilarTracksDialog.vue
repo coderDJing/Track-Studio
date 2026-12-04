@@ -586,10 +586,14 @@ onMounted(() => void loadBlockedRecommendationKeys())
             {{ t('similarTracks.nextPage') }}
           </button>
         </div>
-        <button type="button" class="button" @click="retrySearch">
-          {{ t('similarTracks.retry') }}
-        </button>
-        <button type="button" class="button" @click="closeDialog">{{ t('common.close') }}</button>
+        <div class="footer-actions">
+          <button type="button" class="button retry-button" @click="retrySearch">
+            {{ t('similarTracks.retry') }}
+          </button>
+          <button type="button" class="button button--primary" @click="closeDialog">
+            {{ t('common.close') }}
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -597,6 +601,7 @@ onMounted(() => void loadBlockedRecommendationKeys())
 
 <style scoped lang="scss">
 .inner {
+  --dialog-inset: 16px;
   width: 820px;
   height: 620px;
   max-height: 86vh;
@@ -613,7 +618,12 @@ onMounted(() => void loadBlockedRecommendationKeys())
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px 0;
+  padding: 14px 0 0;
+}
+
+.similar-body > :not(.result-panel) {
+  margin-inline: var(--dialog-inset);
+  flex-shrink: 0;
 }
 
 .seed-panel {
@@ -757,9 +767,7 @@ onMounted(() => void loadBlockedRecommendationKeys())
 .result-panel {
   flex: 1;
   min-height: 110px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--bg);
+  border-top: 1px solid var(--border);
   overflow: hidden;
 }
 
@@ -783,30 +791,25 @@ onMounted(() => void loadBlockedRecommendationKeys())
 }
 
 .result-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  padding-inline: var(--dialog-inset);
 }
 
 .track-row {
-  min-height: 86px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background-color: var(--bg-elev);
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 184px;
-  gap: 12px;
+  grid-template-columns: 52px minmax(0, 1fr) 288px;
+  gap: 14px;
   align-items: center;
-  padding: 10px 12px 10px 10px;
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease;
+  padding-block: 12px;
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
 }
 
 .cover-box {
-  width: 58px;
-  height: 58px;
+  width: 100%;
+  aspect-ratio: 1;
+  box-sizing: border-box;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0)), var(--bg);
@@ -839,7 +842,7 @@ onMounted(() => void loadBlockedRecommendationKeys())
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
 }
 
 .track-title {
@@ -852,9 +855,8 @@ onMounted(() => void loadBlockedRecommendationKeys())
 }
 
 .track-meta {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  display: flex;
+  gap: 8px;
   color: var(--text-weak);
   font-size: 12px;
 
@@ -863,6 +865,11 @@ onMounted(() => void loadBlockedRecommendationKeys())
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  span + span {
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: 8px;
   }
 }
 
@@ -873,10 +880,8 @@ onMounted(() => void loadBlockedRecommendationKeys())
 }
 
 .track-side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
+  display: grid;
+  gap: 7px;
 }
 
 .track-side-top {
@@ -887,21 +892,22 @@ onMounted(() => void loadBlockedRecommendationKeys())
 }
 
 .track-actions {
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
-  flex-wrap: wrap;
 }
 
 .score {
-  min-width: 52px;
+  min-width: 44px;
   height: 24px;
+  box-sizing: border-box;
   border: 1px solid rgba(34, 197, 94, 0.32);
   border-radius: 999px;
   background-color: rgba(34, 197, 94, 0.08);
   font-size: 12px;
   color: var(--text);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 22px;
   text-align: center;
 }
@@ -942,16 +948,18 @@ onMounted(() => void loadBlockedRecommendationKeys())
 }
 
 .open-button {
-  height: 26px;
+  min-height: 28px;
   border: 1px solid var(--border);
   border-radius: 5px;
   background-color: var(--bg);
   color: var(--text);
-  padding: 0 10px;
+  padding: 4px 6px;
+  font-size: 12px;
+  line-height: 16px;
   cursor: pointer;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background-color: var(--hover);
     border-color: var(--accent);
   }
@@ -965,9 +973,29 @@ onMounted(() => void loadBlockedRecommendationKeys())
 }
 
 .dialog-footer {
-  flex-shrink: 0;
-  flex-wrap: wrap;
+  align-items: center;
+  padding: 10px var(--dialog-inset);
+}
+
+.footer-actions {
+  display: flex;
   gap: 6px;
+
+  .button {
+    min-width: 58px;
+    height: 28px;
+    line-height: 26px;
+  }
+
+  .retry-button {
+    border: 1px solid var(--border);
+    background-color: transparent;
+
+    &:hover {
+      color: var(--text);
+      background-color: var(--hover);
+    }
+  }
 }
 .pagination {
   display: flex;
@@ -987,27 +1015,20 @@ button:focus-visible,
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-@container (max-width: 560px) {
+@container (max-width: 640px) {
   .track-row {
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: 40px minmax(0, 1fr) auto;
     gap: 8px;
-    padding: 8px;
-  }
-  .cover-box {
-    width: 38px;
-    height: 38px;
   }
   .track-side {
-    grid-column: 1 / -1;
-    align-items: stretch;
-    gap: 6px;
+    display: contents;
   }
-  .track-side-top,
+  .cover-box,
+  .track-side-top {
+    align-self: start;
+  }
   .track-actions {
-    justify-content: flex-start;
-  }
-  .result-list {
-    padding: 6px;
+    grid-column: 1 / -1;
   }
   .seed-panel {
     align-items: flex-start;
@@ -1017,9 +1038,9 @@ button:focus-visible,
   .seed-main {
     width: 100%;
   }
-  .track-meta {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
+  .seed-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>
