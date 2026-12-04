@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const entries = ['songListScanWorker', 'keyAnalysisWorker']
+const entries = ['songListScanWorker', 'keyAnalysisWorker', 'libraryCacheIoWorker']
 const visited = new Set()
 
 const inspect = (filePath) => {

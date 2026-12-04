@@ -58,6 +58,7 @@ export default defineConfig({
           songListScanWorker: resolve(__dirname, 'src/main/workers/songListScanWorker.ts'),
           coverExtractionWorker: resolve(__dirname, 'src/main/workers/coverExtractionWorker.ts'),
           songCacheReadWorker: resolve(__dirname, 'src/main/workers/songCacheReadWorker.ts'),
+          libraryCacheIoWorker: resolve(__dirname, 'src/main/workers/libraryCacheIoWorker.ts'),
           songSearchRebuildWorker: resolve(
             __dirname,
             'src/main/workers/songSearchRebuildWorker.ts'
@@ -116,6 +117,9 @@ export default defineConfig({
             }
             if (chunk.name === 'songCacheReadWorker') {
               return 'workers/songCacheReadWorker.js'
+            }
+            if (chunk.name === 'libraryCacheIoWorker') {
+              return 'workers/libraryCacheIoWorker.js'
             }
             if (chunk.name === 'songSearchRebuildWorker') {
               return 'workers/songSearchRebuildWorker.js'

@@ -1,0 +1,44 @@
+import { parentPort } from 'node:worker_threads'
+import { withLibraryCacheWorkerConnection } from '../libraryDb'
+import store from '../store'
+import { updateSongCacheEntry } from '../services/songCacheMaintenance'
+import type { CacheIoWorkerRequest, CacheIoWorkerResponse } from '../services/libraryCacheIoWorker'
+import { SetPackageError } from '../services/setPackage/manifest'
+import { exportTrackWaveforms } from '../services/setPackage/waveformTransfer'
+import { transferTrackCaches, transferTrackCoreCache } from '../services/trackCacheTransfer'
+
+async function runTask(request: CacheIoWorkerRequest) {
+  switch (request.operation) {
+    case 'transfer-core':
+      return transferTrackCoreCache(request.params)
+    case 'transfer-track':
+      return transferTrackCaches(request.params)
+    case 'update-song-cache':
+      return updateSongCacheEntry(...request.params)
+    case 'export-waveforms':
+      return exportTrackWaveforms(request.params)
+  }
+}
+
+parentPort?.on('message', async (request: CacheIoWorkerRequest) => {
+  const { id, databaseDir } = request
+  let response: CacheIoWorkerResponse
+  try {
+    const result = await withLibraryCacheWorkerConnection(databaseDir, async () => {
+      store.databaseDir = databaseDir
+      try {
+        return await runTask(request)
+      } finally {
+        store.databaseDir = ''
+      }
+    })
+    response = { id, result }
+  } catch (error) {
+    response = {
+      id,
+      error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof SetPackageError ? { code: error.code, fileNames: error.fileNames } : {})
+    }
+  }
+  parentPort?.postMessage(response)
+})

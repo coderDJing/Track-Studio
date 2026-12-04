@@ -7,6 +7,7 @@ import store from '../store'
 import { operateHiddenFile } from './hiddenFileOperation'
 import { isPackagedRcMainProcess } from './rcDiagnosticEnvironment'
 import { createStageDiagnostics } from './stageDiagnostics'
+import { getLibraryCacheIoWorkerRoot, runLibraryCacheIoTask } from './libraryCacheIoWorker'
 
 export type CacheFileStat = {
   size: number
@@ -60,6 +61,10 @@ export async function transferTrackCoreCache(
   const { fromRoot, toRoot, fromPath, toPath } = params
   if (!fromPath || !toPath) return null
   if (normalizePath(fromPath) === normalizePath(toPath)) return null
+  const workerRoot = getLibraryCacheIoWorkerRoot()
+  if (workerRoot) {
+    return runLibraryCacheIoTask(workerRoot, 'transfer-core', params)
+  }
   const removeSource = params.mode !== 'copy'
 
   if (removeSource) {
@@ -230,6 +235,10 @@ export async function transferTrackDerivedCaches(
 }
 
 export async function transferTrackCaches(params: TrackCacheTransferParams): Promise<void> {
+  const workerRoot = getLibraryCacheIoWorkerRoot()
+  if (workerRoot) {
+    return runLibraryCacheIoTask(workerRoot, 'transfer-track', params)
+  }
   const startedAt = performance.now()
   let coreMs = 0
   let derivedMs = 0

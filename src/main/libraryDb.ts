@@ -1,5 +1,6 @@
 import path = require('path')
 import fs = require('fs-extra')
+import { isMainThread } from 'node:worker_threads'
 import store from './store'
 import { log } from './log'
 import {
@@ -159,6 +160,33 @@ function createDatabase(dbPath: string): SqliteDatabase {
 
 export function getLibraryDbPath(dirPath: string): string {
   return path.join(dirPath, DB_FILE_NAME)
+}
+
+/** 缓存任务使用已初始化的库。连接随任务关闭，由主进程负责迁移和 WAL checkpoint。 */
+export async function withLibraryCacheWorkerConnection<T>(
+  databaseDir: string,
+  task: () => Promise<T>
+): Promise<T> {
+  if (isMainThread || db) throw new Error('Invalid library cache worker connection state')
+  const dbPath = getLibraryDbPath(databaseDir)
+  const Database = require('better-sqlite3') as SqliteDatabaseCtor
+  const instance = new Database(dbPath, { fileMustExist: true })
+  try {
+    const version = readDatabaseSchemaVersion(instance)
+    assertSupportedDatabaseSchemaVersion(dbPath, version)
+    if (version !== MAX_SUPPORTED_DATABASE_SCHEMA_VERSION) {
+      throw new DatabaseSchemaMigrationRequiredError(dbPath, version)
+    }
+    registerFilePathComparison(instance)
+    instance.pragma('foreign_keys = ON')
+    db = instance
+    dbRoot = databaseDir
+    return await task()
+  } finally {
+    db = null
+    dbRoot = null
+    instance.close()
+  }
 }
 
 const checkpointWal = (instance: SqliteDatabase): void => {

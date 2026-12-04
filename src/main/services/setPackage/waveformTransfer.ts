@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import path = require('path')
 import fs = require('fs-extra')
 import * as LibraryCacheDb from '../../libraryCacheDb'
-import { findSongListRoot } from '../cacheMaintenance'
+import { findSongListRoot } from '../songCacheMaintenance'
+import { getLibraryCacheIoWorkerRoot, runLibraryCacheIoTask } from '../libraryCacheIoWorker'
 import { SET_PACKAGE_ANALYSIS_DIR_NAME } from '../../../shared/setPackage'
 import { normalizeFilePathForComparison } from '../../../shared/filePathComparison'
 import { buildUnifiedDisplayWaveformDetailFromPersistedMixxx } from '../../../shared/unifiedDisplayWaveform'
@@ -18,14 +19,22 @@ import {
 type FileStat = { size: number; mtimeMs: number }
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 
-export async function exportTrackWaveforms(params: {
+export type ExportTrackWaveformsParams = {
   filePath: string
   stat: FileStat
   rootHints: string[]
   packageDir: string
   fileId: string
   audioSha256: string
-}): Promise<SetPackageAssetEntry | undefined> {
+}
+
+export async function exportTrackWaveforms(
+  params: ExportTrackWaveformsParams
+): Promise<SetPackageAssetEntry | undefined> {
+  const workerRoot = getLibraryCacheIoWorkerRoot()
+  if (workerRoot) {
+    return runLibraryCacheIoTask(workerRoot, 'export-waveforms', params)
+  }
   const { filePath, stat } = params
   const roots = [...params.rootHints, (await findSongListRoot(path.dirname(filePath))) || '']
     .map((root) => LibraryCacheDb.resolveCacheListRootAbs(root))
