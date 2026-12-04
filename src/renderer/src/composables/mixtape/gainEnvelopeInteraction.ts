@@ -69,6 +69,7 @@ type Drag = {
 export const createGainEnvelopeInteraction = (options: {
   params: CreateMixtapeGainEnvelopeEditorParams
   resolve: (trackId: string, param: MixtapeEnvelopeParamId) => EnvelopeState
+  displayPoints?: (trackId: string, param: MixtapeEnvelopeParamId) => MixtapeGainPoint[] | undefined
   grid: (track: MixtapeTrack, duration: number) => readonly { sec: number }[]
   update: (
     param: MixtapeEnvelopeParamId,
@@ -541,7 +542,9 @@ export const createGainEnvelopeInteraction = (options: {
   const resolveActiveEnvelopePointDots = (item: TimelineTrackLayout): EnvelopePointDot[] => {
     const param = editableParam()
     if (!param) return []
-    const { durationSec, points } = resolve(item.track.id, param)
+    const state = resolve(item.track.id, param)
+    const { durationSec } = state
+    const points = options.displayPoints?.(item.track.id, param) ?? state.points
     if (!durationSec) return []
     return points.map((point, index) => ({
       index,
@@ -571,7 +574,7 @@ export const createGainEnvelopeInteraction = (options: {
     const state = resolve(item.track.id, param)
     return buildMixEnvelopePolylineByControlPoints({
       param,
-      points: state.points,
+      points: options.displayPoints?.(item.track.id, param) ?? state.points,
       durationSec: state.durationSec
     })
   }

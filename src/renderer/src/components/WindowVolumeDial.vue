@@ -6,6 +6,7 @@ import { clampVolumeValue, formatVolumePercent } from '@renderer/utils/windowVol
 const props = withDefaults(
   defineProps<{
     modelValue: number
+    valueText?: string
     label: string
     size?: number
     step?: number
@@ -33,7 +34,7 @@ const dragging = computed(() => dragPointer.value !== null)
 
 const safeVolume = computed(() => clampVolumeValue(props.modelValue))
 const volumePercent = computed(() => Math.round(safeVolume.value * 100))
-const volumeLabel = computed(() => formatVolumePercent(safeVolume.value))
+const volumeLabel = computed(() => props.valueText ?? formatVolumePercent(safeVolume.value))
 const dialTitle = computed(() => `${props.label} ${volumeLabel.value}`)
 const dialStyle = computed(() => ({
   '--volume-dial-size': `${props.size}px`,

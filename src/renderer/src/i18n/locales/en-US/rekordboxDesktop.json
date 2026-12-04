@@ -14,7 +14,7 @@
     "createFolderAction": "Create Folder",
     "deleteFolderAction": "Delete Folder",
     "folderCreateFailedTitle": "Failed to create Rekordbox folder",
-    "writingInProgress": "Writing...",
+    "writingInProgress": "Writing",
     "analysisRequired": "Analyze in Rekordbox",
     "confirmTitle": "Write to Rekordbox Library",
     "confirmPlaylistName": "Playlist to create: {name}",

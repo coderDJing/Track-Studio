@@ -9,6 +9,7 @@ export type MixtapeWindowPayload = {
   playlistId?: string
   playlistPath?: string
   playlistName?: string
+  fitArrangement?: boolean
   focusItemId?: string
 }
 
@@ -208,6 +209,7 @@ const createWindow = (payload: MixtapeWindowPayload, windowKey: string) => {
     if (payload.playlistId) query.set('playlistId', payload.playlistId)
     if (payload.playlistPath) query.set('playlistPath', payload.playlistPath)
     if (payload.playlistName) query.set('playlistName', payload.playlistName)
+    if (payload.fitArrangement) query.set('fitArrangement', '1')
     if (payload.focusItemId) query.set('focusItemId', payload.focusItemId)
     const queryString = query.toString()
     const url = `${process.env['ELECTRON_RENDERER_URL']}/mixtape.html${
@@ -219,6 +221,7 @@ const createWindow = (payload: MixtapeWindowPayload, windowKey: string) => {
     if (payload.playlistId) query.playlistId = payload.playlistId
     if (payload.playlistPath) query.playlistPath = payload.playlistPath
     if (payload.playlistName) query.playlistName = payload.playlistName
+    if (payload.fitArrangement) query.fitArrangement = '1'
     if (payload.focusItemId) query.focusItemId = payload.focusItemId
     mixtapeWindow.loadFile(path.join(__dirname, '../renderer/mixtape.html'), {
       query

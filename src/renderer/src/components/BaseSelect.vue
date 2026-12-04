@@ -240,6 +240,13 @@ const openDropdown = (direction: 1 | -1 = 1) => {
   isOpen.value = true
 }
 
+defineExpose({
+  openDropdown() {
+    triggerRef.value?.focus({ preventScroll: true })
+    openDropdown()
+  }
+})
+
 const closeDropdown = () => {
   isOpen.value = false
   highlightIndex.value = -1

@@ -449,6 +449,7 @@
           this.applyRatios()
           break
         case 'pitch':
+          this.pitchFollowsTempo = msg.followTempo === true
           this.pitchScale = msg.value > 0 ? msg.value : 1
           this.applyRatios()
           break
@@ -522,7 +523,7 @@
       // stretcher shifts pitch by rateFactor and speed by rateFactor, which we
       // counteract here.
       const timeRatio = this.rateFactor / this.speed
-      const pitch = this.pitchScale / this.rateFactor
+      const pitch = (this.pitchScale * (this.pitchFollowsTempo ? this.speed : 1)) / this.rateFactor
       this.rb.rubberband_set_time_ratio(this.state, timeRatio)
       this.rb.rubberband_set_pitch_scale(this.state, pitch)
     }

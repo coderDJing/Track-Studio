@@ -278,7 +278,7 @@ onBeforeUnmount(() => state.value.hold(false))
       <div v-if="state.editing.value" class="save-note">
         <span>{{ t('audioEdit.pitchWriteHint') }}</span>
         <button type="button" :disabled="!state.canSave.value" @click="openSave">
-          {{ t('audioEdit.save') }}…
+          {{ t('audioEdit.save') }}
         </button>
       </div>
     </div>

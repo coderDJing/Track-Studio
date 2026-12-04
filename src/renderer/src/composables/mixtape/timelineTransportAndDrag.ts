@@ -1,6 +1,15 @@
+import { needsPitchProcessor } from '@shared/mixtapeTrackPitch'
+import { scheduledSongSpans } from './orderPlayback'
+import { materializeExit } from './timelineExitRender'
+import type { createLaneMonitor } from './mixtapeLaneMonitor'
+import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
+import { applyGraphEnvelopes } from './timelineGraphEnvelopes'
+import { resolveEntryStemIds } from './timelineSampleClips'
+import { createTimelineBeatSeek } from './timelineBeatNavigation'
 import { resolveTransportClockSec } from './timelineTransportClock'
 import { scrollTimelineViewportToPlayhead } from './timelineFollowPlayhead'
-import { ref, type Ref } from 'vue'
+import { buildTransitionStops, adjacentTransitions } from './transitionNavigation'
+import { computed, ref, shallowRef, type Ref } from 'vue'
 import type { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import { normalizeBeatOffset as normalizeBeatOffsetByGrid } from '@renderer/composables/mixtape/beatSyncModel'
@@ -27,7 +36,6 @@ import {
 } from '@renderer/composables/mixtape/timelineTransportPlaybackNodes'
 import {
   createTimelineTransportAudioDataModule,
-  type TransportAudioRef,
   type TransportEntry,
   type TransportStemId
 } from '@renderer/composables/mixtape/timelineTransportAudioData'
@@ -70,6 +78,8 @@ type TimelineScrollHost = InstanceType<typeof OverlayScrollbarsComponent>
 
 type TimelineTransportAndDragContext = {
   tracks: ValueRef<MixtapeTrack[]>
+  laneMonitor: ReturnType<typeof createLaneMonitor>
+  sampleClips?: Readonly<Ref<MixtapeSampleClip[]>>
   laneCount?: ValueRef<number>
   mixtapeMixMode: ValueRef<MixtapeMixMode>
   mixtapeStemMode: ValueRef<unknown>
@@ -119,6 +129,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   } = ctx
 
   const transportPlaying = ref(false)
+  const transportSongSpans = shallowRef<ReturnType<typeof scheduledSongSpans>>(new Map())
   const transportDecoding = ref(false)
   const transportPreloading = ref(false)
   const transportPreloadDone = ref(0)
@@ -126,6 +137,22 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   const transportPreloadFailed = ref(0)
   const playheadSec = ref(0)
   const playheadVisible = ref(false)
+  const transitionStops = computed(() =>
+    buildTransitionStops(
+      timelineLayout.value.layout,
+      resolveTrackDurationSeconds,
+      resolveTrackSourceDurationSeconds
+    )
+  )
+  const selectedTransitionStart = ref<number | null>(null)
+  const adjacent = computed(() =>
+    adjacentTransitions(
+      transitionStops.value,
+      playheadVisible.value ? playheadSec.value : -Infinity,
+      selectedTransitionStart.value
+    )
+  )
+  let pendingPlayheadSec: number | null = null
   const transportError = ref('')
   const followPlayheadEnabled = ref(false)
 
@@ -184,11 +211,11 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     hasInternalPlaybackSequence(entry.playbackSequence)
   const resolvePlaybackSourceMode = (entry: TransportEntry): TransportPlaybackSourceMode => {
     const hasSequence = hasEntryInternalSequence(entry)
-    if (hasSequence && entry.masterTempo) return 'sequenced-r3'
+    if (hasSequence && needsPitchProcessor(entry)) return 'sequenced-r3'
     if (hasSequence && transportSequencerWorkletReady) {
       return 'sequenced-buffer'
     }
-    if (entry.masterTempo) return 'r3'
+    if (needsPitchProcessor(entry)) return 'r3'
     return 'buffer'
   }
 
@@ -282,15 +309,20 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   const {
     buildTransportEntries,
     buildTransportPlaybackEntries,
+    loadSampleWaveform,
+    readOriginalAudio,
     remapVolumeMuteSegmentsForBpm,
     readTransportBufferCache,
+    ensureDecodedAudioRef,
     ensureDecodedStemAudio,
     ensureDecodedTransportEntry,
     decodeAllTransportEntries,
     scheduleTransportPreload,
+    releaseStreamEntry,
     cleanupTransportAudioData
   } = createTimelineTransportAudioDataModule({
     tracks,
+    sampleClips: ctx.sampleClips,
     playheadSec,
     normalizedRenderZoom,
     timelineLayout,
@@ -304,6 +336,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     resolveTrackStartSec,
     resolveTrackMixEnvelope,
     resolveMixEnvelopeParams,
+    resolveEntryEnvelopeValue,
     resolveStemIdsForMode,
     resolveTrackStemFilePath,
     isStemMixMode,
@@ -398,6 +431,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
       } catch {}
       try {
         node.gain.disconnect()
+        node.outputEffects?.disconnect()
       } catch {}
     }
     transportGraphNodes = []
@@ -405,6 +439,8 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   }
 
   const stopTransport = () => {
+    if (transportSongSpans.value.size) transportSongSpans.value = new Map()
+    ctx.laneMonitor.disconnect()
     transportVersion += 1
     if (transportRaf) {
       cancelAnimationFrame(transportRaf)
@@ -429,6 +465,8 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   const locateTrackOnTimeline = (trackId: string) => {
     const item = timelineLayout.value.layout.find(({ track }) => track.id === trackId)
     if (!item) return false
+    pendingPlayheadSec = null
+    selectedTransitionStart.value = null
     stopTransport()
     playheadSec.value = item.startSec
     playheadVisible.value = true
@@ -446,13 +484,13 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   const isTimelineManualScrolling = () =>
     Boolean(isTimelinePanning?.value || isOverviewDragging?.value)
 
-  const syncTimelineScrollByPlayhead = (timelineSec: number) => {
-    if (!followPlayheadEnabled.value) return
+  const syncTimelineScrollByPlayhead = (timelineSec: number, reveal = false) => {
+    if (!reveal && !followPlayheadEnabled.value) return
     if (isTimelineManualScrolling()) return
     const viewport = resolveTimelineViewportEl()
     if (
       !viewport ||
-      viewport.closest('.timeline')?.getAttribute('data-envelope-editing') === 'true'
+      (!reveal && viewport.closest('.timeline')?.getAttribute('data-envelope-editing') === 'true')
     )
       return
     const viewportWidth = Math.max(
@@ -475,15 +513,17 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     })
   }
 
+  const currentPlayheadSec = () =>
+    transportPlaying.value && transportAudioCtx
+      ? resolveTransportClockSec(
+          transportAudioCtx.currentTime,
+          transportAudioStartAt,
+          transportBaseSec
+        )
+      : playheadSec.value
+
   const finishTransportPlayback = () => {
-    const current =
-      transportPlaying.value && transportAudioCtx
-        ? resolveTransportClockSec(
-            transportAudioCtx.currentTime,
-            transportAudioStartAt,
-            transportBaseSec
-          )
-        : playheadSec.value
+    const current = currentPlayheadSec()
     stopTransport()
     // 暂停保留实际输出位置，继续播放从这里恢复。
     playheadSec.value = Math.min(resolveTransportDuration(), current)
@@ -532,31 +572,36 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     return clampNumber(sec, 0, totalSec)
   }
 
-  const { renderMixtapeOutputWav } = createTimelineTransportRenderWavModule({
-    t,
-    buildTransportEntries,
-    readTransportBufferCache,
-    ensureDecodedTransportEntry,
-    ensureDecodedStemAudio,
-    getTransportAudioContext: () => transportAudioCtx,
-    clampNumber,
-    resolveEntryEqDbValue,
-    resolveEntryEnvelopeValue,
-    isStemMode: () => isStemMixMode(),
-    applyTransportMixParamsAtTimelineSec: (timelineSec: number, options?) =>
-      applyTransportMixParamsAtTimelineSec(timelineSec, options),
-    resolveStemIdsForMode,
-    mirrorTransportStemPlaybackRates: (
-      nodes: TrackGraphNode[],
-      audioCtx: BaseAudioContext | null,
-      automationAtSec?: number
-    ) => mirrorTransportStemPlaybackRates(nodes, audioCtx, automationAtSec)
-  })
+  const { stream, renderMixRange, renderMixtapeOutputWav } = createTimelineTransportRenderWavModule(
+    {
+      t,
+      releaseStreamEntry,
+      buildTransportPlaybackEntries,
+      buildTransportEntries,
+      readTransportBufferCache,
+      ensureDecodedTransportEntry,
+      ensureDecodedAudioRef,
+      ensureDecodedStemAudio,
+      getTransportAudioContext: () => transportAudioCtx,
+      clampNumber,
+      resolveEntryEqDbValue,
+      resolveEntryEnvelopeValue,
+      isStemMode: () => isStemMixMode(),
+      applyTransportMixParamsAtTimelineSec: (timelineSec: number, options?) =>
+        applyTransportMixParamsAtTimelineSec(timelineSec, options),
+      resolveStemIdsForMode,
+      mirrorTransportStemPlaybackRates: (
+        nodes: TrackGraphNode[],
+        audioCtx: BaseAudioContext | null,
+        automationAtSec?: number
+      ) => mirrorTransportStemPlaybackRates(nodes, audioCtx, automationAtSec)
+    }
+  )
 
   const resolveTransportPlanSampleRate = (entries: TransportEntry[]) => {
     for (const entry of entries) {
-      if (isStemMixMode()) {
-        for (const stemId of resolveStemIdsForMode()) {
+      if (entry.originalOnly || entry.stemAudioById || isStemMixMode()) {
+        for (const stemId of resolveEntryStemIds(entry, resolveStemIdsForMode())) {
           const sampleRate = Number(entry.stemAudioById?.[stemId]?.audioBuffer?.sampleRate || 0)
           if (Number.isFinite(sampleRate) && sampleRate > 0) return sampleRate
         }
@@ -583,40 +628,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
       typeof options?.automationAtSec === 'number' && Number.isFinite(options.automationAtSec)
         ? Number(options.automationAtSec)
         : audioCtx.currentTime
-    for (const node of nodes) {
-      const entry = node.entry
-      const localTimelineSec = timelineSec - entry.startSec
-      if (localTimelineSec < 0 || localTimelineSec > entry.duration) continue
-      const nextVolume = resolveEntryEnvelopeValue(entry, 'volume', localTimelineSec)
-      const nextGain = resolveEntryEnvelopeValue(entry, 'gain', localTimelineSec)
-      if (isStemMixMode()) {
-        for (const stemNode of node.stemNodes) {
-          const nextStemGain = resolveEntryEnvelopeValue(entry, stemNode.stemId, localTimelineSec)
-          try {
-            stemNode.stemGain.gain.setTargetAtTime(nextStemGain, now, 0.04)
-          } catch {}
-        }
-      } else {
-        const nextEqHighDb = resolveEntryEqDbValue(entry, 'high', localTimelineSec)
-        const nextEqMidDb = resolveEntryEqDbValue(entry, 'mid', localTimelineSec)
-        const nextEqLowDb = resolveEntryEqDbValue(entry, 'low', localTimelineSec)
-        try {
-          node.eqHigh?.gain.setTargetAtTime(nextEqHighDb, now, 0.04)
-        } catch {}
-        try {
-          node.eqMid?.gain.setTargetAtTime(nextEqMidDb, now, 0.04)
-        } catch {}
-        try {
-          node.eqLow?.gain.setTargetAtTime(nextEqLowDb, now, 0.04)
-        } catch {}
-      }
-      try {
-        node.volume.gain.setTargetAtTime(nextVolume, now, 0.04)
-      } catch {}
-      try {
-        node.gain.gain.setTargetAtTime(nextGain, now, 0.04)
-      } catch {}
-    }
+    applyGraphEnvelopes(nodes, timelineSec, now, resolveEntryEnvelopeValue, resolveEntryEqDbValue)
   }
 
   function mirrorTransportStemPlaybackRates(
@@ -624,7 +636,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     audioCtx: BaseAudioContext | null,
     automationAtSec?: number
   ) {
-    if (!audioCtx || !isStemMixMode()) return
+    if (!audioCtx) return
     const now =
       typeof automationAtSec === 'number' && Number.isFinite(automationAtSec)
         ? Number(automationAtSec)
@@ -640,7 +652,9 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     }
   }
 
-  const startTransportFrom = async (rawStartSec: number) => {
+  const startTransportFrom = async (rawStartSec: number, transitionStart: number | null = null) => {
+    pendingPlayheadSec = null
+    selectedTransitionStart.value = transitionStart
     stopTransport()
     const version = ++transportVersion
     transportDecoding.value = true
@@ -660,56 +674,15 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     const plan = buildTransportPlaybackEntries()
     const entries = plan.entries
 
-    if (entries.length) {
-      const useStemMode = isStemMixMode()
-      const pendingAudioRefs: TransportAudioRef[] = []
-      if (useStemMode) {
-        for (const entry of entries) {
-          for (const stemId of resolveStemIdsForMode()) {
-            const stemAudio = entry.stemAudioById?.[stemId]
-            if (!stemAudio) continue
-            if (readTransportBufferCache(stemAudio.filePath)) continue
-            pendingAudioRefs.push(stemAudio)
-          }
-        }
-      } else {
-        for (const entry of entries) {
-          const audioRef = entry.audioRef
-          if (!audioRef) continue
-          if (readTransportBufferCache(audioRef.filePath)) continue
-          pendingAudioRefs.push(audioRef)
-        }
-      }
-      if (pendingAudioRefs.length > 0) {
-        const failCount = await decodeAllTransportEntries(entries)
-        if (transportVersion !== version) return
-        plan.decodeFailedCount = failCount
-      } else {
-        if (useStemMode) {
-          for (const entry of entries) {
-            for (const stemId of resolveStemIdsForMode()) {
-              const stemAudio = entry.stemAudioById?.[stemId]
-              if (!stemAudio) continue
-              const cached = readTransportBufferCache(stemAudio.filePath)
-              if (!cached) continue
-              stemAudio.audioBuffer = cached
-            }
-          }
-        } else {
-          for (const entry of entries) {
-            const audioRef = entry.audioRef
-            if (!audioRef) continue
-            const cached = readTransportBufferCache(audioRef.filePath)
-            if (!cached) continue
-            audioRef.audioBuffer = cached
-          }
-        }
-      }
-    }
+    plan.decodeFailedCount = await decodeAllTransportEntries(
+      entries.filter((entry) => entry.startSec + entry.duration > rawStartSec),
+      () => transportVersion !== version
+    )
+    if (transportVersion !== version) return
 
     const playableEntries = entries.filter((entry) => {
-      if (isStemMixMode()) {
-        const requiredStemIds = resolveStemIdsForMode()
+      if (entry.originalOnly || entry.stemAudioById || isStemMixMode()) {
+        const requiredStemIds = resolveEntryStemIds(entry, resolveStemIdsForMode())
         return requiredStemIds.every((stemId) => !!entry.stemAudioById?.[stemId]?.audioBuffer)
       }
       return Boolean(entry.audioRef?.audioBuffer)
@@ -761,7 +734,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
       } catch {}
     }
     const needsSequencedBuffer = playableEntries.some(
-      (entry) => hasEntryInternalSequence(entry) && !entry.masterTempo
+      (entry) => hasEntryInternalSequence(entry) && !needsPitchProcessor(entry)
     )
     if (needsSequencedBuffer) {
       try {
@@ -796,7 +769,16 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
       node: PreparedTransportTrackGraphNode
     }> = []
     try {
-      for (const entry of playableEntries) {
+      for (const planned of playableEntries) {
+        if (planned.startSec + planned.duration <= startSec) continue
+        if (
+          (planned.rangeStems || isStemMixMode()) &&
+          !planned.sampleClip &&
+          planned.audioRef &&
+          !planned.audioRef.audioBuffer
+        )
+          await ensureDecodedAudioRef(planned.audioRef)
+        const entry = materializeExit(planned)
         const entryEnd = entry.startSec + entry.duration
         if (entryEnd <= startSec) continue
         const delaySec = Math.max(0, entry.startSec - startSec)
@@ -810,7 +792,12 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
           isStemMixMode,
           resolveStemIdsForMode,
           ensureTransportAudioContext,
-          resolveTransportOutputNode,
+          resolveTransportOutputNode: (audio) =>
+            ctx.laneMonitor.output(
+              entry.echoTap?.sourceId ?? entry.trackId,
+              audio,
+              resolveTransportOutputNode(audio)
+            ),
           resolvePlaybackSourceMode,
           resolveEntryEnvelopeValue,
           resolveEntryEqDbValue
@@ -855,6 +842,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
       return
     }
 
+    transportSongSpans.value = scheduledSongSpans(transportGraphNodes)
     const tick = () => {
       if (!transportPlaying.value || transportVersion !== version) return
       const current = resolveTransportClockSec(transportCtx.currentTime, scheduleStartAt, startSec)
@@ -889,7 +877,52 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   }
 
   const handleTransportPlayFromStart = () => {
-    void startTransportFrom(resolveTransportMinStartSec())
+    if (pendingPlayheadSec !== null && playheadSec.value === pendingPlayheadSec) {
+      void startTransportFrom(pendingPlayheadSec, selectedTransitionStart.value)
+    } else {
+      void startTransportFrom(resolveTransportMinStartSec())
+    }
+  }
+
+  const seekByBeats = computed(() =>
+    createTimelineBeatSeek(
+      timelineLayout.value.layout,
+      resolveTrackDurationSeconds,
+      resolveTrackSourceDurationSeconds
+    )
+  )
+  const seekPlayhead = (sec: number, transition: number | null) => {
+    const playing = transportPlaying.value || transportDecoding.value
+    selectedTransitionStart.value = transition
+    playheadSec.value = sec
+    playheadVisible.value = true
+    syncTimelineScrollByPlayhead(sec, true)
+    if (playing && sec < timelineDurationSec.value) void startTransportFrom(sec, transition)
+    else {
+      if (playing) stopTransport()
+      pendingPlayheadSec = sec < timelineDurationSec.value ? sec : null
+    }
+  }
+  const transitionNavigation = {
+    skipBars(bars: number) {
+      if ((!tracks.value.length && !ctx.sampleClips?.value.length) || transportPreloading.value)
+        return
+      const start = resolveTransportMinStartSec()
+      const from = playheadVisible.value ? currentPlayheadSec() : start
+      const target = clampNumber(
+        seekByBeats.value(from, bars * 4),
+        start,
+        timelineDurationSec.value
+      )
+      if (target !== from || !playheadVisible.value) seekPlayhead(target, null)
+    },
+    canPrevious: computed(() => !!adjacent.value.previous && !transportPreloading.value),
+    canNext: computed(() => !!adjacent.value.next && !transportPreloading.value),
+    jump(direction: 'previous' | 'next') {
+      const target = adjacent.value[direction]
+      if (!target || transportPreloading.value) return
+      seekPlayhead(target.preview, target.start)
+    }
   }
 
   const handleRulerSeek = (event: MouseEvent) => {
@@ -961,6 +994,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
 
   return {
     isTrackDragging,
+    transportSongSpans,
     transportPlaying,
     transportDecoding,
     transportPreloading,
@@ -980,6 +1014,18 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     rulerPlayheadStyle,
     timelinePlayheadStyle,
     handleTransportToggle,
+    transitionAudio: {
+      readOriginalAudio,
+      stream,
+      seek: (sec: number) => seekPlayhead(sec, null),
+      render: renderMixRange,
+      output: () => {
+        const context = ensureTransportAudioContext()
+        return { context, output: resolveTransportOutputNode(context) }
+      }
+    },
+    startTransportFrom,
+    transitionNavigation,
     handleTransportPlayFromStart,
     handleTransportStop,
     handleRulerSeek,
@@ -989,6 +1035,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     handleTrackDragStart,
     scheduleTransportPreload,
     cleanupTransportAndDrag,
+    loadSampleWaveform,
     renderMixtapeOutputWav,
     setTransportMasterVolume
   }

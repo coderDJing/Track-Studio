@@ -10,6 +10,15 @@ import type { TransportEntry } from '@renderer/composables/mixtape/timelineTrans
 
 const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
+export function entryHasExactEnd(entry: TransportEntry) {
+  const cut = entry.tempoSnapshot?.mixOutSec
+  return (
+    !!entry.sampleClip ||
+    !!entry.echoTap ||
+    (cut !== undefined && entry.localStartSec + entry.duration >= cut - 0.00001)
+  )
+}
+
 export const resolveEntryPlaybackOffsetSourceSec = (
   entry: TransportEntry,
   sectionTimelineOffsetSec: number

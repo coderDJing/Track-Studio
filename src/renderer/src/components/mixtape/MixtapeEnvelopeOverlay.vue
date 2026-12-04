@@ -45,7 +45,6 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
     @pointerleave="editor.handleEnvelopeStageMouseLeave()"
     @dblclick.stop.prevent="editor.handleEnvelopeStageDoubleClick(item, $event)"
     @mousedown.stop
-    @contextmenu.stop.prevent
   >
     <template v-if="curve && !segmentMode">
       <div v-if="range" class="envelope-range" :style="range"></div>

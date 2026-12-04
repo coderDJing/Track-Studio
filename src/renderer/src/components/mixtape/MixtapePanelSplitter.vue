@@ -1,0 +1,128 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+
+const props = defineProps<{ controls: string }>()
+const height = defineModel<number | null>({ required: true })
+const emit = defineEmits<{ close: [] }>()
+const { t } = useI18n()
+const wrapper = ref<HTMLElement>()
+const actual = ref(0)
+const maximum = ref(0)
+const minimum = computed(() =>
+  Math.min(maximum.value, props.controls === 'mixtape-order' ? 160 : 84)
+)
+const clamp = (value: number) => Math.max(minimum.value, Math.min(maximum.value, Math.round(value)))
+const panelStyle = computed(() => {
+  if (height.value === null || !maximum.value) return undefined
+  const px = clamp(height.value) + 'px'
+  return { height: px, maxHeight: px, boxSizing: 'border-box' as const }
+})
+let observer: ResizeObserver | undefined
+let drag: { pointer: number; y: number; height: number } | null = null
+const dragging = ref(false)
+let panel: HTMLElement | null
+let timeline: HTMLElement | null | undefined
+function measure() {
+  if (!panel || !timeline) return
+  actual.value = panel.offsetHeight
+  maximum.value = Math.floor((actual.value + timeline.offsetHeight) * 0.7)
+}
+onMounted(() => {
+  panel = document.getElementById(props.controls)
+  timeline = wrapper.value?.parentElement?.querySelector<HTMLElement>('.mixtape-main')
+  if (!panel || !timeline) return
+  measure()
+  observer = new ResizeObserver(measure)
+  observer.observe(panel)
+  observer.observe(timeline)
+})
+function nudge(px: number) {
+  measure()
+  height.value = clamp(actual.value + px)
+}
+onBeforeUnmount(() => observer?.disconnect())
+function begin(event: PointerEvent) {
+  measure()
+  if (!event.isPrimary || event.button !== 0 || !maximum.value) return
+  const target = event.currentTarget as HTMLElement
+  target.focus({ preventScroll: true })
+  target.setPointerCapture(event.pointerId)
+  drag = { pointer: event.pointerId, y: event.clientY, height: actual.value }
+  dragging.value = true
+}
+function move(event: PointerEvent) {
+  if (drag?.pointer === event.pointerId) height.value = clamp(drag.height + drag.y - event.clientY)
+}
+function end(event: PointerEvent) {
+  if (drag?.pointer !== event.pointerId) return
+  drag = null
+  dragging.value = false
+}
+</script>
+<template>
+  <div ref="wrapper" class="resizable-drawer">
+    <BubbleBoxTrigger
+      tag="div"
+      class="splitter"
+      :class="{ 'is-dragging': dragging }"
+      role="separator"
+      tabindex="0"
+      aria-orientation="horizontal"
+      :aria-controls="controls"
+      :aria-label="t('mixtape.arrangePanelHeight')"
+      :title="dragging ? '' : t('mixtape.arrangePanelResizeHint')"
+      :aria-valuemin="Math.min(actual, minimum)"
+      :aria-valuemax="Math.max(actual, maximum)"
+      :aria-valuenow="actual"
+      @pointerdown.prevent="begin"
+      @pointermove="move"
+      @pointerup="end"
+      @pointercancel="end"
+      @lostpointercapture="end"
+      @dblclick.prevent="height = null"
+      @keydown.up.stop.prevent="nudge(24)"
+      @keydown.down.stop.prevent="nudge(-24)"
+      @keydown.home.stop.prevent="height = null"
+      @keydown.end.stop.prevent="height = maximum"
+      @keydown.esc.stop.prevent="emit('close')"
+    ></BubbleBoxTrigger>
+    <slot :panel-style="panelStyle"></slot>
+  </div>
+</template>
+<style scoped>
+.resizable-drawer {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.splitter {
+  position: relative;
+  height: 6px;
+  flex: none;
+  cursor: ns-resize;
+  touch-action: none;
+  background: var(--bg-elev);
+  outline: none;
+}
+.splitter::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: calc(50% - 14px);
+  width: 28px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.splitter:hover::before,
+.splitter:focus-visible::before,
+.splitter.is-dragging::before {
+  background: var(--accent);
+}
+.splitter:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+</style>

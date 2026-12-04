@@ -4,7 +4,7 @@ import type { MixParamUndoEntry } from './gainEnvelopeEditorTypes'
 
 export const createGainEnvelopeHistory = (options: {
   inverse: (entry: MixParamUndoEntry) => MixParamUndoEntry | null
-  restore: (entry: MixParamUndoEntry) => boolean
+  restore: (entry: MixParamUndoEntry) => boolean | Promise<boolean>
   cancel: () => boolean
 }) => {
   const undo = shallowRef<MixParamUndoEntry[]>([])
@@ -19,11 +19,24 @@ export const createGainEnvelopeHistory = (options: {
     const target = forward ? undo : redo
     while (source.value.length) {
       const entry = source.value[source.value.length - 1]
-      source.value = source.value.slice(0, -1)
+      const remaining = source.value.slice(0, -1)
+      source.value = remaining
       const inverse = options.inverse(entry)
-      if (!options.restore(entry)) continue
-      // Existing arrangement actions supply undo only; they form a redo boundary.
-      target.value = inverse ? [...target.value, inverse].slice(-MIX_PARAM_UNDO_STACK_LIMIT) : []
+      const transfer = () => {
+        // Existing arrangement actions supply undo only; they form a redo boundary.
+        target.value = inverse ? [...target.value, inverse].slice(-MIX_PARAM_UNDO_STACK_LIMIT) : []
+      }
+      const restored = options.restore(entry)
+      if (restored instanceof Promise) {
+        void restored.then((success) => {
+          if (source.value !== remaining) return
+          if (success) transfer()
+          else source.value = [...remaining, entry]
+        })
+        return true
+      }
+      if (!restored) continue
+      transfer()
       return true
     }
     return false

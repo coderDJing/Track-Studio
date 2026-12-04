@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises'
+import { arrangementLayoutKey, arrangementTempoKey } from '../../shared/mixtapeArrangement'
+import { listPositionLocks, readPositionLockIds } from '../../shared/mixtapePositionLocks'
 import type {
   MixtapeArrangementRequest,
   MixtapeArrangementResult,
@@ -76,6 +78,13 @@ const parseRequest = (
   return {
     playlistId: value.playlistId.trim(),
     entries,
+    ...(typeof value.expectedLayout === 'string' ? { expectedLayout: value.expectedLayout } : {}),
+    ...(typeof value.expectedTempo === 'string' ? { expectedTempo: value.expectedTempo } : {}),
+    ...(kind === 'arrangement' &&
+    value.restoreGeneratedTempo === true &&
+    typeof value.expectedTempo === 'string'
+      ? { restoreGeneratedTempo: true }
+      : {}),
     bpmEnvelope,
     bpmEnvelopeDurationSec: Number(value.bpmEnvelopeDurationSec.toFixed(4)),
     gridPhaseOffsetSec: Number(value.gridPhaseOffsetSec.toFixed(4))
@@ -95,6 +104,7 @@ export const applyMixtapeArrangement = async (
   ) {
     throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
   }
+  const originalTempo = arrangementTempoKey(getMixtapeProjectBpmEnvelope(request.playlistId))
   // 写操作核对真实音频；不能用列表视图快照代替磁盘检查。
   await Promise.all(
     items.map(async (item) => {
@@ -118,6 +128,37 @@ export const applyMixtapeArrangement = async (
     ) {
       throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     }
+    const tempo = getMixtapeProjectBpmEnvelope(request.playlistId)
+    const liveTempo = arrangementTempoKey(tempo)
+    const layout = current.map((item) => {
+      const info: unknown = JSON.parse(item.infoJson || '{}')
+      if (!isRecord(info)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
+      return {
+        id: item.id,
+        mixOrder: item.mixOrder,
+        startSec: Number(info.startSec) || 0,
+        positionLockIds: readPositionLockIds(info.positionLockIds)
+      }
+    })
+    if (
+      originalTempo !== liveTempo ||
+      (request.expectedTempo !== undefined && request.expectedTempo !== liveTempo) ||
+      (request.expectedLayout !== undefined &&
+        request.expectedLayout !== arrangementLayoutKey(layout))
+    )
+      throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+    const positions = new Map(request.entries.map((e) => [e.itemId, e.startSec]))
+    const moved = new Set(
+      layout.filter((t) => Math.abs(positions.get(t.id)! - t.startSec) > 0.00011).map((t) => t.id)
+    )
+    for (const { first, second } of listPositionLocks(layout)) {
+      if (
+        moved.has(first) ||
+        moved.has(second) ||
+        (tempo.bpmEnvelope.length && liveTempo !== arrangementTempoKey(request))
+      )
+        throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+    }
     return writeArrangement(db, request)
   })()
 }
@@ -134,9 +175,9 @@ function writeArrangement(
   const projectInfo: unknown = project.info_json ? JSON.parse(project.info_json) : {}
   if (!isRecord(projectInfo)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
   Object.assign(projectInfo, {
-    mixBpmEnvelope: request.bpmEnvelope,
-    mixBpmEnvelopeDurationSec: request.bpmEnvelopeDurationSec,
-    mixBpmEnvelopePhaseOffsetSec: request.gridPhaseOffsetSec,
+    mixBpmEnvelope: request.restoreGeneratedTempo ? [] : request.bpmEnvelope,
+    mixBpmEnvelopeDurationSec: request.restoreGeneratedTempo ? 0 : request.bpmEnvelopeDurationSec,
+    mixBpmEnvelopePhaseOffsetSec: request.restoreGeneratedTempo ? 0 : request.gridPhaseOffsetSec,
     mixBpmEnvelopeUpdatedAt: Date.now()
   })
   const update = db.prepare(
@@ -166,7 +207,8 @@ function writeArrangement(
   ) {
     throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
   }
-  const { playlistId: _playlistId, ...snapshot } = request
+  const { entries, bpmEnvelope, bpmEnvelopeDurationSec, gridPhaseOffsetSec } = request
+  const snapshot = { entries, bpmEnvelope, bpmEnvelopeDurationSec, gridPhaseOffsetSec }
   return { updated: request.entries.length, snapshot }
 }
 

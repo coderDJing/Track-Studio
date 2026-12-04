@@ -1,16 +1,12 @@
-import { nextTick } from 'vue'
+import type { MixtapeSampleClip, SampleKind } from '@shared/mixtapeSampleClips'
+import { buildMixCueSheet } from '@shared/mixtapeCueSheet'
+import { rememberExportPreferences, type MixtapeExportSettings } from './mixtapeExportPreferences'
+import { exportMaster } from './mixtapeExportMaster'
+import { streamCommand, type StreamMix } from './mixtapeStreamRender'
+import { nextTick, shallowRef } from 'vue'
 import type ConfirmDialog from '@renderer/components/confirmDialog'
-import type {
-  MixtapeMixMode,
-  MixtapeOpenPayload,
-  MixtapeStemProfile,
-  MixtapeStemStatus,
-  MixtapeTrack
-} from '@renderer/composables/mixtape/types'
-import type {
-  MixtapeOutputProgressPayload,
-  MixtapeRenderedWavResult
-} from '@renderer/composables/mixtape/timelineTransportRenderWav'
+import type { MixtapeStemProfile, MixtapeTrack } from '@renderer/composables/mixtape/types'
+import type { MixtapeOutputProgressPayload } from '@renderer/composables/mixtape/timelineTransportRenderWav'
 import type { MixtapeOutputProgressState } from '@renderer/composables/mixtape/mixtapeOutputProgress'
 
 type ValueRef<T> = {
@@ -18,10 +14,9 @@ type ValueRef<T> = {
 }
 
 type MixtapeOutputUiContext = {
-  payload: ValueRef<MixtapeOpenPayload>
   tracks: ValueRef<MixtapeTrack[]>
-  mixtapeMixMode: ValueRef<MixtapeMixMode>
-  mixtapeStemMode: ValueRef<string>
+  chapters: () => import('@shared/mixtapeChapterText').MixtapeChapterTrackInput[]
+  hasSamples: () => boolean
   mixtapeStemProfile: ValueRef<MixtapeStemProfile>
   outputDialogVisible: ValueRef<boolean>
   outputRunning: ValueRef<boolean>
@@ -32,32 +27,19 @@ type MixtapeOutputUiContext = {
   outputProgressPercent: ValueRef<number>
   outputProgressDone: ValueRef<number>
   outputProgressTotal: ValueRef<number>
-  renderMixtapeOutputWav: (params: {
-    onProgress: (payload: MixtapeOutputProgressPayload) => void
-    shouldAbort?: () => boolean
-  }) => Promise<MixtapeRenderedWavResult>
-  normalizeMixtapeFilePath: (value: unknown) => string
-  normalizeStemProfile: (value: unknown, fallback?: MixtapeStemProfile) => MixtapeStemProfile
-  normalizeMixtapeStemStatus: (value: unknown) => MixtapeStemStatus
-  hasTrackStemPathsReady: (track: MixtapeTrack, stemMode: unknown) => boolean
-  resolveTrackStemModel: (track: MixtapeTrack) => string
-  resolveTrackTitle: (track: MixtapeTrack) => string
-  resolveMixtapeStemModelByProfile: (profile: MixtapeStemProfile) => string
+  stream: StreamMix
+  seekPeak: (sec: number) => void
   resolveMixtapeOutputProgressState: (
     current: MixtapeOutputProgressState,
     nextPayload?: MixtapeOutputProgressPayload | null
   ) => MixtapeOutputProgressState
-  DEFAULT_MIXTAPE_STEM_PROFILE: MixtapeStemProfile
   confirmDialog: typeof ConfirmDialog
   t: (key: string, payload?: Record<string, unknown>) => string
 }
 
 export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
   const {
-    payload,
     tracks,
-    mixtapeMixMode,
-    mixtapeStemMode,
     mixtapeStemProfile,
     outputDialogVisible,
     outputRunning,
@@ -68,16 +50,7 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     outputProgressPercent,
     outputProgressDone,
     outputProgressTotal,
-    renderMixtapeOutputWav,
-    normalizeMixtapeFilePath,
-    normalizeStemProfile,
-    normalizeMixtapeStemStatus,
-    hasTrackStemPathsReady,
-    resolveTrackStemModel,
-    resolveTrackTitle,
-    resolveMixtapeStemModelByProfile,
     resolveMixtapeOutputProgressState,
-    DEFAULT_MIXTAPE_STEM_PROFILE,
     confirmDialog,
     t
   } = ctx
@@ -87,8 +60,25 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
   const createOutputRequestId = () =>
     `mixtape_output_${Date.now()}_${Math.random().toString(16).slice(2)}`
 
+  const sampleOutput = shallowRef<{
+    id: string
+    filename: string
+    selection: boolean
+    clip?: MixtapeSampleClip
+  } | null>(null)
+  const openSampleOutputDialog = (
+    id: string,
+    filename: string,
+    clip?: MixtapeSampleClip,
+    selection = !!clip
+  ) => {
+    if (outputRunning.value || outputDialogVisible.value) return
+    sampleOutput.value = { id, filename, clip, selection }
+    outputDialogVisible.value = true
+  }
   const openOutputDialog = () => {
     if (outputRunning.value) return
+    sampleOutput.value = null
     outputDialogVisible.value = true
   }
 
@@ -108,10 +98,17 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     outputProgressPercent.value = nextState.percent
   }
 
-  const runMixtapeOutput = async () => {
+  const runMixtapeOutput = async (
+    destination: MixtapeExportSettings & {
+      outputPath: string
+      outputFilename: string
+    },
+    sampleId?: string,
+    selectionClip?: MixtapeSampleClip
+  ) => {
     if (outputRunning.value) return
-    const normalizedOutputPath = outputPath.value.trim()
-    const normalizedFilename = outputFilename.value.trim()
+    const normalizedOutputPath = destination.outputPath.trim()
+    const normalizedFilename = destination.outputFilename.trim()
     if (!normalizedOutputPath) {
       await confirmDialog({
         title: t('common.error'),
@@ -128,7 +125,7 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       })
       return
     }
-    if (!tracks.value.length) {
+    if (!tracks.value.length && !ctx.hasSamples()) {
       await confirmDialog({
         title: t('common.error'),
         content: [t('mixtape.outputNoTracks')],
@@ -136,62 +133,22 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       })
       return
     }
-    if (mixtapeMixMode.value === 'stem') {
-      const exportProfile = normalizeStemProfile(
-        mixtapeStemProfile.value,
-        DEFAULT_MIXTAPE_STEM_PROFILE
-      )
-      const exportModel = resolveMixtapeStemModelByProfile(exportProfile)
-      const notReadyTracks = tracks.value.filter((track: MixtapeTrack) => {
-        if (normalizeMixtapeStemStatus(track.stemStatus) !== 'ready') return true
-        if (!hasTrackStemPathsReady(track, mixtapeStemMode.value)) return true
-        return resolveTrackStemModel(track) !== exportModel
-      })
-      if (notReadyTracks.length > 0) {
-        const trackSample = notReadyTracks
-          .slice(0, 3)
-          .map((track: MixtapeTrack) => resolveTrackTitle(track))
-        const filePaths = Array.from(
-          new Set(
-            notReadyTracks
-              .map((track: MixtapeTrack) => normalizeMixtapeFilePath(track.filePath))
-              .filter((filePath: string): filePath is string => !!filePath)
-          )
-        )
-        if (
-          filePaths.length > 0 &&
-          window?.electron?.ipcRenderer?.invoke &&
-          payload.value.playlistId
-        ) {
-          try {
-            await window.electron.ipcRenderer.invoke('mixtape:stem:enqueue', {
-              playlistId: payload.value.playlistId,
-              filePaths,
-              stemMode: mixtapeStemMode.value,
-              profile: exportProfile,
-              force: false
-            })
-          } catch (error) {
-            console.error('[mixtape] enqueue export stem profile failed', {
-              playlistId: payload.value.playlistId,
-              profile: exportProfile,
-              count: filePaths.length,
-              error
-            })
-          }
-        }
+    const chapters =
+      !sampleId && destination.cueSheet && destination.outputFormat === 'wav'
+        ? ctx.chapters()
+        : undefined
+    if (chapters) {
+      try {
+        if (!buildMixCueSheet(normalizedFilename, chapters)) throw Error('mixtape.cueNoTracks')
+      } catch (error) {
         await confirmDialog({
           title: t('common.warning'),
-          content: [
-            t('mixtape.exportStemPreparing', { count: notReadyTracks.length }),
-            ...trackSample
-          ],
+          content: [t(error instanceof Error ? error.message : 'common.error')],
           confirmShow: false
         })
         return
       }
     }
-
     outputRunning.value = true
     outputCancelRequested = false
     currentOutputRequestId = createOutputRequestId()
@@ -200,43 +157,36 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     outputProgressTotal.value = 100
     outputProgressPercent.value = 0
     await nextTick()
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => resolve())
-    })
 
     const outputRequest = {
       requestId: currentOutputRequestId,
       outputPath: normalizedOutputPath,
-      outputFormat: outputFormat.value,
+      outputFormat: sampleId ? ('wav' as const) : destination.outputFormat,
       outputFilename: normalizedFilename
     }
 
     try {
-      const rendered = await renderMixtapeOutputWav({
-        onProgress: applyOutputProgressPayload,
-        // 取消要能在离线渲染途中生效，否则用户点了取消也只能干等整段混音渲染完
-        shouldAbort: () => outputCancelRequested
-      })
-      if (outputCancelRequested) {
-        throw new Error('mixtape.outputCancelled')
-      }
-      // 渲染/编码完成后还要把整段 WAV 交给主进程写盘，这一步不能没有反馈
-      applyOutputProgressPayload({
-        stageKey: 'mixtape.outputProgressFinalizing',
-        done: 98,
-        total: 100,
-        percent: 98
-      })
-      const result = await window.electron.ipcRenderer.invoke('mixtape:output', {
-        ...outputRequest,
-        wavBytes: rendered.wavBytes,
-        durationSec: rendered.durationSec,
-        sampleRate: rendered.sampleRate,
-        channels: rendered.channels
-      })
-      if (!result?.ok) {
-        throw new Error(result?.error || t('common.unknownError'))
-      }
+      const result = await exportMaster(
+        ctx.stream,
+        ctx.seekPeak,
+        {
+          id: currentOutputRequestId,
+          sample: sampleId ? { id: sampleId, clip: selectionClip } : undefined,
+          stemProfile: mixtapeStemProfile.value,
+          tailSec: sampleId ? undefined : destination.tailSec,
+          destination: {
+            ...outputRequest,
+            bitDepth: destination.bitDepth,
+            ...(chapters && { chapters })
+          },
+          onProgress: applyOutputProgressPayload,
+          shouldAbort: () => outputCancelRequested
+        },
+        !sampleId && !!destination.limiter
+      )
+      if (result === null) return
+      if (!sampleId) outputFormat.value = destination.outputFormat
+      rememberExportPreferences(!!sampleId, destination)
       applyOutputProgressPayload({
         stageKey: 'mixtape.outputProgressFinished',
         done: 100,
@@ -290,30 +240,45 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     const requestId = currentOutputRequestId
     if (!requestId) return
     try {
-      await window.electron.ipcRenderer.invoke('mixtape:output:cancel', { requestId })
+      await streamCommand(requestId, 'cancel')
     } catch (error) {
       console.error('[mixtape] cancel output failed', error)
     }
   }
 
-  const handleOutputDialogConfirm = async (payloadValue: {
-    outputPath: string
-    outputFormat: 'wav' | 'mp3'
-    outputFilename: string
-  }) => {
-    outputPath.value = payloadValue.outputPath
-    outputFormat.value = payloadValue.outputFormat
-    outputFilename.value = payloadValue.outputFilename
+  const handleOutputDialogConfirm = async (
+    payloadValue: MixtapeExportSettings & {
+      selectionKind?: SampleKind
+      outputPath: string
+      outputFilename: string
+    }
+  ) => {
+    const sample = sampleOutput.value
+    if (!sample) {
+      outputPath.value = payloadValue.outputPath
+      outputFilename.value = payloadValue.outputFilename
+    }
     outputDialogVisible.value = false
-    await runMixtapeOutput()
+    try {
+      const clip = sample?.clip && {
+        ...sample.clip,
+        kind: payloadValue.selectionKind ?? sample.clip.kind
+      }
+      await runMixtapeOutput(payloadValue, sample?.id, clip)
+    } finally {
+      if (sampleOutput.value === sample) sampleOutput.value = null
+    }
   }
 
   const handleOutputDialogCancel = () => {
+    sampleOutput.value = null
     outputDialogVisible.value = false
   }
 
   return {
     openOutputDialog,
+    openSampleOutputDialog,
+    sampleOutput,
     applyOutputProgressPayload,
     handleOutputDialogConfirm,
     handleOutputDialogCancel,

@@ -1,3 +1,4 @@
+import { linkedPositionTrackIds, listPositionLocks } from '@shared/mixtapePositionLocks'
 import { ref } from 'vue'
 import {
   DEFAULT_LANE_COUNT,
@@ -106,6 +107,8 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
     currentLaneIndex: number
     laneRects: Array<{ laneIndex: number; top: number; bottom: number }>
     snapshotTracks: MixtapeTrack[]
+    linkedIds: Set<string>
+    rippleIds: Set<string>
   } | null = null
 
   const findTrack = (trackId: string) =>
@@ -631,14 +634,15 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
     const pxPerSec = Math.max(0.0001, resolveRenderPxPerSec(normalizedRenderZoom.value))
     const deltaSec = (event.clientX - trackDragState.startClientX) / pxPerSec
     const rawStartSec = Math.max(0, trackDragState.initialStartSec + deltaSec)
-    const targetLaneIndex = resolvePointerLaneIndex(event.clientY)
+    // A locked transition keeps its lane arrangement when the mouse crosses another lane.
+    const linked = trackDragState.linkedIds.size > 1
+    const targetLaneIndex = linked
+      ? trackDragState.initialLaneIndex
+      : resolvePointerLaneIndex(event.clientY)
     trackDragState.currentLaneIndex = targetLaneIndex
     const trackDurationSec = resolveTrackDurationSeconds(currentTrackForSnap)
-    const rippleTrackIds = resolveRippleTrackIdSet(
-      trackDragState.snapshotTracks,
-      trackDragState.trackId
-    )
-    const rippleActive = event.shiftKey && rippleTrackIds.size > 1
+    const rippleTrackIds = event.shiftKey ? trackDragState.rippleIds : trackDragState.linkedIds
+    const rippleActive = rippleTrackIds.size > 1
     const initialPlacement = resolveLanePlacement({
       trackId: trackDragState.trackId,
       laneIndex: targetLaneIndex,
@@ -752,19 +756,23 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
         return {
           ...track,
           startSec: targetStartSec,
-          laneIndex: targetLaneIndex
+          laneIndex: linked ? snapshotTrack.laneIndex : targetLaneIndex
         }
       }
-      if (!rippleTrackIds.has(track.id)) return track
+      if (!trackDragState?.rippleIds.has(track.id)) return track
       // Shift 带动只挪时间、不换轨。这里必须还原“存起来的”泳道号：
       // 用按可见泳道夹取的值会把收起状态下被折回显示的曲目永久压到前两轨。
       const restoredLaneIndex = resolveMixtapeStoredLaneIndex(snapshotTrack?.laneIndex, index)
-      const restoredStartSec = roundTrackTempoSec(Math.max(0, snapshotTiming.startSec))
-      if (!rippleActive) {
+      if (!rippleTrackIds.has(track.id)) {
+        if (
+          track.startSec === snapshotTrack.startSec &&
+          track.laneIndex === snapshotTrack.laneIndex
+        )
+          return track
         return {
           ...track,
-          startSec: restoredStartSec,
-          laneIndex: restoredLaneIndex
+          startSec: snapshotTrack.startSec,
+          laneIndex: snapshotTrack.laneIndex
         }
       }
       return {
@@ -840,14 +848,17 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
     const track = findTrack(trackId)
     if (!track) return
     const pxPerSec = Math.max(0.0001, resolveRenderPxPerSec(normalizedRenderZoom.value))
+    const links = listPositionLocks(tracks.value)
     trackDragState = {
+      linkedIds: linkedPositionTrackIds(links, [trackId]),
+      rippleIds: linkedPositionTrackIds(links, resolveRippleTrackIdSet(tracks.value, trackId)),
       trackId,
       startClientX: event.clientX,
       initialStartSec: Number.isFinite(Number(item.startSec))
         ? Number(item.startSec)
         : resolveTimelineSecByX(item.startX, pxPerSec),
-      initialLaneIndex: normalizeMixtapeLaneIndex(item.laneIndex),
-      currentLaneIndex: normalizeMixtapeLaneIndex(item.laneIndex),
+      initialLaneIndex: normalizeMixtapeLaneIndex(item.laneIndex, 0, resolveActiveLaneCount()),
+      currentLaneIndex: normalizeMixtapeLaneIndex(item.laneIndex, 0, resolveActiveLaneCount()),
       laneRects: resolveDragLaneRects(event),
       snapshotTracks: tracks.value.map((trackItem: MixtapeTrack) => ({ ...trackItem }))
     }

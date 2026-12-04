@@ -43,14 +43,14 @@ import type {
   MixtapeTrack
 } from '@renderer/composables/mixtape/types'
 import type {
-  MixtapeOutputProgressPayload,
-  MixtapeRenderedWavResult
+  MixtapeOutputProgressPayload
 } from '@renderer/composables/mixtape/timelineTransportRenderWav'
 import type {
   MixtapeStemSummary,
   StemRuntimeProgressEntry
 } from '@renderer/composables/mixtape/useMixtapeStemRuntimeModule'
 import type { MixtapeOutputProgressState } from '@renderer/composables/mixtape/mixtapeOutputProgress'
+import type { MixtapeChapterTrackInput } from '@shared/mixtapeChapterText'
 import { createMixtapeOutputUi } from '@renderer/composables/mixtape/mixtapeOutputUi'
 import { createMixtapeWindowInputHandlers } from '@renderer/composables/mixtape/mixtapeWindowInput'
 import {
@@ -90,6 +90,8 @@ type ValueRef<T> = {
 type UseMixtapeBpmAndUiModuleContext = {
   payload: ValueRef<MixtapeOpenPayload>
   tracks: ValueRef<MixtapeTrack[]>
+  chapters: () => MixtapeChapterTrackInput[]
+  hasSamples: () => boolean
   mixtapeRawItems: ValueRef<MixtapeRawItem[]>
   mixtapeItemsLoading: ValueRef<boolean>
   selectedTrackId: ValueRef<string>
@@ -138,10 +140,8 @@ type UseMixtapeBpmAndUiModuleContext = {
   resolveTrackDurationSeconds: (track: MixtapeTrack) => number
   resolveTrackSourceDurationSeconds: (track: MixtapeTrack) => number
   resolveTrackFirstBeatSeconds: (track: MixtapeTrack) => number
-  resolveTrackTitle: (track: MixtapeTrack) => string
-  renderMixtapeOutputWav: (params: {
-    onProgress: (payload: MixtapeOutputProgressPayload) => void
-  }) => Promise<MixtapeRenderedWavResult>
+  stream: import('./mixtapeStreamRender').StreamMix
+  seekPeak: (sec: number) => void
   normalizeMixtapeFilePath: (value: unknown) => string
   normalizeMixtapeMixMode: (value: unknown) => MixtapeMixMode
   normalizeMixtapeStemMode: (value: unknown) => string
@@ -158,11 +158,9 @@ type UseMixtapeBpmAndUiModuleContext = {
     includeRunning?: boolean
   }) => Promise<void>
   pruneStemRuntimeProgressByTracks: (tracks: MixtapeTrack[]) => void
-  resolveTrackStemModel: (track: MixtapeTrack) => string
   syncAutoGainReferenceTrack: () => void
   resetAutoGainState: () => void
   notifyMissingTracksRemoved: (playlistId: string, removedPaths: string[]) => Promise<void> | void
-  resolveMixtapeStemModelByProfile: (profile: MixtapeStemProfile) => string
   resolveMixtapeOutputProgressState: (
     current: MixtapeOutputProgressState,
     nextPayload?: MixtapeOutputProgressPayload | null
@@ -187,6 +185,8 @@ type UseMixtapeBpmAndUiModuleContext = {
   confirmDialog: typeof ConfirmDialog
   t: (key: string, payload?: Record<string, unknown>) => string
   handleTransportStop: () => void
+  skipTimelineBars: (bars: number) => void
+  jumpTransition: (direction: 'previous' | 'next') => void
   handleTransportPlayFromStart: () => void
 }
 
@@ -242,8 +242,6 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     resolveTrackDurationSeconds,
     resolveTrackSourceDurationSeconds,
     resolveTrackFirstBeatSeconds,
-    resolveTrackTitle,
-    renderMixtapeOutputWav,
     normalizeMixtapeFilePath,
     normalizeMixtapeMixMode,
     normalizeStemProfile,
@@ -254,11 +252,9 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     hasTrackStemPathsReady,
     autoResumePendingStemJobs,
     pruneStemRuntimeProgressByTracks,
-    resolveTrackStemModel,
     syncAutoGainReferenceTrack,
     resetAutoGainState,
     notifyMissingTracksRemoved,
-    resolveMixtapeStemModelByProfile,
     resolveMixtapeOutputProgressState,
     normalizeDownbeatBeatOffset,
     normalizeBpm,
@@ -271,6 +267,8 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     confirmDialog,
     t,
     handleTransportStop,
+    skipTimelineBars,
+    jumpTransition,
     handleTransportPlayFromStart
   } = ctx
 
@@ -768,14 +766,15 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
 
   const handleTrackContextMenu = (
     item: TrackMenuContextItem | null | undefined,
-    event: MouseEvent
+    event: MouseEvent,
+    extraMenuItems = 0
   ) => {
     const trackId = item?.track?.id || ''
     if (!trackId) return
     event.preventDefault()
     event.stopPropagation()
     const menuWidth = 190
-    const menuHeight = 108
+    const menuHeight = 108 + 28 * (extraMenuItems + 2) + 9
     const { x, y } = resolveContextMenuPoint(
       {
         clickX: event.clientX,
@@ -894,20 +893,25 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     autoGainDialogVisible,
     closeTrackContextMenu,
     handleTransportStop,
+    skipTimelineBars,
+    jumpTransition,
     handleTransportPlayFromStart
   })
 
   const {
     openOutputDialog,
+    openSampleOutputDialog,
+    sampleOutput,
     applyOutputProgressPayload,
     handleOutputDialogConfirm,
     handleOutputDialogCancel,
     handleOutputCancelRunning
   } = createMixtapeOutputUi({
-    payload,
+    chapters: ctx.chapters,
+    stream: ctx.stream,
+    seekPeak: ctx.seekPeak,
+    hasSamples: ctx.hasSamples,
     tracks,
-    mixtapeMixMode,
-    mixtapeStemMode,
     mixtapeStemProfile,
     outputDialogVisible,
     outputRunning,
@@ -918,16 +922,7 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     outputProgressPercent,
     outputProgressDone,
     outputProgressTotal,
-    renderMixtapeOutputWav,
-    normalizeMixtapeFilePath,
-    normalizeStemProfile,
-    normalizeMixtapeStemStatus,
-    hasTrackStemPathsReady,
-    resolveTrackStemModel,
-    resolveTrackTitle,
-    resolveMixtapeStemModelByProfile,
     resolveMixtapeOutputProgressState,
-    DEFAULT_MIXTAPE_STEM_PROFILE,
     confirmDialog,
     t
   })
@@ -954,6 +949,8 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     handleGlobalPointerDown,
     handleWindowKeydown,
     openOutputDialog,
+    openSampleOutputDialog,
+    sampleOutput,
     applyOutputProgressPayload,
     handleOutputDialogConfirm,
     handleOutputDialogCancel,

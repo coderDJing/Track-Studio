@@ -432,6 +432,7 @@
     "overlayscrollbars-vue": "^0.5.10",
     "pinia": "^3.0.4",
     "rust_package": "./rust_package",
+    "sax": "1.6.1",
     "serato-connect": "1.4.6",
     "tar": "7.5.22",
     "undici": "^8.12.1",

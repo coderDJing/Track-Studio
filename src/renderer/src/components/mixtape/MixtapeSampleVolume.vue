@@ -1,0 +1,278 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  sampleFilterHz,
+  readSampleVolume,
+  visibleSampleVolume,
+  SAMPLE_CURVE_MAX_DB,
+  SAMPLE_CURVE_MIN_DB as low,
+  type SampleVolumePoint
+} from '@shared/mixtapeSampleVolume'
+import type { MixtapeSampleClip, SampleCurve } from '@shared/mixtapeSampleClips'
+
+const props = defineProps<{
+  clip: MixtapeSampleClip
+  channel: SampleCurve
+  duration: number
+  busy: boolean
+}>()
+const emit = defineEmits<{ change: [MixtapeSampleClip] }>()
+const { t } = useI18n()
+const stage = ref<HTMLElement>()
+const draft = ref<SampleVolumePoint[]>()
+const high = computed(() => (props.channel === 'filter' ? 0 : SAMPLE_CURVE_MAX_DB))
+const active = ref<number>()
+const start = computed(() => props.clip.sourceStartSec)
+const end = computed(() => Number((start.value + props.duration).toFixed(4)))
+const stored = computed(() =>
+  props.channel === 'volume'
+    ? props.clip.volumePoints
+    : props.channel === 'filter'
+      ? props.clip.filterPoints
+      : props.clip.eqPoints?.[props.channel]
+)
+const points = computed(() => visibleSampleVolume(stored.value ?? [], start.value, end.value))
+const visible = computed(() => draft.value ?? points.value)
+const x = (p: SampleVolumePoint) => (100 * (p.sec - start.value)) / (end.value - start.value)
+const y = (p: SampleVolumePoint) => (100 * (high.value - p.db)) / (high.value - low)
+const polyline = computed(() => visible.value.map((p) => [x(p), y(p)].join(',')).join(' '))
+const valueLabel = (p: SampleVolumePoint) =>
+  props.channel === 'filter'
+    ? Math.round(sampleFilterHz(p.db)) + ' Hz'
+    : (p.db > 0 ? '+' : '') + Number(p.db.toFixed(1)) + ' dB'
+let drag:
+  | {
+      id: number
+      index: number
+      added: boolean
+      x: number
+      y: number
+      initial: SampleVolumePoint[]
+    }
+  | undefined
+
+function write(next: SampleVolumePoint[]) {
+  if (props.busy) return
+  const outside = (stored.value ?? []).filter((p) => p.sec < start.value || p.sec > end.value)
+  const all = readSampleVolume([...outside, ...next])
+  const clip = { ...props.clip }
+  const keep = all.length > 2 || all.some((p) => p.db !== 0)
+  if (props.channel === 'volume') {
+    if (keep) clip.volumePoints = all
+    else delete clip.volumePoints
+  } else {
+    if (props.channel === 'filter') {
+      if (keep) clip.filterPoints = all
+      else delete clip.filterPoints
+      emit('change', clip)
+      return
+    }
+    const eq = { ...clip.eqPoints }
+    if (keep) eq[props.channel] = all
+    else delete eq[props.channel]
+    if (Object.keys(eq).length) clip.eqPoints = eq
+    else delete clip.eqPoints
+  }
+  emit('change', clip)
+}
+function fromPointer(event: PointerEvent) {
+  const rect = stage.value!.getBoundingClientRect()
+  const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+  const db = high.value - ((event.clientY - rect.top) / rect.height) * (high.value - low)
+  return {
+    sec: Number((start.value + fraction * (end.value - start.value)).toFixed(4)),
+    db: Math.max(low, Math.min(high.value, Math.round(db * 2) / 2))
+  }
+}
+function begin(event: PointerEvent) {
+  if (!stage.value || drag || props.busy || event.button !== 0 || !event.isPrimary) return
+  const node = (event.target as Element).closest<HTMLElement>('[data-volume-point]')
+  const initial = points.value.map((p) => ({ ...p }))
+  let index: number
+  let added = false
+  if (node) index = Number(node.dataset.volumePoint)
+  else {
+    const p = fromPointer(event)
+    index = initial.findIndex((it) => it.sec >= p.sec)
+    if (index < 0) index = initial.length - 1
+    if (initial[index].sec !== p.sec) {
+      initial.splice(index, 0, p)
+      added = true
+    }
+  }
+  const focusTarget = node ?? stage.value
+  focusTarget.focus({ preventScroll: true })
+  stage.value.setPointerCapture(event.pointerId)
+  drag = { id: event.pointerId, index, added, initial, x: event.clientX, y: event.clientY }
+  active.value = index
+  draft.value = initial
+}
+function move(event: PointerEvent) {
+  if (!drag || drag.id !== event.pointerId || !stage.value) return
+  const { index, initial } = drag
+  if (event.clientX === drag.x && event.clientY === drag.y) {
+    draft.value = initial
+    return
+  }
+  const p = fromPointer(event)
+  p.sec =
+    index === 0 || index === initial.length - 1
+      ? initial[index].sec
+      : Number(
+          Math.max(
+            initial[index - 1].sec + 0.0001,
+            Math.min(initial[index + 1].sec - 0.0001, p.sec)
+          ).toFixed(4)
+        )
+  draft.value = initial.map((v, i) => (i === index ? p : v))
+}
+function cancel() {
+  const id = drag?.id
+  drag = undefined
+  draft.value = undefined
+  if (id !== undefined && stage.value?.hasPointerCapture(id)) stage.value.releasePointerCapture(id)
+}
+function finish(event: PointerEvent) {
+  if (drag?.id !== event.pointerId) return
+  move(event)
+  const next = draft.value,
+    changed = drag.added || next !== drag.initial
+  cancel()
+  if (next && changed) write(next)
+}
+function key(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (drag) cancel()
+    return
+  }
+  const handle = event.target instanceof HTMLElement ? event.target.dataset.volumePoint : undefined
+  const i = handle === undefined ? active.value : Number(handle)
+  if (i === undefined || props.busy || drag) return
+  const next = points.value.map((p) => ({ ...p }))
+  const p = next[i]
+  if (!p) return
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (i > 0 && i < next.length - 1) next.splice(i, 1)
+    else p.db = 0
+    active.value = undefined
+    stage.value?.focus({ preventScroll: true })
+  } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    p.db = Math.max(low, Math.min(high.value, p.db + (event.key === 'ArrowUp' ? 1 : -1)))
+  } else return
+  event.preventDefault()
+  event.stopPropagation()
+  write(next)
+}
+watch([() => props.clip, () => props.duration], cancel)
+</script>
+
+<template>
+  <div
+    ref="stage"
+    class="sample-volume-editor"
+    role="group"
+    tabindex="-1"
+    :aria-label="t('mixtape.sampleCurve.' + channel)"
+    @pointerdown.stop.prevent="begin"
+    @pointermove="move"
+    @pointerup.stop="finish"
+    @lostpointercapture="cancel"
+    @pointercancel="cancel"
+    @contextmenu.stop.prevent
+    @mousedown.stop
+    @keydown="key"
+    @keydown.delete.stop.prevent
+    @keydown.backspace.stop.prevent
+  >
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <polyline
+        :points="polyline"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        vector-effect="non-scaling-stroke"
+      />
+    </svg>
+    <button
+      v-for="(p, i) in visible"
+      :key="i"
+      type="button"
+      class="sample-volume-point"
+      :data-volume-point="i"
+      :style="{ left: x(p) + '%', top: y(p) + '%' }"
+      role="slider"
+      :aria-label="
+        t('mixtape.sampleCurve.point', {
+          channel: t('mixtape.sampleCurve.' + channel),
+          sec: Number((p.sec - start).toFixed(2))
+        })
+      "
+      aria-orientation="vertical"
+      :aria-valuemin="low"
+      :aria-valuemax="high"
+      :aria-valuenow="Number(p.db.toFixed(1))"
+      :aria-valuetext="valueLabel(p)"
+      @focus="active = i"
+      @pointerenter="active = i"
+    />
+    <span v-if="active !== undefined && visible[active]" class="sample-volume-value">{{
+      valueLabel(visible[active])
+    }}</span>
+  </div>
+</template>
+
+<style scoped>
+.sample-volume-editor {
+  position: absolute;
+  inset: 17px 6px 6px;
+  touch-action: none;
+  color: var(--text);
+  outline: none;
+  cursor: crosshair;
+  z-index: 1;
+}
+.sample-volume-editor svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+button.sample-volume-point {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  cursor: ns-resize;
+  touch-action: none;
+}
+.sample-volume-point::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--waveform-bg);
+}
+.sample-volume-point:hover::after,
+.sample-volume-point:focus-visible::after {
+  background: var(--accent);
+}
+.sample-volume-value {
+  position: absolute;
+  right: 2px;
+  top: -15px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--waveform-bg);
+  border-radius: 3px;
+  padding-inline: 3px;
+  pointer-events: none;
+}
+</style>

@@ -1,4 +1,7 @@
-﻿import { ipcMain } from 'electron'
+import { saveTransitionMove } from '../mixtapeTransitionMoveDb'
+import { registerOutputStreamHandler } from './mixtapeOutputStreamHandler'
+import { registerMixtapeSampleHandlers } from './mixtapeSampleHandlers'
+import { ipcMain } from 'electron'
 import path from 'node:path'
 import fs = require('fs-extra')
 import mixtapeWindow, {
@@ -30,6 +33,8 @@ import {
   type MixtapeStemMode,
   type MixtapeStemProfile
 } from '../mixtapeDb'
+import { saveMixtapeVocalOnlyRanges } from '../mixtapeVocalOnlyDb'
+import { setMixtapePositionLock } from '../mixtapePositionLockDb'
 import { summarizeMixtapeStemStatusByPlaylist } from '../mixtapeStemDb'
 import { getMixtapeProjectLaneCount, upsertMixtapeProjectLaneCount } from '../mixtapeProjectTempoDb'
 import { FIXED_MIXTAPE_STEM_MODE } from '../../shared/mixtapeStemMode'
@@ -180,6 +185,25 @@ export function registerMixtapeHandlers() {
         stemSummary
       }
     }
+  )
+
+  ipcMain.handle(
+    'mixtape:move-transition',
+    (_event, payload: Parameters<typeof saveTransitionMove>[0]) => saveTransitionMove(payload)
+  )
+  registerMixtapeSampleHandlers()
+  registerOutputStreamHandler()
+
+  ipcMain.handle(
+    'mixtape:set-vocal-only-ranges',
+    (_event, payload: Parameters<typeof saveMixtapeVocalOnlyRanges>[0]) =>
+      saveMixtapeVocalOnlyRanges(payload)
+  )
+
+  ipcMain.handle(
+    'mixtape:set-position-lock',
+    (_event, payload: Parameters<typeof setMixtapePositionLock>[0]) =>
+      setMixtapePositionLock(payload)
   )
 
   ipcMain.handle('mixtape:project:get-mix-mode', async (_e, payload?: { playlistId?: string }) => {
@@ -902,8 +926,17 @@ export function registerMixtapeHandlers() {
     async (
       _e,
       payload?: {
+        requireAll?: boolean
         param?: string
-        entries?: Array<{ itemId?: string; gainEnvelope?: Array<{ sec?: number; gain?: number }> }>
+        entries?: Array<{
+          itemId?: string
+          effectsOnly?: boolean
+          filterOuts?: unknown
+          beforeFilterOuts?: unknown
+          beforeEchoOuts?: unknown
+          echoOuts?: unknown
+          gainEnvelope?: Array<{ sec?: number; gain?: number }>
+        }>
       }
     ) => {
       const paramRaw = typeof payload?.param === 'string' ? payload.param.trim() : ''
@@ -927,6 +960,12 @@ export function registerMixtapeHandlers() {
           'gain' | 'high' | 'mid' | 'low' | 'vocal' | 'inst' | 'bass' | 'drums' | 'volume',
         entries.map((item) => ({
           itemId: typeof item?.itemId === 'string' ? item.itemId : '',
+          effectsOnly: item?.effectsOnly === true,
+          filterOuts: item?.filterOuts,
+          beforeFilterOuts: item?.beforeFilterOuts,
+          ...(item?.echoOuts === undefined
+            ? {}
+            : { echoOuts: item.echoOuts, beforeEchoOuts: item.beforeEchoOuts }),
           gainEnvelope: Array.isArray(item?.gainEnvelope)
             ? item.gainEnvelope
                 .map((point) => ({
@@ -941,7 +980,8 @@ export function registerMixtapeHandlers() {
                     point.gain > 0
                 )
             : []
-        }))
+        })),
+        { requireAll: payload?.requireAll === true }
       )
     }
   )

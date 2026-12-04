@@ -1,3 +1,25 @@
+import { hasStemRangeEdits } from '@shared/mixtapeVocalOnly'
+import type { SampleExport } from './mixtapeStreamRender'
+import {
+  resolveMixtapeStemModelByProfile,
+  type MixtapeStemProfile
+} from '@shared/mixtapeStemProfiles'
+import { trackPumpPoints, type PumpPoint } from './timelineRhythmFx'
+import type { RhythmRange } from '@shared/mixtapeRhythmFx'
+import { prepareAuditionStems } from './timelineStemWindows'
+import type { FilterOut } from '@shared/mixtapeFilterOut'
+import { externalSampleAudio } from './externalSampleAudio'
+import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
+import type { EchoOut } from '@shared/mixtapeEchoOut'
+import { resolveTrackEchoTiming } from './timelineBeatNavigation'
+import { echoEntries } from './timelineEchoOut'
+import {
+  buildSampleWaveform,
+  projectSampleClip,
+  samplePlaybackEntries
+} from './timelineSampleClips'
+import { analyzeVocalSample } from './vocalSampleAnalysis'
+import type { VocalAnalysis } from '@shared/mixtapeVocalTimbre'
 import { resolveTransportEntryPlaybackRate } from './timelineTransportPlaybackRate'
 import { RendererFilePathMap, RendererFilePathSet } from '@renderer/utils/filePathComparison'
 import type { Ref } from 'vue'
@@ -46,6 +68,7 @@ type TimelineSequentialLayoutEntry = {
 
 type TimelineTransportAudioDataCtx = {
   tracks: Ref<MixtapeTrack[]>
+  sampleClips?: Readonly<Ref<MixtapeSampleClip[]>>
   playheadSec: Ref<number>
   normalizedRenderZoom: Ref<number>
   timelineLayout: Ref<{ totalWidth: number }>
@@ -65,6 +88,7 @@ type TimelineTransportAudioDataCtx = {
     param: MixtapeEnvelopeParamId
   ) => MixtapeGainPoint[]
   resolveMixEnvelopeParams: () => MixtapeEnvelopeParamId[]
+  resolveEntryEnvelopeValue: (entry: TransportEntry, param: TransportStemId, sec: number) => number
   resolveStemIdsForMode: () => TransportStemId[]
   resolveTrackStemFilePath: (track: MixtapeTrack, stemId: TransportStemId) => string
   isStemMixMode: () => boolean
@@ -95,6 +119,27 @@ export type TransportStemAudioRef = {
 type PreloadAudioRef = TransportAudioRef | TransportStemAudioRef
 
 export type TransportEntry = {
+  rangeEq?: boolean
+  rangeStems?: boolean
+  originalOnly?: boolean
+  windowOrigin?: number
+  windowSource?: string
+  exitRender?: { kind: 'roll' | 'brake' | 'reverb'; beat: number }
+  exitControlSec?: number
+  echoTap?: { sourceId: string; level: number }
+  pumpPoints?: PumpPoint[]
+  riserRanges?: RhythmRange[]
+  filterOuts?: FilterOut[]
+  echoOuts?: EchoOut[]
+  sampleFilter?: MixtapeSampleClip['filterPoints']
+  sampleEq?: MixtapeSampleClip['eqPoints']
+  sampleVolume?: MixtapeSampleClip['volumePoints']
+  replacementRanges?: { start: number; end: number }[]
+  sampleClip?: true
+  sampleFadeDuration?: number
+  sampleFadeOffset?: number
+  fadeInSec?: number
+  fadeOutSec?: number
   trackId: string
   filePath: string
   startSec: number
@@ -104,6 +149,7 @@ export type TransportEntry = {
   beatSec: number
   firstBeatSec: number
   downbeatBeatOffset: number
+  pitchSemitones?: number
   masterTempo: boolean
   syncAnchorSec: number
   sourceDuration: number
@@ -293,7 +339,14 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     clearTransportPreloadTimer()
   }
 
-  const buildTransportEntriesInternal = (splitLoopSections: boolean) => {
+  const buildTransportEntriesInternal = (
+    splitLoopSections: boolean,
+    trackIds?: ReadonlySet<string>,
+    previewSample?: MixtapeSampleClip[],
+    windowPreview = false,
+    positions?: ReadonlyMap<string, number>,
+    exportProfile?: MixtapeStemProfile
+  ) => {
     const pxPerSec = Math.max(0.0001, ctx.resolveRenderPxPerSec(ctx.normalizedRenderZoom.value))
     const snapshot = ctx.buildSequentialLayoutForZoom(ctx.normalizedRenderZoom.value)
     const startSecById = new Map<string, number>()
@@ -309,12 +362,44 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     let missingDurationCount = 0
     let stemNotReadyCount = 0
     let missingStemAssetCount = 0
-    const useStemMode = ctx.isStemMixMode()
+    const useStemMode = ctx.isStemMixMode() || (!!exportProfile && !!trackIds)
     const entries: TransportEntry[] = []
-    for (const track of ctx.tracks.value) {
-      const stemStatus = useStemMode ? ctx.normalizeMixtapeStemStatus(track.stemStatus) : 'ready'
-      const stemReadyForPlayback = !useStemMode || stemStatus === 'ready'
-      if (useStemMode && !stemReadyForPlayback) {
+    const samples = (ctx.sampleClips?.value ?? []).map((clip) =>
+      positions?.has(clip.trackId) && clip.followOffsetSec !== undefined
+        ? { ...clip, startSec: Math.max(0, positions.get(clip.trackId)! + clip.followOffsetSec) }
+        : clip
+    )
+    const candidates = previewSample
+      ? [
+          ...samples.filter((saved) => !previewSample.some(({ id }) => id === saved.id)),
+          ...previewSample
+        ]
+      : samples
+    const selectedSamples = trackIds
+      ? candidates.filter((clip) => trackIds.has(`sample:${clip.id}`))
+      : samples
+    const sampleSources = new Set(
+      selectedSamples.filter((clip) => !clip.externalSource).map((clip) => clip.trackId)
+    )
+    for (const saved of ctx.tracks.value) {
+      const track = positions?.has(saved.id)
+        ? { ...saved, startSec: positions.get(saved.id) }
+        : saved
+      if (trackIds && !trackIds.has(track.id) && !sampleSources.has(track.id)) continue
+      const rangeStems = hasStemRangeEdits(track)
+      const trackUsesStems = useStemMode || rangeStems
+      const stemStatus = ctx.normalizeMixtapeStemStatus(track.stemStatus)
+      const stemReadyForPlayback =
+        stemStatus === 'ready' &&
+        (!exportProfile ||
+          track.stemModel?.trim() === resolveMixtapeStemModelByProfile(exportProfile))
+      const needsTrackStems =
+        useStemMode &&
+        !rangeStems &&
+        (!trackIds ||
+          trackIds.has(track.id) ||
+          selectedSamples.some((clip) => clip.trackId === track.id && clip.kind !== 'full'))
+      if (needsTrackStems && !stemReadyForPlayback) {
         stemNotReadyCount += 1
       }
       const filePath = String(track.filePath || '').trim()
@@ -342,10 +427,11 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
       )
       const downbeatBeatOffset = normalizeBeatOffset(track.downbeatBeatOffset, 4)
       const masterTempo = track.masterTempo !== false
-      const trackStartSec = startSecById.get(track.id) ?? ctx.resolveTrackStartSec(track)
-      const visibleDownbeatLines = runtimeTempoSnapshot.timeMap
-        .buildVisibleGridLines(Number.POSITIVE_INFINITY)
-        .filter((line) => line.level === 'downbeat')
+      const trackStartSec =
+        positions?.get(track.id) ?? startSecById.get(track.id) ?? ctx.resolveTrackStartSec(track)
+      const gridLines = runtimeTempoSnapshot.timeMap.buildVisibleGridLines(Number.POSITIVE_INFINITY)
+      const visibleDownbeatLines = gridLines.filter((line) => line.level === 'downbeat')
+      const pumpPoints = trackPumpPoints(track, runtimeTempoSnapshot, gridLines)
       const activeParams = ctx.resolveMixEnvelopeParams()
       const mixEnvelopes = activeParams.reduce(
         (acc, param) => {
@@ -368,22 +454,20 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
         trackDuration
       )
       const decodeMode: 'browser' | 'ipc' = canPlayHtmlAudio(filePath) ? 'browser' : 'ipc'
-      const audioRef = useStemMode
-        ? undefined
-        : {
-            filePath,
-            decodeMode,
-            audioBuffer: null
-          }
+      const audioRef = {
+        filePath,
+        decodeMode,
+        audioBuffer: null
+      }
       const stemIds = ctx.resolveStemIdsForMode()
       let stemAudioById: Partial<Record<TransportStemId, TransportStemAudioRef>> | undefined
-      if (useStemMode && stemReadyForPlayback) {
+      if ((trackUsesStems || sampleSources.has(track.id)) && stemReadyForPlayback) {
         const nextStemAudioById: Partial<Record<TransportStemId, TransportStemAudioRef>> = {}
         let stemAssetsMissing = false
         for (const stemId of stemIds) {
           const stemFilePath = ctx.resolveTrackStemFilePath(track, stemId)
           if (!stemFilePath) {
-            missingStemAssetCount += 1
+            if (needsTrackStems) missingStemAssetCount += 1
             stemAssetsMissing = true
             break
           }
@@ -397,6 +481,18 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
         if (!stemAssetsMissing) {
           stemAudioById = nextStemAudioById
         }
+      }
+      const windowSource =
+        (rangeStems || (useStemMode && windowPreview)) && !stemAudioById ? filePath : undefined
+      if (windowSource) {
+        stemAudioById = {}
+        for (const stemId of stemIds)
+          stemAudioById[stemId] = {
+            stemId,
+            filePath: windowSource,
+            decodeMode: 'browser',
+            audioBuffer: null
+          }
       }
       const loopValue =
         Array.isArray(track.loopSegments) && track.loopSegments.length
@@ -440,6 +536,7 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
               repeatIndex: 0
             }
           ]
+      const trackEntries: TransportEntry[] = []
       for (const section of sectionList) {
         const duration = Number((section.displayEndSec - section.displayStartSec).toFixed(4))
         if (!Number.isFinite(duration) || duration <= 0.0001) continue
@@ -479,8 +576,19 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
                 beatSec,
                 downbeatBeatOffset
               })
-        entries.push({
+        trackEntries.push({
           trackId: track.id,
+          rangeStems,
+          rangeEq: rangeStems && !useStemMode,
+          windowSource,
+          echoOuts: resolveTrackEchoTiming(
+            track,
+            trackStartSec,
+            ctx.resolveTrackSourceDurationSeconds
+          ).filter((r) => useStemMode || r.kind !== 'vocalEcho'),
+          pumpPoints,
+          riserRanges: track.riserRanges,
+          filterOuts: track.filterOuts,
           filePath,
           startSec,
           bpm,
@@ -489,6 +597,7 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
           beatSec,
           firstBeatSec,
           downbeatBeatOffset,
+          pitchSemitones: track.pitchSemitones,
           masterTempo,
           syncAnchorSec,
           sourceDuration,
@@ -506,9 +615,54 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
           dynamicTempoSegments: dynamicTempoSegments.length ? dynamicTempoSegments : undefined,
           playbackSequence: splitLoopSections ? undefined : playbackSequence,
           audioRef,
-          stemAudioById
+          stemAudioById: trackUsesStems ? stemAudioById : undefined
         })
       }
+      if (!trackIds || trackIds.has(track.id)) {
+        const replacementRanges = samples
+          .filter((c) => c.replacesTrackId === track.id)
+          .map((c) => ({ start: c.startSec, end: c.startSec + c.sourceEndSec - c.sourceStartSec }))
+        if (replacementRanges.length) {
+          for (const entry of trackEntries) entry.replacementRanges = replacementRanges
+        }
+        const cut = track.mixOutSec
+        const audible =
+          cut === undefined
+            ? trackEntries
+            : trackEntries
+                .filter((e) => e.localStartSec < cut)
+                .map((e) => ({
+                  ...e,
+                  duration: Math.min(e.duration, cut - e.localStartSec)
+                }))
+        entries.push(...audible)
+        if (track.echoOuts?.length && trackEntries.length)
+          entries.push(
+            ...echoEntries(
+              { ...trackEntries[0], playbackSequence },
+              trackStartSec,
+              resolveTrackEchoTiming(track, trackStartSec, ctx.resolveTrackSourceDurationSeconds)
+            )
+              .filter((e) => cut === undefined || e.startSec < trackStartSec + cut)
+              .map((e) =>
+                cut === undefined
+                  ? e
+                  : { ...e, duration: Math.min(e.duration, trackStartSec + cut - e.startSec) }
+              )
+          )
+      }
+      if (selectedSamples.length && trackEntries.length) {
+        const source = { ...trackEntries[0], playbackSequence, stemAudioById }
+        for (const clip of selectedSamples) {
+          if (clip.externalSource || clip.trackId !== track.id) continue
+          const entry = projectSampleClip(clip, source, useStemMode)
+          if (entry) entries.push(...samplePlaybackEntries(clip, entry, track.bpm))
+        }
+      }
+    }
+    for (const clip of selectedSamples) {
+      const external = externalSampleAudio(clip, useStemMode, canPlayHtmlAudio, !!exportProfile)
+      if (external) entries.push(...samplePlaybackEntries(clip, external.sample))
     }
     entries.sort((a, b) => a.startSec - b.startSec)
     return {
@@ -520,9 +674,22 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     }
   }
 
-  const buildTransportEntries = () => buildTransportEntriesInternal(true)
+  const buildTransportEntries = (exportProfile?: MixtapeStemProfile, sample?: SampleExport) =>
+    buildTransportEntriesInternal(
+      !sample,
+      sample && new Set([`sample:${sample.id}`]),
+      sample?.clip && [sample.clip],
+      !!exportProfile,
+      undefined,
+      exportProfile
+    )
 
-  const buildTransportPlaybackEntries = () => buildTransportEntriesInternal(false)
+  const buildTransportPlaybackEntries = (
+    trackIds?: ReadonlySet<string>,
+    previewSample?: MixtapeSampleClip[],
+    windowPreview = false,
+    positions?: ReadonlyMap<string, number>
+  ) => buildTransportEntriesInternal(false, trackIds, previewSample, windowPreview, positions)
 
   const decodeBrowser = async (filePath: string): Promise<AudioBuffer> => {
     const url = toPreviewUrl(filePath)
@@ -555,11 +722,11 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     return buffer
   }
 
-  const ensureDecodedAudio = async (audioRef: PreloadAudioRef): Promise<void> => {
+  const ensureDecodedAudio = async (audioRef: PreloadAudioRef): Promise<AudioBuffer> => {
     const cached = readTransportBufferCache(audioRef.filePath)
     if (cached) {
       audioRef.audioBuffer = cached
-      return
+      return cached
     }
     const filePath = audioRef.filePath
     let inflight = transportDecodeInflight.get(filePath)
@@ -577,6 +744,7 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
       transportDecodeInflight.set(filePath, inflight)
     }
     audioRef.audioBuffer = await inflight
+    return audioRef.audioBuffer
   }
 
   const ensureDecodedStemAudio = async (stemAudio: TransportStemAudioRef): Promise<void> => {
@@ -587,157 +755,110 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     await ensureDecodedAudio(audioRef)
   }
 
-  const ensureDecodedTransportEntry = async (entry: TransportEntry): Promise<void> => {
-    if (ctx.isStemMixMode()) {
-      const stemIds = ctx.resolveStemIdsForMode()
-      await Promise.all(
-        stemIds.map(async (stemId) => {
-          const stemAudio = entry.stemAudioById?.[stemId]
-          if (!stemAudio) return
-          await ensureDecodedStemAudio(stemAudio)
-        })
+  const ensureDecodedTransportEntry = async (
+    entry: TransportEntry,
+    stemMode = ctx.isStemMixMode(),
+    stale?: () => boolean
+  ): Promise<void> => {
+    const refs = entryAudioRefs(entry, stemMode)
+    if (!entry.originalOnly && entry.windowSource && refs.some((ref) => !ref.audioBuffer)) {
+      await prepareAuditionStems(
+        [entry],
+        { start: entry.startSec, end: entry.startSec + entry.duration },
+        stale,
+        ctx.resolveEntryEnvelopeValue
       )
       return
     }
-    if (!entry.audioRef) return
-    await ensureDecodedAudioRef(entry.audioRef)
+    await Promise.all(refs.filter((ref) => !ref.audioBuffer).map(ensureDecodedAudio))
   }
 
-  const decodeAllTransportEntries = async (entries: TransportEntry[]): Promise<number> => {
-    if (!entries.length) return 0
-    const failedTrackKeys = new Set<string>()
-    const markEntryDecodeFailed = (entry: Pick<TransportEntry, 'trackId' | 'filePath'>) => {
-      const key = String(entry.trackId || entry.filePath || '').trim()
-      if (key) failedTrackKeys.add(key)
-    }
-    if (ctx.isStemMixMode()) {
-      const stemAudioByPath = new RendererFilePathMap<{
-        audio: TransportStemAudioRef
-        entries: Array<Pick<TransportEntry, 'trackId' | 'filePath'>>
-      }>()
-      for (const entry of entries) {
-        for (const stemId of ctx.resolveStemIdsForMode()) {
-          const stemAudio = entry.stemAudioById?.[stemId]
-          if (!stemAudio) continue
-          const filePath = String(stemAudio.filePath || '').trim()
-          if (!filePath) continue
-          const existing = stemAudioByPath.get(filePath)
-          if (existing) {
-            existing.entries.push(entry)
-          } else {
-            stemAudioByPath.set(filePath, {
-              audio: stemAudio,
-              entries: [entry]
-            })
-          }
-        }
-      }
-      const failedStemPaths = new Set<string>()
-      const stemAudioEntries = Array.from(stemAudioByPath.entries())
-      await Promise.all(
-        stemAudioEntries.map(async ([filePath, item]) => {
-          try {
-            await ensureDecodedStemAudio(item.audio)
-          } catch (error) {
-            console.error(
-              `[mixtape-transport] 解码失败 (${item.audio.decodeMode}):`,
-              item.audio.filePath,
-              error
-            )
-            failedStemPaths.add(filePath)
-            item.entries.forEach(markEntryDecodeFailed)
-          }
-        })
-      )
-      for (const entry of entries) {
-        const hasKnownFailedStem = ctx.resolveStemIdsForMode().some((stemId) => {
-          const filePath = String(entry.stemAudioById?.[stemId]?.filePath || '').trim()
-          return !!filePath && failedStemPaths.has(filePath)
-        })
-        if (hasKnownFailedStem) {
-          markEntryDecodeFailed(entry)
-          continue
-        }
-        try {
-          await ensureDecodedTransportEntry(entry)
-        } catch (error) {
-          console.error('[mixtape-transport] stem entry preprocess failed:', entry.filePath, error)
-          markEntryDecodeFailed(entry)
-        }
-      }
-      return failedTrackKeys.size
-    }
-    const audioRefByPath = new RendererFilePathMap<{
-      audio: TransportAudioRef
-      entries: Array<Pick<TransportEntry, 'trackId' | 'filePath'>>
-    }>()
-    for (const entry of entries) {
-      const audioRef = entry.audioRef
-      const filePath = String(audioRef?.filePath || '').trim()
-      if (!audioRef || !filePath) continue
-      const existing = audioRefByPath.get(filePath)
-      if (existing) {
-        existing.entries.push(entry)
-      } else {
-        audioRefByPath.set(filePath, {
-          audio: audioRef,
-          entries: [entry]
-        })
-      }
-    }
-    const failedAudioPaths = new Set<string>()
-    await Promise.all(
-      Array.from(audioRefByPath.entries()).map(async ([filePath, item]) => {
-        try {
-          await ensureDecodedAudioRef(item.audio)
-        } catch (error) {
-          console.error(
-            `[mixtape-transport] 解码失败 (${item.audio.decodeMode}):`,
-            item.audio.filePath,
-            error
-          )
-          failedAudioPaths.add(filePath)
-          item.entries.forEach(markEntryDecodeFailed)
-        }
-      })
+  function entryAudioRefs(
+    entry: TransportEntry,
+    stemMode = ctx.isStemMixMode()
+  ): PreloadAudioRef[] {
+    if (entry.stemAudioById || stemMode) return Object.values(entry.stemAudioById ?? {})
+    return entry.audioRef ? [entry.audioRef] : []
+  }
+
+  const loadSampleWaveform = async (
+    clip: MixtapeSampleClip,
+    bins = 144,
+    stale?: () => boolean,
+    vocalAnalysis?: VocalAnalysis
+  ): Promise<number[]> => {
+    const id = `sample:${clip.id}`
+    const inspect = vocalAnalysis && clip.kind === 'vocal'
+    const clips = inspect
+      ? [
+          clip,
+          ...(['inst', 'drums'] as const).map((kind) => ({
+            ...clip,
+            kind,
+            id: clip.id + '-' + kind
+          }))
+        ]
+      : [clip]
+    const { entries } = buildTransportPlaybackEntries(
+      new Set(clips.map((c) => 'sample:' + c.id)),
+      clips,
+      true
     )
-    for (const entry of entries) {
-      const filePath = String(entry.audioRef?.filePath || '').trim()
-      if (filePath && failedAudioPaths.has(filePath)) {
-        markEntryDecodeFailed(entry)
-        continue
-      }
-      try {
-        await ensureDecodedTransportEntry(entry)
-      } catch (error) {
-        console.error('[mixtape-transport] entry preprocess failed:', entry.filePath, error)
-        markEntryDecodeFailed(entry)
+    const sample = entries.find((entry) => entry.trackId === id)
+    if (!sample) return []
+    if (inspect) {
+      // Request all three stems in the same model window so they are time-aligned.
+      for (const kind of ['inst', 'drums'] as const) {
+        const ref = entries.find((e) => e.trackId === id + '-' + kind)?.stemAudioById?.[kind]
+        if (!sample.stemAudioById || !ref) throw Error('Missing vocal analysis reference')
+        sample.stemAudioById[kind] = ref
       }
     }
-    return failedTrackKeys.size
+    if (sample.windowSource) {
+      await prepareAuditionStems(
+        [sample],
+        { start: sample.startSec, end: sample.startSec + sample.duration },
+        stale
+      )
+      if (stale?.()) return []
+    }
+    const refs = sample.audioRef ? [sample.audioRef] : Object.values(sample.stemAudioById ?? {})
+    await Promise.all(refs.filter((ref) => !ref.audioBuffer).map((ref) => ensureDecodedAudio(ref)))
+    if (stale?.()) return []
+    const count = Math.min(4096, Math.max(1, Math.ceil(bins)))
+    if (inspect) return analyzeVocalSample(clip, sample, count, vocalAnalysis, stale)
+    const buffers = refs.flatMap((ref) => (ref.audioBuffer ? [ref.audioBuffer] : []))
+    return buffers.length === refs.length ? buildSampleWaveform(clip, sample, buffers, count) : []
+  }
+
+  const decodeAllTransportEntries = async (entries: TransportEntry[], stale: () => boolean) => {
+    const failed = new Set<string>()
+    const decode = async (entry: TransportEntry) => {
+      if (stale()) return
+      try {
+        await ensureDecodedTransportEntry(entry, ctx.isStemMixMode(), stale)
+      } catch (error) {
+        if (stale()) return
+        failed.add(entry.trackId)
+        console.error('[mixtape-transport] Audio preparation failed', entry.filePath, error)
+      }
+    }
+    // File reads share the decode cache. Run model windows sequentially to bound memory.
+    await Promise.all(entries.filter((entry) => !entry.windowSource).map(decode))
+    for (const entry of entries.filter((item) => item.windowSource)) {
+      if (stale()) break
+      await decode(entry)
+    }
+    return failed.size
   }
 
   const collectUniqueTransportAudios = (entries: TransportEntry[]): PreloadAudioRef[] => {
-    const uniqueAudioRefs = new RendererFilePathMap<PreloadAudioRef>()
-    if (ctx.isStemMixMode()) {
-      for (const entry of entries) {
-        for (const stemId of ctx.resolveStemIdsForMode()) {
-          const stemAudio = entry.stemAudioById?.[stemId]
-          const stemPath = String(stemAudio?.filePath || '').trim()
-          if (!stemAudio || !stemPath || uniqueAudioRefs.has(stemPath)) continue
-          uniqueAudioRefs.set(stemPath, stemAudio)
-        }
-      }
-      return Array.from(uniqueAudioRefs.values())
-    }
-
+    const unique = new RendererFilePathMap<PreloadAudioRef>()
     for (const entry of entries) {
-      const audioRef = entry.audioRef
-      const filePath = String(audioRef?.filePath || '').trim()
-      if (!audioRef || !filePath || uniqueAudioRefs.has(filePath)) continue
-      uniqueAudioRefs.set(filePath, audioRef)
+      if (entry.windowSource) continue
+      for (const ref of entryAudioRefs(entry)) unique.set(ref.filePath, ref)
     }
-    return Array.from(uniqueAudioRefs.values())
+    return Array.from(unique.values())
   }
 
   const collectPriorityPreloadPaths = (entries: TransportEntry[]): Set<string> => {
@@ -789,23 +910,7 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
       appendEntries([...entries].sort((a, b) => a.startSec - b.startSec))
     }
 
-    const priorityPaths = new Set<string>()
-    for (const entry of selectedEntries) {
-      if (ctx.isStemMixMode()) {
-        for (const stemId of ctx.resolveStemIdsForMode()) {
-          const stemPath = String(entry.stemAudioById?.[stemId]?.filePath || '').trim()
-          if (stemPath) {
-            priorityPaths.add(stemPath)
-          }
-        }
-        continue
-      }
-      const filePath = String(entry.audioRef?.filePath || '').trim()
-      if (filePath) {
-        priorityPaths.add(filePath)
-      }
-    }
-    return priorityPaths
+    return new Set(collectUniqueTransportAudios(selectedEntries).map((ref) => ref.filePath))
   }
 
   const runTransportPreloadBatch = async (
@@ -913,14 +1018,29 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
 
   return {
     buildTransportEntries,
+    loadSampleWaveform,
     buildTransportPlaybackEntries,
     remapVolumeMuteSegmentsForBpm,
     readTransportBufferCache,
+    readOriginalAudio: (filePath: string) =>
+      ensureDecodedAudio({
+        filePath,
+        decodeMode: canPlayHtmlAudio(filePath) ? 'browser' : 'ipc',
+        audioBuffer: null
+      }),
     ensureDecodedStemAudio,
+    ensureDecodedAudioRef,
     ensureDecodedTransportEntry,
     decodeAllTransportEntries,
     scheduleTransportPreload,
     cancelTransportPreload,
+    releaseStreamEntry(entry: TransportEntry) {
+      for (const ref of [entry.audioRef, ...Object.values(entry.stemAudioById ?? {})]) {
+        if (!ref) continue
+        ref.audioBuffer = null
+        transportDecodedBufferCache.delete(ref.filePath)
+      }
+    },
     cleanupTransportAudioData
   }
 }

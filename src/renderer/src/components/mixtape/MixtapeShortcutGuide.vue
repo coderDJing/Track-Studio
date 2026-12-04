@@ -1,0 +1,209 @@
+<script setup lang="ts">
+import { computed, useId, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import bubbleBox from '@renderer/components/bubbleBox.vue'
+import { getMixtapeShortcutGroups } from '@renderer/composables/mixtape/mixtapeShortcuts'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
+
+const props = defineProps<{ stemMode: boolean }>()
+const { t } = useI18n()
+const { isMac, formatChord } = useMixtapeShortcutLabels()
+const groups = computed(() => getMixtapeShortcutGroups(isMac.value, props.stemMode))
+const anchor = useTemplateRef<HTMLButtonElement>('anchor')
+const bubble = useTemplateRef<InstanceType<typeof bubbleBox>>('bubble')
+const panel = useTemplateRef<HTMLElement>('panel')
+const guideId = useId()
+
+function scrollGuide(event: KeyboardEvent) {
+  const el = panel.value
+  if (!el) return
+  const distance = {
+    ArrowDown: 32,
+    ArrowUp: -32,
+    PageDown: el.clientHeight,
+    PageUp: -el.clientHeight
+  }
+  const delta = distance[event.key as keyof typeof distance]
+  if (!delta) return
+  event.preventDefault()
+  event.stopPropagation()
+  el.scrollBy(0, delta)
+}
+
+watch(panel, (el, _, onCleanup) => {
+  if (!el) return
+  const dismiss = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    bubble.value?.hide()
+  }
+  window.addEventListener('keydown', dismiss, true)
+  onCleanup(() => window.removeEventListener('keydown', dismiss, true))
+})
+</script>
+
+<template>
+  <button
+    ref="anchor"
+    type="button"
+    class="shortcut-guide-trigger"
+    :aria-label="t('mixtape.shortcuts.title')"
+    :aria-describedby="panel ? guideId : undefined"
+    @focus="bubble?.show()"
+    @blur="bubble?.hide()"
+    @click.stop="bubble?.show()"
+    @keydown.space.stop
+    @keydown="scrollGuide"
+  >
+    <svg viewBox="0 0 20 16" fill="none" aria-hidden="true">
+      <rect
+        x="1.5"
+        y="2"
+        width="17"
+        height="12"
+        rx="2.5"
+        stroke="currentColor"
+        stroke-width="1.3"
+      />
+      <path
+        d="M5 5.8h.6m2.6 0h.6m2.6 0h.6m2.6 0h.6M5 8.3h.6m2.6 0h.6m2.6 0h.6m2.6 0h.6M7 10.8h6"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+      />
+    </svg>
+  </button>
+  <bubbleBox
+    ref="bubble"
+    :dom="anchor"
+    :max-width="620"
+    :show-delay="160"
+    :hide-delay="220"
+    interactive
+  >
+    <div ref="panel" :id="guideId" class="shortcut-guide" role="tooltip" @wheel.stop>
+      <h2>{{ t('mixtape.shortcuts.title') }}</h2>
+      <div class="shortcut-guide__groups">
+        <section v-for="group in groups" :key="group.title">
+          <h3>{{ t(group.title) }}</h3>
+          <dl>
+            <div v-for="row in group.rows" :key="row.label" class="shortcut-guide__row">
+              <dt>{{ t(row.label) }}</dt>
+              <dd>
+                <template v-for="(chord, i) in row.chords" :key="chord">
+                  <span v-if="i" class="shortcut-guide__or">/</span>
+                  <kbd>{{ formatChord(chord) }}</kbd>
+                </template>
+              </dd>
+              <dd v-if="row.hint" class="shortcut-guide__hint">{{ t(row.hint) }}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  </bubbleBox>
+</template>
+
+<style scoped lang="scss">
+.shortcut-guide-trigger {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 26px;
+  margin-inline-end: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: help;
+  -webkit-app-region: no-drag;
+}
+.shortcut-guide-trigger:hover,
+.shortcut-guide-trigger:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.shortcut-guide-trigger:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.shortcut-guide-trigger svg {
+  width: 17px;
+  height: 15px;
+}
+.shortcut-guide {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 44px));
+  max-height: calc(100vh - 65px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 5px;
+  color: var(--text);
+}
+.shortcut-guide h2 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.shortcut-guide__groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 22px;
+}
+.shortcut-guide h3 {
+  margin: 0 0 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.shortcut-guide dl,
+.shortcut-guide dd {
+  margin: 0;
+}
+.shortcut-guide dd {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.shortcut-guide__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 23px;
+}
+.shortcut-guide__hint {
+  grid-column: 1 / -1;
+  padding: 0 0 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.shortcut-guide kbd {
+  flex: none;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  font:
+    11px/1.2 ui-monospace,
+    monospace;
+  white-space: nowrap;
+}
+.shortcut-guide__or {
+  color: var(--text-weak);
+  font-size: 10px;
+}
+@media (max-width: 610px) {
+  .shortcut-guide {
+    width: min(300px, calc(100vw - 44px));
+  }
+  .shortcut-guide__groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

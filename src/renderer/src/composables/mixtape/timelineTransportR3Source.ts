@@ -1,3 +1,4 @@
+import { trackPitchMessage } from '@shared/mixtapeTrackPitch'
 import { RubberBandNode, RubberBandOption } from '@ainsej/rubberband-wasm'
 import r3WasmDataUrl from '@ainsej/rubberband-wasm/dist/rubberband.wasm?inline'
 import type {
@@ -35,13 +36,14 @@ export const createTransportR3Source = async (
   audioCtx: TransportPlayableAudioContext,
   buffer: AudioBuffer,
   sequence?: TransportPlaybackSequence,
-  editPitch?: number
+  pitch?: number | Parameters<typeof trackPitchMessage>[0]
 ): Promise<
   TransportPlayableSource & {
     setPitchScale: (scale: number) => void
     seekTo: (offset: number) => void
   }
 > => {
+  const editPitch = typeof pitch === 'number' ? pitch : undefined
   const planBuffer = createTransportPlanBuffer(audioCtx, buffer, sequence, editPitch !== undefined)
   const channels = Math.max(1, Math.min(2, planBuffer.numberOfChannels || 1))
   const wasmBinary = await loadR3WasmBinary()
@@ -56,7 +58,8 @@ export const createTransportR3Source = async (
         : R3_MW_OPTIONS | RubberBandOption.RubberBandOptionPitchHighConsistency
   })
   node.setBuffer(planBuffer)
-  node.setPitchScale(editPitch ?? 1)
+  if (typeof pitch === 'object') node.port.postMessage(trackPitchMessage(pitch))
+  else node.setPitchScale(editPitch ?? 1)
 
   const tempoParam = node.parameters.get('tempo')
   if (!tempoParam) {

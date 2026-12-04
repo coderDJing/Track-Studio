@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { MixtapeGainEnvelopeEditor } from '@renderer/composables/mixtape/useGainEnvelopeEditor'
 import type { EnvelopeTool } from '@renderer/composables/mixtape/gainEnvelopeInteraction'
@@ -11,6 +12,9 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (event: 'toggle-expanded'): void }>()
 const { t } = useI18n()
+const { undoShortcut, redoShortcut, formatChord } = useMixtapeShortcutLabels()
+const toolHint = (tool: EnvelopeTool) =>
+  t(`mixtape.envelopeToolHint_${tool}`, { modifier: formatChord('Mod') })
 const tools: EnvelopeTool[] = ['edit', 'line', 'range', 'curve']
 const setGain = (event: Event) => {
   const input = event.target as HTMLInputElement
@@ -32,7 +36,7 @@ const setGain = (event: Event) => {
         :class="{ 'is-active': editor.envelopeTool.value === tool }"
         :aria-pressed="editor.envelopeTool.value === tool"
         :disabled="disabled"
-        :title="t(`mixtape.envelopeToolHint_${tool}`)"
+        :title="toolHint(tool)"
         @click="editor.setEnvelopeTool(tool)"
         >{{ t(`mixtape.envelopeTool_${tool}`) }}</bubbleBoxTrigger
       >
@@ -55,7 +59,7 @@ const setGain = (event: Event) => {
       type="button"
       class="button envelope-toolbar__button"
       :disabled="disabled || !editor.canUndoMixParam.value"
-      :title="t('mixtape.undoActionHint')"
+      :title="t('mixtape.undoActionHint', { shortcut: undoShortcut })"
       @click="editor.undoLastMixParamChange()"
       >{{ t('mixtape.envelopeUndo') }}</bubbleBoxTrigger
     >
@@ -65,7 +69,7 @@ const setGain = (event: Event) => {
       type="button"
       class="button envelope-toolbar__button"
       :disabled="disabled || !editor.canRedoMixParam.value"
-      :title="t('mixtape.redoActionHint')"
+      :title="t('mixtape.redoActionHint', { shortcut: redoShortcut })"
       @click="editor.redoLastMixParamChange()"
       >{{ t('mixtape.envelopeRedo') }}</bubbleBoxTrigger
     >
@@ -105,9 +109,12 @@ const setGain = (event: Event) => {
       @click="editor.deleteSelectedEnvelopePoint()"
       >{{ t('mixtape.envelopeDelete') }}</bubbleBoxTrigger
     >
-    <span class="envelope-toolbar__hint">{{
-      t(`mixtape.envelopeToolHint_${editor.envelopeTool.value}`)
-    }}</span>
+    <bubbleBoxTrigger
+      class="envelope-toolbar__hint"
+      :title="toolHint(editor.envelopeTool.value)"
+      only-when-overflow
+      >{{ toolHint(editor.envelopeTool.value) }}</bubbleBoxTrigger
+    >
   </div>
 </template>
 
@@ -115,18 +122,23 @@ const setGain = (event: Event) => {
 .envelope-toolbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 6px;
-  padding: 7px 10px;
+  padding-block: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
   color: var(--text);
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
   font-size: 12px;
-  flex: 0 0 auto;
+}
+.envelope-toolbar > :not(.envelope-toolbar__hint) {
+  flex: none;
 }
 .envelope-toolbar__tools {
   display: flex;
   gap: 2px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--border);
 }
 .envelope-toolbar__button {
   box-sizing: border-box;
@@ -137,8 +149,8 @@ const setGain = (event: Event) => {
   white-space: nowrap;
   font-size: 12px;
   color: var(--text);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 4px;
 }
 .envelope-toolbar__button:disabled {
@@ -150,9 +162,9 @@ const setGain = (event: Event) => {
   background: var(--bg-elev);
 }
 .envelope-toolbar__button.is-active {
-  background: var(--hover);
-  color: var(--accent);
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-elev));
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
 }
 .envelope-toolbar__value {
   display: flex;
@@ -171,6 +183,10 @@ const setGain = (event: Event) => {
 .envelope-toolbar__hint {
   color: var(--text-secondary);
   font-size: 11px;
-  flex: 1 1 220px;
+  flex: 1 1 90px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

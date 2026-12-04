@@ -36,7 +36,7 @@
     "next": "Next",
     "back": "Back",
     "required": "Required",
-    "loading": "Loading...",
+    "loading": "Loading",
     "unknownError": "Unknown error",
     "labelColon": "{label}:"
   }

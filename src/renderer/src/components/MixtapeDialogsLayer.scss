@@ -1,6 +1,46 @@
 @use '../styles/mixtape/auto-gain-dialog';
 @use '../styles/mixtape/tracks';
 
+.mixtape-track-menu__divider {
+  margin: 4px 6px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.mixtape-track-menu__item kbd {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--text-secondary);
+  font: 12px/1 monospace;
+}
+
+.mixtape-track-menu__item:disabled {
+  background: transparent;
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mixtape-track-menu__fade {
+  display: flex;
+  align-items: center;
+}
+
+.mixtape-track-menu__fade > .mixtape-track-menu__item {
+  width: auto;
+  flex: 1 1 auto;
+}
+
+.mixtape-track-menu__fade-reset {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.mixtape-track-menu__fade > .mixtape-track-menu__item:focus-visible,
+.mixtape-track-menu__fade-reset:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .mixtape-decode-mask,
 .mixtape-bpm-mask,
 .mixtape-bpm-failed,

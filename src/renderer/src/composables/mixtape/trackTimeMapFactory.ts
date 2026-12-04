@@ -1,3 +1,4 @@
+import { sampleWarpAt } from '@shared/mixtapeSampleWarp'
 import {
   buildTrackTargetBeatIntegralCache,
   buildTrackVisibleGridLinesFromDynamicSourceGrid,
@@ -470,6 +471,13 @@ export const createTrackTimeMapFromSnapshotPayload = (
         }))
       : undefined
   })
+  const warp = snapshot.sampleWarp
+  if (warp?.length) {
+    next.mapLocalToSource = (sec) => sampleWarpAt(warp, sec, 'local').source
+    next.mapSourceToLocal = (sec) => sampleWarpAt(warp, sec, 'source').local
+    next.sampleBpmAtLocal = (sec) => snapshot.originalBpm * sampleWarpAt(warp, sec, 'local').rate
+    next.sampleBpmAtSource = (sec) => snapshot.originalBpm * sampleWarpAt(warp, sec, 'source').rate
+  }
   writeTrackTimeMapSnapshotCache(cacheKey, next)
   return next
 }

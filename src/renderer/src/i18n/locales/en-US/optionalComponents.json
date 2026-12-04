@@ -15,6 +15,6 @@
     "downloadFailedContent": "The component download failed. Please try again later.",
     "rekordboxMissingHint": "The Rekordbox support component is missing or damaged. Download it to continue using the Rekordbox library.",
     "rekordboxEntryLabel": "Rekordbox",
-    "downloadingEntryLabel": "Downloading…"
+    "downloadingEntryLabel": "Downloading"
   }
 }

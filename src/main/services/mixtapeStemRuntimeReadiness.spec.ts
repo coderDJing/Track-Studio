@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   candidates: vi.fn(),
@@ -64,6 +64,11 @@ const manifest = {
     }
   ]
 }
+
+// The manifest, installed runtime and GPU probe in this suite all describe Windows CUDA.
+const hostPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+beforeAll(() => Object.defineProperty(process, 'platform', { ...hostPlatform, value: 'win32' }))
+afterAll(() => Object.defineProperty(process, 'platform', hostPlatform))
 
 beforeEach(() => {
   vi.clearAllMocks()

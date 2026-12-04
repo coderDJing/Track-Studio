@@ -127,7 +127,7 @@
     "pasteSetMatching": "Matching…",
     "pasteSetName": "SET name",
     "pasteSetSummary": "{count} selected · {choose} to review · {missing} missing",
-    "pasteSetChoose": "Choose a local track…",
+    "pasteSetChoose": "Choose a local track",
     "pasteSetOther": "Only other versions found. Select one to include it.",
     "pasteSetMissing": "No local match",
     "pasteSetCreate": "Create SET with {count} tracks",

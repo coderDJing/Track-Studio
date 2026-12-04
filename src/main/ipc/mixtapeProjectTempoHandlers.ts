@@ -1,4 +1,5 @@
 import type { MixtapeProjectBpmPoint } from '../../shared/mixtapeArrangement'
+import { setMixtapeTrackPitch } from '../mixtapeDbInfoJson'
 import { ipcMain } from 'electron'
 import {
   getMixtapeProjectBpmEnvelope,
@@ -10,6 +11,13 @@ import { applyMixtapeArrangement, saveMixtapeTempoEdit } from '../services/mixta
 export function registerMixtapeProjectTempoHandlers() {
   ipcMain.handle('mixtape:project:save-tempo-edit', (_e, payload: unknown) =>
     saveMixtapeTempoEdit(payload)
+  )
+  ipcMain.handle(
+    'mixtape:project:set-track-pitch',
+    (_e, input: Parameters<typeof setMixtapeTrackPitch>[0]) => {
+      assertLibraryMergeMutationAllowed()
+      return setMixtapeTrackPitch(input)
+    }
   )
   ipcMain.handle('mixtape:project:apply-arrangement', (_e, payload: unknown) =>
     applyMixtapeArrangement(payload)

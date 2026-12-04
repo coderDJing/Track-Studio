@@ -1,7 +1,15 @@
 <script setup lang="ts">
+import MixtapeTrackPitchMenu from './mixtape/MixtapeTrackPitchMenu.vue'
+import type { useMixtapeTrackPitch } from '@renderer/composables/mixtape/useMixtapeTrackPitch'
+import type { SampleKind } from '@shared/mixtapeSampleClips'
 import ContextMenuIcon from './ContextMenuIcon.vue'
+import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
+import { isBlendParam } from '@renderer/composables/mixtape/curveHandoff'
+import type { TransitionFade } from '@renderer/composables/mixtape/transitionPresets'
+import type { TransitionFadeMenuItem } from '@renderer/composables/mixtape/useTransitionFadeMenu'
 import { computed, ref, toRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import type { MixtapeExportSettings } from '@renderer/composables/mixtape/mixtapeExportPreferences'
 import MixtapeOutputDialog from '@renderer/components/mixtapeOutputDialog.vue'
 import MixtapeChapterDialog from '@renderer/components/mixtapeChapterDialog.vue'
 import MixtapeOutputProgressDialog from '@renderer/components/mixtape/MixtapeOutputProgressDialog.vue'
@@ -10,13 +18,25 @@ import ColumnHeaderContextMenu from '@renderer/pages/modules/songsArea/ColumnHea
 import SongListHeader from '@renderer/pages/modules/songsArea/SongListHeader.vue'
 import SongListRows from '@renderer/pages/modules/songsArea/SongListRows.vue'
 import { useColumnDragPreview } from '@renderer/pages/modules/songsArea/composables/useColumnDragPreview'
-import type { MixtapeTrack } from '@renderer/composables/mixtape/types'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
+import { mashupChord, transportKeys } from '@renderer/composables/mixtape/mixtapeShortcuts'
+import { STEM_PARAM_LABEL_KEY } from '@renderer/composables/mixtape/gainEnvelope'
+import type { MixtapeWaveformStemId, MixtapeTrack } from '@renderer/composables/mixtape/types'
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 
 type OverlayScrollbarsComponentRef = InstanceType<typeof OverlayScrollbarsComponent> | null
 
+const { formatChord, isMac } = useMixtapeShortcutLabels()
 const emit = defineEmits<{
+  (event: 'toggle-vocal-only'): void
+  (event: 'transition-directory'): void
+  (event: 'review-transition'): void
+  (event: 'audition-transition'): void
+  (event: 'transition-fade', fade: TransitionFade, action: 'apply' | 'reset'): void
+  (event: 'find-track-mashup'): void
+  (event: 'check-transition'): void
+  (event: 'jump-transition', direction: 'previous' | 'next'): void
   (event: 'update:autoGainColumnMenuVisible', value: boolean): void
 }>()
 
@@ -27,9 +47,8 @@ type BeatAlignGridPayload = {
   beatGridMap: MixtapeTrack['beatGridMap']
 }
 
-type OutputDialogPayload = {
+type OutputDialogPayload = MixtapeExportSettings & {
   outputPath: string
-  outputFormat: 'wav' | 'mp3'
   outputFilename: string
 }
 const props = defineProps<{
@@ -77,6 +96,9 @@ const props = defineProps<{
   handleAutoGainDialogCancelClick: () => void
   handleAutoGainDialogConfirmClick: () => void
   autoGainReferenceTrackId: string
+  selectionOutput?: boolean
+  sampleSourceKind?: SampleKind
+  sampleOutputName?: string
   outputDialogVisible: boolean
   chapterDialogVisible: boolean
   chapterText: string
@@ -88,6 +110,18 @@ const props = defineProps<{
   handleOutputDialogConfirm: (payload: OutputDialogPayload) => void
   handleOutputDialogCancel: () => void
   handleOutputCancelRunning: () => void
+  vocalOnlyLabel?: string
+  vocalMenuAction?: () => void
+  canCheckTransition: boolean
+  transitionFades: TransitionFadeMenuItem[]
+  transitionFadesDisabled: boolean
+  reviewMarked: boolean
+  reviewAvailable: boolean
+  canPreviousTransition: boolean
+  canNextTransition: boolean
+  swapStems: MixtapeWaveformStemId[]
+  applyStemSwap: (stem: MixtapeWaveformStemId) => void
+  trackPitch: ReturnType<typeof useMixtapeTrackPitch>
   trackContextMenuVisible: boolean
   trackContextMenuStyle: Record<string, string>
   handleTrackMenuAdjustGrid: () => void
@@ -104,6 +138,11 @@ const props = defineProps<{
 
 const { rowsVisibleColumns: autoGainRowsVisibleColumns, handleColumnDragPreview } =
   useColumnDragPreview(toRef(props, 'autoGainSongColumns'))
+
+const transitionFadeLabel = (fade: TransitionFade) =>
+  fade === 'crossfade' || isBlendParam(fade)
+    ? props.t('mixtape.audition.' + fade)
+    : props.t('mixtape.audition.stemCrossfade', { stem: props.t('mixtape.laneNames.' + fade) })
 
 const autoGainColumnMenuVisibleModel = computed({
   get: () => props.autoGainColumnMenuVisible,
@@ -172,7 +211,7 @@ const autoGainColumnMenuVisibleModel = computed({
   </div>
   <MixtapeOutputProgressDialog
     v-if="outputRunning"
-    :title="t('mixtape.outputDialogTitle')"
+    :title="t(sampleOutputName ? 'mixtape.sampleExport' : 'mixtape.outputDialogTitle')"
     :stage-text="outputProgressText"
     :percent="outputProgressPercent"
     @cancel="handleOutputCancelRunning"
@@ -282,9 +321,13 @@ const autoGainColumnMenuVisibleModel = computed({
   />
   <MixtapeOutputDialog
     v-if="outputDialogVisible"
+    :playlist-id="mixtapePlaylistId"
     :output-path="outputPath"
-    :output-format="outputFormat"
-    :output-filename="outputFilename"
+    :sample="!!sampleOutputName"
+    :selection="selectionOutput"
+    :sample-source-kind="sampleSourceKind"
+    :output-format="sampleOutputName ? 'wav' : outputFormat"
+    :output-filename="sampleOutputName || outputFilename"
     @confirm="handleOutputDialogConfirm"
     @cancel="handleOutputDialogCancel"
   />
@@ -295,6 +338,93 @@ const autoGainColumnMenuVisibleModel = computed({
     :style="trackContextMenuStyle"
     @contextmenu.stop.prevent
   >
+    <div v-for="{ fade, canReset } in transitionFades" :key="fade" class="mixtape-track-menu__fade">
+      <button
+        type="button"
+        class="mixtape-track-menu__item"
+        :disabled="transitionFadesDisabled"
+        @click="emit('transition-fade', fade, 'apply')"
+      >
+        {{ transitionFadeLabel(fade) }}
+      </button>
+      <bubbleBoxTrigger
+        v-if="canReset"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="mixtape-track-menu__item mixtape-track-menu__fade-reset"
+        :aria-label="t('mixtape.audition.resetFadeLabel', { fade: transitionFadeLabel(fade) })"
+        :title="t('mixtape.audition.resetFadeHint')"
+        :disabled="transitionFadesDisabled"
+        @click="emit('transition-fade', fade, 'reset')"
+      >
+        {{ t('mixtape.audition.resetFade') }}
+      </bubbleBoxTrigger>
+    </div>
+    <hr v-if="transitionFades.length" class="mixtape-track-menu__divider" />
+    <button
+      v-if="canCheckTransition"
+      type="button"
+      class="mixtape-track-menu__item"
+      @click="emit('audition-transition')"
+    >
+      {{ t('mixtape.audition.menu') }}
+    </button>
+    <button
+      v-if="canCheckTransition"
+      type="button"
+      class="mixtape-track-menu__item review-menu-action"
+      :disabled="!reviewAvailable"
+      @click="emit('review-transition')"
+    >
+      {{ t(reviewMarked ? 'mixtape.review.clear' : 'mixtape.review.mark') }}
+    </button>
+    <button
+      type="button"
+      class="mixtape-track-menu__item"
+      :aria-keyshortcuts="isMac ? 'Meta+Shift+M' : 'Control+Shift+M'"
+      @click="emit('find-track-mashup')"
+    >
+      {{ t('mixtape.libraryFit.menu') }}
+      <kbd aria-hidden="true">{{ formatChord(mashupChord) }}</kbd>
+    </button>
+    <button
+      v-if="vocalMenuAction"
+      type="button"
+      class="mixtape-track-menu__item"
+      @click="vocalMenuAction()"
+    >
+      {{ t('mixtape.vocalFit.menu') }}
+    </button>
+    <button type="button" class="mixtape-track-menu__item" @click="emit('transition-directory')">
+      {{ t('mixtape.directory.title') }}
+    </button>
+    <button
+      v-if="canCheckTransition"
+      type="button"
+      class="mixtape-track-menu__item"
+      @click="emit('check-transition')"
+    >
+      {{ t('mixtape.levelCheck.menu') }}
+    </button>
+    <button
+      v-if="vocalOnlyLabel"
+      type="button"
+      class="mixtape-track-menu__item"
+      @click="emit('toggle-vocal-only')"
+    >
+      {{ vocalOnlyLabel }}
+    </button>
+    <button
+      v-for="stem in swapStems"
+      :key="stem"
+      class="mixtape-track-menu__item"
+      type="button"
+      @click="applyStemSwap(stem)"
+    >
+      {{ t('mixtape.swapStemHere', { stem: t(STEM_PARAM_LABEL_KEY[stem]) }) }}
+    </button>
+    <MixtapeTrackPitchMenu :tool="trackPitch" />
     <button class="mixtape-track-menu__item" type="button" @click="handleTrackMenuAdjustGrid">
       <ContextMenuIcon action="mixtape.adjustGridMenu" />
       {{ t('mixtape.adjustGridMenu') }}
@@ -315,6 +445,26 @@ const autoGainColumnMenuVisibleModel = computed({
     >
       <ContextMenuIcon action="mixtape.removeFromPlaylistMenu" />
       {{ t('mixtape.removeFromPlaylistMenu') }}
+    </button>
+    <hr class="mixtape-track-menu__divider" />
+    <button
+      class="mixtape-track-menu__item"
+      type="button"
+      :disabled="!canPreviousTransition"
+      :aria-keyshortcuts="transportKeys.previous"
+      @click="emit('jump-transition', 'previous')"
+    >
+      {{ t('mixtape.previousTransition') }}
+      <kbd aria-hidden="true">{{ transportKeys.previous }}</kbd>
+    </button>
+    <button
+      class="mixtape-track-menu__item"
+      type="button"
+      :disabled="!canNextTransition"
+      :aria-keyshortcuts="transportKeys.next"
+      @click="emit('jump-transition', 'next')"
+    >
+      {{ t('mixtape.nextTransition') }} <kbd aria-hidden="true">{{ transportKeys.next }}</kbd>
     </button>
   </div>
   <MixtapeBeatAlignDialog

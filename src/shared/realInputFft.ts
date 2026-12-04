@@ -1,4 +1,4 @@
-export const createSongEnergyFft = (fftSize: number) => {
+export const createRealInputFft = (fftSize: number) => {
   const bitReversedIndices = new Uint16Array(fftSize)
   const bitCount = Math.log2(fftSize)
   for (let index = 0; index < fftSize; index += 1) {

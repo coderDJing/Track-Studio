@@ -29,13 +29,13 @@ import {
   sampleMixtapeMasterGridBpmAtSec
 } from '@renderer/composables/mixtape/mixtapeMasterGrid'
 import {
-  isMixtapeGlobalTempoReady,
   mixtapeGlobalTempoEnvelope,
   mixtapeGlobalTempoPhaseOffsetSec
 } from '@renderer/composables/mixtape/mixtapeGlobalTempoState'
 import { buildMixtapeTrackLoopSignature } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import type {
   MixtapeTrack,
+  MixtapeBpmPoint,
   SerializedTrackTempoSnapshot
 } from '@renderer/composables/mixtape/types'
 
@@ -153,7 +153,10 @@ const buildTrackTimeMapSignature = (snapshot: TrackRuntimeTempoSnapshot) =>
 export const serializeTrackRuntimeTempoSnapshot = (
   snapshot: TrackRuntimeTempoSnapshot
 ): SerializedTrackTempoSnapshot => ({
-  signature: snapshot.signature,
+  signature: snapshot.track.mixOutSec
+    ? snapshot.signature + '|out:' + snapshot.track.mixOutSec
+    : snapshot.signature,
+  mixOutSec: snapshot.track.mixOutSec,
   durationSec: snapshot.durationSec,
   baseDurationSec: snapshot.baseDurationSec,
   sourceDurationSec: snapshot.sourceDurationSec,
@@ -205,6 +208,7 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
   durationSec?: number
   rawPoints?: unknown
   zoom?: number
+  previewClock?: { bpmEnvelope: MixtapeBpmPoint[]; gridPhaseOffsetSec?: number }
 }) => {
   const track = params.track
   const sourceDurationSec = Math.max(0, Number(params.sourceDurationSec) || 0)
@@ -215,18 +219,18 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
   const originalBpm =
     Number(track.originalBpm) || Number(track.gridBaseBpm) || Number(track.bpm) || fallbackTrackBpm
   const hasExplicitRawPoints = params.rawPoints !== undefined && params.rawPoints !== null
-  const shouldUseMasterGrid = !hasExplicitRawPoints && isMixtapeGlobalTempoReady()
+  const points = params.previewClock?.bpmEnvelope ?? mixtapeGlobalTempoEnvelope.value
+  const phase = params.previewClock
+    ? (params.previewClock.gridPhaseOffsetSec ?? 0)
+    : mixtapeGlobalTempoPhaseOffsetSec.value
   const trackStartSec = Math.max(0, Number(track.startSec) || 0)
   const beatSourceSec = 60 / Math.max(1, gridSourceBpm)
   const masterGrid =
-    shouldUseMasterGrid && mixtapeGlobalTempoEnvelope.value.length >= 2
+    !hasExplicitRawPoints && points.length >= 2
       ? createMixtapeMasterGrid({
-          points: mixtapeGlobalTempoEnvelope.value,
-          phaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value,
-          fallbackBpm:
-            Number(mixtapeGlobalTempoEnvelope.value[0]?.bpm) ||
-            Number(track.bpm) ||
-            fallbackTrackBpm
+          points,
+          phaseOffsetSec: phase,
+          fallbackBpm: Number(points[0]?.bpm) || Number(track.bpm) || fallbackTrackBpm
         })
       : null
   const dynamicMasterGridDurationSec =
@@ -240,6 +244,7 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
         })
       : null
   const baseDurationSec =
+    !track.mixOutSec &&
     typeof params.durationSec === 'number' &&
     Number.isFinite(params.durationSec) &&
     params.durationSec > 0
@@ -254,16 +259,12 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
           }))
         : resolveFallbackTimelineDuration(track, sourceDurationSec)
   const baseBpm = masterGrid
-    ? sampleMixtapeMasterGridBpmAtSec(
-        mixtapeGlobalTempoEnvelope.value,
-        trackStartSec,
-        fallbackTrackBpm
-      )
+    ? sampleMixtapeMasterGridBpmAtSec(points, trackStartSec, fallbackTrackBpm)
     : fallbackTrackBpm
   const controlPoints = masterGrid
     ? normalizeTrackBpmEnvelopePoints(
         buildProjectedMasterGridTempoPoints({
-          points: mixtapeGlobalTempoEnvelope.value,
+          points: points,
           trackStartSec,
           durationSec: baseDurationSec,
           fallbackBpm: baseBpm
@@ -295,8 +296,8 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
     mappingMode: masterGrid ? 'masterGrid' : 'tempoEnvelope',
     trackStartSec: trackStartSec,
     masterGridFallbackBpm: masterGrid ? masterGrid.tailBpm : undefined,
-    masterGridPhaseOffsetSec: masterGrid ? mixtapeGlobalTempoPhaseOffsetSec.value : undefined,
-    masterGridPoints: masterGrid ? mixtapeGlobalTempoEnvelope.value : undefined
+    masterGridPhaseOffsetSec: masterGrid ? phase : undefined,
+    masterGridPoints: masterGrid ? points : undefined
   }
   const timeMap = createTrackTimeMap(timeMapInput)
   const visibleGridLines = timeMap.buildVisibleGridLines(Number(params.zoom) || 0)

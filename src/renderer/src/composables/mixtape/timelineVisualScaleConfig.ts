@@ -14,8 +14,8 @@ const TIMELINE_TRACK_LANE_GAP_PX = 8
 const TIMELINE_TRACK_VERTICAL_PADDING_PX = 20
 const ENVELOPE_PREVIEW_LANE_GAP_PX = 2
 const ENVELOPE_PREVIEW_LANE_PADDING_Y_PX = 2
-const OVERVIEW_LANE_GAP_PX = 6
-const OVERVIEW_LANE_PADDING_Y_PX = 8
+const OVERVIEW_LANE_GAP_PX = 4
+const OVERVIEW_LANE_PADDING_Y_PX = 10
 
 const resolveTrackSectionBaseHeight = (laneCount: number) =>
   laneCount * (resolveMixtapeTrackLaneBaseHeight(laneCount) + TIMELINE_TRACK_LANE_BORDER_PX) +

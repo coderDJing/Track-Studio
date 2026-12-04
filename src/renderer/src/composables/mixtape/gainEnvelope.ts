@@ -1,4 +1,8 @@
-import type { MixtapeEnvelopeParamId, MixtapeGainPoint } from '@renderer/composables/mixtape/types'
+import type {
+  MixtapeEnvelopeParamId,
+  MixtapeGainPoint,
+  MixtapeWaveformStemId
+} from '@renderer/composables/mixtape/types'
 
 const MIN_VALID_GAIN = 0.0001
 const MAX_GAIN_DEFAULT = 16
@@ -12,12 +16,19 @@ type GainPointLike = {
 export const MIXTAPE_GAIN_KNOB_MIN_DB = -26
 export const MIXTAPE_GAIN_KNOB_MAX_DB = 12
 const MIXTAPE_VOLUME_ENVELOPE_MAX_GAIN = 1
-export const MIXTAPE_STEM_SEGMENT_PARAMS: MixtapeEnvelopeParamId[] = [
+export const MIXTAPE_STEM_SEGMENT_PARAMS: MixtapeWaveformStemId[] = [
   'vocal',
   'inst',
   'bass',
   'drums'
 ]
+export const STEM_PARAM_LABEL_KEY: Record<MixtapeWaveformStemId, string> = {
+  vocal: 'mixtape.mixParamVocal',
+  inst: 'mixtape.mixParamInst',
+  bass: 'mixtape.mixParamBass',
+  drums: 'mixtape.mixParamDrums'
+}
+
 export const MIXTAPE_ENVELOPE_PARAMS_TRADITIONAL: MixtapeEnvelopeParamId[] = [
   'gain',
   'high',

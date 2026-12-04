@@ -127,7 +127,7 @@
     "pasteSetMatching": "正在匹配…",
     "pasteSetName": "SET 名称",
     "pasteSetSummary": "已选 {count} 首 · 待选 {choose} 首 · 未找到 {missing} 首",
-    "pasteSetChoose": "选择本地曲目…",
+    "pasteSetChoose": "选择本地曲目",
     "pasteSetOther": "只有其他版本，确认后才会加入",
     "pasteSetMissing": "本地未找到",
     "pasteSetCreate": "用已选的 {count} 首创建 SET",

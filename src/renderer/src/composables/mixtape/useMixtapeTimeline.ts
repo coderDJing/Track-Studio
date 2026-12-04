@@ -1,3 +1,6 @@
+import type { createLaneMonitor } from './mixtapeLaneMonitor'
+import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
+import { createSampleArrangement } from './mixtapeSampleLinks'
 import { computed, markRaw, ref, watch } from 'vue'
 import { RendererFilePathMap, RendererFilePathSet } from '@renderer/utils/filePathComparison'
 import type { Ref } from 'vue'
@@ -51,9 +54,10 @@ import {
   TIMELINE_VISUAL_SCALE_MAX,
   TIMELINE_VISUAL_SCALE_MIN
 } from '@renderer/composables/mixtape/timelineVisualScaleConfig'
-
 type UseMixtapeTimelineOptions = {
   tracks: Ref<MixtapeTrack[]>
+  laneMonitor: ReturnType<typeof createLaneMonitor>
+  sampleClips?: Readonly<Ref<MixtapeSampleClip[]>>
   laneCount: Ref<number>
   bpmAnalysisActive: Ref<boolean>
   bpmAnalysisFailed: Ref<boolean>
@@ -61,7 +65,6 @@ type UseMixtapeTimelineOptions = {
   mixtapeStemMode: Ref<MixtapeStemMode>
   layoutScaleDeps?: Ref<unknown>[]
 }
-
 export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
   const {
     tracks,
@@ -188,6 +191,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     resolveTrackRenderWidthPx,
     clearTimelineLayoutCache,
     forEachVisibleLayoutItem,
+    buildTrackLayoutForZoom,
     buildSequentialLayoutForZoom,
     resolveTrackBlockStyle,
     resolveGainEnvelopePolyline,
@@ -212,6 +216,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     laneCount,
     renderZoom,
     tracks,
+    sampleEnd: () => sampleEnd.value,
     mixtapeMixMode,
     mixtapeStemMode,
     t,
@@ -233,15 +238,17 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     waveformTileCacheTickRef,
     waveformTileCacheLimitRef
   })
-  const timelineLayout = computed(() => {
-    void timelineLayoutVersion.value
-    return buildSequentialLayoutForZoom(normalizedRenderZoom.value)
+  const { arrangedSamples, sampleEnd, timelineLayout, laneTracks } = createSampleArrangement({
+    clips: () => options.sampleClips?.value ?? [],
+    lanes: () => laneIndices.value,
+    durationOf: resolveTrackDurationSeconds,
+    layout: (withSamples) => {
+      void timelineLayoutVersion.value
+      return (withSamples ? buildSequentialLayoutForZoom : buildTrackLayoutForZoom)(
+        normalizedRenderZoom.value
+      )
+    }
   })
-  const laneTracks = computed(() =>
-    laneIndices.value.map((laneIndex) =>
-      timelineLayout.value.layout.filter((item) => item.laneIndex === laneIndex)
-    )
-  )
   const {
     overviewViewportLeft,
     overviewViewportWidth,
@@ -278,11 +285,8 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
   }
 
   const resolvePreRenderZoomLevels = () => {
-    const levels = new Set<number>()
-    levels.add(resolveRenderZoomLevel(normalizedRenderZoom.value))
-    if (MIXTAPE_SUMMARY_ZOOM > 0) {
-      levels.add(resolveRenderZoomLevel(MIXTAPE_SUMMARY_ZOOM))
-    }
+    const levels = new Set([resolveRenderZoomLevel(normalizedRenderZoom.value)])
+    if (MIXTAPE_SUMMARY_ZOOM > 0) levels.add(resolveRenderZoomLevel(MIXTAPE_SUMMARY_ZOOM))
     return Array.from(levels)
   }
 
@@ -311,7 +315,6 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     const end = Math.max(start, Math.ceil((scrollLeft + width + buffer) * scale))
     return { start, end: Math.min(Math.ceil(safeTotal), end) }
   }
-
   const buildWaveformPreRenderQueue = (): WaveformPreRenderTask[] => {
     const queue: WaveformPreRenderTask[] = []
     if (!tracks.value.length) return queue
@@ -616,6 +619,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
   let syncTimelineScrollStateForFollow: (() => void) | undefined
   const {
     isTrackDragging,
+    transportSongSpans,
     transportPlaying,
     transportDecoding,
     transportPreloading,
@@ -635,6 +639,9 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     rulerPlayheadStyle,
     timelinePlayheadStyle,
     handleTransportToggle,
+    transitionAudio,
+    startTransportFrom,
+    transitionNavigation,
     handleTransportPlayFromStart,
     handleTransportStop,
     handleRulerSeek,
@@ -644,10 +651,13 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     handleTrackDragStart,
     scheduleTransportPreload,
     cleanupTransportAndDrag,
+    loadSampleWaveform,
     renderMixtapeOutputWav,
     setTransportMasterVolume
   } = createTimelineTransportAndDragModule({
     tracks,
+    sampleClips: arrangedSamples,
+    laneMonitor: options.laneMonitor,
     laneCount,
     mixtapeMixMode,
     mixtapeStemMode,
@@ -966,8 +976,10 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     handleWaveformUpdated,
     scheduleTransportPreload
   })
+  watch(timelineDurationSec, () => updateTimelineWidth())
   watch(envelopeLaneExpanded, () => {
     clearTimelineLayoutCache()
+    updateTimelineWidth()
     scheduleTimelineDraw()
     scheduleFullPreRender()
     scheduleWorkerPreRender()
@@ -1049,6 +1061,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     overviewViewportStyle,
     scheduleWaveformDraw,
     handleTrackDragStart,
+    transportSongSpans,
     transportPlaying,
     transportDecoding,
     transportPreloading,
@@ -1059,6 +1072,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     playheadSec,
     followPlayheadEnabled,
     playheadTimeLabel,
+    timelineDurationSec,
     timelineDurationLabel,
     rulerMinuteTicks,
     rulerInactiveStyle,
@@ -1066,12 +1080,18 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     rulerPlayheadStyle,
     timelinePlayheadStyle,
     handleTransportToggle,
+    transitionAudio,
+    startTransportFrom,
+    transitionNavigation,
     handleTransportPlayFromStart,
     handleTransportStop,
     handleRulerSeek,
     locateTrackOnTimeline,
     handleToggleFollowPlayhead,
     transportError,
+    loadSampleWaveform,
+    arrangedSamples,
+    resolveSampleTimelineScale: () => resolveRenderPxPerSec(normalizedRenderZoom.value),
     renderMixtapeOutputWav,
     setTransportMasterVolume,
     setZoomValue,

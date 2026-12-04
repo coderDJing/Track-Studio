@@ -2,14 +2,18 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { t } from '@renderer/utils/translate'
 import confirmDialog from '@renderer/components/confirmDialog'
 import { openMixtapeCueOverlapDialog } from '@renderer/components/mixtape/openMixtapeCueOverlapDialog'
+import { arrangementTempoKey, arrangementLayoutKey } from '@shared/mixtapeArrangement'
+import type { OrderClock } from '@shared/mixtapeSampleClips'
 import type {
   MixtapeArrangementResult,
   MixtapeArrangementSnapshot
 } from '@shared/mixtapeArrangement'
 import {
   applyMixtapeGlobalTempoSnapshot,
-  readMixtapeGlobalTempoSnapshot,
-  mixtapeGlobalTempoPlaylistId
+  mixtapeGlobalTempoPlaylistId,
+  mixtapeGlobalTempoSource,
+  type MixtapeGlobalTempoSource,
+  readMixtapeGlobalTempoSnapshot
 } from './mixtapeGlobalTempoState'
 import { applyMixtapeGlobalTempoTargetsToTracks } from './mixtapeGlobalTempoModel'
 import { buildMixtapeCueOverlapPlan, type MixtapeCueOverlapSettings } from './mixtapeCueOverlap'
@@ -20,7 +24,7 @@ type Options = {
   playlistId: Ref<string>
   isBlocked: () => boolean
   resolveSourceDuration: (track: MixtapeTrack) => number
-  pushUndo: (undo: () => boolean) => void
+  pushUndo: (undo: () => Promise<boolean>, redo: () => Promise<boolean>) => void
   refresh: () => void
 }
 
@@ -49,8 +53,13 @@ export const useMixtapeCueOverlap = (options: Options) => {
       settings,
       resolveSourceDuration: options.resolveSourceDuration
     })
-  const applyToView = (playlistId: string, snapshot: MixtapeArrangementSnapshot) => {
-    applyMixtapeGlobalTempoSnapshot({ playlistId, snapshot, source: 'user' })
+  const applyToView = (
+    playlistId: string,
+    snapshot: MixtapeArrangementSnapshot,
+    source: MixtapeGlobalTempoSource
+  ) => {
+    if (options.playlistId.value !== playlistId) return
+    applyMixtapeGlobalTempoSnapshot({ playlistId, snapshot, source })
     const starts = new Map(snapshot.entries.map((entry) => [entry.itemId, entry.startSec]))
     options.tracks.value = applyMixtapeGlobalTempoTargetsToTracks(
       options.tracks.value.map((track) =>
@@ -63,19 +72,27 @@ export const useMixtapeCueOverlap = (options: Options) => {
   const persist = async (
     playlistId: string,
     snapshot: MixtapeArrangementSnapshot,
-    isCurrentProject: () => boolean
+    isCurrentProject: () => boolean,
+    expectedLayout: string,
+    expectedTempo: string,
+    source: MixtapeGlobalTempoSource,
+    restoreGeneratedTempo = false
   ) => {
     const result = (await window.electron.ipcRenderer.invoke('mixtape:project:apply-arrangement', {
       playlistId,
-      ...snapshot
+      ...snapshot,
+      expectedLayout,
+      expectedTempo,
+      restoreGeneratedTempo
     })) as MixtapeArrangementResult
     if (!result?.snapshot || result.updated !== snapshot.entries.length)
       throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
-    if (isCurrentProject()) applyToView(playlistId, result.snapshot)
+    if (isCurrentProject()) applyToView(playlistId, result.snapshot, source)
   }
   const confirm = async (
-    playlistId: string,
     settings: MixtapeCueOverlapSettings,
+    stored: OrderClock,
+    playlistId: string,
     isCurrentProject: () => boolean
   ) => {
     if (busy.value || options.isBlocked() || !isCurrentProject())
@@ -96,28 +113,62 @@ export const useMixtapeCueOverlap = (options: Options) => {
       throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     busy.value = true
     try {
-      await persist(playlistId, plan.snapshot, isCurrentProject)
+      const source = mixtapeGlobalTempoSource.value
+      const oldKey = arrangementTempoKey(stored),
+        newKey = arrangementTempoKey(plan.snapshot)
+      if (stored.bpmEnvelope.length && oldKey !== arrangementTempoKey(before))
+        throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+      const beforeLayout = arrangementLayoutKey(options.tracks.value)
+      const positions = new Map(plan.snapshot.entries.map((e) => [e.itemId, e.startSec]))
+      const afterLayout = arrangementLayoutKey(
+        options.tracks.value.map((t) => ({ ...t, startSec: positions.get(t.id) }))
+      )
+      await persist(playlistId, plan.snapshot, isCurrentProject, beforeLayout, oldKey, 'user')
       if (!isCurrentProject()) return
-      const undo = () => {
+      const replay = async (undo: boolean) => {
         if (busy.value || options.isBlocked() || !isCurrentProject()) return false
         busy.value = true
-        void persist(playlistId, before, isCurrentProject)
-          .catch(async (error) => {
-            if (!isCurrentProject()) return
-            options.pushUndo(undo)
-            console.error('[mixtape] undo cue overlap failed', error)
-            await confirmDialog({
-              title: t('common.error'),
-              content: [t('mixtape.cueOverlapFailed')],
-              confirmShow: false
-            })
+        try {
+          const layout = undo ? afterLayout : beforeLayout
+          if (
+            arrangementLayoutKey(options.tracks.value) !== layout ||
+            arrangementTempoKey(readMixtapeGlobalTempoSnapshot()) !==
+              arrangementTempoKey(undo ? plan.snapshot : before)
+          )
+            throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+          await persist(
+            playlistId,
+            undo ? before : plan.snapshot,
+            isCurrentProject,
+            layout,
+            undo ? newKey : oldKey,
+            undo ? source : 'user',
+            undo && !stored.bpmEnvelope.length
+          )
+          return isCurrentProject()
+        } catch (error) {
+          if (!isCurrentProject()) return false
+          console.error('[mixtape] cue alignment history failed', error)
+          await confirmDialog({
+            title: t('common.error'),
+            content: [
+              t(
+                String(error).includes('CHANGED')
+                  ? 'mixtape.cueOverlapChanged'
+                  : 'mixtape.cueOverlapFailed'
+              )
+            ],
+            confirmShow: false
           })
-          .finally(() => {
-            busy.value = false
-          })
-        return true
+          return false
+        } finally {
+          busy.value = false
+        }
       }
-      options.pushUndo(undo)
+      options.pushUndo(
+        () => replay(true),
+        () => replay(false)
+      )
     } finally {
       busy.value = false
     }
@@ -134,11 +185,24 @@ export const useMixtapeCueOverlap = (options: Options) => {
       Number(options.tracks.value[0]?.bpm) ||
       128
     try {
+      const stored: OrderClock = await window.electron.ipcRenderer.invoke(
+        'mixtape:project:get-bpm-envelope',
+        { playlistId }
+      )
+      if (!isCurrentProject()) return
       await openMixtapeCueOverlapDialog({
         initialBpm,
         buildPlan,
         isCurrentProject,
-        confirm: (settings) => confirm(playlistId, settings, isCurrentProject)
+        confirm: (settings) => confirm(settings, stored, playlistId, isCurrentProject)
+      })
+    } catch (error) {
+      if (!isCurrentProject()) return
+      console.error('[mixtape] could not open cue alignment', error)
+      await confirmDialog({
+        title: t('common.error'),
+        content: [t('mixtape.cueOverlapFailed')],
+        confirmShow: false
       })
     } finally {
       dialogOpen.value = false

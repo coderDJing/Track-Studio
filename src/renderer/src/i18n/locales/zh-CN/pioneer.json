@@ -8,7 +8,7 @@
     "deleteHistoryTarget": "删除 U 盘上的「{name}」？",
     "deleteHistoryScope": "将移除 {count} 条播放记录。U 盘上的音频文件和已导入的 SET 歌单会保留。",
     "unnamedHistory": "未命名演出",
-    "historyImportBusy": "正在处理…",
+    "historyImportBusy": "正在处理",
     "historyImportPreparing": "正在读取演出历史",
     "historyChanged": "U 盘上的演出历史已变化，当前有 {count} 条播放记录。",
     "historyMissingSummary": "有 {missing} 条播放记录找不到音频。可导入其余 {count} 条。",

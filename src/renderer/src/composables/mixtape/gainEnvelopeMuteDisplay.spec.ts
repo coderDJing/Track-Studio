@@ -5,6 +5,18 @@ import { createMixtapeGainEnvelopeEditor } from './useGainEnvelopeEditor'
 import { resolveVolumeMuteSegmentMasks, toggleVolumeMuteIntervals } from './gainEnvelopeEditorGrid'
 import type { MixtapeEnvelopeParamId, MixtapeTrack } from './types'
 
+import { buildStemEnvelopeBySegments, readStemMuteIntervals } from './gainEnvelopeStemSegments'
+
+it('displays complementary Bass cuts between visible grid lines at their saved times', () => {
+  const outgoing = buildStemEnvelopeBySegments('bass', 24, [
+    { startSec: 15, endSec: 16 },
+    { startSec: 16, endSec: 24 }
+  ])
+  const incoming = buildStemEnvelopeBySegments('bass', 24, [{ startSec: 0, endSec: 7 }])
+  expect(readStemMuteIntervals(outgoing)).toEqual([{ startSec: 15, endSec: 24 }])
+  expect(readStemMuteIntervals(incoming)).toEqual([{ startSec: 0, endSec: 7 }])
+})
+
 describe('volume mute ranges', () => {
   it('keeps volume masks visible when the selected parameter changes', () => {
     const track: MixtapeTrack = {

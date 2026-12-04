@@ -6,7 +6,7 @@
     "enterNewShortcut": "Press the new shortcut on your keyboard.",
     "shortcutSetFailed": "Couldn't set the shortcut. It may already be in use.",
     "shortcutSaveFailed": "Could not save the shortcut. Try again.",
-    "shortcutSaving": "Saving…",
+    "shortcutSaving": "Saving",
     "tryOtherCombinations": "Try a different key combination.",
     "playerGlobalShortcuts": "Global playback shortcuts",
     "playerGlobalShortcutsHint": "These combos still work even if the app is minimized.",

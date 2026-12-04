@@ -81,7 +81,10 @@ export const setupTimelineVisualScaleLifecycle = (ctx: TimelineVisualScaleLifecy
     const root = timelineRootRef.value
     if (!root) return 0
     const children = Array.from(root.children) as HTMLElement[]
-    return children.reduce((sum, child) => sum + Math.max(0, Number(child.offsetHeight || 0)), 0)
+    return children.reduce(
+      (sum, child) => sum + Math.max(child.offsetHeight, child.scrollHeight),
+      0
+    )
   }
 
   const updateTimelineVisualScale = () => {

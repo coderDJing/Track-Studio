@@ -1,5 +1,15 @@
 import type { MixtapeProjectBpmPoint } from '../shared/mixtapeArrangement'
+import {
+  readMixtapeSampleClips,
+  type MixtapeSampleClip,
+  type ArrangementChanges,
+  type ArrangementPositionChange
+} from '../shared/mixtapeSampleClips'
+import { writeMashupTrack } from './mixtapeMashupTrackDb'
+import { writeMixtapeOrder } from './mixtapeOrderDb'
 import { getLibraryDb } from './libraryDb'
+import { saveTransitionMove } from './mixtapeTransitionMoveDb'
+import { listPositionLocks, readPositionLockIds } from '../shared/mixtapePositionLocks'
 import { log } from './log'
 
 const PROJECT_TABLE = 'mixtape_projects'
@@ -249,4 +259,176 @@ export function upsertMixtapeProjectLaneCount(
     })
     return { updated: 0, laneCount: resolvedLaneCount }
   }
+}
+
+export function accessMixtapeSampleClips(payload: {
+  playlistId?: string
+  before?: unknown
+  after?: unknown
+  positions?: ArrangementPositionChange[]
+  transition?: ArrangementChanges['transition']
+  order?: ArrangementChanges['order']
+  orderClock?: ArrangementChanges['orderClock']
+  mashupTrack?: ArrangementChanges['mashupTrack']
+  mixOut?: ArrangementChanges['mixOut']
+}): MixtapeSampleClip[] {
+  const db = getLibraryDb()
+  const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId.trim() : ''
+  if (!db || !playlistId) throw new Error('MIXTAPE_SAMPLE_PROJECT_UNAVAILABLE')
+  return db.transaction(() => {
+    const row = ensureProjectRow(playlistId)
+    if (!row) throw new Error('MIXTAPE_SAMPLE_PROJECT_UNAVAILABLE')
+    const info = parseProjectInfoJson(row.info_json)
+    const items = db.prepare('SELECT id FROM mixtape_items WHERE playlist_uuid = ?').all(playlistId)
+    const trackIds = new Set(items.map((item) => (item as { id: string }).id))
+    const hasSource = (clip: MixtapeSampleClip, ids: Set<string>) =>
+      clip.trackId ? ids.has(clip.trackId) : !!clip.externalSource
+    const current = readMixtapeSampleClips(info.sampleClips).filter((clip) =>
+      hasSource(clip, trackIds)
+    )
+    if (!Object.hasOwn(payload, 'after')) return current
+    if (JSON.stringify(readMixtapeSampleClips(payload.before)) !== JSON.stringify(current))
+      throw new Error('MIXTAPE_SAMPLE_CLIPS_CHANGED')
+    const targetIds = new Set(trackIds)
+    if (payload.mashupTrack?.insert) targetIds.add(payload.mashupTrack.id)
+    else if (payload.mashupTrack) targetIds.delete(payload.mashupTrack.id)
+    const next = readMixtapeSampleClips(payload.after).filter((clip) => hasSource(clip, targetIds))
+    if (!Array.isArray(payload.after) || next.length !== payload.after.length)
+      throw new Error('MIXTAPE_SAMPLE_CLIPS_INVALID')
+    if (payload.transition) {
+      const { layout, automation } = payload.transition
+      const observed = new Map(layout.map((item) => [item.id, item]))
+      if (layout.length !== trackIds.size || observed.size !== trackIds.size)
+        throw new Error('MIXTAPE_TRANSITION_CHANGED')
+      const stored = db
+        .prepare<{ id: string; info_json: string }>(
+          'SELECT id, info_json FROM mixtape_items WHERE playlist_uuid=?'
+        )
+        .all(playlistId)
+      for (const item of stored) {
+        const expected = observed.get(item.id)
+        const data = parseProjectInfoJson(item.info_json)
+        if (
+          !expected ||
+          !Number.isFinite(expected.startSec) ||
+          (expected.implicitStart
+            ? data.startSec !== undefined
+            : typeof data.startSec !== 'number' ||
+              Math.abs(data.startSec - expected.startSec) > 0.00011) ||
+          JSON.stringify(readPositionLockIds(data.positionLockIds)) !==
+            JSON.stringify(expected.locks)
+        )
+          throw new Error('MIXTAPE_TRANSITION_CHANGED')
+      }
+      if (automation.length) saveTransitionMove({ playlistId, changes: automation })
+    }
+    if (payload.mixOut) {
+      const cut = payload.mixOut
+      if (
+        !payload.transition ||
+        !trackIds.has(cut.id) ||
+        (cut.after !== null && !(Number.isFinite(cut.after) && cut.after > 0))
+      )
+        throw Error('MIXTAPE_INVALID_MIX_OUT')
+      const moves = new Map((payload.positions ?? []).map((p) => [p.id, p.after - p.before]))
+      const locks = listPositionLocks(
+        payload.transition.layout.map((r) => ({
+          id: r.id,
+          positionLockIds: r.locks
+        }))
+      )
+      if (
+        locks.some(
+          ({ first, second }) =>
+            Math.abs((moves.get(first) ?? 0) - (moves.get(second) ?? 0)) > SAME_SEC_EPSILON
+        )
+      )
+        throw Error('MIXTAPE_TRANSITION_CHANGED')
+      const item = db
+        .prepare<{ info_json: string }>(
+          'SELECT info_json FROM mixtape_items WHERE playlist_uuid=? AND id=?'
+        )
+        .get(playlistId, cut.id)
+      const data = parseProjectInfoJson(item?.info_json)
+      if ((data.mixOutSec ?? null) !== cut.before) throw Error('MIXTAPE_MIX_OUT_CHANGED')
+      if (cut.after === null) delete data.mixOutSec
+      else data.mixOutSec = cut.after
+      db.prepare('UPDATE mixtape_items SET info_json=? WHERE playlist_uuid=? AND id=?').run(
+        JSON.stringify(data),
+        playlistId,
+        cut.id
+      )
+    }
+    if (payload.order || payload.orderClock) {
+      if (!payload.transition) throw new Error('MIXTAPE_ORDER_CHANGED')
+      const clock = payload.orderClock
+      if (!clock) throw new Error('MIXTAPE_ORDER_CHANGED')
+      const normalized = (value: MixtapeProjectBpmEnvelopeSnapshot) =>
+        JSON.stringify([
+          normalizeProjectBpmEnvelope(value.bpmEnvelope),
+          normalizeDurationSec(value.bpmEnvelopeDurationSec),
+          normalizePhaseOffsetSec(value.gridPhaseOffsetSec)
+        ])
+      if (normalized(getMixtapeProjectBpmEnvelope(playlistId)) !== normalized(clock.before))
+        throw new Error('MIXTAPE_ORDER_CHANGED')
+      if (normalized(clock.before) !== normalized(clock.after)) {
+        const nextClock = clock.after
+        if (nextClock.bpmEnvelope.length) {
+          info.mixBpmEnvelope = normalizeProjectBpmEnvelope(nextClock.bpmEnvelope)
+          info.mixBpmEnvelopeDurationSec = normalizeDurationSec(nextClock.bpmEnvelopeDurationSec)
+          info.mixBpmEnvelopePhaseOffsetSec = normalizePhaseOffsetSec(nextClock.gridPhaseOffsetSec)
+        } else {
+          delete info.mixBpmEnvelope
+          delete info.mixBpmEnvelopeDurationSec
+          delete info.mixBpmEnvelopePhaseOffsetSec
+        }
+        info.mixBpmEnvelopeUpdatedAt = Date.now()
+      }
+      if (payload.order) writeMixtapeOrder(db, playlistId, payload.order, payload.positions ?? [])
+    }
+    if (payload.positions !== undefined) {
+      if (!Array.isArray(payload.positions)) throw new Error('MIXTAPE_POSITIONS_INVALID')
+      const select = db.prepare(
+        'SELECT info_json FROM mixtape_items WHERE playlist_uuid = ? AND id = ?'
+      )
+      const write = db.prepare(
+        'UPDATE mixtape_items SET info_json = ? WHERE playlist_uuid = ? AND id = ?'
+      )
+      for (const move of payload.positions) {
+        if (
+          !trackIds.has(move?.id) ||
+          !Number.isFinite(move.before) ||
+          !Number.isFinite(move.after)
+        )
+          throw new Error('MIXTAPE_POSITIONS_INVALID')
+        const item = select.get(playlistId, move.id) as { info_json: string }
+        const data = parseProjectInfoJson(item.info_json)
+        if (
+          move.beforeImplicit && payload.transition
+            ? data.startSec !== undefined
+            : typeof data.startSec !== 'number' || Math.abs(data.startSec - move.before) > 0.00011
+        )
+          throw new Error('MIXTAPE_POSITIONS_CHANGED')
+        if (move.afterImplicit && payload.transition) delete data.startSec
+        else data.startSec = move.after
+        data.startSecUpdatedAt = Date.now()
+        write.run(JSON.stringify(data), playlistId, move.id)
+      }
+    }
+    if (payload.mashupTrack) {
+      if (
+        !payload.mixOut ||
+        !payload.transition ||
+        payload.mashupTrack.afterId !== payload.mixOut.id
+      )
+        throw Error('MIXTAPE_INVALID_MATCH')
+      writeMashupTrack(db, playlistId, payload.mashupTrack)
+    }
+    if (next.length) info.sampleClips = next
+    else delete info.sampleClips
+    db.prepare(
+      `UPDATE ${PROJECT_TABLE} SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?`
+    ).run(JSON.stringify(info), Date.now(), row.playlist_uuid)
+    return next
+  })()
 }

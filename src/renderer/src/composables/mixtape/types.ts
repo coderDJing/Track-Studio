@@ -1,3 +1,6 @@
+import type { RhythmRange } from '@shared/mixtapeRhythmFx'
+import type { FilterOut } from '@shared/mixtapeFilterOut'
+import type { EchoOut } from '@shared/mixtapeEchoOut'
 import type { UnifiedDisplayWaveformDetailData } from '@shared/unifiedDisplayWaveform'
 import { FIXED_MIXTAPE_STEM_MODE } from '@shared/mixtapeStemMode'
 import type { MixtapeStemProfile as SharedMixtapeStemProfile } from '@shared/mixtapeStemProfiles'
@@ -48,11 +51,18 @@ export type MixtapeEnvelopeParamId =
   'gain' | 'high' | 'mid' | 'low' | 'vocal' | 'inst' | 'bass' | 'drums' | 'volume'
 
 export type MixtapeTrack = {
+  energyScore?: number
+  energyAlgorithmVersion?: number
+  genre?: string
+  mashupSourcePath?: string
+  mixOutSec?: number
+  positionLockIds?: string[]
   id: string
   mixOrder: number
   title: string
   artist: string
   duration: string
+  durationSec?: number
   filePath: string
   originPath: string
   originPlaylistUuid?: string | null
@@ -69,6 +79,7 @@ export type MixtapeTrack = {
   // 首次加载时的原始 BPM，用于计算变速比率
   originalBpm?: number
   // 是否启用 Master Tempo（保持调性）
+  pitchSemitones?: number
   masterTempo?: boolean
   // 全局时间线起点（秒）
   startSec?: number
@@ -93,8 +104,18 @@ export type MixtapeTrack = {
   // Drums Stem 包络线（轨道内时间 -> 线性增益）
   drumsEnvelope?: MixtapeGainPoint[]
   // 音量包络线（轨道内时间 -> 线性增益，最大 1.0）
+  pumpRanges?: RhythmRange[]
+  riserRanges?: RhythmRange[]
+  filterOuts?: FilterOut[]
+  echoOuts?: EchoOut[]
   volumeEnvelope?: MixtapeGainPoint[]
   // 片段静音区间（轨道内时间，静音遮罩）
+  vocalMuteRanges?: MixtapeMuteSegment[]
+  drumsMuteRanges?: MixtapeMuteSegment[]
+  bassMuteRanges?: MixtapeMuteSegment[]
+  instMuteRanges?: MixtapeMuteSegment[]
+  instrumentalRanges?: MixtapeMuteSegment[]
+  vocalOnlyRanges?: MixtapeMuteSegment[]
   volumeMuteSegments?: MixtapeMuteSegment[]
   // 首拍偏移（毫秒）
   firstBeatMs?: number
@@ -142,6 +163,8 @@ export type MixtapeProjectBpmEnvelopeSnapshot = {
 }
 
 export type SerializedTrackTempoSnapshot = {
+  mixOutSec?: number
+  sampleWarp?: import('@shared/mixtapeSampleWarp').SampleWarpPoint[]
   signature: string
   durationSec: number
   baseDurationSec: number

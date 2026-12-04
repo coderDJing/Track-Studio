@@ -37,7 +37,7 @@
     "createNow": "Create now",
     "batchRename": "Batch Rename",
     "fingerprintDeduplicate": "Fingerprint deduplication",
-    "autoMix": "Mixtape Auto-Recording...",
+    "autoMix": "Mixtape Auto-Recording",
     "calculateSetDuration": "Calculate SET Duration",
     "setAutoOrder": "Auto-Order Tracks",
     "undoSetAutoOrder": "Undo Last Auto-Order",

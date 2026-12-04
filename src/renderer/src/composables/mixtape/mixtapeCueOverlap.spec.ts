@@ -250,6 +250,77 @@ describe('manual Hot Cue overlap planning', () => {
     expect(result.rows[1].startSec).toBe(6)
   })
 
+  it('aligns both outer Cues while preserving locked positions, loops and the tempo ramp', () => {
+    const clock = {
+      bpmEnvelope: [
+        { sec: 0, bpm: 120 },
+        { sec: 130, bpm: 134 },
+        { sec: 280, bpm: 112 }
+      ],
+      bpmEnvelopeDurationSec: 280,
+      gridPhaseOffsetSec: 0.02
+    }
+    applyMixtapeGlobalTempoSnapshot({ playlistId: 'mix', source: 'user', snapshot: clock })
+    const songs = [
+      track('1'),
+      track('2', 120, {
+        startSec: 100,
+        positionLockIds: ['pair'],
+        loopSegment: { startSec: 2, endSec: 4, repeatCount: 2 },
+        hotCues: [{ slot: 0, sec: 10 }]
+      }),
+      track('3', 120, {
+        startSec: 185,
+        positionLockIds: ['pair'],
+        hotCues: [{ slot: 1, sec: 90 }]
+      }),
+      track('4', 120, { startSec: 335 })
+    ]
+    const before = JSON.stringify(songs),
+      result = plan(songs, 155)
+    expect(result.rows.map((r) => r.error)).toEqual([null, null, null, null])
+    expect(result.valid).toBe(true)
+    expect(result.snapshot).toMatchObject(clock)
+    expect(result.rows.slice(1, 3).map((r) => r.startSec)).toEqual([100, 185])
+    expect(result.missingStartCount + result.missingEndCount).toBe(0)
+    for (const i of [1, 3]) {
+      const prev = result.rows[i - 1],
+        next = result.rows[i]
+      expect(Math.abs(prev.startSec + prev.outSec - next.startSec - next.inSec)).toBeLessThan(
+        0.00021
+      )
+    }
+    expect(JSON.stringify(songs)).toBe(before)
+  })
+  it('keeps a third audible song inside a lock and rejects moving another into the handoff', () => {
+    applyMixtapeGlobalTempoSnapshot({
+      playlistId: 'mix',
+      source: 'user',
+      snapshot: {
+        bpmEnvelope: [
+          { sec: 0, bpm: 120 },
+          { sec: 300, bpm: 120 }
+        ],
+        bpmEnvelopeDurationSec: 300
+      }
+    })
+    const songs = [
+      track('1', 120, { positionLockIds: ['pair'] }),
+      track('2', 120, { startSec: 80, positionLockIds: ['pair'] }),
+      track('3', 120, { startSec: 110 }),
+      track('4', 120, { startSec: 300 })
+    ]
+    expect(plan(songs).rows.map((r) => r.startSec)).toEqual([0, 80, 110, 190])
+    songs[3].hotCues = [
+      { slot: 0, sec: 88 },
+      { slot: 1, sec: 90 }
+    ]
+    const result = plan(songs)
+    expect(result.rows[3].error).toBe('lockedConflict')
+    expect(result.valid).toBe(false)
+    expect(plan(songs.slice(0, 3)).unchanged).toBe(true)
+  })
+
   it('does not change the live BPM curve or track metadata while building a preview', () => {
     applyMixtapeGlobalTempoSnapshot({
       playlistId: 'mix',

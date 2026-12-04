@@ -211,7 +211,7 @@ const runStretchTask = async (id, payload) => {
     processor.port.onmessage({
       data: { type: 'buffer', channels, sampleRate: payload.sourceSampleRate }
     })
-    processor.port.onmessage({ data: { type: 'pitch', value: 1 } })
+    processor.port.onmessage({ data: payload.pitch ?? { type: 'pitch', value: 1 } })
     processor.port.onmessage({ data: { type: 'speed', value: payload.initialTempo } })
     processor.port.onmessage({ data: { type: 'seek', seconds: payload.offsetSec } })
     processor.port.onmessage({

@@ -1,3 +1,5 @@
+import { resolveTrackEchoTiming } from './timelineBeatNavigation'
+import { echoTailEnd } from '@shared/mixtapeEchoOut'
 import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
 import { computed } from 'vue'
 import {
@@ -78,6 +80,7 @@ type TimelineGridLineStyle = {
 }
 
 type TimelineHelpersContext = {
+  sampleEnd?: () => number
   zoom: ValueRef<number>
   renderZoom: ValueRef<number>
   tracks: ValueRef<MixtapeTrack[]>
@@ -379,17 +382,18 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
         return rawData.duration
       }
     }
-    return parseDurationToSeconds(track.duration)
+    return track.durationSec ?? parseDurationToSeconds(track.duration)
   }
 
   const resolveTrackDurationSeconds = (track: MixtapeTrack) => {
     void waveformVersion?.value
     const sourceDuration = resolveTrackSourceDurationSeconds(track)
     if (!Number.isFinite(sourceDuration) || sourceDuration <= 0) return 0
-    return buildTrackRuntimeTempoSnapshot({
+    const full = buildTrackRuntimeTempoSnapshot({
       track,
       sourceDurationSec: sourceDuration
     }).durationSec
+    return Math.min(full, track.mixOutSec ?? Infinity)
   }
 
   const resolveTrackRenderWidthPx = (track: MixtapeTrack, zoomValue?: number) => {
@@ -445,7 +449,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     }
   }
 
-  const buildSequentialLayoutForZoom = (zoomValue: number): TimelineLayoutSnapshot => {
+  const buildTrackLayoutForZoom = (zoomValue: number): TimelineLayoutSnapshot => {
     const resolvedZoom = resolveRenderZoomLevel(zoomValue)
     const cacheKey = Math.round(resolvedZoom * 1000)
     const cached = timelineLayoutCache.get(cacheKey)
@@ -524,6 +528,33 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     return snapshot
   }
 
+  const echoEnd = computed(() => {
+    if (!tracks.value.some((track) => track.echoOuts?.length)) return 0
+    void timelineLayoutVersion?.value
+    return buildTrackLayoutForZoom(normalizedRenderZoom.value).layout.reduce((end, item) => {
+      if (!item.track.echoOuts?.length) return end
+      const ranges = resolveTrackEchoTiming(
+        item.track,
+        item.startSec,
+        resolveTrackSourceDurationSeconds
+      )
+      const tail = Math.min(
+        item.track.mixOutSec ?? Infinity,
+        echoTailEnd(ranges, resolveTrackDurationSeconds(item.track))
+      )
+      return Math.max(end, item.startSec + tail)
+    }, 0)
+  })
+  const buildSequentialLayoutForZoom = (zoomValue: number): TimelineLayoutSnapshot => {
+    const base = buildTrackLayoutForZoom(zoomValue)
+    const extension = Math.max(ctx.sampleEnd?.() ?? 0, echoEnd.value)
+    if (!extension) return base
+    const px = resolveRenderPxPerSec(resolveRenderZoomLevel(zoomValue))
+    const width =
+      TIMELINE_SIDE_PADDING_PX * 2 + Math.round(extension * px) + TIMELINE_END_EXTENSION_PX
+    return width > base.totalWidth ? { ...base, totalWidth: width } : base
+  }
+
   const resolveTrackBlockStyle = (item: TimelineTrackLayout) => ({
     width: `${Math.max(0, Math.round(item.width))}px`,
     left: `${Math.round(item.startX)}px`,
@@ -544,7 +575,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     })
   }
 
-  const resolveOverviewTrackStyle = (item: TimelineTrackLayout) => {
+  const resolveOverviewTrackStyle = (item: Pick<TimelineTrackLayout, 'width' | 'startX'>) => {
     const totalWidth = Math.max(
       1,
       buildSequentialLayoutForZoom(normalizedRenderZoom.value).totalWidth
@@ -775,7 +806,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
       maxEnd = Math.max(maxEnd, end)
       cursor = Math.max(cursor, end)
     }
-    return maxEnd
+    return Math.max(maxEnd, ctx.sampleEnd?.() ?? 0, echoEnd.value)
   }
 
   const buildMinMaxDataFromStemWaveform = (waveformData: StemWaveformData): MinMaxSample[] => {
@@ -1043,6 +1074,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     clearTimelineLayoutCache,
     resolveFirstVisibleLayoutIndex,
     forEachVisibleLayoutItem,
+    buildTrackLayoutForZoom,
     buildSequentialLayoutForZoom,
     resolveTrackBlockStyle,
     resolveGainEnvelopePolyline,

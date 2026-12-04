@@ -1,4 +1,4 @@
-import { createSongEnergyFft } from './songEnergyFft'
+import { createRealInputFft } from '../../shared/realInputFft'
 import { SONG_ENERGY_MODEL_SAMPLE_RATE } from './songEnergyMel'
 
 const FFT_SIZE = 1024
@@ -8,7 +8,7 @@ const LAST_LOW_BIN = Math.floor(150 / BIN_HZ)
 const TIME_RADIUS = 15
 const FREQUENCY_RADIUS = 4
 const SPECTRUM_BINS = LAST_LOW_BIN + FREQUENCY_RADIUS + 1
-const transform = createSongEnergyFft(FFT_SIZE)
+const transform = createRealInputFft(FFT_SIZE)
 const hann = Float64Array.from(
   { length: FFT_SIZE },
   (_, index) => 0.5 * (1 - Math.cos((2 * Math.PI * index) / (FFT_SIZE - 1)))

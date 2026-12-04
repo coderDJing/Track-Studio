@@ -1,13 +1,32 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import MixtapeAuditionTools from './components/mixtape/MixtapeAuditionTools.vue'
+import { useMixtapeTransportToast } from './composables/mixtape/useMixtapeTransportToast'
+import MixtapeStatusOverlays from './components/mixtape/MixtapeStatusOverlays.vue'
+import MixtapeArrangementPanels from './components/mixtape/MixtapeArrangementPanels.vue'
+import MixtapeTransitionRuler from './components/mixtape/MixtapeTransitionRuler.vue'
+import MixtapeTransitionLevelResult from './components/mixtape/MixtapeTransitionLevelResult.vue'
+import { ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import titleComponent from '@renderer/components/titleComponent.vue'
-import WindowVolumeDial from '@renderer/components/WindowVolumeDial.vue'
 import TitleBarAudioVisualizer from '@renderer/components/TitleBarAudioVisualizer.vue'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import MixtapeDialogsLayer from '@renderer/components/MixtapeDialogsLayer.vue'
+import MixtapeEnvelopeLegend from './components/mixtape/MixtapeEnvelopeLegend.vue'
 import MixtapeEnvelopePreviewTrack from '@renderer/components/mixtape/MixtapeEnvelopePreviewTrack.vue'
 import MixtapeGlobalBpmEditor from '@renderer/components/mixtape/MixtapeGlobalBpmEditor.vue'
+import MixtapeShortcutGuide from '@renderer/components/mixtape/MixtapeShortcutGuide.vue'
+import MixtapeToolRail from '@renderer/components/mixtape/MixtapeToolRail.vue'
+import MixtapeTransportControls from '@renderer/components/mixtape/MixtapeTransportControls.vue'
+import MixtapeReviewFlag from './components/mixtape/MixtapeReviewFlag.vue'
+import MixtapePositionLocks from '@renderer/components/mixtape/MixtapePositionLocks.vue'
+import MixtapeRulerMarks from '@renderer/components/mixtape/MixtapeRulerMarks.vue'
+import MixtapeArrangementLanes from './components/mixtape/MixtapeArrangementLanes.vue'
+import MixtapeSampleClips from '@renderer/components/mixtape/MixtapeSampleClips.vue'
+import { hasStemRangeEdits } from '@shared/mixtapeVocalOnly'
+import MixtapeStemRangeMarks from '@renderer/components/mixtape/MixtapeStemRangeMarks.vue'
+import MixtapeSampleSelection from '@renderer/components/mixtape/MixtapeSampleSelection.vue'
+import MixtapeStemHandoff from '@renderer/components/mixtape/MixtapeStemHandoff.vue'
 import MixtapeTrackLoopOverlay from '@renderer/components/mixtape/MixtapeTrackLoopOverlay.vue'
 import MixtapeTrackCueOverlay from '@renderer/components/mixtape/MixtapeTrackCueOverlay.vue'
 import MixtapeProjectGainButtons from '@renderer/components/mixtape/MixtapeProjectGainButtons.vue'
@@ -19,38 +38,17 @@ import { useMixtapePageUi } from '@renderer/composables/mixtape/useMixtapePageUi
 import { useMixtapeWindowUserGuide } from '@renderer/composables/mixtape/useMixtapeWindowUserGuide'
 import UserGuideCard from '@renderer/components/userGuide/UserGuideCard.vue'
 
+const arrangementLanes =
+  useTemplateRef<InstanceType<typeof MixtapeArrangementLanes>>('arrangementLanes')
+const { undoShortcut } = useMixtapeShortcutLabels()
 const masterTempoLaneExpanded = ref(false)
-const transportToastVisible = ref(false)
-const transportToastMessage = ref('')
-const transportToastPriority = ref<'polite' | 'assertive'>('assertive')
-let transportToastTimer: ReturnType<typeof setTimeout> | null = null
+const toast = useMixtapeTransportToast()
 
-const clearTransportToastTimer = () => {
-  if (!transportToastTimer) return
-  clearTimeout(transportToastTimer)
-  transportToastTimer = null
-}
-
-const showTransportToast = (message: string, priority: 'polite' | 'assertive' = 'assertive') => {
-  const text = String(message || '').trim()
-  if (!text) return
-  transportToastMessage.value = text
-  transportToastPriority.value = priority
-  transportToastVisible.value = true
-  clearTransportToastTimer()
-  transportToastTimer = setTimeout(() => {
-    transportToastVisible.value = false
-    transportToastTimer = null
-  }, 4000)
-}
-
-const mixtape = useMixtape({
-  layoutScaleDeps: [masterTempoLaneExpanded]
-})
-const { locatedTrackId } = mixtape
-
+const mixtape = useMixtape({ layoutScaleDeps: [masterTempoLaneExpanded] })
 const {
+  laneCount,
   t,
+  locatedTrackId,
   mixtapeItemsLoading,
   mixtapePlaylistId,
   tracks,
@@ -68,19 +66,14 @@ const {
   resolveTrackBlockStyle,
   resolveTrackTitle,
   resolveTrackTitleWithOriginalMeta,
-  formatTrackBpm,
-  formatTrackKey,
+  formatTrackMixMeta,
   isRawWaveformLoading,
   preRenderState,
   preRenderPercent,
   timelineRootRef,
   rulerRef,
-  handleTrackContextMenu,
   trackContextMenuVisible,
   trackContextMenuStyle,
-  handleTrackMenuAdjustGrid,
-  handleTrackMenuToggleMasterTempo,
-  handleTrackMenuRemoveFromMixtape,
   trackMenuMasterTempoChecked,
   beatAlignDialogVisible,
   beatAlignTrack,
@@ -130,14 +123,11 @@ const {
   bpmAnalysisFailedReason,
   dismissBpmAnalysisFailure,
   retryBpmAnalysis,
-  mixtapeDropOverlayVisible,
-  mixtapeDropOverlayTitle,
-  mixtapeDropOverlayHint,
-  mixtapeDropBusy,
   handleMixtapeSongDragEnter,
   handleMixtapeSongDragOver,
   handleMixtapeSongDragLeave,
   handleMixtapeSongDrop,
+  sampleOutput,
   outputDialogVisible,
   chapterDialogVisible,
   chapterText,
@@ -178,6 +168,11 @@ const {
   dismissActiveStep: dismissUserGuideStep
 } = useMixtapeWindowUserGuide(mixtapeItemsLoading)
 
+const pageUi = useMixtapePageUi({
+  mixtape,
+  masterTempoLaneExpanded,
+  showToast: (message) => toast.showTransportToast(message, 'polite')
+})
 const {
   mixtapeWindowVolume,
   mixtapeWindowTitle,
@@ -186,9 +181,35 @@ const {
   handleTitleMenuOpen,
   stemPlaceholderStateByTrackId,
   envelopeHintKey,
+  positionLocks,
+  savingPositionLock,
+  togglePositionLock,
+  timelineHandoffs,
+  vocalOnlyAction,
+  toggleVocalOnly,
+  harmonicOrder,
+  reviews,
+  reviewMarkers,
+  closePanels,
+  directoryOpen,
+  showDirectory,
+  playDirectoryRow,
+  timelineCommands,
+  audition,
+  auditionTools,
+  vocalMenuAction,
+  transitionMove,
+  auditionTransition,
+
+  overlapPreview,
+  levelCheck,
+  checkTransition,
+  swapStems,
+  openTrackMenu,
+  jumpFromTrackMenu,
+  applyStemSwap,
   envelopeEditor,
   envelopeLaneExpanded,
-  isEnvelopeParamMode,
   isLoopParamMode,
   isSegmentSelectionActive,
   isSegmentSelectionSupported,
@@ -241,6 +262,10 @@ const {
   resolveStemMuteOverlayRows,
   resolveVolumeSegmentMasks,
   canUndoMixParam,
+  overviewSamplesByLane,
+  canSelectSample,
+  sampleSelectionProps,
+  sampleClipProps,
   projectGainBusy,
   canDecreaseProjectGain,
   canIncreaseProjectGain,
@@ -253,15 +278,9 @@ const {
   handleZoomIn,
   handleZoomOut,
   isLightTheme,
-  resolveEnvelopePointBoundaryClass,
   handleGlobalBpmTrackTargetsSync
-} = useMixtapePageUi({
-  mixtape,
-  masterTempoLaneExpanded,
-  showToast: (message) => showTransportToast(message, 'polite')
-})
+} = pageUi
 
-const laneCount = mixtape.laneCount
 const handleToggleLaneCount = () => {
   const nextLaneCount = laneCount.value === MAX_LANE_COUNT ? DEFAULT_LANE_COUNT : MAX_LANE_COUNT
   void mixtape.setMixtapeLaneCount(nextLaneCount)
@@ -270,15 +289,26 @@ const handleToggleLaneCount = () => {
 watch(transportError, (message) => {
   const text = String(message || '').trim()
   if (!text) return
-  showTransportToast(text)
+  toast.showTransportToast(text)
   transportError.value = ''
 })
-
-onBeforeUnmount(() => {
-  clearTransportToastTimer()
-})
+function toggleDockPlayback() {
+  if (audition.session.value) {
+    auditionTools.value.dropAlignment.reset()
+    audition.toggle()
+  } else if (transportPlaying.value || transportDecoding.value) handleTransportStop()
+  else handleTransportPlayFromStart()
+}
+function compareAudition() {
+  if (audition.session.value && audition.ready.value && audition.changed.value)
+    audition.choose(audition.version.value === 'before' ? 'current' : 'before')
+}
+function toggleMenuReview() {
+  const ids = overlapPreview.value?.reviewIds
+  mixtape.closeTrackContextMenu()
+  if (ids) void reviews.toggle(ids)
+}
 </script>
-
 <template>
   <div
     class="mixtape-shell"
@@ -298,139 +328,39 @@ onBeforeUnmount(() => {
         @open-dialog="handleTitleMenuOpen"
       >
         <template #rightExtra>
+          <MixtapeShortcutGuide :stem-mode="isStemMixMode" />
           <TitleBarAudioVisualizer target="mixtapeWindow" />
         </template>
       </titleComponent>
     </div>
     <div class="mixtape-window">
+      <MixtapeToolRail
+        v-model="selectedMixParam"
+        :options="mixParamOptions"
+        :stem="isStemMixMode"
+        :panel="directoryOpen ? 'directory' : harmonicOrder.visible.value ? 'order' : null"
+        :can-order="harmonicOrder.canOpen.value"
+        :transition-names="pageUi.currentTransitionNames.value"
+        @order="handleTitleMenuOpen('mixtape.harmonicOrder.edit')"
+        @close-panel="closePanels"
+        @directory="showDirectory"
+      />
       <section class="mixtape-body">
-        <div class="mixtape-param-bar">
-          <div class="mixtape-param-bar__title">{{ t('mixtape.mixPanelTitle') }}</div>
-          <div class="mixtape-param-bar__tabs">
-            <div class="mixtape-param-bar__mix-tabs" data-user-guide-target="mixtape-params">
-              <bubbleBoxTrigger
-                v-for="item in mixParamOptions"
-                :key="item.id"
-                tag="button"
-                class="mixtape-param-bar__tab"
-                :class="[
-                  `mixtape-param-bar__tab--${item.id}`,
-                  { 'is-active': selectedMixParam === item.id }
-                ]"
-                :data-user-guide-target="
-                  item.id === 'vocal' ||
-                  item.id === 'inst' ||
-                  item.id === 'bass' ||
-                  item.id === 'drums'
-                    ? 'mixtape-stem'
-                    : undefined
-                "
-                type="button"
-                :title="
-                  item.id === 'position'
-                    ? t('mixtape.positionModeActionHint')
-                    : item.id === 'loop'
-                      ? t('mixtape.loopEditHint')
-                      : undefined
-                "
-                :aria-pressed="selectedMixParam === item.id"
-                @click="selectedMixParam = item.id"
-              >
-                {{ t(item.labelKey) }}
-              </bubbleBoxTrigger>
-            </div>
-            <button
-              class="mixtape-param-bar__tab mixtape-param-bar__tab--bpm"
-              :class="{ 'is-active': masterTempoLaneExpanded || expandBpmLane }"
-              data-user-guide-target="mixtape-bpm"
-              type="button"
-              :disabled="!tracks.length"
-              :aria-pressed="masterTempoLaneExpanded || expandBpmLane"
-              @click="handleToggleMasterTempoLane"
-            >
-              <span class="mixtape-param-bar__toggle-dot" aria-hidden="true"></span>
-              <span class="mixtape-param-bar__toggle-label">{{ t('mixtape.bpm') }}</span>
-              <span class="mixtape-param-bar__toggle-state">
-                {{
-                  t(
-                    masterTempoLaneExpanded || expandBpmLane
-                      ? 'mixtape.masterTempoLaneSwitchOn'
-                      : 'mixtape.masterTempoLaneSwitchOff'
-                  )
-                }}
-              </span>
-            </button>
+        <header class="mixtape-param-bar">
+          <div class="workspace-heading">
+            <h1>{{ t('mixtape.shortcuts.timeline') }}</h1>
+            <span>{{ t('mixtape.trackCount', { count: tracks.length }) }}</span>
           </div>
-          <div
-            v-if="isEnvelopeParamMode && (!showEnvelopeCurve || isSegmentSelectionActive)"
-            class="mixtape-param-bar__hint"
-          >
-            {{ t(envelopeHintKey) }}
-          </div>
-          <div class="mixtape-param-bar__actions">
-            <bubbleBoxTrigger
-              tag="button"
-              class="button mixtape-param-bar__action-btn mixtape-param-bar__action-btn--lane"
-              :class="{ 'is-active': laneCount === MAX_LANE_COUNT }"
-              type="button"
-              :title="
-                laneCount === MAX_LANE_COUNT
-                  ? t('mixtape.laneCountCollapseHint')
-                  : t('mixtape.laneCountExpandHint')
-              "
-              :aria-label="t('mixtape.laneCountActionLabel')"
-              :aria-pressed="laneCount === MAX_LANE_COUNT"
-              @click="handleToggleLaneCount"
-            >
-              {{
-                laneCount === MAX_LANE_COUNT
-                  ? t('mixtape.laneCountFour')
-                  : t('mixtape.laneCountTwo')
-              }}
-            </bubbleBoxTrigger>
-            <bubbleBoxTrigger
-              tag="button"
-              class="button mixtape-param-bar__action-btn mixtape-param-bar__action-btn--icon"
-              type="button"
-              :title="t('mixtape.zoomOut')"
-              :aria-label="t('mixtape.zoomOut')"
-              @click="handleZoomOut"
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <path
-                  d="M4 8h8"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                ></path>
-              </svg>
-            </bubbleBoxTrigger>
-            <bubbleBoxTrigger
-              tag="button"
-              class="button mixtape-param-bar__action-btn mixtape-param-bar__action-btn--icon"
-              type="button"
-              :title="t('mixtape.zoomIn')"
-              :aria-label="t('mixtape.zoomIn')"
-              @click="handleZoomIn"
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <path
-                  d="M8 4v8M4 8h8"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                ></path>
-              </svg>
-            </bubbleBoxTrigger>
+          <div class="mixtape-param-bar__actions mixtape-param-bar__actions--context">
             <bubbleBoxTrigger
               wrapper-tag="span"
               tag="button"
-              class="button mixtape-param-bar__action-btn mixtape-param-bar__action-btn--icon"
+              class="button mixtape-tool-button mixtape-param-bar__action-btn--icon"
               type="button"
               v-if="!showEnvelopeCurve || isSegmentSelectionActive"
               :disabled="!canUndoMixParam || projectGainBusy"
-              :title="t('mixtape.undoActionHint')"
-              :aria-label="t('mixtape.undoActionHint')"
+              :title="t('mixtape.undoActionHint', { shortcut: undoShortcut })"
+              :aria-label="t('mixtape.undoActionHint', { shortcut: undoShortcut })"
               @click="handleUndoMixParam"
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -439,35 +369,10 @@ onBeforeUnmount(() => {
               </svg>
             </bubbleBoxTrigger>
             <bubbleBoxTrigger
-              tag="button"
-              class="button mixtape-param-bar__action-btn mixtape-param-bar__action-btn--icon"
-              :class="{ 'is-active': followPlayheadEnabled }"
-              type="button"
-              :title="
-                followPlayheadEnabled
-                  ? t('mixtape.followPlayheadActionHintDisable')
-                  : t('mixtape.followPlayheadActionHintEnable')
-              "
-              :aria-label="
-                followPlayheadEnabled
-                  ? t('mixtape.followPlayheadActionHintDisable')
-                  : t('mixtape.followPlayheadActionHintEnable')
-              "
-              :aria-pressed="followPlayheadEnabled"
-              @click="handleToggleFollowPlayhead"
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <rect x="3" y="3" width="10" height="10" rx="1.4"></rect>
-                <path d="M8 2v12"></path>
-                <path d="M5.9 5.4 8 3.3l2.1 2.1"></path>
-                <path d="M5.9 10.6 8 12.7l2.1-2.1"></path>
-              </svg>
-            </bubbleBoxTrigger>
-            <bubbleBoxTrigger
               v-if="selectedMixParam === 'gain'"
               wrapper-tag="span"
               tag="button"
-              class="button mixtape-param-bar__action-btn"
+              class="button mixtape-tool-button"
               type="button"
               :disabled="!canStartAutoGain || projectGainBusy"
               :title="t('mixtape.autoGainActionHint')"
@@ -485,7 +390,7 @@ onBeforeUnmount(() => {
             />
             <button
               v-if="isSegmentSelectionSupported"
-              class="button mixtape-param-bar__action-btn"
+              class="button mixtape-tool-button"
               :class="{ 'is-active': isSegmentSelectionActive }"
               type="button"
               :aria-pressed="isSegmentSelectionActive"
@@ -493,94 +398,107 @@ onBeforeUnmount(() => {
             >
               {{ t(isVolumeParamMode ? 'mixtape.segmentMuteAction' : 'mixtape.stemSegmentAction') }}
             </button>
-            <WindowVolumeDial
-              class="mixtape-param-bar__volume"
-              :model-value="mixtapeWindowVolume"
-              :label="t('player.volumeControl')"
-              :size="28"
-              @update:model-value="handleMixtapeWindowVolumeChange"
-            />
           </div>
+          <div class="mixtape-param-bar__actions">
+            <button
+              class="mixtape-tool-button tempo-toggle"
+              :class="{ 'is-active': masterTempoLaneExpanded || expandBpmLane }"
+              data-user-guide-target="mixtape-bpm"
+              type="button"
+              :disabled="!tracks.length"
+              :aria-pressed="masterTempoLaneExpanded || expandBpmLane"
+              @click="handleToggleMasterTempoLane"
+            >
+              <span class="tempo-indicator" aria-hidden="true"></span>
+              <span>{{ t('mixtape.bpm') }}</span>
+              <span class="tempo-state">
+                {{
+                  t(
+                    masterTempoLaneExpanded || expandBpmLane
+                      ? 'mixtape.masterTempoLaneSwitchOn'
+                      : 'mixtape.masterTempoLaneSwitchOff'
+                  )
+                }}
+              </span>
+            </button>
+            <bubbleBoxTrigger
+              tag="button"
+              class="button mixtape-tool-button mixtape-param-bar__action-btn--lane"
+              :class="{ 'is-active': laneCount === MAX_LANE_COUNT }"
+              type="button"
+              :title="
+                laneCount === MAX_LANE_COUNT
+                  ? t('mixtape.laneCountCollapseHint')
+                  : t('mixtape.laneCountExpandHint')
+              "
+              :aria-label="t('mixtape.laneCountActionLabel')"
+              :aria-pressed="laneCount === MAX_LANE_COUNT"
+              @click="handleToggleLaneCount"
+            >
+              {{
+                laneCount === MAX_LANE_COUNT
+                  ? t('mixtape.laneCountFour')
+                  : t('mixtape.laneCountTwo')
+              }}
+            </bubbleBoxTrigger>
+          </div>
+        </header>
+        <div class="mixtape-context-bar">
+          <MixtapeEnvelopeToolbar
+            v-if="showEnvelopeCurve && !isSegmentSelectionActive"
+            :editor="envelopeEditor"
+            :disabled="projectGainBusy"
+            :expanded="envelopeLaneExpanded"
+            @toggle-expanded="envelopeLaneExpanded = !envelopeLaneExpanded"
+          />
+          <bubbleBoxTrigger
+            v-else
+            class="mixtape-context-bar__hint"
+            :title="t(envelopeHintKey)"
+            only-when-overflow
+          >
+            {{ t(envelopeHintKey) }}
+          </bubbleBoxTrigger>
         </div>
-        <MixtapeEnvelopeToolbar
-          v-if="showEnvelopeCurve && !isSegmentSelectionActive"
-          :editor="envelopeEditor"
-          :disabled="projectGainBusy"
-          :expanded="envelopeLaneExpanded"
-          @toggle-expanded="envelopeLaneExpanded = !envelopeLaneExpanded"
-        />
         <div class="mixtape-main">
           <section
             ref="timelineRootRef"
+            @keydown="timelineCommands.keydown"
+            @copy="arrangementLanes?.clipboard($event)"
+            @cut="arrangementLanes?.clipboard($event)"
+            @paste="arrangementLanes?.clipboard($event)"
             class="timeline"
+            tabindex="0"
+            :aria-label="t('mixtape.shortcuts.timeline')"
             data-user-guide-target="mixtape-timeline"
             :style="timelineAdaptiveStyle"
           >
             <div class="timeline-primary-zone">
               <div class="timeline-ruler-wrap">
-                <div class="timeline-ruler-stop-float">
-                  <bubbleBoxTrigger
-                    v-if="transportPlaying || transportDecoding"
-                    tag="button"
-                    class="timeline-stop-btn"
-                    type="button"
-                    :title="t('mixtape.stop')"
-                    shortcut="Space"
-                    :aria-label="t('mixtape.stop')"
-                    @mousedown.stop.prevent
-                    @click.stop="handleTransportStop"
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                      <rect x="4" y="4" width="8" height="8" rx="1"></rect>
-                    </svg>
-                  </bubbleBoxTrigger>
-                  <bubbleBoxTrigger
-                    v-else
-                    tag="button"
-                    class="timeline-stop-btn"
-                    type="button"
-                    :title="t('player.play')"
-                    shortcut="Space"
-                    :aria-label="t('player.play')"
-                    @mousedown.stop.prevent
-                    @click.stop="handleTransportPlayFromStart"
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                      <polygon points="5,4 12,8 5,12"></polygon>
-                    </svg>
-                  </bubbleBoxTrigger>
-                  <span v-if="transportDecoding" class="timeline-decoding-hint">
-                    {{ t('mixtape.transportDecoding') }}
-                  </span>
-                </div>
                 <div ref="rulerRef" class="timeline-ruler" @mousedown="handleRulerSeek">
-                  <div class="timeline-ruler__ticks">
-                    <div
-                      v-for="tick in rulerMinuteTicks"
-                      :key="`tick-${tick.sec}-${tick.left}`"
-                      class="timeline-ruler__tick"
-                      :style="{ left: tick.left }"
-                    >
-                      <div class="timeline-ruler__tick-line"></div>
-                      <div
-                        class="timeline-ruler__tick-label"
-                        :class="{
-                          'timeline-ruler__tick-label--start': tick.align === 'start',
-                          'timeline-ruler__tick-label--end': tick.align === 'end'
-                        }"
-                      >
-                        {{ tick.label }}
-                      </div>
-                    </div>
-                  </div>
-                  <div class="timeline-ruler__label">
-                    {{ playheadTimeLabel }} / {{ timelineDurationLabel }}
-                  </div>
-                  <div
-                    v-if="rulerInactiveStyle"
-                    class="timeline-ruler__inactive"
-                    :style="rulerInactiveStyle"
-                  ></div>
+                  <MixtapeTransitionRuler
+                    v-if="audition.session.value"
+                    :move="transitionMove"
+                    :range-style="audition.rulerStyle.value"
+                  />
+                  <i
+                    v-else-if="pageUi.currentTransition.value"
+                    aria-hidden="true"
+                    class="current-transition-range"
+                    :style="audition.markRange(pageUi.currentTransition.value)"
+                  />
+                  <i
+                    v-if="audition.filterActive.value"
+                    class="filter-ruler-range"
+                    :style="audition.filterRulerStyle.value"
+                    aria-hidden="true"
+                  />
+                  <MixtapeRulerMarks
+                    v-bind="{
+                      rulerMinuteTicks,
+                      rulerInactiveStyle
+                    }"
+                  />
                 </div>
               </div>
               <div
@@ -617,7 +535,7 @@ onBeforeUnmount(() => {
                       </div>
                     </div>
                     <MixtapeGlobalBpmEditor
-                      @save-failed="showTransportToast(t('mixtape.masterBpmSaveFailed'))"
+                      @save-failed="toast.showTransportToast(t('mixtape.masterBpmSaveFailed'))"
                       :visible="tracks.length > 0"
                       :expanded="masterTempoLaneExpanded || expandBpmLane"
                       :is-light-theme="isLightTheme"
@@ -651,196 +569,245 @@ onBeforeUnmount(() => {
                         }
                       "
                     />
-                    <div class="timeline-lanes">
-                      <div v-if="tracks.length === 0" class="timeline-empty">
-                        <div>
-                          {{ mixtapeItemsLoading ? t('mixtape.loading') : t('mixtape.trackEmpty') }}
-                        </div>
-                        <div v-if="!mixtapeItemsLoading" class="timeline-empty-hint">
-                          {{ t('mixtape.trackEmptyHint') }}
-                        </div>
-                      </div>
-                      <template v-else>
+                    <MixtapeArrangementLanes
+                      ref="arrangementLanes"
+                      v-slot="{ selection }"
+                      :mix="mixtape"
+                      :position="isTrackPositionMode"
+                      :sample-lanes="sampleClipProps.displayLanes"
+                      :record="pushExternalUndoStep"
+                      :audition-active="!!audition.session.value"
+                      @timeline-monitor="audition.returnToTimeline"
+                      @message="toast.showTransportToast"
+                      @close-audition="audition.close"
+                    >
+                      <div
+                        v-for="laneIndex in laneIndices"
+                        :key="laneIndex"
+                        class="timeline-lane"
+                        :data-arrangement-lane="laneIndex"
+                      >
                         <div
-                          v-for="laneIndex in laneIndices"
-                          :key="laneIndex"
-                          class="timeline-lane"
+                          class="lane-body"
+                          :class="{ 'has-overlap-preview': overlapPreview?.lanes.has(laneIndex) }"
+                          :style="{ height: `${laneHeight}px`, minHeight: `${laneHeight}px` }"
                         >
-                          <div
-                            class="lane-body"
-                            :style="{ height: `${laneHeight}px`, minHeight: `${laneHeight}px` }"
+                          <bubbleBoxTrigger
+                            v-for="item in laneTracks[laneIndex]"
+                            :key="`${item.track.id}-${item.startX}`"
+                            tag="div"
+                            class="lane-track"
+                            :data-mixtape-item-id="item.track.id"
+                            :class="{
+                              'arrangement-selected': selection.has(item.track.id),
+                              'is-located': locatedTrackId === item.track.id,
+                              'is-loop-mode': isLoopParamMode,
+                              'is-loop-selecting': resolveTrackLoopTrackUiState(item.track)
+                                .selecting,
+                              'is-loop-disabled': resolveTrackLoopTrackUiState(item.track).disabled,
+                              'is-loop-selected': resolveTrackLoopTrackUiState(item.track)
+                                .selectedLoop,
+                              'is-stem-pending':
+                                stemPlaceholderStateByTrackId[item.track.id]?.kind === 'pending',
+                              'is-stem-running':
+                                stemPlaceholderStateByTrackId[item.track.id]?.kind === 'running',
+                              'is-stem-failed':
+                                stemPlaceholderStateByTrackId[item.track.id]?.kind === 'failed'
+                            }"
+                            :style="resolveTrackBlockStyle(item)"
+                            :title="
+                              isTrackPositionMode
+                                ? t('mixtape.positionModeTrackHoverHint')
+                                : undefined
+                            "
+                            :show-delay="240"
+                            :hide-delay="60"
+                            :show-when-mouse-idle="true"
+                            :interactive="false"
+                            :max-width="260"
+                            @mousedown.capture="handleLaneTrackMouseDownCapture(item, $event)"
+                            @animationend.self="locatedTrackId = ''"
+                            @mousedown.stop="handleLaneTrackMouseDown(item, $event)"
+                            @contextmenu.stop.prevent="openTrackMenu(item, $event)"
                           >
-                            <bubbleBoxTrigger
-                              v-for="item in laneTracks[laneIndex]"
-                              :key="`${item.track.id}-${item.startX}`"
-                              tag="div"
-                              class="lane-track"
-                              :data-mixtape-item-id="item.track.id"
-                              :class="{
-                                'is-located': locatedTrackId === item.track.id,
-                                'is-loop-mode': isLoopParamMode,
-                                'is-loop-selecting': resolveTrackLoopTrackUiState(item.track)
-                                  .selecting,
-                                'is-loop-disabled': resolveTrackLoopTrackUiState(item.track)
-                                  .disabled,
-                                'is-loop-selected': resolveTrackLoopTrackUiState(item.track)
-                                  .selectedLoop,
-                                'is-stem-pending':
-                                  stemPlaceholderStateByTrackId[item.track.id]?.kind === 'pending',
-                                'is-stem-running':
-                                  stemPlaceholderStateByTrackId[item.track.id]?.kind === 'running',
-                                'is-stem-failed':
-                                  stemPlaceholderStateByTrackId[item.track.id]?.kind === 'failed'
-                              }"
-                              :style="resolveTrackBlockStyle(item)"
-                              :title="
-                                isTrackPositionMode
-                                  ? t('mixtape.positionModeTrackHoverHint')
-                                  : undefined
-                              "
-                              :show-delay="240"
-                              :hide-delay="60"
-                              :show-when-mouse-idle="true"
-                              :interactive="false"
-                              :max-width="260"
-                              @mousedown.capture="handleLaneTrackMouseDownCapture(item, $event)"
-                              @animationend.self="locatedTrackId = ''"
-                              @mousedown.stop="handleLaneTrackMouseDown(item, $event)"
-                              @contextmenu.stop.prevent="handleTrackContextMenu(item, $event)"
-                            >
-                              <div class="lane-track__mute-segments">
-                                <template v-if="isStemParamMode">
+                            <div class="lane-track__mute-segments">
+                              <template v-if="isStemParamMode">
+                                <div
+                                  v-for="row in resolveStemMuteOverlayRows(item)"
+                                  :key="`mute-row-${item.track.id}-${row.key}`"
+                                  class="lane-track__stem-mute-row"
+                                  :class="{ 'is-active': row.isActive }"
+                                  :data-handoff-stem="row.key"
+                                  :style="row.style"
+                                >
                                   <div
-                                    v-for="row in resolveStemMuteOverlayRows(item)"
-                                    :key="`mute-row-${item.track.id}-${row.key}`"
-                                    class="lane-track__stem-mute-row"
-                                    :class="{ 'is-active': row.isActive }"
-                                    :style="row.style"
-                                  >
-                                    <div
-                                      v-for="segment in row.segments"
-                                      :key="`mute-${item.track.id}-${row.key}-${segment.key}`"
-                                      class="lane-track__mute-segment"
-                                      :style="{
-                                        left: `${segment.left}%`,
-                                        width: `${segment.width}%`
-                                      }"
-                                    ></div>
-                                  </div>
-                                </template>
-                                <div
-                                  v-for="segment in resolveVolumeSegmentMasks(item)"
-                                  :key="`volume-mute-${item.track.id}-${segment.key}`"
-                                  class="lane-track__mute-segment"
-                                  :style="{
-                                    left: `${segment.left}%`,
-                                    width: `${segment.width}%`
-                                  }"
-                                ></div>
-                              </div>
-                              <MixtapeTrackLoopOverlay
-                                :item="item"
-                                :overlay="resolveTrackLoopOverlay(item)"
-                                :loop-edit-mode="isLoopParamMode"
-                                :handle-track-loop-grid-line-click="handleTrackLoopGridLineClick"
-                                :handle-track-loop-select-loop="handleTrackLoopSelectLoop"
-                                :handle-track-loop-repeat-step="handleTrackLoopRepeatStep"
-                                :handle-track-loop-remove="handleRemoveTrackLoop"
-                              />
-                              <MixtapeTrackCueOverlay
-                                :item="item"
-                                :source-duration-sec="resolveTrackSourceDurationSeconds(item.track)"
-                                :render-zoom="renderZoomLevel"
-                              />
-                              <MixtapeEnvelopeOverlay
-                                v-if="showTrackEnvelopeEditor"
-                                :editor="envelopeEditor"
-                                :item="item"
-                                :curve="showEnvelopeCurve"
-                                :segment-mode="isSegmentSelectionActive"
-                              />
+                                    v-for="segment in row.segments"
+                                    :key="`mute-${item.track.id}-${row.key}-${segment.key}`"
+                                    class="lane-track__mute-segment"
+                                    :style="{
+                                      left: `${segment.left}%`,
+                                      width: `${segment.width}%`
+                                    }"
+                                  ></div>
+                                </div>
+                              </template>
                               <div
-                                v-if="stemPlaceholderStateByTrackId[item.track.id]"
-                                class="lane-track__stem-placeholder"
-                                :class="`is-${stemPlaceholderStateByTrackId[item.track.id].kind}`"
+                                v-for="segment in resolveVolumeSegmentMasks(item)"
+                                :key="`volume-mute-${item.track.id}-${segment.key}`"
+                                class="lane-track__mute-segment"
+                                :style="{
+                                  left: `${segment.left}%`,
+                                  width: `${segment.width}%`
+                                }"
+                              ></div>
+                            </div>
+                            <MixtapeStemRangeMarks
+                              v-if="hasStemRangeEdits(item.track)"
+                              :track="item.track"
+                              :duration="resolveTrackDurationSeconds(item.track)"
+                            />
+                            <MixtapeSampleSelection
+                              v-if="canSelectSample(item)"
+                              v-bind="sampleSelectionProps(item)"
+                            />
+                            <MixtapeTrackLoopOverlay
+                              :item="item"
+                              :overlay="resolveTrackLoopOverlay(item)"
+                              :loop-edit-mode="isLoopParamMode"
+                              :handle-track-loop-grid-line-click="handleTrackLoopGridLineClick"
+                              :handle-track-loop-select-loop="handleTrackLoopSelectLoop"
+                              :handle-track-loop-repeat-step="handleTrackLoopRepeatStep"
+                              :handle-track-loop-remove="handleRemoveTrackLoop"
+                            />
+                            <MixtapeTrackCueOverlay
+                              :item="item"
+                              :source-duration-sec="resolveTrackSourceDurationSeconds(item.track)"
+                              :render-zoom="renderZoomLevel"
+                            />
+                            <MixtapeEnvelopeOverlay
+                              v-if="showTrackEnvelopeEditor"
+                              :editor="envelopeEditor"
+                              :item="item"
+                              :curve="showEnvelopeCurve"
+                              :segment-mode="isSegmentSelectionActive"
+                            />
+                            <div
+                              v-if="stemPlaceholderStateByTrackId[item.track.id]"
+                              class="lane-track__stem-placeholder"
+                              :class="`is-${stemPlaceholderStateByTrackId[item.track.id].kind}`"
+                            >
+                              <div class="lane-track__stem-placeholder-top">
+                                <span class="lane-track__stem-placeholder-pill">
+                                  {{ stemPlaceholderStateByTrackId[item.track.id].label }}
+                                </span>
+                                <span
+                                  v-if="
+                                    stemPlaceholderStateByTrackId[item.track.id].percent !== null
+                                  "
+                                  class="lane-track__stem-placeholder-percent"
+                                >
+                                  {{ stemPlaceholderStateByTrackId[item.track.id].percent }}%
+                                </span>
+                              </div>
+                              <div class="lane-track__stem-placeholder-detail">
+                                {{ stemPlaceholderStateByTrackId[item.track.id].detail }}
+                              </div>
+                              <div
+                                class="lane-track__stem-placeholder-bar"
+                                :class="{
+                                  'is-indeterminate':
+                                    stemPlaceholderStateByTrackId[item.track.id].kind === 'pending'
+                                }"
                               >
-                                <div class="lane-track__stem-placeholder-top">
-                                  <span class="lane-track__stem-placeholder-pill">
-                                    {{ stemPlaceholderStateByTrackId[item.track.id].label }}
-                                  </span>
-                                  <span
-                                    v-if="
-                                      stemPlaceholderStateByTrackId[item.track.id].percent !== null
-                                    "
-                                    class="lane-track__stem-placeholder-percent"
-                                  >
-                                    {{ stemPlaceholderStateByTrackId[item.track.id].percent }}%
-                                  </span>
-                                </div>
-                                <div class="lane-track__stem-placeholder-detail">
-                                  {{ stemPlaceholderStateByTrackId[item.track.id].detail }}
-                                </div>
                                 <div
-                                  class="lane-track__stem-placeholder-bar"
+                                  class="lane-track__stem-placeholder-fill"
                                   :class="{
                                     'is-indeterminate':
                                       stemPlaceholderStateByTrackId[item.track.id].kind ===
                                       'pending'
                                   }"
-                                >
-                                  <div
-                                    class="lane-track__stem-placeholder-fill"
-                                    :class="{
-                                      'is-indeterminate':
-                                        stemPlaceholderStateByTrackId[item.track.id].kind ===
-                                        'pending'
-                                    }"
-                                    :style="
-                                      stemPlaceholderStateByTrackId[item.track.id].kind !==
-                                      'running'
-                                        ? undefined
-                                        : {
-                                            width: `${stemPlaceholderStateByTrackId[item.track.id].percent}%`
-                                          }
-                                    "
-                                  ></div>
-                                </div>
-                                <div
-                                  v-if="
-                                    stemPlaceholderStateByTrackId[item.track.id].kind === 'failed'
+                                  :style="
+                                    stemPlaceholderStateByTrackId[item.track.id].kind !== 'running'
+                                      ? undefined
+                                      : {
+                                          width: `${stemPlaceholderStateByTrackId[item.track.id].percent}%`
+                                        }
                                   "
-                                  class="lane-track__stem-placeholder-actions"
+                                ></div>
+                              </div>
+                              <div
+                                v-if="
+                                  stemPlaceholderStateByTrackId[item.track.id].kind === 'failed'
+                                "
+                                class="lane-track__stem-placeholder-actions"
+                              >
+                                <button
+                                  class="lane-track__stem-retry-btn"
+                                  type="button"
+                                  @mousedown.stop.prevent
+                                  @click.stop="handleRetryTrackStem(item.track.id)"
                                 >
-                                  <button
-                                    class="lane-track__stem-retry-btn"
-                                    type="button"
-                                    @mousedown.stop.prevent
-                                    @click.stop="handleRetryTrackStem(item.track.id)"
-                                  >
-                                    {{ t('common.retry') }}
-                                  </button>
-                                </div>
+                                  {{ t('common.retry') }}
+                                </button>
                               </div>
-                              <div v-if="isTrackPositionMode" class="lane-track__meta">
-                                <div class="lane-track__meta-title">
-                                  {{ item.track.mixOrder }}.
-                                  {{ resolveTrackTitleWithOriginalMeta(item.track) }}
-                                </div>
-                                <div class="lane-track__meta-sub">
-                                  {{ t('mixtape.bpm') }} {{ formatTrackBpm(item.track.bpm) }}
-                                  <template v-if="formatTrackKey(item.track.key)">
-                                    | {{ t('columns.key') }} {{ formatTrackKey(item.track.key) }}
-                                  </template>
-                                </div>
+                            </div>
+                            <div v-if="isTrackPositionMode" class="lane-track__meta">
+                              <div class="lane-track__meta-title">
+                                {{ item.track.mixOrder }}.
+                                {{ resolveTrackTitleWithOriginalMeta(item.track) }}
                               </div>
-                              <div v-if="isRawWaveformLoading(item.track)" class="lane-loading">
-                                {{ t('mixtape.rawWaveformLoading') }}
+                              <div class="lane-track__meta-sub">
+                                {{ formatTrackMixMeta(item.track) }}
                               </div>
-                            </bubbleBoxTrigger>
-                          </div>
+                            </div>
+                            <div v-if="isRawWaveformLoading(item.track)" class="lane-loading">
+                              {{ t('mixtape.rawWaveformLoading') }}
+                            </div>
+                          </bubbleBoxTrigger>
+                          <span
+                            v-if="overlapPreview?.lanes.has(laneIndex)"
+                            class="lane-overlap-preview"
+                            aria-hidden="true"
+                            :style="overlapPreview.style"
+                          ></span>
+                          <MixtapeReviewFlag
+                            v-for="mark in reviewMarkers.filter((m) => m.lane === laneIndex)"
+                            :key="mark.row.start"
+                            class="timeline-review-flag"
+                            :style="{ left: mark.left + 'px', top: 2 + mark.stack * 21 + 'px' }"
+                            marked
+                            playback
+                            :label="
+                              t('mixtape.review.listen', {
+                                names: mark.row.items
+                                  .map((i) => resolveTrackTitle(i.track))
+                                  .join(' → ')
+                              })
+                            "
+                            @activate="playDirectoryRow(mark.row)"
+                          />
+                          <MixtapePositionLocks
+                            :markers="positionLocks"
+                            :lane="laneIndex"
+                            :busy="savingPositionLock"
+                            @toggle="togglePositionLock"
+                          />
+                          <MixtapeStemHandoff
+                            v-for="pair in timelineHandoffs.filter(
+                              (p) =>
+                                Math.min(p.outgoing.item.laneIndex, p.incoming.item.laneIndex) ===
+                                laneIndex
+                            )"
+                            :key="pair.key"
+                            :pair="pair"
+                            :editor="envelopeEditor"
+                            :lane-height="laneHeight"
+                            @audition="mixtape.startTransportFrom"
+                          />
                         </div>
-                      </template>
-                    </div>
+                      </div>
+                      <MixtapeSampleClips v-bind="sampleClipProps" :selection="selection" />
+                    </MixtapeArrangementLanes>
                   </div>
                 </OverlayScrollbarsComponent>
                 <canvas ref="timelineCanvasRef" class="timeline-waveform-canvas"></canvas>
@@ -861,21 +828,11 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
-              <div class="timeline-envelope-preview">
-                <div class="timeline-envelope-preview__legend">
-                  <span
-                    v-for="legend in trackEnvelopePreviewLegend"
-                    :key="`envelope-preview-legend-${legend.key}`"
-                    class="timeline-envelope-preview__legend-item"
-                    :style="{ color: legend.color }"
-                  >
-                    <span
-                      class="timeline-envelope-preview__legend-dot"
-                      :style="legend.dotStyle"
-                    ></span>
-                    {{ legend.label }}
-                  </span>
-                </div>
+              <div v-if="tracks.length" class="timeline-envelope-preview">
+                <MixtapeEnvelopeLegend
+                  :items="trackEnvelopePreviewLegend"
+                  :active="selectedMixParam"
+                />
                 <div
                   ref="envelopePreviewRef"
                   class="timeline-envelope-preview__stage"
@@ -883,14 +840,6 @@ onBeforeUnmount(() => {
                   @mousedown="handleTimelineHorizontalPanStart"
                 >
                   <div
-                    v-if="tracks.length === 0"
-                    class="timeline-envelope-preview__empty"
-                    :class="{ 'is-loading': mixtapeItemsLoading }"
-                  >
-                    {{ mixtapeItemsLoading ? t('mixtape.loading') : t('mixtape.trackEmptyHint') }}
-                  </div>
-                  <div
-                    v-else
                     class="timeline-envelope-preview__viewport"
                     :style="trackEnvelopePreviewViewportStyle"
                   >
@@ -904,6 +853,7 @@ onBeforeUnmount(() => {
                           v-for="item in laneTracks[laneIndex]"
                           :key="`envelope-preview-${item.track.id}`"
                           :item="item"
+                          :active="selectedMixParam"
                           :track-style="resolveTrackBlockStyle(item)"
                           :lines="resolveTrackEnvelopePreviewLines(item)"
                           :loop-blocks="resolveOverviewTrackLoopBlocks(item)"
@@ -922,7 +872,14 @@ onBeforeUnmount(() => {
                 :style="timelinePlayheadStyle"
               ></div>
             </div>
-            <div class="timeline-overview">
+            <div
+              class="timeline-overview"
+              role="group"
+              :aria-label="t('mixtape.workspace.overview')"
+            >
+              <div class="timeline-overview__heading">
+                {{ t('mixtape.workspace.overview') }}
+              </div>
               <div
                 ref="overviewRef"
                 class="overview-stage"
@@ -950,6 +907,12 @@ onBeforeUnmount(() => {
                         :style="block.style"
                       ></div>
                     </div>
+                    <div
+                      v-for="sample in overviewSamplesByLane[laneIndex]"
+                      :key="sample.id"
+                      class="overview-track overview-track--sample"
+                      :style="sample.style"
+                    ></div>
                   </div>
                 </div>
                 <div
@@ -962,7 +925,46 @@ onBeforeUnmount(() => {
             </div>
           </section>
         </div>
+        <MixtapeArrangementPanels :ui="pageUi" :title-of="resolveTrackTitle" />
+        <MixtapeAuditionTools :tools="auditionTools" />
       </section>
+      <MixtapeTransportControls
+        :lanes="laneCount"
+        :midi-blocked="
+          mixtapeItemsLoading ||
+          outputRunning ||
+          outputDialogVisible ||
+          chapterDialogVisible ||
+          autoGainDialogVisible ||
+          beatAlignDialogVisible ||
+          transportPreloading ||
+          trackContextMenuVisible
+        "
+        @compare="compareAudition"
+        @lane-eq="
+          (lane, band, value, relative) => arrangementLanes?.changeEq(lane, band, value, relative)
+        "
+        @monitor="(lane, mode) => arrangementLanes?.monitor(lane, mode)"
+        :playing="
+          audition.session.value ? audition.playing.value : transportPlaying || transportDecoding
+        "
+        :audition="!!audition.session.value"
+        :preparing="!!audition.session.value && !audition.ready.value"
+        :decoding="transportDecoding"
+        :current="playheadTimeLabel"
+        :duration="timelineDurationLabel"
+        :follow="followPlayheadEnabled"
+        :volume="mixtapeWindowVolume"
+        :can-previous="mixtape.transitionNavigation.canPrevious.value"
+        :can-next="mixtape.transitionNavigation.canNext.value"
+        @jump="mixtape.transitionNavigation.jump"
+        @toggle="toggleDockPlayback"
+        @zoom-in="handleZoomIn"
+        @zoom-out="handleZoomOut"
+        @follow="handleToggleFollowPlayhead"
+        @volume="handleMixtapeWindowVolumeChange"
+        @volume-step="handleMixtapeWindowVolumeChange(mixtapeWindowVolume + $event)"
+      />
     </div>
     <MixtapeDialogsLayer
       :t="t"
@@ -1010,6 +1012,9 @@ onBeforeUnmount(() => {
       :handle-auto-gain-dialog-cancel-click="handleAutoGainDialogCancelClick"
       :handle-auto-gain-dialog-confirm-click="handleAutoGainDialogConfirmClick"
       :auto-gain-reference-track-id="autoGainReferenceTrackId"
+      :selection-output="sampleOutput?.selection"
+      :sample-source-kind="sampleOutput?.clip?.kind"
+      :sample-output-name="sampleOutput?.filename"
       :output-dialog-visible="outputDialogVisible"
       :chapter-dialog-visible="chapterDialogVisible"
       :chapter-text="chapterText"
@@ -1021,11 +1026,31 @@ onBeforeUnmount(() => {
       :handle-output-dialog-confirm="handleOutputDialogConfirm"
       :handle-output-dialog-cancel="handleOutputDialogCancel"
       :handle-output-cancel-running="handleOutputCancelRunning"
+      :can-previous-transition="mixtape.transitionNavigation.canPrevious.value"
+      :can-next-transition="mixtape.transitionNavigation.canNext.value"
+      @jump-transition="jumpFromTrackMenu"
+      :vocal-only-label="vocalOnlyAction?.label"
+      @toggle-vocal-only="toggleVocalOnly"
+      :can-check-transition="!!overlapPreview"
+      :transition-fades="pageUi.menuFades.value"
+      :transition-fades-disabled="pageUi.menuFadesDisabled.value"
+      @transition-fade="pageUi.runMenuFade"
+      @transition-directory="showDirectory"
+      :review-marked="!!overlapPreview && reviews.has(overlapPreview.reviewIds)"
+      :review-available="reviews.ready.value && !reviews.busy.value"
+      @review-transition="toggleMenuReview"
+      @audition-transition="auditionTransition"
+      @find-track-mashup="auditionTools.findTrackMashup"
+      :vocal-menu-action="vocalMenuAction"
+      @check-transition="checkTransition"
+      :swap-stems="swapStems"
+      :apply-stem-swap="applyStemSwap"
       :track-context-menu-visible="trackContextMenuVisible"
+      :track-pitch="pageUi.trackPitch"
       :track-context-menu-style="trackContextMenuStyle"
-      :handle-track-menu-adjust-grid="handleTrackMenuAdjustGrid"
-      :handle-track-menu-toggle-master-tempo="handleTrackMenuToggleMasterTempo"
-      :handle-track-menu-remove-from-mixtape="handleTrackMenuRemoveFromMixtape"
+      :handle-track-menu-adjust-grid="mixtape.handleTrackMenuAdjustGrid"
+      :handle-track-menu-toggle-master-tempo="mixtape.handleTrackMenuToggleMasterTempo"
+      :handle-track-menu-remove-from-mixtape="mixtape.handleTrackMenuRemoveFromMixtape"
       :track-menu-master-tempo-checked="trackMenuMasterTempoChecked"
       :beat-align-dialog-visible="beatAlignDialogVisible"
       :beat-align-track="beatAlignTrack"
@@ -1034,28 +1059,13 @@ onBeforeUnmount(() => {
       :handle-beat-align-grid-definition-save="handleBeatAlignGridDefinitionSave"
       :handle-beat-align-dialog-cancel="handleBeatAlignDialogCancel"
     />
-    <Transition name="mixtape-drop-overlay">
-      <div
-        v-if="mixtapeDropOverlayVisible"
-        class="mixtape-drop-overlay"
-        :class="{ 'is-busy': mixtapeDropBusy }"
-      >
-        <div class="mixtape-drop-overlay__panel">
-          <div class="mixtape-drop-overlay__title">{{ mixtapeDropOverlayTitle }}</div>
-          <div class="mixtape-drop-overlay__hint">{{ mixtapeDropOverlayHint }}</div>
-        </div>
-      </div>
-    </Transition>
-    <Transition name="mixtape-transport-toast">
-      <div
-        v-if="transportToastVisible"
-        class="mixtape-transport-toast"
-        :role="transportToastPriority === 'assertive' ? 'alert' : 'status'"
-        :aria-live="transportToastPriority"
-      >
-        <div class="mixtape-transport-toast__message">{{ transportToastMessage }}</div>
-      </div>
-    </Transition>
+    <MixtapeTransitionLevelResult
+      v-if="levelCheck.result.value"
+      :state="levelCheck.result.value"
+      @close="levelCheck.close"
+      @audition="levelCheck.audition"
+    />
+    <MixtapeStatusOverlays :mix="mixtape" :toast="toast" />
     <UserGuideCard
       v-if="userGuideActiveStep && !userGuideConfirmShow"
       :key="userGuideActiveStep"

@@ -1,3 +1,8 @@
+import { entryHasExactEnd } from './timelineTransportPositionMapping'
+import { createTrackEq } from './timelineTrackEq'
+import { stemSources, stemBusLevels, type StemBusId } from './timelineStemResidual'
+import { connectTimelineOutput } from './timelineOutputEffects'
+import { scheduleSampleFades } from './timelineSampleFades'
 import {
   createTransportBufferSource,
   createTransportSequencedBufferSource,
@@ -5,14 +10,10 @@ import {
 } from './timelineTransportPlayableSource'
 import { createTransportR3Source } from './timelineTransportR3Source'
 import { resolveTransportEntryPlaybackRate } from './timelineTransportPlaybackRate'
-import type {
-  TransportEntry,
-  TransportStemAudioRef,
-  TransportStemId
-} from './timelineTransportAudioData'
+import type { TransportEntry, TransportStemId } from './timelineTransportAudioData'
 
 export type TrackStemGraphNode = {
-  stemId: TransportStemId
+  stemId: StemBusId
   source: TransportPlayableSource
   stemGain: GainNode
 }
@@ -28,6 +29,7 @@ export type TrackGraphNode = {
   eqLow: BiquadFilterNode | null
   volume: GainNode
   gain: GainNode
+  outputEffects?: ReturnType<typeof connectTimelineOutput>
 }
 
 export type TransportPlaybackSourceMode = 'buffer' | 'r3' | 'sequenced-buffer' | 'sequenced-r3'
@@ -68,7 +70,8 @@ const resolveSourceStartOffset = (params: {
   offsetSourceSec: number
 }) => {
   const { source, entry, bufferDuration, offsetPlanSec, offsetSourceSec } = params
-  const baseOffsetSec = source.startOffsetKind === 'plan' ? offsetPlanSec : offsetSourceSec
+  const baseOffsetSec =
+    source.startOffsetKind === 'plan' ? offsetPlanSec : offsetSourceSec - (entry.windowOrigin ?? 0)
   const offsetDuration =
     source.startOffsetKind === 'plan'
       ? Math.max(0, Number(entry.playbackSequence?.totalPlanSec) || 0)
@@ -89,10 +92,10 @@ const createPlaybackSource = async (
   mode: TransportPlaybackSourceMode
 ) => {
   if (mode === 'sequenced-r3') {
-    return await createTransportR3Source(ctx, buffer, entry.playbackSequence)
+    return await createTransportR3Source(ctx, buffer, entry.playbackSequence, entry)
   }
   if (mode === 'r3') {
-    return await createTransportR3Source(ctx, buffer)
+    return await createTransportR3Source(ctx, buffer, undefined, entry)
   }
   if (mode === 'sequenced-buffer' && entry.playbackSequence) {
     return createTransportSequencedBufferSource(ctx, buffer, entry.playbackSequence)
@@ -126,10 +129,12 @@ export const prepareTransportTrackGraphNode = async (
   const initialTempoRatio = resolveInitialTempoRatio(entry, offsetTimelineSec)
   const mode = resolvePlaybackSourceMode(entry)
 
-  if (isStemMixMode()) {
-    const stemAudios = resolveStemIdsForMode()
-      .map((stemId) => entry.stemAudioById?.[stemId])
-      .filter((item): item is TransportStemAudioRef => !!item?.audioBuffer)
+  if (entry.originalOnly || entry.stemAudioById || isStemMixMode()) {
+    const stemAudios = stemSources(entry, resolveStemIdsForMode())
+    const gains = stemBusLevels(
+      stemAudios.map((s) => s.stemId),
+      (id) => resolveEntryEnvelopeValue(entry, id, offsetTimelineSec)
+    )
     if (!stemAudios.length) return null
 
     const sampleRate = Number(stemAudios[0]?.audioBuffer?.sampleRate || 0) || undefined
@@ -139,13 +144,21 @@ export const prepareTransportTrackGraphNode = async (
     const gain = ctx.createGain()
     volume.gain.value = resolveEntryEnvelopeValue(entry, 'volume', offsetTimelineSec)
     gain.gain.value = resolveEntryEnvelopeValue(entry, 'gain', offsetTimelineSec)
-    stemBus.connect(volume)
+    const eq = entry.rangeEq
+      ? createTrackEq(ctx, volume, (band) => resolveEntryEqDbValue(entry, band, offsetTimelineSec))
+      : undefined
+    stemBus.connect(eq?.eqLow ?? volume)
     volume.connect(gain)
-    gain.connect(resolveTransportOutputNode(ctx))
+    const outputEffects = connectTimelineOutput(
+      entry,
+      gain,
+      resolveTransportOutputNode(ctx),
+      volume
+    )
 
     const stemNodes: TrackStemGraphNode[] = []
     try {
-      for (const stemAudio of stemAudios) {
+      for (const [index, stemAudio] of stemAudios.entries()) {
         const source = await createPlaybackSource(
           ctx,
           stemAudio.audioBuffer as AudioBuffer,
@@ -168,7 +181,7 @@ export const prepareTransportTrackGraphNode = async (
           throw error
         }
         const stemGain = ctx.createGain()
-        stemGain.gain.value = resolveEntryEnvelopeValue(entry, stemAudio.stemId, offsetTimelineSec)
+        stemGain.gain.value = gains[index]
         source.connect(stemGain)
         stemGain.connect(stemBus)
         stemNodes.push({ stemId: stemAudio.stemId, source, stemGain })
@@ -178,9 +191,13 @@ export const prepareTransportTrackGraphNode = async (
         disconnectSource(stemNode.source)
         stemNode.stemGain.disconnect()
       }
+      eq?.eqLow.disconnect()
+      eq?.eqMid.disconnect()
+      eq?.eqHigh.disconnect()
       stemBus.disconnect()
       volume.disconnect()
       gain.disconnect()
+      outputEffects?.disconnect()
       throw error
     }
 
@@ -192,11 +209,12 @@ export const prepareTransportTrackGraphNode = async (
       source: primaryStemNode.source,
       stemNodes,
       stemBus,
-      eqHigh: null,
-      eqMid: null,
-      eqLow: null,
+      eqHigh: eq?.eqHigh ?? null,
+      eqMid: eq?.eqMid ?? null,
+      eqLow: eq?.eqLow ?? null,
       volume,
-      gain
+      gain,
+      outputEffects
     }
     let disposed = false
     const dispose = () => {
@@ -208,9 +226,13 @@ export const prepareTransportTrackGraphNode = async (
         disconnectSource(stemNode.source)
         stemNode.stemGain.disconnect()
       }
+      eq?.eqLow.disconnect()
+      eq?.eqMid.disconnect()
+      eq?.eqHigh.disconnect()
       stemBus.disconnect()
       volume.disconnect()
       gain.disconnect()
+      outputEffects?.disconnect()
     }
     primaryStemNode.source.onended = dispose
 
@@ -219,7 +241,13 @@ export const prepareTransportTrackGraphNode = async (
       async start(whenSec: number) {
         if (disposed) return
         const safeWhen = Math.max(ctx.currentTime, whenSec)
-        const stopAt = safeWhen + Math.max(0.02, Number(entry.duration) - offsetTimelineSec) + 0.02
+        outputEffects?.schedule(safeWhen, offsetTimelineSec)
+        scheduleSampleFades(entry, volume.gain, safeWhen, offsetTimelineSec)
+        const stopAt =
+          safeWhen +
+          (entryHasExactEnd(entry)
+            ? Math.max(0, entry.duration - offsetTimelineSec)
+            : Math.max(0.02, entry.duration - offsetTimelineSec) + 0.02)
         transportGraphNodes.push(graphNode)
         const scheduled: Array<void | Promise<void>> = []
         for (const stemNode of stemNodes) {
@@ -259,29 +287,16 @@ export const prepareTransportTrackGraphNode = async (
     throw error
   }
 
-  const eqLow = ctx.createBiquadFilter()
-  eqLow.type = 'lowshelf'
-  eqLow.frequency.value = 220
-  const eqMid = ctx.createBiquadFilter()
-  eqMid.type = 'peaking'
-  eqMid.frequency.value = 1000
-  eqMid.Q.value = 0.9
-  const eqHigh = ctx.createBiquadFilter()
-  eqHigh.type = 'highshelf'
-  eqHigh.frequency.value = 3200
   const volume = ctx.createGain()
   const gain = ctx.createGain()
-  eqHigh.gain.value = resolveEntryEqDbValue(entry, 'high', offsetTimelineSec)
-  eqMid.gain.value = resolveEntryEqDbValue(entry, 'mid', offsetTimelineSec)
-  eqLow.gain.value = resolveEntryEqDbValue(entry, 'low', offsetTimelineSec)
+  const { eqLow, eqMid, eqHigh } = createTrackEq(ctx, volume, (band) =>
+    resolveEntryEqDbValue(entry, band, offsetTimelineSec)
+  )
   volume.gain.value = resolveEntryEnvelopeValue(entry, 'volume', offsetTimelineSec)
   gain.gain.value = resolveEntryEnvelopeValue(entry, 'gain', offsetTimelineSec)
   source.connect(eqLow)
-  eqLow.connect(eqMid)
-  eqMid.connect(eqHigh)
-  eqHigh.connect(volume)
   volume.connect(gain)
-  gain.connect(resolveTransportOutputNode(ctx))
+  const outputEffects = connectTimelineOutput(entry, gain, resolveTransportOutputNode(ctx), volume)
 
   const graphNode: TrackGraphNode = {
     trackId: entry.trackId,
@@ -293,7 +308,8 @@ export const prepareTransportTrackGraphNode = async (
     eqMid,
     eqLow,
     volume,
-    gain
+    gain,
+    outputEffects
   }
   let disposed = false
   const dispose = () => {
@@ -307,6 +323,7 @@ export const prepareTransportTrackGraphNode = async (
     eqHigh.disconnect()
     volume.disconnect()
     gain.disconnect()
+    outputEffects?.disconnect()
   }
   source.onended = dispose
 
@@ -315,6 +332,8 @@ export const prepareTransportTrackGraphNode = async (
     async start(whenSec: number) {
       if (disposed) return
       const safeWhen = Math.max(ctx.currentTime, whenSec)
+      outputEffects?.schedule(safeWhen, offsetTimelineSec)
+      scheduleSampleFades(entry, volume.gain, safeWhen, offsetTimelineSec)
       const safeOffset = resolveSourceStartOffset({
         source,
         entry,
@@ -324,7 +343,12 @@ export const prepareTransportTrackGraphNode = async (
       })
       source.playbackRate.setTargetAtTime(initialTempoRatio, safeWhen, 0.0001)
       const scheduled = source.start(safeWhen, safeOffset)
-      source.stop(safeWhen + Math.max(0.02, Number(entry.duration) - offsetTimelineSec) + 0.02)
+      source.stop(
+        safeWhen +
+          (entryHasExactEnd(entry)
+            ? Math.max(0, entry.duration - offsetTimelineSec)
+            : Math.max(0.02, entry.duration - offsetTimelineSec) + 0.02)
+      )
       transportGraphNodes.push(graphNode)
       await scheduled
     }

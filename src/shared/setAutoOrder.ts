@@ -104,7 +104,7 @@ const normalizeTag = (s: string) =>
     .trim()
 const validTempo = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
 
-function readTrack(song: SetAutoOrderSong) {
+export function readOrderTrack(song: SetAutoOrderSong) {
   const available = !song.fileMissing && !song.neteasePendingDownload
   const bpms = available ? (song.dynamicBpms ?? [song.bpm]).filter(validTempo) : []
   const low = bpms.reduce((a, b) => Math.min(a, b), Infinity)
@@ -133,14 +133,20 @@ function readTrack(song: SetAutoOrderSong) {
     artist: available ? normalizeTag(song.artist || '') : ''
   }
 }
-type Track = ReturnType<typeof readTrack>
+type Track = ReturnType<typeof readOrderTrack>
 
-function comparePair(a: Track, b: Track) {
+export function orderKeyDistance(a: string, b: string) {
+  if (!a || !b) return 1.5
+  if (a === b) return 0
+  return isHarmonicMixCompatible(a, b) ? 0.6 : 3
+}
+
+export function compareOrderPair(a: Track, b: Track, keyPriority = 0.5, energyWeight = 0.5) {
   const sameScale = a.version !== undefined && a.version === b.version
   const energyGap = sameScale ? Math.abs(a.energy! - b.energy!) : undefined
   const knownKey = !!(a.key && b.key)
   const harmonic = knownKey && isHarmonicMixCompatible(a.key, b.key)
-  const key = !knownKey ? 1.5 : a.key === b.key ? 0 : harmonic ? 0.6 : 3
+  const key = orderKeyDistance(a.key, b.key)
   let tempo = 1.5
   let hintGap = 0
   let closeTempo = false
@@ -166,10 +172,9 @@ function comparePair(a: Track, b: Track) {
   // A large tempo discontinuity costs disproportionately more than several
   // small steps. A remote key alone never triggers an audition hint.
   const base =
-    tempo +
-    0.2 * Math.max(0, tempo - 2) ** 2 +
-    key +
-    (energyGap === undefined ? 1 : energyGap / 16) +
+    (tempo + 0.2 * Math.max(0, tempo - 2) ** 2) * (2 * (1 - keyPriority)) +
+    key * (2 * keyPriority) +
+    (energyGap === undefined ? 1 : energyGap / 16) * (2 * energyWeight) +
     genre +
     (a.artist && a.artist === b.artist ? 0.45 : 0)
   let variation = 0
@@ -199,7 +204,7 @@ function comparePair(a: Track, b: Track) {
 }
 
 function prepareOrder(songs: readonly SetAutoOrderSong[]) {
-  const all = songs.map(readTrack)
+  const all = songs.map(readOrderTrack)
   const scales = new Map<number, number[]>()
   for (const t of all) {
     if (t.version === undefined || t.energy === undefined) continue
@@ -216,14 +221,14 @@ function prepareOrder(songs: readonly SetAutoOrderSong[]) {
     t.logBpm !== undefined || !!t.key || hasScale(t) || !!t.genres.length
   const tracks = all.filter((t, i) => i === 0 || movable(t))
   const n = tracks.length
-  const pairs = new Map<number, ReturnType<typeof comparePair>>()
+  const pairs = new Map<number, ReturnType<typeof compareOrderPair>>()
   const pair = (a: number, b: number) => {
     const low = Math.min(a, b)
     const high = Math.max(a, b)
     const key = low * n + high
     let p = pairs.get(key)
     if (!p) {
-      p = comparePair(tracks[low], tracks[high])
+      p = compareOrderPair(tracks[low], tracks[high])
       if (pairs.size >= 180000) pairs.clear()
       pairs.set(key, p)
     }
@@ -290,7 +295,7 @@ function prepareOrder(songs: readonly SetAutoOrderSong[]) {
     const ordered = all.map((t, i) => (i === 0 || movable(t) ? tracks[order[slot++]] : t))
     const hints: { id: string; gap: number }[] = []
     for (let i = 1; i < ordered.length; i++) {
-      const gap = comparePair(ordered[i - 1], ordered[i]).hintGap
+      const gap = compareOrderPair(ordered[i - 1], ordered[i]).hintGap
       if (gap) hints.push({ id: ordered[i].id, gap })
     }
     return {

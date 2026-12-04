@@ -93,7 +93,7 @@ export const shiftEnvelopePointsDb = (
   )
 }
 
-const boundaryGain = (
+export const boundaryGain = (
   param: MixtapeEnvelopeParamId,
   points: MixtapeGainPoint[],
   sec: number,

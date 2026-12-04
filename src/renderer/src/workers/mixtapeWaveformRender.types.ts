@@ -36,6 +36,7 @@ export type RawWaveformLevel = RawWaveformData & {
 }
 
 export type SerializedWorkerTrackTempoSnapshot = {
+  mixOutSec?: number
   signature: string
   durationSec: number
   baseDurationSec: number

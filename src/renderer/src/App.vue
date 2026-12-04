@@ -272,6 +272,9 @@ const handleCtrlDoubleTapKeyUp = (event: KeyboardEvent) => {
 const handleSongsRemovedForGlobalSearch = (payload: SongsRemovedPayload | null) => {
   handleSongsRemovedForGlobalSearchUpdate(runtime, payload)
 }
+const handleMixtapeRosterChanged = (_event: unknown, playlistId: string) => {
+  if (playlistId) emitter.emit('playlistContentChanged', { uuids: [playlistId] })
+}
 const handleMixtapeItemsRemoved = (_e: unknown, payload: MixtapeItemsRemovedPayload | null) => {
   const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId.trim() : ''
   const itemIds = Array.isArray(payload?.itemIds) ? payload.itemIds : []
@@ -767,6 +770,7 @@ onMounted(() => {
   window.addEventListener('keyup', handleCtrlDoubleTapKeyUp, true)
   window.addEventListener('beforeunload', handleBeforeUnload)
 
+  window.electron.ipcRenderer.on('mixtape:roster-changed', handleMixtapeRosterChanged)
   window.electron.ipcRenderer.on('mixtape-items-removed', handleMixtapeItemsRemoved)
   window.electron.ipcRenderer.on('dev-songlist-trace:state', handleDevSongListTraceState)
   window.electron.ipcRenderer.on('dev-songlist-trace:exported', handleDevSongListTraceExported)
@@ -849,6 +853,7 @@ onBeforeUnmount(() => {
   )
   window.electron.ipcRenderer.removeListener('mainWindowBlur', handleMainWindowBlur)
   window.electron.ipcRenderer.removeListener('layoutConfigReaded', handleLayoutConfigReaded)
+  window.electron.ipcRenderer.removeListener('mixtape:roster-changed', handleMixtapeRosterChanged)
   window.electron.ipcRenderer.removeListener('mixtape-items-removed', handleMixtapeItemsRemoved)
   window.electron.ipcRenderer.removeListener(
     'dev-songlist-trace:state',

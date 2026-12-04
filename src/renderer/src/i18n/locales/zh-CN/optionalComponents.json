@@ -15,6 +15,6 @@
     "downloadFailedContent": "组件下载失败，请稍后重试。",
     "rekordboxMissingHint": "Rekordbox 支持组件缺失或损坏。点击下载后即可继续使用 Rekordbox 资料库。",
     "rekordboxEntryLabel": "Rekordbox",
-    "downloadingEntryLabel": "下载中…"
+    "downloadingEntryLabel": "下载中"
   }
 }

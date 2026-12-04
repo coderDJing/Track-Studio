@@ -5,6 +5,8 @@ import type { SongBeatGridMapV2 } from '../../shared/songBeatGridMapV2'
 import type { SongBeatGridQuality } from '../../shared/beatGridQuality'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { stripBeatThisDebugInfo } from '../libraryCacheDb/pathResolvers'
+import { isMashupTrackAsset } from './mashupAssetPaths'
+import { readMashupAssetGrid, writeMashupAssetGrid } from './mashupAssetGrid'
 import { findSongListRoot } from './cacheMaintenance'
 import { applyLiteDefaults, buildLiteSongInfo } from './songInfoLite'
 import { normalizeBeatGridAlgorithmVersion } from './beatGridAlgorithmVersion'
@@ -91,6 +93,9 @@ export async function loadSharedSongGridDefinition(
   const normalizedPath = typeof filePath === 'string' ? filePath.trim() : ''
   if (!normalizedPath) return null
 
+  if (isMashupTrackAsset(normalizedPath))
+    return extractSharedGridFromInfo(normalizedPath, await readMashupAssetGrid(normalizedPath))
+
   let resolved: SharedSongGridDefinition | null = null
   const songListRoot = await findSongListRoot(path.dirname(normalizedPath))
   if (songListRoot) {
@@ -166,6 +171,22 @@ export async function persistSharedSongGridDefinition(
     const extracted = extractSharedGridFromInfo(normalizedPath, info)
     if (extracted) return extracted
     return shouldClearBeatGridMap ? { filePath: normalizedPath, beatGridMap: null } : null
+  }
+
+  if (isMashupTrackAsset(normalizedPath)) {
+    const previous = await readMashupAssetGrid(normalizedPath)
+    if (!shouldPersist()) return null
+    const info = beatGridMapV2
+      ? {
+          ...previous,
+          beatGridMap: beatGridMapV2,
+          timeBasisOffsetMs: normalizedTimeBasisOffsetMs ?? previous?.timeBasisOffsetMs,
+          beatGridAlgorithmVersion: beatGridAlgorithmVersion ?? previous?.beatGridAlgorithmVersion
+        }
+      : null
+    await writeMashupAssetGrid(normalizedPath, info, shouldPersist)
+    if (!shouldPersist()) return null
+    return info ? buildPersistResult(info) : { filePath: normalizedPath, beatGridMap: null }
   }
 
   const songListRoot = await findSongListRoot(path.dirname(normalizedPath))

@@ -356,6 +356,7 @@ const resolveDemucsModelCandidates = (params: {
 }
 
 export const runStemSeparation = async (params: {
+  window?: { directory: string; preview: boolean }
   filePath: string
   sourceSignature?: string
   stemMode: MixtapeStemMode
@@ -404,12 +405,14 @@ export const runStemSeparation = async (params: {
   let deviceSnapshot = await probeDemucsDevices(ffmpegPath)
   throwIfStemCancelled(params.signal)
 
-  const stemCacheDir = await resolveStemCacheDir({
-    filePath,
-    sourceSignature: normalizeText(params.sourceSignature, 160),
-    model: params.model,
-    stemMode: params.stemMode
-  })
+  const stemCacheDir =
+    params.window?.directory ??
+    (await resolveStemCacheDir({
+      filePath,
+      sourceSignature: normalizeText(params.sourceSignature, 160),
+      model: params.model,
+      stemMode: params.stemMode
+    }))
   const rawOutputRoot = path.join(stemCacheDir, '__raw')
   const bootstrapInputDir = path.join(stemCacheDir, '__input')
   await fs.promises.rm(rawOutputRoot, { recursive: true, force: true }).catch(() => {})
@@ -482,7 +485,9 @@ export const runStemSeparation = async (params: {
   try {
     for (let modelIndex = 0; modelIndex < demucsModelCandidates.length; modelIndex += 1) {
       const demucsModelName = demucsModelCandidates[modelIndex]
-      const profileOptions = DEMUCS_PROFILE_OPTIONS[stemProfile] || DEMUCS_PROFILE_OPTIONS.quality
+      const profileOptions = params.window?.preview
+        ? { ...DEMUCS_PROFILE_OPTIONS.quality, shifts: '1' }
+        : DEMUCS_PROFILE_OPTIONS[stemProfile]
       const demucsSegmentSec = resolveDemucsSegmentSec({
         demucsModel: demucsModelName,
         requestedSegmentSec: profileOptions.segmentSec
