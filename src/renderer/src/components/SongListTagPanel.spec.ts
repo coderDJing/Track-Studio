@@ -29,6 +29,9 @@ vi.mock('@renderer/stores/savedSongFilters', () => ({
   getSavedFilterTrackKey: (song: { filePath: string }) => song.filePath
 }))
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
+vi.mock('@renderer/pages/modules/songsArea/SongListViewport.vue', () => ({
+  default: { template: '<div><slot /></div>' }
+}))
 vi.mock('./bubbleBoxTrigger.vue', () => ({ default: { template: '<span><slot /></span>' } }))
 vi.mock('./CommentTagImportDialog.vue', () => ({ default: {} }))
 

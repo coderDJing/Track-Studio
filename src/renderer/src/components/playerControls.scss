@@ -94,7 +94,7 @@
     justify-content: center;
     align-items: center;
 
-    &:hover {
+    &:hover:not(.moreButton) {
       filter: contrast(120%) drop-shadow(0px 0px 6px var(--text));
     }
   }
@@ -106,6 +106,7 @@
   .moreButton {
     padding: 0;
     border: 0;
+    border-radius: 5px;
     background: transparent;
     color: var(--text);
     cursor: pointer;
@@ -116,6 +117,7 @@
 
     &:focus-visible {
       outline: 1px solid var(--accent);
+      outline-offset: -1px;
     }
   }
 

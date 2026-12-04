@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+const { horizontalOverflow = 'scroll' } = defineProps<{
+  horizontalOverflow?: 'scroll' | 'hidden'
+}>()
 const scroller = ref<InstanceType<typeof OverlayScrollbarsComponent>>()
 const emit = defineEmits<{ (event: 'viewport', element: HTMLElement): void }>()
 const emitViewport = () => {
@@ -15,7 +18,7 @@ defineExpose({ osInstance: () => scroller.value?.osInstance() })
     ref="scroller"
     :options="{
       scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
-      overflow: { x: 'scroll', y: 'scroll' }
+      overflow: { x: horizontalOverflow, y: 'scroll' }
     }"
     element="div"
     style="height: 100%; width: 100%; position: relative"

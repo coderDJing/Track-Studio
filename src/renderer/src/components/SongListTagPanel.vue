@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
+import SongListViewport from '@renderer/pages/modules/songsArea/SongListViewport.vue'
 import SingleCheckbox from './singleCheckbox.vue'
 import settingsIcon from '@renderer/assets/setting.svg?asset'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
@@ -168,79 +169,79 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
 </script>
 <template>
   <div v-show="open" id="song-list-tags-body" class="panel-body unselectable">
-    <div class="song">
-      <template v-if="selected.length === 1">
-        <span class="context-label">{{ t('myTags.selectedTrack') }}</span>
-        <bubbleBoxTrigger class="track-name" :title="trackName" only-when-overflow>{{
-          trackName
-        }}</bubbleBoxTrigger>
-      </template>
-      <span v-else-if="selected.length" class="track-name">{{
-        t('myTags.selectedCount', { n: selected.length })
-      }}</span>
-      <span v-else class="empty">{{ t('myTags.selectTracks') }}</span>
-    </div>
-    <form class="quick-tag-form" @submit.prevent="createLocalTag">
-      <input
-        v-model="newTagName"
-        type="text"
-        maxlength="64"
-        :readonly="tagBusy"
-        :placeholder="t('myTags.new')"
-        :aria-label="t('myTags.new')"
-      />
-      <button
-        type="submit"
-        class="button button--compact"
-        :disabled="tagBusy || !newTagName.trim()"
-      >
-        {{ t('myTags.add') }}
-      </button>
-      <p v-if="newTagError" role="alert">{{ newTagError }}</p>
-    </form>
-    <div class="groups">
-      <section v-for="[category, tags] in groups" :key="category">
-        <h3>{{ category }}</h3>
-        <SingleCheckbox
-          v-for="tag in tags"
-          :key="tag.id + (error || '')"
-          class="tag-row"
-          :model-value="checked(tag.id)"
-          :indeterminate="counts.has(tag.id) && !checked(tag.id)"
-          :disabled="!selection?.tracks.length || writes > 0"
-          :aria-label="tag.name"
-          @change="apply(tag.id, !checked(tag.id))"
-        >
-          <bubbleBoxTrigger tag="span" class="name" :title="tag.name" only-when-overflow>{{
-            tag.name
-          }}</bubbleBoxTrigger>
-          <kbd v-if="tag.key">{{ tag.key }}</kbd>
-        </SingleCheckbox>
-      </section>
-      <p v-if="loading" class="empty" role="status">{{ t('common.loading') }}</p>
-      <p v-else-if="!groups.size && !error" class="empty">{{ t('myTags.noPinned') }}</p>
-      <div v-if="error" class="tag-error">
-        <p role="alert">{{ error }}</p>
-        <button v-if="!selection" type="button" class="button button--compact" @click="reload++">
-          {{ t('common.retry') }}
-        </button>
+    <SongListViewport class="tag-scroll" horizontal-overflow="hidden">
+      <div class="track-details">
+        <div v-if="selected.length === 1" class="track-identity">
+          <h3>{{ trackName || '—' }}</h3>
+          <p v-if="selected[0]?.artist">{{ selected[0].artist }}</p>
+        </div>
+        <div v-else-if="selected.length" class="track-identity">
+          <h3>{{ t('myTags.selectedCount', { n: selected.length }) }}</h3>
+        </div>
+        <p v-else class="empty">{{ t('myTags.selectTracks') }}</p>
+        <form class="quick-tag-form" @submit.prevent="createLocalTag">
+          <input
+            v-model="newTagName"
+            type="text"
+            maxlength="64"
+            :readonly="tagBusy"
+            :placeholder="t('myTags.new')"
+            :aria-label="t('myTags.new')"
+          />
+          <button
+            type="submit"
+            class="button button--compact button--primary"
+            :disabled="tagBusy || !newTagName.trim()"
+          >
+            {{ t('myTags.add') }}
+          </button>
+          <p v-if="newTagError" role="alert">{{ newTagError }}</p>
+        </form>
+        <p v-if="loading" class="empty" role="status">{{ t('common.loading') }}</p>
+        <p v-else-if="!groups.size && !error" class="empty">{{ t('myTags.noPinned') }}</p>
+        <div v-if="error" class="tag-error">
+          <p role="alert">{{ error }}</p>
+          <button v-if="!selection" type="button" class="button button--compact" @click="reload++">
+            {{ t('common.retry') }}
+          </button>
+        </div>
+        <section v-for="[category, tags] in groups" :key="category">
+          <h4 class="section-title">{{ category }}</h4>
+          <div class="tag-list">
+            <SingleCheckbox
+              v-for="tag in tags"
+              :key="tag.id + (error || '')"
+              class="tag-row"
+              :model-value="checked(tag.id)"
+              :indeterminate="counts.has(tag.id) && !checked(tag.id)"
+              :disabled="!selection?.tracks.length || writes > 0"
+              :aria-label="tag.name"
+              @change="apply(tag.id, !checked(tag.id))"
+            >
+              <bubbleBoxTrigger tag="span" class="name" :title="tag.name" only-when-overflow>{{
+                tag.name
+              }}</bubbleBoxTrigger>
+              <kbd v-if="tag.key">{{ tag.key }}</kbd>
+            </SingleCheckbox>
+          </div>
+        </section>
       </div>
-    </div>
-    <footer>
+    </SongListViewport>
+    <footer class="tag-actions">
       <button
         type="button"
-        class="manage"
+        class="tag-action"
         :disabled="!paths.length"
         @click="importPaths = [...paths]"
       >
         {{ t('myTags.fromComments') }}
       </button>
-      <small class="save-status">{{ t('myTags.savedLocally') }}</small>
-      <button type="button" class="manage" @click="openPlayerTags()">
+      <button type="button" class="tag-action" @click="openPlayerTags()">
         <span class="gear" :style="gearStyle" aria-hidden="true" />
         <span>{{ t('myTags.manage') }}</span>
         <span class="chevron" aria-hidden="true" />
       </button>
+      <small class="save-status">{{ t('myTags.savedLocally') }}</small>
     </footer>
   </div>
   <CommentTagImportDialog
@@ -250,64 +251,33 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
   />
 </template>
 <style scoped lang="scss">
-.manage {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-.manage:hover:enabled,
-.tag-row:not(.is-disabled):hover {
-  background: var(--hover);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-.chevron {
-  width: 6px;
-  height: 6px;
-  border: solid currentColor;
-  border-width: 0 1px 1px 0;
-  transform: rotate(-45deg);
-}
-.panel-body,
-.groups {
-  min-height: 0;
-  flex: 1;
-}
+@use './SongListDetailsPanel.scss';
+
 .panel-body {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
-.song {
-  padding: 8px 10px;
-  min-width: 0;
-  border-bottom: 1px solid var(--divider);
+
+.tag-scroll {
+  flex: 1 1 0;
+  min-height: 0;
 }
+
 .quick-tag-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px 2px;
 }
 .quick-tag-form input {
   min-width: 0;
-  height: 26px;
+  height: 28px;
   box-sizing: border-box;
-  padding: 0 6px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--bg-elev);
   color: var(--text);
   font: inherit;
@@ -318,49 +288,31 @@ button:focus-visible {
 .quick-tag-form input:focus {
   border-color: var(--accent);
 }
+.quick-tag-form .button {
+  height: 28px;
+  line-height: 28px;
+}
 .quick-tag-form p {
   grid-column: 1 / -1;
   margin: 0;
 }
-.context-label,
-h3,
-.empty,
-kbd {
-  color: var(--text-weak);
-}
-.track-name,
-.name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.track-name {
-  margin-top: 3px;
-  font-size: 13px;
-  font-weight: 500;
-}
-.groups {
-  overflow: auto;
-  padding: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar) transparent;
-}
-section + section {
-  margin-top: 8px;
-}
-h3 {
-  overflow-wrap: anywhere;
-  margin: 0;
-  padding: 3px 4px;
-  font-size: 12px;
-  font-weight: 500;
+
+.tag-list {
+  border-top: 1px solid var(--divider);
 }
 .tag-row {
   box-sizing: border-box;
   display: flex;
   min-height: 26px;
-  padding-inline: 5px;
-  border-radius: 4px;
+  padding-inline: 4px;
+
+  &:nth-child(even) {
+    background: color-mix(in srgb, var(--text) 3%, transparent);
+  }
+
+  &:not(.is-disabled):hover {
+    background: var(--hover);
+  }
 }
 .tag-row :deep(.text) {
   flex: 1;
@@ -389,29 +341,67 @@ h3 {
 }
 .name {
   flex: 1;
-  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 kbd {
+  flex: none;
+  min-width: 1ch;
   padding: 0 4px;
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text-weak);
   font: inherit;
+  font-size: 11px;
   line-height: 16px;
+  text-align: center;
 }
-footer {
-  padding: 4px 6px;
+.tag-actions {
+  flex: none;
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
   border-top: 1px solid var(--divider);
   background: var(--bg-elev);
 }
-.manage {
-  width: 100%;
+.tag-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-height: 26px;
-  padding: 0 4px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
   text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover:enabled {
+    background: var(--hover);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
 }
-.manage .chevron {
-  margin-inline: auto 4px;
-  flex-shrink: 0;
+button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.chevron {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: auto 2px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(-45deg);
   color: var(--text-weak);
 }
 .gear {
@@ -424,21 +414,16 @@ footer {
   mask-position: center;
 }
 .save-status {
-  display: block;
-  padding: 4px;
+  padding: 0 2px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--text-weak);
   overflow-wrap: anywhere;
 }
-p {
-  margin: 6px 4px;
-  overflow-wrap: anywhere;
-}
 [role='alert'] {
   color: var(--danger-text);
 }
-.tag-error .button {
-  margin-inline: 4px;
+.tag-error p {
+  margin: 0 0 6px;
 }
 </style>

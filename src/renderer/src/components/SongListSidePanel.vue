@@ -5,6 +5,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
 import { icloudListPresentation } from '@renderer/utils/icloudListPresentation'
 import { t } from '@renderer/utils/translate'
+import SongListViewport from '@renderer/pages/modules/songsArea/SongListViewport.vue'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import SongListEnergyPanel from './SongListEnergyPanel.vue'
 import SongListTagPanel from './SongListTagPanel.vue'
@@ -117,14 +118,14 @@ function focusTagsButton() {
       </header>
       <SongListTagPanel v-if="!icloud" @reveal="focusTagsButton" />
       <div v-show="infoOpen" id="song-list-track-info" class="details-body">
-        <SongListTrackInfo v-if="infoOpen" :song="selectedSong" :selection-count="selectionCount" />
+        <SongListViewport v-if="infoOpen" horizontal-overflow="hidden">
+          <SongListTrackInfo :song="selectedSong" :selection-count="selectionCount" />
+        </SongListViewport>
       </div>
       <div v-show="energyOpen" id="song-list-energy" class="details-body">
-        <SongListEnergyPanel
-          v-if="energyOpen"
-          :song="selectedSong"
-          :selection-count="selectionCount"
-        />
+        <SongListViewport v-if="energyOpen" horizontal-overflow="hidden">
+          <SongListEnergyPanel :song="selectedSong" :selection-count="selectionCount" />
+        </SongListViewport>
       </div>
     </div>
   </aside>
@@ -212,8 +213,5 @@ function focusTagsButton() {
 .details-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar) transparent;
 }
 </style>

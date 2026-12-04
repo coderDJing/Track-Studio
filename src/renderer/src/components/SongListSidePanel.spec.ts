@@ -67,6 +67,9 @@ vi.mock('@renderer/stores/savedSongFilters', () => ({
   getSavedFilterTrackKey: (song: ISongInfo) => song.mixtapeItemId || song.filePath
 }))
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
+vi.mock('@renderer/pages/modules/songsArea/SongListViewport.vue', () => ({
+  default: { template: '<div><slot /></div>' }
+}))
 vi.mock('./SongListTagPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('./bubbleBoxTrigger.vue', () => ({ default: { template: '<button><slot /></button>' } }))
 
