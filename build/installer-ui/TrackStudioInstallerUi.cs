@@ -154,7 +154,7 @@ namespace TrackStudioInstallerUi
         Close();
         return;
       }
-      if (options.IsUpdate) updateRollback = InstallerUpdateRollback.Capture(options);
+      if (options.IsUpdate) updateRollback = new InstallerUpdateRollback(options.SessionFile);
       engineLifetime.WatchParentExit(HandleUnexpectedEngineExit);
       try
       {

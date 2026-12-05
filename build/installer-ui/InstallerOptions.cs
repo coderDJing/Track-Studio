@@ -11,8 +11,6 @@ namespace TrackStudioInstallerUi
     internal string InstallDirectory = string.Empty;
     internal string Version = string.Empty;
     internal string PreviewLanguage = string.Empty;
-    internal string InstallRegistryKey = string.Empty;
-    internal string UninstallRegistryKey = string.Empty;
     internal long EstimatedSizeKb;
     internal bool Preview;
     internal bool IsUpdate;
@@ -43,9 +41,6 @@ namespace TrackStudioInstallerUi
       if (values.TryGetValue("--session-file", out value)) options.SessionFile = value;
       if (values.TryGetValue("--install-dir", out value)) options.InstallDirectory = value;
       if (values.TryGetValue("--version", out value)) options.Version = value;
-      if (values.TryGetValue("--install-registry-key", out value)) options.InstallRegistryKey = value;
-      if (values.TryGetValue("--uninstall-registry-key", out value))
-        options.UninstallRegistryKey = value;
       if (values.TryGetValue("--estimated-size-kb", out value))
       {
         long estimatedSizeKb;

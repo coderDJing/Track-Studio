@@ -83,14 +83,6 @@ namespace TrackStudioInstallerUi
         ), "Track Studio", MessageBoxButton.OK, MessageBoxImage.Warning);
       }
 
-      if (options.IsUpdate && (updateRollback == null || !updateRollback.RestoreRegistration()))
-      {
-        MessageBox.Show(this, InstallerText.Get(
-          "更新已停止，但无法恢复旧版本的安装登记。请不要启动卸载程序，先重新运行更新。",
-          "The update stopped, but the previous installation registration could not be restored. Do not uninstall yet; run the update again first."
-        ), "Track Studio", MessageBoxButton.OK, MessageBoxImage.Warning);
-      }
-
       if (installStarted && !installFinished && !options.IsUpdate && !options.IsUninstall &&
           !installDirectoryExistedAtStart)
       {

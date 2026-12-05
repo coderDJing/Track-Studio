@@ -1,0 +1,57 @@
+diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.nsh
+index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..d4e02415ee46ac9e34fdc6115c343301d911c601 100644
+--- a/templates/nsis/installSection.nsh
++++ b/templates/nsis/installSection.nsh
+@@ -49,24 +49,40 @@ ${if} $isTryToKeepShortcuts == "true"
+   ${endIf}
+ ${endif}
+ 
+-!insertmacro uninstallOldVersion SHELL_CONTEXT
+-!insertmacro handleUninstallResult SHELL_CONTEXT
++!macro uninstallExistingVersions
++  !insertmacro uninstallOldVersion SHELL_CONTEXT
++  !insertmacro handleUninstallResult SHELL_CONTEXT
+ 
+-${if} $installMode == "all"
+-  !insertmacro uninstallOldVersion HKEY_CURRENT_USER
+-  !insertmacro handleUninstallResult HKEY_CURRENT_USER
+-${endIf}
++  ${if} $installMode == "all"
++    !insertmacro uninstallOldVersion HKEY_CURRENT_USER
++    !insertmacro handleUninstallResult HKEY_CURRENT_USER
++  ${endIf}
++!macroend
++
++!macro installPayloadFiles
++  SetOutPath $INSTDIR
++
++  !ifdef UNINSTALLER_ICON
++    File /oname=uninstallerIcon.ico "${UNINSTALLER_ICON}"
++  !endif
+ 
+-SetOutPath $INSTDIR
++  !insertmacro installApplicationFiles
++!macroend
+ 
+-!ifdef UNINSTALLER_ICON
+-  File /oname=uninstallerIcon.ico "${UNINSTALLER_ICON}"
++!ifmacrodef customInstallPayload
++  !insertmacro customInstallPayload
++!else
++  !insertmacro uninstallExistingVersions
++  !insertmacro installPayloadFiles
+ !endif
+ 
+-!insertmacro installApplicationFiles
+ !insertmacro registryAddInstallInfo
+-!insertmacro addStartMenuLink $keepShortcuts
+-!insertmacro addDesktopLink $keepShortcuts
++!ifmacrodef customInstallShortcuts
++  !insertmacro customInstallShortcuts
++!else
++  !insertmacro addStartMenuLink $keepShortcuts
++  !insertmacro addDesktopLink $keepShortcuts
++!endif
+ 
+ ${if} ${FileExists} "$newStartMenuLink"
+   StrCpy $launchLink "$newStartMenuLink"

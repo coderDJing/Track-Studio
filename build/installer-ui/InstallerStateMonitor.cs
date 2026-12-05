@@ -11,9 +11,8 @@ namespace TrackStudioInstallerUi
       RecordExtractionSnapshot();
       if (!options.IsUpdate || updateRollback == null) return;
       bool filesRestored = updateRollback.RestoreFiles();
-      bool registrationRestored = updateRollback.RestoreRegistration();
-      InstallerDiagnosticLog.Write("unexpected exit rollback code=" + exitCode +
-        " files=" + filesRestored + " registration=" + registrationRestored);
+      if (!filesRestored)
+        InstallerDiagnosticLog.Write("unexpected exit could not restore update files code=" + exitCode);
     }
 
     private void RecordExtractionSnapshot()

@@ -87,10 +87,6 @@ Function TrackStudioRestoreNativeWindow
 FunctionEnd
 
 !include FileFunc.nsh
-!include StrFunc.nsh
-!ifndef StrStr_INCLUDED
-  ${StrStr}
-!endif
 
 Var TrackStudioInteractive
 Var TrackStudioSessionFile
@@ -102,13 +98,7 @@ Var TrackStudioUpdatePrepared
 Var TrackStudioUpdateOriginalDir
 Var TrackStudioUpdateStagingDir
 Var TrackStudioUpdateBackupDir
-Var TrackStudioUpdateOldUninstallString
-Var TrackStudioUpdateOldQuietUninstallString
-Var TrackStudioUpdateOldDisplayVersion
-Var TrackStudioUpdateOldDisplayIcon
 Var TrackStudioHadDesktopShortcut
-Var TrackStudioInstallRegistryKey
-Var TrackStudioUninstallRegistryKey
 
 ; Persist installer-engine milestones outside $PLUGINSDIR, which NSIS removes
 ; after an unexpected exit. Keep these bounded milestones for future failures.
@@ -159,13 +149,6 @@ Function TrackStudioBootstrapCreate
 track_studio_keep_rollback_session:
   WriteINIStr "$TrackStudioSessionFile" "engine" "state" "ready"
 
-  StrCpy $TrackStudioFrontendMode "install"
-  ${GetParameters} $0
-  ${StrStr} $1 $0 "--updated"
-  StrCmp $1 "" track_studio_mode_ready
-  StrCpy $TrackStudioFrontendMode "update"
-track_studio_mode_ready:
-
   ClearErrors
   SetOutPath "$PLUGINSDIR"
   IfErrors track_studio_bootstrap_error
@@ -178,11 +161,7 @@ track_studio_mode_ready:
   StrCmp $TrackStudioPage "error" track_studio_bootstrap_error
 
   ClearErrors
-  StrCpy $0 "$INSTDIR"
-  StrCmp $TrackStudioUpdatePrepared "1" 0 track_studio_bootstrap_install_dir_ready
-  StrCpy $0 "$TrackStudioUpdateOriginalDir"
-track_studio_bootstrap_install_dir_ready:
-  Exec '"$PLUGINSDIR\TrackStudioInstallerUi.exe" --session-file "$TrackStudioSessionFile" --install-dir "$0" --version "${VERSION}" --mode "$TrackStudioFrontendMode" --estimated-size-kb "${APP_64_UNPACKED_SIZE}" --engine-window "$HWNDPARENT" --install-registry-key "$TrackStudioInstallRegistryKey" --uninstall-registry-key "$TrackStudioUninstallRegistryKey"'
+  Exec '"$PLUGINSDIR\TrackStudioInstallerUi.exe" --session-file "$TrackStudioSessionFile" --install-dir "$INSTDIR" --version "${VERSION}" --mode "$TrackStudioFrontendMode" --estimated-size-kb "${APP_64_UNPACKED_SIZE}" --engine-window "$HWNDPARENT"'
   IfErrors track_studio_bootstrap_error
 
   Push "frontend launched mode=$TrackStudioFrontendMode"
@@ -249,7 +228,6 @@ FunctionEnd
 
 Function TrackStudioInstallPageShow
   StrCmp $TrackStudioInteractive "1" 0 track_studio_install_show_done
-  Call TrackStudioPrepareUpdate
   Call TrackStudioParkNativeWindow
   WriteINIStr "$TrackStudioSessionFile" "engine" "state" "installing"
   Push "frontend requested extraction path=$INSTDIR"
@@ -259,96 +237,112 @@ Function TrackStudioInstallPageShow
 track_studio_install_show_done:
 FunctionEnd
 
+!macro TrackStudioMoveUpdateDirectory SOURCE DESTINATION
+  ; On NTFS an open file beneath the source directory can surface as access denied.
+  StrCpy $2 12
+  ${Do}
+    System::Call 'kernel32::MoveFileW(w "${SOURCE}", w "${DESTINATION}")i.r0 ?e'
+    Pop $1
+    ${If} $0 != 0
+      StrCpy $1 0
+      ${ExitDo}
+    ${EndIf}
+    ${If} $1 != 5
+    ${AndIf} $1 != 32
+    ${AndIf} $1 != 33
+      ${ExitDo}
+    ${EndIf}
+    IntOp $2 $2 - 1
+    ${If} $2 > 0
+      Sleep 250
+    ${EndIf}
+  ${LoopWhile} $2 > 0
+  ${If} $1 != 0
+    Push "update directory move failed source=${SOURCE} destination=${DESTINATION} win32=$1"
+    Call TrackStudioLog
+  ${EndIf}
+!macroend
+
 Function TrackStudioPrepareUpdate
-  StrCmp $TrackStudioFrontendMode "update" 0 track_studio_update_prepare_done
-  StrCmp $TrackStudioUpdatePrepared "1" track_studio_update_prepare_done
-  Push "update preparation started path=$INSTDIR"
-  Call TrackStudioLog
-  ; The stock install section creates a shortcut against the staging path.
-  ; Remember whether the user kept a desktop shortcut before that happens.
-  StrCpy $TrackStudioHadDesktopShortcut "0"
-  ReadRegStr $0 SHELL_CONTEXT "$TrackStudioInstallRegistryKey" ShortcutName
-  StrCmp $0 "" 0 +2
-  StrCpy $0 "${PRODUCT_FILENAME}"
-  IfFileExists "$DESKTOP\$0.lnk" track_studio_existing_desktop_link
-  IfFileExists "$DESKTOP\${SHORTCUT_NAME}.lnk" track_studio_existing_desktop_link track_studio_desktop_link_checked
-track_studio_existing_desktop_link:
-  StrCpy $TrackStudioHadDesktopShortcut "1"
-track_studio_desktop_link_checked:
+  ; Keep $INSTDIR on the live installation until electron-builder checks for running processes.
   StrCpy $TrackStudioUpdateOriginalDir "$INSTDIR"
-  StrCpy $TrackStudioUpdateStagingDir "$TrackStudioUpdateOriginalDir.__track-studio-update-stage"
-  StrCpy $TrackStudioUpdateBackupDir "$TrackStudioUpdateOriginalDir.__track-studio-update-old"
-  RMDir /r "$TrackStudioUpdateStagingDir"
+  StrCpy $TrackStudioUpdateStagingDir "$INSTDIR.__track-studio-update-stage"
+  StrCpy $TrackStudioUpdateBackupDir "$INSTDIR.__track-studio-update-old"
+
+  ; An interrupted installer may have moved the only installed copy to the backup.
+  IfFileExists "$TrackStudioUpdateBackupDir\*.*" 0 track_studio_clear_stage
+  IfFileExists "$TrackStudioUpdateOriginalDir\${PRODUCT_FILENAME}.exe" track_studio_clear_backup
+  !insertmacro TrackStudioMoveUpdateDirectory "$TrackStudioUpdateBackupDir" "$TrackStudioUpdateOriginalDir"
+  StrCmp $1 0 track_studio_clear_stage track_studio_prepare_failed
+
+track_studio_clear_backup:
+  ClearErrors
   RMDir /r "$TrackStudioUpdateBackupDir"
+  IfErrors track_studio_prepare_failed
+
+track_studio_clear_stage:
+  IfFileExists "$TrackStudioUpdateStagingDir\*.*" 0 track_studio_create_stage
+  ClearErrors
+  RMDir /r "$TrackStudioUpdateStagingDir"
+  IfErrors track_studio_prepare_failed
+track_studio_create_stage:
   ClearErrors
   CreateDirectory "$TrackStudioUpdateStagingDir"
-  IfErrors track_studio_update_prepare_failed
-  ReadRegStr $TrackStudioUpdateOldUninstallString SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" UninstallString
-  ReadRegStr $TrackStudioUpdateOldQuietUninstallString SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" QuietUninstallString
-  ReadRegStr $TrackStudioUpdateOldDisplayVersion SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" DisplayVersion
-  ReadRegStr $TrackStudioUpdateOldDisplayIcon SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" DisplayIcon
-  ; A previous interrupted update can leave the uninstall command pointing at
-  ; its now-empty staging directory. Use the intact installed uninstaller.
-  StrCmp $TrackStudioUpdateOldUninstallString "" track_studio_repair_old_uninstall
-  ${StrStr} $0 $TrackStudioUpdateOldUninstallString ".__track-studio-update-stage"
-  StrCmp $0 "" track_studio_old_uninstall_ready
-track_studio_repair_old_uninstall:
-  IfFileExists "$TrackStudioUpdateOriginalDir\${TRACK_STUDIO_UNINSTALLER_FILENAME}" 0 track_studio_old_uninstall_ready
-  StrCpy $TrackStudioUpdateOldUninstallString '"$TrackStudioUpdateOriginalDir\${TRACK_STUDIO_UNINSTALLER_FILENAME}" /allusers'
-  StrCpy $TrackStudioUpdateOldQuietUninstallString '"$TrackStudioUpdateOriginalDir\${TRACK_STUDIO_UNINSTALLER_FILENAME}" /allusers /S'
-  Push "recovered stale uninstall registration path=$TrackStudioUpdateOriginalDir"
-  Call TrackStudioLog
-track_studio_old_uninstall_ready:
-  ${StrStr} $0 $TrackStudioUpdateOldDisplayIcon ".__track-studio-update-stage"
-  StrCmp $0 "" track_studio_old_icon_ready
-  IfFileExists "$TrackStudioUpdateOriginalDir\uninstallerIcon.ico" 0 track_studio_old_icon_ready
-  StrCpy $TrackStudioUpdateOldDisplayIcon "$TrackStudioUpdateOriginalDir\uninstallerIcon.ico"
-track_studio_old_icon_ready:
+  IfErrors track_studio_prepare_failed
+  StrCpy $TrackStudioUpdatePrepared "1"
   WriteINIStr "$TrackStudioSessionFile" "rollback" "installLocation" "$TrackStudioUpdateOriginalDir"
   WriteINIStr "$TrackStudioSessionFile" "rollback" "stagingLocation" "$TrackStudioUpdateStagingDir"
   WriteINIStr "$TrackStudioSessionFile" "rollback" "backupLocation" "$TrackStudioUpdateBackupDir"
-  WriteINIStr "$TrackStudioSessionFile" "rollback" "uninstallString" "$TrackStudioUpdateOldUninstallString"
-  WriteINIStr "$TrackStudioSessionFile" "rollback" "quietUninstallString" "$TrackStudioUpdateOldQuietUninstallString"
-  WriteINIStr "$TrackStudioSessionFile" "rollback" "displayVersion" "$TrackStudioUpdateOldDisplayVersion"
-  WriteINIStr "$TrackStudioSessionFile" "rollback" "displayIcon" "$TrackStudioUpdateOldDisplayIcon"
-  ; Prevent electron-builder's pre-install uninstall from removing the old tree.
-  WriteRegStr SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" UninstallString ""
-  WriteRegStr SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" QuietUninstallString ""
-  StrCpy $TrackStudioUpdatePrepared "1"
-  StrCpy $INSTDIR "$TrackStudioUpdateStagingDir"
-  Push "update prepared staging=$TrackStudioUpdateStagingDir"
-  Call TrackStudioLog
-  Goto track_studio_update_prepare_done
-track_studio_update_prepare_failed:
-  Push "update staging directory creation failed path=$TrackStudioUpdateStagingDir"
-  Call TrackStudioLog
-  Abort
-track_studio_update_prepare_done:
-FunctionEnd
+  WriteINIStr "$TrackStudioSessionFile" "rollback" "executableName" "${PRODUCT_FILENAME}.exe"
+  IfErrors track_studio_prepare_failed
+  Return
 
-Function TrackStudioRestoreUpdateRegistration
-  StrCmp $TrackStudioUpdatePrepared "1" 0 track_studio_restore_update_done
-  WriteRegStr SHELL_CONTEXT "$TrackStudioInstallRegistryKey" InstallLocation "$TrackStudioUpdateOriginalDir"
-  WriteRegStr SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" UninstallString "$TrackStudioUpdateOldUninstallString"
-  WriteRegStr SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" QuietUninstallString "$TrackStudioUpdateOldQuietUninstallString"
-  WriteRegStr SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" DisplayVersion "$TrackStudioUpdateOldDisplayVersion"
-  WriteRegStr SHELL_CONTEXT "$TrackStudioUninstallRegistryKey" DisplayIcon "$TrackStudioUpdateOldDisplayIcon"
-track_studio_restore_update_done:
+track_studio_prepare_failed:
+  Push "update staging preparation failed path=$INSTDIR"
+  Call TrackStudioLog
+  Call TrackStudioFailInstallation
 FunctionEnd
 
 Function TrackStudioCancelUpdate
   StrCmp $TrackStudioUpdatePrepared "1" 0 track_studio_cancel_update_done
   SetOutPath "$TEMP"
+  IfFileExists "$TrackStudioUpdateBackupDir\${PRODUCT_FILENAME}.exe" 0 track_studio_remove_stage
+  IfFileExists "$TrackStudioUpdateOriginalDir\*.*" track_studio_remove_stage
+  !insertmacro TrackStudioMoveUpdateDirectory "$TrackStudioUpdateBackupDir" "$TrackStudioUpdateOriginalDir"
+track_studio_remove_stage:
+  IfFileExists "$TrackStudioUpdateStagingDir\*.*" 0 track_studio_cancel_update_done
   ClearErrors
   RMDir /r "$TrackStudioUpdateStagingDir"
-  IfErrors track_studio_cancel_cleanup_failed
-  Goto track_studio_cancel_cleanup_done
-track_studio_cancel_cleanup_failed:
+  IfErrors 0 track_studio_cancel_update_done
   Push "update staging cleanup failed path=$TrackStudioUpdateStagingDir"
   Call TrackStudioLog
-track_studio_cancel_cleanup_done:
-  Call TrackStudioRestoreUpdateRegistration
 track_studio_cancel_update_done:
+FunctionEnd
+
+Function TrackStudioFailInstallation
+  Call TrackStudioCancelUpdate
+  StrCmp $TrackStudioFrontendMode "update" 0 track_studio_set_install_error
+  IfFileExists "$TrackStudioUpdateOriginalDir\${PRODUCT_FILENAME}.exe" track_studio_set_rollback_message
+  IfFileExists "$TrackStudioUpdateBackupDir\${PRODUCT_FILENAME}.exe" 0 track_studio_set_install_error
+  !insertmacro TrackStudioLocalizedString $4 \
+    "更新未完成，旧版本保留在 $TrackStudioUpdateBackupDir。请关闭占用文件的程序后重新运行更新。" \
+    "The update could not finish. The previous version is in $TrackStudioUpdateBackupDir. Close any programs using the files and run the update again."
+  Goto track_studio_show_install_error
+track_studio_set_rollback_message:
+  !insertmacro TrackStudioLocalizedString $4 \
+    "更新未完成，旧版本已保留。" \
+    "The update could not be completed. The previous version was kept."
+  Goto track_studio_show_install_error
+track_studio_set_install_error:
+  !insertmacro TrackStudioLocalizedString $4 \
+    "安装未能完成，请重新运行安装程序。" \
+    "Installation could not finish. Run the installer again."
+track_studio_show_install_error:
+  WriteINIStr "$TrackStudioSessionFile" "engine" "message" "$4"
+  MessageBox MB_OK|MB_ICONSTOP|MB_TOPMOST "$4" /SD IDOK
+  WriteINIStr "$TrackStudioSessionFile" "engine" "state" "failed"
+  SetErrorLevel 2
+  Quit
 FunctionEnd
 
 Function TrackStudioFinishShow
@@ -410,19 +404,7 @@ FunctionEnd
 Function .onInstFailed
   Push "installation failed path=$INSTDIR"
   Call TrackStudioLog
-  StrCmp $TrackStudioUpdatePrepared "1" 0 track_studio_failed_shortcut_done
-  StrCmp $TrackStudioHadDesktopShortcut "0" 0 track_studio_failed_shortcut_done
-  Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
-track_studio_failed_shortcut_done:
-  StrCmp $TrackStudioInteractive "1" 0 track_studio_failed_done
   Call TrackStudioCancelUpdate
-  Call TrackStudioRestoreUpdateRegistration
-  WriteINIStr "$TrackStudioSessionFile" "engine" "state" "failed"
-  !insertmacro TrackStudioLocalizedString $4 \
-    "安装未能完成，请重新运行安装程序。" \
-    "Installation could not finish. Run the installer again."
-  WriteINIStr "$TrackStudioSessionFile" "engine" "message" "$4"
-track_studio_failed_done:
 FunctionEnd
 
 !macro customWelcomePage
@@ -432,96 +414,103 @@ FunctionEnd
 !macro customInit
   Push "init started"
   Call TrackStudioLog
-  ; Keep the internal executable name FRKB for compatibility, but expose the
-  ; product name in the default per-machine installation directory.
-  StrCpy $TrackStudioInstallRegistryKey "${INSTALL_REGISTRY_KEY}"
-  StrCpy $TrackStudioUninstallRegistryKey "${UNINSTALL_REGISTRY_KEY}"
+  ; Keep the existing directory for upgrades and use the product name for new installs.
+  ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation
+  StrCmp $0 "" 0 track_studio_install_dir_ready
+  StrCpy $INSTDIR "$PROGRAMFILES\Track Studio"
+track_studio_install_dir_ready:
   InitPluginsDir
   StrCpy $TrackStudioSessionFile "$PLUGINSDIR\track-studio-installer.ini"
-  ${GetParameters} $0
-  ${StrStr} $1 $0 "--updated"
-  StrCmp $1 "" track_studio_custom_init_ready
-  StrCpy $TrackStudioFrontendMode "update"
-  Call TrackStudioPrepareUpdate
-track_studio_custom_init_ready:
-  ReadRegStr $0 SHELL_CONTEXT "$TrackStudioInstallRegistryKey" InstallLocation
-  StrCmp $0 "" 0 track_studio_keep_existing_install_dir
-  StrCpy $INSTDIR "$PROGRAMFILES\Track Studio"
-track_studio_keep_existing_install_dir:
+  System::Call 'kernel32::GetUserDefaultUILanguage()i.r0'
+  IntOp $0 $0 & 1023
+  StrCpy $TrackStudioIsChinese "0"
+  StrCmp $0 4 0 +2
+  StrCpy $TrackStudioIsChinese "1"
+  StrCpy $TrackStudioFrontendMode "install"
+  ${If} ${isUpdated}
+    StrCpy $TrackStudioFrontendMode "update"
+    Call TrackStudioPrepareUpdate
+  ${EndIf}
 !macroend
 
 Function TrackStudioCommitUpdate
-  StrCmp $TrackStudioUpdatePrepared "1" track_studio_commit_update_start track_studio_commit_update_done
-
-track_studio_commit_update_start:
-  Push "update commit started staging=$TrackStudioUpdateStagingDir"
-  Call TrackStudioLog
-  ; The old tree has not been touched while the new package was extracted.
-  ; Rename both directories on the same volume so the final switch is fast.
+  ; Release the installer's working-directory handle before moving either tree.
   SetOutPath "$TEMP"
-  ClearErrors
-  IfFileExists "$TrackStudioUpdateOriginalDir\*.*" 0 track_studio_no_old_tree
-  Rename "$TrackStudioUpdateOriginalDir" "$TrackStudioUpdateBackupDir"
-  IfErrors track_studio_commit_update_failed
+  IfFileExists "$TrackStudioUpdateOriginalDir\*.*" 0 track_studio_promote_stage
+  !insertmacro TrackStudioMoveUpdateDirectory "$TrackStudioUpdateOriginalDir" "$TrackStudioUpdateBackupDir"
+  StrCmp $1 0 0 track_studio_commit_failed
 
-track_studio_no_old_tree:
-  Rename "$TrackStudioUpdateStagingDir" "$TrackStudioUpdateOriginalDir"
-  IfErrors track_studio_commit_update_restore
+track_studio_promote_stage:
+  !insertmacro TrackStudioMoveUpdateDirectory "$TrackStudioUpdateStagingDir" "$TrackStudioUpdateOriginalDir"
+  StrCmp $1 0 0 track_studio_commit_failed
   StrCpy $INSTDIR "$TrackStudioUpdateOriginalDir"
-  Call TrackStudioRestoreUpdateRegistration
-  RMDir /r "$TrackStudioUpdateBackupDir"
-  Push "update commit completed path=$INSTDIR"
-  Call TrackStudioLog
+  SetOutPath "$INSTDIR"
   Return
 
-track_studio_commit_update_restore:
-  IfFileExists "$TrackStudioUpdateBackupDir\*.*" 0 track_studio_commit_update_failed
-  Rename "$TrackStudioUpdateBackupDir" "$TrackStudioUpdateOriginalDir"
-
-track_studio_commit_update_failed:
-  Push "update commit failed original=$TrackStudioUpdateOriginalDir"
-  Call TrackStudioLog
-  RMDir /r "$TrackStudioUpdateStagingDir"
-  Call TrackStudioRestoreUpdateRegistration
-  MessageBox MB_OK|MB_ICONSTOP|MB_TOPMOST "$(^Name) 更新未完成，旧版本已保留。$\nThe update could not be completed. The previous version was kept."
-  Abort
-
-track_studio_commit_update_done:
+track_studio_commit_failed:
+  Call TrackStudioFailInstallation
 FunctionEnd
 
-!macro customInstall
-  IfFileExists "$INSTDIR\${APP_EXECUTABLE_FILENAME}" track_studio_payload_ready
-  Push "payload missing executable path=$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+!macro customInstallPayload
+  StrCmp $TrackStudioUpdatePrepared "1" track_studio_extract_staged
+  !insertmacro uninstallExistingVersions
+  Goto track_studio_extract_payload
+
+track_studio_extract_staged:
+  StrCpy $TrackStudioHadDesktopShortcut "0"
+  IfFileExists "$oldDesktopLink" track_studio_had_desktop_link
+  IfFileExists "$newDesktopLink" track_studio_had_desktop_link track_studio_use_stage
+track_studio_had_desktop_link:
+  StrCpy $TrackStudioHadDesktopShortcut "1"
+track_studio_use_stage:
+  StrCpy $INSTDIR "$TrackStudioUpdateStagingDir"
+
+track_studio_extract_payload:
+  !insertmacro installPayloadFiles
+  IfFileExists "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0 track_studio_payload_missing
+  IfFileExists "$INSTDIR\${TRACK_STUDIO_UNINSTALLER_FILENAME}" track_studio_payload_ready
+track_studio_payload_missing:
+  Push "application or uninstaller missing after extraction path=$INSTDIR"
   Call TrackStudioLog
-  Call TrackStudioCancelUpdate
-  Abort
+  Call TrackStudioFailInstallation
+
 track_studio_payload_ready:
-  Push "payload extraction completed path=$INSTDIR"
-  Call TrackStudioLog
+  StrCmp $TrackStudioUpdatePrepared "1" 0 track_studio_payload_done
   Call TrackStudioCommitUpdate
-  StrCmp $TrackStudioUpdatePrepared "1" 0 track_studio_update_metadata_done
-  StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-  !insertmacro registryAddInstallInfo
-  !insertmacro addStartMenuLink "false"
-  StrCmp $TrackStudioHadDesktopShortcut "1" 0 track_studio_remove_new_desktop_link
-  !insertmacro addDesktopLink "false"
-  StrCmp $oldDesktopLink $newDesktopLink track_studio_desktop_link_done
-  Delete "$oldDesktopLink"
-  Goto track_studio_desktop_link_done
-track_studio_remove_new_desktop_link:
-  ; Respect a shortcut that was deleted before the update. The stock install
-  ; section may have recreated one while extracting into the staging folder.
-  Delete "$newDesktopLink"
-track_studio_desktop_link_done:
-  ${if} ${FileExists} "$newStartMenuLink"
-    StrCpy $launchLink "$newStartMenuLink"
-  ${else}
-    StrCpy $launchLink "$appExe"
-  ${endIf}
-  !ifmacrodef registerFileAssociations
-    !insertmacro registerFileAssociations
-  !endif
-track_studio_update_metadata_done:
+track_studio_payload_done:
+!macroend
+
+!macro customInstallShortcuts
+  ${If} $TrackStudioUpdatePrepared == "1"
+    ; Rebuild any links an earlier installer pointed at its staging directory.
+    StrCpy $keepShortcuts "false"
+    !insertmacro addStartMenuLink $keepShortcuts
+    ${If} $oldStartMenuLink != $newStartMenuLink
+      Delete "$oldStartMenuLink"
+    ${EndIf}
+    ${If} $TrackStudioHadDesktopShortcut == "1"
+    ${AndIfNot} ${isNoDesktopShortcut}
+      !insertmacro addDesktopLink $keepShortcuts
+      ${If} $oldDesktopLink != $newDesktopLink
+        Delete "$oldDesktopLink"
+      ${EndIf}
+    ${EndIf}
+  ${Else}
+    !insertmacro addStartMenuLink $keepShortcuts
+    !insertmacro addDesktopLink $keepShortcuts
+  ${EndIf}
+!macroend
+
+!macro customInstall
+  ${If} $TrackStudioUpdatePrepared == "1"
+  ${AndIf} ${FileExists} "$TrackStudioUpdateBackupDir\*.*"
+    ClearErrors
+    RMDir /r "$TrackStudioUpdateBackupDir"
+    ${If} ${Errors}
+      Push "updated successfully but backup cleanup failed path=$TrackStudioUpdateBackupDir"
+      Call TrackStudioLog
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro customPageAfterChangeDir
