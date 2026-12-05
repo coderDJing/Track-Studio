@@ -98,7 +98,6 @@ Var TrackStudioUpdatePrepared
 Var TrackStudioUpdateOriginalDir
 Var TrackStudioUpdateStagingDir
 Var TrackStudioUpdateBackupDir
-Var TrackStudioHadDesktopShortcut
 
 ; Persist installer-engine milestones outside $PLUGINSDIR, which NSIS removes
 ; after an unexpected exit. Keep these bounded milestones for future failures.
@@ -457,12 +456,6 @@ FunctionEnd
   Goto track_studio_extract_payload
 
 track_studio_extract_staged:
-  StrCpy $TrackStudioHadDesktopShortcut "0"
-  IfFileExists "$oldDesktopLink" track_studio_had_desktop_link
-  IfFileExists "$newDesktopLink" track_studio_had_desktop_link track_studio_use_stage
-track_studio_had_desktop_link:
-  StrCpy $TrackStudioHadDesktopShortcut "1"
-track_studio_use_stage:
   StrCpy $INSTDIR "$TrackStudioUpdateStagingDir"
 
 track_studio_extract_payload:
@@ -482,17 +475,24 @@ track_studio_payload_done:
 
 !macro customInstallShortcuts
   ${If} $TrackStudioUpdatePrepared == "1"
+  ${OrIf} $keepShortcuts == "true"
     ; Rebuild any links an earlier installer pointed at its staging directory.
     StrCpy $keepShortcuts "false"
-    !insertmacro addStartMenuLink $keepShortcuts
-    ${If} $oldStartMenuLink != $newStartMenuLink
-      Delete "$oldStartMenuLink"
+    ${If} $TrackStudioUpdatePrepared == "1"
+    ${OrIf} ${FileExists} "$oldStartMenuLink"
+    ${OrIf} ${FileExists} "$newStartMenuLink"
+      !insertmacro addStartMenuLink $keepShortcuts
+      ${If} $oldStartMenuLink != $newStartMenuLink
+        Delete "$oldStartMenuLink"
+      ${EndIf}
     ${EndIf}
-    ${If} $TrackStudioHadDesktopShortcut == "1"
-    ${AndIfNot} ${isNoDesktopShortcut}
-      !insertmacro addDesktopLink $keepShortcuts
-      ${If} $oldDesktopLink != $newDesktopLink
-        Delete "$oldDesktopLink"
+    ${IfNot} ${isNoDesktopShortcut}
+      ${If} ${FileExists} "$oldDesktopLink"
+      ${OrIf} ${FileExists} "$newDesktopLink"
+        !insertmacro addDesktopLink $keepShortcuts
+        ${If} $oldDesktopLink != $newDesktopLink
+          Delete "$oldDesktopLink"
+        ${EndIf}
       ${EndIf}
     ${EndIf}
   ${Else}
@@ -502,6 +502,8 @@ track_studio_payload_done:
 !macroend
 
 !macro customInstall
+  ; Launch the installed executable even if a shell shortcut is missing or stale.
+  StrCpy $launchLink "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
   ${If} $TrackStudioUpdatePrepared == "1"
   ${AndIf} ${FileExists} "$TrackStudioUpdateBackupDir\*.*"
     ClearErrors
@@ -525,6 +527,15 @@ track_studio_payload_done:
       StrCpy $1 ""
     ${endif}
     ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+    ${If} $0 != "ok"
+    ${AndIf} $0 != "fallback"
+      Push "launch after installation failed path=$launchLink result=$0"
+      Call TrackStudioLog
+      !insertmacro TrackStudioLocalizedString $4 \
+        "Track Studio 已安装，但无法自动启动。请打开 $launchLink。" \
+        "Track Studio is installed, but could not start automatically. Open $launchLink."
+      MessageBox MB_OK|MB_ICONEXCLAMATION|MB_TOPMOST "$4" /SD IDOK
+    ${EndIf}
   FunctionEnd
 
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW TrackStudioFinishShow
