@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/renderer/src/components/SongListTagPanel.spec.ts
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { reactive } from 'vue'
+import { h, reactive, shallowRef } from 'vue'
 import { flush, HostNode, nodes, renderer, text } from '../../../../tests/vueHost'
 import SongListTagPanel from './SongListTagPanel.vue'
 import {
@@ -10,6 +10,7 @@ import {
   tagRevision
 } from '@renderer/composables/playerTags'
 import type { PlayerTagSelection } from '@shared/playerTags'
+import type { ISongInfo } from 'src/types/globals'
 
 const pane = reactive({
   selectedSongFilePath: ['a'],
@@ -168,6 +169,74 @@ it('keeps the current selection after a late load, retries failed reads, and ign
       undefined
     )
     expect(nodes(root).find((n) => n.props.type === 'checkbox')?.props.checked).toBe(false)
+  } finally {
+    app.unmount()
+  }
+})
+
+it('loads tags for a displayed player track without treating it as a keyboard selection', async () => {
+  const filePath = 'D:/Music/Playing.mp3'
+  const playerSong = shallowRef<ISongInfo>({
+    filePath,
+    fileName: 'Playing.mp3',
+    title: 'Playing track',
+    artist: 'Playing artist',
+    fileFormat: 'MP3',
+    duration: '3:00',
+    cover: null,
+    album: undefined,
+    genre: undefined,
+    label: undefined,
+    bitrate: undefined,
+    container: undefined
+  })
+  const tag = { id: 'tag', name: 'House', key: 'H', pinned: true }
+  const invoke = vi.fn().mockResolvedValue({
+    tags: [tag],
+    tracks: [{ filePath, hash: 'playing-hash', selected: ['tag'] }]
+  })
+  const events = new EventTarget()
+  vi.stubGlobal('window', {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    electron: { ipcRenderer: { invoke } }
+  })
+  vi.stubGlobal('Element', HostNode)
+  vi.stubGlobal('document', { querySelector: () => null })
+  tagPanelOpen.value = true
+  pane.selectedSongFilePath = []
+  const root = new HostNode('root')
+  const app = renderer.createApp({
+    render: () => h(SongListTagPanel, { playerSong: playerSong.value })
+  })
+  app.mount(root)
+  try {
+    await flush()
+    expect(text(root)).toContain('Playing track')
+    expect(invoke).toHaveBeenLastCalledWith('song:my-tags-selection', [filePath])
+    const checkbox = nodes(root).find((node) => node.props.type === 'checkbox')
+    expect(checkbox?.props.checked).toBe(true)
+    events.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyH' }))
+    expect(invoke).toHaveBeenCalledTimes(1)
+
+    const change = checkbox?.props.onChange
+    if (typeof change !== 'function') throw new Error('Missing tag checkbox action')
+    change({ currentTarget: { checked: false } })
+    await flush()
+    expect(invoke).toHaveBeenLastCalledWith(
+      'song:my-tags-set',
+      [{ filePath, hash: 'playing-hash' }],
+      'tag',
+      false
+    )
+
+    invoke.mockResolvedValueOnce({ tags: [tag], tracks: [] })
+    playerSong.value = { ...playerSong.value, filePath: 'frkb-preview://qqmusic/track' }
+    await flush()
+    expect(invoke).toHaveBeenLastCalledWith('song:my-tags-selection', [])
+    expect(text(root)).toContain('Playing track')
+    expect(text(root)).toContain('myTags.localAudioNeeded')
+    expect(checkbox?.props.disabled).toBe(true)
   } finally {
     app.unmount()
   }

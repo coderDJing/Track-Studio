@@ -35,7 +35,8 @@
     "compatibleKeyOnlyCompact": "Compatible only",
     "independentListSettingsOnHint": "Save sorting, columns and filters for this playlist. Uncheck to use shared settings while keeping this playlist's settings.",
     "independentListSettingsOffHint": "Using shared list settings. Changes affect other playlists using shared settings. Check to customize only this playlist.",
-    "resetIndependentListSettings": "Reset this playlist to shared settings",
+    "resetIndependentListSettings": "Copy shared list settings",
+    "resetIndependentListSettingsHint": "Replace this playlist's columns, sorting and filters with the shared settings. You can still adjust them for this playlist.",
     "compatibleKeyOnlyHint": "Only show tracks with keys compatible with the current Master deck",
     "compatibleKeyNeedsReference": "Load a reference track with a valid key first; dual-deck mode uses the Master deck",
     "title": "Tracks",
@@ -197,6 +198,7 @@
     "analyzingPlaylist": "Analyzing playlist",
     "independentListSettingsOnHintNetease": "Save sorting, columns and filters for this playlist. Uncheck to use the shared streaming library settings.",
     "independentListSettingsOffHintNetease": "QQ Music and NetEase share list settings. Check to customize this playlist.",
-    "resetIndependentListSettingsNetease": "Reset this playlist to the shared streaming library settings"
+    "resetIndependentListSettingsNetease": "Copy shared streaming list settings",
+    "resetIndependentListSettingsNeteaseHint": "Apply the columns, sorting and filters shared by QQ Music and NetEase. This playlist still saves its own settings."
   }
 }

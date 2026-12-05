@@ -177,10 +177,17 @@ onUnmounted(() => {
           v-if="props.showResetToSharedSettings"
           type="button"
           class="resetSharedSettings"
+          :aria-labelledby="`${uuid}-reset-label`"
+          :aria-describedby="`${uuid}-reset-hint`"
           @click="resetToSharedSettings"
         >
           <ContextMenuIcon :action="resetSettingsLabelKey" />
-          {{ t(resetSettingsLabelKey) }}
+          <span class="resetSharedSettingsText">
+            <span :id="`${uuid}-reset-label`">{{ t(resetSettingsLabelKey) }}</span>
+            <span :id="`${uuid}-reset-hint`" class="resetSharedSettingsHint">
+              {{ t(`${resetSettingsLabelKey}Hint`) }}
+            </span>
+          </span>
         </button>
         <section v-for="group of groupedColumns" :key="group.id" class="menuSection">
           <div class="menuSectionTitle">{{ t(group.label) }}</div>
@@ -256,21 +263,39 @@ onUnmounted(() => {
   .resetSharedSettings {
     display: flex;
     gap: 8px;
-    align-items: center;
+    align-items: flex-start;
     width: 100%;
     padding: 7px 8px;
     margin-bottom: 6px;
     border: 0;
     border-bottom: 1px solid var(--border);
     background: transparent;
-    color: var(--font-color);
+    color: var(--text);
     font: inherit;
+    line-height: 1.4;
     text-align: left;
     cursor: pointer;
 
     &:hover {
-      background: var(--hover);
+      background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
     }
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+  }
+
+  .resetSharedSettingsText {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .resetSharedSettingsHint {
+    color: var(--text-secondary);
+    font-size: 12px;
   }
 
   .menuSection {

@@ -34,9 +34,10 @@
     "independentListSettings": "独立列表设置",
     "independentListSettingsCompact": "独立设置",
     "compatibleKeyOnlyCompact": "仅看兼容",
-    "independentListSettingsOnHint": "当前歌单单独保存排序、列布局和筛选条件；取消勾选可切回公共设置，并保留独立设置",
-    "independentListSettingsOffHint": "当前使用公共列表设置，调整会影响其他使用公共设置的歌单；勾选后仅对当前歌单设置",
-    "resetIndependentListSettings": "用公共设置重置当前歌单",
+    "independentListSettingsOnHint": "当前歌单单独保存排序、列布局和筛选条件。取消勾选可切回共用设置，也会保留原有的独立设置。",
+    "independentListSettingsOffHint": "当前使用共用列表设置，调整会影响其他使用共用设置的歌单。勾选后可单独调整当前歌单。",
+    "resetIndependentListSettings": "复制共用列表设置",
+    "resetIndependentListSettingsHint": "用共用的列布局、排序和筛选覆盖此歌单的独立设置，之后仍可单独调整。",
     "compatibleKeyOnlyHint": "仅显示与当前 Master 轨调性兼容的歌曲",
     "compatibleKeyNeedsReference": "请先载入具有有效调性的参考轨；双轨模式以 Master 轨为准",
     "noTracks": "暂无曲目",
@@ -197,6 +198,7 @@
     "analyzingPlaylist": "正在分析歌单",
     "independentListSettingsOnHintNetease": "当前歌单单独保存排序、列布局和筛选条件。取消勾选可切回流媒体曲库的共用设置。",
     "independentListSettingsOffHintNetease": "QQ 音乐和网易云共用列表设置。勾选后可单独设置当前歌单。",
-    "resetIndependentListSettingsNetease": "用流媒体曲库的共用设置重置当前歌单"
+    "resetIndependentListSettingsNetease": "复制流媒体共用列表设置",
+    "resetIndependentListSettingsNeteaseHint": "套用 QQ 音乐和网易云共用的列布局、排序和筛选。此歌单仍单独保存设置。"
   }
 }

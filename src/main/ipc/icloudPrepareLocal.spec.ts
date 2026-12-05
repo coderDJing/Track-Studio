@@ -111,9 +111,8 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
-describe('icloud:prepare-local (temporary folders only)', () => {
+describe.skipIf(process.platform !== 'darwin')('icloud:prepare-local', () => {
   it('returns a resident file path without downloading or issuing a playback ticket', async () => {
-    if (process.platform !== 'darwin') return
     mocks.chosen = [music]
     await invoke<IcloudState>('icloud:choose-folder')
     await fs.writeFile(path.join(music, 'resident.mp3'), 'original')
@@ -134,7 +133,6 @@ describe('icloud:prepare-local (temporary folders only)', () => {
   })
 
   it('localizes only the requested evicted file and leaves the original contents in place', async () => {
-    if (process.platform !== 'darwin') return
     mocks.chosen = [music]
     await invoke<IcloudState>('icloud:choose-folder')
     await fs.writeFile(path.join(music, 'cloud.mp3'), 'fixture')
@@ -172,7 +170,6 @@ describe('icloud:prepare-local (temporary folders only)', () => {
   })
 
   it('cancels an in-flight localize and rejects a stale root token', async () => {
-    if (process.platform !== 'darwin') return
     mocks.chosen = [music]
     await invoke<IcloudState>('icloud:choose-folder')
     await fs.writeFile(path.join(music, 'cloud.mp3'), 'fixture')

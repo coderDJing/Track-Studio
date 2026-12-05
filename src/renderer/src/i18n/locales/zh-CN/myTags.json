@@ -27,6 +27,7 @@
     "noPinned": "在下方管理标签，勾选要放在侧栏的标签。",
     "selectedCount": "已选 {n} 首",
     "selectTracks": "选择歌曲后即可打标签。",
+    "localAudioNeeded": "这首歌需要有本地音频文件才能查看和编辑标签。",
     "deleteTitle": "删除标签",
     "deleteQuestion": "删除「{name}」？",
     "deleteImpact": "这会清除本地歌曲上的这个标签及其快捷键。rekordbox 中已有的标签会保留。",

@@ -36,10 +36,16 @@ const selection = computed(() => {
   return { selected: runtime.songsArea.selectedSongFilePath, songs: runtime.songsArea.songInfoArr }
 })
 const selectionCount = computed(() => selection.value?.selected.length ?? 0)
-const selectedSong = computed(() => {
+const playerSong = computed(() =>
+  selectionCount.value === 0 && runtime.mainWindowBrowseMode === 'browser'
+    ? (runtime.playingData.playingSong ?? undefined)
+    : undefined
+)
+const inspectedSong = computed(() => {
   const list = selection.value
-  if (!list || selectionCount.value !== 1) return undefined
-  return list.songs.find((song) => getSavedFilterTrackKey(song) === list.selected[0])
+  return list?.selected.length === 1
+    ? list.songs.find((song) => getSavedFilterTrackKey(song) === list.selected[0])
+    : playerSong.value
 })
 
 watch(tagsOpen, (open) => {
@@ -114,17 +120,21 @@ function focusTagsButton() {
 
     <div v-show="expanded" class="panel">
       <header class="songs-pane-header">
-        <span class="songs-pane-header__title">{{ panelTitle }}</span>
+        <span class="songs-pane-header__title unselectable">{{ panelTitle }}</span>
       </header>
-      <SongListTagPanel v-if="!icloud" @reveal="focusTagsButton" />
+      <SongListTagPanel
+        v-if="!icloud"
+        :player-song="tagsOpen ? playerSong : undefined"
+        @reveal="focusTagsButton"
+      />
       <div v-show="infoOpen" id="song-list-track-info" class="details-body">
         <SongListViewport v-if="infoOpen" horizontal-overflow="hidden">
-          <SongListTrackInfo :song="selectedSong" :selection-count="selectionCount" />
+          <SongListTrackInfo :song="inspectedSong" :selection-count="selectionCount" />
         </SongListViewport>
       </div>
       <div v-show="energyOpen" id="song-list-energy" class="details-body">
         <SongListViewport v-if="energyOpen" horizontal-overflow="hidden">
-          <SongListEnergyPanel :song="selectedSong" :selection-count="selectionCount" />
+          <SongListEnergyPanel :song="inspectedSong" :selection-count="selectionCount" />
         </SongListViewport>
       </div>
     </div>

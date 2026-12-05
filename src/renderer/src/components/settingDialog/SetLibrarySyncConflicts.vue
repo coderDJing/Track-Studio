@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { SetSyncConflictPreview, SetSyncConflictValue } from '@shared/setLibrarySync'
 import { t } from '@renderer/utils/translate'
 import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownloadUi'
@@ -7,22 +9,23 @@ import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownl
 const props = defineProps<{ conflicts: SetSyncConflictPreview[]; token: string }>()
 const pageSize = 8
 const page = ref(1)
-const list = useTemplateRef<HTMLOListElement>('list')
 const pageCount = computed(() => Math.max(1, Math.ceil(props.conflicts.length / pageSize)))
 const start = computed(() => (page.value - 1) * pageSize)
 const rows = computed(() => props.conflicts.slice(start.value, start.value + pageSize))
 const sides = ['local', 'cloud'] as const
+let listViewport: HTMLElement | undefined
 
 watch(
   () => props.token,
-  () => {
-    page.value = 1
-    if (list.value) list.value.scrollTop = 0
-  }
+  () => navigate(1)
 )
+function bindListViewport(instance: OverlayScrollbars) {
+  listViewport = instance.elements().viewport
+  listViewport.tabIndex = 0
+}
 function navigate(next: number) {
   page.value = next
-  if (list.value) list.value.scrollTop = 0
+  if (listViewport) listViewport.scrollTop = 0
 }
 function display(value: SetSyncConflictValue): string {
   if (value.kind === 'text') return value.text
@@ -40,26 +43,35 @@ function display(value: SetSyncConflictValue): string {
 
 <template>
   <section class="conflicts" :aria-label="t('cloudSync.setLibrary.conflicts')">
-    <ol ref="list" class="conflict-list" role="list" :start="start + 1" tabindex="0">
-      <li v-for="conflict in rows" :key="`${conflict.id}-${conflict.field}`" class="conflict">
-        <div class="conflict-heading">
-          <strong>{{ conflict.name }}</strong>
-          <span>{{ t(`cloudSync.setLibrary.fields.${conflict.field}`) }}</span>
-        </div>
-        <dl class="comparison">
-          <div v-for="side in sides" :key="side">
-            <dt>{{ t(`cloudSync.setLibrary.conflictValues.${side}`) }}</dt>
-            <dd :class="{ removed: conflict[side].value.kind === 'removed' }">
-              {{ display(conflict[side].value) }}
-              <code v-if="conflict[side].value.kind === 'asset'">
-                {{ conflict[side].value.fingerprint }}
-              </code>
-            </dd>
-            <dd v-if="conflict[side].location" class="location">{{ conflict[side].location }}</dd>
+    <OverlayScrollbarsComponent
+      class="conflict-scroll"
+      :options="{
+        scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+        overflow: { x: 'hidden', y: 'scroll' }
+      }"
+      @os-initialized="bindListViewport"
+    >
+      <ol class="conflict-list" role="list" :start="start + 1">
+        <li v-for="conflict in rows" :key="`${conflict.id}-${conflict.field}`" class="conflict">
+          <div class="conflict-heading">
+            <strong>{{ conflict.name }}</strong>
+            <span>{{ t(`cloudSync.setLibrary.fields.${conflict.field}`) }}</span>
           </div>
-        </dl>
-      </li>
-    </ol>
+          <dl class="comparison">
+            <div v-for="side in sides" :key="side">
+              <dt>{{ t(`cloudSync.setLibrary.conflictValues.${side}`) }}</dt>
+              <dd :class="{ removed: conflict[side].value.kind === 'removed' }">
+                {{ display(conflict[side].value) }}
+                <code v-if="conflict[side].value.kind === 'asset'">
+                  {{ conflict[side].value.fingerprint }}
+                </code>
+              </dd>
+              <dd v-if="conflict[side].location" class="location">{{ conflict[side].location }}</dd>
+            </div>
+          </dl>
+        </li>
+      </ol>
+    </OverlayScrollbarsComponent>
     <div v-if="pageCount > 1" class="page-controls">
       <button type="button" :disabled="page === 1" @click="navigate(page - 1)">
         {{ t('cloudSync.setLibrary.previousConflicts') }}
@@ -85,14 +97,15 @@ function display(value: SetSyncConflictValue): string {
   min-width: 0;
   container-type: inline-size;
 }
-.conflict-list {
+.conflict-scroll {
   max-height: min(37vh, 300px);
-  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.conflict-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
 }
 .conflict {
   padding: 8px 10px;
@@ -166,7 +179,7 @@ dd.location {
 .page-controls button:hover:enabled {
   border-color: var(--accent);
 }
-.conflict-list:focus-visible,
+.conflict-scroll:has([data-overlayscrollbars-viewport]:focus-visible),
 .page-controls button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

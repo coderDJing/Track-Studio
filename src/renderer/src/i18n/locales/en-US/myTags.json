@@ -27,6 +27,7 @@
     "noPinned": "Choose tags to show here in Manage tags and shortcuts.",
     "selectedCount": "{n} tracks selected",
     "selectTracks": "Select tracks in the list to tag them.",
+    "localAudioNeeded": "A local audio file is needed to view and edit tags for this track.",
     "deleteTitle": "Delete tag",
     "deleteQuestion": "Delete “{name}”?",
     "deleteImpact": "Removes this tag from local tracks and clears its shortcut. Existing rekordbox tags are kept.",

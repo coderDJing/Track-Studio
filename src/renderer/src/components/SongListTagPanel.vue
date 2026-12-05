@@ -22,9 +22,11 @@ import {
   showTagPanel
 } from '@renderer/composables/playerTags'
 import type { PlayerTagSelection } from '@shared/playerTags'
+import type { ISongInfo } from 'src/types/globals'
 
 import CommentTagImportDialog from './CommentTagImportDialog.vue'
 
+const { playerSong } = defineProps<{ playerSong?: ISongInfo }>()
 const emit = defineEmits<{ reveal: [] }>()
 const importPaths = shallowRef<string[]>()
 const runtime = useRuntimeStore()
@@ -47,13 +49,20 @@ const selected = computed(() => {
   if (!keys.size) return []
   return pane.value.songInfoArr.filter((song) => keys.has(getSavedFilterTrackKey(song)))
 })
+const singleTrack = computed(() => (selected.value.length === 1 ? selected.value[0] : playerSong))
+const playerFilePath = computed(() => {
+  const path = playerSong?.neteaseLocalPath || playerSong?.filePath || ''
+  return /^(?:[a-z]:[/\\]|\\\\|\/)/i.test(path) ? path : ''
+})
 const paths = computed<string[]>((previous) => {
-  const next = [...new Set(selected.value.map((song) => song.filePath))]
+  const next = playerFilePath.value
+    ? [playerFilePath.value]
+    : [...new Set(selected.value.map((song) => song.filePath))]
   return previous?.length === next.length && next.every((path, i) => path === previous[i])
     ? previous
     : next
 })
-const trackName = computed(() => selected.value[0]?.title || selected.value[0]?.fileName || '')
+const trackName = computed(() => singleTrack.value?.title || singleTrack.value?.fileName || '')
 const counts = computed(() => {
   const result = new Map<string, number>()
   for (const track of selection.value?.tracks ?? []) {
@@ -139,6 +148,7 @@ async function apply(id: string, enabled?: boolean) {
 }
 function onKey(e: KeyboardEvent) {
   if (
+    !pane.value.selectedSongFilePath.length ||
     !paths.value.length ||
     tagDialog.value ||
     runtime.confirmShow ||
@@ -171,14 +181,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
   <div v-show="open" id="song-list-tags-body" class="panel-body unselectable">
     <SongListViewport class="tag-scroll" horizontal-overflow="hidden">
       <div class="track-details">
-        <div v-if="selected.length === 1" class="track-identity">
+        <div v-if="singleTrack" class="track-identity">
           <h3>{{ trackName || '—' }}</h3>
-          <p v-if="selected[0]?.artist">{{ selected[0].artist }}</p>
+          <p v-if="singleTrack.artist">{{ singleTrack.artist }}</p>
         </div>
         <div v-else-if="selected.length" class="track-identity">
           <h3>{{ t('myTags.selectedCount', { n: selected.length }) }}</h3>
         </div>
         <p v-else class="empty">{{ t('myTags.selectTracks') }}</p>
+        <p v-if="playerSong && !playerFilePath" class="empty">{{ t('myTags.localAudioNeeded') }}</p>
         <form class="quick-tag-form" @submit.prevent="createLocalTag">
           <input
             v-model="newTagName"

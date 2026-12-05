@@ -169,7 +169,25 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
-describe('iCloud IPC integration (temporary folders only)', () => {
+it('keeps every new channel explicitly allowed in preload', async () => {
+  const preload = await fs.readFile(path.join(process.cwd(), 'src/preload/index.ts'), 'utf8')
+  for (const name of mocks.handlers.keys()) expect(preload).toContain(`'${name}'`)
+  expect(preload).toContain("'icloud:copy-progress'")
+  expect(preload).toContain("'icloud:download-progress'")
+})
+
+it.runIf(process.platform === 'win32')(
+  'reports iCloud Drive as unavailable on Windows',
+  async () => {
+    expect(await invoke('icloud:state')).toMatchObject({
+      ok: true,
+      value: { supported: false, visible: false, available: false }
+    })
+  }
+)
+
+const isMac = process.platform === 'darwin'
+describe.skipIf(!isMac)('iCloud IPC integration (temporary folders only)', () => {
   it('exposes single resident cover requests with the same root authorization, never materializing cloud files', async () => {
     await fs.writeFile(path.join(cloud, 'resident.wav'), 'resident')
     await fs.writeFile(path.join(cloud, 'cloud.wav'), 'cloud')
@@ -274,7 +292,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
   })
 
   it('hides absent iCloud initially, then displays detection and retains offline configuration', async () => {
-    if (process.platform !== 'darwin') return
     await fs.rename(cloud, `${cloud}-offline`)
     expect(await invoke('icloud:state')).toMatchObject({
       ok: true,
@@ -298,7 +315,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     })
   })
   it('validates folder choice within iCloud before saving', async () => {
-    if (process.platform !== 'darwin') return
     mocks.chosen = [local]
     expect(await invoke('icloud:choose-folder')).toEqual({ ok: false, error: 'boundary' })
     await expect(fs.access(path.join(mocks.userData, 'icloud-library.json'))).rejects.toThrow()
@@ -307,7 +323,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(await invoke('icloud:choose-folder')).toEqual({ ok: false, error: 'boundary' })
   })
   it('browses and searches all entries before pagination without content reads', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     for (let i = 0; i < 205; i++)
       await fs.writeFile(path.join(music, `${String(i).padStart(3, '0')}.mp3`), '')
@@ -318,7 +333,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(searched.ok && searched.value.entries[0].name).toBe('204.mp3')
   })
   it('rechecks residency before playing and before copying, never treating placeholders as missing', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     await fs.writeFile(path.join(music, 'cloud.mp3'), 'placeholder')
     mocks.unavailable.add(path.join(music, 'cloud.mp3'))
@@ -345,7 +359,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(mocks.reveal).toHaveBeenCalledWith(path.join(music, 'cloud.mp3'))
   })
   it('copies both ways, reports progress, rejects outside sources and never deletes source files', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     await fs.writeFile(path.join(local, 'song.mp3'), 'audio')
     const exportResult = await invoke<IcloudCopyItem[]>('icloud:copy', {
@@ -382,7 +395,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(mocks.finish).toHaveBeenCalled()
   })
   it('rejects unknown playlist IDs, traversal and symlink targets; respects library merge locking', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     const request = {
       direction: 'to-local',
@@ -411,7 +423,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     })
   })
   it('keeps successful copies but explicitly warns when FRKB metadata updates fail', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     mocks.metadataFailure = true
     await fs.writeFile(path.join(music, 'song.mp3'), 'audio')
@@ -425,7 +436,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(await fs.readFile(path.join(local, 'song.mp3'), 'utf8')).toBe('audio')
   })
   it('opens Drive itself without a music-root preference, then remembers availability offline', async () => {
-    if (process.platform !== 'darwin') return
     await fs.writeFile(path.join(cloud, 'root-song.mp3'), 'audio')
     expect(await invoke('icloud:state')).toMatchObject({
       ok: true,
@@ -444,7 +454,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     })
   })
   it('migrates old music settings without restricting the tree or moving/deleting existing files', async () => {
-    if (process.platform !== 'darwin') return
     for (const folder of ['FRKB Music', 'Custom Music', 'Empty', 'Documents'])
       await fs.mkdir(path.join(cloud, folder))
     await fs.writeFile(path.join(cloud, 'Custom Music/song.mp3'), 'old audio')
@@ -479,7 +488,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(await fs.readFile(path.join(cloud, 'Documents/note.txt'), 'utf8')).toBe('old note')
   })
   it('never writes to an implicit root; explicit destinations are one-use and canceling the picker leaves files untouched', async () => {
-    if (process.platform !== 'darwin') return
     await fs.writeFile(path.join(local, 'song.mp3'), 'audio')
     await fs.mkdir(path.join(cloud, 'Chosen'))
     const state = await invoke<IcloudState>('icloud:state')
@@ -524,7 +532,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(await fs.readFile(path.join(local, 'song.mp3'), 'utf8')).toBe('audio')
   })
   it('validates destination boundaries and invalidates authorization when the browsing root changes', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     mocks.chosen = [local]
     expect(await invoke('icloud:choose-destination', '')).toEqual({ ok: false, error: 'boundary' })
@@ -542,7 +549,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     ).toEqual({ ok: false, error: 'destination' })
   })
   it('rejects missing or stale root authorization before a native request', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     const state = await invoke<IcloudState>('icloud:state')
     if (!state.ok) throw new Error(state.error)
@@ -564,7 +570,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(mocks.native).not.toHaveBeenCalled()
   })
   it('cancels only a requesting renderer’s own download and rejects late continuation', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     await fs.writeFile(path.join(music, 'cloud.mp3'), 'fixture')
     mocks.unavailable.add(path.join(music, 'cloud.mp3'))
@@ -599,7 +604,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     )
   })
   it('localizes just the selected cloud song before copying to the validated local target', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     await fs.writeFile(path.join(music, 'cloud.mp3'), 'fixture')
     mocks.unavailable.add(path.join(music, 'cloud.mp3'))
@@ -629,7 +633,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     )
   })
   it('lists every real directory including empty, document-only and hidden directories, with only one safe child-directory lookahead', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     for (const name of ['Empty', 'Documents', 'Album/Nested', '.Hidden', 'Remote'])
       await fs.mkdir(path.join(music, name), { recursive: true })
@@ -690,7 +693,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     open.mockRestore()
   })
   it('reports a missing Drive unavailable and never recreates it', async () => {
-    if (process.platform !== 'darwin') return
     const state = await invoke<IcloudState>('icloud:state')
     if (!state.ok) throw new Error(state.error)
     await fs.rename(cloud, `${cloud}-offline`)
@@ -702,7 +704,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(mocks.native).not.toHaveBeenCalled()
   })
   it('rejects stale directory identity, traversal and symlinks for both tree and list reads', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     const state = await invoke<IcloudState>('icloud:state')
     if (!state.ok) throw new Error(state.error)
@@ -728,7 +729,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     })
   })
   it('copies into the explicitly dropped cloud directory and imports root-relative nested songs without moving sources', async () => {
-    if (process.platform !== 'darwin') return
     await configure()
     await fs.mkdir(path.join(music, 'Album'))
     await fs.writeFile(path.join(local, 'song.mp3'), 'local fixture')
@@ -773,7 +773,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     ).toEqual({ ok: false, error: 'boundary' })
   })
   it('never enumerates the whole Mobile Documents directory or exposes sibling application containers and aliases', async () => {
-    if (process.platform !== 'darwin') return
     const privateDocuments = path.join(path.dirname(cloud), 'com~vendor~Private/Documents')
     await fs.mkdir(privateDocuments, { recursive: true })
     await fs.writeFile(path.join(privateDocuments, 'private.txt'), 'untouched fixture')
@@ -797,7 +796,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     read.mockRestore()
   })
   it('binds explicit destination tickets to their renderer and invalidates old root identity after replacement', async () => {
-    if (process.platform !== 'darwin') return
     await fs.writeFile(path.join(local, 'song.mp3'), 'audio')
     const state = await invoke<IcloudState>('icloud:state')
     if (!state.ok) throw new Error(state.error)
@@ -830,7 +828,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(await fs.readFile(path.join(local, 'song.mp3'), 'utf8')).toBe('audio')
   })
   it('rejects a destination picker response from a replaced Drive without opening a copy confirmation', async () => {
-    if (process.platform !== 'darwin') return
     await fs.writeFile(path.join(local, 'song.mp3'), 'source retained')
     mocks.open.mockImplementationOnce(async () => {
       await fs.rename(cloud, `${cloud}-old`)
@@ -844,7 +841,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     await expect(fs.access(path.join(mocks.userData, 'icloud-library.json'))).rejects.toThrow()
   })
   it('does not import a same-name song from a replacement Drive after async download', async () => {
-    if (process.platform !== 'darwin') return
     const song = path.join(cloud, 'song.mp3')
     await fs.writeFile(song, 'old cloud fixture')
     mocks.unavailable.add(song)
@@ -869,7 +865,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     )
   })
   it('binds Finder reveal to the requested node and current root, including leaves and cloud-only folders', async () => {
-    if (process.platform !== 'darwin') return
     await fs.mkdir(path.join(cloud, 'Leaf'))
     await fs.mkdir(path.join(cloud, 'Remote'))
     await fs.symlink(local, path.join(cloud, 'Escape'))
@@ -899,7 +894,6 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     expect(mocks.native).not.toHaveBeenCalled()
   })
   it('rejects a root replacement during child-presence inspection before publishing folder hints', async () => {
-    if (process.platform !== 'darwin') return
     await fs.mkdir(path.join(cloud, 'Empty'))
     const state = await invoke<IcloudState>('icloud:state')
     if (!state.ok) throw new Error(state.error)
@@ -921,16 +915,10 @@ describe('iCloud IPC integration (temporary folders only)', () => {
     open.mockRestore()
     expect(mocks.native).not.toHaveBeenCalled()
   })
-  it('keeps every new channel explicitly allowed in preload', async () => {
-    const preload = await fs.readFile(path.join(process.cwd(), 'src/preload/index.ts'), 'utf8')
-    for (const name of mocks.handlers.keys()) expect(preload).toContain(`'${name}'`)
-    expect(preload).toContain("'icloud:copy-progress'")
-    expect(preload).toContain("'icloud:download-progress'")
-  })
 })
 
-it('returns the entire current directory on the continuous-list protocol without descending or reading metadata', async () => {
-  if (process.platform !== 'darwin') return
+const itOnMac = it.runIf(isMac)
+itOnMac('lists the current directory without descending or reading metadata', async () => {
   await configure()
   for (let i = 0; i < 251; i++) await fs.writeFile(path.join(cloud, `${i}.mp3`), '')
   await fs.mkdir(path.join(cloud, 'Child'))
@@ -942,8 +930,7 @@ it('returns the entire current directory on the continuous-list protocol without
   expect(mocks.readMetadata).not.toHaveBeenCalled()
   expect(mocks.native).not.toHaveBeenCalled()
 })
-it('watches only the resident selected directory; rejects stale roots, traversal, symlinks and placeholders without downloading', async () => {
-  if (process.platform !== 'darwin') return
+itOnMac('watches only the authorized resident directory', async () => {
   await configure()
   const state = await invoke<IcloudState>('icloud:state')
   if (!state.ok) throw new Error(state.error)
@@ -967,7 +954,10 @@ it('watches only the resident selected directory; rejects stale roots, traversal
     ok: false,
     error: 'boundary'
   })
-  expect(await invoke('icloud:watch-directory', '', token)).toMatchObject({ ok: true, value: true })
+  expect(await invoke('icloud:watch-directory', '', token)).toMatchObject({
+    ok: true,
+    value: true
+  })
   await fs.writeFile(path.join(cloud, 'new.mp3'), '')
   await vi.waitFor(
     () =>
@@ -982,7 +972,7 @@ it('watches only the resident selected directory; rejects stale roots, traversal
   await invoke('icloud:unwatch-directory')
 })
 
-it('returns a resident list preview over icloud:waveform-preview, skips non-resident files, and caches only in userData', async () => {
+itOnMac('previews resident audio and caches only in userData', async () => {
   const wav = coverWave()
   wav.writeInt16LE(24000, 44)
   await fs.writeFile(path.join(cloud, 'resident.wav'), wav)

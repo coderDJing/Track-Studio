@@ -14,6 +14,12 @@ import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo } from 'src/types/globals'
 import Panel from './IcloudLibraryPanel.vue'
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), runtime: {}, viewport: null as unknown }))
+const windowEvents = vi.hoisted(() => {
+  const events = new EventTarget()
+  // Shared song rows register a storage listener when they are imported.
+  vi.stubGlobal('window', events)
+  return events
+})
 vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => mocks.runtime }))
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 vi.mock('@renderer/components/bubbleBox.vue', () => ({ default: { render: () => null } }))
@@ -86,23 +92,24 @@ beforeEach(() => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn()
   })
-  vi.stubGlobal('window', {
-    requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(callback, 0),
-    cancelAnimationFrame: clearTimeout,
-    setTimeout,
-    clearTimeout,
-    getComputedStyle: () => ({
-      transitionDelay: '0s',
-      transitionDuration: '0s',
-      animationDelay: '0s',
-      animationDuration: '0s'
-    }),
-    innerHeight: 900,
-    innerWidth: 1280,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    electron: { ipcRenderer: { invoke: mocks.invoke, on: vi.fn(), removeListener: vi.fn() } }
-  })
+  vi.stubGlobal(
+    'window',
+    Object.assign(windowEvents, {
+      requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(callback, 0),
+      cancelAnimationFrame: clearTimeout,
+      setTimeout,
+      clearTimeout,
+      getComputedStyle: () => ({
+        transitionDelay: '0s',
+        transitionDuration: '0s',
+        animationDelay: '0s',
+        animationDuration: '0s'
+      }),
+      innerHeight: 900,
+      innerWidth: 1280,
+      electron: { ipcRenderer: { invoke: mocks.invoke, on: vi.fn(), removeListener: vi.fn() } }
+    })
+  )
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
     setTimeout(callback, 0)
   )
@@ -402,10 +409,11 @@ it('reads real visible resident rows only, shares actual metadata search and hea
   )!
   number.value = '129'
   number.dispatch('input')
-  const confirm = nodes(teleportBody).find(
-    (node) => node.props.class === 'button' && text(node).includes('common.confirm')
-  )!
-  ;(confirm.props.onClick as () => void)()
+  const applyFilter = nodes(teleportBody).find(
+    (node) => node.type === 'button' && text(node).includes('filters.applyFilter')
+  )?.props.onClick
+  if (typeof applyFilter !== 'function') throw new Error('Missing apply-filter button')
+  applyFilter()
   await vi.waitFor(() => expect(icloudListPresentation.value?.songs).toHaveLength(0), {
     timeout: 1500
   })

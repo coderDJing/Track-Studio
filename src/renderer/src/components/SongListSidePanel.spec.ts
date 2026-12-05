@@ -59,9 +59,18 @@ const panes = reactive([
   { selectedSongFilePath: [localTrack.filePath], songInfoArr: [localTrack] },
   { selectedSongFilePath: ['usb-row-1'], songInfoArr: [djTrack] }
 ])
-const view = reactive({ active: 0 })
+const view = reactive({
+  active: 0,
+  mainWindowBrowseMode: 'browser',
+  playingData: { playingSong: null as ISongInfo | null }
+})
 vi.mock('@renderer/stores/runtime', () => ({
-  useRuntimeStore: () => reactive({ songsArea: computed(() => panes[view.active]) })
+  useRuntimeStore: () =>
+    reactive({
+      songsArea: computed(() => panes[view.active]),
+      mainWindowBrowseMode: computed(() => view.mainWindowBrowseMode),
+      playingData: view.playingData
+    })
 }))
 vi.mock('@renderer/stores/savedSongFilters', () => ({
   getSavedFilterTrackKey: (song: ISongInfo) => song.mixtapeItemId || song.filePath
@@ -70,13 +79,21 @@ vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 vi.mock('@renderer/pages/modules/songsArea/SongListViewport.vue', () => ({
   default: { template: '<div><slot /></div>' }
 }))
-vi.mock('./SongListTagPanel.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('./SongListTagPanel.vue', () => ({
+  default: {
+    props: ['playerSong'],
+    template: '<div :data-player-track="playerSong?.filePath" />'
+  }
+}))
 vi.mock('./bubbleBoxTrigger.vue', () => ({ default: { template: '<button><slot /></button>' } }))
 
 afterEach(() => {
   showTagPanel(false)
   icloudListPresentation.value = null
   view.active = 0
+  view.mainWindowBrowseMode = 'browser'
+  view.playingData.playingSong = null
+  panes[0].selectedSongFilePath = [localTrack.filePath]
   panes[1].selectedSongFilePath = ['usb-row-1']
 })
 
@@ -159,6 +176,69 @@ it('follows the active pane, clears the details on multi-select, and yields to M
   }
 })
 
+it('uses the browser player for all three panels when the list has no selection', async () => {
+  const playerTrack = { ...localTrack, filePath: 'D:\\Music\\Playing.mp3', title: 'Playing track' }
+  view.playingData.playingSong = playerTrack
+  panes[0].selectedSongFilePath = []
+  const root = new HostNode('root')
+  const app = renderer.createApp(SongListSidePanel)
+  app.mount(root)
+  try {
+    const showInfo = infoToggle(root)?.props.onClick
+    const showEnergy = nodes(root).find(
+      (node) => node.props['aria-controls'] === 'song-list-energy'
+    )?.props.onClick
+    if (typeof showInfo !== 'function' || typeof showEnergy !== 'function') {
+      throw new Error('Missing sidebar toggles')
+    }
+    showInfo()
+    await flush()
+    expect(text(root)).toContain('Playing track')
+
+    showEnergy()
+    await flush()
+    expect(text(root)).toContain('Playing track')
+    expect(
+      nodes(root)
+        .filter((node) => node.type === 'dd')
+        .map(text)
+    ).toContain('73')
+    view.playingData.playingSong = djTrack
+    await flush()
+    expect(text(root)).toContain('Second track')
+    expect(text(root)).toContain('tracks.energyPanelUnavailable')
+
+    panes[0].selectedSongFilePath = [localTrack.filePath]
+    await flush()
+    expect(text(root)).toContain('First track')
+    expect(text(root)).not.toContain('Second track')
+    panes[0].selectedSongFilePath.push('another-track')
+    await flush()
+    expect(text(root)).toContain('tracks.energyPanelMultiple')
+
+    showTagPanel(true)
+    await flush()
+    expect(nodes(root).some((node) => node.props['data-player-track'])).toBe(false)
+    panes[0].selectedSongFilePath = []
+    await flush()
+    expect(nodes(root).some((node) => node.props['data-player-track'] === djTrack.filePath)).toBe(
+      true
+    )
+
+    showInfo()
+    await flush()
+    view.mainWindowBrowseMode = 'edit'
+    await flush()
+    expect(text(root)).toContain('tracks.trackInfoEmpty')
+    view.mainWindowBrowseMode = 'browser'
+    view.playingData.playingSong = null
+    await flush()
+    expect(text(root)).toContain('tracks.trackInfoEmpty')
+  } finally {
+    app.unmount()
+  }
+})
+
 it('uses the iCloud list selection even when a local pane still has a selected track', async () => {
   const cloudTrack: ISongInfo = {
     ...localTrack,
@@ -175,6 +255,7 @@ it('uses the iCloud list selection even when a local pane still has a selected t
     total: 1,
     page: false
   }
+  view.playingData.playingSong = localTrack
   const root = new HostNode('root')
   const app = renderer.createApp(SongListSidePanel, { icloud: true })
   app.mount(root)
@@ -186,6 +267,9 @@ it('uses the iCloud list selection even when a local pane still has a selected t
     expect(text(root)).toContain('Folder/Cloud.flac')
     expect(text(root)).not.toContain('icloud-song:')
     expect(text(root)).not.toContain('First track')
+    icloudListPresentation.value = { songs: [cloudTrack], selected: [], total: 1, page: false }
+    await flush()
+    expect(text(root)).toContain('First track')
   } finally {
     app.unmount()
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
 import utils from '@renderer/utils/utils'
@@ -22,7 +23,15 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div v-dialog-drag="'.dialog-title'" class="inner">
       <div class="title dialog-title dialog-header">{{ t('cloudSync.syncSetLibrary') }}</div>
-      <div class="body"><SetLibrarySyncSettings /></div>
+      <OverlayScrollbarsComponent
+        class="body-scroll"
+        :options="{
+          scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+          overflow: { x: 'hidden', y: 'scroll' }
+        }"
+      >
+        <div class="body"><SetLibrarySyncSettings /></div>
+      </OverlayScrollbarsComponent>
       <div class="dialog-footer">
         <button class="button" @click="close">
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
@@ -44,10 +53,11 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
 .title {
   color: var(--text);
 }
+.body-scroll {
+  min-height: 0;
+}
 .body {
   padding: 20px;
-  overflow-y: auto;
-  min-height: 0;
 }
 button {
   font: inherit;
