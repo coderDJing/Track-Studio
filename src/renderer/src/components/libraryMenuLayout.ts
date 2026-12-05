@@ -3,13 +3,13 @@ import type { IMenu } from '../../../types/globals'
 // Apply presentation order after source restrictions, availability and selection are resolved.
 export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlist'): IMenu[][] {
   const remaining = new Map(groups.flat().map((item) => [item.menuName, item]))
-  const take = (...names: string[]): IMenu[] =>
+  const take = (...names: IMenu['menuName'][]): IMenu[] =>
     names.flatMap((name) => {
       const item = remaining.get(name)
       remaining.delete(name)
       return item ? [item] : []
     })
-  const section = (name: string, ...names: string[]): IMenu[] => {
+  const section = (name: IMenu['menuName'], ...names: IMenu['menuName'][]): IMenu[] => {
     const children = take(...names)
     if (children.length > 1 && (name === 'common.menuMoveTo' || name === 'common.menuCopyTo')) {
       return [
@@ -75,7 +75,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
       'icloud.exportCloud'
     ),
     ...(searchItems.length > 1
-      ? [{ menuName: 'common.menuFindMusic', children: searchItems }]
+      ? [{ menuName: 'common.menuFindMusic' as const, children: searchItems }]
       : searchItems),
     ...section(
       scope === 'tracks' ? 'common.menuTrackTools' : 'common.menuPlaylistTools',

@@ -4,6 +4,7 @@ import { computed, watch, ref, PropType, onMounted, onUnmounted, nextTick } from
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { v4 as uuidV4 } from 'uuid'
 import ContextMenuIcon from './ContextMenuIcon.vue'
+import type { ContextMenuAction } from './contextMenuIcons'
 import { t } from '@renderer/utils/translate'
 import { ISongsAreaColumn } from '../../../types/globals'
 import { resolveContextMenuPoint } from '@renderer/utils/contextMenuPosition'
@@ -37,7 +38,7 @@ watch(
 const props = defineProps({
   showResetToSharedSettings: Boolean,
   resetSettingsLabelKey: {
-    type: String,
+    type: String as PropType<ContextMenuAction>,
     default: 'tracks.resetIndependentListSettings'
   },
   columnData: {

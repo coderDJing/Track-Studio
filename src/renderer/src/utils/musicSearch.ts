@@ -18,7 +18,7 @@ type MusicSearchResolution = {
 
 const SEARCH_MENU_NAMES: Record<
   MusicSearchProvider,
-  { root: string; modes: Record<MusicSearchMode, string> }
+  { root: IMenu['menuName']; modes: Record<MusicSearchMode, IMenu['menuName']> }
 > = {
   netease: {
     root: 'tracks.neteaseSearch',

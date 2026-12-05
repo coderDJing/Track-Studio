@@ -42,7 +42,7 @@ import {
 } from './neteaseLocalFiles'
 import { appendExternalSongsToSet } from './setCustody'
 import { appendDownloadedFilesToMixtape } from './mixtapePlaylistAppend'
-import type { ISongInfo } from '../../../types/globals'
+import type { IMenu, ISongInfo } from '../../../types/globals'
 import {
   canRemoveTracksFromNeteasePlaylist,
   findNeteasePlaylistContext,
@@ -847,13 +847,13 @@ export const handleNeteasePlaylistContextMenu = async (
 ): Promise<void> => {
   const playlistId = getNeteasePlaylistId(uuid)
   const action = getNeteasePlaylistDeletionAction(useRuntimeStore().libraryTree, uuid)
-  const menuArr = [
+  const menuArr: IMenu[][] = [
     [{ menuName: 'playlist.showInLeftPane' }, { menuName: 'playlist.showInRightPane' }],
     playlistImportMenuItems,
     ...(action === 'delete'
-      ? [[{ menuName: 'netease.deletePlaylist' }]]
+      ? [[{ menuName: 'netease.deletePlaylist' as const }]]
       : action === 'unsubscribe'
-        ? [[{ menuName: 'netease.unsubscribePlaylist' }]]
+        ? [[{ menuName: 'netease.unsubscribePlaylist' as const }]]
         : []),
     [{ menuName: 'netease.sync' }]
   ]

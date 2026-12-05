@@ -48,7 +48,7 @@ const shapes = {
   grid: 'M3 4v12M7 6v8m4-11v14m4-11v8m3-10v12M2 10h16'
 }
 
-const actions: Partial<Record<string, keyof typeof shapes>> = {
+const actions = {
   'library.addToSet': 'playlist',
   'library.viewSetLocations': 'playlistSearch',
   'library.addToMixtape': 'tape',
@@ -69,6 +69,9 @@ const actions: Partial<Record<string, keyof typeof shapes>> = {
   'similarTracks.menu': 'similar',
   'tracks.deleteTracks': 'trash',
   'tracks.deleteAllAbove': 'remove',
+  'tracks.recycleOriginal': 'trash',
+  'tracks.removeFromAudition': 'remove',
+  'tracks.removeAboveFromAudition': 'remove',
   'library.removeFromSet': 'remove',
   'netease.removeFromPlaylist': 'remove',
   'netease.removeLocalFile': 'trash',
@@ -84,6 +87,7 @@ const actions: Partial<Record<string, keyof typeof shapes>> = {
   'playlist.showInLeftPane': 'pane',
   'playlist.showInRightPane': 'pane',
   'tracks.importTracks': 'import',
+  'playlist.recentImports': 'clock',
   'tracks.editMetadata': 'tag',
   'metadata.autoFillMenu': 'tag',
   'tracks.clearTrackCache': 'scan',
@@ -119,10 +123,15 @@ const actions: Partial<Record<string, keyof typeof shapes>> = {
   'library.createStemMixtape': 'tape',
   'playlist.autoMix': 'tape',
   'collectionHealth.entry': 'health',
+  'collectionHealth.locate': 'locate',
+  'collectionHealth.edit': 'edit',
+  'collectionHealth.ignore': 'hide',
+  'collectionHealth.removeTrack': 'trash',
   'common.copy': 'copy',
   'icloud.hideIcon': 'hide',
   'icloud.play': 'play',
   'icloud.refresh': 'sync',
+  'icloud.reveal': 'folder',
   'icloud.removeDownload': 'cloudRemove',
   'library.addToMixtapeByCopy': 'tape',
   'library.ejectUsbDrive': 'eject',
@@ -146,6 +155,10 @@ const actions: Partial<Record<string, keyof typeof shapes>> = {
   'pioneer.importArtistsToCurated': 'artist',
   'pioneer.importWholeLibraryArtistsToCurated': 'artist',
   'pioneer.viewHistory': 'clock',
+  'qqMusic.login': 'login',
+  'qqMusic.download': 'import',
+  'qqMusic.cleanOrphans': 'trash',
+  'qqMusic.sync': 'sync',
   'playlist.sortMenuManual': 'manualSort',
   'playlist.sortMenuNameAsc': 'sortAsc',
   'playlist.sortMenuCountAsc': 'sortAsc',
@@ -170,12 +183,14 @@ const actions: Partial<Record<string, keyof typeof shapes>> = {
   'mixtape.adjustGridMenu': 'grid',
   'mixtape.masterTempoMenu': 'tempo',
   'mixtape.removeFromPlaylistMenu': 'remove',
+  'mixtape.envelopeDelete': 'trash',
   'tracks.resetIndependentListSettings': 'restore',
   'tracks.resetIndependentListSettingsNetease': 'restore',
   'savedFilters.resetIndependentLayout': 'restore'
-}
+} satisfies Record<string, keyof typeof shapes>
 
-export function menuIconPath(name: string): string | undefined {
-  const icon = actions[name]
-  return icon && shapes[icon]
+export type ContextMenuAction = keyof typeof actions
+
+export function menuIconPath(name: ContextMenuAction): string {
+  return shapes[actions[name]]
 }

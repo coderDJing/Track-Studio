@@ -11,7 +11,7 @@ import PioneerUsbHistoryDialog from './PioneerUsbHistoryDialog.vue'
 import type { PioneerDriveIcon } from './useRekordboxSourceIcons'
 
 export const buildSourceBusyMenuItem = (
-  menuName: string,
+  menuName: IMenu['menuName'],
   disabled: boolean,
   disabledReasonKey: string
 ): IMenu =>

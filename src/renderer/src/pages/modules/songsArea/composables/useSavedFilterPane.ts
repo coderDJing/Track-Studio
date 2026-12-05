@@ -131,7 +131,7 @@ export function useSavedFilterPane(
     const addAction = isMixtape ? 'library.addToMixtape' : 'library.addToSet'
     const result = await rightClickMenu({
       menuArr: [
-        ...(isMixtape ? [[{ menuName: 'savedFilters.locateInMixtape' }]] : []),
+        ...(isMixtape ? [[{ menuName: 'savedFilters.locateInMixtape' as const }]] : []),
         [{ menuName: addAction }],
         [{ menuName: 'library.viewSetLocations' }],
         [{ menuName: 'tracks.showInFileExplorer' }]

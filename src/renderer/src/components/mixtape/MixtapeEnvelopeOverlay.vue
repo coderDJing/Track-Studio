@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ContextMenuIcon from '../ContextMenuIcon.vue'
 import MixtapeTrackEnvelopeCurve from './MixtapeTrackEnvelopeCurve.vue'
 import type { MixtapeGainEnvelopeEditor } from '@renderer/composables/mixtape/useGainEnvelopeEditor'
 import type { TimelineTrackLayout } from '@renderer/composables/mixtape/types'
@@ -107,6 +108,7 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
           :disabled="!editor.selectedEnvelopeValue.value?.removable"
           @click.stop="editor.deleteSelectedEnvelopePoint()"
         >
+          <ContextMenuIcon action="mixtape.envelopeDelete" />
           {{ t('mixtape.envelopeDelete') }} <span>Delete</span>
         </button>
       </div>
@@ -247,7 +249,8 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
 }
 .envelope-point-menu button {
   display: flex;
-  gap: 18px;
+  align-items: center;
+  gap: 8px;
   color: var(--text);
   background: transparent;
   border: 0;

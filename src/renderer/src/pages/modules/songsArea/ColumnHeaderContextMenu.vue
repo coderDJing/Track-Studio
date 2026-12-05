@@ -4,13 +4,14 @@ import { ISongsAreaColumn } from '../../../../../types/globals'
 import SongListSettingsToggle from './SongListSettingsToggle.vue'
 import { t } from '@renderer/utils/translate'
 import SongAreaColRightClickMenu from '@renderer/components/songAreaColRightClickMenu.vue'
+import type { ContextMenuAction } from '@renderer/components/contextMenuIcons'
 
 const props = defineProps({
   modelValue: Boolean, // for v-model
   independentSettings: Boolean,
   settingsHintKey: String,
   resetSettingsLabelKey: {
-    type: String,
+    type: String as PropType<ContextMenuAction>,
     default: 'tracks.resetIndependentListSettings'
   },
   targetEvent: {

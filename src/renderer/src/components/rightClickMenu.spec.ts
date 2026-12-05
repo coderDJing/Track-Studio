@@ -115,15 +115,21 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
     const items: IMenu[][] = [
       [
         {
-          menuName: 'Parent',
+          menuName: 'common.menuExport',
+          labelKey: 'Parent',
           children: [
-            { menuName: 'Child 1' },
-            { menuName: 'Disabled', disabled: true },
-            { menuName: 'Child 2' }
+            { menuName: 'tracks.exportTracks', labelKey: 'Child 1' },
+            { menuName: 'library.exportSetPackage', labelKey: 'Disabled', disabled: true },
+            { menuName: 'library.writeToSeratoPlaylist', labelKey: 'Child 2' }
           ]
         },
-        { menuName: 'Disabled group', disabled: true, children: [{ menuName: 'Unavailable' }] },
-        { menuName: 'Last' }
+        {
+          menuName: 'common.menuFindMusic',
+          labelKey: 'Disabled group',
+          disabled: true,
+          children: [{ menuName: 'tracks.neteaseSearch', labelKey: 'Unavailable' }]
+        },
+        { menuName: 'qqMusic.login', labelKey: 'Last' }
       ]
     ]
     const root = new HostNode('root')
@@ -171,11 +177,17 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
 
   it('opens a child panel on hover and keeps it open over a child', async () => {
     const root = await mount()
+    for (const row of find(root, 'menuButton')) {
+      expect(find(row, 'menuIcon')[0]?.children[0]?.props.d).toEqual(expect.any(String))
+    }
     const parent = find(root, 'menuButton')[0]
     const hoverParent = parent.props.onMouseover as (event: { stopPropagation: () => void }) => void
     hoverParent({ stopPropagation() {} })
     await nextTick()
     expect(find(body, 'submenuButton')).toHaveLength(3)
+    for (const row of find(body, 'submenuButton')) {
+      expect(find(row, 'menuIcon')[0]?.children[0]?.props.d).toEqual(expect.any(String))
+    }
     const child = find(body, 'submenuButton')[2]
     const hoverChild = child.props.onMouseover as (event: { stopPropagation: () => void }) => void
     hoverChild({ stopPropagation() {} })

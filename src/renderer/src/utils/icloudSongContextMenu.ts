@@ -62,7 +62,7 @@ export function createIcloudSongMenuArr(options?: { canRemoveDownload?: boolean 
       { menuName: 'tracks.deleteAllAbove' }
     ],
     [{ menuName: 'tracks.showInFileExplorer' }],
-    ...(options?.canRemoveDownload ? [[{ menuName: 'icloud.removeDownload' }]] : []),
+    ...(options?.canRemoveDownload ? [[{ menuName: 'icloud.removeDownload' as const }]] : []),
     createMusicSearchMenuItems(),
     [{ menuName: 'similarTracks.menu' }],
     [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'tracks.editMetadata' }],

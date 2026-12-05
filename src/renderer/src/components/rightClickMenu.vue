@@ -8,7 +8,6 @@ import utils from '../utils/utils'
 import { t } from '@renderer/utils/translate'
 import { IMenu } from '../../../types/globals'
 import { resolveContextMenuPoint } from '@renderer/utils/contextMenuPosition'
-import { menuIconPath } from './contextMenuIcons'
 import ContextMenuIcon from './ContextMenuIcon.vue'
 import bubbleBox from './bubbleBox.vue'
 
@@ -98,12 +97,6 @@ const submenuTop = ref(-9999)
 const submenuLeft = ref(-9999)
 const submenuStacked = ref(false)
 const explicitParent = shallowRef<IMenu | null>(null)
-const hasRootIcons = computed(() =>
-  props.menuArr.some((group) => group.some((item) => menuIconPath(item.menuName)))
-)
-const hasChildIcons = computed(() =>
-  submenuParent.value?.children?.some((item) => menuIconPath(item.menuName))
-)
 const menuText = (key: string) => t(key).replace(/(?:…|\.{3})+\s*$/, '')
 const itemText = (item: IMenu) => {
   const name = menuText(item.labelKey || item.menuName)
@@ -383,10 +376,7 @@ onUnmounted(() => {
       tabindex="-1"
       @keydown.tab="requestClose('cancel')"
       @keydown.esc.stop.prevent="handleEscape"
-      :class="{
-        withIcons: hasRootIcons,
-        stackedBehind: stackedSubmenuOpen
-      }"
+      :class="{ stackedBehind: stackedSubmenuOpen }"
       :style="{
         top: positionTop + 'px',
         left: positionLeft + 'px',
@@ -419,7 +409,7 @@ onUnmounted(() => {
           @mouseover.stop="mouseover(button)"
           @contextmenu.stop.prevent="menuButtonClick(button)"
         >
-          <ContextMenuIcon v-if="hasRootIcons" :action="button.menuName" />
+          <ContextMenuIcon :action="button.menuName" />
           <span class="label">{{ itemText(button) }}</span>
           <span :class="{ menuButtonStatus: button.disabled }">{{
             resolveTrailingText(button)
@@ -449,7 +439,7 @@ onUnmounted(() => {
       "
       @keydown.tab="requestClose('cancel')"
       @keydown.esc.stop.prevent="handleEscape"
-      :class="{ withIcons: hasChildIcons, measuring: submenuStacked && !explicitParent }"
+      :class="{ measuring: submenuStacked && !explicitParent }"
       :style="{ top: submenuTop + 'px', left: submenuLeft + 'px', maxHeight: maxMenuHeight + 'px' }"
       @mouseenter="cancelMenuLeave"
       @mouseleave="mouseleave"
@@ -476,7 +466,7 @@ onUnmounted(() => {
         @mouseover.stop="mouseover(child)"
         @contextmenu.stop.prevent="menuButtonClick(child)"
       >
-        <ContextMenuIcon v-if="hasChildIcons" :action="child.menuName" />
+        <ContextMenuIcon :action="child.menuName" />
         <span class="label">{{ itemText(child) }}</span>
         <span :class="{ menuButtonStatus: child.disabled }">{{ resolveTrailingText(child) }}</span>
         <bubbleBox
@@ -537,7 +527,7 @@ onUnmounted(() => {
 .submenuButton {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 17px minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
   box-sizing: border-box;
@@ -546,10 +536,6 @@ onUnmounted(() => {
   border-radius: 4px;
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-.withIcons .menuButton,
-.withIcons .submenuButton {
-  grid-template-columns: 17px minmax(0, 1fr) auto;
 }
 .menuIcon {
   color: var(--text-weak);

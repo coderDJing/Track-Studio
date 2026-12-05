@@ -97,7 +97,7 @@ const availableLibraryActions = ({
       [{ menuName: 'playlist.batchRename' }],
       [{ menuName: 'similarTracks.menu' }],
       ...(canShowMissingAnalysisMenu(dirData, libraryName, creatingSongListUUID)
-        ? [[{ menuName: 'tracks.analyzeMissingTracks' }]]
+        ? [[{ menuName: 'tracks.analyzeMissingTracks' as const }]]
         : [])
     ]
   }
@@ -137,7 +137,7 @@ const availableLibraryActions = ({
     [
       { menuName: 'tracks.importTracks' },
       ...(dirData.type === 'songList' && libraryName === 'FilterLibrary'
-        ? [{ menuName: 'playlist.recentImports' }]
+        ? [{ menuName: 'playlist.recentImports' as const }]
         : []),
       { menuName: 'tracks.exportTracks' }
     ],
@@ -158,11 +158,18 @@ const availableLibraryActions = ({
     [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'playlist.batchRename' }],
     [{ menuName: 'playlist.fingerprintDeduplicate' }, { menuName: 'fingerprints.analyzeAndAdd' }],
     [{ menuName: 'similarTracks.menu' }],
-    ...(dirData.type === 'songList' ? [[{ menuName: 'playlist.calculateSetDuration' }]] : []),
-    ...(dirData.type === 'songList' ? [[{ menuName: 'library.addToMixtape' }]] : []),
+    ...(dirData.type === 'songList'
+      ? [[{ menuName: 'playlist.calculateSetDuration' as const }]]
+      : []),
+    ...(dirData.type === 'songList' ? [[{ menuName: 'library.addToMixtape' as const }]] : []),
     [{ menuName: 'tracks.convertFormat' }, { menuName: 'tracks.convertNonMp3ToMp3' }],
     ...(isCoreLibrary
-      ? [[{ menuName: 'tracks.analyzeMissingTracks' }, { menuName: 'tracks.reanalyzePlaylist' }]]
+      ? [
+          [
+            { menuName: 'tracks.analyzeMissingTracks' as const },
+            { menuName: 'tracks.reanalyzePlaylist' as const }
+          ]
+        ]
       : [])
   ]
 }

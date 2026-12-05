@@ -26,7 +26,7 @@ import { t, toLibraryDisplayName } from '@renderer/utils/translate'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import emitter from '../utils/mitt'
-import type { IDir } from 'src/types/globals'
+import type { IDir, IMenu } from 'src/types/globals'
 import { handleLibraryAreaEmptySpaceDrop } from '../utils/dragUtils'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -307,7 +307,7 @@ const resolveMixtapeModeLabel = (mixMode?: string) =>
   mixMode === 'eq' ? t('mixtape.mixModeEqLabel') : t('mixtape.mixModeStemLabel')
 const resolveMixtapeBadgeTitle = (mixMode?: string) => resolveMixtapeModeLabel(mixMode)
 
-const buildMenuItems = () => {
+const buildMenuItems = (): IMenu[] => {
   if (isMixtapeDialog.value) {
     return [
       { menuName: 'library.createStemMixtape' },

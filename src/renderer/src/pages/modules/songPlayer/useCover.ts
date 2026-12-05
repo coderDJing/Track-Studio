@@ -42,8 +42,10 @@ export const showSaveCoverContextMenu = async (
   snapshot: CoverSaveSnapshot | null
 ) => {
   if (!snapshot?.blobUrl) return
-  const menuArr = [[{ menuName: 'tracks.saveCoverAs', shortcutKey: '' }]]
-  const result = await rightClickMenu({ menuArr, clickEvent: event })
+  const result = await rightClickMenu({
+    menuArr: [[{ menuName: 'tracks.saveCoverAs', shortcutKey: '' }]],
+    clickEvent: event
+  })
   if (result !== 'cancel' && result.menuName === 'tracks.saveCoverAs') {
     saveCoverBlobAs(snapshot)
   }

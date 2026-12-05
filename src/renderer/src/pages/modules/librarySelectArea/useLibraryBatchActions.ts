@@ -20,7 +20,7 @@ import { collectSongsForSimilarBatch } from '@renderer/components/libraryItem/li
 import { importSetPackageIntoLibrary } from '@renderer/components/libraryItem/setPackageTransfer'
 import { openBatchSimilarTracksDialogForSeeds } from '@renderer/utils/similarTracksActions'
 import { handleNeteaseLibraryIconContextMenu } from '@renderer/utils/neteaseActions'
-import type { Icon, IDir, IMetadataAutoFillSummary } from '../../../../../types/globals'
+import type { Icon, IDir, IMenu, IMetadataAutoFillSummary } from '../../../../../types/globals'
 
 type RuntimeStore = ReturnType<typeof import('@renderer/stores/runtime').useRuntimeStore>
 
@@ -169,21 +169,21 @@ export function useLibraryBatchActions(options: {
     await emptyRecycleBin(runtime)
   }
 
-  const buildMenuArr = (item: Icon) => {
-    const healthMenu =
+  const buildMenuArr = (item: Icon): IMenu[][] => {
+    const healthMenu: IMenu[][] =
       item.name === 'FilterLibrary' || item.name === 'CuratedLibrary' || item.name === 'SetLibrary'
         ? [[{ menuName: 'collectionHealth.entry' }]]
         : []
-    const similarMenu =
+    const similarMenu: IMenu[][] =
       item.name === 'FilterLibrary' ||
       item.name === 'CuratedLibrary' ||
       item.name === 'SetLibrary' ||
       item.name === 'MixtapeLibrary'
         ? [[{ menuName: 'similarTracks.menu' }]]
         : []
-    const commonMenus = [
+    const commonMenus: IMenu[][] = [
       ...(item.name === 'FilterLibrary' || item.name === 'CuratedLibrary'
-        ? [[{ menuName: 'tracks.analyzeMissingTracks' }]]
+        ? [[{ menuName: 'tracks.analyzeMissingTracks' as const }]]
         : []),
       [{ menuName: 'metadata.autoFillMenu' }],
       ...similarMenu,

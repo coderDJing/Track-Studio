@@ -889,7 +889,7 @@ interface ISettingConfig {
 }
 
 interface IMenu {
-  menuName: string
+  menuName: import('../renderer/src/components/contextMenuIcons').ContextMenuAction
   labelKey?: string
   labelPrefixKey?: string
   shortcutKey?: string

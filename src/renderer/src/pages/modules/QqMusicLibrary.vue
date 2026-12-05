@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { planSongListMerge } from '@shared/playlistViewMerge'
 import { createSongListItemComparator } from '@shared/songListItemCompare'
-import type { ISongInfo } from 'src/types/globals'
+import type { IMenu, ISongInfo } from 'src/types/globals'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   getQqPlaylistId,
@@ -540,8 +540,12 @@ async function cleanOrphans() {
       ...mids.slice(0, 12).map((mid) => names.get(mid) || mid)
     ]
     if (
-      (await confirm({ title: t('qqMusic.cleanOrphans'), content, confirmText: t('qqMusic.cleanOrphans'), confirmShow: true })) !==
-      'confirm'
+      (await confirm({
+        title: t('qqMusic.cleanOrphans'),
+        content,
+        confirmText: t('qqMusic.cleanOrphans'),
+        confirmShow: true
+      })) !== 'confirm'
     )
       return
     const stillMissing = new Set<string>(await api.invoke('qqmusic:orphans'))
@@ -561,7 +565,8 @@ async function signOut() {
   if (
     (await confirm({
       title: t('qqMusic.logout'),
-      content: [t('netease.logoutConfirm')], confirmText: t('qqMusic.logout'),
+      content: [t('netease.logoutConfirm')],
+      confirmText: t('qqMusic.logout'),
       confirmShow: true
     })) !== 'confirm'
   )
@@ -735,8 +740,8 @@ async function treeMenu(event: MouseEvent, id: string) {
     menuArr: [
       [{ menuName: 'playlist.showInLeftPane' }, { menuName: 'playlist.showInRightPane' }],
       playlistImportMenuItems,
-      ...(edit ? [[{ menuName: edit }]] : []),
-      ...(showClean ? [[{ menuName: 'qqMusic.cleanOrphans' }]] : []),
+      ...(edit ? [[{ menuName: edit }] satisfies IMenu[]] : []),
+      ...(showClean ? [[{ menuName: 'qqMusic.cleanOrphans' as const }]] : []),
       [{ menuName: 'qqMusic.sync' }]
     ]
   })

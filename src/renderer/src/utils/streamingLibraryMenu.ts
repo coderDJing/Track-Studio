@@ -1,7 +1,8 @@
 import rightClickMenu from '@renderer/components/rightClickMenu'
+import type { IMenu } from 'src/types/globals'
 import type { LibraryTransferTarget } from './libraryTransfer'
 
-const playlistImportTargets = new Map<string, LibraryTransferTarget>([
+const playlistImportTargets = new Map<IMenu['menuName'], LibraryTransferTarget>([
   ['netease.importToFilter', 'FilterLibrary'],
   ['netease.importToCurated', 'CuratedLibrary'],
   ['netease.importToSet', 'SetLibrary'],
@@ -10,15 +11,16 @@ const playlistImportTargets = new Map<string, LibraryTransferTarget>([
 export const playlistImportMenuItems = Array.from(playlistImportTargets.keys(), (menuName) => ({
   menuName
 }))
-export const playlistImportTarget = (menuName: string) => playlistImportTargets.get(menuName)
+export const playlistImportTarget = (menuName: IMenu['menuName']) =>
+  playlistImportTargets.get(menuName)
 
 type StreamingLibraryMenuAction = 'downloaded' | 'sync' | 'login' | 'logout' | 'hide'
 
 export async function openStreamingLibraryMenu(
   clickEvent: MouseEvent,
-  options: { loggedIn: boolean; loginLabel: string; includeHideIcon?: boolean }
+  options: { loggedIn: boolean; loginLabel: IMenu['menuName']; includeHideIcon?: boolean }
 ): Promise<StreamingLibraryMenuAction | null> {
-  const groups: { menuName: string; action: StreamingLibraryMenuAction }[][] = [
+  const groups: (IMenu & { action: StreamingLibraryMenuAction })[][] = [
     [{ menuName: 'netease.viewDownloaded', action: 'downloaded' }],
     options.loggedIn
       ? [

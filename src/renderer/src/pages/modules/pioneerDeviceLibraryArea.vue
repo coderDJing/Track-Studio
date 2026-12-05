@@ -40,7 +40,7 @@ import {
   normalizeKeyword,
   sanitizeNodeName
 } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
-import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
+import type { IMenu, IPioneerPlaylistTreeNode } from '../../../../types/globals'
 import type { RekordboxSourceLibraryType } from '@shared/rekordboxSources'
 import type {
   RekordboxDesktopCreateEmptyPlaylistResponse,
@@ -623,7 +623,7 @@ const contextmenuEvent = async (event: MouseEvent) => {
     menuArr: [
       [
         { menuName: 'library.createPlaylist' },
-        ...(usesNestedPlaylists.value ? [] : [{ menuName: 'library.createFolder' }])
+        ...(usesNestedPlaylists.value ? [] : [{ menuName: 'library.createFolder' as const }])
       ]
     ],
     clickEvent: event
@@ -746,13 +746,13 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
   if (isExternalSource.value && !node.externalId) return
   const editable = isEditableSource.value && !node.readOnly && !node.isSmartPlaylist
   const usbDelete = usbPlaylistDelete.createRequest(node)
-  const menuArr = [
+  const menuArr: IMenu[][] = [
     ...(editable && (node.isFolder || node.acceptsChildPlaylists)
       ? [
           [
-            { menuName: 'library.createPlaylist' },
+            { menuName: 'library.createPlaylist' as const },
             ...(node.isFolder && !usesNestedPlaylists.value
-              ? [{ menuName: 'library.createFolder' }]
+              ? [{ menuName: 'library.createFolder' as const }]
               : [])
           ]
         ]
@@ -763,19 +763,19 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
     ...(node.isFolder
       ? []
       : [
-          [{ menuName: 'playlist.calculateSetDuration' }],
-          [{ menuName: 'library.addToMixtapeByCopy' }]
+          [{ menuName: 'playlist.calculateSetDuration' as const }],
+          [{ menuName: 'library.addToMixtapeByCopy' as const }]
         ]),
     ...(editable
       ? [
           [
             { menuName: renameMenuKey },
             { menuName: node.isFolder ? deleteFolderMenuKey : deletePlaylistMenuKey }
-          ]
+          ] satisfies IMenu[]
         ]
       : []),
-    ...(editable && !node.isFolder ? [[{ menuName: 'pioneer.cleanMissingFiles' }]] : []),
-    ...(usbDelete ? [[{ menuName: 'common.delete' }]] : [])
+    ...(editable && !node.isFolder ? [[{ menuName: 'pioneer.cleanMissingFiles' as const }]] : []),
+    ...(usbDelete ? [[{ menuName: 'common.delete' as const }]] : [])
   ]
   const result = await showNodeContextMenu(node.id, { menuArr, clickEvent: event })
   if (result === 'cancel') return

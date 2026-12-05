@@ -37,7 +37,7 @@ import type {
   ExternalLibraryMutationResponse,
   ExternalLibraryPlaylistWriteTarget
 } from '@shared/externalLibrary'
-import type { IPioneerPlaylistTreeNode } from '../../../types/globals'
+import type { IMenu, IPioneerPlaylistTreeNode } from '../../../types/globals'
 import { t, externalLibraryTextKey } from '@renderer/utils/translate'
 import './rekordboxDesktopTargetDialog.scss'
 
@@ -360,7 +360,7 @@ const openRootContextMenu = async (event: MouseEvent) => {
         ...(props.kind === 'engineDj' ||
         (props.kind === 'serato' && isSeratoV4SourcePath(props.sourcePath))
           ? []
-          : [{ menuName: 'library.createFolder' }])
+          : [{ menuName: 'library.createFolder' as const }])
       ]
     ],
     clickEvent: event
@@ -380,19 +380,19 @@ const openNodeContextMenu = async (event: MouseEvent, node: IPioneerPlaylistTree
     !node.externalId
   )
     return
-  const menuArr = node.isFolder
+  const menuArr: IMenu[][] = node.isFolder
     ? [
         [
           { menuName: 'library.createPlaylist' },
           ...(props.kind === 'engineDj' ||
           (props.kind === 'serato' && isSeratoV4SourcePath(props.sourcePath))
             ? []
-            : [{ menuName: 'library.createFolder' }])
+            : [{ menuName: 'library.createFolder' as const }])
         ],
         [{ menuName: 'common.rename' }, { menuName: 'rekordboxDesktop.deleteFolderAction' }]
       ]
     : [
-        ...(node.acceptsChildPlaylists ? [[{ menuName: 'library.createPlaylist' }]] : []),
+        ...(node.acceptsChildPlaylists ? [[{ menuName: 'library.createPlaylist' as const }]] : []),
         [{ menuName: 'common.rename' }, { menuName: 'playlist.deletePlaylist' }]
       ]
   const result = await rightClickMenu({ menuArr, clickEvent: event })

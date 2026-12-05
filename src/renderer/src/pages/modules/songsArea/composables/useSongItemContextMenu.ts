@@ -4,7 +4,11 @@ import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
 
 import { Ref, ref } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
-import { ISongInfo, type IMetadataAutoFillSummary } from '../../../../../../types/globals'
+import {
+  ISongInfo,
+  type IMenu,
+  type IMetadataAutoFillSummary
+} from '../../../../../../types/globals'
 import type { RelatedTrackVersion } from '@shared/trackVersions'
 import { t } from '@renderer/utils/translate'
 import rightClickMenu from '@renderer/components/rightClickMenu' // Assuming it's a default export or easily callable
@@ -272,7 +276,7 @@ export function useSongItemContextMenu(
         .map((group) =>
           group
             .filter((item) => item.menuName !== 'bpmFix.menu')
-            .flatMap((item) => {
+            .flatMap<IMenu>((item) => {
               if (item.menuName === 'tracks.deleteTracks')
                 return [{ ...item, menuName: 'tracks.removeFromAudition' }]
               if (item.menuName === 'tracks.deleteAllAbove')

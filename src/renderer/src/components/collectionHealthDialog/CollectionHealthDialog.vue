@@ -307,7 +307,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               <span class="toolbar-label">{{ t('collectionHealth.lowBitrate.threshold') }}</span>
               <BaseSelect
                 v-model="threshold"
-                :width="116"
+                width="max-content"
                 :options="thresholdOptions"
                 :aria-label="t('collectionHealth.lowBitrate.threshold')"
               />

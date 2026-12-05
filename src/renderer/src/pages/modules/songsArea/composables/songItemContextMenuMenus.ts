@@ -76,7 +76,7 @@ export const createSetMenuArr = (songListUUID: string): IMenu[][] =>
     .map((group) =>
       group
         .filter((item) => item.menuName !== 'tracks.deleteAllAbove')
-        .map((item) =>
+        .map<IMenu>((item) =>
           item.menuName === 'tracks.deleteTracks'
             ? { ...item, menuName: 'library.removeFromSet' }
             : item
@@ -173,16 +173,16 @@ export const createStreamingTrackMenuArr = (options: {
   ],
   ...(options.downloadAction ? [[{ menuName: options.downloadAction }]] : []),
   ...(options.removeLocal
-    ? [[{ menuName: 'netease.removeLocalFile', shortcutKey: options.removeLocalShortcut }]]
+    ? [[{ menuName: 'netease.removeLocalFile' as const, shortcutKey: options.removeLocalShortcut }]]
     : []),
   ...(options.removeFromPlaylist
-    ? [[{ menuName: 'netease.removeFromPlaylist', shortcutKey: 'Delete' }]]
+    ? [[{ menuName: 'netease.removeFromPlaylist' as const, shortcutKey: 'Delete' }]]
     : []),
-  ...(options.reveal ? [[{ menuName: 'tracks.showInFileExplorer' }]] : []),
+  ...(options.reveal ? [[{ menuName: 'tracks.showInFileExplorer' as const }]] : []),
   createMusicSearchMenuItems(),
   [{ menuName: 'similarTracks.menu' }],
   [{ menuName: 'tracks.convertFormat' }],
-  ...(options.removeLocal ? [[{ menuName: 'tracks.clearTrackCache' }]] : []),
+  ...(options.removeLocal ? [[{ menuName: 'tracks.clearTrackCache' as const }]] : []),
   [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
 ]
 
@@ -213,7 +213,7 @@ export const createNeteaseSetStreamMenuArr = (): IMenu[][] => [
  * 搬走（紧接着「已下载」列表就多一条指不到文件的幽灵行），而草案 9.6 的约定是
  * 网易云来源只复制、不移动。
  */
-const COPY_ONLY_MENU_REWRITE: Record<string, string> = {
+const COPY_ONLY_MENU_REWRITE: Partial<Record<IMenu['menuName'], IMenu['menuName']>> = {
   'library.moveToFilter': 'library.copyToFilter',
   'library.moveToCurated': 'library.copyToCurated'
 }
@@ -234,7 +234,7 @@ export const createNeteaseDownloadedMenuArr = (songListUUID: string): IMenu[][] 
     .map((group) =>
       group
         .filter((item) => !NETEASE_HIDDEN_MENU_NAMES.has(item.menuName))
-        .map((item) => {
+        .map<IMenu>((item) => {
           if (item.menuName === 'tracks.deleteTracks') {
             return { ...item, menuName: 'netease.removeLocalFile' }
           }

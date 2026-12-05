@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { menuIconPath } from './contextMenuIcons'
+import { menuIconPath, type ContextMenuAction } from './contextMenuIcons'
 
-defineProps<{ action: string }>()
+defineProps<{ action: ContextMenuAction }>()
 </script>
 
 <template>

@@ -1,4 +1,4 @@
-import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
+import type { IMenu, IPioneerPlaylistTreeNode } from '../../../../types/globals'
 import confirm from '@renderer/components/confirmDialog'
 import openRekordboxDesktopCreateNodeDialog from '@renderer/components/rekordboxDesktopCreateNodeDialog'
 import rightClickMenu from '@renderer/components/rightClickMenu'
@@ -240,7 +240,9 @@ export function useRekordboxDesktopActions(
 
   const contextmenuEvent = async (event: MouseEvent, parentId = 0, defaultPlaylistName = '') => {
     if (dialogWriting.value) return
-    const menuArr = [[{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }]]
+    const menuArr: IMenu[][] = [
+      [{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }]
+    ]
     const result = await rightClickMenu({ menuArr, clickEvent: event })
     if (result === 'cancel') return
     if (result.menuName === 'library.createPlaylist') {
@@ -259,7 +261,7 @@ export function useRekordboxDesktopActions(
     if (dialogWriting.value || node.isSmartPlaylist) return
 
     if (node.isFolder) {
-      const menuArr = [
+      const menuArr: IMenu[][] = [
         [{ menuName: 'library.createPlaylist' }, { menuName: 'library.createFolder' }],
         [{ menuName: renameMenuKey }, { menuName: deleteFolderMenuKey }]
       ]
@@ -283,7 +285,7 @@ export function useRekordboxDesktopActions(
       return
     }
 
-    const menuArr = [
+    const menuArr: IMenu[][] = [
       [{ menuName: 'playlist.calculateSetDuration' }],
       [{ menuName: renameMenuKey }, { menuName: deletePlaylistMenuKey }]
     ]
