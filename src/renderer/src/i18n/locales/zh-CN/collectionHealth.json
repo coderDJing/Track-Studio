@@ -168,7 +168,7 @@
       "use": "采用",
       "free": "保留两个点，将 {source} 的点放到空槽 {slot}",
       "hold": "返回列表",
-      "review": "合并这组…",
+      "review": "合并这组",
       "difference": "副本有 {count} 个不同的 Cue，查看差异",
       "unknown": "Cue 待读取",
       "counts": "Hot Cue {hot} · Memory Cue {memory}",

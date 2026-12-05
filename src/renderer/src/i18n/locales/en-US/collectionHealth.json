@@ -168,7 +168,7 @@
       "use": "Use",
       "free": "Keep both; put the cue from {source} in slot {slot}",
       "hold": "Back to list",
-      "review": "Merge group…",
+      "review": "Merge group",
       "difference": "{count} different cues on copies · Review",
       "unknown": "Cue data unavailable",
       "counts": "Hot cues {hot} · Memory cues {memory}",
