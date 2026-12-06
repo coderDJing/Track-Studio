@@ -12,7 +12,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 it('remembers full export format, zero tail and cue choice across MP3 and separate clip exports', () => {
   expect(readExportPreferences(false, 'wav')).toEqual({
-    format: 'wav',
+    format: 'wav24',
     limiter: false,
     cueSheet: false,
     tailSec: undefined
@@ -59,7 +59,7 @@ it('ignores damaged or unsupported stored settings', () => {
     '{',
     JSON.stringify({ tailSec: 15, format: 'mp4', limiter: 'false' })
   ]) {
-    values.set('frkb_mixtape_export_v1_mix', payload)
+    values.set('frkb_mixtape_studio_export_v1_mix', payload)
     expect(readExportPreferences(false, 'mp3')).toEqual({
       format: 'mp3',
       cueSheet: false,

@@ -1,33 +1,21 @@
 import { useMixtapeTrackPitch } from './useMixtapeTrackPitch'
+import { useMixtapeStudioSourceMenu } from './useMixtapeStudioSourceMenu'
 import { planStemRangeEdit, type StemRangeAction } from '@shared/mixtapeVocalOnly'
 import { useTransitionReviews } from './useTransitionReviews'
-import { useHarmonicTimelineOrder } from './useHarmonicTimelineOrder'
 import { useMixtapeTransitionDirectory } from './useMixtapeTransitionDirectory'
-import { fitNewMashupOnOpen } from './timelineRangeZoom'
-import { createTrackMashupEntry } from './trackMashupEntry'
+import { fitArrangementOnOpen } from './timelineRangeZoom'
 import { createTimelineEditCommands } from './timelineEditCommands'
-import { useLibraryBackings } from './useLibraryBackings'
-import { useVocalPlacements } from './useVocalPlacements'
-import { useTransitionRhythm } from './useTransitionRhythm'
 import { useTransitionResize } from './useTransitionResize'
 import { useTransitionMove } from './useTransitionMove'
-import { useDropAlignment } from './useDropAlignment'
 import { useTransitionAudition } from './useTransitionAudition'
-import { useTransitionFadeMenu } from './useTransitionFadeMenu'
-import { applyAuditionTempoGlide } from './transitionTempoGlide'
-import type {
-  TransitionPreset,
-  TransitionPair,
-  HandoffLane,
-  HandoffStyle
-} from './transitionPresets'
+import type { TransitionPair } from './transitionPresets'
 import { TIMELINE_SIDE_PADDING_PX } from './constants'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import { resolveSampleLanePlacements } from './mixtapeSamplePlacement'
 import { sampleClipLength, sampleSourceDuration } from './timelineSampleClips'
 import { sampleSourceStarts } from './mixtapeSampleLinks'
-import { snapToMixtapeMasterBeat, transitionBeatClock } from './timelineBeatNavigation'
-import { computed, nextTick, ref, watch, type CSSProperties, type Ref } from 'vue'
+import { snapToMixtapeMasterBeat } from './timelineBeatNavigation'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import ascendingOrderAsset from '@renderer/assets/ascending-order.svg?asset'
 import descendingOrderAsset from '@renderer/assets/descending-order.svg?asset'
 import { useWaveformPreviewPlayer } from '@renderer/pages/modules/songsArea/composables/useWaveformPreviewPlayer'
@@ -76,7 +64,7 @@ export const useMixtapePageUi = ({
   masterTempoLaneExpanded,
   showToast
 }: UseMixtapePageUiOptions) => {
-  fitNewMashupOnOpen(mixtape)
+  fitArrangementOnOpen(mixtape, true)
   const projectGainBusy = ref(false)
   const mixtapeWindowVolume = ref(readWindowVolume(MIXTAPE_WINDOW_VOLUME_STORAGE_KEY))
   mixtape.setTransportMasterVolume(mixtapeWindowVolume.value)
@@ -115,40 +103,19 @@ export const useMixtapePageUi = ({
       disabled: !canOutputFromTitle.value || projectGainBusy.value
     },
     {
-      name: 'playlist.setAutoOrder',
-      subMenu: [],
-      directAction: 'playlist.setAutoOrder',
-      disabled: !harmonicOrder.canOpen.value
-    },
-    {
-      name: 'mixtape.directory.title',
-      subMenu: [],
-      directAction: 'mixtape.directory.title'
-    },
-    {
       name: 'mixtape.menuChapters',
       subMenu: [],
       directAction: 'mixtape.menuChapters'
-    },
-    {
-      name: 'mixtape.cueOverlapTitle',
-      subMenu: [],
-      directAction: 'mixtape.cueOverlapTitle',
-      disabled: !cueOverlap.canOpen.value
     }
   ])
 
   const handleTitleMenuOpen = (key: string) => {
-    if (key === 'playlist.setAutoOrder' || key === 'mixtape.harmonicOrder.edit')
-      return directory.openOrder(key === 'mixtape.harmonicOrder.edit')
-    if (key === 'mixtape.directory.title') return directory.showDirectory()
     if (key === 'mixtape.menuChapters') {
       mixtape.handleTitleOpenDialog(key)
       return
     }
     if (projectGainBusy.value) return
     if (key === 'mixtape.cueOverlapTitle') {
-      directory.closePanels()
       void cueOverlap.open()
       return
     }
@@ -182,8 +149,7 @@ export const useMixtapePageUi = ({
     showEnvelopeCurve,
     showTrackEnvelopeEditor
   } = useMixtapeMixParamUi({
-    mixtapeMixMode: mixtape.mixtapeMixMode,
-    t: mixtape.t
+    mixtapeMixMode: mixtape.mixtapeMixMode
   })
 
   const {
@@ -345,28 +311,6 @@ export const useMixtapePageUi = ({
     handleAutoGainSelectQuietestReference: mixtape.handleAutoGainSelectQuietestReference
   })
 
-  const resolveStemMuteOverlayRows = (item: TimelineTrackLayout) => {
-    if (!isStemParamMode.value) return []
-    const rows = resolveTrackStemPreviewRows(item)
-    const rowCount = rows.length
-    if (!rowCount) return []
-    const safeLaneHeight = Math.max(1, Math.round(Number(mixtape.laneHeight.value) || 0))
-    return rows.map((row, rowIndex) => {
-      const start = Math.floor((safeLaneHeight * rowIndex) / rowCount)
-      const end = Math.floor((safeLaneHeight * (rowIndex + 1)) / rowCount)
-      const rowHeight = Math.max(1, end - start)
-      return {
-        key: row.key,
-        segments: row.muteSegments,
-        isActive: row.key === selectedMixParam.value,
-        style: {
-          top: `${(start / safeLaneHeight) * 100}%`,
-          height: `${(rowHeight / safeLaneHeight) * 100}%`
-        } satisfies CSSProperties
-      }
-    })
-  }
-
   const envelopeEditor = createMixtapeGainEnvelopeEditor({
     tracks: mixtape.tracks,
     renderZoomLevel: mixtape.renderZoomLevel,
@@ -430,7 +374,6 @@ export const useMixtapePageUi = ({
   )
   const canSelectSample = (item: TimelineTrackLayout) =>
     selectedMixParam.value === 'sample' && durationOf(item) > 0
-  const libraryFinder = useLibraryBackings(mixtape, envelopeEditor.pushExternalUndoStep, showToast)
   const sampleSelectionProps = (item: TimelineTrackLayout) => ({
     item,
     duration: durationOf(item),
@@ -439,11 +382,6 @@ export const useMixtapePageUi = ({
     resolveBeats: envelopeEditor.trackBeatTimes,
     onSelect: () => {
       sampleSourceId.value = item.track.id
-    },
-    onLibrary: (start: number, end: number, role: 'vocal' | 'instrumental') => {
-      audition.close()
-      vocalFinder.close()
-      void libraryFinder.open(item, start, end, role)
     },
     onStemRange: (action: StemRangeAction, startSec: number, endSec: number) => {
       void envelopeEditor.setStemRanges(
@@ -472,7 +410,6 @@ export const useMixtapePageUi = ({
   const sampleClipProps = computed(() => ({
     sourceStarts: sourceStarts.value,
     clips: mixtape.sampleClips.clips.value,
-    laneHeight: mixtape.laneHeight.value,
     laneCount: mixtape.laneIndices.value.length,
     displayLanes: sampleDisplayLaneById.value,
     tracks: mixtape.tracks.value,
@@ -495,31 +432,45 @@ export const useMixtapePageUi = ({
       ? findStemHandoffs(activeStem.value, mixtape.laneTracks.value.flat(), durationOf)
       : []
   })
-  const { menuLocation, menuOverlap, overlapPreview, setMenuLocation } =
-    useMixtapeTrackMenuLocation(mixtape, durationOf)
-  const levelCheck = useTransitionLevelCheck(mixtape)
-  const trackPitch = useMixtapeTrackPitch(
+  const {
+    menuLocation,
+    menuOverlap,
+    overlapPreview,
+    openTrackMenu: showTrackMenu
+  } = useMixtapeTrackMenuLocation(mixtape, durationOf)
+  const sourceMenu = useMixtapeStudioSourceMenu(
     mixtape,
     () => menuLocation.value?.trackId,
-    envelopeEditor,
-    showToast
+    showToast,
+    envelopeEditor.flushPendingMixEnvelopePersist
   )
-  const harmonicOrder = useHarmonicTimelineOrder(
+  const levelCheck = useTransitionLevelCheck(mixtape)
+  const trackPitchTarget = shallowRef<{ id: string; anchor: HTMLElement }>()
+  const trackPitch = useMixtapeTrackPitch(
     mixtape,
+    () => trackPitchTarget.value?.id,
     envelopeEditor,
-    projectGainBusy,
     showToast
   )
+  function closeTrackPitch() {
+    trackPitchTarget.value = undefined
+  }
+  function toggleTrackPitch(id: string, event: MouseEvent) {
+    if (!(event.currentTarget instanceof HTMLElement) || mixtape.outputRunning.value) return
+    if (trackPitchTarget.value?.id === id) {
+      closeTrackPitch()
+      return
+    }
+    mixtape.closeTrackContextMenu()
+    trackPitchTarget.value = { id, anchor: event.currentTarget }
+  }
+  watch(mixtape.mixtapePlaylistId, closeTrackPitch)
+  watch(trackPitch.track, (track) => {
+    if (!track) closeTrackPitch()
+  })
   const audition = useTransitionAudition(mixtape, showToast, envelopeEditor.trackBeatTimes)
   const reviews = useTransitionReviews(mixtape, envelopeEditor.pushExternalUndoStep, showToast)
-  const directory = useMixtapeTransitionDirectory(mixtape, audition, harmonicOrder, reviews)
-  const dropAlignment = useDropAlignment(
-    mixtape,
-    audition,
-    envelopeEditor.pushExternalUndoStep,
-    showToast
-  )
-  const rhythm = useTransitionRhythm(mixtape, audition, envelopeEditor, projectGainBusy, showToast)
+  const directory = useMixtapeTransitionDirectory(mixtape, audition, reviews)
   const transitionResize = useTransitionResize(
     mixtape,
     audition,
@@ -534,122 +485,25 @@ export const useMixtapePageUi = ({
     projectGainBusy,
     showToast
   )
-  const vocalFinder = useVocalPlacements(mixtape, envelopeEditor.trackBeatTimes, saveSampleClip)
-  const vocalMenuAction = computed(() =>
-    isStemMixMode.value && menuOverlap.value?.items.length === 2 ? tryVocals : undefined
-  )
-  function tryVocals() {
-    const pair = menuOverlap.value
-    const location = menuLocation.value
-    mixtape.closeTrackContextMenu()
-    if (!pair || !location || pair.items.length !== 2 || !isStemMixMode.value) return
-    audition.close()
-    libraryFinder.close()
-    void vocalFinder.open(pair, location.time)
-  }
-  watch(
-    audition.session,
-    (value) => {
-      if (value && vocalFinder.names.value) vocalFinder.close()
-    },
-    { flush: 'sync' }
-  )
-  const mashupEntry = createTrackMashupEntry(
-    mixtape,
-    libraryFinder,
-    audition,
-    vocalFinder.close,
-    envelopeEditor.trackBeatTimes,
-    showToast
-  )
   const timelineCommands = createTimelineEditCommands(
     mixtape,
     audition,
     saveSampleClip,
-    () => sampleClipsBusy.value,
-    () => mashupEntry.openTrack()
+    () => sampleClipsBusy.value
   )
-  function auditionTransition() {
-    const overlap = menuOverlap.value
-    const location = menuLocation.value
-    mixtape.closeTrackContextMenu()
-    libraryFinder.close()
-    if (overlap && location) audition.open(overlap, location.time)
-  }
-  const { menuFades, menuFadesDisabled, runMenuFade } = useTransitionFadeMenu({
-    mix: mixtape,
-    editor: envelopeEditor,
-    location: { menuLocation, menuOverlap },
-    resolveTarget: audition.resolveTarget,
-    stem: isStemMixMode,
-    busy: projectGainBusy,
-    selectParam: (param) => (selectedMixParam.value = param),
-    applyFade: (fade, pair) => {
-      if (fade === 'crossfade' || isBlendParam(fade)) applyTrackPreset(fade, pair)
-      else applyLaneStyle(fade, 'crossfade', pair)
-    }
-  })
-  function applyAuditionLane(lane: HandoffLane, style: HandoffStyle) {
-    const pair = audition.session.value?.pair
-    if (pair && audition.ready.value && !projectGainBusy.value) applyLaneStyle(lane, style, pair)
-  }
-  function applyLaneStyle(lane: HandoffLane, style: HandoffStyle, pair: TransitionPair) {
-    selectedMixParam.value = lane
-    const layout = mixtape.laneTracks.value.flat()
-    const outgoing = layout.find((item) => item.track.id === pair.outgoing)
-    if (!outgoing) return
-    const clock = transitionBeatClock(
-      outgoing,
-      pair.pivot,
-      mixtape.resolveTrackSourceDurationSeconds
-    )
-    const fadeStart = Math.max(pair.start, clock(-4))
-    const fadeEnd = Math.min(pair.end, clock(4))
-    void envelopeEditor.applyLaneStyle(lane, style, { ...pair, fadeStart, fadeEnd }, layout)
-  }
-  async function glideAudition() {
-    const pair = audition.session.value?.pair
-    if (!pair || !audition.ready.value || projectGainBusy.value) return
-    projectGainBusy.value = true
-    try {
-      await applyAuditionTempoGlide(mixtape, pair, envelopeEditor.pushExternalUndoStep)
-    } catch {
-      showToast(mixtape.t('mixtape.tempoGlideFailed'))
-    } finally {
-      projectGainBusy.value = false
-    }
-  }
-  function applyAuditionPreset(preset: TransitionPreset) {
-    void nextTick(() => mixtape.timelineRootRef.value?.focus({ preventScroll: true }))
-    const pair = audition.session.value?.pair
-    if (!pair || !audition.ready.value || projectGainBusy.value) return
-    const layout = mixtape.laneTracks.value.flat()
-    if (preset === 'vocal' || preset === 'bass' || preset === 'drums' || preset === 'inst') {
-      const outgoing = layout.find((item) => item.track.id === pair.outgoing)
-      const incoming = layout.find((item) => item.track.id === pair.incoming)
-      if (!isStemMixMode.value || !outgoing || !incoming) return
-      selectedMixParam.value = preset
-      void envelopeEditor.createStemHandoff(
-        preset,
-        {
-          ...pair,
-          outgoing,
-          incoming,
-          beat: pair.pivot
-        },
-        true
-      )
-    } else {
-      applyTrackPreset(preset, pair)
-    }
-  }
   function applyTrackPreset(
     preset: Parameters<typeof envelopeEditor.applyTransitionPreset>[0],
-    pair: TransitionPair
+    pair: TransitionPair,
+    transitionPresetKey?: string
   ) {
     if (isBlendParam(preset) && isStemMixMode.value) return
     selectedMixParam.value = isBlendParam(preset) ? preset : 'volume'
-    void envelopeEditor.applyTransitionPreset(preset, pair, mixtape.laneTracks.value.flat())
+    void envelopeEditor.applyTransitionPreset(
+      preset,
+      pair,
+      mixtape.laneTracks.value.flat(),
+      transitionPresetKey
+    )
   }
   const vocalOnlyAction = computed(() => {
     if (!overlapPreview.value || !isStemMixMode.value || projectGainBusy.value) return null
@@ -697,21 +551,17 @@ export const useMixtapePageUi = ({
       : []
   )
   const openTrackMenu = (item: TimelineTrackLayout, event: MouseEvent) => {
-    setMenuLocation(item, event)
-    mixtape.handleTrackContextMenu(
+    closeTrackPitch()
+    showTrackMenu(
       item,
       event,
-      swapStems.value.length +
-        4 +
-        Number(!!vocalMenuAction.value) +
-        3 * Number(!!menuOverlap.value) +
-        Number(!!vocalOnlyAction.value) +
-        menuFades.value.length
+      () =>
+        swapStems.value.length +
+        3 +
+        Number(sourceMenu.visible.value) +
+        4 * Number(!!menuOverlap.value) +
+        Number(!!vocalOnlyAction.value)
     )
-  }
-  const jumpFromTrackMenu = (direction: 'previous' | 'next') => {
-    mixtape.closeTrackContextMenu()
-    mixtape.transitionNavigation.jump(direction)
   }
   const applyStemSwap = (stem: MixtapeWaveformStemId) => {
     const target = stemSwapTarget.value
@@ -847,114 +697,14 @@ export const useMixtapePageUi = ({
     mixtape.tracks.value = nextTracks
   }
 
-  const shouldTraceOverviewPreview = false
-  let overviewPreviewTraceToken = 0
-  let lastOverviewPreviewTraceSignature = ''
-
-  const stringifyOverviewTraceStyle = (style: CSSProperties) => ({
-    left: String(style.left || ''),
-    width: String(style.width || '')
-  })
-
-  const overviewPreviewTraceSignature = computed(() => {
-    const laneSignatures = mixtape.laneIndices.value
-      .map((laneIndex) => {
-        const items = mixtape.laneTracks.value[laneIndex] || []
-        return `${laneIndex}:${items
-          .map((item) => {
-            const overviewStyle = stringifyOverviewTraceStyle(
-              mixtape.resolveOverviewTrackStyle(item)
-            )
-            return [
-              item.track.id,
-              Number(item.startSec).toFixed(3),
-              Math.round(item.startX),
-              Math.round(item.width),
-              overviewStyle.left,
-              overviewStyle.width
-            ].join('@')
-          })
-          .join(',')}`
-      })
-      .join('|')
-    return [
-      mixtape.tracks.value.length,
-      Math.round(Number(mixtape.timelineContentWidth.value) || 0),
-      Math.round(Number(mixtape.timelineViewportWidth.value) || 0),
-      laneSignatures
-    ].join('||')
-  })
-
-  const emitOverviewPreviewTrace = async (reason: string) => {
-    if (!shouldTraceOverviewPreview) return
-    const signature = `${reason}::${overviewPreviewTraceSignature.value}`
-    if (!signature || signature === lastOverviewPreviewTraceSignature) return
-    lastOverviewPreviewTraceSignature = signature
-    const token = ++overviewPreviewTraceToken
-    await nextTick()
-    requestAnimationFrame(() => {
-      if (token !== overviewPreviewTraceToken) return
-      const laneItems = mixtape.laneIndices.value.map((laneIndex) => {
-        const items = mixtape.laneTracks.value[laneIndex] || []
-        return {
-          laneIndex,
-          count: items.length,
-          items: items.map((item) => {
-            const overviewStyle = stringifyOverviewTraceStyle(
-              mixtape.resolveOverviewTrackStyle(item)
-            )
-            const previewStyle = stringifyOverviewTraceStyle(mixtape.resolveTrackBlockStyle(item))
-            const previewLines = resolveTrackEnvelopePreviewLines(item)
-            const overviewLoopBlocks = resolveOverviewTrackLoopBlocks(item)
-            return {
-              trackId: item.track.id,
-              title: mixtape.resolveTrackTitle(item.track),
-              startSec: Number(item.startSec.toFixed(4)),
-              startX: Math.round(item.startX),
-              widthPx: Math.round(item.width),
-              previewLineCount: previewLines.length,
-              previewLineKeys: previewLines.map((line) => line.key),
-              overviewLoopBlockCount: overviewLoopBlocks.length,
-              overviewStyle,
-              previewStyle
-            }
-          })
-        }
-      })
-      const overviewLaneEls = Array.from(
-        mixtape.overviewRef.value?.querySelectorAll('.overview-lane') || []
-      ) as HTMLElement[]
-      const previewLaneEls = Array.from(
-        mixtape.envelopePreviewRef.value?.querySelectorAll('.timeline-envelope-preview__lane') || []
-      ) as HTMLElement[]
-      const overviewTrackEls = Array.from(
-        mixtape.overviewRef.value?.querySelectorAll('.overview-track') || []
-      ) as HTMLElement[]
-      const previewTrackEls = Array.from(
-        mixtape.envelopePreviewRef.value?.querySelectorAll('.timeline-envelope-preview__track') ||
-          []
-      ) as HTMLElement[]
-      void reason
-      void laneItems
-      void overviewLaneEls
-      void previewLaneEls
-      void overviewTrackEls
-      void previewTrackEls
-    })
-  }
-
-  watch(
-    overviewPreviewTraceSignature,
-    () => {
-      void emitOverviewPreviewTrace('layout-change')
-    },
-    { immediate: true }
-  )
-
   return {
+    canOutputFromTitle,
+    sourceMenu,
     trackPitch,
+    trackPitchTarget,
+    toggleTrackPitch,
+    closeTrackPitch,
     reviews,
-    harmonicOrder,
     positionLocks,
     savingPositionLock,
     togglePositionLock,
@@ -964,39 +714,15 @@ export const useMixtapePageUi = ({
     ...directory,
     timelineCommands,
     audition,
-    auditionTools: computed(() => ({
-      mix: mixtape,
-      reviews,
-      returnToOrder: () => directory.openOrder(true),
-      nextReview: directory.nextReview,
-      playNextReview: directory.playNextReview,
-      editor: envelopeEditor,
-      dropAlignment,
-      transitionResize,
-      rhythm,
-      libraryFinder,
-      vocalFinder,
-      audition,
-      stem: isStemMixMode.value,
-      disabled: projectGainBusy.value,
-      findTransitionBacking: mashupEntry.findTransitionBacking,
-      findTrackMashup: () => mashupEntry.openTrack(menuLocation.value),
-      applyAuditionLane,
-      glideAudition,
-      applyAuditionPreset
-    })),
-    vocalMenuAction,
     transitionMove,
-    auditionTransition,
-    menuFades,
-    menuFadesDisabled,
-    runMenuFade,
+    transitionResize,
+    applyTrackPreset,
+    menuLocation,
     overlapPreview,
     levelCheck,
     checkTransition,
     swapStems,
     openTrackMenu,
-    jumpFromTrackMenu,
     applyStemSwap,
     envelopeEditor,
     envelopeLaneExpanded,
@@ -1068,7 +794,6 @@ export const useMixtapePageUi = ({
     handleAutoGainDialogConfirmClick,
     handleAutoGainSelectLoudestReferenceClick,
     handleAutoGainSelectQuietestReferenceClick,
-    resolveStemMuteOverlayRows,
     resolveVolumeSegmentMasks,
     canUndoMixParam,
     handleUndoMixParam,

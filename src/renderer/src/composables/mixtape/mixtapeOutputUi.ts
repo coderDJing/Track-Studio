@@ -2,6 +2,7 @@ import type { MixtapeSampleClip, SampleKind } from '@shared/mixtapeSampleClips'
 import { buildMixCueSheet } from '@shared/mixtapeCueSheet'
 import { rememberExportPreferences, type MixtapeExportSettings } from './mixtapeExportPreferences'
 import { exportMaster } from './mixtapeExportMaster'
+import { readStudioMaster } from './mixtapeStudioMasterState'
 import { streamCommand, type StreamMix } from './mixtapeStreamRender'
 import { nextTick, shallowRef } from 'vue'
 import type ConfirmDialog from '@renderer/components/confirmDialog'
@@ -14,6 +15,7 @@ type ValueRef<T> = {
 }
 
 type MixtapeOutputUiContext = {
+  playlistId: () => string
   tracks: ValueRef<MixtapeTrack[]>
   chapters: () => import('@shared/mixtapeChapterText').MixtapeChapterTrackInput[]
   hasSamples: () => boolean
@@ -76,8 +78,18 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     sampleOutput.value = { id, filename, clip, selection }
     outputDialogVisible.value = true
   }
+  const warnMissingSource = () => {
+    const missing = tracks.value.find((track) => track.fileMissing)
+    if (!missing) return false
+    void confirmDialog({
+      title: t('common.error'),
+      content: [t('mixtape.studio.sourceExportBlocked', { name: missing.title })],
+      confirmShow: false
+    })
+    return true
+  }
   const openOutputDialog = () => {
-    if (outputRunning.value) return
+    if (outputRunning.value || warnMissingSource()) return
     sampleOutput.value = null
     outputDialogVisible.value = true
   }
@@ -133,6 +145,7 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       })
       return
     }
+    if (!sampleId && warnMissingSource()) return
     const chapters =
       !sampleId && destination.cueSheet && destination.outputFormat === 'wav'
         ? ctx.chapters()
@@ -164,19 +177,23 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       outputFormat: sampleId ? ('wav' as const) : destination.outputFormat,
       outputFilename: normalizedFilename
     }
+    const studioProjectId = !sampleId ? ctx.playlistId() : ''
 
     try {
+      const studioMaster = sampleId ? undefined : await readStudioMaster()
       const result = await exportMaster(
         ctx.stream,
         ctx.seekPeak,
         {
           id: currentOutputRequestId,
+          studioMaster,
           sample: sampleId ? { id: sampleId, clip: selectionClip } : undefined,
           stemProfile: mixtapeStemProfile.value,
           tailSec: sampleId ? undefined : destination.tailSec,
           destination: {
             ...outputRequest,
             bitDepth: destination.bitDepth,
+            ...(studioProjectId && { studioProjectId }),
             ...(chapters && { chapters })
           },
           onProgress: applyOutputProgressPayload,
@@ -194,13 +211,34 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
         percent: 100
       })
       outputRunning.value = false
-      await confirmDialog({
+      const pathText = t('mixtape.outputFinishedHint', { path: String(result.outputPath || '') })
+      const dialogBase = {
         title: t('common.finished'),
-        content: [t('mixtape.outputFinishedHint', { path: String(result?.outputPath || '') })],
-        confirmShow: false,
+        content: [pathText],
         textAlign: 'left',
         innerWidth: 500
-      })
+      }
+      if (studioProjectId) {
+        const choice = await confirmDialog({
+          ...dialogBase,
+          confirmText: t('mixtape.studio.importExport'),
+          cancelText: t('common.close'),
+          confirmOnEnter: false
+        })
+        if (choice === 'confirm') {
+          const choosing = await window.electron.ipcRenderer
+            .invoke('mixtape:studio-choose-export-playlist', outputRequest.requestId)
+            .catch(() => false)
+          if (!choosing)
+            await confirmDialog({
+              ...dialogBase,
+              content: [pathText, t('mixtape.studio.exportImportUnavailable')],
+              confirmShow: false
+            })
+        }
+      } else {
+        await confirmDialog({ ...dialogBase, confirmShow: false })
+      }
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error || t('common.error'))
       const isCancelled = rawMessage === 'mixtape.outputCancelled'

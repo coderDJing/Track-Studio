@@ -78,8 +78,6 @@ import { registerExportHandlers } from './ipc/exportHandlers'
 import { registerKeyAnalysisHandlers } from './ipc/keyAnalysisHandlers'
 import { registerAnalysisRuntimeHandlers } from './ipc/analysisRuntimeHandlers'
 import { registerDemucsModelHandlers } from './ipc/demucsModelHandlers'
-import { registerMixtapeDjStudioHandlers } from './ipc/mixtapeDjStudioHandlers'
-import { registerMixtapeVirtualDjHandler } from './ipc/mixtapeVirtualDjHandler'
 import { registerMixtapeHandlers } from './ipc/mixtapeHandlers'
 import { registerLibraryStemHandlers } from './ipc/libraryStemHandlers'
 import { registerBpmFixHandlers } from './ipc/bpmFixHandlers'
@@ -381,8 +379,6 @@ registerAnalysisRuntimeHandlers()
 registerDemucsModelHandlers()
 registerOptionalComponentHandlers()
 registerMixtapeHandlers()
-registerMixtapeDjStudioHandlers()
-registerMixtapeVirtualDjHandler()
 registerLibraryStemHandlers()
 registerBpmFixHandlers()
 registerMixtapeDragSessionHandlers()

@@ -8,6 +8,7 @@ import { findSongListRootByPath, loadLibraryNodes } from '../libraryTreeDb'
 import type { LibraryNodeRow } from '../libraryTreeDb'
 import {
   getLibraryRootAbs,
+  getMixtapeVaultRootAbs,
   isUnderPath,
   removeLibraryStemAssetFiles
 } from './libraryStemAssetStorage'
@@ -58,8 +59,9 @@ function fixedSongCacheRoots(rootDir: string): string[] {
     path.join(lib, getCoreFsDirName('RecycleBin')),
     path.join(lib, getCoreFsDirName('RecordingLibrary')),
     path.join(lib, getCoreFsDirName('SetLibrary'), SET_CUSTODY_DIR_NAME),
-    path.join(lib, getCoreFsDirName('NeteaseLibrary'))
-  ]
+    path.join(lib, getCoreFsDirName('NeteaseLibrary')),
+    getMixtapeVaultRootAbs(rootDir)
+  ].filter((root): root is string => root !== null)
 }
 
 async function findSongListRoot(startDir: string): Promise<string | null> {

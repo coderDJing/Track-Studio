@@ -1,9 +1,6 @@
 import { hasStemRangeEdits } from '@shared/mixtapeVocalOnly'
 import type { SampleExport } from './mixtapeStreamRender'
-import {
-  resolveMixtapeStemModelByProfile,
-  type MixtapeStemProfile
-} from '@shared/mixtapeStemProfiles'
+import { type MixtapeStemProfile } from '@shared/mixtapeStemProfiles'
 import { trackPumpPoints, type PumpPoint } from './timelineRhythmFx'
 import type { RhythmRange } from '@shared/mixtapeRhythmFx'
 import { prepareAuditionStems } from './timelineStemWindows'
@@ -23,6 +20,12 @@ import type { VocalAnalysis } from '@shared/mixtapeVocalTimbre'
 import { resolveTransportEntryPlaybackRate } from './timelineTransportPlaybackRate'
 import { RendererFilePathMap, RendererFilePathSet } from '@renderer/utils/filePathComparison'
 import type { Ref } from 'vue'
+import { hasStudioStemAutomation } from './mixtapeStudioStem'
+import {
+  planStudioTransitionFx,
+  withStudioFxTail,
+  type StudioFxWindow
+} from './studioTransitionFxPlan'
 import { canPlayHtmlAudio, toPreviewUrl } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import { t } from '@renderer/utils/translate'
 import { createTrackTimeMapFromSnapshotPayload } from '@renderer/composables/mixtape/trackTimeMapFactory'
@@ -31,7 +34,10 @@ import {
   resolveBeatSecByBpm,
   resolveGridAnchorSec
 } from '@renderer/composables/mixtape/beatSyncModel'
-import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM } from '@renderer/composables/mixtape/gainEnvelope'
+import {
+  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
+  MIXTAPE_STEM_SEGMENT_PARAMS
+} from '@renderer/composables/mixtape/gainEnvelope'
 import { resolveMixtapeAudioBeatGridMap } from '@renderer/composables/mixtape/mixtapeAudioGridBasis'
 import {
   buildTrackRuntimeTempoSnapshot,
@@ -54,11 +60,10 @@ import type {
   MixtapeEnvelopeParamId,
   MixtapeGainPoint,
   MixtapeMuteSegment,
+  MixtapeStemStatus,
   SerializedTrackTempoSnapshot,
   MixtapeTrack
 } from '@renderer/composables/mixtape/types'
-
-type MixtapeStemStatusValue = 'idle' | 'pending' | 'running' | 'ready' | 'failed'
 
 type TimelineSequentialLayoutEntry = {
   track: MixtapeTrack
@@ -92,7 +97,7 @@ type TimelineTransportAudioDataCtx = {
   resolveStemIdsForMode: () => TransportStemId[]
   resolveTrackStemFilePath: (track: MixtapeTrack, stemId: TransportStemId) => string
   isStemMixMode: () => boolean
-  normalizeMixtapeStemStatus: (value: unknown) => MixtapeStemStatusValue
+  normalizeMixtapeStemStatus: (value: unknown) => MixtapeStemStatus
   ensureTransportAudioContext: (sampleRate?: number) => AudioContext
   transportPreloading: Ref<boolean>
   transportPreloadDone: Ref<number>
@@ -119,8 +124,10 @@ export type TransportStemAudioRef = {
 type PreloadAudioRef = TransportAudioRef | TransportStemAudioRef
 
 export type TransportEntry = {
+  studioFx?: StudioFxWindow[]
   rangeEq?: boolean
   rangeStems?: boolean
+  studioStem?: boolean
   originalOnly?: boolean
   windowOrigin?: number
   windowSource?: string
@@ -134,6 +141,9 @@ export type TransportEntry = {
   sampleFilter?: MixtapeSampleClip['filterPoints']
   sampleEq?: MixtapeSampleClip['eqPoints']
   sampleVolume?: MixtapeSampleClip['volumePoints']
+  sampleEffects?: MixtapeSampleClip['effects']
+  effectTailSec?: number
+  studioGain?: number
   replacementRanges?: { start: number; end: number }[]
   sampleClip?: true
   sampleFadeDuration?: number
@@ -345,7 +355,8 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     previewSample?: MixtapeSampleClip[],
     windowPreview = false,
     positions?: ReadonlyMap<string, number>,
-    exportProfile?: MixtapeStemProfile
+    exportProfile?: MixtapeStemProfile,
+    trackOverrides?: ReadonlyMap<string, MixtapeTrack>
   ) => {
     const pxPerSec = Math.max(0.0001, ctx.resolveRenderPxPerSec(ctx.normalizedRenderZoom.value))
     const snapshot = ctx.buildSequentialLayoutForZoom(ctx.normalizedRenderZoom.value)
@@ -362,6 +373,15 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     let missingDurationCount = 0
     let stemNotReadyCount = 0
     let missingStemAssetCount = 0
+    const positionOf = (track: MixtapeTrack) =>
+      positions?.get(track.id) ?? startSecById.get(track.id) ?? ctx.resolveTrackStartSec(track)
+    const transitionFx = planStudioTransitionFx(
+      ctx.tracks.value,
+      ctx.resolveTrackDurationSeconds,
+      ctx.resolveTrackSourceDurationSeconds,
+      positionOf,
+      trackOverrides
+    )
     const useStemMode = ctx.isStemMixMode() || (!!exportProfile && !!trackIds)
     const entries: TransportEntry[] = []
     const samples = (ctx.sampleClips?.value ?? []).map((clip) =>
@@ -381,29 +401,29 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     const sampleSources = new Set(
       selectedSamples.filter((clip) => !clip.externalSource).map((clip) => clip.trackId)
     )
-    for (const saved of ctx.tracks.value) {
+    for (const current of ctx.tracks.value) {
+      const saved = trackOverrides?.get(current.id) ?? current
       const track = positions?.has(saved.id)
         ? { ...saved, startSec: positions.get(saved.id) }
         : saved
       if (trackIds && !trackIds.has(track.id) && !sampleSources.has(track.id)) continue
       const rangeStems = hasStemRangeEdits(track)
-      const trackUsesStems = useStemMode || rangeStems
+      const studioStem = hasStudioStemAutomation(track)
+      const studioFx = transitionFx.get(track.id)
+      const splitTrackLoops = splitLoopSections && !studioFx
+      const trackUsesStems = useStemMode || rangeStems || studioStem
       const stemStatus = ctx.normalizeMixtapeStemStatus(track.stemStatus)
-      const stemReadyForPlayback =
-        stemStatus === 'ready' &&
-        (!exportProfile ||
-          track.stemModel?.trim() === resolveMixtapeStemModelByProfile(exportProfile))
+      const stemReadyForPlayback = stemStatus === 'ready'
       const needsTrackStems =
-        useStemMode &&
-        !rangeStems &&
+        (studioStem || (useStemMode && !rangeStems)) &&
         (!trackIds ||
           trackIds.has(track.id) ||
           selectedSamples.some((clip) => clip.trackId === track.id && clip.kind !== 'full'))
-      if (needsTrackStems && !stemReadyForPlayback) {
+      if (needsTrackStems && !stemReadyForPlayback && !track.fileMissing) {
         stemNotReadyCount += 1
       }
       const filePath = String(track.filePath || '').trim()
-      if (!filePath) continue
+      if (!filePath || track.fileMissing) continue
       const sourceDuration = ctx.resolveTrackSourceDurationSeconds(track)
       if (!Number.isFinite(sourceDuration) || sourceDuration <= 0) {
         missingDurationCount += 1
@@ -416,10 +436,14 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
         sourceDurationSec: sourceDuration
       })
       const tempoSnapshot = serializeTrackRuntimeTempoSnapshot(runtimeTempoSnapshot)
+      const playSourceDuration = tempoSnapshot.studioSourceWindow
+        ? (tempoSnapshot.studioSourceWindow.endSec ?? sourceDuration) -
+          tempoSnapshot.studioSourceWindow.startSec
+        : sourceDuration
       const beatSec = resolveBeatSecByBpm(bpm)
       const tempoRatio =
-        sourceDuration > 0
-          ? sourceDuration / Math.max(0.01, runtimeTempoSnapshot.baseDurationSec)
+        playSourceDuration > 0
+          ? playSourceDuration / Math.max(0.01, runtimeTempoSnapshot.baseDurationSec)
           : 1
       const trackDuration = tempoSnapshot.durationSec
       const firstBeatSec = runtimeTempoSnapshot.timeMap.mapSourceToLocal(
@@ -427,12 +451,14 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
       )
       const downbeatBeatOffset = normalizeBeatOffset(track.downbeatBeatOffset, 4)
       const masterTempo = track.masterTempo !== false
-      const trackStartSec =
-        positions?.get(track.id) ?? startSecById.get(track.id) ?? ctx.resolveTrackStartSec(track)
+      const trackStartSec = positionOf(track)
       const gridLines = runtimeTempoSnapshot.timeMap.buildVisibleGridLines(Number.POSITIVE_INFINITY)
       const visibleDownbeatLines = gridLines.filter((line) => line.level === 'downbeat')
       const pumpPoints = trackPumpPoints(track, runtimeTempoSnapshot, gridLines)
-      const activeParams = ctx.resolveMixEnvelopeParams()
+      const params = ctx.resolveMixEnvelopeParams()
+      const activeParams = studioStem
+        ? [...new Set([...params, ...MIXTAPE_STEM_SEGMENT_PARAMS])]
+        : params
       const mixEnvelopes = activeParams.reduce(
         (acc, param) => {
           acc[param] = ctx.resolveTrackMixEnvelope(track, trackDuration, param)
@@ -483,7 +509,9 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
         }
       }
       const windowSource =
-        (rangeStems || (useStemMode && windowPreview)) && !stemAudioById ? filePath : undefined
+        !studioStem && (rangeStems || (useStemMode && windowPreview)) && !stemAudioById
+          ? filePath
+          : undefined
       if (windowSource) {
         stemAudioById = {}
         for (const stemId of stemIds)
@@ -522,7 +550,7 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
           { tempoSnapshot, dynamicTempoSegments, tempoRatio, originalBpm },
           localSec
         )
-      const sectionList = splitLoopSections
+      const sectionList = splitTrackLoops
         ? buildMixtapeTrackLoopSections(tempoSnapshot.baseDurationSec, loopValue)
         : [
             {
@@ -540,14 +568,14 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
       for (const section of sectionList) {
         const duration = Number((section.displayEndSec - section.displayStartSec).toFixed(4))
         if (!Number.isFinite(duration) || duration <= 0.0001) continue
-        const localStartSec = splitLoopSections ? Number(section.displayStartSec.toFixed(4)) : 0
+        const localStartSec = splitTrackLoops ? Number(section.displayStartSec.toFixed(4)) : 0
         const sourceOffsetSec = Number(
-          (splitLoopSections
+          (splitTrackLoops
             ? runtimeTempoSnapshot.timeMap.mapLocalToSource(localStartSec)
             : playbackSequence.segments[0]?.sourceStartSec || 0
           ).toFixed(4)
         )
-        const sourceSegmentDuration = splitLoopSections
+        const sourceSegmentDuration = splitTrackLoops
           ? Math.max(
               0,
               Number(
@@ -557,29 +585,31 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
                 ).toFixed(4)
               )
             )
-          : sourceDuration
+          : playSourceDuration
         const firstDownbeatLine =
           visibleDownbeatLines.find(
             (line) =>
-              line.sec >= (splitLoopSections ? section.displayStartSec : 0) - 0.0001 &&
-              line.sec < (splitLoopSections ? section.displayEndSec : trackDuration) - 0.0001
+              line.sec >= (splitTrackLoops ? section.displayStartSec : 0) - 0.0001 &&
+              line.sec < (splitTrackLoops ? section.displayEndSec : trackDuration) - 0.0001
           ) || null
         const startSec = Number(
-          (trackStartSec + (splitLoopSections ? section.displayStartSec : 0)).toFixed(4)
+          (trackStartSec + (splitTrackLoops ? section.displayStartSec : 0)).toFixed(4)
         )
         const syncAnchorSec =
           typeof firstDownbeatLine?.sec === 'number'
             ? Number((trackStartSec + firstDownbeatLine.sec).toFixed(4))
             : resolveGridAnchorSec({
                 startSec,
-                firstBeatSec: Math.max(0, firstBeatSec - (splitLoopSections ? localStartSec : 0)),
+                firstBeatSec: Math.max(0, firstBeatSec - (splitTrackLoops ? localStartSec : 0)),
                 beatSec,
                 downbeatBeatOffset
               })
         trackEntries.push({
           trackId: track.id,
           rangeStems,
-          rangeEq: rangeStems && !useStemMode,
+          studioStem,
+          studioFx,
+          rangeEq: rangeStems && !useStemMode && !studioStem,
           windowSource,
           echoOuts: resolveTrackEchoTiming(
             track,
@@ -606,14 +636,14 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
           duration,
           trackDuration,
           localStartSec,
-          baseLocalStartSec: splitLoopSections ? Number(section.baseStartSec.toFixed(4)) : 0,
+          baseLocalStartSec: splitTrackLoops ? Number(section.baseStartSec.toFixed(4)) : 0,
           tempoRatio: Math.max(0.25, Math.min(4, resolveSegmentTempoRatio(localStartSec))),
           mixEnvelopes,
           mixEnvelopeSources,
           volumeMuteSegments,
           volumeMuteSegmentsSource,
           dynamicTempoSegments: dynamicTempoSegments.length ? dynamicTempoSegments : undefined,
-          playbackSequence: splitLoopSections ? undefined : playbackSequence,
+          playbackSequence: splitTrackLoops ? undefined : playbackSequence,
           audioRef,
           stemAudioById: trackUsesStems ? stemAudioById : undefined
         })
@@ -635,11 +665,16 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
                   ...e,
                   duration: Math.min(e.duration, cut - e.localStartSec)
                 }))
-        entries.push(...audible)
+        entries.push(...audible.map(withStudioFxTail))
         if (track.echoOuts?.length && trackEntries.length)
           entries.push(
             ...echoEntries(
-              { ...trackEntries[0], playbackSequence },
+              {
+                ...trackEntries[0],
+                playbackSequence,
+                studioFx: undefined,
+                effectTailSec: undefined
+              },
               trackStartSec,
               resolveTrackEchoTiming(track, trackStartSec, ctx.resolveTrackSourceDurationSeconds)
             )
@@ -688,8 +723,18 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     trackIds?: ReadonlySet<string>,
     previewSample?: MixtapeSampleClip[],
     windowPreview = false,
-    positions?: ReadonlyMap<string, number>
-  ) => buildTransportEntriesInternal(false, trackIds, previewSample, windowPreview, positions)
+    positions?: ReadonlyMap<string, number>,
+    trackOverrides?: ReadonlyMap<string, MixtapeTrack>
+  ) =>
+    buildTransportEntriesInternal(
+      false,
+      trackIds,
+      previewSample,
+      windowPreview,
+      positions,
+      undefined,
+      trackOverrides
+    )
 
   const decodeBrowser = async (filePath: string): Promise<AudioBuffer> => {
     const url = toPreviewUrl(filePath)
@@ -777,6 +822,8 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     entry: TransportEntry,
     stemMode = ctx.isStemMixMode()
   ): PreloadAudioRef[] {
+    if (entry.studioStem && entry.audioRef)
+      return [entry.audioRef, ...Object.values(entry.stemAudioById ?? {})]
     if (entry.stemAudioById || stemMode) return Object.values(entry.stemAudioById ?? {})
     return entry.audioRef ? [entry.audioRef] : []
   }

@@ -101,4 +101,21 @@ describe('Mixtape cue positions on the waveform', () => {
     })
     expect(result.map((m) => m.localSec)).toEqual([10, 10])
   })
+
+  it('omits cues outside the Studio source window and retains both boundaries', () => {
+    const result = markers({
+      studioSourceWindow: { startSec: 4, endSec: 12 },
+      hotCues: [
+        { slot: 0, sec: 2 },
+        { slot: 1, sec: 4 },
+        { slot: 2, sec: 8 }
+      ],
+      memoryCues: [{ sec: 12 }, { sec: 14 }]
+    })
+    expect(result.map((marker) => [marker.kind, marker.localSec])).toEqual([
+      ['hot', 0],
+      ['hot', 4],
+      ['memory', 8]
+    ])
+  })
 })

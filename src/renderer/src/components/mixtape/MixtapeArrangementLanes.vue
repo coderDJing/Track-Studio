@@ -1,18 +1,13 @@
 <script setup lang="ts">
 import { applyMixtapeGlobalTempoSnapshot } from '../../composables/mixtape/mixtapeGlobalTempoState'
-import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
-import MixtapeDjStudioImport from './MixtapeDjStudioImport.vue'
-import MixtapeLaneEq from './MixtapeLaneEq.vue'
-import { flatEq, type MonitorBand } from '../../composables/mixtape/laneMonitorEq'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { createSampleClipboard } from '../../composables/mixtape/sampleClipboard'
-import rightClickMenu from '../rightClickMenu'
-import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import type { useMixtape } from '../../composables/useMixtape'
 import { reverseArrangementChange } from '../../composables/mixtape/arrangementMove'
 import { rectStyle, useArrangementGestures } from '../../composables/mixtape/arrangementGestures'
-import { TIMELINE_SIDE_PADDING_PX, LANE_PADDING_TOP } from '../../composables/mixtape/constants'
+import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
 import { snapToMixtapeMasterBeat } from '../../composables/mixtape/timelineBeatNavigation'
+import { FIRST_STUDIO_SAMPLE_MONITOR_LANE } from '../../composables/mixtape/mixtapeStudioWindow'
 import {
   roundSampleSec,
   SAMPLE_MIN_LENGTH,
@@ -26,11 +21,11 @@ const props = defineProps<{
   record: (undo: () => Promise<boolean>, redo: () => Promise<boolean>) => void
   auditionActive: boolean
 }>()
-const emit = defineEmits<{ message: [text: string]; closeAudition: []; timelineMonitor: [] }>()
+const emit = defineEmits<{ message: [text: string]; closeAudition: [] }>()
 const mix = props.mix
 const { t, laneMonitor } = mix
 const root = ref<HTMLElement>()
-const dropping = ref(false)
+const importingSamples = ref(false)
 const hint = ref<{ lane: number; sec: number }>()
 const empty = computed(() => !mix.tracks.value.length && !mix.sampleClips.clips.value.length)
 const blocked = () =>
@@ -38,6 +33,9 @@ const blocked = () =>
   mix.outputRunning.value ||
   mix.sampleClips.busy.value ||
   mix.sampleClips.failed.value
+const sampleImportDisabled = computed(
+  () => !mix.mixtapePlaylistId.value || blocked() || importingSamples.value
+)
 const { selection, box, ghosts, down } = useArrangementGestures(
   root,
   mix,
@@ -52,38 +50,48 @@ const clipboard = createSampleClipboard(
   blocked,
   commit
 )
-const eqPanel = shallowRef<{ lane: number; anchor: HTMLElement }>()
-function openEq(lane: number, anchor: HTMLElement) {
-  eqPanel.value = { lane, anchor }
-}
-function changeEq(lane: number, band: MonitorBand, value: number, relative = false) {
-  const current = laneMonitor.settings(lane)[band]
-  const knob = relative ? current + value : value
-  const next = Math.min(1, Math.max(0, knob))
-  if (current === next) return
-  laneMonitor.setEq(lane, band, next)
-  emit('timelineMonitor')
-}
-function resetEq(lane: number) {
-  laneMonitor.resetEq(lane)
-  emit('timelineMonitor')
-}
-defineExpose({ clipboard, monitor, changeEq })
+const sampleMutePending = ref(false)
+defineExpose({
+  clipboard,
+  monitor,
+  sampleMutePending,
+  chooseSamples,
+  sampleImportDisabled
+})
 watch(
   () => {
     const routes = new Map(
       mix.laneTracks.value.flat().map((item) => [item.track.id, item.laneIndex])
     )
-    for (const [id, lane] of props.sampleLanes) routes.set('sample:' + id, lane)
+    for (const [id, lane] of props.sampleLanes) {
+      routes.set('sample:' + id, lane + FIRST_STUDIO_SAMPLE_MONITOR_LANE)
+    }
     return routes
   },
   (routes) => laneMonitor.setRoutes(routes),
   { immediate: true }
 )
-watch([mix.mixtapePlaylistId, mix.laneCount], ([project, lanes], [previous]) => {
-  laneMonitor.reset(project === previous ? lanes : 0)
-  eqPanel.value = undefined
-})
+let sampleMuteRequest = 0
+async function accessSampleMutes(project: string, change?: { lane: number; muted: boolean }) {
+  const token = ++sampleMuteRequest
+  sampleMutePending.value = true
+  try {
+    const lanes: number[] = await window.electron.ipcRenderer.invoke(
+      'mixtape:studio-sample-mutes',
+      {
+        playlistId: project,
+        change
+      }
+    )
+    if (token === sampleMuteRequest && mounted && project === mix.mixtapePlaylistId.value)
+      laneMonitor.setSampleMutes(lanes)
+  } catch (error) {
+    console.error('[mixtape] could not read or save sample lane mutes', error)
+    if (token === sampleMuteRequest && mounted) emit('message', t('mixtape.studio.sampleMuteError'))
+  } finally {
+    if (token === sampleMuteRequest) sampleMutePending.value = false
+  }
+}
 watch(
   () => props.auditionActive,
   (active) => {
@@ -91,12 +99,30 @@ watch(
   }
 )
 let mounted = true
+watch(
+  [mix.mixtapePlaylistId, mix.laneCount],
+  ([project, lanes], [previous]) => {
+    laneMonitor.reset(project === previous ? lanes : 0)
+    if (project) void accessSampleMutes(project)
+  },
+  { immediate: true }
+)
 onBeforeUnmount(() => {
   mounted = false
   laneMonitor.reset()
 })
 function monitor(lane: number, mode: 'solo' | 'mute') {
   if (mode === 'solo') return solo(lane)
+  if (lane >= FIRST_STUDIO_SAMPLE_MONITOR_LANE) {
+    const project = mix.mixtapePlaylistId.value
+    if (!project || sampleMutePending.value || mix.outputRunning.value) return
+    if (props.auditionActive) emit('closeAudition')
+    void accessSampleMutes(project, {
+      lane: lane - FIRST_STUDIO_SAMPLE_MONITOR_LANE,
+      muted: !laneMonitor.muted.value.has(lane)
+    })
+    return
+  }
   if (props.auditionActive) emit('closeAudition')
   laneMonitor.toggleMute(lane)
 }
@@ -104,22 +130,9 @@ function solo(lane: number) {
   if (props.auditionActive) emit('closeAudition')
   laneMonitor.select(laneMonitor.solo.value === lane ? null : lane)
 }
-async function laneMenu(event: MouseEvent, lane: number) {
+async function commit(change: ArrangementChanges, importSampleIds?: string[]) {
   const project = mix.mixtapePlaylistId.value
-  const action = laneMonitor.muted.value.has(lane) ? 'mixtape.unmuteLane' : 'mixtape.muteLane'
-  const anchor = event.currentTarget
-  const eqMenu = 'mixtape.laneEq.menu'
-  const result = await rightClickMenu({
-    clickEvent: event,
-    menuArr: [[{ menuName: action }, { menuName: eqMenu }]]
-  })
-  if (result === 'cancel' || !mounted || project !== mix.mixtapePlaylistId.value) return
-  if (result.menuName === eqMenu && anchor instanceof HTMLElement) openEq(lane, anchor)
-  else if (result.menuName === action) monitor(lane, 'mute')
-}
-async function commit(change: ArrangementChanges) {
-  const project = mix.mixtapePlaylistId.value
-  async function apply(next: ArrangementChanges) {
+  async function apply(next: ArrangementChanges, imports?: string[]) {
     if (!mounted || mix.mixtapePlaylistId.value !== project || blocked()) return false
     const clock = next.orderClock?.after
     if (
@@ -132,7 +145,8 @@ async function commit(change: ArrangementChanges) {
                 snapshot: clock,
                 source: clock.bpmEnvelope.length ? 'persisted' : 'empty'
               })
-          : undefined
+          : undefined,
+        imports
       ))
     ) {
       emit('message', t('mixtape.sampleSaveFailed'))
@@ -149,7 +163,14 @@ async function commit(change: ArrangementChanges) {
       void mix.startTransportFrom(mix.playheadSec.value)
     return true
   }
-  if (!(await apply(change))) return false
+  if (!(await apply(change, importSampleIds))) return false
+  if (importSampleIds) {
+    const saved = new Map(mix.sampleClips.clips.value.map((clip) => [clip.id, clip]))
+    change.samples = change.samples.map((patch) => ({
+      ...patch,
+      after: saved.get(patch.id) ?? patch.after
+    }))
+  }
   props.record(
     () => apply(reverseArrangementChange(change)),
     () => apply(change)
@@ -160,7 +181,7 @@ function hover(event: DragEvent) {
   if (!root.value || !event.dataTransfer?.types.includes('Files')) return
   event.preventDefault()
   event.stopPropagation()
-  if (blocked() || dropping.value) {
+  if (sampleImportDisabled.value) {
     event.dataTransfer.dropEffect = 'none'
     hint.value = undefined
     return
@@ -168,36 +189,51 @@ function hover(event: DragEvent) {
   event.dataTransfer.dropEffect = 'copy'
   const x = event.clientX - root.value.getBoundingClientRect().left - TIMELINE_SIDE_PADDING_PX
   const sec = Math.max(0, snapToMixtapeMasterBeat(x / mix.resolveSampleTimelineScale()))
-  const rows = [...root.value.querySelectorAll<HTMLElement>('[data-arrangement-lane]')]
+  const rows = [...root.value.querySelectorAll<HTMLElement>('[data-sample-row]')]
   let nearest = 0,
     distance = Infinity
   for (const row of rows) {
     const r = row.getBoundingClientRect(),
       gap = Math.max(0, r.top - event.clientY, event.clientY - r.bottom)
     if (gap < distance) {
-      nearest = Number(row.dataset.arrangementLane)
+      nearest = Number(row.dataset.sampleRow)
       distance = gap
     }
   }
   hint.value = { lane: nearest, sec }
 }
-async function drop(event: DragEvent) {
+function drop(event: DragEvent) {
   if (!event.dataTransfer?.types.includes('Files')) return
   hover(event)
   const target = hint.value
   hint.value = undefined
-  if (!target || blocked() || dropping.value) return
+  if (!target) return
+  const files = [...event.dataTransfer.files]
+  void importSamples(target, () =>
+    files.map((file) => ({ path: window.api.showFilesPath(file), name: file.name }))
+  )
+}
+function chooseSamples(lane: number) {
+  const sec = Math.max(0, snapToMixtapeMasterBeat(mix.playheadSec.value))
+  return importSamples({ lane, sec }, async () => {
+    const paths: string[] | null = await window.electron.ipcRenderer.invoke('select-audio-files')
+    return (paths ?? []).map((path) => ({ path, name: path.split(/[\\/]/).at(-1) || path }))
+  })
+}
+type SampleFile = { path: string; name: string }
+async function importSamples(
+  target: { lane: number; sec: number },
+  readFiles: () => SampleFile[] | Promise<SampleFile[]>
+) {
+  if (sampleImportDisabled.value) return
   const project = mix.mixtapePlaylistId.value
-  const files = [...event.dataTransfer.files].map((file) => ({
-    path: window.api.showFilesPath(file),
-    name: file.name
-  }))
-  if (!files.length) return
-  dropping.value = true
+  importingSamples.value = true
   const change: ArrangementChanges = { positions: [], samples: [] }
   let sec = target.sec
   const failed: string[] = []
   try {
+    const files = await readFiles()
+    if (!mounted || project !== mix.mixtapePlaylistId.value || blocked()) return
     for (const file of files) {
       try {
         const duration: unknown = await window.electron.ipcRenderer.invoke(
@@ -232,14 +268,22 @@ async function drop(event: DragEvent) {
       }
     }
     if (!mounted || project !== mix.mixtapePlaylistId.value) return
-    if (change.samples.length) await commit(change)
-    if (failed.length) emit('message', t('mixtape.dropAudioFailed', { files: failed.join(', ') }))
+    if (change.samples.length) {
+      await commit(
+        change,
+        change.samples.map(({ id }) => id)
+      )
+    }
+    if (failed.length && mounted && project === mix.mixtapePlaylistId.value)
+      emit('message', t('mixtape.dropAudioFailed', { files: failed.join(', ') }))
+  } catch (error) {
+    console.error('[mixtape] could not import sample files', error)
+    if (mounted && project === mix.mixtapePlaylistId.value)
+      emit('message', t('mixtape.studio.sampleImportError'))
   } finally {
-    dropping.value = false
+    importingSamples.value = false
   }
 }
-const rowTop = (lane: number) =>
-  `calc(${LANE_PADDING_TOP}px + ${lane} * (${mix.laneHeight.value}px + var(--mixtape-lane-gap)))`
 </script>
 
 <template>
@@ -258,89 +302,7 @@ const rowTop = (lane: number) =>
         t(mix.mixtapeItemsLoading.value ? 'mixtape.loading' : 'mixtape.trackEmpty')
       }}</strong>
       <span v-if="!mix.mixtapeItemsLoading.value">{{ t('mixtape.dropAudioHint') }}</span>
-      <MixtapeDjStudioImport
-        v-if="mix.mixtapePlaylistId.value && !mix.mixtapeItemsLoading.value"
-        :disabled="blocked()"
-        :commit="
-          async (change) => {
-            if (!(await commit(change))) return false
-            await zoomToTimelineRange(mix, 0, mix.timelineDurationSec.value, 0.94)
-            return true
-          }
-        "
-        :key="mix.mixtapePlaylistId.value"
-        :playlist="mix.mixtapePlaylistId.value"
-        @message="emit('message', $event)"
-      />
     </div>
-    <div
-      v-for="lane in mix.laneIndices.value"
-      :key="lane"
-      class="lane-monitor-anchor"
-      :style="{ top: rowTop(lane) }"
-    >
-      <bubbleBoxTrigger
-        tag="button"
-        type="button"
-        class="lane-monitor"
-        :data-solo-lane="lane"
-        :data-muted="laneMonitor.muted.value.has(lane)"
-        @contextmenu.stop.prevent="laneMenu($event, lane)"
-        :aria-pressed="laneMonitor.solo.value === lane"
-        :title="
-          t(
-            laneMonitor.solo.value === lane
-              ? 'mixtape.endLaneSolo'
-              : laneMonitor.muted.value.has(lane)
-                ? 'mixtape.mutedLaneHint'
-                : 'mixtape.monitorLaneHint',
-            {
-              lane: lane + 1
-            }
-          )
-        "
-        :aria-label="t('mixtape.soloLane', { lane: lane + 1 })"
-        @mousedown.stop
-        @click.stop="solo(lane)"
-      >
-        <svg
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.45"
-          aria-hidden="true"
-        >
-          <path
-            v-if="laneMonitor.muted.value.has(lane) && laneMonitor.solo.value !== lane"
-            d="m1 1 14 14"
-          />
-          <path d="M2.5 9V7a5.5 5.5 0 0 1 11 0v2" />
-          <rect x="2" y="8" width="3.3" height="5" rx="1.3" />
-          <rect x="10.7" y="8" width="3.3" height="5" rx="1.3" />
-        </svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        tag="button"
-        type="button"
-        class="lane-eq-entry"
-        :class="{ 'is-active': laneMonitor.settings(lane) !== flatEq || eqPanel?.lane === lane }"
-        :aria-label="t('mixtape.laneEq.title', { lane: lane + 1 })"
-        :title="t('mixtape.laneEq.title', { lane: lane + 1 })"
-        @mousedown.stop
-        @click.stop="openEq(lane, $event.currentTarget)"
-        >EQ</bubbleBoxTrigger
-      >
-    </div>
-    <MixtapeLaneEq
-      v-if="eqPanel"
-      :key="eqPanel.lane"
-      :lane="eqPanel.lane"
-      :eq="laneMonitor.settings(eqPanel.lane)"
-      :anchor="eqPanel.anchor"
-      @change="(b, v) => eqPanel && changeEq(eqPanel.lane, b, v)"
-      @reset="eqPanel && resetEq(eqPanel.lane)"
-      @close="eqPanel = undefined"
-    />
     <i v-if="box" class="arrangement-marquee" :style="rectStyle(box)" />
     <i v-for="g in ghosts" :key="g.id" class="arrangement-ghost" :style="rectStyle(g)" />
     <i
@@ -348,8 +310,8 @@ const rowTop = (lane: number) =>
       class="arrangement-drop"
       :style="{
         left: TIMELINE_SIDE_PADDING_PX + hint.sec * mix.resolveSampleTimelineScale() + 'px',
-        top: rowTop(hint.lane),
-        height: mix.laneHeight.value + 'px'
+        top: `calc(var(--studio-sample-offset) + ${hint.lane} * (var(--studio-sample-height) + var(--studio-lane-gap)))`,
+        height: 'var(--studio-sample-height)'
       }"
     />
   </div>
@@ -378,62 +340,6 @@ const rowTop = (lane: number) =>
   color: var(--text);
   font-size: 15px;
   font-weight: 600;
-}
-.lane-eq-entry {
-  width: 26px;
-  height: 21px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--bg-elev);
-  color: var(--text-secondary);
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-}
-.lane-monitor-anchor:hover .lane-eq-entry,
-.lane-monitor-anchor:focus-within .lane-eq-entry,
-.lane-eq-entry.is-active {
-  opacity: 1;
-  pointer-events: auto;
-}
-.lane-eq-entry.is-active {
-  color: var(--accent);
-}
-.lane-monitor-anchor {
-  display: flex;
-  gap: 2px;
-  position: absolute;
-  left: calc(var(--timeline-scroll-left) + 3px);
-  z-index: 8;
-  margin-top: 3px;
-}
-.lane-monitor {
-  display: grid;
-  place-items: center;
-  padding: 3px;
-  width: 21px;
-  height: 21px;
-  color: var(--text-secondary);
-  background: var(--bg-elev);
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.lane-monitor svg {
-  width: 14px;
-  height: 14px;
-}
-.lane-monitor:hover,
-.lane-monitor:focus-visible,
-.lane-monitor[aria-pressed='true'] {
-  color: var(--accent);
-  outline: 1px solid currentColor;
-}
-.lane-monitor[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
 }
 .arrangement-marquee,
 .arrangement-ghost,

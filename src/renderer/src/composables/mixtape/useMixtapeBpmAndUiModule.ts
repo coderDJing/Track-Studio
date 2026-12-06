@@ -4,6 +4,10 @@ import {
   DEFAULT_LANE_COUNT,
   normalizeMixtapeLaneCount
 } from '@renderer/composables/mixtape/constants'
+import { planMixtapeStudioPlacement } from './mixtapeStudioPlacement'
+import { planStudioInitialTransitions } from './mixtapeStudioInitialTransitions'
+import { buildStudioTempoPlan } from './mixtapeStudioTempo'
+import { arrangementTempoKey, readStudioTempoPreset } from '@shared/mixtapeArrangement'
 import { FIXED_MIXTAPE_STEM_MODE } from '@shared/mixtapeStemMode'
 import {
   applyMixtapeGlobalTempoTargetsToTracks,
@@ -22,6 +26,7 @@ import {
   applyMixtapeGlobalTempoSnapshot,
   isMixtapeGlobalTempoReady,
   mixtapeGlobalTempoEnvelope,
+  mixtapeGlobalTempoPlaylistId,
   mixtapeGlobalTempoSource,
   resetMixtapeGlobalTempoState
 } from '@renderer/composables/mixtape/mixtapeGlobalTempoState'
@@ -42,9 +47,7 @@ import type {
   MixtapeStemStatus,
   MixtapeTrack
 } from '@renderer/composables/mixtape/types'
-import type {
-  MixtapeOutputProgressPayload
-} from '@renderer/composables/mixtape/timelineTransportRenderWav'
+import type { MixtapeOutputProgressPayload } from '@renderer/composables/mixtape/timelineTransportRenderWav'
 import type {
   MixtapeStemSummary,
   StemRuntimeProgressEntry
@@ -62,9 +65,6 @@ type TrackMenuContextItem = {
     id?: string | null
   } | null
 }
-type BpmBatchReadyPayload = {
-  results?: BpmAnalysisResultItem[]
-}
 type MixtapeListPayload = {
   items?: MixtapeRawItem[]
   recovery?: {
@@ -73,6 +73,8 @@ type MixtapeListPayload = {
   mixMode?: unknown
   stemProfile?: unknown
   laneCount?: unknown
+  studio?: boolean
+  studioProtectedSources?: string[]
   stemSummary?: unknown
 }
 type BpmAnalysisResultItem = {
@@ -339,13 +341,19 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
       const result = await window.electron.ipcRenderer.invoke('mixtape:project:get-bpm-envelope', {
         playlistId: normalizedPlaylistId
       })
-      const defaultBpm = resolveDefaultGlobalBpmFromTracks(trackList)
+      const studioTempo = readStudioTempoPreset(result?.studioTempo)
+      const defaultBpm = Math.max(
+        resolveDefaultGlobalBpmFromTracks(trackList),
+        studioTempo ? 100 : 0
+      )
       const derivedPhaseOffsetSec = resolveDefaultMixtapeGlobalGridPhaseOffsetSec({
         tracks: trackList,
         resolveTrackSourceDurationSeconds,
         resolveTrackFirstBeatSeconds
       })
       const normalizedSnapshot = {
+        expectedTempo: arrangementTempoKey(result),
+        studioTempo: studioTempo ?? null,
         bpmEnvelope: normalizeMixtapeGlobalBpmEnvelopePoints(
           result?.bpmEnvelope,
           Number(result?.bpmEnvelopeDurationSec) || 0,
@@ -465,33 +473,6 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     return text.length <= 240 ? text : `${text.slice(0, 240)}...`
   }
 
-  const handleBpmBatchReady = (_e: unknown, eventPayload: BpmBatchReadyPayload | null) => {
-    const results = Array.isArray(eventPayload?.results) ? eventPayload.results : []
-    if (!results.length) return
-    const { resolvedCount } = applyBpmAnalysisToTracks(results)
-    if (resolvedCount <= 0) return
-    const playlistId = String(payload.value.playlistId || '').trim()
-    if (playlistId) {
-      ensureDefaultGlobalTempoEnvelope(playlistId)
-    } else if (isMixtapeGlobalTempoReady()) {
-      syncTracksWithGlobalTempo()
-    }
-    const filePaths = buildBpmTargets()
-    const bpmTargets = new Set(filePaths)
-    const missingTrackCount = resolveMissingBpmCount(bpmTargets)
-    if (missingTrackCount === 0) {
-      if (bpmAnalysisActive.value) {
-        bpmAnalysisToken += 1
-      }
-      lastBpmAnalysisKey = buildMixtapeBpmTargetKey(filePaths)
-      bpmAnalysisActive.value = false
-      dismissBpmAnalysisFailure()
-    } else if (bpmAnalysisFailed.value) {
-      bpmAnalysisFailedCount.value = missingTrackCount
-    }
-    scheduleTimelineDraw()
-  }
-
   const dismissBpmAnalysisFailure = () => {
     bpmAnalysisFailed.value = false
     bpmAnalysisFailedCount.value = 0
@@ -536,7 +517,10 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
 
     scheduleTimelineDraw()
     try {
-      const result = await window.electron.ipcRenderer.invoke('mixtape:analyze-bpm', { filePaths })
+      const result = await window.electron.ipcRenderer.invoke('mixtape:analyze-bpm', {
+        playlistId: payload.value.playlistId,
+        filePaths
+      })
       if (token !== bpmAnalysisToken) return
       const results = Array.isArray(result?.results) ? result.results : []
       const unresolved = Array.isArray(result?.unresolved) ? result.unresolved : []
@@ -615,7 +599,8 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
       mixtapeItemsLoading.value = true
     }
     try {
-      resetMixtapeGlobalTempoState(playlistId)
+      if (mixtapeGlobalTempoPlaylistId.value !== playlistId)
+        resetMixtapeGlobalTempoState(playlistId)
       const result = (await window.electron.ipcRenderer.invoke('mixtape:list', {
         playlistId
       })) as MixtapeListPayload
@@ -640,6 +625,7 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
         playlistId,
         parsedTracks
       )
+      if (requestToken !== mixtapeItemsRequestToken) return
       const generatedGlobalSnapshot = buildDefaultMixtapeGlobalBpmEnvelopeSnapshot({
         tracks: parsedTracks,
         resolveTrackDurationSeconds,
@@ -647,12 +633,65 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
         resolveTrackFirstBeatSeconds
       })
       const defaultLayoutSnapshot = persistedGlobalSnapshot || generatedGlobalSnapshot
-      const { tracks: hydratedTracks, persistedEntries } = materializeGridAlignedTrackStartSecs(
-        parsedTracks,
-        defaultLayoutSnapshot
+      const protectedIds = new Set(result.studioProtectedSources ?? [])
+      const studioPlacement =
+        result.studio && parsedTracks.some(({ startSec }) => startSec === undefined)
+          ? planMixtapeStudioPlacement({
+              tracks: parsedTracks,
+              tempo: defaultLayoutSnapshot,
+              sourceDurationOf: resolveTrackSourceDurationSeconds,
+              protectedIds
+            })
+          : null
+      const { tracks: hydratedTracks, persistedEntries } =
+        studioPlacement ?? materializeGridAlignedTrackStartSecs(parsedTracks, defaultLayoutSnapshot)
+      const placementTempo = studioPlacement
+        ? { ...defaultLayoutSnapshot, gridPhaseOffsetSec: studioPlacement.gridPhaseOffsetSec }
+        : defaultLayoutSnapshot
+      const studioTempo = studioPlacement?.persistedEntries.length
+        ? buildStudioTempoPlan({
+            before: placementTempo,
+            tracks: hydratedTracks,
+            sourceDurationOf: resolveTrackSourceDurationSeconds,
+            preset: persistedGlobalSnapshot?.studioTempo ?? { mode: 'glide' },
+            appendedIds: persistedGlobalSnapshot ? studioPlacement.appendedIds : undefined
+          })
+        : null
+      const placed = new Map(studioTempo?.entries.map(({ itemId, startSec }) => [itemId, startSec]))
+      const savedStudioTempo = studioPlacement?.persistedEntries.length
+        ? (studioTempo?.snapshot ?? placementTempo)
+        : null
+      let nextTracks = hydratedTracks.map((track) =>
+        placed.has(track.id) ? { ...track, startSec: placed.get(track.id)! } : track
       )
-      tracks.value = hydratedTracks
-      if (persistedEntries.length > 0 && window?.electron?.ipcRenderer?.invoke) {
+      if (savedStudioTempo && studioPlacement) {
+        const initial = planStudioInitialTransitions({
+          tracks: nextTracks,
+          entries: studioPlacement.persistedEntries.map((entry) => ({
+            ...entry,
+            startSec: placed.get(entry.itemId) ?? entry.startSec
+          })),
+          tempo: savedStudioTempo,
+          appendedIds: studioPlacement.appendedIds,
+          protectedIds,
+          sourceDurationOf: resolveTrackSourceDurationSeconds
+        })
+        await window.electron.ipcRenderer.invoke('mixtape:project:save-tempo-edit', {
+          ...savedStudioTempo,
+          playlistId,
+          expectedTempo: persistedGlobalSnapshot?.expectedTempo,
+          entries: initial.entries,
+          gridPhaseOffsetSec: savedStudioTempo.gridPhaseOffsetSec ?? 0
+        })
+        if (requestToken !== mixtapeItemsRequestToken) return
+        nextTracks = initial.tracks
+      }
+      tracks.value = nextTracks
+      if (
+        !savedStudioTempo &&
+        persistedEntries.length > 0 &&
+        window?.electron?.ipcRenderer?.invoke
+      ) {
         void window.electron.ipcRenderer
           .invoke('mixtape:update-track-start-sec', {
             entries: persistedEntries
@@ -665,10 +704,11 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
             })
           })
       }
-      if (persistedGlobalSnapshot) {
+      const nextTempo = savedStudioTempo ?? persistedGlobalSnapshot
+      if (nextTempo) {
         applyMixtapeGlobalTempoSnapshot({
           playlistId,
-          snapshot: persistedGlobalSnapshot,
+          snapshot: nextTempo,
           source: 'persisted'
         })
         refreshTimelineForGlobalTempoChange()
@@ -767,14 +807,14 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
   const handleTrackContextMenu = (
     item: TrackMenuContextItem | null | undefined,
     event: MouseEvent,
-    extraMenuItems = 0
+    menuItems = 3
   ) => {
     const trackId = item?.track?.id || ''
     if (!trackId) return
     event.preventDefault()
     event.stopPropagation()
     const menuWidth = 190
-    const menuHeight = 108 + 28 * (extraMenuItems + 2) + 9
+    const menuHeight = 18 + 28 * menuItems
     const { x, y } = resolveContextMenuPoint(
       {
         clickX: event.clientX,
@@ -907,6 +947,7 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     handleOutputDialogCancel,
     handleOutputCancelRunning
   } = createMixtapeOutputUi({
+    playlistId: () => String(payload.value.playlistId || ''),
     chapters: ctx.chapters,
     stream: ctx.stream,
     seekPeak: ctx.seekPeak,
@@ -933,7 +974,6 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
   }
 
   return {
-    handleBpmBatchReady,
     dismissBpmAnalysisFailure,
     retryBpmAnalysis,
     requestMixtapeBpmAnalysis,

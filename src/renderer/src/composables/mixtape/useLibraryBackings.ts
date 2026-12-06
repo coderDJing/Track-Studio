@@ -30,6 +30,7 @@ import {
   mixtapeGlobalTempoPhaseOffsetSec
 } from './mixtapeGlobalTempoState'
 import type { TimelineTrackLayout } from './types'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
   insertMashup,
   prepareMashupPair,
@@ -505,7 +506,9 @@ export function useLibraryBackings(
         scanningEntry.value = path
         entryFailed.value = false
         try {
-          const projectTrack = mix.tracks.value.find((track) => track.filePath === path)
+          const projectTrack = mix.tracks.value.find((track) =>
+            sameRendererFilePath(track.filePath, path)
+          )
           const enriched = await search({
             ...request,
             ...queries[choice],
@@ -524,7 +527,10 @@ export function useLibraryBackings(
           const updated = matches.value.slice()
           for (const point of row.placements) {
             const index = updated.findIndex(
-              (m) => m.filePath === path && m.bar === point.bar && (m.sourceChoice ?? 0) === choice
+              (m) =>
+                sameRendererFilePath(m.filePath, path) &&
+                m.bar === point.bar &&
+                (m.sourceChoice ?? 0) === choice
             )
             const match = { ...row, ...point, sourceChoice: choice }
             if (index < 0) updated.push(match)

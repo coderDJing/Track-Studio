@@ -1,10 +1,13 @@
 import { saveTransitionMove } from '../mixtapeTransitionMoveDb'
 import { registerOutputStreamHandler } from './mixtapeOutputStreamHandler'
 import { registerMixtapeSampleHandlers } from './mixtapeSampleHandlers'
+import { registerMixtapeStudioPicker } from './mixtapeStudioPicker'
+import { registerMixtapeProjectHandlers } from './mixtapeProjectHandlers'
 import { ipcMain } from 'electron'
 import path from 'node:path'
 import fs = require('fs-extra')
 import mixtapeWindow, {
+  getMixtapeStudioWindow,
   isMixtapeWindowOpenByPlaylistId,
   type MixtapeWindowPayload
 } from '../window/mixtapeWindow'
@@ -12,7 +15,6 @@ import mainWindow from '../window/mainWindow'
 import { log } from '../log'
 import {
   appendMixtapeItems,
-  getMixtapeProjectMixMode,
   getMixtapeProjectStemConfig,
   listMixtapeItems,
   listMixtapeItemsByItemIds,
@@ -21,25 +23,27 @@ import {
   removeMixtapeItemsById,
   removeMixtapeItemsByFilePath,
   reorderMixtapeItems,
-  upsertMixtapeProjectMixMode,
   upsertMixtapeProjectStemProfile,
-  clearMixtapeItemGridCopiesByFilePath,
   upsertMixtapeItemGainEnvelopeById,
   upsertMixtapeItemLoopSegmentsById,
   upsertMixtapeItemMixEnvelopeById,
   upsertMixtapeItemVolumeMuteSegmentsById,
   upsertMixtapeItemStartSecById,
-  type MixtapeMixMode,
   type MixtapeStemMode,
   type MixtapeStemProfile
 } from '../mixtapeDb'
 import { saveMixtapeVocalOnlyRanges } from '../mixtapeVocalOnlyDb'
 import { setMixtapePositionLock } from '../mixtapePositionLockDb'
 import { summarizeMixtapeStemStatusByPlaylist } from '../mixtapeStemDb'
-import { getMixtapeProjectLaneCount, upsertMixtapeProjectLaneCount } from '../mixtapeProjectTempoDb'
+import {
+  accessMixtapeSampleClips,
+  getMixtapeProjectLaneCount,
+  isMixtapeStudioProject
+} from '../mixtapeProjectTempoDb'
 import { FIXED_MIXTAPE_STEM_MODE } from '../../shared/mixtapeStemMode'
-import { queueMixtapeRawWaveforms } from '../services/mixtapeRawWaveformQueue'
-import { queueUnifiedDisplayWaveforms } from '../services/unifiedDisplayWaveformQueue'
+import { resolveStudioMixtapeAnalysis } from '../services/mixtapeStudioAnalysis'
+import { attachStudioSourceGrids } from '../services/mixtapeStudioSourceGrid'
+import { readStudioSourceGrid } from '../../shared/mixtapeStudioSourceGrid'
 import {
   cleanupMixtapeWaveformCache,
   cleanupOrphanedMixtapeVaultFiles
@@ -49,22 +53,12 @@ import {
   getMixtapeStemStatusSnapshot,
   retryMixtapeStemJobs
 } from '../services/mixtapeStemQueue'
-import { isAnalysisRuntimeAvailable } from '../services/analysisRuntimeDownload'
-import {
-  analyzeMixtapeBpmBatchShared,
-  reconcileMixtapeMissingFiles
-} from './mixtapeHandlers.shared'
+import { reconcileMixtapeMissingFiles } from './mixtapeHandlers.shared'
 import {
   loadSharedSongGridDefinition,
-  loadSharedSongGridDefinitions,
-  type SharedSongGridDefinition
+  loadSharedSongGridDefinitions
 } from '../services/sharedSongGrid'
-import {
-  clearMixtapeItemsGridCopiesFromShared,
-  persistAndBroadcastSharedGridBatch,
-  persistAndBroadcastSharedGridEntries,
-  resolveWritableSharedGridEntries
-} from './mixtapeSharedGridPersistence'
+import { persistAndBroadcastSharedGridBatch } from './mixtapeSharedGridPersistence'
 import { CURRENT_BEAT_GRID_ALGORITHM_VERSION } from '../services/beatGridAlgorithmVersion'
 import { createMixtapeNoBpmGuard } from '../services/mixtapeNoBpmGuard'
 import {
@@ -82,11 +76,7 @@ import {
   MIXTAPE_ANALYSIS_COPY_FIELDS,
   type MixtapeAnalysisInfo
 } from '../services/mixtapeAnalysisInfo'
-import {
-  createSongBeatGridMapV2FromFixedGrid,
-  normalizeSongBeatGridMapV2,
-  type SongBeatGridMapV2
-} from '../../shared/songBeatGridMapV2'
+import { normalizeSongBeatGridMapV2, type SongBeatGridMapV2 } from '../../shared/songBeatGridMapV2'
 import { isLibraryMergeMutationLocked } from '../services/libraryMerge/runtime'
 
 const normalizeStemProfileInput = (
@@ -126,23 +116,18 @@ export function registerMixtapeHandlers() {
 
   // 注意：此处存在理论上的 TOCTOU 竞态（检查 runtime 可用性后、打开窗口前 runtime 可能被卸载），
   // 但实际触发概率极低（需要用户在毫秒级窗口内卸载 runtime），不影响正常使用。
-  ipcMain.on('mixtape:open', async (_e, payload: MixtapeWindowPayload) => {
+  const showLegacyProjectHint = () =>
+    mainWindow.instance?.webContents.send('openDialogFromTray', 'mixtape.openLegacyProject')
+
+  ipcMain.on('mixtape:open', (_e, payload?: MixtapeWindowPayload) => {
     if (isLibraryMergeMutationLocked()) return
-    const nextPayload = payload || {}
-    const playlistId = typeof nextPayload.playlistId === 'string' ? nextPayload.playlistId : ''
-    if (playlistId && getMixtapeProjectMixMode(playlistId) === 'stem') {
-      const runtimeAvailable = await isAnalysisRuntimeAvailable('stem').catch(() => false)
-      if (!runtimeAvailable) {
-        try {
-          mainWindow.instance?.webContents.send(
-            'openDialogFromTray',
-            'menu.downloadAnalysisRuntime'
-          )
-        } catch {}
-        return
-      }
+    const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId.trim() : ''
+    if (!playlistId) return
+    if (!isMixtapeStudioProject(playlistId)) {
+      showLegacyProjectHint()
+      return
     }
-    mixtapeWindow.open(nextPayload)
+    mixtapeWindow.open({ ...payload, playlistId })
   })
 
   ipcMain.handle('mixtape:is-window-open-by-playlist-id', (_e, playlistId?: string) => {
@@ -161,24 +146,36 @@ export function registerMixtapeHandlers() {
     async (_e, payload: { playlistId?: string; readOnly?: boolean }) => {
       const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
       const readOnly = payload?.readOnly === true
-      const { items, recovery } = readOnly
-        ? { items: listMixtapeItems(playlistId), recovery: { recovered: [], removedPaths: [] } }
-        : await reconcileMixtapeMissingFiles(playlistId)
-      const gridCleanup = readOnly ? null : await clearMixtapeItemsGridCopiesFromShared(items)
-      const currentItems = gridCleanup?.updated ? listMixtapeItems(playlistId) : items
+      const studio = isMixtapeStudioProject(playlistId)
+      const { items, recovery } =
+        readOnly || !studio
+          ? { items: listMixtapeItems(playlistId), recovery: { recovered: [], removedPaths: [] } }
+          : await reconcileMixtapeMissingFiles(playlistId)
       const sharedGridByFilePath = await loadSharedSongGridDefinitions(
-        currentItems.map((item) => item.filePath)
+        items.map((item) => item.filePath)
       )
-      const itemsWithCanonicalGrid = currentItems.map((item) => {
-        const canonicalGrid = sharedGridByFilePath.get(item.filePath)
-        return canonicalGrid ? { ...item, canonicalGrid } : item
-      })
+      const itemsWithCanonicalGrid = studio
+        ? attachStudioSourceGrids(playlistId, items, sharedGridByFilePath, !readOnly)
+        : items.map((item) => {
+            const canonicalGrid = sharedGridByFilePath.get(item.filePath)
+            return canonicalGrid ? { ...item, canonicalGrid } : item
+          })
       if (readOnly) return { items: itemsWithCanonicalGrid }
       const stemConfig = getMixtapeProjectStemConfig(playlistId)
       const stemSummary = summarizeMixtapeStemStatusByPlaylist(playlistId)
       return {
         items: itemsWithCanonicalGrid,
         recovery,
+        studio,
+        studioProtectedSources: studio
+          ? [
+              ...new Set(
+                accessMixtapeSampleClips({ playlistId })
+                  .map((clip) => clip.trackId)
+                  .filter(Boolean)
+              )
+            ]
+          : undefined,
         mixMode: stemConfig.mixMode,
         stemProfile: stemConfig.stemProfile,
         laneCount: getMixtapeProjectLaneCount(playlistId),
@@ -192,6 +189,8 @@ export function registerMixtapeHandlers() {
     (_event, payload: Parameters<typeof saveTransitionMove>[0]) => saveTransitionMove(payload)
   )
   registerMixtapeSampleHandlers()
+  registerMixtapeStudioPicker()
+  registerMixtapeProjectHandlers()
   registerOutputStreamHandler()
 
   ipcMain.handle(
@@ -204,30 +203,6 @@ export function registerMixtapeHandlers() {
     'mixtape:set-position-lock',
     (_event, payload: Parameters<typeof setMixtapePositionLock>[0]) =>
       setMixtapePositionLock(payload)
-  )
-
-  ipcMain.handle('mixtape:project:get-mix-mode', async (_e, payload?: { playlistId?: string }) => {
-    const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
-    return {
-      mixMode: getMixtapeProjectMixMode(playlistId)
-    }
-  })
-
-  ipcMain.handle(
-    'mixtape:project:set-mix-mode',
-    async (_e, payload?: { playlistId?: string; mixMode?: string }) => {
-      const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
-      const mixModeRaw = typeof payload?.mixMode === 'string' ? payload.mixMode : 'stem'
-      return upsertMixtapeProjectMixMode(playlistId, mixModeRaw as MixtapeMixMode)
-    }
-  )
-
-  ipcMain.handle(
-    'mixtape:project:set-lane-count',
-    async (_e, payload?: { playlistId?: string; laneCount?: number }) => {
-      const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
-      return upsertMixtapeProjectLaneCount(playlistId, payload?.laneCount)
-    }
   )
 
   ipcMain.handle(
@@ -417,7 +392,7 @@ export function registerMixtapeHandlers() {
   ipcMain.handle(
     'mixtape:append',
     async (
-      _e,
+      { sender },
       payload: {
         playlistId?: string
         items?: Array<{
@@ -432,6 +407,10 @@ export function registerMixtapeHandlers() {
     ) => {
       const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
       const inputItems = Array.isArray(payload?.items) ? payload.items : []
+      if (!isMixtapeStudioProject(playlistId)) {
+        if (playlistId && inputItems.length) showLegacyProjectHint()
+        return { inserted: 0, skippedNoBpm: 0 }
+      }
 
       const normalizeText = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
       const normalizeInfo = (value: unknown): MixtapeAnalysisInfo | null => {
@@ -575,8 +554,6 @@ export function registerMixtapeHandlers() {
         info?: MixtapeAnalysisInfo | null
       }> = []
       const filePathSet = new Set<string>()
-      const bpmAnalyzeFilePathSet = new Set<string>()
-      const stemEnqueueFilePathSet = new Set<string>()
       let skippedNoBpm = 0
       for (const item of inputItems) {
         const filePath = normalizeText(item?.filePath)
@@ -608,74 +585,21 @@ export function registerMixtapeHandlers() {
           info
         })
         filePathSet.add(filePath)
-        if (!hasBpmReady(info)) {
-          bpmAnalyzeFilePathSet.add(filePath)
-        }
-        if (!hasReadyStemPaths(info)) {
-          stemEnqueueFilePathSet.add(filePath)
-        }
+      }
+      const grids = await loadSharedSongGridDefinitions(Array.from(filePathSet))
+      for (const item of normalizedItems) {
+        const studioSourceGrid = readStudioSourceGrid(grids.get(item.filePath))
+        item.info = { ...item.info, studioSourceGrid }
       }
       const result = appendMixtapeItems(playlistId, normalizedItems)
-      const filePaths = Array.from(filePathSet)
-      if (filePaths.length > 0) {
-        if (targetPlaylistMixMode === 'eq') {
-          queueUnifiedDisplayWaveforms(filePaths)
-        }
-        if (targetPlaylistMixMode === 'stem') {
-          queueMixtapeRawWaveforms(filePaths)
-        }
-        const stemEnqueueFilePaths = Array.from(stemEnqueueFilePathSet)
-        if (stemEnqueueFilePaths.length > 0) {
-          void enqueueMixtapeStemJobs({
-            playlistId,
-            filePaths: stemEnqueueFilePaths,
-            stemMode: FIXED_MIXTAPE_STEM_MODE,
-            profile: targetStemConfig.stemProfile
-          }).catch((error) => {
-            log.error('[mixtape-stem] enqueue after append failed', {
-              playlistId,
-              fileCount: stemEnqueueFilePaths.length,
-              error
-            })
-          })
-        }
-        const bpmAnalyzeFilePaths = Array.from(bpmAnalyzeFilePathSet)
-        if (bpmAnalyzeFilePaths.length > 0) {
-          // 预分析 BPM（后台，不阻塞返回）
-          void analyzeMixtapeBpmBatchShared(bpmAnalyzeFilePaths)
-            .then(async (bpmResult) => {
-              if (bpmResult.results.length > 0) {
-                const analysisGridEntries = bpmResult.results.flatMap((item) => {
-                  const beatGridMap = createSongBeatGridMapV2FromFixedGrid({
-                    bpm: item.bpm,
-                    firstBeatMs: item.firstBeatMs,
-                    downbeatBeatOffset: item.downbeatBeatOffset,
-                    source: 'analysis'
-                  })
-                  return beatGridMap
-                    ? [
-                        {
-                          filePath: item.filePath,
-                          timeBasisOffsetMs: item.timeBasisOffsetMs,
-                          beatGridMap,
-                          beatGridAlgorithmVersion: item.beatGridAlgorithmVersion
-                        }
-                      ]
-                    : []
-                })
-                const writableGridResults =
-                  await resolveWritableSharedGridEntries(analysisGridEntries)
-                if (!writableGridResults.length) return
-                clearMixtapeItemGridCopiesByFilePath(writableGridResults)
-                void persistAndBroadcastSharedGridEntries(writableGridResults)
-                try {
-                  mixtapeWindow.broadcast?.('mixtape-bpm-batch-ready', {
-                    results: writableGridResults
-                  })
-                } catch {}
-              }
-            })
-            .catch(() => {})
+      if (result.inserted > 0) {
+        const target = getMixtapeStudioWindow(playlistId)?.target.webContents
+        if (target && target !== sender && !target.isDestroyed()) {
+          try {
+            target.send('mixtape:roster-changed', playlistId)
+          } catch (error) {
+            log.error('[mixtape] Could not refresh appended tracks', { playlistId, error })
+          }
         }
       }
       return {
@@ -689,6 +613,7 @@ export function registerMixtapeHandlers() {
     'mixtape:remove',
     async (_e, payload: { playlistId?: string; filePaths?: string[]; itemIds?: string[] }) => {
       const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
+      if (!isMixtapeStudioProject(playlistId)) return { removed: 0 }
       const itemIds = Array.isArray(payload?.itemIds) ? payload.itemIds : []
       const filePaths = Array.isArray(payload?.filePaths) ? payload.filePaths : []
       if (itemIds.length > 0) {
@@ -726,49 +651,40 @@ export function registerMixtapeHandlers() {
     }
   )
 
-  ipcMain.handle('mixtape:analyze-bpm', async (_e, payload: { filePaths?: string[] }) => {
-    const input = Array.isArray(payload?.filePaths) ? payload.filePaths : []
-    try {
-      const result = await analyzeMixtapeBpmBatchShared(input)
-      let writableGridResults: SharedSongGridDefinition[] = []
-      if (result.results.length > 0) {
-        const analysisGridEntries = result.results.flatMap((item) => {
-          const beatGridMap = createSongBeatGridMapV2FromFixedGrid({
-            bpm: item.bpm,
-            firstBeatMs: item.firstBeatMs,
-            downbeatBeatOffset: item.downbeatBeatOffset,
-            source: 'analysis'
-          })
-          return beatGridMap
-            ? [
-                {
-                  filePath: item.filePath,
-                  timeBasisOffsetMs: item.timeBasisOffsetMs,
-                  beatGridMap,
-                  beatGridAlgorithmVersion: item.beatGridAlgorithmVersion
-                }
-              ]
-            : []
-        })
-        writableGridResults = await resolveWritableSharedGridEntries(analysisGridEntries)
-        if (writableGridResults.length > 0) {
-          clearMixtapeItemGridCopiesByFilePath(writableGridResults)
-          await persistAndBroadcastSharedGridEntries(writableGridResults)
-        }
+  ipcMain.handle(
+    'mixtape:analyze-bpm',
+    async (
+      { sender },
+      payload: {
+        playlistId?: string
+        filePaths?: string[]
       }
-      return result.results.length > 0 ? { ...result, results: writableGridResults } : result
-    } catch (error) {
-      log.error('[mixtape] BPM analyze invoke failed', {
-        requested: input.length,
-        error: error instanceof Error ? error.message : String(error)
-      })
-      return {
-        results: [],
-        unresolved: input,
-        unresolvedDetails: input.map((filePath) => ({ filePath, reason: 'invoke failed' }))
+    ) => {
+      const input = Array.isArray(payload?.filePaths) ? payload.filePaths : []
+      const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
+      if (!isMixtapeStudioProject(playlistId)) {
+        return { results: [], unresolved: input, unresolvedDetails: [] }
+      }
+      const request = new AbortController()
+      const cancel = () => request.abort()
+      sender.once('destroyed', cancel)
+      try {
+        return await resolveStudioMixtapeAnalysis(playlistId, input, request.signal)
+      } catch (error) {
+        log.error('[mixtape] BPM analyze invoke failed', {
+          requested: input.length,
+          error: error instanceof Error ? error.message : String(error)
+        })
+        return {
+          results: [],
+          unresolved: input,
+          unresolvedDetails: input.map((filePath) => ({ filePath, reason: 'invoke failed' }))
+        }
+      } finally {
+        sender.removeListener('destroyed', cancel)
       }
     }
-  })
+  )
 
   ipcMain.handle('mixtape:output', async (event, payload?: MixtapeOutputInput) => {
     const requestId = normalizeMixtapeOutputRequestId(payload)
@@ -854,7 +770,6 @@ export function registerMixtapeHandlers() {
       if (!filePath || !hasBeatGridMapInput) {
         return { updated: 0 }
       }
-      const result = clearMixtapeItemGridCopiesByFilePath([{ filePath }])
       await persistAndBroadcastSharedGridBatch(
         [
           {
@@ -884,7 +799,7 @@ export function registerMixtapeHandlers() {
           })
         }
       }
-      return result
+      return { updated: 0 }
     }
   )
 
@@ -894,7 +809,10 @@ export function registerMixtapeHandlers() {
       _e,
       payload?: {
         requireAll?: boolean
-        entries?: Array<{ itemId?: string; gainEnvelope?: Array<{ sec?: number; gain?: number }> }>
+        entries?: Array<{
+          itemId?: string
+          gainEnvelope?: Array<{ sec?: number; gain?: number; bend?: number }>
+        }>
       }
     ) => {
       const entries = Array.isArray(payload?.entries) ? payload.entries : []
@@ -905,7 +823,8 @@ export function registerMixtapeHandlers() {
             ? item.gainEnvelope
                 .map((point) => ({
                   sec: Number(point?.sec),
-                  gain: Number(point?.gain)
+                  gain: Number(point?.gain),
+                  bend: point?.bend
                 }))
                 .filter(
                   (point) =>
@@ -935,7 +854,7 @@ export function registerMixtapeHandlers() {
           beforeFilterOuts?: unknown
           beforeEchoOuts?: unknown
           echoOuts?: unknown
-          gainEnvelope?: Array<{ sec?: number; gain?: number }>
+          gainEnvelope?: Array<{ sec?: number; gain?: number; bend?: number }>
         }>
       }
     ) => {
@@ -970,7 +889,8 @@ export function registerMixtapeHandlers() {
             ? item.gainEnvelope
                 .map((point) => ({
                   sec: Number(point?.sec),
-                  gain: Number(point?.gain)
+                  gain: Number(point?.gain),
+                  bend: point?.bend
                 }))
                 .filter(
                   (point) =>

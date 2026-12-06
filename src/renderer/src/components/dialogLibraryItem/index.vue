@@ -22,7 +22,6 @@ import { handleNameInputKey } from '@renderer/utils/nameInputKey'
 import { libraryNodeNameError } from '@shared/libraryNodeName'
 import { t } from '@renderer/utils/translate'
 import emitter from '../../utils/mitt'
-import { DEFAULT_MIXTAPE_STEM_PROFILE } from '@shared/mixtapeStemProfiles'
 import { isNeteaseVirtualUuid } from '@shared/netease'
 import {
   handleDragStart,
@@ -40,12 +39,6 @@ import {
   sortLibraryTreeChildren
 } from '@renderer/utils/libraryTreeSort'
 import { showNearMouseTip } from '@renderer/utils/nearMouseTip'
-import {
-  clearPendingMixtapeProjectMode,
-  consumePendingMixtapeProjectMode,
-  persistMixtapeProjectMode,
-  setPendingMixtapeProjectMode
-} from '@renderer/composables/mixtape/stemMode'
 import type { IDir, IMenu } from '../../../../types/globals'
 const listIcon = listIconAsset
 type PlaylistContentChangedPayload = {
@@ -87,19 +80,13 @@ const isDialogListType = (node?: IDir | null) => {
   if (isSetDialog.value) return node?.type === 'setList'
   return node?.type === 'songList'
 }
-const resolveMixtapeModeTag = (mixMode?: string) =>
-  mixMode === 'eq' ? t('mixtape.mixModeEqTag') : t('mixtape.mixModeStemTag')
-const resolveMixtapeModeLabel = (mixMode?: string) =>
-  mixMode === 'eq' ? t('mixtape.mixModeEqLabel') : t('mixtape.mixModeStemLabel')
-const resolveMixtapeBadgeTitle = (mixMode?: string) => resolveMixtapeModeLabel(mixMode)
 const nameTextRef = ref<HTMLElement | null>(null)
 const nameTextHovered = ref(false)
 const onlyShowBubbleWhenOverflow = computed(
   () => !Reflect.get(runtime.setting, 'songListBubbleAlways')
 )
 const createPlaylistMenuKey = 'library.createPlaylist'
-const createStemMixtapeMenuKey = 'library.createStemMixtape'
-const createEqMixtapeMenuKey = 'library.createEqMixtape'
+const createMixtapeMenuKey = 'library.createMixtape'
 const createSetPlaylistMenuKey = 'library.createSetPlaylist'
 const createSetFolderMenuKey = 'library.createSetFolder'
 const createFolderMenuKey = 'library.createFolder'
@@ -156,7 +143,6 @@ const inputBlurHandle = async () => {
       const siblings = fatherDirData?.children
       const index = siblings?.findIndex((item) => item.uuid === props.uuid) ?? -1
       if (siblings && index >= 0) {
-        clearPendingMixtapeProjectMode(props.uuid)
         siblings.splice(index, 1)
       }
     }
@@ -195,12 +181,7 @@ const inputBlurHandle = async () => {
       if (!disposed) emits('setCreateFailed')
       return
     }
-    if (dirData.type === 'mixtapeList') {
-      const projectMode = consumePendingMixtapeProjectMode(dirData.uuid)
-      if (success && projectMode) {
-        await persistMixtapeProjectMode(dirData.uuid, projectMode)
-      }
-    }
+
     // 命名完成并写盘成功后，再在对话框中高亮该歌单（不触发双击）
     if (isDialogListType(dirData)) {
       runtime.dialogSelectedSongListUUID = dirData.uuid
@@ -229,11 +210,7 @@ if (dirData && dirData.dirName == '') {
 const rightClickMenuShow = ref(false)
 const buildCreateMenuItems = (): IMenu[] => {
   if (isMixtapeDialog.value) {
-    return [
-      { menuName: createStemMixtapeMenuKey },
-      { menuName: createEqMixtapeMenuKey },
-      { menuName: createFolderMenuKey }
-    ]
+    return [{ menuName: createMixtapeMenuKey }, { menuName: createFolderMenuKey }]
   }
   if (isSetDialog.value) {
     return [{ menuName: createSetPlaylistMenuKey }, { menuName: createSetFolderMenuKey }]
@@ -329,25 +306,15 @@ const contextmenuEvent = async (event: MouseEvent) => {
         type: result.menuName == createSetPlaylistMenuKey ? 'setList' : 'songList'
       })
       if (isSetDialog.value) runtime.dialogSelectedSongListUUID = ''
-    } else if (
-      result.menuName == createStemMixtapeMenuKey ||
-      result.menuName == createEqMixtapeMenuKey
-    ) {
+    } else if (result.menuName == createMixtapeMenuKey) {
       dirChildRendered.value = true
       dirChildShow.value = true
       const newUuid = uuidV4()
-      const mixMode = result.menuName == createEqMixtapeMenuKey ? 'eq' : 'stem'
       dirData.children = dirData.children || []
       dirData.children.unshift({
         uuid: newUuid,
         dirName: '',
-        type: 'mixtapeList',
-        mixMode,
-        stemProfile: DEFAULT_MIXTAPE_STEM_PROFILE
-      })
-      setPendingMixtapeProjectMode(newUuid, {
-        mixMode,
-        stemProfile: DEFAULT_MIXTAPE_STEM_PROFILE
+        type: 'mixtapeList'
       })
     } else if (
       result.menuName == createFolderMenuKey ||
@@ -806,6 +773,7 @@ watch(
         <span
           ref="nameTextRef"
           class="nameText"
+          :class="{ 'nameText--mixtape': dirData.type === 'mixtapeList' }"
           @mouseenter="isDialogListType(dirData) && (nameTextHovered = true)"
           @mouseleave="nameTextHovered = false"
           >{{ dirData.dirName }}</span
@@ -816,19 +784,6 @@ watch(
           :title="dirData.dirName"
           :only-when-overflow="onlyShowBubbleWhenOverflow"
         />
-        <span v-if="dirData.type === 'mixtapeList'" class="mixtapeBadgeGroup">
-          <bubbleBoxTrigger
-            tag="span"
-            class="mixModeBadge"
-            :class="{
-              'is-eq': dirData.mixMode === 'eq',
-              'is-stem': dirData.mixMode !== 'eq'
-            }"
-            :title="resolveMixtapeBadgeTitle(dirData.mixMode)"
-          >
-            <span>{{ resolveMixtapeModeTag(dirData.mixMode) }}</span>
-          </bubbleBoxTrigger>
-        </span>
         <bubbleBoxTrigger
           v-if="
             dirData.type === 'songList' &&
@@ -914,39 +869,8 @@ watch(
   white-space: nowrap;
 }
 
-.mixtapeBadgeGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.mixModeBadge {
-  width: 50px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  box-sizing: border-box;
-}
-
-.mixModeBadge.is-eq {
-  background-color: rgba(255, 184, 77, 0.18);
-  color: #d98300;
-}
-
-.mixModeBadge.is-stem {
-  background-color: rgba(91, 173, 255, 0.18);
-  color: #2f85d8;
+.nameText--mixtape {
+  padding-right: 0;
 }
 
 .countBadge {

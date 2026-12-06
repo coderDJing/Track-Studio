@@ -105,6 +105,28 @@ it('keeps the EQ of visible lanes across transport restarts and lane count chang
   expect(monitor.settings(0).low).toBe(0.5)
 })
 
+it('applies Studio sample mutes to the mix and keeps solo independent', () => {
+  const monitor = createLaneMonitor(true)
+  monitor.setRoutes(
+    new Map([
+      ['song:a', 0],
+      ['sample:first', 2],
+      ['sample:second', 3]
+    ])
+  )
+  monitor.select(2)
+  expect(monitor.isLaneAudible(0)).toBe(false)
+  expect(monitor.isLaneAudible(2)).toBe(true)
+  expect(monitor.isSampleMuted('sample:second')).toBe(false)
+  monitor.setSampleMutes([0])
+  expect(monitor.isSampleMuted('sample:first')).toBe(true)
+  expect(monitor.isLaneAudible(2)).toBe(false)
+  monitor.select(null)
+  expect(monitor.isLaneAudible(0)).toBe(true)
+  expect(monitor.isLaneAudible(3)).toBe(true)
+  expect(monitor.isSampleMuted('song:a')).toBe(false)
+})
+
 it('rejects high frequencies which would alias to a sung A, while preserving a sung note on the other channel at common audio rates', async () => {
   for (const rate of [44100, 48000]) {
     const samples = Float32Array.from(

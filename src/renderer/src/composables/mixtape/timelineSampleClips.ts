@@ -12,6 +12,7 @@ import {
 } from './timelineTransportPlaybackRate'
 import type { TransportEntry, TransportStemId } from './timelineTransportAudioData'
 import type { MixtapeTrack } from './types'
+import { sampleEffectsTailSec } from './timelineSampleEffects'
 
 // A track's mix-out trims its timeline presence. Clips may still reference audio past it.
 export function sampleSourceDuration(
@@ -30,9 +31,15 @@ export function sampleClipLength(clip: MixtapeSampleClip, trackDuration: number)
 
 export function sampleAudibleLength(clip: MixtapeSampleClip, duration: number, bpm?: number) {
   const length = sampleClipLength(clip, duration)
-  return length && clip.lastBeatEcho
-    ? length + 2 * sampleEchoBeatSec(clip.startSec + length, bpm)
-    : length
+  const tapTail =
+    length && clip.lastBeatEcho ? 2 * sampleEchoBeatSec(clip.startSec + length, bpm) : 0
+  return (
+    length +
+    Math.max(
+      tapTail,
+      sampleEffectsTailSec(clip.effects, clip.sourceStartSec, length, clip.startSec, bpm ?? 120)
+    )
+  )
 }
 
 export function samplePlaybackEntries(
@@ -54,6 +61,8 @@ export function samplePlaybackEntries(
         ...entry,
         trackId: `echo:${entry.trackId}:${tap}`,
         echoTap: { sourceId: entry.trackId, level: 0.5 ** tap },
+        sampleEffects: undefined,
+        effectTailSec: undefined,
         startSec,
         syncAnchorSec: startSec,
         duration,
@@ -105,6 +114,8 @@ export function projectSampleClip(
     sampleClip: true,
     rangeStems: false,
     rangeEq: false,
+    studioStem: false,
+    studioFx: undefined,
     windowSource: audioRef ? undefined : windowSource,
     replacementRanges: undefined,
     pumpPoints: undefined,
@@ -114,6 +125,14 @@ export function projectSampleClip(
     sampleFilter: clip.filterPoints,
     sampleEq: clip.eqPoints,
     sampleVolume: clip.volumePoints,
+    sampleEffects: clip.effects,
+    effectTailSec: sampleEffectsTailSec(
+      clip.effects,
+      clip.sourceStartSec,
+      duration,
+      clip.startSec,
+      source.bpm
+    ),
     ...sampleFades(clip, duration),
     trackId: `sample:${clip.id}`,
     filePath: audio.filePath,

@@ -2,6 +2,7 @@ import path = require('path')
 import { getLibraryDb } from '../libraryDb'
 import { log } from '../log'
 import { firstString } from './metadataText'
+import { readMixtapeExportComment } from './mixtapeExportComment'
 import { hasFailedMp3Metadata } from './songMetadataRetry'
 import { readWavRiffInfoWindows } from './wavRiffInfo'
 import type { ISongInfo } from '../../types/globals'
@@ -194,7 +195,9 @@ export async function readMissingSetComments(
         try {
           const { parseFile } = await import('music-metadata')
           const metadata = await parseFile(filePath, { skipCovers: true })
-          const comment = firstString(metadata.common.comment)
+          const comment =
+            (await readMixtapeExportComment(metadata, filePath)) ||
+            firstString(metadata.common.comment)
           const riff =
             !comment &&
             process.platform === 'win32' &&

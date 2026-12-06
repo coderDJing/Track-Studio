@@ -1,5 +1,5 @@
 import { nextTick, watchPostEffect } from 'vue'
-import { TIMELINE_SIDE_PADDING_PX } from './constants'
+import { RENDER_ZOOM_STEP, TIMELINE_END_EXTENSION_PX, TIMELINE_SIDE_PADDING_PX } from './constants'
 import type { useMixtape } from '../useMixtape'
 
 export async function zoomToTimelineRange(
@@ -23,10 +23,24 @@ export async function zoomToTimelineRange(
   mix.timelineScrollLeft.value = viewport.scrollLeft
 }
 
-export function fitNewMashupOnOpen(mix: ReturnType<typeof useMixtape>) {
+export function fitTimelineProject(mix: ReturnType<typeof useMixtape>) {
+  const width = mix.timelineViewportWidth.value
+  const end = mix.timelineDurationSec.value
+  if (!width || !(end > 0)) return
+  const usableWidth = width - 2 * TIMELINE_SIDE_PADDING_PX - TIMELINE_END_EXTENSION_PX - 1
+  const roundingRoom =
+    (end * mix.resolveSampleTimelineScale() * RENDER_ZOOM_STEP) / (2 * mix.renderZoomLevel.value)
+  mix.suspendFollowPlayhead()
+  return zoomToTimelineRange(mix, 0, end, Math.max(1, usableWidth - roundingRoom) / width)
+}
+
+export function fitArrangementOnOpen(mix: ReturnType<typeof useMixtape>, studio: boolean) {
   if (new URLSearchParams(location.search).get('fitArrangement') !== '1') return
   const stop = watchPostEffect(() => {
-    if (!mix.timelineViewportWidth.value || !mix.sampleClips.clips.value.length) return
+    const hasArrangement = studio
+      ? mix.tracks.value.length > 0
+      : mix.sampleClips.clips.value.length > 0
+    if (!mix.timelineViewportWidth.value || !hasArrangement) return
     const end = mix.timelineDurationSec.value
     if (!(end > 0)) return
     stop()

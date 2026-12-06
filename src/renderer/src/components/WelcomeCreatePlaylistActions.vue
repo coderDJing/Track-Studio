@@ -11,7 +11,7 @@ import { requestUserGuideStep } from '@renderer/composables/userGuideBridge'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 type WelcomePlaylistAction = {
-  kind: 'songList' | 'setList' | 'stemMixtape' | 'eqMixtape' | 'pasteSet'
+  kind: 'songList' | 'setList' | 'mixtape' | 'pasteSet'
   label: string
 }
 
@@ -35,10 +35,7 @@ const welcomePlaylistActions = computed<WelcomePlaylistAction[]>(() => {
         { kind: 'pasteSet', label: t('library.pasteSet') }
       ]
     case 'MixtapeLibrary':
-      return [
-        { kind: 'stemMixtape', label: t('library.createStemMixtape') },
-        { kind: 'eqMixtape', label: t('library.createEqMixtape') }
-      ]
+      return [{ kind: 'mixtape', label: t('library.createMixtape') }]
     default:
       return []
   }

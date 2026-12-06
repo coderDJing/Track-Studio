@@ -15,6 +15,8 @@ export function entryHasExactEnd(entry: TransportEntry) {
   return (
     !!entry.sampleClip ||
     !!entry.echoTap ||
+    (entry.tempoSnapshot?.studioSourceWindow?.endSec !== undefined &&
+      entry.localStartSec + entry.duration >= entry.trackDuration - 0.00001) ||
     (cut !== undefined && entry.localStartSec + entry.duration >= cut - 0.00001)
   )
 }

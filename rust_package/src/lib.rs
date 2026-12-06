@@ -53,6 +53,7 @@ pub use crate::ffmpeg_decode::{
 };
 mod horizontal_browse_transport;
 mod mixxx_waveform;
+mod mixtape_loudness;
 mod pioneer_anlz_raw;
 mod pioneer_cues;
 mod pioneer_export;

@@ -1,10 +1,12 @@
 import { sampleWarpAt } from '@shared/mixtapeSampleWarp'
+import { resolveStudioSourceWindow } from '@shared/mixtapeStudioSourceWindow'
 import {
   buildTrackTargetBeatIntegralCache,
   buildTrackVisibleGridLinesFromDynamicSourceGrid,
   buildTempoRatioIntegralCache,
   buildTrackVisibleGridLines,
   createDynamicSourceBeatMap,
+  createTrackSourceBeatClock,
   resolveTrackBpmEnvelopeRenderablePoints,
   resolveTrackLocalSecAtSourceTime,
   resolveTrackSourceTimeAtLocalSec,
@@ -314,16 +316,22 @@ const createMasterGridTrackTimeMap = (input: TrackTimeMapInput): TrackTimeMap =>
     phaseOffsetSec: input.masterGridPhaseOffsetSec,
     fallbackBpm: Number(input.masterGridFallbackBpm) || Number(input.fallbackBpm) || 128
   })
-  const dynamicSourceBeatMap = createDynamicSourceBeatMap(
+  const sourceClock = createTrackSourceBeatClock(
     input.sourceBeatGridMap,
-    sourceDurationSec
+    sourceDurationSec,
+    beatSourceSec
   )
   const trackStartBeat = masterGrid.mapSecToBeats(trackStartSec)
-  if (dynamicSourceBeatMap) {
+  const window = resolveStudioSourceWindow(input.studioSourceWindow, sourceDurationSec)
+  const cropped = window.startSec > 0 || window.endSec < sourceDurationSec
+  const windowStartBeat = sourceClock.beatAt(window.startSec)
+  if (sourceClock.dynamic || cropped) {
     durationSec = roundTrackTempoSec(
       Math.max(
         0,
-        masterGrid.mapBeatsToSec(trackStartBeat + dynamicSourceBeatMap.beatSpan) - trackStartSec
+        masterGrid.mapBeatsToSec(
+          trackStartBeat + sourceClock.beatAt(window.endSec) - windowStartBeat
+        ) - trackStartSec
       )
     )
   }
@@ -337,10 +345,8 @@ const createMasterGridTrackTimeMap = (input: TrackTimeMapInput): TrackTimeMap =>
     allowOffGrid: point.allowOffGrid === true ? true : undefined
   }))
   const mapSourceToLocal = (sourceSec: number) => {
-    if (dynamicSourceBeatMap) {
-      const sourceBeatDelta =
-        dynamicSourceBeatMap.mapSourceToBeatOrdinal(sourceSec) -
-        dynamicSourceBeatMap.startBeatOrdinal
+    if (sourceClock.dynamic || cropped) {
+      const sourceBeatDelta = sourceClock.beatAt(sourceSec) - windowStartBeat
       const localSec = masterGrid.mapBeatsToSec(trackStartBeat + sourceBeatDelta) - trackStartSec
       return roundTrackTempoSec(clampTrackTempoNumber(localSec, 0, durationSec))
     }
@@ -354,11 +360,15 @@ const createMasterGridTrackTimeMap = (input: TrackTimeMapInput): TrackTimeMap =>
     })
   }
   const mapLocalToSource = (localSec: number) => {
-    if (dynamicSourceBeatMap) {
+    if (sourceClock.dynamic || cropped) {
       const safeLocalSec = clampTrackTempoNumber(Number(localSec) || 0, 0, durationSec)
+      if (cropped && safeLocalSec === 0) return window.startSec
+      if (cropped && safeLocalSec === durationSec) return window.endSec
       const timelineBeat = masterGrid.mapSecToBeats(trackStartSec + safeLocalSec)
-      return dynamicSourceBeatMap.mapBeatOrdinalToSource(
-        dynamicSourceBeatMap.startBeatOrdinal + (timelineBeat - trackStartBeat)
+      return clampTrackTempoNumber(
+        sourceClock.timeAt(windowStartBeat + (timelineBeat - trackStartBeat)),
+        window.startSec,
+        window.endSec
       )
     }
     return mapTrackLocalToSourceOnMasterGrid({
@@ -375,18 +385,19 @@ const createMasterGridTrackTimeMap = (input: TrackTimeMapInput): TrackTimeMap =>
       sourceBeatGridMap: input.sourceBeatGridMap,
       sourceDurationSec,
       zoom,
-      mapSourceToLocal
+      mapSourceToLocal,
+      sourceWindow: cropped ? window : undefined
     }) ??
     buildTrackVisibleGridLinesOnMasterGrid({
       grid: masterGrid,
       trackStartSec,
       durationSec,
-      sourceDurationSec,
-      firstBeatSourceSec,
+      sourceDurationSec: window.endSec - window.startSec,
+      firstBeatSourceSec: firstBeatSourceSec - window.startSec,
       beatSourceSec,
       downbeatBeatOffset,
       zoom
-    })
+    }).map((line) => ({ ...line, sourceSec: line.sourceSec + window.startSec }))
   const gridResolvers = createGridResolvers({ durationSec, buildLines })
 
   return {
@@ -445,6 +456,7 @@ export const createTrackTimeMapFromSnapshotPayload = (
     beatSourceSec: Number(snapshot.beatSourceSec) || 0,
     downbeatBeatOffset: Number(snapshot.downbeatBeatOffset) || 0,
     sourceBeatGridMap: snapshot.sourceBeatGridMap,
+    studioSourceWindow: snapshot.studioSourceWindow,
     loopSegments: Array.isArray(snapshot.loopSegments)
       ? snapshot.loopSegments.map((segment) => ({
           startSec: Number(segment.startSec),

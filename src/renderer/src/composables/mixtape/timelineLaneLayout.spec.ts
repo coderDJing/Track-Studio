@@ -12,6 +12,14 @@ import {
   resolveMixtapeTrackLaneBaseHeight
 } from './constants'
 import { resolveTimelineScalableBaseHeightByTrackCount } from './timelineVisualScaleConfig'
+import {
+  STUDIO_OVERVIEW_HEIGHT,
+  STUDIO_RULER_HEIGHT,
+  STUDIO_TRANSITION_STRIP_HEIGHT,
+  studioTempoLaneHeight,
+  studioTrackAreaHeight,
+  studioViewportScale
+} from './studioTimelineGeometry'
 import type { MixtapeTrack } from './types'
 
 const createTrack = (id: string, laneIndex?: number): MixtapeTrack => ({
@@ -146,6 +154,23 @@ describe('Mixtape 泳道数切换', () => {
     const fourLane = resolveTimelineScalableBaseHeightByTrackCount(4, 4)
     expect(fourLane).toBeGreaterThan(twoLane)
     expect(fourLane - twoLane).toBeLessThan(120)
+  })
+
+  it('computes whole song rows without clipping the tempo lane at odd viewport heights', () => {
+    const viewportHeight = 593
+    const laneCount = 2
+    for (const expanded of [false, true]) {
+      const tempoHeight = studioTempoLaneHeight(expanded)
+      const scale = studioViewportScale(viewportHeight, laneCount, expanded)
+      const laneHeight = Math.round(scale * resolveMixtapeTrackLaneBaseHeight(laneCount))
+      const usedHeight =
+        STUDIO_OVERVIEW_HEIGHT +
+        STUDIO_RULER_HEIGHT +
+        STUDIO_TRANSITION_STRIP_HEIGHT +
+        studioTrackAreaHeight(laneCount, laneHeight, tempoHeight)
+      expect(viewportHeight - usedHeight).toBeGreaterThanOrEqual(0)
+      expect(viewportHeight - usedHeight).toBeLessThan(laneCount)
+    }
   })
 
   it('四轨时把包络预览与概览压薄，把高度让给泳道区', () => {

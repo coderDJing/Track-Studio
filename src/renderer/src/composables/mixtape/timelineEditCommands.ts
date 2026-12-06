@@ -1,21 +1,18 @@
-import { useRuntimeStore } from '@renderer/stores/runtime'
 import { placeSampleAt, toggleSampleLink } from './mixtapeSampleLinks'
 import { sampleClipLength, sampleSourceDuration } from './timelineSampleClips'
 import { nextTick } from 'vue'
 import { type MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import type { useMixtape } from '../useMixtape'
 import type { useTransitionAudition } from './useTransitionAudition'
-import { zoomToTimelineRange } from './timelineRangeZoom'
+import { fitTimelineProject } from './timelineRangeZoom'
 
 const textField = 'input, textarea, [contenteditable=true], [role=combobox], select'
 export function createTimelineEditCommands(
   mix: ReturnType<typeof useMixtape>,
   audition: ReturnType<typeof useTransitionAudition>,
   save: (clip: MixtapeSampleClip | null, id?: string) => Promise<boolean>,
-  busy: () => boolean,
-  findMashup: () => void
+  busy: () => boolean
 ) {
-  const runtime = useRuntimeStore()
   function nativeTarget(target: EventTarget | null) {
     return (
       !(target instanceof Element) ||
@@ -37,13 +34,6 @@ export function createTimelineEditCommands(
     const target = event.target as Element
     const key = event.key.toLowerCase()
     const modifier = event.metaKey || event.ctrlKey
-    const platformModifier =
-      runtime.platform === 'Mac' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-    if (platformModifier && event.shiftKey && key === 'm') {
-      event.preventDefault()
-      if (!event.repeat && !busy()) findMashup()
-      return
-    }
     const sampleId = target.closest<HTMLElement>('[data-sample-id]')?.dataset.sampleId
     if (sampleId && !event.shiftKey && ((modifier && key === 'd') || (!modifier && key === 'l'))) {
       const clip = mix.sampleClips.clips.value.find((item) => item.id === sampleId)
@@ -79,7 +69,7 @@ export function createTimelineEditCommands(
       mix.applyRenderZoomImmediate()
     } else if (key === '0' && !event.shiftKey) {
       event.preventDefault()
-      void zoomToTimelineRange(mix, 0, mix.timelineDurationSec.value, 0.94)
+      void fitTimelineProject(mix)
     }
   }
   return { keydown }

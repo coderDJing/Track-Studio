@@ -75,3 +75,24 @@ export function mixtapeChapterInputs(
   }
   return rows
 }
+
+// ClubCraft's Studio CUE entries use the middle of the incoming transition.
+export function mixtapeStudioChapterInputs(
+  tracks: MixtapeTrack[],
+  duration: (track: MixtapeTrack) => number
+) {
+  const rows = tracks.map((track) => ({ track, start: Math.max(0, Number(track.startSec) || 0) }))
+  rows.sort((a, b) => a.start - b.start || a.track.mixOrder - b.track.mixOrder)
+  return rows.map(({ track, start }, index) => {
+    const previous = rows[index - 1]
+    const overlapEnd = previous
+      ? Math.min(previous.start + duration(previous.track), start + duration(track))
+      : 0
+    return {
+      entrySec: previous ? (start + Math.max(start, overlapEnd)) / 2 : 0,
+      title: track.title,
+      artist: track.artist,
+      filePath: track.filePath
+    }
+  })
+}

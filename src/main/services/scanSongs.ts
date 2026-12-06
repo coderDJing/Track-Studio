@@ -39,6 +39,7 @@ import {
 import { preserveCachedAddedAtMs } from '../../shared/songAddedAt'
 import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
 import { firstString } from './metadataText'
+import { readMixtapeExportComment } from './mixtapeExportComment'
 import { needsMetadataRetry } from './songMetadataRetry'
 import { log } from '../log'
 
@@ -779,11 +780,12 @@ export async function scanSongList(
           : meta.fileName
       let artist = metadata.common?.artist
       let album = metadata.common?.album
-      let comment = firstString(metadata.common?.comment)
+      const exportComment = await readMixtapeExportComment(metadata, url)
+      let comment = exportComment || firstString(metadata.common?.comment)
       let genre = metadata.common?.genre?.[0]
 
       // Windows + WAV：用 LIST/INFO 覆盖明显异常的 common 值（如 '0!0!0!' 或夹杂 \x00）
-      if (process.platform === 'win32' && extLower === '.wav') {
+      if (!exportComment && process.platform === 'win32' && extLower === '.wav') {
         try {
           const info = await readWavRiffInfoWindows(url)
           if (info) {

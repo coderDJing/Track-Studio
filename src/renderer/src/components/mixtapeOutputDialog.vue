@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import MixtapeVirtualDjFade from './mixtape/MixtapeVirtualDjFade.vue'
 import {
   readExportPreferences,
   isExportTail,
@@ -20,7 +19,6 @@ import utils from '@renderer/utils/utils'
 const scope = uuidV4()
 
 const props = defineProps({
-  playlistId: String,
   sample: Boolean,
   selection: Boolean,
   sampleSourceKind: String as () => SampleKind,
@@ -54,7 +52,6 @@ const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const preferences = readExportPreferences(props.sample, props.outputFormat)
 const cueSheet = ref(preferences.cueSheet)
-const limiter = ref(preferences.limiter)
 const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
 const tail = ref<number | string>(preferences.tailSec ?? 2)
 const tailValid = computed(
@@ -72,14 +69,7 @@ const sourceOptions = computed(() =>
   }))
 )
 const draftPath = ref(props.outputPath)
-const draftFormat = ref<ExportFormatChoice | 'virtualdj'>(preferences.format)
-const virtualDj = computed(() => draftFormat.value === 'virtualdj')
-const fadeEditor = ref<InstanceType<typeof MixtapeVirtualDjFade>>()
-const vdjBusy = ref(false)
-const vdjMessage = ref('')
-watch(draftFormat, () => {
-  vdjMessage.value = ''
-})
+const draftFormat = ref<ExportFormatChoice>(preferences.format)
 const selectionFilename = (kind: SampleKind) =>
   kind === 'full'
     ? props.outputFilename
@@ -99,10 +89,7 @@ const formatOptions = computed(() => [
   { label: 'WAV · 16-bit PCM', value: 'wav' },
   { label: 'WAV · 24-bit PCM', value: 'wav24' },
   { label: 'WAV · 32-bit Float', value: 'wav32f' },
-  ...(props.sample ? [] : [{ label: 'MP3', value: 'mp3' }]),
-  ...(!props.sample && !props.selection && props.playlistId
-    ? [{ label: t('mixtape.vdjFormat'), value: 'virtualdj' }]
-    : [])
+  ...(props.sample ? [] : [{ label: 'MP3', value: 'mp3' }])
 ])
 
 const handlePickOutputPath = async () => {
@@ -114,47 +101,12 @@ const handlePickOutputPath = async () => {
   }
 }
 
-const confirm = async (mode: 'merge' | 'create' = 'merge') => {
-  if (vdjBusy.value) return
-  if (virtualDj.value) {
-    if (fadeEditor.value?.valid === false) return
-    vdjBusy.value = true
-    vdjMessage.value = ''
-    try {
-      const result = await window.electron.ipcRenderer.invoke(
-        'mixtape:export-virtualdj',
-        props.playlistId,
-        mode,
-        fadeEditor.value?.selection
-      )
-      if (result) {
-        const lines = [t('mixtape.vdjDone', { added: result.added, matched: result.matched })]
-        if (result.skippedGrids || result.skippedCues)
-          lines.push(
-            t('mixtape.vdjSkipped', { grids: result.skippedGrids, cues: result.skippedCues })
-          )
-        if (result.writtenFade || result.skippedFade)
-          lines.push(
-            t('mixtape.vdjFade.done', { written: result.writtenFade, skipped: result.skippedFade })
-          )
-        if (result.backup) lines.push(t('mixtape.vdjBackup', { path: result.backup }))
-        vdjMessage.value = lines.join('\n')
-      }
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e)
-      const key = message.match(/mixtape\.\w+$/)?.[0]
-      vdjMessage.value = key ? t(key) : message
-    } finally {
-      vdjBusy.value = false
-    }
-    return
-  }
+const confirm = () => {
   if (!tailValid.value) return
   emit('confirm', {
     outputPath: draftPath.value,
     outputFormat: draftFormat.value === 'mp3' ? 'mp3' : 'wav',
     cueSheet: !props.sample && draftFormat.value !== 'mp3' && cueSheet.value,
-    limiter: limiter.value,
     ...(!props.sample &&
       fixedTail.value === 'fixed' &&
       isExportTail(tail.value) && { tailSec: tail.value }),
@@ -165,7 +117,6 @@ const confirm = async (mode: 'merge' | 'create' = 'merge') => {
 }
 
 const cancel = () => {
-  if (vdjBusy.value) return
   closeWithAnimation(() => {
     emit('cancel')
   })
@@ -208,7 +159,6 @@ onUnmounted(() => {
           <div class="form-control">
             <BaseSelect
               v-model="draftFormat"
-              :disabled="vdjBusy"
               :options="formatOptions"
               :aria-label="t('mixtape.outputFormat')"
               width="100%"
@@ -216,127 +166,82 @@ onUnmounted(() => {
             />
           </div>
         </div>
-        <div v-if="virtualDj" class="vdj-info">
-          <p>{{ t('mixtape.vdjHint') }}</p>
-          <MixtapeVirtualDjFade ref="fadeEditor" :busy="vdjBusy" />
-          <p v-if="vdjMessage" role="status">{{ vdjMessage }}</p>
+        <div class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.outputPath') }}</div>
+          <div class="form-control">
+            <bubbleBoxTrigger
+              tag="div"
+              class="choose-dir"
+              :class="{ 'choose-dir--empty': !draftPath }"
+              :title="outputPathDisplay"
+              @click="handlePickOutputPath"
+            >
+              {{ outputPathDisplay }}
+            </bubbleBoxTrigger>
+          </div>
         </div>
-        <template v-else>
-          <div class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.outputPath') }}</div>
-            <div class="form-control">
-              <bubbleBoxTrigger
-                tag="div"
-                class="choose-dir"
-                :class="{ 'choose-dir--empty': !draftPath }"
-                :title="outputPathDisplay"
-                @click="handlePickOutputPath"
-              >
-                {{ outputPathDisplay }}
-              </bubbleBoxTrigger>
-            </div>
+        <div v-if="sampleSourceKind" class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.exportSource') }}</div>
+          <div class="form-control">
+            <BaseSelect
+              v-model="selectionKind"
+              :options="sourceOptions"
+              width="100%"
+              :aria-label="t('mixtape.exportSource')"
+            />
           </div>
-          <div v-if="sampleSourceKind" class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.exportSource') }}</div>
-            <div class="form-control">
+        </div>
+        <div class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.outputFilename') }}</div>
+          <div class="form-control">
+            <input v-model="draftFilename" class="text-input" type="text" />
+          </div>
+        </div>
+        <div v-if="!sample" class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.exportTail') }}</div>
+          <div class="form-control">
+            <div class="tail-controls">
               <BaseSelect
-                v-model="selectionKind"
-                :options="sourceOptions"
+                v-model="fixedTail"
+                :options="tailChoices"
+                :aria-label="t('mixtape.exportTail')"
                 width="100%"
-                :aria-label="t('mixtape.exportSource')"
+                :show-bubble="false"
               />
-            </div>
-          </div>
-          <div class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.outputFilename') }}</div>
-            <div class="form-control">
-              <input v-model="draftFilename" class="text-input" type="text" />
-            </div>
-          </div>
-          <div v-if="!sample" class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.exportTail') }}</div>
-            <div class="form-control">
-              <div class="tail-controls">
-                <BaseSelect
-                  v-model="fixedTail"
-                  :options="tailChoices"
-                  :aria-label="t('mixtape.exportTail')"
-                  width="100%"
-                  :show-bubble="false"
+              <label v-if="fixedTail === 'fixed'" class="tail-seconds">
+                <input
+                  v-model.number="tail"
+                  class="text-input"
+                  type="number"
+                  min="0"
+                  max="10"
+                  step="any"
+                  :aria-invalid="!tailValid"
+                  :aria-label="t('mixtape.exportTailSeconds')"
                 />
-                <label v-if="fixedTail === 'fixed'" class="tail-seconds">
-                  <input
-                    v-model.number="tail"
-                    class="text-input"
-                    type="number"
-                    min="0"
-                    max="10"
-                    step="any"
-                    :aria-invalid="!tailValid"
-                    :aria-label="t('mixtape.exportTailSeconds')"
-                  />
-                  {{ t('mixtape.exportSecondsUnit') }}
-                </label>
-              </div>
-              <small v-if="fixedTail === 'fixed'" class="tail-hint">{{
-                t(tailValid ? 'mixtape.exportTailHint' : 'mixtape.exportTailInvalid')
-              }}</small>
+                {{ t('mixtape.exportSecondsUnit') }}
+              </label>
             </div>
+            <small v-if="fixedTail === 'fixed'" class="tail-hint">{{
+              t(tailValid ? 'mixtape.exportTailHint' : 'mixtape.exportTailInvalid')
+            }}</small>
           </div>
-          <label v-if="!sample && draftFormat !== 'mp3'" class="limit-option">
-            <input v-model="cueSheet" type="checkbox" /> {{ t('mixtape.writeCueSheet') }}
-          </label>
-          <label v-if="!sample" class="limit-option"
-            ><input v-model="limiter" type="checkbox" /> {{ t('mixtape.peak.enable') }}</label
-          >
-        </template>
+        </div>
+        <label v-if="!sample && draftFormat !== 'mp3'" class="limit-option">
+          <input v-model="cueSheet" type="checkbox" /> {{ t('mixtape.writeCueSheet') }}
+        </label>
       </div>
       <DialogActionFooter
-        :action-label="t(virtualDj ? 'mixtape.vdjChoose' : 'mixtape.outputAction')"
-        :cancel-disabled="vdjBusy"
-        :action-disabled="vdjBusy || (virtualDj ? fadeEditor?.valid === false : !tailValid)"
-        @confirm="confirm()"
+        :action-label="t('mixtape.outputAction')"
+        :action-disabled="!tailValid"
+        @confirm="confirm"
         @cancel="cancel"
-      >
-        <template v-if="virtualDj" #secondary>
-          <button
-            type="button"
-            class="vdj-create"
-            :disabled="vdjBusy || fadeEditor?.valid === false"
-            @keydown.enter.stop.prevent="confirm('create')"
-            @click="confirm('create')"
-          >
-            {{ t('mixtape.vdjCreate') }}
-          </button>
-        </template>
-      </DialogActionFooter>
+      />
     </div>
   </div>
 </template>
 
 <style lang="scss" scoped>
-.vdj-create {
-  margin-inline-end: auto;
-  border: 0;
-  padding: 4px;
-  font: inherit;
-  color: var(--text-secondary);
-  background: transparent;
-  cursor: pointer;
-}
-.vdj-create:hover {
-  color: var(--text);
-}
-.vdj-info {
-  color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 1.55;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-.vdj-info p {
-  margin: 0 0 6px;
-}
 .tail-controls,
 .tail-seconds {
   display: flex;

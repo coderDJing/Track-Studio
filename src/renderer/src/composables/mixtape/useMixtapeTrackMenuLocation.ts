@@ -38,7 +38,7 @@ export function useMixtapeTrackMenuLocation(
       style: { left: `${left}px`, width: `${Math.max(1, right - left)}px` }
     }
   })
-  function setMenuLocation(item: TimelineTrackLayout, event: MouseEvent) {
+  function openTrackMenu(item: TimelineTrackLayout, event: MouseEvent, countItems: () => number) {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     menuLocation.value = rect.width
       ? {
@@ -49,6 +49,7 @@ export function useMixtapeTrackMenuLocation(
               mixtape.resolveSampleTimelineScale()
         }
       : null
+    mixtape.handleTrackContextMenu(item, event, countItems())
   }
   watch(
     mixtape.trackContextMenuVisible,
@@ -57,5 +58,5 @@ export function useMixtapeTrackMenuLocation(
     },
     { flush: 'sync' }
   )
-  return { menuLocation, menuOverlap, overlapPreview, setMenuLocation }
+  return { menuLocation, menuOverlap, overlapPreview, openTrackMenu }
 }

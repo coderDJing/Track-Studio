@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import MixtapeTrackEnvelopeCurve from './MixtapeTrackEnvelopeCurve.vue'
 import type { MixtapeGainEnvelopeEditor } from '@renderer/composables/mixtape/useGainEnvelopeEditor'
 import type { TimelineTrackLayout } from '@renderer/composables/mixtape/types'
@@ -13,6 +14,7 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const dots = computed(() => props.editor.resolveActiveEnvelopePointDots(props.item))
+const bends = computed(() => props.editor.resolveEnvelopeBendHandles(props.item))
 const ghost = computed(() => props.editor.resolveActiveGhostPointDot(props.item))
 const range = computed(() => props.editor.resolveEnvelopeRangeStyle(props.item))
 const guide = computed(() =>
@@ -54,6 +56,21 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
         class="lane-track__envelope-ghost-point"
         :style="{ left: `${ghost.x}%`, top: `${ghost.y}%` }"
       ></div>
+      <bubbleBoxTrigger
+        v-for="bend in bends"
+        :key="bend.index"
+        tag="button"
+        type="button"
+        class="envelope-bend-handle"
+        :style="{ left: `${bend.x}%`, top: `${bend.y}%` }"
+        :aria-label="t('mixtape.envelopeBendHandle')"
+        :title="t('mixtape.envelopeBendHandle')"
+        @pointerdown.stop.prevent="editor.handleEnvelopeBendMouseDown(item, bend.index, $event)"
+        @mousedown.stop.prevent
+        @dblclick.stop.prevent="editor.resetEnvelopeBend(item, bend.index)"
+        @keydown.enter.stop.prevent="editor.resetEnvelopeBend(item, bend.index)"
+        @keydown.space.stop.prevent="editor.resetEnvelopeBend(item, bend.index)"
+      />
       <div
         v-for="point in dots"
         :key="point.index"
@@ -137,6 +154,23 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
   width: 0;
   height: 0;
   z-index: 5;
+}
+.envelope-bend-handle {
+  position: absolute;
+  z-index: 4;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+  border: 1px solid var(--mix-envelope-line-color);
+  border-radius: 1px;
+  background: var(--waveform-bg);
+  cursor: ns-resize;
+}
+.envelope-bend-handle::before {
+  position: absolute;
+  inset: -5px;
+  content: '';
 }
 .lane-track__envelope-point {
   position: absolute;

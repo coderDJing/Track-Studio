@@ -4,6 +4,7 @@ import {
   resolveMixtapeAudioFirstBeatSec
 } from '@renderer/composables/mixtape/mixtapeAudioGridBasis'
 import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
+import { resolveStudioSourceWindow } from '@shared/mixtapeStudioSourceWindow'
 import {
   type TrackTimeMap,
   type TrackTimeMapInput
@@ -19,7 +20,8 @@ import {
 } from '@renderer/composables/mixtape/trackTempoModel'
 import {
   resolveDynamicSourceBeatSpan,
-  resolveDynamicSourceTimelineDurationByBpm
+  resolveDynamicSourceTimelineDurationByBpm,
+  createTrackSourceBeatClock
 } from '@renderer/composables/mixtape/trackTimeMapCore'
 import {
   buildMixtapeMasterGridSignature,
@@ -141,6 +143,7 @@ const buildTrackTimeMapSignature = (snapshot: TrackRuntimeTempoSnapshot) =>
         ),
         buildTrackStartSignature(snapshot.track),
         buildTrackLoopSignature(snapshot.track),
+        JSON.stringify(snapshot.timeMapInput.studioSourceWindow ?? null),
         buildGridOverrideSignature(snapshot)
       ].join('|')
     : [
@@ -157,6 +160,7 @@ export const serializeTrackRuntimeTempoSnapshot = (
     ? snapshot.signature + '|out:' + snapshot.track.mixOutSec
     : snapshot.signature,
   mixOutSec: snapshot.track.mixOutSec,
+  studioSourceWindow: snapshot.timeMapInput.studioSourceWindow,
   durationSec: snapshot.durationSec,
   baseDurationSec: snapshot.baseDurationSec,
   sourceDurationSec: snapshot.sourceDurationSec,
@@ -219,22 +223,41 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
   const originalBpm =
     Number(track.originalBpm) || Number(track.gridBaseBpm) || Number(track.bpm) || fallbackTrackBpm
   const hasExplicitRawPoints = params.rawPoints !== undefined && params.rawPoints !== null
-  const points = params.previewClock?.bpmEnvelope ?? mixtapeGlobalTempoEnvelope.value
+  const savedPoints = params.previewClock?.bpmEnvelope ?? mixtapeGlobalTempoEnvelope.value
+  const sourceWindow = resolveStudioSourceWindow(track.studioSourceWindow, sourceDurationSec)
+  const cropped = sourceWindow.startSec > 0 || sourceWindow.endSec < sourceDurationSec
+  const points =
+    cropped && savedPoints.length < 2
+      ? buildFlatTrackBpmEnvelope(Math.max(1, sourceDurationSec), fallbackTrackBpm)
+      : savedPoints
   const phase = params.previewClock
     ? (params.previewClock.gridPhaseOffsetSec ?? 0)
     : mixtapeGlobalTempoPhaseOffsetSec.value
   const trackStartSec = Math.max(0, Number(track.startSec) || 0)
   const beatSourceSec = 60 / Math.max(1, gridSourceBpm)
   const masterGrid =
-    !hasExplicitRawPoints && points.length >= 2
+    (!hasExplicitRawPoints || cropped) && points.length >= 2
       ? createMixtapeMasterGrid({
           points,
           phaseOffsetSec: phase,
           fallbackBpm: Number(points[0]?.bpm) || Number(track.bpm) || fallbackTrackBpm
         })
       : null
+  const sourceClock = cropped
+    ? createTrackSourceBeatClock(sourceBeatGridMap, sourceDurationSec, beatSourceSec)
+    : null
+  const croppedDurationSec =
+    masterGrid && sourceClock
+      ? roundTrackTempoSec(
+          masterGrid.mapBeatsToSec(
+            masterGrid.mapSecToBeats(trackStartSec) +
+              sourceClock.beatAt(sourceWindow.endSec) -
+              sourceClock.beatAt(sourceWindow.startSec)
+          ) - trackStartSec
+        )
+      : undefined
   const dynamicMasterGridDurationSec =
-    masterGrid && sourceBeatGridMap
+    masterGrid && sourceBeatGridMap && croppedDurationSec === undefined
       ? resolveDynamicSourceTimelineDurationOnMasterGrid({
           trackStartSec,
           sourceBeatGridMap,
@@ -244,7 +267,8 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
         })
       : null
   const baseDurationSec =
-    !track.mixOutSec &&
+    croppedDurationSec ??
+    (!track.mixOutSec &&
     typeof params.durationSec === 'number' &&
     Number.isFinite(params.durationSec) &&
     params.durationSec > 0
@@ -257,7 +281,7 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
             sourceDurationSec,
             beatSourceSec
           }))
-        : resolveFallbackTimelineDuration(track, sourceDurationSec)
+        : resolveFallbackTimelineDuration(track, sourceDurationSec))
   const baseBpm = masterGrid
     ? sampleMixtapeMasterGridBpmAtSec(points, trackStartSec, fallbackTrackBpm)
     : fallbackTrackBpm
@@ -290,6 +314,7 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
     firstBeatSourceSec: resolveMixtapeAudioFirstBeatSec(track),
     beatSourceSec,
     sourceBeatGridMap,
+    studioSourceWindow: cropped ? track.studioSourceWindow : undefined,
     downbeatBeatOffset: sourceBeatGridProjection?.downbeatBeatOffset ?? 0,
     loopSegments: normalizedLoopSegments,
     loopSegment: normalizedLoopSegments?.[0],

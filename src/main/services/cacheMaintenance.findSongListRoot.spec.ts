@@ -59,4 +59,11 @@ describe('findSongListRoot for NeteaseLibrary', () => {
     await expect(findSongListRoot(trackDir)).resolves.toBe(downloadRoot)
     await expect(findSongListRoot(downloadRoot + '-backup')).resolves.toBeNull()
   })
+
+  it('resolves mixtape custody files and samples to the same FRKB cache root', async () => {
+    const vault = path.join(root, 'library', 'MixtapeLibrary', '.mixtape_vault')
+    await expect(findSongListRoot(vault)).resolves.toBe(vault)
+    await expect(findSongListRoot(path.join(vault, 'samples'))).resolves.toBe(vault)
+    await expect(findSongListRoot(vault + '-backup')).resolves.toBeNull()
+  })
 })

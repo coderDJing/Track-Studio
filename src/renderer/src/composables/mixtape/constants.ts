@@ -20,7 +20,8 @@ export const WHEEL_ZOOM_RATIO_STEP = 0.025
 export const WHEEL_ZOOM_MAX_STEP = 0.3
 export const WHEEL_MAX_STEPS_PER_FRAME = 2
 export const WHEEL_LINE_HEIGHT_PX = 16
-export const LANE_GAP = 8
+export const LANE_GAP = 2
+export const TRACK_LANE_BORDER_PX = 2
 export const DEFAULT_LANE_COUNT = 2
 export const MAX_LANE_COUNT = 4
 
@@ -74,7 +75,7 @@ export const resolveMixtapeStoredLaneIndex = (value: unknown, fallbackIndex = 0)
     value,
     Math.max(0, Math.floor(Number(fallbackIndex) || 0)) % DEFAULT_LANE_COUNT
   )
-export const LANE_PADDING_TOP = 10
+export const LANE_PADDING_TOP = 2
 export const TIMELINE_SIDE_PADDING_PX = 18
 export const TIMELINE_END_EXTENSION_PX = 120
 export const MIXTAPE_WAVEFORM_Y_OFFSET = 1

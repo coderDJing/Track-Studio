@@ -262,6 +262,7 @@ export declare function calculateFileHashesWithProgress(
  * * 包含 PCM 数据和元数据的解码结果
  */
 export declare function decodeAudioFile(filePath: string): DecodeAudioResult
+export declare function measureMixtapeLoudness(filePath: string): Promise<number | null | undefined>
 export declare function decodeAudioFileNativePcm(
   filePath: string,
   startSec: number | undefined | null,

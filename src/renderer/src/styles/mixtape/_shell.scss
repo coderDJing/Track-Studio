@@ -367,92 +367,6 @@
   min-height: 0;
 }
 
-.mixtape-param-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 44px;
-  min-width: 0;
-  min-height: 0;
-  box-sizing: border-box;
-  padding-inline: var(--workspace-inset);
-  background: var(--bg-elev);
-  border-bottom: 1px solid var(--border);
-}
-.workspace-heading {
-  flex: none;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  white-space: nowrap;
-}
-.workspace-heading h1 {
-  margin: 0;
-  color: var(--text);
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 600;
-}
-.workspace-heading span {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.mixtape-param-bar__actions {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 6px;
-}
-.mixtape-param-bar__actions--context {
-  flex: 1 1 auto;
-  min-width: 0;
-  justify-content: safe flex-end;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  padding-block: 3px;
-}
-.mixtape-param-bar__actions--context > * {
-  flex: none;
-}
-.tempo-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.tempo-indicator {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-weak);
-}
-.tempo-toggle.is-active .tempo-indicator {
-  background: var(--accent);
-}
-.tempo-state {
-  min-width: 3ch;
-  text-align: center;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-.mixtape-context-bar {
-  flex: 0 0 37px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  padding-inline: var(--workspace-inset);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-}
-.mixtape-context-bar__hint {
-  min-width: 0;
-  font-size: 11px;
-  color: var(--text-weak);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .mixtape-shell :deep(:where(.mixtape-tool-button)) {
   box-sizing: border-box;
   height: 28px;
@@ -467,29 +381,6 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.mixtape-param-bar .mixtape-tool-button {
-  border: 1px solid var(--border);
-  background: var(--bg);
-}
-.mixtape-param-bar__action-btn--icon {
-  width: 24px;
-  min-width: 24px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mixtape-param-bar__action-btn--icon svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .mixtape-shell :deep(.mixtape-tool-button:disabled) {
   opacity: 0.5;
   cursor: not-allowed;

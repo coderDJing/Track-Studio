@@ -41,7 +41,11 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
     const before = clips.value.find((item) => item.id === clipId) ?? null
     return apply({ positions: [], samples: [{ id: clipId, before, after: clip }] })
   }
-  async function apply(change: ArrangementChanges, onPersisted?: () => void) {
+  async function apply(
+    change: ArrangementChanges,
+    onPersisted?: () => void,
+    importSampleIds?: string[]
+  ) {
     const id = playlistId()
     if (!id || busy.value || failed.value) return false
     const before = readMixtapeSampleClips(clips.value)
@@ -74,6 +78,7 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
         playlistId: id,
         before,
         after,
+        ...(importSampleIds ? { importSampleIds } : {}),
         ...(change.mashupTrack
           ? { mashupTrack: JSON.parse(JSON.stringify(change.mashupTrack)) }
           : {}),

@@ -880,31 +880,9 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
         (item) => [item.filePath, normalizeUnifiedDisplayWaveformData(item.data) ?? null] as const
       )
     )
-    const missing: string[] = []
     for (const filePath of filePaths) {
-      const data = itemMap.has(filePath) ? itemMap.get(filePath) : null
-      storeWaveformData(filePath, data ?? null)
-      if (data) {
-        waveformQueuedMissing.delete(filePath)
-      } else {
-        missing.push(filePath)
-      }
+      storeWaveformData(filePath, itemMap.get(filePath) ?? null)
       waveformInflight.delete(filePath)
-    }
-
-    if (missing.length) {
-      const toQueue = missing.filter((filePath) => !waveformQueuedMissing.has(filePath))
-      if (toQueue.length) {
-        for (const filePath of toQueue) {
-          waveformQueuedMissing.add(filePath)
-        }
-        window.electron.ipcRenderer.send('key-analysis:queue-visible', {
-          analysisAuthority: 'frkb',
-          filePaths: toQueue,
-          waveformOnly: true,
-          scope: 'waveform-preview'
-        })
-      }
     }
   }
   const waveformLoadingModule = createTimelineWaveformLoadingModule({

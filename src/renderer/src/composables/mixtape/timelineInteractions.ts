@@ -43,6 +43,8 @@ type TimelineInteractionsContext = {
   overviewWidth: ValueRef<number>
   overviewViewportLeft: ValueRef<number>
   overviewViewportWidth: ValueRef<number>
+  onRulerSeek?: (event: PointerEvent) => void
+  onManualNavigation?: () => void
   alignZoomToRenderLevel: (value: number) => number
   clampZoomValue: (value: number) => number
   computeTimelineDuration: () => number
@@ -76,6 +78,8 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     overviewWidth,
     overviewViewportLeft,
     overviewViewportWidth,
+    onRulerSeek,
+    onManualNavigation,
     alignZoomToRenderLevel,
     clampZoomValue,
     computeTimelineDuration,
@@ -96,11 +100,8 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
   let timelinePanStartLeft = 0
   let timelinePanStartTop = 0
   let timelinePanMoved = false
-  let timelinePanLockHorizontal = false
   let overviewDragOffset = 0
-  let overviewDragStartX = 0
-  let overviewDragMoved = false
-  let overviewSuppressClick = false
+  let rulerGesture: { id: number; x: number; y: number; left: number; moved: boolean } | null = null
   const FLOAT_EPSILON = 0.01
   const nearlyEqual = (a: number, b: number) => Math.abs(a - b) < FLOAT_EPSILON
   const resolveScrollableWidth = (viewport: HTMLElement) => {
@@ -356,6 +357,7 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
       const maxLeft = Math.max(0, resolveScrollableWidth(viewport) - viewport.clientWidth)
       const nextLeft = Math.max(0, Math.min(maxLeft, viewport.scrollLeft + rawDelta * unit))
       if (nearlyEqual(nextLeft, viewport.scrollLeft)) return
+      onManualNavigation?.()
       viewport.scrollLeft = nextLeft
       syncTimelineScrollState()
       return
@@ -369,7 +371,7 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     scheduleWheelZoomFlush()
   }
 
-  const startTimelinePan = (event: MouseEvent, horizontalOnly: boolean) => {
+  const handleTimelinePanStart = (event: MouseEvent) => {
     if (event.button !== 0) return
     const target = event.target as HTMLElement | null
     if (target && target.closest('.os-scrollbar')) return
@@ -384,20 +386,11 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     timelinePanStartY = event.clientY
     timelinePanStartLeft = viewport.scrollLeft || 0
     timelinePanStartTop = viewport.scrollTop || 0
-    timelinePanLockHorizontal = horizontalOnly
     if (typeof document !== 'undefined') {
       document.body.style.userSelect = 'none'
     }
     window.addEventListener('mousemove', handleTimelinePanMove, { passive: false })
     window.addEventListener('mouseup', handleTimelinePanEnd, { passive: true })
-  }
-
-  const handleTimelinePanStart = (event: MouseEvent) => {
-    startTimelinePan(event, false)
-  }
-
-  const handleTimelineHorizontalPanStart = (event: MouseEvent) => {
-    startTimelinePan(event, true)
   }
 
   const handleTimelinePanMove = (event: MouseEvent) => {
@@ -407,7 +400,7 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
       null
     if (!viewport) return
     const dx = event.clientX - timelinePanStartX
-    const dy = timelinePanLockHorizontal ? 0 : event.clientY - timelinePanStartY
+    const dy = event.clientY - timelinePanStartY
     if (!timelinePanMoved && Math.abs(dx) + Math.abs(dy) > 2) {
       timelinePanMoved = true
     }
@@ -421,7 +414,6 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
   const handleTimelinePanEnd = () => {
     if (!isTimelinePanning.value) return
     isTimelinePanning.value = false
-    timelinePanLockHorizontal = false
     window.removeEventListener('mousemove', handleTimelinePanMove as EventListener)
     window.removeEventListener('mouseup', handleTimelinePanEnd as EventListener)
     if (typeof document !== 'undefined') {
@@ -446,6 +438,59 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     return { rect, x }
   }
 
+  const navigateTimeline = (viewport: HTMLElement, left: number) => {
+    const previousLeft = viewport.scrollLeft
+    viewport.scrollLeft = left
+    if (nearlyEqual(previousLeft, viewport.scrollLeft)) return
+    onManualNavigation?.()
+    syncTimelineScrollState()
+  }
+
+  const updateRulerGesture = (event: PointerEvent) => {
+    const gesture = rulerGesture
+    if (gesture?.id !== event.pointerId) return
+    const dx = event.clientX - gesture.x
+    const dy = event.clientY - gesture.y
+    if (!gesture.moved && Math.hypot(dx, dy) < 4) return
+    gesture.moved = true
+    isTimelinePanning.value = true
+    const viewport = resolveTimelineViewportEl()
+    if (viewport) navigateTimeline(viewport, gesture.left - dx)
+  }
+
+  const cancelRulerGesture = (event: PointerEvent) => {
+    if (rulerGesture?.id !== event.pointerId) return
+    rulerGesture = null
+    isTimelinePanning.value = false
+  }
+
+  const rulerNavigation = {
+    pointerdown(event: PointerEvent) {
+      if (event.button !== 0 || !event.isPrimary) return
+      const viewport = resolveTimelineViewportEl()
+      if (!viewport) return
+      const ruler = event.currentTarget as HTMLElement
+      ruler.setPointerCapture(event.pointerId)
+      rulerGesture = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        left: viewport.scrollLeft,
+        moved: false
+      }
+    },
+    pointermove: updateRulerGesture,
+    pointerup(event: PointerEvent) {
+      if (rulerGesture?.id !== event.pointerId) return
+      updateRulerGesture(event)
+      const seek = !rulerGesture.moved
+      cancelRulerGesture(event)
+      if (seek) onRulerSeek?.(event)
+    },
+    pointercancel: cancelRulerGesture,
+    lostpointercapture: cancelRulerGesture
+  }
+
   const scrollTimelineToRatio = (ratio: number) => {
     const viewport = resolveTimelineViewportEl()
     if (!viewport) return
@@ -455,7 +500,7 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     const maxLeft = Math.max(0, scrollableWidth - viewportWidth)
     const safeRatio = clampNumber(ratio, 0, 1)
     const nextLeft = clampNumber(safeRatio * maxLeft, 0, maxLeft)
-    viewport.scrollLeft = Math.round(nextLeft)
+    navigateTimeline(viewport, Math.round(nextLeft))
   }
 
   const scrollTimelineToCenterRatio = (ratio: number) => {
@@ -467,7 +512,7 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     const maxLeft = Math.max(0, scrollableWidth - viewportWidth)
     const safeRatio = clampNumber(ratio, 0, 1)
     const targetLeft = safeRatio * scrollableWidth - viewportWidth / 2
-    viewport.scrollLeft = Math.round(clampNumber(targetLeft, 0, maxLeft))
+    navigateTimeline(viewport, Math.round(clampNumber(targetLeft, 0, maxLeft)))
   }
 
   const handleOverviewMouseDown = (event: MouseEvent) => {
@@ -475,9 +520,6 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     const pointer = resolveOverviewPointer(event)
     if (!pointer) return
     const { rect, x } = pointer
-    overviewDragStartX = x
-    overviewDragMoved = false
-    overviewSuppressClick = false
     const viewportLeft = overviewViewportLeft.value
     const viewportWidth = overviewViewportWidth.value
     if (viewportWidth > 0 && x >= viewportLeft && x <= viewportLeft + viewportWidth) {
@@ -500,9 +542,6 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     const pointer = resolveOverviewPointer(event)
     if (!pointer) return
     const { rect, x } = pointer
-    if (!overviewDragMoved && Math.abs(x - overviewDragStartX) > 2) {
-      overviewDragMoved = true
-    }
     const width = rect.width
     const handleWidth = overviewViewportWidth.value
     const maxLeft = Math.max(0, width - handleWidth)
@@ -515,23 +554,11 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
   const handleOverviewMouseUp = () => {
     if (!isOverviewDragging.value) return
     isOverviewDragging.value = false
-    overviewSuppressClick = overviewDragMoved
-    overviewDragMoved = false
     window.removeEventListener('mousemove', handleOverviewMouseMove as EventListener)
     window.removeEventListener('mouseup', handleOverviewMouseUp as EventListener)
     if (typeof document !== 'undefined') {
       document.body.style.userSelect = ''
     }
-  }
-
-  const handleOverviewClick = (event: MouseEvent) => {
-    if (overviewSuppressClick) {
-      overviewSuppressClick = false
-      return
-    }
-    const pointer = resolveOverviewPointer(event)
-    if (!pointer) return
-    scrollTimelineToCenterRatio(pointer.x / pointer.rect.width)
   }
 
   const cleanupInteractions = () => {
@@ -564,8 +591,8 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
       }
     } catch {}
     isTimelinePanning.value = false
+    rulerGesture = null
     isOverviewDragging.value = false
-    timelinePanLockHorizontal = false
     if (typeof document !== 'undefined') {
       document.body.style.userSelect = ''
     }
@@ -585,7 +612,7 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     isWheelInsideTimeline,
     handleTimelineWheel,
     handleTimelinePanStart,
-    handleTimelineHorizontalPanStart,
+    rulerNavigation,
     handleTimelinePanMove,
     handleTimelinePanEnd,
     updateOverviewWidth,
@@ -595,7 +622,6 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     handleOverviewMouseDown,
     handleOverviewMouseMove,
     handleOverviewMouseUp,
-    handleOverviewClick,
     setTimelineWheelTarget: (target: HTMLElement | null) => {
       timelineWheelTarget = target
     },

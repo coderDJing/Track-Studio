@@ -15,13 +15,19 @@ import {
   projectSongBeatGridMapV2ToFixedGrid
 } from '../../shared/songBeatGridMapV2'
 import { shouldAcceptSharedSongGridCache } from './sharedSongGridCachePolicy'
+import { hasUsableSongStructureAnalysis } from '../../shared/songStructure'
 
 type SharedGridInfo = Pick<
   ISongInfo,
-  'beatGridMap' | 'beatGridAlgorithmVersion' | 'timeBasisOffsetMs' | 'externalBeatGridPreference'
+  | 'beatGridMap'
+  | 'beatGridAlgorithmVersion'
+  | 'timeBasisOffsetMs'
+  | 'externalBeatGridPreference'
+  | 'songStructure'
 >
 
 export type SharedSongGridDefinition = {
+  songStructure?: ISongInfo['songStructure']
   rekordboxGridEntries?: ISongInfo['rekordboxGridEntries']
   filePath: string
   bpm?: number
@@ -83,6 +89,7 @@ const extractSharedGridFromInfo = (
     beatGridSource: beatGridMapV2.source,
     beatGridMap: beatGridMapV2,
     beatGridAlgorithmVersion,
+    ...(hasUsableSongStructureAnalysis(info) ? { songStructure: info.songStructure } : {}),
     externalBeatGridPreference: info.externalBeatGridPreference
   }
 }

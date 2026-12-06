@@ -1,8 +1,4 @@
 <script setup lang="ts">
-import MixtapeMidiDialog from './MixtapeMidiDialog.vue'
-import { laneMidiTarget } from '@renderer/composables/mixtape/mixtapeMidi'
-import type { MonitorBand } from '@renderer/composables/mixtape/laneMonitorEq'
-import { useMixtapeMidi } from '@renderer/composables/mixtape/useMixtapeMidi'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { transportKeys } from '@renderer/composables/mixtape/mixtapeShortcuts'
@@ -11,10 +7,9 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import WindowVolumeDial from '@renderer/components/WindowVolumeDial.vue'
 
 const props = defineProps<{
-  lanes: number
-  midiBlocked: boolean
   audition: boolean
   preparing: boolean
+  preloading: boolean
   playing: boolean
   decoding: boolean
   current: string
@@ -25,57 +20,14 @@ const props = defineProps<{
   canNext: boolean
 }>()
 const emit = defineEmits<{
-  laneEq: [lane: number, band: MonitorBand, value: number, relative: boolean]
-  compare: []
-  monitor: [lane: number, mode: 'solo' | 'mute']
   toggle: []
   jump: [direction: 'previous' | 'next']
   zoomOut: []
   zoomIn: []
   follow: []
   volume: [value: number]
-  volumeStep: [delta: number]
 }>()
 const { t } = useI18n()
-const midi = useMixtapeMidi(
-  (action, value, relative) => {
-    switch (action) {
-      case 'play':
-        if (!props.preparing) emit('toggle')
-        break
-      case 'volume':
-        if (relative) emit('volumeStep', value)
-        else emit('volume', value)
-        break
-      case 'compare':
-        emit('compare')
-        break
-      case 'previous':
-        if (props.canPrevious) emit('jump', 'previous')
-        break
-      case 'next':
-        if (props.canNext) emit('jump', 'next')
-        break
-      case 'follow':
-        emit('follow')
-        break
-      case 'zoomIn':
-        emit('zoomIn')
-        break
-      case 'zoomOut':
-        emit('zoomOut')
-        break
-      default: {
-        const target = laneMidiTarget(action)
-        if (!target || target.lane >= props.lanes) break
-        const { control, lane } = target
-        if (control === 'solo' || control === 'mute') emit('monitor', lane, control)
-        else emit('laneEq', lane, control, value, relative)
-      }
-    }
-  },
-  () => props.midiBlocked
-)
 const { formatChord } = useMixtapeShortcutLabels()
 const playLabel = computed(() => {
   if (props.preparing) return t('mixtape.audition.preparing')
@@ -83,10 +35,19 @@ const playLabel = computed(() => {
   if (props.decoding) return t('mixtape.transportDecoding')
   return t(props.playing ? 'mixtape.stop' : 'player.play')
 })
+const previousTransitionHint = computed(() => {
+  if (props.preloading) return t('mixtape.transportPreloading')
+  return t(props.canPrevious ? 'mixtape.previousTransition' : 'mixtape.noPreviousTransition')
+})
+const nextTransitionHint = computed(() => {
+  if (props.preloading) return t('mixtape.transportPreloading')
+  return t(props.canNext ? 'mixtape.nextTransition' : 'mixtape.noNextTransition')
+})
 </script>
 
 <template>
-  <footer class="transport-dock" @keydown.space.stop>
+  <footer class="transport-dock transport-dock--studio" @keydown.space.stop>
+    <slot name="leading" />
     <div class="dock-clock">
       <strong>{{ current }}</strong
       ><span>/ {{ duration }}</span>
@@ -94,13 +55,13 @@ const playLabel = computed(() => {
     <div class="transport-center">
       <bubbleBoxTrigger
         tag="button"
-        class="mixtape-tool-button"
+        class="mixtape-tool-button dock-transition"
         wrapper-tag="span"
         type="button"
         :disabled="!canPrevious"
-        :title="t('mixtape.previousTransition')"
+        :title="previousTransitionHint"
         :aria-label="t('mixtape.previousTransition')"
-        :shortcut="transportKeys.previous"
+        :shortcut="canPrevious ? transportKeys.previous : ''"
         @click="emit('jump', 'previous')"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4.5v11M14 5.5 8 10l6 4.5" /></svg>
@@ -125,13 +86,13 @@ const playLabel = computed(() => {
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
         tag="button"
-        class="mixtape-tool-button"
+        class="mixtape-tool-button dock-transition"
         wrapper-tag="span"
         type="button"
         :disabled="!canNext"
-        :title="t('mixtape.nextTransition')"
+        :title="nextTransitionHint"
         :aria-label="t('mixtape.nextTransition')"
-        :shortcut="transportKeys.next"
+        :shortcut="canNext ? transportKeys.next : ''"
         @click="emit('jump', 'next')"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 4.5v11M6 5.5l6 4.5-6 4.5" /></svg>
@@ -184,20 +145,6 @@ const playLabel = computed(() => {
           <path d="M10 3v14M3 7l3 3-3 3m14-6-3 3 3 3" />
         </svg>
       </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        tag="button"
-        type="button"
-        class="mixtape-tool-button dock-midi"
-        :aria-label="t('mixtape.midi.title')"
-        :title="t('mixtape.midi.title')"
-        @click="midi.open()"
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="10" cy="10" r="7" />
-          <path d="M8 16v-2h4v2" />
-          <path d="M6 9h.3m1.1-2.5h.3M10 5.5h.3m2.2 1h.3M14 9h.3" stroke-width="2" />
-        </svg>
-      </bubbleBoxTrigger>
       <span class="dock-volume"
         ><WindowVolumeDial
           :model-value="volume"
@@ -205,9 +152,9 @@ const playLabel = computed(() => {
           :label="t('player.volumeControl')"
           @update:model-value="emit('volume', $event)"
       /></span>
+      <slot name="trailing" />
     </div>
   </footer>
-  <MixtapeMidiDialog v-if="midi.panel.value" :midi="midi" :lanes="lanes" />
 </template>
 
 <style scoped lang="scss">
@@ -222,6 +169,18 @@ const playLabel = computed(() => {
   background: var(--bg-elev);
   color: var(--text);
 }
+.transport-dock--studio {
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+  gap: 12px;
+}
+.transport-dock--studio .transport-center {
+  grid-column: 2;
+  grid-row: 1;
+}
+.transport-dock--studio .dock-clock {
+  grid-column: 3;
+  grid-row: 1;
+}
 .transport-dock .mixtape-tool-button {
   display: inline-flex;
   align-items: center;
@@ -229,6 +188,9 @@ const playLabel = computed(() => {
   min-width: 30px;
   height: 30px;
   padding-inline: 5px;
+}
+.dock-transition:disabled {
+  pointer-events: none;
 }
 .transport-dock button:focus-visible {
   outline: 2px solid var(--accent);
@@ -260,8 +222,9 @@ const playLabel = computed(() => {
   padding: 0;
   border-radius: 50%;
 }
-.transport-dock .dock-play:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text) 85%, var(--accent));
+.transport-dock .mixtape-tool-button.dock-play:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 88%, var(--bg-elev));
 }
 .dock-play svg {
   stroke: none;

@@ -215,3 +215,31 @@ internal names do not by themselves relicense FRKB-owned source code.
 ## node-taglib-sharp
 
 Track Studio uses [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) to edit genre tags in local audio files. The package is distributed under LGPL-2.1-or-later and includes its license.
+
+## ClubCraft Studio
+
+The Mixtape Studio initial mix points, default transition length, tempo modes, transition presets, envelope interpolation, transition effects, CUE entries, sample effects, integrated loudness measurement, and master limiter are adapted from `crates/core/src/planner.rs`, `crates/core/src/timeline.rs`, `crates/core/src/mix.rs`, `crates/app/src/live/adapter.rs`, `crates/engine/src/fx.rs`, `crates/engine/src/mixer.rs`, `crates/analysis/src/loudness.rs`, `crates/analysis/src/dsp.rs`, and `crates/engine/src/dsp.rs` at ClubCraft commit `9afec47d3a8c7da03a6e0fb5ab3cb95f58a954be`. The timeline geometry, curve selector, bend handles, and transition panel arrangement are adapted from `crates/app/src/studio_timeline.rs`, `crates/app/src/curve_edit.rs`, and `crates/app/src/studio_transition.rs` at the same commit.
+
+```text
+MIT License
+
+Copyright (c) 2026 The ClubCraft contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

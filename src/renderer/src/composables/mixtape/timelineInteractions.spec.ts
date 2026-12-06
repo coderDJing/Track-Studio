@@ -39,6 +39,8 @@ const createHarness = () => {
   const scheduleTimelineDraw = vi.fn()
   const scheduleWaveformLoad = vi.fn()
   const scheduleFullPreRender = vi.fn()
+  const seek = vi.fn()
+  const manualNavigation = vi.fn()
   const module = createTimelineInteractionsModule({
     zoom,
     renderZoom,
@@ -64,6 +66,8 @@ const createHarness = () => {
     overviewWidth: ref(0),
     overviewViewportLeft: ref(0),
     overviewViewportWidth: ref(0),
+    onRulerSeek: seek,
+    onManualNavigation: manualNavigation,
     alignZoomToRenderLevel: (value) => value,
     clampZoomValue: (value) => Math.max(0.1, Math.min(20, value)),
     computeTimelineDuration: () => 100,
@@ -94,11 +98,57 @@ const createHarness = () => {
     scrollLeft,
     scrollTop,
     previewInside,
+    seek,
+    manualNavigation,
     scheduleTimelineDraw,
     scheduleWaveformLoad,
     scheduleFullPreRender
   }
 }
+
+describe('Mixtape time ruler navigation', () => {
+  const ruler = { setPointerCapture: vi.fn() }
+  const pointer = (clientX: number, clientY = 20) =>
+    ({
+      button: 0,
+      isPrimary: true,
+      pointerId: 1,
+      clientX,
+      clientY,
+      currentTarget: ruler
+    }) as unknown as PointerEvent
+
+  it('seeks on release after a click and tolerates minor pointer jitter', () => {
+    const h = createHarness()
+    h.module.rulerNavigation.pointerdown(pointer(130))
+    expect(h.seek).not.toHaveBeenCalled()
+    h.module.rulerNavigation.pointermove(pointer(131, 21))
+    h.module.rulerNavigation.pointerup(pointer(131, 21))
+    expect(h.seek).toHaveBeenCalledOnce()
+    expect(h.scrollLeft.value).toBe(100)
+    expect(h.manualNavigation).not.toHaveBeenCalled()
+  })
+
+  it('pans only horizontally without seeking, even if the drag ends where it began', () => {
+    const h = createHarness()
+    h.module.rulerNavigation.pointerdown(pointer(130))
+    h.module.rulerNavigation.pointermove(pointer(90, 60))
+    expect(h.scrollLeft.value).toBe(140)
+    expect(h.scrollTop.value).toBe(25)
+    expect(h.manualNavigation).toHaveBeenCalledOnce()
+    h.module.rulerNavigation.pointerup(pointer(130))
+    expect(h.scrollLeft.value).toBe(100)
+    expect(h.seek).not.toHaveBeenCalled()
+  })
+
+  it('ignores release after pointer capture is lost', () => {
+    const h = createHarness()
+    h.module.rulerNavigation.pointerdown(pointer(130))
+    h.module.rulerNavigation.lostpointercapture(pointer(130))
+    h.module.rulerNavigation.pointerup(pointer(130))
+    expect(h.seek).not.toHaveBeenCalled()
+  })
+})
 
 describe('Mixtape timeline wheel shortcuts', () => {
   it('scrolls horizontally with Shift without changing zoom or vertical scroll', () => {

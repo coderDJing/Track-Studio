@@ -1,27 +1,23 @@
 import { entryHasExactEnd } from './timelineTransportPositionMapping'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
-import type { MixtapeWavDepth } from '@shared/mixtapeWav'
+import type { MixtapeStreamDestination } from '@shared/mixtapeStudioExport'
 import { isExportTail } from './mixtapeExportPreferences'
 import { materializeExit } from './timelineExitRender'
 import { applyTimelineTransportSync } from './timelineTransportSync'
 import { createMixtapeTempoProbe, type MixtapeTempoTarget } from './mixtapeTempoProbe'
 import type { TransportEntry } from './timelineTransportAudioData'
 import type { MixtapeOutputProgressPayload } from './timelineTransportRenderWav'
+import { entryAudibleEndSec } from './timelineSampleEffects'
+import type { MixtapeStudioMaster } from '@shared/mixtapeStudioMaster'
 
-export type StreamDestination = {
-  outputPath: string
-  outputFormat: 'wav' | 'mp3'
-  outputFilename: string
-  chapters?: import('@shared/mixtapeChapterText').MixtapeChapterTrackInput[]
-  bitDepth?: MixtapeWavDepth
-}
 export type SampleExport = { id: string; clip?: MixtapeSampleClip }
 export type StreamOptions = {
+  studioMaster?: MixtapeStudioMaster
   sample?: SampleExport
   stemProfile?: import('@shared/mixtapeStemProfiles').MixtapeStemProfile
   tailSec?: number
   id: string
-  destination: StreamDestination
+  destination: MixtapeStreamDestination
   shouldAbort: () => boolean
   onProgress: (progress: MixtapeOutputProgressPayload) => void
 }
@@ -43,7 +39,8 @@ export async function streamMixEntries(
   rate: number,
   options: StreamOptions,
   render: (part: RenderPart) => Promise<Pick<AudioBuffer, 'getChannelData'>>,
-  release: (entry: TransportEntry) => void
+  release: (entry: TransportEntry) => void,
+  muted: ReadonlySet<TransportEntry> = new Set()
 ) {
   const { id, onProgress, shouldAbort } = options
   const check = () => {
@@ -51,12 +48,15 @@ export async function streamMixEntries(
   }
   if (options.tailSec !== undefined && !isExportTail(options.tailSec))
     throw Error('mixtape.exportTailInvalid')
-  const naturalEnd = Math.max(...entries.map((e) => e.startSec + e.duration))
+  const naturalEnd = Math.max(
+    ...entries.filter((entry) => !muted.has(entry)).map(entryAudibleEndSec),
+    0
+  )
   const clipEnd = entries.reduce(
     (end, e) => (e.echoTap ? end : Math.max(end, e.startSec + e.duration)),
     0
   )
-  const end = options.tailSec === undefined ? naturalEnd : clipEnd + options.tailSec
+  const end = clipEnd + (options.tailSec ?? Math.max(0, naturalEnd - clipEnd))
   const renderEnd = Math.min(end, naturalEnd)
   const firstStart = Math.min(...entries.map((e) => e.startSec))
   const origin = options.sample ? firstStart : Math.min(0, firstStart)
@@ -91,12 +91,12 @@ export async function streamMixEntries(
     }
     for (const [i, entry] of entries.entries()) {
       check()
-      if (entry.startSec >= renderEnd) continue
+      if (muted.has(entry) || entry.startSec >= renderEnd) continue
       const startFrame = Math.max(0, Math.floor(((entry.startSec - origin) * rate) / 128) * 128)
       const lastFrame = Math.min(
         Math.ceil((renderEnd - origin) * rate),
         Math.ceil(
-          (entry.startSec + entry.duration - origin + (entryHasExactEnd(entry) ? 0 : 0.02)) * rate
+          (entryAudibleEndSec(entry) - origin + (entryHasExactEnd(entry) ? 0 : 0.02)) * rate
         )
       )
       if (lastFrame <= startFrame) continue

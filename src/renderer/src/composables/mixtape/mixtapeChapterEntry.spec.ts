@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mapBaseTrackLocalToFirstLoopedLocal } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import { resetMixtapeGlobalTempoState } from '@renderer/composables/mixtape/mixtapeGlobalTempoState'
 import type { MixtapeTrack } from '@renderer/composables/mixtape/types'
-import { resolveMixtapeChapterAudibleEntrySec } from './mixtapeChapterEntry'
+import {
+  mixtapeStudioChapterInputs,
+  resolveMixtapeChapterAudibleEntrySec
+} from './mixtapeChapterEntry'
 
 const track = (overrides: Partial<MixtapeTrack> = {}): MixtapeTrack => ({
   id: 't1',
@@ -16,6 +19,14 @@ const track = (overrides: Partial<MixtapeTrack> = {}): MixtapeTrack => ({
   originalBpm: 120,
   startSec: 30,
   ...overrides
+})
+
+it('places Studio CUE chapters at zero, at the midpoint of an overlap, or at entry after a gap', () => {
+  const first = track({ startSec: 5 })
+  const second = track({ id: 't2', mixOrder: 2, startSec: 30 })
+  const third = track({ id: 't3', mixOrder: 3, startSec: 70 })
+  const chapters = mixtapeStudioChapterInputs([third, first, second], () => 30)
+  expect(chapters.map((row) => row.entrySec)).toEqual([0, 32.5, 70])
 })
 
 describe('resolveMixtapeChapterAudibleEntrySec', () => {

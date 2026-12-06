@@ -34,7 +34,7 @@ export type StemEnvelopeSnapshot = {
   echoOuts?: import('@shared/mixtapeEchoOut').EchoOut[]
 }
 
-export type MixParamUndoEntry =
+type MixParamEdit =
   | { type: 'sample'; id: string; project: string; clip: MixtapeSampleClip | null }
   | {
       type: 'stemHandoff'
@@ -58,6 +58,8 @@ export type MixParamUndoEntry =
       undo: () => boolean | Promise<boolean>
       redo?: () => boolean | Promise<boolean>
     }
+
+export type MixParamUndoEntry = MixParamEdit & { transitionPresetKey?: string }
 
 export type CreateMixtapeGainEnvelopeEditorParams = {
   tracks: Ref<MixtapeTrack[]>

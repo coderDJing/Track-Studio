@@ -38,6 +38,11 @@ export function readManagedAudioReferences() {
     UNION ALL SELECT location_path, -1 FROM curated_sync_files WHERE location = 'custody' AND location_path IS NOT NULL
     UNION ALL SELECT relative_path, -1 FROM track_version_files WHERE relative_path IS NOT NULL
     UNION ALL SELECT file_path, -1 FROM netease_file
+    UNION ALL SELECT asset.value, -1
+      FROM mixtape_projects AS project,
+           json_each(CASE WHEN json_valid(project.info_json) THEN project.info_json END,
+                     '$.studioSampleAssets') AS asset
+      WHERE asset.type = 'text'
   `
     )
     .iterate()) {

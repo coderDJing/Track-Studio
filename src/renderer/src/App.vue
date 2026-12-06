@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { requestAudioConversion } from '@renderer/utils/audioConvertActions'
 import homePage from './pages/homePage.vue'
+import MixtapeStudioPickerBar from './components/mixtape/MixtapeStudioPickerBar.vue'
 import titleComponent from './components/titleComponent.vue'
 import TitleBarAudioVisualizer from '@renderer/components/TitleBarAudioVisualizer.vue'
 import { openNewSongsImport } from '@renderer/utils/newSongsImport'
@@ -407,6 +408,14 @@ const openDialog = async (item: string) => {
   }
   if (item === 'menu.downloadAnalysisRuntime') {
     await promptAnalysisRuntimeDownload('help')
+    return
+  }
+  if (item === 'mixtape.openLegacyProject') {
+    await confirm({
+      title: t('mixtape.legacyProjectTitle'),
+      content: [t('mixtape.legacyProjectMessage')],
+      confirmShow: false
+    })
     return
   }
   if (item === 'menu.about') {
@@ -994,6 +1003,7 @@ onBeforeUnmount(() => {
       :view-mode="horizontalModeShellViewMode"
       :collapsed="decksCollapsed"
     />
+    <MixtapeStudioPickerBar />
     <div style="flex: 1 1 auto; min-height: 0">
       <homePage />
     </div>

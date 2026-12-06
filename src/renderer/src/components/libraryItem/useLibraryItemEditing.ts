@@ -2,11 +2,6 @@ import { nextTick, onUnmounted, ref, useTemplateRef, type Ref } from 'vue'
 import { libraryNodeNameError } from '@shared/libraryNodeName'
 import { t } from '@renderer/utils/translate'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import {
-  clearPendingMixtapeProjectMode,
-  consumePendingMixtapeProjectMode,
-  persistMixtapeProjectMode
-} from '@renderer/composables/mixtape/stemMode'
 import { setLibraryTreeTrackCount } from '@renderer/utils/libraryTreeSort'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IDir } from '../../../../types/globals'
@@ -84,7 +79,6 @@ export function useLibraryItemEditing({
     if (dirData?.dirName === '' && siblings) {
       const index = siblings.findIndex((item) => item.uuid === props.uuid)
       if (index >= 0) {
-        clearPendingMixtapeProjectMode(props.uuid)
         siblings.splice(index, 1)
       }
     }
@@ -122,12 +116,6 @@ export function useLibraryItemEditing({
     // 创建期间不扫描尚未落盘的目录；成功创建的空歌单直接写入确定的初始计数。
     if (success && dirData.type === 'songList') {
       setLibraryTreeTrackCount(dirData.uuid, 0)
-    }
-    if (dirData.type === 'mixtapeList') {
-      const projectMode = consumePendingMixtapeProjectMode(dirData.uuid)
-      if (success && projectMode) {
-        await persistMixtapeProjectMode(dirData.uuid, projectMode)
-      }
     }
     if (runtime.creatingSongListUUID === dirData.uuid) {
       runtime.creatingSongListUUID = ''

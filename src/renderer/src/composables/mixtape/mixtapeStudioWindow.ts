@@ -1,0 +1,1 @@
+export const FIRST_STUDIO_SAMPLE_MONITOR_LANE = 2

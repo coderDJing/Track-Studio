@@ -8,7 +8,10 @@ import {
   MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
   normalizeMixEnvelopePoints
 } from '@renderer/composables/mixtape/gainEnvelope'
-import { resolveMagneticEnvelopeTime } from '@renderer/composables/mixtape/gainEnvelopeEditing'
+import {
+  resolveMagneticEnvelopeTime,
+  splitEnvelopeAt
+} from '@renderer/composables/mixtape/gainEnvelopeEditing'
 import {
   curveWindows,
   windowPoints,
@@ -103,6 +106,7 @@ function motion(e: PointerEvent) {
   g.latched = snapped.latched
   const inner = g.inner.slice()
   inner[g.index] = {
+    ...inner[g.index],
     sec: Number(snapped.sec.toFixed(4)),
     gain: mapMixEnvelopeYPercentToGain(props.lane, (100 * (e.clientY - r.top)) / r.height)
   }
@@ -112,7 +116,7 @@ function begin(e: PointerEvent, span: CurveWindow) {
   if (!e.isPrimary || e.button !== 0 || props.disabled || drag) return
   const target = e.currentTarget as HTMLElement,
     r = target.getBoundingClientRect()
-  const inner = windowPoints(props.lane, points.value, span).map((p) => ({ ...p }))
+  let inner = windowPoints(props.lane, points.value, span).map((p) => ({ ...p }))
   const x = e.clientX - r.left,
     y = e.clientY - r.top,
     length = span.end - span.start
@@ -133,7 +137,7 @@ function begin(e: PointerEvent, span: CurveWindow) {
     const sec = Math.min(span.end, Math.max(span.start, span.start + (x / r.width) * length))
     index = inner.findIndex((p) => p.sec >= sec)
     if (index === 0 || index < 0 || Math.abs(inner[index].sec - sec) < 0.0002) return
-    inner.splice(index, 0, { sec, gain: 1 })
+    inner = splitEnvelopeAt(inner, sec)
   }
   const sec = inner[index].sec
   const fixed =

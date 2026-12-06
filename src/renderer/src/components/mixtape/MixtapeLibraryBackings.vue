@@ -8,6 +8,7 @@ import BaseSelect from '../BaseSelect.vue'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { useI18n } from 'vue-i18n'
 import type { useLibraryBackings } from '@renderer/composables/mixtape/useLibraryBackings'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 const props = defineProps<{ finder: ReturnType<typeof useLibraryBackings> }>()
 const { title, matches, status, selected, close, listen, role, fit, barCount, available, insert } =
   props.finder
@@ -141,7 +142,7 @@ function room(i: number) {
 }
 function choose(path: string, value: unknown) {
   const i = Number(value)
-  if (matches.value[i]?.filePath !== path) return
+  if (!sameRendererFilePath(matches.value[i]?.filePath, path)) return
   chosen.value[path] = i
   void listen(i)
 }

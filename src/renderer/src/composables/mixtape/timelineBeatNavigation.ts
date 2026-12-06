@@ -51,7 +51,7 @@ function clipClock(
 }
 
 export function transitionMusicalClock(
-  item: TimelineTrackLayout,
+  item: Pick<TimelineTrackLayout, 'track' | 'startSec'>,
   sourceDurationOf: (track: MixtapeTrack) => number
 ) {
   return masterClock() ?? clipClock(item, sourceDurationOf)

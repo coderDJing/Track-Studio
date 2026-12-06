@@ -139,7 +139,7 @@ const isLoopControlEventTarget = (target: EventTarget | null) => {
   const element = target as HTMLElement | null
   if (!element) return false
   return !!element.closest(
-    '.mixtape-track-loop__repeat-controls, .mixtape-track-loop__repeat-btn, .mixtape-track-loop__status-chip'
+    '.mixtape-track-loop__repeat-controls, .mixtape-track-loop__repeat-btn, .mixtape-track-loop__status-chip, .studio-clip-pitch'
   )
 }
 

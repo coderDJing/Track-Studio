@@ -36,4 +36,44 @@ describe('mixtape grid snapping', () => {
     expect(timeMap.snapLocalSec(1.12, 99)).toBe(1)
     expect(timeMap.resolveNearestGridLine(1.12, 99)?.level).toBe('beat')
   })
+
+  it('keeps source bar numbers after cropping and repeats them when a bar is looped', () => {
+    const sourceBeatGridMap = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 120,
+      firstBeatMs: 0,
+      downbeatBeatOffset: 0,
+      source: 'analysis'
+    })
+    if (!sourceBeatGridMap) throw new Error('failed to create v2 grid fixture')
+    const timeMap = createTrackTimeMap({
+      controlPoints: [
+        { sec: 0, bpm: 120 },
+        { sec: 8, bpm: 120 }
+      ],
+      durationSec: 8,
+      sourceDurationSec: 12,
+      originalBpm: 120,
+      fallbackBpm: 120,
+      firstBeatSourceSec: 0,
+      beatSourceSec: 0.5,
+      sourceBeatGridMap,
+      studioSourceWindow: { startSec: 4, endSec: 12 },
+      mappingMode: 'masterGrid',
+      masterGridPoints: [
+        { sec: 0, bpm: 120 },
+        { sec: 12, bpm: 120 }
+      ],
+      loopSegments: [{ startSec: 0, endSec: 2, repeatCount: 1 }]
+    })
+
+    expect(
+      timeMap
+        .buildVisibleGridLines(3)
+        .filter(({ sourceSec }) => sourceSec === 4)
+        .map(({ sec, barNumber }) => [sec, barNumber])
+    ).toEqual([
+      [0, 3],
+      [2, 3]
+    ])
+  })
 })

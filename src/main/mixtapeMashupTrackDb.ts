@@ -4,6 +4,7 @@ import {
   type MashupTrackEdit
 } from '../shared/mixtapeMashupTrack'
 import { isTrackPitch } from '../shared/mixtapeTrackPitch'
+import { mainFilePathKey } from './filePathComparison'
 import type { SqliteDatabase } from './libraryDb'
 
 export function writeMashupTrack(db: SqliteDatabase, playlist: string, edit: MashupTrackEdit) {
@@ -30,7 +31,8 @@ export function writeMashupTrack(db: SqliteDatabase, playlist: string, edit: Mas
   const item = mashupTrackRow(edit)
   if (!edit.insert) {
     const saved = rows.find((r) => r.id === edit.id)
-    if (saved?.file_path !== item.filePath) throw Error('MIXTAPE_ORDER_CHANGED')
+    if (!saved || mainFilePathKey(saved.file_path) !== mainFilePathKey(item.filePath))
+      throw Error('MIXTAPE_ORDER_CHANGED')
     const info = JSON.parse(saved.info_json)
     const expected = JSON.parse(item.infoJson)
     // Refuse to discard edits made outside the undo stack. Background analysis can add metadata.

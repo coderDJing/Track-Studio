@@ -1,6 +1,7 @@
 import { rhythmFields, isRhythmField, validRhythmRanges } from './mixtapeRhythmFx'
 import { isExitEffect } from './mixtapeEchoOut'
 import { stemRangeFields } from './mixtapeVocalOnly'
+import type { MixtapeEnvelopePoint } from './mixtapeEnvelopeBend'
 export const eqMoveFields = ['lowEnvelope', 'midEnvelope', 'highEnvelope'] as const
 export const stemMoveFields = [
   'vocalEnvelope',
@@ -20,8 +21,7 @@ export const commonMoveFields = [
 export const moveFields = [...eqMoveFields, ...stemMoveFields, ...commonMoveFields] as const
 export type MoveField = (typeof moveFields)[number]
 export type MoveRow =
-  | { sec: number; gain: number }
-  | { startSec: number; endSec: number; cutSec?: number; beatSec?: number }
+  MixtapeEnvelopePoint | { startSec: number; endSec: number; cutSec?: number; beatSec?: number }
 export type AutomationChange = { id: string; field: MoveField; before: MoveRow[]; after: MoveRow[] }
 export interface TransitionMoveRequest {
   playlistId: string
@@ -36,7 +36,8 @@ export function validAutomation(field: MoveField, value: unknown): value is Move
     if (!p || typeof p !== 'object') return false
     if (field.endsWith('Envelope')) {
       if (
-        Object.keys(p).length !== 2 ||
+        Object.keys(p).length !== (p.bend === undefined ? 2 : 3) ||
+        (p.bend !== undefined && (!Number.isFinite(p.bend) || Math.abs(p.bend) > 1)) ||
         !Number.isFinite(p.sec) ||
         p.sec < 0 ||
         p.sec < previous ||

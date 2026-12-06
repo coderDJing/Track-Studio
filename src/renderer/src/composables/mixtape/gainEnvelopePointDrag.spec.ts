@@ -172,7 +172,7 @@ const harness = (
 }
 
 describe('mixtape envelope direct manipulation', () => {
-  it.each(['gain', 'high', 'mid', 'low', 'volume'] as const)(
+  it.each(['gain', 'high', 'mid', 'low', 'volume', 'vocal', 'inst', 'bass', 'drums'] as const)(
     'magnetically snaps %s near the grid and allows movement between grid lines',
     (param) => {
       const h = harness({ param })
@@ -411,11 +411,15 @@ describe('mixtape envelope direct manipulation', () => {
     h.stageStart('curve', 8, mapMixEnvelopeGainToYPercent('gain', 0.55))
     h.move(8, 80)
     h.end()
-    expect(h.get().length).toBeGreaterThan(4)
+    expect(h.times()).toEqual([0, 4, 12, 16])
+    expect(h.get()[1].bend).toBeLessThan(0)
+    expect(sampleMixEnvelopeAtSec('gain', h.get(), 8)).toBeLessThan(0.55)
     expect(sampleMixEnvelopeAtSec('gain', h.get(), 4)).toBe(1)
     expect(sampleMixEnvelopeAtSec('gain', h.get(), 12.001)).toBeCloseTo(0.1, 5)
     h.editor.undoLastMixParamChange()
     expect(h.get()).toHaveLength(4)
+    expect(h.get()[1].bend).toBeUndefined()
+    expect(sampleMixEnvelopeAtSec('gain', h.get(), 8)).toBeCloseTo(0.55)
   })
 
   it('preserves segment mute interactions and cancels their preview', () => {

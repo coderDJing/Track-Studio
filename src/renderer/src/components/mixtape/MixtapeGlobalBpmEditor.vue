@@ -21,7 +21,8 @@ import { createMixtapeMasterGrid } from '@renderer/composables/mixtape/mixtapeMa
 import {
   applyMixtapeGlobalTempoSnapshot,
   mixtapeGlobalTempoEnvelope,
-  mixtapeGlobalTempoPhaseOffsetSec
+  mixtapeGlobalTempoPhaseOffsetSec,
+  mixtapeStudioTempoPreset
 } from '@renderer/composables/mixtape/mixtapeGlobalTempoState'
 import {
   mapTrackBpmToYPercent,
@@ -132,7 +133,12 @@ const timelineDurationSec = computed(() => durationForTracks(props.tracks))
 
 const shouldShowLane = computed(() => props.visible && timelineDurationSec.value > 0)
 const shouldRenderEditor = computed(() => shouldShowLane.value && props.expanded)
-const defaultBpm = computed(() => resolveDefaultGlobalBpmFromTracks(props.tracks))
+const defaultBpm = computed(() =>
+  Math.max(
+    resolveDefaultGlobalBpmFromTracks(props.tracks),
+    mixtapeStudioTempoPreset.value ? 100 : 0
+  )
+)
 const pxPerSec = computed(
   () => BASE_PX_PER_SEC * MIXTAPE_WIDTH_SCALE * Math.max(0.1, Number(props.renderZoomLevel) || 0.1)
 )
@@ -198,9 +204,10 @@ const bpmPolyline = computed(() => {
 const bpmPolygon = computed(() => {
   const line = bpmPolyline.value
   if (!line) return ''
-  const width = Math.max(1, props.timelineContentWidth)
   const height = Math.max(1, plotHeightPx.value)
-  return `0,${height} ${line} ${width},${height}`
+  const first = resolveTimelineXPx(effectivePoints.value[0].sec)
+  const last = resolveTimelineXPx(effectivePoints.value.at(-1)!.sec)
+  return `${first},${height} ${line} ${last},${height}`
 })
 
 const pointDots = computed<PointDot[]>(() => {
@@ -478,7 +485,7 @@ const persistEdit = async (tracks: MixtapeTrack[]) => {
       bpmEnvelope: normalizeMixtapeGlobalBpmEnvelopePoints(
         mixtapeGlobalTempoEnvelope.value,
         durationSec,
-        resolveDefaultGlobalBpmFromTracks(tracks)
+        defaultBpm.value
       ),
       bpmEnvelopeDurationSec: durationSec,
       gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
@@ -979,6 +986,14 @@ watch(
       @mousedown.stop.prevent
       @click.stop.prevent
     >
+      <svg
+        class="timeline-master-bpm__collapsed-line"
+        :viewBox="`0 0 ${Math.max(1, timelineContentWidth)} ${Math.max(1, plotHeightPx)}`"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <polyline :points="bpmPolyline" vector-effect="non-scaling-stroke" />
+      </svg>
       <template v-if="collapsedPointChips.length">
         <div
           v-for="chip in collapsedPointChips"

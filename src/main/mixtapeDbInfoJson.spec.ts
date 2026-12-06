@@ -48,6 +48,18 @@ beforeEach(() => {
 })
 
 describe('strict project gain batch persistence', () => {
+  it('keeps a bend on its starting control point and normalizes its range', () => {
+    const row = entry('a')
+    const gainEnvelope = row.gainEnvelope.map((point, i) => ({ ...point, bend: i ? NaN : 2 }))
+    const edits = [{ ...row, gainEnvelope }]
+    expect(upsertMixtapeItemGainEnvelopeById(edits, { requireAll: true })).toEqual({ updated: 1 })
+    expect(JSON.parse(mocks.state.rows.get('a')!).gainEnvelope).toEqual([
+      { ...row.gainEnvelope[0], bend: 1 },
+      row.gainEnvelope[1]
+    ])
+    expect(upsertMixtapeItemGainEnvelopeById(edits, { requireAll: true })).toEqual({ updated: 0 })
+  })
+
   it('saves every envelope, preserves metadata, and accepts an idempotent retry', () => {
     const entries = [entry('a'), entry('b')]
     expect(upsertMixtapeItemGainEnvelopeById(entries, { requireAll: true })).toEqual({ updated: 2 })

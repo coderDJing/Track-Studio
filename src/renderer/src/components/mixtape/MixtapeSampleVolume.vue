@@ -6,10 +6,11 @@ import {
   readSampleVolume,
   visibleSampleVolume,
   SAMPLE_CURVE_MAX_DB,
-  SAMPLE_CURVE_MIN_DB as low,
+  SAMPLE_CURVE_MIN_DB,
   type SampleVolumePoint
 } from '@shared/mixtapeSampleVolume'
 import type { MixtapeSampleClip, SampleCurve } from '@shared/mixtapeSampleClips'
+import { readSampleEffect } from '@shared/mixtapeSampleEffect'
 
 const props = defineProps<{
   clip: MixtapeSampleClip
@@ -21,26 +22,33 @@ const emit = defineEmits<{ change: [MixtapeSampleClip] }>()
 const { t } = useI18n()
 const stage = ref<HTMLElement>()
 const draft = ref<SampleVolumePoint[]>()
-const high = computed(() => (props.channel === 'filter' ? 0 : SAMPLE_CURVE_MAX_DB))
+const isSend = (channel: SampleCurve) => channel === 'echo' || channel === 'reverb'
+const low = computed(() => (isSend(props.channel) ? 0 : SAMPLE_CURVE_MIN_DB))
+const high = computed(() =>
+  isSend(props.channel) ? 100 : props.channel === 'filter' ? 0 : SAMPLE_CURVE_MAX_DB
+)
 const active = ref<number>()
 const start = computed(() => props.clip.sourceStartSec)
 const end = computed(() => Number((start.value + props.duration).toFixed(4)))
-const stored = computed(() =>
-  props.channel === 'volume'
-    ? props.clip.volumePoints
-    : props.channel === 'filter'
-      ? props.clip.filterPoints
-      : props.clip.eqPoints?.[props.channel]
-)
+const stored = computed(() => {
+  const { clip, channel } = props
+  if (channel === 'volume') return clip.volumePoints
+  if (channel === 'filter') return clip.filterPoints
+  if (isSend(channel))
+    return clip.effects?.[channel]?.map(({ sec, amount }) => ({ sec, db: amount * 100 }))
+  return clip.eqPoints?.[channel]
+})
 const points = computed(() => visibleSampleVolume(stored.value ?? [], start.value, end.value))
 const visible = computed(() => draft.value ?? points.value)
 const x = (p: SampleVolumePoint) => (100 * (p.sec - start.value)) / (end.value - start.value)
-const y = (p: SampleVolumePoint) => (100 * (high.value - p.db)) / (high.value - low)
+const y = (p: SampleVolumePoint) => (100 * (high.value - p.db)) / (high.value - low.value)
 const polyline = computed(() => visible.value.map((p) => [x(p), y(p)].join(',')).join(' '))
 const valueLabel = (p: SampleVolumePoint) =>
-  props.channel === 'filter'
-    ? Math.round(sampleFilterHz(p.db)) + ' Hz'
-    : (p.db > 0 ? '+' : '') + Number(p.db.toFixed(1)) + ' dB'
+  isSend(props.channel)
+    ? Math.round(p.db) + '%'
+    : props.channel === 'filter'
+      ? Math.round(sampleFilterHz(p.db)) + ' Hz'
+      : (p.db > 0 ? '+' : '') + Number(p.db.toFixed(1)) + ' dB'
 let drag:
   | {
       id: number
@@ -55,8 +63,20 @@ let drag:
 function write(next: SampleVolumePoint[]) {
   if (props.busy) return
   const outside = (stored.value ?? []).filter((p) => p.sec < start.value || p.sec > end.value)
-  const all = readSampleVolume([...outside, ...next])
   const clip = { ...props.clip }
+  if (isSend(props.channel)) {
+    const effects = { ...clip.effects }
+    const steps = readSampleEffect(
+      [...outside, ...next].map(({ sec, db }) => ({ sec, amount: db / 100 }))
+    )
+    if (steps.some(({ amount }) => amount > 0)) effects[props.channel] = steps
+    else delete effects[props.channel]
+    if (Object.keys(effects).length) clip.effects = effects
+    else delete clip.effects
+    emit('change', clip)
+    return
+  }
+  const all = readSampleVolume([...outside, ...next])
   const keep = all.length > 2 || all.some((p) => p.db !== 0)
   if (props.channel === 'volume') {
     if (keep) clip.volumePoints = all
@@ -79,10 +99,10 @@ function write(next: SampleVolumePoint[]) {
 function fromPointer(event: PointerEvent) {
   const rect = stage.value!.getBoundingClientRect()
   const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
-  const db = high.value - ((event.clientY - rect.top) / rect.height) * (high.value - low)
+  const db = high.value - ((event.clientY - rect.top) / rect.height) * (high.value - low.value)
   return {
     sec: Number((start.value + fraction * (end.value - start.value)).toFixed(4)),
-    db: Math.max(low, Math.min(high.value, Math.round(db * 2) / 2))
+    db: Math.max(low.value, Math.min(high.value, Math.round(db * 2) / 2))
   }
 }
 function begin(event: PointerEvent) {
@@ -158,7 +178,7 @@ function key(event: KeyboardEvent) {
     active.value = undefined
     stage.value?.focus({ preventScroll: true })
   } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-    p.db = Math.max(low, Math.min(high.value, p.db + (event.key === 'ArrowUp' ? 1 : -1)))
+    p.db = Math.max(low.value, Math.min(high.value, p.db + (event.key === 'ArrowUp' ? 1 : -1)))
   } else return
   event.preventDefault()
   event.stopPropagation()
@@ -225,7 +245,7 @@ watch([() => props.clip, () => props.duration], cancel)
 <style scoped>
 .sample-volume-editor {
   position: absolute;
-  inset: 17px 6px 6px;
+  inset: var(--sample-curve-insets, 17px 6px 6px);
   touch-action: none;
   color: var(--text);
   outline: none;

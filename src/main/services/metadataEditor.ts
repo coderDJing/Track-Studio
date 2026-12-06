@@ -11,6 +11,8 @@ import { extFromMime } from './covers'
 import { writeWavRiffInfoWindows, readWavRiffInfoWindows } from './wavRiffInfo'
 import { updateSongCacheEntry, purgeCoverCacheForTrack } from './cacheMaintenance'
 import type { IAudioMetadata, IPicture } from 'music-metadata'
+import { replaceMixtapeFilePath } from '../mixtapeDb'
+import { replaceMixtapeStemAssetFilePath } from '../mixtapeStemDb'
 import { updateSetItemFilePathReferences } from '../setListDb'
 import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
 import { remapTrackVersionFile } from './trackVersions'
@@ -19,6 +21,7 @@ import { createStageDiagnostics } from './stageDiagnostics'
 import { moveFileWithoutOverwrite } from './moveFileWithoutOverwrite'
 import { fileRevision } from './trackFileRevision'
 import { withTrackMetadataWriteLock } from './trackMetadataWriteLock'
+import { getLibraryRootAbs } from './libraryStemAssetStorage'
 import { log } from '../log'
 import {
   metadataNumberFields,
@@ -27,10 +30,14 @@ import {
 } from '../../shared/trackMetadataEdit'
 
 import { firstString } from './metadataText'
+import { readMixtapeExportComment } from './mixtapeExportComment'
 
 async function parseMetadata(filePath: string, skipCovers = false) {
   const mm = await import('music-metadata')
-  return mm.parseFile(filePath, { skipCovers })
+  const metadata = await mm.parseFile(filePath, { skipCovers })
+  const comment = await readMixtapeExportComment(metadata, filePath)
+  if (comment) metadata.common.comment = [{ text: comment }]
+  return metadata
 }
 
 function convertSecondsToMinutesSeconds(seconds: number) {
@@ -748,6 +755,17 @@ async function finishMetadataWrite(
   )
   await updateLibrary('purge-cover-cache', () => purgeCoverCacheForTrack(filePath, renamedFrom))
   if (renamedFrom) {
+    await updateLibrary('remap-mixtape-items', () => replaceMixtapeFilePath(renamedFrom, filePath))
+    const libraryRoot = getLibraryRootAbs()
+    if (libraryRoot) {
+      await updateLibrary('remap-mixtape-stems', () =>
+        replaceMixtapeStemAssetFilePath({
+          libraryRoot,
+          oldFilePath: renamedFrom,
+          newFilePath: filePath
+        })
+      )
+    }
     await updateLibrary('remap-set-items', () =>
       updateSetItemFilePathReferences(renamedFrom, filePath)
     )

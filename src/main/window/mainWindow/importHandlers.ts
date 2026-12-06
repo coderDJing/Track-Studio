@@ -15,6 +15,10 @@ import {
   moveOrCopyItemWithCheckIsExist
 } from '../../utils'
 import type { IImportSongsFormData, md5 } from '../../../types/globals'
+import type {
+  StudioExportImportRequest,
+  StudioExportImportResult
+} from '../../../shared/mixtapeStudioExport'
 import type { SendProgress } from './progress'
 import { moveFileToRecycleBin } from '../../recycleBinService'
 import { protectSetReferencedFilesForDeletion } from '../../ipc/setListHandlers'
@@ -31,10 +35,16 @@ import { remapTrackVersionFile } from '../../services/trackVersions'
 import { assertLibraryMergeMutationAllowed } from '../../services/libraryMerge/runtime'
 import { beginImportSongsActivity } from '../../services/libraryMerge/operationActivity'
 import { scheduleCuratedLibrarySyncAfterLocalChange } from '../../cloudSyncScheduler'
+import { cancelStudioExportPicker, claimStudioExport } from '../../services/mixtapeStudioExports'
+import { prepareStudioExportImport } from '../../services/importStudioExport'
 
 type ImportItem = md5 | string
 
 type FileTaskResult = string
+type StudioImport = Extract<
+  Awaited<ReturnType<typeof prepareStudioExportImport>>,
+  { status: 'ready' }
+>
 
 const getFingerprintMode = (): 'pcm' | 'file' =>
   store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
@@ -48,7 +58,7 @@ export function registerImportHandlers(
   sendProgress: SendProgress,
   getWindow: () => BrowserWindow | null
 ) {
-  ipcMain.on('startImportSongs', async (_e, formData: IImportSongsFormData) => {
+  const importSongs = async (formData: IImportSongsFormData, studio?: StudioImport) => {
     const progressId = `import_${randomUUID()}`
     const finishImportActivity = beginImportSongsActivity()
     try {
@@ -57,15 +67,20 @@ export function registerImportHandlers(
       const fingerprintTotalAtStart = store.songFingerprintList.length
       assertLibraryMergeMutationAllowed()
       sendProgress('fingerprints.scanningFiles', 0, 1, true, progressId)
-      const filePaths = formData.selectedPaths || formData.filePaths || formData.folderPath || []
-      const scanned: string[] = []
-      for (const source of uniqueScanPaths(filePaths)) {
-        const files = await collectFilesWithExtensions(source, store.settingConfig.audioExt, {
-          throwOnError: true
-        })
-        for (const file of files) scanned.push(file)
+      let songFileUrls: string[]
+      if (studio) {
+        songFileUrls = [studio.sourcePath]
+      } else {
+        const filePaths = formData.selectedPaths || formData.filePaths || formData.folderPath || []
+        const scanned: string[] = []
+        for (const source of uniqueScanPaths(filePaths)) {
+          const files = await collectFilesWithExtensions(source, store.settingConfig.audioExt, {
+            throwOnError: true
+          })
+          for (const file of files) scanned.push(file)
+        }
+        songFileUrls = uniqueScanPaths(scanned)
       }
-      const songFileUrls = uniqueScanPaths(scanned)
       sendProgress('fingerprints.scanningFiles', 1, 1, true, progressId)
       if (songFileUrls.length === 0) {
         getWindow()?.webContents.send('noAudioFileWasScanned', progressId)
@@ -149,7 +164,7 @@ export function registerImportHandlers(
         toBeDealSongs = songFileUrls
       }
 
-      const targetSongList = resolveLibraryPath(formData.songListPath)
+      const targetSongList = studio?.target ?? resolveLibraryPath(formData.songListPath)
       const tasks: Array<() => Promise<FileTaskResult>> = []
       const fingerprintsToAdd: string[] = []
       const isCuratedTarget = (() => {
@@ -161,6 +176,10 @@ export function registerImportHandlers(
         return targetPath === curatedRoot || targetPath.startsWith(`${curatedRoot}/`)
       })()
       for (const item of toBeDealSongs) {
+        if (studio) {
+          tasks.push(studio.copy)
+          continue
+        }
         const sourceFilePath = isMd5Item(item) ? item.file_path : item
         const matchResult = sourceFilePath.match(/[^\\/]+$/)
         const filename = matchResult ? matchResult[0] : 'unknown_file'
@@ -297,7 +316,58 @@ export function registerImportHandlers(
     } finally {
       finishImportActivity()
     }
-  })
+  }
+
+  ipcMain.on('startImportSongs', (_e, formData: IImportSongsFormData) => importSongs(formData))
+  ipcMain.handle(
+    'mixtape:studio-import-export',
+    async ({ sender }, request?: StudioExportImportRequest): Promise<StudioExportImportResult> => {
+      if (getWindow()?.webContents !== sender || typeof request?.token !== 'string')
+        return { status: 'unavailable' }
+      if (request.action === 'cancel') {
+        cancelStudioExportPicker(sender, request.token)
+        return { status: 'cancelled' }
+      }
+      if (
+        request.action !== 'copy' ||
+        typeof request.songListUUID !== 'string' ||
+        typeof request.songListPath !== 'string' ||
+        !request.songListPath
+      )
+        return { status: 'invalid-playlist' }
+
+      const claim = claimStudioExport(sender, request.token)
+      if (!claim) return { status: 'unavailable' }
+      let copied = ''
+      try {
+        const prepared = await prepareStudioExportImport(claim.source, request)
+        if (prepared.status !== 'ready') return prepared
+        await importSongs(
+          {
+            songListPath: request.songListPath,
+            songListUUID: request.songListUUID,
+            isDeleteSourceFile: false,
+            isComparisonSongFingerprint: false,
+            isPushSongFingerprintLibrary: false,
+            deduplicateMode: 'none'
+          },
+          {
+            ...prepared,
+            copy: async () => {
+              copied = await prepared.copy()
+              return copied
+            }
+          }
+        )
+        return copied ? { status: 'imported', filePath: copied } : { status: 'failed' }
+      } catch (error) {
+        log.error('[mixtape] Importing the exported master failed', error)
+        return { status: 'failed' }
+      } finally {
+        claim.finish(!!copied)
+      }
+    }
+  )
 }
 
 async function moveToRecycleBin(

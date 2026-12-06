@@ -11,7 +11,7 @@ export type MixtapeExportSettings = {
 export const isExportTail = (n: unknown): n is number =>
   typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 10
 
-const prefKey = (clip: boolean) => 'frkb_mixtape_export_v1_' + (clip ? 'clip' : 'mix')
+const prefKey = (clip: boolean) => 'frkb_mixtape_studio_export_v1_' + (clip ? 'clip' : 'mix')
 export function readExportPreferences(clip: boolean, initial: 'wav' | 'mp3') {
   let stored: Record<string, unknown> = {}
   try {
@@ -25,7 +25,9 @@ export function readExportPreferences(clip: boolean, initial: 'wav' | 'mp3') {
       ? value
       : clip
         ? 'wav'
-        : initial
+        : initial === 'wav'
+          ? 'wav24'
+          : initial
   return {
     format,
     cueSheet: !clip && stored.cueSheet === true,

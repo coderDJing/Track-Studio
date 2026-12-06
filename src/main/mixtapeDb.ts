@@ -281,7 +281,7 @@ export function listMixtapeItems(playlistUuid: string): MixtapeItemRecord[] {
 export function appendMixtapeItems(
   playlistUuid: string,
   items: MixtapeAppendItem[]
-): { inserted: number } {
+): { inserted: number; firstItemId?: string } {
   const normalizedItems = Array.isArray(items)
     ? items.filter((item) => item && typeof item.filePath === 'string' && item.filePath.length > 0)
     : []
@@ -298,14 +298,16 @@ export function appendMixtapeItems(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const now = Date.now()
+    const firstItemId = uuidV4()
     const tx = db.transaction(() => {
-      for (const item of normalizedItems) {
+      for (const [index, item] of normalizedItems.entries()) {
+        const id = index === 0 ? firstItemId : uuidV4()
         currentOrder += 1
         const info = item.info ? { ...item.info } : null
         if (info) stripMixtapeGridCopies(info)
         const infoJson = info ? JSON.stringify(info) : null
         insert.run(
-          uuidV4(),
+          id,
           playlistUuid,
           item.filePath,
           currentOrder,
@@ -317,7 +319,7 @@ export function appendMixtapeItems(
       }
     })
     tx()
-    return { inserted: normalizedItems.length }
+    return { inserted: normalizedItems.length, firstItemId }
   } catch (error) {
     log.error('[sqlite] mixtape append failed', error)
     return { inserted: 0 }

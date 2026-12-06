@@ -14,13 +14,14 @@ import {
   roundSampleSec,
   type MixtapeSampleClip
 } from '@shared/mixtapeSampleClips'
-import { LANE_PADDING_TOP, TIMELINE_SIDE_PADDING_PX } from '@renderer/composables/mixtape/constants'
+import { TIMELINE_SIDE_PADDING_PX } from '@renderer/composables/mixtape/constants'
 import { placeSampleAt, toggleSampleLink } from '@renderer/composables/mixtape/mixtapeSampleLinks'
 import {
   sampleClipLength,
   sampleSourceDuration
 } from '@renderer/composables/mixtape/timelineSampleClips'
 import type { MixtapeTrack } from '@renderer/composables/mixtape/types'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import MixtapeSampleVolume from './MixtapeSampleVolume.vue'
 import MixtapeSampleFades from './MixtapeSampleFades.vue'
 import MixtapeSampleWaveform from './MixtapeSampleWaveform.vue'
@@ -29,7 +30,6 @@ const props = defineProps<{
   selection: ReadonlySet<string>
   clips: MixtapeSampleClip[]
   tracks: MixtapeTrack[]
-  laneHeight: number
   laneCount: number
   displayLanes: ReadonlyMap<string, number>
   sourceStarts: ReadonlyMap<string, number>
@@ -116,14 +116,14 @@ function begin(event: PointerEvent, clip: MixtapeSampleClip, duration: number, m
 }
 
 function laneAtPointer(y: number, fallback: number) {
-  const rows = plane.value?.parentElement?.querySelectorAll<HTMLElement>('[data-arrangement-lane]')
+  const rows = plane.value?.parentElement?.querySelectorAll<HTMLElement>('[data-sample-row]')
   let nearest = fallback
   let distance = Infinity
   for (const row of rows ?? []) {
     const { top, bottom } = row.getBoundingClientRect()
     const gap = Math.max(top - y, y - bottom, 0)
     if (gap >= distance) continue
-    nearest = Number(row.dataset.arrangementLane)
+    nearest = Number(row.dataset.sampleRow)
     distance = gap
   }
   return nearest
@@ -247,8 +247,8 @@ async function moveBackingSwap(clip: MixtapeSampleClip, beat: number | null) {
     const current = props.clips.find((c) => c.id === clip.id)
     if (
       !props.busy &&
-      current?.externalSource?.filePath === media.filePath &&
-      current.externalSource.backingSwap?.beat === swap.beat
+      current?.externalSource?.backingSwap?.beat === swap.beat &&
+      sameRendererFilePath(current.externalSource.filePath, media.filePath)
     )
       emit('update', {
         ...current,
@@ -307,10 +307,9 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
   <div
     v-if="items.length"
     ref="plane"
-    class="sample-clips"
-    :class="{ 'sample-clips--arrangement': !tracks.length }"
+    class="sample-clips sample-clips--arrangement sample-clips--studio"
     :aria-label="t('mixtape.sampleParam')"
-    :style="{ '--sample-row-height': `${laneHeight}px`, top: `${LANE_PADDING_TOP}px` }"
+    style="--sample-row-height: var(--studio-sample-height); top: var(--studio-sample-offset)"
     @focusout="clearSelection"
   >
     <div
@@ -341,7 +340,7 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
           tag="button"
           type="button"
           class="sample-clip__body"
-          :title="clipTitle(clip, track)"
+          :title="selectedId === clip.id && editingVolume ? '' : clipTitle(clip, track)"
           :aria-label="`${clipTitle(clip, track)} · ${n(clip.gainDb)} dB`"
           @focus="selectedId = clip.id"
           @pointerdown.stop.prevent="begin($event, clip, duration, 'move')"
@@ -445,7 +444,7 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
               {{ t(editingVolume ? 'mixtape.sampleCurve.close' : 'mixtape.sampleCurve.label') }}
             </option>
             <option
-              v-for="band in ['volume', 'low', 'mid', 'high', 'filter']"
+              v-for="band in ['volume', 'low', 'mid', 'high', 'filter', 'echo', 'reverb']"
               :key="band"
               :value="band"
             >
@@ -494,6 +493,9 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
   :deep(.sample-waveform) {
     height: calc(100% - 18px);
   }
+}
+.sample-clips--studio {
+  --sample-curve-insets: 4px 7px;
 }
 .sample-clip {
   --sample-height: min(40px, calc(var(--sample-row-height) - 6px));

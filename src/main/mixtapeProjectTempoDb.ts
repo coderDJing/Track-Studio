@@ -1,4 +1,9 @@
-import type { MixtapeProjectBpmPoint } from '../shared/mixtapeArrangement'
+import {
+  readStudioTempoPreset,
+  type MixtapeProjectBpmPoint,
+  type StudioTempoPreset
+} from '../shared/mixtapeArrangement'
+import { normalizeStudioMaster, type MixtapeStudioMaster } from '../shared/mixtapeStudioMaster'
 import {
   readMixtapeSampleClips,
   type MixtapeSampleClip,
@@ -34,6 +39,7 @@ export type MixtapeProjectBpmEnvelopeSnapshot = {
   bpmEnvelope: MixtapeProjectBpmPoint[]
   bpmEnvelopeDurationSec: number
   gridPhaseOffsetSec?: number
+  studioTempo?: StudioTempoPreset | null
 }
 
 type ProjectInfoJson = Record<string, unknown>
@@ -49,6 +55,62 @@ const parseProjectInfoJson = (raw: unknown): ProjectInfoJson => {
   } catch {
     return {}
   }
+}
+
+export function isMixtapeStudioProject(playlistUuid: string): boolean {
+  if (!playlistUuid) return false
+  const row = getLibraryDb()
+    ?.prepare('SELECT info_json FROM mixtape_projects WHERE playlist_uuid = ?')
+    .get(playlistUuid)
+  return parseProjectInfoJson(row?.info_json).editor === 'studio'
+}
+
+export function accessMixtapeStudioMaster(
+  playlistId: string,
+  change?: Partial<MixtapeStudioMaster>
+): MixtapeStudioMaster {
+  const db = getLibraryDb()
+  const row = db
+    ?.prepare('SELECT info_json FROM mixtape_projects WHERE playlist_uuid = ?')
+    .get(playlistId)
+  const info = parseProjectInfoJson(row?.info_json)
+  if (!db || info.editor !== 'studio') throw new Error('MIXTAPE_STUDIO_PROJECT_UNAVAILABLE')
+  const current = normalizeStudioMaster(info.studioMaster)
+  if (!change) return current
+  const next = {
+    autoGain: typeof change.autoGain === 'boolean' ? change.autoGain : current.autoGain,
+    limiter: typeof change.limiter === 'boolean' ? change.limiter : current.limiter
+  }
+  if (next.limiter === current.limiter && next.autoGain === current.autoGain) return current
+  info.studioMaster = next
+  db.prepare(
+    'UPDATE mixtape_projects SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?'
+  ).run(JSON.stringify(info), Date.now(), playlistId)
+  return next
+}
+
+export function accessMixtapeStudioSampleMutes(
+  playlistId: string,
+  change?: { lane: number; muted: boolean }
+): number[] {
+  const db = getLibraryDb()
+  const row = db
+    ?.prepare('SELECT info_json FROM mixtape_projects WHERE playlist_uuid = ?')
+    .get(playlistId)
+  const info = parseProjectInfoJson(row?.info_json)
+  if (!db || info.editor !== 'studio') throw new Error('MIXTAPE_SAMPLE_PROJECT_UNAVAILABLE')
+  const current = Array.isArray(info.sampleMutedLanes) ? info.sampleMutedLanes : []
+  const muted = new Set<number>([0, 1].filter((lane) => current.includes(lane)))
+  if (!change) return [...muted]
+  if ((change.lane !== 0 && change.lane !== 1) || typeof change.muted !== 'boolean')
+    throw new Error('MIXTAPE_SAMPLE_LANE_INVALID')
+  if (change.muted) muted.add(change.lane)
+  else muted.delete(change.lane)
+  info.sampleMutedLanes = [...muted].sort()
+  db.prepare(
+    'UPDATE mixtape_projects SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?'
+  ).run(JSON.stringify(info), Date.now(), playlistId)
+  return [...muted]
 }
 
 const normalizeProjectBpmEnvelope = (raw: unknown): MixtapeProjectBpmPoint[] => {
@@ -164,7 +226,8 @@ export function getMixtapeProjectBpmEnvelope(
   return {
     bpmEnvelope,
     bpmEnvelopeDurationSec: explicitDurationSec || inferredDurationSec,
-    gridPhaseOffsetSec: normalizePhaseOffsetSec(info.mixBpmEnvelopePhaseOffsetSec)
+    gridPhaseOffsetSec: normalizePhaseOffsetSec(info.mixBpmEnvelopePhaseOffsetSec),
+    ...(info.editor === 'studio' ? { studioTempo: readStudioTempoPreset(info.studioTempo) } : {})
   }
 }
 
@@ -261,17 +324,20 @@ export function upsertMixtapeProjectLaneCount(
   }
 }
 
-export function accessMixtapeSampleClips(payload: {
-  playlistId?: string
-  before?: unknown
-  after?: unknown
-  positions?: ArrangementPositionChange[]
-  transition?: ArrangementChanges['transition']
-  order?: ArrangementChanges['order']
-  orderClock?: ArrangementChanges['orderClock']
-  mashupTrack?: ArrangementChanges['mashupTrack']
-  mixOut?: ArrangementChanges['mixOut']
-}): MixtapeSampleClip[] {
+export function accessMixtapeSampleClips(
+  payload: {
+    playlistId?: string
+    before?: unknown
+    after?: unknown
+    positions?: ArrangementPositionChange[]
+    transition?: ArrangementChanges['transition']
+    order?: ArrangementChanges['order']
+    orderClock?: ArrangementChanges['orderClock']
+    mashupTrack?: ArrangementChanges['mashupTrack']
+    mixOut?: ArrangementChanges['mixOut']
+  },
+  importedAssets: string[] = []
+): MixtapeSampleClip[] {
   const db = getLibraryDb()
   const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId.trim() : ''
   if (!db || !playlistId) throw new Error('MIXTAPE_SAMPLE_PROJECT_UNAVAILABLE')
@@ -426,6 +492,13 @@ export function accessMixtapeSampleClips(payload: {
     }
     if (next.length) info.sampleClips = next
     else delete info.sampleClips
+    if (importedAssets.length) {
+      const previous: unknown[] = Array.isArray(info.studioSampleAssets)
+        ? info.studioSampleAssets
+        : []
+      // Keep the imported files available for undo, redo and the sample clipboard.
+      info.studioSampleAssets = [...new Set([...previous, ...importedAssets])]
+    }
     db.prepare(
       `UPDATE ${PROJECT_TABLE} SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?`
     ).run(JSON.stringify(info), Date.now(), row.playlist_uuid)

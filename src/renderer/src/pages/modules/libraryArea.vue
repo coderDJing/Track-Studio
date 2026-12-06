@@ -16,14 +16,9 @@ import emitter from '../../utils/mitt'
 import { handleLibraryAreaEmptySpaceDrop } from '@renderer/utils/dragUtils'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
-import { DEFAULT_MIXTAPE_STEM_PROFILE } from '@shared/mixtapeStemProfiles'
 import { useLibraryTreeSortUi } from '@renderer/composables/useLibraryTreeSortUi'
 import { canRevealLibraryRootInExplorer } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import { emptyRecycleBin } from '@renderer/utils/recycleBinActions'
-import {
-  persistMixtapeProjectMode,
-  setPendingMixtapeProjectMode
-} from '@renderer/composables/mixtape/stemMode'
 import { isLibraryTreeManualSort } from '@renderer/utils/libraryTreeSort'
 import { NETEASE_LIBRARY_NAME } from '@shared/netease'
 import {
@@ -148,10 +143,8 @@ const handleWelcomeCreatePlaylist = (kind: unknown) => {
     return
   }
 
-  if (libraryName.value === 'MixtapeLibrary' && kind === 'stemMixtape') {
-    markWelcomeCreatedPlaylist(createPendingMixtapeList('stem'))
-  } else if (libraryName.value === 'MixtapeLibrary' && kind === 'eqMixtape') {
-    markWelcomeCreatedPlaylist(createPendingMixtapeList('eq'))
+  if (libraryName.value === 'MixtapeLibrary' && kind === 'mixtape') {
+    markWelcomeCreatedPlaylist(createPendingMixtapeList())
   }
 }
 
@@ -222,7 +215,7 @@ const showCreateNow = computed(() => {
 })
 const isMixtapeLibrary = computed(() => runtime.libraryAreaSelected === 'MixtapeLibrary')
 const isSetLibrary = computed(() => runtime.libraryAreaSelected === 'SetLibrary')
-const createPendingMixtapeList = (mixMode: 'stem' | 'eq') => {
+const createPendingMixtapeList = () => {
   const newUuid = uuidV4()
   for (let item of libraryData.value.children || []) {
     if (item.order) item.order++
@@ -232,15 +225,9 @@ const createPendingMixtapeList = (mixMode: 'stem' | 'eq') => {
     uuid: newUuid,
     type: 'mixtapeList',
     dirName: '',
-    mixMode,
-    stemProfile: DEFAULT_MIXTAPE_STEM_PROFILE,
     order: 1,
     children: []
   } as IDir)
-  setPendingMixtapeProjectMode(newUuid, {
-    mixMode,
-    stemProfile: DEFAULT_MIXTAPE_STEM_PROFILE
-  })
   return newUuid
 }
 const createNow = async () => {
@@ -263,30 +250,18 @@ const createNow = async () => {
     })
     return
   }
-  const newUuid = uuidV4()
   for (let item of libraryData.value.children || []) {
     if (item.order) item.order++
   }
   libraryData.value.children = libraryData.value.children || []
   libraryData.value.children.unshift({
-    uuid: newUuid,
+    uuid: uuidV4(),
     type: isMixtapeLibrary.value ? 'mixtapeList' : isSetLibrary.value ? 'setList' : 'songList',
     dirName: name,
-    mixMode: isMixtapeLibrary.value ? 'stem' : undefined,
-    stemProfile: isMixtapeLibrary.value ? DEFAULT_MIXTAPE_STEM_PROFILE : undefined,
     order: 1,
     children: []
   } as IDir)
-  let success = false
-  try {
-    success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
-    if (success && isMixtapeLibrary.value) {
-      await persistMixtapeProjectMode(newUuid, {
-        mixMode: 'stem',
-        stemProfile: DEFAULT_MIXTAPE_STEM_PROFILE
-      })
-    }
-  } catch {}
+  await libraryUtils.diffLibraryTreeExecuteFileOperation()
   // 创建完成后清空搜索
   playlistSearch.value = ''
 }
@@ -316,13 +291,7 @@ const contextmenuEvent = async (event: MouseEvent) => {
   if (runtime.libraryAreaSelected === 'RecycleBin') {
     baseMenuArr = [[{ menuName: 'recycleBin.emptyRecycleBin' }]]
   } else if (runtime.libraryAreaSelected === 'MixtapeLibrary') {
-    baseMenuArr = [
-      [
-        { menuName: 'library.createStemMixtape' },
-        { menuName: 'library.createEqMixtape' },
-        { menuName: 'library.createFolder' }
-      ]
-    ]
+    baseMenuArr = [[{ menuName: 'library.createMixtape' }, { menuName: 'library.createFolder' }]]
   } else if (runtime.libraryAreaSelected === 'SetLibrary') {
     baseMenuArr = [
       [
@@ -369,10 +338,8 @@ const contextmenuEvent = async (event: MouseEvent) => {
         type: 'dir',
         dirName: ''
       })
-    } else if (result.menuName == 'library.createStemMixtape') {
-      createPendingMixtapeList('stem')
-    } else if (result.menuName == 'library.createEqMixtape') {
-      createPendingMixtapeList('eq')
+    } else if (result.menuName == 'library.createMixtape') {
+      createPendingMixtapeList()
     } else if (result.menuName == 'library.createFolder') {
       libraryData.value.children = libraryData.value.children || []
       libraryData.value.children.unshift({

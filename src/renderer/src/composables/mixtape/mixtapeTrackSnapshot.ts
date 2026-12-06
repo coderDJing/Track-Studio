@@ -17,6 +17,9 @@ import {
 import { normalizeMixtapeTrackLoopSegments } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import { normalizeTrackBpmValue } from '@renderer/composables/mixtape/trackTempoModel'
 import { readEchoOuts } from '@shared/mixtapeEchoOut'
+import { readStudioTransitionFx } from '@shared/mixtapeStudioTransitionFx'
+import { readStudioSourceWindow } from '@shared/mixtapeStudioSourceWindow'
+import { readStudioInitialEnvelopeKeys } from '@shared/mixtapeStudioInitialAutomation'
 import { readVocalOnlyRanges } from '@shared/mixtapeVocalOnly'
 import { normalizeVolumeMuteSegments } from '@renderer/composables/mixtape/volumeMuteSegments'
 import type {
@@ -136,6 +139,7 @@ export const parseSnapshot = (
   const parsedBassEnvelope = normalizeMixEnvelopePoints('bass', info?.bassEnvelope)
   const parsedDrumsEnvelope = normalizeMixEnvelopePoints('drums', info?.drumsEnvelope)
   const parsedVolumeEnvelope = normalizeMixEnvelopePoints('volume', info?.volumeEnvelope)
+  const initialEnvelopeKeys = readStudioInitialEnvelopeKeys(info?.studioInitialEnvelopeKeys)
   const parsedVolumeMuteSegments = normalizeVolumeMuteSegments(
     info?.volumeMuteSegments,
     Number(info?.durationSec)
@@ -181,6 +185,11 @@ export const parseSnapshot = (
       typeof info?.mashupSourcePath === 'string' ? info.mashupSourcePath : undefined,
     mixOutSec:
       typeof info?.mixOutSec === 'number' && info.mixOutSec > 0 ? info.mixOutSec : undefined,
+    studioSourceWindow: readStudioSourceWindow(info?.studioSourceWindow),
+    ...(Object.keys(initialEnvelopeKeys).length && {
+      studioInitialEnvelopeKeys: initialEnvelopeKeys
+    }),
+    studioSongStructure: raw.studioSongStructure,
     positionLockIds: readPositionLockIds(info?.positionLockIds),
     mixOrder: Number(raw?.mixOrder) || index + 1,
     title: String(info?.title || fileName || unknownTrackLabel),
@@ -191,6 +200,7 @@ export const parseSnapshot = (
         : String(info?.duration || ''),
     durationSec,
     filePath,
+    ...(raw.fileMissing && { fileMissing: true }),
     originPath: String(raw?.originPathSnapshot || ''),
     originPlaylistUuid: raw?.originPlaylistUuid ? String(raw.originPlaylistUuid) : null,
     hotCues: normalizeSongHotCues(info?.hotCues),
@@ -219,6 +229,7 @@ export const parseSnapshot = (
     riserRanges: readRhythmRanges('riserRanges', info?.riserRanges),
     filterOuts: readFilterOuts(info?.filterOuts),
     echoOuts: readEchoOuts(info?.echoOuts),
+    studioTransitionFx: readStudioTransitionFx(info?.studioTransitionFx),
     vocalMuteRanges: readVocalOnlyRanges(info?.vocalMuteRanges),
     drumsMuteRanges: readVocalOnlyRanges(info?.drumsMuteRanges),
     bassMuteRanges: readVocalOnlyRanges(info?.bassMuteRanges),

@@ -1,5 +1,4 @@
 import { needsPitchProcessor } from '@shared/mixtapeTrackPitch'
-import { createTrackEq } from './timelineTrackEq'
 import { DEFAULT_MIXTAPE_STEM_PROFILE, type MixtapeStemProfile } from '@shared/mixtapeStemProfiles'
 import { prepareExportVoice } from './mixtapeExportStemWindows'
 import type { MixtapeWavDepth } from '@shared/mixtapeWav'
@@ -14,7 +13,8 @@ import { stemSources, stemBusLevels } from './timelineStemResidual'
 import { prepareAuditionStems } from './timelineStemWindows'
 import { materializeExit } from './timelineExitRender'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
-import { connectTimelineOutput } from './timelineOutputEffects'
+import { connectTimelineTrackEffects } from './timelineOutputEffects'
+import { ensureTimelineEffectModules, studioFxPrerollStart } from './timelineStudioTransitionFx'
 import { scheduleSampleFades } from './timelineSampleFades'
 import { resolveEntryStemIds } from './timelineSampleClips'
 import { applyTimelineTransportSync } from '@renderer/composables/mixtape/timelineTransportSync'
@@ -37,7 +37,7 @@ import {
   type MixtapeTempoProbe
 } from '@renderer/composables/mixtape/mixtapeTempoProbe'
 import type { TransportSyncNode } from '@renderer/composables/mixtape/timelineTransportSync'
-import type { MixtapeEnvelopeParamId } from '@renderer/composables/mixtape/types'
+import type { MixtapeEnvelopeParamId, MixtapeTrack } from '@renderer/composables/mixtape/types'
 import type {
   TransportEntry,
   TransportAudioRef,
@@ -56,6 +56,14 @@ import {
   estimateMixtapeOutputStageMs,
   type MixtapeOutputProgressBand
 } from '@renderer/composables/mixtape/mixtapeOutputProgressPlan'
+import {
+  entryAudibleEndSec,
+  sampleEffectPrerollStart,
+  trimRenderedPreroll
+} from './timelineSampleEffects'
+import { applyStudioLimiterToBuffer } from './mixtapeStudioMasterAudio'
+import { prepareStudioLoudness, readStudioMaster } from './mixtapeStudioMasterState'
+import type { MixtapeStudioMaster } from '@shared/mixtapeStudioMaster'
 
 export type MixtapeOutputProgressPayload = {
   stageKey: string
@@ -81,6 +89,8 @@ type RenderOptions = {
   selectionClip?: MixtapeSampleClip
   onProgress?: (payload: MixtapeOutputProgressPayload) => void
   shouldAbort?: () => boolean
+  skipSampleAudio?: (entry: TransportEntry) => boolean
+  auditionMaster?: MixtapeStudioMaster
 }
 
 type MixRange = {
@@ -90,6 +100,7 @@ type MixRange = {
   start: number
   end: number
   trackIds: string[]
+  trackOverrides?: ReadonlyMap<string, MixtapeTrack>
 }
 
 type TimelineTransportRenderWavCtx = {
@@ -97,7 +108,8 @@ type TimelineTransportRenderWavCtx = {
     trackIds: ReadonlySet<string>,
     previewSample?: MixRange['previewSample'],
     windowPreview?: boolean,
-    positions?: ReadonlyMap<string, number>
+    positions?: ReadonlyMap<string, number>,
+    trackOverrides?: MixRange['trackOverrides']
   ) => ReturnType<TimelineTransportRenderWavCtx['buildTransportEntries']>
   t: (key: string, payload?: Record<string, unknown>) => string
   buildTransportEntries: (
@@ -111,6 +123,7 @@ type TimelineTransportRenderWavCtx = {
     decodeFailedCount: number
   }
   releaseStreamEntry: (entry: TransportEntry) => void
+  isSampleMuted: (id: string) => boolean
   readTransportBufferCache: (filePath: string) => AudioBuffer | null
   ensureDecodedTransportEntry: (entry: TransportEntry, stemMode?: boolean) => Promise<void>
   ensureDecodedAudioRef: (ref: TransportAudioRef) => Promise<void>
@@ -325,7 +338,8 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
     offlineCtx: OfflineAudioContext,
     entries: RenderTransportEntry[],
     timelineOriginSec: number,
-    useStemMode: boolean
+    useStemMode: boolean,
+    skipSampleAudio?: RenderOptions['skipSampleAudio']
   ): Promise<{ nodes: TrackGraphNode[]; deferred: DeferredOutputSource[] }> => {
     const nodes: TrackGraphNode[] = []
     const deferred: DeferredOutputSource[] = []
@@ -402,8 +416,9 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
 
     try {
       for (const planned of entries) {
+        if (skipSampleAudio?.(planned)) continue
         if (
-          (useStemMode || planned.rangeStems) &&
+          (useStemMode || planned.rangeStems || planned.studioStem) &&
           !planned.sampleClip &&
           planned.audioRef &&
           !planned.audioRef.audioBuffer
@@ -428,14 +443,16 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
           )
           gain.gain.value = resolveEntryEnvelopeValue(entry, 'gain', initialLocalSec)
           stemBus.gain.value = 1
-          const eq = entry.rangeEq
-            ? createTrackEq(offlineCtx, volume, (band) =>
-                resolveEntryEqDbValue(entry, band, initialLocalSec)
-              )
-            : undefined
-          stemBus.connect(eq?.eqLow ?? volume)
-          volume.connect(gain)
-          const outputEffects = connectTimelineOutput(entry, gain, offlineCtx.destination, volume)
+          const { input, eq, outputEffects } = connectTimelineTrackEffects(
+            entry,
+            volume,
+            gain,
+            offlineCtx.destination,
+            entry.rangeEq || entry.studioStem
+              ? (band) => resolveEntryEqDbValue(entry, band, initialLocalSec)
+              : undefined
+          )
+          stemBus.connect(input)
           outputEffects?.schedule(Math.max(0, entry.startSec - timelineOriginSec), initialLocalSec)
 
           const stemNodes: TrackStemGraphNode[] = []
@@ -503,9 +520,14 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
         const gain = offlineCtx.createGain()
         const initialTimelineSec = timelineOriginSec
         const initialLocalSec = Math.max(0, initialTimelineSec - entry.startSec)
-        const { eqLow, eqMid, eqHigh } = createTrackEq(offlineCtx, volume, (band) =>
-          resolveEntryEqDbValue(entry, band, initialLocalSec)
+        const { input, eq, outputEffects } = connectTimelineTrackEffects(
+          entry,
+          volume,
+          gain,
+          offlineCtx.destination,
+          (band) => resolveEntryEqDbValue(entry, band, initialLocalSec)
         )
+        const { eqLow, eqMid, eqHigh } = eq!
         volume.gain.value = resolveEntryEnvelopeValue(entry, 'volume', initialLocalSec)
         scheduleSampleFades(
           entry,
@@ -515,8 +537,6 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
         )
         gain.gain.value = resolveEntryEnvelopeValue(entry, 'gain', initialLocalSec)
 
-        volume.connect(gain)
-        const outputEffects = connectTimelineOutput(entry, gain, offlineCtx.destination, volume)
         outputEffects?.schedule(Math.max(0, entry.startSec - timelineOriginSec), initialLocalSec)
 
         const node: TrackGraphNode = {
@@ -537,7 +557,7 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
           const source = createDeferredSource(
             entry,
             audioBuffer,
-            eqLow,
+            input,
             entry.trackId,
             (attached) => {
               node.source = attached
@@ -547,7 +567,7 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
         } else {
           const source = await createImmediateSource(entry, audioBuffer)
           source.playbackRate.value = entry.tempoRatio
-          source.connect(eqLow)
+          source.connect(input)
           await source.start(
             Math.max(0, entry.startSec - timelineOriginSec),
             sourceOffset(entry, source.startOffsetKind === 'plan')
@@ -612,14 +632,31 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
             new Set(range.trackIds),
             range.previewSample,
             !options?.sampleId,
-            range.positions
+            range.positions,
+            range.trackOverrides
           )
         : buildTransportEntries()
+    const requestedStart = range?.start
+    if (range && options?.skipSampleAudio) {
+      const start = range.start
+      const from = plan.entries.reduce(
+        (earliest, entry) =>
+          options.skipSampleAudio?.(entry)
+            ? earliest
+            : Math.min(
+                earliest,
+                sampleEffectPrerollStart(entry, start),
+                studioFxPrerollStart(entry, start)
+              ),
+        start
+      )
+      range = { ...range, start: from }
+    }
     const entries = options?.part
       ? [options.part.entry]
       : range
         ? plan.entries.filter(
-            (entry) => entry.startSec < range.end && entry.startSec + entry.duration > range.start
+            (entry) => entry.startSec < range.end && entryAudibleEndSec(entry) > range.start
           )
         : plan.entries
     if (
@@ -634,10 +671,13 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
     if (!entries.length) {
       throw new Error(t('mixtape.outputNoTracks'))
     }
+    await prepareStudioLoudness(entries, options?.auditionMaster)
+    throwIfAborted(shouldAbort)
     if (!range && plan.missingDurationCount > 0) {
       throw new Error(t('mixtape.transportMissingDuration', { count: plan.missingDurationCount }))
     }
     const useWindow = range && !options?.sampleId && entries.some((entry) => entry.windowSource)
+    assertStudioStemReady(plan)
     if (range && useWindow) {
       await prepareAuditionStems(entries, range, shouldAbort, resolveEntryEnvelopeValue)
       throwIfAborted(shouldAbort)
@@ -750,7 +790,7 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
       : range
         ? range.end - range.start
         : playableEntries.reduce(
-            (max, entry) => Math.max(max, entry.startSec + entry.duration - timelineOriginSec),
+            (max, entry) => Math.max(max, entryAudibleEndSec(entry) - timelineOriginSec),
             0
           )
     if (!durationSec || !Number.isFinite(durationSec) || durationSec <= 0) {
@@ -766,11 +806,15 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
     let nodes: TrackGraphNode[] = []
     let deferred: DeferredOutputSource[] = []
     try {
+      await Promise.all(
+        playableEntries.map((entry) => ensureTimelineEffectModules(offlineCtx, entry))
+      )
       const graph = await buildOutputTrackNodes(
         offlineCtx,
         playableEntries,
         timelineOriginSec,
-        stemMode
+        stemMode,
+        options?.skipSampleAudio
       )
       nodes = graph.nodes
       deferred = graph.deferred
@@ -891,6 +935,9 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
       if (!renderedBuffer) {
         throw new Error(t('mixtape.outputProgressFailed'))
       }
+      if (options?.auditionMaster?.limiter) {
+        await applyStudioLimiterToBuffer(renderedBuffer, shouldAbort ?? (() => false))
+      }
       emitProgress({
         stageKey: 'mixtape.outputProgressRendering',
         done: renderSecondsTotal,
@@ -899,7 +946,10 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
       })
 
       return {
-        renderedBuffer,
+        renderedBuffer:
+          requestedStart === undefined || requestedStart === timelineOriginSec
+            ? renderedBuffer
+            : trimRenderedPreroll(renderedBuffer, requestedStart - timelineOriginSec),
         progressPlan,
         durationSec,
         outputChannels,
@@ -912,8 +962,23 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
     }
   }
 
-  const renderMixRange = async (range: MixRange, shouldAbort: () => boolean) =>
-    (await renderMixedAudio({ shouldAbort }, range)).renderedBuffer
+  const isMutedSample = (entry: TransportEntry) =>
+    ctx.isSampleMuted(entry.echoTap?.sourceId ?? entry.trackId)
+
+  function assertStudioStemReady(plan: {
+    stemNotReadyCount: number
+    missingStemAssetCount: number
+  }) {
+    const count = plan.stemNotReadyCount + plan.missingStemAssetCount
+    if (count > 0) throw Error(t('mixtape.stemNotReadyForExport', { count }))
+  }
+
+  const renderMixRange = async (range: MixRange, shouldAbort: () => boolean) => {
+    const auditionMaster = await readStudioMaster()
+    return (
+      await renderMixedAudio({ shouldAbort, skipSampleAudio: isMutedSample, auditionMaster }, range)
+    ).renderedBuffer
+  }
 
   const renderMixtapeOutputWav = async (
     options?: RenderOptions
@@ -928,7 +993,7 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
       range = {
         previewSample,
         start: entry.startSec,
-        end: Math.max(...plan.entries.map((e) => e.startSec + e.duration)),
+        end: Math.max(...plan.entries.map(entryAudibleEndSec)),
         trackIds: [id]
       }
     }
@@ -975,11 +1040,14 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
     const { sample } = options
     const profile = options.stemProfile ?? DEFAULT_MIXTAPE_STEM_PROFILE
     const plan = buildTransportEntries(profile, sample)
+    assertStudioStemReady(plan)
     if (sample && !plan.entries.some((entry) => entry.trackId === `sample:${sample.id}`))
       throw Error(t('mixtape.transportNoPlayableTracks'))
     if (plan.missingDurationCount)
       throw Error(t('mixtape.transportMissingDuration', { count: plan.missingDurationCount }))
     if (!plan.entries.length) throw Error(t('mixtape.outputNoTracks'))
+    await prepareStudioLoudness(plan.entries, options.studioMaster)
+    const muted = sample ? undefined : new Set(plan.entries.filter(isMutedSample))
     const rate = resolveOutputSampleRate(plan.entries)
     return streamMixEntries(
       plan.entries,
@@ -1003,7 +1071,8 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
               })
           })
         ).renderedBuffer,
-      ctx.releaseStreamEntry
+      ctx.releaseStreamEntry,
+      muted
     )
   }
   return { stream, renderMixtapeOutputWav, renderMixRange }

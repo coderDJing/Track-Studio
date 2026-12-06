@@ -1,7 +1,6 @@
 import { entryHasExactEnd } from './timelineTransportPositionMapping'
-import { createTrackEq } from './timelineTrackEq'
 import { stemSources, stemBusLevels, type StemBusId } from './timelineStemResidual'
-import { connectTimelineOutput } from './timelineOutputEffects'
+import { connectTimelineOutput, connectTimelineTrackEffects } from './timelineOutputEffects'
 import { scheduleSampleFades } from './timelineSampleFades'
 import {
   createTransportBufferSource,
@@ -11,6 +10,7 @@ import {
 import { createTransportR3Source } from './timelineTransportR3Source'
 import { resolveTransportEntryPlaybackRate } from './timelineTransportPlaybackRate'
 import type { TransportEntry, TransportStemId } from './timelineTransportAudioData'
+import { ensureTimelineEffectModules } from './timelineStudioTransitionFx'
 
 export type TrackStemGraphNode = {
   stemId: StemBusId
@@ -109,6 +109,20 @@ const disconnectSource = (source: TransportPlayableSource) => {
   } catch {}
 }
 
+function releaseAfterEffectTail(
+  source: TransportPlayableSource,
+  entry: TransportEntry,
+  dispose: () => void
+) {
+  const tail = entry.effectTailSec ?? 0
+  source.onended =
+    tail > 0
+      ? () => {
+          setTimeout(dispose, tail * 1000 + 32)
+        }
+      : dispose
+}
+
 export const prepareTransportTrackGraphNode = async (
   params: PrepareTransportTrackGraphNodeParams
 ): Promise<PreparedTransportTrackGraphNode | null> => {
@@ -139,22 +153,22 @@ export const prepareTransportTrackGraphNode = async (
 
     const sampleRate = Number(stemAudios[0]?.audioBuffer?.sampleRate || 0) || undefined
     const ctx = ensureTransportAudioContext(sampleRate)
+    await ensureTimelineEffectModules(ctx, entry)
     const stemBus = ctx.createGain()
     const volume = ctx.createGain()
     const gain = ctx.createGain()
     volume.gain.value = resolveEntryEnvelopeValue(entry, 'volume', offsetTimelineSec)
     gain.gain.value = resolveEntryEnvelopeValue(entry, 'gain', offsetTimelineSec)
-    const eq = entry.rangeEq
-      ? createTrackEq(ctx, volume, (band) => resolveEntryEqDbValue(entry, band, offsetTimelineSec))
-      : undefined
-    stemBus.connect(eq?.eqLow ?? volume)
-    volume.connect(gain)
-    const outputEffects = connectTimelineOutput(
+    const { input, eq, outputEffects } = connectTimelineTrackEffects(
       entry,
+      volume,
       gain,
       resolveTransportOutputNode(ctx),
-      volume
+      entry.rangeEq || entry.studioStem
+        ? (band) => resolveEntryEqDbValue(entry, band, offsetTimelineSec)
+        : undefined
     )
+    stemBus.connect(input)
 
     const stemNodes: TrackStemGraphNode[] = []
     try {
@@ -234,7 +248,7 @@ export const prepareTransportTrackGraphNode = async (
       gain.disconnect()
       outputEffects?.disconnect()
     }
-    primaryStemNode.source.onended = dispose
+    releaseAfterEffectTail(primaryStemNode.source, entry, dispose)
 
     return {
       dispose,
@@ -270,6 +284,7 @@ export const prepareTransportTrackGraphNode = async (
   const audioBuffer = entry.audioRef?.audioBuffer
   if (!audioBuffer) return null
   const ctx = ensureTransportAudioContext(audioBuffer.sampleRate)
+  await ensureTimelineEffectModules(ctx, entry)
   const source = await createPlaybackSource(ctx, audioBuffer, entry, mode)
   source.playbackRate.value = initialTempoRatio
   try {
@@ -289,14 +304,17 @@ export const prepareTransportTrackGraphNode = async (
 
   const volume = ctx.createGain()
   const gain = ctx.createGain()
-  const { eqLow, eqMid, eqHigh } = createTrackEq(ctx, volume, (band) =>
-    resolveEntryEqDbValue(entry, band, offsetTimelineSec)
+  const { input, eq, outputEffects } = connectTimelineTrackEffects(
+    entry,
+    volume,
+    gain,
+    resolveTransportOutputNode(ctx),
+    (band) => resolveEntryEqDbValue(entry, band, offsetTimelineSec)
   )
+  const { eqLow, eqMid, eqHigh } = eq!
   volume.gain.value = resolveEntryEnvelopeValue(entry, 'volume', offsetTimelineSec)
   gain.gain.value = resolveEntryEnvelopeValue(entry, 'gain', offsetTimelineSec)
-  source.connect(eqLow)
-  volume.connect(gain)
-  const outputEffects = connectTimelineOutput(entry, gain, resolveTransportOutputNode(ctx), volume)
+  source.connect(input)
 
   const graphNode: TrackGraphNode = {
     trackId: entry.trackId,
@@ -325,7 +343,7 @@ export const prepareTransportTrackGraphNode = async (
     gain.disconnect()
     outputEffects?.disconnect()
   }
-  source.onended = dispose
+  releaseAfterEffectTail(source, entry, dispose)
 
   return {
     dispose,

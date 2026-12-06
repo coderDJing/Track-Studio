@@ -34,7 +34,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   select: []
-  library: [start: number, end: number, role: 'vocal' | 'instrumental']
   stemRange: [field: StemRangeAction, start: number, end: number]
   create: [clip: MixtapeSampleClip]
   export: [clip: MixtapeSampleClip]
@@ -76,9 +75,7 @@ const stemOptions = computed(() => [
   ...stemShortcutKinds.map((value) => ({
     value,
     label: t('mixtape.copySelectedStem', { source: t('mixtape.sampleSources.' + value) })
-  })),
-  { value: 'voices', label: t('mixtape.libraryFit.voices') },
-  { value: 'library', label: t('mixtape.libraryFit.label') }
+  }))
 ])
 const backingOnly = computed(
   () =>
@@ -201,16 +198,6 @@ function extractShortcut(event: KeyboardEvent) {
 function create(kind: unknown) {
   if (kind === 'stems' || kind === 'back') {
     switchMenu(kind === 'stems')
-    return
-  }
-  if ((kind === 'library' || kind === 'voices') && range.value && valid.value && !props.busy) {
-    emit(
-      'library',
-      range.value.start,
-      range.value.end,
-      kind === 'voices' ? 'vocal' : 'instrumental'
-    )
-    cancel()
     return
   }
   if (

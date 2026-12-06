@@ -17,6 +17,7 @@ import { isInRecordingLibraryAbsPath } from '../recordingLibraryService'
 import { normalizeAnalysisBpmRangeId } from '../../shared/analysisBpmRange'
 import store from '../store'
 import { getQqDownloadRoot } from '../qqMusic/downloadPath'
+import { isUnderPath } from '../services/libraryStemAssetStorage'
 import {
   isAnalysisGridModeSupported,
   isDynamicGridReanalysis,
@@ -144,22 +145,19 @@ export function registerCacheHandlers() {
     await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(listRoot, filePath)
   }
 
-  const resolvePayloadListRoot = async (listRootRaw: string, filePath: string) => {
-    let listRoot = ''
-    if (listRootRaw) {
-      try {
-        let input = listRootRaw
-        if (process.platform === 'win32' && /^\//.test(input)) input = input.replace(/^\/+/, '')
-        listRoot = path.isAbsolute(input) ? input : resolveLibraryPath(input).absPath
-      } catch {
-        listRoot = ''
-      }
+  const parsePayloadListRoot = (listRootRaw: string) => {
+    if (!listRootRaw) return ''
+    try {
+      let input = listRootRaw
+      if (process.platform === 'win32' && /^\//.test(input)) input = input.replace(/^\/+/, '')
+      return path.isAbsolute(input) ? input : resolveLibraryPath(input).absPath
+    } catch {
+      return ''
     }
-    if (!listRoot) {
-      listRoot = (await findSongListRoot(path.dirname(filePath))) || ''
-    }
-    return listRoot
   }
+
+  const resolvePayloadListRoot = async (listRootRaw: string, filePath: string) =>
+    parsePayloadListRoot(listRootRaw) || (await findSongListRoot(path.dirname(filePath))) || ''
 
   const queueSurfaceAnalysis = (filePath: string, priority: 'low' | 'medium') => {
     if (isLibraryMergeMutationLocked()) return
@@ -187,6 +185,52 @@ export function registerCacheHandlers() {
       stat
     )
     return waveform ? buildUnifiedDisplayWaveformDetailFromPersistedMixxx(waveform) : null
+  }
+
+  const loadUnifiedDisplayWaveform = async (
+    filePath: string,
+    requestedRoot: string,
+    options: SurfaceCacheLoadOptions = {}
+  ): Promise<UnifiedDisplayWaveformDetailData | null> => {
+    // The item's origin still points at the original playlist after FRKB moves the file.
+    const songListRoot = await findSongListRoot(path.dirname(filePath))
+    const listRoot = songListRoot || (isUnderPath(requestedRoot, filePath) ? requestedRoot : '')
+    const file = await readCacheFileStat(filePath)
+    if (file.status !== 'ready') {
+      if (file.status === 'missing' && listRoot) {
+        await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
+        await clearLegacyLargeWaveformCaches(listRoot, filePath)
+      }
+      return null
+    }
+    if (!listRoot) {
+      const data = await loadExternalUnifiedDisplayWaveform(filePath, file.stat, options.manualOnly)
+      if (
+        !data &&
+        options.queueIfMissing &&
+        LibraryCacheDb.resolveExternalAnalysisContext(filePath)
+      )
+        queueSurfaceAnalysis(filePath, 'low')
+      return data
+    }
+    if (options.manualOnly) return null
+    try {
+      const data = await LibraryCacheDb.loadUnifiedDisplayWaveformCacheData(
+        listRoot,
+        filePath,
+        file.stat
+      )
+      if (data) {
+        await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
+        await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(listRoot, filePath)
+        return data
+      }
+    } catch {
+      await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
+    }
+    await clearLegacyLargeWaveformCaches(listRoot, filePath)
+    if (options.queueIfMissing) queueSurfaceAnalysis(filePath, 'low')
+    return null
   }
 
   const loadListPreviewSurface = async (
@@ -451,60 +495,11 @@ export function registerCacheHandlers() {
       if (isLibraryMergeMutationLocked()) return { status: 'missing' as const, data: null }
       const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
       if (!filePath) return { status: 'missing' as const, data: null }
-      let listRoot = ''
       const listRootRaw = typeof payload?.listRoot === 'string' ? payload.listRoot.trim() : ''
-      if (listRootRaw) {
-        try {
-          let input = listRootRaw
-          if (process.platform === 'win32' && /^\//.test(input)) input = input.replace(/^\/+/, '')
-          listRoot = path.isAbsolute(input) ? input : resolveLibraryPath(input).absPath
-        } catch {
-          listRoot = ''
-        }
-      }
-      if (!listRoot) {
-        listRoot = (await findSongListRoot(path.dirname(filePath))) || ''
-      }
-      const statResult = await readCacheFileStat(filePath)
-      if (statResult.status === 'missing') {
-        if (listRoot) {
-          await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
-          await clearLegacyLargeWaveformCaches(listRoot, filePath)
-        }
-        return { status: 'missing' as const, data: null }
-      }
-      if (statResult.status === 'unavailable') {
-        return { status: 'missing' as const, data: null }
-      }
-      try {
-        if (!listRoot) {
-          const data = await loadExternalUnifiedDisplayWaveform(
-            filePath,
-            statResult.stat,
-            payload?.manualOnly === true
-          )
-          return data
-            ? { status: 'ready' as const, data }
-            : { status: 'missing' as const, data: null }
-        }
-        if (payload?.manualOnly === true) return { status: 'missing' as const, data: null }
-        const data = await LibraryCacheDb.loadUnifiedDisplayWaveformCacheData(
-          listRoot,
-          filePath,
-          statResult.stat
-        )
-        if (data) {
-          await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
-          await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(listRoot, filePath)
-          return { status: 'ready' as const, data }
-        }
-        await clearLegacyLargeWaveformCaches(listRoot, filePath)
-        return { status: 'missing' as const, data: null }
-      } catch {
-        await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
-        await clearLegacyLargeWaveformCaches(listRoot, filePath)
-        return { status: 'missing' as const, data: null }
-      }
+      const data = await loadUnifiedDisplayWaveform(filePath, parsePayloadListRoot(listRootRaw), {
+        manualOnly: payload?.manualOnly === true
+      }).catch(() => null)
+      return data ? { status: 'ready' as const, data } : { status: 'missing' as const, data: null }
     }
   )
 
@@ -534,61 +529,12 @@ export function registerCacheHandlers() {
 
       const items: Array<{ filePath: string; data: UnifiedDisplayWaveformDetailData | null }> = []
       const listRootRaw = typeof payload?.listRoot === 'string' ? payload.listRoot.trim() : ''
-      let resolvedListRoot = ''
-      if (listRootRaw) {
-        let input = listRootRaw
-        if (process.platform === 'win32' && /^\//.test(input)) input = input.replace(/^\/+/, '')
-        if (path.isAbsolute(input)) {
-          resolvedListRoot = input
-        } else {
-          resolvedListRoot = resolveLibraryPath(input).absPath
-        }
-      }
+      const resolvedListRoot = parsePayloadListRoot(listRootRaw)
       for (const filePath of normalizedPaths) {
-        let listRoot = resolvedListRoot
-        if (!listRoot) {
-          listRoot = (await findSongListRoot(path.dirname(filePath))) || ''
-        }
-        if (!listRoot) {
-          items.push({ filePath, data: null })
-          continue
-        }
-        try {
-          const statResult = await readCacheFileStat(filePath)
-          if (statResult.status === 'missing') {
-            await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
-            await clearLegacyLargeWaveformCaches(listRoot, filePath)
-            items.push({ filePath, data: null })
-            continue
-          }
-          if (statResult.status === 'unavailable') {
-            items.push({ filePath, data: null })
-            continue
-          }
-          const data = await LibraryCacheDb.loadUnifiedDisplayWaveformCacheData(
-            listRoot,
-            filePath,
-            statResult.stat
-          )
-          if (data) {
-            await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
-            await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(listRoot, filePath)
-            items.push({ filePath, data })
-            continue
-          }
-          await clearLegacyLargeWaveformCaches(listRoot, filePath)
-          enqueueKeyAnalysisList([filePath], 'low', {
-            source: 'foreground',
-            preemptible: true,
-            category: 'waveform-preview',
-            waveformOnly: true
-          })
-          items.push({ filePath, data: null })
-        } catch {
-          await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
-          await clearLegacyLargeWaveformCaches(listRoot, filePath)
-          items.push({ filePath, data: null })
-        }
+        const data = await loadUnifiedDisplayWaveform(filePath, resolvedListRoot, {
+          queueIfMissing: true
+        }).catch(() => null)
+        items.push({ filePath, data })
       }
 
       return { items }

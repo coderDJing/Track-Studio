@@ -1,4 +1,10 @@
 import {
+  interpolateMixtapeEnvelopeGain,
+  mixtapeEnvelopeBendThrough,
+  normalizeMixtapeEnvelopeBend,
+  splitMixtapeEnvelopeSegment
+} from '@shared/mixtapeEnvelopeBend'
+import {
   clampMixEnvelopeGain,
   dbToLinearGain,
   linearGainToDb,
@@ -86,7 +92,7 @@ export const shiftEnvelopePointsDb = (
   return points.map((point, i) =>
     selected.has(i)
       ? {
-          sec: point.sec,
+          ...point,
           gain: clampMixEnvelopeGain(param, dbToLinearGain(linearGainToDb(point.gain) + delta))
         }
       : { ...point }
@@ -105,6 +111,30 @@ export const boundaryGain = (
     : sampleMixEnvelopeAtSec(param, points, sec)
 }
 
+export function splitEnvelopeAt(points: MixtapeGainPoint[], sec: number) {
+  const index = points.findIndex((point) => point.sec >= sec)
+  if (index <= 0 || points[index].sec === sec) return points
+  const [left, middle] = splitMixtapeEnvelopeSegment(points[index - 1], points[index], sec)
+  return [...points.slice(0, index - 1), left, middle, ...points.slice(index)]
+}
+
+export function sliceEnvelope(
+  param: MixtapeEnvelopeParamId,
+  points: MixtapeGainPoint[],
+  start: number,
+  end: number
+) {
+  const split = splitEnvelopeAt(splitEnvelopeAt(points, start), end)
+  return [
+    split.filter((point) => point.sec === start).at(-1) ?? {
+      sec: start,
+      gain: boundaryGain(param, points, start, 'right')
+    },
+    ...split.filter((point) => point.sec > start && point.sec < end),
+    { sec: end, gain: boundaryGain(param, points, end, 'left') }
+  ]
+}
+
 // Paired boundary points preserve the original envelope on both sides of a local edit.
 export const replaceEnvelopeRange = (
   param: MixtapeEnvelopeParamId,
@@ -117,13 +147,18 @@ export const replaceEnvelopeRange = (
   const left = Number(start.toFixed(4)),
     right = Number(end.toFixed(4))
   if (right - left < ENVELOPE_TIME_EPSILON || !replacement.length) return cloneEnvelope(base)
-  const before = base.filter((point) => point.sec < left)
-  const after = base.filter((point) => point.sec > right)
+  const split = splitEnvelopeAt(splitEnvelopeAt(base, left), right)
+  const before = split.filter((point) => point.sec < left)
+  const after = split.filter((point) => point.sec > right)
+  const rightEdge = split.filter((point) => point.sec === right).at(-1) ?? {
+    sec: right,
+    gain: boundaryGain(param, base, right, 'right')
+  }
   return [
     ...cloneEnvelope(before),
     ...(left > 0 ? [{ sec: left, gain: boundaryGain(param, base, left, 'left') }] : []),
     ...cloneEnvelope(replacement),
-    ...(right < duration ? [{ sec: right, gain: boundaryGain(param, base, right, 'right') }] : []),
+    ...(right < duration ? [{ ...rightEdge }] : []),
     ...cloneEnvelope(after)
   ]
 }
@@ -137,11 +172,7 @@ export const shiftEnvelopeRange = (
   duration: number
 ) => {
   if (Math.abs(deltaDb) < 0.00001) return cloneEnvelope(base)
-  const inner = [
-    { sec: start, gain: boundaryGain(param, base, start, 'right') },
-    ...base.filter((point) => point.sec > start && point.sec < end),
-    { sec: end, gain: boundaryGain(param, base, end, 'left') }
-  ]
+  const inner = sliceEnvelope(param, base, start, end)
   return replaceEnvelopeRange(
     param,
     base,
@@ -157,22 +188,37 @@ export const shiftEnvelopeRange = (
   )
 }
 
-// Bake the drawn dB shape into the existing linear-gain format used by playback and export.
+export function bendEnvelopeSegment(
+  param: MixtapeEnvelopeParamId,
+  from: MixtapeGainPoint,
+  to: MixtapeGainPoint,
+  deltaY: number,
+  height: number
+) {
+  if (to.sec - from.sec < ENVELOPE_TIME_EPSILON || from.gain === to.gain) return { ...from }
+  const { bend: _previousBend, ...point } = from
+  const midpoint = interpolateMixtapeEnvelopeGain(from, to, 0.5)
+  const target = dbToLinearGain(moveEnvelopeDb(param, linearGainToDb(midpoint), deltaY, height))
+  return {
+    ...point,
+    ...normalizeMixtapeEnvelopeBend(mixtapeEnvelopeBendThrough(from.gain, to.gain, target))
+  }
+}
+
+// The line tool draws in dB coordinates. Approximate its line in the gain domain.
 // Adaptive subdivision limits audible/visual error to 0.08 dB without per-pixel nodes.
 export const buildEnvelopeRamp = (
   param: MixtapeEnvelopeParamId,
   start: MixtapeGainPoint,
-  end: MixtapeGainPoint,
-  bend = 0
+  end: MixtapeGainPoint
 ) => {
   if (end.sec - start.sec < ENVELOPE_TIME_EPSILON) return [start, end]
   const a = linearGainToDb(start.gain),
     b = linearGainToDb(end.gain)
   const sample = (ratio: number): MixtapeGainPoint => {
-    const shaped = Math.abs(bend) < 0.001 ? ratio : Math.pow(ratio, Math.pow(4, bend))
     return {
       sec: start.sec + (end.sec - start.sec) * ratio,
-      gain: dbToLinearGain(a + (b - a) * shaped)
+      gain: dbToLinearGain(a + (b - a) * ratio)
     }
   }
   const points: MixtapeGainPoint[] = [{ ...start }]

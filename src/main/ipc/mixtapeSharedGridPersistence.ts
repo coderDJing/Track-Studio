@@ -1,4 +1,3 @@
-import { clearMixtapeItemGridCopiesByFilePath } from '../mixtapeDb'
 import {
   loadSharedSongGridDefinition,
   persistSharedSongGridDefinition,
@@ -60,20 +59,4 @@ export const persistAndBroadcastSharedGridBatch = async (
 ): Promise<void> => {
   const writableEntries = await resolveWritableSharedGridEntries(entries, beatGridSource)
   await persistAndBroadcastSharedGridEntries(writableEntries)
-}
-
-export const clearMixtapeItemsGridCopiesFromShared = async (
-  items: Array<{ filePath?: string }>
-) => {
-  const filePaths = Array.from(
-    new Set(
-      items
-        .map((item) => (typeof item?.filePath === 'string' ? item.filePath.trim() : ''))
-        .filter(Boolean)
-    )
-  )
-  if (!filePaths.length) return { updated: 0 }
-
-  // 项目 item 不保存歌曲网格；打开项目时仅顺手删除可能残留的历史副本。
-  return clearMixtapeItemGridCopiesByFilePath(filePaths.map((filePath) => ({ filePath })))
 }

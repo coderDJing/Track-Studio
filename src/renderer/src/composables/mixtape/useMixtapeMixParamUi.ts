@@ -2,8 +2,6 @@ import { MIXTAPE_STEM_SEGMENT_PARAMS, STEM_PARAM_LABEL_KEY } from './gainEnvelop
 import { computed, ref, watch, type Ref } from 'vue'
 import type { MixtapeEnvelopeParamId, MixtapeMixMode } from '@renderer/composables/mixtape/types'
 
-type TranslateFn = (key: string, payload?: Record<string, unknown>) => string
-
 export type MixParamId =
   | 'position'
   | 'loop'
@@ -25,12 +23,11 @@ type MixParamOption = {
 
 type UseMixtapeMixParamUiOptions = {
   mixtapeMixMode: Ref<MixtapeMixMode>
-  t: TranslateFn
 }
 
 const STEM_PARAM_SET = new Set<MixParamId>(MIXTAPE_STEM_SEGMENT_PARAMS)
 
-export const useMixtapeMixParamUi = ({ mixtapeMixMode, t: _t }: UseMixtapeMixParamUiOptions) => {
+export const useMixtapeMixParamUi = ({ mixtapeMixMode }: UseMixtapeMixParamUiOptions) => {
   const isStemMixMode = computed(() => mixtapeMixMode.value === 'stem')
   const mixParamOptions = computed<MixParamOption[]>(() => {
     if (!isStemMixMode.value) {
@@ -63,7 +60,8 @@ export const useMixtapeMixParamUi = ({ mixtapeMixMode, t: _t }: UseMixtapeMixPar
         {
           id: 'volume',
           labelKey: 'mixtape.mixParamVolume'
-        }
+        },
+        ...MIXTAPE_STEM_SEGMENT_PARAMS.map((id) => ({ id, labelKey: STEM_PARAM_LABEL_KEY[id] }))
       ]
     }
 
@@ -101,14 +99,12 @@ export const useMixtapeMixParamUi = ({ mixtapeMixMode, t: _t }: UseMixtapeMixPar
     () => !isTrackPositionMode.value && !isLoopParamMode.value && !isSampleParamMode.value
   )
   const showTrackEnvelopeEditor = computed(() => isEnvelopeParamMode.value)
-  const isSegmentSelectionSupported = computed(
-    () => isVolumeParamMode.value || isStemParamMode.value
-  )
+  const isSegmentSelectionSupported = isVolumeParamMode
   const segmentSelectionMode = ref(false)
   const isSegmentSelectionActive = computed(
-    () => isStemParamMode.value || (isSegmentSelectionSupported.value && segmentSelectionMode.value)
+    () => isSegmentSelectionSupported.value && segmentSelectionMode.value
   )
-  const showEnvelopeCurve = computed(() => isEnvelopeParamMode.value && !isStemParamMode.value)
+  const showEnvelopeCurve = isEnvelopeParamMode
   const envelopePreviewLineKeys = computed<MixtapeEnvelopeParamId[]>(() =>
     isStemMixMode.value ? ['gain', 'volume'] : ['gain', 'high', 'mid', 'low', 'volume']
   )
@@ -116,18 +112,13 @@ export const useMixtapeMixParamUi = ({ mixtapeMixMode, t: _t }: UseMixtapeMixPar
     if (isTrackPositionMode.value) return 'mixtape.positionModeActionHint'
     if (isLoopParamMode.value) return 'mixtape.loopEditHint'
     if (isSampleParamMode.value) return 'mixtape.sampleSelectionHint'
-    if (isStemParamMode.value) return 'mixtape.stemHandoffModeHint'
     if (isSegmentSelectionActive.value) {
       return 'mixtape.segmentMuteHint'
     }
     return 'mixtape.envelopeEditHint'
   })
 
-  watch(selectedMixParam, (nextParam) => {
-    if (STEM_PARAM_SET.has(nextParam)) {
-      segmentSelectionMode.value = true
-      return
-    }
+  watch(selectedMixParam, () => {
     segmentSelectionMode.value = false
   })
 
@@ -140,10 +131,6 @@ export const useMixtapeMixParamUi = ({ mixtapeMixMode, t: _t }: UseMixtapeMixPar
 
   const handleToggleSegmentSelectionMode = () => {
     if (!isSegmentSelectionSupported.value) return
-    if (isStemParamMode.value) {
-      segmentSelectionMode.value = true
-      return
-    }
     segmentSelectionMode.value = !segmentSelectionMode.value
   }
 

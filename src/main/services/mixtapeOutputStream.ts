@@ -1,18 +1,13 @@
-import { mixtapeWavCodecs, type MixtapeWavDepth } from '../../shared/mixtapeWav'
+import { mixtapeWavCodecs } from '../../shared/mixtapeWav'
+import type { MixtapeStreamDestination } from '../../shared/mixtapeStudioExport'
 import { open, mkdtemp, mkdir, rename, rm, type FileHandle } from 'node:fs/promises'
 import { buildMixCueSheet } from '../../shared/mixtapeCueSheet'
 import { basename, join, isAbsolute } from 'node:path'
 import { resolveOutputFilePath } from './mixtapeOutput'
 import { ensureExecutableOnMac, resolveBundledFfmpegPath } from '../ffmpeg'
 import { runProcess } from './mixtapeStemSeparationShared'
+import { MixtapeStudioLimiter } from '../../shared/mixtapeStudioLimiter'
 
-export type StreamDestination = {
-  outputPath: string
-  outputFormat: 'wav' | 'mp3'
-  outputFilename: string
-  chapters?: import('../../shared/mixtapeChapterText').MixtapeChapterTrackInput[]
-  bitDepth?: MixtapeWavDepth
-}
 const blockFrames = 65536
 
 async function readBlock(file: FileHandle, block: Buffer, position: number) {
@@ -37,10 +32,44 @@ async function writeBlock(file: FileHandle, block: Buffer, position: number) {
   }
 }
 
-export async function startOutputStream(
-  destination: StreamDestination,
+async function writeLimitedMaster(
+  source: FileHandle,
+  target: string,
   rate: number,
-  frames: number
+  frames: number,
+  check: () => void
+) {
+  const limiter = new MixtapeStudioLimiter(rate)
+  const file = await open(target, 'wx')
+  const scratch = Buffer.alloc(blockFrames * 8)
+  const total = frames + limiter.latency
+  try {
+    for (let frame = 0; frame < total; frame += blockFrames) {
+      check()
+      const count = Math.min(blockFrames, total - frame)
+      const real = Math.max(0, Math.min(count, frames - frame))
+      if (real) await readBlock(source, scratch.subarray(0, real * 8), frame * 8)
+      scratch.fill(0, real * 8, count * 8)
+      limiter.processInterleaved(new Float32Array(scratch.buffer, scratch.byteOffset, count * 2))
+      const trim = Math.max(0, limiter.latency - frame)
+      if (trim < count) {
+        await writeBlock(
+          file,
+          scratch.subarray(trim * 8, count * 8),
+          (frame + trim - limiter.latency) * 8
+        )
+      }
+    }
+  } finally {
+    await file.close()
+  }
+}
+
+export async function startOutputStream(
+  destination: MixtapeStreamDestination,
+  rate: number,
+  frames: number,
+  comment?: string
 ) {
   if (
     !destination ||
@@ -118,12 +147,14 @@ export async function startOutputStream(
       scanned = true
       return { peak, sec: peakFrame / rate }
     },
-    async finish(limiter: boolean) {
+    async finish(limiter: boolean | 'studio') {
       check()
       if (!scanned) throw Error('MIXTAPE_OUTPUT_NOT_SCANNED')
       const { outputFormat, outputPath, outputFilename, bitDepth } = destination
       const encoded = join(dir, 'render.' + outputFormat),
         ffmpeg = resolveBundledFfmpegPath()
+      const input = limiter === 'studio' ? join(dir, 'limited.f32') : path
+      if (limiter === 'studio') await writeLimitedMaster(file, input, rate, frames, check)
       await ensureExecutableOnMac(ffmpeg)
       await runProcess(
         ffmpeg,
@@ -137,8 +168,9 @@ export async function startOutputStream(
           '-ac',
           '2',
           '-i',
-          path,
-          ...(limiter ? ['-af', 'alimiter=limit=0.98855:level=0:latency=1'] : []),
+          input,
+          ...(comment ? ['-metadata', `comment=${comment}`] : []),
+          ...(limiter === true ? ['-af', 'alimiter=limit=0.98855:level=0:latency=1'] : []),
           ...(outputFormat === 'mp3'
             ? ['-c:a', 'libmp3lame', '-b:a', '320k']
             : ['-c:a', mixtapeWavCodecs[bitDepth ?? 16], '-rf64', 'auto']),

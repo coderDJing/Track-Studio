@@ -4,6 +4,7 @@ import {
   resolveMixtapeAudioFirstBeatSec
 } from './mixtapeAudioGridBasis'
 import type { MixtapeTrack } from './types'
+import { applyBpmResultsToTracks } from './mixtapeBpmAnalysis'
 import {
   createSongBeatGridMapV2FromClips,
   createSongBeatGridMapV2FromFixedGrid
@@ -57,5 +58,22 @@ describe('mixtape audio grid basis', () => {
     expect(result?.clips[0]?.anchorSec).toBeCloseTo(0.05, 8)
     expect(result?.clips[1]?.startSec).toBeCloseTo(9.95, 8)
     expect(result?.clips[1]?.anchorSec).toBeCloseTo(10.05, 8)
+  })
+
+  it('applies the complete library grid even when the first beat and BPM have not changed', () => {
+    const beatGridMap = createSongBeatGridMapV2FromClips(
+      [
+        { startSec: 0, anchorSec: 0.1, bpm: 128, downbeatBeatOffset: 0 },
+        { startSec: 10, anchorSec: 10.1, bpm: 129, downbeatBeatOffset: 0 }
+      ],
+      'analysis'
+    )
+    const track = createTrack({ bpm: 128, firstBeatMs: 100, downbeatBeatOffset: 0 })
+    const update = applyBpmResultsToTracks(
+      [track],
+      [{ filePath: track.filePath, bpm: 128, firstBeatMs: 100, downbeatBeatOffset: 0, beatGridMap }]
+    )
+    expect(update.changedCount).toBe(1)
+    expect(update.nextTracks[0].beatGridMap?.clips).toHaveLength(2)
   })
 })

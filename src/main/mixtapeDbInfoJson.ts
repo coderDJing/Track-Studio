@@ -1,6 +1,10 @@
 import { isTrackPitch } from '../shared/mixtapeTrackPitch'
 import { readFilterOuts } from '../shared/mixtapeFilterOut'
 import { readEchoOuts } from '../shared/mixtapeEchoOut'
+import {
+  normalizeMixtapeEnvelopeBend,
+  type MixtapeEnvelopePoint
+} from '../shared/mixtapeEnvelopeBend'
 import { getLibraryDb } from './libraryDb'
 import { isSqliteRow } from './libraryDb'
 import { log } from './log'
@@ -58,7 +62,7 @@ export function upsertMixtapeItemMixEnvelopeById(
     beforeFilterOuts?: unknown
     beforeEchoOuts?: unknown
     echoOuts?: unknown
-    gainEnvelope: Array<{ sec: number; gain: number }>
+    gainEnvelope: MixtapeEnvelopePoint[]
   }>,
   options?: { requireAll?: boolean }
 ): { updated: number } {
@@ -84,14 +88,15 @@ export function upsertMixtapeItemMixEnvelopeById(
             if (!Number.isFinite(gain) || gain <= 0) return null
             return {
               sec: Number(sec.toFixed(4)),
-              gain: Math.max(0.0001, Math.min(maxGain, Number(gain.toFixed(6))))
+              gain: Math.max(0.0001, Math.min(maxGain, Number(gain.toFixed(6)))),
+              ...normalizeMixtapeEnvelopeBend(point?.bend)
             }
           })
-          .filter((item): item is { sec: number; gain: number } => !!item)
+          .filter((item): item is MixtapeEnvelopePoint => !!item)
       : []
     if (!points.length) return []
     const sorted = points.sort((a, b) => a.sec - b.sec)
-    const limited: Array<{ sec: number; gain: number }> = []
+    const limited: MixtapeEnvelopePoint[] = []
     let bucketStartIndex = -1
     let bucketSec = NaN
     let bucketCount = 0
@@ -117,7 +122,7 @@ export function upsertMixtapeItemMixEnvelopeById(
   type EffectChange = { field: 'echoOuts' | 'filterOuts'; before: unknown[]; after: unknown[] }
   const effectsById = new Map<string, EffectChange[]>()
   const effectsOnly = new Set<string>()
-  const envelopeById = new Map<string, Array<{ sec: number; gain: number }>>()
+  const envelopeById = new Map<string, MixtapeEnvelopePoint[]>()
   for (const item of entries) {
     const itemId = typeof item?.itemId === 'string' ? item.itemId.trim() : ''
     if (!itemId) continue
@@ -213,7 +218,7 @@ export function upsertMixtapeItemMixEnvelopeById(
 }
 
 export function upsertMixtapeItemGainEnvelopeById(
-  entries: Array<{ itemId: string; gainEnvelope: Array<{ sec: number; gain: number }> }>,
+  entries: Array<{ itemId: string; gainEnvelope: MixtapeEnvelopePoint[] }>,
   options?: { requireAll?: boolean }
 ): { updated: number } {
   return upsertMixtapeItemMixEnvelopeById('gain', entries, options)

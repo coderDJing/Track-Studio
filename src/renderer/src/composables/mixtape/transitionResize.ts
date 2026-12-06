@@ -5,6 +5,7 @@ import {
   type MoveRow
 } from '@shared/mixtapeTransitionMove'
 import { roundSampleSec as round } from '@shared/mixtapeSampleClips'
+import { splitEnvelopeAt } from './gainEnvelopeEditing'
 import { buildMixtapeTrackLoopSections } from './mixtapeTrackLoop'
 import type { MixtapeGainPoint, MixtapeTrack } from './types'
 import type { TransitionRange } from './transitionPresets'
@@ -63,18 +64,6 @@ function makeWarp(
   }
 }
 
-function addEdge(points: MixtapeGainPoint[], time: number) {
-  const i = points.findIndex((p) => p.sec >= time - epsilon)
-  if (i <= 0 || Math.abs(points[i].sec - time) < epsilon) return
-  const a = points[i - 1],
-    b = points[i]
-  if (a.gain === b.gain) return
-  points.splice(i, 0, {
-    sec: round(time),
-    gain: Number(lerp(time, a.sec, b.sec, a.gain, b.gain).toFixed(6))
-  })
-}
-
 // Repeated audio shares source automation. Every occurrence must agree on its new source time.
 export function resizeTrackAutomation(
   track: MixtapeTrack,
@@ -97,7 +86,7 @@ export function resizeTrackAutomation(
     const before: MoveRow[] = raw.map((p) => ({ ...p }))
     if (before.every((p) => 'gain' in p && 'gain' in before[0] && p.gain === before[0].gain))
       continue
-    const rows = before.map((p) => ({ ...p }))
+    let rows = before.map((p) => ({ ...p }))
     const sourceClock = field.endsWith('Envelope') || field === 'volumeMuteSegments'
     const occurrences = (sec: number) =>
       previousSections.filter(
@@ -124,12 +113,23 @@ export function resizeTrackAutomation(
       (t) => stretch(t + from.start) - to.start
     )
     if (field.endsWith('Envelope')) {
-      const points = rows as MixtapeGainPoint[]
+      let points = rows as MixtapeGainPoint[]
       for (const t of [old.start, old.end]) {
-        for (const s of previousSections)
-          if (t > s.displayStartSec + epsilon && t < s.displayEndSec - epsilon)
-            addEdge(points, t - s.displayStartSec + s.baseStartSec)
+        for (const s of previousSections) {
+          if (t <= s.displayStartSec + epsilon || t >= s.displayEndSec - epsilon) continue
+          const sec = round(t - s.displayStartSec + s.baseStartSec)
+          const next = points.findIndex((point) => point.sec >= sec)
+          if (
+            next > 0 &&
+            Math.min(sec - points[next - 1].sec, points[next].sec - sec) >= epsilon &&
+            points[next - 1].gain !== points[next].gain
+          ) {
+            points = splitEnvelopeAt(points, sec)
+            points[next].gain = Number(points[next].gain.toFixed(6))
+          }
+        }
       }
+      rows = points
     }
     function convert(sec: number) {
       if (!sourceClock) return round(warp(sec))

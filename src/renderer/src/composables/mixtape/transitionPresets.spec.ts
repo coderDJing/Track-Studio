@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeMixEnvelopePoints, sampleMixEnvelopeAtSec } from './gainEnvelope'
+import { clubCraftMixPresetLanes, projectClubCraftCurve } from './clubCraftTransitionPresets'
 import { presetEnvelope, type HandoffLane } from './transitionPresets'
 
 const pair = {
@@ -39,16 +40,19 @@ describe('transition presets', () => {
       }
     }
   )
-  it('keeps the crossfade at equal power and places both hard cuts on the same project beat', () => {
+  it('uses ClubCraft’s three volume points and places both hard cuts on the same project beat', () => {
     const flat = normalizeMixEnvelopePoints('volume', [], 16)
     const out = presetEnvelope('crossfade', pair, true, 0, 16, flat)
     const into = presetEnvelope('crossfade', pair, false, 4, 16, flat)
-    for (let time = 4; time <= 12; time++) {
-      expect(
-        sampleMixEnvelopeAtSec('volume', out, time) ** 2 +
-          sampleMixEnvelopeAtSec('volume', into, time - 4) ** 2
-      ).toBeCloseTo(1, 3)
-    }
+    expect(out.filter((p) => p.sec >= 4 && p.sec < 12)).toEqual([
+      { sec: 4, gain: 1 },
+      { sec: 8, gain: 0.85 }
+    ])
+    expect(into.slice(0, 3)).toEqual([
+      { sec: 0, gain: 0.0001 },
+      { sec: 4, gain: 0.85 },
+      { sec: 8, gain: 1 }
+    ])
     const cut = presetEnvelope('cut', pair, false, 4, 16, flat)
     expect(cut.filter((p) => p.sec === 4).map((p) => p.gain)).toEqual([0.0001, 1])
   })
@@ -74,8 +78,8 @@ describe('transition presets', () => {
       const incoming = presetEnvelope(preset, target, false, 2, 20, oldIn, lane)
 
       expect(sampleMixEnvelopeAtSec(param, out, 3)).toBe(1)
-      expect(sampleMixEnvelopeAtSec(param, out, 8)).toBeGreaterThan(0.3)
-      expect(sampleMixEnvelopeAtSec(param, out, 8)).toBeLessThan(0.9)
+      const mid = lane ? 0.5 : preset === 'crossfade' ? 0.85 : 0.25
+      expect(sampleMixEnvelopeAtSec(param, out, 8)).toBeCloseTo(mid, 3)
       for (const sec of [12, 12.0001, 16, 20])
         expect(sampleMixEnvelopeAtSec(param, out, sec)).toBe(0.0001)
       for (const sec of [0, 1, 1.9999, 2])
@@ -85,6 +89,36 @@ describe('transition presets', () => {
       expect(presetEnvelope(preset, target, false, 2, 20, incoming, lane)).toEqual(incoming)
     }
   )
+
+  it('places the midpoint on the project speed line', () => {
+    const target = {
+      ...pair,
+      beatClock: {
+        beatAt: (sec: number) => (sec - 4) ** 2,
+        timeAt: (beat: number) => 4 + Math.sqrt(beat)
+      }
+    }
+    const flat = normalizeMixEnvelopePoints('volume', undefined, 20)
+    const outgoing = presetEnvelope('crossfade', target, true, 0, 20, flat)
+    expect(outgoing).toContainEqual({ sec: 9.6569, gain: 0.85 })
+    expect(sampleMixEnvelopeAtSec('volume', outgoing, 8)).toBeCloseTo(0.925, 2)
+  })
+
+  it('swaps bass at the beat midpoint and brings drums in ahead of vocals', () => {
+    const bassSwap = clubCraftMixPresetLanes('bassSwap')
+    const incoming = bassSwap.find((lane) => lane.param === 'low' && lane.side === 'incoming')!
+    const low = projectClubCraftCurve('low', incoming.points, pair)
+    expect(low).toEqual([
+      { sec: 4, gain: 0 },
+      { sec: 7.995, gain: 0 },
+      { sec: 8, gain: 1 }
+    ])
+    const stemBlend = clubCraftMixPresetLanes('stemBlend')
+    const drums = stemBlend.find((lane) => lane.side === 'incoming' && lane.param === 'drums')!
+    const vocal = stemBlend.find((lane) => lane.side === 'incoming' && lane.param === 'vocal')!
+    expect(projectClubCraftCurve('drums', drums.points, pair).at(-1)).toEqual({ sec: 6, gain: 1 })
+    expect(projectClubCraftCurve('vocal', vocal.points, pair)).toContainEqual({ sec: 10, gain: 0 })
+  })
 
   it('rejoins an interior edit smoothly while preserving the envelope outside', () => {
     const target = { ...pair, overlap: { start: 4, end: 12 } }

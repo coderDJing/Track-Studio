@@ -1,3 +1,4 @@
+import { mixtapeEnvelopeTimeRatio } from '@shared/mixtapeEnvelopeBend'
 import { normalizeMixEnvelopePoints } from '@renderer/composables/mixtape/gainEnvelope'
 import { clampNumber } from '@renderer/composables/mixtape/gainEnvelopeEditorGrid'
 import type {
@@ -85,7 +86,7 @@ export const readStemMuteIntervals = (points: readonly MixtapeGainPoint[]) => {
     let startSec = a.sec
     let endSec = b.sec
     if (muteA !== muteB) {
-      const fraction = (STEM_SEGMENT_MUTE_THRESHOLD - a.gain) / (b.gain - a.gain)
+      const fraction = mixtapeEnvelopeTimeRatio(a, b, STEM_SEGMENT_MUTE_THRESHOLD)
       const crossing = a.sec + fraction * (b.sec - a.sec)
       if (muteA) endSec = crossing
       else startSec = crossing

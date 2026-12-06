@@ -12,13 +12,13 @@ import { zoomToTimelineRange } from './timelineRangeZoom'
 import { computed, onScopeDispose, ref, shallowRef, watch, type WatchStopHandle } from 'vue'
 import type { useMixtape } from '../useMixtape'
 import { TIMELINE_SIDE_PADDING_PX } from './constants'
-import { transitionBeatClock } from './timelineBeatNavigation'
+import { transitionBeatClock, transitionMusicalClock } from './timelineBeatNavigation'
 import { rangeTrackIds } from './rangeTrackIds'
 import {
   mixtapeGlobalTempoEnvelope,
   mixtapeGlobalTempoPhaseOffsetSec
 } from './mixtapeGlobalTempoState'
-import type { TimelineTrackLayout } from './types'
+import type { MixtapeTrack, TimelineTrackLayout } from './types'
 import type { resolveTrackOverlap } from './trackOverlap'
 import type { TransitionPair, TransitionRange } from './transitionPresets'
 
@@ -38,6 +38,7 @@ export function useTransitionAudition(
         names: string[]
         onBeat: boolean
         pair: TransitionPair | null
+        trackOverrides?: ReadonlyMap<string, MixtapeTrack>
       })
     | null
   >(null)
@@ -128,13 +129,6 @@ export function useTransitionAudition(
     changed.value = busy.value = ready.value = false
     version.value = 'current'
   }
-  function returnToTimeline() {
-    if (!session.value) return
-    const resume = playing.value
-    const sec = mix.playheadSec.value
-    close()
-    if (resume) void mix.startTransportFrom(sec)
-  }
   function choose(next: Version) {
     if (!ready.value || next === version.value || (next === 'current' && !current)) return
     version.value = next
@@ -144,7 +138,7 @@ export function useTransitionAudition(
     if (playing.value) stop()
     else if (ready.value) listen(pausedAt)
   }
-  async function render(initial: boolean, id: number, autoplay = true) {
+  async function render(initial: boolean, id: number, autoplay = true, from = 0) {
     const range = session.value
     if (!range || revision !== id) return
     const stale = () => revision !== id
@@ -158,10 +152,11 @@ export function useTransitionAudition(
       if (initial) {
         baseline = buffer
         ready.value = true
-        if (autoplay) listen(0)
+        if (autoplay) listen(from)
         else {
+          pausedAt = from
           movingAuditionCursor = true
-          mix.playheadSec.value = range.start
+          mix.playheadSec.value = range.start + from
           mix.playheadVisible.value = true
           movingAuditionCursor = false
         }
@@ -172,6 +167,17 @@ export function useTransitionAudition(
       close()
       notify(error instanceof Error ? error.message : mix.t('mixtape.outputProgressFailed'))
     }
+  }
+  function refreshMaster() {
+    if (!session.value || !output) return
+    const resume = playing.value
+    clearTimeout(timer)
+    stop()
+    version.value = 'current'
+    changed.value = false
+    ready.value = false
+    busy.value = true
+    void render(true, ++revision, resume, pausedAt)
   }
   function resolveTarget(overlap: Overlap, time: number, fullLength = false) {
     const [outgoing, incoming] = overlap.items
@@ -218,6 +224,7 @@ export function useTransitionAudition(
             overlap: { start: overlap.start, end: overlap.end },
             outgoing: outgoing.track.id,
             incoming: incoming.track.id,
+            beatClock: transitionMusicalClock(outgoing, mix.resolveTrackSourceDurationSeconds),
             pivot,
             echoPivot,
             filterBar:
@@ -239,7 +246,12 @@ export function useTransitionAudition(
   function open(
     overlap: Overlap,
     time: number,
-    options: { autoplay?: boolean; fullLength?: boolean; source?: AuditionSource } = {}
+    options: {
+      autoplay?: boolean
+      fullLength?: boolean
+      source?: AuditionSource
+      trackOverrides?: ReadonlyMap<string, MixtapeTrack>
+    } = {}
   ) {
     const { autoplay = true, source = 'timeline', fullLength = source === 'songOrder' } = options
     close()
@@ -257,6 +269,7 @@ export function useTransitionAudition(
           : end,
       pair,
       onBeat,
+      trackOverrides: options.trackOverrides,
       trackIds: overlap.items.map((item) => item.track.id),
       names: overlap.items.map((item) => mix.resolveTrackTitle(item.track))
     }
@@ -445,7 +458,7 @@ export function useTransitionAudition(
     open,
     close,
     choose,
-    returnToTimeline,
+    refreshMaster,
     toggle
   }
 }

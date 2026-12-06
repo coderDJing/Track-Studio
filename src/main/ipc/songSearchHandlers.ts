@@ -1,11 +1,9 @@
-import { registerMixtapePickerHandlers } from './mixtapePickerHandlers'
 import { ipcMain } from 'electron'
 import globalSongSearchEngine, { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import { savePlaylistViewSnapshot } from '../libraryCacheDb/playlistViewSnapshot'
 import { recordPlaylistOpenPath } from '../services/playlistOpenPerfTrace'
 
 export function registerSongSearchHandlers() {
-  registerMixtapePickerHandlers()
   ipcMain.handle('song-search:warmup', async (_event, payload?: { force?: boolean }) => {
     const force = payload?.force === true
     return await globalSongSearchEngine.warmup(force)

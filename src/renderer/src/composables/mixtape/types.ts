@@ -5,6 +5,9 @@ import type { UnifiedDisplayWaveformDetailData } from '@shared/unifiedDisplayWav
 import { FIXED_MIXTAPE_STEM_MODE } from '@shared/mixtapeStemMode'
 import type { MixtapeStemProfile as SharedMixtapeStemProfile } from '@shared/mixtapeStemProfiles'
 import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+import type { StudioSourceGrid } from '@shared/mixtapeStudioSourceGrid'
+import type { StudioTempoPreset } from '@shared/mixtapeArrangement'
+import type { StudioTransitionFx } from '@shared/mixtapeStudioTransitionFx'
 import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
 
 export type StemWaveformBand = {
@@ -29,8 +32,10 @@ export type MixtapeOpenPayload = {
 }
 
 export type MixtapeRawItem = {
+  studioSongStructure?: import('@shared/songStructure').SongStructureAnalysis
   id?: string
   filePath?: string
+  fileMissing?: boolean
   mixOrder?: number
   originPlaylistUuid?: string | null
   originPathSnapshot?: string | null
@@ -39,6 +44,7 @@ export type MixtapeRawItem = {
     beatGridMap?: SongBeatGridMapV2 | null
     timeBasisOffsetMs?: number
   }
+  availableGrid?: StudioSourceGrid
 }
 
 export type MixtapeMixMode = 'eq' | 'stem'
@@ -51,6 +57,11 @@ export type MixtapeEnvelopeParamId =
   'gain' | 'high' | 'mid' | 'low' | 'vocal' | 'inst' | 'bass' | 'drums' | 'volume'
 
 export type MixtapeTrack = {
+  studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
+  studioSongStructure?: import('@shared/songStructure').SongStructureAnalysis
+  // 区分初始渐交曲线与用户后来编辑的曲线。
+  studioInitialEnvelopeKeys?: import('@shared/mixtapeStudioInitialAutomation').StudioInitialEnvelopeKeys
+  studioTransitionFx?: StudioTransitionFx
   energyScore?: number
   energyAlgorithmVersion?: number
   genre?: string
@@ -64,6 +75,7 @@ export type MixtapeTrack = {
   duration: string
   durationSec?: number
   filePath: string
+  fileMissing?: boolean
   originPath: string
   originPlaylistUuid?: string | null
   hotCues?: ISongHotCue[]
@@ -137,10 +149,7 @@ export type MixtapeTrack = {
   stemDrumsPath?: string
 }
 
-export type MixtapeGainPoint = {
-  sec: number
-  gain: number
-}
+export type MixtapeGainPoint = import('@shared/mixtapeEnvelopeBend').MixtapeEnvelopePoint
 
 export type MixtapeTrackLoopSegment = {
   startSec: number
@@ -160,9 +169,11 @@ export type MixtapeProjectBpmEnvelopeSnapshot = {
   bpmEnvelope: MixtapeBpmPoint[]
   bpmEnvelopeDurationSec: number
   gridPhaseOffsetSec?: number
+  studioTempo?: StudioTempoPreset | null
 }
 
 export type SerializedTrackTempoSnapshot = {
+  studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
   mixOutSec?: number
   sampleWarp?: import('@shared/mixtapeSampleWarp').SampleWarpPoint[]
   signature: string
@@ -190,6 +201,7 @@ export type SerializedVisibleGridLine = {
   sec: number
   sourceSec: number
   level: 'downbeat' | 'beat'
+  barNumber?: number
 }
 
 export type MixtapeMuteSegment = {

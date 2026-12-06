@@ -1,11 +1,8 @@
 import { roundSampleSec } from '@shared/mixtapeSampleClips'
 import { mashupMuteFields, type MashupAutomation } from '@shared/mixtapeMashupTrack'
 import { mergeTrackRanges } from '@shared/mixtapeVocalOnly'
-import {
-  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
-  normalizeMixEnvelopePoints,
-  sampleMixEnvelopeAtSec
-} from './gainEnvelope'
+import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM, normalizeMixEnvelopePoints } from './gainEnvelope'
+import { sliceEnvelope } from './gainEnvelopeEditing'
 import type { MixtapeTrack, MixtapeEnvelopeParamId, MixtapeGainPoint } from './types'
 
 type Section = {
@@ -30,9 +27,10 @@ export function mashupSourceAutomation(
     if (!track[field]?.length) continue
     const original = normalizeMixEnvelopePoints(param, track[field])
     const points: MixtapeGainPoint[] = []
-    const append = (sec: number, gain: number) => {
+    const append = (point: MixtapeGainPoint) => {
       const prev = points.at(-1)
-      if (prev?.sec !== sec || prev.gain !== gain) points.push({ sec, gain })
+      if (prev?.sec === point.sec && prev.gain === point.gain) points[points.length - 1] = point
+      else points.push(point)
     }
     for (const section of sections) {
       const a = roundSampleSec(section.baseStartSec),
@@ -40,15 +38,11 @@ export function mashupSourceAutomation(
       const at = (sec: number) => roundSampleSec(section.displayStartSec - from + sec - a)
       // Take the right side at entry and the left side at exit. The next tile may
       // jump back to another part of the song, producing two values at the same time.
-      const startGain = original.filter((p) => p.sec === a).at(-1)?.gain
-      append(at(a), startGain ?? sampleMixEnvelopeAtSec(param, original, a))
-      for (const point of original)
-        if (point.sec > a && point.sec < b) append(at(point.sec), point.gain)
-      const endGain = original.find((p) => p.sec === b)?.gain
-      append(at(b), endGain ?? sampleMixEnvelopeAtSec(param, original, b))
+      for (const point of sliceEnvelope(param, original, a, b))
+        append({ ...point, sec: at(point.sec) })
     }
     automation[field] =
-      param === 'gain' ? points.map(({ sec, gain }) => ({ sec, gain: gain * 0.7 })) : points
+      param === 'gain' ? points.map((point) => ({ ...point, gain: point.gain * 0.7 })) : points
   }
   for (const field of mashupMuteFields) {
     if (!track[field]?.length) continue

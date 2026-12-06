@@ -22,8 +22,8 @@ const normalizePath = (value: string): string => {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-export function getLibraryRootAbs(): string | null {
-  const dbRoot = normalizeText(store.databaseDir)
+export function getLibraryRootAbs(databaseDir = store.databaseDir): string | null {
+  const dbRoot = normalizeText(databaseDir)
   if (!dbRoot) return null
   return path.join(dbRoot, 'library')
 }
@@ -34,8 +34,8 @@ export function getLibraryStemCacheRootAbs(): string | null {
   return path.join(libraryRoot, LIBRARY_STEM_CACHE_DIR_NAME, LIBRARY_STEM_CACHE_STEMS_DIR_NAME)
 }
 
-export function getMixtapeVaultRootAbs(): string | null {
-  const libraryRoot = getLibraryRootAbs()
+export function getMixtapeVaultRootAbs(databaseDir = store.databaseDir): string | null {
+  const libraryRoot = getLibraryRootAbs(databaseDir)
   if (!libraryRoot) return null
   return path.join(libraryRoot, getCoreFsDirName('MixtapeLibrary'), MIXTAPE_VAULT_DIR_NAME)
 }

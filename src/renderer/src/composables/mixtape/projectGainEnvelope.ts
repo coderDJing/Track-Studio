@@ -46,7 +46,7 @@ export const shiftProjectGain = (state: ProjectGainState, deltaDb: number): Proj
   return state.entries.map(({ itemId, gainEnvelope }) => ({
     itemId,
     gainEnvelope: gainEnvelope.map((point) => ({
-      sec: point.sec,
+      ...point,
       gain: Number((point.gain * ratio).toFixed(6))
     }))
   }))

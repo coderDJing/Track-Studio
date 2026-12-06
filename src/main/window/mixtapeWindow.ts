@@ -4,6 +4,7 @@ import icon from '../../../resources/icon.png?asset'
 import path = require('path')
 import { log } from '../log'
 import { restrictExternalNavigation } from './externalNavigation'
+import { isMixtapeStudioProject } from '../mixtapeProjectTempoDb'
 
 export type MixtapeWindowPayload = {
   playlistId?: string
@@ -81,6 +82,12 @@ export const isAnyMixtapeWindowOpen = (): boolean => {
     return true
   }
   return false
+}
+
+export function getMixtapeStudioWindow(playlistId: string) {
+  const target = mixtapeWindows.get(playlistId)
+  const payload = payloadByKey.get(playlistId)
+  return target && !target.isDestroyed() && payload ? { target, payload } : null
 }
 
 const resolveWindowKey = (payload: MixtapeWindowPayload) => {
@@ -211,6 +218,7 @@ const createWindow = (payload: MixtapeWindowPayload, windowKey: string) => {
     if (payload.playlistName) query.set('playlistName', payload.playlistName)
     if (payload.fitArrangement) query.set('fitArrangement', '1')
     if (payload.focusItemId) query.set('focusItemId', payload.focusItemId)
+    query.set('editor', 'studio')
     const queryString = query.toString()
     const url = `${process.env['ELECTRON_RENDERER_URL']}/mixtape.html${
       queryString ? `?${queryString}` : ''
@@ -223,6 +231,7 @@ const createWindow = (payload: MixtapeWindowPayload, windowKey: string) => {
     if (payload.playlistName) query.playlistName = payload.playlistName
     if (payload.fitArrangement) query.fitArrangement = '1'
     if (payload.focusItemId) query.focusItemId = payload.focusItemId
+    query.editor = 'studio'
     mixtapeWindow.loadFile(path.join(__dirname, '../renderer/mixtape.html'), {
       query
     })
@@ -267,6 +276,7 @@ function broadcast(channel: string, payload?: unknown) {
 }
 
 function open(payload: MixtapeWindowPayload) {
+  if (!payload.playlistId || !isMixtapeStudioProject(payload.playlistId)) return null
   const windowKey = resolveWindowKey(payload || {})
   payloadByKey.set(windowKey, payload || {})
   const existing = mixtapeWindows.get(windowKey)

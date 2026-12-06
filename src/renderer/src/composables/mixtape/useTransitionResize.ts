@@ -8,6 +8,7 @@ import { resolveTrackOverlap } from './trackOverlap'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
 import { resizeTrackAutomation, stretchOverlapBeats } from './transitionResize'
 import type { ArrangementChanges } from '@shared/mixtapeSampleClips'
+import type { TransitionPair } from './transitionPresets'
 
 export function useTransitionResize(
   mix: ReturnType<typeof useMixtape>,
@@ -17,9 +18,9 @@ export function useTransitionResize(
   notify: (s: string) => void
 ) {
   function plan(
-    bars: number
+    bars: number,
+    pair?: TransitionPair | null
   ): { reason: 'current' | 'locked' | 'space' | 'curve' } | { change: ArrangementChanges } {
-    const pair = audition.session.value?.pair
     const items = mix.laneTracks.value.flat()
     const a = items.find((i) => i.track.id === pair?.outgoing),
       b = items.find((i) => i.track.id === pair?.incoming)
@@ -104,13 +105,21 @@ export function useTransitionResize(
     }
     return { change }
   }
-  const choices = computed(() => [4, 8, 16, 32].map((bars) => ({ bars, ...plan(bars) })))
-  async function resize(bars: number) {
-    const pair = audition.session.value?.pair,
+  const choicesFor = (pair?: TransitionPair | null) =>
+    [4, 8, 16, 32].map((bars) => ({ bars, ...plan(bars, pair) }))
+  const choices = computed(() => choicesFor(audition.session.value?.pair))
+  async function resize(bars: number, selectedPair?: TransitionPair) {
+    const pair = selectedPair ?? audition.session.value?.pair,
       project = mix.mixtapePlaylistId.value
-    if (!pair || busy.value || !audition.ready.value || ![4, 8, 16, 32].includes(bars)) return
+    if (
+      !pair ||
+      busy.value ||
+      (!selectedPair && !audition.ready.value) ||
+      ![4, 8, 16, 32].includes(bars)
+    )
+      return
     const { outgoing, incoming } = pair
-    const option = plan(bars)
+    const option = plan(bars, pair)
     if (!('change' in option)) return
     async function apply(change: ArrangementChanges) {
       if (busy.value || mix.mixtapePlaylistId.value !== project) return false
@@ -161,5 +170,5 @@ export function useTransitionResize(
         () => apply(option.change)
       )
   }
-  return { choices, resize }
+  return { choices, choicesFor, resize }
 }

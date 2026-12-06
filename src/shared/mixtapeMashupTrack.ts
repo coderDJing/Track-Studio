@@ -1,4 +1,5 @@
 import type { EchoOut } from './mixtapeEchoOut'
+import type { MixtapeEnvelopePoint } from './mixtapeEnvelopeBend'
 import type { FilterOut } from './mixtapeFilterOut'
 import { rhythmFields, type RhythmRange } from './mixtapeRhythmFx'
 import { eqMoveFields, stemMoveFields } from './mixtapeTransitionMove'
@@ -21,7 +22,7 @@ export const mashupAutomationFields = [
   'echoOuts'
 ] as const
 export type MashupAutomation = Partial<
-  Record<(typeof mashupEnvelopeFields)[number], { sec: number; gain: number }[]>
+  Record<(typeof mashupEnvelopeFields)[number], MixtapeEnvelopePoint[]>
 > &
   Partial<Record<(typeof mashupMuteFields)[number], { startSec: number; endSec: number }[]>> &
   Partial<Record<(typeof rhythmFields)[number], RhythmRange[]>> & {

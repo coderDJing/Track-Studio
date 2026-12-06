@@ -1,5 +1,5 @@
 import { normalizeMixEnvelopePoints } from './gainEnvelope'
-import { boundaryGain } from './gainEnvelopeEditing'
+import { boundaryGain, splitEnvelopeAt } from './gainEnvelopeEditing'
 import type { HandoffLane, TransitionRange } from './transitionPresets'
 import type { MixtapeGainPoint } from './types'
 
@@ -29,15 +29,17 @@ export function resetTransitionEnvelope(
   const right = reachesClipEnd ? 1 : boundaryGain(param, points, end, 'right')
   // Reconnect to automation on either side without creating a sudden gain step.
   const ramp = Math.min(0.05, (end - start) / 4)
+  const split = splitEnvelopeAt(splitEnvelopeAt(points, start), end)
+  const rightEdge = split.filter((point) => point.sec === end).at(-1)
   return normalizeMixEnvelopePoints(
     param,
     [
-      ...points.filter((point) => point.sec < start),
+      ...split.filter((point) => point.sec < start),
       { sec: start, gain: left },
       ...(left === 1 ? [] : [{ sec: round(start + ramp), gain: 1 }]),
       ...(right === 1 ? [] : [{ sec: round(end - ramp), gain: 1 }]),
-      { sec: end, gain: right },
-      ...points.filter((point) => point.sec > end)
+      { ...(reachesClipEnd ? undefined : rightEdge), sec: end, gain: right },
+      ...split.filter((point) => point.sec > end)
     ],
     duration
   )

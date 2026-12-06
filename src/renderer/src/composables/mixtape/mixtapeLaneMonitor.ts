@@ -6,8 +6,9 @@ import {
   type MonitorBand,
   type MonitorEq
 } from './laneMonitorEq'
+import { FIRST_STUDIO_SAMPLE_MONITOR_LANE } from './mixtapeStudioWindow'
 
-export function createLaneMonitor() {
+export function createLaneMonitor(studio = false) {
   const solo = ref<number | null>(null)
   const muted = ref(new Set<number>())
   let routes: ReadonlyMap<string, number> = new Map()
@@ -46,8 +47,18 @@ export function createLaneMonitor() {
     if (eq.delete(lane)) updateEq()
   }
   const isLaneAudible = (lane: number | undefined) => {
+    if (studio && lane !== undefined && muted.value.has(lane)) return false
     if (solo.value !== null) return lane === solo.value
     return lane === undefined || !muted.value.has(lane)
+  }
+  function isSampleMuted(id: string) {
+    const lane = routes.get(id)
+    return (
+      studio &&
+      lane !== undefined &&
+      lane >= FIRST_STUDIO_SAMPLE_MONITOR_LANE &&
+      muted.value.has(lane)
+    )
   }
   const level = (id: string) => Number(isLaneAudible(routes.get(id)))
   function update() {
@@ -77,6 +88,7 @@ export function createLaneMonitor() {
   }
   return {
     isLaneAudible,
+    isSampleMuted,
     settings,
     setEq,
     resetEq,
@@ -86,6 +98,14 @@ export function createLaneMonitor() {
       if (solo.value === lane) solo.value = null
       if (muted.value.has(lane)) muted.value.delete(lane)
       else muted.value.add(lane)
+      update()
+    },
+    setSampleMutes(lanes: number[]) {
+      const next = new Set(
+        [...muted.value].filter((lane) => lane < FIRST_STUDIO_SAMPLE_MONITOR_LANE)
+      )
+      for (const lane of lanes) next.add(FIRST_STUDIO_SAMPLE_MONITOR_LANE + lane)
+      muted.value = next
       update()
     },
     reset(keepEqLanes = 0) {

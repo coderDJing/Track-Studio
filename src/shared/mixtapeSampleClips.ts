@@ -1,9 +1,20 @@
 import { readBackingSwap, type BackingSwap } from './mixtapeBackingSwap'
+import {
+  isCurrentRendererWindowsPathPlatform,
+  isWindowsPathPlatform,
+  normalizeFilePathForComparison
+} from './filePathComparison'
 import { isTrackPitch } from './mixtapeTrackPitch'
 import { readSampleWarp, type SampleWarpPoint } from './mixtapeSampleWarp'
 import type { MixtapeArrangementSnapshot } from './mixtapeArrangement'
 import type { AutomationChange } from './mixtapeTransitionMove'
 import { readSampleVolume, type SampleVolumePoint } from './mixtapeSampleVolume'
+import {
+  readSampleEffect,
+  sampleEffectNames,
+  type SampleEffectName,
+  type SampleEffects
+} from './mixtapeSampleEffect'
 
 export const SAMPLE_MIN_LENGTH = 0.05
 export const SAMPLE_GAIN_MIN_DB = -36
@@ -20,7 +31,7 @@ export const SAMPLE_STEM_GROUPS = {
 
 export const sampleEqBands = ['low', 'mid', 'high'] as const
 export type SampleEqBand = (typeof sampleEqBands)[number]
-export type SampleCurve = 'volume' | 'filter' | SampleEqBand
+export type SampleCurve = 'volume' | 'filter' | SampleEqBand | SampleEffectName
 export type SampleEq = Partial<Record<SampleEqBand, SampleVolumePoint[]>>
 
 export type SampleKind = 'full' | keyof typeof SAMPLE_STEM_GROUPS
@@ -50,6 +61,7 @@ export type MixtapeSampleClip = {
   filterPoints?: SampleVolumePoint[]
   eqPoints?: SampleEq
   volumePoints?: SampleVolumePoint[]
+  effects?: SampleEffects
   fadeInSec?: number
   fadeOutSec?: number
   gainDb: number
@@ -99,6 +111,9 @@ export function sampleFades(
 
 export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
   if (!Array.isArray(value)) return []
+  const caseInsensitive =
+    isCurrentRendererWindowsPathPlatform() ||
+    (typeof process !== 'undefined' && isWindowsPathPlatform(process.platform))
   const seen = new Set<string>()
   const clips: MixtapeSampleClip[] = []
   for (const raw of value) {
@@ -116,7 +131,12 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       typeof ending.joinedPath === 'string' &&
       ending.joinedPath.trim() &&
       typeof ending.enabled === 'boolean' &&
-      media.filePath === (ending.enabled ? ending.joinedPath : ending.originalPath)
+      typeof media.filePath === 'string' &&
+      normalizeFilePathForComparison(media.filePath, caseInsensitive) ===
+        normalizeFilePathForComparison(
+          ending.enabled ? ending.joinedPath : ending.originalPath,
+          caseInsensitive
+        )
         ? {
             originalPath: ending.originalPath,
             joinedPath: ending.joinedPath,
@@ -179,6 +199,11 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       const points = readSampleVolume(clip.eqPoints?.[band])
       if (points.length) eqPoints[band] = points
     }
+    const effects: SampleEffects = {}
+    for (const effect of sampleEffectNames) {
+      const points = readSampleEffect(clip.effects?.[effect])
+      if (points.some(({ amount }) => amount > 0)) effects[effect] = points
+    }
     seen.add(id)
     clips.push({
       id,
@@ -219,6 +244,7 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       ...(Object.keys(eqPoints).length ? { eqPoints } : {}),
       ...(filterPoints.length ? { filterPoints } : {}),
       ...(volumePoints.length ? { volumePoints } : {}),
+      ...(Object.keys(effects).length ? { effects } : {}),
       gainDb: Number(gainDb.toFixed(1)),
       ...(fades.fadeInSec ? { fadeInSec: fades.fadeInSec } : {}),
       ...(fades.fadeOutSec ? { fadeOutSec: fades.fadeOutSec } : {}),

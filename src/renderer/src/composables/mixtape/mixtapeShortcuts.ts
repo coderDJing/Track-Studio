@@ -4,7 +4,6 @@ export const transportKeys = { play: 'Space', previous: '[', next: ']' } as cons
 type ShortcutRow = { label: string; chords: string[]; hint?: string }
 type ShortcutGroup = { title: string; rows: ShortcutRow[] }
 
-export const mashupChord = 'Mod+Shift+M'
 export const rangeShortcut = 'Mod+L'
 export const stemShortcutKinds = [
   'drums',
@@ -41,11 +40,6 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         label: 'mixtape.shortcuts.jumpTransition',
         chords: [transportKeys.previous, transportKeys.next],
         hint: 'mixtape.shortcuts.overlapHint'
-      },
-      {
-        label: 'mixtape.libraryFit.menu',
-        chords: [mashupChord],
-        hint: 'mixtape.libraryFit.shortcutHint'
       },
       { label: 'mixtape.shortcuts.undo', chords: [undoChord] },
       {

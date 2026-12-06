@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { readTrackMetadata, readTrackMetadataForEdit, updateTrackMetadata } from './metadataEditor'
 import { updateSongCacheEntry } from './cacheMaintenance'
 import { autoFillTrackMetadata } from './metadataAutoFill'
+import { replaceMixtapeFilePath } from '../mixtapeDb'
 
 const executable = path.resolve(
   'vendor/ffmpeg',
@@ -37,6 +38,7 @@ vi.mock('./musicBrainz', () => ({
   })
 }))
 vi.mock('./covers', () => ({}))
+vi.mock('../mixtapeDb', () => ({ replaceMixtapeFilePath: vi.fn() }))
 vi.mock('../setListDb', () => ({ updateSetItemFilePathReferences: vi.fn() }))
 vi.mock('../curatedLibrarySync/identityDb', () => ({ notifyCuratedFilePathChanged: vi.fn() }))
 vi.mock('./trackVersions', () => ({ remapTrackVersionFile: vi.fn() }))
@@ -331,6 +333,7 @@ it.skipIf(!existsSync(executable))(
         renamedFrom: filePath,
         detail: { filePath: renamedPath, title: 'External change' }
       })
+      expect(replaceMixtapeFilePath).toHaveBeenCalledWith(filePath, renamedPath)
       expect(await readFile(renamedPath)).toEqual(expectedBytes)
       await expect(stat(filePath)).rejects.toMatchObject({ code: 'ENOENT' })
     } finally {

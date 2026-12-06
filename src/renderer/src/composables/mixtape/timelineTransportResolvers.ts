@@ -27,6 +27,7 @@ import type {
 } from '@renderer/composables/mixtape/types'
 
 type TransportEntryLike = {
+  studioGain?: number
   startSec: number
   rangeEq?: boolean
   replacementRanges?: { start: number; end: number }[]
@@ -299,9 +300,9 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
       const ratio = clampNumber(localX / viewportWidth, 0, 1)
       const left = `${(ratio * 100).toFixed(4)}%`
       let align: RulerTickAlign = 'center'
-      if (ratio <= 0.0001 || sec <= 0.0001) {
+      if (ratio <= 0.0001) {
         align = 'start'
-      } else if (ratio >= 0.9999 || Math.abs(sec - timelineEndSec) <= 0.0001) {
+      } else if (ratio >= 0.9999) {
         align = 'end'
       }
       ticks.push({
@@ -415,6 +416,7 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
       entry.tempoSnapshot?.loopSegments ?? entry.tempoSnapshot?.loopSegment
     )
     const envelopeGain = sampleMixEnvelopeAtSec(param, entry.mixEnvelopes[param], baseLocalSec, 1)
+    if (param === 'gain') return envelopeGain * (entry.studioGain ?? 1)
     if (param !== 'volume') return envelopeGain
     const muted = isSecMutedBySegments(entry.volumeMuteSegments, baseLocalSec)
     return muted ? segmentMuteGain : envelopeGain

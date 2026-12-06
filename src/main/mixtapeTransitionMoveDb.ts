@@ -24,12 +24,11 @@ export function saveTransitionMove({ playlistId, changes }: TransitionMoveReques
   db.transaction(() => {
     const items = new Map<string, Record<string, unknown>>()
     for (const { id, field, before, after } of changes) {
-      if (
-        !moveFields.includes(field) ||
-        !validAutomation(field, before) ||
-        !validAutomation(field, after)
-      )
-        throw Error('MIXTAPE_TRANSITION_INVALID')
+      if (!moveFields.includes(field)) throw Error('MIXTAPE_TRANSITION_INVALID')
+      const optional = isRhythmField(field) || field.endsWith('Envelope')
+      const valid = (points: unknown) =>
+        (optional && Array.isArray(points) && points.length === 0) || validAutomation(field, points)
+      if (!valid(before) || !valid(after)) throw Error('MIXTAPE_TRANSITION_INVALID')
       let info = items.get(id)
       if (!info) {
         const row = select.get(playlistId, id)
@@ -38,9 +37,9 @@ export function saveTransitionMove({ playlistId, changes }: TransitionMoveReques
         items.set(id, data)
         info = data
       }
-      const current = isRhythmField(field) ? (info[field] ?? []) : info[field]
+      const current = optional ? (info[field] ?? []) : info[field]
       if (!isDeepStrictEqual(current, before)) throw Error('MIXTAPE_TRANSITION_CHANGED')
-      if (isRhythmField(field) && !after.length) delete info[field]
+      if (optional && !after.length) delete info[field]
       else info[field] = after
       info[field + 'UpdatedAt'] = Date.now()
     }

@@ -160,40 +160,6 @@
   white-space: nowrap;
 }
 
-.mixtapeBadgeGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-.mixModeBadge {
-  width: 50px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  box-sizing: border-box;
-}
-
-.mixModeBadge.is-eq {
-  background-color: rgba(255, 184, 77, 0.18);
-  color: #d98300;
-}
-
-.mixModeBadge.is-stem {
-  background-color: rgba(91, 173, 255, 0.18);
-  color: #2f85d8;
-}
-
 .countBadge {
   min-width: 18px;
   height: 16px;

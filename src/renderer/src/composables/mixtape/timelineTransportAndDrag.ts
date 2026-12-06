@@ -40,6 +40,9 @@ import {
   type TransportStemId
 } from '@renderer/composables/mixtape/timelineTransportAudioData'
 import { hasInternalPlaybackSequence } from '@renderer/composables/mixtape/timelineTransportPlaybackSequence'
+import { entryAudibleEndSec } from './timelineSampleEffects'
+import { prepareStudioLoudness, readStudioMaster } from './mixtapeStudioMasterState'
+import { createStudioLimiter } from './mixtapeStudioMasterAudio'
 import {
   resolveEntryPlaybackOffsetSourceSec,
   resolveEntryPlaybackOffsetPlanSec
@@ -154,12 +157,20 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   )
   let pendingPlayheadSec: number | null = null
   const transportError = ref('')
-  const followPlayheadEnabled = ref(false)
+  const followPlayheadRequested = ref(false)
+  const followPlayheadSuspended = ref(false)
+  const followPlayheadEnabled = computed(
+    () => followPlayheadRequested.value && !followPlayheadSuspended.value
+  )
+  const suspendFollowPlayhead = () => {
+    if (followPlayheadRequested.value) followPlayheadSuspended.value = true
+  }
 
-  let transportRaf = 0
+  let studioAudioTimer = 0
   let transportBaseSec = 0
   let transportAudioStartAt = 0
   let transportDurationSec = 0
+  let masterLimiter: Awaited<ReturnType<typeof createStudioLimiter>> | undefined
   let transportAudioCtx: AudioContext | null = null
   let transportMasterGainNode: GainNode | null = null
   let transportMasterVolume = 0.8
@@ -442,14 +453,16 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     if (transportSongSpans.value.size) transportSongSpans.value = new Map()
     ctx.laneMonitor.disconnect()
     transportVersion += 1
-    if (transportRaf) {
-      cancelAnimationFrame(transportRaf)
-      transportRaf = 0
+    if (studioAudioTimer) {
+      window.clearInterval(studioAudioTimer)
+      studioAudioTimer = 0
     }
     transportPlaying.value = false
     transportDecoding.value = false
     transportAudioStartAt = 0
     clearTransportGraphNodes()
+    masterLimiter?.dispose()
+    masterLimiter = undefined
   }
 
   const resolveTransportDuration = () => {
@@ -576,6 +589,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     {
       t,
       releaseStreamEntry,
+      isSampleMuted: ctx.laneMonitor.isSampleMuted,
       buildTransportPlaybackEntries,
       buildTransportEntries,
       readTransportBufferCache,
@@ -653,6 +667,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   }
 
   const startTransportFrom = async (rawStartSec: number, transitionStart: number | null = null) => {
+    followPlayheadSuspended.value = false
     pendingPlayheadSec = null
     selectedTransitionStart.value = transitionStart
     stopTransport()
@@ -672,10 +687,17 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
 
   const prepareAndStartTransport = async (rawStartSec: number, version: number) => {
     const plan = buildTransportPlaybackEntries()
+    const unready = plan.missingStemAssetCount + plan.stemNotReadyCount
+    if (unready > 0) {
+      transportError.value = t('mixtape.transportStemNotReady', { count: unready })
+      return
+    }
     const entries = plan.entries
-
+    const settings = await readStudioMaster()
+    const remaining = entries.filter((entry) => entry.startSec + entry.duration > rawStartSec)
+    if (transportVersion !== version) return
     plan.decodeFailedCount = await decodeAllTransportEntries(
-      entries.filter((entry) => entry.startSec + entry.duration > rawStartSec),
+      remaining,
       () => transportVersion !== version
     )
     if (transportVersion !== version) return
@@ -687,10 +709,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
       }
       return Boolean(entry.audioRef?.audioBuffer)
     })
-    const duration = entries.reduce(
-      (max, entry) => Math.max(max, entry.startSec + entry.duration),
-      0
-    )
+    const duration = entries.reduce((max, entry) => Math.max(max, entryAudibleEndSec(entry)), 0)
     transportDurationSec = duration
     const minStartSec = entries.reduce(
       (min, entry) => Math.min(min, Number(entry.startSec) || 0),
@@ -725,9 +744,26 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
       return
     }
 
+    await prepareStudioLoudness(
+      playableEntries.filter((entry) => entry.startSec + entry.duration > startSec),
+      settings
+    )
+    if (transportVersion !== version) return
+
     transportSequencerWorkletReady = false
     const sampleRate = resolveTransportPlanSampleRate(playableEntries)
     const transportCtx = ensureTransportAudioContext(sampleRate)
+    if (settings?.limiter) {
+      const limiter = await createStudioLimiter(
+        transportCtx,
+        resolveTransportOutputNode(transportCtx)
+      )
+      if (transportVersion !== version) {
+        limiter.dispose()
+        return
+      }
+      masterLimiter = limiter
+    }
     if (transportCtx.state === 'suspended') {
       try {
         await transportCtx.resume()
@@ -796,7 +832,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
             ctx.laneMonitor.output(
               entry.echoTap?.sourceId ?? entry.trackId,
               audio,
-              resolveTransportOutputNode(audio)
+              masterLimiter?.node ?? resolveTransportOutputNode(audio)
             ),
           resolvePlaybackSourceMode,
           resolveEntryEnvelopeValue,
@@ -863,9 +899,9 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
         playheadSec.value = transportDurationSec
         return
       }
-      transportRaf = requestAnimationFrame(tick)
     }
-    transportRaf = requestAnimationFrame(tick)
+    // The audio graph keeps playing while a project window is hidden and animation frames pause.
+    studioAudioTimer = window.setInterval(tick, 1000 / 60)
   }
 
   const handleTransportToggle = () => {
@@ -931,7 +967,8 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   }
 
   const handleToggleFollowPlayhead = () => {
-    followPlayheadEnabled.value = !followPlayheadEnabled.value
+    followPlayheadRequested.value = !followPlayheadEnabled.value
+    followPlayheadSuspended.value = false
     if (!followPlayheadEnabled.value) return
     const currentSec = clampNumber(
       playheadSec.value,
@@ -1004,6 +1041,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     playheadSec,
     playheadVisible,
     followPlayheadEnabled,
+    suspendFollowPlayhead,
     transportError,
     timelineDurationSec,
     playheadTimeLabel,

@@ -15,7 +15,7 @@ type TimelineVisualScaleLifecycleCtx = {
   transportError: BridgeRef<string>
   timelineVisualScale: BridgeRef<number>
   layoutScaleDeps: Array<BridgeRef<unknown>>
-  resolveTimelineScalableBaseHeight: () => number
+  resolveTimelineScaleForHeight: (height: number) => number
   timelineVisualScaleMin: number
   timelineVisualScaleMax: number
   scheduleTimelineDraw: () => void
@@ -49,7 +49,7 @@ export const setupTimelineVisualScaleLifecycle = (ctx: TimelineVisualScaleLifecy
     transportError,
     timelineVisualScale,
     layoutScaleDeps,
-    resolveTimelineScalableBaseHeight,
+    resolveTimelineScaleForHeight,
     timelineVisualScaleMin,
     timelineVisualScaleMax,
     scheduleTimelineDraw,
@@ -75,45 +75,20 @@ export const setupTimelineVisualScaleLifecycle = (ctx: TimelineVisualScaleLifecy
     timelineCanvasRafRef,
     cleanupInteractions
   } = ctx
-  const TIMELINE_VISUAL_SCALE_EPSILON = 0.01
-
-  const measureTimelineCurrentContentHeight = () => {
-    const root = timelineRootRef.value
-    if (!root) return 0
-    const children = Array.from(root.children) as HTMLElement[]
-    return children.reduce(
-      (sum, child) => sum + Math.max(child.offsetHeight, child.scrollHeight),
-      0
-    )
-  }
-
   const updateTimelineVisualScale = () => {
     const root = timelineRootRef.value
     if (!root) return
-    const scalableBaseHeight = resolveTimelineScalableBaseHeight()
-    if (!scalableBaseHeight) {
-      timelineVisualScale.value = 1
-      return
-    }
-    const currentScale = Math.max(timelineVisualScaleMin, Number(timelineVisualScale.value || 1))
-    const currentContentHeight = Math.max(0, measureTimelineCurrentContentHeight())
-    if (!currentContentHeight) {
-      timelineVisualScale.value = 1
-      return
-    }
-    const fixedHeight = Math.max(0, currentContentHeight - scalableBaseHeight * currentScale)
     const availableHeight = Math.max(0, Number(root.clientHeight || 0))
-    const rawScale = (availableHeight - fixedHeight) / scalableBaseHeight
+    if (!availableHeight) return
     const nextScale = Math.max(
       timelineVisualScaleMin,
-      Math.min(timelineVisualScaleMax, Number(rawScale.toFixed(3)))
+      Math.min(timelineVisualScaleMax, resolveTimelineScaleForHeight(availableHeight))
     )
-    if (Math.abs(nextScale - timelineVisualScale.value) < TIMELINE_VISUAL_SCALE_EPSILON) return
+    if (nextScale === timelineVisualScale.value) return
     timelineVisualScale.value = nextScale
     scheduleTimelineDraw()
     scheduleFullPreRender()
     scheduleWorkerPreRender()
-    scheduleTimelineVisualScaleUpdate()
   }
 
   const scheduleTimelineVisualScaleUpdate = () => {

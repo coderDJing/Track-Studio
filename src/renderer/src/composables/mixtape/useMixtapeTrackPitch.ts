@@ -6,12 +6,12 @@ import type { MixtapeGainEnvelopeEditor } from './useGainEnvelopeEditor'
 
 export function useMixtapeTrackPitch(
   mix: ReturnType<typeof useMixtape>,
-  menuTrack: () => string | undefined,
+  selectedTrackId: () => string | undefined,
   editor: MixtapeGainEnvelopeEditor,
   notify: (s: string) => void
 ) {
   const busy = ref(false)
-  const track = computed(() => mix.tracks.value.find((t) => t.id === menuTrack()))
+  const track = computed(() => mix.tracks.value.find((t) => t.id === selectedTrackId()))
   const neighbors = computed(() => {
     if (!track.value) return []
     const items = mix.laneTracks.value

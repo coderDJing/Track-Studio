@@ -170,7 +170,10 @@ export function useArrangementGestures(
     }
   }
   function escape(e: KeyboardEvent) {
-    if (e.target instanceof Element && e.target.closest('.sample-volume-editor, #mixtape-order'))
+    if (
+      e.target instanceof Element &&
+      e.target.closest('.sample-volume-editor, #mixtape-order, .studio-track-pitch-popover')
+    )
       return
     if (e.key === 'Escape' && (endGesture || selection.value.size) && enabled()) {
       e.preventDefault()

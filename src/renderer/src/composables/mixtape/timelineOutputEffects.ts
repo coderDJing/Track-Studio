@@ -4,6 +4,31 @@ import { visibleSampleVolume, sampleFilterHz } from '@shared/mixtapeSampleVolume
 import type { FilterOut } from '@shared/mixtapeFilterOut'
 import { connectEchoOutput, scheduleEchoGain } from './timelineEchoOut'
 import type { TransportEntry } from './timelineTransportAudioData'
+import { connectSampleEffects } from './timelineSampleEffects'
+import { createStudioFxNodes, connectStudioTransitionEcho } from './timelineStudioTransitionFx'
+import { createTrackEq } from './timelineTrackEq'
+
+export function connectTimelineTrackEffects(
+  entry: TransportEntry,
+  volume: GainNode,
+  gain: GainNode,
+  destination: AudioNode,
+  eqDb?: Parameters<typeof createTrackEq>[2]
+) {
+  const context = volume.context
+  const studio = createStudioFxNodes(entry, context)
+  const filterInput = studio?.filter ?? volume
+  studio?.filter?.connect(volume)
+  const eq = eqDb ? createTrackEq(context, filterInput, eqDb) : undefined
+  const eqInput = eq?.eqLow ?? filterInput
+  studio?.pre?.connect(eqInput)
+  volume.connect(gain)
+  return {
+    input: studio?.pre ?? eqInput,
+    eq,
+    outputEffects: connectTimelineOutput(entry, gain, destination, volume, studio)
+  }
+}
 
 // Schedule relative to the currently playing section, including starts inside the sweep.
 export function scheduleFilterOut(
@@ -52,7 +77,8 @@ export function connectTimelineOutput(
   entry: TransportEntry,
   source: GainNode,
   destination: AudioNode,
-  noiseInput: AudioNode = source
+  noiseInput: AudioNode = source,
+  studio?: ReturnType<typeof createStudioFxNodes>
 ) {
   const ctx = source.context
   const curve = entry.sampleVolume?.length ? ctx.createGain() : undefined
@@ -91,8 +117,22 @@ export function connectTimelineOutput(
     output.connect(filter).connect(gate)
     output = gate
   }
-  const echo = connectEchoOutput(entry, output, destination)
-  if (!curve && !filter && !echo && !eq.length && !lowpass && !rhythm) return undefined
+  const echo = connectEchoOutput(entry, output, studio?.noise ?? destination)
+  studio?.noise?.connect(destination)
+  const studioEcho = connectStudioTransitionEcho(entry, studio?.noise ?? output, destination)
+  const sampleEffects = connectSampleEffects(entry, output, destination)
+  if (
+    !curve &&
+    !filter &&
+    !echo &&
+    !eq.length &&
+    !lowpass &&
+    !rhythm &&
+    !sampleEffects &&
+    !studio &&
+    !studioEcho
+  )
+    return undefined
   return {
     schedule(when: number, offset: number) {
       rhythm?.schedule(when, offset)
@@ -131,8 +171,14 @@ export function connectTimelineOutput(
       if (filter && gate && entry.filterOuts)
         scheduleFilterOut(entry.filterOuts, filter, gate, when, local, entry.trackDuration)
       scheduleEchoGain(entry, echo, when, offset)
+      sampleEffects?.schedule(when, offset)
+      studio?.schedule(when, offset)
+      studioEcho?.schedule(when, offset)
     },
     disconnect() {
+      sampleEffects?.disconnect()
+      studioEcho?.disconnect()
+      studio?.disconnect()
       for (const { node } of eq) node.disconnect()
       lowpass?.disconnect()
       curve?.disconnect()

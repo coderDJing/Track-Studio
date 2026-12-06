@@ -109,7 +109,7 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
   const inverse = (entry: MixParamUndoEntry): MixParamUndoEntry | null => {
     if (entry.type === 'sample') return { ...entry, clip: params.readSample?.(entry.id) ?? null }
     if (entry.type === 'external')
-      return entry.redo ? { type: 'external', undo: entry.redo, redo: entry.undo } : null
+      return entry.redo ? { ...entry, undo: entry.redo, redo: entry.undo } : null
     if (entry.type === 'stemHandoff') {
       const tracks = entry.tracks.map(({ trackId, echoOuts, filterOuts, effectsOnly }) => {
         const current = state.resolveTrackEnvelopeState(trackId, entry.stem)
@@ -320,7 +320,11 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     }
     return edits
   }
-  async function editComparisonCurves(lane: TransitionFadeParam, edits: ComparisonEdit[]) {
+  async function editComparisonCurves(
+    lane: TransitionFadeParam,
+    edits: ComparisonEdit[],
+    transitionPresetKey?: string
+  ) {
     const field = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[lane]
     const changed = edits
       .map((edit) => {
@@ -357,7 +361,12 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
       )
     }
     if (await apply(false))
-      history.push({ type: 'external', undo: () => apply(true), redo: () => apply(false) })
+      history.push({
+        type: 'external',
+        undo: () => apply(true),
+        redo: () => apply(false),
+        transitionPresetKey
+      })
   }
   return {
     ...interaction,
@@ -385,7 +394,8 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
       lane: HandoffLane,
       style: HandoffStyle,
       pair: TransitionPair,
-      layout: TimelineTrackLayout[]
+      layout: TimelineTrackLayout[],
+      transitionPresetKey?: string
     ) => {
       const edits: ComparisonEdit[] = []
       for (const id of [pair.outgoing, pair.incoming]) {
@@ -408,12 +418,13 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
           )
         })
       }
-      await editComparisonCurves(lane, edits)
+      await editComparisonCurves(lane, edits, transitionPresetKey)
     },
     applyTransitionPreset: async (
       preset: 'filter' | ExitEffect | 'crossfade' | 'cut' | 'low' | 'mid' | 'high',
       pair: TransitionPair,
-      layout: TimelineTrackLayout[]
+      layout: TimelineTrackLayout[],
+      transitionPresetKey?: string
     ) => {
       const exit = isExitEffect(preset)
       const effectsOnly = preset === 'filter' || exit
@@ -494,7 +505,7 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
         })
       }
       if (!same(before, after) && (await saveLinkedEnvelopes(param, after)))
-        history.push({ type: 'stemHandoff', stem: param, tracks: before })
+        history.push({ type: 'stemHandoff', stem: param, tracks: before, transitionPresetKey })
     },
     createStemHandoff: async (
       stem: MixtapeWaveformStemId,
@@ -585,15 +596,20 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     cancelEnvelopeGesture,
     canUndoMixParam: history.canUndoMixParam,
     canRedoMixParam: history.canRedoMixParam,
+    lastUndoPresetKey: history.lastUndoPresetKey,
+    undoLastTransitionPreset: (key: string) =>
+      !savingStemEdit.value && history.undoLastTransitionPreset(key),
     undoLastMixParamChange: () => !savingStemEdit.value && history.undoLastMixParamChange(),
     redoLastMixParamChange: () => !savingStemEdit.value && history.redoLastMixParamChange(),
     recordSampleChange: (entry: Extract<MixParamUndoEntry, { type: 'sample' }>) =>
       history.push(entry),
     pushExternalUndoStep: (
       undo: (() => boolean | Promise<boolean>) | null | undefined,
-      redo?: () => boolean | Promise<boolean>
+      redo?: () => boolean | Promise<boolean>,
+      transitionPresetKey?: string
     ) => {
-      if (typeof undo === 'function') history.push({ type: 'external', undo, redo })
+      if (typeof undo === 'function')
+        history.push({ type: 'external', undo, redo, transitionPresetKey })
     },
     handleEnvelopeStageMouseDown: (item: TimelineTrackLayout, event: PointerEvent) => {
       if (params.isSegmentSelectionMode()) mute.begin(item, event)

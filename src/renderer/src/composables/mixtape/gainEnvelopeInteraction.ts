@@ -1,3 +1,4 @@
+import { interpolateMixtapeEnvelopeGain } from '@shared/mixtapeEnvelopeBend'
 import { computed, ref, shallowRef, watch } from 'vue'
 import {
   buildMixEnvelopePolylineByControlPoints,
@@ -8,6 +9,7 @@ import {
   sampleMixEnvelopeAtSec
 } from './gainEnvelope'
 import {
+  bendEnvelopeSegment,
   buildEnvelopeRamp,
   clampEnvelopeValue,
   cloneEnvelope,
@@ -18,7 +20,9 @@ import {
   resolveEnvelopeDbLimits,
   resolveMagneticEnvelopeTime,
   shiftEnvelopePointsDb,
-  shiftEnvelopeRange
+  shiftEnvelopeRange,
+  sliceEnvelope,
+  splitEnvelopeAt
 } from './gainEnvelopeEditing'
 import type {
   CreateMixtapeGainEnvelopeEditorParams,
@@ -40,7 +44,7 @@ type Drag = {
   kind: 'point' | 'segment' | 'line' | 'select' | 'range' | 'curve'
   trackId: string
   param: MixtapeEnvelopeParamId
-  stage: HTMLElement
+  captureTarget: HTMLElement
   pointerId: number
   rect: DOMRect
   duration: number
@@ -52,7 +56,7 @@ type Drag = {
   lastX: number
   lastY: number
   rawSec: number
-  bend: number
+  curveDeltaY: number
   rawDb: number
   originDb: number
   startSec: number
@@ -106,12 +110,7 @@ export const createGainEnvelopeInteraction = (options: {
   })
   const editableParam = () => {
     const param = params.resolveActiveParam()
-    return params.isEditable() &&
-      !params.isSegmentSelectionMode() &&
-      param &&
-      !['vocal', 'inst', 'bass', 'drums'].includes(param)
-      ? param
-      : null
+    return params.isEditable() && !params.isSegmentSelectionMode() ? param : null
   }
   const stageFor = (event: MouseEvent) => {
     const element = event.currentTarget as HTMLElement | null
@@ -237,20 +236,23 @@ export const createGainEnvelopeInteraction = (options: {
         buildEnvelopeRamp(param, left, right),
         duration
       )
-    } else {
-      const a = { sec: state.startSec, gain: sampleMixEnvelopeAtSec(param, base, state.startSec) }
-      const b = { sec: state.endSec, gain: sampleMixEnvelopeAtSec(param, base, state.endSec) }
-      const bend = clampEnvelopeValue(state.bend, -2, 2)
-      if (Math.abs(bend) < 0.005) next = cloneEnvelope(base)
-      else
-        next = replaceEnvelopeRange(
-          param,
-          base,
-          a.sec,
-          b.sec,
-          buildEnvelopeRamp(param, a, b, bend),
-          duration
+    } else if (kind === 'curve') {
+      const { startSec, endSec, curveDeltaY, rect } = state
+      if (curveDeltaY === 0) {
+        update(param, trackId, base, false)
+        return
+      }
+      const bend = (from: MixtapeGainPoint, to: MixtapeGainPoint) =>
+        bendEnvelopeSegment(param, from, to, curveDeltaY, rect.height)
+      if (state.index >= 0) {
+        next[index] = bend(base[index], base[index + 1])
+      } else {
+        const inner = sliceEnvelope(param, base, startSec, endSec)
+        const bent = inner.map((point, i) =>
+          i + 1 < inner.length ? bend(point, inner[i + 1]) : point
         )
+        next = replaceEnvelopeRange(param, base, startSec, endSec, bent, duration)
+      }
     }
     update(param, trackId, next, false)
   }
@@ -265,7 +267,7 @@ export const createGainEnvelopeInteraction = (options: {
     if (Math.hypot(event.clientX - state.firstX, event.clientY - state.firstY) >= 3)
       state.moved = true
     if (Math.abs(event.clientX - state.firstX) >= 4) state.horizontal = true
-    state.bend += (dy * (event.shiftKey ? 0.1 : 1)) / 100
+    state.curveDeltaY += dy * (event.shiftKey ? 0.1 : 1)
     state.rawSec += (dx / state.rect.width) * state.duration
     state.rawDb = moveEnvelopeDb(
       state.param,
@@ -290,9 +292,9 @@ export const createGainEnvelopeInteraction = (options: {
     window.removeEventListener('keydown', gestureKeydown, true)
     window.removeEventListener('wheel', blockWheel, true)
     if (state) {
-      state.stage.removeEventListener('lostpointercapture', cancel)
-      if (state.stage.hasPointerCapture(state.pointerId))
-        state.stage.releasePointerCapture(state.pointerId)
+      state.captureTarget.removeEventListener('lostpointercapture', cancel)
+      if (state.captureTarget.hasPointerCapture(state.pointerId))
+        state.captureTarget.releasePointerCapture(state.pointerId)
     }
     params.onGestureActiveChange?.(false)
     return state
@@ -351,17 +353,23 @@ export const createGainEnvelopeInteraction = (options: {
       envelopeRange.value = null
       return
     }
-    const index = hit?.index ?? 0
-    const point = state.points[index]
+    const bendRange = kind === 'curve' && inside && !explicit
+    const index = bendRange ? -1 : (hit?.index ?? 0)
+    const point = state.points[Math.max(0, index)]
     if (kind === 'point') selectedEnvelopePoint.value = { trackId: item.track.id, param, index }
     else selectedEnvelopePoint.value = null
     const gain = kind === 'point' ? point.gain : mapMixEnvelopeYPercentToGain(param, at.y)
     const db = linearGainToDb(gain)
+    // A bend handle must also receive both clicks of its double-click gesture.
+    const captureTarget =
+      kind === 'curve' && explicit?.type === 'segment'
+        ? (event.currentTarget as HTMLElement)
+        : stage
     const next: Drag = {
       kind,
       param,
       trackId: item.track.id,
-      stage,
+      captureTarget,
       rect,
       pointerId: event.pointerId,
       duration: state.durationSec,
@@ -373,17 +381,17 @@ export const createGainEnvelopeInteraction = (options: {
       lastX: event.clientX,
       lastY: event.clientY,
       rawSec: kind === 'point' ? point.sec : at.sec,
-      bend: 0,
+      curveDeltaY: 0,
       rawDb: db,
       originDb: db,
       startSec:
-        inside && (kind === 'range' || kind === 'curve')
+        inside && (kind === 'range' || bendRange)
           ? ownRange.start
           : kind === 'curve'
             ? point.sec
             : at.sec,
       endSec:
-        inside && (kind === 'range' || kind === 'curve')
+        inside && (kind === 'range' || bendRange)
           ? ownRange.end
           : (state.points[index + 1]?.sec ?? state.durationSec),
       startGain: gain,
@@ -398,8 +406,8 @@ export const createGainEnvelopeInteraction = (options: {
     drag.value = next
     hover.value = null
     event.preventDefault()
-    stage.setPointerCapture(event.pointerId)
-    stage.addEventListener('lostpointercapture', cancel)
+    captureTarget.setPointerCapture(event.pointerId)
+    captureTarget.addEventListener('lostpointercapture', cancel)
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
     window.addEventListener('pointercancel', cancel)
@@ -442,8 +450,7 @@ export const createGainEnvelopeInteraction = (options: {
     }
     const index = state.points.findIndex((point) => point.sec > sec)
     if (index <= 0) return
-    const next = cloneEnvelope(state.points)
-    next.splice(index, 0, { sec, gain: sampleMixEnvelopeAtSec(param, state.points, sec) })
+    const next = splitEnvelopeAt(state.points, sec)
     update(param, item.track.id, next, false)
     selectedEnvelopePoint.value = { trackId: item.track.id, param, index }
     commit(param, item.track.id, state.points)
@@ -568,6 +575,33 @@ export const createGainEnvelopeInteraction = (options: {
       isBoundary: index === 0 || index === points.length - 1
     }))
   }
+  const resolveEnvelopeBendHandles = (item: TimelineTrackLayout) => {
+    const param = editableParam()
+    if (!param || envelopeTool.value !== 'curve') return []
+    const { points, durationSec } = resolve(item.track.id, param)
+    return points.slice(0, -1).flatMap((point, index) => {
+      const next = points[index + 1]
+      if (next.sec - point.sec < ENVELOPE_TIME_EPSILON || point.gain === next.gain) return []
+      return [
+        {
+          index,
+          x: ((point.sec + next.sec) * 50) / durationSec,
+          y: mapMixEnvelopeGainToYPercent(param, interpolateMixtapeEnvelopeGain(point, next, 0.5))
+        }
+      ]
+    })
+  }
+  const resetEnvelopeBend = (item: TimelineTrackLayout, index: number) => {
+    const param = editableParam()
+    if (!param) return
+    cancelEnvelopeGesture()
+    const { points } = resolve(item.track.id, param)
+    if (!points[index]?.bend) return
+    const next = cloneEnvelope(points)
+    delete next[index].bend
+    update(param, item.track.id, next, false)
+    commit(param, item.track.id, points)
+  }
   const resolveActiveEnvelopePolyline = (item: TimelineTrackLayout) => {
     const param = params.resolveActiveParam()
     if (!param) return ''
@@ -627,6 +661,10 @@ export const createGainEnvelopeInteraction = (options: {
     handleEnvelopeKeydown,
     handleEnvelopeStageDoubleClick,
     resolveActiveEnvelopePointDots,
+    resolveEnvelopeBendHandles,
+    resetEnvelopeBend,
+    handleEnvelopeBendMouseDown: (item: TimelineTrackLayout, index: number, event: PointerEvent) =>
+      begin(item, event, { type: 'segment', index }),
     resolveActiveEnvelopePolyline,
     resolveEnvelopeHoverLine,
     resolveEnvelopeRangeStyle,

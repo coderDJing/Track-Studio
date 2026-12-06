@@ -69,11 +69,7 @@ const availableLibraryActions = ({
   if (dirData.type === 'dir') {
     if (libraryAreaSelected === 'MixtapeLibrary') {
       return [
-        [
-          { menuName: 'library.createStemMixtape' },
-          { menuName: 'library.createEqMixtape' },
-          { menuName: 'library.createFolder' }
-        ],
+        [{ menuName: 'library.createMixtape' }, { menuName: 'library.createFolder' }],
         [{ menuName: 'common.rename' }, { menuName: 'common.delete' }],
         [{ menuName: 'similarTracks.menu' }]
       ]

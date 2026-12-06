@@ -13,12 +13,14 @@ export const createGainEnvelopeHistory = (options: {
     undo.value = [...undo.value, entry].slice(-MIX_PARAM_UNDO_STACK_LIMIT)
     redo.value = []
   }
-  const travel = (forward: boolean) => {
+  const lastUndoPresetKey = computed(() => undo.value.at(-1)?.transitionPresetKey)
+  const travel = (forward: boolean, expected?: MixParamUndoEntry) => {
     if (options.cancel()) return true
     const source = forward ? redo : undo
     const target = forward ? undo : redo
     while (source.value.length) {
       const entry = source.value[source.value.length - 1]
+      if (expected && entry !== expected) return false
       const remaining = source.value.slice(0, -1)
       source.value = remaining
       const inverse = options.inverse(entry)
@@ -35,7 +37,13 @@ export const createGainEnvelopeHistory = (options: {
         })
         return true
       }
-      if (!restored) continue
+      if (!restored) {
+        if (expected) {
+          source.value = [...remaining, entry]
+          return false
+        }
+        continue
+      }
       transfer()
       return true
     }
@@ -45,6 +53,9 @@ export const createGainEnvelopeHistory = (options: {
     push,
     canUndoMixParam: computed(() => undo.value.length > 0),
     canRedoMixParam: computed(() => redo.value.length > 0),
+    lastUndoPresetKey,
+    undoLastTransitionPreset: (key: string) =>
+      lastUndoPresetKey.value === key && travel(false, undo.value.at(-1)),
     undoLastMixParamChange: () => travel(false),
     redoLastMixParamChange: () => travel(true),
     clear: () => {

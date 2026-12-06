@@ -57,7 +57,12 @@ vi.mock('../../services/songCacheReadWorker', async () => {
 import { closeLibraryDb, initLibraryDb } from '../../libraryDb'
 import { writeProbe } from '../../services/collectionHealth/store'
 import { cleanOrphanDataOnStartup } from '../../services/orphanDataCleanup'
-import { appendMixtapeItems } from '../../mixtapeDb'
+import {
+  appendMixtapeItems,
+  getMixtapeProjectMixMode,
+  upsertMixtapeProjectMixMode
+} from '../../mixtapeDb'
+import { isMixtapeStudioProject } from '../../mixtapeProjectTempoDb'
 import store from '../../store'
 import { insertLibraryNode, loadLibraryNodes, syncLibraryTreeFromDisk } from '../../libraryTreeDb'
 import { appendSetItems, listSetItemsByPlaylist } from '../../setListDb'
@@ -125,6 +130,31 @@ afterEach(async () => {
   store.databaseDir = previousDatabaseDir
   store.settingConfig.audioExt = previousAudioExt
   await fs.rm(root, { recursive: true, force: true })
+})
+
+it('initializes new Mixtapes in Studio without converting a legacy project', async () => {
+  const parent = loadLibraryNodes()?.find((node) => node.dirName === 'MixtapeLibrary')
+  if (!parent) throw new Error('Mixtape library missing')
+  insertLibraryNode({
+    uuid: 'legacy-mix',
+    parentUuid: parent.uuid,
+    dirName: 'legacy-mix',
+    nodeType: 'mixtapeList'
+  })
+  upsertMixtapeProjectMixMode('legacy-mix', 'stem')
+
+  expect(
+    await operate({
+      type: 'create',
+      path: 'library/MixtapeLibrary/new-studio-mix',
+      uuid: 'new-studio-mix',
+      nodeType: 'mixtapeList'
+    })
+  ).toMatchObject({ success: true })
+  expect(isMixtapeStudioProject('new-studio-mix')).toBe(true)
+  expect(getMixtapeProjectMixMode('new-studio-mix')).toBe('eq')
+  expect(isMixtapeStudioProject('legacy-mix')).toBe(false)
+  expect(getMixtapeProjectMixMode('legacy-mix')).toBe('stem')
 })
 
 it('reports a SET creation conflict instead of claiming a new UUID was saved', async () => {
