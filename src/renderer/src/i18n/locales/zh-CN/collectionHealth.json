@@ -36,7 +36,6 @@
     "coverLookupProgress": "正在查找封面",
     "coverApplyProgress": "正在写入封面",
     "coverUndoProgress": "正在撤掉刚才写入的封面",
-    "nextCheck": "下一项：{name}",
     "genre": {
       "empty": "没有发现同一流派的不同写法",
       "hint": "选择要保留的写法，点击曲目数量可查看明细。",
@@ -49,7 +48,7 @@
       "genreTags": "流派写法不一致",
       "lowBitrate": "低码率",
       "noCover": "无封面",
-      "albumTags": "专辑标签混乱",
+      "albumTags": "专辑名写法不一致",
       "duplicates": "重复音频"
     },
     "lowBitrate": {
@@ -109,10 +108,8 @@
     },
     "album": {
       "hint": "“统一为这条”只写专辑标签，不改文件名和音频内容",
-      "empty": "专辑标签没有发现混乱",
+      "empty": "没有发现同一专辑名的不同写法",
       "trackCount": "{count} 首",
-      "artistConflict": "艺人标签不一致",
-      "artistConflictHint": "同一专辑下出现了多种艺人写法，逐首检查后用编辑修改",
       "emptyAlbum": "(空专辑名)",
       "unifyToThis": "统一为这条",
       "ignoreVariant": "忽略这组（{count} 首）",
@@ -210,14 +207,13 @@
       "genreTags": "流派写法不一致（{count} 组）",
       "lowBitrate": "低码率曲目（{count} 首）",
       "noCover": "缺少封面的曲目（{count} 首）",
-      "albumTags": "待整理的专辑（{count} 组）",
+      "albumTags": "专辑名写法不一致（{count} 组）",
       "duplicates": "重复音频（{count} 组）"
     },
     "track": "曲目",
     "duration": "时长",
     "audio": "音频规格",
     "actions": "操作",
-    "more": "{name} 的更多操作",
     "batchHoldTitle": "待单独核对的文件",
     "batchRecycle": "本次将 {count} 个副本移入回收站",
     "blocked": "需要人工核对",

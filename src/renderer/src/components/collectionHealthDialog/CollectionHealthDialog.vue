@@ -123,21 +123,6 @@ const noCoverAutoFillLabel = computed(() =>
   t('collectionHealth.noCover.autoFill', { count: noCoverRows.value.length })
 )
 
-const nextCheck = computed(() => {
-  const list = enabledChecks.value
-  const start = list.indexOf(activeCheck.value)
-  if (start < 0) return null
-  for (let offset = 1; offset < list.length; offset += 1) {
-    const check = list[(start + offset) % list.length]
-    if (checkCount(check) > 0) return check
-  }
-  return null
-})
-
-const showNextCheck = computed(
-  () => !coverPreview.value && checkCount(activeCheck.value) === 0 && nextCheck.value !== null
-)
-
 const onLowBitrateIgnore = (hit: CollectionHealthTrackHit) =>
   void toggleIgnore('lowBitrate', hit, true)
 const onNoCoverIgnore = (hit: CollectionHealthTrackHit) => void toggleIgnore('noCover', hit, true)
@@ -358,6 +343,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               check="lowBitrate"
               :rows="lowBitrateRows"
               :ignored="ignoredTracks"
+              :busy="actionBusy"
               show-bitrate
               @locate="onLocate"
               @edit="editTrack"
@@ -379,6 +365,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               check="noCover"
               :rows="noCoverRows"
               :ignored="ignoredTracks"
+              :busy="actionBusy"
               show-auto-fill
               @locate="onLocate"
               @edit="editTrack"
@@ -419,6 +406,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
                 :groups="duplicateGroups"
                 :held-paths="cueMerge.heldGroups.value"
                 :ignored="ignoredTracks"
+                :busy="actionBusy"
                 @remove="onRemoveDuplicates"
                 @merge-sure="cueMerge.mergeSureDuplicates"
                 @mark="markGroupNotDuplicate"
@@ -448,15 +436,6 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
           <span v-if="actionBusy" class="busy-text">{{
             cueMerge.progress.value || t('collectionHealth.busy')
           }}</span>
-          <button
-            v-if="showNextCheck && nextCheck && !cueMerge.review.value && !cueMerge.progress.value"
-            type="button"
-            class="button"
-            :disabled="loading || actionBusy"
-            @click="activeCheck = nextCheck"
-          >
-            {{ t('collectionHealth.nextCheck', { name: checkLabels[nextCheck] }) }}
-          </button>
           <button
             v-if="!cueMerge.review.value && !cueMerge.progress.value"
             type="button"

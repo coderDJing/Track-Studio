@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { reactive } from 'vue'
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import type { CollectionHealthGenreGroup } from '@shared/collectionHealth'
+import SingleRadioGroup from '../singleRadioGroup.vue'
 import CollectionHealthPlaylistCell from './CollectionHealthPlaylistCell.vue'
 
 defineProps<{ groups: CollectionHealthGenreGroup[]; busy: boolean }>()
@@ -20,7 +22,15 @@ const selected = (g: CollectionHealthGenreGroup) =>
 
 <template>
   <div v-if="!groups.length" class="empty">{{ t('collectionHealth.genre.empty') }}</div>
-  <div v-else class="genre-panel">
+  <OverlayScrollbarsComponent
+    v-else
+    class="genre-panel"
+    element="div"
+    :options="{
+      scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
+      overflow: { x: 'hidden', y: 'scroll' } as const
+    }"
+  >
     <p>{{ t('collectionHealth.genre.hint') }}</p>
     <details
       v-for="group in groups"
@@ -33,34 +43,44 @@ const selected = (g: CollectionHealthGenreGroup) =>
         <small>{{ t('collectionHealth.album.trackCount', { count: group.trackCount }) }}</small>
       </summary>
       <template v-if="openGroups.has(group.groupKey)">
-        <div v-for="variant in group.variants" :key="variant.genre" class="variant">
-          <label>
-            <input
-              type="radio"
-              :name="'genre-' + group.groupKey"
-              :checked="selected(group).genre === variant.genre"
-              :disabled="busy"
-              @change="choices.set(group.groupKey, variant.genre)"
-            />
-            {{ variant.genre }}
-          </label>
-          <details @toggle="trackExpansion($event, openVariants, variant.genre)">
-            <summary>
-              {{ t('collectionHealth.album.trackCount', { count: variant.tracks.length }) }}
-            </summary>
-            <template v-if="openVariants.has(variant.genre)">
-              <div v-for="track in variant.tracks" :key="track.filePath" class="track">
-                <span>{{
-                  [track.artist, track.title || track.fileName].filter(Boolean).join(' · ')
-                }}</span>
-                <CollectionHealthPlaylistCell
-                  :name="track.songListName"
-                  :path="track.songListPath"
-                />
-              </div>
-            </template>
-          </details>
-        </div>
+        <SingleRadioGroup
+          class="genre-options"
+          :name="'genre-' + group.groupKey"
+          :options="group.variants.map(({ genre }) => ({ label: genre, value: genre }))"
+          :model-value="selected(group).genre"
+          :disabled="busy"
+          @update:model-value="choices.set(group.groupKey, $event)"
+        >
+          <template #after-option="{ index }">
+            <details
+              class="variant-tracks"
+              @toggle="trackExpansion($event, openVariants, group.variants[index].genre)"
+            >
+              <summary>
+                {{
+                  t('collectionHealth.album.trackCount', {
+                    count: group.variants[index].tracks.length
+                  })
+                }}
+              </summary>
+              <template v-if="openVariants.has(group.variants[index].genre)">
+                <div
+                  v-for="track in group.variants[index].tracks"
+                  :key="track.filePath"
+                  class="track"
+                >
+                  <span>{{
+                    [track.artist, track.title || track.fileName].filter(Boolean).join(' · ')
+                  }}</span>
+                  <CollectionHealthPlaylistCell
+                    :name="track.songListName"
+                    :path="track.songListPath"
+                  />
+                </div>
+              </template>
+            </details>
+          </template>
+        </SingleRadioGroup>
         <button
           type="button"
           class="apply"
@@ -76,12 +96,12 @@ const selected = (g: CollectionHealthGenreGroup) =>
         </button>
       </template>
     </details>
-  </div>
+  </OverlayScrollbarsComponent>
 </template>
 
 <style scoped lang="scss">
 .genre-panel {
-  overflow: auto;
+  flex: 1;
   min-height: 0;
   color: var(--text);
 }
@@ -112,25 +132,31 @@ small {
   font-weight: normal;
   margin-left: 8px;
 }
-.variant {
-  display: flex;
-  gap: 16px;
-  align-items: baseline;
-  padding: 6px 0;
+.genre-options {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 0;
+}
+.genre-options :deep(.radio),
+.variant-tracks {
+  padding-block: 6px;
   border-top: 1px solid var(--divider);
 }
-label {
-  width: 40%;
+.genre-options :deep(.radio) {
+  border-radius: 0;
   overflow-wrap: anywhere;
 }
-label,
+.genre-options :deep(.dot) {
+  flex-shrink: 0;
+}
 summary,
 button {
   cursor: pointer;
 }
-.variant > details {
-  flex: 1;
+.variant-tracks {
   min-width: 0;
+  padding-inline-start: 16px;
 }
 .track :deep(.playlist-cell) {
   width: auto;
@@ -141,9 +167,6 @@ button {
   gap: 8px;
   padding: 4px 0;
   overflow-wrap: anywhere;
-}
-input {
-  accent-color: var(--accent);
 }
 .apply {
   margin-top: 8px;

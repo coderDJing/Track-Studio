@@ -16,6 +16,10 @@ const emits = defineEmits<{
   (e: 'update:modelValue', v: string): void
   (e: 'change', v: string): void
 }>()
+defineSlots<{
+  option?: (props: { opt: Option }) => unknown
+  'after-option'?: (props: { index: number }) => unknown
+}>()
 
 const current = computed({
   get: () => props.modelValue,
@@ -45,19 +49,22 @@ const currentModel = computed<string>({
 
 <template>
   <div class="radio-group" :aria-disabled="!!disabled" :style="groupStyle">
-    <label v-for="opt in options" :key="opt.value" class="radio">
-      <input
-        v-model="currentModel"
-        type="radio"
-        :name="name || 'single-radio-group'"
-        :value="opt.value"
-        :disabled="disabled"
-      />
-      <span class="dot"></span>
-      <slot name="option" :opt="opt">
-        <span class="label">{{ opt.label }}</span>
-      </slot>
-    </label>
+    <template v-for="(opt, index) in options" :key="opt.value">
+      <label class="radio">
+        <input
+          v-model="currentModel"
+          type="radio"
+          :name="name || 'single-radio-group'"
+          :value="opt.value"
+          :disabled="disabled"
+        />
+        <span class="dot"></span>
+        <slot name="option" :opt="opt">
+          <span class="label">{{ opt.label }}</span>
+        </slot>
+      </label>
+      <slot name="after-option" :index="index" />
+    </template>
   </div>
 </template>
 

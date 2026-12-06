@@ -215,7 +215,6 @@ it('submits the displayed album review once and separates disk errors from cache
     kind: 'albumGroup',
     groupKey: 'mix',
     displayName: 'Mix',
-    artistConflict: false,
     trackCount: 3,
     variants: [' Mix ', 'Mix', 'mix'].map((album, index) => ({
       album,

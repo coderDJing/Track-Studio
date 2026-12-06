@@ -22,6 +22,7 @@ const props = defineProps<{
   heldPaths: string[]
   groups: CollectionHealthDuplicateGroup[]
   ignored: CollectionHealthTrackHit[]
+  busy: boolean
 }>()
 
 const emits = defineEmits<{
@@ -277,16 +278,15 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
                     : t('collectionHealth.cues.unknown')
                 }}</span>
               </div>
-              <div class="duplicate-actions" @click.stop>
-                <HealthTrackActions
-                  :name="track.fileName"
-                  locate
-                  :ignore="group.tracks.length > 2"
-                  @locate="emits('locate', toTrackHit(track))"
-                  @edit="emits('edit', toTrackHit(track))"
-                  @ignore="emits('ignore', track)"
-                />
-              </div>
+              <HealthTrackActions
+                class="duplicate-actions"
+                :ignore="group.tracks.length > 2"
+                :disabled="busy"
+                @click.stop
+                @locate="emits('locate', toTrackHit(track))"
+                @edit="emits('edit', toTrackHit(track))"
+                @ignore="emits('ignore', track)"
+              />
             </div>
           </div>
 
@@ -444,7 +444,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 }
 .duplicate-track {
   display: grid;
-  grid-template-columns: 22px minmax(170px, 1.3fr) minmax(100px, 0.8fr) minmax(175px, 1fr) 32px;
+  grid-template-columns: 22px minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr) max-content;
   gap: 12px;
   align-items: center;
   min-height: 48px;
@@ -628,23 +628,6 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   min-width: 0;
 }
 @media (max-width: 760px) {
-  .duplicate-track {
-    grid-template-columns: 18px minmax(0, 1fr) auto;
-    gap: 3px 8px;
-  }
-  .keeper-radio {
-    grid-column: 1;
-    grid-row: 1 / span 3;
-  }
-  .duplicate-info,
-  .duplicate-track .playlist-cell,
-  .duplicate-meta {
-    grid-column: 2;
-  }
-  .duplicate-actions {
-    grid-column: 3;
-    grid-row: 1 / span 3;
-  }
   .duplicate-footer {
     flex-wrap: wrap;
   }

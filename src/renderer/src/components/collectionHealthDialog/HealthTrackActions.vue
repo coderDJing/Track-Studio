@@ -1,67 +1,72 @@
 <script setup lang="ts">
-import showMenu from '../rightClickMenu'
-import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
-import type { IMenu } from 'src/types/globals'
 
-const props = defineProps<{ name: string; locate?: boolean; ignore?: boolean; remove?: boolean }>()
-const emit = defineEmits<{ edit: []; locate: []; ignore: []; remove: [] }>()
-async function openMenu(event: MouseEvent) {
-  const anchor = event.currentTarget as HTMLButtonElement
-  const rect = anchor.getBoundingClientRect()
-  const actions: (IMenu & { run: () => void })[] = [
-    ...(props.locate
-      ? [{ menuName: 'collectionHealth.locate' as const, run: () => emit('locate') }]
-      : []),
-    { menuName: 'collectionHealth.edit', run: () => emit('edit') },
-    ...(props.ignore
-      ? [{ menuName: 'collectionHealth.ignore' as const, run: () => emit('ignore') }]
-      : []),
-    ...(props.remove
-      ? [{ menuName: 'collectionHealth.removeTrack' as const, run: () => emit('remove') }]
-      : [])
-  ]
-  const selected = await showMenu({
-    menuArr: [actions],
-    clickEvent: new MouseEvent('click', { clientX: rect.left, clientY: rect.bottom })
-  })
-  if (!anchor.isConnected) return
-  anchor.focus({ preventScroll: true })
-  if (selected !== 'cancel') actions.find((action) => action.menuName === selected.menuName)?.run()
-}
+defineProps<{ previewCover?: boolean; ignore?: boolean; remove?: boolean; disabled?: boolean }>()
+const emit = defineEmits<{ preview: []; locate: []; edit: []; ignore: []; remove: [] }>()
 </script>
+
 <template>
-  <BubbleBoxTrigger tag="span" :title="t('collectionHealth.more', { name })"
-    ><button
+  <div class="health-track-actions">
+    <button v-if="previewCover" type="button" :disabled="disabled" @click="emit('preview')">
+      {{ t('collectionHealth.noCover.autoFillOne') }}
+    </button>
+    <button type="button" :disabled="disabled" @click="emit('locate')">
+      {{ t('collectionHealth.locate') }}
+    </button>
+    <button type="button" :disabled="disabled" @click="emit('edit')">
+      {{ t('collectionHealth.edit') }}
+    </button>
+    <button v-if="ignore" type="button" :disabled="disabled" @click="emit('ignore')">
+      {{ t('collectionHealth.ignore') }}
+    </button>
+    <button
+      v-if="remove"
       type="button"
-      class="more"
-      aria-haspopup="menu"
-      :aria-label="t('collectionHealth.more', { name })"
-      @click.stop="openMenu"
+      class="remove-track"
+      :disabled="disabled"
+      @click="emit('remove')"
     >
-      •••
-    </button></BubbleBoxTrigger
-  >
+      {{ t('collectionHealth.removeTrack') }}
+    </button>
+  </div>
 </template>
-<style scoped>
-.more {
-  display: inline-grid;
-  place-items: center;
-  min-width: 30px;
-  height: 26px;
-  appearance: none;
-  font: inherit;
-  font-size: 11px;
-  letter-spacing: 1px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
+
+<style scoped lang="scss">
+.health-track-actions {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 6px;
 }
-.more:hover,
-.more:focus-visible {
-  background: var(--hover);
+.health-track-actions button {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
   color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:enabled:hover {
+    background: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    color: var(--text-secondary);
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  &.remove-track:enabled:hover {
+    color: var(--danger-text);
+  }
 }
 </style>

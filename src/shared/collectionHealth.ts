@@ -44,7 +44,6 @@ export type CollectionHealthAlbumGroup = {
   displayName: string
   trackCount: number
   variants: CollectionHealthAlbumVariant[]
-  artistConflict: boolean
 }
 
 export type CollectionHealthGenreVariant = {

@@ -89,15 +89,6 @@ const totalHits = computed(() => props.groups.length)
             <span class="album-count">
               {{ t('collectionHealth.album.trackCount', { count: group.trackCount }) }}
             </span>
-            <bubbleBoxTrigger
-              v-if="group.artistConflict"
-              tag="span"
-              class="conflict-chip"
-              :title="t('collectionHealth.album.artistConflictHint')"
-              :max-width="320"
-            >
-              {{ t('collectionHealth.album.artistConflict') }}
-            </bubbleBoxTrigger>
           </div>
 
           <div class="variant-list">
@@ -171,9 +162,8 @@ const totalHits = computed(() => props.groups.length)
                   </div>
                   <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
                   <HealthTrackActions
-                    :name="displayName(hit)"
-                    locate
                     remove
+                    :disabled="busy"
                     @locate="emits('locate', hit)"
                     @edit="emits('edit', hit)"
                     @remove="emits('remove', hit)"
@@ -271,14 +261,6 @@ const totalHits = computed(() => props.groups.length)
 .album-count {
   font-size: 12px;
   color: var(--text-weak);
-  flex-shrink: 0;
-}
-.conflict-chip {
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 9px;
-  color: var(--warning-text);
-  background-color: color-mix(in srgb, var(--warning-text) 12%, transparent);
   flex-shrink: 0;
 }
 .variant-list {
@@ -457,6 +439,7 @@ const totalHits = computed(() => props.groups.length)
 }
 .variant-track-row .playlist-cell {
   max-width: 38%;
+  flex-shrink: 1;
 }
 @media (max-width: 680px) {
   .variant-row {

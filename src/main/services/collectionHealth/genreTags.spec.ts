@@ -70,6 +70,23 @@ it('keeps distinct exact spellings when album tags only vary in boundary whitesp
   )
 })
 
+it('reports album name variants without flagging compilations for different track artists', () => {
+  const tracks = [
+    { ...track('', 0), album: 'Trance Collection', artist: 'First Artist' },
+    { ...track('', 1), album: 'Trance Collection', artist: 'Second Artist' },
+    { ...track('', 2), album: 'Summer Mix', artist: 'First Artist' },
+    { ...track('', 3), album: 'summer mix', artist: 'Second Artist' }
+  ]
+
+  const result = buildAlbumTagsResult(tracks, new Set())
+
+  expect(result.hitCount).toBe(1)
+  expect(result.albumGroups[0].groupKey).toBe('summer mix')
+  expect(result.albumGroups[0].variants.map((variant) => variant.album)).toEqual(
+    expect.arrayContaining(['Summer Mix', 'summer mix'])
+  )
+})
+
 const dirs: string[] = []
 afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })

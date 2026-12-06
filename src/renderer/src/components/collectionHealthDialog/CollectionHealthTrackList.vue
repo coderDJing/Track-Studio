@@ -13,6 +13,7 @@ const props = defineProps<{
   ignored: CollectionHealthTrackHit[]
   showBitrate?: boolean
   showAutoFill?: boolean
+  busy: boolean
 }>()
 
 const emits = defineEmits<{
@@ -48,7 +49,7 @@ const emptyText = computed(() => {
       element="div"
       :options="{
         scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
-        overflow: { x: 'hidden', y: 'scroll' } as const
+        overflow: { x: 'scroll', y: 'scroll' } as const
       }"
     >
       <div v-if="rows.length" class="track-list">
@@ -103,34 +104,17 @@ const emptyText = computed(() => {
             </span>
           </div>
           <span class="duration">{{ hit.duration || '—' }}</span>
-          <div class="track-actions">
-            <button
-              v-if="showAutoFill"
-              type="button"
-              class="mini-button"
-              @click="emits('autofill', [hit])"
-            >
-              {{ t('collectionHealth.noCover.autoFillOne') }}
-            </button>
-            <button
-              v-if="!showAutoFill"
-              type="button"
-              class="mini-button"
-              @click="emits('locate', hit)"
-            >
-              {{ t('collectionHealth.locate') }}
-            </button>
-            <HealthTrackActions
-              :name="displayName(hit)"
-              :locate="showAutoFill"
-              ignore
-              remove
-              @locate="emits('locate', hit)"
-              @edit="emits('edit', hit)"
-              @ignore="emits('ignore', hit)"
-              @remove="emits('remove', hit)"
-            />
-          </div>
+          <HealthTrackActions
+            :preview-cover="showAutoFill"
+            :disabled="busy"
+            ignore
+            remove
+            @preview="emits('autofill', [hit])"
+            @locate="emits('locate', hit)"
+            @edit="emits('edit', hit)"
+            @ignore="emits('ignore', hit)"
+            @remove="emits('remove', hit)"
+          />
         </div>
       </div>
 
@@ -179,7 +163,7 @@ const emptyText = computed(() => {
 .track-list {
   display: grid;
   grid-template-columns: var(--track-columns);
-  column-gap: 14px;
+  column-gap: clamp(6px, 1.4vw, 14px);
 }
 .empty-state {
   flex: 1;
@@ -191,10 +175,10 @@ const emptyText = computed(() => {
   padding: 40px 0;
 }
 .track-panel {
-  --track-columns: minmax(145px, 2fr) minmax(110px, 1fr) 72px minmax(125px, auto);
+  --track-columns: minmax(96px, 2fr) minmax(64px, 1fr) max-content max-content;
 }
 .track-panel.with-bitrate {
-  --track-columns: minmax(145px, 2fr) minmax(110px, 1fr) 102px 72px minmax(95px, auto);
+  --track-columns: minmax(96px, 2fr) minmax(64px, 1fr) max-content max-content max-content;
 }
 .track-columns,
 .track-row {
@@ -213,8 +197,13 @@ const emptyText = computed(() => {
   color: var(--text-secondary);
   border-bottom: 1px solid var(--divider);
 }
+.track-columns > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .track-columns > :last-child {
-  text-align: center;
+  text-align: end;
 }
 .track-row {
   min-height: 49px;
@@ -292,13 +281,6 @@ const emptyText = computed(() => {
   min-width: 36px;
   text-align: right;
 }
-.track-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .mini-button {
   appearance: none;
   border: 1px solid var(--border);
@@ -358,34 +340,5 @@ const emptyText = computed(() => {
 }
 .ignored-title {
   color: var(--text-secondary);
-}
-@media (max-width: 760px) {
-  .track-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .track-columns {
-    display: none;
-  }
-  .track-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 3px 12px;
-  }
-  .track-row .track-info {
-    grid-column: 1;
-  }
-  .track-row .playlist-cell {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .track-row .track-meta,
-  .track-row .duration {
-    grid-column: 1;
-    font-size: 11px;
-  }
-  .track-row .track-actions {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    justify-content: flex-end;
-  }
 }
 </style>

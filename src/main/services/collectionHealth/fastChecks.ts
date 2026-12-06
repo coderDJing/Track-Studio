@@ -77,19 +77,13 @@ export function buildLowBitrateResult(
 const normalizeAlbumKey = (album: string): string =>
   album.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
 
-const normalizeArtistKey = (artist: string): string =>
-  artist.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
-
 type AlbumBucket = {
   groupKey: string
   tracks: LibraryTrack[]
   ignored: LibraryTrack[]
 }
 
-/**
- * 专辑标签混乱：同专辑名（忽略大小写/空白/全半角）出现多种原始写法，
- * 或同一专辑内艺人标签互相打架。只写标签的批量修复由弹窗动作执行。
- */
+/** 按归一化后的专辑名分组，只报告原始写法不同的组。 */
 export function buildAlbumTagsResult(
   tracks: LibraryTrack[],
   ignoredKeys: ReadonlySet<string>
@@ -116,31 +110,23 @@ export function buildAlbumTagsResult(
     for (const track of bucket.ignored) ignoredTracks.push(toTrackHit(track))
     if (bucket.tracks.length < 2) continue
 
-    const variantMap = new Map<string, { tracks: LibraryTrack[]; artists: Set<string> }>()
+    const variantMap = new Map<string, LibraryTrack[]>()
     for (const track of bucket.tracks) {
-      let variant = variantMap.get(track.album)
-      if (!variant) {
-        variant = { tracks: [], artists: new Set<string>() }
-        variantMap.set(track.album, variant)
+      let variantTracks = variantMap.get(track.album)
+      if (!variantTracks) {
+        variantTracks = []
+        variantMap.set(track.album, variantTracks)
       }
-      variant.tracks.push(track)
-      const artistKey = normalizeArtistKey(track.artist)
-      if (artistKey) variant.artists.add(artistKey)
+      variantTracks.push(track)
     }
-
-    const allArtists = new Set<string>()
-    for (const variant of variantMap.values()) {
-      for (const artist of variant.artists) allArtists.add(artist)
-    }
-    const artistConflict = allArtists.size > 1
-    if (variantMap.size < 2 && !artistConflict) continue
+    if (variantMap.size < 2) continue
 
     const variants: CollectionHealthAlbumVariant[] = [...variantMap.entries()]
-      .map(([album, variant]) => ({
+      .map(([album, variantTracks]) => ({
         album,
-        count: variant.tracks.length,
-        artists: [...new Set(variant.tracks.map((track) => track.artist.trim()).filter(Boolean))],
-        tracks: variant.tracks.map(toTrackHit)
+        count: variantTracks.length,
+        artists: [...new Set(variantTracks.map((track) => track.artist.trim()).filter(Boolean))],
+        tracks: variantTracks.map(toTrackHit)
       }))
       .sort((left, right) => right.count - left.count || left.album.localeCompare(right.album))
 
@@ -149,8 +135,7 @@ export function buildAlbumTagsResult(
       groupKey: bucket.groupKey,
       displayName: variants[0]?.album.trim() || bucket.groupKey,
       trackCount: bucket.tracks.length,
-      variants,
-      artistConflict
+      variants
     })
   }
 

@@ -88,7 +88,6 @@ it('normalizes the selected whitespace variant and reports changed and unsynchro
             groupKey: 'album',
             displayName: 'Album',
             trackCount: 3,
-            artistConflict: false,
             variants: [
               { album: 'Album', count: 1, artists: [], tracks: [keep] },
               { album: ' Album ', count: 1, artists: [], tracks: [apply] },

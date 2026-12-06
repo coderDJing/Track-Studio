@@ -36,7 +36,6 @@
     "coverLookupProgress": "Looking up covers",
     "coverApplyProgress": "Writing covers",
     "coverUndoProgress": "Removing the covers just written",
-    "nextCheck": "Next: {name}",
     "genre": {
       "empty": "No genre spelling variants found",
       "hint": "Choose the spelling to keep. Select a track count to see the tracks.",
@@ -49,7 +48,7 @@
       "genreTags": "Genre spelling variants",
       "lowBitrate": "Low bitrate",
       "noCover": "Missing cover",
-      "albumTags": "Album tag issues",
+      "albumTags": "Album name variants",
       "duplicates": "Duplicate audio"
     },
     "lowBitrate": {
@@ -109,10 +108,8 @@
     },
     "album": {
       "hint": "\"Unify to this\" writes the album tag only; file names and audio stay unchanged",
-      "empty": "No album tag issues",
+      "empty": "No album name variants found",
       "trackCount": "{count} tracks",
-      "artistConflict": "Artist tags differ",
-      "artistConflictHint": "This album has multiple artist spellings; review each track with Edit",
       "emptyAlbum": "(empty album)",
       "unifyToThis": "Unify to this",
       "ignoreVariant": "Ignore group ({count})",
@@ -210,14 +207,13 @@
       "genreTags": "Genre spelling variants ({count} groups)",
       "lowBitrate": "Low-bitrate tracks ({count})",
       "noCover": "Tracks missing artwork ({count})",
-      "albumTags": "Albums to reconcile ({count})",
+      "albumTags": "Album name variants ({count})",
       "duplicates": "Duplicate groups ({count})"
     },
     "track": "Track",
     "duration": "Duration",
     "audio": "Audio details",
     "actions": "Actions",
-    "more": "More actions for {name}",
     "batchHoldTitle": "Files to review individually",
     "batchRecycle": "Move {count} copies to the recycle bin",
     "blocked": "Review required",
