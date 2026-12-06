@@ -51,6 +51,7 @@ const exactInvokeChannels = new Set([
   'qqmusic:append-set',
   'qqmusic:fulfill-set',
   'pioneer-device-library:import-history',
+  'pioneer-device-library:import-playlist-to-set',
   'track-versions:list',
   'icloud:state',
   'icloud:watch-directory',

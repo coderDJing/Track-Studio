@@ -509,7 +509,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
   rootPath: string,
   playlistId: number,
   libraryType: PioneerLibraryKind = 'deviceLibrary',
-  options?: { includeRuntime?: boolean }
+  options?: { includeRuntime?: boolean; includeMissingEntries?: boolean }
 ): Promise<{
   drivePath: string
   libraryType: PioneerLibraryKind
@@ -542,7 +542,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
   if (libraryType === 'oneLibrary') {
     loaded =
       historyId === null
-        ? readOneLibraryPlaylistTracks(databasePath, safePlaylistId)
+        ? readOneLibraryPlaylistTracks(databasePath, safePlaylistId, false, options)
         : readOneLibraryPlaylistTracks(databasePath, historyId, true)
   } else {
     const result =
@@ -563,8 +563,17 @@ export async function loadPioneerPlaylistTracksByDrivePath(
 
     if (historyId === null && probe.oneLibraryDbPath) {
       try {
-        const oneLibrary = readOneLibraryPlaylistTracks(probe.oneLibraryDbPath, safePlaylistId)
+        const oneLibrary = readOneLibraryPlaylistTracks(
+          probe.oneLibraryDbPath,
+          safePlaylistId,
+          false,
+          options
+        )
+        const pdbTrackTotal = loaded.trackTotal
         loaded = reconcileDeviceLibraryPlaylistTracks(loaded, oneLibrary).result
+        if (options?.includeMissingEntries && loaded.trackTotal < pdbTrackTotal) {
+          loaded = { ...loaded, trackTotal: pdbTrackTotal }
+        }
       } catch (error) {
         // Device Library PDB 可以存在 OneLibrary 中没有的歌单，保留 PDB 原始曲目即可。
         if (!(error instanceof OneLibraryPlaylistNotFoundError)) {

@@ -24,6 +24,10 @@ import { usePioneerPlaylistPaneNavigation } from './pioneerSongsArea/usePioneerP
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import { copyPioneerNodeToLibrary } from '@renderer/composables/rekordboxDesktop/usePioneerCopyToLibrary'
 import { copyPioneerPlaylistToMixtape } from '@renderer/composables/rekordboxDesktop/usePioneerCopyToMixtape'
+import {
+  getPioneerPlaylistImportSource,
+  importPioneerPlaylistToSet
+} from '@renderer/composables/rekordboxDesktop/usePioneerPlaylistImportToSet'
 import { importCuratedArtistsFromPioneerSource } from '@renderer/composables/rekordboxDesktop/useImportCuratedArtists'
 import { usePioneerDeviceTreeDrag } from '@renderer/composables/rekordboxDesktop/usePioneerDeviceTreeDrag'
 import { filterPlaylistTreeByName } from '@renderer/composables/rekordboxDesktop/filterPlaylistTree'
@@ -746,6 +750,7 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
   if (isExternalSource.value && !node.externalId) return
   const editable = isEditableSource.value && !node.readOnly && !node.isSmartPlaylist
   const usbDelete = usbPlaylistDelete.createRequest(node)
+  const setImportSource = getPioneerPlaylistImportSource(runtime, node)
   const menuArr: IMenu[][] = [
     ...(editable && (node.isFolder || node.acceptsChildPlaylists)
       ? [
@@ -757,7 +762,11 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
           ]
         ]
       : []),
-    [{ menuName: 'pioneer.copyToFilter' }, { menuName: 'pioneer.copyToCurated' }],
+    [
+      { menuName: 'pioneer.copyToFilter' },
+      { menuName: 'pioneer.copyToCurated' },
+      ...(setImportSource ? [{ menuName: 'pioneer.importUsbPlaylistToSet' as const }] : [])
+    ],
     [{ menuName: 'pioneer.importArtistsToCurated' }],
     [{ menuName: 'similarTracks.menu' }],
     ...(node.isFolder
@@ -788,6 +797,13 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
       return copyPlaylistToLibrary(node, 'FilterLibrary')
     case 'pioneer.copyToCurated':
       return copyPlaylistToLibrary(node, 'CuratedLibrary')
+    case 'pioneer.importUsbPlaylistToSet':
+      if (setImportSource) {
+        return runWithLocalLibraryCopying(() =>
+          importPioneerPlaylistToSet(runtime, setImportSource)
+        )
+      }
+      return
     case 'pioneer.importArtistsToCurated':
       return importArtistsForNode(node)
     case 'similarTracks.menu':
