@@ -16,6 +16,7 @@ const runtime = useRuntimeStore()
 runtime.activeMenuUUID = uuid
 
 const props = defineProps({
+  fitContent: Boolean,
   menuArr: {
     type: Array as PropType<IMenu[][]>,
     required: true
@@ -376,7 +377,10 @@ onUnmounted(() => {
       tabindex="-1"
       @keydown.tab="requestClose('cancel')"
       @keydown.esc.stop.prevent="handleEscape"
-      :class="{ stackedBehind: stackedSubmenuOpen }"
+      :class="{
+        'menu--fit-content': fitContent,
+        stackedBehind: stackedSubmenuOpen
+      }"
       :style="{
         top: positionTop + 'px',
         left: positionLeft + 'px',
@@ -492,6 +496,10 @@ onUnmounted(() => {
 .context-menu-leave-to {
   opacity: 0;
   transform: translateY(-4px) scale(0.98);
+}
+
+.menu.menu--fit-content {
+  min-width: 0;
 }
 
 .menu,

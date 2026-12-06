@@ -1,7 +1,14 @@
 <script setup lang="ts">
+import {
+  readExportPreferences,
+  isExportTail,
+  type ExportFormatChoice,
+  type MixtapeExportSettings
+} from '@renderer/composables/mixtape/mixtapeExportPreferences'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import { SAMPLE_STEM_GROUPS, type SampleKind } from '@shared/mixtapeSampleClips'
 import hotkeys from 'hotkeys-js'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { t, tLabel } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -12,6 +19,9 @@ import utils from '@renderer/utils/utils'
 const scope = uuidV4()
 
 const props = defineProps({
+  sample: Boolean,
+  selection: Boolean,
+  sampleSourceKind: String as () => SampleKind,
   outputPath: {
     type: String,
     default: ''
@@ -29,9 +39,9 @@ const props = defineProps({
 const emit = defineEmits<{
   (
     event: 'confirm',
-    payload: {
+    payload: MixtapeExportSettings & {
       outputPath: string
-      outputFormat: 'wav' | 'mp3'
+      selectionKind?: SampleKind
       outputFilename: string
     }
   ): void
@@ -40,9 +50,35 @@ const emit = defineEmits<{
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
+const preferences = readExportPreferences(props.sample, props.outputFormat)
+const cueSheet = ref(preferences.cueSheet)
+const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
+const tail = ref<number | string>(preferences.tailSec ?? 2)
+const tailValid = computed(
+  () => props.sample || fixedTail.value === 'auto' || isExportTail(tail.value)
+)
+const tailChoices = computed(() => [
+  { value: 'auto', label: t('mixtape.exportTailAuto') },
+  { value: 'fixed', label: t('mixtape.exportTailFixed') }
+])
+const selectionKind = ref<SampleKind>(props.sampleSourceKind ?? 'full')
+const sourceOptions = computed(() =>
+  ['full', ...Object.keys(SAMPLE_STEM_GROUPS)].map((value) => ({
+    value,
+    label: t('mixtape.sampleSources.' + value)
+  }))
+)
 const draftPath = ref(props.outputPath)
-const draftFormat = ref<'wav' | 'mp3'>(props.outputFormat)
-const draftFilename = ref(props.outputFilename)
+const draftFormat = ref<ExportFormatChoice>(preferences.format)
+const selectionFilename = (kind: SampleKind) =>
+  kind === 'full'
+    ? props.outputFilename
+    : props.outputFilename + ' · ' + t('mixtape.sampleSources.' + kind)
+const draftFilename = ref(selectionFilename(selectionKind.value))
+watch(selectionKind, (next, previous) => {
+  if (draftFilename.value === selectionFilename(previous))
+    draftFilename.value = selectionFilename(next)
+})
 const dialogInnerStyle = computed(() => 'width: 480px; display: flex; flex-direction: column')
 
 const outputPathDisplay = computed(() => {
@@ -50,8 +86,10 @@ const outputPathDisplay = computed(() => {
 })
 
 const formatOptions = computed(() => [
-  { label: 'WAV', value: 'wav' },
-  { label: 'MP3', value: 'mp3' }
+  { label: 'WAV · 16-bit PCM', value: 'wav' },
+  { label: 'WAV · 24-bit PCM', value: 'wav24' },
+  { label: 'WAV · 32-bit Float', value: 'wav32f' },
+  ...(props.sample ? [] : [{ label: 'MP3', value: 'mp3' }])
 ])
 
 const handlePickOutputPath = async () => {
@@ -64,9 +102,16 @@ const handlePickOutputPath = async () => {
 }
 
 const confirm = () => {
+  if (!tailValid.value) return
   emit('confirm', {
     outputPath: draftPath.value,
-    outputFormat: draftFormat.value,
+    outputFormat: draftFormat.value === 'mp3' ? 'mp3' : 'wav',
+    cueSheet: !props.sample && draftFormat.value !== 'mp3' && cueSheet.value,
+    ...(!props.sample &&
+      fixedTail.value === 'fixed' &&
+      isExportTail(tail.value) && { tailSec: tail.value }),
+    bitDepth: draftFormat.value === 'wav32f' ? 32 : draftFormat.value === 'wav24' ? 24 : 16,
+    ...(props.sampleSourceKind && { selectionKind: selectionKind.value }),
     outputFilename: draftFilename.value
   })
 }
@@ -98,9 +143,29 @@ onUnmounted(() => {
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div v-dialog-drag="'.dialog-title'" class="inner" :style="dialogInnerStyle">
       <div class="dialog-title dialog-header">
-        <span>{{ t('mixtape.outputDialogTitle') }}</span>
+        <span>{{
+          t(
+            selection
+              ? 'mixtape.exportSelection'
+              : sample
+                ? 'mixtape.sampleExport'
+                : 'mixtape.outputDialogTitle'
+          )
+        }}</span>
       </div>
       <div class="dialog-content">
+        <div class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.outputFormat') }}</div>
+          <div class="form-control">
+            <BaseSelect
+              v-model="draftFormat"
+              :options="formatOptions"
+              :aria-label="t('mixtape.outputFormat')"
+              width="100%"
+              :show-bubble="false"
+            />
+          </div>
+        </div>
         <div class="form-row">
           <div class="form-label">{{ tLabel('mixtape.outputPath') }}</div>
           <div class="form-control">
@@ -115,14 +180,14 @@ onUnmounted(() => {
             </bubbleBoxTrigger>
           </div>
         </div>
-        <div class="form-row">
-          <div class="form-label">{{ tLabel('mixtape.outputFormat') }}</div>
+        <div v-if="sampleSourceKind" class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.exportSource') }}</div>
           <div class="form-control">
             <BaseSelect
-              v-model="draftFormat"
-              :options="formatOptions"
+              v-model="selectionKind"
+              :options="sourceOptions"
               width="100%"
-              :show-bubble="false"
+              :aria-label="t('mixtape.exportSource')"
             />
           </div>
         </div>
@@ -132,9 +197,43 @@ onUnmounted(() => {
             <input v-model="draftFilename" class="text-input" type="text" />
           </div>
         </div>
+        <div v-if="!sample" class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.exportTail') }}</div>
+          <div class="form-control">
+            <div class="tail-controls">
+              <BaseSelect
+                v-model="fixedTail"
+                :options="tailChoices"
+                :aria-label="t('mixtape.exportTail')"
+                width="100%"
+                :show-bubble="false"
+              />
+              <label v-if="fixedTail === 'fixed'" class="tail-seconds">
+                <input
+                  v-model.number="tail"
+                  class="text-input"
+                  type="number"
+                  min="0"
+                  max="10"
+                  step="any"
+                  :aria-invalid="!tailValid"
+                  :aria-label="t('mixtape.exportTailSeconds')"
+                />
+                {{ t('mixtape.exportSecondsUnit') }}
+              </label>
+            </div>
+            <small v-if="fixedTail === 'fixed'" class="tail-hint">{{
+              t(tailValid ? 'mixtape.exportTailHint' : 'mixtape.exportTailInvalid')
+            }}</small>
+          </div>
+        </div>
+        <label v-if="!sample && draftFormat !== 'mp3'" class="limit-option">
+          <input v-model="cueSheet" type="checkbox" /> {{ t('mixtape.writeCueSheet') }}
+        </label>
       </div>
       <DialogActionFooter
         :action-label="t('mixtape.outputAction')"
+        :action-disabled="!tailValid"
         @confirm="confirm"
         @cancel="cancel"
       />
@@ -143,6 +242,29 @@ onUnmounted(() => {
 </template>
 
 <style lang="scss" scoped>
+.tail-controls,
+.tail-seconds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tail-seconds {
+  flex: none;
+  color: var(--text-secondary);
+}
+.tail-seconds .text-input {
+  width: 65px;
+}
+.tail-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+}
+.limit-option {
+  margin-inline-start: 112px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
 .dialog-content {
   padding: 16px 18px 12px;
   display: flex;

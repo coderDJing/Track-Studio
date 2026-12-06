@@ -122,7 +122,12 @@ describe('orphan cache pruning with SET custody', () => {
       { uuid: 'mix', parentUuid: 'mixes', dirName: 'Demo', nodeType: 'mixtapeList', order: 0 },
       { uuid: 'net', parentUuid: 'root', dirName: 'NeteaseLibrary', nodeType: 'library', order: 0 }
     )
-    for (const dir of ['SetLibrary/MySet', 'MixtapeLibrary/Demo', 'NeteaseLibrary']) {
+    for (const dir of [
+      'SetLibrary/MySet',
+      'MixtapeLibrary/Demo',
+      'MixtapeLibrary/.mixtape_vault',
+      'NeteaseLibrary'
+    ]) {
       const listRoot = path.join(root, 'library', dir)
       await seedTrackCache(listRoot, path.join(listRoot, 'track.mp3'))
     }
@@ -130,7 +135,7 @@ describe('orphan cache pruning with SET custody', () => {
     expect(removed.songCacheRemoved).toBe(0)
     expect(removed.unifiedDisplayWaveformCacheRemoved).toBe(0)
     expect(getLibraryDb()?.prepare('SELECT COUNT(*) as count FROM song_cache').get()).toEqual({
-      count: 3
+      count: 4
     })
   })
 

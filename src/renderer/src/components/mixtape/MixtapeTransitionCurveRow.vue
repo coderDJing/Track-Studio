@@ -1,0 +1,277 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  buildMixEnvelopePolylineByControlPoints,
+  mapMixEnvelopeGainToYPercent,
+  mapMixEnvelopeYPercentToGain,
+  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
+  normalizeMixEnvelopePoints
+} from '@renderer/composables/mixtape/gainEnvelope'
+import {
+  resolveMagneticEnvelopeTime,
+  splitEnvelopeAt
+} from '@renderer/composables/mixtape/gainEnvelopeEditing'
+import {
+  curveWindows,
+  windowPoints,
+  commitWindowPoints,
+  type CurveWindow
+} from '@renderer/composables/mixtape/transitionCurveWindow'
+import type { HandoffLane, TransitionRange } from '@renderer/composables/mixtape/transitionPresets'
+import type { MixtapeGainPoint, TimelineTrackLayout } from '@renderer/composables/mixtape/types'
+
+const props = defineProps<{
+  item: TimelineTrackLayout
+  duration: number
+  range: TransitionRange
+  lane: HandoffLane
+  beats: number[]
+  snap: boolean
+  preview?: MixtapeGainPoint[]
+  disabled: boolean
+}>()
+const emit = defineEmits<{ edit: [before: MixtapeGainPoint[], after: MixtapeGainPoint[]] }>()
+const { t } = useI18n()
+const points = computed(() =>
+  normalizeMixEnvelopePoints(
+    props.lane,
+    props.item.track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[props.lane]],
+    props.duration
+  )
+)
+const spans = computed(() =>
+  curveWindows(props.item.track, props.item.startSec, props.duration, props.range)
+)
+const draft = ref<MixtapeGainPoint[]>()
+let drag:
+  | {
+      id: number
+      target: HTMLElement
+      span: CurveWindow
+      index: number
+      before: MixtapeGainPoint[]
+      inner: MixtapeGainPoint[]
+      min: number
+      max: number
+      latched: number | null
+      x: number
+      y: number
+      added: boolean
+    }
+  | undefined
+const visible = computed(() =>
+  spans.value.map((span) => {
+    const inner = windowPoints(props.lane, draft.value ?? props.preview ?? points.value, span)
+    const length = span.end - span.start
+    const local = inner.map((p) => ({ ...p, sec: p.sec - span.start }))
+    const path = buildMixEnvelopePolylineByControlPoints({
+      param: props.lane,
+      points: local,
+      durationSec: length,
+      normalize: false
+    })
+    return {
+      span,
+      path,
+      dots: local.map((p) => ({
+        x: (100 * p.sec) / length,
+        y: mapMixEnvelopeGainToYPercent(props.lane, p.gain)
+      }))
+    }
+  })
+)
+function cancel() {
+  const g = drag
+  drag = undefined
+  draft.value = undefined
+  if (g?.target.hasPointerCapture(g.id)) g.target.releasePointerCapture(g.id)
+}
+function motion(e: PointerEvent) {
+  const g = drag
+  if (!g || g.id !== e.pointerId) return
+  const r = g.target.getBoundingClientRect(),
+    s = g.span
+  const sec = s.start + ((e.clientX - r.left) / r.width) * (s.end - s.start)
+  const grid = props.beats.map((beat) => ({ sec: s.start + beat - s.begin }))
+  const snapped = resolveMagneticEnvelopeTime({
+    sec,
+    grid,
+    pxPerSec: r.width / (s.end - s.start),
+    enabled: props.snap && !e.altKey,
+    latched: g.latched,
+    min: g.min,
+    max: g.max
+  })
+  g.latched = snapped.latched
+  const inner = g.inner.slice()
+  inner[g.index] = {
+    ...inner[g.index],
+    sec: Number(snapped.sec.toFixed(4)),
+    gain: mapMixEnvelopeYPercentToGain(props.lane, (100 * (e.clientY - r.top)) / r.height)
+  }
+  draft.value = commitWindowPoints(props.lane, g.before, s, inner, props.duration)
+}
+function begin(e: PointerEvent, span: CurveWindow) {
+  if (!e.isPrimary || e.button !== 0 || props.disabled || drag) return
+  const target = e.currentTarget as HTMLElement,
+    r = target.getBoundingClientRect()
+  let inner = windowPoints(props.lane, points.value, span).map((p) => ({ ...p }))
+  const x = e.clientX - r.left,
+    y = e.clientY - r.top,
+    length = span.end - span.start
+  let index = -1,
+    nearest = 8
+  inner.forEach((p, i) => {
+    const dist = Math.hypot(
+      x - ((p.sec - span.start) * r.width) / length,
+      y - (r.height * mapMixEnvelopeGainToYPercent(props.lane, p.gain)) / 100
+    )
+    if (dist < nearest) {
+      nearest = dist
+      index = i
+    }
+  })
+  const added = index < 0
+  if (added) {
+    const sec = Math.min(span.end, Math.max(span.start, span.start + (x / r.width) * length))
+    index = inner.findIndex((p) => p.sec >= sec)
+    if (index === 0 || index < 0 || Math.abs(inner[index].sec - sec) < 0.0002) return
+    inner = splitEnvelopeAt(inner, sec)
+  }
+  const sec = inner[index].sec
+  const fixed =
+    index === 0 ||
+    index === inner.length - 1 ||
+    inner[index - 1]?.sec === sec ||
+    inner[index + 1]?.sec === sec
+  const min = fixed ? sec : inner[index - 1].sec + 0.0002,
+    max = fixed ? sec : inner[index + 1].sec - 0.0002
+  if (min > max) return
+  target.focus({ preventScroll: true })
+  drag = {
+    target,
+    id: e.pointerId,
+    span,
+    index,
+    before: points.value,
+    inner,
+    min,
+    max,
+    latched: null,
+    x: e.clientX,
+    y: e.clientY,
+    added
+  }
+  target.setPointerCapture(e.pointerId)
+  if (added) motion(e)
+}
+function end(e: PointerEvent) {
+  const g = drag
+  if (!g || g.id !== e.pointerId) return
+  if (g.added || e.clientX !== g.x || e.clientY !== g.y) motion(e)
+  const after = draft.value
+  cancel()
+  if (after) emit('edit', g.before, after)
+}
+watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
+</script>
+<template>
+  <div class="curve-row" :data-handoff-stem="lane">
+    <span class="curve-name">{{ t('mixtape.laneNames.' + lane) }}</span>
+    <div class="curve-plot">
+      <i
+        v-for="beat in beats"
+        :key="beat"
+        class="curve-beat"
+        :style="{ left: ((beat - range.start) / (range.end - range.start)) * 100 + '%' }"
+      />
+      <div
+        v-for="{ span, path, dots } in visible"
+        :key="span.begin"
+        class="curve-piece"
+        tabindex="-1"
+        :style="{
+          left: ((span.begin - range.start) / (range.end - range.start)) * 100 + '%',
+          width: ((span.finish - span.begin) / (range.end - range.start)) * 100 + '%'
+        }"
+        @pointerdown.prevent="begin($event, span)"
+        @pointermove="motion"
+        @pointerup="end"
+        @pointercancel="cancel"
+        @lostpointercapture="cancel"
+        @keydown.esc.stop.prevent="cancel"
+      >
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <polyline :points="path" />
+        </svg>
+        <b v-for="(p, i) in dots" :key="i" :style="{ left: p.x + '%', top: p.y + '%' }" />
+      </div>
+      <slot />
+    </div>
+  </div>
+</template>
+<style scoped>
+.curve-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: 25px;
+}
+.curve-name {
+  width: 52px;
+  flex: none;
+  align-self: center;
+  text-align: right;
+  padding-right: 8px;
+  box-sizing: border-box;
+  font-size: 11px;
+  color: var(--text-weak);
+}
+.curve-plot {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--mixtape-panel-border-soft);
+  background: var(--waveform-bg);
+}
+.curve-beat {
+  position: absolute;
+  inset-block: 0;
+  border-left: 1px solid var(--mixtape-grid-line-beat);
+  pointer-events: none;
+}
+.curve-piece {
+  position: absolute;
+  inset-block: 3px;
+  touch-action: none;
+  cursor: crosshair;
+  color: var(--mix-tab-accent, var(--accent));
+  outline: none;
+}
+.curve-piece svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.curve-piece polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.curve-piece b {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+.curve-piece:hover b,
+.curve-piece:focus b {
+  opacity: 1;
+}
+</style>

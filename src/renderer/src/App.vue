@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { requestAudioConversion } from '@renderer/utils/audioConvertActions'
 import homePage from './pages/homePage.vue'
+import MixtapeStudioPickerBar from './components/mixtape/MixtapeStudioPickerBar.vue'
 import titleComponent from './components/titleComponent.vue'
 import TitleBarAudioVisualizer from '@renderer/components/TitleBarAudioVisualizer.vue'
 import { openNewSongsImport } from '@renderer/utils/newSongsImport'
@@ -272,6 +273,9 @@ const handleCtrlDoubleTapKeyUp = (event: KeyboardEvent) => {
 const handleSongsRemovedForGlobalSearch = (payload: SongsRemovedPayload | null) => {
   handleSongsRemovedForGlobalSearchUpdate(runtime, payload)
 }
+const handleMixtapeRosterChanged = (_event: unknown, playlistId: string) => {
+  if (playlistId) emitter.emit('playlistContentChanged', { uuids: [playlistId] })
+}
 const handleMixtapeItemsRemoved = (_e: unknown, payload: MixtapeItemsRemovedPayload | null) => {
   const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId.trim() : ''
   const itemIds = Array.isArray(payload?.itemIds) ? payload.itemIds : []
@@ -404,6 +408,14 @@ const openDialog = async (item: string) => {
   }
   if (item === 'menu.downloadAnalysisRuntime') {
     await promptAnalysisRuntimeDownload('help')
+    return
+  }
+  if (item === 'mixtape.openLegacyProject') {
+    await confirm({
+      title: t('mixtape.legacyProjectTitle'),
+      content: [t('mixtape.legacyProjectMessage')],
+      confirmShow: false
+    })
     return
   }
   if (item === 'menu.about') {
@@ -767,6 +779,7 @@ onMounted(() => {
   window.addEventListener('keyup', handleCtrlDoubleTapKeyUp, true)
   window.addEventListener('beforeunload', handleBeforeUnload)
 
+  window.electron.ipcRenderer.on('mixtape:roster-changed', handleMixtapeRosterChanged)
   window.electron.ipcRenderer.on('mixtape-items-removed', handleMixtapeItemsRemoved)
   window.electron.ipcRenderer.on('dev-songlist-trace:state', handleDevSongListTraceState)
   window.electron.ipcRenderer.on('dev-songlist-trace:exported', handleDevSongListTraceExported)
@@ -849,6 +862,7 @@ onBeforeUnmount(() => {
   )
   window.electron.ipcRenderer.removeListener('mainWindowBlur', handleMainWindowBlur)
   window.electron.ipcRenderer.removeListener('layoutConfigReaded', handleLayoutConfigReaded)
+  window.electron.ipcRenderer.removeListener('mixtape:roster-changed', handleMixtapeRosterChanged)
   window.electron.ipcRenderer.removeListener('mixtape-items-removed', handleMixtapeItemsRemoved)
   window.electron.ipcRenderer.removeListener(
     'dev-songlist-trace:state',
@@ -989,6 +1003,7 @@ onBeforeUnmount(() => {
       :view-mode="horizontalModeShellViewMode"
       :collapsed="decksCollapsed"
     />
+    <MixtapeStudioPickerBar />
     <div style="flex: 1 1 auto; min-height: 0">
       <homePage />
     </div>

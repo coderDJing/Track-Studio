@@ -5,6 +5,8 @@ import type { SongBeatGridMapV2 } from '../../shared/songBeatGridMapV2'
 import type { SongBeatGridQuality } from '../../shared/beatGridQuality'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { stripBeatThisDebugInfo } from '../libraryCacheDb/pathResolvers'
+import { isMashupTrackAsset } from './mashupAssetPaths'
+import { readMashupAssetGrid, writeMashupAssetGrid } from './mashupAssetGrid'
 import { findSongListRoot } from './cacheMaintenance'
 import { applyLiteDefaults, buildLiteSongInfo } from './songInfoLite'
 import { normalizeBeatGridAlgorithmVersion } from './beatGridAlgorithmVersion'
@@ -13,13 +15,19 @@ import {
   projectSongBeatGridMapV2ToFixedGrid
 } from '../../shared/songBeatGridMapV2'
 import { shouldAcceptSharedSongGridCache } from './sharedSongGridCachePolicy'
+import { hasUsableSongStructureAnalysis } from '../../shared/songStructure'
 
 type SharedGridInfo = Pick<
   ISongInfo,
-  'beatGridMap' | 'beatGridAlgorithmVersion' | 'timeBasisOffsetMs' | 'externalBeatGridPreference'
+  | 'beatGridMap'
+  | 'beatGridAlgorithmVersion'
+  | 'timeBasisOffsetMs'
+  | 'externalBeatGridPreference'
+  | 'songStructure'
 >
 
 export type SharedSongGridDefinition = {
+  songStructure?: ISongInfo['songStructure']
   rekordboxGridEntries?: ISongInfo['rekordboxGridEntries']
   filePath: string
   bpm?: number
@@ -81,6 +89,7 @@ const extractSharedGridFromInfo = (
     beatGridSource: beatGridMapV2.source,
     beatGridMap: beatGridMapV2,
     beatGridAlgorithmVersion,
+    ...(hasUsableSongStructureAnalysis(info) ? { songStructure: info.songStructure } : {}),
     externalBeatGridPreference: info.externalBeatGridPreference
   }
 }
@@ -90,6 +99,9 @@ export async function loadSharedSongGridDefinition(
 ): Promise<SharedSongGridDefinition | null> {
   const normalizedPath = typeof filePath === 'string' ? filePath.trim() : ''
   if (!normalizedPath) return null
+
+  if (isMashupTrackAsset(normalizedPath))
+    return extractSharedGridFromInfo(normalizedPath, await readMashupAssetGrid(normalizedPath))
 
   let resolved: SharedSongGridDefinition | null = null
   const songListRoot = await findSongListRoot(path.dirname(normalizedPath))
@@ -166,6 +178,22 @@ export async function persistSharedSongGridDefinition(
     const extracted = extractSharedGridFromInfo(normalizedPath, info)
     if (extracted) return extracted
     return shouldClearBeatGridMap ? { filePath: normalizedPath, beatGridMap: null } : null
+  }
+
+  if (isMashupTrackAsset(normalizedPath)) {
+    const previous = await readMashupAssetGrid(normalizedPath)
+    if (!shouldPersist()) return null
+    const info = beatGridMapV2
+      ? {
+          ...previous,
+          beatGridMap: beatGridMapV2,
+          timeBasisOffsetMs: normalizedTimeBasisOffsetMs ?? previous?.timeBasisOffsetMs,
+          beatGridAlgorithmVersion: beatGridAlgorithmVersion ?? previous?.beatGridAlgorithmVersion
+        }
+      : null
+    await writeMashupAssetGrid(normalizedPath, info, shouldPersist)
+    if (!shouldPersist()) return null
+    return info ? buildPersistResult(info) : { filePath: normalizedPath, beatGridMap: null }
   }
 
   const songListRoot = await findSongListRoot(path.dirname(normalizedPath))

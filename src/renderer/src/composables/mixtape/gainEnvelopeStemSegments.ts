@@ -1,3 +1,4 @@
+import { mixtapeEnvelopeTimeRatio } from '@shared/mixtapeEnvelopeBend'
 import { normalizeMixEnvelopePoints } from '@renderer/composables/mixtape/gainEnvelope'
 import { clampNumber } from '@renderer/composables/mixtape/gainEnvelopeEditorGrid'
 import type {
@@ -6,7 +7,7 @@ import type {
   MixtapeMuteSegment
 } from '@renderer/composables/mixtape/types'
 
-const STEM_SEGMENT_MUTE_GAIN = 0.0001
+export const STEM_SEGMENT_MUTE_GAIN = 0.0001
 export const STEM_SEGMENT_ACTIVE_GAIN = 1
 export const STEM_SEGMENT_MUTE_THRESHOLD = 0.5
 
@@ -70,4 +71,30 @@ export const buildStemEnvelopeBySegments = (
     gain: tailGain
   })
   return normalizeMixEnvelopePoints(param, points, safeDuration)
+}
+
+// Read normalized envelope points in track time. Visible grid density only controls editing.
+export const readStemMuteIntervals = (points: readonly MixtapeGainPoint[]) => {
+  const intervals: MixtapeMuteSegment[] = []
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]
+    const b = points[i]
+    if (b.sec <= a.sec) continue
+    const muteA = a.gain <= STEM_SEGMENT_MUTE_THRESHOLD
+    const muteB = b.gain <= STEM_SEGMENT_MUTE_THRESHOLD
+    if (!muteA && !muteB) continue
+    let startSec = a.sec
+    let endSec = b.sec
+    if (muteA !== muteB) {
+      const fraction = mixtapeEnvelopeTimeRatio(a, b, STEM_SEGMENT_MUTE_THRESHOLD)
+      const crossing = a.sec + fraction * (b.sec - a.sec)
+      if (muteA) endSec = crossing
+      else startSec = crossing
+    }
+    if (endSec <= startSec) continue
+    const last = intervals.at(-1)
+    if (last?.endSec === startSec) last.endSec = endSec
+    else intervals.push({ startSec, endSec })
+  }
+  return intervals
 }

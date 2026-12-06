@@ -416,33 +416,49 @@ class GlobalSongSearchEngine {
     return current?.absPath === playlist.absPath && current.libraryName === libraryName
   }
 
-  async getSetMatchCatalog(isCanceled: () => boolean): Promise<SetMatchTrack[]> {
-    const databaseDir = store.databaseDir
-    const database = getLibraryDb()
+  getManagedSongLists() {
     const libraries = new Set([
       getCoreFsDirName('FilterLibrary'),
       getCoreFsDirName('CuratedLibrary')
     ])
+    return [...this.buildPlaylistMeta().byAbsPath.values()].filter((p) =>
+      libraries.has(p.relPath.split(path.sep)[1])
+    )
+  }
+
+  async readManagedSongList(playlist: PlaylistMeta) {
+    const databaseDir = store.databaseDir
+    const database = getLibraryDb()
+    if (path.join(databaseDir, playlist.relPath) !== playlist.absPath)
+      throw new Error('Source library changed')
+    const result = await scanSongListOffMainThread({
+      databaseDir,
+      scanPath: playlist.absPath,
+      songListUUID: playlist.uuid,
+      audioExt: store.settingConfig.audioExt || []
+    })
+    if (databaseDir !== store.databaseDir || database !== getLibraryDb())
+      throw new Error('Source library changed')
+    return result.scanData
+  }
+
+  async getSetMatchCatalog(isCanceled: () => boolean): Promise<SetMatchTrack[]> {
+    const databaseDir = store.databaseDir
+    const database = getLibraryDb()
     const catalog: SetMatchTrack[] = []
-    for (const playlist of this.buildPlaylistMeta().byAbsPath.values()) {
+    for (const playlist of this.getManagedSongLists()) {
       if (isCanceled()) return []
       if (store.databaseDir !== databaseDir || getLibraryDb() !== database)
         throw new Error('Source library changed')
       const songListPath = playlist.relPath.split(path.sep).join('/')
-      if (!libraries.has(songListPath.split('/')[1])) continue
       // The search index only contains previously opened playlists. Scan on the existing worker
       // so a newly imported playlist is also available on the very first paste.
-      const scanned = await scanSongListOffMainThread({
-        databaseDir,
-        scanPath: playlist.absPath,
-        songListUUID: playlist.uuid,
-        audioExt: store.settingConfig.audioExt || []
-      })
+      const songs = await this.readManagedSongList(playlist)
       if (isCanceled()) return []
       if (store.databaseDir !== databaseDir || getLibraryDb() !== database) {
         throw new Error('Source library changed')
       }
-      for (const song of scanned.scanData)
+      for (const song of songs)
         catalog.push({
           filePath: song.filePath,
           fileName: song.fileName,

@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import type { useMixtapeStudioSourceMenu } from '@renderer/composables/mixtape/useMixtapeStudioSourceMenu'
+import type { SampleKind } from '@shared/mixtapeSampleClips'
 import ContextMenuIcon from './ContextMenuIcon.vue'
 import { computed, ref, toRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import type { MixtapeExportSettings } from '@renderer/composables/mixtape/mixtapeExportPreferences'
 import MixtapeOutputDialog from '@renderer/components/mixtapeOutputDialog.vue'
 import MixtapeChapterDialog from '@renderer/components/mixtapeChapterDialog.vue'
 import MixtapeOutputProgressDialog from '@renderer/components/mixtape/MixtapeOutputProgressDialog.vue'
@@ -10,13 +13,19 @@ import ColumnHeaderContextMenu from '@renderer/pages/modules/songsArea/ColumnHea
 import SongListHeader from '@renderer/pages/modules/songsArea/SongListHeader.vue'
 import SongListRows from '@renderer/pages/modules/songsArea/SongListRows.vue'
 import { useColumnDragPreview } from '@renderer/pages/modules/songsArea/composables/useColumnDragPreview'
-import type { MixtapeTrack } from '@renderer/composables/mixtape/types'
+import { STEM_PARAM_LABEL_KEY } from '@renderer/composables/mixtape/gainEnvelope'
+import type { MixtapeWaveformStemId, MixtapeTrack } from '@renderer/composables/mixtape/types'
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 
 type OverlayScrollbarsComponentRef = InstanceType<typeof OverlayScrollbarsComponent> | null
 
 const emit = defineEmits<{
+  (event: 'toggle-vocal-only'): void
+  (event: 'review-transition'): void
+  (event: 'audition-transition'): void
+  (event: 'edit-transition'): void
+  (event: 'check-transition'): void
   (event: 'update:autoGainColumnMenuVisible', value: boolean): void
 }>()
 
@@ -27,9 +36,8 @@ type BeatAlignGridPayload = {
   beatGridMap: MixtapeTrack['beatGridMap']
 }
 
-type OutputDialogPayload = {
+type OutputDialogPayload = MixtapeExportSettings & {
   outputPath: string
-  outputFormat: 'wav' | 'mp3'
   outputFilename: string
 }
 const props = defineProps<{
@@ -77,6 +85,9 @@ const props = defineProps<{
   handleAutoGainDialogCancelClick: () => void
   handleAutoGainDialogConfirmClick: () => void
   autoGainReferenceTrackId: string
+  selectionOutput?: boolean
+  sampleSourceKind?: SampleKind
+  sampleOutputName?: string
   outputDialogVisible: boolean
   chapterDialogVisible: boolean
   chapterText: string
@@ -88,6 +99,13 @@ const props = defineProps<{
   handleOutputDialogConfirm: (payload: OutputDialogPayload) => void
   handleOutputDialogCancel: () => void
   handleOutputCancelRunning: () => void
+  vocalOnlyLabel?: string
+  canCheckTransition: boolean
+  reviewMarked: boolean
+  reviewAvailable: boolean
+  swapStems: MixtapeWaveformStemId[]
+  applyStemSwap: (stem: MixtapeWaveformStemId) => void
+  sourceMenu: ReturnType<typeof useMixtapeStudioSourceMenu>
   trackContextMenuVisible: boolean
   trackContextMenuStyle: Record<string, string>
   handleTrackMenuAdjustGrid: () => void
@@ -172,7 +190,7 @@ const autoGainColumnMenuVisibleModel = computed({
   </div>
   <MixtapeOutputProgressDialog
     v-if="outputRunning"
-    :title="t('mixtape.outputDialogTitle')"
+    :title="t(sampleOutputName ? 'mixtape.sampleExport' : 'mixtape.outputDialogTitle')"
     :stage-text="outputProgressText"
     :percent="outputProgressPercent"
     @cancel="handleOutputCancelRunning"
@@ -282,9 +300,13 @@ const autoGainColumnMenuVisibleModel = computed({
   />
   <MixtapeOutputDialog
     v-if="outputDialogVisible"
+    :playlist-id="mixtapePlaylistId"
     :output-path="outputPath"
-    :output-format="outputFormat"
-    :output-filename="outputFilename"
+    :sample="!!sampleOutputName"
+    :selection="selectionOutput"
+    :sample-source-kind="sampleSourceKind"
+    :output-format="sampleOutputName ? 'wav' : outputFormat"
+    :output-filename="sampleOutputName || outputFilename"
     @confirm="handleOutputDialogConfirm"
     @cancel="handleOutputDialogCancel"
   />
@@ -295,6 +317,73 @@ const autoGainColumnMenuVisibleModel = computed({
     :style="trackContextMenuStyle"
     @contextmenu.stop.prevent
   >
+    <button
+      v-if="canCheckTransition"
+      type="button"
+      class="mixtape-track-menu__item mixtape-track-menu__edit"
+      @click="emit('edit-transition')"
+    >
+      <ContextMenuIcon action="mixtape.studio.editTransition" />
+      {{ t('mixtape.studio.editTransition') }}
+    </button>
+    <button
+      v-if="canCheckTransition"
+      type="button"
+      class="mixtape-track-menu__item"
+      @click="emit('audition-transition')"
+    >
+      <ContextMenuIcon action="mixtape.audition.menu" />
+      {{ t('mixtape.audition.menu') }}
+    </button>
+    <button
+      v-if="canCheckTransition"
+      type="button"
+      class="mixtape-track-menu__item review-menu-action"
+      :disabled="!reviewAvailable"
+      @click="emit('review-transition')"
+    >
+      <ContextMenuIcon action="mixtape.review.mark" />
+      {{ t(reviewMarked ? 'mixtape.review.clear' : 'mixtape.review.mark') }}
+    </button>
+    <button
+      v-if="canCheckTransition"
+      type="button"
+      class="mixtape-track-menu__item"
+      @click="emit('check-transition')"
+    >
+      <ContextMenuIcon action="mixtape.levelCheck.menu" />
+      {{ t('mixtape.levelCheck.menu') }}
+    </button>
+    <button
+      v-if="vocalOnlyLabel"
+      type="button"
+      class="mixtape-track-menu__item"
+      @click="emit('toggle-vocal-only')"
+    >
+      <ContextMenuIcon action="mixtape.keepVocalsHere" />
+      {{ vocalOnlyLabel }}
+    </button>
+    <button
+      v-for="stem in swapStems"
+      :key="stem"
+      class="mixtape-track-menu__item"
+      type="button"
+      @click="applyStemSwap(stem)"
+    >
+      <ContextMenuIcon action="mixtape.swapStemHere" />
+      {{ t('mixtape.swapStemHere', { stem: t(STEM_PARAM_LABEL_KEY[stem]) }) }}
+    </button>
+    <hr v-if="canCheckTransition" class="mixtape-track-menu__divider" />
+    <button
+      v-if="sourceMenu.visible.value"
+      class="mixtape-track-menu__item"
+      type="button"
+      :disabled="sourceMenu.busy.value"
+      @click="sourceMenu.run"
+    >
+      <ContextMenuIcon :action="sourceMenu.action.value" />
+      {{ t(sourceMenu.action.value) }}
+    </button>
     <button class="mixtape-track-menu__item" type="button" @click="handleTrackMenuAdjustGrid">
       <ContextMenuIcon action="mixtape.adjustGridMenu" />
       {{ t('mixtape.adjustGridMenu') }}

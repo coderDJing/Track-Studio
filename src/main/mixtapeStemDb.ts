@@ -1,3 +1,7 @@
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
+import { isMashupTrackAsset, mashupStemPaths, mashupStemRoles } from './services/mashupAssetPaths'
+import { normalizeMixtapeStemProfile } from '../shared/mixtapeStemProfiles'
 import { getLibraryDb } from './libraryDb'
 import { isSqliteRow } from './libraryDb'
 import { log } from './log'
@@ -493,12 +497,12 @@ export function resetMixtapeStemSessionState(): {
       db.prepare(`DELETE FROM ${STEM_WAVEFORM_CACHE_TABLE}`).run()
       const rows = db
         .prepare(
-          `SELECT i.id, i.info_json
+          `SELECT i.id, i.file_path, i.info_json, p.stem_profile
            FROM ${ITEM_TABLE} i
            INNER JOIN mixtape_projects p ON p.playlist_uuid = i.playlist_uuid
            WHERE p.mix_mode = 'stem'`
         )
-        .all() as Array<{ id?: string | null; info_json?: string | null }>
+        .all() as Array<{ id: string; info_json: string; file_path: string; stem_profile: string }>
       const updateStmt = db.prepare(`UPDATE ${ITEM_TABLE} SET info_json = ? WHERE id = ?`)
       const now = Date.now()
       let itemsReset = 0
@@ -506,6 +510,25 @@ export function resetMixtapeStemSessionState(): {
         const itemId = normalizeText(row?.id, 80)
         if (!itemId) continue
         const info = parseInfoJson(row?.info_json)
+        if (isMashupTrackAsset(row.file_path)) {
+          const profile = normalizeMixtapeStemProfile(row.stem_profile)
+          const directory = row.file_path + '.stems-' + profile
+          // These files are saved with the edited track, outside the session cache being cleared.
+          const present = mashupStemRoles.every((role) => {
+            const file = statSync(join(directory, role + '.wav'), { throwIfNoEntry: false })
+            return file?.isFile() && file.size > 44
+          })
+          if (present) {
+            const saved = { ...mashupStemPaths(directory, profile), stemStatus: 'ready' }
+            if (Object.entries(saved).some(([key, value]) => info[key] !== value)) {
+              Object.assign(info, saved)
+              delete info.stemError
+              info.stemUpdatedAt = now
+              updateStmt.run(JSON.stringify(info), itemId)
+            }
+            continue
+          }
+        }
         info.stemStatus = 'idle'
         delete info.stemError
         delete info.stemReadyAt

@@ -1,4 +1,12 @@
-import type { MixtapeEnvelopeParamId, MixtapeGainPoint } from '@renderer/composables/mixtape/types'
+import {
+  interpolateMixtapeEnvelopeGain,
+  normalizeMixtapeEnvelopeBend
+} from '@shared/mixtapeEnvelopeBend'
+import type {
+  MixtapeEnvelopeParamId,
+  MixtapeGainPoint,
+  MixtapeWaveformStemId
+} from '@renderer/composables/mixtape/types'
 
 const MIN_VALID_GAIN = 0.0001
 const MAX_GAIN_DEFAULT = 16
@@ -7,17 +15,25 @@ const ENVELOPE_MAX_POINTS_PER_SEC = 2
 type GainPointLike = {
   sec?: unknown
   gain?: unknown
+  bend?: unknown
 }
 
 export const MIXTAPE_GAIN_KNOB_MIN_DB = -26
 export const MIXTAPE_GAIN_KNOB_MAX_DB = 12
 const MIXTAPE_VOLUME_ENVELOPE_MAX_GAIN = 1
-export const MIXTAPE_STEM_SEGMENT_PARAMS: MixtapeEnvelopeParamId[] = [
+export const MIXTAPE_STEM_SEGMENT_PARAMS: MixtapeWaveformStemId[] = [
   'vocal',
   'inst',
   'bass',
   'drums'
 ]
+export const STEM_PARAM_LABEL_KEY: Record<MixtapeWaveformStemId, string> = {
+  vocal: 'mixtape.mixParamVocal',
+  inst: 'mixtape.mixParamInst',
+  bass: 'mixtape.mixParamBass',
+  drums: 'mixtape.mixParamDrums'
+}
+
 export const MIXTAPE_ENVELOPE_PARAMS_TRADITIONAL: MixtapeEnvelopeParamId[] = [
   'gain',
   'high',
@@ -166,7 +182,8 @@ export const normalizeMixEnvelopePoints = (
           if (!Number.isFinite(gain) || gain <= 0) return null
           return {
             sec: Number(sec.toFixed(4)),
-            gain: clampNumber(Number(gain.toFixed(6)), config.minGain, config.maxGain)
+            gain: clampNumber(Number(gain.toFixed(6)), config.minGain, config.maxGain),
+            ...normalizeMixtapeEnvelopeBend(point?.bend)
           }
         })
         .filter(Boolean)
@@ -244,7 +261,7 @@ const sampleEnvelopeAtSec = (
   const prev = points[Math.max(0, left - 1)] || points[0]
   const span = Math.max(0.0001, next.sec - prev.sec)
   const ratio = clampNumber((safeSec - prev.sec) / span, 0, 1)
-  return prev.gain + (next.gain - prev.gain) * ratio
+  return interpolateMixtapeEnvelopeGain(prev, next, ratio)
 }
 
 export const sampleMixEnvelopeAtSec = (
@@ -323,22 +340,37 @@ export const buildGainEnvelopePolylineByControlPoints = (params: {
     segments.push(`${x},${y}`)
   }
   append(normalized[0])
-  // Playback interpolates linear gain. Sample that same curve before converting to dB pixels,
-  // so inserting a point does not change the displayed shape of an existing envelope.
-  const subdivide = (left: MixtapeGainPoint, right: MixtapeGainPoint, depth: number) => {
-    const middle = { sec: (left.sec + right.sec) / 2, gain: (left.gain + right.gain) / 2 }
-    const expected =
-      (mapGainToEnvelopeYPercent(left.gain, minDb, maxDb) +
-        mapGainToEnvelopeYPercent(right.gain, minDb, maxDb)) /
-      2
-    const actual = mapGainToEnvelopeYPercent(middle.gain, minDb, maxDb)
-    if (right.sec > left.sec && Math.abs(actual - expected) > 0.25 && depth < 7) {
-      subdivide(left, middle, depth + 1)
-      subdivide(middle, right, depth + 1)
-    } else append(right)
+  const appendSegment = (start: MixtapeGainPoint, end: MixtapeGainPoint) => {
+    if (end.sec <= start.sec || start.gain === end.gain) {
+      append(end)
+      return
+    }
+    const sample = (ratio: number) => ({
+      sec: start.sec + (end.sec - start.sec) * ratio,
+      gain: interpolateMixtapeEnvelopeGain(start, end, ratio)
+    })
+    const y = (point: MixtapeGainPoint) => mapGainToEnvelopeYPercent(point.gain, minDb, maxDb)
+    const subdivide = (
+      left: number,
+      right: number,
+      startY: number,
+      endY: number,
+      depth: number
+    ) => {
+      const middle = (left + right) / 2
+      const actual = y(sample(middle))
+      if (
+        depth < 8 &&
+        ((start.bend && depth < 2) || Math.abs(actual - (startY + endY) / 2) > 0.25)
+      ) {
+        subdivide(left, middle, startY, actual, depth + 1)
+        subdivide(middle, right, actual, endY, depth + 1)
+      } else append(right === 1 ? end : sample(right))
+    }
+    subdivide(0, 1, y(start), y(end), 0)
   }
   for (let index = 1; index < normalized.length; index++)
-    subdivide(normalized[index - 1], normalized[index], 0)
+    appendSegment(normalized[index - 1], normalized[index])
   if (segments.length === 1) {
     segments.push(segments[0])
   }

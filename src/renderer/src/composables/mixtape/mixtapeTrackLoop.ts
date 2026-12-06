@@ -334,9 +334,9 @@ export const expandVisibleGridLinesByTrackLoop = (
         continue
       }
       expanded.push({
+        ...line,
         sec: roundSec(section.displayStartSec + (lineSec - section.baseStartSec)),
-        sourceSec: Number(line.sourceSec) || 0,
-        level: line.level
+        sourceSec: Number(line.sourceSec) || 0
       })
     }
   }

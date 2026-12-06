@@ -8,7 +8,7 @@
     "deleteHistoryTarget": "Delete “{name}” from the USB drive?",
     "deleteHistoryScope": "This removes {count} plays. Audio files on the USB drive and imported SET playlists are kept.",
     "unnamedHistory": "Untitled Performance",
-    "historyImportBusy": "Working…",
+    "historyImportBusy": "Working",
     "historyImportPreparing": "Reading Performance History",
     "historyChanged": "The performance history on the USB drive has changed. It now has {count} plays.",
     "historyMissingSummary": "Audio is unavailable for {missing} plays. You can import the other {count}.",

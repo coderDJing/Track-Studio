@@ -846,15 +846,31 @@ export function insertLibraryNode(
     dirName: string
     nodeType: LibraryNodeType
     order?: number | null
+    initializeMixtapeStudio?: boolean
   },
   dbRoot?: string
 ): boolean {
   const db = getDb(dbRoot)
   if (!db) return false
   try {
-    db.prepare(
-      'INSERT OR IGNORE INTO library_nodes (uuid, parent_uuid, dir_name, node_type, sort_order) VALUES (?, ?, ?, ?, ?)'
-    ).run(node.uuid, node.parentUuid, node.dirName, node.nodeType, normalizeOrder(node.order))
+    const insertNode = () =>
+      db
+        .prepare(
+          'INSERT OR IGNORE INTO library_nodes (uuid, parent_uuid, dir_name, node_type, sort_order) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run(node.uuid, node.parentUuid, node.dirName, node.nodeType, normalizeOrder(node.order))
+    if (node.initializeMixtapeStudio && node.nodeType === 'mixtapeList') {
+      db.transaction(() => {
+        if (!insertNode().changes) return
+        const now = Date.now()
+        db.prepare(
+          `INSERT INTO mixtape_projects (playlist_uuid, mix_mode, created_at_ms, updated_at_ms, info_json)
+           VALUES (?, 'eq', ?, ?, ?)`
+        ).run(node.uuid, now, now, JSON.stringify({ editor: 'studio' }))
+      })()
+    } else {
+      insertNode()
+    }
     invalidateLibraryNodeCache()
     return true
   } catch (error) {

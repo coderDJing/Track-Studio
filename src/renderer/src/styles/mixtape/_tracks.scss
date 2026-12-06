@@ -90,7 +90,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  --mixtape-lane-gap: 8px;
+  gap: var(--mixtape-lane-gap);
   padding: 10px 0;
   min-height: 100%;
   z-index: 4;
@@ -106,23 +107,19 @@
   padding: 0;
   border-top: 1px solid var(--mixtape-panel-border-soft);
   border-bottom: 1px solid var(--mixtape-panel-border-soft);
-  background: var(--mixtape-panel-gradient-soft);
+  background: var(--bg);
   pointer-events: none;
   z-index: 4;
 }
 
 .timeline-master-bpm-divider__inner {
   position: relative;
-  left: calc(var(--timeline-scroll-left) + 10px);
+  left: calc(var(--timeline-scroll-left) + var(--workspace-inset));
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 0 8px;
   min-height: 18px;
-  border-radius: 999px;
-  background: var(--mixtape-control-chip-bg);
-  backdrop-filter: blur(6px);
 }
 
 .timeline-master-bpm-divider__title {
@@ -159,7 +156,7 @@
   right: 0;
 }
 
-:global(.timeline-scroll .os-scrollbar-horizontal) {
+:global(.mixtape-studio .timeline-scroll .os-scrollbar-horizontal) {
   display: none;
 }
 
@@ -177,7 +174,7 @@
 .lane-body {
   width: 100%;
   height: 100%;
-  border: 1px dashed var(--border);
+  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--waveform-bg));
   border-radius: 0;
   background: transparent;
   overflow: visible;
@@ -230,7 +227,7 @@
   opacity: 0.68;
 }
 
-.lane-track:hover {
+:where(.lane-body:not(.has-overlap-preview)) > .lane-track:hover {
   border-color: rgba(170, 170, 170, 0.95);
 }
 
@@ -257,42 +254,6 @@
   }
 }
 
-.mixtape-transport-toast {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: var(--z-dialog-raised);
-  width: min(360px, calc(100vw - 32px));
-  box-sizing: border-box;
-  padding: 11px 13px;
-  border: 1px solid var(--mixtape-mask-card-error-border);
-  border-radius: 8px;
-  background: var(--mixtape-mask-card-error-bg);
-  color: var(--text);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(10px);
-  pointer-events: none;
-}
-
-.mixtape-transport-toast__message {
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.mixtape-transport-toast-enter-active,
-.mixtape-transport-toast-leave-active {
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-}
-
-.mixtape-transport-toast-enter-from,
-.mixtape-transport-toast-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
 .lane-track__mute-segments {
   position: absolute;
   left: calc(-1 * var(--lane-track-border-width));
@@ -303,6 +264,19 @@
   height: calc(100% - 8px);
   z-index: 1;
   pointer-events: none;
+}
+
+.lane-overlap-preview {
+  position: absolute;
+  inset-block: -1px;
+  z-index: 6;
+  box-sizing: border-box;
+  pointer-events: none;
+  background: var(--mixtape-overlap-fill);
+  box-shadow:
+    inset 0 3px var(--mixtape-overlap-edge),
+    inset 2px 0 var(--mixtape-overlap-edge),
+    inset -2px 0 var(--mixtape-overlap-edge);
 }
 
 .lane-track__stem-mute-row {
@@ -330,6 +304,23 @@
     ),
     rgba(210, 58, 58, 0.1);
   box-shadow: inset 0 0 0 1px rgba(210, 58, 58, 0.3);
+}
+
+[data-handoff-stem] {
+  --handoff-ink: color-mix(in srgb, var(--mix-tab-accent) 50%, var(--text));
+  --handoff-surface: color-mix(in srgb, var(--mix-tab-accent) 12%, var(--bg-elev));
+  --handoff-mute-mask:
+    repeating-linear-gradient(
+      -45deg,
+      transparent 0 4px,
+      color-mix(in srgb, var(--handoff-ink) 11%, transparent) 4px 5px
+    ),
+    color-mix(in srgb, var(--waveform-bg) 73%, transparent);
+}
+
+.lane-track__stem-mute-row.is-active .lane-track__mute-segment {
+  background: var(--handoff-mute-mask);
+  box-shadow: none;
 }
 
 .lane-track__envelope-points {
@@ -706,6 +697,10 @@
   position: fixed;
   z-index: var(--z-context-menu);
   min-width: 140px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg-elev);
@@ -729,7 +724,7 @@
   gap: 6px;
 }
 
-.mixtape-track-menu__item:hover {
+.mixtape-track-menu__item:hover:not(:disabled) {
   background: var(--hover);
 }
 
@@ -747,23 +742,4 @@
   width: 14px;
   text-align: center;
   color: var(--accent);
-}
-
-.timeline-empty {
-  min-height: 100%;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  color: var(--text-weak);
-  font-size: 12px;
-  padding: 32px 0;
-}
-
-.timeline-empty-hint {
-  margin-top: 6px;
-  opacity: 0.75;
-  font-size: 12px;
 }

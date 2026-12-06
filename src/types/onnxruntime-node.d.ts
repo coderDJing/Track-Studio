@@ -20,6 +20,7 @@ declare module 'onnxruntime-node' {
 
   export namespace InferenceSession {
     type SessionOptions = {
+      intraOpNumThreads?: number
       executionProviders?: readonly string[]
       graphOptimizationLevel?: 'disabled' | 'basic' | 'extended' | 'all'
     }

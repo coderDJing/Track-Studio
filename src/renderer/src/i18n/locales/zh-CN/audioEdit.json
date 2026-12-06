@@ -87,7 +87,7 @@
     "formatChangeForced": "输出格式与原文件不同，只能生成新版本。",
     "confirmOverwrite": "覆盖原曲",
     "confirmNewVersion": "生成新版本",
-    "saving": "正在保存…",
+    "saving": "正在保存",
     "saveFailed": "保存失败，原文件未改动。"
   }
 }

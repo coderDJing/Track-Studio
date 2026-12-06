@@ -6,11 +6,16 @@ import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../libraryDb'
 import store from '../store'
 import { appendMixtapeItems, listMixtapeItems } from '../mixtapeDb'
 import {
+  accessMixtapeSampleClips,
   getMixtapeProjectBpmEnvelope,
   upsertMixtapeProjectBpmEnvelope
 } from '../mixtapeProjectTempoDb'
+import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
+import type { MashupTrackEdit } from '../../shared/mixtapeMashupTrack'
+import { setMixtapePositionLock } from '../mixtapePositionLockDb'
 import { applyMixtapeArrangement, saveMixtapeTempoEdit } from './mixtapeArrangement'
 import type { MixtapeArrangementRequest } from '../../shared/mixtapeArrangement'
+import { studioInitialEnvelopeKey } from '../../shared/mixtapeStudioInitialAutomation'
 
 vi.mock('./libraryMerge/runtime', () => ({ assertLibraryMergeMutationAllowed: vi.fn() }))
 const previousRoot = store.databaseDir
@@ -138,6 +143,137 @@ describe('atomic Mixtape arrangement persistence', () => {
     expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(tempo)
   })
 
+  it('persists source bounds and the initial start with the BPM curve on a new Studio track', () => {
+    const db = getLibraryDb()!
+    db.prepare(
+      "UPDATE mixtape_projects SET info_json = json_set(info_json, '$.editor', 'studio') WHERE playlist_uuid = ?"
+    ).run('mix')
+    db.prepare(
+      "UPDATE mixtape_items SET info_json = json_remove(info_json, '$.startSec') WHERE id = ?"
+    ).run(request.entries[1].itemId)
+    const window = { startSec: 4, endSec: 20 }
+    const placement = {
+      ...request,
+      entries: [{ ...request.entries[1], expectedStartSec: null, studioSourceWindow: window }]
+    }
+    expect(saveMixtapeTempoEdit(placement).updated).toBe(1)
+    const rows = listMixtapeItems('mix')
+    const stored = JSON.parse(rows[1].infoJson || '{}')
+    expect(stored.studioSourceWindow).toEqual(window)
+    expect(stored.startSec).toBe(80)
+    expect(stored.hotCues).toEqual([{ slot: 0, sec: 10 }])
+    expect(() => saveMixtapeTempoEdit(placement)).toThrow('CHANGED')
+    expect(listMixtapeItems('mix')).toEqual(rows)
+  })
+
+  it('commits initial envelopes with placement and rolls back on an edited outgoing envelope', () => {
+    const db = getLibraryDb()!
+    const [outgoing, incoming] = request.entries
+    db.prepare(
+      "UPDATE mixtape_projects SET info_json = json_set(info_json, '$.editor', 'studio') WHERE playlist_uuid = ?"
+    ).run('mix')
+    const write = db.prepare('UPDATE mixtape_items SET info_json=? WHERE id=?')
+    write.run(JSON.stringify({ startSec: 0, studioSourceWindow: { startSec: 0 } }), outgoing.itemId)
+    write.run('{}', incoming.itemId)
+    const result = [
+      { sec: 0, gain: 1 },
+      { sec: 100, gain: 0.0001 }
+    ]
+    const placement: MixtapeArrangementRequest = {
+      ...request,
+      entries: [
+        { ...incoming, expectedStartSec: null, studioSourceWindow: { startSec: 0 } },
+        {
+          ...outgoing,
+          expectedStartSec: 0,
+          initialAutomation: { volumeEnvelope: { before: [], after: result } }
+        }
+      ]
+    }
+    write.run(
+      JSON.stringify({ startSec: 0, volumeEnvelope: [{ sec: 0, gain: 0.7 }] }),
+      outgoing.itemId
+    )
+    const edited = listMixtapeItems('mix')
+    const beforeTempo = getMixtapeProjectBpmEnvelope('mix')
+    expect(() => saveMixtapeTempoEdit(placement)).toThrow('CHANGED')
+    expect(listMixtapeItems('mix')).toEqual(edited)
+    expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(beforeTempo)
+
+    write.run(JSON.stringify({ startSec: 0, studioSourceWindow: { startSec: 0 } }), outgoing.itemId)
+    expect(saveMixtapeTempoEdit(placement).updated).toBe(2)
+    const [storedOutgoing, storedIncoming] = listMixtapeItems('mix').map((row) =>
+      JSON.parse(row.infoJson!)
+    )
+    expect(storedOutgoing.volumeEnvelope).toEqual(result)
+    expect(storedOutgoing.studioInitialEnvelopeKeys.volumeEnvelope).toBe(
+      studioInitialEnvelopeKey(result)
+    )
+    expect(storedIncoming.startSec).toBe(incoming.startSec)
+  })
+
+  it('inserts a native match and refuses to discard a subsequently edited row on undo', () => {
+    const rows = listMixtapeItems('mix')
+    const [source, next] = rows
+    const roster = rows.map((row) => ({ id: row.id, order: row.mixOrder }))
+    const grid = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 125,
+      firstBeatMs: 0,
+      downbeatBeatOffset: 0,
+      source: 'manual'
+    })!
+    const edit: MashupTrackEdit = {
+      insert: true,
+      id: 'b',
+      afterId: source.id,
+      roster,
+      media: {
+        filePath: next.filePath,
+        sourcePath: next.filePath,
+        durationSec: 80,
+        gridBpm: 125,
+        beatGridMap: grid
+      },
+      title: 'B',
+      artist: 'DJ',
+      key: '12B',
+      pitch: 1,
+      startSec: 14,
+      lane: 1
+    }
+    const layout = rows.map((r, i) => ({ id: r.id, startSec: i * 120, locks: [] }))
+    const forward = {
+      playlistId: 'mix',
+      before: [],
+      after: [],
+      mashupTrack: edit,
+      transition: { layout, automation: [] },
+      mixOut: { id: source.id, before: null, after: 30 }
+    }
+    accessMixtapeSampleClips(forward)
+    expect(listMixtapeItems('mix').map((r) => r.id)).toEqual([source.id, edit.id, next.id])
+    const reverse = {
+      ...forward,
+      mashupTrack: { ...edit, insert: false },
+      mixOut: { id: source.id, before: 30, after: null },
+      transition: { layout: [...layout, { id: edit.id, startSec: 14, locks: [] }], automation: [] }
+    }
+    accessMixtapeSampleClips(reverse)
+    expect(listMixtapeItems('mix').map((r) => [r.id, r.mixOrder])).toEqual(
+      rows.map((r) => [r.id, r.mixOrder])
+    )
+    accessMixtapeSampleClips(forward)
+    const db = getLibraryDb()!
+    const inserted = listMixtapeItems('mix').find((r) => r.id === edit.id)!
+    db.prepare('UPDATE mixtape_items SET info_json=? WHERE id=?').run(
+      JSON.stringify({ ...JSON.parse(inserted.infoJson!), pitchSemitones: 2 }),
+      edit.id
+    )
+    const beforeUndo = listMixtapeItems('mix')
+    expect(() => accessMixtapeSampleClips(reverse)).toThrow('MIXTAPE_ORDER_CHANGED')
+    expect(listMixtapeItems('mix')).toEqual(beforeUndo)
+  })
+
   it('rolls back every update if a track write fails', async () => {
     const before = listMixtapeItems('mix')
     const tempo = getMixtapeProjectBpmEnvelope('mix')
@@ -156,6 +292,28 @@ describe('atomic Mixtape arrangement persistence', () => {
     await expect(
       applyMixtapeArrangement({ ...request, entries: [request.entries[0]] })
     ).rejects.toThrow()
+  })
+
+  it('rejects stale layouts and refuses to move or retime a locked transition atomically', async () => {
+    const [a, b] = request.entries
+    setMixtapePositionLock({
+      playlistId: 'mix',
+      firstId: a.itemId,
+      secondId: b.itemId,
+      locked: true
+    })
+    const old = listMixtapeItems('mix'),
+      tempo = getMixtapeProjectBpmEnvelope('mix')
+    for (const change of [
+      request,
+      { ...request, ...tempo },
+      { ...request, entries: [a, { ...b, startSec: 120 }] },
+      { ...request, expectedLayout: 'stale' }
+    ]) {
+      await expect(applyMixtapeArrangement(change)).rejects.toThrow('CHANGED')
+      expect(listMixtapeItems('mix')).toEqual(old)
+      expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(tempo)
+    }
   })
 
   it('rejects duplicate IDs and nonfinite or negative positions', async () => {

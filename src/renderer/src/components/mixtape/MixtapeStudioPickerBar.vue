@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import libraryUtils from '@renderer/utils/libraryUtils'
+import { focusSongFromGlobalSearch } from '@renderer/utils/focusSongFromGlobalSearch'
+import { icloudOpen } from '@renderer/utils/icloudLibrary'
+import type { StudioSourceLocation } from '@shared/mixtapeStudioSource'
+import type {
+  StudioExportImportRequest,
+  StudioExportImportResult,
+  StudioExportPicker
+} from '@shared/mixtapeStudioExport'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+
+const { t } = useI18n()
+const runtime = useRuntimeStore()
+const request = ref<StudioExportPicker>()
+const busy = ref(false)
+const error = ref('')
+const sourcePlaylistId = computed(() => runtime.songsArea.songListUUID)
+const source = computed(() => libraryUtils.getLibraryTreeByUUID(sourcePlaylistId.value))
+const destination = computed(() => {
+  const libraryName = runtime.libraryAreaSelected
+  if (icloudOpen.value || (libraryName !== 'FilterLibrary' && libraryName !== 'CuratedLibrary'))
+    return null
+  if (source.value?.type !== 'songList') return null
+  const songListUUID = sourcePlaylistId.value
+  const songListPath = libraryUtils.findDirPathByUuid(songListUUID)
+  return songListPath
+    ? { songListUUID, songListPath, libraryName, name: source.value.dirName }
+    : null
+})
+function handleExportPick(_event: unknown, value: StudioExportPicker) {
+  icloudOpen.value = false
+  request.value = value
+  error.value = ''
+}
+async function cancel() {
+  const pending = request.value
+  if (!pending || busy.value) return
+  request.value = undefined
+  await editExportImport({ action: 'cancel', token: pending.token }).catch(() => undefined)
+}
+const editExportImport = (args: StudioExportImportRequest): Promise<StudioExportImportResult> =>
+  window.electron.ipcRenderer.invoke('mixtape:studio-import-export', args)
+
+async function importExport() {
+  const pending = request.value
+  const target = destination.value
+  if (!pending || !target || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const { songListUUID, songListPath, libraryName } = target
+    const result = await editExportImport({
+      action: 'copy',
+      token: pending.token,
+      songListUUID,
+      songListPath
+    })
+    if (request.value !== pending) return
+    if (result.status === 'imported') {
+      request.value = undefined
+      if (runtime.songsArea.songListUUID === songListUUID) {
+        await focusSongFromGlobalSearch(
+          runtime,
+          runtime.songsAreaPanels.activePane,
+          {
+            libraryName,
+            songListUUID,
+            filePath: result.filePath
+          },
+          false
+        )
+      }
+    } else {
+      const messages = {
+        cancelled: 'exportImportUnavailable',
+        unavailable: 'exportImportUnavailable',
+        changed: 'exportFileChanged',
+        'invalid-playlist': 'exportChoosePlaylist',
+        failed: 'exportImportFailed'
+      }
+      error.value = t(`mixtape.studio.${messages[result.status]}`)
+    }
+  } catch (failure) {
+    console.error('[mixtape] import export failed', failure)
+    if (request.value === pending) error.value = t('mixtape.studio.exportImportFailed')
+  } finally {
+    busy.value = false
+  }
+}
+function handleFocusSource(_event: unknown, location: StudioSourceLocation) {
+  icloudOpen.value = false
+  void focusSongFromGlobalSearch(runtime, runtime.songsAreaPanels.activePane, location, false)
+}
+onMounted(() => {
+  window.electron.ipcRenderer.on('mixtape:studio-focus-source', handleFocusSource)
+  window.electron.ipcRenderer.on('mixtape:studio-pick-export-playlist', handleExportPick)
+})
+onUnmounted(() => {
+  window.electron.ipcRenderer.removeListener('mixtape:studio-focus-source', handleFocusSource)
+  window.electron.ipcRenderer.removeListener(
+    'mixtape:studio-pick-export-playlist',
+    handleExportPick
+  )
+})
+</script>
+
+<template>
+  <div v-if="request" class="studio-picker-bar studio-export-picker">
+    <BubbleBoxTrigger tag="strong" class="studio-picker-title" :title="request.fileName">
+      {{ t('mixtape.studio.importExportName', { name: request.fileName }) }}
+    </BubbleBoxTrigger>
+    <span role="status">{{
+      error || destination?.name || t('mixtape.studio.exportChoosePlaylist')
+    }}</span>
+    <button type="button" :disabled="busy" @click="cancel">{{ t('common.cancel') }}</button>
+    <button type="button" :disabled="busy || !destination" @click="importExport">
+      {{ t(busy ? 'common.loading' : 'mixtape.studio.exportAddToPlaylist') }}
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.studio-picker-bar {
+  flex: none;
+  min-height: 38px;
+  padding: 4px 12px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text);
+  background: var(--bg-elev);
+  border-block-end: 1px solid var(--border);
+  font-size: 12px;
+}
+.studio-picker-bar span {
+  flex: 1;
+  color: var(--text-secondary);
+}
+.studio-picker-title {
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-export-picker span[role='status'] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-picker-bar button {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--bg);
+  cursor: pointer;
+}
+.studio-picker-bar button:last-child {
+  border-color: var(--accent);
+}
+.studio-picker-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+</style>

@@ -1,5 +1,7 @@
-import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { resolveTrackEchoTiming } from './timelineBeatNavigation'
+import { echoTailEnd } from '@shared/mixtapeEchoOut'
 import { computed } from 'vue'
+import { createTimelineWaveformSources, type WaveformLibrary } from './timelineWaveformSources'
 import {
   BASE_PX_PER_SEC,
   FALLBACK_TRACK_WIDTH,
@@ -52,14 +54,6 @@ import type {
   WaveformTile
 } from '@renderer/composables/mixtape/types'
 
-type TrackWaveformSource = {
-  filePath: string
-  listRoot: string
-  laneIndex: number
-  laneCount: number
-  stemId: MixtapeWaveformStemId
-}
-
 type ValueRef<T> = {
   value: T
 }
@@ -78,6 +72,7 @@ type TimelineGridLineStyle = {
 }
 
 type TimelineHelpersContext = {
+  sampleEnd?: () => number
   zoom: ValueRef<number>
   renderZoom: ValueRef<number>
   tracks: ValueRef<MixtapeTrack[]>
@@ -85,10 +80,7 @@ type TimelineHelpersContext = {
   mixtapeMixMode: ValueRef<MixtapeMixMode>
   mixtapeStemMode?: ValueRef<unknown>
   t: (key: string) => string
-  libraryUtils: {
-    getLibraryTreeByUUID: (uuid: string) => { type: string } | null
-    findDirPathByUuid: (uuid: string) => string
-  }
+  libraryUtils: WaveformLibrary
   waveformDataMap: Map<string, StemWaveformData | UnifiedDisplayWaveformDetailData | null>
   rawWaveformDataMap: Map<string, RawWaveformData | null>
   waveformInflight: Set<string>
@@ -226,18 +218,8 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
   const laneIndices = computed(() =>
     Array.from({ length: resolvedLaneCount.value }, (_, index) => index)
   )
-  const STEM_IDS_4STEMS: MixtapeWaveformStemId[] = ['vocal', 'inst', 'bass', 'drums']
   const isStemMixMode = (): boolean =>
     (mixtapeMixMode?.value as MixtapeMixMode | undefined) !== 'eq'
-
-  const resolveWaveformStemIds = (): MixtapeWaveformStemId[] => STEM_IDS_4STEMS
-
-  const resolveTrackStemFilePath = (track: MixtapeTrack, stemId: MixtapeWaveformStemId): string => {
-    if (stemId === 'vocal') return String(track.stemVocalPath || '').trim()
-    if (stemId === 'inst') return String(track.stemInstPath || '').trim()
-    if (stemId === 'bass') return String(track.stemBassPath || '').trim()
-    return String(track.stemDrumsPath || '').trim()
-  }
 
   const resolveWaveformSubLaneMetrics = (
     laneHeightValue: number,
@@ -379,17 +361,18 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
         return rawData.duration
       }
     }
-    return parseDurationToSeconds(track.duration)
+    return track.durationSec ?? parseDurationToSeconds(track.duration)
   }
 
   const resolveTrackDurationSeconds = (track: MixtapeTrack) => {
     void waveformVersion?.value
     const sourceDuration = resolveTrackSourceDurationSeconds(track)
     if (!Number.isFinite(sourceDuration) || sourceDuration <= 0) return 0
-    return buildTrackRuntimeTempoSnapshot({
+    const full = buildTrackRuntimeTempoSnapshot({
       track,
       sourceDurationSec: sourceDuration
     }).durationSec
+    return Math.min(full, track.mixOutSec ?? Infinity)
   }
 
   const resolveTrackRenderWidthPx = (track: MixtapeTrack, zoomValue?: number) => {
@@ -445,7 +428,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     }
   }
 
-  const buildSequentialLayoutForZoom = (zoomValue: number): TimelineLayoutSnapshot => {
+  const buildTrackLayoutForZoom = (zoomValue: number): TimelineLayoutSnapshot => {
     const resolvedZoom = resolveRenderZoomLevel(zoomValue)
     const cacheKey = Math.round(resolvedZoom * 1000)
     const cached = timelineLayoutCache.get(cacheKey)
@@ -524,6 +507,33 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     return snapshot
   }
 
+  const echoEnd = computed(() => {
+    if (!tracks.value.some((track) => track.echoOuts?.length)) return 0
+    void timelineLayoutVersion?.value
+    return buildTrackLayoutForZoom(normalizedRenderZoom.value).layout.reduce((end, item) => {
+      if (!item.track.echoOuts?.length) return end
+      const ranges = resolveTrackEchoTiming(
+        item.track,
+        item.startSec,
+        resolveTrackSourceDurationSeconds
+      )
+      const tail = Math.min(
+        item.track.mixOutSec ?? Infinity,
+        echoTailEnd(ranges, resolveTrackDurationSeconds(item.track))
+      )
+      return Math.max(end, item.startSec + tail)
+    }, 0)
+  })
+  const buildSequentialLayoutForZoom = (zoomValue: number): TimelineLayoutSnapshot => {
+    const base = buildTrackLayoutForZoom(zoomValue)
+    const extension = Math.max(ctx.sampleEnd?.() ?? 0, echoEnd.value)
+    if (!extension) return base
+    const px = resolveRenderPxPerSec(resolveRenderZoomLevel(zoomValue))
+    const width =
+      TIMELINE_SIDE_PADDING_PX * 2 + Math.round(extension * px) + TIMELINE_END_EXTENSION_PX
+    return width > base.totalWidth ? { ...base, totalWidth: width } : base
+  }
+
   const resolveTrackBlockStyle = (item: TimelineTrackLayout) => ({
     width: `${Math.max(0, Math.round(item.width))}px`,
     left: `${Math.round(item.startX)}px`,
@@ -544,7 +554,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     })
   }
 
-  const resolveOverviewTrackStyle = (item: TimelineTrackLayout) => {
+  const resolveOverviewTrackStyle = (item: Pick<TimelineTrackLayout, 'width' | 'startX'>) => {
     const totalWidth = Math.max(
       1,
       buildSequentialLayoutForZoom(normalizedRenderZoom.value).totalWidth
@@ -666,62 +676,8 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     context.restore()
   }
 
-  const resolveWaveformListRoot = (track: MixtapeTrack) => {
-    const originUuid = track.originPlaylistUuid
-    if (!originUuid) return ''
-    // SET / Mixtape 是逻辑歌单，音频可能在托管目录或其他来源目录。
-    // 不把逻辑路径作为缓存根传下去，让主进程按音频实际位置解析。
-    if (libraryUtils.getLibraryTreeByUUID(originUuid)?.type !== 'songList') return ''
-    return libraryUtils.findDirPathByUuid(originUuid) || ''
-  }
-
-  const resolveTrackWaveformSources = (track: MixtapeTrack): TrackWaveformSource[] => {
-    const listRoot = resolveWaveformListRoot(track)
-    const fallbackFilePath = String(track.filePath || '').trim()
-    if (!isStemMixMode()) {
-      if (!fallbackFilePath) return []
-      return [
-        {
-          filePath: fallbackFilePath,
-          listRoot,
-          laneIndex: 0,
-          laneCount: 1,
-          stemId: 'inst'
-        }
-      ]
-    }
-    const stemIds = resolveWaveformStemIds()
-    const stemSources: Array<{ stemId: MixtapeWaveformStemId; filePath: string }> = []
-    for (const stemId of stemIds) {
-      const filePath = resolveTrackStemFilePath(track, stemId)
-      if (!filePath) {
-        if (!fallbackFilePath) return []
-        return [
-          {
-            filePath: fallbackFilePath,
-            listRoot,
-            laneIndex: 0,
-            laneCount: 1,
-            stemId: 'inst'
-          }
-        ]
-      }
-      stemSources.push({ stemId, filePath })
-    }
-    const laneCount = stemSources.length
-    return stemSources.map((item, laneIndex) => ({
-      filePath: item.filePath,
-      listRoot,
-      laneIndex,
-      laneCount,
-      stemId: item.stemId
-    }))
-  }
-
-  const resolveTrackWaveformFilePaths = (track: MixtapeTrack) =>
-    Array.from(
-      new RendererFilePathSet(resolveTrackWaveformSources(track).map((item) => item.filePath))
-    )
+  const { resolveWaveformListRoot, resolveTrackWaveformSources, resolveTrackWaveformFilePaths } =
+    createTimelineWaveformSources(libraryUtils, isStemMixMode)
 
   const isWaveformReady = (track: MixtapeTrack) => {
     void waveformVersion?.value
@@ -775,7 +731,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
       maxEnd = Math.max(maxEnd, end)
       cursor = Math.max(cursor, end)
     }
-    return maxEnd
+    return Math.max(maxEnd, ctx.sampleEnd?.() ?? 0, echoEnd.value)
   }
 
   const buildMinMaxDataFromStemWaveform = (waveformData: StemWaveformData): MinMaxSample[] => {
@@ -1043,6 +999,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     clearTimelineLayoutCache,
     resolveFirstVisibleLayoutIndex,
     forEachVisibleLayoutItem,
+    buildTrackLayoutForZoom,
     buildSequentialLayoutForZoom,
     resolveTrackBlockStyle,
     resolveGainEnvelopePolyline,

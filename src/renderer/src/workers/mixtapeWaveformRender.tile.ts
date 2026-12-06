@@ -458,7 +458,10 @@ export const createTileRenderer = (options: CreateTileRendererOptions) => {
     const rawDurationSeconds =
       rawData && Number.isFinite(rawData.duration) && rawData.duration > 0 ? rawData.duration : 0
     const waveformDurationSeconds = rawDurationSeconds > 0 ? rawDurationSeconds : durationSeconds
-    const safeTimelineDurationSeconds = Math.max(0, Number(tempoSnapshot.durationSec) || 0)
+    const safeTimelineDurationSeconds = Math.min(
+      tempoSnapshot.mixOutSec ?? Infinity,
+      Math.max(0, Number(tempoSnapshot.durationSec) || 0)
+    )
     const baseDurationSeconds = Math.max(
       0,
       Number(tempoSnapshot.baseDurationSec || safeTimelineDurationSeconds) || 0

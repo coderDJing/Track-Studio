@@ -1,3 +1,5 @@
+import { muteRangeFields } from '@shared/mixtapeVocalOnly'
+import { STEM_SEGMENT_ACTIVE_GAIN, STEM_SEGMENT_MUTE_GAIN } from './gainEnvelopeStemSegments'
 import { computed } from 'vue'
 import { TIMELINE_SIDE_PADDING_PX } from '@renderer/composables/mixtape/constants'
 import {
@@ -25,6 +27,13 @@ import type {
 } from '@renderer/composables/mixtape/types'
 
 type TransportEntryLike = {
+  studioGain?: number
+  startSec: number
+  rangeEq?: boolean
+  replacementRanges?: { start: number; end: number }[]
+  sampleClip?: true
+  exitControlSec?: number
+  echoTap?: { sourceId: string }
   trackId: string
   duration: number
   trackDuration?: number
@@ -291,9 +300,9 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
       const ratio = clampNumber(localX / viewportWidth, 0, 1)
       const left = `${(ratio * 100).toFixed(4)}%`
       let align: RulerTickAlign = 'center'
-      if (ratio <= 0.0001 || sec <= 0.0001) {
+      if (ratio <= 0.0001) {
         align = 'start'
-      } else if (ratio >= 0.9999 || Math.abs(sec - timelineEndSec) <= 0.0001) {
+      } else if (ratio >= 0.9999) {
         align = 'end'
       }
       ticks.push({
@@ -356,7 +365,19 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
     param: MixtapeEnvelopeParamId,
     timelineOffsetSec: number
   ) => {
-    const latestTrack = tracks.value.find((track: MixtapeTrack) => track.id === entry.trackId)
+    if (
+      param === 'volume' &&
+      (!entry.sampleClip || entry.echoTap) &&
+      entry.replacementRanges?.some(
+        (r) =>
+          entry.startSec + timelineOffsetSec >= r.start &&
+          entry.startSec + timelineOffsetSec < r.end
+      )
+    )
+      return 0
+    const latestTrack = tracks.value.find(
+      (track: MixtapeTrack) => track.id === (entry.echoTap?.sourceId ?? entry.trackId)
+    )
     const envelopeField = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]
     const latestEnvelopeSource = latestTrack ? latestTrack[envelopeField] : undefined
     const baseDuration = Math.max(
@@ -375,15 +396,27 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
       }
     }
     const trackDuration = Math.max(0, Number(entry.trackDuration ?? entry.duration) || 0)
-    const localStartSec = Math.max(0, Number(entry.localStartSec) || 0)
+    const localStartSec = Math.max(0, Number(entry.exitControlSec ?? entry.localStartSec) || 0)
     const safeOffset = clampNumber(timelineOffsetSec, 0, Math.max(0, entry.duration))
     const localSec = clampNumber(localStartSec + safeOffset, 0, Math.max(0, trackDuration))
+    if (param === 'vocal' || param === 'inst' || param === 'bass' || param === 'drums') {
+      const covers = (range: MixtapeMuteSegment) =>
+        localSec >= range.startSec && localSec < range.endSec
+      if (latestTrack?.[muteRangeFields[param]]?.some(covers)) return STEM_SEGMENT_MUTE_GAIN
+      // Keeping the backing overrides a vocal-only selection in their overlap.
+      const backingOnly = latestTrack?.instrumentalRanges?.some(covers)
+      if (backingOnly && param === 'vocal') return STEM_SEGMENT_MUTE_GAIN
+      if (!backingOnly && latestTrack?.vocalOnlyRanges?.some(covers))
+        return param === 'vocal' ? STEM_SEGMENT_ACTIVE_GAIN : STEM_SEGMENT_MUTE_GAIN
+      if (entry.rangeEq) return 1
+    }
     const baseLocalSec = mapLoopedTrackLocalToBaseLocal(
       localSec,
       baseDuration,
       entry.tempoSnapshot?.loopSegments ?? entry.tempoSnapshot?.loopSegment
     )
     const envelopeGain = sampleMixEnvelopeAtSec(param, entry.mixEnvelopes[param], baseLocalSec, 1)
+    if (param === 'gain') return envelopeGain * (entry.studioGain ?? 1)
     if (param !== 'volume') return envelopeGain
     const muted = isSecMutedBySegments(entry.volumeMuteSegments, baseLocalSec)
     return muted ? segmentMuteGain : envelopeGain

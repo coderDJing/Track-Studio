@@ -24,7 +24,6 @@ import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import utils from '../utils/utils'
 import { t, toLibraryDisplayName } from '@renderer/utils/translate'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
-import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import emitter from '../utils/mitt'
 import type { IDir, IMenu } from 'src/types/globals'
 import { handleLibraryAreaEmptySpaceDrop } from '../utils/dragUtils'
@@ -36,11 +35,6 @@ import {
   isLibraryTreeManualSort,
   libraryTreeTrackCountVersion
 } from '@renderer/utils/libraryTreeSort'
-import {
-  chooseMixtapeProjectModeForCreate,
-  persistMixtapeProjectMode,
-  setPendingMixtapeProjectMode
-} from '@renderer/composables/mixtape/stemMode'
 import {
   buildVisibleCombinedNavList,
   handlePlaylistSearchKey,
@@ -301,19 +295,10 @@ const confirmActionText = computed(() => {
   return props.actionMode === 'copy' ? t('common.copy') : t('common.move')
 })
 const listIcon = listIconAsset
-const resolveMixtapeModeTag = (mixMode?: string) =>
-  mixMode === 'eq' ? t('mixtape.mixModeEqTag') : t('mixtape.mixModeStemTag')
-const resolveMixtapeModeLabel = (mixMode?: string) =>
-  mixMode === 'eq' ? t('mixtape.mixModeEqLabel') : t('mixtape.mixModeStemLabel')
-const resolveMixtapeBadgeTitle = (mixMode?: string) => resolveMixtapeModeLabel(mixMode)
 
 const buildMenuItems = (): IMenu[] => {
   if (isMixtapeDialog.value) {
-    return [
-      { menuName: 'library.createStemMixtape' },
-      { menuName: 'library.createEqMixtape' },
-      { menuName: 'library.createFolder' }
-    ]
+    return [{ menuName: 'library.createMixtape' }, { menuName: 'library.createFolder' }]
   }
   if (isSetDialog.value) {
     return [{ menuName: 'library.createSetPlaylist' }, { menuName: 'library.createSetFolder' }]
@@ -339,24 +324,14 @@ const contextmenuEvent = async (event: MouseEvent) => {
       })
       runtime.dialogSelectedSongListUUID = isSetDialog.value ? '' : newUuid
       selectedArea.value = 'tree'
-    } else if (
-      result.menuName == 'library.createStemMixtape' ||
-      result.menuName == 'library.createEqMixtape'
-    ) {
-      const projectMode =
-        result.menuName == 'library.createEqMixtape'
-          ? { mixMode: 'eq' as const, stemProfile: 'quality' as const }
-          : { mixMode: 'stem' as const, stemProfile: 'quality' as const }
+    } else if (result.menuName == 'library.createMixtape') {
       const newUuid = uuidV4()
       libraryData.value.children = libraryData.value.children || []
       libraryData.value.children.unshift({
         uuid: newUuid,
         type: 'mixtapeList',
-        dirName: '',
-        mixMode: projectMode.mixMode,
-        stemProfile: projectMode.stemProfile
+        dirName: ''
       })
-      setPendingMixtapeProjectMode(newUuid, projectMode)
       runtime.dialogSelectedSongListUUID = newUuid
       selectedArea.value = 'tree'
     } else if (result.menuName == 'library.createFolder') {
@@ -410,10 +385,6 @@ const createNow = async () => {
   if (!libraryData.value || (isSetDialog.value && runtime.creatingSongListUUID)) return
   const name = String(playlistSearch.value || '').trim()
   if (!name) return
-  const projectMode = isMixtapeDialog.value ? await chooseMixtapeProjectModeForCreate() : null
-  if (isMixtapeDialog.value && !projectMode) {
-    return
-  }
   const newUuid = uuidV4()
   if (isSetDialog.value) {
     runtime.creatingSongListUUID = newUuid
@@ -428,17 +399,12 @@ const createNow = async () => {
     uuid: newUuid,
     type: isMixtapeDialog.value ? 'mixtapeList' : isSetDialog.value ? 'setList' : 'songList',
     dirName: name,
-    mixMode: isMixtapeDialog.value ? projectMode?.mixMode || 'stem' : undefined,
-    stemProfile: isMixtapeDialog.value ? projectMode?.stemProfile || 'quality' : undefined,
     order: 1,
     children: []
   } as IDir)
   let success = false
   try {
     success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
-    if (success && projectMode) {
-      await persistMixtapeProjectMode(newUuid, projectMode)
-    }
   } catch (error) {
     if (isSetDialog.value) console.error('Failed to create SET playlist', error)
   } finally {
@@ -817,19 +783,6 @@ watch(
                     </div>
                     <div class="nameRow">
                       <span class="nameText">{{ item.dirName }}</span>
-                      <span v-if="item.type === 'mixtapeList'" class="mixtapeBadgeGroup">
-                        <bubbleBoxTrigger
-                          tag="span"
-                          class="mixModeBadge"
-                          :class="{
-                            'is-eq': item.mixMode === 'eq',
-                            'is-stem': item.mixMode !== 'eq'
-                          }"
-                          :title="resolveMixtapeBadgeTitle(item.mixMode)"
-                        >
-                          <span>{{ resolveMixtapeModeTag(item.mixMode) }}</span>
-                        </bubbleBoxTrigger>
-                      </span>
                       <span
                         v-if="
                           runtime.setting.showPlaylistTrackCount &&

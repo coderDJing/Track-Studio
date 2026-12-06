@@ -1,0 +1,140 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  rhythmFields,
+  rhythmShapes,
+  supportsShape,
+  type RhythmField
+} from '@shared/mixtapeRhythmFx'
+import type { useTransitionRhythm } from '@renderer/composables/mixtape/useTransitionRhythm'
+import BaseSelect from '../BaseSelect.vue'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+const props = defineProps<{
+  rhythm: ReturnType<typeof useTransitionRhythm>
+  disabled: boolean
+}>()
+const sides = ['outgoing', 'incoming'] as const
+function setShape(field: RhythmField, shape: unknown) {
+  const range = props.rhythm.active(field)
+  if (range && supportsShape(field, shape)) void props.rhythm.set(field, range.amount, shape)
+}
+const { t } = useI18n()
+const draft = ref<Partial<Record<RhythmField, number>>>({})
+const value = (field: RhythmField) =>
+  draft.value[field] ?? Math.round((props.rhythm.active(field)?.amount ?? 0) * 100)
+async function commit(field: RhythmField, event: Event) {
+  const n = Number((event.target as HTMLInputElement).value)
+  try {
+    await props.rhythm.set(field, n / 100)
+  } finally {
+    delete draft.value[field]
+  }
+}
+</script>
+<template>
+  <div class="rhythm-controls" role="group" :aria-label="t('mixtape.rhythmFx.label')">
+    <div class="rhythm-sides">
+      <button
+        v-for="(side, i) in sides"
+        :key="side"
+        type="button"
+        :aria-pressed="rhythm.side.value === side"
+        :disabled="disabled"
+        @click="rhythm.side.value = side"
+      >
+        {{ i === 0 ? 'A' : 'B' }} · {{ t('mixtape.rhythmFx.' + side) }}
+      </button>
+    </div>
+    <div class="rhythm-control" v-for="field in rhythmFields" :key="field">
+      <BubbleBoxTrigger tag="span" :title="t('mixtape.rhythmFx.' + field + 'Hint')">{{
+        t('mixtape.rhythmFx.' + field)
+      }}</BubbleBoxTrigger>
+      <BaseSelect
+        :width="76"
+        :model-value="rhythm.active(field)?.shape ?? rhythmShapes[field][0]"
+        :aria-label="t('mixtape.rhythmFx.' + field) + ' · ' + t('mixtape.rhythmFx.shape')"
+        :disabled="disabled || !rhythm.active(field)"
+        :options="
+          rhythmShapes[field].map((value) => ({
+            value,
+            label: t('mixtape.rhythmFx.' + field + 'Shapes.' + value)
+          }))
+        "
+        @update:model-value="setShape(field, $event)"
+      />
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        :value="value(field)"
+        :aria-label="t('mixtape.rhythmFx.' + field)"
+        :disabled="
+          disabled || (field === 'pumpRanges' && !rhythm.onBeat.value && !rhythm.active(field))
+        "
+        @input="draft[field] = Number(($event.target as HTMLInputElement).value)"
+        @change="commit(field, $event)"
+        :aria-valuetext="value(field) + '%'"
+        @keydown.left.stop
+        @keydown.right.stop
+        @keydown.up.stop
+        @keydown.down.stop
+        @pointercancel="delete draft[field]"
+      />
+      <output>{{ value(field) ? value(field) + '%' : t('mixtape.rhythmFx.off') }}</output>
+    </div>
+  </div>
+</template>
+<style scoped>
+.rhythm-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+  font-size: 11px;
+  color: var(--text);
+}
+output {
+  color: var(--text-weak);
+}
+.rhythm-control {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.rhythm-sides {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.rhythm-sides button {
+  color: var(--text-weak);
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+  font: inherit;
+  padding: 3px 7px;
+}
+.rhythm-sides button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: inset 0 -2px var(--accent);
+}
+input {
+  width: 86px;
+  height: 14px;
+  accent-color: var(--accent);
+  margin: 0;
+  cursor: pointer;
+}
+output {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+</style>

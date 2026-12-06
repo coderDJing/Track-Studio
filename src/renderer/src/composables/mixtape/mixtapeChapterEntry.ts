@@ -1,3 +1,4 @@
+import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import { buildTrackRuntimeTempoSnapshot } from '@renderer/composables/mixtape/trackRuntimeTempoSnapshot'
 import { mapBaseTrackLocalToFirstLoopedLocal } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import { normalizeVolumeMuteSegments } from '@renderer/composables/mixtape/volumeMuteSegments'
@@ -43,4 +44,55 @@ export const resolveMixtapeChapterAudibleEntrySec = (
     loopValue
   )
   return startSec + localOffsetSec
+}
+
+export function mixtapeChapterInputs(
+  tracks: MixtapeTrack[],
+  duration: (track: MixtapeTrack) => number,
+  clips: readonly MixtapeSampleClip[] = []
+) {
+  const rows = tracks.map((track) => ({
+    entrySec: resolveMixtapeChapterAudibleEntrySec(track, duration(track)),
+    title: track.title,
+    artist: track.artist,
+    filePath: track.filePath
+  }))
+  const first = new Map<string, MixtapeSampleClip>()
+  for (const clip of clips) {
+    const occurrence = clip.externalSource?.chapter?.occurrence
+    if (!occurrence) continue
+    const old = first.get(occurrence)
+    if (!old || clip.startSec < old.startSec) first.set(occurrence, clip)
+  }
+  for (const clip of first.values()) {
+    const media = clip.externalSource!
+    rows.push({
+      entrySec: clip.startSec,
+      title: media.label || '',
+      artist: media.chapter!.artist,
+      filePath: media.filePath
+    })
+  }
+  return rows
+}
+
+// ClubCraft's Studio CUE entries use the middle of the incoming transition.
+export function mixtapeStudioChapterInputs(
+  tracks: MixtapeTrack[],
+  duration: (track: MixtapeTrack) => number
+) {
+  const rows = tracks.map((track) => ({ track, start: Math.max(0, Number(track.startSec) || 0) }))
+  rows.sort((a, b) => a.start - b.start || a.track.mixOrder - b.track.mixOrder)
+  return rows.map(({ track, start }, index) => {
+    const previous = rows[index - 1]
+    const overlapEnd = previous
+      ? Math.min(previous.start + duration(previous.track), start + duration(track))
+      : 0
+    return {
+      entrySec: previous ? (start + Math.max(start, overlapEnd)) / 2 : 0,
+      title: track.title,
+      artist: track.artist,
+      filePath: track.filePath
+    }
+  })
 }

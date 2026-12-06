@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type { SongAnalysisAudioDecoderBinding } from '../src/main/workers/songAnalysisAudioDecoder'
-import { createSongEnergyFft } from '../src/main/workers/songEnergyFft'
+import { createRealInputFft } from '../src/shared/realInputFft'
 import {
   FFT_SIZE,
   FRAME_HOP_SIZE,
@@ -23,7 +23,7 @@ type Essentia = {
   OnsetRate(signal: Vector): { onsetRate: number; onsets: Vector }
 }
 
-const transform = createSongEnergyFft(FFT_SIZE)
+const transform = createRealInputFft(FFT_SIZE)
 const hann = Float64Array.from(
   { length: FFT_SIZE },
   (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT_SIZE - 1))

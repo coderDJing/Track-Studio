@@ -6,6 +6,7 @@ import {
 } from '@shared/hotCues'
 import { normalizeSongMemoryCues, resolveSongMemoryCueDisplayColor } from '@shared/memoryCues'
 import { resolveSongCueTimelineSec } from '@shared/songCueTimeBasis'
+import { resolveStudioSourceWindow } from '@shared/mixtapeStudioSourceWindow'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
 import { createTrackTimeMap } from './trackTimeMapFactory'
 import { buildMixtapeTrackLoopSections } from './mixtapeTrackLoop'
@@ -35,6 +36,10 @@ export const buildMixtapeTrackCueMarkers = (params: {
   const hotCues = normalizeSongHotCues(track.hotCues)
   const memoryCues = normalizeSongMemoryCues(track.memoryCues)
   if (!hotCues.length && !memoryCues.length) return []
+  const { startSec: sourceStartSec, endSec: sourceEndSec } = resolveStudioSourceWindow(
+    track.studioSourceWindow,
+    sourceDurationSec
+  )
   const snapshot = buildTrackRuntimeTempoSnapshot({ track, sourceDurationSec })
   // 先映射到未重复的轨道时间，再按 Loop 的播放区段展开，不能只画首次出现的位置。
   const baseMap = createTrackTimeMap({
@@ -66,7 +71,7 @@ export const buildMixtapeTrackCueMarkers = (params: {
     const timelineSec = resolveSongCueTimelineSec(cue.sec, cue, track.timeBasisOffsetMs)
     if (timelineSec === null) return
     const sourceSec = Math.max(0, timelineSec - offsetSec)
-    if (sourceSec > sourceDurationSec + 0.0001) return
+    if (sourceSec < sourceStartSec - 0.0001 || sourceSec > sourceEndSec + 0.0001) return
     const baseSec = baseMap.mapSourceToLocal(sourceSec)
     sections.forEach((section, sectionIndex) => {
       // 区段右端属于下一段；Loop 结束处不能额外画到下一次重复的起点。

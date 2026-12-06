@@ -70,7 +70,7 @@
     "columnOriginal": "Original",
     "columnTarget": "Target",
     "columnStatus": "Status",
-    "previewGenerating": "Generating preview...",
+    "previewGenerating": "Generating preview",
     "previewEmpty": "Preview has not been generated yet.",
     "previewNoMatches": "No matches found",
     "previewLockedTitle": "Finish the previous step first",

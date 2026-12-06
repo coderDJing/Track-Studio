@@ -23,9 +23,11 @@ export type TrackVisibleGridLine = {
   sec: number
   sourceSec: number
   level: 'downbeat' | 'beat'
+  barNumber?: number
 }
 
 export type TrackTimeMapInput = {
+  studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
   controlPoints: MixtapeBpmPoint[]
   durationSec: number
   sourceDurationSec: number
@@ -212,6 +214,19 @@ export const resolveDynamicSourceBeatSpan = (
   sourceBeatGridMap: SongBeatGridMapV2 | null | undefined,
   sourceDurationSec: number
 ) => createDynamicSourceBeatMap(sourceBeatGridMap, sourceDurationSec)?.beatSpan ?? null
+
+export function createTrackSourceBeatClock(
+  grid: SongBeatGridMapV2 | null | undefined,
+  durationSec: number,
+  beatSec: number
+) {
+  const dynamic = createDynamicSourceBeatMap(grid, durationSec)
+  return {
+    dynamic,
+    beatAt: dynamic?.mapSourceToBeatOrdinal ?? ((sec: number) => sec / beatSec),
+    timeAt: dynamic?.mapBeatOrdinalToSource ?? ((beat: number) => beat * beatSec)
+  }
+}
 
 export const resolveDynamicSourceTimelineDurationByBpm = (params: {
   sourceBeatGridMap?: SongBeatGridMapV2 | null
@@ -877,6 +892,7 @@ export const buildTrackVisibleGridLinesFromDynamicSourceGrid = (params: {
   sourceDurationSec: number
   zoom?: number
   mapSourceToLocal: (sourceSec: number) => number
+  sourceWindow?: { startSec: number; endSec: number }
 }) => {
   const runtime = createUnifiedSongBeatGridRuntime(
     params.sourceBeatGridMap,
@@ -885,14 +901,24 @@ export const buildTrackVisibleGridLinesFromDynamicSourceGrid = (params: {
   if (!runtime) return null
   const zoom = Number(params.zoom) || 0
   const lines: TrackVisibleGridLine[] = []
+  let barNumber = 0
   for (const sourceLine of runtime.lines) {
+    const isDownbeat = sourceLine.level === 'downbeat'
+    if (isDownbeat) barNumber++
+    if (
+      params.sourceWindow &&
+      (sourceLine.sec < params.sourceWindow.startSec - BPM_POINT_SEC_EPSILON ||
+        sourceLine.sec > params.sourceWindow.endSec + BPM_POINT_SEC_EPSILON)
+    )
+      continue
     if (!shouldShowGridLineLevel(sourceLine.level, zoom)) continue
     const localSec = params.mapSourceToLocal(sourceLine.sec)
     if (!Number.isFinite(localSec)) continue
     lines.push({
       sec: roundTrackTempoSec(localSec),
       sourceSec: roundTrackTempoSec(sourceLine.sec),
-      level: sourceLine.level
+      level: sourceLine.level,
+      ...(isDownbeat ? { barNumber } : {})
     })
   }
   return lines

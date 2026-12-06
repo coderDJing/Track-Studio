@@ -1,6 +1,7 @@
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import { normalizeSongHotCues } from '@shared/hotCues'
 import { normalizeSongMemoryCues } from '@shared/memoryCues'
+import { readStudioSourceGrid, studioSourceGridRevision } from '@shared/mixtapeStudioSourceGrid'
 import type { MixtapeRawItem, MixtapeTrack } from '@renderer/composables/mixtape/types'
 import {
   isCurrentRendererWindowsPathPlatform,
@@ -18,6 +19,7 @@ type SongGridUpdatedPayload = {
 }
 
 type SongMetadataSyncContext = {
+  studio?: boolean
   tracks: ValueRef<MixtapeTrack[]>
   mixtapeRawItems: ValueRef<MixtapeRawItem[]>
   normalizeMixtapeFilePath: (value: unknown) => string
@@ -147,6 +149,29 @@ export const createMixtapeSongMetadataSync = (ctx: SongMetadataSyncContext) => {
     const filePath = ctx.normalizeMixtapeFilePath(eventPayload?.filePath)
     if (!filePath) return
     const normalizedTargetPath = normalizeMixtapeComparePath(ctx, filePath)
+    if (ctx.studio) {
+      const next = readStudioSourceGrid(eventPayload)
+      const tracksById = new Map(ctx.tracks.value.map((track) => [track.id, track]))
+      const items = ctx.mixtapeRawItems.value
+      const patched = items.map((item) => {
+        if (normalizeMixtapeComparePath(ctx, item.filePath) !== normalizedTargetPath) return item
+        const pinned = readStudioSourceGrid(tracksById.get(item.id ?? ''))
+        const availableGrid =
+          pinned && next && studioSourceGridRevision(pinned) !== studioSourceGridRevision(next)
+            ? next
+            : undefined
+        if (!item.availableGrid && !availableGrid) return item
+        if (
+          item.availableGrid &&
+          availableGrid &&
+          studioSourceGridRevision(item.availableGrid) === studioSourceGridRevision(availableGrid)
+        )
+          return item
+        return { ...item, availableGrid }
+      })
+      if (patched.some((item, index) => item !== items[index])) ctx.mixtapeRawItems.value = patched
+      return
+    }
     const hasTimeBasisOffsetMs =
       typeof eventPayload?.timeBasisOffsetMs === 'number' &&
       Number.isFinite(eventPayload.timeBasisOffsetMs)

@@ -45,6 +45,7 @@ import {
   type RecycleBinMoveResult
 } from '../../recycleBinService'
 import { listMixtapeFilePathsByPlaylist, replaceMixtapeFilePath } from '../../mixtapeDb'
+import { listMixtapeStudioSampleAssets } from '../../services/mixtapeStudioSampleAssets'
 import { updateSetItemFilePathReferences } from '../../setListDb'
 import { remapTrackVersionFile } from '../../services/trackVersions'
 import { replaceMixtapeStemAssetFilePath } from '../../mixtapeStemDb'
@@ -444,7 +445,8 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             parentUuid: parentNode.uuid,
             dirName: name,
             nodeType,
-            order: item.order
+            order: item.order,
+            initializeMixtapeStudio: nodeType === 'mixtapeList'
           })
           const persisted = findLibraryNodeByPath(mappedPath)
           if (persisted?.uuid !== item.uuid || persisted.nodeType !== nodeType) {
@@ -508,7 +510,10 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
             isInitial: true,
             noProgress: true
           })
-          const mixtapeFilePaths = mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
+          const mixtapeFilePaths = mixtapeList.flatMap((id) => [
+            ...listMixtapeFilePathsByPlaylist(id),
+            ...listMixtapeStudioSampleAssets(id)
+          ])
           const { absPath: dirPath } = resolveLibraryPath(item.path)
           // 删除会持续搬运大量音频；快照若还活着，后台核对可能把中间态推回界面。
           // 快照是可丢弃的读缓存，即使后续删除失败也只会在下次打开时重建。
@@ -626,7 +631,10 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
           completeDeleteProgressItem(operationStatus)
         } else if (item.type === 'permanentlyDelete') {
           const { setList: setListUuidsToClear, mixtapeList } = collectDeletionPlaylists(item.uuid)
-          const mixtapeFilePaths = mixtapeList.flatMap(listMixtapeFilePathsByPlaylist)
+          const mixtapeFilePaths = mixtapeList.flatMap((id) => [
+            ...listMixtapeFilePathsByPlaylist(id),
+            ...listMixtapeStudioSampleAssets(id)
+          ])
           const { absPath } = resolveLibraryPath(item.path)
           deletePlaylistViewSnapshotsUnderRoot(absPath)
           const audioFiles = await scanPlaylistForRemoval(

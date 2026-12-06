@@ -22,7 +22,7 @@ const resolveDefaultBundledDemucsRootPath = (): string => {
   if (app.isPackaged) {
     return path.join(process.resourcesPath, 'demucs')
   }
-  return path.resolve(__dirname, '../../vendor/demucs')
+  return path.join(app.getAppPath(), 'vendor', 'demucs')
 }
 
 const resolveDevDownloadedDemucsModelsRootPath = (): string =>
@@ -143,7 +143,7 @@ export function resolveBundledDemucsModelsPath(): string {
 
 export function resolveDevVendorDemucsModelsPath(): string {
   if (app.isPackaged) return ''
-  return path.join(path.resolve(__dirname, '../../vendor/demucs'), 'models')
+  return path.join(path.join(app.getAppPath(), 'vendor', 'demucs'), 'models')
 }
 
 export type BundledDemucsRuntimeCandidate = {

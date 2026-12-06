@@ -203,7 +203,13 @@ function hideImmediately() {
   visible.value = false
 }
 
-defineExpose({ hide: hideImmediately })
+function showAtAnchor() {
+  mouseX.value = null
+  mouseY.value = null
+  queueShowForAnchor(props.dom)
+}
+
+defineExpose({ show: showAtAnchor, hide: hideImmediately })
 
 function queueHide() {
   if (hideTimer.value) clearTimeout(hideTimer.value)

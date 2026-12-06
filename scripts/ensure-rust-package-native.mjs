@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { once } from 'node:events'
 import { Readable } from 'node:stream'
@@ -438,7 +439,19 @@ const syncBinaryOutputs = (sourcePath) => {
   for (const outputPath of [builtBinaryPath, preferredBinaryPath]) {
     if (path.resolve(outputPath) === path.resolve(sourcePath)) continue
     if (isSyncedWithSource(outputPath, sourcePath)) continue
-    fs.copyFileSync(sourcePath, outputPath)
+    // macOS caches signatures by inode when a running Electron instance maps a module.
+    // Publish a fresh inode so a new instance can load the rebuilt binary.
+    if (process.platform === 'darwin') {
+      const tempPath = outputPath + '.' + randomUUID()
+      try {
+        fs.copyFileSync(sourcePath, tempPath)
+        fs.renameSync(tempPath, outputPath)
+      } finally {
+        fs.rmSync(tempPath, { force: true })
+      }
+    } else {
+      fs.copyFileSync(sourcePath, outputPath)
+    }
   }
 }
 

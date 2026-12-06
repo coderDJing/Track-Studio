@@ -5,13 +5,16 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { registerImportHandlers } from './importHandlers'
 import { isImportSongsBusy } from '../../services/libraryMerge/operationActivity'
 
-const { on, scan, analyze, checkLock } = vi.hoisted(() => ({
+const { on, handle, scan, analyze, checkLock } = vi.hoisted(() => ({
   on: vi.fn(),
+  handle: vi.fn(),
   scan: vi.fn(),
   analyze: vi.fn(),
   checkLock: vi.fn()
 }))
-vi.mock('electron', () => ({ ipcMain: { on } }))
+vi.mock('electron', () => ({ ipcMain: { on, handle } }))
+vi.mock('../../services/mixtapeStudioExports', () => ({}))
+vi.mock('../../services/importStudioExport', () => ({}))
 vi.mock('../../utils', () => ({ collectFilesWithExtensions: scan, getSongsAnalyseResult: analyze }))
 vi.mock('../../services/libraryMerge/runtime', () => ({
   assertLibraryMergeMutationAllowed: checkLock

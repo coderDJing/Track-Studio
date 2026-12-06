@@ -87,7 +87,7 @@
     "formatChangeForced": "Changing format can only create a new version.",
     "confirmOverwrite": "Overwrite Original",
     "confirmNewVersion": "Create New Version",
-    "saving": "Saving…",
+    "saving": "Saving",
     "saveFailed": "Save failed. The original file was not changed."
   }
 }

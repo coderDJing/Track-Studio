@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { readStudioTempoPreset, type StudioTempoPreset } from '@shared/mixtapeArrangement'
 import type {
   MixtapeBpmPoint,
   MixtapeProjectBpmEnvelopeSnapshot
@@ -11,6 +12,7 @@ export const mixtapeGlobalTempoEnvelope = ref<MixtapeBpmPoint[]>([])
 const mixtapeGlobalTempoDurationSec = ref(0)
 export const mixtapeGlobalTempoPhaseOffsetSec = ref(0)
 export const mixtapeGlobalTempoSource = ref<MixtapeGlobalTempoSource>('empty')
+export const mixtapeStudioTempoPreset = ref<StudioTempoPreset>()
 
 export const resetMixtapeGlobalTempoState = (playlistId: string = '') => {
   mixtapeGlobalTempoPlaylistId.value = typeof playlistId === 'string' ? playlistId.trim() : ''
@@ -18,6 +20,7 @@ export const resetMixtapeGlobalTempoState = (playlistId: string = '') => {
   mixtapeGlobalTempoDurationSec.value = 0
   mixtapeGlobalTempoPhaseOffsetSec.value = 0
   mixtapeGlobalTempoSource.value = 'empty'
+  mixtapeStudioTempoPreset.value = undefined
 }
 
 export const applyMixtapeGlobalTempoSnapshot = (params: {
@@ -25,6 +28,12 @@ export const applyMixtapeGlobalTempoSnapshot = (params: {
   snapshot: MixtapeProjectBpmEnvelopeSnapshot
   source: MixtapeGlobalTempoSource
 }) => {
+  if (
+    params.snapshot.studioTempo !== undefined ||
+    mixtapeGlobalTempoPlaylistId.value !== params.playlistId
+  ) {
+    mixtapeStudioTempoPreset.value = readStudioTempoPreset(params.snapshot.studioTempo)
+  }
   mixtapeGlobalTempoPlaylistId.value =
     typeof params.playlistId === 'string' ? params.playlistId.trim() : ''
   mixtapeGlobalTempoEnvelope.value = Array.isArray(params.snapshot?.bpmEnvelope)
@@ -50,5 +59,6 @@ export const isMixtapeGlobalTempoReady = () => mixtapeGlobalTempoEnvelope.value.
 export const readMixtapeGlobalTempoSnapshot = (): MixtapeProjectBpmEnvelopeSnapshot => ({
   bpmEnvelope: mixtapeGlobalTempoEnvelope.value.map((point) => ({ ...point })),
   bpmEnvelopeDurationSec: mixtapeGlobalTempoDurationSec.value,
-  gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
+  gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value,
+  studioTempo: mixtapeStudioTempoPreset.value ? { ...mixtapeStudioTempoPreset.value } : undefined
 })

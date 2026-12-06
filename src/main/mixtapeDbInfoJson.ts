@@ -1,3 +1,10 @@
+import { isTrackPitch } from '../shared/mixtapeTrackPitch'
+import { readFilterOuts } from '../shared/mixtapeFilterOut'
+import { readEchoOuts } from '../shared/mixtapeEchoOut'
+import {
+  normalizeMixtapeEnvelopeBend,
+  type MixtapeEnvelopePoint
+} from '../shared/mixtapeEnvelopeBend'
 import { getLibraryDb } from './libraryDb'
 import { isSqliteRow } from './libraryDb'
 import { log } from './log'
@@ -48,7 +55,15 @@ const parseItemInfoJson = (raw: unknown): MixtapeItemInfoJson => {
 
 export function upsertMixtapeItemMixEnvelopeById(
   param: MixtapeMixEnvelopeParam,
-  entries: Array<{ itemId: string; gainEnvelope: Array<{ sec: number; gain: number }> }>,
+  entries: Array<{
+    itemId: string
+    effectsOnly?: boolean
+    filterOuts?: unknown
+    beforeFilterOuts?: unknown
+    beforeEchoOuts?: unknown
+    echoOuts?: unknown
+    gainEnvelope: MixtapeEnvelopePoint[]
+  }>,
   options?: { requireAll?: boolean }
 ): { updated: number } {
   if (!Array.isArray(entries) || entries.length === 0) return { updated: 0 }
@@ -73,14 +88,15 @@ export function upsertMixtapeItemMixEnvelopeById(
             if (!Number.isFinite(gain) || gain <= 0) return null
             return {
               sec: Number(sec.toFixed(4)),
-              gain: Math.max(0.0001, Math.min(maxGain, Number(gain.toFixed(6))))
+              gain: Math.max(0.0001, Math.min(maxGain, Number(gain.toFixed(6)))),
+              ...normalizeMixtapeEnvelopeBend(point?.bend)
             }
           })
-          .filter((item): item is { sec: number; gain: number } => !!item)
+          .filter((item): item is MixtapeEnvelopePoint => !!item)
       : []
     if (!points.length) return []
     const sorted = points.sort((a, b) => a.sec - b.sec)
-    const limited: Array<{ sec: number; gain: number }> = []
+    const limited: MixtapeEnvelopePoint[] = []
     let bucketStartIndex = -1
     let bucketSec = NaN
     let bucketCount = 0
@@ -103,12 +119,38 @@ export function upsertMixtapeItemMixEnvelopeById(
     return limited
   }
 
-  const envelopeById = new Map<string, Array<{ sec: number; gain: number }>>()
+  type EffectChange = { field: 'echoOuts' | 'filterOuts'; before: unknown[]; after: unknown[] }
+  const effectsById = new Map<string, EffectChange[]>()
+  const effectsOnly = new Set<string>()
+  const envelopeById = new Map<string, MixtapeEnvelopePoint[]>()
   for (const item of entries) {
     const itemId = typeof item?.itemId === 'string' ? item.itemId.trim() : ''
     if (!itemId) continue
     const normalizedEnvelope = normalizeEnvelope(item?.gainEnvelope)
     if (normalizedEnvelope.length < 2) continue
+    const changes: EffectChange[] = []
+    for (const field of ['echoOuts', 'filterOuts'] as const) {
+      if (item[field] === undefined) continue
+      const read = field === 'echoOuts' ? readEchoOuts : readFilterOuts
+      const beforeRaw = field === 'echoOuts' ? item.beforeEchoOuts : item.beforeFilterOuts
+      const afterRaw = item[field]
+      const before = read(beforeRaw),
+        after = read(afterRaw)
+      if (
+        !options?.requireAll ||
+        !Array.isArray(beforeRaw) ||
+        before.length !== beforeRaw.length ||
+        !Array.isArray(afterRaw) ||
+        after.length !== afterRaw.length
+      )
+        throw new Error(field === 'echoOuts' ? 'MIXTAPE_ECHO_INVALID' : 'MIXTAPE_FILTER_INVALID')
+      changes.push({ field, before, after })
+    }
+    if (item.effectsOnly) {
+      if (!changes.length) throw new Error('MIXTAPE_EFFECTS_MISSING')
+      effectsOnly.add(itemId)
+    }
+    effectsById.set(itemId, changes)
     envelopeById.set(itemId, normalizedEnvelope)
   }
   const itemIds = Array.from(envelopeById.keys())
@@ -140,9 +182,24 @@ export function upsertMixtapeItemMixEnvelopeById(
           const currentEnvelope = normalizeEnvelope(info[envelopeField])
           const currentSignature = JSON.stringify(currentEnvelope)
           const nextSignature = JSON.stringify(nextEnvelope)
-          if (currentSignature === nextSignature) continue
-          info[envelopeField] = nextEnvelope
-          info[`${envelopeField}UpdatedAt`] = Date.now()
+          let changed = false
+          for (const { field, before, after } of effectsById.get(itemId) ?? []) {
+            const read = field === 'echoOuts' ? readEchoOuts : readFilterOuts
+            if (JSON.stringify(before) !== JSON.stringify(read(info[field])))
+              throw new Error(
+                field === 'echoOuts' ? 'MIXTAPE_ECHO_CHANGED' : 'MIXTAPE_FILTER_CHANGED'
+              )
+            if (JSON.stringify(before) === JSON.stringify(after)) continue
+            if (after.length) info[field] = after
+            else delete info[field]
+            changed = true
+          }
+          if (!effectsOnly.has(itemId) && currentSignature !== nextSignature) {
+            info[envelopeField] = nextEnvelope
+            info[`${envelopeField}UpdatedAt`] = Date.now()
+            changed = true
+          }
+          if (!changed) continue
           updateStmt.run(JSON.stringify(info), itemId)
           updated += 1
         }
@@ -161,7 +218,7 @@ export function upsertMixtapeItemMixEnvelopeById(
 }
 
 export function upsertMixtapeItemGainEnvelopeById(
-  entries: Array<{ itemId: string; gainEnvelope: Array<{ sec: number; gain: number }> }>,
+  entries: Array<{ itemId: string; gainEnvelope: MixtapeEnvelopePoint[] }>,
   options?: { requireAll?: boolean }
 ): { updated: number } {
   return upsertMixtapeItemMixEnvelopeById('gain', entries, options)
@@ -514,4 +571,30 @@ export function upsertMixtapeItemStartSecById(
     log.error('[sqlite] mixtape start sec upsert failed', error)
     return { updated: 0 }
   }
+}
+
+export function setMixtapeTrackPitch(input: {
+  playlistId: string
+  itemId: string
+  before: number
+  after: number
+}) {
+  if (
+    !input ||
+    typeof input.playlistId !== 'string' ||
+    typeof input.itemId !== 'string' ||
+    !isTrackPitch(input.before) ||
+    !isTrackPitch(input.after)
+  )
+    return false
+  const db = getLibraryDb()
+  if (!db) return false
+  return (
+    db
+      .prepare(
+        `UPDATE ${TABLE} SET info_json = json_set(coalesce(info_json, '{}'), '$.pitchSemitones', ?)
+         WHERE playlist_uuid = ? AND id = ? AND coalesce(json_extract(info_json, '$.pitchSemitones'), 0) = ?`
+      )
+      .run(input.after, input.playlistId, input.itemId, input.before).changes === 1
+  )
 }

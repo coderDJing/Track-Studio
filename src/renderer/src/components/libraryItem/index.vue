@@ -108,11 +108,6 @@ const isSongList = computed(() => dirData.value?.type === 'songList')
 const isMixtapeList = computed(() => dirData.value?.type === 'mixtapeList')
 const isSetList = computed(() => dirData.value?.type === 'setList')
 const isPlaylist = computed(() => isSongList.value || isMixtapeList.value || isSetList.value)
-const resolveMixtapeModeTag = (mixMode?: string) =>
-  mixMode === 'eq' ? t('mixtape.mixModeEqTag') : t('mixtape.mixModeStemTag')
-const resolveMixtapeModeLabel = (mixMode?: string) =>
-  mixMode === 'eq' ? t('mixtape.mixModeEqLabel') : t('mixtape.mixModeStemLabel')
-const resolveMixtapeBadgeTitle = (mixMode?: string) => resolveMixtapeModeLabel(mixMode)
 
 const {
   operationInputValue,
@@ -532,20 +527,6 @@ onUnmounted(() => {
         <span v-if="dirData.type === 'mixtapeList' || showCountBadge" class="rowActions">
           <bubbleBoxTrigger
             v-if="dirData.type === 'mixtapeList'"
-            tag="span"
-            class="mixModeBadge"
-            :class="{
-              'is-eq': dirData.mixMode === 'eq',
-              'is-stem': dirData.mixMode !== 'eq',
-              isPlaying: isPlaying
-            }"
-            :title="resolveMixtapeBadgeTitle(dirData.mixMode)"
-            @click.stop
-          >
-            <span>{{ resolveMixtapeModeTag(dirData.mixMode) }}</span>
-          </bubbleBoxTrigger>
-          <bubbleBoxTrigger
-            v-if="dirData.type === 'mixtapeList'"
             tag="button"
             type="button"
             class="recordButton"
@@ -681,7 +662,7 @@ onUnmounted(() => {
 }
 
 .nameText--with-mixtape-action {
-  padding-right: 116px;
+  padding-right: 62px;
 }
 
 .rowActions {
@@ -692,36 +673,6 @@ onUnmounted(() => {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-}
-
-.mixModeBadge {
-  width: 50px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  box-sizing: border-box;
-}
-
-.mixModeBadge.is-eq {
-  background-color: rgba(255, 184, 77, 0.18);
-  color: #d98300;
-}
-
-.mixModeBadge.is-stem {
-  background-color: rgba(91, 173, 255, 0.18);
-  color: #2f85d8;
-}
-
-.isPlaying.mixModeBadge {
-  background-color: var(--accent);
-  color: #ffffff !important;
 }
 
 .recordButton {

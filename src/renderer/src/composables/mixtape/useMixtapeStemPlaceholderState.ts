@@ -1,3 +1,4 @@
+import { hasStemRangeEdits } from '@shared/mixtapeVocalOnly'
 import { computed, type Ref } from 'vue'
 import type {
   MixtapeMixMode,
@@ -72,24 +73,31 @@ export const useMixtapeStemPlaceholderState = ({
     for (const track of tracks.value) {
       const trackId = String(track?.id || '').trim()
       if (!trackId) continue
+      const rangePreview = hasStemRangeEdits(track)
+      const playbackHint = rangePreview
+        ? 'mixtape.stemTrackRangePreview'
+        : 'mixtape.stemTrackSilentHint'
       if (stemRetryingTrackIdMap.value[trackId]) {
         next[trackId] = {
           kind: 'pending',
           label: t('mixtape.stemTrackRetrying'),
-          detail: t('mixtape.stemTrackSilentHint'),
+          detail: t(playbackHint),
           percent: null
         }
         continue
       }
       const stemStatus = normalizeTrackStemStatus(track.stemStatus)
       const stemAssetsReady = hasTrackStemAssetsReady(track)
-      if (stemStatus === 'ready' && stemAssetsReady) continue
+      if ((stemStatus === 'ready' && stemAssetsReady) || (stemStatus === 'idle' && rangePreview))
+        continue
 
       if (stemStatus === 'failed') {
         const failureDetail =
-          typeof track.stemError === 'string' && track.stemError.trim()
+          typeof track.stemError === 'string' &&
+          track.stemError.trim() &&
+          track.stemError !== t('mixtape.stemTrackFailedHint')
             ? track.stemError.trim()
-            : t('mixtape.stemTrackFailedHint')
+            : t(rangePreview ? playbackHint : 'mixtape.stemTrackFailedHint')
         next[trackId] = {
           kind: 'failed',
           label: t('mixtape.stemTrackStatusFailed'),
@@ -126,7 +134,7 @@ export const useMixtapeStemPlaceholderState = ({
               ? 'mixtape.stemTrackStatusPreparing'
               : 'mixtape.stemTrackStatusQueued'
         ),
-        detail: t('mixtape.stemTrackSilentHint'),
+        detail: t(playbackHint),
         percent: null
       }
     }

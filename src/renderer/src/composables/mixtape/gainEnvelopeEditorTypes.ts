@@ -1,5 +1,7 @@
+import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import type { Ref } from 'vue'
 import type {
+  MixtapeWaveformStemId,
   MixtapeEnvelopeParamId,
   MixtapeGainPoint,
   MixtapeMuteSegment,
@@ -24,7 +26,21 @@ export type MixSegmentMask = {
   width: number
 }
 
-export type MixParamUndoEntry =
+export type StemEnvelopeSnapshot = {
+  trackId: string
+  points: MixtapeGainPoint[]
+  effectsOnly?: boolean
+  filterOuts?: import('@shared/mixtapeFilterOut').FilterOut[]
+  echoOuts?: import('@shared/mixtapeEchoOut').EchoOut[]
+}
+
+type MixParamEdit =
+  | { type: 'sample'; id: string; project: string; clip: MixtapeSampleClip | null }
+  | {
+      type: 'stemHandoff'
+      stem: MixtapeWaveformStemId | 'low' | 'mid' | 'high' | 'volume'
+      tracks: StemEnvelopeSnapshot[]
+    }
   | {
       type: 'envelope'
       trackId: string
@@ -39,8 +55,11 @@ export type MixParamUndoEntry =
     }
   | {
       type: 'external'
-      undo: () => boolean
+      undo: () => boolean | Promise<boolean>
+      redo?: () => boolean | Promise<boolean>
     }
+
+export type MixParamUndoEntry = MixParamEdit & { transitionPresetKey?: string }
 
 export type CreateMixtapeGainEnvelopeEditorParams = {
   tracks: Ref<MixtapeTrack[]>
@@ -51,5 +70,10 @@ export type CreateMixtapeGainEnvelopeEditorParams = {
   resolveActiveParam: () => MixtapeEnvelopeParamId | null
   isSegmentSelectionMode: () => boolean
   isEditable: () => boolean
+  readSample?: (id: string) => MixtapeSampleClip | null
+  restoreSample?: (id: string, project: string, clip: MixtapeSampleClip | null) => Promise<boolean>
+  onTrackEffectsChanged?: () => void
+  onVocalOnlySaveError?: () => void
+  onStemHandoffSaveError?: (stem: MixtapeWaveformStemId | 'low' | 'mid' | 'high' | 'volume') => void
   onGestureActiveChange?: (active: boolean) => void
 }

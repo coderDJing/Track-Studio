@@ -1,4 +1,4 @@
-import { createSongEnergyFft } from './songEnergyFft'
+import { createRealInputFft } from '../../shared/realInputFft'
 
 export const SONG_ENERGY_MODEL_SAMPLE_RATE = 16000
 export const SONG_ENERGY_MODEL_CHANNELS = 1
@@ -68,7 +68,7 @@ const melFilters = (() => {
   return filters
 })()
 
-const transformRealFft = createSongEnergyFft(FFT_SIZE)
+const transformRealFft = createRealInputFft(FFT_SIZE)
 
 export const getSongEnergyMelFrameCount = (sampleCount: number) =>
   Math.floor(sampleCount / FRAME_HOP_SIZE) + 1

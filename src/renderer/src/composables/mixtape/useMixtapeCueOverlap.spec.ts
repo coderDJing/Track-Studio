@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
   invoke.mockImplementation(async (_channel: string, payload: MixtapeArrangementRequest) => {
+    if (_channel === 'mixtape:project:get-bpm-envelope') return readMixtapeGlobalTempoSnapshot()
     const { playlistId: _playlistId, ...snapshot } = payload
     return { updated: snapshot.entries.length, snapshot }
   })
@@ -98,7 +99,7 @@ describe('manual Mixtape cue overlap workflow', () => {
     expect(invoke).not.toHaveBeenCalled()
     await s.controller.open() // mock closes as cancel
     expect(s.dialog()?.buildPlan(settings).valid).toBe(true)
-    expect(invoke).not.toHaveBeenCalled()
+    expect(invoke.mock.calls.map((call) => call[0])).toEqual(['mixtape:project:get-bpm-envelope'])
     expect(JSON.stringify(s.tracks.value)).toBe(before)
     expect(readMixtapeGlobalTempoSnapshot()).toEqual(tempo)
     expect(s.pushUndo).not.toHaveBeenCalled()
@@ -112,18 +113,23 @@ describe('manual Mixtape cue overlap workflow', () => {
     const dialog = s.dialog()
     if (!dialog) throw new Error('dialog missing')
     await dialog.confirm(settings)
-    expect(invoke).toHaveBeenCalledOnce()
-    expect(invoke.mock.calls[0][0]).toBe('mixtape:project:apply-arrangement')
+    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(invoke.mock.calls[1][0]).toBe('mixtape:project:apply-arrangement')
     expect(s.tracks.value.map((track) => track.bpm)).toEqual([128, 128])
     expect(s.tracks.value[1].startSec).toBe(75)
     expect(s.tracks.value[0].gainEnvelope).toEqual(JSON.parse(before)[0].gainEnvelope)
     expect(s.pushUndo).toHaveBeenCalledOnce()
-    const undo = s.pushUndo.mock.calls[0][0] as () => boolean
-    expect(undo()).toBe(true)
+    const [undo, redo] = s.pushUndo.mock.calls[0]
+    expect(await undo()).toBe(true)
     await vi.waitFor(() => expect(s.controller.busy.value).toBe(false))
-    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(invoke).toHaveBeenCalledTimes(3)
     expect(JSON.stringify(s.tracks.value)).toBe(before)
     expect(readMixtapeGlobalTempoSnapshot()).toEqual(tempo)
+    expect(await redo()).toBe(true)
+    expect(s.tracks.value[1].startSec).toBe(75)
+    s.tracks.value[1].startSec = 50
+    expect(await undo()).toBe(false)
+    expect(invoke).toHaveBeenCalledTimes(4)
   })
 
   it('does not apply an open dialog to a newly selected project', async () => {
@@ -134,7 +140,7 @@ describe('manual Mixtape cue overlap workflow', () => {
     s.playlistId.value = 'mix'
     expect(s.dialog()?.isCurrentProject()).toBe(false)
     await expect(s.dialog()?.confirm(settings)).rejects.toThrow('CHANGED')
-    expect(invoke).not.toHaveBeenCalled()
+    expect(invoke.mock.calls.map((call) => call[0])).toEqual(['mixtape:project:get-bpm-envelope'])
   })
 
   it('keeps a completed save out of the view and undo stack after reopening the project', async () => {
@@ -173,6 +179,6 @@ describe('manual Mixtape cue overlap workflow', () => {
     await s.controller.open()
     s.blocked.value = true
     await expect(s.dialog()?.confirm(settings)).rejects.toThrow('CHANGED')
-    expect(invoke).not.toHaveBeenCalled()
+    expect(invoke.mock.calls.map((call) => call[0])).toEqual(['mixtape:project:get-bpm-envelope'])
   })
 })

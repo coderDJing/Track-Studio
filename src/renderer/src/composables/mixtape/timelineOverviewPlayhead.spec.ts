@@ -183,3 +183,55 @@ describe('mixtape overview playback coordinates', () => {
     expect(scene.resolvers.overviewPlayheadStyle.value.opacity).toBe('0')
   })
 })
+
+it('solos the clicked track on one loop pass for playback and split export sections', () => {
+  const a = track('a', 0)
+  a.vocalOnlyRanges = [{ startSec: 8, endSec: 12 }]
+  a.vocalEnvelope = [
+    { sec: 0, gain: 0.0001 },
+    { sec: 16, gain: 0.0001 }
+  ]
+  a.gainEnvelope = [
+    { sec: 0, gain: 0.4 },
+    { sec: 16, gain: 0.4 }
+  ]
+  const { resolvers } = createScene([a, track('b', 4)])
+  const entry = {
+    startSec: 0,
+    trackId: 'a',
+    duration: 20,
+    trackDuration: 20,
+    localStartSec: 0,
+    tempoSnapshot: {
+      baseDurationSec: 16,
+      loopSegments: [{ startSec: 4, endSec: 8, repeatCount: 1 }]
+    },
+    mixEnvelopes: {},
+    mixEnvelopeSources: {},
+    volumeMuteSegments: []
+  }
+  const gain = resolvers.resolveEntryEnvelopeValue
+  for (const stem of ['bass', 'drums', 'inst'] as const) {
+    for (const sec of [4, 7.99, 12, 16]) expect(gain(entry, stem, sec)).toBe(1)
+    for (const sec of [8, 9, 11.99]) expect(gain(entry, stem, sec)).toBe(0.0001)
+    expect(gain({ ...entry, localStartSec: 8, duration: 4 }, stem, 1)).toBe(0.0001)
+    expect(gain({ ...entry, trackId: 'b' }, stem, 9)).toBe(1)
+  }
+  expect(gain(entry, 'vocal', 7.99)).toBe(0.0001)
+  expect(gain(entry, 'vocal', 8)).toBe(1)
+  expect(gain(entry, 'vocal', 12)).toBe(0.0001)
+  expect(gain(entry, 'gain', 9)).toBe(0.4)
+  a.bassMuteRanges = [{ startSec: 12, endSec: 16 }]
+  expect(gain(entry, 'bass', 13)).toBe(0.0001)
+  expect(gain(entry, 'drums', 13)).toBe(1)
+  expect(gain(entry, 'bass', 16)).toBe(1)
+  expect(gain({ ...entry, rangeEq: true }, 'vocal', 6)).toBe(1)
+  expect(gain({ ...entry, rangeEq: true }, 'bass', 13)).toBe(0.0001)
+
+  const replaced = { ...entry, startSec: 5, replacementRanges: [{ start: 8, end: 12 }] }
+  expect(gain(replaced, 'volume', 2)).toBe(1)
+  expect(gain(replaced, 'volume', 3)).toBe(0)
+  expect(gain(replaced, 'volume', 7)).toBe(1)
+  expect(gain({ ...replaced, sampleClip: true }, 'volume', 3)).toBe(1)
+  expect(gain({ ...replaced, sampleClip: true, echoTap: { sourceId: a.id } }, 'volume', 3)).toBe(0)
+})

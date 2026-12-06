@@ -542,6 +542,6 @@ export const resolveMixtapeGlobalBpmVisualRange = (params: {
   return {
     baseBpm,
     minBpm: clampRange.minBpm,
-    maxBpm: clampRange.maxBpm
+    maxBpm: Math.max(clampRange.maxBpm, ...params.points.map((point) => point.bpm))
   }
 }

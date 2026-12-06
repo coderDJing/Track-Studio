@@ -16,7 +16,7 @@ export const createGainEnvelopePersistModule = () => {
     {
       param: MixtapeEnvelopeParamId
       trackId: string
-      gainEnvelope: Array<{ sec: number; gain: number }>
+      gainEnvelope: MixtapeGainPoint[]
     }
   >()
   const pendingVolumeMutePersist = new Map<string, Array<{ startSec: number; endSec: number }>>()
@@ -34,7 +34,7 @@ export const createGainEnvelopePersistModule = () => {
     if (!pendingMixEnvelopePersist.size || !window?.electron?.ipcRenderer?.invoke) return
     const grouped = new Map<
       MixtapeEnvelopeParamId,
-      Array<{ itemId: string; gainEnvelope: Array<{ sec: number; gain: number }> }>
+      Array<{ itemId: string; gainEnvelope: MixtapeGainPoint[] }>
     >()
     for (const item of pendingMixEnvelopePersist.values()) {
       if (!grouped.has(item.param)) grouped.set(item.param, [])
@@ -79,10 +79,7 @@ export const createGainEnvelopePersistModule = () => {
     pendingMixEnvelopePersist.set(`${param}:${safeTrackId}`, {
       param,
       trackId: safeTrackId,
-      gainEnvelope: points.map((point) => ({
-        sec: Number(point.sec),
-        gain: Number(point.gain)
-      }))
+      gainEnvelope: points.map((point) => ({ ...point }))
     })
     clearMixEnvelopePersistTimer()
     mixEnvelopePersistTimer = setTimeout(() => {

@@ -5,13 +5,18 @@ import {
   rendererFilePathKey
 } from '@renderer/utils/filePathComparison'
 import { normalizeMixtapeFilePath } from '@renderer/composables/mixtape/mixtapeTrackSnapshot'
-import { normalizeSongBeatGridDownbeatBeatOffset } from '@shared/songBeatGridMapV2'
+import {
+  normalizeSongBeatGridDownbeatBeatOffset,
+  normalizeSongBeatGridMapV2,
+  type SongBeatGridMapV2
+} from '@shared/songBeatGridMapV2'
 
 type BpmAnalysisEntry = {
   bpm: number
   firstBeatMs: number
   downbeatBeatOffset?: number
   timeBasisOffsetMs?: number
+  beatGridMap?: SongBeatGridMapV2
 }
 
 const resolveBpmAnalysisMap = (results: unknown[]) => {
@@ -25,6 +30,7 @@ const resolveBpmAnalysisMap = (results: unknown[]) => {
             firstBeatMs?: unknown
             downbeatBeatOffset?: unknown
             timeBasisOffsetMs?: unknown
+            beatGridMap?: unknown
           })
         : null
     const filePath = normalizeMixtapeFilePath(payload?.filePath)
@@ -44,7 +50,9 @@ const resolveBpmAnalysisMap = (results: unknown[]) => {
       bpm: bpmValue,
       firstBeatMs,
       downbeatBeatOffset: downbeatBeatOffset ?? undefined,
-      timeBasisOffsetMs
+      timeBasisOffsetMs,
+      beatGridMap:
+        normalizeSongBeatGridMapV2(payload?.beatGridMap, { allowSingleClip: true }) ?? undefined
     })
   }
   return analysisMap
@@ -55,7 +63,7 @@ export const buildMixtapeBpmTargets = (tracks: MixtapeTrack[]) => {
   const targets: string[] = []
   for (const track of tracks) {
     const filePath = normalizeMixtapeFilePath(track.filePath)
-    if (!filePath || unique.has(filePath)) continue
+    if (!filePath || track.fileMissing || unique.has(filePath)) continue
     const bpmValue = Number(track.gridBaseBpm ?? track.originalBpm ?? track.bpm)
     const firstBeatMsValue = Number(track.firstBeatMs)
     const downbeatBeatOffsetValue = Number(track.downbeatBeatOffset)
@@ -125,7 +133,16 @@ export const applyBpmResultsToTracks = (tracks: MixtapeTrack[], results: unknown
       trackAnalysis.timeBasisOffsetMs !== undefined &&
       (!Number.isFinite(currentTimeBasisOffsetMs) ||
         Math.abs(trackAnalysis.timeBasisOffsetMs - currentTimeBasisOffsetMs) > 0.001)
-    if (!bpmChanged && !firstBeatChanged && !downbeatBeatOffsetChanged && !timeBasisOffsetChanged) {
+    const gridChanged =
+      trackAnalysis.beatGridMap !== undefined &&
+      trackAnalysis.beatGridMap.signature !== track.beatGridMap?.signature
+    if (
+      !bpmChanged &&
+      !firstBeatChanged &&
+      !downbeatBeatOffsetChanged &&
+      !timeBasisOffsetChanged &&
+      !gridChanged
+    ) {
       return track
     }
     changedCount += 1
@@ -138,7 +155,8 @@ export const applyBpmResultsToTracks = (tracks: MixtapeTrack[], results: unknown
       masterTempo: track.masterTempo !== false,
       firstBeatMs: trackAnalysis.firstBeatMs,
       downbeatBeatOffset: trackAnalysis.downbeatBeatOffset ?? track.downbeatBeatOffset,
-      timeBasisOffsetMs: trackAnalysis.timeBasisOffsetMs ?? track.timeBasisOffsetMs
+      timeBasisOffsetMs: trackAnalysis.timeBasisOffsetMs ?? track.timeBasisOffsetMs,
+      ...(trackAnalysis.beatGridMap ? { beatGridMap: trackAnalysis.beatGridMap } : {})
     }
   })
 

@@ -1,3 +1,4 @@
+import type { trackPitchMessage } from '@shared/mixtapeTrackPitch'
 import r3WorkletSource from '../../workers/mixtapeTransportR3.worklet.js?raw'
 import { R3_MW_OPTIONS, loadR3WasmBinary } from './timelineTransportR3Source'
 
@@ -18,6 +19,7 @@ export type MixtapeStretchTempoTarget = {
 }
 
 export type MixtapeStretchTask = {
+  pitch?: ReturnType<typeof trackPitchMessage>
   /** 调用方用来把结果对回具体轨道（trackId 或 trackId::stemId）。 */
   key: string
   /** plan buffer 的通道数据，postMessage 时转移所有权，建任务时传入副本。 */
@@ -275,6 +277,7 @@ export const runMixtapeStretchTasks = async (params: {
               id,
               payload: {
                 channels: task.channels,
+                pitch: task.pitch,
                 sourceSampleRate: task.sourceSampleRate,
                 startTimeSec: task.startTimeSec,
                 stopTimeSec: task.stopTimeSec,

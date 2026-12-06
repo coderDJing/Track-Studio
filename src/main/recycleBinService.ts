@@ -44,6 +44,7 @@ import { remapTrackVersionFile } from './services/trackVersions'
 import { runPlaybackAwareBackgroundFileIo } from './services/playbackForegroundActivity'
 import { moveFileWithoutOverwrite } from './services/moveFileWithoutOverwrite'
 import { getLibraryDb } from './libraryDb'
+import { getMixtapeVaultRootAbs } from './services/libraryStemAssetStorage'
 import {
   captureRecyclePlaylistUuid,
   resolveRecycleRestoreTarget
@@ -110,7 +111,6 @@ type PermanentDeleteFileOptions = {
   expectedVersion?: string
 }
 
-const MIXTAPE_VAULT_DIR_NAME = '.mixtape_vault'
 const UNIQUE_MOVE_MAX_ATTEMPTS = 64
 
 export type MixtapeMissingResolveSource = 'recycle_bin' | 'mixtape_vault'
@@ -132,11 +132,7 @@ export function getRecycleBinRootAbs(): string | null {
   return path.join(libraryRoot, getCoreFsDirName('RecycleBin'))
 }
 
-export function getMixtapeVaultRootAbs(): string | null {
-  const libraryRoot = getLibraryRootAbs()
-  if (!libraryRoot) return null
-  return path.join(libraryRoot, getCoreFsDirName('MixtapeLibrary'), MIXTAPE_VAULT_DIR_NAME)
-}
+export { getMixtapeVaultRootAbs }
 
 function normalizePathForCompare(value: string): string {
   const normalized = path.resolve(String(value || ''))
@@ -455,7 +451,8 @@ async function moveReferencedMixtapeFileToVault(
   if (!sourcePath) return { moved: false, error: 'invalid source path' }
   const vaultRoot = getMixtapeVaultRootAbs()
   if (!vaultRoot) return { moved: false, error: 'vault root unavailable' }
-  if (!(await statIfPresent(sourcePath))) {
+  const sourceStat = await statIfPresent(sourcePath)
+  if (!sourceStat) {
     return { moved: false, error: 'source file missing' }
   }
   await fs.ensureDir(vaultRoot)
@@ -469,6 +466,19 @@ async function moveReferencedMixtapeFileToVault(
   syncMixtapeFilePathReference(sourcePath, destPath)
   syncSetFilePathReference(sourcePath, destPath)
   remapTrackVersionFile(sourcePath, destPath)
+  await transferTrackCaches({
+    fromRoot: getRecycleBinRootAbs(),
+    toRoot: vaultRoot,
+    fromPath: sourcePath,
+    toPath: destPath,
+    fromStat: { size: sourceStat.size, mtimeMs: sourceStat.mtimeMs }
+  }).catch((error) => {
+    log.error('[recycleBin] transfer analysis to mixtape vault failed', {
+      sourcePath,
+      destPath,
+      error
+    })
+  })
   return { moved: true, destPath }
 }
 

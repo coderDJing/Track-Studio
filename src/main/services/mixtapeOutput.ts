@@ -193,21 +193,25 @@ const buildDefaultFilename = () => {
 
 const stripKnownAudioExt = (value: string) => value.replace(/\.(wav|mp3)$/i, '')
 
-const resolveOutputFilePath = async (
+export const resolveOutputFilePath = async (
   outputDir: string,
   outputFilename: string,
-  outputFormat: MixtapeOutputFormat
+  outputFormat: MixtapeOutputFormat,
+  withCue = false
 ) => {
   await fs.ensureDir(outputDir)
   const ext = outputFormat === 'mp3' ? '.mp3' : '.wav'
   const sanitized = sanitizeFilename(outputFilename) || buildDefaultFilename()
   const baseName = stripKnownAudioExt(sanitized) || buildDefaultFilename()
-  let candidate = path.join(outputDir, `${baseName}${ext}`)
-  if (!(await fs.pathExists(candidate))) return candidate
+  const available = async (file: string) =>
+    !(await fs.pathExists(file)) &&
+    (!withCue || !(await fs.pathExists(file.slice(0, -ext.length) + '.cue')))
+  const candidate = path.join(outputDir, `${baseName}${ext}`)
+  if (await available(candidate)) return candidate
   let index = 1
   while (true) {
     const next = path.join(outputDir, `${baseName} (${index})${ext}`)
-    if (!(await fs.pathExists(next))) return next
+    if (await available(next)) return next
     index += 1
   }
 }

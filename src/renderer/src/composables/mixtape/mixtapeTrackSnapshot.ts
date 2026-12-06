@@ -1,4 +1,9 @@
+import { formatPlayerTime } from '@shared/playerTime'
+import { normalizePitchSemitones } from '@shared/keyDisplay'
+import { readRhythmRanges } from '@shared/mixtapeRhythmFx'
+import { readFilterOuts } from '@shared/mixtapeFilterOut'
 import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { readPositionLockIds } from '@shared/mixtapePositionLocks'
 import { normalizeSongHotCues } from '@shared/hotCues'
 import { normalizeSongMemoryCues } from '@shared/memoryCues'
 import {
@@ -11,6 +16,11 @@ import {
 } from '@renderer/composables/mixtape/constants'
 import { normalizeMixtapeTrackLoopSegments } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import { normalizeTrackBpmValue } from '@renderer/composables/mixtape/trackTempoModel'
+import { readEchoOuts } from '@shared/mixtapeEchoOut'
+import { readStudioTransitionFx } from '@shared/mixtapeStudioTransitionFx'
+import { readStudioSourceWindow } from '@shared/mixtapeStudioSourceWindow'
+import { readStudioInitialEnvelopeKeys } from '@shared/mixtapeStudioInitialAutomation'
+import { readVocalOnlyRanges } from '@shared/mixtapeVocalOnly'
 import { normalizeVolumeMuteSegments } from '@renderer/composables/mixtape/volumeMuteSegments'
 import type {
   MixtapeRawItem,
@@ -129,6 +139,7 @@ export const parseSnapshot = (
   const parsedBassEnvelope = normalizeMixEnvelopePoints('bass', info?.bassEnvelope)
   const parsedDrumsEnvelope = normalizeMixEnvelopePoints('drums', info?.drumsEnvelope)
   const parsedVolumeEnvelope = normalizeMixEnvelopePoints('volume', info?.volumeEnvelope)
+  const initialEnvelopeKeys = readStudioInitialEnvelopeKeys(info?.studioInitialEnvelopeKeys)
   const parsedVolumeMuteSegments = normalizeVolumeMuteSegments(
     info?.volumeMuteSegments,
     Number(info?.durationSec)
@@ -158,13 +169,38 @@ export const parseSnapshot = (
   const parsedStemInstPath = normalizeMixtapeFilePath(info?.stemInstPath) || undefined
   const parsedStemBassPath = normalizeMixtapeFilePath(info?.stemBassPath) || undefined
   const parsedStemDrumsPath = normalizeMixtapeFilePath(info?.stemDrumsPath) || undefined
+  const durationSec =
+    typeof info?.durationSec === 'number' &&
+    Number.isFinite(info.durationSec) &&
+    info.durationSec > 0
+      ? info.durationSec
+      : undefined
   return {
     id: String(raw?.id || `${filePath}-${index}`),
+    energyScore: typeof info?.energyScore === 'number' ? info.energyScore : undefined,
+    energyAlgorithmVersion:
+      typeof info?.energyAlgorithmVersion === 'number' ? info.energyAlgorithmVersion : undefined,
+    genre: typeof info?.genre === 'string' ? info.genre : undefined,
+    mashupSourcePath:
+      typeof info?.mashupSourcePath === 'string' ? info.mashupSourcePath : undefined,
+    mixOutSec:
+      typeof info?.mixOutSec === 'number' && info.mixOutSec > 0 ? info.mixOutSec : undefined,
+    studioSourceWindow: readStudioSourceWindow(info?.studioSourceWindow),
+    ...(Object.keys(initialEnvelopeKeys).length && {
+      studioInitialEnvelopeKeys: initialEnvelopeKeys
+    }),
+    studioSongStructure: raw.studioSongStructure,
+    positionLockIds: readPositionLockIds(info?.positionLockIds),
     mixOrder: Number(raw?.mixOrder) || index + 1,
     title: String(info?.title || fileName || unknownTrackLabel),
     artist: String(info?.artist || ''),
-    duration: String(info?.duration || ''),
+    duration:
+      info?.mashupSourcePath && durationSec
+        ? formatPlayerTime(durationSec).padStart(5, '0')
+        : String(info?.duration || ''),
+    durationSec,
     filePath,
+    ...(raw.fileMissing && { fileMissing: true }),
     originPath: String(raw?.originPathSnapshot || ''),
     originPlaylistUuid: raw?.originPlaylistUuid ? String(raw.originPlaylistUuid) : null,
     hotCues: normalizeSongHotCues(info?.hotCues),
@@ -174,6 +210,7 @@ export const parseSnapshot = (
     bpm: parsedBpm,
     gridBaseBpm: normalizeTrackBpmValue(info?.gridBaseBpm) ?? parsedBpm,
     originalBpm: parsedOriginalBpm,
+    pitchSemitones: normalizePitchSemitones(Number(info?.pitchSemitones)),
     masterTempo: parsedMasterTempo,
     startSec: parsedStartSec,
     laneIndex: parsedLaneIndex,
@@ -188,6 +225,17 @@ export const parseSnapshot = (
     bassEnvelope: parsedBassEnvelope.length ? parsedBassEnvelope : undefined,
     drumsEnvelope: parsedDrumsEnvelope.length ? parsedDrumsEnvelope : undefined,
     volumeEnvelope: parsedVolumeEnvelope.length ? parsedVolumeEnvelope : undefined,
+    pumpRanges: readRhythmRanges('pumpRanges', info?.pumpRanges),
+    riserRanges: readRhythmRanges('riserRanges', info?.riserRanges),
+    filterOuts: readFilterOuts(info?.filterOuts),
+    echoOuts: readEchoOuts(info?.echoOuts),
+    studioTransitionFx: readStudioTransitionFx(info?.studioTransitionFx),
+    vocalMuteRanges: readVocalOnlyRanges(info?.vocalMuteRanges),
+    drumsMuteRanges: readVocalOnlyRanges(info?.drumsMuteRanges),
+    bassMuteRanges: readVocalOnlyRanges(info?.bassMuteRanges),
+    instMuteRanges: readVocalOnlyRanges(info?.instMuteRanges),
+    instrumentalRanges: readVocalOnlyRanges(info?.instrumentalRanges),
+    vocalOnlyRanges: readVocalOnlyRanges(info?.vocalOnlyRanges),
     volumeMuteSegments: parsedVolumeMuteSegments.length ? parsedVolumeMuteSegments : undefined,
     firstBeatMs: parsedFirstBeatMs,
     downbeatBeatOffset: parsedDownbeatBeatOffset,

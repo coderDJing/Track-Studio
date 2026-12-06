@@ -6,7 +6,7 @@
     "enterNewShortcut": "请直接在键盘上输入新的快捷键",
     "shortcutSetFailed": "快捷键设置失败，可能是由于冲突或错误",
     "shortcutSaveFailed": "无法保存快捷键，请重试。",
-    "shortcutSaving": "正在保存…",
+    "shortcutSaving": "正在保存",
     "tryOtherCombinations": "请尝试其他组合",
     "playerGlobalShortcuts": "全局播放快捷键",
     "playerGlobalShortcutsHint": "即使窗口最小化，也可以通过这些组合键播放/暂停、快进、快退、切歌或快速定位。",

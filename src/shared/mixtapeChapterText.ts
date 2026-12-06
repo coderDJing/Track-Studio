@@ -84,8 +84,8 @@ export const resolveMixtapeChapterEntrySec = (track: MixtapeChapterTrackInput): 
   return Number.isFinite(raw) ? Math.max(0, raw) : 0
 }
 
-export const buildMixtapeChapterText = (tracks: MixtapeChapterTrackInput[]): string => {
-  const rows = tracks
+export const mixtapeChapterRows = (tracks: MixtapeChapterTrackInput[]) =>
+  tracks
     .map((track, index) => {
       const entrySec = resolveMixtapeChapterEntrySec(track)
       if (entrySec === null) return null
@@ -99,7 +99,8 @@ export const buildMixtapeChapterText = (tracks: MixtapeChapterTrackInput[]): str
     .filter((row): row is NonNullable<typeof row> => row !== null)
     .sort((left, right) => left.entrySec - right.entrySec || left.order - right.order)
 
-  return rows
+export const buildMixtapeChapterText = (tracks: MixtapeChapterTrackInput[]): string => {
+  return mixtapeChapterRows(tracks)
     .map((row, index) => {
       const sec = index === 0 ? 0 : Math.max(0, row.entrySec)
       return formatMixtapeChapterLine(formatMixtapeChapterTimestamp(sec), row.title, row.artist)

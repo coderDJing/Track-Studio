@@ -91,6 +91,9 @@ importers:
       rust_package:
         specifier: ./rust_package
         version: link:rust_package
+      sax:
+        specifier: 1.6.1
+        version: 1.6.1
       serato-connect:
         specifier: 1.4.6
         version: 1.4.6

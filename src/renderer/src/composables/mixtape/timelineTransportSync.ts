@@ -15,6 +15,8 @@ import type { TransportPlayableSource } from '@renderer/composables/mixtape/time
 import type { SerializedTrackTempoSnapshot } from '@renderer/composables/mixtape/types'
 
 type TransportSyncEntry = {
+  echoTap?: { sourceId: string }
+  sampleClip?: true
   trackId: string
   startSec: number
   sourceDuration?: number
@@ -357,7 +359,21 @@ export const applyTimelineTransportSync = (
     const end = start + (Number(entry.duration) || 0)
     return timelineSec >= start && timelineSec < end
   })
-  if (!activeNodes.length) {
+  for (const node of activeNodes) {
+    if (!node.entry.sampleClip && !node.entry.echoTap) continue
+    const local = resolveEntryLocalSecAtTimelineSec(
+      node.entry,
+      timelineSec,
+      resolveNodeLatencySec(node)
+    )
+    const rate = resolveTransportEntryPlaybackRate(node.entry, local)
+    const when = Number.isFinite(params.automationAtSec)
+      ? Math.max(0, Number(params.automationAtSec))
+      : audioCtx.currentTime
+    node.source.playbackRate.setTargetAtTime(rate, when, 0.04)
+  }
+  const mixNodes = activeNodes.filter((node) => !node.entry.sampleClip && !node.entry.echoTap)
+  if (!mixNodes.length) {
     return {
       masterTrackId: '',
       activeTrackCount: 0,
@@ -366,9 +382,9 @@ export const applyTimelineTransportSync = (
   }
 
   let nextMasterId = params.masterTrackId
-  const existingMaster = activeNodes.find((node) => node.trackId === nextMasterId) || null
+  const existingMaster = mixNodes.find((node) => node.trackId === nextMasterId) || null
   const masterNode =
-    existingMaster || [...activeNodes].sort((a, b) => a.entry.startSec - b.entry.startSec)[0]
+    existingMaster || [...mixNodes].sort((a, b) => a.entry.startSec - b.entry.startSec)[0]
   if (!masterNode) {
     return {
       masterTrackId: '',
@@ -406,7 +422,7 @@ export const applyTimelineTransportSync = (
   const diagnostics: TransportSyncDiagnostic[] = []
   const orderedActiveNodes = [
     masterNode,
-    ...activeNodes.filter((node) => node.trackId !== masterNode.trackId)
+    ...mixNodes.filter((node) => node.trackId !== masterNode.trackId)
   ]
   let masterEstimatedSourceSec: number | null = null
   for (const node of orderedActiveNodes) {

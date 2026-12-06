@@ -70,7 +70,7 @@
     "columnOriginal": "原文件名",
     "columnTarget": "目标文件名",
     "columnStatus": "状态",
-    "previewGenerating": "正在生成预览…",
+    "previewGenerating": "正在生成预览",
     "previewEmpty": "尚未生成预览。",
     "previewNoMatches": "没有匹配结果",
     "previewLockedTitle": "先完成上一步",

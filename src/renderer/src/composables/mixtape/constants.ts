@@ -2,10 +2,10 @@ const MIXTAPE_TRACK_UI_SCALE = 1.5
 export const MIXTAPE_BASE_TRACK_LANE_HEIGHT = Math.round(
   Math.max(28, 36) * 4 * MIXTAPE_TRACK_UI_SCALE
 )
-export const MIXTAPE_ENVELOPE_PREVIEW_BASE_LANE_HEIGHT = 63
+export const MIXTAPE_ENVELOPE_PREVIEW_BASE_LANE_HEIGHT = 48
 export const MIXTAPE_OVERVIEW_BASE_LANE_HEIGHT = 12
 // 展开到 4 轨时把包络预览与概览压薄，把省下的高度让给泳道区。
-export const MIXTAPE_ENVELOPE_PREVIEW_COMPACT_LANE_HEIGHT = 44
+export const MIXTAPE_ENVELOPE_PREVIEW_COMPACT_LANE_HEIGHT = 34
 export const MIXTAPE_OVERVIEW_COMPACT_LANE_HEIGHT = 8
 export const BASE_PX_PER_SEC = 80
 export const MIXTAPE_WIDTH_SCALE = 0.1 * MIXTAPE_TRACK_UI_SCALE
@@ -20,7 +20,8 @@ export const WHEEL_ZOOM_RATIO_STEP = 0.025
 export const WHEEL_ZOOM_MAX_STEP = 0.3
 export const WHEEL_MAX_STEPS_PER_FRAME = 2
 export const WHEEL_LINE_HEIGHT_PX = 16
-export const LANE_GAP = 8
+export const LANE_GAP = 2
+export const TRACK_LANE_BORDER_PX = 2
 export const DEFAULT_LANE_COUNT = 2
 export const MAX_LANE_COUNT = 4
 
@@ -74,7 +75,7 @@ export const resolveMixtapeStoredLaneIndex = (value: unknown, fallbackIndex = 0)
     value,
     Math.max(0, Math.floor(Number(fallbackIndex) || 0)) % DEFAULT_LANE_COUNT
   )
-export const LANE_PADDING_TOP = 10
+export const LANE_PADDING_TOP = 2
 export const TIMELINE_SIDE_PADDING_PX = 18
 export const TIMELINE_END_EXTENSION_PX = 120
 export const MIXTAPE_WAVEFORM_Y_OFFSET = 1

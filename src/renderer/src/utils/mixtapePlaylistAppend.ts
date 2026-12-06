@@ -30,6 +30,7 @@ type MixtapeAppendInfo = {
   keyAnalysisAlgorithmVersion: number | undefined
   originalKey: string | undefined
   originalBpm: number | undefined
+  sourceSetItemId?: string
   energyScore: number | undefined
   energyAlgorithmVersion: number | undefined
   energyAnalysis: ISongInfo['energyAnalysis']
@@ -72,7 +73,7 @@ const resolveFileNameAndFormat = (filePath: string) => {
   }
 }
 
-const buildSongSnapshot = (
+export const buildSongSnapshot = (
   filePath: string,
   song?: SongSnapshotInput | null
 ): MixtapeAppendInfo => {
@@ -95,6 +96,7 @@ const buildSongSnapshot = (
     keyAnalysisAlgorithmVersion: song?.keyAnalysisAlgorithmVersion,
     originalKey: song?.key,
     originalBpm: song?.bpm,
+    sourceSetItemId: song?.setItemId,
     energyScore: song?.energyScore,
     energyAlgorithmVersion: song?.energyAlgorithmVersion,
     energyAnalysis: song?.energyAnalysis,

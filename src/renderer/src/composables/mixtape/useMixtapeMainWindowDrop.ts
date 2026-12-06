@@ -219,6 +219,53 @@ export const useMixtapeMainWindowDrop = ({
     }
   }
 
+  async function appendItems(playlistId: string, items: MixtapeDragSessionPayload['items']) {
+    const previousTrackCount = tracks.value.length
+    const result = (await window.electron.ipcRenderer.invoke('mixtape:append', {
+      playlistId,
+      items
+    })) as MixtapeAppendResult
+    const inserted = Math.max(0, Number(result?.inserted || 0))
+    if (payload.value.playlistId !== playlistId) return inserted
+    const skippedNoBpm = Math.max(0, Number(result?.skippedNoBpm || 0))
+    if (inserted <= 0 && skippedNoBpm > 0) {
+      showNotice('mixtape.dropNoBpmBlockedTitle', 'mixtape.dropNoBpmBlockedHint', skippedNoBpm)
+      return 0
+    }
+    if (inserted <= 0) {
+      showNotice('mixtape.dropFailedTitle', 'mixtape.dropFailedHint')
+      return 0
+    }
+    try {
+      await loadMixtapeItems({ background: true })
+    } catch (error) {
+      console.error('[mixtape] Refresh after appending tracks failed', error)
+    }
+    if (payload.value.playlistId !== playlistId) return inserted
+    const selectedTrack = tracks.value[previousTrackCount] || tracks.value.at(-1)
+    if (selectedTrack?.id) {
+      selectedTrackId.value = selectedTrack.id
+    }
+    scrollTimelineToEnd()
+    showNotice(
+      'mixtape.dropAddedTitle',
+      skippedNoBpm > 0 ? 'mixtape.dropNoBpmSkippedHint' : 'mixtape.dropAddedHint',
+      inserted
+    )
+    return inserted
+  }
+
+  async function appendPickedTracks(playlistId: string, items: MixtapeDragSessionPayload['items']) {
+    if (!playlistId || playlistId !== payload.value.playlistId || dropBusy.value || !items.length)
+      return 0
+    dropBusy.value = true
+    try {
+      return await appendItems(playlistId, items)
+    } finally {
+      dropBusy.value = false
+    }
+  }
+
   const handleMixtapeSongDrop = async (event: DragEvent) => {
     const playlistId = normalizeText(payload.value.playlistId)
     if (!playlistId || dropBusy.value) return
@@ -240,32 +287,7 @@ export const useMixtapeMainWindowDrop = ({
         showNotice('mixtape.dropSelfTitle', 'mixtape.dropSelfHint', session.items.length)
         return
       }
-      const previousTrackCount = tracks.value.length
-      const result = (await window.electron.ipcRenderer.invoke('mixtape:append', {
-        playlistId,
-        items: session.items
-      })) as MixtapeAppendResult
-      const inserted = Math.max(0, Number(result?.inserted || 0))
-      const skippedNoBpm = Math.max(0, Number(result?.skippedNoBpm || 0))
-      if (inserted <= 0 && skippedNoBpm > 0) {
-        showNotice('mixtape.dropNoBpmBlockedTitle', 'mixtape.dropNoBpmBlockedHint', skippedNoBpm)
-        return
-      }
-      if (inserted <= 0) {
-        showNotice('mixtape.dropFailedTitle', 'mixtape.dropFailedHint')
-        return
-      }
-      await loadMixtapeItems({ background: true })
-      const selectedTrack = tracks.value[previousTrackCount] || tracks.value.at(-1)
-      if (selectedTrack?.id) {
-        selectedTrackId.value = selectedTrack.id
-      }
-      scrollTimelineToEnd()
-      showNotice(
-        'mixtape.dropAddedTitle',
-        skippedNoBpm > 0 ? 'mixtape.dropNoBpmSkippedHint' : 'mixtape.dropAddedHint',
-        inserted
-      )
+      await appendItems(playlistId, session.items)
     } catch {
       showNotice('mixtape.dropFailedTitle', 'mixtape.dropFailedHint')
     } finally {
@@ -296,6 +318,7 @@ export const useMixtapeMainWindowDrop = ({
     mixtapeDropOverlayTitle,
     mixtapeDropOverlayHint,
     dropBusy,
+    appendPickedTracks,
     handleMixtapeSongDragEnter,
     handleMixtapeSongDragOver,
     handleMixtapeSongDragLeave,

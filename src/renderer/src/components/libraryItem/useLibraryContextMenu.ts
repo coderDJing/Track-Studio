@@ -16,10 +16,8 @@ import { externalDjWriteMenuKind } from '@shared/externalLibrary'
 import { t } from '@renderer/utils/translate'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { createMissingAnalysisScanProgress } from '@renderer/utils/missingAnalysisScanProgress'
-import { DEFAULT_MIXTAPE_STEM_PROFILE } from '@shared/mixtapeStemProfiles'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
 import { invokeMetadataAutoFill } from '@renderer/utils/metadataAutoFill'
-import { setPendingMixtapeProjectMode } from '@renderer/composables/mixtape/stemMode'
 import { startAudioConvertFromFiles } from '@renderer/utils/audioConvertActions'
 import { appendOrderedTracksToMixtape } from '@renderer/utils/mixtapePlaylistAppend'
 import {
@@ -307,11 +305,9 @@ export function useLibraryContextMenu({
         })
         break
       }
-      case 'library.createStemMixtape':
-      case 'library.createEqMixtape': {
+      case 'library.createMixtape': {
         const currentDirData = getDirData()
         if (!currentDirData) break
-        const mixMode = result.menuName === 'library.createEqMixtape' ? 'eq' : 'stem'
         dirChildRendered.value = true
         dirChildShow.value = true
         const newUuid = uuidV4()
@@ -319,13 +315,7 @@ export function useLibraryContextMenu({
         currentDirData.children.unshift({
           uuid: newUuid,
           dirName: '',
-          type: 'mixtapeList',
-          mixMode,
-          stemProfile: DEFAULT_MIXTAPE_STEM_PROFILE
-        })
-        setPendingMixtapeProjectMode(newUuid, {
-          mixMode,
-          stemProfile: DEFAULT_MIXTAPE_STEM_PROFILE
+          type: 'mixtapeList'
         })
         break
       }

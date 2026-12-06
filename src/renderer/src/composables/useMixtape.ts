@@ -1,4 +1,17 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { arrangementKey } from '@shared/mixtapeTrackPitch'
+import { createLaneMonitor } from './mixtape/mixtapeLaneMonitor'
+import { useMixtapeSampleClips } from './mixtape/useMixtapeSampleClips'
+import { collectVirtualDjFadeRows, virtualDjFadeRows } from './mixtape/virtualDjFadePoints'
+import {
+  computed,
+  provide,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch
+} from 'vue'
 import { t } from '@renderer/utils/translate'
 import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -38,10 +51,7 @@ import { useMixtapeMainWindowDrop } from '@renderer/composables/mixtape/useMixta
 import { createMixtapeGeneratedGlobalTempoRefresh } from '@renderer/composables/mixtape/mixtapeGeneratedGlobalTempoRefresh'
 import { createMixtapeSongMetadataSync } from '@renderer/composables/mixtape/mixtapeSongMetadataSync'
 import { getKeyDisplayText as formatKeyDisplayText } from '@shared/keyDisplay'
-import {
-  DEFAULT_MIXTAPE_STEM_PROFILE,
-  resolveMixtapeStemModelByProfile
-} from '@shared/mixtapeStemProfiles'
+import { DEFAULT_MIXTAPE_STEM_PROFILE } from '@shared/mixtapeStemProfiles'
 import { FIXED_MIXTAPE_STEM_MODE } from '@shared/mixtapeStemMode'
 import {
   DEFAULT_LANE_COUNT,
@@ -49,7 +59,7 @@ import {
 } from '@renderer/composables/mixtape/constants'
 import { persistMixtapeProjectLaneCount } from '@renderer/composables/mixtape/mixtapeLaneCount'
 import { buildMixtapeChapterText } from '@shared/mixtapeChapterText'
-import { resolveMixtapeChapterAudibleEntrySec } from '@renderer/composables/mixtape/mixtapeChapterEntry'
+import { mixtapeStudioChapterInputs } from '@renderer/composables/mixtape/mixtapeChapterEntry'
 import { createClickThroughGuard } from '@renderer/utils/clickThroughGuard'
 import type {
   MixtapeMixMode,
@@ -92,10 +102,10 @@ const resolveInitialMixtapePayload = (): MixtapeOpenPayload => {
   }
 }
 type UseMixtapeOptions = {
-  layoutScaleDeps?: Ref<unknown>[]
+  tempoLaneExpanded: Readonly<Ref<boolean>>
 }
 
-export const useMixtape = (options: UseMixtapeOptions = {}) => {
+export const useMixtape = (options: UseMixtapeOptions) => {
   const contextMenuClickThroughGuard = createClickThroughGuard()
   const CONTEXT_MENU_SELECTOR = '[data-frkb-context-menu="true"]'
   const payload = ref<MixtapeOpenPayload>(resolveInitialMixtapePayload())
@@ -104,8 +114,11 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
   const mixtapeStemProfile = ref<RendererMixtapeStemProfile>(DEFAULT_MIXTAPE_STEM_PROFILE)
   const laneCount = ref(DEFAULT_LANE_COUNT)
   const tracks = ref<MixtapeTrack[]>([])
+  const laneMonitor = createLaneMonitor(true)
+  const sampleClips = useMixtapeSampleClips(() => String(payload.value.playlistId || ''), tracks)
   const mixtapeRawItems = ref<MixtapeRawItem[]>([])
   const mixtapeItemsLoading = ref(!!payload.value.playlistId)
+  const arrangementSelection = shallowRef(new Set<string>())
   const selectedTrackId = ref('')
   const pendingFocusItemId = ref(payload.value.focusItemId || '')
   const locatedTrackId = ref('')
@@ -133,6 +146,8 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
   const bpmAnalysisFailedCount = ref(0)
   const bpmAnalysisFailedReason = ref('')
   let playlistUpdateTimer: ReturnType<typeof setTimeout> | null = null
+  let playlistReloadInProgress = false
+  let playlistReloadPending = false
   const { notifyMissingTracksRemoved } = createMixtapeMissingTracksNotifier()
   const {
     clearTimelineLayoutCache,
@@ -159,6 +174,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     timelineVisualScale,
     envelopeLaneExpanded,
     handleTrackDragStart,
+    transportSongSpans,
     transportPlaying,
     transportDecoding,
     transportPreloading,
@@ -169,6 +185,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     playheadSec,
     followPlayheadEnabled,
     playheadTimeLabel,
+    timelineDurationSec,
     timelineDurationLabel,
     rulerMinuteTicks,
     rulerInactiveStyle,
@@ -176,18 +193,23 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     rulerPlayheadStyle,
     timelinePlayheadStyle,
     handleTransportToggle,
+    transitionAudio,
+    startTransportFrom,
+    transitionNavigation,
     handleTransportPlayFromStart,
     handleTransportStop,
-    handleRulerSeek,
+    suspendFollowPlayhead,
     locateTrackOnTimeline,
     handleToggleFollowPlayhead,
     transportError,
-    renderMixtapeOutputWav,
+    arrangedSamples,
+    loadSampleWaveform,
+    resolveSampleTimelineScale,
     setTransportMasterVolume,
     timelineScrollWrapRef,
     isTimelinePanning,
     handleTimelinePanStart,
-    handleTimelineHorizontalPanStart,
+    rulerNavigation,
     timelineScrollRef,
     timelineScrollbarOptions,
     timelineViewport,
@@ -199,19 +221,21 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     overviewRef,
     isOverviewDragging,
     handleOverviewMouseDown,
-    handleOverviewClick,
+    scrollTimelineToRatio,
     resolveOverviewTrackStyle,
     overviewViewportStyle,
     setZoomValue,
     applyRenderZoomImmediate
   } = useMixtapeTimeline({
     tracks,
+    sampleClips: sampleClips.clips,
+    laneMonitor,
     laneCount,
     bpmAnalysisActive,
     bpmAnalysisFailed,
     mixtapeMixMode,
     mixtapeStemMode,
-    layoutScaleDeps: options.layoutScaleDeps ? [...options.layoutScaleDeps, laneCount] : [laneCount]
+    tempoLaneExpanded: options.tempoLaneExpanded
   })
 
   // 泳道展开/收起只改视图，不写回任何曲目的 laneIndex：
@@ -249,7 +273,6 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     stemSeparationProgressText,
     stemSeparationRunningProgressLines,
     hasTrackStemPathsReady,
-    resolveTrackStemModel,
     pruneStemRuntimeProgressByTracks,
     handlePlaylistIdChange,
     resetStemResumeStateOnReopen,
@@ -283,7 +306,8 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
   const normalizeMixtapeStemMode = (_value: unknown): MixtapeStemMode => FIXED_MIXTAPE_STEM_MODE
   const trackContextMenuStyle = computed(() => ({
     left: `${trackContextMenuX.value}px`,
-    top: `${trackContextMenuY.value}px`
+    top: `${trackContextMenuY.value}px`,
+    maxHeight: `calc(100vh - ${trackContextMenuY.value + 8}px)`
   }))
   const beatAlignTrack = computed(() => {
     const trackId = beatAlignTrackId.value
@@ -327,6 +351,12 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     const style = runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
     return formatKeyDisplayText(raw, style)
   }
+  const formatArrangementKey = (track: MixtapeTrack) => formatTrackKey(arrangementKey(track))
+  const formatTrackMixMeta = (track: MixtapeTrack) => {
+    const bpm = t('mixtape.bpm') + ' ' + formatTrackBpm(track.bpm)
+    const key = formatArrangementKey(track)
+    return key ? bpm + ' | ' + t('columns.key') + ' ' + key : bpm
+  }
   const formatTrackOriginalMeta = (track?: MixtapeTrack | null) => {
     if (!track) return ''
     const originalBpm = Number(track.originalBpm)
@@ -346,12 +376,18 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
   }
   const resolveTrackTitleWithOriginalMeta = (track: MixtapeTrack) => {
     const baseTitle = resolveTrackTitle(track)
+    if (track.fileMissing) return t('mixtape.studio.sourceMissingTitle', { name: baseTitle })
     const originalMeta = formatTrackOriginalMeta(track)
     if (!originalMeta) return baseTitle
     return `${baseTitle} (${originalMeta})`
   }
+  provide(virtualDjFadeRows, () =>
+    collectVirtualDjFadeRows(tracks.value, arrangedSamples.value, resolveTrackSourceDurationSeconds)
+  )
+  const chapters = () => mixtapeStudioChapterInputs(tracks.value, resolveTrackDurationSeconds)
   const openChapterDialog = () => {
-    if (!tracks.value.length) {
+    const rows = chapters()
+    if (!rows.length) {
       void confirmDialog({
         title: t('mixtape.chaptersDialogTitle'),
         content: [t('mixtape.chaptersNoTracks')],
@@ -359,18 +395,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
       })
       return
     }
-    chapterText.value = buildMixtapeChapterText(
-      tracks.value.map((track) => ({
-        startSec: track.startSec,
-        entrySec: resolveMixtapeChapterAudibleEntrySec(
-          track,
-          resolveTrackSourceDurationSeconds(track)
-        ),
-        title: track.title,
-        artist: track.artist,
-        filePath: track.filePath
-      }))
-    )
+    chapterText.value = buildMixtapeChapterText(rows)
     chapterDialogVisible.value = true
   }
   const closeChapterDialog = () => {
@@ -421,6 +446,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     handleSongHotCuesUpdated,
     handleSongMemoryCuesUpdated
   } = createMixtapeSongMetadataSync({
+    studio: true,
     tracks,
     mixtapeRawItems,
     normalizeMixtapeFilePath,
@@ -433,9 +459,12 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
   const resolveMissingBpmCount = (bpmTargets: Set<string>) =>
     resolveMissingBpmTrackCount(tracks.value, bpmTargets)
   const applyBpmAnalysisToTracks = (results: unknown[]) => {
-    const applied = applyBpmResultsToTracks(tracks.value, results)
+    const previous = tracks.value
+    const applied = applyBpmResultsToTracks(previous, results)
     if (applied.resolvedCount <= 0) return applied
-    tracks.value = applied.nextTracks
+    tracks.value = applied.nextTracks.map((track, index) =>
+      previous[index].beatGridMap ? previous[index] : track
+    )
     if (applied.changedCount > 0) {
       clearTimelineLayoutCache()
       updateTimelineWidth(false)
@@ -496,10 +525,10 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     showErrorDialog: showAutoGainErrorDialog
   })
   const {
-    handleBpmBatchReady,
     dismissBpmAnalysisFailure,
     retryBpmAnalysis,
     loadMixtapeItems,
+    closeTrackContextMenu,
     handleTrackContextMenu,
     handleTrackMenuAdjustGrid,
     handleTrackMenuToggleMasterTempo,
@@ -509,11 +538,17 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     handleGlobalPointerDown,
     handleWindowKeydown,
     openOutputDialog,
+    openSampleOutputDialog,
+    sampleOutput,
     applyOutputProgressPayload,
     handleOutputDialogConfirm,
     handleOutputDialogCancel,
     handleOutputCancelRunning
   } = createUseMixtapeBpmAndUiModule({
+    stream: transitionAudio.stream,
+    seekPeak: transitionAudio.seek,
+    chapters,
+    hasSamples: () => !!sampleClips.clips.value.length,
     payload,
     tracks,
     mixtapeRawItems,
@@ -564,8 +599,6 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     resolveTrackDurationSeconds,
     resolveTrackSourceDurationSeconds,
     resolveTrackFirstBeatSeconds,
-    resolveTrackTitle,
-    renderMixtapeOutputWav,
     normalizeMixtapeFilePath,
     normalizeMixtapeMixMode,
     normalizeMixtapeStemMode,
@@ -577,11 +610,9 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     hasTrackStemPathsReady,
     autoResumePendingStemJobs,
     pruneStemRuntimeProgressByTracks,
-    resolveTrackStemModel,
     syncAutoGainReferenceTrack,
     resetAutoGainState,
     notifyMissingTracksRemoved,
-    resolveMixtapeStemModelByProfile,
     resolveMixtapeOutputProgressState,
     normalizeDownbeatBeatOffset,
     normalizeFirstBeatMs,
@@ -595,15 +626,30 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     confirmDialog,
     t,
     handleTransportStop,
-    handleTransportPlayFromStart
+    handleTransportPlayFromStart,
+    skipTimelineBars: transitionNavigation.skipBars,
+    jumpTransition: transitionNavigation.jump
   })
   const schedulePlaylistReload = () => {
+    if (playlistReloadInProgress) {
+      playlistReloadPending = true
+      return
+    }
     if (playlistUpdateTimer) {
       clearTimeout(playlistUpdateTimer)
     }
-    playlistUpdateTimer = setTimeout(() => {
+    playlistUpdateTimer = setTimeout(async () => {
       playlistUpdateTimer = null
-      loadMixtapeItems({ background: true })
+      playlistReloadInProgress = true
+      try {
+        await loadMixtapeItems({ background: true })
+      } finally {
+        playlistReloadInProgress = false
+        if (playlistReloadPending) {
+          playlistReloadPending = false
+          schedulePlaylistReload()
+        }
+      }
     }, 120)
   }
   const scrollTimelineToEnd = () => {
@@ -621,6 +667,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     mixtapeDropOverlayTitle,
     mixtapeDropOverlayHint,
     dropBusy: mixtapeDropBusy,
+    appendPickedTracks,
     handleMixtapeSongDragEnter,
     handleMixtapeSongDragOver,
     handleMixtapeSongDragLeave,
@@ -642,6 +689,9 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     if (!uuids.includes(playlistId)) return
     schedulePlaylistReload()
   }
+  const handleMixtapeRosterChanged = (_event: unknown, playlistId: string) => {
+    if (playlistId && playlistId === payload.value.playlistId) schedulePlaylistReload()
+  }
   const handleMixtapeItemsRemoved = (
     _e: unknown,
     eventPayload: MixtapeItemsRemovedPayload | null
@@ -654,8 +704,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     schedulePlaylistReload()
   }
   const handleMixtapeStemStatusUpdated = (_e: unknown, eventPayload: unknown) => {
-    if (!handleStemStatusPayload(eventPayload)) return
-    schedulePlaylistReload()
+    handleStemStatusPayload(eventPayload)
   }
   const handleOpen = (_e: unknown, next: MixtapeOpenPayload) => {
     if (!next || typeof next !== 'object') return
@@ -788,7 +837,6 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     window.electron.ipcRenderer.on('song-grid-batch-updated', handleSongGridBatchUpdated)
     window.electron.ipcRenderer.on('song-grid-updated', handleSongGridUpdated)
     window.electron.ipcRenderer.on('mixtape-open', handleOpen)
-    window.electron.ipcRenderer.on('mixtape-bpm-batch-ready', handleBpmBatchReady)
     window.electron.ipcRenderer.on('mixtape-stem-status-updated', handleMixtapeStemStatusUpdated)
     window.electron.ipcRenderer.on('mixtape-stem-cpu-slow-hint', handleMixtapeStemCpuSlowHint)
     window.electron.ipcRenderer.on(
@@ -796,6 +844,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
       handleMixtapeStemRuntimeProgress
     )
     window.electron.ipcRenderer.on('mixtape-output:progress', handleMixtapeOutputProgress)
+    window.electron.ipcRenderer.on('mixtape:roster-changed', handleMixtapeRosterChanged)
     window.electron.ipcRenderer.on('mixtape-items-removed', handleMixtapeItemsRemoved)
     window.electron.ipcRenderer.on('mixtapeWindow-max', (_e, next: boolean) => {
       runtime.isWindowMaximized = !!next
@@ -816,8 +865,6 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
       window.electron.ipcRenderer.removeListener('song-key-updated', handleSongKeyUpdated)
     } catch {}
     try {
-    } catch {}
-    try {
       window.electron.ipcRenderer.removeListener('song-grid-updated', handleSongGridUpdated)
     } catch {}
     try {
@@ -828,9 +875,6 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     } catch {}
     try {
       window.electron.ipcRenderer.removeListener('mixtape-open', handleOpen)
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener('mixtape-bpm-batch-ready', handleBpmBatchReady)
     } catch {}
     try {
       window.electron.ipcRenderer.removeListener(
@@ -856,6 +900,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
         handleMixtapeOutputProgress
       )
     } catch {}
+    window.electron.ipcRenderer.removeListener('mixtape:roster-changed', handleMixtapeRosterChanged)
     try {
       window.electron.ipcRenderer.removeListener('mixtape-items-removed', handleMixtapeItemsRemoved)
     } catch {}
@@ -881,6 +926,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
       clearTimeout(playlistUpdateTimer)
       playlistUpdateTimer = null
     }
+    playlistReloadPending = false
     contextMenuClickThroughGuard.clear()
   })
   return {
@@ -896,6 +942,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     handleTitleOpenDialog,
     mixtapeRawItems,
     mixtapeItemsLoading,
+    arrangementSelection,
     locatedTrackId,
     tracks,
     clearTimelineLayoutCache,
@@ -916,6 +963,9 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     resolveTrackTitleWithOriginalMeta,
     formatTrackBpm,
     formatTrackKey,
+    formatArrangementKey,
+    formatTrackMixMeta,
+    refreshStudioSources: () => loadMixtapeItems({ background: true }),
     formatTrackOriginalMeta,
     isRawWaveformLoading,
     preRenderState,
@@ -925,6 +975,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     timelineVisualScale,
     envelopeLaneExpanded,
     handleTrackDragStart,
+    closeTrackContextMenu,
     handleTrackContextMenu,
     trackContextMenuVisible,
     trackContextMenuStyle,
@@ -936,6 +987,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     beatAlignTrack,
     handleBeatAlignDialogCancel,
     handleBeatAlignGridDefinitionSave,
+    transportSongSpans,
     transportPlaying,
     transportDecoding,
     transportPreloading,
@@ -946,6 +998,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     playheadSec,
     followPlayheadEnabled,
     playheadTimeLabel,
+    timelineDurationSec,
     timelineDurationLabel,
     rulerMinuteTicks,
     rulerInactiveStyle,
@@ -953,19 +1006,27 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     rulerPlayheadStyle,
     timelinePlayheadStyle,
     handleTransportToggle,
+    transitionAudio,
+    startTransportFrom,
+    refreshMixtapeTrackDerivedUi,
+    transitionNavigation,
     handleTransportPlayFromStart,
     handleTransportStop,
-    handleRulerSeek,
+    suspendFollowPlayhead,
     handleToggleFollowPlayhead,
     transportError,
     setTransportMasterVolume,
     timelineScrollWrapRef,
     isTimelinePanning,
     handleTimelinePanStart,
-    handleTimelineHorizontalPanStart,
+    rulerNavigation,
     timelineScrollRef,
     timelineScrollbarOptions,
     timelineViewport,
+    laneMonitor,
+    sampleClips: { ...sampleClips, clips: arrangedSamples },
+    loadSampleWaveform,
+    resolveSampleTimelineScale,
     timelineContentWidth,
     timelineScrollLeft,
     timelineViewportWidth,
@@ -974,7 +1035,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     overviewRef,
     isOverviewDragging,
     handleOverviewMouseDown,
-    handleOverviewClick,
+    scrollTimelineToRatio,
     resolveOverviewTrackStyle,
     overviewViewportStyle,
     bpmAnalysisActive,
@@ -988,6 +1049,8 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     chapterText,
     updateChapterText,
     closeChapterDialog,
+    openSampleOutputDialog,
+    sampleOutput,
     outputPath,
     outputFormat,
     outputFilename,
@@ -1015,6 +1078,7 @@ export const useMixtape = (options: UseMixtapeOptions = {}) => {
     mixtapeDropOverlayTitle,
     mixtapeDropOverlayHint,
     mixtapeDropBusy,
+    appendPickedTracks,
     handleMixtapeSongDragEnter,
     handleMixtapeSongDragOver,
     handleMixtapeSongDragLeave,

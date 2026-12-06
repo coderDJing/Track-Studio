@@ -1,0 +1,173 @@
+import { incomingPitchAdjustment, orderPitchChoices, planOrderPitches } from './mixtapeOrderPitch'
+import { searchSetOrder, EXACT_SET_ORDER_LIMIT } from './setAutoOrderSearch'
+import {
+  readOrderTrack,
+  compareOrderPair,
+  type SetAutoOrderMode,
+  type SetAutoOrderSong
+} from './setAutoOrder'
+
+export type OrderSong = SetAutoOrderSong & { id: string; positionLockIds?: string[] }
+export function groupMixtapeSongs<T>(
+  songs: T[],
+  protectedSpans: { first: number; last: number }[]
+) {
+  const ends = songs.map((_, i) => i)
+  for (const { first, last } of protectedSpans) ends[first] = Math.max(ends[first], last)
+  // Include intervening tracks when locks cross, so a third track cannot split a protected mix.
+  const groups: T[][] = []
+  for (let begin = 0; begin < songs.length;) {
+    let end = ends[begin]
+    for (let i = begin + 1; i <= end; i++) end = Math.max(end, ends[i])
+    groups.push(songs.slice(begin, end + 1))
+    begin = end + 1
+  }
+  return groups
+}
+
+// Accept only permutations of complete groups, including the original order within each group.
+export function resolveManualGroupOrder(groups: { id: string }[][], ids: readonly string[]) {
+  const starts = new Map(groups.map((group, index) => [group[0].id, index]))
+  const sequence: number[] = []
+  const used = new Set<number>()
+  for (let i = 0; i < ids.length;) {
+    const index = starts.get(ids[i])
+    if (index === undefined || used.has(index)) return null
+    const group = groups[index]
+    if (!group.every((song, offset) => song.id === ids[i + offset])) return null
+    used.add(index)
+    sequence.push(index)
+    i += group.length
+  }
+  return sequence.length === groups.length ? sequence : null
+}
+
+export function moveMixtapeGroup(
+  rows: readonly { id: string; group: string }[],
+  from: string,
+  to: string
+) {
+  const first = rows.findIndex((r) => r.group === from),
+    target = rows.findIndex((r) => r.group === to)
+  if (first < 0 || target < 0 || first === target) return null
+  const moving = rows.filter((r) => r.group === from)
+  const rest = rows.filter((r) => r.group !== from)
+  const remainingGroups = rest.map((row) => row.group)
+  const index = target < first ? remainingGroups.indexOf(to) : remainingGroups.lastIndexOf(to) + 1
+  rest.splice(index, 0, ...moving)
+  return rest.map((r) => r.id)
+}
+
+export type MixtapeOrderOptions = {
+  allowPitch: boolean
+  keepFirst: boolean
+  keepLast: boolean
+  keyPriority: number
+  energyWeight: number
+}
+
+export const defaultMixtapeOrderOptions: Readonly<MixtapeOrderOptions> = {
+  allowPitch: false,
+  keepFirst: true,
+  keepLast: false,
+  keyPriority: 0.5,
+  energyWeight: 0.5
+}
+
+export function orderMixtapeGroups<T extends OrderSong>(
+  groups: T[][],
+  mode: SetAutoOrderMode,
+  options = defaultMixtapeOrderOptions
+) {
+  const heads = groups.map((g) => readOrderTrack(g[0])),
+    tails = groups.map((g) => readOrderTrack(g[g.length - 1]))
+  const count = groups.length,
+    original = groups.map((_, i) => i)
+  const targets = new Map<number, number[]>()
+  for (const song of groups.flat()) {
+    const t = readOrderTrack(song)
+    if (t.version === undefined || t.energy === undefined) continue
+    const scale = targets.get(t.version)
+    if (scale) scale.push(t.energy)
+    else targets.set(t.version, [t.energy])
+  }
+  for (const scale of targets.values()) scale.sort((a, b) => (mode === 'lower' ? b - a : a - b))
+  const position = (i: number, slot: number) => {
+    const t = heads[i],
+      scale = t.version !== undefined && targets.get(t.version)
+    return count > 1 && mode !== 'steady' && scale && scale.length > 1 && t.energy !== undefined
+      ? Math.round(
+          (2000 *
+            options.energyWeight *
+            Math.abs(t.energy - scale[Math.round(((scale.length - 1) * slot) / (count - 1))])) /
+            14
+        )
+      : 0
+  }
+  const choices =
+    options.allowPitch && options.keyPriority > 0 ? groups.map(orderPitchChoices) : null
+  const cache = new Map<number, number>()
+  const baseEdge = (a: number, b: number) => {
+    const pair = compareOrderPair(tails[a], heads[b], options.keyPriority, options.energyWeight)
+    return pair.base + Math.round(pair.variation * 2 * options.energyWeight)
+  }
+  const edge = (a: number, b: number) => {
+    const k = a * count + b,
+      hit = cache.get(k)
+    if (hit !== undefined) return hit
+    const score =
+      baseEdge(a, b) +
+      (choices ? incomingPitchAdjustment(choices[a][0], choices[b], options.keyPriority) : 0)
+    if (cache.size >= 180000) cache.clear()
+    cache.set(k, score)
+    return score
+  }
+  const pitches = (sequence: number[]) =>
+    choices
+      ? planOrderPitches(choices, sequence, options.keyPriority)
+      : { deltas: new Map<number, number>(), adjustment: 0 }
+  const cost = (sequence: number[]) =>
+    sequence.reduce(
+      (sum, group, i) => sum + position(group, i) + (i ? baseEdge(sequence[i - 1], group) : 0),
+      0
+    ) + pitches(sequence).adjustment
+  if (count <= 1) return { groups, order: original, original, cost, pitches }
+
+  // The shared SET search fixes node zero. With a free opener, use a silent
+  // start node so every group can compete for first place in the same search.
+  const offset = options.keepFirst ? 0 : 1
+  const last = count - 1
+  const searchCount = count + offset - Number(options.keepLast)
+  const costs = {
+    edge: (a: number, b: number) => (a < offset ? 0 : edge(a - offset, b - offset)),
+    position: (node: number, slot: number) => {
+      const group = node - offset
+      const lastFree = options.keepLast && slot === searchCount - 1
+      return position(group, slot - offset) + (lastFree ? edge(group, last) : 0)
+    }
+  }
+  const nodes = Array.from({ length: searchCount }, (_, i) => i)
+  const seeds =
+    searchCount > EXACT_SET_ORDER_LIMIT
+      ? [
+          nodes,
+          [
+            0,
+            ...nodes
+              .slice(1)
+              .sort((a, b) => (heads[a - offset].logBpm ?? 0) - (heads[b - offset].logBpm ?? 0))
+          ]
+        ]
+      : []
+  const order = searchSetOrder(searchCount, costs, seeds)
+    .slice(offset)
+    .map((node) => node - offset)
+  if (options.keepLast) order.push(last)
+  return {
+    groups,
+    order: choices && cost(original) <= cost(order) ? original : order,
+    original,
+    cost,
+    pitches
+  }
+}

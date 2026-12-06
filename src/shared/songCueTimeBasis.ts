@@ -23,7 +23,10 @@ const resolveTimeBasisOffsetSec = (timeBasisOffsetMs: unknown) => {
   return Number.isFinite(offsetMs) && offsetMs > 0 ? offsetMs / 1000 : 0
 }
 
-const isRekordboxAudioCueSource = (source: unknown) => normalizeCueSource(source) === 'rekordbox'
+const usesSourceAudioTime = (source: unknown) => {
+  const name = normalizeCueSource(source)
+  return name === 'rekordbox' || name === 'djstudio'
+}
 
 export const resolveSongCueTimelineSec = (
   seconds: unknown,
@@ -32,7 +35,7 @@ export const resolveSongCueTimelineSec = (
 ) => {
   const numeric = Number(seconds)
   if (!Number.isFinite(numeric) || numeric < 0) return null
-  const offsetSec = isRekordboxAudioCueSource(cue?.source)
+  const offsetSec = usesSourceAudioTime(cue?.source)
     ? resolveTimeBasisOffsetSec(timeBasisOffsetMs)
     : 0
   return Math.max(0, numeric + offsetSec)

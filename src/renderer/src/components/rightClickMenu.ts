@@ -5,10 +5,11 @@ import { IMenu } from 'src/types/globals'
 
 interface IArgs {
   menuArr: IMenu[][]
+  fitContent?: boolean
   clickEvent: MouseEvent
   isValid?: () => boolean
 }
-export default ({ menuArr, clickEvent, isValid }: IArgs): Promise<IMenu | 'cancel'> => {
+export default ({ menuArr, clickEvent, fitContent, isValid }: IArgs): Promise<IMenu | 'cancel'> => {
   if (isValid && !isValid()) return Promise.resolve('cancel')
   return new Promise((resolve, _reject) => {
     const div = document.createElement('div')
@@ -27,6 +28,7 @@ export default ({ menuArr, clickEvent, isValid }: IArgs): Promise<IMenu | 'cance
     }
     const vnode = createVNode(rightClickMenu, {
       menuArr,
+      fitContent,
       clickEvent,
       isValid,
       confirmCallback,

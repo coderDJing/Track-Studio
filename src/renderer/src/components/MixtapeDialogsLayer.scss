@@ -1,6 +1,27 @@
 @use '../styles/mixtape/auto-gain-dialog';
 @use '../styles/mixtape/tracks';
 
+.mixtape-track-menu__divider {
+  margin: 4px 6px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.mixtape-track-menu__item:disabled {
+  background: transparent;
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mixtape-track-menu__edit {
+  font-weight: 600;
+}
+
+.mixtape-track-menu__item:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .mixtape-decode-mask,
 .mixtape-bpm-mask,
 .mixtape-bpm-failed,
