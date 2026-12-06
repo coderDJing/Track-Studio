@@ -36,7 +36,8 @@ export async function assertSetCustodyDestination(playlistUuid: string) {
 /** 复制外部音频到现有 SET 托管区，全部就绪后一次性加入歌单。 */
 export async function appendSetCustodyItems(
   payload: SetCustodyAppendPayload,
-  onProgress?: (progress: SetCustodyProgress) => void
+  onProgress?: (progress: SetCustodyProgress) => void,
+  verifyCopiedSource?: () => Promise<void>
 ) {
   if (!store.databaseDir) throw new Error('音乐库尚未就绪')
   await assertSetCustodyDestination(payload?.playlistUuid)
@@ -80,6 +81,7 @@ export async function appendSetCustodyItems(
       }
       onProgress?.({ phase: 'copying', done: copies.size, total: sources.size })
     }
+    if (verifyCopiedSource) await verifyCopiedSource()
 
     // 从实际复制文件读取标签，不将 U 盘运行时身份或路径写进本地歌曲缓存。
     onProgress?.({ phase: 'saving' })

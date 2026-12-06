@@ -179,14 +179,15 @@ export function readOneLibraryPlaylistTree(databasePath: string): PioneerPlaylis
 export function readOneLibraryPlaylistTracks(
   databasePath: string,
   playlistId: number,
-  isHistory = false
+  isHistory = false,
+  options?: { includeMissingEntries?: boolean }
 ): PioneerPlaylistTrackLoadResult {
   const db = openOneLibraryDatabase(databasePath)
   try {
     const parentTable = isHistory ? 'history' : 'playlist'
     const entriesTable = isHistory ? 'history_content' : 'playlist_content'
     const parentKey = isHistory ? 'history_id' : 'playlist_id'
-    const contentJoin = isHistory ? 'LEFT JOIN' : 'INNER JOIN'
+    const contentJoin = isHistory || options?.includeMissingEntries ? 'LEFT JOIN' : 'INNER JOIN'
     const playlistRow = db
       .prepare(
         `

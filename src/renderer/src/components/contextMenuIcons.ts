@@ -150,6 +150,7 @@ const actions = {
   'pioneer.cleanMissingFiles': 'remove',
   'pioneer.copyToCurated': 'heart',
   'pioneer.copyToFilter': 'filter',
+  'pioneer.importUsbPlaylistToSet': 'playlist',
   'pioneer.deleteHistory': 'trash',
   'pioneer.importArtistsToCurated': 'artist',
   'pioneer.importWholeLibraryArtistsToCurated': 'artist',

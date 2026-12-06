@@ -1,8 +1,25 @@
-import { appendFile, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  unlink,
+  writeFile
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { readPioneerUsbSourceRevision } from './usbSourceRevision'
+
+// On Windows, device detection looks at a drive letter's root. The fixture uses a temp folder.
+vi.mock('./deviceDetection', () => ({
+  probePioneerDeviceLibraryRoot: (root: string) => ({
+    exportPdbPath: path.join(root, 'PIONEER', 'rekordbox', 'export.pdb'),
+    oneLibraryDbPath: path.join(root, 'PIONEER', 'rekordbox', 'exportLibrary.db')
+  })
+}))
 
 it('requires the mounted USB identity and tracks changes to each supported database', async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'frkb-usb-source-'))
@@ -29,6 +46,11 @@ it('requires the mounted USB identity and tracks changes to each supported datab
     await rename(original, moved)
     expect(await readPioneerUsbSourceRevision(original, 'deviceLibrary', uuid)).toBe('')
     expect(await readPioneerUsbSourceRevision(moved, 'deviceLibrary', uuid)).toBeTruthy()
+    await unlink(path.join(moved, '.frkb-usb-id.json'))
+    expect(await readPioneerUsbSourceRevision(moved, 'deviceLibrary', '')).toBe('')
+    expect(
+      await readPioneerUsbSourceRevision(moved, 'deviceLibrary', '', { allowUnidentified: true })
+    ).toBeTruthy()
   } finally {
     await rm(temp, { recursive: true, force: true })
   }

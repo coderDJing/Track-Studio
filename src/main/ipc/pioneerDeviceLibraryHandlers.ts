@@ -42,6 +42,10 @@ import {
 import { withSetCustodyProgress } from './setCustodyProgress'
 import { readPioneerUsbSourceRevision } from '../services/pioneerDeviceLibrary/usbSourceRevision'
 import { readPioneerUsbUuid } from '../services/pioneerDeviceLibrary/usbIdentity'
+import type { PioneerUsbPlaylistImportRequest } from '../../shared/pioneerUsbPlaylistImport'
+import { importPioneerUsbPlaylistToSet } from '../services/pioneerDeviceLibrary/importPlaylistToSet'
+import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
+import { beginImportSongsActivity } from '../services/libraryMerge/operationActivity'
 
 async function readMatchingPioneerUsb<T>(
   rootPath: string,
@@ -67,6 +71,22 @@ async function readMatchingPioneerUsb<T>(
 }
 
 export function registerPioneerDeviceLibraryHandlers() {
+  ipcMain.handle(
+    'pioneer-device-library:import-playlist-to-set',
+    async (event, request: PioneerUsbPlaylistImportRequest) => {
+      assertLibraryMergeMutationAllowed()
+      const releaseImport = beginImportSongsActivity()
+      try {
+        return await withSetCustodyProgress(
+          event.sender,
+          (update) => importPioneerUsbPlaylistToSet(request, update),
+          'pioneer.loadingPlaylistTracks'
+        )
+      } finally {
+        releaseImport()
+      }
+    }
+  )
   ipcMain.handle(
     'pioneer-device-library:import-history',
     (event, request: PioneerHistoryImportRequest) =>

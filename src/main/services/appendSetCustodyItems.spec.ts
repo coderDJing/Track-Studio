@@ -222,4 +222,20 @@ describe('external songs in SET custody', () => {
     expect(await fs.readdir(getSetCustodyDirAbs())).toEqual([])
     expect(await fs.readFile(sourcePath, 'utf8')).toBe('audio')
   })
+
+  it('cleans up staged files if the source changes before the batch is saved', async () => {
+    const sourcePath = path.join(root, 'track.mp3')
+    await fs.outputFile(sourcePath, 'audio')
+    const verifyCopiedSource = vi.fn().mockRejectedValueOnce(new Error('Source changed'))
+    await expect(
+      appendSetCustodyItems(
+        { playlistUuid: 'set', items: [{ song: song(sourcePath) }] },
+        undefined,
+        verifyCopiedSource
+      )
+    ).rejects.toThrow('Source changed')
+    expect(appendSetItems).not.toHaveBeenCalled()
+    expect(await fs.readdir(getSetCustodyDirAbs())).toEqual([])
+    expect(await fs.readFile(sourcePath, 'utf8')).toBe('audio')
+  })
 })

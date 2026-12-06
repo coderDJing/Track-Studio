@@ -5,8 +5,8 @@ import { readPioneerUsbUuid } from './usbIdentity'
 
 const readFileRevision = async (filePath: string, optional = false) => {
   try {
-    const { size, mtimeMs, ctimeMs, ino } = await stat(filePath)
-    return [size, mtimeMs, ctimeMs, ino]
+    const { size, mtimeMs, ctimeMs, dev, ino } = await stat(filePath)
+    return [size, mtimeMs, ctimeMs, dev, ino]
   } catch (error) {
     if (optional && (error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
@@ -16,11 +16,14 @@ const readFileRevision = async (filePath: string, optional = false) => {
 export async function readPioneerUsbSourceRevision(
   rootPath: string,
   libraryType: PioneerLibraryKind,
-  usbUuid: string
+  usbUuid: string,
+  options?: { allowUnidentified?: boolean }
 ): Promise<string> {
   if (libraryType !== 'deviceLibrary' && libraryType !== 'oneLibrary') return ''
   const root = typeof rootPath === 'string' ? rootPath.trim() : ''
-  if (!root || !usbUuid || (await readPioneerUsbUuid(root)) !== usbUuid) return ''
+  if (!root || (!usbUuid && !options?.allowUnidentified)) return ''
+  const matchesIdentity = async () => !usbUuid || (await readPioneerUsbUuid(root)) === usbUuid
+  if (!(await matchesIdentity())) return ''
   const probe = await probePioneerDeviceLibraryRoot(root)
   const primary = libraryType === 'oneLibrary' ? probe.oneLibraryDbPath : probe.exportPdbPath
   if (!primary) return ''
@@ -35,8 +38,8 @@ export async function readPioneerUsbSourceRevision(
         : [])
     ])
   ).catch(async (error: unknown) => {
-    if ((await readPioneerUsbUuid(root)) !== usbUuid) return null
+    if (!(await matchesIdentity())) return null
     throw error
   })
-  return revisions && (await readPioneerUsbUuid(root)) === usbUuid ? JSON.stringify(revisions) : ''
+  return revisions && (await matchesIdentity()) ? JSON.stringify(revisions) : ''
 }
