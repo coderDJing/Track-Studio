@@ -1,11 +1,20 @@
-import { it, expect } from 'vitest'
-import { filterSongColumns } from './songListColumnFilters'
+import { it, expect, vi } from 'vitest'
+import { filterSongColumns, filterSongsBySavedFilter } from './songListColumnFilters'
 import { sortSongColumns } from './songListColumnSort'
 import { normalizeIcloudColumns } from './icloudColumns'
 import { applyColumnFilter } from './songColumnFilterEdit'
-import { captureColumnFilters, applySavedColumnFilters } from '@renderer/stores/savedSongFilters'
+import {
+  captureColumnFilters,
+  applySavedColumnFilters,
+  buildSavedFilterQueryPayload,
+  getSavedFilterGroups,
+  normalizeSavedFilterGroups,
+  useSavedSongFiltersStore
+} from '@renderer/stores/savedSongFilters'
 import { buildSavedFilterConditionColumns } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
+import { createPinia, setActivePinia } from 'pinia'
+
 const rows = Array.from({ length: 450 }, (_, index) => ({
   filePath: `${index}.wav`,
   fileName: `${index}.wav`,
@@ -69,3 +78,136 @@ it('restores tag conditions by ID and combines them with existing conditions acr
     rows
   )
 })
+
+it('loads legacy flat filters as a single AND group', () => {
+  setActivePinia(createPinia())
+  const storage: Record<string, string> = {}
+  viStubLocalStorage(storage)
+  const legacy = [
+    {
+      id: 'saved-filter:legacy',
+      name: 'Legacy',
+      scope: 'library',
+      targets: [],
+      sourceLibrary: 'CuratedLibrary',
+      filters: [{ key: 'title', filterActive: true, filterValue: 'Track 449' }]
+    }
+  ]
+  storage['frkb.savedSongFilters.library-id'] = JSON.stringify(legacy)
+  const loaded = useSavedSongFiltersStore().list('library-id')
+  expect(getSavedFilterGroups(loaded[0])).toEqual([
+    { filters: [{ key: 'title', filterActive: true, filterValue: 'Track 449' }] }
+  ])
+  expect(loaded[0].filters).toEqual(legacy[0].filters)
+})
+
+it('ANDs conditions inside a group and ORs groups with de-duplication', () => {
+  const defaults = buildSavedFilterConditionColumns('FilterLibrary')
+  const songs = [
+    { filePath: 'a.wav', title: 'Alpha', artist: 'One', bpm: 124 },
+    { filePath: 'b.wav', title: 'Beta', artist: 'Two', bpm: 128 },
+    { filePath: 'c.wav', title: 'Alpha', artist: 'Two', bpm: 124 },
+    { filePath: 'd.wav', title: 'Delta', artist: 'One', bpm: 130 }
+  ] as ISongInfo[]
+  const titleAlpha = captureColumnFilters([
+    applyColumnFilter(
+      defaults.find((item) => item.key === 'title')!,
+      {
+        type: 'text',
+        text: 'Alpha',
+        excludeText: '',
+        curatedOnly: false
+      }
+    )
+  ])
+  const bpm124 = captureColumnFilters([
+    applyColumnFilter(
+      defaults.find((item) => item.key === 'bpm')!,
+      {
+        type: 'bpm',
+        op: 'eq',
+        value: '124'
+      }
+    )
+  ])
+  const artistTwo = captureColumnFilters([
+    applyColumnFilter(
+      defaults.find((item) => item.key === 'artist')!,
+      {
+        type: 'text',
+        text: 'Two',
+        excludeText: '',
+        curatedOnly: false
+      }
+    )
+  ])
+  const andQuery = buildSavedFilterQueryPayload({ scope: 'library', targets: [] }, [
+    { filters: [...titleAlpha, ...bpm124] }
+  ])
+  expect(filterSongsBySavedFilter(songs, andQuery, defaults).map((song) => song.filePath)).toEqual([
+    'a.wav',
+    'c.wav'
+  ])
+  const orQuery = buildSavedFilterQueryPayload({ scope: 'library', targets: [] }, [
+    { filters: titleAlpha },
+    { filters: artistTwo }
+  ])
+  expect(filterSongsBySavedFilter(songs, orQuery, defaults).map((song) => song.filePath)).toEqual([
+    'a.wav',
+    'c.wav',
+    'b.wav'
+  ])
+})
+
+it('supports per-condition negation and relative added dates', () => {
+  const defaults = buildSavedFilterConditionColumns('FilterLibrary')
+  const now = Date.parse('2026-12-07T12:00:00')
+  const songs = [
+    { filePath: 'new.wav', title: 'New', addedAtMs: now - 2 * 86400000 },
+    { filePath: 'old.wav', title: 'Old', addedAtMs: now - 40 * 86400000 },
+    { filePath: 'named.wav', title: 'Special', addedAtMs: now - 1 * 86400000 }
+  ] as ISongInfo[]
+  const relative = applyColumnFilter(
+    defaults.find((item) => item.key === 'addedAtMs')!,
+    {
+      type: 'date',
+      op: 'gte',
+      date: '',
+      relativeDays: 7
+    }
+  )
+  expect(filterSongColumns(songs, [relative], { nowMs: now }).map((song) => song.filePath)).toEqual(
+    ['new.wav', 'named.wav']
+  )
+  const notSpecial = applyColumnFilter(
+    defaults.find((item) => item.key === 'title')!,
+    {
+      type: 'text',
+      text: 'Special',
+      excludeText: '',
+      curatedOnly: false,
+      negated: true
+    }
+  )
+  expect(filterSongColumns(songs, [notSpecial]).map((song) => song.filePath)).toEqual([
+    'new.wav',
+    'old.wav'
+  ])
+  const groups = normalizeSavedFilterGroups(
+    [],
+    [{ filters: captureColumnFilters([relative]) }, { filters: captureColumnFilters([notSpecial]) }]
+  )
+  expect(groups).toHaveLength(2)
+})
+
+function viStubLocalStorage(storage: Record<string, string>) {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage[key] ?? null,
+    setItem: (key: string, value: string) => {
+      storage[key] = value
+    },
+    removeItem: (key: string) => {
+      delete storage[key]
+    }
+  })
+}

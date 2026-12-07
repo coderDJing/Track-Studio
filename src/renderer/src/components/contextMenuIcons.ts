@@ -171,6 +171,7 @@ const actions = {
   'rekordboxDesktop.deleteFolderAction': 'trash',
   'rekordboxDesktop.removeTracksFromPlaylistAction': 'remove',
   'savedFilters.edit': 'edit',
+  'savedFilters.exportToFolder': 'export',
   'savedFilters.locateInMixtape': 'locate',
   'savedFilters.remove': 'remove',
   'tracks.exportTracksCopyOnly': 'export',

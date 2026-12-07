@@ -1048,6 +1048,10 @@ interface ISongsAreaColumn {
   filterDate?: string
   // 日期范围终点：仅 filterOp === 'between' 时使用
   filterDateTo?: string
+  // 相对日期：最近 N 天内加入；设置后忽略绝对日期字段
+  filterDateRelativeDays?: number
+  // 条件取反：排除符合该条件的曲目
+  filterNegated?: boolean
   // 仅查看精选过的表演者（仅 artist 列使用）
   filterCuratedOnly?: boolean
 }

@@ -3,6 +3,7 @@ import type { ISongInfo } from 'src/types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import {
   applySavedColumnFilters,
+  flattenSavedFilterFilters,
   getSavedFilterTrackKey,
   getSavedFilterScopeOptions,
   isSavedSongFilterUuid,
@@ -27,7 +28,7 @@ export function useSavedFilterPane(
   )
   const baseColumns = buildSongsAreaDefaultColumns('default')
   const definitionColumns = computed(() =>
-    applySavedColumnFilters(baseColumns, query.value?.filters || [])
+    applySavedColumnFilters(baseColumns, flattenSavedFilterFilters(query.value))
   )
   const loadError = ref(false)
   const sourceChanging = ref(false)

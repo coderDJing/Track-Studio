@@ -56,6 +56,12 @@
     "doneSelecting": "完成",
     "removeCondition": "移除条件",
     "empty": "暂无智能歌单",
-    "needName": "请输入名称。"
+    "needName": "请输入名称。",
+    "addGroup": "或者",
+    "orGroup": "或者",
+    "removeGroup": "去掉",
+    "exportToFolder": "导出到文件夹",
+    "exportEmpty": "这张智能歌单当前没有可导出的曲目。",
+    "exportFailed": "暂时无法导出智能歌单。"
   }
 }

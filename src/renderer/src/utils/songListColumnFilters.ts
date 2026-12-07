@@ -4,10 +4,17 @@ import { normalizeCamelotKey, parseSelectedKeyFilter, getKeyDisplayText } from '
 import { normalizeArtistName, splitArtistNames } from '@shared/artistNames'
 import { normalizeBpmDisplayScaled } from './bpm'
 import { resolveSongBeatGridV2BpmFilterValues } from '@shared/songBeatGridMapV2'
-import { matchTimestampByDateFilter } from '@shared/songAddedAt'
+import { matchTimestampByDateFilter, normalizeAddedAtMs } from '@shared/songAddedAt'
 import { matchComparableByFilter } from '@shared/filterCompare'
 import { getOriginalPlaylistDisplay } from './recycleBinDisplay'
 import { getSongListFieldRawValue as getSongField } from './songListFieldDisplay'
+import {
+  applySavedColumnFilters,
+  getSavedFilterGroups,
+  getSavedFilterTrackKey,
+  type SavedFilterQuery
+} from '@renderer/stores/savedSongFilters'
+
 function parseDurationToSeconds(mmss: string): number {
   if (!mmss || typeof mmss !== 'string') return NaN
   const parts = mmss.split(':')
@@ -55,32 +62,58 @@ function parseExcludeKeywords(input: unknown): string[] {
 }
 
 /** The same filter engine is used by ordinary playlists and safe read-only cloud rows. */
+export type SongColumnFilterOptions = {
+  keyStyle?: 'Camelot' | 'Classic'
+  curatedArtists?: Array<{ name: string }>
+  tagMembership?: TagMembership
+  /** 相对日期计算锚点；测试可注入固定时刻 */
+  nowMs?: number
+}
+
+function applyNegation<T>(before: T[], matched: T[], negated?: boolean): T[] {
+  if (!negated) return matched
+  const pass = new Set(matched)
+  return before.filter((item) => !pass.has(item))
+}
+
+function matchRelativeAddedAt(timestampMs: unknown, relativeDays: number, nowMs: number): boolean {
+  if (!(relativeDays > 0)) return false
+  const value = normalizeAddedAtMs(timestampMs)
+  if (value === undefined) return false
+  const startMs = nowMs - relativeDays * 24 * 60 * 60 * 1000
+  return value >= startMs && value <= nowMs
+}
+
 export function filterSongColumns(
   songs: ISongInfo[],
   columns: ISongsAreaColumn[],
-  options: {
-    keyStyle?: 'Camelot' | 'Classic'
-    curatedArtists?: Array<{ name: string }>
-    tagMembership?: TagMembership
-  } = {}
+  options: SongColumnFilterOptions = {}
 ) {
   let filtered = songs
+  const nowMs = options.nowMs ?? Date.now()
   for (const col of columns) {
     if (!col.filterActive) continue
+    const before = filtered
     if (col.filterType === 'tags') {
       const required = parseTagFilter(col.filterValue)
-      filtered = filtered.filter(
-        (song) =>
-          required.length > 0 &&
-          required.every((tag) => options.tagMembership?.get(song.filePath)?.includes(tag.id))
+      filtered = applyNegation(
+        before,
+        before.filter(
+          (song) =>
+            required.length > 0 &&
+            required.every((tag) => options.tagMembership?.get(song.filePath)?.includes(tag.id))
+        ),
+        col.filterNegated
       )
       continue
     }
     const selectedKeys = col.key === 'key' ? parseSelectedKeyFilter(col.filterValue || '') : null
     if (selectedKeys !== null) {
       const selected = new Set(selectedKeys)
-      filtered = filtered.filter((song) =>
-        selected.has(normalizeCamelotKey(String(song.key || '')))
+      filtered = applyNegation(
+        before,
+        before.filter((song) => selected.has(normalizeCamelotKey(String(song.key || '')))),
+        col.filterNegated
       )
       continue
     }
@@ -94,8 +127,9 @@ export function filterSongColumns(
       const isKeyColumn = col.key === 'key'
       const isOriginalPlaylist = col.key === 'originalPlaylistPath'
       const keyStyle = options.keyStyle || 'Classic'
+      let matched = before
       if (hasInclude || hasExclude) {
-        filtered = filtered.filter((song) => {
+        matched = matched.filter((song) => {
           const rawValue = isOriginalPlaylist
             ? getOriginalPlaylistDisplay(song)
             : String(getSongField(song, col.key) ?? '')
@@ -110,11 +144,12 @@ export function filterSongColumns(
         const curatedNames = new Set(
           (options.curatedArtists || []).map((a) => normalizeArtistName(a.name))
         )
-        filtered = filtered.filter((song) => {
+        matched = matched.filter((song) => {
           const artistNames = splitArtistNames(song.artist)
           return artistNames.some((name) => curatedNames.has(normalizeArtistName(name)))
         })
       }
+      filtered = applyNegation(before, matched, col.filterNegated)
     } else if (
       col.filterType === 'duration' &&
       col.filterOp &&
@@ -127,16 +162,20 @@ export function filterSongColumns(
         col.filterOp === 'between' && col.filterDurationTo
           ? parseDurationToSeconds(col.filterDurationTo)
           : null
-      filtered = filtered.filter((song) => {
-        const dur = parseDurationToSeconds(String(song.duration ?? ''))
-        if (Number.isNaN(dur)) return false
-        return matchComparableByFilter(
-          dur,
-          col.filterOp,
-          target !== null && Number.isNaN(target) ? null : target,
-          targetTo !== null && Number.isNaN(targetTo) ? null : targetTo
-        )
-      })
+      filtered = applyNegation(
+        before,
+        before.filter((song) => {
+          const dur = parseDurationToSeconds(String(song.duration ?? ''))
+          if (Number.isNaN(dur)) return false
+          return matchComparableByFilter(
+            dur,
+            col.filterOp,
+            target !== null && Number.isNaN(target) ? null : target,
+            targetTo !== null && Number.isNaN(targetTo) ? null : targetTo
+          )
+        }),
+        col.filterNegated
+      )
     } else if (
       col.filterType === 'bpm' &&
       col.filterOp &&
@@ -146,15 +185,19 @@ export function filterSongColumns(
     ) {
       const target = parseComparableBpm(col.filterNumber)
       const targetTo = col.filterOp === 'between' ? parseComparableBpm(col.filterNumberTo) : null
-      filtered = filtered.filter((song) => {
-        const bpmValues = resolveSongBeatGridV2BpmFilterValues(song.beatGridMap, song.bpm)
-        if (!bpmValues.length) return false
-        return bpmValues.some((bpmValue) => {
-          const bpm = parseComparableBpm(bpmValue)
-          if (bpm === null) return false
-          return matchComparableByFilter(bpm, col.filterOp, target, targetTo)
-        })
-      })
+      filtered = applyNegation(
+        before,
+        before.filter((song) => {
+          const bpmValues = resolveSongBeatGridV2BpmFilterValues(song.beatGridMap, song.bpm)
+          if (!bpmValues.length) return false
+          return bpmValues.some((bpmValue) => {
+            const bpm = parseComparableBpm(bpmValue)
+            if (bpm === null) return false
+            return matchComparableByFilter(bpm, col.filterOp, target, targetTo)
+          })
+        }),
+        col.filterNegated
+      )
     } else if (
       col.filterType === 'number' &&
       col.filterOp &&
@@ -164,23 +207,78 @@ export function filterSongColumns(
     ) {
       const target = parseComparableNumber(col.filterNumber)
       const targetTo = col.filterOp === 'between' ? parseComparableNumber(col.filterNumberTo) : null
-      filtered = filtered.filter((song) => {
-        const value = parseComparableNumber(getSongField(song, col.key))
-        if (value === null) return false
-        return matchComparableByFilter(value, col.filterOp, target, targetTo)
-      })
-    } else if (
-      col.filterType === 'date' &&
-      col.filterOp &&
-      (col.filterOp === 'between'
-        ? Boolean(col.filterDate || col.filterDateTo)
-        : Boolean(col.filterDate))
-    ) {
-      filtered = filtered.filter((song) =>
-        matchTimestampByDateFilter(song.addedAtMs, col.filterOp, col.filterDate, col.filterDateTo)
+      filtered = applyNegation(
+        before,
+        before.filter((song) => {
+          const value = parseComparableNumber(getSongField(song, col.key))
+          if (value === null) return false
+          return matchComparableByFilter(value, col.filterOp, target, targetTo)
+        }),
+        col.filterNegated
       )
+    } else if (col.filterType === 'date') {
+      const relativeDays = Number(col.filterDateRelativeDays)
+      if (Number.isFinite(relativeDays) && relativeDays > 0) {
+        filtered = applyNegation(
+          before,
+          before.filter((song) => matchRelativeAddedAt(song.addedAtMs, relativeDays, nowMs)),
+          col.filterNegated
+        )
+      } else if (
+        col.filterOp &&
+        (col.filterOp === 'between'
+          ? Boolean(col.filterDate || col.filterDateTo)
+          : Boolean(col.filterDate))
+      ) {
+        filtered = applyNegation(
+          before,
+          before.filter((song) =>
+            matchTimestampByDateFilter(
+              song.addedAtMs,
+              col.filterOp,
+              col.filterDate,
+              col.filterDateTo
+            )
+          ),
+          col.filterNegated
+        )
+      }
     }
   }
 
   return filtered
+}
+
+/** 智能歌单多组规则：组内 AND，组间 OR，按曲目键去重并保留首次出现顺序。 */
+export function filterSongsBySavedFilter(
+  songs: ISongInfo[],
+  query: Pick<SavedFilterQuery, 'filters' | 'groups'> | undefined | null,
+  baseColumns: ISongsAreaColumn[],
+  options: SongColumnFilterOptions = {}
+) {
+  const groups = getSavedFilterGroups(query)
+  if (!groups.length) return songs
+  if (groups.length === 1) {
+    return filterSongColumns(
+      songs,
+      applySavedColumnFilters(baseColumns, groups[0].filters, false),
+      options
+    )
+  }
+  const seen = new Set<string>()
+  const out: ISongInfo[] = []
+  for (const group of groups) {
+    const matched = filterSongColumns(
+      songs,
+      applySavedColumnFilters(baseColumns, group.filters, false),
+      options
+    )
+    for (const song of matched) {
+      const key = getSavedFilterTrackKey(song)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(song)
+    }
+  }
+  return out
 }
