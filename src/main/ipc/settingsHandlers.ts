@@ -33,6 +33,10 @@ import {
   normalizeCloudSyncAutoEnabled,
   normalizeCloudSyncAutoIntervalMs
 } from '../../shared/cloudSyncAuto'
+import {
+  normalizeMetadataFillSourcePreference,
+  normalizeMetadataFillThresholds
+} from '../../shared/metadataFillConfidence'
 import { restartCloudSyncScheduler, runCuratedLibrarySyncTick } from '../cloudSyncScheduler'
 import { syncCuratedLibraryLiveSync } from '../curatedLibrarySync/liveSync'
 
@@ -67,6 +71,10 @@ export function registerSettingsHandlers(deps: Dependencies) {
       const prevContextMenu = !!store.settingConfig?.enableExplorerContextMenu
       const prevMode = store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
       const prevCuratedLibrarySyncEnabled = store.settingConfig?.curatedLibrarySyncEnabled === true
+      const fillThresholds = normalizeMetadataFillThresholds(
+        setting?.metadataFillAutoSimilarity,
+        setting?.metadataFillConfirmSimilarity
+      )
       const normalizedSetting = {
         ...setting,
         // userKey 只能由 cloudSync/config/save 校验后修改，不能被 renderer 的旧设置覆盖。
@@ -83,7 +91,12 @@ export function registerSettingsHandlers(deps: Dependencies) {
         ),
         cloudSyncAutoEnabled: normalizeCloudSyncAutoEnabled(setting?.cloudSyncAutoEnabled),
         cloudSyncAutoIntervalMs: normalizeCloudSyncAutoIntervalMs(setting?.cloudSyncAutoIntervalMs),
-        curatedLibrarySyncEnabled: setting?.curatedLibrarySyncEnabled === true
+        curatedLibrarySyncEnabled: setting?.curatedLibrarySyncEnabled === true,
+        metadataFillAutoSimilarity: fillThresholds.autoPercent,
+        metadataFillConfirmSimilarity: fillThresholds.confirmPercent,
+        metadataFillSourcePreference: normalizeMetadataFillSourcePreference(
+          setting?.metadataFillSourcePreference
+        )
       }
       const nextMode = normalizedSetting.fingerprintMode === 'file' ? 'file' : 'pcm'
       if (nextMode !== prevMode && store.databaseDir) {

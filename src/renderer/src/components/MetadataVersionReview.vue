@@ -120,6 +120,11 @@ async function write() {
       :aria-label="preview ? t('metadata.review.preview') : t('metadata.autoFillSummaryTitle')"
     >
       <h3>{{ item.displayName || item.filePath }}</h3>
+      <p v-if="item.confidence" class="confidence-line">
+        {{ t('metadata.autoFillConfidence', { percent: item.confidence.percent }) }}
+        ·
+        {{ t('metadata.autoFillSourceBadge.' + item.confidence.source) }}
+      </p>
       <table>
         <thead>
           <tr>
@@ -245,9 +250,14 @@ nav,
   color: var(--text-secondary);
 }
 h3 {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   font-size: 16px;
   overflow-wrap: anywhere;
+}
+.confidence-line {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .review-scroll {
   overflow: auto;

@@ -50,6 +50,9 @@ export type SettingId =
   | 'showIdleAnalysisStatus'
   | 'ultraStemModel'
   | 'autoFillSkipCompleted'
+  | 'metadataFillAutoSimilarity'
+  | 'metadataFillConfirmSimilarity'
+  | 'metadataFillSourcePreference'
   | 'fingerprintMode'
   | 'scanFormats'
   | 'acoustIdUserKey'
@@ -405,6 +408,24 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     page: 'analysis',
     labelKey: 'metadata.autoFillSkipCompleted',
     aliases: ['自动填充', '跳过已完成', 'metadata fill']
+  },
+  {
+    id: 'metadataFillAutoSimilarity',
+    page: 'analysis',
+    labelKey: 'metadata.autoFillAutoSimilarity',
+    aliases: ['自动写入', '相似度', 'confidence', 'auto accept']
+  },
+  {
+    id: 'metadataFillConfirmSimilarity',
+    page: 'analysis',
+    labelKey: 'metadata.autoFillConfirmSimilarity',
+    aliases: ['确认队列', '只显示', 'similarity threshold']
+  },
+  {
+    id: 'metadataFillSourcePreference',
+    page: 'analysis',
+    labelKey: 'metadata.autoFillSourcePreference',
+    aliases: ['来源偏好', 'MusicBrainz', 'Discogs', 'AcoustID', 'source preference']
   },
   {
     id: 'fingerprintMode',

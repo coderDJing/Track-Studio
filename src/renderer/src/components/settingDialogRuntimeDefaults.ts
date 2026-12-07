@@ -12,6 +12,10 @@ import {
   normalizeCloudSyncAutoEnabled,
   normalizeCloudSyncAutoIntervalMs
 } from '@shared/cloudSyncAuto'
+import {
+  normalizeMetadataFillSourcePreference,
+  normalizeMetadataFillThresholds
+} from '@shared/metadataFillConfidence'
 
 export const AUDIO_OUTPUT_FOLLOW_SYSTEM_ID = ''
 
@@ -109,6 +113,15 @@ export const ensureSettingDialogRuntimeDefaults = (runtime: SettingDialogRuntime
   if (runtime.setting.autoFillSkipCompleted === undefined) {
     runtime.setting.autoFillSkipCompleted = true
   }
+  const fillThresholds = normalizeMetadataFillThresholds(
+    runtime.setting.metadataFillAutoSimilarity,
+    runtime.setting.metadataFillConfirmSimilarity
+  )
+  runtime.setting.metadataFillAutoSimilarity = fillThresholds.autoPercent
+  runtime.setting.metadataFillConfirmSimilarity = fillThresholds.confirmPercent
+  runtime.setting.metadataFillSourcePreference = normalizeMetadataFillSourcePreference(
+    runtime.setting.metadataFillSourcePreference
+  )
   if (!Array.isArray(runtime.setting.userGuideDismissedSteps)) {
     runtime.setting.userGuideDismissedSteps = []
   }

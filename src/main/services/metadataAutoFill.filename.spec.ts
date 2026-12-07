@@ -105,7 +105,7 @@ it('keeps real tags as the search query', async () => {
   expect(mocks.updateTrackMetadata).not.toHaveBeenCalled()
 })
 
-it('still writes an online match through the existing auto-fill path', async () => {
+it('queues an online match instead of writing the filename guess', async () => {
   const filePath = await track('01 - Artist - Title.flac')
   mocks.searchMusicBrainz.mockResolvedValue([
     {
@@ -124,17 +124,21 @@ it('still writes an online match through the existing auto-fill path', async () 
     title: 'Title',
     artist: 'Artist'
   })
-  expect(mocks.updateTrackMetadata).toHaveBeenCalledTimes(1)
-  expect(mocks.updateTrackMetadata.mock.calls[0][0]).toMatchObject({
+  expect(mocks.updateTrackMetadata).not.toHaveBeenCalled()
+  expect(summary.items[0].pendingUpdate).toMatchObject({
     title: 'Official Title',
     artist: 'Official Artist',
     genre: 'House'
   })
-  expect(mocks.updateTrackMetadata.mock.calls[0][0].title).not.toBe('Title')
-  expect(summary.items[0]).toMatchObject({ status: 'applied', method: 'search' })
+  expect(summary.items[0].pendingUpdate?.title).not.toBe('Title')
+  expect(summary.items[0]).toMatchObject({
+    status: 'confirm',
+    method: 'search',
+    messageCode: 'CONFIRM_PENDING'
+  })
 })
 
-it('asks Discogs with the parsed fields and still waits for a unique strong hit', async () => {
+it('asks Discogs with the parsed fields and does not write a hit that has no identity', async () => {
   const filePath = await track('01 - Artist - Title.mp3')
   mocks.getDiscogsTokenStatus.mockReturnValue({ hasToken: true })
   mocks.searchDiscogs.mockResolvedValue([
@@ -144,11 +148,12 @@ it('asks Discogs with the parsed fields and still waits for a unique strong hit'
   expect(mocks.searchDiscogs).toHaveBeenCalledWith(
     expect.objectContaining({ title: 'Title', artist: 'Artist' })
   )
+  expect(mocks.fetchDiscogsSuggestion).not.toHaveBeenCalled()
   expect(mocks.updateTrackMetadata).not.toHaveBeenCalled()
-  expect(summary.items[0]).toMatchObject({ status: 'skipped', messageCode: 'DISCOGS_NEEDS_MANUAL' })
+  expect(summary.items[0]).toMatchObject({ status: 'no-match', messageCode: 'NO_RESULT' })
 })
 
-it('keeps AcoustID ahead of filename search', async () => {
+it('asks AcoustID before the filename search and keeps that candidate', async () => {
   const filePath = await track('01 - Artist - Title.flac')
   mocks.getAcoustIdKeyStatus.mockReturnValue({ hasEffectiveKey: true, hasAppKey: true })
   mocks.matchTrackWithAcoustId.mockResolvedValue([
@@ -158,7 +163,8 @@ it('keeps AcoustID ahead of filename search', async () => {
       artist: 'Printed Artist',
       score: 99,
       matchedFields: ['fingerprint'],
-      source: 'acoustid'
+      source: 'acoustid',
+      acoustIdScore: 0.99
     }
   ])
   mocks.fetchMusicBrainzSuggestion.mockResolvedValue({
@@ -166,12 +172,15 @@ it('keeps AcoustID ahead of filename search', async () => {
   })
   const summary = await autoFillTrackMetadata({ filePaths: [filePath] })
   expect(mocks.matchTrackWithAcoustId).toHaveBeenCalled()
-  expect(mocks.searchMusicBrainz).not.toHaveBeenCalled()
-  expect(mocks.updateTrackMetadata.mock.calls[0][0]).toMatchObject({
+  expect(mocks.matchTrackWithAcoustId.mock.invocationCallOrder[0]).toBeLessThan(
+    mocks.searchMusicBrainz.mock.invocationCallOrder[0]
+  )
+  expect(mocks.updateTrackMetadata).not.toHaveBeenCalled()
+  expect(summary.items[0].pendingUpdate).toMatchObject({
     title: 'Printed',
     artist: 'Printed Artist'
   })
-  expect(summary.items[0]).toMatchObject({ status: 'applied', method: 'fingerprint' })
+  expect(summary.items[0]).toMatchObject({ status: 'confirm', method: 'fingerprint' })
 })
 
 it('sends a filename version conflict to review instead of writing the parse', async () => {

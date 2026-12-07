@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { computed, inject, reactive, type ComponentPublicInstance } from 'vue'
+import {
+  normalizeMetadataFillSourcePreference,
+  normalizeMetadataFillThresholds,
+  type MetadataFillSource
+} from '@shared/metadataFillConfidence'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
@@ -64,6 +69,42 @@ const autoFillSkipCompletedModel = computed<boolean>({
     runtime.setting.autoFillSkipCompleted = value
   }
 })
+
+const fillThresholdDraft = reactive({
+  auto: runtime.setting.metadataFillAutoSimilarity ?? 96,
+  confirm: runtime.setting.metadataFillConfirmSimilarity ?? 60
+})
+
+function commitFillThresholds() {
+  const normalized = normalizeMetadataFillThresholds(
+    fillThresholdDraft.auto,
+    fillThresholdDraft.confirm
+  )
+  fillThresholdDraft.auto = normalized.autoPercent
+  fillThresholdDraft.confirm = normalized.confirmPercent
+  if (
+    runtime.setting.metadataFillAutoSimilarity === normalized.autoPercent &&
+    runtime.setting.metadataFillConfirmSimilarity === normalized.confirmPercent
+  ) {
+    return
+  }
+  runtime.setting.metadataFillAutoSimilarity = normalized.autoPercent
+  runtime.setting.metadataFillConfirmSimilarity = normalized.confirmPercent
+  void setSetting('metadataFillAutoSimilarity')
+}
+
+const sourcePreferenceModel = computed<MetadataFillSource>({
+  get: () => normalizeMetadataFillSourcePreference(runtime.setting.metadataFillSourcePreference),
+  set: (value) => {
+    runtime.setting.metadataFillSourcePreference = value
+  }
+})
+
+const sourcePreferenceOptions = computed(() => [
+  { label: t('metadata.autoFillSourceFingerprint'), value: 'acoustid' as const },
+  { label: t('metadata.autoFillSourceMusicBrainz'), value: 'musicbrainz' as const },
+  { label: t('metadata.autoFillSourceDiscogs'), value: 'discogs' as const }
+])
 
 const fingerprintModeModel = computed<'pcm' | 'file'>({
   get: () => runtime.setting.fingerprintMode || 'pcm',
@@ -187,6 +228,67 @@ const onFingerprintModeChange = async () => {
           <div class="settings-hint">{{ t('metadata.autoFillSkipCompletedHint') }}</div>
         </template>
       </BooleanSettingRow>
+
+      <SettingRow
+        id="metadataFillAutoSimilarity"
+        control-id="setting-input-metadataFillAuto"
+        stacked
+      >
+        <div class="settings-number-row">
+          <input
+            id="setting-input-metadataFillAuto"
+            v-model.number="fillThresholdDraft.auto"
+            class="settings-number-input"
+            type="number"
+            min="1"
+            max="100"
+            step="1"
+            @blur="commitFillThresholds"
+            @change="commitFillThresholds"
+          />
+          <span class="settings-unit">%</span>
+        </div>
+        <template #details>
+          <div class="settings-hint">{{ t('metadata.autoFillAutoSimilarityHint') }}</div>
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        id="metadataFillConfirmSimilarity"
+        control-id="setting-input-metadataFillConfirm"
+        stacked
+      >
+        <div class="settings-number-row">
+          <input
+            id="setting-input-metadataFillConfirm"
+            v-model.number="fillThresholdDraft.confirm"
+            class="settings-number-input"
+            type="number"
+            min="0"
+            max="99"
+            step="1"
+            @blur="commitFillThresholds"
+            @change="commitFillThresholds"
+          />
+          <span class="settings-unit">%</span>
+        </div>
+        <template #details>
+          <div class="settings-hint">{{ t('metadata.autoFillConfirmSimilarityHint') }}</div>
+        </template>
+      </SettingRow>
+
+      <SettingRow id="metadataFillSourcePreference" inline>
+        <BaseSelect
+          v-model="sourcePreferenceModel"
+          :options="sourcePreferenceOptions"
+          :width="220"
+          :max-height="200"
+          @change="setSetting('metadataFillSourcePreference')"
+        />
+        <template #details>
+          <div class="settings-hint">{{ t('metadata.autoFillSourcePreferenceHint') }}</div>
+        </template>
+      </SettingRow>
 
       <SettingRow id="fingerprintMode" stacked>
         <singleRadioGroup

@@ -30,11 +30,9 @@ vi.mock('./cacheMaintenance', () => ({
 }))
 vi.mock('./acoustId', () => ({ getAcoustIdKeyStatus: () => ({ hasEffectiveKey: false }) }))
 vi.mock('./musicBrainz', () => ({
-  searchMusicBrainz: () => [
-    { recordingId: 'id', title: 'Track (Radio Edit)', durationSeconds: 200 }
-  ],
+  searchMusicBrainz: () => [{ recordingId: 'id', title: 'Track (Radio Edit)', artist: 'DJ' }],
   fetchMusicBrainzSuggestion: () => ({
-    suggestion: { title: 'Track (Radio Edit)', genre: 'House' }
+    suggestion: { title: 'Track (Radio Edit)', artist: 'DJ', genre: 'House' }
   }),
   cancelMusicBrainzRequests: () => undefined
 }))
@@ -407,6 +405,9 @@ it.skipIf(!existsSync(executable))(
       })
       const report = await autoFillTrackMetadata({ filePaths: files })
       expect(report.items.map((item) => item.status)).toEqual(['review', 'applied'])
+      expect(report.items[0].confidence?.tier).not.toBe('low')
+      expect(report.items[1].confidence?.tier).toBe('high')
+      expect(report.items[1].confidence?.source).toBe('musicbrainz')
       const review = report.items[0].review!
       expect((await readTrackMetadata(files[0]))?.genre).toBeUndefined()
       await updateTrackMetadata({

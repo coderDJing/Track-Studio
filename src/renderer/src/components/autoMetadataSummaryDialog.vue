@@ -6,6 +6,8 @@ import {
 } from '@shared/filePathComparison'
 import bubbleBox from './bubbleBox.vue'
 import MetadataVersionReview from './MetadataVersionReview.vue'
+import MetadataFillConfirmQueue from './MetadataFillConfirmQueue.vue'
+import MetadataFillDiffList from './MetadataFillDiffList.vue'
 import type { ISongInfo } from 'src/types/globals'
 import { t } from '@renderer/utils/translate'
 import type { IMetadataAutoFillSummary, IMetadataAutoFillItemResult } from 'src/types/globals'
@@ -20,9 +22,16 @@ const close = () => closeWithAnimation(() => emits('close'))
 
 const queue = ref<IMetadataAutoFillItemResult[]>([])
 const cursor = ref(0)
+const confirming = ref(false)
 const current = computed(() => queue.value[cursor.value])
 const reviews = computed(() => props.summary?.items.filter((item) => item.review) ?? [])
 const pending = computed(() => reviews.value.filter((item) => item.status === 'review'))
+const confirmItems = computed(
+  () => props.summary?.items.filter((item) => item.status === 'confirm') ?? []
+)
+const lowConfidenceCount = computed(
+  () => props.summary?.items.filter((item) => item.status === 'low-confidence').length ?? 0
+)
 const kept = computed(() => reviews.value.filter((item) => item.status === 'kept').length)
 const written = computed(() => reviews.value.filter((item) => item.status === 'applied').length)
 const visited = ref(false)
@@ -82,6 +91,14 @@ const chips = computed((): SummaryChip[] => {
       value: s?.applied || 0
     },
     {
+      label: t('metadata.autoFillStatConfirm'),
+      value: confirmItems.value.length
+    },
+    {
+      label: t('metadata.autoFillStatLow'),
+      value: lowConfidenceCount.value
+    },
+    {
       label: t('metadata.autoFillStatFingerprint'),
       value: s?.fingerprintApplied || 0
     },
@@ -131,13 +148,15 @@ const hasItems = computed(() => {
 
 const orderedItems = computed(() => {
   const statusOrder: Record<IMetadataAutoFillItemResult['status'], number> = {
+    confirm: -2,
     review: -1,
-    kept: 1,
     applied: 0,
-    'no-match': 1,
-    skipped: 2,
-    error: 3,
-    cancelled: 4
+    'low-confidence': 1,
+    kept: 2,
+    'no-match': 3,
+    skipped: 4,
+    error: 5,
+    cancelled: 6
   }
   return (props.summary?.items || [])
     .map((item, index) => ({ item, index }))
@@ -150,21 +169,39 @@ const orderedItems = computed(() => {
 
 const statusClassMap: Record<IMetadataAutoFillItemResult['status'], string> = {
   review: 'tag-pending',
+  confirm: 'tag-pending',
   kept: 'tag-neutral',
   applied: 'tag-good',
+  'low-confidence': 'tag-neutral',
   'no-match': 'tag-neutral',
   cancelled: 'tag-neutral',
   skipped: 'tag-neutral',
   error: 'tag-warn'
 }
 
+const tierClass = (tier?: string) => {
+  if (tier === 'high') return 'tag-good'
+  if (tier === 'medium') return 'tag-pending'
+  return 'tag-neutral'
+}
+
 const statusLabel = (status: IMetadataAutoFillItemResult['status']) => {
   if (status === 'review' || status === 'kept') return t('metadata.review.' + status)
+  if (status === 'confirm') return t('metadata.autoFillStatus.confirm')
+  if (status === 'low-confidence') return t('metadata.autoFillStatus.lowConfidence')
   if (status === 'applied') return t('metadata.autoFillStatus.applied')
   if (status === 'no-match') return t('metadata.autoFillStatus.noMatch')
   if (status === 'skipped') return t('metadata.autoFillStatus.skipped')
   if (status === 'cancelled') return t('metadata.autoFillStatus.cancelled')
   return t('metadata.autoFillStatus.error')
+}
+
+const sourceLabel = (item: IMetadataAutoFillItemResult) => {
+  const source = item.confidence?.source
+  if (source === 'acoustid' || source === 'musicbrainz' || source === 'discogs') {
+    return t(`metadata.autoFillSourceBadge.${source}`)
+  }
+  return ''
 }
 
 const methodLabel = (method?: IMetadataAutoFillItemResult['method']) => {
@@ -229,6 +266,12 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
         @keep="finishItem('keep')"
         @written="(song) => finishItem('write', song)"
       />
+      <MetadataFillConfirmQueue
+        v-else-if="confirming && summary"
+        :items="summary.items"
+        :summary="summary"
+        @back="confirming = false"
+      />
       <div v-else class="auto-summary-body">
         <div v-if="reviews.length" class="review-banner" :class="{ pending: pending.length }">
           <div aria-live="polite">
@@ -246,6 +289,15 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
           </div>
           <button v-if="pending.length" class="button button--primary" @click="startReview">
             {{ t(visited ? 'metadata.review.resume' : 'metadata.review.start') }}
+          </button>
+        </div>
+        <div v-if="confirmItems.length" class="review-banner pending">
+          <div aria-live="polite">
+            <strong>{{ t('metadata.confirm.pending', { count: confirmItems.length }) }}</strong>
+            <div class="review-caption">{{ t('metadata.confirm.hint') }}</div>
+          </div>
+          <button class="button button--primary" @click="confirming = true">
+            {{ t('metadata.confirm.start') }}
           </button>
         </div>
         <div class="stats">
@@ -296,14 +348,30 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
                     <span class="tag" :class="statusClassMap[item.status]">
                       {{ statusLabel(item.status) }}
                     </span>
-                    <span v-if="item.status === 'applied'" class="tag tag-muted">
+                    <span
+                      v-if="item.confidence"
+                      class="tag"
+                      :class="tierClass(item.confidence.tier)"
+                    >
+                      {{ t('metadata.autoFillConfidence', { percent: item.confidence.percent }) }}
+                    </span>
+                    <span v-if="sourceLabel(item)" class="tag tag-muted">
+                      {{ sourceLabel(item) }}
+                    </span>
+                    <span v-else-if="item.status === 'applied'" class="tag tag-muted">
                       {{ methodLabel(item.method) }}
                     </span>
                   </div>
                 </div>
                 <div class="item-result">
+                  <MetadataFillDiffList
+                    v-if="item.confidence?.diffs.length"
+                    :diffs="item.confidence.diffs"
+                  />
                   <div
-                    v-for="(line, lineIndex) in resultLines(item)"
+                    v-for="(line, lineIndex) in item.confidence?.diffs.length
+                      ? []
+                      : resultLines(item)"
                     :key="`${line.label || 'reason'}-${lineIndex}`"
                     class="result-line"
                     :class="{ reason: !line.label }"
@@ -321,11 +389,11 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
         </div>
       </div>
       <bubbleBox
-        v-if="!current && hoveredFile"
+        v-if="!current && !confirming && hoveredFile"
         :dom="hoveredFile.anchor"
         :title="hoveredFile.path"
       />
-      <div v-if="!current" class="dialog-footer">
+      <div v-if="!current && !confirming" class="dialog-footer">
         <button class="button" @click="close">{{ t('common.close') }}</button>
       </div>
     </div>
