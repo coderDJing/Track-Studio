@@ -19,6 +19,12 @@ import {
   fetchMusicBrainzSuggestion,
   cancelMusicBrainzRequests
 } from './musicBrainz'
+import {
+  searchDiscogs,
+  fetchDiscogsSuggestion,
+  cancelDiscogsRequests,
+  getDiscogsTokenStatus
+} from './discogs'
 import { findSongListRoot } from './cacheMaintenance'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import store from '../store'
@@ -115,6 +121,7 @@ function buildUpdatePayload(
   assignString('year', suggestion.year)
   assignString('genre', suggestion.genre)
   assignString('label', suggestion.label)
+  assignString('catalogNumber', suggestion.catalogNumber)
   assignString('isrc', suggestion.isrc)
   if (typeof suggestion.trackNo === 'number') payload.trackNo = suggestion.trackNo
   if (typeof suggestion.trackTotal === 'number') payload.trackTotal = suggestion.trackTotal
@@ -147,7 +154,7 @@ function summarizeErrorMessage(err: unknown): string {
 
 const isCancelledError = (err: unknown) => {
   const code = summarizeErrorMessage(err)
-  return code === 'MUSICBRAINZ_ABORTED' || code === 'ACOUSTID_ABORTED'
+  return code === 'MUSICBRAINZ_ABORTED' || code === 'ACOUSTID_ABORTED' || code === 'DISCOGS_ABORTED'
 }
 
 const cancelTokens = new Map<string, { cancelled: boolean }>()
@@ -169,6 +176,7 @@ export function cancelMetadataAutoFill(progressId?: string) {
   // 终止在途请求以尽快落地取消
   cancelMusicBrainzRequests()
   cancelAcoustIdRequests()
+  cancelDiscogsRequests()
 }
 
 export function cancelAllMetadataAutoFill() {
@@ -177,6 +185,7 @@ export function cancelAllMetadataAutoFill() {
   }
   cancelMusicBrainzRequests()
   cancelAcoustIdRequests()
+  cancelDiscogsRequests()
 }
 
 export async function waitForMetadataAutoFillIdle(timeoutMs = 30000): Promise<boolean> {
@@ -363,6 +372,95 @@ export async function autoFillTrackMetadata(
         }
 
         if (!match) {
+          const discogsStatus = getDiscogsTokenStatus()
+          if (discogsStatus.hasToken) {
+            try {
+              const discogsMatches = await diagnostics.measure(
+                'discogs-search',
+                () =>
+                  searchDiscogs({
+                    filePath,
+                    title: detail.title,
+                    artist: detail.artist,
+                    album: detail.album,
+                    year: detail.year,
+                    label: detail.label,
+                    catalogNumber: detail.catalogNumber
+                  }),
+                15_000
+              )
+              const strongMatches = Array.isArray(discogsMatches)
+                ? discogsMatches.filter(
+                    (m) =>
+                      m.matchedFields?.includes('catalogNumber') ||
+                      m.matchedFields?.includes('barcode')
+                  )
+                : []
+              // Only auto-write when catalog number / barcode uniquely hits one release.
+              const unique = strongMatches.length === 1 ? strongMatches[0] : null
+              if (unique) {
+                const discogsSuggestion = await diagnostics.measure(
+                  'discogs-suggest',
+                  () =>
+                    fetchDiscogsSuggestion({
+                      releaseId: unique.releaseId,
+                      trackTitle: detail.title,
+                      cancelToken
+                    }),
+                  15_000
+                )
+                const updatePayload = buildUpdatePayload(filePath, {
+                  ...discogsSuggestion.suggestion
+                })
+                if (updatePayload) {
+                  // Multiple pressings are common; only auto-apply a single unambiguous hit.
+                  const revision = { size, mtimeMs }
+                  if (detail.fileExtension.toLowerCase() === '.wav') {
+                    delete discogsSuggestion.suggestion.coverDataUrl
+                    delete updatePayload.coverDataUrl
+                  }
+                  updatePayload.patchRevision = revision
+                  updatePayload.markAsAutoFilled = true
+                  try {
+                    const result = await diagnostics.measure('update-metadata', () =>
+                      updateTrackMetadata(updatePayload)
+                    )
+                    item.status = 'applied'
+                    item.method = 'search'
+                    item.updatedSongInfo = result.songInfo
+                    item.oldFilePath = result.renamedFrom
+                    item.messageCode = 'DISCOGS_SUCCESS'
+                    summary.applied++
+                    summary.searchApplied++
+                    continue
+                  } catch (err: unknown) {
+                    if (isCancelledError(err)) {
+                      markItemCancelled(item)
+                      break
+                    }
+                    summary.errors++
+                    item.status = 'error'
+                    item.messageCode = 'UPDATE_FAILED'
+                    item.messageDetail = summarizeErrorMessage(err)
+                    continue
+                  }
+                }
+              }
+              if (Array.isArray(discogsMatches) && discogsMatches.length > 0) {
+                summary.skipped++
+                item.status = 'skipped'
+                item.messageCode =
+                  discogsMatches.length > 1 ? 'DISCOGS_MULTIPLE_MATCHES' : 'DISCOGS_NEEDS_MANUAL'
+                continue
+              }
+            } catch (err: unknown) {
+              if (isCancelledError(err)) {
+                markItemCancelled(item)
+                break
+              }
+              // Discogs is a secondary source; fall through to no-match when it fails.
+            }
+          }
           summary.noMatch++
           item.status = 'no-match'
           item.messageCode = 'NO_RESULT'

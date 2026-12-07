@@ -220,6 +220,7 @@ interface ITrackMetadataDetail {
   composer?: string
   lyricist?: string
   label?: string
+  catalogNumber?: string
   isrc?: string
   comment?: string
   lyrics?: string
@@ -354,6 +355,7 @@ interface IMusicBrainzSuggestion {
   year?: string
   genre?: string
   label?: string
+  catalogNumber?: string
   isrc?: string
   trackNo?: number
   trackTotal?: number
@@ -492,6 +494,78 @@ interface ISimilarTrackBlockResult {
   blockedAt: number
 }
 
+interface IDiscogsSearchPayload {
+  filePath: string
+  title?: string
+  artist?: string
+  album?: string
+  year?: string
+  label?: string
+  catalogNumber?: string
+  barcode?: string
+}
+
+interface IDiscogsMatch {
+  releaseId: string
+  title: string
+  artist: string
+  album?: string
+  year?: string
+  country?: string
+  label?: string
+  catalogNumber?: string
+  styles?: string[]
+  genres?: string[]
+  score: number
+  matchedFields: string[]
+  thumbUrl?: string
+  discogsUrl?: string
+  format?: string
+}
+
+interface IDiscogsSuggestion {
+  title?: string
+  artist?: string
+  album?: string
+  albumArtist?: string
+  year?: string
+  genre?: string
+  label?: string
+  catalogNumber?: string
+  isrc?: string
+  trackNo?: number
+  trackTotal?: number
+  discNo?: number
+  discTotal?: number
+  coverDataUrl?: string | null
+}
+
+interface IDiscogsSuggestionResult {
+  suggestion: IDiscogsSuggestion
+  source: {
+    releaseId: string
+    discogsUrl?: string
+  }
+  releaseTitle?: string
+  releaseDate?: string
+  country?: string
+  label?: string
+  catalogNumber?: string
+  styles?: string[]
+  genres?: string[]
+  artistCredit?: string
+  attribution: {
+    text: string
+    url: string
+  }
+}
+
+interface IDiscogsSuggestionParams {
+  releaseId: string
+  trackTitle?: string
+  cancelToken?: { cancelled: boolean }
+}
+
 interface IMusicBrainzApplyPayload {
   title?: string
   artist?: string
@@ -500,6 +574,7 @@ interface IMusicBrainzApplyPayload {
   year?: string
   genre?: string
   label?: string
+  catalogNumber?: string
   isrc?: string
   trackNo?: number
   trackTotal?: number
@@ -657,6 +732,7 @@ interface ITrackMetadataUpdatePayload {
   composer?: string
   lyricist?: string
   label?: string
+  catalogNumber?: string
   isrc?: string
   comment?: string
   lyrics?: string
@@ -868,6 +944,8 @@ interface ISettingConfig {
   acoustIdClientKey?: string
   // AcoustID 个人密钥，标明是谁在查询
   acoustIdUserKey?: string
+  // Discogs 个人访问令牌（User Token）
+  discogsUserToken?: string
   // 自动补齐时跳过已补齐过的曲目
   autoFillSkipCompleted?: boolean
   // 用户指引身份：Rekordbox / 新用户 / FRKB 老用户；未选择时为 undefined
@@ -1006,6 +1084,11 @@ export {
   IImportSongsFormData,
   ISongsAreaColumn,
   Icon,
+  IDiscogsSearchPayload,
+  IDiscogsMatch,
+  IDiscogsSuggestion,
+  IDiscogsSuggestionResult,
+  IDiscogsSuggestionParams,
   IMusicBrainzSearchPayload,
   IMusicBrainzMatch,
   IMusicBrainzAcoustIdPayload,

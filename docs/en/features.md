@@ -40,7 +40,7 @@ When the same recording has different tags or cover art, see [how to find duplic
 - **Manual analysis control**: Playlist analysis can be confirmed, skipped, or started manually, so imported crates do not unexpectedly consume foreground playback resources.
 - **Fingerprint library scanning**: Build a reusable fingerprint library from selected libraries to make future deduplication and similar-track workflows faster and more consistent.
 - **External-source analysis cache**: Rekordbox desktop and USB libraries, Serato, Traktor, and ordinary external tracks can reuse cached analysis data instead of repeatedly reprocessing the same files.
-- **Metadata editing and online fill**: Edit tags and cover art, search MusicBrainz, use AcoustID/Chromaprint matching, and batch-fill metadata.
+- **Metadata editing and online fill**: Edit tags and cover art, search MusicBrainz, use AcoustID/Chromaprint matching, Discogs release candidates (label/catalog number/styles), and batch-fill metadata.
 - **Native Chromaprint fingerprinting**: AcoustID fingerprint generation runs through the native module for lower overhead during metadata matching.
 
 ## Playback And Waveforms

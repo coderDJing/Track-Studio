@@ -173,6 +173,7 @@ function buildDetail(filePath: string, metadata: IAudioMetadata): ITrackMetadata
     composer: firstString(metadata.common?.composer),
     lyricist: firstString(metadata.common?.lyricist) ?? firstString(metadata.common?.writer),
     label: firstString(metadata.common?.label),
+    catalogNumber: firstString(metadata.common?.catalognumber),
     isrc: firstString(metadata.common?.isrc),
     comment: firstString(metadata.common?.comment),
     lyrics: extractLyricsText(metadata.common?.lyrics),
@@ -295,6 +296,7 @@ function buildFfmpegArgs(
     ['composer', sanitizeMetadataValue(payload.composer)],
     ['lyricist', sanitizeMetadataValue(payload.lyricist)],
     ['publisher', sanitizeMetadataValue(payload.label)],
+    ['catalognumber', sanitizeMetadataValue(payload.catalogNumber)],
     ['isrc', sanitizeMetadataValue(payload.isrc)],
     ['comment', sanitizeMetadataValue(payload.comment)],
     ['lyrics', sanitizeMetadataValue(payload.lyrics)]

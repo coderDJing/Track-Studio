@@ -53,6 +53,7 @@ export type SettingId =
   | 'fingerprintMode'
   | 'scanFormats'
   | 'acoustIdUserKey'
+  | 'discogsUserToken'
   | 'rekordboxDesktopTrackStorageDir'
   | 'seratoTrackStorageDir'
   | 'traktorTrackStorageDir'
@@ -488,6 +489,12 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     page: 'integrations',
     labelKey: 'metadata.acoustidSettingTitle',
     aliases: ['AcoustID', '声学指纹', '个人密钥', 'API key', 'acoustid']
+  },
+  {
+    id: 'discogsUserToken',
+    page: 'integrations',
+    labelKey: 'metadata.discogsSettingTitle',
+    aliases: ['Discogs', '碟片编号', 'catalog', 'token', '厂牌']
   },
   {
     id: 'rekordboxDesktopTrackStorageDir',

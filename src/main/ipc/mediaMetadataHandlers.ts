@@ -23,6 +23,13 @@ import {
   validateAcoustIdUserKeyValue,
   getAcoustIdKeyStatus
 } from '../services/acoustId'
+import {
+  searchDiscogs,
+  fetchDiscogsSuggestion,
+  cancelDiscogsRequests,
+  validateDiscogsUserTokenValue,
+  getDiscogsTokenStatus
+} from '../services/discogs'
 import { findSimilarTracksBatch, cancelSimilarTracksBatch } from '../services/similarTracks'
 import {
   getSimilarTrackBlockedRecommendationKeys,
@@ -32,6 +39,8 @@ import {
   IMusicBrainzSearchPayload,
   IMusicBrainzSuggestionParams,
   IMusicBrainzAcoustIdPayload,
+  IDiscogsSearchPayload,
+  IDiscogsSuggestionParams,
   ITrackMetadataUpdatePayload,
   IMetadataAutoFillRequest,
   ISimilarTracksBatchRequest,
@@ -233,6 +242,26 @@ export function registerMediaMetadataHandlers() {
 
   ipcMain.handle('acoustid:cancelRequests', async () => {
     cancelAcoustIdRequests()
+  })
+
+  ipcMain.handle('discogs:search', async (_e, payload: IDiscogsSearchPayload) => {
+    return await searchDiscogs(payload)
+  })
+
+  ipcMain.handle('discogs:suggest', async (_e, payload: IDiscogsSuggestionParams) => {
+    return await fetchDiscogsSuggestion(payload)
+  })
+
+  ipcMain.handle('discogs:cancelRequests', async () => {
+    cancelDiscogsRequests()
+  })
+
+  ipcMain.handle('discogs:validateToken', async (_e, token: string) => {
+    await validateDiscogsUserTokenValue(typeof token === 'string' ? token : '')
+  })
+
+  ipcMain.handle('discogs:getTokenStatus', () => {
+    return getDiscogsTokenStatus()
   })
 
   ipcMain.handle('similarTracks:findBatch', async (_e, payload: ISimilarTracksBatchRequest) => {

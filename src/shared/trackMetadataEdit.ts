@@ -8,6 +8,7 @@ export const metadataTextFields = [
   'composer',
   'lyricist',
   'label',
+  'catalogNumber',
   'isrc',
   'comment',
   'lyrics'

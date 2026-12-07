@@ -55,6 +55,8 @@ const {
   musicBrainzDialogOpening,
   onFileNameInput,
   onOpenMusicBrainzDialog,
+  onOpenDiscogsDialog,
+  discogsDialogOpening,
   loadMetadata,
   onFileButtonClick,
   onConfirm,
@@ -188,9 +190,9 @@ function updateScrollFocus(instance: OverlayScrollbars) {
               </div>
               <div v-else class="form-body">
                 <div class="section">
-                  <div class="section-title">{{ t('metadata.musicbrainzTitle') }}</div>
+                  <div class="section-title">{{ t('metadata.onlineFillTitle') }}</div>
                   <div class="musicbrainz-launch-row">
-                    <div class="musicbrainz-hint">{{ t('metadata.musicbrainzHint') }}</div>
+                    <div class="musicbrainz-hint">{{ t('metadata.onlineFillHint') }}</div>
                     <button
                       type="button"
                       class="button"
@@ -200,6 +202,15 @@ function updateScrollFocus(instance: OverlayScrollbars) {
                       @click="onOpenMusicBrainzDialog"
                     >
                       {{ t('metadata.musicbrainzOpenDialog') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="button"
+                      :disabled="!canEdit || musicBrainzDialogOpening || discogsDialogOpening"
+                      @keydown.enter.stop="runDialogShortcut($event, onOpenDiscogsDialog)"
+                      @click="onOpenDiscogsDialog"
+                    >
+                      {{ t('metadata.discogsOpenDialog') }}
                     </button>
                   </div>
                 </div>
@@ -280,6 +291,15 @@ function updateScrollFocus(instance: OverlayScrollbars) {
 
                     <label :for="`${formId}-label`">{{ t('metadata.label') }}</label>
                     <input :id="`${formId}-label`" v-model="form.label" :disabled="!canEdit" />
+
+                    <label :for="`${formId}-catalogNumber`">{{
+                      t('metadata.catalogNumber')
+                    }}</label>
+                    <input
+                      :id="`${formId}-catalogNumber`"
+                      v-model="form.catalogNumber"
+                      :disabled="!canEdit"
+                    />
 
                     <label :for="`${formId}-isrc`">{{ t('metadata.isrc') }}</label>
                     <input :id="`${formId}-isrc`" v-model="form.isrc" :disabled="!canEdit" />

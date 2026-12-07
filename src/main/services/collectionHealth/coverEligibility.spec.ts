@@ -2,6 +2,7 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readTrackMetadataForEdit, updateTrackMetadata } from '../metadataEditor'
 import { fetchMusicBrainzSuggestion, searchMusicBrainz } from '../musicBrainz'
+import { fetchDiscogsSuggestion, getDiscogsTokenStatus, searchDiscogs } from '../discogs'
 import { requestBackgroundTaskExecution } from '../backgroundOrchestrator'
 import {
   applyCollectionHealthCovers,
@@ -47,6 +48,16 @@ vi.mock('../acoustId', () => ({
 vi.mock('../musicBrainz', () => ({
   fetchMusicBrainzSuggestion: vi.fn(),
   searchMusicBrainz: vi.fn()
+}))
+vi.mock('../discogs', () => ({
+  getDiscogsTokenStatus: vi.fn(() => ({ hasToken: false })),
+  hasDiscogsSearchTerms: vi.fn(
+    (query) =>
+      !!(query?.catalogNumber || query?.barcode || query?.artist || query?.album || query?.title)
+  ),
+  cancelDiscogsRequests: vi.fn(),
+  searchDiscogs: vi.fn(),
+  fetchDiscogsSuggestion: vi.fn()
 }))
 
 const listRoot = path.resolve('test-data', 'Cover Eligibility')
@@ -272,6 +283,152 @@ it('binds the lookup to the source file and skips tracks that already have artwo
     misses: [{ filePath: covered.absFilePath, reason: 'covered' }]
   })
   expect(searchMusicBrainz).toHaveBeenCalledTimes(1)
+})
+
+it('falls back to Discogs when MusicBrainz has no cover and catalog uniquely matches', async () => {
+  const song = track('discogs-cover.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(song, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(readTrackMetadataForEdit).mockResolvedValue({
+    ...metadata(song),
+    catalogNumber: 'WARPCD1',
+    album: 'Album'
+  })
+  vi.mocked(searchMusicBrainz).mockResolvedValue([
+    { recordingId: 'mb-id', title: 'Title', artist: 'Artist', score: 100, matchedFields: [] }
+  ])
+  vi.mocked(fetchMusicBrainzSuggestion).mockResolvedValue({
+    suggestion: { coverDataUrl: '' },
+    source: { recordingId: 'mb-id' }
+  })
+  vi.mocked(getDiscogsTokenStatus).mockReturnValue({ hasToken: true })
+  vi.mocked(searchDiscogs).mockResolvedValue([
+    {
+      releaseId: '12345',
+      title: 'Album',
+      artist: 'Artist',
+      score: 98,
+      matchedFields: ['catalogNumber']
+    }
+  ])
+  vi.mocked(fetchDiscogsSuggestion).mockResolvedValue({
+    suggestion: { coverDataUrl: cover.dataUrl },
+    source: { releaseId: '12345' },
+    releaseTitle: 'Album',
+    attribution: { text: 'Data provided by Discogs', url: 'https://www.discogs.com' }
+  })
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const preview = await previewCollectionHealthCovers({ requestId, tracks: [song] })
+  expect(preview).toMatchObject({
+    proposals: [{ filePath: song.filePath, method: 'search', releaseTitle: 'Album' }],
+    unmatched: 0
+  })
+  expect(searchDiscogs).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      filePath: song.absFilePath,
+      catalogNumber: 'WARPCD1'
+    })
+  )
+  expect(fetchDiscogsSuggestion).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ releaseId: '12345' })
+  )
+})
+
+it('skips Discogs when no token is configured', async () => {
+  const song = track('no-token.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(song, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(readTrackMetadataForEdit).mockResolvedValue(metadata(song))
+  vi.mocked(searchMusicBrainz).mockResolvedValue([])
+  vi.mocked(getDiscogsTokenStatus).mockReturnValue({ hasToken: false })
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const preview = await previewCollectionHealthCovers({ requestId, tracks: [song] })
+  expect(preview).toMatchObject({ unmatched: 1, failed: 0 })
+  expect(searchDiscogs).not.toHaveBeenCalled()
+  expect(fetchDiscogsSuggestion).not.toHaveBeenCalled()
+})
+
+it('does not use Discogs when multiple catalog matches are ambiguous', async () => {
+  const song = track('multi-pressing.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(song, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(readTrackMetadataForEdit).mockResolvedValue({
+    ...metadata(song),
+    catalogNumber: 'XYZ1'
+  })
+  vi.mocked(searchMusicBrainz).mockResolvedValue([])
+  vi.mocked(getDiscogsTokenStatus).mockReturnValue({ hasToken: true })
+  vi.mocked(searchDiscogs).mockResolvedValue([
+    {
+      releaseId: '1',
+      title: 'A',
+      artist: 'Artist',
+      score: 98,
+      matchedFields: ['catalogNumber']
+    },
+    {
+      releaseId: '2',
+      title: 'B',
+      artist: 'Artist',
+      score: 98,
+      matchedFields: ['catalogNumber']
+    }
+  ])
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const preview = await previewCollectionHealthCovers({ requestId, tracks: [song] })
+  expect(preview).toMatchObject({ unmatched: 1, failed: 0 })
+  expect(fetchDiscogsSuggestion).not.toHaveBeenCalled()
+})
+
+it('accepts a single confident Discogs artist+album match without catalog number', async () => {
+  const song = track('unique-album.mp3')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([song])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(song, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(readTrackMetadataForEdit).mockResolvedValue({
+    ...metadata(song),
+    artist: 'Basement Jaxx',
+    album: 'Rooty',
+    title: "Where's Your Head At"
+  })
+  vi.mocked(searchMusicBrainz).mockResolvedValue([])
+  vi.mocked(getDiscogsTokenStatus).mockReturnValue({ hasToken: true })
+  vi.mocked(searchDiscogs).mockResolvedValue([
+    {
+      releaseId: '99',
+      title: 'Rooty',
+      artist: 'Basement Jaxx',
+      score: 85,
+      matchedFields: ['artist', 'album']
+    }
+  ])
+  vi.mocked(fetchDiscogsSuggestion).mockResolvedValue({
+    suggestion: { coverDataUrl: cover.dataUrl },
+    source: { releaseId: '99' },
+    releaseTitle: 'Rooty',
+    attribution: { text: 'Data provided by Discogs', url: 'https://www.discogs.com' }
+  })
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const preview = await previewCollectionHealthCovers({ requestId, tracks: [song] })
+  expect(preview?.proposals).toEqual([
+    expect.objectContaining({ filePath: song.filePath, releaseTitle: 'Rooty' })
+  ])
+})
+
+it('still skips WAV before Discogs is consulted', async () => {
+  const wav = track('no-cover.wav')
+  vi.mocked(enumerateLibraryTracks).mockResolvedValue([wav])
+  vi.mocked(loadProbes).mockReturnValue([cachedProbe(wav, false)])
+  vi.mocked(loadIgnoreRows).mockReturnValue([])
+  vi.mocked(getDiscogsTokenStatus).mockReturnValue({ hasToken: true })
+  const { requestId } = (await startCollectionHealthScan({ libraryName: 'CuratedLibrary' }))!
+  const preview = await previewCollectionHealthCovers({ requestId, tracks: [wav] })
+  expect(preview).toMatchObject({ skippedWav: 1, unmatched: 0 })
+  expect(readTrackMetadataForEdit).not.toHaveBeenCalled()
+  expect(searchDiscogs).not.toHaveBeenCalled()
 })
 
 it('reports partial writes and only removes the exact artwork previously written', async () => {

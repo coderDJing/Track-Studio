@@ -296,6 +296,7 @@ const invokePrefixes = [
   'curatedLibrarySync/',
   'dev-songlist-trace:',
   'demucs-model:',
+  'discogs:',
   'externalPlaylist:',
   'fingerprints:',
   'horizontal-browse-transport:',

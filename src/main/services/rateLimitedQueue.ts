@@ -5,6 +5,7 @@
  * 各渠道官方政策（已查证，2026-06）：
  *  - AcoustID：官方明文 ≤ 3 req/s（本工具按 400ms 排队）。
  *  - MusicBrainz：官方明文平均 1 req/s per IP，超限 503（本工具按 1100ms 排队）。
+ *  - Discogs：已认证约 60 req/min，看 X-Discogs-Ratelimit*；本工具按 1100ms 排队并对 429 退避。
  *  - ListenBrainz labs（similar-recordings）：官方无公开数字、实测不返回任何 X-RateLimit-* 头，
  *    只能用固定保守间隔 + 对 429/503 退避。
  *  - Last.fm：官方无具体数字（"several calls per second" 会被封），错误码 29 = Rate Limit。

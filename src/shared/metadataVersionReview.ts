@@ -12,6 +12,7 @@ export const reviewFields = [
   'year',
   'genre',
   'label',
+  'catalogNumber',
   'isrc',
   'trackNo',
   'trackTotal',

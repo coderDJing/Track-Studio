@@ -9,6 +9,7 @@ import { usePreviewCacheUsage } from './usePreviewCacheUsage'
 import { useNeteaseSettings } from './useNeteaseSettings'
 import IcloudLibrarySettings from './IcloudLibrarySettings.vue'
 import { useAcoustIdKey } from './useAcoustIdKey'
+import { useDiscogsToken } from './useDiscogsToken'
 import { djStorageDirs, useDjStorageDirs } from './useDjStorageDirs'
 import SettingsPage from './SettingsPage.vue'
 import SettingsGroup from './SettingsGroup.vue'
@@ -44,6 +45,14 @@ const {
   handleAcoustIdKeyBlur
 } = useAcoustIdKey(runtime, setSetting)
 const acoustIdStepsOpen = ref(false)
+const {
+  discogsTokenDraft,
+  discogsTokenValidating,
+  discogsTokenErrorText,
+  openDiscogsDeveloperSettings,
+  handleDiscogsTokenBlur
+} = useDiscogsToken(runtime, setSetting)
+const discogsStepsOpen = ref(false)
 
 const { chooseDirectory, choosing, errors: directoryErrors } = useDjStorageDirs(runtime, setSetting)
 
@@ -125,8 +134,8 @@ const enableExplorerContextMenuModel = computed<boolean>({
           :aria-label="t('netease.settings.cache')"
           @change="changeQqCache"
         />
-        <template #details
-          ><div v-if="qqCacheSize !== null" class="settings-hint">
+        <template #details>
+          <div v-if="qqCacheSize !== null" class="settings-hint">
             {{
               t('netease.settings.cacheUsage', {
                 size: (qqCacheSize / 1048576).toFixed(1) + ' MiB'
@@ -136,15 +145,17 @@ const enableExplorerContextMenuModel = computed<boolean>({
           <div v-if="qqCacheError" class="settings-error-text" role="alert">
             {{ t(qqCacheError) }}
           </div>
-          <button
-            type="button"
-            class="settings-inline-button"
-            :disabled="qqClearing"
-            @click="clearQqCache"
-          >
-            {{ t('netease.settings.clearCache') }}
-          </button></template
-        >
+          <div class="settings-button-row">
+            <button
+              type="button"
+              class="settings-inline-button"
+              :disabled="qqClearing"
+              @click="clearQqCache"
+            >
+              {{ t('netease.settings.clearCache') }}
+            </button>
+          </div>
+        </template>
       </SettingRow>
       <SettingRow id="qqMusicQuality" inline>
         <BaseSelect
@@ -284,6 +295,62 @@ const enableExplorerContextMenuModel = computed<boolean>({
           {{ t('metadata.acoustidAppKeyMissing') }}
         </div>
         <div class="settings-hint">{{ t('metadata.acoustidSettingRateHint') }}</div>
+      </SettingRow>
+
+      <SettingRow id="discogsUserToken" control-id="setting-discogs-token" stacked>
+        <div class="settings-hint settings-hint--first">
+          {{ t('metadata.discogsSettingSummary') }}
+        </div>
+        <div class="settings-button-row">
+          <button
+            type="button"
+            class="settings-inline-button"
+            @click="openDiscogsDeveloperSettings"
+          >
+            {{ t('metadata.discogsSettingOpenLink') }}
+          </button>
+          <button
+            type="button"
+            class="settings-inline-button"
+            @click="discogsStepsOpen = !discogsStepsOpen"
+          >
+            {{
+              discogsStepsOpen
+                ? t('metadata.discogsSettingStepsHide')
+                : t('metadata.discogsSettingSteps')
+            }}
+          </button>
+        </div>
+        <template v-if="discogsStepsOpen">
+          <div class="settings-hint">{{ t('metadata.discogsSettingDesc1') }}</div>
+          <div class="settings-hint">{{ t('metadata.discogsSettingDesc2') }}</div>
+          <div class="settings-hint">{{ t('metadata.discogsSettingDesc3') }}</div>
+        </template>
+        <div class="settings-acoustid-row">
+          <input
+            id="setting-discogs-token"
+            v-model="discogsTokenDraft"
+            :aria-describedby="discogsTokenErrorText ? 'setting-discogs-token-error' : undefined"
+            @input="discogsTokenErrorText = ''"
+            class="settings-text-input"
+            :class="{ 'settings-text-input--invalid': discogsTokenErrorText }"
+            :placeholder="t('metadata.discogsSettingPlaceholder')"
+            :disabled="discogsTokenValidating"
+            @blur="handleDiscogsTokenBlur"
+          />
+        </div>
+        <div v-if="discogsTokenValidating" class="settings-hint">
+          {{ t('metadata.discogsTokenValidating') }}
+        </div>
+        <div
+          v-else-if="discogsTokenErrorText"
+          id="setting-discogs-token-error"
+          class="settings-error-text"
+          role="alert"
+        >
+          {{ discogsTokenErrorText }}
+        </div>
+        <div class="settings-hint">{{ t('metadata.discogsSettingRateHint') }}</div>
       </SettingRow>
     </SettingsGroup>
 

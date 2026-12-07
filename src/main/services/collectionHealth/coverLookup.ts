@@ -23,6 +23,13 @@ import {
   hasEffectiveAcoustIdLookup,
   matchTrackWithAcoustId
 } from '../acoustId'
+import {
+  cancelDiscogsRequests,
+  fetchDiscogsSuggestion,
+  getDiscogsTokenStatus,
+  hasDiscogsSearchTerms,
+  searchDiscogs
+} from '../discogs'
 import { isLibraryMergeMutationLocked } from '../libraryMerge/runtime'
 import { readTrackMetadataForEdit, updateTrackMetadata } from '../metadataEditor'
 import { fetchMusicBrainzSuggestion, searchMusicBrainz } from '../musicBrainz'
@@ -41,11 +48,44 @@ let coverWriteActive = false
 
 const isCancelledCode = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error || '')
-  return message === 'MUSICBRAINZ_ABORTED' || message === 'ACOUSTID_ABORTED'
+  return (
+    message === 'MUSICBRAINZ_ABORTED' ||
+    message === 'ACOUSTID_ABORTED' ||
+    message === 'DISCOGS_ABORTED'
+  )
+}
+
+/**
+ * Only accept an unambiguous Discogs release for auto cover preview.
+ * Catalog/barcode unique hits match batch auto-fill; title/artist needs a single
+ * confident artist + album/title match (more conservative than MusicBrainz first-hit).
+ */
+const pickUniqueDiscogsCoverMatch = (
+  matches: Array<{
+    releaseId: string
+    score: number
+    matchedFields?: string[]
+    title?: string
+  }>
+): { releaseId: string; title?: string } | null => {
+  if (!Array.isArray(matches) || matches.length === 0) return null
+  const strong = matches.filter(
+    (m) => m.matchedFields?.includes('catalogNumber') || m.matchedFields?.includes('barcode')
+  )
+  if (strong.length === 1) return strong[0]
+  if (strong.length > 1) return null
+  if (matches.length !== 1) return null
+  const only = matches[0]
+  const fields = only.matchedFields || []
+  const hasArtist = fields.includes('artist')
+  const hasRelease = fields.includes('album') || fields.includes('title')
+  if (hasArtist && hasRelease) return only
+  return null
 }
 
 export function cancelCollectionHealthCoverOp(): void {
   if (activeToken) activeToken.cancelled = true
+  cancelDiscogsRequests()
 }
 
 const beginCoverOp = (): CancelToken => {
@@ -99,7 +139,8 @@ const resolveTargets = (requestId: number, refs: CollectionHealthTrackRef[]) => 
 }
 
 /**
- * 只查找封面，不写文件。声纹匹配优先；没有 AcoustID 密钥或声纹无结果时，再用标题和艺人搜索。
+ * 只查找封面，不写文件。声纹匹配优先；没有 AcoustID 密钥或声纹无结果时，再用 MusicBrainz
+ * 标题/艺人搜索；两者都拿不到封面时，若已配置 Discogs 令牌，再按碟片编号/条码或唯一艺人+专辑命中兜底。
  */
 export async function previewCollectionHealthCovers(
   params: CollectionHealthCoverPreviewRequest,
@@ -150,6 +191,7 @@ export async function previewCollectionHealthCovers(
       let releaseId: string | undefined
       let method: CollectionHealthCoverProposal['method'] = 'search'
       let releaseTitle = ''
+      let coverDataUrl = ''
       if (fingerprintEnabled) {
         try {
           const matches = await matchTrackWithAcoustId({
@@ -190,36 +232,85 @@ export async function previewCollectionHealthCovers(
       if (!recordingId) {
         const title = detail.title?.trim() || ''
         const artist = detail.artist?.trim() || ''
-        if (!title && !artist) {
-          misses.push(coverMiss(track, 'unmatched', detail))
-          continue
+        if (title || artist) {
+          const matches = await searchMusicBrainz({
+            filePath: track.absFilePath,
+            title: title || undefined,
+            artist: artist || undefined,
+            durationSeconds: detail.durationSeconds
+          })
+          if (stopped(track)) break
+          const first = matches[0]
+          if (first?.recordingId) {
+            recordingId = first.recordingId
+            releaseId = first.releaseId
+            releaseTitle = first.releaseTitle || ''
+            method = 'search'
+          }
         }
-        const matches = await searchMusicBrainz({
-          filePath: track.absFilePath,
-          title: title || undefined,
-          artist: artist || undefined,
-          durationSeconds: detail.durationSeconds
-        })
-        if (stopped(track)) break
-        const first = matches[0]
-        if (!first?.recordingId) {
-          misses.push(coverMiss(track, 'unmatched', detail))
-          continue
-        }
-        recordingId = first.recordingId
-        releaseId = first.releaseId
-        releaseTitle = first.releaseTitle || ''
-        method = 'search'
       }
       if (stopped(track)) break
-      const suggestion = await fetchMusicBrainzSuggestion({
-        recordingId,
-        releaseId,
-        allowFallback: true,
-        cancelToken: token
-      })
+      if (recordingId) {
+        try {
+          const suggestion = await fetchMusicBrainzSuggestion({
+            recordingId,
+            releaseId,
+            allowFallback: true,
+            cancelToken: token
+          })
+          if (stopped(track)) break
+          coverDataUrl = suggestion.suggestion.coverDataUrl || ''
+          if (isCoverDataUrl(coverDataUrl)) {
+            releaseTitle = suggestion.releaseTitle || releaseTitle
+          } else {
+            coverDataUrl = ''
+          }
+        } catch (error) {
+          if (isCancelledCode(error)) token.cancelled = true
+          if (stopped(track)) break
+          coverDataUrl = ''
+        }
+      }
       if (stopped(track)) break
-      const coverDataUrl = suggestion.suggestion.coverDataUrl || ''
+      if (!isCoverDataUrl(coverDataUrl) && getDiscogsTokenStatus().hasToken) {
+        const discogsQuery = {
+          catalogNumber: detail.catalogNumber,
+          artist: detail.artist,
+          album: detail.album,
+          title: detail.title,
+          year: detail.year,
+          label: detail.label
+        }
+        if (hasDiscogsSearchTerms(discogsQuery)) {
+          try {
+            const discogsMatches = await searchDiscogs({
+              filePath: track.absFilePath,
+              ...discogsQuery
+            })
+            if (stopped(track)) break
+            const unique = pickUniqueDiscogsCoverMatch(discogsMatches)
+            if (unique?.releaseId) {
+              const discogsSuggestion = await fetchDiscogsSuggestion({
+                releaseId: unique.releaseId,
+                trackTitle: detail.title,
+                cancelToken: token
+              })
+              if (stopped(track)) break
+              const discogsCover = discogsSuggestion.suggestion.coverDataUrl || ''
+              if (isCoverDataUrl(discogsCover)) {
+                coverDataUrl = discogsCover
+                releaseTitle = discogsSuggestion.releaseTitle || unique.title || releaseTitle
+                // Keep fingerprint when AcoustID already identified the track; Discogs only supplied art.
+                if (method !== 'fingerprint') method = 'search'
+              }
+            }
+          } catch (error) {
+            if (isCancelledCode(error)) token.cancelled = true
+            if (stopped(track)) break
+            // Discogs is a fallback; soft-fail into unmatched below.
+          }
+        }
+      }
       if (!isCoverDataUrl(coverDataUrl)) {
         misses.push(coverMiss(track, 'unmatched', detail))
         continue
@@ -231,7 +322,7 @@ export async function previewCollectionHealthCovers(
         displayName: detail.title?.trim() || track.title || track.fileName,
         artist: detail.artist?.trim() || track.artist || '',
         method,
-        releaseTitle: suggestion.releaseTitle || releaseTitle,
+        releaseTitle,
         coverDataUrl,
         sourceRevision: detail.editRevision
       })

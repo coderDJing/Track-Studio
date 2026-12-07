@@ -15,6 +15,7 @@ import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import showMusicBrainzDialog, { MusicBrainzDialogInitialQuery } from '../musicBrainzDialog'
+import showDiscogsDialog, { DiscogsDialogInitialQuery } from '../discogsDialog'
 import type {
   ISongInfo,
   ITrackMetadataDetail,
@@ -96,6 +97,7 @@ export function useEditMetadataDialog(props: DialogProps) {
 
   const fileNameInput = useTemplateRef<HTMLInputElement>('fileNameInput')
   const musicBrainzDialogOpening = ref(false)
+  const discogsDialogOpening = ref(false)
   const appliedMusicBrainzData = ref(false)
 
   const canEdit = computed(
@@ -229,6 +231,7 @@ export function useEditMetadataDialog(props: DialogProps) {
     if (payload.year !== undefined) form.year = payload.year
     if (payload.genre !== undefined) form.genre = payload.genre
     if (payload.label !== undefined) form.label = payload.label
+    if (payload.catalogNumber !== undefined) form.catalogNumber = payload.catalogNumber
     if (payload.isrc !== undefined) form.isrc = payload.isrc
     if (payload.trackNo !== undefined) {
       form.trackNo = payload.trackNo === null ? '' : String(payload.trackNo)
@@ -261,6 +264,33 @@ export function useEditMetadataDialog(props: DialogProps) {
       if (active && !closing.value) errorMessage.value = t('metadata.musicbrainzUnavailable')
     } finally {
       musicBrainzDialogOpening.value = false
+    }
+  }
+
+  function buildDiscogsInitialQuery(): DiscogsDialogInitialQuery {
+    return {
+      title: form.title || undefined,
+      artist: form.artist || undefined,
+      album: form.album || undefined,
+      year: form.year || undefined,
+      label: form.label || undefined,
+      catalogNumber: form.catalogNumber || undefined
+    }
+  }
+
+  async function onOpenDiscogsDialog() {
+    if (!canEdit.value) return
+    discogsDialogOpening.value = true
+    try {
+      const result = await showDiscogsDialog({
+        filePath: currentFilePath.value,
+        initialQuery: buildDiscogsInitialQuery()
+      })
+      if (active && !closing.value && result !== 'cancel') applyMusicBrainzPayload(result.payload)
+    } catch {
+      if (active && !closing.value) errorMessage.value = t('metadata.discogsUnavailable')
+    } finally {
+      discogsDialogOpening.value = false
     }
   }
 
@@ -498,6 +528,8 @@ export function useEditMetadataDialog(props: DialogProps) {
     musicBrainzDialogOpening,
     onFileNameInput,
     onOpenMusicBrainzDialog,
+    onOpenDiscogsDialog,
+    discogsDialogOpening,
     loadMetadata,
     onFileButtonClick,
     onConfirm,

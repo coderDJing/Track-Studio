@@ -159,6 +159,7 @@ const defaultSettings = {
   lastRunAppVersion: '',
   acoustIdClientKey: '',
   acoustIdUserKey: '',
+  discogsUserToken: '',
   autoFillSkipCompleted: true,
   userGuideDismissedSteps: [],
   showIcloudLibraryIcon: true,
@@ -236,6 +237,9 @@ export function loadInitialSettings(options: LoadSettingsOptions): ISettingConfi
   }
   if (typeof finalSettings.acoustIdUserKey !== 'string') {
     finalSettings.acoustIdUserKey = ''
+  }
+  if (typeof finalSettings.discogsUserToken !== 'string') {
+    finalSettings.discogsUserToken = ''
   }
 
   const audience = sanitizeUserGuideAudience(
