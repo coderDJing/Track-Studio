@@ -175,7 +175,7 @@ export function registerAudioDecodeHandlers(getWindow: () => BrowserWindow | nul
         getWindow()?.webContents.send('readedSongFile', payload, filePath, requestId)
       )
     } catch (error) {
-      const errorMsg = `解码歌曲文件失败(readSongFile) ${filePath}`
+      const errorMsg = `解码曲目文件失败(readSongFile) ${filePath}`
       if (!isDecodeJobSupersededError(error)) log.error(errorMsg, error)
       getWindow()?.webContents.send(
         'readSongFileError',

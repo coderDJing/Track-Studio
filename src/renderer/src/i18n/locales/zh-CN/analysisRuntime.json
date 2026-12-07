@@ -3,7 +3,7 @@
     "feature": {
       "label": {
         "analysis": "节拍网格 / BPM 分析",
-        "horizontal": "双轨横推 / 编辑模式",
+        "horizontal": "双轨模式",
         "stem": "Stem 工作台",
         "bpmFix": "修复 BPM 漂移"
       }
@@ -29,7 +29,7 @@
     "downloadFailedHint": "组件安装失败，「{feature}」暂时无法使用。",
     "downloadFailedHintGeneric": "组件安装失败，依赖它的功能暂时不可用。",
     "downloadErrorHint": "错误详情：{error}",
-    "horizontalBlockedHint": "「双轨横推 / 编辑模式」需要分析运行时组件，当前组件尚不支持。",
+    "horizontalBlockedHint": "「双轨模式」需要分析运行时组件，当前组件尚不支持。",
     "stemBlockedHint": "「Stem 工作台」需要分析运行时组件，当前组件尚不支持。",
     "trackAnalysisBlockedHint": "「节拍网格 / BPM 分析」需要分析运行时组件，当前未安装，本次未提交任何改动。",
     "trackAnalysisDownloadingTitle": "分析运行时正在下载",

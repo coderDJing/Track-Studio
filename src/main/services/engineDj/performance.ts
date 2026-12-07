@@ -182,7 +182,7 @@ export function editPerformance(db: DatabaseSync, id: number, edit: PioneerUsbSo
   const table = performanceTable(db)
   if (!table) throw new Error('此曲库没有 Engine DJ 分析数据')
   const row = performanceRow(db, table, id)
-  if (!row) throw new Error('找不到歌曲分析')
+  if (!row) throw new Error('找不到曲目分析')
   const idColumn = table === 'Track' ? 'id' : 'trackId'
   if (edit.kind === 'shift-grid') {
     if (db.prepare('SELECT isBeatGridLocked AS locked FROM Track WHERE id=?').get(id)?.locked)
@@ -215,7 +215,7 @@ export function editPerformance(db: DatabaseSync, id: number, edit: PioneerUsbSo
         edit.cue.sec < 0 ||
         (edit.cue.loopEndSec ?? edit.cue.sec) * rate > samples)
     )
-      throw new Error('标点超出歌曲时长')
+      throw new Error('标点超出曲目时长')
     const quick = bank(unpack(row.quickCues), false)
     const mainTime = quick.suffix[8] ? quick.suffix.readDoubleBE(0) / rate : -1
     const memoryWrite = edit.kind === 'add-memory-cue'

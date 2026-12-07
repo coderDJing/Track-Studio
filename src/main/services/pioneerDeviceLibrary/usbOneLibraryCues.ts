@@ -69,7 +69,7 @@ function normalizeCues(
     }
     if (cue.activeLoop && outUsec === -1) throw new Error('Active Loop 必须有有效的 Loop 终点')
     if (cue.activeLoop && kind > 0) throw new Error('Active Loop 必须是 Memory Loop')
-    if (cue.activeLoop && ++activeCount > 1) throw new Error('每首歌曲只能有一个 Active Loop')
+    if (cue.activeLoop && ++activeCount > 1) throw new Error('每首曲目只能有一个 Active Loop')
     if (
       cue.colorIndex !== undefined &&
       (!Number.isInteger(cue.colorIndex) || cue.colorIndex < 0 || cue.colorIndex > 255)
@@ -130,7 +130,7 @@ export function replaceUsbOneLibraryCues(
       typeof content.analysisDataFilePath !== 'string' ||
       !content.analysisDataFilePath
     ) {
-      throw new Error('ANLZ-only OneLibrary 歌曲缺少分析文件路径')
+      throw new Error('ANLZ-only OneLibrary 曲目缺少分析文件路径')
     }
     return
   }
@@ -237,7 +237,7 @@ export function replaceUsbOneLibraryCues(
     return replacement
   })
   if (replacements.filter((row) => value(row, 'isActiveLoop') === 1).length > 1) {
-    throw new Error('每首歌曲只能有一个 Active Loop')
+    throw new Error('每首曲目只能有一个 Active Loop')
   }
 
   const removedIds = current

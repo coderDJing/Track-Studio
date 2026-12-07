@@ -154,7 +154,7 @@ export const normalizeRequiredPioneerCueDump = (
   dump: RustPioneerCueDump | null | undefined
 ): PioneerTrackCueData => {
   if (!dump || dump.error || !Array.isArray(dump.hotCues) || !Array.isArray(dump.memoryCues))
-    throw new Error(`无法完整读取歌曲标点${dump?.error ? `：${dump.error}` : ''}`)
+    throw new Error(`无法完整读取曲目标点${dump?.error ? `：${dump.error}` : ''}`)
   const validTime = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0
   const validRecord = (record: RustPioneerHotCueRecord | RustPioneerMemoryCueRecord) => {
@@ -191,7 +191,7 @@ export const normalizeRequiredPioneerCueDump = (
       })
     ).size !== dump.memoryCues.length
   )
-    throw new Error('歌曲标点数据无效，无法安全编辑')
+    throw new Error('曲目标点数据无效，无法安全编辑')
   return normalizePioneerCueDump(dump)
 }
 
@@ -208,7 +208,7 @@ export async function enrichPioneerTracksWithCueData(
   for (const track of tracks) {
     const analyzePath = String(track?.analyzePath || '').trim()
     if (!analyzePath) {
-      if (requireCues) throw new Error('歌曲缺少分析文件路径，无法读取完整标点')
+      if (requireCues) throw new Error('曲目缺少分析文件路径，无法读取完整标点')
       continue
     }
     const absoluteAnalyzePath = resolvePioneerDevicePath(rootPath, analyzePath)
@@ -252,7 +252,7 @@ export async function enrichPioneerTracksWithCueData(
     if (requireCues) {
       if (cueReadError) throw cueReadError
       if (cueDataByAbsolutePath.size !== analyzePathKeys.size)
-        throw new Error('部分歌曲标点未读取完成，请重新读取后再编辑')
+        throw new Error('部分曲目标点未读取完成，请重新读取后再编辑')
     }
   } catch (error) {
     log.error('[pioneer-device-library] read cue data failed', {

@@ -9,7 +9,7 @@
     "ultraModelReady": "模型已就绪 · 已占用 {size}",
     "ultraDownloadDialogTitle": "下载超高质量模型",
     "ultraDownloadConfirm": "开始下载",
-    "ultraDownloadCompactHint": "耗时会明显增加，具体取决于歌曲长度和设备；需要更多内存或显存。",
+    "ultraDownloadCompactHint": "耗时会明显增加，具体取决于曲目长度和设备；需要更多内存或显存。",
     "modelChecking": "正在检查模型状态…",
     "modelDownloadingProgress": "正在下载 {downloaded} / {total}（{percent}%）",
     "modelExtracting": "下载完成，正在解压并校验模型…",

@@ -25,7 +25,7 @@ const recoveryName = (value: string) => {
 
 export function readManagedAudioReferences() {
   const db = getLibraryDb()
-  if (!db) throw new Error('音乐库不可读，无法核对托管音频引用')
+  if (!db) throw new Error('曲库不可读，无法核对托管音频引用')
   const keys = new Set<string>()
   const recoveryNames = new Set<string>()
   const playlistPaths = new Set<string>()

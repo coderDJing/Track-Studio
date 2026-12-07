@@ -393,6 +393,7 @@ const openDialog = async (item: string) => {
   if (item === '云同步设置') item = 'cloudSync.settings'
   if (item === '同步曲目指纹库') item = 'cloudSync.syncFingerprints'
   if (item === '同步指纹库与精选表演者') item = 'cloudSync.syncFingerprints'
+  if (item === '同步指纹库与精选艺人') item = 'cloudSync.syncFingerprints'
   if (item === '同步精选库') item = 'cloudSync.syncCuratedLibrary'
   if (item === '手动添加曲目指纹') item = 'fingerprints.manualAdd'
   if (item === '导出曲目指纹库文件') item = 'fingerprints.exportDatabase'

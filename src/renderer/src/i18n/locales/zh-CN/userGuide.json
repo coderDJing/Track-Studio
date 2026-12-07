@@ -37,38 +37,38 @@
         "rekordbox": {
           "title": "浏览器模式",
           "line1": "对应 Rekordbox 的浏览器。",
-          "hint": "可切换至双轨横推或编辑模式。"
+          "hint": "可切换至双轨模式或编辑模式。"
         },
         "general": {
           "title": "浏览器模式",
-          "line1": "用于浏览音乐库、播放与整理。双击即可播放。",
-          "hint": "可切换至双轨横推或编辑模式。"
+          "line1": "用于浏览曲库、播放与整理。双击即可播放。",
+          "hint": "可切换至双轨模式或编辑模式。"
         }
       },
       "browserLibraries": {
         "rekordbox": {
-          "title": "音乐库",
+          "title": "曲库",
           "line1": "Rekordbox 无此侧栏。",
           "line2": "包括筛选库、精选库、SET 库、Mixtape 自动录制与回收站。",
           "hint": "点击图标切换。"
         },
         "general": {
-          "title": "音乐库",
+          "title": "曲库",
           "line1": "包括筛选库、精选库、SET 库、Mixtape 自动录制与回收站。",
           "hint": "点击图标切换。"
         }
       },
       "browserLibraryMenu": {
         "rekordbox": {
-          "title": "音乐库右键菜单",
+          "title": "曲库右键菜单",
           "line1": "Rekordbox 无此入口。",
-          "line2": "右键图标可对该库批量处理，如自动填充元数据、转码、查找相似曲目。",
+          "line2": "右键图标可对该库批量处理，如自动填充元数据、转换格式、查找相似曲目。",
           "hint": "右键侧栏图标。"
         },
         "general": {
-          "title": "音乐库右键菜单",
+          "title": "曲库右键菜单",
           "line1": "右键侧栏图标，可对该库批量操作。",
-          "line2": "包括自动填充元数据、转码、查找相似曲目；回收站可清空。",
+          "line2": "包括自动填充元数据、转换格式、查找相似曲目；回收站可清空。",
           "hint": "右键侧栏图标。"
         }
       },
@@ -170,13 +170,13 @@
         "rekordbox": {
           "title": "曲目右键菜单",
           "line1": "整理请复制或移动到筛选库、精选库。",
-          "line2": "另有导出、元数据、转码、分轨等。不会修改 Rekordbox 源库。",
+          "line2": "另有导出、元数据、转换格式、分轨等。不会修改 Rekordbox 源库。",
           "hint": "右键曲目。"
         },
         "general": {
           "title": "曲目右键菜单",
           "line1": "可复制或移动到筛选库、精选库，或加入 SET、Mixtape。",
-          "line2": "也可导出、编辑元数据、转码、分轨。",
+          "line2": "也可导出、编辑元数据、转换格式、分轨。",
           "hint": "右键曲目。"
         }
       },
@@ -236,12 +236,12 @@
     "horizontal": {
       "horizontalOverview": {
         "rekordbox": {
-          "title": "双轨横推模式",
+          "title": "双轨模式",
           "line1": "对应 Rekordbox 的 Export。",
           "hint": "双击装载到上轨，Shift+双击装载到下轨。"
         },
         "general": {
-          "title": "双轨横推模式",
+          "title": "双轨模式",
           "line1": "上下两轨对照波形，用于判断衔接。",
           "hint": "双击装载到上轨，Shift+双击装载到下轨。"
         }

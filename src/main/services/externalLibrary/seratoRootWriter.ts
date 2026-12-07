@@ -44,7 +44,7 @@ function resolveLocalTrack(rootFile: string, rootDevice: number, input: string) 
   const stored = realpathSync(input)
   const stat = statSync(stored)
   if (!stat.isFile() || !sameVolume(rootFile, stored, rootDevice, stat.dev))
-    throw new Error('请选择本机 Serato 曲库所在磁盘上的歌曲存放目录。')
+    throw new Error('请选择本机 Serato 曲库所在磁盘上的曲目存放目录。')
   return { stored, stat }
 }
 

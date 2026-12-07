@@ -382,7 +382,7 @@ export async function ensureLegacyMigration(
 ): Promise<boolean> {
   if (!dbRoot) return true
   let db = initLibraryDb(dbRoot)
-  if (!db) throw new Error(`无法打开待迁移的资料库：${dbRoot}`)
+  if (!db) throw new Error(`无法打开待迁移的曲库：${dbRoot}`)
 
   const inProgress = hasMetaFlag(db, MIGRATION_IN_PROGRESS_KEY)
   const treeDone = isLibraryTreeMigrationDone(db)
@@ -412,7 +412,7 @@ export async function ensureLegacyMigration(
   }
 
   db = initLibraryDb(dbRoot)
-  if (!db) throw new Error(`无法打开待迁移的资料库：${dbRoot}`)
+  if (!db) throw new Error(`无法打开待迁移的曲库：${dbRoot}`)
   store.databaseDir = dbRoot
   if (!needsPrompt) {
     setMetaValue(db, MIGRATION_DONE_KEY, '1')

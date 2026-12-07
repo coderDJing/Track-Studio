@@ -9,8 +9,8 @@
     "globalSongTargetCheckFailed": "暂时无法检查曲目位置，请重试。",
     "globalSongLocateFailed": "无法在当前歌单定位这首曲目，列表可能已更新。",
     "globalSongLimitedResults": "显示 {shown} 首，共 {total} 首。可添加关键词缩小范围。",
-    "globalSongQueryFailed": "歌曲搜索失败，请重试。",
-    "globalSongLocateNow": "定位到歌曲",
+    "globalSongQueryFailed": "曲目搜索失败，请重试。",
+    "globalSongLocateNow": "定位到曲目",
     "globalSongPlayTrack": "播放《{track}》",
     "globalSongPlayNow": "立即播放"
   }

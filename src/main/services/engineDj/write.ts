@@ -66,14 +66,14 @@ function updateMembers(
     for (const n of ids) {
       const source = track.get(n)
       if (!source?.originDatabaseUuid || !source.originTrackId)
-        throw new Error('找不到歌曲的来源记录')
+        throw new Error('找不到曲目的来源记录')
       if (!byTrack.has(n))
         order.push(
           Number(insert.run(id, source.originTrackId, source.originDatabaseUuid).lastInsertRowid)
         )
     }
   } else {
-    if (ids.some((n) => !byTrack.has(n))) throw new Error('歌曲已移出歌单')
+    if (ids.some((n) => !byTrack.has(n))) throw new Error('曲目已移出歌单')
     const remove = db.prepare('DELETE FROM PlaylistEntity WHERE listId=? AND id=?')
     for (const n of ids) remove.run(id, byTrack.get(n)!)
     order = entries.filter((e) => !selected.has(e.local!)).map((e) => e.id)
@@ -161,7 +161,7 @@ export async function stageEngineWrite(
         !row ||
         mainFilePathKey(resolveAudio(root, String(row.path)).filePath) !== mainFilePathKey(filePath)
       )
-        throw new Error('设备歌曲已变化')
+        throw new Error('设备曲目已变化')
       const runtime = editPerformance(db, source.trackId, edit)
       if (edit.kind === 'shift-grid')
         song.result.rekordboxGridEntries = runtime.rekordboxGridEntries
@@ -219,7 +219,7 @@ export async function stageEngineWrite(
           const track = db
             .prepare('SELECT path,originTrackId,originDatabaseUuid FROM Track WHERE id=?')
             .get(id)
-          if (!track) throw new Error('歌曲已变化，请刷新')
+          if (!track) throw new Error('曲目已变化，请刷新')
           const audio = resolveAudio(root, String(track.path))
           if (audio.filePath && !audio.fileMissing) {
             const stored = path.resolve(

@@ -220,7 +220,7 @@ export async function enqueueLibraryStemJob(params: {
       model,
       status: 'failed',
       errorCode: 'LIBRARY_MUTATION_LOCKED',
-      errorMessage: '音乐库整理中，暂时不能开始 Stem 分离'
+      errorMessage: '曲库整理中，暂时不能开始 Stem 分离'
     })
   }
 

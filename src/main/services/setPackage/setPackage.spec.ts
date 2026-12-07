@@ -512,7 +512,7 @@ describe('SET package export/import', () => {
     for (const libraryRoot of [fixture.packageDir, path.dirname(fixture.packageDir)]) {
       await expect(
         cleanupImportedPackage(fixture.manifestPath, manifest, libraryRoot)
-      ).rejects.toThrow('当前音乐库重叠')
+      ).rejects.toThrow('当前曲库重叠')
     }
     await expect(fs.stat(fixture.packageDir)).resolves.toBeTruthy()
   })

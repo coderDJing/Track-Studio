@@ -306,7 +306,7 @@ export async function mutateEngineDesktop(
   await assertEngineClosed()
   if (request.operation === 'write-tracks' && request.sourcePlaylistId === undefined) {
     if (!request.storageDir || !path.isAbsolute(request.storageDir))
-      throw new Error('请选择 Engine DJ 歌曲存放目录。')
+      throw new Error('请选择 Engine DJ 曲目存放目录。')
     const metadata = new Map(request.trackMetadata?.map((m) => [mainFilePathKey(m.storedPath), m]))
     const root = engineRoot(request.sourcePath)
     const existingPaths = withEngineDb(request.sourcePath, false, (db) => {

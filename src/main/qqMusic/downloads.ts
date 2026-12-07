@@ -25,7 +25,7 @@ const inFlight = new Map<
 const removals = new Map<string, Promise<void>>()
 const validId = (mid: string) => /^[a-zA-Z0-9]{14}$/.test(mid)
 function root() {
-  if (!store.databaseDir) throw new Error('请先打开 FRKB 资料库')
+  if (!store.databaseDir) throw new Error('请先打开 FRKB 曲库')
   return getQqDownloadRoot(store.databaseDir)
 }
 function missing(error: unknown) {
@@ -188,7 +188,7 @@ export function trashQqDownload(mid: string, viewKey = qqMusicViewKey()): Promis
   if (!previousWrite && previousRemoval) return previousRemoval
   inFlight.delete(folder)
   const checkLibrary = () => {
-    if (viewKey !== qqMusicViewKey()) throw new Error('资料库或 QQ 音乐账号已切换')
+    if (viewKey !== qqMusicViewKey()) throw new Error('曲库或 QQ 音乐账号已切换')
   }
   const task = (async () => {
     await previousWrite?.catch(() => {})
@@ -226,7 +226,7 @@ export async function trashQqDownloads(mids: string[], viewKey = qqMusicViewKey(
   const errors = new Set<string>()
   for (const mid of new Set(mids)) {
     if (viewKey !== qqMusicViewKey()) {
-      errors.add('资料库或 QQ 音乐账号已切换')
+      errors.add('曲库或 QQ 音乐账号已切换')
       break
     }
     try {

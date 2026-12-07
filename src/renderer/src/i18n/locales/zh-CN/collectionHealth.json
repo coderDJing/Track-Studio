@@ -57,7 +57,7 @@
       "threshold": "码率阈值",
       "thresholdOption": "低于 {kbps} kbps",
       "bitrateValue": "{kbps} kbps",
-      "hint": "只列出并允许忽略，不会自动转码",
+      "hint": "只列出并允许忽略，不会自动转换格式",
       "empty": "没有低于阈值的曲目"
     },
     "noCover": {

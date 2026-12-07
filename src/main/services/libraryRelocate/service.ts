@@ -97,7 +97,7 @@ const emitProgress = (
 
 const throwIfAborted = (signal?: AbortSignal) => {
   if (signal?.aborted) {
-    throw new LibraryRelocateError('CANCELED', '已取消移动音乐库')
+    throw new LibraryRelocateError('CANCELED', '已取消移动曲库')
   }
 }
 
@@ -198,7 +198,7 @@ const quiesceLibraryRuntime = async (): Promise<void> => {
 
 const assertRelocateReady = async (sourcePath: string): Promise<void> => {
   if (relocateActive) {
-    throw new LibraryRelocateError('RELOCATE_ACTIVE', '正在移动音乐库')
+    throw new LibraryRelocateError('RELOCATE_ACTIVE', '正在移动曲库')
   }
   if (isLibraryMergeActive()) {
     throw new LibraryRelocateError('MERGE_PENDING', '请先完成或恢复当前的合并库任务')
@@ -218,10 +218,10 @@ const assertRelocateReady = async (sourcePath: string): Promise<void> => {
 export const checkLibraryRelocateReady = async (): Promise<{ sourcePath: string }> => {
   const sourcePath = getSourceRoot()
   if (!sourcePath || !(await fs.pathExists(sourcePath))) {
-    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前音乐库尚未打开或不存在')
+    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前曲库尚未打开或不存在')
   }
   if (await readLibraryRelocateJournal()) {
-    throw new LibraryRelocateError('RELOCATE_ACTIVE', '有未完成的音乐库移动，请先继续或放弃')
+    throw new LibraryRelocateError('RELOCATE_ACTIVE', '有未完成的曲库移动，请先继续或放弃')
   }
   await assertRelocateReady(sourcePath)
   return { sourcePath }
@@ -252,7 +252,7 @@ const deleteSourceAfterSwitch = async (
     throw new LibraryRelocateError('SAME_PATH', '源路径与目标路径相同，拒绝删除')
   }
   if (!(await isFrkbLibraryRoot(preview.destPath))) {
-    throw new LibraryRelocateError('VERIFY_FAILED', '目标目录不是完整音乐库，拒绝删除旧目录')
+    throw new LibraryRelocateError('VERIFY_FAILED', '目标目录不是完整曲库，拒绝删除旧目录')
   }
   try {
     await ensureDistinctRoots(preview.sourcePath, preview.destPath)
@@ -533,7 +533,7 @@ export const abortLibraryRelocate = async (params?: {
     (pathsEqual(getSourceRoot(), journal.destPath) ||
       (await isCommittedRelocate(journal, journalSourceExists, journalDestExists)))
   ) {
-    throw new LibraryRelocateError('RELOCATE_ACTIVE', '音乐库已开始切换，不能放弃移动')
+    throw new LibraryRelocateError('RELOCATE_ACTIVE', '曲库已开始切换，不能放弃移动')
   }
   abortController?.abort()
   const progress = latestProgress
@@ -581,7 +581,7 @@ export const autoFinishPendingRelocate = async (
 ): Promise<LibraryRelocateProgress> => {
   const journal = await readLibraryRelocateJournal()
   if (!journal) {
-    throw new LibraryRelocateError('JOURNAL_INVALID', '没有可恢复的音乐库移动任务')
+    throw new LibraryRelocateError('JOURNAL_INVALID', '没有可恢复的曲库移动任务')
   }
   relocateActive = true
   abortController = new AbortController()
@@ -596,7 +596,7 @@ export const autoFinishPendingRelocate = async (
   }
   try {
     if (!(await fs.pathExists(preview.destPath)) || !(await isFrkbLibraryRoot(preview.destPath))) {
-      throw new LibraryRelocateError('VERIFY_FAILED', '目标音乐库不完整，无法完成收尾')
+      throw new LibraryRelocateError('VERIFY_FAILED', '目标曲库不完整，无法完成收尾')
     }
     let verifiedSource: { dev: number; ino: number } | undefined
     if (!pathsEqual(String(store.settingConfig.databaseUrl || ''), preview.destPath)) {

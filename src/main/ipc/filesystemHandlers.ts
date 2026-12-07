@@ -73,7 +73,7 @@ const resolveDefaultDatabaseParentDir = () => {
 const hasLibraryManifest = async (directory: string) => {
   const manifestPath = path.join(directory, MANIFEST_FILE_NAME)
   const entry = await statIfPresent(manifestPath)
-  if (entry && !entry.isFile()) throw new Error(`音乐库声明路径不是文件：${manifestPath}`)
+  if (entry && !entry.isFile()) throw new Error(`曲库声明路径不是文件：${manifestPath}`)
   return entry !== null
 }
 
@@ -277,9 +277,7 @@ export function registerFilesystemHandlers() {
       filters: [
         {
           name:
-            store.settingConfig?.language === 'enUS'
-              ? 'Track Studio library'
-              : 'Track Studio 音乐库',
+            store.settingConfig?.language === 'enUS' ? 'Track Studio library' : 'Track Studio 曲库',
           extensions: ['frkbdb']
         }
       ]

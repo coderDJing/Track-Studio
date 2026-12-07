@@ -30,7 +30,7 @@ export function engineRuntime(root: string, tracks: IPioneerPlaylistTrack[]) {
             mainFilePathKey(resolveAudio(root, String(row.path)).filePath) !==
               mainFilePathKey(track.filePath)
           )
-            throw new Error('Engine DJ 歌曲已变化')
+            throw new Error('Engine DJ 曲目已变化')
           if (table && !results.has(track.analyzePath!))
             results.set(track.analyzePath!, readPerformance(db, table, ref.id))
         }
@@ -121,7 +121,7 @@ export function engineAudioForAnalysis(root: string, analyzePath: string) {
         throw new Error('Engine DJ 设备已更换')
       const row = db.prepare('SELECT path FROM Track WHERE id=?').get(ref.id)
       const audio = resolveAudio(root, String(row?.path || ''))
-      if (audio.fileMissing) throw new Error('找不到歌曲文件')
+      if (audio.fileMissing) throw new Error('找不到曲目文件')
       return audio.filePath
     },
     ref.name

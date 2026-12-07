@@ -2,8 +2,8 @@ import { t } from './translate'
 
 const exactMessages: Record<string, string> = {
   '库树后台更新尚未完成，请稍后再试': 'treeBusy',
-  当前音乐库尚未打开: 'targetNotReady',
-  '正在移动音乐库，暂时不能合并': 'targetMoving',
+  当前曲库尚未打开: 'targetNotReady',
+  '正在移动曲库，暂时不能合并': 'targetMoving',
   '来源库已被替换，已停止来源清理': 'sourceReplaced',
   无法读取目标磁盘可用空间: 'capacityUnavailable',
   来源曲目分析数据无法解析: 'analysisInvalid',

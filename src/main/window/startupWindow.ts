@@ -26,19 +26,19 @@ const startupMessages: Record<StartupStage, { zhCN: string; enUS: string }> = {
     enUS: 'Starting Track Studio…'
   },
   'checking-library': {
-    zhCN: '正在检查音乐库…',
+    zhCN: '正在检查曲库…',
     enUS: 'Checking music library…'
   },
   'recovering-library': {
-    zhCN: '正在检查并迁移音乐库数据…',
+    zhCN: '正在检查并迁移曲库数据…',
     enUS: 'Checking and migrating music library data…'
   },
   'preparing-library': {
-    zhCN: '正在准备音乐库…',
+    zhCN: '正在准备曲库…',
     enUS: 'Preparing music library…'
   },
   'loading-fingerprints': {
-    zhCN: '正在读取音乐库索引…',
+    zhCN: '正在读取曲库索引…',
     enUS: 'Loading music library index…'
   },
   'opening-main-window': {
@@ -46,7 +46,7 @@ const startupMessages: Record<StartupStage, { zhCN: string; enUS: string }> = {
     enUS: 'Opening main window…'
   },
   'selecting-library': {
-    zhCN: '正在打开音乐库设置…',
+    zhCN: '正在打开曲库设置…',
     enUS: 'Opening music library settings…'
   }
 }

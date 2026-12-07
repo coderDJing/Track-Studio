@@ -587,7 +587,7 @@ function runCases() {
     unknownGridTrack.gridUpdates = [{ trackId: 999, offsetMs: 25 }]
     assert.throws(
       () => mutateUsbOneLibraryCopy(databasePath, unknownGridTrack, root),
-      /未找到目标歌曲/
+      /未找到目标曲目/
     )
     assert.deepEqual(fs.readFileSync(databasePath), beforeInvalid)
     const mixedBefore = readAnlzOnlyDatabaseState(databasePath)
