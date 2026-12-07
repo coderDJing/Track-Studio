@@ -4,6 +4,7 @@ import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { t } from '@renderer/utils/translate'
+import { expandBlockMemberIds, snapBlockInsertIndex } from '@shared/setOrderBlocks'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 
@@ -246,10 +247,13 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
     targetIndex: number
   }) => {
     if (!canReorderPlaylistTracks.value) return
-    const reorderedVisibleSongs = buildReorderedVisibleSongs(
-      payload.sourceItemIds,
-      payload.targetIndex
-    )
+    const blockRows = songsAreaState.songInfoArr.map((song) => ({
+      id: getTrackNumberId(song),
+      blockId: song.orderBlockId
+    }))
+    const sourceItemIds = expandBlockMemberIds(blockRows, payload.sourceItemIds)
+    const targetIndex = snapBlockInsertIndex(blockRows, sourceItemIds, payload.targetIndex)
+    const reorderedVisibleSongs = buildReorderedVisibleSongs(sourceItemIds, targetIndex)
     if (!reorderedVisibleSongs) return
     const isDescending = sortedTrackColumn.value?.order === 'desc'
     const orderedIds = getOrderedTrackNumberIds(

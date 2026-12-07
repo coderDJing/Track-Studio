@@ -1,5 +1,6 @@
 import { isHarmonicMixCompatible, normalizeCamelotKey } from './keyDisplay'
 import { EXACT_SET_ORDER_LIMIT, searchSetOrder } from './setAutoOrderSearch'
+import { normalizeSetOrderBlocks, searchUnitOrder, type SetOrderBlock } from './setOrderBlocks'
 import { normalizeSongEnergyScore } from './songEnergy'
 import type { SongEnergyAnalysisV5 } from './songEnergy'
 import type { ISongInfo } from '../types/globals'
@@ -40,6 +41,7 @@ export function isSetAutoOrderView(view: unknown): view is SetAutoOrderView {
 export type SetAutoOrderRequest =
   | { playlistUuid: string; action: 'preview' }
   | { playlistUuid: string; action: 'remember-view'; view: SetAutoOrderView }
+  | { playlistUuid: string; action: 'set-blocks'; op: 'lock' | 'unlock'; itemIds: string[] }
   | {
       playlistUuid: string
       action: 'apply'
@@ -55,9 +57,11 @@ export type SetAutoOrderResult =
       tracks: SetAutoOrderSong[]
       plans: SetAutoOrderPlans
       savedView: SetAutoOrderView | null
+      blocks: SetOrderBlock[]
     }
   | { status: 'ordered'; undo: SetAutoOrderUndo }
-  | { status: 'remembered' | 'restored' | 'unchanged' | 'conflict' | 'failed' }
+  | { status: 'blocks-updated'; blocks: SetOrderBlock[] }
+  | { status: 'remembered' | 'restored' | 'unchanged' | 'conflict' | 'failed' | 'rejected' }
 
 export type SetAutoOrderSong = Pick<
   ISongInfo,
@@ -203,7 +207,126 @@ export function compareOrderPair(a: Track, b: Track, keyPriority = 0.5, energyWe
   }
 }
 
-function prepareOrder(songs: readonly SetAutoOrderSong[]) {
+function finishOrder(ordered: readonly Track[]): SetAutoOrderPlan {
+  const hints: { id: string; gap: number }[] = []
+  for (let index = 1; index < ordered.length; index += 1) {
+    const gap = compareOrderPair(ordered[index - 1], ordered[index]).hintGap
+    if (gap) hints.push({ id: ordered[index].id, gap })
+  }
+  return {
+    orderedIds: ordered.map((track) => track.id),
+    tempoHintBefore: hints
+      .sort((a, b) => b.gap - a.gap)
+      .slice(0, 3)
+      .map((hint) => hint.id)
+  }
+}
+
+/**
+ * 每一块是一个不可拆的单位：内部顺序固定，搜索时整块移动。
+ * 含有无法移动曲目的块留在原位，避免为了挪块而拆开它。
+ */
+function orderLockedTracks(
+  all: readonly Track[],
+  tracks: readonly Track[],
+  movable: (track: Track) => boolean,
+  locked: readonly SetOrderBlock[],
+  edge: (from: number, to: number) => number,
+  position: (track: number, slot: number) => number,
+  comparators: Array<(a: Track, b: Track) => number>
+) {
+  const indexOf = new Map(all.map((track, index) => [track.id, index]))
+  const trackIndexByAll = new Array<number>(all.length).fill(-1)
+  let trackCursor = 0
+  for (let index = 0; index < all.length; index += 1) {
+    if (index === 0 || movable(all[index])) trackIndexByAll[index] = trackCursor++
+  }
+  const frozen = new Set<number>()
+  const ranges: number[][] = []
+  for (const block of locked) {
+    const indices = block.itemIds.map((id) => indexOf.get(id)!)
+    if (indices.some((index) => index !== 0 && !movable(all[index]))) {
+      for (const index of indices) frozen.add(index)
+    } else ranges.push(indices)
+  }
+  const slots: number[] = []
+  for (let index = 0; index < all.length; index += 1) {
+    if ((index === 0 || movable(all[index])) && !frozen.has(index)) slots.push(index)
+  }
+  const blockAt = new Map<number, number>()
+  ranges.forEach((range, rangeIndex) => {
+    for (const index of range) blockAt.set(index, rangeIndex)
+  })
+  const units: { trackIndexes: number[]; originStart: number }[] = []
+  const seenRanges = new Set<number>()
+  for (const allIndex of slots) {
+    const rangeIndex = blockAt.get(allIndex)
+    if (rangeIndex !== undefined) {
+      if (seenRanges.has(rangeIndex)) continue
+      seenRanges.add(rangeIndex)
+      units.push({
+        trackIndexes: ranges[rangeIndex].map((index) => trackIndexByAll[index]),
+        originStart: slots.indexOf(ranges[rangeIndex][0])
+      })
+      continue
+    }
+    units.push({ trackIndexes: [trackIndexByAll[allIndex]], originStart: slots.indexOf(allIndex) })
+  }
+  const pinFirst = !frozen.has(0)
+  const widths = units.map((unit) => unit.trackIndexes.length)
+  const fits = (start: number, width: number) => {
+    if (start < 0 || start + width > slots.length) return false
+    for (let offset = 1; offset < width; offset += 1) {
+      if (slots[start + offset] !== slots[start] + offset) return false
+    }
+    return true
+  }
+  const seeds = comparators.map((compare) => {
+    const rest = units
+      .map((unit, index) => ({ index, track: tracks[unit.trackIndexes[0]] }))
+      .filter((unit) => !pinFirst || unit.index !== 0)
+      .sort((a, b) => compare(a.track, b.track) || a.index - b.index)
+      .map((unit) => unit.index)
+    return pinFirst ? [0, ...rest] : rest
+  })
+  const unitOrder = searchUnitOrder(
+    widths,
+    {
+      fits,
+      edge: (from, to) => edge(units[from].trackIndexes.at(-1)!, units[to].trackIndexes[0]),
+      position: (unit, start) =>
+        units[unit].trackIndexes.reduce(
+          (sum, track, offset) => sum + position(track, start + offset),
+          0
+        ),
+      movement: (unit, start) =>
+        units[unit].trackIndexes.reduce(
+          (sum, _track, offset) =>
+            sum + Number(units[unit].originStart + offset !== start + offset),
+          0
+        )
+    },
+    seeds,
+    pinFirst
+  )
+  const ordered = all.slice()
+  let cursor = 0
+  const written = new Set<number>()
+  for (const unit of unitOrder) {
+    for (const track of units[unit].trackIndexes) {
+      const destination = slots[cursor++]
+      ordered[destination] = tracks[track]
+      written.add(track)
+    }
+  }
+  if (cursor !== slots.length || written.size !== slots.length) return all.slice()
+  return ordered
+}
+
+function prepareOrder(
+  songs: readonly SetAutoOrderSong[],
+  blocks: readonly { id?: string; itemIds: readonly string[] }[] = []
+) {
   const all = songs.map(readOrderTrack)
   const scales = new Map<number, number[]>()
   for (const t of all) {
@@ -221,6 +344,10 @@ function prepareOrder(songs: readonly SetAutoOrderSong[]) {
     t.logBpm !== undefined || !!t.key || hasScale(t) || !!t.genres.length
   const tracks = all.filter((t, i) => i === 0 || movable(t))
   const n = tracks.length
+  const locked = normalizeSetOrderBlocks(
+    songs.map((song) => song.setItemId),
+    blocks
+  )
   const pairs = new Map<number, ReturnType<typeof compareOrderPair>>()
   const pair = (a: number, b: number) => {
     const low = Math.min(a, b)
@@ -290,27 +417,27 @@ function prepareOrder(songs: readonly SetAutoOrderSong[]) {
             canonical((a, b) => byTempo(a, b) || byEnergy(a, b)),
             canonical((a, b) => -byTempo(a, b) || byEnergy(a, b))
           ]
+    const byPair = [
+      (a: Track, b: Track) => byEnergy(a, b) || byTempo(a, b),
+      (a: Track, b: Track) => byTempo(a, b) || byEnergy(a, b),
+      (a: Track, b: Track) => -byTempo(a, b) || byEnergy(a, b)
+    ]
+    if (locked.length) {
+      return finishOrder(orderLockedTracks(all, tracks, movable, locked, edge, position, byPair))
+    }
     const order = searchSetOrder(n, { edge, position }, seeds)
     let slot = 0
     const ordered = all.map((t, i) => (i === 0 || movable(t) ? tracks[order[slot++]] : t))
-    const hints: { id: string; gap: number }[] = []
-    for (let i = 1; i < ordered.length; i++) {
-      const gap = compareOrderPair(ordered[i - 1], ordered[i]).hintGap
-      if (gap) hints.push({ id: ordered[i].id, gap })
-    }
-    return {
-      orderedIds: ordered.map((t) => t.id),
-      tempoHintBefore: hints
-        .sort((a, b) => b.gap - a.gap)
-        .slice(0, 3)
-        .map((h) => h.id)
-    }
+    return finishOrder(ordered)
   }
   return { plan, comparableEnergyCount: all.filter(hasScale).length }
 }
 
-export function buildSetAutoOrderPlans(songs: readonly SetAutoOrderSong[]): SetAutoOrderPlans {
-  const { plan, comparableEnergyCount } = prepareOrder(songs)
+export function buildSetAutoOrderPlans(
+  songs: readonly SetAutoOrderSong[],
+  blocks: readonly { id?: string; itemIds: readonly string[] }[] = []
+): SetAutoOrderPlans {
+  const { plan, comparableEnergyCount } = prepareOrder(songs, blocks)
   return {
     modes: { steady: plan('steady'), raise: plan('raise'), lower: plan('lower') },
     comparableEnergyCount
@@ -319,7 +446,8 @@ export function buildSetAutoOrderPlans(songs: readonly SetAutoOrderSong[]): SetA
 
 export function buildSetAutoOrder(
   songs: readonly SetAutoOrderSong[],
-  mode: SetAutoOrderMode = 'raise'
+  mode: SetAutoOrderMode = 'raise',
+  blocks: readonly { id?: string; itemIds: readonly string[] }[] = []
 ) {
-  return prepareOrder(songs).plan(mode).orderedIds
+  return prepareOrder(songs, blocks).plan(mode).orderedIds
 }

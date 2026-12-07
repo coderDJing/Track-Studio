@@ -58,6 +58,7 @@ import { buildSetAnalysisSnapshot } from '../services/setAnalysisSnapshot'
 import { mergeSetSongGridAnalysis } from '../services/setSongGridAnalysis'
 import {
   listSetItemsByPlaylist,
+  loadSetOrderBlocks,
   listSetItemsByIds,
   appendSetItems,
   removeSetItemsByIds,
@@ -864,6 +865,16 @@ export async function loadSetPlaylistSongs(
       )
     }
 
+    const blockByItem = new Map<string, string>()
+    for (const block of loadSetOrderBlocks(playlistUuid)) {
+      for (const itemId of block.itemIds) blockByItem.set(itemId, block.id)
+    }
+    if (blockByItem.size) {
+      for (const song of ordered) {
+        const blockId = song.setItemId ? blockByItem.get(song.setItemId) : undefined
+        if (blockId) song.orderBlockId = blockId
+      }
+    }
     if (options?.requireComplete && databaseDir !== store.databaseDir) {
       throw new Error('SET library changed while loading tracks')
     }

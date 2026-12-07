@@ -1,0 +1,65 @@
+// Run: pnpm exec vitest run src/shared/setOrderBlocks.spec.ts
+import { describe, expect, it } from 'vitest'
+import {
+  applySetOrderBlockEdit,
+  expandBlockMemberIds,
+  normalizeSetOrderBlocks,
+  setOrderBlockMenuAction,
+  snapBlockInsertIndex
+} from './setOrderBlocks'
+
+const ids = ['a', 'b', 'c', 'd', 'e']
+
+describe('set order blocks', () => {
+  it('keeps only contiguous, non-overlapping runs of tracks that are still in the set', () => {
+    expect(
+      normalizeSetOrderBlocks(ids, [
+        { id: 'one', itemIds: ['c', 'b'] },
+        { id: 'gap', itemIds: ['a', 'c'] },
+        { id: 'late', itemIds: ['d', 'gone', 'e'] },
+        { id: 'overlap', itemIds: ['b', 'c', 'd'] },
+        { itemIds: ['a'] }
+      ])
+    ).toEqual([
+      { id: 'one', itemIds: ['b', 'c'] },
+      { id: 'late', itemIds: ['d', 'e'] }
+    ])
+  })
+
+  it('locks a contiguous run, replaces blocks it overlaps, and unlocks the whole block', () => {
+    const locked = applySetOrderBlockEdit(ids, [], 'lock', ['d', 'b', 'c'])
+    expect(locked).toEqual([{ id: '', itemIds: ['b', 'c', 'd'] }])
+    expect(applySetOrderBlockEdit(ids, locked || [], 'lock', ['a', 'e'])).toBeNull()
+    const replaced = applySetOrderBlockEdit(ids, locked || [], 'lock', ['c', 'd', 'e'])
+    expect(replaced).toEqual([{ id: '', itemIds: ['c', 'd', 'e'] }])
+    expect(applySetOrderBlockEdit(ids, replaced || [], 'unlock', ['d'])).toEqual([])
+  })
+
+  it('chooses lock or unlock from the current selection', () => {
+    const row = (setItemId: string, playlistTrackNumber: number, orderBlockId?: string) => ({
+      setItemId,
+      playlistTrackNumber,
+      orderBlockId
+    })
+    expect(setOrderBlockMenuAction([row('b', 2, 'one'), row('c', 3, 'one')])).toBe('unlock')
+    expect(setOrderBlockMenuAction([row('b', 2), row('c', 3), row('d', 4)])).toBe('lock')
+    expect(setOrderBlockMenuAction([row('b', 2), row('d', 4)])).toBeNull()
+    expect(setOrderBlockMenuAction([row('b', 2)])).toBeNull()
+  })
+
+  it('drags a whole block and will not drop another track inside a different block', () => {
+    const songs = [
+      { id: 'a' },
+      { id: 'b', blockId: 'one' },
+      { id: 'c', blockId: 'one' },
+      { id: 'd', blockId: 'one' },
+      { id: 'e', blockId: 'two' },
+      { id: 'f', blockId: 'two' }
+    ]
+    expect(expandBlockMemberIds(songs, ['c', 'e'])).toEqual(['c', 'e', 'b', 'd', 'f'])
+    expect(snapBlockInsertIndex(songs, ['a'], 2)).toBe(1)
+    expect(snapBlockInsertIndex(songs, ['a'], 3)).toBe(4)
+    expect(snapBlockInsertIndex(songs, ['c'], 2)).toBe(2)
+    expect(snapBlockInsertIndex(songs, ['a'], 5)).toBe(4)
+  })
+})

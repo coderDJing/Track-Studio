@@ -10,6 +10,7 @@ import {
   type SetAutoOrderResult,
   type SetAutoOrderSong
 } from '../../shared/setAutoOrder'
+import type { SetOrderBlock } from '../../shared/setOrderBlocks'
 import { summarizeSongBeatGridV2Bpm } from '../../shared/songBeatGridMapV2'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
 import type { ISongInfo } from '../../types/globals'
@@ -19,7 +20,9 @@ import {
   listSetItemsByPlaylist,
   reorderSetPlaylistItems,
   loadSetAutoOrderView,
-  storeSetAutoOrderView
+  storeSetAutoOrderView,
+  editSetOrderBlocks,
+  loadSetOrderBlocks
 } from '../setListDb'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import store from '../store'
@@ -54,11 +57,14 @@ const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong =>
   }
 }
 
-function calculatePlans(songs: SetAutoOrderSong[]): Promise<SetAutoOrderPlans> {
-  if (songs.length <= 9) return Promise.resolve(buildSetAutoOrderPlans(songs))
+function calculatePlans(
+  songs: SetAutoOrderSong[],
+  blocks: SetOrderBlock[]
+): Promise<SetAutoOrderPlans> {
+  if (songs.length <= 9) return Promise.resolve(buildSetAutoOrderPlans(songs, blocks))
   return new Promise((resolve, reject) => {
     const worker = new Worker(resolveMainWorkerPath(__dirname, 'setAutoOrderWorker.js'), {
-      workerData: songs
+      workerData: { songs, blocks }
     })
     worker.once('message', resolve)
     worker.once('error', reject)
@@ -101,6 +107,19 @@ export function registerSetAutoOrderHandlers(
             return { status: 'conflict' }
           storeSetAutoOrderView(playlistUuid, payload.view)
           return { status: 'remembered' }
+        }
+        if (payload.action === 'set-blocks') {
+          if (
+            (payload.op !== 'lock' && payload.op !== 'unlock') ||
+            !Array.isArray(payload.itemIds) ||
+            payload.itemIds.some((id) => typeof id !== 'string')
+          ) {
+            return { status: 'failed' }
+          }
+          const blocks = editSetOrderBlocks(playlistUuid, payload.op, payload.itemIds)
+          if (!blocks) return { status: 'rejected' }
+          previews.delete(_event.sender)
+          return { status: 'blocks-updated', blocks }
         }
         const session = { databaseDir, playlistUuid }
         if (payload.action === 'preview') previews.set(_event.sender, session)
@@ -171,18 +190,20 @@ export function registerSetAutoOrderHandlers(
               : 'failed'
           }
         }
-        const inputs = JSON.stringify([databaseDir, playlistUuid, fileKeys, songs])
+        const blocks = loadSetOrderBlocks(playlistUuid)
+        const inputs = JSON.stringify([databaseDir, playlistUuid, fileKeys, songs, blocks])
         if (payload.action === 'preview') {
           const plans =
             previousPreview?.inputs === inputs && previousPreview.plans
               ? previousPreview.plans
-              : await calculatePlans(songs)
+              : await calculatePlans(songs, blocks)
           Object.assign(session, { inputs, plans })
           if (!isSet()) return { status: 'conflict' }
           return {
             status: 'preview',
             tracks: songs,
             plans,
+            blocks,
             savedView: loadSetAutoOrderView(playlistUuid)
           }
         }

@@ -112,6 +112,8 @@ interface ISongInfo {
   mixtapeOriginPlaylistUuid?: string
   mixtapeOriginPathSnapshot?: string
   setItemId?: string
+  /** 自动排歌块。同一块里的曲目保持现有先后，整块仍可以移动。 */
+  orderBlockId?: string
   analysisOnly?: boolean
   autoFilled?: boolean
   externalAnalyzePath?: string | null

@@ -184,3 +184,33 @@ it('repairs incorrect numbers even when the raw rows already match the displayed
   await model.handleRenumberTracksByVisibleOrder()
   expect(invoke).toHaveBeenCalledTimes(1)
 })
+
+it('moves an order block as a whole and keeps other tracks outside it', async () => {
+  const { model, pane, rows, columnData, invoke } = setup('set')
+  columnData.value = [{ ...columnData.value[0], key: 'index', order: 'asc' }]
+  rows[0].orderBlockId = 'one'
+  rows[1].orderBlockId = 'one'
+  pane.songInfoArr = rows
+  invoke.mockResolvedValue(true)
+
+  await model.handlePlaylistReorder({ sourceItemIds: ['item-2'], targetIndex: 1 })
+  expect(invoke).toHaveBeenCalledWith('setList:reorder', {
+    playlistUuid: 'set',
+    orderedIds: ['item-2', 'item-0', 'item-1']
+  })
+})
+
+it('drags one member of an order block and moves the whole block', async () => {
+  const { model, pane, rows, columnData, invoke } = setup('set')
+  columnData.value = [{ ...columnData.value[0], key: 'index', order: 'asc' }]
+  rows[0].orderBlockId = 'one'
+  rows[1].orderBlockId = 'one'
+  pane.songInfoArr = rows
+  invoke.mockResolvedValue(true)
+
+  await model.handlePlaylistReorder({ sourceItemIds: ['item-1'], targetIndex: 3 })
+  expect(invoke).toHaveBeenCalledWith('setList:reorder', {
+    playlistUuid: 'set',
+    orderedIds: ['item-2', 'item-0', 'item-1']
+  })
+})

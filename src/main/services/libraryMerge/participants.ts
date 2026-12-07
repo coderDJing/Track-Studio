@@ -5,6 +5,7 @@ import {
   mergeMixtapeProjects,
   mergeSetItems,
   mergeSetAutoOrderViews,
+  mergeSetOrderBlocks,
   mergeTrackVersions,
   type LibraryMergeRowTransformContext
 } from './rowTransforms'
@@ -165,6 +166,11 @@ export const LIBRARY_MERGE_TABLE_PARTICIPANTS: readonly LibraryMergeTablePartici
     table: 'set_auto_order_views',
     strategy: 'row-transform',
     rowTransform: mergeSetAutoOrderViews
+  },
+  {
+    table: 'set_order_blocks',
+    strategy: 'row-transform',
+    rowTransform: mergeSetOrderBlocks
   },
   // File IDs must be mapped together with the relations using them.
   { table: 'playlist_import_members', strategy: 'row-transform' },

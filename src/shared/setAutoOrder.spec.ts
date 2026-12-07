@@ -257,3 +257,114 @@ describe('whole-SET search', () => {
     expect(buildSetAutoOrder([track('only')])).toEqual(['only'])
   })
 })
+
+const block = (id: string, itemIds: string[]) => ({ id, itemIds })
+const together = (order: string[], itemIds: string[]) => {
+  const indexes = itemIds.map((id) => order.indexOf(id))
+  expect(indexes.every((index) => index >= 0)).toBe(true)
+  const sorted = [...indexes].sort((a, b) => a - b)
+  expect(sorted[sorted.length - 1] - sorted[0] + 1).toBe(itemIds.length)
+  expect(itemIds.map((id) => order.indexOf(id))).toEqual(sorted)
+}
+
+describe('order blocks', () => {
+  it('keeps a block together, preserves its internal order, and can move the whole block', () => {
+    const songs = [
+      track('opening', { bpm: 128, key: '8A', energyScore: 40 }),
+      track('hi', { bpm: 140, key: '8A', energyScore: 92 }),
+      track('lo', { bpm: 141, key: '9A', energyScore: 42 }),
+      track('near', { bpm: 128, key: '8A', energyScore: 48 })
+    ]
+    const blocks = [block('pair', ['hi', 'lo'])]
+    for (const mode of SET_AUTO_ORDER_MODES) {
+      const order = buildSetAutoOrder(songs, mode, blocks)
+      expect(order[0]).toBe('opening')
+      together(order, ['hi', 'lo'])
+      expect(new Set(order)).toEqual(new Set(songs.map((song) => song.setItemId)))
+      expect(
+        buildSetAutoOrder(
+          order.map((id) => songs.find((song) => song.setItemId === id)!),
+          mode,
+          blocks
+        )
+      ).toEqual(order)
+    }
+    const raised = buildSetAutoOrder(songs, 'raise', blocks)
+    expect(raised.indexOf('hi')).toBeGreaterThan(1)
+    expect(buildSetAutoOrder(songs, 'raise')).not.toEqual(raised)
+  })
+
+  it('does not reorder inside a block that contains the opener, and leaves that block at the start', () => {
+    const songs = [
+      track('opening', { energyScore: 40 }),
+      track('second', { energyScore: 90 }),
+      track('third', { energyScore: 50 })
+    ]
+    expect(buildSetAutoOrder(songs, 'raise')).toEqual(['opening', 'third', 'second'])
+    expect(buildSetAutoOrder(songs, 'raise', [block('open', ['opening', 'second'])])).toEqual([
+      'opening',
+      'second',
+      'third'
+    ])
+  })
+
+  it('keeps several blocks intact and does not let another track land inside one', () => {
+    const songs = [
+      track('opening', { bpm: 120, energyScore: 30 }),
+      track('a', { bpm: 128, energyScore: 70 }),
+      track('b', { bpm: 129, energyScore: 40 }),
+      track('c', { bpm: 140, energyScore: 80 }),
+      track('d', { bpm: 141, energyScore: 45 }),
+      track('e', { bpm: 121, energyScore: 55 })
+    ]
+    const blocks = [block('one', ['a', 'b']), block('two', ['c', 'd'])]
+    const order = buildSetAutoOrder(songs, 'raise', blocks)
+    together(order, ['a', 'b'])
+    together(order, ['c', 'd'])
+    expect(order.filter((id) => id === 'e' || id === 'opening')).toHaveLength(2)
+  })
+
+  it('moves a block across an immovable track without splitting it or moving that track', () => {
+    const songs = [
+      track('opening', { bpm: 128, energyScore: 40 }),
+      track('hi', { bpm: 150, energyScore: 90 }),
+      track('lo', { bpm: 151, energyScore: 42 }),
+      track('missing', { fileMissing: true, bpm: undefined, key: undefined }),
+      track('near', { bpm: 128, energyScore: 46 }),
+      track('near2', { bpm: 129, energyScore: 50 })
+    ]
+    const order = buildSetAutoOrder(songs, 'raise', [block('pair', ['hi', 'lo'])])
+    expect(order[3]).toBe('missing')
+    together(order, ['hi', 'lo'])
+    expect(order.indexOf('hi')).toBeGreaterThan(3)
+  })
+
+  it('keeps a block that contains an immovable track where it is, instead of splitting it', () => {
+    const songs = [
+      track('opening', { energyScore: 40 }),
+      track('before', { energyScore: 80 }),
+      track('missing', { fileMissing: true, bpm: undefined, key: undefined }),
+      track('after', { energyScore: 35 }),
+      track('free', { energyScore: 60 })
+    ]
+    const order = buildSetAutoOrder(songs, 'raise', [block('held', ['before', 'missing', 'after'])])
+    expect(order.slice(1, 4)).toEqual(['before', 'missing', 'after'])
+  })
+
+  it('ignores a block that is no longer contiguous or overlaps another block', () => {
+    const songs = [
+      track('opening', { energyScore: 45 }),
+      track('peak', { energyScore: 85 }),
+      track('warm', { energyScore: 50 })
+    ]
+    expect(buildSetAutoOrder(songs, 'raise', [block('gap', ['opening', 'warm'])])).toEqual(
+      buildSetAutoOrder(songs, 'raise')
+    )
+    expect(
+      buildSetAutoOrder(songs, 'raise', [
+        block('first', ['peak', 'warm']),
+        block('overlap', ['opening', 'peak'])
+      ])
+    ).toEqual(buildSetAutoOrder(songs, 'raise', [block('first', ['peak', 'warm'])]))
+  })
+})

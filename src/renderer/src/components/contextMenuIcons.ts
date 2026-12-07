@@ -99,6 +99,8 @@ const actions = {
   'stemSeparation.menu': 'layers',
   'bpmFix.menu': 'tempo',
   'playlist.calculateSetDuration': 'clock',
+  'playlist.setAutoOrderLockBlock': 'layers',
+  'playlist.setAutoOrderUnlockBlock': 'remove',
   'tracks.viewTrackVersions': 'layers',
   'icloud.exportCloud': 'export',
   'playlist.batchRename': 'edit',

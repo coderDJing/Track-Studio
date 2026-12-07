@@ -32,6 +32,7 @@ import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
 import choiceDialog from '@renderer/components/choiceDialog'
 import { normalizeArtistName, splitArtistNames } from '@shared/artistNames'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { setOrderBlockMenuAction } from '@shared/setOrderBlocks'
 import {
   NETEASE_DOWNLOADED_UUID,
   isNeteasePlaylistUuid,
@@ -341,12 +342,60 @@ export function useSongItemContextMenu(
       }
     }
     if (request !== contextMenuRequest || songListUUID !== songsAreaState.songListUUID) return null
+    const blockAction = isSetView() ? setOrderBlockMenuAction(selectedSongsForMenu) : null
+    if (blockAction) {
+      menuArr.splice(1, 0, [
+        {
+          menuName:
+            blockAction === 'lock'
+              ? 'playlist.setAutoOrderLockBlock'
+              : 'playlist.setAutoOrderUnlockBlock'
+        }
+      ])
+    }
     const result = await rightClickMenu({
       menuArr: arrangeLibraryMenu(menuArr, 'tracks'),
       clickEvent: event
     })
 
     if (result === 'cancel' || isCloudListActive() || isCloudSong(song)) return null
+    if (
+      result.menuName === 'playlist.setAutoOrderLockBlock' ||
+      result.menuName === 'playlist.setAutoOrderUnlockBlock'
+    ) {
+      const op = result.menuName === 'playlist.setAutoOrderLockBlock' ? 'lock' : 'unlock'
+      const itemIds = selectedSongsForMenu.flatMap((item) =>
+        item.setItemId ? [item.setItemId] : []
+      )
+      try {
+        const saved = (await window.electron.ipcRenderer.invoke('setList:auto-order', {
+          playlistUuid: songsAreaState.songListUUID,
+          action: 'set-blocks',
+          op,
+          itemIds
+        })) as { status?: string }
+        emitter.emit('songsArea/clipboardHint', {
+          message: t(
+            saved.status === 'blocks-updated'
+              ? op === 'lock'
+                ? 'playlist.setAutoOrderBlockSaved'
+                : 'playlist.setAutoOrderBlockRemoved'
+              : saved.status === 'rejected'
+                ? 'playlist.setAutoOrderBlockNeedRun'
+                : 'playlist.setAutoOrderBlockFailed'
+          )
+        })
+        if (saved.status === 'blocks-updated') {
+          emitter.emit('setList/itemsChanged', { uuids: [songsAreaState.songListUUID] })
+        }
+      } catch (error) {
+        console.error('[setList] save order block failed', error)
+        emitter.emit('songsArea/clipboardHint', {
+          message: t('playlist.setAutoOrderBlockFailed')
+        })
+      }
+      return null
+    }
     if (result.menuName === 'library.viewSetLocations') {
       const { default: showSetTrackLocations } =
         await import('@renderer/components/setTrackLocationsDialog')

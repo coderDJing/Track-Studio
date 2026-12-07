@@ -286,6 +286,47 @@ describe('SET auto-order IPC', () => {
     expect(await run(request)).toEqual({ status: 'conflict' })
     expect(order()).toEqual(['opening', 'peak', 'warm'])
   })
+
+  it('treats a locked run as one unit and can lock or unlock it without reordering', async () => {
+    db.prepare(
+      `INSERT INTO set_order_blocks (playlist_uuid, block_id, item_id)
+       VALUES ('set', 'pair', 'peak'), ('set', 'pair', 'warm')`
+    ).run()
+    const preview = await run({ playlistUuid: 'set', action: 'preview' })
+    if (preview.status !== 'preview') throw new Error('expected a preview')
+    expect(preview.blocks).toEqual([{ id: 'pair', itemIds: ['peak', 'warm'] }])
+    expect(preview.plans.modes.raise.orderedIds).toEqual(['opening', 'peak', 'warm'])
+    expect(buildSetAutoOrder(preview.tracks, 'raise')).toEqual(['opening', 'warm', 'peak'])
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+
+    db.prepare('DELETE FROM set_order_blocks').run()
+    const saved = await run({
+      playlistUuid: 'set',
+      action: 'set-blocks',
+      op: 'lock',
+      itemIds: ['warm', 'peak']
+    })
+    expect(saved).toMatchObject({ status: 'blocks-updated' })
+    if (saved.status !== 'blocks-updated') throw new Error('expected the block to be stored')
+    expect(saved.blocks[0]?.itemIds).toEqual(['peak', 'warm'])
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+    expect(
+      await run({
+        playlistUuid: 'set',
+        action: 'set-blocks',
+        op: 'lock',
+        itemIds: ['opening', 'warm']
+      })
+    ).toEqual({ status: 'rejected' })
+    expect(
+      (await run({ playlistUuid: 'set', action: 'set-blocks', op: 'unlock', itemIds: ['peak'] }))
+        .status
+    ).toBe('blocks-updated')
+    const cleared = await run({ playlistUuid: 'set', action: 'preview' })
+    if (cleared.status !== 'preview') throw new Error('expected a preview')
+    expect(cleared.blocks).toEqual([])
+    expect(cleared.plans.modes.raise.orderedIds).toEqual(['opening', 'warm', 'peak'])
+  })
 })
 
 it('distinguishes a failed SET database read from an empty list for smart playlists', () => {

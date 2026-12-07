@@ -874,6 +874,16 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       scroll_top REAL NOT NULL,
       scroll_left REAL NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS set_order_blocks (
+      playlist_uuid TEXT NOT NULL,
+      block_id TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      PRIMARY KEY (item_id),
+      FOREIGN KEY (playlist_uuid) REFERENCES library_nodes(uuid) ON DELETE CASCADE,
+      FOREIGN KEY (item_id) REFERENCES set_items(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_set_order_blocks_playlist
+      ON set_order_blocks(playlist_uuid, block_id);
   `)
   if (userVersion < 35) {
     const setItemColumns = listTableColumns(instance, 'set_items')

@@ -4,6 +4,11 @@ import { mainFilePathKey } from './filePathComparison'
 import { getLibraryDb, isSqliteRow } from './libraryDb'
 import { log } from './log'
 import { isSetAutoOrderView, type SetAutoOrderView } from '../shared/setAutoOrder'
+import {
+  applySetOrderBlockEdit,
+  normalizeSetOrderBlocks,
+  type SetOrderBlock
+} from '../shared/setOrderBlocks'
 
 export function loadSetAutoOrderView(playlistUuid: string): SetAutoOrderView | null {
   const db = getLibraryDb()
@@ -27,6 +32,61 @@ export function storeSetAutoOrderView(playlistUuid: string, view: SetAutoOrderVi
     mode = excluded.mode, row_key = excluded.row_key, row_offset = excluded.row_offset,
     scroll_top = excluded.scroll_top, scroll_left = excluded.scroll_left`
   ).run(playlistUuid, view.mode, view.rowKey, view.rowOffset, view.scrollTop, view.scrollLeft)
+}
+
+const membershipKey = (pairs: readonly string[]) => [...pairs].sort().join('\u0002')
+
+export function loadSetOrderBlocks(playlistUuid: string): SetOrderBlock[] {
+  const db = getLibraryDb()
+  if (!db || !playlistUuid) return []
+  const orderedIds = listSetItemsByPlaylist(playlistUuid).map((item) => item.id)
+  const rows = db
+    .prepare(`SELECT block_id, item_id FROM set_order_blocks WHERE playlist_uuid = ?`)
+    .all(playlistUuid) as Array<{ block_id: string; item_id: string }>
+  const grouped = new Map<string, string[]>()
+  for (const row of rows) {
+    const itemIds = grouped.get(String(row.block_id))
+    if (itemIds) itemIds.push(String(row.item_id))
+    else grouped.set(String(row.block_id), [String(row.item_id)])
+  }
+  const normalized = normalizeSetOrderBlocks(
+    orderedIds,
+    [...grouped].map(([id, itemIds]) => ({ id, itemIds }))
+  )
+  const storedKey = membershipKey(rows.map((row) => `${row.block_id}\u0001${row.item_id}`))
+  const normalizedKey = membershipKey(
+    normalized.flatMap((block) => block.itemIds.map((itemId) => `${block.id}\u0001${itemId}`))
+  )
+  if (storedKey !== normalizedKey) storeSetOrderBlocks(playlistUuid, normalized)
+  return normalized
+}
+
+export function storeSetOrderBlocks(playlistUuid: string, blocks: readonly SetOrderBlock[]) {
+  const db = getLibraryDb()
+  if (!db) throw new Error('SET database unavailable')
+  const remove = db.prepare(`DELETE FROM set_order_blocks WHERE playlist_uuid = ?`)
+  const insert = db.prepare(
+    `INSERT INTO set_order_blocks (playlist_uuid, block_id, item_id) VALUES (?, ?, ?)`
+  )
+  db.transaction(() => {
+    remove.run(playlistUuid)
+    for (const block of blocks) {
+      const blockId = block.id.trim() || uuidV4()
+      for (const itemId of block.itemIds) insert.run(playlistUuid, blockId, itemId)
+    }
+  }).immediate()
+}
+
+export function editSetOrderBlocks(
+  playlistUuid: string,
+  op: 'lock' | 'unlock',
+  itemIds: readonly string[]
+): SetOrderBlock[] | null {
+  const orderedIds = listSetItemsByPlaylist(playlistUuid).map((item) => item.id)
+  const next = applySetOrderBlockEdit(orderedIds, loadSetOrderBlocks(playlistUuid), op, itemIds)
+  if (!next) return null
+  storeSetOrderBlocks(playlistUuid, next)
+  return loadSetOrderBlocks(playlistUuid)
 }
 
 const TABLE = 'set_items'

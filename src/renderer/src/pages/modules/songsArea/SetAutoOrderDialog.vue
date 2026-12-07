@@ -24,6 +24,7 @@ import {
   type SetAutoOrderResult,
   type SetAutoOrderSong
 } from '@shared/setAutoOrder'
+import { setOrderBlockMenuAction, type SetOrderBlock } from '@shared/setOrderBlocks'
 
 const props = defineProps<{
   playlistUuid: string
@@ -36,6 +37,9 @@ const undoKey = JSON.stringify([runtime.libraryTree.uuid, props.playlistUuid])
 const undo = shallowRef(undoByPlaylist.get(undoKey))
 const mode = ref<SetAutoOrderMode>('steady')
 const tracks = shallowRef<SetAutoOrderSong[]>([])
+const blocks = shallowRef<SetOrderBlock[]>([])
+const selectedIds = ref<string[]>([])
+const selectionAnchor = ref(-1)
 const plans = shallowRef<SetAutoOrderPlans>()
 const loading = ref(true)
 const busy = ref(false)
@@ -59,12 +63,70 @@ const preview = computed(() => {
     return { ...row, hint }
   })
 })
+const blockByItem = computed(() => {
+  const map = new Map<string, string>()
+  for (const block of blocks.value) {
+    for (const id of block.itemIds) map.set(id, block.id)
+  }
+  return map
+})
+const blockAction = computed(() =>
+  setOrderBlockMenuAction(
+    tracks.value
+      .filter((song) => selectedIds.value.includes(song.setItemId))
+      .map((song) => ({
+        setItemId: song.setItemId,
+        playlistTrackNumber: tracks.value.indexOf(song) + 1,
+        orderBlockId: blockByItem.value.get(song.setItemId)
+      }))
+  )
+)
+const blockButtonLabel = computed(() =>
+  t(
+    blockAction.value === 'unlock'
+      ? 'playlist.setAutoOrderUnlockBlock'
+      : 'playlist.setAutoOrderLockBlock'
+  )
+)
+const blockButtonHint = computed(() => {
+  if (blockAction.value === 'unlock') return t('playlist.setAutoOrderUnlockHint')
+  if (blockAction.value === 'lock') return t('playlist.setAutoOrderBlockHint')
+  if (selectedIds.value.length >= 2) return t('playlist.setAutoOrderBlockNeedRun')
+  return t('playlist.setAutoOrderBlockSelectHint')
+})
 // Inter-track notes are rows in the same window, so their heights are
 // included in scroll offsets even when they're outside the viewport.
 const tableRows = computed(() =>
   preview.value.flatMap((row, position) => {
-    const track = { ...row, position, isHint: false }
-    return row.hint ? [{ ...track, isHint: true }, track] : [track]
+    const blockId = blockByItem.value.get(row.song.setItemId) || ''
+    const previousId =
+      position > 0 ? blockByItem.value.get(preview.value[position - 1].song.setItemId) : ''
+    const nextId =
+      position + 1 < preview.value.length
+        ? blockByItem.value.get(preview.value[position + 1].song.setItemId)
+        : ''
+    const continuesUp = !!blockId && previousId === blockId
+    const continuesDown = !!blockId && nextId === blockId
+    const blockEdge = !blockId
+      ? ''
+      : !continuesUp && !continuesDown
+        ? 'single'
+        : !continuesUp
+          ? 'start'
+          : !continuesDown
+            ? 'end'
+            : 'mid'
+    const track = {
+      ...row,
+      position,
+      isHint: false,
+      blockId,
+      blockEdge,
+      selected: selectedIds.value.includes(row.song.setItemId)
+    }
+    return row.hint
+      ? [{ ...track, isHint: true, blockEdge: continuesUp ? 'mid' : '', selected: false }, track]
+      : [track]
   })
 )
 const rowHeight = 48
@@ -111,6 +173,7 @@ const displayKey = (song: SetAutoOrderSong) =>
 const invoke = (
   request:
     | { action: 'preview' }
+    | Omit<Extract<SetAutoOrderRequest, { action: 'set-blocks' }>, 'playlistUuid'>
     | Omit<Extract<SetAutoOrderRequest, { action: 'remember-view' }>, 'playlistUuid'>
     | Omit<Extract<SetAutoOrderRequest, { action: 'apply' }>, 'playlistUuid'>
     | Omit<Extract<SetAutoOrderRequest, { action: 'undo' }>, 'playlistUuid'>
@@ -143,6 +206,10 @@ async function loadPreview(message = '') {
     }
     plans.value = result.plans
     tracks.value = result.tracks
+    blocks.value = result.blocks ?? []
+    selectedIds.value = selectedIds.value.filter((id) =>
+      result.tracks.some((song) => song.setItemId === id)
+    )
     viewToRestore ??= result.savedView ?? undefined
     if (viewToRestore) mode.value = viewToRestore.mode
   } catch (error) {
@@ -290,6 +357,59 @@ const restore = () => {
   if (undo.value) void save({ action: 'undo', undo: undo.value })
 }
 
+function selectPreviewRow(event: MouseEvent, position: number) {
+  if (event.target instanceof Element && event.target.closest('button')) return
+  const ids = preview.value.map((row) => row.song.setItemId)
+  const id = ids[position]
+  if (!id) return
+  if (event.shiftKey && selectionAnchor.value >= 0) {
+    const start = Math.min(selectionAnchor.value, position)
+    const end = Math.max(selectionAnchor.value, position)
+    selectedIds.value = ids.slice(start, end + 1)
+    return
+  }
+  selectionAnchor.value = position
+  if (event.metaKey || event.ctrlKey) {
+    const next = new Set(selectedIds.value)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    selectedIds.value = [...next]
+    return
+  }
+  selectedIds.value = [id]
+}
+
+async function runBlockAction() {
+  const op = blockAction.value
+  if (!op || busy.value || loading.value) return
+  busy.value = true
+  notice.value = ''
+  try {
+    const result = await invoke({ action: 'set-blocks', op, itemIds: [...selectedIds.value] })
+    if (result.status !== 'blocks-updated') {
+      notice.value = t(
+        result.status === 'rejected'
+          ? 'playlist.setAutoOrderBlockNeedRun'
+          : 'playlist.setAutoOrderBlockFailed'
+      )
+      return
+    }
+    emitter.emit('setList/itemsChanged', { uuids: [props.playlistUuid] })
+    emitter.emit('songsArea/clipboardHint', {
+      message: t(
+        op === 'lock' ? 'playlist.setAutoOrderBlockSaved' : 'playlist.setAutoOrderBlockRemoved'
+      )
+    })
+    busy.value = false
+    await loadPreview()
+  } catch (error) {
+    console.error('[setList] save order block failed', error)
+    notice.value = t('playlist.setAutoOrderBlockFailed')
+  } finally {
+    busy.value = false
+  }
+}
+
 function keepTabWithinDialog(event: KeyboardEvent) {
   const container = panel.value
   const ordered = container?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
@@ -363,6 +483,16 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
+          <bubbleBoxTrigger class="set-auto-order-block-action" :title="blockButtonHint">
+            <button
+              type="button"
+              class="button button--compact"
+              :disabled="busy || loading || !blockAction"
+              @click="runBlockAction"
+            >
+              {{ blockButtonLabel }}
+            </button>
+          </bubbleBoxTrigger>
         </div>
 
         <div :ref="bindViewport" class="set-auto-order-preview">
@@ -420,13 +550,32 @@ onUnmounted(() => {
                 <td colspan="8" :style="{ height: offsetTop + 'px' }" />
               </tr>
               <template
-                v-for="{ song, index, hint, position, isHint } in visibleRows"
+                v-for="{ song, index, hint, position, isHint, blockEdge, selected } in visibleRows"
                 :key="(isHint ? 'hint:' : 'track:') + song.setItemId"
               >
-                <tr v-if="isHint" class="set-auto-order-hint">
+                <tr
+                  v-if="isHint"
+                  class="set-auto-order-hint"
+                  :class="{
+                    'is-block': !!blockEdge,
+                    'is-block-mid': blockEdge === 'mid'
+                  }"
+                >
                   <td colspan="8">{{ hint }}</td>
                 </tr>
-                <tr v-else :data-set-item-id="song.setItemId">
+                <tr
+                  v-else
+                  :data-set-item-id="song.setItemId"
+                  :aria-selected="selected"
+                  :class="{
+                    'is-block': !!blockEdge,
+                    'is-block-start': blockEdge === 'start' || blockEdge === 'single',
+                    'is-block-end': blockEdge === 'end' || blockEdge === 'single',
+                    'is-block-mid': blockEdge === 'mid',
+                    'is-selected': selected
+                  }"
+                  @click="selectPreviewRow($event, position)"
+                >
                   <td :class="{ 'is-moved': index !== position }">{{ position + 1 }}</td>
                   <td>
                     <div class="set-auto-order-track">
@@ -440,6 +589,11 @@ onUnmounted(() => {
                       <span v-if="position === 0" class="set-auto-order-opener">{{
                         t('playlist.setAutoOrderOpener')
                       }}</span>
+                      <span
+                        v-if="blockEdge === 'start' || blockEdge === 'single'"
+                        class="set-auto-order-block"
+                        >{{ t('playlist.setAutoOrderBlock') }}</span
+                      >
                     </div>
                     <bubbleBoxTrigger
                       v-if="song.artist"
@@ -488,6 +642,9 @@ onUnmounted(() => {
         </div>
         <p v-if="previewNotice" class="set-auto-order-note" role="status">
           {{ previewNotice }}
+        </p>
+        <p v-if="!loading && !previewError && blocks.length" class="set-auto-order-note">
+          {{ t('playlist.setAutoOrderBlockNote') }}
         </p>
       </div>
 
@@ -719,10 +876,50 @@ td.is-moved {
   white-space: nowrap;
 }
 
-.set-auto-order-opener {
+.set-auto-order-opener,
+.set-auto-order-block {
   flex-shrink: 0;
   color: var(--text-weak);
   white-space: nowrap;
+}
+
+.set-auto-order-block {
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.set-auto-order-block-action {
+  flex: none;
+}
+
+.set-auto-order-block-action .button {
+  height: 26px;
+  padding: 0 10px;
+  line-height: 24px;
+}
+
+.set-auto-order-block-action .button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+tbody tr.is-block td {
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
+
+tbody tr.is-block td:first-child {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 58%, var(--border));
+}
+
+tbody tr.is-selected td {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+
+tbody tr:not(.set-auto-order-hint, .set-order-spacer) {
+  cursor: pointer;
 }
 
 .set-auto-order-artist,

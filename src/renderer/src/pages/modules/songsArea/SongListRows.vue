@@ -37,6 +37,7 @@ import { createInternalMouseDrag } from '@renderer/utils/internalMouseDrag'
 import { getBottomDropPad } from './SongListRows/dropPadGeometry'
 import { getNeteaseDownloadStatus } from '@renderer/utils/neteaseDownloadStatus'
 import { isQqPendingPath } from '@shared/qqMusic'
+import { expandBlockMemberIds, snapBlockInsertIndex } from '@shared/setOrderBlocks'
 import QqMusicDownloadStatus from '../QqMusicDownloadStatus.vue'
 
 const gridReviewNotice = vRef<InstanceType<typeof GridReviewNotice>>()
@@ -561,6 +562,16 @@ const resolveDragItemIds = (event: DragEvent): string[] => {
   return sourceItemIds
 }
 
+const blockRows = () =>
+  songsRef.value.map((song) => ({ id: getRowKey(song), blockId: song.orderBlockId }))
+const isOrderBlockStart = (index: number) => {
+  const blockId = songsRef.value[index]?.orderBlockId
+  return !!blockId && songsRef.value[index - 1]?.orderBlockId !== blockId
+}
+const isOrderBlockEnd = (index: number) => {
+  const blockId = songsRef.value[index]?.orderBlockId
+  return !!blockId && songsRef.value[index + 1]?.orderBlockId !== blockId
+}
 const emitInternalReorder = (payload: { sourceItemIds: string[]; targetIndex: number }) => {
   if (isMixtapeList.value) {
     emit('mixtape-reorder', payload)
@@ -600,9 +611,23 @@ const handleRowDragOver = (event: DragEvent, item: { song: ISongInfo; idx: numbe
   if (!row) return
   const rect = row.getBoundingClientRect()
   const offsetY = event.clientY - rect.top
-  dragHoverIndex.value = item.idx
-  dragHoverPosition.value = offsetY < rect.height / 2 ? 'before' : 'after'
+  const songs = blockRows()
+  const snapped = snapBlockInsertIndex(
+    songs,
+    sourceItemIds,
+    item.idx + (offsetY < rect.height / 2 ? 0 : 1)
+  )
   dragHoverEdge.value = null
+  if (snapped <= 0) {
+    dragHoverIndex.value = 0
+    dragHoverPosition.value = 'before'
+  } else if (snapped >= songs.length) {
+    dragHoverIndex.value = songs.length - 1
+    dragHoverPosition.value = 'after'
+  } else {
+    dragHoverIndex.value = snapped
+    dragHoverPosition.value = 'before'
+  }
   scheduleAutoScroll(event)
 }
 
@@ -634,7 +659,12 @@ const handleEdgeDrop = (event: DragEvent, edge: 'top' | 'bottom') => {
   }
   const targetIndex = edge === 'top' ? 0 : listLen
   clearDragHover()
-  emitInternalReorder({ sourceItemIds, targetIndex })
+  const songs = blockRows()
+  const itemIds = expandBlockMemberIds(songs, sourceItemIds)
+  emitInternalReorder({
+    sourceItemIds: itemIds,
+    targetIndex: snapBlockInsertIndex(songs, itemIds, targetIndex)
+  })
 }
 
 const handleTopPadDragOver = (event: DragEvent) => {
@@ -681,8 +711,12 @@ const handleRowDrop = (event: DragEvent, item: { song: ISongInfo; idx: number })
     position = offsetY < rect.height / 2 ? 'before' : 'after'
   }
   clearDragHover()
-  const targetIndex = item.idx + (position === 'after' ? 1 : 0)
-  emitInternalReorder({ sourceItemIds, targetIndex })
+  const songs = blockRows()
+  const itemIds = expandBlockMemberIds(songs, sourceItemIds)
+  emitInternalReorder({
+    sourceItemIds: itemIds,
+    targetIndex: snapBlockInsertIndex(songs, itemIds, item.idx + (position === 'after' ? 1 : 0))
+  })
 }
 
 const handleRowDragEnd = (event: DragEvent) => {
@@ -706,7 +740,10 @@ const handleRowDragStart = (event: DragEvent, item: { song: ISongInfo }) => {
     const selectedKeys = (props.selectedSongFilePaths || []).filter(Boolean)
     const shouldUseSelection = rowKey.length > 0 && selectedKeys.includes(rowKey)
     const fallbackId = rowKey.length > 0 ? [rowKey] : []
-    draggingItemIds.value = shouldUseSelection ? [...selectedKeys] : fallbackId
+    draggingItemIds.value = expandBlockMemberIds(
+      blockRows(),
+      shouldUseSelection ? selectedKeys : fallbackId
+    )
     draggingSourceListUUID.value = props.sourceSongListUUID
     if (event.dataTransfer && draggingItemIds.value.length > 0) {
       event.dataTransfer.effectAllowed = 'move'
@@ -787,7 +824,10 @@ const importBadgeColumn = computed(() =>
             'drag-over-after':
               isInternalReorderEnabled &&
               dragHoverIndex === item.idx &&
-              dragHoverPosition === 'after'
+              dragHoverPosition === 'after',
+            'is-order-block': !!item.song.orderBlockId,
+            'is-order-block-start': isOrderBlockStart(item.idx),
+            'is-order-block-end': isOrderBlockEnd(item.idx)
           }"
           :data-filepath="item.song.filePath"
           :data-rowkey="getRowKey(item.song)"
@@ -934,6 +974,14 @@ const importBadgeColumn = computed(() =>
                   :data-key="getCellKey(item.song, col.key)"
                 >
                   <slot :name="`cell-${col.key}`" :song="item.song">
+                    <bubbleBoxTrigger
+                      v-if="col.key === importBadgeColumn && isOrderBlockStart(item.idx)"
+                      tag="span"
+                      class="order-block-badge"
+                      :title="t('playlist.setAutoOrderBlockHint')"
+                    >
+                      {{ t('playlist.setAutoOrderBlock') }}
+                    </bubbleBoxTrigger>
                     <CuratedArtistCellContent
                       v-if="hasCuratedArtistBadge(item.song, col.key)"
                       :value="getCellValue(item.song, col.key)"

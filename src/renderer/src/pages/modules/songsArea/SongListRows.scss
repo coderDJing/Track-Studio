@@ -217,7 +217,8 @@
   }
 }
 
-.import-member-badge {
+.import-member-badge,
+.order-block-badge {
   order: -1;
   flex: none;
   font-size: 10px;
@@ -226,6 +227,16 @@
   border: 1px solid var(--border);
   border-radius: 3px;
   padding: 0 3px;
+}
+
+.order-block-badge {
+  order: -2;
+  color: var(--text-weak);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.song-row-item.is-order-block > .song-row-content {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 58%, var(--border));
 }
 .cell-title {
   height: 100%;

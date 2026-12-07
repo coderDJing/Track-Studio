@@ -162,6 +162,7 @@ export function createSongListItemComparator(
     normalizeComparableNumber(left.mixtapeStartSec) ===
       normalizeComparableNumber(right.mixtapeStartSec) &&
     normalizeComparableText(left.setItemId) === normalizeComparableText(right.setItemId) &&
+    normalizeComparableText(left.orderBlockId) === normalizeComparableText(right.orderBlockId) &&
     normalizeComparableBoolean(left.analysisOnly) ===
       normalizeComparableBoolean(right.analysisOnly) &&
     normalizeComparableBoolean(left.autoFilled) === normalizeComparableBoolean(right.autoFilled) &&
@@ -305,6 +306,7 @@ export function createSongListItemComparator(
     pushIfTextDiff('mixtapeItemId')
     pushIfNumberDiff('mixtapeStartSec')
     pushIfTextDiff('setItemId')
+    pushIfTextDiff('orderBlockId')
     if (
       normalizeComparableBoolean(left.analysisOnly) !==
       normalizeComparableBoolean(right.analysisOnly)

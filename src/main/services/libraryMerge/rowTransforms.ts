@@ -303,3 +303,26 @@ export const mergeMixtapeProjects = (context: LibraryMergeRowTransformContext) =
 
 export const mergeSetAutoOrderViews = (context: LibraryMergeRowTransformContext) =>
   copyPlaylistSettings(context, 'set_auto_order_views')
+
+export const mergeSetOrderBlocks = (context: LibraryMergeRowTransformContext): number => {
+  const tableName = 'set_order_blocks'
+  if (!hasTable(context.sourceDb, tableName) || !hasTable(context.targetDb, tableName)) return 0
+  const rows = context.sourceDb
+    .prepare(`SELECT playlist_uuid, block_id, item_id FROM ${quoteIdentifier(tableName)}`)
+    .all() as Array<Record<string, unknown>>
+  const insert = context.targetDb.prepare(
+    `INSERT INTO ${quoteIdentifier(tableName)} (playlist_uuid, block_id, item_id) VALUES (?, ?, ?)`
+  )
+  let copied = 0
+  for (const row of rows) {
+    const sourcePlaylistUuid = typeof row.playlist_uuid === 'string' ? row.playlist_uuid.trim() : ''
+    const targetPlaylistUuid = context.nodeUuidMap.get(sourcePlaylistUuid)
+    const itemId = context.setItemIdMap?.get(String(row.item_id ?? ''))
+    if (!targetPlaylistUuid || !itemId) continue
+    const blockId = typeof row.block_id === 'string' ? row.block_id : ''
+    if (!blockId) continue
+    insert.run(targetPlaylistUuid, blockId, itemId)
+    copied += 1
+  }
+  return copied
+}
