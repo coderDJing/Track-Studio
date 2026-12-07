@@ -1,0 +1,8 @@
+{
+  "playHistory": {
+    "reading": "正在读取演出历史",
+    "empty": "这个曲库没有演出历史",
+    "unavailable": "读取不到这个曲库的演出历史",
+    "emptySession": "这场演出没有播放记录"
+  }
+}

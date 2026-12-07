@@ -110,6 +110,16 @@ description: 查看 Track Studio 各项工具的用法，包括歌单指纹去�
 - **Traktor 播放数据**：读取原生节拍网格、Cue 和 Loop，以及已有的 Stripe 预览波形。没有 Stripe 时，列表不自动生成预览；载入双轨或编辑模式后由 Track Studio 分析大波形，有原生网格时直接保留使用。
 - **及时刷新**：检查源库文件是否变化；未变化时复用快照，变化后重新读取并就地更新列表。
 
+## 演出历史
+
+演出历史是当晚实际播放过的曲目，按播放顺序查看，不是准备好的 SET 或歌单。
+
+- **入口**：打开 Rekordbox 本机库、Serato、Traktor，或 CDJ 写入的 Device Library / OneLibrary U 盘后，歌单树顶部有「演出历史」。展开后选择一场演出，右侧列表即按播放顺序显示。
+- **来源**：Rekordbox 的 `djmdHistory`、Serato 旧版 `History/Sessions/*.session` 与 Serato 4 及之后 `master.sqlite` 的 `history_session` / `history_entry`、Traktor 资料库 `History` 目录里的历史 NML，以及 U 盘 Device Library / OneLibrary 里 CDJ 记下的演出。
+- **只读快照**：导入只把当时的标题、艺人和顺序复制到 Track Studio。再次导入同一场不会重复添加，之后在曲库里改标签也不会改写这场演出的显示。找不到对应曲库曲目时，仍显示历史记录里的标题和艺人。
+- **没有日期**：CDJ U 盘上常见没有日期的演出，仍然可以打开。只有源数据里有明确日期时才显示日期，不会编造具体时刻。
+- **不会写回**：查看和导入不修改音频文件，也不把历史、Cue、网格或歌单写回 Rekordbox、Serato、Traktor 或 U 盘。这一步不提供「保存为歌单」，也不导入 CDJ 上改过的 Cue。
+
 ## 网易云曲库
 
 - **扫码登录**：在应用内用网易云音乐 App 扫码登录，登录状态保存在本机，可随时退出或重新扫码。登录弹窗提供网易云官网入口，第一次接触这个平台也能先了解它是做什么的。

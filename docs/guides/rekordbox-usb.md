@@ -16,4 +16,8 @@ description: 在 Windows 或 macOS 上用 Track Studio 读取 rekordbox 的 Devi
 
 要在设备上调整曲序或编辑 Cue，先关闭 rekordbox，再在 Track Studio 中打开对应的设备歌单。外部曲目的自动 BPM 和网格分析结果保存在 Track Studio 内。
 
+## 查看 U 盘演出历史
+
+打开这块 U 盘后，歌单树顶部的「演出历史」是 CDJ 记下的实际播放顺序。它只在 Track Studio 里留一份快照，不会把历史、Cue 或歌单写回 U 盘，也不会把当晚在 CDJ 上改过的标记带回来。
+
 [看官网上的 U 盘歌单示例](../index.md#usb)

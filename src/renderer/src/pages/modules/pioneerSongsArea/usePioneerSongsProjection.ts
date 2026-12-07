@@ -13,6 +13,7 @@ import { isWindowsPathPlatform } from '@shared/filePathComparison'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
+import { isPlayHistorySessionNodeId } from '@shared/playHistory'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
 import { filterSongColumns } from '@renderer/utils/songListColumnFilters'
 import type { RekordboxSourceKind } from '@shared/rekordboxSources'
@@ -163,7 +164,8 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     cover: null,
     title:
       track.title ||
-      (getPioneerHistoryId(track.playlistId) !== null
+      (isPlayHistorySessionNodeId(track.playlistId) ||
+      getPioneerHistoryId(track.playlistId) !== null
         ? track.fileName || t('pioneer.historyUnknownTrack')
         : track.title),
     artist: track.artist || undefined,
@@ -188,9 +190,11 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     // the second entry's zero-based `entryIndex`.
     mixOrder: params.savedFilterColumns?.value
       ? index + 1
-      : params.isExternalSource.value
-        ? track.entryIndex + 1
-        : track.entryIndex,
+      : isPlayHistorySessionNodeId(track.playlistId)
+        ? track.entryIndex
+        : params.isExternalSource.value
+          ? track.entryIndex + 1
+          : track.entryIndex,
     ...(track.coverPath ? { pioneerCoverPath: track.coverPath } : {}),
     ...(params.isExternalSource.value
       ? {

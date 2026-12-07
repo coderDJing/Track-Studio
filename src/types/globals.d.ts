@@ -253,6 +253,8 @@ interface IPioneerPlaylistTreeNode {
   isSmartPlaylist?: boolean
   isAllTracks?: boolean
   isHistory?: boolean
+  isPlayHistory?: boolean
+  isPlayHistoryNotice?: boolean
   order: number
   sortOrder: number
   children?: IPioneerPlaylistTreeNode[]

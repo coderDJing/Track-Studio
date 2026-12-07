@@ -1,0 +1,8 @@
+{
+  "playHistory": {
+    "reading": "Reading performance history",
+    "empty": "This library has no performance history",
+    "unavailable": "Performance history could not be read from this library",
+    "emptySession": "This performance has no plays"
+  }
+}

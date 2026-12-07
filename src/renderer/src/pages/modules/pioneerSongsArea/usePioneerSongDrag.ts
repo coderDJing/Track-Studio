@@ -7,12 +7,14 @@ type UsePioneerSongDragParams = {
   visibleSongs: Ref<ISongInfo[]>
   currentPlaybackListKey: ComputedRef<string>
   resolveSelectedTracks: (fallback?: ISongInfo) => ISongInfo[]
+  allowDrag?: ComputedRef<boolean>
 }
 
 export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
   const runtime = useRuntimeStore()
 
   const handleSongDragStart = (event: DragEvent, song: ISongInfo) => {
+    if (params.allowDrag && !params.allowDrag.value) return
     const rowKey = song.mixtapeItemId || song.filePath
     if (!rowKey || !params.currentPlaybackListKey.value) return
     if (!params.selectedRowKeys.value.includes(rowKey)) {

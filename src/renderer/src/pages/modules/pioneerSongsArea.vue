@@ -666,7 +666,10 @@ const { handleSongContextMenu } = usePioneerSongContextMenu({
   resolveExistingOperationTracks,
   showFileMissingHint,
   openCopyTargetDialog,
-  removeTracksFromDesktopPlaylist
+  removeTracksFromDesktopPlaylist,
+  readOnlyHistory: computed(
+    () => selectedPlaylistNode.value?.isPlayHistory === true && !selectedPlaylistNode.value.isFolder
+  )
 })
 
 watch(
@@ -802,11 +805,15 @@ const handleRenumberTracksByVisibleOrder = async () => {
   await renumberTracksInDesktopPlaylist(visibleSongs.value, canRenumberDesktopTracks.value)
 }
 
+const playHistoryReadOnly = computed(
+  () => selectedPlaylistNode.value?.isPlayHistory === true && !selectedPlaylistNode.value.isFolder
+)
 const { handleSongDragStart, handleSongDragEnd } = usePioneerSongDrag({
   selectedRowKeys,
   visibleSongs,
   currentPlaybackListKey,
-  resolveSelectedTracks
+  resolveSelectedTracks,
+  allowDrag: computed(() => !playHistoryReadOnly.value)
 })
 
 const handleSongDblClick = async (song: ISongInfo, event?: MouseEvent) => {

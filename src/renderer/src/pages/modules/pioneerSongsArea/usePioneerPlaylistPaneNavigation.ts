@@ -49,6 +49,7 @@ export function usePioneerPlaylistPaneNavigation(params: {
       params.shouldSuppressClick() ||
       params.isBusy() ||
       node.isFolder ||
+      node.isPlayHistoryNotice ||
       (node.isSmartPlaylist && !node.canBrowseSmartPlaylist)
     )
       return

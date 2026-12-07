@@ -1,5 +1,6 @@
 import { computed, ref, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { t } from '@renderer/utils/translate'
+import { isPlayHistorySessionNodeId } from '@shared/playHistory'
 import type {
   IPioneerPlaylistTrack,
   ISongInfo,
@@ -39,6 +40,9 @@ export const usePioneerSongsPlaceholder = (params: UsePioneerSongsPlaceholderPar
         : t('pioneer.selectPlaylistPrompt')
     }
     if (!params.visibleSongs.value.length) {
+      if (isPlayHistorySessionNodeId(params.selectedPlaylistId.value)) {
+        return t('playHistory.emptySession')
+      }
       if (params.isSeratoSource.value) return t('library.seratoEmptyPlaylist')
       if (params.isTraktorSource.value) return t('library.traktorEmptyPlaylist')
       if (params.isExternalSource.value) return t('library.externalLibraryEmptyPlaylist')

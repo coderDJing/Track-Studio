@@ -1,4 +1,7 @@
+import { getCurrentScope, onScopeDispose } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
+import { loadPlayHistoryPlaylistTracks } from '@renderer/composables/playHistory/loadPlayHistoryTracks'
+import { onPlayHistoryCatalogChange } from '@renderer/composables/playHistory/playHistoryCatalog'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
@@ -13,6 +16,7 @@ import {
   createSongListItemComparator,
   type SongListItemComparator
 } from '@shared/songListItemCompare'
+import { isPlayHistoryNodeId } from '@shared/playHistory'
 import type { ExternalLibraryKind } from '@shared/externalLibrary'
 import type {
   IPioneerPlaylistTrack,
@@ -510,7 +514,7 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
     const rootPath = params.selectedSourceRootPath.value
     const libraryType = params.selectedLibraryType.value
 
-    if (!rootPath || !playlistId || !sourceCacheKey) {
+    if (!playlistId || !sourceCacheKey) {
       playlistTracksRequestToken += 1
       params.loading.value = false
       params.originalTracks.value = []
@@ -523,6 +527,51 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
         rootPath,
         playlistId
       })
+      return
+    }
+
+    if (isPlayHistoryNodeId(playlistId)) {
+      const requestToken = ++playlistTracksRequestToken
+      params.loading.value = true
+      params.selectedRowKeys.value = []
+      try {
+        const tracks = await loadPlayHistoryPlaylistTracks(sourceCacheKey, playlistId)
+        if (!params.isCurrentPlaylistLoadTarget(sourceCacheKey, playlistId)) return
+        if (requestToken !== playlistTracksRequestToken) return
+        params.originalTracks.value = tracks || []
+        params.visibleSongs.value = []
+        await params.applyFiltersAndSorting('play-history')
+        displayedSourceCacheKey = sourceCacheKey
+        displayedPlaylistId = playlistId
+      } catch (error) {
+        console.error('[play-history] load session failed', error)
+        if (
+          params.isCurrentPlaylistLoadTarget(sourceCacheKey, playlistId) &&
+          requestToken === playlistTracksRequestToken
+        ) {
+          params.originalTracks.value = []
+          params.visibleSongs.value = []
+        }
+      } finally {
+        if (
+          params.isCurrentPlaylistLoadTarget(sourceCacheKey, playlistId) &&
+          requestToken === playlistTracksRequestToken &&
+          params.loading.value
+        ) {
+          params.loading.value = false
+        }
+      }
+      return
+    }
+
+    if (!rootPath) {
+      playlistTracksRequestToken += 1
+      params.loading.value = false
+      params.originalTracks.value = []
+      params.visibleSongs.value = []
+      params.selectedRowKeys.value = []
+      displayedSourceCacheKey = ''
+      displayedPlaylistId = 0
       return
     }
 
@@ -641,6 +690,11 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
       refreshRunning = null
     }
   }
+
+  const stopPlayHistoryReload = onPlayHistoryCatalogChange(() => {
+    if (isPlayHistoryNodeId(params.selectedPlaylistId.value)) void loadPlaylistTracks()
+  })
+  if (getCurrentScope()) onScopeDispose(stopPlayHistoryReload)
 
   return {
     loadPlaylistTracks,

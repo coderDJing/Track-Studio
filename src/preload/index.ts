@@ -58,6 +58,8 @@ const exactInvokeChannels = new Set([
   'mixtape:output-stream',
   'mixtape:store-mashup-part',
   'pioneer-device-library:import-history',
+  'play-history:sync',
+  'play-history:tracks',
   'pioneer-device-library:import-playlist-to-set',
   'track-versions:list',
   'icloud:state',

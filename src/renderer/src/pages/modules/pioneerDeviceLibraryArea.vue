@@ -31,6 +31,7 @@ import {
 import { importCuratedArtistsFromPioneerSource } from '@renderer/composables/rekordboxDesktop/useImportCuratedArtists'
 import { usePioneerDeviceTreeDrag } from '@renderer/composables/rekordboxDesktop/usePioneerDeviceTreeDrag'
 import { filterPlaylistTreeByName } from '@renderer/composables/rekordboxDesktop/filterPlaylistTree'
+import { usePlayHistoryTree } from '@renderer/composables/playHistory/usePlayHistoryTree'
 import { useExternalPlaylistActions } from '@renderer/composables/externalLibrary/useExternalPlaylistActions'
 import { openSetDurationForRekordboxPlaylist } from '@renderer/utils/rekordboxPlaylistSetDuration'
 import {
@@ -126,6 +127,7 @@ const title = computed(() => {
   return isDesktopSource.value ? t('pioneer.desktopLibraryName') : 'Pioneer USB'
 })
 const originalTreeNodes = computed(() => runtime.pioneerDeviceLibrary.treeNodes || [])
+const playHistoryNodes = usePlayHistoryTree()
 
 const findExternalNode = (
   nodes: IPioneerPlaylistTreeNode[],
@@ -280,7 +282,7 @@ const externalPlaylistActions = useExternalPlaylistActions({
 
 const visibleTreeNodes = computed(() =>
   filterPlaylistTreeByName(
-    originalTreeNodes.value.filter((node) => !node.isHistory),
+    [...playHistoryNodes.value, ...originalTreeNodes.value.filter((node) => !node.isHistory)],
     playlistSearch.value
   )
 )

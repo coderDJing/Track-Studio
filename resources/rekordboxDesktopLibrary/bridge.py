@@ -16,6 +16,7 @@ from bridge_reads import (
     _build_playlist_tracks_payload,
     _build_tree_nodes,
 )
+from bridge_history import load_rekordbox_history
 from bridge_my_tags import read_tags
 
 from bridge_playlist_writes import (
@@ -90,6 +91,11 @@ def _handle_load_tree(payload: Dict[str, Any]) -> Dict[str, Any]:
 def _handle_load_playlist_tracks(payload: Dict[str, Any]) -> Dict[str, Any]:
     return _build_playlist_tracks_payload(payload)
 
+
+def _handle_load_history(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return load_rekordbox_history(payload)
+
+
 def _handle_create_playlist(payload: Dict[str, Any]) -> Dict[str, Any]:
     return _build_create_playlist_payload(payload)
 
@@ -136,6 +142,7 @@ COMMANDS = {
     "probe-write": _handle_probe_write,
     "load-tree": _handle_load_tree,
     "load-playlist-tracks": _handle_load_playlist_tracks,
+    "load-history": _handle_load_history,
     "create-empty-playlist": _handle_create_empty_playlist,
     "create-playlist": _handle_create_playlist,
     "append-playlist": _handle_append_playlist,
@@ -158,7 +165,7 @@ def _execute_request(request: Dict[str, Any]) -> None:
         raise ValueError("payload must be a JSON object")
     # The desktop app explicitly opts into live writes after warning the user.
     # Keep direct bridge clients, including dataset scripts, on the upstream guard.
-    if command not in ("probe", "probe-write", "load-tree", "load-playlist-tracks") and payload.get("allowRunning") is True:
+    if command not in ("probe", "probe-write", "load-tree", "load-playlist-tracks", "load-history") and payload.get("allowRunning") is True:
         with patch("pyrekordbox.masterdb.database.get_rekordbox_pid", return_value=0):
             result = COMMANDS[command](payload)
     else:

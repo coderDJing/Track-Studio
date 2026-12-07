@@ -1,5 +1,6 @@
 import { computed } from 'vue'
 import type { ISongsAreaPaneRuntimeState } from '@renderer/stores/runtime'
+import { findPlayHistoryNode } from '@renderer/composables/playHistory/playHistoryCatalog'
 import { buildRekordboxSourceCacheKey } from '@renderer/utils/rekordboxLibraryCache'
 import { t } from '@renderer/utils/translate'
 import type { IPioneerPlaylistTreeNode } from 'src/types/globals'
@@ -28,6 +29,16 @@ export function usePioneerPaneSource(state: ISongsAreaPaneRuntimeState) {
   const selectedSourceRootPath = computed(() => browser.value.selectedSourceRootPath)
   const selectedLibraryType = computed(() => browser.value.selectedLibraryType || 'deviceLibrary')
   const treeNodes = computed(() => browser.value.treeNodes)
+  const selectedSourceCacheKey = computed(() =>
+    selectedExternalKind.value && selectedSourceKey.value
+      ? `external-library::${selectedExternalKind.value}::${selectedSourceKey.value}`
+      : buildRekordboxSourceCacheKey({
+          sourceKind: selectedSourceKind.value,
+          sourceKey: selectedSourceKey.value,
+          rootPath: selectedSourceRootPath.value,
+          libraryType: selectedLibraryType.value
+        })
+  )
   const selectedPlaylistNode = computed(() => {
     const walk = (nodes: IPioneerPlaylistTreeNode[]): IPioneerPlaylistTreeNode | null => {
       for (const node of nodes) {
@@ -37,7 +48,10 @@ export function usePioneerPaneSource(state: ISongsAreaPaneRuntimeState) {
       }
       return null
     }
-    return walk(treeNodes.value)
+    return (
+      walk(treeNodes.value) ||
+      findPlayHistoryNode(selectedSourceCacheKey.value, selectedPlaylistId.value)
+    )
   })
   const canEditUsbPlaylist = computed(
     () =>
@@ -52,16 +66,6 @@ export function usePioneerPaneSource(state: ISongsAreaPaneRuntimeState) {
         selectedLibraryType.value === 'engineLibrary')
   )
   const currentPlaybackListKey = computed(() => state.songListUUID)
-  const selectedSourceCacheKey = computed(() =>
-    selectedExternalKind.value && selectedSourceKey.value
-      ? `external-library::${selectedExternalKind.value}::${selectedSourceKey.value}`
-      : buildRekordboxSourceCacheKey({
-          sourceKind: selectedSourceKind.value,
-          sourceKey: selectedSourceKey.value,
-          rootPath: selectedSourceRootPath.value,
-          libraryType: selectedLibraryType.value
-        })
-  )
   return {
     browser,
     selectedSourceKey,

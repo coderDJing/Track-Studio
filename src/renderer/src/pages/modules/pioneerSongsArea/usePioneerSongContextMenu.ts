@@ -41,6 +41,7 @@ type UsePioneerSongContextMenuParams = {
   showFileMissingHint: (missingTracks: ISongInfo[]) => Promise<void>
   openCopyTargetDialog: (libraryName: PioneerTransferTarget, tracks?: ISongInfo[]) => void
   removeTracksFromDesktopPlaylist: (selectedTracks: ISongInfo[], enabled: boolean) => Promise<void>
+  readOnlyHistory?: ComputedRef<boolean>
 }
 
 const buildPioneerSongMenuGroups = (
@@ -105,11 +106,13 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
     const selectedTracksForSetDuration = params.resolveSelectedTracks(song)
 
     const result = await rightClickMenu({
-      menuArr: buildPioneerSongMenuGroups(
-        params.canRemoveTracksFromDesktopPlaylist.value,
-        params.canEditUsbPlaylist.value,
-        selectedTracksForSetDuration.length > 1
-      ),
+      menuArr: params.readOnlyHistory?.value
+        ? [[{ menuName: 'tracks.showInFileExplorer' }], createMusicSearchMenuItems()]
+        : buildPioneerSongMenuGroups(
+            params.canRemoveTracksFromDesktopPlaylist.value,
+            params.canEditUsbPlaylist.value,
+            selectedTracksForSetDuration.length > 1
+          ),
       clickEvent: event
     })
     if (result === 'cancel') return

@@ -110,6 +110,16 @@ To bring tracks from a gig back into your local collection, see [how to import t
 - **Traktor playback data**: Read native beat grids, Cues, Loops, and existing Stripe waveform previews. Missing Stripe previews are not generated automatically for the track list. Loading a track into two-deck or audio-edit mode generates its detailed waveform in Track Studio while preserving an available native beat grid.
 - **Library refresh**: Check source files for changes, reuse snapshots when unchanged, and reread changed libraries to update the list in place.
 
+## Performance history
+
+Performance history is the tracks actually played that night, in play order. It is not a prepared SET or playlist.
+
+- **Where to open it**: Open a local Rekordbox library, Serato, Traktor, or a CDJ Device Library / OneLibrary USB drive. A Performance History folder sits at the top of the playlist tree. Expand it and choose a session to see that night’s tracks in play order.
+- **Sources**: Rekordbox `djmdHistory`, legacy Serato `History/Sessions/*.session` files, Serato 4+ `history_session` / `history_entry` tables in `master.sqlite`, Traktor history NML files in the library `History` folder, and CDJ sessions stored on Device Library and OneLibrary USB drives.
+- **Read-only snapshots**: Import copies the title, artist, and play order from the history record into Track Studio. Importing the same session again does not add a duplicate, and later tag edits in the music library do not rewrite what that session displays. Tracks that are not in the Track Studio library still show the title and artist from the history record.
+- **Sessions without a date**: CDJ USB sessions often have no date and can still be opened. A date is shown only when the source records one. Track Studio does not invent a clock time.
+- **Nothing is written back**: Viewing and importing do not modify audio files, and do not write history, cues, beat grids, or playlists back to Rekordbox, Serato, Traktor, or the USB drive. This view does not save a session as a playlist and does not import cues changed on the CDJs.
+
 ## NetEase Cloud Music Library
 
 - **QR sign-in**: Scan a QR code with the NetEase Cloud Music app to sign in; the session stays on this machine and you can sign out or scan again at any time. The sign-in dialog links to the official site so newcomers can see what the service is.

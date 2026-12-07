@@ -27,6 +27,7 @@ type RekordboxDesktopHelperCommand =
   | 'probe-write'
   | 'load-tree'
   | 'load-playlist-tracks'
+  | 'load-history'
   | 'create-empty-playlist'
   | 'move-playlist'
   | 'rename-playlist'
@@ -614,7 +615,8 @@ export async function runRekordboxDesktopHelper<TResult, TPayload extends Record
     'probe',
     'probe-write',
     'load-tree',
-    'load-playlist-tracks'
+    'load-playlist-tracks',
+    'load-history'
   ]
   const request = readCommands.includes(command) ? payload : { ...payload, allowRunning: true }
   return await helperSession.run(command, request, options)
