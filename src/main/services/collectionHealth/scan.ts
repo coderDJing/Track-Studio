@@ -42,11 +42,17 @@ import {
   loadIgnoreKeys,
   loadIgnoreRows,
   loadProbes,
+  loadIntegrity,
+  clearIntegrityForRoots,
+  isIntegrityFresh,
   pruneIgnores,
   removeIgnore,
-  writeProbe
+  writeProbe,
+  writeIntegrity
 } from './store'
 import { probeAudioOffMainThread, cancelCollectionHealthProbes } from './probeWorker'
+import { checkLocalFileIntegrity } from './corruptCheck'
+import { buildCorruptCheckResult, type IntegrityState } from './corruptResult'
 import { sortFingerprintPair } from './fingerprint'
 
 export type ProbeState = {
@@ -64,10 +70,13 @@ type Session = {
   tracks: LibraryTrack[]
   trackByRefKey: Map<string, LibraryTrack>
   probeByRuntimeKey: Map<string, ProbeState>
+  integrityByRuntimeKey: Map<string, IntegrityState>
   ignoredKeys: Set<string>
   mutedPairs: Set<string>
   pendingRuntimeKeys: string[]
   pendingCursor: number
+  integrityPendingRuntimeKeys: string[]
+  integrityCursor: number
   listRootKeys: string[]
   running: boolean
   closed: boolean
@@ -82,6 +91,8 @@ type Session = {
   } | null
   noCoverResult: CollectionHealthCheckResult | null
   noCoverDirty: boolean
+  corruptResult: CollectionHealthCheckResult | null
+  corruptDirty: boolean
 }
 
 let session: Session | null = null
@@ -102,10 +113,26 @@ export const getCollectionHealthSnapshot = (): CollectionHealthSnapshot | null =
 const pendingCount = (current: Session): number =>
   current.tracks.length - current.probeByRuntimeKey.size
 
+const integrityPendingCount = (current: Session): number =>
+  current.tracks.length - current.integrityByRuntimeKey.size
+
 const probeStatus = (current: Session): CollectionHealthCheckStatus => {
-  if (!current.running && pendingCount(current) <= 0) return 'ready'
+  if (pendingCount(current) <= 0) return 'ready'
   return 'working'
 }
+
+const integrityStatus = (current: Session): CollectionHealthCheckStatus => {
+  if (integrityPendingCount(current) <= 0) return 'ready'
+  return 'working'
+}
+
+const buildCorruptResult = (current: Session): CollectionHealthCheckResult =>
+  buildCorruptCheckResult({
+    tracks: current.tracks,
+    integrityByRuntimeKey: current.integrityByRuntimeKey,
+    ignoredKeys: current.ignoredKeys,
+    status: integrityStatus(current)
+  })
 
 const buildNoCoverResult = (current: Session): CollectionHealthCheckResult => {
   const hits: LibraryTrack[] = []
@@ -185,6 +212,10 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
     current.noCoverResult = buildNoCoverResult(current)
     current.noCoverDirty = false
   }
+  if (current.corruptDirty || !current.corruptResult) {
+    current.corruptResult = buildCorruptResult(current)
+    current.corruptDirty = false
+  }
   const status = probeStatus(current)
   const duplicates = current.duplicateScan?.result ?? buildEmptyCheck(status)
   const fast = current.fastChecks as NonNullable<Session['fastChecks']>
@@ -197,6 +228,7 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
     scannedAtMs: Date.now(),
     checks: {
       lowBitrate: fast.lowBitrate,
+      corrupt: current.corruptResult,
       noCover: current.noCoverResult,
       albumTags: fast.albumTags,
       genreTags: fast.genreTags,
@@ -263,63 +295,131 @@ const nextPendingTrack = (current: Session): LibraryTrack | null => {
   return null
 }
 
+const nextIntegrityTrack = (current: Session): LibraryTrack | null => {
+  while (current.integrityCursor < current.integrityPendingRuntimeKeys.length) {
+    const runtimeKey = current.integrityPendingRuntimeKeys[current.integrityCursor]
+    current.integrityCursor += 1
+    if (!current.trackByRefKey.has(runtimeKey)) continue
+    if (current.integrityByRuntimeKey.has(runtimeKey)) continue
+    const track = current.trackByRefKey.get(runtimeKey)
+    if (track) return track
+  }
+  return null
+}
+
+const runIntegrityForTrack = async (current: Session, track: LibraryTrack) => {
+  const runtimeKey = trackRuntimeKey(track)
+  let state: IntegrityState
+  let cacheable = false
+  try {
+    const result = await checkLocalFileIntegrity(track.absFilePath, track.size)
+    cacheable = result.cacheable
+    state = result.ok ? { ok: true } : { ok: false, reason: result.reason }
+  } catch (error) {
+    if (current.closed) return
+    // 工具异常不当作曲目损坏，避免整库黄灯；也不落缓存，下次再检。
+    state = { ok: true }
+    cacheable = false
+    log.error('[collection-health] integrity check failed', {
+      filePath: track.absFilePath,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+  if (current.closed) return
+  if (
+    current.trackByRefKey.get(runtimeKey) !== track ||
+    current.integrityByRuntimeKey.has(runtimeKey)
+  )
+    return
+  current.integrityByRuntimeKey.set(runtimeKey, state)
+  current.corruptDirty = true
+  if (cacheable) {
+    try {
+      writeIntegrity({
+        listRoot: track.listRoot,
+        filePath: track.filePath,
+        size: track.size,
+        mtimeMs: track.mtimeMs,
+        ok: state.ok,
+        reason: state.ok ? null : state.reason || null
+      })
+    } catch (error) {
+      log.error('[collection-health] integrity write failed', error)
+    }
+  }
+  scheduleEmit(current)
+}
+
+const runProbeForTrack = async (current: Session, track: LibraryTrack) => {
+  const runtimeKey = trackRuntimeKey(track)
+  let state: ProbeState
+  try {
+    const probed = await probeAudioOffMainThread(track.absFilePath)
+    state = {
+      hasCover: probed.hasCover,
+      fingerprint: probed.fingerprint,
+      failed: probed.fingerprint ? undefined : true
+    }
+  } catch (error) {
+    if (current.closed) return
+    state = { hasCover: null, fingerprint: null, failed: true }
+    log.error('[collection-health] probe failed', {
+      filePath: track.absFilePath,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+  if (current.closed) return
+  if (current.trackByRefKey.get(runtimeKey) !== track || current.probeByRuntimeKey.has(runtimeKey))
+    return
+  current.probeByRuntimeKey.set(runtimeKey, state)
+  current.noCoverDirty = true
+  current.corruptDirty = true
+  try {
+    if (!state.failed) {
+      writeProbe({
+        listRoot: track.listRoot,
+        filePath: track.filePath,
+        size: track.size,
+        mtimeMs: track.mtimeMs,
+        hasCover: state.hasCover,
+        fingerprint: state.fingerprint
+      })
+    }
+  } catch (error) {
+    log.error('[collection-health] probe write failed', error)
+  }
+  scheduleEmit(current)
+}
+
 const runScanBatch = async (current: Session) => {
   if (current.closed || current.running) return
   current.running = true
   current.noCoverDirty = true
+  current.corruptDirty = true
   scheduleEmit(current, true)
   try {
+    // 先消化指纹探测队列，热缓存时判重可尽快 ready；再跑未缓存的损坏完整解码。
     while (!current.closed) {
       const track = nextPendingTrack(current)
-      if (!track) break
-      const runtimeKey = trackRuntimeKey(track)
-      let state: ProbeState
-      try {
-        const probed = await probeAudioOffMainThread(track.absFilePath)
-        state = {
-          hasCover: probed.hasCover,
-          fingerprint: probed.fingerprint,
-          failed: probed.fingerprint ? undefined : true
-        }
-      } catch (error) {
-        if (current.closed) return
-        state = { hasCover: null, fingerprint: null, failed: true }
-        log.error('[collection-health] probe failed', {
-          filePath: track.absFilePath,
-          error: error instanceof Error ? error.message : String(error)
-        })
-      }
-      if (current.closed) return
-      if (
-        current.trackByRefKey.get(runtimeKey) !== track ||
-        current.probeByRuntimeKey.has(runtimeKey)
-      )
+      if (track) {
+        await runProbeForTrack(current, track)
         continue
-      current.probeByRuntimeKey.set(runtimeKey, state)
-      current.noCoverDirty = true
-      try {
-        if (!state.failed) {
-          writeProbe({
-            listRoot: track.listRoot,
-            filePath: track.filePath,
-            size: track.size,
-            mtimeMs: track.mtimeMs,
-            hasCover: state.hasCover,
-            fingerprint: state.fingerprint
-          })
-        }
-      } catch (error) {
-        log.error('[collection-health] probe write failed', error)
       }
-      scheduleEmit(current)
+      const integrityTrack = nextIntegrityTrack(current)
+      if (integrityTrack) {
+        await runIntegrityForTrack(current, integrityTrack)
+        continue
+      }
+      break
     }
   } finally {
     current.running = false
   }
   if (current.closed) return
   recomputeDuplicates(current)
+  current.corruptDirty = true
   scheduleEmit(current, true)
-  if (pendingCount(current) <= 0) finalizeScan(current)
+  if (pendingCount(current) <= 0 && integrityPendingCount(current) <= 0) finalizeScan(current)
 }
 
 let finalizedRequestId = 0
@@ -329,7 +429,13 @@ const finalizeScan = (current: Session) => {
   try {
     const aliveKeys = new Set<string>()
     for (const track of current.tracks) {
-      for (const check of ['lowBitrate', 'noCover', 'albumTags', 'duplicates'] as const) {
+      for (const check of [
+        'lowBitrate',
+        'corrupt',
+        'noCover',
+        'albumTags',
+        'duplicates'
+      ] as const) {
         aliveKeys.add(ignoreKey(track.listRoot, track.filePath, check))
       }
     }
@@ -354,6 +460,7 @@ export async function startCollectionHealthScan(params: {
   libraryName: CoreLibraryName
   lowBitrateThresholdKbps?: number
   clientToken?: string
+  forceCorruptRecheck?: boolean
 }): Promise<CollectionHealthSnapshot | null> {
   stopCollectionHealthScan()
   const requestId = ++requestSequence
@@ -370,10 +477,13 @@ export async function startCollectionHealthScan(params: {
     tracks: [],
     trackByRefKey: new Map(),
     probeByRuntimeKey: new Map(),
+    integrityByRuntimeKey: new Map(),
     ignoredKeys: new Set(),
     mutedPairs: new Set(),
     pendingRuntimeKeys: [],
     pendingCursor: 0,
+    integrityPendingRuntimeKeys: [],
+    integrityCursor: 0,
     listRootKeys: [],
     running: false,
     closed: false,
@@ -383,7 +493,9 @@ export async function startCollectionHealthScan(params: {
     duplicateGroupFingerprints: new Map(),
     fastChecks: null,
     noCoverResult: null,
-    noCoverDirty: true
+    noCoverDirty: true,
+    corruptResult: null,
+    corruptDirty: true
   }
   session = created
   const tracks = await enumerateLibraryTracks(params.libraryName, () => created.closed)
@@ -418,13 +530,40 @@ export async function startCollectionHealthScan(params: {
   } catch (error) {
     log.error('[collection-health] load probes failed', error)
   }
+  if (params.forceCorruptRecheck) {
+    try {
+      clearIntegrityForRoots(created.listRootKeys)
+    } catch (error) {
+      log.error('[collection-health] clear integrity cache failed', error)
+    }
+  } else {
+    try {
+      const rows = loadIntegrity(created.listRootKeys)
+      for (const row of rows) {
+        const abs = resolveAbsoluteFilePath(row.listRoot, row.filePath)
+        if (!abs) continue
+        const track = created.trackByRefKey.get(trackRefKey(row.listRoot, abs))
+        if (!track) continue
+        if (!isIntegrityFresh(row, track.size, track.mtimeMs)) continue
+        created.integrityByRuntimeKey.set(
+          trackRuntimeKey(track),
+          row.ok ? { ok: true } : { ok: false, reason: row.reason || undefined }
+        )
+      }
+    } catch (error) {
+      log.error('[collection-health] load integrity failed', error)
+    }
+  }
   created.pendingRuntimeKeys = tracks
     .map(trackRuntimeKey)
     .filter((runtimeKey) => !created.probeByRuntimeKey.has(runtimeKey))
+  created.integrityPendingRuntimeKeys = tracks
+    .map(trackRuntimeKey)
+    .filter((runtimeKey) => !created.integrityByRuntimeKey.has(runtimeKey))
   recomputeFastChecks(created)
   recomputeDuplicates(created)
   scheduleEmit(created, true)
-  if (created.pendingRuntimeKeys.length > 0) {
+  if (created.pendingRuntimeKeys.length > 0 || created.integrityPendingRuntimeKeys.length > 0) {
     requestBackgroundTaskExecution({
       category: 'collection-health',
       trigger: 'collection-health-start',
@@ -476,6 +615,7 @@ export function setCollectionHealthIgnore(params: {
   else current.ignoredKeys.delete(key)
   recomputeFastChecks(current)
   current.noCoverDirty = true
+  current.corruptDirty = true
   if (params.check === 'duplicates') recomputeDuplicates(current)
   scheduleEmit(current, true)
   return latestSnapshot
@@ -515,6 +655,7 @@ const removeTrackFromSession = (current: Session, runtimeKey: string) => {
   const track = current.trackByRefKey.get(runtimeKey)
   current.trackByRefKey.delete(runtimeKey)
   current.probeByRuntimeKey.delete(runtimeKey)
+  current.integrityByRuntimeKey.delete(runtimeKey)
   if (!track) return
   current.tracks = current.tracks.filter((item) => item !== track)
 }
@@ -623,6 +764,7 @@ export async function removeDuplicateTracks(
     if (session !== current || current.closed) return { snapshot: baseline, failed }
     recomputeFastChecks(current)
     current.noCoverDirty = true
+    current.corruptDirty = true
     recomputeDuplicates(current)
     scheduleEmit(current, true)
     return { snapshot: latestSnapshot ?? baseline, failed }
@@ -640,6 +782,7 @@ export async function removeCollectionHealthTracks(params: {
   const failed = await moveTracksToRecycleBin(current, params.tracks)
   recomputeFastChecks(current)
   current.noCoverDirty = true
+  current.corruptDirty = true
   recomputeDuplicates(current)
   scheduleEmit(current, true)
   if (!latestSnapshot) return null
@@ -654,6 +797,7 @@ export function notifyCollectionHealthTracksChanged(
   if (!current || current.requestId !== requestId) return null
   recomputeFastChecks(current)
   current.noCoverDirty = true
+  current.corruptDirty = true
   recomputeDuplicates(current)
   scheduleEmit(current, true)
   return latestSnapshot
@@ -696,6 +840,7 @@ export function markCollectionHealthCovers(
     }
   }
   current.noCoverDirty = true
+  current.corruptDirty = true
   scheduleEmit(current, true)
   return latestSnapshot
 }

@@ -63,6 +63,7 @@ const snapshot = (
   scannedAtMs: 10,
   checks: {
     lowBitrate: check,
+    corrupt: check,
     noCover: check,
     albumTags: check,
     genreTags: check,
@@ -259,4 +260,21 @@ it('submits the displayed album review once and separates disk errors from cache
     })
   )
   expect(model.actionBusy.value).toBe(false)
+})
+
+it('shows the corrupt check for libraries with local files', () => {
+  const invoke = vi.fn(async () => null)
+  const { model: curated } = setup(invoke)
+  expect(curated.enabledChecks.value).toEqual([
+    'lowBitrate',
+    'corrupt',
+    'noCover',
+    'albumTags',
+    'genreTags',
+    'duplicates'
+  ])
+  const filter = useCollectionHealthDialog({ libraryName: 'FilterLibrary' })
+  expect(filter.enabledChecks.value).toEqual(['lowBitrate', 'corrupt', 'genreTags', 'duplicates'])
+  const setLibrary = useCollectionHealthDialog({ libraryName: 'SetLibrary' })
+  expect(setLibrary.enabledChecks.value).toEqual(['lowBitrate', 'corrupt', 'duplicates'])
 })

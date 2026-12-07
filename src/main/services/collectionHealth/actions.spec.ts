@@ -77,6 +77,7 @@ it('normalizes the selected whitespace variant and reports changed and unsynchro
     scannedAtMs: 0,
     checks: {
       lowBitrate: empty,
+      corrupt: empty,
       noCover: empty,
       duplicates: empty,
       genreTags: empty,

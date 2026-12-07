@@ -49,7 +49,8 @@
       "lowBitrate": "Low bitrate",
       "noCover": "Missing cover",
       "albumTags": "Album name variants",
-      "duplicates": "Duplicate audio"
+      "duplicates": "Duplicate audio",
+      "corrupt": "Damaged or undecodable"
     },
     "lowBitrate": {
       "threshold": "Bitrate threshold",
@@ -208,7 +209,8 @@
       "lowBitrate": "Low-bitrate tracks ({count})",
       "noCover": "Tracks missing artwork ({count})",
       "albumTags": "Album name variants ({count})",
-      "duplicates": "Duplicate groups ({count})"
+      "duplicates": "Duplicate groups ({count})",
+      "corrupt": "Damaged or undecodable ({count})"
     },
     "track": "Track",
     "duration": "Duration",
@@ -218,6 +220,20 @@
     "batchRecycle": "Move {count} copies to the recycle bin",
     "blocked": "Review required",
     "covered": "All cues accounted for",
-    "coverReview": "Review candidate artwork"
+    "coverReview": "Review candidate artwork",
+    "corrupt": {
+      "hint": "Lists files that cannot be opened, have a bad header, or fail to decode fully; nothing is repaired automatically. Unchanged files reuse the last result.",
+      "empty": "No damaged or undecodable tracks",
+      "reason": "Reason",
+      "reasons": {
+        "unreadable": "Cannot open",
+        "empty": "Zero-length file",
+        "badHeader": "Bad header",
+        "decodeFailed": "Decode failed",
+        "truncated": "Truncated audio",
+        "checksumFailed": "Checksum failed"
+      },
+      "recheck": "Recheck damaged files"
+    }
   }
 }

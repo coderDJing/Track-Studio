@@ -982,6 +982,28 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       created_at_ms INTEGER NOT NULL,
       PRIMARY KEY (fingerprint_a, fingerprint_b)
     );
+    -- 损坏/无法解码：按 size+mtime 复用完整解码结果，文件没变就不再整曲 ffmpeg。
+    CREATE TABLE IF NOT EXISTS collection_health_integrity (
+      list_root TEXT NOT NULL,
+      file_path TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      mtime_ms INTEGER NOT NULL,
+      is_ok INTEGER NOT NULL,
+      reason TEXT,
+      updated_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (list_root, file_path)
+    );
+    CREATE INDEX IF NOT EXISTS idx_collection_health_integrity_root
+      ON collection_health_integrity(list_root);
+    CREATE TRIGGER IF NOT EXISTS collection_health_integrity_song_deleted AFTER DELETE ON song_cache
+    BEGIN
+      DELETE FROM collection_health_integrity WHERE list_root = OLD.list_root AND file_path = OLD.file_path;
+    END;
+    CREATE TRIGGER IF NOT EXISTS collection_health_integrity_song_moved AFTER UPDATE OF list_root, file_path ON song_cache
+    WHEN NEW.list_root <> OLD.list_root OR NEW.file_path <> OLD.file_path
+    BEGIN
+      DELETE FROM collection_health_integrity WHERE list_root = OLD.list_root AND file_path = OLD.file_path;
+    END;
   `)
   // 先在引用变更的同一事务内登记。断电或文件占用时，下次冷启动仍能找到托管残留。
   for (const table of ['set_items', 'mixtape_items']) {

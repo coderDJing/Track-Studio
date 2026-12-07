@@ -45,6 +45,7 @@ const {
   probePercent,
   probing,
   startScan,
+  recheckCorrupt,
   toggleIgnore,
   ignoreTracks,
   locateTrack,
@@ -66,6 +67,7 @@ const {
 
 const checkLabels: Record<CollectionHealthCheck, string> = {
   lowBitrate: t('collectionHealth.checks.lowBitrate'),
+  corrupt: t('collectionHealth.checks.corrupt'),
   noCover: t('collectionHealth.checks.noCover'),
   genreTags: t('collectionHealth.checks.genreTags'),
   albumTags: t('collectionHealth.checks.albumTags'),
@@ -101,13 +103,19 @@ const headerSubtitle = computed(() => {
 
 const scanStatusText = computed(() => {
   if (loading.value) return t('collectionHealth.loading')
-  const status = snapshot.value?.checks.duplicates.status
-  if (status === 'waiting-idle') return t('collectionHealth.waitingIdle')
-  if (status === 'working') return t('collectionHealth.scanning')
+  const duplicateStatus = snapshot.value?.checks.duplicates.status
+  const corruptStatus = snapshot.value?.checks.corrupt.status
+  if (duplicateStatus === 'waiting-idle' || corruptStatus === 'waiting-idle') {
+    return t('collectionHealth.waitingIdle')
+  }
+  if (duplicateStatus === 'working' || corruptStatus === 'working') {
+    return t('collectionHealth.scanning')
+  }
   return ''
 })
 
 const lowBitrateRows = computed(() => activeResult.value?.trackHits ?? [])
+const corruptRows = computed(() => activeResult.value?.trackHits ?? [])
 const noCoverRows = computed(() => activeResult.value?.trackHits ?? [])
 const albumGroups = computed<CollectionHealthAlbumGroup[]>(
   () => activeResult.value?.albumGroups ?? []
@@ -125,6 +133,7 @@ const noCoverAutoFillLabel = computed(() =>
 
 const onLowBitrateIgnore = (hit: CollectionHealthTrackHit) =>
   void toggleIgnore('lowBitrate', hit, true)
+const onCorruptIgnore = (hit: CollectionHealthTrackHit) => void toggleIgnore('corrupt', hit, true)
 const onNoCoverIgnore = (hit: CollectionHealthTrackHit) => void toggleIgnore('noCover', hit, true)
 const onDuplicateIgnore = (hit: CollectionHealthDuplicateTrack) =>
   void toggleIgnore('duplicates', toTrackHit(hit), true)
@@ -298,6 +307,17 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               />
               <span class="toolbar-hint">{{ t('collectionHealth.lowBitrate.hint') }}</span>
             </div>
+            <div v-else-if="activeCheck === 'corrupt'" class="panel-toolbar">
+              <button
+                type="button"
+                class="toolbar-button"
+                :disabled="loading || actionBusy || probing"
+                @click="recheckCorrupt"
+              >
+                {{ t('collectionHealth.corrupt.recheck') }}
+              </button>
+              <span class="toolbar-hint">{{ t('collectionHealth.corrupt.hint') }}</span>
+            </div>
             <div v-else-if="activeCheck === 'noCover' && !coverPreview" class="panel-toolbar">
               <button
                 type="button"
@@ -350,6 +370,19 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               @remove="onRemoveTrack"
               @ignore="onLowBitrateIgnore"
               @restore="onRestore('lowBitrate', $event)"
+            />
+            <CollectionHealthTrackList
+              v-else-if="activeCheck === 'corrupt'"
+              check="corrupt"
+              :rows="corruptRows"
+              :ignored="ignoredTracks"
+              :busy="actionBusy"
+              show-reason
+              @locate="onLocate"
+              @edit="editTrack"
+              @remove="onRemoveTrack"
+              @ignore="onCorruptIgnore"
+              @restore="onRestore('corrupt', $event)"
             />
             <CollectionHealthCoverPreview
               v-else-if="activeCheck === 'noCover' && coverPreview"
@@ -441,7 +474,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
             type="button"
             class="button"
             :disabled="loading || actionBusy"
-            @click="startScan"
+            @click="() => startScan()"
           >
             {{ t('collectionHealth.refresh') }}
           </button>

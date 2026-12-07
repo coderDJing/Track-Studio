@@ -51,7 +51,12 @@ const isValidRef = (value: unknown): value is CollectionHealthTrackRef => {
 }
 
 const isValidCheck = (value: unknown): value is CollectionHealthCheck =>
-  value === 'lowBitrate' || value === 'noCover' || value === 'albumTags' || value === 'duplicates'
+  value === 'lowBitrate' ||
+  value === 'corrupt' ||
+  value === 'noCover' ||
+  value === 'albumTags' ||
+  value === 'genreTags' ||
+  value === 'duplicates'
 
 const sendSnapshot = () => {
   const targetWindow = mainWindow.instance
@@ -119,7 +124,8 @@ export function registerCollectionHealthHandlers() {
       lowBitrateThresholdKbps:
         typeof payload.lowBitrateThresholdKbps === 'number'
           ? payload.lowBitrateThresholdKbps
-          : undefined
+          : undefined,
+      forceCorruptRecheck: payload.forceCorruptRecheck === true
     })
   })
 

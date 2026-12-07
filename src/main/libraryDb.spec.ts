@@ -142,7 +142,11 @@ describe('library database initialization', () => {
     })
     expect(loadProbes(['library/demo'])).toHaveLength(1)
     expect(loadIgnoreRows(['library/demo'])).toHaveLength(1)
-    for (const table of ['collection_health_probes', 'collection_health_ignored']) {
+    for (const table of [
+      'collection_health_probes',
+      'collection_health_integrity',
+      'collection_health_ignored'
+    ]) {
       const plan = db
         .prepare<{ detail: string }>(
           `EXPLAIN QUERY PLAN SELECT * FROM ${table}

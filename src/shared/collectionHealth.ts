@@ -2,11 +2,15 @@ import type { CueSet } from './duplicateCueMerge'
 import type { ISongInfo } from '../types/globals'
 import type { TrackMetadataRevision } from './trackMetadataEdit'
 
+export type CollectionHealthCorruptReason =
+  'unreadable' | 'empty' | 'badHeader' | 'decodeFailed' | 'truncated' | 'checksumFailed'
+
 export type CollectionHealthCheck =
-  'lowBitrate' | 'noCover' | 'albumTags' | 'genreTags' | 'duplicates'
+  'lowBitrate' | 'corrupt' | 'noCover' | 'albumTags' | 'genreTags' | 'duplicates'
 
 export const COLLECTION_HEALTH_CHECKS: CollectionHealthCheck[] = [
   'lowBitrate',
+  'corrupt',
   'noCover',
   'albumTags',
   'genreTags',
@@ -25,6 +29,8 @@ export type CollectionHealthTrackHit = {
   album?: string
   duration?: string
   bitrate?: number
+  /** 损坏/无法解码原因；仅 corrupt 检查会带。 */
+  corruptReason?: CollectionHealthCorruptReason
   songListName: string
   /** 库根之下的完整层级（含歌单名），用于区分文件夹中的同名歌单。 */
   songListPath: string
@@ -121,6 +127,8 @@ export type CollectionHealthStartRequest = {
   libraryName: string
   clientToken?: string
   lowBitrateThresholdKbps?: number
+  /** 清掉损坏检测缓存并整曲重解码。 */
+  forceCorruptRecheck?: boolean
 }
 
 export type CollectionHealthIgnoreRequest = {

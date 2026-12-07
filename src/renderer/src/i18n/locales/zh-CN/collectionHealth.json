@@ -49,7 +49,8 @@
       "lowBitrate": "低码率",
       "noCover": "无封面",
       "albumTags": "专辑名写法不一致",
-      "duplicates": "重复音频"
+      "duplicates": "重复音频",
+      "corrupt": "损坏或无法解码"
     },
     "lowBitrate": {
       "threshold": "码率阈值",
@@ -208,7 +209,8 @@
       "lowBitrate": "低码率曲目（{count} 首）",
       "noCover": "缺少封面的曲目（{count} 首）",
       "albumTags": "专辑名写法不一致（{count} 组）",
-      "duplicates": "重复音频（{count} 组）"
+      "duplicates": "重复音频（{count} 组）",
+      "corrupt": "损坏或无法解码（{count} 首）"
     },
     "track": "曲目",
     "duration": "时长",
@@ -218,6 +220,20 @@
     "batchRecycle": "本次将 {count} 个副本移入回收站",
     "blocked": "需要人工核对",
     "covered": "Cue 已完整保留",
-    "coverReview": "核对候选封面"
+    "coverReview": "核对候选封面",
+    "corrupt": {
+      "hint": "只列出打不开、头损坏或解不完整的文件，不会自动修复。文件没变时会复用上次结果。",
+      "empty": "没有损坏或无法解码的曲目",
+      "reason": "原因",
+      "reasons": {
+        "unreadable": "无法读取",
+        "empty": "文件长度为 0",
+        "badHeader": "文件头损坏",
+        "decodeFailed": "解码失败",
+        "truncated": "音频被截断",
+        "checksumFailed": "校验失败"
+      },
+      "recheck": "重新检查损坏"
+    }
   }
 }

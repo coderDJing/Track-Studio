@@ -115,33 +115,34 @@ async function pruneMissingMetadata(db: SqliteDatabase, library: string, recycle
     string,
     Array<{ list_root: string; file_path: string; name: string }>
   >()
-  for (const row of db
-    .prepare<{ list_root: string; file_path: string }>(
-      'SELECT list_root, file_path FROM collection_health_probes'
-    )
-    .iterate()) {
-    const file = resolveAbsoluteFilePath(row.list_root, row.file_path)
-    const rel = path.relative(library, file)
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
-    const dir = path.dirname(file)
-    const group = byDirectory.get(dir) || []
-    group.push({ ...row, name: path.basename(file) })
-    byDirectory.set(dir, group)
-  }
-  const remove = db.prepare(
-    'DELETE FROM collection_health_probes WHERE list_root=? AND file_path=?'
-  )
-  for (const [dir, rows] of byDirectory) {
-    const names = await fs.readdir(dir).catch((error) => {
-      if (isMissing(error)) return []
-      throw error
-    })
-    const alive = new Set(names.map((name) => name.normalize('NFC').toLowerCase()))
-    db.transaction(() => {
-      for (const row of rows)
-        if (!alive.has(row.name.normalize('NFC').toLowerCase()))
-          remove.run(row.list_root, row.file_path)
-    })()
+  for (const table of ['collection_health_probes', 'collection_health_integrity'] as const) {
+    byDirectory.clear()
+    for (const row of db
+      .prepare<{ list_root: string; file_path: string }>(
+        `SELECT list_root, file_path FROM ${table}`
+      )
+      .iterate()) {
+      const file = resolveAbsoluteFilePath(row.list_root, row.file_path)
+      const rel = path.relative(library, file)
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
+      const dir = path.dirname(file)
+      const group = byDirectory.get(dir) || []
+      group.push({ ...row, name: path.basename(file) })
+      byDirectory.set(dir, group)
+    }
+    const remove = db.prepare(`DELETE FROM ${table} WHERE list_root=? AND file_path=?`)
+    for (const [dir, rows] of byDirectory) {
+      const names = await fs.readdir(dir).catch((error) => {
+        if (isMissing(error)) return []
+        throw error
+      })
+      const alive = new Set(names.map((name) => name.normalize('NFC').toLowerCase()))
+      db.transaction(() => {
+        for (const row of rows)
+          if (!alive.has(row.name.normalize('NFC').toLowerCase()))
+            remove.run(row.list_root, row.file_path)
+      })()
+    }
   }
   const detach = db.prepare(
     'UPDATE track_version_files SET relative_path=NULL WHERE id=? AND relative_path=?'

@@ -12,6 +12,7 @@ const props = defineProps<{
   rows: CollectionHealthTrackHit[]
   ignored: CollectionHealthTrackHit[]
   showBitrate?: boolean
+  showReason?: boolean
   showAutoFill?: boolean
   busy: boolean
 }>()
@@ -33,13 +34,19 @@ const rowKey = (hit: CollectionHealthTrackHit) => `${hit.listRoot}\u0000${hit.fi
 
 const emptyText = computed(() => {
   if (props.check === 'lowBitrate') return t('collectionHealth.lowBitrate.empty')
+  if (props.check === 'corrupt') return t('collectionHealth.corrupt.empty')
   if (props.check === 'noCover') return t('collectionHealth.noCover.empty')
   return t('collectionHealth.empty')
 })
+
+const reasonText = (hit: CollectionHealthTrackHit) => {
+  if (!hit.corruptReason) return ''
+  return t(`collectionHealth.corrupt.reasons.${hit.corruptReason}`)
+}
 </script>
 
 <template>
-  <div class="track-panel" :class="{ 'with-bitrate': showBitrate }">
+  <div class="track-panel" :class="{ 'with-bitrate': showBitrate, 'with-reason': showReason }">
     <div v-if="!rows.length && !ignored.length" class="empty-state">
       {{ emptyText }}
     </div>
@@ -57,6 +64,7 @@ const emptyText = computed(() => {
           <span>{{ t('collectionHealth.track') }}</span>
           <span>{{ t('collectionHealth.playlistLabel') }}</span>
           <span v-if="showBitrate">{{ t('collectionHealth.audio') }}</span>
+          <span v-if="showReason">{{ t('collectionHealth.corrupt.reason') }}</span>
           <span>{{ t('collectionHealth.duration') }}</span>
           <span>{{ t('collectionHealth.actions') }}</span>
         </div>
@@ -102,6 +110,9 @@ const emptyText = computed(() => {
             <span v-if="showBitrate && hit.bitrate" class="bitrate-chip">
               {{ t('collectionHealth.lowBitrate.bitrateValue', { kbps: hit.bitrate }) }}
             </span>
+          </div>
+          <div v-if="showReason" class="track-meta">
+            <span v-if="hit.corruptReason" class="reason-chip">{{ reasonText(hit) }}</span>
           </div>
           <span class="duration">{{ hit.duration || '—' }}</span>
           <HealthTrackActions
@@ -177,8 +188,16 @@ const emptyText = computed(() => {
 .track-panel {
   --track-columns: minmax(96px, 2fr) minmax(64px, 1fr) max-content max-content;
 }
-.track-panel.with-bitrate {
+.track-panel.with-bitrate,
+.track-panel.with-reason {
   --track-columns: minmax(96px, 2fr) minmax(64px, 1fr) max-content max-content max-content;
+}
+.reason-chip {
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 9px;
+  color: var(--danger-text);
+  background-color: color-mix(in srgb, var(--danger-text) 10%, transparent);
 }
 .track-columns,
 .track-row {

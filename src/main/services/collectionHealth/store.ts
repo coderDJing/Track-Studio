@@ -2,7 +2,10 @@ import { getLibraryDb, type SqliteDatabase } from '../../libraryDb'
 import { normalizedSongCachePathSql } from '../../libraryCacheDb/songCachePathSql'
 import { mainFilePathKey } from '../../filePathComparison'
 import { resolveAbsoluteFilePath } from '../../libraryCacheDb/pathResolvers'
-import type { CollectionHealthCheck } from '../../../shared/collectionHealth'
+import type {
+  CollectionHealthCheck,
+  CollectionHealthCorruptReason
+} from '../../../shared/collectionHealth'
 import { sortFingerprintPair } from './fingerprint'
 
 export type CollectionHealthProbe = {
@@ -221,4 +224,123 @@ export function addDuplicateMutes(pairs: Array<[string, string]>, nowMs = Date.n
     }
   })
   run(pairs)
+}
+
+export type CollectionHealthIntegrity = {
+  listRoot: string
+  filePath: string
+  size: number
+  mtimeMs: number
+  ok: boolean
+  reason: CollectionHealthCorruptReason | null
+}
+
+type IntegrityRow = {
+  list_root: string
+  file_path: string
+  size: number
+  mtime_ms: number
+  is_ok: number
+  reason: string | null
+}
+
+const INTEGRITY_REASONS = new Set<CollectionHealthCorruptReason>([
+  'unreadable',
+  'empty',
+  'badHeader',
+  'decodeFailed',
+  'truncated',
+  'checksumFailed'
+])
+
+export function isIntegrityFresh(
+  row: CollectionHealthIntegrity,
+  size: number,
+  mtimeMs: number
+): boolean {
+  return row.size === size && Math.abs(row.mtimeMs - mtimeMs) <= 1
+}
+
+const toIntegrity = (row: IntegrityRow): CollectionHealthIntegrity | null => {
+  const ok = Number(row.is_ok) === 1
+  const raw = row.reason ? String(row.reason) : ''
+  const reason =
+    !ok && INTEGRITY_REASONS.has(raw as CollectionHealthCorruptReason)
+      ? (raw as CollectionHealthCorruptReason)
+      : null
+  if (!ok && !reason) return null
+  return {
+    listRoot: row.list_root,
+    filePath: row.file_path,
+    size: Number(row.size),
+    mtimeMs: Number(row.mtime_ms),
+    ok,
+    reason
+  }
+}
+
+/** 按歌单根批量读损坏检测缓存。 */
+export function loadIntegrity(listRootKeys: string[]): CollectionHealthIntegrity[] {
+  const roots = [...new Set(listRootKeys.map((value) => mainFilePathKey(value)).filter(Boolean))]
+  if (roots.length === 0) return []
+  const stmt = db().prepare<IntegrityRow>(
+    `SELECT list_root, file_path, size, mtime_ms, is_ok, reason
+       FROM collection_health_integrity
+      WHERE ${rootMatches}`
+  )
+  const result: CollectionHealthIntegrity[] = []
+  for (const root of roots) {
+    for (const row of stmt.all(root)) {
+      const parsed = toIntegrity(row)
+      if (parsed) result.push(parsed)
+    }
+  }
+  return result
+}
+
+export function writeIntegrity(row: CollectionHealthIntegrity): void {
+  if (!row.ok && !row.reason) return
+  db()
+    .prepare(
+      `INSERT INTO collection_health_integrity
+         (list_root, file_path, size, mtime_ms, is_ok, reason, updated_at_ms)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+         SELECT 1 FROM song_cache WHERE list_root=? AND file_path=? AND size=? AND ABS(mtime_ms - ?) <= 1
+       )
+       ON CONFLICT(list_root, file_path) DO UPDATE SET
+         size = excluded.size,
+         mtime_ms = excluded.mtime_ms,
+         is_ok = excluded.is_ok,
+         reason = excluded.reason,
+         updated_at_ms = excluded.updated_at_ms`
+    )
+    .run(
+      row.listRoot,
+      row.filePath,
+      row.size,
+      row.mtimeMs,
+      row.ok ? 1 : 0,
+      row.ok ? null : row.reason,
+      Date.now(),
+      row.listRoot,
+      row.filePath,
+      row.size,
+      row.mtimeMs
+    )
+}
+
+/** 强制重检：清掉当前扫描范围内的损坏缓存。 */
+export function clearIntegrityForRoots(listRootKeys: string[]): number {
+  const roots = [...new Set(listRootKeys.map((value) => mainFilePathKey(value)).filter(Boolean))]
+  if (roots.length === 0) return 0
+  const del = db().prepare(
+    `DELETE FROM collection_health_integrity
+      WHERE ${rootMatches}`
+  )
+  let removed = 0
+  for (const root of roots) {
+    const info = del.run(root)
+    removed += Number(info.changes) || 0
+  }
+  return removed
 }

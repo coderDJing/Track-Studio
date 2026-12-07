@@ -35,7 +35,11 @@ export const ensureCollectionHealthPathIndexes = (
   caseInsensitive = process.platform === 'win32'
 ) => {
   const root = normalizedSongCachePathSql('list_root', caseInsensitive)
-  for (const table of ['collection_health_probes', 'collection_health_ignored']) {
+  for (const table of [
+    'collection_health_probes',
+    'collection_health_integrity',
+    'collection_health_ignored'
+  ]) {
     ensurePathIndexes(db, table, [{ name: `idx_${table}_root_normalized`, expressions: [root] }])
   }
 }

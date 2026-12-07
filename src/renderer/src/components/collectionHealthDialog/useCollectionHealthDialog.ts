@@ -36,6 +36,7 @@ export const LOW_BITRATE_OPTIONS = [128, 160, 192, 256, 320]
 
 export const COLLECTION_HEALTH_CHECK_ORDER: CollectionHealthCheck[] = [
   'lowBitrate',
+  'corrupt',
   'noCover',
   'albumTags',
   'genreTags',
@@ -90,8 +91,9 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const enabledChecks = computed<CollectionHealthCheck[]>(() => {
     if (props.libraryName === 'CuratedLibrary') return [...COLLECTION_HEALTH_CHECK_ORDER]
-    if (props.libraryName === 'FilterLibrary') return ['lowBitrate', 'genreTags', 'duplicates']
-    return ['lowBitrate', 'duplicates']
+    if (props.libraryName === 'FilterLibrary')
+      return ['lowBitrate', 'corrupt', 'genreTags', 'duplicates']
+    return ['lowBitrate', 'corrupt', 'duplicates']
   })
 
   const activeCheck = ref<CollectionHealthCheck>('lowBitrate')
@@ -109,14 +111,25 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const checkResult = (check: CollectionHealthCheck) => snapshot.value?.checks[check] ?? null
 
-  const probeTotal = computed(() => snapshot.value?.checks.duplicates.total ?? 0)
-  const probeDone = computed(() => snapshot.value?.checks.duplicates.done ?? 0)
+  const probeTotal = computed(
+    () =>
+      (snapshot.value?.checks.duplicates.total ?? 0) + (snapshot.value?.checks.corrupt.total ?? 0)
+  )
+  const probeDone = computed(
+    () => (snapshot.value?.checks.duplicates.done ?? 0) + (snapshot.value?.checks.corrupt.done ?? 0)
+  )
   const probePercent = computed(() =>
     probeTotal.value > 0 ? Math.round((probeDone.value / probeTotal.value) * 100) : 0
   )
   const probing = computed(() => {
-    const status = snapshot.value?.checks.duplicates.status
-    return status === 'working' || status === 'waiting-idle'
+    const duplicateStatus = snapshot.value?.checks.duplicates.status
+    const corruptStatus = snapshot.value?.checks.corrupt.status
+    return (
+      duplicateStatus === 'working' ||
+      duplicateStatus === 'waiting-idle' ||
+      corruptStatus === 'working' ||
+      corruptStatus === 'waiting-idle'
+    )
   })
 
   const thresholdOptions = LOW_BITRATE_OPTIONS.map((value) => ({
@@ -142,7 +155,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     loading.value = false
   }
 
-  const startScan = async () => {
+  const startScan = async (options?: { forceCorruptRecheck?: boolean }) => {
     if (disposed || actionBusy.value) return
     const token = uuidV4()
     scanToken.value = token
@@ -157,7 +170,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       const result = (await window.electron.ipcRenderer.invoke('collection-health:start', {
         libraryName: props.libraryName,
         clientToken: token,
-        lowBitrateThresholdKbps: threshold.value
+        lowBitrateThresholdKbps: threshold.value,
+        forceCorruptRecheck: options?.forceCorruptRecheck === true
       })) as CollectionHealthSnapshot | null
       if (disposed || token !== scanToken.value) return
       if (result?.clientToken === token) setSnapshot(result)
@@ -756,6 +770,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     probePercent,
     probing,
     startScan,
+    recheckCorrupt: () => startScan({ forceCorruptRecheck: true }),
     toggleIgnore,
     ignoreTracks,
     locateTrack,

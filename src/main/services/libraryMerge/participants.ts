@@ -146,6 +146,7 @@ export const LIBRARY_MERGE_TABLE_PARTICIPANTS: readonly LibraryMergeTablePartici
   // 合并时沿文件身份重映射，源库文件未进入目标库则行自然丢弃。
   { table: 'collection_health_ignored', strategy: 'analysis-remap' },
   { table: 'collection_health_probes', strategy: 'analysis-remap' },
+  { table: 'collection_health_integrity', strategy: 'analysis-remap' },
   {
     table: 'collection_health_duplicate_mutes',
     strategy: 'union',
