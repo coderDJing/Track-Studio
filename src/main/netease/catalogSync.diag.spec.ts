@@ -1,0 +1,235 @@
+// Run: pnpm exec vitest run src/main/netease/catalogSync.diag.spec.ts
+import Database from 'better-sqlite3'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NeteaseApiError } from './errors'
+
+const log = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn()
+}))
+
+const client = vi.hoisted(() => ({
+  hasCookie: vi.fn(() => true),
+  fetchAccount: vi.fn(),
+  listPlaylists: vi.fn(),
+  listAlbums: vi.fn(),
+  playlistTrackIds: vi.fn(),
+  albumTrackIds: vi.fn(),
+  songDetails: vi.fn()
+}))
+
+const dbHolder = vi.hoisted(() => ({
+  current: null as { close: () => void } | null
+}))
+
+vi.mock('../log', () => ({ log }))
+vi.mock('./client', () => ({ neteaseClient: client }))
+vi.mock('./paths', () => ({ ensureNeteaseDirs: vi.fn(async () => undefined) }))
+vi.mock('./library', () => ({
+  getListRoot: () => 'root',
+  requireDb: () => {
+    if (!dbHolder.current) throw new Error('测试库未准备好')
+    return dbHolder.current
+  }
+}))
+vi.mock('./session', () => ({ getLoggedInUserId: () => '123' }))
+
+import { syncCatalog } from './catalogSync'
+import { applyNeteaseSchema } from './schema'
+
+const ALBUM_TITLE = 'Deep Tech Selections, Vol. 14 — Various Artists'
+
+const account = {
+  userId: '123',
+  nickname: 'fixture',
+  avatarUrl: '',
+  vipType: 0
+}
+
+const liked = {
+  playlistId: '1',
+  kind: 'liked' as const,
+  title: '我喜欢的音乐',
+  coverUrl: '',
+  trackCount: 1
+}
+
+const hidden = {
+  playlistId: '22',
+  kind: 'created' as const,
+  title: '私密歌单',
+  coverUrl: '',
+  trackCount: 5
+}
+
+const album = {
+  playlistId: '382082218',
+  kind: 'album' as const,
+  title: ALBUM_TITLE,
+  coverUrl: '',
+  trackCount: 20
+}
+
+const infoLines = (): string[] => log.info.mock.calls.map((call) => String(call[0]))
+const warnLines = (): string[] => log.warn.mock.calls.map((call) => String(call[0]))
+
+const lineMatching = (lines: string[], needle: string): string => {
+  const line = lines.find((text) => text.includes(needle))
+  expect(line, `缺少包含「${needle}」的日志`).toBeTruthy()
+  return line || ''
+}
+
+describe('网易云同步诊断日志', () => {
+  let db: InstanceType<typeof Database> | null = null
+
+  beforeEach(() => {
+    log.info.mockReset()
+    log.warn.mockReset()
+    client.fetchAccount.mockReset()
+    client.listPlaylists.mockReset()
+    client.listAlbums.mockReset()
+    client.playlistTrackIds.mockReset()
+    client.albumTrackIds.mockReset()
+    client.songDetails.mockReset()
+    client.fetchAccount.mockResolvedValue(account)
+    client.songDetails.mockResolvedValue(new Map())
+    db?.close()
+    db = new Database(':memory:')
+    applyNeteaseSchema(db)
+    dbHolder.current = db
+  })
+
+  afterEach(() => {
+    db?.close()
+    dbHolder.current = null
+  })
+
+  it('跳过不可读歌单时，逐条日志和两次汇总都带上 title/id/kind', async () => {
+    client.listPlaylists.mockResolvedValue([liked, hidden])
+    client.listAlbums.mockResolvedValue([album])
+    client.playlistTrackIds.mockImplementation(async (id: string) => {
+      if (id === '1') return ['7']
+      if (id === '22') throw new NeteaseApiError('歌单不存在', 200, 404)
+      throw new Error(`意外的歌单 ${id}`)
+    })
+    client.albumTrackIds.mockRejectedValue(new NeteaseApiError('无权限', 200, 401))
+
+    const result = await syncCatalog()
+
+    expect(result.skipped).toEqual([
+      { playlistId: '22', title: '私密歌单' },
+      { playlistId: '382082218', title: ALBUM_TITLE }
+    ])
+    expect(result.playlistCount).toBe(3)
+    expect(result.trackCount).toBe(1)
+
+    const hiddenLine = lineMatching(warnLines(), 'id=22')
+    expect(hiddenLine).toContain('歌单不可读取')
+    expect(hiddenLine).toContain('title=「私密歌单」')
+    expect(hiddenLine).toContain('kind=created')
+    expect(hiddenLine).toContain('serverCount=5')
+    expect(hiddenLine).toContain('status=200')
+    expect(hiddenLine).toContain('code=404')
+    expect(hiddenLine).toContain('保留上次的曲目关系')
+
+    const albumLine = lineMatching(warnLines(), 'id=382082218')
+    expect(albumLine).toContain('歌单不可读取')
+    expect(albumLine).toContain(`title=「${ALBUM_TITLE}」`)
+    expect(albumLine).toContain('kind=album')
+    expect(albumLine).toContain('serverCount=20')
+    expect(albumLine).toContain('status=200')
+    expect(albumLine).toContain('code=401')
+
+    const skippedText = `id=22 kind=created title=「私密歌单」；id=382082218 kind=album title=「${ALBUM_TITLE}」`
+    const detail = lineMatching(infoLines(), '明细拉取完成')
+    expect(detail).toContain('成功=1')
+    expect(detail).toContain('跳过=2')
+    expect(detail).toContain('曲目=1')
+    expect(detail).toContain(`跳过项=${skippedText}`)
+
+    const done = lineMatching(infoLines(), '同步完成')
+    expect(done).toContain('userId=123')
+    expect(done).toContain('歌单=3')
+    expect(done).toContain('曲目=1')
+    expect(done).toContain('不可读=2')
+    expect(done).toContain(`跳过项=${skippedText}`)
+
+    if (!db) throw new Error('测试库未准备好')
+    const rows = db
+      .prepare(
+        `SELECT playlist_id, sync_state, track_count FROM netease_playlist ORDER BY sort_index`
+      )
+      .all() as Array<{ playlist_id: string; sync_state: string; track_count: number }>
+    expect(rows).toEqual([
+      { playlist_id: '1', sync_state: 'ok', track_count: 1 },
+      { playlist_id: '22', sync_state: 'unreadable', track_count: 0 },
+      { playlist_id: '382082218', sync_state: 'unreadable', track_count: 0 }
+    ])
+  })
+
+  it('没有跳过项时汇总写明跳过项=(无)，并保留原有计数', async () => {
+    client.listPlaylists.mockResolvedValue([liked])
+    client.listAlbums.mockResolvedValue([])
+    client.playlistTrackIds.mockResolvedValue(['7'])
+
+    const result = await syncCatalog()
+    expect(result.skipped).toEqual([])
+    expect(result.trackCount).toBe(1)
+
+    const detail = lineMatching(infoLines(), '明细拉取完成')
+    expect(detail).toContain('成功=1')
+    expect(detail).toContain('跳过=0')
+    expect(detail).toContain('曲目=1')
+    expect(detail).toContain('跳过项=(无)')
+
+    const done = lineMatching(infoLines(), '同步完成')
+    expect(done).toContain('歌单=1')
+    expect(done).toContain('曲目=1')
+    expect(done).toContain('不可读=0')
+    expect(done).toContain('跳过项=(无)')
+    expect(
+      warnLines().some((text) => text.includes('不可读取') || text.includes('整次同步中止'))
+    ).toBe(false)
+  })
+
+  it('明细拉取失败仍整次中止，并在同一行写下 title/id/kind/serverCount/status/code', async () => {
+    client.listPlaylists.mockResolvedValue([liked])
+    client.listAlbums.mockResolvedValue([album])
+    client.playlistTrackIds.mockResolvedValue(['7'])
+    client.albumTrackIds.mockRejectedValue(new NeteaseApiError('参数错误', 200, 400))
+
+    await expect(syncCatalog()).rejects.toThrow(
+      `同步中断：拉取歌单「${ALBUM_TITLE}」失败（参数错误）`
+    )
+
+    const line = lineMatching(warnLines(), '歌单明细拉取失败')
+    expect(line).toContain(`title=「${ALBUM_TITLE}」`)
+    expect(line).toContain('id=382082218')
+    expect(line).toContain('kind=album')
+    expect(line).toContain('serverCount=20')
+    expect(line).toContain('status=200')
+    expect(line).toContain('code=400')
+    expect(
+      infoLines().some((text) => text.includes('明细拉取完成') || text.includes('同步完成'))
+    ).toBe(false)
+  })
+
+  it('非接口错误中止时 status/code 记为 -，标题和 id 仍在', async () => {
+    client.listPlaylists.mockResolvedValue([liked])
+    client.listAlbums.mockResolvedValue([])
+    client.playlistTrackIds.mockRejectedValue(new Error('socket hang up'))
+
+    await expect(syncCatalog()).rejects.toThrow(
+      '同步中断：拉取歌单「我喜欢的音乐」失败（socket hang up）'
+    )
+
+    const line = lineMatching(warnLines(), '歌单明细拉取失败')
+    expect(line).toContain('title=「我喜欢的音乐」')
+    expect(line).toContain('id=1')
+    expect(line).toContain('kind=liked')
+    expect(line).toContain('serverCount=1')
+    expect(line).toContain('status=-')
+    expect(line).toContain('code=-')
+  })
+})

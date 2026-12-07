@@ -1,7 +1,7 @@
 import { createCipheriv, randomBytes } from 'node:crypto'
 import { log } from '../log'
 import { fetchWithSystemProxy } from '../fetchWithSystemProxy'
-import { NeteaseApiError } from './errors'
+import { formatNeteaseDiagError, NeteaseApiError } from './errors'
 
 /**
  * 网易云 weapi 客户端（主进程）。
@@ -236,8 +236,9 @@ export class NeteaseClient {
         await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)))
       }
     }
+    const diag = formatNeteaseDiagError(lastError)
     log.warn(
-      `[netease-diag] weapi 重试耗尽 path=${path} message=${lastError instanceof Error ? lastError.message : String(lastError)}`
+      `[netease-diag] weapi 重试耗尽 path=${path} status=${diag.status} code=${diag.code} message=${diag.message}`
     )
     throw lastError instanceof Error ? lastError : new Error(String(lastError))
   }
@@ -313,7 +314,10 @@ export class NeteaseClient {
     return out
   }
 
-  /** 收藏的专辑。接口形态不稳，读不到就返回空数组，不影响歌单部分。 */
+  /**
+   * 收藏的专辑。接口失败时记下 status/code/message 后返回空数组，不影响歌单部分。
+   * 不能在这里改成抛错：歌单同步仍然要继续。
+   */
   async listAlbums(): Promise<NeteasePlaylist[]> {
     try {
       const result = await this.weapi('/album/sublist', {
@@ -339,7 +343,11 @@ export class NeteaseClient {
           }
         })
         .filter((item) => item.playlistId && item.playlistId !== '0')
-    } catch {
+    } catch (error) {
+      const diag = formatNeteaseDiagError(error)
+      log.warn(
+        `[netease-diag] 收藏专辑列表失败 path=/album/sublist status=${diag.status} code=${diag.code} message=${diag.message}，按空列表继续`
+      )
       return []
     }
   }

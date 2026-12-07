@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/main/netease/errors.spec.ts
 import { describe, expect, it } from 'vitest'
-import { NeteaseApiError, isFatalCode } from './errors'
+import { formatNeteaseDiagError, NeteaseApiError, isFatalCode } from './errors'
 
 /**
  * 同步能否保住旧数据，取决于这几个开关有没有分对：
@@ -46,5 +46,23 @@ describe('NeteaseApiError', () => {
     expect(error.loginExpired).toBe(false)
     expect(error.unavailable).toBe(false)
     expect(error.definitive).toBe(false)
+  })
+
+  it('诊断字段带上 NeteaseApiError 的 status/code，其它错误记为 -', () => {
+    expect(formatNeteaseDiagError(new NeteaseApiError('参数错误', 200, 400))).toEqual({
+      status: '200',
+      code: '400',
+      message: '参数错误'
+    })
+    expect(formatNeteaseDiagError(new NeteaseApiError('空状态', 0, 0))).toEqual({
+      status: '0',
+      code: '0',
+      message: '空状态'
+    })
+    expect(formatNeteaseDiagError(new Error('第一行\n第二行'))).toEqual({
+      status: '-',
+      code: '-',
+      message: '第一行 第二行'
+    })
   })
 })

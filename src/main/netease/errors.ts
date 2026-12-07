@@ -39,5 +39,30 @@ export class NeteaseApiError extends Error {
   }
 }
 
+const diagMessage = (error: unknown): string => {
+  const raw = error instanceof Error ? error.message : String(error)
+  // 业务文案里的换行会把一条诊断拆成多行，裁剪后就对不齐 status/code
+  return raw.replace(/[\r\n]+/g, ' ').trim()
+}
+
+/**
+ * 诊断日志用的 status / code / message。
+ * 只有 NeteaseApiError 才有 HTTP status 和业务 code；其它错误这两项记为 -，避免行里缺字段。
+ */
+export function formatNeteaseDiagError(error: unknown): {
+  status: string
+  code: string
+  message: string
+} {
+  if (error instanceof NeteaseApiError) {
+    return {
+      status: String(error.status),
+      code: String(error.code),
+      message: diagMessage(error)
+    }
+  }
+  return { status: '-', code: '-', message: diagMessage(error) }
+}
+
 /** -460 操作频繁、-462 需要验证、521 需要绑定手机：这几类重试只会更糟 */
 export const isFatalCode = (code: number): boolean => code === -460 || code === -462 || code === 521

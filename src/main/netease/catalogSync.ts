@@ -1,7 +1,7 @@
 import { log } from '../log'
 import type { SqliteDatabase } from '../libraryDb'
 import { neteaseClient, type NeteasePlaylist } from './client'
-import { NeteaseApiError } from './errors'
+import { formatNeteaseDiagError, NeteaseApiError } from './errors'
 import { ensureNeteaseDirs } from './paths'
 import { getListRoot, requireDb } from './library'
 import { getLoggedInUserId } from './session'
@@ -48,6 +48,7 @@ export type CatalogSyncOptions = {
  *
  * `[netease-diag]` 是为排查用户侧"歌单全部为空 / 自建歌单不可读"保留的低频诊断，
  * 每次同步只输出汇总和异常项；问题收敛后按前缀统一删除。
+ * 汇总行带上被跳过项的 id/kind：10MB 日志裁剪会丢掉更早的逐条 warn。
  */
 export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<CatalogSyncResult> {
   const startedAt = Date.now()
@@ -200,23 +201,25 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
       if (error instanceof NeteaseApiError && (error.unavailable || error.noPermission)) {
         // 一张读不了的歌单不能拖垮整次同步：否则后面的歌单一条曲目都写不进去
         log.warn(
-          `[netease] 歌单「${item.title}」不可读取（id=${item.playlistId} kind=${item.kind} serverCount=${item.trackCount} status=${error.status} code=${error.code}），保留上次的曲目关系`,
+          `[netease] 歌单不可读取 title=「${item.title}」 id=${item.playlistId} kind=${item.kind} serverCount=${item.trackCount} status=${error.status} code=${error.code}，保留上次的曲目关系`,
           error
         )
         unreadableIds.add(item.playlistId)
         skipped.push({ playlistId: item.playlistId, title: item.title })
         continue
       }
+      const diag = formatNeteaseDiagError(error)
       log.warn(
-        `[netease-diag] 歌单明细拉取失败，整次同步中止（id=${item.playlistId} kind=${item.kind} serverCount=${item.trackCount} status=${error instanceof NeteaseApiError ? error.status : '-'} code=${error instanceof NeteaseApiError ? error.code : '-'}）`,
+        `[netease-diag] 歌单明细拉取失败，整次同步中止（title=「${item.title}」 id=${item.playlistId} kind=${item.kind} serverCount=${item.trackCount} status=${diag.status} code=${diag.code}）`,
         error
       )
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`同步中断：拉取歌单「${item.title}」失败（${message}）`, { cause: error })
     }
   }
+  const skippedSummary = formatSkippedSummary(skipped, all)
   log.info(
-    `[netease-diag] 明细拉取完成 成功=${itemsByPlaylist.size} 跳过=${skipped.length} 曲目=${trackCount} 与服务器计数不一致=${countMismatches}`
+    `[netease-diag] 明细拉取完成 成功=${itemsByPlaylist.size} 跳过=${skipped.length} 曲目=${trackCount} 与服务器计数不一致=${countMismatches} 跳过项=${skippedSummary}`
   )
 
   /** 落库时真正采用的曲目数（跳过拉取的歌单按库里的旧值算），树和库必须同源 */
@@ -281,7 +284,7 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
   await upsertSongDetails(db, listRoot, Array.from(pendingSongIds))
 
   log.info(
-    `[netease-diag] 同步完成 userId=${userId} 歌单=${all.length} 曲目=${trackCount} 不可读=${skipped.length} 耗时=${Date.now() - startedAt}ms`
+    `[netease-diag] 同步完成 userId=${userId} 歌单=${all.length} 曲目=${trackCount} 不可读=${skipped.length} 耗时=${Date.now() - startedAt}ms 跳过项=${skippedSummary}`
   )
   return {
     account,
@@ -322,6 +325,21 @@ export async function upsertSongDetails(
       )
     }
   })()
+}
+
+/** 同步汇总里列出被跳过的歌单，日志轮转后仍能按 id / kind 检索。 */
+function formatSkippedSummary(
+  skipped: Array<{ playlistId: string; title: string }>,
+  playlists: NeteasePlaylist[]
+): string {
+  if (skipped.length === 0) return '(无)'
+  const kindById = new Map(playlists.map((row) => [row.playlistId, row.kind]))
+  return skipped
+    .map((item) => {
+      const kind = kindById.get(item.playlistId) ?? '-'
+      return `id=${item.playlistId} kind=${kind} title=「${item.title}」`
+    })
+    .join('；')
 }
 
 function buildGroups(
