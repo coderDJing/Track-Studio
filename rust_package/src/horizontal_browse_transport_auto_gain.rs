@@ -1,4 +1,10 @@
 use super::*;
+use std::collections::VecDeque;
+use std::fs;
+use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
+
+use crate::file_path_comparison::file_path_key;
 
 pub(super) const AUTO_GAIN_STATUS_OFF: &str = "off";
 pub(super) const AUTO_GAIN_STATUS_ACTIVE: &str = "active";
@@ -17,6 +23,64 @@ const AUTO_GAIN_SMOOTHING_SEC: f64 = 0.12;
 pub(super) struct LoudnessAnalysis {
   pub(super) integrated_db: f64,
   pub(super) peak_db: f64,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LoudnessCacheWrite {
+  pub(super) file_path: String,
+  pub(super) size: u64,
+  pub(super) mtime_ms: f64,
+  pub(super) integrated_lufs: f64,
+  pub(super) peak_db: f64,
+}
+
+fn loudness_cache_writes() -> &'static Mutex<VecDeque<LoudnessCacheWrite>> {
+  static WRITES: Mutex<VecDeque<LoudnessCacheWrite>> = Mutex::new(VecDeque::new());
+  &WRITES
+}
+
+fn file_identity(file_path: &str) -> Option<(u64, f64)> {
+  let meta = fs::metadata(file_path).ok()?;
+  if !meta.is_file() {
+    return None;
+  }
+  let size = meta.len();
+  let mtime_ms = meta
+    .modified()
+    .ok()?
+    .duration_since(UNIX_EPOCH)
+    .ok()?
+    .as_secs_f64()
+    * 1000.0;
+  Some((size, mtime_ms))
+}
+
+pub(super) fn queue_loudness_cache_write(file_path: &str, analysis: LoudnessAnalysis) {
+  let Some((size, mtime_ms)) = file_identity(file_path) else {
+    return;
+  };
+  let mut writes = loudness_cache_writes()
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  let key = file_path_key(file_path);
+  writes.retain(|item| file_path_key(&item.file_path) != key);
+  writes.push_back(LoudnessCacheWrite {
+    file_path: file_path.to_string(),
+    size,
+    mtime_ms,
+    integrated_lufs: analysis.integrated_db,
+    peak_db: analysis.peak_db,
+  });
+  while writes.len() > 256 {
+    writes.pop_front();
+  }
+}
+
+pub(super) fn drain_loudness_cache_writes() -> Vec<LoudnessCacheWrite> {
+  let mut writes = loudness_cache_writes()
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  writes.drain(..).collect()
 }
 
 #[derive(Clone, Copy)]
@@ -38,30 +102,14 @@ impl Default for DeckAutoGainState {
   }
 }
 
-pub(super) fn analyze_loudness(samples: &[f32], channels: u16) -> Option<LoudnessAnalysis> {
-  let channel_count = channels.max(1) as usize;
-  let frame_count = samples.len() / channel_count;
-  if frame_count == 0 {
-    return None;
-  }
-
-  let mut total_energy = 0.0_f64;
-  let mut peak = 0.0_f64;
-  for frame in 0..frame_count {
-    let base = frame * channel_count;
-    let mut frame_energy = 0.0_f64;
-    for channel in 0..channel_count {
-      let sample = samples.get(base + channel).copied().unwrap_or(0.0) as f64;
-      frame_energy += sample * sample;
-      peak = peak.max(sample.abs());
-    }
-    total_energy += frame_energy / channel_count as f64;
-  }
-
-  let mean_square = total_energy / frame_count as f64;
-  let integrated_db =
-    (10.0 * mean_square.max(AUTO_GAIN_EPSILON).log10()).max(AUTO_GAIN_LOUDNESS_FLOOR_DB);
-  let peak_db = 20.0 * peak.max(AUTO_GAIN_EPSILON).log10();
+pub(super) fn analyze_loudness(
+  samples: &[f32],
+  sample_rate: u32,
+  channels: u16,
+) -> Option<LoudnessAnalysis> {
+  let measured = crate::mixtape_loudness::measure_pcm_loudness(samples, sample_rate, channels)?;
+  let integrated_db = f64::from(measured.integrated_lufs).max(AUTO_GAIN_LOUDNESS_FLOOR_DB);
+  let peak_db = f64::from(measured.peak_db);
   if !integrated_db.is_finite() || !peak_db.is_finite() {
     return None;
   }

@@ -7,8 +7,6 @@ import {
   MIXTAPE_GAIN_KNOB_MIN_DB
 } from '@renderer/composables/mixtape/gainEnvelope'
 import type { MixtapeGainPoint, MixtapeTrack } from '@renderer/composables/mixtape/types'
-import { canPlayHtmlAudio, toPreviewUrl } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
-
 type LoudnessAnalysis = {
   durationSec: number
   integratedDb: number
@@ -40,9 +38,6 @@ type PickReferenceTrackIdResult = {
 
 const AUTO_GAIN_MIN_DB = MIXTAPE_GAIN_KNOB_MIN_DB
 const AUTO_GAIN_MAX_DB = MIXTAPE_GAIN_KNOB_MAX_DB
-const LOUDNESS_FLOOR_DB = -70
-const EPSILON = 1e-9
-
 const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
 const parseDurationToSeconds = (input: string) => {
@@ -66,109 +61,6 @@ const resolveTrackSetKey = (tracks: MixtapeTrack[]) =>
   )
     .sort((a, b) => a.localeCompare(b))
     .join('|')
-
-const normalizePcmData = (pcmData: unknown): Float32Array => {
-  if (!pcmData) return new Float32Array(0)
-  if (pcmData instanceof Float32Array) return pcmData
-  if (pcmData instanceof ArrayBuffer) return new Float32Array(pcmData)
-  if (ArrayBuffer.isView(pcmData)) {
-    const view = pcmData as ArrayBufferView
-    return new Float32Array(view.buffer, view.byteOffset, Math.floor(view.byteLength / 4))
-  }
-  return new Float32Array(0)
-}
-
-const createBufferFromIpcPayload = (
-  audioCtx: AudioContext,
-  payload: {
-    pcmData: unknown
-    sampleRate?: number
-    channels?: number
-    totalFrames?: number
-  }
-) => {
-  const pcm = normalizePcmData(payload?.pcmData)
-  const sampleRate = Number(payload?.sampleRate) || 44100
-  const channels = Math.max(1, Number(payload?.channels) || 1)
-  const totalFrames = Number(payload?.totalFrames) || 0
-  const frameCount =
-    totalFrames > 0
-      ? Math.min(totalFrames, Math.floor(pcm.length / channels))
-      : Math.floor(pcm.length / channels)
-  if (frameCount <= 0 || pcm.length === 0) return null
-  const buffer = audioCtx.createBuffer(channels, frameCount, sampleRate)
-  for (let ch = 0; ch < channels; ch += 1) {
-    const channelData = buffer.getChannelData(ch)
-    let readIndex = ch
-    for (let index = 0; index < frameCount; index += 1) {
-      channelData[index] = pcm[readIndex] || 0
-      readIndex += channels
-    }
-  }
-  return buffer
-}
-
-const decodeAudioBuffer = async (
-  audioCtx: AudioContext,
-  filePath: string
-): Promise<AudioBuffer | null> => {
-  if (!filePath) return null
-  if (canPlayHtmlAudio(filePath)) {
-    try {
-      const response = await fetch(toPreviewUrl(filePath))
-      if (!response.ok) throw new Error(`fetch failed: ${response.status}`)
-      const arrayBuffer = await response.arrayBuffer()
-      if (!arrayBuffer.byteLength) throw new Error('empty file buffer')
-      return await audioCtx.decodeAudioData(arrayBuffer)
-    } catch {
-      // 回退到 IPC 解码，覆盖浏览器不兼容/解码失败场景
-    }
-  }
-  if (!window?.electron?.ipcRenderer?.invoke) return null
-  try {
-    const payload = await window.electron.ipcRenderer.invoke(
-      'mixtape:decode-for-transport',
-      filePath
-    )
-    return createBufferFromIpcPayload(audioCtx, payload)
-  } catch {
-    return null
-  }
-}
-
-const analyzeBufferLoudness = (buffer: AudioBuffer): LoudnessAnalysis => {
-  const sampleRate = Math.max(1, Number(buffer.sampleRate) || 44100)
-  const frameCount = Math.max(0, Number(buffer.length) || 0)
-  const channelCount = Math.max(1, Number(buffer.numberOfChannels) || 1)
-  const channels = Array.from({ length: channelCount }, (_, index) => buffer.getChannelData(index))
-
-  let totalEnergy = 0
-  let peak = 0
-
-  for (let frame = 0; frame < frameCount; frame += 1) {
-    let sample = 0
-    for (let channel = 0; channel < channelCount; channel += 1) {
-      sample += channels[channel][frame] || 0
-    }
-    sample /= channelCount
-    const absSample = Math.abs(sample)
-    if (absSample > peak) peak = absSample
-    totalEnergy += sample * sample
-  }
-
-  const integratedMeanSquare = frameCount > 0 ? totalEnergy / frameCount : EPSILON
-  const integratedDb = Math.max(
-    LOUDNESS_FLOOR_DB,
-    10 * Math.log10(Math.max(EPSILON, integratedMeanSquare))
-  )
-  const peakDb = 20 * Math.log10(Math.max(EPSILON, peak))
-
-  return {
-    durationSec: frameCount / sampleRate,
-    integratedDb,
-    peakDb
-  }
-}
 
 const resolveTempoRatio = (track: MixtapeTrack) => {
   const targetBpm = Number(track.bpm)
@@ -231,34 +123,42 @@ const analyzeTrackLoudnessByPath = async (params: {
   }
 
   const titleByPath = buildTrackTitleByPath(tracks)
-  let audioCtx: AudioContext | null = null
+  if (!window?.electron?.ipcRenderer?.invoke) {
+    for (const filePath of uniquePaths) analysisMap.set(filePath, null)
+    return { analysisMap, uniquePaths }
+  }
+
   let doneCount = 0
-  try {
-    audioCtx = new AudioContext()
-    // 注册到全局列表，窗口关闭时可立即挂起所有 AudioContext
-    const contexts = (window.__FRKB_AUDIO_CONTEXTS__ ??= [])
-    contexts.push(audioCtx)
-    await runWithConcurrency(uniquePaths, 2, async (filePath) => {
-      const buffer = await decodeAudioBuffer(audioCtx!, filePath)
-      if (buffer) {
-        analysisMap.set(filePath, analyzeBufferLoudness(buffer))
+  await runWithConcurrency(uniquePaths, 2, async (filePath) => {
+    try {
+      const rows = await window.electron.ipcRenderer.invoke('mixtape:measure-loudness', {
+        filePaths: [filePath]
+      })
+      const row = Array.isArray(rows) ? rows[0] : null
+      const analysis = row?.analysis
+      if (
+        analysis &&
+        Number.isFinite(Number(analysis.integratedDb)) &&
+        Number.isFinite(Number(analysis.peakDb))
+      ) {
+        analysisMap.set(filePath, {
+          durationSec: Math.max(0, Number(analysis.durationSec) || 0),
+          integratedDb: Number(analysis.integratedDb),
+          peakDb: Number(analysis.peakDb)
+        })
       } else {
         analysisMap.set(filePath, null)
       }
-      doneCount += 1
-      params.onProgress?.({
-        done: doneCount,
-        total: uniquePaths.length,
-        currentTitle: titleByPath.get(filePath) || filePath
-      })
-    })
-  } finally {
-    if (audioCtx && audioCtx.state !== 'closed') {
-      try {
-        await audioCtx.close()
-      } catch {}
+    } catch {
+      analysisMap.set(filePath, null)
     }
-  }
+    doneCount += 1
+    params.onProgress?.({
+      done: doneCount,
+      total: uniquePaths.length,
+      currentTitle: titleByPath.get(filePath) || filePath
+    })
+  })
 
   return { analysisMap, uniquePaths }
 }

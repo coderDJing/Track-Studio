@@ -1029,6 +1029,20 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       DELETE FROM collection_health_album_identity WHERE list_root = OLD.list_root AND file_path = OLD.file_path;
     END;
   `)
+  // 自动增益响度缓存：按绝对路径 + size/mtime 复用 R128 结果，不写音频标签。
+  instance.exec(`
+    CREATE TABLE IF NOT EXISTS audio_loudness_cache (
+      file_path_key TEXT NOT NULL PRIMARY KEY,
+      file_path TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      mtime_ms INTEGER NOT NULL,
+      integrated_lufs REAL NOT NULL,
+      peak_db REAL NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_audio_loudness_cache_updated
+      ON audio_loudness_cache(updated_at_ms);
+  `)
   // 先在引用变更的同一事务内登记。断电或文件占用时，下次冷启动仍能找到托管残留。
   for (const table of ['set_items', 'mixtape_items']) {
     for (const [suffix, event] of [

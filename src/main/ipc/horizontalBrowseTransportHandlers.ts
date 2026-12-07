@@ -25,8 +25,58 @@ import {
   clearHorizontalBrowseLoadedPaths,
   rememberHorizontalBrowseLoadedPath
 } from '../curatedLibrarySync/busyPaths'
+import { lookupFreshLoudnessCache, writeLoudnessCache } from '../services/audioLoudnessCache'
 
 const SLOW_TRANSPORT_OPERATION_LOG_THRESHOLD_MS = 500
+
+const persistLoudnessCacheWrites = () => {
+  try {
+    const writes = horizontalBrowseTransportBridge.drainLoudnessCacheWrites()
+    for (const item of writes) {
+      if (
+        !item?.filePath ||
+        !Number.isFinite(item.size) ||
+        !Number.isFinite(item.mtimeMs) ||
+        !Number.isFinite(item.integratedLufs) ||
+        !Number.isFinite(item.peakDb)
+      ) {
+        continue
+      }
+      writeLoudnessCache({
+        filePath: item.filePath,
+        size: item.size,
+        mtimeMs: item.mtimeMs,
+        integratedLufs: item.integratedLufs,
+        peakDb: item.peakDb
+      })
+    }
+  } catch (error) {
+    log.warn('[horizontal-browse] loudness cache persist failed', {
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+}
+
+const applyCachedLoudnessForDeck = async (deck: HorizontalBrowseDeckKey, filePath: unknown) => {
+  const pathValue = typeof filePath === 'string' ? filePath.trim() : ''
+  if (!pathValue) return null
+  try {
+    const cached = await lookupFreshLoudnessCache(pathValue)
+    if (!cached) return null
+    return horizontalBrowseTransportBridge.applyLoudnessCache(
+      deck,
+      pathValue,
+      cached.integratedLufs,
+      cached.peakDb
+    )
+  } catch (error) {
+    log.warn('[horizontal-browse] loudness cache lookup failed', {
+      filePath: pathValue,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
+}
 
 const normalizeDiagnosticNumber = (value: unknown, fractionDigits = 3) => {
   const numeric = Number(value)
@@ -101,6 +151,7 @@ const logSlowTransportOperation = (
 }
 
 const flushTransportDecodeDiagnostics = () => {
+  persistLoudnessCacheWrites()
   const diagnostics = horizontalBrowseTransportBridge.drainDecodeDiagnostics()
   if (!isPackagedRcBuild()) return
   for (const diagnostic of diagnostics) {
@@ -153,8 +204,11 @@ export function registerHorizontalBrowseTransportHandlers() {
     ) => {
       const before = horizontalBrowseTransportBridge.snapshot()
       const startedAt = performance.now()
-      const snapshot = horizontalBrowseTransportBridge.setDeckState(deck, nowMs, payload)
+      let snapshot = horizontalBrowseTransportBridge.setDeckState(deck, nowMs, payload)
       rememberHorizontalBrowseLoadedPath(deck, payload.filePath)
+      const cachedSnapshot = await applyCachedLoudnessForDeck(deck, payload.filePath)
+      if (cachedSnapshot) snapshot = cachedSnapshot
+      persistLoudnessCacheWrites()
       const elapsedMs = performance.now() - startedAt
       logSlowTransportOperation('set-deck-state', elapsedMs, {
         deck,
@@ -177,9 +231,14 @@ export function registerHorizontalBrowseTransportHandlers() {
     async (_event, payload: HorizontalBrowseTransportStateInput) => {
       const before = horizontalBrowseTransportBridge.snapshot()
       const startedAt = performance.now()
-      const snapshot = horizontalBrowseTransportBridge.setState(payload)
+      let snapshot = horizontalBrowseTransportBridge.setState(payload)
       rememberHorizontalBrowseLoadedPath('top', payload.top?.filePath)
       rememberHorizontalBrowseLoadedPath('bottom', payload.bottom?.filePath)
+      const topCached = await applyCachedLoudnessForDeck('top', payload.top?.filePath)
+      if (topCached) snapshot = topCached
+      const bottomCached = await applyCachedLoudnessForDeck('bottom', payload.bottom?.filePath)
+      if (bottomCached) snapshot = bottomCached
+      persistLoudnessCacheWrites()
       const elapsedMs = performance.now() - startedAt
       logSlowTransportOperation('set-state', elapsedMs, {
         input: {

@@ -263,6 +263,14 @@ export declare function calculateFileHashesWithProgress(
  */
 export declare function decodeAudioFile(filePath: string): DecodeAudioResult
 export declare function measureMixtapeLoudness(filePath: string): Promise<number | null | undefined>
+
+export interface AudioLoudnessMeasurement {
+  integratedLufs: number
+  peakDb: number
+  durationSec: number
+}
+export declare function measureAudioLoudness(filePath: string): Promise<AudioLoudnessMeasurement | null | undefined>
+
 export declare function decodeAudioFileNativePcm(
   filePath: string,
   startSec: number | undefined | null,
@@ -440,6 +448,21 @@ export declare function horizontalBrowseTransportSetAutoGainEnabled(
   deck: string,
   enabled: boolean
 ): HorizontalBrowseTransportSnapshot
+
+export interface HorizontalBrowseLoudnessCacheWrite {
+  filePath: string
+  size: number
+  mtimeMs: number
+  integratedLufs: number
+  peakDb: number
+}
+export declare function horizontalBrowseTransportApplyLoudnessCache(
+  deck: string,
+  filePath: string,
+  integratedDb: number,
+  peakDb: number
+): HorizontalBrowseTransportSnapshot
+export declare function horizontalBrowseTransportDrainLoudnessCacheWrites(): Array<HorizontalBrowseLoudnessCacheWrite>
 export declare function horizontalBrowseTransportSetOutputState(
   crossfaderValue: number,
   masterGain: number,

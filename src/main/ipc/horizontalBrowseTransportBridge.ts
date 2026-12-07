@@ -10,6 +10,14 @@ import type {
 } from '@shared/horizontalBrowseTransport'
 import { log } from '../log'
 
+type HorizontalBrowseLoudnessCacheWrite = {
+  filePath: string
+  size: number
+  mtimeMs: number
+  integratedLufs: number
+  peakDb: number
+}
+
 type HorizontalBrowseTransportDecodeDiagnostic = {
   operation: string
   status: string
@@ -159,6 +167,13 @@ type RustHorizontalBrowseTransportBinding = {
     deck: HorizontalBrowseDeckKey,
     enabled: boolean
   ) => HorizontalBrowseTransportSnapshot
+  horizontalBrowseTransportApplyLoudnessCache?: (
+    deck: HorizontalBrowseDeckKey,
+    filePath: string,
+    integratedDb: number,
+    peakDb: number
+  ) => HorizontalBrowseTransportSnapshot
+  horizontalBrowseTransportDrainLoudnessCacheWrites?: () => HorizontalBrowseLoudnessCacheWrite[]
   horizontalBrowseTransportSetOutputState?: (
     crossfaderValue: number,
     masterGain: number,
@@ -314,6 +329,21 @@ export const horizontalBrowseTransportBridge = {
   },
   setAutoGainEnabled(deck: HorizontalBrowseDeckKey, enabled: boolean) {
     return requireFn('horizontalBrowseTransportSetAutoGainEnabled')(deck, enabled)
+  },
+  applyLoudnessCache(
+    deck: HorizontalBrowseDeckKey,
+    filePath: string,
+    integratedDb: number,
+    peakDb: number
+  ) {
+    const fn = resolveBinding().horizontalBrowseTransportApplyLoudnessCache
+    if (!fn) return null
+    return fn(deck, filePath, integratedDb, peakDb)
+  },
+  drainLoudnessCacheWrites() {
+    const fn = resolveBinding().horizontalBrowseTransportDrainLoudnessCacheWrites
+    if (!fn) return [] as HorizontalBrowseLoudnessCacheWrite[]
+    return fn()
   },
   setOutputState(crossfaderValue: number, masterGain: number, trackProgramPlay?: boolean) {
     return requireFn('horizontalBrowseTransportSetOutputState')(

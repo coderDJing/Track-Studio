@@ -9,6 +9,7 @@ import {
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import type { MixtapeStudioMaster } from '../../shared/mixtapeStudioMaster'
 import { measureStudioProjectLoudness } from '../services/mixtapeStudioLoudness'
+import { measureCachedAudioLoudness } from '../services/audioLoudnessCache'
 import { applyStudioSourceGridUpdates } from '../services/mixtapeStudioSourceGrid'
 import { setStudioTransitionEffects } from '../mixtapeStudioTransitionFxDb'
 
@@ -57,6 +58,36 @@ export function registerMixtapeProjectHandlers() {
         Array.isArray(request?.filePaths) ? request.filePaths : []
       )
   )
+  ipcMain.handle('mixtape:measure-loudness', async (_event, request: { filePaths?: string[] }) => {
+    const filePaths = [
+      ...new Set(
+        (Array.isArray(request?.filePaths) ? request.filePaths : []).filter(
+          (value): value is string => typeof value === 'string' && value.trim().length > 0
+        )
+      )
+    ]
+    return Promise.all(
+      filePaths.map(async (filePath) => {
+        try {
+          const measured = await measureCachedAudioLoudness(filePath)
+          if (!measured) return { filePath, analysis: null }
+          return {
+            filePath,
+            analysis: {
+              durationSec:
+                typeof measured.durationSec === 'number' && measured.durationSec > 0
+                  ? measured.durationSec
+                  : 0,
+              integratedDb: measured.integratedLufs,
+              peakDb: measured.peakDb
+            }
+          }
+        } catch {
+          return { filePath, analysis: null }
+        }
+      })
+    )
+  })
   ipcMain.handle(
     'mixtape:studio-sample-mutes',
     (_event, request: { playlistId?: string; change?: { lane: number; muted: boolean } }) => {

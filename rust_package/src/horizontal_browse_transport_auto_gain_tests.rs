@@ -33,12 +33,35 @@ fn linear_to_db(value: f32) -> f64 {
 }
 
 #[test]
-fn loudness_analysis_uses_channel_energy_without_phase_cancellation() {
-  let samples = [0.5_f32, -0.5, 0.5, -0.5];
-  let analysis = horizontal_browse_transport_auto_gain::analyze_loudness(&samples, 2).unwrap();
+fn loudness_analysis_reuses_shared_r128_measurement() {
+  let sr = 48000_u32;
+  let amplitude = 10f32.powf(-20.0 / 20.0);
+  let mono: Vec<f32> = (0..sr as usize * 5)
+    .map(|i| amplitude * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / sr as f32).sin())
+    .collect();
+  let stereo: Vec<f32> = mono.iter().flat_map(|value| [*value, *value]).collect();
+  let analysis =
+    horizontal_browse_transport_auto_gain::analyze_loudness(&stereo, sr, 2).unwrap();
+  let shared = crate::mixtape_loudness::measure_pcm_loudness(&stereo, sr, 2).unwrap();
+  assert!((analysis.integrated_db - f64::from(shared.integrated_lufs)).abs() < 1e-6);
+  assert!((analysis.peak_db - f64::from(shared.peak_db)).abs() < 1e-6);
+  assert!((analysis.integrated_db + 20.0).abs() < 0.25);
+}
 
-  assert!((analysis.integrated_db - -6.020599913279624).abs() < 0.0001);
-  assert!((analysis.peak_db - -6.020599913279624).abs() < 0.0001);
+#[test]
+fn auto_gain_still_follows_master_after_r128_values() {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  install_auto_gain_test_deck(&mut engine, DeckId::Top, "master.wav", -14.0, -3.0);
+  // peak -12 leaves enough headroom for a full +6 dB align to Master.
+  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "follower.wav", -20.0, -12.0);
+  engine.set_leader(Some(DeckId::Top));
+  engine.refresh_auto_gain();
+  let top = engine.deck(DeckId::Top);
+  let bottom = engine.deck(DeckId::Bottom);
+  assert_eq!(top.auto_gain.status, "master");
+  assert!((top.auto_gain.target_linear - 1.0).abs() < 0.00001);
+  assert_eq!(bottom.auto_gain.status, "active");
+  assert!((linear_to_db(bottom.auto_gain.target_linear) - 6.0).abs() < 0.0001);
 }
 
 #[test]

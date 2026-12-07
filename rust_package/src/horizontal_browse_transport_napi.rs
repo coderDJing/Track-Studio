@@ -579,3 +579,51 @@ pub fn process_r3_master_tempo_offline(
     &mode,
   )
 }
+
+
+#[napi(object)]
+pub struct HorizontalBrowseLoudnessCacheWrite {
+  pub file_path: String,
+  pub size: f64,
+  pub mtime_ms: f64,
+  pub integrated_lufs: f64,
+  pub peak_db: f64,
+}
+
+#[napi]
+pub fn horizontal_browse_transport_apply_loudness_cache(
+  deck: String,
+  file_path: String,
+  integrated_db: f64,
+  peak_db: f64,
+) -> napi::Result<HorizontalBrowseTransportSnapshot> {
+  let deck_id = parse_deck_id(&deck)?;
+  if !integrated_db.is_finite() || !peak_db.is_finite() {
+    return Err(napi::Error::from_reason("INVALID_LOUDNESS_CACHE"));
+  }
+  let mut engine = engine().lock();
+  engine.set_deck_loudness_result(
+    deck_id,
+    &file_path,
+    Some(super::horizontal_browse_transport_auto_gain::LoudnessAnalysis {
+      integrated_db,
+      peak_db,
+    }),
+  );
+  Ok(engine.snapshot(engine.last_now_ms))
+}
+
+#[napi]
+pub fn horizontal_browse_transport_drain_loudness_cache_writes(
+) -> Vec<HorizontalBrowseLoudnessCacheWrite> {
+  super::horizontal_browse_transport_auto_gain::drain_loudness_cache_writes()
+    .into_iter()
+    .map(|item| HorizontalBrowseLoudnessCacheWrite {
+      file_path: item.file_path,
+      size: item.size as f64,
+      mtime_ms: item.mtime_ms,
+      integrated_lufs: item.integrated_lufs,
+      peak_db: item.peak_db,
+    })
+    .collect()
+}

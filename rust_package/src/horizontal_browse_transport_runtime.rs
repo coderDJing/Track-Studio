@@ -263,7 +263,39 @@ fn finish_decode_request(
       };
       let loudness_started_at_ms = native_now_ms();
       let loudness_analysis = if request.is_full_decode {
-        super::horizontal_browse_transport_auto_gain::analyze_loudness(&samples, channels)
+        let existing = {
+          let engine_guard = engine().lock();
+          let deck_state = engine_guard.deck(request.deck);
+          let current = deck_state
+            .file_path
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("");
+          if crate::file_path_comparison::same_file_path(current, &request.file_path)
+            && !deck_state.loudness_failed
+          {
+            deck_state.loudness_analysis
+          } else {
+            None
+          }
+        };
+        match existing {
+          Some(analysis) => Some(analysis),
+          None => {
+            let analysis = super::horizontal_browse_transport_auto_gain::analyze_loudness(
+              &samples,
+              sample_rate,
+              channels,
+            );
+            if let Some(measured) = analysis {
+              super::horizontal_browse_transport_auto_gain::queue_loudness_cache_write(
+                &request.file_path,
+                measured,
+              );
+            }
+            analysis
+          }
+        }
       } else {
         None
       };
