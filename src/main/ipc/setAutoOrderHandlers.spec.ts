@@ -263,17 +263,29 @@ describe('SET auto-order IPC', () => {
     expect(order()).toEqual(['opening', 'peak', 'warm'])
   })
 
-  it('rejects a substituted order and keeps previews independent between windows', async () => {
+  it('accepts a dragged preview order and keeps previews independent between windows', async () => {
     const request = await createApplyRequest()
     const another = { sender: {} }
     expect(await ipc.handle.mock.calls[0][1](another, request)).toEqual({ status: 'conflict' })
+    const dragged = {
+      ...request,
+      order: { ...request.order, orderedIds: ['peak', 'warm', 'opening'] },
+      blocks: [{ id: 'pair', itemIds: ['peak', 'warm'] }]
+    }
+    expect(await run(dragged)).toEqual({
+      status: 'ordered',
+      undo: { previousIds: ['opening', 'peak', 'warm'], orderedIds: ['peak', 'warm', 'opening'] }
+    })
+    expect(order()).toEqual(['peak', 'warm', 'opening'])
+    const preview = await run({ playlistUuid: 'set', action: 'preview' })
+    if (preview.status !== 'preview') throw new Error('expected a preview')
+    expect(preview.blocks).toEqual([{ id: 'pair', itemIds: ['peak', 'warm'] }])
     expect(
       await run({
         ...request,
-        order: { ...request.order, orderedIds: ['peak', 'warm', 'opening'] }
+        order: { ...request.order, orderedIds: ['peak', 'warm', 'missing'] }
       })
     ).toEqual({ status: 'conflict' })
-    expect((await run(request)).status).toBe('ordered')
   })
 
   it('rejects a different order when the analysis changes after preview', async () => {

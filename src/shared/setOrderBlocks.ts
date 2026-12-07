@@ -91,6 +91,27 @@ export function setOrderBlockMenuAction(
   return 'lock'
 }
 
+/** 按眼前顺序判断：同块可解除；当前列表里连续两首以上可锁定。 */
+export function setOrderBlockActionForOrderedIds(
+  orderedItemIds: readonly string[],
+  selectedIds: readonly string[],
+  blocks: readonly SetOrderBlock[]
+): 'lock' | 'unlock' | null {
+  const index = new Map(orderedItemIds.map((id, position) => [id, position]))
+  const selected = [...new Set(selectedIds.filter((id) => index.has(id)))]
+  if (!selected.length) return null
+  const blockByItem = new Map<string, string>()
+  for (const block of blocks) {
+    for (const id of block.itemIds) blockByItem.set(id, block.id)
+  }
+  const blockId = blockByItem.get(selected[0]!)
+  if (blockId && selected.every((id) => blockByItem.get(id) === blockId)) return 'unlock'
+  if (selected.length < 2) return null
+  const positions = selected.map((id) => index.get(id)!).sort((a, b) => a - b)
+  if (positions[positions.length - 1]! - positions[0]! + 1 !== selected.length) return null
+  return 'lock'
+}
+
 type BlockRow = { id: string; blockId?: string }
 
 /** 拖动块里任意一首时，把整块带上，内部相对顺序仍由列表本身决定。 */

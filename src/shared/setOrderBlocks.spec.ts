@@ -4,6 +4,7 @@ import {
   applySetOrderBlockEdit,
   expandBlockMemberIds,
   normalizeSetOrderBlocks,
+  setOrderBlockActionForOrderedIds,
   setOrderBlockMenuAction,
   snapBlockInsertIndex
 } from './setOrderBlocks'
@@ -45,6 +46,16 @@ describe('set order blocks', () => {
     expect(setOrderBlockMenuAction([row('b', 2), row('c', 3), row('d', 4)])).toBe('lock')
     expect(setOrderBlockMenuAction([row('b', 2), row('d', 4)])).toBeNull()
     expect(setOrderBlockMenuAction([row('b', 2)])).toBeNull()
+  })
+
+  it('locks by the order currently on screen, not the original SET numbers', () => {
+    const blocks = [{ id: 'one', itemIds: ['b', 'c'] }]
+    expect(setOrderBlockActionForOrderedIds(['a', 'd', 'b', 'c', 'e'], ['b', 'c'], blocks)).toBe(
+      'unlock'
+    )
+    expect(setOrderBlockActionForOrderedIds(['a', 'd', 'b', 'c', 'e'], ['d', 'b'], [])).toBe('lock')
+    expect(setOrderBlockActionForOrderedIds(['a', 'd', 'b', 'c', 'e'], ['a', 'b'], [])).toBeNull()
+    expect(setOrderBlockActionForOrderedIds(['a', 'd', 'b', 'c', 'e'], ['d'], [])).toBeNull()
   })
 
   it('drags a whole block and will not drop another track inside a different block', () => {

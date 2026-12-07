@@ -10,7 +10,7 @@ import {
   type SetAutoOrderResult,
   type SetAutoOrderSong
 } from '../../shared/setAutoOrder'
-import type { SetOrderBlock } from '../../shared/setOrderBlocks'
+import { normalizeSetOrderBlocks, type SetOrderBlock } from '../../shared/setOrderBlocks'
 import { summarizeSongBeatGridV2Bpm } from '../../shared/songBeatGridMapV2'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
 import type { ISongInfo } from '../../types/globals'
@@ -22,13 +22,27 @@ import {
   loadSetAutoOrderView,
   storeSetAutoOrderView,
   editSetOrderBlocks,
-  loadSetOrderBlocks
+  loadSetOrderBlocks,
+  storeSetOrderBlocks
 } from '../setListDb'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import store from '../store'
 
 const isSameOrder = (a: readonly string[], b: readonly unknown[]) =>
   a.length === b.length && a.every((id, index) => id === b[index])
+
+const isSameMembers = (a: readonly string[], b: readonly unknown[]) => {
+  if (a.length !== b.length) return false
+  const counts = new Map<string, number>()
+  for (const id of a) counts.set(id, (counts.get(id) || 0) + 1)
+  for (const id of b) {
+    if (typeof id !== 'string') return false
+    const next = (counts.get(id) || 0) - 1
+    if (next < 0) return false
+    counts.set(id, next)
+  }
+  return [...counts.values()].every((count) => count === 0)
+}
 
 const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong => {
   const tempo = summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm)
@@ -213,12 +227,46 @@ export function registerSetAutoOrderHandlers(
           previews.get(_event.sender) !== previousPreview
         )
           return { status: 'conflict' }
-        const orderedIds = previousPreview.plans.modes[payload.mode].orderedIds
-        if (!isSameOrder(orderedIds, payload.order.orderedIds)) return { status: 'conflict' }
-        if (isSameOrder(previousIds, orderedIds)) return { status: 'unchanged' }
+        if (!SET_AUTO_ORDER_MODES.includes(payload.mode)) return { status: 'failed' }
+        const orderedIds = payload.order.orderedIds
+        if (
+          !Array.isArray(orderedIds) ||
+          orderedIds.some((id) => typeof id !== 'string') ||
+          !isSameMembers(previousIds, orderedIds)
+        ) {
+          return { status: 'conflict' }
+        }
+        const nextBlocks =
+          payload.blocks === undefined
+            ? null
+            : normalizeSetOrderBlocks(
+                orderedIds,
+                Array.isArray(payload.blocks) ? payload.blocks : []
+              )
+        if (nextBlocks) {
+          const allowed = new Set(orderedIds)
+          if (
+            nextBlocks.some(
+              (block) =>
+                block.itemIds.length < 2 || block.itemIds.some((itemId) => !allowed.has(itemId))
+            )
+          ) {
+            return { status: 'failed' }
+          }
+        }
+        const blocksUnchanged =
+          nextBlocks === null ||
+          JSON.stringify(nextBlocks.map((block) => block.itemIds)) ===
+            JSON.stringify(blocks.map((block) => block.itemIds))
+        if (isSameOrder(previousIds, orderedIds) && blocksUnchanged) return { status: 'unchanged' }
         assertLibraryMergeMutationAllowed()
-        if (!reorderSetPlaylistItems(playlistUuid, orderedIds, previousIds, payload.view))
-          return { status: 'failed' }
+        if (!isSameOrder(previousIds, orderedIds)) {
+          if (!reorderSetPlaylistItems(playlistUuid, orderedIds, previousIds, payload.view))
+            return { status: 'failed' }
+        } else if (payload.view) {
+          storeSetAutoOrderView(playlistUuid, payload.view)
+        }
+        if (nextBlocks) storeSetOrderBlocks(playlistUuid, nextBlocks)
         return { status: 'ordered', undo: { previousIds, orderedIds } }
       } catch (error) {
         log.error('[setList] auto-order failed', error)

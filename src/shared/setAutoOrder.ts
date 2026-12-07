@@ -47,6 +47,7 @@ export type SetAutoOrderRequest =
       action: 'apply'
       mode: SetAutoOrderMode
       order: SetAutoOrderUndo
+      blocks?: SetOrderBlock[]
       view?: SetAutoOrderView
     }
   | { playlistUuid: string; action: 'undo'; undo: SetAutoOrderUndo; view?: SetAutoOrderView }
