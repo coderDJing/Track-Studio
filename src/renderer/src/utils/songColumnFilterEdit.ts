@@ -111,17 +111,27 @@ export function applyColumnFilter(
       next.filterActive = payload.keys.length > 0
       next.filterNegated = next.filterActive ? negated : undefined
       break
-    case 'text':
-      next.filterValue = payload.text || undefined
-      next.filterExcludeValue = parseExcludeKeywords(payload.excludeText).length
+    case 'text': {
+      const keyword = payload.text.trim()
+      // 新交互：包含/不含共用一个关键词；不含走 filterNegated。
+      // excludeText 仅兼容旧数据回写。
+      const legacyExclude = parseExcludeKeywords(payload.excludeText).length
         ? payload.excludeText
         : undefined
+      if (negated) {
+        next.filterValue = keyword || undefined
+        next.filterExcludeValue = undefined
+      } else {
+        next.filterValue = keyword || undefined
+        next.filterExcludeValue = keyword ? undefined : legacyExclude
+      }
       next.filterCuratedOnly = payload.curatedOnly || undefined
       next.filterActive = Boolean(
         next.filterValue || next.filterExcludeValue || next.filterCuratedOnly
       )
       next.filterNegated = next.filterActive ? negated : undefined
       break
+    }
     case 'duration':
       next.filterOp = payload.op
       next.filterDuration = payload.duration || undefined
@@ -155,8 +165,24 @@ export function applyColumnFilter(
   return next
 }
 
+function polarityPrefix(column: ISongsAreaColumn) {
+  if (!column.filterNegated) return ''
+  if (column.filterType === 'text') return `${t('filters.polarityDoesNotContain')} `
+  if (column.filterType === 'tags') return `${t('filters.polarityDoesNotHave')} `
+  if (column.key === 'key') return `${t('filters.polarityKeyIsNot')} `
+  if (column.filterType === 'date') return `${t('filters.polarityIsNotPeriod')} `
+  if (
+    column.filterType === 'bpm' ||
+    column.filterType === 'number' ||
+    column.filterType === 'duration'
+  ) {
+    return `${t('filters.polarityNotInRange')} `
+  }
+  return `${t('filters.excludeConditionShort')} `
+}
+
 export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' | 'Camelot') {
-  const prefix = column.filterNegated ? `${t('filters.excludeConditionShort')} ` : ''
+  const prefix = polarityPrefix(column)
   if (column.filterType === 'tags') {
     const tags = parseTagFilter(column.filterValue)
       .map((tag) => tag.name)
@@ -185,6 +211,16 @@ export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' 
         ? `${from}–${to}`
         : `${op === 'gte' || (!to && op === 'between') ? '≥ ' : op === 'lte' || !from ? '≤ ' : ''}${from || to}`
     return prefix + body
+  }
+  // Text: single keyword path. Legacy exclude-only rows still show as 不含.
+  if (column.filterType === 'text') {
+    const keyword = column.filterValue || column.filterExcludeValue
+    const parts = [keyword]
+    if (column.filterCuratedOnly) parts.push(t('filters.onlyCuratedArtists'))
+    if (!column.filterNegated && column.filterExcludeValue && column.filterValue) {
+      parts.push(`−${column.filterExcludeValue}`)
+    }
+    return prefix + parts.filter(Boolean).join(' ')
   }
   const parts = [column.filterValue, column.filterExcludeValue && `−${column.filterExcludeValue}`]
   if (column.filterCuratedOnly) parts.push(t('filters.onlyCuratedArtists'))

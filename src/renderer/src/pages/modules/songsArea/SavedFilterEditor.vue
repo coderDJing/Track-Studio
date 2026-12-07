@@ -325,7 +325,8 @@ watch(
                 <span>{{ t('savedFilters.orGroup') }}</span>
                 <button
                   type="button"
-                  class="button button--compact saved-filter-editor__remove-group"
+                  class="saved-filter-editor__remove-alt"
+                  :aria-label="t('savedFilters.removeGroup')"
                   @click="removeGroup(groupIndex)"
                 >
                   {{ t('savedFilters.removeGroup') }}
@@ -359,27 +360,25 @@ watch(
                   class="saved-filter-editor__form"
                 >
                   <template v-if="condition.key === 'key'">
-                    <div class="radio-group saved-filter-editor__match-mode">
-                      <label class="radio">
-                        <input
-                          type="radio"
-                          :name="`key-match-${groupIndex}`"
-                          value="match"
-                          :checked="!expandedColumn(groupIndex)?.filterNegated"
-                          @change="changeKeyNegation(groupIndex, condition.key, false)"
-                        />
-                        <span class="dot"></span>{{ t('filters.matchCondition') }}
-                      </label>
-                      <label class="radio">
-                        <input
-                          type="radio"
-                          :name="`key-match-${groupIndex}`"
-                          value="exclude"
-                          :checked="!!expandedColumn(groupIndex)?.filterNegated"
-                          @change="changeKeyNegation(groupIndex, condition.key, true)"
-                        />
-                        <span class="dot"></span>{{ t('filters.excludeCondition') }}
-                      </label>
+                    <div class="polarity saved-filter-editor__polarity" role="group">
+                      <button
+                        type="button"
+                        class="tag"
+                        :aria-pressed="!expandedColumn(groupIndex)?.filterNegated"
+                        @keydown.enter.stop
+                        @click="changeKeyNegation(groupIndex, condition.key, false)"
+                      >
+                        {{ t('filters.polarityKeyIs') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tag"
+                        :aria-pressed="!!expandedColumn(groupIndex)?.filterNegated"
+                        @keydown.enter.stop
+                        @click="changeKeyNegation(groupIndex, condition.key, true)"
+                      >
+                        {{ t('filters.polarityKeyIsNot') }}
+                      </button>
                     </div>
                     <SongKeyFilterWheel
                       :model-value="selectedKeysOf(groupIndex)"
@@ -422,11 +421,7 @@ watch(
                 />
               </div>
             </div>
-            <button
-              type="button"
-              class="button button--compact saved-filter-editor__add-group"
-              @click="addGroup"
-            >
+            <button type="button" class="saved-filter-editor__add-or" @click="addGroup">
               {{ t('savedFilters.addGroup') }}
             </button>
           </div>
@@ -510,13 +505,9 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 4px 0 2px;
+  margin: 6px 0 2px;
   color: var(--text-weak);
   font-size: 12px;
-}
-.saved-filter-editor__or::before,
-.saved-filter-editor__or::after {
-  content: none;
 }
 .saved-filter-editor__or > span {
   position: relative;
@@ -533,12 +524,43 @@ watch(
   height: 1px;
   background: var(--border);
 }
-.saved-filter-editor__remove-group {
+.saved-filter-editor__remove-alt {
   flex-shrink: 0;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-weak);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
-.saved-filter-editor__add-group {
+.saved-filter-editor__remove-alt:hover,
+.saved-filter-editor__remove-alt:focus-visible {
+  color: var(--text);
+}
+.saved-filter-editor__remove-alt:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.saved-filter-editor__add-or {
   justify-self: start;
-  margin-top: 4px;
+  margin-top: 8px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-weak);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.saved-filter-editor__add-or:hover,
+.saved-filter-editor__add-or:focus-visible {
+  color: var(--accent);
+}
+.saved-filter-editor__add-or:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
 }
 .saved-filter-editor__condition {
   display: grid;
@@ -568,47 +590,32 @@ watch(
 .saved-filter-editor__condition[aria-expanded='true'] .saved-filter-editor__chevron {
   transform: rotate(90deg);
 }
-.saved-filter-editor__match-mode {
+.saved-filter-editor__polarity {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: 8px;
   margin-bottom: 10px;
-  color: var(--text);
 }
-.saved-filter-editor__match-mode .radio {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  user-select: none;
-}
-.saved-filter-editor__match-mode input[type='radio'] {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 0;
-  height: 0;
-  position: absolute;
-}
-.saved-filter-editor__match-mode .dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
+.saved-filter-editor__polarity .tag {
+  font: inherit;
+  height: 24px;
+  line-height: 24px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  background: transparent;
-  position: relative;
+  background: var(--bg-elev);
+  color: var(--text);
+  border-radius: 4px;
+  cursor: pointer;
 }
-.saved-filter-editor__match-mode .dot::after {
-  content: '';
-  position: absolute;
-  inset: 4px;
-  border-radius: 50%;
-  background: var(--accent);
-  opacity: 0;
+.saved-filter-editor__polarity .tag:hover {
+  background: var(--hover);
 }
-.saved-filter-editor__match-mode input[type='radio']:checked + .dot::after {
-  opacity: 1;
+.saved-filter-editor__polarity .tag[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
 }
-.saved-filter-editor__match-mode input:focus-visible + .dot {
+.saved-filter-editor__polarity .tag:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
