@@ -5,6 +5,7 @@ import {
   listAvailableTargetFormats,
   filterOutFilesWithExistingConvertedCopies
 } from '../../services/audioConversion'
+import { assessAudioConversionQualityRisks } from '../../services/audioConversionQuality'
 import { isLibraryMergeMutationLocked } from '../../services/libraryMerge/runtime'
 
 export function registerAudioConversionHandlers(getWindow: () => BrowserWindow | null) {
@@ -28,6 +29,16 @@ export function registerAudioConversionHandlers(getWindow: () => BrowserWindow |
       Array.isArray(payload?.files) ? payload.files : [],
       payload?.targetFormat,
       payload?.outputDir
+    )
+  })
+
+  ipcMain.handle('audio:convert:assess-quality-risks', async (_e, payload) => {
+    return await assessAudioConversionQualityRisks(
+      Array.isArray(payload?.files) ? payload.files : [],
+      {
+        targetFormat: payload?.targetFormat,
+        bitrateKbps: payload?.bitrateKbps
+      }
     )
   })
 }

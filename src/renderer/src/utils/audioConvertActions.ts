@@ -4,9 +4,11 @@ import { t } from '@renderer/utils/translate'
 import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
 import {
   isSameAudioConversionFormat,
+  type AudioConversionOptions,
   type AudioConversionReceipt,
   type AudioConversionRequest
 } from '@shared/audioConversion'
+import type { ConversionQualityRisk } from '@shared/audioConversionQuality'
 import type { SupportedAudioFormat } from '@shared/audioFormats'
 
 type StartAudioConvertFromFilesArgs = {
@@ -69,9 +71,66 @@ const showAudioConversionStartError = (error: unknown) =>
     confirmShow: false
   })
 
+const qualityReasonText = (reason: ConversionQualityRisk['reasons'][number]) => {
+  if (reason === 'bitrateNotHigher') return t('convert.qualityReasonBitrate')
+  return t('convert.qualityReasonLossy')
+}
+
+const summarizeQualityRisks = (risks: ConversionQualityRisk[]) => {
+  const reasonCounts = new Map<string, number>()
+  for (const risk of risks) {
+    for (const reason of risk.reasons) {
+      reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + 1)
+    }
+  }
+  const reasonLines = [...reasonCounts.entries()].map(([reason, count]) =>
+    t('convert.qualityReasonCount', {
+      count,
+      reason: qualityReasonText(reason as ConversionQualityRisk['reasons'][number])
+    })
+  )
+  return [
+    t('convert.qualityWarningLead', { count: risks.length }),
+    ...reasonLines,
+    t('convert.qualityWarningHint')
+  ]
+}
+
+/** 有损互转等质量风险：默认只提醒并允许继续，不强制拦截。取消则不开始转换。 */
+export const confirmAudioConversionQuality = async (
+  files: string[],
+  options: Pick<AudioConversionOptions, 'targetFormat' | 'bitrateKbps'>
+): Promise<boolean> => {
+  const candidates = files.filter(
+    (filePath) => !isSameAudioConversionFormat(filePath, options.targetFormat)
+  )
+  if (candidates.length === 0) return true
+  let risks: ConversionQualityRisk[] = []
+  try {
+    risks = await window.electron.ipcRenderer.invoke('audio:convert:assess-quality-risks', {
+      files: candidates,
+      targetFormat: options.targetFormat,
+      bitrateKbps: options.bitrateKbps
+    })
+  } catch (error) {
+    await showAudioConversionStartError(error)
+    return false
+  }
+  if (!Array.isArray(risks) || risks.length === 0) return true
+  const answer = await confirm({
+    title: t('convert.qualityWarningTitle'),
+    content: summarizeQualityRisks(risks),
+    confirmText: t('convert.qualityContinue'),
+    cancelText: t('common.cancel')
+  })
+  return answer === 'confirm'
+}
+
 export const requestAudioConversion = async (
   payload: AudioConversionRequest
 ): Promise<AudioConversionReceipt | null> => {
+  const accepted = await confirmAudioConversionQuality(payload.files, payload.options)
+  if (!accepted) return null
   try {
     return await window.electron.ipcRenderer.invoke('audio:convert:start', payload)
   } catch (error) {

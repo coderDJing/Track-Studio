@@ -55,6 +55,13 @@
     "resultSeparator": "，",
     "resultDuration": "耗时 {seconds} 秒",
     "resultDetails": "详情",
-    "backupFiles": "备份文件"
+    "backupFiles": "备份文件",
+    "qualityWarningTitle": "转换可能降低音质",
+    "qualityWarningLead": "有 {count} 个文件属于有损互转或目标码率不高于源文件。",
+    "qualityWarningHint": "仍可继续转换；取消则不会开始。",
+    "qualityContinue": "仍要转换",
+    "qualityReasonLossy": "有损互转",
+    "qualityReasonBitrate": "目标码率不高于源文件",
+    "qualityReasonCount": "{count} 个：{reason}"
   }
 }

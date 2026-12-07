@@ -146,6 +146,7 @@ To bring tracks from a gig back into your local collection, see [how to import t
 - **Standalone conversion**: Convert audio files without first importing them into the main library.
 - **Batch conversion with cancel**: Long conversion jobs show progress, can be canceled, and summarize completed, skipped, failed, and canceled items.
 - **One-click MP3 conversion**: Convert non-MP3 tracks from the context menu while skipping existing converted copies.
+- **Conversion quality confirmation**: Lossy-to-lossy converts or a target bitrate no higher than the source ask for confirmation first; you can continue or cancel. Same-format files are still skipped. Lossless-to-lossy exports (such as FLAC→MP3) are treated as normal DJ exports and do not trigger this warning.
 
 **Scan, playback, and conversion formats:** `MP3`, `WAV`, `FLAC`, `AIF`, `AIFF`, `OGG`, `OPUS`, `AAC`, `M4A`, `MP4`, `WMA`, `AC3`, `DTS`, `MKA`, `WEBM`, `APE`, `TAK`, `TTA`, `WV`.
 

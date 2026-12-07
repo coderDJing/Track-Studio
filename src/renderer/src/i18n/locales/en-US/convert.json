@@ -55,6 +55,13 @@
     "resultSeparator": ", ",
     "resultDuration": "Elapsed: {seconds} s",
     "resultDetails": "Details",
-    "backupFiles": "Backups"
+    "backupFiles": "Backups",
+    "qualityWarningTitle": "Conversion may reduce quality",
+    "qualityWarningLead": "{count} file(s) are lossy-to-lossy, or the target bitrate is not higher than the source.",
+    "qualityWarningHint": "You can still continue. Cancel leaves the files unchanged.",
+    "qualityContinue": "Convert anyway",
+    "qualityReasonLossy": "lossy-to-lossy",
+    "qualityReasonBitrate": "target bitrate not higher than source",
+    "qualityReasonCount": "{count}: {reason}"
   }
 }
