@@ -16,6 +16,8 @@ export type ColumnFilterFieldsProps = {
   initNumberTo?: string
   initDate?: string
   initDateTo?: string
+  initRelativeDays?: number
+  initNegated?: boolean
   numberTitle?: string
   numberPlaceholder?: string
   showCuratedOnly?: boolean
@@ -23,12 +25,19 @@ export type ColumnFilterFieldsProps = {
 }
 
 export type ColumnFilterPayload =
-  | { type: 'text'; text: string; excludeText: string; curatedOnly: boolean }
-  | { type: 'duration'; op: FilterOp; duration: string; durationTo?: string }
-  | { type: 'bpm' | 'number'; op: FilterOp; value: string; valueTo?: string }
-  | { type: 'date'; op: FilterOp; date: string; dateTo?: string }
-  | { type: 'keys'; keys: string[] }
-  | { type: 'tags'; tags: FilterTag[] }
+  | { type: 'text'; text: string; excludeText: string; curatedOnly: boolean; negated?: boolean }
+  | { type: 'duration'; op: FilterOp; duration: string; durationTo?: string; negated?: boolean }
+  | { type: 'bpm' | 'number'; op: FilterOp; value: string; valueTo?: string; negated?: boolean }
+  | {
+      type: 'date'
+      op: FilterOp
+      date: string
+      dateTo?: string
+      relativeDays?: number
+      negated?: boolean
+    }
+  | { type: 'keys'; keys: string[]; negated?: boolean }
+  | { type: 'tags'; tags: FilterTag[]; negated?: boolean }
 
 export function getColumnFilterFields(column: ISongsAreaColumn): ColumnFilterFieldsProps {
   const type = column.filterType || 'text'
@@ -45,6 +54,8 @@ export function getColumnFilterFields(column: ISongsAreaColumn): ColumnFilterFie
     initNumberTo: column.filterNumberTo,
     initDate: column.filterDate,
     initDateTo: column.filterDateTo,
+    initRelativeDays: column.filterDateRelativeDays,
+    initNegated: column.filterNegated,
     numberTitle: numeric
       ? t(type === 'bpm' ? 'filters.filterByBpm' : `filters.filterBy.${column.key}`)
       : undefined,
@@ -75,7 +86,9 @@ export function clearColumnFilter(column: ISongsAreaColumn): ISongsAreaColumn {
     filterNumber: undefined,
     filterNumberTo: undefined,
     filterDate: undefined,
-    filterDateTo: undefined
+    filterDateTo: undefined,
+    filterDateRelativeDays: undefined,
+    filterNegated: undefined
   }
 }
 
@@ -84,16 +97,19 @@ export function applyColumnFilter(
   payload: ColumnFilterPayload
 ): ISongsAreaColumn {
   const next = clearColumnFilter(column)
+  const negated = payload.negated || undefined
   switch (payload.type) {
     case 'tags':
       next.filterActive = payload.tags.length > 0
       next.filterValue = next.filterActive ? JSON.stringify(payload.tags) : undefined
+      next.filterNegated = next.filterActive ? negated : undefined
       break
     case 'keys':
       next.filterValue = payload.keys.length
         ? KEY_FILTER_PREFIX + payload.keys.join(',')
         : undefined
       next.filterActive = payload.keys.length > 0
+      next.filterNegated = next.filterActive ? negated : undefined
       break
     case 'text':
       next.filterValue = payload.text || undefined
@@ -104,47 +120,73 @@ export function applyColumnFilter(
       next.filterActive = Boolean(
         next.filterValue || next.filterExcludeValue || next.filterCuratedOnly
       )
+      next.filterNegated = next.filterActive ? negated : undefined
       break
     case 'duration':
       next.filterOp = payload.op
       next.filterDuration = payload.duration || undefined
       next.filterDurationTo = payload.durationTo || undefined
       next.filterActive = Boolean(payload.duration || payload.durationTo)
+      next.filterNegated = next.filterActive ? negated : undefined
       break
-    case 'date':
-      next.filterOp = payload.op
-      next.filterDate = payload.date || undefined
-      next.filterDateTo = payload.dateTo || undefined
-      next.filterActive = Boolean(payload.date || payload.dateTo)
+    case 'date': {
+      const relativeDays =
+        typeof payload.relativeDays === 'number' &&
+        Number.isFinite(payload.relativeDays) &&
+        payload.relativeDays > 0
+          ? Math.floor(payload.relativeDays)
+          : undefined
+      next.filterOp = relativeDays ? 'gte' : payload.op
+      next.filterDate = relativeDays ? undefined : payload.date || undefined
+      next.filterDateTo = relativeDays ? undefined : payload.dateTo || undefined
+      next.filterDateRelativeDays = relativeDays
+      next.filterActive = Boolean(relativeDays || payload.date || payload.dateTo)
+      next.filterNegated = next.filterActive ? negated : undefined
       break
+    }
     default:
       next.filterOp = payload.op
       next.filterNumber = payload.value || undefined
       next.filterNumberTo = payload.valueTo || undefined
       next.filterActive = Boolean(payload.value || payload.valueTo)
+      next.filterNegated = next.filterActive ? negated : undefined
       break
   }
   return next
 }
 
 export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' | 'Camelot') {
-  if (column.filterType === 'tags')
-    return parseTagFilter(column.filterValue)
+  const prefix = column.filterNegated ? `${t('filters.excludeConditionShort')} ` : ''
+  if (column.filterType === 'tags') {
+    const tags = parseTagFilter(column.filterValue)
       .map((tag) => tag.name)
       .join(' + ')
+    return prefix + tags
+  }
   const keys = column.key === 'key' ? parseSelectedKeyFilter(column.filterValue || '') : null
   if (keys) {
-    return keys.map((key) => getKeyDisplayText(key, style)).join(', ')
+    return prefix + keys.map((key) => getKeyDisplayText(key, style)).join(', ')
+  }
+  const relativeDays = Number(column.filterDateRelativeDays)
+  if (column.filterType === 'date' && Number.isFinite(relativeDays) && relativeDays > 0) {
+    return (
+      prefix +
+      t('filters.lastDays', {
+        days: Math.floor(relativeDays)
+      })
+    )
   }
   const from = column.filterNumber || column.filterDuration || column.filterDate
   const to = column.filterNumberTo || column.filterDurationTo || column.filterDateTo
   if (from || to) {
     const op = column.filterOp
-    return op === 'between' && from && to
-      ? `${from}–${to}`
-      : `${op === 'gte' || (!to && op === 'between') ? '≥ ' : op === 'lte' || !from ? '≤ ' : ''}${from || to}`
+    const body =
+      op === 'between' && from && to
+        ? `${from}–${to}`
+        : `${op === 'gte' || (!to && op === 'between') ? '≥ ' : op === 'lte' || !from ? '≤ ' : ''}${from || to}`
+    return prefix + body
   }
   const parts = [column.filterValue, column.filterExcludeValue && `−${column.filterExcludeValue}`]
   if (column.filterCuratedOnly) parts.push(t('filters.onlyCuratedArtists'))
-  return parts.filter(Boolean).join(' ')
+  return prefix + parts.filter(Boolean).join(' ')
 }

@@ -14,7 +14,9 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
-import { filterSongColumns } from '@renderer/utils/songListColumnFilters'
+import { filterSongColumns, filterSongsBySavedFilter } from '@renderer/utils/songListColumnFilters'
+import { clearColumnFilter } from '@renderer/utils/songColumnFilterEdit'
+import type { SavedSongFilter } from '@renderer/stores/savedSongFilters'
 import type { RekordboxSourceKind } from '@shared/rekordboxSources'
 import type { ExternalLibraryKind } from '@shared/externalLibrary'
 import type {
@@ -55,6 +57,7 @@ type UsePioneerSongsProjectionParams = {
   visibleSongs: Ref<ISongInfo[]>
   columnData: Ref<ISongsAreaColumn[]>
   savedFilterColumns?: ComputedRef<ISongsAreaColumn[] | undefined>
+  savedFilterQuery?: ComputedRef<SavedSongFilter | undefined>
   getSavedPlaylistPath?: (id: number) => string | undefined
   setSavedFilterCount?: (count: number) => void
   selectedRowKeys: Ref<string[]>
@@ -288,12 +291,22 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
   const buildProjectedSongs = (tracks: IPioneerPlaylistTrack[]) => {
     let filtered = tracks.map(toSongInfo)
     const firstLayer = params.savedFilterColumns?.value
-    if (firstLayer) {
-      filtered = filterSongColumns(filtered, firstLayer, {
-        keyStyle: params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic',
-        tagMembership: tagMembership.value,
-        curatedArtists: runtime.curatedArtistFavorites
-      })
+    const filterOptions = {
+      keyStyle: (params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic') as
+        'Camelot' | 'Classic',
+      tagMembership: tagMembership.value,
+      curatedArtists: runtime.curatedArtistFavorites
+    }
+    if (params.savedFilterQuery?.value && firstLayer) {
+      filtered = filterSongsBySavedFilter(
+        filtered,
+        params.savedFilterQuery.value,
+        firstLayer.map((column) => clearColumnFilter({ ...column })),
+        filterOptions
+      )
+      params.setSavedFilterCount?.(filtered.length)
+    } else if (firstLayer) {
+      filtered = filterSongColumns(filtered, firstLayer, filterOptions)
       params.setSavedFilterCount?.(filtered.length)
     }
     filtered = filterSongsByPlaylistSearch(

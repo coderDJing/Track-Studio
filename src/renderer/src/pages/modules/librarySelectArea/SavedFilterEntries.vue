@@ -24,6 +24,7 @@ import {
   resolveSongsAreaPaneForLibraryClick
 } from '@renderer/utils/songsAreaSplit'
 import { t } from '@renderer/utils/translate'
+import { exportLocalSavedFilterToFolder } from '../songsArea/composables/exportSavedFilter'
 
 const filterIconStyle = { '--saved-filter-icon': `url("${filterIcon}")` }
 const props = defineProps<{
@@ -115,8 +116,15 @@ function startCreation() {
 async function showMenu(event: MouseEvent, entryId: string) {
   const libraryUuid = runtime.libraryTree.uuid
   const anchor = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const menuArr = [
+    [{ menuName: 'savedFilters.edit' as const }],
+    ...(isDjSavedFilterLibrary(props.sourceLibrary)
+      ? []
+      : [[{ menuName: 'savedFilters.exportToFolder' as const }]]),
+    [{ menuName: 'savedFilters.remove' as const }]
+  ]
   const result = await rightClickMenu({
-    menuArr: [[{ menuName: 'savedFilters.edit' }], [{ menuName: 'savedFilters.remove' }]],
+    menuArr,
     clickEvent: event
   })
   if (result === 'cancel' || libraryUuid !== runtime.libraryTree.uuid) return
@@ -124,6 +132,10 @@ async function showMenu(event: MouseEvent, entryId: string) {
   if (!entry) return
   if (result.menuName === 'savedFilters.edit') {
     openEditor({ kind: 'edit', entryId, anchor })
+    return
+  }
+  if (result.menuName === 'savedFilters.exportToFolder') {
+    await exportLocalSavedFilterToFolder(entry, runtime)
     return
   }
   const decision = await confirm({

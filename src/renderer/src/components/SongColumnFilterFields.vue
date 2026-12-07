@@ -31,6 +31,23 @@ const numberValueTo = ref(props.initNumberTo || '')
 const dateValue = ref(props.initDate || '')
 const dateValueTo = ref(props.initDateTo || '')
 const curatedOnly = ref(props.initCuratedOnly || false)
+const matchMode = ref<'match' | 'exclude'>(props.initNegated ? 'exclude' : 'match')
+const negated = computed({
+  get: () => matchMode.value === 'exclude',
+  set: (value: boolean) => {
+    matchMode.value = value ? 'exclude' : 'match'
+  }
+})
+const relativeDays = ref<number | null>(
+  typeof props.initRelativeDays === 'number' && props.initRelativeDays > 0
+    ? Math.floor(props.initRelativeDays)
+    : null
+)
+const customRelativeDays = ref(
+  relativeDays.value && relativeDays.value !== 7 && relativeDays.value !== 30
+    ? String(relativeDays.value)
+    : ''
+)
 
 watch(
   () => [
@@ -43,6 +60,8 @@ watch(
     props.initNumberTo,
     props.initDate,
     props.initDateTo,
+    props.initRelativeDays,
+    props.initNegated,
     props.initCuratedOnly,
     props.type
   ],
@@ -57,8 +76,35 @@ watch(
     dateValue.value = props.initDate || ''
     dateValueTo.value = props.initDateTo || ''
     curatedOnly.value = props.initCuratedOnly || false
+    matchMode.value = props.initNegated ? 'exclude' : 'match'
+    relativeDays.value =
+      typeof props.initRelativeDays === 'number' && props.initRelativeDays > 0
+        ? Math.floor(props.initRelativeDays)
+        : null
+    customRelativeDays.value =
+      relativeDays.value && relativeDays.value !== 7 && relativeDays.value !== 30
+        ? String(relativeDays.value)
+        : ''
   }
 )
+
+function setRelativeDays(days: number | null) {
+  relativeDays.value = days && days > 0 ? Math.floor(days) : null
+  if (relativeDays.value === 7 || relativeDays.value === 30 || !relativeDays.value) {
+    customRelativeDays.value = ''
+  }
+  if (relativeDays.value) {
+    dateValue.value = ''
+    dateValueTo.value = ''
+    op.value = 'gte'
+  }
+}
+
+function applyCustomRelativeDays() {
+  const parsed = Number(String(customRelativeDays.value || '').replace(/\D/g, ''))
+  if (Number.isFinite(parsed) && parsed > 0) setRelativeDays(parsed)
+  else setRelativeDays(null)
+}
 
 function normalizeMmSs(input: string): string {
   if (!input) return '00:00'
@@ -132,7 +178,7 @@ function resolveNumberBounds(fromValue: string, toValue: string): { from: string
 
 function getPayload(): ColumnFieldPayload {
   const dateBounds =
-    props.type === 'date' && op.value === 'between'
+    props.type === 'date' && !relativeDays.value && op.value === 'between'
       ? resolveFilterDateBounds(dateValue.value, dateValueTo.value)
       : undefined
   const durationBounds =
@@ -143,55 +189,69 @@ function getPayload(): ColumnFieldPayload {
     (props.type === 'bpm' || props.type === 'number') && op.value === 'between'
       ? resolveNumberBounds(numberValue.value, numberValueTo.value)
       : undefined
-  if (props.type === 'tags') return { type: 'tags', tags: parseTagFilter(text.value) }
-  return props.type === 'text'
-    ? ({
-        type: 'text',
-        text: text.value.trim(),
-        excludeText: excludeText.value.trim(),
-        curatedOnly: curatedOnly.value
-      } as const)
-    : props.type === 'duration'
-      ? op.value === 'between'
-        ? ({
-            type: 'duration',
-            op: 'between',
-            duration: durationBounds?.from || '',
-            durationTo: durationBounds?.to || ''
-          } as const)
-        : ({
-            type: 'duration',
-            op: op.value,
-            duration: props.live && !duration.value.trim() ? '' : normalizeMmSs(duration.value),
-            durationTo: ''
-          } as const)
-      : props.type === 'date'
-        ? op.value === 'between'
-          ? ({
-              type: 'date',
-              op: 'between',
-              date: dateBounds?.from || '',
-              dateTo: dateBounds?.to || ''
-            } as const)
-          : ({
-              type: 'date',
-              op: op.value,
-              date: normalizeFilterDate(dateValue.value) || '',
-              dateTo: ''
-            } as const)
-        : op.value === 'between'
-          ? ({
-              type: props.type,
-              op: 'between',
-              value: numberBounds?.from || '',
-              valueTo: numberBounds?.to || ''
-            } as const)
-          : ({
-              type: props.type,
-              op: op.value,
-              value: normalizeNumberInput(numberValue.value),
-              valueTo: ''
-            } as const)
+  const withNegation = <T extends object>(payload: T) =>
+    ({ ...payload, negated: negated.value || undefined }) as T & { negated?: boolean }
+  if (props.type === 'tags') return withNegation({ type: 'tags', tags: parseTagFilter(text.value) })
+  if (props.type === 'text') {
+    return withNegation({
+      type: 'text',
+      text: text.value.trim(),
+      excludeText: excludeText.value.trim(),
+      curatedOnly: curatedOnly.value
+    })
+  }
+  if (props.type === 'duration') {
+    return op.value === 'between'
+      ? withNegation({
+          type: 'duration',
+          op: 'between',
+          duration: durationBounds?.from || '',
+          durationTo: durationBounds?.to || ''
+        })
+      : withNegation({
+          type: 'duration',
+          op: op.value,
+          duration: props.live && !duration.value.trim() ? '' : normalizeMmSs(duration.value),
+          durationTo: ''
+        })
+  }
+  if (props.type === 'date') {
+    if (relativeDays.value) {
+      return withNegation({
+        type: 'date',
+        op: 'gte',
+        date: '',
+        dateTo: '',
+        relativeDays: relativeDays.value
+      })
+    }
+    return op.value === 'between'
+      ? withNegation({
+          type: 'date',
+          op: 'between',
+          date: dateBounds?.from || '',
+          dateTo: dateBounds?.to || ''
+        })
+      : withNegation({
+          type: 'date',
+          op: op.value,
+          date: normalizeFilterDate(dateValue.value) || '',
+          dateTo: ''
+        })
+  }
+  return op.value === 'between'
+    ? withNegation({
+        type: props.type,
+        op: 'between',
+        value: numberBounds?.from || '',
+        valueTo: numberBounds?.to || ''
+      })
+    : withNegation({
+        type: props.type,
+        op: op.value,
+        value: normalizeNumberInput(numberValue.value),
+        valueTo: ''
+      })
 }
 
 const radioName = uuidV4()
@@ -223,7 +283,22 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
 
 <template>
   <div ref="root">
-    <div v-if="props.type !== 'text' && props.type !== 'tags'" class="radio-group">
+    <div class="radio-group match-mode">
+      <label class="radio">
+        <input v-model="matchMode" type="radio" :name="radioName + '-match'" value="match" />
+        <span class="dot"></span>{{ t('filters.matchCondition') }}
+      </label>
+      <label class="radio">
+        <input v-model="matchMode" type="radio" :name="radioName + '-match'" value="exclude" />
+        <span class="dot"></span>{{ t('filters.excludeCondition') }}
+      </label>
+    </div>
+    <div
+      v-if="
+        props.type !== 'text' && props.type !== 'tags' && !(props.type === 'date' && relativeDays)
+      "
+      class="radio-group"
+    >
       <label v-for="(label, value) in operators" :key="value" class="radio">
         <input v-model="op" type="radio" :name="radioName" :value="value" />
         <span class="dot"></span>{{ t(label) }}
@@ -316,17 +391,64 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
       </template>
     </template>
     <template v-else-if="props.type === 'date'">
-      <div v-if="op === 'between'" class="filter-range">
-        <div class="filter-field">
-          <div class="filter-label">{{ t('filters.rangeFrom') }}</div>
-          <DateTimePicker v-model="dateValue" />
-        </div>
-        <div class="filter-field">
-          <div class="filter-label">{{ t('filters.rangeTo') }}</div>
-          <DateTimePicker v-model="dateValueTo" />
-        </div>
+      <div class="date-relative">
+        <button
+          type="button"
+          class="tag"
+          :aria-pressed="relativeDays === 7"
+          @keydown.enter.stop
+          @click="setRelativeDays(7)"
+        >
+          {{ t('filters.last7Days') }}
+        </button>
+        <button
+          type="button"
+          class="tag"
+          :aria-pressed="relativeDays === 30"
+          @keydown.enter.stop
+          @click="setRelativeDays(30)"
+        >
+          {{ t('filters.last30Days') }}
+        </button>
+        <button
+          type="button"
+          class="tag"
+          :aria-pressed="!relativeDays"
+          @keydown.enter.stop
+          @click="setRelativeDays(null)"
+        >
+          {{ t('filters.absoluteDate') }}
+        </button>
       </div>
-      <DateTimePicker v-else v-model="dateValue" />
+      <label v-if="relativeDays" class="filter-field" style="margin-top: 10px">
+        <span class="filter-label">{{ t('filters.customRelativeDays') }}</span>
+        <input
+          v-model="customRelativeDays"
+          class="filter-input"
+          type="text"
+          inputmode="numeric"
+          :placeholder="t('filters.customRelativeDaysPlaceholder')"
+          style="width: 100%"
+          @blur="applyCustomRelativeDays"
+          @keydown.enter.stop="
+            applyCustomRelativeDays()
+            handleConfirm($event)
+          "
+        />
+      </label>
+      <template v-else>
+        <div v-if="op === 'between'" class="filter-range">
+          <div class="filter-field">
+            <div class="filter-label">{{ t('filters.rangeFrom') }}</div>
+            <DateTimePicker v-model="dateValue" />
+          </div>
+          <div class="filter-field">
+            <div class="filter-label">{{ t('filters.rangeTo') }}</div>
+            <DateTimePicker v-model="dateValueTo" />
+          </div>
+        </div>
+        <DateTimePicker v-else v-model="dateValue" />
+      </template>
     </template>
     <template v-else>
       <div v-if="op === 'between'" class="filter-range">
@@ -479,5 +601,20 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
   &:hover {
     background: var(--hover);
   }
+
+  &[aria-pressed='true'] {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+  }
+}
+.date-relative {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.match-mode {
+  margin-bottom: 10px;
 }
 </style>

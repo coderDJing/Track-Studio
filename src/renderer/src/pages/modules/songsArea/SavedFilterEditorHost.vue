@@ -3,7 +3,9 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   applySavedColumnFilters,
+  buildSavedFilterQueryPayload,
   captureColumnFilters,
+  getSavedFilterGroups,
   getSavedFilterScopeOptions,
   getDjSavedFilterSourceKey,
   isDjSavedFilterLibrary,
@@ -16,6 +18,8 @@ import { buildSavedFilterConditionColumns } from './composables/songColumnStorag
 import type { SavedFilterEditorRequest } from './composables/useSavedFilterEditorRequest'
 import SavedFilterEditor from './SavedFilterEditor.vue'
 import { t } from '@renderer/utils/translate'
+import { clearColumnFilter as clearFilter } from '@renderer/utils/songColumnFilterEdit'
+import type { ISongsAreaColumn } from 'src/types/globals'
 
 const { request } = defineProps<{ request: SavedFilterEditorRequest }>()
 const emit = defineEmits<{ close: [] }>()
@@ -31,14 +35,36 @@ const target = shallowRef<SavedFilterScope>(
   entry ? { scope: entry.scope, targets: entry.targets } : { scope: 'library', targets: [] }
 )
 const defaults = sourceLibrary ? buildSavedFilterConditionColumns(sourceLibrary) : []
-const originalColumns = entry ? applySavedColumnFilters(defaults, entry.filters) : defaults
-const columns = shallowRef(originalColumns)
-const originalFilters = JSON.stringify(captureColumnFilters(originalColumns))
-const filters = computed(() => captureColumnFilters(columns.value))
+
+function columnsFromFilters(filters: ReturnType<typeof captureColumnFilters>): ISongsAreaColumn[] {
+  return applySavedColumnFilters(
+    defaults.map((column) => clearFilter({ ...column })),
+    filters,
+    false
+  )
+}
+
+const originalGroups = getSavedFilterGroups(entry).map((group) => columnsFromFilters(group.filters))
+const groupColumns = shallowRef<ISongsAreaColumn[][]>(
+  originalGroups.length ? originalGroups : [defaults.map((column) => clearFilter({ ...column }))]
+)
+const originalPayload = JSON.stringify(
+  getSavedFilterGroups({
+    filters: captureColumnFilters(originalGroups[0] || []),
+    groups: originalGroups.map((columns) => ({ filters: captureColumnFilters(columns) }))
+  })
+)
+const groupsPayload = computed(() =>
+  groupColumns.value.map((columns) => ({ filters: captureColumnFilters(columns) }))
+)
 const scopeChanged = computed(
   () => !entry || target.value.scope !== entry.scope || target.value.targets !== entry.targets
 )
-const conditionsChanged = computed(() => JSON.stringify(filters.value) !== originalFilters)
+const conditionsChanged = computed(
+  () =>
+    JSON.stringify(getSavedFilterGroups({ filters: [], groups: groupsPayload.value })) !==
+    originalPayload
+)
 const scopeOnly = request.kind === 'edit' && request.revealMissing === true
 const validateScope = computed(() => scopeOnly || scopeChanged.value || conditionsChanged.value)
 
@@ -71,7 +97,8 @@ async function close(restoreFocus = true) {
 function saveEditor(name: string) {
   if (settled || !sourceLibrary || runtime.libraryTree.uuid !== libraryUuid) return
   const { scope, targets } = target.value
-  if (!name || !filters.value.length) return
+  const query = buildSavedFilterQueryPayload({ scope, targets }, groupsPayload.value)
+  if (!name || !query.filters.length) return
   if (validateScope.value && scope === 'selection') {
     const missing = resolveSavedFilterTargets(targets, scopeOptions.value).missing.length
     if (!targets.length || missing) {
@@ -89,16 +116,14 @@ function saveEditor(name: string) {
     ...item,
     label: labels.get(item.uuid) ?? item.label
   }))
+  const namedQuery = buildSavedFilterQueryPayload(
+    { scope, targets: namedTargets },
+    query.groups || [{ filters: query.filters }]
+  )
   saveError.value = ''
   try {
     if (request.kind === 'create') {
-      const created = saved.save(
-        libraryUuid,
-        sourceLibrary,
-        name,
-        { scope, targets: namedTargets, filters: filters.value },
-        sourceKey
-      )
+      const created = saved.save(libraryUuid, sourceLibrary, name, namedQuery, sourceKey)
       void close(false)
       request.onCreated(created)
       return
@@ -112,8 +137,10 @@ function saveEditor(name: string) {
       saved.update(libraryUuid, {
         ...current,
         name,
-        ...(scopeChanged.value ? { scope, targets: namedTargets } : {}),
-        ...(conditionsChanged.value ? { filters: filters.value } : {})
+        ...(scopeChanged.value ? { scope: namedQuery.scope, targets: namedQuery.targets } : {}),
+        ...(conditionsChanged.value
+          ? { filters: namedQuery.filters, groups: namedQuery.groups }
+          : {})
       })
     }
   } catch {
@@ -123,7 +150,7 @@ function saveEditor(name: string) {
   void close()
 }
 
-watch([columns, target], () => {
+watch([groupColumns, target], () => {
   saveError.value = ''
 })
 
@@ -141,7 +168,7 @@ onMounted(() => {
     v-if="sourceLibrary"
     :creating="request.kind === 'create'"
     :entry-name="entry?.name"
-    :columns="columns"
+    :group-columns="groupColumns"
     :target="target"
     :validate-scope="validateScope"
     :scope-options="scopeOptions"
@@ -149,7 +176,7 @@ onMounted(() => {
     :scope-only="scopeOnly"
     :save-error="saveError"
     @clear-error="saveError = ''"
-    @filter-change="columns = $event"
+    @groups-change="groupColumns = $event"
     @scope="target = $event"
     @apply="saveEditor"
     @cancel="close()"

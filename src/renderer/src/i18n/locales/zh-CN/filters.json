@@ -82,6 +82,15 @@
     "noResults": "未找到符合筛选条件的曲目",
     "noResultsHint": "可尝试放宽条件或清空筛选。",
     "persistFiltersAfterRestart": "重新启动保留筛选条件",
-    "onlyCuratedArtists": "仅查看精选过的表演者"
+    "onlyCuratedArtists": "仅查看精选过的表演者",
+    "matchCondition": "匹配条件",
+    "excludeCondition": "排除符合条件的曲目",
+    "excludeConditionShort": "排除",
+    "lastDays": "最近 {days} 天",
+    "last7Days": "最近 7 天",
+    "last30Days": "最近 30 天",
+    "absoluteDate": "指定日期",
+    "customRelativeDays": "自定义天数",
+    "customRelativeDaysPlaceholder": "例如 14"
   }
 }

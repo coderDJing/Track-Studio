@@ -21,6 +21,8 @@ const columnFilterFields = [
   'filterNumberTo',
   'filterDate',
   'filterDateTo',
+  'filterDateRelativeDays',
+  'filterNegated',
   'filterCuratedOnly'
 ] as const
 
@@ -31,8 +33,14 @@ export type SavedFilterScope = {
   scope: 'selection' | 'library'
   targets: SavedFilterScopeTarget[]
 }
-export type SavedFilterQuery = SavedFilterScope & {
+export type SavedFilterRuleGroup = {
   filters: SavedColumnFilter[]
+}
+export type SavedFilterQuery = SavedFilterScope & {
+  /** 兼容旧数据与单组场景：始终等于 groups[0].filters */
+  filters: SavedColumnFilter[]
+  /** 多组规则取并集；缺省时按 filters 视为单组 */
+  groups?: SavedFilterRuleGroup[]
 }
 export type SavedFilterScopeOption = {
   uuid: string
@@ -185,6 +193,49 @@ export function applySavedColumnFilters(
   })
 }
 
+export function normalizeSavedFilterGroups(
+  filters: SavedColumnFilter[],
+  groups?: SavedFilterRuleGroup[]
+): SavedFilterRuleGroup[] {
+  const cleanedGroups = Array.isArray(groups)
+    ? groups
+        .map((group) => ({
+          filters: Array.isArray(group?.filters) ? group.filters.filter(isColumnFilter) : []
+        }))
+        .filter((group) => group.filters.length > 0)
+    : []
+  // 多组时 groups 为准；单组或仅改 filters 的旧调用以 filters 为准。
+  if (cleanedGroups.length > 1) return cleanedGroups
+  const cleanedFilters = filters.filter(isColumnFilter)
+  if (cleanedFilters.length) return [{ filters: cleanedFilters }]
+  return cleanedGroups
+}
+
+export function getSavedFilterGroups(
+  query: Pick<SavedFilterQuery, 'filters' | 'groups'> | undefined | null
+): SavedFilterRuleGroup[] {
+  if (!query) return []
+  return normalizeSavedFilterGroups(query.filters || [], query.groups)
+}
+
+export function flattenSavedFilterFilters(
+  query: Pick<SavedFilterQuery, 'filters' | 'groups'> | undefined | null
+): SavedColumnFilter[] {
+  return getSavedFilterGroups(query).flatMap((group) => group.filters)
+}
+
+export function buildSavedFilterQueryPayload(
+  scope: SavedFilterScope,
+  groups: SavedFilterRuleGroup[]
+): SavedFilterQuery {
+  const normalized = normalizeSavedFilterGroups(groups[0]?.filters || [], groups)
+  return {
+    ...scope,
+    filters: normalized[0]?.filters || [],
+    groups: normalized
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -231,11 +282,19 @@ function readSavedFilters(libraryUuid: string): SavedSongFilter[] {
         typeof entry.name !== 'string' ||
         (entry.sourceLibrary !== undefined && !isSavedFilterLibrary(entry.sourceLibrary)) ||
         (isDjSavedFilterLibrary(entry.sourceLibrary) &&
-          (typeof entry.sourceKey !== 'string' || !entry.sourceKey)) ||
-        !Array.isArray(entry.filters) ||
-        !entry.filters.every(isColumnFilter)
+          (typeof entry.sourceKey !== 'string' || !entry.sourceKey))
       )
         return []
+      const rawFilters = Array.isArray(entry.filters) ? entry.filters.filter(isColumnFilter) : []
+      const rawGroups = Array.isArray(entry.groups)
+        ? entry.groups.flatMap((group) => {
+            if (!isRecord(group) || !Array.isArray(group.filters)) return []
+            const filters = group.filters.filter(isColumnFilter)
+            return filters.length ? [{ filters }] : []
+          })
+        : undefined
+      const groups = normalizeSavedFilterGroups(rawFilters, rawGroups)
+      if (!groups.length) return []
       const scope = readSavedFilterScope(entry)
       return scope
         ? [
@@ -243,7 +302,8 @@ function readSavedFilters(libraryUuid: string): SavedSongFilter[] {
               ...scope,
               id: entry.id,
               name: entry.name,
-              filters: entry.filters,
+              filters: groups[0].filters,
+              groups,
               sourceLibrary: entry.sourceLibrary ?? 'CuratedLibrary',
               sourceKey: isDjSavedFilterLibrary(entry.sourceLibrary)
                 ? String(entry.sourceKey)
@@ -273,8 +333,12 @@ export const useSavedSongFiltersStore = defineStore('savedSongFilters', () => {
     query: SavedFilterQuery,
     sourceKey?: string
   ) => {
+    const normalized = buildSavedFilterQueryPayload(
+      { scope: query.scope, targets: query.targets },
+      normalizeSavedFilterGroups(query.filters || [], query.groups)
+    )
     const item = {
-      ...query,
+      ...normalized,
       id: prefix + crypto.randomUUID(),
       name: name.trim(),
       sourceLibrary,
@@ -283,11 +347,20 @@ export const useSavedSongFiltersStore = defineStore('savedSongFilters', () => {
     write(libraryUuid, [...list(libraryUuid), item])
     return item
   }
-  const update = (libraryUuid: string, item: SavedSongFilter) =>
+  const update = (libraryUuid: string, item: SavedSongFilter) => {
+    const normalized = buildSavedFilterQueryPayload(
+      { scope: item.scope, targets: item.targets },
+      normalizeSavedFilterGroups(item.filters || [], item.groups)
+    )
+    const next = {
+      ...item,
+      ...normalized
+    }
     write(
       libraryUuid,
-      list(libraryUuid).map((entry) => (entry.id === item.id ? item : entry))
+      list(libraryUuid).map((entry) => (entry.id === next.id ? next : entry))
     )
+  }
   const remove = (libraryUuid: string, id: string) =>
     write(
       libraryUuid,

@@ -56,6 +56,12 @@
     "doneSelecting": "Done",
     "removeCondition": "Remove condition",
     "empty": "No smart playlists yet",
-    "needName": "Enter a name."
+    "needName": "Enter a name.",
+    "addGroup": "Add rule group",
+    "orGroup": "Or match all of the following",
+    "removeGroup": "Remove group",
+    "exportToFolder": "Export to folder",
+    "exportEmpty": "This smart playlist has no tracks to export.",
+    "exportFailed": "Could not export the smart playlist."
   }
 }

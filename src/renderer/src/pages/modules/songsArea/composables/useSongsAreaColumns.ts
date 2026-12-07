@@ -6,7 +6,8 @@ import {
 } from '@renderer/utils/playbackQueueSnapshot'
 import { useTagFilterMembership } from '@renderer/composables/useTagFilterMembership'
 import { sortSongColumns } from '@renderer/utils/songListColumnSort'
-import { filterSongColumns } from '@renderer/utils/songListColumnFilters'
+import { filterSongColumns, filterSongsBySavedFilter } from '@renderer/utils/songListColumnFilters'
+import { clearColumnFilter } from '@renderer/utils/songColumnFilterEdit'
 import { computed, ref, toRaw, watch, type ComputedRef, type ShallowRef } from 'vue'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 import type {
@@ -168,7 +169,12 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
       ? originalSongInfoArr.value.filter((song) => subset.has(rendererFilePathKey(song.filePath)))
       : [...originalSongInfoArr.value]
     if (params.savedFilterQuery?.value && params.savedFilterColumns) {
-      filtered = filterSongColumns(filtered, params.savedFilterColumns.value, columnFilterOptions)
+      filtered = filterSongsBySavedFilter(
+        filtered,
+        params.savedFilterQuery.value,
+        params.savedFilterColumns.value.map((column) => clearColumnFilter({ ...column })),
+        columnFilterOptions
+      )
     }
     if (songsAreaState.totalSongCount !== filtered.length) {
       songsAreaState.totalSongCount = filtered.length
@@ -355,9 +361,17 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   }
 
   watch(
-    () => [songsAreaState.songListUUID, params.savedFilterQuery?.value?.filters] as const,
-    ([id, filters], [previousId, previousFilters]) => {
-      if (id === previousId && filters !== previousFilters) applyChangedSettings()
+    () =>
+      [
+        songsAreaState.songListUUID,
+        params.savedFilterQuery?.value?.filters,
+        params.savedFilterQuery?.value?.groups
+      ] as const,
+    ([id, filters, groups], previous) => {
+      const [previousId, previousFilters, previousGroups] = previous || []
+      if (id === previousId && (filters !== previousFilters || groups !== previousGroups)) {
+        applyChangedSettings()
+      }
     }
   )
 

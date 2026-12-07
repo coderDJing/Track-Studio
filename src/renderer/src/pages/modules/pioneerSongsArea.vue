@@ -28,6 +28,7 @@ import { usePlaylistColumnSettings } from '@renderer/pages/modules/songsArea/com
 import { buildSavedFilterConditionColumns } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import {
   applySavedColumnFilters,
+  flattenSavedFilterFilters,
   getDjSavedFilterSourceKey,
   getUsbSavedFilterSource,
   resolveDjSavedFilterLibrary,
@@ -97,7 +98,7 @@ const savedFilterColumns = computed(() =>
   savedFilter.value
     ? applySavedColumnFilters(
         buildSavedFilterConditionColumns(savedFilter.value.sourceLibrary),
-        savedFilter.value.filters
+        flattenSavedFilterFilters(savedFilter.value)
       )
     : undefined
 )
@@ -264,6 +265,7 @@ const {
   visibleSongs,
   columnData: displayColumnData,
   savedFilterColumns,
+  savedFilterQuery: savedFilter,
   getSavedPlaylistPath: (id) => savedView.getPlaylistPath(id),
   setSavedFilterCount: (count) => {
     if (pioneerSongsAreaState.totalSongCount !== count) pioneerSongsAreaState.totalSongCount = count

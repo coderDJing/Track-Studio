@@ -44,10 +44,10 @@ const props = defineProps<{
   scopeOnly?: boolean
   sourceLibrary: SavedFilterLibrary
   scopeOptions: SavedFilterScopeOption[]
-  columns: ISongsAreaColumn[]
+  groupColumns: ISongsAreaColumn[][]
 }>()
 const emit = defineEmits<{
-  filterChange: [columns: ISongsAreaColumn[]]
+  groupsChange: [groups: ISongsAreaColumn[][]]
   scope: [target: SavedFilterScope]
   cancel: []
   apply: [name: string]
@@ -68,14 +68,11 @@ const runtime = useRuntimeStore()
 const keyStyle = computed(() =>
   runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
 )
-const conditions = computed(() =>
-  props.columns
-    .filter((column) => column.filterActive)
-    .map((column) => ({
-      key: column.key,
-      label: t(column.columnName),
-      value: describeColumnFilter(column, keyStyle.value)
-    }))
+const conditionCount = computed(() =>
+  props.groupColumns.reduce(
+    (count, columns) => count + columns.filter((column) => column.filterActive).length,
+    0
+  )
 )
 const unavailableTargets = computed(
   () => resolveSavedFilterTargets(props.target.targets, props.scopeOptions).missing.length
@@ -87,11 +84,16 @@ const saveHint = computed(() => {
     if (unavailableTargets.value)
       return t('savedFilters.unavailableTargets', { count: unavailableTargets.value })
   }
-  if (!conditions.value.length) return t('savedFilters.needCondition')
+  if (!conditionCount.value) return t('savedFilters.needCondition')
   return ''
 })
-const firstColumn = props.columns.find((column) => column.filterActive)
-const expanded = shallowRef(firstColumn ? { ...firstColumn } : undefined)
+const firstCondition = (() => {
+  for (let groupIndex = 0; groupIndex < props.groupColumns.length; groupIndex++) {
+    const column = props.groupColumns[groupIndex]?.find((item) => item.filterActive)
+    if (column) return { groupIndex, key: column.key }
+  }
+})()
+const expanded = shallowRef<{ groupIndex: number; key: string } | undefined>(firstCondition)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const hotkeyScope = `saved-filter-editor:${crypto.randomUUID()}`
 
@@ -106,62 +108,134 @@ function save() {
 
 watch(name, () => emit('clearError'))
 
-const rows = computed(() => {
-  const column = expanded.value
-  if (!column || conditions.value.some((condition) => condition.key === column.key)) {
-    return conditions.value
+function getGroupColumns(groupIndex: number) {
+  return props.groupColumns[groupIndex] || []
+}
+
+function conditionsOf(groupIndex: number) {
+  return getGroupColumns(groupIndex)
+    .filter((column) => column.filterActive)
+    .map((column) => ({
+      key: column.key,
+      label: t(column.columnName),
+      value: describeColumnFilter(column, keyStyle.value)
+    }))
+}
+
+function rowsOf(groupIndex: number) {
+  const columns = getGroupColumns(groupIndex)
+  const conditions = conditionsOf(groupIndex)
+  const current = expanded.value
+  const pendingColumn =
+    current?.groupIndex === groupIndex
+      ? columns.find((column) => column.key === current.key)
+      : undefined
+  if (!pendingColumn || conditions.some((condition) => condition.key === pendingColumn.key)) {
+    return conditions
   }
-  const pending = { key: column.key, label: t(column.columnName), value: '' }
-  const byKey = new Map(
-    [...conditions.value, pending].map((condition) => [condition.key, condition])
-  )
-  return props.columns.flatMap(({ key }) => {
+  const pending = {
+    key: pendingColumn.key,
+    label: t(pendingColumn.columnName),
+    value: ''
+  }
+  const byKey = new Map([...conditions, pending].map((condition) => [condition.key, condition]))
+  return columns.flatMap(({ key }) => {
     const condition = byKey.get(key)
     return condition ? [condition] : []
   })
-})
-const availableColumns = computed(() =>
-  props.columns
-    .filter(
-      (column) => column.filterType && !column.filterActive && column.key !== expanded.value?.key
-    )
-    .map((column) => ({ value: column.key, label: t(column.columnName) }))
-)
-const selectedKeys = computed(() => {
-  const column = props.columns.find(({ key }) => key === expanded.value?.key)
-  return parseSelectedKeyFilter(column?.filterValue || '') || []
-})
-
-function toggleCondition(key: string) {
-  const column = props.columns.find((item) => item.key === key)
-  expanded.value = column && expanded.value?.key !== key ? { ...column } : undefined
 }
 
-function changeCondition(key: string, payload: ColumnFilterPayload) {
+function availableColumnsOf(groupIndex: number) {
+  const expandedKey = expanded.value?.groupIndex === groupIndex ? expanded.value.key : undefined
+  return getGroupColumns(groupIndex)
+    .filter((column) => column.filterType && !column.filterActive && column.key !== expandedKey)
+    .map((column) => ({ value: column.key, label: t(column.columnName) }))
+}
+
+function expandedColumn(groupIndex: number) {
+  const key = expanded.value?.groupIndex === groupIndex ? expanded.value.key : undefined
+  return key ? getGroupColumns(groupIndex).find((column) => column.key === key) : undefined
+}
+
+function selectedKeysOf(groupIndex: number) {
+  const column = expandedColumn(groupIndex)
+  return parseSelectedKeyFilter(column?.filterValue || '') || []
+}
+
+function updateGroup(groupIndex: number, columns: ISongsAreaColumn[]) {
   emit(
-    'filterChange',
-    props.columns.map((column) =>
+    'groupsChange',
+    props.groupColumns.map((group, index) => (index === groupIndex ? columns : group))
+  )
+}
+
+function toggleCondition(groupIndex: number, key: string) {
+  const column = getGroupColumns(groupIndex).find((item) => item.key === key)
+  expanded.value =
+    column && !(expanded.value?.groupIndex === groupIndex && expanded.value.key === key)
+      ? { groupIndex, key }
+      : undefined
+}
+
+function changeCondition(groupIndex: number, key: string, payload: ColumnFilterPayload) {
+  updateGroup(
+    groupIndex,
+    getGroupColumns(groupIndex).map((column) =>
       column.key === key ? applyColumnFilter(column, payload) : column
     )
   )
 }
 
-async function removeCondition(key: string) {
-  const index = rows.value.findIndex((row) => row.key === key)
+function changeKeyNegation(groupIndex: number, key: string, negated: boolean) {
+  const column = getGroupColumns(groupIndex).find((item) => item.key === key)
+  if (!column) return
+  const keys = parseSelectedKeyFilter(column.filterValue || '') || []
+  changeCondition(groupIndex, key, { type: 'keys', keys, negated })
+}
+
+async function removeCondition(groupIndex: number, key: string) {
+  const rows = rowsOf(groupIndex)
+  const index = rows.findIndex((row) => row.key === key)
   expanded.value = undefined
-  emit(
-    'filterChange',
-    props.columns.map((column) => (column.key === key ? clearColumnFilter(column) : column))
+  updateGroup(
+    groupIndex,
+    getGroupColumns(groupIndex).map((column) =>
+      column.key === key ? clearColumnFilter(column) : column
+    )
   )
   await nextTick()
-  const buttons = dialog.value?.querySelectorAll<HTMLButtonElement>(
-    '.saved-filter-editor__condition'
-  )
+  const groupEl = dialog.value?.querySelectorAll('.saved-filter-editor__group')[groupIndex]
+  const buttons = groupEl?.querySelectorAll<HTMLButtonElement>('.saved-filter-editor__condition')
   const next =
     buttons?.[index] ??
     buttons?.[index - 1] ??
-    dialog.value?.querySelector<HTMLElement>('.saved-filter-editor__add [role="combobox"]')
+    groupEl?.querySelector<HTMLElement>('.saved-filter-editor__add [role="combobox"]')
   next?.focus()
+}
+
+function addGroup() {
+  const template = props.groupColumns[0] || []
+  const blank = template.map((column) => clearColumnFilter({ ...column }))
+  emit('groupsChange', [...props.groupColumns, blank])
+  expanded.value = undefined
+  void nextTick(() => {
+    const groups = dialog.value?.querySelectorAll('.saved-filter-editor__group')
+    const last = groups?.[groups.length - 1]
+    last?.querySelector<HTMLElement>('.saved-filter-editor__add [role="combobox"]')?.focus()
+  })
+}
+
+function removeGroup(groupIndex: number) {
+  if (props.groupColumns.length <= 1) return
+  const next = props.groupColumns.filter((_, index) => index !== groupIndex)
+  emit('groupsChange', next.length ? next : props.groupColumns)
+  if (expanded.value?.groupIndex === groupIndex) expanded.value = undefined
+  else if (expanded.value && expanded.value.groupIndex > groupIndex) {
+    expanded.value = {
+      groupIndex: expanded.value.groupIndex - 1,
+      key: expanded.value.key
+    }
+  }
 }
 
 function cancelOnEscape(event: KeyboardEvent) {
@@ -242,59 +316,119 @@ watch(
           </div>
           <div v-if="!scopeOnly" class="saved-filter-editor__field">
             <span class="saved-filter-editor__label">{{ t('savedFilters.conditions') }}</span>
-            <div v-for="condition in rows" :key="condition.key" class="saved-filter-editor__rule">
-              <button
-                type="button"
-                class="button saved-filter-editor__condition"
-                :aria-expanded="expanded?.key === condition.key"
-                @click="toggleCondition(condition.key)"
-              >
-                <span>{{ condition.label }}</span>
-                <span class="saved-filter-editor__value">{{
-                  expanded?.key === condition.key ? '' : condition.value
-                }}</span>
-                <span class="saved-filter-editor__chevron" aria-hidden="true">›</span>
-              </button>
-              <div
-                v-if="expanded && expanded.key === condition.key"
-                class="saved-filter-editor__form"
-              >
-                <SongKeyFilterWheel
-                  v-if="condition.key === 'key'"
-                  :model-value="selectedKeys"
-                  :style-name="keyStyle"
-                  compact
-                  @update:model-value="
-                    changeCondition(condition.key, { type: 'keys', keys: $event })
-                  "
-                />
-                <SongColumnFilterFields
-                  v-else
-                  :key="condition.key"
-                  v-bind="getColumnFilterFields(expanded)"
-                  live
-                  @change="changeCondition(condition.key, $event)"
-                />
+            <div
+              v-for="(columns, groupIndex) in groupColumns"
+              :key="groupIndex"
+              class="saved-filter-editor__group"
+            >
+              <div v-if="groupIndex > 0" class="saved-filter-editor__or" role="separator">
+                <span>{{ t('savedFilters.orGroup') }}</span>
                 <button
-                  v-if="conditions.some((item) => item.key === condition.key)"
                   type="button"
-                  class="button button--compact saved-filter-editor__remove"
-                  @click="removeCondition(condition.key)"
+                  class="button button--compact saved-filter-editor__remove-group"
+                  @click="removeGroup(groupIndex)"
                 >
-                  {{ t('savedFilters.removeCondition') }}
+                  {{ t('savedFilters.removeGroup') }}
                 </button>
               </div>
+              <div
+                v-for="condition in rowsOf(groupIndex)"
+                :key="`${groupIndex}:${condition.key}`"
+                class="saved-filter-editor__rule"
+              >
+                <button
+                  type="button"
+                  class="button saved-filter-editor__condition"
+                  :aria-expanded="
+                    expanded?.groupIndex === groupIndex && expanded.key === condition.key
+                  "
+                  @click="toggleCondition(groupIndex, condition.key)"
+                >
+                  <span>{{ condition.label }}</span>
+                  <span class="saved-filter-editor__value">{{
+                    expanded?.groupIndex === groupIndex && expanded.key === condition.key
+                      ? ''
+                      : condition.value
+                  }}</span>
+                  <span class="saved-filter-editor__chevron" aria-hidden="true">›</span>
+                </button>
+                <div
+                  v-if="
+                    expanded && expanded.groupIndex === groupIndex && expanded.key === condition.key
+                  "
+                  class="saved-filter-editor__form"
+                >
+                  <template v-if="condition.key === 'key'">
+                    <div class="radio-group saved-filter-editor__match-mode">
+                      <label class="radio">
+                        <input
+                          type="radio"
+                          :name="`key-match-${groupIndex}`"
+                          value="match"
+                          :checked="!expandedColumn(groupIndex)?.filterNegated"
+                          @change="changeKeyNegation(groupIndex, condition.key, false)"
+                        />
+                        <span class="dot"></span>{{ t('filters.matchCondition') }}
+                      </label>
+                      <label class="radio">
+                        <input
+                          type="radio"
+                          :name="`key-match-${groupIndex}`"
+                          value="exclude"
+                          :checked="!!expandedColumn(groupIndex)?.filterNegated"
+                          @change="changeKeyNegation(groupIndex, condition.key, true)"
+                        />
+                        <span class="dot"></span>{{ t('filters.excludeCondition') }}
+                      </label>
+                    </div>
+                    <SongKeyFilterWheel
+                      :model-value="selectedKeysOf(groupIndex)"
+                      :style-name="keyStyle"
+                      compact
+                      @update:model-value="
+                        changeCondition(groupIndex, condition.key, {
+                          type: 'keys',
+                          keys: $event,
+                          negated: !!expandedColumn(groupIndex)?.filterNegated
+                        })
+                      "
+                    />
+                  </template>
+                  <SongColumnFilterFields
+                    v-else-if="expandedColumn(groupIndex)"
+                    :key="`${groupIndex}:${condition.key}`"
+                    v-bind="getColumnFilterFields(expandedColumn(groupIndex)!)"
+                    live
+                    @change="changeCondition(groupIndex, condition.key, $event)"
+                  />
+                  <button
+                    v-if="conditionsOf(groupIndex).some((item) => item.key === condition.key)"
+                    type="button"
+                    class="button button--compact saved-filter-editor__remove"
+                    @click="removeCondition(groupIndex, condition.key)"
+                  >
+                    {{ t('savedFilters.removeCondition') }}
+                  </button>
+                </div>
+              </div>
+              <div v-if="availableColumnsOf(groupIndex).length" class="saved-filter-editor__add">
+                <BaseSelect
+                  :options="availableColumnsOf(groupIndex)"
+                  :placeholder="t('savedFilters.addCondition')"
+                  :aria-label="t('savedFilters.addCondition')"
+                  width="100%"
+                  :show-bubble="false"
+                  @change="(key) => typeof key === 'string' && toggleCondition(groupIndex, key)"
+                />
+              </div>
             </div>
-            <div v-if="availableColumns.length" class="saved-filter-editor__add">
-              <BaseSelect
-                :options="availableColumns"
-                :placeholder="t('savedFilters.addCondition')"
-                :aria-label="t('savedFilters.addCondition')"
-                width="100%"
-                :show-bubble="false"
-                @change="(key) => typeof key === 'string' && toggleCondition(key)"
-              />
-            </div>
+            <button
+              type="button"
+              class="button button--compact saved-filter-editor__add-group"
+              @click="addGroup"
+            >
+              {{ t('savedFilters.addGroup') }}
+            </button>
           </div>
         </div>
         <div class="dialog-footer">
@@ -323,7 +457,7 @@ watch(
   flex-direction: column;
 }
 .saved-filter-editor__content {
-  min-height: 0;
+  max-height: min(70vh, 560px);
   overflow-y: auto;
   padding: 14px 20px 16px;
   display: grid;
@@ -367,6 +501,45 @@ watch(
   font-size: 12px;
   color: var(--text-weak);
 }
+.saved-filter-editor__group {
+  display: grid;
+  gap: 6px;
+}
+.saved-filter-editor__or {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 2px;
+  color: var(--text-weak);
+  font-size: 12px;
+}
+.saved-filter-editor__or::before,
+.saved-filter-editor__or::after {
+  content: none;
+}
+.saved-filter-editor__or > span {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.saved-filter-editor__or > span::before,
+.saved-filter-editor__or > span::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.saved-filter-editor__remove-group {
+  flex-shrink: 0;
+}
+.saved-filter-editor__add-group {
+  justify-self: start;
+  margin-top: 4px;
+}
 .saved-filter-editor__condition {
   display: grid;
   width: 100%;
@@ -394,5 +567,49 @@ watch(
 }
 .saved-filter-editor__condition[aria-expanded='true'] .saved-filter-editor__chevron {
   transform: rotate(90deg);
+}
+.saved-filter-editor__match-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 10px;
+  color: var(--text);
+}
+.saved-filter-editor__match-mode .radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.saved-filter-editor__match-mode input[type='radio'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+.saved-filter-editor__match-mode .dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  position: relative;
+}
+.saved-filter-editor__match-mode .dot::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+}
+.saved-filter-editor__match-mode input[type='radio']:checked + .dot::after {
+  opacity: 1;
+}
+.saved-filter-editor__match-mode input:focus-visible + .dot {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>
