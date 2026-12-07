@@ -36,6 +36,13 @@ export async function runQqMusicTrackAction(
       await open(selection)
       break
     }
+    case 'tracks.detectAudioQuality': {
+      const [ready] = await prepareTracks([clicked])
+      if (!ready) break
+      const { detectAudioQualityForFile } = await import('./audioQualityActions')
+      await detectAudioQualityForFile({ filePath: ready.filePath, songTitle: ready.title })
+      break
+    }
     case 'tracks.convertFormat':
       await startNeteaseAudioConvert(selection, runtime.setting.audioExt, prepareTracks)
       break
@@ -108,7 +115,12 @@ export async function runQqMusicTrackAction(
         await import('./externalLibraryPlaylist')
       await openExternalLibraryPlaylistForSelectedTracks({
         tracks: selection,
-        kind: action === 'library.writeToEngineDjPlaylist' ? 'engineDj' : action === 'library.writeToTraktorPlaylist' ? 'traktor' : 'serato',
+        kind:
+          action === 'library.writeToEngineDjPlaylist'
+            ? 'engineDj'
+            : action === 'library.writeToTraktorPlaylist'
+              ? 'traktor'
+              : 'serato',
         prepareTracks
       })
       break

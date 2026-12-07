@@ -132,6 +132,7 @@
     "curatedArtistMultiCountBadge": "{count}",
     "curatedArtistMultiCountBadgeTitle": "命中 {count} 个精选表演者：{artists}",
     "saveCoverAs": "封面另存为",
+    "detectAudioQuality": "检测音质",
     "convertFormat": "转换格式",
     "convertNonMp3ToMp3": "统一转为 MP3",
     "editMetadata": "编辑曲目信息",

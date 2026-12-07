@@ -132,6 +132,7 @@
     "curatedArtistMultiCountBadge": "{count}",
     "curatedArtistMultiCountBadgeTitle": "Matched {count} curated artists: {artists}",
     "saveCoverAs": "Save cover as",
+    "detectAudioQuality": "Check audio quality",
     "convertFormat": "Convert format",
     "convertNonMp3ToMp3": "Convert All to MP3",
     "editMetadata": "Edit track info",

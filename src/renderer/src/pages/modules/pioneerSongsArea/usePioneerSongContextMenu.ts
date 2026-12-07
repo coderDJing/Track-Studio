@@ -14,6 +14,7 @@ import {
 } from '@renderer/utils/musicSearch'
 import { t } from '@renderer/utils/translate'
 import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
+import { detectAudioQualityForFile } from '@renderer/utils/audioQualityActions'
 import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IMenu, ISongInfo } from '../../../../../types/globals'
@@ -76,6 +77,7 @@ const buildPioneerSongMenuGroups = (
   groups.push([{ menuName: 'similarTracks.menu' }])
   groups.push([{ menuName: 'fingerprints.analyzeAndAdd' }])
   groups.push([{ menuName: 'tracks.clearTrackCache' }])
+  groups.push([{ menuName: 'tracks.detectAudioQuality' }])
   groups.push([{ menuName: 'stemSeparation.menu' }])
   if (showCalculateSetDuration) {
     groups.push([{ menuName: 'playlist.calculateSetDuration' }])
@@ -224,6 +226,18 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
         await openLibraryStemSeparationDialog({
           filePath: song.filePath,
           songTitle: song.title
+        })
+        return
+      }
+      case 'tracks.detectAudioQuality': {
+        if (!existingTracks.length) {
+          await showSelectedMissingHint()
+          return
+        }
+        const target = existingTracks[0]
+        await detectAudioQualityForFile({
+          filePath: target.filePath,
+          songTitle: target.title
         })
         return
       }

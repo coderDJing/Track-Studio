@@ -23,6 +23,7 @@ import { invokeMetadataAutoFill } from '@renderer/utils/metadataAutoFill'
 import { explainAcoustIdLookupBlock } from '@renderer/utils/acoustid'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { startAudioConvertFromFiles } from '@renderer/utils/audioConvertActions'
+import { detectAudioQualityForFile } from '@renderer/utils/audioQualityActions'
 import {
   showNeteaseSongInFolder,
   startNeteaseAudioConvert,
@@ -562,6 +563,23 @@ export function useSongItemContextMenu(
             updates
           }
         }
+        return null
+      }
+      case 'tracks.detectAudioQuality': {
+        let targetSong = song
+        if (
+          isNeteaseStreamView ||
+          isNeteaseStreamSong(song) ||
+          selectedSongsForMenu.some(isNeteaseStreamSong)
+        ) {
+          const mapped = await mapNeteaseSongsToLocalFiles([song])
+          if (!mapped.length) return null
+          targetSong = mapped[0]
+        }
+        await detectAudioQualityForFile({
+          filePath: targetSong.filePath,
+          songTitle: targetSong.title
+        })
         return null
       }
       case 'tracks.convertFormat': {
