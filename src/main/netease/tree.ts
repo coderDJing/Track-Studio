@@ -7,7 +7,7 @@ import {
   NETEASE_PLAYLIST_PREFIX,
   getNeteasePlaylistId
 } from '@shared/netease'
-import type { NeteaseTreeGroup } from './catalogSync'
+import type { NeteasePlaylistSyncState, NeteaseTreeGroup } from './catalogSync'
 
 /**
  * 把网易云虚拟子树挂到 `getLibrary()` 的返回值上。
@@ -32,10 +32,15 @@ type TreeNode = {
   order?: number | null
   /** 渲染层曲目数徽标直接读它：虚拟节点没有磁盘目录，扫不出来 */
   trackCount?: number
-  /** 上次同步时这张列表是否读取失败，渲染层据此显示警示 */
-  syncState?: 'ok' | 'unreadable'
+  /** 上次同步的警示：unreadable 没拉到曲目；copyright 曲目已更新但无法在线播放 */
+  syncState?: NeteasePlaylistSyncState
   /** 专辑与歌单的悬停说明不同 */
   neteaseKind?: 'playlist' | 'album'
+}
+
+function readNeteaseSyncState(value: string): NeteasePlaylistSyncState {
+  if (value === 'unreadable' || value === 'copyright') return value
+  return 'ok'
 }
 
 export function getNeteaseGroupsFromDb(): NeteaseTreeGroup[] {
@@ -85,7 +90,7 @@ export function getNeteaseGroupsFromDb(): NeteaseTreeGroup[] {
         title: String(row.title || ''),
         trackCount: Number(row.track_count) || 0,
         coverUrl: String(row.cover_url || ''),
-        syncState: row.sync_state === 'unreadable' ? ('unreadable' as const) : ('ok' as const)
+        syncState: readNeteaseSyncState(String(row.sync_state))
       }))
     if (items.length) groups.push({ id, title, items })
   }

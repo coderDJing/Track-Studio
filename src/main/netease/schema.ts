@@ -112,7 +112,8 @@ export function applyNeteaseSchema(instance: SqliteDatabase): void {
       PRIMARY KEY (list_root, song_id)
     );
   `)
-  // 旧库的 netease_playlist 没有这一列；'unreadable' 表示上次同步时这张歌单读取失败（隐私/无权限）
+  // 旧库的 netease_playlist 没有这一列。
+  // ok：正常；unreadable：这次没拉到曲目；copyright：曲目已更新，但整张专辑无法在网易云在线播放。
   addColumnIfMissing(
     instance,
     'netease_playlist',

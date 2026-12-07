@@ -28,8 +28,11 @@ interface IDir {
    * 有值时曲目数统计一律以它为准，不再走磁盘扫描。
    */
   trackCount?: number
-  /** 网易云歌单上次同步是否读取失败，渲染层据此给出警示徽标 */
-  syncState?: 'ok' | 'unreadable'
+  /**
+   * 网易云列表的同步警示。unreadable：这次没拉到曲目；copyright：曲目已更新，
+   * 但整张专辑无法在网易云在线播放。两种都用同一个警示徽标，悬停文案不同。
+   */
+  syncState?: 'ok' | 'unreadable' | 'copyright'
   /** 网易云虚拟节点：专辑和歌单的悬停说明不同 */
   neteaseKind?: 'playlist' | 'album'
 }

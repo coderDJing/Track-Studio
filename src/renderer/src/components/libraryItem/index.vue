@@ -35,6 +35,7 @@ import {
 import { showNearMouseTip } from '@renderer/utils/nearMouseTip'
 import type { IDir } from '../../../../types/globals'
 import { isNeteaseVirtualUuid } from '@shared/netease'
+import { neteaseUnreadableHintKey } from '@renderer/utils/neteaseSyncCopy'
 const listIcon = listIconAsset
 const listIconMaskStyle = {
   '--icon-mask': `url("${listIcon}")`
@@ -355,12 +356,12 @@ const showTrackCount = computed(
     runtime.setting.showPlaylistTrackCount &&
     trackCount.value !== null
 )
-// 网易云歌单上次同步读取失败：即使关了「显示曲目数」也要露出警示
-const syncUnreadable = computed(() => dirData.value?.syncState === 'unreadable')
+// 网易云没拉到曲目，或整张专辑因版权无法在线播放：即使关了「显示曲目数」也要露出同一个警示徽标
+const syncUnreadable = computed(
+  () => dirData.value?.syncState === 'unreadable' || dirData.value?.syncState === 'copyright'
+)
 const neteaseUnreadableHint = computed(() =>
-  dirData.value?.neteaseKind === 'album'
-    ? t('netease.unreadableAlbumHint')
-    : t('netease.unreadablePlaylistHint')
+  t(neteaseUnreadableHintKey(dirData.value?.neteaseKind, dirData.value?.syncState))
 )
 const showCountBadge = computed(() => showTrackCount.value || syncUnreadable.value)
 const countBadgeText = computed(() =>

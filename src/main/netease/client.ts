@@ -1,6 +1,11 @@
 import { createCipheriv, randomBytes } from 'node:crypto'
 import { log } from '../log'
 import { fetchWithSystemProxy } from '../fetchWithSystemProxy'
+import {
+  albumPlaybackLabel,
+  parseAlbumDetailTracks,
+  type NeteaseAlbumTracks
+} from './albumPrivilege'
 import { formatNeteaseDiagError, isSkippableCatalogError, NeteaseApiError } from './errors'
 
 /**
@@ -59,6 +64,8 @@ export type NeteaseSongUrl = {
   level: string
 }
 
+export type { NeteaseAlbumTracks }
+
 export type QrLoginState = {
   /** 800 过期 / 801 待扫 / 802 已扫待确认 / 803 成功 */
   code: number
@@ -78,16 +85,6 @@ const asNum = (value: unknown): number => {
     return Number.isFinite(parsed) ? parsed : 0
   }
   return 0
-}
-
-/** 从专辑详情里取出曲目 id。没有专辑对象也没有 songs 数组时必须抛，不能当成空专辑。 */
-function parseAlbumTrackIds(detail: Json, albumId: string): string[] {
-  const album = asObj(detail.album)
-  if (album) return asArr(album.songs).map((item) => String(asNum(asObj(item)?.id)))
-  if (Array.isArray(detail.songs)) {
-    return asArr(detail.songs).map((item) => String(asNum(asObj(item)?.id)))
-  }
-  throw new NeteaseApiError(`专辑 ${albumId} 没有返回详情`, 0, asNum(detail.code))
 }
 
 // ---------------------------------------------------------------- 加密
@@ -426,15 +423,17 @@ export class NeteaseClient {
   }
 
   /**
-   * 专辑曲目 id。
+   * 专辑曲目 id，以及整张专辑是否因版权无法在网易云在线播放。
    * 先走 `/v1/album/detail`（body 里带 id）。这一项自己的业务失败再试
    * `/v1/album/{id}`（id 在路径上）。两次都失败时把最后一次错误抛出去，由同步层跳过这一张。
-   * 登录失效、超时、限流不回退，原样上抛。
+   * 登录失效、超时、限流不回退，原样上抛，也不能当成版权不可播。
    */
-  async albumTrackIds(albumId: string): Promise<string[]> {
+  async albumTrackIds(albumId: string): Promise<NeteaseAlbumTracks> {
     const primaryPath = '/v1/album/detail'
     try {
-      return parseAlbumTrackIds(await this.weapi(primaryPath, { id: albumId }), albumId)
+      const tracks = parseAlbumDetailTracks(await this.weapi(primaryPath, { id: albumId }), albumId)
+      this.logAlbumTracks(primaryPath, albumId, tracks, '专辑曲目')
+      return tracks
     } catch (error) {
       if (!isSkippableCatalogError(error)) throw error
       const primary = formatNeteaseDiagError(error)
@@ -448,11 +447,9 @@ export class NeteaseClient {
       }
       const fallbackPath = `/v1/album/${albumId}`
       try {
-        const ids = parseAlbumTrackIds(await this.weapi(fallbackPath), albumId)
-        log.info(
-          `[netease-diag] 专辑曲目回退成功 path=${fallbackPath} id=${albumId} 曲目=${ids.length} 结果=成功`
-        )
-        return ids
+        const tracks = parseAlbumDetailTracks(await this.weapi(fallbackPath), albumId)
+        this.logAlbumTracks(fallbackPath, albumId, tracks, '专辑曲目回退成功')
+        return tracks
       } catch (fallbackError) {
         const diag = formatNeteaseDiagError(fallbackError)
         const outcome = isSkippableCatalogError(fallbackError) ? '跳过' : '中止'
@@ -462,6 +459,22 @@ export class NeteaseClient {
         throw fallbackError
       }
     }
+  }
+
+  /**
+   * 回退成功、或首次就不是「可播」时记一行。普通可播专辑不打，避免每次同步刷满日志。
+   * 版权和混合必须留下分类，方便和「两条接口都失败」的 unreadable-unknown 分开。
+   */
+  private logAlbumTracks(
+    path: string,
+    albumId: string,
+    tracks: NeteaseAlbumTracks,
+    headline: string
+  ): void {
+    if (headline === '专辑曲目' && tracks.playback === 'playable') return
+    log.info(
+      `[netease-diag] ${headline} path=${path} id=${albumId} 曲目=${tracks.ids.length} 分类=${albumPlaybackLabel(tracks.playback)} 原因=${tracks.reason} 结果=成功`
+    )
   }
 
   async songDetails(ids: string[]): Promise<Map<string, NeteaseSong>> {

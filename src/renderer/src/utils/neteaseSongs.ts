@@ -259,7 +259,7 @@ type NeteaseGroupPayload = {
     title: string
     trackCount: number
     coverUrl: string
-    syncState?: 'ok' | 'unreadable'
+    syncState?: 'ok' | 'unreadable' | 'copyright'
     neteaseKind?: 'playlist' | 'album'
   }>
 }
@@ -270,9 +270,9 @@ const toTrackCount = (value: unknown): number | undefined => {
   return Number.isFinite(count) && count >= 0 ? Math.floor(count) : undefined
 }
 
-/** 只有读取失败需要落到节点上；'ok' 留空，避免树上多一份无用字段 */
-const toSyncState = (value: unknown): 'unreadable' | undefined =>
-  value === 'unreadable' ? 'unreadable' : undefined
+/** 只有需要警示徽标的状态落到节点上；'ok' 留空，避免树上多一份无用字段 */
+const toSyncState = (value: unknown): 'unreadable' | 'copyright' | undefined =>
+  value === 'unreadable' || value === 'copyright' ? value : undefined
 
 /**
  * 登录/同步成功后，把服务器返回的分组结构贴到树里的 NeteaseLibrary 节点上。

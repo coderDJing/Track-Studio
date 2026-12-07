@@ -13,7 +13,10 @@ import { getLoggedInUserId } from './session'
  * 不碰文件系统与下载。
  */
 
-export type NeteasePlaylistSyncState = 'ok' | 'unreadable'
+export type NeteasePlaylistSyncState = 'ok' | 'unreadable' | 'copyright'
+
+/** playlist：隐私/无权限；album：两条详情都没返回曲目；copyright：曲目已更新，但整张专辑无法在线播放 */
+export type NeteaseSkippedReason = 'playlist' | 'album' | 'copyright'
 
 export type NeteaseTreeGroup = {
   id: string
@@ -30,8 +33,11 @@ export type NeteaseTreeGroup = {
 export type CatalogSyncResult = {
   account: { userId: string; nickname: string; avatarUrl: string; vipType: number }
   groups: NeteaseTreeGroup[]
-  /** 本次同步被跳过的歌单或专辑；reason 用来选悬停和汇总文案 */
-  skipped: Array<{ playlistId: string; title: string; reason: 'playlist' | 'album' }>
+  /**
+   * 需要在手动同步对话框里说明的项。
+   * copyright 不是「没写入」：曲目已经更新，只是整张专辑在网易云在线播放不可用。
+   */
+  skipped: Array<{ playlistId: string; title: string; reason: NeteaseSkippedReason }>
   playlistCount: number
   trackCount: number
   syncedAtMs: number
@@ -133,13 +139,12 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
   // 先把歌单标题写进库并通知渲染层画树。
   // 曲目关系仍等全部拉完再一次性落库，避免半截写入触发孤儿清理。
   const serverCounts = new Map(all.map((item) => [item.playlistId, item.trackCount]))
-  // 第一段先沿用上次的 sync_state：中途若整次中止（非隐私类错误），不能让此前读不了的歌单被重置成 ok
-  const previousUnreadable = new Set(
-    selectPlaylistSyncStatesOfUser
-      .all(listRoot, userId)
-      .filter((row) => String(row.sync_state) === 'unreadable')
-      .map((row) => String(row.playlist_id))
-  )
+  // 第一段先沿用上次的 sync_state：中途若整次中止，不能把不可读或版权标记刷成 ok
+  const previousStates = new Map<string, NeteasePlaylistSyncState>()
+  for (const row of selectPlaylistSyncStatesOfUser.all(listRoot, userId)) {
+    const state = normalizeSyncState(String(row.sync_state))
+    if (state !== 'ok') previousStates.set(String(row.playlist_id), state)
+  }
   db.transaction(() => {
     insertAccount.run(
       listRoot,
@@ -160,11 +165,11 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
         item.coverUrl,
         item.trackCount,
         index,
-        previousUnreadable.has(item.playlistId) ? 'unreadable' : 'ok'
+        previousStates.get(item.playlistId) ?? 'ok'
       )
     }
   })()
-  options.onGroupsReady?.(buildGroups(all, serverCounts, previousUnreadable))
+  options.onGroupsReady?.(buildGroups(all, serverCounts, previousStates))
 
   // 先把所有歌单的曲目 id 拉全再落库。
   //
@@ -179,15 +184,36 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
   const itemsByPlaylist = new Map<string, string[]>()
   const pendingSongIds = new Set<string>()
   const unreadableIds = new Set<string>()
-  const skipped: Array<{ playlistId: string; title: string; reason: 'playlist' | 'album' }> = []
+  const copyrightIds = new Set<string>()
+  const skipped: Array<{ playlistId: string; title: string; reason: NeteaseSkippedReason }> = []
   let trackCount = 0
   let countMismatches = 0
   for (const item of all) {
     try {
-      const ids =
-        item.kind === 'album'
-          ? await neteaseClient.albumTrackIds(item.playlistId)
-          : await neteaseClient.playlistTrackIds(item.playlistId)
+      let ids: string[]
+      if (item.kind === 'album') {
+        const tracks = await neteaseClient.albumTrackIds(item.playlistId)
+        ids = tracks.ids
+        if (tracks.playback === 'copyright') {
+          // 曲目列表是齐的，要写入。标记只影响徽标和手动同步说明，不阻止落库。
+          copyrightIds.add(item.playlistId)
+          skipped.push({
+            playlistId: item.playlistId,
+            title: item.title,
+            reason: 'copyright'
+          })
+          log.info(
+            `[netease-diag] 专辑在线不可播放 id=${item.playlistId} kind=${item.kind} title=「${item.title}」 分类=copyright-unplayable 原因=${tracks.reason} 结果=已更新曲目`
+          )
+        } else if (tracks.playback === 'mixed') {
+          // 有的曲目仍可在线播放：不用整张专辑的官方文案，曲目照常更新，也不进对话框。
+          log.info(
+            `[netease-diag] 专辑权限混合 id=${item.playlistId} kind=${item.kind} title=「${item.title}」 分类=mixed 原因=${tracks.reason} 结果=不使用整张专辑版权文案，曲目照常更新`
+          )
+        }
+      } else {
+        ids = await neteaseClient.playlistTrackIds(item.playlistId)
+      }
       itemsByPlaylist.set(item.playlistId, ids)
       for (const id of ids) pendingSongIds.add(id)
       trackCount += ids.length
@@ -199,10 +225,12 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
       }
     } catch (error) {
       if (isSkippableCatalogError(error)) {
-        // 一张读不了的列表不能拖垮整次同步：否则后面的列表一条曲目都写不进去
+        // 一张读不了的列表不能拖垮整次同步：否则后面的列表一条曲目都写不进去。
+        // 登录失效、超时、限流走下面的中止分支，不会记成版权或 unreadable-unknown。
         const diag = formatNeteaseDiagError(error)
+        const classification = item.kind === 'album' ? 'unreadable-unknown' : 'playlist-unreadable'
         log.warn(
-          `[netease] 歌单不可读取 title=「${item.title}」 id=${item.playlistId} kind=${item.kind} serverCount=${item.trackCount} status=${diag.status} code=${diag.code} 结果=跳过，保留上次的曲目关系`,
+          `[netease] 歌单不可读取 title=「${item.title}」 id=${item.playlistId} kind=${item.kind} serverCount=${item.trackCount} status=${diag.status} code=${diag.code} 分类=${classification} 结果=跳过，保留上次的曲目关系`,
           error
         )
         unreadableIds.add(item.playlistId)
@@ -222,9 +250,12 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
       throw new Error(`同步中断：拉取歌单「${item.title}」失败（${message}）`, { cause: error })
     }
   }
-  const skippedSummary = formatSkippedSummary(skipped, all)
+  const unreadableSkipped = skipped.filter((item) => item.reason !== 'copyright')
+  const copyrightSkipped = skipped.filter((item) => item.reason === 'copyright')
+  const skippedSummary = formatSkippedSummary(unreadableSkipped, all)
+  const copyrightSummary = formatSkippedSummary(copyrightSkipped, all)
   log.info(
-    `[netease-diag] 明细拉取完成 成功=${itemsByPlaylist.size} 跳过=${skipped.length} 曲目=${trackCount} 与服务器计数不一致=${countMismatches} 跳过项=${skippedSummary}`
+    `[netease-diag] 明细拉取完成 成功=${itemsByPlaylist.size} 跳过=${unreadableSkipped.length} 版权不可播=${copyrightSkipped.length} 曲目=${trackCount} 与服务器计数不一致=${countMismatches} 跳过项=${skippedSummary} 版权不可播项=${copyrightSummary}`
   )
 
   /** 落库时真正采用的曲目数（跳过拉取的歌单按库里的旧值算），树和库必须同源 */
@@ -272,7 +303,7 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
         item.coverUrl,
         count,
         index,
-        unreadableIds.has(item.playlistId) ? 'unreadable' : 'ok'
+        syncStateFor(item.playlistId, copyrightIds, unreadableIds)
       )
       resolvedCounts.set(item.playlistId, count)
     }
@@ -284,12 +315,12 @@ export async function syncCatalog(options: CatalogSyncOptions = {}): Promise<Cat
     }
   })()
 
-  const groups = buildGroups(all, resolvedCounts, unreadableIds)
+  const groups = buildGroups(all, resolvedCounts, finalSyncStates(all, copyrightIds, unreadableIds))
   options.onGroupsReady?.(groups)
   await upsertSongDetails(db, listRoot, Array.from(pendingSongIds))
 
   log.info(
-    `[netease-diag] 同步完成 userId=${userId} 歌单=${all.length} 曲目=${trackCount} 不可读=${skipped.length} 耗时=${Date.now() - startedAt}ms 跳过项=${skippedSummary}`
+    `[netease-diag] 同步完成 userId=${userId} 歌单=${all.length} 曲目=${trackCount} 不可读=${unreadableSkipped.length} 版权不可播=${copyrightSkipped.length} 耗时=${Date.now() - startedAt}ms 跳过项=${skippedSummary} 版权不可播项=${copyrightSummary}`
   )
   return {
     account,
@@ -332,9 +363,43 @@ export async function upsertSongDetails(
   })()
 }
 
-/** 同步汇总里列出被跳过的歌单，日志轮转后仍能按 id / kind 检索。 */
+function normalizeSyncState(value: string): NeteasePlaylistSyncState {
+  if (value === 'unreadable' || value === 'copyright') return value
+  return 'ok'
+}
+
+function syncStateFor(
+  playlistId: string,
+  copyrightIds: Set<string>,
+  unreadableIds: Set<string>
+): NeteasePlaylistSyncState {
+  if (copyrightIds.has(playlistId)) return 'copyright'
+  if (unreadableIds.has(playlistId)) return 'unreadable'
+  return 'ok'
+}
+
+function finalSyncStates(
+  playlists: NeteasePlaylist[],
+  copyrightIds: Set<string>,
+  unreadableIds: Set<string>
+): Map<string, NeteasePlaylistSyncState> {
+  const states = new Map<string, NeteasePlaylistSyncState>()
+  for (const item of playlists) {
+    const state = syncStateFor(item.playlistId, copyrightIds, unreadableIds)
+    if (state !== 'ok') states.set(item.playlistId, state)
+  }
+  return states
+}
+
+function skippedClassification(reason: NeteaseSkippedReason): string {
+  if (reason === 'copyright') return 'copyright-unplayable'
+  if (reason === 'album') return 'unreadable-unknown'
+  return 'playlist-unreadable'
+}
+
+/** 同步汇总里列出被标记的列表，日志轮转后仍能按 id / kind / 分类检索。 */
 function formatSkippedSummary(
-  skipped: Array<{ playlistId: string; title: string; reason: 'playlist' | 'album' }>,
+  skipped: Array<{ playlistId: string; title: string; reason: NeteaseSkippedReason }>,
   playlists: NeteasePlaylist[]
 ): string {
   if (skipped.length === 0) return '(无)'
@@ -342,7 +407,7 @@ function formatSkippedSummary(
   return skipped
     .map((item) => {
       const kind = kindById.get(item.playlistId) ?? '-'
-      return `id=${item.playlistId} kind=${kind} title=「${item.title}」`
+      return `id=${item.playlistId} kind=${kind} title=「${item.title}」 分类=${skippedClassification(item.reason)}`
     })
     .join('；')
 }
@@ -350,7 +415,7 @@ function formatSkippedSummary(
 function buildGroups(
   playlists: NeteasePlaylist[],
   countsByPlaylist: Map<string, number>,
-  unreadableIds: Set<string>
+  states: Map<string, NeteasePlaylistSyncState>
 ): NeteaseTreeGroup[] {
   const toItems = (rows: NeteasePlaylist[]) =>
     rows.map((row) => ({
@@ -359,7 +424,7 @@ function buildGroups(
       // 与落库同源：以真正写进库的曲目数为准
       trackCount: countsByPlaylist.get(row.playlistId) ?? row.trackCount,
       coverUrl: row.coverUrl,
-      syncState: unreadableIds.has(row.playlistId) ? ('unreadable' as const) : ('ok' as const)
+      syncState: states.get(row.playlistId) ?? ('ok' as const)
     }))
 
   const groups: NeteaseTreeGroup[] = []

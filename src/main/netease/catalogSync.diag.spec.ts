@@ -141,8 +141,10 @@ describe('网易云同步诊断日志', () => {
     expect(albumLine).toContain('serverCount=20')
     expect(albumLine).toContain('status=200')
     expect(albumLine).toContain('code=401')
+    expect(albumLine).toContain('分类=unreadable-unknown')
+    expect(albumLine).not.toContain('copyright-unplayable')
 
-    const skippedText = `id=22 kind=created title=「私密歌单」；id=382082218 kind=album title=「${ALBUM_TITLE}」`
+    const skippedText = `id=22 kind=created title=「私密歌单」 分类=playlist-unreadable；id=382082218 kind=album title=「${ALBUM_TITLE}」 分类=unreadable-unknown`
     const detail = lineMatching(infoLines(), '明细拉取完成')
     expect(detail).toContain('成功=1')
     expect(detail).toContain('跳过=2')
@@ -218,9 +220,11 @@ describe('网易云同步诊断日志', () => {
     expect(line).toContain('serverCount=20')
     expect(line).toContain('status=200')
     expect(line).toContain('code=400')
+    expect(line).toContain('分类=unreadable-unknown')
     expect(line).toContain('结果=跳过')
+    expect(line).not.toContain('copyright-unplayable')
     expect(lineMatching(infoLines(), '同步完成')).toContain(
-      `跳过项=id=382082218 kind=album title=「${ALBUM_TITLE}」`
+      `跳过项=id=382082218 kind=album title=「${ALBUM_TITLE}」 分类=unreadable-unknown`
     )
     const kept = db
       .prepare(
@@ -235,6 +239,107 @@ describe('网易云同步诊断日志', () => {
       { playlist_id: '1', sync_state: 'ok' },
       { playlist_id: '382082218', sync_state: 'unreadable' }
     ])
+  })
+
+  it('整张专辑的曲目都无法在线播放时写入曲目，并用版权文案而不是未知失败', async () => {
+    if (!db) throw new Error('测试库未准备好')
+    db.prepare(
+      `INSERT INTO netease_playlist_item (list_root, playlist_id, song_id, position)
+       VALUES ('root', '382082218', '555', 0)`
+    ).run()
+    client.listPlaylists.mockResolvedValue([liked])
+    client.listAlbums.mockResolvedValue([album])
+    client.playlistTrackIds.mockResolvedValue(['7'])
+    client.albumTrackIds.mockResolvedValue({
+      ids: ['11', '22'],
+      playback: 'copyright',
+      reason: '全部 2 首 privilege.st=-100 pl=0'
+    })
+
+    const result = await syncCatalog()
+
+    expect(result.skipped).toEqual([
+      { playlistId: '382082218', title: ALBUM_TITLE, reason: 'copyright' }
+    ])
+    expect(result.trackCount).toBe(3)
+    const albumGroup = result.groups.find((group) => group.id === 'album')
+    expect(albumGroup?.items[0]).toMatchObject({
+      playlistId: '382082218',
+      syncState: 'copyright',
+      trackCount: 2
+    })
+    const line = lineMatching(infoLines(), 'id=382082218')
+    expect(line).toContain('专辑在线不可播放')
+    expect(line).toContain(`title=「${ALBUM_TITLE}」`)
+    expect(line).toContain('kind=album')
+    expect(line).toContain('分类=copyright-unplayable')
+    expect(line).toContain('原因=全部 2 首 privilege.st=-100 pl=0')
+    expect(line).toContain('结果=已更新曲目')
+    expect(lineMatching(infoLines(), '同步完成')).toContain('版权不可播=1')
+    expect(lineMatching(infoLines(), '同步完成')).toContain(
+      `版权不可播项=id=382082218 kind=album title=「${ALBUM_TITLE}」 分类=copyright-unplayable`
+    )
+    expect(warnLines().some((text) => text.includes('分类=unreadable-unknown'))).toBe(false)
+    const stored = db
+      .prepare(
+        `SELECT song_id FROM netease_playlist_item WHERE playlist_id = '382082218' ORDER BY position`
+      )
+      .all() as Array<{ song_id: string }>
+    expect(stored).toEqual([{ song_id: '11' }, { song_id: '22' }])
+    const states = db
+      .prepare(`SELECT playlist_id, sync_state FROM netease_playlist ORDER BY sort_index`)
+      .all() as Array<{ playlist_id: string; sync_state: string }>
+    expect(states).toEqual([
+      { playlist_id: '1', sync_state: 'ok' },
+      { playlist_id: '382082218', sync_state: 'copyright' }
+    ])
+  })
+
+  it('专辑里既有可播也有不可播曲目时不标记整张专辑，曲目仍然写入', async () => {
+    client.listPlaylists.mockResolvedValue([])
+    client.listAlbums.mockResolvedValue([album])
+    client.albumTrackIds.mockResolvedValue({
+      ids: ['11', '22'],
+      playback: 'mixed',
+      reason: '不可播=1 可播=1 缺权限=0，不把整张专辑标成暂时无法播放'
+    })
+
+    const result = await syncCatalog()
+
+    expect(result.skipped).toEqual([])
+    const line = lineMatching(infoLines(), '分类=mixed')
+    expect(line).toContain(`id=382082218`)
+    expect(line).toContain(`title=「${ALBUM_TITLE}」`)
+    expect(line).toContain('kind=album')
+    expect(line).toContain('不使用整张专辑版权文案')
+    expect(infoLines().some((text) => text.includes('copyright-unplayable'))).toBe(false)
+    if (!db) throw new Error('测试库未准备好')
+    const state = db
+      .prepare(`SELECT sync_state FROM netease_playlist WHERE playlist_id = '382082218'`)
+      .get() as { sync_state: string }
+    expect(state.sync_state).toBe('ok')
+  })
+
+  it('fee=8 但标记为可播的专辑不进跳过列表', async () => {
+    client.listPlaylists.mockResolvedValue([])
+    client.listAlbums.mockResolvedValue([album])
+    client.albumTrackIds.mockResolvedValue({
+      ids: ['11'],
+      playback: 'playable',
+      reason: '可播=1 缺权限=0'
+    })
+
+    const result = await syncCatalog()
+    expect(result.skipped).toEqual([])
+    expect(infoLines().some((text) => text.includes('copyright-unplayable'))).toBe(false)
+    expect(infoLines().some((text) => text.includes('unreadable-unknown'))).toBe(false)
+    if (!db) throw new Error('测试库未准备好')
+    const state = db
+      .prepare(
+        `SELECT sync_state, track_count FROM netease_playlist WHERE playlist_id = '382082218'`
+      )
+      .get() as { sync_state: string; track_count: number }
+    expect(state).toEqual({ sync_state: 'ok', track_count: 1 })
   })
 
   it.each([

@@ -68,14 +68,18 @@ type NeteaseGroupPayload = {
     title: string
     trackCount: number
     coverUrl: string
-    syncState?: 'ok' | 'unreadable'
+    syncState?: 'ok' | 'unreadable' | 'copyright'
   }>
 }
 
 type NeteaseSyncResult = {
   groups?: NeteaseGroupPayload[]
-  /** 这次被跳过的歌单或专辑；reason 决定汇总文案 */
-  skipped?: Array<{ playlistId?: string; title?: string; reason?: 'playlist' | 'album' }>
+  /** 手动同步要说明的项。copyright 的曲目已经写入，只是整张专辑无法在线播放 */
+  skipped?: Array<{
+    playlistId?: string
+    title?: string
+    reason?: 'playlist' | 'album' | 'copyright'
+  }>
   playlistCount?: number
   trackCount?: number
 }
@@ -217,7 +221,11 @@ const notifySkippedNeteasePlaylists = async (result: NeteaseSyncResult | null): 
   if (dialog.names.length === 0) return
   await confirm({
     title: t(dialog.titleKey),
-    content: [t(dialog.explanationKey), dialog.names.join('、'), t(dialog.closingKey)],
+    content: [
+      ...dialog.sentences.map((sentence) => t(sentence.key, sentence.params)),
+      dialog.names.join('、'),
+      t(dialog.closingKey)
+    ],
     confirmShow: false
   })
 }

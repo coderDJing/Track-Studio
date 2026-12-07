@@ -171,8 +171,9 @@ describe('网易云目录诊断日志', () => {
       }
       throw new Error(path)
     })
-    const ids = await settleRetries(new NeteaseClient().albumTrackIds('382082218'))
-    expect(ids).toEqual(['11', '22'])
+    const tracks = await settleRetries(new NeteaseClient().albumTrackIds('382082218'))
+    expect(tracks.ids).toEqual(['11', '22'])
+    expect(tracks.playback).toBe('unknown')
 
     const first = lineMatching('专辑曲目首次失败')
     expect(first).toContain('path=/v1/album/detail')
@@ -186,8 +187,53 @@ describe('网易云目录诊断日志', () => {
     expect(fallback).toContain('path=/v1/album/382082218')
     expect(fallback).toContain('id=382082218')
     expect(fallback).toContain('曲目=2')
+    expect(fallback).toContain('分类=privilege-unknown')
     expect(fallback).toContain('结果=成功')
     expect(warnLines().some((text) => text.includes('结果=跳过'))).toBe(false)
+    expect(warnLines().some((text) => text.includes('copyright-unplayable'))).toBe(false)
+  })
+
+  it('回退拿到的曲目 privilege.st=-100 且 pl=0 时记成版权不可播，曲目 id 仍返回', async () => {
+    vi.useFakeTimers()
+    f.fetch.mockImplementation(async (raw: string) => {
+      const path = new URL(raw).pathname
+      if (path.endsWith('/v1/album/detail')) {
+        return jsonResponse({ code: 400, message: '参数错误' })
+      }
+      if (path.endsWith('/v1/album/382082218')) {
+        return jsonResponse({
+          code: 200,
+          album: { songs: [], size: 2 },
+          songs: [
+            { id: 11, fee: 8, st: 1, privilege: { st: -100, pl: 0, fee: 0 } },
+            { id: 22, fee: 8, st: 1, privilege: { st: -100, pl: 0, fee: 0 } }
+          ]
+        })
+      }
+      throw new Error(path)
+    })
+    const tracks = await settleRetries(new NeteaseClient().albumTrackIds('382082218'))
+    expect(tracks.ids).toEqual(['11', '22'])
+    expect(tracks.playback).toBe('copyright')
+    const fallback = infoLines().find((text) => text.includes('专辑曲目回退成功'))
+    expect(fallback).toContain('id=382082218')
+    expect(fallback).toContain('分类=copyright-unplayable')
+    expect(fallback).toContain('privilege.st=-100 pl=0')
+    expect(fallback).toContain('结果=成功')
+  })
+
+  it('fee=8 但 privilege 仍可播时不记成版权不可播', async () => {
+    f.fetch.mockResolvedValue(
+      jsonResponse({
+        code: 200,
+        album: { songs: [] },
+        songs: [{ id: 11, fee: 8, st: 1, privilege: { st: 0, pl: 999000, fee: 8 } }]
+      })
+    )
+    const tracks = await new NeteaseClient().albumTrackIds('382082218')
+    expect(tracks.ids).toEqual(['11'])
+    expect(tracks.playback).toBe('playable')
+    expect(infoLines().some((text) => text.includes('copyright-unplayable'))).toBe(false)
   })
 
   it('专辑两条接口都是业务失败时记下回退结果，并把错误抛给同步层跳过', async () => {
