@@ -94,6 +94,7 @@ const actions = {
   'tracks.prioritizeAnalysis': 'scan',
   'fingerprints.analyzeAndAdd': 'fingerprint',
   'playlist.fingerprintDeduplicate': 'fingerprint',
+  'tracks.detectAudioQuality': 'health',
   'tracks.convertFormat': 'convert',
   'tracks.convertNonMp3ToMp3': 'convert',
   'stemSeparation.menu': 'layers',

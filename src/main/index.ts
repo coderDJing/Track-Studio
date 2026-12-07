@@ -101,6 +101,7 @@ import { registerHorizontalBrowseTransportHandlers } from './ipc/horizontalBrows
 import { stopHorizontalBrowseTransportSnapshotBroadcaster } from './ipc/horizontalBrowseTransportSnapshotBroadcaster'
 import { registerDevSongListTraceHandlers } from './ipc/devSongListTraceHandlers'
 import { registerCollectionHealthHandlers } from './ipc/collectionHealthHandlers'
+import { registerAudioQualityDetectionHandlers } from './ipc/audioQualityDetectionHandlers'
 import { registerHotCueHandlers } from './ipc/hotCueHandlers'
 import { registerMemoryCueHandlers } from './ipc/memoryCueHandlers'
 import { maybeShowWhatsNew, registerWhatsNewHandlers } from './services/whatsNew'
@@ -397,6 +398,7 @@ registerHotCueHandlers()
 registerMemoryCueHandlers()
 registerDevSongListTraceHandlers()
 registerCollectionHealthHandlers()
+registerAudioQualityDetectionHandlers()
 
 // 歌单视图快照的后台核对入口。用注册钩子接 watcher，而不是让 watcher 直接 import 服务：
 // 服务要 import mainWindow 推刷新事件，而 mainWindow/index 又 import 了 watcher，直连会成环。

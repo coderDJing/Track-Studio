@@ -1,0 +1,47 @@
+{
+  "audioQuality": {
+    "menu": "检测音质",
+    "dialogTitle": "音质检测",
+    "analyzing": "正在分析频谱和位深…",
+    "analyzeFailed": "检测失败：{error}",
+    "overallSuspicious": "发现可疑之处",
+    "overallInconclusive": "部分项目不好判断",
+    "overallLooksOk": "未发现明显作假痕迹",
+    "disclaimer": "高码率有损和本身高频就少的母带，经常看不出明显切断，结果可能是「不好判断」。本检测只报告，不会改文件。",
+    "spectrumTitle": "频率能量概览",
+    "spectrumHint": "横轴从低频到最高可表示频率；竖轴是相对能量。若右侧提前掉到接近底部，可能是有损转码或上采样。",
+    "cutoffLabel": "估计内容上限约 {hz} Hz",
+    "cutoffUnknown": "没有找到明显的内容切断点",
+    "fileMeta": "{sampleRate} Hz · {bits} · {bitrate}",
+    "bitsUnknown": "位深未知",
+    "bitrateUnknown": "码率未知",
+    "verdictPass": "看起来正常",
+    "verdictFail": "可疑",
+    "verdictInconclusive": "不好判断",
+    "verdictNotApplicable": "不适用",
+    "kind": {
+      "fakeLossless": "假无损",
+      "fakeHighBitrate": "假高码率",
+      "fakeHiRes": "假高解析",
+      "fake24Bit": "假 24bit"
+    },
+    "msg": {
+      "losslessLooksOk": "无损壳里的高频延伸看起来正常。",
+      "losslessLikelyTranscode": "更像是有损转码后再封进无损格式（内容大约到 {cutoffHz} Hz 就断了）。",
+      "losslessHardToTell": "高频有衰减（约到 {cutoffHz} Hz），但不够陡，也可能是母带本身偏暗，不好判断。",
+      "lossyLooksOk": "有损文件的频谱与声明码率大致相符。",
+      "lossyLikelyLowerRate": "文件标成约 {bitrateKbps} kbps，但内容大约只到 {cutoffHz} Hz，更像更低码率。",
+      "lossyHardToTell": "标称约 {bitrateKbps} kbps。高码率有损常常没有明显切断，单凭频谱不好判断。",
+      "hiResLooksOk": "高采样率文件的高频延伸看起来正常。",
+      "hiResLikelyUpsampled": "文件是 {sampleRate} Hz，但内容大约只到 {cutoffHz} Hz，更像从较低采样率抬上来的。",
+      "hiResHardToTell": "高采样率文件的高频情况不够明确，不好判断。",
+      "hiResNotApplicable": "采样率是 {sampleRate} Hz，不算高解析，此项跳过。",
+      "bitDepthLooksOk": "有效位深大约 {effectiveBits} bit，与声明接近。",
+      "bitDepthLikelyPadded": "声明 {bits} bit，但有效内容大约只有 {effectiveBits} bit，更像低位深垫高。",
+      "bitDepthHardToTell": "位深线索不够明确，不好判断。",
+      "bitDepthNotApplicable": "不是 24bit（或更高）声明，此项跳过。",
+      "containerNotLossless": "这不是无损格式，假无损检查不适用。",
+      "containerNotLossy": "这不是有损格式，假高码率检查不适用。"
+    }
+  }
+}

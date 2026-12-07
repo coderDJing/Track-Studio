@@ -197,6 +197,7 @@ it('uses ordinary-list labels, including writes that need confirmation, and omit
     'tracks.editMetadata',
     'fingerprints.analyzeAndAdd',
     'tracks.clearTrackCache',
+    'tracks.detectAudioQuality',
     'tracks.convertFormat',
     'stemSeparation.menu',
     'bpmFix.menu'

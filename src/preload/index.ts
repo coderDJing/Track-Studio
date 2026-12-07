@@ -287,6 +287,7 @@ const invokePrefixes = [
   'analysis-runtime:',
   'app-update:',
   'audio:convert:',
+  'audio:quality:',
   'audio:metadata:',
   'clipboard:',
   'cloudSync/',

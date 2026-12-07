@@ -87,6 +87,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
       'tracks.reanalyzePlaylist',
       'fingerprints.analyzeAndAdd',
       'playlist.fingerprintDeduplicate',
+      'tracks.detectAudioQuality',
       'tracks.convertFormat',
       'tracks.convertNonMp3ToMp3',
       'stemSeparation.menu',

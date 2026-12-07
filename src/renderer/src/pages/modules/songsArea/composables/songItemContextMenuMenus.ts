@@ -66,7 +66,7 @@ export const createDefaultMenuArr = (songListUUID: string): IMenu[][] => [
   [{ menuName: 'similarTracks.menu' }],
   [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'tracks.editMetadata' }],
   [{ menuName: 'fingerprints.analyzeAndAdd' }],
-  [{ menuName: 'tracks.convertFormat' }],
+  [{ menuName: 'tracks.detectAudioQuality' }, { menuName: 'tracks.convertFormat' }],
   [{ menuName: 'tracks.clearTrackCache' }],
   [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
 ]
@@ -97,7 +97,7 @@ export const createRecycleMenuArr = (): IMenu[][] => [
   [{ menuName: 'similarTracks.menu' }],
   [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'tracks.editMetadata' }],
   [{ menuName: 'fingerprints.analyzeAndAdd' }],
-  [{ menuName: 'tracks.convertFormat' }],
+  [{ menuName: 'tracks.detectAudioQuality' }, { menuName: 'tracks.convertFormat' }],
   [{ menuName: 'tracks.clearTrackCache' }],
   [{ menuName: 'stemSeparation.menu' }]
 ]
@@ -181,7 +181,7 @@ export const createStreamingTrackMenuArr = (options: {
   ...(options.reveal ? [[{ menuName: 'tracks.showInFileExplorer' as const }]] : []),
   createMusicSearchMenuItems(),
   [{ menuName: 'similarTracks.menu' }],
-  [{ menuName: 'tracks.convertFormat' }],
+  [{ menuName: 'tracks.detectAudioQuality' }, { menuName: 'tracks.convertFormat' }],
   ...(options.removeLocal ? [[{ menuName: 'tracks.clearTrackCache' as const }]] : []),
   [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
 ]
@@ -199,7 +199,7 @@ export const createNeteaseSetStreamMenuArr = (): IMenu[][] => [
   [{ menuName: 'netease.downloadToLocal' }],
   [{ menuName: 'library.removeFromSet' }],
   createMusicSearchMenuItems(),
-  [{ menuName: 'tracks.convertFormat' }],
+  [{ menuName: 'tracks.detectAudioQuality' }, { menuName: 'tracks.convertFormat' }],
   [{ menuName: 'bpmFix.menu' }]
 ]
 

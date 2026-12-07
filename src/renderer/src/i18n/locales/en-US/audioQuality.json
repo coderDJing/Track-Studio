@@ -1,0 +1,47 @@
+{
+  "audioQuality": {
+    "menu": "Check audio quality",
+    "dialogTitle": "Audio quality check",
+    "analyzing": "Analyzing spectrum and bit depth…",
+    "analyzeFailed": "Check failed: {error}",
+    "overallSuspicious": "Suspicious signs found",
+    "overallInconclusive": "Some checks are inconclusive",
+    "overallLooksOk": "No obvious fakes detected",
+    "disclaimer": "High-bitrate lossy files and naturally dark masters often lack a clear cutoff, so results may stay inconclusive. This check only reports; it never rewrites files.",
+    "spectrumTitle": "Frequency energy overview",
+    "spectrumHint": "Left is low frequency, right is Nyquist. If energy drops to the floor early on the right, it may be a lossy transcode or upsample.",
+    "cutoffLabel": "Estimated content ceiling ≈ {hz} Hz",
+    "cutoffUnknown": "No clear content cutoff found",
+    "fileMeta": "{sampleRate} Hz · {bits} · {bitrate}",
+    "bitsUnknown": "Bit depth unknown",
+    "bitrateUnknown": "Bitrate unknown",
+    "verdictPass": "Looks OK",
+    "verdictFail": "Suspicious",
+    "verdictInconclusive": "Hard to tell",
+    "verdictNotApplicable": "N/A",
+    "kind": {
+      "fakeLossless": "Fake lossless",
+      "fakeHighBitrate": "Fake high bitrate",
+      "fakeHiRes": "Fake hi-res",
+      "fake24Bit": "Fake 24-bit"
+    },
+    "msg": {
+      "losslessLooksOk": "High-frequency extension inside the lossless container looks normal.",
+      "losslessLikelyTranscode": "Likely a lossy transcode stored as lossless (content falls off around {cutoffHz} Hz).",
+      "losslessHardToTell": "Highs roll off around {cutoffHz} Hz, but not steeply — could also be a dark master.",
+      "lossyLooksOk": "The lossy spectrum roughly matches the claimed bitrate.",
+      "lossyLikelyLowerRate": "Tagged around {bitrateKbps} kbps, but content only reaches about {cutoffHz} Hz — looks lower-rate.",
+      "lossyHardToTell": "Claimed about {bitrateKbps} kbps. High-rate lossy often has no clear cutoff, so spectrum alone is inconclusive.",
+      "hiResLooksOk": "High-sample-rate extension looks normal.",
+      "hiResLikelyUpsampled": "File is {sampleRate} Hz, but content only reaches about {cutoffHz} Hz — likely upsampled.",
+      "hiResHardToTell": "Hi-res highs are unclear; hard to tell.",
+      "hiResNotApplicable": "Sample rate is {sampleRate} Hz, so hi-res check is skipped.",
+      "bitDepthLooksOk": "Effective depth is about {effectiveBits} bit, close to the claim.",
+      "bitDepthLikelyPadded": "Claims {bits} bit, but effective content is about {effectiveBits} bit — likely padded.",
+      "bitDepthHardToTell": "Bit-depth evidence is unclear.",
+      "bitDepthNotApplicable": "Not a 24-bit (or higher) claim; skipped.",
+      "containerNotLossless": "Not a lossless format; fake-lossless check skipped.",
+      "containerNotLossy": "Not a lossy format; fake high-bitrate check skipped."
+    }
+  }
+}

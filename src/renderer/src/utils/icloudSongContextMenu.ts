@@ -3,6 +3,7 @@ import confirm from '@renderer/components/confirmDialog'
 import exportDialog from '@renderer/components/exportDialog'
 import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import { requestAudioConversion } from '@renderer/utils/audioConvertActions'
+import { detectAudioQualityForFile } from '@renderer/utils/audioQualityActions'
 import openConvertDialog from '@renderer/components/audioConvertDialog'
 import selectSongListDialog from '@renderer/components/selectSongListDialog'
 import { createMusicSearchMenuItems } from '@renderer/utils/musicSearch'
@@ -68,7 +69,7 @@ export function createIcloudSongMenuArr(options?: { canRemoveDownload?: boolean 
     [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'tracks.editMetadata' }],
     [{ menuName: 'fingerprints.analyzeAndAdd' }],
     [{ menuName: 'tracks.clearTrackCache' }],
-    [{ menuName: 'tracks.convertFormat' }],
+    [{ menuName: 'tracks.detectAudioQuality' }, { menuName: 'tracks.convertFormat' }],
     [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
   ]
 }
@@ -478,6 +479,16 @@ export async function handleIcloudSongMenuChoice(params: {
     return
   }
 
+  if (params.menuName === 'tracks.detectAudioQuality') {
+    const prepared = await prepareIcloudSongsForLocalAction(params.songs)
+    if (!prepared?.length) {
+      await reportFailure(params.songs)
+      return
+    }
+    const target = prepared[0]
+    await detectAudioQualityForFile({ filePath: target.filePath, songTitle: target.title })
+    return
+  }
   if (params.menuName === 'tracks.convertFormat') {
     if (!songs.length) return
     const choice = await openConvertDialog({ sourceExts: extensionsOf(songs) })
