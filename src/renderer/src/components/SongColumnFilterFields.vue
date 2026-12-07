@@ -267,6 +267,12 @@ const handleConfirm = (event: KeyboardEvent) => {
   event.preventDefault()
   if (!props.live) emit('submit')
 }
+
+function confirmCustomRelativeDays(event: KeyboardEvent) {
+  applyCustomRelativeDays()
+  handleConfirm(event)
+}
+
 watch(
   () => (props.live ? getPayload() : undefined),
   (payload) => {
@@ -430,10 +436,7 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
           :placeholder="t('filters.customRelativeDaysPlaceholder')"
           style="width: 100%"
           @blur="applyCustomRelativeDays"
-          @keydown.enter.stop="
-            applyCustomRelativeDays()
-            handleConfirm($event)
-          "
+          @keydown.enter.stop="confirmCustomRelativeDays"
         />
       </label>
       <template v-else>
