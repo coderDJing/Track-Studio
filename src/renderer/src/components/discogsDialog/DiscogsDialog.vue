@@ -102,6 +102,9 @@ function openAttribution() {
             <div class="section">
               <div class="section-title">{{ t('metadata.discogsQueryTitle') }}</div>
               <p class="hint-text">{{ t('metadata.discogsHint') }}</p>
+              <p v-if="props.initialQuery?.prefilledFromFilename" class="hint-text">
+                {{ t('metadata.filenameSearchHint') }}
+              </p>
               <div class="discogs-query-grid">
                 <template v-for="field in queryFields" :key="field">
                   <label :for="`${queryId}-${field}`">{{ t(`metadata.${field}`) }}</label>

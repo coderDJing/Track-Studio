@@ -24,6 +24,7 @@ export type DiscogsDialogInitialQuery = {
   label?: string
   catalogNumber?: string
   barcode?: string
+  prefilledFromFilename?: boolean
 }
 
 export interface DiscogsDialogProps {

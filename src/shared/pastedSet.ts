@@ -1,6 +1,7 @@
 import {
   cleanLine,
   fieldPairs,
+  fileFields,
   isVersion,
   near,
   normalize,
@@ -25,20 +26,6 @@ export interface SetMatchRow {
   position: number
   candidates: SetMatchTrack[]
   reason: 'matched' | 'choose' | 'version' | 'missing'
-}
-
-function fileFields(stem: string, artist: string) {
-  const pairs = fieldPairs(stem)
-  const tagged = normalize(stripNumber(artist))
-  if (tagged) {
-    const forward = pairs.find((p) => normalize(stripNumber(p.left)) === tagged)
-    if (forward) return { title: forward.right, artist }
-    const reverse = pairs.find((p) => normalize(stripNumber(p.right)) === tagged)
-    if (reverse) return { title: reverse.left, artist }
-    return { title: stem, artist }
-  }
-  const pair = pairs.find((p) => p.spaced) || (pairs.length === 1 ? pairs[0] : undefined)
-  return pair ? { title: pair.right, artist: pair.left } : { title: stem, artist }
 }
 
 function songIdentity(track: SetMatchTrack) {

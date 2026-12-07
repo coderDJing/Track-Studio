@@ -35,6 +35,7 @@ const {
   showNumberErrors,
   canSave,
   canEdit,
+  filenamePrefillActive,
   needsReload,
   hasChanges,
   loading,
@@ -191,6 +192,9 @@ function updateScrollFocus(instance: OverlayScrollbars) {
               <div v-else class="form-body">
                 <div class="section">
                   <div class="section-title">{{ t('metadata.onlineFillTitle') }}</div>
+                  <p v-if="filenamePrefillActive" class="cover-hint filename-prefill-hint">
+                    {{ t('metadata.filenamePrefillHint') }}
+                  </p>
                   <div class="musicbrainz-launch-row">
                     <div class="musicbrainz-hint">{{ t('metadata.onlineFillHint') }}</div>
                     <button
@@ -654,6 +658,11 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   margin-top: 10px;
   font-size: 12px;
   color: var(--text-secondary, #888);
+}
+
+.filename-prefill-hint {
+  margin-top: 0;
+  line-height: 1.4;
 }
 
 .musicbrainz-launch-row {

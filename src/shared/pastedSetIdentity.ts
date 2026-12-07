@@ -10,10 +10,21 @@ export const normalize = (value: string) =>
     .trim()
 
 const ordinal = /^\s*(?:\d{1,3}(?:\.(?!\d)|[)、])\s*|\d{1,3}\s+-\s+|[-•]\s+)/
+const leadingTrackNoPattern = /^\s*(\d{1,3})(?:\.(?!\d)|[)、])\s*|^\s*(\d{1,3})\s+-\s+/
 const timelinePrefix =
   /^(?:\[(?:\d{1,3}:)?\d{1,3}:[0-5]\d\]\s*|\((?:\d{1,3}:)?\d{1,3}:[0-5]\d\)\s*|(?:\d{1,3}:)?\d{1,3}:[0-5]\d\s+(?![-–—/|]))/
 
 export const stripNumber = (text: string) => text.replace(ordinal, '').trim()
+
+/** 与 stripNumber 使用同一套序号前缀，只取出 1–999 的曲目序号。 */
+export function readLeadingTrackNo(text: string): number | undefined {
+  const digits = text.match(leadingTrackNoPattern)
+  const raw = digits?.[1] ?? digits?.[2]
+  if (!raw) return undefined
+  const value = Number(raw)
+  return Number.isInteger(value) && value > 0 ? value : undefined
+}
+
 export const cleanLine = (text: string) =>
   stripNumber(text.normalize('NFKC').trim().replace(timelinePrefix, '')).replace(timelinePrefix, '')
 export const withoutExt = (text: string) => text.replace(/\.[a-z0-9]{2,5}$/i, '')
@@ -42,6 +53,21 @@ export function fieldPairs(line: string) {
       })
   }
   return pairs
+}
+
+// 文件名在没有标签时按「艺人 - 标题」读取；已有艺人标签时用它对齐左右两侧。
+export function fileFields(stem: string, artist: string) {
+  const pairs = fieldPairs(stem)
+  const tagged = normalize(stripNumber(artist))
+  if (tagged) {
+    const forward = pairs.find((pair) => normalize(stripNumber(pair.left)) === tagged)
+    if (forward) return { title: forward.right, artist }
+    const reverse = pairs.find((pair) => normalize(stripNumber(pair.right)) === tagged)
+    if (reverse) return { title: reverse.left, artist }
+    return { title: stem, artist }
+  }
+  const pair = pairs.find((item) => item.spaced) || (pairs.length === 1 ? pairs[0] : undefined)
+  return pair ? { title: pair.right, artist: pair.left } : { title: stem, artist }
 }
 
 const chineseVersions: Record<string, string> = {

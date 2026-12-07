@@ -130,6 +130,9 @@ const {
 
             <div v-if="isTextTab" class="section">
               <div class="section-title">{{ t('metadata.musicbrainzQueryTitle') }}</div>
+              <p v-if="props.initialQuery?.prefilledFromFilename" class="hint-text">
+                {{ t('metadata.filenameSearchHint') }}
+              </p>
               <div class="musicbrainz-query-grid">
                 <template v-for="field in queryFields" :key="field">
                   <label :for="`${queryId}-${field}`">{{ t(`metadata.${field}`) }}</label>

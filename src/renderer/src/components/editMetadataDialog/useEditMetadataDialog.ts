@@ -10,7 +10,12 @@ import {
 } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { metadataNumberFields as numberFields } from '@shared/trackMetadataEdit'
-import { buildMetadataChanges, createMetadataDraft } from './metadataEditDraft'
+import {
+  applyFilenamePrefill,
+  buildMetadataChanges,
+  createMetadataDraft,
+  type FilenamePrefillSeed
+} from './metadataEditDraft'
 import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
@@ -78,6 +83,7 @@ export function useEditMetadataDialog(props: DialogProps) {
   const fileNameError = ref('')
 
   const metadataDetail = ref<ITrackMetadataDetail | null>(null)
+  const filenameSeed = ref<FilenamePrefillSeed>({ title: '', artist: '', trackNo: '' })
   const coverReader = shallowRef<FileReader | null>(null)
   const coverDataUrl = ref<string | null>(null)
   const originalCoverDataUrl = ref<string | null>(null)
@@ -132,6 +138,17 @@ export function useEditMetadataDialog(props: DialogProps) {
   )
   const canSave = computed(
     () => canEdit.value && !coverReader.value && !needsReload.value && hasChanges.value
+  )
+  const filenamePrefillActive = computed(
+    () =>
+      (!!filenameSeed.value.title && form.title === filenameSeed.value.title) ||
+      (!!filenameSeed.value.artist && form.artist === filenameSeed.value.artist) ||
+      (!!filenameSeed.value.trackNo && form.trackNo === filenameSeed.value.trackNo)
+  )
+  const filenameSearchPrefill = computed(
+    () =>
+      (!!filenameSeed.value.title && form.title.trim() === filenameSeed.value.title) ||
+      (!!filenameSeed.value.artist && form.artist.trim() === filenameSeed.value.artist)
   )
 
   async function resolveCover(detail: ITrackMetadataDetail): Promise<string | null> {
@@ -218,7 +235,8 @@ export function useEditMetadataDialog(props: DialogProps) {
       artist: form.artist || undefined,
       album: form.album || undefined,
       durationSeconds: detail?.durationSeconds,
-      isrc: form.isrc || undefined
+      isrc: form.isrc || undefined,
+      prefilledFromFilename: filenameSearchPrefill.value
     }
   }
 
@@ -274,7 +292,8 @@ export function useEditMetadataDialog(props: DialogProps) {
       album: form.album || undefined,
       year: form.year || undefined,
       label: form.label || undefined,
-      catalogNumber: form.catalogNumber || undefined
+      catalogNumber: form.catalogNumber || undefined,
+      prefilledFromFilename: filenameSearchPrefill.value
     }
   }
 
@@ -315,7 +334,9 @@ export function useEditMetadataDialog(props: DialogProps) {
       const cover = await resolveCover(detail)
       if (!isCurrent()) return
       metadataDetail.value = detail
-      Object.assign(form, createMetadataDraft(detail))
+      const prefill = applyFilenamePrefill(detail)
+      filenameSeed.value = prefill.seed
+      Object.assign(form, prefill.draft)
       updateFileNameState(detail.filePath, detail.fileName, detail.fileExtension)
       coverDataUrl.value = cover
       originalCoverDataUrl.value = cover
@@ -507,6 +528,7 @@ export function useEditMetadataDialog(props: DialogProps) {
     showNumberErrors,
     canSave,
     canEdit,
+    filenamePrefillActive,
     needsReload,
     hasChanges,
     loading,

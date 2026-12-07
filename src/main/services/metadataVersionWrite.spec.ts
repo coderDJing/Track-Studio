@@ -35,7 +35,14 @@ vi.mock('./musicBrainz', () => ({
   ],
   fetchMusicBrainzSuggestion: () => ({
     suggestion: { title: 'Track (Radio Edit)', genre: 'House' }
-  })
+  }),
+  cancelMusicBrainzRequests: () => undefined
+}))
+vi.mock('./discogs', () => ({
+  searchDiscogs: () => [],
+  fetchDiscogsSuggestion: () => ({ suggestion: {} }),
+  cancelDiscogsRequests: () => undefined,
+  getDiscogsTokenStatus: () => ({ hasToken: false })
 }))
 vi.mock('./covers', () => ({}))
 vi.mock('../mixtapeDb', () => ({ replaceMixtapeFilePath: vi.fn() }))

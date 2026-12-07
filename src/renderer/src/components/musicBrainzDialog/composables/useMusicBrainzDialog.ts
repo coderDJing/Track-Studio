@@ -23,6 +23,7 @@ export type MusicBrainzDialogInitialQuery = {
   album?: string
   durationSeconds?: number
   isrc?: string
+  prefilledFromFilename?: boolean
 }
 
 export interface MusicBrainzDialogProps {

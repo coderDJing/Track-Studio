@@ -211,6 +211,8 @@
     "barcode": "条码",
     "onlineFillTitle": "在线补齐",
     "onlineFillHint": "可用 MusicBrainz / AcoustID，或 Discogs（厂牌与碟片编号更全）。",
+    "filenamePrefillHint": "缺的标题、艺人或曲目序号已按文件名填好，可以直接改。保存后才会写入文件。",
+    "filenameSearchHint": "检索条件来自文件名，可以直接改。",
     "discogsOpenDialog": "Discogs 搜索",
     "discogsDialogTitle": "Discogs 搜索",
     "discogsQueryTitle": "检索条件",

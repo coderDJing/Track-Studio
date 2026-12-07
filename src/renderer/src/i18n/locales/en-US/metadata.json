@@ -211,6 +211,8 @@
     "barcode": "Barcode",
     "onlineFillTitle": "Online fill",
     "onlineFillHint": "Use MusicBrainz / AcoustID, or Discogs for label and catalog numbers.",
+    "filenamePrefillHint": "Missing title, artist, or track number was filled from the file name. Edit it if you want. It is saved only when you confirm.",
+    "filenameSearchHint": "These search fields came from the file name. Edit them if needed.",
     "discogsOpenDialog": "Search Discogs",
     "discogsDialogTitle": "Discogs Search",
     "discogsQueryTitle": "Search fields",

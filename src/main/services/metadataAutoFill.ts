@@ -1,6 +1,7 @@
 import path = require('path')
 import { stat } from 'node:fs/promises'
 import { planVersionReview, isEmptyTag, reviewFields } from '../../shared/metadataVersionReview'
+import { buildMetadataSearchQuery } from '../../shared/filenameMetadata'
 import mainWindow from '../window/mainWindow'
 import { log } from '../log'
 import {
@@ -75,29 +76,19 @@ const getErrorLike = (value: unknown): ErrorLike | undefined =>
 
 function buildSearchPayload(detail: {
   filePath: string
+  fileName?: string
+  fileExtension?: string
   title?: string
   artist?: string
   album?: string
+  trackNo?: number | null
   durationSeconds?: number
-}): IMusicBrainzSearchPayload | null {
-  const title = normalizeText(detail.title)
-  const artist = normalizeText(detail.artist)
-  const durationSeconds =
-    typeof detail.durationSeconds === 'number' && detail.durationSeconds > 0
-      ? detail.durationSeconds
-      : undefined
-  let album = normalizeText(detail.album)
-  if (title || artist) {
-    // 默认不附带专辑，除非标题和艺人都缺失
-    album = undefined
-  }
-  if (!title && !artist && !album && !durationSeconds) return null
+}): { payload: IMusicBrainzSearchPayload | null; title?: string; artist?: string } {
+  const query = buildMetadataSearchQuery(detail)
   return {
-    filePath: detail.filePath,
-    title,
-    artist,
-    album,
-    durationSeconds
+    payload: query.payload,
+    title: query.payload?.title,
+    artist: query.payload?.artist
   }
 }
 
@@ -279,8 +270,13 @@ export async function autoFillTrackMetadata(
           summary.errors++
           continue
         }
+        const search = buildSearchPayload(detail)
+        const taggedTitle = normalizeText(detail.title)
+        const showTaggedTitle = !!taggedTitle && taggedTitle === search.payload?.title
         item.displayName =
-          normalizeText(detail.title) || normalizeText(detail.fileName) || item.displayName
+          (showTaggedTitle ? taggedTitle : undefined) ||
+          normalizeText(detail.fileName) ||
+          item.displayName
 
         // Check if track was already auto-filled and skip if setting is enabled
         const skipCompleted = store.settingConfig?.autoFillSkipCompleted !== false
@@ -337,7 +333,7 @@ export async function autoFillTrackMetadata(
         }
 
         if (!match) {
-          const searchPayload = buildSearchPayload(detail)
+          const searchPayload = search.payload
           if (!searchPayload) {
             summary.skipped++
             item.status = 'skipped'
@@ -380,8 +376,8 @@ export async function autoFillTrackMetadata(
                 () =>
                   searchDiscogs({
                     filePath,
-                    title: detail.title,
-                    artist: detail.artist,
+                    title: search.title,
+                    artist: search.artist,
                     album: detail.album,
                     year: detail.year,
                     label: detail.label,
@@ -404,7 +400,7 @@ export async function autoFillTrackMetadata(
                   () =>
                     fetchDiscogsSuggestion({
                       releaseId: unique.releaseId,
-                      trackTitle: detail.title,
+                      trackTitle: search.title,
                       cancelToken
                     }),
                   15_000
