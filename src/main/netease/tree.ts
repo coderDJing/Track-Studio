@@ -32,8 +32,10 @@ type TreeNode = {
   order?: number | null
   /** 渲染层曲目数徽标直接读它：虚拟节点没有磁盘目录，扫不出来 */
   trackCount?: number
-  /** 上次同步时这张歌单是否读取失败（隐私/无权限），渲染层据此显示警示 */
+  /** 上次同步时这张列表是否读取失败，渲染层据此显示警示 */
   syncState?: 'ok' | 'unreadable'
+  /** 专辑与歌单的悬停说明不同 */
+  neteaseKind?: 'playlist' | 'album'
 }
 
 export function getNeteaseGroupsFromDb(): NeteaseTreeGroup[] {
@@ -123,7 +125,8 @@ export function attachNeteaseSubtree(root: TreeNode | null): void {
         dirName: group.title,
         order: order++,
         trackCount: group.items[0].trackCount,
-        syncState: group.items[0].syncState
+        syncState: group.items[0].syncState,
+        neteaseKind: 'playlist'
       })
       continue
     }
@@ -138,7 +141,8 @@ export function attachNeteaseSubtree(root: TreeNode | null): void {
         dirName: item.title,
         order: index,
         trackCount: item.trackCount,
-        syncState: item.syncState
+        syncState: item.syncState,
+        neteaseKind: group.id === 'album' ? 'album' : 'playlist'
       }))
     }
     children.push(groupNode)

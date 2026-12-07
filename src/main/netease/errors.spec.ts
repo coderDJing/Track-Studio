@@ -1,11 +1,16 @@
 // Run: pnpm exec vitest run src/main/netease/errors.spec.ts
 import { describe, expect, it } from 'vitest'
-import { formatNeteaseDiagError, NeteaseApiError, isFatalCode } from './errors'
+import {
+  formatNeteaseDiagError,
+  isFatalCode,
+  isSkippableCatalogError,
+  NeteaseApiError
+} from './errors'
 
 /**
  * 同步能否保住旧数据，取决于这几个开关有没有分对：
- * 登录失效要提示重新扫码（但不能当成「歌单没了」去覆盖库），
- * 明确取不到才能跳过那一张，其余错误必须让整次同步中止。
+ * 登录失效、超时、限流和整站故障要中止整次同步；
+ * 400/401/403/404 这类只影响一张歌单或专辑的业务错误要跳过，并保留上次曲目。
  */
 describe('NeteaseApiError', () => {
   it('把 HTTP 401 和业务码 301/302 判为登录失效，且不与「资源不可用」混为一谈', () => {
@@ -46,6 +51,25 @@ describe('NeteaseApiError', () => {
     expect(error.loginExpired).toBe(false)
     expect(error.unavailable).toBe(false)
     expect(error.definitive).toBe(false)
+  })
+
+  it('业务码 400/401/403/404 可以跳过这一项，登录失效、限流和 5xx 不行', () => {
+    expect(isSkippableCatalogError(new NeteaseApiError('参数错误', 200, 400))).toBe(true)
+    expect(isSkippableCatalogError(new NeteaseApiError('无权限', 200, 401))).toBe(true)
+    expect(isSkippableCatalogError(new NeteaseApiError('禁止', 403, 0))).toBe(true)
+    expect(isSkippableCatalogError(new NeteaseApiError('没有', 200, 404))).toBe(true)
+    expect(isSkippableCatalogError(new NeteaseApiError('没有详情', 0, 200))).toBe(true)
+    expect(isSkippableCatalogError(new NeteaseApiError('登录态已失效（code 301）', 200, 301))).toBe(
+      false
+    )
+    expect(isSkippableCatalogError(new NeteaseApiError('未登录', 401, 0))).toBe(false)
+    expect(isSkippableCatalogError(new NeteaseApiError('操作频繁', 200, -460))).toBe(false)
+    expect(isSkippableCatalogError(new NeteaseApiError('too many', 429, 0))).toBe(false)
+    expect(isSkippableCatalogError(new NeteaseApiError('超时', 408, 0))).toBe(false)
+    expect(isSkippableCatalogError(new NeteaseApiError('服务器', 500, 400))).toBe(false)
+    expect(isSkippableCatalogError(new Error('The operation was aborted due to timeout'))).toBe(
+      false
+    )
   })
 
   it('诊断字段带上 NeteaseApiError 的 status/code，其它错误记为 -', () => {

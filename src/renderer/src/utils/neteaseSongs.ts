@@ -260,6 +260,7 @@ type NeteaseGroupPayload = {
     trackCount: number
     coverUrl: string
     syncState?: 'ok' | 'unreadable'
+    neteaseKind?: 'playlist' | 'album'
   }>
 }
 
@@ -326,7 +327,8 @@ export function applyNeteaseGroupsToTree(
         dirName: localizeNeteaseGroupTitle('liked', group.title || group.items[0].title),
         order: order++,
         trackCount: toTrackCount(group.items[0].trackCount),
-        syncState: toSyncState(group.items[0].syncState)
+        syncState: toSyncState(group.items[0].syncState),
+        neteaseKind: 'playlist'
       })
       continue
     }
@@ -341,7 +343,8 @@ export function applyNeteaseGroupsToTree(
         dirName: item.title,
         order: index,
         trackCount: toTrackCount(item.trackCount),
-        syncState: toSyncState(item.syncState)
+        syncState: toSyncState(item.syncState),
+        neteaseKind: group.id === 'album' ? 'album' : 'playlist'
       }))
     })
   }

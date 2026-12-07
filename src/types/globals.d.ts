@@ -28,8 +28,10 @@ interface IDir {
    * 有值时曲目数统计一律以它为准，不再走磁盘扫描。
    */
   trackCount?: number
-  /** 网易云歌单上次同步是否读取失败（隐私/无权限），渲染层据此给出警示 */
+  /** 网易云歌单上次同步是否读取失败，渲染层据此给出警示徽标 */
   syncState?: 'ok' | 'unreadable'
+  /** 网易云虚拟节点：专辑和歌单的悬停说明不同 */
+  neteaseKind?: 'playlist' | 'album'
 }
 
 type md5 = {

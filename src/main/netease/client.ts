@@ -1,7 +1,7 @@
 import { createCipheriv, randomBytes } from 'node:crypto'
 import { log } from '../log'
 import { fetchWithSystemProxy } from '../fetchWithSystemProxy'
-import { formatNeteaseDiagError, NeteaseApiError } from './errors'
+import { formatNeteaseDiagError, isSkippableCatalogError, NeteaseApiError } from './errors'
 
 /**
  * 网易云 weapi 客户端（主进程）。
@@ -78,6 +78,16 @@ const asNum = (value: unknown): number => {
     return Number.isFinite(parsed) ? parsed : 0
   }
   return 0
+}
+
+/** 从专辑详情里取出曲目 id。没有专辑对象也没有 songs 数组时必须抛，不能当成空专辑。 */
+function parseAlbumTrackIds(detail: Json, albumId: string): string[] {
+  const album = asObj(detail.album)
+  if (album) return asArr(album.songs).map((item) => String(asNum(asObj(item)?.id)))
+  if (Array.isArray(detail.songs)) {
+    return asArr(detail.songs).map((item) => String(asNum(asObj(item)?.id)))
+  }
+  throw new NeteaseApiError(`专辑 ${albumId} 没有返回详情`, 0, asNum(detail.code))
 }
 
 // ---------------------------------------------------------------- 加密
@@ -415,14 +425,43 @@ export class NeteaseClient {
     await this.weapi('/album/unsub', { id })
   }
 
+  /**
+   * 专辑曲目 id。
+   * 先走 `/v1/album/detail`（body 里带 id）。这一项自己的业务失败再试
+   * `/v1/album/{id}`（id 在路径上）。两次都失败时把最后一次错误抛出去，由同步层跳过这一张。
+   * 登录失效、超时、限流不回退，原样上抛。
+   */
   async albumTrackIds(albumId: string): Promise<string[]> {
-    const detail = await this.weapi('/v1/album/detail', { id: albumId })
-    const album = asObj(detail.album)
-    if (album) return asArr(album.songs).map((item) => String(asNum(asObj(item)?.id)))
-    if (Array.isArray(detail.songs)) {
-      return asArr(detail.songs).map((item) => String(asNum(asObj(item)?.id)))
+    const primaryPath = '/v1/album/detail'
+    try {
+      return parseAlbumTrackIds(await this.weapi(primaryPath, { id: albumId }), albumId)
+    } catch (error) {
+      if (!isSkippableCatalogError(error)) throw error
+      const primary = formatNeteaseDiagError(error)
+      log.warn(
+        `[netease-diag] 专辑曲目首次失败 path=${primaryPath} id=${albumId} status=${primary.status} code=${primary.code} message=${primary.message}`
+      )
+      // 只把纯数字 id 拼进路径，避免异常 id 变成别的 weapi 地址
+      if (!/^\d+$/.test(albumId)) {
+        log.warn(`[netease-diag] 专辑曲目无法回退 path=${primaryPath} id=${albumId} 结果=跳过`)
+        throw error
+      }
+      const fallbackPath = `/v1/album/${albumId}`
+      try {
+        const ids = parseAlbumTrackIds(await this.weapi(fallbackPath), albumId)
+        log.info(
+          `[netease-diag] 专辑曲目回退成功 path=${fallbackPath} id=${albumId} 曲目=${ids.length} 结果=成功`
+        )
+        return ids
+      } catch (fallbackError) {
+        const diag = formatNeteaseDiagError(fallbackError)
+        const outcome = isSkippableCatalogError(fallbackError) ? '跳过' : '中止'
+        log.warn(
+          `[netease-diag] 专辑曲目回退失败 path=${fallbackPath} id=${albumId} status=${diag.status} code=${diag.code} message=${diag.message} 结果=${outcome}`
+        )
+        throw fallbackError
+      }
     }
-    throw new NeteaseApiError(`专辑 ${albumId} 没有返回详情`, 0, asNum(detail.code))
   }
 
   async songDetails(ids: string[]): Promise<Map<string, NeteaseSong>> {

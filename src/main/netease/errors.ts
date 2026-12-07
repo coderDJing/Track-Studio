@@ -66,3 +66,19 @@ export function formatNeteaseDiagError(error: unknown): {
 
 /** -460 操作频繁、-462 需要验证、521 需要绑定手机：这几类重试只会更糟 */
 export const isFatalCode = (code: number): boolean => code === -460 || code === -462 || code === 521
+
+/**
+ * 这一项自己的业务失败：跳过它、保留上次曲目，不要中止整次同步。
+ * 登录失效、超时、限流和 5xx 不算——那些是账号或网络层面的问题。
+ * 非 NeteaseApiError（超时、断连、解析失败）一律不是可跳过项。
+ */
+export function isSkippableCatalogError(error: unknown): boolean {
+  if (!(error instanceof NeteaseApiError)) return false
+  if (error.loginExpired || isFatalCode(error.code)) return false
+  if (error.status === 408 || error.status === 429 || error.code === 408 || error.code === 429) {
+    return false
+  }
+  if (error.status >= 500) return false
+  if (error.code >= 500 && error.code <= 599) return false
+  return true
+}

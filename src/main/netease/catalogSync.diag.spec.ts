@@ -118,8 +118,8 @@ describe('网易云同步诊断日志', () => {
     const result = await syncCatalog()
 
     expect(result.skipped).toEqual([
-      { playlistId: '22', title: '私密歌单' },
-      { playlistId: '382082218', title: ALBUM_TITLE }
+      { playlistId: '22', title: '私密歌单', reason: 'playlist' },
+      { playlistId: '382082218', title: ALBUM_TITLE, reason: 'album' }
     ])
     expect(result.playlistCount).toBe(3)
     expect(result.trackCount).toBe(1)
@@ -131,6 +131,7 @@ describe('网易云同步诊断日志', () => {
     expect(hiddenLine).toContain('serverCount=5')
     expect(hiddenLine).toContain('status=200')
     expect(hiddenLine).toContain('code=404')
+    expect(hiddenLine).toContain('结果=跳过')
     expect(hiddenLine).toContain('保留上次的曲目关系')
 
     const albumLine = lineMatching(warnLines(), 'id=382082218')
@@ -193,26 +194,83 @@ describe('网易云同步诊断日志', () => {
     ).toBe(false)
   })
 
-  it('明细拉取失败仍整次中止，并在同一行写下 title/id/kind/serverCount/status/code', async () => {
+  it('业务码 400 只跳过这张专辑，其他列表照常落库并保留专辑上次的曲目', async () => {
+    if (!db) throw new Error('测试库未准备好')
+    db.prepare(
+      `INSERT INTO netease_playlist_item (list_root, playlist_id, song_id, position)
+       VALUES ('root', '382082218', '555', 0)`
+    ).run()
     client.listPlaylists.mockResolvedValue([liked])
     client.listAlbums.mockResolvedValue([album])
     client.playlistTrackIds.mockResolvedValue(['7'])
     client.albumTrackIds.mockRejectedValue(new NeteaseApiError('参数错误', 200, 400))
 
-    await expect(syncCatalog()).rejects.toThrow(
-      `同步中断：拉取歌单「${ALBUM_TITLE}」失败（参数错误）`
-    )
+    const result = await syncCatalog()
 
-    const line = lineMatching(warnLines(), '歌单明细拉取失败')
+    expect(result.skipped).toEqual([
+      { playlistId: '382082218', title: ALBUM_TITLE, reason: 'album' }
+    ])
+    expect(result.trackCount).toBe(1)
+    const line = lineMatching(warnLines(), 'id=382082218')
+    expect(line).toContain('歌单不可读取')
     expect(line).toContain(`title=「${ALBUM_TITLE}」`)
-    expect(line).toContain('id=382082218')
     expect(line).toContain('kind=album')
     expect(line).toContain('serverCount=20')
     expect(line).toContain('status=200')
     expect(line).toContain('code=400')
+    expect(line).toContain('结果=跳过')
+    expect(lineMatching(infoLines(), '同步完成')).toContain(
+      `跳过项=id=382082218 kind=album title=「${ALBUM_TITLE}」`
+    )
+    const kept = db
+      .prepare(
+        `SELECT song_id FROM netease_playlist_item WHERE playlist_id = '382082218' ORDER BY position`
+      )
+      .all() as Array<{ song_id: string }>
+    expect(kept).toEqual([{ song_id: '555' }])
+    const states = db
+      .prepare(`SELECT playlist_id, sync_state FROM netease_playlist ORDER BY sort_index`)
+      .all() as Array<{ playlist_id: string; sync_state: string }>
+    expect(states).toEqual([
+      { playlist_id: '1', sync_state: 'ok' },
+      { playlist_id: '382082218', sync_state: 'unreadable' }
+    ])
+  })
+
+  it.each([
+    ['登录失效', new NeteaseApiError('登录态已失效（code 301）', 200, 301)],
+    ['限流', new NeteaseApiError('操作频繁', 200, -460)],
+    ['HTTP 429', new NeteaseApiError('too many requests', 429, 0)]
+  ])('%s 仍然中止整次同步，不写曲目关系', async (_label, error) => {
+    if (!db) throw new Error('测试库未准备好')
+    client.listPlaylists.mockResolvedValue([liked])
+    client.listAlbums.mockResolvedValue([album])
+    client.playlistTrackIds.mockResolvedValue(['7'])
+    client.albumTrackIds.mockRejectedValue(error)
+
+    await expect(syncCatalog()).rejects.toThrow('同步中断')
     expect(
       infoLines().some((text) => text.includes('明细拉取完成') || text.includes('同步完成'))
     ).toBe(false)
+    const written = db
+      .prepare(`SELECT song_id FROM netease_playlist_item WHERE playlist_id = '1'`)
+      .all()
+    expect(written).toEqual([])
+  })
+
+  it('超时仍然中止整次同步', async () => {
+    const timeout = new Error('The operation was aborted due to timeout')
+    timeout.name = 'TimeoutError'
+    client.listPlaylists.mockResolvedValue([liked])
+    client.listAlbums.mockResolvedValue([])
+    client.playlistTrackIds.mockRejectedValue(timeout)
+
+    await expect(syncCatalog()).rejects.toThrow('同步中断：拉取歌单「我喜欢的音乐」失败')
+    expect(infoLines().some((text) => text.includes('同步完成'))).toBe(false)
+    const line = lineMatching(warnLines(), '整次同步中止')
+    expect(line).toContain('title=「我喜欢的音乐」')
+    expect(line).toContain('status=-')
+    expect(line).toContain('code=-')
   })
 
   it('非接口错误中止时 status/code 记为 -，标题和 id 仍在', async () => {

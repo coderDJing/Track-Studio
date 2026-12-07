@@ -357,6 +357,11 @@ const showTrackCount = computed(
 )
 // 网易云歌单上次同步读取失败：即使关了「显示曲目数」也要露出警示
 const syncUnreadable = computed(() => dirData.value?.syncState === 'unreadable')
+const neteaseUnreadableHint = computed(() =>
+  dirData.value?.neteaseKind === 'album'
+    ? t('netease.unreadableAlbumHint')
+    : t('netease.unreadablePlaylistHint')
+)
 const showCountBadge = computed(() => showTrackCount.value || syncUnreadable.value)
 const countBadgeText = computed(() =>
   showTrackCount.value && trackCount.value !== null ? String(trackCount.value) : '!'
@@ -545,7 +550,7 @@ onUnmounted(() => {
             tag="span"
             class="countBadge"
             :class="{ isPlaying: isPlaying, 'is-unreadable': syncUnreadable }"
-            :title="syncUnreadable ? t('netease.unreadablePlaylistHint') : t('tracks.title')"
+            :title="syncUnreadable ? neteaseUnreadableHint : t('tracks.title')"
           >
             {{ countBadgeText }}
           </bubbleBoxTrigger>

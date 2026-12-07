@@ -30,6 +30,7 @@ import {
   getNeteasePlaylistId,
   isNeteasePlaylistUuid
 } from './neteaseSongs'
+import { describeNeteaseSkipDialog } from './neteaseSyncCopy'
 import { invoke } from './neteaseIpc'
 import {
   buildRowFromDownloaded,
@@ -73,8 +74,8 @@ type NeteaseGroupPayload = {
 
 type NeteaseSyncResult = {
   groups?: NeteaseGroupPayload[]
-  /** 因隐私/无权限被跳过的歌单 */
-  skipped?: Array<{ playlistId?: string; title?: string }>
+  /** 这次被跳过的歌单或专辑；reason 决定汇总文案 */
+  skipped?: Array<{ playlistId?: string; title?: string; reason?: 'playlist' | 'album' }>
   playlistCount?: number
   trackCount?: number
 }
@@ -207,20 +208,16 @@ export const ensureNeteaseLoggedIn = async (): Promise<boolean> => {
 }
 
 /**
- * 因隐私/无权限被跳过的歌单，同步结束后汇总告知一次。
- * 自动同步（silent）不弹：树上这些歌单本身带警示标记，重复弹窗只会打断用户。
+ * 被跳过的歌单或专辑，只在手动同步结束后汇总一次。
+ * 自动同步（silent）和后台同步不弹：树上这些项本身带警示标记。
  */
 const notifySkippedNeteasePlaylists = async (result: NeteaseSyncResult | null): Promise<void> => {
   const skipped = Array.isArray(result?.skipped) ? result.skipped : []
-  const names = skipped.map((item) => String(item.title || '').trim()).filter(Boolean)
-  if (names.length === 0) return
+  const dialog = describeNeteaseSkipDialog(skipped)
+  if (dialog.names.length === 0) return
   await confirm({
-    title: t('netease.syncPartialTitle'),
-    content: [
-      t('netease.syncPartialContent', { count: names.length }),
-      names.join('、'),
-      t('netease.syncPartialHint')
-    ],
+    title: t(dialog.titleKey),
+    content: [t(dialog.explanationKey), dialog.names.join('、'), t(dialog.closingKey)],
     confirmShow: false
   })
 }
