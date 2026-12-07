@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, useTemplateRef } from 'vue'
-import SummaryDialogFrame from './SummaryDialogFrame.vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
 import { invokeAudioQualityDetect } from '@renderer/utils/audioQualityActions'
 import type {
@@ -15,14 +19,28 @@ const props = defineProps<{
   onClose?: () => void
 }>()
 
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const shell = useTemplateRef<HTMLElement>('shell')
+const close = () => closeWithAnimation(() => props.onClose?.())
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
+useConfirmDialogPresence()
+
 const loading = ref(true)
 const errorText = ref('')
 const result = ref<AudioQualityDetectionResult | null>(null)
 const canvasRef = useTemplateRef<HTMLCanvasElement>('spectrumCanvas')
+let resizeObserver: ResizeObserver | null = null
 
-const titleLabel = computed(() => {
+const songLabel = computed(() => {
   const name = String(props.songTitle || '').trim()
   return name || props.filePath.split(/[/\\]/).pop() || props.filePath
+})
+
+const overallTone = computed(() => {
+  if (loading.value) return 'loading'
+  if (errorText.value) return 'error'
+  if (!result.value) return 'neutral'
+  return result.value.overall
 })
 
 const overallLabel = computed(() => {
@@ -32,28 +50,45 @@ const overallLabel = computed(() => {
   return t('audioQuality.overallLooksOk')
 })
 
+const overallLead = computed(() => {
+  if (!result.value) return ''
+  if (result.value.overall === 'suspicious') return t('audioQuality.overallLeadSuspicious')
+  if (result.value.overall === 'inconclusive') return t('audioQuality.overallLeadInconclusive')
+  return t('audioQuality.overallLeadLooksOk')
+})
+
 const metaLabel = computed(() => {
   if (!result.value) return ''
   const meta = result.value.meta
+  const khz = Math.round((meta.sampleRate / 1000) * 10) / 10
   const bits =
-    meta.bitsPerSample != null ? `${meta.bitsPerSample} bit` : t('audioQuality.bitsUnknown')
+    meta.bitsPerSample != null
+      ? t('audioQuality.bitsLabel', { bits: meta.bitsPerSample })
+      : t('audioQuality.bitsUnknown')
   const bitrate =
-    meta.bitrateKbps != null ? `${meta.bitrateKbps} kbps` : t('audioQuality.bitrateUnknown')
+    meta.bitrateKbps != null
+      ? t('audioQuality.bitrateLabel', { kbps: meta.bitrateKbps })
+      : t('audioQuality.bitrateUnknown')
   return t('audioQuality.fileMeta', {
-    sampleRate: meta.sampleRate,
+    rate: t('audioQuality.rateLabel', { khz }),
     bits,
     bitrate
   })
 })
 
-const cutoffLabel = computed(() => {
-  if (!result.value) return ''
-  const hz = result.value.cutoffHz
-  if (hz == null) return t('audioQuality.cutoffUnknown')
-  return t('audioQuality.cutoffLabel', { hz: Math.round(hz) })
-})
+const visibleChecks = computed(() =>
+  (result.value?.checks || []).filter((item) => item.verdict !== 'notApplicable')
+)
 
-const verdictClass = (verdict: AudioQualityVerdict) => `verdict-${verdict}`
+const skippedCount = computed(
+  () => (result.value?.checks || []).filter((item) => item.verdict === 'notApplicable').length
+)
+
+const spectrumCaption = computed(() => {
+  if (!result.value) return ''
+  if (result.value.cutoffHz == null) return t('audioQuality.cutoffUnknown')
+  return t('audioQuality.cutoffSoft')
+})
 
 const verdictText = (verdict: AudioQualityVerdict) => {
   if (verdict === 'pass') return t('audioQuality.verdictPass')
@@ -64,17 +99,22 @@ const verdictText = (verdict: AudioQualityVerdict) => {
 
 const kindText = (kind: AudioQualityCheckResult['kind']) => t(`audioQuality.kind.${kind}`)
 
-const messageText = (check: AudioQualityCheckResult) => {
-  const key = `audioQuality.msg.${check.messageCode}`
-  return t(key, check.params || {})
+const messageText = (check: AudioQualityCheckResult) =>
+  t(`audioQuality.msg.${check.messageCode}`, check.params || {})
+
+const makeBodyScrollable = (instance: OverlayScrollbars) => {
+  const { viewport } = instance.elements()
+  viewport.tabIndex = 0
+  viewport.setAttribute('role', 'region')
+  viewport.setAttribute('aria-labelledby', titleId)
 }
 
 const drawSpectrum = () => {
   const canvas = canvasRef.value
   const data = result.value?.spectrum
   if (!canvas || !data?.length) return
-  const width = canvas.clientWidth || 480
-  const height = 160
+  const width = Math.max(1, canvas.clientWidth || 420)
+  const height = 132
   const dpr = window.devicePixelRatio || 1
   canvas.width = Math.floor(width * dpr)
   canvas.height = Math.floor(height * dpr)
@@ -84,205 +124,433 @@ const drawSpectrum = () => {
   ctx.clearRect(0, 0, width, height)
 
   const styles = getComputedStyle(canvas)
-  const bg = styles.getPropertyValue('--dialog-bg').trim() || '#1c1c1f'
   const accent = styles.getPropertyValue('--accent').trim() || '#6aa8ff'
-  const muted = styles.getPropertyValue('--text-secondary').trim() || '#8a8a93'
-  const line = styles.getPropertyValue('--border-color').trim() || '#333'
+  const textWeak = styles.getPropertyValue('--text-weak').trim() || '#8a8a93'
+  const border = styles.getPropertyValue('--border').trim() || 'rgba(255,255,255,0.08)'
 
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, width, height)
-
-  // grid
-  ctx.strokeStyle = line
-  ctx.globalAlpha = 0.35
-  ctx.lineWidth = 1
-  for (let i = 1; i < 4; i += 1) {
-    const y = (height / 4) * i
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    ctx.lineTo(width, y)
-    ctx.stroke()
-  }
-  ctx.globalAlpha = 1
-
+  const padX = 2
+  const padY = 6
   const minDb = -90
   const maxDb = 0
+  const toX = (x: number) => padX + x * (width - padX * 2)
   const toY = (db: number) => {
     const tNorm = (db - minDb) / (maxDb - minDb)
-    return height - Math.min(1, Math.max(0, tNorm)) * (height - 8) - 4
+    return height - padY - Math.min(1, Math.max(0, tNorm)) * (height - padY * 2)
   }
 
+  // quiet baseline
+  ctx.strokeStyle = border
+  ctx.globalAlpha = 0.7
+  ctx.beginPath()
+  ctx.moveTo(padX, height - padY)
+  ctx.lineTo(width - padX, height - padY)
+  ctx.stroke()
+  ctx.globalAlpha = 1
+
+  // filled area
   ctx.beginPath()
   data.forEach((point, index) => {
-    const x = point.x * (width - 2) + 1
+    const x = toX(point.x)
+    const y = toY(point.db)
+    if (index === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  })
+  const last = data[data.length - 1]
+  const first = data[0]
+  ctx.lineTo(toX(last.x), height - padY)
+  ctx.lineTo(toX(first.x), height - padY)
+  ctx.closePath()
+  const fill = ctx.createLinearGradient(0, padY, 0, height - padY)
+  fill.addColorStop(0, accent)
+  fill.addColorStop(1, 'transparent')
+  ctx.globalAlpha = 0.22
+  ctx.fillStyle = fill
+  ctx.fill()
+  ctx.globalAlpha = 1
+
+  // line
+  ctx.beginPath()
+  data.forEach((point, index) => {
+    const x = toX(point.x)
     const y = toY(point.db)
     if (index === 0) ctx.moveTo(x, y)
     else ctx.lineTo(x, y)
   })
   ctx.strokeStyle = accent
-  ctx.lineWidth = 2
+  ctx.lineWidth = 1.75
+  ctx.lineJoin = 'round'
   ctx.stroke()
 
   const cutoff = result.value?.cutoffHz
   const nyquist = result.value?.evidence.nyquistHz || 0
   if (cutoff != null && nyquist > 0) {
-    const x = (cutoff / nyquist) * (width - 2) + 1
-    ctx.strokeStyle = muted
-    ctx.setLineDash([4, 4])
+    const x = toX(Math.min(1, Math.max(0, cutoff / nyquist)))
+    ctx.strokeStyle = textWeak
+    ctx.globalAlpha = 0.55
+    ctx.setLineDash([3, 4])
     ctx.beginPath()
-    ctx.moveTo(x, 0)
-    ctx.lineTo(x, height)
+    ctx.moveTo(x, padY)
+    ctx.lineTo(x, height - padY)
     ctx.stroke()
     ctx.setLineDash([])
+    ctx.globalAlpha = 1
   }
 }
 
-watch(result, () => {
+const runDetect = async () => {
+  loading.value = true
+  errorText.value = ''
+  result.value = null
+  try {
+    result.value = await invokeAudioQualityDetect(props.filePath)
+  } catch (error) {
+    errorText.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    loading.value = false
+    await nextTick()
+    requestAnimationFrame(drawSpectrum)
+  }
+}
+
+watch(result, async () => {
+  await nextTick()
   requestAnimationFrame(drawSpectrum)
 })
 
 onMounted(async () => {
-  loading.value = true
-  errorText.value = ''
-  try {
-    result.value = await invokeAudioQualityDetect(props.filePath)
-  } catch (error) {
-    errorText.value = t('audioQuality.analyzeFailed', {
-      error: error instanceof Error ? error.message : String(error)
-    })
-  } finally {
-    loading.value = false
-    requestAnimationFrame(drawSpectrum)
+  await runDetect()
+  const canvas = canvasRef.value
+  if (canvas && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => requestAnimationFrame(drawSpectrum))
+    resizeObserver.observe(canvas)
   }
 })
 
-const close = () => props.onClose?.()
+onUnmounted(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
 </script>
 
 <template>
-  <SummaryDialogFrame :title="t('audioQuality.dialogTitle')" @close="close">
-    <div class="aq-body">
-      <div class="aq-title">{{ titleLabel }}</div>
-      <div v-if="loading" class="aq-status">{{ t('audioQuality.analyzing') }}</div>
-      <div v-else-if="errorText" class="aq-error">{{ errorText }}</div>
-      <template v-else-if="result">
-        <div class="aq-overall" :data-overall="result.overall">{{ overallLabel }}</div>
-        <div class="aq-meta">{{ metaLabel }}</div>
-        <div class="aq-checks">
-          <div v-for="check in result.checks" :key="check.kind" class="aq-check">
-            <div class="aq-check-head">
-              <span class="aq-kind">{{ kindText(check.kind) }}</span>
-              <span class="aq-verdict" :class="verdictClass(check.verdict)">{{
-                verdictText(check.verdict)
-              }}</span>
+  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
+        {{ t('audioQuality.dialogTitle') }}
+      </div>
+      <OverlayScrollbarsComponent
+        class="stats-body"
+        :options="{
+          scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
+          overflow: { x: 'hidden', y: 'scroll' }
+        }"
+        @os-initialized="makeBodyScrollable"
+      >
+        <div class="stats">
+          <div class="hero">
+            <span
+              class="status-mark"
+              :class="{
+                loading: overallTone === 'loading',
+                error: overallTone === 'error',
+                suspicious: overallTone === 'suspicious',
+                inconclusive: overallTone === 'inconclusive',
+                looksOk: overallTone === 'looksOk'
+              }"
+              aria-hidden="true"
+            >
+              <svg
+                v-if="overallTone === 'loading'"
+                class="spin"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M12 3a9 9 0 1 1-9 9" />
+              </svg>
+              <svg
+                v-else-if="overallTone === 'error' || overallTone === 'suspicious'"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 6v7m0 4v.2" />
+              </svg>
+              <svg
+                v-else-if="overallTone === 'inconclusive'"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 17h.01M9.1 9a3 3 0 1 1 4.7 2.5c-.8.7-1.3 1.2-1.3 2.2" />
+              </svg>
+              <svg
+                v-else
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="m5 12 4.5 4.5L19 7" />
+              </svg>
+            </span>
+            <div class="hero-copy">
+              <h2 v-if="loading">{{ t('audioQuality.analyzing') }}</h2>
+              <h2 v-else-if="errorText">{{ t('audioQuality.analyzeFailed') }}</h2>
+              <h2 v-else>{{ overallLabel }}</h2>
+              <p class="song-name">{{ songLabel }}</p>
+              <p v-if="loading" class="lead">{{ t('audioQuality.analyzingHint') }}</p>
+              <p v-else-if="errorText" class="lead">{{ t('audioQuality.analyzeFailedHint') }}</p>
+              <p v-else class="lead">{{ overallLead }}</p>
+              <p v-if="result && !loading" class="meta">{{ metaLabel }}</p>
             </div>
-            <div class="aq-msg">{{ messageText(check) }}</div>
           </div>
+
+          <template v-if="result && !loading">
+            <section
+              v-if="visibleChecks.length"
+              class="checks"
+              :aria-label="t('audioQuality.checksHeading')"
+            >
+              <div
+                v-for="check in visibleChecks"
+                :key="check.kind"
+                class="check-row"
+                :data-verdict="check.verdict"
+              >
+                <div class="check-top">
+                  <span class="check-kind">{{ kindText(check.kind) }}</span>
+                  <span class="check-verdict" :data-verdict="check.verdict">{{
+                    verdictText(check.verdict)
+                  }}</span>
+                </div>
+                <p class="check-msg">{{ messageText(check) }}</p>
+              </div>
+            </section>
+            <p v-if="skippedCount" class="skipped">
+              {{ t('audioQuality.skippedNote', { count: skippedCount }) }}
+            </p>
+
+            <section class="spectrum-card" :aria-label="t('audioQuality.spectrumTitle')">
+              <div class="spectrum-head">
+                <span class="spectrum-title">{{ t('audioQuality.spectrumTitle') }}</span>
+                <span class="spectrum-range">{{ t('audioQuality.spectrumRange') }}</span>
+              </div>
+              <canvas ref="spectrumCanvas" class="spectrum-canvas" />
+              <p class="spectrum-caption">{{ spectrumCaption }}</p>
+              <p class="spectrum-hint">{{ t('audioQuality.spectrumHint') }}</p>
+            </section>
+
+            <p class="disclaimer">{{ t('audioQuality.disclaimer') }}</p>
+          </template>
         </div>
-        <div class="aq-spectrum-block">
-          <div class="aq-spectrum-title">{{ t('audioQuality.spectrumTitle') }}</div>
-          <canvas ref="spectrumCanvas" class="aq-canvas" />
-          <div class="aq-cutoff">{{ cutoffLabel }}</div>
-          <div class="aq-hint">{{ t('audioQuality.spectrumHint') }}</div>
-        </div>
-        <div class="aq-disclaimer">{{ t('audioQuality.disclaimer') }}</div>
-      </template>
+      </OverlayScrollbarsComponent>
+      <div class="dialog-footer">
+        <button v-if="errorText && !loading" class="button" type="button" @click="runDetect">
+          {{ t('audioQuality.retry') }}
+        </button>
+        <button class="button" type="button" @click="close">{{ t('common.close') }}</button>
+      </div>
     </div>
-  </SummaryDialogFrame>
+  </div>
 </template>
 
-<style scoped>
-:deep(.inner) {
-  width: 560px;
-}
-.aq-body {
+<style scoped lang="scss">
+.inner {
+  width: 480px;
+  padding: 0;
   display: flex;
   flex-direction: column;
+}
+.stats-body {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.stats {
+  padding: 18px 18px 14px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.hero {
+  display: flex;
+  align-items: flex-start;
   gap: 12px;
 }
-.aq-title {
+.status-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--text-weak);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.status-mark svg {
+  width: 19px;
+  height: 19px;
+}
+.status-mark.looksOk {
+  color: var(--success-text);
+}
+.status-mark.suspicious,
+.status-mark.error {
+  color: var(--warning-text);
+}
+.status-mark.inconclusive,
+.status-mark.loading {
+  color: var(--text-weak);
+}
+.spin {
+  transform-origin: 12px 12px;
+  animation: aq-spin 0.9s linear infinite;
+}
+@keyframes aq-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.hero-copy {
+  min-width: 0;
+  flex: 1;
+}
+h2 {
+  margin: 0;
+  font-size: 19px;
   font-weight: 600;
   line-height: 1.35;
 }
-.aq-status,
-.aq-meta,
-.aq-hint,
-.aq-disclaimer,
-.aq-cutoff,
-.aq-msg {
-  color: var(--text-secondary, #8a8a93);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.aq-error {
-  color: var(--danger, #ff6b6b);
+.song-name {
+  margin: 4px 0 0;
   font-size: 13px;
-}
-.aq-overall {
-  font-size: 14px;
   font-weight: 600;
+  line-height: 1.4;
 }
-.aq-overall[data-overall='suspicious'] {
-  color: var(--danger, #ff6b6b);
+.lead,
+.meta,
+.skipped,
+.spectrum-caption,
+.spectrum-hint,
+.disclaimer,
+.check-msg {
+  margin: 6px 0 0;
+  color: var(--text-weak);
+  font-size: 12px;
+  line-height: 1.5;
 }
-.aq-overall[data-overall='inconclusive'] {
-  color: var(--warning, #e6b35a);
+.meta {
+  margin-top: 8px;
 }
-.aq-overall[data-overall='looksOk'] {
-  color: var(--success, #5dce8e);
+.checks {
+  margin-top: 16px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
 }
-.aq-checks {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.check-row {
+  padding: 12px 0;
 }
-.aq-check {
-  border: 1px solid var(--border-color, #333);
-  border-radius: 8px;
-  padding: 10px 12px;
+.check-row + .check-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
-.aq-check-head {
+.check-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: 10px;
 }
-.aq-kind {
-  font-weight: 600;
+.check-kind {
   font-size: 13px;
+  font-weight: 600;
 }
-.aq-verdict {
+.check-verdict {
+  flex: none;
   font-size: 12px;
-  padding: 2px 8px;
+  padding: 1px 8px;
   border-radius: 999px;
-  border: 1px solid var(--border-color, #333);
+  border: 1px solid var(--border);
+  color: var(--text-weak);
 }
-.verdict-pass {
-  color: var(--success, #5dce8e);
+.check-verdict[data-verdict='pass'] {
+  color: var(--success-text);
+  border-color: color-mix(in srgb, var(--success-text) 35%, var(--border));
 }
-.verdict-fail {
-  color: var(--danger, #ff6b6b);
+.check-verdict[data-verdict='fail'] {
+  color: var(--warning-text);
+  border-color: color-mix(in srgb, var(--warning-text) 40%, var(--border));
 }
-.verdict-inconclusive {
-  color: var(--warning, #e6b35a);
+.check-verdict[data-verdict='inconclusive'] {
+  color: var(--text-weak);
 }
-.verdict-notApplicable {
-  color: var(--text-secondary, #8a8a93);
+.skipped {
+  margin-top: 4px;
 }
-.aq-spectrum-title {
-  font-weight: 600;
-  font-size: 13px;
+.spectrum-card {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-elev, transparent) 70%, transparent);
+}
+.spectrum-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
   margin-bottom: 8px;
 }
-.aq-canvas {
-  width: 100%;
-  height: 160px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #333);
-  display: block;
+.spectrum-title {
+  font-size: 13px;
+  font-weight: 600;
 }
-.aq-disclaimer {
+.spectrum-range {
+  color: var(--text-weak);
+  font-size: 11px;
+}
+.spectrum-canvas {
+  width: 100%;
+  height: 132px;
+  display: block;
+  border-radius: 6px;
+}
+.spectrum-caption {
+  margin-top: 8px;
+}
+.spectrum-hint,
+.disclaimer {
   margin-top: 4px;
+}
+.disclaimer {
+  margin-top: 12px;
+}
+.dialog-footer {
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.dialog-footer button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>
