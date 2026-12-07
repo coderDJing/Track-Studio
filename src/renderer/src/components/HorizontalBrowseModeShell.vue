@@ -420,16 +420,18 @@ const { assignSongToDeck: assignSongToDeckBase } = createHorizontalBrowseDeckAss
   commitDeckStateToNative
 })
 
-const { assignSongToDeck, requestSongForDeck, cancelDeckAssignment } = useHorizontalBrowseDeckAssignment({
-  confirmSongReplacement: () => audioEdit.confirmSongReplacement(),
-  assignSongToDeckBase,
-  isEditMode,
-  resolveDeckSong,
-  resolveDeckPlaying,
-  pauseDeck: (deck) => nativeTransport.setPlaying(deck, false),
-  suppressEditPause: () => suppressNextEditWaveformLoadingPause(),
-  updateSource: (deck, source) => setDeckSongListSource(deck, resolveDeckSongSourceOptions(source))
-})
+const { assignSongToDeck, requestSongForDeck, cancelDeckAssignment } =
+  useHorizontalBrowseDeckAssignment({
+    confirmSongReplacement: () => audioEdit.confirmSongReplacement(),
+    assignSongToDeckBase,
+    isEditMode,
+    resolveDeckSong,
+    resolveDeckPlaying,
+    pauseDeck: (deck) => nativeTransport.setPlaying(deck, false),
+    suppressEditPause: () => suppressNextEditWaveformLoadingPause(),
+    updateSource: (deck, source) =>
+      setDeckSongListSource(deck, resolveDeckSongSourceOptions(source))
+  })
 
 const {
   deckPendingPlayVisible,
@@ -454,7 +456,6 @@ const {
   handleDeckBarJump,
   handleDeckPhraseJump,
   handleDeckBeatJump: nativeHandleDeckBeatJump,
-  handleDeckSeekPercent: nativeHandleDeckSeekPercent,
   buildDeckStoredCueDefinition,
   handleDeckMemoryCueRecall,
   handleDeckHotCueRecall,
@@ -532,7 +533,6 @@ const {
   handleDeckPlayPauseToggle,
   handleDeckPlayheadSeek,
   handleDeckSectionSeekPlay,
-  handleDeckSeekPercent,
   handleDeckRawWaveformDragStart,
   handleDeckRawWaveformScrubPreview,
   handleDeckRawWaveformDragEnd,
@@ -547,7 +547,6 @@ const {
   nativeSeconds: topDeckRenderCurrentSeconds,
   nativePlayToggle: nativeHandleDeckPlayPauseToggle,
   nativeSeek: nativeHandleDeckPlayheadSeek,
-  nativeSeekPercent: nativeHandleDeckSeekPercent,
   nativeSectionSeekPlay: nativeHandleDeckSectionSeekPlay,
   nativeLoadEditAdjacentSong,
   nativeJumpEditDeckByBeats,
@@ -732,10 +731,12 @@ useHorizontalBrowseModeShellHotkeys({
   onCueKeyUp: (deck) => {
     if (!isEditMode.value) handleDeckCueHotkeyUp(deck)
   },
+  onDeckHotCuePress: handleDeckHotCuePress,
+  isEditMode,
+  audioEdit,
   onJumpBar: handleDeckBarJump,
   onJumpPhrase: handleDeckPhraseJump,
   onJumpEditBeats: jumpEditDeckByBeats,
-  onSeekPercent: handleDeckSeekPercent,
   faderPanel: faderPanelRef,
   onNavigateEditSong: loadEditAdjacentSong,
   guardSongContextChange: (action) => {

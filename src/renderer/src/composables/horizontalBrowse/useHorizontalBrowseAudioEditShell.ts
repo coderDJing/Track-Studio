@@ -33,7 +33,6 @@ type UseHorizontalBrowseAudioEditShellParams = {
   quantizeEnabled: { readonly value: boolean }
   nativePlayToggle: (deck: DeckKey) => void
   nativeSeek: (deck: DeckKey, seconds: number) => void
-  nativeSeekPercent: (deck: DeckKey, percent: number) => void
   nativeSectionSeekPlay: (deck: DeckKey, seconds: number) => void
   nativeLoadEditAdjacentSong: (direction: -1 | 1) => boolean
   nativeJumpEditDeckByBeats: (direction: -1 | 1) => void
@@ -117,15 +116,6 @@ export const useHorizontalBrowseAudioEditShell = (
       return
     }
     params.nativeSectionSeekPlay(deck, seconds)
-  }
-
-  const handleDeckSeekPercent = (deck: DeckKey, percent: number) => {
-    if (deck === 'top' && interactionLocked()) return
-    if (deck === 'top' && ownsAudioTransport()) {
-      void audioEdit.handleSeek(audioEdit.displayDuration.value * percent)
-      return
-    }
-    params.nativeSeekPercent(deck, percent)
   }
 
   const loadEditAdjacentSong = (direction: -1 | 1) => {
@@ -215,7 +205,6 @@ export const useHorizontalBrowseAudioEditShell = (
     handleDeckPlayPauseToggle,
     handleDeckPlayheadSeek,
     handleDeckSectionSeekPlay,
-    handleDeckSeekPercent,
     handleDeckRawWaveformDragStart,
     handleDeckRawWaveformScrubPreview,
     handleDeckRawWaveformDragEnd,

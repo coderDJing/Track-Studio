@@ -59,12 +59,17 @@ const emit = defineEmits<{
 const hasLoopRange = (cue?: { sec?: number; isLoop?: boolean; loopEndSec?: number } | null) =>
   Boolean(cue?.isLoop) && Number(cue?.loopEndSec) > Number(cue?.sec || 0)
 
-const buildHotCueRows = (hotCues: ISongHotCue[] | null | undefined) =>
+const buildHotCueKeyHint = (deck: DeckKey, slot: number) =>
+  deck === 'top' ? `${slot + 1}` : `Shift+${slot + 1}`
+
+const buildHotCueRows = (hotCues: ISongHotCue[] | null | undefined, deck: DeckKey) =>
   Array.from({ length: HOT_CUE_SLOT_COUNT }, (_, slot) => {
     const hotCue = resolveSongHotCueBySlot(normalizeSongHotCues(hotCues), slot)
     const isLoop = hasLoopRange(hotCue)
+    const keyHint = buildHotCueKeyHint(deck, slot)
     return {
       slot,
+      keyHint,
       label: hotCue ? resolveSongHotCueDisplayLabel(hotCue) : resolveSongHotCueLabel(slot),
       color: hotCue ? resolveSongHotCueDisplayColor(hotCue) : undefined,
       isLoop,
@@ -74,11 +79,12 @@ const buildHotCueRows = (hotCues: ISongHotCue[] | null | undefined) =>
             `Hot Cue ${resolveSongHotCueDisplayLabel(hotCue)}`,
             formatSongHotCueTime(hotCue.sec),
             isLoop && hotCue?.loopEndSec ? `Loop ${formatSongHotCueTime(hotCue.loopEndSec)}` : '',
-            hotCue?.comment || ''
+            hotCue?.comment || '',
+            keyHint
           ]
             .filter(Boolean)
             .join(' · ')
-        : `Hot Cue ${resolveSongHotCueLabel(slot)}`,
+        : [`Hot Cue ${resolveSongHotCueLabel(slot)}`, keyHint].join(' · '),
       active: !!hotCue
     }
   })
@@ -108,7 +114,7 @@ const panels = computed(() => [
     mode: props.topMode,
     hotCueEditable: props.topHotCueEditable !== false,
     memoryCueEditable: props.topMemoryCueEditable !== false,
-    hotCueRows: buildHotCueRows(props.topHotCues),
+    hotCueRows: buildHotCueRows(props.topHotCues, 'top'),
     hasLoop: props.topHasLoop,
     memoryCueRows: buildMemoryRows(props.topMemoryCues)
   },
@@ -117,7 +123,7 @@ const panels = computed(() => [
     mode: props.bottomMode,
     hotCueEditable: props.bottomHotCueEditable !== false,
     memoryCueEditable: props.bottomMemoryCueEditable !== false,
-    hotCueRows: buildHotCueRows(props.bottomHotCues),
+    hotCueRows: buildHotCueRows(props.bottomHotCues, 'bottom'),
     hasLoop: props.bottomHasLoop,
     memoryCueRows: buildMemoryRows(props.bottomMemoryCues)
   }
@@ -171,6 +177,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
                 </span>
               </span>
             </span>
+            <span class="cue-panel__hotcue-key" aria-hidden="true">{{ row.keyHint }}</span>
             <bubbleBoxTrigger
               v-if="row.active"
               tag="button"
@@ -449,7 +456,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   background: transparent;
   color: var(--text-weak);
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 12px;
+  grid-template-columns: 18px minmax(0, 1fr) max-content 12px;
   align-items: center;
   column-gap: 6px;
   text-align: left;
@@ -548,6 +555,25 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   display: block;
   width: 18px;
   height: 14px;
+}
+
+.cue-panel__hotcue-key {
+  justify-self: end;
+  max-width: 100%;
+  color: var(--text-weak);
+  font-size: 8px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.cue-panel__hotcue-row:hover .cue-panel__hotcue-key {
+  opacity: 1;
 }
 
 .cue-panel__hotcue-delete,

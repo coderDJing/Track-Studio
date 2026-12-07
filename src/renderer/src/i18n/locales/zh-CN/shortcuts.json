@@ -37,6 +37,8 @@
     "horizontalBottomBarJump": "下轨退 / 进一小节",
     "horizontalPlayPause": "播放 / 暂停",
     "horizontalCue": "CUE",
+    "horizontalHotCue": "Hot Cue A ~ H",
+    "horizontalHotCueHint": "空槽位设置，已有跳转",
     "horizontalBarJump": "退 / 进一小节",
     "horizontalPhraseJump": "退 / 进一个大节",
     "horizontalLoadDeck": "载入曲目",
@@ -48,10 +50,6 @@
     "horizontalCrossfaderReset": "Crossfader 回正",
     "horizontalMoveToFilter": "移到筛选库",
     "horizontalMoveToCurated": "移到精选库",
-    "horizontalDeleteTracks": "删除",
-    "horizontalSeekPercent": "进度跳转",
-    "horizontalSeekPercentKeys": "· ~ 0 / Shift+· ~ Shift+0",
-    "horizontalSeekPercentPrimaryKeys": "· ~ 0",
-    "horizontalSeekPercentSecondaryKeys": "Shift+· ~ Shift+0"
+    "horizontalDeleteTracks": "删除"
   }
 }

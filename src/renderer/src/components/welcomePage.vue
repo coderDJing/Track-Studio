@@ -214,6 +214,15 @@ const horizontalShortcutLayoutItems = computed<HorizontalShortcutLayoutItem[]>((
         keySeparator: ' / '
       },
       {
+        title: t('shortcuts.horizontalHotCue'),
+        keyGroups: [
+          { label: deckLabels.deck1, key: '1…8' },
+          { label: deckLabels.deck2, key: 'Shift+1…8' }
+        ],
+        hint: t('shortcuts.horizontalHotCueHint'),
+        keySeparator: ' / '
+      },
+      {
         title: t('shortcuts.horizontalBarJump'),
         keyGroups: [
           { label: deckLabels.deck1, key: 'A / D' },
@@ -264,21 +273,6 @@ const horizontalShortcutLayoutItems = computed<HorizontalShortcutLayoutItem[]>((
           { label: deckLabels.deck1, key: 'E' },
           { label: deckLabels.deck2, key: 'Shift+E' }
         ],
-        keySeparator: ' / '
-      },
-      {
-        title: t('shortcuts.horizontalSeekPercent'),
-        keyGroups: [
-          {
-            label: deckLabels.deck1,
-            key: t('shortcuts.horizontalSeekPercentPrimaryKeys')
-          },
-          {
-            label: deckLabels.deck2,
-            key: t('shortcuts.horizontalSeekPercentSecondaryKeys')
-          }
-        ],
-        hint: t('player.seekPercentHint'),
         keySeparator: ' / '
       },
       {

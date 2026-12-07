@@ -322,7 +322,7 @@
         "general": {
           "title": "Hot Cue and Memory Cue",
           "line1": "Set or jump to Hot Cues and Memory Cues on the right.",
-          "hint": "Use the buttons under the panel to switch types."
+          "hint": "Switch cue types with the buttons below; 1~8 drives the top deck, Shift+1~8 the bottom deck (main row only), empty slot sets and filled slot jumps."
         }
       },
       "horizontalRecording": {

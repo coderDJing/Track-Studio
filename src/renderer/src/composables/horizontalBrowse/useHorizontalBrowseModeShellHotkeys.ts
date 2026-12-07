@@ -1,4 +1,4 @@
-import type { ISongInfo } from 'src/types/globals'
+import type { ISongHotCue, ISongInfo } from 'src/types/globals'
 import type { Ref } from 'vue'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import type { HorizontalBrowseDeckMoveTargetLibrary } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckMove'
@@ -10,6 +10,11 @@ type DeckKey = HorizontalBrowseDeckKey
 type CrossfaderKeyboardTarget = {
   nudgeCrossfaderByKeyboard: (direction: -1 | 1) => void
   resetCrossfaderByKeyboard: () => void
+}
+type EditHotCueApi = {
+  session: { hotCues: Ref<ISongHotCue[]> }
+  setHotCue: (slot: number) => unknown
+  handleSeekAndPlay: (sec: number) => Promise<unknown>
 }
 
 type UseHorizontalBrowseModeShellHotkeysParams = {
@@ -23,10 +28,12 @@ type UseHorizontalBrowseModeShellHotkeysParams = {
   onToggleTransportSync: () => void
   onCueKeyDown: (deck: DeckKey) => boolean
   onCueKeyUp: (deck: DeckKey) => void
+  onDeckHotCuePress: (deck: DeckKey, slot: number) => Promise<unknown>
+  isEditMode: Ref<boolean>
+  audioEdit: EditHotCueApi
   onJumpBar: (deck: DeckKey, direction: -1 | 1) => void
   onJumpPhrase: (deck: DeckKey, direction: -1 | 1) => void
   onJumpEditBeats: (direction: -1 | 1) => void
-  onSeekPercent: (deck: DeckKey, percent: number) => void
   faderPanel: Ref<CrossfaderKeyboardTarget | null>
   onNavigateEditSong: (direction: -1 | 1) => void
   guardSongContextChange: (action: () => unknown | Promise<unknown>) => boolean
@@ -55,6 +62,19 @@ export const useHorizontalBrowseModeShellHotkeys = (
     })
   }
 
+  const handleHotCueSlot = (deck: DeckKey, slot: number) => {
+    if (params.isEditMode.value && deck === 'top') {
+      const existingCue = params.audioEdit.session.hotCues.value.find((item) => item.slot === slot)
+      if (!existingCue) {
+        params.audioEdit.setHotCue(slot)
+        return
+      }
+      void params.audioEdit.handleSeekAndPlay(Number(existingCue.sec))
+      return
+    }
+    void params.onDeckHotCuePress(deck, slot)
+  }
+
   useHorizontalBrowseHotkeys({
     runtime: params.runtime,
     onPlayerInteraction: params.onPlayerInteraction,
@@ -62,13 +82,13 @@ export const useHorizontalBrowseModeShellHotkeys = (
     onToggleTransportSync: params.onToggleTransportSync,
     onCueKeyDown: params.onCueKeyDown,
     onCueKeyUp: params.onCueKeyUp,
+    onHotCueSlot: handleHotCueSlot,
     onJumpBar: params.onJumpBar,
     onJumpPhrase: params.onJumpPhrase,
     onJumpEditBeats: params.onJumpEditBeats,
     onMoveToFilter: (deck) => openMoveDialog(deck, 'FilterLibrary'),
     onMoveToCurated: (deck) => openMoveDialog(deck, 'CuratedLibrary'),
     onDelete: deleteSong,
-    onSeekPercent: params.onSeekPercent,
     onNudgeCrossfader: (direction) => params.faderPanel.value?.nudgeCrossfaderByKeyboard(direction),
     onResetCrossfader: () => params.faderPanel.value?.resetCrossfaderByKeyboard(),
     onNavigateEditSong: params.onNavigateEditSong,

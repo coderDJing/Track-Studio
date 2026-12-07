@@ -789,17 +789,6 @@ export const useHorizontalBrowseDeckPlaybackController = (
       seekDeckToSeconds
     })
 
-  const handleDeckSeekPercent = (deck: DeckKey, percent: number) => {
-    const safePercent = clampNumber(Number(percent) || 0, 0, 1)
-    if (safePercent === 0) {
-      seekDeckToSeconds(deck, 0, 'transport')
-      return
-    }
-    const durationSeconds = params.resolveDeckDurationSeconds(deck)
-    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return
-    seekDeckToSeconds(deck, durationSeconds * safePercent, 'transport')
-  }
-
   const handleDeckMemoryCueRecall = async (
     deck: DeckKey,
     cue: Pick<ISongMemoryCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>
@@ -1028,7 +1017,6 @@ export const useHorizontalBrowseDeckPlaybackController = (
     handleDeckBarJump,
     handleDeckPhraseJump,
     handleDeckBeatJump,
-    handleDeckSeekPercent,
     handleDeckMemoryCueRecall,
     handleDeckHotCueRecall,
     handleDeckPlayPauseToggle,

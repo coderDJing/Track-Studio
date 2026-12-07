@@ -322,7 +322,7 @@
         "general": {
           "title": "Hot Cue 与 Memory Cue",
           "line1": "右侧可写入或跳转 Hot Cue、Memory Cue。",
-          "hint": "用面板下方按钮切换。"
+          "hint": "用面板下方按钮切换；1~8 操作上轨，Shift+1~8 操作下轨（仅主键盘），空槽位设置、已有跳转。"
         }
       },
       "horizontalRecording": {

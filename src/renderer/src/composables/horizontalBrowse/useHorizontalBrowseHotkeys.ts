@@ -19,13 +19,13 @@ type UseHorizontalBrowseHotkeysParams = {
   onToggleTransportSync: () => void
   onCueKeyDown: (deck: HorizontalBrowseDeckKey) => boolean
   onCueKeyUp: (deck: HorizontalBrowseDeckKey) => void
+  onHotCueSlot: (deck: HorizontalBrowseDeckKey, slot: number) => void
   onJumpBar: (deck: HorizontalBrowseDeckKey, direction: -1 | 1) => void
   onJumpPhrase: (deck: HorizontalBrowseDeckKey, direction: -1 | 1) => void
   onJumpEditBeats?: (direction: -1 | 1) => void
   onMoveToFilter: (deck: HorizontalBrowseDeckKey) => void
   onMoveToCurated: (deck: HorizontalBrowseDeckKey) => void
   onDelete: (deck: HorizontalBrowseDeckKey) => void
-  onSeekPercent: (deck: HorizontalBrowseDeckKey, percent: number) => void
   onNudgeCrossfader: (direction: -1 | 1) => void
   onResetCrossfader: () => void
   onNavigateEditSong?: (direction: -1 | 1) => void
@@ -65,19 +65,27 @@ const stopKeyboardEvent = (event: KeyboardEvent) => {
   event.stopPropagation()
 }
 
-const resolvePercentByCode = (code: string) => {
-  if (code === 'Backquote') return 0
-  if (code === 'Digit0') return 1
-  const matchedDigit = /^Digit([1-9])$/.exec(code)
-  if (!matchedDigit) return null
-  return Number(matchedDigit[1]) / 10
-}
-
 const isHorizontalBrowsePhraseJumpHotkey = (event: KeyboardEvent) =>
   event.altKey && (event.code === 'KeyA' || event.code === 'KeyD')
 
+export const resolveHorizontalBrowseHotCueSlotByCode = (code: string): number | null => {
+  const matched = /^(?:Digit|Numpad)([1-8])$/.exec(String(code || ''))
+  if (!matched) return null
+  return Number(matched[1]) - 1
+}
+
+export const isHorizontalBrowseHotCueHotkey = (event: KeyboardEvent) => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return false
+  if (resolveHorizontalBrowseHotCueSlotByCode(event.code) === null) return false
+  // NumLock 开启时 Windows 会把 Shift+小键盘数字转成导航键，并可能先补发一次假的 Shift 松开，
+  // 导致 shiftKey 丢失而落到上轨；带 Shift 的小键盘组合一律不作为 Hot Cue。
+  if (event.shiftKey && event.code.startsWith('Numpad')) return false
+  return true
+}
+
 const isHorizontalBrowsePlayerControlHotkey = (event: KeyboardEvent) => {
   if (isHorizontalBrowsePhraseJumpHotkey(event)) return true
+  if (isHorizontalBrowseHotCueHotkey(event)) return true
   if (
     event.code === 'Space' ||
     event.code === 'KeyC' ||
@@ -93,7 +101,7 @@ const isHorizontalBrowsePlayerControlHotkey = (event: KeyboardEvent) => {
   ) {
     return true
   }
-  return resolvePercentByCode(event.code) !== null
+  return false
 }
 
 export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysParams) => {
@@ -234,6 +242,16 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
       return
     }
 
+    const hotCueSlot = isHorizontalBrowseHotCueHotkey(event)
+      ? resolveHorizontalBrowseHotCueSlotByCode(code)
+      : null
+    if (hotCueSlot !== null) {
+      stopKeyboardEvent(event)
+      if (event.repeat) return
+      params.onHotCueSlot(deck, hotCueSlot)
+      return
+    }
+
     if (code === 'Space') {
       stopKeyboardEvent(event)
       if (event.repeat) return
@@ -337,12 +355,6 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
       params.onTogglePlaybackRange?.()
       return
     }
-
-    const percent = resolvePercentByCode(code)
-    if (percent === null) return
-    stopKeyboardEvent(event)
-    if (event.repeat) return
-    params.onSeekPercent(deck, percent)
   }
 
   const handleKeyUp = (event: KeyboardEvent) => {
