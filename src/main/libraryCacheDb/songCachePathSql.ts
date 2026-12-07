@@ -38,6 +38,7 @@ export const ensureCollectionHealthPathIndexes = (
   for (const table of [
     'collection_health_probes',
     'collection_health_integrity',
+    'collection_health_album_identity',
     'collection_health_ignored'
   ]) {
     ensurePathIndexes(db, table, [{ name: `idx_${table}_root_normalized`, expressions: [root] }])

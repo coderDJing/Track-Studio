@@ -81,6 +81,7 @@ it('normalizes the selected whitespace variant and reports changed and unsynchro
       noCover: empty,
       duplicates: empty,
       genreTags: empty,
+      incompleteAlbums: empty,
       albumTags: {
         ...empty,
         albumGroups: [

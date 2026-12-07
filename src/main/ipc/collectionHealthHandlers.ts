@@ -55,6 +55,7 @@ const isValidCheck = (value: unknown): value is CollectionHealthCheck =>
   value === 'corrupt' ||
   value === 'noCover' ||
   value === 'albumTags' ||
+  value === 'incompleteAlbums' ||
   value === 'genreTags' ||
   value === 'duplicates'
 

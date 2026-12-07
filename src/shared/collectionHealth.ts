@@ -6,13 +6,20 @@ export type CollectionHealthCorruptReason =
   'unreadable' | 'empty' | 'badHeader' | 'decodeFailed' | 'truncated' | 'checksumFailed'
 
 export type CollectionHealthCheck =
-  'lowBitrate' | 'corrupt' | 'noCover' | 'albumTags' | 'genreTags' | 'duplicates'
+  | 'lowBitrate'
+  | 'corrupt'
+  | 'noCover'
+  | 'albumTags'
+  | 'incompleteAlbums'
+  | 'genreTags'
+  | 'duplicates'
 
 export const COLLECTION_HEALTH_CHECKS: CollectionHealthCheck[] = [
   'lowBitrate',
   'corrupt',
   'noCover',
   'albumTags',
+  'incompleteAlbums',
   'genreTags',
   'duplicates'
 ]
@@ -63,6 +70,33 @@ export type CollectionHealthGenreGroup = {
   variants: CollectionHealthGenreVariant[]
 }
 
+/** 专辑缺轨里库中的一首。trackNo 为空表示文件没有曲号标签。 */
+export type CollectionHealthIncompleteAlbumTrack = CollectionHealthTrackHit & {
+  trackNo: number | null
+}
+
+/** 本地已经能确定缺的曲号。title 只在唯一发行匹配后才有。 */
+export type CollectionHealthMissingTrack = {
+  trackNo: number
+  title?: string
+}
+
+export type CollectionHealthIncompleteAlbum = {
+  kind: 'incompleteAlbum'
+  groupKey: string
+  album: string
+  albumArtist: string
+  /** 有碟号时按碟分开；整组都没有碟号则为 null。 */
+  discNo: number | null
+  trackCount: number
+  /** 组内一致的曲目总数标签。不一致或不可信时为 null。 */
+  trackTotal: number | null
+  missing: CollectionHealthMissingTrack[]
+  /** 有曲目缺少曲号，只能报告“总数比库里多几首”，不猜具体曲号。 */
+  shortfall: number
+  tracks: CollectionHealthIncompleteAlbumTrack[]
+}
+
 export type CollectionHealthUnifyGenreRequest = {
   requestId: number
   groupKey: string
@@ -107,6 +141,7 @@ export type CollectionHealthCheckResult = {
   ignoredTracks: CollectionHealthTrackHit[]
   albumGroups: CollectionHealthAlbumGroup[]
   genreGroups?: CollectionHealthGenreGroup[]
+  incompleteAlbums?: CollectionHealthIncompleteAlbum[]
   duplicateGroups: CollectionHealthDuplicateGroup[]
   done: number
   total: number

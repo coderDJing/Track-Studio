@@ -6,6 +6,7 @@ import { getLibraryDb } from '../../libraryDb'
 import { SONG_CACHE_INFO_PATH_SQL } from '../../libraryCacheDb/songCachePathSql'
 import { resolveCacheListRootAbs } from '../../libraryCacheDb'
 import { mainFilePathKey } from '../../filePathComparison'
+import { albumIdentityFromRecord } from '../../../shared/albumIdentity'
 
 /** 曲库体检的曲目身份：list_root + file_path 与 song_cache 一致，便于合并时重映射。 */
 export type LibraryTrack = {
@@ -25,6 +26,13 @@ export type LibraryTrack = {
   songListName: string
   songListPath: string
   songListUuid: string
+  /** 专辑艺人标签。旧缓存没有这个字段时先空着，由缺轨检查补读。 */
+  albumArtist?: string
+  trackNo?: number | null
+  trackTotal?: number | null
+  discNo?: number | null
+  /** 曲号还没从文件或缓存读到。为 true 时先不要用这张专辑做缺轨判断。 */
+  albumIdentityPending?: boolean
 }
 
 export function getCollectionHealthLibraryRoot(libraryName: CoreLibraryName): string | null {
@@ -183,6 +191,7 @@ export async function enumerateLibraryTracks(
       const filePath = String(row.file_path || '').trim() || path.basename(absFilePath)
       if (!listRoot) continue
       const playlist = resolvePlaylistMeta(listRoot, meta)
+      const identity = albumIdentityFromRecord(info)
       tracks.push({
         listRoot,
         filePath,
@@ -191,6 +200,11 @@ export async function enumerateLibraryTracks(
         title: readText(info?.title) || path.basename(absFilePath),
         artist: readText(info?.artist),
         album: readRawText(info?.album),
+        albumArtist: identity?.albumArtist ?? '',
+        trackNo: identity?.trackNo ?? null,
+        trackTotal: identity?.trackTotal ?? null,
+        discNo: identity?.discNo ?? null,
+        albumIdentityPending: !identity,
         genre: readText(info?.genre),
         duration: String(info?.duration ?? '').trim(),
         bitrate: readBitrate(info?.bitrate),

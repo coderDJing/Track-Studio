@@ -32,12 +32,17 @@ import {
   trackRuntimeKey,
   toTrackHit
 } from './fastChecks'
+import { buildIncompleteAlbumCheck } from './albumCompleteness'
+import { enrichAlbumCompleteness } from './albumCompletenessScan'
+import type { IncompleteAlbumDecision } from './albumReleaseMatch'
 import { buildDuplicatesResult, type DuplicateScan } from './duplicates'
 import {
   addIgnore,
   addDuplicateMutes,
   ignoreKey,
   isProbeFresh,
+  loadAlbumIdentities,
+  isAlbumIdentityFresh,
   loadDuplicateMutes,
   loadIgnoreKeys,
   loadIgnoreRows,
@@ -88,11 +93,14 @@ type Session = {
     lowBitrate: CollectionHealthCheckResult
     genreTags: CollectionHealthCheckResult
     albumTags: CollectionHealthCheckResult
+    incompleteAlbums: CollectionHealthCheckResult
   } | null
   noCoverResult: CollectionHealthCheckResult | null
   noCoverDirty: boolean
   corruptResult: CollectionHealthCheckResult | null
   corruptDirty: boolean
+  incompleteAlbumDecisions: Map<string, IncompleteAlbumDecision>
+  albumEnrichAbort: AbortController | null
 }
 
 let session: Session | null = null
@@ -173,7 +181,12 @@ const recomputeFastChecks = (current: Session) => {
   current.fastChecks = {
     lowBitrate: buildLowBitrateResult(current.tracks, current.thresholdKbps, current.ignoredKeys),
     genreTags: buildGenreTagsResult(current.tracks),
-    albumTags: buildAlbumTagsResult(current.tracks, current.ignoredKeys)
+    albumTags: buildAlbumTagsResult(current.tracks, current.ignoredKeys),
+    incompleteAlbums: buildIncompleteAlbumCheck(
+      current.tracks,
+      current.ignoredKeys,
+      current.incompleteAlbumDecisions
+    )
   }
 }
 
@@ -231,6 +244,7 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
       corrupt: current.corruptResult,
       noCover: current.noCoverResult,
       albumTags: fast.albumTags,
+      incompleteAlbums: fast.incompleteAlbums,
       genreTags: fast.genreTags,
       duplicates: {
         ...duplicates,
@@ -434,6 +448,7 @@ const finalizeScan = (current: Session) => {
         'corrupt',
         'noCover',
         'albumTags',
+        'incompleteAlbums',
         'duplicates'
       ] as const) {
         aliveKeys.add(ignoreKey(track.listRoot, track.filePath, check))
@@ -495,7 +510,9 @@ export async function startCollectionHealthScan(params: {
     noCoverResult: null,
     noCoverDirty: true,
     corruptResult: null,
-    corruptDirty: true
+    corruptDirty: true,
+    incompleteAlbumDecisions: new Map(),
+    albumEnrichAbort: null
   }
   session = created
   const tracks = await enumerateLibraryTracks(params.libraryName, () => created.closed)
@@ -560,9 +577,54 @@ export async function startCollectionHealthScan(params: {
   created.integrityPendingRuntimeKeys = tracks
     .map(trackRuntimeKey)
     .filter((runtimeKey) => !created.integrityByRuntimeKey.has(runtimeKey))
+  if (params.libraryName === 'CuratedLibrary') {
+    try {
+      const rows = loadAlbumIdentities(created.listRootKeys)
+      for (const row of rows) {
+        const abs = resolveAbsoluteFilePath(row.listRoot, row.filePath)
+        if (!abs) continue
+        const track = created.trackByRefKey.get(trackRefKey(row.listRoot, abs))
+        if (!track?.albumIdentityPending) continue
+        if (!isAlbumIdentityFresh(row, track.size, track.mtimeMs)) continue
+        track.albumArtist = row.albumArtist
+        track.trackNo = row.trackNo
+        track.trackTotal = row.trackTotal
+        track.discNo = row.discNo
+        track.albumIdentityPending = false
+      }
+    } catch (error) {
+      log.error('[collection-health] load album identity failed', error)
+    }
+  } else {
+    for (const track of created.tracks) track.albumIdentityPending = false
+  }
   recomputeFastChecks(created)
   recomputeDuplicates(created)
   scheduleEmit(created, true)
+  if (created.libraryName === 'CuratedLibrary') {
+    const abort = new AbortController()
+    created.albumEnrichAbort = abort
+    void enrichAlbumCompleteness({
+      tracks: created.tracks,
+      ignoredKeys: created.ignoredKeys,
+      signal: abort.signal,
+      shouldStop: () => created.closed || session !== created,
+      onIdentity: () => {
+        if (created.closed || session !== created) return
+        recomputeFastChecks(created)
+        scheduleEmit(created)
+      },
+      onDecision: (groupKey, decision) => {
+        if (created.closed || session !== created) return
+        created.incompleteAlbumDecisions.set(groupKey, decision)
+        recomputeFastChecks(created)
+        scheduleEmit(created)
+      }
+    }).catch((error: unknown) => {
+      if (created.closed || abort.signal.aborted) return
+      log.error('[collection-health] incomplete album lookup failed', error)
+    })
+  }
   if (created.pendingRuntimeKeys.length > 0 || created.integrityPendingRuntimeKeys.length > 0) {
     requestBackgroundTaskExecution({
       category: 'collection-health',
@@ -582,6 +644,7 @@ export function stopCollectionHealthScan(requestId?: number, clientToken?: strin
   if (typeof requestId === 'number' && current.requestId !== requestId) return false
   if (clientToken !== undefined && current.clientToken !== clientToken) return false
   clearDuplicateCueReviews()
+  current.albumEnrichAbort?.abort()
   current.closed = true
   clearTimers(current)
   session = null

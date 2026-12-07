@@ -639,6 +639,42 @@ export async function validateDiscogsUserTokenValue(token: string): Promise<void
   )
 }
 
+/** 没有个人令牌时返回 null。曲库体检只读发行曲目表，不写标签。 */
+export async function searchDiscogsReleases(
+  album: string,
+  artist: string,
+  signal?: AbortSignal
+): Promise<unknown | null> {
+  const token = readConfiguredDiscogsUserToken()
+  if (!token) return null
+  const params = new URLSearchParams({
+    type: 'release',
+    release_title: album,
+    artist,
+    per_page: '5'
+  })
+  return await requestJson(
+    `${DISCOGS_API_BASE}/database/search?${params.toString()}`,
+    token,
+    undefined,
+    signal
+  )
+}
+
+export async function fetchDiscogsReleaseDocument(
+  releaseId: string,
+  signal?: AbortSignal
+): Promise<unknown | null> {
+  const token = readConfiguredDiscogsUserToken()
+  if (!token) return null
+  return await requestJson(
+    `${DISCOGS_API_BASE}/releases/${encodeURIComponent(releaseId)}`,
+    token,
+    RELEASE_DETAIL_TIMEOUT,
+    signal
+  )
+}
+
 export function cancelDiscogsRequests() {
   requestQueue.clearUnscoped()
   if (currentAbortController) {

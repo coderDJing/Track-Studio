@@ -6,6 +6,7 @@ import type {
   CollectionHealthCheck,
   CollectionHealthCorruptReason
 } from '../../../shared/collectionHealth'
+import { positiveTagInt } from '../../../shared/albumIdentity'
 import { sortFingerprintPair } from './fingerprint'
 
 export type CollectionHealthProbe = {
@@ -343,4 +344,95 @@ export function clearIntegrityForRoots(listRootKeys: string[]): number {
     removed += Number(info.changes) || 0
   }
   return removed
+}
+
+export type CollectionHealthAlbumIdentity = {
+  listRoot: string
+  filePath: string
+  size: number
+  mtimeMs: number
+  albumArtist: string
+  trackNo: number | null
+  trackTotal: number | null
+  discNo: number | null
+}
+
+type AlbumIdentityRow = {
+  list_root: string
+  file_path: string
+  size: number
+  mtime_ms: number
+  album_artist: string | null
+  track_no: number | null
+  track_total: number | null
+  disc_no: number | null
+}
+
+export function isAlbumIdentityFresh(
+  row: CollectionHealthAlbumIdentity,
+  size: number,
+  mtimeMs: number
+): boolean {
+  return row.size === size && Math.abs(row.mtimeMs - mtimeMs) <= 1
+}
+
+const toAlbumIdentity = (row: AlbumIdentityRow): CollectionHealthAlbumIdentity => ({
+  listRoot: row.list_root,
+  filePath: row.file_path,
+  size: Number(row.size),
+  mtimeMs: Number(row.mtime_ms),
+  albumArtist: typeof row.album_artist === 'string' ? row.album_artist : '',
+  trackNo: positiveTagInt(row.track_no),
+  trackTotal: positiveTagInt(row.track_total),
+  discNo: positiveTagInt(row.disc_no)
+})
+
+/** 专辑艺人 / 曲号缓存。只服务缺轨检查，文件大小或时间变了就作废。 */
+export function loadAlbumIdentities(listRootKeys: string[]): CollectionHealthAlbumIdentity[] {
+  const roots = [...new Set(listRootKeys.map((value) => mainFilePathKey(value)).filter(Boolean))]
+  if (roots.length === 0) return []
+  const stmt = db().prepare<AlbumIdentityRow>(
+    `SELECT list_root, file_path, size, mtime_ms, album_artist, track_no, track_total, disc_no
+       FROM collection_health_album_identity
+      WHERE ${rootMatches}`
+  )
+  const result: CollectionHealthAlbumIdentity[] = []
+  for (const root of roots) {
+    for (const row of stmt.all(root)) result.push(toAlbumIdentity(row))
+  }
+  return result
+}
+
+export function writeAlbumIdentity(row: CollectionHealthAlbumIdentity): void {
+  db()
+    .prepare(
+      `INSERT INTO collection_health_album_identity
+         (list_root, file_path, size, mtime_ms, album_artist, track_no, track_total, disc_no, updated_at_ms)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+         SELECT 1 FROM song_cache WHERE list_root=? AND file_path=? AND size=? AND ABS(mtime_ms - ?) <= 1
+       )
+       ON CONFLICT(list_root, file_path) DO UPDATE SET
+         size = excluded.size,
+         mtime_ms = excluded.mtime_ms,
+         album_artist = excluded.album_artist,
+         track_no = excluded.track_no,
+         track_total = excluded.track_total,
+         disc_no = excluded.disc_no,
+         updated_at_ms = excluded.updated_at_ms`
+    )
+    .run(
+      row.listRoot,
+      row.filePath,
+      row.size,
+      row.mtimeMs,
+      row.albumArtist,
+      row.trackNo,
+      row.trackTotal,
+      row.discNo,
+      Date.now(),
+      row.listRoot,
+      row.filePath,
+      row.size,
+      row.mtimeMs
+    )
 }

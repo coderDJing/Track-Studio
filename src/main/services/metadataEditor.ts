@@ -28,6 +28,7 @@ import {
   metadataTextFields,
   type TrackMetadataRevision
 } from '../../shared/trackMetadataEdit'
+import { albumIdentityFromCommon } from '../../shared/albumIdentity'
 
 import { firstString } from './metadataText'
 import { readMixtapeExportComment } from './mixtapeExportComment'
@@ -122,6 +123,7 @@ function buildSongInfo(filePath: string, metadata: IAudioMetadata): ISongInfo {
         : baseName,
     artist: metadata.common?.artist,
     album: metadata.common?.album,
+    ...albumIdentityFromCommon(metadata.common),
     duration,
     comment: firstString(metadata.common?.comment) ?? '',
     genre: firstString(metadata.common?.genre),

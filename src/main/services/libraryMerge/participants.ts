@@ -147,6 +147,7 @@ export const LIBRARY_MERGE_TABLE_PARTICIPANTS: readonly LibraryMergeTablePartici
   { table: 'collection_health_ignored', strategy: 'analysis-remap' },
   { table: 'collection_health_probes', strategy: 'analysis-remap' },
   { table: 'collection_health_integrity', strategy: 'analysis-remap' },
+  { table: 'collection_health_album_identity', strategy: 'analysis-remap' },
   {
     table: 'collection_health_duplicate_mutes',
     strategy: 'union',

@@ -70,6 +70,10 @@ interface ISongInfo {
   title: string | undefined
   artist: string | undefined
   album: string | undefined
+  albumArtist?: string
+  trackNo?: number | null
+  trackTotal?: number | null
+  discNo?: number | null
   duration: string
   comment?: string
   genre: string | undefined

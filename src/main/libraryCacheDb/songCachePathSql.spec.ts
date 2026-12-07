@@ -66,6 +66,7 @@ describe('platform-aware song cache SQL identity', () => {
     const tables = [
       'collection_health_probes',
       'collection_health_integrity',
+      'collection_health_album_identity',
       'collection_health_ignored'
     ]
     for (const table of tables) {

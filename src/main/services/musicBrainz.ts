@@ -701,6 +701,25 @@ export async function fetchMusicBrainzSuggestion(
   throw new Error('MUSICBRAINZ_RECORDING_NOT_IN_RELEASE')
 }
 
+/** 按专辑名和专辑艺人找官方发行。给曲库体检补缺轨曲名，不写标签。 */
+export async function searchMusicBrainzReleases(
+  album: string,
+  artist: string,
+  signal?: AbortSignal
+): Promise<unknown> {
+  const query = `release:"${escapeQueryValue(album)}" AND artist:"${escapeQueryValue(artist)}" AND status:official`
+  const url = `${MUSICBRAINZ_BASE}/release?fmt=json&limit=5&query=${encodeURIComponent(query)}`
+  return await requestJson(url, undefined, undefined, signal)
+}
+
+export async function fetchMusicBrainzReleaseDocument(
+  releaseId: string,
+  signal?: AbortSignal
+): Promise<unknown> {
+  const url = `${MUSICBRAINZ_BASE}/release/${encodeURIComponent(releaseId)}?fmt=json&inc=artists+recordings+release-groups+media`
+  return await requestJson(url, undefined, RELEASE_DETAIL_TIMEOUT, signal)
+}
+
 export function cancelMusicBrainzRequests() {
   requestQueue.clearUnscoped()
   if (currentAbortController) {

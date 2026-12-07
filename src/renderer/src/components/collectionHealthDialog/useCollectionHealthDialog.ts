@@ -39,6 +39,7 @@ export const COLLECTION_HEALTH_CHECK_ORDER: CollectionHealthCheck[] = [
   'corrupt',
   'noCover',
   'albumTags',
+  'incompleteAlbums',
   'genreTags',
   'duplicates'
 ]

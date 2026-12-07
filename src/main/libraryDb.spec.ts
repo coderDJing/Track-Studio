@@ -145,6 +145,7 @@ describe('library database initialization', () => {
     for (const table of [
       'collection_health_probes',
       'collection_health_integrity',
+      'collection_health_album_identity',
       'collection_health_ignored'
     ]) {
       const plan = db

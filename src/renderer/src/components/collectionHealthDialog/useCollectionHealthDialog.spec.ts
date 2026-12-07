@@ -66,6 +66,7 @@ const snapshot = (
     corrupt: check,
     noCover: check,
     albumTags: check,
+    incompleteAlbums: check,
     genreTags: check,
     duplicates: check
   }
@@ -270,6 +271,7 @@ it('shows the corrupt check for libraries with local files', () => {
     'corrupt',
     'noCover',
     'albumTags',
+    'incompleteAlbums',
     'genreTags',
     'duplicates'
   ])

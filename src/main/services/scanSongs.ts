@@ -37,6 +37,7 @@ import {
   preserveBestAvailableSongStructure
 } from './songStructureCachePolicy'
 import { preserveCachedAddedAtMs } from '../../shared/songAddedAt'
+import { albumIdentityFromCommon } from '../../shared/albumIdentity'
 import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
 import { firstString } from './metadataText'
 import { readMixtapeExportComment } from './mixtapeExportComment'
@@ -816,6 +817,7 @@ export async function scanSongList(
         title,
         artist,
         album,
+        ...albumIdentityFromCommon(metadata.common),
         duration: convertSecondsToMinutesSeconds(
           metadata.format.duration === undefined ? 0 : Math.round(metadata.format.duration)
         ),

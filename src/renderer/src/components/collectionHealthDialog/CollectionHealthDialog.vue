@@ -9,6 +9,7 @@ import BaseSelect from '@renderer/components/BaseSelect.vue'
 import CollectionHealthTrackList from './CollectionHealthTrackList.vue'
 import CollectionHealthGenrePanel from './CollectionHealthGenrePanel.vue'
 import CollectionHealthAlbumPanel from './CollectionHealthAlbumPanel.vue'
+import CollectionHealthIncompleteAlbumPanel from './CollectionHealthIncompleteAlbumPanel.vue'
 import DuplicateCueReview from './DuplicateCueReview.vue'
 import CollectionHealthDuplicatePanel from './CollectionHealthDuplicatePanel.vue'
 import CollectionHealthCoverPreview from './CollectionHealthCoverPreview.vue'
@@ -16,6 +17,7 @@ import { useCollectionHealthDialog } from './useCollectionHealthDialog'
 import type {
   CollectionHealthAlbumGroup,
   CollectionHealthAlbumVariant,
+  CollectionHealthIncompleteAlbum,
   CollectionHealthCheck,
   CollectionHealthDuplicateGroup,
   CollectionHealthDuplicateTrack,
@@ -71,6 +73,7 @@ const checkLabels: Record<CollectionHealthCheck, string> = {
   noCover: t('collectionHealth.checks.noCover'),
   genreTags: t('collectionHealth.checks.genreTags'),
   albumTags: t('collectionHealth.checks.albumTags'),
+  incompleteAlbums: t('collectionHealth.checks.incompleteAlbums'),
   duplicates: t('collectionHealth.checks.duplicates')
 }
 
@@ -120,6 +123,9 @@ const noCoverRows = computed(() => activeResult.value?.trackHits ?? [])
 const albumGroups = computed<CollectionHealthAlbumGroup[]>(
   () => activeResult.value?.albumGroups ?? []
 )
+const incompleteAlbums = computed<CollectionHealthIncompleteAlbum[]>(
+  () => activeResult.value?.incompleteAlbums ?? []
+)
 const duplicateGroups = computed<CollectionHealthDuplicateGroup[]>(
   () => activeResult.value?.duplicateGroups ?? []
 )
@@ -161,6 +167,10 @@ const onAlbumIgnoreVariant = (
   variant: CollectionHealthAlbumVariant
 ) => {
   void ignoreTracks('albumTags', variant.tracks)
+}
+
+const onIncompleteAlbumIgnore = (group: CollectionHealthIncompleteAlbum) => {
+  void ignoreTracks('incompleteAlbums', group.tracks)
 }
 
 const onRemoveDuplicates = (group: CollectionHealthDuplicateGroup, keepFilePath: string) => {
@@ -351,6 +361,9 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
             <div v-else-if="activeCheck === 'albumTags'" class="panel-toolbar">
               <span class="toolbar-hint">{{ t('collectionHealth.album.hint') }}</span>
             </div>
+            <div v-else-if="activeCheck === 'incompleteAlbums'" class="panel-toolbar">
+              <span class="toolbar-hint">{{ t('collectionHealth.incompleteAlbum.hint') }}</span>
+            </div>
             <div
               v-else-if="activeCheck === 'duplicates' && !cueMerge.review.value"
               class="panel-toolbar"
@@ -424,6 +437,16 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               @remove="onRemoveTrack"
               @ignore="onAlbumIgnoreVariant"
               @restore="onRestore('albumTags', $event)"
+            />
+            <CollectionHealthIncompleteAlbumPanel
+              v-else-if="activeCheck === 'incompleteAlbums'"
+              :groups="incompleteAlbums"
+              :ignored="ignoredTracks"
+              :busy="actionBusy"
+              @ignore="onIncompleteAlbumIgnore"
+              @locate="onLocate"
+              @edit="editTrack"
+              @restore="onRestore('incompleteAlbums', $event)"
             />
             <template v-else>
               <DuplicateCueReview

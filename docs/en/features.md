@@ -21,7 +21,7 @@ A detailed reference for Track Studio’s library, playback, analysis, and prepa
 - **Drag-and-drop import and movement**: Import files or folders, move tracks between playlists, and drag copies out to Explorer/Finder with Ctrl/Option.
 - **Safe recycle bin**: Deleted tracks and deduplicated items go to Track Studio's recycle bin and can be restored to their original playlists.
 - **Playlist cleanup tools**: Clear playlists with visible progress, batch rename playlist tracks, clean missing external-library records, and keep selection counts visible before bulk operations.
-- Open **Collection health** from a library's context menu to check for low bitrates, damaged or undecodable files, missing artwork, inconsistent album tags, and possible duplicate audio. Damaged-file results are reused while a file is unchanged, and can be rechecked manually. Jump to a track in its playlist, edit tags, fill missing artwork, or move tracks to the recycle bin.
+- Open **Collection health** from a library's context menu to check for low bitrates, damaged or undecodable files, missing artwork, inconsistent album tags, incomplete albums, and possible duplicate audio. Incomplete albums are reported from track numbers and track totals; official titles are added only when one release matches, and the check does not change tags or download audio. Damaged-file results are reused while a file is unchanged, and can be rechecked manually. Jump to a track in its playlist, edit tags, fill missing artwork, or move tracks to the recycle bin.
 - **Portable library state**: Library data can be moved with the music collection for use across devices.
 
 ## Deduplication, Analysis, And Metadata

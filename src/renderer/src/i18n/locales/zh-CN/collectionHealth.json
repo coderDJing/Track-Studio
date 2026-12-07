@@ -49,6 +49,7 @@
       "lowBitrate": "低码率",
       "noCover": "无封面",
       "albumTags": "专辑名写法不一致",
+      "incompleteAlbums": "专辑缺轨",
       "duplicates": "重复音频",
       "corrupt": "损坏或无法解码"
     },
@@ -118,6 +119,17 @@
       "unifyConfirm": "将 {count} 首曲目的专辑标签写为“{album}”？",
       "unifyHint": "只改标签，不动文件名；单首失败不会影响其他曲目",
       "unifyFailed": "{count} 首写入失败"
+    },
+    "incompleteAlbum": {
+      "hint": "只报告缺轨，不会修改标签。能唯一对上发行时，会补上缺失曲目的名称。",
+      "empty": "没有发现缺轨的专辑",
+      "disc": "碟 {disc}",
+      "onHand": "库中 {count} 首",
+      "trackTotalShort": "标签曲目总数为 {total}，库中 {count} 首",
+      "missingNumber": "缺少 {number}",
+      "missingNamed": "缺少 {number} · {title}",
+      "ignoreAlbum": "忽略这张（{count} 首）",
+      "owned": "库中曲目"
     },
     "cues": {
       "keepUpper": "采用上方点位",
@@ -209,6 +221,7 @@
       "lowBitrate": "低码率曲目（{count} 首）",
       "noCover": "缺少封面的曲目（{count} 首）",
       "albumTags": "专辑名写法不一致（{count} 组）",
+      "incompleteAlbums": "专辑缺轨（{count} 张）",
       "duplicates": "重复音频（{count} 组）",
       "corrupt": "损坏或无法解码（{count} 首）"
     },

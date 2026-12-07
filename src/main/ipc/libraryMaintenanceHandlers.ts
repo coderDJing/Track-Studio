@@ -96,6 +96,7 @@ const DIRTY_DATA_SQL_TABLES = [
   'external_analysis_cache',
   'collection_health_probes',
   'collection_health_integrity',
+  'collection_health_album_identity',
   'mixtape_stem_assets',
   'library_stem_assets',
   'mixtape_waveform_cache',
