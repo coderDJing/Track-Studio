@@ -161,6 +161,9 @@ const defaultSettings = {
   acoustIdUserKey: '',
   discogsUserToken: '',
   autoFillSkipCompleted: true,
+  metadataFillAutoSimilarity: 96,
+  metadataFillConfirmSimilarity: 60,
+  metadataFillSourcePreference: 'acoustid' as const,
   userGuideDismissedSteps: [],
   showIcloudLibraryIcon: true,
   showNeteaseLibraryIcon: true

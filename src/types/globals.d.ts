@@ -752,7 +752,15 @@ interface ITrackMetadataUpdatePayload {
 }
 
 type IMetadataAutoFillStatus =
-  'review' | 'kept' | 'applied' | 'no-match' | 'skipped' | 'error' | 'cancelled'
+  | 'review'
+  | 'kept'
+  | 'confirm'
+  | 'applied'
+  | 'low-confidence'
+  | 'no-match'
+  | 'skipped'
+  | 'error'
+  | 'cancelled'
 type IMetadataAutoFillMethod = 'fingerprint' | 'search'
 
 interface IMetadataAutoFillRequest {
@@ -770,6 +778,9 @@ interface IMetadataAutoFillItemResult {
   messageDetail?: string
   updatedSongInfo?: ISongInfo
   oldFilePath?: string
+  confidence?: import('../shared/metadataFillConfidence').MetadataFillConfidence
+  /** 中等相似度尚未写入，确认队列接受后用这份载荷写回。 */
+  pendingUpdate?: ITrackMetadataUpdatePayload
 }
 
 interface IMetadataAutoFillSummary {
@@ -955,6 +966,12 @@ interface ISettingConfig {
   discogsUserToken?: string
   // 自动补齐时跳过已补齐过的曲目
   autoFillSkipCompleted?: boolean
+  // 相似度达到该百分比时直接写入。默认 96。
+  metadataFillAutoSimilarity?: number
+  // 低于该百分比只显示；介于两者之间进入确认队列。默认 60。
+  metadataFillConfirmSimilarity?: number
+  // 多个来源相似度接近时优先采用的来源。默认声纹。
+  metadataFillSourcePreference?: 'acoustid' | 'musicbrainz' | 'discogs'
   // 用户指引身份：Rekordbox / 新用户 / FRKB 老用户；未选择时为 undefined
   userGuideAudience?: 'rekordbox' | 'general' | 'veteran'
   // 已经看过并关掉的分散指引段落

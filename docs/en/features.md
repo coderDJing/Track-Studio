@@ -41,6 +41,7 @@ When the same recording has different tags or cover art, see [how to find duplic
 - **Fingerprint library scanning**: Build a reusable fingerprint library from selected libraries to make future deduplication and similar-track workflows faster and more consistent.
 - **External-source analysis cache**: Rekordbox desktop and USB libraries, Serato, Traktor, and ordinary external tracks can reuse cached analysis data instead of repeatedly reprocessing the same files.
 - **Metadata editing and online fill**: Edit tags and cover art, search MusicBrainz, use AcoustID/Chromaprint matching, Discogs release candidates (label/catalog number/styles), and batch-fill metadata.
+- **Fill similarity confirmation**: Batch fill scores each candidate against the current tags. Title, artist, duration, and fingerprint agreement count the most; year is light, and an album match is not required. By default, 96% or higher is written immediately and the report keeps the field diff. 60% to 95% waits in a confirmation queue, where a selection can be written or skipped. Below 60% is shown and not written. Thresholds and the preferred source are in Settings → Analysis & Fingerprints. AcoustID, MusicBrainz, and Discogs each show a source badge. Conflicting versions, such as Extended and Radio, still need their own review and are not written automatically.
 - **Native Chromaprint fingerprinting**: AcoustID fingerprint generation runs through the native module for lower overhead during metadata matching.
 
 ## Playback And Waveforms

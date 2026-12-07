@@ -2,30 +2,27 @@ import path = require('path')
 import { stat } from 'node:fs/promises'
 import { planVersionReview, isEmptyTag, reviewFields } from '../../shared/metadataVersionReview'
 import { buildMetadataSearchQuery } from '../../shared/filenameMetadata'
+import {
+  diffMetadataFillWrite,
+  normalizeMetadataFillSourcePreference,
+  normalizeMetadataFillThresholds,
+  planMetadataFillAction,
+  scoreMetadataFill
+} from '../../shared/metadataFillConfidence'
 import mainWindow from '../window/mainWindow'
 import { log } from '../log'
 import {
   IMetadataAutoFillRequest,
   IMetadataAutoFillSummary,
   IMetadataAutoFillItemResult,
-  IMusicBrainzMatch,
-  IMusicBrainzSearchPayload,
   IMusicBrainzSuggestionResult,
   ITrackMetadataUpdatePayload
 } from '../../types/globals'
 import { readTrackMetadata, updateTrackMetadata } from './metadataEditor'
-import { getAcoustIdKeyStatus, matchTrackWithAcoustId, cancelAcoustIdRequests } from './acoustId'
-import {
-  searchMusicBrainz,
-  fetchMusicBrainzSuggestion,
-  cancelMusicBrainzRequests
-} from './musicBrainz'
-import {
-  searchDiscogs,
-  fetchDiscogsSuggestion,
-  cancelDiscogsRequests,
-  getDiscogsTokenStatus
-} from './discogs'
+import { getAcoustIdKeyStatus, cancelAcoustIdRequests } from './acoustId'
+import { cancelMusicBrainzRequests } from './musicBrainz'
+import { cancelDiscogsRequests } from './discogs'
+import { chooseMetadataFillCandidate, observationFromDetail } from './metadataFillCandidate'
 import { findSongListRoot } from './cacheMaintenance'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import store from '../store'
@@ -83,12 +80,24 @@ function buildSearchPayload(detail: {
   album?: string
   trackNo?: number | null
   durationSeconds?: number
-}): { payload: IMusicBrainzSearchPayload | null; title?: string; artist?: string } {
+}) {
   const query = buildMetadataSearchQuery(detail)
   return {
     payload: query.payload,
     title: query.payload?.title,
     artist: query.payload?.artist
+  }
+}
+
+function readFillSettings() {
+  return {
+    thresholds: normalizeMetadataFillThresholds(
+      store.settingConfig?.metadataFillAutoSimilarity,
+      store.settingConfig?.metadataFillConfirmSimilarity
+    ),
+    preference: normalizeMetadataFillSourcePreference(
+      store.settingConfig?.metadataFillSourcePreference
+    )
   }
 }
 
@@ -237,11 +246,14 @@ export async function autoFillTrackMetadata(
     pushProgress('metadata.autoFillProgressPreparing', 0, uniquePaths.length, { isInitial: true })
 
     const keyStatus = getAcoustIdKeyStatus()
-    let fingerprintDisabledCode: string | null = keyStatus.hasEffectiveKey
-      ? null
-      : keyStatus.hasAppKey
-        ? 'ACOUSTID_USER_KEY_MISSING'
-        : 'ACOUSTID_APP_KEY_MISSING'
+    const fingerprintState: { disabledCode: string | null } = {
+      disabledCode: keyStatus.hasEffectiveKey
+        ? null
+        : keyStatus.hasAppKey
+          ? 'ACOUSTID_USER_KEY_MISSING'
+          : 'ACOUSTID_APP_KEY_MISSING'
+    }
+    const fillSettings = readFillSettings()
 
     for (let idx = 0; idx < uniquePaths.length; idx++) {
       if (cancelToken.cancelled) {
@@ -299,225 +311,52 @@ export async function autoFillTrackMetadata(
           } catch {}
         }
 
-        let match: IMusicBrainzMatch | null = null
-        let method: 'fingerprint' | 'search' | undefined
-
-        if (fingerprintDisabledCode === null) {
-          try {
-            const matches = await diagnostics.measure(
-              'acoustid-match',
-              () => matchTrackWithAcoustId({ filePath, durationSeconds: detail.durationSeconds }),
-              15_000
-            )
-            if (matches && matches.length > 0) {
-              match = matches[0]
-              method = 'fingerprint'
-            }
-          } catch (err: unknown) {
-            if (isCancelledError(err)) {
-              markItemCancelled(item)
-              break
-            }
-            const code = summarizeErrorMessage(err)
-            if (
-              code === 'ACOUSTID_CLIENT_MISSING' ||
-              code === 'ACOUSTID_USER_KEY_MISSING' ||
-              code === 'ACOUSTID_APP_KEY_MISSING' ||
-              code === 'ACOUSTID_CHROMAPRINT_UNAVAILABLE' ||
-              code === 'ACOUSTID_CLIENT_INVALID' ||
-              code === 'ACOUSTID_USER_KEY_INVALID'
-            ) {
-              fingerprintDisabledCode = code
-            }
-          }
+        const choiceResult = await chooseMetadataFillCandidate({
+          detail,
+          thresholds: fillSettings.thresholds,
+          preference: fillSettings.preference,
+          cancelToken,
+          fingerprintState,
+          measure: (stage, run) => diagnostics.measure(stage, run, 15_000)
+        })
+        if (choiceResult.kind === 'cancelled') {
+          markItemCancelled(item)
+          break
         }
-
-        if (!match) {
-          const searchPayload = search.payload
-          if (!searchPayload) {
+        if (choiceResult.kind === 'error') {
+          summary.errors++
+          item.status = 'error'
+          item.messageCode = choiceResult.messageCode
+          item.messageDetail = choiceResult.messageDetail
+          continue
+        }
+        if (choiceResult.kind === 'none') {
+          if (choiceResult.queried) {
+            summary.noMatch++
+            item.status = 'no-match'
+            item.messageCode = 'NO_RESULT'
+          } else {
             summary.skipped++
             item.status = 'skipped'
             item.messageCode = 'NO_QUERY'
-            continue
           }
-          try {
-            const matches = await diagnostics.measure(
-              'musicbrainz-search',
-              () => searchMusicBrainz(searchPayload),
-              15_000
-            )
-            if (matches && matches.length > 0) {
-              match = matches[0]
-              method = 'search'
-            }
-          } catch (err: unknown) {
-            if (isCancelledError(err)) {
-              markItemCancelled(item)
-              break
-            }
-            log.error('[metadata-auto] musicbrainz search failed', {
-              filePath,
-              error: summarizeErrorMessage(err)
-            })
-            summary.errors++
-            item.status = 'error'
-            item.messageCode = 'SEARCH_FAILED'
-            item.messageDetail = summarizeErrorMessage(err)
-            continue
-          }
-        }
-
-        if (!match) {
-          const discogsStatus = getDiscogsTokenStatus()
-          if (discogsStatus.hasToken) {
-            try {
-              const discogsMatches = await diagnostics.measure(
-                'discogs-search',
-                () =>
-                  searchDiscogs({
-                    filePath,
-                    title: search.title,
-                    artist: search.artist,
-                    album: detail.album,
-                    year: detail.year,
-                    label: detail.label,
-                    catalogNumber: detail.catalogNumber
-                  }),
-                15_000
-              )
-              const strongMatches = Array.isArray(discogsMatches)
-                ? discogsMatches.filter(
-                    (m) =>
-                      m.matchedFields?.includes('catalogNumber') ||
-                      m.matchedFields?.includes('barcode')
-                  )
-                : []
-              // Only auto-write when catalog number / barcode uniquely hits one release.
-              const unique = strongMatches.length === 1 ? strongMatches[0] : null
-              if (unique) {
-                const discogsSuggestion = await diagnostics.measure(
-                  'discogs-suggest',
-                  () =>
-                    fetchDiscogsSuggestion({
-                      releaseId: unique.releaseId,
-                      trackTitle: search.title,
-                      cancelToken
-                    }),
-                  15_000
-                )
-                const updatePayload = buildUpdatePayload(filePath, {
-                  ...discogsSuggestion.suggestion
-                })
-                if (updatePayload) {
-                  // Multiple pressings are common; only auto-apply a single unambiguous hit.
-                  const revision = { size, mtimeMs }
-                  if (detail.fileExtension.toLowerCase() === '.wav') {
-                    delete discogsSuggestion.suggestion.coverDataUrl
-                    delete updatePayload.coverDataUrl
-                  }
-                  updatePayload.patchRevision = revision
-                  updatePayload.markAsAutoFilled = true
-                  try {
-                    const result = await diagnostics.measure('update-metadata', () =>
-                      updateTrackMetadata(updatePayload)
-                    )
-                    item.status = 'applied'
-                    item.method = 'search'
-                    item.updatedSongInfo = result.songInfo
-                    item.oldFilePath = result.renamedFrom
-                    item.messageCode = 'DISCOGS_SUCCESS'
-                    summary.applied++
-                    summary.searchApplied++
-                    continue
-                  } catch (err: unknown) {
-                    if (isCancelledError(err)) {
-                      markItemCancelled(item)
-                      break
-                    }
-                    summary.errors++
-                    item.status = 'error'
-                    item.messageCode = 'UPDATE_FAILED'
-                    item.messageDetail = summarizeErrorMessage(err)
-                    continue
-                  }
-                }
-              }
-              if (Array.isArray(discogsMatches) && discogsMatches.length > 0) {
-                summary.skipped++
-                item.status = 'skipped'
-                item.messageCode =
-                  discogsMatches.length > 1 ? 'DISCOGS_MULTIPLE_MATCHES' : 'DISCOGS_NEEDS_MANUAL'
-                continue
-              }
-            } catch (err: unknown) {
-              if (isCancelledError(err)) {
-                markItemCancelled(item)
-                break
-              }
-              // Discogs is a secondary source; fall through to no-match when it fails.
-            }
-          }
-          summary.noMatch++
-          item.status = 'no-match'
-          item.messageCode = 'NO_RESULT'
           continue
         }
 
-        let suggestion: IMusicBrainzSuggestionResult | null = null
-        try {
-          const matchedTrack = match
-          suggestion = await diagnostics.measure(
-            'fetch-suggestion',
-            () =>
-              fetchMusicBrainzSuggestion({
-                recordingId: matchedTrack.recordingId,
-                releaseId: matchedTrack.releaseId,
-                allowFallback: true,
-                cancelToken
-              }),
-            15_000
-          )
-        } catch (err: unknown) {
-          if (isCancelledError(err)) {
-            markItemCancelled(item)
-            break
-          }
-          log.error('[metadata-auto] fetch suggestion failed', {
-            filePath,
-            recordingId: match.recordingId,
-            error: summarizeErrorMessage(err)
-          })
-          summary.errors++
-          item.status = 'error'
-          item.method = method
-          item.messageCode = 'SUGGESTION_FAILED'
-          item.messageDetail = summarizeErrorMessage(err)
-          continue
-        }
-
-        const updatePayload = suggestion
-          ? buildUpdatePayload(filePath, suggestion.suggestion)
-          : null
-        if (!suggestion || !updatePayload) {
+        const choice = choiceResult.choice
+        const suggestion = { ...choice.suggestion }
+        if (detail.fileExtension.toLowerCase() === '.wav') delete suggestion.coverDataUrl
+        const updatePayload = buildUpdatePayload(filePath, suggestion)
+        if (!updatePayload) {
           summary.noMatch++
           item.status = 'no-match'
-          item.method = method
+          item.method = choice.method
           item.messageCode = 'SUGGESTION_EMPTY'
           continue
         }
 
         const revision = { size, mtimeMs }
-        if (detail.fileExtension.toLowerCase() === '.wav') {
-          delete suggestion.suggestion.coverDataUrl
-          delete updatePayload.coverDataUrl
-        }
-        const plan = planVersionReview(detail, suggestion.suggestion, match, revision)
-        if (plan.review) {
-          item.status = 'review'
-          item.review = plan.review
-          item.method = method
-          continue
-        }
+        const plan = planVersionReview(detail, suggestion, choice.match, revision)
         if (plan.fillEmptyOnly) {
           for (const key of reviewFields) {
             const existing = key === 'coverDataUrl' ? detail.cover?.dataUrl : detail[key]
@@ -525,33 +364,71 @@ export async function autoFillTrackMetadata(
           }
         }
         if (plan.preserveTitle) delete updatePayload.title
-        if (!reviewFields.some((key) => !isEmptyTag(updatePayload[key]))) {
+        updatePayload.patchRevision = revision
+
+        const localObservation = observationFromDetail(detail)
+        const score = scoreMetadataFill(
+          localObservation,
+          choice.observation,
+          fillSettings.thresholds
+        )
+        const diffs = diffMetadataFillWrite(localObservation, updatePayload)
+        const action = planMetadataFillAction({
+          tier: score.tier,
+          diffCount: diffs.length,
+          versionConflict: !!plan.review
+        })
+        item.method = choice.method
+        item.confidence = {
+          ...score,
+          source: choice.source,
+          diffs
+        }
+        if (action === 'skip') {
           item.status = 'skipped'
           item.messageCode = 'NO_FIELDS_TO_FILL'
           summary.skipped++
           continue
         }
-        updatePayload.patchRevision = revision
+        if (action === 'version-review') {
+          if (plan.review) {
+            item.status = 'review'
+            item.review = plan.review
+          } else {
+            updatePayload.markAsAutoFilled = true
+            item.status = 'confirm'
+            item.pendingUpdate = updatePayload
+            item.messageCode = 'CONFIRM_PENDING'
+          }
+          continue
+        }
+        if (action === 'confirm') {
+          updatePayload.markAsAutoFilled = true
+          item.status = 'confirm'
+          item.pendingUpdate = updatePayload
+          item.messageCode = 'CONFIRM_PENDING'
+          continue
+        }
+        if (action === 'display') {
+          item.status = 'low-confidence'
+          item.messageCode = 'LOW_CONFIDENCE'
+          continue
+        }
+
         try {
           const result = await diagnostics.measure('update-metadata', () =>
             updateTrackMetadata(updatePayload)
           )
           item.status = 'applied'
-          item.method = method
           item.updatedSongInfo = result.songInfo
           item.oldFilePath = result.renamedFrom
           item.messageCode = 'SUCCESS'
           summary.applied++
-          if (method === 'fingerprint') {
-            summary.fingerprintApplied++
-          } else {
-            summary.searchApplied++
-          }
+          if (choice.method === 'fingerprint') summary.fingerprintApplied++
+          else summary.searchApplied++
 
-          // Mark track as auto-filled in cache
-          // Only mark as fully auto-filled if cover was also fetched successfully
-          // If cover is missing, don't mark as auto-filled so it will be retried next time
-          const hasCover = !!suggestion.suggestion.coverDataUrl
+          // 只有连封面一起补上时才记成已补齐，缺封面的下次还可以再试。
+          const hasCover = !!suggestion.coverDataUrl
           try {
             const listRoot = await diagnostics.measure('resolve-updated-cache-root', () =>
               findSongListRoot(path.dirname(result.songInfo.filePath))
@@ -561,8 +438,6 @@ export async function autoFillTrackMetadata(
                 LibraryCacheDb.loadSongCacheEntry(listRoot, result.songInfo.filePath)
               )
               if (cached?.info) {
-                // Only mark as auto-filled if cover was successfully fetched
-                // This ensures tracks without covers will be retried on next auto-fill
                 cached.info.autoFilled = hasCover
                 await diagnostics.measure('mark-completed', () =>
                   LibraryCacheDb.upsertSongCacheEntry(listRoot, result.songInfo.filePath, cached)
@@ -583,14 +458,14 @@ export async function autoFillTrackMetadata(
           })
           summary.errors++
           item.status = 'error'
-          item.method = method
+          item.method = choice.method
           if (error?.code === 'FFMPEG_METADATA_FAILED') {
             item.messageCode = 'FFMPEG_METADATA_FAILED'
-            const detail =
+            const stderr =
               typeof error?.stderr === 'string' && error.stderr.trim()
                 ? error.stderr.trim()
                 : summarizeErrorMessage(err)
-            item.messageDetail = detail
+            item.messageDetail = stderr
           } else {
             item.messageCode = 'UPDATE_FAILED'
             item.messageDetail = summarizeErrorMessage(err)
