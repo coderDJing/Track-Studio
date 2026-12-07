@@ -60,7 +60,7 @@ function assertTargetPlaylist(playlistUuid: string) {
 export async function importSetPackage(
   params: ImportSetPackageParams
 ): Promise<SetPackageImportSummary> {
-  if (!store.databaseDir) throw new SetPackageError('LIBRARY_NOT_READY', '音乐库尚未就绪')
+  if (!store.databaseDir) throw new SetPackageError('LIBRARY_NOT_READY', '曲库尚未就绪')
   assertTargetPlaylist(params.playlistUuid)
   const packageDir = path.dirname(params.manifestPath)
   const manifest = await inspectSetPackage(params.manifestPath)

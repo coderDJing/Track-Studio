@@ -349,7 +349,7 @@ export async function runRekordboxXmlExportJob(
     }
   }
   const assertLibraryUnchanged = () => {
-    if (databaseDir !== store.databaseDir) throw new Error('音乐库已切换，请重新导出。')
+    if (databaseDir !== store.databaseDir) throw new Error('曲库已切换，请重新导出。')
   }
 
   try {

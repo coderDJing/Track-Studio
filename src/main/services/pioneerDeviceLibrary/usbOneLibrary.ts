@@ -234,7 +234,7 @@ function orderedMembers(db: UsbOneLibraryDatabase, playlistId: number): number[]
 function setMemberOrder(db: UsbOneLibraryDatabase, playlistId: number, ids: number[]): void {
   const current = orderedMembers(db, playlistId)
   if (current.length !== ids.length || current.some((id) => !ids.includes(id))) {
-    throw new Error('排序必须包含目标歌单的全部成员，不能增加或丢失歌曲')
+    throw new Error('排序必须包含目标歌单的全部成员，不能增加或丢失曲目')
   }
   if (current.every((id, index) => id === ids[index])) return
   // 先移到现有序号之后，兼容 UNIQUE(playlist_id, sequenceNo)，再排列为 1-based。
@@ -361,7 +361,7 @@ export function mutateUsbOneLibraryCopy(
     const playlists = new Map(snapshot.playlists.map((playlist) => [playlist.id, playlist]))
     const assertTracks = (ids: number[]) => {
       uniqueIds(ids, 'trackId')
-      if (ids.some((id) => !tracks.has(id))) throw new Error('OneLibrary 中未找到目标歌曲')
+      if (ids.some((id) => !tracks.has(id))) throw new Error('OneLibrary 中未找到目标曲目')
     }
     const assertPlaylist = (id: number) => {
       integer(id, 'playlistId')
@@ -393,7 +393,7 @@ export function mutateUsbOneLibraryCopy(
     for (const change of [...mutation.cueUpdates, ...mutation.gridUpdates]) {
       assertTracks([change.trackId])
       if (mutation.deleteTrackIds.includes(change.trackId))
-        throw new Error('标点/网格变更与歌曲删除冲突')
+        throw new Error('标点/网格变更与曲目删除冲突')
     }
     for (const change of mutation.gridUpdates) {
       if (!Number.isSafeInteger(change.offsetMs) || Math.abs(change.offsetMs) > 60000) {
@@ -442,7 +442,7 @@ export function mutateUsbOneLibraryCopy(
       for (const change of mutation.removals) {
         const current = orderedMembers(db, change.playlistId)
         if (change.trackIds.some((id) => !current.includes(id)))
-          throw new Error('要移除的歌曲不在目标歌单')
+          throw new Error('要移除的曲目不在目标歌单')
         const remove = db.prepare(
           'DELETE FROM playlist_content WHERE playlist_id = ? AND content_id = ?'
         )
@@ -464,10 +464,9 @@ export function mutateUsbOneLibraryCopy(
           throw new Error('歌单成员表有未知的必填字段，拒绝增加')
         let sequence = Number(
           db
-            .prepare<
-              unknown[],
-              { value: number }
-            >('SELECT COALESCE(MAX(sequenceNo), 0) AS value FROM playlist_content WHERE playlist_id = ?')
+            .prepare<unknown[], { value: number }>(
+              'SELECT COALESCE(MAX(sequenceNo), 0) AS value FROM playlist_content WHERE playlist_id = ?'
+            )
             .get(change.playlistId)!.value
         )
         const add = db.prepare(

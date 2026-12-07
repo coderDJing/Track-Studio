@@ -21,7 +21,7 @@ export const migrateLibrarySchemaV39ToV40 = async (
   databasePath: string
 ): Promise<CuratedLibrarySyncSchemaMigrationResult> => {
   const normalizedPath = String(databasePath || '').trim()
-  if (!normalizedPath) throw new Error('音乐库路径不能为空')
+  if (!normalizedPath) throw new Error('曲库路径不能为空')
 
   const Database = require('better-sqlite3') as typeof import('better-sqlite3')
   const db = new Database(normalizedPath, { fileMustExist: true })

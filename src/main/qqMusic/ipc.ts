@@ -33,7 +33,7 @@ async function localizeSelection(id: string, mids: string[], reportDownload = fa
   const version = sessionVersion()
   const database = store.databaseDir
   const assertDatabase = () => {
-    if (database !== store.databaseDir) throw new Error('资料库已切换')
+    if (database !== store.databaseDir) throw new Error('曲库已切换')
   }
   const requested = [...new Set(mids)]
   let online: ReturnType<typeof selectedTracks> = []

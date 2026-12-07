@@ -149,7 +149,7 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
   const validId = (value: unknown) =>
     Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 0xffffffff
   if ('playlistId' in operation && !validId(operation.playlistId)) throw new Error('无效歌单 ID')
-  if ('trackId' in operation && !validId(operation.trackId)) throw new Error('无效歌曲 ID')
+  if ('trackId' in operation && !validId(operation.trackId)) throw new Error('无效曲目 ID')
   if (
     operation.kind === 'delete-history' &&
     (!validId(operation.historyId) ||
@@ -165,9 +165,9 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
       operation.trackIds.length > 50000 ||
       !operation.trackIds.every(validId))
   )
-    throw new Error('无效歌曲 ID 列表')
+    throw new Error('无效曲目 ID 列表')
   if (operation.kind === 'delete-playlist' && typeof operation.deleteExclusiveTracks !== 'boolean')
-    throw new Error('必须指定独占歌曲清理策略')
+    throw new Error('必须指定独占曲目清理策略')
   if (operation.kind === 'set-cues')
     validateUsbCues(operation.hotCues, operation.memoryCues, request.libraryType)
   if (
@@ -235,7 +235,7 @@ const analysisFiles = async (
   track: UsbTrackRecord,
   remember: (file: string) => Promise<string | null>
 ): Promise<string[]> => {
-  if (!track.analyzePath) throw new Error('歌曲缺少分析文件路径')
+  if (!track.analyzePath) throw new Error('曲目缺少分析文件路径')
   const base = resolveUsbFile(root, track.analyzePath)
   const stem = base.slice(0, -path.extname(base).length)
   const candidates = ['.DAT', '.EXT', '.2EX', '.3EX', '.CUE'].map((extension) => stem + extension)
@@ -379,7 +379,7 @@ export const prepareUsbWriteFiles = async (
     }
     if (historyDeletion) {
       const before = expected.get(historyDatabase)
-      if (!before) throw new Error('所选资料库不存在')
+      if (!before) throw new Error('所选曲库不存在')
       const { replacement, trackCount } = await stageUsbHistoryDeletion(
         root,
         stage,
@@ -468,7 +468,7 @@ export const prepareUsbWriteFiles = async (
         const track = snapshots[type]!.tracks.find((item) => item.id === id)!
         const audio = resolveUsbFile(root, track.filePath)
         const audioKey = usbPathKey(track.filePath)
-        if ((await remember(audio)) === null) throw new Error('歌曲音频文件不存在')
+        if ((await remember(audio)) === null) throw new Error('曲目音频文件不存在')
         if (
           operation.kind === 'set-cues' &&
           ['.flac', '.fla'].includes(path.extname(audio).toLowerCase()) &&
@@ -477,12 +477,12 @@ export const prepareUsbWriteFiles = async (
           flacLocators.set(audioKey, createUsbFlacCueLocator(await fs.readFile(audio)))
         const files = await analysisFiles(root, track, remember)
         if (!files.some((file) => path.extname(file).toUpperCase() === '.DAT'))
-          throw new Error('歌曲缺少 DAT 分析文件')
+          throw new Error('曲目缺少 DAT 分析文件')
         if (
           operation.kind === 'set-cues' &&
           !files.some((file) => path.extname(file).toUpperCase() === '.EXT')
         )
-          throw new Error('歌曲缺少 EXT 分析文件，无法完整写入 Cue')
+          throw new Error('曲目缺少 EXT 分析文件，无法完整写入 Cue')
         let mpegLocator: UsbMpegCueLocator | undefined
         if (operation.kind === 'set-cues' && path.extname(audio).toLowerCase() === '.mp3') {
           const dat = files.find((file) => path.extname(file).toUpperCase() === '.DAT')!
@@ -513,20 +513,20 @@ export const prepareUsbWriteFiles = async (
           )
           const previousDuration = gridDurations.get(audioKey)
           if (previousDuration !== undefined && previousDuration !== durationMs)
-            throw new Error('两种库的歌曲分析时长不一致，已停止网格写入')
+            throw new Error('两种库的曲目分析时长不一致，已停止网格写入')
           gridDurations.set(audioKey, durationMs)
         }
         for (const file of files) {
           if (targets.has(file)) continue
           const extension = path.extname(file).toUpperCase()
           if (extension === '.CUE')
-            throw new Error(`歌曲包含尚未验证的分析格式 ${extension}，为避免覆盖设备数据已停止写入`)
+            throw new Error(`曲目包含尚未验证的分析格式 ${extension}，为避免覆盖设备数据已停止写入`)
           targets.add(file)
           await remember(file)
           const bytes = await fs.readFile(file)
           if (extension === '.3EX') {
             if (!isKnownUsbThreeEx(bytes))
-              throw new Error('歌曲包含未知的 .3EX 数据，无法确认其独立于 Cue 和网格，已停止写入')
+              throw new Error('曲目包含未知的 .3EX 数据，无法确认其独立于 Cue 和网格，已停止写入')
             // Verified embedding-only payloads have no cue/grid fields. Keep
             // them in the read set, but preserve their complete original bytes.
             continue
@@ -557,7 +557,7 @@ export const prepareUsbWriteFiles = async (
       // Native shifts retain these tags byte-for-byte; validate their known encoding.
       if (changesBeatIndices)
         for (const section of phraseSections) validateUsbAnlzPhraseForGridShift(section)
-      if (operation.kind === 'shift-grid' && !hasGrid) throw new Error('歌曲没有可编辑的网格')
+      if (operation.kind === 'shift-grid' && !hasGrid) throw new Error('曲目没有可编辑的网格')
     }
     const deletion = await deleteCandidates(
       root,

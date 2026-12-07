@@ -505,7 +505,7 @@ export function registerExternalLibraryHandlers() {
           seratoRoot &&
           !canStoreSeratoRootTracks(sourcePath, request.importRequest.targetRootDir)
         )
-          throw new Error('请选择本机 Serato 曲库所在磁盘上的歌曲存放目录。')
+          throw new Error('请选择本机 Serato 曲库所在磁盘上的曲目存放目录。')
         const copied = await copyExternalLibraryImport(request.importRequest, (progress) => {
           if (!event.sender.isDestroyed()) event.sender.send('progressSet', progress)
         })

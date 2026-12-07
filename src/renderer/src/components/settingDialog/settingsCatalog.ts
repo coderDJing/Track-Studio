@@ -368,14 +368,14 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     id: 'currentLibraryPath',
     page: 'library',
     labelKey: 'settings.currentLibraryPath',
-    aliases: ['音乐库路径', '库目录', '当前库', 'library path', 'folder'],
+    aliases: ['曲库路径', '音乐库路径', '库目录', '当前库', 'library path', 'folder'],
     pinned: true
   },
   {
     id: 'reselectLibrary',
     page: 'library',
     labelKey: 'database.reselectLocation',
-    aliases: ['重新选择音乐库', '切换库', 'reselect library']
+    aliases: ['重新选择曲库', '重新选择音乐库', '切换库', 'reselect library']
   },
 
   // ── 分析与指纹 ───────────────────────────────────────────────────────────
@@ -521,25 +521,25 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     id: 'rekordboxDesktopTrackStorageDir',
     page: 'integrations',
     labelKey: 'settings.rekordboxDesktopTrackStorageDir.title',
-    aliases: ['Rekordbox', '歌曲目录', '存放目录', 'rekordbox folder']
+    aliases: ['Rekordbox', '曲目目录', '存放目录', 'rekordbox folder']
   },
   {
     id: 'seratoTrackStorageDir',
     page: 'integrations',
     labelKey: 'settings.seratoTrackStorageDir.title',
-    aliases: ['Serato', '歌曲目录', 'serato folder']
+    aliases: ['Serato', '曲目目录', 'serato folder']
   },
   {
     id: 'traktorTrackStorageDir',
     page: 'integrations',
     labelKey: 'settings.traktorTrackStorageDir.title',
-    aliases: ['Traktor', '歌曲目录', 'traktor folder']
+    aliases: ['Traktor', '曲目目录', 'traktor folder']
   },
   {
     id: 'engineDjTrackStorageDir',
     page: 'integrations',
     labelKey: 'settings.engineDjTrackStorageDir.title',
-    aliases: ['Engine DJ', '歌曲目录', 'engineDj folder']
+    aliases: ['Engine DJ', '曲目目录', 'engineDj folder']
   },
   {
     id: 'enableExplorerContextMenu',

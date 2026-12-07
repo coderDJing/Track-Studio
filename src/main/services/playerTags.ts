@@ -57,7 +57,7 @@ async function identify(filePath: string, knownStat?: import('node:fs').Stats) {
 }
 function database() {
   const db = getLibraryDb()
-  if (!db) throw new Error('请先打开 Track Studio 音乐库。')
+  if (!db) throw new Error('请先打开 Track Studio 曲库。')
   return db
 }
 function read<T>(db: SqliteDatabase, key: string, initial: T): T {
@@ -99,7 +99,7 @@ async function identifySelection(targets: PlayerTagTarget[]) {
       files.set(key, file)
     }
     if (expectedHash !== undefined && expectedHash !== file.hash)
-      throw new Error('歌曲文件已变化，请刷新后重试。')
+      throw new Error('曲目文件已变化，请刷新后重试。')
   }
   return [...files.values()]
 }
@@ -206,9 +206,9 @@ export async function setPlayerTagSelection(
     !targets.length ||
     !catalog(db).some((tag) => tag.id === id)
   )
-    throw new Error('无效的歌曲选区或标签。')
+    throw new Error('无效的曲目选区或标签。')
   const files = await identifySelection(targets)
-  if (db !== database()) throw new Error('音乐库已切换，请重新选择歌曲。')
+  if (db !== database()) throw new Error('曲库已切换，请重新选择曲目。')
   const next =
     enabled ?? !selectionView(db, files).tracks.every((track) => track.selected.includes(id))
   db.transaction(() => {
@@ -245,7 +245,7 @@ export async function previewCommentTags(paths: string[]): Promise<CommentTagPre
       unreadable.push(filePath)
     }
   }
-  if (db !== database()) throw new Error('音乐库已切换，请重新选择歌曲。')
+  if (db !== database()) throw new Error('曲库已切换，请重新选择曲目。')
   return { tracks, unreadable, tags: catalog(db) }
 }
 
@@ -254,9 +254,9 @@ export async function applyCommentTags(tracks: CommentTagTrack[], mappings: Comm
   const choices = new Map(mappings.map(({ term, tagId }) => [term, tagId]))
   const selected = tracks.filter((track) => track.terms.some((term) => choices.has(term)))
   if (selected.some(({ hash }) => !/^[a-f\d]{64}$/i.test(hash)))
-    throw new Error('请重新读取歌曲备注。')
+    throw new Error('请重新读取曲目备注。')
   const files = await identifySelection(selected)
-  if (db !== database()) throw new Error('音乐库已切换，请重新选择歌曲。')
+  if (db !== database()) throw new Error('曲库已切换，请重新选择曲目。')
   const termsByPath = new Map(
     selected.map((track) => [mainFilePathKey(track.filePath), track.terms])
   )
@@ -382,7 +382,7 @@ export async function importPlayerTags() {
     'read-my-tags',
     request
   )
-  if (database() !== db) throw new Error('音乐库已切换，请重新导入。')
+  if (database() !== db) throw new Error('曲库已切换，请重新导入。')
   db.transaction(() => {
     const tags = catalog(db)
     for (const r of remote.tags) {
@@ -466,6 +466,6 @@ export async function tagsForPlaylistWrite(paths: string[], target: string) {
     const changes = tagTransfer(db, tags, target, filePath, hash)
     if (changes.length) result.set(filePath, { hash, changes })
   }
-  if (database() !== db) throw new Error('音乐库已切换，请重新选择曲目。')
+  if (database() !== db) throw new Error('曲库已切换，请重新选择曲目。')
   return result
 }

@@ -23,7 +23,7 @@ export async function cleanupImportedPackage(
   const packageDir = await fs.realpath(path.dirname(manifestPath))
   const libraryRoot = await fs.realpath(databaseRoot)
   if (containsPath(packageDir, libraryRoot) || containsPath(libraryRoot, packageDir)) {
-    throw new Error('SET 源文件夹与当前音乐库重叠，不能删除')
+    throw new Error('SET 源文件夹与当前曲库重叠，不能删除')
   }
   if ((await fs.lstat(path.dirname(manifestPath))).isSymbolicLink()) {
     throw new Error('SET 源文件夹是链接，不能删除')

@@ -749,7 +749,7 @@ export async function buildLibraryMergePlan(params: {
   if (sourceIntegrityError) {
     throw new LibraryMergeError(
       'SOURCE_DATABASE_CORRUPT',
-      `来源音乐库完整性检查失败：${sourceIntegrityError}`
+      `来源曲库完整性检查失败：${sourceIntegrityError}`
     )
   }
   const sourceSchemaVersion = getUserVersion(params.sourceDb)

@@ -24,7 +24,7 @@
     "dismiss": "知道了",
     "updateDownloaded": "已下载，重启后完成升级",
     "updateInstalling": "正在启动安装…",
-    "updateInstallBusy": "请等音乐库操作完成后再安装。",
+    "updateInstallBusy": "请等曲库操作完成后再安装。",
     "updateInstallFailed": "无法启动安装",
     "updateFailed": "更新失败",
     "updateNetworkFailed": "更新失败 · 网络异常",

@@ -84,10 +84,10 @@ const runMerge = async (
   duplicatePlaylistPolicy: LibraryMergeDuplicatePlaylistPolicy
 ) => {
   if (isLibraryRelocateActive() || hasLibraryRelocateJournalSync()) {
-    throw new LibraryMergeError('TARGET_NOT_READY', '正在移动音乐库，暂时不能合并')
+    throw new LibraryMergeError('TARGET_NOT_READY', '正在移动曲库，暂时不能合并')
   }
   const targetRoot = getTargetRoot()
-  if (!targetRoot) throw new LibraryMergeError('TARGET_NOT_READY', '当前音乐库尚未打开')
+  if (!targetRoot) throw new LibraryMergeError('TARGET_NOT_READY', '当前曲库尚未打开')
   const releaseMutationLock = await acquireLibraryMergeMutationLock(mainWindow.instance, {
     cancelCancellableTasks,
     scope
@@ -126,7 +126,7 @@ const selectSourceRoot = async (): Promise<string | null> => {
     properties: ['openFile'],
     filters: [
       {
-        name: store.settingConfig?.language === 'enUS' ? 'Music library' : '音乐库',
+        name: store.settingConfig?.language === 'enUS' ? 'Music library' : '曲库',
         extensions: ['frkbdb']
       }
     ]
@@ -134,7 +134,7 @@ const selectSourceRoot = async (): Promise<string | null> => {
   if (result.canceled || !result.filePaths[0]) return null
   const manifestPath = result.filePaths[0]
   if (path.basename(manifestPath) !== 'FRKB.database.frkbdb') {
-    throw new LibraryMergeError('SOURCE_MANIFEST_INVALID', '请选择音乐库声明文件（.frkbdb）')
+    throw new LibraryMergeError('SOURCE_MANIFEST_INVALID', '请选择曲库声明文件（.frkbdb）')
   }
   return path.dirname(manifestPath)
 }
@@ -179,7 +179,7 @@ export function registerLibraryMergeHandlers(): void {
     activeInspectAbort = abortController
     try {
       const targetRoot = getTargetRoot()
-      if (!targetRoot) throw new LibraryMergeError('TARGET_NOT_READY', '当前音乐库尚未打开')
+      if (!targetRoot) throw new LibraryMergeError('TARGET_NOT_READY', '当前曲库尚未打开')
       const summary = await inspectLibraryMergeSourceOffMainThread({
         sourceRoot,
         targetRoot,

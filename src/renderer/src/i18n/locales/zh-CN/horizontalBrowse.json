@@ -1,7 +1,7 @@
 {
   "horizontalBrowse": {
-    "loadTopDeckHint": "双击歌单中的歌曲，或将歌曲拖到此处，载入上轨",
-    "loadBottomDeckHint": "按住 Shift 双击歌单中的歌曲，或将歌曲拖到此处，载入下轨",
+    "loadTopDeckHint": "双击歌单中的曲目，或将曲目拖到此处，载入上轨",
+    "loadBottomDeckHint": "按住 Shift 双击歌单中的曲目，或将曲目拖到此处，载入下轨",
     "pitch": "移调",
     "pitchHint": "调整播放调性",
     "pitchOptions": "移调选项",
@@ -31,8 +31,14 @@
     "trackEnergy": "能量（0–100）",
     "nextTrack": {
       "action": "找下一首",
-      "open": { "top": "上轨找下一首", "bottom": "下轨找下一首" },
-      "load": { "top": "载入上轨", "bottom": "载入下轨" },
+      "open": {
+        "top": "上轨找下一首",
+        "bottom": "下轨找下一首"
+      },
+      "load": {
+        "top": "载入上轨",
+        "bottom": "载入下轨"
+      },
       "loadNamed": "{track}，{action}",
       "locate": "定位",
       "locateNamed": "定位 {track}",
@@ -49,8 +55,16 @@
       "speedRangeHint": "候选曲目匹配参考轨速度时，允许加速或减速的最大幅度",
       "noMatchInRange": "±{range}% 内没有合适的候选。",
       "widen": "放宽到 ±{range}%，查看 {count} 首",
-      "modes": { "steady": "平稳", "raise": "抬能量", "lower": "收能量" },
-      "keys": { "same": "同调", "compatible": "兼容调性", "unknown": "调性未知" },
+      "modes": {
+        "steady": "平稳",
+        "raise": "抬能量",
+        "lower": "收能量"
+      },
+      "keys": {
+        "same": "同调",
+        "compatible": "兼容调性",
+        "unknown": "调性未知"
+      },
       "majorKey": "{note} 大调",
       "minorKey": "{note} 小调",
       "unknownKey": "未知",
@@ -70,10 +84,10 @@
     "beatSyncAction": "开启 Beat Sync",
     "beatSyncActive": "关闭 Beat Sync",
     "masterAction": "将此轨设为 Master",
-    "masterFailed": "音频载入或 Master 切换失败，尚未接管；重新载入歌曲或再次点击取消",
+    "masterFailed": "音频载入或 Master 切换失败，尚未接管；重新载入曲目或再次点击取消",
     "masterActive": "此轨当前是 Master",
     "editModeControls": "编辑模式控制",
-    "saveBlockingSongSwitch": "正在保存，暂时不能切换歌曲",
+    "saveBlockingSongSwitch": "正在保存，暂时不能切换曲目",
     "loadPreviousSong": "载入上一首",
     "noPreviousSong": "没有可载入的上一首",
     "loadNextSong": "载入下一首",

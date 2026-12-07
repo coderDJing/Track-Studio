@@ -181,7 +181,7 @@ async function migrateLegacyIfNeeded(db: SqliteDatabase, mode: FingerprintMode):
   const key = getMigrationKey(mode)
   if (getMetaValue(db, key) === '1') return
   const root = store.databaseDir || store.settingConfig?.databaseUrl
-  if (!root) throw new Error('指纹资料库路径不可用。')
+  if (!root) throw new Error('指纹曲库路径不可用。')
   const legacy = await readLegacyFingerprints(path.join(root, 'songFingerprint'), mode)
   db.transaction(() => {
     if (getMetaValue(db, key) === '1') return

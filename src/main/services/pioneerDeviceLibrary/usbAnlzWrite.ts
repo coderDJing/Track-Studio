@@ -119,7 +119,7 @@ export const validateUsbCues = (
   }
   const maxActiveLoops = libraryType === 'engineLibrary' ? 8 : 1
   if (activeCount > maxActiveLoops)
-    throw new Error(`一首歌曲最多支持 ${maxActiveLoops} 个 Active Loop`)
+    throw new Error(`一首曲目最多支持 ${maxActiveLoops} 个 Active Loop`)
 }
 
 const entriesOf = (section: Buffer, extended: boolean): Buffer[] => {

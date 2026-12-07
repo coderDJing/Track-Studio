@@ -65,7 +65,7 @@ export function findPlaylistRecord(
 
 export function assertPlaylistTracksEditable(kind: string): void {
   if (canEditNeteasePlaylistTracks(kind)) return
-  throw new Error('只能从自己创建的歌单或「我喜欢的音乐」里移除歌曲。收藏的歌单和专辑不能改。')
+  throw new Error('只能从自己创建的歌单或「我喜欢的音乐」里移除曲目。收藏的歌单和专辑不能改。')
 }
 
 export function assertPlaylistDeletable(kind: string): void {

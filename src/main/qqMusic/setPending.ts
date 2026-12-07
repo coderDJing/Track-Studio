@@ -39,7 +39,7 @@ async function resolveTrack(
   await listTracks(playlist)
   assertSession(version)
   const selected = selectedTracks(playlist, [mid])[0]
-  if (!selected) throw new Error('当前歌单中找不到这首歌曲')
+  if (!selected) throw new Error('当前歌单中找不到这首曲目')
   return await storeTrack(selected)
 }
 export function fulfillQqSet(
@@ -61,7 +61,7 @@ export function fulfillQqSet(
       const [, playlist, mid] = file.split(':')
       let staging = ''
       const assertLibrary = () => {
-        if (database !== store.databaseDir) throw new Error('资料库已切换')
+        if (database !== store.databaseDir) throw new Error('曲库已切换')
       }
       try {
         const pendingRows = findSetItemsByFilePath(file)
@@ -130,7 +130,7 @@ export async function resolveQqSetItem(file: string, itemId: string, notify: Not
   const database = store.databaseDir
   const mid = file.split(':')[2]
   const readItem = () => {
-    if (database !== store.databaseDir) throw new Error('资料库已切换')
+    if (database !== store.databaseDir) throw new Error('曲库已切换')
     const [row] = listSetItemsByIds([itemId])
     if (!row) throw new Error('SET 条目已移除')
     return row
@@ -172,7 +172,7 @@ export async function appendQqSet(
           local ? [local.track] : []
         )
       : online
-  if (database !== store.databaseDir) throw new Error('资料库已切换')
+  if (database !== store.databaseDir) throw new Error('曲库已切换')
   const source = new Map(online.map((t) => [t.mid, t]))
   const items = tracks.map((t) => ({
     filePath: 'qqmusic-pending:' + playlist + ':' + t.mid,

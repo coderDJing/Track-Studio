@@ -82,7 +82,7 @@
     "noResults": "未找到符合筛选条件的曲目",
     "noResultsHint": "可尝试放宽条件或清空筛选。",
     "persistFiltersAfterRestart": "重新启动保留筛选条件",
-    "onlyCuratedArtists": "仅查看精选过的表演者",
+    "onlyCuratedArtists": "仅查看精选过的艺人",
     "matchCondition": "符合",
     "excludeCondition": "不符合",
     "excludeConditionShort": "不含",

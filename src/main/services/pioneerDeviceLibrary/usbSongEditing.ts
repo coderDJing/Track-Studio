@@ -38,7 +38,7 @@ export const createUsbSongEditResolver =
       (item) => item.id === request.source.trackId
     )
     if (!track || pathKey(resolveUsbFile(root, track.filePath)) !== pathKey(request.filePath))
-      throw new Error('U 盘歌曲已变化，请重新加载歌曲')
+      throw new Error('U 盘曲目已变化，请重新加载曲目')
     const analyze = resolveUsbFile(root, track.analyzePath)
     onAnalyzePath(analyze)
     if (request.edit.kind === 'shift-grid')
@@ -134,7 +134,7 @@ const runEdit = async (
         'shift-grid'
       ].includes(request.edit.kind)
     )
-      throw new Error('无效 U 盘歌曲编辑请求')
+      throw new Error('无效 U 盘曲目编辑请求')
     const edit = request.edit
     if (edit.kind === 'set-hot-cue') validateUsbCues([edit.cue], [])
     if (edit.kind === 'add-memory-cue') validateUsbCues([], [edit.cue])

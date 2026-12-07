@@ -308,7 +308,7 @@ export function registerLibraryRelocateHandlers(): void {
       requireIdleSession()
       const pending = await inspectPendingLibraryRelocate()
       if (pending.kind !== 'prompt') {
-        throw new LibraryRelocateError('JOURNAL_INVALID', '没有可继续的音乐库移动任务')
+        throw new LibraryRelocateError('JOURNAL_INVALID', '没有可继续的曲库移动任务')
       }
       const { journal } = pending
       const preview = await previewLibraryRelocate({
@@ -361,7 +361,7 @@ export function registerLibraryRelocateHandlers(): void {
       requireIdleSession()
       const progress = libraryRelocateWindow.progress
       if (progress?.phase !== 'failed') {
-        throw new LibraryRelocateError('JOURNAL_INVALID', '没有可重试的音乐库移动任务')
+        throw new LibraryRelocateError('JOURNAL_INVALID', '没有可重试的曲库移动任务')
       }
       const pending = await inspectPendingLibraryRelocate()
       if (pending.kind === 'auto-finish') {
@@ -382,7 +382,7 @@ export function registerLibraryRelocateHandlers(): void {
 
   ipcMain.handle('library-relocate:enter-library', () => {
     if (libraryRelocateWindow.progress?.phase !== 'source-cleanup-failed') {
-      return getErrorPayload(new LibraryRelocateError('RELOCATE_ACTIVE', '音乐库尚未切换完成'))
+      return getErrorPayload(new LibraryRelocateError('RELOCATE_ACTIVE', '曲库尚未切换完成'))
     }
     notifyRelocateUserEnter()
     return { success: true as const }

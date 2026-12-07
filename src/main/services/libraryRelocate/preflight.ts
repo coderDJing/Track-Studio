@@ -32,7 +32,7 @@ export const previewLibraryRelocate = async (
   const sourceInput = options.sourcePath.trim()
   const parentInput = options.parentPath.trim()
   if (!sourceInput) {
-    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前音乐库路径无效')
+    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前曲库路径无效')
   }
   if (!parentInput) {
     throw new LibraryRelocateError('PARENT_MISSING', '未选择目标父目录')
@@ -41,10 +41,10 @@ export const previewLibraryRelocate = async (
   const parentPath = path.resolve(parentInput)
   const sourceStat = await fs.lstat(sourcePath).catch(() => null)
   if (!sourceStat?.isDirectory()) {
-    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前音乐库不存在或无法访问')
+    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前曲库不存在或无法访问')
   }
   if (!(await isFrkbLibraryRoot(sourcePath))) {
-    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前路径不是有效的音乐库')
+    throw new LibraryRelocateError('SOURCE_NOT_READY', '当前路径不是有效的曲库')
   }
 
   let parentStat: Stats | null = null
@@ -58,7 +58,7 @@ export const previewLibraryRelocate = async (
   }
 
   if (await isFrkbLibraryRoot(parentPath)) {
-    throw new LibraryRelocateError('PARENT_IS_LIBRARY', '所选目录已经是音乐库，不能作为目标父目录')
+    throw new LibraryRelocateError('PARENT_IS_LIBRARY', '所选目录已经是曲库，不能作为目标父目录')
   }
   const [sourceRealPath, parentRealPath] = await Promise.all([
     fs.realpath(sourcePath),
@@ -68,7 +68,7 @@ export const previewLibraryRelocate = async (
   if (enclosingRoot) {
     throw new LibraryRelocateError(
       'PARENT_INSIDE_LIBRARY',
-      '所选目录位于某个音乐库内部，请选择库外的位置'
+      '所选目录位于某个曲库内部，请选择库外的位置'
     )
   }
 
@@ -80,10 +80,10 @@ export const previewLibraryRelocate = async (
     parentRealPath
   )
   if (nestedCode === 'SAME_PATH') {
-    throw new LibraryRelocateError('SAME_PATH', '新位置与当前音乐库相同')
+    throw new LibraryRelocateError('SAME_PATH', '新位置与当前曲库相同')
   }
   if (nestedCode === 'NESTED_PATH') {
-    throw new LibraryRelocateError('NESTED_PATH', '不能把音乐库移动到自己内部')
+    throw new LibraryRelocateError('NESTED_PATH', '不能把曲库移动到自己内部')
   }
 
   const destExists = await fs.pathExists(destPath)

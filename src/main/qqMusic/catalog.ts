@@ -216,7 +216,7 @@ export async function editPlaylist(id: string, mids?: string[]) {
         (t) => !Number.isSafeInteger(t.numericId) || t.numericId <= 0 || t.songType !== 0
       )
     )
-      throw new Error('所选歌曲信息不完整，请刷新歌单')
+      throw new Error('所选曲目信息不完整，请刷新歌单')
     for (let i = 0; i < selected.length; i += 100) {
       const chunk = selected.slice(i, i + 100)
       try {

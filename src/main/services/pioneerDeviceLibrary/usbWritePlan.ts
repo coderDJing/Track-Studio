@@ -55,19 +55,19 @@ const mapPlaylist = (source: UsbLibrarySnapshot, target: UsbLibrarySnapshot, id:
   const key = playlistKey(source, id)
   const matches = target.playlists.filter((node) => playlistKey(target, node.id) === key)
   if (matches.length !== 1) {
-    throw new Error('两套资料库的歌单无法唯一对应，请先用 rekordbox 同步资料库')
+    throw new Error('两套曲库的歌单无法唯一对应，请先用 rekordbox 同步曲库')
   }
   return matches[0].id
 }
 
 const mapTrack = (source: UsbLibrarySnapshot, target: UsbLibrarySnapshot, id: number): number => {
   const track = source.tracks.find((item) => item.id === id)
-  if (!track?.filePath) throw new Error(`找不到歌曲 ${id} 或音频路径为空`)
+  if (!track?.filePath) throw new Error(`找不到曲目 ${id} 或音频路径为空`)
   if (source === target) return track.id
   const key = usbPathKey(track.filePath)
   const matches = target.tracks.filter((item) => usbPathKey(item.filePath) === key)
   if (matches.length !== 1) {
-    throw new Error('两套资料库的歌曲无法唯一对应，请先用 rekordbox 同步资料库')
+    throw new Error('两套曲库的曲目无法唯一对应，请先用 rekordbox 同步曲库')
   }
   return matches[0].id
 }
@@ -80,7 +80,7 @@ export const planUsbWrite = (
 ): UsbMutationMap => {
   if (operation.kind === 'delete-history') throw new Error('演出历史必须使用专用删除流程')
   const source = snapshots[sourceType]
-  if (!source) throw new Error('所选资料库不存在')
+  if (!source) throw new Error('所选曲库不存在')
   const result: UsbMutationMap = {}
   const candidatePaths = new Set<string>()
   if ('trackIds' in operation) {
@@ -88,7 +88,7 @@ export const planUsbWrite = (
       !operation.trackIds.length ||
       new Set(operation.trackIds).size !== operation.trackIds.length
     ) {
-      throw new Error('歌曲选择为空或包含重复歌曲')
+      throw new Error('曲目选择为空或包含重复曲目')
     }
     operation.trackIds.forEach((id) => mapTrack(source, source, id))
     if (operation.kind === 'delete-tracks') {
@@ -135,7 +135,7 @@ export const planUsbWrite = (
               )
           )
         ) {
-          throw new Error('所选歌曲已不在歌单中，请刷新后重试')
+          throw new Error('所选曲目已不在歌单中，请刷新后重试')
         }
         mutation.removals.push({ playlistId, trackIds })
         break
@@ -149,7 +149,7 @@ export const planUsbWrite = (
             mutation.deletePlaylistIds.includes(item.playlistId)
           )) {
             const track = snapshot.tracks.find((item) => item.id === entry.trackId)
-            if (!track) throw new Error('歌单包含失效歌曲引用')
+            if (!track) throw new Error('歌单包含失效曲目引用')
             candidatePaths.add(usbPathKey(track.filePath))
           }
         }

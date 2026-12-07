@@ -54,12 +54,12 @@ const isPathInside = (rootDir: string, targetPath: string) => {
 const assertWritableSongEditFile = (filePath: string) => {
   const abs = path.resolve(filePath)
   const dbRoot = path.resolve(String(store.databaseDir || ''))
-  if (!dbRoot) throw new Error('资料库未配置')
+  if (!dbRoot) throw new Error('曲库未配置')
   const libraryRoot = path.join(dbRoot, 'library')
   const allowed = (['FilterLibrary', 'CuratedLibrary'] as const).some((name) =>
     isPathInside(path.join(libraryRoot, getCoreFsDirName(name)), abs)
   )
-  if (!allowed) throw new Error('只能保存 Filter / Curated 资料库中的歌曲')
+  if (!allowed) throw new Error('只能保存 Filter / Curated 曲库中的曲目')
 }
 
 const spawnFfmpeg = (ffmpegPath: string, args: string[]) =>

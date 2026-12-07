@@ -39,7 +39,7 @@ export async function appendSetCustodyItems(
   onProgress?: (progress: SetCustodyProgress) => void,
   verifyCopiedSource?: () => Promise<void>
 ) {
-  if (!store.databaseDir) throw new Error('音乐库尚未就绪')
+  if (!store.databaseDir) throw new Error('曲库尚未就绪')
   await assertSetCustodyDestination(payload?.playlistUuid)
   if (!Array.isArray(payload.items) || !payload.items.length) return []
 
@@ -117,7 +117,7 @@ export async function appendSetCustodyItems(
         mtimeMs: copied.mtimeMs,
         info
       })
-      if (!saved) throw new Error('写入托管歌曲缓存失败')
+      if (!saved) throw new Error('写入托管曲目缓存失败')
     }
     await assertSetCustodyDestination(payload.playlistUuid)
     inserted = appendSetItems(

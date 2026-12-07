@@ -19,7 +19,7 @@ export async function engineDetailWaveforms(root: string, paths: string[]) {
       waveformTargetRate: UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE,
       analyzeKey: false
     })
-    if (!data) throw new Error('无法生成 Engine DJ 歌曲的详细波形')
+    if (!data) throw new Error('无法生成 Engine DJ 曲目的详细波形')
     const { all, low, mid, high } = data.bands
     // Match the 150 Hz detail grid used by the device-library deck.
     const frames = all.peakLeft.length

@@ -83,7 +83,7 @@ export async function copyTracksToRekordboxDesktopStorage(
     : []
 
   if (!targetRootDir) {
-    return buildFailureResponse('TRACK_FILE_MISSING', '缺少 Rekordbox 歌曲存放目录。')
+    return buildFailureResponse('TRACK_FILE_MISSING', '缺少 Rekordbox 曲目存放目录。')
   }
   if (tracks.length === 0) {
     return buildFailureResponse('NO_TRACKS', '没有可复制到 Rekordbox 目录的曲目。')
@@ -144,7 +144,7 @@ export async function copyTracksToRekordboxDesktopStorage(
     const remaining = request.reuseIdenticalAudio
       ? await releaseStagedAudio(copiedPaths)
       : await cleanupCopiedTracks(copiedPaths)
-    const message = error instanceof Error ? error.message : String(error || '复制歌曲到目录失败。')
+    const message = error instanceof Error ? error.message : String(error || '复制曲目到目录失败。')
     return buildFailureResponse(
       'TRACK_IMPORT_FAILED',
       remaining.length ? `${message}；无法清理本次复制的文件：${remaining.join('、')}` : message,
