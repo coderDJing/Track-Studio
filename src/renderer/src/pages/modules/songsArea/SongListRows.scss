@@ -8,26 +8,6 @@
   cursor: grabbing !important;
 }
 
-.song-row-item.drag-over-before::before,
-.song-row-item.drag-over-after::after {
-  content: '';
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 2px;
-  z-index: 2;
-}
-
-.song-row-item.drag-over-before::before {
-  top: 0;
-}
-
-.song-row-item.drag-over-after::after {
-  bottom: 0;
-}
-
 .song-rows-root {
   position: relative;
   // Virtual rows move and are recycled during scrolling; they must not become
@@ -35,29 +15,94 @@
   overflow-anchor: none;
 }
 
+// 幽灵拖拽期间，行让位只做 transform 位移，不改动虚拟列表布局。
+// 松手后这个类还会保留一小段时间，让行平滑归位而不是瞬移。
+.song-rows-root.is-ghost-dragging .song-row-item {
+  transition: transform 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+// 原位空槽：内容隐去，只留一圈虚线框，提示这些行被拖走了。
+.song-row-item.is-ghost-slot > .song-row-content {
+  opacity: 0;
+}
+
+.song-row-item.is-ghost-slot::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 2px;
+  bottom: 2px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+:global(.song-ghost-drag) {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--z-blocking-overlay);
+  pointer-events: none;
+  will-change: transform;
+  transition: opacity 120ms ease-out;
+}
+
+:global(.song-ghost-drag.is-leaving) {
+  opacity: 0;
+}
+
+:global(.song-ghost-drag__viewport) {
+  position: relative;
+  opacity: 0.94;
+}
+
+:global(.song-ghost-drag__layer) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  box-shadow:
+    0 10px 24px color-mix(in srgb, var(--text) 22%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
+:global(.song-ghost-drag__badge) {
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  z-index: 10;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--bg-elev);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--text) 26%, transparent);
+}
+
+// 原生拖拽的系统拖影换成这个透明像素，卡片由幽灵元素自己跟随。
+:global(.song-ghost-drag-image) {
+  position: fixed;
+  left: -100px;
+  top: -100px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .mixtape-drop-pad {
   position: fixed;
   z-index: var(--z-content-overlay);
   pointer-events: auto;
   background: transparent;
-}
-
-.mixtape-drop-pad.is-active::after {
-  content: '';
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 2px;
-}
-
-.mixtape-drop-pad--top.is-active::after {
-  bottom: 0;
-}
-
-.mixtape-drop-pad--bottom.is-active::after {
-  top: 0;
 }
 
 .song-row-columns {

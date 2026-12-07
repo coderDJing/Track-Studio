@@ -35,9 +35,10 @@ import WaveformPreviewCell from './SongListRows/WaveformPreviewCell.vue'
 import { createTouchLongPressDrag } from '@renderer/utils/touchLongPressDrag'
 import { createInternalMouseDrag } from '@renderer/utils/internalMouseDrag'
 import { getBottomDropPad } from './SongListRows/dropPadGeometry'
+import { useRowGhostDrag } from './SongListRows/useRowGhostDrag'
 import { getNeteaseDownloadStatus } from '@renderer/utils/neteaseDownloadStatus'
 import { isQqPendingPath } from '@shared/qqMusic'
-import { expandBlockMemberIds, snapBlockInsertIndex } from '@shared/setOrderBlocks'
+import { expandBlockMemberIds } from '@shared/setOrderBlocks'
 import QqMusicDownloadStatus from '../QqMusicDownloadStatus.vue'
 
 const gridReviewNotice = vRef<InstanceType<typeof GridReviewNotice>>()
@@ -199,14 +200,6 @@ const { cellRefMap, coverCellRefMap, setCellRef, setCoverCellRef } = useSongRowR
 const hoveredCellKey = vRef<string | null>(null)
 const onlyWhenOverflowComputed = computed(() => true)
 const DEFAULT_ROW_HEIGHT = 30
-const dragHoverIndex = vRef<number | null>(null)
-const dragHoverPosition = vRef<'before' | 'after' | null>(null)
-const dragHoverEdge = vRef<'top' | 'bottom' | null>(null)
-const clearDragHover = () => {
-  dragHoverIndex.value = null
-  dragHoverPosition.value = null
-  dragHoverEdge.value = null
-}
 const draggingItemIds = vRef<string[]>([])
 const draggingSourceListUUID = vRef('')
 const lastAutoScrollAt = vRef(0)
@@ -377,6 +370,7 @@ const availableRowsViewportHeight = computed(() => {
   return Math.max(0, viewportHeight - headerHeight.value)
 })
 
+// 让位只是视觉位移，不撑高内容区：撑高会改变滚动范围，松手后 scrollTop 会被浏览器钳回而跳动。
 const contentHeight = computed(() => Math.max(totalHeight.value, availableRowsViewportHeight.value))
 
 const shouldSuppressPointerAction = (event?: MouseEvent) => {
@@ -582,7 +576,28 @@ const emitInternalReorder = (payload: { sourceItemIds: string[]; targetIndex: nu
   }
 }
 
-const handleRowDragOver = (event: DragEvent, item: { song: ISongInfo; idx: number }) => {
+const {
+  ghostTransitionActive,
+  isGhostSlotRow,
+  resolveRowTransform,
+  startRowGhostDrag,
+  setRowGhostInsertIndex,
+  resolveReorderTargetIndex,
+  resolveEdgeTargetIndex,
+  commitRowGhostDrop,
+  clearRowGhostDrag,
+  hideNativeDragImage
+} = useRowGhostDrag({
+  rowsRoot,
+  viewportElement,
+  rowHeight,
+  scrollLeft,
+  resolveRowKeys: () => songsRef.value.map((song) => getRowKey(song)),
+  resolveBlockRows: () => blockRows(),
+  countLabel: (count) => t('tracks.dragGhostCount', { count })
+})
+
+const handleRowsDragOver = (event: DragEvent) => {
   if (props.readOnly && !isInternalReorderEnabled.value) return
   if (isSelfExternalSongDrag()) {
     event.preventDefault()
@@ -590,60 +605,29 @@ const handleRowDragOver = (event: DragEvent, item: { song: ISongInfo; idx: numbe
     if (event.dataTransfer) {
       event.dataTransfer.dropEffect = 'none'
     }
-    clearDragHover()
     return
   }
   if (!isInternalReorderEnabled.value) return
-  const sourceItemIds = resolveDragItemIds(event)
-  if (!sourceItemIds.length) return
-  updateDropPadRects()
-  const targetId = getRowKey(item.song)
-  if (targetId && sourceItemIds.includes(targetId)) {
-    clearDragHover()
-    return
-  }
+  if (!resolveDragItemIds(event).length) return
   event.preventDefault()
   event.stopPropagation()
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'move'
   }
-  const row = event.currentTarget as HTMLElement | null
-  if (!row) return
-  const rect = row.getBoundingClientRect()
-  const offsetY = event.clientY - rect.top
-  const songs = blockRows()
-  const snapped = snapBlockInsertIndex(
-    songs,
-    sourceItemIds,
-    item.idx + (offsetY < rect.height / 2 ? 0 : 1)
-  )
-  dragHoverEdge.value = null
-  if (snapped <= 0) {
-    dragHoverIndex.value = 0
-    dragHoverPosition.value = 'before'
-  } else if (snapped >= songs.length) {
-    dragHoverIndex.value = songs.length - 1
-    dragHoverPosition.value = 'after'
-  } else {
-    dragHoverIndex.value = snapped
-    dragHoverPosition.value = 'before'
-  }
+  updateDropPadRects()
   scheduleAutoScroll(event)
 }
 
 const handleEdgeDragOver = (event: DragEvent, edge: 'top' | 'bottom') => {
   if (props.readOnly && !isInternalReorderEnabled.value) return
   if (!isInternalReorderEnabled.value) return
-  const sourceItemIds = resolveDragItemIds(event)
-  if (!sourceItemIds.length) return
+  if (!resolveDragItemIds(event).length) return
   updateDropPadRects()
   event.preventDefault()
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'move'
   }
-  dragHoverEdge.value = edge
-  dragHoverIndex.value = null
-  dragHoverPosition.value = null
+  setRowGhostInsertIndex(edge === 'top' ? 0 : songsRef.value.length)
   scheduleAutoScroll(event)
 }
 
@@ -654,17 +638,16 @@ const handleEdgeDrop = (event: DragEvent, edge: 'top' | 'bottom') => {
   if (!sourceItemIds.length) return
   const listLen = songsRef.value.length
   if (listLen === 0) {
-    clearDragHover()
+    clearRowGhostDrag()
     return
   }
-  const targetIndex = edge === 'top' ? 0 : listLen
-  clearDragHover()
   const songs = blockRows()
   const itemIds = expandBlockMemberIds(songs, sourceItemIds)
-  emitInternalReorder({
-    sourceItemIds: itemIds,
-    targetIndex: snapBlockInsertIndex(songs, itemIds, targetIndex)
-  })
+  const targetIndex = resolveEdgeTargetIndex(edge === 'top' ? 0 : listLen, itemIds)
+  commitRowGhostDrop(targetIndex)
+  // 落回原位等于顺序没变，不写盘。
+  if (targetIndex === null) return
+  emitInternalReorder({ sourceItemIds: itemIds, targetIndex })
 }
 
 const handleTopPadDragOver = (event: DragEvent) => {
@@ -685,12 +668,12 @@ const handleBottomPadDrop = (event: DragEvent) => {
   handleEdgeDrop(event, 'bottom')
 }
 
-const handleRowDrop = (event: DragEvent, item: { song: ISongInfo; idx: number }) => {
+const handleRowsDrop = (event: DragEvent) => {
   if (props.readOnly && !isInternalReorderEnabled.value) return
   if (isSelfExternalSongDrag()) {
     event.preventDefault()
     event.stopPropagation()
-    clearDragHover()
+    clearRowGhostDrag()
     return
   }
   if (!isInternalReorderEnabled.value) return
@@ -698,32 +681,20 @@ const handleRowDrop = (event: DragEvent, item: { song: ISongInfo; idx: number })
   if (!sourceItemIds.length) return
   event.preventDefault()
   event.stopPropagation()
-  const targetId = getRowKey(item.song)
-  if (targetId && sourceItemIds.includes(targetId)) {
-    clearDragHover()
-    return
-  }
-  const row = event.currentTarget as HTMLElement | null
-  let position: 'before' | 'after' = 'before'
-  if (row) {
-    const rect = row.getBoundingClientRect()
-    const offsetY = event.clientY - rect.top
-    position = offsetY < rect.height / 2 ? 'before' : 'after'
-  }
-  clearDragHover()
   const songs = blockRows()
   const itemIds = expandBlockMemberIds(songs, sourceItemIds)
-  emitInternalReorder({
-    sourceItemIds: itemIds,
-    targetIndex: snapBlockInsertIndex(songs, itemIds, item.idx + (position === 'after' ? 1 : 0))
-  })
+  const targetIndex = resolveReorderTargetIndex(event.clientY, itemIds)
+  commitRowGhostDrop(targetIndex)
+  // 落在自己的空槽上或顺序不变时不写盘。
+  if (targetIndex === null) return
+  emitInternalReorder({ sourceItemIds: itemIds, targetIndex })
 }
 
 const handleRowDragEnd = (event: DragEvent) => {
   if (!canStartSongDrag.value) return
   draggingItemIds.value = []
   draggingSourceListUUID.value = ''
-  clearDragHover()
+  clearRowGhostDrag()
   topPadVisible.value = false
   bottomPadVisible.value = false
   emit('song-dragend', event)
@@ -754,6 +725,14 @@ const handleRowDragStart = (event: DragEvent, item: { song: ISongInfo }) => {
           itemIds: [...draggingItemIds.value]
         })
       )
+    }
+    if (draggingItemIds.value.length > 0) {
+      startRowGhostDrag(event, {
+        itemIds: [...draggingItemIds.value],
+        grabbedKey: rowKey,
+        sourceRowElement: event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+      })
+      if (event.isTrusted) hideNativeDragImage(event)
     }
     updateDropPadRects()
   }
@@ -802,6 +781,7 @@ const importBadgeColumn = computed(() =>
   <div
     ref="rowsRoot"
     class="song-rows-root"
+    :class="{ 'is-ghost-dragging': ghostTransitionActive }"
     @click="onRowsClick"
     @contextmenu.prevent="
       (!props.readOnly || props.allowContextMenuWhenReadOnly) && onRowsContextmenu($event)
@@ -809,6 +789,8 @@ const importBadgeColumn = computed(() =>
     @dblclick="(!props.readOnly || props.allowDblclickWhenReadOnly) && onRowsDblclick($event)"
     @mouseover="onRowsMouseOver"
     @mouseleave="onRowsMouseLeave"
+    @dragover="handleRowsDragOver"
+    @drop="handleRowsDrop"
   >
     <div :style="{ height: contentHeight + 'px', position: 'relative' }">
       <div :style="{ position: 'absolute', top: offsetTopPx + 'px', left: 0, right: 0 }">
@@ -817,18 +799,12 @@ const importBadgeColumn = computed(() =>
           :key="getRowKey(item.song)"
           class="song-row-item unselectable"
           :class="{
-            'drag-over-before':
-              isInternalReorderEnabled &&
-              dragHoverIndex === item.idx &&
-              dragHoverPosition === 'before',
-            'drag-over-after':
-              isInternalReorderEnabled &&
-              dragHoverIndex === item.idx &&
-              dragHoverPosition === 'after',
+            'is-ghost-slot': isGhostSlotRow(getRowKey(item.song)),
             'is-order-block': !!item.song.orderBlockId,
             'is-order-block-start': isOrderBlockStart(item.idx),
             'is-order-block-end': isOrderBlockEnd(item.idx)
           }"
+          :style="{ transform: resolveRowTransform(item.idx) }"
           :data-filepath="item.song.filePath"
           :data-rowkey="getRowKey(item.song)"
           :draggable="canStartSongDrag && !internalMouseDrag"
@@ -836,8 +812,6 @@ const importBadgeColumn = computed(() =>
           @touchstart="handleRowTouchStart"
           @dragstart.stop="canStartSongDrag && handleRowDragStart($event, item)"
           @dragend.stop="canStartSongDrag && handleRowDragEnd($event)"
-          @dragover="isInternalReorderEnabled && handleRowDragOver($event, item)"
-          @drop="isInternalReorderEnabled && handleRowDrop($event, item)"
         >
           <div
             class="song-row-content"
@@ -1047,7 +1021,6 @@ const importBadgeColumn = computed(() =>
     <div
       v-if="isInternalReorderEnabled && draggingItemIds.length > 0 && topPadVisible"
       class="mixtape-drop-pad mixtape-drop-pad--top"
-      :class="{ 'is-active': dragHoverEdge === 'top' }"
       :style="topPadStyle"
       @dragenter.stop.prevent="handleTopPadDragOver"
       @dragover.stop.prevent="handleTopPadDragOver"
@@ -1056,7 +1029,6 @@ const importBadgeColumn = computed(() =>
     <div
       v-if="isInternalReorderEnabled && draggingItemIds.length > 0 && bottomPadVisible"
       class="mixtape-drop-pad mixtape-drop-pad--bottom"
-      :class="{ 'is-active': dragHoverEdge === 'bottom' }"
       :style="bottomPadStyle"
       @dragenter.stop.prevent="handleBottomPadDragOver"
       @dragover.stop.prevent="handleBottomPadDragOver"

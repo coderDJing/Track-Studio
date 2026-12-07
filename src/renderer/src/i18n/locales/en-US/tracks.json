@@ -50,6 +50,7 @@
     "dragHintModifierOption": "Option",
     "dragHintTargetExplorer": "File Explorer",
     "dragHintTargetFinder": "Finder",
+    "dragGhostCount": "{count} tracks",
     "importTracks": "Import",
     "exportTracks": "Export",
     "exportTracksCopyOnly": "Export (Copy Only)",

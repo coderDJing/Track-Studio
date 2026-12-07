@@ -50,6 +50,7 @@
     "dragHintModifierOption": "Option",
     "dragHintTargetExplorer": "文件资源管理器",
     "dragHintTargetFinder": "Finder",
+    "dragGhostCount": "{count} 首",
     "importTracks": "导入曲目",
     "exportTracks": "导出曲目",
     "exportTracksCopyOnly": "导出曲目（仅复制）",
