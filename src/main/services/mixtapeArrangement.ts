@@ -32,21 +32,27 @@ import { assertLibraryMergeMutationAllowed } from './libraryMerge/runtime'
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
-function readInitialAutomation(value: unknown): StudioInitialAutomation {
+function readInitialAutomation(value: unknown, allowEmptyAfter = false): StudioInitialAutomation {
   if (!isRecord(value) || !Object.keys(value).length) throw Error('MIXTAPE_ARRANGEMENT_INVALID')
   const automation: StudioInitialAutomation = {}
   for (const [field, patch] of Object.entries(value)) {
+    if (!isStudioInitialEnvelopeField(field) || !isRecord(patch))
+      throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+    const validAfter =
+      Array.isArray(patch.after) &&
+      (patch.after.length > 0 ? validAutomation(field, patch.after) : allowEmptyAfter)
+    const afterKey = patch.afterKey
     if (
-      !isStudioInitialEnvelopeField(field) ||
-      !isRecord(patch) ||
       !Array.isArray(patch.before) ||
       (patch.before.length > 0 && !validAutomation(field, patch.before)) ||
-      !validAutomation(field, patch.after)
+      !validAfter ||
+      (afterKey !== undefined && afterKey !== null && typeof afterKey !== 'string')
     )
       throw Error('MIXTAPE_ARRANGEMENT_INVALID')
     automation[field] = {
       before: patch.before as MixtapeEnvelopePoint[],
-      after: patch.after as MixtapeEnvelopePoint[]
+      after: patch.after as MixtapeEnvelopePoint[],
+      ...(afterKey !== undefined ? { afterKey } : {})
     }
   }
   return automation
@@ -78,40 +84,46 @@ const parseRequest = (
     ) {
       throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
     }
-    const studioSourceWindow = readStudioSourceWindow(entry.studioSourceWindow)
+    const clearingWindow = kind === 'arrangement' && entry.studioSourceWindow === null
+    const studioSourceWindow = clearingWindow
+      ? null
+      : readStudioSourceWindow(entry.studioSourceWindow)
     const expectedStartSec = entry.expectedStartSec
     const validPlacementStart =
       expectedStartSec === null ||
       (typeof expectedStartSec === 'number' &&
         Number.isFinite(expectedStartSec) &&
         expectedStartSec >= 0)
+    if (entry.studioSourceWindow !== undefined && !clearingWindow && !studioSourceWindow)
+      throw Error('MIXTAPE_ARRANGEMENT_INVALID')
     if (
-      (entry.studioSourceWindow !== undefined && !studioSourceWindow) ||
-      ((studioSourceWindow || entry.initialAutomation !== undefined) &&
-        (kind !== 'tempoEdit' || !validPlacementStart)) ||
-      (entry.initialAutomation !== undefined &&
-        !studioSourceWindow &&
-        expectedStartSec !== entry.startSec)
+      kind === 'tempoEdit' &&
+      (((studioSourceWindow || entry.initialAutomation !== undefined) && !validPlacementStart) ||
+        (entry.initialAutomation !== undefined &&
+          !studioSourceWindow &&
+          expectedStartSec !== entry.startSec))
     )
       throw Error('MIXTAPE_ARRANGEMENT_INVALID')
     const initialAutomation =
       entry.initialAutomation === undefined
         ? undefined
-        : readInitialAutomation(entry.initialAutomation)
+        : readInitialAutomation(entry.initialAutomation, kind === 'arrangement')
     return {
       itemId: entry.itemId,
       startSec: Number(entry.startSec.toFixed(4)),
-      ...(studioSourceWindow && { studioSourceWindow }),
+      ...(studioSourceWindow !== undefined && { studioSourceWindow }),
       ...(initialAutomation && { initialAutomation }),
-      ...((studioSourceWindow || initialAutomation) && {
-        expectedStartSec:
-          typeof expectedStartSec === 'number' ? Number(expectedStartSec.toFixed(4)) : null
-      })
+      ...(kind === 'tempoEdit' &&
+        (studioSourceWindow || initialAutomation) && {
+          expectedStartSec:
+            typeof expectedStartSec === 'number' ? Number(expectedStartSec.toFixed(4)) : null
+        })
     }
   })
   if (new Set(entries.map((entry) => entry.itemId)).size !== entries.length)
     throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
   if (
+    kind === 'tempoEdit' &&
     entries.some((entry) => entry.initialAutomation) &&
     !entries.some((entry) => entry.studioSourceWindow && entry.expectedStartSec === null)
   )
@@ -227,7 +239,10 @@ export const applyMixtapeArrangement = async (
     const moved = new Set(
       layout.filter((t) => Math.abs(positions.get(t.id)! - t.startSec) > 0.00011).map((t) => t.id)
     )
+    const lockedIds = new Set<string>()
     for (const { first, second } of listPositionLocks(layout)) {
+      lockedIds.add(first)
+      lockedIds.add(second)
       if (
         moved.has(first) ||
         moved.has(second) ||
@@ -235,13 +250,22 @@ export const applyMixtapeArrangement = async (
       )
         throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     }
-    return writeArrangement(db, request)
+    if (
+      request.entries.some(
+        (entry) =>
+          lockedIds.has(entry.itemId) &&
+          (entry.studioSourceWindow !== undefined || entry.initialAutomation !== undefined)
+      )
+    )
+      throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+    return writeArrangement(db, request, 'arrangement')
   })()
 }
 
 function writeArrangement(
   db: NonNullable<ReturnType<typeof getLibraryDb>>,
-  request: MixtapeArrangementRequest
+  request: MixtapeArrangementRequest,
+  kind: 'arrangement' | 'tempoEdit' = 'tempoEdit'
 ): MixtapeArrangementResult {
   getMixtapeProjectBpmEnvelope(request.playlistId) // 确保工程行存在，仍在同一事务中。
   const project = db
@@ -267,50 +291,79 @@ function writeArrangement(
   const readItem = db.prepare(
     'SELECT info_json FROM mixtape_items WHERE id = ? AND playlist_uuid = ?'
   )
-  const sampleSources = request.entries.some(
-    (entry) => entry.studioSourceWindow && entry.expectedStartSec !== null
-  )
-    ? new Set(readMixtapeSampleClips(projectInfo.sampleClips).map((clip) => clip.trackId))
-    : null
+  const sampleSources =
+    kind === 'tempoEdit' &&
+    request.entries.some((entry) => entry.studioSourceWindow && entry.expectedStartSec !== null)
+      ? new Set(readMixtapeSampleClips(projectInfo.sampleClips).map((clip) => clip.trackId))
+      : null
   for (const entry of request.entries) {
     const item = readItem.get(entry.itemId, request.playlistId) as
       { info_json: string | null } | undefined
     if (!item) throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     const info: unknown = item.info_json ? JSON.parse(item.info_json) : {}
     if (!isRecord(info)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
-    if (entry.studioSourceWindow || entry.initialAutomation) {
-      const startSec =
-        typeof info.startSec === 'number' && Number.isFinite(info.startSec)
-          ? Number(info.startSec.toFixed(4))
-          : null
-      if (projectInfo.editor !== 'studio' || startSec !== entry.expectedStartSec)
-        throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
-      if (entry.studioSourceWindow) {
-        const existingWindow = readStudioSourceWindow(info.studioSourceWindow)
-        if (
-          startSec !== null &&
-          (!existingWindow ||
-            existingWindow.endSec !== undefined ||
-            sampleSources?.has(entry.itemId) ||
-            hasStudioSourceTailEdits(info))
+    if (entry.studioSourceWindow !== undefined || entry.initialAutomation) {
+      if (projectInfo.editor !== 'studio') {
+        throw new Error(
+          kind === 'arrangement' ? 'MIXTAPE_ARRANGEMENT_INVALID' : 'MIXTAPE_ARRANGEMENT_CHANGED'
         )
-          throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
-        info.studioSourceWindow = entry.studioSourceWindow
       }
-      if (entry.initialAutomation) {
-        if (hasStudioSourceTailEdits(info)) throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
-        const keys = readStudioInitialEnvelopeKeys(info.studioInitialEnvelopeKeys)
-        for (const [field, { before, after }] of Object.entries(entry.initialAutomation)) {
+      if (kind === 'tempoEdit') {
+        const startSec =
+          typeof info.startSec === 'number' && Number.isFinite(info.startSec)
+            ? Number(info.startSec.toFixed(4))
+            : null
+        if (startSec !== entry.expectedStartSec) throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+        if (entry.studioSourceWindow) {
+          const existingWindow = readStudioSourceWindow(info.studioSourceWindow)
           if (
-            !isStudioInitialEnvelopeField(field) ||
-            studioInitialEnvelopeKey(info[field]) !== studioInitialEnvelopeKey(before)
+            startSec !== null &&
+            (!existingWindow ||
+              existingWindow.endSec !== undefined ||
+              sampleSources?.has(entry.itemId) ||
+              hasStudioSourceTailEdits(info))
           )
             throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
-          info[field] = after
-          keys[field] = studioInitialEnvelopeKey(after)
-          info[field + 'UpdatedAt'] = Date.now()
+          info.studioSourceWindow = entry.studioSourceWindow
         }
-        info.studioInitialEnvelopeKeys = keys
+        if (entry.initialAutomation) {
+          if (hasStudioSourceTailEdits(info)) throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+          const keys = readStudioInitialEnvelopeKeys(info.studioInitialEnvelopeKeys)
+          for (const [field, { before, after }] of Object.entries(entry.initialAutomation)) {
+            if (
+              !isStudioInitialEnvelopeField(field) ||
+              studioInitialEnvelopeKey(info[field]) !== studioInitialEnvelopeKey(before)
+            )
+              throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+            info[field] = after
+            keys[field] = studioInitialEnvelopeKey(after)
+            info[field + 'UpdatedAt'] = Date.now()
+          }
+          info.studioInitialEnvelopeKeys = keys
+        }
+      } else {
+        if (entry.studioSourceWindow === null) delete info.studioSourceWindow
+        else if (entry.studioSourceWindow) info.studioSourceWindow = entry.studioSourceWindow
+        if (entry.initialAutomation) {
+          const keys = readStudioInitialEnvelopeKeys(info.studioInitialEnvelopeKeys)
+          for (const [field, patch] of Object.entries(entry.initialAutomation)) {
+            if (
+              !isStudioInitialEnvelopeField(field) ||
+              !patch ||
+              studioInitialEnvelopeKey(info[field]) !== studioInitialEnvelopeKey(patch.before)
+            )
+              throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
+            if (patch.after.length > 0) info[field] = patch.after
+            else delete info[field]
+            if (patch.afterKey === null) delete keys[field]
+            else if (typeof patch.afterKey === 'string') keys[field] = patch.afterKey
+            else if (patch.after.length > 0) keys[field] = studioInitialEnvelopeKey(patch.after)
+            else delete keys[field]
+            info[field + 'UpdatedAt'] = Date.now()
+          }
+          if (Object.keys(keys).length > 0) info.studioInitialEnvelopeKeys = keys
+          else delete info.studioInitialEnvelopeKeys
+        }
       }
     }
     info.startSec = entry.startSec

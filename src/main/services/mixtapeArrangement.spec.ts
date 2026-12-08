@@ -330,4 +330,101 @@ describe('atomic Mixtape arrangement persistence', () => {
       applyMixtapeArrangement({ ...request, bpmEnvelopeDurationSec: NaN })
     ).rejects.toThrow('INVALID')
   })
+
+  it('clears and restores Studio source windows, initial envelopes, and studioTempo atomically', async () => {
+    const db = getLibraryDb()!
+    db.prepare(
+      "UPDATE mixtape_projects SET info_json = json_set(COALESCE(info_json, '{}'), '$.editor', 'studio', '$.studioTempo', json('{\"mode\":\"glide\"}')) WHERE playlist_uuid = ?"
+    ).run('mix')
+    const oldCurve = [
+      { sec: 0, gain: 1 },
+      { sec: 60, gain: 0.0001 }
+    ]
+    const newCurve = [
+      { sec: 0, gain: 1 },
+      { sec: 80, gain: 1 },
+      { sec: 120, gain: 0.0001 }
+    ]
+    const write = db.prepare('UPDATE mixtape_items SET info_json = ? WHERE id = ?')
+    const [first, second] = request.entries
+    write.run(
+      JSON.stringify({
+        startSec: 0,
+        studioSourceWindow: { startSec: 0.5, endSec: 60.5 },
+        volumeEnvelope: oldCurve,
+        studioInitialEnvelopeKeys: { volumeEnvelope: studioInitialEnvelopeKey(oldCurve) }
+      }),
+      first.itemId
+    )
+    write.run(
+      JSON.stringify({
+        startSec: 120,
+        studioSourceWindow: { startSec: 2 }
+      }),
+      second.itemId
+    )
+
+    await applyMixtapeArrangement({
+      ...request,
+      studioTempo: { mode: 'fixed', bpm: 128 },
+      entries: [
+        {
+          itemId: first.itemId,
+          startSec: 0,
+          studioSourceWindow: null,
+          initialAutomation: {
+            volumeEnvelope: {
+              before: oldCurve,
+              after: newCurve,
+              afterKey: studioInitialEnvelopeKey(newCurve)
+            }
+          }
+        },
+        {
+          itemId: second.itemId,
+          startSec: 80,
+          studioSourceWindow: null
+        }
+      ]
+    })
+
+    const aligned = listMixtapeItems('mix').map((row) => JSON.parse(row.infoJson!))
+    expect(aligned[0].studioSourceWindow).toBeUndefined()
+    expect(aligned[1].studioSourceWindow).toBeUndefined()
+    expect(aligned[0].volumeEnvelope).toEqual(newCurve)
+    expect(aligned[0].studioInitialEnvelopeKeys).toEqual({
+      volumeEnvelope: studioInitialEnvelopeKey(newCurve)
+    })
+    expect(getMixtapeProjectBpmEnvelope('mix').studioTempo).toEqual({ mode: 'fixed', bpm: 128 })
+
+    await applyMixtapeArrangement({
+      ...request,
+      studioTempo: { mode: 'glide' },
+      entries: [
+        {
+          itemId: first.itemId,
+          startSec: 0,
+          studioSourceWindow: { startSec: 0.5, endSec: 60.5 },
+          initialAutomation: {
+            volumeEnvelope: {
+              before: newCurve,
+              after: oldCurve,
+              afterKey: studioInitialEnvelopeKey(oldCurve)
+            }
+          }
+        },
+        {
+          itemId: second.itemId,
+          startSec: 120,
+          studioSourceWindow: { startSec: 2 }
+        }
+      ]
+    })
+
+    const restored = listMixtapeItems('mix').map((row) => JSON.parse(row.infoJson!))
+    expect(restored[0].studioSourceWindow).toEqual({ startSec: 0.5, endSec: 60.5 })
+    expect(restored[1].studioSourceWindow).toEqual({ startSec: 2 })
+    expect(restored[0].volumeEnvelope).toEqual(oldCurve)
+    expect(getMixtapeProjectBpmEnvelope('mix').studioTempo).toEqual({ mode: 'glide' })
+  })
 })

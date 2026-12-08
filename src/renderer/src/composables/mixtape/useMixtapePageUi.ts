@@ -106,6 +106,12 @@ export const useMixtapePageUi = ({
       name: 'mixtape.menuChapters',
       subMenu: [],
       directAction: 'mixtape.menuChapters'
+    },
+    {
+      name: 'mixtape.cueOverlapTitle',
+      subMenu: [],
+      directAction: 'mixtape.cueOverlapTitle',
+      disabled: !cueOverlap.canOpen.value
     }
   ])
 
@@ -588,16 +594,26 @@ export const useMixtapePageUi = ({
     playlistId: mixtape.mixtapePlaylistId,
     isBlocked: () =>
       projectGainBusy.value ||
+      envelopeEditor.savingStemEdit.value ||
+      envelopeEditor.isEnvelopeGestureActive.value ||
+      audition.busy.value ||
+      audition.playing.value ||
       mixtape.mixtapeItemsLoading.value ||
       mixtape.bpmAnalysisActive.value ||
       mixtape.transportPlaying.value ||
       mixtape.transportDecoding.value ||
       mixtape.transportPreloading.value ||
       mixtape.outputRunning.value ||
-      mixtape.autoGainBusy.value,
+      mixtape.autoGainBusy.value ||
+      mixtape.mixtapeDropBusy.value ||
+      mixtape.beatAlignDialogVisible.value,
     resolveSourceDuration: mixtape.resolveTrackSourceDurationSeconds,
+    protectedIds: () =>
+      new Set(mixtape.sampleClips.clips.value.map((clip) => clip.trackId).filter(Boolean)),
+    flushPending: flushPendingMixEnvelopePersist,
     pushUndo: pushExternalUndoStep,
     refresh: () => {
+      audition.close()
       mixtape.clearTimelineLayoutCache()
       mixtape.updateTimelineWidth(false)
       mixtape.scheduleTimelineDraw()

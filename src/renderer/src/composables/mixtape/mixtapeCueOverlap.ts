@@ -1,14 +1,33 @@
 import { listPositionLocks, lockedMixSpans } from '@shared/mixtapePositionLocks'
+import {
+  readStudioTempoPreset,
+  type MixtapeArrangementEntry,
+  type MixtapeArrangementSnapshot
+} from '@shared/mixtapeArrangement'
+import {
+  hasStudioSourceTailEdits,
+  resolveStudioSourceWindow,
+  type StudioSourceWindow
+} from '@shared/mixtapeStudioSourceWindow'
+import {
+  isStudioInitialEnvelopeField,
+  studioInitialEnvelopeFields,
+  studioInitialEnvelopeKey,
+  type StudioInitialAutomation,
+  type StudioInitialEnvelopeKeys
+} from '@shared/mixtapeStudioInitialAutomation'
 import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
-import { sampleMixtapeMasterGridBpmAtSec } from './mixtapeMasterGrid'
+import { createMixtapeMasterGrid, sampleMixtapeMasterGridBpmAtSec } from './mixtapeMasterGrid'
 import { normalizeSongHotCues } from '@shared/hotCues'
 import { resolveSongCueTimelineSec } from '@shared/songCueTimeBasis'
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
-import type { MixtapeArrangementSnapshot } from '@shared/mixtapeArrangement'
+import { buildClubCraftPresetEnvelope } from './clubCraftPresetEnvelope'
+import { clubCraftMixPresetLanes } from './clubCraftTransitionPresets'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
 import { createTrackTimeMap } from './trackTimeMapFactory'
 import { buildMixtapeTrackLoopSections } from './mixtapeTrackLoop'
-import type { MixtapeTrack } from './types'
+import type { TransitionPair } from './transitionPresets'
+import type { MixtapeBpmPoint, MixtapeTrack } from './types'
 
 export type CueBoundary = number | 'start' | 'end'
 export type MixtapeCueOverlapSettings = { startCue: CueBoundary; endCue: CueBoundary; bpm: number }
@@ -41,12 +60,193 @@ export type MixtapeCueOverlapPlan = {
 export const isCueBoundarySlot = (value: unknown): value is number =>
   Number.isInteger(value) && Number(value) >= 0 && Number(value) < 8
 
+const MIN_STUDIO_TRANSITION_SECONDS = 0.01
+
+const resolveCueSourceSec = (
+  track: MixtapeTrack,
+  boundary: CueBoundary
+): { found: boolean; sourceSec: number } => {
+  if (!isCueBoundarySlot(boundary)) return { found: false, sourceSec: 0 }
+  const cue = normalizeSongHotCues(track.hotCues).find((item) => item.slot === boundary)
+  if (!cue) return { found: false, sourceSec: 0 }
+  const timelineSec = resolveSongCueTimelineSec(cue.sec, cue, track.timeBasisOffsetMs) ?? 0
+  const sourceSec = Math.max(
+    0,
+    timelineSec - Math.max(0, Number(track.timeBasisOffsetMs) || 0) / 1000
+  )
+  return { found: true, sourceSec }
+}
+
+const resolveTargetStudioWindow = (params: {
+  track: MixtapeTrack
+  isLockedTrack: boolean
+  startCue: CueBoundary
+  protectedIds: ReadonlySet<string>
+  isStudio: boolean
+}): StudioSourceWindow | undefined => {
+  const { track, isLockedTrack, startCue, protectedIds, isStudio } = params
+  if (!isStudio || isLockedTrack) return track.studioSourceWindow
+  if (!track.studioSourceWindow) return undefined
+  const isProtected = protectedIds.has(track.id)
+  if (!isProtected && !hasStudioSourceTailEdits(track)) return undefined
+  const windowStartSec = track.studioSourceWindow.startSec
+  if (windowStartSec <= 0) return undefined
+  if (startCue === 'start' && !isProtected) return undefined
+  const startTarget = resolveCueSourceSec(track, startCue)
+  if (startTarget.found && startTarget.sourceSec < windowStartSec - 0.0001) return undefined
+  return { startSec: windowStartSec }
+}
+
+const buildStudioArrangementEntries = (params: {
+  tracks: MixtapeTrack[]
+  rows: MixtapeCueOverlapRow[]
+  bpm: number
+  hasLocks: boolean
+  bpmEnvelope: MixtapeBpmPoint[]
+  gridPhaseOffsetSec: number
+  startCue: CueBoundary
+  protectedIds: ReadonlySet<string>
+}): MixtapeArrangementEntry[] => {
+  const { tracks, rows, bpm, hasLocks, bpmEnvelope, gridPhaseOffsetSec, startCue, protectedIds } =
+    params
+  const masterGrid = createMixtapeMasterGrid({
+    points: bpmEnvelope,
+    phaseOffsetSec: gridPhaseOffsetSec,
+    fallbackBpm: bpmEnvelope[0]?.bpm ?? bpm
+  })
+  const beatClock = { beatAt: masterGrid.mapSecToBeats, timeAt: masterGrid.mapBeatsToSec }
+  const clips = tracks.map((original, index) => {
+    const row = rows[index]
+    const isLockedTrack = Boolean(row.keepIn || row.keepOut)
+    const targetWindow = resolveTargetStudioWindow({
+      track: original,
+      isLockedTrack,
+      startCue,
+      protectedIds,
+      isStudio: true
+    })
+    const windowChanged =
+      !isLockedTrack &&
+      JSON.stringify(original.studioSourceWindow ?? null) !== JSON.stringify(targetWindow ?? null)
+    const hadTailEdits = hasStudioSourceTailEdits(original)
+    const workingKeys: StudioInitialEnvelopeKeys = { ...original.studioInitialEnvelopeKeys }
+    const workingTrack: MixtapeTrack = {
+      ...original,
+      bpm: hasLocks ? original.bpm : bpm,
+      startSec: row.startSec,
+      studioSourceWindow: targetWindow
+    }
+    if (!isLockedTrack && (!hadTailEdits || windowChanged)) {
+      for (const field of studioInitialEnvelopeFields) {
+        const generatedKey = original.studioInitialEnvelopeKeys?.[field]
+        if (
+          generatedKey !== undefined &&
+          studioInitialEnvelopeKey(original[field]) === generatedKey
+        ) {
+          delete workingTrack[field]
+          delete workingKeys[field]
+        }
+      }
+    }
+    return {
+      original,
+      workingTrack,
+      workingKeys,
+      targetWindow,
+      windowChanged,
+      isLockedTrack,
+      startSec: row.startSec,
+      clipDuration: Math.min(row.durationSec, workingTrack.mixOutSec ?? Infinity),
+      canInitialize: !isLockedTrack && !workingTrack.fileMissing && !hadTailEdits
+    }
+  })
+
+  for (let index = 1; index < clips.length; index += 1) {
+    const outgoing = clips[index - 1]
+    const incoming = clips[index]
+    if (outgoing.workingTrack.fileMissing || incoming.workingTrack.fileMissing) continue
+    const start = Math.max(outgoing.startSec, incoming.startSec)
+    const end = Math.min(
+      outgoing.startSec + outgoing.clipDuration,
+      incoming.startSec + incoming.clipDuration
+    )
+    if (end - start < MIN_STUDIO_TRANSITION_SECONDS) continue
+    const pivot = beatClock.timeAt((beatClock.beatAt(start) + beatClock.beatAt(end)) / 2)
+    const target: TransitionPair = {
+      start,
+      end,
+      overlap: { start, end },
+      outgoing: outgoing.original.id,
+      incoming: incoming.original.id,
+      pivot,
+      fadeStart: start,
+      fadeEnd: end,
+      beatClock
+    }
+    for (const lane of clubCraftMixPresetLanes('bassSwap')) {
+      const side = lane.side === 'outgoing' ? outgoing : incoming
+      if (!side.canInitialize) continue
+      const { field, after } = buildClubCraftPresetEnvelope({
+        preset: 'bassSwap',
+        lane,
+        track: side.workingTrack,
+        startSec: side.startSec,
+        duration: side.clipDuration,
+        target
+      })
+      if (!isStudioInitialEnvelopeField(field)) continue
+      if (after.length > 0) {
+        side.workingTrack[field] = after
+        side.workingKeys[field] = studioInitialEnvelopeKey(after)
+      } else {
+        delete side.workingTrack[field]
+        delete side.workingKeys[field]
+      }
+    }
+  }
+
+  return clips.map((clip): MixtapeArrangementEntry => {
+    const initialAutomation: StudioInitialAutomation = {}
+    if (!clip.isLockedTrack) {
+      for (const field of studioInitialEnvelopeFields) {
+        const beforePoints = clip.original[field] ?? []
+        const afterPoints = clip.workingTrack[field] ?? []
+        const beforeKey = clip.original.studioInitialEnvelopeKeys?.[field] ?? null
+        const afterKey = clip.workingKeys[field] ?? null
+        if (
+          studioInitialEnvelopeKey(beforePoints) !== studioInitialEnvelopeKey(afterPoints) ||
+          beforeKey !== afterKey
+        ) {
+          initialAutomation[field] = {
+            before: beforePoints.map((point) => ({ ...point })),
+            after: afterPoints.map((point) => ({ ...point })),
+            afterKey
+          }
+        }
+      }
+    }
+    return {
+      itemId: clip.original.id,
+      startSec: clip.startSec,
+      ...(clip.windowChanged ? { studioSourceWindow: clip.targetWindow ?? null } : {}),
+      ...(Object.keys(initialAutomation).length > 0 ? { initialAutomation } : {})
+    }
+  })
+}
+
 export const buildMixtapeCueOverlapPlan = (params: {
   tracks: MixtapeTrack[]
   settings: MixtapeCueOverlapSettings
   resolveSourceDuration: (track: MixtapeTrack) => number
+  studio?: boolean
+  protectedIds?: ReadonlySet<string>
 }): MixtapeCueOverlapPlan => {
-  const { settings } = params
+  const { settings, protectedIds = new Set<string>() } = params
+  const isStudio =
+    params.studio ??
+    params.tracks.some((track) =>
+      Boolean(track.studioSourceWindow || track.studioInitialEnvelopeKeys)
+    )
   const bpm = Number(settings.bpm)
   const settingsValid =
     Number.isFinite(bpm) &&
@@ -90,16 +290,40 @@ export const buildMixtapeCueOverlapPlan = (params: {
       row.error = 'grid'
     else {
       // 普通对齐按目标速度预览；锁定工程沿用播放所用的整条主速度曲线。
+      const isLockedTrack = keepIn || keepOut
+      const targetWindow = resolveTargetStudioWindow({
+        track,
+        isLockedTrack,
+        startCue: settings.startCue,
+        protectedIds,
+        isStudio
+      })
       const points = [
         { sec: 0, bpm },
         { sec: Math.max(1, sourceDurationSec), bpm }
       ]
+      const previewClock = hasLocks
+        ? clock
+        : {
+            bpmEnvelope: [
+              { sec: 0, bpm },
+              { sec: Math.max(1, startSec + sourceDurationSec * 4), bpm }
+            ],
+            gridPhaseOffsetSec: 0
+          }
+      const effectiveTrack: MixtapeTrack = {
+        ...track,
+        bpm: hasLocks ? track.bpm : bpm,
+        startSec,
+        studioSourceWindow: targetWindow
+      }
+      const usePreviewMasterClock = hasLocks || Boolean(targetWindow)
       const basis = buildTrackRuntimeTempoSnapshot({
-        track: { ...track, bpm: hasLocks ? track.bpm : bpm, startSec },
+        track: effectiveTrack,
         sourceDurationSec,
-        ...(hasLocks ? { previewClock: clock } : { rawPoints: points })
+        ...(usePreviewMasterClock ? { previewClock } : { rawPoints: points })
       })
-      const input = hasLocks
+      const input = usePreviewMasterClock
         ? basis.timeMapInput
         : {
             ...basis.timeMapInput,
@@ -109,12 +333,13 @@ export const buildMixtapeCueOverlapPlan = (params: {
             masterGridPhaseOffsetSec: 0,
             masterGridFallbackBpm: bpm
           }
-      const timeMap = hasLocks ? basis.timeMap : createTrackTimeMap(input)
+      const timeMap = usePreviewMasterClock ? basis.timeMap : createTrackTimeMap(input)
       if (keepIn && keepOut) {
         row.durationSec = timeMap.durationSec
         row.outSec = timeMap.durationSec
         return row
       }
+      const activeWindow = resolveStudioSourceWindow(targetWindow, sourceDurationSec)
       const baseMap = createTrackTimeMap({
         ...input,
         loopSegments: undefined,
@@ -153,6 +378,13 @@ export const buildMixtapeCueOverlapPlan = (params: {
         )
         if (sourceSec > sourceDurationSec + 0.0001) {
           row.error = 'cueOrder'
+          return { sec: 0, missing: false }
+        }
+        if (
+          isLockedTrack &&
+          (sourceSec < activeWindow.startSec - 0.0001 || sourceSec > activeWindow.endSec + 0.0001)
+        ) {
+          row.error = 'lockedConflict'
           return { sec: 0, missing: false }
         }
         // 先在未展开 Loop 的拍线上吸附，再选择首/末次出现的位置。
@@ -272,25 +504,45 @@ export const buildMixtapeCueOverlapPlan = (params: {
   const duration = Number(
     Math.max(1, ...rows.map((row) => row.startSec + row.durationSec)).toFixed(4)
   )
+  const valid = !unchanged && settingsValid && rows.length >= 2 && rows.every((row) => !row.error)
+  const bpmEnvelope: MixtapeBpmPoint[] = hasLocks
+    ? clock.bpmEnvelope
+    : [
+        { sec: 0, bpm },
+        { sec: duration, bpm }
+      ]
+  const bpmEnvelopeDurationSec = hasLocks ? clock.bpmEnvelopeDurationSec : duration
+  const gridPhaseOffsetSec = hasLocks ? clock.gridPhaseOffsetSec || 0 : 0
+  const entries =
+    isStudio && valid
+      ? buildStudioArrangementEntries({
+          tracks,
+          rows,
+          bpm,
+          hasLocks,
+          bpmEnvelope,
+          gridPhaseOffsetSec,
+          startCue: settings.startCue,
+          protectedIds
+        })
+      : rows.map((row) => ({ itemId: row.id, startSec: row.startSec }))
   return {
     trackCount: params.tracks.length,
     rows,
     hasLocks,
     unchanged,
     durationSec: duration,
-    valid: !unchanged && settingsValid && rows.length >= 2 && rows.every((row) => !row.error),
+    valid,
     missingStartCount: rows.filter((row) => row.missingStart).length,
     missingEndCount: rows.filter((row) => row.missingEnd).length,
     snapshot: {
-      entries: rows.map((row) => ({ itemId: row.id, startSec: row.startSec })),
-      bpmEnvelope: hasLocks
-        ? clock.bpmEnvelope
-        : [
-            { sec: 0, bpm },
-            { sec: duration, bpm }
-          ],
-      bpmEnvelopeDurationSec: hasLocks ? clock.bpmEnvelopeDurationSec : duration,
-      gridPhaseOffsetSec: hasLocks ? clock.gridPhaseOffsetSec || 0 : 0
+      entries,
+      bpmEnvelope,
+      bpmEnvelopeDurationSec,
+      gridPhaseOffsetSec,
+      ...(params.studio === true && !hasLocks
+        ? { studioTempo: readStudioTempoPreset({ mode: 'fixed', bpm }) ?? null }
+        : {})
     }
   }
 }

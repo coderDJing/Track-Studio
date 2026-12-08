@@ -24,7 +24,7 @@ export type MixtapeArrangementEntry = {
   itemId: string
   startSec: number
   expectedStartSec?: number | null
-  studioSourceWindow?: StudioSourceWindow
+  studioSourceWindow?: StudioSourceWindow | null
   initialAutomation?: StudioInitialAutomation
 }
 

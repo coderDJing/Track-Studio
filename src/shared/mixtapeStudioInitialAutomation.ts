@@ -10,7 +10,11 @@ export type StudioInitialEnvelopeKeys = Partial<Record<StudioInitialEnvelopeFiel
 export type StudioInitialAutomation = Partial<
   Record<
     StudioInitialEnvelopeField,
-    { before: MixtapeEnvelopePoint[]; after: MixtapeEnvelopePoint[] }
+    {
+      before: MixtapeEnvelopePoint[]
+      after: MixtapeEnvelopePoint[]
+      afterKey?: string | null
+    }
   >
 >
 

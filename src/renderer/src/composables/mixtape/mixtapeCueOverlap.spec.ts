@@ -9,6 +9,9 @@ import {
 import type { MixtapeTrack } from './types'
 import { buildMixtapeTrackCueMarkers } from './mixtapeTrackCueMarkers'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
+import { planMixtapeStudioPlacement } from './mixtapeStudioPlacement'
+import { planStudioInitialTransitions } from './mixtapeStudioInitialTransitions'
+import { sampleMixEnvelopeAtSec } from './gainEnvelope'
 
 const track = (id: string, bpm = 120, overrides: Partial<MixtapeTrack> = {}): MixtapeTrack => ({
   id,
@@ -339,5 +342,137 @@ describe('manual Hot Cue overlap planning', () => {
     plan(tracks, 128)
     expect(JSON.stringify(tracks)).toBe(before)
     expect(readMixtapeGlobalTempoSnapshot()).toEqual(tempoBefore)
+  })
+
+  it('uncrops Studio source windows to reach outer Hot Cues and regenerates initial Bass Swap curves', () => {
+    const studioTempo = {
+      bpmEnvelope: [
+        { sec: 0, bpm: 120 },
+        { sec: 360, bpm: 120 }
+      ],
+      bpmEnvelopeDurationSec: 360,
+      gridPhaseOffsetSec: 0
+    }
+    const rawTracks = [
+      track('1', 120, {
+        startSec: undefined,
+        durationSec: 180,
+        firstBeatMs: 500,
+        beatGridMap:
+          createSongBeatGridMapV2FromFixedGrid({
+            bpm: 120,
+            firstBeatMs: 500,
+            downbeatBeatOffset: 0,
+            source: 'analysis'
+          }) ?? undefined,
+        hotCues: [
+          { slot: 0, sec: 16.5 },
+          { slot: 1, sec: 150.5 }
+        ]
+      }),
+      track('2', 120, {
+        startSec: undefined,
+        durationSec: 180,
+        firstBeatMs: 500,
+        beatGridMap:
+          createSongBeatGridMapV2FromFixedGrid({
+            bpm: 120,
+            firstBeatMs: 500,
+            downbeatBeatOffset: 0,
+            source: 'analysis'
+          }) ?? undefined,
+        hotCues: [
+          { slot: 0, sec: 20.5 },
+          { slot: 1, sec: 160.5 }
+        ]
+      })
+    ]
+    const placement = planMixtapeStudioPlacement({
+      tracks: rawTracks,
+      tempo: studioTempo,
+      sourceDurationOf: () => 180
+    })
+    const seeded = planStudioInitialTransitions({
+      tracks: placement.tracks,
+      entries: placement.persistedEntries,
+      tempo: studioTempo,
+      appendedIds: placement.appendedIds,
+      protectedIds: new Set(),
+      sourceDurationOf: () => 180
+    }).tracks
+    // Studio auto-cropped Track 1 tail before Hot Cue B (150.5 s) and faded volume to silence at its old tail.
+    expect(seeded[0].studioSourceWindow?.endSec).toBeLessThan(150)
+    expect(seeded[0].volumeEnvelope?.at(-1)?.gain).toBeLessThan(0.01)
+
+    const result = buildMixtapeCueOverlapPlan({
+      tracks: seeded,
+      settings: { startCue: 0, endCue: 1, bpm: 120 },
+      resolveSourceDuration: () => 180,
+      studio: true
+    })
+    expect(result.valid).toBe(true)
+    expect(result.rows[0].outSec).toBe(150.5)
+    expect(result.rows[1].inSec).toBe(20.5)
+    expect(result.rows[1].startSec).toBe(130)
+    expect(result.snapshot.studioTempo).toEqual({ mode: 'fixed', bpm: 120 })
+    const [firstEntry, secondEntry] = result.snapshot.entries
+    expect(firstEntry.studioSourceWindow).toBeNull()
+    expect(secondEntry.studioSourceWindow).toBeNull()
+    // Outgoing volume stays at full gain until the new overlap begins at 130 s, then fades to 0 at 180 s.
+    const nextOutgoingVolume = firstEntry.initialAutomation?.volumeEnvelope?.after ?? []
+    expect(sampleMixEnvelopeAtSec('volume', nextOutgoingVolume, 129)).toBe(1)
+    expect(sampleMixEnvelopeAtSec('volume', nextOutgoingVolume, 180)).toBeLessThan(0.01)
+    const nextIncomingLow = secondEntry.initialAutomation?.lowEnvelope?.after ?? []
+    expect(sampleMixEnvelopeAtSec('low', nextIncomingLow, 10)).toBeLessThan(0.05)
+    expect(sampleMixEnvelopeAtSec('low', nextIncomingLow, 40)).toBe(1)
+  })
+
+  it('preserves user-edited Studio curves while clearing stale auto-generated fade-outs on uncrop', () => {
+    const customLow = [
+      { sec: 0, gain: 0.4 },
+      { sec: 90, gain: 1 }
+    ]
+    const autoVolume = [
+      { sec: 0, gain: 1 },
+      { sec: 80, gain: 1 },
+      { sec: 112, gain: 0.0001 }
+    ]
+    const tracks = [
+      track('1', 120, {
+        studioSourceWindow: { startSec: 0.5, endSec: 112.5 },
+        lowEnvelope: customLow,
+        volumeEnvelope: autoVolume,
+        studioInitialEnvelopeKeys: {
+          lowEnvelope: JSON.stringify([{ sec: 0, gain: 1 }]),
+          volumeEnvelope: JSON.stringify(autoVolume)
+        },
+        hotCues: [
+          { slot: 0, sec: 10 },
+          { slot: 1, sec: 140 }
+        ]
+      }),
+      track('2', 120, {
+        studioSourceWindow: { startSec: 0.5 },
+        hotCues: [
+          { slot: 0, sec: 10 },
+          { slot: 1, sec: 140 }
+        ]
+      })
+    ]
+    const result = buildMixtapeCueOverlapPlan({
+      tracks,
+      settings: { startCue: 0, endCue: 1, bpm: 120 },
+      resolveSourceDuration: () => 180,
+      studio: true
+    })
+    expect(result.valid).toBe(true)
+    const [firstEntry] = result.snapshot.entries
+    expect(firstEntry.studioSourceWindow).toEqual({ startSec: 0.5 })
+    expect(firstEntry.initialAutomation?.lowEnvelope).toBeUndefined()
+    expect(firstEntry.initialAutomation?.volumeEnvelope).toEqual({
+      before: autoVolume,
+      after: [],
+      afterKey: null
+    })
   })
 })

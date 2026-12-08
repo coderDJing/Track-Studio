@@ -181,4 +181,54 @@ describe('manual Mixtape cue overlap workflow', () => {
     await expect(s.dialog()?.confirm(settings)).rejects.toThrow('CHANGED')
     expect(invoke.mock.calls.map((call) => call[0])).toEqual(['mixtape:project:get-bpm-envelope'])
   })
+
+  it('uncrops Studio tracks, updates initial transitions and studioTempo, and restores everything on undo/redo', async () => {
+    const s = setup()
+    const oldVolume = [
+      { sec: 0, gain: 1 },
+      { sec: 60, gain: 0.0001 }
+    ]
+    s.tracks.value = s.tracks.value.map((track, idx) => {
+      const next = {
+        ...track,
+        studioSourceWindow: idx === 0 ? { startSec: 0.5, endSec: 60.5 } : { startSec: 0.5 },
+        volumeEnvelope: oldVolume,
+        studioInitialEnvelopeKeys: { volumeEnvelope: JSON.stringify(oldVolume) }
+      }
+      delete next.gainEnvelope
+      return next
+    })
+    applyMixtapeGlobalTempoSnapshot({
+      playlistId: 'mix',
+      source: 'persisted',
+      snapshot: {
+        ...readMixtapeGlobalTempoSnapshot(),
+        studioTempo: { mode: 'glide' }
+      }
+    })
+    const beforeTracks = JSON.parse(JSON.stringify(s.tracks.value))
+    const beforeTempo = readMixtapeGlobalTempoSnapshot()
+
+    await s.controller.open()
+    await s.dialog()?.confirm(settings)
+
+    expect(s.tracks.value[0].studioSourceWindow).toBeUndefined()
+    expect(s.tracks.value[1].studioSourceWindow).toBeUndefined()
+    expect(s.tracks.value[1].startSec).toBe(75)
+    expect(s.tracks.value[0].volumeEnvelope).not.toEqual(oldVolume)
+    expect(s.tracks.value[0].studioInitialEnvelopeKeys?.volumeEnvelope).toBe(
+      JSON.stringify(s.tracks.value[0].volumeEnvelope)
+    )
+    expect(readMixtapeGlobalTempoSnapshot().studioTempo).toEqual({ mode: 'fixed', bpm: 128 })
+    const afterTracks = JSON.parse(JSON.stringify(s.tracks.value))
+
+    const [undo, redo] = s.pushUndo.mock.calls[0]
+    expect(await undo()).toBe(true)
+    expect(s.tracks.value).toEqual(beforeTracks)
+    expect(readMixtapeGlobalTempoSnapshot()).toEqual(beforeTempo)
+
+    expect(await redo()).toBe(true)
+    expect(s.tracks.value).toEqual(afterTracks)
+    expect(readMixtapeGlobalTempoSnapshot().studioTempo).toEqual({ mode: 'fixed', bpm: 128 })
+  })
 })
