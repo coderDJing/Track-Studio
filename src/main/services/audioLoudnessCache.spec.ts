@@ -5,7 +5,12 @@ import path from 'node:path'
 import { closeLibraryDb, getLibraryDb, initLibraryDb } from '../libraryDb'
 import store from '../store'
 import { registerFilePathComparison } from '../filePathComparison'
-import { isLoudnessCacheFresh, loadLoudnessCache, writeLoudnessCache } from './audioLoudnessCache'
+import {
+  isLoudnessCacheFresh,
+  loadLoudnessCache,
+  lookupFreshLoudnessCacheSync,
+  writeLoudnessCache
+} from './audioLoudnessCache'
 import { studioLoudnessGain } from '../../shared/mixtapeStudioMaster'
 
 const temporaryRoots: string[] = []
@@ -67,6 +72,35 @@ describe('audio loudness cache', () => {
       peakDb: -1
     })
     expect(loadLoudnessCache('C:/music/bad.mp3')).toBeNull()
+  })
+
+  it('looks up fresh cached loudness synchronously and ignores stale files', async () => {
+    const root = await createTemporaryRoot()
+    await fs.mkdir(path.join(root, 'library'))
+    const audioPath = path.join(root, 'sample.wav')
+    await fs.writeFile(audioPath, Buffer.from('1234567890'))
+    const stat = await fs.stat(audioPath)
+    store.databaseDir = root
+    initLibraryDb(root)
+    const db = getLibraryDb()
+    if (!db) throw new Error('no db')
+    registerFilePathComparison(db)
+
+    expect(lookupFreshLoudnessCacheSync(audioPath)).toBeNull()
+
+    writeLoudnessCache({
+      filePath: audioPath,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      integratedLufs: -12.5,
+      peakDb: -0.8
+    })
+    const hit = lookupFreshLoudnessCacheSync(audioPath)
+    expect(hit?.integratedLufs).toBeCloseTo(-12.5)
+    expect(hit?.peakDb).toBeCloseTo(-0.8)
+
+    await fs.writeFile(audioPath, Buffer.from('123456789012345'))
+    expect(lookupFreshLoudnessCacheSync(audioPath)).toBeNull()
   })
 
   it('keeps mixtape studio -10 LUFS gain policy unchanged', () => {

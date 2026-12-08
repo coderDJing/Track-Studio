@@ -412,6 +412,8 @@ fn external_same_file_state_does_not_rewind_playing_deck() {
       master_tempo_enabled: true,
       pitch_semitones: None,
       audition_original_key: None,
+      cached_integrated_lufs: None,
+      cached_peak_db: None,
     },
   );
 

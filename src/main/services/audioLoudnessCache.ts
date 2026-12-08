@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { mainFilePathKey } from '../filePathComparison'
 import { getLibraryDb } from '../libraryDb'
@@ -100,6 +101,16 @@ export async function lookupFreshLoudnessCache(filePath: string) {
     return null
   }
   return { ...cached, filePath, size: identity.size, mtimeMs: identity.mtimeMs }
+}
+
+export function lookupFreshLoudnessCacheSync(filePath: string): AudioLoudnessCacheEntry | null {
+  const cached = loadLoudnessCache(filePath)
+  if (!cached) return null
+  const file = statSync(filePath)
+  if (!file.isFile() || !isLoudnessCacheFresh(cached, file.size, file.mtimeMs)) {
+    return null
+  }
+  return { ...cached, filePath, size: file.size, mtimeMs: file.mtimeMs }
 }
 
 type NativeLoudness = {

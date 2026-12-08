@@ -49,7 +49,7 @@ export const resolveHorizontalBrowseDeckWaveformGain = (snapshot: {
   autoGainValue: number
 }) => {
   if (!snapshot.autoGainEnabled) return 1
-  if (snapshot.autoGainStatus !== 'active' && snapshot.autoGainStatus !== 'master') return 1
+  if (snapshot.autoGainStatus !== 'active') return 1
   const value = Number(snapshot.autoGainValue)
   return Number.isFinite(value) ? Math.max(0, Math.min(16, value)) : 1
 }

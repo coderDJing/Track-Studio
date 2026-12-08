@@ -149,6 +149,8 @@ export interface HorizontalBrowseTransportDeckInput {
   masterTempoEnabled: boolean
   pitchSemitones?: number
   auditionOriginalKey?: boolean
+  cachedIntegratedLufs?: number
+  cachedPeakDb?: number
 }
 export interface HorizontalBrowseTransportBeatGridInput {
   filePath?: string

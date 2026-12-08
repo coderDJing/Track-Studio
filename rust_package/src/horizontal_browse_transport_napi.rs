@@ -13,6 +13,10 @@ pub fn horizontal_browse_transport_set_deck_state(
 ) -> napi::Result<HorizontalBrowseTransportSnapshot> {
   let deck_id = parse_deck_id(&deck)?;
   let deck_playing = payload.playing;
+  let cached_loudness = payload
+    .cached_integrated_lufs
+    .zip(payload.cached_peak_db)
+    .filter(|(lufs, peak)| lufs.is_finite() && peak.is_finite());
   let mut engine_guard = engine().lock();
   engine_guard.observe_external_now_ms(now_ms.unwrap_or(payload.last_observed_at_ms));
   let apply_now_ms = engine_guard.last_now_ms;
@@ -20,6 +24,11 @@ pub fn horizontal_browse_transport_set_deck_state(
   engine_guard.apply_external_deck_state(deck_id, apply_now_ms, payload);
   if file_changed {
     engine_guard.reset_deck_auto_gain_for_file_change(deck_id);
+  }
+  if let Some((integrated_lufs, peak_db)) = cached_loudness {
+    if file_changed || engine_guard.deck(deck_id).loudness_analysis.is_none() {
+      engine_guard.seed_deck_loudness(deck_id, integrated_lufs, peak_db, file_changed);
+    }
   }
   engine_guard.mark_state_changed();
   let decode_request = engine_guard.prepare_decode_request(deck_id);
@@ -48,6 +57,16 @@ pub fn horizontal_browse_transport_set_state(
 ) -> HorizontalBrowseTransportSnapshot {
   let top_playing = payload.top.playing;
   let bottom_playing = payload.bottom.playing;
+  let top_cached_loudness = payload
+    .top
+    .cached_integrated_lufs
+    .zip(payload.top.cached_peak_db)
+    .filter(|(lufs, peak)| lufs.is_finite() && peak.is_finite());
+  let bottom_cached_loudness = payload
+    .bottom
+    .cached_integrated_lufs
+    .zip(payload.bottom.cached_peak_db)
+    .filter(|(lufs, peak)| lufs.is_finite() && peak.is_finite());
   let allow_phase_alignment = payload.allow_phase_alignment.unwrap_or(true);
   let now_ms = payload.now_ms.unwrap_or(
     payload
@@ -68,6 +87,21 @@ pub fn horizontal_browse_transport_set_state(
   }
   if bottom_file_changed {
     engine_guard.reset_deck_auto_gain_for_file_change(DeckId::Bottom);
+  }
+  if let Some((integrated_lufs, peak_db)) = top_cached_loudness {
+    if top_file_changed || engine_guard.deck(DeckId::Top).loudness_analysis.is_none() {
+      engine_guard.seed_deck_loudness(DeckId::Top, integrated_lufs, peak_db, top_file_changed);
+    }
+  }
+  if let Some((integrated_lufs, peak_db)) = bottom_cached_loudness {
+    if bottom_file_changed || engine_guard.deck(DeckId::Bottom).loudness_analysis.is_none() {
+      engine_guard.seed_deck_loudness(
+        DeckId::Bottom,
+        integrated_lufs,
+        peak_db,
+        bottom_file_changed,
+      );
+    }
   }
   engine_guard.mark_state_changed();
   let top_decode_request = engine_guard.prepare_decode_request(DeckId::Top);

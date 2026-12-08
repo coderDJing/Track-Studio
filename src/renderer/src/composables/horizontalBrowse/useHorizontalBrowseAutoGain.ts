@@ -28,18 +28,26 @@ const resolveDeckSnapshot = (
 ): HorizontalBrowseTransportDeckSnapshot =>
   deck === 'top' ? autoGainTransport.state.top : autoGainTransport.state.bottom
 
+const formatAutoGainDb = (linear: number) => {
+  if (!Number.isFinite(linear) || linear <= 0) return '0.0'
+  const db = 20 * Math.log10(linear)
+  const rounded = Math.abs(db) < 0.05 ? 0 : db
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(1)}`
+}
+
 const resolveAutoGainTitle = (snapshot: HorizontalBrowseTransportDeckSnapshot) => {
   if (!snapshot.autoGainEnabled || snapshot.autoGainStatus === 'off') {
     return t('horizontalBrowse.autoGainOff')
   }
-  if (snapshot.autoGainStatus === 'master') return t('horizontalBrowse.autoGainMaster')
   if (snapshot.autoGainStatus === 'pending') {
     return snapshot.loaded
       ? t('horizontalBrowse.autoGainPendingLoaded')
       : t('horizontalBrowse.autoGainPendingUnloaded')
   }
   if (snapshot.autoGainStatus === 'unavailable') return t('horizontalBrowse.autoGainUnavailable')
-  return t('horizontalBrowse.autoGainAligned')
+  return t('horizontalBrowse.autoGainAligned', {
+    gainDb: formatAutoGainDb(snapshot.autoGainValue)
+  })
 }
 
 export const useHorizontalBrowseAutoGain = (deck: HorizontalBrowseDeckKey) => {

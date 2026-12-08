@@ -49,89 +49,100 @@ fn loudness_analysis_reuses_shared_r128_measurement() {
 }
 
 #[test]
-fn auto_gain_still_follows_master_after_r128_values() {
+fn auto_gain_matches_fixed_target_lufs_independently_on_both_decks() {
   let mut engine = HorizontalBrowseTransportEngine::default();
-  install_auto_gain_test_deck(&mut engine, DeckId::Top, "master.wav", -14.0, -3.0);
-  // peak -12 leaves enough headroom for a full +6 dB align to Master.
-  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "follower.wav", -20.0, -12.0);
-  engine.set_leader(Some(DeckId::Top));
+  install_auto_gain_test_deck(&mut engine, DeckId::Top, "loud.wav", -7.0, -0.2);
+  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "quiet.wav", -16.0, -3.0);
+
   engine.refresh_auto_gain();
+
   let top = engine.deck(DeckId::Top);
   let bottom = engine.deck(DeckId::Bottom);
-  assert_eq!(top.auto_gain.status, "master");
-  assert!((top.auto_gain.target_linear - 1.0).abs() < 0.00001);
+  assert_eq!(top.auto_gain.status, "active");
+  assert!((linear_to_db(top.auto_gain.target_linear) - (-3.0)).abs() < 0.0001);
   assert_eq!(bottom.auto_gain.status, "active");
   assert!((linear_to_db(bottom.auto_gain.target_linear) - 6.0).abs() < 0.0001);
 }
 
 #[test]
-fn auto_gain_aligns_follower_and_honors_peak_limit() {
+fn auto_gain_clamps_adjustment_to_plus_minus_12_db() {
   let mut engine = HorizontalBrowseTransportEngine::default();
-  install_auto_gain_test_deck(&mut engine, DeckId::Top, "master.wav", -12.0, -3.0);
-  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "follower.wav", -40.0, -5.0);
+  install_auto_gain_test_deck(&mut engine, DeckId::Top, "very-quiet.wav", -30.0, -10.0);
+  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "very-loud.wav", 5.0, 0.0);
 
-  engine.set_leader(Some(DeckId::Top));
   engine.refresh_auto_gain();
 
-  let bottom = engine.deck(DeckId::Bottom);
-  assert_eq!(bottom.auto_gain.status, "active");
-  assert!((linear_to_db(bottom.auto_gain.target_linear) - 4.0).abs() < 0.0001);
+  assert!((linear_to_db(engine.deck(DeckId::Top).auto_gain.target_linear) - 12.0).abs() < 0.0001);
+  assert!(
+    (linear_to_db(engine.deck(DeckId::Bottom).auto_gain.target_linear) - (-12.0)).abs() < 0.0001
+  );
 }
 
 #[test]
-fn auto_gain_master_switch_preserves_existing_master_level() {
+fn auto_gain_does_not_cut_quiet_track_with_high_peak() {
   let mut engine = HorizontalBrowseTransportEngine::default();
-  install_auto_gain_test_deck(&mut engine, DeckId::Top, "top.wav", -20.0, -8.0);
-  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "bottom.wav", -30.0, -12.0);
+  install_auto_gain_test_deck(&mut engine, DeckId::Top, "dynamic.wav", -11.0, 0.0);
 
-  engine.set_leader(Some(DeckId::Top));
-  engine.refresh_auto_gain();
-  let follower_gain = engine.deck(DeckId::Bottom).auto_gain.target_linear;
-  assert!((linear_to_db(follower_gain) - 10.0).abs() < 0.0001);
-
-  engine.set_leader(Some(DeckId::Bottom));
   engine.refresh_auto_gain();
 
-  let new_master = engine.deck(DeckId::Bottom);
-  assert_eq!(new_master.auto_gain.status, "master");
-  assert!((new_master.auto_gain.target_linear - follower_gain).abs() < 0.00001);
+  let top = engine.deck(DeckId::Top);
+  assert_eq!(top.auto_gain.status, "active");
+  assert!((linear_to_db(top.auto_gain.target_linear) - 1.0).abs() < 0.0001);
 }
 
 #[test]
-fn auto_gain_master_switch_preserves_current_effective_level() {
+fn auto_gain_is_unaffected_by_leader_switches() {
   let mut engine = HorizontalBrowseTransportEngine::default();
-  install_auto_gain_test_deck(&mut engine, DeckId::Top, "top.wav", -18.0, -8.0);
-  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "bottom.wav", -30.0, -12.0);
-  {
-    let bottom = engine.deck_mut(DeckId::Bottom);
-    bottom.playing = true;
-    bottom.auto_gain.current_linear = 2.0;
-    bottom.auto_gain.target_linear = 3.0;
+  install_auto_gain_test_deck(&mut engine, DeckId::Top, "top.wav", -8.0, 0.0);
+  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "bottom.wav", -14.0, -0.5);
+
+  engine.set_leader(Some(DeckId::Top));
+  engine.refresh_auto_gain();
+  let top_gain_initial = engine.deck(DeckId::Top).auto_gain.target_linear;
+  let bottom_gain_initial = engine.deck(DeckId::Bottom).auto_gain.target_linear;
+  assert!((linear_to_db(top_gain_initial) - (-2.0)).abs() < 0.0001);
+  assert!((linear_to_db(bottom_gain_initial) - 4.0).abs() < 0.0001);
+
+  for next_leader in [Some(DeckId::Bottom), Some(DeckId::Top), None] {
+    engine.set_leader(next_leader);
+    engine.refresh_auto_gain();
+    assert_eq!(engine.deck(DeckId::Top).auto_gain.status, "active");
+    assert_eq!(engine.deck(DeckId::Bottom).auto_gain.status, "active");
+    assert!(
+      (engine.deck(DeckId::Top).auto_gain.target_linear - top_gain_initial).abs() < 0.00001
+    );
+    assert!(
+      (engine.deck(DeckId::Bottom).auto_gain.target_linear - bottom_gain_initial).abs() < 0.00001
+    );
   }
-
-  engine.set_leader(Some(DeckId::Bottom));
-  engine.refresh_auto_gain();
-
-  let new_master = engine.deck(DeckId::Bottom);
-  assert_eq!(new_master.auto_gain.status, "master");
-  assert!((new_master.auto_gain.target_linear - 2.0).abs() < 0.00001);
 }
 
 #[test]
-fn disabled_master_references_original_loudness() {
+fn seed_deck_loudness_snaps_playing_deck_immediately_on_file_change() {
   let mut engine = HorizontalBrowseTransportEngine::default();
-  install_auto_gain_test_deck(&mut engine, DeckId::Top, "top.wav", -20.0, -8.0);
-  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "bottom.wav", -30.0, -12.0);
-  {
-    let top = engine.deck_mut(DeckId::Top);
-    top.auto_gain.enabled = false;
-    top.auto_gain.target_linear = 4.0;
-  }
-
-  engine.set_leader(Some(DeckId::Top));
+  install_auto_gain_test_deck(&mut engine, DeckId::Top, "cached.wav", -10.0, -1.0);
+  engine.deck_mut(DeckId::Top).playing = true;
+  engine.reset_deck_auto_gain_for_file_change(DeckId::Top);
+  engine.seed_deck_loudness(DeckId::Top, -14.0, -0.5, true);
   engine.refresh_auto_gain();
 
-  let follower = engine.deck(DeckId::Bottom);
-  assert_eq!(follower.auto_gain.status, "active");
-  assert!((linear_to_db(follower.auto_gain.target_linear) - 10.0).abs() < 0.0001);
+  let top = engine.deck(DeckId::Top);
+  assert_eq!(top.auto_gain.status, "active");
+  assert!((linear_to_db(top.auto_gain.target_linear) - 4.0).abs() < 0.0001);
+  assert!((top.auto_gain.current_linear - top.auto_gain.target_linear).abs() < 0.00001);
+}
+
+#[test]
+fn toggling_auto_gain_only_affects_target_deck() {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  install_auto_gain_test_deck(&mut engine, DeckId::Top, "top.wav", -8.0, 0.0);
+  install_auto_gain_test_deck(&mut engine, DeckId::Bottom, "bottom.wav", -14.0, -1.0);
+  engine.refresh_auto_gain();
+
+  engine.set_auto_gain_enabled(DeckId::Top, false);
+
+  assert_eq!(engine.deck(DeckId::Top).auto_gain.status, "off");
+  assert!((engine.deck(DeckId::Top).auto_gain.target_linear - 1.0).abs() < 0.00001);
+  assert_eq!(engine.deck(DeckId::Bottom).auto_gain.status, "active");
+  assert!((linear_to_db(engine.deck(DeckId::Bottom).auto_gain.target_linear) - 4.0).abs() < 0.0001);
 }

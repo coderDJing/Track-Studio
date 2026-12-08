@@ -67,7 +67,7 @@ When the same recording has different tags or cover art, see [how to find duplic
 - **Track information and locating**: Locate a loaded track in its playlist, copy track information, and hover over the figures below the cover for short explanations.
 - **Tempo nudge**: Temporarily push a deck faster or slower with hold controls, then return cleanly to the base tempo.
 - **Temporary tempo**: Temporarily change a deck's tempo during dual-deck auditioning without writing back to the source file.
-- **Auto Gain**: Measure loudness with EBU R128 and match the non-master deck to the current Master without changing the Master’s audible level. Measurements are cached by file size/mtime so repeat loads can skip re-analysis; no loudness tags are written to audio files.
+- **Auto Gain**: Measure each deck's loudness with EBU R128 and match it independently to -10 LUFS (±12 dB), so Master handovers never shift gain or waveform height. Measurements are cached by file size/mtime so repeat loads can skip re-analysis; no loudness tags are written to audio files.
 - **Cue monitoring**: Monitor cue output per deck while preparing comparisons.
 - **Recording**: Record the dual-deck output to high-quality WAV and save it directly into the Recording Library.
 - **Monitor-only metronome**: Use the beat-grid metronome while listening without printing the metronome into recorded audio.

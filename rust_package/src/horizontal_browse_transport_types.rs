@@ -65,6 +65,8 @@ pub struct HorizontalBrowseTransportDeckInput {
   pub master_tempo_enabled: bool,
   pub pitch_semitones: Option<i32>,
   pub audition_original_key: Option<bool>,
+  pub cached_integrated_lufs: Option<f64>,
+  pub cached_peak_db: Option<f64>,
 }
 
 #[napi(object)]

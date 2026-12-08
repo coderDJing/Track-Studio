@@ -8,15 +8,13 @@ use crate::file_path_comparison::file_path_key;
 
 pub(super) const AUTO_GAIN_STATUS_OFF: &str = "off";
 pub(super) const AUTO_GAIN_STATUS_ACTIVE: &str = "active";
-pub(super) const AUTO_GAIN_STATUS_MASTER: &str = "master";
 pub(super) const AUTO_GAIN_STATUS_PENDING: &str = "pending";
 pub(super) const AUTO_GAIN_STATUS_UNAVAILABLE: &str = "unavailable";
 
-const AUTO_GAIN_MAX_BOOST_DB: f64 = 16.0;
-const AUTO_GAIN_MIN_GAIN_DB: f64 = -60.0;
-const AUTO_GAIN_PEAK_LIMIT_DBFS: f64 = -1.0;
+const AUTO_GAIN_TARGET_LUFS: f64 = -10.0;
+const AUTO_GAIN_MAX_BOOST_DB: f64 = 12.0;
+const AUTO_GAIN_MIN_GAIN_DB: f64 = -12.0;
 const AUTO_GAIN_LOUDNESS_FLOOR_DB: f64 = -70.0;
-const AUTO_GAIN_EPSILON: f64 = 1e-9;
 const AUTO_GAIN_SMOOTHING_SEC: f64 = 0.12;
 
 #[derive(Clone, Copy)]
@@ -123,10 +121,6 @@ fn db_to_linear(db: f64) -> f32 {
   10.0_f64.powf(db / 20.0) as f32
 }
 
-fn linear_to_db(value: f32) -> f64 {
-  20.0 * (value as f64).max(AUTO_GAIN_EPSILON).log10()
-}
-
 fn normalize_auto_gain_linear(value: f32) -> f32 {
   if !value.is_finite() {
     return 1.0;
@@ -135,13 +129,9 @@ fn normalize_auto_gain_linear(value: f32) -> f32 {
   value.clamp(0.0, max_linear)
 }
 
-fn resolve_aligned_gain(reference_integrated_db: f64, target: LoudnessAnalysis) -> f32 {
-  let desired_db = reference_integrated_db - target.integrated_db;
-  let peak_cap_db = AUTO_GAIN_PEAK_LIMIT_DBFS - target.peak_db;
-  let gain_db = desired_db
-    .min(AUTO_GAIN_MAX_BOOST_DB)
-    .min(peak_cap_db)
-    .max(AUTO_GAIN_MIN_GAIN_DB);
+fn resolve_target_gain(target: LoudnessAnalysis) -> f32 {
+  let gain_db = (AUTO_GAIN_TARGET_LUFS - target.integrated_db)
+    .clamp(AUTO_GAIN_MIN_GAIN_DB, AUTO_GAIN_MAX_BOOST_DB);
   db_to_linear(gain_db)
 }
 
@@ -175,6 +165,32 @@ impl HorizontalBrowseTransportEngine {
     self.refresh_output_gains();
   }
 
+  pub(super) fn seed_deck_loudness(
+    &mut self,
+    deck: DeckId,
+    integrated_db: f64,
+    peak_db: f64,
+    snap_current: bool,
+  ) {
+    if !integrated_db.is_finite() || !peak_db.is_finite() {
+      return;
+    }
+    let analysis = LoudnessAnalysis {
+      integrated_db: integrated_db.max(AUTO_GAIN_LOUDNESS_FLOOR_DB),
+      peak_db,
+    };
+    let target = self.deck_mut(deck);
+    target.loudness_analysis = Some(analysis);
+    target.loudness_failed = false;
+    if snap_current && target.auto_gain.enabled {
+      let safe_gain = normalize_auto_gain_linear(resolve_target_gain(analysis));
+      target.auto_gain.target_linear = safe_gain;
+      target.auto_gain.current_linear = safe_gain;
+      target.auto_gain.status = AUTO_GAIN_STATUS_ACTIVE;
+      self.refresh_output_gains();
+    }
+  }
+
   pub(super) fn set_deck_loudness_result(
     &mut self,
     deck: DeckId,
@@ -190,9 +206,18 @@ impl HorizontalBrowseTransportEngine {
     if !crate::file_path_comparison::same_file_path(current, file_path) {
       return;
     }
+    let normalized = analysis.and_then(|item| {
+      if !item.integrated_db.is_finite() || !item.peak_db.is_finite() {
+        return None;
+      }
+      Some(LoudnessAnalysis {
+        integrated_db: item.integrated_db.max(AUTO_GAIN_LOUDNESS_FLOOR_DB),
+        peak_db: item.peak_db,
+      })
+    });
     let target = self.deck_mut(deck);
-    target.loudness_analysis = analysis;
-    target.loudness_failed = analysis.is_none();
+    target.loudness_analysis = normalized;
+    target.loudness_failed = normalized.is_none();
     self.mark_state_changed();
     self.refresh_auto_gain();
   }
@@ -205,20 +230,6 @@ impl HorizontalBrowseTransportEngine {
     target.auto_gain.enabled = enabled;
     self.mark_state_changed();
     self.refresh_auto_gain();
-  }
-
-  fn resolve_reference_loudness_db(&self, deck: DeckId) -> Option<f64> {
-    let target = self.deck(deck);
-    if target.loudness_failed {
-      return None;
-    }
-    let analysis = target.loudness_analysis?;
-    let reference_gain = if target.auto_gain.enabled {
-      target.auto_gain.current_linear
-    } else {
-      1.0
-    };
-    Some(analysis.integrated_db + linear_to_db(reference_gain))
   }
 
   fn set_auto_gain_target(
@@ -240,8 +251,6 @@ impl HorizontalBrowseTransportEngine {
   }
 
   pub(super) fn refresh_auto_gain(&mut self) {
-    let leader = self.leader;
-    let reference_db = leader.and_then(|deck| self.resolve_reference_loudness_db(deck));
     let mut changed = false;
     for deck in [DeckId::Top, DeckId::Bottom] {
       let deck_state = self.deck(deck);
@@ -257,16 +266,7 @@ impl HorizontalBrowseTransportEngine {
         changed |= self.set_auto_gain_target(deck, 1.0, AUTO_GAIN_STATUS_PENDING);
         continue;
       };
-      if leader == Some(deck) {
-        let preserved_gain = self.deck(deck).auto_gain.current_linear;
-        changed |= self.set_auto_gain_target(deck, preserved_gain, AUTO_GAIN_STATUS_MASTER);
-        continue;
-      }
-      let Some(reference_integrated_db) = reference_db else {
-        changed |= self.set_auto_gain_target(deck, 1.0, AUTO_GAIN_STATUS_PENDING);
-        continue;
-      };
-      let gain = resolve_aligned_gain(reference_integrated_db, analysis);
+      let gain = resolve_target_gain(analysis);
       changed |= self.set_auto_gain_target(deck, gain, AUTO_GAIN_STATUS_ACTIVE);
     }
     if changed {

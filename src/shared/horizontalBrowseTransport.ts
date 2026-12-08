@@ -35,6 +35,8 @@ export type HorizontalBrowseTransportDeckInput = {
   masterTempoEnabled: boolean
   pitchSemitones?: number
   auditionOriginalKey?: boolean
+  cachedIntegratedLufs?: number
+  cachedPeakDb?: number
 }
 
 export type HorizontalBrowseTransportBeatGridInput = {
@@ -87,7 +89,7 @@ export type HorizontalBrowseTransportDeckSnapshot = {
   bands: HorizontalBrowseTransportBandState
   cueMonitorEnabled: boolean
   autoGainEnabled: boolean
-  autoGainStatus: 'off' | 'active' | 'master' | 'pending' | 'unavailable'
+  autoGainStatus: 'off' | 'active' | 'pending' | 'unavailable'
   autoGainValue: number
 }
 
