@@ -50,7 +50,13 @@ export const useHorizontalBrowseSongsRemoved = (params: UseHorizontalBrowseSongs
       }
     }
   }
-  onMounted(() => emitter.on('external-playlist/refresh', onExternalQueueChange))
-  onUnmounted(() => emitter.off('external-playlist/refresh', onExternalQueueChange))
+  onMounted(() => {
+    emitter.on('external-playlist/refresh', onExternalQueueChange)
+    emitter.on('playback:release-tracks', handleSongsRemoved)
+  })
+  onUnmounted(() => {
+    emitter.off('external-playlist/refresh', onExternalQueueChange)
+    emitter.off('playback:release-tracks', handleSongsRemoved)
+  })
   return { handleSongsRemoved }
 }

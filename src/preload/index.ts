@@ -220,6 +220,7 @@ const exactListenChannels = new Set([
   'collection-health:snapshot-updated',
   'setLibrarySync/status',
   'setLibrarySync/itemsChanged',
+  'playback:release-tracks',
   'curatedLibrarySync/notice',
   'curatedLibrarySync/status',
   'curatedLibrarySync/needsJoin',

@@ -12,7 +12,10 @@ import {
   loadSetSongCacheCandidates,
   setSongCacheLookupKey
 } from '../services/setListCachedSongScan'
-import { isPathBusyForRemoteMutation } from '../curatedLibrarySync/busyPaths'
+import {
+  isPathBusyForRemoteMutation,
+  releaseBusyPathsForRemoteMutation
+} from '../curatedLibrarySync/busyPaths'
 import { notifyTree } from '../curatedLibrarySync/applyUiNotify'
 import {
   beginLibraryTreeWatcherBulkOperation,
@@ -87,7 +90,8 @@ export async function applySetSnapshot(
   userKey: string,
   signal: AbortSignal,
   progress: (done: number, total: number) => void,
-  assertSyncContext: () => void = () => {}
+  assertSyncContext: () => void = () => {},
+  options: { releaseBusyTracks?: boolean } = {}
 ): Promise<void> {
   const databaseDir = store.databaseDir
   const db = getLibraryDb()
@@ -99,7 +103,16 @@ export async function applySetSnapshot(
       throw new Error('SET_SYNC_CONTEXT_CHANGED')
   }
   try {
-    await applyPreparedSnapshot(local, target, userKey, signal, progress, created, assertContext)
+    await applyPreparedSnapshot(
+      local,
+      target,
+      userKey,
+      signal,
+      progress,
+      created,
+      assertContext,
+      options.releaseBusyTracks === true
+    )
   } catch (error) {
     if (db && getLibraryDb() === db && store.databaseDir === databaseDir) {
       for (const [filePath, signature] of created) {
@@ -129,7 +142,8 @@ async function applyPreparedSnapshot(
   signal: AbortSignal,
   progress: (done: number, total: number) => void,
   created: Map<string, string>,
-  assertContext: () => void
+  assertContext: () => void,
+  releaseBusyTracks: boolean
 ): Promise<void> {
   assertContext()
   const db = getLibraryDb()
@@ -214,7 +228,12 @@ async function applyPreparedSnapshot(
           (await hashFileSha256(filePath, signal)) !== item.audio.sha256))
     )
       throw new Error('SET_SYNC_HASH_MISMATCH')
-    if (isPathBusyForRemoteMutation(filePath)) throw new Error('SET_SYNC_BUSY_TRACK')
+    if (isPathBusyForRemoteMutation(filePath)) {
+      if (releaseBusyTracks) {
+        await releaseBusyPathsForRemoteMutation([filePath])
+      }
+      if (isPathBusyForRemoteMutation(filePath)) throw new Error('SET_SYNC_BUSY_TRACK')
+    }
     const payload = await readFile(await getAsset(item.analysis), { signal })
     if (
       payload.byteLength !== item.analysis.size ||
@@ -257,6 +276,20 @@ async function applyPreparedSnapshot(
   }
   if (!changed.length) progress(0, 0)
   assertContext()
+  if (releaseBusyTracks) {
+    const removedPaths = removed
+      .map((item) => local.records.get(item.id)?.filePath || '')
+      .filter(Boolean)
+      .map((recordPath) =>
+        path.isAbsolute(recordPath)
+          ? recordPath
+          : path.join(store.databaseDir, 'library', recordPath)
+      )
+    await releaseBusyPathsForRemoteMutation([
+      ...prepared.map((entry) => entry.filePath),
+      ...removedPaths
+    ])
+  }
   if (!(await waitForLibraryTreeWatcherIdle(undefined, signal)))
     throw new Error('SET_SYNC_BUSY_LIBRARY')
   assertContext()
@@ -271,11 +304,9 @@ async function applyPreparedSnapshot(
     )
       throw new Error('SET_SYNC_LOCAL_CHANGED')
     for (const entry of prepared) {
-      if (
-        setDiskSignature(entry.filePath) !== entry.signature ||
-        isPathBusyForRemoteMutation(entry.filePath)
-      )
+      if (setDiskSignature(entry.filePath) !== entry.signature)
         throw new Error('SET_SYNC_LOCAL_CHANGED')
+      if (isPathBusyForRemoteMutation(entry.filePath)) throw new Error('SET_SYNC_BUSY_TRACK')
     }
     const oldNodes = new Map(local.snapshot.nodes.map((n) => [n.id, n]))
     const existing = new Set(

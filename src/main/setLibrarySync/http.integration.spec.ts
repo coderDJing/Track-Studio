@@ -30,7 +30,10 @@ vi.mock('@electron-toolkit/utils', () => ({ is: { dev: false } }))
 vi.mock('../window/mainWindow', () => ({ default: { instance: null } }))
 vi.mock('../services/globalSongSearch', () => ({ markGlobalSongSearchDirty: vi.fn() }))
 vi.mock('../services/libraryMerge/runtime', () => ({ assertLibraryMergeMutationAllowed: () => {} }))
-vi.mock('../curatedLibrarySync/busyPaths', () => ({ isPathBusyForRemoteMutation: () => false }))
+vi.mock('../curatedLibrarySync/busyPaths', () => ({
+  isPathBusyForRemoteMutation: () => false,
+  releaseBusyPathsForRemoteMutation: vi.fn(async () => {})
+}))
 vi.mock('../curatedLibrarySync/applyUiNotify', () => ({ notifyTree: vi.fn() }))
 vi.mock('../libraryTreeWatcher', () => ({
   beginLibraryTreeWatcherBulkOperation: () => () => {},

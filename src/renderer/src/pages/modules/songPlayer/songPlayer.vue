@@ -342,6 +342,7 @@ onMounted(() => {
   emitter.on('waveform-preview:state', handleWaveformPreviewState)
   emitter.on('waveform-preview:pause-main', handleWaveformPreviewPauseMain)
   emitter.on('waveform-preview:resume-main', handleWaveformPreviewResumeMain)
+  emitter.on('playback:release-tracks', handleReleasePlayingTracks)
 
   const initialVolume = readWindowVolume(MAIN_WINDOW_VOLUME_STORAGE_KEY)
   audioPlayer.value?.setVolume(initialVolume)
@@ -369,6 +370,12 @@ const playerActions = usePlayerControlsLogic({
   setLoadPlayIntent,
   ignoreNextEmptyError
 })
+
+const handleReleasePlayingTracks = (payload?: { paths?: string[] }) => {
+  const paths = Array.isArray(payload?.paths) ? payload.paths : []
+  if (!paths.length) return
+  playerActions.releasePlayingTrackIfMatches(paths)
+}
 
 const handleWaveformPreviewPauseMain = (payload?: { onPaused?: (wasPlaying: boolean) => void }) => {
   const pending = pendingBrowserStart(runtime.playingData.playingSong)
@@ -648,6 +655,7 @@ onUnmounted(() => {
   emitter.off('waveform-preview:state', handleWaveformPreviewState)
   emitter.off('waveform-preview:pause-main', handleWaveformPreviewPauseMain)
   emitter.off('waveform-preview:resume-main', handleWaveformPreviewResumeMain)
+  emitter.off('playback:release-tracks', handleReleasePlayingTracks)
   emitter.off(MAIN_WINDOW_VOLUME_SET_EVENT, handleMainWindowVolumeSet)
   window.electron.ipcRenderer.removeListener('player/global-shortcut', handleGlobalPlayerShortcut)
 })

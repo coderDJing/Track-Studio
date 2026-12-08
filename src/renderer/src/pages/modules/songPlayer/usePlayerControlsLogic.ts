@@ -273,6 +273,13 @@ export function usePlayerControlsLogic({
     runtime.playingData.playingSongListUUID = ''
     runtime.playingData.playingSongListData = []
   }
+  const releasePlayingTrackIfMatches = (paths: readonly string[]) => {
+    const currentPath = runtime.playingData.playingSong?.filePath
+    if (!currentPath || !paths.length) return
+    const currentKey = normalizePath(currentPath)
+    if (!paths.some((item) => normalizePath(item) === currentKey)) return
+    clearPlayerStateForDelete()
+  }
   // 取消长按抑制方案，改由 playerReady 门槛保障
   usePioneerUsbPlaybackDeletion({
     runtime,
@@ -1060,6 +1067,7 @@ export function usePlayerControlsLogic({
     previousSong,
     autoAdvance,
     cancelPendingNavigation,
+    releasePlayingTrackIfMatches,
     delSong,
     delAllAbove,
     moveToListLibrary,

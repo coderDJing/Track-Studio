@@ -245,7 +245,8 @@ export function enqueueSetLibrarySync(
           signal,
           (done, total) =>
             update({ done, total, phase: done === total ? 'applying' : 'downloading' }),
-          assertContext
+          assertContext,
+          { releaseBusyTracks: !automatic }
         )
         update({
           result: upload || localChange ? 'success' : 'unchanged',

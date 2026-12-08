@@ -25,6 +25,19 @@ export function useSetLibrarySyncEvents(activeDialog: Ref<string>): void {
       })
     }
   }
+  const releaseTracks = (_event: unknown, payload: unknown) => {
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      'paths' in payload &&
+      Array.isArray(payload.paths)
+    ) {
+      const paths = payload.paths.filter((v): v is string => typeof v === 'string')
+      if (paths.length) {
+        emitter.emit('playback:release-tracks', { paths })
+      }
+    }
+  }
   const status = (_event: unknown, payload: SetSyncStatus) => {
     receivedStatus = true
     pendingToken.value = payload.running ? null : payload.conflictToken
@@ -53,6 +66,7 @@ export function useSetLibrarySyncEvents(activeDialog: Ref<string>): void {
     mounted = true
     window.electron.ipcRenderer.on('setLibrarySync/status', status)
     window.electron.ipcRenderer.on('setLibrarySync/itemsChanged', changed)
+    window.electron.ipcRenderer.on('playback:release-tracks', releaseTracks)
     void window.electron.ipcRenderer.invoke('setLibrarySync/getState').then(
       (state: { enabled: boolean; status: SetSyncStatus }) => {
         if (mounted && !receivedStatus && state.enabled) status(null, state.status)
@@ -64,5 +78,6 @@ export function useSetLibrarySyncEvents(activeDialog: Ref<string>): void {
     mounted = false
     window.electron.ipcRenderer.removeListener('setLibrarySync/status', status)
     window.electron.ipcRenderer.removeListener('setLibrarySync/itemsChanged', changed)
+    window.electron.ipcRenderer.removeListener('playback:release-tracks', releaseTracks)
   })
 }

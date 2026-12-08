@@ -166,6 +166,38 @@ export const isAbsPathInPlaybackForeground = (absPath: string): boolean => {
   return false
 }
 
+export const clearPlaybackForegroundForPaths = (absPaths: readonly string[]): void => {
+  const keys = new Set<string>()
+  for (const rawPath of absPaths) {
+    const trimmed = normalizeText(rawPath)
+    if (!trimmed) continue
+    keys.add(
+      process.platform === 'win32' ? path.resolve(trimmed).toLowerCase() : path.resolve(trimmed)
+    )
+  }
+  if (!keys.size) return
+  for (const [entryKey, entry] of foregroundEntries.entries()) {
+    const candidate = normalizeText(entry.filePath)
+    if (!candidate) continue
+    const candidateKey =
+      process.platform === 'win32' ? path.resolve(candidate).toLowerCase() : path.resolve(candidate)
+    if (keys.has(candidateKey)) {
+      foregroundEntries.delete(entryKey)
+    }
+  }
+  for (const activeKey of activePlaybackEntries.keys()) {
+    const firstColon = activeKey.indexOf(':')
+    const secondColon = firstColon >= 0 ? activeKey.indexOf(':', firstColon + 1) : -1
+    const candidate = secondColon >= 0 ? normalizeText(activeKey.slice(secondColon + 1)) : ''
+    if (!candidate) continue
+    const candidateKey =
+      process.platform === 'win32' ? path.resolve(candidate).toLowerCase() : path.resolve(candidate)
+    if (keys.has(candidateKey)) {
+      activePlaybackEntries.delete(activeKey)
+    }
+  }
+}
+
 const acquireBackgroundFileIoSlot = async (priority: FileIoPriority): Promise<() => void> => {
   const lane = resolveFileIoLane(priority)
   if (fileIoInFlight[lane] < getFileIoLaneLimit(lane)) {

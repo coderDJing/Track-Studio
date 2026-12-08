@@ -28,7 +28,16 @@ vi.mock('@electron-toolkit/utils', () => ({ is: { dev: false } }))
 vi.mock('../window/mainWindow', () => ({ default: { instance: null } }))
 vi.mock('../services/globalSongSearch', () => ({ markGlobalSongSearchDirty: vi.fn() }))
 vi.mock('../services/libraryMerge/runtime', () => ({ assertLibraryMergeMutationAllowed: () => {} }))
-vi.mock('../curatedLibrarySync/busyPaths', () => ({ isPathBusyForRemoteMutation: () => false }))
+const busyTrackState = vi.hoisted(() => ({
+  busyPaths: new Set<string>(),
+  releaseMock: vi.fn(async (paths: readonly string[]) => {
+    for (const item of paths) busyTrackState.busyPaths.delete(item)
+  })
+}))
+vi.mock('../curatedLibrarySync/busyPaths', () => ({
+  isPathBusyForRemoteMutation: (filePath: string) => busyTrackState.busyPaths.has(filePath),
+  releaseBusyPathsForRemoteMutation: (paths: readonly string[]) => busyTrackState.releaseMock(paths)
+}))
 vi.mock('../curatedLibrarySync/applyUiNotify', () => ({ notifyTree: vi.fn() }))
 vi.mock('../libraryTreeWatcher', () => ({
   beginLibraryTreeWatcherBulkOperation: () => () => {},
@@ -470,4 +479,35 @@ it('syncs order blocks across libraries without polluting analysis blobs or song
     undefined,
     undefined
   ])
+})
+
+it('auto-releases busy tracks on manual sync/conflict resolution but defers on automatic sync', async () => {
+  const a = await buildSource()
+  await open(path.join(temporary, 'B'))
+  const b = await scan()
+  shareAssets(a.scan, b)
+  const cloudTrackPath = path.join(
+    getSetCustodyDirAbs(),
+    'cloud',
+    a.scan.snapshot.items[0].audio.sha256,
+    a.scan.snapshot.items[0].fileName
+  )
+
+  busyTrackState.busyPaths.clear()
+  busyTrackState.releaseMock.mockClear()
+  busyTrackState.busyPaths.add(cloudTrackPath)
+  await expect(
+    applySetSnapshot(b, a.scan.snapshot, userKey, signal(), () => {}, undefined, {
+      releaseBusyTracks: false
+    })
+  ).rejects.toThrow('SET_SYNC_BUSY_TRACK')
+  expect(busyTrackState.releaseMock).not.toHaveBeenCalled()
+
+  busyTrackState.busyPaths.add(cloudTrackPath)
+  await applySetSnapshot(b, a.scan.snapshot, userKey, signal(), () => {}, undefined, {
+    releaseBusyTracks: true
+  })
+  expect(busyTrackState.releaseMock).toHaveBeenCalled()
+  expect(listSetItemsByPlaylist(a.playlist)).toHaveLength(a.scan.snapshot.items.length)
+  busyTrackState.busyPaths.clear()
 })
