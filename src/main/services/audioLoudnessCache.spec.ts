@@ -103,9 +103,9 @@ describe('audio loudness cache', () => {
     expect(lookupFreshLoudnessCacheSync(audioPath)).toBeNull()
   })
 
-  it('keeps mixtape studio -10 LUFS gain policy unchanged', () => {
-    expect(studioLoudnessGain(-10)).toBeCloseTo(1)
-    expect(studioLoudnessGain(-22)).toBeCloseTo(10 ** (12 / 20))
+  it('applies mixtape studio -7.5 LUFS gain policy', () => {
+    expect(studioLoudnessGain(-7.5)).toBeCloseTo(1)
+    expect(studioLoudnessGain(-19.5)).toBeCloseTo(10 ** (12 / 20))
     expect(studioLoudnessGain(null)).toBe(1)
   })
 })

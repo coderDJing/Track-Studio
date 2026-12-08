@@ -3,10 +3,11 @@ import { MixtapeStudioLimiter, STUDIO_LIMITER_CEILING_DB } from './mixtapeStudio
 import { normalizeStudioMaster, studioLoudnessGain } from './mixtapeStudioMaster'
 
 describe('Studio master', () => {
-  it('targets −10 LUFS within the trim range and leaves silence at unity', () => {
+  it('targets −7.5 LUFS within the trim range and leaves silence at unity', () => {
     expect(normalizeStudioMaster(null)).toEqual({ autoGain: true, limiter: true })
     expect(normalizeStudioMaster({ autoGain: false })).toEqual({ autoGain: false, limiter: true })
-    expect(studioLoudnessGain(-20)).toBeCloseTo(10 ** 0.5)
+    expect(studioLoudnessGain(-7.5)).toBeCloseTo(1)
+    expect(studioLoudnessGain(-17.5)).toBeCloseTo(10 ** 0.5)
     expect(studioLoudnessGain(-40)).toBeCloseTo(10 ** 0.6)
     expect(studioLoudnessGain(5)).toBeCloseTo(10 ** -0.6)
     expect(studioLoudnessGain(null)).toBe(1)

@@ -33,7 +33,7 @@
       "sampleMute": "Mute sample lane {lane} (playback and mix export)",
       "sampleMuteError": "Could not load or save the sample lane mute settings.",
       "autoGain": "Auto gain",
-      "autoGainHint": "Match track loudness to −10 LUFS with up to ±12 dB of trim. Applies to playback and export.",
+      "autoGainHint": "Match track loudness to −7.5 LUFS with up to ±12 dB of trim. Applies to playback and export.",
       "limiter": "Limiter",
       "limiterHint": "Limit mix true peaks to −0.3 dBTP. Applies to playback and export.",
       "masterError": "Could not load or save the master settings.",

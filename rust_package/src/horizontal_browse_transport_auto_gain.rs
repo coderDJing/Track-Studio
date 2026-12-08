@@ -11,7 +11,7 @@ pub(super) const AUTO_GAIN_STATUS_ACTIVE: &str = "active";
 pub(super) const AUTO_GAIN_STATUS_PENDING: &str = "pending";
 pub(super) const AUTO_GAIN_STATUS_UNAVAILABLE: &str = "unavailable";
 
-const AUTO_GAIN_TARGET_LUFS: f64 = -10.0;
+const AUTO_GAIN_TARGET_LUFS: f64 = -7.5;
 const AUTO_GAIN_MAX_BOOST_DB: f64 = 12.0;
 const AUTO_GAIN_MIN_GAIN_DB: f64 = -12.0;
 const AUTO_GAIN_LOUDNESS_FLOOR_DB: f64 = -70.0;

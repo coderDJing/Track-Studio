@@ -13,8 +13,10 @@ export function normalizeStudioMaster(value: unknown): MixtapeStudioMaster {
   }
 }
 
+export const STUDIO_LOUDNESS_TARGET_LUFS = -7.5
+
 export function studioLoudnessGain(lufs: number | null | undefined) {
   if (typeof lufs !== 'number' || !Number.isFinite(lufs)) return 1
-  const db = Math.min(12, Math.max(-12, -10 - lufs))
+  const db = Math.min(12, Math.max(-12, STUDIO_LOUDNESS_TARGET_LUFS - lufs))
   return 10 ** (db / 20)
 }

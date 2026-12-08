@@ -33,7 +33,7 @@
       "sampleMute": "静音采样轨 {lane}（试听和成品）",
       "sampleMuteError": "采样轨的静音设置读取或保存失败。",
       "autoGain": "自动增益",
-      "autoGainHint": "按整曲响度补偿至 −10 LUFS，最多调整 ±12 dB。试听和导出共用。",
+      "autoGainHint": "按整曲响度补偿至 −7.5 LUFS，最多调整 ±12 dB。试听和导出共用。",
       "limiter": "母带限幅",
       "limiterHint": "将混音的真峰值限制在 −0.3 dBTP。试听和导出共用。",
       "masterError": "无法读取或保存母带设置。",
