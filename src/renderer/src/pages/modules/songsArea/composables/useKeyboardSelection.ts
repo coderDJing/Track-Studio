@@ -635,7 +635,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     }
     emitter.on('waveform-preview:state', handleWaveformPreviewState)
     bindHotkey('ctrl+a, command+a', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked) return false
+      // 全选只改选区，和波形预览不冲突，试听期间照常可用。
 
       if (runtime.focusArea === 'library') {
         const virtualRoot = virtualLibraryRoot.value

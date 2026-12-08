@@ -34,6 +34,7 @@ import {
   snapBlockInsertIndex,
   type SetOrderBlock
 } from '@shared/setOrderBlocks'
+import { useSetOrderGhostDrag } from './SetAutoOrderDialog/useSetOrderGhostDrag'
 
 const props = defineProps<{
   playlistUuid: string
@@ -50,7 +51,6 @@ const blocks = shallowRef<SetOrderBlock[]>([])
 const selectedIds = ref<string[]>([])
 const selectionAnchor = ref(-1)
 const previewOrderIds = ref<string[] | null>(null)
-const dropInsertIndex = ref<number | null>(null)
 const draggingIds = ref<string[]>([])
 const blocksDirty = ref(false)
 const suppressRowClickUntil = ref(0)
@@ -119,37 +119,39 @@ const selectionHint = computed(() => {
 // Inter-track notes are rows in the same window, so their heights are
 // included in scroll offsets even when they're outside the viewport.
 const tableRows = computed(() =>
-  preview.value.flatMap((row, position) => {
-    const blockId = blockByItem.value.get(row.song.setItemId) || ''
-    const previousId =
-      position > 0 ? blockByItem.value.get(preview.value[position - 1].song.setItemId) : ''
-    const nextId =
-      position + 1 < preview.value.length
-        ? blockByItem.value.get(preview.value[position + 1].song.setItemId)
-        : ''
-    const continuesUp = !!blockId && previousId === blockId
-    const continuesDown = !!blockId && nextId === blockId
-    const blockEdge = !blockId
-      ? ''
-      : !continuesUp && !continuesDown
-        ? 'single'
-        : !continuesUp
-          ? 'start'
-          : !continuesDown
-            ? 'end'
-            : 'mid'
-    const track = {
-      ...row,
-      position,
-      isHint: false,
-      blockId,
-      blockEdge,
-      selected: selectedIds.value.includes(row.song.setItemId)
-    }
-    return row.hint
-      ? [{ ...track, isHint: true, blockEdge: continuesUp ? 'mid' : '', selected: false }, track]
-      : [track]
-  })
+  preview.value
+    .flatMap((row, position) => {
+      const blockId = blockByItem.value.get(row.song.setItemId) || ''
+      const previousId =
+        position > 0 ? blockByItem.value.get(preview.value[position - 1].song.setItemId) : ''
+      const nextId =
+        position + 1 < preview.value.length
+          ? blockByItem.value.get(preview.value[position + 1].song.setItemId)
+          : ''
+      const continuesUp = !!blockId && previousId === blockId
+      const continuesDown = !!blockId && nextId === blockId
+      const blockEdge = !blockId
+        ? ''
+        : !continuesUp && !continuesDown
+          ? 'single'
+          : !continuesUp
+            ? 'start'
+            : !continuesDown
+              ? 'end'
+              : 'mid'
+      const track = {
+        ...row,
+        position,
+        isHint: false,
+        blockId,
+        blockEdge,
+        selected: selectedIds.value.includes(row.song.setItemId)
+      }
+      return row.hint
+        ? [{ ...track, isHint: true, blockEdge: continuesUp ? 'mid' : '', selected: false }, track]
+        : [track]
+    })
+    .map((row, rowIndex) => ({ ...row, rowIndex }))
 )
 const rowHeight = 48
 const bindViewport = (element: unknown) =>
@@ -233,7 +235,6 @@ async function loadPreview(message = '') {
     blocks.value = result.blocks ?? []
     blocksDirty.value = false
     previewOrderIds.value = null
-    dropInsertIndex.value = null
     draggingIds.value = []
     selectedIds.value = selectedIds.value.filter((id) =>
       result.tracks.some((song) => song.setItemId === id)
@@ -425,6 +426,89 @@ function previewBlockRows() {
   }))
 }
 
+const rowKeys = () =>
+  tableRows.value.map((row) => (row.isHint ? 'hint:' : 'track:') + row.song.setItemId)
+
+/** 行索引 → 曲目序号：这一行之前有多少首曲目。 */
+function rowIndexToTrackIndex(rowIndex: number) {
+  const rows = tableRows.value
+  const limit = Math.max(0, Math.min(rowIndex, rows.length))
+  let count = 0
+  for (let index = 0; index < limit; index += 1) if (!rows[index]!.isHint) count += 1
+  return count
+}
+
+/** 曲目序号 → 行索引：缝隙开在这一行之前；落在末尾时返回总行数。 */
+function trackIndexToRowIndex(trackIndex: number) {
+  const rows = tableRows.value
+  let seen = 0
+  for (let index = 0; index < rows.length; index += 1) {
+    if (rows[index]!.isHint) continue
+    if (seen === trackIndex) return index
+    seen += 1
+  }
+  return rows.length
+}
+
+/** 按当前预览顺序算出移动后的曲目顺序；顺序不变时返回 null。 */
+function buildReorderedIds(sourceIds: readonly string[], targetIndex: number) {
+  const ids = currentPreviewIds()
+  const moving = expandBlockMemberIds(
+    ids.map((id) => ({ id, blockId: blockByItem.value.get(id) })),
+    sourceIds
+  )
+  const movingSet = new Set(moving)
+  const remaining = ids.filter((id) => !movingSet.has(id))
+  const beforeCount = ids.slice(0, targetIndex).filter((id) => !movingSet.has(id)).length
+  const next = [
+    ...remaining.slice(0, beforeCount),
+    ...ids.filter((id) => movingSet.has(id)),
+    ...remaining.slice(beforeCount)
+  ]
+  if (next.length !== ids.length || next.every((id, index) => id === ids[index])) return null
+  return { next, movingSet }
+}
+
+function reorderPreview(sourceIds: readonly string[], targetIndex: number) {
+  const built = buildReorderedIds(sourceIds, targetIndex)
+  if (!built) return
+  previewOrderIds.value = built.next
+  selectedIds.value = built.next.filter((id) => built.movingSet.has(id))
+}
+
+const rowsBody = useTemplateRef<HTMLElement>('rowsBody')
+const {
+  ghostTransitionActive,
+  isGhostSlotRow,
+  resolveRowTransform,
+  startGhostDrag,
+  clearGhostDrag,
+  hideNativeDragImage
+} = useSetOrderGhostDrag({
+  rowsRoot: rowsBody,
+  viewportElement: viewport,
+  resolveRowKeys: rowKeys,
+  resolveTarget: (rawRowIndex, movingIds) => {
+    if (rawRowIndex === null || !movingIds.length) return null
+    const snapped = snapBlockInsertIndex(
+      previewBlockRows(),
+      movingIds,
+      rowIndexToTrackIndex(rawRowIndex)
+    )
+    // 落回原位等于顺序没变，不该裂开缝隙。
+    if (!buildReorderedIds(movingIds, snapped)) return null
+    return { insertRowIndex: trackIndexToRowIndex(snapped), targetIndex: snapped }
+  },
+  onDrop: (target) => {
+    const moving = draggingIds.value
+    draggingIds.value = []
+    suppressRowClickUntil.value = Date.now() + 400
+    if (!target) return
+    reorderPreview(moving, target.targetIndex)
+  },
+  countLabel: (count) => t('tracks.dragGhostCount', { count })
+})
+
 function onRowDragStart(event: DragEvent, position: number) {
   if (busy.value || loading.value || event.shiftKey || event.ctrlKey || event.metaKey) {
     event.preventDefault()
@@ -443,60 +527,16 @@ function onRowDragStart(event: DragEvent, position: number) {
   selectionAnchor.value = position
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData('text/plain', moving.join(','))
-}
-
-function insertIndexForPointer(clientY: number, position: number) {
-  const row = document.querySelector<HTMLElement>(
-    `tr[data-set-item-id="${CSS.escape(currentPreviewIds()[position] || '')}"]`
-  )
-  if (!row) return position
-  const rect = row.getBoundingClientRect()
-  return clientY < rect.top + rect.height / 2 ? position : position + 1
-}
-
-function onRowDragOver(event: DragEvent, position: number) {
-  if (!draggingIds.value.length) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  const raw = insertIndexForPointer(event.clientY, position)
-  dropInsertIndex.value = snapBlockInsertIndex(previewBlockRows(), draggingIds.value, raw)
-}
-
-function onRowDragLeave() {
-  // Keep the last insert marker until drop/end; cleared in dragend.
-}
-
-function reorderPreview(sourceIds: string[], targetIndex: number) {
-  const ids = currentPreviewIds()
-  const moving = expandBlockMemberIds(
-    ids.map((id) => ({ id, blockId: blockByItem.value.get(id) })),
-    sourceIds
-  )
-  const movingSet = new Set(moving)
-  const remaining = ids.filter((id) => !movingSet.has(id))
-  const beforeCount = ids.slice(0, targetIndex).filter((id) => !movingSet.has(id)).length
-  const next = [
-    ...remaining.slice(0, beforeCount),
-    ...ids.filter((id) => movingSet.has(id)),
-    ...remaining.slice(beforeCount)
-  ]
-  if (next.length !== ids.length || next.every((id, index) => id === ids[index])) return
-  previewOrderIds.value = next
-  selectedIds.value = next.filter((id) => movingSet.has(id))
-}
-
-function onRowDrop(event: DragEvent, position: number) {
-  if (!draggingIds.value.length) return
-  event.preventDefault()
-  const raw = insertIndexForPointer(event.clientY, position)
-  const target = snapBlockInsertIndex(previewBlockRows(), draggingIds.value, raw)
-  reorderPreview(draggingIds.value, target)
-  dropInsertIndex.value = null
-  draggingIds.value = []
+  startGhostDrag(event, {
+    itemIds: moving,
+    grabbedKey: 'track:' + id,
+    sourceRowElement: event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  })
+  if (event.isTrusted) hideNativeDragImage(event)
 }
 
 function onRowDragEnd() {
-  dropInsertIndex.value = null
+  clearGhostDrag()
   draggingIds.value = []
   suppressRowClickUntil.value = Date.now() + 400
 }
@@ -752,17 +792,28 @@ onUnmounted(() => {
                 <th scope="col" :aria-label="t('search.globalSongLocateNow')"></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref="rowsBody" :class="{ 'is-ghost-dragging': ghostTransitionActive }">
               <tr v-if="virtual && offsetTop" aria-hidden="true" class="set-order-spacer">
                 <td colspan="9" :style="{ height: offsetTop + 'px' }" />
               </tr>
               <template
-                v-for="{ song, index, hint, position, isHint, blockEdge, selected } in visibleRows"
+                v-for="{
+                  song,
+                  index,
+                  hint,
+                  position,
+                  isHint,
+                  blockEdge,
+                  selected,
+                  rowIndex
+                } in visibleRows"
                 :key="(isHint ? 'hint:' : 'track:') + song.setItemId"
               >
                 <tr
                   v-if="isHint"
                   class="set-auto-order-hint"
+                  :data-row-key="'hint:' + song.setItemId"
+                  :style="{ transform: resolveRowTransform(rowIndex) }"
                   :class="{
                     'is-block': !!blockEdge,
                     'is-block-mid': blockEdge === 'mid'
@@ -773,25 +824,21 @@ onUnmounted(() => {
                 <tr
                   v-else
                   :data-set-item-id="song.setItemId"
+                  :data-row-key="'track:' + song.setItemId"
                   draggable="true"
                   :aria-selected="selected"
+                  :style="{ transform: resolveRowTransform(rowIndex) }"
                   :class="{
                     'is-block': !!blockEdge,
                     'is-block-start': blockEdge === 'start' || blockEdge === 'single',
                     'is-block-end': blockEdge === 'end' || blockEdge === 'single',
                     'is-block-mid': blockEdge === 'mid',
                     'is-selected': selected,
-                    'is-dragging': draggingIds.includes(song.setItemId),
-                    'is-drop-before': dropInsertIndex === position,
-                    'is-drop-after':
-                      dropInsertIndex === position + 1 && position === preview.length - 1
+                    'is-ghost-slot': isGhostSlotRow('track:' + song.setItemId)
                   }"
                   @click="selectPreviewRow($event, position)"
                   @contextmenu.prevent="onPreviewContextMenu($event, position)"
                   @dragstart="onRowDragStart($event, position)"
-                  @dragover="onRowDragOver($event, position)"
-                  @dragleave="onRowDragLeave"
-                  @drop="onRowDrop($event, position)"
                   @dragend="onRowDragEnd"
                 >
                   <td :class="{ 'is-moved': index !== position }">{{ position + 1 }}</td>
@@ -963,6 +1010,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
+@use './ghostDragCard';
+
 .set-auto-order-dialog {
   width: 820px;
   display: flex;
@@ -1234,16 +1283,29 @@ tbody tr.is-selected td {
   background: color-mix(in srgb, var(--accent) 14%, var(--bg));
 }
 
-tbody tr.is-dragging td {
-  opacity: 0.55;
+// 幽灵拖拽期间，行让位只做 transform 位移；松手后这个类还会保留一小段时间，让行平滑归位。
+tbody.is-ghost-dragging tr {
+  transition: transform 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-tbody tr.is-drop-before td {
-  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--accent) 75%, var(--border));
+// 原位空槽：内容隐去，只留一圈虚线框，提示这些行被拖走了。
+tbody tr.is-ghost-slot td {
+  color: transparent;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-top: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
 }
 
-tbody tr.is-drop-after td {
-  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 75%, var(--border));
+tbody tr.is-ghost-slot td:first-child {
+  border-left: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
+}
+
+tbody tr.is-ghost-slot td:last-child {
+  border-right: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
+}
+
+tbody tr.is-ghost-slot td * {
+  visibility: hidden;
 }
 
 tbody tr:not(.set-auto-order-hint, .set-order-spacer) {

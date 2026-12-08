@@ -16,6 +16,7 @@ import { explainAcoustIdLookupBlock } from '@renderer/utils/acoustid'
 import { useLibraryItemEditing } from './useLibraryItemEditing'
 import { useLibraryContextMenu } from './useLibraryContextMenu'
 import { useLibraryDragAndDrop } from './useLibraryDragAndDrop'
+import { treeGhostDraggingUuid } from './treeGhostDrag'
 import { useLibraryTrackCount } from './useLibraryTrackCount'
 import { useLibraryFilter } from './useLibraryFilter'
 import { resolveActivePlaybackSongListUUIDs } from '@renderer/utils/playbackSongListSources'
@@ -440,7 +441,8 @@ onUnmounted(() => {
       borderCenter: dragApproach == 'center',
       selectedDir: isOpenedInSongsArea && !runtime.selectedPlaylistIds.includes(props.uuid),
       selectedLibrary: runtime.selectedPlaylistIds.includes(props.uuid),
-      welcomeCreatedPlaylist: runtime.welcomeCreatedPlaylistUUID === props.uuid
+      welcomeCreatedPlaylist: runtime.welcomeCreatedPlaylistUUID === props.uuid,
+      'is-ghost-slot': treeGhostDraggingUuid === props.uuid
     }"
     @contextmenu.stop.prevent="
       virtualTree ? virtualTree.menu($event, props.uuid) : contextmenuEvent($event)
@@ -609,6 +611,19 @@ onUnmounted(() => {
   </div>
 </template>
 <style lang="scss" scoped>
+@use '../../pages/modules/songsArea/ghostDragCard';
+
+// 原位空槽：内容隐去，只留一圈虚线框，提示这个节点被拖走了。
+.mainBody.is-ghost-slot {
+  outline: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.mainBody.is-ghost-slot > * {
+  opacity: 0;
+}
+
 .library-list-icon {
   width: 13px;
   height: 13px;

@@ -1,3 +1,6 @@
+// 幽灵拖拽卡片样式与自动排歌 dialog 共用，见 ghostDragCard.scss。
+@use './ghostDragCard';
+
 .song-row-item {
   font-size: 14px;
   position: relative;
@@ -38,64 +41,6 @@
   background: color-mix(in srgb, var(--accent) 7%, transparent);
   pointer-events: none;
   z-index: 2;
-}
-
-:global(.song-ghost-drag) {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: var(--z-blocking-overlay);
-  pointer-events: none;
-  will-change: transform;
-  transition: opacity 120ms ease-out;
-}
-
-:global(.song-ghost-drag.is-leaving) {
-  opacity: 0;
-}
-
-:global(.song-ghost-drag__viewport) {
-  position: relative;
-  opacity: 0.94;
-}
-
-:global(.song-ghost-drag__layer) {
-  position: absolute;
-  left: 0;
-  top: 0;
-  overflow: hidden;
-  border-radius: 6px;
-  box-shadow:
-    0 10px 24px color-mix(in srgb, var(--text) 22%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--accent) 46%, var(--border));
-}
-
-:global(.song-ghost-drag__badge) {
-  position: absolute;
-  top: -8px;
-  right: -6px;
-  z-index: 10;
-  min-width: 18px;
-  padding: 0 6px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--bg-elev);
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
-  white-space: nowrap;
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--text) 26%, transparent);
-}
-
-// 原生拖拽的系统拖影换成这个透明像素，卡片由幽灵元素自己跟随。
-:global(.song-ghost-drag-image) {
-  position: fixed;
-  left: -100px;
-  top: -100px;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .mixtape-drop-pad {
@@ -277,11 +222,27 @@
 .order-block-badge {
   order: -2;
   color: var(--text-weak);
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-color: color-mix(in srgb, var(--warning-text) 62%, var(--border));
 }
 
-.song-row-item.is-order-block > .song-row-content {
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 58%, var(--border));
+// 块尾标记排在标题文字之后，与块首标记对称。
+.order-block-badge--end {
+  order: 1;
+  margin-left: 4px;
+}
+
+// 排歌块竖条：紧贴选中条（3px accent）右侧，颜色用语义色，
+// 选中与成块两种状态可以同时出现而不会互相盖住。
+.song-row-item.is-order-block::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--warning-text);
+  pointer-events: none;
+  z-index: 2;
 }
 .cell-title {
   height: 100%;

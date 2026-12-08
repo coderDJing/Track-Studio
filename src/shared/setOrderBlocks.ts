@@ -46,7 +46,7 @@ export function normalizeSetOrderBlocks(
   return normalized
 }
 
-/** 锁定要求选中的是当前顺序里的一段连续曲目。解除会拆掉碰到的整块。 */
+/** 锁定要求选中的是当前顺序里的一段连续曲目。解除只把选中的曲目移出块，剩下的仍成块。 */
 export function applySetOrderBlockEdit(
   orderedItemIds: readonly string[],
   blocks: readonly SetOrderBlock[],
@@ -56,7 +56,15 @@ export function applySetOrderBlockEdit(
   const current = normalizeSetOrderBlocks(orderedItemIds, blocks)
   const selected = [...new Set(itemIds.filter((id) => orderedItemIds.includes(id)))]
   if (op === 'unlock') {
-    return current.filter((block) => !block.itemIds.some((id) => selected.includes(id)))
+    const selectedSet = new Set(selected)
+    const trimmed = current
+      .map((block) => ({
+        id: block.id,
+        itemIds: block.itemIds.filter((id) => !selectedSet.has(id))
+      }))
+      .filter((block) => block.itemIds.length >= 2)
+    // 剩下的成员如果被别的曲目隔开、凑不满两首，就没法再当成一块。
+    return normalizeSetOrderBlocks(orderedItemIds, trimmed)
   }
   if (selected.length < 2) return null
   const index = new Map(orderedItemIds.map((id, position) => [id, position]))

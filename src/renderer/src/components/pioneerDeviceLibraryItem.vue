@@ -4,6 +4,12 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import type { IPioneerPlaylistTreeNode } from '../../../types/globals'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
+import {
+  clearTreeGhostDrag,
+  hideTreeDragImage,
+  startTreeGhostDrag,
+  treeGhostDraggingUuid
+} from './libraryItem/treeGhostDrag'
 
 const listIconMaskStyle = {
   '--icon-mask': `url("${listIconAsset}")`
@@ -82,6 +88,9 @@ const dragApproach = computed(() =>
   props.dragTargetNodeId === props.node.id ? props.dragTargetApproach || '' : ''
 )
 const isDragging = computed(() => props.dragSourceId === props.node.id)
+/** 幽灵拖拽的键与主歌单树（uuid）区分，避免两棵树同时存在时互相误判。 */
+const ghostDragKey = computed(() => `pioneer:${props.node.id}`)
+const isGhostSlot = computed(() => treeGhostDraggingUuid.value === ghostDragKey.value)
 const canDrag = computed(
   () =>
     props.draggableNodes &&
@@ -121,7 +130,17 @@ const handleDragStart = (event: DragEvent) => {
     event.preventDefault()
     return
   }
+  const source = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   emit('dragstartNode', event, props.node)
+  // 上层可能因为不可写等原因 preventDefault 取消本次拖拽，此时不要出幽灵卡片。
+  if (event.defaultPrevented) return
+  startTreeGhostDrag(event, ghostDragKey.value, source)
+  if (event.isTrusted) hideTreeDragImage(event)
+}
+
+const handleDragEnd = (event: DragEvent) => {
+  clearTreeGhostDrag()
+  emit('dragendNode', event, props.node)
 }
 
 const handleChildContextmenu = (event: MouseEvent, node: IPioneerPlaylistTreeNode) => {
@@ -166,6 +185,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
         borderBottom: dragApproach === 'bottom',
         borderCenter: dragApproach === 'center',
         dragging: isDragging,
+        'is-ghost-slot': isGhostSlot,
         disabled: interactionDisabled
       }"
       :draggable="canDrag"
@@ -176,7 +196,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
       @dragenter.stop.prevent="emit('dragenterNode', $event, node)"
       @dragleave.stop="emit('dragleaveNode', $event, node)"
       @drop.stop.prevent="emit('dropNode', $event, node)"
-      @dragend.stop="emit('dragendNode', $event, node)"
+      @dragend.stop="handleDragEnd"
     >
       <div class="prefixIcon" @click="togglePlaylistChildren">
         <svg
@@ -246,6 +266,19 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
 </template>
 
 <style scoped lang="scss">
+@use '../pages/modules/songsArea/ghostDragCard';
+
+// 原位空槽：内容隐去，只留一圈虚线框，提示这个节点被拖走了。
+.mainBody.is-ghost-slot {
+  outline: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.mainBody.is-ghost-slot > * {
+  opacity: 0;
+}
+
 .library-list-icon {
   width: 13px;
   height: 13px;
@@ -294,7 +327,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
   }
 }
 
-.dragging {
+.dragging:not(.is-ghost-slot) {
   opacity: 0.5;
 }
 

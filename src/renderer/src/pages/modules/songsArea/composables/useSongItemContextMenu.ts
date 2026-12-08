@@ -379,8 +379,8 @@ export function useSongItemContextMenu(
           message: t(
             saved.status === 'blocks-updated'
               ? op === 'lock'
-                ? 'playlist.setAutoOrderBlockSaved'
-                : 'playlist.setAutoOrderBlockRemoved'
+                ? 'playlist.setAutoOrderBlockSavedNow'
+                : 'playlist.setAutoOrderBlockRemovedNow'
               : saved.status === 'rejected'
                 ? 'playlist.setAutoOrderBlockNeedRun'
                 : 'playlist.setAutoOrderBlockFailed'

@@ -432,6 +432,8 @@ function toCachedSetSong(info: ISongInfo, filePath: string, waveformRoot: string
   delete next.playlistTrackNumber
   delete next.addedAtMs
   delete next.fileMissing
+  // 排歌块属于歌单，不属于文件缓存；缓存里残留的旧值会让解除后的块标记继续显示。
+  delete next.orderBlockId
   if (!waveformRoot) delete next.waveformPreviewListRoot
   return discardStaleAnalysisFields(next)
 }
@@ -869,11 +871,11 @@ export async function loadSetPlaylistSongs(
     for (const block of loadSetOrderBlocks(playlistUuid)) {
       for (const itemId of block.itemIds) blockByItem.set(itemId, block.id)
     }
-    if (blockByItem.size) {
-      for (const song of ordered) {
-        const blockId = song.setItemId ? blockByItem.get(song.setItemId) : undefined
-        if (blockId) song.orderBlockId = blockId
-      }
+    // 块状态只认当前库里的块：不再属于任何块的行必须清掉标记，否则解除后标记还挂着。
+    for (const song of ordered) {
+      const blockId = song.setItemId ? blockByItem.get(song.setItemId) : undefined
+      if (blockId) song.orderBlockId = blockId
+      else delete song.orderBlockId
     }
     if (options?.requireComplete && databaseDir !== store.databaseDir) {
       throw new Error('SET library changed while loading tracks')

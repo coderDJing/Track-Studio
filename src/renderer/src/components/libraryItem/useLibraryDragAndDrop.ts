@@ -14,6 +14,7 @@ import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExte
 import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
 import { isNeteaseNodeUuid } from '@shared/netease'
 import { isLibraryTreeManualSort } from '@renderer/utils/libraryTreeSort'
+import { clearTreeGhostDrag, hideTreeDragImage, startTreeGhostDrag } from './treeGhostDrag'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IDir } from '../../../../types/globals'
 
@@ -55,6 +56,8 @@ export function useLibraryDragAndDrop({
     runtime.libraryAreaSelected !== 'RecycleBin' && isLibraryTreeManualSort(props.libraryName)
 
   const dragstart = async (event: DragEvent) => {
+    // currentTarget 只在事件派发期间有效，await 之后就没了。
+    const source = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
     if (!isTreeReorderAllowed()) {
       event.preventDefault()
       runtime.dragItemData = null
@@ -65,10 +68,13 @@ export function useLibraryDragAndDrop({
       runtime.dragItemData = null
       return
     }
+    startTreeGhostDrag(event, props.uuid, source)
+    if (event.isTrusted) hideTreeDragImage(event)
     event.target?.addEventListener(
       'dragend',
       () => {
         runtime.dragItemData = null
+        clearTreeGhostDrag()
       },
       { once: true }
     )

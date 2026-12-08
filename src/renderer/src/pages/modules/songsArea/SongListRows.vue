@@ -969,6 +969,19 @@ const importBadgeColumn = computed(() =>
                       :value="getCellValue(item.song, col.key)"
                       :query="props.searchQuery"
                     />
+                    <!-- 块尾标记：只标块内最后一首，单首块已经有块首标记，不再重复。 -->
+                    <bubbleBoxTrigger
+                      v-if="
+                        col.key === importBadgeColumn &&
+                        isOrderBlockEnd(item.idx) &&
+                        !isOrderBlockStart(item.idx)
+                      "
+                      tag="span"
+                      class="order-block-badge order-block-badge--end"
+                      :title="t('playlist.setAutoOrderBlockHint')"
+                    >
+                      {{ t('playlist.setAutoOrderBlock') }}
+                    </bubbleBoxTrigger>
                     <QqMusicDownloadStatus
                       v-if="col.key === 'title' && isQqPendingPath(item.song.filePath)"
                       class="qq-set-download-state"

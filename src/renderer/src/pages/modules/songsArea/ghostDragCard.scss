@@ -1,0 +1,61 @@
+// 幽灵拖拽卡片：挂在 body 上，脱离了 #app 与列表容器，主题文字色和字号必须在这里补回。
+// 歌曲列表与自动排歌 dialog 共用同一套类名。
+:global(.song-ghost-drag) {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--z-blocking-overlay);
+  color: var(--text);
+  font-size: 14px;
+  pointer-events: none;
+  will-change: transform;
+  transition: opacity 120ms ease-out;
+}
+
+:global(.song-ghost-drag.is-leaving) {
+  opacity: 0;
+}
+
+:global(.song-ghost-drag__viewport) {
+  position: relative;
+  opacity: 0.94;
+}
+
+:global(.song-ghost-drag__layer) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  box-shadow:
+    0 10px 24px color-mix(in srgb, var(--text) 22%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
+:global(.song-ghost-drag__badge) {
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  z-index: 10;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--bg-elev);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--text) 26%, transparent);
+}
+
+// 原生拖拽的系统拖影换成这个透明像素，卡片由幽灵元素自己跟随。
+:global(.song-ghost-drag-image) {
+  position: fixed;
+  left: -100px;
+  top: -100px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

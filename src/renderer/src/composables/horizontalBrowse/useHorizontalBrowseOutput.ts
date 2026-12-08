@@ -16,7 +16,7 @@ type UseHorizontalBrowseOutputParams = {
 }
 
 const FADER_TRAVEL_INSET_RATIO = 0.17
-const CROSSFADER_KEY_STEP = 0.25
+const CROSSFADER_KEY_STEP = 0.125
 const CROSSFADER_WHEEL_STEP = 0.05
 
 export const useHorizontalBrowseOutput = ({

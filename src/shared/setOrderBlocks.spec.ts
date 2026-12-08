@@ -27,13 +27,22 @@ describe('set order blocks', () => {
     ])
   })
 
-  it('locks a contiguous run, replaces blocks it overlaps, and unlocks the whole block', () => {
+  it('locks a contiguous run, replaces blocks it overlaps, and unlocks only the picked tracks', () => {
     const locked = applySetOrderBlockEdit(ids, [], 'lock', ['d', 'b', 'c'])
     expect(locked).toEqual([{ id: '', itemIds: ['b', 'c', 'd'] }])
     expect(applySetOrderBlockEdit(ids, locked || [], 'lock', ['a', 'e'])).toBeNull()
     const replaced = applySetOrderBlockEdit(ids, locked || [], 'lock', ['c', 'd', 'e'])
     expect(replaced).toEqual([{ id: '', itemIds: ['c', 'd', 'e'] }])
+    // 解除边上的一首，剩下的仍成块。
+    expect(applySetOrderBlockEdit(ids, replaced || [], 'unlock', ['c'])).toEqual([
+      { id: 'block-2', itemIds: ['d', 'e'] }
+    ])
+    // 解除中间的一首会把剩下的隔开，这块只能散掉。
     expect(applySetOrderBlockEdit(ids, replaced || [], 'unlock', ['d'])).toEqual([])
+    // 剩下的不足两首也散掉。
+    expect(
+      applySetOrderBlockEdit(ids, [{ id: 'pair', itemIds: ['b', 'c'] }], 'unlock', ['b'])
+    ).toEqual([])
   })
 
   it('chooses lock or unlock from the current selection', () => {
