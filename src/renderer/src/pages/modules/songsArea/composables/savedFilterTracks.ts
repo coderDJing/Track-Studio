@@ -76,6 +76,7 @@ export async function loadSavedFilterTracks(
           ...song,
           savedFilterSourceUuid: uuid,
           mixOrder: isMixtape ? undefined : song.mixOrder,
+          orderBlockId: undefined,
           waveformPreviewListRoot: isSet || isMixtape ? song.waveformPreviewListRoot : path,
           originalPlaylistPath
         }))

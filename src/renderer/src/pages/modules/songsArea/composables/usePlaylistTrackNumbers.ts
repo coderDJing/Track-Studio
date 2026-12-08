@@ -249,7 +249,7 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
     if (!canReorderPlaylistTracks.value) return
     const blockRows = songsAreaState.songInfoArr.map((song) => ({
       id: getTrackNumberId(song),
-      blockId: song.orderBlockId
+      blockId: isSetPlaylistTrackNumberList.value ? song.orderBlockId : undefined
     }))
     const sourceItemIds = expandBlockMemberIds(blockRows, payload.sourceItemIds)
     const targetIndex = snapBlockInsertIndex(blockRows, sourceItemIds, payload.targetIndex)

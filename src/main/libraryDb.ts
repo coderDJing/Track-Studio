@@ -20,6 +20,7 @@ import {
   ensureCollectionHealthPathIndexes,
   ensureSongCachePathIndexes
 } from './libraryCacheDb/songCachePathSql'
+import { purgePollutedSetSongFields } from './libraryCacheDb/purgePollutedSetSongFields'
 
 const DB_FILE_NAME = 'FRKB.database.sqlite'
 const SCHEMA_VERSION = 39
@@ -145,6 +146,7 @@ function createDatabase(dbPath: string): SqliteDatabase {
         instance.pragma('user_version = ' + FILE_PATH_COMPARISON_SCHEMA_VERSION)
       }
     })()
+    purgePollutedSetSongFields(instance)
     assertLibraryMergeParticipantCoverage(instance)
     if (isConfiguredDevDatabase(path.dirname(dbPath))) {
       assertStoredMetadataContracts(instance)

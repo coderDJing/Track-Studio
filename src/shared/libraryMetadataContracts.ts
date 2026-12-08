@@ -67,6 +67,7 @@ export const LIBRARY_METADATA_CONTRACTS: readonly LibraryMetadataContract[] = [
   { kind: 'exact', key: 'legacy_migration_in_progress_v1', strategy: 'local' },
   { kind: 'exact', key: 'legacy_cache_migrated_v1', strategy: 'local' },
   { kind: 'exact', key: 'waveform_cache_purged_v1', strategy: 'local' },
+  { kind: 'exact', key: 'song_cache_set_fields_purged_v1', strategy: 'local' },
   { kind: 'exact', key: 'recycle_bin_migrated_v1', strategy: 'local' },
   { kind: 'prefix', prefix: 'fingerprints_migrated_', strategy: 'local' },
   { kind: 'prefix', prefix: 'fingerprints_collection_hash_cache_', strategy: 'local' },

@@ -11,7 +11,10 @@ import {
   resolveListRootInput
 } from './pathResolvers'
 import { markPlaylistViewSnapshotContentStale } from './playlistViewSnapshot'
-import { normalizeSongCacheInfoForStorage } from './songCacheInfoStorage'
+import {
+  normalizeSongCacheInfoForStorage,
+  stripSetPlaylistOnlySongFields
+} from './songCacheInfoStorage'
 import type { SongCacheEntry } from './types'
 
 type Update =
@@ -73,8 +76,9 @@ function mergeTrackNumberRow(incoming: Row, latest: Row): Row {
   const number = parseInfo(incoming)?.playlistTrackNumber
   const info = parseInfo(latest)
   if (!info) return incoming
-  if (info.playlistTrackNumber === number) return latest
-  return { ...latest, infoJson: JSON.stringify({ ...info, playlistTrackNumber: number }) }
+  const sanitized = stripSetPlaylistOnlySongFields(info)
+  if (sanitized === info && sanitized.playlistTrackNumber === number) return latest
+  return { ...latest, infoJson: JSON.stringify({ ...sanitized, playlistTrackNumber: number }) }
 }
 
 export async function replaceSongCache(

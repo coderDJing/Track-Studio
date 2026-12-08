@@ -4,6 +4,7 @@ import { log } from '../log'
 import type { ISongInfo } from '../../types/globals'
 import type { SqliteDatabase } from '../libraryDb'
 import { resolveListRootInput } from './pathResolvers'
+import { stripSetPlaylistOnlySongFields } from './songCacheInfoStorage'
 
 /**
  * 打开歌单的视图快照。整张歌单存一行（items_json 为 ISongInfo[]），
@@ -176,9 +177,14 @@ export function loadPlaylistViewSnapshot(songListUUID: string): PlaylistViewSnap
     if (!row) return null
     const parsed: unknown = JSON.parse(String(row.items_json || '[]'))
     if (!Array.isArray(parsed)) return null
+    const items = parsed.map((item) =>
+      item && typeof item === 'object' && !Array.isArray(item)
+        ? stripSetPlaylistOnlySongFields(item as ISongInfo)
+        : (item as ISongInfo)
+    )
     return {
       ...readMetaFromRow(row),
-      items: parsed as ISongInfo[],
+      items,
       missingWaveformFilePaths: readStringArrayJson(row.missing_waveform_json)
     }
   } catch (error) {
@@ -212,13 +218,14 @@ export function savePlaylistViewSnapshot(input: PlaylistViewSnapshotWriteInput):
   if (!db) return null
   const now = Date.now()
   try {
+    const sanitizedItems = input.items.map((item) => stripSetPlaylistOnlySongFields(item))
     const statements = getStatements(db)
     statements.upsert.run(
       uuid,
       listRoot,
       String(input.identityDigest || ''),
-      input.items.length,
-      JSON.stringify(input.items),
+      sanitizedItems.length,
+      JSON.stringify(sanitizedItems),
       JSON.stringify(input.missingWaveformFilePaths || []),
       now,
       toFiniteNumber(input.verifiedAtMs, now)

@@ -6,7 +6,10 @@ import type { ISongInfo } from '../../types/globals'
 import { normalizeSongBeatGridMapV2 } from '../../shared/songBeatGridMapV2'
 import type { SongCacheEntry } from './types'
 import type { SongCacheWriteOptions } from './songCacheWriteTypes'
-import { normalizeSongCacheInfoForStorage } from './songCacheInfoStorage'
+import {
+  normalizeSongCacheInfoForStorage,
+  stripSetPlaylistOnlySongFields
+} from './songCacheInfoStorage'
 import {
   toNumber,
   resolveListRootInput,
@@ -61,7 +64,10 @@ type SongCacheRowHit = {
 function parseInfoJson(raw: unknown): ISongInfo | null {
   if (raw === undefined || raw === null) return null
   try {
-    return JSON.parse(String(raw)) as ISongInfo
+    const parsed = JSON.parse(String(raw)) as ISongInfo
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? stripSetPlaylistOnlySongFields(parsed)
+      : null
   } catch {
     return null
   }
@@ -638,12 +644,7 @@ export async function loadSongCacheEntry(
     if (!row || row.info_json === undefined) {
       return null
     }
-    let info: ISongInfo | null = null
-    try {
-      info = JSON.parse(String(row.info_json)) as ISongInfo
-    } catch {
-      info = null
-    }
+    const info = parseInfoJson(row.info_json)
     const size = toNumber(row.size)
     const mtimeMs = toNumber(row.mtime_ms)
     if (!info || size === null || mtimeMs === null) return null

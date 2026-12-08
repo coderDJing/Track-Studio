@@ -7,6 +7,7 @@ import { readSongCacheOffMainThread } from '../services/songCacheReadWorker'
 import type { SongCacheDbRow } from './songCacheRead'
 import type { ISongInfo } from '../../types/globals'
 import type { SongCacheEntry } from './types'
+import { stripSetPlaylistOnlySongFields } from './songCacheInfoStorage'
 import {
   toNumber,
   resolveListRootInput,
@@ -79,7 +80,11 @@ export async function loadSongCacheWithHelpers(
           if (!row || !row.file_path || row.info_json === undefined) continue
           let info: ISongInfo | null = null
           try {
-            info = JSON.parse(String(row.info_json)) as ISongInfo
+            const parsed = JSON.parse(String(row.info_json)) as ISongInfo
+            info =
+              parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                ? stripSetPlaylistOnlySongFields(parsed)
+                : null
           } catch {
             info = null
           }

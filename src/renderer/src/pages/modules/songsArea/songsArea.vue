@@ -935,6 +935,7 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
                   :external-scroll-top="externalScrollTop"
                   :external-viewport-height="externalViewportHeight"
                   :song-list-root-dir="songListRootDir"
+                  :enable-order-blocks="isSetListView"
                   :reorder-mode="
                     isMixtapeListView ? 'mixtape' : canReorderPlaylistTracks ? 'playlist' : 'none'
                   "

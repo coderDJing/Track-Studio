@@ -136,6 +136,10 @@ const props = defineProps({
     type: String as PropType<'none' | 'mixtape' | 'playlist'>,
     default: 'none'
   },
+  enableOrderBlocks: {
+    type: Boolean,
+    default: false
+  },
   harmonicReferenceKey: {
     type: String as PropType<string | undefined>,
     default: ''
@@ -538,15 +542,17 @@ const resolveDragItemIds = (event: DragEvent): string[] => {
   return sourceItemIds
 }
 
+const getEffectiveOrderBlockId = (song: ISongInfo | undefined) =>
+  props.enableOrderBlocks ? song?.orderBlockId : undefined
 const blockRows = () =>
-  songsRef.value.map((song) => ({ id: getRowKey(song), blockId: song.orderBlockId }))
+  songsRef.value.map((song) => ({ id: getRowKey(song), blockId: getEffectiveOrderBlockId(song) }))
 const isOrderBlockStart = (index: number) => {
-  const blockId = songsRef.value[index]?.orderBlockId
-  return !!blockId && songsRef.value[index - 1]?.orderBlockId !== blockId
+  const blockId = getEffectiveOrderBlockId(songsRef.value[index])
+  return !!blockId && getEffectiveOrderBlockId(songsRef.value[index - 1]) !== blockId
 }
 const isOrderBlockEnd = (index: number) => {
-  const blockId = songsRef.value[index]?.orderBlockId
-  return !!blockId && songsRef.value[index + 1]?.orderBlockId !== blockId
+  const blockId = getEffectiveOrderBlockId(songsRef.value[index])
+  return !!blockId && getEffectiveOrderBlockId(songsRef.value[index + 1]) !== blockId
 }
 const emitInternalReorder = (payload: { sourceItemIds: string[]; targetIndex: number }) => {
   if (isMixtapeList.value) {
@@ -807,7 +813,7 @@ const importBadgeColumn = computed(() =>
           class="song-row-item unselectable"
           :class="{
             'is-ghost-slot': isGhostSlotRow(getRowKey(item.song)),
-            'is-order-block': !!item.song.orderBlockId,
+            'is-order-block': !!getEffectiveOrderBlockId(item.song),
             'is-order-block-start': isOrderBlockStart(item.idx),
             'is-order-block-end': isOrderBlockEnd(item.idx)
           }"

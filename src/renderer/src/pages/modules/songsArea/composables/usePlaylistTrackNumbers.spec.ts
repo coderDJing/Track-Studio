@@ -214,3 +214,18 @@ it('drags one member of an order block and moves the whole block', async () => {
     orderedIds: ['item-2', 'item-0', 'item-1']
   })
 })
+
+it('ignores stray orderBlockId when reordering a non-SET playlist', async () => {
+  const { model, pane, rows, columnData, invoke } = setup('curated')
+  columnData.value = [{ ...columnData.value[0], key: 'index', order: 'asc' }]
+  rows[0].orderBlockId = 'polluted-block'
+  rows[1].orderBlockId = 'polluted-block'
+  pane.songInfoArr = rows
+  invoke.mockResolvedValue({ updatedCount: 3 })
+
+  await model.handlePlaylistReorder({ sourceItemIds: ['b'], targetIndex: 3 })
+  expect(invoke).toHaveBeenCalledWith('songList:reorder-track-numbers', {
+    songListPath: 'library/FilterLibrary/curated',
+    orderedFilePaths: ['a', 'c', 'b']
+  })
+})

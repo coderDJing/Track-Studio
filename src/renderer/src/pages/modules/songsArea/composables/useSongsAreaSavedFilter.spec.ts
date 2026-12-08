@@ -507,6 +507,19 @@ it('keeps unreadable or mismatched source responses separate from a legitimately
     await expect(load()).rejects.toThrow('SET read failed')
     invoke.mockResolvedValueOnce({ scanData: [], songListUUID: 'set-a' })
     await expect(load()).resolves.toEqual([])
+    invoke.mockResolvedValueOnce({
+      scanData: [
+        {
+          filePath: 'G:/set/track-a.mp3',
+          setItemId: 'set-item-a',
+          orderBlockId: 'set-block-1'
+        } as ISongInfo
+      ],
+      songListUUID: 'set-a'
+    })
+    const loadedSetTracks = await load()
+    expect(loadedSetTracks).toHaveLength(1)
+    expect(loadedSetTracks[0]?.orderBlockId).toBeUndefined()
     invoke.mockResolvedValueOnce({ hit: true }).mockResolvedValueOnce({ scanData: [] })
     await expect(
       loadSavedFilterTracks([{ uuid: 'staging', path: 'source' }], () => true, 'FilterLibrary')
