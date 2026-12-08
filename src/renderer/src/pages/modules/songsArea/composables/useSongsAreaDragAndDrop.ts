@@ -159,7 +159,17 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
       return { accepted: Boolean(target), mode: target ? 'internal' : '' }
     }
     if (isInternalSongDragEvent(event)) {
+      const targetUuid = options.songsAreaState.songListUUID
+      const sourceUuid = runtime.dragSourceSongListUUID
+      const isSameSourcePane = Boolean(targetUuid && sourceUuid && sourceUuid === targetUuid)
+      const isMixtapeSource =
+        (Array.isArray(runtime.dragSourceMixtapeItemIds) &&
+          runtime.dragSourceMixtapeItemIds.length > 0) ||
+        (Boolean(sourceUuid) &&
+          libraryUtils.getLibraryTreeByUUID(sourceUuid)?.type === 'mixtapeList')
       if (
+        isSameSourcePane ||
+        isMixtapeSource ||
         (!isPlainSongListDropTarget.value && !isSetListDropTarget.value) ||
         runtime.dragTableHeader
       ) {
