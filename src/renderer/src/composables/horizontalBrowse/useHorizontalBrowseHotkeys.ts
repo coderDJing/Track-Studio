@@ -49,7 +49,7 @@ type PreviewMoveRequestPayload = {
   targetLibraryName: 'FilterLibrary' | 'CuratedLibrary'
 }
 
-const isEditableTarget = (target: EventTarget | null) => {
+export const isHorizontalBrowseEditableTarget = (target: EventTarget | null) => {
   const element = target instanceof HTMLElement ? target : null
   if (!element) return false
   if (element.isContentEditable) return true
@@ -120,7 +120,7 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
   const isHotkeysContextActive = (event: KeyboardEvent) => {
     if (!isDeckBrowseModeActive()) return false
     if (resolveCurrentScope() !== WINDOW_GLOBAL_SCOPE) return false
-    if (isEditableTarget(event.target)) return false
+    if (isHorizontalBrowseEditableTarget(event.target)) return false
     if (
       event.code === 'Space' &&
       event.target instanceof Element &&

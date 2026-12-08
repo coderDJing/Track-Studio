@@ -171,10 +171,12 @@ const toggleHidePlayed = () => {
   hidePlayed.value = !hidePlayed.value
 }
 
-const clear = (returnFocus = false) => {
+const clear = () => {
   stopOwnedPreview()
   isOpen.value = false
-  if (returnFocus) trigger.value?.focus({ preventScroll: true })
+  if (typeof document !== 'undefined' && document.activeElement === trigger.value) {
+    trigger.value?.blur()
+  }
 }
 
 const toggle = () => {
@@ -238,7 +240,7 @@ const locate = (match: NextTrackMatch) => {
       : listType === 'setList'
         ? song.setItemId
         : undefined
-  clear(true)
+  clear()
   emitter.emit('songsArea/focus-song', {
     pane: current.pane,
     songListUUID: current.sourceList,
@@ -256,7 +258,7 @@ const accept = (match: NextTrackMatch) => {
   const { current, source, song } = candidate
   const deck = targetDeck.value
   releaseOwnedPreviewForSwitch()
-  clear(true)
+  clear()
   emitter.emit('waveform-preview:stop', { reason: 'switch' })
   beginHorizontalBrowseDeckInteraction(deck, song.filePath)
   emitter.emit('horizontalBrowse/load-song', {
@@ -342,7 +344,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="anchor" class="next-track-anchor" data-horizontal-browse-next-track>
+  <span ref="anchor" class="next-track-anchor">
     <button
       ref="trigger"
       type="button"
@@ -351,6 +353,7 @@ onBeforeUnmount(() => {
       :aria-label="t(`horizontalBrowse.nextTrack.open.${deck}`)"
       :aria-expanded="isOpen"
       :aria-controls="isOpen ? panelId : undefined"
+      @mousedown.prevent
       @click.stop="toggle"
     >
       {{ t('horizontalBrowse.nextTrack.action') }}
@@ -371,7 +374,7 @@ onBeforeUnmount(() => {
       :style="panelStyle"
       :aria-labelledby="`${panelId}-label`"
       tabindex="-1"
-      @keydown.esc.stop.prevent="clear(true)"
+      @keydown.esc.stop.prevent="clear()"
     >
       <header class="next-track-head">
         <div class="next-track-heading">
@@ -386,7 +389,7 @@ onBeforeUnmount(() => {
           class="next-track-close"
           :title="t('common.close')"
           :aria-label="t('common.close')"
-          @click="clear(true)"
+          @click="clear()"
         >
           <span aria-hidden="true">×</span>
         </bubbleBoxTrigger>

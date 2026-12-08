@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  isHorizontalBrowseEditableTarget,
   isHorizontalBrowseHotCueHotkey,
   resolveHorizontalBrowseHotCueSlotByCode
 } from './useHorizontalBrowseHotkeys'
@@ -63,5 +66,41 @@ describe('isHorizontalBrowseHotCueHotkey', () => {
     expect(isHorizontalBrowseHotCueHotkey(buildKeyEvent('Digit0'))).toBe(false)
     expect(isHorizontalBrowseHotCueHotkey(buildKeyEvent('Backquote'))).toBe(false)
     expect(isHorizontalBrowseHotCueHotkey(buildKeyEvent('KeyA'))).toBe(false)
+  })
+})
+
+describe('next-track trigger vs open popover hotkey isolation', () => {
+  it('only marks the teleported next-track panel (never the deck trigger anchor) as hotkey-isolated', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../../components/HorizontalBrowseNextTrack.vue'),
+      'utf8'
+    )
+    expect(source).not.toMatch(/class="next-track-anchor"[^>]*data-horizontal-browse-next-track/)
+    expect(source).toMatch(/class="next-track-panel"[\s\S]*?data-horizontal-browse-next-track/)
+
+    class FakeElement {}
+    const hadHtmlElement = 'HTMLElement' in globalThis
+    const previousHtmlElement = globalThis.HTMLElement
+    Object.assign(globalThis, { HTMLElement: FakeElement })
+    try {
+      const trigger = Object.assign(new FakeElement(), {
+        isContentEditable: false,
+        closest: () => null
+      })
+      const panelButton = Object.assign(new FakeElement(), {
+        isContentEditable: false,
+        closest: (selector: string) =>
+          selector.includes('[data-horizontal-browse-next-track]') ? trigger : null
+      })
+
+      expect(isHorizontalBrowseEditableTarget(trigger as unknown as EventTarget)).toBe(false)
+      expect(isHorizontalBrowseEditableTarget(panelButton as unknown as EventTarget)).toBe(true)
+    } finally {
+      if (hadHtmlElement) {
+        Object.assign(globalThis, { HTMLElement: previousHtmlElement })
+      } else {
+        delete (globalThis as { HTMLElement?: unknown }).HTMLElement
+      }
+    }
   })
 })
