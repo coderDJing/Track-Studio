@@ -86,7 +86,6 @@
     "setAutoOrderFailed": "Could not save the SET track order.",
     "setAutoOrderLockBlock": "Lock as Order Block",
     "setAutoOrderUnlockBlock": "Unlock Order Block",
-    "setAutoOrderBlock": "Block",
     "setAutoOrderBlockHint": "Auto-order keeps this run in its current order and moves it only as a whole.",
     "setAutoOrderUnlockHint": "After unlocking, the picked tracks leave the block; the rest still move together.",
     "setAutoOrderBlockNeedRun": "These tracks are not next to each other in the preview. Drag them together first.",

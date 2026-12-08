@@ -1,9 +1,16 @@
 @use './ghostDragCard';
 
 .set-auto-order-dialog {
+  --order-block-rail-color: color-mix(in srgb, var(--warning-text) 88%, #ffffff 12%);
+  --order-block-row-bg: color-mix(in srgb, var(--warning-text) 6%, var(--bg));
   width: 820px;
   display: flex;
   flex-direction: column;
+}
+
+:global(.theme-light) .set-auto-order-dialog {
+  --order-block-rail-color: color-mix(in srgb, var(--warning-text) 74%, #f59e0b 26%);
+  --order-block-row-bg: color-mix(in srgb, var(--warning-text) 5%, var(--bg));
 }
 
 .set-auto-order-content {
@@ -145,7 +152,7 @@ table {
 th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 3;
   font-weight: 700;
   color: var(--text);
   background: var(--bg);
@@ -205,27 +212,10 @@ td.is-moved {
   white-space: nowrap;
 }
 
-.set-auto-order-opener,
-.set-auto-order-block {
+.set-auto-order-opener {
   flex-shrink: 0;
   color: var(--text-weak);
   white-space: nowrap;
-}
-
-.set-auto-order-block {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 4px;
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
-  border-radius: 3px;
-  font-size: 10px;
-  line-height: 16px;
-  color: color-mix(in srgb, var(--accent) 80%, var(--text));
-}
-
-.set-auto-order-block-icon {
-  flex-shrink: 0;
 }
 
 .set-auto-order-lock-btn {
@@ -242,11 +232,16 @@ td.is-moved {
   cursor: pointer;
 }
 
-.set-auto-order-lock-btn:hover:enabled,
-.set-auto-order-lock-btn.is-locked {
+.set-auto-order-lock-btn:hover:enabled {
   color: color-mix(in srgb, var(--accent) 82%, var(--text));
   border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+}
+
+.set-auto-order-lock-btn.is-locked {
+  color: color-mix(in srgb, var(--order-block-rail-color) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--order-block-rail-color) 52%, var(--border));
+  background: color-mix(in srgb, var(--order-block-rail-color) 14%, var(--bg-elev));
 }
 
 .set-auto-order-lock-btn:focus-visible {
@@ -260,11 +255,38 @@ td.is-moved {
 }
 
 tbody tr.is-block td {
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+  background: var(--order-block-row-bg);
 }
 
 tbody tr.is-block td:first-child {
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 58%, var(--border));
+  position: relative;
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 0;
+    bottom: -1px;
+    width: 5px;
+    box-sizing: border-box;
+    border-color: var(--order-block-rail-color);
+    border-style: solid;
+    border-width: 0 0 0 2px;
+    pointer-events: none;
+    z-index: 1;
+  }
+}
+
+tbody tr.is-block-start td:first-child::before {
+  top: 6px;
+  border-top-width: 2px;
+  border-top-left-radius: 2px;
+}
+
+tbody tr.is-block-end td:first-child::before {
+  bottom: 6px;
+  border-bottom-width: 2px;
+  border-bottom-left-radius: 2px;
 }
 
 tbody tr.is-selected td {

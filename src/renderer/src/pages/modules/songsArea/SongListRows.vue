@@ -825,6 +825,12 @@ const importBadgeColumn = computed(() =>
           @dragstart.stop="canStartSongDrag && handleRowDragStart($event, item)"
           @dragend.stop="canStartSongDrag && handleRowDragEnd($event)"
         >
+          <bubbleBoxTrigger
+            v-if="getEffectiveOrderBlockId(item.song)"
+            tag="span"
+            class="order-block-rail"
+            :title="t('playlist.setAutoOrderBlockHint')"
+          />
           <div
             class="song-row-content"
             :class="{
@@ -960,14 +966,6 @@ const importBadgeColumn = computed(() =>
                   :data-key="getCellKey(item.song, col.key)"
                 >
                   <slot :name="`cell-${col.key}`" :song="item.song">
-                    <bubbleBoxTrigger
-                      v-if="col.key === importBadgeColumn && isOrderBlockStart(item.idx)"
-                      tag="span"
-                      class="order-block-badge"
-                      :title="t('playlist.setAutoOrderBlockHint')"
-                    >
-                      {{ t('playlist.setAutoOrderBlock') }}
-                    </bubbleBoxTrigger>
                     <CuratedArtistCellContent
                       v-if="hasCuratedArtistBadge(item.song, col.key)"
                       :value="getCellValue(item.song, col.key)"
@@ -981,19 +979,6 @@ const importBadgeColumn = computed(() =>
                       :value="getCellValue(item.song, col.key)"
                       :query="props.searchQuery"
                     />
-                    <!-- 块尾标记：只标块内最后一首，单首块已经有块首标记，不再重复。 -->
-                    <bubbleBoxTrigger
-                      v-if="
-                        col.key === importBadgeColumn &&
-                        isOrderBlockEnd(item.idx) &&
-                        !isOrderBlockStart(item.idx)
-                      "
-                      tag="span"
-                      class="order-block-badge order-block-badge--end"
-                      :title="t('playlist.setAutoOrderBlockHint')"
-                    >
-                      {{ t('playlist.setAutoOrderBlock') }}
-                    </bubbleBoxTrigger>
                     <QqMusicDownloadStatus
                       v-if="col.key === 'title' && isQqPendingPath(item.song.filePath)"
                       class="qq-set-download-state"

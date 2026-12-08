@@ -90,7 +90,6 @@
     "setAutoOrderFailed": "保存 SET 顺序失败",
     "setAutoOrderLockBlock": "锁定为排歌块",
     "setAutoOrderUnlockBlock": "解除排歌块",
-    "setAutoOrderBlock": "块",
     "setAutoOrderBlockHint": "自动排歌会保持这几首现在的先后，只整块移动。",
     "setAutoOrderUnlockHint": "解除后，选中的曲目不再锁在块里；块里剩下的仍一起移动。",
     "setAutoOrderBlockNeedRun": "这几首在当前预览里不是挨在一起的，先拖到相邻再锁。",

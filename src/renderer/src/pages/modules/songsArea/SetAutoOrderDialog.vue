@@ -854,25 +854,6 @@ onUnmounted(() => {
                       <span v-if="position === 0" class="set-auto-order-opener">{{
                         t('playlist.setAutoOrderOpener')
                       }}</span>
-                      <span
-                        v-if="blockEdge === 'start' || blockEdge === 'single'"
-                        class="set-auto-order-block"
-                      >
-                        <svg
-                          class="set-auto-order-block-icon"
-                          width="10"
-                          height="10"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="2"
-                          aria-hidden="true"
-                        >
-                          <rect x="5" y="10" width="14" height="11" rx="2" />
-                          <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke-linecap="round" />
-                        </svg>
-                        {{ t('playlist.setAutoOrderBlock') }}
-                      </span>
                     </div>
                     <bubbleBoxTrigger
                       v-if="song.artist"
@@ -897,8 +878,10 @@ onUnmounted(() => {
                   <td>{{ auxiliaryScore(song, 'highEnergyCoverageScore') }}</td>
                   <td>{{ auxiliaryScore(song, 'drivingScore') }}</td>
                   <td>
-                    <button
+                    <bubbleBoxTrigger
+                      tag="button"
                       type="button"
+                      wrapper-tag="span"
                       class="set-auto-order-lock-btn"
                       :class="{ 'is-locked': !!blockEdge }"
                       :disabled="busy || loading"
@@ -932,7 +915,7 @@ onUnmounted(() => {
                           stroke-linecap="round"
                         />
                       </svg>
-                    </button>
+                    </bubbleBoxTrigger>
                   </td>
                   <td>
                     <button

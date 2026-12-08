@@ -12,10 +12,21 @@
 }
 
 .song-rows-root {
+  --order-block-rail-color: color-mix(in srgb, var(--warning-text) 88%, #ffffff 12%);
+  --order-block-rail-hover-color: color-mix(in srgb, var(--warning-text) 70%, #ffffff 30%);
+  --order-block-rail-glow: color-mix(in srgb, var(--warning-text) 34%, transparent);
+  --order-block-row-wash: color-mix(in srgb, var(--warning-text) 8%, transparent);
   position: relative;
   // Virtual rows move and are recycled during scrolling; they must not become
   // browser scroll anchors when covers or waveform canvases update asynchronously.
   overflow-anchor: none;
+}
+
+:global(.theme-light) .song-rows-root {
+  --order-block-rail-color: color-mix(in srgb, var(--warning-text) 74%, #f59e0b 26%);
+  --order-block-rail-hover-color: var(--warning-text);
+  --order-block-rail-glow: color-mix(in srgb, var(--warning-text) 20%, transparent);
+  --order-block-row-wash: color-mix(in srgb, var(--warning-text) 6%, transparent);
 }
 
 // 被拖拽源行：保持内容可读、温和降调，避免整块挖空闪烁或推挤抖动。
@@ -227,8 +238,7 @@
   }
 }
 
-.import-member-badge,
-.order-block-badge {
+.import-member-badge {
   order: -1;
   flex: none;
   font-size: 10px;
@@ -239,30 +249,53 @@
   padding: 0 3px;
 }
 
-.order-block-badge {
-  order: -2;
-  color: var(--text-weak);
-  border-color: color-mix(in srgb, var(--warning-text) 62%, var(--border));
+.song-row-item.is-order-block > .song-row-content:not(.selectedSong) {
+  background-image: linear-gradient(90deg, var(--order-block-row-wash) 0%, transparent 48px);
 }
 
-// 块尾标记排在标题文字之后，与块首标记对称。
-.order-block-badge--end {
-  order: 1;
-  margin-left: 4px;
-}
-
-// 排歌块竖条：紧贴选中条（3px accent）右侧，颜色用语义色，
-// 选中与成块两种状态可以同时出现而不会互相盖住。
-.song-row-item.is-order-block::after {
-  content: '';
+// 排歌块成组方括号导轨（┌─ │ ─┘）：紧贴选中条（3px accent）右侧的左边缘留白区，
+// 首尾各缩进 5px 并向内弯折 5px，相邻排歌块自然断开 10px，不侵占歌名列排版。
+.order-block-rail {
   position: absolute;
-  left: 3px;
+  left: 0;
   top: 0;
   bottom: 0;
-  width: 2px;
-  background: var(--warning-text);
-  pointer-events: none;
-  z-index: 2;
+  width: 10px;
+  z-index: 3;
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    box-sizing: border-box;
+    border-color: var(--order-block-rail-color);
+    border-style: solid;
+    border-width: 0 0 0 2px;
+    pointer-events: none;
+    transition:
+      border-color 120ms ease,
+      filter 120ms ease;
+  }
+
+  &:hover::before {
+    border-color: var(--order-block-rail-hover-color);
+    filter: drop-shadow(0 0 4px var(--order-block-rail-glow));
+  }
+}
+
+.song-row-item.is-order-block-start > .order-block-rail::before {
+  top: 5px;
+  border-top-width: 2px;
+  border-top-left-radius: 2px;
+}
+
+.song-row-item.is-order-block-end > .order-block-rail::before {
+  bottom: 5px;
+  border-bottom-width: 2px;
+  border-bottom-left-radius: 2px;
 }
 .cell-title {
   height: 100%;
