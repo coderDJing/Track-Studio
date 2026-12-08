@@ -1,6 +1,7 @@
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { createHorizontalBrowseDetailLiveCanvasWorker } from '@renderer/workers/horizontalBrowseDetailLiveCanvas.workerClient'
 import type {
+  HorizontalBrowseDetailLiveCanvasOverlayPatch,
   HorizontalBrowseDetailLiveCanvasRenderRequest,
   HorizontalBrowseDetailLiveCanvasWorkerIncoming,
   HorizontalBrowseDetailLiveCanvasWorkerOutgoing
@@ -143,6 +144,10 @@ export const createHorizontalBrowseDetailLiveCanvasBridge = (
     postMessage({ type: 'render', payload: request })
   }
 
+  const updateOverlay = (patch: HorizontalBrowseDetailLiveCanvasOverlayPatch) => {
+    postMessage({ type: 'updateOverlay', payload: patch })
+  }
+
   const dispose = () => {
     worker.removeEventListener('message', handleWorkerMessage)
     worker.terminate()
@@ -155,6 +160,7 @@ export const createHorizontalBrowseDetailLiveCanvasBridge = (
     stopPlayback,
     replaceRaw,
     render,
+    updateOverlay,
     dispose
   }
 }

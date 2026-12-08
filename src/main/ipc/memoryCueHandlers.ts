@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { mainFilePathKey } from '../filePathComparison'
 import type { ISongMemoryCue } from '../../types/globals'
 import {
   normalizeSongMemoryCueSec,
@@ -13,6 +14,23 @@ import {
   persistSharedSongMemoryCueDefinition
 } from '../services/sharedSongMemoryCues'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
+
+const memoryCueWriteLocks = new Map<string, Promise<unknown>>()
+
+const withSerialMemoryCueWrite = <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
+  const key = mainFilePathKey(filePath)
+  const previous = memoryCueWriteLocks.get(key) || Promise.resolve()
+  const pending = previous.then(task, task)
+  memoryCueWriteLocks.set(key, pending)
+  void pending
+    .finally(() => {
+      if (memoryCueWriteLocks.get(key) === pending) {
+        memoryCueWriteLocks.delete(key)
+      }
+    })
+    .catch(() => undefined)
+  return pending
+}
 
 export function registerMemoryCueHandlers() {
   ipcMain.handle('song:get-memory-cues', async (_event, payload?: { filePath?: string }) => {
@@ -39,28 +57,30 @@ export function registerMemoryCueHandlers() {
       const sec = normalizeSongMemoryCueSec(payload?.sec, payload?.durationSec)
       if (!filePath || sec === null) return { filePath, memoryCues: [] as ISongMemoryCue[] }
 
-      const current = await loadSharedSongMemoryCueDefinition(filePath)
-      const memoryCues =
-        payload?.isLoop &&
-        normalizeSongMemoryCueSec(payload?.loopEndSec, payload?.durationSec) !== null
-          ? upsertSongMemoryCueDefinition(
-              current?.memoryCues,
-              {
-                sec,
-                isLoop: true,
-                loopEndSec: payload?.loopEndSec
-              },
-              payload?.durationSec
-            )
-          : upsertSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
-      const persisted = (await persistSharedSongMemoryCueDefinition({
-        filePath,
-        memoryCues
-      })) || { filePath, memoryCues }
+      return await withSerialMemoryCueWrite(filePath, async () => {
+        const current = await loadSharedSongMemoryCueDefinition(filePath)
+        const memoryCues =
+          payload?.isLoop &&
+          normalizeSongMemoryCueSec(payload?.loopEndSec, payload?.durationSec) !== null
+            ? upsertSongMemoryCueDefinition(
+                current?.memoryCues,
+                {
+                  sec,
+                  isLoop: true,
+                  loopEndSec: payload?.loopEndSec
+                },
+                payload?.durationSec
+              )
+            : upsertSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
+        const persisted = (await persistSharedSongMemoryCueDefinition({
+          filePath,
+          memoryCues
+        })) || { filePath, memoryCues }
 
-      upsertMixtapeItemMemoryCuesByFilePath([{ filePath, memoryCues: persisted.memoryCues }])
-      emitSongMemoryCuesUpdated(persisted)
-      return persisted
+        upsertMixtapeItemMemoryCuesByFilePath([{ filePath, memoryCues: persisted.memoryCues }])
+        emitSongMemoryCuesUpdated(persisted)
+        return persisted
+      })
     }
   )
 
@@ -72,16 +92,18 @@ export function registerMemoryCueHandlers() {
       const sec = normalizeSongMemoryCueSec(payload?.sec, payload?.durationSec)
       if (!filePath || sec === null) return { filePath, memoryCues: [] as ISongMemoryCue[] }
 
-      const current = await loadSharedSongMemoryCueDefinition(filePath)
-      const memoryCues = removeSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
-      const persisted = (await persistSharedSongMemoryCueDefinition({
-        filePath,
-        memoryCues
-      })) || { filePath, memoryCues }
+      return await withSerialMemoryCueWrite(filePath, async () => {
+        const current = await loadSharedSongMemoryCueDefinition(filePath)
+        const memoryCues = removeSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
+        const persisted = (await persistSharedSongMemoryCueDefinition({
+          filePath,
+          memoryCues
+        })) || { filePath, memoryCues }
 
-      upsertMixtapeItemMemoryCuesByFilePath([{ filePath, memoryCues: persisted.memoryCues }])
-      emitSongMemoryCuesUpdated(persisted)
-      return persisted
+        upsertMixtapeItemMemoryCuesByFilePath([{ filePath, memoryCues: persisted.memoryCues }])
+        emitSongMemoryCuesUpdated(persisted)
+        return persisted
+      })
     }
   )
 }

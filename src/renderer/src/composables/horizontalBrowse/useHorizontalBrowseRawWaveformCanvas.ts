@@ -28,7 +28,8 @@ import {
   type HorizontalBrowseRawWaveformDrawScheduler
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformDrawScheduler'
 import { createHorizontalBrowseRawWaveformDragReleaseState } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformDragReleaseState'
-import { createHorizontalBrowseRawWaveformDragPresentation } from './horizontalBrowseRawWaveformDragPresentation'
+import { createHorizontalBrowseRawWaveformDragSession } from './horizontalBrowseRawWaveformDragSession'
+import { createHorizontalBrowseRawWaveformOverlayPatcher } from './horizontalBrowseRawWaveformOverlayPatch'
 import { shouldCommitHorizontalBrowseDragReleaseRenderedViewport } from '@renderer/composables/horizontalBrowse/horizontalBrowseDragPresentationRelease'
 import {
   resolveHorizontalBrowseAudioEditAccentColor,
@@ -885,101 +886,49 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     return applyDisplayViewport(viewportStartSec, viewportDurationSec)
   }
 
-  const beginDragCanvasPresentation = () => {
-    const fromLivePlayback = options.playing.value && !resolveStableWaveformSource()
-    const viewportStartSec = fromLivePlayback
-      ? resolvePlaybackAlignedStart(Number(options.currentSeconds()) || 0)
-      : resolveRenderedCanvasViewportStartSec()
-    linkedReleaseActivation = null
-    playbackRawSettleUntilMs = 0
-    dragReleaseState.reset()
-    surfaceVisibility.clearPreservedSurface()
-    clearStableRevisionReplacementState()
-    stablePresentation.stopPlayback()
-    liveCanvasBridge.stopPlayback()
-    const duration = resolveVisibleDurationSec()
-    const rangeStartSec = fromLivePlayback ? viewportStartSec : lastRenderedRangeStartSec
-    const rangeDurationSec = fromLivePlayback ? duration : lastRenderedRangeDurationSec
-    const width = wrapRef.value?.clientWidth ?? 0
-    dragPresentation.start(
-      viewportStartSec === null || rangeStartSec === null || rangeDurationSec === null
-        ? null
-        : {
-            viewportStartSec,
-            minViewportStartSec: Math.min(viewportStartSec, rangeStartSec),
-            maxViewportStartSec: Math.max(
-              viewportStartSec,
-              rangeStartSec + rangeDurationSec - duration
-            ),
-            pixelsPerSec: width / duration,
-            offsetCssPx: liveCanvasBuffers.resolveActiveTranslateX()
-          },
-      fromLivePlayback
-    )
-    return {
-      viewportStartSec
-    }
-  }
+  const { dragPresentation, beginDragCanvasPresentation, endDragCanvasPresentation } =
+    createHorizontalBrowseRawWaveformDragSession({
+      options,
+      wrapRef,
+      liveCanvasBuffers,
+      dragReleaseState,
+      surfaceVisibility,
+      stablePresentation,
+      stopWorkerPlayback: () => liveCanvasBridge.stopPlayback(),
+      resolveStableWaveformSource,
+      resolvePlaybackAlignedStart,
+      resolveRenderedCanvasViewportStartSec,
+      resolveVisibleDurationSec,
+      getLastRenderedRange: () => ({
+        startSec: lastRenderedRangeStartSec,
+        durationSec: lastRenderedRangeDurationSec
+      }),
+      clearStableRevisionReplacementState,
+      resetDragTrackingFlags: () => {
+        linkedReleaseActivation = null
+        playbackRawSettleUntilMs = 0
+      },
+      setLinkedReleaseActivation: (value) => {
+        linkedReleaseActivation = value
+      },
+      bumpRenderToken: () => {
+        liveCanvasRenderToken += 1
+      },
+      applyDisplayViewport,
+      syncDisplayViewportFromRenderedCanvas,
+      queueLiveWaveformRender
+    })
 
-  const dragPresentation = createHorizontalBrowseRawWaveformDragPresentation({
-    getViewportStartSec: () => options.previewStartSec.value,
-    requestFrame: (viewportStartSec) => {
-      const rawData = options.rawData.value
-      if (!hasHorizontalBrowseDrawableRawFrames(rawData)) return
-      queueLiveWaveformRender({
-        rangeStartSec: viewportStartSec,
-        rangeDurationSec: resolveVisibleDurationSec(),
-        rawData,
-        maxSamplesPerPixel: PREVIEW_MAX_SAMPLES_PER_PIXEL,
-        allowScrollReuse: false,
-        preferRawPeaksOnly: false,
-        dragPresentation: true
-      })
-    },
-    present: (offset, viewportStartSec) => {
-      liveCanvasBuffers.applyPresentationOffset(offset, true)
-      applyDisplayViewport(viewportStartSec, resolveVisibleDurationSec())
-    }
+  const overlayPatcher = createHorizontalBrowseRawWaveformOverlayPatcher({
+    options,
+    canPatchInPlace: () =>
+      liveCanvasAttached &&
+      (displayReady.value || placeholderVisible.value) &&
+      lastRenderedRangeStartSec !== null &&
+      lastRenderedRangeDurationSec !== null,
+    postOverlayPatch: (patch) => liveCanvasBridge.updateOverlay(patch),
+    scheduleFullDraw: () => scheduleDraw()
   })
-
-  const endDragCanvasPresentation = (viewportStartSec?: number, linkedRelease = false) => {
-    if (!dragPresentation.isActive()) {
-      return {
-        requiresRender: false
-      }
-    }
-    const safeViewportStartSec = Number.isFinite(Number(viewportStartSec))
-      ? Number(viewportStartSec)
-      : null
-    linkedReleaseActivation = linkedRelease
-      ? 'linked'
-      : options.linkedGridActive?.() === true
-        ? 'stable'
-        : null
-    const visibleDurationSec = Math.max(0.001, Number(resolveVisibleDurationSec()) || 0)
-    if (dragPresentation.stop()) liveCanvasRenderToken += 1
-    dragReleaseState.resetForDragEnd(safeViewportStartSec)
-    if (safeViewportStartSec !== null) {
-      applyDisplayViewport(safeViewportStartSec, visibleDurationSec)
-    }
-    if (
-      safeViewportStartSec !== null &&
-      resolveStableWaveformSource() &&
-      stablePresentation.applyViewportRangeStart(safeViewportStartSec)
-    ) {
-      dragReleaseState.reset()
-      surfaceVisibility.preserveUntilNextReady()
-      syncDisplayViewportFromRenderedCanvas()
-      return {
-        requiresRender: true
-      }
-    }
-    dragReleaseState.startPending(safeViewportStartSec)
-    surfaceVisibility.preserveUntilNextReady()
-    return {
-      requiresRender: true
-    }
-  }
 
   const hideStableCanvasPresentation = () => {
     clearStableFullRenderTimer()
@@ -1006,6 +955,10 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     scheduleDraw()
   }
 
+  const scheduleMarkerOverlayDraw = () => {
+    overlayPatcher.scheduleMarkerOverlayDraw()
+  }
+
   const resetGridRenderer = () => {
     clearGridCanvas()
   }
@@ -1025,6 +978,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
   }
 
   const dispose = () => {
+    overlayPatcher.dispose()
     clearStableFullRenderTimer()
     clearDisplayReadyRevealTimer()
     resetLiveWaveformData()
@@ -1066,6 +1020,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     resolveRenderedCanvasViewportStartSec,
     dragPresentationReleaseActive: dragReleaseState.active,
     scheduleGridOverlayDraw,
+    scheduleMarkerOverlayDraw,
     resetGridRenderer,
     resetLiveWaveformData,
     stopLiveWaveformPlayback,

@@ -68,6 +68,7 @@ type HorizontalBrowseRawWaveformDetailLifecycleParams = {
   syncGridStateFromSongForDisplay: () => void
   emitToolbarState: () => void
   scheduleGridOverlayDraw: () => void
+  scheduleMarkerOverlayDraw?: () => void
   scheduleDraw: () => void
   invalidateWaveformTiles: (options?: { preserveDisplay?: boolean }) => void
   resetGridRenderer: () => void
@@ -147,6 +148,14 @@ export const useHorizontalBrowseRawWaveformDetailLifecycle = (
     }
   )
 
+  const drawMarkerOverlay = () => {
+    if (params.scheduleMarkerOverlayDraw) {
+      params.scheduleMarkerOverlayDraw()
+      return
+    }
+    params.scheduleDraw()
+  }
+
   watch(
     () =>
       [
@@ -159,14 +168,14 @@ export const useHorizontalBrowseRawWaveformDetailLifecycle = (
         props.audioEditPendingEndSec ?? null
       ] as const,
     () => {
-      params.scheduleDraw()
+      drawMarkerOverlay()
     }
   )
 
   watch(
     () => props.hotCues,
     () => {
-      params.scheduleDraw()
+      drawMarkerOverlay()
     },
     { deep: true }
   )
@@ -174,7 +183,7 @@ export const useHorizontalBrowseRawWaveformDetailLifecycle = (
   watch(
     () => props.memoryCues,
     () => {
-      params.scheduleDraw()
+      drawMarkerOverlay()
     },
     { deep: true }
   )

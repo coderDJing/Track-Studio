@@ -6,6 +6,7 @@ import { clampNumber } from '@renderer/composables/horizontalBrowse/horizontalBr
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { resolveCanvasScaleMetrics } from '@renderer/utils/canvasScale'
 import { createHorizontalBrowseDetailLiveCanvasOverlayRenderer } from './horizontalBrowseDetailLiveCanvasOverlay'
+import { createHorizontalBrowseDetailLiveCanvasCommittedOverlays } from './horizontalBrowseDetailLiveCanvasOverlayState'
 import { createHorizontalBrowseDetailLiveCanvasBufferManager } from './horizontalBrowseDetailLiveCanvasBuffers'
 import { createHorizontalBrowseDetailLiveCanvasRawStore } from './horizontalBrowseDetailLiveCanvasRawStore'
 import { renderHorizontalBrowseTimelineFallback } from './horizontalBrowseDetailLiveCanvasTimelineFallback'
@@ -63,6 +64,7 @@ let scrollScratchCanvas: OffscreenCanvas | null = null
 let scrollScratchCtx: OffscreenCanvasRenderingContext2D | null = null
 let pendingRender: HorizontalBrowseDetailLiveCanvasRenderRequest | null = null
 let renderTimer: ReturnType<typeof setTimeout> | null = null
+const committedOverlays = createHorizontalBrowseDetailLiveCanvasCommittedOverlays()
 let playbackAnimation: PlaybackAnimationState | null = null
 let playbackAnimationToken = 0
 let playbackTimer: ReturnType<typeof setTimeout> | null = null
@@ -264,6 +266,7 @@ const clearWaveformPixels = () => {
 const clearCanvasPixels = () => {
   pendingRender = null
   stopPlaybackAnimation()
+  committedOverlays.clear()
   canvasBufferManager.clearAll()
   // 分块路径：块画布像素也要清，否则主线程块池失效后旧块内容仍会露出来。
   clearDeferredTileWork()
@@ -578,6 +581,14 @@ const processRender = (
           lastWaveformScrollShiftScaledPx
         )
       : null
+  if (overlayRenderResult) {
+    committedOverlays.record(
+      request.renderTargetIndex,
+      request,
+      committedRangeStartSec,
+      committedRangeDurationSec
+    )
+  }
   if (
     metrics &&
     renderState &&
@@ -594,6 +605,12 @@ const processRender = (
         committedRangeStartSec,
         committedRangeDurationSec,
         lastWaveformScrollShiftScaledPx
+      )
+      committedOverlays.record(
+        request.renderSourceIndex,
+        request,
+        committedRangeStartSec,
+        committedRangeDurationSec
       )
     }
   }
@@ -1028,6 +1045,7 @@ self.onmessage = (event: MessageEvent<HorizontalBrowseDetailLiveCanvasWorkerInco
     ctx = selected?.ctx ?? null
     overlayRenderer = selected?.overlayRenderer ?? overlayRenderer
     scrollSourceCanvas = canvas
+    committedOverlays.clear()
     resetFrameState()
     return
   }
@@ -1055,5 +1073,19 @@ self.onmessage = (event: MessageEvent<HorizontalBrowseDetailLiveCanvasWorkerInco
 
   if (message.type === 'render') {
     scheduleRender(message.payload)
+    return
+  }
+
+  if (message.type === 'updateOverlay') {
+    committedOverlays.handleWorkerOverlayUpdate({
+      patch: message.payload,
+      bufferManager: canvasBufferManager,
+      getPendingRender: () => pendingRender,
+      setPendingRender: (next) => {
+        pendingRender = next
+      },
+      playbackAnimation,
+      deferredTileWork
+    })
   }
 }

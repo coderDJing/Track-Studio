@@ -1,4 +1,12 @@
-import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import {
+  areSongHotCuesEqual,
+  normalizeSongHotCueSec,
+  normalizeSongHotCues,
+  removeSongHotCue,
+  upsertSongHotCue,
+  upsertSongHotCueDefinition
+} from '@shared/hotCues'
 import type { ISongHotCue, ISongInfo } from 'src/types/globals'
 import { mergeHorizontalBrowseSongWithHotCues } from '@renderer/composables/horizontalBrowse/horizontalBrowseShellSongs'
 import type {
@@ -40,14 +48,90 @@ type UseHorizontalBrowseDeckHotCuesParams = {
   isDeckLoopActive: (deck: DeckKey) => boolean
 }
 
+type FileWriteQueueState = {
+  chain: Promise<void>
+  pendingCount: number
+  confirmedHotCues: ISongHotCue[]
+}
+
+const yieldAfterPaint = (): Promise<void> => {
+  if (typeof requestAnimationFrame === 'function') {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        setTimeout(resolve, 0)
+      })
+    })
+  }
+  return Promise.resolve()
+}
+
 export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHotCuesParams) => {
+  const writeQueues = new Map<string, FileWriteQueueState>()
+
   const patchDeckSongHotCues = (deck: DeckKey, hotCues: ISongHotCue[]) => {
     const currentSong = params.resolveDeckSong(deck)
     if (!currentSong) return
+    if (Array.isArray(currentSong.hotCues) && areSongHotCuesEqual(currentSong.hotCues, hotCues)) {
+      return
+    }
     params.setDeckSong(deck, {
       ...currentSong,
       hotCues
     })
+  }
+
+  const patchMatchingDecksHotCues = (filePath: string, hotCues: ISongHotCue[]) => {
+    for (const deck of ['top', 'bottom'] as const) {
+      if (sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, filePath)) {
+        patchDeckSongHotCues(deck, hotCues)
+      }
+    }
+  }
+
+  const enqueueLocalHotCueWrite = (
+    filePath: string,
+    previousHotCues: ISongHotCue[] | undefined,
+    task: () => Promise<{ hotCues?: ISongHotCue[] } | null>
+  ) => {
+    const key = rendererFilePathKey(filePath)
+    let state = writeQueues.get(key)
+    if (!state) {
+      state = {
+        chain: Promise.resolve(),
+        pendingCount: 0,
+        confirmedHotCues: normalizeSongHotCues(previousHotCues)
+      }
+      writeQueues.set(key, state)
+    }
+    const queueState = state
+    queueState.pendingCount += 1
+
+    const run = async () => {
+      try {
+        await yieldAfterPaint()
+        const result = await task()
+        if (Array.isArray(result?.hotCues)) {
+          queueState.confirmedHotCues = normalizeSongHotCues(result.hotCues)
+        }
+        if (queueState.pendingCount === 1) {
+          patchMatchingDecksHotCues(filePath, queueState.confirmedHotCues)
+        }
+      } catch (error) {
+        console.error('[hotCue] background persist failed', error)
+        if (queueState.pendingCount === 1) {
+          patchMatchingDecksHotCues(filePath, queueState.confirmedHotCues)
+        }
+      } finally {
+        queueState.pendingCount = Math.max(0, queueState.pendingCount - 1)
+        if (queueState.pendingCount === 0) {
+          writeQueues.delete(key)
+        }
+      }
+    }
+
+    const next = queueState.chain.then(run, run)
+    queueState.chain = next
+    return next
   }
 
   const triggerDeckHotCuePlayback = async (deck: DeckKey, cueSec: number) => {
@@ -84,33 +168,59 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
         ? definition
         : { sec: params.resolveDeckMarkerPlacementSec(deck), isLoop: false, loopEndSec: undefined }
 
-    const result = isEditablePioneerUsbSong(song)
-      ? await editPioneerUsbSong(song, {
-          kind: 'set-hot-cue',
-          cue: {
-            slot,
-            ...cueDefinition,
-            sec: Math.round(cueDefinition.sec * 1000) / 1000,
-            loopEndSec:
-              cueDefinition.loopEndSec === undefined
-                ? undefined
-                : Math.round(cueDefinition.loopEndSec * 1000) / 1000
-          }
-        })
-      : ((await window.electron.ipcRenderer.invoke('song:set-hot-cue', {
+    if (isEditablePioneerUsbSong(song)) {
+      const result = await editPioneerUsbSong(song, {
+        kind: 'set-hot-cue',
+        cue: {
+          slot,
+          ...cueDefinition,
+          sec: Math.round(cueDefinition.sec * 1000) / 1000,
+          loopEndSec:
+            cueDefinition.loopEndSec === undefined
+              ? undefined
+              : Math.round(cueDefinition.loopEndSec * 1000) / 1000
+        }
+      })
+      if (!result) return
+      if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
+      const nextHotCues = Array.isArray(result.hotCues)
+        ? result.hotCues
+        : [{ slot, sec: cueDefinition.sec }]
+      patchDeckSongHotCues(deck, nextHotCues)
+      return
+    }
+
+    const durationSec = params.resolveDeckDurationSeconds(deck)
+    const previousHotCues = song.hotCues
+    const optimisticHotCues =
+      cueDefinition.isLoop && normalizeSongHotCueSec(cueDefinition.loopEndSec, durationSec) !== null
+        ? upsertSongHotCueDefinition(
+            previousHotCues,
+            {
+              slot,
+              sec: cueDefinition.sec,
+              isLoop: true,
+              loopEndSec: cueDefinition.loopEndSec
+            },
+            durationSec
+          )
+        : upsertSongHotCue(previousHotCues, slot, cueDefinition.sec, durationSec)
+
+    patchMatchingDecksHotCues(song.filePath, optimisticHotCues)
+
+    await enqueueLocalHotCueWrite(
+      song.filePath,
+      previousHotCues,
+      () =>
+        window.electron.ipcRenderer.invoke('song:set-hot-cue', {
           filePath: song.filePath,
           slot,
           sec: cueDefinition.sec,
           isLoop: cueDefinition.isLoop,
           loopEndSec: cueDefinition.loopEndSec,
-          durationSec: params.resolveDeckDurationSeconds(deck)
-        })) as { hotCues?: ISongHotCue[] } | null)
-    if (isEditablePioneerUsbSong(song) && !result) return
-    if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
-    const nextHotCues = Array.isArray(result?.hotCues)
-      ? result.hotCues
-      : [{ slot, sec: cueDefinition.sec }]
-    patchDeckSongHotCues(deck, nextHotCues)
+          durationSec
+        }) as Promise<{ hotCues?: ISongHotCue[] } | null>
+    )
   }
 
   const handleDeckHotCueTrigger = async (deck: DeckKey, sec: number) => {
@@ -126,20 +236,40 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
     if (!existingHotCue) return
     if (isRekordboxExternalPlaybackSource('', song) && !isEditablePioneerUsbSong(song)) return
 
-    const result = isEditablePioneerUsbSong(song)
-      ? await editPioneerUsbSong(song, { kind: 'delete-hot-cue', slot })
-      : ((await window.electron.ipcRenderer.invoke('song:delete-hot-cue', {
+    if (isEditablePioneerUsbSong(song)) {
+      const result = await editPioneerUsbSong(song, { kind: 'delete-hot-cue', slot })
+      if (!result) return
+      if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
+      patchDeckSongHotCues(deck, Array.isArray(result.hotCues) ? result.hotCues : [])
+      params.syncDeckRenderState({ force: deck })
+      return
+    }
+
+    const durationSec = params.resolveDeckDurationSeconds(deck)
+    const previousHotCues = song.hotCues
+    const optimisticHotCues = removeSongHotCue(previousHotCues, slot, durationSec)
+    patchMatchingDecksHotCues(song.filePath, optimisticHotCues)
+    params.syncDeckRenderState({ force: deck })
+
+    await enqueueLocalHotCueWrite(
+      song.filePath,
+      previousHotCues,
+      () =>
+        window.electron.ipcRenderer.invoke('song:delete-hot-cue', {
           filePath: song.filePath,
           slot,
-          durationSec: params.resolveDeckDurationSeconds(deck)
-        })) as { hotCues?: ISongHotCue[] } | null)
-    if (isEditablePioneerUsbSong(song) && !result) return
-    if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
-    patchDeckSongHotCues(deck, Array.isArray(result?.hotCues) ? result.hotCues : [])
-    params.syncDeckRenderState({ force: deck })
+          durationSec
+        }) as Promise<{ hotCues?: ISongHotCue[] } | null>
+    )
   }
 
   const handleSongHotCuesUpdated = (_event: unknown, payload: SongHotCuePayload) => {
+    const payloadPath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
+    if (payloadPath) {
+      const pending = writeQueues.get(rendererFilePathKey(payloadPath))
+      if (pending && pending.pendingCount > 0) return
+    }
+
     const topSong = params.resolveDeckSong('top')
     if (topSong) {
       const nextTopSong = mergeHorizontalBrowseSongWithHotCues(topSong, payload)

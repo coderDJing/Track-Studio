@@ -99,6 +99,18 @@ export type HorizontalBrowseDetailLiveCanvasTilePlan = {
   visibleSlotIndexes: number[]
 }
 
+export type HorizontalBrowseDetailLiveCanvasOverlayPatch = {
+  cueSeconds: number | null
+  hotCues: ISongHotCue[]
+  memoryCues: ISongMemoryCue[]
+  loopRange: HorizontalBrowseDetailLiveCanvasLoopRange | null
+  audioEditSelection?: HorizontalBrowseDetailLiveCanvasLoopRange | null
+  audioEditPendingStartSec?: number | null
+  audioEditPendingEndSec?: number | null
+  audioEditAccentColor?: string
+  cueAccentColor: string
+}
+
 export type HorizontalBrowseDetailLiveCanvasWorkerIncoming =
   | {
       type: 'attachCanvas'
@@ -129,6 +141,10 @@ export type HorizontalBrowseDetailLiveCanvasWorkerIncoming =
   | {
       type: 'render'
       payload: HorizontalBrowseDetailLiveCanvasRenderRequest
+    }
+  | {
+      type: 'updateOverlay'
+      payload: HorizontalBrowseDetailLiveCanvasOverlayPatch
     }
 
 export type HorizontalBrowseDetailLiveCanvasWorkerOutgoing =

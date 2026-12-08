@@ -1,5 +1,13 @@
-import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { sameEngineMemoryCueAddress } from '@shared/memoryCues'
+import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import {
+  areSongMemoryCuesEqual,
+  normalizeSongMemoryCueSec,
+  normalizeSongMemoryCues,
+  removeSongMemoryCue,
+  sameEngineMemoryCueAddress,
+  upsertSongMemoryCue,
+  upsertSongMemoryCueDefinition
+} from '@shared/memoryCues'
 import type { EngineMemoryCueAddress, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import {
   editPioneerUsbSong,
@@ -29,16 +37,95 @@ type UseHorizontalBrowseDeckMemoryCuesParams = {
   ) => Promise<void>
 }
 
+type FileWriteQueueState = {
+  chain: Promise<void>
+  pendingCount: number
+  confirmedMemoryCues: ISongMemoryCue[]
+}
+
+const yieldAfterPaint = (): Promise<void> => {
+  if (typeof requestAnimationFrame === 'function') {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        setTimeout(resolve, 0)
+      })
+    })
+  }
+  return Promise.resolve()
+}
+
 export const useHorizontalBrowseDeckMemoryCues = (
   params: UseHorizontalBrowseDeckMemoryCuesParams
 ) => {
+  const writeQueues = new Map<string, FileWriteQueueState>()
+
   const patchDeckSongMemoryCues = (deck: DeckKey, memoryCues: ISongMemoryCue[]) => {
     const currentSong = params.resolveDeckSong(deck)
     if (!currentSong) return
+    if (
+      Array.isArray(currentSong.memoryCues) &&
+      areSongMemoryCuesEqual(currentSong.memoryCues, memoryCues)
+    ) {
+      return
+    }
     params.setDeckSong(deck, {
       ...currentSong,
       memoryCues
     })
+  }
+
+  const patchMatchingDecksMemoryCues = (filePath: string, memoryCues: ISongMemoryCue[]) => {
+    for (const deck of ['top', 'bottom'] as const) {
+      if (sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, filePath)) {
+        patchDeckSongMemoryCues(deck, memoryCues)
+      }
+    }
+  }
+
+  const enqueueLocalMemoryCueWrite = (
+    filePath: string,
+    previousMemoryCues: ISongMemoryCue[] | undefined,
+    task: () => Promise<{ memoryCues?: ISongMemoryCue[] } | null>
+  ) => {
+    const key = rendererFilePathKey(filePath)
+    let state = writeQueues.get(key)
+    if (!state) {
+      state = {
+        chain: Promise.resolve(),
+        pendingCount: 0,
+        confirmedMemoryCues: normalizeSongMemoryCues(previousMemoryCues)
+      }
+      writeQueues.set(key, state)
+    }
+    const queueState = state
+    queueState.pendingCount += 1
+
+    const run = async () => {
+      try {
+        await yieldAfterPaint()
+        const result = await task()
+        if (Array.isArray(result?.memoryCues)) {
+          queueState.confirmedMemoryCues = normalizeSongMemoryCues(result.memoryCues)
+        }
+        if (queueState.pendingCount === 1) {
+          patchMatchingDecksMemoryCues(filePath, queueState.confirmedMemoryCues)
+        }
+      } catch (error) {
+        console.error('[memoryCue] background persist failed', error)
+        if (queueState.pendingCount === 1) {
+          patchMatchingDecksMemoryCues(filePath, queueState.confirmedMemoryCues)
+        }
+      } finally {
+        queueState.pendingCount = Math.max(0, queueState.pendingCount - 1)
+        if (queueState.pendingCount === 0) {
+          writeQueues.delete(key)
+        }
+      }
+    }
+
+    const next = queueState.chain.then(run, run)
+    queueState.chain = next
+    return next
   }
 
   const handleDeckMemoryCueCreate = async (deck: DeckKey, address?: EngineMemoryCueAddress) => {
@@ -49,29 +136,50 @@ export const useHorizontalBrowseDeckMemoryCues = (
     const engine = song.pioneerUsbSource?.libraryType === 'engineLibrary'
     if (address && (!engine || (address.kind === 'saved-loop' && !cueDefinition.isLoop))) return
     const main = engine && (address?.kind === 'main' || !cueDefinition.isLoop)
-    const result = isEditablePioneerUsbSong(song)
-      ? await editPioneerUsbSong(song, {
-          kind: 'add-memory-cue',
-          ...(engine && !main && !address ? { newLoop: true } : {}),
-          cue: {
-            ...cueDefinition,
-            ...(engine && (address || main) ? { engineCue: address ?? { kind: 'main' } } : {}),
-            sec: Math.round(cueDefinition.sec * 1000) / 1000,
-            loopEndSec:
-              cueDefinition.loopEndSec === undefined
-                ? undefined
-                : Math.round(cueDefinition.loopEndSec * 1000) / 1000
-          }
-        })
-      : ((await window.electron.ipcRenderer.invoke('song:add-memory-cue', {
+
+    if (isEditablePioneerUsbSong(song)) {
+      const result = await editPioneerUsbSong(song, {
+        kind: 'add-memory-cue',
+        ...(engine && !main && !address ? { newLoop: true } : {}),
+        cue: {
+          ...cueDefinition,
+          ...(engine && (address || main) ? { engineCue: address ?? { kind: 'main' } } : {}),
+          sec: Math.round(cueDefinition.sec * 1000) / 1000,
+          loopEndSec:
+            cueDefinition.loopEndSec === undefined
+              ? undefined
+              : Math.round(cueDefinition.loopEndSec * 1000) / 1000
+        }
+      })
+      if (!result) return
+      if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
+      patchDeckSongMemoryCues(deck, Array.isArray(result.memoryCues) ? result.memoryCues : [])
+      return
+    }
+
+    const previousMemoryCues = song.memoryCues
+    const optimisticMemoryCues =
+      cueDefinition.isLoop && normalizeSongMemoryCueSec(cueDefinition.loopEndSec) !== null
+        ? upsertSongMemoryCueDefinition(previousMemoryCues, {
+            sec: cueDefinition.sec,
+            isLoop: true,
+            loopEndSec: cueDefinition.loopEndSec
+          })
+        : upsertSongMemoryCue(previousMemoryCues, cueDefinition.sec)
+
+    patchMatchingDecksMemoryCues(song.filePath, optimisticMemoryCues)
+
+    await enqueueLocalMemoryCueWrite(
+      song.filePath,
+      previousMemoryCues,
+      () =>
+        window.electron.ipcRenderer.invoke('song:add-memory-cue', {
           filePath: song.filePath,
           sec: cueDefinition.sec,
           isLoop: cueDefinition.isLoop,
           loopEndSec: cueDefinition.loopEndSec
-        })) as { memoryCues?: ISongMemoryCue[] } | null)
-    if (isEditablePioneerUsbSong(song) && !result) return
-    if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
-    patchDeckSongMemoryCues(deck, Array.isArray(result?.memoryCues) ? result.memoryCues : [])
+        }) as Promise<{ memoryCues?: ISongMemoryCue[] } | null>
+    )
   }
 
   const handleDeckMemoryCueDelete = async (
@@ -81,19 +189,32 @@ export const useHorizontalBrowseDeckMemoryCues = (
   ) => {
     const song = params.resolveDeckSong(deck)
     if (!song || !canEditSongCues(song)) return
-    const result = isEditablePioneerUsbSong(song)
-      ? await editPioneerUsbSong(song, {
-          kind: 'delete-memory-cue',
-          sec,
-          ...(engineCue ? { engineCue } : {})
-        })
-      : ((await window.electron.ipcRenderer.invoke('song:delete-memory-cue', {
+
+    if (isEditablePioneerUsbSong(song)) {
+      const result = await editPioneerUsbSong(song, {
+        kind: 'delete-memory-cue',
+        sec,
+        ...(engineCue ? { engineCue } : {})
+      })
+      if (!result) return
+      if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
+      patchDeckSongMemoryCues(deck, Array.isArray(result.memoryCues) ? result.memoryCues : [])
+      return
+    }
+
+    const previousMemoryCues = song.memoryCues
+    const optimisticMemoryCues = removeSongMemoryCue(previousMemoryCues, sec)
+    patchMatchingDecksMemoryCues(song.filePath, optimisticMemoryCues)
+
+    await enqueueLocalMemoryCueWrite(
+      song.filePath,
+      previousMemoryCues,
+      () =>
+        window.electron.ipcRenderer.invoke('song:delete-memory-cue', {
           filePath: song.filePath,
           sec
-        })) as { memoryCues?: ISongMemoryCue[] } | null)
-    if (isEditablePioneerUsbSong(song) && !result) return
-    if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
-    patchDeckSongMemoryCues(deck, Array.isArray(result?.memoryCues) ? result.memoryCues : [])
+        }) as Promise<{ memoryCues?: ISongMemoryCue[] } | null>
+    )
   }
 
   const handleDeckMemoryCueRecallPress = async (
@@ -115,6 +236,12 @@ export const useHorizontalBrowseDeckMemoryCues = (
   }
 
   const handleSongMemoryCuesUpdated = (_event: unknown, payload: SongMemoryCuePayload) => {
+    const payloadPath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
+    if (payloadPath) {
+      const pending = writeQueues.get(rendererFilePathKey(payloadPath))
+      if (pending && pending.pendingCount > 0) return
+    }
+
     const topSong = params.resolveDeckSong('top')
     if (topSong) {
       const nextTopSong = mergeHorizontalBrowseSongWithMemoryCues(topSong, payload)

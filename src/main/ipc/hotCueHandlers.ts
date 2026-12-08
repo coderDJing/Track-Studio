@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { mainFilePathKey } from '../filePathComparison'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from '../../types/globals'
 import {
   normalizeSongHotCueSec,
@@ -51,6 +52,23 @@ const copyAnalysisFields = (source: Partial<ISongInfo> | null | undefined) => {
 const hasAnalysisFields = (value: Partial<SongAnalysisFieldPayload>) =>
   ANALYSIS_FIELD_KEYS.some((key) => value[key] !== undefined)
 
+const hotCueWriteLocks = new Map<string, Promise<unknown>>()
+
+const withSerialHotCueWrite = <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
+  const key = mainFilePathKey(filePath)
+  const previous = hotCueWriteLocks.get(key) || Promise.resolve()
+  const pending = previous.then(task, task)
+  hotCueWriteLocks.set(key, pending)
+  void pending
+    .finally(() => {
+      if (hotCueWriteLocks.get(key) === pending) {
+        hotCueWriteLocks.delete(key)
+      }
+    })
+    .catch(() => undefined)
+  return pending
+}
+
 export function registerHotCueHandlers() {
   ipcMain.handle('song:get-hot-cues', async (_event, payload?: { filePath?: string }) => {
     const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
@@ -79,29 +97,31 @@ export function registerHotCueHandlers() {
       if (!filePath || slot === null || sec === null)
         return { filePath, hotCues: [] as ISongHotCue[] }
 
-      const current = await loadSharedSongHotCueDefinition(filePath)
-      const hotCues =
-        payload?.isLoop &&
-        normalizeSongHotCueSec(payload?.loopEndSec, payload?.durationSec) !== null
-          ? upsertSongHotCueDefinition(
-              current?.hotCues,
-              {
-                slot,
-                sec,
-                isLoop: true,
-                loopEndSec: payload?.loopEndSec
-              },
-              payload?.durationSec
-            )
-          : upsertSongHotCue(current?.hotCues, slot, sec, payload?.durationSec)
-      const persisted = (await persistSharedSongHotCueDefinition({
-        filePath,
-        hotCues
-      })) || { filePath, hotCues }
+      return await withSerialHotCueWrite(filePath, async () => {
+        const current = await loadSharedSongHotCueDefinition(filePath)
+        const hotCues =
+          payload?.isLoop &&
+          normalizeSongHotCueSec(payload?.loopEndSec, payload?.durationSec) !== null
+            ? upsertSongHotCueDefinition(
+                current?.hotCues,
+                {
+                  slot,
+                  sec,
+                  isLoop: true,
+                  loopEndSec: payload?.loopEndSec
+                },
+                payload?.durationSec
+              )
+            : upsertSongHotCue(current?.hotCues, slot, sec, payload?.durationSec)
+        const persisted = (await persistSharedSongHotCueDefinition({
+          filePath,
+          hotCues
+        })) || { filePath, hotCues }
 
-      upsertMixtapeItemHotCuesByFilePath([{ filePath, hotCues: persisted.hotCues }])
-      emitSongHotCuesUpdated(persisted)
-      return persisted
+        upsertMixtapeItemHotCuesByFilePath([{ filePath, hotCues: persisted.hotCues }])
+        emitSongHotCuesUpdated(persisted)
+        return persisted
+      })
     }
   )
 
@@ -113,16 +133,18 @@ export function registerHotCueHandlers() {
       const slot = normalizeSongHotCueSlot(payload?.slot)
       if (!filePath || slot === null) return { filePath, hotCues: [] as ISongHotCue[] }
 
-      const current = await loadSharedSongHotCueDefinition(filePath)
-      const hotCues = removeSongHotCue(current?.hotCues, slot, payload?.durationSec)
-      const persisted = (await persistSharedSongHotCueDefinition({
-        filePath,
-        hotCues
-      })) || { filePath, hotCues }
+      return await withSerialHotCueWrite(filePath, async () => {
+        const current = await loadSharedSongHotCueDefinition(filePath)
+        const hotCues = removeSongHotCue(current?.hotCues, slot, payload?.durationSec)
+        const persisted = (await persistSharedSongHotCueDefinition({
+          filePath,
+          hotCues
+        })) || { filePath, hotCues }
 
-      upsertMixtapeItemHotCuesByFilePath([{ filePath, hotCues: persisted.hotCues }])
-      emitSongHotCuesUpdated(persisted)
-      return persisted
+        upsertMixtapeItemHotCuesByFilePath([{ filePath, hotCues: persisted.hotCues }])
+        emitSongHotCuesUpdated(persisted)
+        return persisted
+      })
     }
   )
 
