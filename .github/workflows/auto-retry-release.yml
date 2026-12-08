@@ -1,0 +1,138 @@
+# Release 失败兜底：托管 runner 拿不到机器时自动重跑
+#
+# 背景：macOS arm64 托管 runner 容量紧张时，build_mac 会等满 15 分钟仍未分配到机器，
+# 作业以 cancelled 结束（注解：The job was not acquired by Runner of type hosted ...），
+# 随后 release 作业被跳过，整个 Release 运行标记为失败。
+# 这类失败与代码无关，重跑即可。本工作流只处理这一类，真正的构建失败一律不碰。
+#
+# 重试链在本作业内部循环完成（等待 -> 重跑失败作业 -> 轮询新一次尝试的结果），
+# 不依赖 workflow_run 事件二次触发，避免事件链在 GITHUB_TOKEN 场景下被吞掉。
+name: Auto Retry Release
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+
+# 同一运行只保留一个兜底实例，避免并发重复重跑
+concurrency:
+  group: auto-retry-release-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    # 只在 Release 失败时介入；成功/取消的运行一律不处理
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      MAX_ATTEMPTS: '3'
+      BASE_DELAY_SECONDS: '600'
+      POLL_INTERVAL_SECONDS: '60'
+      POLL_TIMEOUT_SECONDS: '5400'
+    steps:
+      - name: Retry runner acquisition failures
+        run: |
+          set -euo pipefail
+
+          summary() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+
+          summary "### Auto Retry Release"
+          summary ""
+          summary "- run: [$RUN_ID](/$GH_REPO/actions/runs/$RUN_ID) · branch/tag \`$RUN_HEAD_BRANCH\`"
+
+          # 「作业被取消且一个步骤都没跑」= runner 获取失败。
+          # 真正的构建失败 conclusion 是 failure，且必然有执行过的步骤（下一条判定）。
+          classify() {
+            local jobs_url="repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100"
+            INFRA_JOBS="$(gh api "$jobs_url" --jq '[.jobs[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0) | .name] | join(", ")')"
+            REAL_FAILURES="$(gh api "$jobs_url" --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')"
+          }
+
+          wait_for_attempt() {
+            local target="$1" waited=0 status current
+            while (( waited < POLL_TIMEOUT_SECONDS )); do
+              status="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.status')"
+              current="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt')"
+              if [[ "$status" == "completed" && "$current" -ge "$target" ]]; then
+                return 0
+              fi
+              sleep "$POLL_INTERVAL_SECONDS"
+              waited=$(( waited + POLL_INTERVAL_SECONDS ))
+            done
+            echo "::error::等待 run $RUN_ID 的第 $target 次尝试结束超时（${POLL_TIMEOUT_SECONDS}s）。"
+            return 1
+          }
+
+          while true; do
+            attempt="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt')"
+            conclusion="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.conclusion')"
+            classify
+            echo "attempt=$attempt conclusion=$conclusion infra=[$INFRA_JOBS] failed=[$REAL_FAILURES]"
+
+            if [[ "$conclusion" == "success" ]]; then
+              summary "- 第 ${attempt} 次尝试成功，无需重跑。"
+              echo "::notice::run $RUN_ID 第 ${attempt} 次尝试已成功。"
+              exit 0
+            fi
+
+            if [[ -n "$REAL_FAILURES" ]]; then
+              summary "- 真正失败的作业: \`${REAL_FAILURES}\`（非 runner 获取失败），不自动重跑。"
+              echo "::notice::存在真正失败的作业，跳过自动重跑：$REAL_FAILURES"
+              exit 0
+            fi
+
+            if [[ -z "$INFRA_JOBS" ]]; then
+              summary "- 未发现 runner 获取失败特征（被取消但未执行任何步骤的作业），不自动重跑。"
+              echo "::notice::未发现 runner 获取失败特征，跳过自动重跑。"
+              exit 0
+            fi
+
+            if (( attempt >= MAX_ATTEMPTS )); then
+              summary "- 已是第 ${attempt} 次尝试（上限 ${MAX_ATTEMPTS}），停止自动重跑，需人工检查 macOS runner 容量。"
+              echo "::warning::run $RUN_ID 已重试 $attempt 次仍失败，停止自动重跑。"
+              exit 0
+            fi
+
+            # 容量恢复需要时间，立即重跑大概率再次排队超时，按尝试次数线性退避。
+            delay=$(( BASE_DELAY_SECONDS * attempt ))
+            if (( delay > 1800 )); then
+              delay=1800
+            fi
+            summary "- 第 ${attempt} 次尝试在 \`${INFRA_JOBS}\` 上未获得 runner，等待 ${delay}s 后重跑。"
+            echo "等待 ${delay}s 后重跑 run ${RUN_ID}（当前第 ${attempt} 次尝试）。"
+            sleep "$delay"
+
+            gh run rerun "$RUN_ID" --failed
+            summary "- 已触发 \`gh run rerun --failed\`"
+            echo "已触发重跑，等待新一次尝试开始..."
+
+            # 重跑请求刚下发时 status/conclusion 仍是上一次尝试的值，先确认 attempt 已递增，
+            # 否则会把旧结论当成新结果，导致立刻重复重跑。
+            started=0
+            for _ in $(seq 1 36); do
+              current_attempt="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt')"
+              if (( current_attempt > attempt )); then
+                started=1
+                break
+              fi
+              sleep 5
+            done
+            if (( started == 0 )); then
+              echo "::error::重跑请求未生效：run_attempt 仍为 ${attempt}。"
+              summary "- 重跑请求未生效（attempt 未递增），停止。"
+              exit 1
+            fi
+
+            if ! wait_for_attempt $(( attempt + 1 )); then
+              exit 1
+            fi
+          done
