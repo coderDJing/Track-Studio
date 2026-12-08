@@ -111,6 +111,7 @@ export type HorizontalBrowseRawWaveformDetailExpose = {
     seconds: number,
     options?: { timeoutMs?: number }
   ) => Promise<boolean>
+  reanchorActiveDrag?: (seconds: number) => boolean
   commitLinkedGridVisualTransaction: (
     deckState?: HorizontalBrowseLinkedGridVisualTransactionDeckState,
     options?: HorizontalBrowseLinkedGridVisualTransactionCommitOptions

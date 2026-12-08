@@ -12,11 +12,7 @@ import type {
   HorizontalBrowseModeShellWaveformStackExpose,
   HorizontalBrowseModeShellWaveformStackModel
 } from '@renderer/components/horizontalBrowseModeShellWaveformStackTypes'
-import {
-  HORIZONTAL_BROWSE_EDIT_DETAIL_MAX_ZOOM,
-  HORIZONTAL_BROWSE_DETAIL_MAX_ZOOM,
-  HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM
-} from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
+import { HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
 import {
   resolveHorizontalBrowseDeckDurationSeconds,
   resolveHorizontalBrowseDeckGridBpm,
@@ -70,7 +66,6 @@ import { useHorizontalBrowseVolumeSync } from '@renderer/composables/horizontalB
 import { MAIN_WINDOW_PLAYBACK_SNAPSHOT_REQUEST_EVENT } from '@renderer/utils/mainWindowPlaybackHandoff'
 import { useHorizontalBrowseWaveformPresentationCoordinator } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationCoordinator'
 import { createHorizontalBrowseWaveformPresentationShellBridge } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationShellBridge'
-import type { HorizontalBrowseDetailZoomChangePayload } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformDetailTypes'
 import { createHorizontalBrowseModeShellDetailTransactions } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellDetailTransactions'
 import {
   resolveHorizontalBrowseLightThemeActive,
@@ -96,6 +91,7 @@ const waveformStackRef = ref<HorizontalBrowseModeShellWaveformStackExpose | null
 const resolveDetailRef = (deck: DeckKey) => waveformStackRef.value?.resolveDetailRef(deck) ?? null
 const {
   prepareDeckStableFrameForAnchor,
+  reanchorDeckActiveDrag,
   beginLinkedGridVisualTransaction,
   cancelLinkedGridVisualTransaction,
   commitLinkedGridVisualTransaction
@@ -380,6 +376,7 @@ const {
   dualTransportSyncActivating,
   dualTransportSyncDeactivating,
   canUseDualTransportSync,
+  bindWaveformDragBridge,
   activateDualTransportSync,
   deactivateDualTransportSync,
   handleDualTransportSyncToggle,
@@ -401,6 +398,7 @@ const {
   resolveDeckSong,
   resolveDeckPlaying,
   resolveDeckCurrentSeconds,
+  resolveDeckRenderCurrentSeconds,
   resolveDeckDurationSeconds,
   resolveTransportDeckSnapshot
 })
@@ -439,6 +437,10 @@ const {
   suppressDeckCueClick,
   isDeckWaveformDragging,
   resolveDeckWaveformDragAnchorSec,
+  resolveActiveWaveformDragSession,
+  cancelPendingWaveformDragReleases,
+  promoteActiveWaveformDragToLinked,
+  demoteLinkedWaveformDragToSingle,
   resolveDeckCuePreviewRuntimeState,
   resolveDeckLoopRange,
   resolveDeckLoopBeatLabel,
@@ -499,7 +501,7 @@ const {
   handleDeckRawWaveformDragStart: startNativeRawWaveformDrag,
   handleDeckRawWaveformScrubPreview: previewNativeRawWaveformDrag,
   handleDeckRawWaveformDragEnd: endNativeRawWaveformDrag,
-  markDetailZoomPresentation
+  handleDetailZoomChange
 } = createHorizontalBrowseWaveformPresentationShellBridge({
   presentation: waveformPresentation,
   resolveLinkedDragActive: () =>
@@ -509,7 +511,17 @@ const {
   resolveDeckWaveformDragAnchorSec,
   startDeckRawWaveformDrag,
   previewDeckRawWaveformScrub,
-  endDeckRawWaveformDrag
+  endDeckRawWaveformDrag,
+  resolveDeckSyncEnabled: (deck) => resolveDeckSyncUiEnabled(deck) || pendingBeatSync[deck],
+  resolveTransportDeckSnapshot,
+  reanchorDeckActiveDrag,
+  resolveActiveWaveformDragSession,
+  cancelPendingWaveformDragReleases,
+  promoteActiveWaveformDragToLinked,
+  demoteLinkedWaveformDragToSingle,
+  bindFaderWaveformDragBridge: bindWaveformDragBridge,
+  sharedDetailZoomState,
+  editDetailZoomState
 })
 const {
   editBeatStep,
@@ -629,40 +641,6 @@ const handleDeckEjectSong = createHorizontalBrowseDeckEjectHandler({
 const handleDeckQuantizeToggle = (deck: DeckKey) => {
   touchDeckInteraction(deck)
   toggleDeckQuantize(deck)
-}
-const handleSharedDetailZoomChange = (payload: HorizontalBrowseDetailZoomChangePayload) => {
-  const numeric = Number(payload?.value)
-  if (!Number.isFinite(numeric) || numeric <= 0) return
-  sharedDetailZoomState.value = {
-    value: Math.max(
-      HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM,
-      Math.min(HORIZONTAL_BROWSE_DETAIL_MAX_ZOOM, numeric)
-    ),
-    anchorRatio: Math.max(0, Math.min(1, Number(payload?.anchorRatio) || 0)),
-    sourceDirection: payload?.sourceDirection || null,
-    revision: sharedDetailZoomState.value.revision + 1
-  }
-}
-const handleEditDetailZoomChange = (payload: HorizontalBrowseDetailZoomChangePayload) => {
-  const numeric = Number(payload?.value)
-  if (!Number.isFinite(numeric) || numeric <= 0) return
-  editDetailZoomState.value = {
-    value: Math.max(
-      HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM,
-      Math.min(HORIZONTAL_BROWSE_EDIT_DETAIL_MAX_ZOOM, numeric)
-    ),
-    anchorRatio: Math.max(0, Math.min(1, Number(payload?.anchorRatio) || 0)),
-    sourceDirection: payload?.sourceDirection || null,
-    revision: editDetailZoomState.value.revision + 1
-  }
-}
-const handleDetailZoomChange = (payload: HorizontalBrowseDetailZoomChangePayload) => {
-  if (!markDetailZoomPresentation(payload)) return
-  if (horizontalBrowseViewMode.value === 'edit') {
-    handleEditDetailZoomChange(payload)
-    return
-  }
-  handleSharedDetailZoomChange(payload)
 }
 const shouldPreserveGridShiftPhase = (deck: DeckKey) => {
   const snapshot = resolveTransportDeckSnapshot(deck)

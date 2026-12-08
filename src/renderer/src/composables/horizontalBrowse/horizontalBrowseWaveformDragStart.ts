@@ -55,7 +55,7 @@ export const createHorizontalBrowseWaveformDragStart = (
       clampTimelineSeconds: (deck: DeckKey, seconds: number) => number
     }
 ) => {
-  const startDeckDrag = (deck: DeckKey, anchorSec?: number) => {
+  const startDeckDrag = (deck: DeckKey, anchorSec?: number, sourceDeck: DeckKey = deck) => {
     params.touchDeckInteraction(deck)
     const state = params.dragStates[deck]
     if (state.active) return
@@ -65,6 +65,7 @@ export const createHorizontalBrowseWaveformDragStart = (
       ? renderAnchor
       : Number(snapshot.currentSec) || 0
     state.active = true
+    state.sourceDeck = sourceDeck
     state.wasPlaying = snapshot.playing
     state.startAnchorSec = params.clampTimelineSeconds(deck, anchorSec ?? rawAnchor)
     state.anchorSec = state.startAnchorSec
@@ -78,8 +79,8 @@ export const createHorizontalBrowseWaveformDragStart = (
     if (params.isLinked()) {
       const otherDeck = resolveOtherHorizontalBrowseLinkedDeck(deck)
       const positions = captureLinkedPositions(params)
-      startDeckDrag(deck, positions[deck])
-      startDeckDrag(otherDeck, positions[otherDeck])
+      startDeckDrag(deck, positions[deck], deck)
+      startDeckDrag(otherDeck, positions[otherDeck], deck)
       if (!params.dragStates[deck].wasPlaying && !params.dragStates[otherDeck].wasPlaying) return
       const pausePromise = pauseHorizontalBrowseLinkedPlayback(params, positions).catch((error) => {
         console.error('[horizontal-browse] linked drag pause failed', error)

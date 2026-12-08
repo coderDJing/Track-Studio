@@ -136,9 +136,13 @@ const presentationLinkedDragActive = computed(() =>
     : props.linkedDragActive === true
 )
 const presentationLinkedDragAnchorSec = computed(() => {
-  const stateAnchor = Number(props.presentationState?.anchorSec)
-  if (props.presentationState?.owner === 'linked-drag' && Number.isFinite(stateAnchor)) {
-    return stateAnchor
+  const rawStateAnchor = props.presentationState?.anchorSec
+  if (
+    props.presentationState?.owner === 'linked-drag' &&
+    typeof rawStateAnchor === 'number' &&
+    Number.isFinite(rawStateAnchor)
+  ) {
+    return rawStateAnchor
   }
   return props.linkedDragAnchorSec ?? null
 })
@@ -792,42 +796,50 @@ watch(
   { flush: 'sync' }
 )
 
-const { stopDragging, handlePointerDown, handleWheel } =
-  createHorizontalBrowseWaveformPointerInteraction({
-    wrapRef,
-    dragging,
-    previewStartSec,
-    previewZoom,
-    previewMaxZoom,
-    direction: () => props.direction,
-    hasSong: () => Boolean(props.song?.filePath) && props.interactionDisabled !== true,
-    resolvePreviewDurationSec,
-    resolveVisibleDurationSec,
-    resolvePreviewAnchorSec,
-    resolveWaveformCurrentSeconds,
-    clampPreviewStart,
-    beginDragCanvasPresentation,
-    updateDragCanvasPresentation,
-    endDragCanvasPresentation,
-    clearDragReleaseHandoff: dragReleaseHandoff.clear,
-    beginDragReleaseHandoff: dragReleaseHandoff.begin,
-    scrubPreview,
-    handlePreviewMouseDownForGridTargetSelect,
-    emitToolbarState,
-    schedulePersistGridDefinition,
-    emitDragSessionStart: () => emit('drag-session-start'),
-    emitDragSessionEnd: (payload) => emit('drag-session-end', payload),
-    emitZoomChange: (payload) => emit('zoom-change', payload),
-    linkedDragActive: () => presentationLinkedDragActive.value,
-    linkedDragAnchorSec: () => presentationLinkedDragAnchorSec.value,
-    resolvePlaybackActive: () => waveformPlaybackActive.value,
-    maybeContinueWaveformSource,
-    drawWaveformNow,
-    scheduleDraw,
-    zoomStepFactor: HORIZONTAL_BROWSE_DETAIL_ZOOM_STEP_FACTOR,
-    minZoom: HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM,
-    clampNumber
-  })
+const {
+  stopDragging,
+  reanchorActiveDrag: reanchorPointerDrag,
+  handlePointerDown,
+  handleWheel
+} = createHorizontalBrowseWaveformPointerInteraction({
+  wrapRef,
+  dragging,
+  previewStartSec,
+  previewZoom,
+  previewMaxZoom,
+  direction: () => props.direction,
+  hasSong: () => Boolean(props.song?.filePath) && props.interactionDisabled !== true,
+  resolvePreviewDurationSec,
+  resolveVisibleDurationSec,
+  resolvePreviewAnchorSec,
+  resolveWaveformCurrentSeconds,
+  clampPreviewStart,
+  beginDragCanvasPresentation,
+  updateDragCanvasPresentation,
+  endDragCanvasPresentation,
+  clearDragReleaseHandoff: dragReleaseHandoff.clear,
+  beginDragReleaseHandoff: dragReleaseHandoff.begin,
+  scrubPreview,
+  handlePreviewMouseDownForGridTargetSelect,
+  emitToolbarState,
+  schedulePersistGridDefinition,
+  emitDragSessionStart: () => emit('drag-session-start'),
+  emitDragSessionEnd: (payload) => emit('drag-session-end', payload),
+  emitZoomChange: (payload) => emit('zoom-change', payload),
+  linkedDragActive: () => presentationLinkedDragActive.value,
+  linkedDragAnchorSec: () => presentationLinkedDragAnchorSec.value,
+  linkedReleaseActive: () =>
+    props.presentationState
+      ? props.presentationState.owner === 'seek' || props.presentationState.linked === true
+      : true,
+  resolvePlaybackActive: () => waveformPlaybackActive.value,
+  maybeContinueWaveformSource,
+  drawWaveformNow,
+  scheduleDraw,
+  zoomStepFactor: HORIZONTAL_BROWSE_DETAIL_ZOOM_STEP_FACTOR,
+  minZoom: HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM,
+  clampNumber
+})
 
 const { loadWaveform, invalidateLoad } = useHorizontalBrowseRawWaveformSourceLoader({
   song: () => props.song,
@@ -992,6 +1004,17 @@ const { audioEditSelectionStyle, audioEditInsertedStyles, audioEditBoundStyles }
     resolveVisibleDurationSec
   })
 
+const reanchorActiveDrag = (anchorSec: number) => {
+  if (!dragging.value) return false
+  syncGridStateFromSongForDisplay()
+  applyIncomingPreviewTimeScale(false)
+  resetGridRenderer()
+  const safeSeconds = normalizePreviewTimelineSeconds(anchorSec)
+  const reanchored = reanchorPointerDrag(safeSeconds)
+  if (reanchored) maybeContinueWaveformSource(safeSeconds)
+  return reanchored
+}
+
 defineExpose(
   createHorizontalBrowseRawWaveformDetailExpose({
     setLiveTempoPreviewRate: liveTempoPreviewController.setPlaybackRate,
@@ -1007,6 +1030,7 @@ defineExpose(
     releaseDynamicGridSelectionForBpmInput: dynamicBeatGridEdit.releaseSelectionForBpmInput,
     cycleMetronomeState,
     prepareStableFrameForAnchor,
+    reanchorActiveDrag,
     commitLinkedGridVisualTransaction,
     resolveVisibleDurationSec,
     resolveWrapWidth: () => Number(wrapRef.value?.getBoundingClientRect().width || 0),

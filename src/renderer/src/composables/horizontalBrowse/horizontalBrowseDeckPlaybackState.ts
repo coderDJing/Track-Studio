@@ -1,3 +1,5 @@
+import type { HorizontalBrowseDeckKey } from '@shared/horizontalBrowseTransport'
+
 export type DeckWaveformDragEndPayload = {
   anchorSec: number
   committed: boolean
@@ -10,6 +12,7 @@ export type DeckWaveformScrubPreviewPayload = {
 
 export type DeckWaveformDragState = {
   active: boolean
+  sourceDeck: HorizontalBrowseDeckKey | null
   wasPlaying: boolean
   token: number
   pausePromise: Promise<void> | null
@@ -35,6 +38,7 @@ export type DeckScrubPreviewRequest = {
 
 export const createDefaultDeckWaveformDragState = (): DeckWaveformDragState => ({
   active: false,
+  sourceDeck: null,
   wasPlaying: false,
   token: 0,
   pausePromise: null,

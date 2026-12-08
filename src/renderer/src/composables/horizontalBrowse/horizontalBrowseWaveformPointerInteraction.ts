@@ -37,6 +37,7 @@ type PointerInteractionOptions = {
   scrubPreview: {
     start: (anchorSec: number) => void
     update: (anchorSec: number) => void
+    reanchor?: (anchorSec: number) => void
     stop: (options?: { flushPending?: boolean }) => void
   }
   handlePreviewMouseDownForGridTargetSelect: (event: PointerEvent) => boolean
@@ -47,6 +48,7 @@ type PointerInteractionOptions = {
   emitZoomChange: (payload: HorizontalBrowseDetailZoomChangePayload) => void
   linkedDragActive?: () => boolean
   linkedDragAnchorSec?: () => number | null
+  linkedReleaseActive?: () => boolean
   resolvePlaybackActive: () => boolean
   maybeContinueWaveformSource: (anchorSec?: number) => void
   drawWaveformNow: (options?: { preferPreviewStart?: boolean; viewportOnly?: boolean }) => void
@@ -60,6 +62,7 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
   options: PointerInteractionOptions
 ) => {
   let dragStartClientX = 0
+  let lastDragClientX = 0
   let dragStartSec = 0
   let activeDragPointerId: number | null = null
   let linkedDragPresentationActive = false
@@ -85,16 +88,19 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
 
   if (options.linkedDragActive && options.linkedDragAnchorSec) {
     watch(
-      () =>
-        [
-          Boolean(options.linkedDragActive?.()),
-          Number(options.linkedDragAnchorSec?.()),
-          options.hasSong()
-        ] as const,
+      () => {
+        const rawAnchorSec = options.linkedDragAnchorSec?.()
+        const anchorSec =
+          typeof rawAnchorSec === 'number' && Number.isFinite(rawAnchorSec) ? rawAnchorSec : null
+        return [Boolean(options.linkedDragActive?.()), anchorSec, options.hasSong()] as const
+      },
       ([active, anchorSec, hasSong]) => {
         if (options.dragging.value) return
-        if (!active || !hasSong || !Number.isFinite(anchorSec)) {
-          finishLinkedDragPresentation(!active && hasSong)
+        if (!active || !hasSong || anchorSec === null) {
+          const linkedRelease = options.linkedReleaseActive
+            ? Boolean(options.linkedReleaseActive())
+            : true
+          finishLinkedDragPresentation(!active && hasSong && linkedRelease)
           return
         }
         const wrap = options.wrapRef.value
@@ -119,12 +125,28 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
     )
   }
 
+  const reanchorActiveDrag = (anchorSec: number) => {
+    if (!options.dragging.value || !Number.isFinite(anchorSec)) return false
+    const visibleDuration = options.resolveVisibleDurationSec()
+    if (!visibleDuration) return false
+    const nextPreviewStartSec = options.clampPreviewStart(
+      anchorSec - visibleDuration * HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO
+    )
+    dragStartClientX = lastDragClientX
+    dragStartSec = nextPreviewStartSec
+    options.previewStartSec.value = nextPreviewStartSec
+    options.scrubPreview.reanchor?.(anchorSec)
+    options.updateDragCanvasPresentation()
+    return true
+  }
+
   const handleDragPointerMove = (event: PointerEvent) => {
     if (!options.dragging.value) return
     if (activeDragPointerId !== null && event.pointerId !== activeDragPointerId) return
     if (event.pointerType === 'touch') {
       event.preventDefault()
     }
+    lastDragClientX = event.clientX
     const wrap = options.wrapRef.value
     if (!wrap) return
     const visibleDuration = options.resolveVisibleDurationSec()
@@ -174,6 +196,7 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
     options.dragging.value = true
     activeDragPointerId = event.pointerId
     dragStartClientX = event.clientX
+    lastDragClientX = event.clientX
     options.emitDragSessionStart()
     const dragPresentation = options.beginDragCanvasPresentation()
     const visualStartSec = dragPresentation.viewportStartSec
@@ -254,6 +277,7 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
 
   return {
     stopDragging,
+    reanchorActiveDrag,
     handlePointerDown,
     handleWheel
   }

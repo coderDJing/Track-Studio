@@ -53,6 +53,9 @@ export const createHorizontalBrowseModeShellDetailTransactions = ({
     resolveDetailRef(deck)?.prepareStableFrameForAnchor?.(seconds, options) ??
     Promise.resolve(false)
 
+  const reanchorDeckActiveDrag = (deck: DeckKey, seconds: number) =>
+    resolveDetailRef(deck)?.reanchorActiveDrag?.(seconds) ?? false
+
   const resolveTransactionDecks = (payload?: LinkedGridVisualTransactionPayload) => {
     const leader = payload?.leader ?? 'top'
     const follower = payload?.follower ?? (leader === 'top' ? 'bottom' : 'top')
@@ -113,6 +116,7 @@ export const createHorizontalBrowseModeShellDetailTransactions = ({
 
   return {
     prepareDeckStableFrameForAnchor,
+    reanchorDeckActiveDrag,
     beginLinkedGridVisualTransaction,
     cancelLinkedGridVisualTransaction,
     commitLinkedGridVisualTransaction

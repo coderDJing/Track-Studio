@@ -113,6 +113,7 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
     detailRef.value?.setLiveTempoPreviewRate?.(rate),
   prepareStableFrameForAnchor: (seconds: number, options?: { timeoutMs?: number }) =>
     detailRef.value?.prepareStableFrameForAnchor?.(seconds, options) ?? Promise.resolve(false),
+  reanchorActiveDrag: (seconds: number) => detailRef.value?.reanchorActiveDrag?.(seconds) ?? false,
   commitLinkedGridVisualTransaction: (
     deckState?: HorizontalBrowseLinkedGridVisualTransactionDeckState,
     options?: HorizontalBrowseLinkedGridVisualTransactionCommitOptions

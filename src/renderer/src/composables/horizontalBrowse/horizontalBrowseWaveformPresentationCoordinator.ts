@@ -439,12 +439,47 @@ export const useHorizontalBrowseWaveformPresentationCoordinator = () => {
     })
   }
 
+  const demoteLinkedDrag = (
+    sourceDeck: DeckKey,
+    sourceAnchorSec: number,
+    passiveAnchorSec: number,
+    passiveDeckState?: HorizontalBrowseClearLinkedPresentationDeckState
+  ) => {
+    const passiveDeck: DeckKey = sourceDeck === 'top' ? 'bottom' : 'top'
+    const safeSourceAnchor = Number.isFinite(Number(sourceAnchorSec)) ? Number(sourceAnchorSec) : 0
+    const safePassiveAnchor = Number.isFinite(Number(passiveAnchorSec))
+      ? Number(passiveAnchorSec)
+      : 0
+    commitDeckPatches({
+      [sourceDeck]: {
+        owner: 'drag',
+        sourceDeck,
+        affectedDecks: [sourceDeck],
+        anchorSec: safeSourceAnchor,
+        linked: false,
+        visualPending: false
+      },
+      [passiveDeck]: {
+        ...buildClearLinkedPresentationPatch(
+          passiveDeckState ?? {
+            currentSec: safePassiveAnchor,
+            playbackRate: 1,
+            playing: false,
+            startedAtMs: performance.now()
+          }
+        ),
+        affectedDecks: [passiveDeck]
+      }
+    })
+  }
+
   return {
     state,
     setSurfaceMode,
     markSeek,
     markDragPreview,
     clearDrag,
+    demoteLinkedDrag,
     markZoom,
     beginSyncTransaction,
     finishSyncTransaction,

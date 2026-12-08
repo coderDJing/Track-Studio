@@ -604,6 +604,7 @@ export const useHorizontalBrowseRenderSync = (params: UseHorizontalBrowseRenderS
     const safeSeconds =
       renderLimitSec > 0 ? Math.min(normalizedSeconds, renderLimitSec) : normalizedSeconds
     pendingRenderPositionHold[deck] = null
+    pendingRenderSeekIntent[deck] = null
     deckRenderSyncBaseSec[deck] = safeSeconds
     deckRenderSyncBaseAtMs[deck] = nowMs
     assignDeckRenderCurrentSeconds(

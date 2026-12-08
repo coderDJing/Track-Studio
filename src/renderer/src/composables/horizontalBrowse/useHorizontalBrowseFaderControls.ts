@@ -8,10 +8,20 @@ import type {
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import type { HorizontalBrowseRenderSyncOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseRenderSync'
 import type { HorizontalBrowseLinkedGridVisualTransactionDeckState } from '@renderer/composables/horizontalBrowse/horizontalBrowseLinkedGridVisualTransaction'
+import type {
+  HorizontalBrowseDeckStateCommitOptions,
+  HorizontalBrowseDeckTransportStateOverride
+} from '@renderer/composables/horizontalBrowse/useHorizontalBrowseTransportMutations'
+import type { HorizontalBrowseFaderWaveformDragBridge } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationShellBridge'
 
 type DeckKey = HorizontalBrowseDeckKey
 export type HorizontalBrowseBandKey = keyof HorizontalBrowseTransportBandState
 const DUAL_DECKS: DeckKey[] = ['top', 'bottom']
+
+type PreDualTransportSyncSnapshot = {
+  syncEnabled: Record<DeckKey, boolean>
+  leaderDeck: DeckKey | null
+}
 
 type UseHorizontalBrowseFaderControlsParams = {
   topDeckSong: Ref<ISongInfo | null>
@@ -27,8 +37,12 @@ type UseHorizontalBrowseFaderControlsParams = {
     setSyncEnabled: (deck: DeckKey, enabled: boolean) => Promise<unknown>
     alignToLeader: (deck: DeckKey, targetSec?: number, skipGridSnap?: boolean) => Promise<unknown>
     setPlaying: (deck: DeckKey, playing: boolean) => Promise<unknown>
+    preparePlayhead?: (deck: DeckKey) => Promise<unknown>
   }
-  commitDeckStatesToNative: () => Promise<unknown>
+  commitDeckStatesToNative: (
+    overrides?: Partial<Record<DeckKey, HorizontalBrowseDeckTransportStateOverride>>,
+    options?: HorizontalBrowseDeckStateCommitOptions
+  ) => Promise<unknown>
   syncDeckRenderState: (input?: number | HorizontalBrowseRenderSyncOptions) => void
   commitLinkedGridVisualTransaction?: (
     payload: {
@@ -44,8 +58,11 @@ type UseHorizontalBrowseFaderControlsParams = {
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
   resolveDeckPlaying: (deck: DeckKey) => boolean
   resolveDeckCurrentSeconds: (deck: DeckKey) => number
+  resolveDeckRenderCurrentSeconds?: (deck: DeckKey, nowMs?: number) => number
+  resolveDeckSyncEnabled?: (deck: DeckKey) => boolean
   resolveDeckDurationSeconds: (deck: DeckKey) => number
   resolveTransportDeckSnapshot: (deck: DeckKey) => HorizontalBrowseTransportDeckSnapshot
+  waveformDragBridge?: HorizontalBrowseFaderWaveformDragBridge
 }
 
 const createDefaultBandState = (): HorizontalBrowseTransportBandState => ({
@@ -85,10 +102,51 @@ export const useHorizontalBrowseFaderControls = (
   const dualTransportSyncDeactivating = ref(false)
   let dualTransportSyncActivationToken = 0
   let dualTransportSyncDeactivationPromise: Promise<void> | null = null
+  let preDualTransportSyncSnapshot: PreDualTransportSyncSnapshot | null = null
+  let boundWaveformDragBridge: HorizontalBrowseFaderWaveformDragBridge | null =
+    params.waveformDragBridge ?? null
+  const bindWaveformDragBridge = (bridge: HorizontalBrowseFaderWaveformDragBridge) => {
+    boundWaveformDragBridge = bridge
+  }
+  const resolveWaveformDragBridge = () => boundWaveformDragBridge ?? params.waveformDragBridge
   const canUseDualTransportSync = computed(() =>
     Boolean(params.topDeckSong.value && params.bottomDeckSong.value)
   )
   const DECK_END_EPSILON_SEC = 0.08
+
+  const resolveFiniteTimelineSeconds = (value: unknown, fallback = 0) => {
+    if (value === null || value === undefined) return fallback
+    const numeric = Number(value)
+    return Number.isFinite(numeric) ? numeric : fallback
+  }
+
+  const resolveEffectiveDeckRenderSeconds = (deck: DeckKey, nowMs?: number) => {
+    const resolver =
+      resolveWaveformDragBridge()?.resolveDeckRenderCurrentSeconds ??
+      params.resolveDeckRenderCurrentSeconds
+    if (resolver) {
+      const rendered = resolver(deck, nowMs)
+      if (typeof rendered === 'number' && Number.isFinite(rendered)) return rendered
+    }
+    return resolveFiniteTimelineSeconds(params.resolveDeckCurrentSeconds(deck), 0)
+  }
+
+  const capturePreDualTransportSyncSnapshot = (): PreDualTransportSyncSnapshot => {
+    const syncResolver =
+      resolveWaveformDragBridge()?.resolveDeckSyncEnabled ?? params.resolveDeckSyncEnabled
+    const resolvePreSync = (deck: DeckKey) =>
+      syncResolver
+        ? Boolean(syncResolver(deck))
+        : Boolean(params.resolveTransportDeckSnapshot(deck).syncEnabled)
+    const rawLeader = params.deckSyncState.leaderDeck
+    return {
+      syncEnabled: {
+        top: resolvePreSync('top'),
+        bottom: resolvePreSync('bottom')
+      },
+      leaderDeck: rawLeader === 'top' || rawLeader === 'bottom' ? rawLeader : null
+    }
+  }
 
   const buildClearLinkedPresentationPlaybackStates =
     (): HorizontalBrowseClearLinkedPresentationState => {
@@ -96,7 +154,10 @@ export const useHorizontalBrowseFaderControls = (
       const buildDeckState = (deck: DeckKey) => {
         const snapshot = params.resolveTransportDeckSnapshot(deck)
         return {
-          currentSec: Number(snapshot.renderCurrentSec ?? snapshot.currentSec) || 0,
+          currentSec: resolveFiniteTimelineSeconds(
+            snapshot.renderCurrentSec ?? snapshot.currentSec,
+            0
+          ),
           playbackRate: Math.max(0.25, Number(snapshot.playbackRate) || 1),
           playing: snapshot.playing === true,
           startedAtMs
@@ -120,6 +181,39 @@ export const useHorizontalBrowseFaderControls = (
     await dualTransportSyncDeactivationPromise
   }
 
+  const restorePreDualTransportSyncState = async (
+    snapshot: PreDualTransportSyncSnapshot | null
+  ) => {
+    const targetSyncEnabled = snapshot?.syncEnabled ?? { top: false, bottom: false }
+    const targetLeaderDeck = snapshot?.leaderDeck ?? null
+    const leader = resolveDualTransportLeader()
+    const follower: DeckKey = leader === 'top' ? 'bottom' : 'top'
+    // 每次关闭都会发布快照。对需要关闭 sync 的轨道，先解除从轨再解除主轨，
+    // 避免主轨先关闭后的中间快照触发从轨相位重锚；开启联结前已开启 sync 的轨道保持开启。
+    for (const deck of [follower, leader] as const) {
+      if (!targetSyncEnabled[deck]) {
+        await params.nativeTransport.setSyncEnabled(deck, false).catch(() => {})
+      }
+    }
+    if (
+      (targetSyncEnabled.top || targetSyncEnabled.bottom) &&
+      targetLeaderDeck &&
+      Boolean(params.resolveDeckSong(targetLeaderDeck)) &&
+      params.deckSyncState.leaderDeck !== targetLeaderDeck
+    ) {
+      await params.nativeTransport.setLeader(targetLeaderDeck).catch(() => {})
+    }
+    for (const deck of [leader, follower] as const) {
+      if (
+        targetSyncEnabled[deck] &&
+        Boolean(params.resolveDeckSong(deck)) &&
+        !params.resolveTransportDeckSnapshot(deck).syncEnabled
+      ) {
+        await params.nativeTransport.setSyncEnabled(deck, true).catch(() => {})
+      }
+    }
+  }
+
   const deactivateDualTransportSync = () => {
     if (
       dualTransportSyncDeactivating.value ||
@@ -127,6 +221,8 @@ export const useHorizontalBrowseFaderControls = (
     ) {
       return
     }
+    const capturedPreLinkSnapshot = preDualTransportSyncSnapshot
+    preDualTransportSyncSnapshot = null
     const deactivationToken = dualTransportSyncActivationToken + 1
     dualTransportSyncActivationToken = deactivationToken
     dualTransportSyncEnabled.value = false
@@ -135,14 +231,14 @@ export const useHorizontalBrowseFaderControls = (
     let deactivationTask: Promise<void> | null = null
     deactivationTask = (async () => {
       try {
-        const leader = resolveDualTransportLeader()
-        const follower = leader === 'top' ? 'bottom' : 'top'
-        // 每次关闭都会发布快照。先解除从轨，避免主轨关闭后的中间快照触发从轨相位重锚。
-        await params.nativeTransport.setSyncEnabled(follower, false).catch(() => {})
-        await params.nativeTransport.setSyncEnabled(leader, false).catch(() => {})
+        await restorePreDualTransportSyncState(capturedPreLinkSnapshot)
+        const demotedDrag =
+          (await resolveWaveformDragBridge()?.demoteLinkedDragOnDeactivate()) === true
         params.syncDeckRenderState()
         await nextTick()
-        params.clearLinkedPresentation?.(buildClearLinkedPresentationPlaybackStates())
+        if (!demotedDrag) {
+          params.clearLinkedPresentation?.(buildClearLinkedPresentationPlaybackStates())
+        }
       } catch {
         // Keep deactivation best-effort so the UI state can still clear in finally.
       } finally {
@@ -183,6 +279,136 @@ export const useHorizontalBrowseFaderControls = (
       (deck) => Boolean(params.resolveDeckSong(deck)) && isDeckFullBeatSyncPlaying(deck)
     )
 
+  const buildCommitVisualTransactionDeckStates = () => {
+    const commitStartedAtMs = performance.now()
+    const resolveCommitDeckState = (
+      deck: DeckKey
+    ): HorizontalBrowseLinkedGridVisualTransactionDeckState => {
+      const snapshot = params.resolveTransportDeckSnapshot(deck)
+      return {
+        currentSeconds: resolveFiniteTimelineSeconds(
+          snapshot.currentSec ?? snapshot.renderCurrentSec,
+          0
+        ),
+        playbackRate: Math.max(0.25, Number(snapshot.playbackRate) || 1),
+        playbackActive: snapshot.playing === true || snapshot.playingAudible === true,
+        startedAtMs: commitStartedAtMs
+      }
+    }
+    return {
+      top: resolveCommitDeckState('top'),
+      bottom: resolveCommitDeckState('bottom')
+    }
+  }
+
+  const activateDualTransportSyncDuringDrag = async (
+    activationToken: number,
+    preLinkSnapshot: PreDualTransportSyncSnapshot,
+    activeDrag: NonNullable<
+      ReturnType<HorizontalBrowseFaderWaveformDragBridge['resolveActiveDragSession']>
+    >
+  ) => {
+    const draggedDeck = activeDrag.sourceDeck
+    const leader: DeckKey = draggedDeck === 'top' ? 'bottom' : 'top'
+    const follower: DeckKey = draggedDeck
+    dualTransportSyncActivating.value = true
+    try {
+      if (activeDrag.pausePromise) {
+        await activeDrag.pausePromise.catch(() => {})
+      }
+      const observedAtMs = performance.now()
+      const leaderWasPlaying = params.resolveDeckPlaying(leader)
+      const shouldResume = activeDrag.wasPlaying || leaderWasPlaying
+      const latestDrag = resolveWaveformDragBridge()?.resolveActiveDragSession()
+      const draggedAnchorSec =
+        latestDrag && latestDrag.sourceDeck === draggedDeck
+          ? latestDrag.anchorSec
+          : activeDrag.anchorSec
+      const leaderCurrentSec = resolveEffectiveDeckRenderSeconds(leader, observedAtMs)
+      await params.commitDeckStatesToNative(
+        {
+          [leader]: {
+            currentSec: leaderCurrentSec,
+            lastObservedAtMs: observedAtMs,
+            playing: false
+          },
+          [follower]: {
+            currentSec: draggedAnchorSec,
+            lastObservedAtMs: observedAtMs,
+            playing: false
+          }
+        },
+        { allowPhaseAlignment: false }
+      )
+      await params.nativeTransport.setLeader(leader)
+      await params.nativeTransport.setSyncEnabled('top', true)
+      await params.nativeTransport.setSyncEnabled('bottom', true)
+      await params.nativeTransport.alignToLeader(follower, draggedAnchorSec, false)
+      params.syncDeckRenderState({
+        force: 'all',
+        preserveRevision: true
+      })
+      if (dualTransportSyncActivationToken !== activationToken) {
+        return false
+      }
+      const alignedAnchors: Record<DeckKey, number> = {
+        [leader]: resolveFiniteTimelineSeconds(
+          params.resolveTransportDeckSnapshot(leader).currentSec,
+          leaderCurrentSec
+        ),
+        [follower]: resolveFiniteTimelineSeconds(
+          params.resolveTransportDeckSnapshot(follower).currentSec,
+          draggedAnchorSec
+        )
+      } as Record<DeckKey, number>
+      dualTransportSyncEnabled.value = true
+      const promotedToLinkedDrag =
+        resolveWaveformDragBridge()?.completeLinkedDragActivation({
+          sourceDeck: draggedDeck,
+          alignedAnchors,
+          shouldResume
+        }) ?? false
+      if (!promotedToLinkedDrag) {
+        if (shouldResume) {
+          await params.nativeTransport.preparePlayhead?.('top')?.catch(() => {})
+          await params.nativeTransport.preparePlayhead?.('bottom')?.catch(() => {})
+          await params.nativeTransport.setPlaying(leader, true)
+          await params.nativeTransport.setPlaying(follower, true)
+          params.syncDeckRenderState({
+            force: 'all',
+            preserveRevision: true
+          })
+        }
+        await nextTick()
+        try {
+          await params.commitLinkedGridVisualTransaction?.({
+            leader,
+            follower,
+            deckStates: buildCommitVisualTransactionDeckStates()
+          })
+        } catch {
+          // Ignore visual commit failure after drag release fallback.
+        }
+      }
+      return true
+    } catch (error) {
+      if (
+        dualTransportSyncActivationToken === activationToken &&
+        preDualTransportSyncSnapshot === preLinkSnapshot
+      ) {
+        preDualTransportSyncSnapshot = null
+        dualTransportSyncEnabled.value = false
+        await restorePreDualTransportSyncState(preLinkSnapshot)
+      }
+      throw error
+    } finally {
+      await waitForLinkedGridVisualHold()
+      if (dualTransportSyncActivationToken === activationToken) {
+        dualTransportSyncActivating.value = false
+      }
+    }
+  }
+
   const activateDualTransportSync = async (sourceDeck?: DeckKey) => {
     if (!canUseDualTransportSync.value) return false
     await waitForPendingDualTransportSyncDeactivation()
@@ -190,6 +416,14 @@ export const useHorizontalBrowseFaderControls = (
     if (dualTransportSyncActivating.value) return true
     const activationToken = dualTransportSyncActivationToken + 1
     dualTransportSyncActivationToken = activationToken
+    const preLinkSnapshot = capturePreDualTransportSyncSnapshot()
+    preDualTransportSyncSnapshot = preLinkSnapshot
+    const dragBridge = resolveWaveformDragBridge()
+    const activeDrag = dragBridge?.resolveActiveDragSession() ?? null
+    if (activeDrag) {
+      return activateDualTransportSyncDuringDrag(activationToken, preLinkSnapshot, activeDrag)
+    }
+    dragBridge?.cancelPendingDragReleases()
     if (canActivateDualTransportSyncWithoutAlignment()) {
       dualTransportSyncEnabled.value = true
       dualTransportSyncActivating.value = false
@@ -207,17 +441,36 @@ export const useHorizontalBrowseFaderControls = (
     try {
       const topWasPlaying = params.resolveDeckPlaying('top')
       const bottomWasPlaying = params.resolveDeckPlaying('bottom')
-      await params.commitDeckStatesToNative()
+      const followerPlaying = follower === 'top' ? topWasPlaying : bottomWasPlaying
+      const rawFollowerNativeSec = resolveFiniteTimelineSeconds(
+        params.resolveDeckCurrentSeconds(follower),
+        0
+      )
+      const alignTargetSec = followerPlaying
+        ? rawFollowerNativeSec
+        : resolveEffectiveDeckRenderSeconds(follower)
+      if (!followerPlaying && Math.abs(alignTargetSec - rawFollowerNativeSec) > 0.0001) {
+        await params.commitDeckStatesToNative({
+          [follower]: {
+            currentSec: alignTargetSec,
+            lastObservedAtMs: performance.now(),
+            playing: false
+          }
+        })
+      } else {
+        await params.commitDeckStatesToNative()
+      }
       await params.nativeTransport.setLeader(leader)
       await params.nativeTransport.setSyncEnabled('top', true)
       await params.nativeTransport.setSyncEnabled('bottom', true)
-      const alignTargetSec = params.resolveDeckCurrentSeconds(follower)
       await params.nativeTransport.alignToLeader(follower, alignTargetSec)
       if (topWasPlaying || bottomWasPlaying) {
         if (!topWasPlaying) {
+          await params.nativeTransport.preparePlayhead?.('top')?.catch(() => {})
           await params.nativeTransport.setPlaying('top', true)
         }
         if (!bottomWasPlaying) {
+          await params.nativeTransport.preparePlayhead?.('bottom')?.catch(() => {})
           await params.nativeTransport.setPlaying('bottom', true)
         }
       }
@@ -230,25 +483,10 @@ export const useHorizontalBrowseFaderControls = (
       })
       await nextTick()
       try {
-        const commitStartedAtMs = performance.now()
-        const resolveCommitDeckState = (
-          deck: DeckKey
-        ): HorizontalBrowseLinkedGridVisualTransactionDeckState => {
-          const snapshot = params.resolveTransportDeckSnapshot(deck)
-          return {
-            currentSeconds: Number(snapshot.currentSec ?? snapshot.renderCurrentSec) || 0,
-            playbackRate: Math.max(0.25, Number(snapshot.playbackRate) || 1),
-            playbackActive: snapshot.playing === true || snapshot.playingAudible === true,
-            startedAtMs: commitStartedAtMs
-          }
-        }
         await params.commitLinkedGridVisualTransaction?.(
           {
             ...visualTransaction,
-            deckStates: {
-              top: resolveCommitDeckState('top'),
-              bottom: resolveCommitDeckState('bottom')
-            }
+            deckStates: buildCommitVisualTransactionDeckStates()
           },
           {
             begin: false
@@ -262,6 +500,16 @@ export const useHorizontalBrowseFaderControls = (
         dualTransportSyncEnabled.value = true
       }
       return true
+    } catch (error) {
+      if (
+        dualTransportSyncActivationToken === activationToken &&
+        preDualTransportSyncSnapshot === preLinkSnapshot
+      ) {
+        preDualTransportSyncSnapshot = null
+        dualTransportSyncEnabled.value = false
+        await restorePreDualTransportSyncState(preLinkSnapshot)
+      }
+      throw error
     } finally {
       if (visualTransactionStarted && !visualTransactionFinished) {
         params.cancelLinkedGridVisualTransaction?.(visualTransaction)
@@ -369,6 +617,7 @@ export const useHorizontalBrowseFaderControls = (
     dualTransportSyncActivating,
     dualTransportSyncDeactivating,
     canUseDualTransportSync,
+    bindWaveformDragBridge,
     activateDualTransportSync,
     deactivateDualTransportSync,
     handleDualTransportSyncToggle,

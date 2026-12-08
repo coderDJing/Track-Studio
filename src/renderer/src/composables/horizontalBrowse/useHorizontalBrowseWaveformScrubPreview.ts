@@ -129,9 +129,22 @@ export const useHorizontalBrowseWaveformScrubPreview = (
     smoothedRate = 0
   }
 
+  const reanchor = (anchorSec: number) => {
+    clearPreviewRaf()
+    clearIdleTimer()
+    const numeric = Number(anchorSec)
+    const safeAnchorSec = Number.isFinite(numeric) ? numeric : 0
+    lastAnchorSec = safeAnchorSec
+    pendingPreviewAnchorSec = safeAnchorSec
+    pendingPreviewPlaybackRate = 0
+    lastMoveAt = performance.now()
+    smoothedRate = 0
+  }
+
   return {
     start,
     update,
+    reanchor,
     stop
   }
 }

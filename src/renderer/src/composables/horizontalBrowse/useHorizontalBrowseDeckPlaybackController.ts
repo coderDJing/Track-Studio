@@ -41,6 +41,7 @@ import {
   createHorizontalBrowseWaveformDragStart,
   pauseHorizontalBrowseLinkedPlayback
 } from './horizontalBrowseWaveformDragStart'
+import { createHorizontalBrowseWaveformDragLinkTransition } from './horizontalBrowseWaveformDragLinkTransition'
 
 type DeckKey = HorizontalBrowseDeckKey
 
@@ -187,7 +188,14 @@ export const useHorizontalBrowseDeckPlaybackController = (
   }
 
   const prepareDeckPlayheadIfNeeded = async (deck: DeckKey) => {
-    if (isDeckPlayheadReady(deck) || !canDeckExecuteImmediateTransportAction(deck)) return
+    const snapshot = params.resolveTransportDeckSnapshot(deck)
+    if (
+      snapshot.playheadLoaded ||
+      snapshot.playingAudible ||
+      !canDeckExecuteImmediateTransportAction(deck)
+    ) {
+      return
+    }
     await params.nativeTransport.preparePlayhead(deck).catch(() => undefined)
   }
 
@@ -466,6 +474,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
       token: dragState.token + 1
     }
     dragState.active = false
+    dragState.sourceDeck = null
     dragState.wasPlaying = false
     dragState.pausePromise = null
     dragState.startAnchorSec = 0
@@ -545,6 +554,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
     const shouldResume = dragState.wasPlaying
     const pausePromise = dragState.pausePromise
     dragState.active = false
+    dragState.sourceDeck = null
     dragState.wasPlaying = false
     dragState.pausePromise = null
     dragState.startAnchorSec = 0
@@ -1003,11 +1013,30 @@ export const useHorizontalBrowseDeckPlaybackController = (
     return true
   }
 
+  const {
+    resolveActiveWaveformDragSession,
+    cancelPendingWaveformDragReleases,
+    promoteActiveWaveformDragToLinked,
+    demoteLinkedWaveformDragToSingle
+  } = createHorizontalBrowseWaveformDragLinkTransition({
+    dragStates: deckWaveformDragState,
+    resolveTransportDeckSnapshot: params.resolveTransportDeckSnapshot,
+    holdDeckRenderCurrentSeconds: params.holdDeckRenderCurrentSeconds,
+    finishDeckWaveformDragState,
+    seekDeckNative: params.nativeTransport.seek,
+    resumeDeckPlaybackAfterSeek,
+    syncDeckRenderState: params.syncDeckRenderState
+  })
+
   return {
     deckPendingPlayOnLoad,
     deckPendingPlayVisible,
     isDeckWaveformDragging: (deck: DeckKey) => deckWaveformDragState[deck].active,
     resolveDeckWaveformDragAnchorSec,
+    resolveActiveWaveformDragSession,
+    cancelPendingWaveformDragReleases,
+    promoteActiveWaveformDragToLinked,
+    demoteLinkedWaveformDragToSingle,
     commitDeckWaveformDragCuePlacement,
     handleDeckRawWaveformDragStart,
     handleDeckRawWaveformScrubPreview,
