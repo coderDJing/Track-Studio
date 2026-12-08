@@ -8,6 +8,7 @@ import {
   sweepSongListCovers as svcSweepSongListCovers
 } from '../services/covers'
 import {
+  readFilenameTagPreview,
   readTrackMetadataForEdit,
   updateTrackMetadata as svcUpdateTrackMetadata
 } from '../services/metadataEditor'
@@ -147,6 +148,9 @@ export function registerMediaMetadataHandlers() {
     }
   )
 
+  ipcMain.handle('audio:metadata:filename-preview', (_event, filePath: string) =>
+    readFilenameTagPreview(filePath)
+  )
   ipcMain.handle('audio:metadata:get', async (_e, filePath: string) => {
     return await readTrackMetadataForEdit(filePath)
   })

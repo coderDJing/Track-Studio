@@ -200,6 +200,7 @@ const exactSendChannels = new Set([
 const exactSendTransportChannels = new Set(['horizontal-browse-transport:set-playback-rate-live'])
 
 const exactListenChannels = new Set([
+  'setList:preflight-progress',
   'icloud:copy-progress',
   'icloud:download-progress',
   'icloud:directory-changed',

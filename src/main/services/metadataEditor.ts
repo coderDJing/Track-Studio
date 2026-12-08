@@ -362,9 +362,12 @@ export async function readTrackMetadataForEdit(
   return detail ? { ...detail, editRevision } : null
 }
 
-export async function readTrackMetadata(filePath: string): Promise<ITrackMetadataDetail | null> {
+export async function readTrackMetadata(
+  filePath: string,
+  skipCovers = false
+): Promise<ITrackMetadataDetail | null> {
   try {
-    const metadata = await parseMetadata(filePath)
+    const metadata = await parseMetadata(filePath, skipCovers)
     // Windows 下 WAV：尝试用 GBK 读取 LIST/INFO，并与 ID3 合并显示（优先 ID3）
     if (process.platform === 'win32' && path.extname(filePath).toLowerCase() === '.wav') {
       try {
@@ -378,6 +381,21 @@ export async function readTrackMetadata(filePath: string): Promise<ITrackMetadat
     return buildDetail(filePath, metadata)
   } catch (err) {
     return null
+  }
+}
+
+export async function readFilenameTagPreview(
+  filePath: string
+): Promise<import('../../shared/filenameTags').FilenameTagPreview | null> {
+  const { size, mtimeMs } = await fs.stat(filePath)
+  const detail = await readTrackMetadata(filePath, true)
+  const current = await fs.stat(filePath)
+  if (!detail || size !== current.size || mtimeMs !== current.mtimeMs) return null
+  return {
+    fileName: path.basename(filePath),
+    artist: detail.artist ?? '',
+    title: detail.title ?? '',
+    revision: { size, mtimeMs }
   }
 }
 

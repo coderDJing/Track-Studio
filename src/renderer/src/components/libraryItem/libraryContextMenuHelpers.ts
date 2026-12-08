@@ -123,7 +123,7 @@ const availableLibraryActions = ({
       [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'playlist.batchRename' }],
       [{ menuName: 'tracks.analyzeMissingTracks' }, { menuName: 'tracks.reanalyzePlaylist' }],
       [{ menuName: 'similarTracks.menu' }],
-      [{ menuName: 'playlist.calculateSetDuration' }],
+      [{ menuName: 'playlist.setPreflight' }, { menuName: 'playlist.calculateSetDuration' }],
       [{ menuName: 'library.addToMixtape' }],
       [{ menuName: 'tracks.convertFormat' }, { menuName: 'tracks.convertNonMp3ToMp3' }]
     ]

@@ -326,6 +326,7 @@ export function useSongItemContextMenu(
       localNode?.type === 'songList' &&
       ['FilterLibrary', 'CuratedLibrary'].includes(localLibrary?.dirName || '')
     ) {
+      menuArr.push([{ menuName: 'metadata.filenameMenu' }])
       const [versionResult, icloudResult] = await Promise.allSettled([
         songsAreaState.selectedSongFilePath.length === 1 && !song.fileMissing
           ? (window.electron.ipcRenderer.invoke('track-versions:list', song.filePath) as Promise<
@@ -495,6 +496,16 @@ export function useSongItemContextMenu(
       case 'recycleBin.restoreToOriginal': {
         const paths = await restoreRecycleBinSelection(runtime, resolveSelectedFilePaths())
         return paths.length ? { action: 'songsRemoved', paths } : null
+      }
+      case 'metadata.filenameMenu': {
+        const { openFilenameTags } = await import('@renderer/components/openFilenameTags')
+        const songs = await openFilenameTags(selectedSongsForMenu.map((item) => item.filePath))
+        return songs.length
+          ? {
+              action: 'metadataBatchUpdated',
+              updates: songs.map((song) => ({ song }))
+            }
+          : null
       }
       case 'tracks.editMetadata': {
         const { default: openEditMetadataDialog } =

@@ -79,6 +79,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
     ...section(
       scope === 'tracks' ? 'common.menuTrackTools' : 'common.menuPlaylistTools',
       'tracks.editMetadata',
+      'metadata.filenameMenu',
       'metadata.autoFillMenu',
       'playlist.batchRename',
       'tracks.prioritizeAnalysis',
@@ -92,6 +93,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
       'tracks.convertNonMp3ToMp3',
       'stemSeparation.menu',
       'bpmFix.menu',
+      'playlist.setPreflight',
       'playlist.calculateSetDuration'
     ),
     ...take('tracks.showInFileExplorer')

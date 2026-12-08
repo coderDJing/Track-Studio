@@ -5,7 +5,13 @@ import fsExtra from 'fs-extra'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { readTrackMetadata, readTrackMetadataForEdit, updateTrackMetadata } from './metadataEditor'
+import { parseFilenameTags } from '../../shared/filenameTags'
+import {
+  readFilenameTagPreview,
+  readTrackMetadata,
+  readTrackMetadataForEdit,
+  updateTrackMetadata
+} from './metadataEditor'
 import { updateSongCacheEntry } from './cacheMaintenance'
 import { autoFillTrackMetadata } from './metadataAutoFill'
 import { replaceMixtapeFilePath } from '../mixtapeDb'
@@ -365,6 +371,60 @@ it.skipIf(!existsSync(executable))(
         detail: { title: 'Saved to disk' }
       })
       expect(await readTrackMetadata(filePath)).toMatchObject({ title: 'Saved to disk' })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+)
+
+it.skipIf(!existsSync(executable))(
+  'previews actual tags and fills only the selected missing title',
+  async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'frkb-filename-tags-'))
+    try {
+      const file = path.join(dir, 'Mira - After Hours (Intro Edit).flac')
+      execFileSync(
+        executable,
+        [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'anullsrc',
+          '-t',
+          '0.1',
+          '-metadata',
+          'artist=Original artist',
+          '-metadata',
+          'genre=House',
+          file
+        ],
+        { windowsHide: true }
+      )
+      const preview = await readFilenameTagPreview(file)
+      expect(preview).toMatchObject({
+        artist: 'Original artist',
+        title: '',
+        fileName: path.basename(file)
+      })
+      const guess = parseFilenameTags(preview!.fileName)!
+      await updateTrackMetadata({
+        filePath: file,
+        patchRevision: preview!.revision,
+        title: guess.title
+      })
+      expect(await readTrackMetadata(file)).toMatchObject({
+        artist: 'Original artist',
+        genre: 'House',
+        title: 'After Hours (Intro Edit)'
+      })
+      expect(parseFilenameTags('Mira - After Hours - Club Edit.wav')).toBeNull()
+      expect(parseFilenameTags('After Hours.wav')).toBeNull()
+      expect(parseFilenameTags('Jean-Marc - A.B.flac')).toEqual({
+        artist: 'Jean-Marc',
+        title: 'A.B'
+      })
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

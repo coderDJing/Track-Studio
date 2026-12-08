@@ -640,6 +640,14 @@ export function useLibraryContextMenu({
         })
         break
       }
+      case 'playlist.setPreflight': {
+        const node = getDirData()
+        if (node?.type === 'setList') {
+          const { openSetPreflight } = await import('@renderer/components/openSetPreflight')
+          openSetPreflight(props.uuid, node.dirName)
+        }
+        break
+      }
       case 'playlist.calculateSetDuration': {
         const currentDirData = getDirData()
         if (currentDirData?.type !== 'setList' && currentDirData?.type !== 'songList') break

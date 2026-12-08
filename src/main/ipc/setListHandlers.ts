@@ -17,6 +17,7 @@ import { moveFileWithoutOverwrite } from '../services/moveFileWithoutOverwrite'
 import type { SetSourceRecycleRequest } from '../../shared/djSourceRecycle'
 import { appendSetCustodyItems } from '../services/appendSetCustodyItems'
 import { withSetCustodyProgress } from './setCustodyProgress'
+import { registerSetPreflightHandlers } from './setPreflightHandlers'
 import { registerSetAutoOrderHandlers } from './setAutoOrderHandlers'
 import { registerPastedSetHandlers } from './pastedSetHandlers'
 import type { SetCustodyAppendPayload } from '../../shared/setCustody'
@@ -890,6 +891,7 @@ export async function loadSetPlaylistSongs(
 export function registerSetListHandlers() {
   ipcMain.handle('setList:track-locations', (_event, query) => findSetTrackLocations(query))
   // preload 的 invokePrefixes 已放行 setList:，复制和加入在主进程统一完成。
+  registerSetPreflightHandlers()
   registerSetAutoOrderHandlers(loadSetPlaylistSongs)
   registerPastedSetHandlers()
   ipcMain.handle(
