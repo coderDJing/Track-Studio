@@ -61,6 +61,7 @@ const props = defineProps<{
   keyHighlighted: boolean
   currentSeconds: number
   durationSeconds: number
+  cueSeconds?: number
   hotCues: ISongHotCue[]
   memoryCues: ISongMemoryCue[]
   toolbarState: DeckToolbarState
@@ -224,6 +225,7 @@ const compact = computed(() => layout.value !== 'expanded')
         :song="props.song"
         :current-seconds="props.currentSeconds"
         :duration-seconds="props.durationSeconds"
+        :cue-seconds="props.cueSeconds"
         :hot-cues="props.hotCues"
         :memory-cues="props.memoryCues"
         marker-anchor="top"

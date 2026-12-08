@@ -47,6 +47,7 @@ const props = defineProps<{
   song: ISongInfo | null
   currentSeconds?: number
   durationSeconds?: number
+  cueSeconds?: number
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
   markerAnchor?: 'top' | 'bottom'
@@ -137,6 +138,19 @@ const playheadLeft = computed(() => {
     : 0
   return `${ratio * 100}%`
 })
+
+const cueMarkerLeft = computed(() => {
+  if (!props.song || totalSeconds.value <= 0) return null
+  if (props.cueSeconds == null || !Number.isFinite(props.cueSeconds) || props.cueSeconds < 0) {
+    return null
+  }
+  const ratio = Math.max(0, Math.min(1, props.cueSeconds / totalSeconds.value))
+  return `${ratio * 100}%`
+})
+
+const cueMarkerAnchor = computed<'top' | 'bottom'>(() =>
+  (props.markerAnchor || 'top') === 'top' ? 'bottom' : 'top'
+)
 
 const resolveRangeStyle = (range: AudioEditRange | null | undefined) => {
   const duration = totalSeconds.value
@@ -674,6 +688,32 @@ onUnmounted(() => {
         :style="{ '--overview-line-position': audioEditEndPosition }"
       ></div>
       <div
+        v-if="cueMarkerLeft !== null"
+        class="overview-waveform__cue"
+        :class="
+          cueMarkerAnchor === 'bottom'
+            ? 'overview-waveform__cue--bottom'
+            : 'overview-waveform__cue--top'
+        "
+        :style="{ left: cueMarkerLeft }"
+        aria-hidden="true"
+      >
+        <span class="overview-waveform__cue-line"></span>
+        <svg
+          class="overview-waveform__cue-triangle"
+          width="10"
+          height="7"
+          viewBox="0 0 10 7"
+          aria-hidden="true"
+        >
+          <polygon
+            :points="
+              cueMarkerAnchor === 'bottom' ? '5,0.75 9.25,6.5 0.75,6.5' : '0.75,0.5 9.25,0.5 5,6.25'
+            "
+          />
+        </svg>
+      </div>
+      <div
         v-if="playheadLeft !== null"
         class="overview-waveform__line overview-waveform__playhead"
         :style="{ '--overview-line-position': playheadLeft }"
@@ -781,6 +821,49 @@ onUnmounted(() => {
 .overview-waveform__audio-edit-bound {
   z-index: 9;
   background: color-mix(in srgb, var(--accent) 80%, #fff);
+}
+
+.overview-waveform__cue {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.overview-waveform__cue-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--shell-cue-accent, #d98921) 82%, transparent);
+}
+
+.overview-waveform__cue-triangle {
+  position: absolute;
+  left: 0;
+  display: block;
+  overflow: visible;
+  transform: translateX(-50%);
+
+  polygon {
+    fill: var(--shell-cue-accent, #d98921);
+    stroke: var(--shell-waveform-bg, var(--waveform-bg));
+    stroke-width: 1.8px;
+    stroke-linejoin: round;
+    paint-order: stroke fill;
+  }
+}
+
+.overview-waveform__cue--bottom .overview-waveform__cue-triangle {
+  bottom: 0;
+}
+
+.overview-waveform__cue--top .overview-waveform__cue-triangle {
+  top: 0;
 }
 
 .overview-waveform__playhead {
