@@ -44,7 +44,13 @@ vi.mock('../curatedLibrarySync/apiClient', () => ({
 import store from '../store'
 import { closeLibraryDb, getLibraryDb, initLibraryDb } from '../libraryDb'
 import { syncLibraryTreeFromDisk, insertLibraryNode, loadLibraryNodes } from '../libraryTreeDb'
-import { appendSetItems, listSetItemsByPlaylist, reorderSetPlaylistItems } from '../setListDb'
+import {
+  appendSetItems,
+  editSetOrderBlocks,
+  listSetItemsByPlaylist,
+  loadSetOrderBlocks,
+  reorderSetPlaylistItems
+} from '../setListDb'
 import { upsertSongCacheEntry } from '../libraryCacheDb/songCache'
 import * as setListHandlers from '../ipc/setListHandlers'
 import { emptySetSnapshot, mergeSetSnapshots } from '../../shared/setLibrarySync'
@@ -410,4 +416,58 @@ it('does not apply prepared data after the sync context changes', async () => {
   ).rejects.toThrow('SET_SYNC_CONTEXT_CHANGED')
   expect(listSetItemsByPlaylist(a.playlist)).toEqual([])
   expect(readSetSyncBase(userKey).revision).toBe(0)
+})
+
+it('syncs order blocks across libraries without polluting analysis blobs or song_cache', async () => {
+  const a = await buildSource()
+  const initialAnalysisSha = a.scan.snapshot.items[0].analysis.sha256
+  expect(a.scan.snapshot.items.map((item) => item.blockId)).toEqual([null, null])
+
+  const locked = editSetOrderBlocks(a.playlist, 'lock', [a.rows[0].id, a.rows[1].id])
+  expect(locked).toHaveLength(1)
+  const blockId = locked![0].id
+  const lockedScanA = await scan()
+  expect(lockedScanA.guard).not.toBe(a.scan.guard)
+  expect(lockedScanA.snapshot.items.map((item) => item.blockId)).toEqual([blockId, blockId])
+  // Locking a block must not alter the per-track analysis JSON hash.
+  expect(lockedScanA.snapshot.items[0].analysis.sha256).toBe(initialAnalysisSha)
+  const analysisPayload = await fs.readJSON(lockedScanA.files.get(initialAnalysisSha)!)
+  expect(analysisPayload).not.toHaveProperty('orderBlockId')
+
+  const cloudV1 = { ...lockedScanA.snapshot, revision: 1 }
+  writeSetSyncBase(userKey, cloudV1)
+
+  await open(path.join(temporary, 'B'))
+  const initialScanB = await scan()
+  shareAssets(lockedScanA, initialScanB)
+  await applySetSnapshot(initialScanB, cloudV1, userKey, signal(), () => {})
+  expect(loadSetOrderBlocks(a.playlist)).toEqual([
+    { id: blockId, itemIds: [a.rows[0].id, a.rows[1].id] }
+  ])
+  expect((await loadSetPlaylistSongs(a.playlist)).scanData.map((s) => s.orderBlockId)).toEqual([
+    blockId,
+    blockId
+  ])
+  const cachedInfoRow = getLibraryDb()!
+    .prepare<{ info_json: string }>('SELECT info_json FROM song_cache LIMIT 1')
+    .get()
+  expect(JSON.parse(cachedInfoRow!.info_json)).not.toHaveProperty('orderBlockId')
+
+  // Unlocking on B without changing audio or sort order must propagate cleanly back to A.
+  expect(editSetOrderBlocks(a.playlist, 'unlock', [a.rows[0].id, a.rows[1].id])).toEqual([])
+  const unlockedScanB = await scan()
+  const cloudV2 = {
+    ...mergeSetSnapshots(cloudV1, unlockedScanB.snapshot, cloudV1).snapshot,
+    revision: 2
+  }
+  expect(cloudV2.items.map((item) => item.blockId)).toEqual([null, null])
+
+  await open(a.root)
+  const currentA = await scan()
+  await applySetSnapshot(currentA, cloudV2, userKey, signal(), () => {})
+  expect(loadSetOrderBlocks(a.playlist)).toEqual([])
+  expect((await loadSetPlaylistSongs(a.playlist)).scanData.map((s) => s.orderBlockId)).toEqual([
+    undefined,
+    undefined
+  ])
 })

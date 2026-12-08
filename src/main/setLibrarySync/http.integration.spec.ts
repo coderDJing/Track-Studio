@@ -49,7 +49,9 @@ import {
 } from '../libraryTreeDb'
 import {
   appendSetItems,
+  editSetOrderBlocks,
   listSetItemsByPlaylist,
+  loadSetOrderBlocks,
   removeSetItemsByIds,
   removeSetItemsByPlaylist,
   reorderSetPlaylistItems
@@ -270,10 +272,13 @@ it.skipIf(!enabled)(
       )
     ).toBe(true)
     const rows = appendSetItems(playlist, [{ filePath: audio }, { filePath: audio }])
+    const lockedBlocks = editSetOrderBlocks(playlist, 'lock', [rows[0].id, rows[1].id])
+    expect(lockedBlocks).toHaveLength(1)
     const originalSha = sha(await fs.readFile(audio))
     await sync()
     let cloud = await setSyncRequest('pull', {}, signal())
     expect(cloud.items).toHaveLength(2)
+    expect(cloud.items.map((i) => i.blockId)).toEqual([lockedBlocks![0].id, lockedBlocks![0].id])
     expect(cloud.items[0].audio.sha256).toBe(originalSha)
     expect(cloud.items[0].waveform).not.toBeNull()
     record('PASS: A uploaded real WAV, duplicate rows, full analysis and waveform')
@@ -302,6 +307,9 @@ it.skipIf(!enabled)(
     expect(custodyRows[0].filePath).toContain('__set_custody__')
     expect(sha(await fs.readFile(custodyRows[0].filePath))).toBe(originalSha)
     const restored = (await loadSetPlaylistSongs(playlist)).scanData[0]
+    expect(loadSetOrderBlocks(playlist)).toEqual([
+      { id: lockedBlocks![0].id, itemIds: [rows[0].id, rows[1].id] }
+    ])
     for (const field of [
       'beatGridMap',
       'hotCues',

@@ -5,6 +5,7 @@ let nextConnection = 0
 const tables = [
   'library_nodes',
   'set_items',
+  'set_order_blocks',
   'song_cache',
   'unified_display_waveform_cache',
   'waveform_surface_cache'

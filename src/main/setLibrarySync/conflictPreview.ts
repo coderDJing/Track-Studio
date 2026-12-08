@@ -42,6 +42,16 @@ function createSidePreview(snapshot: SetSyncSnapshot, previousIds: Set<string>) 
       return { location: '', value }
     } else if (field === 'type' && (raw === 'dir' || raw === 'setList')) {
       value = { kind: raw === 'dir' ? 'folder' : 'playlist' }
+    } else if (field === 'blockId') {
+      if (typeof raw === 'string' && raw) {
+        const members = snapshot.items
+          .filter((entry) => entry.playlistId === item?.playlistId && entry.blockId === raw)
+          .sort(
+            (a, b) => a.order - b.order || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)
+          )
+          .map((entry) => entry.fileName)
+        value = { kind: 'text', text: members.length >= 2 ? members.join(' → ') : raw }
+      }
     } else if (typeof raw === 'string') {
       value = { kind: 'text', text: raw }
     } else if (typeof raw === 'number') {

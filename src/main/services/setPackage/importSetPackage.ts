@@ -7,7 +7,13 @@ import { getSetCustodyDirAbs } from '../setCustody'
 import { loadLibraryNodes } from '../../libraryTreeDb'
 import { beginLibraryTreeWatcherBulkOperation } from '../../libraryTreeWatcher'
 import * as LibraryCacheDb from '../../libraryCacheDb'
-import { appendSetItems, countSetItemsByPlaylist, removeSetItemsByPlaylist } from '../../setListDb'
+import {
+  appendSetItems,
+  countSetItemsByPlaylist,
+  removeSetItemsByPlaylist,
+  storeSetOrderBlocks
+} from '../../setListDb'
+import { normalizeSetOrderBlocks } from '../../../shared/setOrderBlocks'
 import { hashFileSha256 } from '../../curatedLibrarySync/hashFile'
 import { buildSetAnalysisSnapshot } from '../setAnalysisSnapshot'
 import { markGlobalSongSearchDirty } from '../globalSongSearch'
@@ -137,6 +143,27 @@ export async function importSetPackage(
     )
     if (inserted.length !== manifest.tracks.length) {
       throw new SetPackageError('TRACK_WRITE_FAILED', '写入 SET 曲目失败')
+    }
+    const groupedBlocks = new Map<string, string[]>()
+    manifest.tracks.forEach((track, index) => {
+      if (!track.blockId) return
+      const itemId = inserted[index]?.id
+      if (!itemId) return
+      const memberIds = groupedBlocks.get(track.blockId)
+      if (memberIds) memberIds.push(itemId)
+      else groupedBlocks.set(track.blockId, [itemId])
+    })
+    if (groupedBlocks.size > 0) {
+      const normalizedBlocks = normalizeSetOrderBlocks(
+        inserted.map((item) => item.id),
+        [...groupedBlocks].map(([id, itemIds]) => ({ id, itemIds }))
+      )
+      if (normalizedBlocks.length > 0) {
+        storeSetOrderBlocks(
+          params.playlistUuid,
+          normalizedBlocks.map((block) => ({ id: '', itemIds: block.itemIds }))
+        )
+      }
     }
     markGlobalSongSearchDirty('setList:import-package')
     summary = { trackCount: inserted.length, fileCount: importedById.size }

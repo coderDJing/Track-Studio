@@ -34,6 +34,7 @@ import { markPlaylistViewSnapshotContentStale } from '../libraryCacheDb/playlist
 import type { ISongInfo } from '../../types/globals'
 import {
   SET_SYNC_ROOT,
+  normalizeSetSnapshotBlocks,
   sameSetValue,
   type SetSyncAsset,
   type SetSyncItem,
@@ -133,8 +134,15 @@ async function applyPreparedSnapshot(
   assertContext()
   const db = getLibraryDb()
   if (!db) throw new Error('SET_SYNC_LIBRARY_NOT_READY')
+  const withoutBlock = (item: SetSyncItem | undefined) =>
+    item ? { ...item, blockId: null } : undefined
   const before = new Map(local.snapshot.items.map((i) => [i.id, i]))
-  const changed = target.items.filter((i) => !sameSetValue(before.get(i.id), i))
+  const changed = target.items.filter(
+    (i) => !sameSetValue(withoutBlock(before.get(i.id)), withoutBlock(i))
+  )
+  const blockChanged = target.items.filter(
+    (i) => (before.get(i.id)?.blockId ?? null) !== (i.blockId ?? null)
+  )
   const targetIds = new Set(target.items.map((i) => i.id))
   const removed = local.snapshot.items.filter((i) => !targetIds.has(i.id))
   const custody = getSetCustodyDirAbs()
@@ -341,6 +349,65 @@ async function applyPreparedSnapshot(
         if (surfaces && !writePreparedWaveformSurface(p.root, p.filePath, p.stat, surfaces))
           throw new Error('SET_SYNC_WAVEFORM_WRITE_FAILED')
       }
+      const blockSnapshot: SetSyncSnapshot = {
+        ...target,
+        items: target.items.map((item) => ({ ...item, blockId: item.blockId ?? null }))
+      }
+      normalizeSetSnapshotBlocks(blockSnapshot)
+      const targetBlockRowsByPlaylist = new Map<
+        string,
+        Array<{ blockId: string; itemId: string }>
+      >()
+      for (const item of blockSnapshot.items) {
+        if (!item.blockId) continue
+        const list = targetBlockRowsByPlaylist.get(item.playlistId)
+        if (list) list.push({ blockId: item.blockId, itemId: item.id })
+        else
+          targetBlockRowsByPlaylist.set(item.playlistId, [
+            { blockId: item.blockId, itemId: item.id }
+          ])
+      }
+      const existingBlockRows = db
+        .prepare<{ playlist_uuid: string; block_id: string; item_id: string }>(
+          'SELECT playlist_uuid, block_id, item_id FROM set_order_blocks'
+        )
+        .all()
+      const existingBlockRowsByPlaylist = new Map<string, string[]>()
+      for (const row of existingBlockRows) {
+        const pair = `${row.block_id}\u0001${row.item_id}`
+        const list = existingBlockRowsByPlaylist.get(row.playlist_uuid)
+        if (list) list.push(pair)
+        else existingBlockRowsByPlaylist.set(row.playlist_uuid, [pair])
+      }
+      const targetSetListIds = new Set(
+        target.nodes.filter((n) => n.type === 'setList').map((n) => n.id)
+      )
+      const playlistsToUpdate: Array<[string, Array<{ blockId: string; itemId: string }>]> = []
+      for (const playlistId of new Set([
+        ...targetSetListIds,
+        ...existingBlockRowsByPlaylist.keys()
+      ])) {
+        const desired = targetSetListIds.has(playlistId)
+          ? targetBlockRowsByPlaylist.get(playlistId) || []
+          : []
+        const desiredKey = desired
+          .map((entry) => `${entry.blockId}\u0001${entry.itemId}`)
+          .sort()
+          .join('\u0002')
+        const currentKey = (existingBlockRowsByPlaylist.get(playlistId) || []).sort().join('\u0002')
+        if (desiredKey !== currentKey) playlistsToUpdate.push([playlistId, desired])
+      }
+      const deletePlaylistBlocks = db.prepare(
+        'DELETE FROM set_order_blocks WHERE playlist_uuid = ?'
+      )
+      const insertPlaylistBlock = db.prepare(
+        'INSERT INTO set_order_blocks (playlist_uuid, block_id, item_id) VALUES (?, ?, ?)'
+      )
+      for (const [playlistId] of playlistsToUpdate) deletePlaylistBlocks.run(playlistId)
+      for (const [playlistId, desired] of playlistsToUpdate) {
+        for (const entry of desired)
+          insertPlaylistBlock.run(playlistId, entry.blockId, entry.itemId)
+      }
       for (const n of local.snapshot.nodes) {
         if (!target.nodes.some((next) => next.id === n.id))
           db.prepare('DELETE FROM library_nodes WHERE uuid = ?').run(n.id)
@@ -352,7 +419,7 @@ async function applyPreparedSnapshot(
     releaseWatcher()
     release()
   }
-  const affected = new Set([...changed, ...removed].map((i) => i.playlistId))
+  const affected = new Set([...changed, ...removed, ...blockChanged].map((i) => i.playlistId))
   for (const i of changed) {
     const old = before.get(i.id)
     if (old) affected.add(old.playlistId)

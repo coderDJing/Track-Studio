@@ -250,7 +250,7 @@
     "setLibrary": {
       "section": "SET 库",
       "enabled": "同步 SET 库",
-      "scopeHint": "同步整个 SET 库的文件夹、歌单、重复曲目和顺序，以及音频、BPM、网格、Cue、调性、能量、结构和已有波形。开启后立即合并两边，之后自动检查并同步。",
+      "scopeHint": "同步整个 SET 库的文件夹、歌单、重复曲目、顺序和排歌块，以及音频、BPM、网格、Cue、调性、能量、结构和已有波形。开启后立即合并两边，之后自动检查并同步。",
       "custodyHint": "另一台电脑收到的音频进入 SET 托管区。删除歌单或曲目只移除引用；原电脑的源音频保留。",
       "cannotChangeUserKey": "请先关闭 SET 库同步，再更换同步密钥。",
       "conflicts": "SET 库同步冲突",
@@ -302,7 +302,8 @@
         "fileName": "文件名",
         "audio": "音频内容",
         "analysis": "分析结果与 Cue",
-        "waveform": "波形"
+        "waveform": "波形",
+        "blockId": "排歌块"
       },
       "errors": {
         "CONTEXT_CHANGED": "曲库或同步设置已变化，请重新开始同步。",

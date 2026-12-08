@@ -869,7 +869,7 @@ export async function loadSetPlaylistSongs(
     }
 
     const blockByItem = new Map<string, string>()
-    for (const block of loadSetOrderBlocks(playlistUuid)) {
+    for (const block of loadSetOrderBlocks(playlistUuid, { persistNormalized: persistSnapshot })) {
       for (const itemId of block.itemIds) blockByItem.set(itemId, block.id)
     }
     // 块状态只认当前库里的块：不再属于任何块的行必须清掉标记，否则解除后标记还挂着。

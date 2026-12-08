@@ -2,7 +2,7 @@ import { app } from 'electron'
 import path = require('path')
 import fs = require('fs-extra')
 import store from '../../store'
-import { listSetItemsByPlaylist } from '../../setListDb'
+import { listSetItemsByPlaylist, loadSetOrderBlocks } from '../../setListDb'
 import { hashFileSha256 } from '../../curatedLibrarySync/hashFile'
 import { loadSetSongCacheCandidates, setSongCacheLookupKey } from '../setListCachedSongScan'
 import { exportTrackWaveforms } from './waveformTransfer'
@@ -94,6 +94,10 @@ export async function exportSetPackage(
 ): Promise<ExportSetPackageSummary> {
   const items = listSetItemsByPlaylist(params.playlistUuid)
   if (items.length === 0) throw new SetPackageError('EMPTY_SET', 'SET 歌单是空的')
+  const blockIdByItemId = new Map<string, string>()
+  for (const block of loadSetOrderBlocks(params.playlistUuid, { persistNormalized: false })) {
+    for (const itemId of block.itemIds) blockIdByItemId.set(itemId, block.id)
+  }
 
   const songBySetItemId = new Map<string, ISongInfo>()
   for (const song of Array.isArray(params.songs) ? params.songs : []) {
@@ -105,6 +109,7 @@ export async function exportSetPackage(
     absPath: string
     song: ISongInfo
     addedAtMs: number
+    blockId?: string
     stat: { size: number; mtimeMs: number }
   }
   const planned: PlannedTrack[] = []
@@ -124,6 +129,7 @@ export async function exportSetPackage(
       absPath,
       song,
       addedAtMs: item.createdAtMs,
+      blockId: blockIdByItemId.get(item.id),
       stat: { size: stat.size, mtimeMs: stat.mtimeMs }
     })
   }
@@ -207,6 +213,7 @@ export async function exportSetPackage(
     const tracks: SetPackageTrackEntry[] = planned.map((track) => ({
       fileId: fileByPathKey.get(filePathKey(track.absPath))?.id || '',
       addedAtMs: track.addedAtMs,
+      ...(track.blockId ? { blockId: track.blockId } : {}),
       song: stripMachineLocalSongFields(track.song)
     }))
     const manifest: SetPackageManifest = {

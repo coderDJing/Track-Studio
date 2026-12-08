@@ -218,6 +218,7 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
         }
         if (diskSignature(await readAudioStat(source)) !== signature)
           throw new Error('SET_SYNC_LOCAL_CHANGED')
+        const blockId = song.orderBlockId ?? null
         const data = Buffer.from(stableSetJson(stripMachineLocalSongFields(song)))
         const analysis = {
           sha256: createHash('sha256').update(data).digest('hex'),
@@ -241,7 +242,8 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
           fileName: path.basename(song.fileName || source),
           audio,
           analysis,
-          waveform: waveformByPath.get(source) || null
+          waveform: waveformByPath.get(source) || null,
+          blockId
         })
       }
     }

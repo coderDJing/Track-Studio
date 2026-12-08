@@ -36,7 +36,10 @@ export function storeSetAutoOrderView(playlistUuid: string, view: SetAutoOrderVi
 
 const membershipKey = (pairs: readonly string[]) => [...pairs].sort().join('\u0002')
 
-export function loadSetOrderBlocks(playlistUuid: string): SetOrderBlock[] {
+export function loadSetOrderBlocks(
+  playlistUuid: string,
+  options?: { persistNormalized?: boolean }
+): SetOrderBlock[] {
   const db = getLibraryDb()
   if (!db || !playlistUuid) return []
   const orderedIds = listSetItemsByPlaylist(playlistUuid).map((item) => item.id)
@@ -53,11 +56,13 @@ export function loadSetOrderBlocks(playlistUuid: string): SetOrderBlock[] {
     orderedIds,
     [...grouped].map(([id, itemIds]) => ({ id, itemIds }))
   )
-  const storedKey = membershipKey(rows.map((row) => `${row.block_id}\u0001${row.item_id}`))
-  const normalizedKey = membershipKey(
-    normalized.flatMap((block) => block.itemIds.map((itemId) => `${block.id}\u0001${itemId}`))
-  )
-  if (storedKey !== normalizedKey) storeSetOrderBlocks(playlistUuid, normalized)
+  if (options?.persistNormalized !== false) {
+    const storedKey = membershipKey(rows.map((row) => `${row.block_id}\u0001${row.item_id}`))
+    const normalizedKey = membershipKey(
+      normalized.flatMap((block) => block.itemIds.map((itemId) => `${block.id}\u0001${itemId}`))
+    )
+    if (storedKey !== normalizedKey) storeSetOrderBlocks(playlistUuid, normalized)
+  }
   return normalized
 }
 

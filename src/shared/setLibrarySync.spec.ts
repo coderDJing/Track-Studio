@@ -26,7 +26,8 @@ const item = (id = row): SetSyncItem => ({
   fileName: 'a.mp3',
   audio: asset,
   analysis: asset,
-  waveform: null
+  waveform: null,
+  blockId: null
 })
 const snapshot = (nodes = [node()], items = [item()]) => ({ ...emptySetSnapshot(), nodes, items })
 
@@ -226,4 +227,87 @@ it('keeps a newly added folder after resolving the concurrent moves that formed 
   expect(result.conflicts.some(({ field }) => field === 'parentId')).toBe(true)
   expect(result.snapshot.nodes).toContainEqual(added)
   expect(() => parseSetSnapshot(result.snapshot)).not.toThrow()
+})
+
+it('merges order blocks, normalizes legacy items without blockId, and dissolves split or single-item blocks', () => {
+  const third = '55555555-5555-4555-8555-555555555555'
+  const legacyItem = (id: string, order: number) => {
+    const raw = { ...item(id), order } as Record<string, unknown>
+    delete raw.blockId
+    return raw as unknown as SetSyncItem
+  }
+  const base = snapshot([node()], [legacyItem(row, 1), legacyItem(second, 2), legacyItem(third, 3)])
+  expect(parseSetSnapshot(base).items.map((i) => i.blockId)).toEqual([null, null, null])
+
+  const lockedLocal = snapshot(
+    [node()],
+    [
+      { ...item(row), order: 1, blockId: 'block-pair' },
+      { ...item(second), order: 2, blockId: 'block-pair' },
+      { ...item(third), order: 3, blockId: null }
+    ]
+  )
+  const remoteAnalysis = snapshot(
+    [node()],
+    [
+      legacyItem(row, 1),
+      legacyItem(second, 2),
+      { ...item(third), order: 3, analysis: { ...asset, sha256: 'b'.repeat(64) } }
+    ]
+  )
+  const merged = mergeSetSnapshots(base, lockedLocal, remoteAnalysis)
+  expect(merged.conflicts).toEqual([])
+  expect(merged.snapshot.items.map((i) => i.blockId)).toEqual(['block-pair', 'block-pair', null])
+
+  // Remote inserts or moves a track between the two locked members -> block dissolves automatically.
+  const splitCloud = snapshot(
+    [node()],
+    [
+      { ...item(row), order: 1, blockId: null },
+      { ...item(second), order: 3, blockId: null },
+      { ...item(third), order: 2, blockId: null }
+    ]
+  )
+  const split = mergeSetSnapshots(base, lockedLocal, splitCloud)
+  expect(split.conflicts).toEqual([])
+  expect(split.snapshot.items.map((i) => i.blockId)).toEqual([null, null, null])
+
+  // Remote deletes one member of a 2-track block -> remaining single member dissolves automatically.
+  const shrunk = mergeSetSnapshots(
+    lockedLocal,
+    lockedLocal,
+    snapshot(
+      [node()],
+      [
+        { ...item(second), order: 2, blockId: 'block-pair' },
+        { ...item(third), order: 3, blockId: null }
+      ]
+    )
+  )
+  expect(shrunk.conflicts).toEqual([])
+  expect(shrunk.snapshot.items.map((i) => i.blockId)).toEqual([null, null])
+
+  // Conflicting block assignments on the same track pause for user choice.
+  const cloudRelocked = snapshot(
+    [node()],
+    [
+      { ...item(row), order: 1, blockId: null },
+      { ...item(second), order: 2, blockId: 'block-other' },
+      { ...item(third), order: 3, blockId: 'block-other' }
+    ]
+  )
+  const conflicted = mergeSetSnapshots(base, lockedLocal, cloudRelocked)
+  expect(conflicted.conflicts.map(({ id, field }) => `${id}:${field}`)).toEqual([
+    `${second}:blockId`
+  ])
+  expect(
+    mergeSetSnapshots(base, lockedLocal, cloudRelocked, 'local').snapshot.items.map(
+      (i) => i.blockId
+    )
+  ).toEqual(['block-pair', 'block-pair', null])
+  expect(
+    mergeSetSnapshots(base, lockedLocal, cloudRelocked, 'cloud').snapshot.items.map(
+      (i) => i.blockId
+    )
+  ).toEqual([null, 'block-other', 'block-other'])
 })

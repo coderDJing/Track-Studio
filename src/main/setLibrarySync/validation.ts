@@ -19,6 +19,12 @@ const asset = (v: unknown): boolean =>
   /^[a-f0-9]{64}$/.test(v.sha256) &&
   Number.isSafeInteger(v.size) &&
   Number(v.size) > 0
+const validBlockId = (v: unknown): v is string =>
+  typeof v === 'string' &&
+  v.length > 0 &&
+  v.length <= 128 &&
+  v.trim() === v &&
+  !/[\x00-\x1f]/.test(v)
 
 export function parseSetSnapshot(raw: unknown): SetSyncSnapshot {
   const fail = (): never => {
@@ -83,11 +89,21 @@ export function parseSetSnapshot(raw: unknown): SetSyncSnapshot {
       Number((i.analysis as Record<string, unknown>).size) > 8 * 1024 * 1024 ||
       (i.waveform !== null &&
         (!asset(i.waveform) ||
-          Number((i.waveform as Record<string, unknown>).size) > 256 * 1024 * 1024))
+          Number((i.waveform as Record<string, unknown>).size) > 256 * 1024 * 1024)) ||
+      (i.blockId !== undefined && i.blockId !== null && !validBlockId(i.blockId))
     )
       return fail()
     ids.add(i.id)
   }
   // All nested values needed for filesystem/DB writes have been checked above.
-  return raw as SetSyncSnapshot
+  // Legacy protocol v1 snapshots omit blockId; normalize missing blockId to null.
+  return {
+    protocolVersion: SET_SYNC_VERSION,
+    revision: Number(raw.revision),
+    nodes: raw.nodes as SetSyncSnapshot['nodes'],
+    items: raw.items.map((i) => ({
+      ...(i as SetSyncSnapshot['items'][number]),
+      blockId: ((i as Record<string, unknown>).blockId as string | null | undefined) ?? null
+    }))
+  }
 }

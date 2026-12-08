@@ -24,6 +24,7 @@ export type SetPackageFileEntry = SetPackageAssetEntry & {
 export type SetPackageTrackEntry = {
   fileId: string
   addedAtMs: number
+  blockId?: string
   song: Partial<ISongInfo>
 }
 
@@ -53,6 +54,7 @@ const MACHINE_LOCAL_SONG_KEYS = [
   'filePath',
   'cover',
   'setItemId',
+  'orderBlockId',
   'playlistTrackNumber',
   'addedAtMs',
   'fileMissing',
@@ -213,6 +215,19 @@ function parseTrackEntry(
   const fileId = typeof raw.fileId === 'string' ? raw.fileId.trim() : ''
   if (!fileIds.has(fileId)) return invalid(`tracks[${index}] 引用了不存在的文件`)
   const addedAtMs = Number(raw.addedAtMs)
+  let blockId: string | undefined
+  if (raw.blockId !== undefined && raw.blockId !== null) {
+    if (
+      typeof raw.blockId !== 'string' ||
+      raw.blockId.length === 0 ||
+      raw.blockId.length > 128 ||
+      raw.blockId.trim() !== raw.blockId ||
+      /[\u0000-\u001F]/.test(raw.blockId)
+    ) {
+      return invalid(`tracks[${index}] blockId 非法`)
+    }
+    blockId = raw.blockId
+  }
   if (!isPlainObject(raw.song)) return invalid(`tracks[${index}] 缺少曲目信息`)
   const invalidField = findInvalidSongField(raw.song)
   if (invalidField) return invalid(`tracks[${index}] ${invalidField} 非法`)
@@ -220,6 +235,7 @@ function parseTrackEntry(
   return {
     fileId,
     addedAtMs: Number.isFinite(addedAtMs) && addedAtMs > 0 ? Math.floor(addedAtMs) : 0,
+    ...(blockId ? { blockId } : {}),
     song
   }
 }

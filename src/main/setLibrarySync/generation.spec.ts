@@ -17,6 +17,7 @@ const create = () => {
   for (const table of [
     'library_nodes',
     'set_items',
+    'set_order_blocks',
     'song_cache',
     'unified_display_waveform_cache',
     'waveform_surface_cache',
@@ -49,6 +50,7 @@ it('detects all content writes while unchanged checks do not read cache tables',
     for (const table of [
       'library_nodes',
       'set_items',
+      'set_order_blocks',
       'song_cache',
       'unified_display_waveform_cache',
       'waveform_surface_cache'

@@ -39,7 +39,12 @@ vi.mock('../libraryMerge/runtime', () => ({ assertLibraryMergeMutationAllowed: (
 import { closeLibraryDb, initLibraryDb } from '../../libraryDb'
 import store from '../../store'
 import { insertLibraryNode, loadLibraryNodes, syncLibraryTreeFromDisk } from '../../libraryTreeDb'
-import { appendSetItems, listSetItemsByPlaylist } from '../../setListDb'
+import {
+  appendSetItems,
+  editSetOrderBlocks,
+  listSetItemsByPlaylist,
+  loadSetOrderBlocks
+} from '../../setListDb'
 import {
   registerSetListHandlers,
   removeSetItemsByPlaylistWithCustodyCleanup
@@ -196,9 +201,11 @@ const exportFromComputerA = async (withWaveforms = false): Promise<ExportFixture
     { filePath: trackA, createdAtMs: 1_700_000_000_500 },
     { filePath: trackB, createdAtMs: 1_700_000_001_000 }
   ])
+  const locked = editSetOrderBlocks('set-a', 'lock', [items[0].id, items[1].id])
+  const lockedBlockId = locked?.[0]?.id
   const songs = [
-    buildSong(trackB, items[0].id, 'Track B', 128),
-    buildSong(trackA, items[1].id, 'Track A', 132.5),
+    { ...buildSong(trackB, items[0].id, 'Track B', 128), orderBlockId: lockedBlockId },
+    { ...buildSong(trackA, items[1].id, 'Track A', 132.5), orderBlockId: lockedBlockId },
     buildSong(trackB, items[2].id, 'Track B', 128)
   ]
   if (withWaveforms) {
@@ -258,7 +265,11 @@ describe('SET package export/import', () => {
     for (const track of manifest.tracks) {
       expect(track.song).not.toHaveProperty('filePath')
       expect(track.song).not.toHaveProperty('setItemId')
+      expect(track.song).not.toHaveProperty('orderBlockId')
     }
+    expect(manifest.tracks[0].blockId).toBeTruthy()
+    expect(manifest.tracks[0].blockId).toBe(manifest.tracks[1].blockId)
+    expect(manifest.tracks[2].blockId).toBeUndefined()
 
     const rootB = await makeTempDir('frkb-set-pkg-b-')
     await openLibrary(rootB, 'set-b', 'Friday Set')
@@ -284,6 +295,14 @@ describe('SET package export/import', () => {
     if (!loadItems) throw new Error('load-items handler missing')
     const loaded = (await loadItems({}, 'set-b')) as { scanData: ISongInfo[] }
     expect(loaded.scanData).toHaveLength(3)
+    const importedBlocks = loadSetOrderBlocks('set-b')
+    expect(importedBlocks).toHaveLength(1)
+    expect(importedBlocks[0].itemIds).toEqual([imported[0].id, imported[1].id])
+    expect(loaded.scanData.map((song) => song.orderBlockId)).toEqual([
+      importedBlocks[0].id,
+      importedBlocks[0].id,
+      undefined
+    ])
     loaded.scanData.forEach((song, index) => {
       const source = fixture.exportedSongs[index]
       expect(song.fileMissing).toBeFalsy()
@@ -574,6 +593,14 @@ describe('SET package export/import', () => {
     await expect(readSetPackageManifest(fixture.manifestPath)).rejects.toMatchObject({
       code: 'MANIFEST_INVALID',
       message: 'tracks[1] bpm 非法'
+    })
+
+    const badBlockManifest = JSON.parse(raw) as { tracks: Array<Record<string, unknown>> }
+    badBlockManifest.tracks[0].blockId = ''
+    await fs.writeFile(fixture.manifestPath, JSON.stringify(badBlockManifest))
+    await expect(readSetPackageManifest(fixture.manifestPath)).rejects.toMatchObject({
+      code: 'MANIFEST_INVALID',
+      message: 'tracks[0] blockId 非法'
     })
   })
 })

@@ -1,3 +1,5 @@
+import { normalizeSetOrderBlocks } from './setOrderBlocks'
+
 export const SET_SYNC_ROOT = '00000000-0000-4000-8000-000000000001'
 export const SET_SYNC_VERSION = 1
 
@@ -18,6 +20,7 @@ export type SetSyncItem = {
   audio: SetSyncAsset
   analysis: SetSyncAsset
   waveform: SetSyncAsset | null
+  blockId: string | null
 }
 export type SetSyncSnapshot = {
   protocolVersion: number
@@ -151,17 +154,62 @@ export function mergeSetSnapshots(
     }
     return merged.sort((a, b) => a.id.localeCompare(b.id))
   }
+  const withBlockId = (items: SetSyncItem[]): SetSyncItem[] =>
+    items.map((item) => ({ ...item, blockId: item.blockId ?? null }))
   const snapshot: SetSyncSnapshot = {
     protocolVersion: SET_SYNC_VERSION,
     revision: cloud.revision,
     nodes: mergeEntities(base.nodes, local.nodes, cloud.nodes),
-    items: mergeEntities(base.items, local.items, cloud.items, (left, right) =>
-      sameSetValue(left.audio, right.audio) ? [] : ['audio', 'fileName', 'analysis', 'waveform']
+    items: mergeEntities(
+      withBlockId(base.items),
+      withBlockId(local.items),
+      withBlockId(cloud.items),
+      (left, right) =>
+        sameSetValue(left.audio, right.audio) ? [] : ['audio', 'fileName', 'analysis', 'waveform']
     )
   }
   reconcileSetTopology(snapshot, local, cloud, conflicts, resolution)
+  normalizeSetSnapshotBlocks(snapshot)
   snapshot.nodes = resolveSetSiblingNames(snapshot.nodes)
   return { snapshot, conflicts }
+}
+
+/**
+ * 按合并后的歌单曲目顺序归整排歌块：被跨端改序拆散、或删剩不足两首的块自动解散，
+ * 保证写回云端与本机落库后的块状态完全一致。
+ */
+export function normalizeSetSnapshotBlocks(snapshot: SetSyncSnapshot): void {
+  const byPlaylist = new Map<string, SetSyncItem[]>()
+  for (const item of snapshot.items) {
+    const list = byPlaylist.get(item.playlistId)
+    if (list) list.push(item)
+    else byPlaylist.set(item.playlistId, [item])
+  }
+  const normalizedBlockByItem = new Map<string, string>()
+  for (const playlistItems of byPlaylist.values()) {
+    const ordered = [...playlistItems].sort(
+      (a, b) => a.order - b.order || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)
+    )
+    const grouped = new Map<string, string[]>()
+    for (const item of ordered) {
+      if (!item.blockId) continue
+      const memberIds = grouped.get(item.blockId)
+      if (memberIds) memberIds.push(item.id)
+      else grouped.set(item.blockId, [item.id])
+    }
+    if (!grouped.size) continue
+    const blocks = normalizeSetOrderBlocks(
+      ordered.map((item) => item.id),
+      [...grouped].map(([id, itemIds]) => ({ id, itemIds }))
+    )
+    for (const block of blocks) {
+      for (const itemId of block.itemIds) normalizedBlockByItem.set(itemId, block.id)
+    }
+  }
+  snapshot.items = snapshot.items.map((item) => ({
+    ...item,
+    blockId: normalizedBlockByItem.get(item.id) ?? null
+  }))
 }
 
 type SetNodeType = SetSyncNode['type']
