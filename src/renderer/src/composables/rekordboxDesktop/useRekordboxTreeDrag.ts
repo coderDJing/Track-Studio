@@ -78,7 +78,10 @@ export function useRekordboxTreeDrag(
       dragTarget.value = null
       return
     }
-    const approach = calculateDragApproach(event.offsetY, node.isFolder)
+    const row = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+    const rect = row?.getBoundingClientRect()
+    const offsetY = rect ? event.clientY - rect.top : event.offsetY
+    const approach = calculateDragApproach(offsetY, node.isFolder, rect?.height || 23)
     if (approach === 'center' && !node.isFolder) {
       event.dataTransfer.dropEffect = 'none'
       dragTarget.value = null
@@ -153,8 +156,15 @@ export function useRekordboxTreeDrag(
     updateDragTarget(event, node)
   }
 
-  const handleDragLeaveNode = (_event: DragEvent, node: IPioneerPlaylistTreeNode) => {
+  const handleDragLeaveNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
     if (dialogWriting.value) return
+    if (
+      event.currentTarget instanceof HTMLElement &&
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) {
+      return
+    }
     if (dragTarget.value?.nodeId === node.id) {
       dragTarget.value = null
     }
@@ -173,8 +183,16 @@ export function useRekordboxTreeDrag(
     updateRootEndDragTarget(event)
   }
 
-  const handleDragLeaveRootEnd = () => {
+  const handleDragLeaveRootEnd = (event?: DragEvent) => {
     if (dialogWriting.value) return
+    if (
+      event &&
+      event.currentTarget instanceof HTMLElement &&
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) {
+      return
+    }
     if (dragTarget.value?.placement === 'root-end') {
       dragTarget.value = null
     }

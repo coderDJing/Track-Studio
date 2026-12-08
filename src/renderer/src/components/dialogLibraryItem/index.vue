@@ -513,9 +513,17 @@ const isTreeReorderAllowed = computed(() => {
   void libraryTreeSortRuleVersion.value
   return isLibraryTreeManualSort(dialogLibraryName.value)
 })
+import {
+  clearTreeGhostDrag,
+  hideTreeDragImage,
+  resolveTreeGhostKind,
+  startTreeGhostDrag,
+  treeGhostDraggingUuid
+} from '../libraryItem/treeGhostDrag'
 const canStartDialogItemDrag = computed(() => {
   return !!dirData?.dirName && !renameDivShow.value && isTreeReorderAllowed.value
 })
+const dialogGhostKey = computed(() => `dialog:${props.uuid}`)
 
 const notifyAutoSortBlocksDrag = (clientX: number, clientY: number) => {
   if (isTreeReorderAllowed.value) return
@@ -523,19 +531,30 @@ const notifyAutoSortBlocksDrag = (clientX: number, clientY: number) => {
 }
 
 const dragstart = async (event: DragEvent) => {
+  const source = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   if (!isTreeReorderAllowed.value) {
     event.preventDefault()
     notifyAutoSortBlocksDrag(event.clientX, event.clientY)
     return
   }
-  await handleDragStart(event, props.uuid)
+  if (event.isTrusted) hideTreeDragImage(event)
+  startTreeGhostDrag(event, dialogGhostKey.value, source, {
+    title: dirData?.dirName || '',
+    kind: resolveTreeGhostKind(dirData?.type)
+  })
   event.target?.addEventListener(
     'dragend',
     () => {
       runtime.dragItemData = null
+      clearTreeGhostDrag()
     },
     { once: true }
   )
+  const shouldDelete = await handleDragStart(event, props.uuid)
+  if (shouldDelete) {
+    runtime.dragItemData = null
+    clearTreeGhostDrag()
+  }
 }
 
 const dragover = (e: DragEvent) => {
@@ -556,7 +575,14 @@ const dragenter = (e: DragEvent) => {
   handleDragEnter(e, dirData, dragState)
 }
 
-const dragleave = () => {
+const dragleave = (e: DragEvent) => {
+  if (
+    e.currentTarget instanceof HTMLElement &&
+    e.relatedTarget instanceof Node &&
+    e.currentTarget.contains(e.relatedTarget)
+  ) {
+    return
+  }
   handleDragLeave(dragState)
 }
 
@@ -708,13 +734,17 @@ watch(
     ref="rowEl"
     class="mainBody"
     style="display: flex; box-sizing: border-box"
-    :style="'padding-left:' + (props.needPaddingLeft ? indentWidth : 0) + 'px'"
+    :style="{
+      paddingLeft: (props.needPaddingLeft ? indentWidth : 0) + 'px',
+      '--tree-drag-indent': (props.needPaddingLeft ? indentWidth : 0) + 'px'
+    }"
     :draggable="canStartDialogItemDrag"
     :class="{
       rightClickBorder: rightClickMenuShow,
       borderTop: dragState.dragApproach == 'top',
       borderBottom: dragState.dragApproach == 'bottom',
       borderCenter: dragState.dragApproach == 'center',
+      'is-ghost-slot': treeGhostDraggingUuid === dialogGhostKey,
       selectedDir: !props.suppressHighlight && props.uuid == runtime.dialogSelectedSongListUUID
     }"
     @contextmenu.stop="contextmenuEvent"
@@ -850,6 +880,9 @@ watch(
   </div>
 </template>
 <style lang="scss" scoped>
+@use '../../pages/modules/songsArea/ghostDragCard';
+@use '../../styles/treeDropFeedback';
+
 .nameRow {
   line-height: 23px;
   font-size: 13px;
@@ -897,21 +930,11 @@ watch(
 }
 
 .mainBody {
+  @include treeDropFeedback.tree-row-drag-feedback;
+
   &:hover {
     background-color: var(--hover);
   }
-}
-
-.borderTop {
-  box-shadow: inset 0 1px 0 0 var(--accent);
-}
-
-.borderBottom {
-  box-shadow: inset 0 -1px 0 0 var(--accent);
-}
-
-.borderCenter {
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .rightClickBorder {

@@ -57,6 +57,16 @@ function dragover(event: DragEvent) {
   event.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
   dropHover.value = allowed
 }
+function dragleave(event: DragEvent) {
+  if (
+    event.currentTarget instanceof HTMLElement &&
+    event.relatedTarget instanceof Node &&
+    event.currentTarget.contains(event.relatedTarget)
+  ) {
+    return
+  }
+  dropHover.value = false
+}
 function drop(event: DragEvent) {
   dropHover.value = false
   event.stopPropagation()
@@ -103,13 +113,16 @@ function keydown(event: KeyboardEvent) {
         'drop-hover': dropHover,
         'context-open': menuOpen
       }"
-      :style="{ paddingLeft: `${depth * 12 + 8}px` }"
+      :style="{
+        paddingLeft: `${depth * 12 + 8}px`,
+        '--tree-drag-indent': `${depth * 12 + 8}px`
+      }"
       tabindex="0"
       @click.stop="selectIcloudDirectory(node.relativePath)"
       @keydown.stop="keydown"
       @contextmenu.stop.prevent="context"
       @dragover="dragover"
-      @dragleave="dropHover = false"
+      @dragleave="dragleave"
       @drop="drop"
     >
       <button
@@ -180,7 +193,10 @@ function keydown(event: KeyboardEvent) {
   </div>
 </template>
 <style scoped lang="scss">
+@use '../../styles/treeDropFeedback';
+
 .cloud-folder-row {
+  @include treeDropFeedback.tree-row-drag-feedback;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -200,9 +216,6 @@ function keydown(event: KeyboardEvent) {
 button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
-}
-.cloud-folder-row.drop-hover {
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 button {
   background: transparent;

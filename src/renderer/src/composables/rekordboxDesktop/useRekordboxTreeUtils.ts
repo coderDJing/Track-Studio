@@ -19,13 +19,19 @@ export const sanitizeNodeName = (value: string) =>
     .trim()
     .replace(/\s+/g, ' ')
 
-export const calculateDragApproach = (offsetY: number, isFolder: boolean): TreeDragApproach => {
+export const calculateDragApproach = (
+  offsetY: number,
+  isFolder: boolean,
+  rowHeight: number = 23
+): TreeDragApproach => {
+  const height = rowHeight > 0 ? rowHeight : 23
+  const ratio = Math.max(0, Math.min(1, offsetY / height))
   if (!isFolder) {
-    return offsetY <= 12 ? 'top' : 'bottom'
+    return ratio < 0.5 ? 'top' : 'bottom'
   }
-  if (offsetY <= 8) return 'top'
-  if (offsetY < 16) return 'center'
-  return 'bottom'
+  if (ratio < 0.28) return 'top'
+  if (ratio > 0.72) return 'bottom'
+  return 'center'
 }
 
 export const toPseudoSongList = (node: IPioneerPlaylistTreeNode): PseudoSongList => ({

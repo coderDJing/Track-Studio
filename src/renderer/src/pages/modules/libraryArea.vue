@@ -410,6 +410,13 @@ const dragleave = (e: DragEvent) => {
   if (runtime.libraryAreaSelected === 'RecycleBin') {
     return
   }
+  if (
+    e.currentTarget instanceof HTMLElement &&
+    e.relatedTarget instanceof Node &&
+    e.currentTarget.contains(e.relatedTarget)
+  ) {
+    return
+  }
   if (runtime.dragItemData === null) {
     if (e.dataTransfer === null) {
       throw new Error(`e.dataTransfer error: ${JSON.stringify(e.dataTransfer)}`)
@@ -576,9 +583,7 @@ const handleContentClick = () => {
   </div>
 </template>
 <style lang="scss" scoped>
-.borderTop {
-  box-shadow: inset 0 1px 0 0 var(--accent);
-}
+@use '../../styles/treeDropFeedback';
 
 .libraryTreeDropSurface {
   min-height: 100%;
@@ -613,6 +618,7 @@ const handleContentClick = () => {
 }
 
 .libraryDropSpace {
+  @include treeDropFeedback.tree-root-drop-space-feedback;
   flex: 1 1 auto;
   min-height: 30px;
   box-sizing: border-box;

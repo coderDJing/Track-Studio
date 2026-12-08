@@ -8,9 +8,13 @@
   &.is-drop-target::after {
     content: '';
     position: absolute;
-    inset: 0;
-    border: 1px solid color-mix(in srgb, var(--main-color) 70%, var(--accent) 30%);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+    inset: 3px;
+    border-radius: 8px;
+    border: 1.5px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent),
+      0 0 14px var(--drag-line-glow, transparent);
     pointer-events: none;
     z-index: 8;
   }

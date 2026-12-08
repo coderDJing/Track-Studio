@@ -1,3 +1,5 @@
+@use '../../styles/treeDropFeedback';
+
 .content {
   position: relative;
 }
@@ -17,16 +19,13 @@
 }
 
 .libraryDropSpace {
+  @include treeDropFeedback.tree-root-drop-space-feedback;
   flex: 1 1 auto;
   min-height: 30px;
   box-sizing: border-box;
   display: flex;
   justify-content: center;
   align-items: center;
-}
-
-.libraryDropSpace--active {
-  box-shadow: inset 0 1px 0 0 var(--accent);
 }
 
 .libraryStatusText {

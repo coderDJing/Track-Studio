@@ -34,6 +34,8 @@ import RowAnalysisBar from './SongListRows/RowAnalysisBar.vue'
 import WaveformPreviewCell from './SongListRows/WaveformPreviewCell.vue'
 import { createTouchLongPressDrag } from '@renderer/utils/touchLongPressDrag'
 import { createInternalMouseDrag } from '@renderer/utils/internalMouseDrag'
+import { extractFileBaseName } from '@renderer/utils/floatingDragGhost'
+import { resolveStickyHeaderHeight } from '@renderer/utils/dragAutoScroll'
 import { getBottomDropPad } from './SongListRows/dropPadGeometry'
 import { useRowGhostDrag } from './SongListRows/useRowGhostDrag'
 import { getNeteaseDownloadStatus } from '@renderer/utils/neteaseDownloadStatus'
@@ -202,12 +204,8 @@ const onlyWhenOverflowComputed = computed(() => true)
 const DEFAULT_ROW_HEIGHT = 30
 const draggingItemIds = vRef<string[]>([])
 const draggingSourceListUUID = vRef('')
-const lastAutoScrollAt = vRef(0)
 const touchSongDrag = createTouchLongPressDrag()
 const mouseSongDrag = createInternalMouseDrag()
-const AUTO_SCROLL_EDGE_PX = 36
-const AUTO_SCROLL_STEP_PX = 22
-const AUTO_SCROLL_MIN_INTERVAL = 16
 const topPadVisible = vRef(false)
 const bottomPadVisible = vRef(false)
 const topPadStyle = vRef<Record<string, string>>({})
@@ -258,7 +256,10 @@ const updateDropPadRects = () => {
   }
   const cRect = container.getBoundingClientRect()
   const rRect = rows.getBoundingClientRect()
-  const topHeight = Math.max(0, Math.min(rRect.top, cRect.bottom) - cRect.top)
+  const host = resolveDragHost()
+  const stickyHeaderH = host ? resolveStickyHeaderHeight(host) : 0
+  const visibleRowsTop = Math.max(rRect.top, cRect.top + stickyHeaderH)
+  const topHeight = Math.max(0, Math.min(visibleRowsTop, cRect.bottom) - cRect.top)
   if (topHeight > 0) {
     topPadVisible.value = true
     updatePadStyle(topPadStyle, cRect.top, cRect.left, cRect.width, topHeight)
@@ -272,25 +273,6 @@ const updateDropPadRects = () => {
   } else {
     bottomPadVisible.value = false
   }
-}
-const scheduleAutoScroll = (event: DragEvent) => {
-  const host = resolveDragHost()
-  if (!host) return
-  const rect = host.getBoundingClientRect()
-  const y = event.clientY
-  const distanceTop = y - rect.top
-  const distanceBottom = rect.bottom - y
-  let delta = 0
-  if (distanceTop < AUTO_SCROLL_EDGE_PX) {
-    delta = -AUTO_SCROLL_STEP_PX
-  } else if (distanceBottom < AUTO_SCROLL_EDGE_PX) {
-    delta = AUTO_SCROLL_STEP_PX
-  }
-  if (!delta) return
-  const now = performance.now()
-  if (now - lastAutoScrollAt.value < AUTO_SCROLL_MIN_INTERVAL) return
-  lastAutoScrollAt.value = now
-  host.scrollTop += delta
 }
 
 const {
@@ -579,9 +561,9 @@ const emitInternalReorder = (payload: { sourceItemIds: string[]; targetIndex: nu
 const {
   ghostTransitionActive,
   isGhostSlotRow,
-  resolveRowTransform,
+  insertIndicatorStyle,
   startRowGhostDrag,
-  setRowGhostInsertIndex,
+  setRowGhostEdgeHover,
   resolveReorderTargetIndex,
   resolveEdgeTargetIndex,
   commitRowGhostDrop,
@@ -590,6 +572,7 @@ const {
 } = useRowGhostDrag({
   rowsRoot,
   viewportElement,
+  resolveScrollHost: resolveDragHost,
   rowHeight,
   scrollLeft,
   resolveRowKeys: () => songsRef.value.map((song) => getRowKey(song)),
@@ -615,7 +598,6 @@ const handleRowsDragOver = (event: DragEvent) => {
     event.dataTransfer.dropEffect = 'move'
   }
   updateDropPadRects()
-  scheduleAutoScroll(event)
 }
 
 const handleEdgeDragOver = (event: DragEvent, edge: 'top' | 'bottom') => {
@@ -627,8 +609,7 @@ const handleEdgeDragOver = (event: DragEvent, edge: 'top' | 'bottom') => {
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'move'
   }
-  setRowGhostInsertIndex(edge === 'top' ? 0 : songsRef.value.length)
-  scheduleAutoScroll(event)
+  setRowGhostEdgeHover(edge)
 }
 
 const handleEdgeDrop = (event: DragEvent, edge: 'top' | 'bottom') => {
@@ -643,7 +624,7 @@ const handleEdgeDrop = (event: DragEvent, edge: 'top' | 'bottom') => {
   }
   const songs = blockRows()
   const itemIds = expandBlockMemberIds(songs, sourceItemIds)
-  const targetIndex = resolveEdgeTargetIndex(edge === 'top' ? 0 : listLen, itemIds)
+  const targetIndex = resolveEdgeTargetIndex(edge, itemIds)
   commitRowGhostDrop(targetIndex)
   // 落回原位等于顺序没变，不写盘。
   if (targetIndex === null) return
@@ -700,43 +681,63 @@ const handleRowDragEnd = (event: DragEvent) => {
   emit('song-dragend', event)
 }
 
+const buildSongGhostTechText = (song: ISongInfo) =>
+  [getCellValue(song, 'bpm'), getCellValue(song, 'key')]
+    .map((val) => String(val ?? '').trim())
+    .filter((val) => val.length > 0 && val !== '-' && val !== '--')
+    .join(' · ')
+
 const handleRowDragStart = (event: DragEvent, item: { song: ISongInfo }) => {
   if (props.internalMouseDrag && event.isTrusted) {
     event.preventDefault()
     return
   }
   if (!canStartSongDrag.value) return
+  const sourceRowElement = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const rowKey = getRowKey(item.song)
+  const selectedKeys = (props.selectedSongFilePaths || []).filter(Boolean)
+  const shouldUseSelection = rowKey.length > 0 && selectedKeys.includes(rowKey)
+  const fallbackId = rowKey.length > 0 ? [rowKey] : []
+  const baseKeys = shouldUseSelection ? selectedKeys : fallbackId
+
+  emit('song-dragstart', event, item.song)
+  if (event.defaultPrevented) return
+
   if (isInternalReorderEnabled.value) {
-    const rowKey = getRowKey(item.song)
-    const selectedKeys = (props.selectedSongFilePaths || []).filter(Boolean)
-    const shouldUseSelection = rowKey.length > 0 && selectedKeys.includes(rowKey)
-    const fallbackId = rowKey.length > 0 ? [rowKey] : []
-    draggingItemIds.value = expandBlockMemberIds(
-      blockRows(),
-      shouldUseSelection ? selectedKeys : fallbackId
-    )
+    draggingItemIds.value = expandBlockMemberIds(blockRows(), baseKeys)
     draggingSourceListUUID.value = props.sourceSongListUUID
     if (event.dataTransfer && draggingItemIds.value.length > 0) {
-      event.dataTransfer.effectAllowed = 'move'
-      event.dataTransfer.setData(
-        'application/x-mixtape-reorder',
-        JSON.stringify({
-          sourceSongListUUID: props.sourceSongListUUID,
-          itemIds: [...draggingItemIds.value]
-        })
-      )
-    }
-    if (draggingItemIds.value.length > 0) {
-      startRowGhostDrag(event, {
-        itemIds: [...draggingItemIds.value],
-        grabbedKey: rowKey,
-        sourceRowElement: event.currentTarget instanceof HTMLElement ? event.currentTarget : null
-      })
-      if (event.isTrusted) hideNativeDragImage(event)
+      if (
+        !event.dataTransfer.effectAllowed ||
+        event.dataTransfer.effectAllowed === 'uninitialized'
+      ) {
+        event.dataTransfer.effectAllowed = 'move'
+      }
+      if (!event.dataTransfer.types.includes('application/x-mixtape-reorder')) {
+        event.dataTransfer.setData(
+          'application/x-mixtape-reorder',
+          JSON.stringify({
+            sourceSongListUUID: props.sourceSongListUUID,
+            itemIds: [...draggingItemIds.value]
+          })
+        )
+      }
     }
     updateDropPadRects()
   }
-  emit('song-dragstart', event, item.song)
+
+  const activeKeys = isInternalReorderEnabled.value ? draggingItemIds.value : baseKeys
+  startRowGhostDrag(event, {
+    itemIds: [...activeKeys],
+    grabbedKey: rowKey,
+    sourceRowElement,
+    reorderEnabled: isInternalReorderEnabled.value,
+    title: String(item.song.title || '').trim() || extractFileBaseName(item.song.filePath),
+    artist: String(item.song.artist || '').trim(),
+    techText: buildSongGhostTechText(item.song),
+    count: Math.max(1, activeKeys.length)
+  })
+  if (event.isTrusted) hideNativeDragImage(event)
 }
 
 const handleRowTouchStart = (event: TouchEvent) => {
@@ -793,6 +794,12 @@ const importBadgeColumn = computed(() =>
     @drop="handleRowsDrop"
   >
     <div :style="{ height: contentHeight + 'px', position: 'relative' }">
+      <div
+        v-if="insertIndicatorStyle"
+        class="song-reorder-drop-indicator"
+        :style="insertIndicatorStyle"
+        aria-hidden="true"
+      />
       <div :style="{ position: 'absolute', top: offsetTopPx + 'px', left: 0, right: 0 }">
         <div
           v-for="item in visibleSongsWithIndex"
@@ -804,7 +811,6 @@ const importBadgeColumn = computed(() =>
             'is-order-block-start': isOrderBlockStart(item.idx),
             'is-order-block-end': isOrderBlockEnd(item.idx)
           }"
-          :style="{ transform: resolveRowTransform(item.idx) }"
           :data-filepath="item.song.filePath"
           :data-rowkey="getRowKey(item.song)"
           :draggable="canStartSongDrag && !internalMouseDrag"

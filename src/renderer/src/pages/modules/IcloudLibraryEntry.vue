@@ -12,15 +12,29 @@ import { hideIcloudLibraryIcon } from '@renderer/utils/icloudLibraryPreferences'
 // An unquoted url(...) becomes a CSS BadUrl and leaves a solid background square.
 const iconMask = `url(${JSON.stringify(icloudIcon)})`
 const runtime = useRuntimeStore()
+const dropHover = ref(false)
 const dragOver = (event: DragEvent) => {
   if (event.dataTransfer?.types.includes('application/x-song-drag')) {
     event.preventDefault()
     event.stopPropagation()
     event.dataTransfer.dropEffect = 'copy'
+    dropHover.value = true
   }
 }
-const drop = (event: DragEvent) =>
-  dropLocalSongsOnIcloud(event, runtime.draggingSongFilePaths || [])
+const dragLeave = (event: DragEvent) => {
+  if (
+    event.currentTarget instanceof HTMLElement &&
+    event.relatedTarget instanceof Node &&
+    event.currentTarget.contains(event.relatedTarget)
+  ) {
+    return
+  }
+  dropHover.value = false
+}
+const drop = (event: DragEvent) => {
+  dropHover.value = false
+  return dropLocalSongsOnIcloud(event, runtime.draggingSongFilePaths || [])
+}
 const anchor = ref<HTMLElement>()
 const failed = ref(false)
 async function context(event: MouseEvent) {
@@ -41,9 +55,10 @@ async function context(event: MouseEvent) {
 <template>
   <div
     class="icloud-entry"
-    :class="{ 'is-active': icloudOpen }"
+    :class="{ 'is-active': icloudOpen, 'is-drop-hover': dropHover }"
     @contextmenu.stop.prevent="context"
     @dragover="dragOver"
+    @dragleave="dragLeave"
     @drop="drop"
   >
     <button
@@ -79,6 +94,16 @@ async function context(event: MouseEvent) {
   width: 2px;
   height: 100%;
   background: var(--accent);
+}
+.icloud-entry.is-drop-hover button {
+  background: var(--drag-target-fill, var(--hover));
+  box-shadow:
+    inset 0 0 0 1.5px var(--accent),
+    0 0 10px var(--drag-line-glow, transparent);
+}
+.icloud-entry.is-drop-hover .sidebar-icon {
+  opacity: 1;
+  color: var(--accent);
 }
 button {
   display: grid;

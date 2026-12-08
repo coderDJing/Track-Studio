@@ -7,6 +7,7 @@ import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDeskt
 import {
   clearTreeGhostDrag,
   hideTreeDragImage,
+  resolveTreeGhostKind,
   startTreeGhostDrag,
   treeGhostDraggingUuid
 } from './libraryItem/treeGhostDrag'
@@ -132,10 +133,12 @@ const handleDragStart = (event: DragEvent) => {
   }
   const source = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   emit('dragstartNode', event, props.node)
-  // 上层可能因为不可写等原因 preventDefault 取消本次拖拽，此时不要出幽灵卡片。
   if (event.defaultPrevented) return
-  startTreeGhostDrag(event, ghostDragKey.value, source)
   if (event.isTrusted) hideTreeDragImage(event)
+  startTreeGhostDrag(event, ghostDragKey.value, source, {
+    title: getPlaylistNodeDisplayName(props.node),
+    kind: resolveTreeGhostKind(undefined, props.node.isFolder)
+  })
 }
 
 const handleDragEnd = (event: DragEvent) => {
@@ -177,7 +180,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
     <div
       class="mainBody"
       style="display: flex; box-sizing: border-box"
-      :style="{ paddingLeft }"
+      :style="{ paddingLeft, '--tree-drag-indent': paddingLeft }"
       :class="{
         selectedDir: isSelected,
         rightClickBorder: contextMenuNodeId === node.id,
@@ -267,17 +270,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
 
 <style scoped lang="scss">
 @use '../pages/modules/songsArea/ghostDragCard';
-
-// 原位空槽：内容隐去，只留一圈虚线框，提示这个节点被拖走了。
-.mainBody.is-ghost-slot {
-  outline: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
-  outline-offset: -1px;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-}
-
-.mainBody.is-ghost-slot > * {
-  opacity: 0;
-}
+@use '../styles/treeDropFeedback';
 
 .library-list-icon {
   width: 13px;
@@ -322,30 +315,16 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
 }
 
 .mainBody {
+  @include treeDropFeedback.tree-row-drag-feedback;
+
   &:hover {
     background-color: var(--hover);
   }
 }
 
-.dragging:not(.is-ghost-slot) {
-  opacity: 0.5;
-}
-
 .disabled {
   pointer-events: none;
   opacity: 0.7;
-}
-
-.borderTop {
-  box-shadow: inset 0 1px 0 0 var(--accent);
-}
-
-.borderBottom {
-  box-shadow: inset 0 -1px 0 0 var(--accent);
-}
-
-.borderCenter {
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .rightClickBorder {

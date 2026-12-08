@@ -97,6 +97,17 @@ body,
   --songlist-icon-filter: invert(0%);
   --user-guide-mask: rgba(0, 0, 0, 0.55);
   --user-guide-panel: rgba(31, 31, 31, 0.88);
+  --drag-ghost-bg: rgba(34, 37, 42, 0.96);
+  --drag-ghost-bg-stack: rgba(26, 28, 32, 0.94);
+  --drag-ghost-border: color-mix(in srgb, var(--accent) 48%, #4b5058);
+  --drag-ghost-stack-border: rgba(255, 255, 255, 0.12);
+  --drag-ghost-shadow: 0 14px 32px rgba(0, 0, 0, 0.56), 0 3px 10px rgba(0, 0, 0, 0.36);
+  --drag-ghost-thumb-bg: color-mix(in srgb, var(--accent) 18%, #26292e);
+  --drag-ghost-meta-bg: rgba(255, 255, 255, 0.07);
+  --drag-ghost-badge-text: #ffffff;
+  --drag-target-fill: color-mix(in srgb, var(--accent) 20%, var(--bg-elev));
+  --drag-line-glow: color-mix(in srgb, var(--accent) 46%, transparent);
+  --drag-source-bg: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 /* 主题变量：浅色（2a 方案）*/
@@ -131,6 +142,17 @@ body,
   --songlist-icon-filter: invert(88%);
   --user-guide-mask: rgba(15, 23, 42, 0.4);
   --user-guide-panel: rgba(255, 255, 255, 0.9);
+  --drag-ghost-bg: rgba(255, 255, 255, 0.97);
+  --drag-ghost-bg-stack: rgba(241, 245, 249, 0.96);
+  --drag-ghost-border: color-mix(in srgb, var(--accent) 44%, #cbd5e1);
+  --drag-ghost-stack-border: rgba(15, 23, 42, 0.12);
+  --drag-ghost-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --drag-ghost-thumb-bg: color-mix(in srgb, var(--accent) 12%, #eef2f6);
+  --drag-ghost-meta-bg: rgba(15, 23, 42, 0.06);
+  --drag-ghost-badge-text: #ffffff;
+  --drag-target-fill: color-mix(in srgb, var(--accent) 13%, var(--bg-elev));
+  --drag-line-glow: color-mix(in srgb, var(--accent) 28%, transparent);
+  --drag-source-bg: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
 /* 侧边栏白色图标在浅色主题下再加深一些 */

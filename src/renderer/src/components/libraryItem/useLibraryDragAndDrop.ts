@@ -14,7 +14,12 @@ import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExte
 import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
 import { isNeteaseNodeUuid } from '@shared/netease'
 import { isLibraryTreeManualSort } from '@renderer/utils/libraryTreeSort'
-import { clearTreeGhostDrag, hideTreeDragImage, startTreeGhostDrag } from './treeGhostDrag'
+import {
+  clearTreeGhostDrag,
+  hideTreeDragImage,
+  resolveTreeGhostKind,
+  startTreeGhostDrag
+} from './treeGhostDrag'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IDir } from '../../../../types/globals'
 
@@ -56,20 +61,24 @@ export function useLibraryDragAndDrop({
     runtime.libraryAreaSelected !== 'RecycleBin' && isLibraryTreeManualSort(props.libraryName)
 
   const dragstart = async (event: DragEvent) => {
-    // currentTarget 只在事件派发期间有效，await 之后就没了。
     const source = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
     if (!isTreeReorderAllowed()) {
       event.preventDefault()
       runtime.dragItemData = null
       return
     }
-    const shouldDelete = await handleDragStart(event, props.uuid)
-    if (shouldDelete) {
+    const dirData = getDirData()
+    if (!dirData) {
+      event.preventDefault()
       runtime.dragItemData = null
       return
     }
-    startTreeGhostDrag(event, props.uuid, source)
+    // 必须在 dragstart 同步阶段隐藏浏览器原生宽条拖影并启动浮动卡片
     if (event.isTrusted) hideTreeDragImage(event)
+    startTreeGhostDrag(event, props.uuid, source, {
+      title: dirData.dirName,
+      kind: resolveTreeGhostKind(dirData.type)
+    })
     event.target?.addEventListener(
       'dragend',
       () => {
@@ -78,6 +87,11 @@ export function useLibraryDragAndDrop({
       },
       { once: true }
     )
+    const shouldDelete = await handleDragStart(event, props.uuid)
+    if (shouldDelete) {
+      runtime.dragItemData = null
+      clearTreeGhostDrag()
+    }
   }
 
   const isPlaylistInRecycleBin = () => {
@@ -266,8 +280,16 @@ export function useLibraryDragAndDrop({
     handleDragEnter(e, dirData, dragState)
   }
 
-  const dragleave = () => {
+  const dragleave = (e?: DragEvent) => {
     if (runtime.libraryAreaSelected === 'RecycleBin') {
+      return
+    }
+    if (
+      e &&
+      e.currentTarget instanceof HTMLElement &&
+      e.relatedTarget instanceof Node &&
+      e.currentTarget.contains(e.relatedTarget)
+    ) {
       return
     }
     handleDragLeave(dragState)

@@ -432,7 +432,7 @@ onUnmounted(() => {
     v-show="shouldShow"
     class="mainBody"
     style="display: flex; box-sizing: border-box"
-    :style="'padding-left:' + indentWidth + 'px'"
+    :style="{ paddingLeft: indentWidth + 'px', '--tree-drag-indent': indentWidth + 'px' }"
     :draggable="canStartLibraryItemDrag"
     :class="{
       rightClickBorder: rightClickMenuShow,
@@ -453,7 +453,7 @@ onUnmounted(() => {
     @dragstart.stop="handleDragStartGuard"
     @dragenter.stop.prevent="!virtualTree && dragenter($event)"
     @drop.stop.prevent="!virtualTree && drop($event)"
-    @dragleave.stop="!virtualTree && dragleave()"
+    @dragleave.stop="!virtualTree && dragleave($event)"
   >
     <div class="prefixIcon" :class="{ isPlaying: isPlaying }">
       <svg
@@ -612,17 +612,7 @@ onUnmounted(() => {
 </template>
 <style lang="scss" scoped>
 @use '../../pages/modules/songsArea/ghostDragCard';
-
-// 原位空槽：内容隐去，只留一圈虚线框，提示这个节点被拖走了。
-.mainBody.is-ghost-slot {
-  outline: 1px dashed color-mix(in srgb, var(--accent) 52%, var(--border));
-  outline-offset: -1px;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-}
-
-.mainBody.is-ghost-slot > * {
-  opacity: 0;
-}
+@use '../../styles/treeDropFeedback';
 
 .library-list-icon {
   width: 13px;
@@ -799,21 +789,11 @@ onUnmounted(() => {
 }
 
 .mainBody {
+  @include treeDropFeedback.tree-row-drag-feedback;
+
   &:hover {
     background-color: var(--hover);
   }
-}
-
-.borderTop {
-  box-shadow: inset 0 1px 0 0 var(--accent);
-}
-
-.borderBottom {
-  box-shadow: inset 0 -1px 0 0 var(--accent);
-}
-
-.borderCenter {
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .rightClickBorder {

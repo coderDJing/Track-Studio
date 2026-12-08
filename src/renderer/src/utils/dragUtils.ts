@@ -18,17 +18,33 @@ const confirmLibraryReplacement = (name: string) =>
     content: [t('tracks.fileExistsReplace', { name }), t('tracks.replaceHint')]
   })
 
-// 拖拽开始时的验证和初始化
+// 拖拽开始时的验证和初始化（同步写入拖拽上下文，确保 setDragImage 与首帧 dragover 立即生效）
 export const handleDragStart = async (event: DragEvent, uuid: string): Promise<boolean> => {
   try {
     const runtime = useRuntimeStore()
+    const currentItem = libraryUtils.getLibraryTreeByUUID(uuid)
+    if (!currentItem) {
+      event.preventDefault()
+      runtime.dragItemData = null
+      return true
+    }
+
+    // 必须在同步栈内写入拖拽节点数据与 dataTransfer，避免首帧被误判为外部文件拖入
+    runtime.dragItemData = currentItem
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move'
+      try {
+        event.dataTransfer.setData('text/plain', uuid)
+      } catch {}
+    }
+
     const songListPath = libraryUtils.findDirPathByUuid(uuid)
 
     // 网易云虚拟节点没有磁盘目录，不能按本地歌单去做存在性校验，更不能从树里删掉。
     if (!isNeteaseVirtualUuid(uuid)) {
       const exists = await window.electron.ipcRenderer.invoke('dirPathExists', songListPath)
       if (!exists) {
-        event.preventDefault()
+        runtime.dragItemData = null
         await confirm({
           title: t('common.error'),
           content: [t('library.notExistOnDisk')],
@@ -67,25 +83,28 @@ export const handleDragStart = async (event: DragEvent, uuid: string): Promise<b
       }
     }
 
-    // 存储被拖拽的项目数据
-    runtime.dragItemData = libraryUtils.getLibraryTreeByUUID(uuid)
     return false
   } catch (error) {
     console.error('Drag start failed:', error)
-    event.preventDefault()
+    useRuntimeStore().dragItemData = null
     return false
   }
 }
 
-// 计算拖拽指示器位置
-const calculateDragApproach = (offsetY: number, isFolder: boolean): 'top' | 'center' | 'bottom' => {
+// 计算拖拽指示器位置（按行高比例划分，适配高分屏与动态行高）
+const calculateDragApproach = (
+  offsetY: number,
+  isFolder: boolean,
+  rowHeight: number = 23
+): 'top' | 'center' | 'bottom' => {
+  const height = rowHeight > 0 ? rowHeight : 23
+  const ratio = Math.max(0, Math.min(1, offsetY / height))
   if (!isFolder) {
-    return offsetY <= 12 ? 'top' : 'bottom'
+    return ratio < 0.5 ? 'top' : 'bottom'
   }
-
-  if (offsetY <= 8) return 'top'
-  if (offsetY > 8 && offsetY < 16) return 'center'
-  return 'bottom'
+  if (ratio < 0.28) return 'top'
+  if (ratio > 0.72) return 'bottom'
+  return 'center'
 }
 
 // 验证拖拽操作是否有效
@@ -158,8 +177,9 @@ export const handleDragOver = (e: DragEvent, dirData: IDir | null, dragState: Dr
   }
 
   const targetElement = e.currentTarget instanceof HTMLElement ? e.currentTarget : null
-  const offsetY = targetElement ? e.clientY - targetElement.getBoundingClientRect().top : e.offsetY
-  const dragApproach = calculateDragApproach(offsetY, dirData.type === 'dir')
+  const rect = targetElement?.getBoundingClientRect()
+  const offsetY = rect ? e.clientY - rect.top : e.offsetY
+  const dragApproach = calculateDragApproach(offsetY, dirData.type === 'dir', rect?.height || 23)
 
   // 内部拖拽处理
   if (!isValidDrop(runtime.dragItemData, dirData, dragApproach)) {

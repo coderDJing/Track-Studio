@@ -446,9 +446,13 @@ const updateDragTarget = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
     rejectDrop(event)
     return
   }
+  const row = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const rect = row?.getBoundingClientRect()
+  const offsetY = rect ? event.clientY - rect.top : event.offsetY
   const approach = calculateDragApproach(
-    event.offsetY,
-    node.isFolder || !!node.acceptsChildPlaylists
+    offsetY,
+    node.isFolder || !!node.acceptsChildPlaylists,
+    rect?.height || 23
   )
   if (approach === 'center' && !node.isFolder && !node.acceptsChildPlaylists) {
     rejectDrop(event)
@@ -490,7 +494,14 @@ const handleDragOverNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
   updateDragTarget(event, node)
 const handleDragEnterNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
   updateDragTarget(event, node)
-const handleDragLeaveNode = (_event: DragEvent, node: IPioneerPlaylistTreeNode) => {
+const handleDragLeaveNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
+  if (
+    event.currentTarget instanceof HTMLElement &&
+    event.relatedTarget instanceof Node &&
+    event.currentTarget.contains(event.relatedTarget)
+  ) {
+    return
+  }
   if (!interactionLocked.value && dragTarget.value?.nodeId === node.id) dragTarget.value = null
 }
 const handleDragEndNode = () => resetDragState()

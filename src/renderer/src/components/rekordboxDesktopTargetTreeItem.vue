@@ -4,6 +4,13 @@ import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import type { IPioneerPlaylistTreeNode } from '../../../types/globals'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import { isWritablePlaylistNode } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
+import {
+  clearTreeGhostDrag,
+  hideTreeDragImage,
+  resolveTreeGhostKind,
+  startTreeGhostDrag,
+  treeGhostDraggingUuid
+} from './libraryItem/treeGhostDrag'
 
 const listIcon = listIconAsset
 
@@ -54,6 +61,8 @@ const dragApproach = computed(() =>
   props.dragTargetNodeId === props.node.id ? props.dragTargetApproach || '' : ''
 )
 const isDragging = computed(() => props.dragSourceId === props.node.id)
+const ghostDragKey = computed(() => `rb-target:${props.node.id}`)
+const isGhostSlot = computed(() => treeGhostDraggingUuid.value === ghostDragKey.value)
 const canDrag = computed(
   () =>
     !props.node.readOnly &&
@@ -147,7 +156,19 @@ const handleDragStart = (event: DragEvent) => {
     event.preventDefault()
     return
   }
+  const source = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   emit('dragstartNode', event, props.node)
+  if (event.defaultPrevented) return
+  if (event.isTrusted) hideTreeDragImage(event)
+  startTreeGhostDrag(event, ghostDragKey.value, source, {
+    title: getPlaylistNodeDisplayName(props.node),
+    kind: resolveTreeGhostKind(undefined, props.node.isFolder)
+  })
+}
+
+const handleDragEnd = (event: DragEvent) => {
+  clearTreeGhostDrag()
+  emit('dragendNode', event, props.node)
 }
 </script>
 
@@ -155,13 +176,14 @@ const handleDragStart = (event: DragEvent) => {
   <div class="rekordbox-dialog-item">
     <div
       class="mainBody"
-      :style="{ paddingLeft: indentWidth }"
+      :style="{ paddingLeft: indentWidth, '--tree-drag-indent': indentWidth }"
       :class="{
         selectedDir: isSelected,
         borderTop: dragApproach === 'top',
         borderBottom: dragApproach === 'bottom',
         borderCenter: dragApproach === 'center',
         dragging: isDragging,
+        'is-ghost-slot': isGhostSlot,
         disabled: interactionDisabled
       }"
       :draggable="canDrag && !interactionDisabled"
@@ -181,7 +203,7 @@ const handleDragStart = (event: DragEvent) => {
       @dragenter.stop.prevent="emit('dragenterNode', $event, node)"
       @dragleave.stop="emit('dragleaveNode', $event, node)"
       @drop.stop.prevent="emit('dropNode', $event, node)"
-      @dragend.stop="emit('dragendNode', $event, node)"
+      @dragend.stop="handleDragEnd"
     >
       <div class="prefixIcon" @click="togglePlaylistChildren">
         <svg
@@ -251,7 +273,11 @@ const handleDragStart = (event: DragEvent) => {
 </template>
 
 <style scoped lang="scss">
+@use '../pages/modules/songsArea/ghostDragCard';
+@use '../styles/treeDropFeedback';
+
 .mainBody {
+  @include treeDropFeedback.tree-row-drag-feedback;
   display: flex;
   box-sizing: border-box;
 
@@ -273,25 +299,9 @@ const handleDragStart = (event: DragEvent) => {
   }
 }
 
-.dragging {
-  opacity: 0.5;
-}
-
 .disabled {
   pointer-events: none;
   opacity: 0.7;
-}
-
-.borderTop {
-  box-shadow: inset 0 1px 0 0 var(--accent);
-}
-
-.borderBottom {
-  box-shadow: inset 0 -1px 0 0 var(--accent);
-}
-
-.borderCenter {
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .prefixIcon {

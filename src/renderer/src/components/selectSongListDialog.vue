@@ -454,8 +454,16 @@ const dragenter = (e: DragEvent) => {
   e.dataTransfer.dropEffect = 'move'
   dragApproach.value = 'top'
 }
-const dragleave = () => {
+const dragleave = (e?: DragEvent) => {
   if (runtime.dragItemData === null) {
+    return
+  }
+  if (
+    e &&
+    e.currentTarget instanceof HTMLElement &&
+    e.relatedTarget instanceof Node &&
+    e.currentTarget.contains(e.relatedTarget)
+  ) {
     return
   }
   dragApproach.value = ''

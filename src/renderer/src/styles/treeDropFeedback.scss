@@ -1,0 +1,110 @@
+// 歌单树拖拽落点与原位状态共享样式（所有歌单树、设备树、目标选择树、云盘目录树共用）
+// 通过 --tree-drag-indent 感知当前节点的缩进层级，精准表达插入层级与容器投放反馈。
+
+@mixin tree-row-drag-feedback {
+  position: relative;
+  transition:
+    background-color 100ms ease,
+    opacity 120ms ease,
+    box-shadow 100ms ease;
+
+  // 被拖拽的源节点：温和退隐保留结构感，不再挖空消失
+  &.is-ghost-slot,
+  &.dragging {
+    opacity: 0.42;
+    background-color: var(--drag-source-bg, transparent);
+  }
+
+  // 插入到节点上方 / 下方：带层级缩进与左侧锚点圆环的 2px 高亮指示线
+  &.borderTop::after,
+  &.borderBottom::after {
+    content: '';
+    position: absolute;
+    left: calc(var(--tree-drag-indent, 0px) + 12px);
+    right: 6px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--drag-line-glow, transparent);
+    pointer-events: none;
+    z-index: 6;
+  }
+
+  &.borderTop::after {
+    top: -1px;
+  }
+
+  &.borderBottom::after {
+    bottom: -1px;
+  }
+
+  &.borderTop::before,
+  &.borderBottom::before {
+    content: '';
+    position: absolute;
+    left: calc(var(--tree-drag-indent, 0px) + 5px);
+    width: 7px;
+    height: 7px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: var(--bg-elev);
+    box-shadow: 0 0 6px var(--drag-line-glow, transparent);
+    pointer-events: none;
+    z-index: 7;
+  }
+
+  &.borderTop::before {
+    top: -3.5px;
+  }
+
+  &.borderBottom::before {
+    bottom: -3.5px;
+  }
+
+  // 投放到文件夹或目标歌单内部：圆角胶囊高亮框
+  &.borderCenter,
+  &.drop-hover {
+    border-radius: 5px;
+    background-color: var(--drag-target-fill, var(--hover)) !important;
+    box-shadow:
+      inset 0 0 0 1.5px var(--accent),
+      0 0 10px var(--drag-line-glow, transparent);
+  }
+}
+
+@mixin tree-root-drop-space-feedback {
+  position: relative;
+
+  &.borderTop::after,
+  &.libraryDropSpace--active::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 14px;
+    right: 6px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--drag-line-glow, transparent);
+    pointer-events: none;
+    z-index: 6;
+  }
+
+  &.borderTop::before,
+  &.libraryDropSpace--active::before {
+    content: '';
+    position: absolute;
+    top: -2.5px;
+    left: 7px;
+    width: 7px;
+    height: 7px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: var(--bg-elev);
+    box-shadow: 0 0 6px var(--drag-line-glow, transparent);
+    pointer-events: none;
+    z-index: 7;
+  }
+}

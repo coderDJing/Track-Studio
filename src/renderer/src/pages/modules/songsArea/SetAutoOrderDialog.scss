@@ -1,0 +1,320 @@
+@use './ghostDragCard';
+
+.set-auto-order-dialog {
+  width: 820px;
+  display: flex;
+  flex-direction: column;
+}
+
+.set-auto-order-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+  padding: 16px;
+}
+
+.set-auto-order-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.set-auto-order-playlist {
+  flex: 1 1 100px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.set-auto-order-energy-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-weak);
+}
+
+.set-auto-order-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+
+  button {
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    line-height: 22px;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  button:enabled:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+
+  button[aria-pressed='true'] {
+    color: var(--text);
+    font-weight: 600;
+    border-color: color-mix(in srgb, var(--accent) 54%, var(--border));
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  }
+
+  button:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+
+.set-auto-order-preview {
+  min-height: 0;
+  max-height: 390px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+table {
+  position: relative;
+  --index-width: 3em;
+  --cell-padding-x: 6px;
+  width: 100%;
+  min-width: 58em;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-auto-order-index {
+  width: var(--index-width);
+}
+.set-auto-order-number {
+  width: 62px;
+}
+.set-auto-order-energy {
+  width: 8.5em;
+}
+.set-auto-order-coverage {
+  width: 12em;
+}
+.set-auto-order-drive {
+  width: 8em;
+}
+.set-auto-order-lock {
+  width: 40px;
+}
+.set-auto-order-action {
+  width: 62px;
+}
+.set-auto-order-locate:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.set-auto-order-guide {
+  margin: 0;
+  color: var(--text-weak);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.set-auto-order-selection-hint {
+  margin-top: -6px;
+  color: var(--text);
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--bg);
+}
+
+th,
+td {
+  padding: 8px var(--cell-padding-x);
+  white-space: nowrap;
+  vertical-align: middle;
+  text-align: center;
+  border-bottom: 1px solid var(--border);
+}
+
+th:nth-child(2),
+td:nth-child(2) {
+  text-align: left;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.is-virtual tbody tr:not(.set-order-spacer) {
+  height: var(--set-row-height);
+}
+.is-virtual tbody td {
+  padding-block: 2px;
+  line-height: 18px;
+}
+.is-virtual .set-order-spacer td {
+  padding: 0;
+  border: 0;
+}
+.set-auto-order-hint td {
+  text-align: left;
+  padding: 4px var(--cell-padding-x) 4px calc(var(--index-width) + var(--cell-padding-x));
+  color: var(--text-weak);
+  background: var(--bg-elev);
+  font-size: 12px;
+}
+td.is-moved {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.set-auto-order-track {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.set-auto-order-opener,
+.set-auto-order-block {
+  flex-shrink: 0;
+  color: var(--text-weak);
+  white-space: nowrap;
+}
+
+.set-auto-order-block {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 16px;
+  color: color-mix(in srgb, var(--accent) 80%, var(--text));
+}
+
+.set-auto-order-block-icon {
+  flex-shrink: 0;
+}
+
+.set-auto-order-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-weak);
+  background: var(--bg-elev);
+  cursor: pointer;
+}
+
+.set-auto-order-lock-btn:hover:enabled,
+.set-auto-order-lock-btn.is-locked {
+  color: color-mix(in srgb, var(--accent) 82%, var(--text));
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+}
+
+.set-auto-order-lock-btn:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.set-auto-order-lock-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+tbody tr.is-block td {
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
+
+tbody tr.is-block td:first-child {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 58%, var(--border));
+}
+
+tbody tr.is-selected td {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+
+tbody tr.is-ghost-slot {
+  opacity: 0.44;
+  transition: opacity 110ms ease;
+}
+
+tbody tr.is-ghost-slot td {
+  background: var(--drag-source-bg, transparent);
+}
+
+tbody tr:not(.set-auto-order-hint, .set-order-spacer) {
+  cursor: grab;
+}
+
+tbody tr:not(.set-auto-order-hint, .set-order-spacer):active {
+  cursor: grabbing;
+}
+
+.set-auto-order-artist,
+.set-auto-order-note,
+.set-auto-order-empty {
+  color: var(--text-weak);
+  font-size: 12px;
+}
+
+.set-auto-order-note {
+  margin: 0;
+}
+.set-auto-order-empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+}
+.set-auto-order-undo {
+  margin-inline-end: auto;
+}
+
+.set-auto-order-footer .button {
+  min-width: 100px;
+  height: 30px;
+  line-height: 30px;
+  white-space: nowrap;
+}
+
+.set-auto-order-footer .button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}

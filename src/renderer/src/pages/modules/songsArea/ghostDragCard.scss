@@ -1,55 +1,274 @@
-// 幽灵拖拽卡片：挂在 body 上，脱离了 #app 与列表容器，主题文字色和字号必须在这里补回。
-// 歌曲列表与自动排歌 dialog 共用同一套类名。
+// 统一浮动拖拽卡片样式（曲目卡片 & 歌单树节点卡片共用）
+// 挂载于 document.body，完整适配 theme-dark 与 theme-light 主题变量。
+
+@keyframes frkb-ghost-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 :global(.song-ghost-drag) {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: var(--z-blocking-overlay);
+  z-index: calc(var(--z-blocking-overlay, 100) + 20);
   color: var(--text);
-  font-size: 14px;
   pointer-events: none;
-  will-change: transform;
-  transition: opacity 120ms ease-out;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform, opacity;
+  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 :global(.song-ghost-drag.is-leaving) {
   opacity: 0;
 }
 
-:global(.song-ghost-drag__viewport) {
+:global(.song-ghost-drag__shell) {
   position: relative;
-  opacity: 0.94;
+  transform-origin: top left;
+  animation: frkb-ghost-enter 110ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-:global(.song-ghost-drag__layer) {
+:global(.song-ghost-drag__plate) {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: var(--drag-ghost-bg-stack, var(--bg-elev));
+  border: 1px solid var(--drag-ghost-stack-border, var(--border));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  pointer-events: none;
+}
+
+:global(.song-ghost-drag__plate--1) {
+  transform: translate(4px, 4px) scale(0.985);
+  z-index: 1;
+}
+
+:global(.song-ghost-drag__plate--2) {
+  transform: translate(8px, 8px) scale(0.97);
+  opacity: 0.82;
+  z-index: 0;
+}
+
+:global(.song-ghost-drag__card) {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-sizing: border-box;
+  min-width: 192px;
+  max-width: 296px;
+  min-height: 42px;
+  padding: 6px 11px 6px 9px;
+  border-radius: 8px;
+  background: var(--drag-ghost-bg, var(--bg-elev));
+  border: 1px solid var(--drag-ghost-border, var(--accent));
+  box-shadow: var(--drag-ghost-shadow, 0 12px 28px rgba(0, 0, 0, 0.35));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  overflow: hidden;
+}
+
+:global(.song-ghost-drag__card::before) {
+  content: '';
   position: absolute;
   left: 0;
-  top: 0;
-  overflow: hidden;
-  border-radius: 6px;
-  box-shadow:
-    0 10px 24px color-mix(in srgb, var(--text) 22%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--accent) 46%, var(--border));
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
 }
 
-:global(.song-ghost-drag__badge) {
-  position: absolute;
-  top: -8px;
-  right: -6px;
-  z-index: 10;
-  min-width: 18px;
-  padding: 0 6px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--bg-elev);
+:global(.song-ghost-drag__card--tree) {
+  min-width: 148px;
+  max-width: 252px;
+  min-height: 33px;
+  padding: 5px 10px 5px 9px;
+  gap: 7px;
+  border-radius: 7px;
+}
+
+:global(.song-ghost-drag__thumb) {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  background: var(--drag-ghost-thumb-bg, var(--hover));
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.16);
+}
+
+:global(.song-ghost-drag__thumb img),
+:global(.song-ghost-drag__thumb canvas) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+:global(.song-ghost-drag__thumb svg) {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+:global(.song-ghost-drag__tree-icon) {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--drag-ghost-thumb-bg, var(--hover));
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:global(.song-ghost-drag__tree-icon svg) {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+:global(.song-ghost-drag__body) {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+:global(.song-ghost-drag__title) {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.28;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:global(.song-ghost-drag__sub) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+:global(.song-ghost-drag__artist) {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 11px;
-  line-height: 18px;
+  line-height: 1.2;
+  color: var(--text-weak);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:global(.song-ghost-drag__tech) {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--drag-ghost-meta-bg, var(--hover));
+  color: var(--text-weak);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+:global(.song-ghost-drag__tree-count) {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 999px;
+  background: var(--drag-ghost-meta-bg, var(--hover));
+  color: var(--text-weak);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+:global(.song-ghost-drag__badges) {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+:global(.song-ghost-drag__badge),
+:global(.song-ghost-drag__mode) {
+  height: 19px;
+  min-width: 19px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--drag-ghost-badge-text, #ffffff);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 19px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
   white-space: nowrap;
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--text) 26%, transparent);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.3);
 }
 
-// 原生拖拽的系统拖影换成这个透明像素，卡片由幽灵元素自己跟随。
+:global(.song-ghost-drag__mode) {
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--bg-elev);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+// 弹窗表格固定定位插入线（如自动排歌弹窗）
+:global(.song-reorder-drop-indicator--fixed) {
+  position: fixed;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--drag-line-glow, transparent);
+  pointer-events: none;
+  z-index: calc(var(--z-blocking-overlay, 100) + 15);
+}
+
+:global(.song-reorder-drop-indicator--fixed::before) {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--bg-elev);
+  box-shadow: 0 0 6px var(--drag-line-glow, transparent);
+}
+
+// 原生拖拽的系统拖影换成透明像素，实际卡片由浮动幽灵元素跟随。
 :global(.song-ghost-drag-image) {
   position: fixed;
   left: -100px;

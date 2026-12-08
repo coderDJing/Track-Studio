@@ -146,9 +146,11 @@ export function usePioneerDeviceTreeDrag(
     }
     const row = event.currentTarget as HTMLElement | null
     if (!row) return
+    const rect = row.getBoundingClientRect()
     const approach = calculateDragApproach(
-      event.clientY - row.getBoundingClientRect().top,
-      node.isFolder || !!node.acceptsChildPlaylists
+      event.clientY - rect.top,
+      node.isFolder || !!node.acceptsChildPlaylists,
+      rect.height || 23
     )
     if (approach === 'center' && !node.isFolder && !node.acceptsChildPlaylists) {
       setUnavailableDrop(event)
@@ -246,8 +248,15 @@ export function usePioneerDeviceTreeDrag(
     updateDragTarget(event, node)
   }
 
-  const handleDragLeaveNode = (_event: DragEvent, node: IPioneerPlaylistTreeNode) => {
+  const handleDragLeaveNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
     if (dialogWriting.value) return
+    if (
+      event.currentTarget instanceof HTMLElement &&
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) {
+      return
+    }
     if (dragTarget.value?.nodeId === node.id) {
       dragTarget.value = null
     }
@@ -267,8 +276,16 @@ export function usePioneerDeviceTreeDrag(
     updateRootEndDragTarget(event)
   }
 
-  const handleDragLeaveRootEnd = () => {
+  const handleDragLeaveRootEnd = (event?: DragEvent) => {
     if (dialogWriting.value) return
+    if (
+      event &&
+      event.currentTarget instanceof HTMLElement &&
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) {
+      return
+    }
     if (dragTarget.value?.placement === 'root-end') {
       dragTarget.value = null
     }
