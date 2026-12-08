@@ -1,6 +1,7 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { nextTick, onScopeDispose, watch } from 'vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
+import type { ISongInfo } from 'src/types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import { detectSongsAreaScrollCarrier } from './scrollCarrier'
 
@@ -10,6 +11,9 @@ interface UseAutoScrollParams {
   runtime: ReturnType<typeof useRuntimeStore>
   songsAreaState: ISongsAreaPaneRuntimeState
   songsAreaRef: { value: OverlayScrollbarsComponentRef }
+  getRowKey?: (song: ISongInfo) => string
+  onBeforeScroll?: () => void
+  onScrollApplied?: () => void
 }
 
 export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
@@ -55,10 +59,30 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
   }
 
   const resolveHeaderOffset = (viewportElement: HTMLElement) => {
-    const host = viewportElement.closest('.os-host') as HTMLElement | null
-    const header = host?.querySelector('.songListHeader') as HTMLElement | null
+    const host =
+      (viewportElement.closest('[data-overlayscrollbars], .os-host') as HTMLElement | null) ||
+      viewportElement
+    const header =
+      (viewportElement.querySelector('.songListHeader') as HTMLElement | null) ||
+      (host.querySelector('.songListHeader') as HTMLElement | null)
     const height = header?.offsetHeight ?? 0
     return Number.isFinite(height) ? height : 0
+  }
+
+  const isHiddenOverlayElement = (el: HTMLElement) => {
+    if (el.closest('.mainPlayerShell:not(.mainPlayerShell--visible)')) return true
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(el)
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.pointerEvents === 'none' ||
+        Number(style.opacity) === 0
+      ) {
+        return true
+      }
+    }
+    return false
   }
 
   const resolveBottomOverlayInset = (viewportElement: HTMLElement) => {
@@ -74,7 +98,7 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
     for (const selector of selectors) {
       const elements = document.querySelectorAll(selector)
       for (const el of Array.from(elements)) {
-        if (!(el instanceof HTMLElement)) continue
+        if (!(el instanceof HTMLElement) || isHiddenOverlayElement(el)) continue
         const rect = el.getBoundingClientRect()
         if (rect.height <= 0 || rect.width <= 0) continue
         const top = Math.max(viewportRect.top, rect.top)
@@ -156,7 +180,10 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
 
   const resolveRowElement = (index: number, queryRoot: ParentNode) => {
     const song = songsAreaState.songInfoArr[index]
-    const rowKey = song?.mixtapeItemId || song?.setItemId || song?.filePath
+    if (!song) return null
+    const rowKey = params.getRowKey
+      ? params.getRowKey(song)
+      : song.mixtapeItemId || song.setItemId || song.filePath
     if (!rowKey) return null
     const escaped =
       typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -262,6 +289,7 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
     } catch {
       scrollElement.scrollTop = targetTop
     }
+    params.onScrollApplied?.()
     return 'done'
   }
 
@@ -303,31 +331,47 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
         return
       }
       if (attempt >= MAX_SCROLL_RETRIES) return
-      window.setTimeout(() => {
-        if (token !== activeScrollToken) return
-        nextTick(() => {
+      const previousScrollTop = resolveScrollContext()?.scrollElement.scrollTop ?? 0
+      const scheduleFollowUpCheck = (lastObservedTop: number, settleChecksLeft: number) => {
+        window.setTimeout(() => {
           if (token !== activeScrollToken) return
-          const scrollContext = resolveScrollContext()
-          if (!scrollContext) {
-            requestAnimationFrame(() =>
-              queueScroll(index, { ...options, behavior: 'auto' }, attempt + 1, token)
-            )
-            return
-          }
-          const { viewportElement, scrollElement } = scrollContext
-          if (!needsFollowUpCheck(index, viewportElement, scrollElement, options)) return
-          queueScroll(index, { ...options, behavior: 'auto' }, attempt + 1, token)
-        })
-      }, FOLLOW_UP_CHECK_DELAY_MS)
+          nextTick(() => {
+            if (token !== activeScrollToken) return
+            const scrollContext = resolveScrollContext()
+            if (!scrollContext) {
+              requestAnimationFrame(() =>
+                queueScroll(index, { ...options, behavior: 'auto' }, attempt + 1, token)
+              )
+              return
+            }
+            const { viewportElement, scrollElement } = scrollContext
+            params.onScrollApplied?.()
+            if (!needsFollowUpCheck(index, viewportElement, scrollElement, options)) return
+            const currentTop = scrollElement.scrollTop
+            const isSmoothAnimating =
+              (options.behavior ?? 'smooth') === 'smooth' &&
+              settleChecksLeft > 0 &&
+              Math.abs(currentTop - lastObservedTop) > 1
+            if (isSmoothAnimating) {
+              scheduleFollowUpCheck(currentTop, settleChecksLeft - 1)
+              return
+            }
+            queueScroll(index, { ...options, behavior: 'auto' }, attempt + 1, token)
+          })
+        }, FOLLOW_UP_CHECK_DELAY_MS)
+      }
+      scheduleFollowUpCheck(previousScrollTop, 5)
     })
   }
 
   const scrollToIndex = (index: number, behavior: ScrollBehavior = 'smooth') => {
+    params.onBeforeScroll?.()
     activeScrollToken += 1
     queueScroll(index, { behavior, align: 'center' }, 0, activeScrollToken)
   }
 
   const scrollToIndexIfNeeded = (index: number, align: 'center' | 'nearest' = 'center') => {
+    params.onBeforeScroll?.()
     activeScrollToken += 1
     queueScroll(index, { onlyIfNeeded: true, align }, 0, activeScrollToken)
   }

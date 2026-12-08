@@ -46,24 +46,45 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
   const isSongDrag = (event: DragEvent) =>
     isQqDrag(event) || event.dataTransfer?.types.includes('application/x-song-drag')
 
+  const findMatchingLiveSong = (
+    songs: readonly ISongInfo[] | undefined,
+    filePath: string,
+    primarySong: ISongInfo | null
+  ) => {
+    if (!songs?.length) return undefined
+    const primarySetItemId = String(primarySong?.setItemId || '').trim()
+    if (primarySetItemId) {
+      return songs.find((song) => String(song.setItemId || '').trim() === primarySetItemId)
+    }
+    const primaryMixtapeItemId = String(primarySong?.mixtapeItemId || '').trim()
+    if (primaryMixtapeItemId) {
+      return songs.find((song) => String(song.mixtapeItemId || '').trim() === primaryMixtapeItemId)
+    }
+    return songs.find((song) => sameRendererFilePath(song.filePath, filePath))
+  }
+
   const resolveDraggedSong = () => {
-    const externalSong = runtime.externalLibraryDrag?.selected[0]
+    const externalSong =
+      runtime.externalLibraryDrag?.primarySong ?? runtime.externalLibraryDrag?.selected[0]
     if (externalSong) return { ...externalSong }
-    const filePath = String(runtime.draggingSongFilePaths?.[0] || '').trim()
+    const primarySong = runtime.draggingPrimarySong
+    const filePath = String(
+      primarySong?.filePath || runtime.draggingSongFilePaths?.[0] || ''
+    ).trim()
     if (!filePath) return null
 
     const sourceSongListUUID = String(runtime.dragSourceSongListUUID || '').trim()
     const sourceSongsAreaState = params.resolveSongsAreaStateBySongListUUID(sourceSongListUUID)
     const currentSong =
-      sourceSongsAreaState?.songInfoArr.find((song) =>
-        sameRendererFilePath(song.filePath, filePath)
-      ) ||
-      runtime.songsArea.songInfoArr.find((song) => sameRendererFilePath(song.filePath, filePath)) ||
-      runtime.playingData.playingSongListData.find((song) =>
-        sameRendererFilePath(song.filePath, filePath)
-      )
+      findMatchingLiveSong(sourceSongsAreaState?.songInfoArr, filePath, primarySong) ||
+      findMatchingLiveSong(runtime.songsArea.songInfoArr, filePath, primarySong) ||
+      findMatchingLiveSong(runtime.playingData.playingSongListData, filePath, primarySong)
 
-    return currentSong ? { ...currentSong } : buildHorizontalBrowseSongSnapshot(filePath)
+    if (currentSong) return { ...currentSong }
+    if (primarySong && sameRendererFilePath(primarySong.filePath, filePath)) {
+      return { ...primarySong }
+    }
+    return buildHorizontalBrowseSongSnapshot(filePath)
   }
 
   const resolveDeckDragDepth = (deck: DeckKey) => {

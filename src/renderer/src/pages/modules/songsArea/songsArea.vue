@@ -282,18 +282,35 @@ const bindPaneScrollListener = () => {
   carrier.addEventListener('scroll', handleScroll, { passive: true })
   detachPaneScrollListener = () => carrier.removeEventListener('scroll', handleScroll)
 }
+let scrollToTopToken = 0
+let scrollToTopRafId: number | null = null
+const cancelPendingScrollToTop = () => {
+  scrollToTopToken += 1
+  if (scrollToTopRafId !== null) {
+    cancelAnimationFrame(scrollToTopRafId)
+    scrollToTopRafId = null
+  }
+}
 const scrollCurrentListToTop = () => {
+  cancelPendingScrollToTop()
+  const token = scrollToTopToken
   songsAreaState.scrollTop = 0
   const apply = () => {
+    if (token !== scrollToTopToken) return
     const carrier = resolvePaneScrollCarrier()
     if (carrier && carrier.scrollTop !== 0) {
       carrier.scrollTop = 0
     }
     songsAreaState.scrollTop = 0
+    syncParentScrollMetrics()
   }
   apply()
   void nextTick().then(() => {
-    requestAnimationFrame(apply)
+    if (token !== scrollToTopToken) return
+    scrollToTopRafId = requestAnimationFrame(() => {
+      scrollToTopRafId = null
+      apply()
+    })
   })
 }
 const handleSongsAreaScrollToTop = (payload?: { listUUID?: string }) => {
@@ -474,7 +491,12 @@ const { songClick, cancelPendingRepeatSingleClickDeselect, cancelPendingShiftSel
 const { scrollToIndex, scrollToIndexIfNeeded } = useAutoScrollToCurrent({
   runtime,
   songsAreaState,
-  songsAreaRef
+  songsAreaRef,
+  getRowKey,
+  onBeforeScroll: cancelPendingScrollToTop,
+  onScrollApplied: () => {
+    syncParentScrollMetrics()
+  }
 })
 
 const {
@@ -603,6 +625,7 @@ watch(
 let disposed = false
 onUnmounted(() => {
   disposed = true
+  cancelPendingScrollToTop()
   songsListGuideWaitToken += 1
   persistPaneScrollPosition()
   detachPaneScrollListener?.()

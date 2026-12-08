@@ -6,6 +6,11 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 import { useGlobalSearchFocus } from './useGlobalSearchFocus'
 import { useSongsAreaDeckLocate } from './useSongsAreaDeckLocate'
+import { useAutoScrollToCurrent } from './useAutoScrollToCurrent'
+import { useDragSongs } from './useDragSongs'
+import { useHorizontalBrowseDeckDrop } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckDrop'
+import { useHorizontalBrowseDeckSourceState } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSourceState'
+import { createSongRowPlaybackLookup } from '@renderer/utils/songRowPlaybackIdentity'
 import { focusSongFromGlobalSearch } from '@renderer/utils/focusSongFromGlobalSearch'
 import emitter from '@renderer/utils/mitt'
 
@@ -238,6 +243,241 @@ describe('dual-deck song location', () => {
     expect(ctx.state.searchQuery).toBe('')
     expect(ctx.state.selectedSongFilePath).toEqual([row.filePath])
     expect(ctx.play).not.toHaveBeenCalled()
+  })
+
+  it('highlights the exact dragged SET occurrence after toggling compatibleKeyOnly off', async () => {
+    const first = { ...song('E:/Set/Paranoid.mp3', 'entry-1'), key: '8A' }
+    const unrelated = { ...song('E:/Set/Unrelated.mp3', 'entry-mid'), key: '2B' }
+    const second = { ...song('E:/Set/Paranoid.mp3', 'entry-2'), key: '8A' }
+    const ctx = setup([first, unrelated, second], 'left')
+    ctx.state.songListUUID = 'set-list'
+    // Simulate a leftover inactive single-pane snapshot with the same playlist UUID.
+    ctx.runtime.songsAreaPanels.panes.single.songListUUID = 'set-list'
+    ctx.runtime.songsAreaPanels.panes.single.songInfoArr = [first]
+    ctx.runtime.songsAreaPanels.activePane = 'left'
+
+    // 1. Enable compatibleKeyOnly
+    ctx.state.compatibleKeyOnly = true
+    ctx.state.songInfoArr = [first, second]
+
+    // 2. Drag the 2nd occurrence into the bottom deck
+    const drag = useDragSongs({ songsAreaState: ctx.state })
+    ctx.state.selectedSongFilePath = ['entry-2']
+    drag.startDragSongs(second, 'SetLibrary', 'set-list', {
+      songFilePaths: [second.filePath]
+    })
+    const { resolveSongsAreaStateBySongListUUID, resolveSongListSnapshot } =
+      useHorizontalBrowseDeckSourceState()
+    const dropEvent = {
+      dataTransfer: { types: ['application/x-song-drag'] }
+    } as unknown as DragEvent
+    useHorizontalBrowseDeckDrop({
+      resolveSongsAreaStateBySongListUUID,
+      resolveSongListSnapshot,
+      assignSongToDeck: async (deck, loadedSong) => {
+        if (deck === 'bottom') {
+          ctx.runtime.horizontalBrowseDecks.bottomSong = { ...loadedSong }
+        }
+      }
+    }).handleRegionDrop(6, dropEvent)
+    expect(ctx.runtime.horizontalBrowseDecks.bottomSong?.setItemId).toBe('entry-2')
+
+    // 3. Turn off compatibleKeyOnly (restores full list & clears selection)
+    ctx.state.compatibleKeyOnly = false
+    ctx.state.songInfoArr = [first, unrelated, second]
+    ctx.state.selectedSongFilePath = []
+
+    // 4. Click locate bottom deck
+    ctx.locateDeckSong('bottom')
+    await settle()
+    expect(ctx.state.selectedSongFilePath).toEqual(['entry-2'])
+    expect(ctx.scroll).toHaveBeenLastCalledWith(2)
+    expect(ctx.flash).toHaveBeenLastCalledWith('entry-2')
+  })
+
+  it('loads and locates the grabbed row rather than the first selected row on multi-select drag to bottom deck', async () => {
+    const master = { ...song('E:/Music/Master.mp3'), key: '8A' }
+    const otherCompatible = { ...song('E:/Music/CompatibleA.mp3'), key: '8A' }
+    const incompatible = { ...song('E:/Music/Incompatible.mp3'), key: '3B' }
+    const grabbed = { ...song('E:/Music/CompatibleB.mp3'), key: '9A' }
+    const ctx = setup([master, otherCompatible, incompatible, grabbed], 'left')
+    ctx.state.songListUUID = 'filter-list'
+
+    // 1. Enable compatibleKeyOnly and multi-select two compatible rows
+    ctx.state.compatibleKeyOnly = true
+    ctx.state.songInfoArr = [master, otherCompatible, grabbed]
+    ctx.state.selectedSongFilePath = [otherCompatible.filePath, grabbed.filePath]
+
+    // 2. Drag the 2nd selected row (grabbed) into the bottom deck
+    const drag = useDragSongs({ songsAreaState: ctx.state })
+    drag.startDragSongs(grabbed, 'FilterLibrary', 'filter-list', {
+      songFilePaths: [otherCompatible.filePath, grabbed.filePath]
+    })
+    const { resolveSongsAreaStateBySongListUUID, resolveSongListSnapshot } =
+      useHorizontalBrowseDeckSourceState()
+    const dropEvent = {
+      dataTransfer: { types: ['application/x-song-drag'] }
+    } as unknown as DragEvent
+    useHorizontalBrowseDeckDrop({
+      resolveSongsAreaStateBySongListUUID,
+      resolveSongListSnapshot,
+      assignSongToDeck: async (deck, loadedSong) => {
+        if (deck === 'bottom') {
+          ctx.runtime.horizontalBrowseDecks.bottomSong = { ...loadedSong }
+        }
+      }
+    }).handleRegionDrop(6, dropEvent)
+    expect(ctx.runtime.horizontalBrowseDecks.bottomSong?.filePath).toBe(grabbed.filePath)
+
+    // 3. Turn off compatibleKeyOnly
+    ctx.state.compatibleKeyOnly = false
+    ctx.state.songInfoArr = [master, otherCompatible, incompatible, grabbed]
+    ctx.state.selectedSongFilePath = []
+
+    // 4. Click locate bottom deck
+    ctx.locateDeckSong('bottom')
+    await settle()
+    expect(ctx.state.selectedSongFilePath).toEqual([grabbed.filePath])
+    expect(ctx.scroll).toHaveBeenLastCalledWith(3)
+    expect(ctx.flash).toHaveBeenLastCalledWith(grabbed.filePath)
+  })
+
+  it('locates and highlights a Netease stream or pending SET row after bottom deck hydrates local store path', async () => {
+    const streamRow = {
+      ...song('frkb-preview://song/998877'),
+      neteaseSongId: '998877'
+    }
+    const ctx = setup([song('frkb-preview://song/111111'), streamRow])
+    ctx.runtime.horizontalBrowseDecks.bottomSong = {
+      ...streamRow,
+      filePath: 'E:/FRKB_database/.store/998877.mp3',
+      neteaseLocalPath: 'E:/FRKB_database/.store/998877.mp3'
+    }
+    const lookup = createSongRowPlaybackLookup(ctx.original.value, (item) => item.filePath)
+    expect(lookup(ctx.runtime.horizontalBrowseDecks.bottomSong)).toEqual([streamRow.filePath])
+
+    ctx.locateDeckSong('bottom')
+    await settle()
+    expect(ctx.state.selectedSongFilePath).toEqual([streamRow.filePath])
+    expect(ctx.scroll).toHaveBeenLastCalledWith(1)
+    expect(ctx.flash).toHaveBeenLastCalledWith(streamRow.filePath)
+  })
+
+  it('computes OverlayScrollbars v2 header offset, ignores hidden mainPlayerShell, and cancels pending scroll-to-top', async () => {
+    class FakeHTMLElement {
+      classList = { contains: () => false }
+    }
+    const prevHTMLElement = globalThis.HTMLElement
+    const prevDocument = globalThis.document
+    const prevWindow = globalThis.window
+    vi.stubGlobal('HTMLElement', FakeHTMLElement)
+    const runtime = useRuntimeStore()
+    runtime.mainWindowBrowseMode = 'horizontal'
+    const state = runtime.songsAreaPanels.panes.single
+    state.songListUUID = 'list-os2'
+    state.songInfoArr = Array.from({ length: 40 }, (_, i) => song(`E:/Music/${i}.mp3`))
+
+    let scrollTop = 0
+    const scrollTo = vi.fn(({ top }: { top: number }) => {
+      scrollTop = top
+    })
+    const headerEl = Object.assign(new FakeHTMLElement(), {
+      offsetHeight: 30,
+      getBoundingClientRect: () => ({ top: 100, bottom: 130, height: 30, width: 600 })
+    })
+    let hostEl: FakeHTMLElement
+    const viewportEl = Object.assign(new FakeHTMLElement(), {
+      clientHeight: 240,
+      scrollHeight: 1230,
+      clientWidth: 600,
+      scrollWidth: 600,
+      scrollLeft: 0,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      scrollTo,
+      closest: (selector: string) =>
+        selector.includes('[data-overlayscrollbars]') ? hostEl : null,
+      matches: (selector: string) => selector.includes('[data-overlayscrollbars-viewport]'),
+      querySelector: (selector: string) => (selector === '.songListHeader' ? headerEl : null),
+      getBoundingClientRect: () => ({ top: 100, bottom: 340, height: 240, width: 600 })
+    })
+    Object.defineProperty(viewportEl, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value
+      }
+    })
+    hostEl = Object.assign(new FakeHTMLElement(), {
+      clientHeight: 240,
+      scrollHeight: 240,
+      clientWidth: 600,
+      scrollWidth: 600,
+      closest: () => null,
+      matches: (selector: string) => selector.includes('[data-overlayscrollbars]'),
+      querySelector: (selector: string) => {
+        if (selector === '.songListHeader') return headerEl
+        if (selector.includes('[data-overlayscrollbars-viewport]')) return viewportEl
+        return null
+      }
+    })
+    const hiddenPlayerEl = Object.assign(new FakeHTMLElement(), {
+      closest: (selector: string) =>
+        selector === '.mainPlayerShell:not(.mainPlayerShell--visible)' ? {} : null,
+      getBoundingClientRect: () => ({ top: 278, bottom: 340, height: 62, width: 600 })
+    })
+    vi.stubGlobal('document', {
+      querySelectorAll: (selector: string) => {
+        if (selector === '.songListHeader') return [headerEl]
+        if (selector === '.playerControls') return [hiddenPlayerEl]
+        return []
+      }
+    })
+    vi.stubGlobal('window', {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      getComputedStyle: () => ({
+        display: 'block',
+        visibility: 'visible',
+        pointerEvents: 'auto',
+        opacity: '1'
+      })
+    })
+    const scope = effectScope()
+    try {
+      let pendingTopCancelled = false
+      const onScrollApplied = vi.fn()
+      const scroller = scope.run(() =>
+        useAutoScrollToCurrent({
+          runtime,
+          songsAreaState: state,
+          songsAreaRef: {
+            value: {
+              osInstance: () =>
+                ({
+                  elements: () => ({ host: hostEl, viewport: viewportEl })
+                }) as never
+            }
+          },
+          onBeforeScroll: () => {
+            pendingTopCancelled = true
+          },
+          onScrollApplied
+        })
+      )!
+      scroller.scrollToIndex(20, 'auto')
+      await nextTick()
+      expect(pendingTopCancelled).toBe(true)
+      expect(onScrollApplied).toHaveBeenCalled()
+      // headerOffset = 30, index 20 -> rowTop = 630, rowCenter = 645
+      // topVisibilityInset = 32, bottomInset = 0 (hidden player ignored!), safeHeight = 208
+      // targetTop = 645 - 32 - 104 = 509
+      expect(scrollTo).toHaveBeenCalledWith({ top: 509, behavior: 'auto' })
+      expect(scrollTop).toBe(509)
+    } finally {
+      scope.stop()
+      vi.stubGlobal('HTMLElement', prevHTMLElement)
+      vi.stubGlobal('document', prevDocument)
+      vi.stubGlobal('window', prevWindow)
+    }
   })
 })
 

@@ -166,8 +166,13 @@ interface Runtime {
   songDragActive: boolean
   songDragMode: '' | 'internal' | 'external'
   draggingSongFilePaths: string[]
+  draggingPrimarySong: ISongInfo | null
   dragSourceSongListUUID: string
-  externalLibraryDrag: { playlist: ISongInfo[]; selected: ISongInfo[] } | null
+  externalLibraryDrag: {
+    playlist: ISongInfo[]
+    selected: ISongInfo[]
+    primarySong?: ISongInfo | null
+  } | null
   dragSourceMixtapeItemIds: string[]
   songDragSuppressClickUntilMs: number
   libraryTree: IDir
@@ -282,6 +287,7 @@ export const useRuntimeStore = defineStore('runtime', {
       songDragActive: false,
       songDragMode: '',
       draggingSongFilePaths: [],
+      draggingPrimarySong: null,
       dragSourceSongListUUID: '',
       externalLibraryDrag: null,
       dragSourceMixtapeItemIds: [],

@@ -60,12 +60,14 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     filePaths: string[],
     sourceSongListUUID: string,
     sourceMixtapeItemIds: string[] = [],
-    dragMode: SongDragMode = 'internal'
+    dragMode: SongDragMode = 'internal',
+    primarySong: ISongInfo | null = null
   ) => {
     runtime.externalLibraryDrag = null
     runtime.songDragActive = true
     runtime.songDragMode = dragMode
     runtime.draggingSongFilePaths = [...filePaths]
+    runtime.draggingPrimarySong = primarySong ? { ...primarySong } : null
     runtime.dragSourceSongListUUID = sourceSongListUUID
     runtime.dragSourceMixtapeItemIds = [...sourceMixtapeItemIds]
   }
@@ -74,6 +76,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     runtime.songDragActive = false
     runtime.songDragMode = ''
     runtime.draggingSongFilePaths = []
+    runtime.draggingPrimarySong = null
     runtime.dragSourceSongListUUID = ''
     runtime.dragSourceMixtapeItemIds = []
   }
@@ -195,8 +198,15 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       sourceSongListUUID,
       sourceMixtapeItemIds
     }
+    const primarySong = Array.isArray(songOrSongs) ? (songOrSongs[0] ?? null) : songOrSongs
     isDragging.value = true
-    setRuntimeDragState(songFilePaths, sourceSongListUUID, sourceMixtapeItemIds, dragMode)
+    setRuntimeDragState(
+      songFilePaths,
+      sourceSongListUUID,
+      sourceMixtapeItemIds,
+      dragMode,
+      primarySong
+    )
     return songFilePaths
   }
 

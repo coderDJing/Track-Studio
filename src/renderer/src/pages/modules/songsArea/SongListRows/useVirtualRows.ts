@@ -55,10 +55,13 @@ export function useVirtualRows({
     return scrollHostElement ? scrollHostElement.value : undefined
   }
 
+  const OS_HOST_SELECTOR = '[data-overlayscrollbars], .os-host'
+  const OS_VIEWPORT_SELECTOR = '[data-overlayscrollbars-viewport], .os-viewport'
+
   function resolveViewportEl(): HTMLElement | null {
     const explicitHost = getScrollHostCandidate()
     if (explicitHost instanceof HTMLElement) {
-      const host = explicitHost.closest('.os-host') as HTMLElement | null
+      const host = explicitHost.closest(OS_HOST_SELECTOR) as HTMLElement | null
       hostElement.value = host || null
       const content = host?.querySelector('.os-content') as HTMLElement | null
       if (explicitHost.scrollHeight > explicitHost.clientHeight + 1) return explicitHost
@@ -67,9 +70,9 @@ export function useVirtualRows({
     }
     const root = rowsRoot.value
     if (!root) return null
-    const host = root.closest('.os-host') as HTMLElement | null
+    const host = root.closest(OS_HOST_SELECTOR) as HTMLElement | null
     hostElement.value = host || null
-    const vp = host?.querySelector('.os-viewport') as HTMLElement | null
+    const vp = host?.querySelector(OS_VIEWPORT_SELECTOR) as HTMLElement | null
     const content = host?.querySelector('.os-content') as HTMLElement | null
     if (vp && vp.scrollHeight > vp.clientHeight + 1) return vp
     if (content && content.scrollHeight > content.clientHeight + 1) return content
@@ -84,10 +87,12 @@ export function useVirtualRows({
   } {
     const host =
       hostElement.value ||
-      rowsRoot.value?.closest?.('.os-host') ||
-      viewportElement.value?.closest?.('.os-host') ||
+      rowsRoot.value?.closest?.(OS_HOST_SELECTOR) ||
+      viewportElement.value?.closest?.(OS_HOST_SELECTOR) ||
       null
-    const vp = (host as HTMLElement | null)?.querySelector?.('.os-viewport') as HTMLElement | null
+    const vp = (host as HTMLElement | null)?.querySelector?.(
+      OS_VIEWPORT_SELECTOR
+    ) as HTMLElement | null
     const content = (host as HTMLElement | null)?.querySelector?.(
       '.os-content'
     ) as HTMLElement | null
@@ -140,7 +145,7 @@ export function useVirtualRows({
     }
 
     const host = hostElement.value
-    const vp = host?.querySelector('.os-viewport') as HTMLElement | null
+    const vp = host?.querySelector(OS_VIEWPORT_SELECTOR) as HTMLElement | null
     const content = host?.querySelector('.os-content') as HTMLElement | null
     attachedScrollElements = [viewportElement.value, vp, content, host].filter(
       (element, index, list): element is HTMLElement =>

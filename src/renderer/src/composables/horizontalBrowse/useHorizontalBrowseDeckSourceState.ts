@@ -17,7 +17,12 @@ export const useHorizontalBrowseDeckSourceState = () => {
   const resolveSongsAreaStateBySongListUUID = (songListUUID: string) => {
     const normalizedUUID = String(songListUUID || '').trim()
     if (!normalizedUUID) return null
-    for (const pane of ['single', 'left', 'right'] as const) {
+    const paneOrder = runtime.songsAreaPanels.splitEnabled
+      ? runtime.songsAreaPanels.activePane === 'right'
+        ? (['right', 'left', 'single'] as const)
+        : (['left', 'right', 'single'] as const)
+      : (['single', 'left', 'right'] as const)
+    for (const pane of paneOrder) {
       const paneState = runtime.songsAreaPanels.panes[pane]
       if (paneState.songListUUID === normalizedUUID) return paneState
     }

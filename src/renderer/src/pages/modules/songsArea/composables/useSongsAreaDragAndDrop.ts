@@ -517,7 +517,9 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
       )
       .filter((item): item is NonNullable<typeof item> => item !== null)
     showDragHint()
-    options.startDragSongs(song, runtime.libraryAreaSelected, options.songsAreaState.songListUUID)
+    options.startDragSongs(song, runtime.libraryAreaSelected, options.songsAreaState.songListUUID, {
+      songFilePaths
+    })
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = isNeteaseStoreCopyOnlySource(
         options.songsAreaState.songListUUID

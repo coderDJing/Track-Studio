@@ -27,17 +27,19 @@ export function detectSongsAreaScrollCarrier(
 ): SongsAreaScrollCarrierInfo {
   const explicit = explicitElement instanceof HTMLElement ? explicitElement : null
   const fallback = fallbackElement instanceof HTMLElement ? fallbackElement : null
+  const hostSelector = '[data-overlayscrollbars], .os-host'
+  const viewportSelector = '[data-overlayscrollbars-viewport], .os-viewport'
   const host =
-    (explicit?.closest('.os-host') as HTMLElement | null) ||
-    (fallback?.closest('.os-host') as HTMLElement | null) ||
-    (explicit?.classList.contains('os-host') ? explicit : null) ||
-    (fallback?.classList.contains('os-host') ? fallback : null) ||
+    (explicit?.closest(hostSelector) as HTMLElement | null) ||
+    (fallback?.closest(hostSelector) as HTMLElement | null) ||
+    (explicit?.matches?.(hostSelector) ? explicit : null) ||
+    (fallback?.matches?.(hostSelector) ? fallback : null) ||
     null
   const viewport =
-    (explicit?.classList.contains('os-viewport') ? explicit : null) ||
-    ((host?.querySelector('.os-viewport') as HTMLElement | null) ?? null)
+    (explicit?.matches?.(viewportSelector) ? explicit : null) ||
+    ((host?.querySelector(viewportSelector) as HTMLElement | null) ?? null)
   const content =
-    (explicit?.classList.contains('os-content') ? explicit : null) ||
+    (explicit?.classList?.contains('os-content') ? explicit : null) ||
     ((host?.querySelector('.os-content') as HTMLElement | null) ?? null)
   const candidates: HTMLElement[] = []
   pushCandidate(candidates, explicit)

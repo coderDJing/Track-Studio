@@ -26,11 +26,13 @@ export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
 
     runtime.externalLibraryDrag = {
       playlist: [...params.visibleSongs.value],
-      selected: selectedTracks
+      selected: selectedTracks,
+      primarySong: { ...song }
     }
     runtime.songDragActive = true
     runtime.songDragMode = 'internal'
     runtime.draggingSongFilePaths = filePaths
+    runtime.draggingPrimarySong = { ...song }
     runtime.dragSourceSongListUUID = params.currentPlaybackListKey.value
     runtime.dragSourceMixtapeItemIds = selectedTracks
       .map((item) => String(item.mixtapeItemId || '').trim())
@@ -58,6 +60,7 @@ export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
       runtime.songDragActive = false
       runtime.songDragMode = ''
       runtime.draggingSongFilePaths = []
+      runtime.draggingPrimarySong = null
       runtime.dragSourceSongListUUID = ''
       runtime.dragSourceMixtapeItemIds = []
     }, 800)
