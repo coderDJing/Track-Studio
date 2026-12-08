@@ -1,7 +1,7 @@
 import { computed, nextTick, onUnmounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { NextTrackMatch } from './horizontalBrowseNextTrackRanking'
 
-const ESTIMATED_ROW_HEIGHT = 54
+const ESTIMATED_ROW_HEIGHT = 88
 const OVERSCAN_ROWS = 5
 
 const indexAtOffset = (offsets: readonly number[], position: number) => {
@@ -20,6 +20,7 @@ export function useNextTrackVirtualRows(matches: Readonly<Ref<readonly NextTrack
   const list = shallowRef<HTMLOListElement | null>(null)
   const scrollTop = ref(0)
   const viewportHeight = ref(0)
+  const viewportClientWidth = ref(0)
   const heights = shallowRef(new Map<string, number>())
   let viewportWidth = 0
   let scrollRevision = 0
@@ -38,14 +39,18 @@ export function useNextTrackVirtualRows(matches: Readonly<Ref<readonly NextTrack
 
   const visible = computed(() => {
     const positions = offsets.value
-    const start = Math.max(0, indexAtOffset(positions, scrollTop.value) - OVERSCAN_ROWS)
-    const end = Math.min(
+    const actualStart = indexAtOffset(positions, scrollTop.value)
+    const actualEnd = Math.min(
       matches.value.length,
-      indexAtOffset(positions, scrollTop.value + (viewportHeight.value || 410)) + 1 + OVERSCAN_ROWS
+      indexAtOffset(positions, scrollTop.value + (viewportHeight.value || 520)) + 1
     )
+    const start = Math.max(0, actualStart - OVERSCAN_ROWS)
+    const end = Math.min(matches.value.length, actualEnd + OVERSCAN_ROWS)
     return {
       top: positions[start],
       bottom: positions[positions.length - 1] - positions[end],
+      actualStart,
+      actualEnd,
       entries: matches.value.slice(start, end).map((match, offset) => ({
         match,
         index: start + offset
@@ -72,6 +77,7 @@ export function useNextTrackVirtualRows(matches: Readonly<Ref<readonly NextTrack
     const atBottom = previousTop > 0 && previousTotal - previousTop - root.clientHeight <= 2
     const widthChanged = root.clientWidth !== viewportWidth
     viewportWidth = root.clientWidth
+    viewportClientWidth.value = root.clientWidth
     viewportHeight.value = root.clientHeight
     const updated = widthChanged ? new Map<string, number>() : new Map(heights.value)
     let changed = widthChanged
@@ -111,6 +117,7 @@ export function useNextTrackVirtualRows(matches: Readonly<Ref<readonly NextTrack
       disconnect()
       heights.value = new Map()
       viewportWidth = element?.clientWidth ?? 0
+      viewportClientWidth.value = viewportWidth
       viewportHeight.value = element?.clientHeight ?? 0
       syncScroll()
       if (!element) return
@@ -137,5 +144,5 @@ export function useNextTrackVirtualRows(matches: Readonly<Ref<readonly NextTrack
   )
 
   onUnmounted(disconnect)
-  return { viewport, list, visible, syncScroll, resetScroll }
+  return { viewport, list, visible, viewportClientWidth, syncScroll, resetScroll }
 }

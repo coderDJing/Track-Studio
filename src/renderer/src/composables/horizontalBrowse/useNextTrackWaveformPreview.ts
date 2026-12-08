@@ -1,0 +1,227 @@
+import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
+import { useWaveformPreview } from '@renderer/pages/modules/songsArea/SongListRows/useWaveformPreview'
+import {
+  useRuntimeStore,
+  type ISongsAreaPaneRuntimeState,
+  type SongsAreaPaneKey
+} from '@renderer/stores/runtime'
+import { isSavedSongFilterUuid, useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import libraryUtils from '@renderer/utils/libraryUtils'
+import emitter from '@renderer/utils/mitt'
+import { isQqPlaylistUuid } from '@shared/qqMusic'
+import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
+import { nextTrackSongId, type NextTrackMatch } from './horizontalBrowseNextTrackRanking'
+
+export type NextTrackWaveformSessionMeta = {
+  sourceLibraryName: string
+  songListRootDir: string
+  externalWaveformRootPath: string | undefined
+  isDjPlaylist: boolean
+}
+
+const normalizeLibraryPath = (value: string) => (value || '').replace(/\\/g, '/')
+
+const resolveCoreLibraryNameBySongListUUID = (uuid: string) => {
+  const dirPath = normalizeLibraryPath(libraryUtils.findDirPathByUuid(uuid))
+  if (dirPath === 'library/FilterLibrary' || dirPath.startsWith('library/FilterLibrary/')) {
+    return 'FilterLibrary'
+  }
+  if (dirPath === 'library/CuratedLibrary' || dirPath.startsWith('library/CuratedLibrary/')) {
+    return 'CuratedLibrary'
+  }
+  if (dirPath === 'library/SetLibrary' || dirPath.startsWith('library/SetLibrary/')) {
+    return 'SetLibrary'
+  }
+  if (dirPath === 'library/MixtapeLibrary' || dirPath.startsWith('library/MixtapeLibrary/')) {
+    return 'MixtapeLibrary'
+  }
+  return ''
+}
+
+export const resolveNextTrackWaveformSessionMeta = (
+  runtime: ReturnType<typeof useRuntimeStore>,
+  source: ISongsAreaPaneRuntimeState
+): NextTrackWaveformSessionMeta => {
+  const uuid = source.songListUUID
+  if (source.djPlaylist) {
+    return {
+      sourceLibraryName: 'PioneerDeviceLibrary',
+      songListRootDir: 'library/PioneerDeviceLibrary',
+      externalWaveformRootPath: source.djPlaylist.browser.selectedSourceRootPath || undefined,
+      isDjPlaylist: true
+    }
+  }
+
+  let sourceLibraryName = ''
+  if (isQqPlaylistUuid(uuid)) {
+    sourceLibraryName = 'QqMusicLibrary'
+  } else if (isSavedSongFilterUuid(uuid)) {
+    const savedFilters = useSavedSongFiltersStore()
+    sourceLibraryName =
+      savedFilters.get(runtime.libraryTree.uuid, uuid)?.sourceLibrary || runtime.libraryAreaSelected
+  } else if (uuid === RECORDING_LIBRARY_UUID) {
+    sourceLibraryName = 'RecordingLibrary'
+  } else {
+    sourceLibraryName =
+      resolveCoreLibraryNameBySongListUUID(uuid) || runtime.libraryAreaSelected || ''
+  }
+
+  const isMixtapeList = libraryUtils.getLibraryTreeByUUID(uuid)?.type === 'mixtapeList'
+  const songListRootDir =
+    uuid === RECORDING_LIBRARY_UUID
+      ? 'library/RecordingLibrary'
+      : isMixtapeList
+        ? ''
+        : libraryUtils.findDirPathByUuid(uuid) || ''
+
+  return {
+    sourceLibraryName,
+    songListRootDir,
+    externalWaveformRootPath: undefined,
+    isDjPlaylist: false
+  }
+}
+
+export function useNextTrackWaveformPreview(params: {
+  isOpen: Readonly<Ref<boolean>>
+  session: Readonly<
+    Ref<
+      | ({
+          pane: SongsAreaPaneKey
+          sourceList: string
+        } & NextTrackWaveformSessionMeta)
+      | null
+    >
+  >
+  visibleEntries: Readonly<Ref<readonly { match: NextTrackMatch; index: number }[]>>
+  actualVisibleStartIndex: Readonly<Ref<number>>
+  actualVisibleEndIndex: Readonly<Ref<number>>
+  renderWidth: Readonly<Ref<number>>
+  onPruneMissingMatch: (matchId: string) => void
+}) {
+  const ownedPreviewFilePath = ref('')
+
+  const visibleSongsWithIndex = computed(() =>
+    params.isOpen.value
+      ? params.visibleEntries.value.map(({ match, index }) => ({
+          song: match.song,
+          idx: index
+        }))
+      : []
+  )
+
+  const visibleColumns = computed<ISongsAreaColumn[]>(() =>
+    params.isOpen.value
+      ? [
+          {
+            key: 'waveformPreview',
+            columnName: 'waveformPreview',
+            show: true,
+            width: Math.max(1, Math.round(params.renderWidth.value || 680))
+          }
+        ]
+      : []
+  )
+
+  const sourceLibraryName = computed(() => params.session.value?.sourceLibraryName ?? '')
+  const sourceSongListUUID = computed(() => params.session.value?.sourceList ?? '')
+  const sourcePaneKey = computed<SongsAreaPaneKey | ''>(() => params.session.value?.pane ?? '')
+  const songListRootDir = computed(() => params.session.value?.songListRootDir)
+  const externalWaveformRootPath = computed(() => params.session.value?.externalWaveformRootPath)
+
+  const waveform = useWaveformPreview({
+    visibleSongsWithIndex,
+    visibleColumns,
+    sourceLibraryName,
+    sourceSongListUUID,
+    sourcePaneKey,
+    songListRootDir,
+    externalWaveformRootPath,
+    actualVisibleStartIndex: params.actualVisibleStartIndex,
+    actualVisibleEndIndex: params.actualVisibleEndIndex,
+    getAnalysisProgress: () => null
+  })
+
+  const verifySongPlayable = async (song: ISongInfo) => {
+    const filePath = typeof song?.filePath === 'string' ? song.filePath.trim() : ''
+    if (!filePath || song.fileMissing) return false
+    if (params.session.value?.isDjPlaylist && window.electron?.ipcRenderer?.invoke) {
+      const exists = await window.electron.ipcRenderer.invoke('check-path-exists', filePath)
+      if (!exists) {
+        song.fileMissing = true
+        params.onPruneMissingMatch(nextTrackSongId(song))
+        return false
+      }
+    }
+    return params.isOpen.value
+  }
+
+  const handleWaveformClick = async (song: ISongInfo, event: MouseEvent) => {
+    if (event.button !== 0) return
+    const clientX = event.clientX
+    if (!(await verifySongPlayable(song))) return
+    ownedPreviewFilePath.value = song.filePath
+    const percent = waveform.getWaveformClickPercent(song.filePath, clientX)
+    waveform.requestWaveformPreview(song, percent)
+  }
+
+  const handleWaveformHotCueClick = async (song: ISongInfo, sec: number) => {
+    if (!(await verifySongPlayable(song))) return
+    ownedPreviewFilePath.value = song.filePath
+    waveform.requestWaveformPreviewAtSeconds(song, sec)
+  }
+
+  const handleWaveformStopClick = (event: MouseEvent) => {
+    event.stopPropagation()
+    event.preventDefault()
+    ownedPreviewFilePath.value = ''
+    waveform.stopWaveformPreview()
+  }
+
+  const releaseOwnedPreviewForSwitch = () => {
+    ownedPreviewFilePath.value = ''
+  }
+
+  const stopOwnedPreview = () => {
+    if (!ownedPreviewFilePath.value) return
+    ownedPreviewFilePath.value = ''
+    waveform.stopWaveformPreview()
+  }
+
+  const handleWaveformPreviewState = (payload?: { active?: boolean; filePath?: string | null }) => {
+    if (!ownedPreviewFilePath.value) return
+    if (!payload?.active) {
+      if (
+        !payload?.filePath ||
+        sameRendererFilePath(ownedPreviewFilePath.value, payload.filePath)
+      ) {
+        ownedPreviewFilePath.value = ''
+      }
+      return
+    }
+    if (payload.filePath && !sameRendererFilePath(ownedPreviewFilePath.value, payload.filePath)) {
+      ownedPreviewFilePath.value = ''
+    }
+  }
+
+  watch(params.isOpen, (open) => {
+    if (!open) stopOwnedPreview()
+  })
+
+  emitter.on('waveform-preview:state', handleWaveformPreviewState)
+  onBeforeUnmount(() => {
+    emitter.off('waveform-preview:state', handleWaveformPreviewState)
+    stopOwnedPreview()
+  })
+
+  return {
+    ...waveform,
+    handleWaveformClick,
+    handleWaveformHotCueClick,
+    handleWaveformStopClick,
+    releaseOwnedPreviewForSwitch,
+    stopOwnedPreview
+  }
+}

@@ -77,6 +77,7 @@
   position: fixed;
   display: flex;
   flex-direction: column;
+  width: min(720px, calc(100vw - 16px));
   z-index: var(--z-popover);
   box-sizing: border-box;
   border: 1px solid var(--border);
@@ -220,14 +221,44 @@
 }
 
 .next-track-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+
+  &.is-auditioning {
+    background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev));
+  }
+}
+
+.next-track-row-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 9px;
-  min-height: 48px;
-  box-sizing: border-box;
-  padding: 7px 12px;
-  border-top: 1px solid var(--border);
+}
+
+.next-track-panel .next-track-waveform {
+  --songs-col-waveformPreview: 100%;
+  --waveform-preview-height: 26px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--waveform-bg);
+  cursor: pointer;
+  transition: border-color 120ms ease;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  }
+}
+
+.next-track-row.is-auditioning .next-track-waveform {
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
 }
 
 .next-track-row-title,
@@ -326,7 +357,7 @@
 }
 
 @media (max-width: 400px) {
-  .next-track-row {
+  .next-track-row-main {
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 9px;
     row-gap: 4px;
