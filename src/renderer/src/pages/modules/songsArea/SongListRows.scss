@@ -89,7 +89,7 @@
 }
 
 .song-row-content {
-  --song-harmonic-match-color: color-mix(in srgb, #63a07f 78%, var(--text) 22%);
+  --song-harmonic-match-color: var(--harmonic-match, #4ec9b0);
   --song-locate-flash-rest: color-mix(in srgb, var(--accent) 14%, transparent);
   --song-locate-flash-peak: color-mix(in srgb, var(--accent) 40%, transparent);
   --song-locate-flash-border: color-mix(in srgb, var(--accent) 55%, transparent);
@@ -99,15 +99,19 @@
   height: 30px; // Standard row height
   contain: layout style;
   position: relative;
+  font-variant-numeric: tabular-nums;
+  background-color: var(--bg);
 
-  &.lightBackground {
-    background-color: var(--bg-elev);
-  }
+  &.lightBackground,
   &.darkBackground {
     background-color: var(--bg);
   }
+  &:hover:not(.selectedSong) {
+    background-color: var(--hover);
+  }
   &.selectedSong {
-    background-color: color-mix(in srgb, var(--accent) 24%, var(--bg-elev));
+    background-color: color-mix(in srgb, var(--accent) 26%, var(--bg));
+    color: var(--text-bright, var(--text));
   }
   &.selectedSong::before {
     content: '';
@@ -115,13 +119,13 @@
     left: 0;
     top: 0;
     bottom: 0;
-    width: 3px;
+    width: 2px;
     background: var(--accent);
     z-index: 1;
   }
   &.playingSong {
-    color: var(--accent) !important;
-    font-weight: bold;
+    color: var(--accent-text, var(--accent)) !important;
+    font-weight: 500;
   }
   &.fileMissing {
     color: var(--song-list-file-missing);
@@ -133,7 +137,7 @@
     right: 0;
     bottom: 0;
     height: 1px;
-    background: var(--border);
+    background: color-mix(in srgb, var(--border) 65%, transparent);
     pointer-events: none;
     z-index: 0;
   }
@@ -311,6 +315,27 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.cell-title[data-col='index'],
+.cell-title[data-col='duration'],
+.cell-title[data-col='bpm'],
+.cell-title[data-col='key'],
+.cell-title[data-col='bitrate'],
+.cell-title[data-col='addTime'],
+.cell-title[data-col='energy'],
+.cell-title[data-col='danceability'],
+.cell-title[data-col='rhythmActivity'],
+.cell-title[data-col='confidence'] {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.cell-title[data-col='fileFormat'] {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .cell-cover {

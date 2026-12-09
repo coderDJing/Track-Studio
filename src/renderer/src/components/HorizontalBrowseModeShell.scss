@@ -5,23 +5,19 @@
   --shell-grid: rgba(255, 255, 255, 0.18);
   --shell-grid-major: rgba(255, 255, 255, 0.1);
   --shell-playhead-bg: rgba(255, 255, 255, 0.96);
-  --shell-play: #9fd6b3;
-  --shell-cue-accent: #d98921;
+  --shell-play: #89d185;
+  --shell-cue-accent: #cca700;
   --shell-drop-hover: color-mix(in srgb, var(--accent) 8%, transparent);
   --shell-drop-border: color-mix(in srgb, var(--accent) 32%, transparent);
   --shell-active-control-text: #ffffff;
-  --shell-active-control-border: color-mix(in srgb, var(--accent) 80%, #ffffff);
-  --shell-active-control-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent) 80%, #ffffff),
-    var(--accent)
-  );
-  --shell-active-control-outline: color-mix(in srgb, var(--accent) 32%, transparent);
-  --shell-active-control-inset: rgba(255, 255, 255, 0.24);
-  --shell-control-hover-border: rgba(255, 255, 255, 0.22);
+  --shell-active-control-border: var(--accent);
+  --shell-active-control-bg: var(--accent);
+  --shell-active-control-outline: transparent;
+  --shell-active-control-inset: transparent;
+  --shell-control-hover-border: var(--border-strong);
   --shell-cue-label-text: #ffffff;
   --shell-cue-label-mix: #111111;
-  --shell-side-panel-surface: color-mix(in srgb, var(--bg-elev) 88%, var(--bg));
+  --shell-side-panel-surface: var(--bg-chrome);
   --shell-side-panel-gap: 6px;
   --fader-travel-inset: 17%;
   --shell-z-overview-top: 30;
@@ -69,19 +65,16 @@
   --shell-grid: rgba(15, 23, 42, 0.55);
   --shell-grid-major: rgba(15, 23, 42, 0.72);
   --shell-playhead-bg: rgba(15, 23, 42, 0.96);
-  --shell-play: #79b592;
+  --shell-play: #388a34;
+  --shell-cue-accent: #bf8803;
   --shell-drop-hover: color-mix(in srgb, var(--accent) 6%, transparent);
   --shell-drop-border: color-mix(in srgb, var(--accent) 22%, transparent);
   --shell-active-control-text: #ffffff;
-  --shell-active-control-border: color-mix(in srgb, var(--accent) 78%, transparent);
-  --shell-active-control-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent) 80%, #ffffff),
-    var(--accent)
-  );
-  --shell-active-control-outline: color-mix(in srgb, var(--accent) 16%, transparent);
-  --shell-active-control-inset: rgba(255, 255, 255, 0.36);
-  --shell-control-hover-border: color-mix(in srgb, var(--accent) 42%, var(--border));
+  --shell-active-control-border: var(--accent);
+  --shell-active-control-bg: var(--accent);
+  --shell-active-control-outline: transparent;
+  --shell-active-control-inset: transparent;
+  --shell-control-hover-border: var(--border-strong);
   --shell-cue-label-text: #ffffff;
   --shell-cue-label-mix: #0f172a;
 }
@@ -91,10 +84,9 @@
   grid-template-rows: 100px minmax(0, 1fr) 100px;
   min-width: 0;
   height: 100%;
-  border: 1px solid var(--shell-border);
-  border-top: 0;
-  border-right: 0;
-  background: var(--shell-panel);
+  border: 0;
+  border-right: 1px solid var(--shell-border);
+  background: var(--bg-chrome);
   box-sizing: border-box;
 }
 

@@ -552,9 +552,11 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
   justify-content: center;
   align-items: center;
   gap: 10px;
-  background-color: var(--bg);
+  background-color: var(--bg-chrome);
   z-index: 0;
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-weak);
   border-bottom: 1px solid var(--border);
 
   .title__main {
@@ -639,7 +641,8 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
   right: 0;
   z-index: 95;
   display: flex;
-  background: var(--bg);
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
 
   .rightIcon {
     position: relative;
@@ -648,7 +651,7 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
     display: flex;
     justify-content: center;
     align-items: center;
-    height: 35px;
+    height: 34px;
     transition:
       background-color 0.15s ease,
       color 0.15s ease;
@@ -674,7 +677,7 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
 
   .closeIcon:hover {
     color: #ffffff;
-    background-color: #e81123;
+    background-color: #c42b1c;
   }
 }
 </style>

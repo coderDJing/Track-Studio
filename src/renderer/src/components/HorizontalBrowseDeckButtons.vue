@@ -82,43 +82,49 @@ const emit = defineEmits<{
   height: 36px;
   border: 1px solid var(--shell-border, var(--border));
   border-radius: 50%;
-  background: transparent;
+  background: var(--bg-elev);
   color: var(--text-weak);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   box-sizing: border-box;
+  cursor: pointer;
   outline: none;
   appearance: none;
   -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.deck-button:hover:not(:disabled) {
+  background: var(--vscode-btn-hover, var(--hover));
+  border-color: var(--border-strong, var(--border));
 }
 
 .deck-button--cue {
-  color: var(--shell-cue-accent, #d98921);
+  color: var(--shell-cue-accent, #cca700);
 }
 
 .deck-button--cue.is-active {
-  border-color: color-mix(
-    in srgb,
-    var(--shell-cue-accent, #d98921) 72%,
-    var(--shell-border, var(--border))
-  );
-  background: color-mix(in srgb, var(--shell-cue-accent, #d98921) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--shell-cue-accent, #d98921) 18%, transparent);
+  border-color: var(--shell-cue-accent, #cca700);
+  background: color-mix(in srgb, var(--shell-cue-accent, #cca700) 16%, var(--bg));
+  box-shadow: none;
 }
 
 .deck-button--play {
-  color: var(--shell-play, #9fd6b3);
+  color: var(--shell-play, #89d185);
 }
 
 .deck-button--play.is-active {
-  border-color: rgba(122, 194, 145, 0.72);
-  background: rgba(122, 194, 145, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(122, 194, 145, 0.08);
+  border-color: var(--shell-play, #89d185);
+  background: color-mix(in srgb, var(--shell-play, #89d185) 16%, var(--bg));
+  box-shadow: none;
 }
 
 .deck-button--play.is-pending {

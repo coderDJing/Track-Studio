@@ -155,14 +155,16 @@ onUnmounted(() => {
 }
 .studio-picker-bar button {
   padding: 4px 9px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--vscode-input-border, var(--border));
   border-radius: 4px;
   color: var(--text);
-  background: var(--bg);
+  background: var(--vscode-btn-bg, var(--bg-elev));
   cursor: pointer;
 }
 .studio-picker-bar button:last-child {
   border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
 }
 .studio-picker-bar button:disabled {
   opacity: 0.5;

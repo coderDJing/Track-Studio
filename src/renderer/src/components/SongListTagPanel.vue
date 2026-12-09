@@ -375,7 +375,7 @@ kbd {
   gap: 4px;
   padding: 8px 10px;
   border-top: 1px solid var(--divider);
-  background: var(--bg-elev);
+  background: var(--bg-chrome);
 }
 .tag-action {
   display: flex;
@@ -383,9 +383,9 @@ kbd {
   gap: 6px;
   min-height: 26px;
   padding: 3px 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg);
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 4px;
+  background: var(--vscode-btn-bg, var(--bg-elev));
   color: var(--text);
   font: inherit;
   text-align: start;
@@ -393,7 +393,8 @@ kbd {
   cursor: pointer;
 
   &:hover:enabled {
-    background: var(--hover);
+    background: var(--vscode-btn-hover, var(--hover));
+    border-color: var(--border-strong, var(--border));
   }
 
   &:disabled {

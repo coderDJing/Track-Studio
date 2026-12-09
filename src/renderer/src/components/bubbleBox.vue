@@ -484,12 +484,12 @@ onUnmounted(() => {
   box-sizing: border-box;
   background-color: var(--bg-elev);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong, var(--border));
   border-radius: 4px;
-  padding: 6px 10px;
+  padding: 5px 9px;
   font-size: 12px;
   line-height: 1.4;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;

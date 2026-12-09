@@ -152,7 +152,7 @@ function focusTagsButton() {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr) 27px;
   border-inline-start: 1px solid var(--divider);
-  background: var(--bg);
+  background: var(--bg-chrome);
   color: var(--text);
   font-size: 12px;
 

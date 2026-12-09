@@ -194,21 +194,22 @@ function getButtonKey(button: {
   position: absolute;
   z-index: var(--z-title-menu);
   background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  font-size: 14px;
+  border: 1px solid var(--border-strong, var(--border));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  font-size: 13px;
   width: 310px;
-  border-radius: 5px;
+  border-radius: 6px;
 
   .menuGroup {
     border-bottom: 1px solid var(--border);
-    padding: 5px 5px;
+    padding: 4px;
 
     .menuButton {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 5px 20px;
-      border-radius: 5px;
+      padding: 5px 16px;
+      border-radius: 4px;
     }
 
     .menuButtonLabel {

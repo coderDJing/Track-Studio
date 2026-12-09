@@ -653,16 +653,18 @@ const handleContentClick = () => {
   display: flex;
   flex-grow: 1;
   min-height: 0;
-  background-color: var(--bg);
+  background-color: var(--bg-chrome);
   overflow: hidden;
   flex-direction: column;
 
   .libraryTitle {
     height: 35px;
     line-height: 35px;
-    padding: 0 18px 0 20px;
-    font-size: 12px;
-    font-weight: bold;
+    padding: 0 10px 0 16px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--text-weak);
     display: flex;
     justify-content: space-between;
 
@@ -677,21 +679,22 @@ const handleContentClick = () => {
       border: 0;
       padding: 0;
       background: transparent;
-      color: var(--text);
-      width: 20px;
-      height: 20px;
+      color: var(--text-weak);
+      width: 22px;
+      height: 22px;
       display: flex;
       justify-content: center;
       align-items: center;
-      border-radius: 5px;
+      border-radius: 4px;
       cursor: pointer;
 
       &:hover {
+        color: var(--text-bright, var(--text));
         background-color: var(--hover);
       }
 
       &.isActive {
-        color: var(--accent);
+        color: var(--text-bright, var(--text));
       }
 
       .sortIcon {
@@ -713,34 +716,37 @@ const handleContentClick = () => {
 
 .librarySearchWrapper {
   flex-shrink: 0;
-  padding: 6px 5px 6px 5px;
-  background-color: var(--bg);
+  padding: 4px 8px 8px;
+  background-color: var(--bg-chrome);
 }
 
 .searchInput {
   width: 100%;
-  height: 22px;
+  height: 24px;
   line-height: 22px;
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
+  background-color: var(--vscode-input-bg, var(--bg-elev));
+  border: 1px solid var(--vscode-input-border, var(--border));
   outline: none;
   color: var(--text);
-  border-radius: 2px;
+  border-radius: 4px;
   padding: 0 8px;
   box-sizing: border-box;
   font-size: 12px;
   font-weight: normal;
+  transition: border-color 0.12s ease;
 
   &:hover {
-    background-color: var(--hover);
+    border-color: var(--border-strong);
+  }
+
+  &:focus {
     border-color: var(--accent);
   }
 }
 
 // 当鼠标悬停在输入框容器（包括清空按钮）时，也应用输入框的 hover 效果
-.searchInputWrapper:hover .searchInput {
-  background-color: var(--hover);
-  border-color: var(--accent);
+.searchInputWrapper:hover .searchInput:not(:focus) {
+  border-color: var(--border-strong);
 }
 
 .searchRow {

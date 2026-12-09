@@ -973,9 +973,11 @@ watch(
   top: 50%;
   margin-top: -1px;
   transform: translateY(-50%);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   background: rgba(0, 0, 0, 0.75);
-  padding: 2px;
+  padding: 2px 4px;
   color: #ddd;
 }
 

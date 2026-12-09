@@ -259,7 +259,7 @@ onUnmounted(() => {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex: 1 1 0;
   width: 0;
   min-width: 0;
@@ -268,46 +268,20 @@ onUnmounted(() => {
   min-height: 46px;
   padding: 6px 10px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
-  border-radius: 11px;
-  background:
-    radial-gradient(
-      circle at 0% 0%,
-      color-mix(in srgb, var(--accent) 24%, transparent),
-      transparent 58%
-    ),
-    linear-gradient(135deg, color-mix(in srgb, var(--bg-elev) 90%, var(--accent)), var(--bg-elev));
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  background: var(--bg-elev);
   color: var(--text);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: none;
   cursor: pointer;
   text-align: left;
   transition:
-    transform 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
-
-  &::after {
-    position: absolute;
-    inset: 0;
-    content: '';
-    background: linear-gradient(
-      115deg,
-      transparent 25%,
-      color-mix(in srgb, var(--text) 12%, transparent) 50%,
-      transparent 75%
-    );
-    transform: translateX(-120%);
-    transition: transform 0.5s ease;
-  }
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 
   &:hover {
+    background: var(--vscode-btn-hover, var(--hover));
     border-color: var(--accent);
-    box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 24%, transparent);
-    transform: translateY(-2px);
-
-    &::after {
-      transform: translateX(120%);
-    }
   }
 
   &:active {
@@ -341,10 +315,10 @@ onUnmounted(() => {
   height: 28px;
   flex: 0 0 28px;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 5px;
   background: var(--accent);
-  color: var(--bg);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 35%, transparent);
+  color: #ffffff;
+  box-shadow: none;
 
   svg {
     width: 16px;

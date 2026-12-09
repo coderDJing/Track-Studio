@@ -329,6 +329,90 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 
 .overview__toolbar-main :deep(.grid-adjust-bpm-input) {
   width: 44px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.overview__toolbar-main :deep(.overview__loop-value) {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* 保留合并分段工具栏分组，并按 VS Code Modern 4px 圆角与边框规范统一 */
+.overview__toolbar-main,
+.overview__toolbar-actions {
+  gap: 8px;
+}
+
+.overview__toolbar-row :deep(.grid-adjust-toolbar__group--icons),
+.overview__toolbar-row :deep(.overview__loop-control),
+.overview__toolbar-row :deep(.overview__tempo-nudge-control),
+.overview__toolbar-row :deep(.overview__toolbar-group--actions) {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+.overview__toolbar-row :deep(.grid-adjust-toolbar__group--icons button),
+.overview__toolbar-row :deep(.overview__loop-control button),
+.overview__toolbar-row :deep(.overview__tempo-nudge-control button),
+.overview__toolbar-row :deep(.overview__toolbar-group--actions button) {
+  height: 20px;
+  border-radius: 3px;
+  border-color: transparent;
+}
+
+.overview__toolbar-row :deep(.grid-adjust-toolbar__group--icons button:not(.is-active)),
+.overview__toolbar-row :deep(.overview__loop-control button:not(.is-active)),
+.overview__toolbar-row :deep(.overview__tempo-nudge-control button:not(.is-active)),
+.overview__toolbar-row :deep(.overview__toolbar-group--actions button:not(.is-active)) {
+  background: transparent;
+}
+
+.overview__toolbar-row :deep(.grid-adjust-toolbar__group--icons button:hover:not(:disabled)),
+.overview__toolbar-row :deep(.overview__loop-control button:hover:not(:disabled)),
+.overview__toolbar-row :deep(.overview__tempo-nudge-control button:hover:not(:disabled)),
+.overview__toolbar-row
+  :deep(.overview__toolbar-group--actions button:not(.is-active):hover:not(:disabled)) {
+  background: var(--vscode-btn-hover, var(--hover));
+}
+
+.overview__toolbar-row :deep(.grid-adjust-memory-btn),
+.overview__toolbar-row :deep(.metronome-cycle-btn),
+.overview__toolbar-actions
+  > .overview__toolbar-group:not(.overview__toolbar-group--actions)
+  .overview__transport-btn:not(.is-active) {
+  height: 24px;
+  border-radius: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+.overview__toolbar-row :deep(.pitch-trigger),
+.overview__toolbar-row :deep(.deck-move-button__trigger),
+.overview__toolbar-row :deep(.grid-adjust-bpm-input) {
+  height: 24px;
+  border-radius: 4px;
+  background: var(--vscode-input-bg, var(--bg-elev));
+  border: 1px solid var(--vscode-input-border, var(--border));
+}
+
+.overview__toolbar-actions
+  > .overview__toolbar-group:not(.overview__toolbar-group--actions)
+  .overview__transport-btn.is-active {
+  height: 24px;
+  border-radius: 4px;
+}
+
+.overview__toolbar-row :deep(.overview__transport-btn.is-active) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  box-shadow: none;
 }
 
 .overview__toolbar-group {

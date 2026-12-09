@@ -229,7 +229,7 @@ watch(
   position: relative;
   display: flex;
   flex-direction: column;
-  background-color: var(--bg);
+  background-color: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
 }
 
@@ -240,7 +240,8 @@ watch(
   display: flex;
   justify-content: center;
   align-items: center;
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--text-weak);
   z-index: 0;
 }
 
@@ -297,7 +298,7 @@ watch(
 
 .close-button:hover {
   color: #ffffff;
-  background-color: #e81123;
+  background-color: #c42b1c;
 }
 
 .content-wrapper {

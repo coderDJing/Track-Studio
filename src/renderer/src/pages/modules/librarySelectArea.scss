@@ -2,7 +2,7 @@
   height: 100%;
   width: 45px;
   border-right: 1px solid var(--border);
-  background-color: var(--bg);
+  background-color: var(--bg-chrome);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -136,11 +136,12 @@
 
     .sidebar-icon.is-active {
       opacity: 1;
+      color: var(--text-bright, var(--text));
     }
 
     .sidebar-icon.is-playing {
       opacity: 1;
-      color: var(--accent);
+      color: var(--text-bright, var(--text));
     }
 
     &.iconBox--device.is-ejecting,

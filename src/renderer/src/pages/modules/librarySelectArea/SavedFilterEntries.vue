@@ -218,29 +218,34 @@ async function showMenu(event: MouseEvent, entryId: string) {
 .saved-filter-entries {
   flex: 0 0 auto;
   border-top: 1px solid var(--divider);
-  background: var(--bg-elev);
+  background: var(--bg-chrome);
 }
 .saved-filter-heading {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
+  gap: 2px;
+  padding: 2px 6px;
 }
 .saved-filter-toggle,
 .saved-filter-create {
-  color: var(--text);
+  color: var(--text-weak);
   background: transparent;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 .saved-filter-toggle,
 .saved-filter-create {
   display: flex;
   align-items: center;
-  height: 26px;
+  height: 24px;
 }
 .saved-filter-toggle {
   flex: 1;

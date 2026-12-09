@@ -30,24 +30,16 @@ html,
 body,
 #app {
   font-family:
-    system-ui,
+    'Segoe WPC',
+    'Segoe UI',
     -apple-system,
     BlinkMacSystemFont,
     'SF Pro Text',
-    'SF Pro Display',
-    'Segoe UI',
-    Roboto,
-    'Helvetica Neue',
-    Arial,
     'PingFang SC',
     'Hiragino Sans GB',
-    'Noto Sans CJK SC',
     'Microsoft YaHei',
-    'Source Han Sans SC',
-    'Apple Color Emoji',
-    'Segoe UI Emoji',
-    'Noto Color Emoji',
     sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 :root {
@@ -64,80 +56,106 @@ body,
   --z-tooltip: 80;
   --z-context-menu: 90;
   --z-blocking-overlay: 100;
+  /* 数值与技术列统一走 VS Code 同款等宽字体 */
+  --font-mono:
+    'Cascadia Code', 'Cascadia Mono', Consolas, 'SF Mono', Menlo, 'Courier New', ui-monospace,
+    monospace;
 }
 
-/* 主题变量：深色 */
+/* 主题变量：深色（VS Code Dark Modern） */
 .theme-dark {
-  --song-search-match-bg: #665022;
-  --song-search-match-text: #fff0bb;
-  --bg: #181818;
-  --bg-elev: #1f1f1f;
-  --waveform-bg: #151515;
-  --waveform-bg-elev: #1c1c1c;
-  --waveform-playhead-needle: rgba(248, 250, 252, 0.98);
-  --waveform-playhead-veil: rgba(248, 250, 252, 0.18);
+  --song-search-match-bg: #613214;
+  --song-search-match-text: #ffffff;
+  --bg-chrome: #181818;
+  --bg: #1f1f1f;
+  --bg-elev: #252526;
+  --vscode-input-bg: #313131;
+  --vscode-input-border: #3c3c3c;
+  --vscode-btn-bg: #2a2a2a;
+  --vscode-btn-hover: #353535;
+  --waveform-bg: #141414;
+  --waveform-bg-elev: #181818;
+  --waveform-playhead-needle: rgba(255, 255, 255, 0.96);
+  --waveform-playhead-veil: rgba(255, 255, 255, 0.14);
   --song-list-waveform-playhead: rgba(255, 255, 255, 0.96);
   --song-list-waveform-playhead-needle: var(--waveform-playhead-needle);
   --song-list-waveform-playhead-veil: var(--waveform-playhead-veil);
-  --song-list-file-missing: #c9887a;
+  --song-list-file-missing: #f14c4c;
   --text: #cccccc;
-  --text-weak: #a8abb2;
+  --text-bright: #ffffff;
+  --text-weak: #9d9d9d;
+  --text-muted: #6e6e6e;
   --text-secondary: var(--text-weak);
-  --success-text: #9fe870;
-  --danger-text: #ff8a8a;
-  --warning-text: #ffb74d;
-  --beat-grid-quality-dot: #ffb74d;
-  --beat-grid-quality-dot-halo: rgba(255, 183, 77, 0.16);
-  --sidebar-icon-opacity: 0.55;
-  --border: #3b3b3b;
+  --harmonic-match: #4ec9b0;
+  --success-text: #89d185;
+  --danger-text: #f14c4c;
+  --warning-text: #cca700;
+  --beat-grid-quality-dot: #cca700;
+  --beat-grid-quality-dot-halo: rgba(204, 167, 0, 0.16);
+  --sidebar-icon-opacity: 0.56;
+  --border: #2b2b2b;
+  --border-strong: #3c3c3c;
   --divider: var(--border);
-  --hover: #313131;
+  --hover: #2a2d2e;
   --accent: #0078d4;
-  --scrollbar: rgba(255, 255, 255, 0.2);
+  --accent-text: #4daafc;
+  --scrollbar: rgba(121, 121, 121, 0.4);
+  --scrollbar-hover: rgba(100, 100, 100, 0.7);
   --songlist-icon-filter: invert(0%);
-  --user-guide-mask: rgba(0, 0, 0, 0.55);
-  --user-guide-panel: rgba(31, 31, 31, 0.88);
-  --drag-ghost-bg: rgba(34, 37, 42, 0.96);
-  --drag-ghost-bg-stack: rgba(26, 28, 32, 0.94);
-  --drag-ghost-border: color-mix(in srgb, var(--accent) 48%, #4b5058);
-  --drag-ghost-stack-border: rgba(255, 255, 255, 0.12);
-  --drag-ghost-shadow: 0 14px 32px rgba(0, 0, 0, 0.56), 0 3px 10px rgba(0, 0, 0, 0.36);
-  --drag-ghost-thumb-bg: color-mix(in srgb, var(--accent) 18%, #26292e);
-  --drag-ghost-meta-bg: rgba(255, 255, 255, 0.07);
+  --user-guide-mask: rgba(0, 0, 0, 0.52);
+  --user-guide-panel: #252526;
+  --drag-ghost-bg: #252526;
+  --drag-ghost-bg-stack: #1f1f1f;
+  --drag-ghost-border: #0078d4;
+  --drag-ghost-stack-border: #3c3c3c;
+  --drag-ghost-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  --drag-ghost-thumb-bg: #313131;
+  --drag-ghost-meta-bg: rgba(255, 255, 255, 0.06);
   --drag-ghost-badge-text: #ffffff;
-  --drag-target-fill: color-mix(in srgb, var(--accent) 20%, var(--bg-elev));
-  --drag-line-glow: color-mix(in srgb, var(--accent) 46%, transparent);
-  --drag-source-bg: color-mix(in srgb, var(--accent) 8%, transparent);
+  --drag-target-fill: color-mix(in srgb, var(--accent) 24%, #1f1f1f);
+  --drag-line-glow: color-mix(in srgb, var(--accent) 42%, transparent);
+  --drag-source-bg: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
-/* 主题变量：浅色（2a 方案）*/
+/* 主题变量：浅色（VS Code Light Modern），波形区保持统一中性灰底 */
 .theme-light {
-  --song-search-match-bg: #ffe29a;
-  --song-search-match-text: #523600;
-  --bg: #f7f7f7;
-  --bg-elev: #ffffff;
-  --waveform-bg: #d9dee6;
-  --waveform-bg-elev: #cfd6df;
-  --waveform-playhead-needle: rgba(15, 23, 42, 0.92);
-  --waveform-playhead-veil: rgba(15, 23, 42, 0.12);
-  --song-list-waveform-playhead: rgba(15, 23, 42, 0.96);
+  --song-search-match-bg: #ffdf80;
+  --song-search-match-text: #1f1f1f;
+  --bg-chrome: #f8f8f8;
+  --bg: #ffffff;
+  --bg-elev: #f3f3f3;
+  --vscode-input-bg: #ffffff;
+  --vscode-input-border: #cecece;
+  --vscode-btn-bg: #f3f3f3;
+  --vscode-btn-hover: #e8e8e8;
+  --waveform-bg: #e5e6e8;
+  --waveform-bg-elev: #dcdddf;
+  --waveform-playhead-needle: rgba(31, 31, 31, 0.92);
+  --waveform-playhead-veil: rgba(31, 31, 31, 0.12);
+  --song-list-waveform-playhead: rgba(31, 31, 31, 0.96);
   --song-list-waveform-playhead-needle: var(--waveform-playhead-needle);
   --song-list-waveform-playhead-veil: var(--waveform-playhead-veil);
-  --song-list-file-missing: #a34736;
-  --text: #1f1f1f;
-  --text-weak: #3c3c3c;
+  --song-list-file-missing: #c72e0f;
+  --text: #3b3b3b;
+  --text-bright: #1f1f1f;
+  --text-weak: #616161;
+  --text-muted: #8c8c8c;
   --text-secondary: var(--text-weak);
-  --success-text: #276b16;
-  --danger-text: #b42318;
-  --warning-text: #8a4b00;
-  --beat-grid-quality-dot: #8a4b00;
-  --beat-grid-quality-dot-halo: rgba(138, 75, 0, 0.14);
-  --sidebar-icon-opacity: 0.68;
-  --border: #d9d9d9;
+  --harmonic-match: #16825d;
+  --success-text: #388a34;
+  --danger-text: #e51400;
+  --warning-text: #bf8803;
+  --beat-grid-quality-dot: #bf8803;
+  --beat-grid-quality-dot-halo: rgba(191, 136, 3, 0.14);
+  --sidebar-icon-opacity: 0.62;
+  --border: #e5e5e5;
+  --border-strong: #cecece;
   --divider: var(--border);
-  --hover: #e0e0e0;
-  --accent: #0078d4;
-  --scrollbar: rgba(0, 0, 0, 0.2);
+  --hover: #f2f2f2;
+  --accent: #005fb8;
+  --accent-text: #005fb8;
+  --scrollbar: rgba(100, 100, 100, 0.35);
+  --scrollbar-hover: rgba(100, 100, 100, 0.65);
   /* 将白色图标通过 invert(88%) 映射为约 #1f1f1f */
   --songlist-icon-filter: invert(88%);
   --user-guide-mask: rgba(15, 23, 42, 0.4);
@@ -190,15 +208,15 @@ body,
     // Viewport safety must also constrain component-specific and inline dimensions.
     max-height: var(--dialog-available-height) !important;
     max-width: calc(100vw - 16px) !important;
-    border: 1px solid var(--border);
-    background-color: var(--bg-elev);
-    border-radius: 5px;
-    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.2);
-    transform: translateY(16px) scale(0.95);
+    border: 1px solid var(--border-strong, var(--border));
+    background-color: var(--bg);
+    border-radius: 6px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    transform: translateY(12px) scale(0.97);
     opacity: 0.3;
     transition:
-      transform 0.24s cubic-bezier(0.33, 1, 0.68, 1),
-      opacity 0.24s ease;
+      transform 0.2s cubic-bezier(0.33, 1, 0.68, 1),
+      opacity 0.2s ease;
   }
 
   &.dialog-visible {
@@ -234,15 +252,16 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
 .dialog-header {
   flex-shrink: 0;
   overflow-wrap: anywhere;
-  min-height: 32px;
+  min-height: 34px;
   padding: 0 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
+  color: var(--text-bright, var(--text));
   text-align: center;
-  background-color: var(--bg);
+  background-color: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
 }
 
@@ -251,10 +270,10 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
   flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
-  padding: 12px 18px 18px;
+  gap: 10px;
+  padding: 12px 18px 16px;
   border-top: 1px solid var(--border);
-  background-color: var(--bg);
+  background-color: var(--bg-chrome);
 }
 
 .dialog-footer .button:has(> kbd),
@@ -282,41 +301,49 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
    <button> 自带 UA 的 1px 边框、3D 外观与不继承的 color（深色主题下是黑字），
    这里必须显式抹平，否则同一个类在两种元素上会长得完全不一样。 */
 .button {
-  height: 25px;
-  line-height: 25px;
-  padding: 0 10px;
+  height: 26px;
+  line-height: 24px;
+  padding: 0 12px;
   appearance: none;
-  border: none;
-  border-radius: 5px;
-  background-color: var(--hover);
-  color: inherit;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 4px;
+  background-color: var(--vscode-btn-bg, var(--bg-elev));
+  color: var(--text);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13px;
+  box-sizing: border-box;
   cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 
   &:hover {
-    color: #ffffff;
-    background-color: var(--accent);
+    color: var(--text-bright, var(--text));
+    border-color: var(--border-strong, var(--border));
+    background-color: var(--vscode-btn-hover, var(--hover));
   }
 }
 
 /* 紧凑档：与 .button 同族，仅收尺寸，供右下角浮层等窄容器复用，不要另起一套视觉。 */
 .button--compact {
   height: 22px;
-  line-height: 22px;
+  line-height: 20px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 4px;
   font-size: 12px;
 }
 
-/* 主操作：常态即停在 .button 的 hover 视觉上，保证同一套语言。 */
+/* 主操作：VS Code 标志性实心强调蓝主按钮。 */
 .button--primary {
   color: #ffffff;
+  border-color: var(--accent);
   background-color: var(--accent);
 
   &:hover {
     color: #ffffff;
-    background-color: color-mix(in srgb, var(--accent) 86%, #ffffff);
+    border-color: color-mix(in srgb, var(--accent) 88%, #ffffff);
+    background-color: color-mix(in srgb, var(--accent) 88%, #ffffff);
   }
 }
 
@@ -359,10 +386,10 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
   --os-handle-bg: var(--scrollbar) !important;
   /* 目标背景色 */
   // 滚动条滑块悬停时的背景色
-  --os-handle-bg-hover: var(--scrollbar) !important;
+  --os-handle-bg-hover: var(--scrollbar-hover, var(--scrollbar)) !important;
   /* 目标悬停背景色 */
   // 滚动条滑块激活时的背景色
-  --os-handle-bg-active: var(--scrollbar) !important;
+  --os-handle-bg-active: var(--scrollbar-hover, var(--scrollbar)) !important;
   /* 可以设置一个激活颜色 */
   // 滚动条滑块的边框
   --os-handle-border: none !important;

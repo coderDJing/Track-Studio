@@ -174,11 +174,12 @@ const setGain = (event: Event) => {
 }
 .envelope-toolbar__value input {
   width: 60px;
-  padding: 3px 5px;
-  background: var(--bg);
+  padding: 3px 6px;
+  background: var(--vscode-input-bg, var(--bg-elev));
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  font-family: var(--font-mono);
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 4px;
 }
 .envelope-toolbar__hint {
   color: var(--text-secondary);

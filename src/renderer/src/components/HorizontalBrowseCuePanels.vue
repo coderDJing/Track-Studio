@@ -622,23 +622,25 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   display: flex;
   align-items: center;
   justify-content: stretch;
-  gap: 4px;
+  gap: 0;
   width: 100%;
+  border-top: 1px solid var(--border);
   pointer-events: auto;
 }
 
 .cue-panel__mode-btn {
   flex: 1 1 0;
-  height: 16px;
+  height: 22px;
   min-width: 0;
   padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--text-weak);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   line-height: 1;
   white-space: nowrap;
   box-sizing: border-box;
@@ -649,10 +651,9 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   outline: none;
   appearance: none;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease,
-    box-shadow 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .cue-panel__hotcue-row:focus,
@@ -666,16 +667,15 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   outline: none;
 }
 
-.cue-panel__mode-btn:hover {
-  border-color: var(--shell-control-hover-border, var(--accent));
+.cue-panel__mode-btn:hover:not(.is-active) {
+  color: var(--text-bright, var(--text));
+  background: var(--hover);
 }
 
 .cue-panel__mode-btn.is-active {
-  color: var(--shell-active-control-text, #ffffff);
-  border-color: var(--shell-active-control-border, var(--accent));
-  background: var(--shell-active-control-bg, var(--accent));
-  box-shadow:
-    0 0 0 1px var(--shell-active-control-outline, transparent),
-    inset 0 1px 0 var(--shell-active-control-inset, transparent);
+  color: var(--text-bright, var(--text));
+  border-bottom-color: var(--accent);
+  background: transparent;
+  box-shadow: none;
 }
 </style>

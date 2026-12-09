@@ -177,8 +177,10 @@ body {
   flex-shrink: 0;
   text-align: center;
   padding: 8px 80px;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
+  color: var(--text-bright, var(--text));
+  background-color: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
 }
 

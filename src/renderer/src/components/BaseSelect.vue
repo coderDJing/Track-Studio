@@ -378,30 +378,28 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   box-sizing: border-box;
-  height: 30px;
+  height: 28px;
   min-width: 0;
   max-width: 100%;
   padding: 0 30px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background-color: var(--bg-elev);
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 4px;
+  background-color: var(--vscode-input-bg, var(--bg-elev));
   color: var(--text);
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
+  transition: border-color 0.12s ease;
   user-select: none;
   width: 200px;
 
   &:hover {
-    border-color: var(--accent);
+    border-color: var(--border-strong, var(--border));
   }
 
   &:focus-visible {
     outline: none;
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+    box-shadow: none;
   }
 }
 
@@ -409,12 +407,12 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
   color: var(--text-weak);
   border-color: var(--border);
-  background-color: var(--bg);
+  background-color: var(--bg-chrome, var(--bg));
 }
 
 .base-select--open {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+  box-shadow: none;
 }
 
 .base-select__value {
@@ -457,36 +455,38 @@ onBeforeUnmount(() => {
 .base-select__dropdown {
   box-sizing: border-box;
   border-radius: 6px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong, var(--border));
   background-color: var(--bg-elev);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
   overflow: hidden;
 }
 
 .base-select__dropdown-list {
   list-style: none;
-  padding: 5px 0;
+  padding: 4px;
   margin: 0;
 }
 
 .base-select__option {
   overflow-wrap: anywhere;
-  padding: 6px 12px;
+  padding: 5px 10px;
+  border-radius: 4px;
   font-size: 13px;
   line-height: 1.4;
   color: var(--text);
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    color 0.15s ease;
+    background-color 0.12s ease,
+    color 0.12s ease;
 
   &.is-selected {
-    color: var(--accent);
+    color: var(--accent-text, var(--accent));
     font-weight: 600;
   }
 
   &.is-highlighted {
-    background-color: var(--hover);
+    background-color: var(--accent);
+    color: #ffffff;
   }
 
   &.is-disabled {
@@ -495,7 +495,8 @@ onBeforeUnmount(() => {
   }
 
   &:not(.is-disabled):hover {
-    background-color: var(--hover);
+    background-color: var(--accent);
+    color: #ffffff;
   }
 }
 

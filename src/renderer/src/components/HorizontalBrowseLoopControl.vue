@@ -121,10 +121,10 @@ const emit = defineEmits<{
 }
 
 .overview__loop-value.is-active {
-  color: var(--shell-cue-accent, #d98921);
-  border-color: color-mix(in srgb, var(--shell-cue-accent, #d98921) 72%, var(--border));
-  background: color-mix(in srgb, var(--shell-cue-accent, #d98921) 12%, var(--bg-elev));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--shell-cue-accent, #d98921) 22%, transparent);
+  color: var(--shell-cue-accent, #cca700);
+  border-color: color-mix(in srgb, var(--shell-cue-accent, #cca700) 65%, var(--border));
+  background: color-mix(in srgb, var(--shell-cue-accent, #cca700) 16%, var(--bg-elev));
+  box-shadow: none;
 }
 
 .overview__loop-arrow:disabled,

@@ -72,36 +72,37 @@ const emit = defineEmits<{
 
 .songs-area-float-jump {
   width: 28px;
-  height: 28px;
+  height: 26px;
   padding: 0;
   flex-shrink: 0;
-  border-radius: 50%;
-  border: 1px solid var(--border);
+  border-radius: 4px;
+  border: 1px solid var(--vscode-input-border, var(--border));
   background: var(--bg-elev);
   color: var(--text);
-  opacity: 0.65;
+  opacity: 0.94;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition:
-    opacity 0.15s ease,
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18);
+    opacity 0.12s ease,
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
 
   &:hover {
-    opacity: 0.95;
-    transform: translateY(-1px);
+    opacity: 1;
+    background: var(--vscode-btn-hover, var(--hover));
+    border-color: var(--accent);
   }
 
   &:active {
-    transform: translateY(0);
+    opacity: 0.95;
   }
 
   &:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
-    outline-offset: 2px;
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
   }
 }
 
@@ -109,7 +110,7 @@ const emit = defineEmits<{
   width: auto;
   gap: 5px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: 4px;
   font: inherit;
   font-size: 12px;
   white-space: nowrap;

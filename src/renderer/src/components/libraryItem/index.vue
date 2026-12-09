@@ -781,10 +781,12 @@ onUnmounted(() => {
 }
 
 .selectedLibrary {
-  background-color: color-mix(in srgb, var(--accent) 24%, var(--bg-elev));
+  background-color: color-mix(in srgb, var(--accent) 26%, var(--bg-chrome));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--text-bright, var(--text));
 
   &:hover {
-    background-color: color-mix(in srgb, var(--accent) 30%, var(--bg-elev)) !important;
+    background-color: color-mix(in srgb, var(--accent) 30%, var(--bg-chrome)) !important;
   }
 }
 

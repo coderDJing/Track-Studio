@@ -90,39 +90,47 @@ input[type='checkbox'] {
   position: relative;
   width: 18px;
   height: 18px;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
+  background: var(--vscode-input-bg, var(--bg-elev));
+  border: 1px solid var(--vscode-input-border, var(--border));
   border-radius: 3px;
+  box-sizing: border-box;
 }
 
 .checkBox .box {
   position: absolute;
-  width: 18px;
-  height: 18px;
-  top: 0;
-  left: 0;
-  background: var(--bg-elev);
+  inset: -1px;
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 3px;
+  box-sizing: border-box;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 }
 
 .checkBox .box:after {
   opacity: 0;
   content: '';
   position: absolute;
-  width: 11px;
-  height: 7px;
+  width: 10px;
+  height: 6px;
   background: transparent;
-  top: 2px;
+  top: 3px;
   left: 3px;
-  border: 1px solid var(--accent);
+  border: 1.5px solid #ffffff;
   border-top: none;
   border-right: none;
-
   transform: rotate(-45deg);
 }
 
 .checkBox .box:hover::after {
   opacity: 0;
+}
+
+.checkBox input[type='checkbox']:checked + .box,
+.checkBox input[type='checkbox']:indeterminate + .box {
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .checkBox input[type='checkbox']:checked + .box:after {
@@ -132,10 +140,10 @@ input[type='checkbox'] {
 .checkBox input[type='checkbox']:indeterminate + .box:after {
   left: 4px;
   top: 8px;
-  width: 10px;
+  width: 9px;
   height: 0;
   border: 0;
-  border-top: 1px solid var(--accent);
+  border-top: 1.5px solid #ffffff;
   opacity: 1;
   transform: none;
 }

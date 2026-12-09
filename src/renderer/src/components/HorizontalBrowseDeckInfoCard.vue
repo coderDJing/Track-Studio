@@ -334,7 +334,7 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .deck-info-card {
-  --deck-info-key-match: color-mix(in srgb, #6eb28a 72%, var(--text) 28%);
+  --deck-info-key-match: var(--harmonic-match, #4ec9b0);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -455,7 +455,7 @@ onUnmounted(() => {
 }
 
 .deck-info-card__title-line {
-  color: var(--text);
+  color: var(--text-bright, var(--text));
   font-size: 14px;
   line-height: 1.15;
   font-weight: 600;
@@ -480,12 +480,19 @@ onUnmounted(() => {
 .deck-info-card__meta-line {
   flex: 0 0 auto;
   color: var(--text-weak);
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
   transition:
     color 0.14s ease,
     font-weight 0.14s ease;
+}
+
+.deck-info-card__elapsed,
+.deck-info-card__bpm {
+  color: var(--text-bright, var(--text));
+  font-weight: 600;
 }
 
 .deck-info-card__meta-line--key.is-harmonic-match {
@@ -548,17 +555,17 @@ onUnmounted(() => {
 }
 
 .deck-info-action {
-  min-width: 66px;
+  min-width: 68px;
   height: 100%;
   padding: 0 9px;
   border: 1px solid var(--border);
-  border-radius: 3px;
-  background: transparent;
-  color: var(--text-weak);
-  font-size: 9px;
-  font-weight: 700;
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 9.5px;
+  font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.05em;
   white-space: nowrap;
   box-sizing: border-box;
   text-align: center;
@@ -567,38 +574,37 @@ onUnmounted(() => {
   justify-content: center;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease,
-    box-shadow 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .deck-info-action:hover {
-  border-color: var(--shell-control-hover-border, var(--accent));
+  background: var(--vscode-btn-hover, var(--hover));
+  border-color: var(--border-strong);
 }
 
 .deck-info-action.is-active {
-  color: var(--shell-active-control-text, #ffffff);
-  border-color: var(--shell-active-control-border, var(--accent));
-  background: var(--shell-active-control-bg, var(--accent));
-  box-shadow:
-    0 0 0 1px var(--shell-active-control-outline, transparent),
-    inset 0 1px 0 var(--shell-active-control-inset, transparent);
+  color: #ffffff;
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: none;
 }
 
 .deck-info-action--master {
-  color: var(--text-weak);
+  color: var(--text);
 }
 
 .deck-info-action--master:hover {
-  border-color: color-mix(in srgb, var(--shell-cue-accent, #d98921) 38%, transparent);
-  color: var(--text-weak);
+  border-color: var(--border-strong);
+  background: var(--vscode-btn-hover, var(--hover));
+  color: var(--text);
 }
 
 .deck-info-action--master.is-active {
-  color: var(--shell-cue-accent, #d98921);
-  border-color: color-mix(in srgb, var(--shell-cue-accent, #d98921) 88%, white);
-  background: transparent;
+  color: var(--shell-cue-accent, #cca700);
+  border-color: color-mix(in srgb, var(--shell-cue-accent, #cca700) 60%, transparent);
+  background: color-mix(in srgb, var(--shell-cue-accent, #cca700) 18%, var(--bg));
   box-shadow: none;
 }
 

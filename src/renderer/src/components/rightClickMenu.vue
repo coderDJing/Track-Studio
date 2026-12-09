@@ -516,9 +516,9 @@ onUnmounted(() => {
   padding: 4px;
   color: var(--text);
   background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  box-shadow: 0 5px 16px color-mix(in srgb, var(--text) 14%, transparent);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
   font-size: 13px;
   z-index: var(--z-context-menu);
 }
@@ -561,10 +561,18 @@ onUnmounted(() => {
 .menuButton:hover,
 .submenuButton:hover,
 .back:hover {
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  background: var(--accent);
+  color: #ffffff;
 }
-.menuButtonOver .menuIcon {
-  color: var(--text);
+.menuButtonOver > span:last-of-type,
+.menuButton:hover > span:last-of-type,
+.submenuButton:hover > span:last-of-type {
+  color: rgba(255, 255, 255, 0.85);
+}
+.menuButtonOver .menuIcon,
+.menuButton:hover .menuIcon,
+.submenuButton:hover .menuIcon {
+  color: #ffffff;
 }
 [data-permanent],
 [data-permanent] .menuIcon {

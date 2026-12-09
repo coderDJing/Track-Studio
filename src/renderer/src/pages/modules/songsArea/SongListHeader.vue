@@ -608,7 +608,9 @@ const handleIndexActionClick = () => {
 }
 
 .lightBackground {
-  background-color: var(--bg-elev);
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
 }
 
 .unselectable {

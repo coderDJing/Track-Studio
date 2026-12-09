@@ -324,10 +324,13 @@ body {
 
 .relocate-titlebar {
   flex-shrink: 0;
-  height: 30px;
-  line-height: 30px;
+  height: 34px;
+  line-height: 34px;
   text-align: center;
-  font-size: 15px;
+  font-size: 13px;
+  color: var(--text-bright, var(--text));
+  background-color: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
 }
 
 .relocate-titlebar .title {
