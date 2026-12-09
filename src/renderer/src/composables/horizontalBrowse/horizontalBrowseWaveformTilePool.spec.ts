@@ -11,7 +11,8 @@ import {
 // 3. 回收优先取距可见区最远的块。
 // 见 drafts/大波形分块瓦片渲染设计.md。
 
-const GENERATION = { timeScale: 1, renderRevision: 4 }
+const DENSITY = { tileScaledWidth: 1690, tileDurationSec: 6.8 }
+const GENERATION = { timeScale: 1, renderRevision: 4, ...DENSITY }
 const RANGE_DURATION_SEC = 47.5
 
 const grid = resolveHorizontalBrowseWaveformTileGrid({
@@ -75,7 +76,7 @@ describe('createHorizontalBrowseWaveformTilePool 复用与失效', () => {
     renderAll(pool, globalIndexes)
     const assignments = pool.assign({
       globalIndexes,
-      generation: { timeScale: 1.06, renderRevision: 4 }
+      generation: { timeScale: 1.06, renderRevision: 4, ...DENSITY }
     })
     expect(assignments.every((assignment) => !assignment.reused)).toBe(true)
   })
@@ -86,7 +87,7 @@ describe('createHorizontalBrowseWaveformTilePool 复用与失效', () => {
     renderAll(pool, globalIndexes)
     const assignments = pool.assign({
       globalIndexes,
-      generation: { timeScale: 1, renderRevision: 5 }
+      generation: { timeScale: 1, renderRevision: 5, ...DENSITY }
     })
     expect(assignments.every((assignment) => !assignment.reused)).toBe(true)
   })
@@ -169,7 +170,7 @@ describe('createHorizontalBrowseWaveformTilePool 复用与失效', () => {
     const globalIndexes = resolveGlobalIndexes(30)
     const pool = createHorizontalBrowseWaveformTilePool(globalIndexes.length)
     // 前两块画成旧代内容，其余画成本代内容。
-    const staleGeneration = { timeScale: 0.94, renderRevision: 3 }
+    const staleGeneration = { timeScale: 0.94, renderRevision: 3, ...DENSITY }
     const assignments = pool.assign({ globalIndexes, generation: GENERATION })
     assignments.forEach((assignment, order) => {
       pool.markRendered(
@@ -195,7 +196,7 @@ describe('createHorizontalBrowseWaveformTilePool 复用与失效', () => {
     pool.invalidateStaleGenerations(GENERATION)
     expect(pool.slots().every((slot) => slot.ready)).toBe(true)
 
-    pool.invalidateStaleGenerations({ timeScale: 1.06, renderRevision: 4 })
+    pool.invalidateStaleGenerations({ timeScale: 1.06, renderRevision: 4, ...DENSITY })
     expect(pool.slots().every((slot) => !slot.ready)).toBe(true)
     expect(pool.slots().every((slot) => slot.generation === null)).toBe(true)
   })

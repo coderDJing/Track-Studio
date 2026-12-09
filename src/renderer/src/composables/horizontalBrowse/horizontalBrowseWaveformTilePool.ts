@@ -10,11 +10,24 @@
 //
 // 见 drafts/大波形分块瓦片渲染设计.md。
 
-/** 内容代际。timeScale（时间密度）或 renderRevision 变化 → 全部块内容失效。 */
-export type HorizontalBrowseWaveformTileGeneration = {
+/** 调用方提供的内容代际：变速（timeScale）或渲染版本（renderRevision）。 */
+export type HorizontalBrowseWaveformTileBaseGeneration = {
   timeScale: number
   renderRevision: number
 }
+
+/**
+ * 块池实际使用的内容代际。除调用方代际外，还必须带上网格密度：
+ * globalIndex 只在「同一块物理宽 + 同一块时长」下才唯一对应同一段时间，
+ * 缩放会改变块时长，若不纳入代际，旧缩放级别下同 globalIndex 的块会被误复用，
+ * 画出完全不属于当前位置的波形。
+ */
+export type HorizontalBrowseWaveformTileGeneration = HorizontalBrowseWaveformTileBaseGeneration & {
+  tileScaledWidth: number
+  tileDurationSec: number
+}
+
+const TILE_DURATION_RELATIVE_TOLERANCE = 1e-9
 
 export type HorizontalBrowseWaveformTileSlot = {
   slotIndex: number
@@ -36,7 +49,10 @@ const isSameGeneration = (
 ) =>
   !!left &&
   Math.abs(Number(left.timeScale) - Number(right.timeScale)) <= Number.EPSILON &&
-  Math.floor(Number(left.renderRevision)) === Math.floor(Number(right.renderRevision))
+  Math.floor(Number(left.renderRevision)) === Math.floor(Number(right.renderRevision)) &&
+  Math.floor(Number(left.tileScaledWidth)) === Math.floor(Number(right.tileScaledWidth)) &&
+  Math.abs(Number(left.tileDurationSec) - Number(right.tileDurationSec)) <=
+    Math.abs(Number(right.tileDurationSec)) * TILE_DURATION_RELATIVE_TOLERANCE
 
 export const createHorizontalBrowseWaveformTilePool = (slotCount: number) => {
   const safeSlotCount = Math.max(1, Math.floor(Number(slotCount)) || 1)
@@ -62,7 +78,7 @@ export const createHorizontalBrowseWaveformTilePool = (slotCount: number) => {
     for (const slot of slots) releaseSlot(slot)
   }
 
-  /** timeScale / renderRevision 变化时调用：本代之外的内容一律不可复用。 */
+  /** timeScale / renderRevision / 网格密度变化时调用：本代之外的内容一律不可复用。 */
   const invalidateStaleGenerations = (generation: HorizontalBrowseWaveformTileGeneration) => {
     for (const slot of slots) {
       if (isSameGeneration(slot.generation, generation)) continue

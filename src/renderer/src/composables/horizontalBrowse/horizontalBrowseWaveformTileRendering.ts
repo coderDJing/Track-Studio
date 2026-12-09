@@ -5,7 +5,10 @@ import {
   resolveHorizontalBrowseWaveformTileRenderOrder,
   resolveHorizontalBrowseWaveformTileRenderPlan
 } from './horizontalBrowseWaveformTilePlan'
-import { createHorizontalBrowseWaveformTilePool } from './horizontalBrowseWaveformTilePool'
+import {
+  createHorizontalBrowseWaveformTilePool,
+  type HorizontalBrowseWaveformTileGeneration
+} from './horizontalBrowseWaveformTilePool'
 
 type TileRenderingOptions = {
   buffers: ReturnType<typeof createHorizontalBrowseLiveCanvasBuffers>
@@ -28,7 +31,7 @@ export const createHorizontalBrowseWaveformTileRendering = (options: TileRenderi
   let pendingTileRender: {
     renderToken: number
     renderTargetIndex: number
-    generation: { timeScale: number; renderRevision: number }
+    generation: HorizontalBrowseWaveformTileGeneration
     plan: ReturnType<typeof resolveHorizontalBrowseWaveformTileRenderPlan>
   } | null = null
 
@@ -93,7 +96,6 @@ export const createHorizontalBrowseWaveformTileRendering = (options: TileRenderi
       timeScale: options.getTimeScale(),
       renderRevision: params.renderRevision
     }
-    pool.invalidateStaleGenerations(generation)
     const plan = resolveHorizontalBrowseWaveformTileRenderPlan({
       renderWidthCssPx: params.renderWidthCssPx,
       heightCssPx: params.heightCssPx,
@@ -111,7 +113,7 @@ export const createHorizontalBrowseWaveformTileRendering = (options: TileRenderi
     pendingTileRender = {
       renderToken: params.renderToken,
       renderTargetIndex: bufferIndex,
-      generation,
+      generation: plan.generation,
       plan
     }
     const renderOrder = resolveHorizontalBrowseWaveformTileRenderOrder(plan)

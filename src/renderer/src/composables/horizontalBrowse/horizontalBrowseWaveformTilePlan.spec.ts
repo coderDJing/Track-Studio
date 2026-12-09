@@ -54,11 +54,10 @@ const resolvePlan = (
 
 const commitPlan = (
   pool: ReturnType<typeof createHorizontalBrowseWaveformTilePool>,
-  plan: ReturnType<typeof resolvePlan>,
-  generation = GENERATION
+  plan: ReturnType<typeof resolvePlan>
 ) => {
   for (const tile of plan.tiles) {
-    pool.markRendered(tile.slotIndex, generation, tile.globalIndex)
+    pool.markRendered(tile.slotIndex, plan.generation, tile.globalIndex)
   }
 }
 
@@ -165,6 +164,34 @@ describe('resolveHorizontalBrowseWaveformTileRenderPlan 复用', () => {
     const nextGeneration = { timeScale: 1.06, renderRevision: 4 }
     const plan = resolvePlan(pool, 30, { generation: nextGeneration })
     expect(plan.tiles.every((tile) => tile.needsRender)).toBe(true)
+  })
+
+  it('缩放后同 globalIndex 的旧块不得复用（否则会画出其他位置的波形）', () => {
+    const pool = createPool()
+    const zoomedRangeDurationSec = RANGE_DURATION_SEC / 1.25
+    const resolveZoomPlan = (rangeStartSec: number, rangeDurationSec: number) =>
+      resolveHorizontalBrowseWaveformTileRenderPlan({
+        renderWidthCssPx: RENDER_WIDTH_CSS_PX,
+        heightCssPx: HEIGHT_CSS_PX,
+        pixelRatio: PIXEL_RATIO,
+        rangeStartSec,
+        rangeDurationSec,
+        viewportStartCssPx: VIEWPORT_START_CSS_PX,
+        viewportWidthCssPx: VIEWPORT_WIDTH_CSS_PX,
+        generation: GENERATION,
+        pool
+      })
+    const basePlan = resolveZoomPlan(30, RANGE_DURATION_SEC)
+    commitPlan(pool, basePlan)
+    // 选一个让新旧缩放的 globalIndex 集合重叠的位置，确保确实存在「索引撞车」。
+    const zoomedPlan = resolveZoomPlan(30 / 1.25, zoomedRangeDurationSec)
+    const baseIndexes = new Set(basePlan.tiles.map((tile) => tile.globalIndex))
+    expect(zoomedPlan.tiles.some((tile) => baseIndexes.has(tile.globalIndex))).toBe(true)
+    expect(zoomedPlan.tiles.every((tile) => tile.needsRender)).toBe(true)
+    expect(zoomedPlan.generation.tileDurationSec).toBeCloseTo(
+      basePlan.generation.tileDurationSec / 1.25,
+      10
+    )
   })
 
   it('平移一块后只有一块需要重画', () => {

@@ -61,7 +61,7 @@ const commitPlan = (
 ) => {
   for (const tile of plan.tiles) {
     if (!tile.needsRender) continue
-    pool.markRendered(tile.slotIndex, GENERATION, tile.globalIndex)
+    pool.markRendered(tile.slotIndex, plan.generation, tile.globalIndex)
   }
 }
 

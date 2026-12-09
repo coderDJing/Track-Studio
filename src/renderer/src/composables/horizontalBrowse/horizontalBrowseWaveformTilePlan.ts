@@ -27,6 +27,7 @@ import {
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformTileLayout'
 import type {
   createHorizontalBrowseWaveformTilePool,
+  HorizontalBrowseWaveformTileBaseGeneration,
   HorizontalBrowseWaveformTileGeneration
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformTilePool'
 
@@ -52,6 +53,8 @@ export type HorizontalBrowseWaveformTilePlanTile = {
 
 export type HorizontalBrowseWaveformTilePlan = {
   grid: HorizontalBrowseWaveformTileGrid
+  /** 本轮块内容代际（含网格密度）；登记已画块时必须使用它。 */
+  generation: HorizontalBrowseWaveformTileGeneration
   /** 块位图物理像素高，所有块相同。 */
   scaledHeight: number
   containerOffsetCssPx: number
@@ -95,7 +98,7 @@ export const resolveHorizontalBrowseWaveformTileRenderPlan = ({
   rangeDurationSec: number
   viewportStartCssPx: number
   viewportWidthCssPx: number
-  generation: HorizontalBrowseWaveformTileGeneration
+  generation: HorizontalBrowseWaveformTileBaseGeneration
   pool: HorizontalBrowseWaveformTilePool
   forward?: boolean
   tileCount?: number
@@ -110,6 +113,15 @@ export const resolveHorizontalBrowseWaveformTileRenderPlan = ({
     rangeStartSec,
     rangeDurationSec
   })
+  // 缩放会改变块时长：同一 globalIndex 在不同缩放级别下对应完全不同的时间段，
+  // 必须把网格密度纳入代际，否则会把旧缩放级别的块当成本代块平移复用。
+  const contentGeneration: HorizontalBrowseWaveformTileGeneration = {
+    timeScale: generation.timeScale,
+    renderRevision: generation.renderRevision,
+    tileScaledWidth: grid.tileScaledWidth,
+    tileDurationSec: grid.tileScaledWidth / coverage.scaledPxPerSec
+  }
+  pool.invalidateStaleGenerations(contentGeneration)
   const priorities = resolveHorizontalBrowseWaveformTilePriorities({
     tiles: coverage.tiles,
     // 渲染范围坐标 → 容器坐标：容器原点在渲染范围起点左侧 containerOffsetCssPx 处。
@@ -125,7 +137,7 @@ export const resolveHorizontalBrowseWaveformTileRenderPlan = ({
 
   const assignments = pool.assign({
     globalIndexes: coverage.tiles.map((tile) => tile.globalIndex),
-    generation,
+    generation: contentGeneration,
     viewportGlobalIndex
   })
   const assignmentByGlobalIndex = new Map(
@@ -153,6 +165,7 @@ export const resolveHorizontalBrowseWaveformTileRenderPlan = ({
 
   return {
     grid,
+    generation: contentGeneration,
     scaledHeight: resolveScaledHeight(heightCssPx, grid.pixelRatio),
     containerOffsetCssPx: coverage.containerOffsetCssPx,
     tiles,
