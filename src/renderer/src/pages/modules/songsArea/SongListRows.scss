@@ -361,6 +361,25 @@
   position: relative;
 }
 
+.cell-waveform-host {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  background: var(--waveform-bg);
+  border-bottom: 1px solid var(--border);
+
+  > :deep(.row-analysis-ring) {
+    margin-inline-start: 7px;
+  }
+
+  > :deep(.cell-waveform) {
+    flex: 1;
+    min-width: 0;
+    border-bottom: 0;
+  }
+}
+
 .cover-wrapper {
   width: 100%;
   height: 100%;

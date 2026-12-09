@@ -14,7 +14,6 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useVirtualRows } from './SongListRows/useVirtualRows'
 import { useSongRowEvents } from './SongListRows/useSongRowEvents'
 import { useCoverThumbnails } from './SongListRows/useCoverThumbnails'
-import { useRowAnalysisViewport } from './SongListRows/useRowAnalysisViewport'
 import { useSongColumnReorderAnimation } from './SongListRows/useSongColumnReorderAnimation'
 import { useKeyAnalysisProgress } from './composables/useKeyAnalysisProgress'
 import { useCoverPreview } from './SongListRows/useCoverPreview'
@@ -32,7 +31,7 @@ import ContextMenuIcon from '@renderer/components/ContextMenuIcon.vue'
 import BeatGridQualityBadge from './SongListRows/BeatGridQualityBadge.vue'
 import { hasBeatGridQualityBadge as hasBeatGridQualityBadgeForCell } from '@renderer/utils/beatGridQualityDisplay'
 import PlaylistSearchText from './SongListRows/PlaylistSearchText.vue'
-import RowAnalysisBar from './SongListRows/RowAnalysisBar.vue'
+import RowAnalysisRing from './SongListRows/RowAnalysisRing.vue'
 import WaveformPreviewCell from './SongListRows/WaveformPreviewCell.vue'
 import { createTouchLongPressDrag } from '@renderer/utils/touchLongPressDrag'
 import { createInternalMouseDrag } from '@renderer/utils/internalMouseDrag'
@@ -412,12 +411,6 @@ watch(
   { immediate: true }
 )
 
-const { listViewportWidth } = useRowAnalysisViewport({
-  rowsRoot,
-  viewportElement,
-  scrollHostElement: scrollHostElementRef
-})
-
 const { getAnalysisProgress, getAnalysisDynamicGrid, isSongNeedsAnalysis, hasAnyAnalysisProgress } =
   useKeyAnalysisProgress({
     visibleSongsWithIndex,
@@ -430,9 +423,10 @@ const { getAnalysisProgress, getAnalysisDynamicGrid, isSongNeedsAnalysis, hasAny
       )
     }
   })
-const showAnalysisProgressBar = computed(
-  () => sourceLibraryNameRef.value !== 'RecordingLibrary' && hasAnyAnalysisProgress.value
-)
+const analysisColumnKey = computed(() => {
+  if (sourceLibraryNameRef.value === 'RecordingLibrary' || !hasAnyAnalysisProgress.value) return
+  return props.visibleColumns.find((col) => col.key !== 'cover')?.key
+})
 
 const {
   coverPreviewState,
@@ -870,17 +864,7 @@ const importBadgeColumn = computed(() =>
             <div class="song-row-columns">
               <template v-for="col in visibleColumns" :key="col.key">
                 <div
-                  v-if="col.key === 'index'"
-                  class="cell-title"
-                  :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
-                >
-                  <PlaylistSearchText
-                    :value="getIndexCellValue(item.song, item.idx)"
-                    :query="props.searchQuery"
-                  />
-                </div>
-                <div
-                  v-else-if="col.key === 'cover'"
+                  v-if="col.key === 'cover'"
                   class="cell-cover"
                   :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
                 >
@@ -902,11 +886,33 @@ const importBadgeColumn = computed(() =>
                   </div>
                 </div>
                 <div
-                  v-else-if="col.key === 'myTags'"
-                  class="cell-title"
-                  :style="{ width: `var(--songs-col-myTags, ${col.width}px)` }"
+                  v-else
+                  :ref="(el) => setCellRef(getCellKey(item.song, col.key), el)"
+                  :class="{
+                    'cell-waveform-host': col.key === 'waveformPreview',
+                    'cell-title': col.key !== 'waveformPreview',
+                    'cell-netease-status': col.key === 'neteaseDownloadStatus',
+                    'cell-title--curated-artist-hit': isCuratedArtistHit(item.song, col.key),
+                    'cell-title--harmonic-match': isHarmonicKeyMatch(item.song, col.key),
+                    'cell-title--qq-pending':
+                      col.key === 'title' && isQqPendingPath(item.song.filePath)
+                  }"
+                  :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
+                  :data-key="getCellKey(item.song, col.key)"
                 >
+                  <RowAnalysisRing
+                    v-if="col.key === analysisColumnKey && !item.song.fileMissing"
+                    :progress="getAnalysisProgress(item.song.filePath)"
+                    :dynamic-grid="getAnalysisDynamicGrid(item.song.filePath)"
+                    @mouseover.stop="hoveredCellKey = null"
+                  />
+                  <PlaylistSearchText
+                    v-if="col.key === 'index'"
+                    :value="getIndexCellValue(item.song, item.idx)"
+                    :query="props.searchQuery"
+                  />
                   <bubbleBoxTrigger
+                    v-else-if="col.key === 'myTags'"
                     tag="button"
                     type="button"
                     class="song-tag-cell"
@@ -928,28 +934,26 @@ const importBadgeColumn = computed(() =>
                       t('myTags.addToTrack')
                     }}</span>
                   </bubbleBoxTrigger>
-                </div>
-                <WaveformPreviewCell
-                  v-else-if="col.key === 'waveformPreview'"
-                  :song="item.song"
-                  :row-key="getRowKey(item.song)"
-                  :width-px="col.width"
-                  :can-preview-waveform="canPreviewWaveform"
-                  :is-waveform-preview-active="isWaveformPreviewActive"
-                  :handle-waveform-click="handleWaveformClick"
-                  :handle-waveform-stop-click="handleWaveformStopClick"
-                  :handle-hot-cue-click="handleWaveformHotCueClick"
-                  :set-waveform-canvas-ref="setWaveformCanvasRef"
-                  :get-waveform-placeholder-text="getWaveformPlaceholderText"
-                  :get-waveform-placeholder-title="getWaveformPlaceholderTitle"
-                  :get-waveform-preview-playhead-style="getWaveformPreviewPlayheadStyle"
-                />
-                <div
-                  v-else-if="col.key === 'neteaseDownloadStatus'"
-                  class="cell-title cell-netease-status"
-                  :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
-                >
-                  <slot name="cell-neteaseDownloadStatus" :song="item.song">
+                  <WaveformPreviewCell
+                    v-else-if="col.key === 'waveformPreview'"
+                    :song="item.song"
+                    :row-key="getRowKey(item.song)"
+                    :width-px="col.width"
+                    :can-preview-waveform="canPreviewWaveform"
+                    :is-waveform-preview-active="isWaveformPreviewActive"
+                    :handle-waveform-click="handleWaveformClick"
+                    :handle-waveform-stop-click="handleWaveformStopClick"
+                    :handle-hot-cue-click="handleWaveformHotCueClick"
+                    :set-waveform-canvas-ref="setWaveformCanvasRef"
+                    :get-waveform-placeholder-text="getWaveformPlaceholderText"
+                    :get-waveform-placeholder-title="getWaveformPlaceholderTitle"
+                    :get-waveform-preview-playhead-style="getWaveformPreviewPlayheadStyle"
+                  />
+                  <slot
+                    v-else-if="col.key === 'neteaseDownloadStatus'"
+                    name="cell-neteaseDownloadStatus"
+                    :song="item.song"
+                  >
                     <span
                       v-if="getNeteaseDownloadStatus(item.song) === 'downloaded'"
                       class="netease-downloaded-badge"
@@ -966,88 +970,70 @@ const importBadgeColumn = computed(() =>
                       >{{ t('netease.setPendingFailedBadge') }}</span
                     >
                   </slot>
-                </div>
-                <div
-                  v-else
-                  :ref="(el) => setCellRef(getCellKey(item.song, col.key), el)"
-                  class="cell-title"
-                  :class="{
-                    'cell-title--curated-artist-hit': isCuratedArtistHit(item.song, col.key),
-                    'cell-title--harmonic-match': isHarmonicKeyMatch(item.song, col.key),
-                    'cell-title--qq-pending':
-                      col.key === 'title' && isQqPendingPath(item.song.filePath)
-                  }"
-                  :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
-                  :data-key="getCellKey(item.song, col.key)"
-                >
-                  <bubbleBoxTrigger
-                    v-if="
-                      col.key === importBadgeColumn && isAnalysisLocked(analysisFilePath(item.song))
-                    "
-                    tag="span"
-                    class="analysis-lock-badge"
-                    :title="t('tracks.analysisLocked')"
-                    role="img"
-                    :aria-label="t('tracks.analysisLocked')"
-                  >
-                    <ContextMenuIcon action="tracks.lockAnalysis" />
-                  </bubbleBoxTrigger>
-                  <slot :name="`cell-${col.key}`" :song="item.song">
-                    <CuratedArtistCellContent
-                      v-if="hasCuratedArtistBadge(item.song, col.key)"
-                      :value="getCellValue(item.song, col.key)"
-                      :search-query="props.searchQuery"
-                      :badge-text="getCuratedArtistBadgeText(item.song, col.key)"
-                      :badge-title="getCuratedArtistBadgeTitle(item.song, col.key)"
-                      :only-when-overflow="onlyWhenOverflowComputed"
-                    />
-                    <PlaylistSearchText
-                      v-else
-                      :value="getCellValue(item.song, col.key)"
-                      :query="props.searchQuery"
-                    />
-                    <QqMusicDownloadStatus
-                      v-if="col.key === 'title' && isQqPendingPath(item.song.filePath)"
-                      class="qq-set-download-state"
-                      :status="
-                        item.song.qqMusicDownloadIssue ||
-                        (item.song.qqMusicDownloadActive ? 'pending' : 'queued')
-                      "
-                    />
-                    <span
+                  <template v-else>
+                    <bubbleBoxTrigger
                       v-if="
                         col.key === importBadgeColumn &&
-                        importMarks?.has(rendererFilePathKey(item.song.filePath))
+                        isAnalysisLocked(analysisFilePath(item.song))
                       "
-                      class="import-member-badge"
-                      >{{ t('playlist.batchMark') }}</span
+                      tag="span"
+                      class="analysis-lock-badge"
+                      :title="t('tracks.analysisLocked')"
+                      role="img"
+                      :aria-label="t('tracks.analysisLocked')"
                     >
-                    <BeatGridQualityBadge
-                      v-if="col.key === 'bpm'"
-                      :song="item.song"
-                      @confirmed="gridReviewNotice?.show($event)"
-                    />
-                    <bubbleBox
-                      v-if="
-                        hoveredCellKey === getCellKey(item.song, col.key) &&
-                        !hasCuratedArtistBadge(item.song, col.key) &&
-                        !hasBeatGridQualityBadge(item.song, col.key)
-                      "
-                      :dom="cellRefMap[getCellKey(item.song, col.key)] || undefined"
-                      :title="getCellTitle(item.song, col.key)"
-                      :only-when-overflow="onlyWhenOverflowComputed"
-                    />
-                  </slot>
+                      <ContextMenuIcon action="tracks.lockAnalysis" />
+                    </bubbleBoxTrigger>
+                    <slot :name="`cell-${col.key}`" :song="item.song">
+                      <CuratedArtistCellContent
+                        v-if="hasCuratedArtistBadge(item.song, col.key)"
+                        :value="getCellValue(item.song, col.key)"
+                        :search-query="props.searchQuery"
+                        :badge-text="getCuratedArtistBadgeText(item.song, col.key)"
+                        :badge-title="getCuratedArtistBadgeTitle(item.song, col.key)"
+                        :only-when-overflow="onlyWhenOverflowComputed"
+                      />
+                      <PlaylistSearchText
+                        v-else
+                        :value="getCellValue(item.song, col.key)"
+                        :query="props.searchQuery"
+                      />
+                      <QqMusicDownloadStatus
+                        v-if="col.key === 'title' && isQqPendingPath(item.song.filePath)"
+                        class="qq-set-download-state"
+                        :status="
+                          item.song.qqMusicDownloadIssue ||
+                          (item.song.qqMusicDownloadActive ? 'pending' : 'queued')
+                        "
+                      />
+                      <span
+                        v-if="
+                          col.key === importBadgeColumn &&
+                          importMarks?.has(rendererFilePathKey(item.song.filePath))
+                        "
+                        class="import-member-badge"
+                        >{{ t('playlist.batchMark') }}</span
+                      >
+                      <BeatGridQualityBadge
+                        v-if="col.key === 'bpm'"
+                        :song="item.song"
+                        @confirmed="gridReviewNotice?.show($event)"
+                      />
+                      <bubbleBox
+                        v-if="
+                          hoveredCellKey === getCellKey(item.song, col.key) &&
+                          !hasCuratedArtistBadge(item.song, col.key) &&
+                          !hasBeatGridQualityBadge(item.song, col.key)
+                        "
+                        :dom="cellRefMap[getCellKey(item.song, col.key)] || undefined"
+                        :title="getCellTitle(item.song, col.key)"
+                        :only-when-overflow="onlyWhenOverflowComputed"
+                      />
+                    </slot>
+                  </template>
                 </div>
               </template>
             </div>
-            <RowAnalysisBar
-              v-if="showAnalysisProgressBar && !item.song.fileMissing"
-              :progress="getAnalysisProgress(item.song.filePath)"
-              :dynamic-grid="getAnalysisDynamicGrid(item.song.filePath)"
-              :viewport-width="listViewportWidth"
-              :scroll-left="scrollLeft"
-            />
           </div>
         </div>
       </div>
