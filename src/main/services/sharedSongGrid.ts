@@ -232,6 +232,9 @@ export async function persistSharedSongGridDefinition(
       delete (normalizedInfo as unknown as Record<string, unknown>).barBeatOffset
       delete normalizedInfo.beatGridSource
       delete normalizedInfo.beatGridStatus
+      if (beatGridMapV2.source !== 'rekordbox') {
+        delete normalizedInfo.rekordboxGridEntries
+      }
       normalizedInfo.beatGridMap = beatGridMapV2
     } else if (shouldClearBeatGridMap) {
       delete normalizedInfo.bpm
@@ -239,6 +242,7 @@ export async function persistSharedSongGridDefinition(
       delete (normalizedInfo as unknown as Record<string, unknown>).barBeatOffset
       delete normalizedInfo.beatGridSource
       delete normalizedInfo.beatGridStatus
+      delete normalizedInfo.rekordboxGridEntries
       delete normalizedInfo.beatGridMap
     }
     if (normalizedTimeBasisOffsetMs !== undefined) {
@@ -275,6 +279,9 @@ export async function persistSharedSongGridDefinition(
     delete (normalizedInfo as unknown as Record<string, unknown>).barBeatOffset
     delete normalizedInfo.beatGridSource
     delete normalizedInfo.beatGridStatus
+    if (beatGridMapV2.source !== 'rekordbox') {
+      delete normalizedInfo.rekordboxGridEntries
+    }
     normalizedInfo.beatGridMap = beatGridMapV2
   } else if (shouldClearBeatGridMap) {
     delete normalizedInfo.bpm
@@ -282,6 +289,7 @@ export async function persistSharedSongGridDefinition(
     delete (normalizedInfo as unknown as Record<string, unknown>).barBeatOffset
     delete normalizedInfo.beatGridSource
     delete normalizedInfo.beatGridStatus
+    delete normalizedInfo.rekordboxGridEntries
     delete normalizedInfo.beatGridMap
   }
   if (normalizedTimeBasisOffsetMs !== undefined) {

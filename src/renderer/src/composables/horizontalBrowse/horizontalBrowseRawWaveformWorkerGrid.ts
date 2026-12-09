@@ -22,6 +22,14 @@ export const cloneSongBeatGridMapForHorizontalBrowseWorker = (
   }
 }
 
+export const resolveRekordboxBeatGridEntriesForHorizontalBrowseWorker = (
+  resolveOverride?: () => RekordboxBeatGridEntry[] | null | undefined,
+  fallbackEntries?: unknown
+): RekordboxBeatGridEntry[] | undefined =>
+  cloneRekordboxBeatGridEntriesForHorizontalBrowseWorker(
+    resolveOverride ? resolveOverride() : fallbackEntries
+  )
+
 export const cloneRekordboxBeatGridEntriesForHorizontalBrowseWorker = (
   value: unknown
 ): RekordboxBeatGridEntry[] | undefined => {

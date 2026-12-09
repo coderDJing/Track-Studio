@@ -181,4 +181,34 @@ describe('loadSharedSongGridDefinition', () => {
 
     expect(mocks.upsertSongCacheEntry).not.toHaveBeenCalled()
   })
+
+  it('removes stale rekordboxGridEntries when persisting a manual or analyzed v2 map', async () => {
+    const manualGrid = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 178,
+      firstBeatMs: 42569.944,
+      downbeatBeatOffset: 1,
+      source: 'manual'
+    })
+    if (!manualGrid) throw new Error('v2 grid fixture failed')
+    mocks.loadSongCacheEntry.mockResolvedValue({
+      size: 1024,
+      mtimeMs: 1000,
+      info: createInfo({
+        rekordboxGridEntries: [
+          { timeMs: 31, bpm: 178, beatNumber: 4 },
+          { timeMs: 368, bpm: 178, beatNumber: 1 }
+        ]
+      })
+    })
+
+    await persistSharedSongGridDefinition({
+      filePath: FILE_PATH,
+      beatGridSource: 'manual',
+      beatGridMap: manualGrid
+    })
+
+    const persistedInfo = mocks.upsertSongCacheEntry.mock.calls[0]?.[2]?.info
+    expect(persistedInfo).toMatchObject({ beatGridMap: manualGrid })
+    expect(persistedInfo).not.toHaveProperty('rekordboxGridEntries')
+  })
 })

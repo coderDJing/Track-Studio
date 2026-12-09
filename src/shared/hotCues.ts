@@ -253,11 +253,29 @@ export const resolveNearestHotCueGridSec = (params: {
   bpm?: number
   firstBeatMs?: number
   beatGridMap?: unknown
+  rekordboxGridEntries?: ReadonlyArray<{ timeMs: number }> | null
 }) => {
   const durationSec = Number(params.durationSec)
   const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : undefined
   const safeCurrent = normalizeSongHotCueSec(params.currentSec, safeDuration)
   if (safeCurrent === null) return null
+  if (Array.isArray(params.rekordboxGridEntries) && params.rekordboxGridEntries.length > 0) {
+    let nearestSec: number | null = null
+    let nearestDistance = Number.POSITIVE_INFINITY
+    for (const entry of params.rekordboxGridEntries) {
+      const timeMs = Number(entry?.timeMs)
+      if (!Number.isFinite(timeMs) || timeMs < 0) continue
+      const candidate = normalizeSongHotCueSec(timeMs / 1000, safeDuration)
+      if (candidate === null) continue
+      const distance = Math.abs(candidate - safeCurrent)
+      if (distance >= nearestDistance) continue
+      nearestSec = candidate
+      nearestDistance = distance
+    }
+    if (nearestSec !== null) {
+      return Math.abs(safeCurrent) <= Math.abs(safeCurrent - nearestSec) ? 0 : nearestSec
+    }
+  }
   const nearestDynamicLine = resolveNearestUnifiedSongBeatGridLine(
     params.beatGridMap,
     safeDuration,

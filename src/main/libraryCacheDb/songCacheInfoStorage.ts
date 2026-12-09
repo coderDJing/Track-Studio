@@ -22,6 +22,9 @@ export function normalizeSongCacheInfoForStorage(
     delete (next as Record<string, unknown>).barBeatOffset
     delete next.beatGridSource
     delete next.beatGridStatus
+    if (beatGridMap.source !== 'rekordbox') {
+      delete next.rekordboxGridEntries
+    }
     next.beatGridMap = beatGridMap
   }
   return next

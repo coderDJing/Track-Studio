@@ -155,6 +155,9 @@ export const discardStaleAnalysisFields = (info: ISongInfo): ISongInfo => {
     delete next.downbeatBeatOffset
     delete (next as Record<string, unknown>).barBeatOffset
     delete next.beatGridSource
+    if (grid.beatGridMap.source !== 'rekordbox') {
+      delete next.rekordboxGridEntries
+    }
   } else if (grid.kind === 'no-bpm') {
     delete next.bpm
     delete next.firstBeatMs
@@ -163,6 +166,7 @@ export const discardStaleAnalysisFields = (info: ISongInfo): ISongInfo => {
     delete next.timeBasisOffsetMs
     delete next.timeBasisOffsetAlgorithmVersion
     delete next.beatGridSource
+    delete next.rekordboxGridEntries
     delete next.beatGridMap
   } else {
     delete next.bpm
@@ -173,6 +177,7 @@ export const discardStaleAnalysisFields = (info: ISongInfo): ISongInfo => {
     delete next.timeBasisOffsetAlgorithmVersion
     delete next.beatGridSource
     delete next.beatGridStatus
+    delete next.rekordboxGridEntries
     delete next.beatGridMap
     delete next.beatGridAlgorithmVersion
   }

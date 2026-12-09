@@ -263,6 +263,9 @@ const {
   resolveDeckDurationSeconds,
   resolveDeckGridBpm,
   resolveDeckSong,
+  resolveDeckDisplayBeatGridMap: (deck) => resolveDetailRef(deck)?.resolveDisplayBeatGridMap?.(),
+  resolveDeckDisplayRekordboxGridEntries: (deck) =>
+    resolveDetailRef(deck)?.resolveDisplayRekordboxGridEntries?.(),
   resolveCuePointSec: resolveHorizontalBrowseCuePointSec
 })
 const editQuantizeEnabled = computed(() => deckQuantizeEnabled.top)

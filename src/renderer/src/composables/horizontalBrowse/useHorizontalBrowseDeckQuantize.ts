@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
+import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
 import { resolveNearestHotCueGridSec } from '@shared/hotCues'
 
 type DeckKey = HorizontalBrowseDeckKey
@@ -12,6 +13,10 @@ type UseHorizontalBrowseDeckQuantizeParams = {
   resolveDeckDurationSeconds: (deck: DeckKey) => number
   resolveDeckGridBpm: (deck: DeckKey) => number
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
+  resolveDeckDisplayBeatGridMap?: (deck: DeckKey) => ISongInfo['beatGridMap'] | null | undefined
+  resolveDeckDisplayRekordboxGridEntries?: (
+    deck: DeckKey
+  ) => ISongInfo['rekordboxGridEntries'] | undefined
   resolveCuePointSec: (song: ISongInfo | null, currentSec: number, durationSec: number) => number
 }
 
@@ -42,21 +47,32 @@ export const useHorizontalBrowseDeckQuantize = (params: UseHorizontalBrowseDeckQ
     return Number(clampNumber(anchorSec, 0, durationSec).toFixed(3))
   }
 
+  const resolveDeckGridSong = (deck: DeckKey): ISongInfo | null => {
+    const song = params.resolveDeckSong(deck)
+    if (!song) return null
+    const gridBpm = params.resolveDeckGridBpm(deck)
+    const displayBeatGridMap = params.resolveDeckDisplayBeatGridMap?.(deck)
+    const externalRekordbox = isRekordboxExternalPlaybackSource('', song)
+    const displayRekordboxGridEntries = externalRekordbox
+      ? params.resolveDeckDisplayRekordboxGridEntries?.(deck)
+      : undefined
+    return {
+      ...song,
+      ...(Number.isFinite(gridBpm) && gridBpm > 0 ? { bpm: gridBpm } : {}),
+      ...(displayBeatGridMap ? { beatGridMap: displayBeatGridMap } : {}),
+      ...(externalRekordbox && displayRekordboxGridEntries?.length
+        ? { rekordboxGridEntries: displayRekordboxGridEntries }
+        : {})
+    }
+  }
+
   const resolveDeckCuePlacementSec = (deck: DeckKey, anchorOverrideSec?: number | null) => {
     if (!deckQuantizeEnabled[deck]) {
       return resolveDeckUnquantizedSec(deck, anchorOverrideSec)
     }
-    const song = params.resolveDeckSong(deck)
-    const gridBpm = params.resolveDeckGridBpm(deck)
+    const gridSong = resolveDeckGridSong(deck)
     const anchorSec = Number(resolveDeckAnchorSeconds(deck, anchorOverrideSec)) || 0
     const durationSec = params.resolveDeckDurationSeconds(deck)
-    const gridSong =
-      song && Number.isFinite(gridBpm) && gridBpm > 0
-        ? {
-            ...song,
-            bpm: gridBpm
-          }
-        : song
     return params.resolveCuePointSec(gridSong, anchorSec, durationSec)
   }
 
@@ -64,7 +80,7 @@ export const useHorizontalBrowseDeckQuantize = (params: UseHorizontalBrowseDeckQ
     if (!deckQuantizeEnabled[deck]) {
       return resolveDeckUnquantizedSec(deck, anchorOverrideSec)
     }
-    const song = params.resolveDeckSong(deck)
+    const song = resolveDeckGridSong(deck)
     const anchorSec = resolveDeckAnchorSeconds(deck, anchorOverrideSec)
     const durationSec = params.resolveDeckDurationSeconds(deck)
     const gridBpm = params.resolveDeckGridBpm(deck)
@@ -73,7 +89,10 @@ export const useHorizontalBrowseDeckQuantize = (params: UseHorizontalBrowseDeckQ
       durationSec,
       bpm: gridBpm,
       firstBeatMs: song?.firstBeatMs,
-      beatGridMap: song?.beatGridMap
+      beatGridMap: song?.beatGridMap,
+      rekordboxGridEntries: isRekordboxExternalPlaybackSource('', song)
+        ? song?.rekordboxGridEntries
+        : undefined
     })
   }
 

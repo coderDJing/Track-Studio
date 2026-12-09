@@ -18,6 +18,7 @@ type SourceLoaderOptions = {
   compactVisualWaveformActive: Ref<boolean>
   previewStartSec: Ref<number>
   clearPendingLocalGridSignature: () => void
+  clearLocalGridShiftPhaseOffset?: () => void
   clearDragReleaseHandoff: () => void
   clearPersistTimer: () => void
   clearPlaybackStableFrameRenderTimer: () => void
@@ -48,6 +49,7 @@ export const useHorizontalBrowseRawWaveformSourceLoader = (options: SourceLoader
     const currentSong = options.song()
     const currentToken = ++loadToken
     options.clearPendingLocalGridSignature()
+    options.clearLocalGridShiftPhaseOffset?.()
     options.clearDragReleaseHandoff()
     options.clearPersistTimer()
     options.clearPlaybackStableFrameRenderTimer()

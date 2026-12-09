@@ -1,5 +1,6 @@
 import type { ComputedRef, InjectionKey } from 'vue'
 import type { HorizontalBrowseGridShiftOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
+import type { RekordboxBeatGridEntry, SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type {
   HorizontalBrowseLinkedGridVisualTransactionCommitOptions,
   HorizontalBrowseLinkedGridVisualTransactionDeckState,
@@ -49,6 +50,8 @@ export type HorizontalBrowseDeckDetailLaneExpose = {
   flushGridPersist?: (filePath?: string) => Promise<void>
   restoreGridFromSong?: () => void
   clearGridHistory?: () => void
+  resolveDisplayBeatGridMap?: () => SongBeatGridMapV2 | null
+  resolveDisplayRekordboxGridEntries?: () => RekordboxBeatGridEntry[] | undefined
 }
 
 export const EDIT_MODE_BPM_INPUT_TITLE = 'horizontalBrowse.editModeBpmInputTitle'

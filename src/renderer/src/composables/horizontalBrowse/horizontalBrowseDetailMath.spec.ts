@@ -27,6 +27,35 @@ describe('horizontal browse detail grid snapping', () => {
   it('uses the first canonical runtime line as the default cue point', () => {
     expect(resolveHorizontalBrowseDefaultCuePointSec({ beatGridMap }, 10)).toBe(0.1)
   })
+
+  it('ignores stale rekordboxGridEntries on local songs and snaps to beatGridMap', () => {
+    expect(
+      resolveHorizontalBrowseCuePointSec(
+        {
+          beatGridMap,
+          rekordboxGridEntries: [
+            { timeMs: 30, bpm: 120, beatNumber: 1 },
+            { timeMs: 530, bpm: 120, beatNumber: 2 }
+          ]
+        },
+        0.58,
+        10
+      )
+    ).toBe(0.6)
+  })
+
+  it('snaps external Rekordbox songs to their rendered rekordboxGridEntries', () => {
+    const externalSong = {
+      externalSourceKind: 'usb' as const,
+      beatGridMap,
+      rekordboxGridEntries: [
+        { timeMs: 30, bpm: 120, beatNumber: 1 },
+        { timeMs: 530, bpm: 120, beatNumber: 2 }
+      ]
+    }
+    expect(resolveHorizontalBrowseCuePointSec(externalSong, 0.58, 10)).toBe(0.53)
+    expect(resolveHorizontalBrowseDefaultCuePointSec(externalSong, 10)).toBe(0.03)
+  })
 })
 
 describe('resolveHorizontalBrowsePlaybackAlignedStart 播放头对齐随 visibleDuration 变化', () => {

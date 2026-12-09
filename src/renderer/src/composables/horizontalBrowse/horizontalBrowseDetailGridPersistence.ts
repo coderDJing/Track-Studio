@@ -59,14 +59,17 @@ export const createHorizontalBrowseDetailGridPersistence = (
       beatGridMapSignature: params.previewBeatGridMap?.value?.signature
     })
 
-  const buildSongGridSignature = () =>
-    buildHorizontalBrowseRawWaveformGridSignature({
-      bpm: params.song()?.bpm,
-      firstBeatMs: params.song()?.firstBeatMs,
-      downbeatBeatOffset: params.song()?.downbeatBeatOffset,
-      timeBasisOffsetMs: params.song()?.timeBasisOffsetMs,
-      beatGridMapSignature: params.song()?.beatGridMap?.signature
+  const buildSongGridSignature = () => {
+    const song = params.song()
+    const projection = projectSongBeatGridMapV2ToFixedGrid(song?.beatGridMap)
+    return buildHorizontalBrowseRawWaveformGridSignature({
+      bpm: projection?.bpm ?? song?.bpm,
+      firstBeatMs: projection?.firstBeatMs ?? song?.firstBeatMs,
+      downbeatBeatOffset: projection?.downbeatBeatOffset ?? song?.downbeatBeatOffset,
+      timeBasisOffsetMs: song?.timeBasisOffsetMs,
+      beatGridMapSignature: song?.beatGridMap?.signature
     })
+  }
 
   const resetPreviewBpmTap = () => {
     clearBpmTapResetTimer()

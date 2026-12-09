@@ -79,6 +79,8 @@ export const useHorizontalBrowseDeckSongSync = (params: UseHorizontalBrowseDeckS
     }
     if (nextSong.rekordboxGridEntries) {
       song.rekordboxGridEntries = nextSong.rekordboxGridEntries
+    } else {
+      delete song.rekordboxGridEntries
     }
     if (nextSong.hotCues) song.hotCues = nextSong.hotCues
     if (nextSong.memoryCues) song.memoryCues = nextSong.memoryCues

@@ -1,5 +1,6 @@
 import type { HorizontalBrowseGridShiftOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type { HorizontalBrowseRawWaveformDetailExpose } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformDetailTypes'
+import type { RekordboxBeatGridEntry, SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type {
   HorizontalBrowseLinkedGridVisualTransactionCommitOptions,
   HorizontalBrowseLinkedGridVisualTransactionDeckState,
@@ -36,6 +37,8 @@ type CreateHorizontalBrowseRawWaveformDetailExposeParams = {
   persistGridDefinition: (filePath?: string) => Promise<void>
   syncGridStateFromSongForDisplay: () => void
   clearGridHistory: () => void
+  resolveDisplayBeatGridMap?: () => SongBeatGridMapV2 | null
+  resolveDisplayRekordboxGridEntries?: () => RekordboxBeatGridEntry[] | undefined
 }
 
 export type HorizontalBrowseGridShiftMsParams = {
@@ -83,6 +86,8 @@ export const createHorizontalBrowseRawWaveformDetailExpose = (
     commitLinkedGridVisualTransaction: params.commitLinkedGridVisualTransaction,
     flushGridPersist: (filePath?: string) => params.persistGridDefinition(filePath),
     restoreGridFromSong: params.syncGridStateFromSongForDisplay,
-    clearGridHistory: params.clearGridHistory
+    clearGridHistory: params.clearGridHistory,
+    resolveDisplayBeatGridMap: params.resolveDisplayBeatGridMap,
+    resolveDisplayRekordboxGridEntries: params.resolveDisplayRekordboxGridEntries
   }
 }

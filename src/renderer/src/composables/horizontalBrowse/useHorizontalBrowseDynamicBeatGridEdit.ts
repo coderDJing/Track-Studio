@@ -498,13 +498,17 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
 
   const setWholeGridDownbeatLineAtSec = (sec: number) => {
     const map = resolveEditableMap()
-    const firstClip = map?.clips[0]
-    if (!map || !firstClip) return false
-    const bpm = normalizePreviewBpm(firstClip.bpm)
+    if (!map) return false
+    const activeClip = map.clips[resolveClipIndexAtSec(map, sec)] ?? map.clips[0]
+    if (!activeClip) return false
+    const bpm = normalizePreviewBpm(activeClip.bpm)
     const beatSec = 60 / bpm
-    const offset = normalizeBeatOffset(firstClip.downbeatBeatOffset, PREVIEW_DOWNBEAT_BEAT_INTERVAL)
+    const offset = normalizeBeatOffset(
+      activeClip.downbeatBeatOffset,
+      PREVIEW_DOWNBEAT_BEAT_INTERVAL
+    )
     const nextAnchorSec = normalizeSecond(sec - offset * beatSec)
-    const deltaSec = nextAnchorSec - firstClip.anchorSec
+    const deltaSec = nextAnchorSec - activeClip.anchorSec
     if (!Number.isFinite(deltaSec)) return false
     return updateWholeGrid(
       (clip) => ({

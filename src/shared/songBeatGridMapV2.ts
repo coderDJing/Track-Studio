@@ -307,12 +307,16 @@ export const projectSongBeatGridMapV2ToFixedGrid = (
   if (!firstClip) return null
   const beatSec = 60 / firstClip.bpm
   if (!Number.isFinite(beatSec) || beatSec <= 0) return null
-  const firstBeatSec =
-    firstClip.anchorSec + Math.ceil((0 - firstClip.anchorSec) / beatSec) * beatSec
+  const firstBeatIndex = Math.ceil((0 - firstClip.anchorSec - LINE_EPSILON_SEC) / beatSec)
+  const firstBeatSec = firstClip.anchorSec + firstBeatIndex * beatSec
+  const downbeatBeatOffset =
+    (((firstClip.downbeatBeatOffset - firstBeatIndex) % SONG_BEAT_GRID_DOWNBEAT_BEAT_INTERVAL) +
+      SONG_BEAT_GRID_DOWNBEAT_BEAT_INTERVAL) %
+    SONG_BEAT_GRID_DOWNBEAT_BEAT_INTERVAL
   return {
     bpm: firstClip.bpm,
     firstBeatMs: Number((Math.max(0, firstBeatSec) * 1000).toFixed(3)),
-    downbeatBeatOffset: firstClip.downbeatBeatOffset
+    downbeatBeatOffset
   }
 }
 

@@ -6,6 +6,7 @@ import {
   createSongBeatGridRuntimeV2,
   normalizeSongBeatGridDownbeatBeatOffset,
   normalizeSongBeatGridMapV2,
+  projectSongBeatGridMapV2ToFixedGrid,
   resolveSongBeatGridV2BeatJumpSec,
   resolveSongBeatGridV2BpmAtSec,
   summarizeSongBeatGridV2Bpm,
@@ -107,5 +108,23 @@ describe('SongBeatGridMap v2', () => {
       minimumBpm: 128,
       isDynamic: true
     })
+  })
+
+  it('preserves downbeat phase modulo 4 when projecting shifted anchors to a fixed grid', () => {
+    const map = createSongBeatGridMapV2FromClips(
+      [{ startSec: 0, anchorSec: 42.569944, bpm: 178, downbeatBeatOffset: 1 }],
+      'manual',
+      { allowSingleClip: true }
+    )
+    const runtime = createSongBeatGridRuntimeV2(map, 60)
+    const projection = projectSongBeatGridMapV2ToFixedGrid(map)
+    const firstDownbeat = runtime?.lines.find((line) => line.level === 'downbeat')
+    expect(projection).not.toBeNull()
+    expect(firstDownbeat).not.toBeUndefined()
+    if (!projection || !firstDownbeat) return
+
+    const projectedFirstDownbeatSec =
+      projection.firstBeatMs / 1000 + projection.downbeatBeatOffset * (60 / projection.bpm)
+    expect(projectedFirstDownbeatSec).toBeCloseTo(firstDownbeat.sec, 3)
   })
 })

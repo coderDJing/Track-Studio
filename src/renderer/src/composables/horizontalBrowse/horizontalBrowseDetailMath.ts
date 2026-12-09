@@ -1,9 +1,34 @@
 import type { ISongInfo } from 'src/types/globals'
 import { clampNumber } from '@renderer/composables/horizontalBrowse/horizontalBrowseMath'
 import { HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
+import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
 import { resolveNearestUnifiedSongBeatGridLine } from '@shared/songBeatGridRuntime'
 
-type HorizontalBrowseGridSong = Pick<ISongInfo, 'beatGridMap' | 'memoryCues'>
+type HorizontalBrowseGridSong = Pick<
+  ISongInfo,
+  'beatGridMap' | 'memoryCues' | 'externalSourceKind' | 'rekordboxGridEntries'
+>
+
+const resolveNearestRekordboxGridEntrySec = (
+  entries: ISongInfo['rekordboxGridEntries'],
+  candidateSec: number,
+  durationSec: number
+): number | null => {
+  if (!Array.isArray(entries) || entries.length === 0) return null
+  let nearestSec: number | null = null
+  let nearestDistance = Number.POSITIVE_INFINITY
+  for (const entry of entries) {
+    const timeMs = Number(entry?.timeMs)
+    if (!Number.isFinite(timeMs) || timeMs < 0) continue
+    const rawSec = timeMs / 1000
+    const sec = durationSec > 0 ? clampNumber(rawSec, 0, durationSec) : Math.max(0, rawSec)
+    const distance = Math.abs(sec - candidateSec)
+    if (distance >= nearestDistance) continue
+    nearestSec = sec
+    nearestDistance = distance
+  }
+  return nearestSec
+}
 
 export const clampHorizontalBrowsePreviewStartByVisibleDuration = (
   value: number,
@@ -55,6 +80,18 @@ export const resolveHorizontalBrowseCuePointSec = (
   const safeCandidate =
     duration > 0 ? clampNumber(candidateSec, 0, duration) : Math.max(0, candidateSec)
   if (safeCandidate <= 0.000001) return 0
+  if (isRekordboxExternalPlaybackSource('', song as ISongInfo | null)) {
+    const nearestRekordboxSec = resolveNearestRekordboxGridEntrySec(
+      song?.rekordboxGridEntries,
+      safeCandidate,
+      duration
+    )
+    if (nearestRekordboxSec !== null) {
+      return Math.abs(safeCandidate) <= Math.abs(safeCandidate - nearestRekordboxSec)
+        ? 0
+        : nearestRekordboxSec
+    }
+  }
   const nearestDynamicLine = resolveNearestUnifiedSongBeatGridLine(
     song?.beatGridMap,
     duration,
@@ -81,6 +118,16 @@ export const resolveHorizontalBrowseDefaultCuePointSec = (
   const main = song?.memoryCues?.find((cue) => cue.engineCue?.kind === 'main')
   if (main && Number.isFinite(main.sec) && main.sec >= 0)
     return duration ? Math.min(main.sec, duration) : main.sec
+  if (isRekordboxExternalPlaybackSource('', song as ISongInfo | null)) {
+    const nearestRekordboxSec = resolveNearestRekordboxGridEntrySec(
+      song?.rekordboxGridEntries,
+      0,
+      duration
+    )
+    if (nearestRekordboxSec !== null) {
+      return duration > 0 ? clampNumber(nearestRekordboxSec, 0, duration) : nearestRekordboxSec
+    }
+  }
   const nearestDynamicLine = resolveNearestUnifiedSongBeatGridLine(song?.beatGridMap, duration, 0)
   if (nearestDynamicLine) {
     return clampNumber(nearestDynamicLine.sec, 0, duration)

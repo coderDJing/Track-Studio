@@ -1,7 +1,9 @@
 import { ref } from 'vue'
 import { describe, expect, it } from 'vitest'
 import {
+  createSongBeatGridMapV2FromClips,
   createSongBeatGridMapV2FromFixedGrid,
+  createSongBeatGridRuntimeV2,
   normalizeSongBeatGridMapV2
 } from '@shared/songBeatGridMapV2'
 import { useHorizontalBrowseDynamicBeatGridEdit } from './useHorizontalBrowseDynamicBeatGridEdit'
@@ -49,5 +51,45 @@ describe('horizontal browse v2 grid edit', () => {
     expect(controller.hasV2GridMap.value).toBe(true)
     expect(controller.isDynamic.value).toBe(false)
     expect(controller.setActiveGridDownbeatLineAtSec(2)).toBe(true)
+  })
+
+  it('places a downbeat line at the playhead inside later clips of a dynamic beat grid', () => {
+    const dynamicMap = createSongBeatGridMapV2FromClips(
+      [
+        { startSec: 0, anchorSec: 0, bpm: 120, downbeatBeatOffset: 0 },
+        { startSec: 10, anchorSec: 10.1, bpm: 150, downbeatBeatOffset: 2 }
+      ],
+      'manual',
+      { durationSec: 30, allowSingleClip: true }
+    )
+    if (!dynamicMap) throw new Error('failed to create dynamic grid fixture')
+
+    const previewBeatGridMap = ref(dynamicMap)
+    const controller = useHorizontalBrowseDynamicBeatGridEdit({
+      enabled: () => false,
+      autoSyncFromSong: false,
+      song: () => null,
+      previewBeatGridMap,
+      previewBpm: ref(120),
+      previewBpmInput: ref('120'),
+      previewFirstBeatMs: ref(0),
+      previewDownbeatBeatOffset: ref(0),
+      previewStartSec: ref(0),
+      previewWrapRef: ref({
+        getBoundingClientRect: () => ({ left: 0, width: 1000 })
+      } as unknown as HTMLDivElement),
+      resolveCurrentSec: () => 20.03,
+      resolvePreviewAnchorSec: () => 20.03,
+      resolvePreviewDurationSec: () => 30,
+      resolveVisibleDurationSec: () => 10,
+      clampPreviewStart: (value) => value,
+      schedulePreviewDraw: () => {},
+      schedulePersistGridDefinition: () => {}
+    })
+
+    expect(controller.setActiveGridDownbeatLineAtSec(20.03)).toBe(true)
+    const runtime = createSongBeatGridRuntimeV2(previewBeatGridMap.value, 30)
+    const targetLine = runtime?.lines.find((line) => Math.abs(line.sec - 20.03) <= 0.0001)
+    expect(targetLine?.level).toBe('downbeat')
   })
 })

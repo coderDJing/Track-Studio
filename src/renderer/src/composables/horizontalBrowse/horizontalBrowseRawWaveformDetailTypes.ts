@@ -1,7 +1,7 @@
 import type { HorizontalBrowseGridShiftOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import type { AudioEditClip } from '@shared/audioEditTimeline'
-import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+import type { RekordboxBeatGridEntry, SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type { HorizontalBrowseGridToolbarState } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type { HorizontalBrowseScrubPreviewPayload } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseWaveformScrubPreview'
 import type { HorizontalBrowseWaveformPresentationState } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationCoordinator'
@@ -119,4 +119,6 @@ export type HorizontalBrowseRawWaveformDetailExpose = {
   flushGridPersist: (filePath?: string) => Promise<void>
   restoreGridFromSong: () => void
   clearGridHistory: () => void
+  resolveDisplayBeatGridMap?: () => SongBeatGridMapV2 | null
+  resolveDisplayRekordboxGridEntries?: () => RekordboxBeatGridEntry[] | undefined
 }

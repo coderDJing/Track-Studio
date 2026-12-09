@@ -38,8 +38,8 @@ import {
 import { createHorizontalBrowseRawWaveformDisplayViewportState } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformDisplayViewport'
 import { createHorizontalBrowseRawWaveformSurfaceVisibility } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformSurfaceVisibility'
 import {
-  cloneRekordboxBeatGridEntriesForHorizontalBrowseWorker,
-  cloneSongBeatGridMapForHorizontalBrowseWorker
+  cloneSongBeatGridMapForHorizontalBrowseWorker,
+  resolveRekordboxBeatGridEntriesForHorizontalBrowseWorker
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformWorkerGrid'
 import { queueHorizontalBrowseLinkedCanvasActivation } from '@renderer/composables/horizontalBrowse/horizontalBrowseLinkedCanvasActivationBarrier'
 import {
@@ -507,8 +507,9 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     const renderBeatGridMap = cloneSongBeatGridMapForHorizontalBrowseWorker(
       options.beatGridMap?.() ?? options.song()?.beatGridMap ?? null
     )
-    const renderRekordboxGridEntries = cloneRekordboxBeatGridEntriesForHorizontalBrowseWorker(
-      options.rekordboxGridEntries?.() ?? options.song()?.rekordboxGridEntries
+    const renderRekordboxGridEntries = resolveRekordboxBeatGridEntriesForHorizontalBrowseWorker(
+      options.rekordboxGridEntries,
+      options.song()?.rekordboxGridEntries
     )
     const renderBeatGridEditMode = options.beatGridEditMode?.() === true
     const rawBeatGridVisibleFromSec = Number(options.beatGridVisibleFromSec?.())

@@ -196,6 +196,7 @@ const presentationState = createHorizontalBrowseDetailPresentationState({
   song: () => props.song,
   direction: () => props.direction,
   gridBpm: () => props.gridBpm,
+  resolveDurationSeconds: () => Number(rawData.value?.duration || mixxxData.value?.duration || 0),
   linkedGridActive: () => presentationLinkedGridActive.value,
   linkedGridVisualPending: () => presentationLinkedGridVisualPending.value,
   waveformLayout: resolveWaveformLayout,
@@ -250,6 +251,10 @@ const resolveDetailBeatGridMap = () =>
       downbeatBeatOffset: previewDownbeatBeatOffset.value
     }
   })
+
+const resolveDetailRekordboxGridEntries = () =>
+  usbGridEditing.previewEntries() ??
+  (isRekordboxExternalPlaybackSource('', props.song) ? props.song?.rekordboxGridEntries : undefined)
 
 watch(
   () => [
@@ -335,11 +340,7 @@ const {
   previewFirstBeatMs: visualGridFirstBeatMs,
   previewDownbeatBeatOffset: visualGridDownbeatBeatOffset,
   beatGridMap: resolveDetailBeatGridMap,
-  rekordboxGridEntries: () =>
-    usbGridEditing.previewEntries() ??
-    (isRekordboxExternalPlaybackSource('', props.song)
-      ? props.song?.rekordboxGridEntries
-      : undefined),
+  rekordboxGridEntries: resolveDetailRekordboxGridEntries,
   beatGridEditMode: () => gridEditingEnabled.value,
   beatGridVisibleFromSec: resolveGridEditVisibleFromSec,
   beatGridSelectedBoundarySec: () => selectedDynamicGridBoundarySec.value,
@@ -381,6 +382,11 @@ const applyLocalGridShiftPhaseCompensation = (deltaMs: number) => {
     previewStartSec.value = resolvePlaybackAlignedStart(compensatedSeconds)
   }
 }
+watch(presentationLinkedGridActive, (active) => {
+  if (!active && localGridShiftPhaseOffsetSec.value !== 0) {
+    localGridShiftPhaseOffsetSec.value = 0
+  }
+})
 const scrubPreview = useHorizontalBrowseWaveformScrubPreview({
   dragging,
   immediate: () => presentationLinkedDragActive.value,
@@ -553,7 +559,7 @@ const {
   resolvePreviewDurationSec,
   resolveVisibleDurationSec,
   clampPreviewStart,
-  getPreviewPlaybackSec: resolvePreviewAnchorSec,
+  getPreviewPlaybackSec: resolveWaveformCurrentSeconds,
   schedulePreviewDraw: scheduleGridOverlayDraw,
   applyPlaybackPhaseCompensation: applyLocalGridShiftPhaseCompensation,
   downbeatBeatInterval: PREVIEW_DOWNBEAT_BEAT_INTERVAL,
@@ -847,6 +853,9 @@ const { loadWaveform, invalidateLoad } = useHorizontalBrowseRawWaveformSourceLoa
   compactVisualWaveformActive,
   previewStartSec,
   clearPendingLocalGridSignature,
+  clearLocalGridShiftPhaseOffset: () => {
+    localGridShiftPhaseOffsetSec.value = 0
+  },
   clearDragReleaseHandoff: dragReleaseHandoff.clear,
   clearPersistTimer,
   clearPlaybackStableFrameRenderTimer,
@@ -1037,7 +1046,9 @@ defineExpose(
     persistGridDefinition: (filePath) =>
       usbGridEditing.flushFile(filePath) ?? persistGridDefinition(filePath),
     syncGridStateFromSongForDisplay,
-    clearGridHistory: dynamicBeatGridEdit.clearHistory
+    clearGridHistory: dynamicBeatGridEdit.clearHistory,
+    resolveDisplayBeatGridMap: resolveDetailBeatGridMap,
+    resolveDisplayRekordboxGridEntries: resolveDetailRekordboxGridEntries
   })
 )
 </script>

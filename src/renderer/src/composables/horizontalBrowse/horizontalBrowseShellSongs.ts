@@ -88,9 +88,19 @@ export const mergeHorizontalBrowseSongWithSharedGrid = (
         nextSong.beatGridMap = beatGridMap
         touched = true
       }
-    } else if (nextSong.beatGridMap !== undefined) {
-      delete nextSong.beatGridMap
-      touched = true
+      if (beatGridMap.source !== 'rekordbox' && nextSong.rekordboxGridEntries !== undefined) {
+        delete nextSong.rekordboxGridEntries
+        touched = true
+      }
+    } else {
+      if (nextSong.beatGridMap !== undefined) {
+        delete nextSong.beatGridMap
+        touched = true
+      }
+      if (nextSong.rekordboxGridEntries !== undefined) {
+        delete nextSong.rekordboxGridEntries
+        touched = true
+      }
     }
   }
   if (!preserveNativeGrid && Array.isArray(payload.rekordboxGridEntries)) {

@@ -112,6 +112,38 @@ describe('useHorizontalBrowseDeckSongSync', () => {
     expect(updated.songStructure).toEqual(songStructure)
   })
 
+  it('手动编辑网格或强制重分析后会清掉过期的 rekordboxGridEntries', () => {
+    const rekordboxGrid = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 178,
+      firstBeatMs: 31,
+      downbeatBeatOffset: 1,
+      source: 'rekordbox'
+    })
+    const manualGrid = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 178,
+      firstBeatMs: 98,
+      downbeatBeatOffset: 3,
+      source: 'manual'
+    })
+    if (!rekordboxGrid || !manualGrid) throw new Error('v2 grid fixture failed')
+
+    const song: ISongInfo = {
+      ...createSong(createStructure('groove')),
+      beatGridMap: rekordboxGrid,
+      rekordboxGridEntries: [
+        { timeMs: 31, bpm: 178, beatNumber: 4 },
+        { timeMs: 368, bpm: 178, beatNumber: 1 }
+      ]
+    }
+    const updated = mergeHorizontalBrowseSongWithSharedGrid(song, {
+      filePath: FILE_PATH,
+      beatGridMap: manualGrid
+    })
+
+    expect(updated.beatGridMap?.signature).toBe(manualGrid.signature)
+    expect(updated.rekordboxGridEntries).toBeUndefined()
+  })
+
   it('网格更新同步明确支持的 BPM，但不把其他投影根字段写回歌曲副本', () => {
     const song = createSong(createStructure('groove'))
     const beatGridMap = createSongBeatGridMapV2FromFixedGrid({

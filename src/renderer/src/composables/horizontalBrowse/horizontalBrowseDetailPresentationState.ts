@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
+import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
 import { normalizePreviewBpm } from '@renderer/components/MixtapeBeatAlignDialog.constants'
 import { HORIZONTAL_BROWSE_LOCAL_GRID_BPM_EPSILON } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformDetailMath'
 import { publishHorizontalBrowseLinkedGridVisualPhaseSample } from '@renderer/composables/horizontalBrowse/horizontalBrowseLinkedGridVisualPhase'
@@ -27,6 +28,7 @@ type HorizontalBrowseDetailPresentationStateParams = {
   song: () => ISongInfo | null
   direction: () => HorizontalBrowseDetailDirection
   gridBpm: () => number | undefined
+  resolveDurationSeconds?: () => number
   linkedGridActive: () => boolean
   linkedGridVisualPending: () => boolean
   waveformLayout: () => HorizontalBrowseDetailLayout
@@ -52,13 +54,19 @@ export const createHorizontalBrowseDetailPresentationState = (
 
   const beatGridLookup = useHorizontalBrowseSongBeatGridLookup({
     beatGridMap: () => params.song()?.beatGridMap,
-    durationSeconds: () => parseDurationToSeconds(params.song()?.duration)
+    durationSeconds: () => {
+      const explicitDuration = Number(params.resolveDurationSeconds?.() || 0)
+      if (Number.isFinite(explicitDuration) && explicitDuration > 0) return explicitDuration
+      return parseDurationToSeconds(params.song()?.duration)
+    }
   })
 
   const resolveDisplayGridBpm = () => {
     const song = params.song()
     const dynamicBpm = beatGridLookup.resolveBpmAtSeconds(params.resolveWaveformCurrentSeconds())
     if (dynamicBpm !== null) return normalizePreviewBpm(dynamicBpm)
+    const projectedBpm = Number(projectSongBeatGridMapV2ToFixedGrid(song?.beatGridMap)?.bpm)
+    if (Number.isFinite(projectedBpm) && projectedBpm > 0) return normalizePreviewBpm(projectedBpm)
     const songBpm = Number(song?.bpm)
     return Number.isFinite(songBpm) && songBpm > 0 ? normalizePreviewBpm(songBpm) : 0
   }

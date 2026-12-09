@@ -121,7 +121,9 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
   flushGridPersist: (filePath?: string) =>
     detailRef.value?.flushGridPersist?.(filePath) ?? Promise.resolve(),
   restoreGridFromSong: () => detailRef.value?.restoreGridFromSong?.(),
-  clearGridHistory: () => detailRef.value?.clearGridHistory?.()
+  clearGridHistory: () => detailRef.value?.clearGridHistory?.(),
+  resolveDisplayBeatGridMap: () => detailRef.value?.resolveDisplayBeatGridMap?.() ?? null,
+  resolveDisplayRekordboxGridEntries: () => detailRef.value?.resolveDisplayRekordboxGridEntries?.()
 })
 </script>
 
