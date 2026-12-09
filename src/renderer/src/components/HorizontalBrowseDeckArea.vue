@@ -197,7 +197,8 @@ provide(
   }
   :deep(.deck-info-card__meta-gap),
   :deep(.deck-info-card__meta-separator),
-  :deep(.deck-info-card__next-track) {
+  :deep(.deck-info-card__next-track),
+  :deep(.deck-info-card__locate-wrap) {
     display: none;
   }
   :deep(.deck-info-card__actions) {

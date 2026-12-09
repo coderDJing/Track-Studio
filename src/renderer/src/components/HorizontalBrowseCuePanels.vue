@@ -300,18 +300,18 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
         <button
           type="button"
           class="cue-panel__mode-btn"
-          :class="{ 'is-active': panel.mode === 'memory' }"
-          @click="updateMode(panel.deck, 'memory')"
-        >
-          MEMORY
-        </button>
-        <button
-          type="button"
-          class="cue-panel__mode-btn"
           :class="{ 'is-active': panel.mode === 'hot-cue' }"
           @click="updateMode(panel.deck, 'hot-cue')"
         >
           HOT CUE
+        </button>
+        <button
+          type="button"
+          class="cue-panel__mode-btn"
+          :class="{ 'is-active': panel.mode === 'memory' }"
+          @click="updateMode(panel.deck, 'memory')"
+        >
+          MEMORY
         </button>
       </div>
       <slot v-if="panel.deck === 'top'" name="top-actions" />

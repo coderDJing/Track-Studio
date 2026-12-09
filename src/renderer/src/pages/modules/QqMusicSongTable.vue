@@ -562,7 +562,7 @@ function drag(e: DragEvent, s: ISongInfo) {
       </SongListRows>
     </SongListViewport>
     <SongsAreaFloatingActions
-      :deck-targets="deckLocateTargets"
+      :deck-targets="[]"
       :show-playing="showScrollToPlaying"
       :analysis-visible="false"
       :analysis-pending="false"

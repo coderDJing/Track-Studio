@@ -255,9 +255,8 @@ const handleBeatStepChange = (event: Event) => {
 }
 
 .edit-deck-controls__select:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 64%, var(--border));
+  border-color: var(--accent);
   color: var(--text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .edit-deck-controls__select:disabled {

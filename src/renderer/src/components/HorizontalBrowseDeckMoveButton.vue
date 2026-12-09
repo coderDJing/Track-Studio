@@ -190,37 +190,36 @@ onUnmounted(() => {
 
 .deck-move-button__menu {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   right: 0;
   min-width: 180px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  padding: 4px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
   background: var(--bg-elev);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.26);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
   z-index: var(--shell-z-deck-menu, 45);
 }
 
 .deck-move-button__menu-item {
   width: 100%;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
   color: var(--text);
   text-align: left;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.25;
-  padding: 7px 8px;
+  padding: 6px 8px;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.1s ease,
+    color 0.1s ease;
 }
 
 .deck-move-button__menu-item:hover {
   background: var(--hover);
-  border-color: var(--divider);
+  color: var(--text-bright, var(--text));
 }
 
 .fade-enter-active,

@@ -157,6 +157,7 @@ const compact = computed(() => layout.value !== 'expanded')
     >
       <HorizontalBrowseDeckInfoCard
         v-if="(isTop && regionId === 1) || (!isTop && regionId === 8)"
+        :deck="props.deck"
         :song="props.song"
         :beat-sync-enabled="props.beatSyncEnabled"
         :beat-sync-pending="props.beatSyncPending"

@@ -9,8 +9,10 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { getKeyDisplayText } from '@shared/keyDisplay'
 import { t } from '@renderer/utils/translate'
 import { useHorizontalBrowseSongBeatGridLookup } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseSongBeatGridLookup'
+import { locateHorizontalBrowseDeckSong } from '@renderer/utils/locateHorizontalBrowseDeckSong'
 
 const props = defineProps<{
+  deck?: 'top' | 'bottom'
   song: ISongInfo | null
   beatSyncEnabled: boolean
   beatSyncPending: boolean
@@ -33,6 +35,13 @@ const emit = defineEmits<{
 }>()
 
 const runtime = useRuntimeStore()
+const locateButtonTitle = computed(() =>
+  props.deck === 'bottom' ? t('tracks.locateBottomDeckHint') : t('tracks.locateTopDeckHint')
+)
+const handleLocateSong = () => {
+  if (!props.deck || !props.song) return
+  void locateHorizontalBrowseDeckSong(runtime, props.deck)
+}
 const coverUrl = ref('')
 
 const revokeCoverUrl = () => {
@@ -279,6 +288,38 @@ onUnmounted(() => {
         <slot name="tempo-control" />
         <span v-if="$slots['next-track']" class="deck-info-card__next-track">
           <slot name="next-track" />
+        </span>
+        <span
+          v-if="props.deck && props.song && !props.hideSyncControls"
+          class="deck-info-card__locate-wrap"
+        >
+          <bubbleBoxTrigger
+            tag="button"
+            type="button"
+            class="deck-info-card__locate-btn"
+            :title="locateButtonTitle"
+            :aria-label="locateButtonTitle"
+            @click.stop="handleLocateSong"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <circle
+                cx="8"
+                cy="8"
+                r="4.25"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.35"
+              />
+              <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+              <path
+                d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linecap="round"
+              />
+            </svg>
+          </bubbleBoxTrigger>
         </span>
       </div>
     </div>
@@ -552,6 +593,45 @@ onUnmounted(() => {
   margin-inline-start: 9px;
   padding-inline-start: 8px;
   border-inline-start: 1px solid var(--border);
+}
+
+.deck-info-card__locate-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-inline-start: 8px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.deck-info-card__locate-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-weak);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+
+  svg {
+    width: 13px;
+    height: 13px;
+    display: block;
+  }
+
+  &:hover {
+    color: var(--text-bright, var(--text));
+    background: var(--hover);
+    border-color: var(--border);
+  }
 }
 
 .deck-info-action {

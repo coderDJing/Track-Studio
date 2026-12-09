@@ -129,9 +129,10 @@ const metronomeTitle = computed(() => {
 }
 
 .metronome-cycle-btn.is-active {
-  border-color: color-mix(in srgb, var(--accent) 80%, #ffffff);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent) inset;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--accent);
+  box-shadow: none;
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .metronome-cycle-btn__label,

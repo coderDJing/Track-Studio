@@ -554,10 +554,10 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
 
 <style lang="scss" scoped>
 .filter-input {
-  height: 28px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
+  height: 26px;
+  border-radius: 3px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  background: var(--vscode-input-bg, var(--bg-elev));
   color: var(--text);
   padding: 0 8px;
   box-sizing: border-box;
@@ -568,7 +568,6 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
   }
   &:focus {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
   }
 }
 

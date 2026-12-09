@@ -57,8 +57,8 @@ const readBottomPlayback = () => ({
   playbackRate: model.bottomDeckPlaybackRate.value
 })
 const deckCuePanelMode = reactive<Record<DeckKey, DeckCuePanelMode>>({
-  top: 'memory',
-  bottom: 'memory'
+  top: 'hot-cue',
+  bottom: 'hot-cue'
 })
 
 const resolveDetailRef = (deck: DeckKey) =>

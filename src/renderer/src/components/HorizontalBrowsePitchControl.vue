@@ -332,8 +332,8 @@ onBeforeUnmount(() => state.value.hold(false))
 }
 .pitch-trigger:focus-visible,
 .pitch-panel button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .pitch-trigger:disabled,
 .pitch-panel button:disabled {
@@ -350,11 +350,11 @@ onBeforeUnmount(() => state.value.hold(false))
   width: 284px;
   max-width: calc(100vw - 12px);
   box-sizing: border-box;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
   background: var(--bg-elev);
   color: var(--text);
-  box-shadow: 0 4px 16px var(--shadow, #0003);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
   font-size: 12px;
   outline: none;
 }

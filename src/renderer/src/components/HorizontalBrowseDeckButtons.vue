@@ -156,9 +156,8 @@ const emit = defineEmits<{
 }
 
 .deck-button:focus-visible {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--accent) 36%, transparent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .deck-button svg {

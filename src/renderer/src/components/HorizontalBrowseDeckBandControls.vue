@@ -79,7 +79,11 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
       :title="t('horizontalBrowse.cueMonitorTitle')"
       :aria-pressed="props.cueMonitorEnabled"
       :aria-label="
-        t(props.cueMonitorEnabled ? 'horizontalBrowse.cueMonitorOn' : 'horizontalBrowse.cueMonitorOff')
+        t(
+          props.cueMonitorEnabled
+            ? 'horizontalBrowse.cueMonitorOn'
+            : 'horizontalBrowse.cueMonitorOff'
+        )
       "
       @click.stop="emit('toggle-cue-monitor', props.deck)"
     >
@@ -111,55 +115,66 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button {
-  width: 32px;
-  height: 14px;
-  padding: 0;
+  width: 34px;
+  height: 15px;
+  padding: 0 0 0 2px;
   border: 1px solid var(--shell-border);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--shell-panel) 86%, var(--bg-elev));
-  color: var(--text-weak);
+  border-radius: 3px;
+  background: var(--bg-chrome, var(--shell-panel));
+  color: var(--text-muted, var(--text-weak));
   font-size: 9px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
   box-sizing: border-box;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.1s ease;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .deck-band-controls__button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--text-weak) 42%, var(--shell-border));
-  color: var(--text);
+  border-color: var(--border-strong, var(--shell-border));
+  background: var(--vscode-btn-hover, var(--hover));
+  color: var(--text-bright, var(--text));
 }
 
 .deck-band-controls__button:disabled {
-  opacity: 0.44;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
 .deck-band-controls__button--auto-gain {
-  font-size: 7px;
+  font-size: 7.5px;
+}
+
+.deck-band-controls__button--high:not(.is-active),
+.deck-band-controls__button--mid:not(.is-active),
+.deck-band-controls__button--low:not(.is-active) {
+  color: var(--text-weak);
+  text-decoration: line-through;
 }
 
 .deck-band-controls__cue-monitor-wrap {
-  margin-top: 7px;
+  margin-top: 6px;
   position: relative;
 }
 
 .deck-band-controls__cue-monitor-wrap::before {
   content: '';
   position: absolute;
-  top: -5px;
-  left: 6px;
-  right: 6px;
+  top: -4px;
+  left: 4px;
+  right: 4px;
   height: 1px;
-  background: color-mix(in srgb, var(--shell-border) 74%, transparent);
+  background: var(--shell-border);
 }
 
 .deck-band-controls__button--auto-gain.is-active:not(.is-unavailable) {
-  --band-color: #f59e0b;
+  --band-color: #cca700;
 }
 
 .deck-band-controls__button--auto-gain.is-pending {
@@ -167,57 +182,55 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button--auto-gain.is-unavailable {
-  border-color: color-mix(in srgb, #ef4444 58%, var(--shell-border));
-  background: color-mix(in srgb, #ef4444 8%, var(--shell-panel));
-  color: color-mix(in srgb, #ef4444 74%, var(--text));
+  border-color: var(--shell-border);
+  box-shadow: inset 2px 0 0 var(--danger-text, #f14c4c);
+  color: var(--danger-text, #f14c4c);
 }
 
 .deck-band-controls__button--high.is-active {
-  --band-color: #3b82f6; /* Blue */
+  --band-color: #3794ff;
 }
 
 .deck-band-controls__button--mid.is-active {
-  --band-color: #10b981; /* Green */
+  --band-color: #4ec9b0;
 }
 
 .deck-band-controls__button--low.is-active {
-  --band-color: #ef4444; /* Red */
+  --band-color: #f14c4c;
 }
 
 .deck-band-controls__button--cue-monitor {
-  width: 30px;
-  height: 14px;
-  border-radius: 999px;
-  border-color: var(--shell-border);
-  background: color-mix(in srgb, var(--shell-panel) 82%, var(--bg-elev));
-  color: var(--text);
-  font-size: 8px;
-  letter-spacing: 0;
+  width: 34px;
+  height: 15px;
+  border-radius: 3px;
+  font-size: 8.5px;
+  letter-spacing: 0.02em;
 }
 
 .deck-band-controls__button.is-active {
-  border-color: color-mix(in srgb, var(--band-color) 70%, transparent);
-  background: color-mix(in srgb, var(--band-color) 15%, transparent);
-  color: color-mix(in srgb, var(--band-color) 90%, #fff);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 15%, transparent);
+  border-color: var(--border-strong, var(--shell-border));
+  background: var(--bg-elev);
+  color: var(--text-bright, var(--text));
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--band-color, var(--accent));
 }
 
 .deck-band-controls__button--cue-monitor.is-active {
-  border-color: color-mix(in srgb, var(--shell-cue-accent, #d98921) 78%, transparent);
-  background: color-mix(in srgb, var(--shell-cue-accent, #d98921) 13%, transparent);
-  color: color-mix(in srgb, var(--shell-cue-accent, #d98921) 92%, #fff);
+  --band-color: var(--shell-cue-accent, #cca700);
+  border-color: var(--border-strong, var(--shell-border));
+  background: var(--bg-elev);
+  color: var(--text-bright, var(--text));
+  box-shadow: inset 2px 0 0 var(--band-color);
 }
 
 @keyframes deck-auto-gain-pulse {
   0%,
   100% {
-    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 15%, transparent);
+    box-shadow: inset 2px 0 0 #cca700;
   }
 
   50% {
-    box-shadow:
-      inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent),
-      0 0 0 1px color-mix(in srgb, #f59e0b 28%, transparent);
+    box-shadow: inset 3px 0 0 #cca700;
   }
 }
 </style>

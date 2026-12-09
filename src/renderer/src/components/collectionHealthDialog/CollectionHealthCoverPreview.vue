@@ -622,7 +622,7 @@ onUnmounted(() => {
 .cover-stage {
   width: 100%;
   aspect-ratio: 1;
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 .cover-card-copy {
   min-width: 0;

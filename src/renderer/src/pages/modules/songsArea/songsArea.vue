@@ -953,7 +953,7 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
         </SongListViewport>
 
         <SongsAreaFloatingActions
-          :deck-targets="deckLocateTargets"
+          :deck-targets="[]"
           :show-playing="showScrollToPlaying"
           :analysis-visible="!savedFilterActive && playlistAnalysisActionVisible"
           :analysis-pending="playlistAnalysisActionPending"

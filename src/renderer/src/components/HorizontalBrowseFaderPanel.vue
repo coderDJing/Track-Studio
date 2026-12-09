@@ -272,9 +272,9 @@ defineExpose({
 
 .fader__thumb:hover,
 .fader.is-dragging .fader__thumb {
-  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
-  background-color: color-mix(in srgb, var(--accent) 88%, var(--bg));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+  background-color: var(--accent);
+  box-shadow: none;
 }
 
 .fader.is-dragging .fader__thumb {
@@ -335,14 +335,17 @@ defineExpose({
   padding: 0;
   border: 1px solid var(--shell-border);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--shell-panel) 86%, var(--bg-elev));
+  background: var(--bg-elev);
   color: var(--text-weak);
   box-sizing: border-box;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.1s ease;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .fader-panel__sync-button svg {
@@ -351,17 +354,16 @@ defineExpose({
 }
 
 .fader-panel__sync-button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--text-weak) 42%, var(--shell-border));
-  color: var(--text);
+  border-color: var(--border-strong, var(--shell-border));
+  background: var(--vscode-btn-hover, var(--hover));
+  color: var(--text-bright, var(--text));
 }
 
 .fader-panel__sync-button.is-active {
-  border-color: var(--shell-active-control-border);
-  background: var(--shell-active-control-bg);
-  color: var(--shell-active-control-text);
-  box-shadow:
-    0 0 0 1px var(--shell-active-control-outline),
-    inset 0 1px 0 var(--shell-active-control-inset);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: none;
 }
 
 .fader-panel__sync-button:disabled {

@@ -12,7 +12,7 @@
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: color-mix(in srgb, var(--text) 62%, var(--accent));
+  color: var(--accent-text, var(--accent));
   font: inherit;
   font-size: 11px;
   font-weight: 500;
@@ -38,8 +38,8 @@
 
   &:not(:disabled):hover,
   &[aria-expanded='true'] {
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--text);
+    background: var(--hover);
+    color: var(--text-bright, var(--text));
   }
 
   &:focus-visible {
@@ -64,13 +64,14 @@
 }
 
 .next-track-modes button[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--accent) 54%, var(--border));
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .next-track-panel button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .next-track-panel {
@@ -80,11 +81,11 @@
   width: min(720px, calc(100vw - 16px));
   z-index: var(--z-popover);
   box-sizing: border-box;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
   background: var(--bg-elev);
   color: var(--text);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--text) 16%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
   font-size: 12px;
   overflow: hidden;
   outline: none;

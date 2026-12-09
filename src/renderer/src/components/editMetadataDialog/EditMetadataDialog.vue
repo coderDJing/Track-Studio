@@ -471,19 +471,18 @@ function updateScrollFocus(instance: OverlayScrollbars) {
 .myInput {
   width: 100%;
   min-height: 26px;
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
+  background-color: var(--vscode-input-bg, var(--bg-elev));
+  border: 1px solid var(--vscode-input-border, var(--border));
   outline: none;
   color: var(--text);
   padding: 4px 8px;
   border-radius: 3px;
-  font-size: 14px;
+  font-size: 13px;
   box-sizing: border-box;
 }
 
 .myInput:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .myInputHint {
@@ -563,16 +562,15 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   box-sizing: border-box;
   min-height: 26px;
   padding: 4px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--vscode-input-border, var(--border));
   border-radius: 3px;
-  background-color: var(--bg-elev);
+  background-color: var(--vscode-input-bg, var(--bg-elev));
   color: var(--text);
-  font-size: 14px;
+  font-size: 13px;
   outline: none;
 
   &:focus {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
   }
 }
 
@@ -581,7 +579,7 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   border-color: var(--danger-text);
 
   &:focus {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-text) 25%, transparent);
+    border-color: var(--danger-text);
   }
 }
 
@@ -600,7 +598,7 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   flex: 0 0 min(140px, 42%);
   aspect-ratio: 1;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   overflow: hidden;
   display: flex;
   align-items: center;
