@@ -1,3 +1,4 @@
+import { isAnalysisLocked, trackAnalysisWrite } from './analysisLocks'
 import path = require('path')
 import fs = require('fs-extra')
 import { isSongCacheRootNode } from '../libraryTreeDbHelpers'
@@ -107,6 +108,7 @@ export type TrackCoreAnalysisClearResult =
       status: 'skipped'
       filePath: string
       reason:
+        | 'analysis-locked'
         | 'invalid-path'
         | 'unsupported-location'
         | 'missing-song-cache'
@@ -120,6 +122,14 @@ export type TrackCoreAnalysisClearResult =
  * 单独重算段落时，只有这首歌已经有可用网格才会清段落。
  */
 export async function clearTrackCoreAnalysisForReanalysis(
+  filePath: string,
+  plan?: TrackReanalysisPlan
+): Promise<TrackCoreAnalysisClearResult> {
+  if (isAnalysisLocked(filePath)) return { status: 'skipped', filePath, reason: 'analysis-locked' }
+  return trackAnalysisWrite(filePath, clearUnlockedTrackAnalysis(filePath, plan))
+}
+
+async function clearUnlockedTrackAnalysis(
   filePath: string,
   plan?: TrackReanalysisPlan
 ): Promise<TrackCoreAnalysisClearResult> {
@@ -150,6 +160,8 @@ export async function clearTrackCoreAnalysisForReanalysis(
           return { status: 'skipped', filePath: normalizedFilePath, reason: 'nothing-to-clear' }
         }
         await cancelKeyAnalysisForPaths(normalizedFilePath)
+        if (isAnalysisLocked(filePath))
+          return { status: 'skipped', filePath, reason: 'analysis-locked' }
         const cleared = await LibraryCacheDb.clearExternalAnalysisCacheForReanalysis(
           externalContext,
           { size: stat.size, mtimeMs: stat.mtimeMs },
@@ -205,6 +217,7 @@ export async function clearTrackCoreAnalysisForReanalysis(
 
   await cancelKeyAnalysisForPaths(normalizedFilePath)
 
+  if (isAnalysisLocked(filePath)) return { status: 'skipped', filePath, reason: 'analysis-locked' }
   if (hasSongClear) {
     const analysisFieldsCleared = await LibraryCacheDb.clearSongCacheAnalysisFields(
       listRoot,

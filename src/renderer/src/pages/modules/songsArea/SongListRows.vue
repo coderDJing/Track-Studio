@@ -27,6 +27,8 @@ import CoverPreviewOverlay from './SongListRows/CoverPreviewOverlay.vue'
 import CoverThumbnailImage from './SongListRows/CoverThumbnailImage.vue'
 import CuratedArtistCellContent from './SongListRows/CuratedArtistCellContent.vue'
 import GridReviewNotice from './SongListRows/GridReviewNotice.vue'
+import { isAnalysisLocked, analysisFilePath } from '@renderer/utils/analysisLockState'
+import ContextMenuIcon from '@renderer/components/ContextMenuIcon.vue'
 import BeatGridQualityBadge from './SongListRows/BeatGridQualityBadge.vue'
 import { hasBeatGridQualityBadge as hasBeatGridQualityBadgeForCell } from '@renderer/utils/beatGridQualityDisplay'
 import PlaylistSearchText from './SongListRows/PlaylistSearchText.vue'
@@ -978,6 +980,18 @@ const importBadgeColumn = computed(() =>
                   :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
                   :data-key="getCellKey(item.song, col.key)"
                 >
+                  <bubbleBoxTrigger
+                    v-if="
+                      col.key === importBadgeColumn && isAnalysisLocked(analysisFilePath(item.song))
+                    "
+                    tag="span"
+                    class="analysis-lock-badge"
+                    :title="t('tracks.analysisLocked')"
+                    role="img"
+                    :aria-label="t('tracks.analysisLocked')"
+                  >
+                    <ContextMenuIcon action="tracks.lockAnalysis" />
+                  </bubbleBoxTrigger>
                   <slot :name="`cell-${col.key}`" :song="item.song">
                     <CuratedArtistCellContent
                       v-if="hasCuratedArtistBadge(item.song, col.key)"

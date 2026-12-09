@@ -7,6 +7,7 @@ import {
   mergeSetAutoOrderViews,
   mergeSetOrderBlocks,
   mergeTrackVersions,
+  mergeAnalysisLocks,
   type LibraryMergeRowTransformContext
 } from './rowTransforms'
 
@@ -182,6 +183,7 @@ export const LIBRARY_MERGE_TABLE_PARTICIPANTS: readonly LibraryMergeTablePartici
     strategy: 'row-transform',
     rowTransform: mergePlaylistImports
   },
+  { table: 'track_analysis_locks', strategy: 'row-transform', rowTransform: mergeAnalysisLocks },
   { table: 'track_version_files', strategy: 'row-transform' },
   { table: 'track_versions', strategy: 'row-transform', rowTransform: mergeTrackVersions },
   { table: 'mixtape_items', strategy: 'row-transform', rowTransform: mergeMixtapeItems },

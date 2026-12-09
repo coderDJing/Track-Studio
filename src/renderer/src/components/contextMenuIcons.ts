@@ -23,6 +23,8 @@ const shapes = {
   layers: 'm2 7 8-4 8 4-8 4zM2 11l8 4 8-4M2 15l8 4 8-4',
   convert: 'M3 7h13m-3-3 3 3-3 3M17 14H4m3-3-3 3 3 3',
   fingerprint: 'M3 10a7 7 0 0 1 14 0M6 13v-3a4 4 0 1 1 8 0c0 3 0 5-2 7M10 9v3c0 2-1 4-2 5',
+  lock: 'M5 9h10v9H5zM7 9V6a3 3 0 0 1 6 0v3',
+  unlock: 'M5 9h10v9H5zM7 9V6a3 3 0 0 1 6 0',
   scan: 'M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4M5 10h10',
   filter: 'M2 4h16l-6.5 7v5l-3 1v-6z',
   heart:
@@ -91,6 +93,8 @@ const actions = {
   'tracks.editMetadata': 'tag',
   'metadata.filenameMenu': 'tag',
   'metadata.autoFillMenu': 'tag',
+  'tracks.lockAnalysis': 'lock',
+  'tracks.unlockAnalysis': 'unlock',
   'tracks.clearTrackCache': 'scan',
   'tracks.prioritizeAnalysis': 'scan',
   'fingerprints.analyzeAndAdd': 'fingerprint',

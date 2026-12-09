@@ -1,3 +1,4 @@
+import { isAnalysisLocked } from '../services/analysisLocks'
 import { ipcMain } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { FIXED_MIXTAPE_STEM_MODE } from '../../shared/mixtapeStemMode'
@@ -341,13 +342,18 @@ export function registerCacheHandlers() {
     'track:cache:clear:batch',
     async (_e, payload: string[] | TrackCacheClearBatchPayload) => {
       assertLibraryMergeMutationAllowed()
-      const files = normalizeClearBatchFilePaths(payload)
+      const skippedItems: Array<{ filePath: string; reason: string }> = []
+      const files = normalizeClearBatchFilePaths(payload).filter((filePath) => {
+        if (!isAnalysisLocked(filePath)) return true
+        skippedItems.push({ filePath, reason: 'analysis-locked' })
+        return false
+      })
       const selection = normalizeTrackReanalysisSelection(
         Array.isArray(payload) ? undefined : payload?.selection
       )
       const plan = resolveTrackReanalysisPlan(selection)
       if (files.length === 0 || !hasAnyTrackReanalysisUserSelection(plan)) {
-        return { cleared: 0, queued: 0, skipped: 0, skippedItems: [] }
+        return { cleared: 0, queued: 0, skipped: skippedItems.length, skippedItems }
       }
 
       const gridMode = normalizeAnalysisGridMode(
@@ -356,10 +362,8 @@ export function registerCacheHandlers() {
       )
       if (!isAnalysisGridModeSupported(gridMode, { isDevelopment: is.dev })) {
         // 发布启用开关关闭：明确拒绝，不静默改跑 Normal。
-        const skippedItems = files.map((filePath) => ({
-          filePath,
-          reason: 'dynamic-grid-unavailable'
-        }))
+        for (const filePath of files)
+          skippedItems.push({ filePath, reason: 'dynamic-grid-unavailable' })
         return { cleared: 0, queued: 0, skipped: skippedItems.length, skippedItems }
       }
 
@@ -368,10 +372,7 @@ export function registerCacheHandlers() {
       if (plan.beatGrid) {
         const runtimeBlockReason = resolveTrackAnalysisRuntimeBlockReason()
         if (runtimeBlockReason) {
-          const skippedItems = files.map((filePath) => ({
-            filePath,
-            reason: runtimeBlockReason
-          }))
+          for (const filePath of files) skippedItems.push({ filePath, reason: runtimeBlockReason })
           return {
             cleared: 0,
             queued: 0,
@@ -403,10 +404,11 @@ export function registerCacheHandlers() {
       sendProgress(0)
 
       const clearedFiles: string[] = []
-      const skippedItems: Array<{ filePath: string; reason: string }> = []
       for (let i = 0; i < files.length; i++) {
         const filePath = files[i]
-        if (isInRecordingLibraryAbsPath(filePath)) {
+        if (isAnalysisLocked(filePath)) {
+          skippedItems.push({ filePath, reason: 'analysis-locked' })
+        } else if (isInRecordingLibraryAbsPath(filePath)) {
           skippedItems.push({ filePath, reason: 'recording-library-unsupported' })
         } else if (dynamicGridReanalysis) {
           const sourceState = await verifyReanalysisSource(filePath)
@@ -421,7 +423,9 @@ export function registerCacheHandlers() {
             if (
               result &&
               result.status === 'skipped' &&
-              (result.reason === 'unsupported-location' || result.reason === 'invalid-path')
+              (result.reason === 'unsupported-location' ||
+                result.reason === 'invalid-path' ||
+                result.reason === 'analysis-locked')
             ) {
               skippedItems.push({ filePath: result.filePath, reason: result.reason })
             } else {
@@ -442,8 +446,14 @@ export function registerCacheHandlers() {
         }
       }
 
-      if (clearedFiles.length > 0) {
-        enqueueManualKeyAnalysisBatch(clearedFiles, {
+      const eligible = clearedFiles.filter((filePath) => {
+        if (!isAnalysisLocked(filePath)) return true
+        skippedItems.push({ filePath, reason: 'analysis-locked' })
+        return false
+      })
+      let queued = 0
+      if (eligible.length > 0) {
+        queued = enqueueManualKeyAnalysisBatch(eligible, {
           titleKey: 'tracks.reanalyzingTracks',
           // Dynamic 必须强制计算 BPM，不能被 complete-grid / no-bpm 缓存跳过。
           forceAnalysis: isFullTrackReanalysisPlan(plan) || dynamicGridReanalysis,
@@ -455,13 +465,13 @@ export function registerCacheHandlers() {
                 Array.isArray(payload) ? undefined : payload?.analysisBpmRangeId
               )
             : undefined
-        })
+        }).queued
       }
 
       sendProgress(files.length, true)
       return {
         cleared: clearedFiles.length,
-        queued: clearedFiles.length,
+        queued,
         skipped: skippedItems.length,
         skippedItems
       }

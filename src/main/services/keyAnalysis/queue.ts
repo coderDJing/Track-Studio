@@ -1,6 +1,7 @@
 import type { EventEmitter } from 'node:events'
 import type { Worker } from 'node:worker_threads'
 import path from 'node:path'
+import { isAnalysisLocked } from '../analysisLocks'
 import { is } from '@electron-toolkit/utils'
 import { createKeyAnalysisBackground, type KeyAnalysisBackground } from './background'
 import { createKeyAnalysisPersistence, type KeyAnalysisPersistence } from './persistence'
@@ -374,7 +375,7 @@ export class KeyAnalysisQueue {
     priority: KeyAnalysisPriority,
     options: KeyAnalysisEnqueueOptions = {}
   ) {
-    if (!filePath) return
+    if (!filePath || isAnalysisLocked(filePath)) return
     if (priority === 'background' && !this.background.isEnabled()) return
     this.background.clearBackgroundTimer()
     const normalizedPath = normalizePath(filePath)
@@ -932,7 +933,7 @@ export class KeyAnalysisQueue {
       this.activeByPath.set(job.normalizedPath, job)
 
       void (async () => {
-        const ready = await this.persistence.prepareJob(job)
+        const ready = !isAnalysisLocked(job.filePath) && (await this.persistence.prepareJob(job))
         if (!this.isCurrentWorkerJob(worker, job)) return
         if (!ready) {
           this.dynamicGridScheduler.release(job.jobId)

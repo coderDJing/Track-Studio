@@ -1,3 +1,4 @@
+import { addAnalysisLockMenu } from '@renderer/utils/analysisLockActions'
 import type { ComputedRef, Ref } from 'vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import exportDialog from '@renderer/components/exportDialog'
@@ -107,16 +108,18 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
     const usbMenu = params.canEditUsbPlaylist.value
     const selectedTracksForSetDuration = params.resolveSelectedTracks(song)
 
-    const result = await rightClickMenu({
-      menuArr: params.readOnlyHistory?.value
-        ? [[{ menuName: 'tracks.showInFileExplorer' }], createMusicSearchMenuItems()]
-        : buildPioneerSongMenuGroups(
-            params.canRemoveTracksFromDesktopPlaylist.value,
-            params.canEditUsbPlaylist.value,
-            selectedTracksForSetDuration.length > 1
-          ),
-      clickEvent: event
-    })
+    const menuArr: IMenu[][] = params.readOnlyHistory?.value
+      ? [[{ menuName: 'tracks.showInFileExplorer' }], createMusicSearchMenuItems()]
+      : buildPioneerSongMenuGroups(
+          params.canRemoveTracksFromDesktopPlaylist.value,
+          params.canEditUsbPlaylist.value,
+          selectedTracksForSetDuration.length > 1
+        )
+    const handleLock = addAnalysisLockMenu(
+      menuArr,
+      selectedTracksForSetDuration.filter((song) => !song.fileMissing).map((song) => song.filePath)
+    )
+    const result = await rightClickMenu({ menuArr, clickEvent: event })
     if (result === 'cancel') return
     if (
       (usbMenu || isSavedSongFilterUuid(menuPlaylistKey)) &&
@@ -126,6 +129,7 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
     )
       return
 
+    if (await handleLock(result.menuName)) return
     if (result.menuName === 'library.viewSetLocations') {
       const { updatedTracks } = await params.resolveExistingOperationTracks([song])
       const { default: showSetTrackLocations } =

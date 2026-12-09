@@ -1,7 +1,17 @@
-import { ipcMain } from 'electron'
+import path from 'node:path'
+import { stat } from 'node:fs/promises'
+import { getLibraryDb } from '../libraryDb'
+import {
+  analysisLockEvents,
+  changeAnalysisLocks,
+  listAnalysisLocks
+} from '../services/analysisLocks'
+import { uniqueMainFilePaths } from '../filePathComparison'
+import { BrowserWindow, ipcMain } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import {
   cancelKeyAnalysisBackground,
+  cancelKeyAnalysisForPaths,
   cancelManualKeyAnalysisBatch,
   enqueueKeyAnalysis,
   enqueueKeyAnalysisList,
@@ -56,6 +66,44 @@ const hasFrkbAnalysisAuthority = (payload: { analysisAuthority?: unknown } | nul
   payload?.analysisAuthority === 'frkb'
 
 export function registerKeyAnalysisHandlers() {
+  let updates = Promise.resolve()
+  const broadcastLocks = () => {
+    const snapshot = listAnalysisLocks()
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.webContents.isDestroyed())
+        win.webContents.send('key-analysis:locks-changed', snapshot)
+    }
+  }
+  let refreshScheduled = false
+  analysisLockEvents.on('changed', () => {
+    if (refreshScheduled) return
+    refreshScheduled = true
+    queueMicrotask(() => {
+      refreshScheduled = false
+      broadcastLocks()
+    })
+  })
+  ipcMain.handle('key-analysis:list-locks', () => listAnalysisLocks())
+  ipcMain.handle('key-analysis:set-locks', (_event, paths: unknown, locked: unknown) => {
+    if (
+      typeof locked !== 'boolean' ||
+      !Array.isArray(paths) ||
+      !paths.every((p) => typeof p === 'string' && path.isAbsolute(p))
+    )
+      throw new Error('Invalid analysis lock request')
+    const files = uniqueMainFilePaths(paths.map((file: string) => path.resolve(file)))
+    const library = getLibraryDb()
+    const update = updates.then(async () => {
+      for (const file of files) {
+        if (!(await stat(file)).isFile()) throw new Error('Track file unavailable')
+      }
+      if (!library || getLibraryDb() !== library) throw new Error('Library changed')
+      if (isLibraryMergeMutationLocked()) throw new Error('Library merge in progress')
+      return changeAnalysisLocks(files, locked, cancelKeyAnalysisForPaths)
+    })
+    updates = update.catch(() => {})
+    return update
+  })
   ipcMain.on('key-analysis:queue-visible', (_e, payload: VisibleQueuePayload) => {
     if (isLibraryMergeMutationLocked()) return
     if (!hasFrkbAnalysisAuthority(payload)) return

@@ -1,3 +1,4 @@
+import { analysisLockEvents } from './analysisLocks'
 import { statIfPresent } from '../fileStat'
 import { libraryAudioFileExtensions } from '../../shared/audioFormats'
 import path = require('node:path')
@@ -172,6 +173,8 @@ const runRecycleBinEmptyJob = async (
       success += 1
       removedPaths.push(result.filePath)
     }
+
+    if (success > 0) analysisLockEvents.emit('changed')
 
     let processed = ordinaryEntries.length
     for (const entry of referencedEntries) {

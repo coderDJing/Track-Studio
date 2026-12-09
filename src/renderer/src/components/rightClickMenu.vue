@@ -100,7 +100,8 @@ const submenuStacked = ref(false)
 const explicitParent = shallowRef<IMenu | null>(null)
 const menuText = (key: string) => t(key).replace(/(?:…|\.{3})+\s*$/, '')
 const itemText = (item: IMenu) => {
-  const name = menuText(item.labelKey || item.menuName)
+  const label = menuText(item.labelKey || item.menuName)
+  const name = item.count === undefined ? label : `${label} (${item.count})`
   return item.labelPrefixKey ? `${menuText(item.labelPrefixKey)} · ${name}` : name
 }
 let leaveTimer: ReturnType<typeof setTimeout> | undefined

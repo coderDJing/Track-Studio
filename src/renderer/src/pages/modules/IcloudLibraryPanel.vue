@@ -74,6 +74,8 @@ import { icloudListPresentation } from '@renderer/utils/icloudListPresentation'
 import type { IcloudPicture } from '@shared/icloudLibrary'
 import SongListRows from './songsArea/SongListRows.vue'
 import SongListHeader from './songsArea/SongListHeader.vue'
+import { addAnalysisLockMenu } from '@renderer/utils/analysisLockActions'
+import { analysisFilePath } from '@renderer/utils/analysisLockState'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import selectSongListDialog from '@renderer/components/selectSongListDialog'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
@@ -249,6 +251,7 @@ watch(
         bitrate: metadata?.bitrate,
         container: metadata?.container,
         icloudOrigin: {
+          localFilePath: analysis?.localFilePath,
           relativePath: entry.relativePath.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2'),
           rootToken: token,
           key
@@ -261,6 +264,7 @@ watch(
       comparator: {
         ...comparator,
         isEquivalentSongInfo: (a, b) =>
+          a.icloudOrigin?.localFilePath === b.icloudOrigin?.localFilePath &&
           a.icloudOrigin?.rootToken === b.icloudOrigin?.rootToken &&
           comparator.isEquivalentSongInfo(a, b)
       }
@@ -583,15 +587,15 @@ async function addToPlaylist(libraryName: 'FilterLibrary' | 'CuratedLibrary') {
 async function context(event: MouseEvent, song: ISongInfo) {
   if (!selected.value.includes(song.filePath))
     select({ shiftKey: false, metaKey: false, ctrlKey: false } as MouseEvent, song)
-  const choice = await rightClickMenu({
-    clickEvent: event,
-    menuArr: createIcloudSongMenuArr({
-      canRemoveDownload: entries.value.some(
-        (entry) => selected.value.includes(keyFor(entry)) && entry.residency === 'local'
-      )
-    })
+  const menuArr = createIcloudSongMenuArr({
+    canRemoveDownload: entries.value.some(
+      (entry) => selected.value.includes(keyFor(entry)) && entry.residency === 'local'
+    )
   })
-  if (choice === 'cancel') return
+  const menuSongs = songs.value.filter((item) => selected.value.includes(item.filePath))
+  const handleLock = addAnalysisLockMenu(menuArr, menuSongs.map(analysisFilePath))
+  const choice = await rightClickMenu({ clickEvent: event, menuArr })
+  if (choice === 'cancel' || (await handleLock(choice.menuName))) return
   const search = resolveMusicSearchMenuAction(choice.menuName, song)
   if (search) {
     if (!search.query) error.value = search.emptyMessageKey
@@ -1047,51 +1051,4 @@ onUnmounted(() => {
     </details>
   </section>
 </template>
-<style scoped>
-.icloud-songs {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  color: var(--text);
-  background: var(--bg);
-}
-.song-scroll {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-footer,
-.transfer-details {
-  font-size: 12px;
-  color: var(--text-weak);
-  padding: 4px 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-top: 1px solid var(--border);
-}
-.transfer-details {
-  display: block;
-  max-height: 160px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-.row-action,
-footer button {
-  font: inherit;
-  color: var(--text);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  padding: 1px 4px;
-}
-.row-action {
-  margin-left: 8px;
-  font-size: 12px;
-}
-button:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
-</style>
+<style scoped src="./IcloudLibraryPanel.css"></style>

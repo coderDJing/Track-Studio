@@ -45,6 +45,22 @@ const hasTable = (db: SqliteDatabase, tableName: string): boolean => {
   return typeof row?.name === 'string'
 }
 
+export function mergeAnalysisLocks(context: LibraryMergeRowTransformContext): number {
+  const { sourceDb, targetDb, sourceRoot, targetRoot, sourceFilePathToTarget } = context
+  if (!hasTable(sourceDb, 'track_analysis_locks')) return 0
+  const rows = sourceDb.prepare('SELECT file_path FROM track_analysis_locks').all() as {
+    file_path: string
+  }[]
+  const add = targetDb.prepare('INSERT OR IGNORE INTO track_analysis_locks(file_path) VALUES (?)')
+  let merged = 0
+  for (const { file_path } of rows) {
+    const target = sourceFilePathToTarget.get(mainFilePathKey(path.resolve(sourceRoot, file_path)))
+    if (target)
+      merged += add.run(path.relative(targetRoot, target).split(path.sep).join('/')).changes
+  }
+  return merged
+}
+
 export function mergeTrackVersions(context: LibraryMergeRowTransformContext): number {
   const { sourceDb, targetDb, sourceRoot, targetRoot, sourceFilePathToTarget } = context
   if (!hasTable(sourceDb, 'track_versions') || !hasTable(sourceDb, 'track_version_files')) return 0

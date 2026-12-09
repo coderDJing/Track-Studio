@@ -1,3 +1,4 @@
+import { remapAnalysisLock } from './analysisLocks'
 import { remapImportedFile } from './playlistImportBatches'
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
@@ -85,8 +86,9 @@ export function remapTrackVersionFile(
   toFilePath: string,
   options?: { replaceDestination: boolean }
 ): void {
-  if (!absToLibraryRelative(fromFilePath)) return
   try {
+    remapAnalysisLock(fromFilePath, toFilePath)
+    if (!absToLibraryRelative(fromFilePath)) return
     const db = getLibraryDb()
     if (!db) return
     db.transaction(() => {

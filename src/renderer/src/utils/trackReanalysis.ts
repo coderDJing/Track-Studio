@@ -1,3 +1,8 @@
+import { showNewlySkippedAnalysisLocks } from './analysisLockActions'
+import { uniqueRendererFilePaths } from './filePathComparison'
+import { isAnalysisLocked } from './analysisLockState'
+import confirm from '@renderer/components/confirmDialog'
+import { t } from '@renderer/utils/translate'
 import openTrackReanalysisDialog, {
   type TrackAnalysisDialogPurpose
 } from '@renderer/components/trackReanalysisDialog'
@@ -55,16 +60,24 @@ export const promptTrackAnalysisSelection = async (options: {
   purpose: TrackAnalysisDialogPurpose
   shouldContinue?: () => boolean
 }) => {
-  const files = Array.from(
-    new Set(
-      (Array.isArray(options.filePaths) ? options.filePaths : [])
-        .filter((filePath): filePath is string => {
-          return typeof filePath === 'string' && filePath.trim().length > 0
-        })
-        .map((filePath) => filePath.trim())
-    )
+  const candidates = uniqueRendererFilePaths(
+    (Array.isArray(options.filePaths) ? options.filePaths : [])
+      .filter((filePath): filePath is string => {
+        return typeof filePath === 'string' && filePath.trim().length > 0
+      })
+      .map((filePath) => filePath.trim())
   )
-  if (!files.length) return null
+  const files = candidates.filter((file) => !isAnalysisLocked(file))
+  const lockedCount = candidates.length - files.length
+  if (!files.length) {
+    if (lockedCount && options.shouldContinue?.() !== false)
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('tracks.analysisLocksSkipped', { count: lockedCount })],
+        confirmShow: false
+      })
+    return null
+  }
 
   const runtime = useRuntimeStore()
   const songs = Array.isArray(options.songs) ? options.songs : []
@@ -75,6 +88,7 @@ export const promptTrackAnalysisSelection = async (options: {
   )
   const result = await openTrackReanalysisDialog({
     count: files.length,
+    lockedCount,
     purpose: options.purpose,
     initialSelection,
     canSelectStructureAlone: canSelectStructureAloneFromSongs(
@@ -146,6 +160,7 @@ export const promptAndStartTrackReanalysis = async (
       analysisBpmRangeId: prompted.analysisBpmRangeId,
       gridMode: prompted.analysisGridMode
     })
+    await showNewlySkippedAnalysisLocks(raw)
     const result = normalizeTrackReanalysisStartResult(raw)
     // 主进程兜底：提交瞬间运行时仍未就绪时不会清理任何缓存，这里补一次提示，
     // 避免出现“点了没有任何反应”。

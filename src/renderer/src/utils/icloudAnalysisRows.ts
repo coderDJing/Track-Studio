@@ -5,6 +5,7 @@ import {
 } from '@shared/songBeatGridMapV2'
 
 export type IcloudAnalysisRow = {
+  localFilePath?: string
   key?: string
   bpm?: number
   beatGridMap?: SongBeatGridMapV2
@@ -71,6 +72,7 @@ export function mergeIcloudAnalysis(
     const previous = next[item.relative]
     next[item.relative] = {
       ...previous,
+      localFilePath: item.filePath,
       ...(item.key ? { key: item.key } : {}),
       ...(item.beatGridMap ? { beatGridMap: item.beatGridMap as SongBeatGridMapV2 } : {}),
       ...(typeof bpm === 'number' && bpm > 0 ? { bpm } : {})

@@ -1,3 +1,4 @@
+import { analysisFilePath, isAnalysisLocked } from './analysisLockState'
 import {
   hasRequiredSongEnergyAnalysis,
   hasRequiredSongStructureAnalysis,
@@ -67,6 +68,7 @@ export const resolveMissingAnalysisReasons = (
   options: MissingAnalysisOptions = {}
 ) => {
   const reasons: string[] = []
+  if (isAnalysisLocked(analysisFilePath(song))) return reasons
   if (!hasRequiredSongEnergyAnalysis(song)) reasons.push('missing-energy-score')
   if (!hasUsableKeyAnalysis(song)) reasons.push('missing-key')
   if (isWaveformMissing(song, options)) reasons.push('missing-waveform')

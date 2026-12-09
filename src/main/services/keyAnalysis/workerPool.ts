@@ -1,6 +1,7 @@
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import type { EventEmitter } from 'node:events'
+import { isAnalysisLocked, trackAnalysisWrite } from '../analysisLocks'
 import { Worker } from 'node:worker_threads'
 import { log } from '../../log'
 import { resolveMainWorkerPath } from '../../workerPath'
@@ -366,7 +367,9 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
     const hasGridGeneration = typeof job.gridRequestGeneration === 'number'
     return createWorkerPersistGuard({
       isCurrentJob: () =>
-        (!hasGridGeneration || deps.isCurrentGridRequest(job)) && isCurrentWorkerJob(worker, job),
+        !isAnalysisLocked(job.filePath) &&
+        (!hasGridGeneration || deps.isCurrentGridRequest(job)) &&
+        isCurrentWorkerJob(worker, job),
       expectedAudioIdentity: resolveJobAudioIdentity(job) ?? null,
       readCurrentAudioIdentity: () => readCurrentAudioIdentity(job.filePath)
     })
@@ -859,7 +862,9 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
     const worker = new Worker(workerPath)
 
     worker.on('message', (payload: WorkerPayload) => {
-      void handleWorkerMessage(worker, payload)
+      const job = deps.inFlight.get(payload.jobId)
+      const handling = handleWorkerMessage(worker, payload)
+      if (job) void trackAnalysisWrite(job.filePath, handling)
     })
 
     worker.on('error', (error: Error) => {

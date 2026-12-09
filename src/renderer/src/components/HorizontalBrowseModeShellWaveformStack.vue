@@ -7,6 +7,7 @@ import HorizontalBrowseAudioEditToolbar from '@renderer/components/HorizontalBro
 import HorizontalBrowseCuePanels from '@renderer/components/HorizontalBrowseCuePanels.vue'
 import HorizontalBrowseDeckDetailLane from '@renderer/components/HorizontalBrowseDeckDetailLane.vue'
 import HorizontalBrowseDeckOverviewSection from '@renderer/components/HorizontalBrowseDeckOverviewSection.vue'
+import TrackAnalysisLockButton from './TrackAnalysisLockButton.vue'
 import HorizontalBrowseEditSubModeSwitch from '@renderer/components/HorizontalBrowseEditSubModeSwitch.vue'
 import HorizontalBrowsePitchControl from '@renderer/components/HorizontalBrowsePitchControl.vue'
 import { horizontalBrowsePitchKey } from '@renderer/composables/horizontalBrowse/useHorizontalBrowsePitch'
@@ -274,6 +275,10 @@ onUnmounted(() => {
           :mode="model.audioEdit.subMode.value"
           :disabled="model.audioEdit.saving.value"
           @update:mode="model.audioEdit.subMode.value = $event"
+        />
+        <TrackAnalysisLockButton
+          :song="model.topDeckSong.value"
+          :disabled="model.audioEdit.saving.value"
         />
       </template>
       <template

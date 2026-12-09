@@ -1,3 +1,5 @@
+import { showNewlySkippedAnalysisLocks } from './analysisLockActions'
+import { analysisFilePath, isAnalysisLocked } from './analysisLockState'
 import { RendererFilePathSet, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import confirm from '@renderer/components/confirmDialog'
 import exportDialog from '@renderer/components/exportDialog'
@@ -435,13 +437,21 @@ export async function handleIcloudSongMenuChoice(params: {
 
   if (params.menuName === 'tracks.clearTrackCache') {
     if (!songs.length || !params.rootToken) return
+    const pathFor = (song: ISongInfo) =>
+      analysisFilePath(song) || song.icloudOrigin?.key || song.filePath
     const prompted = await promptTrackAnalysisSelection({
-      filePaths: songs.map((song) => song.icloudOrigin?.key || song.filePath),
-      songs,
+      filePaths: songs.map(pathFor),
+      songs: songs.map((song) => ({ ...song, filePath: pathFor(song) })),
       purpose: 'reanalysis'
     })
     if (!prompted) return
-    const prepared = await prepareSelected(songs, params.onLocalized)
+    const accepted = new Set(prompted.files)
+    const prepared = await prepareSelected(
+      songs.filter(
+        (song) => accepted.has(pathFor(song)) && !isAnalysisLocked(analysisFilePath(song))
+      ),
+      params.onLocalized
+    )
     if (!prepared) return
     const bound = (await window.electron.ipcRenderer.invoke(
       'icloud:bind-analysis',
@@ -470,6 +480,7 @@ export async function handleIcloudSongMenuChoice(params: {
       analysisBpmRangeId: prompted.analysisBpmRangeId,
       gridMode: prompted.analysisGridMode
     })
+    await showNewlySkippedAnalysisLocks(raw)
     const blocked =
       raw && typeof raw === 'object' && (raw as { blocked?: unknown }).blocked === true
     if (blocked) {

@@ -259,6 +259,17 @@
 
 // 排歌块成组方括号导轨（┌─ │ ─┘）：紧贴选中条（3px accent）右侧的左边缘留白区，
 // 首尾各缩进 5px 并向内弯折 5px，相邻排歌块自然断开 10px，不侵占歌名列排版。
+.analysis-lock-badge {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-inline-end: 4px;
+  color: currentColor;
+  .menuIcon {
+    width: 13px;
+    height: 13px;
+  }
+}
+
 .order-block-rail {
   position: absolute;
   left: 0;

@@ -1,3 +1,5 @@
+import { analysisFilePath } from '@renderer/utils/analysisLockState'
+import { addAnalysisLockMenu } from '@renderer/utils/analysisLockActions'
 import { isCloudListActive, isCloudSong } from '@renderer/utils/activeSongListContext'
 import { refreshIcloudState, openIcloudExport } from '@renderer/utils/icloudLibrary'
 import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
@@ -355,12 +357,17 @@ export function useSongItemContextMenu(
         }
       ])
     }
+    const handleLock = addAnalysisLockMenu(
+      menuArr,
+      selectedSongsForMenu.filter((item) => !item.fileMissing).map(analysisFilePath)
+    )
     const result = await rightClickMenu({
       menuArr: arrangeLibraryMenu(menuArr, 'tracks'),
       clickEvent: event
     })
 
     if (result === 'cancel' || isCloudListActive() || isCloudSong(song)) return null
+    if (await handleLock(result.menuName)) return null
     if (
       result.menuName === 'playlist.setAutoOrderLockBlock' ||
       result.menuName === 'playlist.setAutoOrderUnlockBlock'

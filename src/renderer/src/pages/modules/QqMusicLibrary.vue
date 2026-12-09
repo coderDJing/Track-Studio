@@ -27,6 +27,7 @@ import QqMusicTree from './QqMusicTree.vue'
 import QqMusicSongTable from './QqMusicSongTable.vue'
 import QqMusicDownloadStatus from './QqMusicDownloadStatus.vue'
 import LibraryArea from './libraryArea.vue'
+import { addAnalysisLockMenu } from '@renderer/utils/analysisLockActions'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import {
   getMusicSearchOpenFailedMessageKey,
@@ -658,6 +659,10 @@ async function songMenu(event: MouseEvent, clicked: QqTrack, initial: QqTrack[])
     removeFromPlaylist: canRemove,
     reveal: !!clicked.localFilePath
   })
+  const handleLock = addAnalysisLockMenu(
+    menuArr,
+    initial.map((track) => track.localFilePath || '')
+  )
   if (mids.length > 1) menuArr.push([{ menuName: 'playlist.calculateSetDuration' }])
   const choice = await rightClickMenu({
     clickEvent: event,
@@ -665,6 +670,7 @@ async function songMenu(event: MouseEvent, clicked: QqTrack, initial: QqTrack[])
     isValid
   })
   if (choice === 'cancel' || !isValid()) return
+  if (await handleLock(choice.menuName)) return
   const selection = selectedRows.value
   const row = selection.find((track) => track.mid === clicked.mid)
   if (!row) return

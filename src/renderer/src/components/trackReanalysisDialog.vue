@@ -49,6 +49,7 @@ type TrackAnalysisDialogResult = {
 
 const props = defineProps<{
   count: number
+  lockedCount?: number
   initialSelection: TrackReanalysisUserSelection
   canSelectStructureAlone: boolean
   purpose?: TrackAnalysisDialogPurpose
@@ -190,6 +191,9 @@ onUnmounted(() => {
       <div class="dialog-title dialog-header">
         <span>{{ dialogTitle }}</span>
         <span class="analysis-count">· {{ t('tracks.analysisTrackCount', { count }) }}</span>
+        <span v-if="lockedCount" class="analysis-count"
+          >· {{ t('tracks.analysisLocksSkipped', { count: lockedCount }) }}</span
+        >
       </div>
 
       <div class="analysis-content">

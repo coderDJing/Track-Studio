@@ -237,6 +237,7 @@ const exactListenChannels = new Set([
   'fingerprints:addExistingFinished',
   HORIZONTAL_BROWSE_TRANSPORT_SNAPSHOT_EVENT,
   'importFinished',
+  'key-analysis:locks-changed',
   'key-analysis:manual-batch-end',
   'key-analysis:manual-batch-start',
   'key-analysis:stage-update',

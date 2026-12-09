@@ -1061,6 +1061,9 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
   ) {
     instance.exec('ALTER TABLE recycle_bin_records ADD COLUMN original_playlist_uuid TEXT')
   }
+  instance.exec(`CREATE TABLE IF NOT EXISTS track_analysis_locks (file_path TEXT PRIMARY KEY);
+    CREATE INDEX IF NOT EXISTS idx_track_analysis_lock_path
+    ON track_analysis_locks(frkb_file_path_key_mode(file_path, 1));`)
   applyTrackVersionSchema(instance)
   applyCuratedLibrarySyncSchema(instance)
   // 网易云音乐库：独立表族，幂等 DDL，不升 user_version（旧版本忽略这几张表即可）

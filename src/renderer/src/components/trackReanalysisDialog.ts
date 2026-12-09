@@ -17,6 +17,7 @@ export type TrackAnalysisDialogResult = {
 
 type TrackReanalysisDialogOptions = {
   count: number
+  lockedCount?: number
   initialSelection: TrackReanalysisUserSelection
   canSelectStructureAlone: boolean
   purpose?: TrackAnalysisDialogPurpose

@@ -1,3 +1,4 @@
+import { isAnalysisLocked } from './analysisLocks'
 import { EventEmitter } from 'node:events'
 import { is } from '@electron-toolkit/utils'
 import { KeyAnalysisQueue } from './keyAnalysis/queue'
@@ -264,10 +265,13 @@ function pruneUntrackedManualBatchPaths() {
     for (const normalizedPath of Array.from(batch.pendingByPath.keys())) {
       if (isPathTrackedByQueue(normalizedPath)) continue
       batch.pendingByPath.delete(normalizedPath)
+      batch.completed++
       changed = true
     }
     if (changed && batch.pendingByPath.size === 0) {
       finishManualBatch(batch, false, 'job-done')
+    } else if (changed) {
+      emitManualBatchProgress(batch)
     }
   }
 }
@@ -353,7 +357,7 @@ export function enqueueManualKeyAnalysisBatch(
   for (const filePath of Array.isArray(filePaths) ? filePaths : []) {
     if (typeof filePath !== 'string') continue
     const trimmed = filePath.trim()
-    if (!trimmed) continue
+    if (!trimmed || isAnalysisLocked(trimmed)) continue
     const normalized = normalizePath(trimmed)
     if (!normalized || pendingByPath.has(normalized)) continue
     if (isPathPendingInManualBatch(normalized)) continue

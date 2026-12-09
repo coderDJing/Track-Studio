@@ -1,3 +1,4 @@
+import { applyAnalysisLocks, loadAnalysisLocks } from './utils/analysisLockState'
 import { createApp, watch, type AppContext } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
@@ -86,7 +87,12 @@ const initializeApp = async () => {
   } catch {}
   window.electron.ipcRenderer.on('library-setup:state', (_e, payload) => {
     applyLibrarySetupState(payload)
+    void loadAnalysisLocks()
   })
+  window.electron.ipcRenderer.on('key-analysis:locks-changed', (_event, paths: string[]) =>
+    applyAnalysisLocks(paths)
+  )
+  await loadAnalysisLocks()
   const curatedArtistSnapshot = await window.electron.ipcRenderer.invoke('curatedArtists:get')
   runtime.curatedArtistFavorites = normalizeCuratedArtistFavorites(curatedArtistSnapshot)
   const { cleanedSetting, needsCleanup } = initUiSettings(runtime.setting)

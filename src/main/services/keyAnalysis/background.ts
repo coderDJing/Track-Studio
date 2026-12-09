@@ -2,6 +2,7 @@ import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { EventEmitter } from 'node:events'
+import { isAnalysisLocked } from '../analysisLocks'
 import { sweepSongListCovers } from '../covers'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { getLibraryDb } from '../../libraryDb'
@@ -521,7 +522,7 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
       if (!listRoot) continue
       const absFilePath = LibraryCacheDb.resolveCacheFilePath(listRoot, filePath)
       if (!absFilePath) continue
-      if (isExcludedCoreLibraryAbsPath(absFilePath)) continue
+      if (isExcludedCoreLibraryAbsPath(absFilePath) || isAnalysisLocked(absFilePath)) continue
       evaluated.absFilePath = absFilePath
       evaluated.needsCoreAnalysis = !hasKey || !hasBpm || !hasEnergy || !hasStructure
       if (evaluated.needsCoreAnalysis) continue
@@ -619,7 +620,7 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
           const ext = path.extname(entry.name).toLowerCase()
           if (!audioExts.has(ext)) continue
           const filePath = path.join(current.dir, entry.name)
-          if (isExcludedCoreLibraryAbsPath(filePath)) continue
+          if (isExcludedCoreLibraryAbsPath(filePath) || isAnalysisLocked(filePath)) continue
           const normalizedPath = normalizePath(filePath)
           if (deps.pendingByPath.has(normalizedPath) || deps.activeByPath.has(normalizedPath)) {
             continue

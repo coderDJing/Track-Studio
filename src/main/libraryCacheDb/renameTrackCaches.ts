@@ -15,7 +15,10 @@ function cacheKeys(root: Root, filePath: string) {
   if (!file) throw new Error('Invalid track cache path')
   const keys = [[root.key, file.key]]
   if (file.keyRaw) keys.push([root.key, file.keyRaw])
-  if (root.legacyAbs && file.legacyAbs) keys.push([root.legacyAbs, file.legacyAbs])
+  if (root.legacyAbs && file.legacyAbs) {
+    keys.push([root.legacyAbs, file.legacyAbs])
+    if (root.abs !== root.legacyAbs || file.abs !== file.legacyAbs) keys.push([root.abs, file.abs])
+  }
   return keys
 }
 

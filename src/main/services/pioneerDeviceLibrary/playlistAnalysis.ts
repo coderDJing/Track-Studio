@@ -1,3 +1,4 @@
+import { isAnalysisLocked } from '../analysisLocks'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { enqueueKeyAnalysisList } from '../keyAnalysisQueue'
@@ -133,6 +134,7 @@ async function prepareExternalPlaybackSourcePlaylistAnalysis(params: {
       continue
     }
 
+    if (isAnalysisLocked(filePath)) continue
     if (!cached) {
       await LibraryCacheDb.upsertExternalAnalysisCacheEntry(
         context,
