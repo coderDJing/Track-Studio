@@ -5,9 +5,9 @@ const EDGE_MARGIN = 14
 const TOP_SAFE = 48
 const BOTTOM_SAFE = 42
 const BALL_SIZE = 42
-export const CART_PANEL_WIDTH = 268
+const PANEL_WIDTH = 496
 const PANEL_MIN_HEIGHT = 220
-const PANEL_MAX_HEIGHT = 384
+const PANEL_MAX_HEIGHT = 438
 
 type PersistedCartUi = {
   expanded: boolean
@@ -30,7 +30,7 @@ const defaultPositions = (): PersistedCartUi => {
     expanded: false,
     ballX: vw - BALL_SIZE - EDGE_MARGIN,
     ballY: vh - BALL_SIZE - 88,
-    panelX: vw - CART_PANEL_WIDTH - EDGE_MARGIN,
+    panelX: vw - PANEL_WIDTH - EDGE_MARGIN,
     panelY: Math.max(TOP_SAFE, vh - PANEL_MAX_HEIGHT - 88)
   }
 }
@@ -61,6 +61,7 @@ export function useSongCartPosition() {
   const ballY = ref(initial.ballY)
   const panelX = ref(initial.panelX)
   const panelY = ref(initial.panelY)
+  const panelWidth = ref(PANEL_WIDTH)
   const moving = ref(false)
 
   let draggingTarget: 'ball' | 'panel' | null = null
@@ -75,7 +76,8 @@ export function useSongCartPosition() {
     const vh = viewportHeight()
     ballX.value = Math.round(clamp(ballX.value, EDGE_MARGIN, vw - BALL_SIZE - EDGE_MARGIN))
     ballY.value = Math.round(clamp(ballY.value, TOP_SAFE, vh - BALL_SIZE - BOTTOM_SAFE))
-    panelX.value = Math.round(clamp(panelX.value, EDGE_MARGIN, vw - CART_PANEL_WIDTH - EDGE_MARGIN))
+    panelWidth.value = Math.min(PANEL_WIDTH, vw - 2 * EDGE_MARGIN)
+    panelX.value = Math.round(clamp(panelX.value, EDGE_MARGIN, vw - panelWidth.value - EDGE_MARGIN))
     panelY.value = Math.round(clamp(panelY.value, TOP_SAFE, vh - PANEL_MIN_HEIGHT - BOTTOM_SAFE))
   }
 
@@ -110,7 +112,7 @@ export function useSongCartPosition() {
       const vw = viewportWidth()
       const vh = viewportHeight()
       const onLeft = ballX.value + BALL_SIZE / 2 < vw / 2
-      panelX.value = onLeft ? EDGE_MARGIN : vw - CART_PANEL_WIDTH - EDGE_MARGIN
+      panelX.value = onLeft ? EDGE_MARGIN : vw - panelWidth.value - EDGE_MARGIN
       panelY.value = clamp(
         ballY.value - PANEL_MAX_HEIGHT + BALL_SIZE,
         TOP_SAFE,
@@ -212,6 +214,9 @@ export function useSongCartPosition() {
     ballY,
     panelX,
     panelY,
+    panelWidth,
+    panelMaxHeight: PANEL_MAX_HEIGHT,
+    bottomSafe: BOTTOM_SAFE,
     moving,
     toggleExpanded,
     startBallPointer,

@@ -12,13 +12,17 @@ import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useSongCartStore } from '@renderer/stores/songCart'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import confirm from '@renderer/components/confirmDialog'
+import ConfirmDialog from '@renderer/components/confirmDialog.vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import WaveformPreviewCell from '@renderer/pages/modules/songsArea/SongListRows/WaveformPreviewCell.vue'
 import { focusSongFromGlobalSearch } from '@renderer/utils/focusSongFromGlobalSearch'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
+import {
+  getSongListFieldDisplayValue,
+  resolveSongListKeyDisplayStyle
+} from '@renderer/utils/songListFieldDisplay'
 import { formatBpmDisplay } from '@renderer/utils/bpm'
 import {
   canPreviewSongCartItem,
@@ -34,7 +38,7 @@ import {
   songCartDragSession,
   startSongCartDrag
 } from '@renderer/utils/songCart/songCartDragOut'
-import { CART_PANEL_WIDTH, useSongCartPosition } from './useSongCartPosition'
+import { useSongCartPosition } from './useSongCartPosition'
 import { useSongCartWaveformPreview } from './useSongCartWaveformPreview'
 
 const runtime = useRuntimeStore()
@@ -48,6 +52,8 @@ const insertIndex = ref<number | null>(null)
 const flashingIds = ref<Set<string>>(new Set())
 const visibleToast = ref<{ text: string; tone: 'ok' | 'warn' } | null>(null)
 const anchorId = ref('')
+const showClearDialog = ref(false)
+const clearPreviewLimit = 3
 let flashTimer: ReturnType<typeof setTimeout> | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -57,13 +63,16 @@ const {
   ballY,
   panelX,
   panelY,
+  panelWidth,
+  panelMaxHeight,
+  bottomSafe,
   moving,
   toggleExpanded,
   startBallPointer,
   startPanelHeaderPointer
 } = useSongCartPosition()
 
-const renderWidth = computed(() => CART_PANEL_WIDTH - 28)
+const renderWidth = computed(() => panelWidth.value - 56)
 const {
   setWaveformCanvasRef,
   isWaveformPreviewActive,
@@ -92,38 +101,30 @@ const ballStyle = computed(() => ({
 }))
 
 const panelStyle = computed(() => ({
+  width: `${panelWidth.value}px`,
+  maxHeight: `min(${panelMaxHeight}px, calc(100vh - ${panelY.value + bottomSafe}px))`,
   transform: `translate3d(${panelX.value}px, ${panelY.value}px, 0)`
 }))
 
-const insertLineStyle = computed(() => {
-  if (insertIndex.value === null) return null
-  const rowStride = 46
-  const top = 4 + insertIndex.value * rowStride
-  return { top: `${top}px` }
-})
-
 const hasUnavailable = computed(() => Object.keys(cart.unavailable).length > 0)
+
+const statusText = computed(() => {
+  if (visibleToast.value) return visibleToast.value.text
+  if (cart.selectedIds.length)
+    return t('songCart.selectedCount', { count: cart.selectedIds.length })
+  return cart.count ? t('songCart.dragOutHint') : ''
+})
 
 const itemDisplayTitle = (item: SongCartItem) =>
   String(item.song.title || item.song.fileName || '').trim()
 
-const itemFullLabel = (item: SongCartItem) => {
-  const title = itemDisplayTitle(item)
-  const artist = String(item.song.artist || '').trim()
-  return artist ? `${title} - ${artist}` : title
-}
+const itemKey = (item: SongCartItem) =>
+  getSongListFieldDisplayValue(item.song, 'key', {
+    keyDisplayStyle: resolveSongListKeyDisplayStyle(runtime.setting.keyDisplayStyle),
+    isDesktopRekordboxSong: false
+  }) || '—'
 
-const itemMetaText = (item: SongCartItem) => {
-  const bpm = item.song.bpm ? formatBpmDisplay(item.song.bpm) : ''
-  const key = String(item.song.key || '').trim()
-  return [bpm, key].filter((part) => part && part !== '-' && part !== '--').join(' · ')
-}
-
-const itemOriginFallbackText = (item: SongCartItem) => {
-  const reasonKey = cart.unavailable[item.id]
-  if (reasonKey) return t(reasonKey)
-  return item.originLabel || t('songCart.origin.file')
-}
+const itemOrigin = (item: SongCartItem) => item.originLabel || t('songCart.origin.file')
 
 const resolveInsertIndexFromEvent = (event: DragEvent): number => {
   const listEl = listRef.value
@@ -261,14 +262,10 @@ const handlePanelKeyDown = (event: KeyboardEvent) => {
   cart.removeItems([...cart.selectedIds])
 }
 
-const handleClearClick = async () => {
-  if (!cart.count) return
-  const res = await confirm({
-    title: t('songCart.clear'),
-    confirmText: t('common.confirm'),
-    content: [t('songCart.clearConfirm', { count: cart.count })]
-  })
-  if (res === 'confirm') cart.clear()
+const confirmClear = () => {
+  cart.clear()
+  showClearDialog.value = false
+  toggleExpanded(false)
 }
 
 const canLocateItem = (item: SongCartItem) => {
@@ -467,6 +464,7 @@ onBeforeUnmount(() => {
     :title="t('songCart.open')"
     :aria-label="t('songCart.open')"
     @mousedown="startBallPointer"
+    @click="$event.detail === 0 && toggleExpanded(true)"
     @dragover="handleBallDragOver"
     @dragleave="handleBallDragLeave"
     @drop="handleBallDrop"
@@ -517,26 +515,18 @@ onBeforeUnmount(() => {
           <path d="M7.2 12.1h3.6" />
         </svg>
         <span class="song-cart-panel__title">{{ t('songCart.title') }}</span>
-        <span class="song-cart-panel__count">{{ cart.count }}</span>
+        <span class="song-cart-panel__count">{{
+          t('songCart.itemCount', { count: cart.count })
+        }}</span>
       </div>
       <div class="song-cart-panel__actions">
-        <bubbleBoxTrigger
-          tag="button"
-          type="button"
-          class="song-cart-panel__toggle"
-          :class="{ 'is-active': cart.autoRemoveOnDragOut }"
-          :title="t('songCart.autoRemoveTip')"
-          @click="cart.setAutoRemove(!cart.autoRemoveOnDragOut)"
-        >
-          {{ t('songCart.autoRemove') }}
-        </bubbleBoxTrigger>
         <bubbleBoxTrigger tag="span" :title="t('songCart.clear')">
           <button
             type="button"
             class="song-cart-panel__icon-btn"
             :disabled="cart.count === 0"
             :aria-label="t('songCart.clear')"
-            @click="handleClearClick"
+            @click="showClearDialog = true"
           >
             <svg
               viewBox="0 0 16 16"
@@ -573,9 +563,27 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <div v-if="cart.count" class="song-cart-panel__columns song-cart-fields">
+      <span>{{ t('columns.title') }}</span>
+      <span>{{ t('columns.bpm') }}</span>
+      <span>{{ t('columns.key') }}</span>
+      <span>{{ t('columns.duration') }}</span>
+    </div>
+
     <div class="song-cart-panel__body" tabindex="0" @keydown="handlePanelKeyDown">
       <div v-if="!cart.items.length" class="song-cart-panel__empty">
-        {{ panelDragOver ? t('songCart.dropHere') : t('songCart.empty') }}
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 14l3-9h12l3 9v5H3z M3 14h5l2 3h4l2-3h5" />
+        </svg>
+        <strong>{{ panelDragOver ? t('songCart.dropHere') : t('songCart.emptyTitle') }}</strong>
+        <span>{{ t('songCart.empty') }}</span>
       </div>
       <OverlayScrollbarsComponent
         v-else
@@ -588,19 +596,14 @@ onBeforeUnmount(() => {
       >
         <div ref="listRef" class="song-cart-panel__list">
           <div
-            v-if="insertLineStyle"
-            class="song-cart-panel__insert-line"
-            :style="insertLineStyle"
-            aria-hidden="true"
-          />
-          <div
-            v-for="item in cart.items"
+            v-for="(item, index) in cart.items"
             :key="item.id"
             class="song-cart-row"
             :class="{
               'is-selected': cart.selectedIds.includes(item.id),
-              'is-unavailable': Boolean(cart.unavailable[item.id]),
-              'is-flash': flashingIds.has(item.id)
+              'is-flash': flashingIds.has(item.id),
+              'insert-before': insertIndex === index,
+              'insert-after': index === cart.count - 1 && insertIndex === cart.count
             }"
             draggable="true"
             @click="selectRow(item, $event)"
@@ -608,40 +611,23 @@ onBeforeUnmount(() => {
             @contextmenu.stop.prevent="handleRowContextMenu(item, $event)"
             @dragstart.stop="handleRowDragStart(item, $event)"
           >
-            <div class="song-cart-row__top">
+            <div class="song-cart-row__top song-cart-fields">
               <bubbleBoxTrigger
-                class="song-cart-row__label"
-                :title="itemFullLabel(item)"
+                class="song-cart-row__title song-cart-clip"
+                :title="itemDisplayTitle(item)"
                 only-when-overflow
               >
-                <span>{{ itemDisplayTitle(item) }}</span>
-                <span v-if="item.song.artist" class="song-cart-row__artist">
-                  – {{ item.song.artist }}
-                </span>
+                {{ itemDisplayTitle(item) }}
               </bubbleBoxTrigger>
-              <span v-if="itemMetaText(item)" class="song-cart-row__meta">
-                {{ itemMetaText(item) }}
-              </span>
+              <span class="song-cart-row__metric">{{ formatBpmDisplay(item.song.bpm, '—') }}</span>
               <bubbleBoxTrigger
-                v-if="cart.unavailable[item.id]"
-                tag="span"
-                class="song-cart-row__warn"
-                :title="t(cart.unavailable[item.id])"
+                class="song-cart-row__metric song-cart-clip"
+                :title="String(itemKey(item))"
+                only-when-overflow
               >
-                <svg
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="8" cy="8" r="6" />
-                  <path d="M8 5.2v3.3" />
-                  <circle cx="8" cy="10.9" r=".65" fill="currentColor" stroke="none" />
-                </svg>
+                {{ itemKey(item) }}
               </bubbleBoxTrigger>
+              <span class="song-cart-row__metric">{{ item.song.duration || '—' }}</span>
               <bubbleBoxTrigger
                 tag="button"
                 type="button"
@@ -663,7 +649,31 @@ onBeforeUnmount(() => {
                 </svg>
               </bubbleBoxTrigger>
             </div>
+            <div class="song-cart-row__details">
+              <bubbleBoxTrigger class="song-cart-clip" :title="item.song.artist" only-when-overflow>
+                {{ item.song.artist || t('tracks.unknownArtist') }}
+              </bubbleBoxTrigger>
+              <div class="song-cart-row__origin">
+                <svg
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M1.5 4h5l1.4 1.5h6.6v7h-13z" />
+                </svg>
+                <bubbleBoxTrigger
+                  class="song-cart-clip"
+                  :title="itemOrigin(item)"
+                  only-when-overflow
+                >
+                  {{ itemOrigin(item) }}
+                </bubbleBoxTrigger>
+              </div>
+            </div>
             <div
+              v-if="canPreviewSongCartItem(item) && !cart.unavailable[item.id]"
               class="song-cart-row__wave-wrap"
               draggable="false"
               @mousedown.stop
@@ -671,7 +681,6 @@ onBeforeUnmount(() => {
               @dragstart.stop.prevent
             >
               <WaveformPreviewCell
-                v-if="canPreviewSongCartItem(item) && !cart.unavailable[item.id]"
                 class="song-cart-row__waveform"
                 :song="item.song"
                 :row-key="`cart:${item.id}`"
@@ -686,23 +695,75 @@ onBeforeUnmount(() => {
                 :get-waveform-placeholder-title="getWaveformPlaceholderTitle"
                 :get-waveform-preview-playhead-style="getWaveformPreviewPlayheadStyle"
               />
-              <div v-else class="song-cart-row__origin-pill">
-                {{ itemOriginFallbackText(item) }}
-              </div>
+            </div>
+            <div v-else-if="cart.unavailable[item.id]" class="song-cart-row__warning">
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 1.8l6.4 11.7H1.6z M8 5.7v3.8 M8 10.8v1" />
+              </svg>
+              {{ t(cart.unavailable[item.id]) }}
             </div>
           </div>
         </div>
       </OverlayScrollbarsComponent>
     </div>
 
-    <footer
-      v-if="visibleToast"
-      class="song-cart-panel__toast"
-      :class="{ 'is-warn': visibleToast.tone === 'warn' }"
-    >
-      {{ visibleToast.text }}
+    <footer class="song-cart-panel__footer">
+      <bubbleBoxTrigger
+        tag="label"
+        class="song-cart-panel__toggle"
+        :title="t('songCart.autoRemoveTip')"
+      >
+        <input
+          type="checkbox"
+          :checked="cart.autoRemoveOnDragOut"
+          @change="cart.setAutoRemove(!cart.autoRemoveOnDragOut)"
+        />
+        {{ t('songCart.autoRemove') }}
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        tag="span"
+        class="song-cart-panel__status song-cart-clip"
+        role="status"
+        :class="{ 'is-warn': visibleToast?.tone === 'warn' }"
+        :title="statusText"
+        only-when-overflow
+      >
+        {{ statusText }}
+      </bubbleBoxTrigger>
     </footer>
   </section>
+
+  <ConfirmDialog
+    v-if="showClearDialog"
+    :title="t('songCart.clear')"
+    :content="[t('songCart.clearConfirm', { count: cart.count })]"
+    :confirm-text="t('songCart.clear')"
+    :confirm-disabled="!cart.count"
+    :inner-width="440"
+    @cancel="showClearDialog = false"
+    @confirm="confirmClear"
+  >
+    <ul class="song-cart-clear__preview">
+      <li v-for="item in cart.items.slice(0, clearPreviewLimit)" :key="item.id">
+        <bubbleBoxTrigger class="song-cart-clip" :title="itemDisplayTitle(item)" only-when-overflow>
+          {{ itemDisplayTitle(item) }}
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger class="song-cart-clip" :title="itemOrigin(item)" only-when-overflow>
+          {{ itemOrigin(item) }}
+        </bubbleBoxTrigger>
+      </li>
+      <li v-if="cart.count > clearPreviewLimit" class="song-cart-clear__more">
+        {{ t('songCart.moreTracks', { count: cart.count - clearPreviewLimit }) }}
+      </li>
+    </ul>
+    <p class="song-cart-clear__scope">{{ t('songCart.clearScope') }}</p>
+  </ConfirmDialog>
 </template>
 
 <style scoped lang="scss" src="./SongCartOverlay.scss"></style>
