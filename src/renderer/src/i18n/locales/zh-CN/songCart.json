@@ -1,15 +1,15 @@
 {
   "songCart": {
-    "title": "购物车",
-    "open": "打开歌曲购物车",
-    "collapse": "收起购物车",
+    "title": "暂存箱",
+    "open": "打开暂存箱",
+    "collapse": "收起暂存箱",
     "empty": "把歌单或播放器里的曲目拖到这里",
-    "dropHere": "松手放入购物车",
+    "dropHere": "松手放入暂存箱",
     "autoRemove": "拖出后移出",
-    "autoRemoveTip": "成功拖出到目标后，自动从购物车移出对应曲目",
-    "clear": "清空购物车",
-    "clearConfirm": "确定要清空购物车里的全部 {count} 首曲目吗？",
-    "dragPlayerHint": "拖动曲目到歌单、播放器或购物车",
+    "autoRemoveTip": "成功拖出到目标后，自动从暂存箱移出对应曲目",
+    "clear": "清空暂存箱",
+    "clearConfirm": "确定要清空暂存箱里的全部 {count} 首曲目吗？",
+    "dragPlayerHint": "拖动曲目到歌单、播放器或暂存箱",
     "itemCount": "{count} 首",
     "origin": {
       "recycleBin": "回收站",
@@ -25,7 +25,7 @@
     "menu": {
       "play": "加载到播放器",
       "locate": "定位到原歌单",
-      "remove": "从购物车移出",
+      "remove": "从暂存箱移出",
       "removeUnavailable": "移除不可用的曲目"
     },
     "action": {

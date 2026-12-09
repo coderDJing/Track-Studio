@@ -1,15 +1,15 @@
 {
   "songCart": {
-    "title": "Cart",
-    "open": "Open track cart",
-    "collapse": "Collapse cart",
+    "title": "Crate",
+    "open": "Open crate",
+    "collapse": "Collapse crate",
     "empty": "Drag tracks from lists or players here",
-    "dropHere": "Drop to add to cart",
+    "dropHere": "Drop to add to crate",
     "autoRemove": "Remove on drop",
-    "autoRemoveTip": "Automatically remove tracks from cart after a successful drop",
-    "clear": "Clear cart",
-    "clearConfirm": "Clear all {count} tracks in the cart?",
-    "dragPlayerHint": "Drag track to a playlist, player, or cart",
+    "autoRemoveTip": "Automatically remove tracks from crate after a successful drop",
+    "clear": "Clear crate",
+    "clearConfirm": "Clear all {count} tracks in the crate?",
+    "dragPlayerHint": "Drag track to a playlist, player, or crate",
     "itemCount": "{count} tracks",
     "origin": {
       "recycleBin": "Recycle Bin",
@@ -25,7 +25,7 @@
     "menu": {
       "play": "Load in player",
       "locate": "Reveal in source playlist",
-      "remove": "Remove from cart",
+      "remove": "Remove from crate",
       "removeUnavailable": "Remove unavailable tracks"
     },
     "action": {

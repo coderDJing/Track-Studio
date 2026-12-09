@@ -475,14 +475,15 @@ onBeforeUnmount(() => {
       viewBox="0 0 18 18"
       fill="none"
       stroke="currentColor"
-      stroke-width="1.5"
+      stroke-width="1.45"
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d="M2.2 3.2h2.2l1.6 7.4h7.8l1.5-5.2H5.1" />
-      <circle cx="7.2" cy="14" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="13.2" cy="14" r="1.2" fill="currentColor" stroke="none" />
+      <path d="M5 4.2h8" />
+      <path d="M3.8 6.8h10.4" />
+      <path d="M2.6 9.4h12.8l-.9 5.4a1 1 0 0 1-1 .8H4.5a1 1 0 0 1-1-.8l-.9-5.4Z" />
+      <path d="M7.2 12.1h3.6" />
     </svg>
     <span v-if="cart.count > 0" class="song-cart-ball__badge">{{ cart.count }}</span>
   </bubbleBoxTrigger>
@@ -505,14 +506,15 @@ onBeforeUnmount(() => {
           viewBox="0 0 18 18"
           fill="none"
           stroke="currentColor"
-          stroke-width="1.5"
+          stroke-width="1.45"
           stroke-linecap="round"
           stroke-linejoin="round"
           aria-hidden="true"
         >
-          <path d="M2.2 3.2h2.2l1.6 7.4h7.8l1.5-5.2H5.1" />
-          <circle cx="7.2" cy="14" r="1.2" fill="currentColor" stroke="none" />
-          <circle cx="13.2" cy="14" r="1.2" fill="currentColor" stroke="none" />
+          <path d="M5 4.2h8" />
+          <path d="M3.8 6.8h10.4" />
+          <path d="M2.6 9.4h12.8l-.9 5.4a1 1 0 0 1-1 .8H4.5a1 1 0 0 1-1-.8l-.9-5.4Z" />
+          <path d="M7.2 12.1h3.6" />
         </svg>
         <span class="song-cart-panel__title">{{ t('songCart.title') }}</span>
         <span class="song-cart-panel__count">{{ cart.count }}</span>
