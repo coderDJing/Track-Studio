@@ -181,10 +181,16 @@ const panelStyle = useAnchoredPopover(isOpen, triggerRef, panelRef, {
   maxHeight: () => props.maxHeight,
   contentHeight: () => (panelRef.value?.querySelector('ul')?.scrollHeight ?? 0) + 2
 })
-watch([highlightIndex, () => panelStyle.value.maxHeight], async () => {
-  await nextTick()
-  panelRef.value?.querySelector('.is-highlighted')?.scrollIntoView({ block: 'nearest' })
-})
+// 展开首帧浮层尚未定位（隐藏态挂在 body 末尾的文档流中），此时 scrollIntoView
+// 会滚动整个页面导致宿主弹窗闪动；必须等浮层定位可见后再滚动高亮项。
+watch(
+  [highlightIndex, () => panelStyle.value.visibility, () => panelStyle.value.maxHeight],
+  async () => {
+    if (panelStyle.value.visibility !== 'visible') return
+    await nextTick()
+    panelRef.value?.querySelector('.is-highlighted')?.scrollIntoView({ block: 'nearest' })
+  }
+)
 watch(
   () => props.disabled,
   (disabled) => {
