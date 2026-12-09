@@ -16,8 +16,7 @@ import { HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM } from '@renderer/composables/horizon
 import {
   resolveHorizontalBrowseDeckDurationSeconds,
   resolveHorizontalBrowseDeckGridBpm,
-  resolveHorizontalBrowseDeckSyncUiEnabled,
-  resolveHorizontalBrowseDeckWaveformGain
+  resolveHorizontalBrowseDeckSyncUiEnabled
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseShellState'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import {
@@ -221,8 +220,6 @@ const resolveDeckWaveformPlaybackActive = (deck: DeckKey) =>
   })
 const topDeckWaveformPlaybackActive = computed(() => resolveDeckWaveformPlaybackActive('top'))
 const bottomDeckWaveformPlaybackActive = computed(() => resolveDeckWaveformPlaybackActive('bottom'))
-const resolveDeckWaveformGain = (deck: DeckKey) =>
-  resolveHorizontalBrowseDeckWaveformGain(resolveTransportDeckSnapshot(deck))
 const topDeckCueActive = computed(
   () => resolveDeckCuePreviewRuntimeState('top').active || deckPendingCuePreviewOnLoad.top
 )
@@ -883,7 +880,6 @@ const waveformStackModel: HorizontalBrowseModeShellWaveformStackModel = {
   stopDeckTempoNudge,
   openDeckMoveDialog,
   resolveDeckPlaybackRateForTransport,
-  resolveDeckWaveformGain,
   isDeckWaveformDragging,
   resolveDeckWaveformDragAnchorSec,
   shouldPreserveGridShiftPhase,

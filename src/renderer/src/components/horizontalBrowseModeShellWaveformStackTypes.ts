@@ -119,7 +119,6 @@ export type HorizontalBrowseModeShellWaveformStackModel = {
   stopDeckTempoNudge: DeckTempoNudge['stopDeckTempoNudge']
   openDeckMoveDialog: DeckMove['openDeckMoveDialog']
   resolveDeckPlaybackRateForTransport: DeckTempoNudge['resolveDeckPlaybackRateForTransport']
-  resolveDeckWaveformGain: (deck: DeckKey) => number
   isDeckWaveformDragging: DeckTransportInteractions['isDeckWaveformDragging']
   resolveDeckWaveformDragAnchorSec: DeckTransportInteractions['resolveDeckWaveformDragAnchorSec']
   shouldPreserveGridShiftPhase: (deck: DeckKey) => boolean
