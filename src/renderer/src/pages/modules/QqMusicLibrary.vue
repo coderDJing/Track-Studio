@@ -909,6 +909,7 @@ onUnmounted(() => {
   flex-direction: column;
   width: 100%;
   height: 100%;
+  background: var(--bg-chrome);
   overflow: hidden;
 }
 .qq-membership {

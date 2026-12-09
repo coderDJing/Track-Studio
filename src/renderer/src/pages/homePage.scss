@@ -17,6 +17,7 @@
   max-height: 0;
   opacity: 0;
   transform: translateY(8px);
+  background-color: var(--bg-chrome);
   border-top: 1px solid transparent;
   position: relative;
   overflow: hidden;
@@ -115,10 +116,10 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--bg) 97%, var(--text) 3%);
+  background: var(--bg);
 
-  &.is-active {
-    background: color-mix(in srgb, var(--bg) 92%, var(--accent) 8%);
+  &.is-active :deep(.songs-pane-header) {
+    box-shadow: inset 0 2px 0 var(--accent);
   }
 }
 

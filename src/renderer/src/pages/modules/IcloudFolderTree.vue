@@ -92,22 +92,27 @@ onUnmounted(() => {
 .icloud-folder-tree {
   height: 100%;
   overflow: auto;
-  background: var(--bg);
+  background: var(--bg-chrome);
   color: var(--text);
 }
 header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px;
-  font-size: 12px;
+  height: 35px;
+  box-sizing: border-box;
+  padding: 0 10px 0 16px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   color: var(--text-weak);
 }
 button {
-  background: transparent;
+  background: var(--vscode-btn-bg, var(--bg-elev));
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 4px;
+  padding: 2px 8px;
   cursor: pointer;
   font: inherit;
 }

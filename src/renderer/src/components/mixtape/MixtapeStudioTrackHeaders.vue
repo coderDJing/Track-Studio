@@ -185,7 +185,7 @@ const activeTrack = computed(() => {
   flex-direction: column;
   gap: var(--studio-lane-gap);
   box-sizing: border-box;
-  background: var(--bg);
+  background: var(--bg-chrome);
   color: var(--text);
 }
 .studio-lane-summary {

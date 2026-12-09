@@ -150,7 +150,7 @@ const horizontalModeShellViewMode = computed(() =>
 const mainWindowTopGapStyle = computed(() => ({
   height: `${mainWindowTopGapHeight}px`,
   flex: `0 0 ${mainWindowTopGapHeight}px`,
-  backgroundColor: 'var(--bg)',
+  backgroundColor: 'var(--bg-chrome)',
   borderBottom: '1px solid var(--border)',
   boxSizing: 'border-box' as const,
   position: 'relative' as const,
