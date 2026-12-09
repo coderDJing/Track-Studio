@@ -73,9 +73,7 @@ vi.mock('../bootstrap/settings', () => ({
   broadcastSystemThemeIfNeeded: vi.fn()
 }))
 vi.mock('../platform/windowsContextMenu', () => ({
-  clearWindowsContextMenuSignature: vi.fn(),
-  ensureWindowsContextMenuIfNeeded: vi.fn(),
-  removeWindowsContextMenu: vi.fn()
+  syncWindowsContextMenu: vi.fn()
 }))
 vi.mock('../menu/macMenu', () => ({ rebuildMacMenusForCurrentFocus: vi.fn() }))
 vi.mock('../curatedArtistLibrary', () => ({
@@ -341,3 +339,24 @@ describe('cloud sync userKey lifecycle', () => {
     expect(await invoke('cloudSync/config/get')).toMatchObject({ userKey: '' })
   })
 })
+
+it.runIf(process.platform === 'win32')(
+  'checks the Explorer menu only for relevant setting changes',
+  async () => {
+    const { syncWindowsContextMenu } = await import('../platform/windowsContextMenu')
+    Object.assign(mocks.store.settingConfig, {
+      enableExplorerContextMenu: true,
+      audioExt: ['mp3'],
+      windowsContextMenuSignature: 'registered'
+    })
+    await invoke('setSetting', {
+      ...mocks.store.settingConfig,
+      windowsContextMenuSignature: 'stale'
+    })
+    expect(syncWindowsContextMenu).not.toHaveBeenCalled()
+    expect(mocks.store.settingConfig.windowsContextMenuSignature).toBe('registered')
+    await invoke('setSetting', { ...mocks.store.settingConfig, audioExt: ['mp3', 'wav'] })
+    await invoke('setSetting', { ...mocks.store.settingConfig, enableExplorerContextMenu: false })
+    expect(syncWindowsContextMenu).toHaveBeenCalledTimes(2)
+  }
+)

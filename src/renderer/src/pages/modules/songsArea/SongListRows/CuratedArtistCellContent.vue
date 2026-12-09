@@ -55,17 +55,19 @@ const valueTitle = computed(() => String(props.value))
 .curated-artist-count-badge {
   flex: 0 0 auto;
   margin-left: auto;
-  min-width: 24px;
+  box-sizing: border-box;
+  min-width: 18px;
   max-width: 56px;
   height: 16px;
   line-height: 16px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: rgba(200, 162, 60, 0.14);
-  border: 1px solid rgba(200, 162, 60, 0.34);
-  color: #a67a08;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text-weak);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-shadow: none;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -456,7 +456,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   background: transparent;
   color: var(--text-weak);
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) max-content 12px;
+  grid-template-columns: 18px minmax(0, 1fr) 32px 12px;
   align-items: center;
   column-gap: 6px;
   text-align: left;
@@ -558,7 +558,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
 }
 
 .cue-panel__hotcue-key {
-  justify-self: end;
+  justify-self: center;
   max-width: 100%;
   color: var(--text-weak);
   font-size: 8px;

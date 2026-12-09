@@ -41,12 +41,7 @@ import {
   loadInitialSettings
 } from './bootstrap/settings'
 import { persistSettingConfigSync } from './settingsPersistence'
-import {
-  clearWindowsContextMenuSignature,
-  ensureWindowsContextMenuIfNeeded,
-  hasWindowsContextMenu,
-  removeWindowsContextMenu
-} from './platform/windowsContextMenu'
+import { hasWindowsContextMenu, syncWindowsContextMenu } from './platform/windowsContextMenu'
 import { attachMacEditableContextMenu } from './platform/macEditableContextMenu'
 import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
 import { loadLayoutConfigSync } from './layoutConfig'
@@ -353,7 +348,7 @@ const ffmpegPath = resolveBundledFfmpegPath()
 process.env.FRKB_FFMPEG_PATH = ffmpegPath
 void ensureExecutableOnMac(ffmpegPath)
 store.layoutConfig = loadLayoutConfigSync()
-loadInitialSettings({ getWindowsContextMenuStatus: hasWindowsContextMenu })
+loadInitialSettings()
 if (is.dev && devInstanceLock?.isPrimaryInstance && devRuntime?.userDataDir) {
   startDevExternalOpenHandoffWatcher(devRuntime.userDataDir)
 }
@@ -704,13 +699,11 @@ app.whenReady().then(async () => {
   // 处理启动时通过文件关联传入的音频文件
   queueExternalAudioFiles(process.argv.slice(1))
   if (process.platform === 'win32') {
-    if (store.settingConfig.enableExplorerContextMenu !== false) {
-      void ensureWindowsContextMenuIfNeeded().catch(() => {})
-    } else {
-      void removeWindowsContextMenu()
-        .then(() => clearWindowsContextMenuSignature())
-        .catch(() => {})
+    if (typeof store.settingConfig.enableExplorerContextMenu !== 'boolean') {
+      store.settingConfig.enableExplorerContextMenu = await hasWindowsContextMenu()
+      persistSettingConfigSync()
     }
+    void syncWindowsContextMenu().catch((error) => log.error('同步 Windows 右键菜单失败', error))
   }
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

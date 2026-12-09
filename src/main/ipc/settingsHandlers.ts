@@ -3,11 +3,7 @@ import { is } from '@electron-toolkit/utils'
 import store from '../store'
 import { withFingerprintListMutation } from '../fingerprintStore'
 import { applyThemeFromSettings, broadcastSystemThemeIfNeeded } from '../bootstrap/settings'
-import {
-  clearWindowsContextMenuSignature,
-  ensureWindowsContextMenuIfNeeded,
-  removeWindowsContextMenu
-} from '../platform/windowsContextMenu'
+import { syncWindowsContextMenu } from '../platform/windowsContextMenu'
 import { rebuildMacMenusForCurrentFocus } from '../menu/macMenu'
 import { saveLibrarySettingsFromConfig } from '../librarySettingsDb'
 import { persistSettingConfig, queueSettingUpdate } from '../settingsPersistence'
@@ -68,7 +64,8 @@ export function registerSettingsHandlers(deps: Dependencies) {
       const prevAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(
         store.settingConfig?.cloudSyncAutoIntervalMs
       )
-      const prevContextMenu = !!store.settingConfig?.enableExplorerContextMenu
+      const previousSettings = store.settingConfig
+      const prevContextMenu = !!previousSettings.enableExplorerContextMenu
       const prevMode = store.settingConfig?.fingerprintMode === 'file' ? 'file' : 'pcm'
       const prevCuratedLibrarySyncEnabled = store.settingConfig?.curatedLibrarySyncEnabled === true
       const fillThresholds = normalizeMetadataFillThresholds(
@@ -77,6 +74,7 @@ export function registerSettingsHandlers(deps: Dependencies) {
       )
       const normalizedSetting = {
         ...setting,
+        windowsContextMenuSignature: previousSettings.windowsContextMenuSignature,
         // userKey 只能由 cloudSync/config/save 校验后修改，不能被 renderer 的旧设置覆盖。
         cloudSyncUserKey: store.settingConfig.cloudSyncUserKey,
         // 全局快捷键跟随主进程注册结果，普通设置保存不改变它们。
@@ -132,11 +130,11 @@ export function registerSettingsHandlers(deps: Dependencies) {
 
       if (process.platform === 'win32') {
         const nextContextMenu = !!store.settingConfig?.enableExplorerContextMenu
-        if (nextContextMenu) {
-          await ensureWindowsContextMenuIfNeeded()
-        } else if (prevContextMenu) {
-          await removeWindowsContextMenu()
-          await clearWindowsContextMenuSignature()
+        const menuDetailsChanged =
+          previousSettings.language !== normalizedSetting.language ||
+          JSON.stringify(previousSettings.audioExt) !== JSON.stringify(normalizedSetting.audioExt)
+        if (prevContextMenu !== nextContextMenu || (nextContextMenu && menuDetailsChanged)) {
+          await syncWindowsContextMenu()
         }
       }
 

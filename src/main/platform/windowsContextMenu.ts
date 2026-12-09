@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'child_process'
+import { execFile } from 'child_process'
 import { app } from 'electron'
 import zhCNSettingsLocale from '../../renderer/src/i18n/locales/zh-CN/settings.json'
 import enUSSettingsLocale from '../../renderer/src/i18n/locales/en-US/settings.json'
@@ -8,11 +8,11 @@ import { persistSettingConfig } from '../settingsPersistence'
 
 const WINDOWS_LEGACY_CONTEXT_MENU_REG_PATH = 'HKCU\\Software\\Classes\\*\\shell\\PlayWithFRKB'
 
-const runRegCommand = (args: string[]): Promise<void> => {
+const runRegCommand = (args: string[]): Promise<string> => {
   return new Promise((resolve, reject) => {
-    execFile('reg', args, { windowsHide: true }, (error) => {
+    execFile('reg', args, { windowsHide: true }, (error, stdout) => {
       if (error) return reject(error)
-      resolve()
+      resolve(stdout)
     })
   })
 }
@@ -87,12 +87,9 @@ const getWindowsContextMenuCommandPaths = (): string[] => {
   return getWindowsContextMenuPaths().map((p) => `${p}\\command`)
 }
 
-const readWindowsRegistryDefaultValue = (regPath: string): string => {
+const readWindowsRegistryDefaultValue = async (regPath: string): Promise<string> => {
   try {
-    const stdout = execFileSync('reg', ['query', regPath, '/ve'], {
-      encoding: 'utf8',
-      windowsHide: true
-    })
+    const stdout = await runRegCommand(['query', regPath, '/ve'])
     for (const line of String(stdout || '').split(/\r?\n/)) {
       const markerIndex = line.indexOf('REG_SZ')
       if (markerIndex === -1) continue
@@ -102,12 +99,13 @@ const readWindowsRegistryDefaultValue = (regPath: string): string => {
   return ''
 }
 
-const hasExpectedWindowsContextMenuCommand = (expectedCommand: string): boolean => {
+const hasExpectedWindowsContextMenuCommand = async (expectedCommand: string): Promise<boolean> => {
   const commandPaths = getWindowsContextMenuCommandPaths()
   if (commandPaths.length === 0) return false
-  return commandPaths.every(
-    (commandPath) => readWindowsRegistryDefaultValue(commandPath) === expectedCommand
-  )
+  for (const commandPath of commandPaths) {
+    if ((await readWindowsRegistryDefaultValue(commandPath)) !== expectedCommand) return false
+  }
+  return true
 }
 
 const removeLegacyWindowsContextMenu = async (): Promise<void> => {
@@ -169,7 +167,7 @@ const buildContextMenuSignature = (): string => {
   return JSON.stringify(payload)
 }
 
-export async function ensureWindowsContextMenuIfNeeded(): Promise<void> {
+async function ensureWindowsContextMenuIfNeeded(): Promise<void> {
   if (process.platform !== 'win32') return
   const signature = buildContextMenuSignature()
   if (!signature) return
@@ -177,18 +175,18 @@ export async function ensureWindowsContextMenuIfNeeded(): Promise<void> {
   // 检测翻译是否失败（返回原始 key），如果是则强制更新
   const label = tContextMenu('settings.explorerContextMenuLabel')
   const translationFailed = label === 'settings.explorerContextMenuLabel'
-  // 检查注册表项是否真的存在，如果不存在则强制重新注册
-  const registryExists = hasWindowsContextMenu()
-  const expectedCommand = buildWindowsContextMenuCommand()
-  const registryCommandMatches =
-    registryExists && hasExpectedWindowsContextMenuCommand(expectedCommand)
-  if (stored === signature && !translationFailed && registryCommandMatches) return
+  if (
+    stored === signature &&
+    !translationFailed &&
+    (await hasExpectedWindowsContextMenuCommand(buildWindowsContextMenuCommand()))
+  )
+    return
   await ensureWindowsContextMenu()
   store.settingConfig.windowsContextMenuSignature = signature
   await persistSettingConfig()
 }
 
-export async function removeWindowsContextMenu(): Promise<void> {
+async function removeWindowsContextMenu(): Promise<void> {
   if (process.platform !== 'win32') return
   const shellPaths = getWindowsContextMenuPaths()
   for (const shellPath of shellPaths) {
@@ -201,30 +199,34 @@ export async function removeWindowsContextMenu(): Promise<void> {
   await removeLegacyWindowsContextMenu()
 }
 
-export async function clearWindowsContextMenuSignature(): Promise<void> {
-  if (process.platform !== 'win32') return
-  if (!('windowsContextMenuSignature' in store.settingConfig)) return
-  delete store.settingConfig.windowsContextMenuSignature
-  await persistSettingConfig()
+let menuUpdates: Promise<void> = Promise.resolve()
+
+export function syncWindowsContextMenu(): Promise<void> {
+  const update = menuUpdates.then(async () => {
+    if (store.settingConfig.enableExplorerContextMenu) {
+      await ensureWindowsContextMenuIfNeeded()
+    } else {
+      await removeWindowsContextMenu()
+      if ('windowsContextMenuSignature' in store.settingConfig) {
+        delete store.settingConfig.windowsContextMenuSignature
+        await persistSettingConfig()
+      }
+    }
+  })
+  menuUpdates = update.catch(() => {})
+  return update
 }
 
-export function hasWindowsContextMenu(): boolean {
-  if (process.platform !== 'win32') return false
-  const commandPaths = getWindowsContextMenuCommandPaths()
+export async function hasWindowsContextMenu(): Promise<boolean> {
+  const commandPaths = [
+    ...getWindowsContextMenuCommandPaths(),
+    `${WINDOWS_LEGACY_CONTEXT_MENU_REG_PATH}\\command`
+  ]
   for (const commandPath of commandPaths) {
     try {
-      execFileSync('reg', ['query', commandPath], { stdio: 'ignore' })
+      await runRegCommand(['query', commandPath])
       return true
-    } catch {
-      continue
-    }
+    } catch {}
   }
-  try {
-    execFileSync('reg', ['query', `${WINDOWS_LEGACY_CONTEXT_MENU_REG_PATH}\\command`], {
-      stdio: 'ignore'
-    })
-    return true
-  } catch {
-    return false
-  }
+  return false
 }

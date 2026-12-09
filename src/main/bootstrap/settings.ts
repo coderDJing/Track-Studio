@@ -169,12 +169,7 @@ const defaultSettings = {
   showNeteaseLibraryIcon: true
 } as ISettingConfig
 
-type LoadSettingsOptions = {
-  getWindowsContextMenuStatus: () => boolean
-}
-
-export function loadInitialSettings(options: LoadSettingsOptions): ISettingConfig {
-  const { getWindowsContextMenuStatus } = options
+export function loadInitialSettings(): ISettingConfig {
   const settingFileExisted = fs.pathExistsSync(url.settingConfigFileUrl)
 
   let loadedSettings: StoredSettings = {}
@@ -225,15 +220,7 @@ export function loadInitialSettings(options: LoadSettingsOptions): ISettingConfi
     loadedSettings.trackReanalysisSelection
   )
 
-  if (process.platform === 'win32') {
-    if (typeof finalSettings.enableExplorerContextMenu !== 'boolean') {
-      finalSettings.enableExplorerContextMenu = settingFileExisted
-        ? getWindowsContextMenuStatus()
-        : true
-    }
-  } else {
-    finalSettings.enableExplorerContextMenu = false
-  }
+  if (process.platform !== 'win32') finalSettings.enableExplorerContextMenu = false
 
   if (typeof finalSettings.acoustIdClientKey !== 'string') {
     finalSettings.acoustIdClientKey = ''

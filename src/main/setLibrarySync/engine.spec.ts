@@ -70,7 +70,7 @@ beforeEach(() => {
   mocks.guard = 'same'
   mocks.libraryLocked = false
   mocks.disk.mockImplementation(() => {})
-  mocks.lock.mockReturnValue(vi.fn())
+  mocks.lock.mockImplementation(() => vi.fn())
   mocks.scan.mockResolvedValue(scanned())
   mocks.base.mockReturnValue(emptySetSnapshot())
   mocks.request.mockImplementation(async (endpoint, body) =>
@@ -344,4 +344,41 @@ it('reports timeout and throttling as specific, retryable sync failures', async 
     result: 'failed',
     error: 'SET_SYNC_HTTP_429'
   })
+})
+
+it('rescans and re-merges fresh local and remote edits after the apply guard changes', async () => {
+  mocks.base.mockReturnValue(content(1, 1))
+  mocks.scan.mockResolvedValueOnce(scanned(content(1))).mockResolvedValueOnce(scanned(content(2)))
+  mocks.request.mockImplementation(async (endpoint, body) =>
+    endpoint === 'pull' ? content(1, 2, 'Remote') : { ...body, revision: 3 }
+  )
+  mocks.apply.mockRejectedValueOnce(new Error('SET_SYNC_LOCAL_CHANGED'))
+  const engine = await import('./engine')
+  expect((await engine.enqueueSetLibrarySync()).result).toBe('success')
+  expect(mocks.request.mock.calls.map(([method]) => method)).toEqual(['pull', 'pull', 'push'])
+  expect(mocks.apply.mock.calls[1][1].nodes[0]).toMatchObject({ name: 'Remote', order: 2 })
+  for (const lock of mocks.lock.mock.results) expect(lock.value).toHaveBeenCalledTimes(1)
+})
+
+it('stops after one rescan when the library keeps changing', async () => {
+  mocks.apply.mockRejectedValue(new Error('SET_SYNC_LOCAL_CHANGED'))
+  const engine = await import('./engine')
+  expect(await engine.enqueueSetLibrarySync()).toMatchObject({
+    result: 'failed',
+    error: 'SET_SYNC_LOCAL_CHANGED'
+  })
+  expect(mocks.scan).toHaveBeenCalledTimes(2)
+  expect(mocks.apply).toHaveBeenCalledTimes(2)
+})
+
+it('reports a completed push when the retried apply needs no further changes', async () => {
+  let cloud = emptySetSnapshot()
+  mocks.request.mockImplementation(async (endpoint, body) => {
+    if (endpoint === 'push') cloud = { ...body, revision: 1 }
+    return cloud
+  })
+  mocks.apply.mockRejectedValueOnce(new Error('SET_SYNC_LOCAL_CHANGED'))
+  const engine = await import('./engine')
+  expect((await engine.enqueueSetLibrarySync()).result).toBe('success')
+  expect(mocks.request.mock.calls.map(([method]) => method)).toEqual(['pull', 'push', 'pull'])
 })

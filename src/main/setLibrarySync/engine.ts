@@ -128,7 +128,6 @@ export function enqueueSetLibrarySync(
   const queued = enqueueCloudWork(async () => {
     if (signal.aborted) return status
     cancelQueued = null
-    let releaseMaintenance: (() => void) | null = null
     const assertContext = () => {
       signal.throwIfAborted()
       if (store.databaseDir !== library || setSyncUserKey() !== key || !isSetLibrarySyncEnabled())
@@ -136,127 +135,137 @@ export function enqueueSetLibrarySync(
     }
     const request = (endpoint: 'pull' | 'push', body: Record<string, unknown>) =>
       setSyncRequest(endpoint, body, signal, key, assertContext)
-    try {
+    let pushed = false
+    const synchronize = async (rescan: boolean) => {
       assertContext()
       update({ phase: 'scanning' })
-      releaseMaintenance = tryBeginLibraryMaintenanceMutation()
+      let releaseMaintenance = tryBeginLibraryMaintenanceMutation()
       if (!releaseMaintenance) throw new Error('SET_SYNC_BUSY_LIBRARY')
-      await recoverSetTreeTransaction()
-      assertContext()
-      let scan: SetLocalScan
-      if (cacheCurrent()) scan = cache!.scan
-      else {
-        if (cache && cache.library === library) await fs.remove(cache.scan.directory)
-        cache = null
-        try {
-          scan = await scanSetLibrary(signal)
-        } catch (error) {
-          if (!(error instanceof Error) || error.message !== 'SET_SYNC_LOCAL_CHANGED') throw error
-          scan = await scanSetLibrary(signal)
-        }
-        cache = {
-          library,
-          key,
-          scan,
-          stats: new Map([...scan.files.values()].map((p) => [p, statKey(p)]))
-        }
-      }
-      assertContext()
-      const base = readSetSyncBase(key)
-      let cloud = await request('pull', {})
-      if (cloud.revision < base.revision) throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
-      for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        await recoverSetTreeTransaction()
         assertContext()
-        let merged = mergeSetSnapshots(base, scan.snapshot, cloud)
-        if (merged.conflicts.length) {
-          const conflictToken = createHash('sha256')
-            .update(stableSetJson({ library, key, base, local: scan.snapshot, cloud }))
-            .digest('hex')
-          if (decision?.conflictToken !== conflictToken) {
-            update({
-              result: 'conflicts',
-              conflicts: previewSetConflicts(merged.conflicts, base, scan.snapshot, cloud),
-              conflictToken,
-              error: decision ? 'SET_SYNC_CONFLICTS_CHANGED' : ''
-            })
-            return status
-          }
-          if (decision.resolution === 'local') {
-            merged = mergeSetSnapshots(base, scan.snapshot, cloud, 'local')
+        let scan: SetLocalScan
+        if (!rescan && cacheCurrent()) scan = cache!.scan
+        else {
+          if (cache && cache.library === library) await fs.remove(cache.scan.directory)
+          cache = null
+          scan = await scanSetLibrary(signal)
+          cache = {
+            library,
+            key,
+            scan,
+            stats: new Map([...scan.files.values()].map((p) => [p, statKey(p)]))
           }
         }
-        const target = parseSetSnapshot(merged.snapshot)
-        const content = (s: typeof target) => ({ nodes: s.nodes, items: s.items })
-        const upload = !sameSetValue(content(target), content(cloud))
-        const localChange = !sameSetValue(content(target), content(scan.snapshot))
-        if (upload) {
-          const required = new Map(
-            target.items.flatMap((i) =>
-              [i.audio, i.analysis, i.waveform]
-                .filter((a) => a !== null)
-                .map((a) => [a.sha256, a] as const)
+        assertContext()
+        const base = readSetSyncBase(key)
+        let cloud = await request('pull', {})
+        if (cloud.revision < base.revision) throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
+        for (let attempt = 0; attempt < 4; attempt++) {
+          assertContext()
+          let merged = mergeSetSnapshots(base, scan.snapshot, cloud)
+          if (merged.conflicts.length) {
+            const conflictToken = createHash('sha256')
+              .update(stableSetJson({ library, key, base, local: scan.snapshot, cloud }))
+              .digest('hex')
+            if (decision?.conflictToken !== conflictToken) {
+              update({
+                result: 'conflicts',
+                conflicts: previewSetConflicts(merged.conflicts, base, scan.snapshot, cloud),
+                conflictToken,
+                error: decision ? 'SET_SYNC_CONFLICTS_CHANGED' : ''
+              })
+              return status
+            }
+            if (decision.resolution === 'local') {
+              merged = mergeSetSnapshots(base, scan.snapshot, cloud, 'local')
+            }
+          }
+          const target = parseSetSnapshot(merged.snapshot)
+          const content = (s: typeof target) => ({ nodes: s.nodes, items: s.items })
+          const upload = !sameSetValue(content(target), content(cloud))
+          const localChange = !sameSetValue(content(target), content(scan.snapshot))
+          if (upload) {
+            const required = new Map(
+              target.items.flatMap((i) =>
+                [i.audio, i.analysis, i.waveform]
+                  .filter((a) => a !== null)
+                  .map((a) => [a.sha256, a] as const)
+              )
             )
-          )
-          const cloudAssets = new Set(
-            cloud.items.flatMap((i) =>
-              [i.audio, i.analysis, i.waveform].filter((a) => a !== null).map((a) => a.sha256)
+            const cloudAssets = new Set(
+              cloud.items.flatMap((i) =>
+                [i.audio, i.analysis, i.waveform].filter((a) => a !== null).map((a) => a.sha256)
+              )
             )
-          )
-          const assets = [...required.values()].filter((a) => !cloudAssets.has(a.sha256))
-          update({ phase: 'uploading', done: 0, total: assets.length })
-          for (const [index, asset] of assets.entries()) {
+            const assets = [...required.values()].filter((a) => !cloudAssets.has(a.sha256))
+            update({ phase: 'uploading', done: 0, total: assets.length })
+            for (const [index, asset] of assets.entries()) {
+              assertContext()
+              const source = scan.files.get(asset.sha256)
+              if (!source) throw new Error('SET_SYNC_LOCAL_ASSET_MISSING')
+              if (cache?.stats.get(source) !== statKey(source))
+                throw new Error('SET_SYNC_LOCAL_CHANGED')
+              await uploadBlobWithResume({
+                ...asset,
+                filePath: source,
+                scope: 'set',
+                signal,
+                userKey: key,
+                throwIfCancelled: assertContext
+              })
+              update({ done: index + 1 })
+            }
             assertContext()
-            const source = scan.files.get(asset.sha256)
-            if (!source) throw new Error('SET_SYNC_LOCAL_ASSET_MISSING')
-            if (cache?.stats.get(source) !== statKey(source))
-              throw new Error('SET_SYNC_LOCAL_CHANGED')
-            await uploadBlobWithResume({
-              ...asset,
-              filePath: source,
-              scope: 'set',
-              signal,
-              userKey: key,
-              throwIfCancelled: assertContext
-            })
-            update({ done: index + 1 })
+            if (!cacheCurrent()) throw new Error('SET_SYNC_LOCAL_CHANGED')
+            try {
+              cloud = await request('push', { ...target, baseRevision: cloud.revision })
+              pushed = true
+            } catch (error) {
+              if (error instanceof Error && error.message === 'SET_SYNC_REVISION_CONFLICT') {
+                assertContext()
+                cloud = await request('pull', {})
+                if (cloud.revision < base.revision)
+                  throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
+                continue
+              }
+              throw error
+            }
           }
           assertContext()
-          if (!cacheCurrent()) throw new Error('SET_SYNC_LOCAL_CHANGED')
-          try {
-            cloud = await request('push', { ...target, baseRevision: cloud.revision })
-          } catch (error) {
-            if (error instanceof Error && error.message === 'SET_SYNC_REVISION_CONFLICT') {
-              assertContext()
-              cloud = await request('pull', {})
-              if (cloud.revision < base.revision) throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
-              continue
-            }
-            throw error
-          }
+          update({ phase: 'downloading', done: 0, total: target.items.length })
+          releaseMaintenance()
+          releaseMaintenance = null
+          await applySetSnapshot(
+            scan,
+            upload ? cloud : target,
+            key,
+            signal,
+            (done, total) =>
+              update({ done, total, phase: done === total ? 'applying' : 'downloading' }),
+            assertContext,
+            { releaseBusyTracks: !automatic }
+          )
+          update({
+            result: pushed || localChange ? 'success' : 'unchanged',
+            conflicts: [],
+            conflictToken: null,
+            lastSuccessAt: Date.now()
+          })
+          return status
         }
-        assertContext()
-        update({ phase: 'downloading', done: 0, total: target.items.length })
-        releaseMaintenance()
-        releaseMaintenance = null
-        await applySetSnapshot(
-          scan,
-          upload ? cloud : target,
-          key,
-          signal,
-          (done, total) =>
-            update({ done, total, phase: done === total ? 'applying' : 'downloading' }),
-          assertContext,
-          { releaseBusyTracks: !automatic }
-        )
-        update({
-          result: upload || localChange ? 'success' : 'unchanged',
-          conflicts: [],
-          conflictToken: null,
-          lastSuccessAt: Date.now()
-        })
-        return status
+        throw new Error('SET_SYNC_REVISION_CONFLICT')
+      } finally {
+        releaseMaintenance?.()
       }
-      throw new Error('SET_SYNC_REVISION_CONFLICT')
+    }
+    try {
+      try {
+        return await synchronize(false)
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'SET_SYNC_LOCAL_CHANGED') throw error
+        return await synchronize(true)
+      }
     } catch (error) {
       if (signal.aborted) update({ result: 'cancelled', error: '' })
       else {
@@ -265,7 +274,6 @@ export function enqueueSetLibrarySync(
       }
       return status
     } finally {
-      releaseMaintenance?.()
       update({ running: false, phase: 'idle' })
     }
   })
