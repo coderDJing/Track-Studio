@@ -203,7 +203,11 @@ const actions = {
   'mixtape.sampleExport': 'export',
   'tracks.resetIndependentListSettings': 'restore',
   'tracks.resetIndependentListSettingsNetease': 'restore',
-  'savedFilters.resetIndependentLayout': 'restore'
+  'savedFilters.resetIndependentLayout': 'restore',
+  'songCart.menu.play': 'play',
+  'songCart.menu.locate': 'locate',
+  'songCart.menu.remove': 'remove',
+  'songCart.menu.removeUnavailable': 'trash'
 } satisfies Record<string, keyof typeof shapes>
 
 export type ContextMenuAction = keyof typeof actions

@@ -6,17 +6,21 @@ const props = withDefaults(
     placeholderSize?: number
     coverBlobUrl: string
     placeholderSrc: string
+    draggable?: boolean
   }>(),
   {
     slotSize: 62,
     coverSize: 52,
-    placeholderSize: 28
+    placeholderSize: 28,
+    draggable: false
   }
 )
 
 const emit = defineEmits<{
   (event: 'hover-cover'): void
   (event: 'leave-cover'): void
+  (event: 'cover-dragstart', dragEvent: DragEvent): void
+  (event: 'cover-dragend', dragEvent: DragEvent): void
 }>()
 
 /*
@@ -45,9 +49,13 @@ const placeholderStyle = () => ({
   <div class="player-cover-slot unselectable" :style="slotStyle()">
     <div
       class="player-cover-slot__anchor"
+      :class="{ 'is-draggable': props.draggable }"
       :style="slotStyle()"
+      :draggable="props.draggable"
       @mouseenter="emit('hover-cover')"
       @mouseleave="emit('leave-cover')"
+      @dragstart.stop="props.draggable && emit('cover-dragstart', $event)"
+      @dragend.stop="props.draggable && emit('cover-dragend', $event)"
     >
       <transition name="cover-switch" mode="out-in">
         <img
@@ -56,6 +64,7 @@ const placeholderStyle = () => ({
           :src="coverBlobUrl"
           class="player-cover-slot__cover"
           :style="coverStyle()"
+          draggable="false"
         />
         <img
           v-else
@@ -63,6 +72,7 @@ const placeholderStyle = () => ({
           :src="placeholderSrc"
           class="player-cover-slot__placeholder"
           :style="placeholderStyle()"
+          draggable="false"
         />
       </transition>
     </div>
@@ -84,6 +94,14 @@ const placeholderStyle = () => ({
 .player-cover-slot__anchor {
   align-items: center;
   justify-content: center;
+
+  &.is-draggable {
+    cursor: grab;
+
+    &:active {
+      cursor: grabbing;
+    }
+  }
 }
 
 .player-cover-slot__cover {

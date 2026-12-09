@@ -53,7 +53,7 @@ import {
   refreshIcloudState,
   copyIcloudSongs
 } from '@renderer/utils/icloudLibrary'
-import { dropLocalSongsOnIcloud } from '@renderer/utils/icloudDrag'
+import { handleIcloudPanelDragOver, handleIcloudPanelDrop } from '@renderer/utils/icloudDrag'
 import { ICLOUD_DRAG_MIME } from '@shared/icloudLibrary'
 import type { IcloudEntry, IcloudListing, IcloudDownloadProgress } from '@shared/icloudLibrary'
 import type { ISongInfo } from 'src/types/globals'
@@ -672,14 +672,19 @@ function clearBlank(event: MouseEvent) {
   }
 }
 function cloudDragover(event: DragEvent) {
-  if (event.dataTransfer)
-    event.dataTransfer.dropEffect = event.dataTransfer.types.includes('application/x-song-drag')
-      ? 'copy'
-      : 'none'
+  handleIcloudPanelDragOver(
+    event,
+    runtime.dragSourceSongListUUID,
+    runtime.songDragCartOnly,
+    icloudDirectory.value,
+    rootToken.value
+  )
 }
 function cloudDrop(event: DragEvent) {
-  dropLocalSongsOnIcloud(
+  handleIcloudPanelDrop(
     event,
+    runtime.dragSourceSongListUUID,
+    runtime.songDragCartOnly,
     runtime.draggingSongFilePaths,
     icloudDirectory.value,
     rootToken.value

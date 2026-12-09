@@ -174,6 +174,10 @@ interface Runtime {
     primarySong?: ISongInfo | null
   } | null
   dragSourceMixtapeItemIds: string[]
+  /** 只允许投进购物车 / 双轨的拖拽（例如智能歌单行），其他落放目标一律拒绝 */
+  songDragCartOnly: boolean
+  /** 从播放器封面拖出时记录来源播放器，避免把歌拖回同一个播放器时重复加载 */
+  songDragOriginDeck: '' | 'browser' | 'top' | 'bottom'
   songDragSuppressClickUntilMs: number
   libraryTree: IDir
   oldLibraryTree: IDir
@@ -291,6 +295,8 @@ export const useRuntimeStore = defineStore('runtime', {
       dragSourceSongListUUID: '',
       externalLibraryDrag: null,
       dragSourceMixtapeItemIds: [],
+      songDragCartOnly: false,
+      songDragOriginDeck: '',
       songDragSuppressClickUntilMs: 0,
       libraryTree: {
         uuid: '',

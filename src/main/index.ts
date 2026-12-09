@@ -87,6 +87,7 @@ import { registerSongSearchHandlers } from './ipc/songSearchHandlers'
 import { registerSpotifySearchHandlers } from './ipc/spotifySearchHandlers'
 import { markGlobalSongSearchDirty } from './services/globalSongSearch'
 import { registerPlayHistoryHandlers } from './ipc/playHistoryHandlers'
+import { registerSongCartHandlers } from './ipc/songCartHandlers'
 import { registerPioneerDeviceLibraryHandlers } from './ipc/pioneerDeviceLibraryHandlers'
 import { registerRekordboxDesktopLibraryHandlers } from './ipc/rekordboxDesktopLibraryHandlers'
 import { registerExternalLibraryHandlers } from './ipc/externalLibraryHandlers'
@@ -388,6 +389,7 @@ registerMixtapeProjectTempoHandlers()
 registerSongSearchHandlers()
 registerSpotifySearchHandlers()
 registerPlayHistoryHandlers()
+registerSongCartHandlers()
 registerPioneerDeviceLibraryHandlers()
 registerRekordboxDesktopLibraryHandlers()
 registerExternalLibraryHandlers()

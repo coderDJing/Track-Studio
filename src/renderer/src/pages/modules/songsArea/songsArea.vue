@@ -519,6 +519,8 @@ const {
   songsAreaState,
   originalSongInfoArr,
   isMixtapeListView,
+  canReorderPlaylistTracks,
+  handlePlaylistReorder,
   getRowKey,
   resolveSelectedFilePaths,
   activatePaneIfNeeded,

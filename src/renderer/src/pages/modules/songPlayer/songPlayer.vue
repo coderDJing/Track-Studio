@@ -68,6 +68,8 @@ import {
 } from '@renderer/utils/mainWindowPlaybackHandoff'
 import { normalizeSongStructureAnalysis } from '@shared/songStructure'
 import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
+import { endPlayerSongDrag, startPlayerSongDrag } from '@renderer/utils/songCart/playerSongDrag'
+import { useMainPlayerSongDrop } from './useMainPlayerSongDrop'
 import { useMainPlayerMiniPlayer } from './useMainPlayerMiniPlayer'
 import { createMainPlayerGlobalShortcutHandler } from './createMainPlayerGlobalShortcutHandler'
 const placeholderLogo = logoAsset
@@ -738,12 +740,32 @@ watch(
     }
   }
 )
+const {
+  playerDropHover,
+  handlePlayerDragEnter,
+  handlePlayerDragOver,
+  handlePlayerDragLeave,
+  handlePlayerDrop
+} = useMainPlayerSongDrop()
+
+const handlePlayerCoverDragStart = (event: DragEvent) => {
+  startPlayerSongDrag({
+    event,
+    song: runtime.playingData.playingSong,
+    sourceSongListUUID: runtime.playingData.playingSongListUUID,
+    sourceSongListData: runtime.playingData.playingSongListData,
+    originDeck: 'browser',
+    sourceElement: event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  })
+}
+const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
 </script>
 <template>
   <transition name="player-area-toggle">
     <PlayerSurface
       :visible="waveformShow"
       class="playerArea"
+      :class="{ 'playerArea--drop-hover': playerDropHover }"
       data-user-guide-target="song-player"
       style="
         width: 100%;
@@ -753,12 +775,19 @@ watch(
         padding: 0 5px 0 0;
         box-sizing: border-box;
       "
+      @dragenter="handlePlayerDragEnter"
+      @dragover="handlePlayerDragOver"
+      @dragleave="handlePlayerDragLeave"
+      @drop="handlePlayerDrop"
     >
       <PlayerCoverSlot
         :cover-blob-url="coverBlobUrl"
         :placeholder-src="placeholderLogo"
+        :draggable="Boolean(runtime.playingData.playingSong)"
         @hover-cover="handleCoverMouseEnter"
         @leave-cover="handleCoverMouseLeave"
+        @cover-dragstart="handlePlayerCoverDragStart"
+        @cover-dragend="handlePlayerCoverDragEnd"
       />
       <transition name="fade">
         <div
@@ -880,6 +909,12 @@ watch(
   </Teleport>
 </template>
 <style lang="scss" scoped>
+.playerArea--drop-hover {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+
 .songInfo {
   width: 300px;
   height: 370px;

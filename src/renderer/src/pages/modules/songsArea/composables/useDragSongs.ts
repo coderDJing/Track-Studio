@@ -21,6 +21,12 @@ import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/f
 import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
 import { appendNeteaseSongsToSet } from '@renderer/utils/neteaseLocalFiles'
 import { NETEASE_DOWNLOADED_UUID, isNeteasePlaylistUuid } from '@shared/netease'
+import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
+import { appendDownloadedFilesToMixtape } from '@renderer/utils/mixtapePlaylistAppend'
+import {
+  externalDjSourceName,
+  isExternalDjPlaybackSource
+} from '@renderer/utils/externalDjPlaybackSource'
 import { t } from '@renderer/utils/translate'
 
 interface DragSongData {
@@ -36,6 +42,7 @@ type StartDragSongsOptions = {
   songFilePaths?: string[]
   sourceMixtapeItemIds?: string[]
   dragMode?: SongDragMode
+  cartOnly?: boolean
 }
 
 interface UseDragSongsParams {
@@ -61,7 +68,8 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     sourceSongListUUID: string,
     sourceMixtapeItemIds: string[] = [],
     dragMode: SongDragMode = 'internal',
-    primarySong: ISongInfo | null = null
+    primarySong: ISongInfo | null = null,
+    cartOnly = false
   ) => {
     runtime.externalLibraryDrag = null
     runtime.songDragActive = true
@@ -70,6 +78,8 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     runtime.draggingPrimarySong = primarySong ? { ...primarySong } : null
     runtime.dragSourceSongListUUID = sourceSongListUUID
     runtime.dragSourceMixtapeItemIds = [...sourceMixtapeItemIds]
+    runtime.songDragCartOnly = cartOnly
+    runtime.songDragOriginDeck = ''
   }
   const clearRuntimeDragState = () => {
     runtime.externalLibraryDrag = null
@@ -79,6 +89,8 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     runtime.draggingPrimarySong = null
     runtime.dragSourceSongListUUID = ''
     runtime.dragSourceMixtapeItemIds = []
+    runtime.songDragCartOnly = false
+    runtime.songDragOriginDeck = ''
   }
   const normalizeUniqueStrings = (values: unknown[]): string[] =>
     Array.from(
@@ -205,7 +217,8 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       sourceSongListUUID,
       sourceMixtapeItemIds,
       dragMode,
-      primarySong
+      primarySong,
+      Boolean(options?.cartOnly)
     )
     return songFilePaths
   }
@@ -286,17 +299,47 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           })
           return []
         }
-        if (isRekordboxExternalPlaybackSource(sourceSongListUUID, null)) {
+        const isDjSource =
+          isRekordboxExternalPlaybackSource(sourceSongListUUID, null) ||
+          isExternalDjPlaybackSource(sourceSongListUUID, runtime.externalLibraryDrag?.primarySong)
+        if (isDjSource) {
           const selected = runtime.externalLibraryDrag?.selected
           if (!selected?.length) return []
+          const originName =
+            runtime.pioneerDeviceLibrary.selectedSourceName ||
+            externalDjSourceName(sourceSongListUUID, selected[0]) ||
+            'rekordbox'
           const items = selected.map((song) => ({
             song,
-            originPathSnapshot: runtime.pioneerDeviceLibrary.selectedSourceName || 'rekordbox'
+            originPathSnapshot: originName
           }))
           await appendExternalSongsToSet({ playlistUuid: targetSongListUUID, items })
           return []
         }
-        if (!sourceNode || sourceNode.type !== 'songList') {
+        // 录音库、外部播放列表、Mixtape 条目进入 Set 走托管复制，不动原处。
+        if (
+          sourceSongListUUID === RECORDING_LIBRARY_UUID ||
+          sourceSongListUUID === EXTERNAL_PLAYLIST_UUID ||
+          sourceNode?.type === 'mixtapeList'
+        ) {
+          const songMap = new RendererFilePathMap(
+            sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
+          )
+          const originPathSnapshot =
+            sourceSongListUUID === RECORDING_LIBRARY_UUID
+              ? t('songCart.origin.recording')
+              : sourceSongListUUID === EXTERNAL_PLAYLIST_UUID
+                ? t('library.externalPlaylist')
+                : libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
+          const items = orderedSongFilePaths
+            .map((filePath) => songMap.get(filePath))
+            .filter((song): song is ISongInfo => Boolean(song?.filePath))
+            .map((song) => ({ song, originPathSnapshot }))
+          if (!items.length) return []
+          await appendExternalSongsToSet({ playlistUuid: targetSongListUUID, items })
+          return []
+        }
+        if (!sourceNode || (sourceNode.type !== 'songList' && sourceNode.type !== 'setList')) {
           return []
         }
         const originPathSnapshot = libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
@@ -305,7 +348,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         )
         const items = orderedSongFilePaths.map((filePath) => ({
           filePath,
-          originPlaylistUuid: sourceSongListUUID,
+          originPlaylistUuid: sourceNode.type === 'songList' ? sourceSongListUUID : null,
           originPathSnapshot,
           analysis: buildSongAnalysisSnapshot(songMap.get(filePath))
         }))
@@ -331,10 +374,50 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       }
 
       if (isMixtapeTarget) {
-        if (!sourceNode || (sourceNode.type !== 'songList' && sourceNode.type !== 'mixtapeList')) {
+        const isDjSource =
+          isRekordboxExternalPlaybackSource(sourceSongListUUID, null) ||
+          isExternalDjPlaybackSource(sourceSongListUUID, runtime.externalLibraryDrag?.primarySong)
+        // DJ、外部播放列表、网易云已下载进入 Mixtape：先复制到 vault，再追加。
+        if (
+          isDjSource ||
+          sourceSongListUUID === EXTERNAL_PLAYLIST_UUID ||
+          isNeteaseStoreCopyOnlySource(sourceSongListUUID)
+        ) {
+          const songMap = new RendererFilePathMap(
+            sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
+          )
+          const entries = isDjSource
+            ? (runtime.externalLibraryDrag?.selected || [])
+                .filter((song) => Boolean(song.filePath))
+                .map((song) => ({ filePath: song.filePath, song }))
+            : orderedSongFilePaths.map((filePath) => ({
+                filePath,
+                song: songMap.get(filePath)
+              }))
+          if (!entries.length) return []
+          await appendDownloadedFilesToMixtape({
+            playlistId: targetSongListUUID,
+            originPathSnapshot: isDjSource
+              ? runtime.pioneerDeviceLibrary.selectedSourceName || 'rekordbox'
+              : sourceSongListUUID === EXTERNAL_PLAYLIST_UUID
+                ? t('library.externalPlaylist')
+                : t('songCart.origin.netease'),
+            entries
+          })
           return []
         }
-        const originPathSnapshot = libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
+        const canDirectAppendToMixtape =
+          sourceSongListUUID === RECORDING_LIBRARY_UUID ||
+          sourceNode?.type === 'songList' ||
+          sourceNode?.type === 'setList' ||
+          sourceNode?.type === 'mixtapeList'
+        if (!canDirectAppendToMixtape) {
+          return []
+        }
+        const originPathSnapshot =
+          sourceSongListUUID === RECORDING_LIBRARY_UUID
+            ? t('songCart.origin.recording')
+            : libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
         const songMap = new RendererFilePathMap(
           sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
         )
@@ -376,7 +459,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           })
           .filter((item): item is NonNullable<typeof item> => item !== null)
         const rawItems =
-          sourceNode.type === 'mixtapeList'
+          sourceNode?.type === 'mixtapeList'
             ? itemsFromMixtapeIds.length > 0
               ? itemsFromMixtapeIds
               : itemsFromMixtapePaths
@@ -423,10 +506,6 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         return []
       }
 
-      if (sourceNode?.type === 'mixtapeList') {
-        return []
-      }
-
       // 获取目标路径，确保是纯字符串
       const targetDirPath = libraryUtils.findDirPathByUuid(targetSongListUUID)
 
@@ -434,15 +513,34 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         return []
       }
 
-      if (isNeteaseStoreCopyOnlySource(sourceSongListUUID)) {
+      // 只有筛选库 / 精选库之间、外部播放列表与回收站恢复走移动；
+      // 网易云已下载、Set、Mixtape、录音库、DJ 曲库一律复制，不动原处。
+      const isDjCopySource =
+        isRekordboxExternalPlaybackSource(sourceSongListUUID, null) ||
+        isExternalDjPlaybackSource(sourceSongListUUID, runtime.externalLibraryDrag?.primarySong)
+      const shouldCopyToSongList =
+        isNeteaseStoreCopyOnlySource(sourceSongListUUID) ||
+        sourceNode?.type === 'setList' ||
+        sourceNode?.type === 'mixtapeList' ||
+        sourceSongListUUID === RECORDING_LIBRARY_UUID ||
+        isDjCopySource
+
+      if (shouldCopyToSongList) {
+        const copySourceSongs = isDjCopySource
+          ? runtime.externalLibraryDrag?.selected || []
+          : sourceSongsAreaState.songInfoArr
+        const copyPaths = isDjCopySource
+          ? copySourceSongs.map((song) => song.filePath).filter(Boolean)
+          : orderedSongFilePaths
+        if (!copyPaths.length) return []
         const copiedPaths = (await window.electron.ipcRenderer.invoke(
           'moveSongsToDir',
-          orderedSongFilePaths,
+          copyPaths,
           targetDirPath,
           {
             mode: 'copy',
-            curatedArtistNames: orderedSongFilePaths.map((filePath) => {
-              const song = sourceSongsAreaState.songInfoArr.find((item) =>
+            curatedArtistNames: copyPaths.map((filePath) => {
+              const song = copySourceSongs.find((item) =>
                 sameRendererFilePath(item.filePath, filePath)
               )
               return song?.artist || ''
@@ -450,12 +548,12 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           }
         )) as string[]
         const sourceSongMap = new RendererFilePathMap(
-          sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
+          copySourceSongs.map((song) => [song.filePath, song] as const)
         )
         await copySongCueDefinitionsToTargets(
           copiedPaths.map((targetFilePath, index) => ({
             targetFilePath,
-            sourceSong: sourceSongMap.get(orderedSongFilePaths[index] || '')
+            sourceSong: sourceSongMap.get(copyPaths[index] || '')
           }))
         )
         try {

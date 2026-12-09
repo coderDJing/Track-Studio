@@ -4,7 +4,12 @@ import icloudIcon from '@renderer/assets/icloud.svg?asset'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
-import { dropLocalSongsOnIcloud } from '@renderer/utils/icloudDrag'
+import { canExportSourceToIcloud, dropLocalSongsOnIcloud } from '@renderer/utils/icloudDrag'
+import {
+  isSongCartDrag,
+  performSongCartDrop,
+  reportSongCartTarget
+} from '@renderer/utils/songCart/songCartDragOut'
 import { t } from '@renderer/utils/translate'
 import { icloudOpen } from '@renderer/utils/icloudLibrary'
 import { hideIcloudLibraryIcon } from '@renderer/utils/icloudLibraryPreferences'
@@ -14,11 +19,21 @@ const iconMask = `url(${JSON.stringify(icloudIcon)})`
 const runtime = useRuntimeStore()
 const dropHover = ref(false)
 const dragOver = (event: DragEvent) => {
-  if (event.dataTransfer?.types.includes('application/x-song-drag')) {
-    event.preventDefault()
+  if (isSongCartDrag()) {
     event.stopPropagation()
-    event.dataTransfer.dropEffect = 'copy'
-    dropHover.value = true
+    const result = reportSongCartTarget(event, { kind: 'icloud' })
+    dropHover.value = result.accepted
+    return
+  }
+  if (event.dataTransfer?.types.includes('application/x-song-drag')) {
+    const allowed = canExportSourceToIcloud(
+      runtime.dragSourceSongListUUID,
+      runtime.songDragCartOnly
+    )
+    event.stopPropagation()
+    if (allowed) event.preventDefault()
+    event.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
+    dropHover.value = allowed
   }
 }
 const dragLeave = (event: DragEvent) => {
@@ -33,6 +48,15 @@ const dragLeave = (event: DragEvent) => {
 }
 const drop = (event: DragEvent) => {
   dropHover.value = false
+  if (isSongCartDrag()) {
+    event.preventDefault()
+    event.stopPropagation()
+    void performSongCartDrop({ kind: 'icloud' })
+    return true
+  }
+  if (!canExportSourceToIcloud(runtime.dragSourceSongListUUID, runtime.songDragCartOnly)) {
+    return false
+  }
   return dropLocalSongsOnIcloud(event, runtime.draggingSongFilePaths || [])
 }
 const anchor = ref<HTMLElement>()

@@ -41,6 +41,7 @@ import { createClickThroughGuard } from '@renderer/utils/clickThroughGuard'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import HorizontalBrowseDeckArea from '@renderer/components/HorizontalBrowseDeckArea.vue'
 import DownloadTasksOverlay from '@renderer/components/DownloadTasksOverlay.vue'
+import SongCartOverlay from '@renderer/components/songCart/SongCartOverlay.vue'
 import { ensureOptionalComponentStatesLoaded } from '@renderer/composables/useOptionalComponentDownloads'
 import LibraryMergeDialog from '@renderer/components/LibraryMergeDialog.vue'
 import { startLibraryRelocateFromMenu } from '@renderer/utils/libraryRelocateActions'
@@ -1068,6 +1069,7 @@ onBeforeUnmount(() => {
     @skip="dismissUserGuideStep"
   />
   <DownloadTasksOverlay />
+  <SongCartOverlay v-if="!runtime.librarySetupActive" />
   <LibraryMergeDialog v-if="libraryMergeDialogVisible" @close="libraryMergeDialogVisible = false" />
   <LibraryMergeDialog
     v-if="curatedLibraryMergeDialogVisible"

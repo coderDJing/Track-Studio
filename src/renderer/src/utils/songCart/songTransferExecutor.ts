@@ -1,0 +1,360 @@
+import type { ISongInfo } from 'src/types/globals'
+import { resolveSongCartLocalPath, type SongCartItem } from '@shared/songCart'
+import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { rendererFilePathKey, RendererFilePathMap } from '@renderer/utils/filePathComparison'
+import libraryUtils from '@renderer/utils/libraryUtils'
+import emitter from '@renderer/utils/mitt'
+import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
+import { copySongCueDefinitionsToTargets } from '@renderer/utils/songCueTransfer'
+import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
+import { appendExternalSongsToSet } from '@renderer/utils/setCustody'
+import { appendNeteaseSongsToSet } from '@renderer/utils/neteaseLocalFiles'
+import { appendDownloadedFilesToMixtape } from '@renderer/utils/mixtapePlaylistAppend'
+import { buildMixtapeDragSessionItem } from '@renderer/utils/mixtapeDragSession'
+import { importQqTracks } from '@renderer/utils/qqMusic'
+import { copyIcloudDropToLocal, openIcloudExport } from '@renderer/utils/icloudLibrary'
+import { delSongsViaSend } from '@renderer/utils/recycleBinActions'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import { t } from '@renderer/utils/translate'
+import type { SongTransferAction, SongTransferTarget } from './songTransferRules'
+
+/** 执行落放只需要条目的这几项信息；购物车条目和普通拖拽构造出的条目都满足。 */
+export type SongTransferItem = Pick<
+  SongCartItem,
+  'originKind' | 'sourceListUuid' | 'originLabel' | 'song' | 'qqPlaylistId'
+>
+
+export type SongTransferRequest = {
+  key: string
+  item: SongTransferItem
+  action: SongTransferAction
+}
+
+export type SongTransferResult = {
+  succeededKeys: Set<string>
+  failedKeys: Set<string>
+  /** 新进入目标歌单的行键（普通歌单是文件路径），用于随后插到落点 */
+  insertedRowKeys: string[]
+}
+
+type MoveSongsToDirSummary = {
+  movedEntries: Array<{ sourcePath: string; targetPath: string }>
+  failed: number
+}
+
+type GroupResult = { succeeded: string[]; inserted?: string[] }
+
+const invoke = <T>(channel: string, ...args: unknown[]) =>
+  window.electron.ipcRenderer.invoke(channel, ...args) as Promise<T>
+
+const safeEmit = (event: string, payload: unknown) => {
+  try {
+    emitter.emit(event, payload)
+  } catch {}
+}
+
+const localPathOf = (item: SongTransferItem) => resolveSongCartLocalPath(item)
+
+const buildAnalysisSnapshot = (song: ISongInfo) => ({
+  key: song.key,
+  keyAnalysisAlgorithmVersion: song.keyAnalysisAlgorithmVersion,
+  energyScore: song.energyScore,
+  energyAlgorithmVersion: song.energyAlgorithmVersion,
+  energyAnalysis: song.energyAnalysis,
+  hotCues: Array.isArray(song.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
+  memoryCues: Array.isArray(song.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
+})
+
+const targetUuidOf = (target: SongTransferTarget) =>
+  target.kind === 'songList' || target.kind === 'setList' || target.kind === 'mixtapeList'
+    ? target.uuid
+    : ''
+
+const transferToSongList = async (
+  target: Extract<SongTransferTarget, { kind: 'songList' }>,
+  requests: SongTransferRequest[],
+  mode: 'move' | 'copy'
+): Promise<GroupResult> => {
+  const targetDir = libraryUtils.findDirPathByUuid(target.uuid)
+  if (!targetDir) return { succeeded: [] }
+  const sourceUuid = requests[0].item.sourceListUuid
+  const paths = requests.map((request) => localPathOf(request.item))
+  const songByPath = new RendererFilePathMap(
+    requests.map((request) => [localPathOf(request.item), request.item.song] as const)
+  )
+  const summary = await invoke<MoveSongsToDirSummary>('moveSongsToDir', paths, targetDir, {
+    ...(mode === 'copy' ? { mode: 'copy' } : {}),
+    returnSummary: true,
+    curatedArtistNames: requests.map((request) => request.item.song.artist || '')
+  })
+  const entries = Array.isArray(summary?.movedEntries) ? summary.movedEntries : []
+  await copySongCueDefinitionsToTargets(
+    entries.map(({ sourcePath, targetPath }) => ({
+      targetFilePath: targetPath,
+      sourceSong: songByPath.get(sourcePath)
+    }))
+  )
+  const doneKeys = new Set(entries.map((entry) => rendererFilePathKey(entry.sourcePath)))
+  const succeeded = requests
+    .filter((request) => doneKeys.has(rendererFilePathKey(localPathOf(request.item))))
+    .map((request) => request.key)
+  if (mode === 'move' && entries.length) {
+    if (sourceUuid === EXTERNAL_PLAYLIST_UUID) {
+      removeExternalPlaylistSongs(entries.map((entry) => entry.sourcePath))
+    }
+    safeEmit('songsRemoved', {
+      listUUID: sourceUuid,
+      paths: entries.map((entry) => rendererFilePathKey(entry.sourcePath)),
+      preservePlaybackForRemovedPaths: true,
+      resumeMainPlayerAfterPreviewStop: true
+    })
+  }
+  safeEmit('playlistContentChanged', {
+    uuids: mode === 'move' ? [sourceUuid, target.uuid].filter(Boolean) : [target.uuid]
+  })
+  return { succeeded, inserted: entries.map((entry) => entry.targetPath) }
+}
+
+const appendSetReferences = async (playlistUuid: string, requests: SongTransferRequest[]) => {
+  const items = requests.map(({ item }) => ({
+    filePath: localPathOf(item),
+    originPlaylistUuid: item.originKind === 'library' ? item.sourceListUuid : null,
+    originPathSnapshot: item.originLabel || null,
+    analysis: buildAnalysisSnapshot(item.song)
+  }))
+  await invoke('setList:append-items', toIpcCloneablePayload({ playlistUuid, items }))
+  safeEmit('playlistContentChanged', { uuids: [playlistUuid] })
+  safeEmit('setList/itemsChanged', { uuids: [playlistUuid] })
+  return { succeeded: requests.map((request) => request.key) }
+}
+
+const appendMixtapeReferences = async (playlistId: string, requests: SongTransferRequest[]) => {
+  const usable = requests.filter(({ item }) => item.song.beatGridStatus !== 'no-bpm')
+  const skipped = requests.length - usable.length
+  const items = usable
+    .map(({ item }) =>
+      buildMixtapeDragSessionItem({
+        song: item.song,
+        filePath: localPathOf(item),
+        originPathSnapshot: item.originLabel,
+        sourceSongListUUID: item.sourceListUuid,
+        sourceItemId: item.originKind === 'mixtape' ? item.song.mixtapeItemId : undefined
+      })
+    )
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+  if (!items.length) {
+    if (skipped > 0) safeEmit('songsArea/clipboardHint', { message: t('mixtape.noBpmBlocked') })
+    return { succeeded: [] }
+  }
+  const result = await invoke<{ inserted?: number; skippedNoBpm?: number } | null>(
+    'mixtape:append',
+    { playlistId, items }
+  )
+  const inserted = Math.max(0, Number(result?.inserted || 0))
+  const totalSkipped = skipped + Math.max(0, Number(result?.skippedNoBpm || 0))
+  if (inserted > 0) {
+    safeEmit('playlistContentChanged', { uuids: [playlistId] })
+    if (totalSkipped > 0) {
+      safeEmit('songsArea/clipboardHint', {
+        message: t('mixtape.addedToMixtapeWithNoBpmSkipped', {
+          count: inserted,
+          skipped: totalSkipped
+        })
+      })
+    }
+  }
+  return inserted > 0 ? { succeeded: usable.map((request) => request.key) } : { succeeded: [] }
+}
+
+const qqMidsOf = (requests: SongTransferRequest[]) =>
+  requests.map(({ item }) => String(item.song.qqMusicOrigin?.mid || '')).filter(Boolean)
+
+const clearPlayingIfRemoved = (sourceUuid: string, removedPathKeys: Set<string>) => {
+  const runtime = useRuntimeStore()
+  const playing = runtime.playingData
+  if (playing.playingSongListUUID !== sourceUuid) return
+  if (!removedPathKeys.has(rendererFilePathKey(playing.playingSong?.filePath))) return
+  safeEmit('waveform-preview:stop', { reason: 'switch' })
+  playing.playingSongListUUID = ''
+  playing.playingSongListData = []
+  playing.playingSong = null
+}
+
+const deleteFromSource = async (requests: SongTransferRequest[]): Promise<GroupResult> => {
+  const sourceUuid = requests[0].item.sourceListUuid
+  const paths = requests.map((request) => localPathOf(request.item))
+  const songListPath = libraryUtils.findDirPathByUuid(sourceUuid)
+  clearPlayingIfRemoved(sourceUuid, new Set(paths.map((path) => rendererFilePathKey(path))))
+  const summary = await delSongsViaSend(songListPath ? { filePaths: paths, songListPath } : paths)
+  const removed = new Set((summary.removedPaths || []).map((path) => rendererFilePathKey(path)))
+  if (removed.size) {
+    safeEmit('songsRemoved', { listUUID: sourceUuid, paths: summary.removedPaths })
+    safeEmit('playlistContentChanged', { uuids: [sourceUuid] })
+  }
+  return {
+    succeeded: requests
+      .filter((request) => removed.has(rendererFilePathKey(localPathOf(request.item))))
+      .map((request) => request.key)
+  }
+}
+
+const removeEntriesFromSource = async (requests: SongTransferRequest[]): Promise<GroupResult> => {
+  const { originKind, sourceListUuid } = requests[0].item
+  if (originKind === 'external') {
+    removeExternalPlaylistSongs(requests.map((request) => localPathOf(request.item)))
+    return { succeeded: requests.map((request) => request.key) }
+  }
+  const field = originKind === 'set' ? 'setItemId' : 'mixtapeItemId'
+  const itemIds = requests.map(({ item }) => String(item.song[field] || '')).filter(Boolean)
+  if (!itemIds.length) return { succeeded: [] }
+  if (originKind === 'set') {
+    await invoke('setList:remove-items', itemIds)
+    const playing = useRuntimeStore().playingData
+    if (
+      playing.playingSongListUUID === sourceListUuid &&
+      playing.playingSong?.setItemId &&
+      itemIds.includes(playing.playingSong.setItemId)
+    ) {
+      playing.playingSongListUUID = ''
+      playing.playingSongListData = []
+      playing.playingSong = null
+    }
+  } else {
+    await invoke('mixtape:remove', { playlistId: sourceListUuid, itemIds })
+  }
+  safeEmit('playlistContentChanged', { uuids: [sourceListUuid] })
+  safeEmit('songsRemoved', { listUUID: sourceListUuid, itemIds })
+  return { succeeded: requests.map((request) => request.key) }
+}
+
+const runGroup = async (
+  target: SongTransferTarget,
+  action: SongTransferAction,
+  requests: SongTransferRequest[]
+): Promise<GroupResult> => {
+  const first = requests[0].item
+  const targetUuid = targetUuidOf(target)
+  const all = { succeeded: requests.map((request) => request.key) }
+  switch (action) {
+    case 'move':
+    case 'restore':
+      return target.kind === 'songList'
+        ? transferToSongList(target, requests, 'move')
+        : { succeeded: [] }
+    case 'copy':
+      return target.kind === 'songList'
+        ? transferToSongList(target, requests, 'copy')
+        : { succeeded: [] }
+    case 'qqImport':
+      if (target.kind !== 'songList' || !first.qqPlaylistId) return { succeeded: [] }
+      await importQqTracks(first.qqPlaylistId, qqMidsOf(requests), target.libraryName, target.uuid)
+      return all
+    case 'icloudCopy': {
+      const origin = first.song.icloudOrigin
+      if (!origin) return { succeeded: [] }
+      const paths = requests
+        .map(({ item }) => item.song.icloudOrigin?.relativePath || '')
+        .filter(Boolean)
+      await copyIcloudDropToLocal(targetUuid, { version: 1, rootToken: origin.rootToken, paths })
+      return all
+    }
+    case 'setReference':
+      return appendSetReferences(targetUuid, requests)
+    case 'setCustody':
+      await appendExternalSongsToSet({
+        playlistUuid: targetUuid,
+        items: requests.map(({ item }) => ({
+          song: { ...item.song, filePath: localPathOf(item) },
+          originPathSnapshot: item.originLabel
+        }))
+      })
+      return all
+    case 'setNetease':
+      await appendNeteaseSongsToSet({
+        playlistUuid: targetUuid,
+        songs: requests.map(({ item }) => item.song),
+        originPlaylistUuid: first.sourceListUuid,
+        originPathSnapshot: first.originLabel
+      })
+      return all
+    case 'setQq':
+      if (!first.qqPlaylistId) return { succeeded: [] }
+      await importQqTracks(first.qqPlaylistId, qqMidsOf(requests), 'SetLibrary', targetUuid)
+      return all
+    case 'mixtapeReference':
+      return appendMixtapeReferences(targetUuid, requests)
+    case 'mixtapeVault':
+      await appendDownloadedFilesToMixtape({
+        playlistId: targetUuid,
+        originPathSnapshot: first.originLabel,
+        vaultErrorKey: 'mixtape.noTracksToAdd',
+        entries: requests.map(({ item }) => ({ filePath: localPathOf(item), song: item.song }))
+      })
+      return all
+    case 'mixtapeQq':
+      if (!first.qqPlaylistId) return { succeeded: [] }
+      await importQqTracks(first.qqPlaylistId, qqMidsOf(requests), 'MixtapeLibrary', targetUuid)
+      return all
+    case 'delete':
+      return deleteFromSource(requests)
+    case 'removeEntry':
+      return removeEntriesFromSource(requests)
+    case 'icloudExport':
+      if (target.kind === 'icloud' && target.directory !== undefined) {
+        openIcloudExport(
+          first.sourceListUuid,
+          requests.map((request) => localPathOf(request.item)),
+          target.directory,
+          target.rootToken
+        )
+      } else {
+        openIcloudExport(
+          first.sourceListUuid,
+          requests.map((request) => localPathOf(request.item))
+        )
+      }
+      return all
+    case 'load':
+    case 'reorder':
+      return { succeeded: [] }
+  }
+}
+
+const groupKeyOf = (request: SongTransferRequest) =>
+  [
+    request.action,
+    request.item.originKind,
+    request.item.sourceListUuid,
+    request.item.qqPlaylistId || '',
+    request.item.song.icloudOrigin?.rootToken || ''
+  ].join('|')
+
+/** 按「动作 + 来源」分组执行，每组走各自现有的 IPC；某组失败不影响其它组。 */
+export const executeSongTransfers = async (
+  target: SongTransferTarget,
+  requests: SongTransferRequest[]
+): Promise<SongTransferResult> => {
+  const groups = new Map<string, SongTransferRequest[]>()
+  for (const request of requests) {
+    const key = groupKeyOf(request)
+    const group = groups.get(key)
+    if (group) group.push(request)
+    else groups.set(key, [request])
+  }
+  const succeededKeys = new Set<string>()
+  const failedKeys = new Set<string>()
+  const insertedRowKeys: string[] = []
+  for (const group of groups.values()) {
+    try {
+      const result = await runGroup(target, group[0].action, group)
+      for (const key of result.succeeded) succeededKeys.add(key)
+      insertedRowKeys.push(...(result.inserted || []))
+    } catch (error) {
+      console.error('[song-transfer] group failed', group[0].action, error)
+    }
+    for (const request of group) {
+      if (!succeededKeys.has(request.key)) failedKeys.add(request.key)
+    }
+  }
+  return { succeededKeys, failedKeys, insertedRowKeys }
+}

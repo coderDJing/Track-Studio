@@ -63,6 +63,11 @@ import {
   selectIcloudSiblingLibrary
 } from './librarySelectArea/useIcloudLibraryRail'
 import { resolveActivePlaybackSongListUUIDs } from '@renderer/utils/playbackSongListSources'
+import { isSongCartDrag } from '@renderer/utils/songCart/songCartDragOut'
+import {
+  handleRecycleBinDragOver,
+  handleRecycleBinDrop
+} from '@renderer/utils/songCart/recycleBinIconDrop'
 import { scrollIntoContainerView } from '@renderer/utils/scrollIntoContainerView'
 import { icloudOpen } from '@renderer/utils/icloudLibrary'
 const props = defineProps<{ containScroll?: boolean }>()
@@ -596,31 +601,18 @@ const libraryHandleClick = (item: Icon) => {
   emit('librarySelectedChange', item)
 }
 
-const isMixtapeSourceSongDrag = () => {
-  if (
-    Array.isArray(runtime.dragSourceMixtapeItemIds) &&
-    runtime.dragSourceMixtapeItemIds.length > 0
-  ) {
-    return true
-  }
-  const sourceSongListUUID = runtime.dragSourceSongListUUID
-  if (!sourceSongListUUID) return false
-  return libraryUtils.getLibraryTreeByUUID(sourceSongListUUID)?.type === 'mixtapeList'
-}
-
+const recycleBinDropHover = ref(false)
 // 拖拽时的库切换逻辑
 const iconDragEnter = (event: DragEvent, item: Icon) => {
   if (event.dataTransfer?.types.includes(qqDragMime)) {
     qqDropTarget.value = isQqTarget(item.name) ? item.name : ''
     return
   }
-  // 检查是否是歌曲拖拽
-  if (item.name === 'QqMusicLibrary') return
-  const isSongDrag = event.dataTransfer?.types?.includes('application/x-song-drag')
+  if (item.name === 'QqMusicLibrary' || item.name === 'RecycleBin') return
+  const cartDrag = isSongCartDrag()
+  const isSongDrag = cartDrag || event.dataTransfer?.types?.includes('application/x-song-drag')
   if (!isSongDrag || item.name === selectedIcon.value.name) return
-  // Mixtape 自动录制歌单来源仅允许在 Mixtape 自动录制库内投放，不应悬浮切换到其他库
-  if (isMixtapeSourceSongDrag() && item.name !== 'MixtapeLibrary') return
-  // 当拖拽歌曲时，自动切换到对应的库。
+  if (!cartDrag && runtime.songDragCartOnly) return
   // 网易云未登录不要弹扫码窗，也先不切过去。
   if (item.name === 'NeteaseLibrary') {
     void getNeteaseStatus().then((status) => {
@@ -630,8 +622,18 @@ const iconDragEnter = (event: DragEvent, item: Icon) => {
     return
   }
   clickIcon(item)
-  // 同时触发库切换事件，通知父组件更新
   libraryHandleClick(item)
+}
+const iconDragOver = (event: DragEvent, item: Icon) => {
+  if (item.name === 'RecycleBin') recycleBinDropHover.value = handleRecycleBinDragOver(event)
+}
+const iconDragLeave = (item: Icon) => {
+  if (item.name === 'RecycleBin') recycleBinDropHover.value = false
+}
+const iconDrop = (event: DragEvent, item: Icon) => {
+  if (item.name !== 'RecycleBin') return
+  recycleBinDropHover.value = false
+  void handleRecycleBinDrop(event)
 }
 
 const syncRecordingLibraryIcon = async (
@@ -840,12 +842,16 @@ watch(
             :key="item.name"
             :ref="(el) => setScrollItemRef(item.name, el)"
             class="iconBox"
+            :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
             :data-user-guide-target="resolveLibraryUserGuideTarget(item.name)"
             @click="clickIcon(item)"
             @contextmenu.stop.prevent="handleIconContextmenu($event, item)"
             @mouseover="iconMouseover(item)"
             @mouseout="iconMouseout(item)"
             @dragenter="iconDragEnter($event, item)"
+            @dragover="iconDragOver($event, item)"
+            @dragleave="iconDragLeave(item)"
+            @drop="iconDrop($event, item)"
           >
             <div
               class="iconBoxAccent"
@@ -884,12 +890,16 @@ watch(
             :key="item.name"
             :ref="(el) => setScrollItemRef(item.name, el)"
             class="iconBox"
+            :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
             :data-user-guide-target="resolveLibraryUserGuideTarget(item.name)"
             @click="clickIcon(item)"
             @contextmenu.stop.prevent="handleIconContextmenu($event, item)"
             @mouseover="iconMouseover(item)"
             @mouseout="iconMouseout(item)"
             @dragenter="iconDragEnter($event, item)"
+            @dragover="iconDragOver($event, item)"
+            @dragleave="iconDragLeave(item)"
+            @drop="iconDrop($event, item)"
           >
             <div
               class="iconBoxAccent"

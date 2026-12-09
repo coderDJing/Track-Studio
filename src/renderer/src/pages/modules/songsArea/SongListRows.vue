@@ -41,6 +41,7 @@ import { useRowGhostDrag } from './SongListRows/useRowGhostDrag'
 import { getNeteaseDownloadStatus } from '@renderer/utils/neteaseDownloadStatus'
 import { isQqPendingPath } from '@shared/qqMusic'
 import { expandBlockMemberIds } from '@shared/setOrderBlocks'
+import { useSongCartRowInsert } from './SongListRows/useSongCartRowInsert'
 import QqMusicDownloadStatus from '../QqMusicDownloadStatus.vue'
 
 const gridReviewNotice = vRef<InstanceType<typeof GridReviewNotice>>()
@@ -586,7 +587,19 @@ const {
   countLabel: (count) => t('tracks.dragGhostCount', { count })
 })
 
+const { activeInsertIndicatorStyle, handleCartDragOver } = useSongCartRowInsert({
+  rowsRoot,
+  viewportElement,
+  rowHeight,
+  scrollLeft,
+  songs: songsRef,
+  sourceSongListUUID: computed(() => props.sourceSongListUUID),
+  reorderEnabled: isInternalReorderEnabled,
+  ghostIndicatorStyle: insertIndicatorStyle
+})
+
 const handleRowsDragOver = (event: DragEvent) => {
+  if (handleCartDragOver(event)) return
   if (props.readOnly && !isInternalReorderEnabled.value) return
   if (isSelfExternalSongDrag()) {
     event.preventDefault()
@@ -801,9 +814,9 @@ const importBadgeColumn = computed(() =>
   >
     <div :style="{ height: contentHeight + 'px', position: 'relative' }">
       <div
-        v-if="insertIndicatorStyle"
+        v-if="activeInsertIndicatorStyle"
         class="song-reorder-drop-indicator"
-        :style="insertIndicatorStyle"
+        :style="activeInsertIndicatorStyle"
         aria-hidden="true"
       />
       <div :style="{ position: 'absolute', top: offsetTopPx + 'px', left: 0, right: 0 }">

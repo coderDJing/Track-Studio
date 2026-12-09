@@ -8,6 +8,7 @@ type UsePioneerSongDragParams = {
   currentPlaybackListKey: ComputedRef<string>
   resolveSelectedTracks: (fallback?: ISongInfo) => ISongInfo[]
   allowDrag?: ComputedRef<boolean>
+  cartOnly?: ComputedRef<boolean>
 }
 
 export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
@@ -37,6 +38,8 @@ export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
     runtime.dragSourceMixtapeItemIds = selectedTracks
       .map((item) => String(item.mixtapeItemId || '').trim())
       .filter(Boolean)
+    runtime.songDragCartOnly = Boolean(params.cartOnly?.value)
+    runtime.songDragOriginDeck = ''
 
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = 'copyMove'
@@ -63,6 +66,8 @@ export const usePioneerSongDrag = (params: UsePioneerSongDragParams) => {
       runtime.draggingPrimarySong = null
       runtime.dragSourceSongListUUID = ''
       runtime.dragSourceMixtapeItemIds = []
+      runtime.songDragCartOnly = false
+      runtime.songDragOriginDeck = ''
     }, 800)
   }
 

@@ -38,6 +38,7 @@ import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import { remapKeyAnalysisTrackedPath } from '../services/keyAnalysisQueue'
 import { protectSetReferencedFilesForDeletion } from './setListHandlers'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
+import { broadcastSongCartPathsMoved } from './songCartHandlers'
 import {
   allocateUniqueFileName,
   buildSetFolderExportFileName
@@ -547,6 +548,10 @@ export function registerExportHandlers() {
           notifyCuratedFilePathChanged(entry.sourcePath, entry.targetPath)
         } catch {}
       }
+      broadcastSongCartPathsMoved({
+        entries: movedEntries.map((entry) => ({ from: entry.sourcePath, to: entry.targetPath })),
+        targetDirPath: String(dest || '')
+      })
     }
     if (movedPaths.length > 0 && isSupportedPlaylistTrackNumberListRoot(targetListRoot)) {
       await appendSongListTrackNumbers({

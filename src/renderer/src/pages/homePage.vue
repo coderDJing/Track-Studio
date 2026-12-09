@@ -39,6 +39,8 @@ import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { isQqPlaylistUuid } from '@shared/qqMusic'
 import { qqDragMime, qqDropTarget } from '@renderer/utils/qqMusic'
+import { ICLOUD_DRAG_MIME } from '@shared/icloudLibrary'
+import { isSongCartDrag, reportSongCartTarget } from '@renderer/utils/songCart/songCartDragOut'
 import {
   NETEASE_DOWNLOADED_UUID,
   isNeteasePlaylistUuid,
@@ -536,10 +538,17 @@ watch(
 
 const isInternalSongDrag = (e: DragEvent) => {
   return (
+    isSongCartDrag() ||
     (runtime.songDragActive && runtime.draggingSongFilePaths.length > 0) ||
     e.dataTransfer?.types?.includes('application/x-song-drag') ||
+    e.dataTransfer?.types?.includes(ICLOUD_DRAG_MIME) ||
     e.dataTransfer?.types?.includes(qqDragMime)
   )
+}
+const handleDjPaneCartDragOver = (event: DragEvent) => {
+  if (!isSongCartDrag()) return
+  event.stopPropagation()
+  reportSongCartTarget(event, { kind: 'djPlaylist' })
 }
 const isExternalFileDrag = (e: DragEvent) => {
   const types = e.dataTransfer?.types
@@ -911,6 +920,7 @@ const drop = async (e: DragEvent) => {
                   v-if="runtime.songsAreaPanels.panes[pane].djPlaylist"
                   :pane="pane"
                   style="flex: 1; min-width: 0; min-height: 0"
+                  @dragover="handleDjPaneCartDragOver"
                 />
                 <songsArea v-else :pane="pane" style="flex: 1; min-width: 0; min-height: 0" />
               </template>

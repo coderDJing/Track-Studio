@@ -42,7 +42,10 @@ let leaveTimer: ReturnType<typeof setTimeout> | null = null
 let dragImageElement: HTMLElement | null = null
 let pointer: GhostPoint | null = null
 let measuredSize = { width: 220, height: 44 }
+let hintElement: HTMLElement | null = null
 const hoverTreeAutoScroller = createHoverTreeAutoScroller()
+
+export type FloatingGhostHintTone = 'ok' | 'blocked'
 
 export function extractFileBaseName(filePath: string | undefined | null): string {
   const raw = String(filePath || '').trim()
@@ -228,6 +231,7 @@ function mountGhostElement(
   ghost.className = 'song-ghost-drag'
   ghost.appendChild(shell)
   document.body.appendChild(ghost)
+  hintElement = null
 
   const rect = ghost.getBoundingClientRect()
   measuredSize = {
@@ -377,6 +381,7 @@ export function startTreeFloatingGhost(
 
 export function clearFloatingGhost(animated = true) {
   hoverTreeAutoScroller.stop()
+  hintElement = null
   if (!active && !ghostElement) return
   active = false
   pointer = null
@@ -397,6 +402,37 @@ export function clearFloatingGhost(animated = true) {
     leavingElement?.remove()
     leavingElement = null
   }, LEAVE_ANIMATION_MS)
+}
+
+/**
+ * 在浮动卡片下方显示「松手后会发生什么」的提示（购物车拖出时使用）。
+ * 传入空文本则移除提示；文案不变时不重新测量，避免每次 dragover 都触发布局。
+ */
+export function setFloatingGhostHint(text: string, tone: FloatingGhostHintTone = 'ok') {
+  if (!ghostElement) return
+  const shell = ghostElement.firstElementChild
+  if (!(shell instanceof HTMLElement)) return
+  const normalized = String(text || '').trim()
+  if (!normalized) {
+    if (!hintElement) return
+    hintElement.remove()
+    hintElement = null
+  } else {
+    if (!hintElement || !hintElement.isConnected) {
+      hintElement = document.createElement('div')
+      hintElement.className = 'song-ghost-drag__hint'
+      shell.appendChild(hintElement)
+    }
+    if (hintElement.textContent === normalized && hintElement.dataset.tone === tone) return
+    hintElement.textContent = normalized
+    hintElement.dataset.tone = tone
+  }
+  const rect = ghostElement.getBoundingClientRect()
+  measuredSize = {
+    width: Math.max(120, Math.ceil(rect.width || measuredSize.width)),
+    height: Math.max(28, Math.ceil(rect.height || measuredSize.height))
+  }
+  positionGhost()
 }
 
 /** 同步替换浏览器原生拖拽快照为 1×1 透明元素，必须在 dragstart 同步栈内调用。 */

@@ -815,7 +815,8 @@ const { handleSongDragStart, handleSongDragEnd } = usePioneerSongDrag({
   visibleSongs,
   currentPlaybackListKey,
   resolveSelectedTracks,
-  allowDrag: computed(() => !playHistoryReadOnly.value)
+  allowDrag: computed(() => !playHistoryReadOnly.value && !savedView.usbOffline.value),
+  cartOnly: computed(() => Boolean(savedFilter.value))
 })
 
 const handleSongDblClick = async (song: ISongInfo, event?: MouseEvent) => {
@@ -984,7 +985,7 @@ onUnmounted(() => {
         :allow-context-menu-when-read-only="true"
         :allow-dblclick-when-read-only="!savedView.usbOffline.value"
         :allow-waveform-preview-when-read-only="!savedView.usbOffline.value"
-        :allow-song-drag-when-read-only="!savedFilter"
+        :allow-song-drag-when-read-only="!savedView.usbOffline.value"
         :internal-mouse-drag="canEditUsbPlaylist"
         :reorder-mode="canReorderDesktopTracks ? 'playlist' : 'none'"
         song-list-root-dir="library/PioneerDeviceLibrary"

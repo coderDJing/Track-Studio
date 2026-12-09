@@ -20,6 +20,7 @@ import {
   type RecycleBinMoveResult
 } from '../recycleBinService'
 import { findLibraryNodeByPath } from '../libraryTreeDb'
+import { broadcastSongCartPathsMoved } from './songCartHandlers'
 import {
   listRecycleBinRecords,
   deleteRecycleBinRecords,
@@ -530,6 +531,12 @@ export function registerLibraryMaintenanceHandlers() {
         })
       }
       const removedPaths = moveResults.map((item) => item.srcPath).concat(protectedMovedPaths)
+      broadcastSongCartPathsMoved({
+        entries: moveResults.flatMap((item) =>
+          item.destPath ? [{ from: item.srcPath, to: item.destPath }] : []
+        ),
+        recycled: true
+      })
       // 序号整理要 readdir 整个歌单、全量读一次缓存、逐个 stat 幸存文件、再整表写回，
       // 几百首的量级就是秒级主线程工作；而它在最后一个进度事件之后，白白占着 renderer 的
       // await，进度条已经满了界面却还锁着。挪进后台 I/O 通道排队，IPC 只等到文件搬完就返回。

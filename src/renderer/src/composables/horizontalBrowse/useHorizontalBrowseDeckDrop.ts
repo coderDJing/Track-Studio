@@ -6,6 +6,11 @@ import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBr
 import type { HorizontalBrowseDeckSongSourceOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSourceState'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { qqDeckDrag, qqDragMime } from '@renderer/utils/qqMusic'
+import {
+  isSongCartDrag,
+  performSongCartDrop,
+  reportSongCartTarget
+} from '@renderer/utils/songCart/songCartDragOut'
 
 type DeckKey = HorizontalBrowseDeckKey
 
@@ -44,7 +49,11 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
 
   const isQqDrag = (event: DragEvent) => event.dataTransfer?.types.includes(qqDragMime)
   const isSongDrag = (event: DragEvent) =>
-    isQqDrag(event) || event.dataTransfer?.types.includes('application/x-song-drag')
+    isSongCartDrag() ||
+    isQqDrag(event) ||
+    event.dataTransfer?.types.includes('application/x-song-drag')
+  const isSameDeckOrigin = (deck: DeckKey) =>
+    !isSongCartDrag() && runtime.songDragOriginDeck === deck
 
   const findMatchingLiveSong = (
     songs: readonly ISongInfo[] | undefined,
@@ -95,15 +104,31 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
   }
 
   const handleRegionDragEnter = (regionId: number, event: DragEvent) => {
-    if (!isSongDrag(event)) return
+    const deck = resolveDeckByRegion(regionId)
+    if (isSongCartDrag()) {
+      const result = reportSongCartTarget(event, { kind: 'deck', deck })
+      regionDragDepth[regionId] += 1
+      hoveredDeckKey.value = result.accepted ? deck : null
+      return
+    }
+    if (!isSongDrag(event) || isSameDeckOrigin(deck)) return
     regionDragDepth[regionId] += 1
-    hoveredDeckKey.value = resolveDeckByRegion(regionId)
+    hoveredDeckKey.value = deck
   }
 
   const handleRegionDragOver = (regionId: number, event: DragEvent) => {
-    if (!isSongDrag(event)) return
+    const deck = resolveDeckByRegion(regionId)
+    if (isSongCartDrag()) {
+      const result = reportSongCartTarget(event, { kind: 'deck', deck })
+      hoveredDeckKey.value = result.accepted ? deck : null
+      return
+    }
+    if (!isSongDrag(event) || isSameDeckOrigin(deck)) {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+      return
+    }
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
-    hoveredDeckKey.value = resolveDeckByRegion(regionId)
+    hoveredDeckKey.value = deck
   }
 
   const handleRegionDragLeave = (regionId: number, event: DragEvent) => {
@@ -118,11 +143,17 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
   }
 
   const handleRegionDrop = (regionId: number, event: DragEvent) => {
-    if (!isSongDrag(event)) return
+    const deck = resolveDeckByRegion(regionId)
+    if (isSongCartDrag()) {
+      resetRegionDragState()
+      void performSongCartDrop({ kind: 'deck', deck })
+      return
+    }
+    if (!isSongDrag(event) || isSameDeckOrigin(deck)) return
     if (isQqDrag(event)) {
       const source = qqDeckDrag.value
       resetRegionDragState()
-      if (source) void params.assignSongToDeck(resolveDeckByRegion(regionId), source.song, source)
+      if (source) void params.assignSongToDeck(deck, source.song, source)
       return
     }
     const song = resolveDraggedSong()
@@ -131,7 +162,7 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
       runtime.externalLibraryDrag?.playlist ?? params.resolveSongListSnapshot(sourceSongListUUID)
     resetRegionDragState()
     if (!song) return
-    void params.assignSongToDeck(resolveDeckByRegion(regionId), song, {
+    void params.assignSongToDeck(deck, song, {
       sourceSongListUUID,
       sourceSongListData
     })

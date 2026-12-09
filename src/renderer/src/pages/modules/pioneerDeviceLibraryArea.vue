@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import PlaylistCollapseButton from '@renderer/components/PlaylistCollapseButton.vue'
+import { isSongCartDrag, reportSongCartTarget } from '@renderer/utils/songCart/songCartDragOut'
 import { usePioneerUsbPlaylistDrop } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaylistDrop'
 import { isSeratoV4SourcePath } from '@shared/externalLibrary'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
@@ -599,9 +600,19 @@ const usbPlaylistDrop = usePioneerUsbPlaylistDrop({
   libraryType: computed(() => runtime.pioneerDeviceLibrary.selectedLibraryType || '')
 })
 const handlePlaylistDragOver = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
+  if (isSongCartDrag()) {
+    event.stopPropagation()
+    reportSongCartTarget(event, { kind: 'djPlaylist' })
+    return
+  }
   if (!usbPlaylistDrop.dragOver(event, node)) handleDragOverNode(event, node)
 }
 const handlePlaylistDrop = async (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
+  if (isSongCartDrag()) {
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
   if (!(await usbPlaylistDrop.drop(event, node))) await handleDropNode(event, node)
 }
 

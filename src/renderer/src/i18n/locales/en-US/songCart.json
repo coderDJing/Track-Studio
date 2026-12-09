@@ -1,0 +1,75 @@
+{
+  "songCart": {
+    "title": "Cart",
+    "open": "Open track cart",
+    "collapse": "Collapse cart",
+    "empty": "Drag tracks from lists or players here",
+    "dropHere": "Drop to add to cart",
+    "autoRemove": "Remove on drop",
+    "autoRemoveTip": "Automatically remove tracks from cart after a successful drop",
+    "clear": "Clear cart",
+    "clearConfirm": "Clear all {count} tracks in the cart?",
+    "dragPlayerHint": "Drag track to a playlist, player, or cart",
+    "itemCount": "{count} tracks",
+    "origin": {
+      "recycleBin": "Recycle Bin",
+      "recording": "Recordings",
+      "netease": "NetEase Cloud Music",
+      "file": "Local File"
+    },
+    "target": {
+      "deckTop": "Deck A",
+      "deckBottom": "Deck B",
+      "player": "Main Player"
+    },
+    "menu": {
+      "play": "Load in player",
+      "locate": "Reveal in source playlist",
+      "remove": "Remove from cart",
+      "removeUnavailable": "Remove unavailable tracks"
+    },
+    "action": {
+      "move": "Move to {target}",
+      "copy": "Copy to {target}",
+      "restore": "Restore to {target}",
+      "import": "Import to {target}",
+      "addToSet": "Add to {target}",
+      "addToMixtape": "Add to {target}",
+      "load": "Load into {target}",
+      "delete": "Move to Recycle Bin",
+      "removeEntry": "Remove from source list",
+      "icloudExport": "Copy to iCloud",
+      "reorder": "Reorder",
+      "reorderTo": "Move to #{index}"
+    },
+    "hint": {
+      "cannotDropHere": "Cannot drop here",
+      "count": "{count} tracks: {label}",
+      "skipped": " ({count} skipped: {reason})"
+    },
+    "result": {
+      "added": "Added {count} tracks",
+      "updated": "Updated {count} tracks",
+      "addedAndUpdated": "Added {added}, updated {updated}",
+      "done": "Completed {count} tracks",
+      "partial": "Completed {count}, skipped {skipped}"
+    },
+    "reason": {
+      "fileMissing": "File not found",
+      "deviceOffline": "Device disconnected",
+      "needsDownload": "Online track must be downloaded first",
+      "downloadToLibraryFirst": "Download to local library first",
+      "restoreFirst": "Restore from Recycle Bin first",
+      "savedFilter": "Smart playlists cannot receive tracks directly",
+      "djPlaylist": "Use context menu to export to DJ software",
+      "reorderNeedsIndexSort": "Switch to track number order to reorder",
+      "alreadyInList": "Already in this playlist",
+      "alreadyInRecycleBin": "Already in Recycle Bin",
+      "cannotDeleteSource": "This source cannot be deleted here",
+      "icloudExportLibraryOnly": "Only Filter and Curated library tracks can be copied to iCloud",
+      "externalDragNeedsLocal": "Selected tracks are not downloaded locally"
+    },
+    "deleteConfirmTitle": "Delete tracks",
+    "deleteConfirmBody": "Delete or remove {count} selected tracks from their original lists?"
+  }
+}

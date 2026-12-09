@@ -8,7 +8,12 @@ import {
   selectIcloudDirectory,
   icloudInvoke
 } from '@renderer/utils/icloudLibrary'
-import { dropLocalSongsOnIcloud } from '@renderer/utils/icloudDrag'
+import { canExportSourceToIcloud, dropLocalSongsOnIcloud } from '@renderer/utils/icloudDrag'
+import {
+  isSongCartDrag,
+  performSongCartDrop,
+  reportSongCartTarget
+} from '@renderer/utils/songCart/songCartDragOut'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
@@ -50,9 +55,24 @@ function refreshAfterError() {
   emit('refresh', props.node)
 }
 function dragover(event: DragEvent) {
+  const folderReady = props.node.residency !== 'cloud' && props.node.status !== 'unavailable'
+  if (isSongCartDrag()) {
+    event.stopPropagation()
+    const target = folderReady
+      ? ({
+          kind: 'icloud',
+          directory: props.node.relativePath,
+          rootToken: icloudState.value?.rootToken
+        } as const)
+      : ({ kind: 'unsupported', reasonKey: 'songCart.hint.cannotDropHere' } as const)
+    const result = reportSongCartTarget(event, target)
+    dropHover.value = result.accepted
+    return
+  }
   if (!event.dataTransfer?.types.includes('application/x-song-drag')) return
   event.stopPropagation()
-  const allowed = props.node.residency !== 'cloud' && props.node.status !== 'unavailable'
+  const allowed =
+    folderReady && canExportSourceToIcloud(runtime.dragSourceSongListUUID, runtime.songDragCartOnly)
   if (allowed) event.preventDefault()
   event.dataTransfer.dropEffect = allowed ? 'copy' : 'none'
   dropHover.value = allowed
@@ -72,6 +92,16 @@ function drop(event: DragEvent) {
   event.stopPropagation()
   event.preventDefault()
   if (props.node.residency === 'cloud' || props.node.status === 'unavailable') return
+  if (isSongCartDrag()) {
+    void performSongCartDrop({
+      kind: 'icloud',
+      directory: props.node.relativePath,
+      rootToken: icloudState.value?.rootToken
+    })
+    selectIcloudDirectory(props.node.relativePath)
+    return
+  }
+  if (!canExportSourceToIcloud(runtime.dragSourceSongListUUID, runtime.songDragCartOnly)) return
   if (
     dropLocalSongsOnIcloud(
       event,

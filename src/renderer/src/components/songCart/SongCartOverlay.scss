@@ -1,0 +1,458 @@
+.song-cart-ball {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--z-popover);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+    background: var(--hover);
+  }
+
+  &.is-moving {
+    transition: none;
+    cursor: grabbing;
+  }
+
+  &.is-accepting {
+    border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent),
+      0 6px 18px rgba(0, 0, 0, 0.28);
+  }
+
+  &.is-drag-over {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+    color: var(--accent);
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--accent) 26%, transparent),
+      0 8px 22px rgba(0, 0, 0, 0.32);
+  }
+
+  svg {
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+  }
+}
+
+.song-cart-ball__badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.song-cart-panel {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--z-popover);
+  width: 268px;
+  max-height: 384px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+  user-select: none;
+  transition:
+    opacity 140ms ease,
+    border-color 140ms ease;
+
+  &.is-drag-over {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent),
+      0 12px 30px rgba(0, 0, 0, 0.34);
+  }
+
+  &.is-ghosted {
+    opacity: 0.28;
+  }
+}
+
+:global(.theme-light) .song-cart-ball {
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+}
+
+:global(.theme-light) .song-cart-panel {
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+}
+
+.song-cart-panel__header {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 6px 0 9px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.song-cart-panel__title-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.song-cart-panel__icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.song-cart-panel__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.song-cart-panel__count {
+  padding: 0 5px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.song-cart-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.song-cart-panel__toggle {
+  height: 21px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-weak);
+  font-size: 10.5px;
+  line-height: 19px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+
+  &:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  &.is-active {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    color: var(--accent);
+  }
+}
+
+.song-cart-panel__icon-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-weak);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+.song-cart-panel__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 92px;
+  max-height: 344px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: none;
+}
+
+.song-cart-panel__scroll {
+  width: 100%;
+  max-height: 344px;
+}
+
+.song-cart-panel__list {
+  position: relative;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.song-cart-panel__empty {
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-weak);
+}
+
+.song-cart-panel__insert-line {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 6px var(--drag-line-glow, transparent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.song-cart-row {
+  position: relative;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 4px 6px 4px 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  cursor: grab;
+  transition:
+    background-color 110ms ease,
+    border-color 110ms ease;
+
+  &:hover {
+    background: var(--hover);
+
+    .song-cart-row__remove {
+      opacity: 1;
+    }
+  }
+
+  &.is-selected {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+
+  &.is-unavailable {
+    opacity: 0.56;
+  }
+
+  &.is-flash {
+    animation: song-cart-row-flash 720ms ease;
+  }
+}
+
+@keyframes song-cart-row-flash {
+  0% {
+    background: color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.song-cart-row__top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 16px;
+}
+
+.song-cart-row__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.song-cart-row__artist {
+  color: var(--text-weak);
+}
+
+.song-cart-row__meta {
+  flex: 0 0 auto;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-weak);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.song-cart-row__warn {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--warning-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+.song-cart-row__remove {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-weak);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 100ms ease,
+    background-color 100ms ease,
+    color 100ms ease;
+
+  &:hover {
+    background: color-mix(in srgb, var(--danger-text) 16%, transparent);
+    color: var(--danger-text);
+  }
+
+  svg {
+    width: 11px;
+    height: 11px;
+  }
+}
+
+.song-cart-row__wave-wrap {
+  height: 16px;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.song-cart-row__waveform {
+  --songs-col-waveformPreview: 100%;
+  --waveform-preview-height: 14px;
+  width: 100%;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--waveform-bg);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-sizing: border-box;
+  cursor: pointer;
+  overflow: hidden;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  }
+}
+
+.song-cart-row__origin-pill {
+  width: 100%;
+  height: 16px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 3px;
+  background: var(--waveform-bg);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  color: var(--text-weak);
+  font-size: 10px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.song-cart-panel__toast {
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-weak);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  &.is-warn {
+    color: var(--warning-text);
+  }
+}

@@ -242,6 +242,30 @@
   border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 
+// 购物车拖出时卡片下方的落放提示：可以放显示动作，不能放显示原因。
+:global(.song-ghost-drag__hint) {
+  position: relative;
+  z-index: 3;
+  margin-top: 5px;
+  max-width: 296px;
+  padding: 3px 8px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text);
+  background: var(--drag-ghost-bg, var(--bg-elev));
+  border: 1px solid var(--drag-ghost-border, var(--accent));
+  box-shadow: var(--drag-ghost-shadow, 0 6px 16px rgba(0, 0, 0, 0.3));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:global(.song-ghost-drag__hint[data-tone='blocked']) {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger-text) 45%, var(--border));
+}
+
 // 弹窗表格固定定位插入线（如自动排歌弹窗）
 :global(.song-reorder-drop-indicator--fixed) {
   position: fixed;

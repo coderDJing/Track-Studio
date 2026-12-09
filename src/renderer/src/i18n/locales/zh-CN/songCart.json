@@ -1,0 +1,75 @@
+{
+  "songCart": {
+    "title": "购物车",
+    "open": "打开歌曲购物车",
+    "collapse": "收起购物车",
+    "empty": "把歌单或播放器里的曲目拖到这里",
+    "dropHere": "松手放入购物车",
+    "autoRemove": "拖出后移出",
+    "autoRemoveTip": "成功拖出到目标后，自动从购物车移出对应曲目",
+    "clear": "清空购物车",
+    "clearConfirm": "确定要清空购物车里的全部 {count} 首曲目吗？",
+    "dragPlayerHint": "拖动曲目到歌单、播放器或购物车",
+    "itemCount": "{count} 首",
+    "origin": {
+      "recycleBin": "回收站",
+      "recording": "录音库",
+      "netease": "网易云音乐",
+      "file": "本地文件"
+    },
+    "target": {
+      "deckTop": "上轨",
+      "deckBottom": "下轨",
+      "player": "主播放器"
+    },
+    "menu": {
+      "play": "加载到播放器",
+      "locate": "定位到原歌单",
+      "remove": "从购物车移出",
+      "removeUnavailable": "移除不可用的曲目"
+    },
+    "action": {
+      "move": "移动到 {target}",
+      "copy": "复制到 {target}",
+      "restore": "恢复到 {target}",
+      "import": "导入到 {target}",
+      "addToSet": "引用加入 {target}",
+      "addToMixtape": "加入 {target}",
+      "load": "加载到 {target}",
+      "delete": "移入回收站",
+      "removeEntry": "从原列表移除",
+      "icloudExport": "复制到 iCloud",
+      "reorder": "调整顺序",
+      "reorderTo": "排到第 {index} 位"
+    },
+    "hint": {
+      "cannotDropHere": "此处不能放置",
+      "count": "{count} 首：{label}",
+      "skipped": "（跳过 {count} 首：{reason}）"
+    },
+    "result": {
+      "added": "已放入 {count} 首",
+      "updated": "已更新 {count} 首",
+      "addedAndUpdated": "放入 {added} 首，更新 {updated} 首",
+      "done": "已处理 {count} 首",
+      "partial": "已处理 {count} 首，跳过 {skipped} 首"
+    },
+    "reason": {
+      "fileMissing": "文件不存在",
+      "deviceOffline": "设备未连接",
+      "needsDownload": "在线曲目需先下载",
+      "downloadToLibraryFirst": "请先下载到本地曲库",
+      "restoreFirst": "请先从回收站恢复",
+      "savedFilter": "智能歌单由规则生成，不能直接加入",
+      "djPlaylist": "请用右键「导出到 DJ 软件」",
+      "reorderNeedsIndexSort": "切换到序号排序后才能调整顺序",
+      "alreadyInList": "已在该歌单中",
+      "alreadyInRecycleBin": "已在回收站中",
+      "cannotDeleteSource": "该来源不支持拖到回收站删除",
+      "icloudExportLibraryOnly": "仅筛选库与精选库曲目可复制到 iCloud",
+      "externalDragNeedsLocal": "所选曲目尚未下载到本地"
+    },
+    "deleteConfirmTitle": "移入回收站",
+    "deleteConfirmBody": "确定将选中的 {count} 首曲目按原来源删除或移除吗？"
+  }
+}

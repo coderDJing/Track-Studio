@@ -9,11 +9,22 @@ import {
   handleDrop,
   type DragState
 } from '../../utils/dragUtils'
-import libraryUtils from '@renderer/utils/libraryUtils'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
-import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
 import { isNeteaseNodeUuid } from '@shared/netease'
 import { isLibraryTreeManualSort } from '@renderer/utils/libraryTreeSort'
+import type { SongCartItem } from '@shared/songCart'
+import {
+  isSongCartDrag,
+  performSongCartDrop,
+  reportSongCartTarget
+} from '@renderer/utils/songCart/songCartDragOut'
+import {
+  buildListTransferTarget,
+  evaluatePlainDragOnList
+} from '@renderer/utils/songCart/plainSongDragEvaluation'
+import type {
+  SongTransferPresence,
+  SongTransferTarget
+} from '@renderer/utils/songCart/songTransferRules'
 import {
   clearTreeGhostDrag,
   hideTreeDragImage,
@@ -122,21 +133,32 @@ export function useLibraryDragAndDrop({
     runtime.songDragSuppressClickUntilMs = Date.now() + delayMs
   }
 
-  const isMixtapeSourceSongDrag = () => {
-    if (
-      Array.isArray(runtime.dragSourceMixtapeItemIds) &&
-      runtime.dragSourceMixtapeItemIds.length > 0
-    ) {
-      return true
+  const resolveCartTarget = (): SongTransferTarget | null => {
+    const dirData = getDirData()
+    if (!dirData) return null
+    if (runtime.libraryAreaSelected === 'RecycleBin' || isPlaylistInRecycleBin()) {
+      return { kind: 'unsupported', reasonKey: 'songCart.reason.alreadyInRecycleBin' }
     }
-    const sourceSongListUUID = runtime.dragSourceSongListUUID
-    if (!sourceSongListUUID) return false
-    return libraryUtils.getLibraryTreeByUUID(sourceSongListUUID)?.type === 'mixtapeList'
+    return buildListTransferTarget(props.uuid, dirData.type, dirData.dirName)
   }
 
-  const canCopyExternalSongsToSet = () =>
-    getDirData()?.type === 'setList' &&
-    isRekordboxExternalPlaybackSource(runtime.dragSourceSongListUUID, null)
+  const cartPresenceOnTree = (item: SongCartItem): SongTransferPresence => {
+    const dirData = getDirData()
+    if (!dirData || item.sourceListUuid !== props.uuid) return 'absent'
+    if (dirData.type === 'songList' && item.originKind === 'library') return 'presentInTree'
+    if (dirData.type === 'setList' && item.originKind === 'set') return 'presentInTree'
+    if (dirData.type === 'mixtapeList' && item.originKind === 'mixtape') return 'presentInTree'
+    return 'absent'
+  }
+
+  const resolvePlainListDrag = () => {
+    const dirData = getDirData()
+    if (!dirData || runtime.libraryAreaSelected === 'RecycleBin' || isPlaylistInRecycleBin()) {
+      return { allowed: false, dropEffect: 'none' as const }
+    }
+    const target = buildListTransferTarget(props.uuid, dirData.type, dirData.dirName)
+    return evaluatePlainDragOnList(runtime, target)
+  }
 
   const handleSongDragGuard = (e: DragEvent) => {
     const dirData = getDirData()
@@ -150,20 +172,9 @@ export function useLibraryDragAndDrop({
     }
     if (
       isSongDrag &&
-      (dirData.type === 'songList' || dirData.type === 'setList') &&
-      !canCopyExternalSongsToSet() &&
-      isMixtapeSourceSongDrag()
-    ) {
-      if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'none'
-      }
-      return true
-    }
-    if (
-      isSongDrag &&
       (dirData.type === 'songList' || dirData.type === 'mixtapeList' || dirData.type === 'setList')
     ) {
-      if (isPlaylistInRecycleBin()) {
+      if (!resolvePlainListDrag().allowed) {
         if (e.dataTransfer) {
           e.dataTransfer.dropEffect = 'none'
         }
@@ -175,6 +186,18 @@ export function useLibraryDragAndDrop({
 
   const dragover = (e: DragEvent) => {
     const dirData = getDirData()
+    if (isSongCartDrag()) {
+      e.stopPropagation()
+      const target = resolveCartTarget()
+      if (!target) {
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+        dragState.dragApproach = ''
+        return
+      }
+      const evaluation = reportSongCartTarget(e, target, { presenceOf: cartPresenceOnTree })
+      dragState.dragApproach = evaluation.accepted ? 'center' : ''
+      return
+    }
     if (e.dataTransfer?.types.includes(qqDragMime)) {
       const allowed = acceptsQqDrop(props.libraryName, dirData?.type)
       e.stopPropagation()
@@ -208,35 +231,16 @@ export function useLibraryDragAndDrop({
     const isInternalDrag = isInternalSongDrag(e)
     if (
       isInternalDrag &&
-      (dirData.type === 'songList' || dirData.type === 'setList') &&
-      !canCopyExternalSongsToSet() &&
-      isMixtapeSourceSongDrag()
-    ) {
-      if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'none'
-      }
-      dragState.dragApproach = ''
-      return
-    }
-    if (
-      isInternalDrag &&
       (dirData.type === 'songList' || dirData.type === 'mixtapeList' || dirData.type === 'setList')
     ) {
-      if (isPlaylistInRecycleBin()) {
-        if (e.dataTransfer) {
-          e.dataTransfer.dropEffect = 'none'
-        }
+      const check = resolvePlainListDrag()
+      if (!check.allowed) {
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+        dragState.dragApproach = ''
         return
       }
       e.preventDefault()
-      if (e.dataTransfer) {
-        e.dataTransfer.dropEffect =
-          dirData.type === 'mixtapeList' ||
-          dirData.type === 'setList' ||
-          isNeteaseStoreCopyOnlySource(runtime.dragSourceSongListUUID)
-            ? 'copy'
-            : 'move'
-      }
+      if (e.dataTransfer) e.dataTransfer.dropEffect = check.dropEffect
       dragState.dragApproach = 'center'
       return
     }
@@ -250,6 +254,10 @@ export function useLibraryDragAndDrop({
   }
 
   const dragenter = (e: DragEvent) => {
+    if (isSongCartDrag()) {
+      dragover(e)
+      return
+    }
     const dirData = getDirData()
     if (!dirData) return
     if (handleSongDragGuard(e)) {
@@ -266,7 +274,7 @@ export function useLibraryDragAndDrop({
       (dirData.type === 'songList' ||
         dirData.type === 'mixtapeList' ||
         dirData.type === 'setList') &&
-      !isPlaylistInRecycleBin()
+      resolvePlainListDrag().allowed
     ) {
       e.preventDefault()
       dragState.dragApproach = 'center'
@@ -297,6 +305,15 @@ export function useLibraryDragAndDrop({
 
   const drop = async (e: DragEvent) => {
     const dirData = getDirData()
+    if (isSongCartDrag()) {
+      e.stopPropagation()
+      e.preventDefault()
+      dragState.dragApproach = ''
+      const target = resolveCartTarget()
+      if (target) await performSongCartDrop(target, { presenceOf: cartPresenceOnTree })
+      suppressNextLibraryClick()
+      return
+    }
     if (e.dataTransfer?.types.includes(qqDragMime)) {
       dragState.dragApproach = ''
       await dropQqSelection(e, props.libraryName, props.uuid, dirData?.type)

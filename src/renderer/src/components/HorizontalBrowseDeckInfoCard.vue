@@ -10,6 +10,7 @@ import { getKeyDisplayText } from '@shared/keyDisplay'
 import { t } from '@renderer/utils/translate'
 import { useHorizontalBrowseSongBeatGridLookup } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseSongBeatGridLookup'
 import { locateHorizontalBrowseDeckSong } from '@renderer/utils/locateHorizontalBrowseDeckSong'
+import { endPlayerSongDrag, startPlayerSongDrag } from '@renderer/utils/songCart/playerSongDrag'
 
 const props = defineProps<{
   deck?: 'top' | 'bottom'
@@ -192,6 +193,27 @@ watch(
   { immediate: true }
 )
 
+const handleDeckSongDragStart = (event: DragEvent) => {
+  if (!props.song) {
+    event.preventDefault()
+    return
+  }
+  const deckKey = props.deck ?? 'top'
+  const decks = runtime.horizontalBrowseDecks
+  const sourceListUuid = deckKey === 'top' ? decks.topSongListUUID : decks.bottomSongListUUID
+  const sourceListData = deckKey === 'top' ? decks.topSongListData : decks.bottomSongListData
+  startPlayerSongDrag({
+    event,
+    song: props.song,
+    sourceSongListUUID: sourceListUuid,
+    sourceSongListData: sourceListData,
+    originDeck: deckKey,
+    sourceElement: event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  })
+}
+
+const handleDeckSongDragEnd = () => endPlayerSongDrag()
+
 onUnmounted(() => {
   revokeCoverUrl()
 })
@@ -200,7 +222,13 @@ onUnmounted(() => {
 <template>
   <div class="deck-info-card" :class="{ 'deck-info-card--header-action': $slots['header-action'] }">
     <div class="deck-info-card__cover-anchor">
-      <div class="deck-info-card__cover">
+      <div
+        class="deck-info-card__cover"
+        :class="{ 'is-draggable': Boolean(props.song) }"
+        :draggable="Boolean(props.song)"
+        @dragstart.stop="handleDeckSongDragStart"
+        @dragend.stop="handleDeckSongDragEnd"
+      >
         <img v-if="coverUrl" :src="coverUrl" alt="" draggable="false" />
         <div v-else class="deck-info-card__cover-placeholder"></div>
       </div>
@@ -222,7 +250,13 @@ onUnmounted(() => {
     </div>
 
     <div class="deck-info-card__content">
-      <div class="deck-info-card__identity">
+      <div
+        class="deck-info-card__identity"
+        :class="{ 'is-draggable': Boolean(props.song) }"
+        :draggable="Boolean(props.song)"
+        @dragstart.stop="handleDeckSongDragStart"
+        @dragend.stop="handleDeckSongDragEnd"
+      >
         <bubbleBoxTrigger class="deck-info-card__title-line" :title="titleText" only-when-overflow>
           {{ titleText }}
         </bubbleBoxTrigger>
@@ -404,6 +438,15 @@ onUnmounted(() => {
   overflow: hidden;
   background: var(--bg);
   flex-shrink: 0;
+}
+
+.deck-info-card__cover.is-draggable,
+.deck-info-card__identity.is-draggable {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
 }
 
 .deck-info-card__cover img,

@@ -21,17 +21,39 @@ import { isQqVirtualTrackPath } from '@shared/qqMusic'
 import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
 import { useSongsAreaDragHint } from './useSongsAreaDragHint'
 import { acceptsQqDrop, dropQqSelection, qqDragMime } from '@renderer/utils/qqMusic'
+import { ICLOUD_DRAG_MIME, dropIcloudOnPlaylist } from '@renderer/utils/icloudDrag'
+import { isSongCartDrag, setSongCartPaneInsert } from '@renderer/utils/songCart/songCartDragOut'
+import {
+  buildListTransferTarget,
+  evaluatePlainDragOnList
+} from '@renderer/utils/songCart/plainSongDragEvaluation'
+import {
+  handleSongsAreaCartDragOver,
+  handleSongsAreaCartDrop,
+  type SongsAreaCartContext
+} from '@renderer/utils/songCart/songsAreaCartDrop'
+import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import {
+  handleRecycleBinDragOver,
+  handleRecycleBinDrop
+} from '@renderer/utils/songCart/recycleBinIconDrop'
 
 type StartDragSongsOptions = {
   songFilePaths?: string[]
   sourceMixtapeItemIds?: string[]
   dragMode?: 'internal' | 'external'
+  cartOnly?: boolean
 }
 
 type UseSongsAreaDragAndDropOptions = {
   songsAreaState: ISongsAreaPaneRuntimeState
   originalSongInfoArr: ShallowRef<ISongInfo[]>
   isMixtapeListView: ComputedRef<boolean>
+  canReorderPlaylistTracks?: ComputedRef<boolean>
+  handlePlaylistReorder?: (payload: {
+    sourceItemIds: string[]
+    targetIndex: number
+  }) => Promise<void>
   getRowKey: (song: ISongInfo) => string
   resolveSelectedFilePaths: (keys?: string[]) => string[]
   activatePaneIfNeeded: () => void
@@ -138,55 +160,92 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
     () =>
       libraryUtils.getLibraryTreeByUUID(options.songsAreaState.songListUUID)?.type === 'songList'
   )
-  const isSetListDropTarget = computed(
-    () => libraryUtils.getLibraryTreeByUUID(options.songsAreaState.songListUUID)?.type === 'setList'
-  )
 
   const shouldBlockParentDropZone = computed(() => runtime.songsAreaPanels.splitEnabled)
   const isQqDrag = (event: DragEvent) => event.dataTransfer?.types.includes(qqDragMime)
+  const isIcloudDrag = (event: DragEvent) => event.dataTransfer?.types.includes(ICLOUD_DRAG_MIME)
   const resolveQqDrop = () => {
     const uuid = options.songsAreaState.songListUUID
     const library = options.resolveCoreLibraryNameBySongListUUID(uuid)
     const type = libraryUtils.getLibraryTreeByUUID(uuid)?.type
     return acceptsQqDrop(library, type) ? { uuid, library, type } : null
   }
+  const resolveIcloudDrop = () => {
+    const uuid = options.songsAreaState.songListUUID
+    const library = options.resolveCoreLibraryNameBySongListUUID(uuid)
+    const type = libraryUtils.getLibraryTreeByUUID(uuid)?.type
+    return type === 'songList' && (library === 'FilterLibrary' || library === 'CuratedLibrary')
+      ? { uuid, library, type }
+      : null
+  }
+  const resolvePlainPaneTransfer = () => {
+    const uuid = options.songsAreaState.songListUUID
+    const node = libraryUtils.getLibraryTreeByUUID(uuid)
+    const target = buildListTransferTarget(uuid, node?.type, node?.dirName || '')
+    return evaluatePlainDragOnList(runtime, target)
+  }
 
   const acceptPaneDrag = (
     event: DragEvent
-  ): { accepted: boolean; mode: 'internal' | 'external' | '' } => {
+  ): { accepted: boolean; mode: 'internal' | 'external' | ''; dropEffect?: 'copy' | 'move' } => {
     if (isQqDrag(event)) {
       const target = resolveQqDrop()
-      return { accepted: Boolean(target), mode: target ? 'internal' : '' }
+      return { accepted: Boolean(target), mode: target ? 'internal' : '', dropEffect: 'copy' }
+    }
+    if (isIcloudDrag(event)) {
+      const target = resolveIcloudDrop()
+      return { accepted: Boolean(target), mode: target ? 'internal' : '', dropEffect: 'copy' }
     }
     if (isInternalSongDragEvent(event)) {
-      const targetUuid = options.songsAreaState.songListUUID
-      const sourceUuid = runtime.dragSourceSongListUUID
-      const isSameSourcePane = Boolean(targetUuid && sourceUuid && sourceUuid === targetUuid)
-      const isMixtapeSource =
-        (Array.isArray(runtime.dragSourceMixtapeItemIds) &&
-          runtime.dragSourceMixtapeItemIds.length > 0) ||
-        (Boolean(sourceUuid) &&
-          libraryUtils.getLibraryTreeByUUID(sourceUuid)?.type === 'mixtapeList')
-      if (
-        isSameSourcePane ||
-        isMixtapeSource ||
-        (!isPlainSongListDropTarget.value && !isSetListDropTarget.value) ||
-        runtime.dragTableHeader
-      ) {
+      if (runtime.dragTableHeader) {
         return { accepted: shouldBlockParentDropZone.value, mode: '' }
       }
-      return { accepted: true, mode: 'internal' }
+      const check = resolvePlainPaneTransfer()
+      if (!check.allowed || check.dropEffect === 'none') {
+        return { accepted: shouldBlockParentDropZone.value, mode: '' }
+      }
+      return { accepted: true, mode: 'internal', dropEffect: check.dropEffect }
     }
     if (isExternalFileDragEvent(event)) {
       if (!isPlainSongListDropTarget.value) {
         return { accepted: shouldBlockParentDropZone.value, mode: '' }
       }
-      return { accepted: true, mode: 'external' }
+      return { accepted: true, mode: 'external', dropEffect: 'copy' }
     }
     return { accepted: false, mode: '' }
   }
 
+  const createCartContext = (): SongsAreaCartContext => ({
+    songsAreaState: options.songsAreaState,
+    isMixtapeListView: () => options.isMixtapeListView.value,
+    canReorderPlaylistTracks: () => Boolean(options.canReorderPlaylistTracks?.value),
+    getRowKey: options.getRowKey,
+    openSongList: options.openSongList,
+    reorderPlaylist: async (payload) => {
+      if (options.handlePlaylistReorder) await options.handlePlaylistReorder(payload)
+    },
+    reorderMixtape: handleMixtapeReorder
+  })
+
   const handlePaneDragEnter = (event: DragEvent) => {
+    if (isSongCartDrag()) {
+      event.stopPropagation()
+      const accepted = handleSongsAreaCartDragOver(event, createCartContext())
+      paneDropEnterDepth += 1
+      paneDropHover.value = accepted
+      paneDropHoverMode.value = accepted ? 'internal' : ''
+      return
+    }
+    if (
+      options.songsAreaState.songListUUID === RECYCLE_BIN_UUID &&
+      isInternalSongDragEvent(event)
+    ) {
+      const accepted = handleRecycleBinDragOver(event)
+      paneDropEnterDepth += 1
+      paneDropHover.value = accepted
+      paneDropHoverMode.value = accepted ? 'internal' : ''
+      return
+    }
     if (isSavedSongFilterUuid(options.songsAreaState.songListUUID)) return
     const { accepted, mode } = acceptPaneDrag(event)
     if (!accepted) return
@@ -198,22 +257,30 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   }
 
   const handlePaneDragOver = (event: DragEvent) => {
+    if (isSongCartDrag()) {
+      event.stopPropagation()
+      const accepted = handleSongsAreaCartDragOver(event, createCartContext())
+      if (accepted) options.activatePaneIfNeeded()
+      paneDropHover.value = accepted
+      paneDropHoverMode.value = accepted ? 'internal' : ''
+      return
+    }
+    if (
+      options.songsAreaState.songListUUID === RECYCLE_BIN_UUID &&
+      isInternalSongDragEvent(event)
+    ) {
+      const accepted = handleRecycleBinDragOver(event)
+      paneDropHover.value = accepted
+      paneDropHoverMode.value = accepted ? 'internal' : ''
+      return
+    }
     if (isSavedSongFilterUuid(options.songsAreaState.songListUUID)) return
-    const { accepted, mode } = acceptPaneDrag(event)
+    const { accepted, mode, dropEffect } = acceptPaneDrag(event)
     if (!accepted) return
     event.preventDefault()
     event.stopPropagation()
     if (event.dataTransfer) {
-      event.dataTransfer.dropEffect =
-        mode === 'external'
-          ? 'copy'
-          : mode === 'internal'
-            ? isQqDrag(event) ||
-              isSetListDropTarget.value ||
-              isNeteaseStoreCopyOnlySource(runtime.dragSourceSongListUUID)
-              ? 'copy'
-              : 'move'
-            : 'none'
+      event.dataTransfer.dropEffect = mode ? dropEffect || 'copy' : 'none'
     }
     if (mode) {
       options.activatePaneIfNeeded()
@@ -223,6 +290,24 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   }
 
   const handlePaneDragLeave = (event: DragEvent) => {
+    if (isSongCartDrag()) {
+      event.stopPropagation()
+      paneDropEnterDepth = Math.max(0, paneDropEnterDepth - 1)
+      if (paneDropEnterDepth === 0) {
+        resetPaneDropHover()
+        setSongCartPaneInsert(options.songsAreaState.songListUUID, null)
+      }
+      return
+    }
+    if (
+      options.songsAreaState.songListUUID === RECYCLE_BIN_UUID &&
+      isInternalSongDragEvent(event)
+    ) {
+      event.stopPropagation()
+      paneDropEnterDepth = Math.max(0, paneDropEnterDepth - 1)
+      if (paneDropEnterDepth === 0) resetPaneDropHover()
+      return
+    }
     const { accepted } = acceptPaneDrag(event)
     if (!accepted) return
     event.stopPropagation()
@@ -233,6 +318,21 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   }
 
   const handlePaneDrop = async (event: DragEvent) => {
+    if (isSongCartDrag()) {
+      resetPaneDropHover()
+      options.activatePaneIfNeeded()
+      await handleSongsAreaCartDrop(event, createCartContext())
+      setSongCartPaneInsert(options.songsAreaState.songListUUID, null)
+      return
+    }
+    if (
+      options.songsAreaState.songListUUID === RECYCLE_BIN_UUID &&
+      isInternalSongDragEvent(event)
+    ) {
+      resetPaneDropHover()
+      await handleRecycleBinDrop(event)
+      return
+    }
     if (isSavedSongFilterUuid(options.songsAreaState.songListUUID)) return
     const { accepted, mode } = acceptPaneDrag(event)
     if (!accepted) return
@@ -245,6 +345,11 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
     if (isQqDrag(event)) {
       const target = resolveQqDrop()
       if (target) await dropQqSelection(event, target.library, target.uuid, target.type)
+      return
+    }
+    if (isIcloudDrag(event)) {
+      const target = resolveIcloudDrop()
+      if (target) await dropIcloudOnPlaylist(event, target.uuid, target.type, target.library)
       return
     }
 
@@ -363,11 +468,46 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   }
 
   const handleSongDragStart = (event: DragEvent, song: ISongInfo) => {
+    if (!options.songsAreaState.songListUUID) return
     if (isSavedSongFilterUuid(options.songsAreaState.songListUUID)) {
-      event.preventDefault()
+      const rowKey = options.getRowKey(song)
+      const isSelected = options.songsAreaState.selectedSongFilePath.includes(rowKey)
+      if (!isSelected || options.songsAreaState.selectedSongFilePath.length === 0) {
+        options.songsAreaState.selectedSongFilePath = [rowKey]
+      }
+      const selectedKeysSnapshot = options.songsAreaState.selectedSongFilePath.length
+        ? [...options.songsAreaState.selectedSongFilePath]
+        : [rowKey]
+      const selectedSongs = resolveSelectedSongsInVisibleOrder(
+        selectedKeysSnapshot,
+        song,
+        options.getRowKey
+      )
+      const songFilePaths = selectedSongs.map((item) => item.filePath).filter(Boolean)
+      if (!songFilePaths.length) {
+        event.preventDefault()
+        return
+      }
+      options.startDragSongs(
+        selectedSongs.length > 1 ? selectedSongs : song,
+        runtime.libraryAreaSelected,
+        options.songsAreaState.songListUUID,
+        { songFilePaths, cartOnly: true }
+      )
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'copy'
+        event.dataTransfer.setData(
+          'application/x-song-drag',
+          JSON.stringify({
+            type: 'song',
+            paths: [...runtime.draggingSongFilePaths],
+            sourceLibraryName: runtime.libraryAreaSelected,
+            sourceSongListUUID: options.songsAreaState.songListUUID
+          })
+        )
+      }
       return
     }
-    if (!options.songsAreaState.songListUUID) return
     // 网易云歌单里的曲目在盘上没有文件。内部拖到 SET 会先入单再后台下载；
     // 拖到筛选库 / 精选库 / 混音库，或按修饰键往外拖，仍然先拦住并提示。
     const rowKey = options.getRowKey(song)
