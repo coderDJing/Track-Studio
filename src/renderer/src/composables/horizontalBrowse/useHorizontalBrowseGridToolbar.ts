@@ -67,7 +67,7 @@ type UseHorizontalBrowseGridToolbarParams = {
   handleSelectWholeAdjustment?: () => void
   handleSplitAfterPlayhead?: () => void
   handleDeleteBoundary?: () => void
-  applyBpmToActiveGridTarget?: (bpm: number) => boolean
+  applyBpmToActiveGridTarget: (bpm: number) => boolean
 }
 
 export const useHorizontalBrowseGridToolbar = (params: UseHorizontalBrowseGridToolbarParams) => {
@@ -109,16 +109,24 @@ export const useHorizontalBrowseGridToolbar = (params: UseHorizontalBrowseGridTo
   }
 
   const handlePreviewBpmInputUpdate = (value: string) => {
-    if (params.resolveGridControlsDisabled?.() === true) return
+    if (
+      !(params.canAdjustBpmInput?.value ?? params.canAdjustGrid.value) ||
+      params.previewLoading.value ||
+      params.resolveGridControlsDisabled?.() === true
+    ) {
+      emitToolbarState()
+      return
+    }
     const parsed = parsePreviewBpmInput(value)
     if (parsed === null) {
       params.previewBpmInput.value = formatPreviewBpm(params.previewBpm.value)
       emitToolbarState()
       return
     }
-    if (!params.applyBpmToActiveGridTarget?.(parsed)) {
-      params.previewBpm.value = parsed
-      params.previewBpmInput.value = formatPreviewBpm(parsed)
+    if (!params.applyBpmToActiveGridTarget(parsed)) {
+      params.previewBpmInput.value = formatPreviewBpm(params.previewBpm.value)
+      emitToolbarState()
+      return
     }
     params.resetPreviewBpmTap()
     emitToolbarState()
@@ -160,10 +168,7 @@ export const useHorizontalBrowseGridToolbar = (params: UseHorizontalBrowseGridTo
     const avgMs = deltas.reduce((sum, delta) => sum + delta, 0) / deltas.length
     if (!Number.isFinite(avgMs) || avgMs <= 0) return
     const nextBpm = normalizePreviewBpm(60000 / avgMs)
-    if (!params.applyBpmToActiveGridTarget?.(nextBpm)) {
-      params.previewBpm.value = nextBpm
-      params.previewBpmInput.value = formatPreviewBpm(params.previewBpm.value)
-    }
+    if (!params.applyBpmToActiveGridTarget(nextBpm)) return
     emitToolbarState()
     params.scheduleDraw()
     params.schedulePersistGridDefinition()

@@ -7,6 +7,7 @@ import type {
   HorizontalBrowseGridToolbarState
 } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type {
+  AudioEditGridBinding,
   HorizontalBrowseDetailZoomChangePayload,
   HorizontalBrowseRawWaveformDetailExpose
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformDetailTypes'
@@ -16,7 +17,6 @@ import type {
   HorizontalBrowseLinkedGridVisualTransactionDeckState
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseLinkedGridVisualTransaction'
 import type { AudioEditClip } from '@shared/audioEditTimeline'
-import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 
 type HorizontalBrowseSharedZoomState = {
   value: number
@@ -48,6 +48,7 @@ const props = defineProps<{
   audioEditPendingStartSec?: number | null
   audioEditPendingEndSec?: number | null
   audioEditInsertedRanges?: HorizontalBrowseLoopRange[] | null
+  audioEditGrid?: AudioEditGridBinding
   audioEditClips?: AudioEditClip[] | null
   cueSeconds?: number
   hotCues: ISongHotCue[]
@@ -82,7 +83,6 @@ const emit = defineEmits<{
   (event: 'drag-session-preview', payload: { anchorSec: number; playbackRate: number }): void
   (event: 'drag-session-end', payload: { anchorSec: number; committed: boolean }): void
   (event: 'edit-waveform-loading-change', value: boolean): void
-  (event: 'display-beat-grid-change', value: SongBeatGridMapV2 | null): void
   (event: 'grid-dirty-change', value: boolean): void
 }>()
 
@@ -118,8 +118,10 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
     deckState?: HorizontalBrowseLinkedGridVisualTransactionDeckState,
     options?: HorizontalBrowseLinkedGridVisualTransactionCommitOptions
   ) => detailRef.value?.commitLinkedGridVisualTransaction?.(deckState, options) ?? null,
-  flushGridPersist: (filePath?: string) =>
-    detailRef.value?.flushGridPersist?.(filePath) ?? Promise.resolve(),
+  flushGridPersist: async (filePath?: string) => {
+    if (!detailRef.value) throw new Error('Waveform grid is unavailable')
+    await detailRef.value.flushGridPersist(filePath)
+  },
   restoreGridFromSong: () => detailRef.value?.restoreGridFromSong?.(),
   clearGridHistory: () => detailRef.value?.clearGridHistory?.(),
   resolveDisplayBeatGridMap: () => detailRef.value?.resolveDisplayBeatGridMap?.() ?? null,
@@ -154,6 +156,7 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
       :audio-edit-pending-start-sec="props.audioEditPendingStartSec"
       :audio-edit-pending-end-sec="props.audioEditPendingEndSec"
       :audio-edit-inserted-ranges="props.audioEditInsertedRanges"
+      :audio-edit-grid="props.audioEditGrid"
       :audio-edit-clips="props.audioEditClips"
       :cue-seconds="props.cueSeconds"
       :hot-cues="props.hotCues"
@@ -179,7 +182,6 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
       @drag-session-preview="emit('drag-session-preview', $event)"
       @drag-session-end="emit('drag-session-end', $event)"
       @edit-waveform-loading-change="emit('edit-waveform-loading-change', $event)"
-      @display-beat-grid-change="emit('display-beat-grid-change', $event)"
       @grid-dirty-change="emit('grid-dirty-change', $event)"
     />
     <span v-if="!props.song && props.emptyHint" class="detail-lane__empty-hint">

@@ -26,6 +26,9 @@ vi.mock('@renderer/utils/neteaseLocalFiles', () => ({
 }))
 
 it('reopens the same song from its cue and ignores an older mapped song in edit mode', async () => {
+  const settings = useRuntimeStore().setting
+  settings.enablePlaybackRange = true
+  settings.startPlayPercent = 40
   const old = buildLiteSongInfo('old.wav')
   const current = buildLiteSongInfo('current.wav')
   const assignSongToDeckBase = vi.fn(async () => {})

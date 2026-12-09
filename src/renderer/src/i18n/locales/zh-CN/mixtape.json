@@ -1,5 +1,7 @@
 {
   "mixtape": {
+    "expandGridSpacing": "扩大网格间距",
+    "reduceGridSpacing": "缩小网格间距",
     "legacyProjectTitle": "旧版 Mixtape 工程",
     "legacyProjectMessage": "请使用 Mixtape 重做前的 FRKB 版本打开并继续编辑这个工程。",
     "studio": {

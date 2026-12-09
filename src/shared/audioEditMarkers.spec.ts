@@ -4,7 +4,7 @@ import {
   shiftAudioEditCuePointSec,
   shiftAudioEditMarkerSecAfterInsertion,
   shiftAudioEditMarkerSecAfterRemoval,
-  shiftAudioEditPlaybackRange,
+  shiftAudioEditLoopRange,
   shiftAudioEditSongStructure,
   shiftAudioEditTimedMarkers
 } from './audioEditMarkers'
@@ -32,22 +32,22 @@ describe('audio edit marker timeline follow', () => {
     expect(next).toEqual([{ sec: 2, isLoop: true, loopEndSec: 6 }])
   })
 
-  it('closes a playback range fully inside the cut and clips a partial overlap', () => {
+  it('closes a loop range fully inside the cut and clips a partial overlap', () => {
     expect(
-      shiftAudioEditPlaybackRange(
+      shiftAudioEditLoopRange(
         { startSec: 3, endSec: 5 },
         { kind: 'remove', range: { startSec: 2, endSec: 6 } }
       )
     ).toBeNull()
     expect(
-      shiftAudioEditPlaybackRange(
+      shiftAudioEditLoopRange(
         { startSec: 1, endSec: 5 },
         { kind: 'remove', range: { startSec: 3, endSec: 8 } }
       )
     ).toEqual({ startSec: 1, endSec: 3 })
   })
 
-  it('stretches a spanning playback range when audio is inserted inside it', () => {
+  it('stretches a spanning range when audio is inserted inside it', () => {
     expect(shiftAudioEditBoundRangeAfterInsertion({ startSec: 10, endSec: 20 }, 15, 4)).toEqual({
       startSec: 10,
       endSec: 24

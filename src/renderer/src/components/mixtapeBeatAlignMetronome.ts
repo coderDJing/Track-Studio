@@ -75,12 +75,11 @@ const resolveNextMetronomeCycleState = (
 export const useMixtapeBeatAlignMetronome = (params: UseMixtapeBeatAlignMetronomeParams) => {
   const metronomeEnabled = ref(false)
   const metronomeVolumeLevel = ref<MetronomeVolumeLevel>(DEFAULT_METRONOME_VOLUME_LEVEL)
+  const gridRuntime = computed(() =>
+    createUnifiedSongBeatGridRuntime(params.beatGridMap?.(), params.resolveDurationSec?.())
+  )
   const metronomeSupported = computed(() => {
-    const dynamicRuntime = createUnifiedSongBeatGridRuntime(
-      params.beatGridMap?.(),
-      params.resolveDurationSec?.()
-    )
-    if (dynamicRuntime) return true
+    if (gridRuntime.value) return true
     const bpmValue = Number(params.bpm.value)
     return isFinitePositive(bpmValue)
   })
@@ -106,10 +105,7 @@ export const useMixtapeBeatAlignMetronome = (params: UseMixtapeBeatAlignMetronom
   }
 
   const resolveBeatClock = (): BeatClock | null => {
-    const dynamicRuntime = createUnifiedSongBeatGridRuntime(
-      params.beatGridMap?.(),
-      params.resolveDurationSec?.()
-    )
+    const dynamicRuntime = gridRuntime.value
     if (dynamicRuntime) {
       const anchorSec = resolveAnchorSec() ?? 0
       const currentClip =
@@ -335,8 +331,12 @@ export const useMixtapeBeatAlignMetronome = (params: UseMixtapeBeatAlignMetronom
   }
 
   watch(
-    () => [metronomeEnabled.value, params.dialogVisible.value] as const,
-    ([enabled, visible]) => {
+    () => [metronomeEnabled.value, params.dialogVisible.value, usesInternalAudio()] as const,
+    ([enabled, visible, internal], previous) => {
+      if (internal && previous?.[2] === false) {
+        params.syncExternalState?.({ enabled: false, volumeLevel: metronomeVolumeLevel.value })
+        if (enabled && visible) void ensureAudioContextResumed()
+      }
       syncExternalMetronomeState(enabled && visible)
       if (!usesInternalAudio()) {
         stopMetronomeLoop()

@@ -13,7 +13,23 @@ import {
   projectSongBeatGridMapV2ToFixedGrid
 } from '@shared/songBeatGridMapV2'
 import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
+
+export const writeHorizontalBrowseBeatGrid = (
+  filePath: string,
+  beatGridMap: SongBeatGridMapV2 | null,
+  rebuildWaveform: boolean
+) =>
+  window.electron.ipcRenderer.invoke(
+    'mixtape:update-grid-definition',
+    toIpcCloneablePayload({
+      filePath,
+      beatGridMap,
+      enqueueAnalysis: !rebuildWaveform,
+      rebuildWaveform
+    })
+  )
 
 type HorizontalBrowseDetailGridPersistenceParams = {
   song: () => ISongInfo | null
@@ -36,6 +52,7 @@ export const createHorizontalBrowseDetailGridPersistence = (
   let bpmTapResetTimer: ReturnType<typeof setTimeout> | null = null
   let pendingLocalGridSignature = ''
   let pendingLocalGridStartedAt = 0
+  let unsavedGridDraft = false
   const PENDING_LOCAL_GRID_SYNC_HOLD_MS = 5000
 
   const clearPersistTimer = () => {
@@ -50,14 +67,16 @@ export const createHorizontalBrowseDetailGridPersistence = (
     bpmTapResetTimer = null
   }
 
-  const buildPreviewGridSignature = () =>
-    buildHorizontalBrowseRawWaveformGridSignature({
-      bpm: params.previewBpm.value,
-      firstBeatMs: params.previewFirstBeatMs.value,
-      downbeatBeatOffset: params.previewDownbeatBeatOffset.value,
+  const buildPreviewGridSignature = () => {
+    const projection = projectSongBeatGridMapV2ToFixedGrid(params.previewBeatGridMap?.value)
+    return buildHorizontalBrowseRawWaveformGridSignature({
+      bpm: projection?.bpm ?? params.previewBpm.value,
+      firstBeatMs: projection?.firstBeatMs ?? params.previewFirstBeatMs.value,
+      downbeatBeatOffset: projection?.downbeatBeatOffset ?? params.previewDownbeatBeatOffset.value,
       timeBasisOffsetMs: params.previewTimeBasisOffsetMs.value,
       beatGridMapSignature: params.previewBeatGridMap?.value?.signature
     })
+  }
 
   const buildSongGridSignature = () => {
     const song = params.song()
@@ -93,7 +112,8 @@ export const createHorizontalBrowseDetailGridPersistence = (
     pendingLocalGridSignature = buildPreviewGridSignature()
     pendingLocalGridStartedAt = Date.now()
     if (!filePathOverride && params.deferPersistToDisk?.()) {
-      params.onDirtyChange?.(buildPreviewGridSignature() !== buildSongGridSignature())
+      unsavedGridDraft = pendingLocalGridSignature !== buildSongGridSignature()
+      params.onDirtyChange?.(unsavedGridDraft)
       return
     }
     const previewBeatGridMap = normalizeSongBeatGridMapV2(
@@ -119,16 +139,20 @@ export const createHorizontalBrowseDetailGridPersistence = (
         downbeatBeatOffset: beatGridProjection?.downbeatBeatOffset ?? fallbackDownbeatBeatOffset,
         source: 'manual'
       })
-    if (!beatGridMap) return
-    const payload = toIpcCloneablePayload({
-      filePath,
-      beatGridMap,
-      enqueueAnalysis: !filePathOverride,
-      rebuildWaveform: Boolean(filePathOverride)
-    })
+    if (!beatGridMap) {
+      if (filePathOverride) throw new Error('Missing beat grid for save')
+      return
+    }
+    const submittedSignature = pendingLocalGridSignature
     try {
-      await window.electron.ipcRenderer.invoke('mixtape:update-grid-definition', payload)
-      params.onDirtyChange?.(false)
+      await writeHorizontalBrowseBeatGrid(filePath, beatGridMap, Boolean(filePathOverride))
+      if (
+        sameRendererFilePath(params.song()?.filePath, song?.filePath) &&
+        buildPreviewGridSignature() === submittedSignature
+      ) {
+        unsavedGridDraft = false
+        params.onDirtyChange?.(false)
+      }
     } catch (error) {
       console.error('[horizontal-browse] persist grid definition failed', error)
       if (filePathOverride) throw error
@@ -139,7 +163,9 @@ export const createHorizontalBrowseDetailGridPersistence = (
     clearPersistTimer()
     pendingLocalGridSignature = buildPreviewGridSignature()
     pendingLocalGridStartedAt = Date.now()
-    params.onDirtyChange?.(buildPreviewGridSignature() !== buildSongGridSignature())
+    const dirty = pendingLocalGridSignature !== buildSongGridSignature()
+    unsavedGridDraft = dirty && params.deferPersistToDisk?.() === true
+    params.onDirtyChange?.(dirty)
     if (params.deferPersistToDisk?.()) return
     persistTimer = setTimeout(() => {
       persistTimer = null
@@ -150,7 +176,10 @@ export const createHorizontalBrowseDetailGridPersistence = (
   const shouldDeferSongGridSync = (songGridSignature = buildSongGridSignature()) => {
     if (!pendingLocalGridSignature) return false
     if (songGridSignature !== pendingLocalGridSignature) {
-      if (Date.now() - pendingLocalGridStartedAt <= PENDING_LOCAL_GRID_SYNC_HOLD_MS) {
+      if (
+        unsavedGridDraft ||
+        Date.now() - pendingLocalGridStartedAt <= PENDING_LOCAL_GRID_SYNC_HOLD_MS
+      ) {
         return true
       }
       pendingLocalGridSignature = ''
@@ -166,6 +195,7 @@ export const createHorizontalBrowseDetailGridPersistence = (
     buildPreviewGridSignature,
     buildSongGridSignature,
     clearPendingLocalGridSignature: () => {
+      unsavedGridDraft = false
       pendingLocalGridSignature = ''
       pendingLocalGridStartedAt = 0
     },

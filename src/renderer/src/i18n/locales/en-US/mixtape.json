@@ -1,5 +1,7 @@
 {
   "mixtape": {
+    "expandGridSpacing": "Expand grid spacing",
+    "reduceGridSpacing": "Narrow grid spacing",
     "legacyProjectTitle": "Legacy Mixtape project",
     "legacyProjectMessage": "Open this project with a version of FRKB from before the Mixtape redesign to continue editing it.",
     "studio": {

@@ -140,14 +140,6 @@ export const shiftAudioEditLoopRange = (
   return { startSec: shifted.startSec, endSec: shifted.endSec }
 }
 
-export const shiftAudioEditPlaybackRange = (
-  range: AudioEditRange | null,
-  mutation: AudioEditTimelineMutation
-): AudioEditRange | null =>
-  mutation.kind === 'remove'
-    ? shiftAudioEditRangeAfterRemoval(range, mutation.range)
-    : shiftAudioEditBoundRangeAfterInsertion(range, mutation.insertSec, mutation.durationSec)
-
 export const shiftAudioEditCuePointSec = (
   cuePointSec: number | null,
   mutation: AudioEditTimelineMutation

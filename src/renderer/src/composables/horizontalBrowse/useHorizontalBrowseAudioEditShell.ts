@@ -36,6 +36,7 @@ type UseHorizontalBrowseAudioEditShellParams = {
   nativeSectionSeekPlay: (deck: DeckKey, seconds: number) => void
   nativeLoadEditAdjacentSong: (direction: -1 | 1) => boolean
   nativeJumpEditDeckByBeats: (direction: -1 | 1) => void
+  resolveDisplayGrid: () => ISongInfo['beatGridMap'] | null | undefined
   editBeatStep: Ref<number>
   resolveDeckPlaying: (deck: DeckKey) => boolean
   assignSongToDeck: (deck: DeckKey, song: ISongInfo) => Promise<unknown>
@@ -129,8 +130,13 @@ export const useHorizontalBrowseAudioEditShell = (
 
   const jumpEditDeckByBeats = (direction: -1 | 1) => {
     if (interactionLocked()) return
-    if (ownsAudioTransport() && audioEdit.playback.ready.value) {
-      void audioEdit.handleJumpBeats(direction, params.editBeatStep.value)
+    const grid = params.resolveDisplayGrid()
+    if (ownsAudioTransport() || grid) {
+      void audioEdit.handleJumpBeats(
+        direction,
+        params.editBeatStep.value,
+        grid ?? audioEdit.session.gridBinding.read()
+      )
       return
     }
     params.nativeJumpEditDeckByBeats(direction)

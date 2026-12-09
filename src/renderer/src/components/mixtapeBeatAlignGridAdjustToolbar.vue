@@ -20,6 +20,7 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  showSpacingButtons: Boolean,
   showDownbeatLine: { type: Boolean, default: true },
   bpmInputValue: {
     type: String,
@@ -92,10 +93,7 @@ const emit = defineEmits<{
 }>()
 
 type ShiftEventName =
-  | 'shift-left-large'
-  | 'shift-left-small'
-  | 'shift-right-small'
-  | 'shift-right-large'
+  'shift-left-large' | 'shift-left-small' | 'shift-right-small' | 'shift-right-large'
 
 const HOLD_START_DELAY_MS = 1000
 const HOLD_REPEAT_INTERVAL_MS = 300
@@ -232,6 +230,28 @@ const clampDraggedBpmValue = (value: number) => {
     next = Math.min(max, next)
   }
   return next
+}
+
+const spacingButtons = [
+  {
+    direction: -1,
+    label: 'mixtape.expandGridSpacing',
+    path: 'M2 3v10m12-10v10M3 8h10M6 5 3 8l3 3m4-6 3 3-3 3'
+  },
+  {
+    direction: 1,
+    label: 'mixtape.reduceGridSpacing',
+    path: 'M6 3v10m4-10v10M1 8h4m-3-3 3 3-3 3m13-3h-4m3-3-3 3 3 3'
+  }
+] as const
+
+const adjustSpacing = (direction: number) => {
+  const bpm = Number(props.bpmInputValue)
+  if (!(bpm > 0)) return
+  const next = clampDraggedBpmValue(bpm + direction * props.bpmStep)
+  if (next === bpm) return
+  emit('update-bpm-input', formatDraggedBpmValue(next))
+  emit('blur-bpm-input')
 }
 
 const resolveBpmDragStartValue = (target: HTMLInputElement | null) => {
@@ -442,6 +462,24 @@ onBeforeUnmount(() => {
           <path d="m7.9 3.5 3.7 4.5-3.7 4.5"></path>
         </svg>
       </bubbleBoxTrigger>
+      <template v-if="showSpacingButtons">
+        <bubbleBoxTrigger
+          v-for="button in spacingButtons"
+          :key="button.label"
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn"
+          type="button"
+          :disabled="controlsDisabled || bpmInputDisabled || !(Number(bpmInputValue) > 0)"
+          :title="t(button.label)"
+          :aria-label="t(button.label)"
+          @click="adjustSpacing(button.direction)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path :d="button.path" />
+          </svg>
+        </bubbleBoxTrigger>
+      </template>
       <bubbleBoxTrigger
         v-if="showSplitAfterPlayhead"
         wrapper-tag="span"
@@ -535,7 +573,7 @@ onBeforeUnmount(() => {
       tag="button"
       class="grid-adjust-tap-btn"
       type="button"
-      :disabled="controlsDisabled"
+      :disabled="controlsDisabled || bpmInputDisabled"
       :title="tapBpmTitle || t('mixtape.gridAdjustTapBpm')"
       :aria-label="tapBpmTitle || t('mixtape.gridAdjustTapBpm')"
       @click="emit('tap-bpm')"

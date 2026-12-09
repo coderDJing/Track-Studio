@@ -58,7 +58,6 @@ import {
   type SharedDetailZoomState
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellTypes'
 import { useHorizontalBrowseModePlaybackHandoff } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseModePlaybackHandoff'
-import { useHorizontalBrowseEditPlaybackRange } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseEditPlaybackRange'
 import { useHorizontalBrowseAudioEditShell } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseAudioEditShell'
 import { useHorizontalBrowseModeShellHotkeys } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseModeShellHotkeys'
 import { useHorizontalBrowseVolumeSync } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseVolumeSync'
@@ -562,6 +561,7 @@ const {
   nativeSectionSeekPlay: nativeHandleDeckSectionSeekPlay,
   nativeLoadEditAdjacentSong,
   nativeJumpEditDeckByBeats,
+  resolveDisplayGrid: () => resolveDetailRef('top')?.resolveDisplayBeatGridMap?.(),
   editBeatStep,
   resolveDeckPlaying,
   assignSongToDeck,
@@ -588,22 +588,6 @@ const handleTopDeckEjectSong = () => {
   }
   void handleDeckEjectSong('top')
 }
-const { playbackRangeOverlay, handleDeckPlaybackTick } = useHorizontalBrowseEditPlaybackRange({
-  runtime,
-  isEditMode,
-  topDeckSong: audioEdit.displaySong,
-  currentSeconds: topDeckVisibleCurrentSeconds,
-  durationSeconds: topDeckVisibleDurationSeconds,
-  resolvePlaying: () => topDeckVisiblePlaying.value,
-  resolveLoopActive: () => isDeckLoopActive('top'),
-  seek: (seconds) => handleDeckPlayheadSeek('top', seconds),
-  seekAndPlay: (seconds) => handleDeckSectionSeekPlay('top', seconds),
-  pause: () => topDeckVisiblePlaying.value && handleDeckPlayPauseToggle('top'),
-  advanceToNextSong: () => Boolean(loadEditAdjacentSong(1)),
-  handleLoopPlaybackTick: handleDeckLoopPlaybackTick,
-  customRangeSec: audioEdit.session.playbackRange,
-  setCustomRangeSec: audioEdit.session.setPlaybackRange
-})
 const { handleDeckHotCuePress, handleDeckHotCueDelete, handleSongHotCuesUpdated } =
   useHorizontalBrowseDeckHotCues({
     resolveDeckSong,
@@ -822,7 +806,6 @@ const waveformStackModel: HorizontalBrowseModeShellWaveformStackModel = {
   bottomDeckDurationSeconds,
   bottomDeckUiPlaying,
   audioEdit,
-  playbackRangeOverlay,
   deckQuantizeEnabled,
   topDeckWaveformPlaybackActive,
   bottomDeckWaveformPlaybackActive,
@@ -905,7 +888,7 @@ onMounted(() => {
     syncCurrentVolume()
     markPlaybackHandoffReady()
   })
-  startRenderSyncLoop(handleDeckPlaybackTick)
+  startRenderSyncLoop(handleDeckLoopPlaybackTick)
   window.addEventListener('drop', handleGlobalDragFinish, true)
   window.addEventListener('dragend', handleGlobalDragFinish, true)
   window.addEventListener('pointerup', handleWindowDeckCuePointerUp)

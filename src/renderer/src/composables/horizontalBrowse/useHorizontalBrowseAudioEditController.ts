@@ -1,3 +1,4 @@
+import { writeHorizontalBrowseBeatGrid } from './horizontalBrowseDetailGridPersistence'
 import { registerExternalOpenEditGuard } from '@renderer/utils/externalPlaylist'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { computed, onMounted, onUnmounted, ref, watch, type ComputedRef, type Ref } from 'vue'
@@ -9,9 +10,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   buildAudioEditVersionLabel,
   parseAudioEditVersionBaseTitle,
-  resolveNextAudioEditVersionNumber,
-  normalizeAudioEditRange,
-  type AudioEditRange
+  resolveNextAudioEditVersionNumber
 } from '@shared/audioEditTimeline'
 import {
   isWritableFrkbAudioEditContext,
@@ -19,14 +18,17 @@ import {
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseAudioEditEligibility'
 import { useHorizontalBrowseAudioEditSession } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseAudioEditSession'
 import { useHorizontalBrowseAudioEditPlayback } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseAudioEditPlayback'
-import { resolveAudioEditDisplayBeatGridMap } from '@shared/audioEditBeatGrid'
 import { resolveSongBeatGridV2BeatJumpSec } from '@shared/songBeatGridMapV2'
-import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
-import { clampPlaybackRangePercent, isPlaybackSectionRangeMode } from '@shared/playbackRange'
 import type { AudioEditLoopRange } from '@shared/audioEditMarkers'
 import { buildAudioEditCommitIpcPayload } from '@renderer/composables/horizontalBrowse/audioEditCommitIpcPayload'
 import { applyAudioEditSongListSnapshot } from '@renderer/composables/horizontalBrowse/audioEditSongListRefresh'
 import emitter from '@renderer/utils/mitt'
+
+type AudioCommitResult = {
+  outputFilePath: string
+  originalSnapshotPath?: string
+  outputKey?: string
+}
 
 type UseHorizontalBrowseAudioEditControllerParams = {
   isEditMode: ComputedRef<boolean>
@@ -79,15 +81,14 @@ export const useHorizontalBrowseAudioEditController = (
   let noticeTimer: ReturnType<typeof setTimeout> | null = null
   let pendingLeaveAction: PendingLeaveAction | null = null
   let playbackHandoffToken = 0
+  let pendingGridWrite: { signature: string; audio: AudioCommitResult } | null = null
   let sourceSessionId = uuidV4()
   let sourceSessionFilePath = ''
   let ignoreModeWatch = false
   const ownedPlayheadSec = ref(0)
   const editPlaying = ref(false)
-  const liveDisplayBeatGridMap = ref<SongBeatGridMapV2 | null>(null)
   const gridDirty = ref(false)
   let gridHost: AudioEditGridHost | null = null
-  let checkpointRangePercents = { start: 0, end: 100 }
 
   const songListUUID = computed(() => runtime.horizontalBrowseDecks.topSongListUUID)
   const writable = computed(() =>
@@ -122,6 +123,7 @@ export const useHorizontalBrowseAudioEditController = (
         releaseSourceSession(sourceSessionId)
         sourceSessionId = uuidV4()
       }
+      pendingGridWrite = null
       sourceSnapshot.value = null
       auditionOriginalKey.value = false
       sourceSessionFilePath = nextFilePath
@@ -145,39 +147,14 @@ export const useHorizontalBrowseAudioEditController = (
     return buildAudioEditVersionLabel(base, resolveNextAudioEditVersionNumber(base, names))
   })
 
-  const resolveInitialPlaybackRangeSec = (): AudioEditRange | null => {
-    const duration = Math.max(0, Number(params.sourceDurationSec.value) || 0)
-    if (!(duration > 0) || runtime.setting.enablePlaybackRange !== true) return null
-    if (isPlaybackSectionRangeMode(runtime.setting)) return null
-    return normalizeAudioEditRange(
-      (duration * clampPlaybackRangePercent(runtime.setting.startPlayPercent, 0)) / 100,
-      (duration * clampPlaybackRangePercent(runtime.setting.endPlayPercent, 100)) / 100
-    )
-  }
-
-  const displayBeatGridSignature = ref('')
   const session = useHorizontalBrowseAudioEditSession({
     song: params.song,
     sourceDurationSec: params.sourceDurationSec,
     playheadSec: ownedPlayheadSec,
     isPlaying: editPlaying,
     quantizeEnabled: params.quantizeEnabled,
-    displayBeatGridSignature,
-    resolveDisplayBeatGridMap: () =>
-      liveDisplayBeatGridMap.value ??
-      resolveAudioEditDisplayBeatGridMap({
-        sourceMap: params.song.value?.beatGridMap,
-        clips: session.clips.value,
-        sourceDurationSec: params.sourceDurationSec.value,
-        fallback: {
-          bpm: params.song.value?.bpm,
-          firstBeatMs: params.song.value?.firstBeatMs,
-          downbeatBeatOffset: params.song.value?.downbeatBeatOffset
-        }
-      }),
     resolveCuePointSec: () => params.resolveCuePointSec?.() ?? null,
     resolveLoopRange: () => params.resolveLoopRange?.() ?? null,
-    resolvePlaybackRangeSec: resolveInitialPlaybackRangeSec,
     onTimelineStructureChanged: () => gridHost?.clearHistory()
   })
 
@@ -191,13 +168,16 @@ export const useHorizontalBrowseAudioEditController = (
       songStructure: session.songStructure.value ?? song.songStructure
     }
   })
-  const isDirty = computed(() => session.isDirty.value || gridDirty.value)
-  const canSave = computed(
+  const isDirty = computed(
+    () => session.isDirty.value || session.gridDirty.value || gridDirty.value
+  )
+  const needsAudioSave = computed(
     () =>
-      session.pitchSemitones.value !== 0 ||
-      session.hasEdits.value ||
-      session.isDirty.value ||
-      gridDirty.value
+      enabled.value &&
+      (session.pitchSemitones.value !== 0 || session.hasEdits.value || session.isDirty.value)
+  )
+  const canSave = computed(
+    () => needsAudioSave.value || (enabled.value && session.gridDirty.value) || gridDirty.value
   )
 
   const playback = useHorizontalBrowseAudioEditPlayback({
@@ -334,25 +314,17 @@ export const useHorizontalBrowseAudioEditController = (
     if (!params.nativePlaying.value) params.nativePlayToggle()
   }
 
-  const handleJumpBeats = async (direction: -1 | 1, beatCount: number) => {
+  const handleJumpBeats = async (
+    direction: -1 | 1,
+    beatCount: number,
+    projectedGrid = session.gridBinding.read()
+  ) => {
     const song = params.song.value
-    const projectedGrid =
-      liveDisplayBeatGridMap.value ??
-      resolveAudioEditDisplayBeatGridMap({
-        sourceMap: song?.beatGridMap,
-        clips: session.clips.value,
-        sourceDurationSec: params.sourceDurationSec.value,
-        fallback: {
-          bpm: song?.bpm,
-          firstBeatMs: song?.firstBeatMs,
-          downbeatBeatOffset: song?.downbeatBeatOffset
-        }
-      })
     const beatDelta = direction * Math.max(1, beatCount)
     const dynamicTargetSec = resolveSongBeatGridV2BeatJumpSec(
       projectedGrid,
       displayDuration.value,
-      ownedPlayheadSec.value,
+      displaySeconds.value,
       beatDelta
     )
     if (dynamicTargetSec !== null) {
@@ -361,7 +333,7 @@ export const useHorizontalBrowseAudioEditController = (
     }
     const bpm = Number(song?.bpm) || 0
     const beatSec = bpm > 0 ? 60 / bpm : 1
-    await handleSeek(ownedPlayheadSec.value + direction * beatSec * Math.max(1, beatCount))
+    await handleSeek(displaySeconds.value + direction * beatSec * Math.max(1, beatCount))
   }
 
   const handlePlayPause = async () => {
@@ -410,30 +382,15 @@ export const useHorizontalBrowseAudioEditController = (
   const unregisterOpenGuard = registerExternalOpenEditGuard(confirmSongReplacement)
 
   const persistDisplayGridToFile = async (filePath: string) => {
-    await gridHost?.persistToFile(filePath)
-  }
-
-  const captureRangePercents = () => {
-    checkpointRangePercents = {
-      start: clampPlaybackRangePercent(runtime.setting.startPlayPercent, 0),
-      end: clampPlaybackRangePercent(runtime.setting.endPlayPercent, 100)
+    if (enabled.value) {
+      const map = session.gridBinding.read()
+      if (!map && !session.gridDirty.value) throw new Error('Missing beat grid for save')
+      await writeHorizontalBrowseBeatGrid(filePath, map, true)
+      session.markGridCheckpoint(map)
+      return
     }
-  }
-
-  const restoreRangePercents = () => {
-    runtime.setting.startPlayPercent = checkpointRangePercents.start
-    runtime.setting.endPlayPercent = checkpointRangePercents.end
-  }
-
-  const writePlaybackRangePercentsFromSession = () => {
-    const range = session.playbackRange.value
-    const duration = session.planDurationSec.value
-    if (!range || !(duration > 0)) return
-    runtime.setting.startPlayPercent = clampPlaybackRangePercent(
-      (range.startSec / duration) * 100,
-      0
-    )
-    runtime.setting.endPlayPercent = clampPlaybackRangePercent((range.endSec / duration) * 100, 100)
+    if (!gridHost) throw new Error('Missing grid editor for save')
+    await gridHost.persistToFile(filePath)
   }
 
   const persistGridOnly = async () => {
@@ -464,7 +421,7 @@ export const useHorizontalBrowseAudioEditController = (
       return
     }
     if (value === 'save') {
-      if (session.isDirty.value) {
+      if (needsAudioSave.value) {
         saveOpen.value = true
         return
       }
@@ -472,7 +429,6 @@ export const useHorizontalBrowseAudioEditController = (
       return
     }
     session.discardToCheckpoint()
-    restoreRangePercents()
     gridHost?.restoreFromSong()
     gridDirty.value = false
     syncTimelinePresentation()
@@ -498,7 +454,8 @@ export const useHorizontalBrowseAudioEditController = (
     let releasedNative = false
     let succeeded = false
     let scanRefreshFailed = false
-    let destPath = song.filePath
+    const outputGrid = session.gridBinding.read()
+    const shouldWriteGrid = Boolean(outputGrid) || session.gridDirty.value
     try {
       await playback.pause()
       await params.nativePause()
@@ -507,41 +464,51 @@ export const useHorizontalBrowseAudioEditController = (
         releasedNative = true
       }
       const listRoot = resolveAudioEditListRoot(songListUUID.value)
-      const result = (await window.electron.ipcRenderer.invoke(
-        'song-edit:commit',
-        buildAudioEditCommitIpcPayload({
-          sessionId: sourceSessionId,
-          identityTimeline: !session.hasEdits.value,
-          sourceFilePath: song.filePath,
-          pitchSemitones: session.pitchSemitones.value,
-          sourceKey: sourceKey.value,
-          listRoot,
-          songListUUID: songListUUID.value,
-          target: payload.target,
-          outputFormat: payload.format,
-          clips: session.clips.value,
-          hotCues: session.hotCues.value,
-          memoryCues: session.memoryCues.value,
-          title: String(song.title || song.fileName || ''),
-          insertAfterFilePath: song.filePath,
-          existingNames: runtime.horizontalBrowseDecks.topSongListData.map((item) =>
-            String(item.title || item.fileName || '')
-          ),
-          orderedFilePaths: runtime.horizontalBrowseDecks.topSongListData.map((item) =>
-            String(item.filePath || '')
-          )
-        })
-      )) as { outputFilePath?: string; originalSnapshotPath?: string; outputKey?: string } | null
-      if (result?.originalSnapshotPath) {
+      const commitPayload = buildAudioEditCommitIpcPayload({
+        sessionId: sourceSessionId,
+        identityTimeline: !session.hasEdits.value,
+        sourceFilePath: song.filePath,
+        pitchSemitones: session.pitchSemitones.value,
+        sourceKey: sourceKey.value,
+        listRoot,
+        songListUUID: songListUUID.value,
+        target: payload.target,
+        outputFormat: payload.format,
+        clips: session.clips.value,
+        hotCues: session.hotCues.value,
+        memoryCues: session.memoryCues.value,
+        title: String(song.title || song.fileName || ''),
+        insertAfterFilePath: song.filePath,
+        existingNames: runtime.horizontalBrowseDecks.topSongListData.map((item) =>
+          String(item.title || item.fileName || '')
+        ),
+        orderedFilePaths: runtime.horizontalBrowseDecks.topSongListData.map((item) =>
+          String(item.filePath || '')
+        )
+      })
+      // Library refreshes may change the listing while a grid write is being retried.
+      const signature = JSON.stringify({
+        ...commitPayload,
+        existingNames: undefined,
+        orderedFilePaths: undefined
+      })
+      const result: AudioCommitResult =
+        pendingGridWrite?.signature === signature
+          ? pendingGridWrite.audio
+          : await window.electron.ipcRenderer.invoke('song-edit:commit', commitPayload)
+      if (!result?.outputFilePath) throw new Error('Missing audio output path for grid save')
+      if (result.originalSnapshotPath) {
         sourceSnapshot.value = {
           path: result.originalSnapshotPath,
           key: sourceKey.value,
           writtenPitch: session.pitchSemitones.value
         }
       }
-      destPath = String(result?.outputFilePath || song.filePath)
-      await persistDisplayGridToFile(destPath)
-      writePlaybackRangePercentsFromSession()
+      if (shouldWriteGrid) {
+        pendingGridWrite = { signature, audio: result }
+        await writeHorizontalBrowseBeatGrid(result.outputFilePath, outputGrid, true)
+      }
+      pendingGridWrite = null
       if (listRoot && songListUUID.value) {
         try {
           const scanResult = (await window.electron.ipcRenderer.invoke(
@@ -565,7 +532,7 @@ export const useHorizontalBrowseAudioEditController = (
           scanRefreshFailed = true
         }
       }
-      session.markCheckpoint()
+      session.markCheckpoint(outputGrid)
       gridDirty.value = false
       if (releasedNative) {
         await params.reloadCurrentSong(result?.outputKey)
@@ -595,8 +562,9 @@ export const useHorizontalBrowseAudioEditController = (
   }
 
   const requestSave = () => {
-    if (!writable.value || saving.value || playback.playing.value || !canSave.value) return
-    if (session.pitchSemitones.value !== 0 || session.hasEdits.value || session.isDirty.value) {
+    if (saving.value || displayPlaying.value || !canSave.value) return
+    if (!writable.value && !gridDirty.value) return
+    if (needsAudioSave.value) {
       if (playback.preparing.value || !playback.ready.value) return
       saveOpen.value = true
       return
@@ -616,6 +584,7 @@ export const useHorizontalBrowseAudioEditController = (
   }
 
   const endEditSession = () => {
+    pendingGridWrite = null
     void playback.pause()
     sourceSnapshot.value = null
     auditionOriginalKey.value = false
@@ -624,8 +593,6 @@ export const useHorizontalBrowseAudioEditController = (
     saveError.value = ''
     showNotice('')
     gridDirty.value = false
-    liveDisplayBeatGridMap.value = null
-    displayBeatGridSignature.value = ''
     if (sourceSessionFilePath) {
       releaseSourceSession(sourceSessionId)
       sourceSessionId = uuidV4()
@@ -725,8 +692,14 @@ export const useHorizontalBrowseAudioEditController = (
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!audioToolsVisible.value) return
-    if (saveOpen.value || leaveOpen.value) return
+    if (
+      !params.isEditMode.value ||
+      (!enabled.value && !gridDirty.value) ||
+      saving.value ||
+      saveOpen.value ||
+      leaveOpen.value
+    )
+      return
     if (isTypingTarget(event)) return
     const ctrl = event.ctrlKey || event.metaKey
     if (ctrl && event.code === 'KeyS') {
@@ -752,6 +725,7 @@ export const useHorizontalBrowseAudioEditController = (
       runMutation(() => session.redo(), t('audioEdit.redone'))
       return
     }
+    if (!audioToolsVisible.value) return
     if (ctrl && event.code === 'KeyC') {
       if (!session.completeSelection.value) return
       event.preventDefault()
@@ -786,7 +760,6 @@ export const useHorizontalBrowseAudioEditController = (
     () => params.isEditMode.value,
     (editMode) => {
       if (!editMode) return
-      captureRangePercents()
       gridDirty.value = false
     },
     { immediate: true }
@@ -875,12 +848,8 @@ export const useHorizontalBrowseAudioEditController = (
     attachGridHost: (host: AudioEditGridHost | null) => {
       gridHost = host
     },
-    handleDisplayBeatGridChange: (map: SongBeatGridMapV2 | null) => {
-      liveDisplayBeatGridMap.value = map
-      displayBeatGridSignature.value = map?.signature || ''
-    },
     handleGridDirtyChange: (dirty: boolean) => {
-      gridDirty.value = dirty
+      gridDirty.value = dirty && !enabled.value
     }
   }
 }

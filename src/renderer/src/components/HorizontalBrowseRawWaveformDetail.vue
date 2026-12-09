@@ -3,7 +3,10 @@ import CueShiftWaveformFlag from './CueShiftWaveformFlag.vue'
 import { cueShiftKey } from '@renderer/composables/horizontalBrowse/useCueShift'
 import { computed, ref, watch, inject } from 'vue'
 import { t } from '@renderer/utils/translate'
-import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+import {
+  createSongBeatGridMapV2FromFixedGrid,
+  normalizeSongBeatGridMapV2
+} from '@shared/songBeatGridMapV2'
 import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -84,7 +87,14 @@ const previewFirstBeatMs = ref(0)
 const previewTimeBasisOffsetMs = ref(0)
 const previewBpm = ref(0)
 const previewBpmInput = ref('')
-const previewBeatGridMap = ref<SongBeatGridMapV2 | null>(null)
+const deckGridMap = ref<SongBeatGridMapV2 | null>(null)
+const previewBeatGridMap = computed({
+  get: () => (props.audioEditGrid ? props.audioEditGrid.read() : deckGridMap.value),
+  set: (map: SongBeatGridMapV2 | null) => {
+    if (props.audioEditGrid) props.audioEditGrid.write(map)
+    else deckGridMap.value = map
+  }
+})
 const bpmTapTimestamps = ref<number[]>([])
 const previewZoom = ref(HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM)
 const compactVisualWaveformActive = ref(false)
@@ -238,35 +248,31 @@ const usbGridEditing = usePioneerUsbGridEditing({
 })
 
 const resolveDetailBeatGridMap = () =>
-  resolveAudioEditDisplayBeatGridMap({
-    sourceMap:
-      previewBeatGridMap.value ??
-      normalizeSongBeatGridMapV2(props.song?.beatGridMap, { allowSingleClip: true }) ??
-      null,
-    clips: props.audioEditClips,
-    sourceDurationSec: Number(sourceRawData.value?.duration) || 0,
-    fallback: {
-      bpm: previewBpm.value,
-      firstBeatMs: previewFirstBeatMs.value,
-      downbeatBeatOffset: previewDownbeatBeatOffset.value
-    }
-  })
+  props.audioEditGrid
+    ? props.audioEditGrid.read()
+    : resolveAudioEditDisplayBeatGridMap({
+        sourceMap:
+          previewBeatGridMap.value ??
+          normalizeSongBeatGridMapV2(props.song?.beatGridMap, { allowSingleClip: true }) ??
+          (props.deferGridPersist && !isRekordboxReadOnlySong.value
+            ? createSongBeatGridMapV2FromFixedGrid({
+                bpm: previewBpm.value,
+                firstBeatMs: previewFirstBeatMs.value,
+                downbeatBeatOffset: previewDownbeatBeatOffset.value
+              })
+            : null),
+        clips: props.audioEditClips,
+        sourceDurationSec: Number(sourceRawData.value?.duration) || 0,
+        fallback: {
+          bpm: previewBpm.value,
+          firstBeatMs: previewFirstBeatMs.value,
+          downbeatBeatOffset: previewDownbeatBeatOffset.value
+        }
+      })
 
 const resolveDetailRekordboxGridEntries = () =>
   usbGridEditing.previewEntries() ??
   (isRekordboxExternalPlaybackSource('', props.song) ? props.song?.rekordboxGridEntries : undefined)
-
-watch(
-  () => [
-    resolveDetailBeatGridMap()?.signature || '',
-    props.audioEditClips?.map((clip) => `${clip.sourceStartSec}:${clip.sourceEndSec}`).join('|') ||
-      ''
-  ],
-  () => {
-    emit('display-beat-grid-change', resolveDetailBeatGridMap())
-  },
-  { immediate: true }
-)
 
 const {
   wrapRef,
@@ -513,6 +519,7 @@ const forceDynamicGridFrameRefresh = () => {
 const dynamicBeatGridEdit = useHorizontalBrowseDynamicBeatGridEdit({
   enabled: () => gridEditingEnabled.value,
   autoSyncFromSong: false,
+  usesTimelineGrid: () => !!props.audioEditGrid,
   song: () => props.song,
   previewBeatGridMap,
   previewBpm,
@@ -524,7 +531,7 @@ const dynamicBeatGridEdit = useHorizontalBrowseDynamicBeatGridEdit({
   resolveCurrentSec: () =>
     waveformPlaybackActive.value ? resolveWaveformCurrentSeconds() : resolvePreviewAnchorSec(),
   resolvePreviewAnchorSec,
-  resolvePreviewDurationSec,
+  resolvePreviewDurationSec: () => props.audioEditGrid?.duration() || resolvePreviewDurationSec(),
   resolveVisibleDurationSec,
   resolveViewportStartSec: resolveRenderedCanvasViewportStartSec,
   clampPreviewStart,
@@ -578,7 +585,11 @@ const {
   firstBeatMs: previewFirstBeatMsComputed,
   playbackRate: metronomePlaybackRate,
   resetKey: metronomeResetKey,
-  outputMode: 'external',
+  get outputMode() {
+    return props.deferGridPersist && !isRekordboxExternalPlaybackSource('', props.song)
+      ? 'internal'
+      : 'external'
+  },
   syncExternalState: syncNativeMetronomeState,
   resolveAnchorSec: () => Math.max(0, Number(props.currentSeconds) || 0),
   beatGridMap: resolveDetailBeatGridMap,
@@ -634,8 +645,7 @@ const {
   handleSelectWholeAdjustment: dynamicBeatGridEdit.selectWholeAdjustment,
   handleSplitAfterPlayhead: dynamicBeatGridEdit.createBoundaryAfterPlayhead,
   handleDeleteBoundary: dynamicBeatGridEdit.deleteSelectedBoundary,
-  applyBpmToActiveGridTarget: (bpm) =>
-    dynamicBeatGridEdit.isDynamic.value && dynamicBeatGridEdit.setActiveGridBpm(bpm)
+  applyBpmToActiveGridTarget: dynamicBeatGridEdit.setActiveGridBpm
 })
 
 watchHorizontalBrowseRawWaveformDynamicGridSelection({
@@ -647,13 +657,30 @@ watchHorizontalBrowseRawWaveformDynamicGridSelection({
 })
 
 const syncGridStateFromSongForDisplay = () => {
-  dynamicBeatGridEdit.syncFromSong()
   syncGridStateFromSong()
-  dynamicBeatGridEdit.syncPreviewFromSelectedTarget()
+  dynamicBeatGridEdit.syncFromSong()
+  emitToolbarState()
   if (!presentationLinkedGridVisualPending.value) {
     syncVisualGridStateFromPreview()
   }
 }
+
+watch(
+  () => [props.audioEditGrid, props.audioEditGrid?.read()?.signature] as const,
+  ([binding], [previousBinding]) => {
+    if (binding !== previousBinding) {
+      clearPendingLocalGridSignature()
+      dynamicBeatGridEdit.clearHistory()
+      syncGridStateFromSongForDisplay()
+      forceDynamicGridFrameRefresh()
+      return
+    }
+    if (!binding) return
+    dynamicBeatGridEdit.syncPreviewFromActiveTarget()
+    emitToolbarState()
+    scheduleGridOverlayDraw()
+  }
+)
 
 const { commitSource: commitAudioEditSourceRaw } = useHorizontalBrowseAudioEditDetailRaw({
   clips: () => props.audioEditClips,
@@ -901,7 +928,7 @@ useHorizontalBrowseRawWaveformDetailLifecycle({
   loadWaveform,
   buildSongGridSignature,
   shouldDeferSongGridSync: (signature) =>
-    usbGridEditing.hasPending() || shouldDeferSongGridSync(signature),
+    usbGridEditing.hasPending() || (!props.audioEditGrid && shouldDeferSongGridSync(signature)),
   syncGridStateFromSongForDisplay,
   emitToolbarState,
   scheduleGridOverlayDraw,
@@ -1045,7 +1072,12 @@ defineExpose(
     resolveWrapWidth: () => Number(wrapRef.value?.getBoundingClientRect().width || 0),
     persistGridDefinition: (filePath) =>
       usbGridEditing.flushFile(filePath) ?? persistGridDefinition(filePath),
-    syncGridStateFromSongForDisplay,
+    syncGridStateFromSongForDisplay: () => {
+      clearPendingLocalGridSignature()
+      dynamicBeatGridEdit.clearHistory()
+      syncGridStateFromSongForDisplay()
+      forceDynamicGridFrameRefresh()
+    },
     clearGridHistory: dynamicBeatGridEdit.clearHistory,
     resolveDisplayBeatGridMap: resolveDetailBeatGridMap,
     resolveDisplayRekordboxGridEntries: resolveDetailRekordboxGridEntries

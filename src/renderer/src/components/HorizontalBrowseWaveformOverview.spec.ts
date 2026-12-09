@@ -10,7 +10,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 vi.mock('@renderer/stores/runtime', () => ({
   useRuntimeStore: () => ({
-    setting: { waveformMode: 'full', themeMode: 'dark' },
+    setting: { waveformMode: 'full', themeMode: 'dark', enablePlaybackRange: true },
     pioneerDeviceLibrary: { selectedSourceKind: undefined, selectedSourceRootPath: '' }
   })
 }))
@@ -97,6 +97,7 @@ describe('HorizontalBrowseWaveformOverview temporary cue marker', () => {
         })
       )
 
+      expect(html).not.toContain('manual-handle')
       expect(html).toContain('overview-waveform__cue')
       expect(html).toContain('overview-waveform__cue--bottom')
       expect(html).toContain('left:25%')

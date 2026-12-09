@@ -127,13 +127,19 @@ export const useHorizontalBrowseDeckToolbarInteractions = (
   const handleDeckBpmInputBlur = (deck: HorizontalBrowseDeckKey) => {
     params.touchDeckInteraction(deck)
     const toolbarStateRef = resolveToolbarStateRef(deck)
+    if (!params.deckTempoInputDirty[deck]) return
     const nextToolbarState = toolbarStateRef.value
     const parsed = parsePreviewBpmInput(nextToolbarState.bpmInputValue)
     if (parsed === null) {
       params.cancelDeckLiveTargetBpm(deck)
       params.deckTempoInputDirty[deck] = false
       params.deckTempoCommitToken[deck] += 1
-      params.resolveDetailRef(deck)?.releaseDynamicGridSelectionForBpmInput?.()
+      const detail = params.resolveDetailRef(deck)
+      detail?.releaseDynamicGridSelectionForBpmInput?.()
+      if (params.shouldCommitBpmInputAsGridEdit(deck) && detail?.updateBpmInput) {
+        detail.updateBpmInput(nextToolbarState.bpmInputValue)
+        return
+      }
       toolbarStateRef.value = {
         ...nextToolbarState,
         bpmInputValue: params.resolveDeckToolbarBpmInputValue(deck)
@@ -153,15 +159,10 @@ export const useHorizontalBrowseDeckToolbarInteractions = (
       params.cancelDeckLiveTargetBpm(deck)
       const detail = params.resolveDetailRef(deck)
       if (detail?.updateBpmInput && detail?.blurBpmInput) {
+        params.deckTempoInputDirty[deck] = false
         detail.updateBpmInput(formattedBpm)
         detail.blurBpmInput()
         detail.releaseDynamicGridSelectionForBpmInput?.()
-        params.deckTempoInputDirty[deck] = false
-        const latestToolbarState = resolveToolbarStateRef(deck).value
-        resolveToolbarStateRef(deck).value = {
-          ...latestToolbarState,
-          bpmInputValue: formattedBpm
-        }
         return
       }
 

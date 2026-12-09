@@ -22,6 +22,7 @@ export const useHorizontalBrowseGridCapabilities = (params: {
   )
   const canAdjustGrid = computed(
     () =>
+      !params.interactionDisabled() &&
       !params.previewLoading.value &&
       Boolean(params.song()?.filePath) &&
       params.durationSec() > 0 &&
@@ -32,6 +33,7 @@ export const useHorizontalBrowseGridCapabilities = (params: {
   const canAdjustBpmInput = computed(
     () =>
       !isRekordboxReadOnlySong.value &&
+      !params.interactionDisabled() &&
       !params.previewLoading.value &&
       (params.gridEditMode()
         ? canAdjustGrid.value

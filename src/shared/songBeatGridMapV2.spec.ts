@@ -128,3 +128,15 @@ describe('SongBeatGridMap v2', () => {
     expect(projectedFirstDownbeatSec).toBeCloseTo(firstDownbeat.sec, 3)
   })
 })
+
+it('lands beat jumps on inset first and last beats and retains a fractional beat near each edge', () => {
+  const map = createSongBeatGridMapV2FromFixedGrid({
+    bpm: 120,
+    firstBeatMs: 200,
+    downbeatBeatOffset: 0
+  })
+  expect(resolveSongBeatGridV2BeatJumpSec(map, 3, 1.2, -2)).toBeCloseTo(0.2)
+  expect(resolveSongBeatGridV2BeatJumpSec(map, 3, 1.2, 3)).toBeCloseTo(2.7)
+  expect(resolveSongBeatGridV2BeatJumpSec(map, 3, 1.1, -2)).toBeCloseTo(0.1)
+  expect(resolveSongBeatGridV2BeatJumpSec(map, 3, 1.3, 3)).toBeCloseTo(2.8)
+})

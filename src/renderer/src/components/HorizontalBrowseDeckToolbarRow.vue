@@ -140,6 +140,7 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
           :bpm-input-title="props.bpmInputTitle"
           :bpm-input-first="props.bpmInputFirst"
           :show-tap-button="props.showTapButton === true"
+          :show-spacing-buttons="props.showTapButton === true && !props.gridShiftOnly"
           :tap-bpm-title="props.tapBpmTitle"
           :show-memory-button="props.showGridControls"
           :show-split-after-playhead="props.showSplitAfterPlayhead"

@@ -80,28 +80,4 @@ export const resolveNearestUnifiedSongBeatGridLine = (
   return nearest
 }
 
-export const resolveUnifiedSongBeatGridSecAtBeatOrdinal = (
-  value: unknown,
-  durationSec: unknown,
-  beatOrdinalInput: unknown
-): number | null => {
-  const runtime = createUnifiedSongBeatGridRuntime(value, durationSec)
-  if (!runtime) return null
-  const beatOrdinal = Number(beatOrdinalInput)
-  if (!Number.isFinite(beatOrdinal)) return null
-  const lines = runtime.lines
-  const firstLine = lines[0]
-  const lastLine = lines[lines.length - 1]
-  if (!firstLine || !lastLine) return null
-  if (beatOrdinal <= firstLine.beatOrdinal) return 0
-  if (beatOrdinal >= lastLine.beatOrdinal) return runtime.durationSec
-  const leftOrdinal = Math.floor(beatOrdinal)
-  const rightOrdinal = Math.ceil(beatOrdinal)
-  const leftLine = lines.find((line) => line.beatOrdinal === leftOrdinal)
-  const rightLine = lines.find((line) => line.beatOrdinal === rightOrdinal)
-  if (!leftLine || !rightLine) return null
-  if (leftOrdinal === rightOrdinal) return leftLine.sec
-  return Number(
-    (leftLine.sec + (rightLine.sec - leftLine.sec) * (beatOrdinal - leftOrdinal)).toFixed(6)
-  )
-}
+export { resolveSongBeatGridV2SecAtBeatOrdinal as resolveUnifiedSongBeatGridSecAtBeatOrdinal } from './songBeatGridMapV2'

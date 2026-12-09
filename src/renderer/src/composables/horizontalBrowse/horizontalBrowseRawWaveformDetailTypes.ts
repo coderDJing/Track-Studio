@@ -11,6 +11,12 @@ import type {
   HorizontalBrowseLinkedGridVisualTransactionResult
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseLinkedGridVisualTransaction'
 
+export type AudioEditGridBinding = {
+  duration: () => number
+  read: () => SongBeatGridMapV2 | null
+  write: (map: SongBeatGridMapV2 | null) => void
+}
+
 export type HorizontalBrowseSharedZoomState = {
   value: number
   anchorRatio: number
@@ -60,6 +66,7 @@ export type HorizontalBrowseRawWaveformDetailProps = {
   audioEditPendingStartSec?: number | null
   audioEditPendingEndSec?: number | null
   audioEditInsertedRanges?: HorizontalBrowseLoopRange[] | null
+  audioEditGrid?: AudioEditGridBinding
   audioEditClips?: AudioEditClip[] | null
   cueSeconds?: number
   hotCues?: ISongHotCue[]
@@ -87,7 +94,6 @@ export type HorizontalBrowseRawWaveformDetailEmit = {
   (event: 'drag-session-preview', value: HorizontalBrowseScrubPreviewPayload): void
   (event: 'drag-session-end', value: HorizontalBrowseDragSessionEndPayload): void
   (event: 'edit-waveform-loading-change', value: boolean): void
-  (event: 'display-beat-grid-change', value: SongBeatGridMapV2 | null): void
   (event: 'grid-dirty-change', value: boolean): void
 }
 

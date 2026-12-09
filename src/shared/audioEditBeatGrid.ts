@@ -1,9 +1,11 @@
+import type { AudioEditTimelineMutation } from './audioEditMarkers'
 import {
   AUDIO_EDIT_SECONDS_DECIMALS,
   AUDIO_EDIT_EPSILON_SEC,
   isIdentityAudioEditClips,
   roundAudioEditSec,
-  type AudioEditClip
+  type AudioEditClip,
+  type AudioEditRange
 } from './audioEditTimeline'
 import {
   createSongBeatGridMapV2FromClips,
@@ -36,6 +38,7 @@ export const snapAudioEditSecToBeatGrid = (params: {
 }) => {
   const durationSec = Math.max(0, Number(params.durationSec) || 0)
   const clamped = Math.max(0, Math.min(durationSec, Number(params.planSec) || 0))
+  if (clamped === 0 || clamped === durationSec) return roundAudioEditSec(clamped)
   const line = resolveNearestUnifiedSongBeatGridLine(params.beatGridMap, durationSec, clamped)
   if (line) return roundAudioEditSec(Math.max(0, Math.min(durationSec, line.sec)))
   const bpm = Number(params.bpm)
@@ -44,6 +47,34 @@ export const snapAudioEditSecToBeatGrid = (params: {
   return roundAudioEditSec(
     Math.max(0, Math.min(durationSec, snapToClipBeat(clamped, firstBeatSec, bpm)))
   )
+}
+
+// Append the overlapping tempo segments in destination timeline coordinates.
+const appendGridRange = (
+  projected: SongBeatGridClipV2[],
+  map: SongBeatGridMapV2,
+  sourceDurationSec: number,
+  startSec: number,
+  endSec: number,
+  destinationSec: number
+) => {
+  const shiftSec = destinationSec - startSec
+  for (let index = 0; index < map.clips.length; index += 1) {
+    const gridClip = map.clips[index]
+    const gridEndSec =
+      index + 1 < map.clips.length ? map.clips[index + 1].startSec : sourceDurationSec
+    const overlapStartSec = Math.max(gridClip.startSec, startSec)
+    const overlapEndSec = Math.min(gridEndSec, endSec)
+    if (overlapEndSec - overlapStartSec <= AUDIO_EDIT_EPSILON_SEC) continue
+    projected.push({
+      startSec: roundAudioEditSec(overlapStartSec + shiftSec),
+      // Grid anchors may legitimately fall before the edited plan start. Keeping that
+      // negative phase is what makes a cut on a whole number of beats stay aligned.
+      anchorSec: roundSignedAudioEditGridSec(gridClip.anchorSec + shiftSec),
+      bpm: gridClip.bpm,
+      downbeatBeatOffset: gridClip.downbeatBeatOffset
+    })
+  }
 }
 
 export const projectAudioEditBeatGridMap = (
@@ -62,29 +93,19 @@ export const projectAudioEditBeatGridMap = (
     return normalized
   }
 
-  const sourceClips = normalized.clips
   const projected: SongBeatGridClipV2[] = []
   let planCursorSec = 0
   for (const audioClip of clips) {
     const audioLengthSec = clipLengthSec(audioClip)
     if (audioLengthSec <= AUDIO_EDIT_EPSILON_SEC) continue
-    const shiftSec = planCursorSec - audioClip.sourceStartSec
-    for (let index = 0; index < sourceClips.length; index += 1) {
-      const gridClip = sourceClips[index]
-      const gridEndSec =
-        index + 1 < sourceClips.length ? sourceClips[index + 1].startSec : safeSourceDurationSec
-      const overlapStartSec = Math.max(gridClip.startSec, audioClip.sourceStartSec)
-      const overlapEndSec = Math.min(gridEndSec, audioClip.sourceEndSec)
-      if (overlapEndSec - overlapStartSec <= AUDIO_EDIT_EPSILON_SEC) continue
-      projected.push({
-        startSec: roundAudioEditSec(overlapStartSec + shiftSec),
-        // Grid anchors may legitimately fall before the edited plan start. Keeping that
-        // negative phase is what makes a cut on a whole number of beats stay aligned.
-        anchorSec: roundSignedAudioEditGridSec(gridClip.anchorSec + shiftSec),
-        bpm: gridClip.bpm,
-        downbeatBeatOffset: gridClip.downbeatBeatOffset
-      })
-    }
+    appendGridRange(
+      projected,
+      normalized,
+      safeSourceDurationSec,
+      audioClip.sourceStartSec,
+      audioClip.sourceEndSec,
+      planCursorSec
+    )
     planCursorSec = roundAudioEditSec(planCursorSec + audioLengthSec)
   }
   if (!projected.length) return null
@@ -120,4 +141,38 @@ export const resolveAudioEditDisplayBeatGridMap = (params: {
       downbeatBeatOffset: params.fallback?.downbeatBeatOffset
     })
   return projectAudioEditBeatGridMap(mapToProject, clips, sourceDurationSec)
+}
+
+export const sliceAudioEditGrid = (
+  map: SongBeatGridMapV2 | null,
+  duration: number,
+  range: AudioEditRange
+) => {
+  if (!map) return null
+  const clips: SongBeatGridClipV2[] = []
+  appendGridRange(clips, map, duration, range.startSec, range.endSec, 0)
+  return createSongBeatGridMapV2FromClips(clips, map.source, { allowSingleClip: true })
+}
+
+export const spliceAudioEditGrid = (
+  map: SongBeatGridMapV2,
+  duration: number,
+  mutation: AudioEditTimelineMutation,
+  inserted: SongBeatGridMapV2 | null
+) => {
+  const clips: SongBeatGridClipV2[] = []
+  const start = mutation.kind === 'remove' ? mutation.range.startSec : mutation.insertSec
+  appendGridRange(clips, map, duration, 0, start, 0)
+  if (mutation.kind === 'remove') {
+    appendGridRange(clips, map, duration, mutation.range.endSec, duration, start)
+  } else {
+    if (inserted)
+      appendGridRange(clips, inserted, mutation.durationSec, 0, mutation.durationSec, start)
+    else {
+      const active = map.clips.filter((clip) => clip.startSec <= start).at(-1) ?? map.clips[0]
+      clips.push({ ...active, startSec: start })
+    }
+    appendGridRange(clips, map, duration, start, duration, start + mutation.durationSec)
+  }
+  return createSongBeatGridMapV2FromClips(clips, map.source, { allowSingleClip: true })
 }

@@ -18,7 +18,6 @@ import type { useHorizontalBrowseDeckTempoControls } from '@renderer/composables
 import type { useHorizontalBrowseDeckTempoNudge } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckTempoNudge'
 import type { useHorizontalBrowseDeckToolbarInteractions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckToolbarInteractions'
 import type { useHorizontalBrowseDeckTransportInteractions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckTransportInteractions'
-import type { HorizontalBrowsePlaybackRangeOverlay } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseEditPlaybackRange'
 import type { useHorizontalBrowseModePlaybackHandoff } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseModePlaybackHandoff'
 import type { useHorizontalBrowseTransportController } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseTransportController'
 import type { useHorizontalBrowseTransportMutations } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseTransportMutations'
@@ -56,7 +55,6 @@ export type HorizontalBrowseModeShellWaveformStackModel = {
   bottomDeckDurationSeconds: ComputedRef<number>
   bottomDeckUiPlaying: ComputedRef<boolean>
   audioEdit: AudioEditShell['audioEdit']
-  playbackRangeOverlay: ComputedRef<HorizontalBrowsePlaybackRangeOverlay>
   deckQuantizeEnabled: DeckQuantize['deckQuantizeEnabled']
   topDeckWaveformPlaybackActive: ComputedRef<boolean>
   bottomDeckWaveformPlaybackActive: ComputedRef<boolean>

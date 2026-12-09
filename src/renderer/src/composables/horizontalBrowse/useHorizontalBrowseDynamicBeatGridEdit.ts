@@ -25,6 +25,7 @@ type DynamicBeatGridAdjustmentScope = 'whole' | 'after'
 type UseHorizontalBrowseDynamicBeatGridEditParams = {
   enabled: () => boolean
   autoSyncFromSong?: boolean
+  usesTimelineGrid?: () => boolean
   song: () => ISongInfo | null
   previewBeatGridMap: Ref<SongBeatGridMapV2 | null>
   previewBpm: Ref<number>
@@ -84,8 +85,13 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
       allowSingleClip: false
     })
 
+  const resolveGridInput = () =>
+    params.usesTimelineGrid?.()
+      ? params.previewBeatGridMap.value
+      : (params.previewBeatGridMap.value ?? params.song()?.beatGridMap)
+
   const resolveV2GridMap = () =>
-    normalizeSongBeatGridMapV2(params.previewBeatGridMap.value ?? params.song()?.beatGridMap, {
+    normalizeSongBeatGridMapV2(resolveGridInput(), {
       durationSec: resolveDurationSec(),
       allowSingleClip: true
     })
@@ -143,10 +149,12 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
   })
 
   const syncPreviewFromWholeTarget = () => {
-    const map = resolveDynamicMap()
-    const projection = projectSongBeatGridMapV2ToFixedGrid(map)
-    const bpm = Number(projection?.bpm ?? params.song()?.bpm ?? params.previewBpm.value)
-    params.previewBpm.value = normalizePreviewBpm(bpm)
+    const projection = projectSongBeatGridMapV2ToFixedGrid(resolveV2GridMap())
+    const bpm = Number(
+      projection?.bpm ??
+        (params.usesTimelineGrid?.() ? 0 : (params.song()?.bpm ?? params.previewBpm.value))
+    )
+    params.previewBpm.value = bpm > 0 ? normalizePreviewBpm(bpm) : 0
     params.previewBpmInput.value =
       params.previewBpm.value > 0 ? formatPreviewBpm(params.previewBpm.value) : ''
     params.previewFirstBeatMs.value =
@@ -157,18 +165,17 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
     )
   }
 
-  const resolveEditableMap = () => {
+  const resolveEditableMap = (initialBpm?: number) => {
     const durationSec = resolveDurationSec()
     const currentMap =
-      normalizeSongBeatGridMapV2(params.previewBeatGridMap.value ?? params.song()?.beatGridMap, {
+      normalizeSongBeatGridMapV2(resolveGridInput(), {
         durationSec,
         allowSingleClip: true
       }) ??
       createSongBeatGridMapV2FromFixedGrid({
-        bpm: params.previewBpm.value || params.song()?.bpm,
-        firstBeatMs: params.previewFirstBeatMs.value || params.song()?.firstBeatMs,
-        downbeatBeatOffset:
-          params.previewDownbeatBeatOffset.value || params.song()?.downbeatBeatOffset,
+        bpm: params.previewBpm.value || params.song()?.bpm || initialBpm,
+        firstBeatMs: params.previewFirstBeatMs.value,
+        downbeatBeatOffset: params.previewDownbeatBeatOffset.value,
         source: 'manual'
       })
     return currentMap
@@ -240,10 +247,7 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
     return true
   }
 
-  const updateSelectedClip = (
-    updater: (clip: SongBeatGridClipV2) => SongBeatGridClipV2,
-    selectionSec?: number
-  ) => {
+  const updateSelectedClip = (updater: (clip: SongBeatGridClipV2) => SongBeatGridClipV2) => {
     if (adjustmentScope.value !== 'after') return false
     const currentTarget = selectedTarget.value
     const selectedIndex = resolveActiveClipIndex()
@@ -254,7 +258,7 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
     const nextClips = map.clips.map((item, index) =>
       index === selectedIndex ? updater(item) : item
     )
-    const applied = applyEditedMap(nextClips, selectionSec ?? clip.startSec + 0.0001, true, 'after')
+    const applied = applyEditedMap(nextClips, clip.startSec, true, 'after')
     if (applied && currentTarget.type === 'boundary') {
       selectedTarget.value = currentTarget
       syncPreviewFromSelectedTarget()
@@ -280,22 +284,31 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
     const previousScope = adjustmentScope.value
     const previousTarget = selectedTarget.value
     const previousPreviewSignature = params.previewBeatGridMap.value?.signature ?? ''
-    const map = normalizeSongBeatGridMapV2(params.song()?.beatGridMap, {
-      durationSec: resolveDurationSec(),
-      allowSingleClip: true
-    })
+    const timelineGrid = params.usesTimelineGrid?.() === true
+    const map = normalizeSongBeatGridMapV2(
+      timelineGrid ? params.previewBeatGridMap.value : params.song()?.beatGridMap,
+      {
+        durationSec: resolveDurationSec(),
+        allowSingleClip: true
+      }
+    )
     const canPreserveAfterSelection =
+      !songFileChanged &&
       previousScope === 'after' &&
       !!map &&
-      previousTarget.index > 0 &&
+      previousTarget.index >= 0 &&
+      map.clips.length > 1 &&
       previousTarget.index < map.clips.length
     const shouldKeepLocalAfterEdit =
       !songFileChanged &&
       previousScope === 'after' &&
       previousPreviewSignature !== '' &&
       map?.signature !== previousPreviewSignature
-    if (shouldKeepLocalAfterEdit) return
-    params.previewBeatGridMap.value = map
+    if (!timelineGrid && shouldKeepLocalAfterEdit) {
+      syncPreviewFromSelectedTarget()
+      return
+    }
+    if (!timelineGrid) params.previewBeatGridMap.value = map
     if (!map) {
       adjustmentScope.value = 'whole'
       selectedTarget.value = { type: 'clip', index: 0, manual: false }
@@ -362,10 +375,10 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
     if (nearestBoundary) {
       adjustmentScope.value = 'after'
       selectedTarget.value = { type: 'boundary', index: nearestBoundary.index, manual: true }
+      syncPreviewFromSelectedTarget()
       params.schedulePreviewDraw()
       return true
     }
-    if (isBoundarySelected.value) return false
     if (adjustmentScope.value !== 'after') return false
     const previousTarget = selectedTarget.value
     const nextIndex = resolveClipIndexAtSec(map, targetSec)
@@ -397,23 +410,23 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
       .map((item) => ({ ...item, distance: Math.abs(item.sec - boundarySec) }))
       .sort((left, right) => left.distance - right.distance)[0]
     if (nearest && nearest.distance < BOUNDARY_CREATE_NEAR_SEC) {
+      if (map.clips.length === 1) return false
       adjustmentScope.value = 'after'
       if (nearest.index > 0 && nearest.index < map.clips.length) {
         selectedTarget.value = { type: 'boundary', index: nearest.index, manual: true }
       } else {
         selectClipBySec(map, boundarySec, true)
       }
+      syncPreviewFromSelectedTarget()
       params.schedulePreviewDraw()
       return true
     }
     const sourceClipIndex = resolveClipIndexAtSec(map, boundarySec)
     const sourceClip = map.clips[sourceClipIndex]
     if (!sourceClip) return false
-    const phaseGuardSec = (60 / sourceClip.bpm) * 0.0002
     const nextClip = {
       ...sourceClip,
-      startSec: boundarySec,
-      anchorSec: normalizeSecond(sourceClip.anchorSec + phaseGuardSec)
+      startSec: boundarySec
     }
     const nextClips = [
       ...map.clips.slice(0, sourceClipIndex + 1),
@@ -443,8 +456,18 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
       bpm: normalizePreviewBpm(bpm)
     }))
 
-  const setActiveGridBpm = (bpm: number) =>
-    adjustmentScope.value === 'after' ? setSelectedClipBpm(bpm) : false
+  const setActiveGridBpm = (bpm: number) => {
+    if (adjustmentScope.value === 'after') return setSelectedClipBpm(bpm)
+    const map = resolveEditableMap(bpm)
+    if (!map) return false
+    const ratio = normalizePreviewBpm(bpm) / map.clips[0].bpm
+    return applyEditedMap(
+      map.clips.map((clip) => ({ ...clip, bpm: normalizePreviewBpm(clip.bpm * ratio) })),
+      0,
+      false,
+      'whole'
+    )
+  }
 
   const shiftSelectedClip = (deltaMs: number) => {
     const currentTarget = selectedTarget.value
@@ -494,7 +517,7 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
         ...clip,
         anchorSec: normalizeSecond(sec - offset * beatSec)
       }
-    }, sec)
+    })
 
   const setWholeGridDownbeatLineAtSec = (sec: number) => {
     const map = resolveEditableMap()
@@ -577,6 +600,14 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
     setSelectedClipDownbeatLineAtSec,
     setActiveGridDownbeatLineAtSec,
     syncPreviewFromSelectedTarget,
+    syncPreviewFromActiveTarget: () => {
+      if (gridControlsDisabled.value) {
+        adjustmentScope.value = 'whole'
+        selectedTarget.value = { type: 'clip', index: 0, manual: false }
+      }
+      if (adjustmentScope.value === 'whole') syncPreviewFromWholeTarget()
+      else syncPreviewFromSelectedTarget()
+    },
     freezeSelectionForBpmInput: () => {
       selectionFrozenByBpmInput.value = true
     },

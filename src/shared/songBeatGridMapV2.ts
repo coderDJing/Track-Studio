@@ -463,7 +463,7 @@ export const resolveSongBeatGridV2BpmAtSec = (
   secInput: unknown
 ): number | null => resolveSongBeatGridV2ClipAtSec(value, durationSecInput, secInput)?.bpm ?? null
 
-const resolveSongBeatGridV2BeatOrdinalAtSec = (
+export const resolveSongBeatGridV2BeatOrdinalAtSec = (
   value: unknown,
   durationSecInput: unknown,
   secInput: unknown
@@ -487,7 +487,7 @@ const resolveSongBeatGridV2BeatOrdinalAtSec = (
   return referenceLine.beatOrdinal + (sec - referenceLine.sec) / clip.beatSec
 }
 
-const resolveSongBeatGridV2SecAtBeatOrdinal = (
+export const resolveSongBeatGridV2SecAtBeatOrdinal = (
   value: unknown,
   durationSecInput: unknown,
   beatOrdinalInput: unknown
@@ -498,9 +498,13 @@ const resolveSongBeatGridV2SecAtBeatOrdinal = (
   if (!Number.isFinite(beatOrdinal)) return null
   const lines = runtime.lines
   if (!lines.length) return null
-  if (beatOrdinal <= lines[0].beatOrdinal) return 0
+  const firstLine = lines[0]
   const lastLine = lines[lines.length - 1]
-  if (beatOrdinal >= lastLine.beatOrdinal) return runtime.durationSec
+  if (beatOrdinal < firstLine.beatOrdinal || beatOrdinal > lastLine.beatOrdinal) {
+    const line = beatOrdinal < firstLine.beatOrdinal ? firstLine : lastLine
+    const sec = line.sec + (beatOrdinal - line.beatOrdinal) * (60 / line.bpm)
+    return roundSec(Math.max(0, Math.min(runtime.durationSec, sec)))
+  }
   const leftOrdinal = Math.floor(beatOrdinal)
   const rightOrdinal = Math.ceil(beatOrdinal)
   const leftLine = lines.find((line) => line.beatOrdinal === leftOrdinal) || null

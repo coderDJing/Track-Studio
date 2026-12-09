@@ -165,8 +165,10 @@ defineExpose<HorizontalBrowseModeShellWaveformStackExpose>({
 
 onMounted(() => {
   model.audioEdit.attachGridHost({
-    persistToFile: (filePath) =>
-      topDetailRef.value?.flushGridPersist?.(filePath) ?? Promise.resolve(),
+    persistToFile: async (filePath) => {
+      if (!topDetailRef.value?.flushGridPersist) throw new Error('Grid editor is unavailable')
+      await topDetailRef.value.flushGridPersist(filePath)
+    },
     restoreFromSong: () => {
       topDetailRef.value?.restoreGridFromSong?.()
     },
@@ -201,7 +203,6 @@ onUnmounted(() => {
       :memory-cues="topDisplayMemoryCues"
       :toolbar-state="model.resolveDeckToolbarState('top')"
       :loop-range="topDisplayLoopRange"
-      :playback-range="model.playbackRangeOverlay.value"
       :audio-edit-has-edits="model.audioEdit.session.hasEdits.value"
       :audio-edit-clips="model.audioEdit.session.clips.value"
       :audio-edit-selection="model.audioEdit.session.completeSelection.value"
@@ -280,6 +281,30 @@ onUnmounted(() => {
           :song="model.topDeckSong.value"
           :disabled="model.audioEdit.saving.value"
         />
+        <template
+          v-if="
+            model.gridEditMode.value &&
+            (model.audioEdit.writable.value || model.audioEdit.canSave.value)
+          "
+        >
+          <BubbleBoxTrigger wrapper-tag="span" :title="t('audioEdit.save')" shortcut="Ctrl / ⌘ + S">
+            <button
+              type="button"
+              class="grid-save-button"
+              :disabled="
+                model.audioEdit.saving.value ||
+                model.audioEdit.displayPlaying.value ||
+                !model.audioEdit.canSave.value
+              "
+              @click="model.audioEdit.requestSave()"
+            >
+              {{ t('audioEdit.save') }}
+            </button>
+          </BubbleBoxTrigger>
+          <span v-if="model.audioEdit.saveError.value" role="alert">{{
+            model.audioEdit.saveError.value
+          }}</span>
+        </template>
       </template>
       <template
         v-if="model.isEditMode.value && model.audioEdit.subMode.value === 'audio'"
@@ -360,6 +385,9 @@ onUnmounted(() => {
           model.isEditMode.value ? model.audioEdit.session.insertedRanges.value : null
         "
         :audio-edit-clips="model.isEditMode.value ? model.audioEdit.session.clips.value : null"
+        :audio-edit-grid="
+          model.audioEdit.enabled.value ? model.audioEdit.session.gridBinding : undefined
+        "
         :cue-seconds="topDisplayCueSeconds"
         :hot-cues="topDisplayHotCues"
         :memory-cues="topDisplayMemoryCues"
@@ -395,7 +423,6 @@ onUnmounted(() => {
         @drag-session-preview="model.handleDeckRawWaveformScrubPreview('top', $event)"
         @drag-session-end="model.handleDeckRawWaveformDragEnd('top', $event)"
         @edit-waveform-loading-change="model.handleEditWaveformLoadingChange"
-        @display-beat-grid-change="model.audioEdit.handleDisplayBeatGridChange"
         @grid-dirty-change="model.audioEdit.handleGridDirtyChange"
       />
       <CueShiftToolbar v-if="shift.active" :shift="shift" />

@@ -23,7 +23,7 @@
     "collapseDecks": "Collapse decks",
     "expandDecks": "Expand decks",
     "crossfaderKeyboardHint": "Move the crossfader up/down; hold Shift with the same keys to center it",
-    "playbackRangeKeyboardHint": "Toggle the playback range (shortcut works in the main browser player and edit mode)",
+    "playbackRangeKeyboardHint": "Toggle the playback range (shortcut works in the main browser player)",
     "elapsedTime": "Elapsed time",
     "remainingTime": "Time remaining",
     "trackKey": "Key",

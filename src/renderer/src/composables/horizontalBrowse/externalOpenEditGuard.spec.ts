@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { replaceExternalPlaylistFromPaths } from '@renderer/utils/externalPlaylist'
+import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
+import * as eligibility from './horizontalBrowseAudioEditEligibility'
 import { buildLiteSongInfo } from '../../../../main/services/songInfoLite'
 import { useHorizontalBrowseAudioEditController } from './useHorizontalBrowseAudioEditController'
 
@@ -15,11 +17,16 @@ vi.mock('./useHorizontalBrowseAudioEditPlayback', () => ({
   useHorizontalBrowseAudioEditPlayback: () => ({
     playing: ref(false),
     playheadSec: ref(0),
+    pause: vi.fn(),
+    preparing: ref(false),
     ready: ref(false)
   })
 }))
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 it.each(['cancel', 'discard', 'save', 'save-error'] as const)(
   'waits for the editor decision before switching on %s',
@@ -73,3 +80,75 @@ it.each(['cancel', 'discard', 'save', 'save-error'] as const)(
     }
   }
 )
+
+it('saves a grid alone and retries a failed grid write on the same exported version', async () => {
+  setActivePinia(createPinia())
+  vi.spyOn(eligibility, 'isWritableFrkbAudioEditContext').mockReturnValue(true)
+  const current = buildLiteSongInfo('editing.wav')
+  current.bpm = 100
+  const edited = createSongBeatGridMapV2FromFixedGrid({
+    bpm: 120,
+    firstBeatMs: 0,
+    downbeatBeatOffset: 0,
+    source: 'manual'
+  })!
+  const output = 'editing v2.wav'
+  let rejectGridWrite = false
+  const invoke = vi.fn(async (channel: string, payload?: { filePath: string }) => {
+    if (channel === 'song-edit:commit') return { outputFilePath: output }
+    if (
+      channel === 'mixtape:update-grid-definition' &&
+      payload?.filePath === output &&
+      rejectGridWrite
+    )
+      throw new Error('grid write failed')
+  })
+  vi.stubGlobal('window', {
+    electron: { ipcRenderer: { invoke, send: vi.fn() } },
+    removeEventListener: vi.fn()
+  })
+  const scope = effectScope()
+  try {
+    const editor = scope.run(() =>
+      useHorizontalBrowseAudioEditController({
+        isEditMode: computed(() => true),
+        song: ref(current),
+        sourceDurationSec: computed(() => 30),
+        nativePlaying: computed(() => false),
+        nativeSeconds: ref(0),
+        quantizeEnabled: ref(false),
+        nativeSeek: vi.fn(),
+        nativePause: vi.fn(),
+        nativeReleaseFile: vi.fn(),
+        nativePlayToggle: vi.fn(),
+        reloadCurrentSong: vi.fn()
+      })
+    )!
+    editor.session.gridBinding.write(edited)
+    expect(editor.canSave.value).toBe(true)
+    editor.requestSave()
+    await vi.waitFor(() => expect(editor.saving.value).toBe(false))
+    expect(invoke).toHaveBeenCalledWith(
+      'mixtape:update-grid-definition',
+      expect.objectContaining({ filePath: current.filePath, beatGridMap: edited })
+    )
+    expect(invoke.mock.calls.some(([channel]) => channel === 'song-edit:commit')).toBe(false)
+    expect(editor.isDirty.value).toBe(false)
+
+    editor.session.setPitchSemitones(1)
+    const save = () => editor.commitSave({ target: 'new-version', format: 'original' })
+    rejectGridWrite = true
+    expect(await save()).toBe(false)
+    expect(editor.isDirty.value).toBe(true)
+    rejectGridWrite = false
+    expect(await save()).toBe(true)
+    expect(editor.isDirty.value).toBe(false)
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'song-edit:commit')).toHaveLength(1)
+    expect(invoke).toHaveBeenCalledWith(
+      'mixtape:update-grid-definition',
+      expect.objectContaining({ filePath: output, beatGridMap: edited })
+    )
+  } finally {
+    scope.stop()
+  }
+})

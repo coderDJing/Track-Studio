@@ -1,14 +1,18 @@
 import { cueShiftBounds, offsetCues } from '@shared/cueShift'
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
-import { snapAudioEditSecToBeatGrid } from '@shared/audioEditBeatGrid'
+import {
+  projectAudioEditBeatGridMap,
+  sliceAudioEditGrid,
+  spliceAudioEditGrid,
+  snapAudioEditSecToBeatGrid
+} from '@shared/audioEditBeatGrid'
 import {
   cloneAudioEditHotCues,
   cloneAudioEditMemoryCues,
   cloneAudioEditSongStructure,
   shiftAudioEditCuePointSec,
   shiftAudioEditLoopRange,
-  shiftAudioEditPlaybackRange,
   shiftAudioEditSongStructure,
   shiftAudioEditTimedMarkers,
   type AudioEditLoopRange,
@@ -38,16 +42,20 @@ import {
   type AudioEditLoopGroup,
   type AudioEditRange
 } from '@shared/audioEditTimeline'
+import { resolveUnifiedSongBeatGridSecAtBeatOrdinal } from '@shared/songBeatGridRuntime'
 import {
-  resolveNearestUnifiedSongBeatGridLine,
-  resolveUnifiedSongBeatGridSecAtBeatOrdinal
-} from '@shared/songBeatGridRuntime'
-import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+  resolveSongBeatGridV2BeatOrdinalAtSec,
+  createSongBeatGridMapV2FromFixedGrid,
+  normalizeSongBeatGridMapV2,
+  type SongBeatGridMapV2
+} from '@shared/songBeatGridMapV2'
 import type { SongStructureAnalysis } from '@shared/songStructure'
 
 import { normalizePitchSemitones } from '@shared/keyDisplay'
 
 type AudioEditSnapshot = {
+  gridDraft: SongBeatGridMapV2 | null
+  repeatedGrid: SongBeatGridMapV2 | null
   pitchSemitones: number
   clips: AudioEditClip[]
   insertedRanges: AudioEditRange[]
@@ -59,7 +67,6 @@ type AudioEditSnapshot = {
   hotCues: ISongHotCue[]
   memoryCues: ISongMemoryCue[]
   songStructure: SongStructureAnalysis | null
-  playbackRange: AudioEditRange | null
   loopRange: AudioEditLoopRange | null
   cuePointSec: number | null
   startBeatOrdinal: number | null
@@ -72,15 +79,11 @@ type UseHorizontalBrowseAudioEditSessionParams = {
   playheadSec: Ref<number>
   isPlaying: Ref<boolean>
   quantizeEnabled?: { readonly value: boolean }
-  resolveDisplayBeatGridMap?: () => SongBeatGridMapV2 | null
-  displayBeatGridSignature?: Ref<string>
   resolveCuePointSec?: () => number | null
   resolveLoopRange?: () => AudioEditLoopRange | null
-  resolvePlaybackRangeSec?: () => AudioEditRange | null
   onTimelineStructureChanged?: () => void
 }
 
-const clonePlaybackRange = (range: AudioEditRange | null) => (range ? { ...range } : null)
 const cloneLoopRange = (range: AudioEditLoopRange | null) => (range ? { ...range } : null)
 
 export const useHorizontalBrowseAudioEditSession = (
@@ -110,7 +113,6 @@ export const useHorizontalBrowseAudioEditSession = (
   const hotCues = ref<ISongHotCue[]>([])
   const memoryCues = ref<ISongMemoryCue[]>([])
   const songStructure = ref<SongStructureAnalysis | null>(null)
-  const playbackRange = ref<AudioEditRange | null>(null)
   const loopRange = ref<AudioEditLoopRange | null>(null)
   const cuePointSec = ref<number | null>(null)
   const startBeatOrdinal = ref<number | null>(null)
@@ -118,7 +120,6 @@ export const useHorizontalBrowseAudioEditSession = (
   const checkpointHotCues = ref<ISongHotCue[]>([])
   const checkpointMemoryCues = ref<ISongMemoryCue[]>([])
   const checkpointSongStructure = ref<SongStructureAnalysis | null>(null)
-  const checkpointPlaybackRange = ref<AudioEditRange | null>(null)
   const checkpointLoopRange = ref<AudioEditLoopRange | null>(null)
   const checkpointCuePointSec = ref<number | null>(null)
   let applyingSnapshot = false
@@ -154,13 +155,63 @@ export const useHorizontalBrowseAudioEditSession = (
     const range = completeSelection.value
     if (!range) return ''
     const durationSec = range.endSec - range.startSec
-    const beats = estimateAudioEditBeats(durationSec, Number(params.song.value?.bpm) || 0)
+    const grid = resolveDisplayGrid()
+    const start = resolveSongBeatGridV2BeatOrdinalAtSec(grid, planDurationSec.value, range.startSec)
+    const end = resolveSongBeatGridV2BeatOrdinalAtSec(grid, planDurationSec.value, range.endSec)
+    const beats =
+      start !== null && end !== null
+        ? Math.round(end - start)
+        : estimateAudioEditBeats(durationSec, Number(params.song.value?.bpm) || 0)
     return `${beats} beats / ${formatAudioEditClock(durationSec)}`
   })
 
-  const resolveDisplayGrid = () => params.resolveDisplayBeatGridMap?.() ?? null
+  // Before a local edit the grid follows incoming analysis. Undo can explicitly restore an empty grid.
+  const gridDraft = ref<SongBeatGridMapV2 | null>()
+  const checkpointGrid = ref<SongBeatGridMapV2 | null>()
+  let clipboardGrid: SongBeatGridMapV2 | null = null
+  let repeatedGrid: SongBeatGridMapV2 | null = null
+  const sourceGrid = computed(() => {
+    const song = params.song.value
+    return (
+      normalizeSongBeatGridMapV2(song?.beatGridMap, { allowSingleClip: true }) ??
+      createSongBeatGridMapV2FromFixedGrid({
+        bpm: song?.bpm,
+        firstBeatMs: song?.firstBeatMs,
+        downbeatBeatOffset: song?.downbeatBeatOffset ?? 0
+      })
+    )
+  })
+  const displayGrid = computed(() =>
+    gridDraft.value !== undefined
+      ? gridDraft.value
+      : projectAudioEditBeatGridMap(sourceGrid.value, clips.value, sourceDurationSec.value)
+  )
+  const resolveDisplayGrid = () => displayGrid.value
+  const gridDirty = computed(() => {
+    if (gridDraft.value === undefined && checkpointGrid.value === undefined) return false
+    const baseline =
+      checkpointGrid.value !== undefined
+        ? checkpointGrid.value
+        : projectAudioEditBeatGridMap(
+            sourceGrid.value,
+            checkpointClips.value,
+            sourceDurationSec.value
+          )
+    return displayGrid.value?.signature !== baseline?.signature
+  })
+  const gridBinding = {
+    duration: () => planDurationSec.value,
+    read: resolveDisplayGrid,
+    write: (map: SongBeatGridMapV2 | null) => {
+      if (displayGrid.value?.signature === map?.signature) return
+      pushUndo()
+      gridDraft.value = map
+    }
+  }
 
   const captureSnapshot = (): AudioEditSnapshot => ({
+    gridDraft: displayGrid.value,
+    repeatedGrid,
     pitchSemitones: pitchSemitones.value,
     clips: cloneAudioEditClips(clips.value),
     insertedRanges: cloneAudioEditRanges(insertedRanges.value),
@@ -172,7 +223,6 @@ export const useHorizontalBrowseAudioEditSession = (
     hotCues: cloneAudioEditHotCues(hotCues.value),
     memoryCues: cloneAudioEditMemoryCues(memoryCues.value),
     songStructure: cloneAudioEditSongStructure(songStructure.value),
-    playbackRange: clonePlaybackRange(playbackRange.value),
     loopRange: cloneLoopRange(loopRange.value),
     cuePointSec: cuePointSec.value,
     startBeatOrdinal: startBeatOrdinal.value,
@@ -181,6 +231,8 @@ export const useHorizontalBrowseAudioEditSession = (
 
   const applySnapshot = (snapshot: AudioEditSnapshot) => {
     applyingSnapshot = true
+    gridDraft.value = snapshot.gridDraft
+    repeatedGrid = snapshot.repeatedGrid
     pitchSemitones.value = snapshot.pitchSemitones
     clips.value = cloneAudioEditClips(snapshot.clips)
     insertedRanges.value = cloneAudioEditRanges(snapshot.insertedRanges)
@@ -192,7 +244,6 @@ export const useHorizontalBrowseAudioEditSession = (
     hotCues.value = cloneAudioEditHotCues(snapshot.hotCues)
     memoryCues.value = cloneAudioEditMemoryCues(snapshot.memoryCues)
     songStructure.value = cloneAudioEditSongStructure(snapshot.songStructure)
-    playbackRange.value = clonePlaybackRange(snapshot.playbackRange)
     loopRange.value = cloneLoopRange(snapshot.loopRange)
     cuePointSec.value = snapshot.cuePointSec
     startBeatOrdinal.value = snapshot.startBeatOrdinal
@@ -216,8 +267,8 @@ export const useHorizontalBrowseAudioEditSession = (
     if (planSec === null) return null
     const durationSec = planDurationSec.value
     const grid = resolveDisplayGrid()
-    const line = resolveNearestUnifiedSongBeatGridLine(grid, durationSec, planSec)
-    if (line) return line.beatOrdinal
+    const ordinal = resolveSongBeatGridV2BeatOrdinalAtSec(grid, durationSec, planSec)
+    if (ordinal !== null) return ordinal
     const bpm = Number(params.song.value?.bpm) || 0
     if (!(bpm > 0)) return null
     const beatSec = 60 / bpm
@@ -241,7 +292,6 @@ export const useHorizontalBrowseAudioEditSession = (
     hotCues.value = cloneAudioEditHotCues(song?.hotCues)
     memoryCues.value = cloneAudioEditMemoryCues(song?.memoryCues)
     songStructure.value = cloneAudioEditSongStructure(song?.songStructure)
-    playbackRange.value = clonePlaybackRange(params.resolvePlaybackRangeSec?.() ?? null)
     loopRange.value = cloneLoopRange(params.resolveLoopRange?.() ?? null)
     const cueSec = params.resolveCuePointSec?.()
     cuePointSec.value =
@@ -252,7 +302,6 @@ export const useHorizontalBrowseAudioEditSession = (
     checkpointHotCues.value = cloneAudioEditHotCues(hotCues.value)
     checkpointMemoryCues.value = cloneAudioEditMemoryCues(memoryCues.value)
     checkpointSongStructure.value = cloneAudioEditSongStructure(songStructure.value)
-    checkpointPlaybackRange.value = clonePlaybackRange(playbackRange.value)
     checkpointLoopRange.value = cloneLoopRange(loopRange.value)
     checkpointCuePointSec.value = cuePointSec.value
   }
@@ -261,12 +310,15 @@ export const useHorizontalBrowseAudioEditSession = (
     hotCues.value = cloneAudioEditHotCues(checkpointHotCues.value)
     memoryCues.value = cloneAudioEditMemoryCues(checkpointMemoryCues.value)
     songStructure.value = cloneAudioEditSongStructure(checkpointSongStructure.value)
-    playbackRange.value = clonePlaybackRange(checkpointPlaybackRange.value)
     loopRange.value = cloneLoopRange(checkpointLoopRange.value)
     cuePointSec.value = checkpointCuePointSec.value
   }
 
   const resetForSong = () => {
+    gridDraft.value = undefined
+    checkpointGrid.value = undefined
+    clipboardGrid = null
+    repeatedGrid = null
     pitchSemitones.value = 0
     checkpointPitch.value = 0
     lockedSourceDurationSec.value = params.song.value?.filePath
@@ -291,7 +343,13 @@ export const useHorizontalBrowseAudioEditSession = (
     storeCheckpointFollowers()
   }
 
-  const markCheckpoint = () => {
+  const markGridCheckpoint = (savedGrid = displayGrid.value) => {
+    checkpointGrid.value = savedGrid
+  }
+
+  const markCheckpoint = (savedGrid = displayGrid.value) => {
+    gridDraft.value = savedGrid
+    markGridCheckpoint(savedGrid)
     checkpointPitch.value = pitchSemitones.value
     checkpointClips.value = cloneAudioEditClips(clips.value)
     checkpointInsertedRanges.value = cloneAudioEditRanges(insertedRanges.value)
@@ -299,6 +357,7 @@ export const useHorizontalBrowseAudioEditSession = (
   }
 
   const discardToCheckpoint = () => {
+    gridDraft.value = checkpointGrid.value
     pitchSemitones.value = checkpointPitch.value
     clips.value = cloneAudioEditClips(checkpointClips.value)
     insertedRanges.value = cloneAudioEditRanges(checkpointInsertedRanges.value)
@@ -321,8 +380,8 @@ export const useHorizontalBrowseAudioEditSession = (
     return snapAudioEditSecToBeatGrid({
       planSec: clamped,
       durationSec,
-      beatGridMap: resolveDisplayGrid() ?? song?.beatGridMap,
-      bpm: song?.bpm,
+      beatGridMap: resolveDisplayGrid(),
+      bpm: gridDraft.value === null ? undefined : song?.bpm,
       firstBeatMs: song?.firstBeatMs
     })
   }
@@ -465,7 +524,6 @@ export const useHorizontalBrowseAudioEditSession = (
       mutation,
       nextDurationSec
     )
-    playbackRange.value = shiftAudioEditPlaybackRange(playbackRange.value, mutation)
     loopRange.value = shiftAudioEditLoopRange(loopRange.value, mutation)
     cuePointSec.value = shiftAudioEditCuePointSec(cuePointSec.value, mutation)
   }
@@ -474,16 +532,19 @@ export const useHorizontalBrowseAudioEditSession = (
     nextClips: AudioEditClip[],
     playheadSec: number,
     nextSelection: AudioEditRange | null,
-    mutation?: AudioEditTimelineMutation
+    mutation: AudioEditTimelineMutation,
+    insertedGrid: SongBeatGridMapV2 | null = null
   ) => {
     if (!nextClips.length) return fail('empty')
     const nextDurationSec = resolveAudioEditPlanDuration(nextClips)
     if (nextDurationSec > AUDIO_EDIT_MAX_DURATION_SEC) return fail('duration')
-    clips.value = nextClips
-    if (mutation) {
-      applyTimelineFollowers(mutation, nextDurationSec)
-      insertedRanges.value = applyAudioEditInsertedRangesMutation(insertedRanges.value, mutation)
+    const grid = resolveDisplayGrid()
+    if (grid && (gridDraft.value || insertedGrid)) {
+      gridDraft.value = spliceAudioEditGrid(grid, planDurationSec.value, mutation, insertedGrid)
     }
+    clips.value = nextClips
+    applyTimelineFollowers(mutation, nextDurationSec)
+    insertedRanges.value = applyAudioEditInsertedRangesMutation(insertedRanges.value, mutation)
     if (isIdentityAudioEditClips(nextClips, sourceDurationSec.value)) {
       insertedRanges.value = []
     }
@@ -500,6 +561,7 @@ export const useHorizontalBrowseAudioEditSession = (
     if (!range) return false
     const extracted = extractAudioEditRange(clips.value, range, createId).extracted
     if (!extracted.length) return false
+    clipboardGrid = sliceAudioEditGrid(resolveDisplayGrid(), planDurationSec.value, range)
     clipboard.value = extracted
     errorMessage.value = ''
     return true
@@ -514,7 +576,10 @@ export const useHorizontalBrowseAudioEditSession = (
     if (!extracted.extracted.length) return false
     if (!extracted.remaining.length) return fail('empty')
     pushUndo()
-    if (updateClipboard) clipboard.value = extracted.extracted
+    if (updateClipboard) {
+      clipboardGrid = sliceAudioEditGrid(resolveDisplayGrid(), planDurationSec.value, range)
+      clipboard.value = extracted.extracted
+    }
     loopGroup.value = null
     return mutateTimeline(extracted.remaining, playheadSec, null, {
       kind: 'remove',
@@ -536,11 +601,17 @@ export const useHorizontalBrowseAudioEditSession = (
       extra
     )
     loopGroup.value = null
-    return mutateTimeline(next, insertSec, nextSelection, {
-      kind: 'insert',
+    return mutateTimeline(
+      next,
       insertSec,
-      durationSec: extra
-    })
+      nextSelection,
+      {
+        kind: 'insert',
+        insertSec,
+        durationSec: extra
+      },
+      clipboardGrid
+    )
   }
 
   const applyLoop = () => {
@@ -555,16 +626,23 @@ export const useHorizontalBrowseAudioEditSession = (
     const insertSec = snapPlanSec(range.endSec)
     const next = insertAudioEditClipsAt(clips.value, insertSec, extracted, createId)
     const nextSelection = shiftAudioEditRangeAfterInsertion(range, insertSec, extra)
+    repeatedGrid = sliceAudioEditGrid(resolveDisplayGrid(), planDurationSec.value, range)
     loopGroup.value = {
       clips: cloneAudioEditClips(extracted),
       count: 1,
       insertPlanSec: insertSec
     }
-    return mutateTimeline(next, insertSec, nextSelection, {
-      kind: 'insert',
+    return mutateTimeline(
+      next,
       insertSec,
-      durationSec: extra
-    })
+      nextSelection,
+      {
+        kind: 'insert',
+        insertSec,
+        durationSec: extra
+      },
+      repeatedGrid
+    )
   }
 
   const adjustLoopCount = (delta: -1 | 1) => {
@@ -586,11 +664,17 @@ export const useHorizontalBrowseAudioEditSession = (
         extra
       )
       loopGroup.value = { ...group, count: nextCount }
-      return mutateTimeline(next, insertSec, nextSelection, {
-        kind: 'insert',
+      return mutateTimeline(
+        next,
         insertSec,
-        durationSec: extra
-      })
+        nextSelection,
+        {
+          kind: 'insert',
+          insertSec,
+          durationSec: extra
+        },
+        repeatedGrid
+      )
     }
     const removeStart = resolveLoopGroupEndPlanSec({
       ...group,
@@ -648,10 +732,6 @@ export const useHorizontalBrowseAudioEditSession = (
     return true
   }
 
-  const setPlaybackRange = (range: AudioEditRange | null) => {
-    playbackRange.value = clonePlaybackRange(range)
-  }
-
   watch(
     () => String(params.song.value?.filePath || ''),
     () => {
@@ -676,7 +756,7 @@ export const useHorizontalBrowseAudioEditSession = (
   watch(
     () =>
       [
-        params.displayBeatGridSignature?.value || '',
+        displayGrid.value?.signature || '',
         clips.value.map((clip) => `${clip.sourceStartSec}:${clip.sourceEndSec}`).join('|')
       ] as const,
     ([gridSignature, clipsSignature], previous) => {
@@ -697,6 +777,9 @@ export const useHorizontalBrowseAudioEditSession = (
   )
 
   return {
+    gridBinding,
+    gridDirty,
+    markGridCheckpoint,
     clips,
     insertedRanges,
     selection,
@@ -719,7 +802,6 @@ export const useHorizontalBrowseAudioEditSession = (
     hotCues,
     memoryCues,
     songStructure,
-    playbackRange,
     loopRange,
     cuePointSec,
     canUndo: computed(() => undoStack.value.length > 0),
@@ -742,7 +824,6 @@ export const useHorizontalBrowseAudioEditSession = (
     redo,
     markCheckpoint,
     discardToCheckpoint,
-    resetForSong,
-    setPlaybackRange
+    resetForSong
   }
 }

@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { computed, ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import { useHorizontalBrowseAudioEditSession } from './useHorizontalBrowseAudioEditSession'
+
+import { createSongBeatGridMapV2FromClips } from '@shared/songBeatGridMapV2'
+import { useHorizontalBrowseDynamicBeatGridEdit } from './useHorizontalBrowseDynamicBeatGridEdit'
 
 const createSession = (overrides?: Partial<ISongInfo>) => {
   const song = ref({
@@ -17,6 +20,7 @@ const createSession = (overrides?: Partial<ISongInfo>) => {
   const isPlaying = ref(false)
   const quantizeEnabled = ref(true)
   return {
+    song,
     playheadSec,
     isPlaying,
     quantizeEnabled,
@@ -298,35 +302,123 @@ describe('useHorizontalBrowseAudioEditSession', () => {
     session.setPendingBound('start')
     expect(session.pendingStartSec.value).toBe(beatSec)
   })
+})
 
-  it('follows playback range through a cut and closes it when fully removed', () => {
-    const sourceDurationSec = ref(10)
-    const playheadSec = ref(0)
-    const isPlaying = ref(false)
-    const song = ref({
-      filePath: 'D:\\music\\track.wav',
-      bpm: 60,
-      firstBeatMs: 0
-    } as unknown as ISongInfo)
-    const session = useHorizontalBrowseAudioEditSession({
-      song,
-      sourceDurationSec,
-      playheadSec,
-      isPlaying,
-      resolvePlaybackRangeSec: () => ({ startSec: 2, endSec: 8 })
-    })
-    playheadSec.value = 1
+it('edits, copies and restores individual grid segments in the audible timeline', () => {
+  const first = { startSec: 0, anchorSec: 0, bpm: 60, downbeatBeatOffset: 0 }
+  const source = createSongBeatGridMapV2FromClips(
+    [first, { ...first, startSec: 6, anchorSec: 6, bpm: 120 }],
+    'analysis'
+  )!
+  const { session, song, playheadSec } = createSession({ beatGridMap: source })
+  const setRange = (start: number, end: number) => {
+    session.clearSelection()
+    playheadSec.value = start
     session.setPendingBound('start')
-    playheadSec.value = 3
+    playheadSec.value = end
     session.setPendingBound('end')
-    expect(session.cutSelection(false)).toBe(true)
-    expect(session.playbackRange.value).toEqual({ startSec: 1, endSec: 6 })
-
-    playheadSec.value = 1
-    session.setPendingBound('start')
-    playheadSec.value = 7
-    session.setPendingBound('end')
-    expect(session.cutSelection(false)).toBe(true)
-    expect(session.playbackRange.value).toBeNull()
+  }
+  const previewBpm = ref(0)
+  const edit = useHorizontalBrowseDynamicBeatGridEdit({
+    enabled: () => true,
+    usesTimelineGrid: () => true,
+    song: () => song.value,
+    previewBeatGridMap: computed({ get: session.gridBinding.read, set: session.gridBinding.write }),
+    previewBpm,
+    previewBpmInput: ref(''),
+    previewFirstBeatMs: ref(0),
+    previewDownbeatBeatOffset: ref(0),
+    previewStartSec: ref(0),
+    previewWrapRef: ref(null),
+    resolveCurrentSec: () => playheadSec.value,
+    resolvePreviewAnchorSec: () => playheadSec.value,
+    resolvePreviewDurationSec: session.gridBinding.duration,
+    resolveVisibleDurationSec: () => 10,
+    clampPreviewStart: (sec) => sec,
+    schedulePreviewDraw: vi.fn(),
+    schedulePersistGridDefinition: vi.fn()
   })
+  const segments = () =>
+    session.gridBinding.read()?.clips.map(({ startSec, bpm }) => [startSec, bpm])
+  setRange(0, 2)
+  expect(session.cutSelection(false)).toBe(true)
+  expect(segments()).toEqual([
+    [0, 60],
+    [4, 120]
+  ])
+  playheadSec.value = 4
+  expect(edit.createBoundaryAfterPlayhead()).toBe(true)
+  expect(previewBpm.value).toBe(120)
+  expect(edit.setActiveGridBpm(90)).toBe(true)
+  setRange(4, 8)
+  expect(session.selectionSummary.value).toContain('6 beats')
+  expect(session.copySelection()).toBe(true)
+  expect(session.pasteClipboard()).toBe(true)
+  expect(segments()).toEqual([
+    [0, 60],
+    [4, 90],
+    [8, 90]
+  ])
+  playheadSec.value = 8
+  expect(edit.createBoundaryAfterPlayhead()).toBe(true)
+  expect(edit.setActiveGridBpm(150)).toBe(true)
+  expect(segments()).toEqual([
+    [0, 60],
+    [4, 90],
+    [8, 150]
+  ])
+  expect(session.undo()).toBe(true)
+  expect(segments()).toEqual([
+    [0, 60],
+    [4, 90],
+    [8, 90]
+  ])
+  expect(session.redo()).toBe(true)
+  expect(segments()).toEqual([
+    [0, 60],
+    [4, 90],
+    [8, 150]
+  ])
+  expect(song.value.beatGridMap).toEqual(source)
+  session.discardToCheckpoint()
+  expect(segments()).toEqual([
+    [0, 60],
+    [6, 120]
+  ])
+})
+
+it('restores the previous grid on undo even after the saved grid comes back from the library', () => {
+  const { session, song } = createSession()
+  const oldGrid = session.gridBinding.read()!
+  const savedGrid = createSongBeatGridMapV2FromClips([{ ...oldGrid.clips[0], bpm: 80 }], 'manual', {
+    allowSingleClip: true
+  })!
+  session.gridBinding.write(savedGrid)
+  session.markGridCheckpoint()
+  song.value.beatGridMap = savedGrid
+  expect(session.gridDirty.value).toBe(false)
+  expect(session.undo()).toBe(true)
+  expect(session.gridBinding.read()).toEqual(oldGrid)
+  expect(session.gridDirty.value).toBe(true)
+  session.discardToCheckpoint()
+  expect(session.gridBinding.read()).toEqual(savedGrid)
+  expect(session.gridDirty.value).toBe(false)
+})
+
+it('can undo creation of the first grid after saving it', () => {
+  const { session, song } = createSession({ bpm: undefined })
+  expect(session.gridBinding.read()).toBeNull()
+  const saved = createSongBeatGridMapV2FromClips(
+    [{ startSec: 0, anchorSec: 0, bpm: 120, downbeatBeatOffset: 0 }],
+    'manual',
+    { allowSingleClip: true }
+  )!
+  session.gridBinding.write(saved)
+  session.markGridCheckpoint()
+  song.value.beatGridMap = saved
+  expect(session.undo()).toBe(true)
+  expect(session.gridBinding.read()).toBeNull()
+  expect(session.gridDirty.value).toBe(true)
+  session.markGridCheckpoint()
+  expect(session.gridDirty.value).toBe(false)
 })

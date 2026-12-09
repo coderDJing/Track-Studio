@@ -13,7 +13,6 @@ import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBr
 import type { HorizontalBrowseTempoNudgeDirection } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckTempoNudge'
 import type { HorizontalBrowseDeckMoveTargetLibrary } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckMove'
 import type { LibraryTransferActionMode } from '@renderer/utils/libraryTransfer'
-import type { HorizontalBrowsePlaybackRangeOverlay } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseEditPlaybackRange'
 import type { AudioEditClip, AudioEditRange } from '@shared/audioEditTimeline'
 
 type DeckToolbarState = {
@@ -77,7 +76,6 @@ const props = defineProps<{
   hideTransportActions?: boolean
   showQuantizeAction?: boolean
   sectionSeekMode?: 'seek' | 'seek-play'
-  playbackRange?: HorizontalBrowsePlaybackRangeOverlay | null
   audioEditHasEdits?: boolean
   audioEditClips?: AudioEditClip[] | null
   audioEditSelection?: AudioEditRange | null
@@ -232,7 +230,6 @@ const compact = computed(() => layout.value !== 'expanded')
         marker-anchor="top"
         :loop-range="props.loopRange"
         :section-seek-mode="props.sectionSeekMode || 'seek-play'"
-        :playback-range="props.playbackRange"
         :audio-edit-has-edits="props.audioEditHasEdits"
         :audio-edit-clips="props.audioEditClips"
         :audio-edit-selection="props.audioEditSelection"

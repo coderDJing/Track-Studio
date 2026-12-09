@@ -91,10 +91,6 @@ export const useHorizontalBrowseModeShellHotkeys = (
     onDelete: deleteSong,
     onNudgeCrossfader: (direction) => params.faderPanel.value?.nudgeCrossfaderByKeyboard(direction),
     onResetCrossfader: () => params.faderPanel.value?.resetCrossfaderByKeyboard(),
-    onNavigateEditSong: params.onNavigateEditSong,
-    onTogglePlaybackRange: () => {
-      params.runtime.setting.enablePlaybackRange =
-        params.runtime.setting.enablePlaybackRange !== true
-    }
+    onNavigateEditSong: params.onNavigateEditSong
   })
 }
