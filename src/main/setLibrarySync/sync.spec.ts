@@ -72,6 +72,7 @@ import type { ISongInfo } from '../../types/globals'
 import { createPackageWaveformFixture } from '../services/setPackage/waveformTestFixtures'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
 import { getSetCustodyDirAbs } from '../services/setCustody'
+import { changeAnalysisLocks, listAnalysisLocks } from '../services/analysisLocks'
 import {
   upsertUnifiedDisplayWaveformCacheEntry,
   loadUnifiedDisplayWaveformCacheData
@@ -425,6 +426,42 @@ it('does not apply prepared data after the sync context changes', async () => {
   ).rejects.toThrow('SET_SYNC_CONTEXT_CHANGED')
   expect(listSetItemsByPlaylist(a.playlist)).toEqual([])
   expect(readSetSyncBase(userKey).revision).toBe(0)
+})
+
+it('round-trips analysis locks between independent libraries, including duplicate rows and unlocking', async () => {
+  const a = await buildSource()
+  await changeAnalysisLocks([a.audio], true, async () => {})
+  const locked = await scan()
+  expect(locked.guard).not.toBe(a.scan.guard)
+  expect(locked.snapshot.items.map((row) => row.analysisLocked)).toEqual([true, true])
+  expect(locked.snapshot.items[0].analysis).toEqual(a.scan.snapshot.items[0].analysis)
+
+  await open(path.join(temporary, 'B'))
+  const b = await scan()
+  shareAssets(locked, b)
+  await applySetSnapshot(b, locked.snapshot, userKey, signal(), () => {})
+  const files = listAnalysisLocks()
+  expect(files).toHaveLength(1)
+  expect(files[0]).toContain(getSetCustodyDirAbs())
+  await changeAnalysisLocks(files, false, async () => {})
+  const unlocked = await scan()
+  await open(a.root)
+  const current = await scan()
+  const merged = mergeSetSnapshots(locked.snapshot, current.snapshot, unlocked.snapshot)
+  expect(merged.conflicts).toEqual([])
+  await applySetSnapshot(current, merged.snapshot, userKey, signal(), () => {})
+  expect(listAnalysisLocks()).toEqual([])
+})
+
+it('keeps different locks for identically named and byte-identical files on the receiving machine', async () => {
+  const a = await buildSource()
+  const target = structuredClone(a.scan.snapshot)
+  target.items[0].analysisLocked = true
+  await open(path.join(temporary, 'B'))
+  const b = await scan()
+  shareAssets(a.scan, b)
+  await applySetSnapshot(b, target, userKey, signal(), () => {})
+  expect((await scan()).snapshot.items).toEqual(target.items)
 })
 
 it('syncs order blocks across libraries without polluting analysis blobs or song_cache', async () => {

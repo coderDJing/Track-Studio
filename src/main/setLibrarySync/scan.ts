@@ -23,6 +23,8 @@ import {
 } from '../../shared/setLibrarySync'
 import { parseSetSnapshot } from './validation'
 import { readSetContentGeneration } from './generation'
+import { listAnalysisLocks } from '../services/analysisLocks'
+import { mainFilePathKey } from '../filePathComparison'
 import { runWithConcurrency } from '../utils'
 import { resolveSetItemAbsPath } from '../services/setCustody'
 
@@ -126,6 +128,7 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
     const tree = readSetTree()
     assertSetTreeOnDisk(tree)
     const guardBefore = setLocalGuard()
+    const locks = new Set(listAnalysisLocks().map((file) => mainFilePathKey(file)))
     const snapshot = emptySetSnapshot()
     const files = new Map<string, string>()
     const records = new Map<string, SetLocalItem>()
@@ -243,6 +246,7 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
           audio,
           analysis,
           waveform: waveformByPath.get(source) || null,
+          analysisLocked: locks.has(mainFilePathKey(source)),
           blockId
         })
       }

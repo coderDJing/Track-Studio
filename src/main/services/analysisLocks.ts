@@ -42,6 +42,30 @@ export function listAnalysisLocks(): string[] {
   return rows.map((row) => path.resolve(getDatabaseRootAbs(), row.file_path))
 }
 
+const writers = new WeakMap<
+  SqliteDatabase,
+  { lock: ReturnType<SqliteDatabase['prepare']>; unlock: ReturnType<SqliteDatabase['prepare']> }
+>()
+
+export function setStoredAnalysisLock(db: SqliteDatabase, filePath: string, locked: boolean) {
+  let statements = writers.get(db)
+  if (!statements) {
+    statements = {
+      lock: db.prepare('INSERT OR IGNORE INTO track_analysis_locks(file_path) VALUES (?)'),
+      unlock: db.prepare(`DELETE FROM track_analysis_locks WHERE ${lookupCondition}`)
+    }
+    writers.set(db, statements)
+  }
+  const stored = storagePath(filePath)
+  if (locked) statements.lock.run(stored)
+  else statements.unlock.run(mainFilePathKey(stored))
+}
+
+export function hasPendingAnalysisWrite(filePath: string) {
+  const key = mainFilePathKey(filePath)
+  return locking.has(key) || activeWrites.has(key)
+}
+
 // A lock request drains already admitted clears and worker writes before acknowledging the lock.
 export async function trackAnalysisWrite<T>(filePath: string, operation: Promise<T>): Promise<T> {
   const key = mainFilePathKey(filePath)
@@ -74,15 +98,8 @@ export async function changeAnalysisLocks(
       await Promise.allSettled(keys.flatMap((key) => [...(activeWrites.get(key) ?? [])]))
     }
     if (getLibraryDb() !== db) throw new Error('Library changed')
-    const write = db.prepare(
-      locked
-        ? 'INSERT OR IGNORE INTO track_analysis_locks(file_path) VALUES (?)'
-        : `DELETE FROM track_analysis_locks WHERE ${lookupCondition}`
-    )
     db.transaction(() => {
-      for (const { filePath } of targets)
-        if (filePath)
-          write.run(locked ? storagePath(filePath) : mainFilePathKey(storagePath(filePath)))
+      for (const { filePath } of targets) if (filePath) setStoredAnalysisLock(db, filePath, locked)
     })()
     analysisLockEvents.emit('changed')
   } finally {

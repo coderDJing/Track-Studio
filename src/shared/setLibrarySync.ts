@@ -21,6 +21,7 @@ export type SetSyncItem = {
   analysis: SetSyncAsset
   waveform: SetSyncAsset | null
   blockId: string | null
+  analysisLocked?: boolean
 }
 export type SetSyncSnapshot = {
   protocolVersion: number
@@ -154,18 +155,24 @@ export function mergeSetSnapshots(
     }
     return merged.sort((a, b) => a.id.localeCompare(b.id))
   }
-  const withBlockId = (items: SetSyncItem[]): SetSyncItem[] =>
-    items.map((item) => ({ ...item, blockId: item.blockId ?? null }))
+  const normalizeItems = (items: SetSyncItem[]): SetSyncItem[] =>
+    items.map((item) => ({
+      ...item,
+      blockId: item.blockId ?? null,
+      analysisLocked: item.analysisLocked ?? false
+    }))
   const snapshot: SetSyncSnapshot = {
     protocolVersion: SET_SYNC_VERSION,
     revision: cloud.revision,
     nodes: mergeEntities(base.nodes, local.nodes, cloud.nodes),
     items: mergeEntities(
-      withBlockId(base.items),
-      withBlockId(local.items),
-      withBlockId(cloud.items),
+      normalizeItems(base.items),
+      normalizeItems(local.items),
+      normalizeItems(cloud.items),
       (left, right) =>
-        sameSetValue(left.audio, right.audio) ? [] : ['audio', 'fileName', 'analysis', 'waveform']
+        sameSetValue(left.audio, right.audio)
+          ? []
+          : ['audio', 'fileName', 'analysis', 'waveform', 'analysisLocked']
     )
   }
   reconcileSetTopology(snapshot, local, cloud, conflicts, resolution)

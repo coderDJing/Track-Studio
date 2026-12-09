@@ -90,7 +90,8 @@ export function parseSetSnapshot(raw: unknown): SetSyncSnapshot {
       (i.waveform !== null &&
         (!asset(i.waveform) ||
           Number((i.waveform as Record<string, unknown>).size) > 256 * 1024 * 1024)) ||
-      (i.blockId !== undefined && i.blockId !== null && !validBlockId(i.blockId))
+      (i.blockId !== undefined && i.blockId !== null && !validBlockId(i.blockId)) ||
+      (i.analysisLocked !== undefined && typeof i.analysisLocked !== 'boolean')
     )
       return fail()
     ids.add(i.id)
@@ -103,6 +104,7 @@ export function parseSetSnapshot(raw: unknown): SetSyncSnapshot {
     nodes: raw.nodes as SetSyncSnapshot['nodes'],
     items: raw.items.map((i) => ({
       ...(i as SetSyncSnapshot['items'][number]),
+      analysisLocked: i.analysisLocked === true,
       blockId: ((i as Record<string, unknown>).blockId as string | null | undefined) ?? null
     }))
   }

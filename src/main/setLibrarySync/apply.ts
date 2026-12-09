@@ -7,6 +7,14 @@ import mainWindow from '../window/mainWindow'
 import { log } from '../log'
 import { getLibraryDb } from '../libraryDb'
 import { getSetCustodyDirAbs } from '../services/setCustody'
+import { mainFilePathKey } from '../filePathComparison'
+import {
+  analysisLockEvents,
+  hasPendingAnalysisWrite,
+  isAnalysisLocked,
+  setStoredAnalysisLock
+} from '../services/analysisLocks'
+import { planSetItemPaths } from './itemPaths'
 import { findSongListRoot } from '../services/cacheMaintenance'
 import {
   loadSetSongCacheCandidates,
@@ -148,18 +156,26 @@ async function applyPreparedSnapshot(
   assertContext()
   const db = getLibraryDb()
   if (!db) throw new Error('SET_SYNC_LIBRARY_NOT_READY')
-  const withoutBlock = (item: SetSyncItem | undefined) =>
-    item ? { ...item, blockId: null } : undefined
+  const content = (item: SetSyncItem | undefined) =>
+    item ? { ...item, blockId: null, analysisLocked: false } : undefined
   const before = new Map(local.snapshot.items.map((i) => [i.id, i]))
+  const custody = getSetCustodyDirAbs()
+  const paths = planSetItemPaths(local, target.items, custody)
   const changed = target.items.filter(
-    (i) => !sameSetValue(withoutBlock(before.get(i.id)), withoutBlock(i))
+    (i) => !paths.get(i.id)!.keepLocal || !sameSetValue(content(before.get(i.id)), content(i))
   )
+  const lockTargets = new Map<string, { filePath: string; locked: boolean }>()
+  for (const item of target.items) {
+    const { filePath, keepLocal } = paths.get(item.id)!
+    const locked = item.analysisLocked === true
+    if (!keepLocal || locked !== (before.get(item.id)?.analysisLocked === true))
+      lockTargets.set(mainFilePathKey(filePath), { filePath, locked })
+  }
   const blockChanged = target.items.filter(
     (i) => (before.get(i.id)?.blockId ?? null) !== (i.blockId ?? null)
   )
   const targetIds = new Set(target.items.map((i) => i.id))
   const removed = local.snapshot.items.filter((i) => !targetIds.has(i.id))
-  const custody = getSetCustodyDirAbs()
   const cleanupItems = listSetItemsByIds([...removed, ...changed].map((i) => i.id))
   const prepared: Array<{
     item: SetSyncItem
@@ -187,17 +203,9 @@ async function applyPreparedSnapshot(
   assertSetDiskUnchanged(local)
   for (const [index, item] of changed.entries()) {
     const audio = await getAsset(item.audio)
-    const record = local.records.get(item.id)
-    const old = before.get(item.id)
-    let filePath =
-      record && old?.audio.sha256 === item.audio.sha256
-        ? path.isAbsolute(record.filePath)
-          ? record.filePath
-          : path.join(store.databaseDir, 'library', record.filePath)
-        : ''
-    const needsVerification = !filePath
-    if (!filePath) {
-      filePath = path.join(custody, 'cloud', item.audio.sha256, item.fileName)
+    const { filePath, keepLocal } = paths.get(item.id)!
+    const needsVerification = !keepLocal
+    if (!keepLocal) {
       if (!(await fs.pathExists(filePath))) {
         await fs.ensureDir(path.dirname(filePath))
         // Publish a complete verified file; partial downloads never become playable SET entries.
@@ -332,7 +340,12 @@ async function applyPreparedSnapshot(
       db.prepare(`INSERT INTO song_cache (list_root, file_path, size, mtime_ms, info_json)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(list_root, file_path) DO UPDATE SET
       size=excluded.size, mtime_ms=excluded.mtime_ms, info_json=excluded.info_json`)
+    const lockChanges = [...lockTargets.values()].filter(({ filePath, locked }) => {
+      if (hasPendingAnalysisWrite(filePath)) throw new Error('SET_SYNC_BUSY_TRACK')
+      return isAnalysisLocked(filePath) !== locked
+    })
     commitSetTree(local, target, () => {
+      for (const { filePath, locked } of lockChanges) setStoredAnalysisLock(db, filePath, locked)
       for (const n of target.nodes) {
         if (!sameSetValue(oldNodes.get(n.id), n))
           upsertNode.run(
@@ -346,7 +359,7 @@ async function applyPreparedSnapshot(
       for (const old of removed) db.prepare('DELETE FROM set_items WHERE id = ?').run(old.id)
       for (const p of prepared) {
         const previous = local.records.get(p.item.id)
-        const keepOrigin = before.get(p.item.id)?.audio.sha256 === p.item.audio.sha256
+        const keepOrigin = paths.get(p.item.id)!.keepLocal
         upsertItem.run(
           p.item.id,
           p.item.playlistId,
@@ -446,6 +459,7 @@ async function applyPreparedSnapshot(
       writeSetSyncBase(userKey, target)
       queueSetSyncCleanup(cleanupItems)
     })
+    if (lockChanges.length) analysisLockEvents.emit('changed')
   } finally {
     releaseWatcher()
     release()

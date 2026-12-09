@@ -28,7 +28,7 @@ export async function setSyncRequest(
         Authorization: `Bearer ${process.env.CLOUD_SYNC_API_SECRET_KEY || ''}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ ...body, userKey }),
+      body: JSON.stringify({ ...body, userKey, supportsAnalysisLocks: true }),
       signal: requestSignal
     }
   )
@@ -62,5 +62,8 @@ export async function setSyncRequest(
     data.protocolVersion !== SET_SYNC_VERSION
   )
     throw new Error('SET_SYNC_PROTOCOL_UNSUPPORTED')
-  return parseSetSnapshot(data)
+  const snapshot = parseSetSnapshot(data)
+  if (!('supportsAnalysisLocks' in raw) || raw.supportsAnalysisLocks !== true)
+    throw new Error('SET_SYNC_PROTOCOL_UNSUPPORTED')
+  return snapshot
 }

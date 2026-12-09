@@ -78,6 +78,7 @@ import { cancelSetLibrarySync, enqueueSetLibrarySync } from './engine'
 import { beginBlobUpload, downloadBlobFile, uploadBlobChunk } from '../curatedLibrarySync/apiClient'
 import { uploadBlobWithResume } from '../curatedLibrarySync/blobTransfer'
 import { setSyncRequest } from './api'
+import { changeAnalysisLocks, listAnalysisLocks } from '../services/analysisLocks'
 import type { ISongInfo } from '../../types/globals'
 import { SET_SYNC_ROOT, type SetSyncDecision } from '../../shared/setLibrarySync'
 
@@ -278,9 +279,11 @@ it.skipIf(!enabled)(
     const lockedBlocks = editSetOrderBlocks(playlist, 'lock', [rows[0].id, rows[1].id])
     expect(lockedBlocks).toHaveLength(1)
     const originalSha = sha(await fs.readFile(audio))
+    await changeAnalysisLocks([audio], true, async () => {})
     await sync()
     let cloud = await setSyncRequest('pull', {}, signal())
     expect(cloud.items).toHaveLength(2)
+    expect(cloud.items.map((i) => i.analysisLocked)).toEqual([true, true])
     expect(cloud.items.map((i) => i.blockId)).toEqual([lockedBlocks![0].id, lockedBlocks![0].id])
     expect(cloud.items[0].audio.sha256).toBe(originalSha)
     expect(cloud.items[0].waveform).not.toBeNull()
@@ -330,6 +333,8 @@ it.skipIf(!enabled)(
       )
     ).not.toBeNull()
     expect((await sync()).result).toBe('unchanged')
+    expect(listAnalysisLocks()).toEqual([custodyRows[0].filePath])
+    await changeAnalysisLocks([custodyRows[0].filePath], false, async () => {})
     record(
       'PASS: cancelled B download retried, custody/IDs/analysis/waveforms restored, no-op stays unchanged'
     )
@@ -351,6 +356,8 @@ it.skipIf(!enabled)(
     await open('A')
     await sync()
     expect(listSetItemsByPlaylist(playlist)[0].filePath).toBe(audio)
+    expect(listAnalysisLocks()).toEqual([])
+    record('PASS: analysis lock and unlock round-trip across A and B')
     record('PASS: offline B reorder merged with A addition, original source paths retained')
 
     await open('B')

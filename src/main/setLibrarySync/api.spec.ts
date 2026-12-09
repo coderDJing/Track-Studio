@@ -28,12 +28,17 @@ it('captures the account before asynchronous discovery', async () => {
       resolve = done
     })
   )
-  mocks.fetch.mockResolvedValue(Response.json({ success: true, data: emptySetSnapshot() }))
+  mocks.fetch.mockResolvedValue(
+    Response.json({ success: true, supportsAnalysisLocks: true, data: emptySetSnapshot() })
+  )
   const response = setSyncRequest('pull', {}, signal())
   mocks.settings.cloudSyncUserKey = 'key-b'
   resolve(baseUrl)
   await response
-  expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toEqual({ userKey: 'key-a' })
+  expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toEqual({
+    userKey: 'key-a',
+    supportsAnalysisLocks: true
+  })
 })
 
 it('rechecks both cancellation and context after discovery before sending any request', async () => {
@@ -52,6 +57,13 @@ it('rechecks both cancellation and context after discovery before sending any re
     })
   ).rejects.toThrow('SET_SYNC_CONTEXT_CHANGED')
   expect(mocks.fetch).not.toHaveBeenCalled()
+})
+
+it('stops before syncing against a server that cannot preserve analysis locks', async () => {
+  mocks.fetch.mockResolvedValue(Response.json({ success: true, data: emptySetSnapshot() }))
+  await expect(setSyncRequest('pull', {}, signal())).rejects.toThrow(
+    'SET_SYNC_PROTOCOL_UNSUPPORTED'
+  )
 })
 
 it('retains useful HTTP and protocol errors for HTML, malformed data and conflicts', async () => {

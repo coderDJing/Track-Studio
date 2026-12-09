@@ -27,6 +27,7 @@ const item = (id = row): SetSyncItem => ({
   audio: asset,
   analysis: asset,
   waveform: null,
+  analysisLocked: false,
   blockId: null
 })
 const snapshot = (nodes = [node()], items = [item()]) => ({ ...emptySetSnapshot(), nodes, items })

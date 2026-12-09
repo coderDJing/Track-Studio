@@ -6,6 +6,7 @@ const tables = [
   'library_nodes',
   'set_items',
   'set_order_blocks',
+  'track_analysis_locks',
   'song_cache',
   'unified_display_waveform_cache',
   'waveform_surface_cache'
