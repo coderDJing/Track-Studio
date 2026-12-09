@@ -357,112 +357,114 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="grid-adjust-toolbar" :class="{ 'grid-adjust-toolbar--bpm-first': bpmInputFirst }">
-    <div
-      v-if="showGridControls"
-      class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons"
-    >
-      <bubbleBoxTrigger
-        v-if="showLargeShiftButtons"
-        wrapper-tag="span"
-        tag="button"
-        class="grid-adjust-icon-btn"
-        type="button"
-        :disabled="controlsDisabled"
-        :title="t('mixtape.gridAdjustShiftLeftLarge')"
-        :aria-label="t('mixtape.gridAdjustShiftLeftLarge')"
-        @click="handleShiftClick('shift-left-large')"
-        @pointerdown="handleShiftPointerDown('shift-left-large', $event)"
-        @pointerup="handleShiftPointerUp('shift-left-large')"
-        @pointercancel="handleShiftPointerCancel"
-        @pointerleave="handleShiftPointerCancel"
-        @blur="handleShiftBlur"
-        @lostpointercapture="handleShiftLostPointerCapture"
+    <template v-if="showGridControls">
+      <div class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons">
+        <bubbleBoxTrigger
+          v-if="showLargeShiftButtons"
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn"
+          type="button"
+          :disabled="controlsDisabled"
+          :title="t('mixtape.gridAdjustShiftLeftLarge')"
+          :aria-label="t('mixtape.gridAdjustShiftLeftLarge')"
+          @click="handleShiftClick('shift-left-large')"
+          @pointerdown="handleShiftPointerDown('shift-left-large', $event)"
+          @pointerup="handleShiftPointerUp('shift-left-large')"
+          @pointercancel="handleShiftPointerCancel"
+          @pointerleave="handleShiftPointerCancel"
+          @blur="handleShiftBlur"
+          @lostpointercapture="handleShiftLostPointerCapture"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M11.5 3.5 7.8 8l3.7 4.5"></path>
+            <path d="M8.1 3.5 4.4 8l3.7 4.5"></path>
+          </svg>
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn"
+          type="button"
+          :disabled="controlsDisabled"
+          :title="t('mixtape.gridAdjustShiftLeftSmall')"
+          :aria-label="t('mixtape.gridAdjustShiftLeftSmall')"
+          @click="handleShiftClick('shift-left-small')"
+          @pointerdown="handleShiftPointerDown('shift-left-small', $event)"
+          @pointerup="handleShiftPointerUp('shift-left-small')"
+          @pointercancel="handleShiftPointerCancel"
+          @pointerleave="handleShiftPointerCancel"
+          @blur="handleShiftBlur"
+          @lostpointercapture="handleShiftLostPointerCapture"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M10.5 3.5 6 8l4.5 4.5"></path>
+          </svg>
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn"
+          type="button"
+          :disabled="controlsDisabled"
+          :title="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
+          :aria-label="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
+          v-if="props.showDownbeatLine"
+          @click="emit('set-downbeat-line')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M3 2v12"></path>
+            <path d="M8 1v14"></path>
+            <path d="M13 2v12"></path>
+          </svg>
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn"
+          type="button"
+          :disabled="controlsDisabled"
+          :title="t('mixtape.gridAdjustShiftRightSmall')"
+          :aria-label="t('mixtape.gridAdjustShiftRightSmall')"
+          @click="handleShiftClick('shift-right-small')"
+          @pointerdown="handleShiftPointerDown('shift-right-small', $event)"
+          @pointerup="handleShiftPointerUp('shift-right-small')"
+          @pointercancel="handleShiftPointerCancel"
+          @pointerleave="handleShiftPointerCancel"
+          @blur="handleShiftBlur"
+          @lostpointercapture="handleShiftLostPointerCapture"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M5.5 3.5 10 8l-4.5 4.5"></path>
+          </svg>
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          v-if="showLargeShiftButtons"
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn"
+          type="button"
+          :disabled="controlsDisabled"
+          :title="t('mixtape.gridAdjustShiftRightLarge')"
+          :aria-label="t('mixtape.gridAdjustShiftRightLarge')"
+          @click="handleShiftClick('shift-right-large')"
+          @pointerdown="handleShiftPointerDown('shift-right-large', $event)"
+          @pointerup="handleShiftPointerUp('shift-right-large')"
+          @pointercancel="handleShiftPointerCancel"
+          @pointerleave="handleShiftPointerCancel"
+          @blur="handleShiftBlur"
+          @lostpointercapture="handleShiftLostPointerCapture"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="m4.5 3.5 3.7 4.5-3.7 4.5"></path>
+            <path d="m7.9 3.5 3.7 4.5-3.7 4.5"></path>
+          </svg>
+        </bubbleBoxTrigger>
+      </div>
+      <div
+        v-if="showSpacingButtons"
+        class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons"
       >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M11.5 3.5 7.8 8l3.7 4.5"></path>
-          <path d="M8.1 3.5 4.4 8l3.7 4.5"></path>
-        </svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        wrapper-tag="span"
-        tag="button"
-        class="grid-adjust-icon-btn"
-        type="button"
-        :disabled="controlsDisabled"
-        :title="t('mixtape.gridAdjustShiftLeftSmall')"
-        :aria-label="t('mixtape.gridAdjustShiftLeftSmall')"
-        @click="handleShiftClick('shift-left-small')"
-        @pointerdown="handleShiftPointerDown('shift-left-small', $event)"
-        @pointerup="handleShiftPointerUp('shift-left-small')"
-        @pointercancel="handleShiftPointerCancel"
-        @pointerleave="handleShiftPointerCancel"
-        @blur="handleShiftBlur"
-        @lostpointercapture="handleShiftLostPointerCapture"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M10.5 3.5 6 8l4.5 4.5"></path>
-        </svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        wrapper-tag="span"
-        tag="button"
-        class="grid-adjust-icon-btn"
-        type="button"
-        :disabled="controlsDisabled"
-        :title="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
-        :aria-label="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
-        v-if="props.showDownbeatLine"
-        @click="emit('set-downbeat-line')"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M3 2v12"></path>
-          <path d="M8 1v14"></path>
-          <path d="M13 2v12"></path>
-        </svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        wrapper-tag="span"
-        tag="button"
-        class="grid-adjust-icon-btn"
-        type="button"
-        :disabled="controlsDisabled"
-        :title="t('mixtape.gridAdjustShiftRightSmall')"
-        :aria-label="t('mixtape.gridAdjustShiftRightSmall')"
-        @click="handleShiftClick('shift-right-small')"
-        @pointerdown="handleShiftPointerDown('shift-right-small', $event)"
-        @pointerup="handleShiftPointerUp('shift-right-small')"
-        @pointercancel="handleShiftPointerCancel"
-        @pointerleave="handleShiftPointerCancel"
-        @blur="handleShiftBlur"
-        @lostpointercapture="handleShiftLostPointerCapture"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M5.5 3.5 10 8l-4.5 4.5"></path>
-        </svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        v-if="showLargeShiftButtons"
-        wrapper-tag="span"
-        tag="button"
-        class="grid-adjust-icon-btn"
-        type="button"
-        :disabled="controlsDisabled"
-        :title="t('mixtape.gridAdjustShiftRightLarge')"
-        :aria-label="t('mixtape.gridAdjustShiftRightLarge')"
-        @click="handleShiftClick('shift-right-large')"
-        @pointerdown="handleShiftPointerDown('shift-right-large', $event)"
-        @pointerup="handleShiftPointerUp('shift-right-large')"
-        @pointercancel="handleShiftPointerCancel"
-        @pointerleave="handleShiftPointerCancel"
-        @blur="handleShiftBlur"
-        @lostpointercapture="handleShiftLostPointerCapture"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="m4.5 3.5 3.7 4.5-3.7 4.5"></path>
-          <path d="m7.9 3.5 3.7 4.5-3.7 4.5"></path>
-        </svg>
-      </bubbleBoxTrigger>
-      <template v-if="showSpacingButtons">
         <bubbleBoxTrigger
           v-for="button in spacingButtons"
           :key="button.label"
@@ -479,46 +481,49 @@ onBeforeUnmount(() => {
             <path :d="button.path" />
           </svg>
         </bubbleBoxTrigger>
-      </template>
-      <bubbleBoxTrigger
+      </div>
+      <div
         v-if="showSplitAfterPlayhead"
-        wrapper-tag="span"
-        tag="button"
-        class="grid-adjust-icon-btn grid-adjust-icon-btn--scope"
-        :class="{ 'is-active': gridAdjustScope !== 'after' }"
-        type="button"
-        :disabled="disabled"
-        :title="t('mixtape.gridAdjustWholeAdjustment')"
-        :aria-label="t('mixtape.gridAdjustWholeAdjustment')"
-        @click="emit('select-whole-adjustment')"
+        class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons"
       >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M2.5 3.5v9"></path>
-          <path d="M13.5 3.5v9"></path>
-          <path d="M5.5 5v6"></path>
-          <path d="M10.5 5v6"></path>
-          <path d="M2.5 8h11"></path>
-        </svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        v-if="showSplitAfterPlayhead"
-        wrapper-tag="span"
-        tag="button"
-        class="grid-adjust-icon-btn grid-adjust-icon-btn--scope"
-        :class="{ 'is-active': gridAdjustScope === 'after' }"
-        type="button"
-        :disabled="disabled"
-        :title="t('mixtape.gridAdjustSplitAfterPlayhead')"
-        :aria-label="t('mixtape.gridAdjustSplitAfterPlayhead')"
-        @click="emit('split-after-playhead')"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M5.5 2.5v11"></path>
-          <path d="M8 5h4.5"></path>
-          <path d="m10.5 3 2 2-2 2"></path>
-          <path d="M8 11h4.5"></path>
-        </svg>
-      </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn grid-adjust-icon-btn--scope"
+          :class="{ 'is-active': gridAdjustScope !== 'after' }"
+          type="button"
+          :disabled="disabled"
+          :title="t('mixtape.gridAdjustWholeAdjustment')"
+          :aria-label="t('mixtape.gridAdjustWholeAdjustment')"
+          @click="emit('select-whole-adjustment')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M2.5 3.5v9"></path>
+            <path d="M13.5 3.5v9"></path>
+            <path d="M5.5 5v6"></path>
+            <path d="M10.5 5v6"></path>
+            <path d="M2.5 8h11"></path>
+          </svg>
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn grid-adjust-icon-btn--scope"
+          :class="{ 'is-active': gridAdjustScope === 'after' }"
+          type="button"
+          :disabled="disabled"
+          :title="t('mixtape.gridAdjustSplitAfterPlayhead')"
+          :aria-label="t('mixtape.gridAdjustSplitAfterPlayhead')"
+          @click="emit('split-after-playhead')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M5.5 2.5v11"></path>
+            <path d="M8 5h4.5"></path>
+            <path d="m10.5 3 2 2-2 2"></path>
+            <path d="M8 11h4.5"></path>
+          </svg>
+        </bubbleBoxTrigger>
+      </div>
       <bubbleBoxTrigger
         v-if="showDeleteBoundary"
         wrapper-tag="span"
@@ -532,7 +537,7 @@ onBeforeUnmount(() => {
       >
         {{ t('mixtape.gridAdjustDeleteBoundaryShort') }}
       </bubbleBoxTrigger>
-    </div>
+    </template>
     <bubbleBoxTrigger
       v-if="showMemoryButton"
       wrapper-tag="span"

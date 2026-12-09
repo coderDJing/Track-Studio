@@ -341,7 +341,8 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 
 /* 保留合并分段工具栏分组，并按 VS Code Modern 4px 圆角与边框规范统一 */
 .overview__toolbar-main,
-.overview__toolbar-actions {
+.overview__toolbar-actions,
+.overview__toolbar-main :deep(.grid-adjust-toolbar) {
   gap: 8px;
 }
 
