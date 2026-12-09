@@ -93,10 +93,9 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
       'tracks.convertNonMp3ToMp3',
       'stemSeparation.menu',
       'bpmFix.menu',
-      'playlist.setPreflight',
-      'playlist.calculateSetDuration'
+      'playlist.setPreflight'
     ),
-    ...take('tracks.showInFileExplorer')
+    ...take('playlist.calculateSetDuration', 'tracks.showInFileExplorer')
   ]
   const removal = take(
     'library.removeFromSet',

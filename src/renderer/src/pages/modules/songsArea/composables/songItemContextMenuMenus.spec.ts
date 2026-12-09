@@ -31,6 +31,20 @@ describe('library menu layout', () => {
     expect(layout[0][0].menuName).toBe(first)
     expect(leaves(layout.flat()).sort()).toEqual(leaves(groups.flat()).sort())
   })
+
+  it.each(['tracks', 'playlist'] as const)(
+    'keeps calculateSetDuration at top level instead of nesting it under tools (%s)',
+    (scope) => {
+      const groups: IMenu[][] = [
+        [{ menuName: 'tracks.editMetadata' }],
+        [{ menuName: 'tracks.clearTrackCache' }],
+        [{ menuName: 'playlist.calculateSetDuration' }]
+      ]
+      const layout = arrangeLibraryMenu(groups, scope)
+      const topLevelNames = layout.flat().map((item) => item.menuName)
+      expect(topLevelNames).toContain('playlist.calculateSetDuration')
+    }
+  )
 })
 
 describe('NetEase song context menus: re-analyze availability', () => {
