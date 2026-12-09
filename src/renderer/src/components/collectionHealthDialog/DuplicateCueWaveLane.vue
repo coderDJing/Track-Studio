@@ -189,9 +189,9 @@ watch(
         file.fileName
       }}</BubbleBoxTrigger>
     </div>
-    <div v-if="error" role="status">
-      {{ t('collectionHealth.cues.clipFailed') }}
-      <button type="button" :disabled="busy" @click="retry++">
+    <div v-if="error" class="clip-error" role="status">
+      <span>{{ t('collectionHealth.cues.clipFailed') }}</span>
+      <button type="button" class="button button--compact" :disabled="busy" @click="retry++">
         {{ t('collectionHealth.retry') }}
       </button>
     </div>
@@ -309,6 +309,18 @@ watch(
   display: flex;
   align-items: center;
   padding-inline: 12px;
+  background: var(--waveform-bg);
+  color: var(--text-weak);
+  font-size: 12px;
+}
+.clip-error {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-inline: 12px;
+  border-radius: 4px;
   background: var(--waveform-bg);
   color: var(--text-weak);
   font-size: 12px;

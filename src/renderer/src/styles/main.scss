@@ -64,6 +64,7 @@ body,
 
 /* 主题变量：深色（VS Code Dark Modern） */
 .theme-dark {
+  color-scheme: dark;
   --song-search-match-bg: #613214;
   --song-search-match-text: #ffffff;
   --bg-chrome: #181818;
@@ -119,6 +120,7 @@ body,
 
 /* 主题变量：浅色（VS Code Light Modern），波形区保持统一中性灰底 */
 .theme-light {
+  color-scheme: light;
   --song-search-match-bg: #ffdf80;
   --song-search-match-text: #1f1f1f;
   --bg-chrome: #f8f8f8;
@@ -350,6 +352,27 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
 .button:disabled {
   opacity: 0.5;
   pointer-events: none;
+}
+
+/* 原生滚动容器统一对齐 OverlayScrollbars 的 6px 细滑块视觉，:where 保持零类权重不干扰组件覆写 */
+:where(*:not(.os-environment))::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:where(*:not(.os-environment))::-webkit-scrollbar-track,
+:where(*:not(.os-environment))::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:where(*:not(.os-environment))::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar);
+  border-radius: 3px;
+}
+
+:where(*:not(.os-environment))::-webkit-scrollbar-thumb:hover,
+:where(*:not(.os-environment))::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-hover, var(--scrollbar));
 }
 
 .os-scrollbar {

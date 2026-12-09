@@ -310,10 +310,10 @@ onUnmounted(() => {
   margin: auto;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-elev);
-  box-shadow: 0 10px 20px rgb(0 0 0 / 20%);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   color: var(--text);
   font-size: 13px;
 }
@@ -322,7 +322,7 @@ onUnmounted(() => {
   flex-direction: column;
 }
 .player-tags-dialog::backdrop {
-  background: rgb(0 0 0 / 45%);
+  background: rgba(0, 0, 0, 0.45);
 }
 form {
   display: flex;
@@ -350,10 +350,10 @@ form input {
   box-sizing: border-box;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--vscode-input-border, var(--border));
   border-radius: 4px;
   font: inherit;
-  background: var(--bg);
+  background: var(--vscode-input-bg, var(--bg-elev));
   color: var(--text);
 }
 form input:focus {

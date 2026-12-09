@@ -346,7 +346,7 @@ onBeforeUnmount(() => state.value.hold(false))
   --pitch-thumb-width: 8px;
   --pitch-accent: color-mix(in srgb, var(--accent) 70%, var(--text));
   position: fixed;
-  z-index: var(--z-dropdown, 4000);
+  z-index: var(--z-popover);
   width: 284px;
   max-width: calc(100vw - 12px);
   box-sizing: border-box;

@@ -12,6 +12,7 @@ import {
 import { t } from '@renderer/utils/translate'
 import MetadataFillDiffList from './MetadataFillDiffList.vue'
 import bubbleBox from './bubbleBox.vue'
+import singleCheckbox from './singleCheckbox.vue'
 import {
   isCurrentRendererWindowsPathPlatform,
   normalizeFilePathForComparison
@@ -31,7 +32,6 @@ const selection = ref<MetadataFillSelection>(emptyMetadataFillSelection())
 const busy = ref(false)
 const error = ref('')
 const listRef = ref<HTMLElement | null>(null)
-const selectAllRef = ref<HTMLInputElement | null>(null)
 const hoveredFile = ref<{ anchor: HTMLElement; path: string } | null>(null)
 
 const selectedCount = computed(
@@ -39,10 +39,6 @@ const selectedCount = computed(
 )
 const allSelected = computed(() => ids.value.length > 0 && selectedCount.value === ids.value.length)
 const someSelected = computed(() => selectedCount.value > 0 && !allSelected.value)
-
-watch([someSelected, selectAllRef], () => {
-  if (selectAllRef.value) selectAllRef.value.indeterminate = someSelected.value
-})
 
 watch(ids, (next) => {
   const allowed = new Set(next)
@@ -262,16 +258,16 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
       :aria-label="t('metadata.confirm.title')"
     >
       <div v-if="pending.length" class="queue-toolbar">
-        <label class="check">
-          <input
-            ref="selectAllRef"
-            type="checkbox"
-            :checked="allSelected"
-            :disabled="busy || !pending.length"
-            @change="toggleAll"
-          />
-          <span>{{ t('metadata.confirm.selectAll') }}</span>
-        </label>
+        <singleCheckbox
+          class="check"
+          size="compact"
+          :model-value="allSelected"
+          :indeterminate="someSelected"
+          :disabled="busy || !pending.length"
+          @change="toggleAll"
+        >
+          {{ t('metadata.confirm.selectAll') }}
+        </singleCheckbox>
       </div>
       <div
         v-for="item in pending"
@@ -283,14 +279,15 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
         :class="{ 'is-active': selection.activeId === item.filePath }"
         @click="onRowClick($event, item.filePath)"
       >
-        <label class="check" @click.stop>
-          <input
-            type="checkbox"
-            :checked="isSelected(item.filePath)"
+        <div class="check" @click.stop>
+          <singleCheckbox
+            size="compact"
+            :model-value="isSelected(item.filePath)"
             :disabled="busy"
+            :aria-label="item.displayName || item.filePath"
             @change="onCheck(item.filePath)"
           />
-        </label>
+        </div>
         <div class="identity">
           <div
             class="name selectable"
@@ -377,7 +374,6 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
   scrollbar-color: var(--scrollbar) transparent;
 }
 .queue-scroll:focus-visible,
-.check input:focus-visible,
 .button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -407,12 +403,10 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
 .check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   color: var(--text-secondary);
-  cursor: pointer;
 }
-.check input {
-  accent-color: var(--accent);
+.check :deep(.text) {
+  color: inherit;
 }
 .name {
   font-size: 13px;

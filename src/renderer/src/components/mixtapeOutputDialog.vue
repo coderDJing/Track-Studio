@@ -14,6 +14,7 @@ import { t, tLabel } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import utils from '@renderer/utils/utils'
 
 const scope = uuidV4()
@@ -227,9 +228,11 @@ onUnmounted(() => {
             }}</small>
           </div>
         </div>
-        <label v-if="!sample && draftFormat !== 'mp3'" class="limit-option">
-          <input v-model="cueSheet" type="checkbox" /> {{ t('mixtape.writeCueSheet') }}
-        </label>
+        <div v-if="!sample && draftFormat !== 'mp3'" class="limit-option">
+          <singleCheckbox v-model="cueSheet" size="compact">
+            {{ t('mixtape.writeCueSheet') }}
+          </singleCheckbox>
+        </div>
       </div>
       <DialogActionFooter
         :action-label="t('mixtape.outputAction')"
@@ -264,6 +267,9 @@ onUnmounted(() => {
   margin-inline-start: 112px;
   color: var(--text-secondary);
   font-size: 12px;
+}
+.limit-option :deep(.text) {
+  color: inherit;
 }
 .dialog-content {
   padding: 16px 18px 12px;

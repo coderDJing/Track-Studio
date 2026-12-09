@@ -287,11 +287,11 @@ onUnmounted(() => {
 }
 
 .demucs-ultra-download-dialog__progress.is-ready {
-  border-color: color-mix(in srgb, var(--success, #107c10) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--success-text) 46%, var(--border));
 }
 
 .demucs-ultra-download-dialog__progress.is-failed {
-  border-color: color-mix(in srgb, var(--error, #f56c6c) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--danger-text) 46%, var(--border));
 }
 
 .demucs-ultra-download-dialog__progress-head {

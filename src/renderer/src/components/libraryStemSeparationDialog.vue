@@ -775,13 +775,13 @@ onUnmounted(() => {
 }
 
 .library-stem-dialog__progress-card.is-ready {
-  border-color: color-mix(in srgb, var(--success, #107c10) 42%, var(--border));
-  color: var(--success, #107c10);
+  border-color: color-mix(in srgb, var(--success-text) 42%, var(--border));
+  color: var(--success-text);
 }
 
 .library-stem-dialog__progress-card.is-failed {
-  border-color: color-mix(in srgb, var(--error, #f56c6c) 42%, var(--border));
-  color: var(--error, #f56c6c);
+  border-color: color-mix(in srgb, var(--danger-text) 42%, var(--border));
+  color: var(--danger-text);
 }
 
 .library-stem-dialog__progress-header {
@@ -837,7 +837,7 @@ onUnmounted(() => {
 }
 
 .library-stem-dialog__progress-track.is-complete .library-stem-dialog__progress-fill {
-  background: var(--success, #107c10);
+  background: var(--success-text);
 }
 
 .library-stem-dialog__progress-track.is-indeterminate .library-stem-dialog__progress-fill {
@@ -879,7 +879,7 @@ onUnmounted(() => {
 }
 
 .library-stem-dialog__stem-row.is-failed {
-  border-color: color-mix(in srgb, var(--error, #f56c6c) 52%, var(--border));
+  border-color: color-mix(in srgb, var(--danger-text) 52%, var(--border));
 }
 
 .library-stem-dialog__stem-name {
@@ -1003,7 +1003,7 @@ onUnmounted(() => {
   height: 18px;
   margin-top: 8px;
   overflow: hidden;
-  color: var(--success, #107c10);
+  color: var(--success-text);
   font-size: 12px;
   line-height: 18px;
   text-overflow: ellipsis;

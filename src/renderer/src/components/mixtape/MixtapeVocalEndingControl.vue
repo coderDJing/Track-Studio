@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import singleCheckbox from '../singleCheckbox.vue'
 
 defineProps<{ enabled: boolean; busy: boolean }>()
 const emit = defineEmits<{ change: [enabled: boolean] }>()
@@ -8,31 +9,30 @@ const { t } = useI18n()
 </script>
 <template>
   <bubbleBoxTrigger
-    tag="label"
+    tag="span"
     class="vocal-ending"
     :title="t('mixtape.libraryFit.vocalEndingHint')"
     @pointerdown.stop
     @keydown.space.stop
   >
-    <input
-      type="checkbox"
-      :checked="enabled"
+    <singleCheckbox
+      size="compact"
+      :model-value="enabled"
       :disabled="busy"
-      @change="emit('change', ($event.currentTarget as HTMLInputElement).checked)"
-    />
-    {{ t('mixtape.libraryFit.vocalEnding') }}
+      @change="emit('change', $event)"
+    >
+      {{ t('mixtape.libraryFit.vocalEnding') }}
+    </singleCheckbox>
   </bubbleBoxTrigger>
 </template>
 <style scoped>
 .vocal-ending {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   color: var(--text-secondary);
   white-space: nowrap;
 }
-input {
-  margin: 0;
-  accent-color: var(--accent);
+.vocal-ending :deep(.text) {
+  color: inherit;
 }
 </style>

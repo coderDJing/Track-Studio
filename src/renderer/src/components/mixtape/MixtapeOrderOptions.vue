@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import singleCheckbox from '../singleCheckbox.vue'
 import { defaultMixtapeOrderOptions, type MixtapeOrderOptions } from '@shared/mixtapeHarmonicOrder'
 
 const options = defineModel<MixtapeOrderOptions>({ required: true })
@@ -64,21 +65,15 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
       </label>
     </div>
     <div class="endpoints">
-      <label class="pitch-option"
-        ><input type="checkbox" v-model="options.allowPitch" />{{
-          t('mixtape.harmonicOrder.allowPitch')
-        }}</label
-      >
-      <label
-        ><input type="checkbox" v-model="options.keepFirst" />{{
-          t('mixtape.harmonicOrder.keepFirst')
-        }}</label
-      >
-      <label
-        ><input type="checkbox" v-model="options.keepLast" />{{
-          t('mixtape.harmonicOrder.keepLast')
-        }}</label
-      >
+      <singleCheckbox v-model="options.allowPitch" class="pitch-option" size="compact">
+        {{ t('mixtape.harmonicOrder.allowPitch') }}
+      </singleCheckbox>
+      <singleCheckbox v-model="options.keepFirst" size="compact">
+        {{ t('mixtape.harmonicOrder.keepFirst') }}
+      </singleCheckbox>
+      <singleCheckbox v-model="options.keepLast" size="compact">
+        {{ t('mixtape.harmonicOrder.keepLast') }}
+      </singleCheckbox>
     </div>
   </div>
 </template>
@@ -174,16 +169,7 @@ input[type='range'] {
   gap: 8px;
   flex-wrap: wrap;
 }
-.endpoints label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-}
 .pitch-option {
   flex-basis: 100%;
-}
-.endpoints input {
-  margin: 0;
 }
 </style>

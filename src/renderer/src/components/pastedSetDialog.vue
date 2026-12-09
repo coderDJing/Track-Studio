@@ -8,6 +8,7 @@ import utils from '@renderer/utils/utils'
 import { v4 as uuidV4 } from 'uuid'
 import MatchWorker from '@renderer/workers/pastedSet.worker?worker'
 import type { SetMatchRow, SetMatchTrack } from '@shared/pastedSet'
+import BaseSelect, { type SelectOption } from './BaseSelect.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 
 const props = defineProps<{
@@ -56,6 +57,22 @@ function candidateLabel(row: SetMatchRow, c: SetMatchTrack) {
   )
   const display = name.toLowerCase().includes(c.title.toLowerCase()) ? name : label + ' · ' + name
   return [display, c.duration, repeated ? c.songListPath : ''].filter(Boolean).join(' · ')
+}
+function rowCandidateOptions(row: SetMatchRow): SelectOption[] {
+  return [
+    { value: '', label: t('library.pasteSetChoose') },
+    ...row.candidates.map((c) => ({
+      value: c.filePath,
+      label: candidateLabel(row, c)
+    }))
+  ]
+}
+function setRowChoice(position: number, value: string | number | boolean | null | undefined) {
+  if (typeof value === 'string' && value) {
+    choices.value[position] = value
+  } else {
+    delete choices.value[position]
+  }
 }
 function schedule() {
   const id = ++revision
@@ -208,16 +225,14 @@ onUnmounted(() => {
                   <small v-if="row.reason === 'missing'">{{ t('library.pasteSetMissing') }}</small>
                   <template v-else>
                     <small v-if="row.reason === 'version'">{{ t('library.pasteSetOther') }}</small>
-                    <select
-                      v-model="choices[row.position]"
+                    <BaseSelect
+                      :model-value="choices[row.position] ?? ''"
+                      :options="rowCandidateOptions(row)"
                       :aria-label="row.line"
                       :disabled="saving"
-                    >
-                      <option :value="undefined">{{ t('library.pasteSetChoose') }}</option>
-                      <option v-for="c in row.candidates" :key="c.filePath" :value="c.filePath">
-                        {{ candidateLabel(row, c) }}
-                      </option>
-                    </select>
+                      width="100%"
+                      @update:model-value="setRowChoice(row.position, $event)"
+                    />
                   </template>
                 </div>
               </div>
@@ -278,8 +293,7 @@ small {
   color: var(--text-weak);
 }
 textarea,
-input,
-select {
+input {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -296,13 +310,9 @@ textarea {
   max-height: 25vh;
 }
 textarea:focus-visible,
-input:focus-visible,
-select:focus-visible {
+input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-select:focus-visible {
-  outline-offset: -2px;
 }
 .summary,
 .row {

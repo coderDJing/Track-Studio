@@ -390,15 +390,9 @@
 
 .song-cart-panel__toggle {
   flex: none;
-  gap: 6px;
-  cursor: pointer;
 
-  input {
-    width: 13px;
-    height: 13px;
-    margin: 0;
-    accent-color: var(--accent);
-    cursor: pointer;
+  :deep(.text) {
+    color: inherit;
   }
 }
 

@@ -1,10 +1,15 @@
 <script setup lang="ts">
+import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
 type BeatStep = 4 | 8 | 16 | 32 | 128
 
 const beatStepOptions: BeatStep[] = [4, 8, 16, 32, 128]
+const beatStepSelectOptions: SelectOption[] = beatStepOptions.map((option) => ({
+  value: option,
+  label: `${option} beats`
+}))
 
 defineProps<{
   songPresent: boolean
@@ -23,10 +28,10 @@ const emit = defineEmits<{
 
 const isBeatStep = (value: number): value is BeatStep => beatStepOptions.includes(value as BeatStep)
 
-const handleBeatStepChange = (event: Event) => {
-  const value = Number((event.target as HTMLSelectElement | null)?.value)
-  if (!isBeatStep(value)) return
-  emit('update:beat-step', value)
+const handleBeatStepChange = (value: string | number | boolean | null | undefined) => {
+  const parsed = Number(value)
+  if (!isBeatStep(parsed)) return
+  emit('update:beat-step', parsed)
 }
 </script>
 
@@ -143,17 +148,18 @@ const handleBeatStepChange = (event: Event) => {
           : t('horizontalBrowse.jumpStep', { beats: beatStep })
       "
     >
-      <select
+      <BaseSelect
         class="edit-deck-controls__select"
-        :value="beatStep"
+        size="compact"
+        width="100%"
+        :dropdown-min-width="92"
+        :show-bubble="false"
+        :model-value="beatStep"
+        :options="beatStepSelectOptions"
         :disabled="disabled || !songPresent"
         :aria-label="t('horizontalBrowse.changeJumpStep')"
         @change="handleBeatStepChange"
-      >
-        <option v-for="option in beatStepOptions" :key="option" :value="option">
-          {{ option }} beats
-        </option>
-      </select>
+      />
     </bubbleBoxTrigger>
   </div>
 </template>
@@ -223,44 +229,33 @@ const handleBeatStepChange = (event: Event) => {
   height: 28px;
 }
 
-.edit-deck-controls__select {
-  width: 100%;
+:deep(.edit-deck-controls__select.base-select) {
   height: 100%;
-  appearance: none;
-  border: 1px solid var(--shell-border, var(--border));
+  border-color: var(--shell-border, var(--border));
   border-radius: 5px;
   background: color-mix(in srgb, var(--bg-elev) 70%, transparent);
   color: var(--text-weak);
-  font: inherit;
   font-size: 10.5px;
-  line-height: 1;
-  padding: 0 6px;
-  text-align: center;
-  box-sizing: border-box;
-  cursor: pointer;
-  outline: none;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    box-shadow 0.16s ease;
+  padding: 0 17px 0 5px;
 }
 
-.edit-deck-controls__select:hover:not(:disabled) {
+:deep(.edit-deck-controls__select.base-select:hover:not(.base-select--disabled)) {
   border-color: color-mix(in srgb, var(--accent) 56%, var(--border));
   color: var(--text);
 }
 
-.edit-deck-controls__select:focus {
-  outline: none;
-}
-
-.edit-deck-controls__select:focus-visible {
+:deep(.edit-deck-controls__select.base-select:focus-visible) {
   border-color: var(--accent);
   color: var(--text);
 }
 
-.edit-deck-controls__select:disabled {
-  cursor: default;
+:deep(.edit-deck-controls__select.base-select--disabled) {
   opacity: 0.36;
+}
+
+:deep(.edit-deck-controls__select .base-select__arrow) {
+  right: 3px;
+  width: 12px;
+  height: 12px;
 }
 </style>

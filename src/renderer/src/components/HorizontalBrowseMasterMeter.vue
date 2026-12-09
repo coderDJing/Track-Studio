@@ -132,9 +132,9 @@ onBeforeUnmount(() => {
     90deg,
     var(--accent) 0%,
     var(--accent) 70%,
-    color-mix(in srgb, var(--accent) 58%, var(--warning, #d6ab4d)) 84%,
-    var(--warning, #d6ab4d) 93%,
-    var(--danger, #d96a6a) 100%
+    color-mix(in srgb, var(--accent) 58%, var(--warning-text)) 84%,
+    var(--warning-text) 93%,
+    var(--danger-text) 100%
   );
   background-size: 54px 100%;
   background-position: left center;
@@ -166,12 +166,12 @@ onBeforeUnmount(() => {
 
 .master-meter__warning {
   left: 93%;
-  background: var(--warning, #d6ab4d);
+  background: var(--warning-text);
 }
 
 .master-meter__ceiling {
   right: 0;
-  background: var(--danger, #d96a6a);
+  background: var(--danger-text);
 }
 
 .master-meter__reduction {

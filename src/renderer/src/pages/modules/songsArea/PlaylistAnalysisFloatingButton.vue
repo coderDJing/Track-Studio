@@ -84,14 +84,14 @@ const emit = defineEmits<{
   align-items: center;
   justify-content: center;
   gap: 2px;
-  color: color-mix(in srgb, var(--main-color) 78%, var(--text));
+  color: color-mix(in srgb, var(--accent) 78%, var(--text));
 }
 
 .playlist-analysis-floating-button__bar {
   width: 2px;
   border-radius: 2px;
   background: currentColor;
-  box-shadow: 0 0 6px color-mix(in srgb, var(--main-color) 45%, transparent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .playlist-analysis-floating-button__bar:nth-child(1) {
@@ -113,8 +113,8 @@ const emit = defineEmits<{
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--main-color) 88%, #ffffff);
-  box-shadow: 0 0 7px color-mix(in srgb, var(--main-color) 62%, transparent);
+  background: color-mix(in srgb, var(--accent) 88%, #ffffff);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--accent) 62%, transparent);
 }
 
 .playlist-analysis-floating-button__text {

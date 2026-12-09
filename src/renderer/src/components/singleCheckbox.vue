@@ -23,6 +23,10 @@ const props = defineProps({
   ariaLabel: {
     type: String,
     default: undefined
+  },
+  size: {
+    type: String as () => 'default' | 'compact',
+    default: 'default'
   }
 })
 
@@ -40,7 +44,13 @@ function handleChange(event: Event) {
 }
 </script>
 <template>
-  <div class="checkBoxContainer" :class="{ 'is-disabled': props.disabled }">
+  <div
+    class="checkBoxContainer"
+    :class="{
+      'checkBoxContainer--compact': props.size === 'compact',
+      'is-disabled': props.disabled
+    }"
+  >
     <div class="checkBox">
       <input
         :id="inputId"
@@ -70,6 +80,7 @@ input[type='checkbox'] {
   height: 100%;
   margin: 0;
   opacity: 0;
+  cursor: pointer;
 }
 
 .checkBoxContainer {
@@ -78,6 +89,10 @@ input[type='checkbox'] {
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+}
+
+.checkBoxContainer--compact {
+  gap: 6px;
 }
 
 .checkBoxContainer.is-disabled {
@@ -103,6 +118,7 @@ input[type='checkbox'] {
   border: 1px solid transparent;
   border-radius: 3px;
   box-sizing: border-box;
+  cursor: pointer;
   transition:
     background-color 0.12s ease,
     border-color 0.12s ease;
@@ -151,6 +167,25 @@ input[type='checkbox'] {
 .checkBox input[type='checkbox']:focus-visible + .box {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.checkBoxContainer--compact .checkBox {
+  width: 14px;
+  height: 14px;
+}
+
+.checkBoxContainer--compact .checkBox .box:after {
+  width: 7.5px;
+  height: 4px;
+  top: 2.5px;
+  left: 2px;
+}
+
+.checkBoxContainer--compact .checkBox input[type='checkbox']:indeterminate + .box:after {
+  left: 2.5px;
+  top: 5.25px;
+  width: 7px;
+  height: 0;
 }
 
 .text {

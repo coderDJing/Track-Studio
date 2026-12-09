@@ -10,7 +10,9 @@ import {
   type MidiAction
 } from '@renderer/composables/mixtape/mixtapeMidi'
 import type { useMixtapeMidi } from '@renderer/composables/mixtape/useMixtapeMidi'
+import BaseSelect, { type SelectOption } from '../BaseSelect.vue'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import singleCheckbox from '../singleCheckbox.vue'
 
 const props = defineProps<{ midi: ReturnType<typeof useMixtapeMidi>; lanes: number }>()
 const { ports, device, bindings, learning, status, connected } = props.midi
@@ -48,10 +50,26 @@ function assignment(action: MidiAction) {
   const [kind, ch, num] = c.split(':')
   return t('mixtape.midi.assignment', { kind, num: num ?? '', ch })
 }
-function selectLane(event: Event) {
-  laneIndex.value = Number((event.target as HTMLSelectElement).value)
+function selectLane(value: string | number | boolean | null | undefined) {
+  laneIndex.value = Number(value ?? 0)
   learning.value = undefined
 }
+const deviceOptions = computed<SelectOption[]>(() => [
+  { value: '', label: t('mixtape.midi.off') },
+  ...(device.value.id && !connected.value
+    ? [{ value: device.value.id, label: t('mixtape.midi.offline', { name: device.value.name }) }]
+    : []),
+  ...ports.value.map((p) => ({ value: p.id, label: p.name }))
+])
+const laneOptions = computed<SelectOption[]>(() =>
+  Array.from({ length: props.lanes }, (_, idx) => ({
+    value: idx,
+    label: t('mixtape.laneEq.lane', { lane: idx + 1 })
+  }))
+)
+const knobModeOptions = computed<SelectOption[]>(() =>
+  knobModes.map((m) => ({ value: m, label: t('mixtape.midi.' + m) }))
+)
 function changeSection(next: 'transport' | 'lanes') {
   section.value = next
   learning.value = undefined
@@ -81,17 +99,15 @@ onMounted(() => dialog.value?.showModal())
     </header>
     <div class="source">
       <label for="mixtape-midi-input">{{ t('mixtape.midi.device') }}</label>
-      <select
+      <BaseSelect
         id="mixtape-midi-input"
-        :value="device.id"
-        @change="midi.select(($event.target as HTMLSelectElement).value)"
-      >
-        <option value="">{{ t('mixtape.midi.off') }}</option>
-        <option v-if="device.id && !connected" :value="device.id">
-          {{ t('mixtape.midi.offline', { name: device.name }) }}
-        </option>
-        <option v-for="p in ports" :key="p.id" :value="p.id">{{ p.name }}</option>
-      </select>
+        class="source-select"
+        :model-value="device.id"
+        :options="deviceOptions"
+        :aria-label="t('mixtape.midi.device')"
+        width="100%"
+        @change="midi.select(String($event ?? ''))"
+      />
     </div>
     <div v-if="status === 'denied' || status === 'failed'" class="notice" role="status">
       {{ t('mixtape.midi.' + status) }}
@@ -119,11 +135,15 @@ onMounted(() => dialog.value?.showModal())
       </nav>
       <div v-if="section === 'lanes'" class="source lanes">
         <label for="midi-lane">{{ t('mixtape.midi.lanes') }}</label>
-        <select id="midi-lane" :value="Math.min(laneIndex, lanes - 1)" @change="selectLane">
-          <option v-for="n in lanes" :key="n" :value="n - 1">
-            {{ t('mixtape.laneEq.lane', { lane: n }) }}
-          </option>
-        </select>
+        <BaseSelect
+          id="midi-lane"
+          class="source-select"
+          :model-value="Math.min(laneIndex, lanes - 1)"
+          :options="laneOptions"
+          :aria-label="t('mixtape.midi.lanes')"
+          width="100%"
+          @change="selectLane($event)"
+        />
       </div>
       <div class="rows">
         <div v-for="a in rows" :key="a" class="mapping">
@@ -155,29 +175,27 @@ onMounted(() => dialog.value?.showModal())
             >×</bubbleBoxTrigger
           >
           <div v-if="continuousMidiAction(a) && bindings[a]" class="knob-settings">
-            <select
+            <BaseSelect
               v-if="bindings[a]?.control.startsWith('CC:')"
+              size="compact"
+              width="120px"
+              :dropdown-min-width="128"
               :aria-label="t('mixtape.midi.knobMode')"
-              :value="bindings[a]?.mode ?? 'absolute'"
+              :model-value="bindings[a]?.mode ?? 'absolute'"
+              :options="knobModeOptions"
               @change="
                 midi.knobOptions(a, {
-                  mode: ($event.target as HTMLSelectElement).value as KnobMode
+                  mode: $event as KnobMode
                 })
               "
+            />
+            <singleCheckbox
+              size="compact"
+              :model-value="!!bindings[a]?.invert"
+              @change="midi.knobOptions(a, { invert: $event })"
             >
-              <option v-for="m in knobModes" :key="m" :value="m">
-                {{ t('mixtape.midi.' + m) }}
-              </option>
-            </select>
-            <label
-              ><input
-                type="checkbox"
-                :checked="bindings[a]?.invert"
-                @change="
-                  midi.knobOptions(a, { invert: ($event.target as HTMLInputElement).checked })
-                "
-              />{{ t('mixtape.midi.reverse') }}</label
-            >
+              {{ t('mixtape.midi.reverse') }}
+            </singleCheckbox>
           </div>
         </div>
       </div>
@@ -190,14 +208,14 @@ onMounted(() => dialog.value?.showModal())
   max-height: min(75vh, 550px);
   padding: 0;
   color: var(--text);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 14px 48px var(--mixtape-menu-shadow);
+  background: var(--bg);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   font-size: 13px;
 }
 .midi-panel::backdrop {
-  background: color-mix(in srgb, var(--mixtape-menu-shadow) 65%, transparent);
+  background: rgba(0, 0, 0, 0.45);
 }
 header,
 .source,
@@ -208,6 +226,7 @@ nav {
 }
 header {
   padding: 10px 14px 10px 16px;
+  background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
 }
 h2 {
@@ -215,12 +234,9 @@ h2 {
   font-size: 15px;
   margin: 0;
 }
-button,
-select {
+button {
   font: inherit;
   color: inherit;
-}
-button {
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -229,8 +245,7 @@ button {
 button:hover:not(:disabled) {
   background: var(--hover);
 }
-button:focus-visible,
-select:focus-visible {
+button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -247,15 +262,12 @@ select:focus-visible {
   padding: 16px;
 }
 .source label {
+  flex: none;
   color: var(--text-secondary);
 }
-select {
-  min-width: 0;
+:deep(.source-select) {
   flex: 1;
-  padding: 5px 8px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  min-width: 0;
 }
 .notice {
   margin: 0;
@@ -316,14 +328,8 @@ nav button[aria-pressed='true'] {
   font-size: 12px;
   color: var(--text-secondary);
 }
-.knob-settings select {
-  flex: 0 1 auto;
-  padding: 2px 4px;
-}
-.knob-settings label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.knob-settings :deep(.text) {
+  color: inherit;
 }
 .bind:disabled {
   opacity: 0.55;

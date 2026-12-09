@@ -6,6 +6,7 @@ import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useTransitionAudition } from '../../composables/mixtape/useTransitionAudition'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
+import BaseSelect, { type SelectOption } from '../BaseSelect.vue'
 import { listTransitionRanges } from '../../composables/mixtape/transitionDirectory'
 
 const props = defineProps<{
@@ -33,6 +34,12 @@ const displayedTrack = computed({
     selectedId.value = id
   }
 })
+const trackOptions = computed<SelectOption[]>(() =>
+  pending.value.map(({ track }) => ({
+    value: track.id,
+    label: props.mix.resolveTrackTitle(track)
+  }))
+)
 
 function stopGridPreview() {
   if (props.audition.session.value?.trackOverrides) props.audition.close()
@@ -123,11 +130,15 @@ async function applyGrid() {
       {{ t('mixtape.studio.sourceGridAvailable', { count: pending.length }) }}
     </button>
     <section v-if="shown" class="studio-source-grid-panel">
-      <select v-model="displayedTrack" :aria-label="t('mixtape.studio.sourceGridTrack')">
-        <option v-for="{ track } in pending" :key="track.id" :value="track.id">
-          {{ mix.resolveTrackTitle(track) }}
-        </option>
-      </select>
+      <BaseSelect
+        size="compact"
+        width="100%"
+        :dropdown-min-width="200"
+        :model-value="displayedTrack"
+        :options="trackOptions"
+        :aria-label="t('mixtape.studio.sourceGridTrack')"
+        @update:model-value="displayedTrack = String($event ?? '')"
+      />
       <div class="studio-source-grid-actions">
         <button type="button" :disabled="busy" @click="auditionGrid(false)">
           {{ t('mixtape.studio.sourceGridCurrent') }}
@@ -167,8 +178,7 @@ async function applyGrid() {
   display: flex;
   gap: 5px;
 }
-button,
-select {
+button {
   min-height: 24px;
   padding: 2px 7px;
   border: 1px solid var(--border);

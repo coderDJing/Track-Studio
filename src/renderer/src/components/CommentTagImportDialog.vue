@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { countCommentTags, type CommentTagPreview } from '@shared/commentTags'
+import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
 import { tagColumnRevision, tagRevision } from '@renderer/composables/playerTags'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
@@ -72,9 +73,25 @@ async function apply() {
     saving.value = false
   }
 }
-function select(term: string, e: Event) {
+function termOptions(term: string): SelectOption[] {
+  const current = preview.value
+  if (!current) return []
+  const list: SelectOption[] = [{ value: 'skip', label: t('myTags.skipTerm') }]
+  if (!current.tags.some((tag) => !tag.category && tag.name === term)) {
+    list.push({ value: 'new', label: t('myTags.createNamed', { name: term }) })
+  }
+  for (const tag of current.tags) {
+    list.push({
+      value: tag.id,
+      label: `${tag.category ? `${tag.category} / ` : ''}${tag.name}`
+    })
+  }
+  return list
+}
+function select(term: string, value: string | number | boolean | null | undefined) {
+  if (typeof value !== 'string') return
   editedTerms.add(term)
-  choices.value.set(term, (e.target as HTMLSelectElement).value)
+  choices.value.set(term, value)
 }
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
@@ -110,23 +127,15 @@ onUnmounted(() => {
             <label :for="'comment-term-' + term"
               >#{{ term }} <small>{{ t('myTags.trackCount', { n: count }) }}</small></label
             >
-            <select
+            <BaseSelect
               :id="'comment-term-' + term"
-              :value="choices.get(term)"
+              :model-value="choices.get(term)"
+              :options="termOptions(term)"
               :disabled="saving"
+              :aria-label="`#${term}`"
+              width="100%"
               @change="select(term, $event)"
-            >
-              <option value="skip">{{ t('myTags.skipTerm') }}</option>
-              <option
-                v-if="!preview.tags.some((tag) => !tag.category && tag.name === term)"
-                value="new"
-              >
-                {{ t('myTags.createNamed', { name: term }) }}
-              </option>
-              <option v-for="tag in preview.tags" :key="tag.id" :value="tag.id">
-                {{ tag.category ? tag.category + ' / ' : '' }}{{ tag.name }}
-              </option>
-            </select>
+            />
           </div>
           <details v-if="preview.unreadable.length">
             <summary>{{ t('myTags.unreadable', { n: preview.unreadable.length }) }}</summary>
@@ -168,9 +177,10 @@ onUnmounted(() => {
   margin: auto;
   padding: 0;
   color: var(--text);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   font-size: 13px;
 }
 .comment-import[open] {
@@ -178,7 +188,7 @@ onUnmounted(() => {
   flex-direction: column;
 }
 .comment-import::backdrop {
-  background: rgb(0 0 0 / 45%);
+  background: rgba(0, 0, 0, 0.45);
 }
 main {
   overflow: auto;
@@ -198,15 +208,6 @@ details {
 small {
   color: var(--text-weak);
 }
-select {
-  min-width: 0;
-  font: inherit;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  padding: 4px;
-  border-radius: 4px;
-}
 footer {
   flex: none;
   display: flex;
@@ -214,9 +215,9 @@ footer {
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 16px;
-  border-top: 1px solid var(--divider);
+  border-top: 1px solid var(--border);
+  background: var(--bg-chrome);
 }
-select:focus-visible,
 button:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--accent);

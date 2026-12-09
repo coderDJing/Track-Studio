@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } f
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
 import type { ISongInfo } from 'src/types/globals'
+import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
@@ -45,7 +46,16 @@ const props = defineProps<{
 const activeDeck = defineModel<HorizontalBrowseDeckKey | null>('activeDeck', { required: true })
 const hidePlayed = defineModel<boolean>('hidePlayed', { required: true })
 const runtime = useRuntimeStore()
-const rangeSelect = ref<HTMLSelectElement | null>(null)
+const rangeSelect = ref<InstanceType<typeof BaseSelect> | null>(null)
+const speedRangeOptions: SelectOption[] = NEXT_TRACK_SPEED_RANGES.map((range) => ({
+  value: range,
+  label: `±${range}%`
+}))
+const isSpeedRange = (value: unknown): value is NextTrackSpeedRange =>
+  typeof value === 'number' && (NEXT_TRACK_SPEED_RANGES as readonly number[]).includes(value)
+const handleSpeedRangeChange = (value: string | number | boolean | null | undefined) => {
+  if (isSpeedRange(value)) speedRange.value = value
+}
 const speedRange = computed<NextTrackSpeedRange>({
   get: () => runtime.setting.nextTrackSpeedRange ?? 6,
   set: (value) => {
@@ -315,6 +325,7 @@ const describe = (match: NextTrackMatch) => {
 
 const handleOutsidePointer = (event: PointerEvent) => {
   if (!isOpen.value || !(event.target instanceof Node)) return
+  if (event.target instanceof Element && event.target.closest('.base-select__floating')) return
   if (!anchor.value?.contains(event.target) && !panel.value?.contains(event.target)) clear()
 }
 
@@ -411,20 +422,22 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <bubbleBoxTrigger
-            tag="label"
+            tag="div"
             class="next-track-range"
             :title="t('horizontalBrowse.nextTrack.speedRangeHint')"
           >
-            {{ t('horizontalBrowse.nextTrack.speedRange') }}
-            <select
+            <span>{{ t('horizontalBrowse.nextTrack.speedRange') }}</span>
+            <BaseSelect
               ref="rangeSelect"
-              v-model="speedRange"
+              size="compact"
+              width="74px"
+              :dropdown-min-width="84"
+              :show-bubble="false"
+              :model-value="speedRange"
+              :options="speedRangeOptions"
               :aria-label="t('horizontalBrowse.nextTrack.speedRange')"
-            >
-              <option v-for="range in NEXT_TRACK_SPEED_RANGES" :key="range" :value="range">
-                ±{{ range }}%
-              </option>
-            </select>
+              @update:model-value="handleSpeedRangeChange"
+            />
           </bubbleBoxTrigger>
           <button
             type="button"

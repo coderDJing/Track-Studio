@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import type { ISongInfo, ITrackMetadataUpdatePayload } from 'src/types/globals'
 import { parseFilenameTags, type FilenameTag, type FilenameTagPreview } from '@shared/filenameTags'
+import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps<{ filePaths: string[] }>()
@@ -170,9 +171,9 @@ const fieldLabel = (k: FilenameTag) =>
             </td>
             <td v-for="key in keys" :key="key">
               <div v-if="row.preview" class="field">
-                <input
+                <singleCheckbox
                   v-model="row.checked[key]"
-                  type="checkbox"
+                  size="compact"
                   :disabled="writing || !eligible(row) || !changed(row, key)"
                   :aria-label="
                     t('metadata.filenameCheck', { field: fieldLabel(key), name: row.name })
@@ -221,9 +222,10 @@ dialog {
   width: min(860px, 94vw);
   max-height: 80vh;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   color: var(--text);
   font: inherit;
 }
@@ -232,12 +234,16 @@ dialog[open] {
   flex-direction: column;
 }
 dialog::backdrop {
-  background: rgb(0 0 0 / 35%);
+  background: rgba(0, 0, 0, 0.45);
 }
 header,
 footer {
   padding: 12px 16px;
   flex: none;
+  background: var(--bg-chrome);
+}
+header {
+  border-bottom: 1px solid var(--border);
 }
 h2 {
   margin: 0;
@@ -287,10 +293,10 @@ input[type='text'] {
   box-sizing: border-box;
   min-width: 0;
   width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  padding: 5px;
-  background: var(--bg);
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 4px;
+  padding: 5px 8px;
+  background: var(--vscode-input-bg, var(--bg-elev));
   color: var(--text);
   font: inherit;
 }
@@ -298,9 +304,6 @@ input:focus-visible,
 button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-input[type='checkbox'] {
-  accent-color: var(--accent);
 }
 small {
   display: block;

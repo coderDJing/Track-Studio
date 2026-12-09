@@ -7,7 +7,7 @@ export function useAnchoredPopover(
   anchor: Ref<HTMLElement | null>,
   panel: Ref<HTMLElement | null>,
   options: {
-    width?: number
+    width?: number | ((anchor: DOMRect) => number)
     maxHeight: () => number
     center?: boolean
     alignBefore?: boolean
@@ -28,9 +28,11 @@ export function useAnchoredPopover(
     }
     if (element) {
       const rect = trigger.getBoundingClientRect()
+      const targetWidth =
+        typeof options.width === 'function' ? options.width(rect) : (options.width ?? rect.width)
       const { left, top, width, maxHeight } = positionPopover({
         anchor: rect,
-        width: options.width ?? rect.width,
+        width: targetWidth,
         contentHeight: options.contentHeight?.() ?? element.scrollHeight + 2,
         maxHeight: options.maxHeight(),
         center: options.center,

@@ -4,6 +4,7 @@
     :id="id"
     class="base-select"
     :class="{
+      'base-select--compact': size === 'compact',
       'base-select--open': isOpen && !disabled,
       'base-select--disabled': disabled
     }"
@@ -34,7 +35,10 @@
           v-if="isOpen"
           ref="panelRef"
           class="base-select__floating"
+          :class="{ 'base-select__floating--compact': size === 'compact' }"
           :style="panelStyle"
+          @pointerdown.stop
+          @mousedown.stop
           @keydown="handleKeydown"
         >
           <OverlayScrollbarsComponent
@@ -148,6 +152,14 @@ const props = defineProps({
   showBubble: {
     type: Boolean,
     default: true
+  },
+  size: {
+    type: String as PropType<'default' | 'compact'>,
+    default: 'default'
+  },
+  dropdownMinWidth: {
+    type: Number,
+    default: 0
   }
 })
 
@@ -165,6 +177,7 @@ const triggerRef = ref<HTMLElement | null>(null)
 
 const panelRef = ref<HTMLElement | null>(null)
 const panelStyle = useAnchoredPopover(isOpen, triggerRef, panelRef, {
+  width: (rect) => Math.max(rect.width, props.dropdownMinWidth || 0),
   maxHeight: () => props.maxHeight,
   contentHeight: () => (panelRef.value?.querySelector('ul')?.scrollHeight ?? 0) + 2
 })
@@ -244,6 +257,9 @@ defineExpose({
   openDropdown() {
     triggerRef.value?.focus({ preventScroll: true })
     openDropdown()
+  },
+  focus(options?: FocusOptions) {
+    triggerRef.value?.focus(options)
   }
 })
 
@@ -403,6 +419,19 @@ onBeforeUnmount(() => {
   }
 }
 
+.base-select--compact {
+  height: 24px;
+  padding: 0 22px 0 8px;
+  border-radius: 3px;
+  font-size: 12px;
+
+  .base-select__arrow {
+    right: 4px;
+    width: 13px;
+    height: 13px;
+  }
+}
+
 .base-select--disabled {
   cursor: not-allowed;
   color: var(--text-weak);
@@ -450,6 +479,11 @@ onBeforeUnmount(() => {
 .base-select__floating {
   z-index: 79;
   box-sizing: border-box;
+}
+
+.base-select__floating--compact .base-select__option {
+  padding: 4px 8px;
+  font-size: 12px;
 }
 
 .base-select__dropdown {

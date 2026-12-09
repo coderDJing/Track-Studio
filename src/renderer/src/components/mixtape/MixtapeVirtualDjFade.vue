@@ -2,6 +2,7 @@
 import { computed, inject, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import singleCheckbox from '../singleCheckbox.vue'
 import { formatSongHotCueTime } from '@shared/hotCues'
 import {
   parseFadeTime,
@@ -120,11 +121,11 @@ defineExpose({ valid, selection })
       <p v-if="enabled && !valid" role="alert">{{ t('mixtape.vdjInvalidFade') }}</p>
       <p v-else-if="enabled && conflict" role="status">{{ t('mixtape.vdjFade.conflict') }}</p>
     </details>
-    <label class="include"
-      ><input v-model="enabled" :disabled="busy" type="checkbox" />{{
-        t('mixtape.vdjFade.include')
-      }}</label
-    >
+    <div class="include">
+      <singleCheckbox v-model="enabled" size="compact" :disabled="busy">
+        {{ t('mixtape.vdjFade.include') }}
+      </singleCheckbox>
+    </div>
   </section>
 </template>
 
@@ -140,12 +141,7 @@ defineExpose({ valid, selection })
   top: 11px;
   display: flex;
   align-items: center;
-  gap: 4px;
   color: var(--text);
-  cursor: pointer;
-}
-.include input {
-  accent-color: var(--accent);
 }
 .fade-points {
   margin: 6px 0;

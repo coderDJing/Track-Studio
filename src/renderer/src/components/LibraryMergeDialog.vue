@@ -877,15 +877,15 @@ onUnmounted(() => {
 }
 
 .library-merge-dialog__status--success {
-  color: var(--success, #107c10);
+  color: var(--success-text);
 }
 
 .library-merge-dialog__status--warning {
-  color: var(--warning, #b67500);
+  color: var(--warning-text);
 }
 
 .library-merge-dialog__status--error {
-  color: var(--error, #f56c6c);
+  color: var(--danger-text);
 }
 
 .library-merge-dialog__source-issue {
@@ -894,9 +894,9 @@ onUnmounted(() => {
   gap: 10px;
   margin-top: 12px;
   padding: 11px 12px;
-  border: 1px solid color-mix(in srgb, var(--error, #f56c6c) 48%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--danger-text) 48%, var(--border));
   border-radius: 7px;
-  background: color-mix(in srgb, var(--error, #f56c6c) 9%, var(--bg));
+  background: color-mix(in srgb, var(--danger-text) 9%, var(--bg));
 }
 
 .library-merge-dialog__source-issue-icon {
@@ -906,7 +906,7 @@ onUnmounted(() => {
   height: 18px;
   place-items: center;
   border-radius: 50%;
-  background: var(--error, #f56c6c);
+  background: var(--danger-text);
   color: #fff;
   font-size: 12px;
   font-weight: 700;

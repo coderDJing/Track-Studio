@@ -119,18 +119,30 @@ function count(id: string, total: number) {
   width: min(400px, 82vw);
   max-height: 70vh;
   box-sizing: border-box;
-  padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
+  padding: 0;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   color: var(--text);
 }
 .import-batch-dialog::backdrop {
-  background: rgb(0 0 0 / 32%);
+  background: rgba(0, 0, 0, 0.45);
 }
 .import-batch-dialog header {
   justify-content: space-between;
-  margin-bottom: 12px;
+  padding: 10px 16px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+}
+.import-batch-error,
+.import-batch-status,
+.import-batch-dialog > p[role='status'] {
+  margin: 0;
+  padding: 12px 16px;
+}
+.import-batch-list {
+  padding: 4px 12px 12px;
 }
 h2 {
   font-size: 16px;

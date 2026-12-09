@@ -8,6 +8,7 @@ import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import ChoiceDialog from '@renderer/components/choiceDialog.vue'
 import confirm from '@renderer/components/confirmDialog'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import emitter from '@renderer/utils/mitt'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
@@ -233,13 +234,13 @@ const resolvePreviewStatusLabel = (status: IBatchRenamePreviewStatus) => {
   }
 }
 
-const handlePreviewSelection = async (itemId: string, event: Event) => {
-  const input = event.target as HTMLInputElement
-  const focused = document.activeElement === input
+const handlePreviewSelection = async (itemId: string, checked: boolean) => {
+  const active = document.activeElement
+  const focused = active instanceof HTMLInputElement && active.type === 'checkbox'
   const index = pageStart.value + pageItems.value.findIndex((item) => item.id === itemId)
-  selectionMap.value[itemId] = input.checked
+  selectionMap.value[itemId] = checked
   await nextTick()
-  if (!focused || input.isConnected || document.activeElement !== document.body) return
+  if (!focused || active.isConnected || document.activeElement !== document.body) return
   const remaining = shell.value?.querySelectorAll<HTMLInputElement>('.preview-row input')
   const next =
     remaining?.[Math.min(Math.max(0, index - pageStart.value), remaining.length - 1)] ??
@@ -473,11 +474,11 @@ const selectCloseAction = async (action: string) => {
             <div class="preview-rows">
               <div v-for="item in pageItems" :key="item.id" class="preview-row">
                 <div class="cell checkbox-cell">
-                  <input
-                    type="checkbox"
+                  <singleCheckbox
+                    size="compact"
                     :disabled="executing"
                     :aria-label="item.originalFileName"
-                    :checked="!!selectionMap[item.id]"
+                    :model-value="!!selectionMap[item.id]"
                     @change="handlePreviewSelection(item.id, $event)"
                   />
                 </div>

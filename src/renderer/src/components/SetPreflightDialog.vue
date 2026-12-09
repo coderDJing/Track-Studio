@@ -165,9 +165,10 @@ dialog {
   width: min(650px, 92vw);
   max-height: 75vh;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   color: var(--text);
   font: inherit;
 }
@@ -176,7 +177,7 @@ dialog[open] {
   flex-direction: column;
 }
 dialog::backdrop {
-  background: rgb(0 0 0 / 32%);
+  background: rgba(0, 0, 0, 0.45);
 }
 header,
 footer,
@@ -188,6 +189,7 @@ footer {
   display: flex;
   align-items: center;
   gap: 10px;
+  background: var(--bg-chrome);
 }
 header {
   border-bottom: 1px solid var(--border);
@@ -209,8 +211,18 @@ small {
 }
 progress {
   width: 100%;
-  height: 5px;
-  accent-color: var(--accent);
+  height: 6px;
+  appearance: none;
+}
+progress::-webkit-progress-bar {
+  border-radius: 999px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
 }
 .list {
   overflow: auto;

@@ -13,6 +13,7 @@ import {
   type ReviewField
 } from '@shared/metadataVersionReview'
 import { t } from '@renderer/utils/translate'
+import singleCheckbox from './singleCheckbox.vue'
 
 const props = defineProps<{
   item: IMetadataAutoFillItemResult
@@ -36,6 +37,13 @@ const changed = computed(() => changedReviewFields(props.review))
 const selected = ref<ReviewField[]>(
   changed.value.filter((key) => isEmptyTag(props.review.local[key]))
 )
+function toggleField(key: ReviewField, checked: boolean) {
+  if (checked) {
+    if (!selected.value.includes(key)) selected.value = [...selected.value, key]
+  } else {
+    selected.value = selected.value.filter((item) => item !== key)
+  }
+}
 const extraFields = computed(() =>
   reviewFields.filter(
     (key) =>
@@ -166,9 +174,13 @@ async function write() {
         <tbody v-if="preview || expanded">
           <tr v-for="key in preview ? changed : extraFields" :key="key">
             <th scope="row">
-              <label v-if="preview"
-                ><input v-model="selected" type="checkbox" :value="key" :disabled="busy" />
-                {{ label(key) }}</label
+              <singleCheckbox
+                v-if="preview"
+                size="compact"
+                :model-value="selected.includes(key)"
+                :disabled="busy"
+                @change="toggleField(key, $event)"
+                >{{ label(key) }}</singleCheckbox
               ><template v-else>{{ label(key) }}</template>
             </th>
             <td v-for="side in sides" :key="side">
@@ -305,9 +317,8 @@ mark {
 .table-footer {
   padding: 10px 0;
 }
-input {
-  accent-color: var(--accent);
-  vertical-align: middle;
+tbody th :deep(.text) {
+  color: inherit;
 }
 img {
   width: 64px;

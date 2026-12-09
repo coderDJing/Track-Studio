@@ -5,6 +5,7 @@ import MixtapeBackingSwapControl from './MixtapeBackingSwapControl.vue'
 import openContextMenu from '../rightClickMenu'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import {
   SAMPLE_GAIN_MAX_DB,
@@ -48,6 +49,26 @@ const { t, n } = useI18n()
 const plane = ref<HTMLElement>()
 const selectedId = ref('')
 const editingVolume = ref<SampleCurve | ''>('')
+const sampleCurveBands: SampleCurve[] = ['volume', 'low', 'mid', 'high', 'filter', 'echo', 'reverb']
+const sampleCurveOptions = computed<SelectOption[]>(() => [
+  {
+    value: '',
+    label: t(editingVolume.value ? 'mixtape.sampleCurve.close' : 'mixtape.sampleCurve.label')
+  },
+  ...sampleCurveBands.map((band) => ({
+    value: band,
+    label: t('mixtape.sampleCurve.' + band)
+  }))
+])
+const handleSampleCurveChange = (value: string | number | boolean | null | undefined) => {
+  if (value === '') {
+    editingVolume.value = ''
+    return
+  }
+  if (typeof value === 'string' && (sampleCurveBands as readonly string[]).includes(value)) {
+    editingVolume.value = value as SampleCurve
+  }
+}
 watch(selectedId, () => {
   editingVolume.value = ''
 })
@@ -434,23 +455,18 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
             /></svg
         ></bubbleBoxTrigger>
         <bubbleBoxTrigger tag="span" :title="t('mixtape.sampleVolume.hint')">
-          <select
-            v-model="editingVolume"
+          <BaseSelect
             class="sample-volume-toggle"
+            size="compact"
+            width="auto"
+            :dropdown-min-width="108"
+            :show-bubble="false"
+            :model-value="editingVolume"
+            :options="sampleCurveOptions"
             :aria-label="t('mixtape.sampleCurve.label')"
+            @update:model-value="handleSampleCurveChange"
             @keydown.stop
-          >
-            <option value="">
-              {{ t(editingVolume ? 'mixtape.sampleCurve.close' : 'mixtape.sampleCurve.label') }}
-            </option>
-            <option
-              v-for="band in ['volume', 'low', 'mid', 'high', 'filter', 'echo', 'reverb']"
-              :key="band"
-              :value="band"
-            >
-              {{ t('mixtape.sampleCurve.' + band) }}
-            </option>
-          </select>
+          />
         </bubbleBoxTrigger>
         <label class="sample-clip__gain">
           {{ t('mixtape.mixParamVolume') }}
@@ -589,16 +605,24 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
     right: 1px;
   }
 }
-.sample-volume-toggle {
-  font: inherit;
+:deep(.sample-volume-toggle.base-select) {
+  height: 21px;
+  font-size: 11px;
   color: var(--text);
   background: var(--bg-elev);
-  border: 0;
+  border-color: transparent;
   border-radius: 3px;
-  padding: 2px 4px;
-  cursor: pointer;
+  padding: 0 18px 0 5px;
 }
-.is-volume-editing .sample-volume-toggle {
+:deep(.sample-volume-toggle.base-select:hover) {
+  border-color: var(--border);
+}
+:deep(.sample-volume-toggle .base-select__arrow) {
+  right: 3px;
+  width: 11px;
+  height: 11px;
+}
+.is-volume-editing :deep(.sample-volume-toggle.base-select) {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }

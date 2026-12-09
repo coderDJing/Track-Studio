@@ -13,6 +13,7 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useSongCartStore } from '@renderer/stores/songCart'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import ConfirmDialog from '@renderer/components/confirmDialog.vue'
+import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import WaveformPreviewCell from '@renderer/pages/modules/songsArea/SongListRows/WaveformPreviewCell.vue'
 import { focusSongFromGlobalSearch } from '@renderer/utils/focusSongFromGlobalSearch'
@@ -715,16 +716,17 @@ onBeforeUnmount(() => {
 
     <footer class="song-cart-panel__footer">
       <bubbleBoxTrigger
-        tag="label"
+        tag="span"
         class="song-cart-panel__toggle"
         :title="t('songCart.autoRemoveTip')"
       >
-        <input
-          type="checkbox"
-          :checked="cart.autoRemoveOnDragOut"
-          @change="cart.setAutoRemove(!cart.autoRemoveOnDragOut)"
-        />
-        {{ t('songCart.autoRemove') }}
+        <singleCheckbox
+          size="compact"
+          :model-value="cart.autoRemoveOnDragOut"
+          @change="cart.setAutoRemove($event)"
+        >
+          {{ t('songCart.autoRemove') }}
+        </singleCheckbox>
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
         tag="span"

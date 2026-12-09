@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import singleCheckbox from '../singleCheckbox.vue'
 import { lastBackingSwapBeat } from '@shared/mixtapeBackingSwap'
 
 const props = defineProps<{
@@ -43,15 +44,15 @@ function commit(event: Event) {
         t(optional || splitBass ? 'mixtape.libraryFit.swapBassHint' : 'mixtape.libraryFit.swapHint')
       "
     >
-      <label v-if="optional">
-        <input
-          type="checkbox"
-          :checked="beat !== null"
-          :disabled="busy"
-          @change="emit('change', beat === null ? (startLate ? max : 0) : null)"
-        />
+      <singleCheckbox
+        v-if="optional"
+        size="compact"
+        :model-value="beat !== null"
+        :disabled="busy"
+        @change="emit('change', $event ? (startLate ? max : 0) : null)"
+      >
         {{ t('mixtape.libraryFit.swap') }}
-      </label>
+      </singleCheckbox>
       <span v-else>{{ t('mixtape.libraryFit.swap') }}</span>
     </bubbleBoxTrigger>
     <template v-if="beat !== null">
@@ -72,16 +73,16 @@ function commit(event: Event) {
   </div>
 </template>
 <style scoped>
-.backing-swap,
-label {
+.backing-swap {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-}
-.backing-swap {
   color: var(--text-secondary);
   font: inherit;
+}
+.backing-swap :deep(.text) {
+  color: inherit;
 }
 input {
   margin: 0;
