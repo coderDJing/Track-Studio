@@ -115,13 +115,15 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button {
+  position: relative;
+  overflow: hidden;
   width: 34px;
   height: 15px;
   padding: 0 0 0 2px;
-  border: 1px solid var(--shell-border);
+  border: 1px solid var(--border-strong, var(--shell-border));
   border-radius: 3px;
-  background: var(--bg-chrome, var(--shell-panel));
-  color: var(--text-muted, var(--text-weak));
+  background: var(--vscode-btn-bg, var(--bg-elev));
+  color: var(--text-weak, var(--text));
   font-size: 9px;
   font-weight: 500;
   line-height: 1;
@@ -137,13 +139,13 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button:hover:not(:disabled) {
-  border-color: var(--border-strong, var(--shell-border));
+  border-color: var(--accent);
   background: var(--vscode-btn-hover, var(--hover));
   color: var(--text-bright, var(--text));
 }
 
 .deck-band-controls__button:disabled {
-  opacity: 0.42;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
@@ -154,7 +156,7 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 .deck-band-controls__button--high:not(.is-active),
 .deck-band-controls__button--mid:not(.is-active),
 .deck-band-controls__button--low:not(.is-active) {
-  color: var(--text-weak);
+  color: var(--text-weak, var(--text));
   text-decoration: line-through;
 }
 
@@ -182,9 +184,18 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button--auto-gain.is-unavailable {
-  border-color: var(--shell-border);
-  box-shadow: inset 2px 0 0 var(--danger-text, #f14c4c);
+  border-color: color-mix(in srgb, var(--danger-text, #f14c4c) 50%, var(--border-strong));
   color: var(--danger-text, #f14c4c);
+}
+
+.deck-band-controls__button--auto-gain.is-unavailable::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--danger-text, #f14c4c);
 }
 
 .deck-band-controls__button--high.is-active {
@@ -208,19 +219,24 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button.is-active {
-  border-color: var(--border-strong, var(--shell-border));
-  background: var(--bg-elev);
+  border-color: color-mix(in srgb, var(--band-color, var(--accent)) 48%, var(--border-strong));
+  background: var(--vscode-btn-hover, var(--hover));
   color: var(--text-bright, var(--text));
   font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--band-color, var(--accent));
+}
+
+.deck-band-controls__button.is-active::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--band-color, var(--accent));
 }
 
 .deck-band-controls__button--cue-monitor.is-active {
   --band-color: var(--shell-cue-accent, #cca700);
-  border-color: var(--border-strong, var(--shell-border));
-  background: var(--bg-elev);
-  color: var(--text-bright, var(--text));
-  box-shadow: inset 2px 0 0 var(--band-color);
 }
 
 @keyframes deck-auto-gain-pulse {
