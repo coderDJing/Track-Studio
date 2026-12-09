@@ -9,16 +9,6 @@ import { formatPreviewBpm } from '@renderer/components/MixtapeBeatAlignDialog.co
 
 type DeckKey = HorizontalBrowseDeckKey
 
-export const resolveHorizontalBrowseLightThemeActive = (themeMode: unknown) => {
-  if (themeMode === 'light') return true
-  if (themeMode === 'dark') return false
-  if (typeof document === 'undefined') return false
-  return (
-    document.documentElement.classList.contains('theme-light') ||
-    document.body.classList.contains('theme-light')
-  )
-}
-
 type ResolveDeckWaveformPlaybackActiveParams = {
   deck: DeckKey
   snapshot: HorizontalBrowseTransportDeckSnapshot

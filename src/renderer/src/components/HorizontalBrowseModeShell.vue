@@ -66,7 +66,6 @@ import { useHorizontalBrowseWaveformPresentationCoordinator } from '@renderer/co
 import { createHorizontalBrowseWaveformPresentationShellBridge } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationShellBridge'
 import { createHorizontalBrowseModeShellDetailTransactions } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellDetailTransactions'
 import {
-  resolveHorizontalBrowseLightThemeActive,
   resolveHorizontalBrowseDeckToolbarBpmInputValue,
   resolveHorizontalBrowseDeckWaveformPlaybackActive
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellPresentationResolvers'
@@ -108,9 +107,6 @@ const editDetailZoomState = ref<SharedDetailZoomState>(
 )
 const horizontalBrowseViewMode = computed<HorizontalBrowseViewMode>(() => props.viewMode)
 const isEditMode = computed(() => horizontalBrowseViewMode.value === 'edit')
-const isLightTheme = computed(() =>
-  resolveHorizontalBrowseLightThemeActive(runtime.setting?.themeMode || 'system')
-)
 watch(
   isEditMode,
   (editMode) => {
@@ -949,7 +945,6 @@ onUnmounted(() => {
     class="horizontal-shell"
     :class="{
       'is-edit-mode': isEditMode,
-      'is-light-theme': isLightTheme,
       'is-fader-controls-expanded': faderControlsExpanded && !isEditMode
     }"
     @pointerdown.capture="handlePlayerInteraction"
