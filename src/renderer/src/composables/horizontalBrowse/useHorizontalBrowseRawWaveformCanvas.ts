@@ -576,7 +576,8 @@ export const useHorizontalBrowseRawWaveformCanvas = (
         stableWaveformSource,
         stableOverscanCssPx,
         viewportLeftCssPx: wrapRect.left,
-        pixelRatio
+        pixelRatio,
+        allowNegativeTimeline: options.allowNegativeTimeline()
       })
     const duplicateStableRevisionRenderPending =
       stableWaveformSource &&

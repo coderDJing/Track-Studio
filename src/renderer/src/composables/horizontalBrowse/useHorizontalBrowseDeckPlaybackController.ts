@@ -561,7 +561,8 @@ export const useHorizontalBrowseDeckPlaybackController = (
     dragState.token += 1
 
     const token = dragState.token
-    const targetSec = clampDeckTimelineSeconds(deck, Number(payload.anchorSec) || 0)
+    const rawTargetSec = clampDeckTimelineSeconds(deck, Number(payload.anchorSec) || 0)
+    const targetSec = shouldResume ? rawTargetSec : Math.max(0, rawTargetSec)
     queueDeckScrubPreviewRequest(deck, {
       token,
       active: false,

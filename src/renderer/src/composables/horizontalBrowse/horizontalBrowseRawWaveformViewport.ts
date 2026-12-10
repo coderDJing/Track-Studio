@@ -26,14 +26,17 @@ type RenderViewportParams = {
   stableOverscanCssPx: number
   viewportLeftCssPx: number
   pixelRatio: number
+  allowNegativeTimeline?: boolean
 }
 
 export const resolveHorizontalBrowseRawWaveformRenderViewport = (params: RenderViewportParams) => {
+  const rawPreviewAnchorSec =
+    params.rangeStartSec + params.rangeDurationSec * HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO
+  const normalizedPreviewAnchorSec = params.allowNegativeTimeline
+    ? rawPreviewAnchorSec || 0
+    : Math.max(0, rawPreviewAnchorSec)
   const renderAnchorSec = params.usePreviewStart
-    ? Math.max(
-        0,
-        params.rangeStartSec + params.rangeDurationSec * HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO
-      )
+    ? normalizedPreviewAnchorSec
     : params.playbackSeconds
   const renderWidth = Math.max(1, params.renderWidth)
   const renderDurationSec = Math.max(0.0001, params.renderRangeDurationSec)

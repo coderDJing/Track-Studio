@@ -866,6 +866,7 @@ const {
       ? props.presentationState.owner === 'seek' || props.presentationState.linked === true
       : true,
   resolvePlaybackActive: () => waveformPlaybackActive.value,
+  resolveDragResumeOnRelease: () => Boolean(props.playing || waveformPlaybackActive.value),
   maybeContinueWaveformSource,
   drawWaveformNow,
   scheduleDraw,

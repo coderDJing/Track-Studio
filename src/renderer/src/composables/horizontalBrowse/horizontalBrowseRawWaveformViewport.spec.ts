@@ -133,6 +133,27 @@ describe('大波形分块的屏幕像素对齐', () => {
     expect(songOriginScaledPx).toBeCloseTo(Math.round(songOriginScaledPx), 7)
   })
 
+  it('允许负时间轴时，usePreviewStart 保留歌曲开头前的负时间锚点', () => {
+    const viewport = resolveHorizontalBrowseRawWaveformRenderViewport({
+      usePreviewStart: true,
+      rangeStartSec: -5.5,
+      rangeDurationSec: 6,
+      playbackSeconds: 0,
+      playheadCanvasX: 3500,
+      renderWidth: 7000,
+      renderRangeDurationSec: 42,
+      stableWaveformSource: true,
+      stableOverscanCssPx: 3000,
+      viewportLeftCssPx: 12.3,
+      pixelRatio: 1.75,
+      allowNegativeTimeline: true
+    })
+    expect(viewport.renderAnchorSec).toBeCloseTo(-2.5, 9)
+    expect(viewport.viewportRangeStartSec).toBeCloseTo(-5.5, 2)
+    const songOriginScaledPx = (12.3 - 3000 - (viewport.renderRangeStartSec * 7000) / 42) * 1.75
+    expect(songOriginScaledPx).toBeCloseTo(Math.round(songOriginScaledPx), 7)
+  })
+
   it('逐帧 worker 绘制路径保留原始时间范围', () => {
     const viewport = resolveHorizontalBrowseRawWaveformRenderViewport({
       usePreviewStart: false,

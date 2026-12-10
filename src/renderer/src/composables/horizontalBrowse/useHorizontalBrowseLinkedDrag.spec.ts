@@ -224,4 +224,53 @@ describe('linked drag and pause handoff', () => {
       h.stop()
     }
   })
+
+  it('unlinked paused drag into negative time clamps seek target back to 0s on release', async () => {
+    const h = createHarness(false)
+    h.params.resolveDualTransportSyncEnabled = () => false
+    Object.assign(h.snapshot.bottom, {
+      syncEnabled: false,
+      syncLock: 'off',
+      currentSec: 0,
+      renderCurrentSec: 0
+    })
+    try {
+      h.controller.handleDeckRawWaveformDragStart('bottom')
+      h.controller.handleDeckRawWaveformDragEnd('bottom', {
+        anchorSec: -2.8,
+        committed: true
+      })
+      expect(h.params.notifyDeckSeekIntent).toHaveBeenCalledExactlyOnceWith('bottom', 0)
+      await vi.waitFor(() =>
+        expect(h.params.nativeTransport.seek).toHaveBeenCalledExactlyOnceWith('bottom', 0)
+      )
+      expect(h.params.nativeTransport.setPlaying).not.toHaveBeenCalledWith('bottom', true)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it('unlinked playing drag into negative time preserves negative lead-in target and resumes', async () => {
+    const h = createHarness(true)
+    h.params.resolveDualTransportSyncEnabled = () => false
+    Object.assign(h.snapshot.bottom, { syncEnabled: false, syncLock: 'off' })
+    vi.mocked(h.params.nativeTransport.seek).mockImplementation(async (deck, sec) => {
+      h.snapshot[deck].currentSec = sec
+      h.snapshot[deck].renderCurrentSec = sec
+    })
+    try {
+      h.controller.handleDeckRawWaveformDragStart('bottom')
+      h.controller.handleDeckRawWaveformDragEnd('bottom', {
+        anchorSec: -2.8,
+        committed: true
+      })
+      expect(h.params.notifyDeckSeekIntent).toHaveBeenCalledExactlyOnceWith('bottom', -2.8)
+      await vi.waitFor(() =>
+        expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('bottom', true)
+      )
+      expect(h.params.nativeTransport.seek).toHaveBeenCalledExactlyOnceWith('bottom', -2.8)
+    } finally {
+      h.stop()
+    }
+  })
 })

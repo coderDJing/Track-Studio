@@ -8,6 +8,7 @@ const createHarness = (linkedRelease = true) => {
   const linkedDragAnchorSec = ref<number | null>(null)
   const linkedReleaseActive = ref(linkedRelease)
   const hasSong = ref(true)
+  const playing = ref(false)
   const previewStartSec = ref(5)
   const callOrder: string[] = []
   const beginDragReleaseHandoff = vi.fn(() => callOrder.push('handoff'))
@@ -19,6 +20,17 @@ const createHarness = (linkedRelease = true) => {
   })
   const drawWaveformNow = vi.fn()
   const scrubReanchor = vi.fn()
+  const scrubStop = vi.fn()
+  const emitDragSessionEnd = vi.fn()
+  const windowListeners = new Map<string, EventListener>()
+  vi.stubGlobal('window', {
+    addEventListener: vi.fn((type: string, listener: EventListener) => {
+      windowListeners.set(type, listener)
+    }),
+    removeEventListener: vi.fn((type: string) => {
+      windowListeners.delete(type)
+    })
+  })
   let api!: ReturnType<typeof createHorizontalBrowseWaveformPointerInteraction>
 
   const scope = effectScope()
@@ -45,18 +57,19 @@ const createHarness = (linkedRelease = true) => {
         start: vi.fn(),
         update: vi.fn(),
         reanchor: scrubReanchor,
-        stop: vi.fn()
+        stop: scrubStop
       },
       handlePreviewMouseDownForGridTargetSelect: () => false,
       emitToolbarState: vi.fn(),
       schedulePersistGridDefinition: vi.fn(),
       emitDragSessionStart: vi.fn(),
-      emitDragSessionEnd: vi.fn(),
+      emitDragSessionEnd,
       emitZoomChange: vi.fn(),
       linkedDragActive: () => linkedDragActive.value,
       linkedDragAnchorSec: () => linkedDragAnchorSec.value,
       linkedReleaseActive: () => linkedReleaseActive.value,
-      resolvePlaybackActive: () => false,
+      resolvePlaybackActive: () => playing.value,
+      resolveDragResumeOnRelease: () => playing.value,
       maybeContinueWaveformSource: vi.fn(),
       drawWaveformNow,
       scheduleDraw: vi.fn(),
@@ -81,7 +94,11 @@ const createHarness = (linkedRelease = true) => {
     updateDragCanvasPresentation,
     endDragCanvasPresentation,
     drawWaveformNow,
-    scrubReanchor
+    scrubReanchor,
+    scrubStop,
+    emitDragSessionEnd,
+    playing,
+    windowListeners
   }
 }
 
@@ -156,6 +173,69 @@ describe('createHorizontalBrowseWaveformPointerInteraction', () => {
     expect(harness.previewStartSec.value).toBeCloseTo(-8.12, 6)
     expect(harness.scrubReanchor).toHaveBeenCalledExactlyOnceWith(-3.12)
     expect(harness.updateDragCanvasPresentation).toHaveBeenCalledOnce()
+    harness.scope.stop()
+  })
+
+  it('暂停态单轨拖到负时间松手时回弹并归零到歌曲开头 0 秒', () => {
+    const harness = createHarness()
+    harness.playing.value = false
+    harness.previewStartSec.value = -5 // anchor = 0s
+
+    harness.api.handlePointerDown({
+      button: 0,
+      pointerId: 1,
+      clientX: 100,
+      pointerType: 'mouse',
+      preventDefault: vi.fn()
+    } as unknown as PointerEvent)
+
+    // 向右拖动 210px（3 秒），进入 -3s 负时间区间
+    harness.windowListeners.get('pointerup')?.({
+      pointerId: 1,
+      clientX: 310,
+      pointerType: 'mouse'
+    } as unknown as PointerEvent)
+
+    expect(harness.previewStartSec.value).toBe(-5)
+    expect(harness.beginDragReleaseHandoff).toHaveBeenCalledExactlyOnceWith(0)
+    expect(harness.endDragCanvasPresentation).toHaveBeenCalledExactlyOnceWith(-5, false)
+    expect(harness.scrubStop).toHaveBeenCalledExactlyOnceWith({ flushPending: false })
+    expect(harness.emitDragSessionEnd).toHaveBeenCalledExactlyOnceWith({
+      anchorSec: 0,
+      committed: true
+    })
+    harness.scope.stop()
+  })
+
+  it('播放态单轨拖到负时间松手时不回弹，保留负时间锚点继续播放', () => {
+    const harness = createHarness()
+    harness.playing.value = true
+    harness.previewStartSec.value = -5 // anchor = 0s
+
+    harness.api.handlePointerDown({
+      button: 0,
+      pointerId: 2,
+      clientX: 100,
+      pointerType: 'mouse',
+      preventDefault: vi.fn()
+    } as unknown as PointerEvent)
+    // 拖拽期间底层会先暂停，松手判断仍以起拖前播放态为准
+    harness.playing.value = false
+
+    harness.windowListeners.get('pointerup')?.({
+      pointerId: 2,
+      clientX: 310,
+      pointerType: 'mouse'
+    } as unknown as PointerEvent)
+
+    expect(harness.previewStartSec.value).toBeCloseTo(-8, 6)
+    expect(harness.beginDragReleaseHandoff).toHaveBeenCalledExactlyOnceWith(-3)
+    expect(harness.endDragCanvasPresentation).toHaveBeenCalledExactlyOnceWith(-8, false)
+    expect(harness.scrubStop).toHaveBeenCalledExactlyOnceWith({ flushPending: true })
+    expect(harness.emitDragSessionEnd).toHaveBeenCalledExactlyOnceWith({
+      anchorSec: -3,
+      committed: true
+    })
     harness.scope.stop()
   })
 })

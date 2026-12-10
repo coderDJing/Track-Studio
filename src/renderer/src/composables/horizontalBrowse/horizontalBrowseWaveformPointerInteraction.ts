@@ -50,6 +50,7 @@ type PointerInteractionOptions = {
   linkedDragAnchorSec?: () => number | null
   linkedReleaseActive?: () => boolean
   resolvePlaybackActive: () => boolean
+  resolveDragResumeOnRelease?: () => boolean
   maybeContinueWaveformSource: (anchorSec?: number) => void
   drawWaveformNow: (options?: { preferPreviewStart?: boolean; viewportOnly?: boolean }) => void
   scheduleDraw: (drawOptions?: { preferPreviewStart?: boolean; viewportOnly?: boolean }) => void
@@ -65,6 +66,7 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
   let lastDragClientX = 0
   let dragStartSec = 0
   let activeDragPointerId: number | null = null
+  let dragResumeOnRelease = false
   let linkedDragPresentationActive = false
 
   const finishLinkedDragPresentation = (committed = false) => {
@@ -160,9 +162,22 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
 
   const stopDragging = (commitPlayhead = false, refreshWaveform = true) => {
     if (!options.dragging.value) return
-    const finalAnchorSec = options.resolvePreviewAnchorSec()
-    const finalPreviewStartSec = options.previewStartSec.value
+    const rawFinalAnchorSec = options.resolvePreviewAnchorSec()
     const committed = commitPlayhead && options.hasSong()
+    const shouldBounceNegativeReleaseToStart =
+      committed &&
+      !dragResumeOnRelease &&
+      options.linkedDragActive?.() !== true &&
+      rawFinalAnchorSec < 0
+    if (shouldBounceNegativeReleaseToStart) {
+      const visibleDuration = options.resolveVisibleDurationSec()
+      options.previewStartSec.value = options.clampPreviewStart(
+        -visibleDuration * HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO
+      )
+    }
+    const finalAnchorSec = shouldBounceNegativeReleaseToStart ? 0 : rawFinalAnchorSec
+    const finalPreviewStartSec = options.previewStartSec.value
+    dragResumeOnRelease = false
     if (committed && refreshWaveform) {
       options.beginDragReleaseHandoff(finalAnchorSec)
     } else {
@@ -174,7 +189,9 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
     )
     options.dragging.value = false
     activeDragPointerId = null
-    options.scrubPreview.stop({ flushPending: committed && refreshWaveform })
+    options.scrubPreview.stop({
+      flushPending: committed && refreshWaveform && !shouldBounceNegativeReleaseToStart
+    })
     window.removeEventListener('pointermove', handleDragPointerMove)
     window.removeEventListener('pointerup', handleWindowPointerUp)
     window.removeEventListener('pointercancel', handleWindowPointerCancel)
@@ -193,6 +210,9 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
   const beginWaveformDrag = (event: PointerEvent) => {
     options.clearDragReleaseHandoff()
     finishLinkedDragPresentation()
+    dragResumeOnRelease = Boolean(
+      (options.resolveDragResumeOnRelease ?? options.resolvePlaybackActive)()
+    )
     options.dragging.value = true
     activeDragPointerId = event.pointerId
     dragStartClientX = event.clientX

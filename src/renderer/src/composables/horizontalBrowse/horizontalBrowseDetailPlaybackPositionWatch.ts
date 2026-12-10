@@ -142,6 +142,9 @@ export const watchHorizontalBrowseDetailPlaybackPosition = (
         }
         if (resumedFromLinkedGridVisualPending && params.linkedGridVisualTransactionCommitted()) {
           params.setLinkedGridVisualTransactionCommitted(false)
+          if (dragPresentationReleaseActive) {
+            params.syncDragPresentationReleaseViewportStart(safeSeconds)
+          }
           return
         }
         params.setLinkedGridVisualTransactionCommitted(false)
