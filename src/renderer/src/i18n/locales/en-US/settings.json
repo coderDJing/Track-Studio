@@ -26,6 +26,7 @@
       "neuralScopeHint": "The neural network builds a constant-Q spectrogram per frame and runs a CNN, so analysis takes noticeably longer. Changes affect newly queued and reanalyzed tracks only."
     },
     "showPlaylistTrackCount": "Show track count after playlist name",
+    "hideSongCart": "Hide crate",
     "curatedArtistTracking": {
       "title": "Curated artist tracking",
       "desc": "When a track is added to Curated, its artist is remembered together with the track fingerprints. Matching artists in Filter get a soft gold highlight, and these records are also synced to the cloud.",

@@ -1069,7 +1069,7 @@ onBeforeUnmount(() => {
     @skip="dismissUserGuideStep"
   />
   <DownloadTasksOverlay />
-  <SongCartOverlay v-if="!runtime.librarySetupActive" />
+  <SongCartOverlay v-if="!runtime.librarySetupActive && runtime.setting.hideSongCart !== true" />
   <LibraryMergeDialog v-if="libraryMergeDialogVisible" @close="libraryMergeDialogVisible = false" />
   <LibraryMergeDialog
     v-if="curatedLibraryMergeDialogVisible"

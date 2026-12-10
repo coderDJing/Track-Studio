@@ -2,6 +2,7 @@
 import { computed, inject, ref } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import ColorPicker from '@renderer/components/ColorPicker.vue'
+import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import { t } from '@renderer/utils/translate'
 import { DEFAULT_ACCENT_COLOR, normalizeAccentColor } from '@renderer/utils/accentColor'
@@ -16,6 +17,7 @@ import { settingDialogContextKey, type SettingDialogContext } from './context'
 import SettingsPage from './SettingsPage.vue'
 import SettingsGroup from './SettingsGroup.vue'
 import SettingRow from './SettingRow.vue'
+import BooleanSettingRow from './BooleanSettingRow.vue'
 
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
@@ -104,6 +106,13 @@ const userGuideAudienceOptions = computed(() => [
   { label: t('userGuide.identity.general'), value: 'general' },
   { label: t('userGuide.identity.veteran'), value: 'veteran' }
 ])
+
+const hideSongCart = computed({
+  get: () => runtime.setting.hideSongCart === true,
+  set: (value: boolean) => {
+    runtime.setting.hideSongCart = value
+  }
+})
 
 const recentCacheCountDraft = ref<number | string>(
   runtime.setting.recentDialogSelectedSongListMaxCount
@@ -220,6 +229,14 @@ const updateRecentDialogCacheMaxCount = async () => {
           @blur="updateRecentDialogCacheMaxCount()"
         />
       </SettingRow>
+
+      <BooleanSettingRow id="hideSongCart" control-id="setting-checkbox-hideSongCart">
+        <singleCheckbox
+          id="setting-checkbox-hideSongCart"
+          v-model="hideSongCart"
+          @change="setSetting('hideSongCart')"
+        />
+      </BooleanSettingRow>
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.userGuide">

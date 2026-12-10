@@ -26,6 +26,7 @@
       "neuralScopeHint": "神经网络逐帧构建常数 Q 频谱并跑卷积网络，分析耗时明显增加；修改后只影响新入队和重新分析的曲目。"
     },
     "showPlaylistTrackCount": "在歌单名称后显示曲目数量",
+    "hideSongCart": "隐藏暂存箱",
     "curatedArtistTracking": {
       "title": "精选艺人联动",
       "desc": "当曲目被加入精选库时，自动记住它的艺人与对应曲目指纹；筛选库里命中这些艺人时会做金色高亮，这些记录也会参与云同步。",

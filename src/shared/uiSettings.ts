@@ -25,7 +25,8 @@ export const UI_SETTING_KEYS = [
   'nextTrackSpeedRange',
   'showPlaylistTrackCount',
   'recentDialogSelectedSongListMaxCount',
-  'songListBubbleAlways'
+  'songListBubbleAlways',
+  'hideSongCart'
 ] as const
 
 export type UiSettingKey = (typeof UI_SETTING_KEYS)[number]

@@ -908,6 +908,8 @@ interface ISettingConfig {
   windowsContextMenuSignature?: string
   // 是否在歌单名称后显示曲目数量
   showPlaylistTrackCount: boolean
+  // 是否隐藏暂存箱悬浮球与面板（默认显示）
+  hideSongCart?: boolean
   // 直写 Rekordbox 时复制歌曲的固定存放目录
   rekordboxDesktopTrackStorageDir?: string
   // 直写 Serato 时复制歌曲的固定存放目录

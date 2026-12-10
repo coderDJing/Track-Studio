@@ -69,7 +69,8 @@ const sanitizeUiSettings = (input: Record<string, unknown>): UiSettings => {
       case 'showTitleAudioVisualizer':
       case 'horizontalBrowseFaderControlsExpanded':
       case 'showPlaylistTrackCount':
-      case 'songListBubbleAlways': {
+      case 'songListBubbleAlways':
+      case 'hideSongCart': {
         const v = normalizeBoolean(value)
         if (v !== undefined) output[key] = v
         break

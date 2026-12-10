@@ -42,6 +42,7 @@ export type SettingId =
   | 'persistSongFilters'
   | 'showPlaylistTrackCount'
   | 'songListBubbleAlways'
+  | 'hideSongCart'
   | 'autoScrollToCurrentSong'
   | 'currentLibraryPath'
   | 'reselectLibrary'
@@ -191,6 +192,12 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     page: 'general',
     labelKey: 'userGuide.settingTitle',
     aliases: ['使用指引', '引导', '新手', '老手', 'rekordbox 用户', 'user guide']
+  },
+  {
+    id: 'hideSongCart',
+    page: 'general',
+    labelKey: 'settings.hideSongCart',
+    aliases: ['暂存箱', '隐藏暂存箱', '悬浮球', 'crate', 'song cart', 'cart']
   },
 
   // ── 播放器 ───────────────────────────────────────────────────────────────
