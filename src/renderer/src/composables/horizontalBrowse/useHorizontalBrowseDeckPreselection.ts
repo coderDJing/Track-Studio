@@ -191,9 +191,27 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
     cancelBeatSyncAfterApply.top = applyingBeatSync.top
     cancelBeatSyncAfterApply.bottom = applyingBeatSync.bottom
   }
-  watch(params.editMode, (editMode) => {
-    if (editMode) clearPending()
-  })
+
+  // 进入双轨模式时两轨 Beat Sync 默认开启：复用 pending 机制，等两轨都加载完成并有 BPM
+  // 后按手动点击的同一路径激活（允许对齐）；已开启的轨道不再重复请求。
+  const requestDefaultBeatSync = () => {
+    for (const deck of ['top', 'bottom'] as const) {
+      if (params.resolveDeckSnapshot(deck).syncEnabled || pendingBeatSync[deck]) continue
+      pendingBeatSync[deck] = true
+    }
+  }
+
+  watch(
+    params.editMode,
+    (editMode) => {
+      if (editMode) {
+        clearPending()
+        return
+      }
+      requestDefaultBeatSync()
+    },
+    { immediate: true }
+  )
 
   return {
     pendingMasterDeck,
