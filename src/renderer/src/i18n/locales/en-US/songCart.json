@@ -25,7 +25,8 @@
     "target": {
       "deckTop": "Deck A",
       "deckBottom": "Deck B",
-      "player": "Main Player"
+      "player": "Main Player",
+      "editPlayer": "Edit Player"
     },
     "menu": {
       "play": "Load in player",

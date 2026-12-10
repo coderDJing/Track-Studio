@@ -221,6 +221,8 @@ interface Runtime {
     playingSong: null | ISongInfo
     playingSongListUUID: string
     playingSongListData: ISongInfo[]
+    /** 主播放器此刻是否真的在播放（仅加载不算） */
+    playing: boolean
   }
   miniPlayerSession: MiniPlayerSession
   bottomInfoTaskProgress: MiniPlayerTaskProgress
@@ -233,6 +235,9 @@ interface Runtime {
     topSongListData: ISongInfo[]
     bottomSongListData: ISongInfo[]
     leaderDeck: null | 'top' | 'bottom'
+    /** 上轨此刻是否真的在播放；编辑模式下以编辑播放器的状态为准 */
+    topPlaying: boolean
+    bottomPlaying: boolean
   }
   externalPlaylist: {
     songs: ISongInfo[]
@@ -386,7 +391,8 @@ export const useRuntimeStore = defineStore('runtime', {
         //播放器相关
         playingSong: null, //正在播放的歌曲信息
         playingSongListUUID: '', //正在播放的歌单的UUID
-        playingSongListData: [] //正在播放的歌单的曲目数组
+        playingSongListData: [], //正在播放的歌单的曲目数组
+        playing: false
       },
       miniPlayerSession: {
         open: false,
@@ -400,7 +406,9 @@ export const useRuntimeStore = defineStore('runtime', {
         bottomSongListUUID: '',
         topSongListData: [],
         bottomSongListData: [],
-        leaderDeck: null
+        leaderDeck: null,
+        topPlaying: false,
+        bottomPlaying: false
       },
       externalPlaylist: {
         songs: [],

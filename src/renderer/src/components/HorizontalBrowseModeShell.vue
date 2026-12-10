@@ -577,6 +577,15 @@ provideHorizontalBrowsePitch({
   locked: isDeckMasterTempoEnabled,
   send: nativeTransport.setPitch
 })
+// 暂存箱等壳外组件要靠这个判断「这一轨此刻是否真的在播」。
+watch(
+  () => [topDeckVisiblePlaying.value, bottomDeckUiPlaying.value] as const,
+  ([top, bottom]) => {
+    runtime.horizontalBrowseDecks.topPlaying = top
+    runtime.horizontalBrowseDecks.bottomPlaying = bottom
+  },
+  { immediate: true }
+)
 const handleTopDeckEjectSong = () => {
   if (isEditMode.value) {
     audioEdit.handleContextChange(() => handleDeckEjectSong('top'))
@@ -936,6 +945,8 @@ onUnmounted(() => {
   runtime.horizontalBrowseDecks.topSong = null
   runtime.horizontalBrowseDecks.bottomSong = null
   runtime.horizontalBrowseDecks.leaderDeck = null
+  runtime.horizontalBrowseDecks.topPlaying = false
+  runtime.horizontalBrowseDecks.bottomPlaying = false
   clearAllDeckSongListSources()
 })
 </script>

@@ -52,6 +52,19 @@
     height: 18px;
     pointer-events: none;
   }
+
+  &.is-playing::after {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 9px;
+    height: 9px;
+    box-sizing: content-box;
+    border: 2px solid var(--bg-elev);
+    border-radius: 50%;
+    background: var(--accent);
+    content: '';
+  }
 }
 
 .song-cart-ball__badge {
@@ -133,6 +146,7 @@
 .song-cart-panel__title-group,
 .song-cart-panel__actions,
 .song-cart-panel__toggle,
+.song-cart-row__meta,
 .song-cart-row__origin,
 .song-cart-row__warning {
   display: inline-flex;
@@ -289,6 +303,25 @@
   &.is-flash {
     animation: song-cart-row-flash 720ms ease;
   }
+
+  &.is-playing {
+    .song-cart-row__title {
+      color: var(--accent);
+    }
+  }
+}
+
+.song-cart-row__meta {
+  flex: none;
+  gap: 6px;
+  min-width: 0;
+}
+
+.song-cart-row__playing-source {
+  flex: none;
+  color: var(--text-weak);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 @keyframes song-cart-row-flash {

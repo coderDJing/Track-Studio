@@ -25,7 +25,8 @@
     "target": {
       "deckTop": "上轨",
       "deckBottom": "下轨",
-      "player": "主播放器"
+      "player": "主播放器",
+      "editPlayer": "编辑播放器"
     },
     "menu": {
       "play": "加载到播放器",

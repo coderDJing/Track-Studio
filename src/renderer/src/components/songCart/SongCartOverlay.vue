@@ -18,6 +18,7 @@ import rightClickMenu from '@renderer/components/rightClickMenu'
 import WaveformPreviewCell from '@renderer/pages/modules/songsArea/SongListRows/WaveformPreviewCell.vue'
 import { focusSongFromGlobalSearch } from '@renderer/utils/focusSongFromGlobalSearch'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { createSongRowPlaybackLookup } from '@renderer/utils/songRowPlaybackIdentity'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import {
@@ -126,6 +127,51 @@ const itemKey = (item: SongCartItem) =>
   }) || '—'
 
 const itemOrigin = (item: SongCartItem) => item.originLabel || t('songCart.origin.file')
+
+// 三个播放来源：浏览主播放器、双轨上/下轨（编辑模式下上轨就是编辑播放器）。
+const playingSources = computed(() => {
+  const decks = runtime.horizontalBrowseDecks
+  const sources: Array<{ song: ISongInfo | null; label: string }> = []
+  if (runtime.playingData.playing) {
+    sources.push({ song: runtime.playingData.playingSong, label: t('songCart.target.player') })
+  }
+  if (decks.topPlaying) {
+    sources.push({
+      song: decks.topSong,
+      label:
+        runtime.mainWindowBrowseMode === 'edit'
+          ? t('songCart.target.editPlayer')
+          : t('songCart.target.deckTop')
+    })
+  }
+  if (decks.bottomPlaying) {
+    sources.push({ song: decks.bottomSong, label: t('songCart.target.deckBottom') })
+  }
+  return sources
+})
+
+const playingLabelsByItemId = computed(() => {
+  const labels = new Map<string, string[]>()
+  const sources = playingSources.value
+  if (!sources.length || !cart.items.length) return labels
+  const idBySong = new Map(cart.items.map((item) => [item.song, item.id]))
+  const lookup = createSongRowPlaybackLookup(
+    cart.items.map((item) => item.song),
+    (song) => idBySong.get(song) || ''
+  )
+  for (const source of sources) {
+    for (const id of lookup(source.song)) {
+      if (!id) continue
+      const current = labels.get(id)
+      if (current) current.push(source.label)
+      else labels.set(id, [source.label])
+    }
+  }
+  return labels
+})
+
+const playingLabelsOf = (item: SongCartItem) => playingLabelsByItemId.value.get(item.id) || []
+const hasPlayingItem = computed(() => playingLabelsByItemId.value.size > 0)
 
 const resolveInsertIndexFromEvent = (event: DragEvent): number => {
   const listEl = listRef.value
@@ -459,7 +505,8 @@ onBeforeUnmount(() => {
     :class="{
       'is-moving': moving,
       'is-accepting': isIncomingSongDrag,
-      'is-drag-over': ballDragOver
+      'is-drag-over': ballDragOver,
+      'is-playing': hasPlayingItem
     }"
     :style="ballStyle"
     :title="t('songCart.open')"
@@ -602,6 +649,7 @@ onBeforeUnmount(() => {
             class="song-cart-row"
             :class="{
               'is-selected': cart.selectedIds.includes(item.id),
+              'is-playing': playingLabelsOf(item).length > 0,
               'is-flash': flashingIds.has(item.id),
               'insert-before': insertIndex === index,
               'insert-after': index === cart.count - 1 && insertIndex === cart.count
@@ -654,23 +702,28 @@ onBeforeUnmount(() => {
               <bubbleBoxTrigger class="song-cart-clip" :title="item.song.artist" only-when-overflow>
                 {{ item.song.artist || t('tracks.unknownArtist') }}
               </bubbleBoxTrigger>
-              <div class="song-cart-row__origin">
-                <svg
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M1.5 4h5l1.4 1.5h6.6v7h-13z" />
-                </svg>
-                <bubbleBoxTrigger
-                  class="song-cart-clip"
-                  :title="itemOrigin(item)"
-                  only-when-overflow
-                >
-                  {{ itemOrigin(item) }}
-                </bubbleBoxTrigger>
+              <div class="song-cart-row__meta">
+                <span v-if="playingLabelsOf(item).length" class="song-cart-row__playing-source">
+                  {{ playingLabelsOf(item).join(' · ') }}
+                </span>
+                <div class="song-cart-row__origin">
+                  <svg
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M1.5 4h5l1.4 1.5h6.6v7h-13z" />
+                  </svg>
+                  <bubbleBoxTrigger
+                    class="song-cart-clip"
+                    :title="itemOrigin(item)"
+                    only-when-overflow
+                  >
+                    {{ itemOrigin(item) }}
+                  </bubbleBoxTrigger>
+                </div>
               </div>
             </div>
             <div

@@ -502,6 +502,13 @@ const hotkeyActions = {
 }
 
 const isPlaying = computed(() => audioPlayer.value?.playingState.value ?? false)
+watch(
+  isPlaying,
+  (value) => {
+    runtime.playingData.playing = value
+  },
+  { immediate: true }
+)
 const parseDurationToSeconds = (input: unknown) => {
   const raw = String(input || '').trim()
   if (!raw) return 0
@@ -638,6 +645,7 @@ const handleGlobalPlayerShortcut = createMainPlayerGlobalShortcutHandler({
 
 onUnmounted(() => {
   runtime.playerReady = false
+  runtime.playingData.playing = false
   keyboardPercentSeek.clear('unmount')
   clearManualSeekTimer()
   clearMetadataPreloadTimer()
