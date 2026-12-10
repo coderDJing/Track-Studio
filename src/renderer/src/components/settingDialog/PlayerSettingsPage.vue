@@ -124,7 +124,7 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
 
 <template>
   <SettingsPage page="player">
-    <SettingsGroup title-key="settings.groups.playerBehavior">
+    <SettingsGroup title-key="settings.groups.playerBehavior" paired>
       <BooleanSettingRow id="autoPlayNextSong" control-id="setting-checkbox-autoPlayNext">
         <singleCheckbox
           id="setting-checkbox-autoPlayNext"
@@ -139,7 +139,7 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
           :aria-label="t('player.audioOutputDevice')"
           :model-value="selectedAudioOutputId"
           :options="audioOutputSelectOptions"
-          :width="240"
+          width="var(--settings-select-width, 240px)"
           :disabled="!audioOutputSupported"
           @change="handleAudioOutputChange"
         />
@@ -184,12 +184,12 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
       </SettingRow>
     </SettingsGroup>
 
-    <SettingsGroup title-key="settings.groups.playerDisplay">
+    <SettingsGroup title-key="settings.groups.playerDisplay" paired>
       <SettingRow id="waveformMode" inline>
         <BaseSelect
           v-model="runtime.setting.waveformMode"
           :options="waveformModeOptions"
-          :width="220"
+          width="var(--settings-select-width, 220px)"
           @change="setSetting('waveformMode')"
         />
       </SettingRow>
@@ -198,7 +198,7 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
         <BaseSelect
           v-model="runtime.setting.keyDisplayStyle"
           :options="keyDisplayStyleOptions"
-          :width="220"
+          width="var(--settings-select-width, 220px)"
           @change="setSetting('keyDisplayStyle')"
         />
       </SettingRow>
@@ -227,11 +227,7 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.playbackRange">
-      <BooleanSettingRow
-        id="enablePlaybackRange"
-        control-id="setting-checkbox-enablePlaybackRange"
-        stacked
-      >
+      <BooleanSettingRow id="enablePlaybackRange" control-id="setting-checkbox-enablePlaybackRange">
         <bubbleBoxTrigger :title="t('horizontalBrowse.playbackRangeKeyboardHint')" shortcut="R">
           <singleCheckbox
             id="setting-checkbox-enablePlaybackRange"
@@ -242,17 +238,17 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
       </BooleanSettingRow>
 
       <template v-if="runtime.setting.enablePlaybackRange">
-        <SettingRow id="playbackRangeMode">
+        <SettingRow id="playbackRangeMode" inline>
           <BaseSelect
             v-model="playbackRangeModeModel"
             :options="playbackRangeModeOptions"
-            :width="220"
+            width="var(--settings-select-width, 220px)"
             @change="setSetting('playbackRangeMode')"
           />
         </SettingRow>
 
         <template v-if="playbackRangeModeModel === 'section'">
-          <SettingRow id="playbackRangeSectionKinds" stacked>
+          <SettingRow id="playbackRangeSectionKinds">
             <div class="settings-checkbox-list">
               <singleCheckbox
                 v-for="option in playbackRangeSectionKindOptions"
@@ -269,11 +265,11 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
             </div>
           </SettingRow>
 
-          <SettingRow id="playbackRangeSectionMatchMode">
+          <SettingRow id="playbackRangeSectionMatchMode" inline>
             <BaseSelect
               v-model="playbackRangeSectionMatchModeModel"
               :options="playbackRangeSectionMatchModeOptions"
-              :width="220"
+              width="var(--settings-select-width, 220px)"
               @change="setSetting('playbackRangeSectionMatchMode')"
             />
           </SettingRow>

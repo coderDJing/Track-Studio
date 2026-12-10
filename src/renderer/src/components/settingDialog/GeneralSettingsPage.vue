@@ -154,18 +154,18 @@ const updateRecentDialogCacheMaxCount = async () => {
 
 <template>
   <SettingsPage page="general">
-    <SettingsGroup title-key="settings.groups.appearance">
-      <SettingRow id="themeMode" control-id="setting-select-themeMode" stacked inline>
+    <SettingsGroup title-key="settings.groups.appearance" paired>
+      <SettingRow id="themeMode" control-id="setting-select-themeMode" inline>
         <BaseSelect
           id="setting-select-themeMode"
           v-model="runtime.setting.themeMode"
           :options="themeModeOptions"
-          :width="220"
+          width="var(--settings-select-width, 220px)"
           @change="setSetting('themeMode')"
         />
       </SettingRow>
 
-      <SettingRow id="accentColor" stacked>
+      <SettingRow id="accentColor" inline>
         <div class="settings-accent-control">
           <div class="settings-accent-swatches">
             <button
@@ -193,12 +193,12 @@ const updateRecentDialogCacheMaxCount = async () => {
       </SettingRow>
     </SettingsGroup>
 
-    <SettingsGroup title-key="settings.groups.interface">
+    <SettingsGroup title-key="settings.groups.interface" paired>
       <SettingRow id="language" inline>
         <BaseSelect
           v-model="runtime.setting.language"
           :options="languageOptions"
-          :width="220"
+          width="var(--settings-select-width, 220px)"
           @change="setSetting('language')"
         />
       </SettingRow>
@@ -207,7 +207,7 @@ const updateRecentDialogCacheMaxCount = async () => {
         <BaseSelect
           v-model="browserPlayerRightTrackInfoModel"
           :options="browserPlayerRightTrackInfoOptions"
-          :width="150"
+          width="var(--settings-select-width, 220px)"
           :max-height="280"
           @change="setSetting('browserPlayerRightTrackInfo')"
         />
@@ -216,7 +216,6 @@ const updateRecentDialogCacheMaxCount = async () => {
       <SettingRow
         id="recentDialogSelectedSongListMaxCount"
         control-id="setting-input-recentSongListCache"
-        stacked
         inline
       >
         <input
@@ -240,10 +239,11 @@ const updateRecentDialogCacheMaxCount = async () => {
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.userGuide">
-      <SettingRow id="userGuideAudience" stacked>
+      <SettingRow id="userGuideAudience">
         <singleRadioGroup
           v-model="userGuideAudience"
           name="userGuideIdentity"
+          class="settings-guide-options"
           :options="userGuideAudienceOptions"
           :option-font-size="12"
           @change="setSetting('userGuideAudience')"

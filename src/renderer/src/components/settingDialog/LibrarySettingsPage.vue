@@ -62,7 +62,7 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
         />
       </BooleanSettingRow>
 
-      <SettingRow id="songListBubbleAlways" stacked>
+      <SettingRow id="songListBubbleAlways">
         <singleRadioGroup
           v-model="songListBubbleMode"
           name="songListBubble"
@@ -79,7 +79,6 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
       <BooleanSettingRow
         id="persistSongFilters"
         control-id="setting-checkbox-persistFiltersAfterRestart"
-        stacked
       >
         <singleCheckbox
           id="setting-checkbox-persistFiltersAfterRestart"
@@ -93,7 +92,6 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
       <BooleanSettingRow
         id="curatedArtistTracking"
         control-id="setting-checkbox-curatedArtistTracking"
-        stacked
       >
         <singleCheckbox
           id="setting-checkbox-curatedArtistTracking"
@@ -130,7 +128,7 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.libraryLocation">
-      <SettingRow id="currentLibraryPath" stacked>
+      <SettingRow id="currentLibraryPath">
         <bubbleBoxTrigger tag="div" class="settings-path-display" :title="currentLibraryPathText">
           {{ currentLibraryPathText }}
         </bubbleBoxTrigger>
@@ -146,7 +144,7 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
         </div>
       </SettingRow>
 
-      <SettingRow id="reselectLibrary" stacked inline>
+      <SettingRow id="reselectLibrary" inline>
         <button
           type="button"
           class="settings-inline-button"

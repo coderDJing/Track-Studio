@@ -176,7 +176,6 @@ const onFingerprintModeChange = async () => {
       <BooleanSettingRow
         id="showIdleAnalysisStatus"
         control-id="setting-checkbox-showIdleAnalysisStatus"
-        stacked
       >
         <singleCheckbox
           id="setting-checkbox-showIdleAnalysisStatus"
@@ -187,7 +186,7 @@ const onFingerprintModeChange = async () => {
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.stemModel">
-      <SettingRow id="ultraStemModel" stacked>
+      <SettingRow id="ultraStemModel">
         <div class="settings-hint settings-hint--first">
           {{ t('settings.ultraStemModel.desc') }}
         </div>
@@ -217,7 +216,6 @@ const onFingerprintModeChange = async () => {
       <BooleanSettingRow
         id="autoFillSkipCompleted"
         control-id="setting-checkbox-autoFillSkipCompleted"
-        stacked
       >
         <singleCheckbox
           id="setting-checkbox-autoFillSkipCompleted"
@@ -229,11 +227,7 @@ const onFingerprintModeChange = async () => {
         </template>
       </BooleanSettingRow>
 
-      <SettingRow
-        id="metadataFillAutoSimilarity"
-        control-id="setting-input-metadataFillAuto"
-        stacked
-      >
+      <SettingRow id="metadataFillAutoSimilarity" control-id="setting-input-metadataFillAuto">
         <div class="settings-number-row">
           <input
             id="setting-input-metadataFillAuto"
@@ -253,11 +247,7 @@ const onFingerprintModeChange = async () => {
         </template>
       </SettingRow>
 
-      <SettingRow
-        id="metadataFillConfirmSimilarity"
-        control-id="setting-input-metadataFillConfirm"
-        stacked
-      >
+      <SettingRow id="metadataFillConfirmSimilarity" control-id="setting-input-metadataFillConfirm">
         <div class="settings-number-row">
           <input
             id="setting-input-metadataFillConfirm"
@@ -290,7 +280,7 @@ const onFingerprintModeChange = async () => {
         </template>
       </SettingRow>
 
-      <SettingRow id="fingerprintMode" stacked>
+      <SettingRow id="fingerprintMode">
         <singleRadioGroup
           v-model="fingerprintModeModel"
           name="fpMode"
@@ -320,7 +310,7 @@ const onFingerprintModeChange = async () => {
         <div class="settings-hint">{{ t('fingerprints.modeIncompatibleWarning') }}</div>
       </SettingRow>
 
-      <SettingRow id="scanFormats" stacked>
+      <SettingRow id="scanFormats">
         <div class="settings-format-list">
           <div v-for="format in allFormats" :key="format" class="settings-format-item">
             <label :for="'setting-checkbox-ext-' + format">.{{ format }}</label>

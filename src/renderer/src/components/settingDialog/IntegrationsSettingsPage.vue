@@ -127,7 +127,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
           @change="setSetting('qqMusicRemoveLocalFiles')"
         />
       </SettingRow>
-      <SettingRow id="qqMusicCache" inline stacked>
+      <SettingRow id="qqMusicCache" inline>
         <BaseSelect
           :model-value="qqCacheLimit"
           :options="[0, 32, 64, 128].map((value) => ({ value, label: value + ' MiB' }))"
@@ -198,7 +198,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
         </template>
       </SettingRow>
 
-      <SettingRow id="neteaseCache" inline stacked>
+      <SettingRow id="neteaseCache" inline>
         <BaseSelect
           :model-value="neteaseCacheModel"
           :options="neteaseCacheOptions"
@@ -228,7 +228,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
         </template>
       </SettingRow>
 
-      <SettingRow id="neteaseRemovePlaylistLocalFiles" inline stacked>
+      <SettingRow id="neteaseRemovePlaylistLocalFiles" inline>
         <BaseSelect
           v-model="neteaseRemovePlaylistLocalFilesModel"
           :options="neteaseRemovePlaylistLocalFilesOptions"
@@ -242,7 +242,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
     </SettingsGroup>
 
     <SettingsGroup title-key="settings.groups.metadataRecognition">
-      <SettingRow id="acoustIdUserKey" control-id="setting-acoustid-key" stacked>
+      <SettingRow id="acoustIdUserKey" control-id="setting-acoustid-key">
         <div class="settings-hint settings-hint--first">
           {{ t('metadata.acoustidSettingSummary') }}
         </div>
@@ -297,7 +297,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
         <div class="settings-hint">{{ t('metadata.acoustidSettingRateHint') }}</div>
       </SettingRow>
 
-      <SettingRow id="discogsUserToken" control-id="setting-discogs-token" stacked>
+      <SettingRow id="discogsUserToken" control-id="setting-discogs-token">
         <div class="settings-hint settings-hint--first">
           {{ t('metadata.discogsSettingSummary') }}
         </div>
@@ -397,7 +397,6 @@ const enableExplorerContextMenuModel = computed<boolean>({
       <BooleanSettingRow
         id="enableExplorerContextMenu"
         control-id="setting-checkbox-enableExplorerContextMenu"
-        stacked
       >
         <singleCheckbox
           id="setting-checkbox-enableExplorerContextMenu"
@@ -413,8 +412,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
 .dj-directory-list {
   grid-column: 1 / -1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: inherit;
   overflow: hidden;
 }
 

@@ -82,11 +82,7 @@ const clearCloudFingerprints = async () => {
 <template>
   <SettingsPage page="advanced">
     <SettingsGroup title-key="settings.groups.privacyDiagnostics">
-      <BooleanSettingRow
-        id="enableErrorReport"
-        control-id="setting-checkbox-enableErrorReport"
-        stacked
-      >
+      <BooleanSettingRow id="enableErrorReport" control-id="setting-checkbox-enableErrorReport">
         <singleCheckbox
           id="setting-checkbox-enableErrorReport"
           v-model="runtime.setting.enableErrorReport"
@@ -98,8 +94,8 @@ const clearCloudFingerprints = async () => {
       </BooleanSettingRow>
     </SettingsGroup>
 
-    <SettingsGroup title-key="settings.groups.dangerZone" class="settings-group--danger">
-      <SettingRow id="clearFingerprintLibrary" danger>
+    <SettingsGroup title-key="settings.groups.dangerZone" paired class="settings-group--danger">
+      <SettingRow id="clearFingerprintLibrary">
         <div class="settings-hint settings-hint--first">
           {{ t('fingerprints.currentCount', { count: songFingerprintListLength }) }}
         </div>
@@ -114,7 +110,7 @@ const clearCloudFingerprints = async () => {
         </div>
       </SettingRow>
 
-      <SettingRow id="clearCloudData" danger>
+      <SettingRow id="clearCloudData">
         <div class="settings-hint settings-hint--first">{{ t('cloudSync.reset.description') }}</div>
         <div class="settings-button-row">
           <button
@@ -131,9 +127,10 @@ const clearCloudFingerprints = async () => {
     <SettingsGroup
       v-if="isDevOrPrerelease"
       title-key="settings.groups.developerTools"
+      paired
       class="settings-group--danger"
     >
-      <SettingRow id="clearLibraryDirtyData" danger>
+      <SettingRow id="clearLibraryDirtyData">
         <div class="settings-hint settings-hint--first">
           {{ t('settings.clearDirtyData.desc') }}
         </div>
@@ -148,7 +145,7 @@ const clearCloudFingerprints = async () => {
         </div>
       </SettingRow>
 
-      <SettingRow id="clearAnalysisRuntime" danger>
+      <SettingRow id="clearAnalysisRuntime">
         <div class="settings-hint settings-hint--first">
           {{ t('settings.clearAnalysisRuntime.desc') }}
         </div>

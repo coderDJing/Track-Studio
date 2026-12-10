@@ -9,9 +9,7 @@ const props = defineProps<{
   label?: string
   description?: string
   controlId?: string
-  stacked?: boolean
   inline?: boolean
-  danger?: boolean
 }>()
 
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
@@ -29,9 +27,7 @@ const isHighlighted = computed(() => ctx.highlightedSettingId.value === props.id
   <div
     class="settings-row flashing-border"
     :class="{
-      'settings-row--stacked': stacked,
       'settings-row--inline': inline,
-      'settings-row--danger': danger,
       'is-flashing': isHighlighted
     }"
     :data-setting-id="id"

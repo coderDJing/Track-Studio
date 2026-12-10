@@ -26,7 +26,7 @@ const seekPercentModifierDisplay = computed(() => {
 <template>
   <SettingsPage page="shortcuts">
     <SettingsGroup title-key="settings.groups.windowShortcuts">
-      <SettingRow id="globalCallShortcut" control-id="key-globalCallShortcut" stacked inline>
+      <SettingRow id="globalCallShortcut" control-id="key-globalCallShortcut" inline>
         <bubbleBoxTrigger
           id="key-globalCallShortcut"
           tag="button"
@@ -41,7 +41,7 @@ const seekPercentModifierDisplay = computed(() => {
       </SettingRow>
     </SettingsGroup>
 
-    <SettingsGroup title-key="settings.groups.playerShortcuts">
+    <SettingsGroup title-key="settings.groups.playerShortcuts" paired>
       <SettingRow id="shortcutTogglePlayPause" control-id="key-shortcutTogglePlayPause" inline>
         <bubbleBoxTrigger
           id="key-shortcutTogglePlayPause"
