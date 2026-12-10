@@ -209,6 +209,9 @@ const actions = {
   'tracks.resetIndependentListSettingsNetease': 'restore',
   'savedFilters.resetIndependentLayout': 'restore',
   'songCart.menu.play': 'play',
+  'songCart.menu.loadTopDeck': 'play',
+  'songCart.menu.loadBottomDeck': 'play',
+  'songCart.menu.loadEditPlayer': 'play',
   'songCart.menu.locate': 'locate',
   'songCart.menu.remove': 'remove',
   'songCart.menu.removeUnavailable': 'trash'

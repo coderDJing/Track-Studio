@@ -12,7 +12,6 @@ import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useSongCartStore } from '@renderer/stores/songCart'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import ConfirmDialog from '@renderer/components/confirmDialog.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import WaveformPreviewCell from '@renderer/pages/modules/songsArea/SongListRows/WaveformPreviewCell.vue'
@@ -54,8 +53,6 @@ const insertIndex = ref<number | null>(null)
 const flashingIds = ref<Set<string>>(new Set())
 const visibleToast = ref<{ text: string; tone: 'ok' | 'warn' } | null>(null)
 const anchorId = ref('')
-const showClearDialog = ref(false)
-const clearPreviewLimit = 3
 let flashTimer: ReturnType<typeof setTimeout> | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -128,32 +125,46 @@ const itemKey = (item: SongCartItem) =>
 
 const itemOrigin = (item: SongCartItem) => item.originLabel || t('songCart.origin.file')
 
+type PlayingSourceKind = 'player' | 'top' | 'bottom' | 'edit'
+
+type PlayingSourceEntry = {
+  kind: PlayingSourceKind
+  label: string
+}
+
 // 三个播放来源：浏览主播放器、双轨上/下轨（编辑模式下上轨就是编辑播放器）。
 const playingSources = computed(() => {
   const decks = runtime.horizontalBrowseDecks
-  const sources: Array<{ song: ISongInfo | null; label: string }> = []
+  const sources: Array<{ song: ISongInfo | null; kind: PlayingSourceKind; label: string }> = []
   if (runtime.playingData.playing) {
-    sources.push({ song: runtime.playingData.playingSong, label: t('songCart.target.player') })
+    sources.push({
+      song: runtime.playingData.playingSong,
+      kind: 'player',
+      label: t('songCart.target.player')
+    })
   }
   if (decks.topPlaying) {
+    const isEdit = runtime.mainWindowBrowseMode === 'edit'
     sources.push({
       song: decks.topSong,
-      label:
-        runtime.mainWindowBrowseMode === 'edit'
-          ? t('songCart.target.editPlayer')
-          : t('songCart.target.deckTop')
+      kind: isEdit ? 'edit' : 'top',
+      label: t(isEdit ? 'songCart.target.editPlayer' : 'songCart.target.deckTop')
     })
   }
   if (decks.bottomPlaying) {
-    sources.push({ song: decks.bottomSong, label: t('songCart.target.deckBottom') })
+    sources.push({
+      song: decks.bottomSong,
+      kind: 'bottom',
+      label: t('songCart.target.deckBottom')
+    })
   }
   return sources
 })
 
-const playingLabelsByItemId = computed(() => {
-  const labels = new Map<string, string[]>()
+const playingSourcesByItemId = computed(() => {
+  const result = new Map<string, PlayingSourceEntry[]>()
   const sources = playingSources.value
-  if (!sources.length || !cart.items.length) return labels
+  if (!sources.length || !cart.items.length) return result
   const idBySong = new Map(cart.items.map((item) => [item.song, item.id]))
   const lookup = createSongRowPlaybackLookup(
     cart.items.map((item) => item.song),
@@ -162,16 +173,33 @@ const playingLabelsByItemId = computed(() => {
   for (const source of sources) {
     for (const id of lookup(source.song)) {
       if (!id) continue
-      const current = labels.get(id)
-      if (current) current.push(source.label)
-      else labels.set(id, [source.label])
+      const current = result.get(id)
+      const entry: PlayingSourceEntry = { kind: source.kind, label: source.label }
+      if (current) current.push(entry)
+      else result.set(id, [entry])
     }
   }
-  return labels
+  return result
 })
 
-const playingLabelsOf = (item: SongCartItem) => playingLabelsByItemId.value.get(item.id) || []
-const hasPlayingItem = computed(() => playingLabelsByItemId.value.size > 0)
+const playingSourcesOf = (item: SongCartItem) => playingSourcesByItemId.value.get(item.id) || []
+const hasPlayingItem = computed(() => playingSourcesByItemId.value.size > 0)
+
+const PLAYING_BADGE_KEY: Record<PlayingSourceKind, string> = {
+  player: 'songCart.playing.player',
+  top: 'songCart.playing.deckTop',
+  bottom: 'songCart.playing.deckBottom',
+  edit: 'songCart.playing.editPlayer'
+}
+
+const playingBadgeOf = (item: SongCartItem) => {
+  const sources = playingSourcesOf(item)
+  if (!sources.length) return ''
+  if (sources.length === 1) return t(PLAYING_BADGE_KEY[sources[0].kind])
+  return t('songCart.playing.multi', {
+    targets: sources.map((source) => source.label).join(' · ')
+  })
+}
 
 const resolveInsertIndexFromEvent = (event: DragEvent): number => {
   const listEl = listRef.value
@@ -282,13 +310,24 @@ const selectRow = (item: SongCartItem, event: MouseEvent) => {
   anchorId.value = id
 }
 
-const handleRowDblClick = (item: SongCartItem) => {
+const loadCartItemToTarget = (
+  item: SongCartItem,
+  target: { kind: 'player' } | { kind: 'deck'; deck: 'top' | 'bottom' }
+) => {
   if (cart.unavailable[item.id]) return
   if (item.originKind === 'icloud') {
     cart.showToast(t('songCart.reason.downloadToLibraryFirst'), 'warn')
     return
   }
-  loadSongCartItem(item, { kind: 'player' })
+  loadSongCartItem(item, target)
+}
+
+const handleRowDblClick = (item: SongCartItem, event?: MouseEvent) => {
+  if (runtime.mainWindowBrowseMode === 'horizontal' && event?.shiftKey) {
+    loadCartItemToTarget(item, { kind: 'deck', deck: 'bottom' })
+    return
+  }
+  loadCartItemToTarget(item, { kind: 'player' })
 }
 
 const handleRowDragStart = (item: SongCartItem, event: DragEvent) => {
@@ -307,12 +346,6 @@ const handlePanelKeyDown = (event: KeyboardEvent) => {
   if (!cart.selectedIds.length) return
   event.preventDefault()
   cart.removeItems([...cart.selectedIds])
-}
-
-const confirmClear = () => {
-  cart.clear()
-  showClearDialog.value = false
-  toggleExpanded(false)
 }
 
 const canLocateItem = (item: SongCartItem) => {
@@ -360,9 +393,19 @@ const handleRowContextMenu = async (item: SongCartItem, event: MouseEvent) => {
     cart.selectedIds = [item.id]
     anchorId.value = item.id
   }
+  const canLoadItem = !cart.unavailable[item.id] && item.originKind !== 'icloud'
   const firstGroup: IMenu[] = []
-  if (!cart.unavailable[item.id] && item.originKind !== 'icloud') {
-    firstGroup.push({ menuName: 'songCart.menu.play', shortcutKey: '' })
+  if (canLoadItem) {
+    if (runtime.mainWindowBrowseMode === 'horizontal') {
+      firstGroup.push(
+        { menuName: 'songCart.menu.loadTopDeck', shortcutKey: '' },
+        { menuName: 'songCart.menu.loadBottomDeck', shortcutKey: '' }
+      )
+    } else if (runtime.mainWindowBrowseMode === 'edit') {
+      firstGroup.push({ menuName: 'songCart.menu.loadEditPlayer', shortcutKey: '' })
+    } else {
+      firstGroup.push({ menuName: 'songCart.menu.play', shortcutKey: '' })
+    }
   }
   if (canLocateItem(item)) {
     firstGroup.push({ menuName: 'songCart.menu.locate', shortcutKey: '' })
@@ -374,7 +417,13 @@ const handleRowContextMenu = async (item: SongCartItem, event: MouseEvent) => {
   const menuArr = firstGroup.length ? [firstGroup, secondGroup] : [secondGroup]
   const picked = await rightClickMenu({ menuArr, clickEvent: event })
   if (picked === 'cancel') return
-  if (picked.menuName === 'songCart.menu.play') handleRowDblClick(item)
+  if (picked.menuName === 'songCart.menu.play') loadCartItemToTarget(item, { kind: 'player' })
+  else if (picked.menuName === 'songCart.menu.loadTopDeck')
+    loadCartItemToTarget(item, { kind: 'deck', deck: 'top' })
+  else if (picked.menuName === 'songCart.menu.loadBottomDeck')
+    loadCartItemToTarget(item, { kind: 'deck', deck: 'bottom' })
+  else if (picked.menuName === 'songCart.menu.loadEditPlayer')
+    loadCartItemToTarget(item, { kind: 'deck', deck: 'top' })
   else if (picked.menuName === 'songCart.menu.locate') void locateItem(item)
   else if (picked.menuName === 'songCart.menu.remove') cart.removeItems([...cart.selectedIds])
   else if (picked.menuName === 'songCart.menu.removeUnavailable') cart.removeUnavailable()
@@ -574,7 +623,7 @@ onBeforeUnmount(() => {
             class="song-cart-panel__icon-btn"
             :disabled="cart.count === 0"
             :aria-label="t('songCart.clear')"
-            @click="showClearDialog = true"
+            @click="cart.clear()"
           >
             <svg
               viewBox="0 0 16 16"
@@ -649,25 +698,31 @@ onBeforeUnmount(() => {
             class="song-cart-row"
             :class="{
               'is-selected': cart.selectedIds.includes(item.id),
-              'is-playing': playingLabelsOf(item).length > 0,
+              'is-playing': playingSourcesOf(item).length > 0,
               'is-flash': flashingIds.has(item.id),
               'insert-before': insertIndex === index,
               'insert-after': index === cart.count - 1 && insertIndex === cart.count
             }"
             draggable="true"
             @click="selectRow(item, $event)"
-            @dblclick="handleRowDblClick(item)"
+            @dblclick="handleRowDblClick(item, $event)"
             @contextmenu.stop.prevent="handleRowContextMenu(item, $event)"
             @dragstart.stop="handleRowDragStart(item, $event)"
           >
             <div class="song-cart-row__top song-cart-fields">
-              <bubbleBoxTrigger
-                class="song-cart-row__title song-cart-clip"
-                :title="itemDisplayTitle(item)"
-                only-when-overflow
-              >
-                {{ itemDisplayTitle(item) }}
-              </bubbleBoxTrigger>
+              <div class="song-cart-row__title-group">
+                <bubbleBoxTrigger
+                  class="song-cart-row__title song-cart-clip"
+                  :title="itemDisplayTitle(item)"
+                  only-when-overflow
+                >
+                  {{ itemDisplayTitle(item) }}
+                </bubbleBoxTrigger>
+                <span v-if="playingBadgeOf(item)" class="song-cart-row__playing-badge">
+                  <span class="song-cart-row__eq" aria-hidden="true"> <i /><i /><i /> </span>
+                  <span>{{ playingBadgeOf(item) }}</span>
+                </span>
+              </div>
               <span class="song-cart-row__metric">{{ formatBpmDisplay(item.song.bpm, '—') }}</span>
               <bubbleBoxTrigger
                 class="song-cart-row__metric song-cart-clip"
@@ -699,31 +754,32 @@ onBeforeUnmount(() => {
               </bubbleBoxTrigger>
             </div>
             <div class="song-cart-row__details">
-              <bubbleBoxTrigger class="song-cart-clip" :title="item.song.artist" only-when-overflow>
-                {{ item.song.artist || t('tracks.unknownArtist') }}
-              </bubbleBoxTrigger>
-              <div class="song-cart-row__meta">
-                <span v-if="playingLabelsOf(item).length" class="song-cart-row__playing-source">
-                  {{ playingLabelsOf(item).join(' · ') }}
-                </span>
-                <div class="song-cart-row__origin">
-                  <svg
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M1.5 4h5l1.4 1.5h6.6v7h-13z" />
-                  </svg>
-                  <bubbleBoxTrigger
-                    class="song-cart-clip"
-                    :title="itemOrigin(item)"
-                    only-when-overflow
-                  >
-                    {{ itemOrigin(item) }}
-                  </bubbleBoxTrigger>
-                </div>
+              <div class="song-cart-row__artist-wrap">
+                <bubbleBoxTrigger
+                  class="song-cart-row__artist song-cart-clip"
+                  :title="item.song.artist || t('tracks.unknownArtist')"
+                  only-when-overflow
+                >
+                  {{ item.song.artist || t('tracks.unknownArtist') }}
+                </bubbleBoxTrigger>
+              </div>
+              <div class="song-cart-row__origin">
+                <svg
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M1.5 4h5l1.4 1.5h6.6v7h-13z" />
+                </svg>
+                <bubbleBoxTrigger
+                  class="song-cart-clip"
+                  :title="itemOrigin(item)"
+                  only-when-overflow
+                >
+                  {{ itemOrigin(item) }}
+                </bubbleBoxTrigger>
               </div>
             </div>
             <div
@@ -793,32 +849,6 @@ onBeforeUnmount(() => {
       </bubbleBoxTrigger>
     </footer>
   </section>
-
-  <ConfirmDialog
-    v-if="showClearDialog"
-    :title="t('songCart.clear')"
-    :content="[t('songCart.clearConfirm', { count: cart.count })]"
-    :confirm-text="t('songCart.clear')"
-    :confirm-disabled="!cart.count"
-    :inner-width="440"
-    @cancel="showClearDialog = false"
-    @confirm="confirmClear"
-  >
-    <ul class="song-cart-clear__preview">
-      <li v-for="item in cart.items.slice(0, clearPreviewLimit)" :key="item.id">
-        <bubbleBoxTrigger class="song-cart-clip" :title="itemDisplayTitle(item)" only-when-overflow>
-          {{ itemDisplayTitle(item) }}
-        </bubbleBoxTrigger>
-        <bubbleBoxTrigger class="song-cart-clip" :title="itemOrigin(item)" only-when-overflow>
-          {{ itemOrigin(item) }}
-        </bubbleBoxTrigger>
-      </li>
-      <li v-if="cart.count > clearPreviewLimit" class="song-cart-clear__more">
-        {{ t('songCart.moreTracks', { count: cart.count - clearPreviewLimit }) }}
-      </li>
-    </ul>
-    <p class="song-cart-clear__scope">{{ t('songCart.clearScope') }}</p>
-  </ConfirmDialog>
 </template>
 
 <style scoped lang="scss" src="./SongCartOverlay.scss"></style>

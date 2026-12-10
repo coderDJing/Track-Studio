@@ -5,15 +5,12 @@
     "collapse": "收起暂存箱",
     "empty": "把歌单或播放器里的曲目拖到这里",
     "emptyTitle": "暂存箱为空",
-    "moreTracks": "另有 {count} 首",
-    "clearScope": "只移出暂存条目。曲目文件和原歌单都会保留。",
     "selectedCount": "已选 {count} 首",
     "dragOutHint": "可将曲目拖到目标歌单",
     "dropHere": "松手放入暂存箱",
     "autoRemove": "拖出后移出",
     "autoRemoveTip": "成功拖出到目标后，自动从暂存箱移出对应曲目",
     "clear": "清空暂存箱",
-    "clearConfirm": "确定要清空暂存箱里的全部 {count} 首曲目吗？",
     "dragPlayerHint": "拖动曲目到歌单、播放器或暂存箱",
     "itemCount": "{count} 首",
     "origin": {
@@ -28,8 +25,18 @@
       "player": "主播放器",
       "editPlayer": "编辑播放器"
     },
+    "playing": {
+      "player": "正在播放",
+      "deckTop": "上轨播放中",
+      "deckBottom": "下轨播放中",
+      "editPlayer": "编辑播放中",
+      "multi": "{targets} 播放中"
+    },
     "menu": {
       "play": "加载到播放器",
+      "loadTopDeck": "加载到上轨",
+      "loadBottomDeck": "加载到下轨",
+      "loadEditPlayer": "加载到编辑播放器",
       "locate": "定位到原歌单",
       "remove": "从暂存箱移出",
       "removeUnavailable": "移除不可用的曲目"

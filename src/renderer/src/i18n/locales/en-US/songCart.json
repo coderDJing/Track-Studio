@@ -5,15 +5,12 @@
     "collapse": "Collapse crate",
     "empty": "Drag tracks from lists or players here",
     "emptyTitle": "Your crate is empty",
-    "moreTracks": "+{count} more",
-    "clearScope": "This clears the crate entries. Your audio files and source playlists are kept.",
     "selectedCount": "{count} selected",
     "dragOutHint": "Drag tracks to a destination playlist",
     "dropHere": "Drop to add to crate",
     "autoRemove": "Remove on drop",
     "autoRemoveTip": "Automatically remove tracks from crate after a successful drop",
     "clear": "Clear crate",
-    "clearConfirm": "Clear all {count} tracks in the crate?",
     "dragPlayerHint": "Drag track to a playlist, player, or crate",
     "itemCount": "{count} tracks",
     "origin": {
@@ -28,8 +25,18 @@
       "player": "Main Player",
       "editPlayer": "Edit Player"
     },
+    "playing": {
+      "player": "Playing",
+      "deckTop": "Playing on Deck A",
+      "deckBottom": "Playing on Deck B",
+      "editPlayer": "Playing in Editor",
+      "multi": "Playing on {targets}"
+    },
     "menu": {
       "play": "Load in player",
+      "loadTopDeck": "Load into Deck A",
+      "loadBottomDeck": "Load into Deck B",
+      "loadEditPlayer": "Load into Edit Player",
       "locate": "Reveal in source playlist",
       "remove": "Remove from crate",
       "removeUnavailable": "Remove unavailable tracks"
