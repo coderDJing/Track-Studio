@@ -569,6 +569,7 @@ function toggleMenuReview() {
                               :item="item"
                               :source-duration-sec="resolveTrackSourceDurationSeconds(item.track)"
                               :render-zoom="renderZoomLevel"
+                              :top-offset-px="!item.track.fileMissing && item.width >= 44 ? 34 : 20"
                             />
                             <MixtapeStudioTrackAutomation
                               v-if="!item.track.fileMissing"

@@ -10,6 +10,7 @@ const props = defineProps<{
   item: TimelineTrackLayout
   sourceDurationSec: number
   renderZoom: number
+  topOffsetPx?: number
 }>()
 
 const markers = computed(() =>
@@ -22,7 +23,11 @@ const markers = computed(() =>
 </script>
 
 <template>
-  <div v-if="markers.length" class="mixtape-track-cues">
+  <div
+    v-if="markers.length"
+    class="mixtape-track-cues"
+    :style="props.topOffsetPx ? { top: `${props.topOffsetPx}px` } : undefined"
+  >
     <div
       v-for="marker in markers"
       :key="marker.key"
@@ -57,7 +62,7 @@ const markers = computed(() =>
 .mixtape-track-cues {
   position: absolute;
   inset: 0 calc(-1 * var(--lane-track-border-width, 3px));
-  z-index: 4;
+  z-index: 5;
   pointer-events: none;
   overflow: hidden;
 }

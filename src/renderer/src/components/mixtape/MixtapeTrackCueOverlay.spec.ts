@@ -18,7 +18,7 @@ vi.mock('@renderer/components/bubbleBoxTrigger.vue', () => ({
   })
 }))
 
-const render = (theme: string) =>
+const render = (theme: string, topOffsetPx?: number) =>
   renderToString(
     createSSRApp({
       render: () =>
@@ -64,7 +64,8 @@ const render = (theme: string) =>
                 width: 960
               },
               sourceDurationSec: 60,
-              renderZoom: 960 / (60 * BASE_PX_PER_SEC * MIXTAPE_WIDTH_SCALE)
+              renderZoom: 960 / (60 * BASE_PX_PER_SEC * MIXTAPE_WIDTH_SCALE),
+              topOffsetPx
             })
           ])
         ])
@@ -86,6 +87,8 @@ describe('Mixtape cue overlay', () => {
       expect(html).toContain('left:240px;')
       expect(html).toContain('left:480px;')
       expect(html).toContain('left:720px;')
+      const offsetHtml = await render(theme, 34)
+      expect(offsetHtml).toContain('top:34px;')
     }
   )
 

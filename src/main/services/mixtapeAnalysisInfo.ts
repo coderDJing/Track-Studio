@@ -1,4 +1,4 @@
-import type { ISongInfo } from '../../types/globals'
+import type { ISongHotCue, ISongInfo, ISongMemoryCue } from '../../types/globals'
 import type { SongStructureAnalysis } from '../../shared/songStructure'
 
 type MixtapeAnalysisCopyField =
@@ -6,6 +6,8 @@ type MixtapeAnalysisCopyField =
   | 'songStructure'
   | 'key'
   | 'originalKey'
+  | 'hotCues'
+  | 'memoryCues'
   | 'stemStatus'
   | 'stemReadyAt'
   | 'stemModel'
@@ -43,6 +45,8 @@ export type MixtapeAnalysisInfo = Record<string, unknown> & {
   songStructure?: SongStructureAnalysis
   key?: string
   originalKey?: string
+  hotCues?: ISongHotCue[]
+  memoryCues?: ISongMemoryCue[]
   stemStatus?: string
   stemReadyAt?: number
   stemModel?: string
@@ -58,6 +62,8 @@ export const MIXTAPE_ANALYSIS_COPY_FIELDS: MixtapeAnalysisCopyField[] = [
   'songStructure',
   'key',
   'originalKey',
+  'hotCues',
+  'memoryCues',
   'stemStatus',
   'stemReadyAt',
   'stemModel',

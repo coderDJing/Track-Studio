@@ -76,6 +76,10 @@ import {
   MIXTAPE_ANALYSIS_COPY_FIELDS,
   type MixtapeAnalysisInfo
 } from '../services/mixtapeAnalysisInfo'
+import {
+  attachSharedCuesToMixtapeListItems,
+  enrichMixtapeAppendItemsWithSharedCues
+} from '../services/mixtapeTrackCues'
 import { normalizeSongBeatGridMapV2, type SongBeatGridMapV2 } from '../../shared/songBeatGridMapV2'
 import { isLibraryMergeMutationLocked } from '../services/libraryMerge/runtime'
 
@@ -160,11 +164,12 @@ export function registerMixtapeHandlers() {
             const canonicalGrid = sharedGridByFilePath.get(item.filePath)
             return canonicalGrid ? { ...item, canonicalGrid } : item
           })
-      if (readOnly) return { items: itemsWithCanonicalGrid }
+      const hydratedItems = await attachSharedCuesToMixtapeListItems(itemsWithCanonicalGrid)
+      if (readOnly) return { items: hydratedItems }
       const stemConfig = getMixtapeProjectStemConfig(playlistId)
       const stemSummary = summarizeMixtapeStemStatusByPlaylist(playlistId)
       return {
-        items: itemsWithCanonicalGrid,
+        items: hydratedItems,
         recovery,
         studio,
         studioProtectedSources: studio
@@ -453,6 +458,7 @@ export function registerMixtapeHandlers() {
           if (!Object.prototype.hasOwnProperty.call(info, key)) continue
           const value = info[key]
           if (value === undefined || value === null) continue
+          if (Array.isArray(value) && value.length === 0) continue
           if (typeof value === 'string' && !value.trim()) continue
           if (key === 'stemStatus' && value !== 'ready') continue
           Reflect.set(picked, key, value)
@@ -470,9 +476,11 @@ export function registerMixtapeHandlers() {
         for (const key of MIXTAPE_ANALYSIS_COPY_FIELDS) {
           const nextValue = analysisInfo[key]
           if (nextValue === undefined || nextValue === null) continue
+          if (Array.isArray(nextValue) && nextValue.length === 0) continue
           if (
             merged[key] === undefined ||
             merged[key] === null ||
+            (Array.isArray(merged[key]) && (merged[key] as unknown[]).length === 0) ||
             (typeof merged[key] === 'string' && !String(merged[key]).trim())
           ) {
             Reflect.set(merged, key, nextValue)
@@ -591,6 +599,7 @@ export function registerMixtapeHandlers() {
         const studioSourceGrid = readStudioSourceGrid(grids.get(item.filePath))
         item.info = { ...item.info, studioSourceGrid }
       }
+      await enrichMixtapeAppendItemsWithSharedCues(normalizedItems)
       const result = appendMixtapeItems(playlistId, normalizedItems)
       if (result.inserted > 0) {
         const target = getMixtapeStudioWindow(playlistId)?.target.webContents
