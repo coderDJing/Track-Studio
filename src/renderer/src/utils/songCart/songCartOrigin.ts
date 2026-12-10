@@ -8,9 +8,32 @@ import { isQqPlaylistUuid } from '@shared/qqMusic'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { playbackTransferOrigin } from '@renderer/utils/libraryTransfer'
-import { t } from '@renderer/utils/translate'
+import { localizeLibraryPath, t } from '@renderer/utils/translate'
 
 export type SongCartDraft = Omit<SongCartItem, 'id' | 'addedAtMs'>
+
+const ORIGIN_LABEL_KEYS: Partial<Record<SongCartOriginKind, string>> = {
+  recycle: 'songCart.origin.recycleBin',
+  recording: 'songCart.origin.recording',
+  external: 'library.externalPlaylist',
+  neteaseOnline: 'songCart.origin.netease',
+  neteaseDownloaded: 'songCart.origin.netease',
+  qq: 'qqMusic.name',
+  icloud: 'icloud.title',
+  file: 'songCart.origin.file'
+}
+
+export const getSongCartOriginDisplay = (
+  item: Pick<SongCartItem, 'originKind' | 'originLabel' | 'song'>
+) => {
+  const key = ORIGIN_LABEL_KEYS[item.originKind]
+  if (key) return t(key)
+  const label = item.originLabel
+  if (!label) return t('songCart.origin.file')
+  if (item.originKind !== 'dj') return localizeLibraryPath(label)
+  if (label === 'Pioneer USB' && !item.song.externalSourceName) return t('savedFilters.pioneerUsb')
+  return label
+}
 
 export type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary'
 
@@ -72,27 +95,10 @@ const resolveSourceLibraryName = (kind: SongCartOriginKind, uuid: string) => {
 }
 
 const resolveOriginLabel = (kind: SongCartOriginKind, uuid: string, song: ISongInfo) => {
-  switch (kind) {
-    case 'recycle':
-      return t('songCart.origin.recycleBin')
-    case 'recording':
-      return t('songCart.origin.recording')
-    case 'external':
-      return t('library.externalPlaylist')
-    case 'neteaseOnline':
-    case 'neteaseDownloaded':
-      return libraryUtils.buildDisplayPathByUuid(uuid) || t('songCart.origin.netease')
-    case 'qq':
-      return t('qqMusic.name')
-    case 'icloud':
-      return 'iCloud'
-    case 'file':
-      return t('songCart.origin.file')
-    default: {
-      const origin = playbackTransferOrigin(uuid, song)
-      return String(origin.originPathSnapshot || '').trim()
-    }
-  }
+  const key = ORIGIN_LABEL_KEYS[kind]
+  if (key) return t(key)
+  const origin = playbackTransferOrigin(uuid, song)
+  return String(origin.originPathSnapshot || '').trim()
 }
 
 /** 列表波形缓存按歌单目录存放；条目来自不同歌单，所以每首歌自带目录。 */

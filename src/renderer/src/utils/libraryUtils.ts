@@ -225,26 +225,16 @@ export const findDirPathByUuid = (targetUuid: string, path: string = '', data?: 
 }
 
 // 根据 UUID 生成展示路径（从核心库开始）
-export const buildDisplayPathByUuid = (targetUuid: string): string => {
+export const buildDisplayPathByUuid = (
+  targetUuid: string,
+  { includeLibraryName = true }: { includeLibraryName?: boolean } = {}
+): string => {
   const rawPath = findDirPathByUuid(targetUuid)
   if (!rawPath) return ''
-  const segments = rawPath.split('/').filter(Boolean)
-  const displaySegments = segments
-    .filter((seg, idx) => !(idx === 0 && seg === 'library'))
-    .map((seg) => {
-      if (
-        seg === 'FilterLibrary' ||
-        seg === 'CuratedLibrary' ||
-        seg === 'RecordingLibrary' ||
-        seg === 'MixtapeLibrary' ||
-        seg === 'RecycleBin'
-      ) {
-        return toLibraryDisplayName(seg)
-      }
-      return seg
-    })
-    .filter(Boolean)
-  return displaySegments.join(' / ')
+  const [root, ...children] = rawPath.split('/').filter(Boolean)
+  const [libraryName, ...folders] = root === 'library' ? children : [root, ...children]
+  if (!includeLibraryName || !libraryName) return folders.join(' / ')
+  return [toLibraryDisplayName(libraryName), ...folders].join(' / ')
 }
 export const reOrderChildren = (children: IDir[]) => {
   for (let index in children) {

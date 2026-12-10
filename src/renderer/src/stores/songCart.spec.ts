@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ISongInfo } from 'src/types/globals'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { setLocale } from '@renderer/i18n'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useSongCartStore } from '@renderer/stores/songCart'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import type { SongCartDraft } from '@renderer/utils/songCart/songCartOrigin'
-
-vi.mock('@renderer/utils/translate', () => ({
-  t: (key: string) => key,
-  toLibraryDisplayName: (name: string) => name
-}))
+import {
+  buildSongCartDraft,
+  getSongCartOriginDisplay,
+  type SongCartDraft
+} from '@renderer/utils/songCart/songCartOrigin'
 
 const invoke = vi.fn(async (channel: string, payload?: unknown) => {
   if (channel === 'song-cart:load') return { version: 1, items: [], autoRemoveOnDragOut: false }
@@ -72,11 +72,104 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setLocale('zh-CN')
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
 describe('useSongCartStore', () => {
+  it('localizes both newly added SET paths and stored SET snapshots', () => {
+    const runtime = useRuntimeStore()
+    runtime.libraryTree.children!.push({
+      uuid: 'set-root',
+      type: 'library',
+      dirName: 'SetLibrary',
+      children: [{ uuid: 'set-a', type: 'setList', dirName: '电容电台' }]
+    })
+    const cart = useSongCartStore()
+    const draft = buildSongCartDraft(
+      makeSong('D:/Lib/track.mp3', { setItemId: 'set-track' }),
+      'set-a'
+    )
+    cart.addDrafts([draft!])
+
+    const [newItem] = cart.items
+    expect(newItem.originLabel).toBe('SET 库 / 电容电台')
+    const savedItem = { ...newItem, originLabel: 'SetLibrary / 电容电台' }
+    expect(getSongCartOriginDisplay(savedItem)).toBe('SET 库 / 电容电台')
+    setLocale('en-US')
+    expect(getSongCartOriginDisplay(newItem)).toBe('SET Library / 电容电台')
+    expect(getSongCartOriginDisplay(savedItem)).toBe('SET Library / 电容电台')
+  })
+
+  it.each<{
+    originKind: SongCartDraft['originKind']
+    savedLabel: string
+    chinese: string
+    english: string
+  }>([
+    {
+      originKind: 'library',
+      savedLabel: 'Filter / CuratedLibrary / A',
+      chinese: '筛选库 / CuratedLibrary / A',
+      english: 'Filter / CuratedLibrary / A'
+    },
+    {
+      originKind: 'library',
+      savedLabel: '精选库 / A',
+      chinese: '精选库 / A',
+      english: 'Curated / A'
+    },
+    {
+      originKind: 'mixtape',
+      savedLabel: 'MixtapeLibrary / A',
+      chinese: 'Mixtape 自动录制 / A',
+      english: 'Mixtape Auto-Recording / A'
+    },
+    {
+      originKind: 'mixtape',
+      savedLabel: 'CuratedLibrary/A',
+      chinese: '精选库/A',
+      english: 'Curated/A'
+    }
+  ])(
+    'localizes the root of the stored path $savedLabel',
+    ({ originKind, savedLabel, chinese, english }) => {
+      const item = makeDraft('D:/Lib/track.mp3', { originKind, originLabel: savedLabel })
+      expect(getSongCartOriginDisplay(item)).toBe(chinese)
+      setLocale('en-US')
+      expect(getSongCartOriginDisplay(item)).toBe(english)
+    }
+  )
+
+  it.each<[SongCartDraft['originKind'], string, string]>([
+    ['recording', '录音库', 'Recordings'],
+    ['recycle', '回收站', 'Recycle Bin'],
+    ['external', '外部曲目', 'External tracks'],
+    ['neteaseOnline', '网易云音乐', 'NetEase Cloud Music'],
+    ['neteaseDownloaded', '网易云音乐', 'NetEase Cloud Music'],
+    ['qq', 'QQ 音乐', 'QQ Music'],
+    ['icloud', 'iCloud', 'iCloud'],
+    ['file', '本地文件', 'Local File']
+  ])('displays the %s source in the current language', (originKind, chinese, english) => {
+    const item = makeDraft('D:/Lib/track.mp3', { originKind, originLabel: english })
+    expect(getSongCartOriginDisplay(item)).toBe(chinese)
+    setLocale('en-US')
+    expect(getSongCartOriginDisplay({ ...item, originLabel: chinese })).toBe(english)
+  })
+
+  it('localizes the default USB label and preserves named DJ sources', () => {
+    const item = makeDraft('D:/Lib/track.mp3', { originKind: 'dj', originLabel: 'Pioneer USB' })
+    expect(getSongCartOriginDisplay(item)).toBe('Pioneer U 盘')
+    const named = { ...item, song: { ...item.song, externalSourceName: 'Pioneer USB' } }
+    expect(getSongCartOriginDisplay(named)).toBe('Pioneer USB')
+    expect(getSongCartOriginDisplay({ ...item, originLabel: 'Filter / DJ USB' })).toBe(
+      'Filter / DJ USB'
+    )
+    setLocale('en-US')
+    expect(getSongCartOriginDisplay(item)).toBe('Pioneer USB')
+  })
+
   it('deduplicates by file identity, updates origin, and moves to insert index', () => {
     const cart = useSongCartStore()
     cart.addDrafts([makeDraft('D:/Lib/A/1.mp3'), makeDraft('D:/Lib/A/2.mp3')])

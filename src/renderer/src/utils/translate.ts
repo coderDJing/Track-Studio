@@ -19,19 +19,45 @@ const LIBRARY_NAME_TO_I18N_KEY: Record<string, string> = {
   PioneerUsb: 'savedFilters.pioneerUsb',
   RecordingLibrary: 'library.recordingLibrary',
   MixtapeLibrary: 'library.mixtapeLibrary',
+  ExternalPlaylist: 'library.externalPlaylist',
   RecycleBin: 'recycleBin.recycleBin',
   NeteaseLibrary: 'library.neteaseLibrary',
   QqMusicLibrary: 'qqMusic.name'
 }
 type RuntimeI18nGlobal = {
   locale: string | { value: string }
-  t: (key: string, values?: Record<string, unknown>) => string
+  availableLocales: readonly string[]
+  t: (key: string, values?: Record<string, unknown>, options?: { locale: string }) => string
 }
 
 // 仅用于将核心库名转为展示文本（遵循正常 i18n）
 export function toLibraryDisplayName(libraryName: string): string {
-  const key = LIBRARY_NAME_TO_I18N_KEY[libraryName]
-  return key ? t(key) : libraryName
+  return Object.hasOwn(LIBRARY_NAME_TO_I18N_KEY, libraryName)
+    ? t(LIBRARY_NAME_TO_I18N_KEY[libraryName])
+    : libraryName
+}
+
+function buildLibraryNameAliases() {
+  const i18nGlobal = i18n.global as unknown as RuntimeI18nGlobal
+  const entries = Object.entries(LIBRARY_NAME_TO_I18N_KEY)
+  const aliases = new Map(entries)
+  for (const locale of i18nGlobal.availableLocales) {
+    for (const [, key] of entries) {
+      aliases.set(i18nGlobal.t(key, {}, { locale }), key)
+    }
+  }
+  return aliases
+}
+
+let libraryNameAliases: Map<string, string> | undefined
+
+export function localizeLibraryPath(path: string): string {
+  const separatorIndex = path.search(/ \/ |[/\\]/)
+  if (separatorIndex < 0) return path
+  // 路径快照可能保存内部目录名，也可能保存了之前的界面语言。
+  libraryNameAliases ??= buildLibraryNameAliases()
+  const key = libraryNameAliases.get(path.slice(0, separatorIndex))
+  return key ? t(key) + path.slice(separatorIndex) : path
 }
 
 // 兼容旧调用：导出同名 t()，内部使用 vue-i18n

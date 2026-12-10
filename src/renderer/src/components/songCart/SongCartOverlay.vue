@@ -27,6 +27,7 @@ import {
 import { formatBpmDisplay } from '@renderer/utils/bpm'
 import {
   canPreviewSongCartItem,
+  getSongCartOriginDisplay,
   resolveCoreLibraryNameByUuid
 } from '@renderer/utils/songCart/songCartOrigin'
 import {
@@ -122,8 +123,6 @@ const itemKey = (item: SongCartItem) =>
     keyDisplayStyle: resolveSongListKeyDisplayStyle(runtime.setting.keyDisplayStyle),
     isDesktopRekordboxSong: false
   }) || '—'
-
-const itemOrigin = (item: SongCartItem) => item.originLabel || t('songCart.origin.file')
 
 type PlayingSourceKind = 'player' | 'top' | 'bottom' | 'edit'
 
@@ -775,10 +774,10 @@ onBeforeUnmount(() => {
                 </svg>
                 <bubbleBoxTrigger
                   class="song-cart-clip"
-                  :title="itemOrigin(item)"
+                  :title="getSongCartOriginDisplay(item)"
                   only-when-overflow
                 >
-                  {{ itemOrigin(item) }}
+                  {{ getSongCartOriginDisplay(item) }}
                 </bubbleBoxTrigger>
               </div>
             </div>

@@ -62,9 +62,9 @@ export async function loadSavedFilterTracks(
           ? await loadMixtapePlaylistSongs(uuid, true)
           : await loadLocalSavedFilterSource(source, isCurrent)
       if (!isCurrent()) return
-      const displayPath = libraryUtils.buildDisplayPathByUuid(uuid)
       const originalPlaylistPath =
-        source.projectLabel ?? (isSet ? displayPath.replace(/^SetLibrary \/ /, '') : displayPath)
+        source.projectLabel ??
+        libraryUtils.buildDisplayPathByUuid(uuid, { includeLibraryName: !isSet })
       results[slot] = (rows || [])
         .filter(
           (song) =>

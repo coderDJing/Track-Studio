@@ -27,8 +27,8 @@ vi.mock('@renderer/utils/libraryUtils', () => ({
       if (uuid === 'disco') return 'library/CuratedLibrary/Disco'
       return ''
     },
-    buildDisplayPathByUuid: (uuid: string) =>
-      uuid.startsWith('set-') ? `SetLibrary / ${uuid}` : uuid
+    buildDisplayPathByUuid: (uuid: string, { includeLibraryName = true } = {}) =>
+      uuid.startsWith('set-') && includeLibraryName ? `SET 库 / ${uuid}` : uuid
   }
 }))
 
