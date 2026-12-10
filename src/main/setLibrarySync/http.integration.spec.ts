@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
     whenReady: () => Promise.resolve()
   },
   session: { defaultSession: { resolveProxy: async () => 'DIRECT' } },
-  ipcMain: { handle: () => {}, on: () => {} },
+  ipcMain: { handle: vi.fn(), on: () => {} },
   powerMonitor: { on: () => {} },
   BrowserWindow: class {
     static getAllWindows() {
@@ -41,6 +41,11 @@ vi.mock('../libraryTreeWatcher', () => ({
   notifyLibraryFsChanged: () => {}
 }))
 
+import { ipcMain } from 'electron'
+import { registerHotCueHandlers } from '../ipc/hotCueHandlers'
+import { emitSongMemoryCuesUpdated } from '../services/songMemoryCueEvents'
+import { emitSongHotCuesUpdated } from '../services/songHotCueEvents'
+import { normalizeSongHotCues } from '../../shared/hotCues'
 import store from '../store'
 import { closeLibraryDb, getLibraryDb, initLibraryDb } from '../libraryDb'
 import {
@@ -391,17 +396,93 @@ it.skipIf(!enabled)(
         info: changedSong
       })
     ).toBe(true)
+    emitSongHotCuesUpdated({ filePath: bRow.filePath, hotCues: changedSong.hotCues })
+    emitSongMemoryCuesUpdated({ filePath: bRow.filePath, memoryCues: [] })
     await sync()
     await open('A')
     await sync()
     const updated = (await loadSetPlaylistSongs(playlist)).scanData.find(
       (s) => s.setItemId === rows[0].id
     )!
-    expect(updated.hotCues).toEqual(changedSong.hotCues)
+    expect(updated.hotCues).toEqual(normalizeSongHotCues(changedSong.hotCues))
     expect(updated.memoryCues).toEqual([])
     expect(listSetItemsByPlaylist(playlist).find((r) => r.id === rows[0].id)!.filePath).toBe(audio)
     record('PASS: B Cue changes and cleared Memory Cues propagate back to original mapped source')
 
+    registerHotCueHandlers()
+    const cueIpc = async (method: string, filePath: string, slot = 0, sec = 0) => {
+      const handler = vi
+        .mocked(ipcMain.handle)
+        .mock.calls.find(([name]) => name === 'song:' + method)![1]
+      return Reflect.apply(handler, undefined, [null, { filePath, slot, sec }])
+    }
+    await cueIpc('set-hot-cue', audio, 0, 32)
+    await sync()
+    await open('B')
+    // A background cache write on B still carries the old pad layout.
+    await upsertSongCacheEntry(getSetCustodyDirAbs(), bRow.filePath, {
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      info: { ...bSong, comment: 'B metadata' }
+    })
+    await cueIpc('set-hot-cue', bRow.filePath, 3, 60)
+    await sync()
+    await open('B')
+    expect(await cueIpc('get-hot-cues', bRow.filePath)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slot: 0, sec: 32 }),
+        expect.objectContaining({ slot: 3, sec: 60 })
+      ])
+    )
+    await sync()
+    await open('A')
+    await sync()
+    expect(await cueIpc('get-hot-cues', audio)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ slot: 0, sec: 32 })])
+    )
+
+    await cueIpc('set-hot-cue', audio, 0, 33)
+    await sync()
+    await open('B')
+    await cueIpc('set-hot-cue', bRow.filePath, 0, 24)
+    const otherFile = listSetItemsByPlaylist(playlist).find(
+      (r) => r.id === extraRows[0].id
+    )!.filePath
+    await cueIpc('set-hot-cue', otherFile, 2, 51)
+    const pads = await enqueueSetLibrarySync()
+    expect(pads.result, JSON.stringify(pads)).toBe('conflicts')
+    expect(pads.conflicts.every((c) => c.field === 'hotCue.0')).toBe(true)
+    await open('A')
+    await sync()
+    expect(await cueIpc('get-hot-cues', extra)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ slot: 2, sec: 51 })])
+    )
+    await open('B')
+    const again = await enqueueSetLibrarySync()
+    expect(again.conflictToken).toBe(pads.conflictToken)
+    await sync({
+      resolution: 'cloud',
+      conflictToken: again.conflictToken!,
+      choices: Object.fromEntries(again.conflicts.map((c) => [c.id + '/' + c.field, 'local']))
+    })
+    await open('A')
+    await sync()
+    expect(await cueIpc('get-hot-cues', audio)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ slot: 0, sec: 24 })])
+    )
+    for (const slot of [0, 1, 3]) await cueIpc('delete-hot-cue', audio, slot)
+    await sync()
+    await open('B')
+    await sync()
+    await open('B')
+    expect(await cueIpc('get-hot-cues', bRow.filePath)).toEqual([])
+    expect((await sync()).result).toBe('unchanged')
+    await open('A')
+    expect((await sync()).result).toBe('unchanged')
+    expect(await cueIpc('get-hot-cues', audio)).toEqual([])
+    record(
+      'PASS: sequential pad moves, offline additions, background cache writes, isolated conflicts, restart and clear round trip'
+    )
     await open('B')
     removeSetItemsByIds([rows[0].id])
     await sync()

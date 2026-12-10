@@ -23,6 +23,7 @@ import { isSetLibrarySyncEnabled, readSetSyncBase } from './state'
 import { applySetSnapshot } from './apply'
 import { parseSetSnapshot } from './validation'
 import { recoverSetTreeTransaction } from './treeTransaction'
+import { resolveSetAnalysis } from './resolveAnalysis'
 import { previewSetConflicts } from './conflictPreview'
 
 let controller: AbortController | null = null
@@ -103,7 +104,12 @@ export function enqueueSetLibrarySync(
   if (flight) return flight
   const current = getSetLibrarySyncStatus()
   if (!isSetLibrarySyncEnabled()) return Promise.resolve(current)
-  if (automatic && current.conflictToken) return Promise.resolve(current)
+  if (
+    automatic &&
+    current.conflictToken &&
+    !current.conflicts.every((c) => c.field.startsWith('hotCue.'))
+  )
+    return Promise.resolve(current)
   const blocked = !setSyncUserKey()
     ? 'SET_SYNC_USER_KEY_REQUIRED'
     : suspended
@@ -163,28 +169,80 @@ export function enqueueSetLibrarySync(
         if (cloud.revision < base.revision) throw new Error('SET_SYNC_CLOUD_HISTORY_CHANGED')
         for (let attempt = 0; attempt < 4; attempt++) {
           assertContext()
-          let merged = mergeSetSnapshots(base, scan.snapshot, cloud)
+          const plan = async (review?: SetSyncDecision) => {
+            const merged = mergeSetSnapshots(base, scan.snapshot, cloud, review?.resolution)
+            const pending = await resolveSetAnalysis(
+              merged,
+              base,
+              scan,
+              cloud,
+              key,
+              signal,
+              assertContext,
+              (asset, file) => {
+                scan.files.set(asset.sha256, file)
+                cache!.stats.set(file, statKey(file))
+              },
+              (id, field) => review?.choices?.[id + '/' + field] ?? review?.resolution ?? 'cloud'
+            )
+            return { merged, pending }
+          }
+          let { merged, pending } = await plan()
+          let outstanding: Partial<SetSyncStatus> | undefined
           if (merged.conflicts.length) {
+            const onlyPads = merged.conflicts.every((c) => c.field.startsWith('hotCue.'))
+            const identity = onlyPads
+              ? { conflicts: merged.conflicts, bases: [...pending].map(([id, p]) => [id, p.base]) }
+              : { base, local: scan.snapshot, cloud }
             const conflictToken = createHash('sha256')
-              .update(stableSetJson({ library, key, base, local: scan.snapshot, cloud }))
+              .update(stableSetJson({ library, key, identity }))
               .digest('hex')
-            if (decision?.conflictToken !== conflictToken) {
-              update({
+            if (decision?.conflictToken === conflictToken) {
+              const reviewed = await plan(decision)
+              merged = reviewed.merged
+              pending.clear()
+            } else {
+              outstanding = {
                 result: 'conflicts',
                 conflicts: previewSetConflicts(merged.conflicts, base, scan.snapshot, cloud),
                 conflictToken,
                 error: decision ? 'SET_SYNC_CONFLICTS_CHANGED' : ''
-              })
-              return status
-            }
-            if (decision.resolution === 'local') {
-              merged = mergeSetSnapshots(base, scan.snapshot, cloud, 'local')
+              }
+              if (!onlyPads) {
+                update(outstanding)
+                return status
+              }
+              // Hold only the disputed recordings at their respective three-way inputs.
+              const remote = new Map(cloud.items.map((item) => [item.id, item.analysis]))
+              for (const item of merged.snapshot.items)
+                if (pending.has(item.id)) item.analysis = remote.get(item.id)!
             }
           }
           const target = parseSetSnapshot(merged.snapshot)
           const content = (s: typeof target) => ({ nodes: s.nodes, items: s.items })
           const upload = !sameSetValue(content(target), content(cloud))
-          const localChange = !sameSetValue(content(target), content(scan.snapshot))
+          const withPendingAnalysis = (snapshot: typeof target, side: 'local' | 'base') =>
+            pending.size
+              ? {
+                  ...snapshot,
+                  items: snapshot.items.map((item) =>
+                    pending.has(item.id) ? { ...item, analysis: pending.get(item.id)![side] } : item
+                  )
+                }
+              : snapshot
+          const localChange = !sameSetValue(
+            content(withPendingAnalysis(target, 'local')),
+            content(scan.snapshot)
+          )
+          if (
+            outstanding &&
+            !upload &&
+            !localChange &&
+            sameSetValue(withPendingAnalysis(target, 'base'), base)
+          ) {
+            update(outstanding)
+            return status
+          }
           if (upload) {
             const required = new Map(
               target.items.flatMap((i) =>
@@ -238,14 +296,23 @@ export function enqueueSetLibrarySync(
           releaseMaintenance = null
           await applySetSnapshot(
             scan,
-            upload ? cloud : target,
+            withPendingAnalysis(upload ? cloud : target, 'local'),
             key,
             signal,
             (done, total) =>
               update({ done, total, phase: done === total ? 'applying' : 'downloading' }),
             assertContext,
-            { releaseBusyTracks: !automatic }
+            {
+              releaseBusyTracks: !automatic,
+              ...(pending.size
+                ? { baseSnapshot: withPendingAnalysis(upload ? cloud : target, 'base') }
+                : {})
+            }
           )
+          if (outstanding) {
+            update(outstanding)
+            return status
+          }
           update({
             result: pushed || localChange ? 'success' : 'unchanged',
             conflicts: [],

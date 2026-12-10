@@ -53,7 +53,7 @@ beforeEach(async () => {
   db = new DatabaseSync(':memory:')
   db.function('frkb_file_path_key', (v) => mainFilePathKey(String(v)))
   db.exec(
-    'CREATE TABLE song_cache(list_root TEXT,file_path TEXT,info_json TEXT); CREATE TABLE mixtape_items(file_path TEXT,info_json TEXT)'
+    'CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE song_cache(list_root TEXT,file_path TEXT,info_json TEXT); CREATE TABLE mixtape_items(file_path TEXT,info_json TEXT)'
   )
   tracks = []
   for (const name of ['keeper', 'copy']) {

@@ -70,12 +70,15 @@ const withSerialHotCueWrite = <T>(filePath: string, task: () => Promise<T>): Pro
 }
 
 export function registerHotCueHandlers() {
-  ipcMain.handle('song:get-hot-cues', async (_event, payload?: { filePath?: string }) => {
-    const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
-    if (!filePath) return []
-    const result = await loadSharedSongHotCueDefinition(filePath)
-    return result?.hotCues || []
-  })
+  ipcMain.handle(
+    'song:get-hot-cues',
+    async (_event, payload?: { filePath?: string; preserveAbsent?: boolean }) => {
+      const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
+      if (!filePath) return []
+      const result = await loadSharedSongHotCueDefinition(filePath)
+      return result?.hotCues ?? (payload?.preserveAbsent ? null : [])
+    }
+  )
 
   ipcMain.handle(
     'song:set-hot-cue',
@@ -119,7 +122,7 @@ export function registerHotCueHandlers() {
         })) || { filePath, hotCues }
 
         upsertMixtapeItemHotCuesByFilePath([{ filePath, hotCues: persisted.hotCues }])
-        emitSongHotCuesUpdated(persisted)
+        emitSongHotCuesUpdated(persisted, slot)
         return persisted
       })
     }
@@ -142,7 +145,7 @@ export function registerHotCueHandlers() {
         })) || { filePath, hotCues }
 
         upsertMixtapeItemHotCuesByFilePath([{ filePath, hotCues: persisted.hotCues }])
-        emitSongHotCuesUpdated(persisted)
+        emitSongHotCuesUpdated(persisted, slot)
         return persisted
       })
     }

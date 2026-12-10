@@ -55,7 +55,13 @@ import { hashFileSha256 } from '../curatedLibrarySync/hashFile'
 import { downloadBlobFile } from '../curatedLibrarySync/apiClient'
 import { commitSetTree } from './treeTransaction'
 import { assertSetDiskUnchanged, setDiskSignature, setLocalGuard, type SetLocalScan } from './scan'
-import { writeSetSyncBase } from './state'
+import { cuePathKey, cueSignature, type TrackedCues } from './trackedCues'
+import { analysisBaseline, readAnalysis, type AnalysisBaseline } from './analysisMerge'
+import {
+  upsertMixtapeItemHotCuesByFilePath,
+  upsertMixtapeItemMemoryCuesByFilePath
+} from '../mixtapeDb'
+import { readSetAnalysisBases, writeSetSyncBase } from './state'
 import { queueSetSyncCleanup, cleanupSetSyncCustody } from './cleanup'
 import { findSetItemsByFilePath, listSetItemsByIds } from '../setListDb'
 
@@ -99,7 +105,7 @@ export async function applySetSnapshot(
   signal: AbortSignal,
   progress: (done: number, total: number) => void,
   assertSyncContext: () => void = () => {},
-  options: { releaseBusyTracks?: boolean } = {}
+  options: { releaseBusyTracks?: boolean; baseSnapshot?: SetSyncSnapshot } = {}
 ): Promise<void> {
   const databaseDir = store.databaseDir
   const db = getLibraryDb()
@@ -119,7 +125,8 @@ export async function applySetSnapshot(
       progress,
       created,
       assertContext,
-      options.releaseBusyTracks === true
+      options.releaseBusyTracks === true,
+      options.baseSnapshot ?? target
     )
   } catch (error) {
     if (db && getLibraryDb() === db && store.databaseDir === databaseDir) {
@@ -151,7 +158,8 @@ async function applyPreparedSnapshot(
   progress: (done: number, total: number) => void,
   created: Map<string, string>,
   assertContext: () => void,
-  releaseBusyTracks: boolean
+  releaseBusyTracks: boolean,
+  baseSnapshot: SetSyncSnapshot
 ): Promise<void> {
   assertContext()
   const db = getLibraryDb()
@@ -251,8 +259,9 @@ async function applyPreparedSnapshot(
     const raw: unknown = JSON.parse(payload.toString('utf8'))
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
       throw new Error('SET_SYNC_INVALID_ANALYSIS')
+    const { setSyncHotCueEdit: _edit, ...metadata } = raw as Record<string, unknown>
     const info = {
-      ...stripMachineLocalSongFields(raw as Partial<ISongInfo>),
+      ...stripMachineLocalSongFields(metadata as Partial<ISongInfo>),
       fileName: item.fileName,
       filePath,
       cover: null
@@ -281,6 +290,37 @@ async function applyPreparedSnapshot(
     const detail = wave?.detail ? await prepareUnifiedDisplayWaveformWrite(wave.detail) : null
     prepared.push({ item, filePath, stat, signature, root, info, wave, detail })
     progress(index + 1, changed.length)
+  }
+  const previousBases = readSetAnalysisBases(userKey)
+  const analysisBases: Record<string, AnalysisBaseline> = {}
+  for (const { analysis } of baseSnapshot.items) {
+    if (analysisBases[analysis.sha256]) continue
+    analysisBases[analysis.sha256] =
+      previousBases[analysis.sha256] ??
+      analysisBaseline(readAnalysis(await readFile(await getAsset(analysis), { signal }), analysis))
+  }
+  const cueFiles: Record<string, TrackedCues> = {}
+  const signatures = new Map([
+    ...local.disk,
+    ...prepared.map((p) => [p.filePath, p.signature] as const)
+  ])
+  for (const item of target.items) {
+    const file = paths.get(item.id)!.filePath
+    const key = cuePathKey(file)
+    if (cueFiles[key]) continue
+    const { hotCues, memoryCues, setSyncHotCueEdit } =
+      analysisBases[item.analysis.sha256] ??
+      previousBases[item.analysis.sha256] ??
+      analysisBaseline(
+        readAnalysis(await readFile(await getAsset(item.analysis), { signal }), item.analysis)
+      )
+    cueFiles[key] = {
+      audioSha: item.audio.sha256,
+      signature: signatures.get(file) ?? cueSignature(await fs.stat(file)),
+      hotCues,
+      memoryCues,
+      setSyncHotCueEdit
+    }
   }
   if (!changed.length) progress(0, 0)
   assertContext()
@@ -456,7 +496,17 @@ async function applyPreparedSnapshot(
         if (!target.nodes.some((next) => next.id === n.id))
           db.prepare('DELETE FROM library_nodes WHERE uuid = ?').run(n.id)
       }
-      writeSetSyncBase(userKey, target)
+      upsertMixtapeItemHotCuesByFilePath(
+        prepared
+          .filter((p) => Array.isArray(p.info.hotCues))
+          .map((p) => ({ filePath: p.filePath, hotCues: p.info.hotCues }))
+      )
+      upsertMixtapeItemMemoryCuesByFilePath(
+        prepared
+          .filter((p) => Array.isArray(p.info.memoryCues))
+          .map((p) => ({ filePath: p.filePath, memoryCues: p.info.memoryCues }))
+      )
+      writeSetSyncBase(userKey, baseSnapshot, analysisBases, cueFiles)
       queueSetSyncCleanup(cleanupItems)
     })
     if (lockChanges.length) analysisLockEvents.emit('changed')

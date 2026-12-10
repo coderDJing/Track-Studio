@@ -13,6 +13,25 @@ const status = ref<SetSyncStatus | null>(null)
 const conflictToken = computed(() =>
   enabled.value && !status.value?.running ? status.value?.conflictToken : null
 )
+const selected = ref<{ token: string; choices: Record<string, SetSyncResolution> }>({
+  token: '',
+  choices: {}
+})
+const choices = computed(() =>
+  selected.value.token === conflictToken.value ? selected.value.choices : {}
+)
+const allPads = computed(
+  () =>
+    !!status.value?.conflicts.length &&
+    status.value.conflicts.every((c) => c.field.startsWith('hotCue.'))
+)
+const allChosen = computed(
+  () => allPads.value && status.value!.conflicts.every((c) => choices.value[c.id + '/' + c.field])
+)
+function choose(key: string, side: SetSyncResolution) {
+  if (conflictToken.value)
+    selected.value = { token: conflictToken.value, choices: { ...choices.value, [key]: side } }
+}
 const error = ref('')
 const refreshError = ref('')
 const errorMessage = computed(() => {
@@ -104,24 +123,36 @@ async function changeEnabled(value: boolean) {
     await refresh()
   }
 }
-async function sync(resolution?: SetSyncResolution) {
+async function sync(resolution?: SetSyncResolution, applyChoices = false) {
   if (!enabled.value || busy.value || status.value?.running) return
   const reviewedToken = conflictToken.value
   if (resolution && !reviewedToken) return
   const decision =
-    resolution && reviewedToken ? { resolution, conflictToken: reviewedToken } : undefined
+    resolution && reviewedToken
+      ? {
+          resolution,
+          conflictToken: reviewedToken,
+          ...(applyChoices ? { choices: { ...choices.value } } : {})
+        }
+      : undefined
   busy.value = true
   error.value = ''
   try {
     if (resolution) {
       const choice = await confirm({
-        confirmText: t(
-          resolution === 'local'
-            ? 'cloudSync.setLibrary.keepLocal'
-            : 'cloudSync.setLibrary.keepCloud'
-        ),
+        confirmText: applyChoices
+          ? t('cloudSync.setLibrary.applyCueChoices')
+          : t(
+              resolution === 'local'
+                ? 'cloudSync.setLibrary.keepLocal'
+                : 'cloudSync.setLibrary.keepCloud'
+            ),
         title: t('cloudSync.setLibrary.conflicts'),
-        content: [t(`cloudSync.setLibrary.confirm${resolution === 'local' ? 'Local' : 'Cloud'}`)],
+        content: [
+          applyChoices
+            ? t('cloudSync.setLibrary.confirmCueChoices')
+            : t(`cloudSync.setLibrary.confirm${resolution === 'local' ? 'Local' : 'Cloud'}`)
+        ],
         confirmOnEnter: false
       })
       if (choice !== 'confirm' || !mounted) return
@@ -211,9 +242,25 @@ async function cancel() {
         </button>
       </div>
       <template v-if="conflictToken && status">
-        <p>{{ t('cloudSync.setLibrary.conflictHint') }}</p>
-        <SetLibrarySyncConflicts :conflicts="status.conflicts" :token="conflictToken" />
-        <div class="actions">
+        <p>
+          {{
+            t(
+              allPads ? 'cloudSync.setLibrary.cueConflictHint' : 'cloudSync.setLibrary.conflictHint'
+            )
+          }}
+        </p>
+        <SetLibrarySyncConflicts
+          :conflicts="status.conflicts"
+          :token="conflictToken"
+          :choices="choices"
+          @choose="choose"
+        />
+        <div v-if="allPads" class="actions">
+          <button :disabled="busy || !allChosen" @click="sync('cloud', true)">
+            {{ t('cloudSync.setLibrary.applyCueChoices') }}
+          </button>
+        </div>
+        <div v-else class="actions">
           <button :disabled="busy || !enabled" @click="sync('local')">
             {{ t('cloudSync.setLibrary.keepLocal') }}
           </button>

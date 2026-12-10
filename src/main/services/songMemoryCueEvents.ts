@@ -1,3 +1,4 @@
+import { recordTrackedCueEdit } from '../setLibrarySync/trackedCues'
 import { EventEmitter } from 'node:events'
 import type { ISongMemoryCue } from '../../types/globals'
 import { normalizeSongMemoryCues } from '../../shared/memoryCues'
@@ -14,6 +15,7 @@ export const emitSongMemoryCuesUpdated = (
 ) => {
   const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
   if (!filePath) return
+  recordTrackedCueEdit(filePath, { memoryCues: normalizeSongMemoryCues(payload?.memoryCues) })
   songMemoryCueEvents.emit('memory-cues-updated', {
     filePath,
     memoryCues: normalizeSongMemoryCues(payload?.memoryCues)

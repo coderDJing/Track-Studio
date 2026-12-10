@@ -1,3 +1,4 @@
+import { readTrackedCues } from '../setLibrarySync/trackedCues'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ISongHotCue, ISongInfo } from '../../types/globals'
@@ -55,6 +56,9 @@ export async function loadSharedSongHotCueDefinition(
 ): Promise<SharedSongHotCueDefinition | null> {
   const normalizedPath = typeof filePath === 'string' ? filePath.trim() : ''
   if (!normalizedPath) return null
+
+  const tracked = readTrackedCues(normalizedPath)?.hotCues
+  if (tracked) return { filePath: normalizedPath, hotCues: tracked }
 
   let resolved: SharedSongHotCueDefinition | null = null
   const songListRoot = await findSongListRoot(path.dirname(normalizedPath))

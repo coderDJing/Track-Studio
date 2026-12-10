@@ -30,7 +30,11 @@ export type SetSyncSnapshot = {
   items: SetSyncItem[]
 }
 export type SetSyncResolution = 'local' | 'cloud'
-export type SetSyncDecision = { resolution: SetSyncResolution; conflictToken: string }
+export type SetSyncDecision = {
+  resolution: SetSyncResolution
+  conflictToken: string
+  choices?: Record<string, SetSyncResolution>
+}
 export type SetSyncConflict = {
   id: string
   name: string

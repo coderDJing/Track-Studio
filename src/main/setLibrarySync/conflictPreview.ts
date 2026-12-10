@@ -42,6 +42,21 @@ function createSidePreview(snapshot: SetSyncSnapshot, previousIds: Set<string>) 
       return { location: '', value }
     } else if (field === 'type' && (raw === 'dir' || raw === 'setList')) {
       value = { kind: raw === 'dir' ? 'folder' : 'playlist' }
+    } else if (field.startsWith('hotCue.')) {
+      if (!raw) value = { kind: 'empty' }
+      else if (typeof raw === 'object' && 'sec' in raw) {
+        const cue = raw as Record<string, unknown>
+        const end =
+          cue.isLoop && typeof cue.loopEndSec === 'number' ? ' – ' + cue.loopEndSec + ' s' : ''
+        value = {
+          kind: 'text',
+          text: [cue.sec + ' s' + end, cue.label, cue.comment, cue.colorName || cue.color]
+            .filter(Boolean)
+            .join(' · ')
+        }
+      }
+    } else if (field === 'memoryCues' && Array.isArray(raw)) {
+      value = { kind: 'text', text: raw.map((c) => c.sec + ' s').join(', ') || '—' }
     } else if (field === 'blockId') {
       if (typeof raw === 'string' && raw) {
         const members = snapshot.items

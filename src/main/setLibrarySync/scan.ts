@@ -21,6 +21,7 @@ import {
   type SetSyncAsset,
   type SetSyncSnapshot
 } from '../../shared/setLibrarySync'
+import { trackedCueGeneration, readTrackedCueFiles, cuePathKey } from './trackedCues'
 import { parseSetSnapshot } from './validation'
 import { readSetContentGeneration } from './generation'
 import { listAnalysisLocks } from '../services/analysisLocks'
@@ -117,7 +118,7 @@ export function readSetTree() {
 export function setLocalGuard(): string {
   const db = getLibraryDb()
   if (!db) throw new Error('SET_SYNC_LIBRARY_NOT_READY')
-  return readSetContentGeneration(db)
+  return readSetContentGeneration(db) + ':' + trackedCueGeneration()
 }
 
 export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan> {
@@ -128,6 +129,7 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
     const tree = readSetTree()
     assertSetTreeOnDisk(tree)
     const guardBefore = setLocalGuard()
+    const cueFiles = readTrackedCueFiles()
     const locks = new Set(listAnalysisLocks().map((file) => mainFilePathKey(file)))
     const snapshot = emptySetSnapshot()
     const files = new Map<string, string>()
@@ -222,7 +224,20 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
         if (diskSignature(await readAudioStat(source)) !== signature)
           throw new Error('SET_SYNC_LOCAL_CHANGED')
         const blockId = song.orderBlockId ?? null
-        const data = Buffer.from(stableSetJson(stripMachineLocalSongFields(song)))
+        const metadata = stripMachineLocalSongFields(song)
+        const tracked = cueFiles[cuePathKey(source)]
+        const matches =
+          tracked && (tracked.audioSha === audio.sha256 || tracked.signature === signature)
+        if (matches) {
+          if (tracked.hotCues !== undefined) metadata.hotCues = tracked.hotCues
+          if (tracked.memoryCues !== undefined) metadata.memoryCues = tracked.memoryCues
+        }
+        const data = Buffer.from(
+          stableSetJson({
+            ...metadata,
+            setSyncHotCueEdit: matches ? tracked.setSyncHotCueEdit : undefined
+          })
+        )
         const analysis = {
           sha256: createHash('sha256').update(data).digest('hex'),
           size: data.byteLength

@@ -70,21 +70,22 @@ export const createHorizontalBrowseDeckAssigner = (
     try {
       const [payload, hotCuePayload, memoryCuePayload] = await Promise.all([
         window.electron.ipcRenderer.invoke('song:get-shared-grid-definition', { filePath }),
-        window.electron.ipcRenderer.invoke('song:get-hot-cues', { filePath }),
-        window.electron.ipcRenderer.invoke('song:get-memory-cues', { filePath })
+        window.electron.ipcRenderer.invoke('song:get-hot-cues', { filePath, preserveAbsent: true }),
+        window.electron.ipcRenderer.invoke('song:get-memory-cues', {
+          filePath,
+          preserveAbsent: true
+        })
       ])
-      const resolvedHotCuePayload =
-        Array.isArray(hotCuePayload) && hotCuePayload.length > 0
-          ? { filePath, hotCues: hotCuePayload as ISongHotCue[] }
-          : Array.isArray(song.hotCues) && song.hotCues.length > 0
-            ? { filePath, hotCues: song.hotCues }
-            : null
-      const resolvedMemoryCuePayload =
-        Array.isArray(memoryCuePayload) && memoryCuePayload.length > 0
-          ? { filePath, memoryCues: memoryCuePayload as ISongMemoryCue[] }
-          : Array.isArray(song.memoryCues) && song.memoryCues.length > 0
-            ? { filePath, memoryCues: song.memoryCues }
-            : null
+      const resolvedHotCuePayload = Array.isArray(hotCuePayload)
+        ? { filePath, hotCues: hotCuePayload as ISongHotCue[] }
+        : Array.isArray(song.hotCues) && song.hotCues.length > 0
+          ? { filePath, hotCues: song.hotCues }
+          : null
+      const resolvedMemoryCuePayload = Array.isArray(memoryCuePayload)
+        ? { filePath, memoryCues: memoryCuePayload as ISongMemoryCue[] }
+        : Array.isArray(song.memoryCues) && song.memoryCues.length > 0
+          ? { filePath, memoryCues: song.memoryCues }
+          : null
       const merged = mergeHorizontalBrowseSongWithMemoryCues(
         mergeHorizontalBrowseSongWithHotCues(
           mergeHorizontalBrowseSongWithSharedGrid({ ...song }, payload as SharedSongGridPayload),

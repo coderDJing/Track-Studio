@@ -269,6 +269,9 @@
         "absent": "此端无此项",
         "empty": "未设置"
       },
+      "cueConflictHint": "其余曲目会继续同步。请为每个有分歧的 Hot Cue 选择要保留的一侧。",
+      "applyCueChoices": "应用所选 Cue",
+      "confirmCueChoices": "将按各槽位的选择同步到其他设备。",
       "conflictHint": "请比较两边的内容，再为全部冲突选择本机或云端。其他改动会继续合并。",
       "keepLocal": "冲突使用本机",
       "keepCloud": "冲突使用云端",
@@ -289,7 +292,7 @@
         "failed": "SET 库同步失败，可重试",
         "cancelled": "SET 库同步已取消"
       },
-      "notice": "SET 库同步已暂停。查看两边的改动，再选择冲突的处理方式。",
+      "notice": "SET 库有尚待处理的冲突，请查看两边的改动。",
       "fields": {
         "entity": "新增、编辑或删除",
         "children": "子项与文件夹删除",
@@ -303,6 +306,7 @@
         "audio": "音频内容",
         "analysis": "分析结果与 Cue",
         "waveform": "波形",
+        "memoryCues": "Memory Cue",
         "blockId": "排歌块"
       },
       "errors": {

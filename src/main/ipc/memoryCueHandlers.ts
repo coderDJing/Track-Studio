@@ -33,12 +33,15 @@ const withSerialMemoryCueWrite = <T>(filePath: string, task: () => Promise<T>): 
 }
 
 export function registerMemoryCueHandlers() {
-  ipcMain.handle('song:get-memory-cues', async (_event, payload?: { filePath?: string }) => {
-    const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
-    if (!filePath) return []
-    const result = await loadSharedSongMemoryCueDefinition(filePath)
-    return result?.memoryCues || []
-  })
+  ipcMain.handle(
+    'song:get-memory-cues',
+    async (_event, payload?: { filePath?: string; preserveAbsent?: boolean }) => {
+      const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
+      if (!filePath) return []
+      const result = await loadSharedSongMemoryCueDefinition(filePath)
+      return result?.memoryCues ?? (payload?.preserveAbsent ? null : [])
+    }
+  )
 
   ipcMain.handle(
     'song:add-memory-cue',

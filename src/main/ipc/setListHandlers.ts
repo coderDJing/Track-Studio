@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { cuePathKey, cueSignature, readTrackedCueFiles } from '../setLibrarySync/trackedCues'
 import path = require('path')
 import fs = require('fs-extra')
 import { v4 as uuidV4 } from 'uuid'
@@ -748,7 +749,7 @@ export async function loadSetPlaylistSongs(
         try {
           const stats = await fs.stat(entry.absPath)
           if (!stats.isFile()) return null
-          return { size: stats.size, mtimeMs: stats.mtimeMs }
+          return { size: stats.size, mtimeMs: stats.mtimeMs, signature: cueSignature(stats) }
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code
           if (options?.requireComplete && code !== 'ENOENT' && code !== 'ENOTDIR') throw error
@@ -879,7 +880,14 @@ export async function loadSetPlaylistSongs(
       for (const itemId of block.itemIds) blockByItem.set(itemId, block.id)
     }
     // 块状态只认当前库里的块：不再属于任何块的行必须清掉标记，否则解除后标记还挂着。
-    for (const song of ordered) {
+    const trackedFiles = persistSnapshot ? readTrackedCueFiles() : {}
+    for (const [index, song] of ordered.entries()) {
+      const tracked = trackedFiles[cuePathKey(song.filePath)]
+      const stat = statResults.results[index]
+      if (tracked && stat && !(stat instanceof Error) && tracked.signature === stat.signature) {
+        if (tracked.hotCues) song.hotCues = tracked.hotCues
+        if (tracked.memoryCues) song.memoryCues = tracked.memoryCues
+      }
       const blockId = song.setItemId ? blockByItem.get(song.setItemId) : undefined
       if (blockId) song.orderBlockId = blockId
       else delete song.orderBlockId

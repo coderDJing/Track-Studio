@@ -2,16 +2,26 @@
 import { computed, ref, watch } from 'vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import type { SetSyncConflictPreview, SetSyncConflictValue } from '@shared/setLibrarySync'
+import type {
+  SetSyncConflictPreview,
+  SetSyncConflictValue,
+  SetSyncResolution
+} from '@shared/setLibrarySync'
 import { t } from '@renderer/utils/translate'
 import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownloadUi'
 
-const props = defineProps<{ conflicts: SetSyncConflictPreview[]; token: string }>()
+const props = defineProps<{
+  conflicts: SetSyncConflictPreview[]
+  token: string
+  choices: Record<string, SetSyncResolution>
+}>()
+const emit = defineEmits<{ choose: [key: string, side: SetSyncResolution] }>()
 const pageSize = 8
 const page = ref(1)
 const pageCount = computed(() => Math.max(1, Math.ceil(props.conflicts.length / pageSize)))
 const start = computed(() => (page.value - 1) * pageSize)
 const rows = computed(() => props.conflicts.slice(start.value, start.value + pageSize))
+const allPads = computed(() => props.conflicts.every((c) => c.field.startsWith('hotCue.')))
 const sides = ['local', 'cloud'] as const
 let listViewport: HTMLElement | undefined
 
@@ -55,11 +65,25 @@ function display(value: SetSyncConflictValue): string {
         <li v-for="conflict in rows" :key="`${conflict.id}-${conflict.field}`" class="conflict">
           <div class="conflict-heading">
             <strong>{{ conflict.name }}</strong>
-            <span>{{ t(`cloudSync.setLibrary.fields.${conflict.field}`) }}</span>
+            <span>{{
+              conflict.field.startsWith('hotCue.')
+                ? 'Hot Cue ' + String.fromCharCode(65 + Number(conflict.field.slice(7)))
+                : t(`cloudSync.setLibrary.fields.${conflict.field}`)
+            }}</span>
           </div>
           <dl class="comparison">
             <div v-for="side in sides" :key="side">
-              <dt>{{ t(`cloudSync.setLibrary.conflictValues.${side}`) }}</dt>
+              <dt>
+                <label v-if="allPads"
+                  ><input
+                    type="radio"
+                    :name="conflict.id + conflict.field"
+                    :checked="choices[conflict.id + '/' + conflict.field] === side"
+                    @change="emit('choose', conflict.id + '/' + conflict.field, side)"
+                  />
+                  {{ t(`cloudSync.setLibrary.conflictValues.${side}`) }} </label
+                ><template v-else>{{ t(`cloudSync.setLibrary.conflictValues.${side}`) }}</template>
+              </dt>
               <dd :class="{ removed: conflict[side].value.kind === 'removed' }">
                 {{ display(conflict[side].value) }}
                 <code v-if="conflict[side].value.kind === 'asset'">
@@ -144,6 +168,20 @@ code,
 dt {
   margin-bottom: 2px;
   font-size: 11px;
+}
+dt label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+dt input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+dt input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 dd {
   margin: 0;

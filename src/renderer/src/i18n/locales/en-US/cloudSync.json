@@ -269,6 +269,9 @@
         "absent": "Absent on this side",
         "empty": "Not set"
       },
+      "cueConflictHint": "Other tracks continue syncing. Choose which version to keep for each disputed Hot Cue.",
+      "applyCueChoices": "Apply selected cues",
+      "confirmCueChoices": "Sync the selected version of each pad to your other devices?",
       "conflictHint": "Compare both versions, then choose a side for all conflicts. Other changes will still merge.",
       "keepLocal": "Use local for conflicts",
       "keepCloud": "Use cloud for conflicts",
@@ -289,7 +292,7 @@
         "failed": "SET library sync failed; retry is available",
         "cancelled": "SET library sync cancelled"
       },
-      "notice": "SET library sync paused. Review both versions before choosing how to resolve conflicts.",
+      "notice": "Your SET library has unresolved changes. Review both versions.",
       "fields": {
         "entity": "Addition, edit or deletion",
         "children": "Children versus folder deletion",
@@ -303,6 +306,7 @@
         "audio": "Audio content",
         "analysis": "Analysis and cues",
         "waveform": "Waveform",
+        "memoryCues": "Memory Cues",
         "blockId": "Order block"
       },
       "errors": {

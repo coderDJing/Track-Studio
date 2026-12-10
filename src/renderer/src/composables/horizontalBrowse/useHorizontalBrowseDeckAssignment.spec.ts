@@ -149,6 +149,49 @@ it('rejects late metadata from an earlier load of the same audio path', async ()
   expect(loaded).toMatchObject({ title: 'new metadata' })
 })
 
+it.each([
+  ['clear', []],
+  ['move', [{ slot: 0, sec: 32 }]],
+  ['absent', null]
+] as const)(
+  'loads a synchronized %s into the deck instead of reviving a stale row',
+  async (_name, pads) => {
+    const song = { ...buildLiteSongInfo('deck.wav'), hotCues: [{ slot: 0, sec: 16 }] }
+    const existingWindow = globalThis.window
+    vi.stubGlobal('window', {
+      ...existingWindow,
+      electron: {
+        ipcRenderer: {
+          invoke: async (channel: string) => (channel === 'song:get-hot-cues' ? pads : null)
+        }
+      }
+    })
+    let loaded: ISongInfo | null = null
+    try {
+      const deck = createHorizontalBrowseDeckAssigner({
+        touchDeckInteraction: vi.fn(),
+        setDeckSong: (_key, value) => {
+          loaded = value
+        },
+        resolveDeckSong: () => loaded,
+        resolveDeckPlaying: () => false,
+        resolveDeckCurrentSeconds: () => 0,
+        shouldDeferDeckSongPriorityAnalysis: () => true,
+        syncDeckDefaultCue: vi.fn(),
+        primeDeckRenderCurrentSeconds: vi.fn(),
+        setDeckBeatGridToNative: vi.fn(),
+        commitDeckStateToNative: vi.fn()
+      })
+      await deck.assignSongToDeck('top', song)
+      expect((loaded as ISongInfo | null)?.hotCues?.map((c) => c.sec)).toEqual(
+        (pads ?? song.hotCues).map((c) => c.sec)
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+)
+
 it.each(['target', 'next'] as const)(
   'honors removal of the %s track during edit confirmation',
   async (removed) => {

@@ -1,3 +1,4 @@
+import { readTrackedCues } from '../setLibrarySync/trackedCues'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ISongInfo, ISongMemoryCue } from '../../types/globals'
@@ -55,6 +56,9 @@ export async function loadSharedSongMemoryCueDefinition(
 ): Promise<SharedSongMemoryCueDefinition | null> {
   const normalizedPath = typeof filePath === 'string' ? filePath.trim() : ''
   if (!normalizedPath) return null
+
+  const tracked = readTrackedCues(normalizedPath)?.memoryCues
+  if (tracked) return { filePath: normalizedPath, memoryCues: tracked }
 
   let resolved: SharedSongMemoryCueDefinition | null = null
   const songListRoot = await findSongListRoot(path.dirname(normalizedPath))
