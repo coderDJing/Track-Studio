@@ -17,8 +17,6 @@ import type {
 } from '@renderer/stores/runtime'
 import { getKeySortText, isHarmonicMixCompatible } from '@shared/keyDisplay'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
-import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
-import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { getOriginalPlaylistDisplay } from '@renderer/utils/recycleBinDisplay'
 import { resolveSongBeatGridV2BpmSortValue } from '@shared/songBeatGridMapV2'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -56,10 +54,6 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   const getSongField = (song: ISongInfo, key: string): unknown =>
     getSongListFieldRawValue(song, key)
 
-  const isRecycleBinView = computed(() => songsAreaState.songListUUID === RECYCLE_BIN_UUID)
-  const isRecordingLibraryView = computed(
-    () => songsAreaState.songListUUID === RECORDING_LIBRARY_UUID
-  )
   const isMixtapeView = computed(
     () => libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'mixtapeList'
   )

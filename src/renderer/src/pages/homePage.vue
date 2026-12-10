@@ -188,12 +188,9 @@ onUnmounted(() => {
 
 let librarySelected = ref('FilterLibrary')
 type CoreLibraryName = 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary'
-type RestorableLibraryName = CoreLibraryName | 'NeteaseLibrary' | 'QqMusicLibrary'
 const normalizeLibraryPath = (value: string) => (value || '').replace(/\\/g, '/')
 const isCoreLibraryName = (value: string): value is CoreLibraryName =>
   ['FilterLibrary', 'CuratedLibrary', 'SetLibrary', 'MixtapeLibrary'].includes(value)
-const isRestorableLibraryName = (value: string): value is RestorableLibraryName =>
-  isCoreLibraryName(value) || value === 'NeteaseLibrary' || value === 'QqMusicLibrary'
 const isPlaylistUnderLibrary = (uuid: string, libraryName: CoreLibraryName): boolean => {
   if (!uuid) return false
   const node = libraryUtils.getLibraryTreeByUUID(uuid)
