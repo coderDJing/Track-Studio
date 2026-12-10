@@ -9,6 +9,7 @@ export type PlayHistoryTreeSession = {
   key: string
   name: string
   playedOn: string | null
+  trackCount?: number
 }
 
 const folder = (children: IPioneerPlaylistTreeNode[]): IPioneerPlaylistTreeNode => ({
@@ -59,6 +60,7 @@ export const buildPlayHistoryNodes = (
       parentId: PLAY_HISTORY_ROOT_ID,
       externalId: session.key,
       name: session.name.trim() || session.playedOn || '',
+      historyTrackCount: session.trackCount,
       isFolder: false,
       isHistory: true,
       isPlayHistory: true,

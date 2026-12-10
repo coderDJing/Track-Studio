@@ -104,6 +104,7 @@ export const usePlayHistoryTree = () => {
             .map((session) => ({
               key: String(session.key),
               name: String(session.name || ''),
+              trackCount: session.trackCount,
               playedOn: session.playedOn || null
             }))
           const built = buildPlayHistoryNodes(

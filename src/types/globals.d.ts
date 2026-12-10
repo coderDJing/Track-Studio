@@ -255,6 +255,7 @@ interface IPioneerPlaylistTreeNode {
   isHistory?: boolean
   isPlayHistory?: boolean
   isPlayHistoryNotice?: boolean
+  historyTrackCount?: number
   order: number
   sortOrder: number
   children?: IPioneerPlaylistTreeNode[]

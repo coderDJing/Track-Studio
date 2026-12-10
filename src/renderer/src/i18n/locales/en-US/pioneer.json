@@ -1,5 +1,9 @@
 {
   "pioneer": {
+    "playlists": "Playlists",
+    "searchHistory": "Search performances",
+    "noMatchingHistory": "No matching performances",
+    "playCount": "{count} plays | {count} play | {count} plays",
     "history": "Performance History",
     "viewHistory": "View Performance History",
     "loadHistoryFailed": "Could not read performance history from this USB drive.",

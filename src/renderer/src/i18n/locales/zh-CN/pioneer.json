@@ -1,5 +1,9 @@
 {
   "pioneer": {
+    "playlists": "歌单",
+    "searchHistory": "搜索演出场次",
+    "noMatchingHistory": "没有匹配的演出场次",
+    "playCount": "{count} 条播放记录",
     "history": "演出历史",
     "viewHistory": "查看演出历史",
     "loadHistoryFailed": "读取此 U 盘的演出历史失败。",
