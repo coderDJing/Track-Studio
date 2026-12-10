@@ -52,6 +52,12 @@ describe('set order blocks', () => {
       orderBlockId
     })
     expect(setOrderBlockMenuAction([row('b', 2, 'one'), row('c', 3, 'one')])).toBe('unlock')
+    expect(setOrderBlockMenuAction([row('a', 1), row('b', 2, 'one'), row('c', 3, 'one')])).toBe(
+      'lock'
+    )
+    expect(setOrderBlockMenuAction([row('c', 3, 'one'), row('b', 2, 'one'), row('a', 1)])).toBe(
+      'lock'
+    )
     expect(setOrderBlockMenuAction([row('b', 2), row('c', 3), row('d', 4)])).toBe('lock')
     expect(setOrderBlockMenuAction([row('b', 2), row('d', 4)])).toBeNull()
     expect(setOrderBlockMenuAction([row('b', 2)])).toBeNull()

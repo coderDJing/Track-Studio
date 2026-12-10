@@ -1,7 +1,7 @@
 import { v4 as uuidV4 } from 'uuid'
 import path = require('path')
 import { mainFilePathKey } from './filePathComparison'
-import { getLibraryDb, isSqliteRow } from './libraryDb'
+import { getLibraryDb, isSqliteRow, type SqliteDatabase } from './libraryDb'
 import { log } from './log'
 import { isSetAutoOrderView, type SetAutoOrderView } from '../shared/setAutoOrder'
 import {
@@ -311,14 +311,24 @@ export function removeSetItemsByIds(ids: string[]): number {
   if (!db) return 0
   try {
     let removed = 0
+    const selectPlaylist = db.prepare(`SELECT playlist_uuid FROM ${TABLE} WHERE id = ?`)
     const del = db.prepare(`DELETE FROM ${TABLE} WHERE id = ?`)
+    const affectedPlaylists = new Set<string>()
     const tx = db.transaction(() => {
       for (let offset = 0; offset < normalizedIds.length; offset += IN_CLAUSE_CHUNK_SIZE) {
         const chunk = normalizedIds.slice(offset, offset + IN_CLAUSE_CHUNK_SIZE)
         for (const id of chunk) {
+          const row = selectPlaylist.get(id) as { playlist_uuid?: string } | undefined
           const info = del.run(id)
-          removed += Number(info?.changes || 0)
+          const changes = Number(info?.changes || 0)
+          removed += changes
+          if (changes > 0 && row?.playlist_uuid) {
+            affectedPlaylists.add(String(row.playlist_uuid))
+          }
         }
+      }
+      for (const playlistUuid of affectedPlaylists) {
+        normalizeSetItemOrderInTx(db, playlistUuid)
       }
     })
     tx()
@@ -557,24 +567,28 @@ export function countSetItemsByPlaylists(playlistUuids: string[]): Record<string
   }
 }
 
+function normalizeSetItemOrderInTx(db: SqliteDatabase, playlistUuid: string): void {
+  const rows = db
+    .prepare<{
+      id: string
+    }>(
+      `SELECT id FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
+    )
+    .all(playlistUuid)
+  if (!rows || rows.length === 0) return
+  const update = db.prepare(`UPDATE ${TABLE} SET sort_order = ? WHERE id = ?`)
+  rows.forEach((row, idx) => {
+    update.run(idx + 1, row.id)
+  })
+}
+
 export function normalizeSetItemOrder(playlistUuid: string): void {
   if (!playlistUuid) return
   const db = getLibraryDb()
   if (!db) return
   try {
-    const rows = db
-      .prepare<{
-        id: string
-      }>(
-        `SELECT id FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
-      )
-      .all(playlistUuid)
-    if (!rows || rows.length === 0) return
-    const update = db.prepare(`UPDATE ${TABLE} SET sort_order = ? WHERE id = ?`)
     const tx = db.transaction(() => {
-      rows.forEach((row, idx) => {
-        update.run(idx + 1, row.id)
-      })
+      normalizeSetItemOrderInTx(db, playlistUuid)
     })
     tx()
   } catch (error) {

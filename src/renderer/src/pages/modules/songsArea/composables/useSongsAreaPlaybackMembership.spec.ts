@@ -26,9 +26,13 @@ vi.mock('vue', async (importOriginal) => ({
   onMounted: (callback: () => void) => lifecycle.mounted.push(callback),
   onUnmounted: (callback: () => void) => lifecycle.unmounted.push(callback)
 }))
+const libraryUtilsMock = vi.hoisted(() => ({
+  nodeType: 'songList' as 'songList' | 'setList'
+}))
+
 vi.mock('@renderer/utils/libraryUtils', () => ({
   default: {
-    getLibraryTreeByUUID: () => ({ type: 'songList' }),
+    getLibraryTreeByUUID: () => ({ type: libraryUtilsMock.nodeType }),
     findDirPathByUuid: () => 'library/FilterLibrary/test'
   }
 }))
@@ -96,6 +100,7 @@ const setup = () => {
 }
 
 beforeEach(() => {
+  libraryUtilsMock.nodeType = 'songList'
   setActivePinia(createPinia())
   vi.stubGlobal('localStorage', { getItem: () => null })
   vi.stubGlobal('window', {
@@ -318,4 +323,36 @@ it('merges imported rows into an open playlist and preserves it on an incomplete
     'playlist-scan-incomplete'
   )
   expect(original.value).toBe(previousRows)
+})
+
+it('renumbers SET playlistTrackNumber contiguously after removing items via songsRemoved', async () => {
+  libraryUtilsMock.nodeType = 'setList'
+  const { state, original, columns } = setup()
+  const rows: ISongInfo[] = [
+    { ...makeSong(0), setItemId: 'inserted', playlistTrackNumber: 1 },
+    { ...makeSong(1), setItemId: 'b1', playlistTrackNumber: 2, orderBlockId: 'block-1' },
+    { ...makeSong(2), setItemId: 'b2', playlistTrackNumber: 3, orderBlockId: 'block-1' },
+    { ...makeSong(3), setItemId: 'b3', playlistTrackNumber: 4, orderBlockId: 'block-1' },
+    { ...makeSong(4), setItemId: 'b4', playlistTrackNumber: 5, orderBlockId: 'block-1' }
+  ]
+  original.value = rows
+  columns.applyFiltersAndSorting()
+
+  emitter.emit('songsRemoved', {
+    listUUID: state.songListUUID,
+    itemIds: ['b1', 'b2']
+  })
+  await nextTick()
+
+  expect(
+    state.songInfoArr.map((song) => ({
+      id: song.setItemId,
+      num: song.playlistTrackNumber,
+      block: song.orderBlockId
+    }))
+  ).toEqual([
+    { id: 'inserted', num: 1, block: undefined },
+    { id: 'b3', num: 2, block: 'block-1' },
+    { id: 'b4', num: 3, block: 'block-1' }
+  ])
 })

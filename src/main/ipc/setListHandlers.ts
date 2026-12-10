@@ -724,6 +724,12 @@ export async function loadSetPlaylistSongs(
   try {
     const items = listSetItemsByPlaylist(playlistUuid, options)
     if (items.length === 0) return { scanData: [], songListUUID: playlistUuid }
+    if (persistSnapshot && items.some((item, index) => item.sortOrder !== index + 1)) {
+      normalizeSetItemOrder(playlistUuid)
+      items.forEach((item, index) => {
+        item.sortOrder = index + 1
+      })
+    }
 
     const audioExts = store.settingConfig?.audioExt || []
     const pendingIndices = new Set<number>()

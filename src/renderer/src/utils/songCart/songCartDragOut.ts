@@ -257,7 +257,8 @@ export const performSongCartDrop = async (
   const insertIndex = options.insertIndex
   if (options.reorderRows && typeof insertIndex === 'number' && options.rowKeyOf) {
     const presentKeys = reorderItems.map((item) => options.rowKeyOf!(item)).filter(Boolean)
-    let insertedKeys = target.kind === 'songList' ? result.insertedRowKeys : []
+    let insertedKeys =
+      target.kind === 'songList' || target.kind === 'setList' ? result.insertedRowKeys : []
     if (insertedKeys.length && options.waitForRows) {
       const ready = await options.waitForRows(insertedKeys)
       if (!ready) insertedKeys = []

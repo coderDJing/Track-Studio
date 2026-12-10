@@ -14,12 +14,19 @@ import {
   type SongGridUpdatePayload,
   type PreparedSongGridPatch
 } from './prepareSongGridPatch'
-import { isSameSongBeatGridQuality, normalizeSongBeatGridQuality } from '@shared/beatGridQuality'
+import {
+  applyPreparedSongGridPatch,
+  attachNeteaseLocalPathIfMissing as attachNeteaseLocalPath,
+  findGridPatchForSong,
+  patchSongListByGridPatchMap,
+  patchSongListByPath,
+  songMatchesPath,
+  type SongPatchFn
+} from './songListPatchHelpers'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { markGlobalSongSearchDirty } from '@renderer/utils/globalSongSearchEvents'
 import type { OpenSongListOptions } from './useSongsLoader'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
-import { neteaseSongMatchesPath, parseNeteaseSongIdFromStorePath } from '@shared/netease'
 
 type UserOpenedSongListOptions = {
   forceAnalysisPrompt?: boolean
@@ -68,6 +75,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
   const isSupportedPlaylistTrackNumberList = () => {
     const currentListUUID = songsAreaState.songListUUID
     const node = libraryUtils.getLibraryTreeByUUID(currentListUUID)
+    if (node?.type === 'setList') return true
     if (node?.type !== 'songList') return false
     const dirPath = String(libraryUtils.findDirPathByUuid(currentListUUID) || '').replace(
       /\\/g,
@@ -83,15 +91,44 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
 
   const renumberPlaylistTrackNumbersIfNeeded = () => {
     if (!isSupportedPlaylistTrackNumberList()) return false
+    const isSetView =
+      libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'setList'
+    const baseSongs = isSetView
+      ? [...originalSongInfoArr.value].sort((left, right) => {
+          const leftOrder =
+            typeof left.playlistTrackNumber === 'number' &&
+            Number.isFinite(left.playlistTrackNumber)
+              ? left.playlistTrackNumber
+              : Number.MAX_SAFE_INTEGER
+          const rightOrder =
+            typeof right.playlistTrackNumber === 'number' &&
+            Number.isFinite(right.playlistTrackNumber)
+              ? right.playlistTrackNumber
+              : Number.MAX_SAFE_INTEGER
+          return leftOrder - rightOrder
+        })
+      : originalSongInfoArr.value
+    const blockCounts = new Map<string, number>()
+    if (isSetView) {
+      for (const song of baseSongs) {
+        if (song.orderBlockId) {
+          blockCounts.set(song.orderBlockId, (blockCounts.get(song.orderBlockId) || 0) + 1)
+        }
+      }
+    }
     let changed = false
-    const nextSongs = originalSongInfoArr.value.map((song, index) => {
+    const nextSongs = baseSongs.map((song, index) => {
       const nextNumber = index + 1
-      if (song.playlistTrackNumber === nextNumber) return song
+      const dropOrphanBlock =
+        isSetView && song.orderBlockId && (blockCounts.get(song.orderBlockId) || 0) < 2
+      if (song.playlistTrackNumber === nextNumber && !dropOrphanBlock) return song
       changed = true
-      return {
+      const nextSong: ISongInfo = {
         ...song,
         playlistTrackNumber: nextNumber
       }
+      if (dropOrphanBlock) delete nextSong.orderBlockId
+      return nextSong
     })
     if (changed) {
       originalSongInfoArr.value = markRaw(nextSongs)
@@ -105,9 +142,14 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     runtime.playingData.playingSongListData = songsAreaState.songInfoArr
     const currentPlayingSong = runtime.playingData.playingSong
     if (!currentPlayingSong?.filePath) return
-    const matchedSong = songsAreaState.songInfoArr.find(
-      (song) => normalizePath(song.filePath) === normalizePath(currentPlayingSong.filePath)
-    )
+    const isSetView = libraryUtils.getLibraryTreeByUUID(currentListUUID)?.type === 'setList'
+    const currentSetItemId = String(currentPlayingSong.setItemId || '').trim()
+    const matchedSong = songsAreaState.songInfoArr.find((song) => {
+      if (isSetView && currentSetItemId) {
+        return String(song.setItemId || '').trim() === currentSetItemId
+      }
+      return normalizePath(song.filePath) === normalizePath(currentPlayingSong.filePath)
+    })
     if (!matchedSong) return
     runtime.playingData.playingSong = {
       ...currentPlayingSong,
@@ -359,6 +401,9 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
       originalSongInfoArr.value = originalSongInfoArr.value.filter(
         (song) => !idSet.has(resolveItemId(song))
       )
+      if (isSetView) {
+        renumberPlaylistTrackNumbersIfNeeded()
+      }
       applyFiltersAndSorting()
 
       if (runtime.playingData.playingSongListUUID === currentListUUID) {
@@ -368,6 +413,8 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
           idSet.has(resolveItemId(runtime.playingData.playingSong))
         ) {
           runtime.playingData.playingSong = null
+        } else {
+          syncPlayingSongTrackNumberForCurrentList()
         }
       }
 
@@ -500,7 +547,6 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
   }
 
   let keyUpdateScheduled = false
-  type SongPatchFn = (song: ISongInfo) => ISongInfo
   const scheduleApply = () => {
     if (keyUpdateScheduled) return
     keyUpdateScheduled = true
@@ -515,51 +561,16 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     scheduleApply()
   }
 
-  const songMatchesPath = (song: ISongInfo | null | undefined, normalizedTargetPath: string) => {
-    if (!song || !normalizedTargetPath) return false
-    if (normalizePath(song.filePath) === normalizedTargetPath) return true
-    return neteaseSongMatchesPath(song, normalizedTargetPath, normalizePath)
-  }
-
-  const attachNeteaseLocalPathIfMissing = (song: ISongInfo, eventFilePath: string) => {
-    if (song.neteaseLocalPath) return song
-    const rawPath = String(eventFilePath || '').trim()
-    if (!parseNeteaseSongIdFromStorePath(rawPath)) return song
-    if (!neteaseSongMatchesPath(song, rawPath, normalizePath)) return song
-    return { ...song, neteaseLocalPath: rawPath }
-  }
-
-  const findSongIndexByPath = (songs: readonly ISongInfo[], normalizedTargetPath: string) => {
-    for (let index = 0; index < songs.length; index += 1) {
-      if (songMatchesPath(songs[index], normalizedTargetPath)) {
-        return index
-      }
-    }
-    return -1
-  }
-
-  const patchSongListAtIndex = (songs: ISongInfo[], index: number, patch: SongPatchFn) => {
-    if (index < 0 || index >= songs.length) return false
-    const currentSong = songs[index]
-    if (!currentSong) return false
-    const nextSong = patch(currentSong)
-    if (nextSong === currentSong) return false
-    songs[index] = nextSong
-    return true
-  }
-
-  const patchSongListByPath = (
-    songs: ISongInfo[] | null | undefined,
-    normalizedTargetPath: string,
-    patch: SongPatchFn
-  ) => {
-    if (!songs?.length) return false
-    const targetIndex = findSongIndexByPath(songs, normalizedTargetPath)
-    return patchSongListAtIndex(songs, targetIndex, patch)
-  }
+  const attachNeteaseLocalPathIfMissing = (song: ISongInfo, eventFilePath: string) =>
+    attachNeteaseLocalPath(song, eventFilePath, normalizePath)
 
   const patchOriginalSongByPath = (normalizedTargetPath: string, patch: SongPatchFn) => {
-    const touched = patchSongListByPath(originalSongInfoArr.value, normalizedTargetPath, patch)
+    const touched = patchSongListByPath(
+      originalSongInfoArr.value,
+      normalizedTargetPath,
+      patch,
+      normalizePath
+    )
     if (touched) {
       triggerRef(originalSongInfoArr)
     }
@@ -567,84 +578,29 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
   }
 
   const patchSongsAreaSongByPath = (normalizedTargetPath: string, patch: SongPatchFn) =>
-    patchSongListByPath(songsAreaState.songInfoArr, normalizedTargetPath, patch)
+    patchSongListByPath(songsAreaState.songInfoArr, normalizedTargetPath, patch, normalizePath)
 
   const patchPlayingSongListByPath = (normalizedTargetPath: string, patch: SongPatchFn) => {
     if (runtime.playingData.playingSongListData === songsAreaState.songInfoArr) return false
-    return patchSongListByPath(runtime.playingData.playingSongListData, normalizedTargetPath, patch)
+    return patchSongListByPath(
+      runtime.playingData.playingSongListData,
+      normalizedTargetPath,
+      patch,
+      normalizePath
+    )
   }
 
   const patchExternalPlaylistSongByPath = (normalizedTargetPath: string, patch: SongPatchFn) =>
-    patchSongListByPath(runtime.externalPlaylist.songs, normalizedTargetPath, patch)
+    patchSongListByPath(runtime.externalPlaylist.songs, normalizedTargetPath, patch, normalizePath)
 
   const patchPlayingSongByPath = (normalizedTargetPath: string, patch: SongPatchFn) => {
     const currentPlayingSong = runtime.playingData.playingSong
     if (!currentPlayingSong) return false
-    if (!songMatchesPath(currentPlayingSong, normalizedTargetPath)) return false
+    if (!songMatchesPath(currentPlayingSong, normalizedTargetPath, normalizePath)) return false
     const nextPlayingSong = patch(currentPlayingSong)
     if (nextPlayingSong === currentPlayingSong) return false
     runtime.playingData.playingSong = nextPlayingSong
     return true
-  }
-
-  const applyPreparedSongGridPatch = (song: ISongInfo, patch: PreparedSongGridPatch) => {
-    let touched = false
-    const nextSong: ISongInfo = { ...song }
-    if (patch.nextBeatGridMap) {
-      if (nextSong.beatGridMap?.signature !== patch.nextBeatGridMap.signature) {
-        nextSong.beatGridMap = patch.nextBeatGridMap
-        touched = true
-      }
-    } else if (patch.shouldClearBeatGridMap && nextSong.beatGridMap !== undefined) {
-      delete nextSong.beatGridMap
-      touched = true
-    }
-    if (patch.hasTimeBasisOffsetMs && nextSong.timeBasisOffsetMs !== patch.timeBasisOffsetMs) {
-      nextSong.timeBasisOffsetMs = patch.timeBasisOffsetMs
-      touched = true
-    }
-    if (patch.hasBeatGridQualityPayload) {
-      const nextQuality = patch.nextBeatGridQuality
-      const currentQuality = normalizeSongBeatGridQuality(nextSong.beatGridQuality)
-      if (!isSameSongBeatGridQuality(currentQuality, nextQuality)) {
-        if (nextQuality) nextSong.beatGridQuality = nextQuality
-        else delete nextSong.beatGridQuality
-        touched = true
-      }
-    }
-    const resolved = touched ? nextSong : song
-    return attachNeteaseLocalPathIfMissing(resolved, patch.eventFilePath)
-  }
-
-  const findGridPatchForSong = (
-    song: ISongInfo | undefined,
-    patchByPath: Map<string, PreparedSongGridPatch>
-  ) => {
-    if (!song || patchByPath.size === 0) return undefined
-    const direct = patchByPath.get(normalizePath(song.filePath))
-    if (direct) return direct
-    for (const [pathKey, patch] of patchByPath) {
-      if (songMatchesPath(song, pathKey)) return patch
-    }
-    return undefined
-  }
-
-  const patchSongListByGridPatchMap = (
-    songs: ISongInfo[] | null | undefined,
-    patchByPath: Map<string, PreparedSongGridPatch>
-  ) => {
-    if (!songs?.length || patchByPath.size === 0) return false
-    let touched = false
-    for (let index = 0; index < songs.length; index += 1) {
-      const song = songs[index]
-      const patch = findGridPatchForSong(song, patchByPath)
-      if (!song || !patch) continue
-      const nextSong = applyPreparedSongGridPatch(song, patch)
-      if (nextSong === song) continue
-      songs[index] = nextSong
-      touched = true
-    }
-    return touched
   }
 
   const applySongGridUpdates = (payloads: SongGridUpdatePayload[]) => {
@@ -665,27 +621,35 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
       )
     ).filter(Boolean)
 
-    const originalTouched = patchSongListByGridPatchMap(originalSongInfoArr.value, patchByPath)
+    const originalTouched = patchSongListByGridPatchMap(
+      originalSongInfoArr.value,
+      patchByPath,
+      normalizePath
+    )
     if (originalTouched) {
       triggerRef(originalSongInfoArr)
       scheduleApplyIfNeeded(changedFields)
     }
-    patchSongListByGridPatchMap(songsAreaState.songInfoArr, patchByPath)
+    patchSongListByGridPatchMap(songsAreaState.songInfoArr, patchByPath, normalizePath)
 
     const currentPlayingSong = runtime.playingData.playingSong
     if (currentPlayingSong) {
-      const patch = findGridPatchForSong(currentPlayingSong, patchByPath)
+      const patch = findGridPatchForSong(currentPlayingSong, patchByPath, normalizePath)
       if (patch) {
-        const nextPlayingSong = applyPreparedSongGridPatch(currentPlayingSong, patch)
+        const nextPlayingSong = applyPreparedSongGridPatch(currentPlayingSong, patch, normalizePath)
         if (nextPlayingSong !== currentPlayingSong) {
           runtime.playingData.playingSong = nextPlayingSong
         }
       }
     }
     if (runtime.playingData.playingSongListData !== songsAreaState.songInfoArr) {
-      patchSongListByGridPatchMap(runtime.playingData.playingSongListData, patchByPath)
+      patchSongListByGridPatchMap(
+        runtime.playingData.playingSongListData,
+        patchByPath,
+        normalizePath
+      )
     }
-    patchSongListByGridPatchMap(runtime.externalPlaylist.songs, patchByPath)
+    patchSongListByGridPatchMap(runtime.externalPlaylist.songs, patchByPath, normalizePath)
   }
 
   const onSongKeyUpdated = (_e: unknown, payload: { filePath?: string; keyText?: string }) => {

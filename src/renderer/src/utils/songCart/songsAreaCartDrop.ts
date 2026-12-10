@@ -131,7 +131,14 @@ export const handleSongsAreaCartDrop = async (
             rendererFilePathKey
           )
         }
-      : undefined
+      : target.kind === 'setList'
+        ? async (rowKeys: string[]) =>
+            waitForRowKeys(
+              () => ctx.songsAreaState.songInfoArr.map((song) => ctx.getRowKey(song)),
+              rowKeys,
+              (key) => key.trim()
+            )
+        : undefined
   await performSongCartDrop(target, {
     presenceOf,
     insertIndex,

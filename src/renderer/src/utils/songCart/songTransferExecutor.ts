@@ -115,17 +115,28 @@ const transferToSongList = async (
   return { succeeded, inserted: entries.map((entry) => entry.targetPath) }
 }
 
-const appendSetReferences = async (playlistUuid: string, requests: SongTransferRequest[]) => {
+const appendSetReferences = async (
+  playlistUuid: string,
+  requests: SongTransferRequest[]
+): Promise<GroupResult> => {
   const items = requests.map(({ item }) => ({
     filePath: localPathOf(item),
     originPlaylistUuid: item.originKind === 'library' ? item.sourceListUuid : null,
     originPathSnapshot: item.originLabel || null,
     analysis: buildAnalysisSnapshot(item.song)
   }))
-  await invoke('setList:append-items', toIpcCloneablePayload({ playlistUuid, items }))
+  const inserted = await invoke<Array<{ id?: string }>>(
+    'setList:append-items',
+    toIpcCloneablePayload({ playlistUuid, items })
+  )
   safeEmit('playlistContentChanged', { uuids: [playlistUuid] })
   safeEmit('setList/itemsChanged', { uuids: [playlistUuid] })
-  return { succeeded: requests.map((request) => request.key) }
+  return {
+    succeeded: requests.map((request) => request.key),
+    inserted: Array.isArray(inserted)
+      ? inserted.map((entry) => String(entry?.id || '').trim()).filter(Boolean)
+      : []
+  }
 }
 
 const appendMixtapeReferences = async (playlistId: string, requests: SongTransferRequest[]) => {
@@ -260,15 +271,19 @@ const runGroup = async (
     }
     case 'setReference':
       return appendSetReferences(targetUuid, requests)
-    case 'setCustody':
-      await appendExternalSongsToSet({
+    case 'setCustody': {
+      const inserted = await appendExternalSongsToSet({
         playlistUuid: targetUuid,
         items: requests.map(({ item }) => ({
           song: { ...item.song, filePath: localPathOf(item) },
           originPathSnapshot: item.originLabel
         }))
       })
-      return all
+      return {
+        ...all,
+        inserted: inserted.map((entry) => String(entry?.id || '').trim()).filter(Boolean)
+      }
+    }
     case 'setNetease':
       await appendNeteaseSongsToSet({
         playlistUuid: targetUuid,
