@@ -68,3 +68,59 @@ describe('USB PSSI grid shift compatibility', () => {
     }
   })
 })
+
+import {
+  decodeUsbPhraseTag,
+  encodeUsbPhraseTag,
+  readUsbPhrase,
+  writeUsbPhrase,
+  type UsbPhraseDocument
+} from './usbAnlzPhrase'
+
+const tag: UsbPhraseDocument = {
+  mood: 'high',
+  version: 1,
+  bank: 7,
+  endBeat: 65,
+  masked: false,
+  rows: [
+    [1, 1, 2, 256, 1, 1, 17, 25, 29, 0, 0, 32],
+    [2, 33, 5, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+  ]
+}
+
+function container() {
+  const bytes = Buffer.alloc(40, 119)
+  bytes.write('PMAI', 0)
+  bytes.writeUInt32BE(24, 4)
+  bytes.writeUInt32BE(40, 8)
+  bytes.write('TEST', 24)
+  bytes.writeUInt32BE(12, 28)
+  bytes.writeUInt32BE(16, 32)
+  return bytes
+}
+
+describe('USB phrase tag', () => {
+  it('preserves reserved bytes, companion beats and version-one masking', () => {
+    const plain = encodeUsbPhraseTag(tag)
+    plain[21] = 251
+    plain[31] = 187
+    const decoded = decodeUsbPhraseTag(plain)
+    expect(encodeUsbPhraseTag(decoded)).toEqual(plain)
+    const masked = encodeUsbPhraseTag({ ...decoded, masked: true })
+    const reread = decodeUsbPhraseTag(masked)
+    expect(reread.rows).toEqual(tag.rows)
+    expect(reread.masked).toBe(true)
+    expect(encodeUsbPhraseTag({ ...reread, masked: false })).toEqual(plain)
+  })
+  it('adds, replaces and removes just the phrase section', () => {
+    const ext = container()
+    const inserted = writeUsbPhrase(ext, tag)
+    expect(readUsbPhrase(inserted)?.rows).toEqual(tag.rows)
+    const replaced = writeUsbPhrase(inserted, { ...tag, masked: true })
+    expect(replaced.length).toBe(inserted.length)
+    expect(writeUsbPhrase(replaced, null)).toEqual(ext)
+    expect(writeUsbPhrase(ext, null)).toEqual(ext)
+    expect(() => writeUsbPhrase(ext, { ...tag, endBeat: 33 })).toThrow()
+  })
+})

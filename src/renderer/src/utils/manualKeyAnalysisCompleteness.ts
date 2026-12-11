@@ -25,6 +25,8 @@ export type AnalysisCandidate = {
   energyScore?: unknown
   energyAlgorithmVersion?: unknown
   songStructure?: unknown
+  timeBasisOffsetMs?: unknown
+  structureAttempt?: unknown
   fileMissing?: boolean
 }
 

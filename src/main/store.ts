@@ -61,7 +61,7 @@ let settingConfig: ISettingConfig = {
   startPlayPercent: 0,
   endPlayPercent: 100,
   playbackRangeMode: 'custom' as const,
-  playbackRangeSectionKinds: ['drop'],
+  playbackRangeSectionKinds: ['lift', 'drop'],
   playbackRangeSectionMatchMode: 'all' as const,
   fastForwardTime: 10,
   fastBackwardTime: -5,

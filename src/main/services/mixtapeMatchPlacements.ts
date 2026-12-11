@@ -5,7 +5,12 @@ import {
   type MashupLimits,
   type MatchPlacement
 } from '../../shared/mixtapeLibraryMatch'
-import { markedPhraseRoles, sectionFit, type PhraseRoles } from '../../shared/mixtapePhraseRoles'
+import {
+  sectionPhraseRoles,
+  markedPhraseRoles,
+  sectionFit,
+  type PhraseRoles
+} from '../../shared/mixtapePhraseRoles'
 import type { normalizeSongHotCues } from '../../shared/hotCues'
 
 type Input = {
@@ -167,8 +172,8 @@ export function matchPlacements(input: Input) {
     const length = input.duration * speed
     const anchor = {
       sec: section.startSec,
-      roles: { backing: section.kind },
-      label: section.kind,
+      roles: sectionPhraseRoles(section.kind),
+      label: 'label' in section ? section.label : section.kind,
       automatic: true
     }
     anchors.push(anchor)
@@ -219,8 +224,11 @@ export function matchPlacements(input: Input) {
   }
   const entries = vocalEntryBars(grid, input.vocalFrames)
   for (const sec of entries.values()) anchors.push({ sec, roles: {}, label: '', automatic: true })
-  const strongestLow = sections.reduce((peak, s) => Math.max(peak, s.low), 0)
-  const strongestEnergy = sections.reduce((peak, s) => Math.max(peak, s.energy), 0)
+  const strongestLow = sections.reduce((peak, s) => ('low' in s ? Math.max(peak, s.low) : peak), 0)
+  const strongestEnergy = sections.reduce(
+    (peak, s) => ('energy' in s ? Math.max(peak, s.energy) : peak),
+    0
+  )
   const byBar = new Map<number, PreparedPlacement>()
   for (const point of anchors) {
     const snapped = grid.at(point.sec)
@@ -240,23 +248,24 @@ export function matchPlacements(input: Input) {
     for (const s of sections) {
       const overlap = Math.min(end, s.endSec) - Math.max(start, s.startSec)
       if (overlap <= 0) continue
-      const energy = strongestEnergy ? s.energy / strongestEnergy : 1
-      const low = strongestLow ? s.low / strongestLow : 1
-      const edge = s.kind === 'intro' || s.kind === 'outro'
+      const energy = 'energy' in s && strongestEnergy ? s.energy / strongestEnergy : 1
+      const low = 'low' in s && strongestLow ? s.low / strongestLow : 1
+      const role = sectionPhraseRoles(s.kind).backing
+      const edge = role === 'intro' || role === 'outro'
       const penalty = edge
         ? 0.55
-        : s.kind === 'breakdown'
+        : role === 'breakdown'
           ? 0.12 * (1 - energy)
-          : s.kind === 'build'
+          : role === 'build'
             ? 0.14
             : 0.12 * (1 - energy) + 0.12 * (1 - low)
-      carry -= (overlap / length) * penalty * s.confidence
+      carry -= (overlap / length) * penalty * ('confidence' in s ? s.confidence : 1)
     }
     const base = input.vocal
       ? sectionFit(point.roles.vocal, input.source.backing)
       : sectionFit(
           input.repeated ? 'chorus' : input.source.vocal,
-          point.roles.backing ?? section?.kind
+          point.roles.backing ?? (section && sectionPhraseRoles(section.kind).backing)
         )
     const fit = input.repeated ? (0.8 + (base ?? 0.8)) / 2 : base
     const remaining = input.seconds > 0 ? Math.max(0, (input.seconds - end) / speed) : undefined

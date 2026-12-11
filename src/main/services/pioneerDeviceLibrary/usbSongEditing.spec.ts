@@ -131,7 +131,7 @@ describe('USB player edits use fresh native cues in the commit snapshot', () => 
   })
   it('rejects a changed track identity before reading or modifying any file', async () => {
     request.filePath = path.join(directory, 'Contents', 'other.mp3')
-    await expect(resolve()).rejects.toThrow('歌曲已变化')
+    await expect(resolve()).rejects.toThrow('曲目已变化')
     expect(read).not.toHaveBeenCalled()
   })
   it('rejects incomplete native cue reads instead of treating them as an empty list', async () => {

@@ -7,7 +7,6 @@ import {
 import { COMPACT_VISUAL_WAVEFORM_COLOR_RAW_RATE } from '../../shared/compactVisualWaveform'
 import {
   buildUnifiedDisplayWaveformDetailFromMixxx,
-  UNIFIED_DISPLAY_WAVEFORM_CACHE_VERSION,
   UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE,
   type UnifiedDisplayWaveformDetailData
 } from '../../shared/unifiedDisplayWaveform'
@@ -30,8 +29,15 @@ import {
   projectSongBeatGridMapV2ToFixedGrid,
   type SongBeatGridMapV2
 } from '../../shared/songBeatGridMapV2'
-import { buildSongStructureAnalysisV23 } from '../../shared/songStructureV23'
-import type { SongStructureAnalysisV23 } from '../../shared/songStructureV23Common'
+import {
+  analyzeWorkerStructure,
+  type StructureBinding,
+  type StructureWorkerOptions
+} from './songStructureAnalysis'
+import type {
+  ProjectedStructure,
+  StructureAttempt
+} from '../../shared/songStructureEngine/projection'
 import type { AnalysisBpmRange } from '../../shared/analysisBpmRange'
 import type { SongEnergyAnalysisV5 } from '../../shared/songEnergy'
 import type { KeyAnalysisDiagnosticPhase } from '../services/keyAnalysis/types'
@@ -42,7 +48,6 @@ import { normalizeKeyDetectorMode } from '../../shared/keyDetectorMode'
 import type { DynamicGridOutcome } from '../../shared/dynamicBeatGridTypes'
 import { convertDynamicTimelineGridMapToAudio } from '../../shared/dynamicBeatGridCoordinates'
 import {
-  DYNAMIC_GRID_DEFERRED_STRUCTURE_ERROR,
   buildDynamicGridFailureDetail,
   resolveDynamicGridTimelineDefinition,
   type DynamicGridProgress,
@@ -58,7 +63,7 @@ import {
   sliceBeatGridPcmFromDecoded
 } from './analysisPcmRelease'
 
-type KeyJob = {
+type KeyJob = StructureWorkerOptions & {
   jobId: number
   diagnostics?: boolean
   filePath: string
@@ -74,7 +79,6 @@ type KeyJob = {
   audioDurationSec?: number
   cachedBpm?: number
   cachedBeatGridMap?: SongBeatGridMapV2
-  cachedUnifiedDisplayWaveformData?: UnifiedDisplayWaveformDetailData
   analyzedTimeBasisOffsetMs?: number
 }
 
@@ -93,7 +97,8 @@ type KeyResultPayload = {
   beatGridDriftMs?: number
   songStructureError?: string
   energyError?: string
-  songStructure?: SongStructureAnalysisV23
+  songStructure?: ProjectedStructure
+  structureAttempt?: StructureAttempt
   structureBeatGridMap?: SongBeatGridMapV2
   dynamicGridOutcome?: DynamicGridOutcome
   energyScore?: number
@@ -145,40 +150,6 @@ type KeyResponse = {
 
 const K_FAST_ANALYSIS_SECONDS = 60
 
-const isNonEmptyByteArray = (value: unknown): value is Uint8Array =>
-  value instanceof Uint8Array && value.length > 0
-
-const resolveCachedUnifiedDisplayWaveformData = (
-  value: UnifiedDisplayWaveformDetailData | null | undefined
-): UnifiedDisplayWaveformDetailData | null => {
-  if (!value) return null
-  if (
-    value.version !== UNIFIED_DISPLAY_WAVEFORM_CACHE_VERSION ||
-    !Number.isFinite(value.parameterVersion) ||
-    value.parameterVersion <= 0 ||
-    !Number.isFinite(value.duration) ||
-    value.duration <= 0 ||
-    !Number.isFinite(value.detailRate) ||
-    value.detailRate <= 0
-  ) {
-    return null
-  }
-  const arrays = [
-    value.height,
-    value.attack,
-    value.colorIndex,
-    value.colorLow,
-    value.colorMid,
-    value.colorHigh,
-    value.colorRed,
-    value.colorGreen,
-    value.colorBlue,
-    value.body,
-    value.overviewHeight
-  ]
-  return arrays.every(isNonEmptyByteArray) ? value : null
-}
-
 type RustBinding = ReturnType<typeof loadRust>
 
 type DecodedAudioPcm = {
@@ -209,7 +180,7 @@ const estimateFramesToProcess = (
 }
 
 const loadRust = () => {
-  const binding = require('rust_package') as {
+  const binding = require('rust_package') as StructureBinding & {
     decodeAudioFile: (filePath: string) => {
       pcmData: Buffer
       sampleRate: number
@@ -320,7 +291,7 @@ const decodeSongEnergyPcmForFile = async (filePath: string): Promise<DecodedBeat
 
 const analyzeKeyForFile = (
   filePath: string,
-  options: {
+  options: StructureWorkerOptions & {
     fastAnalysis: boolean
     needsKey: boolean
     needsBpm: boolean
@@ -330,7 +301,6 @@ const analyzeKeyForFile = (
     cachedBpm?: number
     cachedBeatGridMap?: SongBeatGridMapV2
     cachedFirstBeatMs?: number
-    cachedUnifiedDisplayWaveformData?: UnifiedDisplayWaveformDetailData
     analyzedTimeBasisOffsetMs?: number
     analysisBpmRange?: AnalysisBpmRange
     analysisGridMode?: AnalysisGridMode
@@ -345,7 +315,7 @@ const analyzeKeyForFile = (
 
 const analyzeKeyForFileInternal = async (
   filePath: string,
-  options: {
+  options: StructureWorkerOptions & {
     fastAnalysis: boolean
     needsKey: boolean
     needsBpm: boolean
@@ -354,7 +324,6 @@ const analyzeKeyForFileInternal = async (
     needsStructure: boolean
     cachedBpm?: number
     cachedBeatGridMap?: SongBeatGridMapV2
-    cachedUnifiedDisplayWaveformData?: UnifiedDisplayWaveformDetailData
     analyzedTimeBasisOffsetMs?: number
     analysisBpmRange?: AnalysisBpmRange
     analysisGridMode?: AnalysisGridMode
@@ -375,17 +344,11 @@ const analyzeKeyForFileInternal = async (
   // Dynamic 不做 120s 预解码：窗口扫描由有界 scanner 负责。
   const isDynamicGrid = needsBpm && analysisGridMode === 'dynamic'
   let dynamicTimelineDefinition: DynamicGridTimelineDefinition | null = null
-  const cachedUnifiedDisplayWaveformData = needsStructure
-    ? resolveCachedUnifiedDisplayWaveformData(options.cachedUnifiedDisplayWaveformData)
-    : null
-  let structureWaveformData = cachedUnifiedDisplayWaveformData
   const useNativeLibavWaveformDecode =
-    (needsWaveform || (needsStructure && !structureWaveformData)) &&
-    shouldUseNativeLibavSongAnalysisDecode(filePath)
+    needsWaveform && shouldUseNativeLibavSongAnalysisDecode(filePath)
   const useNativeLibavPrimaryDecode = needsKey && useNativeLibavWaveformDecode
   const needsRustDecode =
-    (needsKey && !useNativeLibavPrimaryDecode) ||
-    ((needsWaveform || (needsStructure && !structureWaveformData)) && !useNativeLibavWaveformDecode)
+    (needsKey && !useNativeLibavPrimaryDecode) || (needsWaveform && !useNativeLibavWaveformDecode)
   let rust: RustBinding | null = null
   let decoded: DecodedAudioPcm | null = null
   let beatGridDecoded: DecodedBeatGridPcm | null = null
@@ -626,31 +589,15 @@ const analyzeKeyForFileInternal = async (
       dynamicOutcome && (dynamicOutcome.status === 'fixed' || dynamicOutcome.status === 'dynamic')
         ? dynamicOutcome.beatGridMap
         : null
-    if (cachedUnifiedDisplayWaveformData) {
-      reportProgress({
-        stage: 'waveform-start',
-        needsEnergy,
-        needsStructure,
-        detail: 'structure-cache'
-      })
-      const waveformStartAt = Date.now()
-      reportProgress({
-        stage: 'waveform-done',
-        waveformMs: Date.now() - waveformStartAt,
-        needsEnergy,
-        needsStructure,
-        detail: 'structure-cache'
-      })
-    }
 
     if (
-      (needsWaveform || (needsStructure && !structureWaveformData)) &&
+      needsWaveform &&
       (typeof resolveRustBinding().computeMixxxWaveformWithRate === 'function' ||
         typeof resolveRustBinding().computeMixxxWaveform === 'function')
     ) {
       if (!decoded) {
         if (!useNativeLibavWaveformDecode) {
-          throw new Error('Rust PCM decode missing for waveform/structure analysis')
+          throw new Error('Rust PCM decode missing for waveform analysis')
         }
       }
       reportProgress({ stage: 'waveform-start', needsEnergy, needsStructure })
@@ -694,11 +641,8 @@ const analyzeKeyForFileInternal = async (
         const unifiedDisplayWaveformData = mixxxWaveformData
           ? buildUnifiedDisplayWaveformDetailFromMixxx(mixxxWaveformData, rawWaveformData)
           : null
-        structureWaveformData = unifiedDisplayWaveformData
-        if (needsWaveform) {
-          result.mixxxWaveformData = mixxxWaveformData
-          result.unifiedDisplayWaveformData = unifiedDisplayWaveformData
-        }
+        result.mixxxWaveformData = mixxxWaveformData
+        result.unifiedDisplayWaveformData = unifiedDisplayWaveformData
         reportProgress({
           stage: 'waveform-done',
           waveformMs: Date.now() - waveformStartAt,
@@ -814,48 +758,19 @@ const analyzeKeyForFileInternal = async (
       energyDecoded = releaseAnalysisPcm(energyDecoded)
     }
 
-    if (needsStructure && isDynamicGrid) {
-      // 段落算法正在独立重构：不启动基于首段投影的段落计算，也不让网格任务因此失败。
-      reportDiagnosticPhase?.('structure:deferred-dynamic-grid')
-      result.songStructureError = DYNAMIC_GRID_DEFERRED_STRUCTURE_ERROR
-    } else if (needsStructure) {
+    if (needsStructure) {
       reportDiagnosticPhase?.('structure:start')
-      const cachedBeatGridMap = normalizeSongBeatGridMapV2(options.cachedBeatGridMap, {
-        allowSingleClip: true
-      })
-      const analyzedFirstBeatMs = Number(result.firstBeatMs)
-      const timeBasisOffsetMs = Number(options.analyzedTimeBasisOffsetMs)
-      const analyzedBeatGridMap =
-        Number.isFinite(Number(result.bpm)) &&
-        Number.isFinite(analyzedFirstBeatMs) &&
-        Number.isInteger(result.downbeatBeatOffset)
-          ? createSongBeatGridMapV2FromFixedGrid({
-              bpm: result.bpm,
-              firstBeatMs: Number.isFinite(timeBasisOffsetMs)
-                ? analyzedFirstBeatMs + Math.max(0, timeBasisOffsetMs)
-                : analyzedFirstBeatMs,
-              downbeatBeatOffset: result.downbeatBeatOffset,
-              source: 'analysis'
-            })
-          : null
-      const beatGridMap =
-        cachedBeatGridMap?.source === 'manual' || !analyzedBeatGridMap
-          ? cachedBeatGridMap
-          : analyzedBeatGridMap
-      if (!structureWaveformData) {
-        result.songStructureError = 'missing unified waveform for v23 structure analysis'
-      } else if (!beatGridMap) {
-        result.songStructureError = 'missing v2 beat grid for v23 structure analysis'
-      } else {
-        const songStructure = buildSongStructureAnalysisV23({
-          waveformData: structureWaveformData,
-          beatGridMap
-        })
-        if (songStructure) {
-          result.songStructure = songStructure
-          result.structureBeatGridMap = beatGridMap
-        } else result.songStructureError = 'v23 structure analyzer returned no result'
-      }
+      Object.assign(
+        result,
+        analyzeWorkerStructure(
+          filePath,
+          options,
+          result,
+          dynamicTimelineDefinition?.map ?? null,
+          isDynamicGrid,
+          resolveRustBinding
+        )
+      )
       reportDiagnosticPhase?.(result.songStructureError ? 'structure:failed' : 'structure:done')
     }
 
@@ -943,7 +858,9 @@ parentPort?.on('message', async (job: KeyJob) => {
         needsStructure: Boolean(job.needsStructure),
         cachedBpm: job.cachedBpm,
         cachedBeatGridMap: job.cachedBeatGridMap,
-        cachedUnifiedDisplayWaveformData: job.cachedUnifiedDisplayWaveformData,
+        fileSize: job.fileSize,
+        fileMtimeMs: job.fileMtimeMs,
+        structureTrackBpm: job.structureTrackBpm,
         analyzedTimeBasisOffsetMs: job.analyzedTimeBasisOffsetMs,
         analysisBpmRange: job.analysisBpmRange,
         analysisGridMode: job.analysisGridMode,

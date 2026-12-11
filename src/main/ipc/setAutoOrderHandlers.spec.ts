@@ -13,6 +13,7 @@ import { createSongBeatGridMapV2FromClips } from '../../shared/songBeatGridMapV2
 import type { ISongInfo } from '../../types/globals'
 import type { SqliteDatabase } from '../libraryDb'
 import { applyLibraryDbSchema } from '../libraryDbSchema'
+import { registerFilePathComparison } from '../filePathComparison'
 import { listSetItemsByPlaylist, reorderSetPlaylistItems } from '../setListDb'
 import { registerSetAutoOrderHandlers } from './setAutoOrderHandlers'
 
@@ -81,6 +82,7 @@ const createApplyRequest = async (): Promise<Extract<SetAutoOrderRequest, { acti
 
 beforeEach(() => {
   db = new Database(':memory:')
+  registerFilePathComparison(db)
   applyLibraryDbSchema(db, 0)
   db.exec(`
     INSERT INTO library_nodes (uuid, dir_name, node_type) VALUES ('set', '333', 'setList');

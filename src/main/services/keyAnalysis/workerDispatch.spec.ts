@@ -24,11 +24,12 @@ const createJob = (overrides: Partial<KeyAnalysisJob> = {}): KeyAnalysisJob => (
 })
 
 describe('buildKeyAnalysisWorkerMessage', () => {
-  it('dispatches v23 structure analysis to a worker', async () => {
+  it('dispatches structure analysis and its timeline offset to a worker', async () => {
     const job = createJob({ needsBpm: false, needsStructure: true })
 
     await expect(buildKeyAnalysisWorkerMessage(job)).resolves.toMatchObject({
       needsStructure: true,
+      analyzedTimeBasisOffsetMs: 37,
       analysisBpmRange: { id: '70-180', minBpm: 70, maxBpm: 180 }
     })
   })

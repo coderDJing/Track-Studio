@@ -10,10 +10,6 @@ import type {
 } from '../../../shared/dynamicBeatGridTypes'
 import { convertDynamicAudioGridMapToTimeline } from '../../../shared/dynamicBeatGridCoordinates'
 
-// Dynamic 网格与段落分析本期解耦：worker 只记录未执行原因，不启动首段投影段落。
-export const DYNAMIC_GRID_DEFERRED_STRUCTURE_ERROR =
-  'structure analysis deferred for dynamic beat grid mode'
-
 const DURATION_MATCH_TOLERANCE_SEC = 0.25
 const RATIO_EPSILON = 1e-6
 

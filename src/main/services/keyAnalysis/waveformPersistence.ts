@@ -51,6 +51,7 @@ export const createPersistWaveform = (params: CreateWaveformPersistenceParams) =
         energyAnalysis: existing?.energyAnalysis,
         energySourceGridSignature: existing?.energySourceGridSignature,
         songStructure: existing?.songStructure,
+        structureAttempt: existing?.structureAttempt,
         // 没有曲库根时，必须真正写入外部分析缓存才算有波形。提前记成已有会让列表一直空着。
         hasWaveform: listRoot ? Boolean(surfaceData) : false
       })
@@ -128,6 +129,7 @@ export const createPersistWaveform = (params: CreateWaveformPersistenceParams) =
         energyAnalysis: existing?.energyAnalysis,
         energySourceGridSignature: existing?.energySourceGridSignature,
         songStructure: existing?.songStructure,
+        structureAttempt: existing?.structureAttempt,
         hasWaveform: true
       })
       log.error('[闲时分析] persistWaveform 失败，已写入内存兜底', {

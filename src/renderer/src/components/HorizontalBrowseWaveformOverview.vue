@@ -33,7 +33,7 @@ import {
   drawWaveformTimelineTicks,
   resolveWaveformTimelineTickThemeVariant
 } from '@renderer/components/waveformTimelineTicks'
-import { normalizeSongStructureAnalysis } from '@shared/songStructure'
+import { resolveUsableSongStructure } from '@shared/songStructure'
 import {
   resolveAudioEditPlanDuration,
   type AudioEditClip,
@@ -97,9 +97,7 @@ const resolvePositiveSeconds = (input: unknown) => {
   return Number.isFinite(value) && value > 0 ? value : 0
 }
 
-const normalizedStructure = computed(() =>
-  normalizeSongStructureAnalysis(props.song?.songStructure)
-)
+const normalizedStructure = computed(() => resolveUsableSongStructure(props.song))
 
 const overviewEditClips = computed(() =>
   props.audioEditHasEdits && props.audioEditClips?.length ? props.audioEditClips : undefined

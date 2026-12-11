@@ -383,8 +383,7 @@ export function registerCacheHandlers() {
           }
         }
       }
-      // Dynamic：先计算后替换。旧 BPM / 网格保留到新结果成功；段落本期不执行，
-      // 因此也不清空旧段落；能量仍按用户勾选透传，网格变化后由签名失效。
+      // 新网格成功后，按完整网格签名替换勾选的段落和能量结果。
       const dynamicGridReanalysis = isDynamicGridReanalysis(plan, gridMode)
       const clearPlan = dynamicGridReanalysis
         ? resolveGridReanalysisClearPlan(plan, gridMode)
@@ -458,7 +457,7 @@ export function registerCacheHandlers() {
           // Dynamic 必须强制计算 BPM，不能被 complete-grid / no-bpm 缓存跳过。
           forceAnalysis: isFullTrackReanalysisPlan(plan) || dynamicGridReanalysis,
           analysisTargets,
-          includeStructure: dynamicGridReanalysis ? false : plan.structure,
+          includeStructure: plan.structure,
           analysisGridMode: gridMode,
           analysisBpmRangeId: plan.beatGrid
             ? normalizeAnalysisBpmRangeId(

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION } from './songStructure'
+import {
+  hasUsableSongStructureAnalysis,
+  CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION
+} from './songStructure'
 import {
   hasRequiredSongStructureAnalysis,
   hasUsableCoreSongAnalysis,
@@ -125,7 +128,7 @@ describe('song analysis completeness', () => {
     ).toBe(false)
   })
 
-  it('keeps a same-grid structure usable across algorithm upgrades', () => {
+  it('displays a same-grid legacy result and schedules its upgrade', () => {
     const beatGridMap = createFixedGrid()
     const info = {
       key: '8A',
@@ -136,10 +139,11 @@ describe('song analysis completeness', () => {
         CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION - 1
       )
     }
-    expect(hasRequiredSongStructureAnalysis(info)).toBe(true)
+    expect(hasUsableSongStructureAnalysis(info)).toBe(true)
+    expect(hasRequiredSongStructureAnalysis(info)).toBe(false)
     expect(
       hasUsableCoreSongAnalysis(info, { includeStructure: true, waveformAvailable: true })
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('requires structure replacement when its grid dependency no longer matches', () => {
@@ -171,7 +175,8 @@ describe('song analysis completeness', () => {
     const structure = {
       ...createStructure(beatGridMap!.signature, CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION - 1)
     }
-    expect(hasRequiredSongStructureAnalysis({ beatGridMap, songStructure: structure })).toBe(true)
+    expect(hasUsableSongStructureAnalysis({ beatGridMap, songStructure: structure })).toBe(true)
+    expect(hasRequiredSongStructureAnalysis({ beatGridMap, songStructure: structure })).toBe(false)
     expect(
       hasRequiredSongStructureAnalysis({
         beatGridMap,

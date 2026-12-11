@@ -370,6 +370,7 @@ it('ignores empty files and directories when checking for existing converted cop
     files: [source],
     options: { targetFormat: 'flac', strategy: 'new_file' }
   })
+  expect(conversion.errors).toEqual([])
   expect(conversion.convertedPaths).toEqual([path.join(filter, 'source [flac] (2).flac')])
   await expect(fs.readFile(path.join(filter, 'source [flac].flac'), 'utf8')).resolves.toBe('')
 })

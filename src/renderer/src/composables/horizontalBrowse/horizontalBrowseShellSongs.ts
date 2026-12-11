@@ -1,3 +1,4 @@
+import { applySongStructureUpdate, type SongStructureUpdate } from '@shared/songStructureUpdate'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import { areSongHotCuesEqual, normalizeSongHotCues } from '@shared/hotCues'
 import { areSongMemoryCuesEqual, normalizeSongMemoryCues } from '@shared/memoryCues'
@@ -144,23 +145,12 @@ export const mergeHorizontalBrowseSongWithSharedGrid = (
 
 export const mergeHorizontalBrowseSongWithStructure = (
   song: ISongInfo,
-  payload: { filePath?: string; songStructure?: SongStructureAnalysis } | null
+  payload: SongStructureUpdate | null
 ): ISongInfo => {
   if (!payload) return song
   const filePath = String(payload.filePath || '').trim()
   if (!filePath || !isSameHorizontalBrowseSongFilePath(filePath, song.filePath)) return song
-  const songStructure = normalizeSongStructureAnalysis(payload.songStructure)
-  if (!songStructure) return song
-  if (
-    JSON.stringify(normalizeSongStructureAnalysis(song.songStructure)) ===
-    JSON.stringify(songStructure)
-  ) {
-    return song
-  }
-  return {
-    ...song,
-    songStructure
-  }
+  return applySongStructureUpdate(song, payload)
 }
 
 export const mergeHorizontalBrowseSongWithHotCues = (

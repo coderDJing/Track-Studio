@@ -1,3 +1,4 @@
+import { applySongStructureUpdate, type SongStructureUpdate } from '@shared/songStructureUpdate'
 import { onMounted, onUnmounted, watch, markRaw, triggerRef } from 'vue'
 import emitter from '@renderer/utils/mitt'
 import type { Ref, ShallowRef } from 'vue'
@@ -8,7 +9,6 @@ import { RECORDING_LIBRARY_CHANGED_EVENT, RECORDING_LIBRARY_UUID } from '@shared
 import { areSongHotCuesEqual, normalizeSongHotCues } from '@shared/hotCues'
 import { areSongMemoryCuesEqual, normalizeSongMemoryCues } from '@shared/memoryCues'
 import { normalizeSongEnergyScore } from '@shared/songEnergy'
-import { normalizeSongStructureAnalysis, type SongStructureAnalysis } from '@shared/songStructure'
 import {
   prepareSongGridPatch,
   type SongGridUpdatePayload,
@@ -737,31 +737,13 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     patchExternalPlaylistSongByPath(normalizedTargetPath, applyEnergyPatch)
   }
 
-  const onSongStructureUpdated = (
-    _e: unknown,
-    payload: {
-      filePath?: string
-      songStructure?: SongStructureAnalysis
-    }
-  ) => {
+  const onSongStructureUpdated = (_e: unknown, payload: SongStructureUpdate) => {
     const filePath = typeof payload?.filePath === 'string' ? payload.filePath : ''
     if (!filePath) return
-    const songStructure = normalizeSongStructureAnalysis(payload?.songStructure)
-    if (!songStructure) return
     const normalizedTargetPath = normalizePath(filePath)
-    const signature = JSON.stringify(songStructure)
-
     const applyStructurePatch = (song: ISongInfo): ISongInfo => {
-      if (JSON.stringify(normalizeSongStructureAnalysis(song.songStructure)) === signature) {
-        return song
-      }
-      return attachNeteaseLocalPathIfMissing(
-        {
-          ...song,
-          songStructure
-        },
-        filePath
-      )
+      const next = applySongStructureUpdate(song, payload)
+      return next === song ? song : attachNeteaseLocalPathIfMissing(next, filePath)
     }
 
     if (patchOriginalSongByPath(normalizedTargetPath, applyStructurePatch)) {

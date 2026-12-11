@@ -25,6 +25,7 @@ export const buildDoneEntry = (params: {
     energyAnalysis: existing?.energyAnalysis,
     energySourceGridSignature: existing?.energySourceGridSignature,
     songStructure: existing?.songStructure,
+    structureAttempt: existing?.structureAttempt,
     hasWaveform: existing?.hasWaveform
   }
 }

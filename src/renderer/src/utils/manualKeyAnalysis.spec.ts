@@ -1,3 +1,6 @@
+import { prepareStructureGrid } from '../../../shared/songStructureEngine/beatGridInput'
+import { projectStructure } from '../../../shared/songStructureEngine/projection'
+import { materializeSections } from '../../../shared/songStructureEngine/sectionResult'
 import { describe, expect, it } from 'vitest'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../../shared/songBeatGridMapV2'
 import { CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION } from '../../../shared/songStructure'
@@ -49,7 +52,7 @@ describe('manual key analysis completeness', () => {
     ).toEqual(['missing-song-structure'])
   })
 
-  it('accepts a current v23 structure result bound to the canonical grid', () => {
+  it('accepts a current beat-indexed structure result bound to the canonical grid', () => {
     const filePath = 'D:\\music\\current-structure.wav'
     expect(
       resolveMissingAnalysisReasons(
@@ -58,27 +61,21 @@ describe('manual key analysis completeness', () => {
           key: '8A',
           energyScore: 72,
           beatGridMap: FIXED_GRID_V2 ?? undefined,
-          songStructure: {
-            formatVersion: 2,
-            algorithmVersion: CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION,
-            source: 'algorithmic',
-            durationSec: 64,
-            beatGridSignature: FIXED_GRID_V2?.signature,
-            sections: [
-              {
-                startSec: 0,
-                endSec: 64,
-                startDownbeatOrdinal: 0,
-                endDownbeatOrdinal: 32,
-                kind: 'groove',
-                confidence: 0.8,
-                energy: 0.7,
-                low: 0.7,
-                high: 0.5,
-                novelty: 0.2
-              }
-            ]
-          }
+          songStructure: projectStructure(
+            materializeSections('mid', [1], 129, [61], [0], [false], []),
+            prepareStructureGrid(
+              { kind: 'timeline', map: FIXED_GRID_V2!, timeBasisOffsetMs: 0 },
+              64
+            )!,
+            64,
+            {
+              fileSize: 50,
+              fileMtimeMs: 200,
+              beatGridSignature: FIXED_GRID_V2!.signature,
+              timeBasisOffsetMs: 0,
+              trackTempoHundredths: null
+            }
+          )
         },
         true,
         { includeSongStructure: true, missingWaveformFilePaths: [] }
@@ -86,7 +83,7 @@ describe('manual key analysis completeness', () => {
     ).toEqual([])
   })
 
-  it('accepts an older complete structure result bound to the same grid', () => {
+  it('requests a lazy upgrade for an older same-grid result', () => {
     const filePath = 'D:\\music\\older-structure.wav'
     expect(
       resolveMissingAnalysisReasons(
@@ -120,7 +117,7 @@ describe('manual key analysis completeness', () => {
         true,
         { includeSongStructure: true, missingWaveformFilePaths: [] }
       )
-    ).toEqual([])
+    ).toEqual(['missing-song-structure'])
   })
 
   it('reports waveform as the fifth independently missing result', () => {

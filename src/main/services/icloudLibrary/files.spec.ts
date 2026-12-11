@@ -56,7 +56,11 @@ describe('iCloud discovery / metadata-only browsing', () => {
     await fs.writeFile(path.join(source, '.hidden.mp3'), '')
     await fs.mkdir(path.join(source, 'CloudFolder'))
     await fs.writeFile(path.join(source, 'CloudFolder', 'inner.mp3'), 'do-not-read')
-    await fs.symlink(target, path.join(source, 'link'))
+    await fs.symlink(
+      target,
+      path.join(source, 'link'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
     const visited: string[] = []
     const entries = await listDirectory(source, '', async (file) => {
       visited.push(file)
@@ -88,7 +92,11 @@ describe('path boundaries', () => {
   it('rejects symlink files, intermediate symlink directories and replaced roots', async () => {
     await fs.writeFile(path.join(target, 'song.mp3'), 'outside')
     await fs.symlink(path.join(target, 'song.mp3'), path.join(source, 'song.mp3'))
-    await fs.symlink(target, path.join(source, 'nested'))
+    await fs.symlink(
+      target,
+      path.join(source, 'nested'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
     await expect(boundedPath(source, 'song.mp3')).rejects.toThrow('boundary')
     await expect(boundedPath(source, 'nested/song.mp3')).rejects.toThrow('boundary')
     await expect(boundedPath(path.join(source, 'nested'), '')).rejects.toThrow('boundary')
@@ -98,7 +106,7 @@ describe('path boundaries', () => {
     // Descendant does not exist: download must win over ENOENT.
     await expect(
       boundedPath(source, 'cloud/unseen.mp3', async (file) =>
-        file.endsWith('/cloud') ? 'cloud' : 'local'
+        path.basename(file) === 'cloud' ? 'cloud' : 'local'
       )
     ).rejects.toThrow('download')
   })

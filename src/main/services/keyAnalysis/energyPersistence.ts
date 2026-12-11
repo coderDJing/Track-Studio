@@ -213,6 +213,7 @@ export const createPersistEnergy = (params: CreateEnergyPersistenceParams) => {
         energyAnalysis,
         energySourceGridSignature: sourceGridSignature,
         songStructure: existing?.songStructure,
+        structureAttempt: existing?.structureAttempt,
         hasWaveform: existing?.hasWaveform
       })
 

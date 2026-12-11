@@ -14,6 +14,7 @@ const { testRuntime, invoke, emit } = vi.hoisted(() => ({
   emit: vi.fn(),
   testRuntime: {
     setting: { platform: 'win32' },
+    libraryTree: { uuid: 'test-library' },
     playingData: {
       playingSong: null as ISongInfo | null,
       playingSongListUUID: '',

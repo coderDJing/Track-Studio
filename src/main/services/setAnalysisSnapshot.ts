@@ -3,6 +3,7 @@ import { normalizeSongMemoryCues } from '../../shared/memoryCues'
 import { hasUsableSongEnergyAnalysis } from '../../shared/songEnergy'
 import { hasUsableKeyAnalysis } from '../../shared/songAnalysisCompleteness'
 import {
+  hasCompletedStructureAnalysis,
   hasUsableSongStructureAnalysis,
   normalizeSongStructureAnalysis
 } from '../../shared/songStructure'
@@ -31,6 +32,9 @@ export function buildSetAnalysisSnapshot(
   }
   if (hasUsableSongStructureAnalysis(source)) {
     snapshot.songStructure = normalizeSongStructureAnalysis(source.songStructure)
+  }
+  if (source.structureAttempt?.status === 'omitted' && hasCompletedStructureAnalysis(source)) {
+    snapshot.structureAttempt = source.structureAttempt
   }
   const hotCues = normalizeSongHotCues(source.hotCues)
   if (hotCues.length > 0) snapshot.hotCues = hotCues

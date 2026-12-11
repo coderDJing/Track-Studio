@@ -1,14 +1,18 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION,
-  CURRENT_SONG_STRUCTURE_FORMAT_VERSION,
+  hasCompletedStructureAnalysis,
   type SongStructureAnalysis
 } from '../../../shared/songStructure'
+import { prepareStructureGrid } from '../../../shared/songStructureEngine/beatGridInput'
+import { projectStructure } from '../../../shared/songStructureEngine/projection'
+import { materializeSections } from '../../../shared/songStructureEngine/sectionResult'
+vi.mock('../audioTimeBasisOffset', () => ({ resolveAudioTimeBasisOffsetMsForFile: async () => 0 }))
 import { createSongBeatGridMapV2FromFixedGrid } from '../../../shared/songBeatGridMapV2'
 
 const mocks = vi.hoisted(() => ({
   stat: vi.fn(),
+  statSync: vi.fn(),
   findSongListRoot: vi.fn(),
   loadSongCacheEntry: vi.fn(),
   loadExternalAnalysisCacheEntry: vi.fn(),
@@ -18,6 +22,10 @@ const mocks = vi.hoisted(() => ({
   logError: vi.fn()
 }))
 
+vi.mock('node:fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs')>()),
+  statSync: mocks.statSync
+}))
 vi.mock('node:fs/promises', () => ({
   default: { stat: mocks.stat },
   stat: mocks.stat
@@ -42,6 +50,7 @@ vi.mock('../../log', () => ({
   log: { error: mocks.logError }
 }))
 
+import { buildLiteSongInfo } from '../songInfoLite'
 import { normalizePath } from './types'
 import { createPersistSongStructure } from './structurePersistence'
 
@@ -54,38 +63,107 @@ const BEAT_GRID_MAP = createSongBeatGridMapV2FromFixedGrid({
   source: 'manual'
 })!
 
-const createStructure = (): SongStructureAnalysis => ({
-  formatVersion: CURRENT_SONG_STRUCTURE_FORMAT_VERSION,
-  algorithmVersion: CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION,
-  source: 'algorithmic',
-  durationSec: 64,
-  beatGridSignature: BEAT_GRID_MAP.signature,
-  sections: [
+const createStructure = () =>
+  projectStructure(
+    materializeSections('mid', [1], 129, [61], [0], [false], []),
+    prepareStructureGrid({ kind: 'timeline', map: BEAT_GRID_MAP, timeBasisOffsetMs: 0 }, 64)!,
+    64,
     {
-      startSec: 0,
-      endSec: 64,
-      startDownbeatOrdinal: 0,
-      endDownbeatOrdinal: 32,
-      kind: 'groove',
-      confidence: 0.8,
-      energy: 0.7,
-      low: 0.7,
-      high: 0.5,
-      novelty: 0.2
+      fileSize: 100,
+      fileMtimeMs: 200,
+      beatGridSignature: BEAT_GRID_MAP.signature,
+      trackTempoHundredths: null,
+      timeBasisOffsetMs: 0
     }
-  ]
-})
+  )
 
 describe('createPersistSongStructure', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.stat.mockResolvedValue({ size: 100, mtimeMs: 200 })
+    mocks.statSync.mockReturnValue({ size: 100, mtimeMs: 200 })
     mocks.findSongListRoot.mockResolvedValue(LIST_ROOT)
     mocks.resolveExternalAnalysisContext.mockReturnValue(null)
     mocks.loadSharedSongGridDefinition.mockResolvedValue({
       filePath: FILE_PATH,
       beatGridMap: BEAT_GRID_MAP
     })
+  })
+
+  it.each(['omitted', 'failed'] as const)('persists %s with its input identity', async (status) => {
+    const structure = createStructure()
+    const attempt = {
+      input: structure.input,
+      formatVersion: structure.formatVersion,
+      algorithmVersion: structure.algorithmVersion,
+      status,
+      reason: 'test decision'
+    }
+    const save = vi.fn()
+    const done = new Map()
+    const events = new EventEmitter()
+    const notify = vi.fn()
+    events.on('structure-updated', notify)
+    mocks.loadSongCacheEntry.mockResolvedValue({ info: { structureAttempt: attempt } })
+    const persist = createPersistSongStructure({
+      doneByPath: done,
+      events,
+      ensureSongCacheEntry: save,
+      cleanupMissingPersistTarget: vi.fn(),
+      isMissingFileError: () => false
+    })
+    await persist(FILE_PATH, null, { attempt })
+    expect(save.mock.calls[0][2]).toEqual(
+      status === 'omitted'
+        ? { structureAttempt: attempt, songStructure: null }
+        : { structureAttempt: attempt }
+    )
+    const carrier = { ...done.get(normalizePath(FILE_PATH)), beatGridMap: BEAT_GRID_MAP }
+    expect(hasCompletedStructureAnalysis(carrier, structure.input)).toBe(status === 'omitted')
+    expect(hasCompletedStructureAnalysis(carrier, { ...structure.input, fileMtimeMs: 500 })).toBe(
+      false
+    )
+    expect(notify).toHaveBeenCalledTimes(status === 'omitted' ? 1 : 0)
+    mocks.stat.mockResolvedValue({ size: 100, mtimeMs: 201 })
+    await persist(FILE_PATH, null, { attempt })
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('merges the latest row in the transaction and rejects concurrent changes to the grid or asset', async () => {
+    const save = vi.fn()
+    const persist = createPersistSongStructure({
+      doneByPath: new Map(),
+      events: new EventEmitter(),
+      ensureSongCacheEntry: save,
+      cleanupMissingPersistTarget: vi.fn(),
+      isMissingFileError: () => false
+    })
+    const structure = createStructure()
+    mocks.loadSongCacheEntry.mockResolvedValue({ info: { songStructure: structure } })
+    await persist(FILE_PATH, structure, { beatGridMap: BEAT_GRID_MAP })
+    const options: import('../../libraryCacheDb/songCacheWriteTypes').SongCacheWriteOptions =
+      save.mock.calls[0][4].transaction
+    const info = {
+      ...buildLiteSongInfo(FILE_PATH),
+      comment: 'concurrent edit',
+      beatGridMap: BEAT_GRID_MAP
+    }
+    const latest = { info, size: 100, mtimeMs: 200 }
+    expect(options.decide!(latest).info).toMatchObject({
+      comment: 'concurrent edit',
+      songStructure: structure
+    })
+    const changed = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 98,
+      firstBeatMs: 0,
+      downbeatBeatOffset: 0,
+      source: 'manual'
+    })!
+    expect(options.decide!({ ...latest, info: { ...info, beatGridMap: changed } }).reason).toBe(
+      'grid-changed'
+    )
+    mocks.statSync.mockReturnValue({ size: 100, mtimeMs: 201 })
+    expect(options.decide!(latest).reason).toBe('file-changed')
   })
 
   it('写库成功后即使任务被接管，也会广播当前网格对应的持久化结果', async () => {

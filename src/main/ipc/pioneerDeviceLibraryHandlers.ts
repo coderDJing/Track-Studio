@@ -249,7 +249,7 @@ export function registerPioneerDeviceLibraryHandlers() {
       _event,
       rootPath: string,
       tracks: unknown,
-      options?: { requireCues?: boolean },
+      options?: { requireCues?: boolean; includePhrase?: boolean },
       usbUuid?: string
     ) => {
       const rows = Array.isArray(tracks) ? (tracks as IPioneerPlaylistTrack[]) : []
@@ -269,7 +269,11 @@ export function registerPioneerDeviceLibraryHandlers() {
         attachPioneerPlaylistRuntime(
           String(rootPath || '').trim(),
           Array.isArray(tracks) ? (tracks as IPioneerPlaylistTrack[]) : [],
-          { includeCues: true, requireCues: options?.requireCues === true }
+          {
+            includeCues: true,
+            requireCues: options?.requireCues === true,
+            includePhrase: options?.includePhrase === true
+          }
         )
       )
       return { tracks: nextTracks }

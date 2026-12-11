@@ -9,6 +9,7 @@ export const CURRENT_AUDIO_TIME_BASIS_OFFSET_ALGORITHM_VERSION = 1
 export const AUDIO_TIME_BASIS_PROBE_CONCURRENCY = 4
 
 const timeBasisOffsetCache = new Map<string, Promise<number>>()
+const cachedFileIdentities = new Map<string, string>()
 const toFixedMs = (value: number) => Number(value.toFixed(3))
 
 const normalizeLookupKey = (value: unknown) =>
@@ -77,9 +78,17 @@ const probeNativeTimeBasisOffsetMs = async (filePath: string): Promise<number> =
   return Number.isFinite(offset) ? offset : 0
 }
 
-export const resolveAudioTimeBasisOffsetMsForFile = async (filePath: string) => {
+export const resolveAudioTimeBasisOffsetMsForFile = async (
+  filePath: string,
+  stat?: { size: number; mtimeMs: number }
+) => {
   const { resolved, cacheKey } = cacheResolvedPath(filePath)
   if (!cacheKey) return 0
+  if (stat) {
+    const identity = `${stat.size}:${stat.mtimeMs}`
+    if (cachedFileIdentities.get(cacheKey) !== identity) timeBasisOffsetCache.delete(cacheKey)
+    cachedFileIdentities.set(cacheKey, identity)
+  }
   let promise = timeBasisOffsetCache.get(cacheKey)
   if (!promise) {
     promise = probeNativeTimeBasisOffsetMs(resolved)

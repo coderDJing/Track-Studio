@@ -56,6 +56,7 @@ import { readSetPackageManifest } from './manifest'
 import { cleanupImportedPackage } from './cleanupImportedPackage'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { buildWaveformSurfaceCacheDataFromUnifiedDisplay } from '../../../shared/waveformSurfaceCache'
+import { hasUsableSongStructureAnalysis } from '../../../shared/songStructure'
 import { hasUsableCoreSongAnalysis } from '../../../shared/songAnalysisCompleteness'
 import {
   CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
@@ -362,9 +363,12 @@ describe('SET package export/import', () => {
         stat.mtimeMs
       )
       expect(available).toBe(true)
+      expect(hasUsableCoreSongAnalysis(song, { waveformAvailable: available })).toBe(true)
+      expect(hasUsableSongStructureAnalysis(song)).toBe(true)
+      // These exported tracks carry legacy sections. Playback can show them during lazy analysis.
       expect(
         hasUsableCoreSongAnalysis(song, { includeStructure: true, waveformAvailable: available })
-      ).toBe(true)
+      ).toBe(false)
     }
   })
 

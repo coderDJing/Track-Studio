@@ -1,6 +1,22 @@
+import type { SongStructureSectionKind } from './songStructure'
 export type VocalPhraseRole = 'chorus' | 'verse' | 'bridge'
 export type BackingSection = 'drop' | 'groove' | 'breakdown' | 'intro' | 'outro' | 'build'
 export type PhraseRoles = { vocal?: VocalPhraseRole; backing?: BackingSection }
+
+export function sectionPhraseRoles(
+  kind: SongStructureSectionKind
+): PhraseRoles & { backing: BackingSection } {
+  switch (kind) {
+    case 'lift':
+      return { backing: 'drop', vocal: 'chorus' }
+    case 'body':
+      return { backing: 'groove', vocal: 'verse' }
+    case 'bridge':
+      return { backing: 'breakdown', vocal: kind }
+    default:
+      return { backing: kind }
+  }
+}
 
 const vocalLabels: [VocalPhraseRole, RegExp][] = [
   ['chorus', /\b(?:chorus|refrain|hook)(?=\b|\d)|副歌/i],
@@ -8,12 +24,12 @@ const vocalLabels: [VocalPhraseRole, RegExp][] = [
   ['bridge', /\bbridge(?=\b|\d)|桥段/i]
 ]
 const backingLabels: [BackingSection, RegExp][] = [
-  ['breakdown', /\bbreak[ -]?down(?=\b|\d)|间奏/i],
+  ['breakdown', /\b(?:break[ -]?)?down(?=\b|\d)|间奏/i],
   ['drop', /\bdrop(?=\b|\d)|落点/i],
   ['groove', /\bgroove(?=\b|\d)|律动/i],
   ['intro', /\bintro(?=\b|\d)|前奏/i],
   ['outro', /\boutro(?=\b|\d)|尾奏/i],
-  ['build', /\bbuild(?:[ -]?up)?(?=\b|\d)|铺垫/i]
+  ['build', /\b(?:build(?:[ -]?up)?|up)(?=\b|\d)|铺垫/i]
 ]
 
 export function markedPhraseRoles(text: string): PhraseRoles {

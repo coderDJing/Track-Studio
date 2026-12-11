@@ -123,16 +123,12 @@ export const requiresAnalysisGridModeFollowUp = (
   return (active.analysisGridMode || DEFAULT_ANALYSIS_GRID_MODE) !== requested
 }
 
-/**
- * Dynamic 网格任务只隔离尚未适配的段落阶段，并把强制分析收窄回调用方明确勾选的目标。
- * 能量仍在本期范围，必须保留给适配实现。
- * 返回是否改动了任务 needs。
- */
+/** 动态网格任务只运行用户请求的分析目标。 */
 export const narrowKeyAnalysisNeedsForDynamicGrid = (job: KeyAnalysisJob): boolean => {
   if (job.analysisGridMode !== 'dynamic' || job.needsBpm !== true) return false
-  job.needsStructure = false
   const targets = normalizeKeyAnalysisTargets(job.analysisTargets)
   if (targets) {
+    if (targets.structure !== true) job.needsStructure = false
     if (targets.key !== true) job.needsKey = false
     if (targets.waveform !== true) job.needsWaveform = false
     if (targets.energy !== true) job.needsEnergy = false

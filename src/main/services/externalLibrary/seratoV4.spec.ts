@@ -37,7 +37,8 @@ describe('Serato 4 library database', () => {
     expect(paths.get(2)).toBe('/Volumes/DJ SSD/Music/external.mp3')
   })
 
-  it('reads the current SQLite asset and crate membership', async () => {
+  // Windows volume discovery also probes mapped drives, which can take a full network timeout.
+  it('reads the current SQLite asset and crate membership', { timeout: 60_000 }, async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-serato-v4-'))
     const libraryDir = path.join(tempDir, 'Serato', 'Library')
     const trackPath = path.join(tempDir, 'track.mp3')

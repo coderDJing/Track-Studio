@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ISongInfo } from '../../../../types/globals'
-import {
-  CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION,
-  CURRENT_SONG_STRUCTURE_FORMAT_VERSION,
-  type SongStructureAnalysis,
-  type SongStructureSectionKind
-} from '../../../../shared/songStructure'
+import type { SongStructureAnalysis } from '../../../../shared/songStructure'
+import type { SongStructureSectionKind } from '../../../../shared/songStructureCommon'
 import {
   patchHorizontalBrowseRuntimeSongSnapshots,
   type HorizontalBrowseSongSnapshotRuntime
@@ -16,8 +12,8 @@ import { createSongBeatGridMapV2FromFixedGrid } from '../../../../shared/songBea
 const FILE_PATH = 'G:\\FRKB_database-A\\library\\FilterLibrary\\test.mp3'
 
 const createStructure = (kind: SongStructureSectionKind): SongStructureAnalysis => ({
-  formatVersion: CURRENT_SONG_STRUCTURE_FORMAT_VERSION,
-  algorithmVersion: CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION,
+  formatVersion: 1,
+  algorithmVersion: 22,
   source: 'algorithmic',
   durationSec: 64,
   bpm: 128,

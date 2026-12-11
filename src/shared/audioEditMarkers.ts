@@ -207,6 +207,8 @@ export const shiftAudioEditSongStructure = (
 ): SongStructureAnalysis | null => {
   if (!structure) return null
   const durationSec = toFixedNumber(Math.max(0, nextDurationSec), 3)
+  // Beat-indexed measurements stay in source coordinates. The rail projects them through the edit clips.
+  if ('input' in structure) return structure
   if (isV23SongStructure(structure)) {
     return {
       ...cloneJson(structure),

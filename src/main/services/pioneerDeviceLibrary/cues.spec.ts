@@ -159,7 +159,7 @@ describe('required cue reads for editing', () => {
       enrichPioneerTracksWithCueData(rootPath, [makeTrack(1), makeTrack(2)], {
         requireCues: true
       })
-    ).rejects.toThrow('部分歌曲标点未读取完成')
+    ).rejects.toThrow('部分曲目标点未读取完成')
   })
 
   it('rejects missing analysis paths before starting a worker', async () => {
@@ -167,7 +167,7 @@ describe('required cue reads for editing', () => {
       enrichPioneerTracksWithCueData(rootPath, [{ ...makeTrack(), analyzePath: undefined }], {
         requireCues: true
       })
-    ).rejects.toThrow('歌曲缺少分析文件路径')
+    ).rejects.toThrow('曲目缺少分析文件路径')
     expect(readCues).not.toHaveBeenCalled()
   })
 

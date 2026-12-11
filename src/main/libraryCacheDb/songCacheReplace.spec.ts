@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { ISongInfo } from '../../types/globals'
 import { closeLibraryDb, initLibraryDb } from '../libraryDb'
 import store from '../store'
+import { mainFilePathKey } from '../filePathComparison'
 import { loadPlaylistViewSnapshotMeta, savePlaylistViewSnapshot } from './playlistViewSnapshot'
 import {
   loadSongCache,
@@ -55,6 +56,12 @@ const toEntries = (songs: ISongInfo[]): Map<string, SongCacheEntry> =>
       { size: 100 + index, mtimeMs: 1_000 + index, info: song }
     ])
   )
+
+const loadByPathKey = async (listRoot: string) => {
+  const entries = await loadSongCache(listRoot)
+  expect(entries).not.toBeNull()
+  return new Map(Array.from(entries!, ([file, entry]) => [mainFilePathKey(file), entry]))
+}
 
 afterEach(async () => {
   closeLibraryDb()
@@ -135,7 +142,7 @@ describe('replaceSongCache', () => {
     await expect(
       replaceSongCache(listRoot, scan, { update: { kind: 'scan', baseline, complete: true } })
     ).resolves.toBe(true)
-    expect((await loadSongCache(listRoot))?.get(file)?.info).toMatchObject({
+    expect((await loadByPathKey(listRoot)).get(mainFilePathKey(file))?.info).toMatchObject({
       title: 'New title',
       playlistTrackNumber: 3,
       hotCues: []
@@ -159,10 +166,13 @@ describe('replaceSongCache', () => {
     await replaceSongCache(listRoot, baseline, {
       update: { kind: 'scan', baseline, complete: true }
     })
-    const result = await loadSongCache(listRoot)
-    expect(result?.has(removed)).toBe(false)
-    expect(result?.get(changed)).toMatchObject({ size: 500, info: { title: 'New copy' } })
-    expect(result?.get(added)?.info.title).toBe('Added')
+    const result = await loadByPathKey(listRoot)
+    expect(result.has(mainFilePathKey(removed))).toBe(false)
+    expect(result.get(mainFilePathKey(changed))).toMatchObject({
+      size: 500,
+      info: { title: 'New copy' }
+    })
+    expect(result.get(mainFilePathKey(added))?.info.title).toBe('Added')
   })
 
   it('keeps unobserved rows during an incomplete scan and removes them after a complete scan', async () => {
@@ -173,11 +183,11 @@ describe('replaceSongCache', () => {
     await replaceSongCache(listRoot, new Map(), {
       update: { kind: 'scan', baseline, complete: false }
     })
-    expect((await loadSongCache(listRoot))?.has(missing)).toBe(true)
+    expect((await loadByPathKey(listRoot)).has(mainFilePathKey(missing))).toBe(true)
     await replaceSongCache(listRoot, new Map(), {
       update: { kind: 'scan', baseline, complete: true }
     })
-    expect((await loadSongCache(listRoot))?.has(missing)).toBe(false)
+    expect((await loadByPathKey(listRoot)).has(mainFilePathKey(missing))).toBe(false)
   })
 
   it('writes only the requested track number into a concurrently refreshed cache entry', async () => {
@@ -194,7 +204,7 @@ describe('replaceSongCache', () => {
     await replaceSongCache(listRoot, toEntries([{ ...old, playlistTrackNumber: 4 }]), {
       update: { kind: 'track-numbers', baseline, requireFullOrder: true }
     })
-    expect((await loadSongCache(listRoot))?.get(file)).toMatchObject({
+    expect((await loadByPathKey(listRoot)).get(mainFilePathKey(file))).toMatchObject({
       size: 999,
       mtimeMs: 123_456,
       info: { title: 'Latest title', bpm: 125, playlistTrackNumber: 4 }
@@ -223,8 +233,8 @@ describe('replaceSongCache', () => {
         }
       )
     ).resolves.toBe(false)
-    const cache = await loadSongCache(listRoot)
-    expect(cache?.get(first)?.info.playlistTrackNumber).toBe(1)
-    expect(cache?.has(removed)).toBe(false)
+    const cache = await loadByPathKey(listRoot)
+    expect(cache.get(mainFilePathKey(first))?.info.playlistTrackNumber).toBe(1)
+    expect(cache.has(mainFilePathKey(removed))).toBe(false)
   })
 })

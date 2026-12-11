@@ -567,4 +567,25 @@ export declare function probeWindowsRemovableVolume(root: string): Promise<Windo
 /** Fresh Windows process snapshot; exact executable name. */
 export declare function isWindowsProcessRunning(name: string): Promise<boolean>
 
+export declare function structureFusedMultiplyAdd(a: number, b: number, c: number): number
+export declare function structureResample(samples: Float32Array, sourceRate: number): Int16Array
+export declare function structureMix(stereo: Int16Array): Float64Array
+export interface StructureAudioPcm {
+  samples: Int16Array
+  rate: number
+  sourceRate: number
+  channels: number
+  bits: number
+  sourceFrames: number
+}
+export declare function decodeStructureAudio(path: string): StructureAudioPcm
+export declare function structureDecimate(
+  input: Float64Array,
+  cascade: Float64Array,
+  stride: number
+): { signal: Float64Array; cascade: Float64Array }
+export declare function structureOnsetDerivative(input: Float64Array, coefficients: Float64Array): Float64Array
+export declare function structureSpectra(windows: Float64Array): Float64Array
+export declare function structureCompareSpectra(features: Float64Array, width: number, pairs: Uint32Array): Float64Array
+
 export {}

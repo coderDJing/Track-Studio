@@ -1,0 +1,90 @@
+{
+  "baseCommit": "de52920b8ee4eb39ab15a42c4a0650f84166e64b",
+  "host": "win32-x64",
+  "node": "v24.14.0",
+  "command": "pnpm exec vitest run --maxWorkers=4 --reporter=dot",
+  "logSha256": "bb36b07fc261e3112da3aa487fd000d55365bfcc87cfc07344627cff58e68b5d",
+  "baselineLogSha256": "459a8bd91b9d409af25918ee42f3375ff4f1a084bc03566d61a9f14db5bde080",
+  "fileCounts": {
+    "passed": 714,
+    "failed": 8,
+    "skipped": 3
+  },
+  "testCounts": {
+    "passed": 4217,
+    "failed": 10,
+    "skipped": 40
+  },
+  "failures": [
+    {
+      "file": "src/main/services/importStudioExport.spec.ts",
+      "test": "rejects a changed export and a destination that no longer has the same UUID marker",
+      "reason": "The Windows playlist UUID marker still contains its previous value after an update.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": false
+    },
+    {
+      "file": "src/main/services/trackVersions.spec.ts",
+      "test": "ignores empty files and directories when checking for existing converted copies",
+      "reason": "The exclusive conversion copy stops on EPERM when a candidate output filename belongs to a directory.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": false
+    },
+    {
+      "file": "src/renderer/src/assets/icloudIcon.spec.ts",
+      "test": "iCloud rail interaction parity > matches peer hover opacity without a hover/focus/selected backplate and retains keyboard outline",
+      "reason": "The active icon omits the color declaration used by its peer.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": false
+    },
+    {
+      "file": "src/main/services/icloudLibrary/cover.spec.ts",
+      "test": "resident embedded covers with no cloud writes > rejects replaced roots and symlink escapes before opening image bytes",
+      "reason": "EPERM creating an NTFS file symbolic link in the temporary fixture.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": true
+    },
+    {
+      "file": "src/main/services/icloudLibrary/files.spec.ts",
+      "test": "path boundaries > rejects symlink files, intermediate symlink directories and replaced roots",
+      "reason": "EPERM creating an NTFS file symbolic link in the temporary fixture.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": true
+    },
+    {
+      "file": "src/main/services/icloudLibrary/files.spec.ts",
+      "test": "song copying > fails safely for missing songs, non-audio and destination symlinks",
+      "reason": "EPERM creating an NTFS file symbolic link in the temporary fixture.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": true
+    },
+    {
+      "file": "src/main/services/icloudLibrary/localization.spec.ts",
+      "test": "documented native download bridge orchestration > rejects pre-cancelled, escaping and symbolic-link requests before any native call",
+      "reason": "EPERM creating an NTFS file symbolic link in the temporary fixture.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": true
+    },
+    {
+      "file": "src/main/services/icloudLibrary/playback.spec.ts",
+      "test": "iCloud preview authorization > rejects changed paths, invalid tickets, symlink replacements and revoked configuration",
+      "reason": "EPERM creating an NTFS file symbolic link in the temporary fixture.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": true
+    },
+    {
+      "file": "src/renderer/src/components/settingDialog/useDjStorageDirs.spec.ts",
+      "test": "does not reuse a rejected first-time serato directory",
+      "reason": "The first directory selection is reused after the settings write returns blocked.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": false
+    },
+    {
+      "file": "src/renderer/src/components/settingDialog/useDjStorageDirs.spec.ts",
+      "test": "does not reuse a rejected first-time rekordbox directory",
+      "reason": "The first directory selection is reused after the settings write returns blocked.",
+      "presentBeforeProductIntegration": true,
+      "requiresWindowsFileSymlink": false
+    }
+  ]
+}

@@ -129,10 +129,14 @@ it.each(['CuratedLibrary', 'FilterLibrary'] as const)(
     expect(applied?.failed.map((f) => ({ ...f, filePath: mainFilePathKey(f.filePath) }))).toEqual([
       { filePath: mainFilePathKey(paths[2]), error: 'REVIEW_CHANGED' }
     ])
-    expect(applied?.updates?.map(({ song }) => song)).toEqual(
+    const updates = applied?.updates?.map(({ song }) => ({
+      ...song,
+      filePath: mainFilePathKey(song.filePath)
+    }))
+    expect(updates).toEqual(
       expect.arrayContaining([
-        { filePath: paths[1], genre: 'Hip-Hop' },
-        { filePath: paths[2], genre: 'Hip.Hop' }
+        { filePath: mainFilePathKey(paths[1]), genre: 'Hip-Hop' },
+        { filePath: mainFilePathKey(paths[2]), genre: 'Hip.Hop' }
       ])
     )
     expect((await parseFile(paths[1])).common.genre).toEqual(['Hip-Hop'])

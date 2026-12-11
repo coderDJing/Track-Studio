@@ -33,7 +33,8 @@ export const IGNORED_SONG_LIST_REFRESH_DIFF_FIELDS: ReadonlySet<string> = new Se
   'energyAlgorithmVersion',
   'energyAnalysis',
   'energySourceGridSignature',
-  'songStructure'
+  'songStructure',
+  'structureAttempt'
 ])
 
 /** 路径 key：统一分隔符；只有 win32 忽略大小写。 */
@@ -149,6 +150,8 @@ export function createSongListItemComparator(
       normalizeComparableJson(right.energyAnalysis) &&
     normalizeComparableText(left.energySourceGridSignature) ===
       normalizeComparableText(right.energySourceGridSignature) &&
+    normalizeComparableJson(left.structureAttempt) ===
+      normalizeComparableJson(right.structureAttempt) &&
     normalizeComparableSongStructure(left.songStructure) ===
       normalizeComparableSongStructure(right.songStructure) &&
     normalizeComparableNumber(left.timeBasisOffsetMs) ===
@@ -298,6 +301,11 @@ export function createSongListItemComparator(
     ) {
       fields.push('songStructure')
     }
+    if (
+      normalizeComparableJson(left.structureAttempt) !==
+      normalizeComparableJson(right.structureAttempt)
+    )
+      fields.push('structureAttempt')
     pushIfNumberDiff('timeBasisOffsetMs')
     pushIfNumberDiff('timeBasisOffsetAlgorithmVersion')
     if (!areSongHotCuesEqual(left.hotCues, right.hotCues)) fields.push('hotCues')

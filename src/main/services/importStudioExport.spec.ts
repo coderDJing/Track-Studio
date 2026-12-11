@@ -94,6 +94,7 @@ it('rejects a changed export and a destination that no longer has the same UUID 
   const ready = await prepareStudioExportImport(current, request)
   if (ready.status !== 'ready') throw new Error(ready.status)
   await writeUuidMarker(songList, 'replacement-playlist')
+  expect(await fs.readFile(path.join(songList, '.frkb.uuid'), 'utf8')).toBe('replacement-playlist')
   await expect(ready.copy()).rejects.toThrow('MIXTAPE_EXPORT_PLAYLIST_CHANGED')
   expect(await fs.readdir(songList)).toEqual(['.frkb.uuid'])
 })

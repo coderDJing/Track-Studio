@@ -9,12 +9,27 @@ import {
   type SongStructureAnalysis as LegacySongStructureAnalysis,
   type SongStructureAnalysisSource,
   type SongStructureSection as LegacySongStructureSection,
-  type SongStructureSectionKind
+  type SongStructureSectionKind as LegacySectionKind
 } from './songStructureCommon'
-import { normalizeSongBeatGridMap } from './songBeatGridMap'
-import { normalizeSongBeatGridMapV2 } from './songBeatGridMapV2'
 import {
-  SONG_STRUCTURE_NATIVE_ALGORITHM_VERSION,
+  normalizeProjectedStructure,
+  isStructureAttempt,
+  sameStructureInput
+} from './songStructureEngine/resultValidation'
+import {
+  structureFormatVersion,
+  structureAlgorithmVersion,
+  type ProjectedStructure,
+  type ProjectedSection,
+  type StructureInputIdentity
+} from './songStructureEngine/projection'
+import type { ProductSectionKind } from './songStructureEngine/sectionNames'
+import { normalizeSongBeatGridMap } from './songBeatGridMap'
+import {
+  createSongBeatGridMapV2FromFixedGrid,
+  normalizeSongBeatGridMapV2
+} from './songBeatGridMapV2'
+import {
   SONG_STRUCTURE_V23_FORMAT_VERSION,
   type SongStructureAnalysisV23,
   type SongStructureSectionV23
@@ -22,19 +37,20 @@ import {
 
 const LEGACY_SONG_STRUCTURE_FORMAT_VERSION = 1
 
-export const CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION = SONG_STRUCTURE_NATIVE_ALGORITHM_VERSION
-export const CURRENT_SONG_STRUCTURE_FORMAT_VERSION = SONG_STRUCTURE_V23_FORMAT_VERSION
+export const CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION = structureAlgorithmVersion
+export const CURRENT_SONG_STRUCTURE_FORMAT_VERSION = structureFormatVersion
 
-export type SongStructureSection = LegacySongStructureSection | SongStructureSectionV23
-export type SongStructureAnalysis = LegacySongStructureAnalysis | SongStructureAnalysisV23
-
-export { type SongStructureSectionKind } from './songStructureCommon'
+export type SongStructureSection =
+  LegacySongStructureSection | SongStructureSectionV23 | ProjectedSection
+export type SongStructureAnalysis =
+  LegacySongStructureAnalysis | SongStructureAnalysisV23 | ProjectedStructure
+export type SongStructureSectionKind = LegacySectionKind | ProductSectionKind
 
 export const buildSongStructureAnalysis = (
   input: BuildSongStructureInput
 ): LegacySongStructureAnalysis | null => buildSongStructureAnalysisCore(input)
 
-const normalizeSectionKind = (value: unknown): SongStructureSectionKind | null => {
+const normalizeSectionKind = (value: unknown): LegacySectionKind | null => {
   if (
     value === 'intro' ||
     value === 'groove' ||
@@ -118,6 +134,8 @@ export const normalizeSongStructureAnalysis = (
 ): SongStructureAnalysis | undefined => {
   const input = value && typeof value === 'object' && !Array.isArray(value) ? value : null
   if (!input) return undefined
+  const projected = normalizeProjectedStructure(input)
+  if (projected) return projected
   const record = input as Record<string, unknown>
   const formatVersion =
     record.formatVersion === undefined
@@ -186,6 +204,8 @@ export const normalizeSongStructureAnalysis = (
 type SongStructureAnalysisInfo =
   | {
       songStructure?: unknown
+      structureAttempt?: unknown
+      timeBasisOffsetMs?: unknown
       bpm?: unknown
       firstBeatMs?: unknown
       barBeatOffset?: unknown
@@ -200,7 +220,22 @@ const hasMatchingSongStructureGrid = (
 ) => {
   if (!('bpm' in structure)) {
     const beatGridMap = normalizeSongBeatGridMapV2(info?.beatGridMap, { allowSingleClip: true })
-    return !!beatGridMap && structure.beatGridSignature === beatGridMap.signature
+    if (!beatGridMap || structure.beatGridSignature !== beatGridMap.signature) return false
+    if ('input' in structure && typeof info?.timeBasisOffsetMs === 'number') {
+      return structure.input.timeBasisOffsetMs === info.timeBasisOffsetMs
+    }
+    return true
+  }
+  const currentMap = normalizeSongBeatGridMapV2(info?.beatGridMap, { allowSingleClip: true })
+  if (currentMap && !structure.beatGridSignature) {
+    if (currentMap.clips.length !== 1) return false
+    const migrated = createSongBeatGridMapV2FromFixedGrid({
+      bpm: structure.bpm,
+      firstBeatMs: structure.firstBeatMs,
+      downbeatBeatOffset: structure.barBeatOffset % 4,
+      source: currentMap.source
+    })
+    return migrated?.signature === currentMap.signature
   }
   const beatGridMap = normalizeSongBeatGridMap(info?.beatGridMap)
   if (beatGridMap) {
@@ -216,17 +251,40 @@ const hasMatchingSongStructureGrid = (
   )
 }
 
-export const hasUsableSongStructureAnalysis = (info: SongStructureAnalysisInfo) => {
+export function resolveUsableSongStructure(info: SongStructureAnalysisInfo) {
   const structure = normalizeSongStructureAnalysis(info?.songStructure)
-  return !!structure && hasMatchingSongStructureGrid(info, structure)
+  return structure && hasMatchingSongStructureGrid(info, structure) ? structure : undefined
 }
+export const hasUsableSongStructureAnalysis = (info: SongStructureAnalysisInfo) =>
+  !!resolveUsableSongStructure(info)
 
-export const hasCurrentSongStructureAnalysis = (info: SongStructureAnalysisInfo) => {
+export const hasCurrentSongStructureAnalysis = (
+  info: SongStructureAnalysisInfo,
+  expected?: StructureInputIdentity
+) => {
   const structure = normalizeSongStructureAnalysis(info?.songStructure)
   return (
     !!structure &&
     structure.formatVersion === CURRENT_SONG_STRUCTURE_FORMAT_VERSION &&
     structure.algorithmVersion === CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION &&
-    hasMatchingSongStructureGrid(info, structure)
+    hasMatchingSongStructureGrid(info, structure) &&
+    (!expected || ('input' in structure && sameStructureInput(structure.input, expected)))
   )
+}
+
+export function hasCompletedStructureAnalysis(
+  info: SongStructureAnalysisInfo,
+  expected?: StructureInputIdentity
+) {
+  const attempt = info?.structureAttempt
+  const grid = normalizeSongBeatGridMapV2(info?.beatGridMap, { allowSingleClip: true })
+  if (
+    isStructureAttempt(attempt) &&
+    attempt.input.beatGridSignature === grid?.signature &&
+    (typeof info?.timeBasisOffsetMs !== 'number' ||
+      attempt.input.timeBasisOffsetMs === info.timeBasisOffsetMs) &&
+    (!expected || sameStructureInput(attempt.input, expected))
+  )
+    return attempt.status === 'omitted'
+  return hasCurrentSongStructureAnalysis(info, expected)
 }

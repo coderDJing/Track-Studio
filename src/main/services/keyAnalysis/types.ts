@@ -4,6 +4,7 @@ import type { MixxxWaveformData } from '../../waveformCodec'
 import type { UnifiedDisplayWaveformDetailData } from '../../../shared/unifiedDisplayWaveform'
 import type { BeatGridStatus } from '../../../types/globals'
 import type { SongStructureAnalysis } from '../../../shared/songStructure'
+import type { StructureAttempt } from '../../../shared/songStructureEngine/projection'
 import type { SongBeatGridMapV2 } from '../../../shared/songBeatGridMapV2'
 import type { AnalysisBpmRange } from '../../../shared/analysisBpmRange'
 import type { AnalysisGridMode } from '../../../shared/analysisGridMode'
@@ -146,7 +147,6 @@ export type KeyAnalysisJob = {
   needsStructure?: boolean
   cachedBpm?: number
   cachedBeatGridMap?: SongBeatGridMapV2
-  cachedUnifiedDisplayWaveformData?: UnifiedDisplayWaveformDetailData
   startTime?: number
   trace?: KeyAnalysisJobTrace
   fileSize?: number
@@ -207,6 +207,7 @@ export type DoneEntry = {
   energyAlgorithmVersion?: number
   energyAnalysis?: SongEnergyAnalysisV5
   energySourceGridSignature?: string
+  structureAttempt?: StructureAttempt
   songStructure?: SongStructureAnalysis
   hasWaveform?: boolean
 }
@@ -232,6 +233,7 @@ type KeyAnalysisWorkerPartialResult = {
   /** 固定网格的速度漂移估计（ms）；超过阈值表示单一速度撑不住。 */
   beatGridDriftMs?: number
   bpmError?: string
+  structureAttempt?: StructureAttempt
   songStructureError?: string
   energyError?: string
   energyScore?: number

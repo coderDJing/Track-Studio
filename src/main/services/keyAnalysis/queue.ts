@@ -953,7 +953,7 @@ export class KeyAnalysisQueue {
           this.drain()
           return
         }
-        // Dynamic 网格只隔离尚未适配的段落阶段，并把强制分析收窄回调用方明确勾选的目标。
+        // 同一动态网格任务只运行明确请求的分析目标。
         narrowKeyAnalysisNeedsForDynamicGrid(job)
         const coolingRecord =
           job.needsKey || job.needsBpm || job.needsEnergy || job.needsStructure
@@ -1001,15 +1001,12 @@ export class KeyAnalysisQueue {
           elapsedMs: 0
         }
         this.scheduleJobTimeout(worker, job, 'job-received')
-        try {
-          if (!this.isCurrentWorkerJob(worker, job)) return
-          const workerMessage = await buildKeyAnalysisWorkerMessage(job)
-          if (!this.isCurrentWorkerJob(worker, job)) return
-          worker.postMessage(workerMessage)
-        } finally {
-          job.cachedUnifiedDisplayWaveformData = undefined
-        }
-      })()
+        const workerMessage = await buildKeyAnalysisWorkerMessage(job)
+        if (this.isCurrentWorkerJob(worker, job)) worker.postMessage(workerMessage)
+      })().catch((error) => {
+        if (this.isCurrentWorkerJob(worker, job))
+          void this.workerPool.failDispatch(worker, job, error)
+      })
     }
     for (const heldJob of heldDynamicJobs.reverse()) {
       this.addPending(heldJob, true)

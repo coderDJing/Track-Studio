@@ -168,8 +168,8 @@ export function collectNextTrackMatches({
   const playhead = Math.max(0, Math.min(duration || Infinity, currentSec || 0))
   const outgoing = structureSections(reference).find(
     (section) =>
-      (section.kind === 'outro' || section.kind === 'breakdown') &&
-      section.confidence >= TRUSTED_SECTION_CONFIDENCE &&
+      (section.kind === 'outro' || ['breakdown', 'bridge'].includes(section.kind)) &&
+      (!('confidence' in section) || section.confidence >= TRUSTED_SECTION_CONFIDENCE) &&
       section.endSec > playhead
   )
   const exitSec = Math.max(playhead, outgoing?.startSec ?? 0)
@@ -204,7 +204,7 @@ export function collectNextTrackMatches({
     const intro = structureSections(song).find(
       (section) =>
         section.kind === 'intro' &&
-        section.confidence >= TRUSTED_SECTION_CONFIDENCE &&
+        (!('confidence' in section) || section.confidence >= TRUSTED_SECTION_CONFIDENCE) &&
         section.startSec <= (INTRO_START_TOLERANCE_BEATS * 60) / bpm
     )
     const incoming = makeWindow(song, intro?.startSec ?? 0, bpm, intro?.endSec)

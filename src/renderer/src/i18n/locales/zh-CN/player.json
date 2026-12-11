@@ -9,7 +9,7 @@
     "playPause": "播放 / 暂停",
     "previousNext": "上一首 / 下一首",
     "fastBackwardForward": "快退 / 快进",
-    "seekToSection": "跳转到 {time} 的 {section} 段落",
+    "seekToSection": "跳转到 {time} 的 {section}",
     "seekPercent": "进度跳转",
     "seekPercentKeys": "~ 至 0",
     "seekPercentHint": "（0% 至 100%）",

@@ -1,3 +1,4 @@
+import { createSongBeatGridMapV2FromFixedGrid } from './songBeatGridMapV2'
 import { describe, expect, it } from 'vitest'
 import { createSongBeatGridMapFromClips } from './songBeatGridMap'
 import {
@@ -60,6 +61,22 @@ describe('song structure stale-while-revalidate policy', () => {
     expect(hasCurrentSongStructureAnalysis({ ...GRID, songStructure: legacyStructure })).toBe(false)
   })
 
+  it('matches fixed legacy sections against the migrated grid', () => {
+    const songStructure = createLegacyStructure()
+    const map = (ms: number) =>
+      createSongBeatGridMapV2FromFixedGrid({
+        bpm: GRID.bpm,
+        firstBeatMs: ms,
+        downbeatBeatOffset: 0,
+        source: 'analysis'
+      })
+    expect(
+      hasUsableSongStructureAnalysis({ beatGridMap: map(GRID.firstBeatMs), songStructure })
+    ).toBe(true)
+    expect(
+      hasUsableSongStructureAnalysis({ beatGridMap: map(GRID.firstBeatMs + 10), songStructure })
+    ).toBe(false)
+  })
   it('hard-invalidates a legacy result when the grid changes', () => {
     const legacyStructure = createLegacyStructure()
 

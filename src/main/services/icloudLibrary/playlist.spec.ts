@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { localPlaylistRelativePath } from './playlist'
 import type { LibraryNodeRow } from '../../libraryTreeDbHelpers'
@@ -10,7 +11,7 @@ const rows: LibraryNodeRow[] = [
 describe('local playlist authorization', () => {
   it('resolves trusted ancestry, not renderer supplied paths', () => {
     expect(localPlaylistRelativePath(rows, 'list', ['FilterLibrary'])).toBe(
-      'library/FilterLibrary/Music/Songs'
+      path.join('library', 'FilterLibrary', 'Music', 'Songs')
     )
   })
   it('rejects unknown UUIDs, non-songlists and other libraries', () => {

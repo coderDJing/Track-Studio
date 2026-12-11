@@ -1,5 +1,6 @@
 import { enrichPioneerTracksWithCueData, normalizePioneerCueDump } from './cues'
 import { resolvePioneerDevicePath } from './devicePath'
+import { readUsbPlaybackPhrase } from './usbPhrasePlayback'
 import { reconcileDeviceLibraryPlaylistTracks } from './deviceLibraryTrackReconciliation'
 import { applyMissingFileFlags, markMissingFiles } from '../fileExistenceCheck'
 import { probePioneerDeviceLibraryRoot } from './deviceDetection'
@@ -362,7 +363,7 @@ const normalizePioneerBeatGridEntries = (value: RustPioneerBeatGridEntry[] | und
 export async function attachPioneerAnlzRuntime(
   rootPath: string,
   tracks: IPioneerPlaylistTrack[],
-  options?: { includeCues?: boolean }
+  options?: { includeCues?: boolean; includePhrase?: boolean }
 ): Promise<IPioneerPlaylistTrack[]> {
   const includeCues = options?.includeCues === true
   const analyzePathByRow = new Map<IPioneerPlaylistTrack, string>()
@@ -428,8 +429,13 @@ export async function attachPioneerAnlzRuntime(
       }
     }
     if (!entries?.length && !cueData && timeBasisOffsetMs === undefined) continue
+    const rekordboxPhrase =
+      options?.includePhrase && entries?.length
+        ? await readUsbPlaybackPhrase(analyzePath, entries)
+        : undefined
     results[index] = {
       ...track,
+      ...(rekordboxPhrase ? { rekordboxPhrase } : {}),
       ...(entries?.length ? { rekordboxGridEntries: entries } : {}),
       ...(beatGridMap
         ? {
@@ -448,7 +454,7 @@ export async function attachPioneerAnlzRuntime(
 export async function attachPioneerPlaylistRuntime(
   rootPath: string,
   tracks: IPioneerPlaylistTrack[],
-  options?: { includeCues?: boolean; requireCues?: boolean }
+  options?: { includeCues?: boolean; requireCues?: boolean; includePhrase?: boolean }
 ): Promise<IPioneerPlaylistTrack[]> {
   if (!tracks.length) return tracks
   const existencePromise = markMissingFiles(tracks)
@@ -459,7 +465,7 @@ export async function attachPioneerPlaylistRuntime(
   const tracksWithRuntime = await attachPioneerAnlzRuntime(
     rootPath,
     cueTracks,
-    options?.requireCues === true ? { includeCues: false } : options
+    options?.requireCues === true ? { ...options, includeCues: false } : options
   )
   await existencePromise
   return applyMissingFileFlags(tracksWithRuntime, tracks)

@@ -1,3 +1,4 @@
+import { isMeasuredKind, productSectionKind } from './songStructureEngine/sectionNames'
 import {
   normalizeSongStructureAnalysis,
   type SongStructureSection,
@@ -6,15 +7,21 @@ import {
 
 export const PLAYBACK_RANGE_SECTION_KINDS = [
   'intro',
-  'groove',
-  'breakdown',
+  'body',
   'build',
-  'drop',
-  'outro'
+  'lift',
+  'breakdown',
+  'bridge',
+  'outro',
+  'groove',
+  'drop'
 ] as const satisfies readonly SongStructureSectionKind[]
 
 export const PLAYBACK_RANGE_SECTION_LABELS: Record<SongStructureSectionKind, string> = {
   intro: 'INTRO',
+  lift: 'LIFT',
+  body: 'BODY',
+  bridge: 'BRIDGE',
   groove: 'GROOVE',
   breakdown: 'BREAK',
   build: 'BUILD',
@@ -22,7 +29,8 @@ export const PLAYBACK_RANGE_SECTION_LABELS: Record<SongStructureSectionKind, str
   outro: 'OUTRO'
 }
 
-const DEFAULT_PLAYBACK_RANGE_SECTION_KINDS = [
+export const DEFAULT_PLAYBACK_RANGE_SECTION_KINDS = [
+  'lift',
   'drop'
 ] as const satisfies readonly SongStructureSectionKind[]
 
@@ -73,7 +81,8 @@ const isSectionKind = (value: unknown): value is SongStructureSectionKind =>
 const uniqueKindsInDisplayOrder = (input: Iterable<unknown>) => {
   const selected = new Set<SongStructureSectionKind>()
   for (const item of input) {
-    if (isSectionKind(item)) selected.add(item)
+    const kind = isMeasuredKind(item) ? productSectionKind(item) : item
+    if (isSectionKind(kind)) selected.add(kind)
   }
   return PLAYBACK_RANGE_SECTION_KINDS.filter((kind) => selected.has(kind))
 }
@@ -146,8 +155,7 @@ const pickMatchingSections = (
   selectedKinds: SongStructureSectionKind[],
   matchMode: PlaybackRangeSectionMatchMode
 ) => {
-  const selected = new Set(selectedKinds)
-  const matching = sections.filter((section) => selected.has(section.kind))
+  const matching = sections.filter((section) => selectedKinds.includes(section.kind))
   if (matchMode === 'all') return matching
 
   const picked: SongStructureSection[] = []

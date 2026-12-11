@@ -73,8 +73,7 @@ export const isDynamicGridReanalysis = (
 
 /**
  * Dynamic 重新分析不得先清空旧网格：保留旧 BPM/网格直到新结果成功。
- * 段落本期未适配 Dynamic，保留旧段落结果；能量仍在范围内，但网格改变后由签名失效，
- * 不在这里删除旧缓存。
+ * 段落与能量在新结果写入时按网格签名替换。
  */
 export const resolveGridReanalysisClearPlan = (
   plan: AnalysisGridReanalysisPlan,
@@ -98,31 +97,17 @@ export type AnalysisGridReanalysisTargets = {
   structure: boolean
 }
 
-/**
- * Dynamic 重新分析必须显式要求 BPM 目标（配合 forceAnalysis 绕过 complete-grid / no-bpm 跳过）。
- * 能量仍属本期范围，按用户勾选原样透传给适配实现；只有尚未适配的段落被隔离。
- */
+/** 各项分析沿用用户勾选，Dynamic 重算网格时同批使用新的分段网格。 */
 export const resolveGridReanalysisTargets = (
   plan: AnalysisGridReanalysisPlan,
-  mode: AnalysisGridMode
-): AnalysisGridReanalysisTargets => {
-  if (!isDynamicGridReanalysis(plan, mode)) {
-    return {
-      key: plan.key,
-      bpm: plan.beatGrid,
-      waveform: plan.waveform,
-      energy: plan.energy,
-      structure: plan.structure
-    }
-  }
-  return {
-    key: plan.key,
-    bpm: true,
-    waveform: plan.waveform,
-    energy: plan.energy,
-    structure: false
-  }
-}
+  _mode: AnalysisGridMode
+): AnalysisGridReanalysisTargets => ({
+  key: plan.key,
+  bpm: plan.beatGrid,
+  waveform: plan.waveform,
+  energy: plan.energy,
+  structure: plan.structure
+})
 
 /** Dynamic 网格重新分析必须强制计算目标，不能被已有完整缓存或 no-bpm 跳过。 */
 export const shouldForceGridReanalysis = (

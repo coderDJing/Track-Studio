@@ -322,6 +322,7 @@ export const prepareFullMetadataCacheInfo = (
   if (cachedStatMatches) {
     preserveCachedGridAnalysisFields(nextInfo, cachedInfo)
     preserveCachedEnergyAnalysisFields(nextInfo, cachedInfo)
+    preserveBestAvailableSongStructure(nextInfo, cachedInfo)
   }
   preserveCachedUserListFields(nextInfo, cachedInfo)
   return nextInfo

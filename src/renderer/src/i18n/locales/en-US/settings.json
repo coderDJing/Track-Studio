@@ -15,7 +15,7 @@
       "normal": "Normal",
       "dynamic": "Dynamic (experimental)",
       "settingsHint": "Normal keeps the existing 120-second scan and fixed grid. Dynamic scans the whole track and may produce a segmented grid; it is noticeably slower and still experimental.",
-      "dynamicScopeHint": "Dynamic scans the whole track and may produce a segmented grid; it is noticeably slower and still experimental. Structure analysis does not run with a Dynamic grid task in this release; energy analysis still follows your selection.",
+      "dynamicScopeHint": "Dynamic scans the whole track and may produce a segmented grid; it is noticeably slower and still experimental. Selected structure and energy analyses use the full track grid.",
       "productionDisabled": "Dynamic parameters are not calibrated against real audio yet, so this build does not support it."
     },
     "keyDetectorMode": {

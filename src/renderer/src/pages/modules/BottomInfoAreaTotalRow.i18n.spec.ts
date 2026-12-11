@@ -83,7 +83,7 @@ it('renders zh/en cloud footer with real i18n, ordinary duration format, and no 
   try {
     const zh = view.text()
     expect(zh).toContain('已选 1 首 · 6分钟55秒')
-    expect(zh).toContain('总时长：2小时5分钟21秒 (部分歌曲时长未知)')
+    expect(zh).toContain('总时长：2小时5分钟21秒 (部分曲目时长未知)')
     expect(zh).not.toContain('0小时')
     expect(zh).not.toContain('220')
     for (const key of leaked) expect(zh).not.toContain(key)
@@ -109,7 +109,7 @@ it('uses the same compact duration format for ordinary lists and does not invent
     expect(zh).toContain('已选 1 首 · 4秒')
     expect(zh).toContain('总时长：4秒')
     expect(zh).not.toContain('0小时')
-    expect(zh).not.toContain('部分歌曲时长未知')
+    expect(zh).not.toContain('部分曲目时长未知')
     for (const key of leaked) expect(zh).not.toContain(key)
     setLocale('en-US')
     await flush()
@@ -158,7 +158,7 @@ it('hides the unknown-duration note when every track duration is known', async (
   try {
     const zh = view.text()
     expect(zh).toContain('总时长：3分钟')
-    expect(zh).not.toContain('部分歌曲时长未知')
+    expect(zh).not.toContain('部分曲目时长未知')
     expect(zh).not.toContain('含已知时长')
     setLocale('en-US')
     await flush()

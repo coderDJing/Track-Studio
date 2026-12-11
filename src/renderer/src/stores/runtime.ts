@@ -498,7 +498,7 @@ export const useRuntimeStore = defineStore('runtime', {
         startPlayPercent: 0,
         endPlayPercent: 100,
         playbackRangeMode: 'custom',
-        playbackRangeSectionKinds: ['drop'],
+        playbackRangeSectionKinds: ['lift', 'drop'],
         playbackRangeSectionMatchMode: 'all',
         fastForwardTime: 10,
         fastBackwardTime: -5,

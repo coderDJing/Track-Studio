@@ -74,7 +74,7 @@ describe('real Drive root, with read-only legacy location migration', () => {
   })
   it('never follows a root symlink or creates a missing Drive path', async () => {
     const link = path.join(root, 'link')
-    await fs.symlink(root, link)
+    await fs.symlink(root, link, process.platform === 'win32' ? 'junction' : 'dir')
     await expect(resolveIcloudDriveRoot(link, local)).rejects.toThrow('boundary')
     await expect(resolveIcloudDriveRoot(path.join(root, 'missing'), local)).rejects.toThrow()
     await expect(fs.access(path.join(root, 'missing'))).rejects.toThrow()

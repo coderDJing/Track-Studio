@@ -10,7 +10,9 @@ import {
 } from '@shared/audioEditTimeline'
 import { PLAYBACK_RANGE_SECTION_LABELS } from '@shared/playbackRange'
 import { formatPlayerTime } from '@shared/playerTime'
-import { normalizeSongStructureAnalysis } from '@shared/songStructure'
+import { projectRekordboxPhrase } from '@shared/rekordboxPhrase'
+import { productSectionKind } from '@shared/songStructureEngine/sectionNames'
+import { resolveUsableSongStructure } from '@shared/songStructure'
 
 const props = defineProps<{
   song: ISongInfo | null
@@ -24,7 +26,47 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const structure = computed(() => normalizeSongStructureAnalysis(props.song?.songStructure))
+const structure = computed(() => {
+  const song = props.song
+  const native = song?.externalSourceKind === 'usb' ? song.rekordboxPhrase : undefined
+  if (native) {
+    // A native grid edit moves the same PSSI beat positions on the playback timeline.
+    const timeline = song?.rekordboxGridEntries?.length
+      ? projectRekordboxPhrase(native.sections, song.rekordboxGridEntries)
+      : native
+    if (timeline)
+      return {
+        durationSec: timeline.durationSec,
+        sections: timeline.sections.map((s) => ({
+          ...s,
+          kind: productSectionKind(s.kind),
+          label: s.kind.toUpperCase(),
+          confidence: 0.76
+        }))
+      }
+  }
+  const local = resolveUsableSongStructure(song)
+  if (!local) return undefined
+  return {
+    durationSec: local.durationSec,
+    sections: local.sections.map((s) => ({
+      startSec: s.startSec,
+      endSec: s.endSec,
+      kind: s.kind,
+      label: PLAYBACK_RANGE_SECTION_LABELS[s.kind],
+      variant: 'variant' in s ? s.variant : 0,
+      fillStartSec:
+        'fill' in s &&
+        s.fill &&
+        s.fillStartSec !== null &&
+        s.fillStartSec >= s.startSec &&
+        s.fillStartSec < s.endSec
+          ? s.fillStartSec
+          : null,
+      confidence: 'confidence' in s ? s.confidence : 0.76
+    }))
+  }
+})
 const totalSeconds = computed(() =>
   Number.isFinite(props.durationSeconds) && props.durationSeconds > 0
     ? props.durationSeconds
@@ -43,6 +85,14 @@ const timelineSections = computed(() => {
       return [
         {
           ...section,
+          fillStartSec:
+            section.fillStartSec !== null && section.fillStartSec < endSec
+              ? roundAudioEditSec(
+                  segment.planStartSec +
+                    Math.max(startSec, section.fillStartSec) -
+                    segment.sourceStartSec
+                )
+              : null,
           startSec: roundAudioEditSec(segment.planStartSec + startSec - segment.sourceStartSec),
           endSec: roundAudioEditSec(segment.planStartSec + endSec - segment.sourceStartSec)
         }
@@ -58,13 +108,20 @@ const structureSections = computed(() => {
     const startSec = section.startSec
     const endSec = Math.min(duration, section.endSec)
     if (endSec <= startSec) return []
-    const label = PLAYBACK_RANGE_SECTION_LABELS[section.kind]
+    const label = section.variant ? `${section.label} ${section.variant}` : section.label
+    const fillStart = section.fillStartSec
+    const hasFill = fillStart !== null && fillStart >= startSec && fillStart < endSec
+    const seekHint = t('player.seekToSection', {
+      section: label,
+      time: formatPlayerTime(startSec)
+    })
     return [
       {
         key: `${section.kind}-${startSec}-${index}`,
         kind: section.kind,
         label,
-        tooltip: t('player.seekToSection', { section: label, time: formatPlayerTime(startSec) }),
+        fillWidth: hasFill ? `${(100 * (endSec - fillStart)) / (endSec - startSec)}%` : undefined,
+        tooltip: hasFill ? `${seekHint} · Fill ${formatPlayerTime(fillStart)}` : seekHint,
         startSec,
         endSec,
         style: {
@@ -109,6 +166,12 @@ const activeSection = computed(() => {
       :style="section.style"
       @click.stop="emit('seek-play', section.startSec)"
     >
+      <span
+        v-if="section.fillWidth"
+        class="player-structure-rail__fill"
+        :style="{ width: section.fillWidth }"
+        aria-hidden="true"
+      ></span>
       <span class="player-structure-rail__label">{{ section.label }}</span>
     </bubbleBoxTrigger>
   </div>
@@ -116,6 +179,7 @@ const activeSection = computed(() => {
 
 <style scoped lang="scss">
 .player-structure-rail {
+  --structure-fill: rgba(255, 255, 255, 0.8);
   --structure-intro: rgba(125, 211, 252, 0.74);
   --structure-groove: rgba(52, 211, 153, 0.72);
   --structure-breakdown: rgba(196, 181, 253, 0.74);
@@ -176,6 +240,7 @@ const activeSection = computed(() => {
 }
 
 .player-structure-rail__label {
+  position: relative;
   display: block;
   min-width: 0;
   max-width: 100%;
@@ -198,14 +263,24 @@ const activeSection = computed(() => {
   }
 }
 
+.player-structure-rail__fill {
+  box-sizing: border-box;
+  position: absolute;
+  inset: 0 0 0 auto;
+  border-inline-start: 1px solid var(--structure-fill);
+  background: repeating-linear-gradient(135deg, transparent 0 2px, var(--structure-fill) 2px 3px);
+  pointer-events: none;
+}
 .player-structure-rail__segment--intro {
   background: var(--structure-intro);
 }
 
+.player-structure-rail__segment--body,
 .player-structure-rail__segment--groove {
   background: var(--structure-groove);
 }
 
+.player-structure-rail__segment--bridge,
 .player-structure-rail__segment--breakdown {
   background: var(--structure-breakdown);
 }
@@ -214,6 +289,7 @@ const activeSection = computed(() => {
   background: var(--structure-build);
 }
 
+.player-structure-rail__segment--lift,
 .player-structure-rail__segment--drop {
   background: var(--structure-drop);
 }
@@ -222,7 +298,8 @@ const activeSection = computed(() => {
   background: var(--structure-outro);
 }
 
-:global(.theme-light) .player-structure-rail {
+:global(.theme-light .player-structure-rail) {
+  --structure-fill: rgba(18, 22, 30, 0.74);
   --structure-intro: rgba(2, 132, 199, 0.58);
   --structure-groove: rgba(5, 150, 105, 0.58);
   --structure-breakdown: rgba(124, 58, 237, 0.56);
@@ -231,7 +308,7 @@ const activeSection = computed(() => {
   --structure-outro: rgba(71, 85, 105, 0.54);
 }
 
-:global(.theme-light) .player-structure-rail__label {
+:global(.theme-light .player-structure-rail__label) {
   color: rgba(255, 255, 255, 0.96);
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.24);
 }

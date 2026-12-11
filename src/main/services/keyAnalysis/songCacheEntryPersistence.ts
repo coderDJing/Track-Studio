@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import type { SongCacheWriteOptions } from '../../libraryCacheDb/songCacheWriteTypes'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { stripBeatThisDebugInfo } from '../../libraryCacheDb/pathResolvers'
 import { applyLiteDefaults, buildLiteSongInfo } from '../songInfoLite'
@@ -31,6 +32,7 @@ export type EnsureSongCacheEntryPayload = {
   energyAnalysis?: SongEnergyAnalysisV5
   energySourceGridSignature?: string
   songStructure?: SongStructureAnalysis | null
+  structureAttempt?: ISongInfo['structureAttempt'] | null
 }
 
 export const ensureSongCacheEntry = async (
@@ -40,6 +42,7 @@ export const ensureSongCacheEntry = async (
   stat?: { size: number; mtimeMs: number },
   options: {
     shouldPersist?: () => boolean
+    transaction?: SongCacheWriteOptions
     validateBeforeWrite?: () => boolean | Promise<boolean>
   } = {}
 ) => {
@@ -133,12 +136,25 @@ export const ensureSongCacheEntry = async (
       delete info.songStructure
     }
   }
+  if ('structureAttempt' in payload) {
+    if (payload.structureAttempt) info.structureAttempt = payload.structureAttempt
+    else delete info.structureAttempt
+  }
   const validation = options.validateBeforeWrite?.()
   if (validation instanceof Promise ? !(await validation) : validation === false) return
   if (!shouldPersist()) return
-  await LibraryCacheDb.upsertSongCacheEntry(listRoot, filePath, {
-    size: fileStat.size,
-    mtimeMs: fileStat.mtimeMs,
-    info
-  })
+  const written = await LibraryCacheDb.upsertSongCacheEntry(
+    listRoot,
+    filePath,
+    {
+      size: fileStat.size,
+      mtimeMs: fileStat.mtimeMs,
+      info
+    },
+    undefined,
+    options.transaction
+  )
+  if (options.transaction && !written && !options.transaction.result?.reason && shouldPersist()) {
+    throw new Error('Unable to commit the song analysis cache entry')
+  }
 }

@@ -112,7 +112,7 @@ it('uses the current library and resumes rebuilding after a mutation during an i
   expect((await engine.query('old-only')).items).toEqual([])
   expect(engine.getStats().dirty).toBe(true)
   expect((await engine.query('new-only')).items.map((item) => item.filePath)).toEqual([
-    path.join('/new-library/library/songs', '1.mp3')
+    path.resolve('/new-library/library/songs', '1.mp3')
   ])
   expect(engine.getStats().dirty).toBe(false)
 })
@@ -128,10 +128,10 @@ it('uses the current cache key, suppresses duplicate rows and exposes the uncapp
   expect(result).toMatchObject({
     indexedCount: 2,
     matchedCount: 2,
-    items: [{ filePath: '/probe/library/songs/other.mp3' }]
+    items: [{ filePath: path.resolve('/probe/library/songs/other.mp3') }]
   })
   const same = (await engine.query('same')).items[0]
-  expect(same.filePath).toBe('/probe/library/songs/same.mp3')
+  expect(same.filePath).toBe(path.resolve('/probe/library/songs/same.mp3'))
   expect((await engine.query('same')).items[0].id).toBe(same.id)
 })
 

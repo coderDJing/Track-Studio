@@ -384,6 +384,7 @@ export function useMiniPlayerHost(params: {
       params.runtime.playingData.playingSong?.hotCues,
       params.runtime.playingData.playingSong?.memoryCues,
       params.runtime.playingData.playingSong?.songStructure,
+      params.runtime.playingData.playingSong?.rekordboxPhrase,
       params.runtime.playingData.playingSong?.title,
       params.runtime.playingData.playingSong?.artist,
       params.runtime.playingData.playingSong?.album,

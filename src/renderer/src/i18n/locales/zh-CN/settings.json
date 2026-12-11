@@ -15,7 +15,7 @@
       "normal": "Normal",
       "dynamic": "Dynamic（实验）",
       "settingsHint": "Normal 保持现有 120 秒扫描与固定网格。Dynamic 扫描全曲并输出分段网格，耗时明显更长，参数仍在实验阶段。",
-      "dynamicScopeHint": "Dynamic 会扫描全曲并输出分段网格，可能明显更慢，结果仍属实验性质。本期段落分析不会随 Dynamic 网格任务一起执行；能量分析仍按勾选执行。",
+      "dynamicScopeHint": "Dynamic 会扫描全曲并输出分段网格，可能明显更慢，结果仍属实验性质。勾选的段落和能量分析使用全曲网格。",
       "productionDisabled": "Dynamic 参数尚未经真实音频标定，当前版本不可用。"
     },
     "keyDetectorMode": {

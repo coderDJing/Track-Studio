@@ -4,7 +4,7 @@ import {
   type SongBeatGridMapV2
 } from './songBeatGridMapV2'
 import { hasUsableSongEnergyAnalysis } from './songEnergy'
-import { hasUsableSongStructureAnalysis } from './songStructure'
+import { hasCompletedStructureAnalysis } from './songStructure'
 
 export type SongAnalysisCompletenessInfo = {
   key?: unknown
@@ -12,6 +12,8 @@ export type SongAnalysisCompletenessInfo = {
   beatGridMap?: unknown
   energyScore?: unknown
   songStructure?: unknown
+  structureAttempt?: unknown
+  timeBasisOffsetMs?: unknown
 }
 
 export type CanonicalSongBeatGridV2 =
@@ -65,7 +67,8 @@ export const hasRequiredSongStructureAnalysis = (
   const grid = resolveUsableSongBeatGrid(info)
   if (grid.kind === 'no-bpm') return true
   if (grid.kind === 'missing') return false
-  return hasUsableSongStructureAnalysis({
+  return hasCompletedStructureAnalysis({
+    ...info,
     beatGridMap: grid.beatGridMap,
     songStructure: info?.songStructure
   })

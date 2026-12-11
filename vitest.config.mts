@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import { nodeScriptSuites } from './tests/nodeScriptSuites'
 
 export default defineConfig({
   plugins: [vue()],
@@ -12,6 +13,7 @@ export default defineConfig({
           name: 'node',
           exclude: [
             ...configDefaults.exclude,
+            ...nodeScriptSuites,
             '**/rust_package/**',
             '**/CoverThumbnailImage.spec.ts',
             '**/CuratedLibrarySyncSettings.spec.ts',

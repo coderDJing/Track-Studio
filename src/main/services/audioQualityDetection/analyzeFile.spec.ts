@@ -1,23 +1,40 @@
 // Run: pnpm exec vitest run src/main/services/audioQualityDetection/analyzeFile.spec.ts
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { ensureExecutableOnMac, resolveBundledFfmpegPath } from '../../ffmpeg'
 import path from 'node:path'
 
 vi.mock('electron', () => ({
   app: { isPackaged: false }
 }))
 
-vi.mock('../../ffmpeg', async () => {
-  const actualPath = path.resolve(process.cwd(), 'vendor/ffmpeg/darwin-arm64/ffmpeg')
-  return {
-    resolveBundledFfmpegPath: () => actualPath,
-    ensureExecutableOnMac: async () => undefined
-  }
-})
-
 import { analyzeAudioQualityFile } from './analyzeFile'
 
-const fixture = (...parts: string[]) =>
-  path.resolve(process.cwd(), 'tmp/audio-quality-fixtures', ...parts)
+let fixtureDir: string
+const fixture = (name: string) => path.join(fixtureDir, name)
+
+beforeAll(async () => {
+  fixtureDir = await mkdtemp(path.join(tmpdir(), 'frkb-quality-'))
+  const ffmpeg = resolveBundledFfmpegPath()
+  await ensureExecutableOnMac(ffmpeg)
+  const noise = 'anoisesrc=color=white:sample_rate=48000:duration=6:amplitude=0.5:seed=7'
+  const input = ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', noise]
+  execFileSync(ffmpeg, [...input, '-c:a', 'flac', fixture('full.flac')])
+  execFileSync(ffmpeg, [
+    ...input,
+    '-af',
+    'aresample=22050,aresample=48000',
+    '-c:a',
+    'flac',
+    fixture('fake_like.flac')
+  ])
+})
+
+afterAll(async () => {
+  if (fixtureDir) await rm(fixtureDir, { recursive: true, force: true })
+})
 
 describe('analyzeAudioQualityFile', () => {
   it('flags band-limited content inside flac as fake lossless or inconclusive, not pass-only', async () => {

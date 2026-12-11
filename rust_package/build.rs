@@ -28,6 +28,10 @@ fn emit_rerun_if_changed_recursive(path: &Path) {
 }
 
 fn main() {
+  if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+    println!("cargo:rustc-link-lib=framework=AudioToolbox");
+    println!("cargo:rustc-link-lib=framework=CoreFoundation");
+  }
   let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
   #[cfg(target_os = "windows")]
   {

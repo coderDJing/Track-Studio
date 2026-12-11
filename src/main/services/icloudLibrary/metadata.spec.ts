@@ -23,7 +23,11 @@ describe('resident-only iCloud metadata cache', () => {
   it('does not read audio for cloud, unknown, legacy placeholders or unsafe paths', async () => {
     await file()
     await file('.song.wav.icloud')
-    await fs.symlink(os.tmpdir(), path.join(root, 'escape'))
+    await fs.symlink(
+      os.tmpdir(),
+      path.join(root, 'escape'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
     const reader = vi.fn(async () => [])
     for (const state of ['cloud', 'unknown'] as const) {
       const cache = createIcloudMetadataCache(async () => state, reader)

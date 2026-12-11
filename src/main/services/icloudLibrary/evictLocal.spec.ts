@@ -100,17 +100,20 @@ it('keeps a refused upload from being reported as removed', async () => {
   expect(await fs.readFile(file, 'utf8')).toBe('keep-me')
 })
 
-it('the helper refuses a normal file without deleting it', async () => {
-  const binary = path.join(process.cwd(), 'resources/icloud-native/icloud-localize')
-  const { root, file } = await fixture()
-  const ran = spawnSync(binary, ['evict', root, 'song.mp3'], { encoding: 'utf8' })
-  expect(await fs.readFile(file, 'utf8')).toBe('keep-me')
-  expect(ran.stdout).toContain('"error":"notCloud"')
-  expect(ran.status).not.toBe(0)
-  const placeholder = path.join(root, '.cloud.mp3.icloud')
-  await fs.writeFile(placeholder, 'placeholder')
-  const skipped = spawnSync(binary, ['evict', root, '.cloud.mp3.icloud'], { encoding: 'utf8' })
-  expect(skipped.status).toBe(0)
-  expect(skipped.stdout).toContain('"state":"skipped"')
-  expect(await fs.readFile(placeholder, 'utf8')).toBe('placeholder')
-})
+it.runIf(process.platform === 'darwin')(
+  'the helper refuses a normal file without deleting it',
+  async () => {
+    const binary = path.join(process.cwd(), 'resources/icloud-native/icloud-localize')
+    const { root, file } = await fixture()
+    const ran = spawnSync(binary, ['evict', root, 'song.mp3'], { encoding: 'utf8' })
+    expect(await fs.readFile(file, 'utf8')).toBe('keep-me')
+    expect(ran.stdout).toContain('"error":"notCloud"')
+    expect(ran.status).not.toBe(0)
+    const placeholder = path.join(root, '.cloud.mp3.icloud')
+    await fs.writeFile(placeholder, 'placeholder')
+    const skipped = spawnSync(binary, ['evict', root, '.cloud.mp3.icloud'], { encoding: 'utf8' })
+    expect(skipped.status).toBe(0)
+    expect(skipped.stdout).toContain('"state":"skipped"')
+    expect(await fs.readFile(placeholder, 'utf8')).toBe('placeholder')
+  }
+)

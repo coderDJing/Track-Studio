@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import fs from 'node:fs/promises'
+import path from 'node:path'
 const mocks = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => '/fixture/app' } }))
 vi.mock('node:child_process', async (original) => ({
@@ -28,7 +29,7 @@ describe('native subprocess protocol and packaging', () => {
       status = vi.fn()
     const promise = nativeLocalize('/fixture/music', 'Album/song.mp3', signal, status)
     expect(mocks.spawn).toHaveBeenCalledWith(
-      '/fixture/app/resources/icloud-native/icloud-localize',
+      path.join('/fixture/app', 'resources/icloud-native/icloud-localize'),
       ['download', '/fixture/music', 'Album/song.mp3'],
       { stdio: ['ignore', 'pipe', 'pipe'], signal }
     )

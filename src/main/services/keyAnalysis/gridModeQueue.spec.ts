@@ -138,7 +138,7 @@ describe('analysis grid mode queue semantics', () => {
     expect(requiresAnalysisGridModeFollowUp(active, { forceAnalysis: true })).toBe(false)
   })
 
-  it('isolates structure but keeps selected energy for dynamic grids', () => {
+  it('keeps only the selected energy and grid for dynamic grids', () => {
     const job = createJob({
       analysisGridMode: 'dynamic',
       needsKey: true,
@@ -174,7 +174,7 @@ describe('analysis grid mode queue semantics', () => {
     })
 
     expect(narrowKeyAnalysisNeedsForDynamicGrid(job)).toBe(true)
-    expect(job.needsStructure).toBe(false)
+    expect(job.needsStructure).toBe(true)
     expect({ key: job.needsKey, waveform: job.needsWaveform, energy: job.needsEnergy }).toEqual({
       key: true,
       waveform: true,

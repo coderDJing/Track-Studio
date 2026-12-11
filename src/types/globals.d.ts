@@ -97,12 +97,14 @@ interface ISongInfo {
   /** 网格质量标记：只在网格有问题时出现，正常网格不带这个字段。 */
   beatGridQuality?: SongBeatGridQuality
   rekordboxGridEntries?: IRekordboxBeatGridEntry[]
+  rekordboxPhrase?: import('../shared/rekordboxPhrase').RekordboxPhraseTimeline
   energyScore?: number
   energyAlgorithmVersion?: number
   energyAnalysis?: SongEnergyAnalysisV5
   /** 能量结果所依据的网格签名；网格改变后据此判 stale。 */
   energySourceGridSignature?: string
   songStructure?: SongStructureAnalysis
+  structureAttempt?: import('../shared/songStructureEngine/projection').StructureAttempt
   playlistTrackNumber?: number
   addedAtMs?: number
   timeBasisOffsetMs?: number
@@ -310,6 +312,7 @@ interface IPioneerPlaylistTrack {
   year?: number
   analyzePath?: string
   rekordboxGridEntries?: IRekordboxBeatGridEntry[]
+  rekordboxPhrase?: import('../shared/rekordboxPhrase').RekordboxPhraseTimeline
   beatGridMap?: SongBeatGridMapV2
   timeBasisOffsetMs?: number
   comment?: string
@@ -879,7 +882,7 @@ interface ISettingConfig {
   startPlayPercent: number
   endPlayPercent: number
   playbackRangeMode?: PlaybackRangeMode
-  playbackRangeSectionKinds?: Array<'intro' | 'groove' | 'breakdown' | 'build' | 'drop' | 'outro'>
+  playbackRangeSectionKinds?: import('../shared/songStructure').SongStructureSectionKind[]
   playbackRangeSectionMatchMode?: PlaybackRangeSectionMatchMode
   fastForwardTime: number
   fastBackwardTime: number

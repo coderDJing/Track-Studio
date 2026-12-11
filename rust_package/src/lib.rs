@@ -61,6 +61,27 @@ mod playlist_scan;
 mod qm_key;
 mod qq_music_flac;
 mod key_detector;
+mod song_structure_bindings;
+mod song_structure_aac;
+#[cfg(target_os = "windows")]
+mod song_structure_aac_windows;
+#[cfg(target_os = "macos")]
+mod song_structure_aac_macos;
+mod song_structure_decode;
+mod song_structure_pcm;
+mod song_structure_flac;
+mod song_structure_mp3;
+mod song_structure_mp3_bits;
+mod song_structure_mp3_filterbank;
+mod song_structure_mp3_frames;
+mod song_structure_mp3_spectral;
+mod song_structure_mp3_tables;
+mod song_structure_mp3_transform;
+mod song_structure_filters;
+mod song_structure_resample;
+mod song_structure_similarity;
+mod song_structure_spectrum;
+pub use song_structure_bindings::*;
 mod windows_device_probe;
 pub use crate::windows_device_probe::*;
 

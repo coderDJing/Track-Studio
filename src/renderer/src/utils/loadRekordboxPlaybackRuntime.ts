@@ -45,7 +45,9 @@ export const loadRekordboxPlaybackRuntime = async (song: ISongInfo): Promise<ISo
       try {
         const result = (await window.electron.ipcRenderer.invoke(
           channel,
-          ...(source.sourceKind === 'desktop' ? [[track]] : [source.rootPath, [track]])
+          ...(source.sourceKind === 'desktop'
+            ? [[track]]
+            : [source.rootPath, [track], { includePhrase: true }])
         )) as { tracks?: IPioneerPlaylistTrack[] }
         return result.tracks?.[0]
       } finally {
@@ -69,6 +71,7 @@ export const loadRekordboxPlaybackRuntime = async (song: ISongInfo): Promise<ISo
               rekordboxGridEntries: native.rekordboxGridEntries ?? song.rekordboxGridEntries,
               timeBasisOffsetMs: native.timeBasisOffsetMs ?? song.timeBasisOffsetMs
             }),
+        ...(source.sourceKind === 'usb' ? { rekordboxPhrase: native.rekordboxPhrase } : {}),
         hotCues: native.hotCues ?? song.hotCues,
         memoryCues: native.memoryCues ?? song.memoryCues,
         fileMissing: native.fileMissing === true

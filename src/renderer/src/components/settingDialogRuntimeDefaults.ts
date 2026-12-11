@@ -57,7 +57,7 @@ export const ensureSettingDialogRuntimeDefaults = (runtime: SettingDialogRuntime
     runtime.setting.playbackRangeMode = 'custom'
   }
   if (runtime.setting.playbackRangeSectionKinds === undefined) {
-    runtime.setting.playbackRangeSectionKinds = ['drop']
+    runtime.setting.playbackRangeSectionKinds = ['lift', 'drop']
   }
   if (runtime.setting.playbackRangeSectionMatchMode === undefined) {
     runtime.setting.playbackRangeSectionMatchMode = 'all'

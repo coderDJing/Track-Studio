@@ -1,6 +1,6 @@
 {
   "name": "frkb",
-  "version": "1.3.0-rc.202612102351",
+  "version": "1.3.0-rc.202612111731",
   "packageManager": "pnpm@9.15.9",
   "description": "Track Studio — Rapid Audio Organization Tool",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -364,7 +364,7 @@
     "test:song-list-scroll": "vitest run src/renderer/src/pages/modules/songsArea/SongListRows",
     "test:analysis-completeness": "vitest run src/shared/songAnalysisCompleteness.spec.ts src/renderer/src/utils/manualKeyAnalysis.spec.ts src/renderer/src/pages/modules/songsArea/composables/useKeyAnalysisProgress.spec.ts src/renderer/src/pages/modules/songsArea/composables/usePlaylistAnalysisPrompt.spec.ts src/main/services/pioneerDeviceLibrary/playlistAnalysis.spec.ts",
     "grid:check-active-v2": "node scripts/check-active-grid-v2.mjs",
-    "test:song-structure": "vitest run src/main/workers/songAnalysisAudioDecoder.spec.ts src/shared/songAnalysisCompleteness.spec.ts src/shared/songStructureDirectionalBoundaries.spec.ts src/shared/songStructureFeatureData.spec.ts src/shared/songStructureSemanticBoundaryAlignment.spec.ts src/shared/songStructureSemanticFoundationLanding.spec.ts src/shared/songStructureSemanticMacroActivity.spec.ts src/shared/songStructureSemanticOutro.spec.ts src/shared/songStructureSemanticRefinement.spec.ts src/shared/songStructureSemanticStability.spec.ts src/shared/songStructureSemanticStateGuards.spec.ts src/shared/songStructureSpectral.spec.ts src/shared/songStructureStale.spec.ts src/shared/songStructureStructuralEvidence.spec.ts src/shared/songStructureTimeBasis.spec.ts src/shared/songStructureV23.spec.ts",
+    "test:song-structure": "vitest run src/shared/songStructureEngine src/main/services/keyAnalysis/structurePersistence.spec.ts src/main/services/pioneerDeviceLibrary/usbAnlzPhrase.spec.ts src/main/workers/songAnalysisAudioDecoder.spec.ts src/shared/songAnalysisCompleteness.spec.ts src/shared/songStructureDirectionalBoundaries.spec.ts src/shared/songStructureFeatureData.spec.ts src/shared/songStructureSemanticBoundaryAlignment.spec.ts src/shared/songStructureSemanticFoundationLanding.spec.ts src/shared/songStructureSemanticMacroActivity.spec.ts src/shared/songStructureSemanticOutro.spec.ts src/shared/songStructureSemanticRefinement.spec.ts src/shared/songStructureSemanticStability.spec.ts src/shared/songStructureSemanticStateGuards.spec.ts src/shared/songStructureSpectral.spec.ts src/shared/songStructureStale.spec.ts src/shared/songStructureStructuralEvidence.spec.ts src/shared/songStructureTimeBasis.spec.ts src/shared/songStructureV23.spec.ts",
     "start": "electron-vite preview",
     "dev": "node scripts/run-frkb-dev.mjs",
     "dev:no-runtime": "node scripts/run-frkb-dev.mjs --no-runtime",

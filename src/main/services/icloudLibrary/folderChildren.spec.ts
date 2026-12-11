@@ -55,8 +55,16 @@ describe('bounded metadata-only child-directory presence', () => {
   })
   it('rejects escaping or symlink paths and does not count a symlink as a child directory', async () => {
     await fs.mkdir(path.join(root, 'OnlyLink'))
-    await fs.symlink(os.tmpdir(), path.join(root, 'Escape'))
-    await fs.symlink(os.tmpdir(), path.join(root, 'OnlyLink/Alias'))
+    await fs.symlink(
+      os.tmpdir(),
+      path.join(root, 'Escape'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
+    await fs.symlink(
+      os.tmpdir(),
+      path.join(root, 'OnlyLink/Alias'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
     const entries = [entry('Escape'), entry('../escape'), entry('OnlyLink')]
     const open = vi.spyOn(fs, 'opendir')
     await createFolderChildInspector().inspect(root, entries, local)

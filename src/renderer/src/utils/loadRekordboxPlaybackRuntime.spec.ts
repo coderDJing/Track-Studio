@@ -38,12 +38,24 @@ describe('Rekordbox playback runtime', () => {
       expect(channel).toBe(
         `${sourceKind === 'desktop' ? 'rekordbox-desktop' : 'pioneer-device'}-library:attach-playlist-tracks-runtime`
       )
-      return { tracks: [{ ...tracks[0], beatGridMap: nativeGrid, timeBasisOffsetMs: 25 }] }
+      if (sourceKind === 'usb') expect(args[2]).toEqual({ includePhrase: true })
+      return {
+        tracks: [
+          {
+            ...tracks[0],
+            beatGridMap: nativeGrid,
+            timeBasisOffsetMs: 25,
+            rekordboxPhrase: { source: 'rekordbox', durationSec: 8, sections: [] }
+          }
+        ]
+      }
     })
     vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
     const resolved = await loadRekordboxPlaybackRuntime({ ...song, externalSourceKind: sourceKind })
     expect(resolved.beatGridMap).toBe(nativeGrid)
     expect(resolved.timeBasisOffsetMs).toBe(25)
+    expect(resolved.rekordboxPhrase?.source).toBe(sourceKind === 'usb' ? 'rekordbox' : undefined)
+    expect(resolved.songStructure).toBeUndefined()
     expect(song.beatGridMap).toBeUndefined()
   })
 

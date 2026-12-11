@@ -173,7 +173,12 @@ const SONG_NUMBER_KEYS = [
   'timeBasisOffsetAlgorithmVersion',
   'beatGridAlgorithmVersion'
 ] as const
-const SONG_OBJECT_KEYS = ['beatGridMap', 'energyAnalysis', 'songStructure'] as const
+const SONG_OBJECT_KEYS = [
+  'beatGridMap',
+  'energyAnalysis',
+  'songStructure',
+  'structureAttempt'
+] as const
 const SONG_OBJECT_ARRAY_KEYS = ['hotCues', 'memoryCues', 'rekordboxGridEntries'] as const
 
 const isFiniteNumber = (value: unknown): value is number =>

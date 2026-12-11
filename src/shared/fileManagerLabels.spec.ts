@@ -124,7 +124,7 @@ describe('platform file-manager copy', () => {
       'pages/modules/pioneerSongsArea/usePioneerSongContextMenu.ts': 'tracks.showInFileExplorer',
       'pages/modules/songsArea/composables/songItemContextMenuMenus.ts':
         'tracks.showInFileExplorer',
-      'components/settingDialog/SettingDialogBody.vue': 'settings.openCurrentLibraryInExplorer',
+      'components/settingDialog/LibrarySettingsPage.vue': 'settings.openCurrentLibraryInExplorer',
       'components/titleComponent.vue': 'menu.showLogInFolder',
       'pages/modules/IcloudLibraryPanel.vue': 'icloud.reveal'
     }

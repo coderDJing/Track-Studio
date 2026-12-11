@@ -766,6 +766,7 @@ export function stripSongCoreAnalysisFields(
   }
   if (shouldClear('structure')) {
     delete next.songStructure
+    delete next.structureAttempt
   }
   return next
 }

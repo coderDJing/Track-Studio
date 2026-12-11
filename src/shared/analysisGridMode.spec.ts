@@ -72,7 +72,7 @@ describe('analysisGridMode', () => {
     })
   })
 
-  it('forces bpm but only isolates structure for dynamic reanalysis', () => {
+  it('forwards the selected stages for dynamic reanalysis', () => {
     expect(resolveGridReanalysisTargets(FULL_PLAN, 'normal')).toEqual({
       key: true,
       bpm: true,
@@ -85,7 +85,7 @@ describe('analysisGridMode', () => {
       bpm: true,
       waveform: true,
       energy: true,
-      structure: false
+      structure: true
     })
     expect(
       resolveGridReanalysisTargets({ ...FULL_PLAN, structure: false, energy: false }, 'dynamic')

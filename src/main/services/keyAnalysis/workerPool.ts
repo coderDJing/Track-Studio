@@ -14,8 +14,7 @@ import { createStageDiagnostics } from '../stageDiagnostics'
 import {
   readAnalysisGridMode,
   readDynamicGridOutcomeFromResult,
-  readDynamicGridSidecarPid,
-  DYNAMIC_GRID_DEFERRED_STRUCTURE_ERROR
+  readDynamicGridSidecarPid
 } from './dynamicGridIntegration'
 import { terminateOwnedPidExact } from '../childProcessRegistry'
 import { createDynamicSidecarTracker } from './dynamicSidecarTracker'
@@ -86,11 +85,14 @@ export const getDeferredStructureGridDetail = (
   if (
     job?.needsStructure !== true ||
     payloadError ||
-    payloadResult?.songStructureError !== 'missing v2 beat grid for v23 structure analysis'
+    ![
+      'Structure analysis requires a beat grid',
+      'missing v2 beat grid for v23 structure analysis'
+    ].includes(payloadResult?.songStructureError ?? '')
   ) {
     return null
   }
-  return 'structure: missing v2 beat grid for v23 structure analysis'
+  return `structure: ${payloadResult?.songStructureError}`
 }
 
 export const collectKeyAnalysisJobResultErrors = (
@@ -106,6 +108,7 @@ export const collectKeyAnalysisJobResultErrors = (
   if (
     payloadResult &&
     !payloadResult.bpmError &&
+    job?.needsBpm !== false &&
     readAnalysisGridMode(job) === 'dynamic' &&
     !readDynamicGridOutcomeFromResult(payloadResult)
   ) {
@@ -119,14 +122,17 @@ export const collectKeyAnalysisJobResultErrors = (
   ) {
     errors.push(`energy: ${payloadResult?.energyError || 'missing energy score from analyzer'}`)
   }
-  if (job?.needsStructure === true) {
+  if (
+    job?.needsStructure === true &&
+    (!isNoBpmBeatGridResultError(payloadResult?.bpmError) || payloadResult?.structureAttempt)
+  ) {
     if (payloadResult?.songStructureError) {
-      // Dynamic 网格本期不启动段落分析，未执行项不作为任务失败。
-      if (payloadResult.songStructureError !== DYNAMIC_GRID_DEFERRED_STRUCTURE_ERROR) {
-        errors.push(`structure: ${payloadResult.songStructureError}`)
-      }
-    } else if (!payloadResult?.songStructure) {
-      errors.push('structure: missing v23 structure result from analyzer')
+      errors.push(`structure: ${payloadResult.songStructureError}`)
+    } else if (
+      !payloadResult?.songStructure &&
+      payloadResult?.structureAttempt?.status !== 'omitted'
+    ) {
+      errors.push('structure: missing structure result from analyzer')
     }
   }
   if (payloadError) errors.push(`worker错误: ${payloadError}`)
@@ -755,11 +761,11 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
       if (
         shouldPersist() &&
         job.needsStructure &&
-        payloadResult?.songStructure &&
-        !payloadResult.songStructureError
+        (payloadResult?.songStructure || payloadResult?.structureAttempt)
       ) {
         await deps.persistence.persistSongStructure(job.filePath, payloadResult.songStructure, {
           shouldPersist,
+          attempt: payloadResult.structureAttempt,
           beatGridMap: payloadResult.structureBeatGridMap
         })
       }
@@ -966,6 +972,12 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
 
   return {
     countBackgroundInFlight,
+    failDispatch: (worker: Worker, job: KeyAnalysisJob, error: unknown) =>
+      handleWorkerMessage(worker, {
+        jobId: job.jobId,
+        filePath: job.filePath,
+        error: error instanceof Error ? error.message : String(error)
+      }),
     createWorker,
     getIdleWorker,
     getReservedWorker,

@@ -1,4 +1,5 @@
 import type { KeyAnalysisJob } from './types'
+import { structureSourceParameters } from './structureInputs'
 import { resolveAudioTimeBasisOffsetMsForFile } from '../audioTimeBasisOffset'
 import { resolveAnalysisBpmRange } from '../../../shared/analysisBpmRange'
 import { normalizeAnalysisGridMode } from '../../../shared/analysisGridMode'
@@ -8,11 +9,22 @@ import { isSqliteReadDiagnosticsEnabled } from '../sqliteReadDiagnostics'
 export const buildKeyAnalysisWorkerMessage = async (job: KeyAnalysisJob) => {
   const analysisBpmRange = resolveAnalysisBpmRange(job.analysisBpmRange?.id)
   const analysisGridMode = normalizeAnalysisGridMode(job.analysisGridMode)
-  const needsAnalysisTimeBasis =
-    job.needsBpm === true && (job.needsStructure === true || analysisGridMode === 'dynamic')
-  const analyzedTimeBasisOffsetMs = needsAnalysisTimeBasis
-    ? await resolveAudioTimeBasisOffsetMsForFile(job.filePath)
-    : undefined
+  const stat =
+    job.fileSize !== undefined && job.fileMtimeMs !== undefined
+      ? { size: job.fileSize, mtimeMs: job.fileMtimeMs }
+      : undefined
+  const variableTempo =
+    (job.cachedBeatGridMap?.clips.length ?? 0) > 1 ||
+    (job.needsBpm && analysisGridMode === 'dynamic')
+  const source =
+    job.needsStructure && stat
+      ? await structureSourceParameters(job.filePath, stat, Boolean(variableTempo))
+      : undefined
+  const analyzedTimeBasisOffsetMs =
+    source?.timeBasisOffsetMs ??
+    (job.needsStructure || (job.needsBpm && analysisGridMode === 'dynamic')
+      ? await resolveAudioTimeBasisOffsetMsForFile(job.filePath, stat)
+      : undefined)
   const audioDurationSec =
     analysisGridMode === 'dynamic' && job.needsBpm === true
       ? await resolveDynamicGridAudioDurationSec({
@@ -38,7 +50,7 @@ export const buildKeyAnalysisWorkerMessage = async (job: KeyAnalysisJob) => {
     fileMtimeMs: job.fileMtimeMs,
     cachedBpm: job.cachedBpm,
     cachedBeatGridMap: job.cachedBeatGridMap,
-    cachedUnifiedDisplayWaveformData: job.cachedUnifiedDisplayWaveformData,
+    structureTrackBpm: source?.trackBpm,
     analyzedTimeBasisOffsetMs
   }
 }

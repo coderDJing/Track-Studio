@@ -2,7 +2,11 @@ import { mainFilePathKey } from '../filePathComparison'
 import type { PhraseAsset } from './mixtapeLibraryPhraseIndex'
 import { indexPlacementFit, type LibraryPhraseIndex } from './mixtapeIndexedPlacement'
 import { barGrid, matchPlacements } from './mixtapeMatchPlacements'
-import { nearbyPhraseRoles, type PhraseRoles } from '../../shared/mixtapePhraseRoles'
+import {
+  sectionPhraseRoles,
+  nearbyPhraseRoles,
+  type PhraseRoles
+} from '../../shared/mixtapePhraseRoles'
 import { getLibraryDb } from '../libraryDb'
 import { findSongListRoot } from './cacheMaintenance'
 import {
@@ -42,6 +46,7 @@ function matchingStructure(info: StructureInfo | undefined) {
   if (!info?.songStructure) return undefined
   const projection = projectSongBeatGridMapV2ToFixedGrid(info.beatGridMap)
   const usable = hasUsableSongStructureAnalysis({
+    timeBasisOffsetMs: info.timeBasisOffsetMs,
     songStructure: info.songStructure,
     beatGridMap: info.beatGridMap,
     bpm: projection?.bpm ?? info.bpm,
@@ -76,9 +81,10 @@ async function matchSourceRoles(input: LibraryMatchRequest) {
       const section = matchingStructure(entry?.info)?.sections.find(
         (s) => s.startSec <= position.sec && position.sec < s.endSec
       )
+      const roles = section && sectionPhraseRoles(section.kind)
       sourceRoles = {
-        vocal: sourceRoles.vocal ?? cached.vocal,
-        backing: sourceRoles.backing ?? cached.backing ?? section?.kind
+        vocal: sourceRoles.vocal ?? cached.vocal ?? roles?.vocal,
+        backing: sourceRoles.backing ?? cached.backing ?? roles?.backing
       }
     }
   }

@@ -1,3 +1,4 @@
+import type { SongStructureUpdate } from '@shared/songStructureUpdate'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import type { Ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
@@ -8,7 +9,6 @@ import {
   mergeHorizontalBrowseSongWithStructure
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseShellSongs'
 import { buildHorizontalBrowseTransportGridPayload } from '@shared/horizontalBrowseTransportGrid'
-import type { SongStructureAnalysis } from '@shared/songStructure'
 import { patchHorizontalBrowseRuntimeSongSnapshots } from '@renderer/composables/horizontalBrowse/horizontalBrowseSongSnapshotPatch'
 import type {
   HorizontalBrowseDeckKey,
@@ -37,10 +37,7 @@ type SharedSongGridPayload = {
   externalBeatGridPreference?: 'frkb-manual'
 } | null
 
-type SongStructurePayload = {
-  filePath?: string
-  songStructure?: SongStructureAnalysis
-} | null
+type SongStructurePayload = SongStructureUpdate | null
 
 type UseHorizontalBrowseDeckSongSyncParams = {
   topDeckSong: Ref<ISongInfo | null>

@@ -23,6 +23,7 @@ const { MockWindow, invokes, sends } = vi.hoisted(() => {
         this.contentListeners.set(event, handler)
     }
     getBounds = () => ({ x: 0, y: 0, width: 900, height: 62 })
+    setSkipTaskbar = vi.fn()
     setMinimumSize = vi.fn()
     setMaximumSize = vi.fn()
     setAlwaysOnTop = vi.fn()

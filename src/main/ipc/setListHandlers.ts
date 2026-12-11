@@ -46,10 +46,7 @@ import {
   hasRequiredSongStructureAnalysis,
   hasUsableKeyAnalysis
 } from '../../shared/songAnalysisCompleteness'
-import {
-  hasUsableSongStructureAnalysis,
-  normalizeSongStructureAnalysis
-} from '../../shared/songStructure'
+import { preserveBestAvailableSongStructure } from '../services/songStructureCachePolicy'
 import type { ISongInfo } from '../../types/globals'
 import { normalizeAddedAtMs } from '../../shared/songAddedAt'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
@@ -147,15 +144,7 @@ function mergeSetAnalysisFields(target: ISongInfo, source: Partial<ISongInfo> | 
       next.energySourceGridSignature = source.energySourceGridSignature
     }
   }
-  const sourceStructure = normalizeSongStructureAnalysis(source.songStructure)
-  if (
-    sourceStructure &&
-    !hasUsableSongStructureAnalysis(next) &&
-    hasUsableSongStructureAnalysis(source) &&
-    hasUsableSongStructureAnalysis({ ...next, songStructure: sourceStructure })
-  ) {
-    next.songStructure = sourceStructure
-  }
+  preserveBestAvailableSongStructure(next, source)
   if (!Array.isArray(next.hotCues) || next.hotCues.length === 0) {
     const hotCues = normalizeSongHotCues(source.hotCues)
     if (hotCues.length > 0) {

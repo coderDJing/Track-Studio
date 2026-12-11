@@ -1,0 +1,127 @@
+{
+  "platform": "win32-x64",
+  "node": "v24.14.0",
+  "repositoryBase": "de52920b8ee4eb39ab15a42c4a0650f84166e64b",
+  "verifier": "scripts/verify-song-structure-equivalence.cjs",
+  "referenceFileCount": 174,
+  "referenceBytes": 7283471,
+  "referenceManifestSha256": "0df2d6fb77d1a4775c70906174e5c9204a8d29cdbf56cff91d8cddf56055b10f",
+  "suites": [
+    {
+      "suite": "r38",
+      "matched": 24,
+      "differences": 0,
+      "omitted": 2,
+      "records": 175,
+      "words": 2100,
+      "fills": 0,
+      "moods": {
+        "high": 10,
+        "mid": 10,
+        "low": 2
+      },
+      "jobsSha256": "9db8b175357e6ac4247a2e38607ae622ceb8a01fda8d73074b93ae56a62fdf20",
+      "referenceReceiptSha256": "27fd394ab7506869e115acef096ebd10ce8ad00ff2f09b92274dbed3ab957375",
+      "resultSha256": "581d453a0949ddb5603be34127af48adaeee1164cc5558dc8a9949e51c5b5473",
+      "maxComparisonProcessRssKiB": 1648372
+    },
+    {
+      "suite": "r37-83",
+      "matched": 83,
+      "differences": 0,
+      "omitted": 9,
+      "records": 977,
+      "words": 11724,
+      "fills": 125,
+      "moods": {
+        "high": 29,
+        "mid": 32,
+        "low": 13
+      },
+      "jobsSha256": "8d28955dfe8fca3246fbf662ce21c6aafbbac1085131fef5b65be706fb47f984",
+      "referenceReceiptSha256": "b9efdd59b1133065427ab013c3ff81b8011655d8a51aadf4075f559676fd5e47",
+      "resultSha256": "eef5ffafb0b22429ebd567591d08b41479233928cdaaebb57f9a9cc525ea9214",
+      "maxComparisonProcessRssKiB": 1751488
+    },
+    {
+      "suite": "r7",
+      "matched": 50,
+      "differences": 0,
+      "omitted": 0,
+      "records": 591,
+      "words": 7092,
+      "fills": 27,
+      "moods": {
+        "high": 13,
+        "mid": 30,
+        "low": 7
+      },
+      "jobsSha256": "d18cc57df2d61d207b8f6c5d44be3cd6c612d2d935b90c29f08dcbb264a99bb3",
+      "referenceReceiptSha256": "c83158a01cb051195b424e805f98bf90855c9dcacf9d97ce2bae86167439df56",
+      "resultSha256": "7eacc2c19b0ceab64ffe5b80c7a9782ba4b5ab440a564e346c311e3369b66d1b",
+      "maxComparisonProcessRssKiB": 996052
+    },
+    {
+      "suite": "r5",
+      "matched": 20,
+      "differences": 0,
+      "omitted": 1,
+      "records": 166,
+      "words": 1992,
+      "fills": 0,
+      "moods": {
+        "high": 1,
+        "mid": 9,
+        "low": 9
+      },
+      "jobsSha256": "b849eb4aa01ad71880f6d019afec81cc75058c3cdf839c0ed08fefeaf3966ced",
+      "referenceReceiptSha256": "6da2257be200c3691daff77e37c0e77d1f9eef399a7db24c0154e2a79904f33a",
+      "resultSha256": "39c9b1f607f0b65952978b58b57336a0db89a8345e14fa7c26159da544e8d35c",
+      "maxComparisonProcessRssKiB": 1024172
+    },
+    {
+      "suite": "r6",
+      "matched": 30,
+      "differences": 0,
+      "omitted": 1,
+      "records": 353,
+      "words": 4236,
+      "fills": 11,
+      "moods": {
+        "high": 8,
+        "mid": 21,
+        "low": 0
+      },
+      "jobsSha256": "329ae29637fa211a1b2dfafbecc67e6ccc40b4b5cd1d30c21ba8e66deca67348",
+      "referenceReceiptSha256": "51f73bfc118901a3674fd7ad1300da7df0252637368aca5254d7a8ceb1e3a662",
+      "resultSha256": "fb34f8ab5ac6023161852280b7128c3e7dee549ea10dff1f5fab0ddb58c9541a",
+      "maxComparisonProcessRssKiB": 1035404
+    }
+  ],
+  "workerStorageReadback": {
+    "audioSuite": "r38",
+    "audioOrdinal": 9301,
+    "verified": [
+      {
+        "cache": "local",
+        "clips": 1,
+        "sections": 4,
+        "format": 3,
+        "algorithm": 33,
+        "notified": true,
+        "readAfterReopen": true,
+        "nonPhraseSha256": "784f4d2f16aeb960bfc994e3ecf745ade89f2262b4e91ad05451d6bc0a180c7a"
+      },
+      {
+        "cache": "external",
+        "clips": 2,
+        "sections": 5,
+        "format": 3,
+        "algorithm": 33,
+        "notified": true,
+        "readAfterReopen": true,
+        "nonPhraseSha256": "784f4d2f16aeb960bfc994e3ecf745ade89f2262b4e91ad05451d6bc0a180c7a"
+      }
+    ]
+  }
+}
