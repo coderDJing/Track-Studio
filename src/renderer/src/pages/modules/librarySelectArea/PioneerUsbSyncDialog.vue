@@ -5,6 +5,7 @@ import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialog
 import { t } from '@renderer/utils/translate'
 import type { UsbSyncReport, UsbSyncAction, UsbSyncChoice } from '@shared/pioneerUsbSync'
 import type { PioneerUsbWritePreview, PioneerUsbWriteResponse } from '@shared/pioneerUsbWrite'
+import { usbSyncTitleKey } from './usbSyncTitle'
 import PioneerUsbConflicts from './PioneerUsbConflicts.vue'
 import type { PioneerDriveIcon } from './useRekordboxSourceIcons'
 
@@ -14,6 +15,7 @@ useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const report = shallowRef<UsbSyncReport>()
+const title = computed(() => t(usbSyncTitleKey(report.value?.state ?? props.drive.syncState)))
 const review = ref(false)
 const selected = computed(() => Object.keys(choices.value).length)
 const comparing = computed(
@@ -111,11 +113,11 @@ onMounted(() => {
       :class="{ comparing }"
       role="dialog"
       aria-modal="true"
-      :aria-label="tr('manage')"
+      :aria-label="title"
       tabindex="-1"
       @keydown.esc.stop.prevent="close"
     >
-      <div class="dialog-title dialog-header">{{ tr('manage') }}</div>
+      <div class="dialog-title dialog-header">{{ title }}</div>
       <main :class="{ summary: comparing }">
         <div class="source">{{ drive.tooltip }}</div>
         <p v-if="success" role="status">{{ success }}</p>

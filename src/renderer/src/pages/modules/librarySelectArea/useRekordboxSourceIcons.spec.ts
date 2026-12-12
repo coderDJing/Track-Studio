@@ -481,6 +481,47 @@ describe('ejecting a USB with both library formats', () => {
   )
 })
 
+describe('rekordbox USB menu', () => {
+  it.each([
+    ['separate', 'mergeTitle'],
+    ['single', 'action.complete'],
+    ['pending', 'action.sync'],
+    ['conflict', 'resolveTitle'],
+    ['unified', 'manage'],
+    ['protected', 'manage'],
+    ['repair', 'action.repair'],
+    ['interrupted', 'recoveryTitle']
+  ] as const)('labels the command for %s', async (syncState, label) => {
+    const { state, device, one } = await fixture()
+    menu.mockResolvedValue('cancel')
+    for (const drive of [device, one]) {
+      await state.handlePioneerDriveContextmenu(
+        { preventDefault: vi.fn() } as unknown as MouseEvent,
+        { ...drive, syncState }
+      )
+      expect(menu.mock.lastCall?.[0].menuArr[0][0]).toMatchObject({
+        menuName: 'pioneerUsb.manage',
+        labelKey: 'pioneerUsb.' + label
+      })
+    }
+  })
+
+  it('keeps rekordbox actions out of the Engine DJ menu', async () => {
+    const { state, device } = await fixture()
+    menu.mockResolvedValue('cancel')
+    await state.handlePioneerDriveContextmenu(
+      { preventDefault: vi.fn() } as unknown as MouseEvent,
+      {
+        ...device,
+        libraryType: 'engineLibrary'
+      }
+    )
+    expect(menu.mock.lastCall?.[0].menuArr.flat()).not.toContainEqual(
+      expect.objectContaining({ menuName: 'pioneerUsb.manage' })
+    )
+  })
+})
+
 describe('sibling library activation callbacks', () => {
   it.each(['deviceLibrary', 'oneLibrary', 'engineLibrary'] as const)(
     'keeps the open pane intact when returning to a cached %s playlist',

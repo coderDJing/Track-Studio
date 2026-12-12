@@ -1,3 +1,4 @@
+import { usbSyncTitleKey } from './usbSyncTitle'
 import { createVNode, render } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import rightClickMenu from '@renderer/components/rightClickMenu'
@@ -23,14 +24,16 @@ export function showPioneerDriveContextMenu(
   event: MouseEvent,
   sourceBusy: boolean,
   importArtistsItem: IMenu,
-  enableSync = false
+  drive: PioneerDriveIcon
 ) {
   const readingReason = 'pioneer.sourceReadingBusyReason'
+  const syncItem = {
+    ...buildSourceBusyMenuItem('pioneerUsb.manage', sourceBusy, readingReason),
+    labelKey: usbSyncTitleKey(drive.syncState)
+  }
   return rightClickMenu({
     menuArr: [
-      ...(enableSync
-        ? [[buildSourceBusyMenuItem('pioneerUsb.manage', sourceBusy, readingReason)]]
-        : []),
+      ...(drive.libraryType === 'engineLibrary' ? [] : [[syncItem]]),
       [buildSourceBusyMenuItem('pioneer.viewHistory', sourceBusy, readingReason)],
       [importArtistsItem],
       [buildSourceBusyMenuItem('similarTracks.menu', sourceBusy, readingReason)],

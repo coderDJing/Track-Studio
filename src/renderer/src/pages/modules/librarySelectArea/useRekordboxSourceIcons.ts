@@ -902,7 +902,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       event,
       isImportingPioneerDriveIcon(item),
       buildWholeLibraryImportMenuItem(),
-      item.libraryType !== 'engineLibrary'
+      item
     )
     if (result === 'cancel') return
     if (result.menuName === 'pioneerUsb.manage') return openUsbSync(item, refreshPioneerDriveIcons)
