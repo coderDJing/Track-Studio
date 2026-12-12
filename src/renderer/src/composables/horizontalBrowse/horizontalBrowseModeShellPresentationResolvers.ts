@@ -13,6 +13,7 @@ type ResolveDeckWaveformPlaybackActiveParams = {
   deck: DeckKey
   snapshot: HorizontalBrowseTransportDeckSnapshot
   auditionSuspended?: boolean
+  outputInterrupted?: boolean
   topRenderCurrentSeconds: Ref<number>
   bottomRenderCurrentSeconds: Ref<number>
   negativePlaybackEpsilonSec: number
@@ -22,11 +23,12 @@ export const resolveHorizontalBrowseDeckWaveformPlaybackActive = ({
   deck,
   snapshot,
   auditionSuspended,
+  outputInterrupted,
   topRenderCurrentSeconds,
   bottomRenderCurrentSeconds,
   negativePlaybackEpsilonSec
 }: ResolveDeckWaveformPlaybackActiveParams) => {
-  if (auditionSuspended === true) return false
+  if (auditionSuspended || outputInterrupted) return false
   if (!snapshot.playing) return false
   if (snapshot.playingAudible || snapshot.playheadLoaded) return true
   const renderCurrentSec =

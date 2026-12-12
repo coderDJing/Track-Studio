@@ -58,6 +58,7 @@ const props = defineProps<{
   linkedDragActive?: boolean
   linkedDragAnchorSec?: number | null
   linkedGridActive?: boolean
+  sharedPlaybackClock?: boolean
   linkedGridVisualPending?: boolean
   presentationState?: HorizontalBrowseWaveformPresentationState
   direction: 'up' | 'down'
@@ -114,6 +115,7 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
   prepareStableFrameForAnchor: (seconds: number, options?: { timeoutMs?: number }) =>
     detailRef.value?.prepareStableFrameForAnchor?.(seconds, options) ?? Promise.resolve(false),
   reanchorActiveDrag: (seconds: number) => detailRef.value?.reanchorActiveDrag?.(seconds) ?? false,
+  resolveActiveDragAnchorSec: () => detailRef.value?.resolveActiveDragAnchorSec?.() ?? null,
   commitLinkedGridVisualTransaction: (
     deckState?: HorizontalBrowseLinkedGridVisualTransactionDeckState,
     options?: HorizontalBrowseLinkedGridVisualTransactionCommitOptions
@@ -166,6 +168,7 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
       :linked-drag-active="props.linkedDragActive"
       :linked-drag-anchor-sec="props.linkedDragAnchorSec"
       :linked-grid-active="props.linkedGridActive"
+      :shared-playback-clock="props.sharedPlaybackClock"
       :linked-grid-visual-pending="props.linkedGridVisualPending"
       :presentation-state="props.presentationState"
       :max-zoom="props.maxZoom"

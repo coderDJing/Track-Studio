@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type {
   HorizontalBrowseDeckKey,
@@ -12,6 +13,7 @@ type PlaybackStallState = {
   lastCurrentSec: number | null
   lastAudioCurrentSec: number | null
   lastRenderCurrentSec: number | null
+  lastRenderedPlaybackSec: number
   stalledSinceMs: number
   recoveryInFlight: boolean
   lastRecoveryAtMs: number
@@ -19,6 +21,7 @@ type PlaybackStallState = {
 
 type HorizontalBrowsePlaybackStallRecoveryParams = {
   nativeTransport: {
+    state?: { auditionSuspended?: boolean; outputInterrupted?: boolean }
     preparePlayhead: (deck: DeckKey) => Promise<unknown>
     setPlaying: (deck: DeckKey, playing: boolean) => Promise<unknown>
     snapshot: (nowMs?: number) => Promise<HorizontalBrowseTransportSnapshot>
@@ -27,6 +30,7 @@ type HorizontalBrowsePlaybackStallRecoveryParams = {
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
   resolveDeckPlaying: (deck: DeckKey) => boolean
   resolveDeckPendingPlay: (deck: DeckKey) => boolean
+  resolveDeckActionToken?: (deck: DeckKey) => number
   resolveTransportDeckSnapshot: (deck: DeckKey) => HorizontalBrowseTransportDeckSnapshot
 }
 
@@ -45,6 +49,7 @@ const createDefaultPlaybackStallState = (): PlaybackStallState => ({
   lastCurrentSec: null,
   lastAudioCurrentSec: null,
   lastRenderCurrentSec: null,
+  lastRenderedPlaybackSec: 0,
   stalledSinceMs: 0,
   recoveryInFlight: false,
   lastRecoveryAtMs: 0
@@ -58,12 +63,30 @@ export const createHorizontalBrowsePlaybackStallRecovery = (
     bottom: createDefaultPlaybackStallState()
   }
   let watchTimer: number | null = null
+  let disposed = false
+
+  // 250ms 的巡检可能每次恰好落在 Loop 的同一相位。保留两次巡检间原生快照
+  // 已经前进的证据，短于 30ms 的 Loop 也能判断；真正停住时仍走原有恢复流程。
+  const stopLoopWatches = (['top', 'bottom'] as const).map((deck) =>
+    watch(
+      () => {
+        const snapshot = params.resolveTransportDeckSnapshot(deck)
+        return snapshot.loopActive && snapshot.playing ? snapshot.currentSec : null
+      },
+      (current, previous) => {
+        if (current !== null && previous !== null && Math.abs(current - previous) > 0.000001) {
+          deckState[deck].stalledSinceMs = 0
+        }
+      }
+    )
+  )
 
   const resetDeckWatch = (deck: DeckKey, snapshot: HorizontalBrowseTransportDeckSnapshot) => {
     const state = deckState[deck]
     state.lastCurrentSec = Number(snapshot.currentSec) || 0
     state.lastAudioCurrentSec = Number(snapshot.audioCurrentSec) || 0
     state.lastRenderCurrentSec = Number(snapshot.renderCurrentSec) || 0
+    state.lastRenderedPlaybackSec = snapshot.renderedPlaybackSec
     state.stalledSinceMs = 0
   }
 
@@ -75,6 +98,7 @@ export const createHorizontalBrowsePlaybackStallRecovery = (
     const audioCurrentSec = Number(snapshot.audioCurrentSec) || 0
     const renderCurrentSec = Number(snapshot.renderCurrentSec) || 0
     const progressed =
+      (snapshot.loopActive && state.lastRenderedPlaybackSec !== snapshot.renderedPlaybackSec) ||
       state.lastCurrentSec === null ||
       state.lastAudioCurrentSec === null ||
       state.lastRenderCurrentSec === null ||
@@ -84,6 +108,7 @@ export const createHorizontalBrowsePlaybackStallRecovery = (
     state.lastCurrentSec = currentSec
     state.lastAudioCurrentSec = audioCurrentSec
     state.lastRenderCurrentSec = renderCurrentSec
+    state.lastRenderedPlaybackSec = snapshot.renderedPlaybackSec
     return progressed
   }
 
@@ -94,12 +119,27 @@ export const createHorizontalBrowsePlaybackStallRecovery = (
     if (nowMs - state.lastRecoveryAtMs < RECOVERY_COOLDOWN_MS) return
     state.recoveryInFlight = true
     state.lastRecoveryAtMs = nowMs
+    const action = params.resolveDeckActionToken?.(deck)
+    const isCurrent = () =>
+      !disposed &&
+      action === params.resolveDeckActionToken?.(deck) &&
+      !params.nativeTransport.state?.auditionSuspended &&
+      !params.nativeTransport.state?.outputInterrupted &&
+      !params.resolveDeckPendingPlay(deck) &&
+      params.resolveTransportDeckSnapshot(deck).playing
     void (async () => {
       try {
         const freshTransportSnapshot = await params.nativeTransport.snapshot(performance.now())
+        if (
+          !isCurrent() ||
+          freshTransportSnapshot.auditionSuspended ||
+          freshTransportSnapshot.outputInterrupted
+        )
+          return
         const freshDeckSnapshot =
           deck === 'top' ? freshTransportSnapshot.top : freshTransportSnapshot.bottom
         if (
+          !state.stalledSinceMs ||
           !freshDeckSnapshot.playing ||
           isDeckAtTrackEnd(freshDeckSnapshot) ||
           hasSnapshotProgressed(state, freshDeckSnapshot)
@@ -107,15 +147,18 @@ export const createHorizontalBrowsePlaybackStallRecovery = (
           return
         }
         await params.nativeTransport.preparePlayhead(deck)
-        if (params.resolveTransportDeckSnapshot(deck).playing) {
-          await params.nativeTransport.setPlaying(deck, true)
-        }
+        if (!isCurrent() || !state.stalledSinceMs) return
+        const latest = params.resolveTransportDeckSnapshot(deck)
+        if (isDeckAtTrackEnd(latest) || hasSnapshotProgressed(state, latest)) return
+        await params.nativeTransport.setPlaying(deck, true)
+        if (!isCurrent()) return
         await params.nativeTransport.snapshot(performance.now()).catch(() => undefined)
+        if (!isCurrent()) return
         params.syncDeckRenderState({ force: deck, forceRevision: true })
       } catch {
       } finally {
         state.recoveryInFlight = false
-        resetDeckWatch(deck, params.resolveTransportDeckSnapshot(deck))
+        if (!disposed) resetDeckWatch(deck, params.resolveTransportDeckSnapshot(deck))
       }
     })()
   }
@@ -127,6 +170,8 @@ export const createHorizontalBrowsePlaybackStallRecovery = (
     const playRequested = snapshot.playing || params.resolveDeckPlaying(deck)
     const canInspect =
       playRequested &&
+      !params.nativeTransport.state?.auditionSuspended &&
+      !params.nativeTransport.state?.outputInterrupted &&
       !isDeckAtTrackEnd(snapshot) &&
       !!String(song?.filePath || '').trim() &&
       !params.resolveDeckPendingPlay(deck)
@@ -156,6 +201,8 @@ export const createHorizontalBrowsePlaybackStallRecovery = (
   }
 
   const dispose = () => {
+    disposed = true
+    for (const stop of stopLoopWatches) stop()
     if (watchTimer !== null) {
       window.clearInterval(watchTimer)
       watchTimer = null

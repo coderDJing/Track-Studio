@@ -194,6 +194,12 @@ impl HorizontalBrowseTransportEngine {
       horizontal_browse_transport_audio::prime_master_tempo_state(target, output_sample_rate);
       horizontal_browse_transport_audio::reset_band_filter_state(target);
     }
+    if fully_decoded
+      && target.loop_active
+      && Self::effective_track_end_sec(target).is_some_and(|end| end < target.loop_end_sec)
+    {
+      self.sync_loop_range_for_deck(deck);
+    }
     self.mark_state_changed();
     true
   }

@@ -17,6 +17,7 @@ type DeckKey = HorizontalBrowseDeckKey
 export type HorizontalBrowseLoopRange = {
   startSec: number
   endSec: number
+  pendingEntry?: boolean
   durationSec: number
   startBeatIndex: number
   beatValue: number
@@ -182,6 +183,7 @@ export const useHorizontalBrowseDeckLoopController = (
     return {
       startSec,
       endSec,
+      ...(snapshot.loopPendingEntry && { pendingEntry: true }),
       durationSec,
       startBeatIndex,
       beatValue
@@ -209,7 +211,10 @@ export const useHorizontalBrowseDeckLoopController = (
     await params.nativeTransport.clearLoop(deck)
   }
 
-  const toggleDeckLoopState = async (deck: DeckKey): Promise<ToggleDeckLoopStateResult> => {
+  const toggleDeckLoopState = async (
+    deck: DeckKey,
+    isCurrent?: () => boolean
+  ): Promise<ToggleDeckLoopStateResult> => {
     params.touchDeckInteraction(deck)
     if (resolveDeckLoopDisabled(deck)) {
       return { active: false, shouldStartPlayback: false }
@@ -231,6 +236,7 @@ export const useHorizontalBrowseDeckLoopController = (
           dynamicRange.endSec,
           preserveExactRange
         )
+        if (isCurrent && !isCurrent()) return { active: false, shouldStartPlayback: false }
         const nextRange = resolveDeckLoopRange(deck)
         if (nextRange) {
           params.resolveDeckCuePointRef(deck).value = nextRange.startSec
@@ -248,6 +254,7 @@ export const useHorizontalBrowseDeckLoopController = (
       preserveLoopRange[deck] = false
     }
     await params.nativeTransport.toggleLoop(deck)
+    if (isCurrent && !isCurrent()) return { active: false, shouldStartPlayback: false }
     const nextRange = resolveDeckLoopRange(deck)
     if (nextRange) {
       params.resolveDeckCuePointRef(deck).value = nextRange.startSec
@@ -258,7 +265,11 @@ export const useHorizontalBrowseDeckLoopController = (
     }
   }
 
-  const handleDeckLoopStep = async (deck: DeckKey, direction: -1 | 1) => {
+  const handleDeckLoopStep = async (
+    deck: DeckKey,
+    direction: -1 | 1,
+    isCurrent?: () => boolean
+  ) => {
     params.touchDeckInteraction(deck)
     if (resolveDeckLoopDisabled(deck)) return
     const loopRange = resolveDeckLoopRange(deck)
@@ -275,19 +286,23 @@ export const useHorizontalBrowseDeckLoopController = (
           dynamicRange.endSec,
           preserveLoopRange[deck]
         )
+        if (isCurrent && !isCurrent()) return
         params.resolveDeckCuePointRef(deck).value = dynamicRange.startSec
         return
       }
     }
     await params.nativeTransport.stepLoopBeats(deck, direction)
+    if (isCurrent && !isCurrent()) return
     const nextRange = resolveDeckLoopRange(deck)
     if (nextRange) {
       params.resolveDeckCuePointRef(deck).value = nextRange.startSec
     }
   }
 
-  const handleDeckLoopStepDown = (deck: DeckKey) => handleDeckLoopStep(deck, -1)
-  const handleDeckLoopStepUp = (deck: DeckKey) => handleDeckLoopStep(deck, 1)
+  const handleDeckLoopStepDown = (deck: DeckKey, isCurrent?: () => boolean) =>
+    handleDeckLoopStep(deck, -1, isCurrent)
+  const handleDeckLoopStepUp = (deck: DeckKey, isCurrent?: () => boolean) =>
+    handleDeckLoopStep(deck, 1, isCurrent)
 
   const handleDeckLoopPlaybackTick = (_deck: DeckKey) => {
     // loop 回环已迁到播放内核，renderer 不再靠 RAF 盯着时间补 seek。
@@ -332,7 +347,8 @@ export const useHorizontalBrowseDeckLoopController = (
     deck: DeckKey,
     cue:
       | HorizontalBrowseStoredCueDefinition
-      | Pick<ISongHotCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>
+      | Pick<ISongHotCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>,
+    isCurrent?: () => boolean
   ) => {
     preserveLoopRange[deck] = false
     const timelineCue = resolveSongCueTimelineDefinition(
@@ -350,6 +366,7 @@ export const useHorizontalBrowseDeckLoopController = (
       return null
     }
     await params.nativeTransport.setLoopFromRange(deck, cueSec, loopEndSec)
+    if (isCurrent && !isCurrent()) return null
     const loopRange = resolveDeckLoopRange(deck)
     if (loopRange) {
       params.resolveDeckCuePointRef(deck).value = loopRange.startSec

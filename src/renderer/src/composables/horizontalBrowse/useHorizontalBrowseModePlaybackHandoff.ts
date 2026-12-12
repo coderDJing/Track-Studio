@@ -40,7 +40,7 @@ type UseHorizontalBrowseModePlaybackHandoffParams = {
   clearAllDeckCueMonitor: () => void
   stopAllDeckCuePreview: () => void
   resetAllDeckTempoNudgePlaybackRates: (playbackRate?: number) => Promise<void>
-  deactivateDualTransportSync: () => void
+  deactivateDualTransportSync: () => void | Promise<void>
   nativeTransport: {
     setPlaying: (deck: DeckKey, playing: boolean) => Promise<unknown>
     setLeader: (deck?: DeckKey | null) => Promise<unknown>
@@ -187,7 +187,8 @@ export const useHorizontalBrowseModePlaybackHandoff = (
     currentSec: number,
     isCurrent: () => boolean
   ) => {
-    params.deactivateDualTransportSync()
+    await params.deactivateDualTransportSync()
+    if (!isCurrent()) return
     await Promise.all([
       params.nativeTransport.setSyncEnabled('top', false),
       params.nativeTransport.setSyncEnabled('bottom', false)

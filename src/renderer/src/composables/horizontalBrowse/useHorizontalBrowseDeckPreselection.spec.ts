@@ -6,6 +6,14 @@ import { useHorizontalBrowseDeckPreselection } from './useHorizontalBrowseDeckPr
 
 const song = (filePath: string) => ({ filePath }) as ISongInfo
 
+const gate = () => {
+  let release!: () => void
+  const task = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { task, release }
+}
+
 const setup = (initialEditMode = true) => {
   const state = reactive(createEmptyHorizontalBrowseTransportSnapshot())
   const topSong = ref<ISongInfo | null>(null)
@@ -14,9 +22,11 @@ const setup = (initialEditMode = true) => {
   const activateMaster = vi.fn(async (deck: 'top' | 'bottom') => {
     state.leaderDeck = deck
   })
-  const activateBeatSync = vi.fn(async (deck: 'top' | 'bottom') => {
-    state[deck].syncEnabled = !state[deck].syncEnabled
-  })
+  const activateBeatSync = vi.fn(
+    async (deck: 'top' | 'bottom', desired: boolean, isCurrent: () => boolean) => {
+      if (isCurrent()) state[deck].syncEnabled = desired
+    }
+  )
   const selection = useHorizontalBrowseDeckPreselection({
     editMode: () => editMode.value,
     resolveDeckSong: (deck) => (deck === 'top' ? topSong.value : bottomSong.value),
@@ -110,6 +120,113 @@ describe('empty deck sync preselection', () => {
 })
 
 describe('dual mode default beat sync', () => {
+  it.each(['top', 'bottom'] as const)(
+    '等待 Sync 快照期间更换 %s 的歌，旧命令不能对齐新组合',
+    async (changedDeck) => {
+      const { topSong, bottomSong, selection, state, activateBeatSync } = setup()
+      topSong.value = song('top.mp3')
+      bottomSong.value = song('bottom.mp3')
+      const block = gate()
+      activateBeatSync.mockImplementationOnce(async (deck, desired, isCurrent) => {
+        await block.task
+        if (isCurrent()) state[deck].syncEnabled = desired
+      })
+      const pending = selection.triggerDeckBeatSync('top')
+      const changed = changedDeck === 'top' ? topSong : bottomSong
+      changed.value = song('other.mp3')
+      block.release()
+      await pending
+      expect(state.top.syncEnabled).toBe(false)
+      await selection.triggerDeckBeatSync('top')
+      expect(state.top.syncEnabled).toBe(true)
+    }
+  )
+
+  it('换歌后立即重新点击 Sync，旧操作完成不能清掉新的请求', async () => {
+    const { topSong, selection, state, activateBeatSync } = setup()
+    topSong.value = song('old.mp3')
+    const block = gate()
+    activateBeatSync.mockImplementationOnce(async (deck, desired, isCurrent) => {
+      await block.task
+      if (isCurrent()) state[deck].syncEnabled = desired
+    })
+    const pending = selection.triggerDeckBeatSync('top')
+    topSong.value = song('new.mp3')
+    const latest = selection.triggerDeckBeatSync('top')
+    block.release()
+    await Promise.all([pending, latest])
+    expect(state.top.syncEnabled).toBe(true)
+  })
+
+  it.each([2, 3])('已载入后快速点击 Sync %s 次，按最后一次操作生效', async (count) => {
+    const { state, topSong, activateBeatSync, selection } = setup()
+    topSong.value = song('track.wav')
+    state.top.loaded = true
+    const block = gate()
+    activateBeatSync.mockImplementation(async (deck) => {
+      const target = !state[deck].syncEnabled
+      await block.task
+      state[deck].syncEnabled = target
+    })
+    const pending = Array.from({ length: count }, () => selection.triggerDeckBeatSync('top'))
+    expect(activateBeatSync).toHaveBeenCalledTimes(1)
+    block.release()
+    await Promise.all(pending)
+    expect(state.top.syncEnabled).toBe(count === 3)
+  })
+
+  it('预选已发出，取消又重新开启时，同一轨不能并发执行三个开关操作', async () => {
+    const { state, topSong, bottomSong, activateBeatSync, selection } = setup()
+    const block = gate()
+    activateBeatSync.mockImplementation(async (deck) => {
+      const target = !state[deck].syncEnabled
+      await block.task
+      state[deck].syncEnabled = target
+    })
+    await selection.triggerDeckBeatSync('top')
+    topSong.value = song('track.wav')
+    bottomSong.value = song('other.wav')
+    for (const deck of [state.top, state.bottom]) Object.assign(deck, { loaded: true, bpm: 128 })
+    await nextTick()
+    const off = selection.triggerDeckBeatSync('top')
+    const on = selection.triggerDeckBeatSync('top')
+    block.release()
+    await Promise.all([off, on])
+    await nextTick()
+    expect(state.top.syncEnabled).toBe(true)
+    expect(selection.pendingBeatSync.top).toBe(false)
+    expect(activateBeatSync).toHaveBeenCalledTimes(1)
+  })
+
+  it('默认 Sync 已到达但画面提交未完成，点取消只关闭一次', async () => {
+    const { state, topSong, bottomSong, activateBeatSync, selection } = setup()
+    const visual = gate()
+    const off = gate()
+    activateBeatSync
+      .mockImplementationOnce(async () => {
+        state.top.syncEnabled = true
+        await visual.task
+      })
+      .mockImplementation(async () => {
+        await off.task
+        state.top.syncEnabled = !state.top.syncEnabled
+      })
+    await selection.triggerDeckBeatSync('top')
+    topSong.value = song('track.wav')
+    bottomSong.value = song('other.wav')
+    for (const deck of [state.top, state.bottom]) Object.assign(deck, { loaded: true, bpm: 128 })
+    await nextTick()
+    const cancel = selection.triggerDeckBeatSync('top')
+    visual.release()
+    await nextTick()
+    await nextTick()
+    off.release()
+    await cancel
+    await nextTick()
+    expect(state.top.syncEnabled).toBe(false)
+    expect(activateBeatSync).toHaveBeenCalledTimes(2)
+  })
+
   it('preselects Beat Sync on both decks when entering dual mode', async () => {
     const { editMode, selection } = setup()
 

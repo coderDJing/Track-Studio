@@ -139,6 +139,7 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
   options: StableCanvasPresentationControllerOptions
 ) => {
   let pendingFrame: HorizontalBrowseStableCanvasPresentationFrame | null = null
+  let pendingPausedAnchorSec: number | null = null
   let currentFrame: HorizontalBrowseStableCanvasPresentationFrame | null = null
   let reanchorPending = false
   let reanchorPendingAtMs = 0
@@ -246,6 +247,7 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
 
   const queueFrame = (frame: HorizontalBrowseStableCanvasPresentationFrame | null) => {
     pendingFrame = frame
+    pendingPausedAnchorSec = null
     if (!frame) {
       currentFrame = null
       reanchorPending = false
@@ -392,6 +394,10 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
       options.overlayCanvas(),
       offsetCssPx
     )
+    if (pendingFrame && !options.isPlaying() && !options.isDragging()) {
+      // 旧画布已先就地完成定位。后台全量帧完成时仍要沿用这个较新的位置。
+      pendingPausedAnchorSec = seconds
+    }
     options.onPresentationApplied?.()
     const shouldReanchor =
       applyOptions.allowReanchor !== false &&
@@ -414,10 +420,15 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
     // BeatSync 时两轨的 render-sync 位置共用 native 对齐结果。独立的 canvas 时钟若在
     // transaction 中以不同延迟重锚，会留下稳定的数十毫秒视觉相位差。
     const linkedSeconds = Number(options.currentSeconds())
-    const estimatedSeconds =
+    const followRenderClock =
       (options.linkedPlaybackActive?.() || options.loopRange?.()) && Number.isFinite(linkedSeconds)
-        ? linkedSeconds
-        : estimatePlaybackSeconds()
+    if (followRenderClock) {
+      // 退出同步或 Loop 后，独立时钟要从最后一帧继续，不能跳回开启前的相位。
+      playbackClock.seconds = linkedSeconds
+      playbackClock.startedAtMs = performance.now()
+      playbackClock.playbackRate = options.playbackRate()
+    }
+    const estimatedSeconds = followRenderClock ? linkedSeconds : estimatePlaybackSeconds()
     const result = apply(estimatedSeconds, {
       allowReanchor: true,
       allowRevisionHandoff: true,
@@ -521,9 +532,12 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
     }
     const renderedFrame = pendingFrame
     const preservePlaybackClock = Boolean(
-      reanchorPending &&
       playbackClock &&
       currentFrame &&
+      (reanchorPending ||
+        Math.abs(estimatePlaybackSeconds() - Number(options.currentSeconds())) <=
+          STABLE_RENDER_REVISION_ADOPTION_ANCHOR_EPSILON_SEC) &&
+      !options.loopRange?.() &&
       !options.isDragging() &&
       !options.linkedPlaybackActive?.() &&
       currentFrame.renderRevision === renderedFrame.renderRevision &&
@@ -552,18 +566,26 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
     reanchorPending = false
     reanchorPendingAtMs = 0
     if (canPromoteFrame && options.isActive()) {
+      const linkedSeconds = options.linkedPlaybackActive?.()
+        ? Number(options.currentSeconds())
+        : NaN
       if (renderedOptions.forceViewportRangeStart === true) {
         applyViewportRangeStart(pendingViewportRangeStartSec)
         if (options.isPlaying() && !playbackClock) {
-          const seconds = estimateFramePlaybackSeconds(renderedFrame)
+          const seconds = Number.isFinite(linkedSeconds)
+            ? linkedSeconds
+            : estimateFramePlaybackSeconds(renderedFrame)
           apply(seconds, { allowReanchor: false })
           resumePlaybackFrom(seconds)
         }
       } else if (!options.isPlaying()) {
-        applyViewportRangeStart(pendingViewportRangeStartSec)
+        if (pendingPausedAnchorSec !== null && !options.isDragging()) {
+          apply(pendingPausedAnchorSec, { allowReanchor: false })
+        } else {
+          applyViewportRangeStart(pendingViewportRangeStartSec)
+        }
       } else {
-        const pendingPlaybackSeconds = estimateFramePlaybackSeconds(renderedFrame)
-        // 普通播放仅因 overscan 耗尽换同密度帧时，沿用已有视觉 clock。若此处重新对齐到
+        // 普通播放换入连续的同密度帧时，沿用已有视觉 clock。若此处重新对齐到
         // render-sync，两个 clock 的采样相位差会突然变成一次位置回跳；promote 和后续 RAF
         // 都使用同一外推器即可保持连续。BeatSync、revision/密度变化等仍走来源时间对齐。
         if (playbackClock && !preservePlaybackClock) {
@@ -572,7 +594,11 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
             reanchorPlayback(renderSyncSeconds, playbackClock.playbackRate)
           }
         }
-        const seconds = playbackClock ? estimatePlaybackSeconds() : pendingPlaybackSeconds
+        const seconds = Number.isFinite(linkedSeconds)
+          ? linkedSeconds
+          : playbackClock
+            ? estimatePlaybackSeconds()
+            : estimateFramePlaybackSeconds(renderedFrame)
         const result = apply(seconds)
         if (result.applied && options.isPlaying()) {
           if (!playbackClock) {

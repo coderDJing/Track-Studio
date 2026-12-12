@@ -25,7 +25,7 @@ impl HorizontalBrowseTransportEngine {
       target.loop_end_sec = 0.0;
       return false;
     };
-    let duration_sec = self.deck(deck).duration_sec.max(0.0);
+    let duration_sec = Self::effective_track_end_sec(self.deck(deck)).unwrap_or(0.0);
     let raw_start_sec = grid.first_beat_sec + start_beat_index as f64 * grid.beat_sec;
     let raw_end_sec = raw_start_sec + beat_value.max(0.0) * grid.beat_sec;
     let clamped_start_sec = if raw_end_sec <= 0.0 {
@@ -58,6 +58,7 @@ impl HorizontalBrowseTransportEngine {
   pub(super) fn deactivate_loop(&mut self, deck: DeckId) {
     let target = self.deck_mut(deck);
     target.loop_active = false;
+    target.loop_pending_entry = false;
     target.loop_start_beat_index = None;
     target.loop_exact_beat_sec = None;
     target.loop_start_sec = 0.0;
@@ -65,6 +66,7 @@ impl HorizontalBrowseTransportEngine {
   }
 
   pub(super) fn activate_loop_from_anchor(&mut self, deck: DeckId, anchor_sec: f64) -> bool {
+    self.deck_mut(deck).loop_pending_entry = false;
     let Some(grid) = self.original_beat_grid(deck) else {
       self.deactivate_loop(deck);
       return false;
@@ -147,7 +149,7 @@ impl HorizontalBrowseTransportEngine {
   }
 
   fn sync_exact_loop_range(&mut self, deck: DeckId, start_sec: f64, end_sec: f64) -> bool {
-    let duration_sec = self.deck(deck).duration_sec.max(0.0);
+    let duration_sec = Self::effective_track_end_sec(self.deck(deck)).unwrap_or(0.0);
     if !start_sec.is_finite() || !end_sec.is_finite() {
       self.deactivate_loop(deck);
       return false;
@@ -172,6 +174,7 @@ impl HorizontalBrowseTransportEngine {
     end_sec: f64,
     preserve_exact_range: bool,
   ) -> bool {
+    self.deck_mut(deck).loop_pending_entry = false;
     let grid = if preserve_exact_range {
       self.original_beat_grid_at_sec(deck, start_sec)
     } else {
@@ -220,6 +223,25 @@ impl HorizontalBrowseTransportEngine {
     if preserve_exact_range {
       return self.sync_exact_loop_range(deck, start_sec, end_sec);
     }
-    self.sync_loop_range_for_deck(deck)
+    if !self.sync_loop_range_for_deck(deck) {
+      return false;
+    }
+    // A nearest-beat Loop can be armed just before that beat. Skipping the
+    // remaining samples on one locked deck permanently shifts its phase.
+    let gap = self.deck(deck).loop_start_sec - self.deck(deck).current_sec;
+    if gap > 0.0 && gap <= grid.beat_sec * 0.5 + 1e-9 {
+      let follower = match self.leader {
+        Some(DeckId::Top) => DeckId::Bottom,
+        Some(DeckId::Bottom) => DeckId::Top,
+        None => return true,
+      };
+      if self.sync_lock[Self::deck_index(follower)] == "full"
+        && self.is_playing_audible_at(DeckId::Top, self.last_now_ms)
+        && self.is_playing_audible_at(DeckId::Bottom, self.last_now_ms)
+      {
+        self.deck_mut(deck).loop_pending_entry = true;
+      }
+    }
+    true
   }
 }

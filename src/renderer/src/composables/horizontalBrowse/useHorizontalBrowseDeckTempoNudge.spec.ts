@@ -28,7 +28,7 @@ const createHarness = (baseRate = 0.8) => {
     container: undefined,
     bpm: 150
   }
-  const commands: Array<{ rate: number; finish: () => void }> = []
+  const commands: Array<{ rate: number; active: boolean; finish: () => void }> = []
   const syncDeckRenderState = vi.fn()
   const nudge = useHorizontalBrowseDeckTempoNudge({
     touchDeckInteraction: vi.fn(),
@@ -36,10 +36,11 @@ const createHarness = (baseRate = 0.8) => {
     resolveTransportDeckSnapshot: (deck) => snapshot[deck],
     syncDeckRenderState,
     nativeTransport: {
-      setTempoNudgePlaybackRate: (deck, rate) =>
+      setTempoNudgePlaybackRate: (deck, rate, active) =>
         new Promise<void>((resolve) => {
           commands.push({
             rate,
+            active,
             finish: () => {
               snapshot[deck].playbackRate = rate
               resolve()
@@ -97,6 +98,7 @@ describe('临时推拉与波形密度', () => {
     await h.finishCommand(3)
     h.nudge.stopAllDeckTempoNudge()
     await h.finishCommand(4)
+    expect(h.commands.map((command) => command.active)).toEqual([true, true, false, true, false])
     expect(h.commands.map((command) => command.rate)).toEqual([
       1.2 * 1.04,
       1.2 * 0.96,
@@ -119,6 +121,7 @@ describe('临时推拉与波形密度', () => {
     await vi.waitFor(() => expect(h.commands).toHaveLength(3))
     h.commands[2].finish()
     await reset
+    expect(h.commands.map((command) => command.active)).toEqual([true, false, false])
     expect(h.densityChanges).toEqual([])
     h.stopWatch()
   })

@@ -1,4 +1,4 @@
-import { effectScope, ref } from 'vue'
+import { effectScope, nextTick, reactive, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { createEmptyHorizontalBrowseTransportSnapshot } from '@shared/horizontalBrowseTransport'
 import type { ISongInfo } from 'src/types/globals'
@@ -23,6 +23,144 @@ const song: ISongInfo = {
 }
 
 describe('双轨联结 sync 状态恢复与拖拽中途开启/关闭', () => {
+  it.each([
+    ['leader', 'eject'],
+    ['prepare', 'eject'],
+    ['leader', 'replace'],
+    ['prepare', 'replace'],
+    ['leader', 'dispose']
+  ] as const)('联结等待 %s 时一轨发生 %s，旧请求不会重新同步或起播', async (stage, action) => {
+    const snapshot = createEmptyHorizontalBrowseTransportSnapshot()
+    snapshot.top.playing = true
+    const bottom = ref<ISongInfo | null>(song)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const setLeader = vi.fn(async () => {
+      if (stage === 'leader') await gate
+    })
+    const preparePlayhead = vi.fn(async () => {
+      if (stage === 'prepare') await gate
+    })
+    const setPlaying = vi.fn()
+    const setSyncEnabled = vi.fn(async (deck: 'top' | 'bottom', enabled: boolean) => {
+      snapshot[deck].syncEnabled = enabled
+    })
+    const cancel = vi.fn()
+    const scope = effectScope()
+    const controls = scope.run(() =>
+      useHorizontalBrowseFaderControls({
+        topDeckSong: ref(song),
+        bottomDeckSong: bottom,
+        setting: { horizontalBrowseFaderControlsExpanded: true },
+        deckSyncState: { leaderDeck: 'top' },
+        nativeTransport: {
+          setBandState: vi.fn(),
+          setCueMonitorEnabled: vi.fn(),
+          setLeader,
+          setSyncEnabled,
+          alignToLeader: vi.fn(),
+          setPlaying,
+          preparePlayhead
+        },
+        beginLinkedGridVisualTransaction: vi.fn(),
+        cancelLinkedGridVisualTransaction: cancel,
+        commitDeckStatesToNative: vi.fn(),
+        syncDeckRenderState: vi.fn(),
+        resolveDeckSong: (deck) => (deck === 'top' ? song : bottom.value),
+        resolveDeckPlaying: (deck) => snapshot[deck].playing,
+        resolveDeckCurrentSeconds: () => 0,
+        resolveDeckDurationSeconds: () => 180,
+        resolveTransportDeckSnapshot: (deck) => snapshot[deck]
+      })
+    )!
+    try {
+      const activation = controls.activateDualTransportSync()
+      await vi.waitFor(() =>
+        expect(stage === 'leader' ? setLeader : preparePlayhead).toHaveBeenCalled()
+      )
+      if (action === 'dispose') scope.stop()
+      else bottom.value = action === 'eject' ? null : { ...song, filePath: 'replaced.wav' }
+      await nextTick()
+      release()
+      const result = await activation
+      await vi.waitFor(() => expect(controls.dualTransportSyncDeactivating.value).toBe(false))
+      expect(setPlaying).not.toHaveBeenCalled()
+      expect(snapshot.top.syncEnabled).toBe(false)
+      expect(snapshot.bottom.syncEnabled).toBe(false)
+      expect(controls.dualTransportSyncEnabled.value).toBe(false)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(result).toBe(false)
+    } finally {
+      release()
+      scope.stop()
+    }
+  })
+
+  it.each(['top', 'bottom'] as const)(
+    '%s 曲尾 Loop 在最后 80ms 仍保持联结，实际 PCM 提前结束时自动解除',
+    async (deck) => {
+      const snapshot = reactive(createEmptyHorizontalBrowseTransportSnapshot())
+      for (const target of [snapshot.top, snapshot.bottom]) {
+        Object.assign(target, {
+          playing: true,
+          playingAudible: true,
+          syncEnabled: true,
+          syncLock: 'full',
+          durationSec: 180,
+          effectiveDurationSec: 180,
+          currentSec: 170
+        })
+      }
+      const scope = effectScope()
+      const controls = scope.run(() =>
+        useHorizontalBrowseFaderControls({
+          topDeckSong: ref(song),
+          bottomDeckSong: ref(song),
+          setting: { horizontalBrowseFaderControlsExpanded: true },
+          deckSyncState: { leaderDeck: deck },
+          nativeTransport: {
+            setBandState: vi.fn(),
+            setCueMonitorEnabled: vi.fn(),
+            setLeader: vi.fn(),
+            setSyncEnabled: vi.fn(),
+            alignToLeader: vi.fn(),
+            setPlaying: vi.fn()
+          },
+          commitDeckStatesToNative: vi.fn(),
+          syncDeckRenderState: vi.fn(),
+          resolveDeckSong: () => song,
+          resolveDeckPlaying: (key) => snapshot[key].playing,
+          resolveDeckCurrentSeconds: (key) => snapshot[key].currentSec,
+          resolveDeckDurationSeconds: (key) => snapshot[key].durationSec,
+          resolveTransportDeckSnapshot: (key) => snapshot[key]
+        })
+      )!
+      try {
+        await controls.activateDualTransportSync()
+        const target = snapshot[deck]
+        Object.assign(target, {
+          loopActive: true,
+          loopStartSec: 179.5,
+          loopEndSec: 180,
+          currentSec: 179.98
+        })
+        await nextTick()
+        expect(controls.dualTransportSyncEnabled.value).toBe(true)
+        Object.assign(target, { loopActive: false, currentSec: 179.5, playingAudible: false })
+        await nextTick()
+        expect(controls.dualTransportSyncEnabled.value).toBe(true)
+        // 解码完成，只修正有效时长，曲目信息和播放位置保持不变。
+        target.effectiveDurationSec = 179.5
+        await nextTick()
+        expect(controls.dualTransportSyncEnabled.value).toBe(false)
+      } finally {
+        scope.stop()
+      }
+    }
+  )
+
   it.each(['top', 'bottom'] as const)(
     '开启联结前两轨均未开 sync，%s 为主轨时，关闭联结先解除从轨再解除主轨',
     async (leader) => {

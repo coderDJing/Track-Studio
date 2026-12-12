@@ -1,4 +1,5 @@
 import { reactive, type Ref } from 'vue'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import type { ISongInfo } from 'src/types/globals'
 import type {
   HorizontalBrowseDeckKey,
@@ -24,6 +25,7 @@ type DeckCuePreviewState = {
 }
 
 type UseHorizontalBrowseDeckCueControllerParams = {
+  onCueAction?: (deck: DeckKey) => void
   touchDeckInteraction: (deck: DeckKey) => void
   notifyDeckSeekIntent: (deck: DeckKey, seconds: number) => void
   nativeTransport: {
@@ -36,6 +38,7 @@ type UseHorizontalBrowseDeckCueControllerParams = {
   resolveDeckLoaded: (deck: DeckKey) => boolean
   resolveDeckPlaying: (deck: DeckKey) => boolean
   resolveDeckCurrentSeconds: (deck: DeckKey) => number
+  resolveDeckRenderCurrentSeconds: (deck: DeckKey) => number
   resolveTransportDeckSnapshot: (deck: DeckKey) => HorizontalBrowseTransportDeckSnapshot
   resolveDeckCuePointRef: (deck: DeckKey) => Ref<number>
   resolveDeckCuePlacementSec: (deck: DeckKey, anchorOverrideSec?: number | null) => number
@@ -66,6 +69,19 @@ export const useHorizontalBrowseDeckCueController = (
     bottom: false
   })
   const suppressDeckCueClick = reactive<Record<DeckKey, boolean>>({ top: false, bottom: false })
+  const returningToCue: Record<DeckKey, Promise<void> | null> = { top: null, bottom: null }
+  const replacedCueSeek: Record<DeckKey, number | null> = { top: null, bottom: null }
+
+  // 用户指定新位置时，保留松开 Cue 的暂停和 Sync 恢复，只撤销旧的回跳。
+  const replacePendingCueSeek = (deck: DeckKey) => {
+    if (!returningToCue[deck]) return false
+    replacedCueSeek[deck] = deckCuePreviewState[deck].token
+    return true
+  }
+
+  const isCurrent = (deck: DeckKey, token: number, filePath: string) =>
+    deckCuePreviewState[deck].token === token &&
+    sameRendererFilePath(String(params.resolveDeckSong(deck)?.filePath || '').trim(), filePath)
 
   const canDeckExecuteImmediateTransportAction = (deck: DeckKey) =>
     Boolean(String(params.resolveDeckSong(deck)?.filePath || '').trim())
@@ -84,7 +100,8 @@ export const useHorizontalBrowseDeckCueController = (
     if (params.resolveDeckPlaying(deck) || !params.resolveDeckSong(deck)) return false
     const cueSeconds = params.resolveDeckCuePointRef(deck).value
     return (
-      Math.abs(params.resolveDeckCurrentSeconds(deck) - cueSeconds) <= CUE_POINT_TRIGGER_EPSILON_SEC
+      Math.abs(params.resolveDeckRenderCurrentSeconds(deck) - cueSeconds) <=
+      CUE_POINT_TRIGGER_EPSILON_SEC
     )
   }
 
@@ -93,39 +110,68 @@ export const useHorizontalBrowseDeckCueController = (
     cueSeconds = params.resolveDeckCuePointRef(deck).value
   ) => {
     params.touchDeckInteraction(deck)
+    params.onCueAction?.(deck)
     const safeCueSeconds = Math.max(0, Number(cueSeconds) || 0)
+    const token = ++deckCuePreviewState[deck].token
+    const filePath = String(params.resolveDeckSong(deck)?.filePath || '').trim()
     params.notifyDeckSeekIntent(deck, safeCueSeconds)
-    await params.nativeTransport.setPlaying(deck, false)
-    await params.nativeTransport.seek(deck, cueSeconds)
-    params.syncDeckRenderState({ force: deck })
+    const task = (async () => {
+      await params.nativeTransport.setPlaying(deck, false)
+      if (!isCurrent(deck, token, filePath) || replacedCueSeek[deck] === token) return
+      await params.nativeTransport.seek(deck, safeCueSeconds)
+      if (isCurrent(deck, token, filePath) && replacedCueSeek[deck] !== token) {
+        params.syncDeckRenderState({ force: deck })
+      }
+    })()
+    returningToCue[deck] = task
+    try {
+      await task
+    } finally {
+      if (returningToCue[deck] === task) returningToCue[deck] = null
+    }
   }
 
   const handleDeckSetCueFromCurrentPosition = async (deck: DeckKey) => {
     params.touchDeckInteraction(deck)
+    params.onCueAction?.(deck)
     const cueRef = params.resolveDeckCuePointRef(deck)
     const waveformDragAnchorSec = params.resolveDeckWaveformDragAnchorSec(deck)
-    const nextCuePoint = params.resolveDeckCuePlacementSec(deck, waveformDragAnchorSec)
+    // 暂停、拖动刚结束时显示位置已经确认，上一份 native 快照可能还在半拍分界的另一侧。
+    const anchor = waveformDragAnchorSec ?? params.resolveDeckRenderCurrentSeconds(deck)
+    const nextCuePoint = params.resolveDeckCuePlacementSec(deck, anchor)
+    const token = ++deckCuePreviewState[deck].token
+    const filePath = String(params.resolveDeckSong(deck)?.filePath || '').trim()
     cueRef.value = nextCuePoint
     if (waveformDragAnchorSec !== null) {
       params.commitDeckWaveformDragCuePlacement(deck, nextCuePoint)
       await params.nativeTransport.setPlaying(deck, false).catch(() => {})
+      if (
+        !isCurrent(deck, token, filePath) ||
+        params.resolveDeckWaveformDragAnchorSec(deck) === null
+      )
+        return
     }
     params.notifyDeckSeekIntent(deck, Math.max(0, Number(nextCuePoint) || 0))
     await params.nativeTransport.seek(deck, nextCuePoint)
-    params.syncDeckRenderState({ force: deck })
+    if (isCurrent(deck, token, filePath)) params.syncDeckRenderState({ force: deck })
   }
 
   const startDeckCuePreview = (deck: DeckKey, pointerId: number) => {
     params.touchDeckInteraction(deck)
     const cuePreviewState = deckCuePreviewState[deck]
     if (cuePreviewState.active) return
+    params.onCueAction?.(deck)
 
+    const pendingReturn = returningToCue[deck]
+    returningToCue[deck] = null
     const snapshot = params.resolveTransportDeckSnapshot(deck)
     cuePreviewState.active = true
     cuePreviewState.pointerId = pointerId
     cuePreviewState.cueSeconds = params.resolveDeckCuePointRef(deck).value
-    cuePreviewState.syncEnabledBefore = snapshot.syncEnabled
-    cuePreviewState.syncLockBefore = snapshot.syncLock
+    if (!pendingReturn || !cuePreviewState.syncEnabledBefore) {
+      cuePreviewState.syncEnabledBefore = snapshot.syncEnabled
+      cuePreviewState.syncLockBefore = snapshot.syncLock
+    }
     cuePreviewState.token += 1
 
     const token = cuePreviewState.token
@@ -136,13 +182,26 @@ export const useHorizontalBrowseDeckCueController = (
       beginHorizontalBrowseDeckAction(deck, 'cue-preview', filePath)
       traceDeckAction(deck, 'cue-preview:start')
       try {
+        if (pendingReturn) {
+          await pendingReturn
+          if (!isCurrent(deck, token, filePath)) return
+        }
         if (syncEnabledBefore) {
           await params.nativeTransport.setSyncEnabled(deck, false)
         }
-        const latestState = deckCuePreviewState[deck]
-        if (!latestState.active || latestState.token !== token) return
+        if (!isCurrent(deck, token, filePath)) return
+        const cueSec = cuePreviewState.cueSeconds
+        // 50ms 只决定按键是否为试听。真正起播要从 Cue 本身开始。
+        if (
+          params.resolveDeckLoaded(deck) &&
+          Math.abs(params.resolveDeckCurrentSeconds(deck) - cueSec) > 0.000001
+        ) {
+          params.notifyDeckSeekIntent(deck, cueSec)
+          await params.nativeTransport.seek(deck, cueSec)
+          if (!isCurrent(deck, token, filePath)) return
+        }
         await params.nativeTransport.setPlaying(deck, true)
-        if (deckCuePreviewState[deck].token !== token) return
+        if (!isCurrent(deck, token, filePath)) return
         traceDeckAction(deck, 'cue-preview:playing', {
           sinceCuePreviewMs: resolveHorizontalBrowseDeckActionElapsedMs(
             deck,
@@ -168,11 +227,9 @@ export const useHorizontalBrowseDeckCueController = (
     cuePreviewState.active = false
     cuePreviewState.pointerId = null
     cuePreviewState.cueSeconds = 0
-    cuePreviewState.syncEnabledBefore = false
-    cuePreviewState.syncLockBefore = 'off'
-    cuePreviewState.token += 1
-
-    void (async () => {
+    const token = ++cuePreviewState.token
+    // 连按时下一次试听接管原来的 Sync 开关，并等待进行中的暂停指令返回。
+    returningToCue[deck] = (async () => {
       const filePath = String(params.resolveDeckSong(deck)?.filePath || '').trim()
       const finishTiming = startHorizontalBrowseUserTiming(`frkb:hb:cue-stop:${deck}`)
       beginHorizontalBrowseDeckAction(deck, 'cue-stop', filePath)
@@ -181,19 +238,30 @@ export const useHorizontalBrowseDeckCueController = (
       try {
         params.notifyDeckSeekIntent(deck, Math.max(0, Number(cueSeconds) || 0))
         await params.nativeTransport.setPlaying(deck, false).catch(() => {})
+        if (!isCurrent(deck, token, filePath)) return
         traceDeckAction(deck, 'cue-stop:paused', {
           sinceCueStopMs: resolveHorizontalBrowseDeckActionElapsedMs(deck, 'cue-stop', filePath)
         })
-        await params.nativeTransport.seek(deck, cueSeconds).catch(() => {})
-        traceDeckAction(deck, 'cue-stop:seeked', {
-          sinceSeekMs: resolveHorizontalBrowseDeckActionElapsedMs(deck, 'seek', filePath),
-          cueSeconds
-        })
+        if (replacedCueSeek[deck] !== token) {
+          await params.nativeTransport.seek(deck, cueSeconds).catch(() => {})
+          if (!isCurrent(deck, token, filePath)) return
+          traceDeckAction(deck, 'cue-stop:seeked', {
+            sinceSeekMs: resolveHorizontalBrowseDeckActionElapsedMs(deck, 'seek', filePath),
+            cueSeconds
+          })
+        }
         if (syncEnabledBefore) {
           await params.nativeTransport.setSyncEnabled(deck, true).catch(() => {})
         }
-        params.syncDeckRenderState({ force: deck })
+        if (isCurrent(deck, token, filePath) && replacedCueSeek[deck] !== token) {
+          params.syncDeckRenderState({ force: deck })
+        }
       } finally {
+        if (cuePreviewState.token === token) {
+          returningToCue[deck] = null
+          cuePreviewState.syncEnabledBefore = false
+          cuePreviewState.syncLockBefore = 'off'
+        }
         finishTiming()
       }
     })()
@@ -226,6 +294,11 @@ export const useHorizontalBrowseDeckCueController = (
     suppressDeckCueClick[deck] = true
     event.preventDefault()
 
+    if (deckCuePreviewState[deck].active) return
+    if (returningToCue[deck]) {
+      startDeckCuePreview(deck, event.pointerId)
+      return
+    }
     if (params.resolveDeckWaveformDragAnchorSec(deck) !== null) {
       void handleDeckSetCueFromCurrentPosition(deck)
       return
@@ -267,6 +340,11 @@ export const useHorizontalBrowseDeckCueController = (
 
   const handleDeckCueHotkeyDown = (deck: DeckKey) => {
     params.touchDeckInteraction(deck)
+    if (deckCuePreviewState[deck].active) return false
+    if (returningToCue[deck]) {
+      startDeckCuePreview(deck, -1)
+      return true
+    }
     if (params.resolveDeckWaveformDragAnchorSec(deck) !== null) {
       void handleDeckSetCueFromCurrentPosition(deck)
       return false
@@ -290,7 +368,7 @@ export const useHorizontalBrowseDeckCueController = (
   }
 
   const handleDeckCueHotkeyUp = (deck: DeckKey) => {
-    stopDeckCuePreview(deck)
+    stopDeckCuePreview(deck, -1)
   }
 
   const maybeResumePendingCuePreview = (deck: DeckKey, loaded: boolean) => {
@@ -304,6 +382,7 @@ export const useHorizontalBrowseDeckCueController = (
   }
 
   const resetDeckCueInteractionState = (deck: DeckKey) => {
+    returningToCue[deck] = null
     deckPendingCuePreviewOnLoad[deck] = false
     suppressDeckCueClick[deck] = false
     const cuePreviewState = deckCuePreviewState[deck]
@@ -316,6 +395,8 @@ export const useHorizontalBrowseDeckCueController = (
   }
 
   return {
+    resolvePendingCueReturn: (deck: DeckKey) => returningToCue[deck],
+    replacePendingCueSeek,
     deckPendingCuePreviewOnLoad,
     suppressDeckCueClick,
     resolveDeckCuePreviewRuntimeState: (deck: DeckKey) => deckCuePreviewState[deck],

@@ -3,6 +3,7 @@ import type { ISongInfo } from 'src/types/globals'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
 import { resolveNearestHotCueGridSec } from '@shared/hotCues'
+import { resolveRekordboxBeatGridEntriesForHorizontalBrowseWorker } from './horizontalBrowseRawWaveformWorkerGrid'
 
 type DeckKey = HorizontalBrowseDeckKey
 
@@ -10,6 +11,7 @@ type UseHorizontalBrowseDeckQuantizeParams = {
   resolveDeckPlaying: (deck: DeckKey) => boolean
   resolveDeckCurrentSeconds: (deck: DeckKey) => number
   resolveDeckRenderCurrentSeconds: (deck: DeckKey) => number
+  resolveDeckActiveDragAnchorSec?: (deck: DeckKey) => number | null | undefined
   resolveDeckDurationSeconds: (deck: DeckKey) => number
   resolveDeckGridBpm: (deck: DeckKey) => number
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
@@ -53,25 +55,29 @@ export const useHorizontalBrowseDeckQuantize = (params: UseHorizontalBrowseDeckQ
     const gridBpm = params.resolveDeckGridBpm(deck)
     const displayBeatGridMap = params.resolveDeckDisplayBeatGridMap?.(deck)
     const externalRekordbox = isRekordboxExternalPlaybackSource('', song)
-    const displayRekordboxGridEntries = externalRekordbox
-      ? params.resolveDeckDisplayRekordboxGridEntries?.(deck)
+    const displayEntries = params.resolveDeckDisplayRekordboxGridEntries
+    const rekordboxGridEntries = externalRekordbox
+      ? resolveRekordboxBeatGridEntriesForHorizontalBrowseWorker(
+          displayEntries ? () => displayEntries(deck) : undefined,
+          song.rekordboxGridEntries
+        )
       : undefined
     return {
       ...song,
       ...(Number.isFinite(gridBpm) && gridBpm > 0 ? { bpm: gridBpm } : {}),
       ...(displayBeatGridMap ? { beatGridMap: displayBeatGridMap } : {}),
-      ...(externalRekordbox && displayRekordboxGridEntries?.length
-        ? { rekordboxGridEntries: displayRekordboxGridEntries }
-        : {})
+      rekordboxGridEntries
     }
   }
 
   const resolveDeckCuePlacementSec = (deck: DeckKey, anchorOverrideSec?: number | null) => {
+    // 单轨 scrub 按 RAF 合并，鼠标已移动但还没发出下一次试听请求时，直接读可见锚点。
+    const anchor = params.resolveDeckActiveDragAnchorSec?.(deck) ?? anchorOverrideSec
     if (!deckQuantizeEnabled[deck]) {
-      return resolveDeckUnquantizedSec(deck, anchorOverrideSec)
+      return resolveDeckUnquantizedSec(deck, anchor)
     }
     const gridSong = resolveDeckGridSong(deck)
-    const anchorSec = Number(resolveDeckAnchorSeconds(deck, anchorOverrideSec)) || 0
+    const anchorSec = Number(resolveDeckAnchorSeconds(deck, anchor)) || 0
     const durationSec = params.resolveDeckDurationSeconds(deck)
     return params.resolveCuePointSec(gridSong, anchorSec, durationSec)
   }
@@ -90,9 +96,9 @@ export const useHorizontalBrowseDeckQuantize = (params: UseHorizontalBrowseDeckQ
       bpm: gridBpm,
       firstBeatMs: song?.firstBeatMs,
       beatGridMap: song?.beatGridMap,
-      rekordboxGridEntries: isRekordboxExternalPlaybackSource('', song)
-        ? song?.rekordboxGridEntries
-        : undefined
+      rekordboxGridEntries: song?.rekordboxGridEntries?.filter(
+        (entry) => !(durationSec > 0) || entry.timeMs <= durationSec * 1000
+      )
     })
   }
 

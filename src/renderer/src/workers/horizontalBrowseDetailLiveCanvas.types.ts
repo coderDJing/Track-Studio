@@ -9,6 +9,7 @@ type HorizontalBrowseDetailLiveCanvasWaveformRenderStyle = 'columns' | 'raw-curv
 export type HorizontalBrowseDetailLiveCanvasLoopRange = {
   startSec: number
   endSec: number
+  pendingEntry?: boolean
 }
 
 export type HorizontalBrowseDetailLiveCanvasRenderRequest = {

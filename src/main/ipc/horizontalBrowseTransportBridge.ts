@@ -66,7 +66,8 @@ type RustHorizontalBrowseTransportBinding = {
   horizontalBrowseTransportSetTempoNudgePlaybackRate?: (
     deck: HorizontalBrowseDeckKey,
     nowMs: number,
-    playbackRate: number
+    playbackRate: number,
+    active: boolean
   ) => HorizontalBrowseTransportSnapshot
   horizontalBrowseTransportSetMasterTempoEnabled?: (
     deck: HorizontalBrowseDeckKey,
@@ -229,11 +230,17 @@ export const horizontalBrowseTransportBridge = {
   setPlaybackRate(deck: HorizontalBrowseDeckKey, nowMs: number, playbackRate: number) {
     return requireFn('horizontalBrowseTransportSetPlaybackRate')(deck, nowMs, playbackRate)
   },
-  setTempoNudgePlaybackRate(deck: HorizontalBrowseDeckKey, nowMs: number, playbackRate: number) {
+  setTempoNudgePlaybackRate(
+    deck: HorizontalBrowseDeckKey,
+    nowMs: number,
+    playbackRate: number,
+    active: boolean
+  ) {
     return requireFn('horizontalBrowseTransportSetTempoNudgePlaybackRate')(
       deck,
       nowMs,
-      playbackRate
+      playbackRate,
+      active
     )
   },
   setMasterTempoEnabled(deck: HorizontalBrowseDeckKey, nowMs: number, enabled: boolean) {

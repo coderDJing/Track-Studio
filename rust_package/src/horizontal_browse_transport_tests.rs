@@ -508,7 +508,7 @@ fn tempo_nudge_rate_keeps_sync_tempo_only_without_phase_alignment() {
   let expected_current =
     HorizontalBrowseTransportEngine::estimate_current_sec(engine.deck(DeckId::Bottom), 1200.0);
 
-  engine.set_tempo_nudge_playback_rate(DeckId::Bottom, 1200.0, 0.98);
+  engine.set_tempo_nudge_playback_rate(DeckId::Bottom, 1200.0, 0.98, true);
   let snapshot = engine.snapshot(1200.0);
 
   assert!(snapshot.bottom.sync_enabled);
@@ -516,7 +516,7 @@ fn tempo_nudge_rate_keeps_sync_tempo_only_without_phase_alignment() {
   assert!((engine.deck(DeckId::Bottom).playback_rate - 0.98).abs() < 0.0001);
   assert!((engine.deck(DeckId::Bottom).current_sec - expected_current).abs() < 0.0001);
 
-  engine.set_tempo_nudge_playback_rate(DeckId::Bottom, 1300.0, 1.0);
+  engine.set_tempo_nudge_playback_rate(DeckId::Bottom, 1300.0, 1.0, false);
   let restored_snapshot = engine.snapshot(1300.0);
 
   assert_eq!(restored_snapshot.bottom.sync_lock, "tempo-only");
@@ -529,7 +529,7 @@ fn tempo_nudge_leader_does_not_drag_follower_rate() {
   engine.set_sync_enabled(DeckId::Top, true);
   let follower_rate_before = engine.deck(DeckId::Bottom).playback_rate;
 
-  engine.set_tempo_nudge_playback_rate(DeckId::Top, 1200.0, 1.02);
+  engine.set_tempo_nudge_playback_rate(DeckId::Top, 1200.0, 1.02, true);
   let snapshot = engine.snapshot(1200.0);
 
   assert!(snapshot.top.sync_enabled);

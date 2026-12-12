@@ -158,7 +158,7 @@ export const useHorizontalBrowseRawWaveformDetailLifecycle = (
   watch(
     () =>
       [
-        Number(props.cueSeconds) || 0,
+        props.cueSeconds ?? null,
         props.loopRange?.startSec ?? null,
         props.loopRange?.endSec ?? null,
         props.audioEditSelection?.startSec ?? null,

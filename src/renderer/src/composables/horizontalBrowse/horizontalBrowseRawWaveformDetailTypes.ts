@@ -76,6 +76,7 @@ export type HorizontalBrowseRawWaveformDetailProps = {
   linkedDragActive?: boolean
   linkedDragAnchorSec?: number | null
   linkedGridActive?: boolean
+  sharedPlaybackClock?: boolean
   linkedGridVisualPending?: boolean
   presentationState?: HorizontalBrowseWaveformPresentationState
   maxZoom?: number
@@ -118,6 +119,7 @@ export type HorizontalBrowseRawWaveformDetailExpose = {
     options?: { timeoutMs?: number }
   ) => Promise<boolean>
   reanchorActiveDrag?: (seconds: number) => boolean
+  resolveActiveDragAnchorSec?: () => number | null
   commitLinkedGridVisualTransaction: (
     deckState?: HorizontalBrowseLinkedGridVisualTransactionDeckState,
     options?: HorizontalBrowseLinkedGridVisualTransactionCommitOptions

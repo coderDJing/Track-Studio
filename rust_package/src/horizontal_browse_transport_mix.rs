@@ -28,6 +28,11 @@ impl HorizontalBrowseTransportEngine {
     data: &mut [T],
     channels: usize,
   ) {
+    // Commands update observation timestamps between callbacks. Once the device owns
+    // playback, both positions advance only by the frames actually rendered here.
+    self.top.output_clock_active = true;
+    self.bottom.output_clock_active = true;
+    self.set_output_interrupted(false);
     for frame in data.chunks_mut(channels) {
       let (left, right) = self.mix_output_frame();
       if let Some(sample) = frame.get_mut(0) {
@@ -94,6 +99,11 @@ impl HorizontalBrowseTransportEngine {
       )
     };
     let after_sec = self.deck(deck).current_sec;
+    // Device time consumed by this deck, including muted output and loop wraps.
+    // Scrubbing, suspended output and missing PCM must not look like playback.
+    if was_playing && !scrub_rendering && after_sec != before_sec {
+      self.deck_mut(deck).rendered_playback_sec += 1.0 / output_sample_rate;
+    }
     let program_gain = self.deck(deck).gain;
     let monitor_gain = self.deck(deck).cue_monitor_gain;
     let program = (deck_left * program_gain, deck_right * program_gain);

@@ -136,6 +136,30 @@ fn cue_monitor_adds_equal_audible_copy_that_bypasses_crossfader() {
 }
 
 #[test]
+fn reconnecting_with_another_device_rate_keeps_recorded_duration_and_two_channels() {
+  for (initial, replacement) in [(44100u32, 48000u32), (48000, 44100)] {
+    let mut engine = HorizontalBrowseTransportEngine::default();
+    let path = temp_recording_path("device-rate");
+    engine.recording.start(path.to_string_lossy().into_owned()).unwrap();
+    for rate in [initial, replacement, initial] {
+      for _ in 0..rate / 10 {
+        engine.recording.capture_frame(rate, 0.25, -0.5);
+      }
+    }
+    let status = engine.recording.stop();
+    let bytes = fs::read(&path).unwrap();
+    let _ = fs::remove_file(&path);
+    assert_eq!(status.sample_rate, initial);
+    assert_eq!(status.recorded_frames, (initial * 3 / 10) as f64);
+    assert_eq!(bytes.len(), 44 + status.recorded_frames as usize * 8);
+    for frame in bytes[44..].chunks_exact(8) {
+      assert_eq!(f32::from_le_bytes(frame[0..4].try_into().unwrap()), 0.25);
+      assert_eq!(f32::from_le_bytes(frame[4..8].try_into().unwrap()), -0.5);
+    }
+  }
+}
+
+#[test]
 fn cue_monitor_is_excluded_from_recording_mix() {
   let mut engine = HorizontalBrowseTransportEngine::default();
   engine.output_sample_rate = 4;

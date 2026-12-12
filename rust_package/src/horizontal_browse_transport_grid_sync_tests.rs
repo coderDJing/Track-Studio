@@ -115,6 +115,201 @@ fn setup_full_sync_grid_shift_engine() -> HorizontalBrowseTransportEngine {
 }
 
 #[test]
+fn quantized_loop_just_ahead_does_not_skip_the_last_samples_before_the_beat() {
+  for deck in [DeckId::Top, DeckId::Bottom] {
+    for gap in [0.0011, 0.018, 0.21] {
+      let mut engine = setup_full_sync_grid_shift_engine();
+      let beat = 60.0 / 128.0;
+      let top_start = 0.020 + beat * 22.0;
+      let bottom_start = 0.045 + beat * 8.0;
+      engine.top.current_sec = top_start - gap;
+      engine.bottom.current_sec = bottom_start - gap;
+      engine.top.master_tempo_enabled = false;
+      engine.bottom.master_tempo_enabled = false;
+      let start = if deck == DeckId::Top { top_start } else { bottom_start };
+      engine.set_loop_from_range_command(deck, start, start + 2.0 * beat, false);
+      for _ in 0..24 {
+        engine.render_output_buffer(&mut [0.0_f32; 882], 2);
+        let error = (engine.top.current_sec - top_start) - (engine.bottom.current_sec - bottom_start);
+        assert!(error.abs() < 1e-9, "{deck:?}, gap={gap}, drift={error}");
+      }
+    }
+  }
+}
+
+#[test]
+fn interrupted_output_retains_master_and_positions_until_actual_playback_resumes() {
+  let mut engine = setup_full_sync_grid_shift_engine();
+  engine.top.master_tempo_enabled = false;
+  engine.bottom.master_tempo_enabled = false;
+  engine.render_output_buffer(&mut [0.0_f32; 882], 2);
+  let before = engine.snapshot(1010.0);
+  engine.set_output_interrupted(true);
+  let suspended = engine.snapshot(2990.0);
+  assert!(suspended.output_interrupted);
+  assert!(suspended.top.playing && suspended.bottom.playing);
+  assert!(!suspended.top.playing_audible && !suspended.bottom.playing_audible);
+  assert_eq!(before.top.current_sec, suspended.top.current_sec);
+  assert_eq!(before.bottom.current_sec, suspended.bottom.current_sec);
+  engine.render_output_buffer(&mut [0.0_f32; 882], 2);
+  let resumed = engine.snapshot(3000.0);
+  assert!(!resumed.output_interrupted);
+  assert!(resumed.top.playing_audible && resumed.bottom.playing_audible);
+  assert_eq!(before.leader_deck, resumed.leader_deck);
+  assert!((resumed.top.current_sec - before.top.current_sec - 0.01).abs() < 1e-9);
+  assert!((resumed.bottom.current_sec - before.bottom.current_sec - 0.01).abs() < 1e-9);
+}
+
+#[test]
+fn commands_between_audio_buffers_do_not_extrapolate_just_one_deck() {
+  for sample_rate in [44100, 48000, 96000] {
+    let mut engine = setup_full_sync_grid_shift_engine();
+    engine.output_sample_rate = sample_rate;
+    engine.top.master_tempo_enabled = false;
+    engine.bottom.master_tempo_enabled = false;
+    engine.bottom.bpm = Some(133.7);
+    engine.set_sync_enabled(DeckId::Top, true);
+    engine.beatsync(DeckId::Bottom);
+    let mut buffer = vec![0.0_f32; (sample_rate / 100 * 2) as usize];
+    for i in 0..100 {
+      engine.render_output_buffer(&mut buffer, 2);
+      let master = if i % 2 == 0 { DeckId::Bottom } else { DeckId::Top };
+      let now = 1010.0 + i as f64 * 10.0;
+      engine.observe_external_now_ms(now);
+      engine.set_leader(Some(master));
+      let after = engine.snapshot(now);
+      for delta_ms in [0.5, 3.0, 9.9] {
+        let pending = engine.snapshot(now + delta_ms);
+        assert!((pending.top.current_sec - after.top.current_sec).abs() < 1e-9,
+          "master={master:?}, top extrapolated before the next audio frame");
+        assert!((pending.bottom.current_sec - after.bottom.current_sec).abs() < 1e-9,
+          "master={master:?}, bottom extrapolated before the next audio frame");
+      }
+      engine.set_playback_rate(master, now + 3.0, 0.9 + (i % 6) as f64 * 0.03);
+      engine.observe_external_now_ms(now + 6.0);
+      engine.set_sync_enabled(master, true);
+      let pending = engine.snapshot(now + 8.0);
+      assert!((pending.top.current_sec - after.top.current_sec).abs() < 1e-9);
+      assert!((pending.bottom.current_sec - after.bottom.current_sec).abs() < 1e-9);
+    }
+  }
+}
+
+#[test]
+fn half_time_follower_can_take_master_and_hand_it_back_without_changing_speed() {
+  let mut engine = setup_full_sync_grid_shift_engine();
+  engine.bottom.bpm = Some(64.0);
+  engine.set_sync_enabled(DeckId::Top, true);
+  engine.beatsync(DeckId::Bottom);
+  for master in [DeckId::Bottom, DeckId::Top] {
+    engine.set_leader(Some(master));
+    let snapshot = engine.snapshot(1000.0);
+    assert_eq!(engine.leader, Some(master));
+    assert_eq!(
+      engine.bpm_multiplier[HorizontalBrowseTransportEngine::deck_index(master)],
+      1.0
+    );
+    assert_eq!(snapshot.top.playback_rate, 1.0);
+    assert_eq!(snapshot.bottom.playback_rate, 1.0);
+    assert_eq!(snapshot.top.effective_bpm, snapshot.bottom.effective_bpm);
+  }
+}
+
+#[test]
+fn linked_tempo_survives_master_handover_loop_and_realign() {
+  for bpm in [64.0, 128.0, 256.0] {
+    for rate in [0.65, 1.5] {
+      let mut engine = setup_full_sync_grid_shift_engine();
+      engine.bottom.bpm = Some(bpm);
+      engine.set_sync_enabled(DeckId::Top, true);
+      engine.beatsync(DeckId::Bottom);
+      engine.set_playback_rate(DeckId::Top, 1000.0, rate);
+      for leader in [DeckId::Bottom, DeckId::Top] {
+        engine.set_leader(Some(leader));
+        let follower = leader.other();
+        assert_eq!(
+          engine.deck(follower).playback_rate,
+          rate,
+          "handover at {bpm} BPM"
+        );
+        engine.toggle_loop(leader, 1000.0);
+        assert_eq!(
+          engine.deck(follower).playback_rate,
+          rate,
+          "loop at {bpm} BPM"
+        );
+        engine.clear_loop(leader);
+        engine.align_to_leader(follower, None, false);
+        assert_eq!(
+          engine.deck(follower).playback_rate,
+          rate,
+          "align at {bpm} BPM"
+        );
+      }
+    }
+  }
+}
+
+#[test]
+fn dynamic_grid_nudge_moves_only_the_held_deck_until_release() {
+  for deck in [DeckId::Top, DeckId::Bottom] {
+    let mut engine = setup_full_sync_grid_shift_engine();
+    engine.bottom.dynamic_beat_grid =
+      dynamic_grid(vec![(0.0, 0.045, 128.0), (60.0, 60.0, 132.0)], 120.0);
+    engine.top.master_tempo_enabled = false;
+    engine.bottom.master_tempo_enabled = false;
+    engine.set_tempo_nudge_playback_rate(deck, 1000.0, 1.04, true);
+    engine.refresh();
+    engine.render_output_buffer(&mut [0.0_f32; 2048], 2);
+    assert!((engine.deck(deck).playback_rate - 1.04).abs() < 1e-8);
+    assert!((engine.deck(deck.other()).playback_rate - 1.0).abs() < 1e-8);
+    engine.set_tempo_nudge_playback_rate(deck, 1024.0, 1.0, false);
+    engine.bottom.current_sec = 60.1;
+    engine.render_output_buffer(&mut [0.0_f32; 2048], 2);
+    assert!(engine.bottom.playback_rate < 1.0);
+  }
+}
+
+#[test]
+fn dynamic_grid_output_preserves_the_synced_multiplier_after_tempo_changes() {
+  let mut engine = setup_full_sync_grid_shift_engine();
+  engine.bottom.dynamic_beat_grid = dynamic_grid(
+    vec![
+      (0.0, 0.045, 128.0),
+      (60.0, 60.0, 132.0),
+      (90.0, 90.0, 264.0),
+    ],
+    120.0,
+  );
+  engine.bottom.master_tempo_enabled = false;
+  engine.top.master_tempo_enabled = false;
+  engine.beatsync(DeckId::Bottom);
+  engine.set_playback_rate(DeckId::Top, 1000.0, 0.65);
+  let index = HorizontalBrowseTransportEngine::deck_index(DeckId::Bottom);
+  assert_eq!(engine.bpm_multiplier[index], 1.0);
+  engine.render_output_buffer(&mut [0.0_f32; 512], 2);
+  assert_eq!(engine.bpm_multiplier[index], 1.0);
+  assert!((engine.bottom.playback_rate - 0.65).abs() < 1e-8);
+  engine.bottom.current_sec = 60.1;
+  engine.render_output_buffer(&mut [0.0_f32; 2], 2);
+  assert_eq!(engine.bpm_multiplier[index], 1.0);
+  assert!(engine.bottom.playback_rate < 0.65);
+  engine.bottom.current_sec = 90.1;
+  engine.render_output_buffer(&mut [0.0_f32; 2], 2);
+  assert_eq!(engine.bpm_multiplier[index], 0.5);
+}
+
+#[test]
+fn disabling_then_reenabling_sync_matches_the_new_master_tempo() {
+  let mut engine = setup_full_sync_grid_shift_engine();
+  engine.set_playback_rate(DeckId::Top, 1000.0, 0.65);
+  engine.set_sync_enabled(DeckId::Bottom, false);
+  engine.beatsync(DeckId::Bottom);
+  assert_eq!(engine.bottom.playback_rate, 1.3);
+  assert_eq!(engine.bpm_multiplier[1], 0.5);
+}
+
+#[test]
 fn dynamic_sync_beat_distance_interpolates_across_clip_boundary() {
   let mut engine = HorizontalBrowseTransportEngine::default();
   engine.last_now_ms = 1000.0;

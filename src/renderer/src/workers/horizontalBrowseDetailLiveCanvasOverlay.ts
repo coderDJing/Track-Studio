@@ -364,7 +364,7 @@ export const createHorizontalBrowseDetailLiveCanvasOverlayRenderer = () => {
     rangeStartSec,
     rangeDurationSec: Math.max(0.0001, Number(rangeDurationSec) || 0.0001),
     timeBasisOffsetMs: Math.max(0, Number(request.timeBasisOffsetMs) || 0),
-    cueSeconds: Number.isFinite(Number(request.cueSeconds)) ? Number(request.cueSeconds) : null,
+    cueSeconds: Number.isFinite(request.cueSeconds) ? request.cueSeconds : null,
     hotCueSignature: request.hotCues
       .map((item) =>
         [

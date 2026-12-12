@@ -46,6 +46,7 @@ export const createHorizontalBrowseWaveformDragStart = (
     Pick<
       UseHorizontalBrowseDeckPlaybackControllerParams,
       | 'touchDeckInteraction'
+      | 'replacePendingCueSeek'
       | 'resolveTransportDeckSnapshot'
       | 'nativeTransport'
       | 'syncDeckRenderState'
@@ -66,7 +67,7 @@ export const createHorizontalBrowseWaveformDragStart = (
       : Number(snapshot.currentSec) || 0
     state.active = true
     state.sourceDeck = sourceDeck
-    state.wasPlaying = snapshot.playing
+    state.wasPlaying = !params.replacePendingCueSeek?.(deck) && snapshot.playing
     state.startAnchorSec = params.clampTimelineSeconds(deck, anchorSec ?? rawAnchor)
     state.anchorSec = state.startAnchorSec
     state.visualPlaybackRate = normalizeLinkedDragVisualPlaybackRate(snapshot.playbackRate)

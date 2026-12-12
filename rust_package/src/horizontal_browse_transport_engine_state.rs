@@ -132,7 +132,7 @@ impl HorizontalBrowseTransportEngine {
     let Some(leader) = self.leader else {
       return;
     };
-    if deck == leader {
+    if deck == leader || self.top.tempo_nudge_active || self.bottom.tempo_nudge_active {
       return;
     }
     let deck_index = Self::deck_index(deck);
@@ -148,15 +148,27 @@ impl HorizontalBrowseTransportEngine {
     let now_ms = self.last_now_ms;
     let leader_sec = Self::estimate_current_sec(self.deck(leader), now_ms);
     let target_sec = Self::estimate_current_sec(self.deck(deck), now_ms);
-    let leader_effective_bpm = self.effective_bpm_for_deck_at_sec(leader, leader_sec);
+    let Some(leader_grid) = self.original_beat_grid_at_sec(leader, leader_sec) else {
+      return;
+    };
+    let leader_effective_bpm =
+      leader_grid.bpm * Self::normalize_playback_rate(self.deck(leader).playback_rate);
     if !leader_effective_bpm.is_finite() || leader_effective_bpm <= 0.0 {
       return;
     }
-    let multiplier = self.resolve_bpm_multiplier(deck, leader_effective_bpm);
-    self.bpm_multiplier[deck_index] = multiplier;
     let Some(target_grid) = self.original_beat_grid_at_sec(deck, target_sec) else {
       return;
     };
+    // Preserve the chosen half/double relationship during tempo control. Only
+    // a change of grid BPM during playback requires a new multiplier here.
+    let bpms = match leader {
+      DeckId::Top => (leader_grid.bpm, target_grid.bpm),
+      DeckId::Bottom => (target_grid.bpm, leader_grid.bpm),
+    };
+    if self.synced_grid_bpms != Some(bpms) {
+      self.update_multipliers();
+    }
+    let multiplier = self.bpm_multiplier[deck_index];
     let adjusted_target_bpm = target_grid.bpm
       * if multiplier.is_finite() && multiplier > 0.0 {
         multiplier
@@ -194,10 +206,10 @@ impl HorizontalBrowseTransportEngine {
     if !deck.playing {
       return base;
     }
-    if deck.last_observed_at_ms < 0.0 {
-      return base;
-    }
-    if !deck.last_observed_at_ms.is_finite() || deck.last_observed_at_ms <= 0.0 {
+    if deck.output_clock_active
+      || !deck.last_observed_at_ms.is_finite()
+      || deck.last_observed_at_ms <= 0.0
+    {
       return base;
     }
     let rate = if deck.playback_rate.is_finite() && deck.playback_rate > 0.0 {
@@ -234,16 +246,12 @@ impl HorizontalBrowseTransportEngine {
     None
   }
 
-  pub(super) fn resolve_bpm_multiplier(&self, deck: DeckId, master_effective_bpm: f64) -> f64 {
-    let current_sec = Self::estimate_current_sec(self.deck(deck), self.last_now_ms);
-    let Some(grid) = self.original_beat_grid_at_sec(deck, current_sec) else {
-      return 1.0;
-    };
+  fn resolve_bpm_multiplier(follower_bpm: f64, master_effective_bpm: f64) -> f64 {
     let candidates = [0.5_f64, 1.0, 2.0];
     let mut best = 1.0;
     let mut best_diff = f64::INFINITY;
     for candidate in candidates {
-      let adjusted = grid.bpm * candidate;
+      let adjusted = follower_bpm * candidate;
       if !adjusted.is_finite() || adjusted <= 0.0 {
         continue;
       }
@@ -256,34 +264,49 @@ impl HorizontalBrowseTransportEngine {
     best
   }
 
+  fn normalize_leader_multiplier(&mut self, leader: DeckId) {
+    // On handover a 2x follower becomes a 1x Master and its old Master a 0.5x follower.
+    let leader_index = Self::deck_index(leader);
+    self.bpm_multiplier[Self::deck_index(leader.other())] /= self.bpm_multiplier[leader_index];
+    self.bpm_multiplier[leader_index] = 1.0;
+  }
+
   pub(super) fn update_multipliers(&mut self) {
-    let Some(leader) = self.leader else {
+    let grids = self
+      .original_beat_grid(DeckId::Top)
+      .zip(self.original_beat_grid(DeckId::Bottom));
+    let (Some(leader), Some((top, bottom))) = (self.leader, grids) else {
       self.bpm_multiplier = [1.0, 1.0];
+      self.synced_grid_bpms = None;
       return;
     };
-    if self.original_beat_grid(leader).is_none() {
-      self.bpm_multiplier = [1.0, 1.0];
-      return;
-    }
-    let leader_effective_bpm = self.effective_bpm_for_deck(leader);
-    if !leader_effective_bpm.is_finite() || leader_effective_bpm <= 0.0 {
-      self.bpm_multiplier = [1.0, 1.0];
-      return;
-    }
-    for deck in [DeckId::Top, DeckId::Bottom] {
-      let index = Self::deck_index(deck);
-      self.bpm_multiplier[index] = if deck == leader {
-        1.0
-      } else {
-        self.resolve_bpm_multiplier(deck, leader_effective_bpm)
+    let follower = leader.other();
+    let index = Self::deck_index(follower);
+    let bpms = self.sync_enabled[index].then_some((top.bpm, bottom.bpm));
+    // A new match uses the closest audible tempo. Further transport commands
+    // keep that relationship as long as both source grids are unchanged.
+    self.normalize_leader_multiplier(leader);
+    if bpms.is_none() || self.synced_grid_bpms != bpms {
+      let mut follower_bpm = match follower {
+        DeckId::Top => top.bpm,
+        DeckId::Bottom => bottom.bpm,
       };
+      if bpms.is_some() && self.synced_grid_bpms.is_some() {
+        // Across dynamic grid changes, match the already playing tempo. A small
+        // BPM change at 0.65x must not double the follower's playback rate.
+        follower_bpm *= Self::normalize_playback_rate(self.deck(follower).playback_rate);
+      }
+      self.bpm_multiplier[index] =
+        Self::resolve_bpm_multiplier(follower_bpm, self.effective_bpm_for_deck(leader));
     }
+    self.synced_grid_bpms = bpms;
   }
 
   pub(super) fn derive_state(&self, deck: DeckId, now_ms: f64) -> DeckDerivedState {
     let deck_state = self.deck(deck);
     let current_sec = Self::estimate_current_sec(deck_state, now_ms);
     let playing_audible = !self.audition_suspended
+      && !self.output_interrupted
       && deck_state.playing
       && self.has_loaded_segment_covering(deck, current_sec);
     if self.beat_grid_at_sec(deck, current_sec).is_none() {
@@ -453,10 +476,13 @@ impl HorizontalBrowseTransportEngine {
     update_bpm_multipliers: bool,
   ) {
     self.auto_select_leader_from_playback();
-    if update_bpm_multipliers {
+    // A manual nudge is intentionally local. Other transport updates must not
+    // align either playhead or propagate the temporary rate to the opposite deck.
+    let nudging = self.top.tempo_nudge_active || self.bottom.tempo_nudge_active;
+    if update_bpm_multipliers && !nudging {
       self.update_multipliers();
     } else if let Some(leader) = self.leader {
-      self.bpm_multiplier[Self::deck_index(leader)] = 1.0;
+      self.normalize_leader_multiplier(leader);
     }
     self.recompute_distances();
     for deck in [DeckId::Top, DeckId::Bottom] {
@@ -504,42 +530,18 @@ impl HorizontalBrowseTransportEngine {
           self.set_sync_lock(deck, "off");
           continue;
         }
-        if self.beat_grid(deck).is_none() {
+        if nudging {
           continue;
         }
+        let Some(target_grid) = self.beat_grid(deck) else {
+          continue;
+        };
         let target_current_sec = Self::estimate_current_sec(self.deck(deck), now_ms);
         self.target_beat_distance[deck_index] = leader_target_beat_distance;
 
         let leader_effective_bpm = self.effective_bpm_for_deck(leader);
-        if let Some(tempo_rate) = {
-          let multiplier = if update_bpm_multipliers {
-            let resolved = self.resolve_bpm_multiplier(deck, leader_effective_bpm);
-            self.bpm_multiplier[deck_index] = resolved;
-            resolved
-          } else {
-            let current = self.bpm_multiplier[deck_index];
-            if current.is_finite() && current > 0.0 {
-              current
-            } else {
-              1.0
-            }
-          };
-          self
-            .original_beat_grid_at_sec(deck, target_current_sec)
-            .and_then(|grid| {
-              let adjusted_target_bpm = grid.bpm
-                * if multiplier.is_finite() && multiplier > 0.0 {
-                  multiplier
-                } else {
-                  1.0
-                };
-              if adjusted_target_bpm.is_finite() && adjusted_target_bpm > 0.0 {
-                Some((leader_effective_bpm / adjusted_target_bpm).clamp(0.25, 4.0))
-              } else {
-                None
-              }
-            })
-        } {
+        if leader_effective_bpm.is_finite() && leader_effective_bpm > 0.0 {
+          let tempo_rate = (leader_effective_bpm / target_grid.bpm).clamp(0.25, 4.0);
           let current_rate = Self::normalize_playback_rate(self.deck(deck).playback_rate);
           if (current_rate - tempo_rate).abs() > 0.000001 {
             // The follower was estimated with its previous rate above. Rebase it before changing
@@ -640,6 +642,7 @@ impl HorizontalBrowseTransportEngine {
         > HORIZONTAL_BROWSE_LOOP_POSITION_EPSILON_SEC;
     let file_changed = !same_file;
     if file_changed {
+      self.synced_grid_bpms = None;
       self.remember_played_deck(deck);
     }
     let was_master_tempo_active =
@@ -649,6 +652,8 @@ impl HorizontalBrowseTransportEngine {
       let target = self.deck_mut(deck);
       if file_changed {
         target.program_play_seconds = 0.0;
+        target.rendered_playback_sec = 0.0;
+        target.tempo_nudge_active = false;
         target.master_tempo_state = Default::default();
         target.pitch_semitones = 0;
         target.audition_original_key = false;
@@ -733,6 +738,7 @@ impl HorizontalBrowseTransportEngine {
     deck: DeckId,
     now_ms: f64,
     playback_rate: f64,
+    active: bool,
   ) {
     self.mark_state_changed();
     self.last_now_ms = now_ms;
@@ -741,6 +747,7 @@ impl HorizontalBrowseTransportEngine {
       horizontal_browse_transport_audio::should_use_master_tempo(self.deck(deck));
     {
       let target = self.deck_mut(deck);
+      target.tempo_nudge_active = active;
       target.playback_rate = Self::normalize_playback_rate(playback_rate);
     }
     let deck_index = Self::deck_index(deck);
@@ -783,6 +790,7 @@ impl HorizontalBrowseTransportEngine {
   }
 
   pub(super) fn sync_loop_before_play(&mut self, deck: DeckId) {
+    self.deck_mut(deck).loop_pending_entry = false;
     if !self.deck(deck).loop_active {
       return;
     }
@@ -856,6 +864,7 @@ impl HorizontalBrowseTransportEngine {
     self.last_now_ms = now_ms;
     {
       let target = self.deck_mut(deck);
+      target.loop_pending_entry = false;
       target.current_sec = if !current_sec.is_finite() {
         0.0
       } else if target.duration_sec.is_finite() && target.duration_sec > 0.0 {
@@ -996,11 +1005,8 @@ impl HorizontalBrowseTransportEngine {
     self.sync_enabled[Self::deck_index(deck)] = true;
     self.set_sync_lock(deck, "full");
     let now_ms = self.last_now_ms;
-    let leader_index = Self::deck_index(leader);
-    let deck_index = Self::deck_index(deck);
-    self.bpm_multiplier[leader_index] = 1.0;
+    self.update_multipliers();
     let leader_effective_bpm = self.effective_bpm_for_deck(leader);
-    self.bpm_multiplier[deck_index] = self.resolve_bpm_multiplier(deck, leader_effective_bpm);
     if let Some(target_grid) = self.beat_grid(deck) {
       let leader_current_sec = Self::estimate_current_sec(self.deck(leader), now_ms);
       let target_current_sec = Self::estimate_current_sec(self.deck(deck), now_ms);
@@ -1049,11 +1055,8 @@ impl HorizontalBrowseTransportEngine {
     self.set_sync_lock(deck, "full");
 
     let now_ms = self.last_now_ms;
-    let leader_index = Self::deck_index(leader);
-    let deck_index = Self::deck_index(deck);
-    self.bpm_multiplier[leader_index] = 1.0;
+    self.update_multipliers();
     let leader_effective_bpm = self.effective_bpm_for_deck(leader);
-    self.bpm_multiplier[deck_index] = self.resolve_bpm_multiplier(deck, leader_effective_bpm);
 
     if let Some(target_grid) = self.beat_grid(deck) {
       let target_playback_rate = (leader_effective_bpm / target_grid.bpm).clamp(0.25, 4.0);

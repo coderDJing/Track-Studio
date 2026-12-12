@@ -358,7 +358,7 @@ const {
   waveformRenderStyle: resolveWaveformRenderStyle,
   stableWaveformSource: resolveCanvasStableWaveformSource,
   stableRenderRevision: () => stableRenderRevision.value,
-  linkedGridActive: () => presentationLinkedGridActive.value,
+  linkedGridActive: () => presentationLinkedGridActive.value || props.sharedPlaybackClock === true,
   phaseAwareScrollReuse: () => Math.abs(localGridShiftPhaseOffsetSec.value) > 0.000001,
   onPreparingPreviewTimeScale: (timeScale, renderTargetIndex) => {
     liveTempoPreviewController.prepareBuffer(renderTargetIndex, timeScale)
@@ -393,6 +393,13 @@ watch(presentationLinkedGridActive, (active) => {
     localGridShiftPhaseOffsetSec.value = 0
   }
 })
+watch(
+  () => props.sharedPlaybackClock,
+  (active) => {
+    // 独立滚动的 Worker 需要收到一次带共用时间戳的新请求。
+    if (active && !resolveCanvasStableWaveformSource() && !dragging.value) scheduleDraw()
+  }
+)
 const scrubPreview = useHorizontalBrowseWaveformScrubPreview({
   dragging,
   immediate: () => presentationLinkedDragActive.value,
@@ -417,7 +424,8 @@ const normalizePreviewTimelineSeconds = (seconds: number) =>
   )
 
 const dragReleaseHandoff = createHorizontalBrowseDragReleaseHandoff({
-  normalizeSeconds: normalizePreviewTimelineSeconds
+  normalizeSeconds: normalizePreviewTimelineSeconds,
+  seekRevision: () => props.seekRevision
 })
 
 const {
@@ -1067,6 +1075,7 @@ defineExpose(
     cycleMetronomeState,
     prepareStableFrameForAnchor,
     reanchorActiveDrag,
+    resolveActiveDragAnchorSec: () => (dragging.value ? resolvePreviewAnchorSec() : null),
     commitLinkedGridVisualTransaction,
     resolveVisibleDurationSec,
     resolveWrapWidth: () => Number(wrapRef.value?.getBoundingClientRect().width || 0),

@@ -190,6 +190,8 @@ export interface HorizontalBrowseTransportDeckSnapshot {
   syncLock: string
   leader: boolean
   loopActive: boolean
+  loopPendingEntry: boolean
+  renderedPlaybackSec: number
   loopBeatValue: number
   loopStartBeatIndex?: number
   loopStartSec: number
@@ -212,6 +214,7 @@ export interface HorizontalBrowseTransportSnapshot {
   snapshotSequence: number
   stateRevision: number
   auditionSuspended: boolean
+  outputInterrupted: boolean
   playedFilePaths: string[]
   leaderDeck?: string
   top: HorizontalBrowseTransportDeckSnapshot
@@ -354,7 +357,8 @@ export declare function horizontalBrowseTransportSetPlaybackRate(
 export declare function horizontalBrowseTransportSetTempoNudgePlaybackRate(
   deck: string,
   nowMs: number,
-  playbackRate: number
+  playbackRate: number,
+  active: boolean
 ): HorizontalBrowseTransportSnapshot
 export declare function horizontalBrowseTransportSetMasterTempoEnabled(
   deck: string,

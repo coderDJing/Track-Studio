@@ -7,6 +7,13 @@ import {
 describe('horizontal browse loop clock', () => {
   const range = { startSec: 10.123, endSec: 10.248 }
 
+  it('已锁定的两轨在量化 Loop 起点前继续滚动，到达终点才回环', () => {
+    const armed = { ...range, pendingEntry: true }
+    expect(resolveHorizontalBrowseLoopPlaybackSeconds(10.122, armed)).toBe(10.122)
+    expect(resolveHorizontalBrowseLoopPlaybackSeconds(10.248, armed)).toBe(10.123)
+    expect(resolveHorizontalBrowseLoopPlaybackSeconds(10.251, armed)).toBeCloseTo(10.126, 9)
+  })
+
   it('wraps after several audio cycles between native snapshots', () => {
     expect(resolveHorizontalBrowseLoopPlaybackSeconds(10.823, range)).toBeCloseTo(10.198, 9)
   })

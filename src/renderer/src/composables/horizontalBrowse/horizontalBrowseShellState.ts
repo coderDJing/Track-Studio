@@ -37,10 +37,10 @@ export const resolveHorizontalBrowseDeckGridBpm = (
 export const resolveHorizontalBrowseDeckSyncUiEnabled = (
   hasSong: boolean,
   syncEnabled: boolean,
-  cuePreviewActive: boolean,
   cuePreviewSyncEnabledBefore: boolean
 ) => {
-  return syncEnabled || (hasSong && cuePreviewActive && cuePreviewSyncEnabledBefore)
+  // 试听松手后按键立即弹起，原同步开关要显示到恢复指令完成。
+  return syncEnabled || (hasSong && cuePreviewSyncEnabledBefore)
 }
 
 export const buildHorizontalBrowseDeckToolbarState = (

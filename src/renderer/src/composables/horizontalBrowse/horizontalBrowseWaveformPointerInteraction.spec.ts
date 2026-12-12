@@ -103,6 +103,29 @@ const createHarness = (linkedRelease = true) => {
 }
 
 describe('createHorizontalBrowseWaveformPointerInteraction', () => {
+  it('窗口失焦按取消拖动收尾，迟到的 pointerup 不会提交遗留位置', () => {
+    const h = createHarness()
+    h.api.handlePointerDown({
+      button: 0,
+      pointerId: 4,
+      clientX: 100,
+      pointerType: 'mouse',
+      preventDefault: vi.fn()
+    } as unknown as PointerEvent)
+    const lateUp = h.windowListeners.get('pointerup')
+    h.windowListeners.get('blur')?.(new Event('blur'))
+    expect(h.dragging.value).toBe(false)
+    expect(h.scrubStop).toHaveBeenCalledExactlyOnceWith({ flushPending: false })
+    expect(h.emitDragSessionEnd).toHaveBeenCalledExactlyOnceWith({
+      anchorSec: 10,
+      committed: false
+    })
+    expect(h.windowListeners.size).toBe(0)
+    lateUp?.({ pointerId: 4, clientX: 20 } as PointerEvent)
+    expect(h.emitDragSessionEnd).toHaveBeenCalledOnce()
+    h.scope.stop()
+  })
+
   it('联结被动轨正常松手时先建立交接再结束拖动呈现', async () => {
     const harness = createHarness()
     harness.linkedDragAnchorSec.value = 20

@@ -37,6 +37,7 @@ const BPM_EPSILON = 0.01
 const LIVE_AUDIO_INTERVAL_MS = 32
 
 type LiveTempoSession = {
+  revision: number
   pendingBpm: number | null
   pendingRate: number | null
   playbackDeck: HorizontalBrowseDeckKey | null
@@ -47,6 +48,7 @@ type LiveTempoSession = {
 }
 
 const createLiveTempoSession = (): LiveTempoSession => ({
+  revision: 0,
   pendingBpm: null,
   pendingRate: null,
   playbackDeck: null,
@@ -141,6 +143,7 @@ export const useHorizontalBrowseDeckTempoControls = (
 
   const cancelDeckLiveTargetBpm = (deck: HorizontalBrowseDeckKey) => {
     const session = liveTempoSessions[deck]
+    session.revision++
     session.pendingBpm = null
     session.pendingRate = null
     session.playbackDeck = null
@@ -150,7 +153,11 @@ export const useHorizontalBrowseDeckTempoControls = (
     clearSessionLivePreview(deck)
   }
 
-  const setDeckTargetBpm = async (deck: HorizontalBrowseDeckKey, targetBpm: number) => {
+  const setDeckTargetBpm = async (
+    deck: HorizontalBrowseDeckKey,
+    targetBpm: number,
+    finishPreview = false
+  ) => {
     if (!params.resolveDeckSong(deck)) return
 
     const normalizedTargetBpm = normalizePreviewBpm(targetBpm)
@@ -158,7 +165,8 @@ export const useHorizontalBrowseDeckTempoControls = (
     if (!plan) return
     const snapshot = params.resolveTransportDeckSnapshot(plan.playbackDeck)
     const currentEffectiveBpm = Number(snapshot.effectiveBpm) || 0
-    if (!shouldApplyDeckTargetBpm(currentEffectiveBpm, normalizedTargetBpm)) {
+    // 拖动中展示值停留在起始快照。即使拖回起始值，也要向音频端提交最终速度。
+    if (!finishPreview && !shouldApplyDeckTargetBpm(currentEffectiveBpm, normalizedTargetBpm)) {
       const currentPlaybackRate = Number(snapshot.playbackRate) || 1
       if (Math.abs(currentPlaybackRate - plan.playbackRate) <= RATE_EPSILON) return
     }
@@ -210,6 +218,15 @@ export const useHorizontalBrowseDeckTempoControls = (
     const plan = resolveTempoControlPlan(deck, normalizedTargetBpm)
     if (!plan) return
     const session = liveTempoSessions[deck]
+    const other = deck === 'top' ? 'bottom' : 'top'
+    if (
+      liveTempoSessions[other].previewDecks.some(
+        (target) => plan.previewPlaybackRates[target] != null
+      )
+    ) {
+      cancelDeckLiveTargetBpm(other)
+    }
+    session.revision++
     if (session.playbackDeck !== plan.playbackDeck) {
       clearLiveAudioTimer(deck)
       session.lastSentRate = null
@@ -228,6 +245,7 @@ export const useHorizontalBrowseDeckTempoControls = (
       return
     }
     const session = liveTempoSessions[deck]
+    const revision = ++session.revision
     session.pendingBpm = normalizePreviewBpm(targetBpm)
     session.pendingRate = null
     clearLiveAudioTimer(deck)
@@ -237,16 +255,18 @@ export const useHorizontalBrowseDeckTempoControls = (
       params.nativeTransport.setLiveClockPlaybackRate(targetDeck, null)
     })
     try {
-      await setDeckTargetBpm(deck, session.pendingBpm)
+      await setDeckTargetBpm(deck, session.pendingBpm, session.previewDecks.length > 0)
     } finally {
-      session.pendingBpm = null
-      session.playbackDeck = null
-      session.lastSentRate = null
-      session.lastSentAtMs = 0
-      session.previewDecks.forEach((targetDeck) => {
-        params.onLiveVisualPlaybackRate?.(targetDeck, null)
-      })
-      session.previewDecks = []
+      if (session.revision === revision) {
+        session.pendingBpm = null
+        session.playbackDeck = null
+        session.lastSentRate = null
+        session.lastSentAtMs = 0
+        session.previewDecks.forEach((targetDeck) => {
+          params.onLiveVisualPlaybackRate?.(targetDeck, null)
+        })
+        session.previewDecks = []
+      }
     }
   }
 
@@ -284,8 +304,16 @@ export const useHorizontalBrowseDeckTempoControls = (
       ] as const,
     (current, previous) => {
       if (!previous) return
-      if (current[0] !== previous[0]) cancelDeckLiveTargetBpm('top')
-      if (current[1] !== previous[1]) cancelDeckLiveTargetBpm('bottom')
+      for (const deck of ['top', 'bottom'] as const) {
+        const affected = [deck, ...liveTempoSessions[deck].previewDecks]
+        if (
+          affected.some((target) => {
+            const index = target === 'top' ? 0 : 1
+            return current[index] !== previous[index]
+          })
+        )
+          cancelDeckLiveTargetBpm(deck)
+      }
     }
   )
 

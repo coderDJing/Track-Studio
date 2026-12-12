@@ -327,6 +327,11 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     const pendingStableRender = pendingStableRevisionRender
     if (pendingStableRender?.token === payload.renderToken) {
       pendingStableRevisionRender = null
+      // 旧帧仍可能在下次 draw 派发前返回，不能激活已失效的缓冲或结束拖动交接。
+      if (pendingStableRender.revision !== resolveStableRenderRevision()) {
+        scheduleDraw()
+        return
+      }
     }
     let forceStableViewportStart = false
     if (dragReleaseState.pending && payload.ready) {
@@ -743,9 +748,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
       themeVariant: resolveHorizontalBrowseWaveformThemeVariant(),
       rawSlot,
       direction: options.direction(),
-      cueSeconds: Number.isFinite(Number(options.cueSeconds()))
-        ? Number(options.cueSeconds())
-        : null,
+      cueSeconds: Number.isFinite(options.cueSeconds()) ? Number(options.cueSeconds()) : null,
       hotCues: normalizeSongHotCues(options.hotCues()),
       memoryCues: normalizeSongMemoryCues(options.memoryCues()),
       loopRange: resolveHorizontalBrowseWorkerLoopRange(options.loopRange()),

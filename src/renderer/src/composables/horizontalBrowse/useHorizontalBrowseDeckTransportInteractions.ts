@@ -33,6 +33,7 @@ type UseHorizontalBrowseDeckTransportInteractionsParams =
     startDeckRenderPlaybackClock: (deck: DeckKey, seconds: number) => void
     prepareDeckStableFrameForAnchor?: (deck: DeckKey, seconds: number) => Promise<boolean>
     nativeTransport: {
+      state?: { auditionSuspended?: boolean; outputInterrupted?: boolean }
       setPlaying: (deck: DeckKey, playing: boolean) => Promise<unknown>
       setLeader: (deck?: DeckKey | null) => Promise<unknown>
       preparePlayhead: (deck: DeckKey) => Promise<unknown>
@@ -72,7 +73,7 @@ type UseHorizontalBrowseDeckTransportInteractionsParams =
     resolveDeckLoaded: (deck: DeckKey) => boolean
     resolveTransportDeckSnapshot: (deck: DeckKey) => HorizontalBrowseTransportDeckSnapshot
     resolveDeckCuePointRef: (deck: DeckKey) => Ref<number>
-    resolveDeckCuePlacementSec: (deck: DeckKey) => number
+    resolveDeckCuePlacementSec: (deck: DeckKey, anchorOverrideSec?: number | null) => number
     resolveDualTransportSyncEnabled?: () => boolean
     ensureDualTransportSync?: (sourceDeck?: DeckKey) => Promise<boolean>
     deactivateDualTransportSync?: () => void
@@ -89,8 +90,8 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     isDeckLoopActive,
     deactivateDeckLoop,
     toggleDeckLoopState,
-    handleDeckLoopStepDown,
-    handleDeckLoopStepUp,
+    handleDeckLoopStepDown: stepLoopDown,
+    handleDeckLoopStepUp: stepLoopUp,
     handleDeckLoopPlaybackTick,
     syncDeckIntoLoopRangeBeforePlay,
     buildDeckStoredCueDefinition,
@@ -109,6 +110,8 @@ export const useHorizontalBrowseDeckTransportInteractions = (
 
   const {
     deckPendingPlayOnLoad,
+    cancelDeckPlaybackWork,
+    resolveDeckActionToken,
     deckPendingPlayVisible,
     isDeckWaveformDragging,
     resolveDeckWaveformDragAnchorSec,
@@ -131,6 +134,8 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     pauseAllDeckPlayback,
     maybeResumePendingPlay
   } = useHorizontalBrowseDeckPlaybackController({
+    resolvePendingCueReturn: (deck): Promise<void> | null => resolvePendingCueReturn(deck),
+    replacePendingCueSeek: (deck): boolean => replacePendingCueSeek(deck),
     touchDeckInteraction: params.touchDeckInteraction,
     notifyDeckSeekIntent: params.notifyDeckSeekIntent,
     holdDeckRenderCurrentSeconds: params.holdDeckRenderCurrentSeconds,
@@ -161,6 +166,8 @@ export const useHorizontalBrowseDeckTransportInteractions = (
 
   const {
     deckPendingCuePreviewOnLoad,
+    resolvePendingCueReturn,
+    replacePendingCueSeek,
     suppressDeckCueClick,
     resolveDeckCuePreviewRuntimeState,
     handleDeckBackCue,
@@ -174,6 +181,7 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     maybeResumePendingCuePreview,
     resetDeckCueInteractionState
   } = useHorizontalBrowseDeckCueController({
+    onCueAction: cancelDeckPlaybackWork,
     touchDeckInteraction: params.touchDeckInteraction,
     notifyDeckSeekIntent: params.notifyDeckSeekIntent,
     nativeTransport: params.nativeTransport,
@@ -182,6 +190,7 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     resolveDeckLoaded: params.resolveDeckLoaded,
     resolveDeckPlaying: params.resolveDeckPlaying,
     resolveDeckCurrentSeconds: params.resolveDeckCurrentSeconds,
+    resolveDeckRenderCurrentSeconds: params.resolveDeckRenderCurrentSeconds,
     resolveTransportDeckSnapshot: params.resolveTransportDeckSnapshot,
     resolveDeckCuePointRef: params.resolveDeckCuePointRef,
     resolveDeckCuePlacementSec: params.resolveDeckCuePlacementSec,
@@ -192,6 +201,8 @@ export const useHorizontalBrowseDeckTransportInteractions = (
   const handleExclusivePlaybackPauseOthers = (payload: unknown) => {
     if (!isExclusivePlaybackPauseOthersPayload(payload)) return
     if (payload.owner === 'horizontal-browse') return
+    // 只有尚未完成的联结可能在暂停后再拉起从轨，已联结的两轨保持联结。
+    if (!params.resolveDualTransportSyncEnabled?.()) params.deactivateDualTransportSync?.()
     stopAllDeckCuePreview()
     pauseAllDeckPlayback()
   }
@@ -200,10 +211,28 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     emitter.off(EXCLUSIVE_PLAYBACK_PAUSE_OTHERS_EVENT, handleExclusivePlaybackPauseOthers)
   })
 
+  const loopToggleToken: Record<DeckKey, number> = { top: 0, bottom: 0 }
+  const loopStepToken: Record<DeckKey, number> = { top: 0, bottom: 0 }
+  const beginLoopStep = (deck: DeckKey) => {
+    const step = ++loopStepToken[deck]
+    const toggle = loopToggleToken[deck]
+    const action = resolveDeckActionToken(deck)
+    return () =>
+      step === loopStepToken[deck] &&
+      toggle === loopToggleToken[deck] &&
+      action === resolveDeckActionToken(deck)
+  }
+  const handleDeckLoopStepDown = (deck: DeckKey) => stepLoopDown(deck, beginLoopStep(deck))
+  const handleDeckLoopStepUp = (deck: DeckKey) => stepLoopUp(deck, beginLoopStep(deck))
+
   const handleDeckLoopToggle = (deck: DeckKey) => {
+    const token = ++loopToggleToken[deck]
+    const action = resolveDeckActionToken(deck)
+    const isCurrent = () =>
+      loopToggleToken[deck] === token && resolveDeckActionToken(deck) === action
     void (async () => {
-      const result = await toggleDeckLoopState(deck)
-      if (result.shouldStartPlayback) {
+      const result = await toggleDeckLoopState(deck, isCurrent)
+      if (isCurrent() && result.shouldStartPlayback && !params.resolveDeckPlaying(deck)) {
         handleDeckPlayPauseToggle(deck)
       }
     })()
@@ -247,12 +276,10 @@ export const useHorizontalBrowseDeckTransportInteractions = (
       if (!sameRendererFilePath(topFilePath, previousTopFilePath)) {
         void deactivateDeckLoop('top')
         resetDeckCueInteractionState('top')
-        deckPendingPlayOnLoad.top = false
       }
       if (!sameRendererFilePath(bottomFilePath, previousBottomFilePath)) {
         void deactivateDeckLoop('bottom')
         resetDeckCueInteractionState('bottom')
-        deckPendingPlayOnLoad.bottom = false
       }
     }
   )

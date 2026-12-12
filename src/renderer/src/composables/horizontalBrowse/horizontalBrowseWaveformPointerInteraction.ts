@@ -195,6 +195,7 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
     window.removeEventListener('pointermove', handleDragPointerMove)
     window.removeEventListener('pointerup', handleWindowPointerUp)
     window.removeEventListener('pointercancel', handleWindowPointerCancel)
+    window.removeEventListener('blur', handleWindowBlur)
     options.emitDragSessionEnd({
       anchorSec: finalAnchorSec,
       committed
@@ -229,7 +230,10 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
     window.addEventListener('pointermove', handleDragPointerMove, { passive: false })
     window.addEventListener('pointerup', handleWindowPointerUp, { passive: true })
     window.addEventListener('pointercancel', handleWindowPointerCancel, { passive: true })
+    window.addEventListener('blur', handleWindowBlur)
   }
+
+  const handleWindowBlur = () => stopDragging(false)
 
   const handleWindowPointerUp = (event: PointerEvent) => {
     if (activeDragPointerId !== null && event.pointerId !== activeDragPointerId) return

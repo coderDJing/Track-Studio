@@ -28,6 +28,7 @@ type CreateHorizontalBrowseRawWaveformDetailExposeParams = {
     options?: { timeoutMs?: number }
   ) => Promise<boolean>
   reanchorActiveDrag?: (seconds: number) => boolean
+  resolveActiveDragAnchorSec?: () => number | null
   commitLinkedGridVisualTransaction: (
     deckState?: HorizontalBrowseLinkedGridVisualTransactionDeckState,
     options?: HorizontalBrowseLinkedGridVisualTransactionCommitOptions
@@ -83,6 +84,7 @@ export const createHorizontalBrowseRawWaveformDetailExpose = (
     setLiveTempoPreviewRate: params.setLiveTempoPreviewRate,
     prepareStableFrameForAnchor: params.prepareStableFrameForAnchor,
     reanchorActiveDrag: params.reanchorActiveDrag,
+    resolveActiveDragAnchorSec: params.resolveActiveDragAnchorSec,
     commitLinkedGridVisualTransaction: params.commitLinkedGridVisualTransaction,
     flushGridPersist: (filePath?: string) => params.persistGridDefinition(filePath),
     restoreGridFromSong: params.syncGridStateFromSongForDisplay,

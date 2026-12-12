@@ -25,6 +25,7 @@ export type UseHorizontalBrowseDeckPlaybackControllerParams =
       options?: { timeoutMs?: number }
     ) => Promise<boolean>
     nativeTransport: {
+      state?: { auditionSuspended?: boolean; outputInterrupted?: boolean }
       setPlaying: (deck: DeckKey, playing: boolean) => Promise<unknown>
       setLeader: (
         deck?: DeckKey | null,
@@ -62,10 +63,13 @@ export type UseHorizontalBrowseDeckPlaybackControllerParams =
     syncDeckIntoLoopRangeBeforePlay: (deck: DeckKey) => Promise<void>
     applyDeckStoredCueDefinition: (
       deck: DeckKey,
-      cue: Pick<ISongMemoryCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>
+      cue: Pick<ISongMemoryCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>,
+      isCurrent?: () => boolean
     ) => Promise<HorizontalBrowseLoopRange | null>
     resolveDualTransportSyncEnabled?: () => boolean
     ensureDualTransportSync?: (sourceDeck?: DeckKey) => Promise<boolean>
     deactivateDualTransportSync?: () => void
     resolveBrowseViewMode?: () => HorizontalBrowsePendingPlayViewMode
+    resolvePendingCueReturn?: (deck: DeckKey) => Promise<void> | null
+    replacePendingCueSeek?: (deck: DeckKey) => boolean
   }

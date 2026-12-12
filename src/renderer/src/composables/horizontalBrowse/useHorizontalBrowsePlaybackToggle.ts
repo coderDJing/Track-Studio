@@ -1,0 +1,315 @@
+import { onScopeDispose, reactive, watch } from 'vue'
+import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
+import type { HorizontalBrowseDeckKey as DeckKey } from '@shared/horizontalBrowseTransport'
+import {
+  beginHorizontalBrowseDeckAction,
+  resolveHorizontalBrowseDeckActionElapsedMs
+} from '@renderer/composables/horizontalBrowse/horizontalBrowseInteractionTimeline'
+import { startHorizontalBrowseUserTiming } from '@renderer/composables/horizontalBrowse/horizontalBrowseUserTiming'
+import { queueHorizontalBrowseDeckAnalysis } from '@renderer/composables/horizontalBrowse/horizontalBrowseExternalDjAnalysis'
+import {
+  resolveHorizontalBrowseLinkedDeckPlaybackOrder,
+  resolveOtherHorizontalBrowseLinkedDeck
+} from './horizontalBrowseLinkedDeckOrder'
+import { pauseHorizontalBrowseLinkedPlayback } from './horizontalBrowseWaveformDragStart'
+import type { UseHorizontalBrowseDeckPlaybackControllerParams } from './useHorizontalBrowseDeckPlaybackControllerTypes'
+
+const PENDING_PLAY_VISIBLE_DELAY_MS = 250
+
+type ToggleOptions = {
+  params: UseHorizontalBrowseDeckPlaybackControllerParams
+  isLinked: () => boolean
+  isDeckPlayheadReady: (deck: DeckKey) => boolean
+  prepareDeckPlayheadIfNeeded: (deck: DeckKey) => Promise<void>
+  cancelDeckSeek: (deck: DeckKey, stopDragResume?: boolean) => void
+  traceDeckAction: (deck: DeckKey, stage: string, payload?: Record<string, unknown>) => void
+}
+
+type PlayRequest = {
+  source: DeckKey
+  decks: DeckKey[]
+  waiting: boolean
+  isCurrent: () => boolean
+}
+
+export const useHorizontalBrowsePlaybackToggle = ({
+  params,
+  isLinked,
+  isDeckPlayheadReady,
+  prepareDeckPlayheadIfNeeded,
+  cancelDeckSeek,
+  traceDeckAction
+}: ToggleOptions) => {
+  const deckPendingPlayOnLoad = reactive<Record<DeckKey, boolean>>({
+    top: false,
+    bottom: false
+  })
+  const deckPendingPlayVisible = reactive<Record<DeckKey, boolean>>({
+    top: false,
+    bottom: false
+  })
+  const deckPendingPlayVisibleTimers: Record<DeckKey, number | null> = {
+    top: null,
+    bottom: null
+  }
+  const clearPendingPlayVisibleTimer = (deck: DeckKey) => {
+    const timer = deckPendingPlayVisibleTimers[deck]
+    if (timer !== null) {
+      window.clearTimeout(timer)
+      deckPendingPlayVisibleTimers[deck] = null
+    }
+  }
+
+  const syncPendingPlayVisible = (deck: DeckKey, pending: boolean) => {
+    clearPendingPlayVisibleTimer(deck)
+    if (!pending) {
+      deckPendingPlayVisible[deck] = false
+      return
+    }
+    deckPendingPlayVisibleTimers[deck] = window.setTimeout(() => {
+      deckPendingPlayVisibleTimers[deck] = null
+      deckPendingPlayVisible[deck] = deckPendingPlayOnLoad[deck]
+    }, PENDING_PLAY_VISIBLE_DELAY_MS)
+  }
+
+  const requests: Record<DeckKey, PlayRequest | null> = { top: null, bottom: null }
+  const pausing: Record<DeckKey, Promise<void> | null> = { top: null, bottom: null }
+  const fileKey = (deck: DeckKey) => rendererFilePathKey(params.resolveDeckSong(deck)?.filePath)
+  const clearRequest = (request: PlayRequest) => {
+    for (const deck of request.decks) {
+      if (requests[deck] !== request) continue
+      requests[deck] = null
+      deckPendingPlayOnLoad[deck] = false
+    }
+  }
+
+  const cancelPendingPlay = (deck: DeckKey) => {
+    const request = requests[deck]
+    if (request) clearRequest(request)
+  }
+
+  const cancelDeckPlaybackWork = (deck: DeckKey, stopDragResume = false) => {
+    cancelPendingPlay(deck)
+    cancelDeckSeek(deck, stopDragResume)
+  }
+
+  for (const deck of ['top', 'bottom'] as const) {
+    watch(
+      () => deckPendingPlayOnLoad[deck],
+      (pending) => syncPendingPlayVisible(deck, pending)
+    )
+    watch(
+      () => fileKey(deck),
+      () => {
+        pausing[deck] = null
+        cancelDeckPlaybackWork(deck, true)
+      },
+      { flush: 'sync' }
+    )
+    onScopeDispose(() => {
+      cancelDeckPlaybackWork(deck, true)
+      clearPendingPlayVisibleTimer(deck)
+    })
+  }
+  watch(
+    isLinked,
+    () => {
+      cancelPendingPlay('top')
+      cancelPendingPlay('bottom')
+    },
+    { flush: 'sync' }
+  )
+  watch(
+    () => params.resolveBrowseViewMode?.(),
+    () => {
+      cancelDeckPlaybackWork('top', true)
+      cancelDeckPlaybackWork('bottom', true)
+    },
+    { flush: 'sync' }
+  )
+
+  const pauseDeck = async (deck: DeckKey) => {
+    params.holdDeckRenderCurrentSeconds(deck, params.resolveDeckRenderCurrentSeconds(deck))
+    const finishTiming = startHorizontalBrowseUserTiming(`frkb:hb:play-toggle:${deck}`)
+    try {
+      await params.nativeTransport.setPlaying(deck, false)
+      params.syncDeckRenderState()
+    } finally {
+      finishTiming()
+    }
+  }
+
+  const trackPause = (decks: DeckKey[], task: Promise<void>) => {
+    for (const deck of decks) pausing[deck] = task
+    void task
+      .catch((error) => console.error('[horizontal-browse] pause failed', error))
+      .finally(() => {
+        for (const deck of decks) {
+          if (pausing[deck] === task) pausing[deck] = null
+        }
+      })
+  }
+
+  const pauseAllDeckPlayback = () => {
+    cancelDeckPlaybackWork('top', true)
+    cancelDeckPlaybackWork('bottom', true)
+    if (isLinked()) {
+      trackPause(['top', 'bottom'], pauseHorizontalBrowseLinkedPlayback(params))
+      return
+    }
+    trackPause(['top'], pauseDeck('top'))
+    trackPause(['bottom'], pauseDeck('bottom'))
+  }
+
+  const startLinked = async ({ source, isCurrent }: PlayRequest) => {
+    await params.commitDeckStatesToNative()
+    if (!isCurrent()) return
+    if ((await params.ensureDualTransportSync?.(source)) === false || !isCurrent()) return
+    const { leader, follower } = resolveHorizontalBrowseLinkedDeckPlaybackOrder(source, params)
+    for (const deck of [leader, follower]) {
+      params.startDeckRenderPlaybackClock(deck, params.resolveDeckRenderCurrentSeconds(deck))
+    }
+    await params.nativeTransport.setPlaying(leader, true)
+    if (!isCurrent()) return
+    await params.nativeTransport.setPlaying(follower, true)
+    if (isCurrent()) params.syncDeckRenderState({ force: 'all' })
+  }
+
+  const startSingle = async ({ source: deck, isCurrent }: PlayRequest) => {
+    await params.syncDeckIntoLoopRangeBeforePlay(deck)
+    if (!isCurrent()) return
+    let alignedStartSec: number | undefined
+    if (params.resolveTransportDeckSnapshot(deck).syncEnabled && !params.isDeckLoopActive(deck)) {
+      await params.commitDeckStatesToNative()
+      if (!isCurrent()) return
+      await params.nativeTransport.beatsync(deck)
+      if (!isCurrent()) return
+      const snapshot = params.resolveTransportDeckSnapshot(deck)
+      const seconds = Number(snapshot.renderCurrentSec ?? snapshot.currentSec)
+      if (Number.isFinite(seconds)) alignedStartSec = seconds
+    }
+    params.startDeckRenderPlaybackClock(
+      deck,
+      alignedStartSec ?? params.resolveDeckRenderCurrentSeconds(deck)
+    )
+    await params.nativeTransport.setPlaying(deck, true)
+    if (!isCurrent()) return
+    traceDeckAction(deck, 'play-toggle:done', {
+      sincePlayToggleMs: resolveHorizontalBrowseDeckActionElapsedMs(
+        deck,
+        'play-toggle',
+        String(params.resolveDeckSong(deck)?.filePath || '').trim()
+      )
+    })
+    params.syncDeckRenderState({ force: deck })
+  }
+
+  const runPlay = async (request: PlayRequest) => {
+    const { source, decks, isCurrent } = request
+    const linked = decks.length === 2
+    const finishTiming = startHorizontalBrowseUserTiming(
+      linked ? `frkb:hb:linked-play-toggle:${source}` : `frkb:hb:play-toggle:${source}`
+    )
+    try {
+      const pendingStops = decks
+        .flatMap((deck) => [pausing[deck], params.resolvePendingCueReturn?.(deck)])
+        .filter(Boolean)
+      if (pendingStops.length) {
+        await Promise.all(pendingStops)
+        if (!isCurrent()) return
+      }
+      for (const deck of decks) {
+        const song = params.resolveDeckSong(deck)
+        const filePath = String(song?.filePath || '').trim()
+        if (!filePath) return
+        beginHorizontalBrowseDeckAction(deck, 'play-toggle', filePath)
+        queueHorizontalBrowseDeckAnalysis(deck, song)
+        if (linked) {
+          await params.syncDeckIntoLoopRangeBeforePlay(deck)
+          if (!isCurrent()) return
+        } else {
+          traceDeckAction(deck, 'play-toggle:start')
+        }
+      }
+      if (!decks.every(isDeckPlayheadReady)) {
+        for (const deck of decks) deckPendingPlayOnLoad[deck] = true
+        await params.commitDeckStatesToNative()
+        if (!isCurrent()) return
+        for (const deck of decks) {
+          await prepareDeckPlayheadIfNeeded(deck)
+          if (!isCurrent()) return
+        }
+        await params.nativeTransport.snapshot(performance.now()).catch(() => undefined)
+        if (!isCurrent()) return
+        params.syncDeckRenderState({ force: linked ? 'all' : source })
+        if (!decks.every(isDeckPlayheadReady)) {
+          // 只有准备流程确实结束、音频仍未就绪时，才把起播交给后续快照。
+          request.waiting = true
+          return
+        }
+      }
+      for (const deck of decks) deckPendingPlayOnLoad[deck] = false
+      if (linked) await startLinked(request)
+      else await startSingle(request)
+    } catch (error) {
+      if (isCurrent()) console.error('[horizontal-browse] play failed', error)
+    } finally {
+      if (!request.waiting || !isCurrent()) clearRequest(request)
+      finishTiming()
+    }
+  }
+
+  const handleDeckPlayPauseToggle = (source: DeckKey) => {
+    const linked = isLinked()
+    const decks = linked ? [source, resolveOtherHorizontalBrowseLinkedDeck(source)] : [source]
+    for (const deck of decks) params.touchDeckInteraction(deck)
+    if (
+      params.resolveDeckPlaying(source) &&
+      !pausing[source] &&
+      !params.resolvePendingCueReturn?.(source)
+    ) {
+      if (linked) pauseAllDeckPlayback()
+      else {
+        cancelDeckPlaybackWork(source, true)
+        trackPause([source], pauseDeck(source))
+      }
+      return
+    }
+    if (requests[source]?.isCurrent()) return
+    const mode = params.resolveBrowseViewMode?.()
+    const paths = decks.map(fileKey)
+    const request: PlayRequest = {
+      source,
+      decks,
+      waiting: false,
+      isCurrent: () =>
+        linked === isLinked() &&
+        mode === params.resolveBrowseViewMode?.() &&
+        decks.every((deck, index) => requests[deck] === request && paths[index] === fileKey(deck))
+    }
+    for (const deck of decks) {
+      cancelDeckPlaybackWork(deck)
+      requests[deck] = request
+    }
+    void runPlay(request)
+  }
+
+  const maybeResumePendingPlay = (deck: DeckKey, playheadReady: boolean) => {
+    const request = requests[deck]
+    if (!request?.waiting || !playheadReady) return
+    if (!request.isCurrent()) return clearRequest(request)
+    if (!request.decks.every(isDeckPlayheadReady)) return
+    request.waiting = false
+    void runPlay(request)
+  }
+
+  return {
+    deckPendingPlayOnLoad,
+    deckPendingPlayVisible,
+    pauseAllDeckPlayback,
+    handleDeckPlayPauseToggle,
+    maybeResumePendingPlay,
+    cancelDeckPlaybackWork,
+    cancelPendingPlay
+  }
+}

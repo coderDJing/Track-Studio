@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, provide, reactive, ref } from 'vue'
 import { cueShiftKey, useCueShift } from '@renderer/composables/horizontalBrowse/useCueShift'
+import { resolveHorizontalBrowseSyncedPlaybackLeader } from '@renderer/composables/horizontalBrowse/horizontalBrowseBeatSyncDecks'
 import CueShiftToolbar from './CueShiftToolbar.vue'
 import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import HorizontalBrowseAudioEditToolbar from '@renderer/components/HorizontalBrowseAudioEditToolbar.vue'
@@ -37,6 +38,14 @@ const props = defineProps<{
   model: HorizontalBrowseModeShellWaveformStackModel
 }>()
 const model = props.model
+const sharedPlaybackClock = computed(
+  () =>
+    !model.isEditMode.value &&
+    resolveHorizontalBrowseSyncedPlaybackLeader(
+      model.deckSyncState.top,
+      model.deckSyncState.bottom
+    ) !== null
+)
 const shift = useCueShift(model)
 provide(cueShiftKey, shift)
 const pitchControls = inject(horizontalBrowsePitchKey, null)
@@ -398,6 +407,7 @@ onUnmounted(() => {
           !model.isEditMode.value ? model.resolveDeckWaveformDragAnchorSec('top') : null
         "
         :linked-grid-active="!model.isEditMode.value && model.shouldPreserveGridShiftPhase('top')"
+        :shared-playback-clock="sharedPlaybackClock"
         :presentation-state="model.waveformPresentation.state.top"
         :max-zoom="
           model.isEditMode.value
@@ -448,6 +458,7 @@ onUnmounted(() => {
         :linked-drag-active="model.isDeckWaveformDragging('bottom')"
         :linked-drag-anchor-sec="model.resolveDeckWaveformDragAnchorSec('bottom')"
         :linked-grid-active="model.shouldPreserveGridShiftPhase('bottom')"
+        :shared-playback-clock="sharedPlaybackClock"
         :presentation-state="model.waveformPresentation.state.bottom"
         :max-zoom="HORIZONTAL_BROWSE_DETAIL_MAX_ZOOM"
         waveform-layout="auto"

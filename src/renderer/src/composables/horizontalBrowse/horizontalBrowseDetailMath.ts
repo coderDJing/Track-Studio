@@ -20,8 +20,9 @@ const resolveNearestRekordboxGridEntrySec = (
   for (const entry of entries) {
     const timeMs = Number(entry?.timeMs)
     if (!Number.isFinite(timeMs) || timeMs < 0) continue
-    const rawSec = timeMs / 1000
-    const sec = durationSec > 0 ? clampNumber(rawSec, 0, durationSec) : Math.max(0, rawSec)
+    const sec = timeMs / 1000
+    // 超出音频的拍线不会被画出，不能把它们压到曲尾当成新的拍线。
+    if (durationSec > 0 && sec > durationSec) continue
     const distance = Math.abs(sec - candidateSec)
     if (distance >= nearestDistance) continue
     nearestSec = sec
@@ -75,8 +76,7 @@ export const resolveHorizontalBrowseCuePointSec = (
   candidateSec: number,
   durationSec: number
 ) => {
-  const duration =
-    Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Math.max(0, candidateSec)
+  const duration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0
   const safeCandidate =
     duration > 0 ? clampNumber(candidateSec, 0, duration) : Math.max(0, candidateSec)
   if (safeCandidate <= 0.000001) return 0
@@ -94,7 +94,7 @@ export const resolveHorizontalBrowseCuePointSec = (
   }
   const nearestDynamicLine = resolveNearestUnifiedSongBeatGridLine(
     song?.beatGridMap,
-    duration,
+    duration || safeCandidate,
     safeCandidate
   )
   if (nearestDynamicLine) {

@@ -38,6 +38,9 @@ struct RecordingWriterResult {
 struct RecordingSession {
   file_path: String,
   sample_rate: u32,
+  device_rate: u32,
+  rate_remainder: u64,
+  previous_device_frame: (f32, f32),
   channels: u16,
   sender: Option<Sender<RecordingWriterMessage>>,
   join_handle: Option<thread::JoinHandle<RecordingWriterResult>>,
@@ -85,6 +88,9 @@ impl RecordingSession {
     Self {
       file_path,
       sample_rate,
+      device_rate: sample_rate,
+      rate_remainder: 0,
+      previous_device_frame: (0.0, 0.0),
       channels: RECORDING_CHANNELS,
       sender: Some(sender),
       join_handle: Some(join_handle),
@@ -92,6 +98,28 @@ impl RecordingSession {
       recorded_frames: 0,
       error: None,
     }
+  }
+
+  fn capture_device_frame(&mut self, device_rate: u32, left: f32, right: f32) {
+    if self.device_rate != device_rate {
+      self.device_rate = device_rate;
+      self.rate_remainder = 0;
+      self.previous_device_frame = (left, right);
+    }
+    if self.sample_rate == device_rate {
+      self.push_frame(left, right);
+      return;
+    }
+    // The WAV header is fixed once recording starts. Only a reconnect at a different
+    // output rate needs conversion. Carry fractional frames across callback boundaries.
+    let (prev_l, prev_r) = self.previous_device_frame;
+    self.rate_remainder += self.sample_rate as u64;
+    while self.rate_remainder >= device_rate as u64 {
+      self.rate_remainder -= device_rate as u64;
+      let t = 1.0 - self.rate_remainder as f32 / self.sample_rate as f32;
+      self.push_frame(prev_l + (left - prev_l) * t, prev_r + (right - prev_r) * t);
+    }
+    self.previous_device_frame = (left, right);
   }
 
   fn push_frame(&mut self, left: f32, right: f32) {
@@ -239,7 +267,7 @@ impl RecordingController {
         self.state = RecordingState::Recording(session);
       }
       RecordingState::Recording(session) => {
-        session.push_frame(left, right);
+        session.capture_device_frame(sample_rate.max(1), left, right);
       }
     }
   }

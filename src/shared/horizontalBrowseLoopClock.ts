@@ -1,6 +1,7 @@
 export type HorizontalBrowseLoopClockRange = {
   startSec: number
   endSec: number
+  pendingEntry?: boolean
 }
 
 const resolveLoopDurationSec = (range: HorizontalBrowseLoopClockRange | null | undefined) => {
@@ -15,17 +16,17 @@ export const resolveHorizontalBrowseLoopPlaybackSeconds = (
 ) => {
   const durationSec = resolveLoopDurationSec(range)
   if (!range || !durationSec || !Number.isFinite(seconds)) return seconds
-  if (seconds < range.startSec) return range.startSec
+  if (seconds < range.startSec) return range.pendingEntry ? seconds : range.startSec
   if (seconds < range.endSec) return seconds
   return range.startSec + ((seconds - range.startSec) % durationSec)
 }
 
-export const resolveHorizontalBrowseLoopClockDriftSec = (
+export const resolveHorizontalBrowseLoopClockDeltaSec = (
   leftSec: number,
   rightSec: number,
   range: HorizontalBrowseLoopClockRange | null | undefined
 ) => {
-  const driftSec = Math.abs(leftSec - rightSec)
+  const deltaSec = leftSec - rightSec
   const durationSec = resolveLoopDurationSec(range)
   if (
     !range ||
@@ -35,7 +36,28 @@ export const resolveHorizontalBrowseLoopClockDriftSec = (
     rightSec < range.startSec ||
     rightSec >= range.endSec
   ) {
-    return driftSec
+    return deltaSec
   }
-  return Math.min(driftSec, durationSec - driftSec)
+  if (deltaSec > durationSec / 2) return deltaSec - durationSec
+  if (deltaSec < -durationSec / 2) return deltaSec + durationSec
+  return deltaSec
+}
+
+export const resolveHorizontalBrowseLoopClockDriftSec = (
+  leftSec: number,
+  rightSec: number,
+  range: HorizontalBrowseLoopClockRange | null | undefined
+) => Math.abs(resolveHorizontalBrowseLoopClockDeltaSec(leftSec, rightSec, range))
+
+export const shiftHorizontalBrowseLoopClock = (
+  seconds: number,
+  deltaSec: number,
+  range: HorizontalBrowseLoopClockRange | null | undefined
+) => {
+  const durationSec = resolveLoopDurationSec(range)
+  if (!range || !durationSec || seconds < range.startSec || seconds >= range.endSec) {
+    return seconds + deltaSec
+  }
+  const offset = (seconds - range.startSec + deltaSec) % durationSec
+  return range.startSec + (offset < 0 ? offset + durationSec : offset)
 }

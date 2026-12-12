@@ -82,6 +82,8 @@ export type HorizontalBrowseTransportDeckSnapshot = {
   syncLock: string
   leader: boolean
   loopActive: boolean
+  loopPendingEntry: boolean
+  renderedPlaybackSec: number
   loopBeatValue: number
   loopStartBeatIndex?: number
   loopStartSec: number
@@ -109,6 +111,7 @@ export type HorizontalBrowseTransportSnapshot = {
   snapshotSequence?: number
   stateRevision?: number
   auditionSuspended: boolean
+  outputInterrupted: boolean
   playedFilePaths?: string[]
   leaderDeck?: string
   top: HorizontalBrowseTransportDeckSnapshot
@@ -164,6 +167,8 @@ const createEmptyHorizontalBrowseTransportDeckSnapshot = (
   syncLock: 'off',
   leader: false,
   loopActive: false,
+  loopPendingEntry: false,
+  renderedPlaybackSec: 0,
   loopBeatValue: 8,
   loopStartBeatIndex: undefined,
   loopStartSec: 0,
@@ -185,6 +190,7 @@ export const createEmptyHorizontalBrowseTransportSnapshot =
     snapshotSequence: 0,
     stateRevision: 0,
     auditionSuspended: false,
+    outputInterrupted: false,
     playedFilePaths: [],
     leaderDeck: undefined,
     top: createEmptyHorizontalBrowseTransportDeckSnapshot('top'),

@@ -283,11 +283,18 @@ export function registerHorizontalBrowseTransportHandlers() {
 
   ipcMain.handle(
     'horizontal-browse-transport:set-tempo-nudge-playback-rate',
-    async (_event, deck: HorizontalBrowseDeckKey, nowMs: number, playbackRate: number) => {
+    async (
+      _event,
+      deck: HorizontalBrowseDeckKey,
+      nowMs: number,
+      playbackRate: number,
+      active: boolean
+    ) => {
       const snapshot = horizontalBrowseTransportBridge.setTempoNudgePlaybackRate(
         deck,
         nowMs,
-        playbackRate
+        playbackRate,
+        active === true
       )
       broadcastHorizontalBrowseTransportSnapshot(snapshot)
       return snapshot

@@ -36,7 +36,8 @@ export const createHorizontalBrowseDeckEjectHandler = (
   return async (deck: HorizontalBrowseDeckKey, reason: 'user' | 'removed' = 'user') => {
     if (reason === 'user') beginPlaybackSelection(deck)
     const cuePreviewState = params.resolveDeckCuePreviewRuntimeState(deck)
-    const restoreSyncEnabled = cuePreviewState.active && cuePreviewState.syncEnabledBefore
+    // 松开到回跳完成之间 active 已清除，原来的 Sync 状态仍待恢复。
+    const restoreSyncEnabled = cuePreviewState.syncEnabledBefore
     cuePreviewState.active = false
     cuePreviewState.pointerId = null
     cuePreviewState.cueSeconds = 0

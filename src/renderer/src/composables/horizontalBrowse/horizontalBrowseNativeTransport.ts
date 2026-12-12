@@ -116,6 +116,7 @@ export const createHorizontalBrowseNativeTransport = () => {
     state.snapshotSequence = snapshot.snapshotSequence
     state.stateRevision = snapshot.stateRevision
     state.auditionSuspended = snapshot.auditionSuspended === true
+    state.outputInterrupted = snapshot.outputInterrupted === true
     const playedFilePaths = snapshot.playedFilePaths ?? []
     if (
       playedFilePaths.length !== state.playedFilePaths?.length ||
@@ -229,13 +230,14 @@ export const createHorizontalBrowseNativeTransport = () => {
   }
 
   const setPlaybackRate = async (deck: HorizontalBrowseDeckKey, playbackRate: number) => {
+    // 只结束本次提交前的预览，不能清掉等待回包期间新建的实时倍率。
+    liveClockPlaybackRate[deck] = null
     const snapshot = await invoke(
       'horizontal-browse-transport:set-playback-rate',
       deck,
       performance.now(),
       Number(playbackRate) || 1
     )
-    liveClockPlaybackRate[deck] = null
     applySnapshot(snapshot)
     return snapshot
   }
@@ -251,12 +253,17 @@ export const createHorizontalBrowseNativeTransport = () => {
     )
   }
 
-  const setTempoNudgePlaybackRate = async (deck: HorizontalBrowseDeckKey, playbackRate: number) => {
+  const setTempoNudgePlaybackRate = async (
+    deck: HorizontalBrowseDeckKey,
+    playbackRate: number,
+    active: boolean
+  ) => {
     const snapshot = await invoke(
       'horizontal-browse-transport:set-tempo-nudge-playback-rate',
       deck,
       performance.now(),
-      Number(playbackRate) || 1
+      Number(playbackRate) || 1,
+      active
     )
     applySnapshot(snapshot)
     return snapshot

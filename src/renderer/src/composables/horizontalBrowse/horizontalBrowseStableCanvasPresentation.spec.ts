@@ -49,6 +49,38 @@ const createStaleDensityFrame = (
 }
 
 describe('horizontalBrowseStableCanvasPresentation tempo 过渡对齐', () => {
+  it('暂停后在旧帧上精确定位 Cue，晚到的全量重画仍保持最新落点', () => {
+    let seconds = 10
+    const style = {
+      transform: '',
+      removeProperty: () => {
+        style.transform = ''
+      }
+    }
+    const controller = createHorizontalBrowseStableCanvasPresentationController({
+      isActive: () => true,
+      isPlaying: () => false,
+      isDragging: () => false,
+      currentSeconds: () => seconds,
+      playbackRate: () => 1,
+      renderRevision: () => 0,
+      resolveViewportRangeStartSec: (sec, duration) => alignedStart(sec, duration ?? 2),
+      waveformCanvas: () => ({ style }) as unknown as HTMLElement,
+      overlayCanvas: () => null,
+      scheduleDraw: vi.fn()
+    })
+    const frame = { ...createStaleDensityFrame(seconds, 2), playbackActive: false, ready: true }
+    controller.queueFrame(frame)
+    controller.handleRendered(frame)
+    const pending = { ...frame, renderToken: 2 }
+    controller.queueFrame(pending)
+    seconds = 10.02
+    expect(controller.apply(seconds).applied).toBe(true)
+    expect(style.transform).toBe('translate3d(-7px, 0, 0)')
+    controller.handleRendered(pending)
+    expect(style.transform).toBe('translate3d(-7px, 0, 0)')
+  })
+
   it('短 Loop 的稳定波形逐帧跟随 render-sync，不沿旧 canvas 时钟越过终点', () => {
     const clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
     let nextFrame: FrameRequestCallback | null = null
@@ -274,6 +306,43 @@ describe('horizontalBrowseStableCanvasPresentation 拖动松手 revision 收编'
 })
 
 describe('horizontalBrowseStableCanvasPresentation BeatSync 播放时钟', () => {
+  it('首次换入的帧和解除同步后的第一帧都从最近的共用时钟接续', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1050)
+    let linked = true
+    let seconds = 5.034
+    const callbacks: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+      callbacks.push(callback)
+    )
+    const resolveViewportRangeStartSec = vi.fn((value: number) => alignedStart(value, 10))
+    const controller = createHorizontalBrowseStableCanvasPresentationController({
+      isActive: () => true,
+      isPlaying: () => true,
+      isDragging: () => false,
+      currentSeconds: () => seconds,
+      playbackRate: () => 1,
+      linkedPlaybackActive: () => linked,
+      resolveViewportRangeStartSec,
+      waveformCanvas: () => null,
+      overlayCanvas: () => null,
+      scheduleDraw: vi.fn()
+    })
+    const frame = { ...createStaleDensityFrame(5, 10), anchorStartedAtMs: 1000 }
+    controller.queueFrame(frame)
+    controller.handleRendered({ ...frame, ready: true })
+    expect(resolveViewportRangeStartSec.mock.lastCall?.[0]).toBeCloseTo(5.034, 9)
+    // 同步中的原生相位校正也要进入脱离同步后的独立时钟。
+    seconds = 5.18
+    clock.mockReturnValue(1100)
+    callbacks.shift()?.(1100)
+    expect(resolveViewportRangeStartSec.mock.lastCall?.[0]).toBeCloseTo(5.18, 9)
+    linked = false
+    clock.mockReturnValue(1116)
+    callbacks.shift()?.(1116)
+    expect(resolveViewportRangeStartSec.mock.lastCall?.[0]).toBeCloseTo(5.196, 9)
+    controller.stopPlayback()
+  })
+
   it('同步中的旧画布按 render-sync 播放位置滚动，消除独立时钟的固定相位差', () => {
     let currentSeconds = 5
     const frame = createStaleDensityFrame(currentSeconds, 10)
@@ -439,6 +508,45 @@ describe('horizontalBrowseStableCanvasPresentation 普通播放换帧连续性',
       anchorStartedAtMs: 1000
     })
     expect(refresh.resolveViewport.mock.calls.at(-1)?.[0]).toBeCloseTo(80, 6)
+  })
+
+  it('同密度播放中普通刷新不能把画面拉回上一帧的采样时间', () => {
+    const refresh = setupRefresh()
+    refresh.setNow(1000)
+    refresh.setSource(11)
+    refresh.callbacks.shift()?.(1000)
+    expect(refresh.resolveViewport.mock.lastCall?.[0]).toBeCloseTo(11.034, 6)
+    refresh.setNow(1005)
+    refresh.promote({ ...createStaleDensityFrame(11, 8), renderToken: 2, anchorStartedAtMs: 1000 })
+    expect(refresh.resolveViewport.mock.lastCall?.[0]).toBeCloseTo(11.039, 6)
+  })
+
+  it.each([60, 120, 144])('%i Hz 下连续 30 秒交错重画，播放时钟不倒退也不丢帧长', (hz) => {
+    const refresh = setupRefresh()
+    let maxDrift = 0
+    let count = 0
+    for (let i = 1; i <= hz * 30; i++) {
+      const now = (i * 1000) / hz
+      const source = 10 + now / 1000
+      refresh.setNow(now)
+      refresh.setSource(source)
+      refresh.callbacks.shift()?.(now)
+      if (i % 37 === 0) {
+        // 后台帧可能比这一帧早 1 到 3 个刷新周期出发。
+        const age = (1 + (i % 3)) / hz
+        refresh.promote({
+          ...createStaleDensityFrame(source - age, 8),
+          renderToken: i,
+          anchorStartedAtMs: now - age * 1000
+        })
+      }
+      const seconds = refresh.resolveViewport.mock.lastCall?.[0] ?? NaN
+      maxDrift = Math.max(maxDrift, Math.abs(seconds - (source + 0.034)))
+      count++
+    }
+    expect(count).toBe(hz * 30)
+    expect(maxDrift).toBeLessThan(1e-9)
+    refresh.controller.stopPlayback()
   })
 
   it('同密度帧 range 的浮点尾差不触发时钟重置', () => {

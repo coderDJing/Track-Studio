@@ -1,5 +1,5 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { reactive, ref, watch } from 'vue'
+import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type {
   HorizontalBrowseDeckKey,
@@ -14,8 +14,8 @@ type Params = {
   resolveDeckSnapshot: (deck: DeckKey) => HorizontalBrowseTransportDeckSnapshot
   resolveLeaderDeck: () => string | null | undefined
   touchDeckInteraction: (deck: DeckKey) => void
-  activateMaster: (deck: DeckKey) => Promise<unknown>
-  activateBeatSync: (deck: DeckKey) => Promise<unknown>
+  activateMaster: (deck: DeckKey, isCurrent: () => boolean) => Promise<unknown>
+  activateBeatSync: (deck: DeckKey, desired: boolean, isCurrent: () => boolean) => Promise<unknown>
 }
 
 const otherDeck = (deck: DeckKey): DeckKey => (deck === 'top' ? 'bottom' : 'top')
@@ -24,8 +24,30 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
   const pendingMasterDeck = ref<DeckKey | null>(null)
   const failedMasterDeck = ref<DeckKey | null>(null)
   const pendingBeatSync = reactive<Record<DeckKey, boolean>>({ top: false, bottom: false })
-  const applyingBeatSync = reactive<Record<DeckKey, boolean>>({ top: false, bottom: false })
-  const cancelBeatSyncAfterApply = reactive<Record<DeckKey, boolean>>({ top: false, bottom: false })
+  type SyncRequest = { desired: boolean; task: Promise<void> }
+  const applyingBeatSync: Record<DeckKey, SyncRequest | null> = { top: null, bottom: null }
+  let disposed = false
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      disposed = true
+    })
+  }
+  // 先使旧曲目的异步操作失效。默认预选仍由加载状态的 watcher 在新组合准备好后兑现。
+  watch(
+    [
+      () => params.resolveDeckSong('top')?.filePath,
+      () => params.resolveDeckSong('bottom')?.filePath
+    ],
+    ([top, bottom], [previousTop, previousBottom]) => {
+      const topChanged = !sameRendererFilePath(top, previousTop)
+      const bottomChanged = !sameRendererFilePath(bottom, previousBottom)
+      if (topChanged || (bottomChanged && applyingBeatSync.top?.desired))
+        applyingBeatSync.top = null
+      if (bottomChanged || (topChanged && applyingBeatSync.bottom?.desired))
+        applyingBeatSync.bottom = null
+    },
+    { flush: 'sync' }
+  )
   let masterRevision = 0
   let masterOperation: Promise<void> = Promise.resolve()
   let masterOperationRunning = false
@@ -35,13 +57,19 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
   let masterDecodeSeen = false
 
   const queueMasterActivation = (deck: DeckKey, revision: number) => {
+    const path = params.resolveDeckSong(deck)?.filePath
+    const isCurrent = () =>
+      !disposed &&
+      revision === masterRevision &&
+      sameRendererFilePath(path, params.resolveDeckSong(deck)?.filePath)
     masterOperation = masterOperation
       .catch(() => {})
       .then(async () => {
-        if (revision !== masterRevision) return
+        if (!isCurrent()) return
         masterOperationRunning = true
         try {
-          await params.activateMaster(deck)
+          await params.activateMaster(deck, isCurrent)
+          if (!isCurrent()) return
           if (params.resolveLeaderDeck() !== deck) {
             throw new Error(`Master selection did not activate for ${deck}`)
           }
@@ -49,7 +77,8 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
             pendingMasterDeck.value = null
           }
         } catch (error) {
-          if (revision === masterRevision) failedMasterDeck.value = deck
+          if (!isCurrent()) return
+          failedMasterDeck.value = deck
           console.error('[horizontal-browse] select Master failed', error)
         } finally {
           masterOperationRunning = false
@@ -87,17 +116,46 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
     await queueMasterActivation(deck, revision)
   }
 
+  // 同一轨只允许一个操作在途。快照、音频命令或画面提交期间再次点击，只更新最终目标。
+  const requestBeatSync = (deck: DeckKey, desired: boolean): Promise<void> => {
+    const applying = applyingBeatSync[deck]
+    if (applying) {
+      applying.desired = desired
+      return applying.task
+    }
+    const request: SyncRequest = { desired, task: Promise.resolve() }
+    applyingBeatSync[deck] = request
+    const isCurrent = () => !disposed && applyingBeatSync[deck] === request
+    request.task = (async () => {
+      try {
+        while (isCurrent() && params.resolveDeckSnapshot(deck).syncEnabled !== request.desired) {
+          const target = request.desired
+          await params.activateBeatSync(
+            deck,
+            target,
+            () => isCurrent() && target === request.desired
+          )
+          if (target === request.desired) break
+        }
+        if (isCurrent() && params.resolveDeckSnapshot(deck).syncEnabled)
+          pendingBeatSync[deck] = false
+      } finally {
+        if (applyingBeatSync[deck] === request) applyingBeatSync[deck] = null
+      }
+    })()
+    return request.task
+  }
+
   const triggerDeckBeatSync = async (deck: DeckKey): Promise<void> => {
+    const applying = applyingBeatSync[deck]
+    const enabled = params.resolveDeckSnapshot(deck).syncEnabled
     if (pendingBeatSync[deck]) {
       pendingBeatSync[deck] = false
-      cancelBeatSyncAfterApply[deck] = applyingBeatSync[deck]
-      if (params.resolveDeckSnapshot(deck).syncEnabled) {
-        await params.activateBeatSync(deck)
-      }
+      if (applying || enabled) await requestBeatSync(deck, false)
       return
     }
-    if (params.resolveDeckSong(deck) || params.resolveDeckSnapshot(deck).syncEnabled) {
-      await params.activateBeatSync(deck)
+    if (applying || params.resolveDeckSong(deck) || enabled) {
+      await requestBeatSync(deck, !(applying?.desired ?? enabled))
       return
     }
     params.touchDeckInteraction(deck)
@@ -115,21 +173,9 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
       return
     }
     if (!(snapshot.bpm > 0) || !(reference.bpm > 0)) return
-    applyingBeatSync[deck] = true
-    void params
-      .activateBeatSync(deck)
-      .then(async () => {
-        if (cancelBeatSyncAfterApply[deck]) {
-          if (params.resolveDeckSnapshot(deck).syncEnabled) await params.activateBeatSync(deck)
-          return
-        }
-        if (params.resolveDeckSnapshot(deck).syncEnabled) pendingBeatSync[deck] = false
-      })
-      .catch((error) => console.error('[horizontal-browse] preselected Beat Sync failed', error))
-      .finally(() => {
-        applyingBeatSync[deck] = false
-        cancelBeatSyncAfterApply[deck] = false
-      })
+    void requestBeatSync(deck, true).catch((error) =>
+      console.error('[horizontal-browse] preselected Beat Sync failed', error)
+    )
   }
 
   watch(
@@ -152,6 +198,7 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
         const songPath = String(params.resolveDeckSong(master)?.filePath || '')
         const snapshot = params.resolveDeckSnapshot(master)
         if (!sameRendererFilePath(songPath, pendingMasterSongPath)) {
+          ++masterRevision
           pendingMasterSongPath = songPath
           masterDecodeSeen = false
           failedMasterDeck.value = null
@@ -186,16 +233,19 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
     ++masterRevision
     pendingMasterDeck.value = null
     failedMasterDeck.value = null
-    pendingBeatSync.top = false
-    pendingBeatSync.bottom = false
-    cancelBeatSyncAfterApply.top = applyingBeatSync.top
-    cancelBeatSyncAfterApply.bottom = applyingBeatSync.bottom
+    for (const deck of ['top', 'bottom'] as const) {
+      const applying = applyingBeatSync[deck]
+      if (applying && pendingBeatSync[deck]) applying.desired = false
+      pendingBeatSync[deck] = false
+    }
   }
 
   // 进入双轨模式时两轨 Beat Sync 默认开启：复用 pending 机制，等两轨都加载完成并有 BPM
   // 后按手动点击的同一路径激活（允许对齐）；已开启的轨道不再重复请求。
   const requestDefaultBeatSync = () => {
     for (const deck of ['top', 'bottom'] as const) {
+      const applying = applyingBeatSync[deck]
+      if (applying) applying.desired = true
       if (params.resolveDeckSnapshot(deck).syncEnabled || pendingBeatSync[deck]) continue
       pendingBeatSync[deck] = true
     }

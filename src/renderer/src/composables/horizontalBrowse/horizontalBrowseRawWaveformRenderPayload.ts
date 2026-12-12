@@ -4,6 +4,7 @@ import type { HorizontalBrowseDetailLiveCanvasLoopRange } from '@renderer/worker
 type HorizontalBrowseLoopRangeInput = {
   startSec?: number | null
   endSec?: number | null
+  pendingEntry?: boolean
 }
 
 export const hasHorizontalBrowseDrawableRawFrames = (rawData: RawWaveformData | null) => {
@@ -19,6 +20,7 @@ export const resolveHorizontalBrowseWorkerLoopRange = (
   const endSec = Math.max(startSec, Number(loopRange.endSec ?? loopRange.startSec) || startSec)
   return {
     startSec,
-    endSec
+    endSec,
+    ...(loopRange.pendingEntry && { pendingEntry: true })
   }
 }

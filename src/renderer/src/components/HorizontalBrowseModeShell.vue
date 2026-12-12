@@ -209,6 +209,7 @@ const resolveDeckWaveformPlaybackActive = (deck: DeckKey) =>
     snapshot: resolveTransportDeckSnapshot(deck),
     auditionSuspended:
       auditionPresentationSuspended.value || nativeTransport.state.auditionSuspended,
+    outputInterrupted: nativeTransport.state.outputInterrupted,
     topRenderCurrentSeconds: topDeckRenderCurrentSeconds,
     bottomRenderCurrentSeconds: bottomDeckRenderCurrentSeconds,
     negativePlaybackEpsilonSec: 0.0001
@@ -255,7 +256,9 @@ const {
   resolveDeckPlaying,
   resolveDeckCurrentSeconds,
   resolveDeckRenderCurrentSeconds,
-  resolveDeckDurationSeconds,
+  resolveDeckActiveDragAnchorSec: (deck) => resolveDetailRef(deck)?.resolveActiveDragAnchorSec?.(),
+  resolveDeckDurationSeconds: (deck) =>
+    resolveTransportDeckSnapshot(deck).effectiveDurationSec || resolveDeckDurationSeconds(deck),
   resolveDeckGridBpm,
   resolveDeckSong,
   resolveDeckDisplayBeatGridMap: (deck) => resolveDetailRef(deck)?.resolveDisplayBeatGridMap?.(),
@@ -669,7 +672,6 @@ const resolveDeckSyncUiEnabled = (deck: DeckKey) =>
   resolveHorizontalBrowseDeckSyncUiEnabled(
     Boolean(resolveDeckSong(deck)),
     resolveTransportDeckSnapshot(deck).syncEnabled,
-    resolveDeckCuePreviewRuntimeState(deck).active,
     resolveDeckCuePreviewRuntimeState(deck).syncEnabledBefore
   )
 

@@ -17,7 +17,11 @@ type TempoNudgeSession = {
 type UseHorizontalBrowseDeckTempoNudgeParams = {
   touchDeckInteraction: (deck: DeckKey) => void
   nativeTransport: {
-    setTempoNudgePlaybackRate: (deck: DeckKey, playbackRate: number) => Promise<unknown>
+    setTempoNudgePlaybackRate: (
+      deck: DeckKey,
+      playbackRate: number,
+      active: boolean
+    ) => Promise<unknown>
   }
   syncDeckRenderState: (input?: number | HorizontalBrowseRenderSyncOptions) => void
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
@@ -52,11 +56,16 @@ export const useHorizontalBrowseDeckTempoNudge = (
     bottom: null
   })
 
-  const enqueueTempoNudgeRate = (deck: DeckKey, playbackRate: number, afterApply?: () => void) => {
+  const enqueueTempoNudgeRate = (
+    deck: DeckKey,
+    playbackRate: number,
+    active: boolean,
+    afterApply?: () => void
+  ) => {
     operationQueue[deck] = operationQueue[deck]
       .catch(() => {})
       .then(async () => {
-        await params.nativeTransport.setTempoNudgePlaybackRate(deck, playbackRate)
+        await params.nativeTransport.setTempoNudgePlaybackRate(deck, playbackRate, active)
         params.syncDeckRenderState({ force: deck })
         afterApply?.()
       })
@@ -94,7 +103,7 @@ export const useHorizontalBrowseDeckTempoNudge = (
     }
     pendingRestorePlaybackRate[deck] = null
     const ratio = direction === 'slow' ? 1 - TEMPO_NUDGE_RATIO : 1 + TEMPO_NUDGE_RATIO
-    enqueueTempoNudgeRate(deck, clampPlaybackRate(basePlaybackRate * ratio))
+    enqueueTempoNudgeRate(deck, clampPlaybackRate(basePlaybackRate * ratio), true)
   }
 
   const stopDeckTempoNudge = (deck: DeckKey, direction?: HorizontalBrowseTempoNudgeDirection) => {
@@ -107,7 +116,7 @@ export const useHorizontalBrowseDeckTempoNudge = (
     // 松手后 native 尚未恢复，密度需要继续由待恢复的正式倍率接管。
     pendingRestorePlaybackRate[deck] = restorePlaybackRate
     activeTempoNudge[deck] = null
-    enqueueTempoNudgeRate(deck, restorePlaybackRate, () => {
+    enqueueTempoNudgeRate(deck, restorePlaybackRate, false, () => {
       if (!activeTempoNudge[deck] && pendingRestorePlaybackRate[deck] === restorePlaybackRate) {
         pendingRestorePlaybackRate[deck] = null
       }
@@ -126,7 +135,7 @@ export const useHorizontalBrowseDeckTempoNudge = (
     operationQueue[deck] = operationQueue[deck]
       .catch(() => {})
       .then(async () => {
-        await params.nativeTransport.setTempoNudgePlaybackRate(deck, restorePlaybackRate)
+        await params.nativeTransport.setTempoNudgePlaybackRate(deck, restorePlaybackRate, false)
         params.syncDeckRenderState({ force: deck })
         if (!activeTempoNudge[deck] && pendingRestorePlaybackRate[deck] === restorePlaybackRate) {
           pendingRestorePlaybackRate[deck] = null

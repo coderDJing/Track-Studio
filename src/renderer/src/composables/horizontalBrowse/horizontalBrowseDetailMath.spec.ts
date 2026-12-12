@@ -55,6 +55,8 @@ describe('horizontal browse detail grid snapping', () => {
     }
     expect(resolveHorizontalBrowseCuePointSec(externalSong, 0.58, 10)).toBe(0.53)
     expect(resolveHorizontalBrowseDefaultCuePointSec(externalSong, 10)).toBe(0.03)
+    expect(resolveHorizontalBrowseCuePointSec(externalSong, 0.49, 0.5)).toBe(0.03)
+    expect(resolveHorizontalBrowseCuePointSec(externalSong, 0.49, 0)).toBe(0.53)
   })
 })
 

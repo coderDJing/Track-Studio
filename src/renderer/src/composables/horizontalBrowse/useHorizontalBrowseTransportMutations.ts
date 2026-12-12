@@ -45,6 +45,7 @@ export type HorizontalBrowseDeckStateCommitOptions = {
 type UseHorizontalBrowseTransportMutationsParams = {
   touchDeckInteraction: (deck: DeckKey) => void
   nativeTransport: {
+    resolveLiveClockPlaybackRate: (deck: DeckKey) => number | null
     setDeckState: (deck: DeckKey, payload: LocalDeckState) => Promise<unknown>
     setState: (
       payload: {
@@ -101,7 +102,10 @@ export const useHorizontalBrowseTransportMutations = (
     lastObservedAtMs: override?.lastObservedAtMs ?? performance.now(),
     durationSec: override?.durationSec ?? params.resolveDeckDurationSeconds(deck),
     playing: override?.playing ?? params.resolveDeckPlaying(deck),
-    playbackRate: override?.playbackRate ?? params.resolveDeckPlaybackRate(deck),
+    playbackRate:
+      override?.playbackRate ??
+      params.nativeTransport.resolveLiveClockPlaybackRate(deck) ??
+      params.resolveDeckPlaybackRate(deck),
     masterTempoEnabled: override?.masterTempoEnabled ?? params.resolveDeckMasterTempoEnabled(deck)
   })
 
@@ -155,19 +159,27 @@ export const useHorizontalBrowseTransportMutations = (
     }
   }
 
-  const toggleDeckMaster = async (deck: DeckKey) => {
+  const toggleDeckMaster = async (deck: DeckKey, isCurrent?: () => boolean) => {
     params.touchDeckInteraction(deck)
     await commitDeckStatesToNative()
+    if (isCurrent && !isCurrent()) return
     await params.nativeTransport.setLeader(deck)
-    params.syncDeckRenderState({ force: deck })
+    // 切换 Master 本身没有跳转，继续用当前显示时钟，按新主从关系核对两轨。
+    params.syncDeckRenderState()
   }
 
-  const triggerDeckBeatSync = async (deck: DeckKey) => {
+  const triggerDeckBeatSync = async (
+    deck: DeckKey,
+    desired?: boolean,
+    isCurrent?: () => boolean
+  ) => {
     params.touchDeckInteraction(deck)
     await params.nativeTransport.snapshot(performance.now())
     const snapshot = params.resolveTransportDeckSnapshot(deck)
+    if ((isCurrent && !isCurrent()) || snapshot.syncEnabled === desired) return
     if (snapshot.syncEnabled) {
       await params.nativeTransport.setSyncEnabled(deck, false)
+      if (isCurrent && !isCurrent()) return
       // 关闭 BeatSync 没有“对齐”要做，必须走 playback handoff 平滑接管当前可见帧；
       // 不能复用开启时的 commitLinkedGridVisualTransaction，否则会先进入 visualPending
       // 挂起画面、并在任一 lane commit 失败时把 owner 砸成 idle 清零 viewport，造成黑一下 + 卡顿。
@@ -221,6 +233,7 @@ export const useHorizontalBrowseTransportMutations = (
       // native 快照仍对应发起命令时的时刻；IPC 往返后需从该时刻外推从轨播放头。
       params.syncDeckRenderState({ force: deck, snapshotAtMs: alignRequestedAtMs })
       await nextTick()
+      if (isCurrent && !isCurrent()) return
       const activeSyncDecks = resolveActiveBeatSyncDecks(deck)
       if (activeSyncDecks) {
         await params.commitLinkedGridVisualTransaction?.(

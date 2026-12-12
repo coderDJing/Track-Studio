@@ -67,7 +67,7 @@ describe('deck eject Beat Sync retention', () => {
       expect(context.setSyncEnabled).not.toHaveBeenCalled()
       expect(context.snapshots.top.syncEnabled).toBe(true)
       expect(context.snapshots.bottom.syncEnabled).toBe(true)
-      expect(resolveHorizontalBrowseDeckSyncUiEnabled(false, true, false, false)).toBe(true)
+      expect(resolveHorizontalBrowseDeckSyncUiEnabled(false, true, false)).toBe(true)
     }
   )
 
@@ -77,7 +77,14 @@ describe('deck eject Beat Sync retention', () => {
 
     expect(context.setSyncEnabled).not.toHaveBeenCalled()
     expect(context.snapshots.bottom.syncEnabled).toBe(false)
-    expect(resolveHorizontalBrowseDeckSyncUiEnabled(false, false, false, false)).toBe(false)
+    expect(resolveHorizontalBrowseDeckSyncUiEnabled(false, false, false)).toBe(false)
+  })
+
+  it('松开试听但暂停回执还没到时退碟，同样保留原来的 Sync 开关', async () => {
+    const context = setup(false, true)
+    context.cuePreview.active = false
+    await context.eject('bottom')
+    expect(context.snapshots.bottom.syncEnabled).toBe(true)
   })
 
   it('restores temporarily suspended sync after unloading a CUE preview', async () => {

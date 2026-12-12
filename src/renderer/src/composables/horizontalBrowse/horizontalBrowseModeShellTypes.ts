@@ -43,6 +43,7 @@ export type HorizontalBrowseDeckDetailLaneExpose = {
     options?: { timeoutMs?: number }
   ) => Promise<boolean>
   reanchorActiveDrag?: (seconds: number) => boolean
+  resolveActiveDragAnchorSec?: () => number | null
   commitLinkedGridVisualTransaction?: (
     deckState?: HorizontalBrowseLinkedGridVisualTransactionDeckState,
     options?: HorizontalBrowseLinkedGridVisualTransactionCommitOptions

@@ -1,8 +1,6 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use napi::bindgen_prelude::*;
 
 #[path = "horizontal_browse_transport_audio.rs"]
@@ -27,6 +25,8 @@ mod horizontal_browse_transport_master_tempo_offline;
 mod horizontal_browse_transport_mix;
 #[path = "horizontal_browse_transport_napi.rs"]
 mod horizontal_browse_transport_napi;
+#[path = "horizontal_browse_transport_output.rs"]
+mod horizontal_browse_transport_output;
 #[path = "horizontal_browse_transport_r3_stretch.rs"]
 mod horizontal_browse_transport_r3_stretch;
 #[path = "horizontal_browse_transport_recording.rs"]
@@ -100,8 +100,10 @@ struct DeckState {
   duration_sec: f64,
   current_sec: f64,
   last_observed_at_ms: f64,
+  output_clock_active: bool,
   playing: bool,
   playback_rate: f64,
+  tempo_nudge_active: bool,
   master_tempo_enabled: bool,
   pitch_semitones: i32,
   audition_original_key: bool,
@@ -124,6 +126,8 @@ struct DeckState {
   metronome_volume_level: u8,
   metronome_state: MetronomeState,
   loop_active: bool,
+  loop_pending_entry: bool,
+  rendered_playback_sec: f64,
   loop_beat_value: f64,
   loop_start_beat_index: Option<i32>,
   loop_exact_beat_sec: Option<f64>,
@@ -281,8 +285,10 @@ impl Default for DeckState {
       duration_sec: 0.0,
       current_sec: 0.0,
       last_observed_at_ms: 0.0,
+      output_clock_active: false,
       playing: false,
       playback_rate: 1.0,
+      tempo_nudge_active: false,
       master_tempo_enabled: true,
       pitch_semitones: 0,
       audition_original_key: false,
@@ -305,6 +311,8 @@ impl Default for DeckState {
       metronome_volume_level: 2,
       metronome_state: MetronomeState::default(),
       loop_active: false,
+      loop_pending_entry: false,
+      rendered_playback_sec: 0.0,
       loop_beat_value: 8.0,
       loop_start_beat_index: None,
       loop_exact_beat_sec: None,
@@ -320,6 +328,7 @@ struct HorizontalBrowseTransportEngine {
   top: DeckState,
   bottom: DeckState,
   audition_suspended: bool,
+  output_interrupted: bool,
   track_program_play: bool,
   played_file_paths: Vec<String>,
   last_now_ms: f64,
@@ -336,6 +345,7 @@ struct HorizontalBrowseTransportEngine {
   target_beat_distance: [f64; 2],
   quantize_enabled: [bool; 2],
   bpm_multiplier: [f64; 2],
+  synced_grid_bpms: Option<(f64, f64)>,
   trim_gain: [f32; 2],
   master_gain: f32,
   crossfader_value: f32,
@@ -346,14 +356,13 @@ struct HorizontalBrowseTransportEngine {
   recording: horizontal_browse_transport_recording::RecordingController,
 }
 
-static OUTPUT_THREAD_STARTED: OnceLock<()> = OnceLock::new();
-
 impl Default for HorizontalBrowseTransportEngine {
   fn default() -> Self {
     Self {
       top: DeckState::default(),
       bottom: DeckState::default(),
       audition_suspended: false,
+      output_interrupted: false,
       track_program_play: false,
       played_file_paths: Vec::new(),
       last_now_ms: 0.0,
@@ -370,6 +379,7 @@ impl Default for HorizontalBrowseTransportEngine {
       target_beat_distance: [0.0, 0.0],
       quantize_enabled: [true, true],
       bpm_multiplier: [1.0, 1.0],
+      synced_grid_bpms: None,
       trim_gain: [1.0, 1.0],
       master_gain: 1.0,
       crossfader_value: 0.0,
@@ -386,7 +396,12 @@ impl HorizontalBrowseTransportEngine {
   fn reset_preserving_output_config(&mut self) {
     let output_sample_rate = self.output_sample_rate.max(1);
     let output_channels = self.output_channels.max(1);
+    let output_clock_active = self.top.output_clock_active;
+    let output_interrupted = self.output_interrupted;
     *self = Self::default();
+    self.output_interrupted = output_interrupted;
+    self.top.output_clock_active = output_clock_active;
+    self.bottom.output_clock_active = output_clock_active;
     self.output_sample_rate = output_sample_rate;
     self.output_channels = output_channels;
   }
@@ -566,124 +581,6 @@ impl HorizontalBrowseTransportEngine {
         }
       }
     }
-  }
-
-  fn ensure_output_stream(&mut self) -> napi::Result<()> {
-    if OUTPUT_THREAD_STARTED.get().is_some() {
-      return Ok(());
-    }
-    OUTPUT_THREAD_STARTED
-      .set(())
-      .map_err(|_| Error::from_reason("output thread already started"))?;
-    thread::spawn(|| {
-      let host = cpal::default_host();
-      let Some(device) = host.default_output_device() else {
-        eprintln!("[horizontal-browse-transport] no default output device");
-        return;
-      };
-      let supported = match Self::default_output_config_with_retry(&device) {
-        Ok(config) => config,
-        Err(err) => {
-          eprintln!(
-            "[horizontal-browse-transport] default output config failed: {}",
-            err
-          );
-          return;
-        }
-      };
-      {
-        let mut engine = engine().lock();
-        engine.output_sample_rate = supported.sample_rate();
-        engine.output_channels = supported.channels();
-      }
-      let stream_config: cpal::StreamConfig = supported.into();
-      let stream_result = match supported.sample_format() {
-        cpal::SampleFormat::F32 => {
-          HorizontalBrowseTransportEngine::build_output_stream::<f32>(&device, stream_config)
-        }
-        cpal::SampleFormat::F64 => {
-          HorizontalBrowseTransportEngine::build_output_stream::<f64>(&device, stream_config)
-        }
-        cpal::SampleFormat::I32 => {
-          HorizontalBrowseTransportEngine::build_output_stream::<i32>(&device, stream_config)
-        }
-        cpal::SampleFormat::I24 => {
-          HorizontalBrowseTransportEngine::build_output_stream::<cpal::I24>(&device, stream_config)
-        }
-        cpal::SampleFormat::I16 => {
-          HorizontalBrowseTransportEngine::build_output_stream::<i16>(&device, stream_config)
-        }
-        cpal::SampleFormat::U16 => {
-          HorizontalBrowseTransportEngine::build_output_stream::<u16>(&device, stream_config)
-        }
-        other => {
-          eprintln!(
-            "[horizontal-browse-transport] unsupported sample format: {:?}",
-            other
-          );
-          return;
-        }
-      };
-      let Ok(stream) = stream_result else {
-        eprintln!("[horizontal-browse-transport] build output stream failed");
-        return;
-      };
-      if let Err(err) = stream.play() {
-        eprintln!(
-          "[horizontal-browse-transport] play output stream failed: {}",
-          err
-        );
-        return;
-      }
-      loop {
-        thread::sleep(Duration::from_secs(60));
-        let _keep_alive = &stream;
-      }
-    });
-    Ok(())
-  }
-
-  fn default_output_config_with_retry(
-    device: &cpal::Device,
-  ) -> std::result::Result<cpal::SupportedStreamConfig, cpal::Error> {
-    const MAX_BUSY_RETRIES: usize = 10;
-    let mut busy_retries = 0;
-    loop {
-      match device.default_output_config() {
-        Ok(config) => return Ok(config),
-        Err(err)
-          if err.kind() == cpal::ErrorKind::DeviceBusy && busy_retries < MAX_BUSY_RETRIES =>
-        {
-          busy_retries += 1;
-          thread::sleep(Duration::from_millis(100));
-        }
-        Err(err) => return Err(err),
-      }
-    }
-  }
-
-  fn build_output_stream<T>(
-    device: &cpal::Device,
-    config: cpal::StreamConfig,
-  ) -> napi::Result<cpal::Stream>
-  where
-    T: cpal::SizedSample + cpal::FromSample<f32>,
-  {
-    let channels = config.channels as usize;
-    let err_fn = |err| {
-      eprintln!("[horizontal-browse-transport] output stream error: {}", err);
-    };
-    device
-      .build_output_stream(
-        config,
-        move |data: &mut [T], _| {
-          let mut engine = engine().lock();
-          engine.render_output_buffer(data, channels);
-        },
-        err_fn,
-        None,
-      )
-      .map_err(|err| Error::from_reason(format!("build output stream failed: {}", err)))
   }
 
   fn mix_output_frame(&mut self) -> (f32, f32) {

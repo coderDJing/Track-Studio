@@ -23,6 +23,22 @@ type ResolveHorizontalBrowseBeatSyncDecksParams = {
 const isFullBeatSyncDeck = (snapshot: BeatSyncDeckSnapshot) =>
   snapshot.syncEnabled && snapshot.syncLock === 'full'
 
+type PlaybackSnapshot = BeatSyncDeckSnapshot &
+  Pick<HorizontalBrowseTransportDeckSnapshot, 'playing' | 'playingAudible' | 'renderCurrentSec'>
+
+const hasRunningClock = (snapshot: PlaybackSnapshot) =>
+  snapshot.playing && (snapshot.playingAudible || snapshot.renderCurrentSec < 0)
+
+// Master 可以关闭自己的 Sync。从轨锁定且两轨都在走时，两条大波形才共用播放时钟。
+export const resolveHorizontalBrowseSyncedPlaybackLeader = (
+  top: PlaybackSnapshot,
+  bottom: PlaybackSnapshot
+): DeckKey | null => {
+  if (top.leader === bottom.leader || !hasRunningClock(top) || !hasRunningClock(bottom)) return null
+  if (!isFullBeatSyncDeck(top.leader ? bottom : top)) return null
+  return top.leader ? 'top' : 'bottom'
+}
+
 export const resolveOtherHorizontalBrowseDeck = (deck: DeckKey): DeckKey =>
   deck === 'top' ? 'bottom' : 'top'
 

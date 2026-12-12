@@ -11,7 +11,7 @@ import { resolveHorizontalBrowseWorkerLoopRange } from './horizontalBrowseRawWav
 export const buildHorizontalBrowseMarkerOverlayPatch = (
   options: UseHorizontalBrowseRawWaveformCanvasOptions
 ): HorizontalBrowseDetailLiveCanvasOverlayPatch => ({
-  cueSeconds: Number.isFinite(Number(options.cueSeconds())) ? Number(options.cueSeconds()) : null,
+  cueSeconds: Number.isFinite(options.cueSeconds()) ? Number(options.cueSeconds()) : null,
   hotCues: normalizeSongHotCues(options.hotCues()),
   memoryCues: normalizeSongMemoryCues(options.memoryCues()),
   loopRange: resolveHorizontalBrowseWorkerLoopRange(options.loopRange()),

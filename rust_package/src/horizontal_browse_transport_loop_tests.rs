@@ -42,6 +42,48 @@ fn exact_loop_steps_preserve_start_and_beat_duration() {
 }
 
 #[test]
+fn repeated_loops_preserve_phase_at_fractional_sample_boundaries() {
+  let output_rate = 44_100;
+  let frames = 12_345;
+  let start = 1.23;
+  let duration = 0.03125;
+  for master_tempo in [false, true] {
+    let mut engine = loop_engine();
+    engine.output_sample_rate = output_rate;
+    let deck = if master_tempo {
+      DeckId::Bottom
+    } else {
+      DeckId::Top
+    };
+    let target = engine.deck_mut(deck);
+    target.file_path = Some("loop.wav".to_string());
+    target.loaded_file_path = target.file_path.clone();
+    target.bpm = Some(120.0);
+    target.duration_sec = 20.0;
+    target.sample_rate = output_rate;
+    target.channels = 1;
+    target.pcm_data = std::sync::Arc::new(vec![0.5; 20 * output_rate as usize]);
+    target.master_tempo_enabled = master_tempo;
+    target.playback_rate = 1.07;
+    target.playing = true;
+    target.current_sec = start;
+    target.last_observed_at_ms = -1.0;
+    assert!(engine.set_loop_from_range(deck, start, start + duration, true));
+    for _ in 0..frames {
+      engine.sample_deck(deck);
+    }
+    let expected = start + (frames as f64 * 1.07 / output_rate as f64) % duration;
+    let rendered = engine.deck_snapshot(deck, 1000.0).rendered_playback_sec;
+    assert!((rendered - frames as f64 / output_rate as f64).abs() < 1e-9);
+    let actual = engine.deck(deck).current_sec;
+    assert!(
+      (actual - expected).abs() < 1e-8,
+      "master_tempo={master_tempo}: {actual} vs {expected}"
+    );
+  }
+}
+
+#[test]
 fn exact_loop_wraps_audio_to_the_unquantized_start() {
   for master_tempo in [false, true] {
     let mut engine = loop_engine();
@@ -62,6 +104,36 @@ fn exact_loop_wraps_audio_to_the_unquantized_start() {
       engine.sample_deck(DeckId::Top);
     }
     assert!(engine.top.current_sec >= 1.23 && engine.top.current_sec < 1.24);
+  }
+}
+
+#[test]
+fn loop_clamps_to_the_real_end_before_and_after_full_decode() {
+  for exact in [true, false] {
+    for decode_first in [true, false] {
+      let mut engine = loop_engine();
+      let deck = DeckId::Top;
+      engine.top.file_path = Some("short.wav".to_string());
+      engine.top.pending_full_decode_file_path = engine.top.file_path.clone();
+      engine.top.full_decode_request_id = 1;
+      if !decode_first {
+        assert!(engine.set_loop_from_range(deck, 19.0, 20.0, exact));
+      }
+      let prepared = prepare_decoded_audio(None, vec![0.5; 78], 4, 1, 0.0, true);
+      assert!(engine.apply_prepared_decoded_audio(deck, "short.wav", 1, prepared, true));
+      if decode_first {
+        assert!(engine.set_loop_from_range(deck, 19.0, 20.0, exact));
+      }
+      assert_eq!(engine.top.loop_end_sec, 19.5);
+      engine.top.playing = true;
+      engine.top.current_sec = 19.4999;
+      engine.top.last_observed_at_ms = -1.0;
+      for _ in 0..20 {
+        engine.sample_deck(deck);
+      }
+      assert!(engine.top.current_sec >= 19.0 && engine.top.current_sec < 19.01);
+      assert!(engine.snapshot(1000.0).top.playing_audible);
+    }
   }
 }
 

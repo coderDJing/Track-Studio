@@ -1,4 +1,6 @@
-import { effectScope } from 'vue'
+import { effectScope, ref } from 'vue'
+import { useHorizontalBrowseDeckTransportInteractions } from './useHorizontalBrowseDeckTransportInteractions'
+import { pauseOtherAppPlayback } from '@renderer/utils/exclusivePlayback'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ISongInfo } from 'src/types/globals'
 import {
@@ -9,7 +11,13 @@ import { useHorizontalBrowseDeckPlaybackController } from './useHorizontalBrowse
 import type { UseHorizontalBrowseDeckPlaybackControllerParams } from './useHorizontalBrowseDeckPlaybackControllerTypes'
 
 const createHarness = (playing = true) => {
-  vi.stubGlobal('window', { setInterval: vi.fn(() => 1), clearInterval: vi.fn() })
+  vi.stubGlobal('window', {
+    setInterval: vi.fn(() => 1),
+    clearInterval: vi.fn(),
+    setTimeout,
+    clearTimeout,
+    electron: { ipcRenderer: { send: vi.fn() } }
+  })
   const scope = effectScope()
   const snapshot = createEmptyHorizontalBrowseTransportSnapshot()
   Object.assign(snapshot.top, {
@@ -64,12 +72,426 @@ const createHarness = (playing = true) => {
     resolveDualTransportSyncEnabled: () => true
   }
   const controller = scope.run(() => useHorizontalBrowseDeckPlaybackController(params))!
-  return { controller, params, snapshot, visible, stop: () => scope.stop() }
+  return { controller, params, snapshot, visible, scope, stop: () => scope.stop() }
 }
 
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+const flushCommands = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+const gate = () => {
+  let release!: () => void
+  const task = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { task, release }
+}
+
+describe('播放、跳转与后续操作交错', () => {
+  it('两轨先后就绪时保留原起播意图，按主从顺序各播放一次', async () => {
+    const h = createHarness(false)
+    try {
+      h.snapshot.top.playheadLoaded = h.snapshot.bottom.playheadLoaded = false
+      h.controller.handleDeckPlayPauseToggle('bottom')
+      await flushCommands()
+      h.snapshot.top.playheadLoaded = true
+      h.controller.maybeResumePendingPlay('top', true)
+      expect(h.params.nativeTransport.setPlaying).not.toHaveBeenCalled()
+      h.snapshot.bottom.playheadLoaded = true
+      h.controller.maybeResumePendingPlay('bottom', true)
+      h.controller.maybeResumePendingPlay('top', true)
+      await flushCommands()
+      expect(vi.mocked(h.params.nativeTransport.setPlaying).mock.calls).toEqual([
+        ['top', true],
+        ['bottom', true]
+      ])
+      expect(h.controller.deckPendingPlayOnLoad).toEqual({ top: false, bottom: false })
+    } finally {
+      h.stop()
+    }
+  })
+
+  it('独立起播时上轨被取消，不干扰等加载的下轨', async () => {
+    const h = createHarness(false)
+    try {
+      h.params.resolveDualTransportSyncEnabled = () => false
+      h.snapshot.top.playheadLoaded = h.snapshot.bottom.playheadLoaded = false
+      h.controller.handleDeckPlayPauseToggle('top')
+      h.controller.handleDeckPlayPauseToggle('bottom')
+      await flushCommands()
+      h.controller.handleDeckRawWaveformDragStart('top')
+      h.snapshot.top.playheadLoaded = h.snapshot.bottom.playheadLoaded = true
+      h.controller.maybeResumePendingPlay('top', true)
+      h.controller.maybeResumePendingPlay('bottom', true)
+      await flushCommands()
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledExactlyOnceWith('bottom', true)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it('联结拖动中收到全局暂停，松手提交目标但不再恢复播放', async () => {
+    const h = createHarness()
+    try {
+      h.controller.handleDeckRawWaveformDragStart('top')
+      h.controller.pauseAllDeckPlayback()
+      h.controller.handleDeckRawWaveformDragEnd('top', { anchorSec: 11, committed: true })
+      await flushCommands()
+      const overrides = vi.mocked(h.params.commitDeckStatesToNative).mock.calls.at(-1)?.[0]
+      expect(overrides?.top?.currentSec).toBeCloseTo(11)
+      expect(overrides?.top?.playing).toBe(false)
+      expect(overrides?.bottom?.playing).toBe(false)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it.each(['hot', 'memory'] as const)(
+    '旧 %s Cue 等待 Loop 清理时点了新 Cue，旧点位和播放状态不能覆盖新操作',
+    async (kind) => {
+      const h = createHarness(false)
+      try {
+        const wait = gate()
+        h.params.applyDeckStoredCueDefinition = vi
+          .fn(async () => null)
+          .mockImplementationOnce(async () => {
+            await wait.task
+            return null
+          })
+        const first =
+          kind === 'hot'
+            ? h.controller.handleDeckHotCueRecall('top', { sec: 3 })
+            : h.controller.handleDeckMemoryCueRecall('top', { sec: 3 })
+        await h.controller.handleDeckHotCueRecall('top', { sec: 9 })
+        wait.release()
+        await first
+        expect(h.params.nativeTransport.seek).toHaveBeenCalledExactlyOnceWith('top', 9)
+        expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledExactlyOnceWith('top', true)
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it('另一轨超出实际解码时长时解除联结，源轨剩余 40ms 仍能正常起播', async () => {
+    const h = createHarness()
+    try {
+      h.params.deactivateDualTransportSync = vi.fn()
+      h.snapshot.bottom.effectiveDurationSec = 117
+      h.controller.handleDeckPlayheadSeek('top', 179.96)
+      await flushCommands()
+      expect(h.params.nativeTransport.seek).toHaveBeenCalledWith('bottom', 117)
+      expect(h.params.deactivateDualTransportSync).toHaveBeenCalledOnce()
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('top', true)
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('bottom', false)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it('跳转到越界位置后原生曲尾先触发解联，仍然收尾到正确的播放状态', async () => {
+    const h = createHarness()
+    try {
+      h.snapshot.bottom.effectiveDurationSec = 5
+      h.params.deactivateDualTransportSync = vi.fn()
+      vi.mocked(h.params.nativeTransport.seek).mockImplementation(async (deck) => {
+        if (deck === 'bottom') h.params.resolveDualTransportSyncEnabled = () => false
+      })
+      h.controller.handleDeckPlayheadSeek('top', 13)
+      await flushCommands()
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('bottom', false)
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('top', true)
+      expect(h.params.deactivateDualTransportSync).not.toHaveBeenCalled()
+    } finally {
+      h.stop()
+    }
+  })
+
+  it.each([false, true])(
+    '联结=%s，快速暂停再播放不会把第二次点击判断成重复暂停',
+    async (linked) => {
+      const h = createHarness()
+      try {
+        h.params.resolveDualTransportSyncEnabled = () => linked
+        const wait = gate()
+        if (linked) vi.mocked(h.params.commitDeckStatesToNative).mockReturnValueOnce(wait.task)
+        else vi.mocked(h.params.nativeTransport.setPlaying).mockReturnValueOnce(wait.task)
+        h.controller.handleDeckPlayPauseToggle('top')
+        h.controller.handleDeckPlayPauseToggle('top')
+        await flushCommands()
+        expect(
+          linked ? h.params.commitDeckStatesToNative : h.params.nativeTransport.setPlaying
+        ).toHaveBeenCalledTimes(1)
+        h.snapshot.top.playing = h.snapshot.bottom.playing = false
+        wait.release()
+        await flushCommands()
+        expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('top', true)
+        if (linked) expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('bottom', true)
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it.each([false, true])('联结=%s，准备播放时收到就绪通知，只能起播一次', async (linked) => {
+    const h = createHarness(false)
+    try {
+      h.params.resolveDualTransportSyncEnabled = () => linked
+      h.params.ensureDualTransportSync = async () => true
+      h.snapshot.top.playheadLoaded = false
+      const wait = gate()
+      vi.mocked(h.params.nativeTransport.preparePlayhead).mockReturnValueOnce(wait.task)
+      h.controller.handleDeckPlayPauseToggle('top')
+      await flushCommands()
+      expect(h.controller.deckPendingPlayOnLoad.top).toBe(true)
+      h.snapshot.top.playheadLoaded = true
+      h.controller.maybeResumePendingPlay('top', true)
+      wait.release()
+      await flushCommands()
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledTimes(linked ? 2 : 1)
+      expect(h.controller.deckPendingPlayOnLoad.top).toBe(false)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it.each(['pause', 'replace', 'unlink', 'dispose'] as const)(
+    '联结起播等待中发生 %s，旧指令不能继续启动两轨',
+    async (action) => {
+      const h = createHarness(false)
+      try {
+        const wait = gate()
+        h.params.ensureDualTransportSync = async () => true
+        vi.mocked(h.params.commitDeckStatesToNative).mockReturnValueOnce(wait.task)
+        h.controller.handleDeckPlayPauseToggle('top')
+        await flushCommands()
+        if (action === 'pause') h.controller.pauseAllDeckPlayback()
+        if (action === 'unlink') h.params.resolveDualTransportSyncEnabled = () => false
+        if (action === 'replace')
+          h.params.resolveDeckSong = () => ({ filePath: 'new.wav' }) as ISongInfo
+        if (action === 'dispose') h.stop()
+        wait.release()
+        await flushCommands()
+        expect(h.params.startDeckRenderPlaybackClock).not.toHaveBeenCalled()
+        expect(h.params.nativeTransport.setPlaying).not.toHaveBeenCalled()
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it('同步准备期间明确暂停，两轨不会被之前的单轨指令重新启动', async () => {
+    const h = createHarness(false)
+    try {
+      h.params.resolveDualTransportSyncEnabled = () => false
+      const wait = gate()
+      vi.mocked(h.params.nativeTransport.beatsync).mockReturnValueOnce(wait.task)
+      h.controller.handleDeckPlayPauseToggle('top')
+      await flushCommands()
+      h.controller.pauseAllDeckPlayback()
+      wait.release()
+      await flushCommands()
+      expect(h.params.nativeTransport.setPlaying).not.toHaveBeenCalledWith('top', true)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it('联结跳转在准备音频时被下一次跳转取代，旧位置不再起播', async () => {
+    const h = createHarness()
+    try {
+      h.snapshot.top.playheadLoaded = false
+      h.snapshot.top.playingAudible = false
+      const wait = gate()
+      vi.mocked(h.params.nativeTransport.preparePlayhead).mockReturnValueOnce(wait.task)
+      h.controller.handleDeckPlayheadSeek('top', 11)
+      await flushCommands()
+      h.controller.handleDeckPlayheadSeek('bottom', 5)
+      await flushCommands()
+      wait.release()
+      await flushCommands()
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledTimes(2)
+    } finally {
+      h.stop()
+    }
+  })
+})
+
+const createInteractionHarness = () => {
+  const h = createHarness(false)
+  const cue = { top: ref(10), bottom: ref(4) }
+  const native = {
+    ...h.params.nativeTransport,
+    toggleLoop: vi.fn(async () => {}),
+    stepLoopBeats: vi.fn(async () => {}),
+    setLoopFromRange: vi.fn(async () => {}),
+    clearLoop: vi.fn(async () => {})
+  }
+  vi.mocked(native.setPlaying).mockImplementation(async (deck, playing) => {
+    h.snapshot[deck].playing = playing
+  })
+  vi.mocked(native.setSyncEnabled).mockImplementation(async (deck, enabled) => {
+    h.snapshot[deck].syncEnabled = enabled
+  })
+  const actions = h.scope.run(() =>
+    useHorizontalBrowseDeckTransportInteractions({
+      ...h.params,
+      nativeTransport: native,
+      resolveDualTransportSyncEnabled: () => false,
+      resolveDeckCuePointRef: (deck) => cue[deck],
+      resolveDeckQuantizeEnabled: () => false,
+      resolveDeckCuePlacementSec: (deck) => h.visible[deck]
+    })
+  )!
+  return { ...h, actions, native, cue }
+}
+
+describe('Cue 与播放键交接', () => {
+  it.each(['up', 'down'] as const)(
+    'Loop %s 改变长度期间调用 Memory Cue，旧起点不会覆盖新 Cue',
+    async (direction) => {
+      const h = createInteractionHarness()
+      try {
+        h.native.setLoopFromRange.mockImplementationOnce(async () => {
+          Object.assign(h.snapshot.top, {
+            loopActive: true,
+            loopBeatValue: 8,
+            loopStartBeatIndex: 20,
+            loopStartSec: 10,
+            loopEndSec: 14
+          })
+        })
+        h.actions.handleDeckLoopToggle('top')
+        await flushCommands()
+        const wait = gate()
+        h.native.setLoopFromRange.mockReturnValueOnce(wait.task)
+        const pending =
+          direction === 'down'
+            ? h.actions.handleDeckLoopStepDown('top')
+            : h.actions.handleDeckLoopStepUp('top')
+        expect(h.native.setLoopFromRange).toHaveBeenCalledTimes(2)
+        await h.actions.handleDeckMemoryCueRecall('top', { sec: 27 })
+        expect(h.cue.top.value).toBe(27)
+        wait.release()
+        await pending
+        expect(h.cue.top.value).toBe(27)
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it.each(['preview', 'back'] as const)(
+    '%s 回跳暂停尚未完成时点击新位置，保持暂停和 Sync，不能被旧 Cue 拉回',
+    async (kind) => {
+      const h = createInteractionHarness()
+      try {
+        if (kind === 'preview') {
+          h.actions.handleDeckCueHotkeyDown('top')
+          await flushCommands()
+        } else h.snapshot.top.playing = true
+        const wait = gate()
+        vi.mocked(h.native.setPlaying)
+          .mockClear()
+          .mockImplementationOnce(async () => {
+            await wait.task
+            h.snapshot.top.playing = false
+          })
+        if (kind === 'preview') h.actions.handleDeckCueHotkeyUp('top')
+        else h.actions.handleDeckCueHotkeyDown('top')
+        h.actions.handleDeckPlayheadSeek('top', 21)
+        wait.release()
+        await flushCommands()
+        expect(h.native.seek).toHaveBeenCalledExactlyOnceWith('top', 21)
+        expect(h.native.setPlaying).not.toHaveBeenCalledWith('top', true)
+        expect(h.snapshot.top.syncEnabled).toBe(true)
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it.each(['normal', 'pause', 'memory'] as const)(
+    '开启 Loop 时发生 %s，只有原操作仍有效才自动播放',
+    async (action) => {
+      const h = createInteractionHarness()
+      try {
+        const wait = gate()
+        h.native.setLoopFromRange.mockImplementationOnce(async () => {
+          await wait.task
+          Object.assign(h.snapshot.top, {
+            loopActive: true,
+            loopStartBeatIndex: 20,
+            loopStartSec: 10,
+            loopEndSec: 14
+          })
+        })
+        h.actions.handleDeckLoopToggle('top')
+        expect(h.native.setLoopFromRange).toHaveBeenCalledOnce()
+        if (action === 'pause') pauseOtherAppPlayback('main-player')
+        if (action === 'memory') await h.actions.handleDeckMemoryCueRecall('top', { sec: 27 })
+        wait.release()
+        await flushCommands()
+        expect(h.snapshot.top.playing).toBe(action === 'normal')
+        expect(h.cue.top.value).toBe(action === 'memory' ? 27 : 10)
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it.each(['preview', 'back'] as const)('%s 回跳结束前按播放，等回到 Cue 再起播', async (kind) => {
+    const h = createInteractionHarness()
+    try {
+      if (kind === 'preview') {
+        h.actions.handleDeckCueHotkeyDown('top')
+        await flushCommands()
+      } else h.snapshot.top.playing = true
+      const wait = gate()
+      vi.mocked(h.native.setPlaying)
+        .mockClear()
+        .mockImplementationOnce(async () => {
+          await wait.task
+          h.snapshot.top.playing = false
+        })
+      if (kind === 'preview') h.actions.handleDeckCueHotkeyUp('top')
+      else h.actions.handleDeckCueHotkeyDown('top')
+      h.actions.handleDeckPlayPauseToggle('top')
+      await flushCommands()
+      expect(h.native.setPlaying).toHaveBeenCalledExactlyOnceWith('top', false)
+      wait.release()
+      await flushCommands()
+      expect(h.native.seek).toHaveBeenCalledWith('top', 10)
+      expect(h.native.beatsync).toHaveBeenCalledTimes(1)
+      expect(h.snapshot.top.playing).toBe(true)
+      expect(h.snapshot.top.syncEnabled).toBe(true)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it('准备起播时按下 Cue，试听松手之后旧播放不能再起播', async () => {
+    const h = createInteractionHarness()
+    try {
+      const wait = gate()
+      vi.mocked(h.native.beatsync).mockReturnValueOnce(wait.task)
+      h.actions.handleDeckPlayPauseToggle('top')
+      await flushCommands()
+      h.actions.handleDeckCueHotkeyDown('top')
+      await flushCommands()
+      h.actions.handleDeckCueHotkeyUp('top')
+      await flushCommands()
+      wait.release()
+      await flushCommands()
+      expect(h.snapshot.top.playing).toBe(false)
+      expect(h.snapshot.top.syncEnabled).toBe(true)
+    } finally {
+      h.stop()
+    }
+  })
 })
 
 describe('linked drag and pause handoff', () => {

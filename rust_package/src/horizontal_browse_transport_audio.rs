@@ -563,6 +563,41 @@ pub(super) fn prime_master_tempo_state(target: &mut DeckState, output_sample_rat
   ensure_output_samples(target, output_sample_rate);
 }
 
+fn wrap_playing_loop(target: &mut DeckState, step_sec: f64) {
+  if !target.loop_active {
+    return;
+  }
+  if target.loop_pending_entry {
+    if target.current_sec < target.loop_start_sec {
+      return;
+    }
+    target.loop_pending_entry = false;
+  }
+  let length = target.loop_end_sec - target.loop_start_sec;
+  if length <= super::HORIZONTAL_BROWSE_LOOP_POSITION_EPSILON_SEC {
+    return;
+  }
+  // A loop boundary can fall between two samples. Carry that fraction into the
+  // next cycle instead of shortening every cycle by the transport seek tolerance.
+  let overshoot = target.current_sec - target.loop_end_sec;
+  if overshoot >= -1e-9 {
+    let remainder = if overshoot <= step_sec + 1e-9 {
+      overshoot.max(0.0) % length
+    } else {
+      // A seek outside the loop still returns to its start.
+      0.0
+    };
+    target.current_sec = target.loop_start_sec + remainder;
+  } else if target.current_sec
+    < target.loop_start_sec - super::HORIZONTAL_BROWSE_LOOP_POSITION_EPSILON_SEC
+  {
+    target.current_sec = target.loop_start_sec;
+  } else {
+    return;
+  }
+  reset_master_tempo_state(target);
+}
+
 fn sample_deck_rate(target: &mut DeckState, output_sample_rate: f64) -> (f32, f32) {
   let frame_count = target.pcm_data.len() / target.channels as usize;
   if frame_count == 0 {
@@ -594,17 +629,10 @@ fn sample_deck_rate(target: &mut DeckState, output_sample_rate: f64) -> (f32, f3
   let left = l0 + (l1 - l0) * frac;
   let right = r0 + (r1 - r0) * frac;
 
-  let rate = clamp_rate(target.playback_rate);
-  target.current_sec += rate / output_sample_rate;
+  let step_sec = clamp_rate(target.playback_rate) / output_sample_rate;
+  target.current_sec += step_sec;
   target.last_observed_at_ms = -1.0;
-  if target.loop_active
-    && target.loop_end_sec - target.loop_start_sec > 0.0001
-    && (target.current_sec >= target.loop_end_sec - 0.0005
-      || target.current_sec < target.loop_start_sec - 0.0001)
-  {
-    target.current_sec = target.loop_start_sec;
-    reset_master_tempo_state(target);
-  }
+  wrap_playing_loop(target, step_sec);
   if let Some(decoded_end_sec) = decoded_pcm_end_timeline_sec(target) {
     if target.current_sec >= decoded_end_sec && finish_deck_at_decoded_pcm_end(target) {
       return (left, right);
@@ -736,21 +764,14 @@ fn sample_deck_master_tempo(target: &mut DeckState, output_sample_rate: f64) -> 
     target.master_tempo_state.output_offset = 0;
   }
 
-  target.master_tempo_state.playhead_source_frame +=
-    clamp_rate(target.playback_rate) * target.sample_rate as f64 / output_sample_rate.max(1.0);
+  let step_sec = clamp_rate(target.playback_rate) / output_sample_rate.max(1.0);
+  target.master_tempo_state.playhead_source_frame += step_sec * target.sample_rate as f64;
   let audio_sec = target.pcm_start_sec
     + target.master_tempo_state.playhead_source_frame / target.sample_rate as f64;
   target.current_sec =
     super::HorizontalBrowseTransportEngine::audio_sec_to_timeline_sec(target, audio_sec);
   target.last_observed_at_ms = -1.0;
-  if target.loop_active
-    && target.loop_end_sec - target.loop_start_sec > 0.0001
-    && (target.current_sec >= target.loop_end_sec - 0.0005
-      || target.current_sec < target.loop_start_sec - 0.0001)
-  {
-    target.current_sec = target.loop_start_sec;
-    reset_master_tempo_state(target);
-  }
+  wrap_playing_loop(target, step_sec);
 
   if target.duration_sec.is_finite() && target.current_sec >= target.duration_sec {
     target.current_sec = target.duration_sec;
