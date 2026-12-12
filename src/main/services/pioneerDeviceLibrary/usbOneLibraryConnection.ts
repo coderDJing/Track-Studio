@@ -50,10 +50,12 @@ export function openUsbOneLibraryDatabase(
     fs.closeSync(fd)
   }
   const Constructor = require('better-sqlite3-multiple-ciphers') as UsbOneLibraryDatabaseConstructor
-  let lastError: unknown
-  // 匹配现有读取链路；每次仅解锁已有文件，不 rekey、不迁移 cipher profile。
-  for (const legacy of [null, 4]) {
-    const db = new Constructor(databasePath, { readonly, fileMustExist: true, timeout: 5000 })
+  const connect = (legacy: number | null, readOnly: boolean) => {
+    const db = new Constructor(databasePath, {
+      readonly: readOnly,
+      fileMustExist: true,
+      timeout: 5000
+    })
     try {
       db.pragma("cipher = 'sqlcipher'")
       if (legacy !== null) db.pragma(`legacy = ${legacy}`)
@@ -63,9 +65,23 @@ export function openUsbOneLibraryDatabase(
       db.pragma('busy_timeout = 5000')
       return db
     } catch (error) {
-      lastError = error
       db.close()
+      throw error
     }
+  }
+  // 用错误的加密参数打开可写连接时，关闭连接也可能清空 WAL。先只读确认参数。
+  const probe = !readonly && fs.existsSync(databasePath + '-wal')
+  let lastError: unknown
+  for (const legacy of [null, 4]) {
+    try {
+      const db = connect(legacy, readonly || probe)
+      if (!probe) return db
+      db.close()
+    } catch (error) {
+      lastError = error
+      continue
+    }
+    return connect(legacy, false)
   }
   throw new Error(
     `无法解锁 OneLibrary: ${lastError instanceof Error ? lastError.message : String(lastError)}`

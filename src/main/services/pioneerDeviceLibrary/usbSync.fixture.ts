@@ -9,6 +9,7 @@ import { readDeviceCatalog } from './usbDeviceCatalog'
 import { generateDevice } from './usbDeviceGeneration'
 import { baseName, oneName, pdbName, extName } from './usbCatalogFiles'
 import { inspectUsbSync } from './usbSyncDisk'
+import { openUsbOneLibraryDatabase } from './usbOneLibraryConnection'
 import { prepareUsbWriteFiles } from './usbWrite'
 import { configureUsbRecovery, usbRecovery } from './usbLocalRecovery'
 import { usbFileHash, resolveUsbFile } from './usbWriteFiles'
@@ -57,6 +58,84 @@ async function run() {
     assert.ok(offer && offer.actions.includes('undo'))
     await store.resolve(root, 'undo', offer.revision)
   }
+  async function prepareShared(request: PioneerUsbWriteOperation) {
+    let proof = ''
+    await assert.rejects(prepare(request), (error: unknown) => {
+      if (error instanceof Error && 'revision' in error && typeof error.revision === 'string')
+        proof = error.revision
+      return !!proof
+    })
+    return prepare(request, proof)
+  }
+  async function checkOneLibraryWal() {
+    const source = path.join(dir, 'wal-source.db')
+    const wal = file(oneName + '-wal')
+    const shm = file(oneName + '-shm')
+    createSqlCatalog(source, catalog)
+    const db = openUsbOneLibraryDatabase(source, false)
+    let frameSize: number
+    try {
+      db.pragma('journal_mode = WAL')
+      db.pragma('wal_autocheckpoint = 0')
+      frameSize = Number(db.pragma('page_size', { simple: true })) + 24
+      db.exec("UPDATE playlist SET name = 'WAL Set' WHERE playlist_id = 1")
+      db.transaction(() => {
+        db.exec("INSERT INTO history VALUES (3, 1, 'WAL History', 0, 0)")
+        db.exec('INSERT INTO history_content VALUES (3, 1, 1)')
+      })()
+      // Capture before the last connection closes and checkpoints the committed changes.
+      await fs.copyFile(source, file(oneName))
+      await fs.copyFile(source + '-wal', wal)
+      await fs.copyFile(source + '-shm', shm)
+    } finally {
+      db.close()
+    }
+    const original = await fs.readFile(wal)
+    const hashes = () => Promise.all([file(oneName), wal, shm].map(usbFileHash))
+    const before = await hashes()
+    const preview = await inspect()
+    assert.equal(preview.state, 'separate', preview.detail)
+    assert.deepEqual(preview.actions, ['merge'])
+    const operation = {
+      kind: 'manage-library',
+      action: 'merge',
+      revision: preview.revision,
+      choices: {}
+    } as const
+    const history = await prepare({
+      kind: 'delete-history',
+      historyId: 3,
+      expectedName: 'WAL History'
+    })
+    assert.equal(history.summary.deletedHistory?.trackCount, 1)
+    const shifted = await prepareShared({ kind: 'shift-grid', offsetMs: 25, trackId: 1 })
+    assert.ok(!shifted.replacements.some((item) => item.target === file(oneName)))
+    assert.deepEqual(shifted.deletions, [])
+    const write = await prepare(operation)
+    assert.deepEqual(await hashes(), before)
+    assert.deepEqual(write.deletions.sort(), [wal, shm].sort())
+    await fs.writeFile(wal, original.subarray(0, -frameSize))
+    await assert.rejects(store.commit(write), /变化/)
+    const blocked = await inspect()
+    assert.equal(blocked.state, 'protected')
+    assert.deepEqual(blocked.actions, [])
+    assert.match(blocked.detail ?? '', /exportLibrary\.db-wal/)
+    await assert.rejects(prepare(operation), /事务/)
+    await fs.writeFile(wal, original)
+    await store.commit(write)
+    assert.equal((await inspect()).state, 'unified')
+    for (const name of [oneName, baseName]) {
+      const saved = readSqlCatalog(file(name))
+      assert.ok(saved.playlist.some((row) => row.name === 'WAL Set'))
+      assert.ok(saved.history.some((row) => row.name === 'WAL History'))
+    }
+    await undo()
+    assert.deepEqual(await hashes(), before)
+    await fs.unlink(file(oneName))
+    assert.equal((await inspect()).state, 'protected')
+    await fs.unlink(wal)
+    await fs.unlink(shm)
+  }
   try {
     await fs.mkdir(database, { recursive: true })
     await fs.writeFile(path.join(root, '.frkb-usb-id.json'), JSON.stringify({ uuid: usbUuid }))
@@ -78,6 +157,7 @@ async function run() {
       () => assert.fail('unexpected OneLibrary'),
       () => undefined
     )
+    await checkOneLibraryWal()
     createSqlCatalog(file(oneName), catalog)
     const first = await inspect()
     assert.equal(first.state, 'separate')
@@ -115,14 +195,8 @@ async function run() {
       ...operation,
       plan: { ...operation.plan, commands: [...operation.plan.commands] }
     }
-    let proof = ''
-    await assert.rejects(prepare(request), (error: unknown) => {
-      if (error instanceof Error && 'revision' in error && typeof error.revision === 'string')
-        proof = error.revision
-      return !!proof
-    })
     await assert.rejects(prepare(request, 'stale'), /确认期间/)
-    const shared = await prepare(request, proof)
+    const shared = await prepareShared(request)
     assert.equal(shared.summary.libraries.length, 2)
     const split = structuredClone(catalog)
     const independentPath = '/PIONEER/USBANLZ/3/ANLZ0000.DAT'
@@ -198,9 +272,12 @@ async function run() {
     await fs.copyFile(file(baseName), copy)
     assert.equal(readSqlCatalog(copy).content[0].bpmx100, 12800)
     assert.equal(readDeviceCatalog(await fs.readFile(file(pdbName))).content[0].bpmx100, 12800)
-    await fs.writeFile(file(oneName + '-wal'), 'uncommitted')
-    await assert.rejects(inspect(), /事务/)
-    await fs.unlink(file(oneName + '-wal'))
+    for (const name of [oneName + '-wal', oneName + '-journal', baseName + '-wal']) {
+      await fs.writeFile(file(name), 'uncommitted')
+      assert.equal((await inspect()).state, 'protected')
+      await assert.rejects(prepare(request), /事务/)
+      await fs.unlink(file(name))
+    }
     const reordered = await prepare({
       kind: 'remove-from-playlist',
       playlistId: 1,

@@ -483,12 +483,13 @@ describe('ejecting a USB with both library formats', () => {
 
 describe('rekordbox USB menu', () => {
   it.each([
-    ['separate', 'mergeTitle'],
+    [undefined, 'action.merge'],
+    ['separate', 'action.merge'],
     ['single', 'action.complete'],
     ['pending', 'action.sync'],
     ['conflict', 'resolveTitle'],
     ['unified', 'manage'],
-    ['protected', 'manage'],
+    ['protected', 'action.merge'],
     ['repair', 'action.repair'],
     ['interrupted', 'recoveryTitle']
   ] as const)('labels the command for %s', async (syncState, label) => {

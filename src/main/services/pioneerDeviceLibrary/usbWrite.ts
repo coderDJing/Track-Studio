@@ -455,8 +455,17 @@ export const prepareUsbWriteFiles = async (
       const write = await stageEngineWrite(root, request, stage, remember, engineSong)
       return await finish(write.replacements, write.deletions, write.summary)
     }
-    const { ready, pdbPath, onePath, extPath, pdbBytes, stagedOneLibrary, unified, finalize } =
-      await prepareUsbCatalog(root, stage, request, remember)
+    const {
+      ready,
+      pdbPath,
+      onePath,
+      extPath,
+      pdbBytes,
+      stagedOneLibrary,
+      oneSourceHash,
+      unified,
+      finalize
+    } = await prepareUsbCatalog(root, stage, request, remember)
     if (ready) return await finish(ready.replacements, ready.deletions, ready.summary)
     const snapshots: UsbSnapshotMap = {}
     const pdb = pdbBytes ? new UsbPdbEditor(pdbBytes) : undefined
@@ -540,7 +549,7 @@ export const prepareUsbWriteFiles = async (
     }
     if (mutations.oneLibrary) {
       await mutateUsbOneLibraryCopy(stagedOneLibrary, mutations.oneLibrary, root)
-      if ((await usbFileHash(stagedOneLibrary)) !== expected.get(onePath))
+      if ((await usbFileHash(stagedOneLibrary)) !== oneSourceHash)
         replacements.push({ target: onePath, staged: stagedOneLibrary })
     }
     const removed: UsbTrackRecord[] = []

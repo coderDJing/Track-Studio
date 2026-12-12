@@ -5,7 +5,8 @@ import type {
   PioneerUsbWriteRequest,
   PioneerUsbWriteSummary
 } from '../../../shared/pioneerUsbWrite'
-import { baseName, oneName, pdbName, extName, catalogNames } from './usbCatalogFiles'
+import { baseName, oneName, pdbName, extName, sidecars } from './usbCatalogFiles'
+import { readUsbCatalogSources } from './usbCatalogStage'
 import {
   loadSyncDisk,
   planDisk,
@@ -13,16 +14,12 @@ import {
   stageSyncCatalog,
   verifyResources
 } from './usbSyncDisk'
-import { type UsbReplacement, usbFileHash, resolveUsbFile } from './usbWriteFiles'
+import { type UsbReplacement, resolveUsbFile, usbFileHash } from './usbWriteFiles'
 import { readSqlCatalog, catalogDigest } from './usbCatalog'
 import { readDeviceCatalog } from './usbDeviceCatalog'
 import { synchronizedCatalogs } from './usbReconcile'
 import { readPioneerUsbUuid } from './usbIdentity'
-import {
-  removeDeviceLibraryHistory,
-  removeOneLibraryHistoryCopy,
-  stageUsbHistoryDeletion
-} from './usbHistoryWrite'
+import { removeDeviceLibraryHistory, removeOneLibraryHistoryCopy } from './usbHistoryWrite'
 
 type Remember = (file: string) => Promise<string | null>
 type PreparedCatalog = {
@@ -38,26 +35,20 @@ export async function prepareUsbCatalog(
 ) {
   const { libraryType, operation } = request
   if (libraryType === 'engineLibrary') throw new Error('无效的设备类型')
-  const directory = path.join(root, 'PIONEER', 'rekordbox')
+  const sources = await readUsbCatalogSources(root, remember)
+  const { directory, hashes } = sources
   const file = (name: string) => path.join(directory, name)
   const pdbPath = file(pdbName),
     extPath = file(extName),
     onePath = file(oneName),
     basePath = file(baseName)
-  const before = new Map<string, string | null>()
-  for (const name of catalogNames) before.set(file(name), await remember(file(name)))
   await remember(path.join(root, '.frkb-usb-id.json'))
   if (request.usbUuid && (await readPioneerUsbUuid(root)) !== request.usbUuid)
     throw new Error('设备已更换，请重新选择')
   const proof = await usbRecovery()?.checkpoint(root)
-  const unified = !!before.get(basePath) || !!proof
-  const clean = (target: string) =>
-    ['-wal', '-journal', '-shm'].map((suffix) => target + suffix).filter((side) => before.get(side))
-  for (const target of [onePath, basePath])
-    for (const side of clean(target)) {
-      if (!before.get(target) || (!side.endsWith('-shm') && (await fs.stat(side)).size))
-        throw new Error('曲库存在未结束的数据库事务，请先用 rekordbox 正常弹出设备')
-    }
+  const unified = !!hashes.get(baseName) || !!proof
+  const clean = (name: string) =>
+    sidecars.filter((suffix) => hashes.get(name + suffix)).map((suffix) => file(name + suffix))
   const summary = (replacements: UsbReplacement[], both = unified): PioneerUsbWriteSummary => ({
     libraries: both ? ['deviceLibrary', 'oneLibrary'] : [libraryType],
     deletedTrackCount: 0,
@@ -69,7 +60,7 @@ export async function prepareUsbCatalog(
   let pdbBytes: Buffer | undefined
   let ready: PreparedCatalog | undefined
   if (operation.kind === 'manage-library' || operation.kind === 'edit-tree' || unified) {
-    const disk = await loadSyncDisk(root, stage, remember, proof)
+    const disk = await loadSyncDisk(root, stage, sources, proof)
     if (unified && operation.kind !== 'manage-library') {
       if (disk.one && disk.device) {
         const prior = new Map(
@@ -117,22 +108,21 @@ export async function prepareUsbCatalog(
         }
       }
     }
-  } else if (operation.kind !== 'delete-history') {
-    if (before.get(pdbPath)) pdbBytes = await fs.readFile(pdbPath)
-    if (before.get(onePath)) {
-      await fs.copyFile(onePath, stagedOneLibrary)
-      if ((await usbFileHash(stagedOneLibrary)) !== before.get(onePath))
-        throw new Error('OneLibrary 在复制期间发生变化')
-    }
+  } else {
+    const history = operation.kind === 'delete-history'
+    if (hashes.get(pdbName) && (!history || libraryType === 'deviceLibrary'))
+      pdbBytes = await fs.readFile(pdbPath)
+    if (hashes.get(oneName) && (!history || libraryType === 'oneLibrary' || sources.hasOneWal))
+      await sources.copy(oneName, stagedOneLibrary)
   }
   async function finalize(replacements: UsbReplacement[]) {
-    const deletions = replacements.some((item) => item.target === onePath) ? clean(onePath) : []
+    const deletions = replacements.some((item) => item.target === onePath) ? clean(oneName) : []
     if (unified) {
       const device = replacements.find((item) => item.target === pdbPath)?.staged ?? pdbPath
       const ext = replacements.find((item) => item.target === extPath)?.staged ?? extPath
       const legacy = readDeviceCatalog(
         await fs.readFile(device),
-        before.get(extPath) ? await fs.readFile(ext) : undefined
+        hashes.get(extName) ? await fs.readFile(ext) : undefined
       )
       const sql = readSqlCatalog(stagedOneLibrary)
       if (!synchronizedCatalogs(legacy, sql)) throw new Error('保存后两套曲库的内容不一致')
@@ -140,35 +130,28 @@ export async function prepareUsbCatalog(
         catalogDigest(sql) !== catalogDigest(readSqlCatalog(path.join(stage, 'source-' + baseName)))
       ) {
         replacements.push({ target: basePath, staged: stagedOneLibrary })
-        deletions.push(...clean(basePath))
+        deletions.push(...clean(baseName))
       }
     }
     return deletions
   }
   if (operation.kind === 'delete-history') {
-    const target = libraryType === 'oneLibrary' ? onePath : pdbPath
-    const hash = before.get(target)
-    if (!hash) throw new Error('所选曲库不存在')
-    let trackCount: number
+    if (!hashes.get(libraryType === 'oneLibrary' ? oneName : pdbName))
+      throw new Error('所选曲库不存在')
+    let trackCount = 0
     const replacements: UsbReplacement[] = []
-    if (unified) {
+    if (unified || libraryType === 'deviceLibrary') {
       const old = removeDeviceLibraryHistory(pdbBytes!, operation)
-      trackCount = removeOneLibraryHistoryCopy(stagedOneLibrary, root, operation)
-      if (trackCount !== old.trackCount) throw new Error('两套曲库的历史成员不一致')
+      trackCount = old.trackCount
       const staged = path.join(stage, 'deleted-history.pdb')
       await fs.writeFile(staged, old.bytes)
-      replacements.push({ target: pdbPath, staged }, { target: onePath, staged: stagedOneLibrary })
-    } else {
-      const output = await stageUsbHistoryDeletion(
-        root,
-        stage,
-        target,
-        hash,
-        libraryType,
-        operation
-      )
-      trackCount = output.trackCount
-      replacements.push(output.replacement)
+      replacements.push({ target: pdbPath, staged })
+    }
+    if (unified || libraryType === 'oneLibrary') {
+      const count = removeOneLibraryHistoryCopy(stagedOneLibrary, root, operation)
+      if (unified && trackCount !== count) throw new Error('两套曲库的历史成员不一致')
+      trackCount = count
+      replacements.push({ target: onePath, staged: stagedOneLibrary })
     }
     const deletions = await finalize(replacements)
     ready = {
@@ -180,5 +163,20 @@ export async function prepareUsbCatalog(
       }
     }
   }
-  return { ready, pdbPath, onePath, extPath, pdbBytes, stagedOneLibrary, unified, finalize }
+  // 仅改 ANLZ 时不能因为暂存副本合入了 WAL 就重写原库。同步改动仍须与合入后的原始内容比较。
+  const oneSourceHash =
+    sources.hasOneWal && !ready
+      ? await usbFileHash(unified ? path.join(stage, 'source-' + oneName) : stagedOneLibrary)
+      : hashes.get(oneName)
+  return {
+    ready,
+    pdbPath,
+    onePath,
+    extPath,
+    pdbBytes,
+    stagedOneLibrary,
+    oneSourceHash,
+    unified,
+    finalize
+  }
 }

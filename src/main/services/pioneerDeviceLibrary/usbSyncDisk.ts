@@ -33,7 +33,8 @@ import {
   type UsbReplacement
 } from './usbWriteFiles'
 
-import { pdbName, extName, oneName, baseName, sidecars, catalogNames } from './usbCatalogFiles'
+import { pdbName, extName, oneName, baseName, sidecars } from './usbCatalogFiles'
+import { readUsbCatalogSources, UsbCatalogTransactionError } from './usbCatalogStage'
 type Remember = (file: string) => Promise<string | null>
 type Disk = {
   recoveredBase?: boolean
@@ -55,22 +56,10 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export async function loadSyncDisk(
   root: string,
   stage: string,
-  remember: Remember,
+  sources: Awaited<ReturnType<typeof readUsbCatalogSources>>,
   proof?: UsbSyncProof
 ): Promise<Disk> {
-  const directory = path.join(root, 'PIONEER', 'rekordbox')
-  const hashes = new Map<string, string | null>()
-  for (const name of catalogNames) hashes.set(name, await remember(path.join(directory, name)))
-  for (const sql of [oneName, baseName])
-    for (const suffix of sidecars) {
-      const item = sql + suffix
-      if (!hashes.get(item)) continue
-      if (
-        !hashes.get(sql) ||
-        (suffix !== '-shm' && (await fs.stat(path.join(directory, item))).size)
-      )
-        throw new Error('数据库存在未结束的事务或孤立文件 ' + item)
-    }
+  const { directory, hashes } = sources
   const revision = createHash('sha256')
     .update(JSON.stringify([[...hashes], hashes.get(baseName) ? null : proof?.digest]))
     .digest('hex')
@@ -78,8 +67,7 @@ export async function loadSyncDisk(
   for (const name of [pdbName, extName, oneName, baseName]) {
     if (!hashes.get(name)) continue
     const copy = path.join(stage, 'source-' + name)
-    await fs.copyFile(path.join(directory, name), copy)
-    if ((await usbFileHash(copy)) !== hashes.get(name)) throw new Error('读取期间设备内容发生变化')
+    await sources.copy(name, copy)
     if (name === pdbName) disk.pdb = await fs.readFile(copy)
     else if (name === extName) disk.ext = await fs.readFile(copy)
     else
@@ -206,7 +194,8 @@ export async function inspectUsbSync(
       await assertUsbFileContainment(root, file)
       return optionalUsbFileHash(file)
     }
-    const disk = await loadSyncDisk(root, stage, remember, proof)
+    const sources = await readUsbCatalogSources(root, remember)
+    const disk = await loadSyncDisk(root, stage, sources, proof)
     const { report } = planDisk(disk, {}, includeDetails)
     for (const [name, hash] of disk.hashes)
       if ((await remember(path.join(disk.directory, name))) !== hash)
@@ -215,6 +204,17 @@ export async function inspectUsbSync(
       ? disk.hashes.get(baseName)
       : undefined
     return verifiedBase ? { ...report, verifiedBase } : report
+  } catch (error) {
+    if (!(error instanceof UsbCatalogTransactionError)) throw error
+    return {
+      state: 'protected',
+      detail: error.message,
+      revision: '',
+      actions: [],
+      conflicts: [],
+      tracks: 0,
+      playlists: 0
+    }
   } finally {
     await fs.rm(stage, { recursive: true, force: true })
   }
@@ -284,8 +284,9 @@ export async function stageSyncCatalog(
         await fs.copyFile(path.join(stage, 'source-' + oneName), sql)
         patchSqlCatalog(sql, one, catalog)
       } else createSqlCatalog(sql, catalog)
-      await put(oneName, sql)
     }
+    // 内容相同也可能已有 WAL 合入副本。主库和旁路文件必须在同一笔写入中处理。
+    await put(oneName, sql)
     if (
       target === 'both' &&
       (disk.recoveredBase || !disk.base || catalogDigest(disk.base) !== catalogDigest(catalog))

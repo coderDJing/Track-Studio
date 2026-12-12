@@ -1,12 +1,6 @@
 import { createHash } from 'node:crypto'
-import fs from 'node:fs/promises'
-import path from 'node:path'
-import type {
-  PioneerUsbLibraryType,
-  PioneerUsbWriteOperation
-} from '../../../shared/pioneerUsbWrite'
+import type { PioneerUsbWriteOperation } from '../../../shared/pioneerUsbWrite'
 import { UsbPdbContainer } from './usbPdbContainer'
-import { usbFileHash } from './usbWriteFiles'
 import {
   assertUsbOneLibraryStagedCopy,
   openUsbOneLibraryDatabase,
@@ -135,24 +129,4 @@ export function removeOneLibraryHistoryCopy(
   } finally {
     db.close()
   }
-}
-
-export async function stageUsbHistoryDeletion(
-  root: string,
-  stage: string,
-  target: string,
-  originalHash: string,
-  libraryType: PioneerUsbLibraryType,
-  operation: DeleteHistory
-) {
-  const staged = path.join(stage, path.basename(target))
-  await fs.copyFile(target, staged)
-  if ((await usbFileHash(staged)) !== originalHash) throw new Error('数据库在复制期间发生变化')
-  if (libraryType === 'oneLibrary') {
-    const trackCount = removeOneLibraryHistoryCopy(staged, root, operation)
-    return { replacement: { target, staged }, trackCount }
-  }
-  const result = removeDeviceLibraryHistory(await fs.readFile(staged), operation)
-  await fs.writeFile(staged, result.bytes)
-  return { replacement: { target, staged }, trackCount: result.trackCount }
 }

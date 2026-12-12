@@ -127,7 +127,13 @@ onMounted(() => {
           <strong v-if="!comparing || report.state === 'repair'">{{
             tr('state.' + report.state)
           }}</strong>
-          <p v-if="report.state !== 'interrupted' && report.mergedTracks === undefined">
+          <p
+            v-if="
+              report.state !== 'interrupted' &&
+              report.state !== 'protected' &&
+              report.mergedTracks === undefined
+            "
+          >
             {{ tr('counts', { tracks: report.tracks, lists: report.playlists }) }}
           </p>
           <p v-if="report.deviceOnly !== undefined">
@@ -161,7 +167,9 @@ onMounted(() => {
         <button v-if="comparing && review" class="button" @click="review = false">
           {{ tr('compare.back') }}
         </button>
-        <button v-if="error" class="button" @click="load">{{ tr('checkAgain') }}</button>
+        <button v-if="error || report?.state === 'protected'" class="button" @click="load">
+          {{ tr('checkAgain') }}
+        </button>
         <button
           v-if="comparing && !review"
           class="button button--primary"
