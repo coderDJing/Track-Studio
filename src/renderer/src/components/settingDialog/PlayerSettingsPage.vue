@@ -6,7 +6,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 import {
   PLAYBACK_RANGE_SECTION_KINDS,
-  PLAYBACK_RANGE_SECTION_LABELS,
+  PLAYBACK_RANGE_SECTION_OPTIONS,
   normalizePlaybackRangeSectionKinds,
   type PlaybackRangeMode,
   type PlaybackRangeSectionMatchMode
@@ -95,26 +95,39 @@ const playbackRangeSectionMatchModeOptions = computed(() => [
   { label: t('player.playbackRangeSectionMatchLast'), value: 'last' }
 ])
 
-const playbackRangeSectionKindOptions = computed(() =>
-  PLAYBACK_RANGE_SECTION_KINDS.map((kind) => ({
-    label: PLAYBACK_RANGE_SECTION_LABELS[kind],
-    value: kind
-  }))
-)
-
 const playbackRangeSelectedSectionKinds = computed(
   () => new Set(normalizePlaybackRangeSectionKinds(runtime.setting.playbackRangeSectionKinds))
 )
 
-const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked: boolean) => {
-  const selected = new Set(
-    normalizePlaybackRangeSectionKinds(runtime.setting.playbackRangeSectionKinds)
-  )
-  if (checked) {
-    selected.add(kind)
-  } else if (selected.size > 1) {
-    selected.delete(kind)
+const playbackRangeSectionKindOptions = computed(() => {
+  const selected = playbackRangeSelectedSectionKinds.value
+  return PLAYBACK_RANGE_SECTION_OPTIONS.map(({ label, kinds }) => {
+    const count = kinds.filter((kind) => selected.has(kind)).length
+    const checked = count === kinds.length
+    const indeterminate = count > 0 && !checked
+    const disabled = checked && count === selected.size
+    return {
+      label,
+      kinds,
+      checked,
+      indeterminate,
+      disabled,
+      hint: disabled
+        ? t('player.playbackRangeLastSection')
+        : indeterminate
+          ? t('player.playbackRangePartialSection')
+          : ''
+    }
+  })
+})
+
+const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], checked: boolean) => {
+  const selected = new Set(playbackRangeSelectedSectionKinds.value)
+  for (const kind of kinds) {
+    if (checked) selected.add(kind)
+    else selected.delete(kind)
   }
+  if (!selected.size) return
   runtime.setting.playbackRangeSectionKinds = PLAYBACK_RANGE_SECTION_KINDS.filter((item) =>
     selected.has(item)
   )
@@ -250,18 +263,21 @@ const togglePlaybackRangeSectionKind = (kind: SongStructureSectionKind, checked:
         <template v-if="playbackRangeModeModel === 'section'">
           <SettingRow id="playbackRangeSectionKinds">
             <div class="settings-checkbox-list">
-              <singleCheckbox
+              <bubbleBoxTrigger
                 v-for="option in playbackRangeSectionKindOptions"
-                :id="`setting-checkbox-playbackRangeSection-${option.value}`"
-                :key="option.value"
-                class="settings-checkbox-list__item"
-                :model-value="playbackRangeSelectedSectionKinds.has(option.value)"
-                @change="
-                  (checked) => togglePlaybackRangeSectionKind(option.value, Boolean(checked))
-                "
+                :key="option.label"
+                :title="option.hint"
               >
-                {{ option.label }}
-              </singleCheckbox>
+                <singleCheckbox
+                  :id="`setting-checkbox-playbackRangeSection-${option.kinds[0]}`"
+                  :model-value="option.checked"
+                  :indeterminate="option.indeterminate"
+                  :disabled="option.disabled"
+                  @change="(checked) => togglePlaybackRangeSectionKind(option.kinds, checked)"
+                >
+                  {{ option.label }}
+                </singleCheckbox>
+              </bubbleBoxTrigger>
             </div>
           </SettingRow>
 

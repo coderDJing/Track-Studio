@@ -47,6 +47,8 @@
     "playbackRangeModeCustom": "自定义区间",
     "playbackRangeModeSection": "指定段落",
     "playbackRangeSectionKinds": "段落标签",
+    "playbackRangeLastSection": "至少保留一个段落标签。要取消此项，请先勾选其他标签。",
+    "playbackRangePartialSection": "当前只匹配一个版本的分析结果。勾选后会同时匹配新旧版本。",
     "playbackRangeSectionMatchMode": "命中方式",
     "playbackRangeSectionMatchAll": "全部",
     "playbackRangeSectionMatchFirst": "第一个",

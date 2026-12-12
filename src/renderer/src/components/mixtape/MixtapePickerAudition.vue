@@ -4,6 +4,7 @@ import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vu
 import { useI18n } from 'vue-i18n'
 import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
 import type { MixtapePickerTrack } from '@shared/mixtapePicker'
+import { PLAYBACK_RANGE_SECTION_LABELS } from '@shared/playbackRange'
 import { formatMixtapeChapterTimestamp as time } from '@shared/mixtapeChapterText'
 import type { WaveformGlobalOverviewData } from '@shared/waveformSurfaceCache'
 import type { useOrderTrackPreview } from '@renderer/composables/mixtape/useOrderTrackPreview'
@@ -169,7 +170,7 @@ onBeforeUnmount(() => {
           }"
           @click="seek(section.startSec)"
         >
-          {{ section.kind.toUpperCase() }}
+          {{ PLAYBACK_RANGE_SECTION_LABELS[section.kind] }}
         </button>
       </div>
     </div>

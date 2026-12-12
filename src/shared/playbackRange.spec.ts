@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION } from './songStructure'
-import { resolvePlaybackRangeHandleVisual } from './playbackRange'
+import {
+  DEFAULT_PLAYBACK_RANGE_SECTION_KINDS,
+  PLAYBACK_RANGE_SECTION_OPTIONS,
+  resolvePlaybackRangeHandleVisual
+} from './playbackRange'
+
+it('offers each DJ label once and groups the current and legacy selection keys', () => {
+  expect(PLAYBACK_RANGE_SECTION_OPTIONS).toEqual([
+    { label: 'INTRO', kinds: ['intro'] },
+    { label: 'GROOVE', kinds: ['body', 'groove'] },
+    { label: 'BUILD', kinds: ['build'] },
+    { label: 'DROP', kinds: DEFAULT_PLAYBACK_RANGE_SECTION_KINDS },
+    { label: 'BREAKDOWN', kinds: ['breakdown'] },
+    { label: 'BRIDGE', kinds: ['bridge'] },
+    { label: 'OUTRO', kinds: ['outro'] }
+  ])
+})
 
 const createDropStructure = (durationSec = 60) => ({
   formatVersion: 1,

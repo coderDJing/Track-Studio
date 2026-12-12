@@ -1,4 +1,5 @@
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+import type { SongStructureSection } from '@shared/songStructure'
 import confirmDialog from '@renderer/components/confirmDialog'
 import { useMixtapePreviewOutput } from './useMixtapePreviewOutput'
 import type { useMixtape } from '../useMixtape'
@@ -15,7 +16,7 @@ type Mix = Pick<
   | 'outputDialogVisible'
   | 't'
 >
-type Section = { kind: string; startSec: number; endSec: number }
+type Section = Pick<SongStructureSection, 'kind' | 'startSec' | 'endSec'>
 
 export function useOrderTrackPreview(
   mix: Mix,

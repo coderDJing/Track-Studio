@@ -47,6 +47,8 @@
     "playbackRangeModeCustom": "Custom range",
     "playbackRangeModeSection": "Song sections",
     "playbackRangeSectionKinds": "Section tags",
+    "playbackRangeLastSection": "Select another tag before clearing the last one.",
+    "playbackRangePartialSection": "Only one analysis version is selected. Check this tag to match both current and legacy results.",
     "playbackRangeSectionMatchMode": "Match mode",
     "playbackRangeSectionMatchAll": "All",
     "playbackRangeSectionMatchFirst": "First",

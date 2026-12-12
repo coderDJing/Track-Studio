@@ -19,15 +19,25 @@ export const PLAYBACK_RANGE_SECTION_KINDS = [
 
 export const PLAYBACK_RANGE_SECTION_LABELS: Record<SongStructureSectionKind, string> = {
   intro: 'INTRO',
-  lift: 'LIFT',
-  body: 'BODY',
-  bridge: 'BRIDGE',
-  groove: 'GROOVE',
-  breakdown: 'BREAK',
+  body: 'GROOVE',
   build: 'BUILD',
-  drop: 'DROP',
-  outro: 'OUTRO'
+  lift: 'DROP',
+  breakdown: 'BREAKDOWN',
+  bridge: 'BRIDGE',
+  outro: 'OUTRO',
+  groove: 'GROOVE',
+  drop: 'DROP'
 }
+
+// One checkbox per DJ label, including both current and legacy analysis keys.
+export const PLAYBACK_RANGE_SECTION_OPTIONS = [
+  ...new Set(Object.values(PLAYBACK_RANGE_SECTION_LABELS))
+].map((label) => ({
+  label,
+  kinds: PLAYBACK_RANGE_SECTION_KINDS.filter(
+    (kind) => PLAYBACK_RANGE_SECTION_LABELS[kind] === label
+  )
+}))
 
 export const DEFAULT_PLAYBACK_RANGE_SECTION_KINDS = [
   'lift',

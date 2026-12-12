@@ -521,14 +521,10 @@
 }
 
 .settings-checkbox-list {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
   gap: 10px 14px;
-  max-width: 420px;
-}
-
-.settings-checkbox-list__item {
-  min-width: 86px;
+  width: min(100%, 520px);
 }
 
 .settings-format-list {

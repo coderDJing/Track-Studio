@@ -40,7 +40,6 @@ const structure = computed(() => {
         sections: timeline.sections.map((s) => ({
           ...s,
           kind: productSectionKind(s.kind),
-          label: s.kind.toUpperCase(),
           confidence: 0.76
         }))
       }
@@ -53,7 +52,6 @@ const structure = computed(() => {
       startSec: s.startSec,
       endSec: s.endSec,
       kind: s.kind,
-      label: PLAYBACK_RANGE_SECTION_LABELS[s.kind],
       variant: 'variant' in s ? s.variant : 0,
       fillStartSec:
         'fill' in s &&
@@ -108,18 +106,19 @@ const structureSections = computed(() => {
     const startSec = section.startSec
     const endSec = Math.min(duration, section.endSec)
     if (endSec <= startSec) return []
-    const label = section.variant ? `${section.label} ${section.variant}` : section.label
+    const name = PLAYBACK_RANGE_SECTION_LABELS[section.kind]
     const fillStart = section.fillStartSec
     const hasFill = fillStart !== null && fillStart >= startSec && fillStart < endSec
     const seekHint = t('player.seekToSection', {
-      section: label,
+      section: section.variant ? `${name} ${section.variant}` : name,
       time: formatPlayerTime(startSec)
     })
     return [
       {
         key: `${section.kind}-${startSec}-${index}`,
         kind: section.kind,
-        label,
+        name,
+        variant: section.variant,
         fillWidth: hasFill ? `${(100 * (endSec - fillStart)) / (endSec - startSec)}%` : undefined,
         tooltip: hasFill ? `${seekHint} · Fill ${formatPlayerTime(fillStart)}` : seekHint,
         startSec,
@@ -151,9 +150,9 @@ const activeSection = computed(() => {
     :class="{ 'player-structure-rail--empty': !structureSections.length }"
   >
     <bubbleBoxTrigger
-      tag="button"
       v-for="section in structureSections"
       :key="section.key"
+      tag="button"
       type="button"
       class="player-structure-rail__segment"
       :title="section.tooltip"
@@ -172,7 +171,12 @@ const activeSection = computed(() => {
         :style="{ width: section.fillWidth }"
         aria-hidden="true"
       ></span>
-      <span class="player-structure-rail__label">{{ section.label }}</span>
+      <span class="player-structure-rail__label">
+        {{ section.name }}
+        <span v-if="section.variant" class="player-structure-rail__variant">
+          {{ ` ${section.variant}` }}
+        </span>
+      </span>
     </bubbleBoxTrigger>
   </div>
 </template>
@@ -245,7 +249,7 @@ const activeSection = computed(() => {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  padding: 0 4px;
+  padding: 0 1px;
   color: rgba(12, 18, 28, 0.9);
   font-size: 7px;
   font-weight: 800;
@@ -259,6 +263,18 @@ const activeSection = computed(() => {
 
 @container (width < 36px) {
   .player-structure-rail__label {
+    visibility: hidden;
+  }
+}
+
+@container (width < 44px) {
+  .player-structure-rail__variant {
+    display: none;
+  }
+}
+
+@container (width < 56px) {
+  .player-structure-rail__segment--breakdown .player-structure-rail__label {
     visibility: hidden;
   }
 }
