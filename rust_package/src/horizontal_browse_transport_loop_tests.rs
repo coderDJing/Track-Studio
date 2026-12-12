@@ -30,6 +30,44 @@ fn quantized_loop_keeps_existing_grid_alignment() {
 }
 
 #[test]
+fn solo_quantized_loop_plays_the_remainder_of_the_beat_before_wrapping() {
+  let deck = DeckId::Top;
+  let mut engine = loop_engine();
+  engine.output_sample_rate = 44_100;
+  let top = engine.deck_mut(deck);
+  top.file_path = Some("solo.wav".to_string());
+  top.loaded_file_path = top.file_path.clone();
+  top.sample_rate = 44_100;
+  top.channels = 1;
+  top.pcm_data = std::sync::Arc::new(vec![0.5; 2 * 44_100]);
+  top.master_tempo_enabled = false;
+  top.current_sec = 0.9;
+  top.last_observed_at_ms = -1.0;
+  assert!(engine.set_loop_from_range(deck, 1.0, 1.5, false));
+  assert!(!engine.top.loop_pending_entry);
+  engine.deactivate_loop(deck);
+  engine.top.playing = true;
+  engine.set_loop_from_range_command(deck, 1.0, 1.5, false);
+  for _ in 0..441 {
+    engine.sample_deck(deck);
+  }
+  assert!((engine.top.current_sec - 0.91).abs() < 1e-8);
+  assert!(engine.top.loop_pending_entry);
+  for _ in 0..26_460 {
+    engine.sample_deck(deck);
+  }
+  assert!((engine.top.current_sec - 1.01).abs() < 1e-8);
+  assert!(!engine.top.loop_pending_entry);
+  engine.seek(deck, 1000.0, 0.9);
+  engine.set_loop_from_range_command(deck, 1.0, 1.5, false);
+  assert!(engine.top.loop_pending_entry);
+  engine.seek(deck, 1010.0, 0.5);
+  assert!(!engine.top.loop_pending_entry);
+  engine.sample_deck(deck);
+  assert_eq!(engine.top.current_sec, 1.0);
+}
+
+#[test]
 fn exact_loop_steps_preserve_start_and_beat_duration() {
   let mut engine = loop_engine();
   assert!(engine.set_loop_from_range(DeckId::Top, 1.23, 5.23, true));

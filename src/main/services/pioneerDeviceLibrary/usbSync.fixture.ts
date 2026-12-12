@@ -67,6 +67,63 @@ async function run() {
     })
     return prepare(request, proof)
   }
+  async function checkReusedWal() {
+    const source = path.join(dir, 'reused.db')
+    const wal = file(oneName + '-wal')
+    const one = structuredClone(catalog)
+    const cover = '/PIONEER/Artwork/cover.jpg'
+    one.image.push({ image_id: 1, path: cover })
+    one.playlist[0].image_id = 1
+    await fs.mkdir(path.dirname(resolveUsbFile(root, cover)), { recursive: true })
+    await fs.writeFile(resolveUsbFile(root, cover), 'cover')
+    createSqlCatalog(source, one)
+    const db = openUsbOneLibraryDatabase(source, false)
+    try {
+      db.pragma('journal_mode = WAL')
+      db.pragma('wal_autocheckpoint = 0')
+      for (let i = 0; i < 4; i++)
+        db.prepare('UPDATE playlist SET name = ? WHERE playlist_id = 1').run('Old ' + i)
+      assert.equal(db.prepare('PRAGMA wal_checkpoint(RESTART)').get()?.busy, 0)
+      db.exec("UPDATE playlist SET name = 'Set' WHERE playlist_id = 1")
+      await fs.copyFile(source, file(oneName))
+      await fs.copyFile(source + '-wal', wal)
+    } finally {
+      db.close()
+    }
+    const bytes = await fs.readFile(wal)
+    const stride = bytes.readUInt32BE(8) + 24
+    assert.ok(bytes.length >= 32 + 4 * stride)
+    assert.notEqual(bytes.readUInt32BE(16), bytes.readUInt32BE(32 + stride + 8))
+    const preview = await inspect()
+    assert.deepEqual(preview.actions, ['merge'], preview.detail)
+    await fs.writeFile(resolveUsbFile(root, cover), 'other')
+    await assert.rejects(
+      prepare({ kind: 'manage-library', action: 'merge', choices: {}, revision: preview.revision }),
+      /变化/
+    )
+    await fs.writeFile(resolveUsbFile(root, cover), 'cover')
+    const current = bytes.subarray(32, 32 + stride)
+    const damaged = Buffer.from(bytes)
+    damaged[32 + stride - 1] ^= 1
+    for (const bad of [bytes.subarray(0, -1), Buffer.concat([bytes, current]), damaged]) {
+      await fs.writeFile(wal, bad)
+      assert.equal((await inspect()).state, 'protected')
+    }
+    await fs.writeFile(wal, bytes)
+    await manage('merge')
+    for (const name of [oneName, baseName]) {
+      const saved = readSqlCatalog(file(name))
+      assert.deepEqual(
+        saved.playlist.map((row) => [row.name, row.image_id]),
+        [['Set', 1]]
+      )
+      assert.equal(saved.image[0].path, cover)
+    }
+    await undo()
+    assert.deepEqual(await fs.readFile(wal), bytes)
+    await fs.unlink(wal)
+    await fs.unlink(file(oneName))
+  }
   async function checkOneLibraryWal() {
     const source = path.join(dir, 'wal-source.db')
     const wal = file(oneName + '-wal')
@@ -157,10 +214,21 @@ async function run() {
       () => assert.fail('unexpected OneLibrary'),
       () => undefined
     )
+    await checkReusedWal()
     await checkOneLibraryWal()
     createSqlCatalog(file(oneName), catalog)
     const first = await inspect()
     assert.equal(first.state, 'separate')
+    const audio = resolveUsbFile(root, String(catalog.content[0].path))
+    const merge = { kind: 'manage-library', action: 'merge', choices: {} } as const
+    await fs.writeFile(audio, 'replaced')
+    await assert.rejects(prepare({ ...merge, revision: first.revision }), /变化/)
+    await fs.writeFile(audio, 'test')
+    const review = await inspect()
+    const analysis = resolveUsbFile(root, String(catalog.content[0].analysisDataFilePath))
+    await fs.writeFile(analysis, Buffer.alloc(grid[0].length))
+    await assert.rejects(prepare({ ...merge, revision: review.revision }), /变化/)
+    await fs.writeFile(analysis, grid[0])
     const before = await usbFileHash(file(pdbName))
     const tree = await prepare({
       kind: 'edit-tree',

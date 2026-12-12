@@ -62,6 +62,8 @@ function initialTree(a: UsbNode[], b: UsbNode[], choices: UsbChoices) {
         ...old,
         parent,
         order: order++,
+        // PDB 不记录歌单封面。保留两份时，封面只属于 OneLibrary 副本。
+        image: pick === 'both' ? old.image : old.image || peer?.image || 0,
         members: pick === 'one' ? peer!.members : old.members
       })
       if (old.folder) visit(old.id, peer?.id, old.id, full + ' / ')

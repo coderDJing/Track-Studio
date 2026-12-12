@@ -9,6 +9,7 @@ import { baseName, oneName, pdbName, extName, sidecars } from './usbCatalogFiles
 import { readUsbCatalogSources } from './usbCatalogStage'
 import {
   loadSyncDisk,
+  mergeReviewRevision,
   planDisk,
   planTreeEdit,
   stageSyncCatalog,
@@ -84,9 +85,14 @@ export async function prepareUsbCatalog(
       if (!catalog || report.conflicts.length)
         throw new Error(report.detail ?? '请在 U 盘菜单中核对曲库冲突')
       if (management) {
-        if (report.revision !== management.revision || !report.actions.includes(management.action))
+        if (!report.actions.includes(management.action))
           throw new Error('曲库状态已变化，请重新预览')
-        await verifyResources(root, catalog, remember)
+        const revision =
+          management.action === 'merge'
+            ? await mergeReviewRevision(disk, remember, catalog)
+            : report.revision
+        if (revision !== management.revision) throw new Error('曲库状态已变化，请重新预览')
+        if (management.action !== 'merge') await verifyResources(root, catalog, remember)
         const output = await stageSyncCatalog(disk, catalog, management.action)
         ready = { ...output, summary: summary(output.replacements, true) }
       } else {

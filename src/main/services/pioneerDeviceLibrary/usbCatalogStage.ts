@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { closeSync, openSync, readSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { baseName, catalogNames, oneName, sidecars } from './usbCatalogFiles'
@@ -19,8 +20,33 @@ export class UsbCatalogTransactionError extends Error {
   }
 }
 
-// 只在独立副本上重建索引并合入 WAL。SQLite 会忽略损坏或未提交的尾帧，
-// 因此必须确认读回的已提交帧覆盖整个文件，不能只检查 checkpoint 是否成功。
+// RESTART 会从头复用 WAL，较短的新事务后面可能仍有旧帧。只允许完整的
+// 旧代帧，不能把 SQLite 忽略的本轮损坏帧或未提交帧当作可丢弃的尾部。
+function validWalTail(file: string, size: number, pageSize: number, committed: number) {
+  const stride = 24 + pageSize
+  const frames = (size - 32) / stride
+  if (!Number.isSafeInteger(frames) || frames < committed) return false
+  if (frames === committed) return true
+  const fd = openSync(file, 'r')
+  try {
+    const header = Buffer.alloc(32)
+    if (readSync(fd, header, 0, 32, 0) !== 32 || header.readUInt32BE(8) !== pageSize) return false
+    const sequence = header.readUInt32BE(12)
+    const salt = header.readUInt32BE(16)
+    const randomSalt = header.readUInt32BE(20)
+    const salts = Buffer.alloc(8)
+    for (let i = committed; i < frames; i++) {
+      if (readSync(fd, salts, 0, 8, 32 + i * stride + 8) !== 8) return false
+      const age = (salt - salts.readUInt32BE(0)) >>> 0
+      if (!age || age > sequence || salts.readUInt32BE(4) === randomSalt) return false
+    }
+    return true
+  } finally {
+    closeSync(fd)
+  }
+}
+
+// 只在独立副本上重建索引并合入 WAL。
 function checkpointOneLibrary(copy: string, walSize: number) {
   const db = openUsbOneLibraryDatabase(copy, false)
   try {
@@ -32,7 +58,7 @@ function checkpointOneLibrary(copy: string, walSize: number) {
       typeof result.log !== 'number' ||
       result.log <= 0 ||
       result.checkpointed !== result.log ||
-      32 + result.log * (24 + pageSize) !== walSize
+      !validWalTail(copy + '-wal', walSize, pageSize, result.log)
     )
       throw new UsbCatalogTransactionError(oneWal)
     if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete')

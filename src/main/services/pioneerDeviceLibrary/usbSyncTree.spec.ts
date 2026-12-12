@@ -70,6 +70,23 @@ it('preserves two versions on an initial merge and remaps track IDs and history 
   ])
   expect(merged.history_content[0].content_id).toBe(3)
 })
+it('keeps the remapped OneLibrary cover on the matching playlist or its separate copy', () => {
+  const device = testUsbCatalog()
+  const one = testUsbCatalog()
+  device.image.push({ image_id: 1, path: '/PIONEER/Artwork/old.jpg' })
+  one.image.push({ image_id: 1, path: '/PIONEER/Artwork/cover.jpg' })
+  one.playlist[0].image_id = 1
+  const merged = initialUsbMerge(device, one).catalog
+  expect(merged.playlist[0].image_id).toBe(2)
+  expect(merged.image[1]).toEqual({ image_id: 2, path: '/PIONEER/Artwork/cover.jpg' })
+  one.playlist_content.pop()
+  for (const choice of ['one', 'device', 'both'] as const) {
+    const { catalog } = initialUsbMerge(device, one, { 'playlist:1': choice })
+    expect(catalogTree(catalog).map((node) => node.image)).toEqual(choice === 'both' ? [0, 2] : [2])
+  }
+  one.image.length = 0
+  expect(() => initialUsbMerge(device, one)).toThrow(/image:1/)
+})
 it('refuses a foreign snapshot, lost tags and analysis shared by different audio', () => {
   const a = testUsbCatalog(),
     foreign = testUsbCatalog()

@@ -226,21 +226,14 @@ impl HorizontalBrowseTransportEngine {
     if !self.sync_loop_range_for_deck(deck) {
       return false;
     }
-    // A nearest-beat Loop can be armed just before that beat. Skipping the
-    // remaining samples on one locked deck permanently shifts its phase.
+    // A live nearest-beat loop may start on the next beat. Play the rest
+    // of this beat even when the other deck is stopped or Sync is off.
     let gap = self.deck(deck).loop_start_sec - self.deck(deck).current_sec;
-    if gap > 0.0 && gap <= grid.beat_sec * 0.5 + 1e-9 {
-      let follower = match self.leader {
-        Some(DeckId::Top) => DeckId::Bottom,
-        Some(DeckId::Bottom) => DeckId::Top,
-        None => return true,
-      };
-      if self.sync_lock[Self::deck_index(follower)] == "full"
-        && self.is_playing_audible_at(DeckId::Top, self.last_now_ms)
-        && self.is_playing_audible_at(DeckId::Bottom, self.last_now_ms)
-      {
-        self.deck_mut(deck).loop_pending_entry = true;
-      }
+    if gap > 0.0
+      && gap <= grid.beat_sec * 0.5 + 1e-9
+      && self.is_playing_audible_at(deck, self.last_now_ms)
+    {
+      self.deck_mut(deck).loop_pending_entry = true;
     }
     true
   }

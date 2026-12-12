@@ -197,6 +197,8 @@ export async function inspectUsbSync(
     const sources = await readUsbCatalogSources(root, remember)
     const disk = await loadSyncDisk(root, stage, sources, proof)
     const { report } = planDisk(disk, {}, includeDetails)
+    if (includeDetails && report.state === 'separate')
+      report.revision = await mergeReviewRevision(disk, remember)
     for (const [name, hash] of disk.hashes)
       if ((await remember(path.join(disk.directory, name))) !== hash)
         throw new Error('设备内容发生变化，请重新核对')
@@ -220,19 +222,58 @@ export async function inspectUsbSync(
   }
 }
 
-export async function verifyResources(root: string, c: UsbCatalog, remember: Remember) {
+function catalogResources(root: string, catalogs: UsbCatalog[]) {
   const files = new Set<string>()
   const companions = new Set<string>()
-  for (const row of c.content)
-    for (const key of ['path', 'analysisDataFilePath']) {
-      const name = s(row, key)
-      if (!name && key === 'analysisDataFilePath') continue
-      const resolved = resolveUsbFile(root, name)
-      files.add(resolved)
-      if (key === 'analysisDataFilePath')
-        for (const file of usbAnalysisFamily(resolved)) companions.add(file)
+  const audio = new Set<string>()
+  for (const c of catalogs) {
+    for (const row of c.content) {
+      const track = resolveUsbFile(root, s(row, 'path'))
+      audio.add(track)
+      files.add(track)
+      const name = s(row, 'analysisDataFilePath')
+      if (!name) continue
+      const analysis = resolveUsbFile(root, name)
+      files.add(analysis)
+      for (const file of usbAnalysisFamily(analysis)) companions.add(file)
     }
-  for (const row of c.image) if (row.path) files.add(resolveUsbFile(root, s(row, 'path')))
+    for (const row of c.image) if (row.path) files.add(resolveUsbFile(root, s(row, 'path')))
+  }
+  return { files, companions, audio }
+}
+
+// 核对两份来源，避免用户选择不同分析文件后改变预览依据。仅在打开合并
+// 对话框时读取资源，音频在确认后才计算全文摘要，交给提交和撤销流程复核。
+export async function mergeReviewRevision(disk: Disk, remember: Remember, output?: UsbCatalog) {
+  const { root, device, one } = disk
+  if (!device || !one) throw new Error('缺少待合并的曲库')
+  const { files, companions, audio } = catalogResources(root, [device, one])
+  const required = output && catalogResources(root, [output]).files
+  const digest = createHash('sha256').update(disk.revision)
+  for (const file of new Set([...files, ...companions])) {
+    const relative = path.relative(root, file)
+    const isAudio = audio.has(file)
+    if (isAudio && !output) await assertUsbFileContainment(root, file)
+    else {
+      const hash = await remember(file)
+      if (!hash && required?.has(file)) throw new Error('缺少曲库引用的文件 ' + relative)
+      if (!isAudio) {
+        digest.update(JSON.stringify([relative, hash]))
+        continue
+      }
+    }
+    // 确认时在读取音频之后比对预览信息，防止计算摘要期间文件被换掉。
+    const stat = await fs.lstat(file, { bigint: true })
+    if (!stat.isFile()) throw new Error('音频文件无效 ' + relative)
+    digest.update(
+      JSON.stringify([relative, String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)])
+    )
+  }
+  return digest.digest('hex')
+}
+
+export async function verifyResources(root: string, c: UsbCatalog, remember: Remember) {
+  const { files, companions } = catalogResources(root, [c])
   for (const file of companions) if (!files.has(file)) await remember(file)
   for (const file of files)
     if (!(await remember(file))) throw new Error('缺少曲库引用的文件 ' + path.relative(root, file))
