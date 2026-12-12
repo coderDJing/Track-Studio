@@ -2,7 +2,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { EventEmitter } from 'node:events'
 import type { SongBeatGridMapV2 } from '../../../shared/songBeatGridMapV2'
-import { hasCompletedStructureAnalysis } from '../../../shared/songStructure'
+import { resolveCompletedStructureAnalysis } from '../../../shared/songStructure'
+import { sameStructureInput } from '../../../shared/songStructureEngine/resultValidation'
 import { hasUsableSongEnergyAnalysis } from '../../../shared/songEnergy'
 import {
   hasUsableKeyAnalysis,
@@ -105,11 +106,13 @@ export function createPrepareJob(deps: {
       map: SongBeatGridMapV2,
       carrier: Pick<DoneEntry, 'songStructure' | 'structureAttempt'> | undefined
     ) => {
-      const info = { ...carrier, beatGridMap: map }
-      if (!hasCompletedStructureAnalysis(info)) return false
+      const result = resolveCompletedStructureAnalysis({ ...carrier, beatGridMap: map })
+      if (!result) return false
+      // 旧格式没有独立的输入信息，缓存读取已核对文件大小和修改时间，段落已核对拍网格。
+      if (!('input' in result)) return true
       const source = await structureSourceParameters(filePath, stat, map.clips.length > 1)
-      return hasCompletedStructureAnalysis(
-        info,
+      return sameStructureInput(
+        result.input,
         structureIdentity(stat, map, source.timeBasisOffsetMs, source.trackBpm)
       )
     }

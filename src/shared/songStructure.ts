@@ -258,33 +258,46 @@ export function resolveUsableSongStructure(info: SongStructureAnalysisInfo) {
 export const hasUsableSongStructureAnalysis = (info: SongStructureAnalysisInfo) =>
   !!resolveUsableSongStructure(info)
 
+export const isCurrentStructureVersion = (
+  result: Pick<SongStructureAnalysis, 'formatVersion' | 'algorithmVersion'>
+) =>
+  result.formatVersion === CURRENT_SONG_STRUCTURE_FORMAT_VERSION &&
+  result.algorithmVersion === CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION
+
 export const hasCurrentSongStructureAnalysis = (
   info: SongStructureAnalysisInfo,
   expected?: StructureInputIdentity
 ) => {
-  const structure = normalizeSongStructureAnalysis(info?.songStructure)
+  const structure = resolveUsableSongStructure(info)
   return (
     !!structure &&
-    structure.formatVersion === CURRENT_SONG_STRUCTURE_FORMAT_VERSION &&
-    structure.algorithmVersion === CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION &&
-    hasMatchingSongStructureGrid(info, structure) &&
+    isCurrentStructureVersion(structure) &&
     (!expected || ('input' in structure && sameStructureInput(structure.input, expected)))
   )
+}
+
+// 补缺只看结果是否仍可用。升级算法不会使同一拍网格上的旧段落失效。
+export function resolveCompletedStructureAnalysis(info: SongStructureAnalysisInfo) {
+  const attempt = info?.structureAttempt
+  if (isStructureAttempt(attempt)) {
+    const grid = normalizeSongBeatGridMapV2(info?.beatGridMap, { allowSingleClip: true })
+    if (
+      attempt.input.beatGridSignature === grid?.signature &&
+      (typeof info?.timeBasisOffsetMs !== 'number' ||
+        attempt.input.timeBasisOffsetMs === info.timeBasisOffsetMs)
+    ) {
+      return attempt.status === 'omitted' ? attempt : undefined
+    }
+  }
+  return resolveUsableSongStructure(info)
 }
 
 export function hasCompletedStructureAnalysis(
   info: SongStructureAnalysisInfo,
   expected?: StructureInputIdentity
 ) {
-  const attempt = info?.structureAttempt
-  const grid = normalizeSongBeatGridMapV2(info?.beatGridMap, { allowSingleClip: true })
-  if (
-    isStructureAttempt(attempt) &&
-    attempt.input.beatGridSignature === grid?.signature &&
-    (typeof info?.timeBasisOffsetMs !== 'number' ||
-      attempt.input.timeBasisOffsetMs === info.timeBasisOffsetMs) &&
-    (!expected || sameStructureInput(attempt.input, expected))
+  const result = resolveCompletedStructureAnalysis(info)
+  return (
+    !!result && (!expected || ('input' in result && sameStructureInput(result.input, expected)))
   )
-    return attempt.status === 'omitted'
-  return hasCurrentSongStructureAnalysis(info, expected)
 }

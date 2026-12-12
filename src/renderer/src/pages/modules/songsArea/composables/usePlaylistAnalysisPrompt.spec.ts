@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, reactive, ref } from 'vue'
 import type { ISongInfo } from '../../../../../../types/globals'
+import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
 import { usePlaylistAnalysisPrompt } from './usePlaylistAnalysisPrompt'
 import { beginImportSummary } from '@renderer/utils/importSummaryGate'
 
@@ -74,6 +75,50 @@ afterEach(() => {
 })
 
 describe('playlist entry analysis prompt', () => {
+  it('打开歌单时保留旧版段落，只提示确实缺少分析的曲目', async () => {
+    const beatGridMap = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 120,
+      firstBeatMs: 0,
+      downbeatBeatOffset: 0
+    })!
+    const complete: ISongInfo = {
+      ...noBpmSong(1),
+      beatGridStatus: undefined,
+      beatGridMap,
+      energyScore: 70,
+      songStructure: {
+        formatVersion: 2,
+        algorithmVersion: 32,
+        source: 'algorithmic',
+        beatGridSignature: beatGridMap.signature,
+        durationSec: 180,
+        sections: [
+          {
+            kind: 'groove',
+            startSec: 0,
+            endSec: 180,
+            startDownbeatOrdinal: 0,
+            endDownbeatOrdinal: 90,
+            confidence: 0.8,
+            energy: 0.7,
+            low: 0.7,
+            high: 0.5,
+            novelty: 0.2
+          }
+        ]
+      }
+    }
+    const prompt = mountPrompt([complete])
+    await prompt.handleUserOpenedSongList('ambient-playlist')
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.invoke).not.toHaveBeenCalled()
+
+    const missing = { ...complete, filePath: 'C:/music/missing.wav', songStructure: undefined }
+    prompt.songsAreaState.songInfoArr.push(missing)
+    await prompt.handleUserOpenedSongList('ambient-playlist')
+    expect(mocks.prompt.mock.calls[0][0]).toEqual([missing.filePath])
+  })
+
   it('waits for the import summary to close before showing analysis options', async () => {
     const finishSummary = beginImportSummary('ambient-playlist')
     const prompt = mountPrompt([{ ...noBpmSong(1), key: undefined }])

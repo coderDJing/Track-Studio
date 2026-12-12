@@ -83,7 +83,7 @@ describe('manual key analysis completeness', () => {
     ).toEqual([])
   })
 
-  it('requests a lazy upgrade for an older same-grid result', () => {
+  it('does not list an older same-grid result as missing', () => {
     const filePath = 'D:\\music\\older-structure.wav'
     expect(
       resolveMissingAnalysisReasons(
@@ -117,7 +117,7 @@ describe('manual key analysis completeness', () => {
         true,
         { includeSongStructure: true, missingWaveformFilePaths: [] }
       )
-    ).toEqual(['missing-song-structure'])
+    ).toEqual([])
   })
 
   it('reports waveform as the fifth independently missing result', () => {

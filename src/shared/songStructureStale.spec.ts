@@ -4,6 +4,7 @@ import { createSongBeatGridMapFromClips } from './songBeatGridMap'
 import {
   CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION,
   CURRENT_SONG_STRUCTURE_FORMAT_VERSION,
+  hasCompletedStructureAnalysis,
   hasCurrentSongStructureAnalysis,
   hasUsableSongStructureAnalysis,
   normalizeSongStructureAnalysis
@@ -70,12 +71,12 @@ describe('song structure stale-while-revalidate policy', () => {
         downbeatBeatOffset: 0,
         source: 'analysis'
       })
-    expect(
-      hasUsableSongStructureAnalysis({ beatGridMap: map(GRID.firstBeatMs), songStructure })
-    ).toBe(true)
-    expect(
-      hasUsableSongStructureAnalysis({ beatGridMap: map(GRID.firstBeatMs + 10), songStructure })
-    ).toBe(false)
+    const same = { beatGridMap: map(GRID.firstBeatMs), songStructure }
+    const moved = { beatGridMap: map(GRID.firstBeatMs + 10), songStructure }
+    expect(hasUsableSongStructureAnalysis(same)).toBe(true)
+    expect(hasCompletedStructureAnalysis(same)).toBe(true)
+    expect(hasUsableSongStructureAnalysis(moved)).toBe(false)
+    expect(hasCompletedStructureAnalysis(moved)).toBe(false)
   })
   it('hard-invalidates a legacy result when the grid changes', () => {
     const legacyStructure = createLegacyStructure()

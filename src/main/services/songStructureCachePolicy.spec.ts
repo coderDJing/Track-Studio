@@ -4,6 +4,9 @@ import {
   type SongStructureAnalysis
 } from '../../shared/songStructure'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
+import { prepareStructureGrid } from '../../shared/songStructureEngine/beatGridInput'
+import { projectStructure, structureIdentity } from '../../shared/songStructureEngine/projection'
+import { materializeSections } from '../../shared/songStructureEngine/sectionResult'
 import {
   discardIncompatibleSongStructure,
   preserveBestAvailableSongStructure
@@ -39,6 +42,23 @@ const createStructure = (beatGridSignature = GRID.signature): SongStructureAnaly
 })
 
 describe('songStructureCachePolicy', () => {
+  it('prefers a newly reanalyzed result when the scan still sees the old one', () => {
+    const target = { beatGridMap: GRID, songStructure: createStructure() }
+    const current = projectStructure(
+      materializeSections('mid', [1], 65, [61], [0], [false], []),
+      prepareStructureGrid({ kind: 'timeline', map: GRID, timeBasisOffsetMs: 0 }, 60)!,
+      60,
+      structureIdentity({ size: 100, mtimeMs: 200 }, GRID, 0)
+    )
+    preserveBestAvailableSongStructure(target, { beatGridMap: GRID, songStructure: current })
+    expect(target.songStructure).toBe(current)
+    preserveBestAvailableSongStructure(target, {
+      beatGridMap: GRID,
+      songStructure: createStructure()
+    })
+    expect(target.songStructure).toBe(current)
+  })
+
   it('keeps a structure result bound to the current v2 grid', () => {
     const info = { beatGridMap: GRID, songStructure: createStructure() }
 

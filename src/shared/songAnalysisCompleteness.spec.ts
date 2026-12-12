@@ -128,7 +128,7 @@ describe('song analysis completeness', () => {
     ).toBe(false)
   })
 
-  it('displays a same-grid legacy result and schedules its upgrade', () => {
+  it('counts a usable same-grid result as complete across algorithm upgrades', () => {
     const beatGridMap = createFixedGrid()
     const info = {
       key: '8A',
@@ -140,10 +140,10 @@ describe('song analysis completeness', () => {
       )
     }
     expect(hasUsableSongStructureAnalysis(info)).toBe(true)
-    expect(hasRequiredSongStructureAnalysis(info)).toBe(false)
+    expect(hasRequiredSongStructureAnalysis(info)).toBe(true)
     expect(
       hasUsableCoreSongAnalysis(info, { includeStructure: true, waveformAvailable: true })
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('requires structure replacement when its grid dependency no longer matches', () => {
@@ -176,7 +176,7 @@ describe('song analysis completeness', () => {
       ...createStructure(beatGridMap!.signature, CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION - 1)
     }
     expect(hasUsableSongStructureAnalysis({ beatGridMap, songStructure: structure })).toBe(true)
-    expect(hasRequiredSongStructureAnalysis({ beatGridMap, songStructure: structure })).toBe(false)
+    expect(hasRequiredSongStructureAnalysis({ beatGridMap, songStructure: structure })).toBe(true)
     expect(
       hasRequiredSongStructureAnalysis({
         beatGridMap,
