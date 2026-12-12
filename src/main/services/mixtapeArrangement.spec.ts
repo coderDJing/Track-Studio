@@ -24,6 +24,8 @@ import { setMixtapePositionLock } from '../mixtapePositionLockDb'
 import { applyMixtapeArrangement, saveMixtapeTempoEdit } from './mixtapeArrangement'
 import type { MixtapeArrangementRequest } from '../../shared/mixtapeArrangement'
 import { studioInitialEnvelopeKey } from '../../shared/mixtapeStudioInitialAutomation'
+import { studioHarmonize } from '../../renderer/src/composables/mixtape/studioHarmonize'
+import { defaultMixSettings } from '../../renderer/src/composables/mixtape/studioMixPoints'
 import { harmonicTimelinePlan } from '../../renderer/src/composables/mixtape/harmonicTimelinePlan'
 import { createMixtapeMasterGrid } from '../../renderer/src/composables/mixtape/mixtapeMasterGrid'
 import { parseSnapshot } from '../../renderer/src/composables/mixtape/mixtapeTrackSnapshot'
@@ -342,6 +344,95 @@ describe('atomic Mixtape arrangement persistence', () => {
       studioInitialEnvelopeKey(result)
     )
     expect(storedIncoming.startSec).toBe(incoming.startSec)
+  })
+
+  it('commits one harmonize edit, rolls back a stale tail, and restores the previous windows and curves', () => {
+    const db = getLibraryDb()!
+    db.prepare(
+      "UPDATE mixtape_projects SET info_json=json_set(info_json,'$.editor','studio') WHERE playlist_uuid='mix'"
+    ).run()
+    const write = db.prepare('UPDATE mixtape_items SET info_json=? WHERE id=?')
+    const ids = listMixtapeItems('mix').map((t) => t.id)
+    ids.forEach((id, i) =>
+      write.run(
+        JSON.stringify({ startSec: i * 144, bpm: 120, originalBpm: 120, durationSec: 160 }),
+        id
+      )
+    )
+    const tempo = {
+      bpmEnvelope: [
+        { sec: 0, bpm: 120 },
+        { sec: 360, bpm: 120 }
+      ],
+      bpmEnvelopeDurationSec: 360,
+      gridPhaseOffsetSec: 0
+    }
+    upsertMixtapeProjectBpmEnvelope('mix', tempo)
+    const tracks = listMixtapeItems('mix').map((row, i) => parseSnapshot(row, i, 'Track'))
+    const layout = tracks.map((track, i) => ({
+      track,
+      startSec: i * 144,
+      laneIndex: i,
+      startX: i * 144,
+      width: 160
+    }))
+    const proposal = harmonicTimelinePlan(
+      layout,
+      2,
+      'manual',
+      createMixtapeMasterGrid({ points: tempo.bpmEnvelope, fallbackBpm: 120 }),
+      () => 160,
+      [...ids].reverse()
+    )
+    const result = studioHarmonize(proposal, {
+      sync: false,
+      tracks,
+      tempo,
+      settings: { ...defaultMixSettings, bars: 4 },
+      resolveSourceDuration: () => 160
+    })
+    expect(result?.plan?.changed).toBe(true)
+    expect(result?.mix.rows[1].join?.bars).toBe(4)
+    const change = { ...result!.plan!.change, orderClock: { before: tempo, after: tempo } }
+    const save = (patch: typeof proposal.change) =>
+      accessMixtapeSampleClips({ playlistId: 'mix', before: [], after: [], ...patch })
+    const before = listMixtapeItems('mix')
+    const last = before[0]
+    write.run(
+      JSON.stringify({ ...JSON.parse(last.infoJson!), studioSourceWindow: { startSec: 3 } }),
+      last.id
+    )
+    const pairs = () => getMixtapeProjectBpmEnvelope('mix').freeTempoPairs ?? []
+    const expectedPairs = [{ outgoing: ids[1], incoming: ids[0] }]
+    const stale = listMixtapeItems('mix')
+    expect(() => save(change)).toThrow('CHANGED')
+    expect(listMixtapeItems('mix')).toEqual(stale)
+    expect(pairs()).toEqual([])
+    write.run(last.infoJson, last.id)
+    expect(() => save({ ...change, tempoPairs: { before: expectedPairs, after: [] } })).toThrow(
+      'CHANGED'
+    )
+    save(change)
+    closeLibraryDb()
+    expect(initLibraryDb(root)).toBeTruthy()
+    expect(pairs()).toEqual(expectedPairs)
+    const read = () =>
+      listMixtapeItems('mix').map((r) => ({ id: r.id, ...JSON.parse(r.infoJson!) }))
+    const after = read()
+    expect(after.map((t) => t.id)).toEqual([...ids].reverse())
+    expect(after[0].studioSourceWindow).toBeDefined()
+    expect(after[0].volumeEnvelope).toEqual(result!.tracks![0].volumeEnvelope)
+    expect(after[1].startSec).toBe(result!.plan!.rows[1].at)
+    save(reverseArrangementChange(change))
+    expect(pairs()).toEqual([])
+    expect(read().map((t) => [t.id, t.startSec, t.studioSourceWindow, t.volumeEnvelope])).toEqual(
+      ids.map((id, i) => [id, i * 144, undefined, undefined])
+    )
+    save(change)
+    expect(pairs()).toEqual(expectedPairs)
+    expect(read().map((t) => t.studioInitialEnvelopeKeys)).toEqual(
+      after.map((t) => t.studioInitialEnvelopeKeys)
+    )
   })
 
   it('persists a Studio tracklist move with its timeline positions and restores both on undo', () => {

@@ -1,5 +1,6 @@
 import { computed, nextTick, ref } from 'vue'
-import { isHarmonicMixCompatible, normalizeCamelotKey } from '@shared/keyDisplay'
+import { normalizeCamelotKey } from '@shared/keyDisplay'
+import { keyRelation, type HarmonyMode } from '@shared/mixtapeHarmony'
 import {
   arrangementKey,
   isTrackPitch,
@@ -21,6 +22,9 @@ export function useMixtapeTrackPitch(
   notify: (s: string) => void
 ) {
   const busy = ref(false)
+  const harmony = ref<HarmonyMode>('fuzzy')
+  const relation = (key: string, other: string, step: number) =>
+    step === 1 ? keyRelation(key, other, harmony.value) : keyRelation(other, key, harmony.value)
   const track = computed(() => mix.tracks.value.find((t) => t.id === selectedTrackId()))
   const neighbors = computed(() => {
     if (!track.value) return []
@@ -40,7 +44,7 @@ export function useMixtapeTrackPitch(
           title: mix.resolveTrackTitle(neighbor),
           key: mix.formatArrangementKey(neighbor),
           camelot: other,
-          compatible: key && other ? isHarmonicMixCompatible(key, other) : null
+          compatible: key && other ? relation(key, other, step) !== 'distant' : null
         }
       ]
     })
@@ -54,15 +58,7 @@ export function useMixtapeTrackPitch(
       return {
         shift,
         key: mix.formatArrangementKey(candidate),
-        matches: neighbors.value.map(({ camelot }) =>
-          !key || !camelot
-            ? null
-            : key === camelot
-              ? 'same'
-              : isHarmonicMixCompatible(key, camelot)
-                ? 'compatible'
-                : 'distant'
-        )
+        matches: neighbors.value.map(({ camelot, step }) => relation(key, camelot, step) ?? null)
       }
     })
   })
@@ -140,6 +136,7 @@ export function useMixtapeTrackPitch(
   return {
     track,
     neighbors,
+    harmony,
     choices,
     change,
     shiftTrack,

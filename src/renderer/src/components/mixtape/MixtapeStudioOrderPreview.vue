@@ -2,16 +2,37 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SET_AUTO_ORDER_MODES, type SetAutoOrderMode } from '@shared/setAutoOrder'
-import { defaultMixtapeOrderOptions } from '@shared/mixtapeHarmonicOrder'
+import {
+  defaultMixtapeOrderOptions,
+  tempoDirections,
+  orderTempoJoin,
+  orderBpmTolerance
+} from '@shared/mixtapeHarmonicOrder'
 import { formatPlayerTime } from '@shared/playerTime'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useStudioTrackOrder } from '../../composables/mixtape/useStudioTrackOrder'
 import { readMixtapeGlobalTempoSnapshot } from '../../composables/mixtape/mixtapeGlobalTempoState'
 import type { StudioOrderPlan, StudioOrderRequest } from '../../composables/mixtape/studioOrderPlan'
 import MixtapeOrderOptions from './MixtapeOrderOptions.vue'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import { useStudioMixPreview } from '../../composables/mixtape/useStudioMixPreview'
+import { harmonyMove } from '@shared/mixtapeHarmony'
+import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
+import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 
-const { mix, order } = defineProps<{
+import { readHarmonizeSync, harmonizeSyncKey } from '../../composables/mixtape/studioHarmonizeTempo'
+import { studioHarmonize } from '../../composables/mixtape/studioHarmonize'
+import {
+  defaultMixSettings,
+  mixSettingsKey,
+  readMixSettings
+} from '../../composables/mixtape/studioMixPoints'
+import MixtapeMixPoints from './MixtapeMixPoints.vue'
+import MixtapeHarmonizeSteps from './MixtapeHarmonizeSteps.vue'
+
+const { mix, order, harmonize } = defineProps<{
+  harmonize?: boolean
   mix: ReturnType<typeof useMixtape>
   order: ReturnType<typeof useStudioTrackOrder>
 }>()
@@ -19,9 +40,74 @@ const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const options = ref({ ...defaultMixtapeOrderOptions })
 const mode = ref<SetAutoOrderMode>('steady')
-const plan = shallowRef<StudioOrderPlan>()
+const proposals = shallowRef<StudioOrderPlan[]>([])
+const choice = ref(0)
+const rawPlan = computed(() => proposals.value[choice.value])
+const settings = ref({ ...(readMixSettings() ?? defaultMixSettings) })
+const remember = ref(true)
+const sync = ref(readHarmonizeSync())
+const result = computed(() =>
+  harmonize && rawPlan.value
+    ? studioHarmonize(rawPlan.value, {
+        tracks: mix.tracks.value,
+        tempo: readMixtapeGlobalTempoSnapshot(),
+        settings: settings.value,
+        sync: sync.value,
+        resolveSourceDuration: mix.resolveTrackSourceDurationSeconds,
+        protectedIds: new Set(
+          mix.sampleClips.clips.value.flatMap((c) => (c.trackId ? [c.trackId] : []))
+        )
+      })
+    : undefined
+)
+const plan = computed(() => result.value?.plan ?? rawPlan.value)
+const monitor = { audio: mix.transitionAudio, tracks: () => result.value?.tracks ?? [] }
+const step = ref(0)
+const canSave = computed(
+  () =>
+    plan.value?.changed &&
+    !plan.value.unsafeTempo &&
+    (!harmonize || !!result.value?.plan) &&
+    order.available.value &&
+    !saving.value
+)
+
+const joins = computed(
+  () =>
+    plan.value?.rows.map((row, i, rows) =>
+      harmonyMove(rows[i - 1]?.key || '', row.key || '', order.harmony.value)
+    ) ?? []
+)
+const supported = computed(() =>
+  order.harmony.value === 'mood'
+    ? (['same', 'drop', 'boost', 'relative', 'energy', 'diagonal', 'semitone', 'parallel'] as const)
+    : (['same', 'drop', 'boost', 'relative'] as const)
+)
+const targetGap = computed(() => orderBpmTolerance(options.value.keyPriority))
+const tempoJoins = computed(
+  () =>
+    plan.value?.rows.map((row, i, rows) =>
+      orderTempoJoin(rows[i - 1]?.bpm, row.bpm, options.value)
+    ) ?? []
+)
+const reversals = computed(() => tempoJoins.value.filter((join) => join?.reversed).length)
+const overGap = computed(() => tempoJoins.value.filter((join) => join?.excess).length)
 const failed = ref(false)
 const saving = ref(false)
+const {
+  toggle,
+  active,
+  loading,
+  failed: auditionFailed
+} = useStudioMixPreview({
+  get plan() {
+    return step.value !== 2 && result.value?.plan ? result.value.mix : undefined
+  },
+  get busy() {
+    return saving.value
+  },
+  monitor
+})
 const input = computed(() => {
   const layout = order.rows.value.map(({ item }) => ({
     track: item.track,
@@ -37,7 +123,8 @@ const input = computed(() => {
     duration: Object.fromEntries(
       layout.map(({ track }) => [track.id, mix.resolveTrackSourceDurationSeconds(track)])
     ),
-    options: options.value,
+    options: { ...options.value, harmony: order.harmony.value },
+    offerVariations: harmonize,
     mode: mode.value
   }
   return JSON.stringify(request)
@@ -45,20 +132,26 @@ const input = computed(() => {
 watch(
   [input, mix.mixtapePlaylistId],
   ([data], _old, cleanup) => {
-    plan.value = undefined
+    proposals.value = []
+    choice.value = 0
     failed.value = false
     const worker = new Worker(
       new URL('../../workers/mixtapeStudioOrder.worker.ts', import.meta.url),
       { type: 'module' }
     )
-    cleanup(() => worker.terminate())
+    let current = true
+    cleanup(() => {
+      current = false
+      worker.terminate()
+    })
     worker.onmessage = (e: MessageEvent<StudioOrderPlan>) => {
-      plan.value = e.data
+      if (current)
+        proposals.value = [e.data, ...e.data.alternatives.map((p) => ({ ...p, alternatives: [] }))]
       worker.terminate()
     }
     worker.onerror = (e) => {
       console.error('[mixtape] order preview failed', e.message)
-      failed.value = true
+      if (current) failed.value = true
       worker.terminate()
     }
     worker.postMessage(JSON.parse(data))
@@ -66,21 +159,96 @@ watch(
   { immediate: true }
 )
 async function apply() {
-  if (!plan.value || saving.value) return
+  if (!plan.value || !canSave.value) return
+  const prefs = harmonize && remember.value ? JSON.stringify(settings.value) : undefined
+  const syncPref = sync.value ? 'on' : 'off'
   saving.value = true
   try {
     if (
       await order.commit(plan.value, mix.mixtapePlaylistId.value, readMixtapeGlobalTempoSnapshot())
-    )
+    ) {
+      if (prefs) {
+        try {
+          localStorage.setItem(mixSettingsKey, prefs)
+          localStorage.setItem(harmonizeSyncKey, syncPref)
+        } catch (error) {
+          console.error('[mixtape] could not store transition settings', error)
+        }
+      }
       emit('close')
+    }
   } finally {
     saving.value = false
   }
 }
 </script>
 <template>
-  <section class="order-preview" :aria-label="t('playlist.setAutoOrderPreview')">
-    <header>
+  <section
+    class="order-preview"
+    :aria-label="t(harmonize ? 'mixtape.studio.harmonize' : 'playlist.setAutoOrderPreview')"
+  >
+    <MixtapeHarmonizeSteps
+      v-if="harmonize"
+      v-model="step"
+      v-model:choice="choice"
+      :busy="saving"
+      :ready="!!canSave"
+      :summary="result?.mix"
+      :sync="sync"
+      :count="proposals.length"
+      :pitch-count="plan?.pitchCount ?? 0"
+      @apply="apply"
+      @close="emit('close')"
+    >
+      <template v-if="step === 0">
+        <MixtapeHarmonyMode
+          :model-value="order.harmony.value"
+          @update:model-value="order.setHarmony"
+        />
+        <p>{{ t('mixtape.studio.harmonyHint_' + order.harmony.value) }}</p>
+        <div class="move-legend">
+          <span v-for="key in supported" :key="key"
+            ><MixtapeHarmonyIcon :move="key" /> {{ t('mixtape.studio.move_' + key) }}</span
+          >
+        </div>
+      </template>
+      <template v-else-if="step === 1">
+        <div class="direction">
+          <label
+            >{{ t('playlist.setAutoOrderEnergy') }}
+            <select v-model="mode">
+              <option v-for="value in SET_AUTO_ORDER_MODES" :key="value" :value="value">
+                {{ t('playlist.setAutoOrderModes.' + value) }}
+              </option>
+            </select>
+          </label>
+          <label
+            >BPM
+            <select
+              v-model="options.tempoDirection"
+              data-tempo-direction
+              :aria-label="t('mixtape.studio.bpmDirection')"
+            >
+              <option v-for="dir in tempoDirections" :key="dir" :value="dir">
+                {{ t('mixtape.studio.tempo_' + dir) }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <MixtapeOrderOptions v-model="options" inline />
+      </template>
+      <MixtapeMixPoints
+        v-else-if="result"
+        v-model="settings"
+        v-model:remember="remember"
+        v-model:sync="sync"
+        harmonize
+        :plan="result.mix"
+        :busy="saving"
+        :monitor="monitor"
+      />
+    </MixtapeHarmonizeSteps>
+    <header v-else>
       <strong>{{ t('playlist.setAutoOrderPreview') }}</strong>
       <label
         >{{ t('playlist.setAutoOrderEnergy') }}
@@ -90,21 +258,38 @@ async function apply() {
           </option>
         </select>
       </label>
+      <label
+        >BPM
+        <select
+          v-model="options.tempoDirection"
+          data-tempo-direction
+          :aria-label="t('mixtape.studio.bpmDirection')"
+        >
+          <option v-for="dir in tempoDirections" :key="dir" :value="dir">
+            {{ t('mixtape.studio.tempo_' + dir) }}
+          </option>
+        </select>
+      </label>
+      <MixtapeHarmonyMode
+        :model-value="order.harmony.value"
+        @update:model-value="order.setHarmony"
+      />
       <MixtapeOrderOptions v-model="options" />
-      <button
-        class="apply"
-        type="button"
-        :disabled="!plan?.changed || plan.unsafeTempo || !order.available.value || saving"
-        @click="apply"
-      >
+      <button class="apply" type="button" :disabled="!canSave" @click="apply">
         {{
           plan?.pitchCount
             ? t('mixtape.harmonicOrder.applyOrderPitch', { n: plan.pitchCount })
             : t('playlist.setAutoOrderApply')
         }}
       </button>
-      <button type="button" @click="emit('close')">{{ t('common.close') }}</button>
+      <button type="button" :disabled="saving" @click="emit('close')">
+        {{ t('common.close') }}
+      </button>
     </header>
+
+    <p v-if="harmonize && result && !result.plan" role="alert">
+      {{ t('mixtape.studio.harmonizeReview') }}
+    </p>
     <p v-if="failed || !plan || plan.unsafeTempo || !plan.changed" role="status">
       {{
         t(
@@ -118,18 +303,64 @@ async function apply() {
         )
       }}
     </p>
-    <table v-if="plan?.rows.length">
+    <p v-if="targetGap || reversals" class="tempo-goal" role="status">
+      <span v-if="targetGap">{{ t('mixtape.studio.bpmGoal', { n: targetGap }) }}</span>
+      <span v-if="overGap" class="outside">{{
+        t('mixtape.studio.tempoExceptions', { n: overGap })
+      }}</span>
+      <span v-if="reversals" class="outside">{{
+        t('mixtape.studio.tempoReversed', { n: reversals })
+      }}</span>
+    </p>
+    <p v-if="auditionFailed" role="alert">{{ t('mixtape.studio.autoMixPreviewError') }}</p>
+    <table v-if="plan?.rows.length && (!harmonize || step !== 2)">
       <thead>
         <tr>
+          <th v-if="harmonize">{{ t('mixtape.studio.harmonizeMix') }}</th>
           <th>#</th>
           <th>{{ t('columns.title') }}</th>
           <th>{{ t('mixtape.harmonicOrder.proposedTime') }}</th>
           <th>{{ t('columns.key') }}</th>
+          <th>{{ t('mixtape.studio.trackPair') }}</th>
           <th>BPM</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="(row, i) in plan.rows" :key="row.id">
+          <td v-if="harmonize" class="listen">
+            <BubbleBoxTrigger
+              v-if="i && result?.plan && result.mix.rows[i]?.join"
+              tag="button"
+              type="button"
+              :disabled="saving"
+              :data-order-listen="i"
+              :aria-pressed="active === i - 1"
+              :title="
+                t(active === i - 1 ? 'mixtape.studio.autoMixStop' : 'mixtape.studio.autoMixListen')
+              "
+              :aria-label="
+                t(
+                  active === i - 1 ? 'mixtape.studio.autoMixStop' : 'mixtape.studio.autoMixListen'
+                ) +
+                ' · ' +
+                row.title
+              "
+              @click="toggle(i - 1)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <circle
+                  v-if="active === i - 1 && loading"
+                  r="5"
+                  cx="8"
+                  cy="8"
+                  stroke="currentColor"
+                  fill="none"
+                  stroke-dasharray="3 2"
+                />
+                <path v-else :d="active === i - 1 ? 'M4 4H12V12H4Z' : 'M4 2L14 8L4 14Z'" /></svg
+              >{{ result.mix.rows[i].join!.bars }}
+            </BubbleBoxTrigger>
+          </td>
           <td>
             <span v-if="row.from !== i + 1">{{ row.from }} → </span>{{ i + 1 }}
           </td>
@@ -142,7 +373,21 @@ async function apply() {
               >{{ row.pitchDelta > 0 ? '+' : '' }}{{ row.pitchDelta }}</small
             >
           </td>
-          <td>{{ mix.formatTrackBpm(row.bpm) }}</td>
+          <td>
+            <template v-if="joins[i]"
+              ><MixtapeHarmonyIcon :move="joins[i]!" />
+              {{ t('mixtape.studio.move_' + joins[i]) }}</template
+            >
+          </td>
+          <td class="speed">
+            {{ mix.formatTrackBpm(row.bpm) }}
+            <small
+              v-if="tempoJoins[i] && (targetGap || options.tempoDirection !== 'free')"
+              :class="{ outside: tempoJoins[i]?.cost }"
+              >{{ tempoJoins[i]!.reversed ? '↕ ' : '' }}{{ tempoJoins[i]!.delta > 0 ? '+' : ''
+              }}{{ tempoJoins[i]!.delta }}</small
+            >
+          </td>
         </tr>
       </tbody>
     </table>
@@ -154,8 +399,27 @@ async function apply() {
   color: var(--text);
   background: var(--bg);
 }
+.move-legend {
+  display: flex;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  margin-block: 8px;
+  color: var(--text-secondary);
+}
+.move-legend span {
+  white-space: nowrap;
+}
+.direction {
+  display: flex;
+  gap: 8px 24px;
+  flex-wrap: wrap;
+}
+[role='alert'] {
+  color: var(--danger-text);
+}
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   position: sticky;
@@ -189,6 +453,48 @@ button:disabled {
 p {
   margin: 5px 8px;
   color: var(--text-secondary);
+}
+.listen {
+  width: 48px;
+}
+.listen button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.listen button[aria-pressed='true'],
+.listen button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.listen svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+@media (max-width: 740px) {
+  td,
+  th {
+    padding-inline: 4px;
+  }
+}
+.tempo-goal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.speed {
+  white-space: nowrap;
+}
+.speed small {
+  margin-left: 5px;
+}
+.outside {
+  color: var(--warning-text);
+  font-weight: 600;
 }
 table {
   width: 100%;

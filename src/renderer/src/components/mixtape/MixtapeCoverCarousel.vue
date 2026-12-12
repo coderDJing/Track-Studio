@@ -8,7 +8,7 @@ import { studioHandoffStyle, type SwapTiming } from '../../composables/mixtape/s
 import { transitionAtTime } from '../../composables/mixtape/transitionDirectory'
 import { useI18n } from 'vue-i18n'
 import { formatTransitionTime } from '@shared/playerTime'
-import { isHarmonicMixCompatible } from '@shared/keyDisplay'
+import { harmonyMove, keyRelation } from '@shared/mixtapeHarmony'
 import { pairKeys } from '@shared/mixtapeKeyChange'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeTransitionKey from './MixtapeTransitionKey.vue'
@@ -125,19 +125,13 @@ function describeKeys(row: TransitionDirectoryRow) {
   const [a, b] = row.items.map((item) => item.track)
   const { first, second } = pairKeys(a, b)
   const mode = a.studioKeyChanges?.[b.id]?.mode
-  const match =
-    !first || !second
-      ? null
-      : first === second
-        ? 'same'
-        : isHarmonicMixCompatible(first, second)
-          ? 'compatible'
-          : 'distant'
+  const rules = props.studio.trackOrder.harmony.value
+  const match = keyRelation(first, second, rules)
   const state = mode ?? match ?? 'unknown'
   const description = mode
     ? t(mode === 'swap' ? 'mixtape.studio.keySwap' : 'mixtape.studio.keyManual')
     : match
-      ? t('mixtape.harmonicOrder.' + match)
+      ? t('mixtape.studio.move_' + harmonyMove(first, second, rules))
       : t('mixtape.studio.keyMissing')
   const label = [
     t('mixtape.studio.keyControl'),

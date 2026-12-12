@@ -1,4 +1,6 @@
-import { isHarmonicMixCompatible, normalizeCamelotKey } from '@shared/keyDisplay'
+import { normalizeCamelotKey } from '@shared/keyDisplay'
+import { compatibleKeys, keyRelation, harmonyMove, type HarmonyMode } from '@shared/mixtapeHarmony'
+export { compatibleKeys, keyRelation }
 import { arrangementKey } from '@shared/mixtapeTrackPitch'
 
 export type BridgeSong = {
@@ -8,30 +10,25 @@ export type BridgeSong = {
   linked?: boolean
   missing?: boolean
 }
-export function keyRelation(a: string, b: string) {
-  const first = normalizeCamelotKey(a),
-    second = normalizeCamelotKey(b)
-  if (!first || !second) return
-  return first === second
-    ? 'same'
-    : isHarmonicMixCompatible(first, second)
-      ? 'compatible'
-      : 'distant'
-}
-export function compatibleKeys(key: string) {
-  const id = normalizeCamelotKey(key)
-  if (!id) return []
-  const n = parseInt(id),
-    letter = id.slice(-1)
-  return [id, n + (letter === 'A' ? 'B' : 'A'), ((n + 10) % 12) + 1 + letter, (n % 12) + 1 + letter]
-}
-export function pitchMatches(source: Parameters<typeof arrangementKey>[0], neighbor: string) {
+export function pitchMatches(
+  source: Parameters<typeof arrangementKey>[0],
+  neighbor: string,
+  mode: HarmonyMode = 'fuzzy',
+  incoming = false
+) {
   const current = source.pitchSemitones ?? 0
   return [...new Set([-2, -1, 0, 1, 2, current])]
     .sort((a, b) => a - b)
     .map((shift) => {
       const key = arrangementKey({ ...source, pitchSemitones: shift })
-      return { shift, key, match: keyRelation(key, neighbor), selected: current === shift }
+      const [left, right] = incoming ? [neighbor, key] : [key, neighbor]
+      return {
+        shift,
+        key,
+        match: keyRelation(left, right, mode),
+        move: harmonyMove(left, right, mode),
+        selected: current === shift
+      }
     })
 }
 export function bridgeOrder(
@@ -64,7 +61,12 @@ const tempoCost = (a: BridgeSong, b: BridgeSong) =>
 
 // A shortest path cannot visit a key twice. Search the 24 Camelot keys first,
 // then choose the smoothest tempo paths among real songs for those keys.
-export function harmonicBridges(songs: readonly BridgeSong[], a: string, b: string) {
+export function harmonicBridges(
+  songs: readonly BridgeSong[],
+  a: string,
+  b: string,
+  mode: HarmonyMode = 'fuzzy'
+) {
   const i = songs.findIndex((s) => s.id === a)
   const start = songs[i],
     end = songs[i + 1]
@@ -76,7 +78,7 @@ export function harmonicBridges(songs: readonly BridgeSong[], a: string, b: stri
     end.linked ||
     start.missing ||
     end.missing ||
-    keyRelation(start.key, end.key) !== 'distant'
+    keyRelation(start.key, end.key, mode) !== 'distant'
   )
     return []
   const bank = new Map<string, BridgeSong[]>()
@@ -92,7 +94,7 @@ export function harmonicBridges(songs: readonly BridgeSong[], a: string, b: stri
   const distance = new Map([[to, 0]])
   const queue = [to]
   for (const key of queue) {
-    for (const next of compatibleKeys(key)) {
+    for (const next of compatibleKeys(key, mode, true)) {
       if (distance.has(next) || (!bank.has(next) && next !== from)) continue
       distance.set(next, distance.get(key)! + 1)
       queue.push(next)
@@ -105,7 +107,7 @@ export function harmonicBridges(songs: readonly BridgeSong[], a: string, b: stri
   for (let step = steps - 1; step > 0; step--) {
     const next: Route[] = []
     for (const route of frontier) {
-      for (const key of compatibleKeys(route.last.key)) {
+      for (const key of compatibleKeys(route.last.key, mode)) {
         if (distance.get(key) !== step) continue
         for (const candidate of bank.get(key) ?? []) {
           next.push({

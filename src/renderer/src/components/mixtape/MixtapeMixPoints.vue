@@ -28,9 +28,11 @@ const props = defineProps<{
   plan: MixtapeCueOverlapPlan
   busy: boolean
   monitor?: StudioMixMonitor
+  harmonize?: boolean
 }>()
 const { active, loading, progress, failed, toggle } = useStudioMixPreview(props)
 const mix = defineModel<StudioMixSettings>({ required: true })
+const sync = defineModel<boolean>('sync', { default: true })
 const remember = defineModel<boolean>('remember', { required: true })
 const tr = (key: string) => t('mixtape.studio.autoMix' + key[0].toUpperCase() + key.slice(1))
 const length = (n: number) => (n ? t('mixtape.studio.autoMixCount', { n }) : tr('auto'))
@@ -148,7 +150,17 @@ const choices = (keys: readonly string[]) => keys.map((value) => ({ label: tr(va
     <div class="stats">
       <strong>{{ t('mixtape.studio.autoMixSummary', { n: count }) }}</strong>
       <span v-if="retained">{{ t('mixtape.studio.autoMixKeep', { n: retained }) }}</span>
-      <span>{{ tr('fixed') }}</span>
+      <BubbleBoxTrigger
+        v-if="harmonize"
+        tag="span"
+        class="remember"
+        :title="t('mixtape.studio.harmonizeSyncHint')"
+      >
+        <SingleCheckbox v-model="sync" size="compact" data-mix-sync :disabled="busy">{{
+          t('mixtape.studio.harmonizeSync')
+        }}</SingleCheckbox>
+      </BubbleBoxTrigger>
+      <span v-else>{{ tr('fixed') }}</span>
       <strong class="total">{{
         plan.valid || plan.unchanged ? formatCueOverlapTime(plan.durationSec) : '—'
       }}</strong>
@@ -234,7 +246,13 @@ const choices = (keys: readonly string[]) => keys.map((value) => ({ label: tr(va
     <p v-if="failed" role="alert">{{ tr('previewError') }}</p>
     <p v-if="plan.unchanged" role="status">{{ tr(count ? 'existing' : 'unavailable') }}</p>
     <p v-else-if="!plan.valid" role="alert">{{ tr('invalid') }}</p>
-    <p>{{ tr('preserve') }}</p>
+    <p>
+      {{
+        harmonize
+          ? t(sync ? 'mixtape.studio.harmonizePreserve' : 'mixtape.studio.harmonizeIndependent')
+          : tr('preserve')
+      }}
+    </p>
     <p v-if="remember && mix.personal?.stems">{{ tr('stemDefaults') }}</p>
     <BubbleBoxTrigger tag="span" class="remember" :title="tr('rememberHint')">
       <SingleCheckbox v-model="remember" size="compact">{{ tr('remember') }}</SingleCheckbox>

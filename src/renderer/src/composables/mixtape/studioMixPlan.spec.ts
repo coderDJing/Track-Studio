@@ -19,6 +19,10 @@ import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
 import type { StudioPhrase } from '@shared/mixtapeStudioPhrases'
 import { validAutomation } from '@shared/mixtapeTransitionMove'
 import { parseSnapshot } from './mixtapeTrackSnapshot'
+import { freeTempoProfile } from './studioFreeTempo'
+import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
+import { studioHarmonize } from './studioHarmonize'
+import { harmonicTimelinePlan } from './harmonicTimelinePlan'
 import { buildStudioMixPlan } from './studioMixPlan'
 import {
   chooseStudioJoin,
@@ -415,6 +419,94 @@ it.each(['linear', 'smooth', 'equalPower'] as const)(
     expect(sampleMixEnvelopeAtSec('volume', vol, 136)).toBeLessThan(0.001)
   }
 )
+function harmonizeTracks(
+  tracks: MixtapeTrack[],
+  ids: string[],
+  settings = defaultMixSettings,
+  sync = true,
+  clock = tempo
+) {
+  const layout = tracks.map((track, i) => ({
+    track,
+    laneIndex: track.laneIndex ?? i % 2,
+    startSec: track.startSec!,
+    startX: 0,
+    width: 0
+  }))
+  const order = harmonicTimelinePlan(
+    layout,
+    2,
+    'manual',
+    createMixtapeMasterGrid({ points: tempo.bpmEnvelope, fallbackBpm: 120 }),
+    () => 160,
+    ids
+  )
+  return studioHarmonize(order, { ...data, tracks, settings, sync, tempo: clock })
+}
+it.each([120, 154])(
+  'maps subsequent source exits after a free tempo head under a %i BPM target',
+  (endBpm) => {
+    const clock = {
+      ...tempo,
+      bpmEnvelope: [
+        { sec: 0, bpm: 120 },
+        { sec: 380, bpm: endBpm }
+      ]
+    }
+    const tracks = [
+      song(0),
+      song(1, { gridBaseBpm: 144, originalBpm: 144, beatGridMap: undefined }),
+      song(2)
+    ]
+    const ids = tracks.map((t) => t.id)
+    const sync = harmonizeTracks(tracks, ids, defaultMixSettings, true, clock)!
+    const free = harmonizeTracks(tracks, ids, defaultMixSettings, false, clock)!
+    expect(free.mix.rows.map((row) => row.error)).toEqual([null, null, null])
+    expect(free.plan?.change.tempoPairs?.after).toHaveLength(2)
+    expect(sync.plan?.change.tempoPairs?.after).toEqual([])
+    expect(free.mix.rows[2].startSec).toBeLessThan(sync.mix.rows[2].startSec)
+    const middle = free.tracks![1]
+    const profile = freeTempoProfile({ ...middle })
+    expect(profile?.points[0].bpm).toBe(144)
+    expect(profile?.ranges).toHaveLength(2)
+    expect(freeTempoProfile(sync.tracks![1])).toBeUndefined()
+    const rt = buildTrackRuntimeTempoSnapshot({ track: middle, sourceDurationSec: 160 })
+    const local = free.mix.rows[2].startSec - middle.startSec!
+    expect(rt.timeMap.mapSourceToLocal(free.mix.rows[2].join!.out)).toBeCloseTo(local, 2)
+    expect(rt.durationSec).toBeCloseTo(free.mix.rows[1].durationSec, 3)
+  }
+)
+it('keeps locked handoffs, preserves user envelopes, and plans editable transitions after them', () => {
+  const tracks = [
+    song(0, { positionLockIds: ['pair'] }),
+    song(1, { positionLockIds: ['pair'] }),
+    song(2),
+    song(3)
+  ]
+  const before = JSON.stringify(tracks)
+  const result = harmonizeTracks(tracks, ['0', '1', '3', '2'])
+  expect(JSON.stringify(tracks)).toBe(before)
+  expect(result?.plan?.change.order?.slice(0, 2).map((r) => r.after.mix)).toEqual([
+    undefined,
+    undefined
+  ])
+  expect(result?.mix.rows[3].join?.bars).toBe(16)
+  expect(result?.plan?.rows.map((r) => r.at)).toEqual(result?.mix.rows.map((r) => r.startSec))
+  const hand = song(1, { volumeEnvelope: [{ sec: 0, gain: 0.4 }] })
+  const manual = harmonizeTracks([song(0), hand, song(2)], ['0', '1', '2'])
+  expect(manual?.plan?.changed).toBe(false)
+  expect(manual?.tracks?.[1].volumeEnvelope).toEqual(hand.volumeEnvelope)
+})
+it('previews the replacement effect against the new neighbour and keeps its prior partner for undo', () => {
+  const tracks = [song(0), song(1), song(2)]
+  applyInitialFx(tracks[0], { incomingId: '1', before: null, after: initialEffect(fx)! })
+  const result = harmonizeTracks(tracks, ['0', '2', '1'], { ...defaultMixSettings, fx })
+  const change = result?.plan?.change.order?.[0]
+  expect(change?.before.mix?.fx?.incomingId).toBe('1')
+  expect(change?.after.mix?.fx?.incomingId).toBe('2')
+  expect(generatedFx(tracks[0], '1')).toEqual(initialEffect(fx))
+  expect(generatedFx(result!.tracks![0], '2')).toEqual(initialEffect(fx))
+})
 it('keeps locked audio and sample sources fixed and protects hand-drawn automation', () => {
   const tracks = [
     song(0, { positionLockIds: ['pair'] }),

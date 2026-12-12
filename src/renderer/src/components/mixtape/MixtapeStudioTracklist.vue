@@ -17,6 +17,9 @@ import {
   type TransitionDirectoryRow
 } from '../../composables/mixtape/transitionDirectory'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import { harmonyMove } from '@shared/mixtapeHarmony'
+import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
+import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeStudioOrderPreview from './MixtapeStudioOrderPreview.vue'
 
@@ -33,7 +36,7 @@ const emit = defineEmits<{
   locate: [id: string]
 }>()
 const { t } = useI18n()
-const previewOrder = ref(false)
+const previewOrder = ref<false | 'order' | 'mix'>(false)
 const table = useTemplateRef<HTMLTableElement>('list')
 const search = ref('')
 const match = shallowRef<{ left: string; right: string; anchor: HTMLElement }>()
@@ -48,7 +51,12 @@ const entries = computed(() => {
   return all.map(({ item, group, linked, end, start }, i) => {
     const key = arrangementKey(item.track)
     const previous = all[i - 1]?.item.track
-    const relation = previous ? keyRelation(arrangementKey(previous), key) : undefined
+    const relation = previous
+      ? keyRelation(arrangementKey(previous), key, order.harmony.value)
+      : undefined
+    const move = previous
+      ? harmonyMove(arrangementKey(previous), key, order.harmony.value)
+      : undefined
     const title = mix.resolveTrackTitle(item.track)
     const index = [
       title,
@@ -70,6 +78,7 @@ const entries = computed(() => {
       entrance: entrances.value.get(item.track.id),
       group,
       linked,
+      move,
       relation
     }
   })
@@ -108,7 +117,7 @@ function matchHint(item: Row) {
   return t('mixtape.studio.pairCompare', {
     left: item.previous ? mix.resolveTrackTitle(item.previous) : '',
     right: item.title,
-    match: t('mixtape.harmonicOrder.' + item.relation)
+    match: t('mixtape.studio.move_' + item.move)
   })
 }
 async function remove(item: Row) {
@@ -259,6 +268,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     v-if="previewOrder"
     :mix="mix"
     :order="order"
+    :harmonize="previewOrder === 'mix'"
     @close="previewOrder = false"
   />
   <div v-else-if="entries.length" class="tracklist-actions" @contextmenu.prevent.stop="menu">
@@ -300,10 +310,20 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       type="button"
       class="auto-order"
       :disabled="!order.available.value"
-      @click="previewOrder = true"
+      @click="previewOrder = 'order'"
     >
       {{ t('playlist.setAutoOrder') }}
     </button>
+    <button
+      type="button"
+      class="auto-order"
+      data-harmonize
+      :disabled="!order.available.value"
+      @click="previewOrder = 'mix'"
+    >
+      {{ t('mixtape.studio.harmonize') }}
+    </button>
+    <MixtapeHarmonyMode :model-value="order.harmony.value" @update:model-value="order.setHarmony" />
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
     <input
       v-model="search"
@@ -442,7 +462,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
               @edit="emit('pitch', item.track.id, $event)"
             />
             <BubbleBoxTrigger
-              v-if="item.relation"
+              v-if="item.move"
               tag="button"
               type="button"
               aria-haspopup="dialog"
@@ -453,18 +473,8 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
               :aria-label="matchHint(item)"
               @click.stop="toggleMatch($event, item)"
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path
-                  :d="
-                    item.relation === 'same'
-                      ? 'M3 6h10M3 10h10'
-                      : item.relation === 'compatible'
-                        ? 'M2 8l4 4 8-8'
-                        : 'M4 4l8 8m0-8-8 8'
-                  "
-                />
-              </svg>
-              <span>{{ t('mixtape.harmonicOrder.' + item.relation) }}</span>
+              <MixtapeHarmonyIcon :move="item.move" />
+              <span>{{ t('mixtape.studio.move_' + item.move) }}</span>
             </BubbleBoxTrigger>
           </div>
         </td>
@@ -632,7 +642,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
   width: 10%;
 }
 .key {
-  width: 127px;
+  width: 147px;
 }
 .bpm {
   width: 70px;
@@ -974,7 +984,7 @@ tbody tr.linked:not(.selected):not(:hover) {
     width: 64px;
   }
   .track-search {
-    flex-basis: 158px;
+    flex-basis: 142px;
   }
   .auto-order {
     padding-inline: 5px;

@@ -14,6 +14,9 @@ import {
   keyRelation
 } from '../../composables/mixtape/studioHarmonicBridge'
 import { useAnchoredPopover } from '../../composables/useAnchoredPopover'
+import { harmonyMove } from '@shared/mixtapeHarmony'
+import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
+import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
@@ -55,18 +58,21 @@ const pair = computed(() => {
   return {
     a,
     b,
-    match: keyRelation(a.key, b.key),
+    match: keyRelation(a.key, b.key, order.harmony.value),
+    move: harmonyMove(a.key, b.key, order.harmony.value),
     sides: [a, b].map((song, i) => ({
       ...song,
-      choices: pitchMatches(song.track, i ? a.key : b.key),
-      compatible: compatibleKeys(song.key)
+      choices: pitchMatches(song.track, i ? a.key : b.key, order.harmony.value, i === 1),
+      compatible: compatibleKeys(song.key, order.harmony.value, i === 1)
     }))
   }
 })
 const byId = computed(() => new Map(songs.value.map((s) => [s.id, s])))
-const routes = computed(() => harmonicBridges(songs.value, props.left, props.right))
+const routes = computed(() =>
+  harmonicBridges(songs.value, props.left, props.right, order.harmony.value)
+)
 const label = (match?: string) =>
-  t(match ? 'mixtape.harmonicOrder.' + match : 'mixtape.studio.pairUnknown')
+  t(match ? 'mixtape.studio.move_' + match : 'mixtape.studio.pairUnknown')
 const amount = (n: number) => (n === 0 ? '0' : formatPitchOffset(n))
 const disabled = computed(() => pitch.busy.value || mix.outputRunning.value)
 async function applyRoute(ids: string[]) {
@@ -112,12 +118,17 @@ watch(pair, (v) => {
   >
     <template v-if="pair">
       <header>
-        <b>{{ t('mixtape.studio.trackPair') }}</b
-        ><span :class="pair.match">{{ label(pair.match) }}</span>
+        <MixtapeHarmonyMode
+          :model-value="order.harmony.value"
+          @update:model-value="order.setHarmony"
+        />
+        <MixtapeHarmonyIcon v-if="pair.move" :move="pair.move" />
+        <b>{{ label(pair.move) }}</b>
         <button v-if="canEdit" type="button" data-match-edit @click="emit('edit')">
           {{ t('mixtape.studio.pairToStudio') }} ›
         </button>
       </header>
+      <small v-if="pair.move" class="explain">{{ t('mixtape.studio.motion_' + pair.move) }}</small>
       <div class="duet">
         <section v-for="side in pair.sides" :key="side.id" :data-match-side="side.id">
           <div class="song">
@@ -149,7 +160,7 @@ watch(pair, (v) => {
                       title: side.title,
                       key: mix.formatTrackKey(option.key),
                       amount: amount(option.shift),
-                      match: label(option.match)
+                      match: label(option.move)
                     })
               "
               :data-match-shift="option.shift"
@@ -165,22 +176,15 @@ watch(pair, (v) => {
                   title: side.title,
                   key: mix.formatTrackKey(option.key),
                   amount: amount(option.shift),
-                  match: label(option.match)
+                  match: label(option.move)
                 })
               "
               @click="!disabled && pitch.shiftTrack(side.id, option.shift)"
             >
               <span>{{ amount(option.shift) }}</span
               ><b>{{ mix.formatTrackKey(option.key) || '—' }}</b>
-              <span :class="option.match">{{
-                option.match === 'same'
-                  ? '='
-                  : option.match === 'compatible'
-                    ? '✓'
-                    : option.match
-                      ? '×'
-                      : '—'
-              }}</span>
+              <MixtapeHarmonyIcon v-if="option.move" :move="option.move" />
+              <span v-else>—</span>
             </BubbleBoxTrigger>
           </div>
         </section>
@@ -255,6 +259,13 @@ header {
 header button,
 .song small {
   margin-left: auto;
+}
+.explain {
+  padding-top: 6px;
+}
+.neighbors {
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .duet {
   display: grid;

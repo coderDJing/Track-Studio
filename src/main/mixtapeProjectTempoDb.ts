@@ -382,6 +382,7 @@ export function accessMixtapeSampleClips(
     transition?: ArrangementChanges['transition']
     order?: ArrangementChanges['order']
     orderClock?: ArrangementChanges['orderClock']
+    tempoPairs?: ArrangementChanges['tempoPairs']
     mashupTrack?: ArrangementChanges['mashupTrack']
     mixOut?: ArrangementChanges['mixOut']
   },
@@ -474,6 +475,34 @@ export function accessMixtapeSampleClips(
         cut.id
       )
     }
+    if (payload.tempoPairs !== undefined) {
+      const edit = payload.tempoPairs
+      const previous = readFreeTempoPairs(info.freeTempoPairs)
+      const target = readFreeTempoPairs(edit?.after)
+      if (
+        info.editor !== 'studio' ||
+        !payload.order ||
+        !payload.transition ||
+        !edit ||
+        !isDeepStrictEqual(previous, edit.before) ||
+        !isDeepStrictEqual(target, edit.after)
+      )
+        throw Error('MIXTAPE_ORDER_CHANGED')
+      const locked = new Set(
+        payload.transition.layout.filter((t) => t.locks.length).map((t) => t.id)
+      )
+      const key = (pair: FreeTempoPair) => JSON.stringify([pair.outgoing, pair.incoming])
+      const oldKeys = new Set(previous.map(key)),
+        newKeys = new Set(target.map(key))
+      if (newKeys.size !== target.length) throw Error('MIXTAPE_ORDER_CHANGED')
+      for (const pair of [...previous, ...target]) {
+        if (oldKeys.has(key(pair)) === newKeys.has(key(pair))) continue
+        if ([pair.outgoing, pair.incoming].some((id) => !trackIds.has(id) || locked.has(id)))
+          throw Error('MIXTAPE_ORDER_CHANGED')
+      }
+      if (target.length) info.freeTempoPairs = target
+      else delete info.freeTempoPairs
+    }
     if (payload.order || payload.orderClock) {
       if (!payload.transition) throw new Error('MIXTAPE_ORDER_CHANGED')
       const clock = payload.orderClock
@@ -499,7 +528,20 @@ export function accessMixtapeSampleClips(
         }
         info.mixBpmEnvelopeUpdatedAt = Date.now()
       }
-      if (payload.order) writeMixtapeOrder(db, playlistId, payload.order, payload.positions ?? [])
+      if (payload.order)
+        writeMixtapeOrder(
+          db,
+          playlistId,
+          payload.order,
+          payload.positions ?? [],
+          info.editor === 'studio'
+            ? {
+                sampleTracks: new Set(
+                  [...current, ...next].flatMap((c) => (c.trackId ? [c.trackId] : []))
+                )
+              }
+            : undefined
+        )
     }
     if (payload.positions !== undefined) {
       if (!Array.isArray(payload.positions)) throw new Error('MIXTAPE_POSITIONS_INVALID')

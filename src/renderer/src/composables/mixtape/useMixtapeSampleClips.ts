@@ -1,3 +1,4 @@
+import { applyOrderMixState } from '@shared/mixtapeOrderMix'
 import { computed, ref, watch, type Ref } from 'vue'
 import {
   readMixtapeSampleClips,
@@ -88,6 +89,7 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
           : {}),
         ...(change.mixOut ? { mixOut: { ...change.mixOut } } : {}),
         ...(change.transition ? { transition: JSON.parse(JSON.stringify(change.transition)) } : {}),
+        ...(change.tempoPairs ? { tempoPairs: JSON.parse(JSON.stringify(change.tempoPairs)) } : {}),
         ...(change.orderClock ? { orderClock: JSON.parse(JSON.stringify(change.orderClock)) } : {}),
         ...(change.order ? { order: JSON.parse(JSON.stringify(change.order)) } : {}),
         positions: change.positions.map((move) => ({ ...move }))
@@ -111,14 +113,15 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
         tracks.value = tracks.value
           .map((track) => {
             const slot = slots.get(track.id)
-            return slot
-              ? {
-                  ...track,
-                  mixOrder: slot.order,
-                  laneIndex: slot.lane ?? undefined,
-                  ...(slot.pitch === undefined ? {} : { pitchSemitones: slot.pitch })
-                }
-              : track
+            if (!slot) return track
+            const next = {
+              ...track,
+              mixOrder: slot.order,
+              laneIndex: slot.lane ?? undefined,
+              ...(slot.pitch === undefined ? {} : { pitchSemitones: slot.pitch })
+            }
+            if (slot.mix) applyOrderMixState(next, slot.mix)
+            return next
           })
           .sort((a, b) => a.mixOrder - b.mixOrder)
       }

@@ -1,4 +1,5 @@
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import type { HarmonyMode } from '@shared/mixtapeHarmony'
 import { groupMixtapeSongs, moveMixtapeGroup } from '@shared/mixtapeHarmonicOrder'
 import { lockedMixSpans } from '@shared/mixtapePositionLocks'
 import type { ArrangementChanges, OrderClock } from '@shared/mixtapeSampleClips'
@@ -12,6 +13,7 @@ import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
 import {
   applyMixtapeGlobalTempoSnapshot,
   mixtapeGlobalTempoPlaylistId,
+  mixtapeFreeTempoPairs,
   mixtapeGlobalTempoSource,
   readMixtapeGlobalTempoSnapshot
 } from './mixtapeGlobalTempoState'
@@ -22,6 +24,13 @@ export function useStudioTrackOrder(
   ui: ReturnType<typeof useMixtapePageUi>,
   notify: (message: string) => void
 ) {
+  const harmony = ui.trackPitch.harmony
+  const setHarmony = (mode: HarmonyMode) => {
+    harmony.value = mode
+  }
+  watch(mix.mixtapePlaylistId, () => {
+    harmony.value = 'fuzzy'
+  })
   const durationAt = (track: MixtapeTrack, startSec: number) =>
     mix.resolveTrackDurationSeconds(track.startSec === startSec ? track : { ...track, startSec })
   const rows = computed(() => {
@@ -101,15 +110,24 @@ export function useStudioTrackOrder(
         ui.envelopeEditor.flushPendingVolumeMutePersist()
       ])
       if (!sameClock() || mix.outputRunning.value) return false
+      if (
+        change.tempoPairs &&
+        JSON.stringify(mixtapeFreeTempoPairs.value) !== JSON.stringify(change.tempoPairs.before)
+      )
+        return false
       ui.audition.close()
       mix.handleTransportStop()
       const saved = await mix.sampleClips.apply(change, () => {
         if (generated)
           applyMixtapeGlobalTempoSnapshot({
             playlistId: project,
-            snapshot: live,
+            snapshot: change.tempoPairs
+              ? { ...live, freeTempoPairs: change.tempoPairs.after }
+              : live,
             source: undo ? 'generated' : 'persisted'
           })
+        else if (change.tempoPairs)
+          mixtapeFreeTempoPairs.value = change.tempoPairs.after.map((pair) => ({ ...pair }))
       })
       if (project !== mix.mixtapePlaylistId.value) return false
       if (!saved) {
@@ -156,5 +174,5 @@ export function useStudioTrackOrder(
       ui.projectGainBusy.value = false
     }
   }
-  return { rows, available, move, reorder, commit, locks: ui.trackEdits.locks }
+  return { rows, harmony, setHarmony, available, move, reorder, commit, locks: ui.trackEdits.locks }
 }

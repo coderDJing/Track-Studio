@@ -115,7 +115,12 @@ export type ArrangementSampleChange = {
   before: MixtapeSampleClip | null
   after: MixtapeSampleClip | null
 }
-type OrderPlacement = { order: number; lane: number | null; pitch?: number }
+type OrderPlacement = {
+  order: number
+  lane: number | null
+  pitch?: number
+  mix?: import('./mixtapeOrderMix').OrderMixState
+}
 export type ArrangementOrderChange = { id: string; before: OrderPlacement; after: OrderPlacement }
 export type OrderClock = Omit<MixtapeArrangementSnapshot, 'entries' | 'gridPhaseOffsetSec'> & {
   gridPhaseOffsetSec?: number
@@ -123,6 +128,10 @@ export type OrderClock = Omit<MixtapeArrangementSnapshot, 'entries' | 'gridPhase
 export type ArrangementChanges = {
   mashupTrack?: import('./mixtapeMashupTrack').MashupTrackEdit
   mixOut?: { id: string; before: number | null; after: number | null }
+  tempoPairs?: {
+    before: import('./mixtapeArrangement').FreeTempoPair[]
+    after: import('./mixtapeArrangement').FreeTempoPair[]
+  }
   orderClock?: { before: OrderClock; after: OrderClock }
   order?: ArrangementOrderChange[]
   positions: ArrangementPositionChange[]

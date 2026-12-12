@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { defaultMixtapeOrderOptions, orderMixtapeGroups } from './mixtapeHarmonicOrder'
+import {
+  defaultMixtapeOrderOptions,
+  orderMixtapeGroups,
+  orderTempoJoin,
+  orderBpmTolerance
+} from './mixtapeHarmonicOrder'
 const groups = (bpms: number[], keys: string[], energies?: number[]) =>
   bpms.map((bpm, i) => [
     {
@@ -23,6 +28,56 @@ function permutations(items: number[]): number[][] {
 }
 
 describe('Mixtape auto-order options', () => {
+  it('separates tempo direction from energy and accepts both free endpoints', () => {
+    const songs = groups([125, 132, 116, 127], Array(4).fill('8A'))
+    const opts = { ...defaultMixtapeOrderOptions, keepFirst: false }
+    const asc = orderMixtapeGroups(songs, 'steady', { ...opts, tempoDirection: 'ascending' })
+    const desc = orderMixtapeGroups(songs, 'steady', { ...opts, tempoDirection: 'descending' })
+    expect(asc.order).toEqual([2, 0, 3, 1])
+    expect(desc.order).toEqual([1, 3, 0, 2])
+    expect(asc.cost(asc.order)).toBeLessThan(asc.cost(desc.order))
+  })
+  it('keeps descending after a pinned opener below all remaining tempos', () => {
+    const songs = groups([120, 132, 124], ['8A', '10A', '9A'])
+    const result = orderMixtapeGroups(songs, 'steady', {
+      ...defaultMixtapeOrderOptions,
+      tempoDirection: 'descending',
+      keyPriority: 0.15,
+      harmony: 'mood'
+    })
+    expect(result.order).toEqual([0, 1, 2])
+    const free = orderMixtapeGroups(songs, 'steady', {
+      ...defaultMixtapeOrderOptions,
+      keepFirst: false,
+      tempoDirection: 'descending',
+      keyPriority: 0.15
+    })
+    expect(free.order).toEqual([1, 2, 0])
+  })
+  it('accounts for the exit of a locked group, using the same grid bpm as the preview', () => {
+    const [a, b, c, d] = groups([130, 110, 128, 108], Array(4).fill('8A'))
+    const opts = {
+      ...defaultMixtapeOrderOptions,
+      tempoDirection: 'ascending' as const,
+      keyPriority: 1
+    }
+    const linked = [a[0], { ...b[0], sourceBpm: 106 }]
+    const plan = orderMixtapeGroups([linked, c, d], 'steady', opts)
+    expect(plan.order).toEqual([0, 2, 1])
+    expect(orderMixtapeGroups([linked, c, d], 'steady', { ...opts, keepLast: true }).order).toEqual(
+      [0, 1, 2]
+    )
+  })
+  it('treats a BPM target as an inclusive soft constraint and ignores missing tempos', () => {
+    const opts = { ...defaultMixtapeOrderOptions, keyPriority: 0.15 }
+    expect(orderBpmTolerance(0.5)).toBeUndefined()
+    expect(orderBpmTolerance(opts.keyPriority)).toBe(4)
+    expect(orderTempoJoin(undefined, 110, opts)).toBeUndefined()
+    expect(orderTempoJoin(120, 124, opts)?.cost).toBe(0)
+    expect(orderTempoJoin(120, 115, opts)?.excess).toBe(1)
+    const songs = groups([120, 128, 124], Array(3).fill('8A'))
+    expect(orderMixtapeGroups(songs, 'steady', opts).order).toEqual([0, 2, 1])
+  })
   const tracks = groups(
     [128, 92, 110, 140, 132],
     ['8A', '2B', '4A', '8B', '8A'],

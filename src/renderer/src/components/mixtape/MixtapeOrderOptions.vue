@@ -2,8 +2,13 @@
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import singleCheckbox from '../singleCheckbox.vue'
-import { defaultMixtapeOrderOptions, type MixtapeOrderOptions } from '@shared/mixtapeHarmonicOrder'
+import {
+  defaultMixtapeOrderOptions,
+  orderBpmTolerance,
+  type MixtapeOrderOptions
+} from '@shared/mixtapeHarmonicOrder'
 
+defineProps<{ inline?: boolean }>()
 const options = defineModel<MixtapeOrderOptions>({ required: true })
 const { t } = useI18n()
 const keys = ['keyPriority', 'energyWeight'] as const
@@ -15,6 +20,7 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
 
 <template>
   <BubbleBoxTrigger
+    v-if="!inline"
     tag="button"
     type="button"
     class="order-options-trigger"
@@ -30,9 +36,10 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
     </svg>
   </BubbleBoxTrigger>
   <div
-    id="order-options-panel"
-    popover="auto"
-    role="dialog"
+    :id="inline ? undefined : 'order-options-panel'"
+    :class="inline ? 'embedded' : 'floating'"
+    :popover="inline ? undefined : 'auto'"
+    :role="inline ? 'group' : 'dialog'"
     :aria-label="t('mixtape.harmonicOrder.options')"
     @keydown.stop
   >
@@ -47,7 +54,7 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
         <span>{{ t('mixtape.harmonicOrder.' + key) }}</span>
         <input
           type="range"
-          :autofocus="key === 'keyPriority'"
+          :autofocus="!inline && key === 'keyPriority'"
           :aria-label="t('mixtape.harmonicOrder.' + key)"
           :data-weight="key"
           min="0"
@@ -58,6 +65,9 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
         />
         <span class="ends">
           <span>{{ key === 'keyPriority' ? 'BPM' : t('mixtape.harmonicOrder.weak') }}</span>
+          <span v-if="key === 'keyPriority' && orderBpmTolerance(options[key])" class="goal"
+            >≤ {{ orderBpmTolerance(options[key]) }} BPM</span
+          >
           <span>{{
             t('mixtape.harmonicOrder.' + (key === 'keyPriority' ? 'key' : 'strong'))
           }}</span>
@@ -102,7 +112,23 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
   stroke-width: 1.4;
   stroke-linecap: round;
 }
-#order-options-panel {
+.embedded {
+  margin-top: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.embedded .weights {
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 8px 26px;
+}
+.embedded .pitch-option {
+  flex-basis: auto;
+}
+.embedded .endpoints {
+  justify-content: flex-start;
+  gap: 10px 22px;
+}
+.floating {
   position: fixed;
   inset: auto;
   position-anchor: --order-options;
@@ -111,6 +137,8 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
   justify-self: end;
   margin: 5px 0;
   width: 226px;
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
   max-width: calc(100vw - 16px);
   box-sizing: border-box;
   padding: 12px;
@@ -168,6 +196,10 @@ input[type='range'] {
   border-top: 1px solid var(--border);
   gap: 8px;
   flex-wrap: wrap;
+}
+.goal {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
 }
 .pitch-option {
   flex-basis: 100%;

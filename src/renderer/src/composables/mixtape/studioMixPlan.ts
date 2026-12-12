@@ -3,6 +3,7 @@ import {
   readStudioSourceWindow,
   type StudioSourceWindow
 } from '@shared/mixtapeStudioSourceWindow'
+import { harmonizeTempo } from './studioHarmonizeTempo'
 import { hasStudioStemAssets } from './mixtapeStudioStem'
 import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
@@ -26,7 +27,8 @@ export function buildStudioMixPlan(input: {
   tempo: MixtapeProjectBpmEnvelopeSnapshot
   resolveSourceDuration: (track: MixtapeTrack) => number
   protectedIds?: ReadonlySet<string>
-}): MixtapeCueOverlapPlan {
+  sync?: boolean
+}): MixtapeCueOverlapPlan & { tempoPlan?: ReturnType<typeof harmonizeTempo> } {
   const { settings, tempo, protectedIds = new Set<string>() } = input
   const tracks = [...input.tracks].sort(
     (a, b) => (a.startSec ?? 0) - (b.startSec ?? 0) || a.mixOrder - b.mixOrder
@@ -136,6 +138,17 @@ export function buildStudioMixPlan(input: {
     changed.add(row.id)
   }
 
+  const tempoPlan =
+    input.sync === undefined
+      ? undefined
+      : harmonizeTempo({
+          sync: input.sync,
+          rows,
+          tempo,
+          tracks,
+          windows,
+          duration: input.resolveSourceDuration
+        })
   let durationSec = 0
   for (const [i, row] of rows.entries()) {
     if (!changed.has(row.id)) row.keepIn = row.keepOut = true
@@ -144,7 +157,13 @@ export function buildStudioMixPlan(input: {
     const runtime = buildTrackRuntimeTempoSnapshot({
       track: { ...track, startSec: row.startSec, studioSourceWindow: windows.get(row.id) },
       sourceDurationSec: sources[i].duration,
-      previewClock: tempo
+      previewClock: tempoPlan
+        ? {
+            ...tempo,
+            freeTempoPairs: [],
+            bpmEnvelope: tempoPlan.profiles.get(track.id)?.points ?? bpmEnvelope
+          }
+        : tempo
     })
     row.durationSec = Math.min(runtime.durationSec, track.mixOutSec ?? Infinity)
     const end = row.startSec + row.durationSec
@@ -152,10 +171,12 @@ export function buildStudioMixPlan(input: {
     if (row.join) {
       const prev = rows[i - 1]
       const outEnd = prev.startSec + prev.durationSec
+      const deck = tempoPlan?.profiles.get(prev.id)
+      const clock = deck && tempoPlan ? tempoPlan.grid(deck.points) : grid
       if (
         outEnd > end + 0.001 ||
         Math.abs(
-          grid.mapSecToBeats(outEnd) - grid.mapSecToBeats(row.startSec) - row.join.bars * 4
+          clock.mapSecToBeats(outEnd) - clock.mapSecToBeats(row.startSec) - row.join.bars * 4
         ) > 0.01
       )
         row.error = 'cueOrder'
@@ -193,6 +214,7 @@ export function buildStudioMixPlan(input: {
     : []
   const unchanged =
     ready &&
+    (!tempoPlan || JSON.stringify(tempoPlan.before) === JSON.stringify(tempoPlan.after)) &&
     entries.every(
       (entry, i) =>
         Math.abs(entry.startSec - (tracks[i].startSec ?? 0)) < 0.0001 &&
@@ -201,6 +223,7 @@ export function buildStudioMixPlan(input: {
         !entry.initialFx
     )
   return {
+    ...(tempoPlan && { tempoPlan }),
     trackCount: tracks.length,
     rows,
     hasLocks: anchor >= 0,

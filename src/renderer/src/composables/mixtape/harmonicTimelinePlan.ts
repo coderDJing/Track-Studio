@@ -1,3 +1,4 @@
+import { studioOrderVariations } from './studioOrderVariations'
 import { arrangementKey } from '@shared/mixtapeTrackPitch'
 import { lockedMixSpans } from '@shared/mixtapePositionLocks'
 import {
@@ -7,7 +8,8 @@ import {
   resolveManualGroupOrder
 } from '@shared/mixtapeHarmonicOrder'
 import { getSetAutoOrderEnergy, type SetAutoOrderMode } from '@shared/setAutoOrder'
-import { getTransposedKey, isHarmonicMixCompatible, normalizeCamelotKey } from '@shared/keyDisplay'
+import { getTransposedKey, normalizeCamelotKey } from '@shared/keyDisplay'
+import { keyRelation } from '@shared/mixtapeHarmony'
 import { roundSampleSec, type ArrangementChanges } from '@shared/mixtapeSampleClips'
 import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
 import type { MixtapeTrack, TimelineTrackLayout } from './types'
@@ -19,7 +21,8 @@ export function harmonicTimelinePlan(
   grid: ReturnType<typeof createMixtapeMasterGrid>,
   durationAt: (track: MixtapeTrack, start: number) => number,
   manualIds: readonly string[] | null = null,
-  options = defaultMixtapeOrderOptions
+  options = defaultMixtapeOrderOptions,
+  offerVariations = false
 ) {
   const targetBpm = grid.points[0]?.bpm
   const fixedBpm =
@@ -218,14 +221,7 @@ export function harmonicTimelinePlan(
           key,
           pitchDelta,
           priorKey: pitchDelta ? s.key : undefined,
-          relation:
-            !previous || !current
-              ? null
-              : previous === current
-                ? 'same'
-                : isHarmonicMixCompatible(previous, current)
-                  ? 'compatible'
-                  : 'distant',
+          relation: keyRelation(previous, current, options.harmony) ?? null,
           energy: getSetAutoOrderEnergy(s),
           energyVersion: s.energyAlgorithmVersion,
           bpm: s.sourceBpm,
@@ -255,14 +251,25 @@ export function harmonicTimelinePlan(
       staleOrder: false
     }
   }
+  const alternatives: ReturnType<typeof place>[] = []
   if (mode === 'manual') {
     const original = groups.map((_, i) => i)
     const sequence = manualIds ? resolveManualGroupOrder(groups, manualIds) : original
-    return { ...place(sequence ?? original), staleOrder: sequence === null }
+    return { ...place(sequence ?? original), staleOrder: sequence === null, alternatives }
   }
   const { order, original, cost, pitches } = orderMixtapeGroups(groups, mode, options)
   const best = place(order, pitches(order).deltas)
-  if (!best.unsafeTempo) return best
+  function propose(chosen: number[], primary: ReturnType<typeof place>) {
+    if (offerVariations && !primary.unsafeTempo) {
+      for (const seq of studioOrderVariations(chosen, options, cost)) {
+        const next = place(seq, pitches(seq).deltas)
+        if (!next.unsafeTempo) alternatives.push(next)
+        if (alternatives.length === 5) break
+      }
+    }
+    return { ...primary, alternatives }
+  }
+  if (!best.unsafeTempo) return propose(order, best)
   // A tempo ramp can pin a hand-tuned transition to its current musical clock.
   // Evaluate other improving orders, including ordering the free blocks around that pin.
   const rank = new Map(order.map((v, i) => [v, i]))
@@ -302,7 +309,7 @@ export function harmonicTimelinePlan(
     if (seen.has(signature)) continue
     seen.add(signature)
     const candidate = place(seq, pitches(seq).deltas)
-    if (!candidate.unsafeTempo) return candidate
+    if (!candidate.unsafeTempo) return propose(seq, candidate)
   }
-  return best
+  return propose(order, best)
 }

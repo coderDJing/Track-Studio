@@ -21,6 +21,19 @@ const layout = (keys: string[]) =>
   })) as TimelineTrackLayout[]
 const grid = createMixtapeMasterGrid({ points: [], fallbackBpm: 120 })
 describe('harmonic timeline ordering', () => {
+  it('offers unique alternatives without splitting groups or moving pinned endpoints', () => {
+    const input = layout(['8A', '9A', '10A', '2A', '11A', '6A', '4A'])
+    const options = { ...defaultMixtapeOrderOptions, keepLast: true, allowPitch: true }
+    const run = (offer: boolean) =>
+      harmonicTimelinePlan(input, 2, 'steady', grid, () => 16, null, options, offer)
+    const plan = run(true)
+    expect(plan.rows).toEqual(run(false).rows)
+    expect(plan.alternatives.length).toBeGreaterThan(1)
+    const ids = [plan, ...plan.alternatives].map((p) => p.rows.map((r) => r.id).join(''))
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const id of ids) expect(id).toMatch(/^0.*12.*6$/)
+    expect(run(false).alternatives).toHaveLength(0)
+  })
   it('moves linked library rows together and snaps drops around other locked transitions', () => {
     const rows = ['a', 'b', 'c', 'd', 'e'].map((id, i) => ({
       id,

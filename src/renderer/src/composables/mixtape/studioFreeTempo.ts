@@ -9,7 +9,7 @@ type Points = MixtapeBpmPoint[]
 type Clock = { bpmEnvelope: Points; freeTempoPairs?: FreeTempoPair[] }
 type Measure = (track: MixtapeTrack, points: Points) => number
 type DeckProfile = { points: Points; ranges: { start: number; end: number }[] }
-type Profile = Map<string, DeckProfile>
+export type Profile = Map<string, DeckProfile>
 
 // The master automation remains editable. Only the two decks' playback maps
 // diverge, so restoring sync does not have to reconstruct any manual nodes.
@@ -43,47 +43,62 @@ export function buildFreeTempoProfiles(
     })
     .sort((a, b) => a.right - b.right || b.left - a.left)
   for (const { left, right: i } of links) {
-    const a = order[left],
-      b = order[i]
-    if (result.has(b.id)) continue
-    const start = round(b.startSec!)
-    const original = Number(b.gridBaseBpm || b.originalBpm || b.bpm)
-    if (!(original > 0)) continue
-    const outgoing = result.get(a.id)
-    const previous = outgoing?.points ?? points
-    const from = sampleMixtapeMasterGridBpmAtSec(previous, start, original)
-    const tail = [
-      ...previous.filter((p) => p.sec < start - 0.0001),
-      { sec: start, bpm: from },
-      { sec: start + 1, bpm: from }
-    ]
-    const head = [
-      { sec: 0, bpm: original },
-      { sec: start + 1, bpm: original }
-    ]
-    const exit = round(a.startSec! + Math.min(duration(a, tail), a.mixOutSec ?? Infinity))
-    const end = round(
-      Math.min(
-        exit,
-        order[i + 1]?.startSec ?? Infinity,
-        start + Math.min(duration(b, head), b.mixOutSec ?? Infinity)
-      )
-    )
-    if (!(end - start >= 0.01)) continue
-    result.set(a.id, {
-      points: exit === end ? tail : hold(previous, start, end, from),
-      ranges: [...(outgoing?.ranges ?? []), { start, end }]
-    })
-    // No source audio precedes this entrance. A constant head avoids a ramp
-    // from any earlier project point and keeps the first beat at the clip start.
-    result.set(b.id, { points: hold(points, 0, end, original), ranges: [{ start, end }] })
+    appendFreeTempo(result, order[left], order[i], points, duration, order[i + 1]?.startSec)
   }
   return result
+}
+export function appendFreeTempo(
+  result: Profile,
+  a: MixtapeTrack,
+  b: MixtapeTrack,
+  points: Points,
+  duration: Measure,
+  nextStart = Infinity
+) {
+  if (result.has(b.id)) return
+  const start = round(b.startSec!)
+  const original = Number(b.gridBaseBpm || b.originalBpm || b.bpm)
+  if (!(original > 0)) return
+  const outgoing = result.get(a.id)
+  const previous = outgoing?.points ?? points
+  const from = sampleMixtapeMasterGridBpmAtSec(previous, start, original)
+  const tail = [
+    ...previous.filter((p) => p.sec < start - 0.0001),
+    { sec: start, bpm: from },
+    { sec: start + 1, bpm: from }
+  ]
+  const head = [
+    { sec: 0, bpm: original },
+    { sec: start + 1, bpm: original }
+  ]
+  const exit = round(a.startSec! + Math.min(duration(a, tail), a.mixOutSec ?? Infinity))
+  const end = round(
+    Math.min(exit, nextStart, start + Math.min(duration(b, head), b.mixOutSec ?? Infinity))
+  )
+  if (!(end - start >= 0.01)) return
+  result.set(a.id, {
+    points: exit === end ? tail : hold(previous, start, end, from),
+    ranges: [...(outgoing?.ranges ?? []), { start, end }]
+  })
+  // No source audio precedes this entrance. A constant head avoids a ramp
+  // from any earlier project point and keeps the first beat at the clip start.
+  result.set(b.id, { points: hold(points, 0, end, original), ranges: [{ start, end }] })
+}
+
+// Auditions use spread copies of the planned clips. The symbol follows those copies,
+// never gets serialized and does not change the live deck clock.
+const auditionTempo = Symbol('auditionTempo')
+export function withAuditionTempo(track: MixtapeTrack, profile: DeckProfile | undefined) {
+  return { ...track, [auditionTempo]: profile }
 }
 
 type Resolver = (track: MixtapeTrack, clock?: Clock) => DeckProfile | undefined
 let resolve: Resolver | undefined
-export function freeTempoProfile(track: MixtapeTrack, clock?: Clock) {
+export function freeTempoProfile(
+  track: MixtapeTrack & { [auditionTempo]?: DeckProfile },
+  clock?: Clock
+) {
+  if (!clock && auditionTempo in track) return track[auditionTempo]
   return resolve?.(track, clock)
 }
 

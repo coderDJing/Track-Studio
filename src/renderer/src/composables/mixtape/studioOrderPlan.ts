@@ -12,6 +12,7 @@ export type StudioOrderRequest = {
   lanes: number
   tempo: MixtapeProjectBpmEnvelopeSnapshot
   manualIds?: string[]
+  offerVariations?: boolean
   mode: SetAutoOrderMode | 'manual'
   options: MixtapeOrderOptions
 }
@@ -44,7 +45,8 @@ export function planStudioOrder(data: StudioOrderRequest) {
       return length
     },
     data.manualIds ?? null,
-    options
+    options,
+    data.offerVariations
   )
   return plan
 }

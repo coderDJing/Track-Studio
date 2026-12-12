@@ -1,3 +1,4 @@
+import { harmonyDistance, type HarmonyMode } from './mixtapeHarmony'
 import { incomingPitchAdjustment, orderPitchChoices, planOrderPitches } from './mixtapeOrderPitch'
 import { searchSetOrder, EXACT_SET_ORDER_LIMIT } from './setAutoOrderSearch'
 import {
@@ -7,7 +8,11 @@ import {
   type SetAutoOrderSong
 } from './setAutoOrder'
 
-export type OrderSong = SetAutoOrderSong & { id: string; positionLockIds?: string[] }
+export type OrderSong = SetAutoOrderSong & {
+  id: string
+  sourceBpm?: number
+  positionLockIds?: string[]
+}
 export function groupMixtapeSongs<T>(
   songs: T[],
   protectedSpans: { first: number; last: number }[]
@@ -93,7 +98,10 @@ export function expandMixtapeGroupDrop(
   return rest.map((row) => row.id)
 }
 
+export const tempoDirections = ['free', 'ascending', 'descending'] as const
 export type MixtapeOrderOptions = {
+  tempoDirection?: (typeof tempoDirections)[number]
+  harmony?: HarmonyMode
   allowPitch: boolean
   keepFirst: boolean
   keepLast: boolean
@@ -102,11 +110,45 @@ export type MixtapeOrderOptions = {
 }
 
 export const defaultMixtapeOrderOptions: Readonly<MixtapeOrderOptions> = {
+  tempoDirection: 'free',
+  harmony: 'fuzzy',
   allowPitch: false,
   keepFirst: true,
   keepLast: false,
   keyPriority: 0.5,
   energyWeight: 0.5
+}
+
+// The BPM half of the slider has ten stops. Leave balanced and key-led mixes unconstrained.
+export function orderBpmTolerance(keyPriority: number) {
+  return keyPriority < 0.5 ? 1 + Math.round(keyPriority * 20) : undefined
+}
+
+export function orderTempoJoin(
+  before: number | undefined,
+  after: number | undefined,
+  options: MixtapeOrderOptions
+) {
+  if (
+    !before ||
+    !after ||
+    !Number.isFinite(before) ||
+    !Number.isFinite(after) ||
+    before < 0 ||
+    after < 0
+  )
+    return
+  const delta = Math.round((after - before) * 100) / 100
+  const tolerance = orderBpmTolerance(options.keyPriority)
+  const excess = tolerance === undefined ? 0 : Math.max(0, Math.abs(delta) - tolerance)
+  const reversed =
+    options.tempoDirection === 'ascending'
+      ? delta < 0
+      : options.tempoDirection === 'descending' && delta > 0
+  // Keep all tracks even if a locked join makes the requested direction or gap impossible.
+  // Prefer one unavoidable reversal at a pinned endpoint to several small wrong-way steps.
+  const cost = Math.round(1500 * excess + (reversed ? 60000 + 500 * Math.abs(delta) : 0))
+  return { delta, excess, reversed, cost }
 }
 
 export function orderMixtapeGroups<T extends OrderSong>(
@@ -141,10 +183,28 @@ export function orderMixtapeGroups<T extends OrderSong>(
   }
   const choices =
     options.allowPitch && options.keyPriority > 0 ? groups.map(orderPitchChoices) : null
+  const starts = groups.map((g) => g[0].sourceBpm ?? g[0].bpm)
+  const ends = groups.map((g) => g[g.length - 1].sourceBpm ?? g[g.length - 1].bpm)
   const cache = new Map<number, number>()
   const baseEdge = (a: number, b: number) => {
     const pair = compareOrderPair(tails[a], heads[b], options.keyPriority, options.energyWeight)
-    return pair.base + Math.round(pair.variation * 2 * options.energyWeight)
+    const left = tails[a].key,
+      right = heads[b].key
+    const moodAdjustment =
+      options.harmony === 'mood'
+        ? Math.round(
+            2000 *
+              options.keyPriority *
+              (harmonyDistance(left, right, 'mood') - harmonyDistance(left, right))
+          )
+        : 0
+    const tempo = orderTempoJoin(ends[a], starts[b], options)
+    return (
+      pair.base +
+      (tempo?.cost ?? 0) +
+      moodAdjustment +
+      Math.round(pair.variation * 2 * options.energyWeight)
+    )
   }
   const edge = (a: number, b: number) => {
     const k = a * count + b,
@@ -152,14 +212,16 @@ export function orderMixtapeGroups<T extends OrderSong>(
     if (hit !== undefined) return hit
     const score =
       baseEdge(a, b) +
-      (choices ? incomingPitchAdjustment(choices[a][0], choices[b], options.keyPriority) : 0)
+      (choices
+        ? incomingPitchAdjustment(choices[a][0], choices[b], options.keyPriority, options.harmony)
+        : 0)
     if (cache.size >= 180000) cache.clear()
     cache.set(k, score)
     return score
   }
   const pitches = (sequence: number[]) =>
     choices
-      ? planOrderPitches(choices, sequence, options.keyPriority)
+      ? planOrderPitches(choices, sequence, options.keyPriority, options.harmony)
       : { deltas: new Map<number, number>(), adjustment: 0 }
   const cost = (sequence: number[]) =>
     sequence.reduce(
@@ -190,7 +252,11 @@ export function orderMixtapeGroups<T extends OrderSong>(
             0,
             ...nodes
               .slice(1)
-              .sort((a, b) => (heads[a - offset].logBpm ?? 0) - (heads[b - offset].logBpm ?? 0))
+              .sort(
+                (a, b) =>
+                  (options.tempoDirection === 'descending' ? -1 : 1) *
+                  ((heads[a - offset].logBpm ?? 0) - (heads[b - offset].logBpm ?? 0))
+              )
           ]
         ]
       : []

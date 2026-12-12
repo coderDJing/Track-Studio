@@ -1,5 +1,5 @@
 import { getTransposedKey, normalizeCamelotKey } from './keyDisplay'
-import { orderKeyDistance } from './setAutoOrder'
+import { harmonyDistance, type HarmonyMode } from './mixtapeHarmony'
 
 type Song = { key?: string; pitchSemitones?: number; masterTempo?: boolean }
 type PitchChoice = { delta: number; head: string; tail: string; cost: number }
@@ -18,18 +18,28 @@ export function orderPitchChoices(songs: Song[]): PitchChoice[] {
   return choices
 }
 
-function join(a: PitchChoice, b: PitchChoice, priority: number) {
-  return Math.round(orderKeyDistance(a.tail, b.head) * 2000 * priority)
+function join(a: PitchChoice, b: PitchChoice, priority: number, mode: HarmonyMode) {
+  return Math.round(harmonyDistance(a.tail, b.head, mode) * 2000 * priority)
 }
 
 // Estimate incoming joins during order search. For a complete sequence, solve both sides
 // of each track together so adjacent joins cannot rely on conflicting pitch changes.
-export function incomingPitchAdjustment(a: PitchChoice, options: PitchChoice[], priority: number) {
-  const base = join(a, options[0], priority)
-  return Math.min(...options.map((b) => join(a, b, priority) + b.cost)) - base
+export function incomingPitchAdjustment(
+  a: PitchChoice,
+  options: PitchChoice[],
+  priority: number,
+  mode: HarmonyMode = 'fuzzy'
+) {
+  const base = join(a, options[0], priority, mode)
+  return Math.min(...options.map((b) => join(a, b, priority, mode) + b.cost)) - base
 }
 
-export function planOrderPitches(choices: PitchChoice[][], sequence: number[], priority: number) {
+export function planOrderPitches(
+  choices: PitchChoice[][],
+  sequence: number[],
+  priority: number,
+  mode: HarmonyMode = 'fuzzy'
+) {
   const deltas = new Map<number, number>()
   let totals = [0]
   const parents: number[][] = []
@@ -37,13 +47,13 @@ export function planOrderPitches(choices: PitchChoice[][], sequence: number[], p
   for (let i = 1; i < sequence.length; i++) {
     const a = choices[sequence[i - 1]],
       b = choices[sequence[i]]
-    baseline += join(a[0], b[0], priority)
+    baseline += join(a[0], b[0], priority, mode)
     const back: number[] = []
     const next = b.map((choice) => {
       let best = Infinity,
         prev = 0
       for (let j = 0; j < totals.length; j++) {
-        const cost = totals[j] + join(a[j], choice, priority) + choice.cost
+        const cost = totals[j] + join(a[j], choice, priority, mode) + choice.cost
         if (cost < best) {
           best = cost
           prev = j

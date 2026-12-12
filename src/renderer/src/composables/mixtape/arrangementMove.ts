@@ -89,6 +89,9 @@ export function reverseArrangementChange(change: ArrangementChanges): Arrangemen
           mixOut: { id: change.mixOut.id, before: change.mixOut.after, after: change.mixOut.before }
         }
       : {}),
+    ...(change.tempoPairs
+      ? { tempoPairs: { before: change.tempoPairs.after, after: change.tempoPairs.before } }
+      : {}),
     ...(change.orderClock
       ? { orderClock: { before: change.orderClock.after, after: change.orderClock.before } }
       : {}),

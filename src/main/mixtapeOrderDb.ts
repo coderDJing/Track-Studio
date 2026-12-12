@@ -1,3 +1,12 @@
+import { isDeepStrictEqual } from 'node:util'
+import { orderMixState, applyOrderMixState } from '../shared/mixtapeOrderMix'
+import {
+  hasStudioSourceTailEdits,
+  readStudioSourceWindow
+} from '../shared/mixtapeStudioSourceWindow'
+import { isStudioInitialEnvelopeField } from '../shared/mixtapeStudioInitialAutomation'
+import { initialFxChoice } from '../shared/mixtapeStudioInitialFx'
+import { validAutomation } from '../shared/mixtapeTransitionMove'
 import { isTrackPitch } from '../shared/mixtapeTrackPitch'
 import type { SqliteDatabase } from './libraryDb'
 import type {
@@ -10,7 +19,8 @@ export function writeMixtapeOrder(
   db: SqliteDatabase,
   playlistId: string,
   order: ArrangementOrderChange[],
-  moves: ArrangementPositionChange[]
+  moves: ArrangementPositionChange[],
+  studio?: { sampleTracks: ReadonlySet<string> }
 ) {
   const stored = db
     .prepare<{ id: string; mix_order: number; info_json: string }>(
@@ -67,8 +77,52 @@ export function writeMixtapeOrder(
       )
         fail()
     }
+    const mix = row.after.mix
+    if (row.before.mix !== undefined || mix !== undefined) {
+      const info = old.info
+      const protectedIds = (id: string) =>
+        !byId.has(id) ||
+        !!readPositionLockIds(byId.get(id)?.info.positionLockIds).length ||
+        !!studio?.sampleTracks.has(id)
+      if (
+        !studio ||
+        !mix ||
+        !row.before.mix ||
+        protectedIds(row.id) ||
+        hasStudioSourceTailEdits(info) ||
+        [info.studioCuts, info.studioTrackBlocks, info.studioVst].some(
+          (a) => Array.isArray(a) && a.length
+        ) ||
+        !isDeepStrictEqual(orderMixState(info), row.before.mix) ||
+        (mix.window !== null &&
+          !isDeepStrictEqual(readStudioSourceWindow(mix.window), mix.window)) ||
+        (mix.fx !== null &&
+          (!mix.fx ||
+            mix.fx.incomingId === row.id ||
+            protectedIds(mix.fx.incomingId) ||
+            !mix.fx.value ||
+            !isDeepStrictEqual(initialFxChoice(mix.fx.value), mix.fx.value))) ||
+        !mix.curves ||
+        typeof mix.curves !== 'object' ||
+        Array.isArray(mix.curves) ||
+        Object.entries(mix.curves).some(
+          ([key, points]) =>
+            !isStudioInitialEnvelopeField(key) ||
+            !Array.isArray(points) ||
+            !points.length ||
+            !validAutomation(key, points)
+        )
+      )
+        throw Error('MIXTAPE_ORDER_CHANGED')
+      applyOrderMixState(info, mix, Date.now())
+    }
     const pitchChanged = row.before.pitch !== row.after.pitch
-    if (row.before.order === row.after.order && row.before.lane === row.after.lane && !pitchChanged)
+    if (
+      row.before.order === row.after.order &&
+      row.before.lane === row.after.lane &&
+      !pitchChanged &&
+      !mix
+    )
       continue
     if (pitchChanged) old.info.pitchSemitones = row.after.pitch
     if (row.after.lane === null) delete old.info.laneIndex

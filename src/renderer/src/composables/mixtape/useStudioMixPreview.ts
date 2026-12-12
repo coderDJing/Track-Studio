@@ -23,7 +23,7 @@ export function mixPreviewRange(plan: MixtapeCueOverlapPlan, index: number) {
 // Render the same edits that Apply will persist, without touching the working
 // tracks, the main playhead or the edit stack.
 export function useStudioMixPreview(props: {
-  plan: MixtapeCueOverlapPlan
+  plan: MixtapeCueOverlapPlan | undefined
   busy: boolean
   monitor?: StudioMixMonitor
 }) {
@@ -50,6 +50,7 @@ export function useStudioMixPreview(props: {
     const wasActive = active.value === index
     stop()
     const { plan, monitor } = props
+    if (!plan) return
     const range = mixPreviewRange(plan, index)
     if (!monitor || !range || wasActive || props.busy) return
     const id = revision
