@@ -58,7 +58,6 @@ type HorizontalBrowseRawWaveformDetailUnmountActions = {
 type HorizontalBrowseRawWaveformDetailLifecycleParams = {
   props: Readonly<HorizontalBrowseRawWaveformDetailProps>
   state: HorizontalBrowseRawWaveformDetailLifecycleState
-  runtimeThemeMode: () => unknown
   resolveWaveformLayout: () => string
   resolveWaveformRenderStyle: () => string
   resolveDetailDeck: () => 'top' | 'bottom'
@@ -319,14 +318,6 @@ export const useHorizontalBrowseRawWaveformDetailLifecycle = (
       params.emitToolbarState()
     }
   )
-
-  watch(params.runtimeThemeMode, () => {
-    params.invalidateWaveformTiles({
-      preserveDisplay: state.compactVisualWaveformActive.value
-    })
-    params.resetGridRenderer()
-    params.scheduleDraw()
-  })
 
   onMounted(() => {
     params.mount.mountWaveformCanvasWorker()

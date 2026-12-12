@@ -510,6 +510,7 @@ export function useWaveformPreview(params: {
       drawSongListMixxxWaveform(ctx, width, height, filePath, data.data, {
         isHalf: useHalfWaveform(),
         playedPercent,
+        themeVariant: resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode),
         rgbMetricsCache
       })
     }

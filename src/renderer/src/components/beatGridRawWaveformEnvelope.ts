@@ -9,6 +9,7 @@ type RawEnergyProfile = RawWaveformAmps & {
   base: number
   peak: number
   samplePeak: number
+  peakFrame: number
   hasSignal: boolean
   shape: RawEnergyShapeParams
 }
@@ -179,6 +180,7 @@ export const resolveRawEnergyProfileByRange = (
   let sum = 0
   let peak = 0
   let samplePeak = 0
+  let peakFrame = startFrame
   let count = 0
   let lastFrame = startFrame
   const addFrame = (frame: number) => {
@@ -191,7 +193,10 @@ export const resolveRawEnergyProfileByRange = (
       Math.abs(rawData.minRight[frame] || 0),
       Math.abs(rawData.maxRight[frame] || 0)
     )
-    if (frameSamplePeak > samplePeak) samplePeak = frameSamplePeak
+    if (frameSamplePeak >= samplePeak) {
+      samplePeak = frameSamplePeak
+      peakFrame = frame
+    }
     count += 1
   }
   for (let frame = startFrame; frame <= endFrame; frame += step) {
@@ -219,6 +224,7 @@ export const resolveRawEnergyProfileByRange = (
     ampBottom: amp,
     base,
     peak: normalizedPeak,
+    peakFrame,
     samplePeak: clamp(samplePeak / scale, 0, 1),
     hasSignal,
     shape: shapeParams

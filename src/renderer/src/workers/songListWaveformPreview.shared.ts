@@ -1,14 +1,12 @@
 import type { IPioneerPreviewWaveformData } from 'src/types/globals'
-import type {
-  MixxxWaveformData,
-  RGBWaveformBandKey
-} from '@renderer/pages/modules/songPlayer/webAudioPlayer'
+import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import type { WaveformListPreviewData } from '@shared/waveformSurfaceCache'
 import type { SeratoWaveformOverviewData } from '@shared/seratoWaveformOverview'
+import { formatSaturatedWaveformRgb } from '@shared/waveformDisplayColor'
 import {
-  formatSaturatedWaveformRgb,
-  resolveSaturatedWaveformColor
-} from '@shared/waveformDisplayColor'
+  mixWaveformBandColor,
+  resolveWaveformBandPalette
+} from '@renderer/components/waveformBandPalette'
 import { drawCompactVisualWaveform } from '@renderer/components/compactVisualWaveformRenderer'
 import { drawSeratoOverview } from '@renderer/components/seratoOverviewRenderer'
 import {
@@ -27,18 +25,13 @@ type MixxxColumnMetrics = {
 
 export type SongListWaveformRgbMetricsCacheEntry = {
   source: MixxxWaveformData
+  themeVariant: WaveformTimelineTickThemeVariant
   columnCount: number
   metrics: MixxxColumnMetrics[]
 }
 
 const MIXXX_MAX_RGB_ENERGY = Math.sqrt(255 * 255 * 3)
-const MIXXX_RGB_BRIGHTNESS_SCALE = 0.95
-const MIXXX_RGB_PROGRESS_BRIGHTNESS_SCALE = 0.6
-const MIXXX_RGB_COMPONENTS: Record<RGBWaveformBandKey, { r: number; g: number; b: number }> = {
-  low: { r: 1, g: 0, b: 0 },
-  mid: { r: 0, g: 1, b: 0 },
-  high: { r: 0, g: 0, b: 1 }
-}
+const MIXXX_PROGRESS_GAIN = 0.6 / 0.95
 
 const toColorChannel = (value: number) => Math.max(0, Math.min(255, Math.round(value)))
 const clamp01 = (value: number) => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0)
@@ -62,13 +55,20 @@ const computeSongListMixxxColumnMetrics = (
   filePath: string,
   columnCount: number,
   waveformData: MixxxWaveformData | null,
-  rgbMetricsCache: Map<string, SongListWaveformRgbMetricsCacheEntry>
+  rgbMetricsCache: Map<string, SongListWaveformRgbMetricsCacheEntry>,
+  themeVariant: WaveformTimelineTickThemeVariant
 ): MixxxColumnMetrics[] => {
   if (!waveformData || columnCount <= 0) return []
   const cached = rgbMetricsCache.get(filePath)
-  if (cached && cached.source === waveformData && cached.columnCount === columnCount) {
+  if (
+    cached &&
+    cached.source === waveformData &&
+    cached.columnCount === columnCount &&
+    cached.themeVariant === themeVariant
+  ) {
     return cached.metrics
   }
+  const palette = resolveWaveformBandPalette(themeVariant)
   const low = waveformData.bands.low
   const mid = waveformData.bands.mid
   const high = waveformData.bands.high
@@ -99,6 +99,7 @@ const computeSongListMixxxColumnMetrics = (
     let maxLow = 0
     let maxMid = 0
     let maxHigh = 0
+    let maxBandPeak = 0
     let maxAllLeft = 0
     let maxAllRight = 0
     for (let i = visualFrameStart; i <= visualFrameStop; i++) {
@@ -120,41 +121,30 @@ const computeSongListMixxxColumnMetrics = (
       if (midRight > maxMid) maxMid = midRight
       if (highLeft > maxHigh) maxHigh = highLeft
       if (highRight > maxHigh) maxHigh = highRight
+      maxBandPeak = Math.max(
+        maxBandPeak,
+        lowLeftAmp,
+        lowRightAmp,
+        midLeftAmp,
+        midRightAmp,
+        highLeftAmp,
+        highRightAmp
+      )
       const allLeft = lowLeftAmp * lowLeftAmp + midLeftAmp * midLeftAmp + highLeftAmp * highLeftAmp
       const allRight =
         lowRightAmp * lowRightAmp + midRightAmp * midRightAmp + highRightAmp * highRightAmp
       if (allLeft > maxAllLeft) maxAllLeft = allLeft
       if (allRight > maxAllRight) maxAllRight = allRight
     }
-    const red =
-      maxLow * MIXXX_RGB_COMPONENTS.low.r +
-      maxMid * MIXXX_RGB_COMPONENTS.mid.r +
-      maxHigh * MIXXX_RGB_COMPONENTS.high.r
-    const green =
-      maxLow * MIXXX_RGB_COMPONENTS.low.g +
-      maxMid * MIXXX_RGB_COMPONENTS.mid.g +
-      maxHigh * MIXXX_RGB_COMPONENTS.high.g
-    const blue =
-      maxLow * MIXXX_RGB_COMPONENTS.low.b +
-      maxMid * MIXXX_RGB_COMPONENTS.mid.b +
-      maxHigh * MIXXX_RGB_COMPONENTS.high.b
-    const maxColor = Math.max(red, green, blue)
     const color =
-      maxColor > 0
-        ? resolveSaturatedWaveformColor({
-            r: toColorChannel((red / maxColor) * 255 * MIXXX_RGB_BRIGHTNESS_SCALE),
-            g: toColorChannel((green / maxColor) * 255 * MIXXX_RGB_BRIGHTNESS_SCALE),
-            b: toColorChannel((blue / maxColor) * 255 * MIXXX_RGB_BRIGHTNESS_SCALE)
-          })
+      maxLow || maxMid || maxHigh
+        ? mixWaveformBandColor(palette, maxLow, maxMid, maxHigh, maxBandPeak / 255)
         : { r: 0, g: 0, b: 0 }
-    const progressColor =
-      maxColor > 0
-        ? resolveSaturatedWaveformColor({
-            r: toColorChannel((red / maxColor) * 255 * MIXXX_RGB_PROGRESS_BRIGHTNESS_SCALE),
-            g: toColorChannel((green / maxColor) * 255 * MIXXX_RGB_PROGRESS_BRIGHTNESS_SCALE),
-            b: toColorChannel((blue / maxColor) * 255 * MIXXX_RGB_PROGRESS_BRIGHTNESS_SCALE)
-          })
-        : { r: 0, g: 0, b: 0 }
+    const progressColor = {
+      r: toColorChannel(color.r * MIXXX_PROGRESS_GAIN),
+      g: toColorChannel(color.g * MIXXX_PROGRESS_GAIN),
+      b: toColorChannel(color.b * MIXXX_PROGRESS_GAIN)
+    }
     const amplitudeLeft = Math.min(1, Math.sqrt(maxAllLeft) / MIXXX_MAX_RGB_ENERGY)
     const amplitudeRight = Math.min(1, Math.sqrt(maxAllRight) / MIXXX_MAX_RGB_ENERGY)
     columns[x] = {
@@ -164,7 +154,12 @@ const computeSongListMixxxColumnMetrics = (
       progressColor
     }
   }
-  rgbMetricsCache.set(filePath, { source: waveformData, columnCount, metrics: columns })
+  rgbMetricsCache.set(filePath, {
+    source: waveformData,
+    columnCount,
+    themeVariant,
+    metrics: columns
+  })
   return columns
 }
 
@@ -266,13 +261,15 @@ const drawSongListRgbWaveform = (
   waveformData: MixxxWaveformData,
   isHalf: boolean,
   playedPercent: number,
-  rgbMetricsCache: Map<string, SongListWaveformRgbMetricsCacheEntry>
+  rgbMetricsCache: Map<string, SongListWaveformRgbMetricsCacheEntry>,
+  themeVariant: WaveformTimelineTickThemeVariant
 ) => {
   const columns = computeSongListMixxxColumnMetrics(
     filePath,
     Math.max(1, Math.floor(width)),
     waveformData,
-    rgbMetricsCache
+    rgbMetricsCache,
+    themeVariant
   )
   if (!columns.length) return
   const centerY = height / 2
@@ -340,6 +337,7 @@ export const drawSongListMixxxWaveform = (
   options: {
     isHalf: boolean
     playedPercent: number
+    themeVariant: WaveformTimelineTickThemeVariant
     rgbMetricsCache: Map<string, SongListWaveformRgbMetricsCacheEntry>
   }
 ) => {
@@ -351,6 +349,7 @@ export const drawSongListMixxxWaveform = (
     waveformData,
     options.isHalf,
     options.playedPercent,
-    options.rgbMetricsCache
+    options.rgbMetricsCache,
+    options.themeVariant
   )
 }

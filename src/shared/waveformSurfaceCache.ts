@@ -1,5 +1,5 @@
 import type { UnifiedDisplayWaveformDetailData } from './unifiedDisplayWaveform'
-import type { NativeWaveformBitmap } from './compactVisualWaveform'
+import type { CompactVisualWaveformData } from './compactVisualWaveform'
 
 export const WAVEFORM_SURFACE_CACHE_VERSION = 1
 export const WAVEFORM_LIST_PREVIEW_PARAMETER_VERSION = 1
@@ -11,30 +11,9 @@ const WAVEFORM_GLOBAL_OVERVIEW_MAX_FRAMES = 16384
 
 export type WaveformSurfaceKind = 'listPreview' | 'globalOverview'
 
-type WaveformSurfaceDataBase = {
-  version: number
-  parameterVersion: number
-  duration: number
-  sampleRate: number
-  detailRate: number
-  overviewRate: number
-  bodyRateDivisor: number
-  colorRateDivisor: number
-  detailPeakTop: Uint8Array
-  detailPeakBottom: Uint8Array
-  detailBody: Uint8Array
-  colorIndex: Uint8Array
-  colorLow: Uint8Array
-  colorMid: Uint8Array
-  colorHigh: Uint8Array
-  colorRed: Uint8Array
-  colorGreen: Uint8Array
-  colorBlue: Uint8Array
-  overviewTop: Uint8Array
-  overviewBottom: Uint8Array
+type WaveformSurfaceDataBase = CompactVisualWaveformData & {
   /** Source-specific visual gain for the song-list preview; omitted for cached FRKB waveforms. */
   displayGain?: number
-  nativeBitmap?: NativeWaveformBitmap
 }
 
 export type WaveformListPreviewData = WaveformSurfaceDataBase & {

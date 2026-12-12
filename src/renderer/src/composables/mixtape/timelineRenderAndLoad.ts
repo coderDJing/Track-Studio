@@ -1,3 +1,4 @@
+import { useWaveformThemeRedraw } from '@renderer/composables/useWaveformThemeRedraw'
 import { RendererFilePathMap } from '@renderer/utils/filePathComparison'
 import type { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { MIXTAPE_WAVEFORM_HEIGHT_SCALE } from '@renderer/composables/mixtape/constants'
@@ -444,6 +445,13 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
       })
     )
   }
+
+  useWaveformThemeRedraw(() => {
+    for (const [filePath, data] of waveformDataMap) {
+      if (isUnifiedWaveformData(data)) clearWaveformTileCacheForFile(filePath)
+    }
+    if (!isStemMixMode()) scheduleTimelineDraw()
+  })
 
   const resizeCanvas = (
     canvas: HTMLCanvasElement,

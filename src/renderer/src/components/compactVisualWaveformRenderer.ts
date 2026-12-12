@@ -1,5 +1,11 @@
 import type { CompactVisualWaveformData } from '@shared/compactVisualWaveform'
 import { drawNativeOverviewRaster } from './nativeWaveformRasterRenderer'
+import { resolveWaveformTimelineTickThemeVariant } from './waveformTimelineTicks'
+import {
+  mixWaveformBandColor,
+  resolveWaveformBandPalette,
+  type WaveformBandPalette
+} from './waveformBandPalette'
 import { resolveSaturatedWaveformColor } from '@shared/waveformDisplayColor'
 import {
   RAW_ENERGY_PRESENCE_FLOOR_AMP,
@@ -13,8 +19,7 @@ import {
 } from '@renderer/components/beatGridRawWaveformShape'
 
 type CompactVisualWaveformCanvasContext =
-  | CanvasRenderingContext2D
-  | OffscreenCanvasRenderingContext2D
+  CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
 type CompactVisualWaveformRenderable = CompactVisualWaveformData
 
@@ -54,7 +59,6 @@ const CENTER_LINE_LIGHT = 'rgba(43, 102, 217, 0.18)'
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 const clamp01 = (value: number) => clamp(Number.isFinite(value) ? value : 0, 0, 1)
-const toColorChannel = (value: number) => clamp(Math.round(value), 0, 255)
 
 const resolveWaveformGain = (value?: number) => {
   if (typeof value === 'undefined') return 1
@@ -106,14 +110,15 @@ const isColumnAttack = (
 const resolveCompactColorProfile = (
   data: CompactVisualWaveformRenderable,
   globalStartFrame: number,
-  globalEndFrame: number
+  globalEndFrame: number,
+  palette: WaveformBandPalette
 ) => {
   const divisor = Math.max(1, Math.floor(Number(data.colorRateDivisor) || 1))
   const colorFrames = Math.min(
     data.colorIndex?.length || 0,
-    data.colorRed?.length || 0,
-    data.colorGreen?.length || 0,
-    data.colorBlue?.length || 0
+    (data.nativeColorSource ? data.colorRed : data.colorLow)?.length || 0,
+    (data.nativeColorSource ? data.colorGreen : data.colorMid)?.length || 0,
+    (data.nativeColorSource ? data.colorBlue : data.colorHigh)?.length || 0
   )
   if (!colorFrames) return null
 
@@ -121,6 +126,7 @@ const resolveCompactColorProfile = (
   const first = clamp(Math.floor(globalStartFrame / divisor), 0, colorFrames - 1)
   const last = clamp(Math.floor(globalEndFrame / divisor), first, colorFrames - 1)
   let selectedIndex = first
+  let selectedAmplitude = 0
   let selectedPeak = -1
   let selectedSum = -1
   for (let index = first; index <= last; index += 1) {
@@ -128,6 +134,7 @@ const resolveCompactColorProfile = (
     const bucketEndFrame = bucketStartFrame + divisor - 1
     const startFrame = Math.max(globalStartFrame, bucketStartFrame)
     const endFrame = Math.min(globalEndFrame, bucketEndFrame)
+    let peakAmplitude = 0
     let energyPeak = 0
     let energySum = 0
     if (endFrame >= startFrame) {
@@ -135,12 +142,18 @@ const resolveCompactColorProfile = (
       const localEnd = clamp(endFrame, localStart, detailFrames - 1)
       for (let localFrame = localStart; localFrame <= localEnd; localFrame += 1) {
         const energy = resolveDetailFrameEnergy(data, localFrame, localFrame)
+        peakAmplitude = Math.max(
+          peakAmplitude,
+          data.detailPeakTop[localFrame],
+          data.detailPeakBottom[localFrame]
+        )
         energyPeak = Math.max(energyPeak, energy)
         energySum += energy
       }
     }
     if (energyPeak > selectedPeak || (energyPeak === selectedPeak && energySum > selectedSum)) {
       selectedIndex = index
+      selectedAmplitude = peakAmplitude / 255
       selectedPeak = energyPeak
       selectedSum = energySum
     }
@@ -149,23 +162,16 @@ const resolveCompactColorProfile = (
   const low = data.colorLow?.[selectedIndex] || 0
   const mid = data.colorMid?.[selectedIndex] || 0
   const high = data.colorHigh?.[selectedIndex] || 0
-  const red = data.colorRed[selectedIndex] || 0
-  const green = data.colorGreen[selectedIndex] || 0
-  const blue = data.colorBlue[selectedIndex] || 0
   const maxBand = Math.max(low, mid, high)
-  const maxColor = Math.max(red, green, blue)
-  // 弱信号会把频段字节量化成 0，这里退回保底色，避免整列被判定为空白。
-  if (maxBand <= 0 && maxColor <= 0) {
-    return { frequencyRatios: undefined, color: COMPACT_FALLBACK_COLOR }
+  let color: WaveformRgbColor
+  if (data.nativeColorSource) {
+    const r = data.colorRed[selectedIndex]
+    const g = data.colorGreen[selectedIndex]
+    const b = data.colorBlue[selectedIndex]
+    color = r || g || b ? resolveSaturatedWaveformColor({ r, g, b }) : COMPACT_FALLBACK_COLOR
+  } else {
+    color = mixWaveformBandColor(palette, low, mid, high, selectedAmplitude)
   }
-  const color =
-    maxColor > 0
-      ? resolveSaturatedWaveformColor({
-          r: toColorChannel(red),
-          g: toColorChannel(green),
-          b: toColorChannel(blue)
-        })
-      : COMPACT_FALLBACK_COLOR
 
   return {
     frequencyRatios:
@@ -184,7 +190,8 @@ const resolveCompactVisualColumn = (
   data: CompactVisualWaveformRenderable,
   localStartFrame: number,
   localEndFrame: number,
-  waveformGain: number
+  waveformGain: number,
+  palette: WaveformBandPalette
 ): CompactVisualWaveformColumn | null => {
   const detailFrames = resolveDetailFrames(data)
   if (!detailFrames) return null
@@ -205,7 +212,7 @@ const resolveCompactVisualColumn = (
   // 能量被字节量化成 0 意味着这一段确实是静音（或低于 1/255 量化下限），才允许留白。
   if (count <= 0 || energyPeak <= 0) return null
 
-  const colorProfile = resolveCompactColorProfile(data, globalStartFrame, globalEndFrame)
+  const colorProfile = resolveCompactColorProfile(data, globalStartFrame, globalEndFrame, palette)
   const shape = resolveRawEnergyShapeParamsByDuration(Math.max(0, Number(data.duration) || 0))
   const mean = clamp01(energySum / count)
   const base = mean * (1 - shape.peakBlendWeight) + energyPeak * shape.peakBlendWeight
@@ -307,9 +314,10 @@ export const drawCompactVisualWaveform = (
     waveformLayout === 'full'
       ? Math.max(1, centerY - 2)
       : Math.max(1, Math.floor((height - 2) * HALF_WAVEFORM_AMPLITUDE_RATIO))
-  const highlightBase =
-    options.themeVariant === 'light' ? DETAIL_HIGHLIGHT_LIGHT : DETAIL_HIGHLIGHT_DARK
-  const centerLine = options.themeVariant === 'light' ? CENTER_LINE_LIGHT : CENTER_LINE_DARK
+  const theme = options.themeVariant ?? resolveWaveformTimelineTickThemeVariant()
+  const palette = resolveWaveformBandPalette(theme)
+  const highlightBase = theme === 'light' ? DETAIL_HIGHLIGHT_LIGHT : DETAIL_HIGHLIGHT_DARK
+  const centerLine = theme === 'light' ? CENTER_LINE_LIGHT : CENTER_LINE_DARK
   const showDetailHighlights = options.showDetailHighlights === true
 
   ctx.imageSmoothingEnabled = false
@@ -334,7 +342,13 @@ export const drawCompactVisualWaveform = (
       localStartFrame,
       detailFrames - 1
     )
-    const column = resolveCompactVisualColumn(data, localStartFrame, localEndFrame, waveformGain)
+    const column = resolveCompactVisualColumn(
+      data,
+      localStartFrame,
+      localEndFrame,
+      waveformGain,
+      palette
+    )
     if (!column) {
       previousColumn = null
       continue

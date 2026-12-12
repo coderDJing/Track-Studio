@@ -1,3 +1,4 @@
+import { useWaveformThemeRedraw } from '@renderer/composables/useWaveformThemeRedraw'
 import { ref } from 'vue'
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
@@ -964,6 +965,13 @@ export const useHorizontalBrowseRawWaveformCanvas = (
   const resetGridRenderer = () => {
     clearGridCanvas()
   }
+
+  useWaveformThemeRedraw(() => {
+    resetTilePools()
+    invalidateWaveformTiles({ preserveDisplay: true })
+    resetGridRenderer()
+    scheduleDraw()
+  })
 
   const mountWaveformCanvasWorker = () => {
     ensureLiveCanvasMounted()

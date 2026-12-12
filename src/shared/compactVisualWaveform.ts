@@ -28,5 +28,7 @@ export type CompactVisualWaveformData = {
   colorBlue: Uint8Array
   overviewTop: Uint8Array
   overviewBottom: Uint8Array
+  /** Engine DJ 的原生预览同时携带频段和成品 RGB，应保留原色。 */
+  nativeColorSource?: 'engineDj'
   nativeBitmap?: NativeWaveformBitmap
 }

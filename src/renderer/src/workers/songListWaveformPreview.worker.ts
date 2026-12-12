@@ -115,6 +115,7 @@ const renderWaveform = (payload: RenderPayload) => {
   drawSongListMixxxWaveform(ctx, width, height, payload.filePath, data.data, {
     isHalf: payload.isHalf,
     playedPercent,
+    themeVariant: payload.themeVariant,
     rgbMetricsCache
   })
 }

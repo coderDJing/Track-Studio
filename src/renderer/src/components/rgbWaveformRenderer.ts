@@ -1,7 +1,12 @@
 import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { isRawPlaceholderMixxxData } from '@renderer/components/beatGridWaveformData'
-import { resolveSaturatedWaveformColor } from '@shared/waveformDisplayColor'
+import {
+  DARK_WAVEFORM_BANDS,
+  LIGHT_WAVEFORM_BANDS,
+  mixWaveformBandColor,
+  type WaveformBandPalette
+} from './waveformBandPalette'
 import {
   resolveRawEnergyAttackAmp,
   resolveRawEnergyProfileByRange,
@@ -50,7 +55,6 @@ type WaveformRenderStyle = 'columns' | 'raw-curve'
 type WaveformLayout = 'full' | 'top-half' | 'bottom-half'
 
 const MIXXX_MAX_RGB_ENERGY = Math.sqrt(255 * 255 * 3)
-const MIXXX_RGB_BRIGHTNESS_SCALE = 0.95
 const HALF_WAVEFORM_AMPLITUDE_RATIO = 0.8
 const REKORDBOX_RGB_DETAIL_RATE = 150
 const COLUMN_DECAY_SMOOTH_PREV2_WEIGHT = 0.04
@@ -66,13 +70,9 @@ const REKORDBOX_TRI_BAND_COLORS = {
   mid: 'rgba(255, 143, 20, 0.68)',
   high: 'rgba(245, 250, 255, 0.96)'
 }
-const MIXXX_RGB_COMPONENTS = {
-  low: { r: 1, g: 0, b: 0 },
-  mid: { r: 0, g: 1, b: 0 },
-  high: { r: 0, g: 0, b: 1 }
-}
 
 type WaveformPalette = {
+  bands: WaveformBandPalette
   backgroundStart: string
   backgroundEnd: string
   backgroundStripe: string
@@ -83,6 +83,7 @@ type WaveformPalette = {
 type WaveformCanvasContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
 const DARK_WAVEFORM_PALETTE: WaveformPalette = {
+  bands: DARK_WAVEFORM_BANDS,
   backgroundStart: '#151515',
   backgroundEnd: '#1c1c1c',
   backgroundStripe: 'rgba(255, 255, 255, 0.03)',
@@ -91,6 +92,7 @@ const DARK_WAVEFORM_PALETTE: WaveformPalette = {
 }
 
 const LIGHT_WAVEFORM_PALETTE: WaveformPalette = {
+  bands: LIGHT_WAVEFORM_BANDS,
   backgroundStart: '#d9dee6',
   backgroundEnd: '#cfd6df',
   backgroundStripe: 'rgba(15, 23, 42, 0.03)',
@@ -205,25 +207,24 @@ const resolveRawPeaksByRange = (
       : 1
   let peakLeft = 0
   let peakRight = 0
-  let lastFrame = startFrame
-  for (let frame = startFrame; frame <= endFrame; frame += step) {
-    const minLeft = Math.abs(rawData.minLeft[frame] || 0)
-    const maxLeft = Math.abs(rawData.maxLeft[frame] || 0)
-    const minRight = Math.abs(rawData.minRight[frame] || 0)
-    const maxRight = Math.abs(rawData.maxRight[frame] || 0)
-    peakLeft = Math.max(peakLeft, minLeft, maxLeft)
-    peakRight = Math.max(peakRight, minRight, maxRight)
-    lastFrame = frame
+  let peakFrame = startFrame
+  const addFrame = (frame: number) => {
+    const left = Math.max(
+      Math.abs(rawData.minLeft[frame] || 0),
+      Math.abs(rawData.maxLeft[frame] || 0)
+    )
+    const right = Math.max(
+      Math.abs(rawData.minRight[frame] || 0),
+      Math.abs(rawData.maxRight[frame] || 0)
+    )
+    if (Math.max(left, right) >= Math.max(peakLeft, peakRight)) peakFrame = frame
+    peakLeft = Math.max(peakLeft, left)
+    peakRight = Math.max(peakRight, right)
   }
-  if (lastFrame !== endFrame) {
-    const minLeft = Math.abs(rawData.minLeft[endFrame] || 0)
-    const maxLeft = Math.abs(rawData.maxLeft[endFrame] || 0)
-    const minRight = Math.abs(rawData.minRight[endFrame] || 0)
-    const maxRight = Math.abs(rawData.maxRight[endFrame] || 0)
-    peakLeft = Math.max(peakLeft, minLeft, maxLeft)
-    peakRight = Math.max(peakRight, minRight, maxRight)
-  }
+  for (let frame = startFrame; frame < endFrame; frame += step) addFrame(frame)
+  addFrame(endFrame)
   return {
+    peakFrame,
     ampTop: Math.max(0, Math.min(1, peakLeft)),
     ampBottom: Math.max(0, Math.min(1, peakRight))
   }
@@ -236,8 +237,8 @@ const resolveRawColumnByTimeRange = (
   rawStartSec: number,
   startTime: number,
   endTime: number,
+  colors: WaveformBandPalette,
   maxSamplesPerPixel: number | undefined,
-  preferRawPeaksOnly: boolean,
   useRawEnergyEnvelope: boolean,
   waveformGain: number
 ): WaveformColumn | null => {
@@ -259,17 +260,15 @@ const resolveRawColumnByTimeRange = (
         waveformGain
       )
     : null
-  const rawPeaks = rawEnergyProfile
-    ? null
-    : resolveRawPeaksByRange(rawData, rawStartFrame, rawEndFrame, maxSamplesPerPixel)
-  const rawAmps = rawEnergyProfile || {
-    ampTop: clamp((rawPeaks?.ampTop ?? 0) * waveformGain, 0, 1),
-    ampBottom: clamp((rawPeaks?.ampBottom ?? 0) * waveformGain, 0, 1)
+  const rawAmps =
+    rawEnergyProfile ??
+    resolveRawPeaksByRange(rawData, rawStartFrame, rawEndFrame, maxSamplesPerPixel)
+  if (!rawEnergyProfile) {
+    rawAmps.ampTop = clamp(rawAmps.ampTop * waveformGain, 0, 1)
+    rawAmps.ampBottom = clamp(rawAmps.ampBottom * waveformGain, 0, 1)
   }
   if (rawAmps.ampTop <= 0 && rawAmps.ampBottom <= 0) return null
   const isNativeRekordboxTriBand = rawData.nativeWaveformKind === 'rekordbox-triband'
-  const rawColorUsesEnergyShape =
-    preferRawPeaksOnly || isNativeRekordboxWaveform(rawData) ? false : useRawEnergyEnvelope
   let rekordboxTriBand: WaveformFrequencyRatios | undefined
   if (isNativeRekordboxTriBand) {
     let low = 0
@@ -288,16 +287,10 @@ const resolveRawColumnByTimeRange = (
         rawData,
         rawStartFrame,
         rawEndFrame,
-        maxSamplesPerPixel,
-        rawColorUsesEnergyShape
+        rawAmps.peakFrame,
+        colors,
+        maxSamplesPerPixel
       )
-  // 弱信号可能解析不出频段配色，但只要有非零幅度就必须保底出一条细线，不能整列留白。
-  const hasRawAmplitude = rawAmps.ampTop > 0 || rawAmps.ampBottom > 0
-  const color =
-    rawFftProfile?.color ??
-    (isNativeRekordboxTriBand ? { r: 38, g: 82, b: 242 } : null) ??
-    (preferRawPeaksOnly || hasRawAmplitude ? RAW_PEAKS_ONLY_FALLBACK_COLOR : null)
-  if (!color) return null
   return {
     ampTop: rawAmps.ampTop,
     ampBottom: rawAmps.ampBottom,
@@ -306,7 +299,7 @@ const resolveRawColumnByTimeRange = (
     rawEnergyShape: rawEnergyProfile?.shape,
     frequencyRatios: rawFftProfile?.bands,
     rekordboxTriBand,
-    color
+    color: rawFftProfile?.color ?? RAW_PEAKS_ONLY_FALLBACK_COLOR
   }
 }
 
@@ -316,6 +309,7 @@ const buildWaveformColumns = (
   rawData: RawWaveformData | null,
   rangeStartSec: number,
   rangeDurationSec: number,
+  colors: WaveformBandPalette,
   maxSamplesPerPixel?: number,
   timeBasisOffsetMs?: number,
   preferRawPeaksOnly = false,
@@ -381,8 +375,8 @@ const buildWaveformColumns = (
       rawStartSec,
       startTime,
       startTime + rawDetailColumnDurationSec,
+      colors,
       maxSamplesPerPixel,
-      rawPeaksOnly,
       shouldUseRawEnergyEnvelope,
       safeWaveformGain
     )
@@ -443,11 +437,9 @@ const buildWaveformColumns = (
       ampTop: clamp(ampTop / totalWeight, 0, 1),
       ampBottom: clamp(ampBottom / totalWeight, 0, 1),
       color: {
-        ...resolveSaturatedWaveformColor({
-          r: toColorChannel(r / totalWeight),
-          g: toColorChannel(g / totalWeight),
-          b: toColorChannel(b / totalWeight)
-        })
+        r: toColorChannel(r / totalWeight),
+        g: toColorChannel(g / totalWeight),
+        b: toColorChannel(b / totalWeight)
       },
       frequencyRatios:
         lowRatio > 0 || midRatio > 0 || highRatio > 0
@@ -517,6 +509,7 @@ const buildWaveformColumns = (
     let maxLow = 0
     let maxMid = 0
     let maxHigh = 0
+    let maxBandPeak = 0
     let maxAllTop = 0
     let maxAllBottom = 0
 
@@ -529,7 +522,7 @@ const buildWaveformColumns = (
 
     if (hasRaw && rawData && rawFrames > 0 && rawRate > 0) {
       const rawTimelineColumnIndex = Math.floor(startTime / rawDetailColumnDurationSec)
-      let column: WaveformColumn | null = null
+      let column: WaveformColumn | null
       if (shouldSmoothRawColumns) {
         column = resolveSmoothedRawTimelineColumn(rawTimelineColumnIndex)
       } else if (shouldUseRawEnergyEnvelope) {
@@ -542,8 +535,8 @@ const buildWaveformColumns = (
             rawStartSec,
             startTime,
             endTime,
+            colors,
             maxSamplesPerPixel,
-            rawPeaksOnly,
             shouldUseRawEnergyEnvelope,
             safeWaveformGain
           )
@@ -555,8 +548,8 @@ const buildWaveformColumns = (
           rawStartSec,
           startTime,
           endTime,
+          colors,
           maxSamplesPerPixel,
-          rawPeaksOnly,
           shouldUseRawEnergyEnvelope,
           safeWaveformGain
         )
@@ -589,6 +582,15 @@ const buildWaveformColumns = (
       const highTopPeak = high.peakLeft ? high.peakLeft[i] : highTop
       const highBottomPeak = high.peakRight ? high.peakRight[i] : highBottom
 
+      maxBandPeak = Math.max(
+        maxBandPeak,
+        lowTopPeak,
+        lowBottomPeak,
+        midTopPeak,
+        midBottomPeak,
+        highTopPeak,
+        highBottomPeak
+      )
       const allTop = lowTopPeak * lowTopPeak + midTopPeak * midTopPeak + highTopPeak * highTopPeak
       const allBottom =
         lowBottomPeak * lowBottomPeak +
@@ -606,35 +608,14 @@ const buildWaveformColumns = (
       applyFrame(endFrame)
     }
 
-    const red =
-      maxLow * MIXXX_RGB_COMPONENTS.low.r +
-      maxMid * MIXXX_RGB_COMPONENTS.mid.r +
-      maxHigh * MIXXX_RGB_COMPONENTS.high.r
-    const green =
-      maxLow * MIXXX_RGB_COMPONENTS.low.g +
-      maxMid * MIXXX_RGB_COMPONENTS.mid.g +
-      maxHigh * MIXXX_RGB_COMPONENTS.high.g
-    const blue =
-      maxLow * MIXXX_RGB_COMPONENTS.low.b +
-      maxMid * MIXXX_RGB_COMPONENTS.mid.b +
-      maxHigh * MIXXX_RGB_COMPONENTS.high.b
     const ampTop = Math.min(1, Math.sqrt(maxAllTop) / MIXXX_MAX_RGB_ENERGY)
     const ampBottom = Math.min(1, Math.sqrt(maxAllBottom) / MIXXX_MAX_RGB_ENERGY)
-    // 只要有非零幅度就必须渲染；配色解析不出来时退回保底色，而不是整列留白。
     if (ampTop <= 0 && ampBottom <= 0) continue
 
-    const maxColor = Math.max(red, green, blue)
     columns[x] = {
       ampTop: clamp(ampTop * safeWaveformGain, 0, 1),
       ampBottom: clamp(ampBottom * safeWaveformGain, 0, 1),
-      color:
-        maxColor > 0
-          ? resolveSaturatedWaveformColor({
-              r: toColorChannel((red / maxColor) * 255 * MIXXX_RGB_BRIGHTNESS_SCALE),
-              g: toColorChannel((green / maxColor) * 255 * MIXXX_RGB_BRIGHTNESS_SCALE),
-              b: toColorChannel((blue / maxColor) * 255 * MIXXX_RGB_BRIGHTNESS_SCALE)
-            })
-          : RAW_PEAKS_ONLY_FALLBACK_COLOR
+      color: mixWaveformBandColor(colors, maxLow, maxMid, maxHigh, maxBandPeak / 255)
     }
   }
 
@@ -796,6 +777,7 @@ export const drawRgbWaveform = (ctx: WaveformCanvasContext, options: DrawWavefor
     rawData || null,
     rangeStartSec,
     rangeDurationSec,
+    palette.bands,
     maxSamplesPerPixel,
     timeBasisOffsetMs,
     preferRawPeaksOnly,

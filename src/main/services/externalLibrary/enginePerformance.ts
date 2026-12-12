@@ -268,6 +268,7 @@ export function decodeEngineOverview(
   }
   return {
     surfaceKind: 'listPreview',
+    nativeColorSource: 'engineDj',
     version: WAVEFORM_SURFACE_CACHE_VERSION,
     parameterVersion: WAVEFORM_LIST_PREVIEW_PARAMETER_VERSION,
     duration,

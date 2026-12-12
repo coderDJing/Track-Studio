@@ -922,7 +922,6 @@ useHorizontalBrowseRawWaveformDetailLifecycle({
     metronomeVolumeLevel,
     canToggleMetronome
   },
-  runtimeThemeMode: () => runtime.setting?.themeMode,
   resolveWaveformLayout,
   resolveWaveformRenderStyle,
   resolveDetailDeck,

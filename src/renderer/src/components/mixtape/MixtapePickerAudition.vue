@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useWaveformThemeRedraw } from '@renderer/composables/useWaveformThemeRedraw'
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
@@ -80,11 +81,8 @@ function draw() {
     ctx.fillRect(x, half ? height - h : (height - h) / 2, 1, h)
   }
 }
-watch(
-  [audio, overview, () => runtime.setting.themeMode, () => runtime.setting.waveformMode],
-  draw,
-  { flush: 'post' }
-)
+useWaveformThemeRedraw(draw)
+watch([audio, overview, () => runtime.setting.waveformMode], draw, { flush: 'post' })
 function tick() {
   elapsed.value = props.preview.position()
   frame = requestAnimationFrame(tick)

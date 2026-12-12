@@ -263,6 +263,7 @@ describe('Engine DJ desktop', () => {
       colorBlue: levels
     }
     const preview = decodeEngineOverview(encodeEngineOverview(surface, 132300), 3)!
+    expect(preview.nativeColorSource).toBe('engineDj')
     expect(preview.colorLow).toHaveLength(1024)
     expect([
       preview.colorLow[0],
