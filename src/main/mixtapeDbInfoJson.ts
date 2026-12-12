@@ -1,4 +1,9 @@
-import { isTrackPitch } from '../shared/mixtapeTrackPitch'
+import {
+  validPitchSettings,
+  pitchSettings,
+  samePitch,
+  type PitchSettings
+} from '../shared/mixtapeTrackPitch'
 import { readFilterOuts } from '../shared/mixtapeFilterOut'
 import { readEchoOuts } from '../shared/mixtapeEchoOut'
 import {
@@ -576,25 +581,31 @@ export function upsertMixtapeItemStartSecById(
 export function setMixtapeTrackPitch(input: {
   playlistId: string
   itemId: string
-  before: number
-  after: number
+  before: PitchSettings
+  after: PitchSettings
 }) {
   if (
     !input ||
     typeof input.playlistId !== 'string' ||
     typeof input.itemId !== 'string' ||
-    !isTrackPitch(input.before) ||
-    !isTrackPitch(input.after)
+    !validPitchSettings(input.before) ||
+    !validPitchSettings(input.after)
   )
     return false
   const db = getLibraryDb()
   if (!db) return false
-  return (
-    db
-      .prepare(
-        `UPDATE ${TABLE} SET info_json = json_set(coalesce(info_json, '{}'), '$.pitchSemitones', ?)
-         WHERE playlist_uuid = ? AND id = ? AND coalesce(json_extract(info_json, '$.pitchSemitones'), 0) = ?`
-      )
-      .run(input.after, input.playlistId, input.itemId, input.before).changes === 1
-  )
+  return db.transaction(() => {
+    const row = db
+      .prepare(`SELECT info_json FROM ${TABLE} WHERE playlist_uuid = ? AND id = ?`)
+      .get(input.playlistId, input.itemId)
+    if (!isSqliteRow(row)) return false
+    const info = parseItemInfoJson(row.info_json)
+    if (!samePitch(pitchSettings(info), input.before)) return false
+    const next = { ...info, ...pitchSettings(input.after) }
+    return (
+      db
+        .prepare(`UPDATE ${TABLE} SET info_json = ? WHERE playlist_uuid = ? AND id = ?`)
+        .run(JSON.stringify(next), input.playlistId, input.itemId).changes === 1
+    )
+  })()
 }

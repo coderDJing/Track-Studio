@@ -1,4 +1,4 @@
-import { trackPitchMessage } from '@shared/mixtapeTrackPitch'
+import { transportPitchMessage } from './transportPitchMessage'
 import {
   createTransportBufferSource,
   type TransportPlayableAudioContext,
@@ -152,7 +152,7 @@ export const renderMixtapeDeferredSources = async (params: {
     tasks.push({
       key: item.key,
       channels,
-      pitch: trackPitchMessage(item.entry),
+      pitch: transportPitchMessage(item.entry),
       sourceSampleRate: item.planBuffer.sampleRate,
       startTimeSec: item.startTimeSec,
       stopTimeSec: item.stopTimeSec,
@@ -227,7 +227,12 @@ export const renderMixtapeDeferredSources = async (params: {
     }
 
     // 回落：完全走原来的 AudioWorklet 拉伸，并把记录下来的 tempo 事件按原顺序重放。
-    const source = await createTransportR3Source(playableCtx, item.planBuffer, undefined, item.entry)
+    const source = await createTransportR3Source(
+      playableCtx,
+      item.planBuffer,
+      undefined,
+      item.entry
+    )
     source.playbackRate.value = item.initialTempo
     source.connect(item.destination)
     await source.start(item.startTimeSec, item.offsetSec)

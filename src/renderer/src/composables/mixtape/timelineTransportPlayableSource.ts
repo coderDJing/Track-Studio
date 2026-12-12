@@ -7,6 +7,7 @@ type TransportPlaybackRateControl = {
 
 export type TransportPlayableSource = {
   buffer: AudioBuffer | null
+  streamPort?: MessagePort
   startOffsetKind: 'source' | 'plan'
   resolveLatencySec: () => number
   resolvePlaybackPositionSec: () => number | null
@@ -101,18 +102,25 @@ export const createTransportBufferSource = (
   return playableSource
 }
 
+// VST3 sends source PCM incrementally. Bound the worklet's stereo scratch space
+// independently of song length. The ring holds more than the maximum preroll at 4x.
+export function liveVstChannels(rate: number) {
+  const capacity = 2 ** Math.ceil(Math.log2(Math.max(32768, rate * 2)))
+  return [new Float32Array(capacity), new Float32Array(capacity)]
+}
 export const createTransportSequencedBufferSource = (
   audioCtx: TransportPlayableAudioContext,
   buffer: AudioBuffer,
-  sequence: TransportPlaybackSequence
+  sequence?: TransportPlaybackSequence,
+  liveVst = false
 ): TransportPlayableSource => {
-  const outputChannels = Math.max(1, Math.min(2, buffer.numberOfChannels || 1))
+  const outputChannels = liveVst ? 2 : Math.max(1, Math.min(2, buffer.numberOfChannels || 1))
   const node = new AudioWorkletNode(audioCtx, SEQUENCER_WORKLET_NAME, {
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [outputChannels]
   })
-  const channels = cloneBufferChannels(buffer)
+  const channels = liveVst ? liveVstChannels(buffer.sampleRate) : cloneBufferChannels(buffer)
   node.port.postMessage(
     {
       type: 'set-source',
@@ -123,7 +131,7 @@ export const createTransportSequencedBufferSource = (
     },
     channels.map((channel) => channel.buffer)
   )
-  postPlaybackSequenceToWorklet(node, buffer, sequence)
+  if (sequence) postPlaybackSequenceToWorklet(node, buffer, sequence)
 
   let endedHandler: (() => void) | null = null
   let latestPositionSec: number | null = null
@@ -152,7 +160,8 @@ export const createTransportSequencedBufferSource = (
 
   return {
     buffer,
-    startOffsetKind: 'plan',
+    streamPort: node.port,
+    startOffsetKind: sequence ? 'plan' : 'source',
     resolveLatencySec: () => 0,
     resolvePlaybackPositionSec: () => latestPositionSec,
     playbackRate,

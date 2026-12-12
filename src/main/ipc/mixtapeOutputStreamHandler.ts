@@ -1,3 +1,4 @@
+import { normalizeStudioMaster } from '../../shared/mixtapeStudioMaster'
 import { readStemWindow } from '../services/mixtapeStemWindow'
 import type { StemWindowRequest } from '../../shared/mixtapeLibraryMatch'
 import type { MixtapeStreamDestination } from '../../shared/mixtapeStudioExport'
@@ -15,6 +16,10 @@ type Request = {
   frame: number
   samples: Float32Array
   limiter: boolean | 'studio'
+  studioMaster?: unknown
+  offset?: number
+  bpm?: number
+  tempo?: import('../../shared/mixtapeVst').VstTempo
 }
 export function registerOutputStreamHandler() {
   type Stream = Awaited<ReturnType<typeof startOutputStream>>
@@ -103,10 +108,16 @@ export function registerOutputStreamHandler() {
         case 'add':
           return job.stream.add(req.frame, req.samples)
         case 'peak':
-          return job.stream.peak()
+          return job.stream.peak(
+            req.studioMaster ? normalizeStudioMaster(req.studioMaster) : undefined,
+            req.offset,
+            req.bpm,
+            req.tempo
+          )
         case 'finish': {
           const saved = await job.stream.finish(
-            req.limiter === 'studio' ? 'studio' : req.limiter === true
+            req.limiter === 'studio' ? 'studio' : req.limiter === true,
+            req.studioMaster ? normalizeStudioMaster(req.studioMaster) : undefined
           )
           if (job.origin && !job.cancelled)
             await rememberStudioExport(sender, job.id, saved, job.origin, job.chapters)

@@ -1,4 +1,4 @@
-import { placeSampleAt, toggleSampleLink } from './mixtapeSampleLinks'
+import { placeSampleAt, toggleSampleLink, sampleLinkTarget } from './mixtapeSampleLinks'
 import { sampleClipLength, sampleSourceDuration } from './timelineSampleClips'
 import { nextTick } from 'vue'
 import { type MixtapeSampleClip } from '@shared/mixtapeSampleClips'
@@ -38,18 +38,18 @@ export function createTimelineEditCommands(
     if (sampleId && !event.shiftKey && ((modifier && key === 'd') || (!modifier && key === 'l'))) {
       const clip = mix.sampleClips.clips.value.find((item) => item.id === sampleId)
       const source =
-        clip && mix.laneTracks.value.flat().find((item) => item.track.id === clip.trackId)
+        clip && sampleLinkTarget(clip, mix.laneTracks.value.flat(), mix.resolveTrackDurationSeconds)
       if (!clip || (!source && (key === 'l' || !clip.externalSource))) return
       event.preventDefault()
       if (event.repeat || busy()) return
-      if (key === 'l' && source) void save(toggleSampleLink(clip, source.startSec))
+      if (key === 'l' && source) void save(toggleSampleLink(clip, source.startSec, source.track.id))
       else
         void insertCopy(
           clip,
           clip.startSec +
             sampleClipLength(
               clip,
-              source ? sampleSourceDuration(source.track, mix.resolveTrackDurationSeconds) : 0
+              source ? sampleSourceDuration(source.track, mix.resolveTrackDurationSeconds, clip) : 0
             ),
           source?.startSec ?? 0
         )

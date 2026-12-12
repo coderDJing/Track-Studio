@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MixtapeReplacementPicker from './MixtapeReplacementPicker.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -95,11 +96,33 @@ function handleFocusSource(_event: unknown, location: StudioSourceLocation) {
   icloudOpen.value = false
   void focusSongFromGlobalSearch(runtime, runtime.songsAreaPanels.activePane, location, false)
 }
+function showProject(
+  _event: unknown,
+  item: { songListUUID: string; filePath?: string; rowKey?: string }
+) {
+  icloudOpen.value = false
+  const pane = runtime.songsAreaPanels.activePane
+  runtime.songsArea.djPlaylist = undefined
+  if (item.filePath && item.rowKey) {
+    void focusSongFromGlobalSearch(
+      runtime,
+      pane,
+      { ...item, filePath: item.filePath, libraryName: 'MixtapeLibrary' },
+      false
+    )
+  } else {
+    runtime.lastSongListUUIDByLibrary.MixtapeLibrary = item.songListUUID
+    runtime.libraryAreaSelected = 'MixtapeLibrary'
+    runtime.songsArea.songListUUID = item.songListUUID
+  }
+}
 onMounted(() => {
+  window.electron.ipcRenderer.on('mixtape:studio-show-project', showProject)
   window.electron.ipcRenderer.on('mixtape:studio-focus-source', handleFocusSource)
   window.electron.ipcRenderer.on('mixtape:studio-pick-export-playlist', handleExportPick)
 })
 onUnmounted(() => {
+  window.electron.ipcRenderer.removeListener('mixtape:studio-show-project', showProject)
   window.electron.ipcRenderer.removeListener('mixtape:studio-focus-source', handleFocusSource)
   window.electron.ipcRenderer.removeListener(
     'mixtape:studio-pick-export-playlist',
@@ -109,6 +132,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <MixtapeReplacementPicker />
   <div v-if="request" class="studio-picker-bar studio-export-picker">
     <BubbleBoxTrigger tag="strong" class="studio-picker-title" :title="request.fileName">
       {{ t('mixtape.studio.importExportName', { name: request.fileName }) }}

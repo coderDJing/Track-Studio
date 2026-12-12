@@ -1,4 +1,5 @@
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+import { sectionPhraseRoles } from '@shared/mixtapePhraseRoles'
 import type { SongStructureSection } from '@shared/songStructure'
 import confirmDialog from '@renderer/components/confirmDialog'
 import { useMixtapePreviewOutput } from './useMixtapePreviewOutput'
@@ -150,7 +151,10 @@ export function useOrderTrackPreview(
       ])
       if (!current()) return
       const drop = sections.find(
-        (s) => s.kind === 'drop' && s.startSec >= 0 && s.startSec < buffer.duration
+        (s) =>
+          sectionPhraseRoles(s.kind).backing === 'drop' &&
+          s.startSec >= 0 &&
+          s.startSec < buffer.duration
       )
       audio.value = { buffer, sections }
       destination = output

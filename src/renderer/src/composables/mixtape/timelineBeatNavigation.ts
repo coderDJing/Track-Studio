@@ -1,28 +1,34 @@
 import {
-  isMixtapeGlobalTempoReady,
   mixtapeGlobalTempoEnvelope,
   mixtapeGlobalTempoPhaseOffsetSec
 } from './mixtapeGlobalTempoState'
 import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
-import type { MixtapeTrack, TimelineTrackLayout } from './types'
+import type { MixtapeTrack, MixtapeBpmPoint, TimelineTrackLayout } from './types'
+import { TIMELINE_SIDE_PADDING_PX } from './constants'
 
 function beatClock(grid: ReturnType<typeof createMixtapeMasterGrid>, origin: number) {
   const initialBpm = grid.sampleBpmAtSec(0)
+  const firstBeat = grid.mapSecToBeats(0)
   return {
     beatAt(sec: number) {
       const local = sec - origin
-      return local < 0 ? (local * initialBpm) / 60 : grid.mapSecToBeats(local)
+      return local < 0 ? firstBeat + (local * initialBpm) / 60 : grid.mapSecToBeats(local)
     },
     timeAt(beat: number) {
-      return origin + (beat < 0 ? (beat * 60) / initialBpm : grid.mapBeatsToSec(beat))
+      return (
+        origin +
+        (beat < firstBeat ? ((beat - firstBeat) * 60) / initialBpm : grid.mapBeatsToSec(beat))
+      )
     }
   }
 }
 
-export function masterClock(phaseOffsetSec = 0) {
-  if (!isMixtapeGlobalTempoReady()) return null
-  const points = mixtapeGlobalTempoEnvelope.value
+export function masterClock(
+  phaseOffsetSec = 0,
+  points: MixtapeBpmPoint[] = mixtapeGlobalTempoEnvelope.value
+) {
+  if (points.length < 2) return null
   return beatClock(
     createMixtapeMasterGrid({
       points,
@@ -31,6 +37,36 @@ export function masterClock(phaseOffsetSec = 0) {
     }),
     0
   )
+}
+
+export function visibleStudioBars(
+  clock: NonNullable<ReturnType<typeof masterClock>>,
+  scale: number,
+  scrollLeft: number,
+  width: number,
+  duration: number
+) {
+  if (!(width > 0 && scale > 0 && duration > 0)) return []
+  const start = Math.max(0, (scrollLeft - TIMELINE_SIDE_PADDING_PX) / scale)
+  const end = Math.min(duration, (scrollLeft + width - TIMELINE_SIDE_PADDING_PX) / scale)
+  if (end <= start) return []
+  const first = Math.max(0, clock.beatAt(start) / 4)
+  const last = clock.beatAt(end) / 4
+  // Use whole groups of bars, keeping their numbers stable while panning.
+  const barsPerLabel = ((last - first) * 48) / ((end - start) * scale)
+  const step = 2 ** Math.ceil(Math.log2(Math.max(1, barsPerLabel)))
+  const ticks = []
+  let previousX = -Infinity
+  for (let bar = Math.ceil((first - 1e-7) / step) * step; bar <= last + 1e-7; bar += step) {
+    const sec = clock.timeAt(bar * 4)
+    const x = TIMELINE_SIDE_PADDING_PX + sec * scale - scrollLeft
+    if (x - previousX < 28) continue
+    const align =
+      x < 15 ? ('start' as const) : x > width - 15 ? ('end' as const) : ('center' as const)
+    ticks.push({ sec, left: x + 'px', label: String(bar + 1), align })
+    previousX = x
+  }
+  return ticks
 }
 
 function clipClock(

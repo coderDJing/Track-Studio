@@ -103,6 +103,11 @@ defineProps<{
   pointer-events: none;
 }
 
+.mixtape-transport-toast[role='status'] {
+  background: var(--bg-elev);
+  border-color: var(--border);
+  border-inline-start: 3px solid var(--accent);
+}
 .mixtape-transport-toast__message {
   font-size: 12px;
   line-height: 1.45;

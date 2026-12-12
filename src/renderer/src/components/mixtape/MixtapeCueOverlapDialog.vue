@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import MixtapeMixPoints from './MixtapeMixPoints.vue'
+import {
+  defaultMixSettings,
+  mixSettingsKey,
+  readMixSettings
+} from '../../composables/mixtape/studioMixPoints'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import hotkeys from 'hotkeys-js'
@@ -22,6 +28,8 @@ import {
 
 const props = defineProps<{
   isCurrentProject: () => boolean
+  automatic?: boolean
+  monitor?: import('../../composables/mixtape/useStudioMixPreview').StudioMixMonitor
   initialBpm: number
   buildPlan: (settings: MixtapeCueOverlapSettings) => MixtapeCueOverlapPlan
   confirm: (settings: MixtapeCueOverlapSettings) => Promise<void>
@@ -34,6 +42,11 @@ const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const startCue = ref<CueBoundary>(0),
   endCue = ref<CueBoundary>(1)
 const bpm = ref(props.initialBpm)
+const mix = ref({ ...(readMixSettings() ?? defaultMixSettings) })
+const remember = ref(true)
+const dialogTitle = computed(() =>
+  t(props.automatic ? 'mixtape.studio.autoMixTitle' : 'mixtape.cueOverlapTitle')
+)
 const busy = ref(false),
   error = ref('')
 // 与 SET 时长共用已选槽位；只有用户确认后才保存本次选择。
@@ -58,7 +71,8 @@ const tableScrollbarOptions = {
 const settings = computed(() => ({
   startCue: startCue.value,
   endCue: endCue.value,
-  bpm: Number(bpm.value)
+  bpm: Number(bpm.value),
+  mix: props.automatic ? { ...mix.value } : undefined
 }))
 const plan = computed(() => (props.isCurrentProject() ? props.buildPlan(settings.value) : null))
 const startOptions = computed(() => [
@@ -87,10 +101,13 @@ const apply = async () => {
   try {
     await props.confirm(settings.value)
     try {
-      localStorage.setItem(
-        'frkb_set_duration_cue_slots_v1',
-        JSON.stringify([startCue.value, endCue.value])
-      )
+      if (props.automatic) {
+        if (remember.value) localStorage.setItem(mixSettingsKey, JSON.stringify(mix.value))
+      } else
+        localStorage.setItem(
+          'frkb_set_duration_cue_slots_v1',
+          JSON.stringify([startCue.value, endCue.value])
+        )
     } catch {}
     closeWithAnimation(() => emit('close'))
   } catch (cause) {
@@ -126,13 +143,13 @@ onUnmounted(() => {
     role="dialog"
     tabindex="-1"
     aria-modal="true"
-    :aria-label="t('mixtape.cueOverlapTitle')"
+    :aria-label="dialogTitle"
     @keydown.esc.stop.prevent="cancel"
     @keydown.stop
   >
     <div v-dialog-drag="'.dialog-title'" class="inner cue-overlap-dialog">
       <div class="dialog-title dialog-header">
-        <span>{{ t('mixtape.cueOverlapTitle') }}</span>
+        <span>{{ dialogTitle }}</span>
       </div>
       <OverlayScrollbarsComponent
         class="cue-overlap-dialog__body-scroll"
@@ -140,7 +157,15 @@ onUnmounted(() => {
         element="div"
       >
         <div class="cue-overlap-dialog__content">
-          <template v-if="plan">
+          <MixtapeMixPoints
+            v-if="plan && automatic"
+            v-model="mix"
+            v-model:remember="remember"
+            :monitor="monitor"
+            :plan="plan"
+            :busy="busy"
+          />
+          <template v-else-if="plan">
             <p class="cue-overlap-dialog__hint">
               {{ t(plan.hasLocks ? 'mixtape.cueOverlapLockNotice' : 'mixtape.cueOverlapHint') }}
             </p>
@@ -303,7 +328,15 @@ onUnmounted(() => {
         </div>
       </OverlayScrollbarsComponent>
       <DialogActionFooter
-        :action-label="t(busy ? 'mixtape.cueOverlapApplying' : 'mixtape.cueOverlapApply')"
+        :action-label="
+          t(
+            busy
+              ? 'mixtape.cueOverlapApplying'
+              : automatic
+                ? 'mixtape.studio.autoMixApply'
+                : 'mixtape.cueOverlapApply'
+          )
+        "
         action-shortcut=""
         :action-disabled="busy || !plan?.valid"
         :cancel-disabled="busy"

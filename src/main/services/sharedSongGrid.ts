@@ -15,7 +15,7 @@ import {
   projectSongBeatGridMapV2ToFixedGrid
 } from '../../shared/songBeatGridMapV2'
 import { shouldAcceptSharedSongGridCache } from './sharedSongGridCachePolicy'
-import { hasUsableSongStructureAnalysis } from '../../shared/songStructure'
+import { resolveUsableSongStructure } from '../../shared/songStructure'
 
 type SharedGridInfo = Pick<
   ISongInfo,
@@ -78,6 +78,7 @@ const extractSharedGridFromInfo = (
   const beatGridAlgorithmVersion = normalizeBeatGridAlgorithmVersion(info.beatGridAlgorithmVersion)
   const timeBasisOffsetMs = Number(info.timeBasisOffsetMs)
   if (!beatGridMapV2 || !beatGridMapV2Projection) return null
+  const songStructure = resolveUsableSongStructure(info)
   return {
     filePath,
     bpm: beatGridMapV2Projection.bpm,
@@ -90,7 +91,7 @@ const extractSharedGridFromInfo = (
     beatGridSource: beatGridMapV2.source,
     beatGridMap: beatGridMapV2,
     beatGridAlgorithmVersion,
-    ...(hasUsableSongStructureAnalysis(info) ? { songStructure: info.songStructure } : {}),
+    ...(songStructure && { songStructure }),
     externalBeatGridPreference: info.externalBeatGridPreference
   }
 }
@@ -104,7 +105,7 @@ export async function loadSharedSongGridDefinition(
   if (isMashupTrackAsset(normalizedPath))
     return extractSharedGridFromInfo(normalizedPath, await readMashupAssetGrid(normalizedPath))
 
-  let resolved: SharedSongGridDefinition | null = null
+  let resolved: SharedSongGridDefinition | null
   const songListRoot = await findSongListRoot(path.dirname(normalizedPath))
   if (songListRoot) {
     const entry = await LibraryCacheDb.loadSongCacheEntry(songListRoot, normalizedPath)
@@ -214,7 +215,7 @@ export async function persistSharedSongGridDefinition(
         beatGridAlgorithmVersion
       }
     }
-    let stat: { size: number; mtimeMs: number } | null = null
+    let stat: { size: number; mtimeMs: number }
     try {
       const fsStat = await fs.stat(normalizedPath)
       stat = { size: fsStat.size, mtimeMs: fsStat.mtimeMs }
@@ -259,7 +260,7 @@ export async function persistSharedSongGridDefinition(
     return buildPersistResult(normalizedInfo)
   }
 
-  let stat: { size: number; mtimeMs: number } | null = null
+  let stat: { size: number; mtimeMs: number }
   try {
     const fsStat = await fs.stat(normalizedPath)
     stat = { size: fsStat.size, mtimeMs: fsStat.mtimeMs }

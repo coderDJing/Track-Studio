@@ -3,13 +3,15 @@ import {
   type SampleEffectPoint,
   type SampleEffects
 } from '@shared/mixtapeSampleEffect'
+import type { StudioFxWindow } from './studioTransitionFxPlan'
+import { attachFxMonitor } from './studioFxMonitor'
 import { masterClock } from './timelineBeatNavigation'
 import { mixtapeGlobalTempoEnvelope } from './mixtapeGlobalTempoState'
 import type { TransportEntry } from './timelineTransportAudioData'
 
 const moduleByContext = new WeakMap<BaseAudioContext, Promise<void>>()
 const SAMPLE_EFFECT_MODULE = new URL('../../workers/mixtapeSampleFx.worklet.js', import.meta.url)
-const REVERB_TAIL_SEC = 5.5
+export const REVERB_TAIL_SEC = 5.5
 
 export function ensureSampleEffectsModule(context: BaseAudioContext) {
   let pending = moduleByContext.get(context)
@@ -93,7 +95,10 @@ export function trimRenderedPreroll(audio: AudioBuffer, precedingSec: number) {
 export function connectSampleEffects(
   entry: TransportEntry,
   source: AudioNode,
-  destination: AudioNode
+  destination: AudioNode,
+  monitor = false,
+  room?: (typeof import('@shared/mixtapeStudioTransitionFx').studioAmbience)[number],
+  windows?: StudioFxWindow[]
 ) {
   const { sampleEffects } = entry
   if (!sampleEffects) return undefined
@@ -101,8 +106,14 @@ export function connectSampleEffects(
     numberOfInputs: 1,
     numberOfOutputs: 1,
     outputChannelCount: [2],
-    processorOptions: { echo: !!sampleEffects.echo?.length, reverb: !!sampleEffects.reverb?.length }
+    processorOptions: {
+      room,
+      routeBands: windows?.some((w) => w.bands?.echo || w.bands?.[room ?? 'reverb']),
+      echo: !!sampleEffects.echo?.length,
+      reverb: !!sampleEffects.reverb?.length
+    }
   })
+  const detach = monitor ? attachFxMonitor(entry.trackId, node, windows) : undefined
   source.connect(node).connect(destination)
   let connected = true
   return {
@@ -127,6 +138,24 @@ export function connectSampleEffects(
         }
         send.setValueAtTime(0, dryEnd)
       }
+      function scheduleBands(name: 'echo' | 'reverb') {
+        if (!windows || !sampleEffects?.[name]) return
+        const key = name === 'echo' ? 'echo' : (room ?? 'reverb')
+        const spans = windows.filter((w) => w.lanes[key]).reverse()
+        if (!spans.some((w) => w.bands?.[key])) return
+        const param = node.parameters.get(name + 'Bands')!
+        const start = entry.startSec + offset
+        const edges = new Set([
+          start,
+          ...spans.flatMap((w) => [w.start, w.end]).filter((t) => t > start)
+        ])
+        for (const sec of [...edges].sort((a, b) => a - b)) {
+          const span = spans.find((w) => w.start <= sec && sec < w.end)
+          param.setValueAtTime(span?.bands?.[key] ?? 7, Math.max(when, when + sec - start))
+        }
+      }
+      scheduleBands('echo')
+      scheduleBands('reverb')
       scheduleSend('echo', sampleEffects.echo)
       scheduleSend('reverb', sampleEffects.reverb)
       if (sampleEffects.echo?.length && local < end) {
@@ -155,6 +184,7 @@ export function connectSampleEffects(
     disconnect() {
       if (!connected) return
       connected = false
+      detach?.()
       node.disconnect()
       node.port.postMessage('close')
       node.port.close()

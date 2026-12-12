@@ -24,6 +24,7 @@ import type { MixtapeGainPoint, TimelineTrackLayout } from '@renderer/composable
 const props = defineProps<{
   item: TimelineTrackLayout
   duration: number
+  cuts?: TimelineTrackLayout['track']['studioCuts']
   range: TransitionRange
   lane: HandoffLane
   beats: number[]
@@ -41,7 +42,7 @@ const points = computed(() =>
   )
 )
 const spans = computed(() =>
-  curveWindows(props.item.track, props.item.startSec, props.duration, props.range)
+  curveWindows(props.item.track, props.item.startSec, props.duration, props.range, props.cuts)
 )
 const draft = ref<MixtapeGainPoint[]>()
 let drag:

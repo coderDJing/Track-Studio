@@ -21,8 +21,8 @@ let ipcBound = false
 
 const MIXTAPE_WINDOW_DEFAULT_WIDTH = 1200
 const MIXTAPE_WINDOW_DEFAULT_HEIGHT = 820
-const MIXTAPE_WINDOW_MIN_WIDTH = 1000
-const MIXTAPE_WINDOW_MIN_HEIGHT = 640
+const MIXTAPE_WINDOW_MIN_WIDTH = 640
+const MIXTAPE_WINDOW_MIN_HEIGHT = 480
 const MIXTAPE_WINDOW_MARGIN = 24
 
 const resolveMixtapeWindowBounds = () => {
@@ -30,8 +30,14 @@ const resolveMixtapeWindowBounds = () => {
   const targetDisplay = screen.getDisplayNearestPoint(cursorPoint)
   const workArea = targetDisplay.workArea
 
-  const maxWidth = Math.max(640, workArea.width - MIXTAPE_WINDOW_MARGIN * 2)
-  const maxHeight = Math.max(480, workArea.height - MIXTAPE_WINDOW_MARGIN * 2)
+  const maxWidth = Math.min(
+    workArea.width,
+    Math.max(MIXTAPE_WINDOW_MIN_WIDTH, workArea.width - MIXTAPE_WINDOW_MARGIN * 2)
+  )
+  const maxHeight = Math.min(
+    workArea.height,
+    Math.max(MIXTAPE_WINDOW_MIN_HEIGHT, workArea.height - MIXTAPE_WINDOW_MARGIN * 2)
+  )
 
   const width = Math.min(MIXTAPE_WINDOW_DEFAULT_WIDTH, maxWidth)
   const height = Math.min(MIXTAPE_WINDOW_DEFAULT_HEIGHT, maxHeight)
@@ -88,6 +94,13 @@ export function getMixtapeStudioWindow(playlistId: string) {
   const target = mixtapeWindows.get(playlistId)
   const payload = payloadByKey.get(playlistId)
   return target && !target.isDestroyed() && payload ? { target, payload } : null
+}
+
+export function getMixtapeProjectForSender(sender: Electron.WebContents) {
+  for (const [key, win] of mixtapeWindows) {
+    if (!win.isDestroyed() && win.webContents === sender) return payloadByKey.get(key)?.playlistId
+  }
+  return undefined
 }
 
 const resolveWindowKey = (payload: MixtapeWindowPayload) => {

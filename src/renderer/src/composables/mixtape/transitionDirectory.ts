@@ -51,6 +51,17 @@ export function listTransitionRanges(
 }
 export type TransitionDirectoryRow = ReturnType<typeof listTransitionRanges>[number]
 
+/** A link belongs to the actual entrance of the next song instance, including a three-deck entrance. */
+export function indexTrackEntrances(rows: TransitionDirectoryRow[]) {
+  const entrances = new Map<string, TransitionDirectoryRow>()
+  for (const row of rows) {
+    for (const { track, startSec } of row.items.slice(1)) {
+      if (startSec === row.start) entrances.set(track.id, row)
+    }
+  }
+  return entrances
+}
+
 // The rows are in timeline order and no two intervals overlap.
 export function transitionAtTime(rows: TransitionDirectoryRow[], sec: number) {
   let lo = 0

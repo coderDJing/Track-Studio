@@ -9,6 +9,7 @@ import {
   sampleMixEnvelopeAtSec
 } from './gainEnvelope'
 import { createMixtapeGainEnvelopeEditor } from './useGainEnvelopeEditor'
+import { pickStudioCurve } from './studioTransitionControls'
 import type { EnvelopeTool } from './gainEnvelopeInteraction'
 import type { MixtapeEnvelopeParamId, MixtapeGainPoint, MixtapeTrack } from './types'
 
@@ -172,6 +173,39 @@ const harness = (
 }
 
 describe('mixtape envelope direct manipulation', () => {
+  it('chooses the closest visible tone curve and protects ambiguous crossings', () => {
+    const line = (param: MixtapeEnvelopeParamId, gain: number) => ({
+      param,
+      durationSec: 10,
+      points: [
+        { sec: 0, gain: 1 },
+        { sec: 10, gain }
+      ]
+    })
+    const active = line('volume', 1)
+    const mid = line('mid', 0.1)
+    const high = line('high', 0.1)
+    const y = mapMixEnvelopeGainToYPercent('mid', 0.55) * 4
+    expect(pickStudioCurve(active, [mid], 0.5, y + 2, 400)).toBe('mid')
+    expect(pickStudioCurve(active, [mid, high], 0.5, y, 400)).toBeUndefined()
+    expect(
+      pickStudioCurve(active, [mid], 0, mapMixEnvelopeGainToYPercent('volume', 1) * 4, 400)
+    ).toBeUndefined()
+    expect(pickStudioCurve(active, [mid], 0.5, y + 12, 400)).toBeUndefined()
+    expect(pickStudioCurve(active, [mid], -0.1, y, 400)).toBeUndefined()
+  })
+  it('inserts a precise playhead point once and leaves it selected for level edits', () => {
+    const { editor, times, get, editable } = harness({ param: 'high' })
+    editor.insertEnvelopePoint('track', 4.0123)
+    editor.insertEnvelopePoint('track', 4.01231)
+    expect(times()).toEqual([0, 4, 4.0123, 12, 16])
+    editor.setSelectedEnvelopeDb(-6)
+    expect(get()[2].gain).toBeCloseTo(0.501, 3)
+    expect(get()[1].gain).toBe(1)
+    editable.value = false
+    editor.insertEnvelopePoint('track', 7)
+    expect(times()).toEqual([0, 4, 4.0123, 12, 16])
+  })
   it.each(['gain', 'high', 'mid', 'low', 'volume', 'vocal', 'inst', 'bass', 'drums'] as const)(
     'magnetically snaps %s near the grid and allows movement between grid lines',
     (param) => {
@@ -399,28 +433,46 @@ describe('mixtape envelope direct manipulation', () => {
     expect(h.times()).toEqual([0, 4, 12, 16])
   })
 
-  it('bends a sloped segment while retaining its endpoints', () => {
-    const h = harness({
-      points: [
-        { sec: 0, gain: 1 },
-        { sec: 4, gain: 1 },
-        { sec: 12, gain: 0.1 },
-        { sec: 16, gain: 0.1 }
-      ]
-    })
-    h.stageStart('curve', 8, mapMixEnvelopeGainToYPercent('gain', 0.55))
-    h.move(8, 80)
+  it('inserts a snapped point with one click, never on a drag or canceled click', () => {
+    const h = harness({ param: 'mid' })
+    h.stageStart('edit', 6.47, mapMixEnvelopeGainToYPercent('mid', 1))
+    h.key('Escape')
     h.end()
     expect(h.times()).toEqual([0, 4, 12, 16])
-    expect(h.get()[1].bend).toBeLessThan(0)
-    expect(sampleMixEnvelopeAtSec('gain', h.get(), 8)).toBeLessThan(0.55)
-    expect(sampleMixEnvelopeAtSec('gain', h.get(), 4)).toBe(1)
-    expect(sampleMixEnvelopeAtSec('gain', h.get(), 12.001)).toBeCloseTo(0.1, 5)
-    h.editor.undoLastMixParamChange()
-    expect(h.get()).toHaveLength(4)
-    expect(h.get()[1].bend).toBeUndefined()
-    expect(sampleMixEnvelopeAtSec('gain', h.get(), 8)).toBeCloseTo(0.55)
+    h.stageStart('edit', 6.47, mapMixEnvelopeGainToYPercent('mid', 1))
+    h.end()
+    expect(h.times()).toEqual([0, 4, 6.5, 12, 16])
+    expect(h.editor.selectedEnvelopeValue.value?.sec).toBe(6.5)
+    h.add(6.47)
+    expect(h.invoke).toHaveBeenCalledTimes(1)
+    expect(h.editor.undoLastMixParamChange()).toBe(true)
+    expect(h.times()).toEqual([0, 4, 12, 16])
   })
+  it.each(['curve', 'edit'] as const)(
+    'bends a sloped segment using %s while retaining its endpoints',
+    (tool) => {
+      const h = harness({
+        points: [
+          { sec: 0, gain: 1 },
+          { sec: 4, gain: 1 },
+          { sec: 12, gain: 0.1 },
+          { sec: 16, gain: 0.1 }
+        ]
+      })
+      h.stageStart(tool, 8, mapMixEnvelopeGainToYPercent('gain', 0.55), { altKey: tool === 'edit' })
+      h.move(8, 80)
+      h.end()
+      expect(h.times()).toEqual([0, 4, 12, 16])
+      expect(h.get()[1].bend).toBeLessThan(0)
+      expect(sampleMixEnvelopeAtSec('gain', h.get(), 8)).toBeLessThan(0.55)
+      expect(sampleMixEnvelopeAtSec('gain', h.get(), 4)).toBe(1)
+      expect(sampleMixEnvelopeAtSec('gain', h.get(), 12.001)).toBeCloseTo(0.1, 5)
+      h.editor.undoLastMixParamChange()
+      expect(h.get()).toHaveLength(4)
+      expect(h.get()[1].bend).toBeUndefined()
+      expect(sampleMixEnvelopeAtSec('gain', h.get(), 8)).toBeCloseTo(0.55)
+    }
+  )
 
   it('preserves segment mute interactions and cancels their preview', () => {
     const h = harness({ param: 'volume', segmentMode: true })

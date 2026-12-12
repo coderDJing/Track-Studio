@@ -6,16 +6,18 @@ export async function zoomToTimelineRange(
   mix: ReturnType<typeof useMixtape>,
   start: number,
   end: number,
-  fraction: number
+  fraction?: number
 ) {
   const viewport = mix.timelineScrollRef.value?.osInstance()?.elements().viewport
   if (!viewport || !(end > start)) return
   const width = viewport.clientWidth
   if (!width) return
-  const scale = mix.resolveSampleTimelineScale()
-  mix.setZoomValue((mix.renderZoomLevel.value * width * fraction) / ((end - start) * scale))
-  mix.applyRenderZoomImmediate()
-  mix.updateTimelineWidth(false)
+  if (fraction !== undefined) {
+    const scale = mix.resolveSampleTimelineScale()
+    mix.setZoomValue((mix.renderZoomLevel.value * width * fraction) / ((end - start) * scale))
+    mix.applyRenderZoomImmediate()
+    mix.updateTimelineWidth(false)
+  }
   await nextTick()
   if (!viewport.isConnected) return
   viewport.scrollLeft =

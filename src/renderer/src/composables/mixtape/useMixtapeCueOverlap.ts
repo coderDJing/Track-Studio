@@ -4,6 +4,7 @@ import confirmDialog from '@renderer/components/confirmDialog'
 import { openMixtapeCueOverlapDialog } from '@renderer/components/mixtape/openMixtapeCueOverlapDialog'
 import { arrangementTempoKey, arrangementLayoutKey } from '@shared/mixtapeArrangement'
 import type { OrderClock } from '@shared/mixtapeSampleClips'
+import { applyInitialFx } from '@shared/mixtapeStudioInitialFx'
 import {
   isStudioInitialEnvelopeField,
   studioInitialEnvelopeKey,
@@ -23,6 +24,8 @@ import {
   readMixtapeGlobalTempoSnapshot
 } from './mixtapeGlobalTempoState'
 import { applyMixtapeGlobalTempoTargetsToTracks } from './mixtapeGlobalTempoModel'
+import type { StudioMixMonitor } from './useStudioMixPreview'
+import { buildStudioMixPlan } from './studioMixPlan'
 import { buildMixtapeCueOverlapPlan, type MixtapeCueOverlapSettings } from './mixtapeCueOverlap'
 import type { MixtapeTrack } from './types'
 
@@ -31,6 +34,7 @@ type StoredTempoSnapshot = OrderClock & {
 }
 
 type Options = {
+  audio?: StudioMixMonitor['audio']
   tracks: Ref<MixtapeTrack[]>
   playlistId: Ref<string>
   isBlocked: () => boolean
@@ -61,22 +65,24 @@ export const useMixtapeCueOverlap = (options: Options) => {
       !options.isBlocked()
   )
   const buildPlan = (settings: MixtapeCueOverlapSettings, studio?: boolean) =>
-    buildMixtapeCueOverlapPlan({
-      tracks: options.tracks.value,
-      settings,
-      resolveSourceDuration: options.resolveSourceDuration,
-      studio,
-      protectedIds: options.protectedIds?.()
-    })
-  const applyToView = (
-    playlistId: string,
-    snapshot: MixtapeArrangementSnapshot,
-    source: MixtapeGlobalTempoSource
-  ) => {
-    if (options.playlistId.value !== playlistId) return
-    applyMixtapeGlobalTempoSnapshot({ playlistId, snapshot, source })
+    settings.mix && studio
+      ? buildStudioMixPlan({
+          tracks: options.tracks.value,
+          settings: settings.mix,
+          resolveSourceDuration: options.resolveSourceDuration,
+          protectedIds: options.protectedIds?.(),
+          tempo: readMixtapeGlobalTempoSnapshot()
+        })
+      : buildMixtapeCueOverlapPlan({
+          tracks: options.tracks.value,
+          settings,
+          resolveSourceDuration: options.resolveSourceDuration,
+          studio,
+          protectedIds: options.protectedIds?.()
+        })
+  const plannedTracks = (snapshot: MixtapeArrangementSnapshot) => {
     const entriesById = new Map(snapshot.entries.map((entry) => [entry.itemId, entry]))
-    options.tracks.value = applyMixtapeGlobalTempoTargetsToTracks(
+    return applyMixtapeGlobalTempoTargetsToTracks(
       options.tracks.value.map((track) => {
         const entry = entriesById.get(track.id)
         if (!entry) return track
@@ -85,6 +91,7 @@ export const useMixtapeCueOverlap = (options: Options) => {
           if (entry.studioSourceWindow === null) delete next.studioSourceWindow
           else next.studioSourceWindow = { ...entry.studioSourceWindow }
         }
+        if (entry.initialFx) applyInitialFx(next, entry.initialFx)
         if (entry.initialAutomation) {
           const keys = { ...next.studioInitialEnvelopeKeys }
           for (const [field, patch] of Object.entries(entry.initialAutomation)) {
@@ -103,6 +110,15 @@ export const useMixtapeCueOverlap = (options: Options) => {
       }),
       snapshot.bpmEnvelope
     )
+  }
+  const applyToView = (
+    playlistId: string,
+    snapshot: MixtapeArrangementSnapshot,
+    source: MixtapeGlobalTempoSource
+  ) => {
+    if (options.playlistId.value !== playlistId) return
+    applyMixtapeGlobalTempoSnapshot({ playlistId, snapshot, source })
+    options.tracks.value = plannedTracks(snapshot)
     options.refresh()
   }
   const persist = async (
@@ -134,6 +150,7 @@ export const useMixtapeCueOverlap = (options: Options) => {
     if (busy.value || options.isBlocked() || !isCurrentProject())
       throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     const isStudio = 'studioTempo' in stored
+    if (settings.mix && !isStudio) throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     const plan = buildPlan(settings, isStudio)
     if (!plan.valid) throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
     const oldTempo = readMixtapeGlobalTempoSnapshot()
@@ -155,6 +172,13 @@ export const useMixtapeCueOverlap = (options: Options) => {
         return {
           itemId: track.id,
           startSec: Number(track.startSec) || 0,
+          ...(planned?.initialFx && {
+            initialFx: {
+              incomingId: planned.initialFx.incomingId,
+              before: planned.initialFx.after,
+              after: planned.initialFx.before
+            }
+          }),
           ...(planned?.studioSourceWindow !== undefined
             ? {
                 studioSourceWindow: track.studioSourceWindow
@@ -170,7 +194,9 @@ export const useMixtapeCueOverlap = (options: Options) => {
       bpmEnvelope: oldTempo.bpmEnvelope,
       bpmEnvelopeDurationSec: oldTempo.bpmEnvelopeDurationSec,
       gridPhaseOffsetSec: oldTempo.gridPhaseOffsetSec || 0,
-      ...(isStudio && !plan.hasLocks ? { studioTempo: stored.studioTempo ?? null } : {})
+      ...(isStudio && !plan.hasLocks && !settings.mix
+        ? { studioTempo: stored.studioTempo ?? null }
+        : {})
     }
     if (before.bpmEnvelope.length < 2 || before.bpmEnvelopeDurationSec <= 0)
       throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
@@ -236,7 +262,7 @@ export const useMixtapeCueOverlap = (options: Options) => {
       busy.value = false
     }
   }
-  const open = async () => {
+  const open = async (automatic = false) => {
     if (!canOpen.value) return
     const playlistId = options.playlistId.value
     const revision = projectRevision.value
@@ -257,6 +283,11 @@ export const useMixtapeCueOverlap = (options: Options) => {
       if (!isCurrentProject()) return
       const isStudio = 'studioTempo' in stored
       await openMixtapeCueOverlapDialog({
+        automatic: automatic && isStudio,
+        monitor:
+          automatic && isStudio && options.audio
+            ? { audio: options.audio, tracks: plannedTracks }
+            : undefined,
         initialBpm,
         buildPlan: (settings) => buildPlan(settings, isStudio),
         isCurrentProject,

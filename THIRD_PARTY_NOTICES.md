@@ -10,6 +10,15 @@ packaged application includes GPL components, so redistribution of the combined
 packaged application must comply with GPL-3.0-or-later as well as the
 component licenses below.
 
+## Mixtape VST3 host
+
+The standalone audio helper uses [vst3-host](https://github.com/HelgeSverre/rust-vst3-host)
+0.12.0 and the [vst3 Rust bindings](https://github.com/coupler-rs/vst3-rs) 0.3.0.
+The MIT license texts accompany the helper in `vst-host/vst3-host.LICENSE` and
+`vst-host/vst3.LICENSE`. The editor window uses [winit](https://github.com/rust-windowing/winit)
+0.30.13 under Apache-2.0, included in `vst-host/winit.LICENSE`. Third-party
+effects are supplied by the user.
+
 ## QMC2
 
 The QQ Music download importer uses Jixun Wu's `qmc2-crypto` library and its

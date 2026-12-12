@@ -1,3 +1,5 @@
+import type { MixtapeMixFormat } from '@shared/mixtapeStudioExport'
+import { resolveInitialMixtapePayload } from './mixtape/mixtapeOpenPayload'
 import { arrangementKey } from '@shared/mixtapeTrackPitch'
 import { createLaneMonitor } from './mixtape/mixtapeLaneMonitor'
 import { useMixtapeSampleClips } from './mixtape/useMixtapeSampleClips'
@@ -79,30 +81,10 @@ type PlaylistContentChangedPayload = {
 type MixtapeItemsRemovedPayload = {
   playlistId?: string
 }
-const decodeMixtapeQueryValue = (value: string | null): string | undefined => {
-  if (!value) return undefined
-  try {
-    return decodeURIComponent(value)
-  } catch {
-    return value
-  }
-}
-const resolveInitialMixtapePayload = (): MixtapeOpenPayload => {
-  if (typeof window === 'undefined') return {}
-  try {
-    const params = new URLSearchParams(window.location.search)
-    return {
-      playlistId: params.get('playlistId') || undefined,
-      playlistPath: decodeMixtapeQueryValue(params.get('playlistPath')),
-      playlistName: decodeMixtapeQueryValue(params.get('playlistName')),
-      focusItemId: params.get('focusItemId') || undefined
-    }
-  } catch {
-    return {}
-  }
-}
 type UseMixtapeOptions = {
+  display: ReturnType<typeof import('./mixtape/useStudioDisplay').useStudioDisplay>
   tempoLaneExpanded: Readonly<Ref<boolean>>
+  onFocusItem?: () => void
 }
 
 export const useMixtape = (options: UseMixtapeOptions) => {
@@ -124,7 +106,7 @@ export const useMixtape = (options: UseMixtapeOptions) => {
   const locatedTrackId = ref('')
   const runtime = useRuntimeStore()
   const outputPath = ref('')
-  const outputFormat = ref<'wav' | 'mp3'>('wav')
+  const outputFormat = ref<MixtapeMixFormat>('wav')
   const outputFilename = ref(buildRecFilename())
   const outputDialogVisible = ref(false)
   const chapterDialogVisible = ref(false)
@@ -173,6 +155,7 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     rulerRef,
     timelineVisualScale,
     envelopeLaneExpanded,
+    phraseGuide,
     handleTrackDragStart,
     transportSongSpans,
     transportPlaying,
@@ -227,6 +210,7 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     setZoomValue,
     applyRenderZoomImmediate
   } = useMixtapeTimeline({
+    display: options.display,
     tracks,
     sampleClips: sampleClips.clips,
     laneMonitor,
@@ -530,9 +514,10 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     loadMixtapeItems,
     closeTrackContextMenu,
     handleTrackContextMenu,
+    openBeatAlignDialog,
     handleTrackMenuAdjustGrid,
-    handleTrackMenuToggleMasterTempo,
     handleTrackMenuRemoveFromMixtape,
+    removeMixtapeItem,
     handleBeatAlignDialogCancel,
     handleBeatAlignGridDefinitionSave,
     handleGlobalPointerDown,
@@ -727,7 +712,11 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     ([id, loading]) => {
       if (loading || !id) return
       pendingFocusItemId.value = ''
-      if (locateTrackOnTimeline(id)) locatedTrackId.value = id
+      if (locateTrackOnTimeline(id)) {
+        arrangementSelection.value = new Set([id])
+        locatedTrackId.value = id
+        options.onFocusItem?.()
+      }
     },
     { flush: 'post' }
   )
@@ -930,8 +919,10 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     contextMenuClickThroughGuard.clear()
   })
   return {
+    display: options.display,
     t,
     titleLabel,
+    displayName,
     mixtapePlaylistId,
     mixtapeMixMode,
     mixtapeStemMode,
@@ -944,6 +935,8 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     mixtapeItemsLoading,
     arrangementSelection,
     locatedTrackId,
+    locateTrackOnTimeline,
+    openBeatAlignDialog,
     tracks,
     clearTimelineLayoutCache,
     updateTimelineWidth,
@@ -974,14 +967,16 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     rulerRef,
     timelineVisualScale,
     envelopeLaneExpanded,
+    phraseGuide,
     handleTrackDragStart,
     closeTrackContextMenu,
     handleTrackContextMenu,
     trackContextMenuVisible,
     trackContextMenuStyle,
     handleTrackMenuAdjustGrid,
-    handleTrackMenuToggleMasterTempo,
+    trackContextTrack,
     handleTrackMenuRemoveFromMixtape,
+    removeMixtapeItem,
     trackMenuMasterTempoChecked,
     beatAlignDialogVisible,
     beatAlignTrack,

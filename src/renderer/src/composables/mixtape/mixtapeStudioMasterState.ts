@@ -1,5 +1,9 @@
 import { shallowRef } from 'vue'
-import { studioLoudnessGain, type MixtapeStudioMaster } from '@shared/mixtapeStudioMaster'
+import {
+  neutralChannel,
+  studioLoudnessGain,
+  type MixtapeStudioMaster
+} from '@shared/mixtapeStudioMaster'
 import type { TransportEntry } from './timelineTransportAudioData'
 
 export const studioMaster = shallowRef<MixtapeStudioMaster>()
@@ -29,7 +33,9 @@ export async function readStudioMaster() {
   return settingRequest
 }
 
-export async function updateStudioMaster(change: Partial<MixtapeStudioMaster>) {
+export async function updateStudioMaster(
+  change: Partial<MixtapeStudioMaster> & { beforeVst?: MixtapeStudioMaster['vst'] }
+) {
   const writing: Promise<MixtapeStudioMaster> = window.electron.ipcRenderer.invoke(
     'mixtape:studio-master',
     { playlistId: playlistId(), change }
@@ -46,8 +52,11 @@ export async function prepareStudioLoudness(
   entries: TransportEntry[],
   settings: MixtapeStudioMaster | undefined
 ) {
-  if (!settings?.autoGain) return
+  if (!settings) return
   const songs = entries.filter((entry) => !entry.sampleClip)
+  for (const entry of songs)
+    entry.channelControls = settings.tracks?.[entry.trackId] ?? neutralChannel
+  if (!settings.autoGain) return
   const filePaths = [...new Set(songs.map((entry) => entry.filePath))]
   if (!filePaths.length) return
   const measurements: { filePath: string; lufs: number | null }[] =

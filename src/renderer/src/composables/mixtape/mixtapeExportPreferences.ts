@@ -1,8 +1,11 @@
+import type { MixtapeMixFormat } from '@shared/mixtapeStudioExport'
 import type { MixtapeWavDepth } from '@shared/mixtapeWav'
 
-export type ExportFormatChoice = 'wav' | 'wav24' | 'wav32f' | 'mp3'
+export type ExportFormatChoice = MixtapeMixFormat | 'wav24' | 'wav32f'
 export type MixtapeExportSettings = {
-  outputFormat: 'wav' | 'mp3'
+  masterGainDb?: number
+  range?: { start: number; end: number }
+  outputFormat: MixtapeMixFormat
   bitDepth?: MixtapeWavDepth
   cueSheet?: boolean
   limiter?: boolean
@@ -12,7 +15,7 @@ export const isExportTail = (n: unknown): n is number =>
   typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 10
 
 const prefKey = (clip: boolean) => 'frkb_mixtape_studio_export_v1_' + (clip ? 'clip' : 'mix')
-export function readExportPreferences(clip: boolean, initial: 'wav' | 'mp3') {
+export function readExportPreferences(clip: boolean, initial: MixtapeMixFormat) {
   let stored: Record<string, unknown> = {}
   try {
     const data: unknown = JSON.parse(localStorage.getItem(prefKey(clip)) || 'null')
@@ -21,7 +24,10 @@ export function readExportPreferences(clip: boolean, initial: 'wav' | 'mp3') {
   } catch {}
   const value = stored.format
   const format: ExportFormatChoice =
-    value === 'wav' || value === 'wav24' || value === 'wav32f' || (!clip && value === 'mp3')
+    value === 'wav' ||
+    value === 'wav24' ||
+    value === 'wav32f' ||
+    (!clip && (value === 'mp3' || value === 'flac'))
       ? value
       : clip
         ? 'wav'
@@ -37,23 +43,21 @@ export function readExportPreferences(clip: boolean, initial: 'wav' | 'mp3') {
 }
 export function rememberExportPreferences(clip: boolean, settings: MixtapeExportSettings) {
   const format: ExportFormatChoice =
-    !clip && settings.outputFormat === 'mp3'
-      ? 'mp3'
+    !clip && settings.outputFormat !== 'wav'
+      ? settings.outputFormat
       : settings.bitDepth === 32
         ? 'wav32f'
         : settings.bitDepth === 24
           ? 'wav24'
           : 'wav'
+  const saved = readExportPreferences(clip, 'wav')
   const cueSheet =
-    format === 'mp3' ? readExportPreferences(false, 'wav').cueSheet : settings.cueSheet
+    settings.range || settings.outputFormat !== 'wav' ? saved.cueSheet : settings.cueSheet
+  const tailSec = settings.range ? saved.tailSec : settings.tailSec
   try {
     localStorage.setItem(
       prefKey(clip),
-      JSON.stringify(
-        clip
-          ? { format }
-          : { format, cueSheet, limiter: settings.limiter, tailSec: settings.tailSec }
-      )
+      JSON.stringify(clip ? { format } : { format, cueSheet, limiter: settings.limiter, tailSec })
     )
   } catch {}
 }

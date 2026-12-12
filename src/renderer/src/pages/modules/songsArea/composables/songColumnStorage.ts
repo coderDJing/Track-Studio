@@ -137,11 +137,12 @@ const buildSongsAreaBaseColumns = (
     })
   }
   if (isMixtape) {
-    columns.push({
-      columnName: 'columns.mixSource',
-      key: 'originalPlaylistPath',
-      show: true
-    })
+    columns.push(
+      { columnName: 'savedFilters.timelinePosition', key: 'mixtapeStartSec', show: true },
+      { columnName: 'mixtape.studio.projectEdits', key: 'mixtapeCutCount', show: true },
+      { columnName: 'mixtape.studio.projectKey', key: 'mixtapeProjectKey', show: true },
+      { columnName: 'columns.mixSource', key: 'originalPlaylistPath', show: true }
+    )
   }
   columns.push(
     {

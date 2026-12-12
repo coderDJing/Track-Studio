@@ -1,22 +1,48 @@
 <script setup lang="ts">
+import MixtapeTransitionKey from './MixtapeTransitionKey.vue'
+import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
+import MixtapeFxSolo from './MixtapeFxSolo.vue'
+import MixtapeOverlapControls from './MixtapeOverlapControls.vue'
+import type { OverlapFade, OverlapPreview } from '../../composables/mixtape/transitionLengthFade'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import type { useMixtape } from '../../composables/useMixtape'
 import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
 import type { StudioStemPreparation } from '../../composables/mixtape/mixtapeStudioStem'
+import type { useTransitionAudition } from '../../composables/mixtape/useTransitionAudition'
 import type { StudioTransitionPreset } from '../../composables/mixtape/clubCraftTransitionPresets'
 import { studioTransitionEffects } from '@shared/mixtapeStudioTransitionFx'
 import type { StudioTransitionFxControls } from '../../composables/mixtape/useStudioTransitionFx'
+import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
+import type { MixtapeTrack, MixtapeEnvelopeParamId } from '../../composables/mixtape/types'
+import { buildTrackRuntimeTempoSnapshot } from '../../composables/mixtape/trackRuntimeTempoSnapshot'
+import { curveWindows } from '../../composables/mixtape/transitionCurveWindow'
+import { sliceEnvelope } from '../../composables/mixtape/gainEnvelopeEditing'
+import {
+  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
+  buildMixEnvelopePolylineByControlPoints,
+  normalizeMixEnvelopePoints
+} from '../../composables/mixtape/gainEnvelope'
 import {
   studioStemParams,
   studioToneParams,
   type StudioTransitionCategory
 } from '../../composables/mixtape/studioTransitionControls'
 
-defineProps<{
+const props = defineProps<{
+  mix: ReturnType<typeof useMixtape>
+  row: TransitionDirectoryRow
+  sourceDurationOf: (track: MixtapeTrack) => number
   names: string
-  audition: boolean
+  audition: ReturnType<typeof useTransitionAudition>
+  locked: boolean
+  lockBusy: boolean
   param: MixParamId
   category: StudioTransitionCategory
+  curveKeys: MixParamId[]
+  isolateCurve: boolean
+  curveBusy: boolean
   canPrevious: boolean
   canNext: boolean
   stemPreparation?: StudioStemPreparation
@@ -24,10 +50,12 @@ defineProps<{
   canUndoPreset: boolean
   canResetCurve: boolean
   effects?: StudioTransitionFxControls
-  lengthOptions: Array<{ bars: number; reason?: 'current' | 'locked' | 'space' | 'curve' }>
+  volumeSwap: boolean
+  previewOverlap: (bars: number | null, fade: OverlapFade) => OverlapPreview
 }>()
 const emit = defineEmits<{
   select: [param: MixParamId]
+  solo: [param: MixParamId]
   category: [category: StudioTransitionCategory]
   preset: [preset: StudioTransitionPreset]
   undoPreset: []
@@ -35,11 +63,20 @@ const emit = defineEmits<{
   resetCurve: []
   navigate: [direction: -1 | 1]
   audition: []
+  toggleLock: []
   close: []
-  resize: [bars: number]
+  applyOverlap: [bars: number | null, fade: OverlapFade]
   prepareStems: []
 }>()
 const { t } = useI18n()
+const heading = ref<HTMLElement>()
+watch(
+  () => !!props.stemPreparation,
+  (needed) => {
+    if (needed) heading.value?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  },
+  { flush: 'post' }
+)
 const categories = [
   { id: 'curves', label: 'mixtape.studio.curveTone' },
   { id: 'stems', label: 'mixtape.studio.curveStems' },
@@ -51,11 +88,66 @@ const stems = studioStemParams.map((id) => ({
 }))
 const tonePresets = ['crossfade', 'low', 'mid', 'high', 'bassSwap'] as const
 const stemPresets = ['stemBlend'] as const
+const transitionAudition = computed(
+  () =>
+    !!props.audition.session.value &&
+    props.audition.session.value.source !== 'region' &&
+    !props.audition.reviewing.value
+)
+async function echoScratch() {
+  if (await props.effects?.echoScratch?.()) emit('category', 'effects')
+}
+const versions = ['before', 'current'] as const
+
+const curveOptions = computed(() => {
+  if (props.category === 'effects') return []
+  const options =
+    props.category === 'stems'
+      ? stems
+      : studioToneParams.filter((option) => props.curveKeys.includes(option.id))
+  const sides = props.row.items.map(({ track, startSec, laneIndex }) => {
+    const snapshot = buildTrackRuntimeTempoSnapshot({
+      track,
+      sourceDurationSec: props.sourceDurationOf(track)
+    })
+    const duration = snapshot.baseDurationSec
+    return {
+      track,
+      laneIndex,
+      duration,
+      windows: curveWindows(track, startSec, duration, props.row, snapshot.timeMapInput.localCuts)
+    }
+  })
+  function lines(param: MixtapeEnvelopeParamId) {
+    return sides.flatMap(({ track, duration, laneIndex, windows }) => {
+      const points = normalizeMixEnvelopePoints(
+        param,
+        track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]],
+        duration
+      )
+      return windows.map((window) => {
+        const section = sliceEnvelope(param, points, window.start, window.end)
+        const offset = window.begin - props.row.start - window.start
+        return {
+          key: track.id + ':' + window.begin,
+          laneIndex,
+          path: buildMixEnvelopePolylineByControlPoints({
+            param,
+            points: section.map((p) => ({ ...p, sec: p.sec + offset })),
+            durationSec: props.row.end - props.row.start,
+            normalize: false
+          })
+        }
+      })
+    })
+  }
+  return options.map((option) => ({ ...option, lines: lines(option.id) }))
+})
 </script>
 
 <template>
   <section class="studio-inspector" :aria-label="t('mixtape.studio.transitions')">
-    <header class="studio-inspector-heading">
+    <header ref="heading" class="studio-inspector-heading">
       <div class="studio-inspector-navigation">
         <BubbleBoxTrigger
           tag="button"
@@ -80,32 +172,51 @@ const stemPresets = ['stemBlend'] as const
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m4 2 4 4-4 4" /></svg>
         </BubbleBoxTrigger>
       </div>
-      <strong class="studio-inspector-names">{{ names }}</strong>
-      <div
-        class="studio-inspector-length"
-        role="group"
-        :aria-label="t('mixtape.transitionSize.label')"
-      >
-        <BubbleBoxTrigger
-          v-for="option in lengthOptions"
-          :key="option.bars"
-          tag="button"
-          wrapper-tag="span"
-          type="button"
-          :title="
-            option.reason && option.reason !== 'current'
-              ? t('mixtape.transitionSize.' + option.reason)
-              : ''
-          "
-          :aria-pressed="option.reason === 'current'"
-          :disabled="!!option.reason"
-          @click="emit('resize', option.bars)"
-        >
-          {{ t('mixtape.transitionSize.bars', { n: option.bars }) }}
-        </BubbleBoxTrigger>
-      </div>
       <BubbleBoxTrigger
-        v-if="category !== 'effects'"
+        tag="strong"
+        class="studio-inspector-names"
+        :title="names"
+        only-when-overflow
+        >{{ names }}</BubbleBoxTrigger
+      >
+      <BubbleBoxTrigger
+        v-if="row.items.length === 2"
+        tag="button"
+        type="button"
+        wrapper-tag="span"
+        class="studio-pair-lock"
+        :aria-pressed="locked"
+        :disabled="lockBusy"
+        :title="
+          t(locked ? 'mixtape.unlockPair' : 'mixtape.lockPair', {
+            first: row.items[0].track.title,
+            second: row.items[1].track.title
+          })
+        "
+        @click="emit('toggleLock')"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="3" y="7" width="10" height="7" rx="1" />
+          <path :d="locked ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.7-1'" />
+        </svg>
+        {{ t(locked ? 'mixtape.pairLocked' : 'mixtape.lockPairShort') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="stemPreparation"
+        wrapper-tag="span"
+        tag="button"
+        type="button"
+        class="studio-prepare-stems"
+        :title="t('mixtape.studio.preparePairHint')"
+        :disabled="stemPreparation.stage === 'preparing'"
+        @click="emit('prepareStems')"
+      >
+        {{
+          t('mixtape.studio.stems.' + stemPreparation.stage, { percent: stemPreparation.percent })
+        }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-else-if="category !== 'effects'"
         tag="button"
         wrapper-tag="span"
         type="button"
@@ -115,19 +226,70 @@ const stemPresets = ['stemBlend'] as const
       >
         {{ t('mixtape.studio.resetCurve') }}
       </BubbleBoxTrigger>
+      <slot name="tempo-sync" />
+      <MixtapeTransitionKey
+        v-if="row.items.length === 2 && effects?.keyControl"
+        :key="JSON.stringify(row.items.map((i) => i.track.id))"
+        :row="row"
+        :control="effects.keyControl"
+        :source-duration-of="sourceDurationOf"
+        :locked="effects.locked"
+        :busy="effects.busy || lockBusy"
+      />
       <button
         type="button"
         class="studio-audition"
-        :aria-pressed="audition"
+        :aria-pressed="transitionAudition"
         @click="emit('audition')"
       >
         {{ t('mixtape.audition.menu') }}
       </button>
+      <div
+        v-if="transitionAudition"
+        class="studio-compare"
+        role="group"
+        :aria-label="t('mixtape.audition.compare')"
+      >
+        <BubbleBoxTrigger
+          v-for="(version, index) in versions"
+          :key="version"
+          tag="button"
+          type="button"
+          wrapper-tag="span"
+          :aria-pressed="!audition.trackSolo.value && audition.version.value === version"
+          :disabled="!audition.ready.value || (version === 'current' && audition.busy.value)"
+          :title="t('mixtape.audition.' + version + 'Hint')"
+          @click="audition.choose(version)"
+        >
+          {{ index === 0 ? 'A' : 'B' }} · {{ t('mixtape.audition.' + version) }}
+        </BubbleBoxTrigger>
+      </div>
+      <slot v-if="category === 'effects'" name="personal-presets" />
       <button type="button" class="studio-close-transition" @click="emit('close')">
         {{ t('common.close') }}
       </button>
     </header>
-    <div class="studio-inspector-body">
+    <MixtapeOverlapControls
+      v-if="row.items.length === 2 && category !== 'effects'"
+      :key="JSON.stringify(row.items.map((i) => i.track.id))"
+      :row="row"
+      :source-duration-of="sourceDurationOf"
+      :preview="previewOverlap"
+      :volume-swap="volumeSwap"
+      :busy="lockBusy"
+      :locked="locked"
+      @apply="(bars, fade) => emit('applyOverlap', bars, fade)"
+      ><slot name="handoff-options"
+    /></MixtapeOverlapControls>
+    <MixtapeStudioFxEditor
+      v-if="category === 'effects' && effects"
+      :fx="effects"
+      :transport="mix"
+      :row="row"
+      :source-duration-of="sourceDurationOf"
+      :audition="audition"
+    />
+    <div v-else class="studio-inspector-body">
       <div
         class="studio-inspector-list studio-inspector-presets"
         role="group"
@@ -159,6 +321,18 @@ const stemPresets = ['stemBlend'] as const
         >
           {{ t('mixtape.audition.' + preset) }}
         </button>
+        <BubbleBoxTrigger
+          v-if="category === 'curves' && effects?.echoScratch"
+          wrapper-tag="span"
+          tag="button"
+          type="button"
+          data-preset="echoScratch"
+          :title="t('mixtape.studio.echoScratchHint')"
+          :disabled="presetBusy || effects.busy"
+          @click="echoScratch"
+          >{{ t('mixtape.studio.echoScratch') }}</BubbleBoxTrigger
+        >
+        <slot name="personal-presets" />
         <button
           v-if="category === 'stems'"
           type="button"
@@ -182,42 +356,91 @@ const stemPresets = ['stemBlend'] as const
         </button>
       </div>
       <div v-if="category === 'effects'" class="studio-inspector-options">
-        <button
+        <div
           v-for="effect in studioTransitionEffects"
           :key="effect"
-          type="button"
-          :aria-pressed="effects?.active.includes(effect) ?? false"
-          :disabled="!effects || effects.busy"
-          @click="effects?.toggle(effect)"
+          class="effect-strip"
+          :data-studio-effect="effect"
         >
-          {{ t(`mixtape.studio.transitionEffects.${effect}`) }}
-        </button>
+          <button
+            type="button"
+            :aria-pressed="effects?.active.includes(effect) ?? false"
+            :disabled="!effects || effects.busy"
+            @click="effects?.toggle(effect)"
+          >
+            {{ t(`mixtape.studio.transitionEffects.${effect}`) }}
+          </button>
+          <MixtapeFxSolo
+            :name="t('mixtape.studio.transitionEffects.' + effect)"
+            :active="audition.soloEffect.value === effect"
+            :disabled="!effects?.active.includes(effect)"
+            @hold="audition.holdSolo(row, effect)"
+            @release="audition.releaseSolo()"
+          />
+        </div>
       </div>
-      <div v-else class="studio-inspector-options">
-        <button
-          v-for="option in category === 'stems' ? stems : studioToneParams"
-          :key="option.id"
-          type="button"
-          :data-param="option.id"
-          :aria-pressed="param === option.id"
-          @click="emit('select', option.id)"
-        >
-          {{ t(option.label) }}
-        </button>
+      <div v-else class="band-options">
+        <div class="studio-inspector-options">
+          <div
+            v-for="option in curveOptions"
+            :key="option.id"
+            class="curve-choice"
+            :data-lane="option.id"
+            :class="{ 'is-solo': isolateCurve && option.id === param }"
+          >
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              wrapper-class="curve-pick-anchor"
+              type="button"
+              :data-param="option.id"
+              :aria-pressed="param === option.id"
+              :aria-label="t(option.label)"
+              :title="t('mixtape.studio.curveFocusHint')"
+              :disabled="curveBusy"
+              @click="emit('select', option.id)"
+            >
+              <svg
+                class="studio-curve-thumbnail"
+                viewBox="-2 -4 104 108"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <path class="curve-midline" d="M0 50h100" />
+                <polyline
+                  v-for="line in option.lines"
+                  :key="line.key"
+                  :points="line.path"
+                  :class="{ 'deck-b': line.laneIndex === 1 }"
+                />
+              </svg>
+              <span>{{ t(option.label) }}</span>
+              <kbd v-if="curveKeys.includes(option.id)">{{ curveKeys.indexOf(option.id) + 1 }}</kbd>
+            </BubbleBoxTrigger>
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              wrapper-class="curve-solo-anchor"
+              type="button"
+              :data-solo-curve="option.id"
+              :aria-pressed="isolateCurve && param === option.id"
+              :aria-label="t('mixtape.studio.soloCurve', { lane: t(option.label) })"
+              :title="
+                isolateCurve && param === option.id
+                  ? t('mixtape.studio.restoreLanes')
+                  : t('mixtape.studio.soloLaneHint', { lane: t(option.label) })
+              "
+              :shortcut="String(curveKeys.indexOf(option.id) + 1)"
+              :disabled="curveBusy || !!stemPreparation"
+              @click="emit('solo', option.id)"
+              >S</BubbleBoxTrigger
+            >
+          </div>
+        </div>
+        <slot v-if="category === 'curves'" name="band-fades" />
       </div>
-      <div class="studio-inspector-tools">
-        <button
-          v-if="stemPreparation"
-          type="button"
-          class="studio-prepare-stems"
-          :disabled="stemPreparation.stage === 'preparing'"
-          @click="emit('prepareStems')"
-        >
-          {{
-            t('mixtape.studio.stems.' + stemPreparation.stage, { percent: stemPreparation.percent })
-          }}
-        </button>
-        <slot v-else />
+      <div v-if="!stemPreparation" class="studio-inspector-tools">
+        <slot />
       </div>
     </div>
   </section>
@@ -227,19 +450,27 @@ const stemPresets = ['stemBlend'] as const
 .studio-inspector {
   display: grid;
   gap: 5px;
-  margin: 0 12px 6px;
-  padding: 5px 6px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elev);
+  box-sizing: border-box;
+  min-height: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  padding: 5px 10px 8px;
+  background: var(--bg);
   color: var(--text);
 }
+.studio-inspector:has(.overlap-controls) {
+  grid-template-rows: auto auto 1fr;
+}
 .studio-inspector-heading,
-.studio-inspector-navigation,
-.studio-inspector-length {
+.studio-inspector-navigation {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+.studio-inspector-heading {
+  flex-wrap: wrap;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
 }
 .studio-inspector-names {
   flex: 0 1 auto;
@@ -250,8 +481,42 @@ const stemPresets = ['stemBlend'] as const
   white-space: nowrap;
   font-size: 12px;
 }
-.studio-audition {
+.studio-inspector-heading .studio-prepare-stems {
+  color: var(--studio-amber);
+  border-color: currentColor;
+}
+.studio-inspector-heading :deep(.tempo-sync-wrap),
+.studio-inspector-heading:not(:has(.tempo-sync-wrap)) .studio-audition {
   margin-inline-start: auto;
+}
+.studio-inspector-heading :deep(.tempo-sync) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.studio-inspector-heading :deep(.tempo-sync[aria-pressed='false']) {
+  color: var(--danger-text);
+  border-color: currentColor;
+}
+.studio-inspector-heading :deep(.tempo-sync[aria-pressed='true']) {
+  color: var(--studio-transition);
+  border-color: currentColor;
+}
+.studio-compare,
+.studio-pair-lock {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.studio-pair-lock svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.studio-pair-lock[aria-pressed='true'] {
+  color: var(--studio-sample);
 }
 .studio-inspector-navigation button:disabled {
   pointer-events: none;
@@ -267,7 +532,7 @@ const stemPresets = ['stemBlend'] as const
 .studio-inspector-body {
   display: grid;
   grid-template-columns: minmax(128px, 11%) minmax(104px, 10%) minmax(0, 1fr);
-  grid-template-rows: 60px 34px;
+  grid-template-rows: minmax(44px, 1fr) auto;
   gap: 4px;
 }
 .studio-inspector-list {
@@ -287,40 +552,110 @@ const stemPresets = ['stemBlend'] as const
   font-size: 10px;
   line-height: 12px;
 }
+.band-options {
+  display: grid;
+  grid-template-rows: minmax(40px, 1fr) auto;
+  gap: 4px;
+}
 .studio-inspector-options {
   min-width: 0;
   display: flex;
   gap: 4px;
 }
-.studio-inspector-options button {
+.studio-inspector-options > button,
+.curve-choice {
   flex: 0 1 144px;
   min-width: 0;
   white-space: normal;
 }
+.curve-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 21px;
+  border-top: 2px solid var(--studio-option-color);
+  border-radius: 3px;
+}
+.curve-choice .curve-pick-anchor button,
+.curve-choice .curve-solo-anchor button {
+  min-width: 0;
+  width: 100%;
+  padding: 0 3px;
+  border-top: none;
+  border-radius: 0 0 0 3px;
+}
+.curve-choice .curve-solo-anchor button {
+  border-radius: 0 0 3px 0;
+  color: var(--text-secondary);
+  font: 600 11px var(--font-mono, monospace);
+}
+.curve-choice.is-solo .curve-solo-anchor button {
+  color: var(--text);
+  background: color-mix(in srgb, var(--studio-option-color) 46%, var(--bg));
+  border-color: var(--studio-option-color);
+}
+.curve-choice button:focus-visible {
+  outline: 1px solid var(--text);
+  outline-offset: -3px;
+}
+.studio-inspector-options kbd {
+  margin-inline-start: 5px;
+  font: 10px var(--font-mono, monospace);
+  color: var(--text-secondary);
+}
+.studio-curve-thumbnail {
+  display: block;
+  width: 100%;
+  height: clamp(22px, 4vh, 40px);
+}
+.studio-curve-thumbnail polyline,
+.curve-midline {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.curve-midline {
+  stroke: var(--border);
+  stroke-dasharray: 2 3;
+}
+.studio-curve-thumbnail polyline {
+  stroke: var(--studio-deck-a);
+  stroke-width: 1.6px;
+}
+.studio-curve-thumbnail polyline.deck-b {
+  stroke: var(--studio-deck-b);
+  stroke-dasharray: 4 2;
+}
+.effect-strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.effect-strip > button {
+  flex: 1;
+}
 .studio-inspector-tools {
+  min-height: 28px;
   min-width: 0;
   display: flex;
   align-items: center;
   overflow-x: auto;
   overflow-y: hidden;
 }
-.studio-inspector-options button[data-param='drums'],
-.studio-inspector-options button[data-param='volume'] {
+.curve-choice[data-lane='drums'],
+.curve-choice[data-lane='volume'] {
   --studio-option-color: var(--studio-amber);
 }
-.studio-inspector-options button[data-param='bass'],
-.studio-inspector-options button[data-param='low'] {
+.curve-choice[data-lane='bass'],
+.curve-choice[data-lane='low'] {
   --studio-option-color: var(--studio-deck-b);
 }
-.studio-inspector-options button[data-param='inst'],
-.studio-inspector-options button[data-param='mid'] {
+.curve-choice[data-lane='inst'],
+.curve-choice[data-lane='mid'] {
   --studio-option-color: var(--studio-deck-a);
 }
-.studio-inspector-options button[data-param='vocal'],
-.studio-inspector-options button[data-param='high'] {
+.curve-choice[data-lane='vocal'],
+.curve-choice[data-lane='high'] {
   --studio-option-color: var(--studio-sample);
 }
-.studio-inspector :deep(button) {
+.studio-inspector :deep(button:where(:not(.fx-editor *))) {
   min-height: 23px;
   padding: 0 7px;
   border: 1px solid var(--border);
@@ -344,6 +679,9 @@ const stemPresets = ['stemBlend'] as const
 }
 .studio-inspector .studio-inspector-presets button {
   min-height: 15px;
+}
+[data-preset='echoScratch'] {
+  width: 100%;
 }
 .studio-presets-heading {
   display: flex;
@@ -373,11 +711,88 @@ const stemPresets = ['stemBlend'] as const
     var(--bg-elev)
   );
 }
-.studio-inspector .studio-inspector-options button {
+.studio-inspector .studio-inspector-options > button {
   border-top: 2px solid var(--studio-option-color, var(--border));
 }
 .studio-inspector button:disabled:not([aria-pressed='true']) {
   cursor: default;
   opacity: 0.48;
+}
+@media (max-width: 820px) {
+  .studio-inspector {
+    padding-inline: 6px;
+  }
+  .studio-inspector-names {
+    flex: 1 1 14ch;
+  }
+  .studio-inspector-body {
+    grid-template-columns: minmax(108px, 18%) minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+  }
+  .studio-inspector-presets {
+    grid-column: 1;
+    grid-row: 1 / 4;
+  }
+  .studio-inspector-list:not(.studio-inspector-presets) {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .studio-inspector-body > .studio-inspector-options,
+  .band-options,
+  .studio-inspector-tools {
+    grid-column: 2;
+  }
+  .studio-inspector-options {
+    flex-wrap: wrap;
+  }
+  .studio-inspector-options > button,
+  .curve-choice {
+    flex: 1 1 94px;
+  }
+  .studio-inspector-tools {
+    flex-wrap: wrap;
+  }
+}
+@container fx (max-height: 186px) {
+  .studio-inspector-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+  }
+  .studio-inspector-body > .studio-inspector-list,
+  .studio-inspector-body > .studio-inspector-options,
+  .studio-inspector-body > .band-options,
+  .studio-inspector-body > .studio-inspector-tools {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .studio-inspector-body > .studio-inspector-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 2px;
+    gap: 2px;
+  }
+  .studio-inspector-body .studio-presets-heading {
+    gap: 5px;
+    margin-right: 4px;
+  }
+  .studio-inspector .studio-inspector-list button {
+    min-height: 18px;
+  }
+}
+@container fx (max-height: 165px) {
+  .studio-inspector {
+    padding-block: 2px;
+    gap: 3px;
+  }
+  .studio-inspector-heading {
+    padding-bottom: 2px;
+  }
+  .studio-inspector-names {
+    max-width: 22vw;
+  }
 }
 </style>

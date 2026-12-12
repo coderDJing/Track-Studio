@@ -57,7 +57,9 @@ const createScene = (
   const visible = ref(true)
   const transportDuration = ref(helpers.computeTimelineDuration())
   const scrollLeft = ref(0)
+  const trackSolo = ref<{ id: string; dry: boolean } | null>(null)
   const resolvers = createTimelineTransportResolversModule({
+    trackSolo,
     tracks,
     timelineLayout: layout,
     normalizedRenderZoom: helpers.normalizedRenderZoom,
@@ -84,6 +86,7 @@ const createScene = (
     return { left, right: left + Number.parseFloat(style.width) }
   }
   return {
+    trackSolo,
     helpers,
     layout,
     playheadSec,
@@ -234,4 +237,63 @@ it('solos the clicked track on one loop pass for playback and split export secti
   expect(gain(replaced, 'volume', 7)).toBe(1)
   expect(gain({ ...replaced, sampleClip: true }, 'volume', 3)).toBe(1)
   expect(gain({ ...replaced, sampleClip: true, echoTap: { sourceId: a.id } }, 'volume', 3)).toBe(0)
+})
+
+it('bypasses just volume and EQ on the live solo, retaining cuts, trim and export automation', () => {
+  const song = track('a', 0)
+  song.volumeEnvelope = song.lowEnvelope = [
+    { sec: 0, gain: 0.5 },
+    { sec: 16, gain: 0.5 }
+  ]
+  song.volumeMuteSegments = [{ startSec: 8, endSec: 10 }]
+  const { resolvers, trackSolo } = createScene([song])
+  const entry = {
+    trackId: 'a',
+    startSec: 0,
+    duration: 16,
+    mixEnvelopes: {},
+    mixEnvelopeSources: {},
+    volumeMuteSegments: [],
+    studioGain: 0.7
+  }
+  const sample = resolvers.resolveEntryEnvelopeValue
+  trackSolo.value = { id: 'a', dry: true }
+  expect(sample(entry, 'volume', 4, true)).toBe(1)
+  expect(sample(entry, 'gain', 4, true)).toBe(0.7)
+  expect(sample(entry, 'volume', 9, true)).toBe(0.0001)
+  expect(resolvers.resolveEntryEqDbValue(entry, 'low', 4, true)).toBe(0)
+  expect(sample(entry, 'volume', 4)).toBe(0.5)
+  expect(sample(entry, 'low', 4)).toBe(0.5)
+  trackSolo.value = { id: 'a', dry: false }
+  expect(sample(entry, 'low', 4, true)).toBe(0.5)
+  trackSolo.value = { id: 'other', dry: true }
+  expect(sample(entry, 'volume', 4, true)).toBe(0.5)
+})
+
+it('keeps the audition draft when sampling EQ while live playback uses the stored curve', () => {
+  const saved = track('a', 0)
+  saved.lowEnvelope = [
+    { sec: 0, gain: 1 },
+    { sec: 16, gain: 1 }
+  ]
+  const preview = {
+    ...saved,
+    lowEnvelope: [
+      { sec: 0, gain: 0.1 },
+      { sec: 16, gain: 0.1 }
+    ]
+  }
+  const { resolvers } = createScene([saved])
+  const entry = {
+    trackId: 'a',
+    startSec: 0,
+    duration: 16,
+    mixEnvelopes: { low: preview.lowEnvelope },
+    mixEnvelopeSources: { low: preview.lowEnvelope },
+    volumeMuteSegments: []
+  }
+  expect(resolvers.resolveEntryEnvelopeValue({ ...entry, previewTrack: preview }, 'low', 4)).toBe(
+    0.1
+  )
+  expect(resolvers.resolveEntryEnvelopeValue(entry, 'low', 4)).toBe(1)
 })

@@ -68,31 +68,7 @@
     RubberBandOption[(RubberBandOption['RubberBandOptionEngineFiner'] = 536870912)] =
       'RubberBandOptionEngineFiner'
   })(RubberBandOption || (RubberBandOption = {}))
-  var RubberBandPresetOption
-  ;(function (RubberBandPresetOption) {
-    RubberBandPresetOption[(RubberBandPresetOption['DefaultOptions'] = 0)] = 'DefaultOptions'
-    RubberBandPresetOption[(RubberBandPresetOption['PercussiveOptions'] = 1056768)] =
-      'PercussiveOptions'
-  })(RubberBandPresetOption || (RubberBandPresetOption = {}))
-  var RubberBandLiveOption
-  ;(function (RubberBandLiveOption) {
-    RubberBandLiveOption[(RubberBandLiveOption['RubberBandLiveOptionWindowShort'] = 0)] =
-      'RubberBandLiveOptionWindowShort'
-    RubberBandLiveOption[(RubberBandLiveOption['RubberBandLiveOptionWindowMedium'] = 1048576)] =
-      'RubberBandLiveOptionWindowMedium'
-    RubberBandLiveOption[(RubberBandLiveOption['RubberBandLiveOptionFormantShifted'] = 0)] =
-      'RubberBandLiveOptionFormantShifted'
-    RubberBandLiveOption[
-      (RubberBandLiveOption['RubberBandLiveOptionFormantPreserved'] = 16777216)
-    ] = 'RubberBandLiveOptionFormantPreserved'
-    RubberBandLiveOption[(RubberBandLiveOption['RubberBandLiveOptionChannelsApart'] = 0)] =
-      'RubberBandLiveOptionChannelsApart'
-    RubberBandLiveOption[
-      (RubberBandLiveOption['RubberBandLiveOptionChannelsTogether'] = 268435456)
-    ] = 'RubberBandLiveOptionChannelsTogether'
-  })(RubberBandLiveOption || (RubberBandLiveOption = {}))
   class RubberBandInterface {
-    constructor() {}
     static async initialize(module) {
       if (typeof WebAssembly === 'undefined') {
         throw new Error('WebAssembly is not supported in this environment!')
@@ -395,6 +371,14 @@
         case 'initialise':
           await this.initialise(msg)
           break
+        case 'vst':
+          for (let i = 0; i < msg.left.length; i++) {
+            const index = (msg.from + i) & (this.source[0].length - 1)
+            this.source[0][index] = msg.left[i]
+            this.source[1][index] = msg.right[i]
+          }
+          this.vstUntil = msg.from + msg.left.length
+          break
         case 'buffer':
           this.setBuffer(msg)
           break
@@ -449,6 +433,26 @@
           this.applyRatios()
           break
         case 'pitch':
+          if (msg.preset) {
+            // Only options supported by EngineFiner. Recreate before prepare/seek,
+            // never on the render deadline or on a continuous pitch gesture.
+            const options =
+              this.baseOptions |
+              (msg.preset === 'drums' ? RubberBandOption.RubberBandOptionWindowShort : 0) |
+              (msg.preset === 'vocals' ? RubberBandOption.RubberBandOptionPitchHighQuality : 0) |
+              (msg.formants ? RubberBandOption.RubberBandOptionFormantPreserved : 0)
+            if (options !== this.options) {
+              this.options = options
+              this.createState()
+            }
+          }
+          if (Array.isArray(msg.slices)) {
+            this.slices = msg.slices
+              .map((sec) => Math.round(sec * this.sourceSampleRate))
+              .filter((frame) => frame < this.sourceLen)
+            this.slices.push(this.sourceLen)
+            this.sliceIndex = -1
+          }
           this.pitchFollowsTempo = msg.followTempo === true
           this.pitchScale = msg.value > 0 ? msg.value : 1
           this.applyRatios()
@@ -462,6 +466,7 @@
       try {
         this.channels = msg.channels
         if (typeof msg.options === 'number') this.options = msg.options
+        this.baseOptions = this.options
         // A compiled WebAssembly.Module cannot be reliably structured-cloned into
         // an AudioWorkletGlobalScope, so the wasm is passed as bytes and compiled
         // here. (A pre-compiled Module is also accepted, e.g. for non-worklet use.)
@@ -529,7 +534,9 @@
     }
     setBuffer(msg) {
       this.source = msg.channels || []
-      this.sourceLen = this.source[0] ? this.source[0].length : 0
+      this.vstUntil = undefined
+      this.vstReported = 0
+      this.sourceLen = msg.vstLength ?? (this.source[0] ? this.source[0].length : 0)
       this.sourceSampleRate = msg.sampleRate || sampleRate
       this.rateFactor = sampleRate / this.sourceSampleRate
       this.playing = false
@@ -542,6 +549,7 @@
       this.fadeLength = 0
       this.fadeOffset = 0
       this.readPos = startFrame
+      this.sliceIndex = -1
       this.ringRead = 0
       this.ringWrite = 0
       this.ringCount = 0
@@ -563,7 +571,8 @@
     }
     /** Fill the output ring off the render-deadline (called from message handler). */
     preroll() {
-      this.pump(BUFFER_TARGET, 1 << 20)
+      if (this.slices) return
+      this.pump(this.vstUntil ? 512 : BUFFER_TARGET, 1 << 20)
     }
     /**
      * Drive the stretcher until the output ring holds `target` frames (or the
@@ -627,7 +636,13 @@
         const p = this.readPos
         for (let ch = 0; ch < channels; ch++) {
           const src = this.source[ch]
-          dst[ch][i] = src ? src[p] : 0
+          dst[ch][i] = this.vstUntil
+            ? p < this.vstUntil
+              ? src[p & (src.length - 1)]
+              : 0
+            : src
+              ? src[p]
+              : 0
         }
         this.readPos++
       }
@@ -702,6 +717,56 @@
       this.ringRead = (r + n) % cap
       this.ringCount -= n
     }
+    // The timeline cursor follows tempo automation. Each beat restarts a separate
+    // read head at the original attack, advancing only by pitch and sample rate.
+    // Shorten the tail before a faster beat, leave space after a slower one.
+    renderSlices(out, from, until) {
+      const grid = this.slices
+      const step = this.speed / this.rateFactor
+      const pitch = this.pitchScale / this.rateFactor
+      const fade = Math.max(1, sampleRate * 0.003)
+      for (let i = from; i < until; i++) {
+        if (this.readPos >= this.sourceLen) {
+          if (!this.loop || !this.sourceLen) {
+            this.finished = true
+            break
+          }
+          this.readPos = 0
+          this.sliceIndex = -1
+        }
+        if (this.sliceIndex < 0 || this.readPos >= grid[this.sliceIndex + 1]) {
+          while (this.sliceIndex + 1 < grid.length - 1 && this.readPos >= grid[this.sliceIndex + 1])
+            this.sliceIndex++
+          const attack = grid[this.sliceIndex]
+          // An initial seek may land inside a beat. A running boundary always
+          // includes the first sample even if a fast step crossed the attack.
+          this.sliceHead =
+            attack +
+            (step !== pitch && this.readPos - attack < step
+              ? 0
+              : ((this.readPos - attack) * pitch) / step)
+        }
+        const end = grid[this.sliceIndex + 1]
+        const p = this.sliceHead
+        this.sliceHead += pitch
+        const remaining = (end - this.readPos) / step
+        this.readPos += step
+        if (p >= end) continue
+        const frame = Math.floor(p)
+        const next = Math.min(frame + 1, end - 1)
+        const frac = p - frame
+        const tail = (end - p) / pitch
+        const gain =
+          Math.abs(tail - remaining) < 1.01 ? 1 : Math.min(1, Math.min(tail, remaining) / fade)
+        for (let ch = 0; ch < this.channels; ch++) {
+          const src = this.source[ch]
+          const mask = src.length - 1
+          const left = src[this.vstUntil ? frame & mask : frame]
+          const right = src[this.vstUntil ? next & mask : next]
+          out[ch][i] = (left + (right - left) * frac) * gain
+        }
+      }
+    }
     dispose() {
       this.closed = true
       const rb = this.rb
@@ -761,10 +826,30 @@
       }
       // Top up the ring with a bounded amount of work (steady-state warm-up was
       // already done off-deadline in preroll()).
-      this.pump(BUFFER_TARGET, PUMP_BUDGET)
+      // Keep only the next few render quanta when the VST monitor is supplying live input.
+      for (let ch = 0; ch < out.length; ch++) out[ch].fill(0)
+      let consumed
+      if (this.slices) {
+        this.renderSlices(out, outputStart, outputEnd)
+        consumed = Math.max(
+          this.readPos,
+          Math.min(this.sliceHead, this.slices[this.sliceIndex + 1])
+        )
+      } else {
+        this.pump(this.vstUntil ? 512 : BUFFER_TARGET, PUMP_BUDGET)
+        consumed = this.readPos
+      }
+      if (this.vstUntil && this.vstUntil < this.sourceLen) {
+        if (consumed > this.vstUntil) {
+          this.playing = false
+          this.port.postMessage({ type: 'vst-starved' })
+        } else if (consumed >= (this.vstReported ?? 0) + 512) {
+          this.vstReported = consumed
+          this.port.postMessage({ type: 'vst-read', frame: consumed })
+        }
+      }
       const requested = outputEnd - outputStart
       const give = Math.min(requested, this.ringCount)
-      for (let ch = 0; ch < out.length; ch++) out[ch].fill(0)
       if (give > 0) this.pop(out, give, outputStart)
       if (this.finished && this.ringCount === 0 && !this.endedPosted) {
         this.endedPosted = true

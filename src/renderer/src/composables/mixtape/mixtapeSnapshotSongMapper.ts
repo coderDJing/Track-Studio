@@ -1,4 +1,7 @@
+import { normalizeTrackCuts } from '@shared/mixtapeTrackCuts'
+import { listPositionLocks, readPositionLockIds } from '@shared/mixtapePositionLocks'
 import type { ISongInfo } from '../../../../types/globals'
+import { arrangementKey, isTrackPitch } from '@shared/mixtapeTrackPitch'
 import { normalizeSongHotCues } from '@shared/hotCues'
 import { normalizeSongMemoryCues } from '@shared/memoryCues'
 import { normalizeAddedAtMs } from '@shared/songAddedAt'
@@ -25,6 +28,11 @@ type MixtapeSnapshotSongRaw = {
 
 type SnapshotInfo = Partial<ISongInfo> & {
   filePath?: string
+  pitchSemitones?: number
+  originalKey?: string
+  mixOutSec?: number
+  studioCuts?: unknown
+  positionLockIds?: unknown
   startSec?: number
 }
 
@@ -55,9 +63,9 @@ const parseSnapshotInfo = (raw: MixtapeSnapshotSongRaw): SnapshotInfo | null => 
 export const mapMixtapeSnapshotToSongInfo = (
   raw: MixtapeSnapshotSongRaw,
   fallbackIndex: number,
-  options: SnapshotMapperOptions = {}
+  options: SnapshotMapperOptions = {},
+  info = parseSnapshotInfo(raw)
 ): ISongInfo => {
-  const info = parseSnapshotInfo(raw)
   const beatGridMap = normalizeSongBeatGridMapV2(raw.canonicalGrid?.beatGridMap, {
     allowSingleClip: true
   })
@@ -83,6 +91,16 @@ export const mapMixtapeSnapshotToSongInfo = (
     bitrate: info?.bitrate,
     container: info?.container,
     key: info?.key,
+    mixtapeMixOutSec:
+      typeof info?.mixOutSec === 'number' && info.mixOutSec > 0 ? info.mixOutSec : undefined,
+    mixtapeCutCount: normalizeTrackCuts(info?.studioCuts).length || undefined,
+    mixtapeProjectKey: info
+      ? arrangementKey({
+          key: info.key,
+          originalKey: info.originalKey,
+          pitchSemitones: isTrackPitch(info.pitchSemitones) ? info.pitchSemitones : 0
+        }) || undefined
+      : undefined,
     bpm: beatGridProjection?.bpm,
     beatGridStatus: undefined,
     beatGridSource: beatGridMap?.source,
@@ -111,4 +129,22 @@ export const mapMixtapeSnapshotToSongInfo = (
     addedAtMs: normalizeAddedAtMs(raw?.createdAtMs ?? raw?.created_at_ms),
     originalPlaylistPath: originByUuid || originPathSnapshot
   }
+}
+
+export function mapMixtapeProjectRows(
+  rows: MixtapeSnapshotSongRaw[],
+  options: SnapshotMapperOptions
+) {
+  const parsed = rows.map((raw) => ({ raw, info: parseSnapshotInfo(raw) }))
+  const links = listPositionLocks(
+    parsed.map(({ raw, info }) => ({
+      id: String(raw.id),
+      positionLockIds: readPositionLockIds(info?.positionLockIds)
+    }))
+  )
+  const linked = new Set(links.flatMap((link) => [link.first, link.second]))
+  return parsed.map(({ raw, info }, index) => ({
+    ...mapMixtapeSnapshotToSongInfo(raw, index, options, info),
+    mixtapeLinked: linked.has(String(raw.id)) || undefined
+  }))
 }

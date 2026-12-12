@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { createTimelineHelpersModule } from './timelineHelpers'
 import {
+  studioGridDetail,
+  GRID_BEAT_LINE_ZOOM,
+  GRID_DOWNBEAT_LINE_ZOOM,
   MIXTAPE_ENVELOPE_PREVIEW_BASE_LANE_HEIGHT,
   MIXTAPE_ENVELOPE_PREVIEW_COMPACT_LANE_HEIGHT,
   MIXTAPE_OVERVIEW_BASE_LANE_HEIGHT,
@@ -13,12 +16,15 @@ import {
 } from './constants'
 import { resolveTimelineScalableBaseHeightByTrackCount } from './timelineVisualScaleConfig'
 import {
+  STUDIO_TRACK_MIN_HEIGHT,
   STUDIO_OVERVIEW_HEIGHT,
   STUDIO_RULER_HEIGHT,
   STUDIO_TRANSITION_STRIP_HEIGHT,
   studioTempoLaneHeight,
   studioTrackAreaHeight,
-  studioViewportScale
+  studioViewportScale,
+  visibleSampleRows,
+  stepStudioLaneHeight
 } from './studioTimelineGeometry'
 import type { MixtapeTrack } from './types'
 
@@ -35,7 +41,7 @@ const createTrack = (id: string, laneIndex?: number): MixtapeTrack => ({
   laneIndex
 })
 
-const createHelpers = (laneCount: Ref<number>, tracks: MixtapeTrack[] = []) => {
+const createHelpers = (laneCount: Ref<number>, tracks: MixtapeTrack[] = [], scale = 1) => {
   const libraryUtils = {
     getLibraryTreeByUUID: vi.fn(() => null),
     findDirPathByUuid: vi.fn(() => '')
@@ -58,7 +64,7 @@ const createHelpers = (laneCount: Ref<number>, tracks: MixtapeTrack[] = []) => {
     timelineLayoutVersion: { value: 0 },
     waveformVersion: { value: 0 },
     overviewWidth: { value: 0 },
-    timelineVisualScale: { value: 1 },
+    timelineVisualScale: { value: scale },
     waveformTileCache: new Map(),
     waveformTileCacheIndex: new Map(),
     waveformTileCacheTickRef: { value: 0 },
@@ -154,6 +160,55 @@ describe('Mixtape 泳道数切换', () => {
     const fourLane = resolveTimelineScalableBaseHeightByTrackCount(4, 4)
     expect(fourLane).toBeGreaterThan(twoLane)
     expect(fourLane - twoLane).toBeLessThan(120)
+  })
+
+  it.each([2, 4])(
+    'uses the measured row height for drawing %i lanes in a short window',
+    (count) => {
+      const scale = studioViewportScale(235, count, false)
+      const helpers = createHelpers(ref(count), [], scale)
+      expect(helpers.laneHeight.value).toBe(STUDIO_TRACK_MIN_HEIGHT)
+      expect(helpers.resolveLaneHeightForZoom(10)).toBe(helpers.laneHeight.value)
+    }
+  )
+
+  it('draws bars at transition overview scale and finer beats only when there is room', () => {
+    expect(studioGridDetail(0.5)).toBeLessThan(GRID_DOWNBEAT_LINE_ZOOM)
+    expect(studioGridDetail(2)).toBeGreaterThanOrEqual(GRID_DOWNBEAT_LINE_ZOOM)
+    expect(studioGridDetail(2)).toBeLessThan(GRID_BEAT_LINE_ZOOM)
+    expect(studioGridDetail(4)).toBeGreaterThanOrEqual(GRID_BEAT_LINE_ZOOM)
+  })
+
+  it('steps up and down from fit without exceeding the deck bounds', () => {
+    expect(stepStudioLaneHeight(157, 1)).toBe(160)
+    expect(stepStudioLaneHeight(157, -1)).toBe(128)
+    expect(stepStudioLaneHeight(68, -1)).toBe(68)
+    expect(stepStudioLaneHeight(480, 1)).toBe(480)
+    for (const count of [2, 4]) {
+      const scale = studioViewportScale(310, count, true, 256, 0)
+      expect(createHelpers(ref(count), [], scale).laneHeight.value).toBe(256)
+    }
+  })
+
+  it('retains lane identities when collapsing empties and fits the decks to the new space', () => {
+    const lanes = new Map([['clip', 1]])
+    expect(visibleSampleRows(lanes, true)).toEqual([1])
+    expect(visibleSampleRows(lanes, false)).toEqual([0, 1])
+    expect(visibleSampleRows(new Map(), true)).toEqual([])
+    const sparse = new Map([
+      ['a', 9],
+      ['b', 2],
+      ['c', 9]
+    ])
+    expect(visibleSampleRows(sparse, true)).toEqual([2, 9])
+    expect(visibleSampleRows(sparse, false, 1)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(visibleSampleRows(new Map(), false, 3)).toEqual([0, 1, 2])
+    const height = (n: number) =>
+      Math.round(studioViewportScale(500, 2, false, 0, n) * resolveMixtapeTrackLaneBaseHeight(2))
+    expect(height(0) - height(2)).toBe(32)
+    expect(studioTrackAreaHeight(2, height(1), 24, 1)).toBe(
+      studioTrackAreaHeight(2, height(0), 24, 0)
+    )
   })
 
   it('computes whole song rows without clipping the tempo lane at odd viewport heights', () => {

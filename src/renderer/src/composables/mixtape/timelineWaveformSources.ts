@@ -6,6 +6,7 @@ type TrackWaveformSource = {
   listRoot: string
   laneIndex: number
   laneCount: number
+  skipGrid?: boolean
   stemId: MixtapeWaveformStemId
 }
 
@@ -23,7 +24,8 @@ const stemPathFields = {
 
 export function createTimelineWaveformSources(
   library: WaveformLibrary,
-  isStemMixMode: () => boolean
+  isStemMixMode: () => boolean,
+  view?: { readonly value: 1 | 2 | 4 }
 ) {
   const resolveWaveformListRoot = (track: MixtapeTrack) => {
     const origin = track.originPlaylistUuid
@@ -44,11 +46,18 @@ export function createTimelineWaveformSources(
     if (!isStemMixMode()) return original()
 
     const stemIds = Object.keys(stemPathFields) as MixtapeWaveformStemId[]
-    const sources = stemIds.map((stemId, laneIndex) => ({
+    // Preserve the file order for the audio cache. Only the visual rows change.
+    const laneCount = view?.value ?? 4
+    const lanes = stemIds.map((stem) => {
+      if (laneCount === 4) return ['drums', 'bass', 'inst', 'vocal'].indexOf(stem)
+      return laneCount === 2 && stem !== 'vocal' ? 1 : 0
+    })
+    const sources = stemIds.map((stemId, index) => ({
       filePath: String(track[stemPathFields[stemId]] || '').trim(),
       listRoot,
-      laneIndex,
-      laneCount: stemIds.length,
+      laneIndex: lanes[index],
+      laneCount,
+      skipGrid: lanes.lastIndexOf(lanes[index]) !== index,
       stemId
     }))
     return sources.every(({ filePath }) => filePath) ? sources : original()

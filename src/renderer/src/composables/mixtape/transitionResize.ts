@@ -10,7 +10,7 @@ import { buildMixtapeTrackLoopSections } from './mixtapeTrackLoop'
 import type { MixtapeGainPoint, MixtapeTrack } from './types'
 import type { TransitionRange } from './transitionPresets'
 
-type Clock = { start: number; duration: number; base: number }
+type Clock = { start: number; duration: number; base: number; cuts?: MixtapeTrack['studioCuts'] }
 const epsilon = 0.0002
 const lerp = (x: number, a: number, b: number, c: number, d: number) =>
   b <= a ? c : c + ((x - a) * (d - c)) / (b - a)
@@ -77,8 +77,8 @@ export function resizeTrackAutomation(
   const old = local(oldOverlap, from.start),
     next = local(newOverlap, to.start)
   const loops = track.loopSegments ?? track.loopSegment
-  const previousSections = buildMixtapeTrackLoopSections(from.base, loops)
-  const newSections = buildMixtapeTrackLoopSections(to.base, loops)
+  const previousSections = buildMixtapeTrackLoopSections(from.base, loops, from.cuts)
+  const newSections = buildMixtapeTrackLoopSections(to.base, loops, to.cuts)
   const changes: AutomationChange[] = []
   for (const field of moveFields) {
     const raw = track[field]
@@ -146,6 +146,8 @@ export function resizeTrackAutomation(
       })
       // Older projects can retain a final source anchor past the current tempo-adjusted duration.
       if (!positions.length && sec > from.base) return round(to.base + sec - from.base)
+      // Automation inside a splice stays attached to the hidden source audio.
+      if (!positions.length && from.base === to.base) return sec
       const first = positions[0]
       return positions.every((t) => Math.abs(t - first) < epsilon) ? first : NaN
     }

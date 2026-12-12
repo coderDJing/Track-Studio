@@ -2,8 +2,6 @@
 // Copyright (c) 2026 The ClubCraft contributors. MIT license, see THIRD_PARTY_NOTICES.md.
 
 export const STUDIO_LIMITER_CEILING_DB = -0.3
-const ceiling = 10 ** (STUDIO_LIMITER_CEILING_DB / 20)
-const detectionCeiling = ceiling * 0.985
 
 function intervalPeak(xm1: number, x0: number, x1: number, x2: number) {
   const c1 = 0.5 * (x1 - xm1)
@@ -42,7 +40,14 @@ export class MixtapeStudioLimiter {
   left = 0
   right = 0
 
-  constructor(sampleRate: number) {
+  private readonly ceiling: number
+  private readonly detectionCeiling: number
+  get reduction() {
+    return -20 * Math.log10(Math.max(1e-9, this.gain))
+  }
+  constructor(sampleRate: number, ceilingDb = STUDIO_LIMITER_CEILING_DB) {
+    this.ceiling = 10 ** (ceilingDb / 20)
+    this.detectionCeiling = this.ceiling * 0.985
     this.look = Math.max(8, Math.floor(sampleRate * 0.0015))
     this.latency = this.look + 1
     this.delayLeft = new Float32Array(this.look)
@@ -79,7 +84,7 @@ export class MixtapeStudioLimiter {
     this.right2 = right
 
     // Monotonic queue yields the same sliding minimum as the upstream window scan.
-    const required = Math.fround(peak > detectionCeiling ? detectionCeiling / peak : 1)
+    const required = Math.fround(peak > this.detectionCeiling ? this.detectionCeiling / peak : 1)
     if (this.count && this.minimumFrames[this.head] <= this.frame - look) {
       this.head = (this.head + 1) % look
       this.count--
@@ -98,8 +103,14 @@ export class MixtapeStudioLimiter {
     const target = Math.min(1, this.holdSum / look)
     this.gain = target < this.gain ? target : this.gain + (target - this.gain) * this.release
     this.position = (position + 1) % look
-    this.left = Math.max(-ceiling, Math.min(ceiling, this.delayLeft[this.position] * this.gain))
-    this.right = Math.max(-ceiling, Math.min(ceiling, this.delayRight[this.position] * this.gain))
+    this.left = Math.max(
+      -this.ceiling,
+      Math.min(this.ceiling, this.delayLeft[this.position] * this.gain)
+    )
+    this.right = Math.max(
+      -this.ceiling,
+      Math.min(this.ceiling, this.delayRight[this.position] * this.gain)
+    )
   }
 
   processInterleaved(stereo: Float32Array) {

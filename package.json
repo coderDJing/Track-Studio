@@ -1,6 +1,6 @@
 {
   "name": "frkb",
-  "version": "1.3.0-rc.202612130306",
+  "version": "1.3.0-rc.202612130350",
   "packageManager": "pnpm@9.15.9",
   "description": "Track Studio — Rapid Audio Organization Tool",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -13,6 +13,10 @@
   },
   "build": {
     "extraResources": [
+      {
+        "from": "rust_package/vst-host/target/bundle",
+        "to": "vst-host"
+      },
       {
         "from": "vendor/ffmpeg",
         "to": "ffmpeg",
@@ -122,6 +126,7 @@
       "!rust_package/native/ffmpeg/darwin-x64{,/**/*}",
       "!rust_package/target{,/**/*}",
       "!node_modules/rust_package/target{,/**/*}",
+      "!node_modules/rust_package/vst-host{,/**/*}",
       "!node_modules/rust_package/native{,/**/*}",
       "!node_modules/rust_package/.cargo{,/**/*}",
       "!node_modules/rust_package/.yarn{,/**/*}",
@@ -369,7 +374,7 @@
     "dev": "node scripts/run-frkb-dev.mjs",
     "dev:no-runtime": "node scripts/run-frkb-dev.mjs --no-runtime",
     "dev:release-runtime": "node scripts/run-frkb-dev.mjs --release-runtime",
-    "build": "node scripts/ensure-icloud-native.mjs && node scripts/ensure-rust-package-native.mjs --mode package && electron-vite build && node scripts/check-song-list-scan-worker-deps.mjs && node scripts/check-key-analysis-worker-startup.mjs && node scripts/check-icloud-metadata.mjs",
+    "build": "node scripts/ensure-vst-host.mjs --package && node scripts/ensure-icloud-native.mjs && node scripts/ensure-rust-package-native.mjs --mode package && electron-vite build && node scripts/check-song-list-scan-worker-deps.mjs && node scripts/check-key-analysis-worker-startup.mjs && node scripts/check-icloud-metadata.mjs",
     "rust-package:ensure": "node scripts/ensure-rust-package-native.mjs --mode dev",
     "rust-package:ensure:package": "node scripts/ensure-rust-package-native.mjs --mode package",
     "master-tempo:benchmark": "node scripts/ensure-rust-package-native.mjs --mode dev && node scripts/master-tempo-ab-benchmark.mjs",

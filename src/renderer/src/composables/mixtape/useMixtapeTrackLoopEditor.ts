@@ -279,6 +279,7 @@ export const useMixtapeTrackLoopEditor = (options: UseMixtapeTrackLoopEditorOpti
       }) satisfies SerializedVisibleGridLine[]
     return {
       baseDurationSec: Number(runtime.baseDurationSec),
+      localCuts: runtime.timeMapInput.localCuts,
       gridLines
     }
   }
@@ -438,10 +439,11 @@ export const useMixtapeTrackLoopEditor = (options: UseMixtapeTrackLoopEditorOpti
   const isDisplayGridLineDisabledForNewLoop = (
     displaySec: number,
     loops: MixtapeTrackLoopSegment[],
-    baseDurationSec: number
+    baseDurationSec: number,
+    localCuts?: MixtapeTrack['studioCuts']
   ) => {
     if (!loops.length) return false
-    const sections = buildMixtapeTrackLoopSections(baseDurationSec, loops)
+    const sections = buildMixtapeTrackLoopSections(baseDurationSec, loops, localCuts)
     const loopDisplayRanges = loops.map((loop) => {
       const loopKey = buildTrackLoopSegmentKey(loop)
       const loopSections = sections.filter((section) => section.loopKey === loopKey)
@@ -480,8 +482,8 @@ export const useMixtapeTrackLoopEditor = (options: UseMixtapeTrackLoopEditorOpti
     )
     const loops = resolveTrackLoopSegments(item.track)
     if (!loops.length && !options.isLoopParamMode.value) return null
-    const { baseDurationSec, gridLines } = resolveTrackVisibleGridLines(item.track)
-    const sections = buildMixtapeTrackLoopSections(baseDurationSec, loops)
+    const { baseDurationSec, gridLines, localCuts } = resolveTrackVisibleGridLines(item.track)
+    const sections = buildMixtapeTrackLoopSections(baseDurationSec, loops, localCuts)
     const fallbackDisplayDurationSec = sections.reduce(
       (maxValue, section) => Math.max(maxValue, Number(section.displayEndSec) || 0),
       0
@@ -527,10 +529,16 @@ export const useMixtapeTrackLoopEditor = (options: UseMixtapeTrackLoopEditorOpti
     const overlayGridLines = allowGridSelection
       ? gridLines.map((line) => {
           const displaySec = line.sec
-          const baseSec = loops.length
-            ? mapLoopedTrackLocalToBaseLocal(displaySec, baseDurationSec, loops)
-            : line.sec
-          const disabled = isDisplayGridLineDisabledForNewLoop(displaySec, loops, baseDurationSec)
+          const baseSec =
+            loops.length || localCuts?.length
+              ? mapLoopedTrackLocalToBaseLocal(displaySec, baseDurationSec, loops, localCuts)
+              : line.sec
+          const disabled = isDisplayGridLineDisabledForNewLoop(
+            displaySec,
+            loops,
+            baseDurationSec,
+            localCuts
+          )
           return {
             key: `${item.track.id}-grid-${line.level}-${Math.round(displaySec * 1000)}`,
             baseSec,
@@ -668,7 +676,7 @@ export const useMixtapeTrackLoopEditor = (options: UseMixtapeTrackLoopEditorOpti
     if (!options.isLoopParamMode.value) return
     const track = item.track
     const existingLoops = resolveTrackLoopSegments(track)
-    const { baseDurationSec, gridLines } = resolveTrackVisibleGridLines(track)
+    const { baseDurationSec, gridLines, localCuts } = resolveTrackVisibleGridLines(track)
     if (baseDurationSec <= 0 || !gridLines.length) return
     const targetSec = roundSec(clampNumber(baseSec, 0, baseDurationSec))
     const currentSelection = lineSelectionState.value
@@ -740,7 +748,8 @@ export const useMixtapeTrackLoopEditor = (options: UseMixtapeTrackLoopEditorOpti
     if (anchorDisplaySec === undefined) return
     const sections = buildMixtapeTrackLoopSections(
       Math.max(0, Number(resolveTrackBaseRuntime(item.track).baseDurationSec) || 0),
-      loops
+      loops,
+      resolveTrackBaseRuntime(item.track).timeMapInput.localCuts
     )
     const matchedSection = sections.find(
       (section) =>

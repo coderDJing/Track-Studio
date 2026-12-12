@@ -1,6 +1,7 @@
-import { trackPitchMessage } from '@shared/mixtapeTrackPitch'
+import { transportPitchMessage } from './transportPitchMessage'
 import { RubberBandNode, RubberBandOption } from '@ainsej/rubberband-wasm'
 import r3WasmDataUrl from '@ainsej/rubberband-wasm/dist/rubberband.wasm?inline'
+import { liveVstChannels } from './timelineTransportPlayableSource'
 import type {
   TransportPlayableAudioContext,
   TransportPlayableSource
@@ -36,7 +37,8 @@ export const createTransportR3Source = async (
   audioCtx: TransportPlayableAudioContext,
   buffer: AudioBuffer,
   sequence?: TransportPlaybackSequence,
-  pitch?: number | Parameters<typeof trackPitchMessage>[0]
+  pitch?: number | Parameters<typeof transportPitchMessage>[0],
+  liveVst = false
 ): Promise<
   TransportPlayableSource & {
     setPitchScale: (scale: number) => void
@@ -45,7 +47,7 @@ export const createTransportR3Source = async (
 > => {
   const editPitch = typeof pitch === 'number' ? pitch : undefined
   const planBuffer = createTransportPlanBuffer(audioCtx, buffer, sequence, editPitch !== undefined)
-  const channels = Math.max(1, Math.min(2, planBuffer.numberOfChannels || 1))
+  const channels = liveVst ? 2 : Math.max(1, Math.min(2, planBuffer.numberOfChannels || 1))
   const wasmBinary = await loadR3WasmBinary()
   const processorUrl = R3_PROCESSOR_URL
   const node = await RubberBandNode.create(audioCtx, {
@@ -57,8 +59,19 @@ export const createTransportR3Source = async (
         ? R3_MW_OPTIONS
         : R3_MW_OPTIONS | RubberBandOption.RubberBandOptionPitchHighConsistency
   })
-  node.setBuffer(planBuffer)
-  if (typeof pitch === 'object') node.port.postMessage(trackPitchMessage(pitch))
+  if (liveVst) {
+    const data = liveVstChannels(planBuffer.sampleRate)
+    node.port.postMessage(
+      {
+        type: 'buffer',
+        channels: data,
+        sampleRate: planBuffer.sampleRate,
+        vstLength: planBuffer.length
+      },
+      data.map((channel) => channel.buffer)
+    )
+  } else node.setBuffer(planBuffer)
+  if (typeof pitch === 'object') node.port.postMessage(transportPitchMessage(pitch))
   else node.setPitchScale(editPitch ?? 1)
 
   const tempoParam = node.parameters.get('tempo')
@@ -121,6 +134,7 @@ export const createTransportR3Source = async (
 
   return {
     buffer: planBuffer,
+    streamPort: node.port,
     seekTo(offset) {
       latestPositionSec = Math.min(planBuffer.duration, Math.max(0, offset))
       node.seek(latestPositionSec)

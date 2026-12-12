@@ -1,3 +1,4 @@
+import { generatedFx } from './mixtapeStudioInitialFx'
 import { moveFields } from './mixtapeTransitionMove'
 import {
   isStudioInitialEnvelopeField,
@@ -30,14 +31,12 @@ export function resolveStudioSourceWindow(
     : { startSec: 0, endSec: durationSec }
 }
 
-export function hasStudioSourceTailEdits(info: Record<string, unknown>) {
+export function hasStudioSourceTailEdits(info: Record<string, unknown>, incomingId?: string) {
   const generated = readStudioInitialEnvelopeKeys(info.studioInitialEnvelopeKeys)
   return Boolean(
     info.mixOutSec ||
     info.loopSegment ||
-    (typeof info.studioTransitionFx === 'object' &&
-      info.studioTransitionFx !== null &&
-      Object.keys(info.studioTransitionFx).length) ||
+    generatedFx(info, incomingId) === undefined ||
     [...moveFields, 'loopSegments', 'positionLockIds'].some((field) => {
       const value = info[field]
       if (isStudioInitialEnvelopeField(field) && generated[field] !== undefined) {

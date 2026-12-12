@@ -3,12 +3,16 @@ import { useI18n } from 'vue-i18n'
 import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { MixtapeGainEnvelopeEditor } from '@renderer/composables/mixtape/useGainEnvelopeEditor'
+import type { useStudioCurveNavigation } from '@renderer/composables/mixtape/useStudioCurveNavigation'
+import type { useStudioClearCurves } from '@renderer/composables/mixtape/useStudioClearCurves'
 import type { EnvelopeTool } from '@renderer/composables/mixtape/gainEnvelopeInteraction'
 
 const props = defineProps<{
   editor: MixtapeGainEnvelopeEditor
   disabled: boolean
   expanded: boolean
+  curveActions?: ReturnType<typeof useStudioClearCurves> &
+    ReturnType<typeof useStudioCurveNavigation>
 }>()
 const emit = defineEmits<{ (event: 'toggle-expanded'): void }>()
 const { t } = useI18n()
@@ -79,10 +83,48 @@ const setGain = (event: Event) => {
       type="button"
       class="button envelope-toolbar__button"
       :aria-pressed="expanded"
+      :class="{ 'is-active': expanded }"
       :disabled="disabled || editor.isEnvelopeGestureActive.value"
-      :title="t('mixtape.envelopeExpandHint')"
+      :title="t('mixtape.envelopeExpandHint') + '  Z'"
       @click="emit('toggle-expanded')"
       >{{ t(expanded ? 'mixtape.envelopeCollapse' : 'mixtape.envelopeExpand') }}</bubbleBoxTrigger
+    >
+    <template v-if="curveActions">
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="button envelope-toolbar__button curve-solo"
+        :class="{ 'is-active': curveActions.isolateCurve.value }"
+        :aria-pressed="curveActions.isolateCurve.value"
+        :disabled="disabled || curveActions.blocked.value"
+        :title="t('mixtape.studio.isolateCurveHint')"
+        @click="curveActions.toggleIsolation()"
+        >{{ t('mixtape.studio.isolateCurve') }}</bubbleBoxTrigger
+      >
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="button envelope-toolbar__button curve-next"
+        :disabled="disabled || curveActions.blocked.value"
+        :title="t('mixtape.studio.nextCurve') + '  X'"
+        @click="curveActions.next()"
+        >{{ t('mixtape.studio.nextCurveShort') }}</bubbleBoxTrigger
+      >
+    </template>
+    <bubbleBoxTrigger
+      v-for="action in curveActions?.actions.value"
+      :key="action.label"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="button envelope-toolbar__button"
+      :data-curve-action="action.label"
+      :disabled="disabled || action.disabled"
+      :title="action.hint + '  ' + formatChord(action.chord)"
+      @click="curveActions?.clear(action.partial)"
+      >{{ t('mixtape.studio.' + action.label) }}</bubbleBoxTrigger
     >
     <label v-if="editor.selectedEnvelopeValue.value" class="envelope-toolbar__value">
       <span>{{ editor.selectedEnvelopeValue.value.sec.toFixed(3) }} s</span>

@@ -1,18 +1,9 @@
-import { createMixtapeMasterGrid } from '@renderer/composables/mixtape/mixtapeMasterGrid'
 import {
   BPM_POINT_SEC_EPSILON,
   clampTrackTempoNumber,
   roundTrackTempoSec
 } from '@renderer/composables/mixtape/trackTempoModel'
-import type { MixtapeBpmPoint, MixtapeTrack } from '@renderer/composables/mixtape/types'
-
-export type BpmDragPointer = {
-  sec: number
-  bpm: number
-  clientY?: number
-}
-
-export const MASTER_BPM_DRAG_STEP_PX = 8
+import type { MixtapeBpmPoint } from '@renderer/composables/mixtape/types'
 
 export const clonePoints = (points: MixtapeBpmPoint[]) =>
   points.map((point) => ({
@@ -20,36 +11,6 @@ export const clonePoints = (points: MixtapeBpmPoint[]) =>
     bpm: Number(point.bpm),
     source: point.source === 'auto' || point.source === 'manual' ? point.source : undefined
   }))
-
-export const cloneTracks = (tracks: MixtapeTrack[]) => tracks.map((track) => ({ ...track }))
-
-export const resolveTrackStartSec = (track: Pick<MixtapeTrack, 'startSec'> | null | undefined) => {
-  const numeric = Number(track?.startSec)
-  if (!Number.isFinite(numeric) || numeric < 0) return 0
-  return roundTrackTempoSec(numeric)
-}
-
-export const buildTrackTargetSignature = (tracks: MixtapeTrack[]) =>
-  JSON.stringify(tracks.map((track) => `${Number(track.bpm) || 0}:${resolveTrackStartSec(track)}`))
-
-export const buildTrackStartBeatById = (
-  tracks: MixtapeTrack[],
-  points: MixtapeBpmPoint[],
-  fallbackBpm: number,
-  phaseOffsetSec: number = 0
-) => {
-  const masterGrid = createMixtapeMasterGrid({
-    points,
-    fallbackBpm,
-    phaseOffsetSec
-  })
-  return new Map(
-    tracks.map((track) => [
-      String(track.id || ''),
-      masterGrid.mapSecToBeats(resolveTrackStartSec(track))
-    ])
-  )
-}
 
 export const resolveLockedPointSec = (points: MixtapeBpmPoint[], index: number, bpm: number) => {
   const point = points[index]

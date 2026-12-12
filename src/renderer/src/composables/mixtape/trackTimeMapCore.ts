@@ -27,6 +27,7 @@ export type TrackVisibleGridLine = {
 }
 
 export type TrackTimeMapInput = {
+  localCuts?: import('@shared/mixtapeTrackCuts').TrackCut[]
   studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
   controlPoints: MixtapeBpmPoint[]
   durationSec: number

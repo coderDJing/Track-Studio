@@ -1,3 +1,4 @@
+import { freeTempoProfile } from './studioFreeTempo'
 import { resolveTempoRatioByBpm } from '@renderer/composables/mixtape/beatSyncModel'
 import {
   resolveMixtapeAudioBeatGridMap,
@@ -56,6 +57,7 @@ type TrackRuntimeTempoSnapshot = {
   timeMap: TrackTimeMap
   visibleGridLines: ReturnType<TrackTimeMap['buildVisibleGridLines']>
   snapCandidates: number[]
+  freeTempoRanges?: SerializedTrackTempoSnapshot['freeTempoRanges']
   signature: string
 }
 
@@ -92,8 +94,11 @@ const buildGridOverrideSignature = (snapshot: {
 const buildTrackStartSignature = (track: Pick<MixtapeTrack, 'startSec'>) =>
   Math.round((Math.max(0, Number(track.startSec) || 0) || 0) * 1000)
 
-const buildTrackLoopSignature = (track: Pick<MixtapeTrack, 'loopSegment' | 'loopSegments'>) =>
-  buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment)
+const buildTrackLoopSignature = (
+  track: Pick<MixtapeTrack, 'loopSegment' | 'loopSegments' | 'studioCuts'>
+) =>
+  buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment) +
+  JSON.stringify(track.studioCuts ?? [])
 
 const resolveFallbackTimelineDuration = (track: MixtapeTrack, sourceDurationSec: number) => {
   const targetBpm = Number(track.bpm)
@@ -159,7 +164,9 @@ export const serializeTrackRuntimeTempoSnapshot = (
   signature: snapshot.track.mixOutSec
     ? snapshot.signature + '|out:' + snapshot.track.mixOutSec
     : snapshot.signature,
+  freeTempoRanges: snapshot.freeTempoRanges,
   mixOutSec: snapshot.track.mixOutSec,
+  localCuts: snapshot.timeMapInput.localCuts,
   studioSourceWindow: snapshot.timeMapInput.studioSourceWindow,
   durationSec: snapshot.durationSec,
   baseDurationSec: snapshot.baseDurationSec,
@@ -212,7 +219,10 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
   durationSec?: number
   rawPoints?: unknown
   zoom?: number
-  previewClock?: { bpmEnvelope: MixtapeBpmPoint[]; gridPhaseOffsetSec?: number }
+  previewClock?: Pick<
+    import('./types').MixtapeProjectBpmEnvelopeSnapshot,
+    'bpmEnvelope' | 'gridPhaseOffsetSec' | 'freeTempoPairs'
+  >
 }) => {
   const track = params.track
   const sourceDurationSec = Math.max(0, Number(params.sourceDurationSec) || 0)
@@ -223,7 +233,9 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
   const originalBpm =
     Number(track.originalBpm) || Number(track.gridBaseBpm) || Number(track.bpm) || fallbackTrackBpm
   const hasExplicitRawPoints = params.rawPoints !== undefined && params.rawPoints !== null
-  const savedPoints = params.previewClock?.bpmEnvelope ?? mixtapeGlobalTempoEnvelope.value
+  const independent = freeTempoProfile(track, params.previewClock)
+  const savedPoints =
+    independent?.points ?? params.previewClock?.bpmEnvelope ?? mixtapeGlobalTempoEnvelope.value
   const sourceWindow = resolveStudioSourceWindow(track.studioSourceWindow, sourceDurationSec)
   const cropped = sourceWindow.startSec > 0 || sourceWindow.endSec < sourceDurationSec
   const points =
@@ -269,6 +281,7 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
   const baseDurationSec =
     croppedDurationSec ??
     (!track.mixOutSec &&
+    !track.studioCuts?.length &&
     typeof params.durationSec === 'number' &&
     Number.isFinite(params.durationSec) &&
     params.durationSec > 0
@@ -324,6 +337,18 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
     masterGridPhaseOffsetSec: masterGrid ? phase : undefined,
     masterGridPoints: masterGrid ? points : undefined
   }
+  if (track.studioCuts?.length) {
+    const base = createTrackTimeMap({
+      ...timeMapInput,
+      loopSegments: undefined,
+      loopSegment: undefined
+    })
+    timeMapInput.localCuts = track.studioCuts.map((c) => ({
+      pass: c.pass,
+      startSec: base.mapSourceToLocal(c.startSec),
+      endSec: base.mapSourceToLocal(c.endSec)
+    }))
+  }
   const timeMap = createTrackTimeMap(timeMapInput)
   const visibleGridLines = timeMap.buildVisibleGridLines(Number(params.zoom) || 0)
   const snapshot: TrackRuntimeTempoSnapshot = {
@@ -341,6 +366,7 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
     timeMap,
     visibleGridLines,
     snapCandidates: visibleGridLines.map((line) => line.sec),
+    freeTempoRanges: independent?.ranges,
     signature: ''
   }
   snapshot.signature = buildTrackTimeMapSignature(snapshot)

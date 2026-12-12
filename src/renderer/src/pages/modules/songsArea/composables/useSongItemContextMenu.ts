@@ -1,3 +1,4 @@
+import { openMixtapeTrack } from '@renderer/utils/openMixtapeTrack'
 import { analysisFilePath } from '@renderer/utils/analysisLockState'
 import { addAnalysisLockMenu } from '@renderer/utils/analysisLockActions'
 import { isCloudListActive, isCloudSong } from '@renderer/utils/activeSongListContext'
@@ -500,6 +501,9 @@ export function useSongItemContextMenu(
     }
 
     switch (result.menuName) {
+      case 'savedFilters.locateInMixtape':
+        openMixtapeTrack(songListUUID, song.mixtapeItemId)
+        return null
       case 'recycleBin.restoreToOriginal': {
         const paths = await restoreRecycleBinSelection(runtime, resolveSelectedFilePaths())
         return paths.length ? { action: 'songsRemoved', paths } : null

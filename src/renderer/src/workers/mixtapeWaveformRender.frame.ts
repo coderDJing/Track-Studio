@@ -355,7 +355,7 @@ export const createFrameRenderer = (options: CreateFrameRendererOptions) => {
       }
 
       const visibleWidth = Math.max(0, localEnd - localStart)
-      if (showGridLines && visibleWidth > 0) {
+      if (!track.skipGrid && showGridLines && visibleWidth > 0) {
         ctx.save()
         ctx.translate(trackStartX + localStart - viewStartX, trackY)
         drawTrackGridLines(
@@ -843,6 +843,7 @@ export const createFrameRenderer = (options: CreateFrameRendererOptions) => {
           gridDownbeatWidthMaxZoom
         })
         for (const track of payload.tracks) {
+          if (track.skipGrid) continue
           const trackWidth = track.trackWidth
           if (!trackWidth || !Number.isFinite(trackWidth)) continue
           const trackStartX = Number(track.startX) || 0

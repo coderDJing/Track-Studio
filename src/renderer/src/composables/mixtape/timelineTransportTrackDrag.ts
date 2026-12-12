@@ -1,3 +1,4 @@
+import { createPhraseSnap, type PhraseGuide } from './studioPhraseSnap'
 import { linkedPositionTrackIds, listPositionLocks } from '@shared/mixtapePositionLocks'
 import { ref } from 'vue'
 import {
@@ -98,6 +99,8 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
   } = ctx
 
   const isTrackDragging = ref(false)
+  const phraseGuide = ref<PhraseGuide>()
+  let phraseSnap: ReturnType<typeof createPhraseSnap>
 
   let trackDragState: {
     trackId: string
@@ -337,11 +340,7 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
   }
 
   const resolveVisibleGridSnapStepBeats = () =>
-    Number(normalizedRenderZoom.value) >= GRID_BEAT_LINE_ZOOM
-      ? 1
-      : Number(normalizedRenderZoom.value) >= GRID_DOWNBEAT_LINE_ZOOM
-        ? 4
-        : 4
+    Number(normalizedRenderZoom.value) >= GRID_BEAT_LINE_ZOOM ? 1 : 4
 
   const buildGlobalTimelineGridSecs = (
     snapshotTracks: MixtapeTrack[],
@@ -653,7 +652,12 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
     })
     let nextStartSec = rawStartSec
     const snapStepBeats = resolveVisibleGridSnapStepBeats()
-    if (isMixtapeGlobalTempoReady()) {
+    const phrase =
+      !event.altKey && normalizedRenderZoom.value < GRID_DOWNBEAT_LINE_ZOOM && phraseSnap
+        ? phraseSnap(rawStartSec, targetLaneIndex, rippleTrackIds, pxPerSec)
+        : undefined
+    if (phrase) nextStartSec = phrase.start
+    if (!event.altKey && !phrase && isMixtapeGlobalTempoReady()) {
       const previousTimelineGridSecs = buildGlobalTimelineGridSecs(trackDragState.snapshotTracks, {
         minSec: 0,
         maxSec: rawStartSec + trackDurationSec,
@@ -691,7 +695,7 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
         nextStartSec = projectedSnap.snappedStartSec
       }
     }
-    if (!isMixtapeGlobalTempoReady()) {
+    if (!event.altKey && !phrase && !isMixtapeGlobalTempoReady()) {
       const currentBpm = Number(currentTrackForSnap.bpm)
       if (Number.isFinite(currentBpm) && currentBpm > 0) {
         const beatSec = resolveBeatSecByBpm(currentBpm)
@@ -745,6 +749,11 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
           snapshotTracks: trackDragState.snapshotTracks
         })
       : 0
+    const actualStart = rippleActive
+      ? (targetSnapshotTiming?.startSec ?? trackDragState.initialStartSec) + rippleDeltaSec
+      : nextStartSec
+    phraseGuide.value =
+      phrase && Math.abs(phrase.start - actualStart) < 0.001 ? phrase.guide : undefined
     const nextTracks = tracks.value.map((track, index) => {
       const snapshotTrack = snapshotTrackById.get(track.id)
       const snapshotTiming = snapshotTimingById.get(track.id)
@@ -803,6 +812,8 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
     const targetTrackId = trackDragState.trackId
     const currentTrack = findTrack(targetTrackId)
     const snapshotTracks = trackDragState.snapshotTracks
+    phraseGuide.value = undefined
+    phraseSnap = undefined
     isTrackDragging.value = false
     trackDragState = null
     window.removeEventListener('mousemove', handleTrackDragMove as EventListener)
@@ -862,12 +873,20 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
       laneRects: resolveDragLaneRects(event),
       snapshotTracks: tracks.value.map((trackItem: MixtapeTrack) => ({ ...trackItem }))
     }
+    phraseSnap = createPhraseSnap(
+      trackDragState.snapshotTracks,
+      buildTrackTimingSnapshot(trackDragState.snapshotTracks),
+      trackId,
+      resolveTrackSourceDurationSeconds
+    )
     isTrackDragging.value = true
     window.addEventListener('mousemove', handleTrackDragMove, { passive: false })
     window.addEventListener('mouseup', handleTrackDragEnd, { passive: true })
   }
 
   const cleanupTrackDrag = () => {
+    phraseGuide.value = undefined
+    phraseSnap = undefined
     isTrackDragging.value = false
     trackDragState = null
     if (typeof window !== 'undefined') {
@@ -878,6 +897,7 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
 
   return {
     isTrackDragging,
+    phraseGuide,
     handleTrackDragStart,
     cleanupTrackDrag
   }

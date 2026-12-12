@@ -1,0 +1,129 @@
+<script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+import type { useStudioReplacement } from '../../composables/mixtape/useStudioReplacement'
+import { formatTransitionTime } from '@shared/playerTime'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+const props = defineProps<{ replacement: ReturnType<typeof useStudioReplacement> }>()
+const { plan, busy, apply, cancel, listen, hearing } = props.replacement
+const { t } = useI18n()
+const sides = ['entry', 'exit'] as const
+</script>
+<template>
+  <section v-if="plan" class="replace-review" :aria-label="t('mixtape.studio.replacement.menu')">
+    <div class="names">
+      <span>{{ t('mixtape.studio.replacement.menu') }}</span>
+      <BubbleBoxTrigger tag="strong" :title="plan.p.title + ' → ' + plan.track.title"
+        >{{ plan.p.title }} → {{ plan.track.title }}</BubbleBoxTrigger
+      >
+    </div>
+    <div class="locations">
+      <div v-for="side in sides" :key="side" class="side">
+        <button
+          type="button"
+          :disabled="busy || !plan[side].row || !!plan[side].missing || plan.needsStems"
+          :aria-pressed="hearing(side)"
+          @click="listen(side)"
+        >
+          <span aria-hidden="true">{{ hearing(side) ? '■' : '▶' }}</span>
+          {{ t('mixtape.studio.replacement.' + side) }}
+        </button>
+        <small :class="{ short: plan[side].missing }">{{
+          plan[side].missing
+            ? t('mixtape.studio.replacement.short', {
+                seconds: Number(plan[side].missing.toFixed(2))
+              })
+            : plan[side].row
+              ? formatTransitionTime(plan[side].row.start) +
+                ' – ' +
+                formatTransitionTime(plan[side].row.end)
+              : t('mixtape.studio.replacement.none')
+        }}</small>
+      </div>
+    </div>
+    <span v-if="plan.linkedSamples">{{
+      t('mixtape.studio.replacement.linked', { count: plan.linkedSamples })
+    }}</span>
+    <span v-if="plan.needsStems" role="status">{{ t('mixtape.studio.replacement.stems') }}</span>
+    <div class="decision">
+      <button type="button" :disabled="busy" @click="cancel">{{ t('common.cancel') }}</button>
+      <button type="button" class="confirm" :disabled="busy || !plan.allowed" @click="apply">
+        {{ t('mixtape.studio.replacement.apply') }}
+      </button>
+    </div>
+  </section>
+</template>
+<style scoped>
+.replace-review {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 16px;
+  padding: 7px 12px;
+  border-block: 1px solid var(--border);
+  border-inline-start: 3px solid var(--studio-transition);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+}
+.names {
+  display: grid;
+  min-width: 90px;
+  max-width: 38%;
+  gap: 2px;
+}
+.names span,
+.side small {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.names strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.locations,
+.decision {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.decision {
+  margin-inline-start: auto;
+}
+.side {
+  display: grid;
+  gap: 2px;
+}
+.side small {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.side small.short {
+  color: var(--studio-amber);
+}
+button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 3px 8px;
+  font: inherit;
+}
+button:hover:enabled,
+button[aria-pressed='true'] {
+  border-color: var(--studio-transition);
+}
+button:focus-visible {
+  outline: 1px solid var(--focus-border, var(--accent));
+}
+.confirm {
+  background: var(--accent);
+  color: white;
+}
+button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+</style>

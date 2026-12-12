@@ -3,18 +3,42 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { useMixtape } from '@renderer/composables/useMixtape'
-import { TIMELINE_SIDE_PADDING_PX } from '@renderer/composables/mixtape/constants'
 import {
-  fitTimelineProject,
-  zoomToTimelineRange
-} from '@renderer/composables/mixtape/timelineRangeZoom'
+  TIMELINE_SIDE_PADDING_PX,
+  GRID_DOWNBEAT_LINE_ZOOM,
+  GRID_BEAT_LINE_ZOOM,
+  ZOOM_MIN,
+  ZOOM_MAX
+} from '@renderer/composables/mixtape/constants'
+import { studioLaneSizes } from '../../composables/mixtape/studioTimelineGeometry'
+import { useStudioOverviewNavigation } from '@renderer/composables/mixtape/useStudioOverviewNavigation'
+import { fitTimelineProject } from '@renderer/composables/mixtape/timelineRangeZoom'
 import {
   sampleClipLength,
   sampleSourceDuration
 } from '@renderer/composables/mixtape/timelineSampleClips'
+import type { StudioMarker } from '@shared/mixtapeStudioMarkers'
 
-const { mix } = defineProps<{ mix: ReturnType<typeof useMixtape> }>()
+const { mix, markers } = defineProps<{
+  mix: ReturnType<typeof useMixtape>
+  markers: StudioMarker[]
+}>()
+const flags = computed(() => {
+  const scale = mix.resolveSampleTimelineScale()
+  return markers
+    .filter((marker) => marker.sec <= mix.timelineDurationSec.value)
+    .map((marker) => ({
+      id: marker.id,
+      left: mix.resolveOverviewTrackStyle({
+        startX: TIMELINE_SIDE_PADDING_PX + marker.sec * scale,
+        width: 0
+      }).left,
+      color: 'var(--marker-' + (marker.color ?? 'amber') + ')'
+    }))
+})
+const emit = defineEmits<{ zoomIn: []; zoomOut: [] }>()
 const { t } = useI18n()
+const { laneSize } = mix.display
 const { overviewRef, overviewViewportStyle, overviewPlayheadStyle, isOverviewDragging } = mix
 const maxScroll = computed(() =>
   Math.max(0, mix.timelineContentWidth.value - mix.timelineViewportWidth.value)
@@ -25,6 +49,15 @@ const scrollPercent = computed(() =>
     : 0
 )
 const hasArrangement = computed(() => mix.timelineDurationSec.value > 0)
+const hasPhrasePair = computed(
+  () => mix.tracks.value.filter((track) => track.studioSongStructure?.sections.length).length >= 2
+)
+const gridLevel = computed(() => {
+  if (mix.renderZoomLevel.value >= GRID_BEAT_LINE_ZOOM) return 'gridBeat'
+  if (mix.renderZoomLevel.value < GRID_DOWNBEAT_LINE_ZOOM && hasPhrasePair.value)
+    return 'gridPhrase'
+  return 'gridBar'
+})
 const sampleBlocks = computed(() => {
   const clips = mix.sampleClips.clips.value
   if (!clips.length) return []
@@ -32,7 +65,9 @@ const sampleBlocks = computed(() => {
   const scale = mix.resolveSampleTimelineScale()
   return clips.flatMap((clip) => {
     const track = tracks.get(clip.trackId)
-    const sourceDuration = track ? sampleSourceDuration(track, mix.resolveTrackDurationSeconds) : 0
+    const sourceDuration = track
+      ? sampleSourceDuration(track, mix.resolveTrackDurationSeconds, clip)
+      : 0
     const length = sampleClipLength(clip, sourceDuration)
     return length > 0
       ? [
@@ -48,25 +83,16 @@ const sampleBlocks = computed(() => {
   })
 })
 
-function navigateOverview(event: MouseEvent) {
-  const stage = overviewRef.value
-  if (event.button !== 0 || !stage || !hasArrangement.value) return
-  stage.focus({ preventScroll: true })
-  if (maxScroll.value > 0) {
-    mix.handleOverviewMouseDown(event)
+const navigation = useStudioOverviewNavigation(mix)
+function nudgeOverview(event: KeyboardEvent) {
+  if (!hasArrangement.value || event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    navigation.zoomAtCenter(event.key === 'ArrowDown' ? 1 : -1)
     return
   }
-  const rect = stage.getBoundingClientRect()
-  if (!rect.width) return
-  const duration = mix.timelineDurationSec.value
-  const center = ((event.clientX - rect.left) / rect.width) * duration
-  const halfRange = duration / 8
-  mix.suspendFollowPlayhead()
-  void zoomToTimelineRange(mix, center - halfRange, center + halfRange, 1)
-}
-
-function nudgeOverview(event: KeyboardEvent) {
-  if (!maxScroll.value || event.altKey || event.ctrlKey || event.metaKey) return
+  if (!maxScroll.value) return
   const position = mix.timelineScrollLeft.value / maxScroll.value
   const step = (mix.timelineViewportWidth.value / maxScroll.value) * 0.2
   let next: number
@@ -95,7 +121,12 @@ function nudgeOverview(event: KeyboardEvent) {
 <template>
   <div class="studio-overview">
     <div class="studio-overview-caption">
-      <span id="mixtape-overview-label">{{ t('mixtape.studio.timelineOverview') }}</span>
+      <bubbleBoxTrigger
+        id="mixtape-overview-label"
+        tag="span"
+        :title="t('mixtape.studio.workspace.overviewHint')"
+        >{{ t('mixtape.studio.timelineOverview') }}</bubbleBoxTrigger
+      >
       <bubbleBoxTrigger
         tag="button"
         wrapper-tag="span"
@@ -125,7 +156,8 @@ function nudgeOverview(event: KeyboardEvent) {
       aria-valuemax="100"
       :aria-valuenow="scrollPercent"
       :aria-disabled="!hasArrangement"
-      @mousedown="navigateOverview"
+      :aria-description="t('mixtape.studio.workspace.overviewHint')"
+      @pointerdown="navigation.begin"
       @keydown="nudgeOverview"
     >
       <div class="studio-overview-lanes" aria-hidden="true">
@@ -147,15 +179,93 @@ function nudgeOverview(event: KeyboardEvent) {
         </div>
       </div>
       <template v-if="hasArrangement">
+        <i
+          v-for="flag in flags"
+          :key="flag.id"
+          class="overview-flag"
+          :style="{ left: flag.left, color: flag.color }"
+          aria-hidden="true"
+        />
         <div class="studio-overview-window" :style="overviewViewportStyle" aria-hidden="true" />
         <i class="studio-overview-playhead" :style="overviewPlayheadStyle" aria-hidden="true" />
       </template>
+    </div>
+    <div class="overview-tools">
+      <bubbleBoxTrigger
+        v-if="hasArrangement"
+        tag="span"
+        tabindex="0"
+        class="grid-level"
+        :title="t('mixtape.studio.workspace.gridHint')"
+      >
+        {{ t('mixtape.studio.workspace.' + gridLevel) }}
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger tag="span" class="lane-height" :title="t('mixtape.studio.laneHeightHint')">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2 2h12M2 14h12M8 4v8M5.5 6.5 8 4l2.5 2.5M5.5 9.5 8 12l2.5-2.5" />
+        </svg>
+        <select
+          v-model="laneSize"
+          :aria-label="t('mixtape.studio.laneHeight')"
+          @change="mix.timelineRootRef.value?.focus({ preventScroll: true })"
+        >
+          <option :value="0">{{ t('mixtape.studio.fitHeight') }}</option>
+          <option v-for="height in studioLaneSizes" :key="height" :value="height">
+            {{ height }} px
+          </option>
+        </select>
+      </bubbleBoxTrigger>
+      <slot />
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="studio-overview-fit"
+        :disabled="!hasArrangement || mix.renderZoomLevel.value <= ZOOM_MIN"
+        :title="t('mixtape.zoomOut')"
+        :aria-label="t('mixtape.zoomOut')"
+        shortcut="−"
+        @click="emit('zoomOut')"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="studio-overview-fit"
+        :disabled="!hasArrangement || mix.renderZoomLevel.value >= ZOOM_MAX"
+        :title="t('mixtape.zoomIn')"
+        :aria-label="t('mixtape.zoomIn')"
+        shortcut="+"
+        @click="emit('zoomIn')"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10" /></svg>
+      </bubbleBoxTrigger>
     </div>
   </div>
 </template>
 
 <style scoped lang="scss">
+.overview-flag {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  height: 100%;
+  border-left: 1px solid currentColor;
+  pointer-events: none;
+}
+.overview-flag::before {
+  display: block;
+  content: '';
+  width: 7px;
+  height: 6px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 72% 50%, 100% 100%, 0 100%);
+}
 .studio-overview {
+  display: flex;
+  gap: 8px;
   position: sticky;
   top: 0;
   z-index: 12;
@@ -201,6 +311,57 @@ function nudgeOverview(event: KeyboardEvent) {
 
 .studio-overview-fit:disabled {
   opacity: 0.45;
+  pointer-events: none;
+}
+.studio-overview-fit[aria-pressed='true'] {
+  color: var(--studio-amber);
+  border-color: var(--studio-amber);
+}
+.overview-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.lane-height {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  height: 22px;
+  padding-inline: 4px 1px;
+}
+.lane-height svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+}
+.lane-height select {
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  border: 0;
+  padding: 0 1px;
+}
+@media (max-width: 760px) {
+  .lane-height svg,
+  .grid-level {
+    display: none;
+  }
+}
+.grid-level {
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+.overview-tools button:enabled {
+  cursor: pointer;
 }
 
 .studio-overview-fit svg {
@@ -214,12 +375,15 @@ function nudgeOverview(event: KeyboardEvent) {
 }
 
 .studio-overview-stage {
+  flex: 1;
+  min-width: 0;
   position: relative;
   height: 100%;
   overflow: hidden;
   border-radius: 4px;
   background: var(--waveform-bg);
   box-shadow: inset 0 0 0 1px var(--border);
+  touch-action: none;
   cursor: grab;
   user-select: none;
 }

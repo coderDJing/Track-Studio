@@ -371,6 +371,8 @@ export const createTileRenderer = (options: CreateTileRendererOptions) => {
       beatSourceSec: Number(tempoSnapshot.beatSourceSec) || 0,
       downbeatBeatOffset: Number(tempoSnapshot.downbeatBeatOffset) || 0,
       sourceBeatGridMap: tempoSnapshot.sourceBeatGridMap,
+      studioSourceWindow: tempoSnapshot.studioSourceWindow,
+      localCuts: tempoSnapshot.localCuts,
       mappingMode: tempoSnapshot.mappingMode,
       trackStartSec: Number(tempoSnapshot.trackStartSec) || 0,
       masterGridFallbackBpm: Number(tempoSnapshot.masterGridFallbackBpm) || 128,
@@ -437,7 +439,7 @@ export const createTileRenderer = (options: CreateTileRendererOptions) => {
       Array.isArray(tempoSnapshot.loopSegments) && tempoSnapshot.loopSegments.length
         ? tempoSnapshot.loopSegments
         : tempoSnapshot.loopSegment
-    const hasLoopSegment = !!loopValue
+    const hasLoopSegment = !!loopValue || !!tempoSnapshot.localCuts?.length
     if (!hasLoopSegment && zoom <= summaryZoom + 0.0001) {
       renderSummaryBar(tileCtx, tileWidth, laneHeight)
       return tileCanvas.transferToImageBitmap()
@@ -466,7 +468,12 @@ export const createTileRenderer = (options: CreateTileRendererOptions) => {
       0,
       Number(tempoSnapshot.baseDurationSec || safeTimelineDurationSeconds) || 0
     )
-    const timeMap = createTimeMapFromTempoSnapshot(tempoSnapshot)
+    const timeMap = createTimeMapFromTempoSnapshot({
+      ...tempoSnapshot,
+      localCuts: undefined,
+      loopSegments: undefined,
+      loopSegment: undefined
+    })
     const localStartSec = safeTimelineDurationSeconds
       ? (tileStart / Math.max(1, trackWidth)) * safeTimelineDurationSeconds
       : 0
@@ -477,6 +484,7 @@ export const createTileRenderer = (options: CreateTileRendererOptions) => {
     const loopSections = resolveMixtapeTrackLoopTileSections({
       localStartSec,
       localEndSec,
+      cuts: tempoSnapshot.localCuts,
       baseDurationSec: baseDurationSeconds,
       loopSegments: Array.isArray(tempoSnapshot.loopSegments)
         ? tempoSnapshot.loopSegments

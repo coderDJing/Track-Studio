@@ -1,231 +1,466 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { readStudioTempoPreset } from '@shared/mixtapeArrangement'
+import type { StudioTempoLane } from '../../composables/mixtape/useStudioTempoLane'
 import {
-  arrangementLayoutKey,
-  arrangementTempoKey,
-  readStudioTempoPreset
-} from '@shared/mixtapeArrangement'
-import type { StudioTempoPreset } from '@shared/mixtapeArrangement'
-import type { useMixtape } from '../../composables/useMixtape'
-import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
-import { buildStudioTempoPlan } from '../../composables/mixtape/mixtapeStudioTempo'
-import { createMixtapeMasterGrid } from '../../composables/mixtape/mixtapeMasterGrid'
-import { applyMixtapeGlobalTempoTargetsToTracks } from '../../composables/mixtape/mixtapeGlobalTempoModel'
-import {
-  applyMixtapeGlobalTempoSnapshot,
-  readMixtapeGlobalTempoSnapshot,
-  mixtapeStudioTempoPreset
-} from '../../composables/mixtape/mixtapeGlobalTempoState'
-
-const props = defineProps<{
-  mix: ReturnType<typeof useMixtape>
-  record: ReturnType<typeof useMixtapePageUi>['pushExternalUndoStep']
-  disabled: boolean
-}>()
+  readTempoScale,
+  insertTempoPoint,
+  moveTempoPoint
+} from '../../composables/mixtape/studioTempoEdit'
+import { mixtapeGlobalTempoEnvelope } from '../../composables/mixtape/mixtapeGlobalTempoState'
+import { sampleMixtapeMasterGridBpmAtSec } from '../../composables/mixtape/mixtapeMasterGrid'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+const props = defineProps<{ lane: StudioTempoLane; expanded: boolean }>()
+const emit = defineEmits<{ expand: [] }>()
+const { menu, mode, scale, song, disabled } = props.lane
 const { t } = useI18n()
-const open = ref(false)
-const busy = ref(false)
-const error = ref(false)
-const selection = ref<StudioTempoPreset['mode']>('glide')
-const fixedBpm = ref<number | string>(128)
-const validSelection = computed(() => !!presetFromForm())
-
-function presetFromForm() {
-  return readStudioTempoPreset(
-    selection.value === 'glide' ? { mode: 'glide' } : { mode: 'fixed', bpm: Number(fixedBpm.value) }
+const modes = ['glide', 'manual', 'fixed'] as const
+const labels = { glide: 'tempoAuto', manual: 'tempoManual', fixed: 'tempoConstant' } as const
+type Screen =
+  | 'modes'
+  | 'context'
+  | 'tempoScale'
+  | 'tempoSetMix'
+  | 'tempoPlayback'
+  | 'tempoEditPoint'
+  | 'tempoRestore'
+const screen = ref<Screen>()
+const panel = ref<HTMLElement>()
+const position = ref({ left: '0px', top: '0px' })
+const anchor = ref({ x: 0, y: 0 })
+const first = ref<string | number>(0),
+  last = ref<string | number>(0)
+const value = computed(() => Number(first.value))
+const endpoint = computed(() => Number(last.value))
+const fixed = computed(() =>
+  readStudioTempoPreset({ mode: 'fixed', bpm: value.value, endBpm: endpoint.value })
+)
+const range = computed(() => readTempoScale(value.value, endpoint.value))
+const key = (id: string) => t('mixtape.studio.' + id)
+const current = computed(() =>
+  menu.value?.index === undefined ? undefined : menu.value.points[menu.value.index]
+)
+const hasPair = computed(() => screen.value === 'tempoScale' || screen.value === 'tempoSetMix')
+const canSubmit = computed(() => {
+  if (disabled.value) return false
+  if (screen.value === 'tempoScale') return !!range.value
+  if (screen.value === 'tempoSetMix') return !!fixed.value
+  if (screen.value === 'tempoRestore') return true
+  return Number.isFinite(value.value) && value.value >= 2 && value.value <= 200
+})
+function fit() {
+  props.lane.setRange()
+  close()
+}
+function close() {
+  screen.value = undefined
+  menu.value = undefined
+}
+function locate() {
+  const el = panel.value
+  if (!el) return
+  const { x, y } = anchor.value
+  const left = Math.max(5, Math.min(x, window.innerWidth - el.offsetWidth - 5))
+  const top = Math.max(
+    5,
+    Math.min(y - el.offsetHeight - 5, window.innerHeight - el.offsetHeight - 5)
   )
+  position.value = { left: left + 'px', top: top + 'px' }
 }
-
-function toggle() {
-  open.value = !open.value
-  if (!open.value) return
-  error.value = false
-  const preset = mixtapeStudioTempoPreset.value
-  selection.value = preset?.mode ?? 'glide'
-  fixedBpm.value =
-    preset?.mode === 'fixed'
-      ? preset.bpm
-      : Math.max(60, Math.min(200, Math.round(Number(props.mix.tracks.value[0]?.bpm) || 128)))
-}
-
-async function generate() {
-  const preset = presetFromForm()
-  if (!preset || busy.value) return
-  const mix = props.mix
-  const playlistId = mix.mixtapePlaylistId.value
-  const before = {
-    snapshot: readMixtapeGlobalTempoSnapshot(),
-    entries: mix.tracks.value.map((track) => ({
-      itemId: track.id,
-      startSec: Number(track.startSec) || 0
-    }))
+async function open(page: Screen, event?: MouseEvent) {
+  if (event) {
+    menu.value = undefined
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    anchor.value = { x: bounds.left, y: bounds.top }
   }
-  const plan = buildStudioTempoPlan({
-    before: before.snapshot,
-    tracks: mix.tracks.value,
-    sourceDurationOf: mix.resolveTrackSourceDurationSeconds,
-    preset
-  })
-  if (!plan) {
-    error.value = true
+  const points = mixtapeGlobalTempoEnvelope.value
+  if (page === 'tempoScale') {
+    first.value = scale.value.minBpm
+    last.value = scale.value.maxBpm
+  }
+  if (page === 'tempoSetMix') {
+    first.value = points[0]?.bpm ?? 128
+    last.value = points.at(-1)?.bpm ?? first.value
+  }
+  if (page === 'tempoEditPoint' && current.value) first.value = current.value.bpm
+  if (page === 'tempoPlayback' && menu.value)
+    first.value = Number(sampleMixtapeMasterGridBpmAtSec(points, menu.value.sec, 128).toFixed(4))
+  screen.value = page
+  await nextTick()
+  locate()
+  const input = panel.value?.querySelector('input')
+  if (input) {
+    input.focus()
+    input.select()
+  } else
+    panel.value?.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
+}
+watch(menu, (target) => {
+  if (!target) {
+    if (screen.value === 'context') close()
     return
   }
-
-  async function write(next: typeof before) {
-    if (
-      busy.value ||
-      mix.mixtapePlaylistId.value !== playlistId ||
-      next.entries.length !== mix.tracks.value.length
-    )
-      return false
-    busy.value = true
-    error.value = false
-    const expectedLayout = arrangementLayoutKey(mix.tracks.value)
-    try {
-      const stored = await window.electron.ipcRenderer.invoke('mixtape:project:get-bpm-envelope', {
-        playlistId
-      })
-      if (mix.mixtapePlaylistId.value !== playlistId) return false
-      await window.electron.ipcRenderer.invoke('mixtape:project:save-tempo-edit', {
-        playlistId,
-        expectedLayout,
-        expectedTempo: arrangementTempoKey(stored),
-        entries: next.entries,
-        ...next.snapshot,
-        gridPhaseOffsetSec: next.snapshot.gridPhaseOffsetSec ?? 0,
-        studioTempo: next.snapshot.studioTempo ?? null
-      })
-      if (mix.mixtapePlaylistId.value !== playlistId) return false
-      const previous = readMixtapeGlobalTempoSnapshot()
-      const fallbackBpm = previous.bpmEnvelope[0]?.bpm ?? 128
-      const previousClock = createMixtapeMasterGrid({ points: previous.bpmEnvelope, fallbackBpm })
-      const nextClock = createMixtapeMasterGrid({ points: next.snapshot.bpmEnvelope, fallbackBpm })
-      const playhead = nextClock.mapBeatsToSec(previousClock.mapSecToBeats(mix.playheadSec.value))
-      applyMixtapeGlobalTempoSnapshot({
-        playlistId,
-        snapshot: { ...next.snapshot, studioTempo: next.snapshot.studioTempo ?? null },
-        source: 'persisted'
-      })
-      const starts = new Map(next.entries.map(({ itemId, startSec }) => [itemId, startSec]))
-      mix.tracks.value = applyMixtapeGlobalTempoTargetsToTracks(
-        mix.tracks.value.map((track) => ({
-          ...track,
-          startSec: starts.get(track.id) ?? track.startSec
-        })),
-        next.snapshot.bpmEnvelope
-      )
-      mix.refreshMixtapeTrackDerivedUi()
-      if (mix.transportPlaying.value || mix.transportDecoding.value)
-        void mix.startTransportFrom(playhead)
-      return true
-    } catch (cause) {
-      console.error('[mixtape] could not save the generated tempo line', cause)
-      error.value = true
-      open.value = true
-      return false
-    } finally {
-      busy.value = false
-    }
+  anchor.value = { x: target.x, y: target.y }
+  void open(mode.value === 'fixed' ? 'tempoSetMix' : 'context')
+})
+async function select(next: (typeof modes)[number], event: MouseEvent) {
+  emit('expand')
+  if (next === 'fixed') {
+    await open('tempoSetMix', screen.value ? undefined : event)
+    return
   }
-
-  if (await write(plan)) {
-    props.record(
-      () => write(before),
-      () => write(plan)
-    )
-    open.value = false
-  }
+  if (next === mode.value || (await props.lane.generate({ mode: next }))) close()
 }
+async function changePoint(action: 'add' | 'delete' | 'edit') {
+  const target = menu.value
+  if (!target) return
+  const { points, index, sec } = target
+  const changed =
+    action === 'add'
+      ? insertTempoPoint(points, sec)
+      : index === undefined
+        ? points
+        : action === 'delete'
+          ? points.filter((_, i) => i !== index)
+          : moveTempoPoint(points, index, value.value)
+  if (changed === points || (await props.lane.edit(changed))) close()
+}
+async function resetSong() {
+  if (song.value && (await song.value.set(song.value.original))) close()
+}
+async function apply() {
+  if (!canSubmit.value) return
+  switch (screen.value) {
+    case 'tempoScale':
+      props.lane.setRange(range.value)
+      emit('expand')
+      break
+    case 'tempoSetMix':
+      if (!fixed.value || !(await props.lane.generate(fixed.value))) return
+      break
+    case 'tempoEditPoint':
+      return changePoint('edit')
+    case 'tempoPlayback':
+      if (!song.value || !(await song.value.set(value.value))) return
+      break
+    case 'tempoRestore':
+      if (!(await props.lane.generate({ mode: 'glide' }))) return
+      break
+  }
+  close()
+}
+function arrow(e: KeyboardEvent) {
+  if (e.target instanceof HTMLInputElement || !panel.value) return
+  const list = [...panel.value.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  const i = list.indexOf(document.activeElement as HTMLButtonElement)
+  if (!list.length) return
+  e.preventDefault()
+  list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length].focus()
+}
+watch(screen, (page, _, onCleanup) => {
+  if (!page) return
+  window.addEventListener('resize', locate)
+  window.addEventListener('blur', close)
+  onCleanup(() => {
+    window.removeEventListener('resize', locate)
+    window.removeEventListener('blur', close)
+  })
+})
 </script>
-
 <template>
-  <div class="studio-tempo-generate" @keydown.esc.stop="open = false">
-    <button
+  <button
+    v-if="!expanded"
+    class="tempo-switch"
+    type="button"
+    :disabled="disabled"
+    :aria-expanded="!!screen"
+    :aria-label="key('tempoModeMenu')"
+    @click="open('modes', $event)"
+  >
+    {{ key(labels[mode]) }}
+    <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+      <path d="m2 4 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" />
+    </svg>
+  </button>
+  <template v-else>
+    <BubbleBoxTrigger
+      tag="button"
+      wrapper-tag="span"
       type="button"
-      :aria-label="t('mixtape.studio.generateTempo')"
-      :aria-expanded="open"
-      :disabled="disabled"
-      @click="toggle"
+      class="tempo-scale"
+      :title="key('tempoScale')"
+      :aria-label="key('tempoScale')"
+      @click="open('tempoScale', $event)"
     >
-      {{ t('mixtape.studio.generateTempoShort') }}
-    </button>
-    <form v-if="open" class="studio-tempo-generate-panel" @submit.prevent="generate">
-      <div class="studio-tempo-mode">
-        <button type="button" :aria-pressed="selection === 'glide'" @click="selection = 'glide'">
-          {{ t('mixtape.studio.tempoGlide') }}
-        </button>
-        <button type="button" :aria-pressed="selection === 'fixed'" @click="selection = 'fixed'">
-          {{ t('mixtape.studio.tempoFixed') }}
-        </button>
-      </div>
-      <label v-if="selection === 'fixed'">
-        <input
-          v-model="fixedBpm"
-          type="number"
-          min="60"
-          max="200"
-          step="0.1"
-          :aria-label="t('mixtape.studio.tempoFixed')"
-          @keydown.esc.stop="open = false"
-          @keydown.stop
-        />
-        BPM
-      </label>
-      <button type="submit" :disabled="busy || disabled || !validSelection">
-        {{ t('mixtape.studio.generateTempo') }}
+      {{ scale.minBpm }}–{{ scale.maxBpm }}
+    </BubbleBoxTrigger>
+    <div class="tempo-modes" role="group" :aria-label="key('tempoModeMenu')">
+      <button
+        v-for="item in modes"
+        :key="item"
+        type="button"
+        :data-tempo-mode="item"
+        :aria-pressed="mode === item"
+        :disabled="disabled"
+        @click="select(item, $event)"
+      >
+        {{ key(labels[item]) }}
       </button>
-      <span v-if="error" role="alert">{{ t('mixtape.masterBpmSaveFailed') }}</span>
-    </form>
-  </div>
+    </div>
+  </template>
+  <Teleport to="body">
+    <div
+      v-if="screen"
+      class="tempo-shield"
+      @mousedown.self.stop.prevent="close"
+      @contextmenu.prevent.stop="close"
+      @keydown.esc.stop.prevent="close"
+      @keydown.down="arrow"
+      @keydown.up="arrow"
+      @keydown.stop
+    >
+      <section ref="panel" class="tempo-popup" :style="position" @mousedown.stop>
+        <div v-if="screen === 'modes'" class="tempo-actions">
+          <button
+            v-for="item in modes"
+            :key="item"
+            type="button"
+            :data-tempo-mode="item"
+            :aria-pressed="mode === item"
+            :disabled="disabled"
+            @click="select(item, $event)"
+          >
+            {{ key(labels[item]) }}
+          </button>
+          <hr />
+          <button type="button" @click="open('tempoScale')">{{ key('tempoScale') }}</button>
+        </div>
+        <div v-else-if="screen === 'context' && menu" class="tempo-actions">
+          <button v-if="current" data-tempo-edit @click="open('tempoEditPoint')">
+            {{ key('tempoEditPoint') }}<span>{{ current.bpm }}</span>
+          </button>
+          <button v-else-if="mode === 'manual'" data-tempo-add @click="changePoint('add')">
+            {{ key('tempoAddPoint') }}
+          </button>
+          <button
+            v-if="
+              current &&
+              mode === 'manual' &&
+              menu.index !== 0 &&
+              menu.index !== menu.points.length - 1
+            "
+            data-tempo-remove
+            @click="changePoint('delete')"
+          >
+            {{ key('tempoDeletePoint') }}<span>Del</span>
+          </button>
+          <template v-if="song">
+            <button data-tempo-song @click="open('tempoPlayback')">
+              {{ key('tempoPlayback') }}
+            </button>
+            <button data-tempo-reset @click="resetSong">
+              {{ key('tempoResetTrack') }}<span>{{ song.original }}</span>
+            </button>
+          </template>
+          <hr />
+          <button data-tempo-mix @click="open('tempoSetMix')">{{ key('tempoSetMix') }}</button>
+          <button data-tempo-range @click="open('tempoScale')">{{ key('tempoScale') }}</button>
+          <button data-tempo-restore @click="open('tempoRestore')">
+            {{ key('tempoRestore') }}
+          </button>
+        </div>
+        <form v-else class="tempo-form" @submit.prevent="apply">
+          <strong>{{ key(screen) }}</strong>
+          <small v-if="screen === 'tempoPlayback'">{{ song?.name }}</small>
+          <small v-else-if="screen === 'tempoSetMix'">{{ key('tempoRampHint') }}</small>
+          <small v-else-if="screen === 'tempoScale'">{{ key('tempoScaleHint') }}</small>
+          <small v-else-if="screen === 'tempoRestore'">{{ key('tempoRestoreHint') }}</small>
+          <div v-if="screen !== 'tempoRestore'" class="tempo-values">
+            <label
+              >{{ hasPair ? key(screen === 'tempoScale' ? 'tempoMin' : 'tempoStart') : 'BPM' }}
+              <input
+                v-model="first"
+                type="number"
+                required
+                :min="screen === 'tempoSetMix' ? 60 : 2"
+                :max="screen === 'tempoScale' ? 999 : 200"
+                step="any"
+                @keydown.up.prevent="first = Number((value + 1).toFixed(4))"
+                @keydown.down.prevent="first = Number((value - 1).toFixed(4))"
+              />
+            </label>
+            <label v-if="hasPair"
+              >{{ key(screen === 'tempoScale' ? 'tempoMax' : 'tempoEnd') }}
+              <input
+                v-model="last"
+                type="number"
+                required
+                :min="screen === 'tempoSetMix' ? 60 : 2"
+                :max="screen === 'tempoScale' ? 999 : 200"
+                step="any"
+                @keydown.up.prevent="last = Number((endpoint + 1).toFixed(4))"
+                @keydown.down.prevent="last = Number((endpoint - 1).toFixed(4))"
+              />
+            </label>
+          </div>
+          <footer>
+            <button v-if="screen === 'tempoScale'" type="button" @click="fit">
+              {{ key('tempoFit') }}
+            </button>
+            <button type="button" @click="close">{{ t('common.cancel') }}</button>
+            <button type="submit" :disabled="!canSubmit">{{ key('tempoApply') }}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  </Teleport>
 </template>
-
 <style scoped>
-.studio-tempo-generate {
-  position: relative;
-  flex: 0 0 auto;
-}
-.studio-tempo-generate-panel {
-  position: absolute;
-  z-index: 12;
-  bottom: calc(100% + 10px);
-  left: 0;
-  width: max-content;
-  max-width: 230px;
-  display: grid;
-  gap: 7px;
-  padding: 9px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--text);
-  background: var(--bg-elev);
-}
-.studio-tempo-mode {
-  display: flex;
-  gap: 5px;
-}
 button,
 input {
-  min-height: 21px;
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  color: var(--text);
-  background: var(--bg);
   font: inherit;
   font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  min-height: 20px;
+  padding: 1px 4px;
 }
-button:enabled {
+button {
   cursor: pointer;
 }
 button:disabled {
-  opacity: 0.55;
+  cursor: default;
+  opacity: 0.5;
+}
+button:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 button[aria-pressed='true'],
 button[aria-expanded='true'] {
-  background: color-mix(in srgb, var(--studio-amber) 20%, var(--bg-elev));
+  color: var(--studio-amber, var(--accent));
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 12%, var(--bg-elev));
+}
+.tempo-switch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.tempo-scale {
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-amber);
+  border-color: transparent;
+  background: transparent;
+  padding: 0 1px;
+}
+.tempo-modes {
+  display: flex;
+  width: 100%;
+  gap: 1px;
+}
+.tempo-modes button {
+  flex: 1;
+  min-width: 0;
+  line-height: 18px;
+  padding-inline: 0;
+  font-size: 10px;
+}
+.tempo-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+}
+.tempo-popup {
+  position: fixed;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--text) 14%, transparent);
+  max-height: calc(100vh - 12px);
+  max-width: calc(100vw - 12px);
+  overflow: auto;
+  font-size: 12px;
+}
+.tempo-actions {
+  min-width: 184px;
+  padding: 4px;
+  display: grid;
+}
+.tempo-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  gap: 16px;
+  background: transparent;
+  min-height: 25px;
+  padding: 3px 8px;
+  border-color: transparent;
+  font-size: 12px;
+}
+.tempo-actions button span,
+small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.tempo-actions button:focus {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 4px;
+}
+.tempo-form {
+  display: grid;
+  width: 212px;
+  padding: 10px;
+  gap: 8px;
+}
+small {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tempo-values {
+  display: flex;
+  gap: 8px;
+}
+label {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  display: grid;
+  gap: 3px;
 }
 input {
-  width: 74px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  height: 25px;
+}
+footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 2px;
+}
+footer button {
+  padding: 3px 9px;
+}
+footer button[type='submit'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
 }
 </style>

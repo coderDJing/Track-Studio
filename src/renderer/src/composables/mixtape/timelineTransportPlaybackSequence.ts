@@ -24,6 +24,7 @@ const clampNumber = (value: number, min: number, max: number) => Math.max(min, M
 
 export const buildTransportPlaybackSequence = (params: {
   baseDurationSec: number
+  localCuts?: import('@shared/mixtapeTrackCuts').TrackCut[]
   loopSegments?: MixtapeTrackLoopSegment[]
   loopSegment?: MixtapeTrackLoopSegment
   mapBaseLocalToSource: (localSec: number) => number
@@ -32,7 +33,8 @@ export const buildTransportPlaybackSequence = (params: {
     params.baseDurationSec,
     Array.isArray(params.loopSegments) && params.loopSegments.length
       ? params.loopSegments
-      : params.loopSegment
+      : params.loopSegment,
+    params.localCuts
   )
   const segments: TransportPlaybackSequenceSegment[] = []
   let planCursorSec = 0

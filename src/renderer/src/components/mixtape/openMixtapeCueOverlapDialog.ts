@@ -7,6 +7,8 @@ import type {
 } from '@renderer/composables/mixtape/mixtapeCueOverlap'
 
 export const openMixtapeCueOverlapDialog = (options: {
+  automatic?: boolean
+  monitor?: import('../../composables/mixtape/useStudioMixPreview').StudioMixMonitor
   initialBpm: number
   isCurrentProject: () => boolean
   buildPlan: (settings: MixtapeCueOverlapSettings) => MixtapeCueOverlapPlan

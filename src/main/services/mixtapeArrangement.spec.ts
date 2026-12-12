@@ -1,3 +1,9 @@
+import { arrangementTempoKey, arrangementLayoutKey } from '../../shared/mixtapeArrangement'
+import { setStudioTransitionEffects } from '../mixtapeStudioTransitionFxDb'
+import { applyMixtapeStudioEdit } from '../mixtapeStudioEditsDb'
+import { reverseStudioEdit, type StudioEdit } from '../../shared/mixtapeStudioEdits'
+import { orderMixtapeFromLibrary } from '../../renderer/src/composables/mixtape/orderMixtapeFromLibrary'
+import { commitStudioLibraryOrder } from './mixtapeStudioLibraryOrder'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -6,6 +12,8 @@ import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../libraryDb'
 import store from '../store'
 import { appendMixtapeItems, listMixtapeItems } from '../mixtapeDb'
 import {
+  accessStudioMarkers,
+  accessMixtapeStudioSampleMutes,
   accessMixtapeSampleClips,
   getMixtapeProjectBpmEnvelope,
   upsertMixtapeProjectBpmEnvelope
@@ -16,6 +24,10 @@ import { setMixtapePositionLock } from '../mixtapePositionLockDb'
 import { applyMixtapeArrangement, saveMixtapeTempoEdit } from './mixtapeArrangement'
 import type { MixtapeArrangementRequest } from '../../shared/mixtapeArrangement'
 import { studioInitialEnvelopeKey } from '../../shared/mixtapeStudioInitialAutomation'
+import { harmonicTimelinePlan } from '../../renderer/src/composables/mixtape/harmonicTimelinePlan'
+import { createMixtapeMasterGrid } from '../../renderer/src/composables/mixtape/mixtapeMasterGrid'
+import { parseSnapshot } from '../../renderer/src/composables/mixtape/mixtapeTrackSnapshot'
+import { reverseArrangementChange } from '../../renderer/src/composables/mixtape/arrangementMove'
 
 vi.mock('./libraryMerge/runtime', () => ({ assertLibraryMergeMutationAllowed: vi.fn() }))
 const previousRoot = store.databaseDir
@@ -78,6 +90,107 @@ afterEach(async () => {
 })
 
 describe('atomic Mixtape arrangement persistence', () => {
+  it('retains an upper sample lane and its own mute across project reads', () => {
+    getLibraryDb()!
+      .prepare(
+        "UPDATE mixtape_projects SET info_json=json_set(info_json,'$.editor','studio') WHERE playlist_uuid='mix'"
+      )
+      .run()
+    const clip = {
+      id: 'last',
+      trackId: listMixtapeItems('mix')[0].id,
+      kind: 'full',
+      sourceStartSec: 0,
+      sourceEndSec: 3,
+      startSec: 10,
+      gainDb: 0,
+      laneIndex: 9
+    }
+    accessMixtapeSampleClips({ playlistId: 'mix', before: [], after: [clip] })
+    accessMixtapeStudioSampleMutes('mix', { lane: 9, muted: true })
+    accessMixtapeStudioSampleMutes('mix', { lane: 0, muted: true })
+    expect(accessMixtapeStudioSampleMutes('mix')).toEqual([0, 9])
+    expect(accessMixtapeSampleClips({ playlistId: 'mix' })).toEqual([clip])
+    expect(() => accessMixtapeStudioSampleMutes('mix', { lane: 11, muted: true })).toThrow(
+      'MIXTAPE_SAMPLE_LANE_INVALID'
+    )
+    expect(accessMixtapeStudioSampleMutes('mix', { lane: 9, muted: false })).toEqual([0])
+  })
+  it('persists markers independently across edits, rejects stale renames and reloads the same tempo', () => {
+    const first = { id: 'a', sec: 16, name: 'Intro' },
+      other = { id: 'b', sec: 8, name: 'Cue' }
+    const tempo = getMixtapeProjectBpmEnvelope('mix')
+    accessStudioMarkers('mix', { before: null, after: first })
+    accessStudioMarkers('mix', { before: null, after: other })
+    const renamed = { ...first, name: 'Break', color: 'green' as const }
+    const stale = { ...renamed, color: 'blue' as const }
+    expect(accessStudioMarkers('mix', { before: first, after: renamed })).toEqual([other, renamed])
+    expect(() => accessStudioMarkers('mix', { before: stale, after: null })).toThrow('CHANGED')
+    expect(() => accessStudioMarkers('mix', { before: first, after: null })).toThrow('CHANGED')
+    closeLibraryDb()
+    expect(initLibraryDb(root)).toBeTruthy()
+    expect(accessStudioMarkers('mix')).toEqual([other, renamed])
+    expect(accessStudioMarkers('mix', { before: renamed, after: first })).toEqual([other, first])
+    expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(tempo)
+  })
+  it.each([false, true])(
+    'applies a home-window reorder to the arrangement, including first placement (%s)',
+    async (unplaced) => {
+      const db = getLibraryDb()!
+      db.prepare(
+        "UPDATE mixtape_projects SET info_json=json_set(info_json,'$.editor','studio') WHERE playlist_uuid='mix'"
+      ).run()
+      const original = listMixtapeItems('mix')
+      const [a, b] = original.map((item) => item.id)
+      for (const [i, item] of original.entries()) {
+        const info = {
+          ...JSON.parse(item.infoJson || '{}'),
+          durationSec: 120,
+          bpm: 120,
+          originalBpm: 120,
+          laneIndex: i
+        }
+        delete info.loopSegment
+        if (unplaced) delete info.startSec
+        else info.startSec = i * 96
+        db.prepare('UPDATE mixtape_items SET info_json=? WHERE id=?').run(
+          JSON.stringify(info),
+          item.id
+        )
+      }
+      const baseline = listMixtapeItems('mix')
+      const invoke = vi.fn(async (channel, req) => {
+        if (channel === 'mixtape:list')
+          return { items: listMixtapeItems('mix'), laneCount: 2, studio: true }
+        if (channel === 'mixtape:project:get-bpm-envelope')
+          return getMixtapeProjectBpmEnvelope('mix')
+        if (channel === 'mixtape:sample-clips')
+          return req.setup
+            ? commitStudioLibraryOrder(req, req.setup)
+            : accessMixtapeSampleClips(req)
+        throw Error(channel)
+      })
+      vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+      try {
+        await expect(orderMixtapeFromLibrary('mix', [b, a], [a, b], [b])).rejects.toThrow('CHANGED')
+        expect(listMixtapeItems('mix')).toEqual(baseline)
+        await orderMixtapeFromLibrary('mix', [a, b], [b, a], [b])
+        closeLibraryDb()
+        expect(initLibraryDb(root)).toBeTruthy()
+        const rows = listMixtapeItems('mix')
+        expect(rows.map((r) => r.id)).toEqual([b, a])
+        expect(JSON.parse(rows[0].infoJson!).startSec).toBeLessThan(
+          JSON.parse(rows[1].infoJson!).startSec
+        )
+        expect(rows.map((r) => JSON.parse(r.infoJson!).hotCues)).toEqual(
+          baseline.reverse().map((r) => JSON.parse(r.infoJson!).hotCues)
+        )
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
   it('persists starts and BPM together and retains cues, envelopes, and Loop metadata', async () => {
     const before = listMixtapeItems('mix').map((item) => JSON.parse(item.infoJson || '{}'))
     const result = await applyMixtapeArrangement(request)
@@ -186,6 +299,21 @@ describe('atomic Mixtape arrangement persistence', () => {
         {
           ...outgoing,
           expectedStartSec: 0,
+          initialFx: {
+            incomingId: incoming.itemId,
+            before: null,
+            after: {
+              effect: 'filter',
+              range: {
+                start: 0,
+                end: 1,
+                curve: [
+                  { at: 0, amount: -0.52 },
+                  { at: 1, amount: 0 }
+                ]
+              }
+            }
+          },
           initialAutomation: { volumeEnvelope: { before: [], after: result } }
         }
       ]
@@ -205,11 +333,54 @@ describe('atomic Mixtape arrangement persistence', () => {
     const [storedOutgoing, storedIncoming] = listMixtapeItems('mix').map((row) =>
       JSON.parse(row.infoJson!)
     )
+    expect(storedOutgoing.studioTransitionFx[incoming.itemId]).toEqual(['filter'])
+    expect(storedOutgoing.studioTransitionFxRanges[incoming.itemId].filter.curve[0].amount).toBe(
+      -0.52
+    )
     expect(storedOutgoing.volumeEnvelope).toEqual(result)
     expect(storedOutgoing.studioInitialEnvelopeKeys.volumeEnvelope).toBe(
       studioInitialEnvelopeKey(result)
     )
     expect(storedIncoming.startSec).toBe(incoming.startSec)
+  })
+
+  it('persists a Studio tracklist move with its timeline positions and restores both on undo', () => {
+    const original = listMixtapeItems('mix')
+    const clock = getMixtapeProjectBpmEnvelope('mix')
+    const layout = original.map((row, i) => {
+      const track = parseSnapshot(row, i, 'Track')
+      return { track, startSec: track.startSec!, laneIndex: i, startX: i * 120, width: 132 }
+    })
+    const ids = original.map(({ id }) => id).reverse()
+    const proposal = harmonicTimelinePlan(
+      layout,
+      2,
+      'manual',
+      createMixtapeMasterGrid({ points: clock.bpmEnvelope, fallbackBpm: 120 }),
+      () => 132,
+      ids
+    )
+    const change = { ...proposal.change, orderClock: { before: clock, after: clock } }
+    const save = (patch: typeof proposal.change) =>
+      accessMixtapeSampleClips({ playlistId: 'mix', before: [], after: [], ...patch })
+    const persisted = () =>
+      listMixtapeItems('mix').map((row) => ({
+        id: row.id,
+        order: row.mixOrder,
+        start: JSON.parse(row.infoJson!).startSec
+      }))
+    const before = persisted()
+    save(change)
+    const after = persisted()
+    expect(after.map((r) => r.id)).toEqual(ids)
+    expect(after[0].start).toBe(0)
+    expect(after[1].start).toBeGreaterThan(0)
+    for (const move of change.positions)
+      expect(after.find((row) => row.id === move.id)?.start).toBe(move.after)
+    expect(() => save(change)).toThrow('CHANGED')
+    expect(persisted()).toEqual(after)
+    save(reverseArrangementChange(change))
+    expect(persisted()).toEqual(before)
   })
 
   it('inserts a native match and refuses to discard a subsequently edited row on undo', () => {
@@ -331,6 +502,114 @@ describe('atomic Mixtape arrangement persistence', () => {
     ).rejects.toThrow('INVALID')
   })
 
+  it('rolls back every effect and curve when a saved transition conflicts on either side', () => {
+    getLibraryDb()!
+      .prepare(
+        "UPDATE mixtape_projects SET info_json=json_set(info_json,'$.editor','studio') WHERE playlist_uuid='mix'"
+      )
+      .run()
+    const [outgoingId, incomingId] = request.entries.map((entry) => entry.itemId)
+    const after = [
+      { sec: 0, gain: 1 },
+      { sec: 30, gain: 0.2 }
+    ]
+    const automation = [
+      { id: outgoingId, field: 'midEnvelope' as const, before: [], after },
+      { id: incomingId, field: 'drumsEnvelope' as const, before: [], after }
+    ]
+    const change = {
+      playlistId: 'mix',
+      outgoingId,
+      incomingId,
+      before: [],
+      beforeRanges: {},
+      after: ['filter', 'echo'],
+      afterRanges: {
+        filter: {
+          start: 0,
+          end: 0.75,
+          curve: [
+            { at: 0, amount: 0 },
+            { at: 1, amount: -0.6 }
+          ]
+        }
+      },
+      automation
+    }
+    const old = listMixtapeItems('mix')
+    expect(() =>
+      setStudioTransitionEffects({
+        ...change,
+        automation: [automation[0], { ...automation[1], before: after }]
+      })
+    ).toThrow('CHANGED')
+    expect(listMixtapeItems('mix')).toEqual(old)
+    expect(() =>
+      setStudioTransitionEffects({ ...change, automation: [{ ...automation[0], id: 'other' }] })
+    ).toThrow('INVALID')
+    expect(setStudioTransitionEffects(change)).toBe(true)
+    const rows = () => listMixtapeItems('mix').map((item) => JSON.parse(item.infoJson!))
+    expect(rows()[0].studioTransitionFx[incomingId]).toEqual(change.after)
+    expect(rows()[0].midEnvelope).toEqual(after)
+    expect(rows()[1].drumsEnvelope).toEqual(after)
+    expect(
+      setStudioTransitionEffects({
+        ...change,
+        before: change.after,
+        beforeRanges: change.afterRanges,
+        after: [],
+        afterRanges: {},
+        automation: automation.map((a) => ({ ...a, before: a.after, after: a.before }))
+      })
+    ).toBe(true)
+    expect(rows()[0].studioTransitionFx).toEqual({})
+    expect(rows()[0].midEnvelope).toBeUndefined()
+    expect(rows()[1].drumsEnvelope).toBeUndefined()
+  })
+
+  it('rejects malformed or stale transition effects and reverses a valid batch in one write', async () => {
+    const db = getLibraryDb()!
+    db.prepare(
+      "UPDATE mixtape_projects SET info_json=json_set(info_json,'$.editor','studio') WHERE playlist_uuid='mix'"
+    ).run()
+    const [a, b] = request.entries
+    const after = {
+      effect: 'filter',
+      range: {
+        start: 0,
+        end: 1,
+        curve: [
+          { at: 0, amount: -0.8 },
+          { at: 1, amount: 0 }
+        ]
+      }
+    }
+    const patch = { incomingId: b.itemId, before: null, after }
+    const write = (initialFx: unknown) =>
+      applyMixtapeArrangement({ ...request, entries: [{ ...a, initialFx }, b] })
+    const before = listMixtapeItems('mix')
+    for (const invalid of [
+      { ...patch, incomingId: a.itemId },
+      { ...patch, incomingId: 'missing' },
+      { ...patch, after: { ...after, range: { ...after.range, end: 2 } } }
+    ]) {
+      await expect(write(invalid)).rejects.toThrow('INVALID')
+      expect(listMixtapeItems('mix')).toEqual(before)
+    }
+    await write(patch)
+    const saved = listMixtapeItems('mix')
+    const first = JSON.parse(saved[0].infoJson!)
+    expect(first.studioTransitionFx[b.itemId]).toEqual(['filter'])
+    expect(first.studioTransitionFxRanges[b.itemId].filter).toEqual(after.range)
+    await expect(write(patch)).rejects.toThrow('CHANGED')
+    expect(listMixtapeItems('mix')).toEqual(saved)
+    await write({ ...patch, before: after, after: null })
+    const clean = JSON.parse(listMixtapeItems('mix')[0].infoJson!)
+    expect(clean.studioTransitionFx).toBeUndefined()
+    expect(clean.studioTransitionFxRanges).toBeUndefined()
+    expect(clean.studioInitialFxKey).toBeUndefined()
+  })
+
   it('clears and restores Studio source windows, initial envelopes, and studioTempo atomically', async () => {
     const db = getLibraryDb()!
     db.prepare(
@@ -427,4 +706,134 @@ describe('atomic Mixtape arrangement persistence', () => {
     expect(restored[0].volumeEnvelope).toEqual(oldCurve)
     expect(getMixtapeProjectBpmEnvelope('mix').studioTempo).toEqual({ mode: 'glide' })
   })
+})
+
+it('saves duplicated ranges as one edit and rejects stale or invalid loops on redo', () => {
+  const [row] = listMixtapeItems('mix')
+  const prior = { startSec: 2, endSec: 4, repeatCount: 1 }
+  const loop = { startSec: 4, endSec: 8, repeatCount: 2 }
+  const edit: StudioEdit = {
+    kind: 'cut',
+    id: row.id,
+    positionLockIds: [],
+    before: { cuts: [], ranges: {}, mixOutSec: null, loops: [prior] },
+    after: { cuts: [], ranges: {}, mixOutSec: null, loops: [prior, loop] }
+  }
+  const current = () => JSON.parse(listMixtapeItems('mix')[0].infoJson!)
+  applyMixtapeStudioEdit('mix', edit)
+  expect(current().loopSegments).toEqual([prior, loop])
+  expect(() => applyMixtapeStudioEdit('mix', edit)).toThrow()
+  applyMixtapeStudioEdit('mix', reverseStudioEdit(edit))
+  expect(current().loopSegments).toEqual([prior])
+  expect(current().loopSegment).toEqual(prior)
+  loop.repeatCount = 33
+  expect(() => applyMixtapeStudioEdit('mix', edit)).toThrow()
+  expect(current().loopSegments).toEqual([prior])
+})
+
+it('applies all selected locks atomically and rejects stale splice history', () => {
+  const [a, b] = listMixtapeItems('mix').map((r) => r.id)
+  const locks: StudioEdit = {
+    kind: 'locks',
+    rows: [
+      { id: a, before: [], after: ['pair'] },
+      { id: b, before: [], after: ['pair'] }
+    ]
+  }
+  expect(applyMixtapeStudioEdit('mix', locks)).toBe(true)
+  expect(() =>
+    applyMixtapeStudioEdit('mix', {
+      kind: 'locks',
+      rows: [
+        { id: a, before: ['pair'], after: [] },
+        { id: b, before: [], after: [] }
+      ]
+    })
+  ).toThrow()
+  expect(
+    listMixtapeItems('mix').every((r) => JSON.parse(r.infoJson!).positionLockIds.includes('pair'))
+  ).toBe(true)
+  applyMixtapeStudioEdit('mix', reverseStudioEdit(locks))
+  const edit: StudioEdit = {
+    kind: 'cut',
+    id: a,
+    positionLockIds: [],
+    before: { cuts: [], mixOutSec: null, ranges: {} },
+    after: { cuts: [{ startSec: 4, endSec: 8, pass: 0 }], mixOutSec: null, ranges: {} }
+  }
+  applyMixtapeStudioEdit('mix', edit)
+  expect(() => applyMixtapeStudioEdit('mix', edit)).toThrow()
+  expect(JSON.parse(listMixtapeItems('mix')[0].infoJson!).hotCues[0].sec).toBe(10)
+  applyMixtapeStudioEdit('mix', reverseStudioEdit(edit))
+  expect(JSON.parse(listMixtapeItems('mix')[0].infoJson!).studioCuts).toBeUndefined()
+})
+
+it('saves sync by ordered song instance and rejects duplicate or foreign edits', () => {
+  getLibraryDb()!
+    .prepare(
+      "UPDATE mixtape_projects SET info_json=json_set(info_json,'$.editor','studio') WHERE playlist_uuid='mix'"
+    )
+    .run()
+  const rows = listMixtapeItems('mix')
+  const before = getMixtapeProjectBpmEnvelope('mix')
+  const pair = { outgoing: rows[0].id, incoming: rows[1].id }
+  const edit = {
+    ...request,
+    ...before,
+    entries: [],
+    expectedLayout: arrangementLayoutKey(
+      rows.map((r) => ({ ...r, startSec: JSON.parse(r.infoJson!).startSec }))
+    ),
+    expectedTempo: arrangementTempoKey(before),
+    tempoPairEdit: { ...pair, free: true }
+  }
+  saveMixtapeTempoEdit(edit)
+  expect(getMixtapeProjectBpmEnvelope('mix')).toEqual({ ...before, freeTempoPairs: [pair] })
+  expect(() => saveMixtapeTempoEdit(edit)).toThrow('CHANGED')
+  expect(() =>
+    saveMixtapeTempoEdit({ ...edit, tempoPairEdit: { ...edit.tempoPairEdit, incoming: 'foreign' } })
+  ).toThrow('CHANGED')
+  saveMixtapeTempoEdit({ ...edit, tempoPairEdit: { ...pair, free: false } })
+  expect(getMixtapeProjectBpmEnvelope('mix')).toEqual({ ...before, freeTempoPairs: [] })
+})
+
+it('rejects a stale handoff curve atomically with its tempo edit', () => {
+  const rows = listMixtapeItems('mix')
+  const before = getMixtapeProjectBpmEnvelope('mix')
+  const expectedLayout = arrangementLayoutKey(
+    rows.map((r) => ({ ...r, startSec: JSON.parse(r.infoJson!).startSec }))
+  )
+  const handoffAutomation = [
+    {
+      id: rows[0].id,
+      field: 'lowEnvelope',
+      before: [],
+      after: [
+        { sec: 0, gain: 1 },
+        { sec: 2, gain: 0.0001 }
+      ]
+    }
+  ]
+  const edit = {
+    ...request,
+    entries: [],
+    expectedLayout,
+    expectedTempo: arrangementTempoKey(before),
+    handoffAutomation
+  }
+  expect(() =>
+    saveMixtapeTempoEdit({
+      ...edit,
+      handoffAutomation: [
+        ...handoffAutomation,
+        { ...handoffAutomation[0], id: rows[1].id, before: [{ sec: 0, gain: 0.5 }] }
+      ]
+    })
+  ).toThrow()
+  expect(getMixtapeProjectBpmEnvelope('mix')).toEqual(before)
+  expect(JSON.parse(listMixtapeItems('mix')[0].infoJson!).lowEnvelope).toBeUndefined()
+  saveMixtapeTempoEdit(edit)
+  expect(JSON.parse(listMixtapeItems('mix')[0].infoJson!).lowEnvelope).toEqual(
+    handoffAutomation[0].after
+  )
 })

@@ -1,5 +1,10 @@
 import { ref } from 'vue'
-import { readStudioTempoPreset, type StudioTempoPreset } from '@shared/mixtapeArrangement'
+import {
+  readFreeTempoPairs,
+  type FreeTempoPair,
+  readStudioTempoPreset,
+  type StudioTempoPreset
+} from '@shared/mixtapeArrangement'
 import type {
   MixtapeBpmPoint,
   MixtapeProjectBpmEnvelopeSnapshot
@@ -12,6 +17,7 @@ export const mixtapeGlobalTempoEnvelope = ref<MixtapeBpmPoint[]>([])
 const mixtapeGlobalTempoDurationSec = ref(0)
 export const mixtapeGlobalTempoPhaseOffsetSec = ref(0)
 export const mixtapeGlobalTempoSource = ref<MixtapeGlobalTempoSource>('empty')
+export const mixtapeFreeTempoPairs = ref<FreeTempoPair[]>([])
 export const mixtapeStudioTempoPreset = ref<StudioTempoPreset>()
 
 export const resetMixtapeGlobalTempoState = (playlistId: string = '') => {
@@ -20,6 +26,7 @@ export const resetMixtapeGlobalTempoState = (playlistId: string = '') => {
   mixtapeGlobalTempoDurationSec.value = 0
   mixtapeGlobalTempoPhaseOffsetSec.value = 0
   mixtapeGlobalTempoSource.value = 'empty'
+  mixtapeFreeTempoPairs.value = []
   mixtapeStudioTempoPreset.value = undefined
 }
 
@@ -28,6 +35,12 @@ export const applyMixtapeGlobalTempoSnapshot = (params: {
   snapshot: MixtapeProjectBpmEnvelopeSnapshot
   source: MixtapeGlobalTempoSource
 }) => {
+  if (
+    params.snapshot.freeTempoPairs !== undefined ||
+    mixtapeGlobalTempoPlaylistId.value !== params.playlistId
+  ) {
+    mixtapeFreeTempoPairs.value = readFreeTempoPairs(params.snapshot.freeTempoPairs)
+  }
   if (
     params.snapshot.studioTempo !== undefined ||
     mixtapeGlobalTempoPlaylistId.value !== params.playlistId
@@ -54,11 +67,20 @@ export const applyMixtapeGlobalTempoSnapshot = (params: {
   mixtapeGlobalTempoSource.value = params.source
 }
 
+export function masterVstTempo(bpm: number): import('@shared/mixtapeVst').VstTempo {
+  const points = mixtapeGlobalTempoEnvelope.value
+  return {
+    phase: mixtapeGlobalTempoPhaseOffsetSec.value,
+    points: points.length ? points.map((p) => [p.sec, p.bpm]) : [[0, bpm]]
+  }
+}
+
 export const isMixtapeGlobalTempoReady = () => mixtapeGlobalTempoEnvelope.value.length >= 2
 
 export const readMixtapeGlobalTempoSnapshot = (): MixtapeProjectBpmEnvelopeSnapshot => ({
   bpmEnvelope: mixtapeGlobalTempoEnvelope.value.map((point) => ({ ...point })),
   bpmEnvelopeDurationSec: mixtapeGlobalTempoDurationSec.value,
   gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value,
+  freeTempoPairs: readFreeTempoPairs(mixtapeFreeTempoPairs.value),
   studioTempo: mixtapeStudioTempoPreset.value ? { ...mixtapeStudioTempoPreset.value } : undefined
 })

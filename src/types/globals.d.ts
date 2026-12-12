@@ -114,6 +114,10 @@ interface ISongInfo {
   memoryCues?: ISongMemoryCue[]
   mixOrder?: number
   mixtapeItemId?: string
+  mixtapeMixOutSec?: number
+  mixtapeCutCount?: number
+  mixtapeLinked?: boolean
+  mixtapeProjectKey?: string
   mixtapeStartSec?: number
   mixtapeOriginPlaylistUuid?: string
   mixtapeOriginPathSnapshot?: string

@@ -41,7 +41,8 @@ export const resolveMixtapeChapterAudibleEntrySec = (
   const localOffsetSec = mapBaseTrackLocalToFirstLoopedLocal(
     mutedPrefixSec,
     baseDurationSec,
-    loopValue
+    loopValue,
+    snapshot.timeMapInput.localCuts
   )
   return startSec + localOffsetSec
 }

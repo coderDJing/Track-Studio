@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { readMixtapeSampleClips, type MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import {
   createSampleArrangement,
+  linkIncomingSample,
+  sampleLinkTarget,
   placeSampleAt,
   positionLinkedSamples,
   sampleSourceStarts,
@@ -40,6 +42,37 @@ const row = (startSec: number, laneIndex = 0): TimelineTrackLayout => ({
 })
 
 describe('samples linked to their source track', () => {
+  it('pins drops and outgoing audio to the incoming song without replacing their sources', () => {
+    const incoming = { ...row(8, 1), track: { ...source, id: 'next', mixOrder: 2 } }
+    const layout = [row(0), incoming]
+    const file: MixtapeSampleClip = {
+      ...clip,
+      kind: 'full',
+      trackId: '',
+      externalSource: { durationSec: 10, filePath: 'intro.wav' }
+    }
+    for (const original of [file, clip]) {
+      const pinned = linkIncomingSample(original, layout, () => 12)
+      expect(pinned).toEqual({ ...original, followTrackId: 'next', followOffsetSec: 1 })
+      const saved = readMixtapeSampleClips([pinned])[0]
+      expect(saved).toEqual(pinned)
+      expect(sampleLinkTarget(saved, layout, () => 12)).toEqual(incoming)
+      const [moved] = positionLinkedSamples(
+        [saved],
+        new Map([
+          ['next', 24],
+          ['song', 64]
+        ])
+      )
+      expect(moved.startSec).toBe(25)
+      expect(toggleSampleLink(moved, 24)).toEqual({ ...original, startSec: 25 })
+    }
+    expect(linkIncomingSample(file, [row(0)], () => 12)).toEqual(file)
+    expect(
+      linkIncomingSample({ ...file, laneIndex: 10 }, layout, () => 12).followTrackId
+    ).toBeUndefined()
+    expect(readMixtapeSampleClips([{ ...file, followTrackId: 'next' }])).toEqual([])
+  })
   it('keeps the absolute placement in older projects and stores signed offsets for linked clips', () => {
     expect(readMixtapeSampleClips([clip])).toEqual([clip])
     expect(positionLinkedSamples([clip], sampleSourceStarts([row(12)]))[0]).toBe(clip)

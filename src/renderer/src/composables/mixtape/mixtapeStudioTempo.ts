@@ -8,7 +8,7 @@ import { normalizeTrackBpmValue, roundTrackTempoSec } from './trackTempoModel'
 
 type BeatPoint = { beat: number; bpm: number }
 type TrackSpan = { id: string; start: number; end: number; bpm: number }
-type StudioTempoPlan = {
+export type StudioTempoPlan = {
   snapshot: MixtapeProjectBpmEnvelopeSnapshot
   entries: { itemId: string; startSec: number }[]
 }
@@ -28,7 +28,7 @@ function makeBeatTempo(spans: TrackSpan[], preset: StudioTempoPreset): BeatPoint
   if (preset.mode === 'fixed')
     return [
       { beat: 0, bpm: preset.bpm },
-      { beat: lastBeat, bpm: preset.bpm }
+      { beat: lastBeat, bpm: preset.endBpm ?? preset.bpm }
     ]
   const points: BeatPoint[] = [{ beat: 0, bpm: spans[0].bpm }]
   function push(beat: number, bpm: number) {
@@ -115,7 +115,32 @@ export function buildStudioTempoPlan(input: {
   const { before, tracks, sourceDurationOf, preset, appendedIds } = input
   const { spans, clock, fallbackBpm } = tempoLayout(before, tracks, sourceDurationOf)
   if (!spans.length || spans.length !== tracks.length) return null
-  const recipe = makeBeatTempo(spans, preset)
+  if (preset.mode === 'manual') {
+    // New songs inherit the last authored BPM. They never regenerate a manual lane.
+    const tail = before.bpmEnvelope.at(-1)
+    if (!tail) return null
+    const end = roundTrackTempoSec(clock.mapBeatsToSec(Math.max(...spans.map((s) => s.end))))
+    const extend = end > tail.sec + epsilon
+    return {
+      snapshot: {
+        ...before,
+        studioTempo: preset,
+        bpmEnvelope: extend ? [...before.bpmEnvelope, { ...tail, sec: end }] : before.bpmEnvelope,
+        bpmEnvelopeDurationSec: Math.max(before.bpmEnvelopeDurationSec, end)
+      },
+      entries: tracks
+        .filter((t) => !appendedIds || appendedIds.has(t.id))
+        .map((t) => ({ itemId: t.id, startSec: t.startSec ?? 0 }))
+    }
+  }
+  // Keep an existing full-set ramp intact on append. Extend its final speed
+  // rather than jumping back into the slope of a longer, regenerated ramp.
+  const recipe = makeBeatTempo(
+    spans,
+    appendedIds && preset.mode === 'fixed' && preset.endBpm
+      ? { mode: 'fixed', bpm: preset.endBpm }
+      : preset
+  )
   let bpmEnvelope = writeTempoPoints(recipe)
   if (appendedIds && before.bpmEnvelope.length) {
     const incomingStarts = tracks
@@ -172,6 +197,7 @@ export function buildStudioTempoPlan(input: {
         : roundTrackTempoSec(
             rebuilt.mapBeatsToSec(clock.mapSecToBeats(before.gridPhaseOffsetSec ?? 0))
           ),
+      ...(before.freeTempoPairs?.length ? { freeTempoPairs: before.freeTempoPairs } : {}),
       studioTempo: preset
     },
     entries: spans

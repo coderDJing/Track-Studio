@@ -40,6 +40,8 @@ class MixtapeTransportSequencerProcessor extends AudioWorkletProcessor {
       if (!data || typeof data !== 'object') return
       if (data.type === 'set-source') {
         const channels = Array.isArray(data.channels) ? data.channels : []
+        this.vstUntil = undefined
+        this.vstReported = 0
         this.sourceChannels = channels.filter((item) => item instanceof Float32Array)
         this.frameCount = Math.max(0, Number(data.frameCount) || 0)
         this.sourceSampleRate = Math.max(1, Number(data.sampleRate) || sampleRate)
@@ -51,6 +53,13 @@ class MixtapeTransportSequencerProcessor extends AudioWorkletProcessor {
         this.sequenceSegments = []
         this.sequenceTotalFrames = this.frameCount
         this.resetState()
+      } else if (data.type === 'vst') {
+        for (let i = 0; i < data.left.length; i++) {
+          const index = (data.from + i) & (this.sourceChannels[0].length - 1)
+          this.sourceChannels[0][index] = data.left[i]
+          this.sourceChannels[1][index] = data.right[i]
+        }
+        this.vstUntil = data.from + data.left.length
       } else if (data.type === 'set-sequence') {
         const rawSegments = Array.isArray(data.segments) ? data.segments : []
         const segments = []
@@ -124,6 +133,8 @@ class MixtapeTransportSequencerProcessor extends AudioWorkletProcessor {
     const safeFrame = clamp(frameIndex, 0, Math.max(0, this.frameCount - 1))
     const sourceIndex = Math.min(this.sourceChannels.length - 1, channelIndex)
     const channelData = this.sourceChannels[Math.max(0, sourceIndex)]
+    if (this.vstUntil)
+      return safeFrame < this.vstUntil ? channelData[safeFrame & (channelData.length - 1)] : 0
     return channelData?.[safeFrame] || 0
   }
 
@@ -220,6 +231,15 @@ class MixtapeTransportSequencerProcessor extends AudioWorkletProcessor {
       }
     }
 
+    if (this.vstUntil && this.playing && this.vstUntil < this.frameCount) {
+      if (this.currentPlanFrame + 2 >= this.vstUntil) {
+        this.playing = false
+        this.port.postMessage({ type: 'vst-starved' })
+      } else if (this.currentPlanFrame >= (this.vstReported ?? 0) + 512) {
+        this.vstReported = this.currentPlanFrame
+        this.port.postMessage({ type: 'vst-read', frame: this.currentPlanFrame })
+      }
+    }
     this.reportCounter += outputFrames
     if (this.reportCounter >= POSITION_REPORT_INTERVAL) {
       this.reportCounter = 0

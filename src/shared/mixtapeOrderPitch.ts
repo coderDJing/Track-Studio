@@ -1,7 +1,7 @@
 import { getTransposedKey, normalizeCamelotKey } from './keyDisplay'
 import { orderKeyDistance } from './setAutoOrder'
 
-type Song = { key?: string; pitchSemitones?: number }
+type Song = { key?: string; pitchSemitones?: number; masterTempo?: boolean }
 type PitchChoice = { delta: number; head: string; tail: string; cost: number }
 
 // Keep the sound of locked transitions and explicit track transpositions.
@@ -9,7 +9,7 @@ export function orderPitchChoices(songs: Song[]): PitchChoice[] {
   const head = normalizeCamelotKey(songs[0].key || '')
   const tail = normalizeCamelotKey(songs[songs.length - 1].key || '')
   const choices = [{ delta: 0, head, tail, cost: 0 }]
-  if (songs.length === 1 && head && !songs[0].pitchSemitones) {
+  if (songs.length === 1 && head && songs[0].masterTempo !== false && !songs[0].pitchSemitones) {
     for (const delta of [-1, 1]) {
       const key = getTransposedKey(head, delta, 'Camelot')
       choices.push({ delta, head: key, tail: key, cost: 650 })

@@ -1,0 +1,199 @@
+<script setup lang="ts">
+import { computed, onMounted, onScopeDispose } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { formatPlayerTime } from '@shared/playerTime'
+import type { useStudioInputRecorder } from '../../composables/mixtape/useStudioInputRecorder'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+const props = defineProps<{ input: ReturnType<typeof useStudioInputRecorder>; disabled: boolean }>()
+const { t } = useI18n()
+const {
+  phase,
+  active,
+  device,
+  devices,
+  refreshDevices,
+  noise,
+  gainDb,
+  duckDb,
+  elapsed,
+  count,
+  peak,
+  start,
+  stop,
+  save,
+  discard
+} = props.input
+const level = computed(() => Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak.value))))
+const label = computed(() =>
+  t(
+    'mixtape.studio.' +
+      {
+        idle: 'takeStart',
+        opening: 'takeCancel',
+        count: 'takeCancel',
+        recording: 'takeEnd',
+        saving: 'takeSave',
+        failed: 'takeRetry'
+      }[phase.value]
+  )
+)
+function toggle() {
+  if (phase.value === 'failed') void save()
+  else if (!active.value) void start()
+  else stop()
+}
+onMounted(() => {
+  void refreshDevices()
+  navigator.mediaDevices?.addEventListener('devicechange', refreshDevices)
+})
+onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange', refreshDevices))
+</script>
+<template>
+  <div class="studio-input-bar" :data-phase="phase">
+    <BubbleBoxTrigger
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="input-record"
+      :disabled="phase === 'saving' || (!active && disabled)"
+      :title="!active ? t('mixtape.studio.takeHint') : label"
+      :shortcut="phase === 'recording' ? 'Space' : ''"
+      @click="toggle"
+    >
+      <span aria-hidden="true">{{ active ? '■' : '●' }}</span
+      >{{ label }}
+    </BubbleBoxTrigger>
+    <button v-if="phase === 'failed'" type="button" class="discard" @click="discard">
+      {{ t('mixtape.studio.takeDiscard') }}
+    </button>
+    <output aria-live="off">{{
+      phase === 'count'
+        ? t('mixtape.studio.inputCountdown', { n: count })
+        : phase === 'opening'
+          ? t('mixtape.studio.takeOpening')
+          : formatPlayerTime(elapsed)
+    }}</output>
+    <span class="peak" aria-hidden="true"
+      ><i :style="{ width: level + '%' }" :class="{ clip: peak >= 1 }"></i
+    ></span>
+    <select
+      v-model="device"
+      class="device"
+      :disabled="active"
+      :aria-label="t('mixtape.studio.inputDevice')"
+    >
+      <option value="">{{ t('mixtape.studio.inputDefault') }}</option>
+      <option v-for="(d, i) in devices" :key="d.deviceId" :value="d.deviceId">
+        {{ d.label || t('mixtape.studio.inputDeviceN', { n: i + 1 }) }}
+      </option>
+    </select>
+    <label>
+      {{ t('mixtape.studio.inputLevel') }}
+      <input
+        v-model.number="gainDb"
+        type="range"
+        min="-24"
+        max="24"
+        step="1"
+        :aria-valuetext="gainDb + ' dB'"
+        :disabled="phase === 'saving' || phase === 'failed'"
+        @dblclick="gainDb = 0"
+      />
+      <span>{{ gainDb > 0 ? '+' : '' }}{{ gainDb }} dB</span>
+    </label>
+    <label>
+      <input v-model="noise" type="checkbox" :disabled="active" />
+      {{ t('mixtape.studio.inputDenoise') }}
+    </label>
+    <label>
+      {{ t('mixtape.studio.inputDuck') }}
+      <select v-model="duckDb" :disabled="phase === 'saving'">
+        <option v-for="db in [0, 3, 6, 9, 12, 15, 18, 24, 30, 36]" :key="db" :value="db">
+          {{ db === 0 ? t('mixtape.studio.inputDuckOff') : '−' + db + ' dB' }}
+        </option>
+      </select>
+    </label>
+  </div>
+</template>
+<style scoped>
+.studio-input-bar,
+label,
+button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.studio-input-bar {
+  flex: none;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  gap: 6px 12px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-block: 1px solid var(--border);
+}
+button,
+select {
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  height: 24px;
+  font: inherit;
+  background: var(--bg);
+  padding: 0 6px;
+  cursor: pointer;
+}
+input {
+  margin: 0;
+  accent-color: var(--studio-sample);
+}
+input[type='range'] {
+  width: clamp(62px, 8vw, 108px);
+}
+label span {
+  width: 44px;
+}
+.device {
+  width: clamp(120px, 18vw, 250px);
+  text-overflow: ellipsis;
+}
+output {
+  min-width: 46px;
+  color: var(--text);
+  text-align: center;
+}
+.input-record span,
+.discard {
+  color: var(--mixtape-error-soft);
+}
+[data-phase='recording'] .input-record,
+button:hover:enabled {
+  border-color: var(--mixtape-error-soft);
+}
+[data-phase='count'] output {
+  color: var(--studio-amber);
+}
+.peak {
+  width: clamp(58px, 7vw, 112px);
+  height: 7px;
+  background: var(--border);
+}
+.peak i {
+  display: block;
+  height: 100%;
+  background: var(--studio-sample);
+}
+.peak .clip {
+  background: var(--mixtape-error-soft);
+}
+:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+:focus-visible {
+  outline: 1px solid var(--studio-transition);
+  outline-offset: 1px;
+}
+</style>

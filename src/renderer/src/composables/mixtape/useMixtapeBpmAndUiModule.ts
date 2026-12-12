@@ -1,13 +1,18 @@
+import type { MixtapeMixFormat } from '@shared/mixtapeStudioExport'
 import { resolveContextMenuPoint } from '@renderer/utils/contextMenuPosition'
 import type ConfirmDialog from '@renderer/components/confirmDialog'
 import {
   DEFAULT_LANE_COUNT,
   normalizeMixtapeLaneCount
 } from '@renderer/composables/mixtape/constants'
-import { planMixtapeStudioPlacement } from './mixtapeStudioPlacement'
-import { planStudioInitialTransitions } from './mixtapeStudioInitialTransitions'
-import { buildStudioTempoPlan } from './mixtapeStudioTempo'
-import { arrangementTempoKey, readStudioTempoPreset } from '@shared/mixtapeArrangement'
+import { studioInitialPlacement } from './studioInitialPlacement'
+import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
+import { bindFreeTempoTracks } from './studioFreeTempo'
+import {
+  arrangementTempoKey,
+  readFreeTempoPairs,
+  readStudioTempoPreset
+} from '@shared/mixtapeArrangement'
 import { FIXED_MIXTAPE_STEM_MODE } from '@shared/mixtapeStemMode'
 import {
   applyMixtapeGlobalTempoTargetsToTracks,
@@ -105,7 +110,7 @@ type UseMixtapeBpmAndUiModuleContext = {
   chapterDialogVisible: ValueRef<boolean>
   outputRunning: ValueRef<boolean>
   outputPath: ValueRef<string>
-  outputFormat: ValueRef<'wav' | 'mp3'>
+  outputFormat: ValueRef<MixtapeMixFormat>
   outputFilename: ValueRef<string>
   outputProgressKey: ValueRef<string>
   outputProgressPercent: ValueRef<number>
@@ -274,6 +279,16 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     handleTransportPlayFromStart
   } = ctx
 
+  bindFreeTempoTracks(
+    tracks,
+    (track, points) =>
+      buildTrackRuntimeTempoSnapshot({
+        track,
+        sourceDurationSec: resolveTrackSourceDurationSeconds(track),
+        previewClock: { bpmEnvelope: points, freeTempoPairs: [] }
+      }).durationSec
+  )
+
   let bpmAnalysisToken = 0
   let lastBpmAnalysisKey = ''
   let mixtapeItemsRequestToken = 0
@@ -354,6 +369,7 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
       const normalizedSnapshot = {
         expectedTempo: arrangementTempoKey(result),
         studioTempo: studioTempo ?? null,
+        freeTempoPairs: readFreeTempoPairs(result?.freeTempoPairs),
         bpmEnvelope: normalizeMixtapeGlobalBpmEnvelopePoints(
           result?.bpmEnvelope,
           Number(result?.bpmEnvelopeDurationSec) || 0,
@@ -633,58 +649,28 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
         resolveTrackFirstBeatSeconds
       })
       const defaultLayoutSnapshot = persistedGlobalSnapshot || generatedGlobalSnapshot
-      const protectedIds = new Set(result.studioProtectedSources ?? [])
-      const studioPlacement =
-        result.studio && parsedTracks.some(({ startSec }) => startSec === undefined)
-          ? planMixtapeStudioPlacement({
-              tracks: parsedTracks,
-              tempo: defaultLayoutSnapshot,
-              sourceDurationOf: resolveTrackSourceDurationSeconds,
-              protectedIds
-            })
-          : null
-      const { tracks: hydratedTracks, persistedEntries } =
-        studioPlacement ?? materializeGridAlignedTrackStartSecs(parsedTracks, defaultLayoutSnapshot)
-      const placementTempo = studioPlacement
-        ? { ...defaultLayoutSnapshot, gridPhaseOffsetSec: studioPlacement.gridPhaseOffsetSec }
-        : defaultLayoutSnapshot
-      const studioTempo = studioPlacement?.persistedEntries.length
-        ? buildStudioTempoPlan({
-            before: placementTempo,
-            tracks: hydratedTracks,
-            sourceDurationOf: resolveTrackSourceDurationSeconds,
-            preset: persistedGlobalSnapshot?.studioTempo ?? { mode: 'glide' },
-            appendedIds: persistedGlobalSnapshot ? studioPlacement.appendedIds : undefined
-          })
+      const placement = result.studio
+        ? studioInitialPlacement(
+            parsedTracks,
+            defaultLayoutSnapshot,
+            persistedGlobalSnapshot,
+            resolveTrackSourceDurationSeconds,
+            new Set(result.studioProtectedSources ?? [])
+          )
         : null
-      const placed = new Map(studioTempo?.entries.map(({ itemId, startSec }) => [itemId, startSec]))
-      const savedStudioTempo = studioPlacement?.persistedEntries.length
-        ? (studioTempo?.snapshot ?? placementTempo)
-        : null
-      let nextTracks = hydratedTracks.map((track) =>
-        placed.has(track.id) ? { ...track, startSec: placed.get(track.id)! } : track
-      )
-      if (savedStudioTempo && studioPlacement) {
-        const initial = planStudioInitialTransitions({
-          tracks: nextTracks,
-          entries: studioPlacement.persistedEntries.map((entry) => ({
-            ...entry,
-            startSec: placed.get(entry.itemId) ?? entry.startSec
-          })),
-          tempo: savedStudioTempo,
-          appendedIds: studioPlacement.appendedIds,
-          protectedIds,
-          sourceDurationOf: resolveTrackSourceDurationSeconds
-        })
+      const { tracks: nextTracks, persistedEntries } = placement
+        ? { tracks: placement.tracks, persistedEntries: placement.entries }
+        : materializeGridAlignedTrackStartSecs(parsedTracks, defaultLayoutSnapshot)
+      const savedStudioTempo = placement?.snapshot
+      if (savedStudioTempo) {
         await window.electron.ipcRenderer.invoke('mixtape:project:save-tempo-edit', {
           ...savedStudioTempo,
           playlistId,
           expectedTempo: persistedGlobalSnapshot?.expectedTempo,
-          entries: initial.entries,
+          entries: persistedEntries,
           gridPhaseOffsetSec: savedStudioTempo.gridPhaseOffsetSec ?? 0
         })
         if (requestToken !== mixtapeItemsRequestToken) return
-        nextTracks = initial.tracks
       }
       tracks.value = nextTracks
       if (
@@ -837,46 +823,14 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     openBeatAlignDialog(trackId)
   }
 
-  const handleTrackMenuToggleMasterTempo = () => {
-    const trackId = trackContextTrackId.value
-    if (!trackId) return
-    const targetIndex = tracks.value.findIndex((track: MixtapeTrack) => track.id === trackId)
-    if (targetIndex < 0) return
-    const currentTrack = tracks.value[targetIndex]
-    if (!currentTrack) return
-    const nextMasterTempo = currentTrack.masterTempo === false
-    const nextTracks = [...tracks.value]
-    nextTracks.splice(targetIndex, 1, {
-      ...currentTrack,
-      masterTempo: nextMasterTempo
-    })
-    tracks.value = nextTracks
-    if (window?.electron?.ipcRenderer?.invoke) {
-      void window.electron.ipcRenderer
-        .invoke('mixtape:update-track-start-sec', {
-          entries: [
-            {
-              itemId: currentTrack.id,
-              masterTempo: nextMasterTempo
-            }
-          ]
-        })
-        .catch((error: unknown) => {
-          console.error('[mixtape] update master tempo failed', {
-            itemId: currentTrack.id,
-            masterTempo: nextMasterTempo,
-            error
-          })
-        })
-    }
-    closeTrackContextMenu()
-    scheduleTimelineDraw()
-  }
-
-  const handleTrackMenuRemoveFromMixtape = async () => {
-    const playlistId = String(payload.value.playlistId || '').trim()
+  const handleTrackMenuRemoveFromMixtape = () => {
     const trackId = String(trackContextTrackId.value || '').trim()
     closeTrackContextMenu()
+    return removeMixtapeItem(trackId)
+  }
+
+  const removeMixtapeItem = async (trackId: string) => {
+    const playlistId = String(payload.value.playlistId || '').trim()
     if (!playlistId || !trackId || !window?.electron?.ipcRenderer?.invoke) return
     try {
       await window.electron.ipcRenderer.invoke('mixtape:remove', {
@@ -981,9 +935,10 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     loadMixtapeItems,
     closeTrackContextMenu,
     handleTrackContextMenu,
+    openBeatAlignDialog,
     handleTrackMenuAdjustGrid,
-    handleTrackMenuToggleMasterTempo,
     handleTrackMenuRemoveFromMixtape,
+    removeMixtapeItem,
     handleBeatAlignDialogCancel,
     handleBeatAlignGridDefinitionSave,
     handleGlobalPointerDown,

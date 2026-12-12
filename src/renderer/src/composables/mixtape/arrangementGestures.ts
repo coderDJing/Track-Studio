@@ -4,6 +4,35 @@ import type { useMixtape } from '../useMixtape'
 import { planArrangementMove } from './arrangementMove'
 import { snapToMixtapeMasterBeat } from './timelineBeatNavigation'
 
+export function toggleArrangementSelection(selected: ReadonlySet<string>, id: string) {
+  const next = new Set(selected)
+  if (!next.delete(id)) next.add(id)
+  return next
+}
+export async function deleteStudioSamples(
+  mix: ReturnType<typeof useMixtape>,
+  ids: string[],
+  commit: (change: ArrangementChanges) => Promise<boolean>
+) {
+  const remove = new Set(ids)
+  const samples = mix.sampleClips.rawClips.value
+    .filter((clip) => remove.has(clip.id))
+    .map((before) => ({ id: before.id, before, after: null }))
+  if (
+    !samples.length ||
+    samples.length !== remove.size ||
+    !(await commit({ positions: [], samples }))
+  )
+    return
+  const keep = new Set(
+    [...mix.arrangementSelection.value].filter(
+      (id) => !id.startsWith('sample:') || !remove.has(id.slice(7))
+    )
+  )
+  mix.arrangementSelection.value = keep
+  mix.timelineRootRef.value?.focus({ preventScroll: true })
+}
+
 type Rect = { left: number; top: number; width: number; height: number }
 type Item = Rect & { id: string }
 const selector = '[data-mixtape-item-id],[data-sample-id]'
@@ -38,7 +67,6 @@ export function useArrangementGestures(
     const el = root.value
     if (
       !el ||
-      !enabled() ||
       event.button !== 0 ||
       !event.isPrimary ||
       endGesture ||
@@ -49,28 +77,30 @@ export function useArrangementGestures(
       !(event.target instanceof Element)
     )
       return
+    if (event.target.closest('dialog')) return
+    const sampleArea = event.target.closest('[data-sample-row],[data-sample-id]')
+    if (!enabled() && !sampleArea) return
     const item = event.target.closest<HTMLElement>(selector)
     if (
       event.target.closest(
-        'button:not(.sample-clip__body),input,select,[role=slider],.sample-clip__options,.sample-volume-editor'
+        'button:not(.sample-clip__body),input,select,[role=slider],.sample-clip__options,.sample-pitch,.sample-volume-editor'
       )
     )
       return
     const selected = selection.value
     const id = item && keyOf(item)
-    const additive = event.metaKey || event.ctrlKey
+    const modifier = event.metaKey || event.ctrlKey
+    const sampleClick = !!item?.dataset.sampleId
+    const additive = sampleClick ? event.shiftKey : modifier
     if (id && additive) {
       event.preventDefault()
       event.stopPropagation()
-      const next = new Set(selected)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      selection.value = next
+      selection.value = toggleArrangementSelection(selected, id)
       mix.timelineRootRef.value?.focus({ preventScroll: true })
       return
     }
     if (id && (!selected.has(id) || selected.size < 2)) {
-      selection.value = new Set([id])
+      if (!sampleClick || !modifier) selection.value = new Set([id])
       return
     }
     event.preventDefault()
@@ -79,7 +109,9 @@ export function useArrangementGestures(
     const bounds = el.getBoundingClientRect()
     const x = event.clientX - bounds.left,
       y = event.clientY - bounds.top
-    const items = Array.from(el.querySelectorAll<HTMLElement>(selector), (node) => {
+    const targets =
+      sampleArea && (!enabled() || (!id && event.shiftKey)) ? '[data-sample-id]' : selector
+    const items = Array.from(el.querySelectorAll<HTMLElement>(targets), (node) => {
       const r = node.getBoundingClientRect()
       return {
         id: keyOf(node),
@@ -122,10 +154,11 @@ export function useArrangementGestures(
         cy = e.clientY - r.top
       if (move) {
         const requested = anchor + (cx - x) / px
+        const free = e.altKey || (sampleClick && (e.ctrlKey || e.metaKey))
         delta =
           Math.abs(cx - x) < 3
             ? 0
-            : move.clamp((e.altKey ? requested : snapToMixtapeMasterBeat(requested)) - anchor)
+            : move.clamp((free ? requested : snapToMixtapeMasterBeat(requested)) - anchor)
         ghosts.value = delta
           ? items
               .filter((i) => move.ids.has(i.id))
@@ -149,6 +182,8 @@ export function useArrangementGestures(
       update(e)
       endGesture?.()
       if (move && delta) void commit(move.change(delta))
+      else if (id && sampleClick && modifier && Math.abs(e.clientX - event.clientX) < 3)
+        selection.value = toggleArrangementSelection(selected, id)
     }
     el.setPointerCapture(event.pointerId)
     el.addEventListener('pointermove', update)
@@ -172,10 +207,41 @@ export function useArrangementGestures(
   function escape(e: KeyboardEvent) {
     if (
       e.target instanceof Element &&
-      e.target.closest('.sample-volume-editor, #mixtape-order, .studio-track-pitch-popover')
+      e.target.closest(
+        'dialog, .sample-volume-editor, #mixtape-order, .studio-track-pitch-popover, [data-fx-library]'
+      )
     )
       return
-    if (e.key === 'Escape' && (endGesture || selection.value.size) && enabled()) {
+    if (
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      e.target === mix.timelineRootRef.value &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !endGesture &&
+      !document.querySelector('[aria-modal=true],:popover-open')
+    ) {
+      const ids = [...selection.value]
+      if (ids.length && ids.every((id) => id.startsWith('sample:'))) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if (!e.repeat)
+          void deleteStudioSamples(
+            mix,
+            ids.map((id) => id.slice(7)),
+            commit
+          )
+      }
+      return
+    }
+    if (
+      e.key === 'Escape' &&
+      (endGesture || selection.value.size) &&
+      !document.querySelector(':popover-open,[data-phrase-dragging]')
+    ) {
       e.preventDefault()
       e.stopPropagation()
       clear()

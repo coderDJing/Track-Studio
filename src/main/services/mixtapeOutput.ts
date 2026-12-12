@@ -191,16 +191,16 @@ const buildDefaultFilename = () => {
   return `rec-${date}-${time}`
 }
 
-const stripKnownAudioExt = (value: string) => value.replace(/\.(wav|mp3)$/i, '')
+const stripKnownAudioExt = (value: string) => value.replace(/\.(wav|mp3|flac)$/i, '')
 
 export const resolveOutputFilePath = async (
   outputDir: string,
   outputFilename: string,
-  outputFormat: MixtapeOutputFormat,
+  outputFormat: import('../../shared/mixtapeStudioExport').MixtapeMixFormat,
   withCue = false
 ) => {
   await fs.ensureDir(outputDir)
-  const ext = outputFormat === 'mp3' ? '.mp3' : '.wav'
+  const ext = '.' + outputFormat
   const sanitized = sanitizeFilename(outputFilename) || buildDefaultFilename()
   const baseName = stripKnownAudioExt(sanitized) || buildDefaultFilename()
   const available = async (file: string) =>

@@ -1,89 +1,418 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import type { MixtapeStudioMaster } from '@shared/mixtapeStudioMaster'
+import {
+  neutralChannel,
+  normalizeCompressor,
+  compressorParams,
+  compressorRanges,
+  type TrackChannel,
+  type MixtapeStudioMaster
+} from '@shared/mixtapeStudioMaster'
+import { STUDIO_LIMITER_CEILING_DB } from '@shared/mixtapeStudioLimiter'
+import type { useMixtape } from '../../composables/useMixtape'
+import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
+import { useStudioVst } from '../../composables/mixtape/useStudioVst'
+import MixtapeVstRack from './MixtapeVstRack.vue'
+import MixtapeTrackMixer from './MixtapeTrackMixer.vue'
+import {
+  masterReduction,
+  previewStudioChannel
+} from '../../composables/mixtape/mixtapeStudioMasterAudio'
 import {
   readStudioMaster,
   studioMaster,
   updateStudioMaster
-} from '@renderer/composables/mixtape/mixtapeStudioMasterState'
+} from '../../composables/mixtape/mixtapeStudioMasterState'
+import MixtapeMasterSpectrum from './MixtapeMasterSpectrum.vue'
 
-defineProps<{ busy: boolean }>()
-const emit = defineEmits<{ change: []; error: [message: string] }>()
+const props = defineProps<{
+  busy: boolean
+  ui: ReturnType<typeof useMixtapePageUi>
+  mix: ReturnType<typeof useMixtape>
+  monitor: boolean
+  running: boolean
+}>()
+const mixer = ref(false)
+const emit = defineEmits<{
+  locate: [id: string]
+  channelChange: []
+  change: []
+  error: [message: string]
+}>()
 const { t } = useI18n()
 const saving = ref(false)
-const options = ['autoGain', 'limiter'] as const
-
+const plugins = ref(false)
+const rackView = ref<InstanceType<typeof MixtapeVstRack>>()
+const rack = useStudioVst(props.mix, props.ui, ref('master'), saving, true)
+watch(
+  () => props.monitor && plugins.value,
+  (on) => {
+    // Finish the take while its timeline and parameters are still attached.
+    if (!on) rackView.value?.finishTake()
+    rack.visible.value = on
+  }
+)
+const disabled = computed(() => saving.value || props.busy || !studioMaster.value)
+const banks = ['compressor', 'limiter'] as const
+const ranges = {
+  ...compressorRanges,
+  limitGain: { min: -12, max: 24, step: 0.5, unit: 'dB', initial: 0 },
+  ceiling: { min: -12, max: 0, step: 0.1, unit: 'dB', initial: STUDIO_LIMITER_CEILING_DB }
+}
+const controls = { compressor: compressorParams, limiter: ['limitGain', 'ceiling'] } as const
+type Param = keyof typeof ranges
+type Bank = (typeof banks)[number]
+const read = () => ({
+  ...normalizeCompressor(studioMaster.value?.compressor),
+  limitGain: studioMaster.value?.limitGain ?? 0,
+  ceiling: studioMaster.value?.ceiling ?? STUDIO_LIMITER_CEILING_DB
+})
+const draft = ref(read())
+watch(studioMaster, () => {
+  draft.value = read()
+})
+function enabled(key: Bank | 'autoGain') {
+  return key === 'compressor' ? draft.value.enabled : !!studioMaster.value?.[key]
+}
+function showBank(trackMixer: boolean) {
+  plugins.value = false
+  mixer.value = trackMixer
+}
+function showPlugins() {
+  mixer.value = false
+  plugins.value = true
+}
+function message() {
+  emit('error', t('mixtape.studio.masterError'))
+}
 onMounted(async () => {
   try {
     await readStudioMaster()
   } catch (error) {
     console.error('[mixtape] could not read Studio master settings', error)
-    emit('error', t('mixtape.studio.masterError'))
+    message()
   }
 })
-
-async function toggle(key: keyof MixtapeStudioMaster) {
-  if (!studioMaster.value || saving.value) return
+async function save(change: Partial<MixtapeStudioMaster>) {
+  if (disabled.value) return
   saving.value = true
   try {
-    await updateStudioMaster({ [key]: !studioMaster.value[key] })
-    emit('change')
+    await updateStudioMaster(change)
+    if (change.tracks) emit('channelChange')
+    else emit('change')
   } catch (error) {
+    draft.value = read()
     console.error('[mixtape] could not save Studio master settings', error)
-    emit('error', t('mixtape.studio.masterError'))
+    message()
   } finally {
     saving.value = false
   }
 }
+async function saveChannel(id: string, channel: TrackChannel) {
+  await save({ tracks: { [id]: channel } })
+  previewStudioChannel(id, studioMaster.value?.tracks?.[id] ?? neutralChannel)
+}
+function toggle(key: Bank | 'autoGain') {
+  void save(
+    key === 'compressor'
+      ? { compressor: { ...normalizeCompressor(draft.value), enabled: !enabled(key) } }
+      : { [key]: !enabled(key) }
+  )
+}
+function change(param: Param, reset = false) {
+  if (disabled.value) return
+  if (reset) draft.value[param] = ranges[param].initial
+  if (read()[param] === draft.value[param]) return
+  void save(
+    param === 'limitGain' || param === 'ceiling'
+      ? { [param]: draft.value[param] }
+      : { compressor: normalizeCompressor(draft.value) }
+  )
+}
+function text(param: Param) {
+  const unit = ranges[param].unit
+  return (
+    draft.value[param].toFixed(ranges[param].step < 1 ? 1 : 0) + (unit === ':1' ? '' : ' ') + unit
+  )
+}
 </script>
 
 <template>
-  <div class="studio-master-controls">
-    <bubbleBoxTrigger
-      v-for="key in options"
-      :key="key"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="studio-master-toggle"
-      :data-studio-master="key"
-      :disabled="busy || saving || !studioMaster"
-      :aria-pressed="studioMaster?.[key] ?? false"
-      :title="t('mixtape.studio.' + key + 'Hint')"
-      @click="toggle(key)"
-    >
-      {{ t('mixtape.studio.' + key) }}
-    </bubbleBoxTrigger>
+  <div class="master-shell">
+    <nav>
+      <button type="button" :aria-pressed="!mixer && !plugins" @click="showBank(false)">
+        {{ t('mixtape.studio.masterBus') }}
+      </button>
+      <button type="button" data-track-mixer :aria-pressed="mixer" @click="showBank(true)">
+        {{ t('mixtape.studio.trackMixer') }}
+      </button>
+      <button
+        data-master-vst
+        type="button"
+        :aria-pressed="plugins"
+        :disabled="disabled"
+        @click="showPlugins"
+      >
+        ＋ VST3 <template v-if="rack.chain.value.length">· {{ rack.chain.value.length }}</template>
+      </button>
+      <span>{{ t(plugins ? 'mixtape.studio.masterVstHint' : 'mixtape.studio.faderHint') }}</span>
+    </nav>
+    <MixtapeTrackMixer
+      v-if="mixer && monitor"
+      :mix="mix"
+      :disabled="disabled"
+      @locate="emit('locate', $event)"
+      @save="saveChannel"
+    />
+    <div v-if="plugins && monitor" class="master-vst">
+      <MixtapeVstRack ref="rackView" :v="rack" :mix="mix" />
+    </div>
+    <div v-show="!mixer && !plugins" class="studio-master-controls">
+      <section v-for="bank in banks" :key="bank" :class="['master-bank', bank]">
+        <header>
+          <bubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="studio-master-toggle"
+            :data-studio-master="bank"
+            :disabled="disabled"
+            :aria-pressed="enabled(bank)"
+            :title="t('mixtape.studio.' + bank + 'Hint')"
+            @click="toggle(bank)"
+          >
+            <span class="master-switch" aria-hidden="true"></span>
+            <strong>{{ t('mixtape.studio.' + bank) }}</strong>
+          </bubbleBoxTrigger>
+          <span class="reduction" :aria-label="t('mixtape.studio.masterReduction')">
+            <span
+              ><i :style="{ width: Math.min(100, (100 * masterReduction[bank]) / 18) + '%' }"></i
+            ></span>
+            GR {{ masterReduction[bank].toFixed(1) }} dB
+          </span>
+        </header>
+        <label v-for="key of controls[bank]" :key="key">
+          {{ t('mixtape.studio.master_' + key) }}
+          <input
+            v-model.number="draft[key]"
+            type="range"
+            :data-master-param="key"
+            :min="ranges[key].min"
+            :max="ranges[key].max"
+            :step="ranges[key].step"
+            :disabled="disabled"
+            :aria-valuetext="text(key)"
+            @change="change(key)"
+            @dblclick="change(key, true)"
+          />
+          <output>{{ text(key) }}</output>
+        </label>
+        <bubbleBoxTrigger
+          v-if="bank === 'limiter'"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="studio-master-toggle"
+          data-studio-master="autoGain"
+          :disabled="disabled"
+          :aria-pressed="enabled('autoGain')"
+          :title="t('mixtape.studio.autoGainHint')"
+          @click="toggle('autoGain')"
+        >
+          <span class="master-switch" aria-hidden="true"></span>
+          <strong>{{ t('mixtape.studio.autoGain') }}</strong>
+          <small>−7.5 LUFS</small>
+        </bubbleBoxTrigger>
+      </section>
+      <MixtapeMasterSpectrum v-if="monitor && !mixer && !plugins" :mix="mix" :running="running" />
+    </div>
   </div>
 </template>
-
 <style scoped>
-.studio-master-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.studio-master-toggle {
-  padding: 2px 6px;
-  min-height: 23px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.studio-master-toggle[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 13%, var(--bg));
-  border-color: color-mix(in srgb, var(--accent) 64%, var(--border));
+.master-vst {
+  container: fx / size;
+  height: calc(100cqh - 28px);
+  padding: 4px 10px;
+  box-sizing: border-box;
   color: var(--text);
 }
+.master-vst :deep(.rack) {
+  height: 100%;
+  min-height: 96px;
+}
+nav button {
+  white-space: nowrap;
+}
+.master-shell {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+nav {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  padding-inline: 12px;
+  min-height: 25px;
+}
+nav button {
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 9px;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+nav button:hover {
+  background: var(--bg-elev);
+}
+nav button[aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--studio-transition);
+}
+nav span {
+  margin-left: auto;
+}
+@media (max-width: 480px) {
+  nav span {
+    display: none;
+  }
+}
+.studio-master-controls {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(225px, 1fr) minmax(264px, 1.4fr);
+  color: var(--text-secondary);
+  gap: 16px;
+  padding: 5px 14px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.master-bank {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  min-width: 0;
+}
+.master-bank.limiter {
+  border-inline: 1px solid var(--border);
+  padding-inline: 14px;
+}
+header,
+.studio-master-toggle,
+.reduction {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+header {
+  justify-content: space-between;
+  height: 24px;
+}
+.studio-master-toggle {
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 3px 0;
+  font: inherit;
+  font-size: 12px;
+}
+.studio-master-toggle:hover {
+  color: var(--studio-transition);
+}
 .studio-master-toggle:disabled {
-  opacity: 0.55;
-  cursor: default;
+  opacity: 0.5;
+  pointer-events: none;
+}
+.studio-master-toggle small {
+  color: var(--text-secondary);
+}
+.reduction {
+  font: 10px var(--font-mono, monospace);
+  white-space: nowrap;
+}
+.reduction span {
+  display: block;
+  width: clamp(28px, 4vw, 90px);
+  height: 5px;
+  background: var(--border);
+}
+.reduction i {
+  display: block;
+  height: 100%;
+  margin-left: auto;
+  background: var(--studio-amber);
+}
+.master-switch {
+  display: block;
+  width: 23px;
+  height: 12px;
+  border-radius: 9px;
+  background: var(--text-weak);
+}
+.master-switch::after {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: 2px;
+  background: var(--bg);
+  border-radius: 50%;
+}
+[aria-pressed='true'] .master-switch {
+  background: var(--studio-sample);
+}
+[aria-pressed='true'] .master-switch::after {
+  transform: translateX(11px);
+}
+label {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  grid-template-columns: 64px 1fr 54px;
+  min-height: 18px;
+}
+input {
+  width: 100%;
+  min-width: 0;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--studio-sample);
+  cursor: pointer;
+}
+output {
+  color: var(--text);
+  text-align: end;
+  font: 10px var(--font-mono, monospace);
+}
+:focus-visible {
+  outline: 1px solid var(--studio-transition);
+  outline-offset: 2px;
+}
+@media (max-width: 835px) {
+  .studio-master-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .master-bank.limiter {
+    border-right: none;
+    padding-right: 0;
+  }
+  .master-spectrum {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 540px) {
+  .studio-master-controls {
+    grid-template-columns: 1fr;
+  }
+  .master-bank.limiter {
+    border: none;
+    padding: 0;
+  }
 }
 </style>

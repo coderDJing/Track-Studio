@@ -44,12 +44,14 @@ export const buildMixtapeTrackCueMarkers = (params: {
   // 先映射到未重复的轨道时间，再按 Loop 的播放区段展开，不能只画首次出现的位置。
   const baseMap = createTrackTimeMap({
     ...snapshot.timeMapInput,
+    localCuts: undefined,
     loopSegments: undefined,
     loopSegment: undefined
   })
   const sections = buildMixtapeTrackLoopSections(
     snapshot.baseDurationSec,
-    track.loopSegments ?? track.loopSegment
+    track.loopSegments ?? track.loopSegment,
+    snapshot.timeMapInput.localCuts
   )
   const offsetSec = Math.max(0, Number(track.timeBasisOffsetMs) || 0) / 1000
   const markers: MixtapeTrackCueMarker[] = []

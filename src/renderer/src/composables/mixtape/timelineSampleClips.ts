@@ -12,14 +12,63 @@ import {
 } from './timelineTransportPlaybackRate'
 import type { TransportEntry, TransportStemId } from './timelineTransportAudioData'
 import type { MixtapeTrack } from './types'
+import { sampleVstWindow } from './studioSampleVst'
+import { sampleFxAudio } from './studioSampleFx'
 import { sampleEffectsTailSec } from './timelineSampleEffects'
+
+// Group samples by the splice map that was audible when each one was copied.
+export function sampleTrackSources(
+  tracks: readonly MixtapeTrack[],
+  samples: readonly MixtapeSampleClip[],
+  overrides?: ReadonlyMap<string, MixtapeTrack>,
+  trackIds?: ReadonlySet<string>
+) {
+  const byTrack = new Map<string, MixtapeSampleClip[]>()
+  for (const clip of samples) {
+    if (clip.externalSource) continue
+    const list = byTrack.get(clip.trackId)
+    if (list) list.push(clip)
+    else byTrack.set(clip.trackId, [clip])
+  }
+  return tracks.flatMap((current) => {
+    const track = overrides?.get(current.id) ?? current
+    const clips = byTrack.get(track.id)
+    const main = !trackIds || trackIds.has(track.id)
+    if (!main && !clips) return []
+    const groups = new Map<
+      string,
+      { track: MixtapeTrack; main: boolean; clips: MixtapeSampleClip[] }
+    >()
+    const key = JSON.stringify(track.studioCuts ?? [])
+    if (main) groups.set(key, { track, main, clips: [] })
+    for (const clip of clips ?? []) {
+      const stamp = JSON.stringify(clip.sourceCuts ?? [])
+      let group = groups.get(stamp)
+      if (!group) {
+        group = {
+          track: stamp === key ? track : { ...track, studioCuts: clip.sourceCuts },
+          main: false,
+          clips: []
+        }
+        groups.set(stamp, group)
+      }
+      group.clips.push(clip)
+    }
+    return [...groups.values()]
+  })
+}
 
 // A track's mix-out trims its timeline presence. Clips may still reference audio past it.
 export function sampleSourceDuration(
   track: MixtapeTrack,
-  durationOf: (track: MixtapeTrack) => number
+  durationOf: (track: MixtapeTrack) => number,
+  clip: MixtapeSampleClip
 ) {
-  return durationOf(track.mixOutSec ? { ...track, mixOutSec: undefined } : track)
+  return durationOf(
+    track.mixOutSec || track.studioCuts?.length || clip.sourceCuts?.length
+      ? { ...track, mixOutSec: undefined, studioCuts: clip.sourceCuts }
+      : track
+  )
 }
 
 export function sampleClipLength(clip: MixtapeSampleClip, trackDuration: number) {
@@ -37,6 +86,7 @@ export function sampleAudibleLength(clip: MixtapeSampleClip, duration: number, b
     length +
     Math.max(
       tapTail,
+      sampleFxAudio(clip, length, bpm)?.effectTailSec ?? 0,
       sampleEffectsTailSec(clip.effects, clip.sourceStartSec, length, clip.startSec, bpm ?? 120)
     )
   )
@@ -62,6 +112,7 @@ export function samplePlaybackEntries(
         trackId: `echo:${entry.trackId}:${tap}`,
         echoTap: { sourceId: entry.trackId, level: 0.5 ** tap },
         sampleEffects: undefined,
+        studioFx: undefined,
         effectTailSec: undefined,
         startSec,
         syncAnchorSec: startSec,
@@ -108,14 +159,17 @@ export function projectSampleClip(
   if (audioRef && stemMode) stemAudioById.inst = { ...audioRef, stemId: 'inst' }
   const audio = audioRef ?? Object.values(stemAudioById)[0]
   if (!duration || !audio) return null
+  const fx = sampleFxAudio(clip, duration, source.bpm)
   const sourceOffsetSec = resolveTransportEntryTimeMap(source).mapLocalToSource(clip.sourceStartSec)
   return {
     ...source,
     sampleClip: true,
+    pitchSemitones: clip.pitchSemitones ?? source.pitchSemitones,
     rangeStems: false,
     rangeEq: false,
     studioStem: false,
-    studioFx: undefined,
+    studioFx: fx?.studioFx,
+    studioVst: clip.studioVst?.length ? sampleVstWindow(clip, duration) : undefined,
     windowSource: audioRef ? undefined : windowSource,
     replacementRanges: undefined,
     pumpPoints: undefined,
@@ -126,12 +180,9 @@ export function projectSampleClip(
     sampleEq: clip.eqPoints,
     sampleVolume: clip.volumePoints,
     sampleEffects: clip.effects,
-    effectTailSec: sampleEffectsTailSec(
-      clip.effects,
-      clip.sourceStartSec,
-      duration,
-      clip.startSec,
-      source.bpm
+    effectTailSec: Math.max(
+      fx?.effectTailSec ?? 0,
+      sampleEffectsTailSec(clip.effects, clip.sourceStartSec, duration, clip.startSec, source.bpm)
     ),
     ...sampleFades(clip, duration),
     trackId: `sample:${clip.id}`,
@@ -201,7 +252,7 @@ export function sampleTimelineEnd(
     const track = byId.get(clip.trackId)
     const length = sampleAudibleLength(
       clip,
-      track ? sampleSourceDuration(track, durationOf) : 0,
+      track ? sampleSourceDuration(track, durationOf, clip) : 0,
       track?.bpm
     )
     return length ? Math.max(max, clip.startSec + length) : max

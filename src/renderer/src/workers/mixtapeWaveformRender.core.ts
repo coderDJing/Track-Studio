@@ -1,3 +1,7 @@
+import {
+  STUDIO_DRAW_BARS_ZOOM,
+  STUDIO_DRAW_BEATS_ZOOM
+} from '@renderer/composables/mixtape/constants'
 import { createFrameRenderer } from './mixtapeWaveformRender.frame'
 import { RendererFilePathMap } from '@renderer/utils/filePathComparison'
 import { createTileRenderer } from './mixtapeWaveformRender.tile'
@@ -15,13 +19,7 @@ const FRAME_RENDER_INTERVAL_MS = 16
 const PRE_RENDER_PAUSE_ON_INTERACTION_MS = 16
 const PRE_RENDER_PROGRESS_MIN_INTERVAL_MS = 66
 const RAW_WAVEFORM_MIN_ZOOM = 0.1
-const ZOOM_MAX = 20
 const WAVEFORM_TILE_WIDTH = 1200
-const GRID_DETAIL_SPLIT_MIN_ZOOM = RAW_WAVEFORM_MIN_ZOOM
-const GRID_DETAIL_SPLIT_MAX_ZOOM = ZOOM_MAX
-const GRID_DETAIL_SPLIT_SPAN = Math.max(0, GRID_DETAIL_SPLIT_MAX_ZOOM - GRID_DETAIL_SPLIT_MIN_ZOOM)
-const GRID_DOWNBEAT_LINE_ZOOM = 3
-const GRID_BEAT_LINE_ZOOM = GRID_DETAIL_SPLIT_MIN_ZOOM + (GRID_DETAIL_SPLIT_SPAN * 2) / 3
 const GRID_DOWNBEAT_WIDTH_MIN = 1.6
 const GRID_DOWNBEAT_WIDTH_MAX = 2.6
 const GRID_DOWNBEAT_WIDTH_MAX_ZOOM = 1.2
@@ -78,8 +76,8 @@ const frameRenderer = createFrameRenderer({
   debugTrackLines: MIXTAPE_DEBUG_TRACK_LINES,
   rawWaveformMinZoom: RAW_WAVEFORM_MIN_ZOOM,
   waveformHeightScale: MIXTAPE_WAVEFORM_HEIGHT_SCALE,
-  gridDownbeatLineZoom: GRID_DOWNBEAT_LINE_ZOOM,
-  gridBeatLineZoom: GRID_BEAT_LINE_ZOOM,
+  gridDownbeatLineZoom: STUDIO_DRAW_BARS_ZOOM,
+  gridBeatLineZoom: STUDIO_DRAW_BEATS_ZOOM,
   gridDownbeatWidthMin: GRID_DOWNBEAT_WIDTH_MIN,
   gridDownbeatWidthMax: GRID_DOWNBEAT_WIDTH_MAX,
   gridDownbeatWidthMaxZoom: GRID_DOWNBEAT_WIDTH_MAX_ZOOM,

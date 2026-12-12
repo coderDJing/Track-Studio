@@ -188,6 +188,9 @@ export function createMashupSourcePhrases(
         {
           id: 'mashup-source-analysis',
           trackId: item.track.id,
+          ...(item.track.studioCuts?.length && {
+            sourceCuts: item.track.studioCuts.map((c) => ({ ...c }))
+          }),
           kind,
           startSec: 0,
           sourceStartSec: start,

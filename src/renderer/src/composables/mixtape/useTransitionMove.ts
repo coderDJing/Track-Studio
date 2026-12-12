@@ -22,12 +22,15 @@ export function useTransitionMove(
       .filter((item) => item.track.id === pair.outgoing || item.track.id === pair.incoming)
     if (tracks.length !== 2) return null
     const data = tracks.map(({ track, startSec }) => {
-      const { durationSec: duration, baseDurationSec: baseDuration } =
-        buildTrackRuntimeTempoSnapshot({
-          track,
-          sourceDurationSec: mix.resolveTrackSourceDurationSeconds(track)
-        })
-      return { track, startSec, duration, baseDuration }
+      const {
+        durationSec: duration,
+        baseDurationSec: baseDuration,
+        timeMapInput
+      } = buildTrackRuntimeTempoSnapshot({
+        track,
+        sourceDurationSec: mix.resolveTrackSourceDurationSeconds(track)
+      })
+      return { track, startSec, duration, baseDuration, cuts: timeMapInput.localCuts }
     })
     return planTransitionMove(pair, data, mix.mixtapeMixMode.value === 'stem')
   })

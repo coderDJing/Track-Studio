@@ -1,3 +1,4 @@
+import { masterGainRange } from '../../shared/mixtapeStudioExport'
 import { mixtapeWavCodecs } from '../../shared/mixtapeWav'
 import type { MixtapeStreamDestination } from '../../shared/mixtapeStudioExport'
 import { open, mkdtemp, mkdir, rename, rm, type FileHandle } from 'node:fs/promises'
@@ -6,9 +7,88 @@ import { basename, join, isAbsolute } from 'node:path'
 import { resolveOutputFilePath } from './mixtapeOutput'
 import { ensureExecutableOnMac, resolveBundledFfmpegPath } from '../ffmpeg'
 import { runProcess } from './mixtapeStemSeparationShared'
-import { MixtapeStudioLimiter } from '../../shared/mixtapeStudioLimiter'
+import { StudioDynamics } from '../../shared/mixtapeStudioDynamics'
+import type { MixtapeStudioMaster } from '../../shared/mixtapeStudioMaster'
 
+import { launchVst } from './mixtapeVstProcess'
+import {
+  gateVstInput,
+  vstWetCurve,
+  activeVstSlot,
+  nativeVstLanes,
+  type VstSlot,
+  type VstTempo
+} from '../../shared/mixtapeVst'
 const blockFrames = 65536
+
+// Each insert owns one continuous pass over the already summed scratch file.
+// Compensated output never overtakes the input cursor, so this is safe in place.
+async function insertMasterEffect(
+  file: FileHandle,
+  slot: VstSlot,
+  rate: number,
+  frames: number,
+  offset: number,
+  bpm: number,
+  tempo: VstTempo | undefined,
+  signal: AbortSignal,
+  check: () => void
+) {
+  check()
+  const { installedVst, vstBinary } = await import('./mixtapeVstCatalog')
+  const effect = await installedVst(slot.uid)
+  check()
+  const wetAt = vstWetCurve(slot)
+  const host = launchVst(vstBinary(), 'render', effect.file, slot.uid, {
+    rate,
+    bpm,
+    tempo,
+    offset,
+    state: slot.state,
+    lanes: nativeVstLanes(slot)
+  })
+  const abort = () => host.close()
+  signal.addEventListener('abort', abort)
+  try {
+    const { latency } = (await host.ready) as { latency: number }
+    if (!Number.isSafeInteger(latency) || latency < 0 || latency > rate * 5)
+      throw Error('Invalid VST3 latency')
+    const block = Buffer.alloc(blockFrames * 8)
+    const dry = Buffer.alloc(blockFrames * 8)
+    for (let pos = 0; pos < frames + latency; pos += blockFrames) {
+      check()
+      const count = Math.min(blockFrames, frames + latency - pos)
+      const source = Math.max(0, Math.min(count, frames - pos))
+      if (source) await readBlock(file, block.subarray(0, source * 8), pos * 8)
+      block.fill(0, source * 8)
+      const input = new Float32Array(block.buffer, block.byteOffset, Math.ceil(count / 256) * 512)
+      if (slot.range) gateVstInput(input, slot.range, (i) => offset + (pos + i) / rate)
+      const wet = await host.process(input)
+      const skip = Math.max(0, latency - pos)
+      if (skip >= count) continue
+      const dest = (pos + skip - latency) * 8
+      const result = wet.subarray(skip * 2, count * 2)
+      if (slot.mix !== 1 || wetAt) {
+        const bytes = dry.subarray(0, result.byteLength)
+        await readBlock(file, bytes, dest)
+        const plain = new Float32Array(bytes.buffer, bytes.byteOffset, result.length)
+        for (let i = 0; i < result.length; i += 2) {
+          const amount = wetAt?.(offset + (pos + skip - latency + i / 2) / rate) ?? slot.mix
+          for (let j = i; j < i + 2; j++)
+            result[j] = amount ? plain[j] + (result[j] - plain[j]) * amount : plain[j]
+        }
+      }
+      await writeBlock(file, Buffer.from(result.buffer, result.byteOffset, result.byteLength), dest)
+    }
+    host.finish()
+  } catch (e) {
+    host.close()
+    check()
+    throw Error('VST3: ' + slot.name, { cause: e })
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
 
 async function readBlock(file: FileHandle, block: Buffer, position: number) {
   let offset = 0
@@ -32,14 +112,13 @@ async function writeBlock(file: FileHandle, block: Buffer, position: number) {
   }
 }
 
-async function writeLimitedMaster(
+async function writeProcessedMaster(
   source: FileHandle,
+  limiter: StudioDynamics,
   target: string,
-  rate: number,
   frames: number,
   check: () => void
 ) {
-  const limiter = new MixtapeStudioLimiter(rate)
   const file = await open(target, 'wx')
   const scratch = Buffer.alloc(blockFrames * 8)
   const total = frames + limiter.latency
@@ -75,9 +154,21 @@ export async function startOutputStream(
     !destination ||
     !isAbsolute(destination.outputPath) ||
     !destination.outputFilename?.trim() ||
+    (destination.masterGainDb !== undefined &&
+      (!Number.isFinite(destination.masterGainDb) ||
+        destination.masterGainDb < masterGainRange.min ||
+        destination.masterGainDb > masterGainRange.max)) ||
     (destination.bitDepth !== undefined &&
       !Object.hasOwn(mixtapeWavCodecs, destination.bitDepth)) ||
-    !['wav', 'mp3'].includes(destination.outputFormat) ||
+    !['wav', 'mp3', 'flac'].includes(destination.outputFormat) ||
+    (destination.trimFrames !== undefined &&
+      (!destination.trimFrames ||
+        !Number.isSafeInteger(destination.trimFrames.start) ||
+        !Number.isSafeInteger(destination.trimFrames.end) ||
+        destination.trimFrames.start < 0 ||
+        destination.trimFrames.start >= destination.trimFrames.end ||
+        destination.trimFrames.end > frames ||
+        !!destination.chapters?.length)) ||
     !Number.isInteger(rate) ||
     rate < 8000 ||
     rate > 192000 ||
@@ -104,13 +195,17 @@ export async function startOutputStream(
   const check = () => {
     if (controller.signal.aborted) throw Error('mixtape.outputCancelled')
   }
+  const trim = destination.trimFrames
+  const masterGainDb = destination.masterGainDb ?? 0
   let scanned = false
+  let processed: string | undefined
   return {
     abort: () => controller.abort(),
     async add(frame: number, samples: Float32Array) {
       check()
       if (
         scanned ||
+        processed !== undefined ||
         !Number.isInteger(frame) ||
         frame < 0 ||
         !(samples instanceof Float32Array) ||
@@ -126,17 +221,48 @@ export async function startOutputStream(
       for (let i = 0; i < samples.length; i++) previous[i] += samples[i]
       await writeBlock(file, block, frame * 8)
     },
-    async peak() {
+    async peak(settings?: MixtapeStudioMaster, offset = 0, bpm = 120, tempo?: VstTempo) {
+      const chain = settings?.vst?.filter(activeVstSlot) ?? []
+      if (!Number.isFinite(offset) || Math.abs(offset) > 86400 || !(bpm > 0 && bpm <= 1000))
+        throw Error('MIXTAPE_INVALID_OUTPUT')
+      const signature = JSON.stringify([chain, offset, bpm, tempo])
+      if (processed !== undefined && processed !== signature)
+        throw Error('MIXTAPE_ALREADY_PROCESSED')
+      if (processed === undefined) {
+        processed = 'processing'
+        for (const slot of chain)
+          await insertMasterEffect(
+            file,
+            slot,
+            rate,
+            frames,
+            offset,
+            bpm,
+            tempo,
+            controller.signal,
+            check
+          )
+        processed = signature
+      }
+      // Feed the compressor its preroll but only report peaks in the exported range.
+      const dynamics =
+        settings?.compressor?.enabled && !settings.limiter
+          ? new StudioDynamics(rate, { ...settings, limiter: false }, masterGainDb)
+          : undefined
+      const scale = dynamics ? 1 : 10 ** (masterGainDb / 20)
+      const first = trim?.start ?? 0
       let peak = 0,
         peakFrame = 0
       const scratch = Buffer.alloc(blockFrames * 8)
-      for (let frame = 0; frame < frames; frame += blockFrames) {
+      const end = trim?.end ?? frames
+      for (let frame = dynamics ? 0 : first; frame < end; frame += blockFrames) {
         check()
-        const block = scratch.subarray(0, Math.min(blockFrames, frames - frame) * 8)
+        const block = scratch.subarray(0, Math.min(blockFrames, end - frame) * 8)
         await readBlock(file, block, frame * 8)
         const samples = new Float32Array(block.buffer, block.byteOffset, block.length / 4)
-        for (let i = 0; i < samples.length; i++) {
-          const value = Math.abs(samples[i])
+        dynamics?.processInterleaved(samples)
+        for (let i = Math.max(0, (first - frame) * 2); i < samples.length; i++) {
+          const value = Math.abs(samples[i]) * scale
           if (!Number.isFinite(value)) throw Error('MIXTAPE_INVALID_MASTER_SAMPLE')
           if (value > peak) {
             peak = value
@@ -147,14 +273,29 @@ export async function startOutputStream(
       scanned = true
       return { peak, sec: peakFrame / rate }
     },
-    async finish(limiter: boolean | 'studio') {
+    async finish(limiter: boolean | 'studio', settings?: MixtapeStudioMaster) {
       check()
       if (!scanned) throw Error('MIXTAPE_OUTPUT_NOT_SCANNED')
       const { outputFormat, outputPath, outputFilename, bitDepth } = destination
       const encoded = join(dir, 'render.' + outputFormat),
         ffmpeg = resolveBundledFfmpegPath()
-      const input = limiter === 'studio' ? join(dir, 'limited.f32') : path
-      if (limiter === 'studio') await writeLimitedMaster(file, input, rate, frames, check)
+      const processMaster =
+        limiter === 'studio' || settings?.compressor?.enabled || masterGainDb !== 0
+      const input = processMaster ? join(dir, 'processed.f32') : path
+      if (processMaster)
+        await writeProcessedMaster(
+          file,
+          new StudioDynamics(rate, { ...settings, limiter: limiter === 'studio' }, masterGainDb),
+          input,
+          frames,
+          check
+        )
+      const filters = [
+        ...(limiter === true ? ['alimiter=limit=0.98855:level=0:latency=1'] : []),
+        ...(trim
+          ? ['atrim=start_sample=' + trim.start + ':end_sample=' + trim.end, 'asetpts=PTS-STARTPTS']
+          : [])
+      ]
       await ensureExecutableOnMac(ffmpeg)
       await runProcess(
         ffmpeg,
@@ -170,10 +311,12 @@ export async function startOutputStream(
           '-i',
           input,
           ...(comment ? ['-metadata', `comment=${comment}`] : []),
-          ...(limiter === true ? ['-af', 'alimiter=limit=0.98855:level=0:latency=1'] : []),
+          ...(filters.length ? ['-af', filters.join(',')] : []),
           ...(outputFormat === 'mp3'
             ? ['-c:a', 'libmp3lame', '-b:a', '320k']
-            : ['-c:a', mixtapeWavCodecs[bitDepth ?? 16], '-rf64', 'auto']),
+            : outputFormat === 'flac'
+              ? ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24']
+              : ['-c:a', mixtapeWavCodecs[bitDepth ?? 16], '-rf64', 'auto']),
           encoded
         ],
         { signal: controller.signal }

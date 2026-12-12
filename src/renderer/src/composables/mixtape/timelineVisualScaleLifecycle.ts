@@ -16,8 +16,6 @@ type TimelineVisualScaleLifecycleCtx = {
   timelineVisualScale: BridgeRef<number>
   layoutScaleDeps: Array<BridgeRef<unknown>>
   resolveTimelineScaleForHeight: (height: number) => number
-  timelineVisualScaleMin: number
-  timelineVisualScaleMax: number
   scheduleTimelineDraw: () => void
   scheduleFullPreRender: () => void
   scheduleWorkerPreRender: () => void
@@ -50,8 +48,6 @@ export const setupTimelineVisualScaleLifecycle = (ctx: TimelineVisualScaleLifecy
     timelineVisualScale,
     layoutScaleDeps,
     resolveTimelineScaleForHeight,
-    timelineVisualScaleMin,
-    timelineVisualScaleMax,
     scheduleTimelineDraw,
     scheduleFullPreRender,
     scheduleWorkerPreRender,
@@ -80,10 +76,7 @@ export const setupTimelineVisualScaleLifecycle = (ctx: TimelineVisualScaleLifecy
     if (!root) return
     const availableHeight = Math.max(0, Number(root.clientHeight || 0))
     if (!availableHeight) return
-    const nextScale = Math.max(
-      timelineVisualScaleMin,
-      Math.min(timelineVisualScaleMax, resolveTimelineScaleForHeight(availableHeight))
-    )
+    const nextScale = resolveTimelineScaleForHeight(availableHeight)
     if (nextScale === timelineVisualScale.value) return
     timelineVisualScale.value = nextScale
     scheduleTimelineDraw()

@@ -1,3 +1,4 @@
+import { STUDIO_TRACK_MAX_HEIGHT } from './studioTimelineGeometry'
 import { resolveTrackEchoTiming } from './timelineBeatNavigation'
 import { echoTailEnd } from '@shared/mixtapeEchoOut'
 import { computed } from 'vue'
@@ -17,6 +18,7 @@ import {
   resolveMixtapeStoredLaneIndex,
   resolveMixtapeTrackLaneBaseHeight,
   resolveTimelineGridBarWidth,
+  studioGridDetail,
   WAVEFORM_TILE_WIDTH,
   ZOOM_MAX,
   ZOOM_MIN
@@ -78,6 +80,7 @@ type TimelineHelpersContext = {
   tracks: ValueRef<MixtapeTrack[]>
   laneCount?: ValueRef<number>
   mixtapeMixMode: ValueRef<MixtapeMixMode>
+  stemView?: ValueRef<1 | 2 | 4>
   mixtapeStemMode?: ValueRef<unknown>
   t: (key: string) => string
   libraryUtils: WaveformLibrary
@@ -197,18 +200,19 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
   const resolveTimelineVisualScale = () => {
     const numeric = Number(timelineVisualScale?.value)
     if (!Number.isFinite(numeric) || numeric <= 0) return 1
-    return Math.max(0.56, numeric)
+    return numeric
   }
 
   const resolvedLaneCount = computed(() => normalizeMixtapeLaneCount(laneCount?.value))
 
-  const resolveLaneHeightForZoom = (_value: number) =>
-    Math.max(
-      envelopeLaneExpanded?.value ? 200 : 0,
-      Math.round(
-        resolveMixtapeTrackLaneBaseHeight(resolvedLaneCount.value) * resolveTimelineVisualScale()
-      )
+  const resolveLaneHeightForZoom = (_value: number) => {
+    const normal = Math.round(
+      resolveMixtapeTrackLaneBaseHeight(resolvedLaneCount.value) * resolveTimelineVisualScale()
     )
+    return envelopeLaneExpanded?.value
+      ? Math.min(STUDIO_TRACK_MAX_HEIGHT, Math.max(200, Math.round(normal * 1.5)))
+      : normal
+  }
 
   const resolveTimelineBufferId = (zoomValue: number) =>
     `z:${Math.round(zoomValue * 1000)}:h:${resolveLaneHeightForZoom(zoomValue)}:l:${resolvedLaneCount.value}`
@@ -229,8 +233,11 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     const safeHeight = Math.max(1, Math.round(Number(laneHeightValue) || 0))
     const safeCount = Math.max(1, Math.floor(Number(laneCountValue) || 1))
     const safeIndex = Math.max(0, Math.min(safeCount - 1, Math.floor(Number(laneIndexValue) || 0)))
-    const start = Math.floor((safeHeight * safeIndex) / safeCount)
-    const end = Math.floor((safeHeight * (safeIndex + 1)) / safeCount)
+    // Keep the first stem below the opaque clip header (20px) and beat ruler (14px).
+    const top = isStemMixMode() ? Math.min(34, Math.max(0, safeHeight - safeCount)) : 0
+    const drawable = safeHeight - top
+    const start = top + Math.floor((drawable * safeIndex) / safeCount)
+    const end = top + Math.floor((drawable * (safeIndex + 1)) / safeCount)
     return {
       offset: start,
       height: Math.max(1, end - start)
@@ -623,7 +630,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
     height: number,
     level: TimelineGridLineLevel
   ) => {
-    const coreWidth = Math.max(1, width)
+    const coreWidth = normalizedRenderZoom.value < 3 ? 1 : Math.max(1, width)
     const style = resolveGridLineStyle(level)
     const haloWidth = Math.max(coreWidth, coreWidth + style.haloExtraWidth)
     const centerX = x + coreWidth / 2
@@ -655,7 +662,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
       track,
       sourceDurationSec,
       durationSec: safeDurationSec,
-      zoom: normalizedRenderZoom.value
+      zoom: studioGridDetail(normalizedRenderZoom.value)
     })
     const visibleGridLines = snapshot.visibleGridLines
     if (endX <= startX || width <= 0 || height <= 0 || !visibleGridLines.length) return
@@ -677,7 +684,7 @@ export const createTimelineHelpersModule = (ctx: TimelineHelpersContext) => {
   }
 
   const { resolveWaveformListRoot, resolveTrackWaveformSources, resolveTrackWaveformFilePaths } =
-    createTimelineWaveformSources(libraryUtils, isStemMixMode)
+    createTimelineWaveformSources(libraryUtils, isStemMixMode, ctx.stemView)
 
   const isWaveformReady = (track: MixtapeTrack) => {
     void waveformVersion?.value

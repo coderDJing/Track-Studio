@@ -1,3 +1,5 @@
+import { selectionGrid } from './studioRangeSelection'
+import { useStudioTrackEdits } from './useStudioTrackEdits'
 import { useMixtapeTrackPitch } from './useMixtapeTrackPitch'
 import { useMixtapeStudioSourceMenu } from './useMixtapeStudioSourceMenu'
 import { planStemRangeEdit, type StemRangeAction } from '@shared/mixtapeVocalOnly'
@@ -13,7 +15,7 @@ import { TIMELINE_SIDE_PADDING_PX } from './constants'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import { resolveSampleLanePlacements } from './mixtapeSamplePlacement'
 import { sampleClipLength, sampleSourceDuration } from './timelineSampleClips'
-import { sampleSourceStarts } from './mixtapeSampleLinks'
+import { sampleSourceStarts, linkIncomingSample } from './mixtapeSampleLinks'
 import { snapToMixtapeMasterBeat } from './timelineBeatNavigation'
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import ascendingOrderAsset from '@renderer/assets/ascending-order.svg?asset'
@@ -42,7 +44,6 @@ import { useMixtapeProjectGain } from '@renderer/composables/mixtape/useMixtapeP
 import confirmDialog from '@renderer/components/confirmDialog'
 import type {
   MixtapeEnvelopeParamId,
-  MixtapeTrack,
   MixtapeWaveformStemId,
   TimelineTrackLayout
 } from '@renderer/composables/mixtape/types'
@@ -108,6 +109,12 @@ export const useMixtapePageUi = ({
       directAction: 'mixtape.menuChapters'
     },
     {
+      name: 'mixtape.studio.autoMixTitle',
+      subMenu: [],
+      directAction: 'mixtape.studio.autoMixTitle',
+      disabled: !cueOverlap.canOpen.value
+    },
+    {
       name: 'mixtape.cueOverlapTitle',
       subMenu: [],
       directAction: 'mixtape.cueOverlapTitle',
@@ -121,8 +128,8 @@ export const useMixtapePageUi = ({
       return
     }
     if (projectGainBusy.value) return
-    if (key === 'mixtape.cueOverlapTitle') {
-      void cueOverlap.open()
+    if (key === 'mixtape.cueOverlapTitle' || key === 'mixtape.studio.autoMixTitle') {
+      void cueOverlap.open(key === 'mixtape.studio.autoMixTitle')
       return
     }
     if (key === 'mixtape.menuOutput' && !canOutputFromTitle.value) return
@@ -205,11 +212,15 @@ export const useMixtapePageUi = ({
     resolveSampleLanePlacements(
       mixtape.sampleClips.clips.value,
       mixtape.laneTracks.value,
-      mixtape.resolveTrackDurationSeconds
+      mixtape.resolveTrackDurationSeconds,
+      true
     )
   )
   const overviewSamplesByLane = computed(() => {
-    const groups = mixtape.laneIndices.value.map(
+    const groups = Array.from(
+      {
+        length: Math.max(2, ...Array.from(sampleDisplayLaneById.value.values(), (lane) => lane + 1))
+      },
       () =>
         [] as {
           id: string
@@ -230,7 +241,7 @@ export const useMixtapePageUi = ({
           width: Math.round(
             sampleClipLength(
               clip,
-              track ? sampleSourceDuration(track, mixtape.resolveTrackDurationSeconds) : 0
+              track ? sampleSourceDuration(track, mixtape.resolveTrackDurationSeconds, clip) : 0
             ) * scale
           )
         })
@@ -252,7 +263,8 @@ export const useMixtapePageUi = ({
   const saveSampleClip = async (
     clip: MixtapeSampleClip | null,
     id = clip?.id ?? '',
-    record = true
+    record = true,
+    streamingInsert = false
   ): Promise<boolean> => {
     if (sampleClipsBusy.value) return false
     const before = readSample(id),
@@ -262,7 +274,7 @@ export const useMixtapePageUi = ({
       showToast(mixtape.t('mixtape.sampleSaveFailed'))
       return false
     }
-    if (mixtape.transportPlaying.value || mixtape.transportDecoding.value)
+    if (!streamingInsert && (mixtape.transportPlaying.value || mixtape.transportDecoding.value))
       void mixtape.startTransportFrom(mixtape.playheadSec.value)
     if (record) envelopeEditor.recordSampleChange({ type: 'sample', id, project, clip: before })
     return true
@@ -351,44 +363,56 @@ export const useMixtapePageUi = ({
     isTrackPositionMode.value ? positionLockMarkers(mixtape.laneTracks.value.flat()) : []
   )
   const savingPositionLock = ref(false)
-  const togglePositionLock = async (marker: PositionLockMarker) => {
-    if (savingPositionLock.value) return
-    const playlistId = mixtape.mixtapePlaylistId.value
-    savingPositionLock.value = true
-    try {
-      const members: { id: string; positionLockIds: string[] }[] =
-        await window.electron.ipcRenderer.invoke('mixtape:set-position-lock', {
-          playlistId,
-          firstId: marker.first.track.id,
-          secondId: marker.second.track.id,
-          locked: !marker.locked
-        })
-      if (mixtape.mixtapePlaylistId.value !== playlistId) return
-      for (const member of members) {
-        const track = mixtape.tracks.value.find((item) => item.id === member.id)
-        if (track) track.positionLockIds = member.positionLockIds
-      }
-    } catch (error) {
-      console.error('[mixtape] save position lock failed', error)
-      showToast(mixtape.t('mixtape.positionLockError'))
-    } finally {
-      savingPositionLock.value = false
-    }
-  }
+  const trackEdits = useStudioTrackEdits(
+    mixtape,
+    envelopeEditor,
+    savingPositionLock,
+    () =>
+      projectGainBusy.value ||
+      sampleClipsBusy.value ||
+      mixtape.outputRunning.value ||
+      envelopeEditor.savingStemEdit.value,
+    () => {
+      audition.close()
+      mixtape.handleTransportStop()
+    },
+    showToast
+  )
+  const togglePositionLock = (marker: Pick<PositionLockMarker, 'first' | 'second' | 'locked'>) =>
+    trackEdits.locks([[marker.first.track.id, marker.second.track.id]], !marker.locked)
   const activeStem = computed(() =>
     MIXTAPE_STEM_SEGMENT_PARAMS.find((stem) => stem === selectedMixParam.value)
   )
   const canSelectSample = (item: TimelineTrackLayout) =>
     selectedMixParam.value === 'sample' && durationOf(item) > 0
-  const sampleSelectionProps = (item: TimelineTrackLayout) => ({
+  const sampleSelectionProps = (
+    item: TimelineTrackLayout,
+    region?: ReturnType<typeof import('./useStudioLoopRegion').useStudioLoopRegion>
+  ) => ({
+    region,
+    playlistId: mixtape.mixtapePlaylistId.value,
     item,
     duration: durationOf(item),
     enabled: sampleSourceId.value === item.track.id,
-    busy: sampleClipsBusy.value || envelopeEditor.savingStemEdit.value,
-    resolveBeats: envelopeEditor.trackBeatTimes,
+    busy:
+      sampleClipsBusy.value ||
+      savingPositionLock.value ||
+      projectGainBusy.value ||
+      envelopeEditor.savingStemEdit.value,
+    resolveBeats: (row: TimelineTrackLayout, duration: number) =>
+      selectionGrid(
+        row,
+        duration,
+        mixtape.renderZoomLevel.value,
+        mixtape.resolveTrackSourceDurationSeconds(row.track),
+        envelopeEditor.trackBeatTimes
+      ),
     onSelect: () => {
       sampleSourceId.value = item.track.id
+      mixtape.arrangementSelection.value = new Set([item.track.id])
     },
+    onDuplicate: (start: number, end: number) => trackEdits.duplicate(item, start, end),
+    onSplice: (start: number, end: number) => trackEdits.splice(item, start, end),
     onStemRange: (action: StemRangeAction, startSec: number, endSec: number) => {
       void envelopeEditor.setStemRanges(
         mixtape.mixtapePlaylistId.value,
@@ -406,17 +430,29 @@ export const useMixtapePageUi = ({
       const lanes = resolveSampleLanePlacements(
         [...mixtape.sampleClips.clips.value, clip],
         mixtape.laneTracks.value,
-        mixtape.resolveTrackDurationSeconds
+        mixtape.resolveTrackDurationSeconds,
+        true
       )
       const laneIndex = lanes.get(clip.id)
-      if (laneIndex !== undefined) void saveSampleClip({ ...clip, laneIndex })
+      if (laneIndex !== undefined)
+        void saveSampleClip(
+          linkIncomingSample(
+            { ...clip, laneIndex },
+            mixtape.laneTracks.value.flat(),
+            mixtape.resolveTrackDurationSeconds
+          )
+        )
     }
   })
   const sourceStarts = computed(() => sampleSourceStarts(mixtape.laneTracks.value.flat()))
   const sampleClipProps = computed(() => ({
+    notify: showToast,
+    mix: mixtape,
+    closeAudition: () => audition.close(),
     sourceStarts: sourceStarts.value,
     clips: mixtape.sampleClips.clips.value,
-    laneCount: mixtape.laneIndices.value.length,
+    visibleRows: mixtape.display.sampleRows.value,
+    formatKey: mixtape.formatArrangementKey,
     displayLanes: sampleDisplayLaneById.value,
     tracks: mixtape.tracks.value,
     pxPerSec: mixtape.resolveSampleTimelineScale(),
@@ -451,7 +487,11 @@ export const useMixtapePageUi = ({
     envelopeEditor.flushPendingMixEnvelopePersist
   )
   const levelCheck = useTransitionLevelCheck(mixtape)
-  const trackPitchTarget = shallowRef<{ id: string; anchor: HTMLElement }>()
+  const trackPitchTarget = shallowRef<{
+    id: string
+    anchor: HTMLElement
+    source: 'cover' | 'timeline' | 'dock'
+  }>()
   const trackPitch = useMixtapeTrackPitch(
     mixtape,
     () => trackPitchTarget.value?.id,
@@ -461,14 +501,19 @@ export const useMixtapePageUi = ({
   function closeTrackPitch() {
     trackPitchTarget.value = undefined
   }
-  function toggleTrackPitch(id: string, event: MouseEvent) {
+  function toggleTrackPitch(
+    id: string,
+    event: MouseEvent,
+    source: 'cover' | 'timeline' | 'dock' = 'dock'
+  ) {
     if (!(event.currentTarget instanceof HTMLElement) || mixtape.outputRunning.value) return
-    if (trackPitchTarget.value?.id === id) {
+    if (trackPitchTarget.value?.anchor === event.currentTarget) {
       closeTrackPitch()
       return
     }
     mixtape.closeTrackContextMenu()
-    trackPitchTarget.value = { id, anchor: event.currentTarget }
+    const anchor = event.currentTarget
+    trackPitchTarget.value = { id, anchor, source }
   }
   watch(mixtape.mixtapePlaylistId, closeTrackPitch)
   watch(trackPitch.track, (track) => {
@@ -563,7 +608,7 @@ export const useMixtapePageUi = ({
       event,
       () =>
         swapStems.value.length +
-        3 +
+        5 +
         Number(sourceMenu.visible.value) +
         4 * Number(!!menuOverlap.value) +
         Number(!!vocalOnlyAction.value)
@@ -590,6 +635,7 @@ export const useMixtapePageUi = ({
   const envelopeLaneExpanded = mixtape.envelopeLaneExpanded
 
   const cueOverlap = useMixtapeCueOverlap({
+    audio: mixtape.transitionAudio,
     tracks: mixtape.tracks,
     playlistId: mixtape.mixtapePlaylistId,
     isBlocked: () =>
@@ -605,6 +651,8 @@ export const useMixtapePageUi = ({
       mixtape.transportPreloading.value ||
       mixtape.outputRunning.value ||
       mixtape.autoGainBusy.value ||
+      mixtape.sampleClips.busy.value ||
+      mixtape.sampleClips.failed.value ||
       mixtape.mixtapeDropBusy.value ||
       mixtape.beatAlignDialogVisible.value,
     resolveSourceDuration: mixtape.resolveTrackSourceDurationSeconds,
@@ -674,7 +722,12 @@ export const useMixtapePageUi = ({
 
   const handleLaneTrackMouseDownCapture = (item: TimelineTrackLayout, event: MouseEvent) => {
     if (projectGainBusy.value) return
-    if (!isLoopParamMode.value) return
+    if (
+      !isLoopParamMode.value ||
+      (event.target instanceof Element &&
+        event.target.closest('.lane-track__meta-title,.clip-mute-anchor'))
+    )
+      return
     handleTrackLoopTrackMouseDown(item, event)
   }
 
@@ -709,10 +762,6 @@ export const useMixtapePageUi = ({
     return ''
   }
 
-  const handleGlobalBpmTrackTargetsSync = (nextTracks: MixtapeTrack[]) => {
-    mixtape.tracks.value = nextTracks
-  }
-
   return {
     canOutputFromTitle,
     sourceMenu,
@@ -728,6 +777,7 @@ export const useMixtapePageUi = ({
     vocalOnlyAction,
     toggleVocalOnly,
     ...directory,
+    showToast,
     timelineCommands,
     audition,
     transitionMove,
@@ -745,7 +795,9 @@ export const useMixtapePageUi = ({
     overviewSamplesByLane,
     canSelectSample,
     sampleSelectionProps,
+    trackEdits,
     sampleClipProps,
+    saveSampleClip,
     projectGainBusy,
     canDecreaseProjectGain: projectGain.canDecrease,
     canIncreaseProjectGain: projectGain.canIncrease,
@@ -811,15 +863,20 @@ export const useMixtapePageUi = ({
     handleAutoGainSelectLoudestReferenceClick,
     handleAutoGainSelectQuietestReferenceClick,
     resolveVolumeSegmentMasks,
+    canRedoMixParam,
+    handleRedoMixParam,
     canUndoMixParam,
     handleUndoMixParam,
     pushExternalUndoStep,
+    dragStudioHeader: (item: TimelineTrackLayout, event: MouseEvent) => {
+      if (!projectGainBusy.value && !mixtape.outputRunning.value)
+        trackDragUndoMouseDown(item, event)
+    },
     handleLaneTrackMouseDown,
     handleLaneTrackMouseDownCapture,
     handleZoomIn,
     handleZoomOut,
     isLightTheme,
-    resolveEnvelopePointBoundaryClass,
-    handleGlobalBpmTrackTargetsSync
+    resolveEnvelopePointBoundaryClass
   }
 }

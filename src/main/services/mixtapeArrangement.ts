@@ -1,5 +1,23 @@
+import { isDeepStrictEqual } from 'node:util'
+import {
+  initialFxChoice,
+  generatedFx,
+  applyInitialFx,
+  type InitialFxPatch
+} from '../../shared/mixtapeStudioInitialFx'
+import { saveTransitionMove } from '../mixtapeTransitionMoveDb'
+import {
+  eqMoveFields,
+  validAutomation,
+  type AutomationChange
+} from '../../shared/mixtapeTransitionMove'
 import fs from 'node:fs/promises'
 import {
+  isFreeTempoPair,
+  readFreeTempoPairs,
+  toggleFreeTempo,
+  hasFreeTempo,
+  type FreeTempoPair,
   arrangementLayoutKey,
   arrangementTempoKey,
   readStudioTempoPreset
@@ -17,7 +35,6 @@ import {
   type StudioInitialAutomation
 } from '../../shared/mixtapeStudioInitialAutomation'
 import type { MixtapeEnvelopePoint } from '../../shared/mixtapeEnvelopeBend'
-import { validAutomation } from '../../shared/mixtapeTransitionMove'
 import type {
   MixtapeArrangementEntry,
   MixtapeArrangementRequest,
@@ -31,6 +48,18 @@ import { assertLibraryMergeMutationAllowed } from './libraryMerge/runtime'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
+
+function readInitialFx(value: unknown): InitialFxPatch {
+  if (!isRecord(value) || typeof value.incomingId !== 'string' || !value.incomingId)
+    throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+  const read = (raw: unknown) => {
+    if (raw === null) return null
+    const fx = initialFxChoice(raw)
+    if (!fx || !isDeepStrictEqual(raw, fx)) throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+    return fx
+  }
+  return { incomingId: value.incomingId, before: read(value.before), after: read(value.after) }
+}
 
 function readInitialAutomation(value: unknown, allowEmptyAfter = false): StudioInitialAutomation {
   if (!isRecord(value) || !Object.keys(value).length) throw Error('MIXTAPE_ARRANGEMENT_INVALID')
@@ -96,12 +125,12 @@ const parseRequest = (
         expectedStartSec >= 0)
     if (entry.studioSourceWindow !== undefined && !clearingWindow && !studioSourceWindow)
       throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+    const initialFx = entry.initialFx === undefined ? undefined : readInitialFx(entry.initialFx)
+    const hasAutomation = entry.initialAutomation !== undefined || !!initialFx
     if (
       kind === 'tempoEdit' &&
-      (((studioSourceWindow || entry.initialAutomation !== undefined) && !validPlacementStart) ||
-        (entry.initialAutomation !== undefined &&
-          !studioSourceWindow &&
-          expectedStartSec !== entry.startSec))
+      (((studioSourceWindow || hasAutomation) && !validPlacementStart) ||
+        (hasAutomation && !studioSourceWindow && expectedStartSec !== entry.startSec))
     )
       throw Error('MIXTAPE_ARRANGEMENT_INVALID')
     const initialAutomation =
@@ -113,18 +142,33 @@ const parseRequest = (
       startSec: Number(entry.startSec.toFixed(4)),
       ...(studioSourceWindow !== undefined && { studioSourceWindow }),
       ...(initialAutomation && { initialAutomation }),
+      ...(initialFx && { initialFx }),
       ...(kind === 'tempoEdit' &&
-        (studioSourceWindow || initialAutomation) && {
+        (studioSourceWindow || hasAutomation) && {
           expectedStartSec:
             typeof expectedStartSec === 'number' ? Number(expectedStartSec.toFixed(4)) : null
         })
     }
   })
-  if (new Set(entries.map((entry) => entry.itemId)).size !== entries.length)
-    throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
+  const placements = new Map(entries.map((entry) => [entry.itemId, entry]))
+  for (const { itemId, initialFx } of entries) {
+    if (!initialFx) continue
+    const next = placements.get(initialFx.incomingId)
+    if (
+      !next ||
+      next.itemId === itemId ||
+      (kind === 'tempoEdit' &&
+        (initialFx.before !== null ||
+          !initialFx.after ||
+          next.expectedStartSec !== null ||
+          !next.studioSourceWindow))
+    )
+      throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+  }
+  if (placements.size !== entries.length) throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
   if (
     kind === 'tempoEdit' &&
-    entries.some((entry) => entry.initialAutomation) &&
+    entries.some((entry) => entry.initialAutomation || entry.initialFx) &&
     !entries.some((entry) => entry.studioSourceWindow && entry.expectedStartSec === null)
   )
     throw new Error('MIXTAPE_ARRANGEMENT_INVALID')
@@ -167,7 +211,7 @@ const parseRequest = (
     entries,
     ...(typeof value.expectedLayout === 'string' ? { expectedLayout: value.expectedLayout } : {}),
     ...(typeof value.expectedTempo === 'string' ? { expectedTempo: value.expectedTempo } : {}),
-    ...(kind === 'arrangement' &&
+    ...((kind === 'arrangement' || entries.length === 0) &&
     value.restoreGeneratedTempo === true &&
     typeof value.expectedTempo === 'string'
       ? { restoreGeneratedTempo: true }
@@ -253,8 +297,11 @@ export const applyMixtapeArrangement = async (
     if (
       request.entries.some(
         (entry) =>
-          lockedIds.has(entry.itemId) &&
-          (entry.studioSourceWindow !== undefined || entry.initialAutomation !== undefined)
+          (lockedIds.has(entry.itemId) &&
+            (entry.studioSourceWindow !== undefined ||
+              entry.initialAutomation ||
+              entry.initialFx)) ||
+          (entry.initialFx && lockedIds.has(entry.initialFx.incomingId))
       )
     )
       throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
@@ -265,7 +312,8 @@ export const applyMixtapeArrangement = async (
 function writeArrangement(
   db: NonNullable<ReturnType<typeof getLibraryDb>>,
   request: MixtapeArrangementRequest,
-  kind: 'arrangement' | 'tempoEdit' = 'tempoEdit'
+  kind: 'arrangement' | 'tempoEdit' = 'tempoEdit',
+  pairEdit?: FreeTempoPair & { free: boolean }
 ): MixtapeArrangementResult {
   getMixtapeProjectBpmEnvelope(request.playlistId) // 确保工程行存在，仍在同一事务中。
   const project = db
@@ -280,6 +328,12 @@ function writeArrangement(
     mixBpmEnvelopePhaseOffsetSec: request.restoreGeneratedTempo ? 0 : request.gridPhaseOffsetSec,
     mixBpmEnvelopeUpdatedAt: Date.now()
   })
+  if (pairEdit) {
+    if (projectInfo.editor !== 'studio') throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+    const pairs = readFreeTempoPairs(projectInfo.freeTempoPairs)
+    if (hasFreeTempo(pairs, pairEdit) === pairEdit.free) throw Error('MIXTAPE_ARRANGEMENT_CHANGED')
+    projectInfo.freeTempoPairs = toggleFreeTempo(pairs, pairEdit)
+  }
   if (request.studioTempo !== undefined) {
     if (projectInfo.editor !== 'studio') throw Error('MIXTAPE_ARRANGEMENT_INVALID')
     if (request.studioTempo) projectInfo.studioTempo = request.studioTempo
@@ -302,7 +356,7 @@ function writeArrangement(
     if (!item) throw new Error('MIXTAPE_ARRANGEMENT_CHANGED')
     const info: unknown = item.info_json ? JSON.parse(item.info_json) : {}
     if (!isRecord(info)) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
-    if (entry.studioSourceWindow !== undefined || entry.initialAutomation) {
+    if (entry.studioSourceWindow !== undefined || entry.initialAutomation || entry.initialFx) {
       if (projectInfo.editor !== 'studio') {
         throw new Error(
           kind === 'arrangement' ? 'MIXTAPE_ARRANGEMENT_INVALID' : 'MIXTAPE_ARRANGEMENT_CHANGED'
@@ -365,6 +419,15 @@ function writeArrangement(
           else delete info.studioInitialEnvelopeKeys
         }
       }
+      if (entry.initialFx) {
+        const { incomingId, before } = entry.initialFx
+        if (
+          readPositionLockIds(info.positionLockIds).length ||
+          !isDeepStrictEqual(generatedFx(info, incomingId), before)
+        )
+          throw Error('MIXTAPE_ARRANGEMENT_CHANGED')
+        applyInitialFx(info, entry.initialFx)
+      }
     }
     info.startSec = entry.startSec
     info.startSecUpdatedAt = Date.now()
@@ -392,9 +455,36 @@ function writeArrangement(
   return { updated: request.entries.length, snapshot }
 }
 
+function tempoAutomation(value: unknown): AutomationChange[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 8) throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+  return value.map((raw) => {
+    if (!isRecord(raw) || typeof raw.id !== 'string') throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+    const field = (['volumeEnvelope', ...eqMoveFields] as const).find((f) => f === raw.field)
+    if (!field) throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+    function points(list: unknown) {
+      if (Array.isArray(list) && !list.length) return []
+      if (!validAutomation(field!, list)) throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+      return list
+    }
+    return { id: raw.id, field, before: points(raw.before), after: points(raw.after) }
+  })
+}
 export function saveMixtapeTempoEdit(payload: unknown) {
   assertLibraryMergeMutationAllowed()
   const request = parseRequest(payload, 'tempoEdit')
+  const edit = isRecord(payload) ? payload.tempoPairEdit : undefined
+  const pairEdit =
+    isFreeTempoPair(edit) && 'free' in edit && typeof edit.free === 'boolean'
+      ? { outgoing: edit.outgoing, incoming: edit.incoming, free: edit.free }
+      : undefined
+  if (edit !== undefined && !pairEdit) throw Error('MIXTAPE_ARRANGEMENT_INVALID')
+  const changes = tempoAutomation(isRecord(payload) ? payload.handoffAutomation : undefined)
+  if (
+    (changes.length || pairEdit) &&
+    (request.entries.length || !request.expectedLayout || !request.expectedTempo)
+  )
+    throw Error('MIXTAPE_ARRANGEMENT_INVALID')
   const db = getLibraryDb()
   if (!db) throw new Error('MIXTAPE_ARRANGEMENT_DATABASE')
   return db.transaction(() => {
@@ -421,6 +511,15 @@ export function saveMixtapeTempoEdit(payload: unknown) {
         )
     )
       throw Error('MIXTAPE_ARRANGEMENT_CHANGED')
-    return writeArrangement(db, request)
+    if (pairEdit) {
+      const exists = db.prepare('SELECT 1 FROM mixtape_items WHERE id = ? AND playlist_uuid = ?')
+      if (
+        !exists.get(pairEdit.outgoing, request.playlistId) ||
+        !exists.get(pairEdit.incoming, request.playlistId)
+      )
+        throw Error('MIXTAPE_ARRANGEMENT_CHANGED')
+    }
+    if (changes.length) saveTransitionMove({ playlistId: request.playlistId, changes })
+    return writeArrangement(db, request, 'tempoEdit', pairEdit)
   })()
 }

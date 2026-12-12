@@ -1,4 +1,7 @@
-import { TIMELINE_SIDE_PADDING_PX } from '@renderer/composables/mixtape/constants'
+import {
+  TIMELINE_SIDE_PADDING_PX,
+  PRE_RENDER_RANGE_BUFFER
+} from '@renderer/composables/mixtape/constants'
 
 const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
@@ -27,4 +30,22 @@ export const resolveRoundedTrackLocalPx = (params: {
     0,
     Number.POSITIVE_INFINITY
   )
+}
+
+export function projectPreRenderRange(
+  width: number,
+  scrollLeft: number,
+  totalWidth: number,
+  currentPx: number,
+  targetPx: number
+) {
+  const safeTotal = Math.max(0, Math.floor(totalWidth))
+  if (!width || !Number.isFinite(width)) {
+    return { start: 0, end: safeTotal }
+  }
+  const buffer = Math.round(width * PRE_RENDER_RANGE_BUFFER)
+  const scale = currentPx > 0 ? targetPx / currentPx : 1
+  const start = Math.max(0, Math.floor((scrollLeft - buffer) * scale))
+  const end = Math.max(start, Math.ceil((scrollLeft + width + buffer) * scale))
+  return { start, end: Math.min(Math.ceil(safeTotal), end) }
 }

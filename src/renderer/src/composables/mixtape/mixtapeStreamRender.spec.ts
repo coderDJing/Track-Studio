@@ -58,3 +58,55 @@ it.each([
     expect(parts.at(-1)?.[2]).toBe(Math.min(4, expectedFrames / rate))
   }
 )
+
+it('writes only the requested mix frames but renders the effect history of each overlapping voice', async () => {
+  const rate = 8000
+  const writes: { frame: number; samples: Float32Array }[] = []
+  const open = vi.fn()
+  vi.stubGlobal('OfflineAudioContext', class {})
+  vi.stubGlobal('window', {
+    electron: {
+      ipcRenderer: {
+        invoke: async (_: string, p: { action: string; frame: number; samples: Float32Array }) => {
+          if (p.action === 'open') open(p)
+          if (p.action === 'add') writes.push(p)
+          if (p.action === 'peak') return { peak: 0.6, sec: 0.25 }
+        }
+      }
+    }
+  })
+  const entries = [
+    { trackId: 'early', startSec: 0, duration: 1 },
+    { trackId: 'playing', startSec: 1, duration: 5 },
+    { trackId: 'second', startSec: 4, duration: 4 },
+    { trackId: 'late', startSec: 7, duration: 1 }
+  ] as TransportEntry[]
+  const render = vi.fn(async (part: { start: number; end: number }) => ({
+    getChannelData: () =>
+      Float32Array.from(
+        { length: Math.round((part.end - part.start) * rate) },
+        (_, i) => i + Math.round(part.start * rate)
+      )
+  }))
+  const result = await streamMixEntries(
+    entries,
+    rate,
+    {
+      id: 's',
+      destination: { outputPath: 'dir', outputFormat: 'flac', outputFilename: 'part' },
+      range: { start: 3.125, end: 4.5 },
+      onProgress: () => {},
+      shouldAbort: () => false
+    },
+    render,
+    () => {}
+  )
+  expect(render).toHaveBeenCalledTimes(2)
+  expect(render.mock.calls[0][0].start).toBeLessThanOrEqual(1)
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ frames: 11000 }))
+  expect(writes[0].frame).toBe(0)
+  expect(writes[0].samples[0]).toBe(25000)
+  expect(writes[0].samples.at(-1)).toBe(35999)
+  expect(writes[1].frame).toBe(7000)
+  expect(result.sec).toBe(3.375)
+})

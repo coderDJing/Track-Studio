@@ -1,9 +1,13 @@
 import type { MixtapeChapterTrackInput } from './mixtapeChapterText'
 import type { MixtapeWavDepth } from './mixtapeWav'
 
+export type MixtapeMixFormat = 'wav' | 'mp3' | 'flac'
+export const masterGainRange = { min: -24, max: 12, step: 0.5 } as const
 export type MixtapeStreamDestination = {
+  masterGainDb?: number
+  trimFrames?: { start: number; end: number }
   outputPath: string
-  outputFormat: 'wav' | 'mp3'
+  outputFormat: MixtapeMixFormat
   outputFilename: string
   chapters?: MixtapeChapterTrackInput[]
   bitDepth?: MixtapeWavDepth

@@ -1,3 +1,4 @@
+import type { TrackCut } from '@shared/mixtapeTrackCuts'
 import type {
   MixtapeTrackLoopSegment,
   SerializedVisibleGridLine
@@ -125,7 +126,7 @@ export const resolveMixtapeTrackTimelineDuration = (baseDurationSec: number, val
   return Number((safeBaseDuration + extraDuration).toFixed(4))
 }
 
-export const buildMixtapeTrackLoopSections = (
+const buildUncutLoopSections = (
   baseDurationSec: number,
   value: unknown
 ): MixtapeTrackLoopSection[] => {
@@ -213,33 +214,50 @@ export const buildMixtapeTrackLoopSections = (
   return sections
 }
 
-const mapDisplayLocalToBaseLocalFromSections = (
+export function buildMixtapeTrackLoopSections(duration: number, loops: unknown, cuts?: TrackCut[]) {
+  const sections = buildUncutLoopSections(duration, loops)
+  if (!cuts?.length) return sections
+  const result: MixtapeTrackLoopSection[] = []
+  let display = 0
+  for (const section of sections) {
+    let cursor = section.baseStartSec
+    const keep = (end: number) => {
+      if (end <= cursor + LOOP_SEC_EPSILON) return
+      const next = roundSec(display + end - cursor)
+      result.push({
+        ...section,
+        key: section.key + ':' + cursor,
+        baseStartSec: cursor,
+        baseEndSec: end,
+        displayStartSec: display,
+        displayEndSec: next
+      })
+      display = next
+    }
+    for (const cut of cuts) {
+      if (
+        cut.pass !== section.repeatIndex ||
+        cut.endSec <= cursor ||
+        cut.startSec >= section.baseEndSec
+      )
+        continue
+      keep(Math.max(cursor, cut.startSec))
+      cursor = Math.min(section.baseEndSec, Math.max(cursor, cut.endSec))
+    }
+    keep(section.baseEndSec)
+  }
+  return result
+}
+
+export const mapDisplayLocalToBaseLocalFromSections = (
   localSec: number,
   baseDurationSec: number,
   sections: MixtapeTrackLoopSection[]
 ) => {
   const safeBaseDuration = Math.max(0, Number(baseDurationSec) || 0)
-  const safeLocalSec = clampNumber(
-    Number(localSec) || 0,
-    0,
-    resolveMixtapeTrackTimelineDuration(
-      safeBaseDuration,
-      sections
-        .filter((section) => section.loopKey && section.kind === 'loop-source')
-        .map((section) => ({
-          startSec: section.baseStartSec,
-          endSec: section.baseEndSec,
-          repeatCount: sections.filter(
-            (candidate) => candidate.loopKey === section.loopKey && candidate.kind === 'loop-repeat'
-          ).length
-        }))
-    )
-  )
-  const matchedSection = sections.find(
-    (section) =>
-      safeLocalSec >= section.displayStartSec - LOOP_SEC_EPSILON &&
-      safeLocalSec <= section.displayEndSec + LOOP_SEC_EPSILON
-  )
+  const safeLocalSec = clampNumber(Number(localSec) || 0, 0, sections.at(-1)?.displayEndSec ?? 0)
+  const matchedSection =
+    sections.find((section) => safeLocalSec < section.displayEndSec) ?? sections.at(-1)
   if (!matchedSection) return roundSec(clampNumber(safeLocalSec, 0, safeBaseDuration))
   const deltaSec = clampNumber(
     safeLocalSec - matchedSection.displayStartSec,
@@ -252,20 +270,32 @@ const mapDisplayLocalToBaseLocalFromSections = (
 export const mapLoopedTrackLocalToBaseLocal = (
   localSec: number,
   baseDurationSec: number,
-  value: unknown
+  value: unknown,
+  cuts?: TrackCut[]
 ) => {
-  const sections = buildMixtapeTrackLoopSections(baseDurationSec, value)
+  const sections = buildMixtapeTrackLoopSections(baseDurationSec, value, cuts)
   return mapDisplayLocalToBaseLocalFromSections(localSec, baseDurationSec, sections)
 }
 
 export const mapBaseTrackLocalToFirstLoopedLocal = (
   baseLocalSec: number,
   baseDurationSec: number,
-  value: unknown
+  value: unknown,
+  cuts?: TrackCut[]
+) =>
+  baseToDisplayFromSections(
+    baseLocalSec,
+    baseDurationSec,
+    buildMixtapeTrackLoopSections(baseDurationSec, value, cuts)
+  )
+
+export const baseToDisplayFromSections = (
+  baseLocalSec: number,
+  baseDurationSec: number,
+  sections: MixtapeTrackLoopSection[]
 ) => {
   const safeBaseDuration = Math.max(0, Number(baseDurationSec) || 0)
   const safeBaseLocalSec = clampNumber(Number(baseLocalSec) || 0, 0, safeBaseDuration)
-  const sections = buildMixtapeTrackLoopSections(safeBaseDuration, value)
   for (const section of sections) {
     if (
       safeBaseLocalSec >= section.baseStartSec - LOOP_SEC_EPSILON &&
@@ -279,7 +309,11 @@ export const mapBaseTrackLocalToFirstLoopedLocal = (
       return roundSec(section.displayStartSec + deltaSec)
     }
   }
-  return roundSec(safeBaseLocalSec)
+  return (
+    sections.find((s) => s.baseStartSec > safeBaseLocalSec)?.displayStartSec ??
+    sections.at(-1)?.displayEndSec ??
+    0
+  )
 }
 
 export const resolveMixtapeTrackLoopTileSections = (params: {
@@ -287,6 +321,7 @@ export const resolveMixtapeTrackLoopTileSections = (params: {
   localEndSec: number
   baseDurationSec: number
   loopSegment?: MixtapeTrackLoopSegment
+  cuts?: TrackCut[]
   loopSegments?: MixtapeTrackLoopSegment[]
 }) => {
   const localStartSec = Math.max(0, Number(params.localStartSec) || 0)
@@ -295,7 +330,7 @@ export const resolveMixtapeTrackLoopTileSections = (params: {
     Array.isArray(params.loopSegments) && params.loopSegments.length
       ? params.loopSegments
       : params.loopSegment
-  const sections = buildMixtapeTrackLoopSections(params.baseDurationSec, loopValue)
+  const sections = buildMixtapeTrackLoopSections(params.baseDurationSec, loopValue, params.cuts)
   return sections
     .map((section) => {
       const overlapStartSec = Math.max(localStartSec, section.displayStartSec)
@@ -318,9 +353,10 @@ export const resolveMixtapeTrackLoopTileSections = (params: {
 export const expandVisibleGridLinesByTrackLoop = (
   baseLines: SerializedVisibleGridLine[],
   baseDurationSec: number,
-  value: unknown
+  value: unknown,
+  cuts?: TrackCut[]
 ) => {
-  const sections = buildMixtapeTrackLoopSections(baseDurationSec, value)
+  const sections = buildMixtapeTrackLoopSections(baseDurationSec, value, cuts)
   if (!Array.isArray(baseLines) || !baseLines.length) return []
   const expanded: SerializedVisibleGridLine[] = []
   for (const line of baseLines) {

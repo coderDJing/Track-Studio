@@ -58,6 +58,41 @@ export function moveMixtapeGroup(
   return rest.map((r) => r.id)
 }
 
+// Library drops can select part of a linked transition or land between its two tracks.
+export function expandMixtapeGroupDrop(
+  rows: readonly { id: string; group: string }[],
+  requested: readonly string[],
+  movingIds: readonly string[]
+) {
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const selected = new Set(movingIds)
+  if (
+    !selected.size ||
+    movingIds.some((id) => !byId.has(id)) ||
+    requested.length !== rows.length ||
+    new Set(requested).size !== rows.length ||
+    requested.some((id) => !byId.has(id))
+  )
+    return null
+  const movingGroups = new Set(movingIds.map((id) => byId.get(id)!.group))
+  const moves = (row: { group: string }) => movingGroups.has(row.group)
+  const moving = rows.filter(moves)
+  const rest = rows.filter((row) => !moves(row))
+  const first = requested.findIndex((id) => selected.has(id))
+  let at = requested.slice(0, first).filter((id) => !moves(byId.get(id)!)).length
+  const targetGroup = rest[at]?.group
+  if (at > 0 && targetGroup && rest[at - 1].group === targetGroup) {
+    const down =
+      rows.findIndex((row) => selected.has(row.id)) <
+      rows.findIndex((row) => row.group === targetGroup)
+    at = down
+      ? rest.map((row) => row.group).lastIndexOf(targetGroup) + 1
+      : rest.findIndex((row) => row.group === targetGroup)
+  }
+  rest.splice(at, 0, ...moving)
+  return rest.map((row) => row.id)
+}
+
 export type MixtapeOrderOptions = {
   allowPitch: boolean
   keepFirst: boolean

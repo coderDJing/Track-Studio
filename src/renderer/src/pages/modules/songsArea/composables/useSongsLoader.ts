@@ -1,7 +1,7 @@
 import { ref, nextTick, markRaw, onUnmounted, watch } from 'vue'
 import type { ShallowRef } from 'vue'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import { mapMixtapeSnapshotToSongInfo } from '@renderer/composables/mixtape/mixtapeSnapshotSongMapper'
+import { mapMixtapeProjectRows } from '@renderer/composables/mixtape/mixtapeSnapshotSongMapper'
 import type { ISongInfo } from '../../../../../../types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
@@ -71,6 +71,13 @@ type PlaylistViewRefreshPayload = {
   items?: unknown
   missingWaveformFilePaths?: unknown
   reason?: string
+}
+
+function projectSongs(value: unknown) {
+  const rows: Array<Record<string, unknown>> = Array.isArray(value) ? value : []
+  return mapMixtapeProjectRows(rows, {
+    buildDisplayPathByUuid: (id) => libraryUtils.buildDisplayPathByUuid(id)
+  })
 }
 
 export function useSongsLoader(params: UseSongsLoaderParams) {
@@ -277,7 +284,9 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           .map((song) => song.mixtapeItemId)
           .filter((id): id is string => typeof id === 'string' && id.length > 0)
       )
-      songsAreaState.selectedSongFilePath = currentSelection.filter((key) => validIds.has(key))
+      const nextSelection = currentSelection.filter((key) => validIds.has(key))
+      if (!sameStringList(currentSelection, nextSelection))
+        songsAreaState.selectedSongFilePath = nextSelection
       return
     }
     if (isSetListUUID(songListUUID)) {
@@ -572,16 +581,10 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           items = Array.isArray(result?.scanData) ? result.scanData : []
         } else if (isMixtapeListUUID(uuid)) {
           const result = await window.electron.ipcRenderer.invoke('mixtape:list', {
-            playlistId: uuid
+            playlistId: uuid,
+            readOnly: true
           })
-          const raw = Array.isArray(result?.items)
-            ? (result.items as Array<Record<string, unknown>>)
-            : []
-          items = raw.map((item, index) =>
-            mapMixtapeSnapshotToSongInfo(item, index, {
-              buildDisplayPathByUuid: (id) => libraryUtils.buildDisplayPathByUuid(id)
-            })
-          )
+          items = projectSongs(result?.items)
         } else continue
         if (virtualRefreshDisposed || uuid !== songsAreaState.songListUUID) continue
         pendingViewRefresh = { songListUUID: uuid, items, missingWaveformFilePaths: [] }
@@ -952,14 +955,7 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           playlistId: requestUUID
         })
         if (!loadGenerationGuard.isCurrent(ticket)) return
-        const rawItems = Array.isArray(result?.items)
-          ? (result.items as Array<Record<string, unknown>>)
-          : []
-        const songs = rawItems.map((item, index: number) =>
-          mapMixtapeSnapshotToSongInfo(item, index, {
-            buildDisplayPathByUuid: (uuid) => libraryUtils.buildDisplayPathByUuid(uuid)
-          })
-        )
+        const songs = projectSongs(result?.items)
         originalSongInfoArr.value = markRaw(songs)
         applyFiltersAndSorting()
         syncSelectedKeysAfterReload(songs, requestUUID)

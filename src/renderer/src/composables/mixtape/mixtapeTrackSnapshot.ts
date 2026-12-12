@@ -1,3 +1,8 @@
+import { readKeyChanges } from '@shared/mixtapeKeyChange'
+import { readPitchProfile } from '@shared/mixtapeTrackPitch'
+import { readStudioPhrases } from '@shared/mixtapeStudioPhrases'
+import { readVstSlots } from '@shared/mixtapeVst'
+import { normalizeTrackCuts } from '@shared/mixtapeTrackCuts'
 import { formatPlayerTime } from '@shared/playerTime'
 import { normalizePitchSemitones } from '@shared/keyDisplay'
 import { readRhythmRanges } from '@shared/mixtapeRhythmFx'
@@ -17,7 +22,11 @@ import {
 import { normalizeMixtapeTrackLoopSegments } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import { normalizeTrackBpmValue } from '@renderer/composables/mixtape/trackTempoModel'
 import { readEchoOuts } from '@shared/mixtapeEchoOut'
-import { readStudioTransitionFx } from '@shared/mixtapeStudioTransitionFx'
+import {
+  readStudioTrackBlocks,
+  readStudioTransitionFx,
+  readStudioTrackFxRanges
+} from '@shared/mixtapeStudioTransitionFx'
 import { readStudioSourceWindow } from '@shared/mixtapeStudioSourceWindow'
 import { readStudioInitialEnvelopeKeys } from '@shared/mixtapeStudioInitialAutomation'
 import { readVocalOnlyRanges } from '@shared/mixtapeVocalOnly'
@@ -185,6 +194,10 @@ export const parseSnapshot = (
       typeof info?.mashupSourcePath === 'string' ? info.mashupSourcePath : undefined,
     mixOutSec:
       typeof info?.mixOutSec === 'number' && info.mixOutSec > 0 ? info.mixOutSec : undefined,
+    studioCuts: normalizeTrackCuts(info?.studioCuts),
+    ...(typeof info?.studioInitialFxKey === 'string' && {
+      studioInitialFxKey: info.studioInitialFxKey
+    }),
     studioSourceWindow: readStudioSourceWindow(info?.studioSourceWindow),
     ...(Object.keys(initialEnvelopeKeys).length && {
       studioInitialEnvelopeKeys: initialEnvelopeKeys
@@ -210,6 +223,7 @@ export const parseSnapshot = (
     bpm: parsedBpm,
     gridBaseBpm: normalizeTrackBpmValue(info?.gridBaseBpm) ?? parsedBpm,
     originalBpm: parsedOriginalBpm,
+    pitchProfile: readPitchProfile(info?.pitchProfile),
     pitchSemitones: normalizePitchSemitones(Number(info?.pitchSemitones)),
     masterTempo: parsedMasterTempo,
     startSec: parsedStartSec,
@@ -229,6 +243,11 @@ export const parseSnapshot = (
     riserRanges: readRhythmRanges('riserRanges', info?.riserRanges),
     filterOuts: readFilterOuts(info?.filterOuts),
     echoOuts: readEchoOuts(info?.echoOuts),
+    studioVst: readVstSlots(info?.studioVst),
+    studioPhrases: readStudioPhrases(info?.studioPhrases) ?? undefined,
+    studioTrackBlocks: readStudioTrackBlocks(info?.studioTrackBlocks),
+    studioTransitionFxRanges: readStudioTrackFxRanges(info?.studioTransitionFxRanges),
+    studioKeyChanges: readKeyChanges(info?.studioKeyChanges),
     studioTransitionFx: readStudioTransitionFx(info?.studioTransitionFx),
     vocalMuteRanges: readVocalOnlyRanges(info?.vocalMuteRanges),
     drumsMuteRanges: readVocalOnlyRanges(info?.drumsMuteRanges),

@@ -7,7 +7,10 @@ import { t } from './translate'
 export type GlobalSongSearchTarget = Pick<
   GlobalSongSearchDialogItem,
   'songListUUID' | 'filePath'
-> & { libraryName: GlobalSongSearchDialogItem['libraryName'] | 'SetLibrary'; rowKey?: string }
+> & {
+  libraryName: GlobalSongSearchDialogItem['libraryName'] | 'SetLibrary' | 'MixtapeLibrary'
+  rowKey?: string
+}
 
 export async function focusSongFromGlobalSearch(
   runtime: ReturnType<typeof useRuntimeStore>,

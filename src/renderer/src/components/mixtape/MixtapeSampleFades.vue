@@ -1,13 +1,27 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { roundSampleSec, sampleFades, type MixtapeSampleClip } from '@shared/mixtapeSampleClips'
+import { mixtapeEnvelopeBendThrough } from '@shared/mixtapeEnvelopeBend'
+import {
+  sampleFadeLevel,
+  roundSampleSec,
+  sampleFades,
+  type MixtapeSampleClip
+} from '@shared/mixtapeSampleClips'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
-const props = defineProps<{ clip: MixtapeSampleClip; duration: number; busy: boolean }>()
+const props = defineProps<{
+  clip: MixtapeSampleClip
+  duration: number
+  busy: boolean
+  pxPerSec: number
+}>()
 const emit = defineEmits<{ change: [clip: MixtapeSampleClip] }>()
 type Edge = 'fadeInSec' | 'fadeOutSec'
 const { t } = useI18n(),
   root = ref<HTMLElement>()
+const edges = ['fadeInSec', 'fadeOutSec'] as const
+const bendKey = (edge: Edge) => (edge === 'fadeInSec' ? 'fadeInBend' : 'fadeOutBend')
+const shape = ref<{ id: number; edge: Edge; startY: number; initial: number; bend: number }>()
 const draft = ref<{ edge: Edge; value: number }>()
 const fades = computed(() =>
   sampleFades(
@@ -16,13 +30,88 @@ const fades = computed(() =>
   )
 )
 const fraction = (edge: Edge) => (props.duration > 0 ? fades.value[edge] / props.duration : 0)
+function bend(edge: Edge) {
+  return shape.value?.edge === edge ? shape.value.bend : (fades.value[bendKey(edge)] ?? 0)
+}
+function fadePath(edge: Edge) {
+  const incoming = edge === 'fadeInSec'
+  const start = incoming ? 0 : 100
+  const span = (incoming ? 1 : -1) * fraction(edge) * 100
+  const segments = bend(edge) ? 32 : 1
+  let path = 'M' + start + ',100'
+  for (let i = 1; i <= segments; i++) {
+    const t = i / segments
+    path += 'L' + (start + span * t) + ',' + (100 - 100 * sampleFadeLevel(t, bend(edge)))
+  }
+  return path + 'H' + start + 'Z'
+}
+const handles = computed(() => edges.filter((edge) => fades.value[edge] * props.pxPerSec > 36))
+function bendStyle(edge: Edge) {
+  const x = fraction(edge) * 50
+  return {
+    left: (edge === 'fadeInSec' ? x : 100 - x) + '%',
+    top: 'clamp(5px,' + (100 - 100 * sampleFadeLevel(0.5, bend(edge))) + '%,calc(100% - 5px))'
+  }
+}
+function startShape(edge: Edge, e: PointerEvent) {
+  if (props.busy || drag || shape.value || !e.isPrimary || e.button !== 0) return
+  const el = e.currentTarget as HTMLElement
+  el.focus({ preventScroll: true })
+  el.setPointerCapture(e.pointerId)
+  shape.value = {
+    id: e.pointerId,
+    edge,
+    startY: e.clientY,
+    initial: sampleFadeLevel(0.5, bend(edge)),
+    bend: bend(edge)
+  }
+}
+function moveShape(e: PointerEvent) {
+  const s = shape.value
+  if (!s || s.id !== e.pointerId) return
+  const level = s.initial + (s.startY - e.clientY) / (e.shiftKey ? 144 : 36)
+  s.bend = mixtapeEnvelopeBendThrough(0, 1, level)
+}
+function saveShape(edge: Edge, value: number) {
+  if (props.busy) return
+  const next = Math.max(-1, Math.min(1, Number(value.toFixed(6))))
+  if (next === (props.clip[bendKey(edge)] ?? 0)) return
+  emit('change', { ...props.clip, [bendKey(edge)]: next })
+}
+function endShape(e: PointerEvent) {
+  const s = shape.value
+  if (!s || s.id !== e.pointerId) return
+  moveShape(e)
+  shape.value = undefined
+  saveShape(s.edge, s.bend)
+}
+function shapeKey(edge: Edge, e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    cancel()
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home'].includes(e.key)) return
+  e.preventDefault()
+  e.stopPropagation()
+  saveShape(
+    edge,
+    e.key === 'Home' ? 0 : bend(edge) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.01 : 0.1)
+  )
+}
 function clamp(edge: Edge, value: number) {
   const other = edge === 'fadeInSec' ? 'fadeOutSec' : 'fadeInSec'
   return roundSampleSec(Math.max(0, Math.min(props.duration - fades.value[other], value)))
 }
 let drag: { id: number; x: number; px: number; edge: Edge; initial: number } | undefined
 function begin(edge: Edge, event: PointerEvent) {
-  if (props.busy || drag || event.button !== 0 || !event.isPrimary || !root.value?.clientWidth)
+  if (
+    props.busy ||
+    drag ||
+    shape.value ||
+    event.button !== 0 ||
+    !event.isPrimary ||
+    !root.value?.clientWidth
+  )
     return
   drag = {
     id: event.pointerId,
@@ -41,6 +130,7 @@ function move(event: PointerEvent) {
   draft.value = { edge: drag.edge, value: clamp(drag.edge, drag.initial + delta) }
 }
 function cancel() {
+  shape.value = undefined
   drag = undefined
   draft.value = undefined
 }
@@ -79,14 +169,38 @@ watch(() => [props.duration, props.clip], cancel)
       preserveAspectRatio="none"
       aria-hidden="true"
     >
-      <path v-if="fraction('fadeInSec')" :d="`M0,100 L${fraction('fadeInSec') * 100},0 H0Z`" />
-      <path
-        v-if="fraction('fadeOutSec')"
-        :d="`M100,100 L${100 - fraction('fadeOutSec') * 100},0 H100Z`"
-      />
+      <path v-if="fraction('fadeInSec')" :d="fadePath('fadeInSec')" />
+      <path v-if="fraction('fadeOutSec')" :d="fadePath('fadeOutSec')" />
     </svg>
     <bubbleBoxTrigger
-      v-for="edge in ['fadeInSec', 'fadeOutSec'] as const"
+      v-for="edge in handles"
+      :key="bendKey(edge)"
+      tag="button"
+      type="button"
+      wrapper-tag="span"
+      class="sample-fade-handle sample-fade-bend"
+      :class="bendKey(edge)"
+      :style="bendStyle(edge)"
+      role="slider"
+      aria-orientation="vertical"
+      :aria-label="t('mixtape.studio.' + bendKey(edge))"
+      :aria-valuenow="Math.round(bend(edge) * 100)"
+      :aria-valuemin="-100"
+      :aria-valuemax="100"
+      :title="
+        shape ? '' : t('mixtape.studio.' + bendKey(edge)) + ' · ' + t('mixtape.studio.bendGesture')
+      "
+      :disabled="busy"
+      @pointerdown.stop.prevent="startShape(edge, $event)"
+      @pointermove="moveShape"
+      @pointerup="endShape"
+      @lostpointercapture="cancel"
+      @pointercancel="cancel"
+      @keydown="shapeKey(edge, $event)"
+      @dblclick.stop="saveShape(edge, 0)"
+    />
+    <bubbleBoxTrigger
+      v-for="edge in edges"
       :key="edge"
       tag="button"
       type="button"
@@ -143,6 +257,18 @@ watch(() => [props.duration, props.clip], cancel)
   background: transparent;
   padding: 0;
   cursor: ew-resize;
+}
+.sample-fades .sample-fade-bend {
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  cursor: ns-resize;
+}
+.sample-fades .sample-fade-bend::before {
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  left: 2px;
+  background: var(--accent-text);
 }
 .sample-fade-handle::before {
   content: '';

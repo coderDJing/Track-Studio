@@ -1,0 +1,188 @@
+<script setup lang="ts">
+import { inject, ref } from 'vue'
+import { fxRecorderKey } from '../../composables/mixtape/studioFxRecorder'
+import { useI18n } from 'vue-i18n'
+import { formatPlayerTime } from '@shared/playerTime'
+import type { useMixtape } from '../../composables/useMixtape'
+import type { useStudioTrackFx } from '../../composables/mixtape/useStudioTrackFx'
+import MixtapeVstRack from './MixtapeVstRack.vue'
+import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+
+type Fx = ReturnType<typeof useStudioTrackFx>
+const { mix, state, fx } = defineProps<{
+  mix: ReturnType<typeof useMixtape>
+  state: NonNullable<Fx['state']['value']>
+  fx: Fx
+}>()
+const { t } = useI18n()
+const bars = fx.bars
+const vstActive = fx.vst.visible
+const editor = ref<InstanceType<typeof MixtapeStudioFxEditor>>()
+const capturing = inject(fxRecorderKey)?.active
+function locate(event: Event) {
+  const block = state.strips.find(
+    (strip) => strip.block.id === (event.target as HTMLSelectElement).value
+  )
+  if (block) state.locate(block.block)
+}
+</script>
+<template>
+  <div class="track-fx">
+    <header>
+      <button type="button" data-close-track-effects @click="fx.close">
+        ‹ {{ t('mixtape.studio.panels.track') }}
+      </button>
+      <BubbleBoxTrigger
+        class="track-title"
+        tag="strong"
+        :title="mix.resolveTrackTitle(state.track)"
+      >
+        {{ mix.resolveTrackTitle(state.track) }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        wrapper-tag="span"
+        :title="t('mixtape.studio.vstRack')"
+        :disabled="capturing"
+        :aria-pressed="vstActive"
+        data-open-vst
+        @click="vstActive = !vstActive"
+        >VST3{{
+          state.track.studioVst?.length ? ' · ' + state.track.studioVst.length : ''
+        }}</BubbleBoxTrigger
+      >
+      <template v-if="!vstActive && !editor?.browsingPlugins">
+        <select
+          v-if="state.strips.length"
+          class="blocks"
+          :disabled="capturing"
+          :aria-label="t('mixtape.studio.trackEffects')"
+          :value="state.selected?.id ?? ''"
+          @change="locate"
+        >
+          <option value="" disabled>{{ t('mixtape.studio.trackEffects') }}</option>
+          <option v-for="strip in state.strips" :key="strip.block.id" :value="strip.block.id">
+            {{ formatPlayerTime(strip.at) }} ·
+            {{ t('mixtape.studio.transitionEffects.' + strip.block.effect) }}
+          </option>
+        </select>
+        <select
+          v-model.number="bars"
+          :disabled="capturing"
+          :aria-label="t('mixtape.studio.blockLength')"
+        >
+          <option v-for="count in [1, 2, 4, 8, 16, 32]" :key="count" :value="count">
+            {{ t('mixtape.studio.blockBars', { count }) }}
+          </option>
+        </select>
+        <BubbleBoxTrigger
+          tag="button"
+          type="button"
+          wrapper-tag="span"
+          data-add-track-block
+          :title="t('mixtape.studio.addBlockHint')"
+          :disabled="capturing || state.controls.busy"
+          @click="state.add"
+          >＋ {{ t('mixtape.studio.addBlock') }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          tag="button"
+          type="button"
+          wrapper-tag="span"
+          data-remove-track-block
+          :title="t('mixtape.studio.removeBlock')"
+          :disabled="capturing || !state.selected || state.controls.busy"
+          @click="state.selected && state.remove(state.selected)"
+          >{{ t('mixtape.studio.removeBlock') }}</BubbleBoxTrigger
+        >
+      </template>
+    </header>
+    <MixtapeVstRack v-if="vstActive" :v="fx.vst" :mix="mix" />
+    <MixtapeStudioFxEditor
+      v-else
+      ref="editor"
+      :rack="fx.vst"
+      :block-id="state.selected?.id"
+      :transport="mix"
+      :fx="state.controls"
+      :row="state.row"
+      :source-duration-of="mix.resolveTrackSourceDurationSeconds"
+    />
+  </div>
+</template>
+<style scoped>
+.track-fx {
+  padding: 4px 9px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 11px;
+}
+header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 5px;
+}
+.track-title {
+  min-width: 40px;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+button,
+select {
+  font: inherit;
+  height: 22px;
+  padding: 0 6px;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+select.blocks {
+  max-width: 32%;
+}
+button[aria-pressed='true'] {
+  color: var(--studio-sample);
+  border-color: currentColor;
+}
+button:hover:enabled {
+  border-color: var(--studio-amber);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button:focus-visible,
+select:focus-visible {
+  outline: 1px solid var(--studio-transition);
+}
+[data-add-track-block] {
+  color: var(--studio-amber);
+}
+@container fx (max-width:580px) {
+  .track-title {
+    display: none;
+  }
+  header {
+    gap: 3px;
+  }
+}
+@container fx (max-height:150px) {
+  .track-fx {
+    padding-block: 2px;
+  }
+  header {
+    margin-bottom: 2px;
+  }
+  button,
+  select {
+    height: 19px;
+  }
+}
+</style>

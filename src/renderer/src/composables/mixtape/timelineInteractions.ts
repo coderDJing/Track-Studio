@@ -21,6 +21,7 @@ type TimelineScrollHost = {
 }
 
 type TimelineInteractionsContext = {
+  wheelZoom: ValueRef<boolean>
   zoom: ValueRef<number>
   renderZoom: ValueRef<number>
   zoomTouched: ValueRef<boolean>
@@ -337,7 +338,29 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
   }
 
   const handleTimelineWheel = (event: WheelEvent) => {
-    if (!isWheelInsideTimeline(event)) return
+    if (event.defaultPrevented || !isWheelInsideTimeline(event)) return
+    // The vertical scroller wraps the waveform and the deck headers, keeping them aligned.
+    if (
+      !ctx.wheelZoom.value &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      Math.abs(event.deltaY) >= Math.abs(event.deltaX)
+    ) {
+      const zone = resolveTimelineViewportEl()?.closest<HTMLElement>('.timeline-primary-zone')
+      if (zone && zone.scrollHeight > zone.clientHeight) {
+        const unit =
+          event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? WHEEL_LINE_HEIGHT_PX
+            : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+              ? zone.clientHeight
+              : 1
+        event.preventDefault()
+        event.stopPropagation()
+        zone.scrollTop += event.deltaY * unit
+        return
+      }
+    }
     event.preventDefault()
     event.stopPropagation()
 

@@ -33,7 +33,7 @@ const sides = computed(() =>
       track: item.track,
       sourceDurationSec: props.mix.resolveTrackSourceDurationSeconds(item.track)
     })
-    return [{ item, duration: snapshot.baseDurationSec }]
+    return [{ item, duration: snapshot.baseDurationSec, cuts: snapshot.timeMapInput.localCuts }]
   })
 )
 const switches = computed(() =>
@@ -64,7 +64,7 @@ const cursor = computed(
 </script>
 <template>
   <div class="compare-curves" :aria-label="mix.t('mixtape.audition.curves')">
-    <section v-for="({ item, duration }, i) in sides" :key="item.track.id">
+    <section v-for="({ item, duration, cuts }, i) in sides" :key="item.track.id">
       <header>
         <span>{{ i === 0 ? 'A' : 'B' }}</span
         >{{ mix.resolveTrackTitle(item.track) }}
@@ -73,7 +73,7 @@ const cursor = computed(
         <MixtapeTransitionCurveRow
           v-for="lane in lanes"
           :key="lane"
-          v-bind="{ item, duration, range: pair, lane, beats, disabled }"
+          v-bind="{ item, duration, cuts, range: pair, lane, beats, disabled }"
           :snap="editor.envelopeSnapEnabled.value"
           :preview="
             gesture?.pair.lane === lane

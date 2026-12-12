@@ -15,6 +15,7 @@ export function entryHasExactEnd(entry: TransportEntry) {
   return (
     !!entry.sampleClip ||
     !!entry.echoTap ||
+    !!entry.tempoSnapshot?.localCuts?.length ||
     (entry.tempoSnapshot?.studioSourceWindow?.endSec !== undefined &&
       entry.localStartSec + entry.duration >= entry.trackDuration - 0.00001) ||
     (cut !== undefined && entry.localStartSec + entry.duration >= cut - 0.00001)
@@ -31,6 +32,7 @@ export const resolveEntryPlaybackOffsetSourceSec = (
     0,
     Math.max(0, Number(entry.duration) || 0)
   )
+  if (entry.sampleVstOffset) return entry.sampleVstOffset(sectionOffsetSec)
   const timeMap = createTrackTimeMapFromSnapshotPayload(entry.tempoSnapshot)
   const sourceOffsetSec = Math.max(0, Number(entry.sourceOffsetSec) || 0)
   const sourceSegmentDuration = Math.max(0, Number(entry.sourceSegmentDuration) || 0)
@@ -58,6 +60,7 @@ export const resolveEntryPlaybackOffsetPlanSec = (
   const baseTimeMap = createTrackTimeMapFromSnapshotPayload({
     ...entry.tempoSnapshot,
     durationSec: entry.tempoSnapshot.baseDurationSec,
+    localCuts: undefined,
     loopSegments: undefined,
     loopSegment: undefined
   })

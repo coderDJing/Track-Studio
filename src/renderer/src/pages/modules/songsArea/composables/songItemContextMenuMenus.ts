@@ -103,6 +103,7 @@ export const createRecycleMenuArr = (): IMenu[][] => [
 ]
 
 export const createMixtapeMenuArr = (): IMenu[][] => [
+  [{ menuName: 'savedFilters.locateInMixtape' }],
   [{ menuName: 'tracks.exportTracks' }],
   [
     { menuName: 'library.copyToFilter' },

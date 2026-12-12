@@ -1,3 +1,12 @@
+import { readVstSlots, type VstSlot } from './mixtapeVst'
+import {
+  readSampleStudioFxRanges,
+  readSampleFxBlocks,
+  type SampleFxBlock,
+  type StudioFxRanges
+} from './mixtapeStudioTransitionFx'
+import { normalizeMixtapeEnvelopeBend, interpolateMixtapeEnvelopeGain } from './mixtapeEnvelopeBend'
+import { normalizeTrackCuts, type TrackCut } from './mixtapeTrackCuts'
 import { readBackingSwap, type BackingSwap } from './mixtapeBackingSwap'
 import {
   isCurrentRendererWindowsPathPlatform,
@@ -15,6 +24,18 @@ import {
   type SampleEffectName,
   type SampleEffects
 } from './mixtapeSampleEffect'
+
+export const STUDIO_SAMPLE_LANE_LIMIT = 10
+export const STUDIO_INPUT_LANE = STUDIO_SAMPLE_LANE_LIMIT
+export const DEFAULT_INPUT_DUCK_DB = 9
+export const isStudioAudioLane = (lane: unknown): lane is number =>
+  lane === STUDIO_INPUT_LANE || isSampleLaneIndex(lane)
+export type SampleFadeSettings = Pick<
+  MixtapeSampleClip,
+  'fadeInSec' | 'fadeOutSec' | 'fadeInBend' | 'fadeOutBend'
+>
+export const isSampleLaneIndex = (lane: unknown): lane is number =>
+  typeof lane === 'number' && Number.isInteger(lane) && lane >= 0 && lane < STUDIO_SAMPLE_LANE_LIMIT
 
 export const SAMPLE_MIN_LENGTH = 0.05
 export const SAMPLE_GAIN_MIN_DB = -36
@@ -39,6 +60,7 @@ export type MixtapeSampleClip = {
   id: string
   trackId: string
   replacesTrackId?: string
+  sourceCuts?: TrackCut[]
   externalSource?: {
     filePath: string
     durationSec: number
@@ -48,22 +70,36 @@ export type MixtapeSampleClip = {
     backingSwap?: BackingSwap
     vocalEnding?: { originalPath: string; joinedPath: string; enabled: boolean }
     warp?: SampleWarpPoint[]
+    // Only an explicitly quantized loop can have its warp regenerated from the project grid.
+    quantizeBpm?: number
   }
   kind: SampleKind
   // These coordinates address the source track's displayed waveform, including loop repeats.
   sourceStartSec: number
   sourceEndSec: number
   startSec: number
-  // Present only while the sample follows its source track on the timeline.
+  // An external sample or a clip of the outgoing song can follow the incoming song.
+  // An omitted anchor with an offset means follow the original source.
+  followTrackId?: string
   followOffsetSec?: number
   laneIndex?: number
+  duckDb?: number
+  // Absent means follow the source pitch. An explicit zero pins this copy to its original key.
+  pitchSemitones?: number
   lastBeatEcho?: true
   filterPoints?: SampleVolumePoint[]
   eqPoints?: SampleEq
   volumePoints?: SampleVolumePoint[]
   effects?: SampleEffects
+  studioFxRanges?: StudioFxRanges
+  // Additional occurrences of the same effect. Keep the first in studioFxRanges
+  // so projects with only one block per lane keep their original representation.
+  studioFxBlocks?: SampleFxBlock[]
+  studioVst?: VstSlot[]
   fadeInSec?: number
   fadeOutSec?: number
+  fadeInBend?: number
+  fadeOutBend?: number
   gainDb: number
 }
 
@@ -99,14 +135,29 @@ export type ArrangementChanges = {
 
 export const roundSampleSec = (sec: number) => Number(sec.toFixed(4))
 
+export function sampleFadeLevel(fraction: number, bend?: number) {
+  const progress = Math.min(1, Math.max(0, fraction))
+  return bend
+    ? interpolateMixtapeEnvelopeGain({ sec: 0, gain: 0, bend }, { sec: 1, gain: 1 }, progress)
+    : progress
+}
 export function sampleFades(
-  clip: Pick<MixtapeSampleClip, 'fadeInSec' | 'fadeOutSec'>,
+  clip: Pick<MixtapeSampleClip, 'fadeInSec' | 'fadeOutSec' | 'fadeInBend' | 'fadeOutBend'>,
   duration: number
 ) {
   const left = Math.max(0, clip.fadeInSec ?? 0)
   const right = Math.max(0, clip.fadeOutSec ?? 0)
   const scale = left + right > duration ? duration / (left + right) : 1
-  return { fadeInSec: roundSampleSec(left * scale), fadeOutSec: roundSampleSec(right * scale) }
+  const fadeInSec = roundSampleSec(left * scale),
+    fadeOutSec = roundSampleSec(right * scale)
+  const fadeInBend = normalizeMixtapeEnvelopeBend(clip.fadeInBend).bend
+  const fadeOutBend = normalizeMixtapeEnvelopeBend(clip.fadeOutBend).bend
+  return {
+    fadeInSec,
+    fadeOutSec,
+    ...(fadeInSec && fadeInBend ? { fadeInBend } : {}),
+    ...(fadeOutSec && fadeOutBend ? { fadeOutBend } : {})
+  }
 }
 
 export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
@@ -155,7 +206,7 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
         media.durationSec < SAMPLE_MIN_LENGTH ||
         kind !== 'full' ||
         (trackId !== '' && trackId !== clip.replacesTrackId) ||
-        (clip.followOffsetSec !== undefined && !trackId) ||
+        (clip.followOffsetSec !== undefined && !trackId && !clip.followTrackId) ||
         Number(sourceEndSec) > roundSampleSec(media.durationSec))
     )
       continue
@@ -175,6 +226,10 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       typeof startSec !== 'number' ||
       !Number.isFinite(startSec) ||
       startSec < 0 ||
+      (clip.followTrackId !== undefined &&
+        (typeof clip.followTrackId !== 'string' ||
+          !clip.followTrackId.trim() ||
+          clip.followOffsetSec === undefined)) ||
       (clip.followOffsetSec !== undefined && !Number.isFinite(clip.followOffsetSec)) ||
       [clip.fadeInSec, clip.fadeOutSec].some(
         (value) =>
@@ -184,11 +239,13 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       !Number.isFinite(gainDb) ||
       gainDb < SAMPLE_GAIN_MIN_DB ||
       gainDb > SAMPLE_GAIN_MAX_DB ||
-      (laneIndex !== undefined &&
-        (typeof laneIndex !== 'number' ||
-          !Number.isInteger(laneIndex) ||
-          laneIndex < 0 ||
-          laneIndex > 3))
+      (clip.pitchSemitones !== undefined && !isTrackPitch(clip.pitchSemitones)) ||
+      (clip.duckDb !== undefined &&
+        (typeof clip.duckDb !== 'number' ||
+          !Number.isFinite(clip.duckDb) ||
+          clip.duckDb < 0 ||
+          clip.duckDb > 36)) ||
+      (laneIndex !== undefined && !isStudioAudioLane(laneIndex))
     )
       continue
     const fades = sampleFades(clip, sourceEndSec - sourceStartSec)
@@ -199,6 +256,14 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       const points = readSampleVolume(clip.eqPoints?.[band])
       if (points.length) eqPoints[band] = points
     }
+    const studioFxRanges = readSampleStudioFxRanges(clip.studioFxRanges)
+    const studioFxBlocks = readSampleFxBlocks(clip.studioFxBlocks)
+    const studioVst = readVstSlots(clip.studioVst)
+    if (
+      clip.studioVst !== undefined &&
+      (!Array.isArray(clip.studioVst) || studioVst.length !== clip.studioVst.length)
+    )
+      continue
     const effects: SampleEffects = {}
     for (const effect of sampleEffectNames) {
       const points = readSampleEffect(clip.effects?.[effect])
@@ -208,6 +273,7 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
     clips.push({
       id,
       trackId,
+      ...(clip.sourceCuts?.length && { sourceCuts: normalizeTrackCuts(clip.sourceCuts) }),
       ...(media && typeof clip.replacesTrackId === 'string' && clip.replacesTrackId
         ? { replacesTrackId: clip.replacesTrackId }
         : {}),
@@ -217,6 +283,12 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
               filePath: media.filePath,
               durationSec: media.durationSec,
               ...(warp ? { warp } : {}),
+              ...(warp &&
+              typeof media.quantizeBpm === 'number' &&
+              media.quantizeBpm >= 20 &&
+              media.quantizeBpm <= 400
+                ? { quantizeBpm: media.quantizeBpm }
+                : {}),
               ...(backingSwap && { backingSwap }),
               ...(vocalEnding && { vocalEnding }),
               ...(media.pitchSemitones ? { pitchSemitones: media.pitchSemitones } : {}),
@@ -237,6 +309,7 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       sourceStartSec: roundSampleSec(sourceStartSec),
       sourceEndSec: roundSampleSec(sourceEndSec),
       startSec: roundSampleSec(startSec),
+      ...(clip.followTrackId ? { followTrackId: clip.followTrackId } : {}),
       ...(clip.followOffsetSec === undefined
         ? {}
         : { followOffsetSec: roundSampleSec(clip.followOffsetSec) }),
@@ -244,10 +317,17 @@ export function readMixtapeSampleClips(value: unknown): MixtapeSampleClip[] {
       ...(Object.keys(eqPoints).length ? { eqPoints } : {}),
       ...(filterPoints.length ? { filterPoints } : {}),
       ...(volumePoints.length ? { volumePoints } : {}),
+      ...(Object.keys(studioFxRanges).length ? { studioFxRanges } : {}),
+      ...(studioFxBlocks.length ? { studioFxBlocks } : {}),
+      ...(studioVst.length ? { studioVst } : {}),
       ...(Object.keys(effects).length ? { effects } : {}),
       gainDb: Number(gainDb.toFixed(1)),
+      ...(clip.duckDb !== undefined ? { duckDb: Number(clip.duckDb.toFixed(1)) } : {}),
+      ...(clip.pitchSemitones !== undefined ? { pitchSemitones: clip.pitchSemitones } : {}),
       ...(fades.fadeInSec ? { fadeInSec: fades.fadeInSec } : {}),
       ...(fades.fadeOutSec ? { fadeOutSec: fades.fadeOutSec } : {}),
+      ...(fades.fadeInBend ? { fadeInBend: fades.fadeInBend } : {}),
+      ...(fades.fadeOutBend ? { fadeOutBend: fades.fadeOutBend } : {}),
       ...(laneIndex === undefined ? {} : { laneIndex })
     })
   }

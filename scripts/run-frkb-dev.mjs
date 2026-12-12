@@ -118,6 +118,13 @@ const icloudNative = spawnSync(
 )
 if (icloudNative.status !== 0) process.exit(icloudNative.status || 1)
 
+const vstHost = spawnSync(process.execPath, [path.resolve('./scripts/ensure-vst-host.mjs')], {
+  stdio: 'inherit',
+  env,
+  windowsHide: true
+})
+if (vstHost.status !== 0) process.exit(vstHost.status || 1)
+
 const rustPackageEnsureArgs = [
   path.resolve('./scripts/ensure-rust-package-native.mjs'),
   '--mode',

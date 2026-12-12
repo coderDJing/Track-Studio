@@ -316,6 +316,25 @@ export const createGainEnvelopeInteraction = (options: {
     applyDrag()
     const state = detach()
     if (!state) return
+    if (!state.moved && state.kind === 'segment') {
+      // A click splits the existing line without changing its shape. Wait for release
+      // so that a vertical drag still trims the segment as a single undo step.
+      const position = resolveMagneticEnvelopeTime({
+        sec: state.startSec,
+        grid: state.grid,
+        pxPerSec: state.rect.width / state.duration,
+        enabled: envelopeSnapEnabled.value && !state.alt,
+        latched: null,
+        min: 0,
+        max: state.duration
+      })
+      insertEnvelopePoint(
+        state.trackId,
+        position.sec,
+        (ENVELOPE_POINT_HIT_PX * state.duration) / state.rect.width
+      )
+      return
+    }
     if (!state.moved) update(state.param, state.trackId, state.base, false)
     if (state.kind !== 'select') commit(state.param, state.trackId, state.base)
   }
@@ -347,13 +366,14 @@ export const createGainEnvelopeInteraction = (options: {
     else if (tool === 'curve') {
       if (!inside && hit?.type !== 'segment') return
       kind = 'curve'
-    } else if (hit) kind = hit.type
+    } else if (event.altKey && hit?.type === 'segment') kind = 'curve'
+    else if (hit) kind = hit.type
     else {
       selectedEnvelopePoint.value = null
       envelopeRange.value = null
       return
     }
-    const bendRange = kind === 'curve' && inside && !explicit
+    const bendRange = tool === 'curve' && inside && !explicit
     const index = bendRange ? -1 : (hit?.index ?? 0)
     const point = state.points[Math.max(0, index)]
     if (kind === 'point') selectedEnvelopePoint.value = { trackId: item.track.id, param, index }
@@ -435,25 +455,43 @@ export const createGainEnvelopeInteraction = (options: {
       max: state.durationSec
     })
     const sec = Number(snap.sec.toFixed(4))
+    insertEnvelopePoint(
+      item.track.id,
+      sec,
+      (ENVELOPE_POINT_HIT_PX * state.durationSec) / rect.width
+    )
+  }
+  const insertEnvelopePoint = (
+    trackId: string,
+    position: number,
+    tolerance = ENVELOPE_TIME_EPSILON
+  ) => {
+    const param = editableParam()
+    if (!param || drag.value || !Number.isFinite(position)) return
+    const state = resolve(trackId, param)
+    const sec = Number(position.toFixed(4))
+    if (!state.track || sec < 0 || sec > state.durationSec) return
+    setEnvelopeTool('edit')
+    envelopeRange.value = null
     let nearest = -1,
-      distance = ENVELOPE_POINT_HIT_PX
+      distance = tolerance
     state.points.forEach((point, index) => {
-      const px = (Math.abs(point.sec - sec) / state.durationSec) * rect.width
-      if (px < distance) {
+      const delta = Math.abs(point.sec - sec)
+      if (delta < distance) {
         nearest = index
-        distance = px
+        distance = delta
       }
     })
     if (nearest >= 0) {
-      selectedEnvelopePoint.value = { trackId: item.track.id, param, index: nearest }
+      selectedEnvelopePoint.value = { trackId, param, index: nearest }
       return
     }
     const index = state.points.findIndex((point) => point.sec > sec)
     if (index <= 0) return
     const next = splitEnvelopeAt(state.points, sec)
-    update(param, item.track.id, next, false)
-    selectedEnvelopePoint.value = { trackId: item.track.id, param, index }
-    commit(param, item.track.id, state.points)
+    update(param, trackId, next, false)
+    selectedEnvelopePoint.value = { trackId, param, index }
+    commit(param, trackId, state.points)
   }
   const handleEnvelopeStageMouseMove = (item: TimelineTrackLayout, event: PointerEvent) => {
     if (drag.value) return
@@ -517,6 +555,7 @@ export const createGainEnvelopeInteraction = (options: {
       return
     }
     if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (event.ctrlKey || event.metaKey || event.altKey) return
       if (deleteSelectedEnvelopePoint()) event.preventDefault()
     } else if (
       (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
@@ -530,11 +569,13 @@ export const createGainEnvelopeInteraction = (options: {
     }
   }
   const stopWatch = watch(
-    () => [params.resolveActiveParam(), params.isSegmentSelectionMode(), params.isEditable()],
-    () => {
+    () =>
+      [params.resolveActiveParam(), params.isSegmentSelectionMode(), params.isEditable()] as const,
+    ([param, segment], [previous, wasSegment]) => {
       cancelEnvelopeGesture()
       selectedEnvelopePoint.value = null
-      envelopeRange.value = null
+      // A transient save lock does not change the bounds of a time selection.
+      if (param !== previous || segment !== wasSegment) envelopeRange.value = null
       hover.value = null
       envelopeContextMenu.value = null
     },
@@ -602,14 +643,19 @@ export const createGainEnvelopeInteraction = (options: {
     update(param, item.track.id, next, false)
     commit(param, item.track.id, points)
   }
+  function resolveDisplayEnvelope(trackId: string, param: MixtapeEnvelopeParamId) {
+    const state = resolve(trackId, param)
+    return {
+      durationSec: state.durationSec,
+      points: options.displayPoints?.(trackId, param) ?? state.points
+    }
+  }
   const resolveActiveEnvelopePolyline = (item: TimelineTrackLayout) => {
     const param = params.resolveActiveParam()
     if (!param) return ''
-    const state = resolve(item.track.id, param)
     return buildMixEnvelopePolylineByControlPoints({
       param,
-      points: options.displayPoints?.(item.track.id, param) ?? state.points,
-      durationSec: state.durationSec
+      ...resolveDisplayEnvelope(item.track.id, param)
     })
   }
   const resolveEnvelopeHoverLine = (item: TimelineTrackLayout) => {
@@ -659,12 +705,14 @@ export const createGainEnvelopeInteraction = (options: {
     deleteSelectedEnvelopePoint,
     setSelectedEnvelopeDb,
     handleEnvelopeKeydown,
+    insertEnvelopePoint,
     handleEnvelopeStageDoubleClick,
     resolveActiveEnvelopePointDots,
     resolveEnvelopeBendHandles,
     resetEnvelopeBend,
     handleEnvelopeBendMouseDown: (item: TimelineTrackLayout, index: number, event: PointerEvent) =>
       begin(item, event, { type: 'segment', index }),
+    resolveDisplayEnvelope,
     resolveActiveEnvelopePolyline,
     resolveEnvelopeHoverLine,
     resolveEnvelopeRangeStyle,

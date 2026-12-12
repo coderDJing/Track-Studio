@@ -80,12 +80,19 @@ export const TIMELINE_SIDE_PADDING_PX = 18
 export const TIMELINE_END_EXTENSION_PX = 120
 export const MIXTAPE_WAVEFORM_Y_OFFSET = 1
 export const PRE_RENDER_RANGE_BUFFER = 1.2
-export const SHOW_GRID_LINES = true
 export const GRID_DETAIL_SPLIT_MIN_ZOOM = ZOOM_MIN
 export const GRID_DETAIL_SPLIT_MAX_ZOOM = ZOOM_MAX
 const GRID_DETAIL_SPLIT_SPAN = Math.max(0, GRID_DETAIL_SPLIT_MAX_ZOOM - GRID_DETAIL_SPLIT_MIN_ZOOM)
 export const GRID_DOWNBEAT_LINE_ZOOM = 3
 export const GRID_BEAT_LINE_ZOOM = GRID_DETAIL_SPLIT_MIN_ZOOM + (GRID_DETAIL_SPLIT_SPAN * 2) / 3
+// Render guide lines earlier than snap targets. At 120 BPM each mark is about 24 px apart.
+export const STUDIO_DRAW_BARS_ZOOM = 1
+export const STUDIO_DRAW_BEATS_ZOOM = 4
+export function studioGridDetail(zoom: number) {
+  if (zoom >= STUDIO_DRAW_BEATS_ZOOM) return Math.max(zoom, GRID_BEAT_LINE_ZOOM)
+  if (zoom >= STUDIO_DRAW_BARS_ZOOM) return Math.max(zoom, GRID_DOWNBEAT_LINE_ZOOM)
+  return zoom
+}
 export const GRID_BAR_WIDTH_MIN = 1.6
 export const GRID_BAR_WIDTH_MAX = 2.6
 const GRID_BAR_WIDTH_MAX_ZOOM = 1.2

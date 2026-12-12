@@ -110,6 +110,9 @@ export function useVocalPlacements(
             {
               id: 'analysis',
               trackId: item.track.id,
+              ...(item.track.studioCuts?.length && {
+                sourceCuts: item.track.studioCuts.map((c) => ({ ...c }))
+              }),
               kind,
               startSec: 0,
               sourceStartSec: Math.max(0, start - item.startSec),
@@ -152,6 +155,9 @@ export function useVocalPlacements(
           .map(({ source, start }) => ({
             id: crypto.randomUUID(),
             trackId: a.track.id,
+            ...(a.track.studioCuts?.length && {
+              sourceCuts: a.track.studioCuts.map((c) => ({ ...c }))
+            }),
             kind: 'vocal',
             sourceStartSec: roundSampleSec(Math.max(0, source.start - a.startSec)),
             sourceEndSec: roundSampleSec(source.end - a.startSec),
@@ -192,6 +198,9 @@ export function useVocalPlacements(
         id: 'backing-' + clip.id,
         kind: 'instrumental',
         trackId: target.track.id,
+        ...(target.track.studioCuts?.length && {
+          sourceCuts: target.track.studioCuts.map((c) => ({ ...c }))
+        }),
         sourceStartSec: Math.max(0, start - target.startSec),
         sourceEndSec: end - target.startSec
       }
@@ -230,7 +239,8 @@ export function useVocalPlacements(
     const lanes = resolveSampleLanePlacements(
       [...mix.sampleClips.clips.value, clip],
       mix.laneTracks.value,
-      mix.resolveTrackDurationSeconds
+      mix.resolveTrackDurationSeconds,
+      true
     )
     const laneIndex = lanes.get(clip.id)
     const saved = laneIndex !== undefined && (await save({ ...clip, laneIndex }))

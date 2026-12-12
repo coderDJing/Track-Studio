@@ -1,3 +1,4 @@
+import { notifyMixtapeProjectRows } from './mixtapeProjectRows'
 import { saveTransitionMove } from '../mixtapeTransitionMoveDb'
 import { registerOutputStreamHandler } from './mixtapeOutputStreamHandler'
 import { registerMixtapeSampleHandlers } from './mixtapeSampleHandlers'
@@ -7,8 +8,8 @@ import { ipcMain } from 'electron'
 import path from 'node:path'
 import fs = require('fs-extra')
 import mixtapeWindow, {
-  getMixtapeStudioWindow,
   isMixtapeWindowOpenByPlaylistId,
+  getMixtapeProjectForSender,
   type MixtapeWindowPayload
 } from '../window/mixtapeWindow'
 import mainWindow from '../window/mainWindow'
@@ -33,6 +34,7 @@ import {
   type MixtapeStemProfile
 } from '../mixtapeDb'
 import { saveMixtapeVocalOnlyRanges } from '../mixtapeVocalOnlyDb'
+import { applyMixtapeStudioEdit } from '../mixtapeStudioEditsDb'
 import { setMixtapePositionLock } from '../mixtapePositionLockDb'
 import { summarizeMixtapeStemStatusByPlaylist } from '../mixtapeStemDb'
 import {
@@ -165,7 +167,12 @@ export function registerMixtapeHandlers() {
             return canonicalGrid ? { ...item, canonicalGrid } : item
           })
       const hydratedItems = await attachSharedCuesToMixtapeListItems(itemsWithCanonicalGrid)
-      if (readOnly) return { items: hydratedItems }
+      if (readOnly)
+        return {
+          items: hydratedItems,
+          studio,
+          laneCount: studio ? getMixtapeProjectLaneCount(playlistId) : undefined
+        }
       const stemConfig = getMixtapeProjectStemConfig(playlistId)
       const stemSummary = summarizeMixtapeStemStatusByPlaylist(playlistId)
       return {
@@ -203,6 +210,12 @@ export function registerMixtapeHandlers() {
     (_event, payload: Parameters<typeof saveMixtapeVocalOnlyRanges>[0]) =>
       saveMixtapeVocalOnlyRanges(payload)
   )
+
+  ipcMain.handle('mixtape:apply-studio-edit', (event, { playlistId, edit }) => {
+    const result = applyMixtapeStudioEdit(playlistId, edit)
+    notifyMixtapeProjectRows(playlistId, event.sender)
+    return result
+  })
 
   ipcMain.handle(
     'mixtape:set-position-lock',
@@ -601,16 +614,7 @@ export function registerMixtapeHandlers() {
       }
       await enrichMixtapeAppendItemsWithSharedCues(normalizedItems)
       const result = appendMixtapeItems(playlistId, normalizedItems)
-      if (result.inserted > 0) {
-        const target = getMixtapeStudioWindow(playlistId)?.target.webContents
-        if (target && target !== sender && !target.isDestroyed()) {
-          try {
-            target.send('mixtape:roster-changed', playlistId)
-          } catch (error) {
-            log.error('[mixtape] Could not refresh appended tracks', { playlistId, error })
-          }
-        }
-      }
+      if (result.inserted > 0) notifyMixtapeProjectRows(playlistId, sender)
       return {
         ...result,
         skippedNoBpm
@@ -656,7 +660,9 @@ export function registerMixtapeHandlers() {
     async (_e, payload: { playlistId?: string; orderedIds?: string[] }) => {
       const playlistId = typeof payload?.playlistId === 'string' ? payload.playlistId : ''
       const orderedIds = Array.isArray(payload?.orderedIds) ? payload.orderedIds : []
-      return reorderMixtapeItems(playlistId, orderedIds)
+      const result = reorderMixtapeItems(playlistId, orderedIds)
+      if (result.updated) notifyMixtapeProjectRows(playlistId, _e.sender)
+      return result
     }
   )
 
@@ -1015,7 +1021,7 @@ export function registerMixtapeHandlers() {
       }
     ) => {
       const entries = Array.isArray(payload?.entries) ? payload.entries : []
-      return upsertMixtapeItemStartSecById(
+      const result = upsertMixtapeItemStartSecById(
         entries.map((item) => ({
           itemId: typeof item?.itemId === 'string' ? item.itemId : '',
           startSec: Number(item?.startSec),
@@ -1024,6 +1030,8 @@ export function registerMixtapeHandlers() {
           laneIndex: Number(item?.laneIndex)
         }))
       )
+      if (result.updated) notifyMixtapeProjectRows(getMixtapeProjectForSender(_e.sender), _e.sender)
+      return result
     }
   )
 }

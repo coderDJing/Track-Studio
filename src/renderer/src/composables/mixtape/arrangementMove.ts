@@ -4,7 +4,7 @@ import {
   type ArrangementChanges,
   type MixtapeSampleClip
 } from '@shared/mixtapeSampleClips'
-import { placeSampleAt } from './mixtapeSampleLinks'
+import { placeSampleAt, sampleAnchorId } from './mixtapeSampleLinks'
 
 type Span = {
   id: string
@@ -29,7 +29,7 @@ export function planArrangementMove(
   const moving = tracks.filter((t) => trackIds.has(t.id))
   const fixed = tracks.filter((t) => !trackIds.has(t.id))
   const follows = (clip: MixtapeSampleClip) =>
-    clip.followOffsetSec !== undefined && trackIds.has(clip.trackId)
+    clip.followOffsetSec !== undefined && trackIds.has(sampleAnchorId(clip))
   const movingClips = clips.filter(
     (c) => selection.has('sample:' + c.id) || follows(c) || (ripple && c.startSec >= anchor)
   )
@@ -66,7 +66,7 @@ export function planArrangementMove(
         const before = rawById.get(clip.id)
         if (!before) return []
         const target = roundSampleSec(clip.startSec + delta)
-        let source = startById.get(clip.trackId) ?? 0
+        let source = startById.get(sampleAnchorId(clip)) ?? 0
         if (follows(clip)) {
           source += delta
           if (roundSampleSec(Math.max(0, source + clip.followOffsetSec!)) === target) return []

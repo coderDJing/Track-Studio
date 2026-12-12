@@ -1,0 +1,140 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, shallowRef, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import libraryUtils from '@renderer/utils/libraryUtils'
+import { readStudioSourceGrid } from '@shared/mixtapeStudioSourceGrid'
+import type {
+  ReplacementCommand,
+  ReplacementEvent,
+  ReplacementPick
+} from '@shared/mixtapeReplacement'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+
+const { t } = useI18n(),
+  runtime = useRuntimeStore(),
+  ipc = window.electron.ipcRenderer
+const pick = shallowRef<ReplacementPick>(),
+  busy = ref(false),
+  error = ref(false)
+const selected = computed(() => {
+  if (!pick.value) return
+  const pane = runtime.songsAreaPanels.panes[runtime.songsAreaPanels.activePane]
+  if (pane.selectedSongFilePath.length !== 1) return
+  const key = pane.selectedSongFilePath[0]
+  const row = pane.songInfoArr.find((r) => [r.mixtapeItemId, r.setItemId, r.filePath].includes(key))
+  if (!row?.filePath) return
+  const playlistId = row.mixtapeOriginPlaylistUuid || pane.songListUUID
+  return {
+    filePath: row.filePath,
+    sourceSetItemId: row.setItemId,
+    title: row.title || row.fileName,
+    artist: row.artist,
+    album: row.album,
+    genre: row.genre,
+    key: row.key,
+    bpm: row.bpm,
+    grid: readStudioSourceGrid(row) ?? undefined,
+    playlistId,
+    playlistPath: row.mixtapeOriginPathSnapshot || libraryUtils.findDirPathByUuid(playlistId) || ''
+  }
+})
+watch(selected, () => {
+  error.value = false
+})
+const send = (cmd: ReplacementCommand) => ipc.invoke('mixtape:studio-replacement', cmd)
+function onEvent(_event: unknown, event: ReplacementEvent) {
+  if (event.kind === 'pick') {
+    pick.value = event.pick
+    error.value = false
+  }
+  if (event.kind === 'cancel' && pick.value?.token === event.token) pick.value = undefined
+}
+async function finish(choose: boolean) {
+  const active = pick.value,
+    song = selected.value
+  if (!active || busy.value || (choose && !song)) return
+  busy.value = true
+  try {
+    const ok = await send(
+      choose && song
+        ? { action: 'choose', token: active.token, song: JSON.parse(JSON.stringify(song)) }
+        : { action: 'cancel', token: active.token }
+    )
+    if (active === pick.value) {
+      if (ok) pick.value = undefined
+      else error.value = true
+    }
+  } catch {
+    if (active === pick.value) error.value = true
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(() => ipc.on('mixtape:studio-replacement', onEvent))
+onUnmounted(() => ipc.removeListener('mixtape:studio-replacement', onEvent))
+</script>
+<template>
+  <div v-if="pick" class="studio-picker-bar replacement-picker">
+    <BubbleBoxTrigger tag="strong" class="studio-picker-title" :title="pick.title">{{
+      t('mixtape.studio.replacement.for', { name: pick.title })
+    }}</BubbleBoxTrigger>
+    <span role="status">{{
+      error
+        ? t('mixtape.studio.replacement.unavailable')
+        : selected?.title || t('mixtape.studio.replacement.choose')
+    }}</span>
+    <button type="button" :disabled="busy" @click="finish(false)">{{ t('common.cancel') }}</button>
+    <button type="button" :disabled="busy || !selected" @click="finish(true)">
+      {{ t('mixtape.studio.replacement.preview') }}
+    </button>
+  </div>
+</template>
+<style scoped>
+.studio-picker-bar {
+  flex: none;
+  min-height: 38px;
+  padding: 4px 12px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text);
+  background: var(--bg-elev);
+  border-block-end: 1px solid var(--border);
+  font-size: 12px;
+}
+.studio-picker-bar span {
+  flex: 1;
+  color: var(--text-secondary);
+}
+.studio-picker-title {
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.replacement-picker span[role='status'] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-picker-bar button {
+  padding: 4px 9px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--vscode-btn-bg, var(--bg-elev));
+  cursor: pointer;
+}
+.studio-picker-bar button:last-child {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+.studio-picker-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+</style>

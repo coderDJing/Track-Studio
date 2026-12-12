@@ -1,3 +1,4 @@
+import type { MixtapeMixFormat } from '@shared/mixtapeStudioExport'
 import type { MixtapeSampleClip, SampleKind } from '@shared/mixtapeSampleClips'
 import { buildMixCueSheet } from '@shared/mixtapeCueSheet'
 import { rememberExportPreferences, type MixtapeExportSettings } from './mixtapeExportPreferences'
@@ -23,7 +24,7 @@ type MixtapeOutputUiContext = {
   outputDialogVisible: ValueRef<boolean>
   outputRunning: ValueRef<boolean>
   outputPath: ValueRef<string>
-  outputFormat: ValueRef<'wav' | 'mp3'>
+  outputFormat: ValueRef<MixtapeMixFormat>
   outputFilename: ValueRef<string>
   outputProgressKey: ValueRef<string>
   outputProgressPercent: ValueRef<number>
@@ -147,7 +148,7 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     }
     if (!sampleId && warnMissingSource()) return
     const chapters =
-      !sampleId && destination.cueSheet && destination.outputFormat === 'wav'
+      !sampleId && !destination.range && destination.cueSheet && destination.outputFormat === 'wav'
         ? ctx.chapters()
         : undefined
     if (chapters) {
@@ -189,10 +190,13 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
           studioMaster,
           sample: sampleId ? { id: sampleId, clip: selectionClip } : undefined,
           stemProfile: mixtapeStemProfile.value,
-          tailSec: sampleId ? undefined : destination.tailSec,
+          range: sampleId ? undefined : destination.range,
+          tailSec: sampleId || destination.range ? undefined : destination.tailSec,
           destination: {
             ...outputRequest,
             bitDepth: destination.bitDepth,
+            ...(!sampleId &&
+              destination.masterGainDb && { masterGainDb: destination.masterGainDb }),
             ...(studioProjectId && { studioProjectId }),
             ...(chapters && { chapters })
           },
@@ -294,7 +298,7 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     const sample = sampleOutput.value
     if (!sample) {
       outputPath.value = payloadValue.outputPath
-      outputFilename.value = payloadValue.outputFilename
+      if (!payloadValue.range) outputFilename.value = payloadValue.outputFilename
     }
     outputDialogVisible.value = false
     try {

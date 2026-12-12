@@ -9,7 +9,13 @@ import {
 } from '@shared/mixtapeTransitionMove'
 import { buildMixtapeTrackLoopSections } from './mixtapeTrackLoop'
 import type { MixtapeTrack } from './types'
-type Source = { track: MixtapeTrack; startSec: number; duration: number; baseDuration: number }
+type Source = {
+  track: MixtapeTrack
+  startSec: number
+  duration: number
+  baseDuration: number
+  cuts?: MixtapeTrack['studioCuts']
+}
 type Span = { start: number; end: number }
 const eps = 0.0002
 const round = (n: number) => Number(n.toFixed(4))
@@ -21,15 +27,13 @@ export function planTransitionMove(pair: Span, tracks: Source[], stem: boolean) 
     first = Infinity,
     last = -Infinity
   const edits: Array<(delta: number) => AutomationChange> = []
-  for (const { track, startSec, duration, baseDuration } of tracks) {
+  for (const { track, startSec, duration, baseDuration, cuts } of tracks) {
     const sections = buildMixtapeTrackLoopSections(
       baseDuration,
-      track.loopSegments ?? track.loopSegment
+      track.loopSegments ?? track.loopSegment,
+      cuts
     )
-    const fields: MoveField[] = [
-      ...commonMoveFields,
-      ...(stem ? stemMoveFields : eqMoveFields)
-    ]
+    const fields: MoveField[] = [...commonMoveFields, ...(stem ? stemMoveFields : eqMoveFields)]
     for (const field of fields) {
       const raw = track[field]
       if (!raw?.length) continue

@@ -7,6 +7,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import WindowVolumeDial from '@renderer/components/WindowVolumeDial.vue'
 
 const props = defineProps<{
+  panelExpanded: boolean | null
   audition: boolean
   preparing: boolean
   preloading: boolean
@@ -20,15 +21,17 @@ const props = defineProps<{
   canNext: boolean
 }>()
 const emit = defineEmits<{
+  togglePanel: []
   toggle: []
   jump: [direction: 'previous' | 'next']
-  zoomOut: []
-  zoomIn: []
   follow: []
   volume: [value: number]
 }>()
 const { t } = useI18n()
 const { formatChord } = useMixtapeShortcutLabels()
+const panelHint = computed(() =>
+  t(props.panelExpanded ? 'mixtape.studio.workspace.collapse' : 'mixtape.studio.workspace.expand')
+)
 const playLabel = computed(() => {
   if (props.preparing) return t('mixtape.audition.preparing')
   if (props.audition) return t(props.playing ? 'mixtape.audition.pause' : 'mixtape.audition.resume')
@@ -103,26 +106,6 @@ const nextTransitionHint = computed(() => {
         tag="button"
         class="mixtape-tool-button"
         type="button"
-        :title="t('mixtape.zoomOut')"
-        :aria-label="t('mixtape.zoomOut')"
-        @click="emit('zoomOut')"
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11" /></svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        tag="button"
-        class="mixtape-tool-button"
-        type="button"
-        :title="t('mixtape.zoomIn')"
-        :aria-label="t('mixtape.zoomIn')"
-        @click="emit('zoomIn')"
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11M10 4.5v11" /></svg>
-      </bubbleBoxTrigger>
-      <bubbleBoxTrigger
-        tag="button"
-        class="mixtape-tool-button"
-        type="button"
         :aria-pressed="follow"
         :class="{ 'is-active': follow }"
         :title="
@@ -153,6 +136,22 @@ const nextTransitionHint = computed(() => {
           @update:model-value="emit('volume', $event)"
       /></span>
       <slot name="trailing" />
+      <bubbleBoxTrigger
+        v-if="panelExpanded !== null"
+        tag="button"
+        type="button"
+        class="mixtape-tool-button dock-panel-toggle"
+        aria-controls="mixtape-studio-panel"
+        :aria-expanded="panelExpanded"
+        :title="panelHint"
+        :aria-label="panelHint"
+        @click="emit('togglePanel')"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2 2.5h12v11H2zM2 9h12" />
+          <path :d="panelExpanded ? 'm6 5 2 2 2-2' : 'm6 7 2-2 2 2'" />
+        </svg>
+      </bubbleBoxTrigger>
     </div>
   </footer>
 </template>
@@ -261,7 +260,67 @@ const nextTransitionHint = computed(() => {
   padding-left: 8px;
   border-left: 1px solid var(--border);
 }
-@media (max-width: 640px) {
+@media (max-width: 960px) {
+  .transport-dock--studio {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 5px;
+    padding-block: 2px;
+    box-sizing: border-box;
+  }
+  .transport-center {
+    order: 1;
+    margin-inline-start: auto;
+  }
+  .dock-clock {
+    order: 2;
+  }
+  .transport-view {
+    order: 3;
+    margin-inline-start: auto;
+  }
+  .transport-view,
+  .transport-center {
+    gap: 3px;
+  }
+  .dock-volume {
+    margin: 0;
+    padding-inline-start: 4px;
+  }
+}
+@media (max-width: 740px) {
+  .transport-dock--studio {
+    justify-content: center;
+    row-gap: 0;
+  }
+  .transport-dock--studio::before {
+    content: '';
+    order: 2;
+    flex-basis: 100%;
+  }
+  .transport-dock--studio :slotted(.studio-footer-actions) {
+    order: 3;
+  }
+  .transport-center {
+    margin-inline-start: 0;
+  }
+  .dock-clock {
+    order: 1;
+  }
+  .transport-view {
+    order: 4;
+  }
+}
+@media (max-height: 620px) {
+  .transport-dock {
+    min-height: 38px;
+  }
+  .transport-dock .dock-play {
+    width: 30px;
+    height: 30px;
+  }
+}
+@media (max-width: 760px) {
   .dock-clock span {
     display: none;
   }

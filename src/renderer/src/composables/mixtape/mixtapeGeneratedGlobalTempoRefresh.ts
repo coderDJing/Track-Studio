@@ -52,7 +52,8 @@ const buildGeneratedTempoWatchSignature = (ctx: GeneratedGlobalTempoRefreshConte
         Number(track.originalBpm) || 0,
         Math.round(Math.max(0, Number(ctx.resolveTrackSourceDurationSeconds(track)) || 0) * 1000),
         track.beatGridMap?.signature || '',
-        buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment)
+        buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment) +
+          JSON.stringify(track.studioCuts ?? [])
       ].join(':')
     )
     .join('|')

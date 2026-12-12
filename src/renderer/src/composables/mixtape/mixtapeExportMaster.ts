@@ -33,7 +33,6 @@ export async function exportMaster(
     if (options.shouldAbort()) throw Error('mixtape.outputCancelled')
     if (
       !options.sample &&
-      !options.studioMaster &&
       peak > 1 &&
       !limiter &&
       !(options.destination.outputFormat === 'wav' && options.destination.bitDepth === 32)
@@ -53,11 +52,12 @@ export async function exportMaster(
       percent: 98
     })
     const outputPath = await streamCommand(id, 'finish', {
+      ...(options.studioMaster ? { studioMaster: options.studioMaster } : {}),
       limiter: limiter && options.studioMaster ? 'studio' : limiter
     })
     return { ok: true, outputPath }
   } catch (err) {
-    if (options.shouldAbort()) throw Error('mixtape.outputCancelled')
+    if (options.shouldAbort()) throw Error('mixtape.outputCancelled', { cause: err })
     throw err
   } finally {
     await streamCommand(id, 'cancel')

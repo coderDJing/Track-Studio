@@ -1,0 +1,160 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import { useI18n } from 'vue-i18n'
+import {
+  swapGaps,
+  strengths,
+  type Strength,
+  lastSwapBeat,
+  withSwapGap,
+  type SwapTiming,
+  type BandFade
+} from '../../composables/mixtape/studioHandoffStyle'
+import type { QuickLane } from '../../composables/mixtape/transitionLengthFade'
+const { param, disabled, timing, beats, fades } = defineProps<{
+  param: QuickLane
+  disabled: boolean
+  timing?: SwapTiming
+  beats: number
+  fades?: Partial<Record<BandFade, Strength>>
+}>()
+const emit = defineEmits<{
+  apply: [param: QuickLane, shape: BandFade, strength: Strength]
+  swap: [param: QuickLane, timing?: SwapTiming]
+}>()
+const { t } = useI18n()
+const lane = computed(() =>
+  t(param === 'volume' ? 'mixtape.mixParamVolume' : 'mixtape.laneNames.' + param)
+)
+const shapes = ['fadeOut', 'crossfade', 'fadeIn'] as const
+const last = ref<BandFade>()
+const active = computed(() => {
+  if (!fades || timing) return undefined
+  if (last.value && fades[last.value]) return last.value
+  return fades.crossfade ? 'crossfade' : shapes.find((s) => fades[s])
+})
+function choose(shape: BandFade) {
+  const strength = fades?.[shape] ?? (active.value && fades?.[active.value]) ?? 100
+  last.value = shape
+  if (!fades?.[shape]) emit('apply', param, shape, strength)
+}
+</script>
+<template>
+  <div class="band-fades" role="group" :aria-label="t('mixtape.studio.precision.bandFades')">
+    <span>{{ lane }}</span>
+    <button
+      v-for="shape in shapes"
+      :key="shape"
+      type="button"
+      :data-band-fade="shape"
+      :disabled="disabled"
+      :aria-pressed="active === shape"
+      @click="choose(shape)"
+    >
+      {{ t('mixtape.studio.precision.' + shape) }}
+    </button>
+    <BubbleBoxTrigger
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      data-band-fade="swap"
+      :aria-pressed="!!timing"
+      :title="t('mixtape.studio.swapHint', { lane })"
+      :disabled="disabled"
+      @click="emit('swap', param)"
+    >
+      <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M1 2h7v8h11M1 10h11V2h7" /></svg>
+      {{ t('mixtape.studio.swapAction') }}
+    </BubbleBoxTrigger>
+    <div
+      v-if="timing"
+      class="swap-gaps"
+      role="group"
+      :aria-label="t('mixtape.studio.swapGap', { lane })"
+    >
+      <span>{{ t('mixtape.studio.swapSpace') }}</span>
+      <button
+        v-for="gap in swapGaps"
+        :key="gap"
+        type="button"
+        :data-gap-beats="gap"
+        :aria-pressed="timing.gap === gap"
+        :disabled="disabled || (gap > 0 && gap >= lastSwapBeat(beats))"
+        @click="emit('swap', param, withSwapGap(timing.beat, gap))"
+      >
+        {{ t('mixtape.studio.precision.beats', { n: gap }) }}
+      </button>
+    </div>
+    <div
+      v-else-if="active"
+      class="fade-strength"
+      role="group"
+      :aria-label="t('mixtape.studio.handoff.strength')"
+    >
+      <span>{{ t('mixtape.studio.handoff.strength') }}</span>
+      <button
+        v-for="s in strengths"
+        :key="s"
+        type="button"
+        :data-band-strength="s"
+        :disabled="disabled"
+        :aria-pressed="fades?.[active] === s"
+        @click="active && fades?.[active] !== s && emit('apply', param, active, s)"
+      >
+        {{ s }}%
+      </button>
+    </div>
+  </div>
+</template>
+<style scoped>
+.band-fades {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+}
+span {
+  color: var(--text-secondary);
+  margin-inline-end: 2px;
+}
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.fade-strength,
+.swap-gaps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--border);
+}
+.band-fades button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--studio-amber) 14%, var(--bg));
+  border-color: var(--studio-amber);
+  color: var(--studio-amber);
+}
+button svg {
+  width: 16px;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+button:enabled:hover,
+button:focus-visible {
+  border-color: var(--studio-transition);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+</style>

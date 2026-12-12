@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { applyMixtapeGlobalTempoSnapshot } from '../../composables/mixtape/mixtapeGlobalTempoState'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { linkIncomingSample } from '../../composables/mixtape/mixtapeSampleLinks'
 import { createSampleClipboard } from '../../composables/mixtape/sampleClipboard'
 import type { useMixtape } from '../../composables/useMixtape'
 import { reverseArrangementChange } from '../../composables/mixtape/arrangementMove'
@@ -11,6 +12,7 @@ import { FIRST_STUDIO_SAMPLE_MONITOR_LANE } from '../../composables/mixtape/mixt
 import {
   roundSampleSec,
   SAMPLE_MIN_LENGTH,
+  STUDIO_INPUT_LANE,
   type ArrangementChanges
 } from '@shared/mixtapeSampleClips'
 
@@ -27,6 +29,12 @@ const { t, laneMonitor } = mix
 const root = ref<HTMLElement>()
 const importingSamples = ref(false)
 const hint = ref<{ lane: number; sec: number }>()
+watch(
+  () => !!hint.value,
+  (visible) => {
+    mix.display.droppingSample.value = visible
+  }
+)
 const empty = computed(() => !mix.tracks.value.length && !mix.sampleClips.clips.value.length)
 const blocked = () =>
   mix.mixtapeItemsLoading.value ||
@@ -83,8 +91,14 @@ async function accessSampleMutes(project: string, change?: { lane: number; muted
         change
       }
     )
-    if (token === sampleMuteRequest && mounted && project === mix.mixtapePlaylistId.value)
+    if (token === sampleMuteRequest && mounted && project === mix.mixtapePlaylistId.value) {
+      const inputLane = FIRST_STUDIO_SAMPLE_MONITOR_LANE + STUDIO_INPUT_LANE
+      const duckingChanged =
+        laneMonitor.muted.value.has(inputLane) !== lanes.includes(STUDIO_INPUT_LANE)
       laneMonitor.setSampleMutes(lanes)
+      if (duckingChanged && (mix.transportPlaying.value || mix.transportDecoding.value))
+        void mix.startTransportFrom(mix.playheadSec.value)
+    }
   } catch (error) {
     console.error('[mixtape] could not read or save sample lane mutes', error)
     if (token === sampleMuteRequest && mounted) emit('message', t('mixtape.studio.sampleMuteError'))
@@ -188,7 +202,11 @@ function hover(event: DragEvent) {
   }
   event.dataTransfer.dropEffect = 'copy'
   const x = event.clientX - root.value.getBoundingClientRect().left - TIMELINE_SIDE_PADDING_PX
-  const sec = Math.max(0, snapToMixtapeMasterBeat(x / mix.resolveSampleTimelineScale()))
+  const time = x / mix.resolveSampleTimelineScale()
+  const sec = Math.max(
+    0,
+    event.altKey || event.ctrlKey || event.metaKey ? time : snapToMixtapeMasterBeat(time)
+  )
   const rows = [...root.value.querySelectorAll<HTMLElement>('[data-sample-row]')]
   let nearest = 0,
     distance = Infinity
@@ -250,17 +268,21 @@ async function importSamples(
         change.samples.push({
           id,
           before: null,
-          after: {
-            id,
-            trackId: '',
-            kind: 'full',
-            externalSource: { filePath: file.path, durationSec: duration },
-            sourceStartSec: 0,
-            sourceEndSec: roundSampleSec(duration),
-            startSec: roundSampleSec(sec),
-            laneIndex: target.lane,
-            gainDb: 0
-          }
+          after: linkIncomingSample(
+            {
+              id,
+              trackId: '',
+              kind: 'full',
+              externalSource: { filePath: file.path, durationSec: duration },
+              sourceStartSec: 0,
+              sourceEndSec: roundSampleSec(duration),
+              startSec: roundSampleSec(sec),
+              laneIndex: target.lane,
+              gainDb: 0
+            },
+            mix.laneTracks.value.flat(),
+            mix.resolveTrackDurationSeconds
+          )
         })
         sec += duration
       } catch {
@@ -296,7 +318,7 @@ async function importSamples(
     @dragleave="!root?.contains($event.relatedTarget as Node | null) && (hint = undefined)"
     @drop="drop"
   >
-    <slot :selection="selection" />
+    <slot :selection="selection" :commit="commit" />
     <div v-if="empty && !hint" class="arrangement-empty">
       <strong>{{
         t(mix.mixtapeItemsLoading.value ? 'mixtape.loading' : 'mixtape.trackEmpty')
@@ -310,8 +332,8 @@ async function importSamples(
       class="arrangement-drop"
       :style="{
         left: TIMELINE_SIDE_PADDING_PX + hint.sec * mix.resolveSampleTimelineScale() + 'px',
-        top: `calc(var(--studio-sample-offset) + ${hint.lane} * (var(--studio-sample-height) + var(--studio-lane-gap)))`,
-        height: 'var(--studio-sample-height)'
+        top: `calc(var(--studio-sample-offset) + ${mix.display.rowMetrics(hint.lane)?.top}px)`,
+        height: mix.display.sampleHeight(hint.lane)
       }"
     />
   </div>

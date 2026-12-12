@@ -1,6 +1,6 @@
 import { defaultMixtapeOrderOptions } from '@shared/mixtapeHarmonicOrder'
 import { describe, it, expect } from 'vitest'
-import { moveMixtapeGroup } from '@shared/mixtapeHarmonicOrder'
+import { expandMixtapeGroupDrop, moveMixtapeGroup } from '@shared/mixtapeHarmonicOrder'
 import { harmonicTimelinePlan } from './harmonicTimelinePlan'
 import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
 import { reverseArrangementChange } from './arrangementMove'
@@ -21,6 +21,20 @@ const layout = (keys: string[]) =>
   })) as TimelineTrackLayout[]
 const grid = createMixtapeMasterGrid({ points: [], fallbackBpm: 120 })
 describe('harmonic timeline ordering', () => {
+  it('moves linked library rows together and snaps drops around other locked transitions', () => {
+    const rows = ['a', 'b', 'c', 'd', 'e'].map((id, i) => ({
+      id,
+      group: ['ab', 'ab', 'cd', 'cd', 'e'][i]
+    }))
+    const drop = (ids: string, dragged: string) =>
+      expandMixtapeGroupDrop(rows, [...ids], [...dragged])?.join('')
+    expect(drop('acbde', 'b')).toBe('cdabe')
+    expect(drop('aebcd', 'e')).toBe('eabcd')
+    expect(drop('bacde', 'b')).toBe('abcde')
+    expect(drop('acdbe', 'be')).toBe('cdabe')
+    expect(drop('aacde', 'b')).toBeUndefined()
+  })
+
   it('shows meaningful speed changes only for a fixed project and a constant source tempo', () => {
     const input = layout(['8A', '9A', '10A', '11A', '12A'])
     input[1].track.originalBpm = 140

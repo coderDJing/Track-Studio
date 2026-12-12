@@ -1,5 +1,5 @@
 import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
-import { computed, markRaw, onUnmounted, ref, type ComputedRef, type ShallowRef } from 'vue'
+import { computed, onUnmounted, ref, type ComputedRef, type ShallowRef } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { t } from '@renderer/utils/translate'
@@ -704,7 +704,7 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
       typeof payload?.targetIndex === 'number' && Number.isFinite(payload.targetIndex)
         ? payload.targetIndex
         : current.length
-    let insertIndex = remaining.length
+    let insertIndex: number
     if (targetIndex <= 0) {
       insertIndex = 0
     } else if (targetIndex >= current.length) {
@@ -716,19 +716,23 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
       insertIndex = Math.max(0, Math.min(remaining.length, targetIndex - movingBefore))
     }
     const next = [...remaining.slice(0, insertIndex), ...moving, ...remaining.slice(insertIndex)]
-    next.forEach((item, idx) => {
-      item.mixOrder = idx + 1
-    })
-    options.originalSongInfoArr.value = markRaw(next)
-    options.applyFiltersAndSorting()
-    const orderedIds = next
-      .map((item) => item.mixtapeItemId)
-      .filter((id): id is string => typeof id === 'string' && id.length > 0)
-    if (orderedIds.length > 0) {
-      void window.electron.ipcRenderer.invoke('mixtape:reorder', {
-        playlistId: options.songsAreaState.songListUUID,
-        orderedIds
-      })
+    const beforeIds = current.map((item) => item.mixtapeItemId || '')
+    const orderedIds = next.map((item) => item.mixtapeItemId || '')
+    if (beforeIds.includes('') || orderedIds.every((id, i) => id === beforeIds[i])) return
+    const playlistId = options.songsAreaState.songListUUID
+    try {
+      const { orderMixtapeFromLibrary } =
+        await import('@renderer/composables/mixtape/orderMixtapeFromLibrary')
+      await orderMixtapeFromLibrary(playlistId, beforeIds, orderedIds, sourceItemIds)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      const key = message.includes('MIXTAPE_ORDER_LOCKED')
+        ? 'mixtape.transitionSize.locked'
+        : message.includes('MIXTAPE_ORDER_TEMPO')
+          ? 'mixtape.harmonicOrder.tempo'
+          : 'mixtape.studio.orderFailed'
+      const { default: confirm } = await import('@renderer/components/confirmDialog')
+      await confirm({ title: t('dialog.hint'), content: [t(key)], confirmShow: false })
     }
   }
 

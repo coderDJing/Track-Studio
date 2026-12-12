@@ -14,6 +14,10 @@ import {
   type StemRangeAction,
   type StemRangeField
 } from '@shared/mixtapeVocalOnly'
+import { expandSingleSnap, rangeDropAt } from '../../composables/mixtape/studioRangeSelection'
+import { formatTransitionTime } from '@shared/playerTime'
+import { copyStudioRange } from '../../composables/mixtape/sampleClipboard'
+import { buildSelectionClip } from '../../composables/mixtape/mixtapeSamplePlacement'
 import BaseSelect from '../BaseSelect.vue'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { useI18n } from 'vue-i18n'
@@ -26,9 +30,15 @@ import {
 import type { TimelineTrackLayout } from '@renderer/composables/mixtape/types'
 
 const props = defineProps<{
+  region?: ReturnType<
+    typeof import('../../composables/mixtape/useStudioLoopRegion').useStudioLoopRegion
+  >
+  playlistId: string
   item: TimelineTrackLayout
   duration: number
   enabled: boolean
+  onDuplicate: (start: number, end: number) => Promise<boolean>
+  onSplice: (start: number, end: number) => Promise<boolean>
   busy: boolean
   resolveBeats: (item: TimelineTrackLayout, duration: number) => number[]
 }>()
@@ -41,6 +51,15 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const range = ref<{ start: number; end: number }>()
 const selecting = ref(false)
+const stageRef = ref<HTMLElement>()
+let anchor: number | undefined
+let duplicating = false
+let dragging: { id: number; offset: number } | undefined
+const destination = ref<ReturnType<typeof rangeDropAt>>()
+function clearDrop() {
+  dragging = undefined
+  destination.value = undefined
+}
 const select = ref<InstanceType<typeof BaseSelect>>()
 const stemMenu = ref(false)
 function switchMenu(stems: boolean) {
@@ -70,6 +89,10 @@ const rangeOptions = computed(() =>
   })
 )
 const stemOptions = computed(() => [
+  { value: 'cut', label: t('mixtape.studio.cutRange') },
+  { value: 'clipboard', label: t('mixtape.studio.copyRange') },
+  { value: 'duplicate', label: t('mixtape.studio.duplicateRange') },
+  { value: 'splice', label: t('mixtape.studio.splice') },
   { value: 'stems', label: t('mixtape.stemsInRange') },
   { value: 'full', label: t('mixtape.sampleCopyFull') },
   ...stemShortcutKinds.map((value) => ({
@@ -103,13 +126,34 @@ const processingOptions = computed(() => [
   },
   { value: 'back', label: '‹ ' + t('mixtape.sampleExtract') }
 ])
-let pointer: { id: number; first: number; beats: number[] } | null = null
+let pointer: { id: number; first: number; beats: number[]; x: number; resize: boolean } | null =
+  null
 const valid = computed(
   () => range.value && range.value.end - range.value.start >= SAMPLE_MIN_LENGTH - 0.00001
 )
+const bounds = computed(
+  () =>
+    range.value && {
+      start: props.item.startSec + range.value.start,
+      end: props.item.startSec + range.value.end
+    }
+)
+const listening = computed(
+  () =>
+    props.region?.active.value &&
+    props.region.range.value?.start === bounds.value?.start &&
+    props.region.range.value?.end === bounds.value?.end
+)
+function listen() {
+  if (!props.region || !bounds.value) return
+  if (listening.value) props.region.toggle()
+  else props.region.listenTo(bounds.value)
+}
 const selectionStyle = computed(() =>
   range.value && props.duration
     ? {
+        '--selection-origin':
+          props.item.startX + (props.item.width * range.value.start) / props.duration + 'px',
         left: `${(range.value.start / props.duration) * 100}%`,
         width: `${((range.value.end - range.value.start) / props.duration) * 100}%`
       }
@@ -128,24 +172,88 @@ function begin(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || props.busy || !props.duration) return
   stemMenu.value = false
   emit('select')
+  const stage = event.currentTarget as HTMLElement
+  stage.focus({ preventScroll: true })
+  stage.setPointerCapture(event.pointerId)
+  const time = localTime(event, [])
+  const edge = (event.target as HTMLElement).dataset.rangeHandle
+  const fixed =
+    range.value &&
+    (edge === 'start' ? range.value.end : edge === 'end' ? range.value.start : undefined)
+  if (
+    fixed === undefined &&
+    event.altKey &&
+    !event.shiftKey &&
+    valid.value &&
+    range.value &&
+    time >= range.value.start &&
+    time <= range.value.end
+  ) {
+    dragging = { id: event.pointerId, offset: time - range.value.start }
+    return
+  }
   const beats = props
     .resolveBeats(props.item, props.duration)
     .map((beat) => beat - props.item.startSec)
     .filter((beat) => beat >= 0 && beat <= props.duration)
-  const first = localTime(event, [0, ...beats, props.duration])
-  pointer = { id: event.pointerId, first, beats: [0, ...beats, props.duration] }
-  range.value = { start: first, end: first }
+  const first =
+    fixed ??
+    (event.shiftKey && anchor !== undefined
+      ? anchor
+      : localTime(event, [0, ...beats, props.duration]))
+  anchor = first
+  pointer = {
+    id: event.pointerId,
+    first,
+    beats: [0, ...beats, props.duration],
+    x: event.clientX,
+    resize: fixed !== undefined
+  }
+  if (fixed === undefined) range.value = { start: first, end: first }
   selecting.value = true
-  const stage = event.currentTarget as HTMLElement
-  stage.focus({ preventScroll: true })
-  stage.setPointerCapture(event.pointerId)
 }
 function move(event: PointerEvent) {
+  if (dragging?.id === event.pointerId && range.value) {
+    destination.value = rangeDropAt(
+      event,
+      dragging.offset,
+      range.value.end - range.value.start,
+      props.item.width / props.duration
+    )
+    return
+  }
   if (pointer?.id !== event.pointerId) return
-  const time = localTime(event, pointer.beats)
+  const snapped = localTime(event, pointer.beats)
+  if (
+    pointer.resize &&
+    (Math.abs(event.clientX - pointer.x) < 1 ||
+      Math.abs(snapped - pointer.first) < SAMPLE_MIN_LENGTH)
+  )
+    return
+  const time =
+    event.altKey || pointer.resize
+      ? snapped
+      : expandSingleSnap(pointer.first, snapped, event.clientX - pointer.x, pointer.beats)
   range.value = { start: Math.min(pointer.first, time), end: Math.max(pointer.first, time) }
 }
 function end(event: PointerEvent) {
+  if (dragging?.id === event.pointerId) {
+    move(event)
+    const span = range.value,
+      drop = destination.value
+    clearDrop()
+    if (drop && span && !props.busy) {
+      const clip = buildSelectionClip(props.item, span, 'full')
+      emit('create', {
+        ...clip,
+        startSec: drop.startSec,
+        laneIndex: drop.laneIndex,
+        followOffsetSec: roundSampleSec(drop.startSec - props.item.startSec)
+      })
+      cancel()
+    }
+    return
+  }
   if (pointer?.id !== event.pointerId) return
   move(event)
   pointer = null
@@ -153,6 +261,8 @@ function end(event: PointerEvent) {
   if (!valid.value) range.value = undefined
 }
 function cancel() {
+  clearDrop()
+  anchor = undefined
   pointer = null
   selecting.value = false
   range.value = undefined
@@ -165,6 +275,10 @@ function openSelectionAction(event: MouseEvent) {
   switchMenu(false)
 }
 function optionShortcut(value: unknown) {
+  if (value === 'cut') return formatChord('Mod+X')
+  if (value === 'duplicate') return formatChord('Mod+D')
+  if (value === 'splice') return 'Del'
+  if (value === 'clipboard') return formatChord('Mod+C')
   if (value === 'full') return formatChord(rangeShortcut)
   const index = stemShortcutKinds.findIndex((kind) => kind === value)
   return index < 0 ? '' : formatChord(stemChord(index))
@@ -173,7 +287,6 @@ function extractShortcut(event: KeyboardEvent) {
   if (
     !props.enabled ||
     props.busy ||
-    !valid.value ||
     selecting.value ||
     event.defaultPrevented ||
     event.isComposing ||
@@ -181,13 +294,38 @@ function extractShortcut(event: KeyboardEvent) {
     event.target !== event.currentTarget
   )
     return
-  const primary = isMac.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  const command = isMac.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  if (command && !event.altKey && event.code === 'KeyA') {
+    event.preventDefault()
+    event.stopPropagation()
+    anchor = 0
+    range.value = { start: 0, end: props.duration }
+    return
+  }
+  if (!valid.value) return
+  if (command && !event.altKey && (event.code === 'KeyD' || event.code === 'KeyX')) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) create(event.code === 'KeyD' ? 'duplicate' : 'cut')
+    return
+  }
+  if (
+    ['Delete', 'Backspace'].includes(event.key) &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) void splice()
+    return
+  }
   const index = /^Digit[1-6]$/.test(event.code) ? Number(event.code.slice(-1)) - 1 : -1
   const stem = stemShortcutKinds[index]
   const kind =
-    primary && !event.altKey && event.code === 'KeyL'
+    command && !event.altKey && event.code === 'KeyL'
       ? 'full'
-      : event.altKey && !event.ctrlKey && !event.metaKey && !!stem
+      : ((command && !event.altKey) || (event.altKey && !event.ctrlKey && !event.metaKey)) && !!stem
         ? stem
         : null
   if (!kind) return
@@ -195,7 +333,51 @@ function extractShortcut(event: KeyboardEvent) {
   event.stopPropagation()
   if (!event.repeat) create(kind)
 }
+async function splice() {
+  const selected = range.value
+  if (
+    selected &&
+    !props.busy &&
+    (await props.onSplice(selected.start, selected.end)) &&
+    range.value === selected
+  )
+    cancel()
+}
+function copyRange(event?: ClipboardEvent) {
+  if (props.enabled && !props.busy && valid.value && range.value)
+    return copyStudioRange(
+      props.playlistId,
+      buildSelectionClip(props.item, range.value, 'full'),
+      event
+    )
+}
+async function duplicate() {
+  const span = range.value
+  if (!span || !valid.value || props.busy || duplicating) return
+  duplicating = true
+  try {
+    if (await props.onDuplicate(span.start, span.end)) {
+      await nextTick()
+      stageRef.value?.focus({ preventScroll: true })
+    }
+  } finally {
+    duplicating = false
+  }
+}
 function create(kind: unknown) {
+  if (kind === 'duplicate') return void duplicate()
+  if (kind === 'cut') {
+    if (copyRange()) void splice()
+    return
+  }
+  if (kind === 'clipboard') {
+    copyRange()
+    return
+  }
+  if (kind === 'splice') {
+    void splice()
+    return
+  }
   if (kind === 'stems' || kind === 'back') {
     switchMenu(kind === 'stems')
     return
@@ -213,28 +395,19 @@ function create(kind: unknown) {
   if (kind !== 'full' && (typeof kind !== 'string' || !Object.hasOwn(SAMPLE_STEM_GROUPS, kind)))
     return
   if (!valid.value || !range.value || props.busy) return
-  emit('create', selectedClip(kind as MixtapeSampleClip['kind'], range.value))
+  emit('create', buildSelectionClip(props.item, range.value, kind as MixtapeSampleClip['kind']))
   cancel()
-}
-function selectedClip(
-  kind: MixtapeSampleClip['kind'],
-  span: { start: number; end: number }
-): MixtapeSampleClip {
-  return {
-    id: crypto.randomUUID(),
-    trackId: props.item.track.id,
-    kind,
-    sourceStartSec: span.start,
-    sourceEndSec: span.end,
-    startSec: roundSampleSec(Math.max(0, props.item.startSec + span.start)),
-    followOffsetSec: roundSampleSec(span.start),
-    gainDb: 0
-  }
 }
 function exportSelection() {
   if (props.busy || !valid.value || !range.value) return
-  emit('export', selectedClip('full', range.value))
+  emit('export', buildSelectionClip(props.item, range.value, 'full'))
 }
+watch(
+  [() => props.item.track.studioCuts, () => props.item.track.loopSegments, () => props.duration],
+  () => {
+    if (!duplicating) cancel()
+  }
+)
 watch(
   () => props.enabled,
   (active) => {
@@ -245,33 +418,87 @@ watch(
 
 <template>
   <div
+    ref="stageRef"
     class="sample-selection"
     tabindex="-1"
     :aria-label="t('mixtape.sampleSelectionHint')"
+    @copy="copyRange"
+    @cut="copyRange($event) && splice()"
     @pointerdown.stop.prevent="begin"
     @pointermove.stop="move"
     @pointerup.stop="end"
     @pointercancel="cancel"
+    @lostpointercapture="clearDrop"
     @mousedown.stop
     @contextmenu="openSelectionAction"
     @dblclick.stop
     @keydown="extractShortcut"
     @keydown.esc.stop.prevent="cancel"
   >
+    <Teleport v-if="destination" to="body">
+      <div class="range-copy-preview" :style="destination.style">
+        {{ formatTransitionTime(destination.startSec) }}
+      </div>
+    </Teleport>
     <div v-if="range" class="sample-selection__range" :style="selectionStyle">
+      <template v-if="valid">
+        <i data-range-handle="start" aria-hidden="true"></i>
+        <i data-range-handle="end" aria-hidden="true"></i>
+        <output v-if="selecting" class="range-duration">{{
+          formatTransitionTime(range.end - range.start)
+        }}</output>
+      </template>
       <div
-        v-if="valid && !selecting"
+        v-if="valid && !selecting && !destination"
         class="sample-selection__actions"
         @pointerdown.stop
         @pointerup.stop
         @mousedown.stop
         @click.stop
       >
+        <bubbleBoxTrigger
+          v-if="region"
+          tag="button"
+          type="button"
+          wrapper-tag="span"
+          class="sample-selection__export"
+          :disabled="busy"
+          :title="t('mixtape.studio.listenPhrase')"
+          :aria-label="t('mixtape.studio.listenPhrase')"
+          :aria-pressed="listening"
+          data-selection-action="play"
+          @click="listen"
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <path :d="listening ? 'M4 4H12V12H4Z' : 'M4 2L14 8L4 14Z'" fill="currentColor" />
+          </svg>
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          tag="button"
+          type="button"
+          wrapper-tag="span"
+          class="sample-selection__export"
+          :disabled="busy"
+          :title="t('mixtape.studio.duplicateRange')"
+          :aria-label="t('mixtape.studio.duplicateRange')"
+          :shortcut="formatChord('Mod+D')"
+          data-selection-action="duplicate"
+          @click="duplicate"
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <path
+              d="M4 11H2V2h9v2M5 5h9v9H5ZM7 9.5h5M9.5 7v5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+            />
+          </svg>
+        </bubbleBoxTrigger>
         <BaseSelect
           ref="select"
           :model-value="null"
           :options="stemMenu ? processingOptions : stemOptions"
-          :width="160"
+          :width="186"
           :disabled="busy"
           :placeholder="t(stemMenu ? 'mixtape.stemsInRange' : 'mixtape.sampleExtract')"
           :aria-label="t(stemMenu ? 'mixtape.stemsInRange' : 'mixtape.sampleExtract')"
@@ -317,6 +544,19 @@ watch(
 </template>
 
 <style scoped lang="scss">
+.range-copy-preview {
+  position: fixed;
+  z-index: 3000;
+  box-sizing: border-box;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 3px 6px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg-elev));
+  border: 1px dashed var(--accent);
+  color: var(--text);
+  font: 10px var(--font-mono, monospace);
+}
 .sample-selection {
   position: absolute;
   inset: 0;
@@ -333,12 +573,44 @@ watch(
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   pointer-events: none;
 }
+[data-range-handle] {
+  position: absolute;
+  bottom: 0;
+  top: 0;
+  width: 7px;
+  pointer-events: auto;
+  cursor: ew-resize;
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+[data-range-handle]:hover {
+  background: var(--accent);
+}
+[data-range-handle='start'] {
+  left: -3px;
+}
+[data-range-handle='end'] {
+  right: -3px;
+}
+.range-duration {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - 9px);
+  transform: translateX(-50%);
+  color: var(--text);
+  background: var(--bg-elev);
+  padding: 2px 6px;
+  white-space: nowrap;
+  font: 11px var(--font-mono, monospace);
+}
 .sample-selection__actions {
   display: flex;
   align-items: stretch;
   gap: 3px;
   position: absolute;
-  left: 50%;
+  --view-start: calc(var(--timeline-scroll-left) - var(--selection-origin));
+  --view-end: calc(var(--view-start) + var(--timeline-viewport-width));
+  --center: calc((max(0px, var(--view-start)) + min(100%, var(--view-end))) / 2);
+  left: clamp(calc(var(--view-start) + 144px), var(--center), calc(var(--view-end) - 144px));
   top: 50%;
   transform: translate(-50%, -50%);
   pointer-events: auto;
@@ -359,12 +631,14 @@ watch(
   display: grid;
   place-items: center;
   width: 26px;
+  height: 28px;
   border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--text);
   background: var(--bg-elev);
   cursor: pointer;
 }
+.sample-selection__export[aria-pressed='true'],
 .sample-selection__export:hover:enabled,
 .sample-selection__export:focus-visible {
   color: var(--accent);

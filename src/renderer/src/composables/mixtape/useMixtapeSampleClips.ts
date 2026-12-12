@@ -5,6 +5,7 @@ import {
   type ArrangementChanges
 } from '@shared/mixtapeSampleClips'
 import { mashupTrackOrder, mashupTrackRow } from '@shared/mixtapeMashupTrack'
+import { refreshQuantizedSample } from './studioSampleQuantize'
 import { parseSnapshot } from './mixtapeTrackSnapshot'
 import type { MixtapeTrack } from './types'
 
@@ -13,12 +14,13 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
   const busy = ref(false)
   const failed = ref(false)
   let version = 0
-  const clips = computed(() => {
+  const persisted = computed(() => {
     const ids = new Set(tracks.value.map(({ id }) => id))
     return saved.value.filter((clip) =>
       clip.trackId ? ids.has(clip.trackId) : !!clip.externalSource
     )
   })
+  const clips = computed(() => persisted.value.map(refreshQuantizedSample))
   async function load(id: string) {
     const token = ++version
     failed.value = false
@@ -48,16 +50,17 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
   ) {
     const id = playlistId()
     if (!id || busy.value || failed.value) return false
-    const before = readMixtapeSampleClips(clips.value)
+    const before = readMixtapeSampleClips(persisted.value)
     const items = new Map(before.map((clip) => [clip.id, clip]))
     for (const patch of change.samples) {
-      const current = items.get(patch.id) ?? null
+      const current = items.get(patch.id)
+      const expected = readMixtapeSampleClips([patch.before])[0]
       if (
-        JSON.stringify(current) !==
-        JSON.stringify(readMixtapeSampleClips([patch.before])[0] ?? null)
+        JSON.stringify(current && refreshQuantizedSample(current)) !==
+        JSON.stringify(expected && refreshQuantizedSample(expected))
       )
         return false
-      if (patch.after) items.set(patch.id, patch.after)
+      if (patch.after) items.set(patch.id, refreshQuantizedSample(patch.after))
       else items.delete(patch.id)
     }
     const after = readMixtapeSampleClips([...items.values()])
@@ -67,6 +70,7 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
       !change.mixOut &&
       !change.orderClock &&
       !change.order &&
+      !change.transition?.automation.length &&
       !change.positions.length &&
       JSON.stringify(before) === JSON.stringify(after)
     )

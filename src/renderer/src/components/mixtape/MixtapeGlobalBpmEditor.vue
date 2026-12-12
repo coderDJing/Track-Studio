@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+  type CSSProperties
+} from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useI18n } from '@renderer/composables/useI18n'
 import {
@@ -11,40 +19,31 @@ import {
 } from '@renderer/composables/mixtape/constants'
 import { resolveRoundedTimelineAbsolutePx } from '@renderer/composables/mixtape/timelinePixelMath'
 import {
-  applyMixtapeGlobalTempoTargetsToTracks,
   normalizeMixtapeGlobalBpmEnvelopePoints,
   resolveDefaultGlobalBpmFromTracks,
-  resolveMixtapeGlobalBpmVisualRange,
   sampleMixtapeGlobalBpmAtSec
 } from '@renderer/composables/mixtape/mixtapeGlobalTempoModel'
 import { createMixtapeMasterGrid } from '@renderer/composables/mixtape/mixtapeMasterGrid'
 import {
-  applyMixtapeGlobalTempoSnapshot,
   mixtapeGlobalTempoEnvelope,
   mixtapeGlobalTempoPhaseOffsetSec,
   mixtapeStudioTempoPreset
 } from '@renderer/composables/mixtape/mixtapeGlobalTempoState'
+import { mapTrackBpmToYPercent } from '@renderer/composables/mixtape/trackTempoVisual'
 import {
-  mapTrackBpmToYPercent,
-  mapTrackBpmYPercentToValue
-} from '@renderer/composables/mixtape/trackTempoVisual'
-import {
-  BPM_POINT_SEC_EPSILON,
   formatTrackBpmDisplay,
-  normalizeTrackBpmValue,
   roundTrackTempoSec
 } from '@renderer/composables/mixtape/trackTempoModel'
 import {
-  MASTER_BPM_DRAG_STEP_PX,
-  buildTrackStartBeatById,
-  buildTrackTargetSignature,
-  clonePoints,
-  cloneTracks,
-  resolveLockedPointSec,
-  resolveTrackStartSec
-} from './mixtapeGlobalBpmEditorShared'
+  tempoEditDuration,
+  insertTempoPoint,
+  liftTempoSegment,
+  moveTempoPoint,
+  type TempoScale
+} from '../../composables/mixtape/studioTempoEdit'
+import type { StudioTempoLane } from '../../composables/mixtape/useStudioTempoLane'
+import { clonePoints, resolveLockedPointSec } from './mixtapeGlobalBpmEditorShared'
 import type { MixtapeBpmPoint, MixtapeTrack } from '@renderer/composables/mixtape/types'
-import type { BpmDragPointer } from './mixtapeGlobalBpmEditorShared'
 import { resizeCanvasWithScaleMetrics } from '@renderer/utils/canvasScale'
 
 const props = defineProps<{
@@ -61,22 +60,22 @@ const props = defineProps<{
   playheadVisible: boolean
   timelineContentWidth: number
   resolveTrackDurationSeconds: (track: MixtapeTrack) => number
-  resolveTrackSourceDurationSeconds: (track: MixtapeTrack) => number
-  pushExternalUndoStep: (undo: (() => boolean) | null | undefined) => void
-  onTracksSync?: (nextTracks: MixtapeTrack[]) => void
-  onEnvelopePreviewChanged?: () => void
-  onEnvelopeCommitted?: () => void
+  lane: StudioTempoLane
+  ramp?: { start: number; end: number; at: number; move: (fraction: number) => Promise<void> }
 }>()
-
-const emit = defineEmits<{ saveFailed: [] }>()
 
 type DragState = {
   pointIndex: number
-  undoPoints: MixtapeBpmPoint[]
-  basePoints: MixtapeBpmPoint[]
-  beforeTracks: MixtapeTrack[]
-  startBeatByTrackId: Map<string, number>
-  startPointer?: BpmDragPointer
+  segment: boolean
+  points: MixtapeBpmPoint[]
+  origin: ReturnType<StudioTempoLane['capture']>
+  x: number
+  y: number
+  insertSec: number
+  scale: TempoScale
+  ramp?: typeof props.ramp
+  moved: boolean
+  current?: MixtapeBpmPoint[]
 }
 
 type PointDot = {
@@ -106,14 +105,13 @@ type ProjectedTrackGridLine = {
   level: 'downbeat' | 'beat'
 }
 
-const dragState = ref<DragState | null>(null)
+const dragState = shallowRef<DragState | null>(null)
 const ghostPointState = ref<{ sec: number; bpm: number } | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const gridCanvasRef = ref<HTMLCanvasElement | null>(null)
 let dragListeners: AbortController | null = null
 let previewTrackSyncRaf = 0
 let gridCanvasRaf = 0
-let pendingTrackStartSecPersist = new Map<string, number>()
 const { t } = useI18n()
 
 const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
@@ -169,20 +167,28 @@ const plotHeightPx = computed(() => Math.max(1, Math.max(0, Number(props.heightP
 const resolvePlotYPx = (yPercent: number) =>
   Number(((clampNumber(Number(yPercent) || 0, 0, 100) / 100) * plotHeightPx.value).toFixed(3))
 
-const effectivePoints = computed<MixtapeBpmPoint[]>(() =>
-  normalizeMixtapeGlobalBpmEnvelopePoints(
+const rampDraft = ref<number>()
+const effectivePoints = computed<MixtapeBpmPoint[]>(() => {
+  const points = normalizeMixtapeGlobalBpmEnvelopePoints(
     mixtapeGlobalTempoEnvelope.value,
-    timelineDurationSec.value,
+    tempoEditDuration(mixtapeGlobalTempoEnvelope.value, timelineDurationSec.value),
     defaultBpm.value
   )
-)
+  const i = dragState.value?.pointIndex
+  if (rampDraft.value !== undefined && i !== undefined && points[i]) points[i].sec = rampDraft.value
+  return points
+})
+const pivotIndex = computed(() => {
+  const ramp = props.ramp
+  if (!ramp || props.lane.mode.value !== 'glide') return -1
+  if (dragState.value?.ramp) return dragState.value.pointIndex
+  return effectivePoints.value.findIndex((p) => Math.abs(p.sec - ramp.at) < 0.0001)
+})
 
-const visualRange = computed(() =>
-  resolveMixtapeGlobalBpmVisualRange({
-    tracks: props.tracks,
-    points: effectivePoints.value
-  })
-)
+const visualRange = computed(() => {
+  const scale = dragState.value?.scale ?? props.lane.scale.value
+  return { ...scale, baseBpm: (scale.minBpm + scale.maxBpm) / 2 }
+})
 
 const bpmPolyline = computed(() => {
   if (!effectivePoints.value.length || props.timelineContentWidth <= 0) return ''
@@ -222,7 +228,9 @@ const pointDots = computed<PointDot[]>(() => {
     )
     const yPx = resolvePlotYPx(y)
     const isBoundary = index === 0 || index === effectivePoints.value.length - 1
-    const isActive = dragIndex === index
+    const isActive =
+      dragIndex === index ||
+      (!!dragState.value?.segment && dragState.value.pointIndex + 1 === index)
     return {
       index,
       xPx,
@@ -357,14 +365,17 @@ const currentBpmValue = computed(() =>
 
 const formatBpmLabel = (value: number) => formatTrackBpmDisplay(value, '--')
 const resolvePointTooltip = (point: PointDot) =>
-  t(
-    point.isBoundary
-      ? 'mixtape.masterTempoLaneBoundaryTooltip'
-      : 'mixtape.masterTempoLanePointTooltip',
-    {
-      bpm: formatBpmLabel(point.bpm)
-    }
-  )
+  point.index === pivotIndex.value
+    ? t('mixtape.studio.tempoPivot')
+    : t(
+        'mixtape.studio.' +
+          (props.lane.mode.value === 'fixed'
+            ? 'tempoFixedHint'
+            : manual.value && !point.isBoundary
+              ? 'tempoPointHint'
+              : 'tempoAnchorHint'),
+        { bpm: formatBpmLabel(point.bpm) }
+      )
 
 const currentBpmLabel = computed(() => formatBpmLabel(currentBpmValue.value))
 const currentBpmText = computed(() => `BPM ${currentBpmLabel.value}`)
@@ -435,413 +446,189 @@ const scheduleGridCanvasDraw = () => {
   })
 }
 
-const queueTrackStartSecPersist = (beforeTracks: MixtapeTrack[], afterTracks: MixtapeTrack[]) => {
-  const beforeStartSecById = new Map(
-    beforeTracks.map((track) => [track.id, resolveTrackStartSec(track)])
-  )
-  for (const track of afterTracks) {
-    const itemId = String(track.id || '').trim()
-    if (!itemId) continue
-    const beforeStartSec = beforeStartSecById.get(itemId) ?? 0
-    const afterStartSec = resolveTrackStartSec(track)
-    if (Math.abs(beforeStartSec - afterStartSec) <= 0.0001) {
-      continue
-    }
-    pendingTrackStartSecPersist.set(itemId, afterStartSec)
+const manual = computed(() => props.lane.mode.value === 'manual')
+const resolvePointer = (event: MouseEvent) => {
+  const rect = stageRef.value?.getBoundingClientRect()
+  if (!rect?.width || !rect.height) return
+  const sec = resolveTimelineSecByLocalXPx(event.clientX - rect.left)
+  const snapped = event.altKey ? roundTrackTempoSec(sec) : resolveSnappedTimelineSec(sec)
+  return { sec, snapped }
+}
+function hover(event: MouseEvent) {
+  if (dragState.value || !manual.value || props.lane.disabled.value) return
+  const position = resolvePointer(event)
+  if (!position) return
+  const sec = position.snapped
+  ghostPointState.value = {
+    sec,
+    bpm: sampleMixtapeGlobalBpmAtSec(effectivePoints.value, sec, defaultBpm.value)
   }
 }
-
-const applyPoints = (points: MixtapeBpmPoint[]) => {
-  const nextPoints = normalizeMixtapeGlobalBpmEnvelopePoints(
+function context(event: MouseEvent, index?: number) {
+  const position = resolvePointer(event)
+  if (!position || props.lane.disabled.value) return
+  ghostPointState.value = null
+  const points = clonePoints(effectivePoints.value)
+  const { menu } = props.lane
+  menu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    sec: index === undefined ? position.snapped : points[index].sec,
+    index,
+    points
+  }
+}
+function begin(event: MouseEvent, index?: number) {
+  if (event.button !== 0 || event.detail > 1 || props.lane.disabled.value || dragState.value) return
+  if (props.lane.mode.value === 'fixed') {
+    context(event, index)
+    return
+  }
+  const position = resolvePointer(event)
+  if (!position) return
+  ghostPointState.value = null
+  const points = clonePoints(effectivePoints.value)
+  if (points.length < 2) return
+  let left = points.length - 1
+  while (left > 0 && points[left].sec > position.sec) left--
+  const pointIndex = index ?? Math.min(points.length - 2, Math.max(0, left))
+  dragState.value = {
+    pointIndex,
+    segment: index === undefined,
+    ramp: index === pivotIndex.value ? props.ramp : undefined,
     points,
-    timelineDurationSec.value,
-    defaultBpm.value
-  )
-  applyMixtapeGlobalTempoSnapshot({
-    playlistId: props.playlistId,
-    snapshot: {
-      bpmEnvelope: nextPoints,
-      bpmEnvelopeDurationSec: timelineDurationSec.value,
-      gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
-    },
-    source: 'user'
-  })
-  props.onEnvelopePreviewChanged?.()
-}
-
-const persistEdit = async (tracks: MixtapeTrack[]) => {
-  const playlistId = String(props.playlistId || '').trim()
-  if (!playlistId || !window?.electron?.ipcRenderer?.invoke) return
-  const pendingStarts = pendingTrackStartSecPersist
-  const startSecEntries = Array.from(pendingStarts.entries()).map(([itemId, startSec]) => ({
-    itemId,
-    startSec
-  }))
-  const durationSec = durationForTracks(tracks)
-  try {
-    await window.electron.ipcRenderer.invoke('mixtape:project:save-tempo-edit', {
-      entries: startSecEntries,
-      playlistId,
-      bpmEnvelope: normalizeMixtapeGlobalBpmEnvelopePoints(
-        mixtapeGlobalTempoEnvelope.value,
-        durationSec,
-        defaultBpm.value
-      ),
-      bpmEnvelopeDurationSec: durationSec,
-      gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
-    })
-  } catch (error) {
-    console.error('[mixtape] persist global bpm edit failed', { playlistId, error })
-    if (props.playlistId === playlistId) emit('saveFailed')
-    return
+    origin: props.lane.capture(),
+    x: event.clientX,
+    y: event.clientY,
+    insertSec: position.snapped,
+    scale: { ...props.lane.scale.value },
+    moved: false
   }
-  for (const entry of startSecEntries) {
-    if (pendingStarts.get(entry.itemId) === entry.startSec) {
-      pendingStarts.delete(entry.itemId)
-    }
-  }
-}
-
-const syncTrackTargets = (params?: {
-  previousGlobalPoints?: MixtapeBpmPoint[]
-  sourceTracks?: MixtapeTrack[]
-  sourceStartBeatByTrackId?: Map<string, number>
-  preview?: boolean
-}) => {
-  if (!effectivePoints.value.length) return props.tracks
-  const previousGlobalPoints = params?.previousGlobalPoints || effectivePoints.value
-  const sourceTracks = params?.sourceTracks || props.tracks
-  const sourceStartBeatByTrackId =
-    params?.sourceStartBeatByTrackId ||
-    buildTrackStartBeatById(
-      sourceTracks,
-      previousGlobalPoints,
-      defaultBpm.value,
-      mixtapeGlobalTempoPhaseOffsetSec.value
-    )
-  const nextMasterGrid = createMixtapeMasterGrid({
-    points: effectivePoints.value,
-    phaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value,
-    fallbackBpm: defaultBpm.value
-  })
-  const warpedTracks = sourceTracks.map((track) => {
-    const trackId = String(track.id || '')
-    const startBeat =
-      sourceStartBeatByTrackId.get(trackId) ??
-      nextMasterGrid.mapSecToBeats(resolveTrackStartSec(track))
-    return {
-      ...track,
-      startSec: roundTrackTempoSec(nextMasterGrid.mapBeatsToSec(startBeat))
-    }
-  })
-  const nextTracks = applyMixtapeGlobalTempoTargetsToTracks(warpedTracks, effectivePoints.value)
-  const nextSignature = buildTrackTargetSignature(nextTracks)
-  const currentSignature = buildTrackTargetSignature(props.tracks)
-  const changedFromCurrent = nextSignature !== currentSignature
-
-  if (!params?.preview) {
-    queueTrackStartSecPersist(sourceTracks, nextTracks)
-  }
-  if (changedFromCurrent) {
-    props.onTracksSync?.(nextTracks)
-  }
-  return nextTracks
-}
-
-const cancelPreviewTrackSync = () => {
-  if (!previewTrackSyncRaf || typeof cancelAnimationFrame !== 'function') {
-    previewTrackSyncRaf = 0
-    return
-  }
-  cancelAnimationFrame(previewTrackSyncRaf)
-  previewTrackSyncRaf = 0
-}
-
-const flushPreviewTrackSync = () => {
-  previewTrackSyncRaf = 0
-  const currentDragState = dragState.value
-  if (!currentDragState) return
-  syncTrackTargets({
-    previousGlobalPoints: currentDragState.undoPoints,
-    sourceTracks: currentDragState.beforeTracks,
-    sourceStartBeatByTrackId: currentDragState.startBeatByTrackId,
-    preview: true
-  })
-}
-
-const schedulePreviewTrackSync = () => {
-  if (typeof requestAnimationFrame !== 'function') {
-    flushPreviewTrackSync()
-    return
-  }
-  if (previewTrackSyncRaf) return
-  previewTrackSyncRaf = requestAnimationFrame(() => {
-    flushPreviewTrackSync()
-  })
-}
-
-const pushUndoSnapshot = (beforePoints: MixtapeBpmPoint[], beforeTracks: MixtapeTrack[]) => {
-  const starts = new Map(beforeTracks.map((track) => [track.id, track.startSec]))
-  const snapshot = clonePoints(beforePoints)
-  const playlistId = props.playlistId
-  props.pushExternalUndoStep(() => {
-    if (props.playlistId !== playlistId) return false
-    applyMixtapeGlobalTempoSnapshot({
-      playlistId: props.playlistId,
-      snapshot: {
-        bpmEnvelope: snapshot,
-        bpmEnvelopeDurationSec: snapshot.at(-1)?.sec ?? timelineDurationSec.value,
-        gridPhaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
-      },
-      source: 'user'
-    })
-    const restoredTracks = applyMixtapeGlobalTempoTargetsToTracks(
-      props.tracks.map((track) =>
-        starts.has(track.id) ? { ...track, startSec: starts.get(track.id) } : track
-      ),
-      snapshot
-    )
-    queueTrackStartSecPersist(props.tracks, restoredTracks)
-    props.onTracksSync?.(restoredTracks)
-    props.onEnvelopePreviewChanged?.()
-    props.onEnvelopeCommitted?.()
-    void persistEdit(restoredTracks)
-    return true
-  })
-}
-
-const listenForPointDrag = () => {
   dragListeners?.abort()
   dragListeners = new AbortController()
   const { signal } = dragListeners
-  window.addEventListener('mousemove', handleWindowMouseMove, { signal, passive: false })
-  window.addEventListener(
-    'mouseup',
-    (event) => {
-      if (event.button === 0) handleWindowMouseUp()
-    },
-    { signal }
-  )
-  window.addEventListener('blur', handleWindowMouseUp, { signal })
+  window.addEventListener('mousemove', move, { signal, passive: false })
+  window.addEventListener('mouseup', finish, { signal })
+  window.addEventListener('blur', abort, { signal })
+  window.addEventListener('keydown', escape, { signal, capture: true })
 }
-
-const resolvePointIndexFromEvent = (
-  event: MouseEvent,
-  pointIndex: number,
-  startPointer?: BpmDragPointer
-) => {
-  event.preventDefault()
-  event.stopPropagation()
-  const currentPoints = clonePoints(effectivePoints.value)
-  dragState.value = {
-    pointIndex,
-    undoPoints: currentPoints,
-    basePoints: currentPoints,
-    beforeTracks: cloneTracks(props.tracks),
-    startBeatByTrackId: buildTrackStartBeatById(
-      props.tracks,
-      currentPoints,
-      defaultBpm.value,
-      mixtapeGlobalTempoPhaseOffsetSec.value
-    ),
-    startPointer
-  }
-  listenForPointDrag()
-}
-
-const resolveStagePointFromMouse = (event: MouseEvent) => {
-  const target = stageRef.value
-  const rect = target?.getBoundingClientRect()
-  if (!rect || rect.width <= 0 || rect.height <= 0) return null
-  const xPx = clampNumber(event.clientX - rect.left, 0, rect.width)
-  const yRatio = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
-  const sec = Number(resolveTimelineSecByLocalXPx(xPx).toFixed(4))
-  const bpm = Number(
-    mapTrackBpmYPercentToValue(
-      yRatio * 100,
-      visualRange.value.baseBpm,
-      visualRange.value.minBpm,
-      visualRange.value.maxBpm
-    ).toFixed(4)
-  )
-  return { sec, bpm, clientY: event.clientY }
-}
-
-const handleStageMouseMove = (event: MouseEvent) => {
-  if (!shouldRenderEditor.value) return
-  const point = resolveStagePointFromMouse(event)
-  if (!point) return
-
-  point.sec = resolveSnappedTimelineSec(point.sec)
-  const lineBpm = sampleMixtapeGlobalBpmAtSec(effectivePoints.value, point.sec, defaultBpm.value)
-
-  ghostPointState.value = {
-    sec: point.sec,
-    bpm: normalizeTrackBpmValue(lineBpm) ?? defaultBpm.value
-  }
-}
-
-const handleStageMouseLeave = (_event: MouseEvent) => {
-  ghostPointState.value = null
-}
-
-const handleStageMouseDown = (event: MouseEvent) => {
-  if (!shouldRenderEditor.value || event.button !== 0) return
-
-  if (event.detail < 2) return
-
-  const point = resolveStagePointFromMouse(event)
-  if (!point) return
-  point.sec = resolveSnappedTimelineSec(point.sec)
-
-  const points = effectivePoints.value
-  const first = points.findIndex((item) => item.sec >= point.sec - BPM_POINT_SEC_EPSILON)
-  if (first < 0) return
-  let insertAt = first
-  while (
-    insertAt < points.length &&
-    Math.abs(points[insertAt].sec - point.sec) <= BPM_POINT_SEC_EPSILON
-  ) {
-    insertAt++
-  }
-  if (insertAt > first) {
-    const last = insertAt - 1
-    if (first === 0 || last === points.length - 1 || last > first) {
-      const nearest =
-        Math.abs(points[first].bpm - point.bpm) <= Math.abs(points[last].bpm - point.bpm)
-          ? first
-          : last
-      resolvePointIndexFromEvent(event, nearest, point)
-      return
-    }
-    point.sec = points[first].sec
-  }
-
-  const bpm =
-    normalizeTrackBpmValue(sampleMixtapeGlobalBpmAtSec(points, point.sec, defaultBpm.value)) ??
-    defaultBpm.value
-  const undoPoints = clonePoints(points)
-  const nextPoints = clonePoints(points)
-  nextPoints.splice(insertAt, 0, { sec: point.sec, bpm, source: 'manual' })
-  applyPoints(nextPoints)
-  dragState.value = {
-    pointIndex: insertAt,
-    undoPoints,
-    basePoints: clonePoints(nextPoints),
-    beforeTracks: cloneTracks(props.tracks),
-    startBeatByTrackId: buildTrackStartBeatById(
-      props.tracks,
-      undoPoints,
-      defaultBpm.value,
-      mixtapeGlobalTempoPhaseOffsetSec.value
-    ),
-    startPointer: point
-  }
-  schedulePreviewTrackSync()
-  listenForPointDrag()
-}
-
-const adjustPointValues = (basePoints: MixtapeBpmPoint[], index: number, deltaBpm: number) => {
-  const point = basePoints[index]
-  const bpm = normalizeTrackBpmValue(
-    clampNumber(point.bpm + deltaBpm, visualRange.value.minBpm, visualRange.value.maxBpm)
-  )
-  if (bpm === null || bpm === point.bpm) return basePoints
-  const nextPoints = clonePoints(basePoints)
-  nextPoints[index] = { bpm, source: 'manual', sec: resolveLockedPointSec(basePoints, index, bpm) }
-  return nextPoints
-}
-
-const handleWindowMouseMove = (event: MouseEvent) => {
-  const currentDragState = dragState.value
-  if (!currentDragState?.startPointer) return
+function move(event: MouseEvent) {
+  const d = dragState.value
+  if (!d) return
   if (!(event.buttons & 1)) {
-    handleWindowMouseUp()
+    finish()
     return
   }
   event.preventDefault()
-  const deltaBpm =
-    ((currentDragState.startPointer.clientY ?? event.clientY) - event.clientY) /
-    MASTER_BPM_DRAG_STEP_PX
-
-  applyPoints(adjustPointValues(currentDragState.basePoints, currentDragState.pointIndex, deltaBpm))
-  schedulePreviewTrackSync()
+  const dx = event.clientX - d.x,
+    dy = d.y - event.clientY
+  if (!d.moved && Math.hypot(dx, dy) < 3) return
+  d.moved = true
+  const values = d.points
+  const p = values[d.pointIndex]
+  if (d.ramp) {
+    const { start, end, at } = d.ramp
+    const margin = (end - start) * 0.02
+    rampDraft.value = clampNumber(at + dx / pxPerSec.value, start + margin, end - margin)
+    return
+  }
+  const delta =
+    Math.round(
+      (dy * (d.scale.maxBpm - d.scale.minBpm) * 10) /
+        (plotHeightPx.value * (event.shiftKey ? 10 : 1))
+    ) / 10
+  const maxBpm = Math.min(d.scale.maxBpm, Math.max(200, defaultBpm.value * 2))
+  if (d.segment) {
+    d.current = liftTempoSegment(values, d.pointIndex, delta, { minBpm: d.scale.minBpm, maxBpm })
+  } else {
+    const bpm = clampNumber(p.bpm + delta, Math.min(p.bpm, d.scale.minBpm), Math.max(p.bpm, maxBpm))
+    const sec =
+      Math.abs(dx) > 2
+        ? roundTrackTempoSec(p.sec + dx / pxPerSec.value)
+        : resolveLockedPointSec(values, d.pointIndex, bpm)
+    d.current = moveTempoPoint(values, d.pointIndex, bpm, sec)
+  }
+  if (!previewTrackSyncRaf)
+    previewTrackSyncRaf = requestAnimationFrame(() => {
+      previewTrackSyncRaf = 0
+      if (d.current && d === dragState.value) props.lane.preview(d.origin, d.current)
+    })
 }
-
-const handleWindowMouseUp = () => {
-  const currentDragState = dragState.value
-  cancelPreviewTrackSync()
-  dragState.value = null
+function stop() {
+  if (previewTrackSyncRaf) cancelAnimationFrame(previewTrackSyncRaf)
+  previewTrackSyncRaf = 0
   dragListeners?.abort()
   dragListeners = null
-  if (!currentDragState) return
-  const pointsChanged =
-    JSON.stringify(currentDragState.undoPoints) !== JSON.stringify(effectivePoints.value)
+  dragState.value = null
+  rampDraft.value = undefined
+  ghostPointState.value = null
+}
+function abort() {
+  const d = dragState.value
+  stop()
+  if (d?.moved && !d.ramp) props.lane.cancel(d.origin)
+}
+function escape(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  abort()
+}
+function finish() {
+  const d = dragState.value
+  if (!d) return
+  const pivot = rampDraft.value
+  stop()
+  if (d.ramp) {
+    if (pivot !== undefined && Math.abs(pivot - d.ramp.at) > 0.001)
+      void d.ramp.move((pivot - d.ramp.start) / (d.ramp.end - d.ramp.start))
+    return
+  }
+  if (d.moved) {
+    if (d.current && JSON.stringify(d.current) !== JSON.stringify(d.points))
+      void props.lane.edit(d.current, d.origin, true)
+    else props.lane.cancel(d.origin)
+  } else if (manual.value) {
+    if (!d.segment) removePointAtIndex(d.pointIndex)
+    else {
+      const next = insertTempoPoint(d.points, d.insertSec)
+      if (next !== d.points) void props.lane.edit(next, d.origin)
+    }
+  }
+}
+function removePointAtIndex(index: number) {
+  const points = effectivePoints.value
   if (
-    !pointsChanged &&
-    buildTrackTargetSignature(props.tracks) ===
-      buildTrackTargetSignature(currentDragState.beforeTracks)
+    !manual.value ||
+    props.lane.disabled.value ||
+    dragState.value ||
+    index <= 0 ||
+    index >= points.length - 1
   )
     return
-  const tracks = syncTrackTargets({
-    previousGlobalPoints: currentDragState.undoPoints,
-    sourceTracks: currentDragState.beforeTracks,
-    sourceStartBeatByTrackId: currentDragState.startBeatByTrackId
-  })
-  if (!pointsChanged) return
-  props.onEnvelopeCommitted?.()
-  void persistEdit(tracks)
-  pushUndoSnapshot(currentDragState.undoPoints, currentDragState.beforeTracks)
+  void props.lane.edit(points.filter((_, i) => i !== index))
 }
-
-const commitPointEdit = (nextPoints: MixtapeBpmPoint[]) => {
-  const beforePoints = clonePoints(effectivePoints.value)
-  const beforeTracks = props.tracks
-  applyPoints(nextPoints)
-  const tracks = syncTrackTargets({ previousGlobalPoints: beforePoints })
-  props.onEnvelopeCommitted?.()
-  void persistEdit(tracks)
-  pushUndoSnapshot(beforePoints, beforeTracks)
-}
-
-const removePointAtIndex = (pointIndex: number) => {
-  if (dragState.value || pointIndex <= 0 || pointIndex >= effectivePoints.value.length - 1) return
-  commitPointEdit(effectivePoints.value.filter((_, index) => index !== pointIndex))
-}
-
-const stepPointBpm = (event: KeyboardEvent, index: number, step: number) => {
-  if (event.repeat || dragState.value) return
+function stepPointBpm(event: KeyboardEvent, index: number, step: number) {
+  if (
+    event.repeat ||
+    dragState.value ||
+    props.lane.disabled.value ||
+    props.lane.mode.value === 'fixed'
+  )
+    return
   const points = effectivePoints.value
-  const next = adjustPointValues(points, index, step)
-  if (next[index].bpm !== points[index].bpm) commitPointEdit(next)
+  const bpm = clampNumber(points[index].bpm + step, 2, Math.max(200, defaultBpm.value * 2))
+  const next = moveTempoPoint(points, index, bpm, resolveLockedPointSec(points, index, bpm))
+  if (next !== points) void props.lane.edit(next)
 }
-
-const handlePointMouseDown = (event: MouseEvent, index: number) => {
-  if (event.button !== 0) return
-  const pointer = resolveStagePointFromMouse(event)
-  resolvePointIndexFromEvent(event, index, pointer || undefined)
-}
-
-watch(
-  () => props.playlistId,
-  () => {
-    dragListeners?.abort()
-    dragListeners = null
-    cancelPreviewTrackSync()
-    dragState.value = null
-    pendingTrackStartSecPersist = new Map()
-  },
-  { flush: 'sync' }
-)
+watch(() => props.playlistId, stop, { flush: 'sync' })
 
 onBeforeUnmount(() => {
   if (gridCanvasRaf) {
     cancelAnimationFrame(gridCanvasRaf)
     gridCanvasRaf = 0
   }
-  cancelPreviewTrackSync()
-  dragListeners?.abort()
-  dragListeners = null
+  stop()
 })
 
 onMounted(() => {
@@ -875,14 +662,7 @@ watch(
       scheduleGridCanvasDraw()
       return
     }
-    if (dragState.value) {
-      handleWindowMouseUp()
-      return
-    }
-    cancelPreviewTrackSync()
-    dragState.value = null
-    dragListeners?.abort()
-    dragListeners = null
+    abort()
   }
 )
 </script>
@@ -903,9 +683,10 @@ watch(
 
       <div
         class="timeline-master-bpm__stage-hit-area"
-        @mousedown.stop.prevent="handleStageMouseDown"
-        @mousemove="handleStageMouseMove"
-        @mouseleave="handleStageMouseLeave"
+        @mousedown.stop.prevent="begin($event)"
+        @mousemove="hover"
+        @mouseleave="ghostPointState = null"
+        @contextmenu.stop.prevent="context($event)"
       ></div>
 
       <svg
@@ -950,6 +731,7 @@ watch(
             class="timeline-master-bpm__point"
             :class="[
               {
+                'is-pivot': point.index === pivotIndex,
                 'is-boundary': point.isBoundary,
                 'is-active': point.isActive,
                 'is-auto': point.isAuto
@@ -961,12 +743,11 @@ watch(
             :show-delay="250"
             :max-width="240"
             type="button"
-            @mousedown.stop.prevent="handlePointMouseDown($event, point.index)"
+            @mousedown.stop.prevent="begin($event, point.index)"
             @keydown.up.exact.stop.prevent="stepPointBpm($event, point.index, 1)"
             @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
             @keydown.delete.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
-            @dblclick.stop.prevent="removePointAtIndex(point.index)"
-            @contextmenu.stop.prevent="removePointAtIndex(point.index)"
+            @contextmenu.stop.prevent="context($event, point.index)"
           ></bubbleBoxTrigger>
           <span
             v-if="point.isActive"
@@ -982,9 +763,11 @@ watch(
 
     <div
       v-else
+      ref="stageRef"
       class="timeline-master-bpm__collapsed-stage"
       @mousedown.stop.prevent
       @click.stop.prevent
+      @contextmenu.stop.prevent="context($event)"
     >
       <svg
         class="timeline-master-bpm__collapsed-line"

@@ -1,10 +1,43 @@
 import { nextTick, type Ref } from 'vue'
 import { readMixtapeSampleClips, type ArrangementChanges } from '@shared/mixtapeSampleClips'
 import type { useMixtape } from '../useMixtape'
-import { placeSampleAt, sampleSourceStarts } from './mixtapeSampleLinks'
+import {
+  placeSampleAt,
+  sampleSourceStarts,
+  sampleAnchorId,
+  linkIncomingSample
+} from './mixtapeSampleLinks'
 import { masterClock } from './timelineBeatNavigation'
 
 const format = 'application/x-track-studio-sample'
+
+export function copyStudioRange(
+  project: string,
+  clip: ReturnType<typeof readMixtapeSampleClips>[number],
+  event?: ClipboardEvent
+) {
+  if (!project) return false
+  function write(copy: ClipboardEvent) {
+    if (!copy.clipboardData) return false
+    copy.clipboardData.setData(format, JSON.stringify({ project, clips: [clip] }))
+    copy.preventDefault()
+    return true
+  }
+  if (event) return write(event)
+  // Chromium fires a trusted clipboard event synchronously for a user-initiated menu command.
+  let copied = false
+  const transfer = (copy: ClipboardEvent) => {
+    copied = write(copy)
+    if (copied) copy.stopImmediatePropagation()
+  }
+  document.addEventListener('copy', transfer, true)
+  try {
+    document.execCommand('copy')
+  } finally {
+    document.removeEventListener('copy', transfer, true)
+  }
+  return copied
+}
 
 export function createSampleClipboard(
   mix: ReturnType<typeof useMixtape>,
@@ -62,10 +95,15 @@ export function createSampleClipboard(
       const copies = clips.map((clip, i) => {
         const time =
           clock && hasBeats ? clock.timeAt(clock.beatAt(at) + beats[i]) : at + clip.startSec - first
-        return {
-          ...placeSampleAt(clip, time, starts.get(clip.trackId) ?? 0),
+        const copy = {
+          ...placeSampleAt(clip, time, starts.get(sampleAnchorId(clip)) ?? 0),
           id: crypto.randomUUID()
         }
+        return linkIncomingSample(
+          copy,
+          mix.laneTracks.value.flat(),
+          mix.resolveTrackDurationSeconds
+        )
       })
       event.preventDefault()
       if (
@@ -87,7 +125,10 @@ export function createSampleClipboard(
     }
     const id = target.closest<HTMLElement>('[data-sample-id]')?.dataset.sampleId
     const selected = selection.value
-    const useGroup = position() && selected.size && (!id || selected.has('sample:' + id))
+    const useGroup =
+      selected.size &&
+      (position() || [...selected].every((key) => key.startsWith('sample:'))) &&
+      (!id || selected.has('sample:' + id))
     const clips = mix.sampleClips.clips.value.filter((c) =>
       useGroup ? selected.has('sample:' + c.id) : c.id === id
     )

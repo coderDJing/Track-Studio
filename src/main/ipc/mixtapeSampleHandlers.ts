@@ -1,3 +1,8 @@
+import {
+  commitStudioLibraryOrder,
+  type StudioLibraryOrderSetup
+} from '../services/mixtapeStudioLibraryOrder'
+import { notifyMixtapeProjectRows } from './mixtapeProjectRows'
 import { storeMashupPart } from '../services/mixtapeMashupAssets'
 import { readStemWindow } from '../services/mixtapeStemWindow'
 import { mainFilePathKey } from '../filePathComparison'
@@ -5,7 +10,6 @@ import { accessTransitionReviews } from '../mixtapeTransitionReviewDb'
 import { listMixtapeItems } from '../mixtapeDb'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import { ipcMain } from 'electron'
-import mainWindow from '../window/mainWindow'
 import { checkPreparedMashupAudio } from '../services/mashupProjectTracks'
 import { log } from '../log'
 import { queueUnifiedDisplayWaveforms } from '../services/unifiedDisplayWaveformQueue'
@@ -32,8 +36,20 @@ export function registerMixtapeSampleHandlers() {
     'mixtape:sample-clips',
     async (
       _event,
-      payload: Parameters<typeof accessMixtapeSampleClips>[0] & { importSampleIds?: string[] }
+      payload: Parameters<typeof accessMixtapeSampleClips>[0] & {
+        importSampleIds?: string[]
+        setup?: StudioLibraryOrderSetup
+      }
     ) => {
+      if (
+        payload.setup &&
+        (!payload.order ||
+          !payload.orderClock ||
+          !payload.after ||
+          !payload.setup.expectedLayout ||
+          !payload.setup.expectedTempo)
+      )
+        throw Error('MIXTAPE_ORDER_CHANGED')
       if (payload.importSampleIds !== undefined) {
         assertLibraryMergeMutationAllowed()
         if (
@@ -50,7 +66,7 @@ export function registerMixtapeSampleHandlers() {
           throw new Error('MIXTAPE_SAMPLE_CLIPS_INVALID')
         return importMixtapeStudioSamples(payload, payload.importSampleIds)
       }
-      if (payload.order || payload.mixOut) {
+      if (payload.order || payload.mixOut || payload.transition) {
         assertLibraryMergeMutationAllowed()
         const items = listMixtapeItems(payload.playlistId ?? '')
         await Promise.all(
@@ -71,19 +87,19 @@ export function registerMixtapeSampleHandlers() {
         )
           throw new Error('MIXTAPE_ORDER_CHANGED')
       }
-      const clips = accessMixtapeSampleClips(payload)
-      if (payload.mashupTrack) {
+      const clips = payload.setup
+        ? commitStudioLibraryOrder(payload, payload.setup)
+        : accessMixtapeSampleClips(payload)
+      if (payload.mashupTrack || payload.order || payload.positions?.length || payload.mixOut) {
         try {
-          if (payload.mashupTrack.insert) {
+          if (payload.mashupTrack?.insert) {
             const { filePath, stems } = payload.mashupTrack.media
             if (stems) queueMixtapeRawWaveforms([filePath])
             else queueUnifiedDisplayWaveforms([filePath])
           }
-          const home = mainWindow.instance
-          if (home && !home.isDestroyed())
-            home.webContents.send('mixtape:roster-changed', payload.playlistId)
+          notifyMixtapeProjectRows(payload.playlistId, _event.sender)
         } catch (error) {
-          log.error('[mixtape] Could not refresh inserted track', error)
+          log.error('[mixtape] Could not refresh project tracks', error)
         }
       }
       return clips

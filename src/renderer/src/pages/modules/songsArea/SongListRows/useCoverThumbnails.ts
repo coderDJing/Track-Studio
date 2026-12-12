@@ -9,9 +9,14 @@ import {
 import { resolveCoverPathIdentity } from './coverPathIdentity'
 import { qqCoverPath } from '@shared/qqMusic'
 
+type CoverSong = Pick<
+  ISongInfo,
+  'filePath' | 'pioneerCoverPath' | 'externalSourceKind' | 'qqMusicOrigin'
+>
+
 interface UseCoverThumbnailsOptions {
-  songs: Ref<ISongInfo[] | undefined>
-  visibleSongsWithIndex: Ref<Array<{ song: ISongInfo; idx: number }>>
+  songs: Ref<CoverSong[] | undefined>
+  visibleSongsWithIndex: Ref<Array<{ song: CoverSong; idx: number }>>
   startIndex: Ref<number>
   endIndex: Ref<number>
   actualStartIndex: Ref<number>
@@ -20,6 +25,7 @@ interface UseCoverThumbnailsOptions {
   songListRootDir?: Ref<string | undefined>
   sessionIdentity?: Ref<string | undefined>
   platform?: Ref<string | undefined>
+  thumbnailSize?: number
   enabled?: Ref<boolean>
 }
 
@@ -40,7 +46,7 @@ type QueuePriority = 'visible' | 'prefetch'
 type QueueTask = {
   filePath: string
   cacheKey: string
-  song: ISongInfo | null
+  song: CoverSong | null
   generation: number
   priority: QueuePriority
   viewport: boolean
@@ -69,6 +75,7 @@ export function useCoverThumbnails({
   visibleCount,
   songListRootDir,
   sessionIdentity,
+  thumbnailSize = 48,
   platform,
   enabled
 }: UseCoverThumbnailsOptions) {
@@ -77,7 +84,7 @@ export function useCoverThumbnails({
   const inflight = markRaw(new Map<string, InflightCover>())
   const pendingVisibleQueue: QueueTask[] = []
   const pendingPrefetchQueue: QueueTask[] = []
-  let windowSongs = new Map<string, ISongInfo>()
+  let windowSongs = new Map<string, CoverSong>()
   const runningByGeneration = new Map<number, RunningCoverCounts>()
   let displayWorker = createCoverDisplayWorkerClient()
   const displayConversionCache = new Map<string, CoverDisplayWorkerResult>()
@@ -284,7 +291,7 @@ export function useCoverThumbnails({
   function enqueueCover(
     filePath: string,
     priority: QueuePriority,
-    song: ISongInfo | null | undefined,
+    song: CoverSong | null | undefined,
     viewport: boolean
   ): Promise<string | null> {
     if (disposed || !isEnabled()) return Promise.resolve(null)
@@ -337,7 +344,7 @@ export function useCoverThumbnails({
             : ((await window.electron.ipcRenderer.invoke(
                 'getSongCoverThumb',
                 qqCoverPath(taskSong?.qqMusicOrigin) || requestFilePath,
-                48,
+                thumbnailSize,
                 resolveRootDir(),
                 { clientKey, generation: taskGeneration, priority: runningPriority }
               )) as CoverThumbResponse | null)
@@ -457,7 +464,7 @@ export function useCoverThumbnails({
     const start = Math.max(0, startIndex.value - visibleCount.value)
     const end = Math.min(arr.length, endIndex.value + visibleCount.value)
     const visibleKeys = new Set<string>()
-    const nextWindowSongs = new Map<string, ISongInfo>()
+    const nextWindowSongs = new Map<string, CoverSong>()
     // 封面任务直接携带窗口内的行，滚动时不再为每张封面扫描整份歌单。
     for (const [rangeStart, rangeEnd] of [
       [actualStart, actualEnd],
@@ -518,7 +525,7 @@ export function useCoverThumbnails({
   const stopVisibleWatch = watch(
     () =>
       visibleSongsWithIndex.value
-        .map((item: { song: ISongInfo; idx: number }) => item.song?.filePath || '')
+        .map((item: { song: CoverSong; idx: number }) => item.song?.filePath || '')
         .join('|'),
     () => {
       primePrefetchWindow()

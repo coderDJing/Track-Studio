@@ -19,7 +19,9 @@ const createHelpers = (originType: string | null, mode: MixtapeMixMode = 'eq') =
     getLibraryTreeByUUID: vi.fn(() => (originType ? { type: originType } : null)),
     findDirPathByUuid: vi.fn(() => 'library/SetLibrary/MySet')
   }
+  const stemView: { value: 1 | 2 | 4 } = { value: 4 }
   const helpers = createTimelineHelpersModule({
+    stemView,
     zoom: { value: 1 },
     renderZoom: { value: 1 },
     tracks: { value: [] },
@@ -42,7 +44,7 @@ const createHelpers = (originType: string | null, mode: MixtapeMixMode = 'eq') =
     waveformTileCacheTickRef: { value: 0 },
     waveformTileCacheLimitRef: { value: 100 }
   })
-  return { helpers, libraryUtils }
+  return { helpers, libraryUtils, stemView }
 }
 
 describe('Mixtape waveform cache roots', () => {
@@ -77,8 +79,16 @@ describe('Mixtape waveform cache roots', () => {
     expect(libraryUtils.findDirPathByUuid).not.toHaveBeenCalled()
   })
 
+  it.each([68, 95, 163, 480])('keeps all four stems below the ruler at %i px', (height) => {
+    const { helpers } = createHelpers('songList', 'stem')
+    const rows = [0, 1, 2, 3].map((i) => helpers.resolveWaveformSubLaneMetrics(height, i, 4))
+    expect(rows[0].offset).toBe(34)
+    expect(rows.every((row) => row.height >= 8)).toBe(true)
+    expect(rows.reduce((sum, row) => sum + row.height, 34)).toBe(height)
+  })
+
   it('also avoids the logical SET directory for stem and raw waveform requests', () => {
-    const { helpers } = createHelpers('setList', 'stem')
+    const { helpers, stemView } = createHelpers('setList', 'stem')
     const track = {
       ...createTrack(),
       stemVocalPath: 'E:/Music/stems/vocal.wav',
@@ -88,6 +98,22 @@ describe('Mixtape waveform cache roots', () => {
     }
     const sources = helpers.resolveTrackWaveformSources(track)
     expect(sources).toHaveLength(4)
+    const order = () => helpers.resolveTrackWaveformSources(track)
+    expect(
+      order()
+        .sort((a, b) => a.laneIndex - b.laneIndex)
+        .map((s) => s.stemId)
+    ).toEqual(['drums', 'bass', 'inst', 'vocal'])
+    stemView.value = 2
+    expect(order().map((s) => s.laneIndex)).toEqual([0, 1, 1, 1])
+    expect(
+      order()
+        .filter((s) => !s.skipGrid)
+        .map((s) => s.laneIndex)
+    ).toEqual([0, 1])
+    stemView.value = 1
+    expect(order().every((s) => s.laneIndex === 0 && s.laneCount === 1)).toBe(true)
+    expect(order().filter((s) => !s.skipGrid)).toHaveLength(1)
     expect(sources.every((source) => source.listRoot === '')).toBe(true)
     expect(helpers.resolveTrackWaveformFilePaths(track)).toEqual(sources.map((s) => s.filePath))
   })

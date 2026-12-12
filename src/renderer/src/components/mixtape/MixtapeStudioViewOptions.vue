@@ -1,0 +1,211 @@
+<script setup lang="ts">
+import { STUDIO_SAMPLE_LANE_LIMIT } from '@shared/mixtapeSampleClips'
+import { useI18n } from 'vue-i18n'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import {
+  studioCurveViews,
+  type StudioCurveView
+} from '../../composables/mixtape/studioTransitionControls'
+import type { useStudioDisplay } from '../../composables/mixtape/useStudioDisplay'
+
+const { display } = defineProps<{
+  stemMode: boolean
+  display: ReturnType<typeof useStudioDisplay>
+}>()
+const {
+  stemView,
+  showTrackFx,
+  showTransitionFx,
+  showGrid,
+  collapseSamples,
+  wheelZoom,
+  showTrackTime,
+  showInput
+} = display
+const { t } = useI18n()
+const view = defineModel<StudioCurveView>('view', { required: true })
+const markers = defineModel<boolean>('markers', { required: true })
+const followTransition = defineModel<boolean>('followTransition', { required: true })
+const keepZoom = defineModel<boolean>('keepZoom', { required: true })
+const cues = defineModel<boolean>('cues', { required: true })
+const phrases = defineModel<boolean>('phrases', { required: true })
+const ruler = defineModel<boolean>('ruler', { required: true })
+</script>
+<template>
+  <BubbleBoxTrigger
+    tag="button"
+    type="button"
+    class="display-menu"
+    popovertarget="studio-display-options"
+    aria-haspopup="dialog"
+    :aria-label="t('mixtape.studio.workspace.display')"
+    :title="t('mixtape.studio.workspace.display')"
+  >
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  </BubbleBoxTrigger>
+  <section
+    id="studio-display-options"
+    popover="auto"
+    role="dialog"
+    :aria-label="t('mixtape.studio.workspace.display')"
+    @keydown.stop
+  >
+    <strong>{{ t('mixtape.studio.workspace.display') }}</strong>
+    <label class="curve-choice"
+      >{{ t('mixtape.studio.curveView.label') }}
+      <select v-model="view">
+        <option v-for="mode in studioCurveViews" :key="mode" :value="mode">
+          {{ t('mixtape.studio.curveView.' + mode) }}
+        </option>
+      </select>
+    </label>
+    <label v-if="stemMode" class="curve-choice">
+      {{ t('mixtape.studio.stemViewLabel') }}
+      <select v-model="stemView" data-stem-view>
+        <option :value="1">{{ t('mixtape.studio.stemViewMerged') }}</option>
+        <option :value="2">{{ t('mixtape.studio.stemViewPair') }}</option>
+        <option :value="4">{{ t('mixtape.studio.stemViewFour') }}</option>
+      </select>
+    </label>
+    <label
+      ><input v-model="followTransition" type="checkbox" />{{
+        t('mixtape.studio.followTransition')
+      }}</label
+    >
+    <label><input v-model="keepZoom" type="checkbox" />{{ t('mixtape.studio.keepZoom') }}</label>
+    <label><input v-model="markers" type="checkbox" />{{ t('mixtape.studio.markers') }}</label>
+    <label><input v-model="cues" type="checkbox" />{{ t('mixtape.studio.cueMarkers') }}</label>
+    <label
+      ><input v-model="phrases" type="checkbox" />{{ t('mixtape.studio.workspace.phrases') }}</label
+    >
+    <label
+      ><input v-model="ruler" type="checkbox" />{{ t('mixtape.studio.workspace.ruler') }}</label
+    >
+    <label
+      ><input v-model="showGrid" type="checkbox" />{{ t('mixtape.studio.beatLines')
+      }}<kbd>B</kbd></label
+    >
+    <label class="curve-choice">
+      {{ t('mixtape.studio.sampleCount') }}
+      <select
+        class="sample-row-count"
+        :value="Math.max(display.requiredSampleLanes.value, display.sampleLaneCount.value)"
+        @change="display.setSampleCount(Number(($event.target as HTMLSelectElement).value))"
+      >
+        <option
+          v-for="n in STUDIO_SAMPLE_LANE_LIMIT"
+          :key="n"
+          :value="n"
+          :disabled="n < display.requiredSampleLanes.value"
+        >
+          {{ n }}
+        </option>
+      </select>
+    </label>
+    <label
+      ><input v-model="collapseSamples" type="checkbox" />{{
+        t('mixtape.studio.collapseSamples')
+      }}</label
+    >
+    <label
+      ><input v-model="showTrackFx" type="checkbox" />{{ t('mixtape.studio.showTrackFx') }}</label
+    >
+    <label
+      ><input v-model="showTransitionFx" type="checkbox" />{{
+        t('mixtape.studio.showTransitionFx')
+      }}</label
+    >
+    <label><input v-model="showInput" type="checkbox" />{{ t('mixtape.studio.inputLane') }}</label>
+    <label><input v-model="wheelZoom" type="checkbox" />{{ t('mixtape.studio.wheelZoom') }}</label>
+    <label
+      ><input v-model="showTrackTime" type="checkbox" :disabled="!ruler" />{{
+        t('mixtape.studio.trackTime')
+      }}</label
+    >
+  </section>
+</template>
+<style scoped>
+.display-menu {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  cursor: pointer;
+  anchor-name: --studio-display;
+}
+.display-menu:hover,
+.display-menu:has(+ :popover-open) {
+  background: var(--hover);
+  color: var(--text);
+}
+svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+#studio-display-options {
+  position: fixed;
+  inset: auto;
+  position-anchor: --studio-display;
+  position-area: bottom span-left;
+  justify-self: end;
+  position-try-fallbacks: flip-inline;
+  margin: 4px 0;
+  padding: 9px 10px;
+  min-width: 168px;
+  max-height: calc(100vh - 100px);
+  overflow: auto;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px var(--mixtape-menu-shadow);
+  font: inherit;
+  font-size: 12px;
+}
+strong {
+  display: block;
+  margin-bottom: 6px;
+}
+label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  cursor: pointer;
+}
+.curve-choice {
+  justify-content: space-between;
+  padding-bottom: 5px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+}
+select {
+  color: var(--text);
+  background: var(--bg);
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+}
+kbd {
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+}
+input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+</style>

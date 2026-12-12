@@ -9,14 +9,17 @@ import { isDeepStrictEqual } from 'node:util'
 
 export function saveTransitionMove({ playlistId, changes }: TransitionMoveRequest) {
   const db = getLibraryDb()
-  if (
-    !db ||
-    !playlistId ||
-    !Array.isArray(changes) ||
-    !changes.length ||
-    changes.length > 2 * moveFields.length
-  )
+  if (!db || !playlistId || !Array.isArray(changes) || !changes.length)
     throw Error('MIXTAPE_TRANSITION_INVALID')
+  if (changes.length > 2 * moveFields.length) {
+    const row = db
+      .prepare<{ total: number }>(
+        'SELECT COUNT(*) AS total FROM mixtape_items WHERE playlist_uuid=?'
+      )
+      .get(playlistId)
+    if (!row || changes.length > row.total * moveFields.length)
+      throw Error('MIXTAPE_TRANSITION_INVALID')
+  }
   const select = db.prepare<{ info_json: string }>(
     'SELECT info_json FROM mixtape_items WHERE playlist_uuid=? AND id=?'
   )

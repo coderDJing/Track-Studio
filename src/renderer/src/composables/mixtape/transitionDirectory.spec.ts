@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest'
-import { indexOrderEntrances, listTransitionRanges, transitionAtTime } from './transitionDirectory'
+import {
+  indexTrackEntrances,
+  indexOrderEntrances,
+  listTransitionRanges,
+  transitionAtTime
+} from './transitionDirectory'
 import type { TimelineTrackLayout } from './types'
 
 function item(
@@ -57,6 +62,10 @@ it('links only real entrances and keeps the membership, effects, and locks of th
   a.track.echoOuts = [{ kind: 'roll', startSec: 7, endSec: 8, beatSec: 0.5 }]
   a.track.filterOuts = [{ startSec: 8, cutSec: 9, endSec: 10 }]
   const ranges = listTransitionRanges([d, c, b, a], (t) => Number(t.duration))
+  const coverLinks = indexTrackEntrances(ranges)
+  expect([...coverLinks.keys()]).toEqual(['b', 'c'])
+  expect(coverLinks.get('b')).toBe(ranges[0])
+  expect(coverLinks.get('c')).toBe(ranges[1])
   const entrances = indexOrderEntrances(ranges, (sec) => sec * 2, [{ first: 'a', second: 'b' }])
   expect([...entrances.keys()]).toEqual(['b', 'c'])
   expect(entrances.get('b')).toMatchObject({

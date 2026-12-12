@@ -39,6 +39,7 @@ type WaveformCacheEntry = {
 }
 
 type TimelineWaveformSource = {
+  skipGrid?: boolean
   filePath: string
   listRoot?: string
   laneIndex: number
@@ -145,7 +146,7 @@ type TimelineRenderAndLoadContext = {
   LANE_GAP: number
   LANE_PADDING_TOP: number
   MIXTAPE_WAVEFORM_Y_OFFSET: number
-  SHOW_GRID_LINES: boolean
+  gridVisible: ValueRef<boolean>
   RENDER_X_BUFFER_PX: number
   bpmAnalysisActive: ValueRef<boolean>
   bpmAnalysisFailed: ValueRef<boolean>
@@ -230,7 +231,7 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
     LANE_GAP,
     LANE_PADDING_TOP,
     MIXTAPE_WAVEFORM_Y_OFFSET,
-    SHOW_GRID_LINES,
+    gridVisible,
     bpmAnalysisActive,
     bpmAnalysisFailed,
     transportPreloading,
@@ -315,7 +316,7 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
     const trackContentTop = resolveTrackContentTop()
     const lanePaddingTop = LANE_PADDING_TOP + MIXTAPE_WAVEFORM_Y_OFFSET
     const pixelRatio = window.devicePixelRatio || 1
-    const showGridLines = SHOW_GRID_LINES && !bpmAnalysisActive.value && !bpmAnalysisFailed.value
+    const showGridLines = gridVisible.value && !bpmAnalysisActive.value && !bpmAnalysisFailed.value
     const allowTileBuild = true
     const snapshot = buildSequentialLayoutForZoom(zoomValue)
 
@@ -402,6 +403,7 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
       const visibleWidth = Math.max(0, localEnd - localStart)
       if (showGridLines && visibleWidth > 0) {
         for (const waveformSource of waveformSources) {
+          if (waveformSource.skipGrid) continue
           const subLane = resolveWaveformSubLaneMetrics(
             laneH,
             waveformSource.laneIndex,
@@ -571,7 +573,7 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
       Array.isArray(render.tempoSnapshot.loopSegments) && render.tempoSnapshot.loopSegments.length
         ? render.tempoSnapshot.loopSegments
         : render.tempoSnapshot.loopSegment
-    const hasLoopSegment = !!loopValue
+    const hasLoopSegment = !!loopValue || !!render.tempoSnapshot.localCuts?.length
     if (!hasLoopSegment && render.renderZoom <= MIXTAPE_SUMMARY_ZOOM + 0.0001) {
       renderSummaryWaveformBar(ctx, width, height)
       return
@@ -589,6 +591,9 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
     const localSpanSec = Math.max(0.0001, localEndSec - localStartSec)
     const renderTimeMap = createTrackTimeMapFromSnapshotPayload({
       ...render.tempoSnapshot,
+      localCuts: undefined,
+      loopSegments: undefined,
+      loopSegment: undefined,
       sourceDurationSec: waveformDurationSeconds
     })
 
@@ -602,6 +607,7 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
     const loopSections = resolveMixtapeTrackLoopTileSections({
       localStartSec,
       localEndSec,
+      cuts: render.tempoSnapshot.localCuts,
       baseDurationSec: baseDurationSeconds,
       loopSegments: Array.isArray(render.tempoSnapshot.loopSegments)
         ? render.tempoSnapshot.loopSegments
@@ -866,7 +872,7 @@ export const createTimelineRenderAndLoadModule = (ctx: TimelineRenderAndLoadCont
     for (const filePath of filePaths) {
       waveformInflight.add(filePath)
     }
-    let response: { items?: Array<{ filePath: string; data: unknown }> } | null = null
+    let response: { items?: Array<{ filePath: string; data: unknown }> } | null
     try {
       response = await window.electron.ipcRenderer.invoke('unified-display-waveform-cache:batch', {
         filePaths,

@@ -1,0 +1,185 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { formatTransitionTime } from '@shared/playerTime'
+import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
+import {
+  overlapFades,
+  overlapFadeGain,
+  type OverlapFade,
+  type OverlapPreview
+} from '../../composables/mixtape/transitionLengthFade'
+import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
+import type { MixtapeTrack } from '../../composables/mixtape/types'
+
+const props = defineProps<{
+  row: TransitionDirectoryRow
+  sourceDurationOf: (track: MixtapeTrack) => number
+  preview: (bars: number | null, fade: OverlapFade) => OverlapPreview
+  volumeSwap: boolean
+  locked: boolean
+  busy: boolean
+}>()
+const emit = defineEmits<{ apply: [bars: number | null, fade: OverlapFade] }>()
+const { t } = useI18n()
+const mode = ref('current'),
+  custom = ref<number | string>(8),
+  fade = ref<OverlapFade>(props.volumeSwap ? 'keep' : 'equalPower')
+watch(
+  () => props.volumeSwap,
+  (active) => {
+    if (active) fade.value = 'keep'
+  }
+)
+const clock = computed(() => transitionMusicalClock(props.row.items[0], props.sourceDurationOf))
+const current = computed(() =>
+  Number(((clock.value.beatAt(props.row.end) - clock.value.beatAt(props.row.start)) / 4).toFixed(2))
+)
+const bars = computed(() =>
+  mode.value === 'current' ? null : Number(mode.value === 'custom' ? custom.value : mode.value)
+)
+const valid = computed(
+  () => bars.value === null || (Number.isSafeInteger(bars.value) && bars.value > 0)
+)
+const model = computed<OverlapPreview>(() =>
+  props.locked ? { reason: 'locked' } : valid.value ? props.preview(bars.value, fade.value) : {}
+)
+const message = computed(() => {
+  if (!valid.value) return t('mixtape.studio.overlap.wholeBars')
+  const result = model.value
+  if (result.reason && result.reason !== 'current')
+    return t('mixtape.transitionSize.' + result.reason)
+  const start = formatTransitionTime(result.start ?? props.row.start),
+    end = formatTransitionTime(result.end ?? props.row.end)
+  return result.start !== undefined && Math.abs(result.start - props.row.start) > 0.001
+    ? t('mixtape.studio.overlap.move', { start, end })
+    : t('mixtape.studio.overlap.stop', { end })
+})
+const curves = computed(() => {
+  const shape = fade.value
+  if (shape === 'keep') return []
+  return [true, false].map((out) =>
+    Array.from({ length: 17 }, (_, i) => {
+      const gain = overlapFadeGain(shape, out ? 1 - i / 16 : i / 16)
+      return 2 + i * 3 + ',' + (17 - 14 * gain)
+    }).join(' ')
+  )
+})
+function apply() {
+  if (valid.value && !model.value.reason && !props.busy) emit('apply', bars.value, fade.value)
+}
+</script>
+<template>
+  <form class="overlap-controls" @submit.prevent="apply">
+    <label
+      >{{ t('mixtape.studio.overlap.length') }}
+      <select v-model="mode" data-overlap-length :disabled="locked || busy">
+        <option value="current">{{ t('mixtape.studio.overlap.current', { n: current }) }}</option>
+        <option v-for="n in [2, 4, 8, 16, 32]" :key="n" :value="String(n)">
+          {{ t('mixtape.transitionSize.bars', { n }) }}
+        </option>
+        <option value="custom">{{ t('mixtape.studio.overlap.custom') }}</option>
+      </select>
+    </label>
+    <input
+      v-if="mode === 'custom'"
+      v-model="custom"
+      data-overlap-bars
+      type="number"
+      min="1"
+      step="1"
+      required
+      :disabled="locked || busy"
+      :aria-label="t('mixtape.studio.overlap.length')"
+    />
+    <label
+      >{{ t('mixtape.studio.overlap.fade') }}
+      <select v-model="fade" data-overlap-fade :disabled="locked || busy">
+        <option v-for="f in overlapFades" :key="f" :value="f">
+          {{ t('mixtape.studio.overlap.' + f) }}
+        </option>
+      </select>
+    </label>
+    <svg v-if="curves.length" class="fade-preview" viewBox="0 0 52 20" aria-hidden="true">
+      <polyline
+        v-for="(line, i) in curves"
+        :key="i"
+        :points="line"
+        :class="{ 'deck-b': row.items[i].laneIndex === 1 }"
+      />
+    </svg>
+    <button type="submit" data-overlap-apply :disabled="busy || !valid || !!model.reason">
+      {{ t('mixtape.studio.overlap.apply') }}
+    </button>
+    <slot />
+    <output aria-live="polite">{{ message }}</output>
+  </form>
+</template>
+<style scoped>
+.overlap-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 2px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+select,
+input,
+button {
+  box-sizing: border-box;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+}
+select,
+button {
+  cursor: pointer;
+}
+button {
+  padding: 0 9px;
+}
+input {
+  width: 58px;
+  padding: 0 4px;
+}
+button:enabled {
+  border-color: color-mix(in srgb, var(--studio-transition) 65%, var(--border));
+}
+button:enabled:hover {
+  background: var(--hover);
+}
+:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.fade-preview {
+  width: 46px;
+  height: 20px;
+}
+polyline {
+  fill: none;
+  stroke: var(--studio-deck-a);
+  stroke-width: 1.75;
+}
+.deck-b {
+  stroke: var(--studio-deck-b);
+}
+output {
+  font-variant-numeric: tabular-nums;
+}
+</style>

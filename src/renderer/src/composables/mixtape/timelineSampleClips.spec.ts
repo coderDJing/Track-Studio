@@ -71,6 +71,16 @@ const clip: MixtapeSampleClip = {
 }
 
 describe('sample clip transport', () => {
+  it('honors clip pitch independently, including a pinned unshifted copy', () => {
+    const pitched = { ...track, pitchSemitones: 3 }
+    expect(projectSampleClip(clip, pitched)?.pitchSemitones).toBe(3)
+    for (const pitchSemitones of [0, -12, 5, 12]) {
+      const copy = readMixtapeSampleClips([{ ...clip, pitchSemitones }])[0]
+      expect(projectSampleClip(copy, pitched)).toMatchObject({ duration: 2, pitchSemitones })
+    }
+    expect(readMixtapeSampleClips([{ ...clip, pitchSemitones: -13 }])).toEqual([])
+    expect(pitched.pitchSemitones).toBe(3)
+  })
   it('mixes the dry EQ sample at the independent position, seek and gain', () => {
     const entry = projectSampleClip(clip, track)!
     expect(entry).toMatchObject({
@@ -178,7 +188,20 @@ describe('sample clip transport', () => {
     expect(readMixtapeSampleClips([placed])).toEqual([placed])
     expect(resolveSampleLanePlacements([placed], four.slice(0, 2), () => 30).get(clip.id)).toBe(0)
     expect(resolveSampleLanePlacements([placed], four, () => 30).get(clip.id)).toBe(3)
-    expect(readMixtapeSampleClips([{ ...clip, laneIndex: 4 }])).toEqual([])
+    const studioClips = Array.from({ length: 10 }, (_, i) => ({ ...clip, id: 'part-' + i }))
+    expect([
+      ...resolveSampleLanePlacements(studioClips, four.slice(0, 2), () => 30, true).values()
+    ]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    const last = { ...clip, laneIndex: 9 }
+    expect(readMixtapeSampleClips([last])).toEqual([last])
+    expect(resolveSampleLanePlacements([last], four.slice(0, 2), () => 30, true).get(clip.id)).toBe(
+      9
+    )
+    const drop = { ...clip, laneIndex: 10, duckDb: 6 }
+    expect(readMixtapeSampleClips([drop])).toEqual([drop])
+    expect(resolveSampleLanePlacements([drop], four, () => 30, true).get(drop.id)).toBe(10)
+    expect(readMixtapeSampleClips([{ ...clip, laneIndex: 11 }])).toEqual([])
+    expect(readMixtapeSampleClips([{ ...drop, duckDb: 37 }])).toEqual([])
   })
 })
 

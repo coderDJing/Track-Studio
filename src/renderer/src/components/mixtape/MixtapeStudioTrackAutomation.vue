@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import type { useStudioAutomationRecorder } from '../../composables/mixtape/useStudioAutomationRecorder'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MixtapeEnvelopeOverlay from './MixtapeEnvelopeOverlay.vue'
 import {
   buildMixEnvelopePolylineByControlPoints,
-  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
-  normalizeMixEnvelopePoints
+  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM
 } from '@renderer/composables/mixtape/gainEnvelope'
 import {
   studioEqParams,
+  studioToneParams,
+  pickStudioCurve,
+  type StudioTransitionCategory,
   studioStemParams,
   type StudioCurveView
 } from '@renderer/composables/mixtape/studioTransitionControls'
@@ -16,22 +19,31 @@ import type { MixtapeGainEnvelopeEditor } from '@renderer/composables/mixtape/us
 import type { MixParamId } from '@renderer/composables/mixtape/useMixtapeMixParamUi'
 import type {
   MixtapeEnvelopeParamId,
-  MixtapeWaveformStemId,
   TimelineTrackLayout
 } from '@renderer/composables/mixtape/types'
 
 const props = defineProps<{
+  recorder: ReturnType<typeof useStudioAutomationRecorder>
   editor: MixtapeGainEnvelopeEditor
   item: TimelineTrackLayout
   duration: number
   view: StudioCurveView
   param: MixParamId
   editable: boolean
+  isolate: boolean
   segmentMode: boolean
-  editingStems: boolean
+  transitionMode?: StudioTransitionCategory
   visible: boolean
 }>()
-const emit = defineEmits<{ selectStem: [stem: MixtapeWaveformStemId] }>()
+const emit = defineEmits<{ selectCurve: [param: MixtapeEnvelopeParamId] }>()
+const editingStems = computed(() => props.transitionMode === 'stems')
+const editingTone = computed(
+  () =>
+    props.transitionMode === 'curves' &&
+    props.editable &&
+    !props.segmentMode &&
+    studioToneParams.some((p) => p.id === props.param)
+)
 const { t } = useI18n()
 const editingEq = computed(
   () => props.editable && studioEqParams.some((param) => param === props.param)
@@ -39,7 +51,7 @@ const editingEq = computed(
 const showEq = computed(() => editingEq.value || props.view === 'eq')
 const showStemRows = computed(
   () =>
-    props.editingStems ||
+    editingStems.value ||
     (!props.editable &&
       props.visible &&
       props.view === 'stems' &&
@@ -50,17 +62,21 @@ const showStemRows = computed(
 )
 
 function preview(param: MixtapeEnvelopeParamId) {
-  const points = normalizeMixEnvelopePoints(
-    param,
-    props.item.track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]],
-    props.duration
-  )
+  const recorded =
+    props.recorder.armed.value &&
+    (param === 'volume' || param === 'low' || param === 'mid' || param === 'high')
+      ? props.recorder.displayCurve(props.item.track.id, param)
+      : undefined
+  const { points, durationSec } = recorded
+    ? { points: recorded, durationSec: props.duration }
+    : props.editor.resolveDisplayEnvelope(props.item.track.id, param)
   return {
     param,
+    source: { param, points, durationSec },
     points: buildMixEnvelopePolylineByControlPoints({
       param,
       points,
-      durationSec: props.duration,
+      durationSec,
       normalize: false
     }),
     flat: points.every(({ gain }) => Math.abs(gain - 1) <= 0.000001)
@@ -68,7 +84,13 @@ function preview(param: MixtapeEnvelopeParamId) {
 }
 
 const eqOrVolume = computed(() => {
-  if (!props.visible || showStemRows.value) return []
+  if (props.isolate || !props.visible || showStemRows.value) return []
+  if (editingTone.value) {
+    return studioToneParams
+      .filter((p) => p.id !== props.param)
+      .map((p) => preview(p.id))
+      .filter((p) => !p.flat)
+  }
   if (showEq.value) {
     return studioEqParams.filter((param) => !props.editable || param !== props.param).map(preview)
   }
@@ -78,19 +100,70 @@ const eqOrVolume = computed(() => {
   }
   return []
 })
+const hovered = ref<MixtapeEnvelopeParamId>()
+const selectedLine = computed(() => {
+  const param = studioToneParams.find((p) => p.id === props.param)?.id
+  return param
+    ? { param, ...props.editor.resolveDisplayEnvelope(props.item.track.id, param) }
+    : undefined
+})
+function hitReference(e: PointerEvent) {
+  if (
+    !editingTone.value ||
+    props.isolate ||
+    !eqOrVolume.value.length ||
+    props.editor.envelopeTool.value !== 'edit' ||
+    props.editor.isEnvelopeGestureActive.value ||
+    !e.isPrimary ||
+    !(e.target instanceof HTMLElement) ||
+    !e.target.classList.contains('lane-track__envelope-points') ||
+    !selectedLine.value
+  )
+    return
+  const rect = e.target.getBoundingClientRect()
+  return pickStudioCurve(
+    selectedLine.value,
+    eqOrVolume.value.map((p) => p.source),
+    (e.clientX - rect.left) / rect.width,
+    e.clientY - rect.top,
+    rect.height
+  )
+}
+function hoverReference(e: PointerEvent) {
+  if (e.buttons) return
+  hovered.value = hitReference(e)
+  if (hovered.value) {
+    props.editor.handleEnvelopeStageMouseLeave()
+    e.stopPropagation()
+  }
+}
+function chooseReference(e: PointerEvent) {
+  hovered.value = undefined
+  if (e.button !== 0) return
+  const param = hitReference(e)
+  // The capture phase switches the editor before its normal pointer-down handler.
+  if (param) emit('selectCurve', param)
+}
 const stemRows = computed(() =>
   showStemRows.value
-    ? studioStemParams.map((stem) => ({
-        ...preview(stem),
-        stem,
-        active: props.editingStems && props.editable && props.param === stem
-      }))
+    ? studioStemParams
+        .filter((stem) => !props.isolate || (props.editable && props.param === stem))
+        .map((stem) => ({
+          ...preview(stem),
+          stem,
+          active: editingStems.value && props.editable && props.param === stem
+        }))
     : []
 )
 </script>
 
 <template>
-  <div v-if="stemRows.length" class="studio-stem-automation" :data-editing="editingStems">
+  <div
+    v-if="stemRows.length"
+    class="studio-stem-automation"
+    :data-editing="editingStems"
+    :class="{ isolated: isolate }"
+  >
     <div
       v-for="row in stemRows"
       :key="row.stem"
@@ -123,7 +196,7 @@ const stemRows = computed(() =>
         "
         @pointerdown.stop
         @mousedown.stop
-        @click.stop="emit('selectStem', row.stem)"
+        @click.stop="emit('selectCurve', row.stem)"
       >
         <span v-if="item.width >= 64">{{ t('mixtape.studio.stemParam.' + row.stem) }}</span>
       </button>
@@ -135,7 +208,10 @@ const stemRows = computed(() =>
   <div
     v-else-if="editable || eqOrVolume.length"
     class="studio-track-automation"
-    :class="{ 'shows-eq': showEq }"
+    :class="{ 'shows-eq': showEq, 'over-reference': hovered && !isolate }"
+    @pointermove.capture="hoverReference"
+    @pointerdown.capture="chooseReference"
+    @pointerleave="hovered = undefined"
   >
     <svg
       v-if="eqOrVolume.length"
@@ -149,7 +225,7 @@ const stemRows = computed(() =>
         v-for="line in eqOrVolume"
         :key="line.param"
         :data-automation-param="line.param"
-        :class="{ 'is-flat': line.flat }"
+        :class="{ 'is-flat': line.flat, 'is-hovered': line.param === hovered }"
         :points="line.points"
       />
     </svg>
@@ -210,6 +286,13 @@ const stemRows = computed(() =>
 .studio-automation-preview.is-reference polyline {
   opacity: 0.64;
 }
+.studio-automation-preview.is-reference polyline.is-hovered {
+  opacity: 1;
+  stroke-width: 3px;
+}
+.studio-track-automation.over-reference :deep(.lane-track__envelope-points) {
+  cursor: ns-resize !important;
+}
 .studio-automation-preview polyline.is-flat {
   opacity: 0.33;
   stroke-dasharray: 4 4;
@@ -230,9 +313,13 @@ const stemRows = computed(() =>
 }
 
 .studio-stem-automation {
+  container: stem-rows / size;
   inset-block: 32px 4px;
   display: grid;
   grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+.studio-stem-automation.isolated {
+  grid-template-rows: minmax(0, 1fr);
 }
 .studio-stem-automation-row {
   position: relative;
@@ -298,5 +385,15 @@ const stemRows = computed(() =>
   line-height: 12px;
   white-space: nowrap;
   pointer-events: none;
+}
+@container stem-rows (height < 48px) {
+  .studio-stem-activate span,
+  .studio-stem-automation-row:not(.is-active) .studio-stem-automation-label {
+    display: none;
+  }
+  .studio-stem-automation-row.is-active .studio-stem-automation-label {
+    top: 50%;
+    transform: translateY(-50%);
+  }
 }
 </style>

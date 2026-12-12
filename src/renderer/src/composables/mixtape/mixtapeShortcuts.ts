@@ -4,6 +4,29 @@ export const transportKeys = { play: 'Space', previous: '[', next: ']' } as cons
 type ShortcutRow = { label: string; chords: string[]; hint?: string }
 type ShortcutGroup = { title: string; rows: ShortcutRow[] }
 
+export const trackFxKeys = {
+  KeyF: 'filter',
+  KeyE: 'echo',
+  KeyR: 'reverb',
+  KeyW: 'scratch'
+} as const
+export const trackCurveKeys = {
+  KeyV: 'volume',
+  KeyH: 'high',
+  KeyK: 'mid',
+  KeyL: 'low'
+} as const
+
+export const sampleCurveKeys = {
+  KeyV: 'volume',
+  KeyF: 'filter',
+  KeyH: 'high',
+  KeyK: 'mid',
+  KeyL: 'low',
+  KeyE: 'echo',
+  KeyR: 'reverb'
+} as const
+export const markerShortcut = 'F8'
 export const rangeShortcut = 'Mod+L'
 export const stemShortcutKinds = [
   'drums',
@@ -14,7 +37,7 @@ export const stemShortcutKinds = [
   'rhythm'
 ] as const
 export function stemChord(index: number) {
-  return 'Alt+' + (index + 1)
+  return 'Mod+' + (index + 1)
 }
 
 export const undoChord = 'Mod+Z'
@@ -27,6 +50,14 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
     title: 'mixtape.shortcuts.timeline',
     rows: [
       { label: 'mixtape.shortcuts.play', chords: [transportKeys.play] },
+      { label: 'mixtape.studio.beatLines', chords: ['B'] },
+      { label: 'mixtape.studio.laneHeight', chords: ['Mod+↑', 'Mod+↓'] },
+      { label: 'mixtape.studio.metronome', chords: ['Mod+K'] },
+      { label: 'mixtape.studio.recordAutomation', chords: ['F9'] },
+      { label: 'mixtape.studio.muteSong', chords: ['M'] },
+      { label: 'mixtape.studio.soloTrack', chords: ['S'] },
+      { label: 'mixtape.studio.cycleSolo', chords: ['Shift+S'] },
+      { label: 'mixtape.studio.bypassHint', chords: ['A'] },
       { label: 'mixtape.shortcuts.zoom', chords: ['＋', '−'], hint: 'mixtape.shortcuts.seekFocus' },
       { label: 'mixtape.shortcuts.fit', chords: ['0'], hint: 'mixtape.shortcuts.seekFocus' },
       { label: 'mixtape.shortcuts.follow', chords: ['F'], hint: 'mixtape.shortcuts.seekFocus' },
@@ -35,6 +66,8 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         chords: ['←', '→'],
         hint: 'mixtape.shortcuts.seekFocus'
       },
+      { label: 'mixtape.studio.jumpCue', chords: ['Alt+←', 'Alt+→'] },
+      { label: 'mixtape.studio.jumpPhrase', chords: ['Mod+Shift+←', 'Mod+Shift+→'] },
       { label: 'mixtape.shortcuts.seekEightBars', chords: ['Shift+←', 'Shift+→'] },
       {
         label: 'mixtape.shortcuts.jumpTransition',
@@ -57,6 +90,8 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         chords: ['Drag'],
         hint: 'mixtape.shortcuts.positionOnly'
       },
+      { label: 'mixtape.studio.markHere', chords: [markerShortcut] },
+      { label: 'mixtape.studio.rulerLoopGesture', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.ripple', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.pan', chords: ['Shift+Wheel'] },
       { label: 'mixtape.shortcuts.cancelLoop', chords: ['Esc'] },
@@ -79,8 +114,15 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         label: 'mixtape.sampleSources.' + kind,
         chords: [stemChord(index)]
       })),
+      { label: 'mixtape.studio.dragRange', chords: ['Alt+Drag'] },
+      { label: 'mixtape.studio.wholeRange', chords: ['Mod+A'] },
+      { label: 'mixtape.studio.cutRange', chords: ['Mod+X'] },
+      { label: 'mixtape.studio.duplicateRange', chords: ['Mod+D'] },
       { label: 'mixtape.sampleLink.duplicate', chords: ['Mod+D'] },
+      { label: 'mixtape.studio.splitPlayhead', chords: ['Mod+E'] },
+      { label: 'mixtape.studio.joinSample', chords: ['Mod+J'] },
       { label: 'mixtape.sampleLink.key', chords: ['L'] },
+      { label: 'mixtape.studio.removeSelectedSamples', chords: ['Delete', 'Backspace'] },
       { label: 'mixtape.shortcuts.copySample', chords: ['Mod+C'] },
       { label: 'mixtape.shortcuts.cutSample', chords: ['Mod+X'] },
       {
@@ -93,8 +135,29 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
   {
     title: 'mixtape.shortcuts.envelope',
     rows: [
+      ...Object.entries(trackFxKeys).map(([key, value]) => ({
+        label: 'mixtape.studio.transitionEffects.' + value,
+        chords: [key.slice(3)],
+        hint: 'mixtape.studio.insertTrackBlock'
+      })),
+      ...Object.entries(trackCurveKeys).map(([key, value]) => ({
+        label: 'mixtape.sampleCurve.' + value,
+        chords: [key.slice(3)],
+        hint: 'mixtape.studio.insertTrackPoint'
+      })),
+      ...Object.entries(sampleCurveKeys).map(([key, value]) => ({
+        label: 'mixtape.sampleCurve.' + value,
+        chords: [key === 'KeyL' ? 'Shift+L' : key.slice(3)],
+        hint: 'mixtape.studio.insertSamplePoint'
+      })),
       { label: 'mixtape.shortcuts.level', chords: ['↑', '↓'] },
       { label: 'mixtape.shortcuts.fineLevel', chords: ['Shift+↑', 'Shift+↓'] },
+      { label: 'mixtape.studio.isolateCurveHint', chords: ['1–8'] },
+      { label: 'mixtape.envelopeExpand', chords: ['Z'] },
+      { label: 'mixtape.studio.nextCurve', chords: ['X'] },
+      { label: 'mixtape.studio.cyclePanel', chords: ['Tab', 'Shift+Tab'] },
+      { label: 'mixtape.studio.clearCurveRange', chords: ['Mod+Alt+Backspace'] },
+      { label: 'mixtape.studio.clearSong', chords: ['Mod+Backspace'] },
       { label: 'mixtape.shortcuts.deletePoint', chords: ['Delete', 'Backspace'] },
       { label: 'mixtape.shortcuts.fineDrag', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.unsnap', chords: ['Alt+Drag'] },

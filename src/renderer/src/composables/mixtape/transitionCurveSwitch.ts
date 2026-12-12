@@ -3,7 +3,11 @@ import { curveWindows } from './transitionCurveWindow'
 import type { HandoffLane, TransitionRange } from './transitionPresets'
 import type { MixtapeGainPoint, TimelineTrackLayout } from './types'
 
-type Side = { item: TimelineTrackLayout; duration: number }
+type Side = {
+  item: TimelineTrackLayout
+  duration: number
+  cuts?: TimelineTrackLayout['track']['studioCuts']
+}
 export type ComparisonEdit = {
   track: TimelineTrackLayout['track']
   duration: number
@@ -18,7 +22,7 @@ function switches(side: Side, lane: HandoffLane, range: TransitionRange) {
     item.track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[lane]],
     duration
   )
-  return curveWindows(item.track, item.startSec, duration, range).flatMap((span) => {
+  return curveWindows(item.track, item.startSec, duration, range, side.cuts).flatMap((span) => {
     const offset = span.begin - span.start
     return points.flatMap((left, i) => {
       const right = points[i + 1]

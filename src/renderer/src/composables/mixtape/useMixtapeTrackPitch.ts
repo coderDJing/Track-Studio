@@ -1,6 +1,16 @@
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { isHarmonicMixCompatible, normalizeCamelotKey } from '@shared/keyDisplay'
-import { arrangementKey, isTrackPitch } from '@shared/mixtapeTrackPitch'
+import {
+  arrangementKey,
+  isTrackPitch,
+  pitchSettings,
+  samePitch,
+  pitchMode,
+  switchPitchMode,
+  type PitchMode,
+  type PitchSettings,
+  type PitchProfile
+} from '@shared/mixtapeTrackPitch'
 import type { useMixtape } from '../useMixtape'
 import type { MixtapeGainEnvelopeEditor } from './useGainEnvelopeEditor'
 
@@ -29,23 +39,68 @@ export function useMixtapeTrackPitch(
           step,
           title: mix.resolveTrackTitle(neighbor),
           key: mix.formatArrangementKey(neighbor),
+          camelot: other,
           compatible: key && other ? isHarmonicMixCompatible(key, other) : null
         }
       ]
     })
   })
+  const choices = computed(() => {
+    const source = track.value
+    if (!source) return []
+    return [-2, -1, 0, 1, 2].map((shift) => {
+      const candidate = { ...source, pitchSemitones: shift }
+      const key = normalizeCamelotKey(arrangementKey(candidate))
+      return {
+        shift,
+        key: mix.formatArrangementKey(candidate),
+        matches: neighbors.value.map(({ camelot }) =>
+          !key || !camelot
+            ? null
+            : key === camelot
+              ? 'same'
+              : isHarmonicMixCompatible(key, camelot)
+                ? 'compatible'
+                : 'distant'
+        )
+      }
+    })
+  })
+  const settings = computed(() => pitchSettings(track.value ?? {}))
+  const mode = computed(() => pitchMode(settings.value))
+  function shiftTrack(id: string, next: number) {
+    const target = mix.tracks.value.find((t) => t.id === id)
+    if (!target || target.fileMissing || !isTrackPitch(next) || pitchMode(target) === 'vinyl')
+      return
+    save({ ...pitchSettings(target), pitchSemitones: next }, target)
+  }
   function change(next: number) {
-    const target = track.value
-    if (!target || !isTrackPitch(next)) return
+    if (track.value) shiftTrack(track.value.id, next)
+  }
+  function setMode(next: PitchMode) {
+    save(switchPitchMode(settings.value, next))
+  }
+  function configure(patch: Partial<Pick<PitchProfile, 'formants' | 'preset'>>) {
+    if (mode.value !== 'repitch') return
+    save({ ...settings.value, pitchProfile: { ...settings.value.pitchProfile, ...patch } })
+  }
+  function toggleMasterTempo() {
+    const target = mix.trackContextTrack.value
+    mix.closeTrackContextMenu()
+    if (!target) return
+    save(switchPitchMode(target, target.masterTempo === false ? 'repitch' : 'vinyl'), target)
+  }
+  function save(next: PitchSettings, target = track.value) {
+    if (!target) return
     const id = target.id
-    const before = target.pitchSemitones ?? 0
+    const before = pitchSettings(target)
     const project = mix.mixtapePlaylistId.value
-    if (next === before) return
-    async function apply(from: number, to: number) {
+    if (samePitch(next, before)) return
+    async function apply(from: PitchSettings, to: PitchSettings) {
       if (busy.value || mix.outputRunning.value || project !== mix.mixtapePlaylistId.value)
         return false
       const current = mix.tracks.value.find((t) => t.id === id)
-      if (!current || (current.pitchSemitones ?? 0) !== from) return false
+      if (!current || !samePitch(pitchSettings(current), from)) return false
       busy.value = true
       try {
         const ok = await window.electron.ipcRenderer.invoke('mixtape:project:set-track-pitch', {
@@ -56,12 +111,15 @@ export function useMixtapeTrackPitch(
         })
         if (project !== mix.mixtapePlaylistId.value) return false
         if (!ok) throw Error('MIXTAPE_TRACK_PITCH_CHANGED')
-        mix.tracks.value = mix.tracks.value.map((t) =>
-          t.id === current.id ? { ...t, pitchSemitones: to } : t
-        )
+        const resume = mix.transportPlaying.value || mix.transportDecoding.value
+        const position = mix.playheadSec.value
+        mix.tracks.value = mix.tracks.value.map((t) => (t.id === current.id ? { ...t, ...to } : t))
         mix.clearTimelineLayoutCache()
-        if (mix.transportPlaying.value || mix.transportDecoding.value)
-          void mix.startTransportFrom(mix.playheadSec.value)
+        // The track watcher stops the old graph when master tempo changes.
+        if (resume) {
+          await nextTick()
+          if (project === mix.mixtapePlaylistId.value) void mix.startTransportFrom(position)
+        }
         return true
       } catch (error) {
         console.error('[mixtape] could not set track pitch', error)
@@ -79,5 +137,18 @@ export function useMixtapeTrackPitch(
         )
     })
   }
-  return { track, neighbors, change, busy, keyOf: mix.formatArrangementKey }
+  return {
+    track,
+    neighbors,
+    choices,
+    change,
+    shiftTrack,
+    mode,
+    settings,
+    setMode,
+    toggleMasterTempo,
+    configure,
+    busy,
+    keyOf: mix.formatArrangementKey
+  }
 }

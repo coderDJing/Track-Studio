@@ -30,19 +30,20 @@ class StateVariableFilter {
     this.a3 = g * this.a2
   }
 
-  process(channel, input, highpass) {
+  process(channel, input, mode) {
     const v3 = input - this.ic2[channel]
     const v1 = this.a1 * this.ic1[channel] + this.a2 * v3
     const v2 = this.ic2[channel] + this.a2 * this.ic1[channel] + this.a3 * v3
     this.ic1[channel] = 2 * v1 - this.ic1[channel]
     this.ic2[channel] = 2 * v2 - this.ic2[channel]
-    return highpass ? input - this.k * v1 - v2 : v1
+    return mode === 'highpass' ? input - this.k * v1 - v2 : mode === 'lowpass' ? v2 : v1
   }
 }
 
 class DjFilter {
   constructor() {
     this.knob = 0.5
+    this.q = 1.067
     this.smooth = smoothing(0.03)
     this.first = new StateVariableFilter()
     this.second = new StateVariableFilter()
@@ -50,13 +51,16 @@ class DjFilter {
     this.counter = 0
   }
 
-  step(target) {
+  step(target, q) {
+    this.q += (q - this.q) * this.smooth
     this.knob += (target - this.knob) * this.smooth
     if (this.counter === 0) {
       const d = this.knob - 0.5
       this.wet = clamp((Math.abs(d) - 0.01) / 0.05, 0, 1)
-      const cutoff = 20 * 500 ** clamp(d / 0.5, 0, 1)
-      this.first.set(cutoff, 0.707 + 0.3 ** 2 * 4)
+      this.mode = d >= 0 ? 'highpass' : 'lowpass'
+      const cutoff =
+        d >= 0 ? 20 * 500 ** clamp(d / 0.5, 0, 1) : 20000 * 0.004 ** clamp(-d / 0.5, 0, 1)
+      this.first.set(cutoff, this.q)
       this.second.set(cutoff, 0.707)
       this.counter = 16
     }
@@ -65,8 +69,8 @@ class DjFilter {
 
   process(channel, input) {
     if (this.wet === 0) return input
-    const first = this.first.process(channel, input, true)
-    return input + (this.second.process(channel, first, true) - input) * this.wet
+    const first = this.first.process(channel, input, this.mode)
+    return input + (this.second.process(channel, first, this.mode) - input) * this.wet
   }
 }
 
@@ -133,7 +137,41 @@ class NoiseSweep {
     x ^= x << 5
     this.rng = x >>> 0
     const input = (this.rng / 0xffffffff) * 2 - 1
-    return this.filter.process(channel, input, false) * this.gain
+    return this.filter.process(channel, input, 'bandpass') * this.gain
+  }
+}
+
+class BandRoute {
+  constructor(windows, name) {
+    this.spans = windows.filter((w) => w.lanes[name])
+    this.name = name
+    this.low = new Float64Array(2)
+    this.top = new Float64Array(2)
+    this.lo = smoothing(1 / (2 * Math.PI * 175))
+    this.hi = smoothing(1 / (2 * Math.PI * 3000))
+    this.mask = 7
+  }
+  select(sec) {
+    if (this.previewMask !== undefined) {
+      this.mask = this.previewMask
+      return
+    }
+    this.mask = 7
+    for (let i = this.spans.length - 1; i >= 0; i--) {
+      const w = this.spans[i]
+      if (sec >= w.start && (!w.bounded || sec < w.end)) {
+        this.mask = w.bands?.[this.name] ?? 7
+        return
+      }
+    }
+  }
+  pass(x, ch) {
+    this.low[ch] += this.lo * (x - this.low[ch])
+    this.top[ch] += this.hi * (x - this.top[ch])
+    const a = this.low[ch],
+      b = this.top[ch],
+      m = this.mask
+    return m === 7 ? x : (m & 1 ? a : 0) + (m & 2 ? b - a : 0) + (m & 4 ? x - b : 0)
   }
 }
 
@@ -147,6 +185,11 @@ class MixtapeStudioTransitionFx extends AudioWorkletProcessor {
 
   constructor({ processorOptions: { windows, stage } }) {
     super()
+    const bands = (name) =>
+      windows.some((w) => w.bands?.[name]) ? new BandRoute(windows, name) : null
+    this.filterRoute = stage === 'filter' ? bands('filter') : null
+    this.brakeRoute = stage === 'pre' ? bands('brake') : null
+    this.pumpRoute = stage === 'pre' ? bands('pump') : null
     this.stage = stage
     this.windows = windows
     this.closed = false
@@ -156,27 +199,46 @@ class MixtapeStudioTransitionFx extends AudioWorkletProcessor {
       stage === 'pre' && windows.some(({ lanes }) => lanes.brake) ? new VinylBrake() : null
     this.filter = stage === 'filter' ? new DjFilter() : null
     this.noise = stage === 'noise' ? new NoiseSweep() : null
-    this.port.onmessage = () => {
-      this.closed = true
+    this.preview = Object.create(null)
+    this.port.onmessage = ({ data }) => {
+      if (data === 'close') this.closed = true
+      else if (data?.effect) {
+        this.preview[data.effect] = data
+        const name = data.effect
+        if (
+          (stage === 'filter' && name === 'filter') ||
+          (stage === 'pre' && (name === 'pump' || name === 'brake'))
+        ) {
+          const key = name + 'Route'
+          if (data.bands && data.bands !== 7) this[key] ??= new BandRoute(windows, name)
+          if (this[key]) this[key].previewMask = data.bands
+        }
+      }
     }
   }
 
   value(effect, sec, neutral = 0, hold = false) {
+    if (this.preview[effect]?.value !== undefined) return this.preview[effect].value
     for (let i = this.windows.length - 1; i >= 0; i--) {
-      const { start, end, lanes } = this.windows[i]
-      if (sec >= start && (hold || sec < end) && lanes[effect])
+      const { start, end, lanes, bounded } = this.windows[i]
+      if (sec >= start && ((hold && !bounded) || sec < end) && lanes[effect])
         return sampleLane(lanes[effect], sec, neutral)
     }
     return neutral
   }
 
   pumpTarget(sec) {
-    for (const { start, end, lanes, beats } of this.windows) {
+    for (let i = this.windows.length - 1; i >= 0; i--) {
+      const { start, end, lanes, beats } = this.windows[i]
       if (sec < start || sec >= end || !lanes.pump) continue
       for (let beat = 1; beat < beats.length; beat++) {
         if (sec >= beats[beat]) continue
         const phase = (sec - beats[beat - 1]) / (beats[beat] - beats[beat - 1])
-        return 1 - sampleLane(lanes.pump, sec, 0) * Math.max(0, 1 - phase / 0.7)
+        return (
+          1 -
+          (this.preview.pump?.value ?? sampleLane(lanes.pump, sec, 0)) *
+            Math.max(0, 1 - phase / 0.7)
+        )
       }
     }
     return 1
@@ -195,17 +257,35 @@ class MixtapeStudioTransitionFx extends AudioWorkletProcessor {
       let r = right?.[i] ?? 0
       if (this.stage === 'pre') {
         if (this.brake) {
-          this.brake.step(this.value('brake', sec, 0, true), l, r)
-          l = this.brake.process(0)
-          r = this.brake.process(1)
+          const route = this.brakeRoute
+          route?.select(sec)
+          const a = route ? route.pass(l, 0) : l,
+            b = route ? route.pass(r, 1) : r
+          this.brake.step(this.value('brake', sec, 0, true), a, b)
+          l = l - a + this.brake.process(0)
+          r = r - b + this.brake.process(1)
         }
         this.pump += (this.pumpTarget(sec) - this.pump) * this.attack
-        l *= this.pump
-        r *= this.pump
+        const route = this.pumpRoute
+        if (route) {
+          route.select(sec)
+          l += (this.pump - 1) * route.pass(l, 0)
+          r += (this.pump - 1) * route.pass(r, 1)
+        } else {
+          l *= this.pump
+          r *= this.pump
+        }
       } else if (this.filter) {
-        this.filter.step(this.value('filter', sec, 0.5, true))
-        l = this.filter.process(0, l)
-        r = this.filter.process(1, r)
+        this.filter.step(
+          this.value('filter', sec, 0.5, true),
+          this.preview.filter?.q ?? this.value('resonance', sec, 1.067, true)
+        )
+        const route = this.filterRoute
+        route?.select(sec)
+        const a = route ? route.pass(l, 0) : l,
+          b = route ? route.pass(r, 1) : r
+        l = l - a + this.filter.process(0, a)
+        r = r - b + this.filter.process(1, b)
       } else if (this.noise) {
         this.noise.step(this.value('noise', sec))
         l += this.noise.process(0)

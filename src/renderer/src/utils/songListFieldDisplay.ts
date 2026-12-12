@@ -1,3 +1,4 @@
+import { formatTransitionTime } from '@shared/playerTime'
 import type { ISongInfo } from 'src/types/globals'
 import { getKeyDisplayText as formatKeyDisplayText } from '@shared/keyDisplay'
 import { summarizeSongBeatGridV2Bpm } from '@shared/songBeatGridMapV2'
@@ -37,6 +38,24 @@ export const getSongListFieldDisplayValue = (
   colKey: string,
   options: SongListFieldDisplayOptions
 ): string | number => {
+  if (colKey === 'mixtapeCutCount')
+    return (
+      [
+        song.mixtapeMixOutSec
+          ? song.mixtapeStartSec === undefined
+            ? t('mixtape.studio.overlap.hasExit')
+            : t('mixtape.studio.overlap.exitAt', {
+                end: formatTransitionTime(song.mixtapeStartSec + song.mixtapeMixOutSec)
+              })
+          : '',
+        song.mixtapeCutCount ? t('mixtape.studio.cutCount', { count: song.mixtapeCutCount }) : '',
+        song.mixtapeLinked ? t('mixtape.studio.linked') : ''
+      ]
+        .filter(Boolean)
+        .join(' · ') || '—'
+    )
+  if (colKey === 'mixtapeProjectKey')
+    return formatKeyText(song.mixtapeProjectKey, options.keyDisplayStyle)
   if (colKey === 'key') {
     if (options.isDesktopRekordboxSong && !String(song.key || '').trim()) {
       return t('rekordboxDesktop.analysisRequired')

@@ -10,7 +10,9 @@ import { FIRST_STUDIO_SAMPLE_MONITOR_LANE } from './mixtapeStudioWindow'
 
 export function createLaneMonitor(studio = false) {
   const solo = ref<number | null>(null)
+  const trackSolo = ref<{ id: string; dry: boolean } | null>(null)
   const muted = ref(new Set<number>())
+  const mutedTracks = ref(new Set<string>())
   let routes: ReadonlyMap<string, number> = new Map()
   const eq = shallowReactive(new Map<number, MonitorEq>())
   const buses = new Map<string, { gain: GainNode; master: AudioNode; lane: number }>()
@@ -60,12 +62,18 @@ export function createLaneMonitor(studio = false) {
       muted.value.has(lane)
     )
   }
-  const level = (id: string) => Number(isLaneAudible(routes.get(id)))
+  const level = (id: string) =>
+    Number(
+      trackSolo.value
+        ? trackSolo.value.id === id
+        : !mutedTracks.value.has(id) && isLaneAudible(routes.get(id))
+    )
   function update() {
     for (const [id, bus] of buses)
       bus.gain.gain.setTargetAtTime(level(id), bus.gain.context.currentTime, 0.004)
   }
   function select(lane: number | null) {
+    trackSolo.value = null
     solo.value = lane
     update()
   }
@@ -93,8 +101,21 @@ export function createLaneMonitor(studio = false) {
     setEq,
     resetEq,
     solo,
+    trackSolo,
+    mutedTracks,
+    toggleTrackMute(id: string) {
+      if (mutedTracks.value.has(id)) mutedTracks.value.delete(id)
+      else mutedTracks.value.add(id)
+      update()
+    },
+    selectTrack(id: string | null, dry = false) {
+      solo.value = null
+      trackSolo.value = id ? { id, dry } : null
+      update()
+    },
     muted,
     toggleMute(lane: number) {
+      trackSolo.value = null
       if (solo.value === lane) solo.value = null
       if (muted.value.has(lane)) muted.value.delete(lane)
       else muted.value.add(lane)
@@ -112,6 +133,7 @@ export function createLaneMonitor(studio = false) {
       for (const lane of eq.keys()) if (lane >= keepEqLanes) eq.delete(lane)
       updateEq()
       muted.value.clear()
+      mutedTracks.value.clear()
       select(null)
     },
     select,
@@ -119,6 +141,8 @@ export function createLaneMonitor(studio = false) {
     disconnect,
     setRoutes(next: ReadonlyMap<string, number>) {
       routes = next
+      for (const id of mutedTracks.value) if (!routes.has(id)) mutedTracks.value.delete(id)
+      if (trackSolo.value && !next.has(trackSolo.value.id)) trackSolo.value = null
       for (const [id, bus] of buses) {
         const lane = routes.get(id) ?? -1
         if (lane === bus.lane) continue

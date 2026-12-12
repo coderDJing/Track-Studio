@@ -1,9 +1,21 @@
 <script setup lang="ts">
+import { inject } from 'vue'
+import MixtapeScratchMenu from './MixtapeScratchMenu.vue'
+import { useSampleClipMenu } from '../../composables/mixtape/useSampleClipMenu'
+import { studioSampleFxKey } from '../../composables/mixtape/useStudioSampleFx'
+import MixtapeSampleFxOverlay from './MixtapeSampleFxOverlay.vue'
+import { sampleCurveKeys } from '../../composables/mixtape/mixtapeShortcuts'
+import { STUDIO_INPUT_LANE } from '@shared/mixtapeSampleClips'
+import type { useMixtape } from '../../composables/useMixtape'
+import MixtapeSampleBounce from './MixtapeSampleBounce.vue'
+import { quantizeSample } from '../../composables/mixtape/studioSampleQuantize'
+import MixtapeInputWaveform from './MixtapeInputWaveform.vue'
+import type { useStudioInputRecorder } from '../../composables/mixtape/useStudioInputRecorder'
 import MixtapeSampleBackingSwap from './MixtapeSampleBackingSwap.vue'
 import MixtapeVocalEndingControl from './MixtapeVocalEndingControl.vue'
 import MixtapeBackingSwapControl from './MixtapeBackingSwapControl.vue'
-import openContextMenu from '../rightClickMenu'
-import { computed, ref, watch } from 'vue'
+import { splitStudioSample, joinStudioSamples } from '../../composables/mixtape/studioSampleSplit'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -11,12 +23,22 @@ import {
   SAMPLE_GAIN_MAX_DB,
   SAMPLE_GAIN_MIN_DB,
   SAMPLE_MIN_LENGTH,
+  type ArrangementChanges,
   type SampleCurve,
   roundSampleSec,
   type MixtapeSampleClip
 } from '@shared/mixtapeSampleClips'
 import { TIMELINE_SIDE_PADDING_PX } from '@renderer/composables/mixtape/constants'
-import { placeSampleAt, toggleSampleLink } from '@renderer/composables/mixtape/mixtapeSampleLinks'
+import {
+  deleteStudioSamples,
+  toggleArrangementSelection
+} from '../../composables/mixtape/arrangementGestures'
+import {
+  placeSampleAt,
+  toggleSampleLink,
+  sampleAnchorId,
+  sampleLinkTarget
+} from '@renderer/composables/mixtape/mixtapeSampleLinks'
 import {
   sampleClipLength,
   sampleSourceDuration
@@ -24,21 +46,32 @@ import {
 import type { MixtapeTrack } from '@renderer/composables/mixtape/types'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import MixtapeSampleVolume from './MixtapeSampleVolume.vue'
+import MixtapeSamplePitch from './MixtapeSamplePitch.vue'
+import MixtapeSampleQuickTools from './MixtapeSampleQuickTools.vue'
 import MixtapeSampleFades from './MixtapeSampleFades.vue'
+import MixtapeSampleViews from './MixtapeSampleViews.vue'
 import MixtapeSampleWaveform from './MixtapeSampleWaveform.vue'
 
+const fxPanel = inject(studioSampleFxKey)
+const fxSample = fxPanel?.state
 const props = defineProps<{
+  mix: ReturnType<typeof useMixtape>
+  notify: (message: string) => void
+  closeAudition: () => void
+  input: ReturnType<typeof useStudioInputRecorder>
+  commit: (change: ArrangementChanges) => Promise<boolean>
   selection: ReadonlySet<string>
   clips: MixtapeSampleClip[]
   tracks: MixtapeTrack[]
-  laneCount: number
+  visibleRows: readonly number[]
+  formatKey: (track: MixtapeTrack) => string
   displayLanes: ReadonlyMap<string, number>
   sourceStarts: ReadonlyMap<string, number>
   pxPerSec: number
   busy: boolean
   durationOf: (track: MixtapeTrack) => number
   snapSec: (sec: number) => number
-  loadWaveform: (clip: MixtapeSampleClip, bins?: number, stale?: () => boolean) => Promise<number[]>
+  loadWaveform: ReturnType<typeof useMixtape>['loadSampleWaveform']
 }>()
 const emit = defineEmits<{
   update: [clip: MixtapeSampleClip]
@@ -48,6 +81,7 @@ const emit = defineEmits<{
 const { t, n } = useI18n()
 const plane = ref<HTMLElement>()
 const selectedId = ref('')
+const editors = ref<InstanceType<typeof MixtapeSampleVolume>[]>([])
 const editingVolume = ref<SampleCurve | ''>('')
 const sampleCurveBands: SampleCurve[] = ['volume', 'low', 'mid', 'high', 'filter', 'echo', 'reverb']
 const sampleCurveOptions = computed<SelectOption[]>(() => [
@@ -78,10 +112,11 @@ const items = computed(() => {
   return props.clips.flatMap((clip) => {
     const track = tracks.get(clip.trackId)
     const lane = props.displayLanes.get(clip.id)
-    if ((!track && !clip.externalSource) || lane === undefined) return []
+    if ((!track && !clip.externalSource) || lane === undefined || !props.visibleRows.includes(lane))
+      return []
     const duration =
       clip.externalSource?.durationSec ??
-      (track ? sampleSourceDuration(track, props.durationOf) : 0)
+      (track ? sampleSourceDuration(track, props.durationOf, clip) : 0)
     return sampleClipLength(clip, duration) ? [{ clip, track, duration, lane }] : []
   })
 })
@@ -98,6 +133,7 @@ type DragMode = 'move' | 'left' | 'right'
 let drag:
   | {
       id: number
+      toggle: boolean
       mode: DragMode
       clip: MixtapeSampleClip
       duration: number
@@ -126,6 +162,7 @@ function begin(event: PointerEvent, clip: MixtapeSampleClip, duration: number, m
   handle.setPointerCapture(event.pointerId)
   drag = {
     id: event.pointerId,
+    toggle: event.ctrlKey || event.metaKey,
     mode,
     clip,
     duration,
@@ -165,7 +202,11 @@ function move(event: PointerEvent) {
   const anchor = mode === 'right' ? clip.startSec + length : clip.startSec
   const rawTarget = anchor + shift
   const target =
-    Math.abs(distanceX) < 2 ? anchor : event.altKey ? rawTarget : props.snapSec(rawTarget)
+    Math.abs(distanceX) < 2
+      ? anchor
+      : event.altKey || event.ctrlKey || event.metaKey
+        ? rawTarget
+        : props.snapSec(rawTarget)
   const delta = target - anchor
   let edited: MixtapeSampleClip
   if (mode === 'left') {
@@ -194,7 +235,7 @@ function move(event: PointerEvent) {
       startSec: roundSampleSec(Math.max(0, target)),
       laneIndex: displayLane === lane ? (clip.laneIndex ?? lane) : displayLane
     }
-  const sourceStart = props.sourceStarts.get(clip.trackId)
+  const sourceStart = props.sourceStarts.get(sampleAnchorId(clip))
   if (sourceStart !== undefined && edited.startSec !== clip.startSec)
     edited = placeSampleAt(edited, edited.startSec, sourceStart)
   draft.value = { clip: edited, displayLane }
@@ -203,6 +244,13 @@ function end(event: PointerEvent) {
   if (event.pointerId !== drag?.id) return
   move(event)
   const clip = draft.value?.clip
+  if (drag.toggle) {
+    const id = 'sample:' + drag.clip.id
+    const { arrangementSelection } = props.mix
+    arrangementSelection.value = clip
+      ? new Set([id])
+      : toggleArrangementSelection(props.selection, id)
+  }
   cancel()
   if (clip) emit('update', clip)
 }
@@ -216,8 +264,10 @@ function visibleLane(clip: MixtapeSampleClip, lane: number) {
 function styleFor(clip: MixtapeSampleClip, duration: number, lane: number) {
   const display = draft.value?.clip.id === clip.id ? draft.value.clip : clip
   const left = `${TIMELINE_SIDE_PADDING_PX + Math.round(display.startSec * props.pxPerSec)}px`
+  const row = visibleLane(clip, lane)
   return {
-    '--sample-lane': visibleLane(clip, lane),
+    '--sample-top': props.mix.display.rowMetrics(row)?.top + 'px',
+    '--sample-row-height': props.mix.display.sampleHeight(row),
     '--sample-left': left,
     left,
     width: `${Math.max(18, Math.round(sampleClipLength(display, duration) * props.pxPerSec))}px`
@@ -282,25 +332,147 @@ async function moveBackingSwap(clip: MixtapeSampleClip, beat: number | null) {
     renderingSwap.value = ''
   }
 }
+const linkTarget = computed(
+  () =>
+    selected.value &&
+    sampleLinkTarget(
+      selected.value,
+      props.mix.laneTracks.value.flat(),
+      props.mix.resolveTrackDurationSeconds
+    )
+)
+const linkHint = computed(() => {
+  const item = linkTarget.value
+  const linked = selected.value?.followOffsetSec !== undefined
+  return item
+    ? t(linked ? 'mixtape.studio.sampleUnpin' : 'mixtape.studio.samplePin', {
+        name: props.mix.resolveTrackTitle(item.track)
+      })
+    : t('mixtape.sampleLink.disable')
+})
 function toggleFollow(clip: MixtapeSampleClip) {
-  const sourceStart = props.sourceStarts.get(clip.trackId)
-  if (sourceStart !== undefined && !props.busy) emit('update', toggleSampleLink(clip, sourceStart))
+  const target = linkTarget.value
+  if ((target || clip.followOffsetSec !== undefined) && !props.busy)
+    emit('update', toggleSampleLink(clip, target?.startSec ?? 0, target?.track.id))
 }
+const bounce = ref<MixtapeSampleClip[]>()
+const bounceSelection = computed(() =>
+  items.value.map((item) => item.clip).filter((c) => props.selection.has('sample:' + c.id))
+)
+function splitAt(clip: MixtapeSampleClip, sec: number) {
+  const row = items.value.find((r) => r.clip.id === clip.id)
+  if (row) return splitStudioSample(clip, sec, sampleClipLength(clip, row.duration), row.lane)
+}
+function joinNear(clip: MixtapeSampleClip) {
+  const lane = props.displayLanes.get(clip.id)
+  if (lane === undefined) return
+  const ordered = items.value
+    .filter((r) => r.lane === lane)
+    .map((r) => r.clip)
+    .sort((a, b) => a.startSec - b.startSec)
+  const index = ordered.findIndex((c) => c.id === clip.id)
+  if (index < 0) return
+  const next = ordered[index + 1],
+    prev = ordered[index - 1]
+  return (
+    (next && joinStudioSamples(clip, next, lane)) || (prev && joinStudioSamples(prev, clip, lane))
+  )
+}
+async function editClip(
+  action: 'split' | 'join',
+  clip: MixtapeSampleClip,
+  sec = props.mix.playheadSec.value
+) {
+  if (props.busy || props.input.active.value || props.mix.outputRunning.value) return
+  const change = action === 'join' ? joinNear(clip) : splitAt(clip, sec)
+  if (!change)
+    return props.notify(
+      t(action === 'join' ? 'mixtape.studio.joinSampleHint' : 'mixtape.studio.splitSampleHint')
+    )
+  props.closeAudition()
+  if (!(await props.commit(change))) return
+  const id = change.samples[action === 'join' ? 0 : 1].id
+  const { arrangementSelection } = props.mix
+  arrangementSelection.value = new Set(['sample:' + id])
+  await nextTick()
+  const active = Array.from(
+    plane.value?.querySelectorAll<HTMLElement>('[data-sample-id]') ?? []
+  ).find((el) => el.dataset.sampleId === id)
+  active?.querySelector<HTMLElement>('.sample-clip__body')?.focus({ preventScroll: true })
+}
+async function addPoint(clip: MixtapeSampleClip, channel: SampleCurve) {
+  if (props.busy || props.input.active.value) return
+  const sec = props.mix.playheadSec.value - clip.startSec
+  const row = items.value.find((item) => item.clip.id === clip.id)
+  if (!row || sec < 0 || sec > sampleClipLength(clip, row.duration))
+    return props.notify(t('mixtape.studio.moveToSample'))
+  selectedId.value = clip.id
+  editingVolume.value = channel
+  await nextTick()
+  editors.value[0]?.insertAt(sec)
+}
+function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    (event.target instanceof Element &&
+      event.target.closest('input,textarea,select,[role=combobox],[contenteditable=true]'))
+  )
+    return
+  if (!(event.ctrlKey || event.metaKey) && Object.hasOwn(sampleCurveKeys, event.code)) {
+    if (event.code === 'KeyL' ? !event.shiftKey && !editingVolume.value : event.shiftKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat)
+      void addPoint(clip, sampleCurveKeys[event.code as keyof typeof sampleCurveKeys])
+    return
+  }
+  if (event.shiftKey || !(event.ctrlKey || event.metaKey) || !['KeyE', 'KeyJ'].includes(event.code))
+    return
+  event.preventDefault()
+  event.stopPropagation()
+  if (!event.repeat) void editClip(event.code === 'KeyJ' ? 'join' : 'split', clip)
+}
+const { scratchMenu, insertScratch, askSampleAction } = useSampleClipMenu(props)
 async function sampleMenu(event: MouseEvent, clip: MixtapeSampleClip, track?: MixtapeTrack) {
   if (props.busy) return
   selectedId.value = clip.id
-  const item = await openContextMenu({
-    fitContent: true,
-    clickEvent: event,
-    menuArr: [
-      [
-        { menuName: clip.lastBeatEcho ? 'mixtape.removeSampleEcho' : 'mixtape.sampleEcho' },
-        { menuName: 'mixtape.sampleExport' }
-      ]
-    ]
-  })
-  const current = props.clips.find((it) => it.id === clip.id)
-  if (item === 'cancel' || !current || props.busy) return
+  const selectedClips = bounceSelection.value
+  const response = await askSampleAction(event, clip, selectedClips, !!joinNear(clip))
+  if (!response) return
+  const { item, point } = response
+  const current = props.clips.find((c) => c.id === clip.id)
+  if (!current || props.busy) return
+  if (
+    item.menuName === 'mixtape.studio.removeSample' ||
+    item.menuName === 'mixtape.studio.removeSelectedSamples'
+  ) {
+    if (item.menuName === 'mixtape.studio.removeSelectedSamples')
+      void deleteStudioSamples(
+        props.mix,
+        selectedClips.map((c) => c.id),
+        props.commit
+      )
+    else emit('remove', clip.id)
+    return
+  }
+  if (
+    item.menuName === 'mixtape.studio.splitSample' ||
+    item.menuName === 'mixtape.studio.joinSample'
+  ) {
+    await editClip(
+      item.menuName === 'mixtape.studio.splitSample' ? 'split' : 'join',
+      current,
+      point
+    )
+    return
+  }
+  if (item.menuName === 'mixtape.studio.bounceSelected') {
+    props.closeAudition()
+    bounce.value = selectedClips
+    return
+  }
   if (item.menuName !== 'mixtape.sampleExport') {
     const updated = { ...current }
     if (item.menuName === 'mixtape.removeSampleEcho') delete updated.lastBeatEcho
@@ -311,8 +483,33 @@ async function sampleMenu(event: MouseEvent, clip: MixtapeSampleClip, track?: Mi
   const title = track?.title || clipTitle(current, track)
   emit('export', current, `${title} · ${current.sourceStartSec}–${current.sourceEndSec}s`)
 }
-function removeSelected() {
-  if (selected.value && !props.busy && !drag) emit('remove', selected.value.id)
+function changeLoopTempo(clip: MixtapeSampleClip, event: Event) {
+  const field = event.target as HTMLInputElement
+  const before = clip.externalSource?.quantizeBpm
+  if (!before) return
+  const result = quantizeSample(clip, field.valueAsNumber)
+  if (result && !props.busy) emit('update', result)
+  else field.value = String(before)
+}
+function removeSelected(event: MouseEvent | KeyboardEvent) {
+  if (!selected.value || props.busy || drag) return
+  if (event instanceof KeyboardEvent) {
+    if (
+      event.repeat ||
+      (event.target instanceof Element &&
+        event.target.closest('input,select,textarea,[contenteditable=true]'))
+    )
+      return
+    if (bounceSelection.value.length > 1 && props.selection.has('sample:' + selected.value.id)) {
+      void deleteStudioSamples(
+        props.mix,
+        bounceSelection.value.map((c) => c.id),
+        props.commit
+      )
+      return
+    }
+  }
+  emit('remove', selected.value.id)
 }
 function clearSelection(event: FocusEvent) {
   if (
@@ -321,25 +518,54 @@ function clearSelection(event: FocusEvent) {
   )
     selectedId.value = ''
 }
-watch(() => [props.pxPerSec, props.laneCount], cancel)
+watch(() => [props.pxPerSec, props.visibleRows], cancel)
 </script>
 
 <template>
+  <MixtapeScratchMenu
+    v-if="scratchMenu"
+    insert
+    :anchor="scratchMenu.anchor"
+    :x="scratchMenu.x"
+    :y="scratchMenu.y"
+    :range="{ start: 0, end: 1 }"
+    @apply="insertScratch"
+    @close="scratchMenu = undefined"
+  />
+  <MixtapeSampleBounce
+    v-if="bounce"
+    :mix="mix"
+    :clips="bounce"
+    :lanes="displayLanes"
+    :commit="commit"
+    @close="bounce = undefined"
+  />
   <div
-    v-if="items.length"
+    v-if="items.length || input.active.value"
     ref="plane"
     class="sample-clips sample-clips--arrangement sample-clips--studio"
     :aria-label="t('mixtape.sampleParam')"
     style="--sample-row-height: var(--studio-sample-height); top: var(--studio-sample-offset)"
     @focusout="clearSelection"
   >
+    <MixtapeInputWaveform
+      v-if="
+        input.active.value &&
+        input.phase.value !== 'opening' &&
+        visibleRows.includes(STUDIO_INPUT_LANE)
+      "
+      :input="input"
+      :scale="pxPerSec"
+      :top="mix.display.rowMetrics(STUDIO_INPUT_LANE)!.top"
+      :height="mix.display.sampleHeight(STUDIO_INPUT_LANE)"
+    />
     <div
       v-for="{ clip, track, duration, lane } in items"
       :key="clip.id"
       class="sample-clip"
       :class="{
         'is-selected': selectedId === clip.id,
-        'is-volume-editing': selectedId === clip.id && editingVolume,
+        'is-volume-editing': (selectedId === clip.id && editingVolume) || fxSample?.id === clip.id,
         'arrangement-selected': selection.has('sample:' + clip.id)
       }"
       :style="styleFor(clip, duration, lane)"
@@ -347,15 +573,17 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
       :data-sample-lane="visibleLane(clip, lane)"
       @mousedown.stop
       @contextmenu.stop.prevent="sampleMenu($event, clip, track)"
+      @keydown="clipKey($event, clip)"
       @keydown.esc.stop.prevent="cancel"
-      @keydown.delete.stop.prevent="removeSelected"
-      @keydown.backspace.stop.prevent="removeSelected"
+      @keydown.delete.exact.stop.prevent="removeSelected"
+      @keydown.backspace.exact.stop.prevent="removeSelected"
     >
       <div class="sample-clip__surface">
         <MixtapeSampleWaveform
           :clip="clip"
           :source-version="`${duration}|${clip.externalSource?.filePath ?? track?.filePath}|${track?.stemReadyAt ?? ''}|${track?.stemVocalPath}|${track?.stemDrumsPath}|${track?.stemBassPath}|${track?.stemInstPath}`"
           :load-waveform="loadWaveform"
+          :view="mix.display.sampleViews.get(clip.id) ?? 'full'"
         />
         <bubbleBoxTrigger
           tag="button"
@@ -387,16 +615,32 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
           @pointercancel="cancel"
           @lostpointercapture="cancel"
         />
+        <template
+          v-if="
+            fxSample?.id === clip.id &&
+            !draft &&
+            fxPanel &&
+            !(editingVolume && selectedId === clip.id)
+          "
+        >
+          <MixtapeSampleFxOverlay
+            :fx-panel="fxPanel"
+            :fx-sample="fxSample"
+            :busy="busy"
+            :px-per-sec="pxPerSec"
+          />
+        </template>
         <MixtapeSampleVolume
           v-if="selectedId === clip.id && editingVolume && !draft"
+          ref="editors"
           :clip="clip"
-          :key="editingVolume"
           :channel="editingVolume"
           :duration="sampleClipLength(clip, duration)"
           :busy="busy"
           @change="emit('update', $event)"
         />
         <MixtapeSampleFades
+          :px-per-sec="pxPerSec"
           :clip="clip"
           :duration="sampleClipLength(clip, duration)"
           :busy="busy"
@@ -413,7 +657,72 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
           @change="moveBackingSwap(clip, $event)"
         />
       </div>
+      <MixtapeSampleViews
+        v-if="
+          clip.kind === 'full' &&
+          sampleClipLength(clip, duration) * pxPerSec >= 164 &&
+          !draft &&
+          !(selectedId === clip.id && editingVolume)
+        "
+        :id="clip.id"
+        class="sample-views-inline"
+        :views="mix.display.sampleViews"
+      />
+      <MixtapeSamplePitch
+        v-if="
+          sampleClipLength(clip, duration) * pxPerSec >= 118 &&
+          !draft &&
+          !(selectedId === clip.id && editingVolume)
+        "
+        class="sample-pitch-inline"
+        :clip="clip"
+        :track="track"
+        :busy="busy"
+        :format-key="formatKey"
+        @change="emit('update', $event)"
+      />
+      <MixtapeSampleQuickTools
+        v-if="!draft && !(selectedId === clip.id && editingVolume)"
+        :clip="clip"
+        :lane="lane"
+        :length="sampleClipLength(clip, duration)"
+        :source-start="sourceStarts.get(sampleAnchorId(clip))"
+        :px-per-sec="pxPerSec"
+        :busy="busy"
+        :commit="commit"
+        @gain="emit('update', $event)"
+      />
       <div v-if="selected?.id === clip.id && !draft" class="sample-clip__options" @pointerdown.stop>
+        <MixtapeSampleViews
+          v-if="
+            clip.kind === 'full' &&
+            (sampleClipLength(clip, duration) * pxPerSec < 164 || editingVolume)
+          "
+          :id="clip.id"
+          :views="mix.display.sampleViews"
+        />
+        <MixtapeSamplePitch
+          v-if="sampleClipLength(clip, duration) * pxPerSec < 118 || editingVolume"
+          :clip="clip"
+          :track="track"
+          :busy="busy"
+          :format-key="formatKey"
+          @change="emit('update', $event)"
+        />
+        <label v-if="clip.externalSource?.quantizeBpm" class="sample-clip__gain sample-native-bpm">
+          {{ t('mixtape.studio.nativeSampleBpm') }}
+          <input
+            type="number"
+            min="20"
+            max="400"
+            step="0.01"
+            :value="Number(clip.externalSource.quantizeBpm.toFixed(2))"
+            :disabled="busy"
+            @keydown.stop
+            @keydown.enter="($event.target as HTMLInputElement).blur()"
+            @change="changeLoopTempo(clip, $event)"
+          />
+        </label>
         <MixtapeVocalEndingControl
           v-if="clip.externalSource?.vocalEnding"
           :enabled="clip.externalSource.vocalEnding.enabled"
@@ -432,7 +741,7 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
           t('mixtape.libraryFit.swapError')
         }}</span>
         <bubbleBoxTrigger
-          v-if="!clip.externalSource"
+          v-if="linkTarget || clip.followOffsetSec !== undefined"
           wrapper-tag="span"
           tag="button"
           type="button"
@@ -440,14 +749,8 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
           :aria-disabled="busy"
           shortcut="L"
           :aria-pressed="clip.followOffsetSec !== undefined"
-          :aria-label="t('mixtape.sampleLink.label')"
-          :title="
-            t(
-              clip.followOffsetSec === undefined
-                ? 'mixtape.sampleLink.enable'
-                : 'mixtape.sampleLink.disable'
-            )
-          "
+          :aria-label="linkHint"
+          :title="linkHint"
           @click.stop="toggleFollow(clip)"
           ><svg viewBox="0 0 16 16" aria-hidden="true">
             <path
@@ -516,10 +819,7 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
 .sample-clip {
   --sample-height: min(40px, calc(var(--sample-row-height) - 6px));
   position: absolute;
-  top: calc(
-    var(--sample-lane) * (var(--sample-row-height) + var(--mixtape-lane-gap)) +
-      var(--sample-row-height) - var(--sample-height) - 3px
-  );
+  top: calc(var(--sample-top) + var(--sample-row-height) - var(--sample-height) - 3px);
   height: var(--sample-height);
   pointer-events: auto;
   color: color-mix(in srgb, var(--accent) 58%, var(--text));
@@ -532,6 +832,7 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
     z-index: 1;
   }
   .sample-clip__surface {
+    container-type: inline-size;
     position: absolute;
     inset: 0;
     overflow: hidden;
@@ -557,6 +858,10 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
       outline-offset: -2px;
     }
   }
+  &.arrangement-selected .sample-clip__body {
+    background: color-mix(in srgb, var(--studio-amber) 55%, var(--bg-elev));
+    color: var(--text);
+  }
   .sample-clip__body {
     inset: 0;
     display: flex;
@@ -581,6 +886,12 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
     &:focus-visible {
       background: color-mix(in srgb, var(--accent) 42%, transparent);
     }
+  }
+  &:hover :deep(.sample-quick) {
+    opacity: 1;
+  }
+  &:hover :deep(.sample-quick > span) {
+    pointer-events: auto;
   }
   &:hover :deep(.sample-fade-handle),
   &:focus-within :deep(.sample-fade-handle) {
@@ -625,6 +936,39 @@ watch(() => [props.pxPerSec, props.laneCount], cancel)
 .is-volume-editing :deep(.sample-volume-toggle.base-select) {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+@container (max-width: 40px) {
+  .sample-clip .sample-clip__trim {
+    width: 4px;
+    top: 11px;
+  }
+  .sample-clip .sample-clip__surface .sample-clip__body {
+    padding-inline: 4px;
+  }
+  .sample-clip .sample-clip__surface :deep(.sample-fade-handle) {
+    height: 9px;
+    width: 8px;
+  }
+}
+.sample-views-inline {
+  position: absolute;
+  top: 1px;
+  right: 11px;
+  z-index: 2;
+}
+.sample-clip:has(.sample-views-inline) .sample-clip__surface .sample-clip__body {
+  padding-inline-end: 65px;
+}
+.sample-pitch-inline {
+  position: absolute;
+  top: 0;
+  left: 12px;
+}
+.sample-clip:has(.sample-pitch-inline) .sample-clip__surface .sample-clip__body {
+  padding-inline-start: 70px;
+}
+.sample-clip .sample-clip__surface :deep(.sample-fade-handle) {
+  z-index: 5;
 }
 .sample-clip__options {
   position: absolute;

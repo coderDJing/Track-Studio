@@ -26,9 +26,9 @@ import {
 import {
   buildMixtapeTrackLoopSignature,
   expandVisibleGridLinesByTrackLoop,
-  mapBaseTrackLocalToFirstLoopedLocal,
-  mapLoopedTrackLocalToBaseLocal,
-  resolveMixtapeTrackTimelineDuration
+  baseToDisplayFromSections,
+  mapDisplayLocalToBaseLocalFromSections,
+  buildMixtapeTrackLoopSections
 } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import {
   BPM_POINT_SEC_EPSILON,
@@ -149,13 +149,15 @@ const createLoopedTrackTimeMap = (
       ? input.loopSegments
       : input.loopSegment
   const hasLoop = buildMixtapeTrackLoopSignature(loopValue) !== 'none'
-  if (!hasLoop) return baseMap
-  const durationSec = resolveMixtapeTrackTimelineDuration(baseDurationSec, loopValue)
+  if (!hasLoop && !input.localCuts?.length) return baseMap
+  const sections = buildMixtapeTrackLoopSections(baseDurationSec, loopValue, input.localCuts)
+  const durationSec = sections.at(-1)?.displayEndSec ?? 0
   const buildLines = (zoom: number) =>
     expandVisibleGridLinesByTrackLoop(
       baseMap.buildVisibleGridLines(zoom),
       baseDurationSec,
-      loopValue
+      loopValue,
+      input.localCuts
     )
   const gridResolvers = createGridResolvers({ durationSec, buildLines })
 
@@ -164,17 +166,13 @@ const createLoopedTrackTimeMap = (
     durationSec,
     mapLocalToSource: (localSec: number) =>
       baseMap.mapLocalToSource(
-        mapLoopedTrackLocalToBaseLocal(localSec, baseDurationSec, loopValue)
+        mapDisplayLocalToBaseLocalFromSections(localSec, baseDurationSec, sections)
       ),
     mapSourceToLocal: (sourceSec: number) =>
-      mapBaseTrackLocalToFirstLoopedLocal(
-        baseMap.mapSourceToLocal(sourceSec),
-        baseDurationSec,
-        loopValue
-      ),
+      baseToDisplayFromSections(baseMap.mapSourceToLocal(sourceSec), baseDurationSec, sections),
     sampleBpmAtLocal: (localSec: number) =>
       baseMap.sampleBpmAtLocal(
-        mapLoopedTrackLocalToBaseLocal(localSec, baseDurationSec, loopValue)
+        mapDisplayLocalToBaseLocalFromSections(localSec, baseDurationSec, sections)
       ),
     buildVisibleGridLines: (zoom: number) => buildLines(zoom),
     buildSnapCandidates: gridResolvers.buildSnapCandidates,
@@ -456,6 +454,7 @@ export const createTrackTimeMapFromSnapshotPayload = (
     beatSourceSec: Number(snapshot.beatSourceSec) || 0,
     downbeatBeatOffset: Number(snapshot.downbeatBeatOffset) || 0,
     sourceBeatGridMap: snapshot.sourceBeatGridMap,
+    localCuts: snapshot.localCuts,
     studioSourceWindow: snapshot.studioSourceWindow,
     loopSegments: Array.isArray(snapshot.loopSegments)
       ? snapshot.loopSegments.map((segment) => ({

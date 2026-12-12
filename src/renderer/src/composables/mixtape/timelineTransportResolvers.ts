@@ -1,3 +1,4 @@
+import { liveRecordedEnvelopes } from './studioAutomationLive'
 import { muteRangeFields } from '@shared/mixtapeVocalOnly'
 import { STEM_SEGMENT_ACTIVE_GAIN, STEM_SEGMENT_MUTE_GAIN } from './gainEnvelopeStemSegments'
 import { computed } from 'vue'
@@ -15,7 +16,10 @@ import {
   isSecMutedBySegments,
   normalizeVolumeMuteSegments
 } from '@renderer/composables/mixtape/volumeMuteSegments'
-import { mapLoopedTrackLocalToBaseLocal } from '@renderer/composables/mixtape/mixtapeTrackLoop'
+import {
+  buildMixtapeTrackLoopSections,
+  mapDisplayLocalToBaseLocalFromSections
+} from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import type {
   MixtapeEnvelopeParamId,
   MixtapeGainPoint,
@@ -26,6 +30,7 @@ import type {
   TimelineTrackLayout
 } from '@renderer/composables/mixtape/types'
 
+const envelopeSections = new WeakMap<object, ReturnType<typeof buildMixtapeTrackLoopSections>>()
 type TransportEntryLike = {
   studioGain?: number
   startSec: number
@@ -40,10 +45,12 @@ type TransportEntryLike = {
   localStartSec?: number
   tempoSnapshot?: {
     baseDurationSec?: number
+    localCuts?: import('@shared/mixtapeTrackCuts').TrackCut[]
     loopSegments?: MixtapeTrackLoopSegment[]
     loopSegment?: MixtapeTrackLoopSegment
   }
   mixEnvelopes: Partial<Record<MixtapeEnvelopeParamId, MixtapeGainPoint[]>>
+  previewTrack?: MixtapeTrack
   mixEnvelopeSources: Partial<Record<MixtapeEnvelopeParamId, MixtapeGainPoint[] | undefined>>
   volumeMuteSegments: MixtapeMuteSegment[]
   volumeMuteSegmentsSource?: MixtapeMuteSegment[]
@@ -54,6 +61,7 @@ type ValueRef<T> = {
 }
 
 type TimelineTransportResolversContext = {
+  trackSolo?: ValueRef<{ id: string; dry: boolean } | null>
   tracks: ValueRef<MixtapeTrack[]>
   timelineLayout: ValueRef<TimelineLayoutSnapshot>
   normalizedRenderZoom: ValueRef<number>
@@ -363,7 +371,8 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
   const resolveEntryEnvelopeValue = (
     entry: TransportEntryLike,
     param: MixtapeEnvelopeParamId,
-    timelineOffsetSec: number
+    timelineOffsetSec: number,
+    live = false
   ) => {
     if (
       param === 'volume' &&
@@ -375,17 +384,24 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
       )
     )
       return 0
-    const latestTrack = tracks.value.find(
-      (track: MixtapeTrack) => track.id === (entry.echoTap?.sourceId ?? entry.trackId)
-    )
+    const latestTrack =
+      ((!entry.sampleClip || entry.echoTap) && entry.previewTrack) ||
+      tracks.value.find((track) => track.id === (entry.echoTap?.sourceId ?? entry.trackId))
     const envelopeField = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]
-    const latestEnvelopeSource = latestTrack ? latestTrack[envelopeField] : undefined
+    const draft =
+      live &&
+      latestTrack &&
+      !entry.sampleClip &&
+      (param === 'volume' || param === 'high' || param === 'mid' || param === 'low')
+        ? liveRecordedEnvelopes.get(latestTrack)?.[param]
+        : undefined
+    const latestEnvelopeSource = draft ?? latestTrack?.[envelopeField]
     const baseDuration = Math.max(
       0,
       Number(entry.tempoSnapshot?.baseDurationSec ?? entry.trackDuration ?? entry.duration) || 0
     )
     if (latestTrack && latestEnvelopeSource !== entry.mixEnvelopeSources[param]) {
-      entry.mixEnvelopes[param] = resolveTrackMixEnvelope(latestTrack, baseDuration, param)
+      entry.mixEnvelopes[param] = draft ?? resolveTrackMixEnvelope(latestTrack, baseDuration, param)
       entry.mixEnvelopeSources[param] = latestEnvelopeSource
     }
     if (param === 'volume' && latestTrack) {
@@ -410,12 +426,29 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
         return param === 'vocal' ? STEM_SEGMENT_ACTIVE_GAIN : STEM_SEGMENT_MUTE_GAIN
       if (entry.rangeEq) return 1
     }
-    const baseLocalSec = mapLoopedTrackLocalToBaseLocal(
-      localSec,
-      baseDuration,
-      entry.tempoSnapshot?.loopSegments ?? entry.tempoSnapshot?.loopSegment
-    )
-    const envelopeGain = sampleMixEnvelopeAtSec(param, entry.mixEnvelopes[param], baseLocalSec, 1)
+    let baseLocalSec = localSec
+    const stamp = entry.tempoSnapshot
+    if (stamp && (stamp.loopSegments?.length || stamp.loopSegment || stamp.localCuts?.length)) {
+      let sections = envelopeSections.get(stamp)
+      if (!sections) {
+        sections = buildMixtapeTrackLoopSections(
+          baseDuration,
+          stamp.loopSegments ?? stamp.loopSegment,
+          stamp.localCuts
+        )
+        envelopeSections.set(stamp, sections)
+      }
+      baseLocalSec = mapDisplayLocalToBaseLocalFromSections(localSec, baseDuration, sections)
+    }
+    const solo = live && ctx.trackSolo?.value
+    const bypass =
+      solo &&
+      solo.dry &&
+      solo.id === (entry.echoTap?.sourceId ?? entry.trackId) &&
+      (param === 'volume' || param === 'low' || param === 'mid' || param === 'high')
+    const envelopeGain = bypass
+      ? 1
+      : sampleMixEnvelopeAtSec(param, entry.mixEnvelopes[param], baseLocalSec, 1)
     if (param === 'gain') return envelopeGain * (entry.studioGain ?? 1)
     if (param !== 'volume') return envelopeGain
     const muted = isSecMutedBySegments(entry.volumeMuteSegments, baseLocalSec)
@@ -425,9 +458,10 @@ export const createTimelineTransportResolversModule = (ctx: TimelineTransportRes
   const resolveEntryEqDbValue = (
     entry: TransportEntryLike,
     param: 'high' | 'mid' | 'low',
-    timelineOffsetSec: number
+    timelineOffsetSec: number,
+    live = false
   ) => {
-    const gain = resolveEntryEnvelopeValue(entry, param, timelineOffsetSec)
+    const gain = resolveEntryEnvelopeValue(entry, param, timelineOffsetSec, live)
     return clampNumber(linearGainToDb(gain), MIXTAPE_GAIN_KNOB_MIN_DB, MIXTAPE_GAIN_KNOB_MAX_DB)
   }
 

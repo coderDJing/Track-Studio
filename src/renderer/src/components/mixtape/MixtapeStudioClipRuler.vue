@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatPlayerTime } from '@shared/playerTime'
 import {
   BASE_PX_PER_SEC,
   GRID_DOWNBEAT_LINE_ZOOM,
@@ -13,6 +14,7 @@ const props = defineProps<{
   item: TimelineTrackLayout
   sourceDurationSec: number
   renderZoom: number
+  trackTime: boolean
 }>()
 
 const gridLines = computed(() => {
@@ -28,10 +30,10 @@ const gridLines = computed(() => {
 const marks = computed(() => {
   const { startSec, width } = props.item
   const pxPerSec = BASE_PX_PER_SEC * MIXTAPE_WIDTH_SCALE * props.renderZoom
-  const bars = gridLines.value.flatMap(({ sec, barNumber }) => {
+  const bars = gridLines.value.flatMap(({ sec, sourceSec, barNumber }) => {
     if (barNumber === undefined) return []
     const left = resolveRoundedTrackLocalPx({ trackStartSec: startSec, localSec: sec, pxPerSec })
-    return left < width ? [{ bar: barNumber, left }] : []
+    return left < width ? [{ bar: barNumber, left, sourceSec }] : []
   })
   const span = (bars.at(-1)?.left ?? width) - (bars[0]?.left ?? 0)
   const barSpacing = bars.length > 1 ? span / (bars.length - 1) : width
@@ -39,12 +41,17 @@ const marks = computed(() => {
 
   let lastLabel = -Infinity
   let lastTick = -Infinity
-  return bars.flatMap(({ bar, left }) => {
-    const label = (bar - 1) % labelStep === 0 && left >= lastLabel + 44 && left + 20 <= width
+  return bars.flatMap(({ bar, left, sourceSec }) => {
+    const label =
+      (bar - 1) % labelStep === 0 &&
+      left >= lastLabel + 44 &&
+      left + (props.trackTime ? 38 : 20) <= width
     if (left === lastTick || (!label && left < lastTick + 6)) return []
     if (label) lastLabel = left
     lastTick = left
-    return [{ bar, left, label }]
+    return [
+      { bar: props.trackTime ? formatPlayerTime(sourceSec + 0.0001) : String(bar), left, label }
+    ]
   })
 })
 </script>
@@ -66,7 +73,7 @@ const marks = computed(() => {
 .studio-clip-ruler {
   position: absolute;
   z-index: 3;
-  inset: 20px 0 auto;
+  inset: var(--studio-ruler-top, 20px) 0 var(--studio-ruler-bottom, auto);
   height: 14px;
   overflow: hidden;
   pointer-events: none;
@@ -76,6 +83,10 @@ const marks = computed(() => {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   line-height: 13px;
+}
+
+.studio-clip-ruler:has(+ .studio-timeline-phrases) {
+  margin-block-end: 14px;
 }
 
 .studio-clip-ruler__tick {

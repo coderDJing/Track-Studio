@@ -4,8 +4,10 @@ import {
   isStudioInitialEnvelopeField,
   studioInitialEnvelopeKey
 } from '@shared/mixtapeStudioInitialAutomation'
-import { buildClubCraftPresetEnvelope } from './clubCraftPresetEnvelope'
-import { clubCraftMixPresetLanes } from './clubCraftTransitionPresets'
+import { planInitialFx, applyInitialFx } from '@shared/mixtapeStudioInitialFx'
+import { hasStudioStemAssets } from './mixtapeStudioStem'
+import type { StudioMixSettings } from './studioMixPoints'
+import { mixLanes, buildMixEnvelope, type StudioMixStyle } from './studioMixStyle'
 import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
 import type { TransitionPair } from './transitionPresets'
@@ -17,6 +19,9 @@ export function planStudioInitialTransitions(input: {
   tracks: MixtapeTrack[]
   entries: MixtapeArrangementEntry[]
   tempo: MixtapeProjectBpmEnvelopeSnapshot
+  style?: StudioMixStyle
+  personal?: StudioMixSettings['personal']
+  fx?: StudioMixSettings['fx'] | import('@shared/mixtapeStudioFxSet').StudioFxSet
   appendedIds: ReadonlySet<string>
   protectedIds: ReadonlySet<string>
   sourceDurationOf: (track: MixtapeTrack) => number
@@ -29,7 +34,7 @@ export function planStudioInitialTransitions(input: {
   })
   const beatClock = { beatAt: grid.mapSecToBeats, timeAt: grid.mapBeatsToSec }
   const placements = new Map(entries.map((entry) => [entry.itemId, entry]))
-  const clips = tracks.map((track) => {
+  const clips = tracks.map((track, i) => {
     const runtime = buildTrackRuntimeTempoSnapshot({
       track,
       sourceDurationSec: sourceDurationOf(track),
@@ -40,10 +45,11 @@ export function planStudioInitialTransitions(input: {
       startSec: track.startSec ?? 0,
       duration: Math.min(runtime.durationSec, track.mixOutSec ?? Infinity),
       canInitialize:
-        !track.fileMissing && !protectedIds.has(track.id) && !hasStudioSourceTailEdits(track)
+        !track.fileMissing &&
+        !protectedIds.has(track.id) &&
+        !hasStudioSourceTailEdits(track, tracks[i + 1]?.id)
     }
   })
-  const preset = 'bassSwap'
   for (let index = 1; index < clips.length; index++) {
     const outgoing = clips[index - 1]
     const incoming = clips[index]
@@ -71,12 +77,31 @@ export function planStudioInitialTransitions(input: {
       fadeEnd: end,
       beatClock
     }
-    for (const lane of clubCraftMixPresetLanes(preset)) {
+    if (input.fx && outgoing.canInitialize && incoming.canInitialize) {
+      const { track, startSec } = outgoing
+      const initialFx = planInitialFx(track, incoming.track.id, input.fx)
+      if (initialFx && !initialFx.before) {
+        const entry = placements.get(track.id) ?? {
+          itemId: track.id,
+          startSec,
+          expectedStartSec: startSec
+        }
+        placements.set(track.id, { ...entry, initialFx })
+        applyInitialFx(track, initialFx)
+      }
+    }
+    const personal = input.personal
+    const missingStems =
+      personal?.stems &&
+      (!hasStudioStemAssets(outgoing.track) || !hasStudioStemAssets(incoming.track))
+    for (const lane of mixLanes(
+      input.style,
+      missingStems ? { ...personal, stems: undefined } : personal
+    )) {
       const { track, startSec, duration, canInitialize } =
         lane.side === 'outgoing' ? outgoing : incoming
       if (!canInitialize) continue
-      const { field, base, after } = buildClubCraftPresetEnvelope({
-        preset,
+      const { field, base, after } = buildMixEnvelope({
         lane,
         track,
         startSec,

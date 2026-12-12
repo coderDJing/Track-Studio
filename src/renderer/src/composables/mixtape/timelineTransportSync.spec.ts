@@ -57,6 +57,45 @@ const createNode = (
 }
 
 describe('timeline transport source phase', () => {
+  it('keeps both independent playback rates until the exact exit, then resumes sync', () => {
+    const a = createNode('out', 8, 0, vi.fn()),
+      b = createNode('in', 8, 0, vi.fn())
+    for (const [node, bpm] of [
+      [a, 120],
+      [b, 132]
+    ] as const) {
+      node.entry.tempoSnapshot = {
+        ...createTempoSnapshot(),
+        signature: 'free-' + bpm,
+        gridSourceBpm: bpm,
+        mappingMode: 'masterGrid',
+        trackStartSec: 0,
+        masterGridPoints: [
+          { sec: 0, bpm },
+          { sec: 120, bpm }
+        ],
+        freeTempoRanges: [{ start: 8, end: 24 }]
+      }
+    }
+    const tick = (timelineSec: number) =>
+      applyTimelineTransportSync({
+        nodes: [a, b],
+        timelineSec,
+        masterTrackId: 'out',
+        sharedMasterBpm: 126,
+        audioCtx: { state: 'running', currentTime: timelineSec } as BaseAudioContext,
+        automationAtSec: timelineSec + 0.05,
+        collectDiagnostics: true
+      }).diagnostics
+    for (const sec of [8, 12, 23.99]) {
+      expect(tick(sec).map((d) => d.appliedRate)).toEqual([1, 1])
+      expect(b.phaseAnchorLocked).toBe(false)
+    }
+    const restored = tick(24)
+    expect(restored[0].appliedRate).toBeCloseTo(126 / 120)
+    expect(restored[1].appliedRate).toBeCloseTo(126 / 132)
+    expect(b.phaseAnchorLocked).toBe(true)
+  })
   it.each([0.02, -0.02])(
     'locks an existing phase offset of %s seconds without inducing speed drift',
     (offset) => {

@@ -1,6 +1,6 @@
 import { BPM_MIN_VALUE, BPM_POINT_SEC_EPSILON } from '@renderer/composables/mixtape/trackTempoModel'
 
-const BPM_VISUAL_MIN_Y_PERCENT = 75
+const BPM_VISUAL_MIN_Y_PERCENT = 100
 
 const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 

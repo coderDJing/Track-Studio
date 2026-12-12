@@ -1,7 +1,10 @@
+import { registerMixtapeVst } from './mixtapeVst'
 import { ipcMain } from 'electron'
+import type { StudioMarkerEdit } from '../../shared/mixtapeStudioMarkers'
 import { getMixtapeProjectMixMode } from '../mixtapeDb'
 import {
   accessMixtapeStudioSampleMutes,
+  accessStudioMarkers,
   accessMixtapeStudioMaster,
   isMixtapeStudioProject,
   upsertMixtapeProjectLaneCount
@@ -11,9 +14,43 @@ import type { MixtapeStudioMaster } from '../../shared/mixtapeStudioMaster'
 import { measureStudioProjectLoudness } from '../services/mixtapeStudioLoudness'
 import { measureCachedAudioLoudness } from '../services/audioLoudnessCache'
 import { applyStudioSourceGridUpdates } from '../services/mixtapeStudioSourceGrid'
-import { setStudioTransitionEffects } from '../mixtapeStudioTransitionFxDb'
+import {
+  setStudioTransitionEffects,
+  setStudioKeyChange,
+  setStudioTrackBlocks,
+  setStudioPhrases
+} from '../mixtapeStudioTransitionFxDb'
 
 export function registerMixtapeProjectHandlers() {
+  registerMixtapeVst()
+  ipcMain.handle(
+    'mixtape:studio-markers',
+    (_event, request: { playlistId: string; edit?: StudioMarkerEdit }) => {
+      if (request.edit) assertLibraryMergeMutationAllowed()
+      return accessStudioMarkers(request.playlistId, request.edit)
+    }
+  )
+  ipcMain.handle(
+    'mixtape:studio-phrases',
+    (_event, request: Parameters<typeof setStudioPhrases>[0]) => {
+      assertLibraryMergeMutationAllowed()
+      return setStudioPhrases(request)
+    }
+  )
+  ipcMain.handle(
+    'mixtape:studio-track-blocks',
+    (_event, request: Parameters<typeof setStudioTrackBlocks>[0]) => {
+      assertLibraryMergeMutationAllowed()
+      return setStudioTrackBlocks(request)
+    }
+  )
+  ipcMain.handle(
+    'mixtape:studio-key-change',
+    (_event, request: Parameters<typeof setStudioKeyChange>[0]) => {
+      assertLibraryMergeMutationAllowed()
+      return setStudioKeyChange(request)
+    }
+  )
   ipcMain.handle(
     'mixtape:studio-transition-fx',
     (_event, request: Parameters<typeof setStudioTransitionEffects>[0]) => {

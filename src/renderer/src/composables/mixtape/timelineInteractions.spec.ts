@@ -22,7 +22,9 @@ afterEach(() => {
 const createHarness = () => {
   const inside = {} as Node
   const previewInside = {} as Node
+  const zone = { scrollTop: 0, scrollHeight: 800, clientHeight: 400 }
   const viewport = {
+    closest: () => zone,
     scrollLeft: 100,
     scrollTop: 25,
     clientWidth: 300,
@@ -41,7 +43,9 @@ const createHarness = () => {
   const scheduleFullPreRender = vi.fn()
   const seek = vi.fn()
   const manualNavigation = vi.fn()
+  const wheelZoom = { value: true }
   const module = createTimelineInteractionsModule({
+    wheelZoom,
     zoom,
     renderZoom,
     zoomTouched: ref(false),
@@ -93,6 +97,8 @@ const createHarness = () => {
     module,
     wheel,
     viewport,
+    zone,
+    wheelZoom,
     zoom,
     renderZoom,
     scrollLeft,
@@ -204,6 +210,18 @@ describe('Mixtape timeline wheel shortcuts', () => {
     const h = createHarness()
     h.module.handleTimelineWheel(h.wheel({ target: h.previewInside, shiftKey: true, deltaY: -50 }))
     expect(h.scrollLeft.value).toBe(50)
+  })
+
+  it('scrolls the whole deck area and keeps modified zoom when the lanes overflow', () => {
+    const h = createHarness()
+    h.wheelZoom.value = false
+    h.module.handleTimelineWheel(h.wheel({ deltaY: 120 }))
+    expect(h.zone.scrollTop).toBe(120)
+    expect(h.zoom.value).toBe(1)
+    h.module.handleTimelineWheel(h.wheel({ deltaY: -120, ctrlKey: true }))
+    h.module.flushPendingWheelZoom()
+    expect(h.zoom.value).toBeGreaterThan(1)
+    expect(h.zone.scrollTop).toBe(120)
   })
 
   it('preserves normal vertical wheel zoom', () => {

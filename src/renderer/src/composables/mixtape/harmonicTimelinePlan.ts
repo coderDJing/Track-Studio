@@ -56,6 +56,7 @@ export function harmonicTimelinePlan(
         lane: item.laneIndex,
         key: arrangementKey(item.track),
         pitchSemitones: item.track.pitchSemitones ?? 0,
+        masterTempo: item.track.masterTempo,
         bpm: item.track.originalBpm || item.track.gridBaseBpm || item.track.bpm,
         sourceBpm,
         speedPercent:

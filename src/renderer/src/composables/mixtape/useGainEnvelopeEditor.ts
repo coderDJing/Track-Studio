@@ -71,11 +71,12 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     const current = state.resolveTrackEnvelopeState(id, param)
     if (!current.track || !current.durationSec) return
     const next = normalizeMixEnvelopePoints(param, points, current.durationSec)
+    const stored = current.projection?.toSource(next) ?? next
     if (!same(current.points, next)) {
       // Preserve track identity and grid caches; only the edited envelope is reactive during a gesture.
-      current.track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]] = next
+      current.track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]] = stored
     }
-    if (save) persist.scheduleMixEnvelopePersist(param, id, next)
+    if (save) persist.scheduleMixEnvelopePersist(param, id, stored)
   }
   const resolveSegments = (id: string, param: MixtapeEnvelopeParamId) =>
     param === 'volume'
@@ -99,8 +100,10 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
       return
     }
     const next = normalizeVolumeMuteSegments(segments, current.durationSec)
-    if (!same(current.segments, next)) current.track.volumeMuteSegments = next
-    if (save) persist.scheduleVolumeMuteSegmentsPersist(id, next)
+    const projection = state.resolveTrackVolumeMuteState(id).projection
+    const stored = projection?.toSource(next) ?? next
+    if (!same(current.segments, next)) current.track.volumeMuteSegments = stored
+    if (save) persist.scheduleVolumeMuteSegmentsPersist(id, stored)
   }
   const flush = () => {
     void persist.flushPendingMixEnvelopePersist()
@@ -164,7 +167,11 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
               }
             : {}),
           itemId: trackId,
-          gainEnvelope: cloneEnvelope(points)
+          gainEnvelope: cloneEnvelope(
+            (!sourceTime &&
+              state.resolveTrackEnvelopeState(trackId, stem).projection?.toSource(points)) ||
+              points
+          )
         }))
       })
       if (current.some((track) => !track || !params.tracks.value.includes(track))) return false
@@ -316,7 +323,15 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
       const { track, durationSec, points } = state.resolveTrackEnvelopeState(item.track.id, param)
       if (!track || durationSec <= 0) return []
       const after = resetTransitionEnvelope(param, overlap, item.startSec, durationSec, points)
-      if (!same(points, after)) edits.push({ track, duration: durationSec, before: points, after })
+      if (!same(points, after)) {
+        const view = state.resolveTrackEnvelopeState(track.id, param).projection
+        edits.push({
+          track,
+          duration: view?.base ?? durationSec,
+          before: view?.source ?? points,
+          after: view?.toSource(after) ?? after
+        })
+      }
     }
     return edits
   }
@@ -402,20 +417,22 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
         const item = layout.find((i) => i.track.id === id)
         const current = state.resolveTrackEnvelopeState(id, lane)
         if (!item || !current.track || !current.durationSec) return
+        const after = presetEnvelope(
+          style === 'crossfade' || style === 'twoBars' ? 'crossfade' : 'cut',
+          pair,
+          id === pair.outgoing,
+          item.startSec,
+          current.durationSec,
+          current.points,
+          lane,
+          style
+        )
+        const view = current.projection
         edits.push({
           track: current.track,
-          duration: current.durationSec,
-          before: current.points,
-          after: presetEnvelope(
-            style === 'crossfade' || style === 'twoBars' ? 'crossfade' : 'cut',
-            pair,
-            id === pair.outgoing,
-            item.startSec,
-            current.durationSec,
-            current.points,
-            lane,
-            style
-          )
+          duration: view?.base ?? current.durationSec,
+          before: view?.source ?? current.points,
+          after: view?.toSource(after) ?? after
         })
       }
       await editComparisonCurves(lane, edits, transitionPresetKey)

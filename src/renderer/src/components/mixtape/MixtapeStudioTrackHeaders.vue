@@ -1,24 +1,40 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { STUDIO_INPUT_LANE } from '@shared/mixtapeSampleClips'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import type { useStudioAutomationRecorder } from '../../composables/mixtape/useStudioAutomationRecorder'
 import type { useMixtape } from '../../composables/useMixtape'
 import { FIRST_STUDIO_SAMPLE_MONITOR_LANE } from '../../composables/mixtape/mixtapeStudioWindow'
+import MixtapeDeckFxMenu from './MixtapeDeckFxMenu.vue'
 import MixtapeStudioTempoControls from './MixtapeStudioTempoControls.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
-import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
-import { studioToneParams } from '../../composables/mixtape/studioTransitionControls'
+import WindowVolumeDial from '../WindowVolumeDial.vue'
+import { monitorBands, monitorBandLabel } from '../../composables/mixtape/laneMonitorEq'
+import type { useMixtapeStudioUi } from '../../composables/mixtape/useMixtapeStudioUi'
+import {
+  studioCurveKeys,
+  studioToneParams
+} from '../../composables/mixtape/studioTransitionControls'
+
+import type { useStudioDeckKnobs } from '../../composables/mixtape/useStudioDeckKnobs'
+import type { useStudioListening } from '../../composables/mixtape/useStudioListening'
 
 const props = defineProps<{
+  listening: ReturnType<typeof useStudioListening>
+  studio: ReturnType<typeof useMixtapeStudioUi>
+  knobs: ReturnType<typeof useStudioDeckKnobs>
   mix: ReturnType<typeof useMixtape>
+  recorder: ReturnType<typeof useStudioAutomationRecorder>
   tempoExpanded: boolean
   tempoHeight: number
   canEditTempo: boolean
   hasTransitions: boolean
   sampleMode: boolean
+  auditionActive: boolean
+  hasGrid: boolean
   eqOverview: boolean
   sampleImportDisabled: boolean
-  recordTempoEdit: ReturnType<typeof useMixtapePageUi>['pushExternalUndoStep']
 }>()
 const emit = defineEmits<{
   monitor: [lane: number, mode: 'solo' | 'mute']
@@ -26,8 +42,22 @@ const emit = defineEmits<{
   addSample: [lane: number]
 }>()
 const { t } = useI18n()
+const tempoHeader = ref<HTMLElement>()
+watch(
+  () => props.tempoExpanded,
+  (expanded) => {
+    if (expanded) tempoHeader.value?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  },
+  { flush: 'post' }
+)
+const showBars = defineModel<boolean>('showBars', { required: true })
 const eqLegend = studioToneParams.filter(({ id }) => id !== 'volume')
-const sampleLaneIds = [FIRST_STUDIO_SAMPLE_MONITOR_LANE, FIRST_STUDIO_SAMPLE_MONITOR_LANE + 1]
+const sampleLaneIds = computed(() =>
+  props.mix.display.sampleRows.value.map((index) => ({
+    index,
+    lane: FIRST_STUDIO_SAMPLE_MONITOR_LANE + index
+  }))
+)
 const monitorControls = {
   solo: {
     deckLabel: 'mixtape.soloLane',
@@ -40,12 +70,41 @@ const monitorControls = {
     icon: 'M12 5 6.5 9H3v6h3.5l5.5 4zM16 9l5 6m0-6-5 6'
   }
 } as const
+const curveOptions = computed(() =>
+  studioCurveKeys(true, props.mix.mixtapeMixMode.value === 'stem').map((id, i) => {
+    const tone = studioToneParams.find((option) => option.id === id)
+    return { id, label: i + 1 + '  ' + t(tone?.label ?? 'mixtape.studio.stemParam.' + id) }
+  })
+)
+function changeCurve(event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  const choice = curveOptions.value.find((option) => option.id === id)
+  if (choice) props.studio.selectStudioCurve(choice.id)
+  else if (id === 'effects') props.studio.selectStudioCategory('effects')
+}
+function editInput() {
+  const { importLane } = props.mix.display
+  importLane.value = STUDIO_INPUT_LANE
+  props.studio.selectStudioPanel('samples')
+}
+const addLabel = (index: number) =>
+  index === STUDIO_INPUT_LANE
+    ? t('mixtape.studio.importInput')
+    : t('mixtape.studio.addSample', { lane: index + 1 })
+const monitorLabel = (index: number, mode: string, key: string) =>
+  index === STUDIO_INPUT_LANE
+    ? t('mixtape.studio.inputMonitor_' + mode)
+    : t(key, { lane: index + 1 })
+const transitionHint = computed(() =>
+  t(props.sampleMode ? 'mixtape.studio.selectSampleHint' : 'mixtape.studio.editTransitionStripHint')
+)
 const activeTrack = computed(() => {
   const here = props.mix.playheadSec.value
   const tracks = props.mix.tracks.value
   for (let index = tracks.length - 1; index >= 0; index--) {
     if (Number(tracks[index].startSec) <= here) return tracks[index]
   }
+  return undefined
 })
 </script>
 
@@ -53,17 +112,48 @@ const activeTrack = computed(() => {
   <aside class="studio-lane-headers">
     <div class="studio-lane-summary">
       <div class="studio-lane-status">
-        <span class="studio-lane-count">
-          {{ t('mixtape.studio.trackPosition') }}
+        <bubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="studio-ruler-unit"
+          :aria-pressed="hasGrid && showBars"
+          :disabled="!hasGrid"
+          :title="t('mixtape.studio.rulerHint')"
+          @click="showBars = !showBars"
+          >{{
+            t(hasGrid && showBars ? 'mixtape.studio.bars' : 'mixtape.studio.time')
+          }}</bubbleBoxTrigger
+        >
+        <bubbleBoxTrigger
+          tag="span"
+          class="studio-lane-count"
+          :title="t('mixtape.studio.trackPosition')"
+        >
           <strong>{{ activeTrack?.mixOrder ?? 0 }} / {{ mix.tracks.value.length }}</strong>
-        </span>
+        </bubbleBoxTrigger>
         <MixtapeStudioKeyBadge
           v-if="activeTrack"
           :musical-key="mix.formatArrangementKey(activeTrack)"
         />
       </div>
+      <select
+        v-if="studio.compactCurveMenu.value"
+        class="studio-compact-curve"
+        :aria-label="t('mixtape.audition.curves')"
+        :value="
+          studio.studioCategory.value === 'effects' ? 'effects' : studio.selectedMixParam.value
+        "
+        :disabled="studio.presetBusy.value"
+        @change="changeCurve"
+      >
+        <option v-for="item in curveOptions" :key="item.id" :value="item.id">
+          {{ item.label }}
+        </option>
+        <option value="effects">{{ t('mixtape.studio.curveEffects') }}</option>
+      </select>
       <div
-        v-if="eqOverview"
+        v-else-if="eqOverview"
         class="studio-transition-hint studio-eq-legend"
         :aria-label="t('mixtape.studio.curveView.eq')"
       >
@@ -76,13 +166,9 @@ const activeTrack = computed(() => {
         class="studio-transition-hint"
         :class="{ 'studio-transition-hint--sample': sampleMode }"
       >
-        <span role="status">{{
-          t(
-            sampleMode
-              ? 'mixtape.studio.selectSampleHint'
-              : 'mixtape.studio.editTransitionStripHint'
-          )
-        }}</span>
+        <bubbleBoxTrigger tag="span" role="status" :title="transitionHint" only-when-overflow>{{
+          transitionHint
+        }}</bubbleBoxTrigger>
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8M7 3l3 3-3 3" /></svg>
       </div>
     </div>
@@ -94,7 +180,34 @@ const activeTrack = computed(() => {
       :style="{ height: mix.laneHeight.value + 2 + 'px' }"
     >
       <div class="studio-lane-label">
-        <strong>{{ t('mixtape.studio.deck', { letter: lane === 0 ? 'A' : 'B' }) }}</strong>
+        <MixtapeDeckFxMenu
+          v-if="
+            recorder.slots.value[lane] &&
+            !recorder.armed.value &&
+            !studio.fxRecorder.active.value &&
+            !auditionActive
+          "
+          :item="recorder.slots.value[lane]!"
+          :mix="mix"
+          :studio="studio"
+          :label="t('mixtape.studio.deck', { letter: String.fromCharCode(65 + lane) })"
+        />
+        <strong v-else>{{
+          t('mixtape.studio.shortDeck', { letter: String.fromCharCode(65 + lane) })
+        }}</strong>
+        <bubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="studio-lane-monitor studio-deck-bypass"
+          wrapper-tag="span"
+          shortcut="A"
+          :title="t('mixtape.studio.deckBypass')"
+          :aria-label="t('mixtape.studio.deckBypass')"
+          :aria-pressed="listening.soloLane.value === lane && !!listening.solo.value?.dry"
+          :disabled="listening.blocked.value || !listening.deckTrack(lane)"
+          @click="listening.bypassDeck(lane)"
+          >A</bubbleBoxTrigger
+        >
         <bubbleBoxTrigger
           v-for="(control, mode) in monitorControls"
           :key="mode"
@@ -102,34 +215,216 @@ const activeTrack = computed(() => {
           tag="button"
           type="button"
           class="studio-lane-monitor"
+          :disabled="
+            mode === 'solo' &&
+            listening.inOverlap.value &&
+            (listening.blocked.value || !listening.deckTrack(lane))
+          "
           :title="t(control.deckLabel, { lane: lane + 1 })"
           :aria-label="t(control.deckLabel, { lane: lane + 1 })"
           :aria-pressed="
             mode === 'solo'
-              ? mix.laneMonitor.solo.value === lane
+              ? mix.laneMonitor.solo.value === lane || listening.soloLane.value === lane
               : mix.laneMonitor.muted.value.has(lane)
           "
-          @click="emit('monitor', lane, mode)"
+          @click="
+            mode === 'solo' && (listening.inOverlap.value || listening.soloLane.value === lane)
+              ? listening.toggleDeck(lane)
+              : emit('monitor', lane, mode)
+          "
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path :d="control.icon" />
           </svg>
         </bubbleBoxTrigger>
       </div>
+      <bubbleBoxTrigger
+        v-if="recorder.slots.value[lane] && mix.mixtapeMixMode.value !== 'stem'"
+        tag="span"
+        class="deck-target"
+        :title="mix.resolveTrackTitle(recorder.slots.value[lane]!.track)"
+        only-when-overflow
+      >
+        {{ recorder.slots.value[lane]!.track.mixOrder }} ·
+        {{ mix.resolveTrackTitle(recorder.slots.value[lane]!.track) }}
+      </bubbleBoxTrigger>
+      <div
+        v-if="recorder.armed.value"
+        class="studio-deck-eq record-knobs"
+        role="group"
+        :aria-label="t('mixtape.studio.recordAutomation')"
+      >
+        <div v-for="param in studioToneParams" :key="param.id" class="studio-eq-band">
+          <WindowVolumeDial
+            :size="21"
+            :step="0.01"
+            :disabled="
+              !recorder.playing.value || !recorder.slots.value[lane] || recorder.busy.value
+            "
+            :model-value="recorder.value(lane, param.id)"
+            :value-text="recorder.label(lane, param.id)"
+            :label="
+              t('mixtape.studio.deck', { letter: lane === 0 ? 'A' : 'B' }) + ' · ' + t(param.label)
+            "
+            @update:model-value="recorder.write(lane, param.id, $event)"
+          />
+          <span>{{ t(param.label) }}</span>
+        </div>
+        <div class="studio-eq-band" data-knob="filter" @dblclick="knobs.filter.write(lane, 0.5)">
+          <WindowVolumeDial
+            :size="21"
+            :step="0.01"
+            :disabled="knobs.filter.disabled.value || !recorder.slots.value[lane]"
+            :model-value="knobs.filter.value(lane)"
+            :value-text="
+              t('mixtape.studio.deckFilterValue', {
+                value: Math.round((knobs.filter.value(lane) - 0.5) * 200)
+              })
+            "
+            :label="
+              t('mixtape.studio.deckFilter') +
+              ' · ' +
+              t(
+                auditionActive
+                  ? 'mixtape.studio.deckFilterOffline'
+                  : 'mixtape.studio.deckFilterHint'
+              )
+            "
+            @update:model-value="knobs.filter.write(lane, $event)"
+          />
+          <span>{{ t('mixtape.studio.deckFilter') }}</span>
+        </div>
+      </div>
+      <div
+        v-else-if="mix.mixtapeMixMode.value !== 'stem'"
+        class="studio-deck-eq studio-song-knobs"
+        role="group"
+        :aria-label="
+          t(recorder.playing.value ? 'mixtape.studio.previewKnobs' : 'mixtape.studio.editKnobs')
+        "
+      >
+        <div
+          v-for="param in studioToneParams"
+          :key="param.id"
+          class="studio-eq-band"
+          :data-knob="param.id"
+          :class="{
+            'is-adjusting':
+              knobs.pending.value?.param === param.id &&
+              knobs.pending.value.change.id === recorder.slots.value[lane]?.track.id
+          }"
+          @pointerdown.capture="knobs.begin(lane, $event)"
+          @dblclick="knobs.write(lane, param.id, param.id === 'volume' ? 1 : 0.5)"
+        >
+          <WindowVolumeDial
+            :size="21"
+            :step="0.01"
+            :disabled="knobs.blocked.value || !recorder.slots.value[lane]"
+            :model-value="knobs.value(lane, param.id)"
+            :value-text="knobs.label(lane, param.id)"
+            :label="
+              (recorder.slots.value[lane]
+                ? mix.resolveTrackTitle(recorder.slots.value[lane]!.track) + ' · '
+                : '') +
+              t(param.label) +
+              ' · ' +
+              t(
+                !recorder.slots.value[lane]
+                  ? 'mixtape.studio.noKnobTrack'
+                  : recorder.playing.value
+                    ? 'mixtape.studio.previewKnobs'
+                    : 'mixtape.studio.editKnobs'
+              )
+            "
+            @update:model-value="knobs.write(lane, param.id, $event)"
+          />
+          <span>{{
+            knobs.pending.value?.param === param.id &&
+            knobs.pending.value.change.id === recorder.slots.value[lane]?.track.id
+              ? knobs.label(lane, param.id).replace(' dB', '')
+              : t(param.label)
+          }}</span>
+        </div>
+        <div class="studio-eq-band" data-knob="filter" @dblclick="knobs.filter.write(lane, 0.5)">
+          <WindowVolumeDial
+            :size="21"
+            :step="0.01"
+            :disabled="knobs.filter.disabled.value || !recorder.slots.value[lane]"
+            :model-value="knobs.filter.value(lane)"
+            :value-text="
+              t('mixtape.studio.deckFilterValue', {
+                value: Math.round((knobs.filter.value(lane) - 0.5) * 200)
+              })
+            "
+            :label="
+              t('mixtape.studio.deckFilter') +
+              ' · ' +
+              t(
+                auditionActive
+                  ? 'mixtape.studio.deckFilterOffline'
+                  : 'mixtape.studio.deckFilterHint'
+              )
+            "
+            @update:model-value="knobs.filter.write(lane, $event)"
+          />
+          <span>{{ t('mixtape.studio.deckFilter') }}</span>
+        </div>
+      </div>
+      <div
+        v-else
+        class="studio-deck-eq"
+        role="group"
+        :aria-label="t('mixtape.laneEq.title', { lane: lane + 1 })"
+      >
+        <div
+          v-for="band in monitorBands"
+          :key="band"
+          class="studio-eq-band"
+          @dblclick="!auditionActive && mix.laneMonitor.setEq(lane, band, 0.5)"
+        >
+          <WindowVolumeDial
+            :model-value="mix.laneMonitor.settings(lane)[band]"
+            :size="25"
+            :step="0.01"
+            :disabled="auditionActive"
+            :label="t('mixtape.laneEq.menu') + ' · ' + t('mixtape.laneNames.' + band)"
+            :value-text="monitorBandLabel(mix.laneMonitor.settings(lane)[band])"
+            @update:model-value="mix.laneMonitor.setEq(lane, band, $event)"
+          />
+          <span>{{ t('mixtape.laneNames.' + band) }}</span>
+        </div>
+      </div>
     </section>
     <div
-      v-for="(lane, index) in sampleLaneIds"
+      v-for="{ lane, index } in sampleLaneIds"
       :key="lane"
+      :data-lane="index"
+      :style="{ height: mix.display.sampleHeight(index) }"
       class="studio-lane-header studio-sample-header studio-lane-label"
     >
-      <strong>{{ t('mixtape.studio.sampleLane', { lane: index + 1 }) }}</strong>
+      <bubbleBoxTrigger
+        v-if="index === STUDIO_INPUT_LANE"
+        tag="button"
+        class="input-lane-button"
+        type="button"
+        :title="t('mixtape.studio.inputHint')"
+        @click="editInput"
+        >{{ t('mixtape.studio.inputLane') }}</bubbleBoxTrigger
+      >
+      <bubbleBoxTrigger
+        v-else
+        tag="strong"
+        :title="t('mixtape.studio.sampleLane', { lane: index + 1 })"
+        only-when-overflow
+        >{{ t('mixtape.studio.sampleLane', { lane: index + 1 }) }}</bubbleBoxTrigger
+      >
       <bubbleBoxTrigger
         wrapper-tag="span"
         tag="button"
         type="button"
         class="studio-add-sample"
-        :title="t('mixtape.studio.addSample', { lane: index + 1 })"
-        :aria-label="t('mixtape.studio.addSample', { lane: index + 1 })"
+        :title="addLabel(index)"
+        :aria-label="addLabel(index)"
         :disabled="sampleImportDisabled"
         @click="emit('addSample', index)"
         >＋</bubbleBoxTrigger
@@ -141,8 +436,8 @@ const activeTrack = computed(() => {
         tag="button"
         type="button"
         class="studio-lane-monitor"
-        :title="t(control.sampleLabel, { lane: index + 1 })"
-        :aria-label="t(control.sampleLabel, { lane: index + 1 })"
+        :title="monitorLabel(index, mode, control.sampleLabel)"
+        :aria-label="monitorLabel(index, mode, control.sampleLabel)"
         :aria-pressed="
           mode === 'solo'
             ? mix.laneMonitor.solo.value === lane
@@ -156,8 +451,21 @@ const activeTrack = computed(() => {
         </svg>
       </bubbleBoxTrigger>
     </div>
-    <div class="studio-lane-header studio-tempo-header" :style="{ height: tempoHeight + 'px' }">
-      <button
+    <div
+      ref="tempoHeader"
+      class="studio-lane-header studio-tempo-header"
+      :style="{ height: tempoHeight + 'px' }"
+    >
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        :title="
+          t(
+            studio.tempoLane.mode.value === 'manual'
+              ? 'mixtape.studio.tempoLineHint'
+              : 'mixtape.studio.tempoLane'
+          )
+        "
         class="studio-tempo-expand"
         type="button"
         :aria-expanded="tempoExpanded"
@@ -165,11 +473,11 @@ const activeTrack = computed(() => {
         @click="emit('tempo')"
       >
         {{ t('mixtape.studio.tempoLane') }}
-      </button>
+      </bubbleBoxTrigger>
       <MixtapeStudioTempoControls
-        :mix="mix"
-        :record="recordTempoEdit"
-        :disabled="!canEditTempo || mix.outputRunning.value"
+        :lane="studio.tempoLane"
+        :expanded="tempoExpanded"
+        @expand="!tempoExpanded && emit('tempo')"
       />
     </div>
   </aside>
@@ -223,12 +531,56 @@ const activeTrack = computed(() => {
   gap: 4px;
   white-space: nowrap;
 }
+.studio-ruler-unit {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.studio-ruler-unit:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
 .studio-transition-hint {
   justify-content: space-between;
   height: var(--studio-transition-height);
   background: var(--bg-elev);
   box-shadow: inset 0 -1px var(--border);
   color: var(--text);
+}
+.input-lane-button {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: transparent;
+  color: var(--accent-text);
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+.input-lane-button:hover {
+  background: var(--hover);
+}
+.studio-compact-curve {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--studio-transition-height);
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-inline-start: 2px solid var(--studio-amber);
+  font: inherit;
+  padding-inline: 4px;
+}
+.studio-compact-curve:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .studio-transition-hint svg {
   flex: none;
@@ -270,6 +622,82 @@ const activeTrack = computed(() => {
 }
 .studio-deck-header {
   --studio-lane-color: var(--studio-deck-a);
+  container-type: size;
+}
+.deck-target {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 16px;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+@container (max-height: 84px) {
+  .deck-target {
+    display: none;
+  }
+}
+.studio-deck-eq {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.studio-song-knobs .studio-eq-band {
+  min-width: 0;
+}
+.studio-song-knobs .is-adjusting {
+  color: var(--studio-amber);
+}
+.studio-deck-bypass {
+  font: inherit;
+  font-size: 11px;
+}
+.studio-eq-band {
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+@container (max-height: 60px) {
+  .studio-deck-eq {
+    margin-top: 2px;
+  }
+  .studio-eq-band > span:last-child {
+    display: none;
+  }
+}
+@container (max-height: 45px) {
+  .studio-deck-eq {
+    display: none;
+  }
+}
+@container (min-height: 34px) and (max-height: 60px) {
+  .record-knobs .studio-eq-band {
+    gap: 0;
+  }
+  .record-knobs .studio-eq-band > span:last-child,
+  .studio-song-knobs .studio-eq-band > span:last-child {
+    display: block;
+    font-size: 9px;
+    line-height: 10px;
+  }
+}
+@container (max-height: 45px) {
+  .studio-deck-header:has(.record-knobs) .studio-lane-label {
+    display: none;
+  }
+  .record-knobs {
+    display: flex;
+    margin-top: 0;
+  }
+}
+.record-knobs .studio-eq-band {
+  min-width: 0;
+  color: var(--studio-amber);
 }
 .studio-deck-header--b {
   --studio-lane-color: var(--studio-deck-b);
@@ -286,6 +714,11 @@ const activeTrack = computed(() => {
   align-items: center;
   justify-content: space-between;
   margin-top: calc(var(--studio-tempo-gap) - var(--studio-lane-gap));
+}
+.studio-tempo-header:has(.tempo-modes) {
+  flex-wrap: wrap;
+  padding: 3px 5px;
+  align-content: space-between;
 }
 .studio-tempo-expand {
   border: 0;
@@ -309,7 +742,8 @@ const activeTrack = computed(() => {
   font-weight: 600;
   white-space: nowrap;
 }
-.studio-lane-label :deep(button) {
+.studio-sample-header :deep(button),
+.studio-lane-label :deep(.studio-lane-monitor) {
   width: 22px;
   height: 20px;
   padding: 0;
@@ -343,5 +777,24 @@ const activeTrack = computed(() => {
 .studio-lane-label :deep(.studio-lane-monitor:disabled) {
   cursor: default;
   opacity: 0.55;
+}
+@media (max-width: 920px) {
+  .studio-lane-header {
+    padding-inline: 4px;
+  }
+  .studio-lane-label {
+    gap: 2px;
+  }
+  .studio-sample-header :deep(button),
+  .studio-lane-label :deep(.studio-lane-monitor) {
+    width: 19px;
+  }
+  .studio-lane-label strong,
+  .studio-transition-hint span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 </style>

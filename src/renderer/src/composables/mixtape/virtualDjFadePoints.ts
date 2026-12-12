@@ -79,6 +79,7 @@ export function collectVirtualDjFadeRows(
       if (first && last && !(first.startSec <= 0.0001 && first.endSec >= base - 0.0001)) {
         const map = createTrackTimeMap({
           ...snapshot.timeMapInput,
+          localCuts: undefined,
           loopSegments: undefined,
           loopSegment: undefined
         })

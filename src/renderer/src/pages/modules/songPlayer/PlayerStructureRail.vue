@@ -182,14 +182,10 @@ const activeSection = computed(() => {
 </template>
 
 <style scoped lang="scss">
+@use '../../../styles/structurePalette' as palette;
+
 .player-structure-rail {
-  --structure-fill: rgba(255, 255, 255, 0.8);
-  --structure-intro: rgba(125, 211, 252, 0.74);
-  --structure-groove: rgba(52, 211, 153, 0.72);
-  --structure-breakdown: rgba(196, 181, 253, 0.74);
-  --structure-build: rgba(251, 191, 36, 0.76);
-  --structure-drop: rgba(248, 113, 113, 0.78);
-  --structure-outro: rgba(148, 163, 184, 0.68);
+  @include palette.dark;
   position: relative;
   flex: 0 0 8px;
   width: 100%;
@@ -315,13 +311,7 @@ const activeSection = computed(() => {
 }
 
 :global(.theme-light .player-structure-rail) {
-  --structure-fill: rgba(18, 22, 30, 0.74);
-  --structure-intro: rgba(2, 132, 199, 0.58);
-  --structure-groove: rgba(5, 150, 105, 0.58);
-  --structure-breakdown: rgba(124, 58, 237, 0.56);
-  --structure-build: rgba(217, 119, 6, 0.6);
-  --structure-drop: rgba(220, 38, 38, 0.62);
-  --structure-outro: rgba(71, 85, 105, 0.54);
+  @include palette.light;
 }
 
 :global(.theme-light .player-structure-rail__label) {

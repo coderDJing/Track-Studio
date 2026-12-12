@@ -1,5 +1,5 @@
 import { resampleTonalAudio } from '@shared/mixtapeTonalResample'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mashupBarFit, barChroma, type TonalAudio } from '@shared/mixtapePhraseHarmony'
 import { stemBusLevels, type StemBusId } from './timelineStemResidual'
 import { createLaneMonitor } from './mixtapeLaneMonitor'
@@ -58,6 +58,7 @@ it('keeps mute selections on all four lanes when solo is released', () => {
   monitor.setRoutes(
     new Map([
       ['a', 0],
+      ['sameLane', 0],
       ['sample:b', 3]
     ])
   )
@@ -72,14 +73,31 @@ it('keeps mute selections on all four lanes when solo is released', () => {
             this.value = v
           }
         },
-        connect() {},
-        disconnect() {}
+        connect: vi.fn(),
+        disconnect: vi.fn()
       }
     }
   }
   const a = monitor.output('a', ctx as unknown as AudioContext, {} as AudioNode)
   const b = monitor.output('sample:b', ctx as unknown as AudioContext, {} as AudioNode)
+  const same = monitor.output('sameLane', ctx as unknown as AudioContext, {} as AudioNode)
+  monitor.toggleTrackMute('a')
+  expect([a.gain.value, same.gain.value, b.gain.value]).toEqual([0, 1, 1])
+  monitor.selectTrack('a', true)
+  expect(a.gain.value).toBe(1)
+  monitor.selectTrack(null)
+  expect(a.gain.value).toBe(0)
+  monitor.toggleTrackMute('a')
+  monitor.selectTrack('a', true)
+  expect([a.gain.value, same.gain.value, b.gain.value]).toEqual([1, 0, 0])
+  monitor.select(0)
+  expect(monitor.trackSolo.value).toBeNull()
+  expect([a.gain.value, same.gain.value, b.gain.value]).toEqual([1, 1, 0])
+  monitor.selectTrack('sameLane')
+  expect(monitor.solo.value).toBeNull()
+  expect([a.gain.value, same.gain.value, b.gain.value]).toEqual([0, 1, 0])
   monitor.toggleMute(3)
+  expect(monitor.trackSolo.value).toBeNull()
   expect(b.gain.value).toBe(0)
   monitor.select(3)
   expect([a.gain.value, b.gain.value]).toEqual([0, 1])

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { formatTransitionTime } from '@shared/playerTime'
+import type { TransitionRange } from '../composables/mixtape/transitionPresets'
+import { masterGainRange, type MixtapeMixFormat } from '@shared/mixtapeStudioExport'
 import {
   readExportPreferences,
   isExportTail,
@@ -21,6 +24,8 @@ const scope = uuidV4()
 
 const props = defineProps({
   sample: Boolean,
+  loop: Object as () => TransitionRange | null,
+  transition: Object as () => TransitionRange | null,
   selection: Boolean,
   sampleSourceKind: String as () => SampleKind,
   outputPath: {
@@ -28,7 +33,7 @@ const props = defineProps({
     default: ''
   },
   outputFormat: {
-    type: String as () => 'wav' | 'mp3',
+    type: String as () => MixtapeMixFormat,
     default: 'wav'
   },
   outputFilename: {
@@ -51,12 +56,29 @@ const emit = defineEmits<{
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
+const ranges = computed(() => {
+  const result: { id: 'full' | 'loop' | 'transition'; range?: TransitionRange }[] = [{ id: 'full' }]
+  if (!props.sample) {
+    for (const id of ['loop', 'transition'] as const) {
+      const span = props[id]
+      if (span && span.start >= 0 && span.end > span.start)
+        result.push({ id, range: { start: span.start, end: span.end } })
+    }
+  }
+  return result
+})
+const selectedScope = ref('full')
+const selectedRange = computed(
+  () => ranges.value.find((option) => option.id === selectedScope.value)?.range
+)
 const preferences = readExportPreferences(props.sample, props.outputFormat)
+const masterGainDb = ref(0)
 const cueSheet = ref(preferences.cueSheet)
 const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
 const tail = ref<number | string>(preferences.tailSec ?? 2)
 const tailValid = computed(
-  () => props.sample || fixedTail.value === 'auto' || isExportTail(tail.value)
+  () =>
+    props.sample || !!selectedRange.value || fixedTail.value === 'auto' || isExportTail(tail.value)
 )
 const tailChoices = computed(() => [
   { value: 'auto', label: t('mixtape.exportTailAuto') },
@@ -80,7 +102,23 @@ watch(selectionKind, (next, previous) => {
   if (draftFilename.value === selectionFilename(previous))
     draftFilename.value = selectionFilename(next)
 })
-const dialogInnerStyle = computed(() => 'width: 480px; display: flex; flex-direction: column')
+const dialogInnerStyle =
+  'width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 28px); display: flex; flex-direction: column'
+function rangeName(span?: TransitionRange) {
+  if (!span) return props.outputFilename
+  const stamp = (sec: number) => formatTransitionTime(sec).replace(':', '-')
+  return (
+    props.outputFilename.replace(/\.(wav|mp3|flac)$/i, '') +
+    ' · ' +
+    stamp(span.start) +
+    '–' +
+    stamp(span.end)
+  )
+}
+watch(selectedRange, (next, previous) => {
+  if (draftFilename.value === rangeName(previous)) draftFilename.value = rangeName(next)
+  if (!next) selectedScope.value = 'full'
+})
 
 const outputPathDisplay = computed(() => {
   return draftPath.value || t('mixtape.outputPathPlaceholder')
@@ -90,7 +128,12 @@ const formatOptions = computed(() => [
   { label: 'WAV · 16-bit PCM', value: 'wav' },
   { label: 'WAV · 24-bit PCM', value: 'wav24' },
   { label: 'WAV · 32-bit Float', value: 'wav32f' },
-  ...(props.sample ? [] : [{ label: 'MP3', value: 'mp3' }])
+  ...(props.sample
+    ? []
+    : [
+        { label: 'FLAC · 24-bit', value: 'flac' },
+        { label: 'MP3 · 320 kbps', value: 'mp3' }
+      ])
 ])
 
 const handlePickOutputPath = async () => {
@@ -106,12 +149,25 @@ const confirm = () => {
   if (!tailValid.value) return
   emit('confirm', {
     outputPath: draftPath.value,
-    outputFormat: draftFormat.value === 'mp3' ? 'mp3' : 'wav',
-    cueSheet: !props.sample && draftFormat.value !== 'mp3' && cueSheet.value,
+    outputFormat:
+      draftFormat.value === 'mp3' || draftFormat.value === 'flac' ? draftFormat.value : 'wav',
+    range: selectedRange.value,
+    ...(!props.sample && { masterGainDb: masterGainDb.value }),
+    cueSheet:
+      !props.sample &&
+      !selectedRange.value &&
+      draftFormat.value.startsWith('wav') &&
+      cueSheet.value,
     ...(!props.sample &&
+      !selectedRange.value &&
       fixedTail.value === 'fixed' &&
       isExportTail(tail.value) && { tailSec: tail.value }),
-    bitDepth: draftFormat.value === 'wav32f' ? 32 : draftFormat.value === 'wav24' ? 24 : 16,
+    bitDepth:
+      draftFormat.value === 'wav32f'
+        ? 32
+        : draftFormat.value === 'wav24' || draftFormat.value === 'flac'
+          ? 24
+          : 16,
     ...(props.sampleSourceKind && { selectionKind: selectionKind.value }),
     outputFilename: draftFilename.value
   })
@@ -155,6 +211,33 @@ onUnmounted(() => {
         }}</span>
       </div>
       <div class="dialog-content">
+        <div v-if="ranges.length > 1" class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.studio.exportSpan.label') }}</div>
+          <div class="form-control">
+            <div
+              class="range-options"
+              role="group"
+              :aria-label="t('mixtape.studio.exportSpan.label')"
+            >
+              <button
+                v-for="option in ranges"
+                :key="option.id"
+                type="button"
+                :data-export-scope="option.id"
+                :aria-pressed="option.id === selectedScope"
+                @click="selectedScope = option.id"
+                @keydown.enter.stop
+              >
+                {{ t('mixtape.studio.exportSpan.' + option.id) }}
+              </button>
+            </div>
+            <div v-if="selectedRange" class="range-time">
+              {{ formatTransitionTime(selectedRange.start) }} –
+              {{ formatTransitionTime(selectedRange.end) }} ·
+              {{ formatTransitionTime(selectedRange.end - selectedRange.start) }}
+            </div>
+          </div>
+        </div>
         <div class="form-row">
           <div class="form-label">{{ tLabel('mixtape.outputFormat') }}</div>
           <div class="form-control">
@@ -199,6 +282,31 @@ onUnmounted(() => {
           </div>
         </div>
         <div v-if="!sample" class="form-row">
+          <label for="export-master-gain" class="form-label">{{
+            tLabel('mixtape.studio.exportGain')
+          }}</label>
+          <div class="form-control">
+            <div class="export-gain">
+              <input
+                id="export-master-gain"
+                v-model.number="masterGainDb"
+                type="range"
+                v-bind="masterGainRange"
+                :aria-valuetext="masterGainDb.toFixed(1) + ' dB'"
+                @dblclick="masterGainDb = 0"
+              />
+              <button
+                type="button"
+                :aria-label="t('mixtape.studio.resetExportGain')"
+                @click="masterGainDb = 0"
+              >
+                {{ masterGainDb > 0 ? '+' : '' }}{{ masterGainDb.toFixed(1) }} dB
+              </button>
+            </div>
+            <small class="tail-hint">{{ t('mixtape.studio.exportGainHint') }}</small>
+          </div>
+        </div>
+        <div v-if="!sample && !selectedRange" class="form-row">
           <div class="form-label">{{ tLabel('mixtape.exportTail') }}</div>
           <div class="form-control">
             <div class="tail-controls">
@@ -228,7 +336,7 @@ onUnmounted(() => {
             }}</small>
           </div>
         </div>
-        <div v-if="!sample && draftFormat !== 'mp3'" class="limit-option">
+        <div v-if="!sample && !selectedRange && draftFormat.startsWith('wav')" class="limit-option">
           <singleCheckbox v-model="cueSheet" size="compact">
             {{ t('mixtape.writeCueSheet') }}
           </singleCheckbox>
@@ -245,6 +353,33 @@ onUnmounted(() => {
 </template>
 
 <style lang="scss" scoped>
+.export-gain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  input {
+    min-width: 0;
+    margin: 0;
+    accent-color: var(--accent);
+    flex: 1;
+    cursor: pointer;
+  }
+  button {
+    color: var(--text);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    font: 12px var(--font-mono, monospace);
+    min-width: 76px;
+    padding: 4px 6px;
+    cursor: pointer;
+  }
+  button:hover {
+    background: var(--hover);
+  }
+  :focus-visible {
+    outline: 1px solid var(--accent);
+  }
+}
 .tail-controls,
 .tail-seconds {
   display: flex;
@@ -271,7 +406,38 @@ onUnmounted(() => {
 .limit-option :deep(.text) {
   color: inherit;
 }
+.range-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.range-options button {
+  flex: 1 0 auto;
+  padding: 5px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.range-options button:hover {
+  background: var(--hover);
+}
+.range-options button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+}
+.range-time {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .dialog-content {
+  min-height: 0;
+  overflow-y: auto;
   padding: 16px 18px 12px;
   display: flex;
   flex-direction: column;

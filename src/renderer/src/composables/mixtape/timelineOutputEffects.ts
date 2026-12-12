@@ -1,3 +1,6 @@
+import { connectFxAudition } from './studioFxAudition'
+import { createStudioChannel } from './mixtapeStudioMasterAudio'
+import { scheduleDucking } from './studioInputDucking'
 import { connectRhythmFx } from './timelineRhythmFx'
 import { sampleEqBands } from '@shared/mixtapeSampleClips'
 import { visibleSampleVolume, sampleFilterHz } from '@shared/mixtapeSampleVolume'
@@ -5,6 +8,7 @@ import type { FilterOut } from '@shared/mixtapeFilterOut'
 import { connectEchoOutput, scheduleEchoGain } from './timelineEchoOut'
 import type { TransportEntry } from './timelineTransportAudioData'
 import { connectSampleEffects } from './timelineSampleEffects'
+import { chainStudioNodes } from './studioFxLayers'
 import { createStudioFxNodes, connectStudioTransitionEcho } from './timelineStudioTransitionFx'
 import { createTrackEq } from './timelineTrackEq'
 
@@ -17,14 +21,18 @@ export function connectTimelineTrackEffects(
 ) {
   const context = volume.context
   const studio = createStudioFxNodes(entry, context)
-  const filterInput = studio?.filter ?? volume
-  studio?.filter?.connect(volume)
+  const insertInput = chainStudioNodes(studio?.insert ?? [], volume)
+  const filterInput = chainStudioNodes(studio?.filter ?? [], insertInput)
   const eq = eqDb ? createTrackEq(context, filterInput, eqDb) : undefined
   const eqInput = eq?.eqLow ?? filterInput
-  studio?.pre?.connect(eqInput)
+  const input = chainStudioNodes(studio?.pre ?? [], eqInput)
   volume.connect(gain)
+  const sourceInput = (target: AudioNode, buffer: AudioBuffer) =>
+    studio?.scratch?.input(target, buffer) ?? target
+  const full = entry.audioRef?.audioBuffer
   return {
-    input: studio?.pre ?? eqInput,
+    input: full && !entry.stemAudioById && !entry.originalOnly ? sourceInput(input, full) : input,
+    sourceInput,
     eq,
     outputEffects: connectTimelineOutput(entry, gain, destination, volume, studio)
   }
@@ -117,10 +125,17 @@ export function connectTimelineOutput(
     output.connect(filter).connect(gate)
     output = gate
   }
-  const echo = connectEchoOutput(entry, output, studio?.noise ?? destination)
-  studio?.noise?.connect(destination)
-  const studioEcho = connectStudioTransitionEcho(entry, studio?.noise ?? output, destination)
-  const sampleEffects = connectSampleEffects(entry, output, destination)
+  const duck = entry.ducking?.length ? ctx.createGain() : undefined
+  duck?.connect(destination)
+  const channel = createStudioChannel(duck ?? destination, entry.trackId, entry.channelControls)
+  const target = channel?.node ?? duck ?? destination
+  const audition = connectFxAudition(entry, target)
+  const bus = audition?.input ?? target
+  const echo = connectEchoOutput(entry, output, chainStudioNodes(studio?.noise ?? [], bus))
+  const sendSource = studio?.noise.at(-1) ?? output
+  for (const delay of studio?.delay ?? []) sendSource.connect(delay).connect(bus)
+  const studioEcho = connectStudioTransitionEcho(entry, sendSource, bus)
+  const sampleEffects = connectSampleEffects(entry, output, bus)
   if (
     !curve &&
     !filter &&
@@ -130,11 +145,16 @@ export function connectTimelineOutput(
     !rhythm &&
     !sampleEffects &&
     !studio &&
-    !studioEcho
+    !studioEcho &&
+    !audition &&
+    !channel &&
+    !duck
   )
     return undefined
   return {
     schedule(when: number, offset: number) {
+      if (duck && entry.ducking)
+        scheduleDucking(entry.ducking, duck.gain, when, entry.startSec + offset)
       rhythm?.schedule(when, offset)
       const local = entry.localStartSec + offset
       if (lowpass && entry.sampleFilter && offset < entry.duration) {
@@ -172,10 +192,14 @@ export function connectTimelineOutput(
         scheduleFilterOut(entry.filterOuts, filter, gate, when, local, entry.trackDuration)
       scheduleEchoGain(entry, echo, when, offset)
       sampleEffects?.schedule(when, offset)
+      audition?.schedule(when, offset)
       studio?.schedule(when, offset)
       studioEcho?.schedule(when, offset)
     },
     disconnect() {
+      audition?.disconnect()
+      channel?.disconnect()
+      duck?.disconnect()
       sampleEffects?.disconnect()
       studioEcho?.disconnect()
       studio?.disconnect()

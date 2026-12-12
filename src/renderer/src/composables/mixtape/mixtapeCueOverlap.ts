@@ -1,3 +1,4 @@
+import { mixEffects, type StudioMixSettings, type StudioJoin } from './studioMixPoints'
 import { listPositionLocks, lockedMixSpans } from '@shared/mixtapePositionLocks'
 import {
   readStudioTempoPreset,
@@ -21,8 +22,8 @@ import { createMixtapeMasterGrid, sampleMixtapeMasterGridBpmAtSec } from './mixt
 import { normalizeSongHotCues } from '@shared/hotCues'
 import { resolveSongCueTimelineSec } from '@shared/songCueTimeBasis'
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
-import { buildClubCraftPresetEnvelope } from './clubCraftPresetEnvelope'
-import { clubCraftMixPresetLanes } from './clubCraftTransitionPresets'
+import { planInitialFx } from '@shared/mixtapeStudioInitialFx'
+import { keepMixFade, mixLanes, buildMixEnvelope } from './studioMixStyle'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
 import { createTrackTimeMap } from './trackTimeMapFactory'
 import { buildMixtapeTrackLoopSections } from './mixtapeTrackLoop'
@@ -30,12 +31,19 @@ import type { TransitionPair } from './transitionPresets'
 import type { MixtapeBpmPoint, MixtapeTrack } from './types'
 
 export type CueBoundary = number | 'start' | 'end'
-export type MixtapeCueOverlapSettings = { startCue: CueBoundary; endCue: CueBoundary; bpm: number }
+export type MixtapeCueOverlapSettings = {
+  startCue: CueBoundary
+  endCue: CueBoundary
+  bpm: number
+  mix?: StudioMixSettings
+}
 export type MixtapeCueOverlapRow = {
   id: string
   title: string
   startSec: number
   previousStartSec?: number
+  join?: StudioJoin
+  keepReason?: 'anchor' | 'edit' | 'lane' | 'stems'
   durationSec: number
   inSec: number
   outSec: number
@@ -97,7 +105,9 @@ const resolveTargetStudioWindow = (params: {
   return { startSec: windowStartSec }
 }
 
-const buildStudioArrangementEntries = (params: {
+export const buildStudioArrangementEntries = (params: {
+  mixWindows?: Map<string, StudioSourceWindow | undefined>
+  mix?: StudioMixSettings
   tracks: MixtapeTrack[]
   rows: MixtapeCueOverlapRow[]
   bpm: number
@@ -118,13 +128,15 @@ const buildStudioArrangementEntries = (params: {
   const clips = tracks.map((original, index) => {
     const row = rows[index]
     const isLockedTrack = Boolean(row.keepIn || row.keepOut)
-    const targetWindow = resolveTargetStudioWindow({
-      track: original,
-      isLockedTrack,
-      startCue,
-      protectedIds,
-      isStudio: true
-    })
+    const targetWindow = params.mixWindows
+      ? params.mixWindows.get(original.id)
+      : resolveTargetStudioWindow({
+          track: original,
+          isLockedTrack,
+          startCue,
+          protectedIds,
+          isStudio: true
+        })
     const windowChanged =
       !isLockedTrack &&
       JSON.stringify(original.studioSourceWindow ?? null) !== JSON.stringify(targetWindow ?? null)
@@ -171,6 +183,16 @@ const buildStudioArrangementEntries = (params: {
       incoming.startSec + incoming.clipDuration
     )
     if (end - start < MIN_STUDIO_TRANSITION_SECONDS) continue
+    if (params.mixWindows && rows[index].keepReason) {
+      keepMixFade(
+        outgoing,
+        start,
+        end,
+        (incoming.original.startSec ?? 0) - (outgoing.original.startSec ?? 0)
+      )
+      keepMixFade(incoming, start, end, 0)
+      continue
+    }
     const pivot = beatClock.timeAt((beatClock.beatAt(start) + beatClock.beatAt(end)) / 2)
     const target: TransitionPair = {
       start,
@@ -183,11 +205,11 @@ const buildStudioArrangementEntries = (params: {
       fadeEnd: end,
       beatClock
     }
-    for (const lane of clubCraftMixPresetLanes('bassSwap')) {
+    const mix = rows[index].join ? params.mix : undefined
+    for (const lane of mixLanes(mix?.style, mix?.personal)) {
       const side = lane.side === 'outgoing' ? outgoing : incoming
       if (!side.canInitialize) continue
-      const { field, after } = buildClubCraftPresetEnvelope({
-        preset: 'bassSwap',
+      const { field, after } = buildMixEnvelope({
         lane,
         track: side.workingTrack,
         startSec: side.startSec,
@@ -205,7 +227,12 @@ const buildStudioArrangementEntries = (params: {
     }
   }
 
-  return clips.map((clip): MixtapeArrangementEntry => {
+  return clips.map((clip, index): MixtapeArrangementEntry => {
+    const incoming = rows[index + 1]
+    const initialFx =
+      params.mix && incoming?.join && clip.canInitialize && clips[index + 1].canInitialize
+        ? planInitialFx(clip.original, incoming.id, mixEffects(params.mix))
+        : undefined
     const initialAutomation: StudioInitialAutomation = {}
     if (!clip.isLockedTrack) {
       for (const field of studioInitialEnvelopeFields) {
@@ -228,6 +255,7 @@ const buildStudioArrangementEntries = (params: {
     return {
       itemId: clip.original.id,
       startSec: clip.startSec,
+      ...(initialFx && { initialFx }),
       ...(clip.windowChanged ? { studioSourceWindow: clip.targetWindow ?? null } : {}),
       ...(Object.keys(initialAutomation).length > 0 ? { initialAutomation } : {})
     }
@@ -342,12 +370,14 @@ export const buildMixtapeCueOverlapPlan = (params: {
       const activeWindow = resolveStudioSourceWindow(targetWindow, sourceDurationSec)
       const baseMap = createTrackTimeMap({
         ...input,
+        localCuts: undefined,
         loopSegments: undefined,
         loopSegment: undefined
       })
       const sections = buildMixtapeTrackLoopSections(
         baseMap.durationSec,
-        track.loopSegments ?? track.loopSegment
+        track.loopSegments ?? track.loopSegment,
+        input.localCuts
       )
       const cues = normalizeSongHotCues(track.hotCues)
       const snapPoint = (map: typeof timeMap, sec: number) => {

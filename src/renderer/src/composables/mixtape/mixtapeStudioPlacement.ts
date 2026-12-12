@@ -14,6 +14,8 @@ import {
   buildFlatMixtapeGlobalBpmEnvelope,
   resolveDefaultGlobalBpmFromTracks
 } from './mixtapeGlobalTempoModel'
+import { chooseStudioJoin, defaultMixSettings, type StudioMixSettings } from './studioMixPoints'
+import { studioSourceSections, finalOutroStart } from './studioSourceSections'
 import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
 import { createTrackSourceBeatClock } from './trackTimeMapCore'
 import { resolveTrackGridSourceBpm, roundTrackTempoSec } from './trackTempoModel'
@@ -62,8 +64,8 @@ function planSource(track: MixtapeTrack, index: number, duration: number) {
     (index > 0 ? cueAt(track, 'mixin') : undefined) ?? (map ? firstBeat : (downbeat?.sec ?? 0))
   const startSec = mixIn >= 0 && mixIn < duration - EPSILON ? roundTrackTempoSec(mixIn) : 0
   const endBeat = clock.beatAt(duration)
-  const sections = track.studioSongStructure?.sections ?? []
-  const outro = sections.filter((section) => section.kind === 'outro').at(-1)?.startSec
+  const sections = studioSourceSections(track.studioSongStructure, track.studioPhrases)
+  const outro = finalOutroStart(sections)
   const mixOut = cueAt(track, 'mixout') ?? outro
   const barOrigin = downbeat?.beatOrdinal ?? clock.beatAt(firstBeat)
   const lastBar = Math.floor((endBeat - barOrigin) / BEATS_PER_BAR + EPSILON)
@@ -73,10 +75,12 @@ function planSource(track: MixtapeTrack, index: number, duration: number) {
   const exit =
     mixOut !== undefined && mixOut > startSec && mixOut < duration ? mixOut : fallbackExit
   const firstDrop = sections.find(
-    (section) => section.kind === 'drop' && section.startSec > startSec + 1
+    (section) => section.role === 'drop' && section.startSec > startSec + 1
   )
   return {
     duration,
+    first: startSec,
+    sections,
     startSec,
     clock,
     mixOutSec: exit !== undefined && exit >= startSec + 1 && exit < duration ? exit : undefined,
@@ -99,6 +103,7 @@ export function planMixtapeStudioPlacement(input: {
   tempo: MixtapeProjectBpmEnvelopeSnapshot
   sourceDurationOf: (track: MixtapeTrack) => number
   protectedIds?: ReadonlySet<string>
+  mix?: StudioMixSettings
 }) {
   const { tracks, tempo, sourceDurationOf, protectedIds = new Set() } = input
   const fallbackBpm = resolveDefaultGlobalBpmFromTracks(tracks)
@@ -153,16 +158,30 @@ export function planMixtapeStudioPlacement(input: {
       const incomingLane = (incoming.laneIndex ?? index + 1) % 2
       const laneEnd = endByLane[incomingLane]
       const earliest = Math.min(endBeat, Math.max(startBeat + BEATS_PER_BAR, laneEnd))
+      const canTrim = !saved || canTrimSavedTail(track, protectedIds)
+      const point =
+        canTrim && cueAt(track, 'mixout') === undefined && cueAt(incoming, 'mixin') === undefined
+          ? chooseStudioJoin(source, incomingSource, input.mix ?? defaultMixSettings)
+          : undefined
+      // Preserve existing cue and count-back placement for older, unanalysed
+      // libraries until the user chooses defaults in Auto transitions.
+      const join =
+        point &&
+        (input.mix || point.basis === 'overlap') &&
+        startBeat + source.clock.beatAt(point.out) - inBeat >= earliest - EPSILON
+          ? point
+          : undefined
+      if (join) incomingSource.startSec = join.into
       const incomingStart = incomingSource.clock.beatAt(incomingSource.startSec)
       const incomingBeats = incomingSource.clock.beatAt(incomingSource.duration) - incomingStart
       const roomBeforeDrop =
         incomingSource.clock.beatAt(incomingSource.firstDropSec) - incomingStart
-      const canTrim = !saved || canTrimSavedTail(track, protectedIds)
-      if (canTrim && source.mixOutSec !== undefined) {
-        const mixOutBeat = startBeat + source.clock.beatAt(source.mixOutSec) - inBeat
+      const mixOut = join?.out ?? source.mixOutSec
+      if (canTrim && mixOut !== undefined) {
+        const mixOutBeat = startBeat + source.clock.beatAt(mixOut) - inBeat
         nextStartBeat = Math.min(endBeat, Math.max(earliest, mixOutBeat))
         const beats = Math.min(
-          transitionBeats(endBeat - nextStartBeat, roomBeforeDrop),
+          join ? join.bars * 4 : transitionBeats(endBeat - nextStartBeat, roomBeforeDrop),
           incomingBeats
         )
         const end = Math.min(endBeat, nextStartBeat + beats)

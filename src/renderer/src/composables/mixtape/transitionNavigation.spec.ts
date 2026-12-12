@@ -1,7 +1,13 @@
 import { afterEach, expect, it } from 'vitest'
 import { resetMixtapeGlobalTempoState, mixtapeGlobalTempoEnvelope } from './mixtapeGlobalTempoState'
 import { createMixtapeMasterGrid } from './mixtapeMasterGrid'
-import { createTimelineBeatSeek, resolveTrackEchoTiming } from './timelineBeatNavigation'
+import {
+  createTimelineBeatSeek,
+  masterClock,
+  resolveTrackEchoTiming,
+  visibleStudioBars
+} from './timelineBeatNavigation'
+import { TIMELINE_SIDE_PADDING_PX } from './constants'
 import { adjacentTransitions, buildTransitionStops } from './transitionNavigation'
 import type { TimelineTrackLayout } from './types'
 
@@ -27,6 +33,27 @@ const stopsFor = (...items: TimelineTrackLayout[]) =>
     () => 12
   )
 afterEach(() => resetMixtapeGlobalTempoState())
+
+it('places visible bar labels on project downbeats across a tempo ramp and phase offset', () => {
+  mixtapeGlobalTempoEnvelope.value = [
+    { sec: 0, bpm: 95 },
+    { sec: 32, bpm: 150 }
+  ]
+  const clock = masterClock(0.25)!
+  const all = visibleStudioBars(clock, 80, 0, 640, 32)
+  expect(all[0].label).toBe('1')
+  expect(all[0].sec).toBeCloseTo(0.25, 4)
+  const scrolled = visibleStudioBars(clock, 80, 480, 640, 32)
+  expect(Number(scrolled[0].label)).toBeGreaterThan(1)
+  for (const tick of scrolled) {
+    const x = Number.parseFloat(tick.left)
+    expect(x).toBeGreaterThanOrEqual(0)
+    expect(x).toBeLessThanOrEqual(640)
+    expect(x).toBeCloseTo(TIMELINE_SIDE_PADDING_PX + tick.sec * 80 - 480)
+    expect(clock.beatAt(tick.sec)).toBeCloseTo((Number(tick.label) - 1) * 4, 3)
+  }
+  expect(visibleStudioBars(clock, 80, 4000, 640, 32)).toEqual([])
+})
 
 it('uses audible seconds across lanes and merges coincident entrances', () => {
   expect(stopsFor(clip(0, 0), clip(8, 1), clip(8, 2), clip(20, 0))).toEqual([

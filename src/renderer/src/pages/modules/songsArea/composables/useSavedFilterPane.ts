@@ -1,3 +1,4 @@
+import { openMixtapeTrack } from '@renderer/utils/openMixtapeTrack'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
@@ -80,6 +81,7 @@ export function useSavedFilterPane(
     ) {
       return { title: t('savedFilters.emptyFolder'), hint: '' }
     }
+    return undefined
   })
 
   const identity = computed(() =>
@@ -147,16 +149,7 @@ export function useSavedFilterPane(
     } else if (result.menuName === addAction) {
       addTo(isMixtape ? 'MixtapeLibrary' : 'SetLibrary')
     } else if (result.menuName === 'savedFilters.locateInMixtape') {
-      const playlistId = song.savedFilterSourceUuid
-      if (!playlistId || !song.mixtapeItemId) return
-      const project = libraryUtils.getLibraryTreeByUUID(playlistId)
-      if (project?.type !== 'mixtapeList') return
-      window.electron.ipcRenderer.send('mixtape:open', {
-        playlistId,
-        playlistPath: libraryUtils.findDirPathByUuid(playlistId),
-        playlistName: project.dirName,
-        focusItemId: song.mixtapeItemId
-      })
+      openMixtapeTrack(song.savedFilterSourceUuid, song.mixtapeItemId)
     } else {
       window.electron.ipcRenderer.send('show-item-in-folder', song.filePath)
     }

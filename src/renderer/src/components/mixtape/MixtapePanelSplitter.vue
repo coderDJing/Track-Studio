@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { studioMinimumTimelineHeight } from '../../composables/mixtape/studioTimelineGeometry'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
-const props = defineProps<{ controls: string }>()
+const props = defineProps<{ controls: string; full?: boolean }>()
 const height = defineModel<number | null>({ required: true })
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
@@ -27,7 +28,12 @@ let timeline: HTMLElement | null | undefined
 function measure() {
   if (!panel || !timeline) return
   actual.value = panel.offsetHeight
-  maximum.value = Math.floor((actual.value + timeline.offsetHeight) * 0.7)
+  const available = actual.value + timeline.offsetHeight
+  const maximumShare = Math.floor(available * 0.7)
+  maximum.value =
+    props.controls === 'mixtape-studio-panel'
+      ? Math.min(maximumShare, Math.max(84, available - studioMinimumTimelineHeight))
+      : maximumShare
 }
 onMounted(() => {
   panel = document.getElementById(props.controls)
@@ -62,8 +68,9 @@ function end(event: PointerEvent) {
 }
 </script>
 <template>
-  <div ref="wrapper" class="resizable-drawer">
+  <div ref="wrapper" class="resizable-drawer" :class="{ 'is-full': full }">
     <BubbleBoxTrigger
+      v-if="!full"
       tag="div"
       class="splitter"
       :class="{ 'is-dragging': dragging }"
@@ -97,6 +104,10 @@ function end(event: PointerEvent) {
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
+}
+.resizable-drawer.is-full {
+  order: -1;
+  flex: 1 1 0;
 }
 .splitter {
   position: relative;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { pitchModes, pitchPresets } from '@shared/mixtapeTrackPitch'
 import { formatPitchOffset, MAX_PITCH_SEMITONES } from '@shared/keyDisplay'
 import type { useMixtapeTrackPitch } from '@renderer/composables/mixtape/useMixtapeTrackPitch'
 import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
@@ -13,11 +14,13 @@ const emit = defineEmits<{ close: [] }>()
 const { tool } = props
 const { t } = useI18n()
 const shift = computed(() => tool.track.value?.pitchSemitones ?? 0)
+const mode = tool.mode
+const profile = computed(() => tool.settings.value.pitchProfile)
 const open = ref(false)
 const panel = useTemplateRef<HTMLElement>('panel')
 const panelStyle = useAnchoredPopover(open, toRef(props, 'anchor'), panel, {
-  width: 224,
-  maxHeight: () => 220
+  width: 290,
+  maxHeight: () => 305
 })
 
 onMounted(() => {
@@ -34,6 +37,19 @@ watch(
   },
   { flush: 'post' }
 )
+function describeChoice(choice: (typeof tool.choices.value)[number]) {
+  return [
+    choice.shift === 0
+      ? t('mixtape.studio.pitchOriginal')
+      : formatPitchOffset(choice.shift) + ' ' + t('mixtape.trackPitch.semitones'),
+    choice.key,
+    ...choice.matches.map((match, i) =>
+      match ? tool.neighbors.value[i].title + ' · ' + t('mixtape.harmonicOrder.' + match) : ''
+    )
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 function closeFromKeyboard() {
   open.value = false
   props.anchor.focus({ preventScroll: true })
@@ -55,7 +71,54 @@ function closeFromKeyboard() {
       @keydown.stop
       @keydown.esc.stop.prevent="closeFromKeyboard"
     >
-      <div class="pitch-controls">
+      <div class="pitch-tabs" role="group" :aria-label="t('mixtape.studio.pitchMode')">
+        <BubbleBoxTrigger
+          v-for="item in pitchModes"
+          :key="item"
+          tag="button"
+          type="button"
+          :title="t('mixtape.studio.pitchHint_' + item)"
+          :data-pitch-mode="item"
+          :aria-pressed="item === mode"
+          :aria-disabled="tool.busy.value"
+          @click="tool.setMode(item)"
+        >
+          {{ t('mixtape.studio.pitch_' + item) }}
+        </BubbleBoxTrigger>
+      </div>
+      <div class="pitch-material" :inert="mode !== 'repitch'">
+        <span>{{ t('mixtape.studio.pitchPreset') }}</span>
+        <div class="pitch-tabs" role="group" :aria-label="t('mixtape.studio.pitchPreset')">
+          <BubbleBoxTrigger
+            v-for="item in pitchPresets"
+            :key="item"
+            tag="button"
+            type="button"
+            :title="t('mixtape.studio.pitchTip_' + item)"
+            :data-pitch-preset="item"
+            :aria-pressed="mode === 'repitch' && item === profile.preset"
+            :aria-disabled="tool.busy.value"
+            @click="tool.configure({ preset: item, formants: item === 'vocals' })"
+          >
+            {{ t('mixtape.studio.pitch_' + item) }}
+          </BubbleBoxTrigger>
+        </div>
+        <BubbleBoxTrigger
+          tag="label"
+          class="formant-toggle"
+          :title="t('mixtape.studio.pitchFormantsHint')"
+        >
+          <input
+            type="checkbox"
+            data-pitch-formants
+            :checked="mode === 'repitch' && profile.formants"
+            :disabled="tool.busy.value"
+            @change="tool.configure({ formants: !profile.formants })"
+          />
+          {{ t('mixtape.studio.pitchFormants') }}
+        </BubbleBoxTrigger>
+      </div>
+      <div class="pitch-controls" :inert="mode === 'vinyl'">
         <span class="pitch-title">
           <strong>{{ t('mixtape.trackPitch.title') }}</strong>
           <small>{{ t('mixtape.trackPitch.semitones') }}</small>
@@ -89,34 +152,57 @@ function closeFromKeyboard() {
           >+</BubbleBoxTrigger
         >
       </div>
-      <div class="pitch-keys">
-        <strong>{{ tool.keyOf(tool.track.value) || '—' }}</strong>
+      <div
+        class="pitch-harmony"
+        :inert="mode === 'vinyl'"
+        role="group"
+        :aria-label="t('mixtape.studio.pitchCompare')"
+      >
+        <div class="pitch-labels">
+          <strong>{{ tool.keyOf(tool.track.value) || '—' }}</strong>
+          <BubbleBoxTrigger
+            v-for="neighbor in tool.neighbors.value"
+            :key="neighbor.step"
+            tag="span"
+            :title="
+              [
+                neighbor.title,
+                neighbor.key,
+                neighbor.compatible === null
+                  ? ''
+                  : t('mixtape.harmonicOrder.' + (neighbor.compatible ? 'compatible' : 'distant'))
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            "
+          >
+            {{ t(neighbor.step < 0 ? 'mixtape.trackPitch.previous' : 'mixtape.trackPitch.next') }}
+            {{ neighbor.key || '—' }}
+          </BubbleBoxTrigger>
+        </div>
         <BubbleBoxTrigger
-          v-for="neighbor in tool.neighbors.value"
-          :key="neighbor.step"
-          tag="span"
-          :class="{ compatible: neighbor.compatible }"
-          :title="
-            [
-              neighbor.title,
-              neighbor.key,
-              neighbor.compatible === null
-                ? ''
-                : t(
-                    neighbor.compatible
-                      ? 'mixtape.harmonicOrder.compatible'
-                      : 'mixtape.harmonicOrder.distant'
-                  )
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          "
+          v-for="choice in tool.choices.value"
+          :key="choice.shift"
+          tag="button"
+          type="button"
+          :data-pitch-shift="choice.shift"
+          :title="describeChoice(choice)"
+          :aria-label="describeChoice(choice)"
+          :aria-pressed="choice.shift === shift"
+          :aria-disabled="tool.busy.value"
+          @click="tool.change(choice.shift)"
         >
-          {{ t(neighbor.step < 0 ? 'mixtape.trackPitch.previous' : 'mixtape.trackPitch.next') }}
-          {{ neighbor.key || '—' }}{{ neighbor.compatible ? ' ✓' : '' }}
+          <span>{{ formatPitchOffset(choice.shift) }}</span>
+          <strong>{{ choice.key || '—' }}</strong>
+          <span v-for="(match, index) in choice.matches" :key="index" :class="match || ''">
+            {{ !match ? '—' : match === 'distant' ? '×' : match === 'same' ? '✓✓' : '✓' }}
+          </span>
         </BubbleBoxTrigger>
       </div>
-      <p>{{ t('mixtape.trackPitch.hint') }}</p>
+      <p class="pitch-hint">{{ t('mixtape.studio.pitchHint_' + mode) }}</p>
+      <p v-if="mode === 'vinyl' && shift">
+        {{ formatPitchOffset(shift) }} · {{ t('mixtape.studio.pitchLegacy') }}
+      </p>
     </div>
   </Teleport>
 </template>
@@ -143,8 +229,71 @@ function closeFromKeyboard() {
   font-size: 11px;
   line-height: 1.45;
 }
-.pitch-controls,
-.pitch-keys {
+.studio-track-pitch-popover [inert] {
+  opacity: 0.48;
+}
+.pitch-hint {
+  min-height: 2lh;
+}
+.pitch-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.pitch-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 11px;
+  padding: 4px 2px;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.pitch-tabs button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.pitch-tabs button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+}
+.pitch-tabs button:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.pitch-material {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  font-size: 11px;
+  gap: 6px 9px;
+  margin: 9px 0 0;
+}
+.formant-toggle {
+  grid-column: 1/-1;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  cursor: pointer;
+}
+.formant-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.pitch-controls {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  margin-top: 8px;
+}
+.pitch-controls {
   display: flex;
   align-items: center;
   gap: 3px;
@@ -183,18 +332,59 @@ function closeFromKeyboard() {
 .pitch-controls .offset {
   font-variant-numeric: tabular-nums;
 }
-.pitch-keys {
-  gap: 8px;
-  min-height: 17px;
-  color: var(--text-weak);
+.pitch-harmony {
+  margin-top: 4px;
+  display: grid;
+  gap: 2px;
+  grid-template-columns: 66px repeat(5, minmax(0, 1fr));
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
-.pitch-keys strong {
-  color: var(--text);
-  font-size: 11px;
+.pitch-labels,
+.pitch-harmony button {
+  display: grid;
+  grid-auto-rows: 15px;
+  align-items: center;
+  line-height: 15px;
+  padding: 2px 0;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
 }
-.pitch-keys .compatible {
+.pitch-labels strong {
+  grid-row: span 2;
+  font-size: 13px;
+}
+.pitch-labels span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pitch-harmony button {
+  background: var(--bg);
+  border-radius: 3px;
+  font: inherit;
+  cursor: pointer;
+}
+.pitch-harmony button:hover {
+  background: var(--hover);
+}
+.pitch-harmony button:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.pitch-harmony button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+}
+.pitch-harmony strong {
   color: var(--text);
+  font-weight: 600;
+}
+.pitch-harmony .same,
+.pitch-harmony .compatible {
+  color: var(--accent);
+  font-weight: bold;
+}
+.pitch-harmony .distant {
+  color: var(--text-weak);
 }
 </style>

@@ -1,3 +1,4 @@
+import { liveInsertFor, createLiveVstSource } from './studioVstLive'
 import { entryHasExactEnd } from './timelineTransportPositionMapping'
 import { stemSources, stemBusLevels, type StemBusId } from './timelineStemResidual'
 import { connectTimelineOutput, connectTimelineTrackEffects } from './timelineOutputEffects'
@@ -16,6 +17,45 @@ export type TrackStemGraphNode = {
   stemId: StemBusId
   source: TransportPlayableSource
   stemGain: GainNode
+}
+
+export function disconnectTransportTracks(transportGraphNodes: TrackGraphNode[]) {
+  for (const node of transportGraphNodes) {
+    try {
+      node.source.stop()
+      if (!node.stemNodes.length) node.source.disconnect()
+    } catch {}
+    for (const stemNode of node.stemNodes) {
+      try {
+        stemNode.source.stop()
+      } catch {}
+      try {
+        stemNode.source.disconnect()
+      } catch {}
+      try {
+        stemNode.stemGain.disconnect()
+      } catch {}
+    }
+    try {
+      node.stemBus?.disconnect()
+    } catch {}
+    try {
+      node.eqHigh?.disconnect()
+    } catch {}
+    try {
+      node.eqMid?.disconnect()
+    } catch {}
+    try {
+      node.eqLow?.disconnect()
+    } catch {}
+    try {
+      node.volume.disconnect()
+    } catch {}
+    try {
+      node.gain.disconnect()
+      node.outputEffects?.disconnect()
+    } catch {}
+  }
 }
 
 export type TrackGraphNode = {
@@ -91,6 +131,8 @@ const createPlaybackSource = async (
   entry: TransportEntry,
   mode: TransportPlaybackSourceMode
 ) => {
+  const rack = liveInsertFor.get(entry)
+  if (rack) return createLiveVstSource(ctx, buffer, entry, mode, rack)
   if (mode === 'sequenced-r3') {
     return await createTransportR3Source(ctx, buffer, entry.playbackSequence, entry)
   }
@@ -159,7 +201,7 @@ export const prepareTransportTrackGraphNode = async (
     const gain = ctx.createGain()
     volume.gain.value = resolveEntryEnvelopeValue(entry, 'volume', offsetTimelineSec)
     gain.gain.value = resolveEntryEnvelopeValue(entry, 'gain', offsetTimelineSec)
-    const { input, eq, outputEffects } = connectTimelineTrackEffects(
+    const { input, eq, outputEffects, sourceInput } = connectTimelineTrackEffects(
       entry,
       volume,
       gain,
@@ -196,7 +238,7 @@ export const prepareTransportTrackGraphNode = async (
         }
         const stemGain = ctx.createGain()
         stemGain.gain.value = gains[index]
-        source.connect(stemGain)
+        source.connect(sourceInput(stemGain, stemAudio.audioBuffer!))
         stemGain.connect(stemBus)
         stemNodes.push({ stemId: stemAudio.stemId, source, stemGain })
       }

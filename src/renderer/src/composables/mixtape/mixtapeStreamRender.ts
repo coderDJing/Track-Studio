@@ -1,3 +1,5 @@
+import { activeVstSlot } from '@shared/mixtapeVst'
+import { masterVstTempo } from './mixtapeGlobalTempoState'
 import { entryHasExactEnd } from './timelineTransportPositionMapping'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import type { MixtapeStreamDestination } from '@shared/mixtapeStudioExport'
@@ -15,6 +17,7 @@ export type StreamOptions = {
   studioMaster?: MixtapeStudioMaster
   sample?: SampleExport
   stemProfile?: import('@shared/mixtapeStemProfiles').MixtapeStemProfile
+  range?: { start: number; end: number }
   tailSec?: number
   id: string
   destination: MixtapeStreamDestination
@@ -57,10 +60,42 @@ export async function streamMixEntries(
     0
   )
   const end = clipEnd + (options.tailSec ?? Math.max(0, naturalEnd - clipEnd))
-  const renderEnd = Math.min(end, naturalEnd)
   const firstStart = Math.min(...entries.map((e) => e.startSec))
   const origin = options.sample ? firstStart : Math.min(0, firstStart)
-  const frames = Math.ceil((end - origin) * rate)
+  const { range } = options
+  const requestedStart = range ? Math.round((range.start - origin) * rate) : 0
+  const requestedEnd = range
+    ? Math.round((range.end - origin) * rate)
+    : Math.ceil((end - origin) * rate)
+  if (
+    range &&
+    (options.sample ||
+      range.start < 0 ||
+      !Number.isSafeInteger(requestedStart) ||
+      !Number.isSafeInteger(requestedEnd) ||
+      requestedEnd <= requestedStart)
+  )
+    throw Error('mixtape.outputNoTracks')
+  // Keep the original tempo clock and render voices from their true start. Include
+  // limiter release and lookahead on both sides, then trim after mastering.
+  const guard = range && options.studioMaster?.limiter
+  const compressor = options.studioMaster?.compressor
+  const preroll = range && compressor?.enabled ? Math.ceil(0.01 * compressor.release * rate) : 0
+  // Stateful plug-ins (delays, reverbs) need the whole history for a range export.
+  const hasVst = options.studioMaster?.vst?.some(activeVstSlot)
+  const bpm = entries.find((e) => !e.sampleClip && e.bpm > 0)?.bpm ?? 120
+  const firstFrame = hasVst
+    ? 0
+    : Math.max(0, requestedStart - Math.max(preroll, guard ? 2 * rate : 0))
+  const stopFrame = requestedEnd + (guard ? Math.ceil(0.01 * rate) : 0)
+  const renderEnd = Math.min(range ? origin + stopFrame / rate : end, naturalEnd)
+  const frames = stopFrame - firstFrame
+  const destination = range
+    ? {
+        ...options.destination,
+        trimFrames: { start: requestedStart - firstFrame, end: requestedEnd - firstFrame }
+      }
+    : options.destination
   const context = new OfflineAudioContext(2, 128, rate)
   const probes = entries.map((e) =>
     createMixtapeTempoProbe({ buffer: null, initialTempo: e.tempoRatio })
@@ -73,7 +108,7 @@ export async function streamMixEntries(
     source: probes[i].source
   }))
   let master = ''
-  await streamCommand(id, 'open', { destination: options.destination, rate, frames })
+  await streamCommand(id, 'open', { destination, rate, frames })
   try {
     for (let n = 0; n <= Math.ceil((renderEnd - origin) * 120); n++) {
       const time = origin + Math.min(renderEnd - origin, n * (1 / 120))
@@ -99,7 +134,9 @@ export async function streamMixEntries(
           (entryAudibleEndSec(entry) - origin + (entryHasExactEnd(entry) ? 0 : 0.02)) * rate
         )
       )
-      if (lastFrame <= startFrame) continue
+      const writeFrom = Math.max(startFrame, firstFrame)
+      const writeUntil = Math.min(lastFrame, stopFrame)
+      if (writeUntil <= writeFrom) continue
       // A render begins on the same 128-frame quantum as the complete master.
       const rendered = await render({
         entry,
@@ -112,15 +149,15 @@ export async function streamMixEntries(
       })
       const l = rendered.getChannelData(0),
         r = rendered.getChannelData(1)
-      for (let from = 0; from < lastFrame - startFrame; from += 65536) {
+      for (let from = writeFrom - startFrame; from < writeUntil - startFrame; from += 65536) {
         check()
-        const count = Math.min(65536, lastFrame - startFrame - from),
+        const count = Math.min(65536, writeUntil - startFrame - from),
           block = new Float32Array(count * 2)
         for (let k = 0; k < count; k++) {
           block[2 * k] = l[from + k]
           block[2 * k + 1] = r[from + k]
         }
-        await streamCommand(id, 'add', { frame: startFrame + from, samples: block })
+        await streamCommand(id, 'add', { frame: startFrame + from - firstFrame, samples: block })
       }
       release(entry)
       onProgress({
@@ -130,8 +167,21 @@ export async function streamMixEntries(
         percent: Math.round((94 * (i + 1)) / entries.length)
       })
     }
-    const peak = await streamCommand(id, 'peak')
-    return { peak: peak.peak, sec: peak.sec + origin }
+    const peak = await streamCommand(
+      id,
+      'peak',
+      hasVst
+        ? {
+            studioMaster: options.studioMaster,
+            offset: origin + firstFrame / rate,
+            bpm,
+            tempo: masterVstTempo(bpm)
+          }
+        : options.studioMaster?.compressor?.enabled && !options.studioMaster.limiter
+          ? { studioMaster: options.studioMaster }
+          : {}
+    )
+    return { peak: peak.peak, sec: peak.sec + origin + firstFrame / rate }
   } catch (err) {
     await streamCommand(id, 'cancel')
     throw err

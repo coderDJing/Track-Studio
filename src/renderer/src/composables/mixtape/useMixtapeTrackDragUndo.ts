@@ -10,7 +10,7 @@ import type { MixtapeTrack, TimelineTrackLayout } from '@renderer/composables/mi
 type UseMixtapeTrackDragUndoOptions = {
   tracks: Ref<MixtapeTrack[]>
   handleTrackDragStart: (item: TimelineTrackLayout, event: MouseEvent) => void
-  pushExternalUndoStep: (undo: (() => boolean) | null | undefined) => void
+  pushExternalUndoStep: (undo: () => boolean, redo: () => boolean) => void
 }
 
 export const useMixtapeTrackDragUndo = ({
@@ -80,7 +80,11 @@ export const useMixtapeTrackDragUndo = ({
         return !isTrackTimingSnapshotSame(snapshot, nextSnapshot)
       })
       if (!changedSnapshots.length) return
-      pushExternalUndoStep(() => restoreTrackTimingUndoSnapshots(tracks, changedSnapshots))
+      const movedSnapshots = changedSnapshots.map((s) => afterSnapshotById.get(s.trackId)!)
+      pushExternalUndoStep(
+        () => restoreTrackTimingUndoSnapshots(tracks, changedSnapshots),
+        () => restoreTrackTimingUndoSnapshots(tracks, movedSnapshots)
+      )
     }
     pendingMouseUpHandler = handler
     window.addEventListener('mouseup', handler, { once: true })

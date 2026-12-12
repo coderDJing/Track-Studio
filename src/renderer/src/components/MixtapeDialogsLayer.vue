@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import type { MixtapeMixFormat } from '@shared/mixtapeStudioExport'
 import type { useMixtapeStudioSourceMenu } from '@renderer/composables/mixtape/useMixtapeStudioSourceMenu'
 import type { SampleKind } from '@shared/mixtapeSampleClips'
+import MixtapeScratchInsert from './mixtape/MixtapeScratchInsert.vue'
 import ContextMenuIcon from './ContextMenuIcon.vue'
-import { computed, ref, toRef } from 'vue'
+import { computed, ref, toRef, inject, watch } from 'vue'
+import { studioPointMenuKey, studioPointOptions } from '../composables/mixtape/studioPointMenu'
+import { formatTransitionTime } from '@shared/playerTime'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { MixtapeExportSettings } from '@renderer/composables/mixtape/mixtapeExportPreferences'
 import MixtapeOutputDialog from '@renderer/components/mixtapeOutputDialog.vue'
@@ -40,6 +44,8 @@ type OutputDialogPayload = MixtapeExportSettings & {
   outputPath: string
   outputFilename: string
 }
+const pointMenu = inject(studioPointMenuKey)
+const choosingPoint = ref(false)
 const props = defineProps<{
   t: (key: string, payload?: Record<string, unknown>) => string
   transportPreloading: boolean
@@ -89,12 +95,14 @@ const props = defineProps<{
   sampleSourceKind?: SampleKind
   sampleOutputName?: string
   outputDialogVisible: boolean
+  exportLoop?: { start: number; end: number } | null
+  exportTransition?: { start: number; end: number } | null
   chapterDialogVisible: boolean
   chapterText: string
   handleChapterDialogClose: () => void
   handleChapterTextUpdate: (value: string) => void
   outputPath: string
-  outputFormat: 'wav' | 'mp3'
+  outputFormat: MixtapeMixFormat
   outputFilename: string
   handleOutputDialogConfirm: (payload: OutputDialogPayload) => void
   handleOutputDialogCancel: () => void
@@ -127,6 +135,67 @@ const autoGainColumnMenuVisibleModel = computed({
   get: () => props.autoGainColumnMenuVisible,
   set: (value: boolean) => emit('update:autoGainColumnMenuVisible', value)
 })
+watch(
+  () => props.trackContextMenuVisible,
+  () => {
+    choosingPoint.value = false
+  }
+)
+const trackMenu = ref<HTMLElement>()
+watch(
+  choosingPoint,
+  (open, _, cleanup) => {
+    if (!open) return
+    const target = trackMenu.value
+    if (!target) return
+    const options = () => Array.from(target.querySelectorAll<HTMLButtonElement>('button:enabled'))
+    options()[1]?.focus({ preventScroll: true })
+    function shortcut(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
+        return
+      const choice = studioPointOptions.find((item) => e.code === 'Key' + item.key)
+      if (!choice && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return
+      e.stopImmediatePropagation()
+      e.preventDefault()
+      const buttons = options()
+      if (choice) {
+        if (!e.repeat) buttons.find((b) => b.dataset.pointAdd === choice.param)?.click()
+        return
+      }
+      if (e.key === 'ArrowLeft') {
+        choosingPoint.value = false
+        return
+      }
+      const i = buttons.findIndex((b) => b === document.activeElement)
+      const n = buttons.length
+      if (n)
+        buttons[
+          e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? n - 1
+              : (i + n + (e.key === 'ArrowUp' ? -1 : 1)) % n
+        ].focus()
+    }
+    window.addEventListener('keydown', shortcut, true)
+    cleanup(() => window.removeEventListener('keydown', shortcut, true))
+  },
+  { flush: 'post' }
+)
+const menuStyle = computed(() =>
+  choosingPoint.value
+    ? {
+        ...props.trackContextMenuStyle,
+        top:
+          'min(' +
+          props.trackContextMenuStyle.top +
+          ',max(8px,100vh - ' +
+          (252 + (pointMenu?.resets.value.length ?? 0) * 28) +
+          'px))',
+        maxHeight: 'calc(100vh - 16px)'
+      }
+    : props.trackContextMenuStyle
+)
 </script>
 
 <template>
@@ -304,6 +373,8 @@ const autoGainColumnMenuVisibleModel = computed({
     :output-path="outputPath"
     :sample="!!sampleOutputName"
     :selection="selectionOutput"
+    :loop="exportLoop"
+    :transition="exportTransition"
     :sample-source-kind="sampleSourceKind"
     :output-format="sampleOutputName ? 'wav' : outputFormat"
     :output-filename="sampleOutputName || outputFilename"
@@ -312,99 +383,175 @@ const autoGainColumnMenuVisibleModel = computed({
   />
   <div
     v-if="trackContextMenuVisible"
+    ref="trackMenu"
     data-frkb-context-menu="true"
     class="mixtape-track-menu"
-    :style="trackContextMenuStyle"
+    :style="menuStyle"
     @contextmenu.stop.prevent
   >
-    <button
-      v-if="canCheckTransition"
-      type="button"
-      class="mixtape-track-menu__item mixtape-track-menu__edit"
-      @click="emit('edit-transition')"
-    >
-      <ContextMenuIcon action="mixtape.studio.editTransition" />
-      {{ t('mixtape.studio.editTransition') }}
-    </button>
-    <button
-      v-if="canCheckTransition"
-      type="button"
-      class="mixtape-track-menu__item"
-      @click="emit('audition-transition')"
-    >
-      <ContextMenuIcon action="mixtape.audition.menu" />
-      {{ t('mixtape.audition.menu') }}
-    </button>
-    <button
-      v-if="canCheckTransition"
-      type="button"
-      class="mixtape-track-menu__item review-menu-action"
-      :disabled="!reviewAvailable"
-      @click="emit('review-transition')"
-    >
-      <ContextMenuIcon action="mixtape.review.mark" />
-      {{ t(reviewMarked ? 'mixtape.review.clear' : 'mixtape.review.mark') }}
-    </button>
-    <button
-      v-if="canCheckTransition"
-      type="button"
-      class="mixtape-track-menu__item"
-      @click="emit('check-transition')"
-    >
-      <ContextMenuIcon action="mixtape.levelCheck.menu" />
-      {{ t('mixtape.levelCheck.menu') }}
-    </button>
-    <button
-      v-if="vocalOnlyLabel"
-      type="button"
-      class="mixtape-track-menu__item"
-      @click="emit('toggle-vocal-only')"
-    >
-      <ContextMenuIcon action="mixtape.keepVocalsHere" />
-      {{ vocalOnlyLabel }}
-    </button>
-    <button
-      v-for="stem in swapStems"
-      :key="stem"
-      class="mixtape-track-menu__item"
-      type="button"
-      @click="applyStemSwap(stem)"
-    >
-      <ContextMenuIcon action="mixtape.swapStemHere" />
-      {{ t('mixtape.swapStemHere', { stem: t(STEM_PARAM_LABEL_KEY[stem]) }) }}
-    </button>
-    <hr v-if="canCheckTransition" class="mixtape-track-menu__divider" />
-    <button
-      v-if="sourceMenu.visible.value"
-      class="mixtape-track-menu__item"
-      type="button"
-      :disabled="sourceMenu.busy.value"
-      @click="sourceMenu.run"
-    >
-      <ContextMenuIcon :action="sourceMenu.action.value" />
-      {{ t(sourceMenu.action.value) }}
-    </button>
-    <button class="mixtape-track-menu__item" type="button" @click="handleTrackMenuAdjustGrid">
-      <ContextMenuIcon action="mixtape.adjustGridMenu" />
-      {{ t('mixtape.adjustGridMenu') }}
-    </button>
-    <button
-      class="mixtape-track-menu__item"
-      type="button"
-      @click="handleTrackMenuToggleMasterTempo"
-    >
-      <ContextMenuIcon action="mixtape.masterTempoMenu" />
-      <span>{{ t('mixtape.masterTempoMenu') }}</span>
-      <span class="mixtape-track-menu__check">{{ trackMenuMasterTempoChecked ? '✓' : '' }}</span>
-    </button>
-    <button
-      class="mixtape-track-menu__item"
-      type="button"
-      @click="handleTrackMenuRemoveFromMixtape"
-    >
-      <ContextMenuIcon action="mixtape.removeFromPlaylistMenu" />
-      {{ t('mixtape.removeFromPlaylistMenu') }}
-    </button>
+    <template v-if="choosingPoint && pointMenu">
+      <button
+        type="button"
+        class="mixtape-track-menu__item"
+        data-point-back
+        @click="choosingPoint = false"
+      >
+        ‹ {{ t('mixtape.studio.pointMenu') }} ·
+        {{ formatTransitionTime(pointMenu.time.value ?? 0) }}
+      </button>
+      <hr class="mixtape-track-menu__divider" />
+      <button
+        v-for="option in studioPointOptions"
+        :key="option.key"
+        type="button"
+        :data-point-add="option.param"
+        :disabled="
+          pointMenu.disabled.value ||
+          (pointMenu.stem.value && ['low', 'mid', 'high'].includes(option.param))
+        "
+        class="mixtape-track-menu__item"
+        @click="pointMenu.insert(option.param)"
+      >
+        {{ t(option.label) }}
+        <span class="mixtape-track-menu__check">{{ option.key }}</span>
+      </button>
+      <hr v-if="pointMenu.resets.value.length" class="mixtape-track-menu__divider" />
+      <button
+        v-for="group of pointMenu.resets.value"
+        :key="group"
+        :data-automation-reset="group"
+        class="mixtape-track-menu__item"
+        type="button"
+        :disabled="pointMenu.disabled.value"
+        @click="pointMenu.reset(group)"
+      >
+        <ContextMenuIcon action="mixtape.studio.fxClearTrack" />
+        {{ t(group === 'effects' ? 'mixtape.studio.resetBlocks' : 'mixtape.studio.clearSong') }}
+      </button>
+    </template>
+    <template v-else>
+      <button
+        v-if="pointMenu && pointMenu.time.value !== undefined"
+        data-track-automation
+        type="button"
+        class="mixtape-track-menu__item"
+        :disabled="pointMenu.disabled.value"
+        @click="choosingPoint = true"
+      >
+        <ContextMenuIcon action="mixtape.studio.pointMenu" />
+        {{ t('mixtape.studio.trackAutomation') }}
+        <span class="mixtape-track-menu__check">›</span>
+      </button>
+      <MixtapeScratchInsert
+        v-if="pointMenu && pointMenu.time.value !== undefined"
+        v-slot="{ enter, expanded }"
+        :disabled="pointMenu.disabled.value"
+        @insert="(range, beats) => pointMenu?.insert('scratch', range, beats)"
+      >
+        <button
+          class="mixtape-track-menu__item"
+          data-insert-scratch
+          type="button"
+          :disabled="pointMenu.disabled.value"
+          :aria-expanded="expanded"
+          aria-haspopup="true"
+          @click="enter"
+          @keydown.right.prevent.stop="enter"
+        >
+          <ContextMenuIcon action="mixtape.studio.scratchAddMenu" />
+          {{ t('mixtape.studio.scratchAddMenu') }}
+          <span class="mixtape-track-menu__check">›</span>
+        </button>
+      </MixtapeScratchInsert>
+      <button
+        v-if="canCheckTransition"
+        type="button"
+        class="mixtape-track-menu__item mixtape-track-menu__edit"
+        @click="emit('edit-transition')"
+      >
+        <ContextMenuIcon action="mixtape.studio.editTransition" />
+        {{ t('mixtape.studio.editTransition') }}
+      </button>
+      <button
+        v-if="canCheckTransition"
+        type="button"
+        class="mixtape-track-menu__item"
+        @click="emit('audition-transition')"
+      >
+        <ContextMenuIcon action="mixtape.audition.menu" />
+        {{ t('mixtape.audition.menu') }}
+      </button>
+      <button
+        v-if="canCheckTransition"
+        type="button"
+        class="mixtape-track-menu__item review-menu-action"
+        :disabled="!reviewAvailable"
+        @click="emit('review-transition')"
+      >
+        <ContextMenuIcon action="mixtape.review.mark" />
+        {{ t(reviewMarked ? 'mixtape.review.clear' : 'mixtape.review.mark') }}
+      </button>
+      <button
+        v-if="canCheckTransition"
+        type="button"
+        class="mixtape-track-menu__item"
+        @click="emit('check-transition')"
+      >
+        <ContextMenuIcon action="mixtape.levelCheck.menu" />
+        {{ t('mixtape.levelCheck.menu') }}
+      </button>
+      <button
+        v-if="vocalOnlyLabel"
+        type="button"
+        class="mixtape-track-menu__item"
+        @click="emit('toggle-vocal-only')"
+      >
+        <ContextMenuIcon action="mixtape.keepVocalsHere" />
+        {{ vocalOnlyLabel }}
+      </button>
+      <button
+        v-for="stem in swapStems"
+        :key="stem"
+        class="mixtape-track-menu__item"
+        type="button"
+        @click="applyStemSwap(stem)"
+      >
+        <ContextMenuIcon action="mixtape.swapStemHere" />
+        {{ t('mixtape.swapStemHere', { stem: t(STEM_PARAM_LABEL_KEY[stem]) }) }}
+      </button>
+      <hr v-if="canCheckTransition" class="mixtape-track-menu__divider" />
+      <button
+        v-if="sourceMenu.visible.value"
+        class="mixtape-track-menu__item"
+        type="button"
+        :disabled="sourceMenu.busy.value"
+        @click="sourceMenu.run"
+      >
+        <ContextMenuIcon :action="sourceMenu.action.value" />
+        {{ t(sourceMenu.action.value) }}
+      </button>
+      <button class="mixtape-track-menu__item" type="button" @click="handleTrackMenuAdjustGrid">
+        <ContextMenuIcon action="mixtape.adjustGridMenu" />
+        {{ t('mixtape.adjustGridMenu') }}
+      </button>
+      <button
+        class="mixtape-track-menu__item"
+        type="button"
+        @click="handleTrackMenuToggleMasterTempo"
+      >
+        <ContextMenuIcon action="mixtape.masterTempoMenu" />
+        <span>{{ t('mixtape.masterTempoMenu') }}</span>
+        <span class="mixtape-track-menu__check">{{ trackMenuMasterTempoChecked ? '✓' : '' }}</span>
+      </button>
+      <button
+        class="mixtape-track-menu__item"
+        type="button"
+        @click="handleTrackMenuRemoveFromMixtape"
+      >
+        <ContextMenuIcon action="mixtape.removeFromPlaylistMenu" />
+        {{ t('mixtape.removeFromPlaylistMenu') }}
+      </button>
+    </template>
   </div>
   <MixtapeBeatAlignDialog
     v-if="beatAlignDialogVisible && beatAlignTrack"

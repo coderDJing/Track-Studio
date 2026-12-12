@@ -1,0 +1,160 @@
+<script setup lang="ts">
+import { computed, shallowRef, watch } from 'vue'
+import MixtapePhraseEdges from './MixtapePhraseEdges.vue'
+import MixtapePhraseMenu from './MixtapePhraseMenu.vue'
+import { phraseSourcePoint } from '../../composables/mixtape/studioPhraseChanges'
+import { useI18n } from 'vue-i18n'
+import { formatPlayerTime } from '@shared/playerTime'
+import type { MixtapeTrack } from '../../composables/mixtape/types'
+import { studioTrackPhrases } from '../../composables/mixtape/studioTrackPhrases'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+const { track, duration, origin } = defineProps<{
+  track: MixtapeTrack
+  duration: number
+  selectedStart?: number
+  origin: number
+}>()
+const emit = defineEmits<{
+  select: [id: string, phrase: ReturnType<typeof studioTrackPhrases>[number]]
+}>()
+const { t } = useI18n()
+const phrases = computed(() => studioTrackPhrases(track, duration))
+type Phrase = (typeof phrases.value)[number]
+const menu = shallowRef<{
+  index: number
+  x: number
+  y: number
+  source: number
+  local: number
+  free: boolean
+  label: string
+}>()
+watch(
+  () => [track.id, track.studioPhrases, track.studioSongStructure],
+  () => {
+    menu.value = undefined
+  }
+)
+function openMenu(event: MouseEvent, p: Phrase) {
+  const target = event.currentTarget as HTMLElement
+  const rect = target.closest('.phrase-rail')!.getBoundingClientRect()
+  const left = rect.left + p.left * rect.width
+  const width = p.width * rect.width
+  const keyboard = event.clientX === 0 && event.clientY === 0
+  const x = keyboard ? left + width / 2 : event.clientX
+  const y = keyboard ? rect.bottom : event.clientY
+  const point = phraseSourcePoint(track, duration, p, (x - left) / Math.max(1, width), event.altKey)
+  menu.value = { index: p.index, x, y, ...point, free: event.altKey, label: p.label }
+}
+function hint(p: Phrase) {
+  const title = t('mixtape.studio.selectPhrase', {
+    section: p.label,
+    time: formatPlayerTime(origin + p.start)
+  })
+  const time =
+    p.fillStart === undefined ? title : title + ' · Fill ' + formatPlayerTime(origin + p.fillStart)
+  const label = track.studioPhrases ? time + ' · ' + t('mixtape.studio.phraseCustom') : time
+  return label + ' · ' + t('mixtape.studio.phrasePopup')
+}
+</script>
+<template>
+  <div v-if="phrases.length" class="phrase-rail">
+    <BubbleBoxTrigger
+      v-for="p in phrases"
+      :key="p.start"
+      tag="button"
+      type="button"
+      :data-phrase="p.kind"
+      :aria-pressed="selectedStart === p.start"
+      :style="{
+        left: p.left * 100 + '%',
+        width: p.width * 100 + '%',
+        '--ink': 'var(--structure-' + p.role + ')'
+      }"
+      :title="hint(p)"
+      :aria-label="hint(p)"
+      @pointerdown.stop
+      @mousedown.stop
+      @click.stop="emit('select', track.id, p)"
+      @contextmenu.prevent.stop="openMenu($event, p)"
+      @dblclick.stop
+    >
+      <i
+        v-if="p.fillStart !== undefined"
+        class="phrase-fill"
+        aria-hidden="true"
+        :style="{ width: (100 * (p.end - p.fillStart)) / (p.end - p.start) + '%' }"
+      />
+      <span>{{ p.label }}</span>
+    </BubbleBoxTrigger>
+    <MixtapePhraseEdges
+      v-if="phrases.length > 1"
+      :track="track"
+      :duration="duration"
+      :origin="origin"
+      :phrases="phrases"
+      @menu="openMenu"
+    />
+    <MixtapePhraseMenu
+      v-if="menu"
+      :key="menu.index"
+      :at="menu"
+      :track="track"
+      :duration="duration"
+      :origin="origin"
+      @close="menu = undefined"
+    />
+  </div>
+</template>
+<style scoped lang="scss">
+@use '../../styles/structurePalette' as palette;
+.phrase-rail {
+  @include palette.dark;
+  position: relative;
+  width: 100%;
+  height: 17px;
+  overflow: hidden;
+  font-size: 10px;
+}
+button {
+  position: absolute;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+  text-align: start;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: inherit;
+  color: var(--text);
+  border: 0;
+  border-left: 2px solid var(--ink);
+  background: color-mix(in srgb, var(--ink) 29%, var(--bg));
+  cursor: pointer;
+}
+button span {
+  display: block;
+  position: relative;
+  padding-inline: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phrase-fill {
+  position: absolute;
+  pointer-events: none;
+  inset: 0 0 0 auto;
+  border-inline-start: 1px solid var(--ink);
+  background: repeating-linear-gradient(135deg, transparent 0 2px, var(--structure-fill) 2px 3px);
+  opacity: 0.33;
+}
+button[aria-pressed='true'] {
+  box-shadow: inset 0 -2px var(--ink);
+  background: color-mix(in srgb, var(--ink) 50%, var(--bg));
+}
+:global(.theme-light .phrase-rail) {
+  @include palette.light;
+}
+button:hover,
+button:focus-visible {
+  background: color-mix(in srgb, var(--ink) 55%, var(--bg));
+}
+</style>

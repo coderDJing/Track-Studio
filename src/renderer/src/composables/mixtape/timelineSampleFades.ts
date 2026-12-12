@@ -1,3 +1,4 @@
+import { sampleFadeLevel } from '@shared/mixtapeSampleClips'
 import type { TransportEntry } from './timelineTransportAudioData'
 
 export function scheduleSampleFades(
@@ -13,13 +14,26 @@ export function scheduleSampleFades(
   offset += entry.sampleFadeOffset ?? 0
   const duration = entry.sampleFadeDuration ?? entry.duration
   const exit = duration - fadeOut
-  const level = Math.max(
-    0,
-    Math.min(1, fadeIn ? offset / fadeIn : 1, fadeOut ? (duration - offset) / fadeOut : 1)
+  // The same curve drives the timeline, live playback and chunked offline renders.
+  const level = Math.min(
+    fadeIn ? sampleFadeLevel(offset / fadeIn, entry.fadeInBend) : 1,
+    fadeOut ? sampleFadeLevel((duration - offset) / fadeOut, entry.fadeOutBend) : 1
   )
+  function ramp(start: number, length: number, bend: number | undefined, out: boolean) {
+    const steps = bend ? 64 : 1
+    for (let i = 1; i <= steps; i++) {
+      const ratio = i / steps
+      const sec = start + length * ratio
+      if (sec <= offset) continue
+      volume.linearRampToValueAtTime(
+        sampleFadeLevel(out ? 1 - ratio : ratio, bend),
+        when + sec - offset
+      )
+    }
+  }
   volume.setValueAtTime(level, when)
-  if (offset < fadeIn) volume.linearRampToValueAtTime(1, when + fadeIn - offset)
+  if (offset < fadeIn) ramp(0, fadeIn, entry.fadeInBend, false)
   if (!fadeOut || offset >= duration) return
   if (offset < exit) volume.setValueAtTime(1, when + exit - offset)
-  volume.linearRampToValueAtTime(0, when + duration - offset)
+  ramp(exit, fadeOut, entry.fadeOutBend, true)
 }

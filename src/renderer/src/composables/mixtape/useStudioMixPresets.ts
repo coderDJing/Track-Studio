@@ -1,3 +1,4 @@
+import { applyPairFxSet, pairFxSet, type StudioFxSetChange } from '@shared/mixtapeStudioFxSet'
 import type { AutomationChange } from '@shared/mixtapeTransitionMove'
 import type { useMixtape } from '../useMixtape'
 import { clubCraftMixPresetLanes, type ClubCraftMixPreset } from './clubCraftTransitionPresets'
@@ -15,11 +16,11 @@ export function useStudioMixPresets(
   notify: (message: string) => void
 ) {
   const { envelopeEditor, projectGainBusy } = ui
-  return async (
+  async function applyBuiltIn(
     preset: ClubCraftMixPreset,
     target: TransitionPair,
     transitionPresetKey: string
-  ) => {
+  ) {
     if (
       projectGainBusy.value ||
       envelopeEditor.savingStemEdit.value ||
@@ -52,9 +53,22 @@ export function useStudioMixPresets(
       const before = cloneEnvelope(track[field] ?? [])
       if (signature(base) !== signature(after)) changes.push({ id: track.id, field, before, after })
     }
-    if (!changes.length) return
+    await applyChanges(changes, transitionPresetKey)
+  }
+  async function applyChanges(
+    changes: AutomationChange[],
+    transitionPresetKey?: string,
+    effects?: StudioFxSetChange
+  ) {
+    if (
+      (!changes.length && !effects) ||
+      mix.outputRunning.value ||
+      envelopeEditor.isEnvelopeGestureActive.value
+    )
+      return
+    const playlistId = mix.mixtapePlaylistId.value
 
-    async function save(batch: AutomationChange[]) {
+    async function save(batch: AutomationChange[], fx?: StudioFxSetChange, reportFailure = true) {
       if (projectGainBusy.value || mix.mixtapePlaylistId.value !== playlistId) return false
       projectGainBusy.value = true
       try {
@@ -67,36 +81,70 @@ export function useStudioMixPresets(
           })
         )
           return false
-        await window.electron.ipcRenderer.invoke('mixtape:move-transition', {
-          playlistId,
-          changes: batch
-        })
+        if (fx) {
+          const { outgoingId, incomingId, before, after } = fx
+          const outgoing = mix.tracks.value.find((t) => t.id === outgoingId)
+          if (!outgoing || signature(pairFxSet(outgoing, incomingId)) !== signature(before))
+            throw Error('MIXTAPE_STUDIO_TRANSITION_EFFECT_CHANGED')
+          const saved = await window.electron.ipcRenderer.invoke('mixtape:studio-transition-fx', {
+            playlistId,
+            outgoingId,
+            incomingId,
+            before: before.effects,
+            beforeKey: before.keyChange ?? null,
+            afterKey: after.keyChange ?? null,
+            beforeRanges: before.ranges,
+            after: after.effects,
+            afterRanges: after.ranges,
+            automation: batch
+          })
+          if (!saved) throw Error('MIXTAPE_STUDIO_TRANSITION_EFFECT_CHANGED')
+          if (mix.mixtapePlaylistId.value !== playlistId) return false
+          const current = mix.tracks.value.find((t) => t.id === outgoingId)
+          if (current) applyPairFxSet(current, incomingId, after)
+        } else {
+          await window.electron.ipcRenderer.invoke('mixtape:move-transition', {
+            playlistId,
+            changes: batch
+          })
+        }
         if (mix.mixtapePlaylistId.value !== playlistId) return false
         for (const change of batch) {
           const track = mix.tracks.value.find(({ id }) => id === change.id)
           if (track)
             Object.assign(track, { [change.field]: change.after.length ? change.after : undefined })
         }
+        if (transitionPresetKey && (mix.transportPlaying.value || mix.transportDecoding.value))
+          void mix.startTransportFrom(mix.playheadSec.value)
         return true
       } catch (error) {
         console.error('[mixtape] could not save transition preset', error)
-        notify(mix.t('mixtape.studio.presetSaveFailed'))
+        if (reportFailure)
+          notify(
+            mix.t(
+              transitionPresetKey ? 'mixtape.studio.presetSaveFailed' : 'mixtape.studio.recordError'
+            )
+          )
         return false
       } finally {
         projectGainBusy.value = false
       }
     }
-    if (await save(changes)) {
+    if (await save(changes, effects, !!transitionPresetKey)) {
+      const reversedFx = effects && { ...effects, before: effects.after, after: effects.before }
       const reversed = changes.map((entry) => ({
         ...entry,
         before: entry.after,
         after: entry.before
       }))
       envelopeEditor.pushExternalUndoStep(
-        () => save(reversed),
-        () => save(changes),
+        () => save(reversed, reversedFx),
+        () => save(changes, effects),
         transitionPresetKey
       )
+      return true
     }
+    return false
   }
+  return { applyBuiltIn, applyChanges }
 }

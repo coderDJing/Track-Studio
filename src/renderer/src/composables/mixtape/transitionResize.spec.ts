@@ -79,6 +79,21 @@ describe('resizing the entire song overlap', () => {
       )
     ).toEqual([])
   })
+  it('retains the source time of automation hidden by an existing splice', () => {
+    const clock = { start: 0, base: 20, duration: 16, cuts: [{ startSec: 4, endSec: 8, pass: 0 }] }
+    const track = {
+      id: 'a',
+      lowEnvelope: [p(0, 1), p(6, 0.6), p(12, 0.8), p(20, 1)]
+    } as MixtapeTrack
+    const edits = resizeTrackAutomation(
+      track,
+      clock,
+      clock,
+      { start: 8, end: 16 },
+      { start: 8, end: 12 }
+    )
+    expect(edits?.[0].after).toContainEqual(p(6, 0.6))
+  })
   it('reverses layout guards as well as positions and automation', () => {
     const before = [p(0, 1), p(10, 0.1)],
       after = [p(0, 1), p(20, 0.1)]

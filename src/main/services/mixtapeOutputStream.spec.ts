@@ -2,11 +2,98 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { normalizeCompressor } from '../../shared/mixtapeStudioMaster'
 import { startOutputStream } from './mixtapeOutputStream'
 
-vi.mock('../ffmpeg', () => ({}))
-vi.mock('./mixtapeStemSeparationShared', () => ({}))
-vi.mock('./mixtapeOutput', () => ({}))
+// FRKB_TEST_VST3_GAIN points to the built vst3-rs gain example.
+const gain = process.env.FRKB_TEST_VST3_GAIN
+vi.mock('./mixtapeVstCatalog', () => ({
+  installedVst: async (uid: string) => ({ uid, file: gain }),
+  vstBinary: () =>
+    join(
+      process.cwd(),
+      'rust_package/vst-host/target/bundle',
+      process.platform === 'win32' ? 'frkb-vst-host.exe' : 'frkb-vst-host'
+    )
+}))
+
+const encoder = join(
+  process.cwd(),
+  'vendor',
+  'ffmpeg',
+  process.platform + '-' + process.arch,
+  process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+)
+vi.mock('../ffmpeg', () => ({
+  resolveBundledFfmpegPath: () => encoder,
+  ensureExecutableOnMac: () => {}
+}))
+vi.mock('./mixtapeStemSeparationShared', () => ({
+  runProcess: (file: string, args: string[]) => execFileSync(file, args, { windowsHide: true })
+}))
+vi.mock('./mixtapeOutput', () => ({
+  resolveOutputFilePath: (dir: string, name: string, format: string) =>
+    join(dir, name + '.' + format)
+}))
+
+it.runIf(gain && existsSync(encoder))(
+  'prints automation once on the summed master, before trim, across a partial final packet',
+  async () => {
+    const slot = {
+      id: 'one',
+      uid: '6E33225254224A00AA69301AF318797D',
+      name: 'Gain',
+      bypass: false,
+      mix: 0.5,
+      lanes: [
+        {
+          id: 0,
+          points: [
+            [0, 1],
+            [0.9, 0.25],
+            [2, 0.25]
+          ] as [number, number][]
+        }
+      ]
+    }
+    const settings = {
+      autoGain: false,
+      limiter: false,
+      vst: [slot, { ...slot, id: 'two', mix: 1 }, { ...slot, id: 'skip', bypass: true }]
+    }
+    const stream = await startOutputStream(
+      {
+        outputFilename: 'insert',
+        outputPath: dir,
+        outputFormat: 'wav',
+        bitDepth: 32,
+        trimFrames: { start: 65535, end: 65538 }
+      },
+      48000,
+      65538
+    )
+    try {
+      await stream.add(65535, new Float32Array([0.4, -0.3, 0.6, -0.5, 0.2, 0.1]))
+      await stream.add(65536, new Float32Array([0.2, 0.1]))
+      const peak = await stream.peak(settings)
+      expect(peak.peak).toBeCloseTo(0.8 * 0.625 * 0.25, 6)
+      expect(peak.sec).toBe(65536 / 48000)
+      expect(await stream.peak(settings)).toEqual(peak)
+      const target = await stream.finish(false, settings)
+      const pcm = execFileSync(encoder, ['-v', 'error', '-i', target, '-f', 'f32le', '-'], {
+        windowsHide: true
+      })
+      expect(pcm.length).toBe(24)
+      ;[0.4, -0.3, 0.8, -0.4, 0.2, 0.1].forEach((v, i) =>
+        expect(pcm.readFloatLE(i * 4)).toBeCloseTo(v * 0.625 * 0.25, 6)
+      )
+    } finally {
+      await stream.close()
+    }
+  }
+)
 
 let dir: string
 beforeEach(async () => {
@@ -14,6 +101,35 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
+})
+
+it('measures master gain after compressor makeup without leaking excluded peaks or limiter boost', async () => {
+  const settings = {
+    autoGain: false,
+    limiter: false,
+    limitGain: 20,
+    compressor: normalizeCompressor({ enabled: true, makeup: 6, ratio: 1 })
+  }
+  const dest = {
+    outputPath: dir,
+    outputFormat: 'wav' as const,
+    outputFilename: 'gain',
+    masterGainDb: 6,
+    trimFrames: { start: 1, end: 3 }
+  }
+  const stream = await startOutputStream(dest, 48000, 4)
+  try {
+    await stream.add(0, new Float32Array([1, -1, 0.1, 0.1, 0.1, -0.5, 0.9, 0.8]))
+    const { peak, sec } = await stream.peak(settings)
+    expect(peak).toBeCloseTo(0.5 * 10 ** (12 / 20), 5)
+    expect(sec).toBe(2 / 48000)
+  } finally {
+    await stream.close()
+  }
+  for (const n of [NaN, Infinity, 13, -25])
+    await expect(startOutputStream({ ...dest, masterGainDb: n }, 48000, 4)).rejects.toThrow(
+      'MIXTAPE_INVALID_OUTPUT'
+    )
 })
 
 it('sums overlapping voices before measuring the peak and preserves the exact frame across disk blocks', async () => {
@@ -52,3 +168,66 @@ it('abandons a partial file on cancellation and rejects a block outside the mast
   }
   expect(await readdir(dir)).toEqual([])
 })
+
+it('excludes limiter preroll from the peak scan and validates trim bounds', async () => {
+  const destination = {
+    outputPath: dir,
+    outputFormat: 'flac' as const,
+    outputFilename: 'test',
+    trimFrames: { start: 1, end: 3 }
+  }
+  await expect(startOutputStream(destination, 48000, 2)).rejects.toThrow('MIXTAPE_INVALID_OUTPUT')
+  const stream = await startOutputStream(destination, 48000, 4)
+  try {
+    await stream.add(0, new Float32Array([1, 1, 0.2, 0.1, 0.6, 0, 1.5, 1.5]))
+    const { peak, sec } = await stream.peak()
+    expect(peak).toBeCloseTo(0.6)
+    expect(sec).toBe(2 / 48000)
+  } finally {
+    await stream.close()
+  }
+})
+
+it.runIf(existsSync(encoder))(
+  'exports the exact limited master frames as 24-bit FLAC',
+  async () => {
+    const frames = 96000
+    const trim = { start: 45133, end: 79542 }
+    const samples = Float32Array.from(
+      { length: frames * 2 },
+      (_, i) => Math.sin(i / 43) * (i < trim.start * 2 ? 1.4 : 0.6)
+    )
+    async function encode(format: 'wav' | 'flac') {
+      const stream = await startOutputStream(
+        {
+          outputPath: dir,
+          outputFilename: 'master',
+          outputFormat: format,
+          bitDepth: 24,
+          trimFrames: format === 'flac' ? trim : undefined
+        },
+        48000,
+        frames
+      )
+      try {
+        await stream.add(0, samples.subarray(0, 96000))
+        await stream.add(48000, samples.subarray(96000))
+        await stream.peak()
+        const path = await stream.finish('studio')
+        if (format === 'flac') {
+          const info = readFileSync(path).readBigUInt64BE(18)
+          expect(Number((info >> 36n) & 31n) + 1).toBe(24)
+        }
+        return execFileSync(encoder, ['-v', 'error', '-i', path, '-f', 's24le', '-'], {
+          windowsHide: true
+        })
+      } finally {
+        await stream.close()
+      }
+    }
+    const full = await encode('wav')
+    const part = await encode('flac')
+    expect(part.length).toBe((trim.end - trim.start) * 6)
+    expect(part.equals(full.subarray(trim.start * 6, trim.end * 6))).toBe(true)
+  }
+)

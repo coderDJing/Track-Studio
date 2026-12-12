@@ -15,11 +15,15 @@ files:
   - '!tmp{,/**/*}'
   - '!.codex_tmp{,/**/*}'
   - '!test-data{,/**/*}'
+  - '!rust_package/vst-host{,/**/*}'
+  - '!node_modules/rust_package/vst-host{,/**/*}'
   - '!grid-analysis-lab{,/**/*}'
   - '!structure-analysis-lab{,/**/*}'
 asarUnpack:
   - resources/**
 extraResources:
+  - from: rust_package/vst-host/target/bundle
+    to: vst-host
   - from: THIRD_PARTY_NOTICES.md
     to: licenses/THIRD_PARTY_NOTICES.md
   - from: LICENSE

@@ -1,3 +1,5 @@
+import { spliceEnvelope, spliceMutes } from './spliceAutomation'
+import { resolveMixtapeTrackLoopTileSections } from './mixtapeTrackLoop'
 import { buildTrackRuntimeTempoSnapshot } from '@renderer/composables/mixtape/trackRuntimeTempoSnapshot'
 import {
   MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
@@ -94,7 +96,8 @@ export const createGainEnvelopeTrackStateModule = (params: {
       cached.zoom === zoom &&
       cached.beatGridMapSignature === track.beatGridMap?.signature &&
       cached.loopSignature ===
-        buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment)
+        buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment) +
+          JSON.stringify(track.studioCuts ?? [])
     ) {
       return cached
     }
@@ -109,7 +112,9 @@ export const createGainEnvelopeTrackStateModule = (params: {
       sourceDurationSec,
       zoom,
       beatGridMapSignature: track.beatGridMap?.signature,
-      loopSignature: buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment),
+      loopSignature:
+        buildMixtapeTrackLoopSignature(track.loopSegments ?? track.loopSegment) +
+        JSON.stringify(track.studioCuts ?? []),
       visibleGridLines: snapshot.visibleGridLines,
       visibleGridSegments: buildVisibleGridSegmentsFromLines(
         snapshot.visibleGridLines,
@@ -205,6 +210,21 @@ export const createGainEnvelopeTrackStateModule = (params: {
     return clampNumber(Number(payload.sec) || 0, minSec, maxSec)
   }
 
+  function cutWindow(track: MixtapeTrack, duration: number) {
+    if (!track.studioCuts?.length) return
+    const { snapshot } = resolveTrackGridRuntime(track, duration)
+    return {
+      base: snapshot.baseDurationSec,
+      sections: resolveMixtapeTrackLoopTileSections({
+        baseDurationSec: snapshot.baseDurationSec,
+        localStartSec: 0,
+        localEndSec: duration,
+        loopSegments: snapshot.timeMapInput.loopSegments,
+        cuts: snapshot.timeMapInput.localCuts
+      })
+    }
+  }
+
   const resolveTrackEnvelopeState = (trackId: string, param: MixtapeEnvelopeParamId) => {
     const safeTrackId = String(trackId || '').trim()
     const track = params.tracks.value.find((item) => item.id === safeTrackId) || null
@@ -219,11 +239,15 @@ export const createGainEnvelopeTrackStateModule = (params: {
     const durationSec =
       Number.isFinite(rawDurationSec) && rawDurationSec > 0 ? Math.max(0, rawDurationSec) : 0
     const envelopeField = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]
-    const points = normalizeMixEnvelopePoints(param, track[envelopeField], durationSec)
+    const cut = cutWindow(track, durationSec)
+    const projection = cut && spliceEnvelope(param, track[envelopeField], cut.base, cut.sections)
+    const points =
+      projection?.points ?? normalizeMixEnvelopePoints(param, track[envelopeField], durationSec)
     return {
       track,
       durationSec,
-      points
+      points,
+      projection
     }
   }
 
@@ -240,11 +264,15 @@ export const createGainEnvelopeTrackStateModule = (params: {
     const rawDurationSec = params.resolveTrackDurationSeconds(track)
     const durationSec =
       Number.isFinite(rawDurationSec) && rawDurationSec > 0 ? Math.max(0, rawDurationSec) : 0
-    const segments = normalizeVolumeMuteSegments(track.volumeMuteSegments, durationSec)
+    const cut = cutWindow(track, durationSec)
+    const projection = cut && spliceMutes(track.volumeMuteSegments, cut.base, cut.sections)
+    const segments =
+      projection?.segments ?? normalizeVolumeMuteSegments(track.volumeMuteSegments, durationSec)
     return {
       track,
       durationSec,
-      segments
+      segments,
+      projection
     }
   }
 

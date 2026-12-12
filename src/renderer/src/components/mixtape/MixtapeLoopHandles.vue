@@ -1,0 +1,153 @@
+<script setup lang="ts">
+import { onBeforeUnmount, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { formatTransitionTime } from '@shared/playerTime'
+import type { useStudioLoopRegion } from '../../composables/mixtape/useStudioLoopRegion'
+import type { LoopPart } from '../../composables/mixtape/studioLoopEdit'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+const props = defineProps<{
+  region: ReturnType<typeof useStudioLoopRegion>
+  position: { left: string; width: string }
+}>()
+const { t } = useI18n()
+const grip = shallowRef<{ id: number; x: number; part: LoopPart; el: HTMLElement }>()
+function begin(e: PointerEvent, part: LoopPart) {
+  if (grip.value || !e.isPrimary || e.button !== 0 || e.shiftKey) return
+  e.stopPropagation()
+  e.preventDefault()
+  const el = e.currentTarget as HTMLElement
+  el.focus({ preventScroll: true })
+  el.setPointerCapture(e.pointerId)
+  grip.value = { el, part, id: e.pointerId, x: e.clientX }
+}
+function move(e: PointerEvent) {
+  if (!grip.value || e.pointerId !== grip.value.id) return
+  e.stopPropagation()
+  const dx = e.clientX - grip.value.x
+  if (Math.abs(dx) < 2) props.region.cancel()
+  else props.region.adjust(grip.value.part, dx, e.altKey)
+}
+function finish(e: PointerEvent) {
+  if (!grip.value || e.pointerId !== grip.value.id) return
+  move(e)
+  grip.value = undefined
+  props.region.applyDraft()
+}
+function cancel() {
+  if (!grip.value) return
+  const { el, id } = grip.value
+  grip.value = undefined
+  props.region.cancel()
+  if (el.hasPointerCapture(id)) el.releasePointerCapture(id)
+}
+function key(e: KeyboardEvent, part: LoopPart) {
+  if (e.key === 'Escape' && grip.value) cancel()
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+    props.region.step(part, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 4 : 1))
+  else return
+  e.preventDefault()
+  e.stopPropagation()
+}
+watch(props.region.range, cancel)
+onBeforeUnmount(cancel)
+</script>
+<template>
+  <div class="loop-band" :style="position">
+    <BubbleBoxTrigger
+      v-for="part in ['start', 'move', 'end'] as const"
+      :key="part"
+      tag="button"
+      type="button"
+      :data-loop-grip="part"
+      :aria-label="t('mixtape.studio.loopEdit.' + part)"
+      :title="
+        grip || region.draft.value
+          ? ''
+          : t('mixtape.studio.loopEdit.' + part) + ' · ' + t('mixtape.studio.loopEdit.hint')
+      "
+      @pointerdown="begin($event, part)"
+      @pointermove="move"
+      @pointerup="finish"
+      @pointercancel="cancel"
+      @lostpointercapture="cancel"
+      @keydown="key($event, part)"
+      @click.stop
+      @mousedown.stop
+    />
+  </div>
+  <output
+    v-if="region.draft.value"
+    :style="{ left: `clamp(78px, calc(${position.left} + ${position.width} / 2), 100% - 78px)` }"
+    >{{ formatTransitionTime(region.draft.value.start) }} –
+    {{ formatTransitionTime(region.draft.value.end) }}</output
+  >
+</template>
+<style scoped>
+.loop-band {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-inline: 1px solid var(--studio-amber);
+  background: color-mix(in srgb, var(--studio-amber) 17%, transparent);
+}
+button {
+  position: absolute;
+  pointer-events: auto;
+  top: 0;
+  height: 100%;
+  width: 9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  cursor: ew-resize;
+}
+button::before {
+  content: '';
+  position: absolute;
+  inset: 0 2px 32%;
+  background: var(--studio-amber);
+  border-radius: 0 0 2px 2px;
+}
+button:hover::before,
+button:focus-visible::before {
+  background: var(--text);
+}
+[data-loop-grip='start'] {
+  right: 100%;
+  margin-right: -2px;
+}
+[data-loop-grip='end'] {
+  left: 100%;
+  margin-left: -2px;
+}
+[data-loop-grip='move'] {
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 9px;
+  cursor: grab;
+}
+[data-loop-grip='move']::before {
+  inset: 0 0 auto;
+  height: 3px;
+}
+[data-loop-grip='move']:active {
+  cursor: grabbing;
+}
+output {
+  position: absolute;
+  top: 5px;
+  z-index: 6;
+  pointer-events: none;
+  transform: translateX(-50%);
+  background: var(--bg-elev);
+  color: var(--text);
+  white-space: nowrap;
+  padding: 1px 5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+</style>

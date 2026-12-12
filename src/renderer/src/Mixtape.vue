@@ -1,19 +1,17 @@
 <script setup lang="ts">
+import { useStudioListening } from './composables/mixtape/useStudioListening'
 import { useMixtapeTransportToast } from './composables/mixtape/useMixtapeTransportToast'
 import MixtapeStatusOverlays from './components/mixtape/MixtapeStatusOverlays.vue'
 import MixtapeTransitionRuler from './components/mixtape/MixtapeTransitionRuler.vue'
 import MixtapeTransitionLevelResult from './components/mixtape/MixtapeTransitionLevelResult.vue'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import titleComponent from '@renderer/components/titleComponent.vue'
-import TitleBarAudioVisualizer from '@renderer/components/TitleBarAudioVisualizer.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import MixtapeDialogsLayer from '@renderer/components/MixtapeDialogsLayer.vue'
 import MixtapeGlobalBpmEditor from '@renderer/components/mixtape/MixtapeGlobalBpmEditor.vue'
-import MixtapeShortcutGuide from '@renderer/components/mixtape/MixtapeShortcutGuide.vue'
-import MixtapeTransportControls from '@renderer/components/mixtape/MixtapeTransportControls.vue'
 import MixtapeReviewFlag from './components/mixtape/MixtapeReviewFlag.vue'
 import MixtapePositionLocks from '@renderer/components/mixtape/MixtapePositionLocks.vue'
+import MixtapeHandoffOverlay from './components/mixtape/MixtapeHandoffOverlay.vue'
 import MixtapeRulerMarks from '@renderer/components/mixtape/MixtapeRulerMarks.vue'
 import MixtapeArrangementLanes from './components/mixtape/MixtapeArrangementLanes.vue'
 import MixtapeSampleClips from '@renderer/components/mixtape/MixtapeSampleClips.vue'
@@ -23,21 +21,30 @@ import MixtapeSampleSelection from '@renderer/components/mixtape/MixtapeSampleSe
 import MixtapeStemHandoff from '@renderer/components/mixtape/MixtapeStemHandoff.vue'
 import MixtapeTrackLoopOverlay from '@renderer/components/mixtape/MixtapeTrackLoopOverlay.vue'
 import MixtapeTrackCueOverlay from '@renderer/components/mixtape/MixtapeTrackCueOverlay.vue'
-import MixtapeEnvelopeToolbar from '@renderer/components/mixtape/MixtapeEnvelopeToolbar.vue'
 import MixtapeStudioTrackHeaders from './components/mixtape/MixtapeStudioTrackHeaders.vue'
+import MixtapeLoopHandles from './components/mixtape/MixtapeLoopHandles.vue'
+import MixtapeStudioTransport from './components/mixtape/MixtapeStudioTransport.vue'
+import MixtapeStudioTitleBar from './components/mixtape/MixtapeStudioTitleBar.vue'
+import MixtapeCoverCarousel from './components/mixtape/MixtapeCoverCarousel.vue'
 import MixtapeStudioOverview from './components/mixtape/MixtapeStudioOverview.vue'
-import MixtapeStudioMasterControls from './components/mixtape/MixtapeStudioMasterControls.vue'
-import MixtapeStudioSourceGridControls from './components/mixtape/MixtapeStudioSourceGridControls.vue'
+import MixtapeStudioDock from './components/mixtape/MixtapeStudioDock.vue'
 import MixtapeStudioTransitionBar from './components/mixtape/MixtapeStudioTransitionBar.vue'
-import MixtapeStudioInspector from './components/mixtape/MixtapeStudioInspector.vue'
 import MixtapeStudioCurveTabs from './components/mixtape/MixtapeStudioCurveTabs.vue'
-import MixtapeStudioCurveView from './components/mixtape/MixtapeStudioCurveView.vue'
+import MixtapeStudioViewOptions from './components/mixtape/MixtapeStudioViewOptions.vue'
 import MixtapeStudioTrackAutomation from './components/mixtape/MixtapeStudioTrackAutomation.vue'
 import MixtapeStudioKeyBadge from './components/mixtape/MixtapeStudioKeyBadge.vue'
 import MixtapeTrackPitchPopover from './components/mixtape/MixtapeTrackPitchPopover.vue'
+import MixtapeStudioSongMute from './components/mixtape/MixtapeStudioSongMute.vue'
 import MixtapeStudioClipRuler from './components/mixtape/MixtapeStudioClipRuler.vue'
+import MixtapeStudioMarkers from './components/mixtape/MixtapeStudioMarkers.vue'
+import { useStudioPhraseEditing } from './composables/mixtape/useStudioPhraseEditing'
+import { useStudioLoopRegion } from './composables/mixtape/useStudioLoopRegion'
+import MixtapeStudioPhraseRail from './components/mixtape/MixtapeStudioPhraseRail.vue'
+import { useStudioMarkers } from './composables/mixtape/useStudioMarkers'
 import { useMixtapeStudioUi } from './composables/mixtape/useMixtapeStudioUi'
-import type { StudioCurveView } from './composables/mixtape/studioTransitionControls'
+import { useStudioDisplay } from './composables/mixtape/useStudioDisplay'
+import { masterClock, visibleStudioBars } from './composables/mixtape/timelineBeatNavigation'
+import { mixtapeGlobalTempoPhaseOffsetSec } from './composables/mixtape/mixtapeGlobalTempoState'
 import {
   studioTempoLaneHeight,
   studioTimelineStyle
@@ -46,7 +53,6 @@ import { useMixtape } from '@renderer/composables/useMixtape'
 import { useMixtapePageUi } from '@renderer/composables/mixtape/useMixtapePageUi'
 import { useMixtapeWindowUserGuide } from '@renderer/composables/mixtape/useMixtapeWindowUserGuide'
 import UserGuideCard from '@renderer/components/userGuide/UserGuideCard.vue'
-
 const arrangementLanes =
   useTemplateRef<InstanceType<typeof MixtapeArrangementLanes>>('arrangementLanes')
 const masterTempoLaneExpanded = ref(false)
@@ -56,20 +62,35 @@ const tempoLaneExpanded = computed(
 )
 const tempoLaneHeight = computed(() => studioTempoLaneHeight(tempoLaneExpanded.value))
 const toast = useMixtapeTransportToast()
-const studioCurveView = ref<StudioCurveView>('volume')
+const display = useStudioDisplay()
+const {
+  keepZoom,
+  followTransition,
+  showMarkers,
+  carouselVisible,
+  showCueMarkers,
+  showPhrases,
+  showClipRuler,
+  showBars,
+  studioCurveView
+} = display
+const rulerClock = computed(() => masterClock(mixtapeGlobalTempoPhaseOffsetSec.value))
 
-const mixtape = useMixtape({ tempoLaneExpanded })
+function openStudioDetails() {
+  carouselVisible.value = false
+  studio.expandDock()
+}
+function openFocusedTrack(): void {
+  openStudioDetails()
+  if (studio.studioPanel.value !== 'track') studio.selectStudioPanel('track')
+}
+const mixtape = useMixtape({ display, tempoLaneExpanded, onFocusItem: openFocusedTrack })
 const {
   t,
   locatedTrackId,
   mixtapeItemsLoading,
   mixtapePlaylistId,
   tracks,
-  clearTimelineLayoutCache,
-  updateTimelineWidth,
-  scheduleTimelineDraw,
-  scheduleFullPreRender,
-  scheduleWorkerPreRender,
   laneIndices,
   laneHeight,
   laneTracks,
@@ -101,16 +122,9 @@ const {
   transportPreloadPercent,
   playheadVisible,
   playheadSec,
-  followPlayheadEnabled,
-  playheadTimeLabel,
-  timelineDurationLabel,
   rulerMinuteTicks,
   rulerInactiveStyle,
   timelinePlayheadStyle,
-  handleTransportPlayFromStart,
-  handleTransportStop,
-  rulerNavigation,
-  handleToggleFollowPlayhead,
   transportError,
   timelineScrollWrapRef,
   isTimelinePanning,
@@ -158,6 +172,17 @@ const {
   autoGainBusy,
   autoGainProgressText
 } = mixtape
+const rulerTicks = computed(() =>
+  showBars.value && rulerClock.value
+    ? visibleStudioBars(
+        rulerClock.value,
+        mixtape.resolveSampleTimelineScale(),
+        timelineScrollLeft.value,
+        timelineViewportWidth.value,
+        mixtape.timelineDurationSec.value
+      )
+    : rulerMinuteTicks.value
+)
 
 const {
   expandBpmLane,
@@ -186,14 +211,12 @@ const {
   toggleTrackPitch,
   closeTrackPitch,
   mixtapeWindowTitle,
-  handleMixtapeWindowVolumeChange,
   titleMenus,
-  handleTitleMenuOpen,
+  handleTitleMenuOpen: openTitleMenu,
   stemPlaceholderStateByTrackId,
   positionLocks,
   savingPositionLock,
   togglePositionLock,
-  timelineHandoffs,
   vocalOnlyAction,
   toggleVocalOnly,
   reviews,
@@ -202,7 +225,6 @@ const {
   timelineCommands,
   audition,
   transitionMove,
-
   overlapPreview,
   levelCheck,
   checkTransition,
@@ -210,13 +232,11 @@ const {
   openTrackMenu,
   applyStemSwap,
   envelopeEditor,
-  envelopeLaneExpanded,
   isLoopParamMode,
   isSegmentSelectionActive,
   isStemMixMode,
   isTrackPositionMode,
   selectedMixParam,
-  showEnvelopeCurve,
   showTrackEnvelopeEditor,
   resolveTrackLoopOverlay,
   resolveTrackLoopTrackUiState,
@@ -247,53 +267,51 @@ const {
   handleAutoGainSelectLoudestReferenceClick,
   handleAutoGainSelectQuietestReferenceClick,
   resolveVolumeSegmentMasks,
-  canUndoMixParam,
   canSelectSample,
   sampleSelectionProps,
   sampleClipProps,
-  projectGainBusy,
-  handleUndoMixParam,
   pushExternalUndoStep,
   handleLaneTrackMouseDown,
   handleLaneTrackMouseDownCapture,
   handleZoomIn,
   handleZoomOut,
-  isLightTheme,
-  handleGlobalBpmTrackTargetsSync
+  isLightTheme
 } = pageUi
 
+const studio = useMixtapeStudioUi(
+  mixtape,
+  pageUi,
+  tempoLaneHeight,
+  toast.showTransportToast,
+  keepZoom,
+  followTransition
+)
 const {
+  dockCollapsed,
+  studioPanel,
+  isStudioPairLocked,
   studioTrackAreaStyle,
   studioRows,
   hasStudioSampleSource,
   studioTransition,
-  previousStudioTransition,
-  nextStudioTransition,
   studioCurveCenter,
+  timelineHandoffs,
   studioCategory,
   selectStudioCurve,
   selectStudioCategory,
-  transitionEffects,
-  studioTransitionNames,
   selectStudioTransition,
-  openStudioTransition,
   openTrackMenuTransition,
-  closeStudioTransition,
-  openStudioSample,
   auditionStudioTransition,
-  applyStudioPreset,
-  applyStudioStemFade,
-  canUndoStudioPreset,
-  undoStudioPreset,
-  canResetStudioCurve,
-  resetStudioCurve,
   presetBusy,
-  lengthOptions,
-  resizeStudioTransition,
-  hasStudioCurve,
-  stemPreparation,
-  prepareStudioStems
-} = useMixtapeStudioUi(mixtape, pageUi, tempoLaneHeight, toast.showTransportToast)
+  hasStudioCurve
+} = studio
+const clipsUi = computed(() => ({ ...sampleClipProps.value, input: studio.inputRecorder }))
+const markerMenu = useTemplateRef<InstanceType<typeof MixtapeStudioMarkers>>('markerMenu')
+const projectMarkers = useStudioMarkers(mixtape, pushExternalUndoStep, toast.showTransportToast)
+const loopRegion = useStudioLoopRegion(mixtape, audition)
+const loopPosition = computed(() =>
+  audition.markRange(loopRegion.draft.value ?? loopRegion.range.value)
+)
 
 watch(transportError, (message) => {
   const text = String(message || '').trim()
@@ -301,11 +319,41 @@ watch(transportError, (message) => {
   toast.showTransportToast(text)
   transportError.value = ''
 })
-function toggleDockPlayback() {
-  if (audition.session.value) audition.toggle()
-  else if (transportPlaying.value || transportDecoding.value) handleTransportStop()
-  else handleTransportPlayFromStart()
+async function handleTitleMenuOpen(key: string) {
+  if (key === 'mixtape.menuOutput' && studio.recorder.armed.value) {
+    await studio.recorder.finish()
+    if (studio.recorder.armed.value) return
+  }
+  openTitleMenu(key)
 }
+function locateStudioTrack(id: string) {
+  if (!mixtape.locateTrackOnTimeline(id)) return
+  mixtape.arrangementSelection.value = new Set([id])
+  locatedTrackId.value = id
+}
+const inspectedTrackId = ref('')
+watch(
+  mixtape.arrangementSelection,
+  (selected) => {
+    const track = tracks.value.find((track) => selected.has(track.id))
+    if (track) inspectedTrackId.value = track.id
+  },
+  { flush: 'sync' }
+)
+const selectedStudioTrackId = computed(
+  () =>
+    tracks.value.find((track) => track.id === inspectedTrackId.value)?.id ??
+    tracks.value[0]?.id ??
+    ''
+)
+const listening = useStudioListening(mixtape, studio, audition, selectedStudioTrackId)
+const phraseEdit = useStudioPhraseEditing(
+  mixtape,
+  pageUi,
+  loopRegion,
+  selectedStudioTrackId,
+  openFocusedTrack
+)
 function onStudioMasterChanged() {
   if (audition.session.value) audition.refreshMaster()
   else if (transportPlaying.value || transportDecoding.value)
@@ -329,58 +377,111 @@ function toggleMenuReview() {
     @dragleave="handleMixtapeSongDragLeave"
     @drop="handleMixtapeSongDrop"
   >
-    <div class="mixtape-title-wrap">
-      <titleComponent
-        control-prefix="mixtapeWindow"
-        max-event-channel="mixtapeWindow-max"
-        :title-text="mixtapeWindowTitle"
-        :menu-override="titleMenus"
-        :enable-menu-hotkeys="false"
-        @open-dialog="handleTitleMenuOpen"
-      >
-        <template #rightExtra>
-          <MixtapeStudioCurveView v-model="studioCurveView" />
-          <MixtapeShortcutGuide :stem-mode="isStemMixMode" />
-          <TitleBarAudioVisualizer target="mixtapeWindow" />
-        </template>
-      </titleComponent>
-    </div>
+    <MixtapeStudioTitleBar
+      v-model:cover-view="carouselVisible"
+      :tracklist="studio.tracklistFull.value"
+      :title="mixtapeWindowTitle"
+      :project-name="mixtape.displayName.value"
+      :menus="titleMenus"
+      :project="mixtapePlaylistId"
+      :item="selectedStudioTrackId"
+      :empty="!tracks.length"
+      :stem-mode="isStemMixMode"
+      @tracklist="studio.showTracklist"
+      @menu="handleTitleMenuOpen"
+      @error="toast.showTransportToast"
+    />
     <div class="mixtape-window">
-      <section class="mixtape-body">
-        <div class="mixtape-main">
+      <section
+        class="mixtape-body"
+        @copy.capture="phraseEdit.copy($event)"
+        @paste="arrangementLanes?.clipboard($event)"
+        @keydown.capture="phraseEdit.keydown"
+        @keydown="studio.navigationKey"
+      >
+        <MixtapeCoverCarousel
+          v-if="carouselVisible && tracks.length"
+          :mix="mixtape"
+          :studio="studio"
+          :selected-id="selectedStudioTrackId"
+          :editor="envelopeEditor"
+          :lock-busy="savingPositionLock"
+          :pitch-id="trackPitchTarget?.source === 'cover' ? trackPitchTarget.id : undefined"
+          @pitch="toggleTrackPitch"
+          @details="openStudioDetails"
+          @track="locateStudioTrack"
+        />
+        <div
+          class="mixtape-main"
+          :class="{ 'tracklist-background': studio.tracklistFull.value }"
+          :inert="studio.tracklistFull.value"
+        >
           <section
+            id="mixtape-studio-timeline"
             ref="timelineRootRef"
-            @keydown="timelineCommands.keydown"
-            @copy="arrangementLanes?.clipboard($event)"
-            @cut="arrangementLanes?.clipboard($event)"
-            @paste="arrangementLanes?.clipboard($event)"
             class="timeline"
             tabindex="0"
             :aria-label="t('mixtape.shortcuts.timeline')"
             data-user-guide-target="mixtape-timeline"
             :style="[timelineAdaptiveStyle, studioTimelineStyle]"
+            @keydown="timelineCommands.keydown"
+            @copy="arrangementLanes?.clipboard($event)"
+            @cut="arrangementLanes?.clipboard($event)"
           >
             <div class="timeline-primary-zone">
               <MixtapeStudioTrackHeaders
+                v-model:show-bars="showBars"
+                :listening="listening"
+                :recorder="studio.recorder"
+                :knobs="studio.deckKnobs"
+                :studio="studio"
+                :has-grid="!!rulerClock"
                 :mix="mixtape"
                 :tempo-expanded="tempoLaneExpanded"
                 :tempo-height="tempoLaneHeight"
                 :can-edit-tempo="tracks.length > 0"
                 :has-transitions="studioRows.length > 0"
                 :sample-mode="hasStudioSampleSource && selectedMixParam === 'sample'"
+                :audition-active="!!audition.session.value"
                 :eq-overview="studioCurveView === 'eq' && isTrackPositionMode"
                 :sample-import-disabled="arrangementLanes?.sampleImportDisabled ?? true"
-                :record-tempo-edit="pushExternalUndoStep"
                 @add-sample="(lane) => arrangementLanes?.chooseSamples(lane)"
                 @tempo="handleToggleMasterTempoLane"
                 @monitor="(lane, mode) => arrangementLanes?.monitor(lane, mode)"
               />
-              <MixtapeStudioOverview :mix="mixtape" />
+              <MixtapeStudioOverview
+                :markers="showMarkers ? projectMarkers.items.value : []"
+                :mix="mixtape"
+                @zoom-in="handleZoomIn"
+                @zoom-out="handleZoomOut"
+              >
+                <MixtapeStudioViewOptions
+                  v-model:markers="showMarkers"
+                  v-model:follow-transition="followTransition"
+                  v-model:keep-zoom="keepZoom"
+                  v-model:view="studioCurveView"
+                  v-model:cues="showCueMarkers"
+                  v-model:phrases="showPhrases"
+                  v-model:ruler="showClipRuler"
+                  :display="display"
+                  :stem-mode="isStemMixMode"
+                />
+                <MixtapeStudioMarkers
+                  ref="markerMenu"
+                  v-model:visible="showMarkers"
+                  :markers="projectMarkers"
+                  :duration="mixtape.timelineDurationSec.value"
+                  :project="mixtapePlaylistId"
+                />
+              </MixtapeStudioOverview>
               <div class="timeline-ruler-wrap">
                 <div
                   ref="rulerRef"
                   class="timeline-ruler timeline-ruler--pannable"
-                  v-on="rulerNavigation"
+                  v-on="loopRegion.navigation"
+                  @mousedown.self.left.exact="projectMarkers.rulerDown"
+                  @pointerup.capture="projectMarkers.rulerRelease"
+                  @dblclick.self.exact="markerMenu?.openAt(projectMarkers.rulerTime())"
                 >
                   <MixtapeTransitionRuler
                     v-if="audition.session.value"
@@ -400,21 +501,47 @@ function toggleMenuReview() {
                     aria-hidden="true"
                   />
                   <MixtapeRulerMarks
-                    v-bind="{
-                      rulerMinuteTicks,
-                      rulerInactiveStyle
-                    }"
+                    :ruler-minute-ticks="rulerTicks"
+                    :ruler-inactive-style="rulerInactiveStyle"
                   />
+                  <MixtapeLoopHandles
+                    v-if="loopPosition"
+                    :region="loopRegion"
+                    :position="loopPosition"
+                  />
+                  <bubbleBoxTrigger
+                    v-for="{ marker, left } in showMarkers ? projectMarkers.visible.value : []"
+                    :key="marker.id"
+                    tag="button"
+                    type="button"
+                    class="studio-ruler-marker"
+                    :style="{
+                      left: left + 'px',
+                      '--marker-color': 'var(--marker-' + (marker.color ?? 'amber') + ')'
+                    }"
+                    :title="marker.name + ' · ' + t('mixtape.studio.markerEditHint')"
+                    :aria-label="marker.name"
+                    @contextmenu.stop.prevent="markerMenu?.openAt(marker.sec, marker)"
+                    @pointerdown.stop
+                    @mousedown.stop
+                    @click.stop="projectMarkers.jump(marker)"
+                    >{{ marker.name }}</bubbleBoxTrigger
+                  >
                 </div>
               </div>
               <MixtapeStudioTransitionBar
                 :rows="studioRows"
-                :active="studioTransition"
+                :source-duration-of="mixtape.resolveTrackSourceDurationSeconds"
+                :studio="studio"
+                :busy="presetBusy || savingPositionLock"
+                :locked="isStudioPairLocked"
                 :scale="mixtape.resolveSampleTimelineScale()"
                 :scroll-left="timelineScrollLeft"
                 :viewport-width="timelineViewportWidth"
                 :title-of="resolveTrackTitle"
+                @toggle-lock="studio.toggleStudioPairLock"
                 @select="selectStudioTransition"
+                @stems="studio.toggleTransitionStems"
                 @audition="auditionStudioTransition"
               />
               <div
@@ -432,8 +559,8 @@ function toggleMenuReview() {
                   defer
                 >
                   <div
-                    ref="timelineViewport"
                     id="mixtape-timeline-content"
+                    ref="timelineViewport"
                     class="timeline-viewport"
                     :style="{
                       width: `${timelineContentWidth}px`,
@@ -442,7 +569,6 @@ function toggleMenuReview() {
                     }"
                   >
                     <MixtapeGlobalBpmEditor
-                      @save-failed="toast.showTransportToast(t('mixtape.masterBpmSaveFailed'))"
                       visible
                       :expanded="tempoLaneExpanded"
                       :is-light-theme="isLightTheme"
@@ -456,29 +582,12 @@ function toggleMenuReview() {
                       :playhead-visible="playheadVisible"
                       :timeline-content-width="timelineContentWidth"
                       :resolve-track-duration-seconds="resolveTrackDurationSeconds"
-                      :resolve-track-source-duration-seconds="resolveTrackSourceDurationSeconds"
-                      :push-external-undo-step="pushExternalUndoStep"
-                      :on-tracks-sync="handleGlobalBpmTrackTargetsSync"
-                      :on-envelope-preview-changed="
-                        () => {
-                          clearTimelineLayoutCache()
-                          updateTimelineWidth(false)
-                          scheduleTimelineDraw()
-                        }
-                      "
-                      :on-envelope-committed="
-                        () => {
-                          clearTimelineLayoutCache()
-                          updateTimelineWidth(false)
-                          scheduleTimelineDraw()
-                          scheduleFullPreRender()
-                          scheduleWorkerPreRender()
-                        }
-                      "
+                      :lane="studio.tempoLane"
+                      :ramp="studio.tempoPivot.value"
                     />
                     <MixtapeArrangementLanes
                       ref="arrangementLanes"
-                      v-slot="{ selection }"
+                      v-slot="{ selection, commit }"
                       :mix="mixtape"
                       :position="isTrackPositionMode"
                       :sample-lanes="sampleClipProps.displayLanes"
@@ -507,6 +616,7 @@ function toggleMenuReview() {
                             :class="{
                               'arrangement-selected': selection.has(item.track.id),
                               'is-located': locatedTrackId === item.track.id,
+                              'is-monitor-muted': listening.dimmed(item.track.id, laneIndex),
                               'is-loop-mode': isLoopParamMode,
                               'is-loop-selecting': resolveTrackLoopTrackUiState(item.track)
                                 .selecting,
@@ -554,7 +664,7 @@ function toggleMenuReview() {
                             />
                             <MixtapeSampleSelection
                               v-if="canSelectSample(item)"
-                              v-bind="sampleSelectionProps(item)"
+                              v-bind="sampleSelectionProps(item, loopRegion)"
                             />
                             <MixtapeTrackLoopOverlay
                               :item="item"
@@ -566,6 +676,7 @@ function toggleMenuReview() {
                               :handle-track-loop-remove="handleRemoveTrackLoop"
                             />
                             <MixtapeTrackCueOverlay
+                              v-if="showCueMarkers"
                               :item="item"
                               :source-duration-sec="resolveTrackSourceDurationSeconds(item.track)"
                               :render-zoom="renderZoomLevel"
@@ -574,23 +685,33 @@ function toggleMenuReview() {
                             <MixtapeStudioTrackAutomation
                               v-if="!item.track.fileMissing"
                               :editor="envelopeEditor"
+                              :recorder="studio.recorder"
+                              :isolate="display.isolateCurve.value"
                               :item="item"
                               :duration="resolveTrackDurationSeconds(item.track)"
-                              :view="selectedMixParam === 'sample' ? 'waveform' : studioCurveView"
-                              :param="selectedMixParam"
-                              :editable="showTrackEnvelopeEditor && hasStudioCurve(item.track.id)"
-                              :segment-mode="isSegmentSelectionActive"
-                              :editing-stems="
-                                studioCategory === 'stems' &&
-                                !!studioTransition?.items.some(
-                                  ({ track }) => track.id === item.track.id
-                                )
+                              :view="
+                                studio.recorder.armed.value
+                                  ? selectedMixParam === 'volume'
+                                    ? 'volume'
+                                    : 'eq'
+                                  : selectedMixParam === 'sample'
+                                    ? 'waveform'
+                                    : studioCurveView
                               "
+                              :param="selectedMixParam"
+                              :editable="
+                                !studio.recorder.armed.value &&
+                                showTrackEnvelopeEditor &&
+                                hasStudioCurve(item.track.id) &&
+                                (studioPanel !== 'track' || selectedStudioTrackId === item.track.id)
+                              "
+                              :segment-mode="isSegmentSelectionActive"
+                              :transition-mode="studio.transitionMode(item.track.id)"
                               :visible="
                                 item.startX < timelineScrollLeft + timelineViewportWidth &&
                                 item.startX + item.width > timelineScrollLeft
                               "
-                              @select-stem="selectStudioCurve"
+                              @select-curve="selectStudioCurve"
                             />
                             <div
                               v-if="stemPlaceholderStateByTrackId[item.track.id]"
@@ -653,22 +774,31 @@ function toggleMenuReview() {
                               </div>
                             </div>
                             <div class="lane-track__meta">
+                              <MixtapeStudioSongMute :listening="listening" :item="item" />
                               <MixtapeStudioKeyBadge
                                 v-if="item.width >= 36 && !item.track.fileMissing"
                                 editable
                                 :musical-key="formatArrangementKey(item.track)"
-                                :expanded="trackPitchTarget?.id === item.track.id"
+                                :expanded="
+                                  trackPitchTarget?.source === 'timeline' &&
+                                  trackPitchTarget.id === item.track.id
+                                "
                                 :disabled="outputRunning"
-                                @edit="toggleTrackPitch(item.track.id, $event)"
+                                @edit="toggleTrackPitch(item.track.id, $event, 'timeline')"
                               />
-                              <div class="lane-track__meta-title">
+                              <bubbleBoxTrigger
+                                tag="div"
+                                class="lane-track__meta-title"
+                                :title="t('mixtape.studio.precision.dragHint')"
+                                @mousedown.stop="pageUi.dragStudioHeader(item, $event)"
+                              >
                                 {{ item.track.mixOrder }}.
                                 {{
                                   item.track.fileMissing
                                     ? resolveTrackTitleWithOriginalMeta(item.track)
                                     : resolveTrackTitle(item.track)
                                 }}
-                              </div>
+                              </bubbleBoxTrigger>
                               <span v-if="item.width >= 190" class="studio-clip-bpm">
                                 {{ formatTrackBpm(item.track.originalBpm ?? item.track.bpm) }}
                                 {{ t('mixtape.bpm') }}
@@ -676,14 +806,34 @@ function toggleMenuReview() {
                             </div>
                             <MixtapeStudioClipRuler
                               v-if="
+                                showClipRuler &&
                                 !item.track.fileMissing &&
                                 item.width >= 44 &&
                                 item.startX < timelineScrollLeft + timelineViewportWidth &&
                                 item.startX + item.width > timelineScrollLeft
                               "
+                              :track-time="display.showTrackTime.value"
                               :item="item"
                               :source-duration-sec="resolveTrackSourceDurationSeconds(item.track)"
                               :render-zoom="renderZoomLevel"
+                            />
+                            <MixtapeStudioPhraseRail
+                              v-if="
+                                showPhrases &&
+                                isTrackPositionMode &&
+                                item.startX < timelineScrollLeft + timelineViewportWidth &&
+                                item.startX + item.width > timelineScrollLeft
+                              "
+                              class="studio-timeline-phrases"
+                              :track="item.track"
+                              :duration="resolveTrackSourceDurationSeconds(item.track)"
+                              :origin="item.startSec"
+                              :selected-start="
+                                selectedStudioTrackId === item.track.id
+                                  ? phraseEdit.selected.value?.start
+                                  : undefined
+                              "
+                              @select="phraseEdit.select"
                             />
                             <div v-if="isRawWaveformLoading(item.track)" class="lane-loading">
                               {{ t('mixtape.rawWaveformLoading') }}
@@ -732,24 +882,25 @@ function toggleMenuReview() {
                         </div>
                       </div>
                       <div
-                        v-for="lane in 2"
+                        v-for="lane in display.sampleRows.value"
                         :key="'sample-' + lane"
                         class="studio-sample-lane"
-                        :data-sample-row="lane - 1"
+                        :data-sample-row="lane"
+                        :style="{ height: display.sampleHeight(lane) }"
                       ></div>
-                      <MixtapeSampleClips v-bind="sampleClipProps" :selection="selection" />
+                      <MixtapeSampleClips v-bind="{ ...clipsUi, selection, commit }" />
                     </MixtapeArrangementLanes>
                   </div>
                 </OverlayScrollbarsComponent>
                 <canvas ref="timelineCanvasRef" class="timeline-waveform-canvas"></canvas>
-                <div v-if="studioTransition" class="studio-transition-visual" aria-hidden="true">
-                  <div
-                    class="studio-selected-transition"
-                    :style="audition.markRange(studioTransition)"
-                  ></div>
-                </div>
+                <MixtapeHandoffOverlay
+                  :mix="mixtape"
+                  :ui="pageUi"
+                  :studio="studio"
+                  :loop-position="loopPosition"
+                />
                 <MixtapeStudioCurveTabs
-                  v-if="studioCurveCenter !== null"
+                  v-if="studio.showCurveTabs.value && studioCurveCenter !== null"
                   :center="studioCurveCenter"
                   :param="selectedMixParam"
                   :category="studioCategory"
@@ -776,147 +927,42 @@ function toggleMenuReview() {
               <div
                 v-if="playheadVisible && timelinePlayheadStyle"
                 class="timeline-primary-playhead"
-                :style="timelinePlayheadStyle"
+                :style="[timelinePlayheadStyle, studio.playheadSize.value]"
               ></div>
             </div>
           </section>
         </div>
-        <MixtapeStudioInspector
-          v-if="studioTransition"
-          :names="studioTransitionNames"
-          :audition="!!audition.session.value"
-          :param="selectedMixParam"
-          :category="studioCategory"
-          :can-previous="!!previousStudioTransition"
-          :can-next="!!nextStudioTransition"
-          :effects="transitionEffects"
-          :stem-preparation="stemPreparation"
-          :preset-busy="presetBusy"
-          :can-undo-preset="canUndoStudioPreset"
-          :can-reset-curve="canResetStudioCurve"
-          @prepare-stems="prepareStudioStems"
-          :length-options="lengthOptions"
-          @resize="resizeStudioTransition"
-          @select="selectStudioCurve"
-          @category="selectStudioCategory"
-          @navigate="
-            (direction) => {
-              const row = direction < 0 ? previousStudioTransition : nextStudioTransition
-              if (row) selectStudioTransition(row)
-            }
+        <MixtapeStudioTransport
+          :listening="listening"
+          :mix="mixtape"
+          :page-ui="pageUi"
+          :studio="studio"
+          :loop-region="loopRegion"
+          :carousel-visible="carouselVisible"
+          :export-disabled="
+            !pageUi.canOutputFromTitle.value ||
+            sampleClipProps.busy ||
+            !!arrangementLanes?.sampleMutePending
           "
-          @preset="applyStudioPreset"
-          @undo-preset="undoStudioPreset"
-          @stem-fade="applyStudioStemFade"
-          @reset-curve="resetStudioCurve"
-          @audition="auditionStudioTransition()"
-          @close="closeStudioTransition"
-        >
-          <MixtapeEnvelopeToolbar
-            v-if="showEnvelopeCurve && studioCategory !== 'effects'"
-            :editor="envelopeEditor"
-            :disabled="projectGainBusy || !!stemPreparation"
-            :expanded="envelopeLaneExpanded"
-            @toggle-expanded="envelopeLaneExpanded = !envelopeLaneExpanded"
-          />
-        </MixtapeStudioInspector>
+          @record="openStudioDetails"
+          @output="handleTitleMenuOpen('mixtape.menuOutput')"
+          @error="toast.showTransportToast($event)"
+        />
+        <MixtapeStudioDock
+          v-model:collapsed="dockCollapsed"
+          :compact="carouselVisible && tracks.length > 0"
+          :mix="mixtape"
+          :ui="pageUi"
+          :studio="studio"
+          :selected-track-id="selectedStudioTrackId"
+          :phrase-edit="phraseEdit"
+          :sample-import-disabled="arrangementLanes?.sampleImportDisabled ?? true"
+          @locate="locateStudioTrack"
+          @add-sample="(lane) => arrangementLanes?.chooseSamples(lane)"
+          @master-change="onStudioMasterChanged"
+          @error="toast.showTransportToast($event)"
+        />
       </section>
-      <MixtapeTransportControls
-        :playing="
-          audition.session.value ? audition.playing.value : transportPlaying || transportDecoding
-        "
-        :audition="!!audition.session.value"
-        :preparing="!!audition.session.value && !audition.ready.value"
-        :preloading="transportPreloading"
-        :decoding="transportDecoding"
-        :current="playheadTimeLabel"
-        :duration="timelineDurationLabel"
-        :follow="followPlayheadEnabled"
-        :volume="mixtapeWindowVolume"
-        :can-previous="mixtape.transitionNavigation.canPrevious.value"
-        :can-next="mixtape.transitionNavigation.canNext.value"
-        @jump="mixtape.transitionNavigation.jump"
-        @toggle="toggleDockPlayback"
-        @zoom-in="handleZoomIn"
-        @zoom-out="handleZoomOut"
-        @follow="handleToggleFollowPlayhead"
-        @volume="handleMixtapeWindowVolumeChange"
-        @volume-step="handleMixtapeWindowVolumeChange(mixtapeWindowVolume + $event)"
-      >
-        <template #leading>
-          <div class="studio-footer-actions">
-            <button type="button" :disabled="!canUndoMixParam" @click="handleUndoMixParam">
-              {{ t('mixtape.studio.undo') }}
-            </button>
-            <button
-              type="button"
-              :aria-pressed="isTrackPositionMode && !studioTransition"
-              @click="closeStudioTransition"
-            >
-              {{ t('mixtape.mixParamPosition') }}
-            </button>
-            <bubbleBoxTrigger
-              wrapper-tag="span"
-              tag="button"
-              type="button"
-              class="studio-edit-transition"
-              :disabled="!studioRows.length"
-              :aria-expanded="!!studioTransition"
-              :title="
-                t(
-                  studioRows.length
-                    ? 'mixtape.studio.editTransitionHint'
-                    : 'mixtape.studio.editTransitionEmpty'
-                )
-              "
-              @click="openStudioTransition"
-            >
-              {{ t('mixtape.studio.editTransition') }}
-            </bubbleBoxTrigger>
-            <bubbleBoxTrigger
-              wrapper-tag="span"
-              tag="button"
-              type="button"
-              :disabled="!hasStudioSampleSource"
-              :aria-pressed="hasStudioSampleSource && selectedMixParam === 'sample'"
-              :title="
-                t(
-                  hasStudioSampleSource
-                    ? 'mixtape.sampleSelectionHint'
-                    : 'mixtape.studio.sampleEmpty'
-                )
-              "
-              @click="openStudioSample"
-            >
-              {{ t('mixtape.studio.selectSample') }}
-            </bubbleBoxTrigger>
-          </div>
-        </template>
-        <template #trailing>
-          <MixtapeStudioSourceGridControls
-            :mix="mixtape"
-            :audition="audition"
-            @error="toast.showTransportToast($event)"
-          />
-          <MixtapeStudioMasterControls
-            :busy="outputRunning"
-            @change="onStudioMasterChanged"
-            @error="toast.showTransportToast($event)"
-          />
-          <button
-            class="studio-export"
-            type="button"
-            :disabled="
-              !pageUi.canOutputFromTitle.value ||
-              sampleClipProps.busy ||
-              arrangementLanes?.sampleMutePending
-            "
-            @click="handleTitleMenuOpen('mixtape.menuOutput')"
-          >
-            {{ t('mixtape.menuOutput') }}
-          </button>
-        </template>
-      </MixtapeTransportControls>
     </div>
     <MixtapeDialogsLayer
       :t="t"
@@ -957,7 +1003,6 @@ function toggleMenuReview() {
       :handle-auto-gain-header-context-menu="handleAutoGainHeaderContextMenu"
       :handle-auto-gain-toggle-column-visibility="handleAutoGainToggleColumnVisibility"
       :handle-auto-gain-song-click="handleAutoGainSongClick"
-      @update:auto-gain-column-menu-visible="autoGainColumnMenuVisible = $event"
       :handle-auto-gain-song-drag-start="handleAutoGainSongDragStart"
       :handle-auto-gain-select-loudest-reference-click="handleAutoGainSelectLoudestReferenceClick"
       :handle-auto-gain-select-quietest-reference-click="handleAutoGainSelectQuietestReferenceClick"
@@ -968,6 +1013,8 @@ function toggleMenuReview() {
       :sample-source-kind="sampleOutput?.clip?.kind"
       :sample-output-name="sampleOutput?.filename"
       :output-dialog-visible="outputDialogVisible"
+      :export-loop="loopRegion.range.value"
+      :export-transition="studioTransition"
       :chapter-dialog-visible="chapterDialogVisible"
       :chapter-text="chapterText"
       :handle-chapter-dialog-close="closeChapterDialog"
@@ -979,21 +1026,16 @@ function toggleMenuReview() {
       :handle-output-dialog-cancel="handleOutputDialogCancel"
       :handle-output-cancel-running="handleOutputCancelRunning"
       :vocal-only-label="vocalOnlyAction?.label"
-      @toggle-vocal-only="toggleVocalOnly"
       :can-check-transition="!!overlapPreview"
       :review-marked="!!overlapPreview && reviews.has(overlapPreview.reviewIds)"
       :review-available="reviews.ready.value && !reviews.busy.value"
-      @review-transition="toggleMenuReview"
-      @edit-transition="openTrackMenuTransition()"
-      @audition-transition="openTrackMenuTransition(true)"
-      @check-transition="checkTransition"
       :swap-stems="swapStems"
       :apply-stem-swap="applyStemSwap"
       :track-context-menu-visible="trackContextMenuVisible"
       :source-menu="pageUi.sourceMenu"
       :track-context-menu-style="trackContextMenuStyle"
       :handle-track-menu-adjust-grid="mixtape.handleTrackMenuAdjustGrid"
-      :handle-track-menu-toggle-master-tempo="mixtape.handleTrackMenuToggleMasterTempo"
+      :handle-track-menu-toggle-master-tempo="trackPitch.toggleMasterTempo"
       :handle-track-menu-remove-from-mixtape="mixtape.handleTrackMenuRemoveFromMixtape"
       :track-menu-master-tempo-checked="trackMenuMasterTempoChecked"
       :beat-align-dialog-visible="beatAlignDialogVisible"
@@ -1002,10 +1044,16 @@ function toggleMenuReview() {
       :resolve-track-title="resolveTrackTitle"
       :handle-beat-align-grid-definition-save="handleBeatAlignGridDefinitionSave"
       :handle-beat-align-dialog-cancel="handleBeatAlignDialogCancel"
+      @update:auto-gain-column-menu-visible="autoGainColumnMenuVisible = $event"
+      @toggle-vocal-only="toggleVocalOnly"
+      @review-transition="toggleMenuReview"
+      @edit-transition="openTrackMenuTransition()"
+      @audition-transition="openTrackMenuTransition(true)"
+      @check-transition="checkTransition"
     />
     <MixtapeTrackPitchPopover
       v-if="trackPitchTarget && trackPitch.track.value"
-      :key="trackPitchTarget.id"
+      :key="trackPitchTarget.source + ':' + trackPitchTarget.id"
       :anchor="trackPitchTarget.anchor"
       :tool="trackPitch"
       @close="closeTrackPitch"

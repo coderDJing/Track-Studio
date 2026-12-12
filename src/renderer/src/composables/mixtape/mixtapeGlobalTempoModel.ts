@@ -58,7 +58,11 @@ const resolveTrackLoopValue = (track: MixtapeTrack) =>
     : track.loopSegment
 
 const resolveTrackVisibleSourceSections = (track: MixtapeTrack, sourceDurationSec: number) =>
-  buildMixtapeTrackLoopSections(sourceDurationSec, resolveTrackLoopValue(track)).filter(
+  buildMixtapeTrackLoopSections(
+    sourceDurationSec,
+    resolveTrackLoopValue(track),
+    track.studioCuts
+  ).filter(
     (section) =>
       section.displayEndSec > section.displayStartSec + BPM_POINT_SEC_EPSILON &&
       section.baseEndSec > section.baseStartSec + BPM_POINT_SEC_EPSILON
@@ -67,9 +71,11 @@ const resolveTrackVisibleSourceSections = (track: MixtapeTrack, sourceDurationSe
 const resolveTrackVisibleSourceDisplayDuration = (track: MixtapeTrack, sourceDurationSec: number) =>
   Math.max(
     0,
-    ...buildMixtapeTrackLoopSections(sourceDurationSec, resolveTrackLoopValue(track)).map(
-      (section) => Number(section.displayEndSec) || 0
-    )
+    ...buildMixtapeTrackLoopSections(
+      sourceDurationSec,
+      resolveTrackLoopValue(track),
+      track.studioCuts
+    ).map((section) => Number(section.displayEndSec) || 0)
   )
 
 const resolveRuntimeClipBpmAtSourceSec = (

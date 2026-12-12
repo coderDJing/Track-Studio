@@ -1,3 +1,4 @@
+import { projectPreRenderRange } from './timelinePixelMath'
 import type { createLaneMonitor } from './mixtapeLaneMonitor'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import { createSampleArrangement } from './mixtapeSampleLinks'
@@ -13,12 +14,10 @@ import {
   MIXTAPE_SUMMARY_ZOOM,
   MIXTAPE_WAVEFORM_SUPERSAMPLE,
   MIXTAPE_WAVEFORM_Y_OFFSET,
-  PRE_RENDER_RANGE_BUFFER,
   RAW_WAVEFORM_BATCH_SIZE,
   RAW_WAVEFORM_MIN_ZOOM,
   RAW_WAVEFORM_TARGET_RATE,
   RENDER_X_BUFFER_PX,
-  SHOW_GRID_LINES,
   TRACK_LANE_BORDER_PX,
   WAVEFORM_BATCH_SIZE,
   WAVEFORM_TILE_WIDTH,
@@ -50,9 +49,9 @@ import { createTimelineWorkerBridgeModule } from '@renderer/composables/mixtape/
 import { createTimelineWatchAndMountModule } from '@renderer/composables/mixtape/timelineWatchAndMount'
 import { setupTimelineVisualScaleLifecycle } from '@renderer/composables/mixtape/timelineVisualScaleLifecycle'
 import { createTimelineViewportModule } from '@renderer/composables/mixtape/timelineViewport'
-import { TIMELINE_VISUAL_SCALE_MIN } from './timelineVisualScaleConfig'
-import { studioMaxViewportScale, studioViewportScale } from './studioTimelineGeometry'
+import type { useStudioDisplay } from './useStudioDisplay'
 type UseMixtapeTimelineOptions = {
+  display: ReturnType<typeof useStudioDisplay>
   tracks: Ref<MixtapeTrack[]>
   laneMonitor: ReturnType<typeof createLaneMonitor>
   sampleClips?: Readonly<Ref<MixtapeSampleClip[]>>
@@ -71,7 +70,8 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     bpmAnalysisFailed,
     mixtapeMixMode,
     mixtapeStemMode,
-    tempoLaneExpanded
+    tempoLaneExpanded,
+    display
   } = options
   const isStemMixMode = () => mixtapeMixMode.value === 'stem'
   const zoom = ref(ZOOM_MIN)
@@ -213,6 +213,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     renderZoom,
     tracks,
     sampleEnd: () => sampleEnd.value,
+    stemView: display.stemView,
     mixtapeMixMode,
     mixtapeStemMode,
     t,
@@ -299,17 +300,13 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
       0,
       Math.floor(viewport?.scrollLeft || timelineScrollLeft.value || 0)
     )
-    const safeTotal = Math.max(0, Math.floor(totalWidth))
-    if (!width || !Number.isFinite(width)) {
-      return { start: 0, end: safeTotal }
-    }
-    const buffer = Math.round(width * PRE_RENDER_RANGE_BUFFER)
-    const currentPx = resolveRenderPxPerSec(currentZoomValue)
-    const targetPx = resolveRenderPxPerSec(targetZoomValue)
-    const scale = currentPx > 0 ? targetPx / currentPx : 1
-    const start = Math.max(0, Math.floor((scrollLeft - buffer) * scale))
-    const end = Math.max(start, Math.ceil((scrollLeft + width + buffer) * scale))
-    return { start, end: Math.min(Math.ceil(safeTotal), end) }
+    return projectPreRenderRange(
+      width,
+      scrollLeft,
+      totalWidth,
+      resolveRenderPxPerSec(currentZoomValue),
+      resolveRenderPxPerSec(targetZoomValue)
+    )
   }
   const buildWaveformPreRenderQueue = (): WaveformPreRenderTask[] => {
     const queue: WaveformPreRenderTask[] = []
@@ -645,6 +642,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     locateTrackOnTimeline,
     handleToggleFollowPlayhead,
     stopTransportForTrackChange,
+    phraseGuide,
     handleTrackDragStart,
     scheduleTransportPreload,
     cleanupTransportAndDrag,
@@ -781,7 +779,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     waveformVersion,
     bpmAnalysisActive,
     bpmAnalysisFailed,
-    SHOW_GRID_LINES,
+    gridVisible: display.showGrid,
     RENDER_X_BUFFER_PX,
     LANE_GAP: LANE_GAP + TRACK_LANE_BORDER_PX,
     LANE_PADDING_TOP,
@@ -868,7 +866,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     LANE_GAP: LANE_GAP + TRACK_LANE_BORDER_PX,
     LANE_PADDING_TOP,
     MIXTAPE_WAVEFORM_Y_OFFSET,
-    SHOW_GRID_LINES,
+    gridVisible: display.showGrid,
     bpmAnalysisActive,
     bpmAnalysisFailed,
     MIXTAPE_SUMMARY_ZOOM,
@@ -900,6 +898,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     setTimelineWheelTarget,
     cleanupInteractions
   } = createTimelineInteractionsModule({
+    wheelZoom: display.wheelZoom,
     zoom,
     renderZoom,
     zoomTouched,
@@ -975,6 +974,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     handleWaveformUpdated,
     scheduleTransportPreload
   })
+  watch([display.showGrid, display.stemView], () => scheduleTimelineDraw())
   watch(timelineDurationSec, () => updateTimelineWidth())
   watch(envelopeLaneExpanded, () => {
     clearTimelineLayoutCache()
@@ -988,11 +988,9 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     timelineRootRef,
     transportError,
     timelineVisualScale,
-    layoutScaleDeps: [laneCount, tempoLaneExpanded],
+    layoutScaleDeps: [laneCount, tempoLaneExpanded, display.laneSize, display.sampleArea],
     resolveTimelineScaleForHeight: (height) =>
-      studioViewportScale(height, laneCount.value, tempoLaneExpanded.value),
-    timelineVisualScaleMin: TIMELINE_VISUAL_SCALE_MIN,
-    timelineVisualScaleMax: studioMaxViewportScale(laneCount.value),
+      display.scaleForHeight(height, laneCount.value, tempoLaneExpanded.value),
     scheduleTimelineDraw,
     scheduleFullPreRender,
     scheduleWorkerPreRender,
@@ -1060,6 +1058,7 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     resolveOverviewTrackStyle,
     overviewViewportStyle,
     scheduleWaveformDraw,
+    phraseGuide,
     handleTrackDragStart,
     transportSongSpans,
     transportPlaying,

@@ -1,10 +1,15 @@
 import {
+  readFreeTempoPairs,
+  type FreeTempoPair,
   readStudioTempoPreset,
   type MixtapeProjectBpmPoint,
   type StudioTempoPreset
 } from '../shared/mixtapeArrangement'
+import { isDeepStrictEqual } from 'node:util'
+import { readVstSlots, type VstSlot } from '../shared/mixtapeVst'
 import { normalizeStudioMaster, type MixtapeStudioMaster } from '../shared/mixtapeStudioMaster'
 import {
+  isStudioAudioLane,
   readMixtapeSampleClips,
   type MixtapeSampleClip,
   type ArrangementChanges,
@@ -12,6 +17,11 @@ import {
 } from '../shared/mixtapeSampleClips'
 import { writeMashupTrack } from './mixtapeMashupTrackDb'
 import { writeMixtapeOrder } from './mixtapeOrderDb'
+import {
+  editStudioMarkers,
+  isStudioMarker,
+  type StudioMarkerEdit
+} from '../shared/mixtapeStudioMarkers'
 import { getLibraryDb } from './libraryDb'
 import { saveTransitionMove } from './mixtapeTransitionMoveDb'
 import { listPositionLocks, readPositionLockIds } from '../shared/mixtapePositionLocks'
@@ -40,6 +50,7 @@ export type MixtapeProjectBpmEnvelopeSnapshot = {
   bpmEnvelopeDurationSec: number
   gridPhaseOffsetSec?: number
   studioTempo?: StudioTempoPreset | null
+  freeTempoPairs?: FreeTempoPair[]
 }
 
 type ProjectInfoJson = Record<string, unknown>
@@ -65,9 +76,28 @@ export function isMixtapeStudioProject(playlistUuid: string): boolean {
   return parseProjectInfoJson(row?.info_json).editor === 'studio'
 }
 
+export function accessStudioMarkers(playlistId: string, edit?: StudioMarkerEdit) {
+  const db = getLibraryDb()
+  if (!db || !playlistId) throw Error('MIXTAPE_MARKER_PROJECT_UNAVAILABLE')
+  return db.transaction(() => {
+    const row = ensureProjectRow(playlistId)
+    if (!row) throw Error('MIXTAPE_MARKER_PROJECT_UNAVAILABLE')
+    const info = parseProjectInfoJson(row.info_json)
+    const current = info.studioMarkers ?? []
+    if (!Array.isArray(current) || !current.every(isStudioMarker))
+      throw Error('MIXTAPE_MARKER_INVALID')
+    if (!edit) return current
+    const next = editStudioMarkers(current, edit)
+    db.prepare(
+      "UPDATE mixtape_projects SET info_json=json_set(COALESCE(NULLIF(info_json,''),'{}'),'$.studioMarkers',json(?)), updated_at_ms=? WHERE playlist_uuid=?"
+    ).run(JSON.stringify(next), Date.now(), playlistId)
+    return next
+  })()
+}
+
 export function accessMixtapeStudioMaster(
   playlistId: string,
-  change?: Partial<MixtapeStudioMaster>
+  change?: Partial<MixtapeStudioMaster> & { beforeVst?: VstSlot[] }
 ): MixtapeStudioMaster {
   const db = getLibraryDb()
   const row = db
@@ -77,11 +107,23 @@ export function accessMixtapeStudioMaster(
   if (!db || info.editor !== 'studio') throw new Error('MIXTAPE_STUDIO_PROJECT_UNAVAILABLE')
   const current = normalizeStudioMaster(info.studioMaster)
   if (!change) return current
-  const next = {
-    autoGain: typeof change.autoGain === 'boolean' ? change.autoGain : current.autoGain,
-    limiter: typeof change.limiter === 'boolean' ? change.limiter : current.limiter
-  }
-  if (next.limiter === current.limiter && next.autoGain === current.autoGain) return current
+  if (
+    change.vst !== undefined &&
+    (!isDeepStrictEqual(current.vst ?? [], change.beforeVst) ||
+      !isDeepStrictEqual(readVstSlots(change.vst), change.vst))
+  )
+    throw Error('MIXTAPE_MASTER_VST_CONFLICT')
+  const next = normalizeStudioMaster({
+    ...current,
+    ...(change.vst !== undefined ? { vst: change.vst } : {}),
+    ...(typeof change.autoGain === 'boolean' ? { autoGain: change.autoGain } : {}),
+    ...(typeof change.limiter === 'boolean' ? { limiter: change.limiter } : {}),
+    ...(Number.isFinite(change.limitGain) ? { limitGain: change.limitGain } : {}),
+    ...(Number.isFinite(change.ceiling) ? { ceiling: change.ceiling } : {}),
+    ...(change.tracks ? { tracks: { ...current.tracks, ...change.tracks } } : {}),
+    ...(change.compressor ? { compressor: change.compressor } : {})
+  })
+  if (JSON.stringify(next) === JSON.stringify(current)) return current
   info.studioMaster = next
   db.prepare(
     'UPDATE mixtape_projects SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?'
@@ -100,13 +142,13 @@ export function accessMixtapeStudioSampleMutes(
   const info = parseProjectInfoJson(row?.info_json)
   if (!db || info.editor !== 'studio') throw new Error('MIXTAPE_SAMPLE_PROJECT_UNAVAILABLE')
   const current = Array.isArray(info.sampleMutedLanes) ? info.sampleMutedLanes : []
-  const muted = new Set<number>([0, 1].filter((lane) => current.includes(lane)))
+  const muted = new Set<number>(current.filter(isStudioAudioLane))
   if (!change) return [...muted]
-  if ((change.lane !== 0 && change.lane !== 1) || typeof change.muted !== 'boolean')
+  if (!isStudioAudioLane(change.lane) || typeof change.muted !== 'boolean')
     throw new Error('MIXTAPE_SAMPLE_LANE_INVALID')
   if (change.muted) muted.add(change.lane)
   else muted.delete(change.lane)
-  info.sampleMutedLanes = [...muted].sort()
+  info.sampleMutedLanes = [...muted].sort((a, b) => a - b)
   db.prepare(
     'UPDATE mixtape_projects SET info_json = ?, updated_at_ms = ? WHERE playlist_uuid = ?'
   ).run(JSON.stringify(info), Date.now(), playlistId)
@@ -227,7 +269,14 @@ export function getMixtapeProjectBpmEnvelope(
     bpmEnvelope,
     bpmEnvelopeDurationSec: explicitDurationSec || inferredDurationSec,
     gridPhaseOffsetSec: normalizePhaseOffsetSec(info.mixBpmEnvelopePhaseOffsetSec),
-    ...(info.editor === 'studio' ? { studioTempo: readStudioTempoPreset(info.studioTempo) } : {})
+    ...(info.editor === 'studio'
+      ? {
+          studioTempo: readStudioTempoPreset(info.studioTempo),
+          ...(Array.isArray(info.freeTempoPairs)
+            ? { freeTempoPairs: readFreeTempoPairs(info.freeTempoPairs) }
+            : {})
+        }
+      : {})
   }
 }
 

@@ -1,3 +1,4 @@
+import { registerMixtapeReplacement } from './mixtapeReplacement'
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
 import type { StudioSourceRequest, StudioSourceResult } from '../../shared/mixtapeStudioSource'
 import { mainFilePathKey } from '../filePathComparison'
@@ -21,7 +22,26 @@ function focus(window: BrowserWindow) {
 }
 
 export function registerMixtapeStudioPicker() {
+  registerMixtapeReplacement()
   const chooseOpen = new WeakSet<BrowserWindow>()
+
+  ipcMain.handle('mixtape:studio-show-project', ({ sender }, request?: StudioSourceRequest) => {
+    if (typeof request?.playlistId !== 'string' || typeof request.itemId !== 'string') return false
+    const editor = getMixtapeStudioWindow(request.playlistId)
+    const host = mainWindow.instance
+    if (editor?.target.webContents !== sender || !host || host.isDestroyed()) return false
+    const [item] = request.itemId
+      ? listMixtapeItemsByItemIds(request.playlistId, [request.itemId])
+      : []
+    if (request.itemId && !item) return false
+    focus(host)
+    host.webContents.send('mixtape:studio-show-project', {
+      songListUUID: request.playlistId,
+      filePath: item?.filePath,
+      rowKey: item?.id
+    })
+    return true
+  })
 
   const authorizedSource = (sender: Electron.WebContents, request?: StudioSourceRequest) => {
     if (typeof request?.playlistId !== 'string' || typeof request.itemId !== 'string') return null

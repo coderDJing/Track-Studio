@@ -3,7 +3,12 @@ import type { MixtapeEnvelopePoint } from './mixtapeEnvelopeBend'
 export const studioInitialEnvelopeFields = [
   'volumeEnvelope',
   'lowEnvelope',
-  'highEnvelope'
+  'midEnvelope',
+  'highEnvelope',
+  'vocalEnvelope',
+  'bassEnvelope',
+  'instEnvelope',
+  'drumsEnvelope'
 ] as const
 export type StudioInitialEnvelopeField = (typeof studioInitialEnvelopeFields)[number]
 export type StudioInitialEnvelopeKeys = Partial<Record<StudioInitialEnvelopeField, string>>

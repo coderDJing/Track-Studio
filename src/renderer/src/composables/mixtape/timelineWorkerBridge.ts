@@ -1,3 +1,4 @@
+import { studioGridDetail } from './constants'
 import type {
   MixtapeMixMode,
   MixtapeTrack,
@@ -29,6 +30,7 @@ type TimelineWaveformSource = {
   stemId: MixtapeWaveformStemId
   laneIndex: number
   laneCount: number
+  skipGrid?: boolean
 }
 
 type TimelineWorkerBridgeContext = {
@@ -80,7 +82,7 @@ type TimelineWorkerBridgeContext = {
   waveformVersion: ValueRef<number>
   bpmAnalysisActive: ValueRef<boolean>
   bpmAnalysisFailed: ValueRef<boolean>
-  SHOW_GRID_LINES: boolean
+  gridVisible: ValueRef<boolean>
   RENDER_X_BUFFER_PX: number
   LANE_GAP: number
   LANE_PADDING_TOP: number
@@ -125,7 +127,7 @@ export const createTimelineWorkerBridgeModule = (ctx: TimelineWorkerBridgeContex
     waveformVersion,
     bpmAnalysisActive,
     bpmAnalysisFailed,
-    SHOW_GRID_LINES,
+    gridVisible,
     RENDER_X_BUFFER_PX,
     LANE_GAP,
     LANE_PADDING_TOP,
@@ -364,7 +366,7 @@ export const createTimelineWorkerBridgeModule = (ctx: TimelineWorkerBridgeContex
         track,
         sourceDurationSec: durationSeconds,
         durationSec: timelineDurationSeconds,
-        zoom: zoomValue
+        zoom: studioGridDetail(zoomValue)
       })
       const tempoSnapshot = serializeTrackRuntimeTempoSnapshot(runtimeSnapshot)
       const visibleGridLines = runtimeSnapshot.visibleGridLines.map((line) => ({
@@ -393,6 +395,7 @@ export const createTimelineWorkerBridgeModule = (ctx: TimelineWorkerBridgeContex
           startSec: Number(item.startSec) || 0,
           startX: item.startX,
           laneIndex: item.laneIndex,
+          skipGrid: waveformSource.skipGrid,
           laneOffsetY: subLane.offset,
           laneHeight: subLane.height,
           tempoSnapshot,
@@ -405,7 +408,7 @@ export const createTimelineWorkerBridgeModule = (ctx: TimelineWorkerBridgeContex
       width: widthPx,
       height: heightPx,
       pixelRatio: window.devicePixelRatio || 1,
-      showGridLines: SHOW_GRID_LINES && !bpmAnalysisActive.value && !bpmAnalysisFailed.value,
+      showGridLines: gridVisible.value && !bpmAnalysisActive.value && !bpmAnalysisFailed.value,
       allowTileBuild: true,
       startX,
       startY,

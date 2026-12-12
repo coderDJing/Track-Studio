@@ -473,7 +473,17 @@ export const applyTimelineTransportSync = (
     let phaseErrorSec = 0
     let phasePull = 0
     let nextRate = baseRate
-    if (isMasterNode && hasSharedMasterBpm) {
+    // Both live playback and the offline export loop visit this controller.
+    // A free deck already has its own playback map. Applying phase pull or
+    // scaling it to the master here would undo the independent entrance.
+    if (
+      entry.tempoSnapshot.freeTempoRanges?.some(
+        ({ start, end }) => timelineSec >= start && timelineSec < end
+      )
+    ) {
+      node.phaseAnchorLocked = false
+      node.runtimeSyncAnchorSec = safeOriginSyncAnchorSec
+    } else if (isMasterNode && hasSharedMasterBpm) {
       const targetBpm = currentTargetBpm
       if (Number.isFinite(targetBpm) && targetBpm > 0) {
         tempoScale = clampNumber(masterBpm / targetBpm, 0.5, 2)

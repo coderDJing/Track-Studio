@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  sampleVolumeAt,
   sampleFilterHz,
   readSampleVolume,
   visibleSampleVolume,
@@ -96,6 +97,25 @@ function write(next: SampleVolumePoint[]) {
   }
   emit('change', clip)
 }
+async function insertAt(offset: number) {
+  if (props.busy || drag) return
+  const sec = Number((start.value + offset).toFixed(4))
+  if (sec < start.value || sec > end.value) return
+  const list = points.value.map((p) => ({ ...p }))
+  const existing = list.findIndex((p) => Math.abs(p.sec - sec) < 0.0001)
+  const emptySend = isSend(props.channel) && !list.some((p) => p.db > 0)
+  let index = existing
+  if (existing < 0) {
+    index = list.findIndex((p) => p.sec > sec)
+    if (index < 0) return
+    list.splice(index, 0, { sec, db: emptySend ? 50 : sampleVolumeAt(list, sec) })
+  } else if (emptySend) list[index].db = 50
+  if (existing < 0 || emptySend) write(list)
+  active.value = index
+  await nextTick()
+  stage.value?.focus({ preventScroll: true })
+}
+defineExpose({ insertAt })
 function fromPointer(event: PointerEvent) {
   const rect = stage.value!.getBoundingClientRect()
   const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
@@ -177,6 +197,10 @@ function key(event: KeyboardEvent) {
     else p.db = 0
     active.value = undefined
     stage.value?.focus({ preventScroll: true })
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    if (!i || i === next.length - 1) return
+    const delta = (event.shiftKey ? 0.001 : 0.01) * (event.key === 'ArrowRight' ? 1 : -1)
+    p.sec = Math.min(next[i + 1].sec - 0.0001, Math.max(next[i - 1].sec + 0.0001, p.sec + delta))
   } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     p.db = Math.max(low.value, Math.min(high.value, p.db + (event.key === 'ArrowUp' ? 1 : -1)))
   } else return
@@ -185,6 +209,14 @@ function key(event: KeyboardEvent) {
   write(next)
 }
 watch([() => props.clip, () => props.duration], cancel)
+watch(
+  () => props.channel,
+  () => {
+    if (stage.value?.contains(document.activeElement)) stage.value.focus({ preventScroll: true })
+    cancel()
+    active.value = undefined
+  }
+)
 </script>
 
 <template>
@@ -220,6 +252,7 @@ watch([() => props.clip, () => props.duration], cancel)
       type="button"
       class="sample-volume-point"
       :data-volume-point="i"
+      :class="{ 'is-active': i === active }"
       :style="{ left: x(p) + '%', top: y(p) + '%' }"
       role="slider"
       :aria-label="
@@ -294,5 +327,10 @@ button.sample-volume-point {
   border-radius: 3px;
   padding-inline: 3px;
   pointer-events: none;
+}
+.sample-volume-point.is-active {
+  outline: 2px solid var(--studio-amber);
+  outline-offset: 1px;
+  z-index: 2;
 }
 </style>

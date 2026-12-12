@@ -68,3 +68,15 @@ it('ignores damaged or unsupported stored settings', () => {
     })
   }
 })
+
+it('keeps full-mix tail and CUE preferences when exporting a lossless region', () => {
+  rememberExportPreferences(false, { outputFormat: 'wav', tailSec: 3, cueSheet: true })
+  rememberExportPreferences(false, { outputFormat: 'flac', range: { start: 5, end: 7 } })
+  expect(readExportPreferences(false, 'wav')).toEqual({
+    format: 'flac',
+    tailSec: 3,
+    cueSheet: true,
+    limiter: false
+  })
+  expect(readExportPreferences(true, 'flac').format).toBe('wav')
+})

@@ -90,7 +90,11 @@ export const createMixtapeWindowInputHandlers = (ctx: MixtapeWindowInputContext)
         return
     }
     if (!arrow && !direction && event.code !== transportKeys.play && event.key !== ' ') return
-    if (isEditableEventTarget(event.target)) return
+    const padSpace =
+      event.code === transportKeys.play &&
+      event.target instanceof Element &&
+      event.target.matches('input[data-trial-mix],input[data-live-fx]')
+    if (!padSpace && isEditableEventTarget(event.target)) return
     if (
       direction &&
       (event.altKey ||

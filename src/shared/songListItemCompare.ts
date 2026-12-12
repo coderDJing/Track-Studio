@@ -162,6 +162,11 @@ export function createSongListItemComparator(
     areSongMemoryCuesEqual(left.memoryCues, right.memoryCues) &&
     normalizeComparableNumber(left.mixOrder) === normalizeComparableNumber(right.mixOrder) &&
     normalizeComparableText(left.mixtapeItemId) === normalizeComparableText(right.mixtapeItemId) &&
+    left.mixtapeMixOutSec === right.mixtapeMixOutSec &&
+    left.mixtapeCutCount === right.mixtapeCutCount &&
+    left.mixtapeLinked === right.mixtapeLinked &&
+    normalizeComparableText(left.mixtapeProjectKey) ===
+      normalizeComparableText(right.mixtapeProjectKey) &&
     normalizeComparableNumber(left.mixtapeStartSec) ===
       normalizeComparableNumber(right.mixtapeStartSec) &&
     normalizeComparableText(left.setItemId) === normalizeComparableText(right.setItemId) &&
@@ -312,6 +317,7 @@ export function createSongListItemComparator(
     if (!areSongMemoryCuesEqual(left.memoryCues, right.memoryCues)) fields.push('memoryCues')
     pushIfNumberDiff('mixOrder')
     pushIfTextDiff('mixtapeItemId')
+    pushIfTextDiff('mixtapeProjectKey')
     pushIfNumberDiff('mixtapeStartSec')
     pushIfTextDiff('setItemId')
     pushIfTextDiff('orderBlockId')

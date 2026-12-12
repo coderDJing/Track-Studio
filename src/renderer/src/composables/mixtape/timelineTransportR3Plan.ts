@@ -1,6 +1,6 @@
 import type { TransportPlaybackSequence } from './timelineTransportPlaybackSequence'
 
-const resolveSequenceFrames = (buffer: AudioBuffer, sequence: TransportPlaybackSequence) =>
+export const resolveSequenceFrames = (buffer: AudioBuffer, sequence: TransportPlaybackSequence) =>
   sequence.segments
     .map((segment) => {
       const startFrame = Math.max(

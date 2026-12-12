@@ -38,8 +38,8 @@ export function rangeTrackIds(mix: ReturnType<typeof useMixtape>, range: Transit
           clip.startSec,
           sampleAudibleLength(
             clip,
-            track?.mixOutSec
-              ? sampleSourceDuration(track, mix.resolveTrackDurationSeconds)
+            track && (track.mixOutSec || track.studioCuts?.length || clip.sourceCuts?.length)
+              ? sampleSourceDuration(track, mix.resolveTrackDurationSeconds, clip)
               : (durations.get(clip.trackId) ?? 0),
             track?.bpm
           )

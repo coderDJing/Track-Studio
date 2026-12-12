@@ -36,6 +36,8 @@ export type RawWaveformLevel = RawWaveformData & {
 }
 
 export type SerializedWorkerTrackTempoSnapshot = {
+  localCuts?: import('@shared/mixtapeTrackCuts').TrackCut[]
+  studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
   mixOutSec?: number
   signature: string
   durationSec: number
@@ -94,6 +96,7 @@ type RenderFrameTrack = {
   startSec: number
   startX: number
   laneIndex: number
+  skipGrid?: boolean
   laneOffsetY?: number
   laneHeight?: number
   tempoSnapshot: SerializedWorkerTrackTempoSnapshot

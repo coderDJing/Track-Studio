@@ -6,8 +6,12 @@ import { FIXED_MIXTAPE_STEM_MODE } from '@shared/mixtapeStemMode'
 import type { MixtapeStemProfile as SharedMixtapeStemProfile } from '@shared/mixtapeStemProfiles'
 import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type { StudioSourceGrid } from '@shared/mixtapeStudioSourceGrid'
-import type { StudioTempoPreset } from '@shared/mixtapeArrangement'
-import type { StudioTransitionFx } from '@shared/mixtapeStudioTransitionFx'
+import type { StudioTempoPreset, FreeTempoPair } from '@shared/mixtapeArrangement'
+import type {
+  StudioTrackBlock,
+  StudioTransitionFx,
+  StudioTrackFxRanges
+} from '@shared/mixtapeStudioTransitionFx'
 import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
 
 export type StemWaveformBand = {
@@ -57,11 +61,18 @@ export type MixtapeEnvelopeParamId =
   'gain' | 'high' | 'mid' | 'low' | 'vocal' | 'inst' | 'bass' | 'drums' | 'volume'
 
 export type MixtapeTrack = {
+  studioCuts?: import('@shared/mixtapeTrackCuts').TrackCut[]
   studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
   studioSongStructure?: import('@shared/songStructure').SongStructureAnalysis
   // 区分初始渐交曲线与用户后来编辑的曲线。
   studioInitialEnvelopeKeys?: import('@shared/mixtapeStudioInitialAutomation').StudioInitialEnvelopeKeys
+  studioVst?: import('@shared/mixtapeVst').VstSlot[]
+  studioPhrases?: import('@shared/mixtapeStudioPhrases').StudioPhrase[]
+  studioTrackBlocks?: StudioTrackBlock[]
+  studioInitialFxKey?: string
+  studioKeyChanges?: import('@shared/mixtapeKeyChange').KeyChanges
   studioTransitionFx?: StudioTransitionFx
+  studioTransitionFxRanges?: StudioTrackFxRanges
   energyScore?: number
   energyAlgorithmVersion?: number
   genre?: string
@@ -92,6 +103,7 @@ export type MixtapeTrack = {
   originalBpm?: number
   // 是否启用 Master Tempo（保持调性）
   pitchSemitones?: number
+  pitchProfile?: import('@shared/mixtapeTrackPitch').PitchProfile
   masterTempo?: boolean
   // 全局时间线起点（秒）
   startSec?: number
@@ -170,9 +182,12 @@ export type MixtapeProjectBpmEnvelopeSnapshot = {
   bpmEnvelopeDurationSec: number
   gridPhaseOffsetSec?: number
   studioTempo?: StudioTempoPreset | null
+  freeTempoPairs?: FreeTempoPair[]
 }
 
 export type SerializedTrackTempoSnapshot = {
+  freeTempoRanges?: { start: number; end: number }[]
+  localCuts?: import('@shared/mixtapeTrackCuts').TrackCut[]
   studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
   mixOutSec?: number
   sampleWarp?: import('@shared/mixtapeSampleWarp').SampleWarpPoint[]
@@ -292,6 +307,7 @@ export type TimelineRenderTrack = {
   startSec: number
   startX: number
   laneIndex: number
+  skipGrid?: boolean
   laneOffsetY?: number
   laneHeight?: number
   tempoSnapshot: SerializedTrackTempoSnapshot
