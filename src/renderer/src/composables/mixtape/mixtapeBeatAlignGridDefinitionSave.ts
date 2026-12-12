@@ -1,3 +1,4 @@
+import { resolveUsableSongStructure } from '@shared/songStructure'
 import type ConfirmDialog from '@renderer/components/confirmDialog'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
@@ -138,6 +139,11 @@ export const createMixtapeBeatAlignGridDefinitionSaver = (
         originalBpm: shouldPersistBpm && nextBpm !== null ? Number(nextBpm) : track.originalBpm
       }
       nextTrack.beatGridMap = nextBeatGridMap
+      nextTrack.studioSongStructure = resolveUsableSongStructure({
+        beatGridMap: nextBeatGridMap,
+        timeBasisOffsetMs: track.timeBasisOffsetMs,
+        songStructure: track.studioSongStructure
+      })
       if (!shouldResetEnvelope) return nextTrack
       for (const param of activeEnvelopeParams as MixtapeEnvelopeParamId[]) {
         const envelopeField = getTrackEnvelopeField(MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param])

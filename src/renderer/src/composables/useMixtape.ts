@@ -425,6 +425,7 @@ export const useMixtape = (options: UseMixtapeOptions) => {
   }
   const {
     handleSongKeyUpdated,
+    handleSongStructureUpdated,
     handleSongGridUpdated,
     handleSongGridBatchUpdated,
     handleSongHotCuesUpdated,
@@ -823,6 +824,7 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     window.electron.ipcRenderer.on('song-hot-cues-updated', handleSongHotCuesUpdated)
     window.electron.ipcRenderer.on('song-memory-cues-updated', handleSongMemoryCuesUpdated)
     window.electron.ipcRenderer.on('song-grid-batch-updated', handleSongGridBatchUpdated)
+    window.electron.ipcRenderer.on('song-structure-updated', handleSongStructureUpdated)
     window.electron.ipcRenderer.on('song-grid-updated', handleSongGridUpdated)
     window.electron.ipcRenderer.on('mixtape-open', handleOpen)
     window.electron.ipcRenderer.on('mixtape-stem-status-updated', handleMixtapeStemStatusUpdated)
@@ -853,6 +855,10 @@ export const useMixtape = (options: UseMixtapeOptions) => {
       window.electron.ipcRenderer.removeListener('song-key-updated', handleSongKeyUpdated)
     } catch {}
     try {
+      window.electron.ipcRenderer.removeListener(
+        'song-structure-updated',
+        handleSongStructureUpdated
+      )
       window.electron.ipcRenderer.removeListener('song-grid-updated', handleSongGridUpdated)
     } catch {}
     try {

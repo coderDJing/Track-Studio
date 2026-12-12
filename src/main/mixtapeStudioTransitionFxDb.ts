@@ -6,6 +6,7 @@ import {
   stemMoveFields,
   type AutomationChange
 } from '../shared/mixtapeTransitionMove'
+import { readTrackSplits } from '../shared/mixtapeTrackSplits'
 import { readStudioPhrases } from '../shared/mixtapeStudioPhrases'
 import { readVstSlots } from '../shared/mixtapeVst'
 import { isDeepStrictEqual } from 'node:util'
@@ -28,11 +29,13 @@ type SlotEdit = {
 export const setStudioTrackBlocks = (request: SlotEdit) =>
   setTrackValue(request, 'studioTrackBlocks', readStudioTrackBlocks)
 export const setStudioVst = (request: SlotEdit) => setTrackValue(request, 'studioVst', readVstSlots)
+export const setStudioTrackSplits = (request: SlotEdit & { filePath: string }) =>
+  setTrackValue(request, 'studioSplitPoints', readTrackSplits)
 export const setStudioPhrases = (request: SlotEdit & { filePath: string }) =>
   setTrackValue(request, 'studioPhrases', readStudioPhrases)
 function setTrackValue(
   request: SlotEdit & { filePath?: string },
-  field: 'studioTrackBlocks' | 'studioVst' | 'studioPhrases',
+  field: 'studioTrackBlocks' | 'studioVst' | 'studioPhrases' | 'studioSplitPoints',
   read: (input: unknown) => unknown[] | null
 ) {
   const db = getLibraryDb()
@@ -53,7 +56,7 @@ function setTrackValue(
       )
       .get(playlistId, trackId)
     if (!row) return false
-    if (field === 'studioPhrases') {
+    if (field === 'studioPhrases' || field === 'studioSplitPoints') {
       if (typeof request.filePath !== 'string' || !request.filePath) return false
       if (mainFilePathKey(row.file_path) !== mainFilePathKey(request.filePath)) return false
     }

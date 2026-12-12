@@ -1,3 +1,7 @@
+import {
+  structureAlgorithmVersion,
+  structureFormatVersion
+} from '@shared/songStructureEngine/projection'
 import { describe, expect, it, vi } from 'vitest'
 import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
 import { createMixtapeSongMetadataSync } from './mixtapeSongMetadataSync'
@@ -68,6 +72,101 @@ describe('Mixtape live cue updates', () => {
     expect(s.mixtapeRawItems.value).toBe(raw)
     s.handleSongHotCuesUpdated(null, { filePath, hotCues: [] })
     expect(s.tracks.value[0].hotCues).toEqual([])
+  })
+})
+
+const analysis = (signature: string, offset = 0) => ({
+  formatVersion: structureFormatVersion,
+  algorithmVersion: structureAlgorithmVersion,
+  source: 'algorithmic',
+  durationSec: 16,
+  beatGridSignature: signature,
+  tempoHundredths: 12800,
+  endBeat: 33,
+  mood: 'high',
+  input: {
+    fileSize: 4000,
+    fileMtimeMs: 9,
+    beatGridSignature: signature,
+    trackTempoHundredths: null,
+    timeBasisOffsetMs: offset
+  },
+  sections: [
+    {
+      kind: 'lift',
+      label: 'lift',
+      variant: 0,
+      theme: 1,
+      startBeat: 1,
+      endBeat: 33,
+      startSec: 0,
+      endSec: 16,
+      startDownbeatOrdinal: 0,
+      endDownbeatOrdinal: 8,
+      fill: false,
+      transitionBeat: 0,
+      fillStartSec: null,
+      drivingPulse: true,
+      rhythmicVariation: false,
+      risingTexture: false,
+      landmarks: []
+    }
+  ]
+})
+
+describe('Mixtape live structure analysis', () => {
+  it('updates the open track and snapshot in place, ignoring stale, omitted-on-another-grid and duplicate results', () => {
+    const s = setup(true),
+      track = s.tracks.value[0],
+      raw = s.mixtapeRawItems.value[0]
+    track.timeBasisOffsetMs = 11
+    const filePath = track.filePath
+    const songStructure = analysis(track.beatGridMap!.signature, 11)
+    s.handleSongStructureUpdated(null, { filePath, songStructure })
+    const applied = track.studioSongStructure
+    expect(applied?.sections[0].kind).toBe('lift')
+    expect(raw.studioSongStructure).toBe(applied)
+    s.handleSongStructureUpdated(null, { filePath, songStructure: structuredClone(songStructure) })
+    s.handleSongStructureUpdated(null, { filePath, songStructure: analysis('wrong', 11) })
+    s.handleSongStructureUpdated(null, {
+      filePath,
+      songStructure: analysis(track.beatGridMap!.signature, 10)
+    })
+    const omitted = {
+      formatVersion: structureFormatVersion,
+      algorithmVersion: structureAlgorithmVersion,
+      input: songStructure.input,
+      status: 'omitted',
+      reason: 'insufficient-data'
+    }
+    s.handleSongStructureUpdated(null, {
+      filePath,
+      songStructure: null,
+      structureAttempt: { ...omitted, input: { ...omitted.input, timeBasisOffsetMs: 12 } }
+    })
+    expect(track.studioSongStructure).toBe(applied)
+    s.handleSongStructureUpdated(null, { filePath, songStructure: null, structureAttempt: omitted })
+    expect(track.studioSongStructure).toBeUndefined()
+    expect(raw.studioSongStructure).toBeUndefined()
+    expect(s.tracks.value[0]).toBe(track)
+    expect(s.refresh).not.toHaveBeenCalled()
+  })
+  it('keeps new library phrases independent from the pinned project and evicts the pending analysis with its grid', () => {
+    const s = setup(true),
+      track = s.tracks.value[0]
+    const filePath = track.filePath
+    const beatGridMap = createSongBeatGridMapV2FromFixedGrid({
+      bpm: 124,
+      firstBeatMs: 15,
+      downbeatBeatOffset: 0,
+      source: 'analysis'
+    })!
+    s.handleSongGridUpdated(null, { filePath, beatGridMap })
+    s.handleSongStructureUpdated(null, { filePath, songStructure: analysis(beatGridMap.signature) })
+    expect(s.mixtapeRawItems.value[0].availableStructure?.sections[0].kind).toBe('lift')
+    expect(track.studioSongStructure).toBeUndefined()
+    s.handleSongGridUpdated(null, { filePath, beatGridMap: track.beatGridMap })
+    expect(s.mixtapeRawItems.value[0].availableStructure).toBeUndefined()
   })
 })
 

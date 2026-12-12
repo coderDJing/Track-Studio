@@ -1,3 +1,4 @@
+import { resolveCompletedStructureAnalysis } from '@shared/songStructure'
 import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import { normalizeSongHotCues } from '@shared/hotCues'
 import { normalizeSongMemoryCues } from '@shared/memoryCues'
@@ -145,6 +146,43 @@ export const createMixtapeSongMetadataSync = (ctx: SongMetadataSyncContext) => {
     })
   }
 
+  const handleSongStructureUpdated = (
+    _e: unknown,
+    event: { filePath?: string; songStructure?: unknown; structureAttempt?: unknown }
+  ) => {
+    if (!ctx.studio || !event) return
+    const target = normalizeMixtapeComparePath(ctx, event.filePath)
+    if (!target) return
+    const matches = ctx.tracks.value.filter(
+      (track) => normalizeMixtapeComparePath(ctx, track.filePath) === target
+    )
+    if (!matches.length) return
+    const rawById = new Map(ctx.mixtapeRawItems.value.map((item) => [item.id, item]))
+    for (const track of matches) {
+      const raw = rawById.get(track.id)
+      const resolve = (grid: NonNullable<MixtapeRawItem['availableGrid']>) => {
+        const result = resolveCompletedStructureAnalysis({
+          ...grid,
+          songStructure: event.songStructure,
+          structureAttempt: event.structureAttempt
+        })
+        if (!result) return
+        return { value: 'status' in result ? undefined : result }
+      }
+      const grid = readStudioSourceGrid(track)
+      const active = grid && resolve(grid)
+      if (active && JSON.stringify(track.studioSongStructure) !== JSON.stringify(active.value)) {
+        track.studioSongStructure = active.value
+        if (raw) raw.studioSongStructure = active.value
+      }
+      if (raw?.availableGrid) {
+        const pending = resolve(raw.availableGrid)
+        if (pending && JSON.stringify(raw.availableStructure) !== JSON.stringify(pending.value))
+          raw.availableStructure = pending.value
+      }
+    }
+  }
+
   const handleSongGridUpdated = (_e: unknown, eventPayload: SongGridUpdatedPayload) => {
     const filePath = ctx.normalizeMixtapeFilePath(eventPayload?.filePath)
     if (!filePath) return
@@ -167,7 +205,7 @@ export const createMixtapeSongMetadataSync = (ctx: SongMetadataSyncContext) => {
           studioSourceGridRevision(item.availableGrid) === studioSourceGridRevision(availableGrid)
         )
           return item
-        return { ...item, availableGrid }
+        return { ...item, availableGrid, availableStructure: undefined }
       })
       if (patched.some((item, index) => item !== items[index])) ctx.mixtapeRawItems.value = patched
       return
@@ -242,6 +280,7 @@ export const createMixtapeSongMetadataSync = (ctx: SongMetadataSyncContext) => {
     handleSongHotCuesUpdated,
     handleSongMemoryCuesUpdated,
     handleSongKeyUpdated,
+    handleSongStructureUpdated,
     handleSongGridUpdated,
     handleSongGridBatchUpdated
   }

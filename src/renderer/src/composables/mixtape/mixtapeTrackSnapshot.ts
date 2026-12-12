@@ -2,6 +2,7 @@ import { readKeyChanges } from '@shared/mixtapeKeyChange'
 import { readPitchProfile } from '@shared/mixtapeTrackPitch'
 import { readStudioPhrases } from '@shared/mixtapeStudioPhrases'
 import { readVstSlots } from '@shared/mixtapeVst'
+import { readTrackSplits } from '@shared/mixtapeTrackSplits'
 import { normalizeTrackCuts } from '@shared/mixtapeTrackCuts'
 import { formatPlayerTime } from '@shared/playerTime'
 import { normalizePitchSemitones } from '@shared/keyDisplay'
@@ -194,6 +195,7 @@ export const parseSnapshot = (
       typeof info?.mashupSourcePath === 'string' ? info.mashupSourcePath : undefined,
     mixOutSec:
       typeof info?.mixOutSec === 'number' && info.mixOutSec > 0 ? info.mixOutSec : undefined,
+    studioSplitPoints: readTrackSplits(info?.studioSplitPoints),
     studioCuts: normalizeTrackCuts(info?.studioCuts),
     ...(typeof info?.studioInitialFxKey === 'string' && {
       studioInitialFxKey: info.studioInitialFxKey

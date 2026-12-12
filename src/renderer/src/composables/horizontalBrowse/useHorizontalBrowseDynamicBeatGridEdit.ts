@@ -560,7 +560,7 @@ export const useHorizontalBrowseDynamicBeatGridEdit = (
 
   if (params.autoSyncFromSong !== false) {
     watch(
-      () => [params.song()?.filePath ?? '', params.song()?.beatGridMap?.signature ?? ''] as const,
+      [() => params.song()?.filePath ?? '', () => params.song()?.beatGridMap?.signature ?? ''],
       () => syncFromSong(),
       { immediate: true }
     )

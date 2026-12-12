@@ -17,6 +17,7 @@ import MixtapeArrangementLanes from './components/mixtape/MixtapeArrangementLane
 import MixtapeSampleClips from '@renderer/components/mixtape/MixtapeSampleClips.vue'
 import { hasStemRangeEdits } from '@shared/mixtapeVocalOnly'
 import MixtapeStemRangeMarks from '@renderer/components/mixtape/MixtapeStemRangeMarks.vue'
+import MixtapeTrackSplitOverlay from './components/mixtape/MixtapeTrackSplitOverlay.vue'
 import MixtapeSampleSelection from '@renderer/components/mixtape/MixtapeSampleSelection.vue'
 import MixtapeStemHandoff from '@renderer/components/mixtape/MixtapeStemHandoff.vue'
 import MixtapeTrackLoopOverlay from '@renderer/components/mixtape/MixtapeTrackLoopOverlay.vue'
@@ -113,7 +114,6 @@ const {
   beatAlignDialogVisible,
   beatAlignTrack,
   handleBeatAlignDialogCancel,
-  handleBeatAlignGridDefinitionSave,
   transportPlaying,
   transportDecoding,
   transportPreloading,
@@ -662,6 +662,12 @@ function toggleMenuReview() {
                               :track="item.track"
                               :duration="resolveTrackDurationSeconds(item.track)"
                             />
+                            <MixtapeTrackSplitOverlay
+                              v-if="item.track.studioSplitPoints?.length"
+                              :item="item"
+                              :splits="pageUi.trackSplits"
+                              :interactive="isTrackPositionMode || canSelectSample(item)"
+                            />
                             <MixtapeSampleSelection
                               v-if="canSelectSample(item)"
                               v-bind="sampleSelectionProps(item, loopRegion)"
@@ -935,6 +941,7 @@ function toggleMenuReview() {
           </section>
         </div>
         <MixtapeStudioTransport
+          :focused-id="inspectedTrackId"
           :commit-time="arrangementLanes?.commitTime"
           :listening="listening"
           :mix="mixtape"
@@ -1045,7 +1052,7 @@ function toggleMenuReview() {
       :beat-align-track="beatAlignTrack"
       :beat-align-window-volume="mixtapeWindowVolume"
       :resolve-track-title="resolveTrackTitle"
-      :handle-beat-align-grid-definition-save="handleBeatAlignGridDefinitionSave"
+      :handle-beat-align-grid-definition-save="pageUi.sourceGrids.save"
       :handle-beat-align-dialog-cancel="handleBeatAlignDialogCancel"
       @update:auto-gain-column-menu-visible="autoGainColumnMenuVisible = $event"
       @toggle-vocal-only="toggleVocalOnly"

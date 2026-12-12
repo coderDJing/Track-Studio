@@ -453,6 +453,7 @@ keyAnalysisEvents.on('structure-updated', (payload) => {
       mainWindow.instance.webContents.send('song-structure-updated', payload)
     } catch {}
   }
+  mixtapeWindow.broadcast?.('song-structure-updated', payload)
 })
 
 songGridEvents.on('grid-updated', (payload) => {

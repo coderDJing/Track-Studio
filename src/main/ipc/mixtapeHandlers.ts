@@ -140,6 +140,21 @@ export function registerMixtapeHandlers() {
     return isMixtapeWindowOpenByPlaylistId(typeof playlistId === 'string' ? playlistId : '')
   })
 
+  ipcMain.handle('mixtape:paste-selection', (event, playlistId: unknown) => {
+    const sender = event.sender
+    if (
+      typeof playlistId !== 'string' ||
+      !playlistId ||
+      sender.isDestroyed() ||
+      !sender.isFocused() ||
+      event.senderFrame !== sender.mainFrame ||
+      getMixtapeProjectForSender(sender) !== playlistId
+    )
+      return false
+    sender.paste()
+    return true
+  })
+
   ipcMain.on('mixtapeWindow-open-dialog', (_e, key: string) => {
     if (!key) return
     try {

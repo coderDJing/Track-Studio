@@ -1,71 +1,129 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted, onScopeDispose } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { studioSourceGridRevision, type StudioSourceGrid } from '@shared/mixtapeStudioSourceGrid'
+import {
+  readStudioSourceGrid,
+  studioSourceGridRevision as revision,
+  type StudioSourceGrid
+} from '@shared/mixtapeStudioSourceGrid'
 import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
 import type { useMixtape } from '../../composables/useMixtape'
-import type { useTransitionAudition } from '../../composables/mixtape/useTransitionAudition'
-import type { MixtapeTrack } from '../../composables/mixtape/types'
-import BaseSelect, { type SelectOption } from '../BaseSelect.vue'
+import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
 import { listTransitionRanges } from '../../composables/mixtape/transitionDirectory'
+import { withStudioGrid } from '../../composables/mixtape/useStudioSourceGrids'
+import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
-  audition: ReturnType<typeof useTransitionAudition>
+  ui: ReturnType<typeof useMixtapePageUi>
+  focusedId: string
+  blocked: boolean
 }>()
 const emit = defineEmits<{ error: [message: string] }>()
+const { mix, ui } = props
 const { t } = useI18n()
-const shown = ref(false)
-const busy = ref(false)
-const selectedId = ref('')
-const pending = computed(() => {
-  const tracks = new Map(props.mix.tracks.value.map((track) => [track.id, track]))
-  return props.mix.mixtapeRawItems.value.flatMap(({ id, availableGrid }) => {
-    const track = id ? tracks.get(id) : undefined
-    return track && availableGrid ? [{ track, grid: availableGrid }] : []
+const { formatChord } = useMixtapeShortcutLabels()
+const panel = ref<HTMLElement>()
+const chosen = ref('')
+const disabled = computed(
+  () => props.blocked || ui.projectGainBusy.value || mix.outputRunning.value
+)
+const rows = computed(() => {
+  const tracks = new Map(mix.tracks.value.map((t) => [t.id, t]))
+  return mix.mixtapeRawItems.value.flatMap((raw) => {
+    const track = raw.id && tracks.get(raw.id)
+    if (!track || !raw.studioGridPinned) return []
+    const current = readStudioSourceGrid(track)
+    if (!current) return []
+    const original =
+      raw.originalSourceGrid && revision(raw.originalSourceGrid) !== revision(current)
+        ? raw.originalSourceGrid
+        : undefined
+    return [{ track, current, original, library: raw.availableGrid, raw }]
   })
 })
+const pending = computed(() => rows.value.filter((row) => row.library))
 const selected = computed(
-  () => pending.value.find(({ track }) => track.id === selectedId.value) ?? pending.value[0]
+  () => rows.value.find((r) => r.track.id === chosen.value) ?? rows.value[0]
 )
-const displayedTrack = computed({
-  get: () => selected.value?.track.id ?? '',
-  set: (id: string) => {
-    selectedId.value = id
-  }
-})
-const trackOptions = computed<SelectOption[]>(() =>
-  pending.value.map(({ track }) => ({
-    value: track.id,
-    label: props.mix.resolveTrackTitle(track)
-  }))
+const label = computed(() =>
+  pending.value.length
+    ? t('mixtape.studio.sourceGridAvailable', { count: pending.value.length })
+    : t('mixtape.studio.gridProject')
 )
-
-function stopGridPreview() {
-  if (props.audition.session.value?.trackOverrides) props.audition.close()
-}
-
-function withLibraryGrid(track: MixtapeTrack, grid: StudioSourceGrid): MixtapeTrack {
-  const projection = projectSongBeatGridMapV2ToFixedGrid(grid.beatGridMap)!
-  return {
-    ...track,
-    ...projection,
-    beatGridMap: grid.beatGridMap,
-    timeBasisOffsetMs: grid.timeBasisOffsetMs,
-    gridBaseBpm: projection.bpm,
-    originalBpm: projection.bpm
-  }
-}
-
-watch(selected, (next, previous) => {
-  if (!next) shown.value = false
-  if (next?.grid !== previous?.grid) stopGridPreview()
+const options = computed(() => {
+  const row = selected.value
+  if (!row) return []
+  const { current, original, library } = row
+  return [
+    { key: 'current', grid: current, label: t('mixtape.studio.gridNow') },
+    ...(library && (!original || revision(original) !== revision(library))
+      ? [{ key: 'library', grid: library, label: t('mixtape.studio.gridLibrary') }]
+      : []),
+    ...(original ? [{ key: 'reset', grid: original, label: t('mixtape.studio.gridOriginal') }] : [])
+  ] as const
 })
-
-function auditionGrid(updated: boolean) {
-  if (!selected.value) return
-  const { track, grid } = selected.value
-  const mix = props.mix
+function metrics(grid: StudioSourceGrid) {
+  const p = projectSongBeatGridMapV2ToFixedGrid(grid.beatGridMap)!
+  return p.bpm.toFixed(2) + ' BPM · ' + Number(p.firstBeatMs.toFixed(1)) + ' ms'
+}
+function focused() {
+  const selection = mix.arrangementSelection.value
+  if (selection.size)
+    return selection.size === 1 ? rows.value.find((r) => selection.has(r.track.id)) : undefined
+  const id = props.focusedId
+  if (id) return rows.value.find((r) => r.track.id === id)
+  const at = mix.playheadSec.value
+  const active = mix.laneTracks.value
+    .flat()
+    .filter(
+      (item) =>
+        item.startSec <= at && item.startSec + mix.resolveTrackDurationSeconds(item.track) > at
+    )
+  return active.length === 1 ? rows.value.find((r) => r.track.id === active[0].track.id) : undefined
+}
+function open() {
+  const row = focused()
+  chosen.value = (row ?? pending.value[0] ?? rows.value[0])?.track.id ?? ''
+  panel.value?.showPopover()
+}
+function close() {
+  panel.value?.hidePopover()
+}
+function edit() {
+  if (!selected.value || disabled.value) return
+  close()
+  mix.openBeatAlignDialog(selected.value.track.id)
+}
+const auditioning = ref('')
+watch(
+  ui.audition.session,
+  (session) => {
+    if (!session) auditioning.value = ''
+  },
+  { flush: 'sync' }
+)
+function stopPreview() {
+  if (auditioning.value) ui.audition.close()
+  auditioning.value = ''
+}
+watch(
+  () => [selected.value?.track.id, selected.value?.library, selected.value?.track.beatGridMap],
+  (v, old) => {
+    if (!v[0]) close()
+    if (v.some((x, i) => x !== old[i])) stopPreview()
+  }
+)
+function auditionGrid(grid: StudioSourceGrid) {
+  if (!selected.value || disabled.value) return
+  if (auditioning.value === revision(grid)) return stopPreview()
+  const { track, raw, current } = selected.value
+  const structure =
+    raw.availableGrid && revision(raw.availableGrid) === revision(grid)
+      ? raw.availableStructure
+      : undefined
+  const updated = revision(grid) !== revision(current)
   const layout = mix.laneTracks.value.flat()
   const item = layout.find((entry) => entry.track.id === track.id)
   const projection = projectSongBeatGridMapV2ToFixedGrid(grid.beatGridMap)
@@ -79,123 +137,248 @@ function auditionGrid(updated: boolean) {
       Math.min(mix.resolveTrackDurationSeconds(track), (8 * 4 * 60) / projection.bpm),
     items: [item]
   }
-  const trackOverrides = updated ? new Map([[track.id, withLibraryGrid(track, grid)]]) : undefined
-  props.audition.open(range, (range.start + range.end) / 2, { fullLength: true, trackOverrides })
+  const trackOverrides = updated
+    ? new Map([[track.id, withStudioGrid(track, grid, structure)]])
+    : undefined
+  const previous = ui.audition.session.value
+  ui.audition.open(range, (range.start + range.end) / 2, { fullLength: true, trackOverrides })
+  if (ui.audition.session.value && ui.audition.session.value !== previous)
+    auditioning.value = revision(grid)
 }
 
-async function applyGrid() {
-  const target = selected.value
-  if (!target || busy.value) return
-  const { track, grid } = target
-  const mix = props.mix
-  const playlistId = mix.mixtapePlaylistId.value
-  busy.value = true
-  try {
-    const ok = await window.electron.ipcRenderer.invoke('mixtape:studio-apply-source-grids', {
-      playlistId,
-      changes: [{ itemId: track.id, revision: studioSourceGridRevision(grid) }]
-    })
-    if (mix.mixtapePlaylistId.value !== playlistId) return
-    if (!ok) {
-      const { items } = (await window.electron.ipcRenderer.invoke('mixtape:list', {
-        playlistId,
-        readOnly: true
-      })) as { items: typeof mix.mixtapeRawItems.value }
-      const fresh = items.find((item) => item.id === track.id)
-      mix.mixtapeRawItems.value = mix.mixtapeRawItems.value.map((item) =>
-        item.id === track.id ? { ...item, availableGrid: fresh?.availableGrid } : item
-      )
-      throw new Error('MIXTAPE_SOURCE_GRID_CHANGED')
-    }
-    props.audition.close()
-    mix.handleTransportStop()
-    mix.tracks.value = mix.tracks.value.map((current) =>
-      current.id === track.id ? withLibraryGrid(current, grid) : current
-    )
-    mix.mixtapeRawItems.value = mix.mixtapeRawItems.value.map((item) =>
-      item.id === track.id ? { ...item, canonicalGrid: grid, availableGrid: undefined } : item
-    )
-    mix.refreshMixtapeTrackDerivedUi()
-  } catch {
-    emit('error', t('mixtape.studio.sourceGridError'))
-  } finally {
-    busy.value = false
-  }
+async function apply(key: string) {
+  const row = selected.value
+  if (!row || disabled.value) return
+  const target = key === 'reset' ? row.original : row.library
+  if (
+    target &&
+    (await ui.sourceGrids.change(row.track, target, key === 'reset' ? 'reset' : 'library'))
+  )
+    close()
 }
+function onKey(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    !(event.ctrlKey || event.metaKey) ||
+    !event.shiftKey ||
+    event.altKey ||
+    event.key !== 'Backspace' ||
+    mix.beatAlignDialogVisible.value ||
+    mix.outputDialogVisible.value ||
+    mix.chapterDialogVisible.value ||
+    mix.autoGainDialogVisible.value ||
+    document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open') ||
+    (event.target instanceof Element &&
+      event.target.closest(
+        'input,select,textarea,[contenteditable=true],[role=dialog],[role=combobox]'
+      ))
+  )
+    return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  if (disabled.value || event.repeat) return
+  const row = focused()
+  if (!row?.original) {
+    emit('error', t(row ? 'mixtape.studio.gridNotEdited' : 'mixtape.studio.gridPickOne'))
+    return
+  }
+  void ui.sourceGrids.change(row.track, row.original, 'reset')
+}
+onMounted(() => window.addEventListener('keydown', onKey, true))
+onScopeDispose(() => window.removeEventListener('keydown', onKey, true))
 </script>
 
 <template>
-  <div v-if="selected" class="studio-source-grid" @keydown.esc.stop="shown = false">
-    <button type="button" :aria-expanded="shown" @click="shown = !shown">
-      {{ t('mixtape.studio.sourceGridAvailable', { count: pending.length }) }}
-    </button>
-    <section v-if="shown" class="studio-source-grid-panel">
-      <BaseSelect
-        size="compact"
-        width="100%"
-        :dropdown-min-width="200"
-        :model-value="displayedTrack"
-        :options="trackOptions"
-        :aria-label="t('mixtape.studio.sourceGridTrack')"
-        @update:model-value="displayedTrack = String($event ?? '')"
-      />
-      <div class="studio-source-grid-actions">
-        <button type="button" :disabled="busy" @click="auditionGrid(false)">
-          {{ t('mixtape.studio.sourceGridCurrent') }}
+  <BubbleBoxTrigger
+    v-if="rows.length"
+    tag="button"
+    wrapper-tag="span"
+    class="grid-button"
+    type="button"
+    data-grid-open
+    :title="label"
+    :aria-label="label"
+    aria-haspopup="dialog"
+    aria-controls="studio-grids"
+    @click="open"
+  >
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.35"
+      aria-hidden="true"
+    >
+      <path d="M2 1v14M6 4v8m4-8v8m4-11v14M1 8h14" />
+    </svg>
+    <b v-if="pending.length">{{ pending.length }}</b>
+  </BubbleBoxTrigger>
+  <section
+    id="studio-grids"
+    ref="panel"
+    popover="auto"
+    role="dialog"
+    class="grid-panel"
+    :aria-label="t('mixtape.studio.gridProject')"
+    @keydown.stop
+    @keydown.esc.prevent="close"
+    @toggle="!panel?.matches(':popover-open') && stopPreview()"
+  >
+    <template v-if="selected">
+      <header>
+        <strong>{{ t('mixtape.studio.gridProject') }}</strong>
+        <button type="button" data-grid-edit :disabled="disabled" @click="edit">
+          {{ t('mixtape.studio.gridAdjust') }}
         </button>
-        <button type="button" :disabled="busy" @click="auditionGrid(true)">
-          {{ t('mixtape.studio.sourceGridPreview') }}
+      </header>
+      <select v-model="chosen" :disabled="disabled" :aria-label="t('mixtape.studio.gridProject')">
+        <option v-for="{ track, library } in rows" :key="track.id" :value="track.id">
+          {{ library ? '● ' : '' }}{{ mix.resolveTrackTitle(track) }}
+        </option>
+      </select>
+      <div v-for="opt in options" :key="opt.key" class="grid-option" :data-grid-row="opt.key">
+        <span
+          ><strong>{{ opt.label }}</strong
+          ><small>{{ metrics(opt.grid) }}</small></span
+        >
+        <button
+          type="button"
+          :disabled="disabled"
+          :aria-pressed="auditioning === revision(opt.grid)"
+          :aria-label="
+            auditioning === revision(opt.grid)
+              ? t('mixtape.studio.gridStop')
+              : t('mixtape.studio.gridCompareLabel', { grid: opt.label })
+          "
+          @click="auditionGrid(opt.grid)"
+        >
+          {{
+            t(
+              auditioning === revision(opt.grid)
+                ? 'mixtape.studio.gridStop'
+                : 'mixtape.studio.gridCompare'
+            )
+          }}
         </button>
-        <button type="button" :disabled="busy || mix.outputRunning.value" @click="applyGrid">
-          {{ t('mixtape.studio.sourceGridApply') }}
+        <BubbleBoxTrigger
+          v-if="opt.key === 'reset'"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          :title="t('mixtape.studio.gridReset')"
+          :shortcut="formatChord('Mod+Shift+Backspace')"
+          :disabled="disabled"
+          @click="apply(opt.key)"
+          >{{ t('mixtape.studio.gridReset') }}</BubbleBoxTrigger
+        >
+        <button
+          v-if="opt.key === 'library'"
+          type="button"
+          :disabled="disabled"
+          @click="apply(opt.key)"
+        >
+          {{ t('mixtape.studio.gridApply') }}
         </button>
       </div>
-    </section>
-  </div>
+      <p>{{ t('mixtape.studio.gridHint') }}</p>
+    </template>
+  </section>
 </template>
-
-<style scoped>
-.studio-source-grid {
-  position: relative;
-  flex: 0 0 auto;
-}
-.studio-source-grid-panel {
-  position: absolute;
-  z-index: 20;
-  right: 0;
-  bottom: calc(100% + 10px);
-  width: max-content;
-  max-width: calc(100vw - 32px);
-  display: grid;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elev);
-  color: var(--text);
-}
-.studio-source-grid-actions {
-  display: flex;
-  gap: 5px;
-}
-button {
-  min-height: 24px;
-  padding: 2px 7px;
+<style scoped lang="scss">
+.grid-button {
+  anchor-name: --source-grid;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 23px;
+  padding: 0 4px;
   border: 1px solid var(--border);
   border-radius: 3px;
   background: var(--bg);
   color: var(--text);
-  font: inherit;
-  font-size: 11px;
+  b {
+    color: var(--studio-amber);
+  }
 }
-button:not(:disabled) {
+.grid-button:hover,
+.grid-panel button:enabled:hover {
   cursor: pointer;
+  background: var(--hover);
 }
-button:hover,
-button[aria-expanded='true'] {
-  background: color-mix(in srgb, var(--studio-amber) 20%, var(--bg-elev));
-}
-button:disabled {
-  opacity: 0.5;
+.grid-panel {
+  position: fixed;
+  position-anchor: --source-grid;
+  inset: auto;
+  margin: 0;
+  left: clamp(6px, calc(anchor(center) - 178px), calc(100vw - 362px));
+  bottom: calc(anchor(top) + 5px);
+  box-sizing: border-box;
+  width: min(356px, calc(100vw - 12px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 10px;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px var(--mixtape-menu-shadow);
+  border-radius: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  header,
+  .grid-option {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  header {
+    justify-content: space-between;
+  }
+  .grid-option {
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .grid-option > span:first-child {
+    margin-right: auto;
+  }
+  small {
+    display: block;
+    font-size: 11px;
+    line-height: 1.6;
+  }
+  button,
+  select {
+    font: inherit;
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: var(--bg);
+    height: 24px;
+    padding: 0 6px;
+  }
+  button[aria-pressed='true'] {
+    border-color: var(--studio-amber);
+    background: color-mix(in srgb, var(--studio-amber) 18%, var(--bg));
+  }
+  button:disabled {
+    opacity: 0.5;
+  }
+  select {
+    width: 100%;
+    margin: 7px 0 3px;
+  }
+  p,
+  small {
+    color: var(--text-weak);
+  }
+  p {
+    white-space: normal;
+    line-height: 1.5;
+    font-size: 11px;
+    margin: 7px 0 0;
+  }
 }
 </style>

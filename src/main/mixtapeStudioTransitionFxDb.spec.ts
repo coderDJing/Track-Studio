@@ -20,9 +20,37 @@ import {
   setStudioTransitionEffects,
   setStudioKeyChange,
   setStudioTrackBlocks,
+  setStudioTrackSplits,
   setStudioPhrases,
   setStudioVst
 } from './mixtapeStudioTransitionFxDb'
+
+it('stores reversible per-pass split points without touching audio edits or a replaced source', () => {
+  const original = JSON.parse(rows.get('A')!)
+  const point = { pass: 0, sourceSec: 5 }
+  const request = {
+    playlistId: 'studio',
+    trackId: 'A',
+    filePath: 'A.wav',
+    before: [],
+    after: [point, { ...point, pass: 1 }]
+  }
+  expect(setStudioTrackSplits({ ...request, filePath: 'B.wav' })).toBe(false)
+  for (const after of [
+    [point, point],
+    [{ ...point, pass: -1 }],
+    [{ ...point, sourceSec: 0 }],
+    [{ ...point, sourceSec: NaN }],
+    [{ ...point, extra: true }],
+    null
+  ])
+    expect(setStudioTrackSplits({ ...request, after })).toBe(false)
+  expect(setStudioTrackSplits(request)).toBe(true)
+  expect(setStudioTrackSplits(request)).toBe(false)
+  expect(JSON.parse(rows.get('A')!)).toEqual({ ...original, studioSplitPoints: request.after })
+  expect(setStudioTrackSplits({ ...request, before: request.after, after: [] })).toBe(true)
+  expect(JSON.parse(rows.get('A')!)).toEqual(original)
+})
 
 it('keeps an empty phrase list distinct from automatic analysis and rejects stale sources', () => {
   const phrase = { kind: 'lift', variant: 1, startSec: 16, endSec: 64, fillStartSec: 60 }

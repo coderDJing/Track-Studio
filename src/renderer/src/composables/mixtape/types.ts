@@ -48,7 +48,10 @@ export type MixtapeRawItem = {
     beatGridMap?: SongBeatGridMapV2 | null
     timeBasisOffsetMs?: number
   }
+  studioGridPinned?: boolean
+  originalSourceGrid?: StudioSourceGrid
   availableGrid?: StudioSourceGrid
+  availableStructure?: import('@shared/songStructure').SongStructureAnalysis
 }
 
 export type MixtapeMixMode = 'eq' | 'stem'
@@ -61,6 +64,7 @@ export type MixtapeEnvelopeParamId =
   'gain' | 'high' | 'mid' | 'low' | 'vocal' | 'inst' | 'bass' | 'drums' | 'volume'
 
 export type MixtapeTrack = {
+  studioSplitPoints?: import('@shared/mixtapeTrackSplits').TrackSplit[]
   studioCuts?: import('@shared/mixtapeTrackCuts').TrackCut[]
   studioSourceWindow?: import('@shared/mixtapeStudioSourceWindow').StudioSourceWindow
   studioSongStructure?: import('@shared/songStructure').SongStructureAnalysis

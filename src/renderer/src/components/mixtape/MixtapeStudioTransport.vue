@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useStudioAudioEditMenu } from '../../composables/mixtape/useStudioAudioEditMenu'
 import MixtapeStudioListening from './MixtapeStudioListening.vue'
 import type { useStudioListening } from '../../composables/mixtape/useStudioListening'
 import { computed, onMounted, onScopeDispose } from 'vue'
 import { stepStudioLaneHeight } from '../../composables/mixtape/studioTimelineGeometry'
 import MixtapeTransportControls from './MixtapeTransportControls.vue'
 import MixtapeStudioSourceGridControls from './MixtapeStudioSourceGridControls.vue'
+import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
 import MixtapeInsertTime from './MixtapeInsertTime.vue'
 import MixtapeStudioPlaybackTools from './MixtapeStudioPlaybackTools.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -24,6 +26,7 @@ const { mix, pageUi, studio, loopRegion, listening } = defineProps<{
     at: number,
     length: number
   ) => Promise<boolean>
+  focusedId: string
   carouselVisible: boolean
   exportDisabled: boolean
 }>()
@@ -87,11 +90,34 @@ function toggleRecording() {
   recorder.toggle()
 }
 const { laneSize, showGrid } = mix.display
+const { formatChord } = useMixtapeShortcutLabels()
+const splitDisabled = computed(
+  () =>
+    pageUi.trackSplits.disabled.value ||
+    isRecording.value ||
+    studio.inputRecorder.active.value ||
+    studio.presetBusy.value ||
+    !mix.tracks.value.length
+)
+const audioMenu = useStudioAudioEditMenu(mix, pageUi, studio, () => splitDisabled.value)
 function studioKey(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return
   const mod = event.ctrlKey || event.metaKey
   const height = mod && (event.code === 'ArrowUp' || event.code === 'ArrowDown')
-  if (!height && !(mod ? event.code === 'KeyK' : event.code === 'KeyB' || event.code === 'F9'))
+  const split = mod && (event.code === 'KeyE' || event.code === 'KeyJ')
+  if (
+    split &&
+    (mix.display.carouselVisible.value ||
+      (event.target instanceof Element &&
+        event.target.closest('.sample-clip,[data-sample-clip],.sample-volume')) ||
+      [...mix.arrangementSelection.value].some((id) => id.startsWith('sample:')))
+  )
+    return
+  if (
+    !split &&
+    !height &&
+    !(mod ? event.code === 'KeyK' : event.code === 'KeyB' || event.code === 'F9')
+  )
     return
   if (
     document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open') ||
@@ -109,6 +135,11 @@ function studioKey(event: KeyboardEvent) {
     return
   event.preventDefault()
   event.stopPropagation()
+  if (split) {
+    if (!event.repeat && !splitDisabled.value)
+      void pageUi.trackSplits.command(event.code === 'KeyJ')
+    return
+  }
   if (height) {
     laneSize.value = stepStudioLaneHeight(
       laneSize.value || mix.laneHeight.value,
@@ -179,6 +210,50 @@ function toggleDockPlayback() {
           {{ t('mixtape.studio.redo') }}
         </button>
         <BubbleBoxTrigger
+          v-if="!carouselVisible"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          data-track-split
+          class="track-split-button"
+          :title="t('mixtape.studio.trackSplit')"
+          :aria-label="t('mixtape.studio.trackSplit')"
+          :shortcut="formatChord('Mod+E')"
+          :disabled="splitDisabled"
+          @click="pageUi.trackSplits.command()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            aria-hidden="true"
+          >
+            <circle cx="4" cy="4" r="2.25" />
+            <circle cx="4" cy="12" r="2.25" />
+            <path d="m5.6 5.6 8.8 8m-8.8-3.2 8.8-8" />
+          </svg>
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          v-if="!carouselVisible"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="track-split-menu"
+          data-track-edit
+          aria-haspopup="menu"
+          :title="t('mixtape.studio.splitEdit')"
+          :aria-label="t('mixtape.studio.splitEdit')"
+          :disabled="splitDisabled"
+          @click="audioMenu"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="m1 3 4 4 4-4" stroke="currentColor" fill="none" stroke-width="1.3" />
+          </svg>
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
           tag="button"
           wrapper-tag="span"
           type="button"
@@ -230,7 +305,9 @@ function toggleDockPlayback() {
       />
       <MixtapeStudioSourceGridControls
         :mix="mix"
-        :audition="audition"
+        :ui="pageUi"
+        :focused-id="focusedId"
+        :blocked="isRecording || studio.inputRecorder.active.value || recorder.busy.value"
         @error="emit('error', $event)"
       />
       <button
@@ -280,6 +357,23 @@ function toggleDockPlayback() {
   cursor: default;
 }
 
+.studio-footer-actions .track-split-menu {
+  display: grid;
+  place-items: center;
+  margin-left: -5px;
+  width: 15px;
+  height: 23px;
+  padding: 0;
+  border-radius: 0 3px 3px 0;
+}
+.studio-footer-actions .track-split-button {
+  border-radius: 3px 0 0 3px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 23px;
+  padding: 0;
+}
 .automation-record {
   color: var(--studio-amber) !important;
 }

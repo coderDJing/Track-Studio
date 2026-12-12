@@ -38,6 +38,9 @@ const props = defineProps<{
   region?: ReturnType<
     typeof import('../../composables/mixtape/useStudioLoopRegion').useStudioLoopRegion
   >
+  splits: ReturnType<
+    typeof import('../../composables/mixtape/useStudioTrackSplits').useStudioTrackSplits
+  >
   playlistId: string
   item: TimelineTrackLayout
   duration: number
@@ -273,10 +276,16 @@ function end(event: PointerEvent) {
     return
   }
   if (pointer?.id !== event.pointerId) return
+  const click =
+    !pointer.resize && !event.shiftKey && !event.altKey && Math.abs(event.clientX - pointer.x) < 4
   move(event)
   pointer = null
   selecting.value = false
   if (!valid.value) range.value = undefined
+  if (click && props.item.track.studioSplitPoints?.length) {
+    const visible = props.splits.clock(props.item).display(props.item.track.studioSplitPoints)
+    props.splits.choose(props.item, visible, localTime(event, []))
+  }
 }
 function cancel() {
   clearDrop()
@@ -286,6 +295,20 @@ function cancel() {
   range.value = undefined
   stemMenu.value = false
 }
+watch(
+  () => props.splits.request.value,
+  (requested) => {
+    const id = props.item.track.id
+    if (requested?.id !== id) return
+    props.splits.consume(id)
+    cancel()
+    if (!requested.span || !props.enabled) return
+    anchor = requested.span.start
+    range.value = requested.span
+    void nextTick(() => stageRef.value?.focus({ preventScroll: true }))
+  },
+  { immediate: true, flush: 'post' }
+)
 function openSelectionAction(event: MouseEvent) {
   if (!valid.value) return
   event.preventDefault()
@@ -457,6 +480,29 @@ function create(kind: unknown) {
   emit('create', buildSelectionClip(props.item, range.value, kind as MixtapeSampleClip['kind']))
   cancel()
 }
+watch(
+  [range, valid, () => props.enabled, selecting, () => props.item.track.id],
+  ([span, ok, enabled, draggingRange, id], _, cleanup) => {
+    if (!span || !ok || !enabled || draggingRange) return
+    const active = props.splits.active
+    const entry = {
+      id,
+      span,
+      run: (action: string) => {
+        if (!props.enabled || props.busy || range.value !== span) return
+        stageRef.value?.focus({ preventScroll: true })
+        if (action === 'listen') listen()
+        else if (action === 'export') exportSelection()
+        else create(action)
+      }
+    }
+    active.value = entry
+    cleanup(() => {
+      if (active.value === entry) active.value = undefined
+    })
+  },
+  { immediate: true }
+)
 function exportSelection() {
   if (props.busy || !valid.value || !range.value) return
   emit('export', buildSelectionClip(props.item, range.value, 'full'))

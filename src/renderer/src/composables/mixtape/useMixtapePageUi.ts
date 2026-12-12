@@ -1,3 +1,5 @@
+import { useStudioTrackSplits } from './useStudioTrackSplits'
+import { useStudioSourceGrids } from './useStudioSourceGrids'
 import { selectionGrid } from './studioRangeSelection'
 import { useStudioTrackEdits } from './useStudioTrackEdits'
 import { useMixtapeTrackPitch } from './useMixtapeTrackPitch'
@@ -383,6 +385,21 @@ export const useMixtapePageUi = ({
   const activeStem = computed(() =>
     MIXTAPE_STEM_SEGMENT_PARAMS.find((stem) => stem === selectedMixParam.value)
   )
+  function selectSource(id: string) {
+    sampleSourceId.value = id
+    mixtape.arrangementSelection.value = new Set([id])
+  }
+  const trackSplits = useStudioTrackSplits(
+    mixtape,
+    savingPositionLock,
+    () => projectGainBusy.value || sampleClipsBusy.value || envelopeEditor.savingStemEdit.value,
+    envelopeEditor.pushExternalUndoStep,
+    (id) => {
+      selectSource(id)
+      selectedMixParam.value = 'sample'
+    },
+    showToast
+  )
   const canSelectSample = (item: TimelineTrackLayout) =>
     selectedMixParam.value === 'sample' && durationOf(item) > 0
   const sampleSelectionProps = (
@@ -407,10 +424,8 @@ export const useMixtapePageUi = ({
         mixtape.resolveTrackSourceDurationSeconds(row.track),
         envelopeEditor.trackBeatTimes
       ),
-    onSelect: () => {
-      sampleSourceId.value = item.track.id
-      mixtape.arrangementSelection.value = new Set([item.track.id])
-    },
+    onSelect: () => selectSource(item.track.id),
+    splits: trackSplits,
     onDuplicate: (start: number, end: number) => trackEdits.duplicate(item, start, end),
     onSplice: (start: number, end: number) => trackEdits.splice(item, start, end),
     onStemRange: (action: StemRangeAction, startSec: number, endSec: number) => {
@@ -520,6 +535,13 @@ export const useMixtapePageUi = ({
     if (!track) closeTrackPitch()
   })
   const audition = useTransitionAudition(mixtape, showToast, envelopeEditor.trackBeatTimes)
+  const sourceGrids = useStudioSourceGrids(
+    mixtape,
+    projectGainBusy,
+    () => audition.close(),
+    envelopeEditor.pushExternalUndoStep,
+    showToast
+  )
   const reviews = useTransitionReviews(mixtape, envelopeEditor.pushExternalUndoStep, showToast)
   const directory = useMixtapeTransitionDirectory(mixtape, audition, reviews)
   const transitionResize = useTransitionResize(
@@ -796,6 +818,7 @@ export const useMixtapePageUi = ({
     canSelectSample,
     sampleSelectionProps,
     trackEdits,
+    trackSplits,
     sampleClipProps,
     saveSampleClip,
     projectGainBusy,
@@ -868,6 +891,7 @@ export const useMixtapePageUi = ({
     canUndoMixParam,
     handleUndoMixParam,
     pushExternalUndoStep,
+    sourceGrids,
     dragStudioHeader: (item: TimelineTrackLayout, event: MouseEvent) => {
       if (!projectGainBusy.value && !mixtape.outputRunning.value)
         trackDragUndoMouseDown(item, event)

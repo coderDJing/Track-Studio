@@ -55,6 +55,8 @@ const exactInvokeChannels = new Set([
   'mixtape:move-transition',
   'mixtape:studio-track-blocks',
   'mixtape:studio-phrases',
+  'mixtape:studio-track-splits',
+  'mixtape:paste-selection',
   'mixtape:studio-key-change',
   'mixtape:vst',
   'mixtape:sample-clips',

@@ -8,6 +8,44 @@ import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
 import { clearStudioCurves } from './studioClearCurves'
 import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM } from './gainEnvelope'
 
+export async function clearTrackAutomation(
+  mix: ReturnType<typeof useMixtape>,
+  ui: ReturnType<typeof useMixtapePageUi>,
+  studio: ReturnType<typeof useMixtapeStudioUi>,
+  item: import('./types').TimelineTrackLayout,
+  bounds: { start: number; end: number } | undefined,
+  notify: (message: string) => void
+) {
+  const { selectedEnvelopePoint } = ui.envelopeEditor
+  const track = item.track
+  const snap =
+    bounds &&
+    buildTrackRuntimeTempoSnapshot({
+      track: { ...track, startSec: item.startSec },
+      sourceDurationSec: mix.resolveTrackSourceDurationSeconds(track)
+    })
+  const changes = clearStudioCurves(
+    track,
+    snap && bounds
+      ? {
+          localStartSec: bounds.start,
+          localEndSec: bounds.end,
+          baseDurationSec: snap.baseDurationSec,
+          loopSegments: snap.timeMapInput.loopSegments,
+          cuts: snap.timeMapInput.localCuts
+        }
+      : undefined
+  )
+  if (!changes.length) {
+    ui.showToast(mix.t('mixtape.studio.noCurves'))
+    return
+  }
+  if (await studio.applyChanges(changes)) {
+    if (selectedEnvelopePoint.value?.trackId === track.id) selectedEnvelopePoint.value = null
+    ui.showToast(mix.t('mixtape.studio.curvesCleared', { track: mix.resolveTrackTitle(track) }))
+  } else notify(mix.t('mixtape.studio.clearFailed'))
+}
+
 export function useStudioClearCurves(
   props: {
     mix: ReturnType<typeof useMixtape>
@@ -102,36 +140,7 @@ export function useStudioClearCurves(
   async function clear(partial: boolean) {
     const item = target.value
     if (!item || actions.value.find((a) => a.partial === partial)?.disabled) return
-    const track = item.track
-    const bounds = range.value
-    const snap =
-      partial &&
-      bounds &&
-      buildTrackRuntimeTempoSnapshot({
-        track: { ...track, startSec: item.startSec },
-        sourceDurationSec: mix.resolveTrackSourceDurationSeconds(track)
-      })
-    if (partial && (!snap || !bounds)) return
-    const changes = clearStudioCurves(
-      track,
-      snap && bounds
-        ? {
-            localStartSec: bounds.start,
-            localEndSec: bounds.end,
-            baseDurationSec: snap.baseDurationSec,
-            loopSegments: snap.timeMapInput.loopSegments,
-            cuts: snap.timeMapInput.localCuts
-          }
-        : undefined
-    )
-    if (!changes.length) {
-      ui.showToast(mix.t('mixtape.studio.noCurves'))
-      return
-    }
-    if (await studio.applyChanges(changes)) {
-      if (selectedEnvelopePoint.value?.trackId === track.id) selectedEnvelopePoint.value = null
-      ui.showToast(mix.t('mixtape.studio.curvesCleared', { track: mix.resolveTrackTitle(track) }))
-    } else notify(mix.t('mixtape.studio.clearFailed'))
+    return clearTrackAutomation(mix, ui, studio, item, partial ? range.value : undefined, notify)
   }
   function keydown(e: KeyboardEvent) {
     if (

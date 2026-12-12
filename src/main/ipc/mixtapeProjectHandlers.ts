@@ -13,11 +13,15 @@ import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runt
 import type { MixtapeStudioMaster } from '../../shared/mixtapeStudioMaster'
 import { measureStudioProjectLoudness } from '../services/mixtapeStudioLoudness'
 import { measureCachedAudioLoudness } from '../services/audioLoudnessCache'
-import { applyStudioSourceGridUpdates } from '../services/mixtapeStudioSourceGrid'
+import {
+  applyStudioSourceGridUpdates,
+  parseStudioGridUpdates
+} from '../services/mixtapeStudioSourceGrid'
 import {
   setStudioTransitionEffects,
   setStudioKeyChange,
   setStudioTrackBlocks,
+  setStudioTrackSplits,
   setStudioPhrases
 } from '../mixtapeStudioTransitionFxDb'
 
@@ -28,6 +32,13 @@ export function registerMixtapeProjectHandlers() {
     (_event, request: { playlistId: string; edit?: StudioMarkerEdit }) => {
       if (request.edit) assertLibraryMergeMutationAllowed()
       return accessStudioMarkers(request.playlistId, request.edit)
+    }
+  )
+  ipcMain.handle(
+    'mixtape:studio-track-splits',
+    (_event, request: Parameters<typeof setStudioTrackSplits>[0]) => {
+      assertLibraryMergeMutationAllowed()
+      return setStudioTrackSplits(request)
     }
   )
   ipcMain.handle(
@@ -63,16 +74,7 @@ export function registerMixtapeProjectHandlers() {
     async (_event, request?: { playlistId?: string; changes?: unknown[] }) => {
       assertLibraryMergeMutationAllowed()
       if (typeof request?.playlistId !== 'string' || !Array.isArray(request.changes)) return false
-      const changes = request.changes.flatMap((value) =>
-        value &&
-        typeof value === 'object' &&
-        'itemId' in value &&
-        typeof value.itemId === 'string' &&
-        'revision' in value &&
-        typeof value.revision === 'string'
-          ? [{ itemId: value.itemId, revision: value.revision }]
-          : []
-      )
+      const changes = parseStudioGridUpdates(request.changes)
       if (!changes.length || changes.length !== request.changes.length) return false
       return applyStudioSourceGridUpdates(request.playlistId, changes)
     }

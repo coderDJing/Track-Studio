@@ -270,7 +270,9 @@ const resolveBeatAlignFileName = () => {
   return fileName || String(props.trackTitle || '').trim()
 }
 
-const beatAlignSong = computed<ISongInfo | null>(() => {
+// Keep the editor input independent of its draft. Rebuilding it from the preview
+// feeds every normalized map back into the source watcher.
+const sourceBeatAlignSong = computed<ISongInfo | null>(() => {
   const filePath = normalizedFilePath.value
   if (!filePath) return null
   const duration = Math.max(
@@ -291,6 +293,19 @@ const beatAlignSong = computed<ISongInfo | null>(() => {
     bitrate: undefined,
     container: undefined,
     key: String(props.trackKey || '').trim() || undefined,
+    bpm: props.bpm,
+    firstBeatMs: props.firstBeatMs,
+    downbeatBeatOffset: props.downbeatBeatOffset,
+    timeBasisOffsetMs: props.timeBasisOffsetMs,
+    beatGridMap: props.beatGridMap ?? undefined
+  }
+})
+
+const beatAlignSong = computed<ISongInfo | null>(() => {
+  const source = sourceBeatAlignSong.value
+  if (!source) return null
+  return {
+    ...source,
     bpm: Number(previewBpm.value) || 0,
     firstBeatMs: Number(previewFirstBeatMs.value) || 0,
     downbeatBeatOffset: normalizeBeatOffset(
@@ -298,16 +313,7 @@ const beatAlignSong = computed<ISongInfo | null>(() => {
       PREVIEW_DOWNBEAT_BEAT_INTERVAL
     ),
     timeBasisOffsetMs: Number(previewTimeBasisOffsetMs.value) || 0,
-    ...(previewBeatGridMap.value ? { beatGridMap: previewBeatGridMap.value } : {})
-  }
-})
-
-const sourceBeatAlignSong = computed<ISongInfo | null>(() => {
-  const song = beatAlignSong.value
-  if (!song) return null
-  return {
-    ...song,
-    ...(props.beatGridMap ? { beatGridMap: props.beatGridMap } : {})
+    beatGridMap: previewBeatGridMap.value ?? undefined
   }
 })
 
@@ -582,7 +588,7 @@ const dynamicGridEdit = useHorizontalBrowseDynamicBeatGridEdit({
 })
 
 applyDynamicPreviewBpm = (bpm: number) => {
-  if (!dynamicGridEdit.isDynamic.value) return false
+  if (!dynamicGridEdit.hasV2GridMap.value) return false
   return dynamicGridEdit.setActiveGridBpm(bpm)
 }
 

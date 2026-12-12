@@ -1,4 +1,5 @@
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
+import type { ISongInfo } from 'src/types/globals'
 import { describe, expect, it } from 'vitest'
 import {
   createSongBeatGridMapV2FromClips,
@@ -9,6 +10,44 @@ import {
 import { useHorizontalBrowseDynamicBeatGridEdit } from './useHorizontalBrowseDynamicBeatGridEdit'
 
 describe('horizontal browse v2 grid edit', () => {
+  it('keeps a local preview when the song wrapper changes without a new grid', async () => {
+    const grid = (bpm: number) =>
+      createSongBeatGridMapV2FromFixedGrid({
+        bpm,
+        firstBeatMs: 100,
+        downbeatBeatOffset: 0,
+        source: 'manual'
+      })!
+    const song = ref({ filePath: 'test.wav', beatGridMap: grid(120) } as ISongInfo)
+    const previewBeatGridMap = ref(grid(90))
+    useHorizontalBrowseDynamicBeatGridEdit({
+      enabled: () => true,
+      song: () => song.value,
+      previewBeatGridMap,
+      previewBpm: ref(120),
+      previewBpmInput: ref('120'),
+      previewFirstBeatMs: ref(0),
+      previewDownbeatBeatOffset: ref(0),
+      previewStartSec: ref(0),
+      previewWrapRef: ref(null),
+      resolveCurrentSec: () => 0,
+      resolvePreviewAnchorSec: () => 0,
+      resolvePreviewDurationSec: () => 60,
+      resolveVisibleDurationSec: () => 10,
+      clampPreviewStart: (v) => v,
+      schedulePreviewDraw: () => {},
+      schedulePersistGridDefinition: () => {}
+    })
+    expect(previewBeatGridMap.value.signature).toBe(grid(120).signature)
+    previewBeatGridMap.value = grid(127)
+    song.value = { ...song.value, title: 'new display title' }
+    await nextTick()
+    expect(previewBeatGridMap.value.signature).toBe(grid(127).signature)
+    song.value = { ...song.value, beatGridMap: grid(128) }
+    await nextTick()
+    expect(previewBeatGridMap.value.signature).toBe(grid(128).signature)
+  })
+
   it('uses a single-clip v2 grid instead of the retired root first-beat projection', () => {
     const beatGridMap = createSongBeatGridMapV2FromFixedGrid({
       bpm: 120,
