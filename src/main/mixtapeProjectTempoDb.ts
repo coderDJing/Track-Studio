@@ -22,6 +22,7 @@ import {
   isStudioMarker,
   type StudioMarkerEdit
 } from '../shared/mixtapeStudioMarkers'
+import { applyMixtapeStudioEdit } from './mixtapeStudioEditsDb'
 import { getLibraryDb } from './libraryDb'
 import { saveTransitionMove } from './mixtapeTransitionMoveDb'
 import { listPositionLocks, readPositionLockIds } from '../shared/mixtapePositionLocks'
@@ -384,6 +385,8 @@ export function accessMixtapeSampleClips(
     orderClock?: ArrangementChanges['orderClock']
     tempoPairs?: ArrangementChanges['tempoPairs']
     mashupTrack?: ArrangementChanges['mashupTrack']
+    timeMarkers?: ArrangementChanges['timeMarkers']
+    timeCuts?: ArrangementChanges['timeCuts']
     mixOut?: ArrangementChanges['mixOut']
   },
   importedAssets: string[] = []
@@ -437,6 +440,40 @@ export function accessMixtapeSampleClips(
           throw new Error('MIXTAPE_TRANSITION_CHANGED')
       }
       if (automation.length) saveTransitionMove({ playlistId, changes: automation })
+    }
+    if (payload.timeMarkers) {
+      const markers = info.studioMarkers ?? []
+      if (
+        !payload.transition ||
+        !Array.isArray(payload.timeMarkers) ||
+        !Array.isArray(markers) ||
+        !markers.every(isStudioMarker)
+      )
+        throw Error('MIXTAPE_MARKER_INVALID')
+      let updated = markers
+      for (const edit of payload.timeMarkers) {
+        if (
+          !edit.before ||
+          !edit.after ||
+          edit.before.name !== edit.after.name ||
+          edit.before.color !== edit.after.color
+        )
+          throw Error('MIXTAPE_MARKER_INVALID')
+        updated = editStudioMarkers(updated, edit)
+      }
+      info.studioMarkers = updated
+    }
+    if (payload.timeCuts) {
+      const edits = payload.timeCuts
+      if (
+        !payload.transition ||
+        !Array.isArray(edits) ||
+        !edits.length ||
+        new Set(edits.map((edit) => edit.id)).size !== edits.length ||
+        edits.some((edit) => edit.kind !== 'cut' || !trackIds.has(edit.id))
+      )
+        throw Error('MIXTAPE_EDIT_CHANGED')
+      for (const edit of edits) applyMixtapeStudioEdit(playlistId, edit)
     }
     if (payload.mixOut) {
       const cut = payload.mixOut

@@ -612,8 +612,7 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     t,
     handleTransportStop,
     handleTransportPlayFromStart,
-    skipTimelineBars: transitionNavigation.skipBars,
-    jumpTransition: transitionNavigation.jump
+    skipTimelineBars: transitionNavigation.skipBars
   })
   const schedulePlaylistReload = () => {
     if (playlistReloadInProgress) {

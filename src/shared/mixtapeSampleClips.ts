@@ -126,6 +126,8 @@ export type OrderClock = Omit<MixtapeArrangementSnapshot, 'entries' | 'gridPhase
   gridPhaseOffsetSec?: number
 }
 export type ArrangementChanges = {
+  timeMarkers?: import('./mixtapeStudioMarkers').StudioMarkerEdit[]
+  timeCuts?: Extract<import('./mixtapeStudioEdits').StudioEdit, { kind: 'cut' }>[]
   mashupTrack?: import('./mixtapeMashupTrack').MashupTrackEdit
   mixOut?: { id: string; before: number | null; after: number | null }
   tempoPairs?: {

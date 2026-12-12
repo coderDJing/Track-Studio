@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { transportKeys } from '../../composables/mixtape/mixtapeShortcuts'
 import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
 import { useI18n } from 'vue-i18n'
 import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
@@ -75,6 +76,8 @@ function nudgeVolume(step: number) {
       wrapper-tag="span"
       type="button"
       :data-loop-point="edge"
+      :shortcut="transportKeys[edge]"
+      :aria-pressed="region[edge].value !== null"
       :disabled="!duration"
       :title="
         t('mixtape.studio.loopPoint.' + edge) +

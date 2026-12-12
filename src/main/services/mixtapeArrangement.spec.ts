@@ -859,6 +859,72 @@ it('applies all selected locks atomically and rejects stale splice history', () 
   expect(JSON.parse(listMixtapeItems('mix')[0].infoJson!).studioCuts).toBeUndefined()
 })
 
+it('inserts time atomically across cuts, clips, markers, tempo and positions even after reopening', () => {
+  const [a, b] = listMixtapeItems('mix').map((r) => r.id)
+  const marker = { id: 'm', sec: 30, name: 'Drop' }
+  accessStudioMarkers('mix', { before: null, after: marker })
+  const clip = {
+    id: 'pad',
+    kind: 'full' as const,
+    trackId: a,
+    sourceStartSec: 0,
+    sourceEndSec: 4,
+    startSec: 30,
+    gainDb: 0
+  }
+  accessMixtapeSampleClips({ playlistId: 'mix', before: [], after: [clip] })
+  const clock = getMixtapeProjectBpmEnvelope('mix')
+  const gap = { startSec: 8, endSec: 8, pass: 0, gapSec: 4, gapAtSec: 10 }
+  const forward: import('../../shared/mixtapeSampleClips').ArrangementChanges = {
+    positions: [{ id: b, before: 120, after: 124 }],
+    samples: [{ id: clip.id, before: clip, after: { ...clip, startSec: 34 } }],
+    transition: {
+      layout: [
+        { id: a, startSec: 0, locks: [] },
+        { id: b, startSec: 120, locks: [] }
+      ],
+      automation: []
+    },
+    timeCuts: [
+      {
+        kind: 'cut',
+        id: a,
+        positionLockIds: [],
+        before: { cuts: [], mixOutSec: null, ranges: {} },
+        after: { cuts: [gap], mixOutSec: null, ranges: {} }
+      }
+    ],
+    timeMarkers: [{ before: marker, after: { ...marker, sec: 34 } }],
+    orderClock: { before: clock, after: { ...clock, bpmEnvelopeDurationSec: 304 } }
+  }
+  const apply = (patch: typeof forward) =>
+    accessMixtapeSampleClips({
+      playlistId: 'mix',
+      ...patch,
+      before: [patch.samples[0].before],
+      after: [patch.samples[0].after]
+    })
+  const read = () => listMixtapeItems('mix').map((r) => JSON.parse(r.infoJson!))
+  expect(() =>
+    apply({ ...forward, orderClock: { before: forward.orderClock!.after, after: clock } })
+  ).toThrow('MIXTAPE_ORDER_CHANGED')
+  expect(read()[0].studioCuts).toBeUndefined()
+  expect(accessStudioMarkers('mix')).toEqual([marker])
+  apply(forward)
+  closeLibraryDb()
+  initLibraryDb(root)
+  expect(read()[0].studioCuts).toEqual([gap])
+  expect(read()[1].startSec).toBe(124)
+  expect(accessStudioMarkers('mix')[0].sec).toBe(34)
+  expect(accessMixtapeSampleClips({ playlistId: 'mix' })[0].startSec).toBe(34)
+  apply(reverseArrangementChange(forward))
+  expect(read()[0].studioCuts).toBeUndefined()
+  expect(read()[1].startSec).toBe(120)
+  expect(accessStudioMarkers('mix')).toEqual([marker])
+  expect(getMixtapeProjectBpmEnvelope('mix').bpmEnvelopeDurationSec).toBe(300)
+  expect(accessMixtapeSampleClips({ playlistId: 'mix' })[0].startSec).toBe(30)
+})
+
 it('saves sync by ordered song instance and rejects duplicate or foreign edits', () => {
   getLibraryDb()!
     .prepare(

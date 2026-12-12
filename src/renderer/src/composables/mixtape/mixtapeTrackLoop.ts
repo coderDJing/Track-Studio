@@ -236,6 +236,17 @@ export function buildMixtapeTrackLoopSections(duration: number, loops: unknown, 
     }
     for (const cut of cuts) {
       if (
+        cut.gapSec &&
+        cut.pass === section.repeatIndex &&
+        cut.startSec >= cursor &&
+        cut.startSec < section.baseEndSec
+      ) {
+        keep(cut.startSec)
+        cursor = cut.startSec
+        display = roundSec(display + cut.gapSec)
+        continue
+      }
+      if (
         cut.pass !== section.repeatIndex ||
         cut.endSec <= cursor ||
         cut.startSec >= section.baseEndSec
@@ -296,7 +307,15 @@ export const baseToDisplayFromSections = (
 ) => {
   const safeBaseDuration = Math.max(0, Number(baseDurationSec) || 0)
   const safeBaseLocalSec = clampNumber(Number(baseLocalSec) || 0, 0, safeBaseDuration)
-  for (const section of sections) {
+  for (const [index, section] of sections.entries()) {
+    const next = sections[index + 1]
+    if (
+      next &&
+      next.displayStartSec > section.displayEndSec &&
+      next.baseStartSec === section.baseEndSec &&
+      Math.abs(safeBaseLocalSec - section.baseEndSec) < LOOP_SEC_EPSILON
+    )
+      continue
     if (
       safeBaseLocalSec >= section.baseStartSec - LOOP_SEC_EPSILON &&
       safeBaseLocalSec <= section.baseEndSec + LOOP_SEC_EPSILON

@@ -81,6 +81,23 @@ export function planArrangementMove(
 export function reverseArrangementChange(change: ArrangementChanges): ArrangementChanges {
   const moved = new Map(change.positions.map((p) => [p.id, p]))
   return {
+    ...(change.timeMarkers
+      ? {
+          timeMarkers: change.timeMarkers.map(({ before, after }) => ({
+            before: after,
+            after: before
+          }))
+        }
+      : {}),
+    ...(change.timeCuts
+      ? {
+          timeCuts: change.timeCuts.map((edit) => ({
+            ...edit,
+            before: edit.after,
+            after: edit.before
+          }))
+        }
+      : {}),
     ...(change.mashupTrack
       ? { mashupTrack: { ...change.mashupTrack, insert: !change.mashupTrack.insert } }
       : {}),

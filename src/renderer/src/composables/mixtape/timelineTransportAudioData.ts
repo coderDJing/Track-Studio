@@ -47,11 +47,9 @@ import {
   buildTrackRuntimeTempoSnapshot,
   serializeTrackRuntimeTempoSnapshot
 } from '@renderer/composables/mixtape/trackRuntimeTempoSnapshot'
+import { normalizeMixtapeTrackLoopSegment } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import {
-  buildMixtapeTrackLoopSections,
-  normalizeMixtapeTrackLoopSegment
-} from '@renderer/composables/mixtape/mixtapeTrackLoop'
-import {
+  transportSections,
   buildTransportPlaybackSequence,
   type TransportPlaybackSequence
 } from '@renderer/composables/mixtape/timelineTransportPlaybackSequence'
@@ -415,7 +413,9 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
       const rangeStems = hasStemRangeEdits(track)
       const studioStem = hasStudioStemAutomation(track)
       const studioFx = transitionFx.get(track.id)
-      const splitTrackLoops = splitLoopSections && !studioFx
+      // A gap has no source frames. Give both renderers separate scheduled nodes around it.
+      const splitTrackLoops =
+        (splitLoopSections && !studioFx) || track.studioCuts?.some((c) => c.gapSec)
       const trackUsesStems = useStemMode || rangeStems || studioStem
       const stemStatus = ctx.normalizeMixtapeStemStatus(track.stemStatus)
       const stemReadyForPlayback = stemStatus === 'ready'
@@ -555,24 +555,7 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
           { tempoSnapshot, dynamicTempoSegments, tempoRatio, originalBpm },
           localSec
         )
-      const sectionList = splitTrackLoops
-        ? buildMixtapeTrackLoopSections(
-            tempoSnapshot.baseDurationSec,
-            loopValue,
-            tempoSnapshot.localCuts
-          )
-        : [
-            {
-              key: 'track',
-              loopKey: null,
-              kind: 'head' as const,
-              displayStartSec: 0,
-              displayEndSec: trackDuration,
-              baseStartSec: 0,
-              baseEndSec: tempoSnapshot.baseDurationSec,
-              repeatIndex: 0
-            }
-          ]
+      const sectionList = transportSections(tempoSnapshot, !!splitTrackLoops)
       const trackEntries: TransportEntry[] = []
       for (const section of sectionList) {
         const duration = Number((section.displayEndSec - section.displayStartSec).toFixed(4))

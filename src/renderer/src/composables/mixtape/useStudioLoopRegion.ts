@@ -1,7 +1,10 @@
+import { zoomToTimelineRange } from './timelineRangeZoom'
+import { studioTransportKey } from './mixtapeShortcuts'
 import { editStudioLoop, type LoopAction, type LoopPart } from './studioLoopEdit'
 import {
   computed,
   onBeforeUnmount,
+  onMounted,
   ref,
   watch,
   provide,
@@ -19,7 +22,8 @@ export const studioSelectionKey: InjectionKey<ComputedRef<TransitionRange | null
   Symbol('studioSelection')
 export function useStudioLoopRegion(
   mix: ReturnType<typeof useMixtape>,
-  audition: ReturnType<typeof useTransitionAudition>
+  audition: ReturnType<typeof useTransitionAudition>,
+  jump: (direction: 'previous' | 'next') => void
 ) {
   const start = ref<number | null>(null),
     end = ref<number | null>(null)
@@ -171,6 +175,59 @@ export function useStudioLoopRegion(
     draft.value = null
     if (old?.el.hasPointerCapture(old.id)) old.el.releasePointerCapture(old.id)
   }
+  function keydown(event: KeyboardEvent) {
+    const command = studioTransportKey(event)
+    if (
+      !command ||
+      event.isComposing ||
+      event.defaultPrevented ||
+      drag ||
+      draft.value ||
+      !mix.timelineDurationSec.value ||
+      mix.outputRunning.value ||
+      mix.transportPreloading.value ||
+      mix.trackContextMenuVisible.value ||
+      mix.beatAlignDialogVisible.value ||
+      mix.outputDialogVisible.value ||
+      mix.autoGainDialogVisible.value ||
+      mix.chapterDialogVisible.value ||
+      document.querySelector(
+        '[aria-modal=true], .dialog-visible, :popover-open, [data-harmonize-steps]'
+      ) ||
+      (event.target instanceof Element &&
+        event.target.closest(
+          'input,textarea,select,[role=slider],[role=dialog],[role=combobox],[contenteditable=true]'
+        ))
+    )
+      return
+    if (command === 'center') {
+      if (
+        event.target !== document.body &&
+        !(event.target instanceof Element && event.target.closest('.timeline'))
+      )
+        return
+      if (
+        audition.session.value ||
+        !mix.playheadVisible.value ||
+        !document.querySelector('#mixtape-studio-timeline')?.clientWidth
+      )
+        return
+      const time = mix.playheadSec.value
+      void zoomToTimelineRange(mix, time - 1, time + 1)
+      return
+    }
+    event.preventDefault()
+    if (event.repeat) return
+    if (command === 'home') {
+      if (audition.session.value) audition.close()
+      mix.transitionNavigation.home()
+      return
+    }
+    if (command === 'start' || command === 'end') setPoint(command)
+    else jump(command)
+  }
+  onMounted(() => window.addEventListener('keydown', keydown))
+  onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
   onBeforeUnmount(cancel)
   const navigation = {
     pointerdown(e: PointerEvent) {
@@ -218,6 +275,7 @@ export function useStudioLoopRegion(
     active,
     clear,
     setPoint,
+    change,
     listenTo,
     toggle,
     cancel

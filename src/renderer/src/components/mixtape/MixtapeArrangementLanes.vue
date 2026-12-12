@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { applyMixtapeGlobalTempoSnapshot } from '../../composables/mixtape/mixtapeGlobalTempoState'
+import {
+  applyMixtapeGlobalTempoSnapshot,
+  readMixtapeGlobalTempoSnapshot,
+  mixtapeGlobalTempoSource
+} from '../../composables/mixtape/mixtapeGlobalTempoState'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { linkIncomingSample } from '../../composables/mixtape/mixtapeSampleLinks'
 import { createSampleClipboard } from '../../composables/mixtape/sampleClipboard'
@@ -19,6 +23,7 @@ import {
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
   sampleLanes: ReadonlyMap<string, number>
+  markers: ReturnType<typeof import('../../composables/mixtape/useStudioMarkers').useStudioMarkers>
   position: boolean
   record: (undo: () => Promise<boolean>, redo: () => Promise<boolean>) => void
   auditionActive: boolean
@@ -60,6 +65,7 @@ const clipboard = createSampleClipboard(
 )
 const sampleMutePending = ref(false)
 defineExpose({
+  commitTime,
   clipboard,
   monitor,
   sampleMutePending,
@@ -144,11 +150,25 @@ function solo(lane: number) {
   if (props.auditionActive) emit('closeAudition')
   laneMonitor.select(laneMonitor.solo.value === lane ? null : lane)
 }
+async function commitTime(change: ArrangementChanges, at: number, length: number) {
+  const markers = props.markers
+  if (!markers.ready.value || markers.busy.value) return false
+  const edits = markers.items.value
+    .filter((m) => m.sec >= at)
+    .map((before) => ({ before, after: { ...before, sec: roundSampleSec(before.sec + length) } }))
+  if (edits.length) change.timeMarkers = edits
+  return commit(change)
+}
 async function commit(change: ArrangementChanges, importSampleIds?: string[]) {
   const project = mix.mixtapePlaylistId.value
+  const originalClock = change.orderClock && readMixtapeGlobalTempoSnapshot()
+  const originalSource = mixtapeGlobalTempoSource.value
   async function apply(next: ArrangementChanges, imports?: string[]) {
     if (!mounted || mix.mixtapePlaylistId.value !== project || blocked()) return false
-    const clock = next.orderClock?.after
+    const restoring = next !== change && originalClock
+    const clock = restoring || next.orderClock?.after
+    const markers = props.markers
+    if (next.timeMarkers?.length && (!markers.ready.value || markers.busy.value)) return false
     if (
       !(await mix.sampleClips.apply(
         next,
@@ -157,7 +177,11 @@ async function commit(change: ArrangementChanges, importSampleIds?: string[]) {
               applyMixtapeGlobalTempoSnapshot({
                 playlistId: project,
                 snapshot: clock,
-                source: clock.bpmEnvelope.length ? 'persisted' : 'empty'
+                source: restoring
+                  ? originalSource
+                  : clock.bpmEnvelope.length
+                    ? 'persisted'
+                    : 'empty'
               })
           : undefined,
         imports
@@ -166,10 +190,11 @@ async function commit(change: ArrangementChanges, importSampleIds?: string[]) {
       emit('message', t('mixtape.sampleSaveFailed'))
       return false
     }
+    if (next.timeMarkers) await markers.reload()
     mix.clearTimelineLayoutCache()
     mix.updateTimelineWidth(false)
     mix.scheduleTimelineDraw()
-    if (next.positions.length) {
+    if (next.positions.length || next.timeCuts?.length) {
       mix.scheduleFullPreRender()
       mix.scheduleWorkerPreRender()
     }

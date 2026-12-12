@@ -64,7 +64,7 @@ const nextTransitionHint = computed(() => {
         :disabled="!canPrevious"
         :title="previousTransitionHint"
         :aria-label="t('mixtape.previousTransition')"
-        :shortcut="canPrevious ? transportKeys.previous : ''"
+        :shortcut="canPrevious ? formatChord(transportKeys.previous) : ''"
         @click="emit('jump', 'previous')"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4.5v11M14 5.5 8 10l6 4.5" /></svg>
@@ -95,7 +95,7 @@ const nextTransitionHint = computed(() => {
         :disabled="!canNext"
         :title="nextTransitionHint"
         :aria-label="t('mixtape.nextTransition')"
-        :shortcut="canNext ? transportKeys.next : ''"
+        :shortcut="canNext ? formatChord(transportKeys.next) : ''"
         @click="emit('jump', 'next')"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 4.5v11M6 5.5l6 4.5-6 4.5" /></svg>

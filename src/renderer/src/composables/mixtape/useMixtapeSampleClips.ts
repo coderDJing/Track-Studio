@@ -67,6 +67,7 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
     const after = readMixtapeSampleClips([...items.values()])
     if (after.length !== items.size) return false
     if (
+      !change.timeCuts &&
       !change.mashupTrack &&
       !change.mixOut &&
       !change.orderClock &&
@@ -87,6 +88,10 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
         ...(change.mashupTrack
           ? { mashupTrack: JSON.parse(JSON.stringify(change.mashupTrack)) }
           : {}),
+        ...(change.timeMarkers
+          ? { timeMarkers: JSON.parse(JSON.stringify(change.timeMarkers)) }
+          : {}),
+        ...(change.timeCuts ? { timeCuts: JSON.parse(JSON.stringify(change.timeCuts)) } : {}),
         ...(change.mixOut ? { mixOut: { ...change.mixOut } } : {}),
         ...(change.transition ? { transition: JSON.parse(JSON.stringify(change.transition)) } : {}),
         ...(change.tempoPairs ? { tempoPairs: JSON.parse(JSON.stringify(change.tempoPairs)) } : {}),
@@ -96,6 +101,14 @@ export function useMixtapeSampleClips(playlistId: () => string, tracks: Ref<Mixt
       })
       if (token !== version) return false
       onPersisted?.()
+      for (const edit of change.timeCuts ?? []) {
+        const track = tracks.value.find((t) => t.id === edit.id)
+        if (!track) continue
+        track.studioCuts = edit.after.cuts
+        if (edit.after.blocks) track.studioTrackBlocks = edit.after.blocks
+        track.mixOutSec = edit.after.mixOutSec ?? undefined
+        Object.assign(track, edit.after.ranges)
+      }
       if (change.mixOut) {
         const track = tracks.value.find((t) => t.id === change.mixOut!.id)
         if (track) track.mixOutSec = change.mixOut.after ?? undefined

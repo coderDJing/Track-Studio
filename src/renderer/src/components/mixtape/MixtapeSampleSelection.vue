@@ -14,7 +14,12 @@ import {
   type StemRangeAction,
   type StemRangeField
 } from '@shared/mixtapeVocalOnly'
-import { expandSingleSnap, rangeDropAt } from '../../composables/mixtape/studioRangeSelection'
+import {
+  expandSingleSnap,
+  rangeDropAt,
+  stepSelection,
+  selectionToolbar
+} from '../../composables/mixtape/studioRangeSelection'
 import { formatTransitionTime } from '@shared/playerTime'
 import { copyStudioRange } from '../../composables/mixtape/sampleClipboard'
 import { buildSelectionClip } from '../../composables/mixtape/mixtapeSamplePlacement'
@@ -36,6 +41,8 @@ const props = defineProps<{
   playlistId: string
   item: TimelineTrackLayout
   duration: number
+  scrollLeft: number
+  viewportWidth: number
   enabled: boolean
   onDuplicate: (start: number, end: number) => Promise<boolean>
   onSplice: (start: number, end: number) => Promise<boolean>
@@ -148,7 +155,18 @@ function listen() {
   if (!props.region || !bounds.value) return
   if (listening.value) props.region.toggle()
   else props.region.listenTo(bounds.value)
+  stageRef.value?.focus({ preventScroll: true })
 }
+const toolbar = computed(() => {
+  const span = range.value
+  if (!span || !props.duration) return
+  const scale = props.item.width / props.duration
+  return selectionToolbar(
+    props.item.startX + scale * span.start - props.scrollLeft,
+    scale * (span.end - span.start),
+    props.viewportWidth
+  )
+})
 const selectionStyle = computed(() =>
   range.value && props.duration
     ? {
@@ -167,6 +185,13 @@ function localTime(event: PointerEvent, beats: number[]) {
   return roundSampleSec(
     beats.reduce((best, sec) => (Math.abs(sec - raw) < Math.abs(best - raw) ? sec : best))
   )
+}
+function selectionPoints() {
+  const beats = props
+    .resolveBeats(props.item, props.duration)
+    .map((beat) => beat - props.item.startSec)
+    .filter((beat) => beat >= 0 && beat <= props.duration)
+  return [0, ...beats, props.duration]
 }
 function begin(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || props.busy || !props.duration) return
@@ -192,20 +217,13 @@ function begin(event: PointerEvent) {
     dragging = { id: event.pointerId, offset: time - range.value.start }
     return
   }
-  const beats = props
-    .resolveBeats(props.item, props.duration)
-    .map((beat) => beat - props.item.startSec)
-    .filter((beat) => beat >= 0 && beat <= props.duration)
-  const first =
-    fixed ??
-    (event.shiftKey && anchor !== undefined
-      ? anchor
-      : localTime(event, [0, ...beats, props.duration]))
+  const beats = selectionPoints()
+  const first = fixed ?? (event.shiftKey && anchor !== undefined ? anchor : localTime(event, beats))
   anchor = first
   pointer = {
     id: event.pointerId,
     first,
-    beats: [0, ...beats, props.duration],
+    beats,
     x: event.clientX,
     resize: fixed !== undefined
   }
@@ -284,16 +302,57 @@ function optionShortcut(value: unknown) {
   return index < 0 ? '' : formatChord(stemChord(index))
 }
 function extractShortcut(event: KeyboardEvent) {
+  if (event.key === 'Escape' && (range.value || pointer || dragging)) {
+    event.preventDefault()
+    event.stopPropagation()
+    cancel()
+    return
+  }
   if (
     !props.enabled ||
     props.busy ||
     selecting.value ||
     event.defaultPrevented ||
     event.isComposing ||
-    event.shiftKey ||
+    dragging ||
     event.target !== event.currentTarget
   )
     return
+  if (event.shiftKey) {
+    if (
+      anchor === undefined ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
+    )
+      return
+    event.preventDefault()
+    event.stopPropagation()
+    const next = stepSelection(
+      anchor,
+      range.value,
+      event.key === 'ArrowLeft' ? -1 : 1,
+      selectionPoints()
+    )
+    if (next === range.value) return
+    const follow = listening.value
+    range.value = next
+    if (follow && props.region) {
+      if (bounds.value) props.region.change(bounds.value)
+      else props.region.clear()
+      stageRef.value?.focus({ preventScroll: true })
+    }
+    if (next) {
+      const edge = next.start === anchor ? 'end' : 'start'
+      void nextTick(() =>
+        stageRef.value
+          ?.querySelector('[data-range-handle=' + edge + ']')
+          ?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+      )
+    }
+    return
+  }
   const command = isMac.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if (command && !event.altKey && event.code === 'KeyA') {
     event.preventDefault()
@@ -433,7 +492,6 @@ watch(
     @contextmenu="openSelectionAction"
     @dblclick.stop
     @keydown="extractShortcut"
-    @keydown.esc.stop.prevent="cancel"
   >
     <Teleport v-if="destination" to="body">
       <div class="range-copy-preview" :style="destination.style">
@@ -444,13 +502,15 @@ watch(
       <template v-if="valid">
         <i data-range-handle="start" aria-hidden="true"></i>
         <i data-range-handle="end" aria-hidden="true"></i>
-        <output v-if="selecting" class="range-duration">{{
+        <output v-if="toolbar?.visible" class="range-duration" :class="{ pinned: !selecting }">{{
           formatTransitionTime(range.end - range.start)
         }}</output>
       </template>
       <div
-        v-if="valid && !selecting && !destination"
+        v-if="valid && !selecting && !destination && toolbar"
         class="sample-selection__actions"
+        :class="{ beside: toolbar.beside }"
+        :style="{ left: toolbar.offset + 'px', visibility: toolbar.visible ? 'visible' : 'hidden' }"
         @pointerdown.stop
         @pointerup.stop
         @mousedown.stop
@@ -498,7 +558,7 @@ watch(
           ref="select"
           :model-value="null"
           :options="stemMenu ? processingOptions : stemOptions"
-          :width="186"
+          :width="toolbar.selectWidth"
           :disabled="busy"
           :placeholder="t(stemMenu ? 'mixtape.stemsInRange' : 'mixtape.sampleExtract')"
           :aria-label="t(stemMenu ? 'mixtape.stemsInRange' : 'mixtape.sampleExtract')"
@@ -569,6 +629,9 @@ watch(
 .sample-selection__range {
   position: absolute;
   inset-block: 0;
+  --view-start: calc(var(--timeline-scroll-left) - var(--selection-origin));
+  --view-end: calc(var(--view-start) + var(--timeline-viewport-width));
+  --center: calc((max(0px, var(--view-start)) + min(100%, var(--view-end))) / 2);
   border-inline: 1px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   pointer-events: none;
@@ -593,7 +656,7 @@ watch(
 }
 .range-duration {
   position: absolute;
-  left: 50%;
+  left: clamp(calc(var(--view-start) + 42px), var(--center), calc(var(--view-end) - 42px));
   top: calc(50% - 9px);
   transform: translateX(-50%);
   color: var(--text);
@@ -607,13 +670,20 @@ watch(
   align-items: stretch;
   gap: 3px;
   position: absolute;
-  --view-start: calc(var(--timeline-scroll-left) - var(--selection-origin));
-  --view-end: calc(var(--view-start) + var(--timeline-viewport-width));
-  --center: calc((max(0px, var(--view-start)) + min(100%, var(--view-end))) / 2);
-  left: clamp(calc(var(--view-start) + 144px), var(--center), calc(var(--view-end) - 144px));
-  top: 50%;
-  transform: translate(-50%, -50%);
+  top: 2px;
   pointer-events: auto;
+}
+.sample-selection__actions.beside {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.range-duration.pinned {
+  top: auto;
+  bottom: 1px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  color: var(--text);
+  background: var(--bg-elev);
 }
 .sample-selection__option {
   display: inline-flex;

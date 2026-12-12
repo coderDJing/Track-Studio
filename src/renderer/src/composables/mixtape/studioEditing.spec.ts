@@ -1,4 +1,9 @@
-import { expandSingleSnap, selectionGrid } from './studioRangeSelection'
+import {
+  expandSingleSnap,
+  selectionGrid,
+  stepSelection,
+  selectionToolbar
+} from './studioRangeSelection'
 import { spliceEnvelope, spliceMutes } from './spliceAutomation'
 import { buildMixtapeTrackLoopSections } from './mixtapeTrackLoop'
 import { planTrackCut, planStudioRepeat } from './useStudioTrackEdits'
@@ -81,6 +86,43 @@ it('selects an adjacent cell only after a deliberate drag collapses onto a singl
   expect(expandSingleSnap(4, 4, 2, grid)).toBe(4)
   expect(expandSingleSnap(4, 12, 5, grid)).toBe(12)
 })
+it('keeps actions beside a short range and inside a narrow, scrolled viewport', () => {
+  const after = selectionToolbar(135, 64, 520)
+  expect(after).toMatchObject({ beside: true, visible: true, selectWidth: 186, offset: 72 })
+  const before = selectionToolbar(305, 65, 520)
+  expect(before.offset + before.selectWidth + 87).toBe(-8)
+  expect(selectionToolbar(25, 60, 340)).toMatchObject({ beside: true, selectWidth: 152 })
+  const top = selectionToolbar(-160, 470, 440)
+  expect(top.beside).toBe(false)
+  expect(top.offset - 160).toBeGreaterThanOrEqual(8)
+  expect(top.offset - 160 + top.selectWidth + 87).toBeLessThanOrEqual(432)
+  expect(selectionToolbar(-300, 180, 700).visible).toBe(false)
+  expect(selectionToolbar(701, 50, 700).visible).toBe(false)
+})
+
+it('steps through unique visible grid points, collapses at the anchor and reverses direction', () => {
+  const grid = [0, 4, 4, 8, 8, 10.125]
+  const left = stepSelection(4, undefined, -1, grid)
+  expect(left).toEqual({ start: 0, end: 4 })
+  expect(stepSelection(4, left, -1, grid)).toBe(left)
+  expect(stepSelection(4, left, 1, grid)).toBeUndefined()
+  const right = stepSelection(4, undefined, 1, grid)
+  expect(right).toEqual({ start: 4, end: 8 })
+  const end = stepSelection(4, right, 1, grid)
+  expect(end).toEqual({ start: 4, end: 10.125 })
+  expect(stepSelection(4, end, -1, grid)).toEqual(right)
+  expect(stepSelection(4, right, -1, grid)).toBeUndefined()
+})
+
+it('keeps a free anchor across zoom changes and ignores tiny or rounded grid slivers', () => {
+  const grid = [0, 2, 2.016, 4.000032, 5.5]
+  const right = stepSelection(2.01, undefined, 1, grid)
+  expect(right).toEqual({ start: 2.01, end: 4 })
+  expect(stepSelection(2.01, right, 1, grid)).toEqual({ start: 2.01, end: 5.5 })
+  expect(stepSelection(2.01, right, -1, [0, 2, 6])).toBeUndefined()
+  expect(stepSelection(0, { start: 0, end: 5.5 }, -1, grid)).toEqual({ start: 0, end: 4 })
+})
+
 it('uses phrases, bars and individual beats in succession as the selection zoom increases', () => {
   const source = track('a', 10)
   const row = { track: source, startSec: 10, laneIndex: 0, startX: 0, width: 200 }
@@ -114,7 +156,10 @@ it('uses phrases, bars and individual beats in succession as the selection zoom 
     ]
   }
   expect(selectionGrid(row, 120, 0, 120, grid)).toEqual([10, 30, 30, 130])
-  expect(selectionGrid(row, 120, 3, 120, grid)).toEqual([10, 12])
+  expect(selectionGrid(row, 120, 0.95, 120, grid)).toEqual([10, 30, 30, 130])
+  expect(selectionGrid(row, 120, 1, 120, grid)).toEqual([10, 12])
+  expect(selectionGrid(row, 120, 3.95, 120, grid)).toEqual([10, 12])
+  expect(selectionGrid(row, 120, 4, 120, grid)).toEqual([10, 10.5, 11])
   expect(selectionGrid(row, 120, 100, 120, grid)).toEqual([10, 10.5, 11])
 })
 

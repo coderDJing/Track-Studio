@@ -308,7 +308,7 @@ const {
 const clipsUi = computed(() => ({ ...sampleClipProps.value, input: studio.inputRecorder }))
 const markerMenu = useTemplateRef<InstanceType<typeof MixtapeStudioMarkers>>('markerMenu')
 const projectMarkers = useStudioMarkers(mixtape, pushExternalUndoStep, toast.showTransportToast)
-const loopRegion = useStudioLoopRegion(mixtape, audition)
+const loopRegion = useStudioLoopRegion(mixtape, audition, studio.navigateTransition)
 const loopPosition = computed(() =>
   audition.markRange(loopRegion.draft.value ?? loopRegion.range.value)
 )
@@ -397,7 +397,6 @@ function toggleMenuReview() {
         @copy.capture="phraseEdit.copy($event)"
         @paste="arrangementLanes?.clipboard($event)"
         @keydown.capture="phraseEdit.keydown"
-        @keydown="studio.navigationKey"
       >
         <MixtapeCoverCarousel
           v-if="carouselVisible && tracks.length"
@@ -588,6 +587,7 @@ function toggleMenuReview() {
                     <MixtapeArrangementLanes
                       ref="arrangementLanes"
                       v-slot="{ selection, commit }"
+                      :markers="projectMarkers"
                       :mix="mixtape"
                       :position="isTrackPositionMode"
                       :sample-lanes="sampleClipProps.displayLanes"
@@ -665,6 +665,8 @@ function toggleMenuReview() {
                             <MixtapeSampleSelection
                               v-if="canSelectSample(item)"
                               v-bind="sampleSelectionProps(item, loopRegion)"
+                              :scroll-left="timelineScrollLeft"
+                              :viewport-width="timelineViewportWidth"
                             />
                             <MixtapeTrackLoopOverlay
                               :item="item"
@@ -933,6 +935,7 @@ function toggleMenuReview() {
           </section>
         </div>
         <MixtapeStudioTransport
+          :commit-time="arrangementLanes?.commitTime"
           :listening="listening"
           :mix="mixtape"
           :page-ui="pageUi"

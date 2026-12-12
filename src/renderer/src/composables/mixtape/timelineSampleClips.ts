@@ -92,22 +92,53 @@ export function sampleAudibleLength(clip: MixtapeSampleClip, duration: number, b
   )
 }
 
+// Copied regions retain the source splice map, including silence between audio spans.
+function splitSampleAroundGaps(entry: TransportEntry): TransportEntry[] {
+  if (!entry.tempoSnapshot?.localCuts?.some((c) => c.gapSec) || !entry.playbackSequence)
+    return [entry]
+  const map = resolveTransportEntryTimeMap(entry)
+  return entry.playbackSequence.segments.flatMap((s) => {
+    const from = Math.max(entry.localStartSec, s.localStartSec)
+    const to = Math.min(entry.localStartSec + entry.duration, s.localEndSec)
+    if (to <= from) return []
+    const offset = from - entry.localStartSec
+    const sourceOffsetSec = map.mapLocalToSource(from)
+    const startSec = entry.startSec + offset
+    return [
+      {
+        ...entry,
+        playbackSequence: undefined,
+        sourceOffsetSec,
+        startSec,
+        syncAnchorSec: startSec,
+        localStartSec: from,
+        baseLocalStartSec: s.baseLocalStartSec + from - s.localStartSec,
+        duration: to - from,
+        sourceSegmentDuration: Math.max(0, s.sourceEndSec - sourceOffsetSec),
+        sampleFadeOffset: (entry.sampleFadeOffset ?? 0) + offset,
+        sampleFadeDuration: entry.sampleFadeDuration ?? entry.duration,
+        tempoRatio: resolveTransportEntryPlaybackRate(entry, from)
+      }
+    ]
+  })
+}
+
 export function samplePlaybackEntries(
   clip: MixtapeSampleClip,
   entry: TransportEntry,
   bpm?: number
 ): TransportEntry[] {
-  if (!clip.lastBeatEcho) return [entry]
+  if (!clip.lastBeatEcho) return splitSampleAroundGaps(entry)
   const beat = sampleEchoBeatSec(entry.startSec + entry.duration, bpm)
   const duration = Math.min(entry.duration, beat)
   const offset = entry.duration - duration
   const local = entry.localStartSec + offset
   const sourceOffsetSec = resolveTransportEntryTimeMap(entry).mapLocalToSource(local)
   return [
-    entry,
-    ...[1, 2].map((tap) => {
+    ...splitSampleAroundGaps(entry),
+    ...[1, 2].flatMap((tap) => {
       const startSec = entry.startSec + offset + tap * beat
-      return {
+      return splitSampleAroundGaps({
         ...entry,
         trackId: `echo:${entry.trackId}:${tap}`,
         echoTap: { sourceId: entry.trackId, level: 0.5 ** tap },
@@ -123,7 +154,7 @@ export function samplePlaybackEntries(
         sampleFadeDuration: entry.duration,
         sourceSegmentDuration: Math.max(0, entry.sourceDuration - sourceOffsetSec),
         tempoRatio: resolveTransportEntryPlaybackRate(entry, local)
-      }
+      })
     })
   ]
 }
@@ -226,6 +257,16 @@ export function buildSampleWaveform(
     // Sample in rendered time so tempo ramps and repeated regions share the timeline's shape.
     for (let i = 0; i < 64; i++) {
       const local = clip.sourceStartSec + duration * ((bin + i / 64) / bins)
+      if (
+        source.tempoSnapshot?.localCuts?.some(
+          (c) =>
+            c.gapSec &&
+            c.gapAtSec !== undefined &&
+            local >= c.gapAtSec &&
+            local < c.gapAtSec + c.gapSec
+        )
+      )
+        continue
       const sec = mapLocalToSource(local) - (source.windowOrigin ?? 0)
       for (let ch = 0; ch < channelCount; ch++) {
         let sum = 0

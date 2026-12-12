@@ -416,34 +416,19 @@ export function useMixtapeStudioUi(
   }
   function navigateTransition(direction: 'previous' | 'next') {
     if (!studioTransition.value) {
-      mix.transitionNavigation.jump(direction)
+      const start = mix.transitionNavigation.jump(direction)
+      const row = studioRows.value.find((r) => r.start === start)
+      if (row) selectStudioTransition(row)
       return
     }
     const row =
       direction === 'previous' ? previousStudioTransition.value : nextStudioTransition.value
     if (!row) return
     if (ui.audition.reviewing.value) reviewTransition(row)
-    else selectStudioTransition(row)
-  }
-  function navigationKey(event: KeyboardEvent) {
-    if (
-      !studioTransition.value ||
-      event.defaultPrevented ||
-      event.isComposing ||
-      document.querySelector('[aria-modal="true"]') ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.altKey ||
-      mix.outputRunning.value ||
-      (event.target instanceof HTMLElement &&
-        event.target.closest('input,select,textarea,[contenteditable="true"],[role="dialog"]'))
-    )
-      return
-    if (event.code !== 'BracketLeft' && event.code !== 'BracketRight') return
-    event.preventDefault()
-    event.stopPropagation()
-    if (!event.repeat) navigateTransition(event.code === 'BracketLeft' ? 'previous' : 'next')
+    else {
+      if (!ui.audition.session.value) mix.transitionNavigation.jump(direction, row.start)
+      selectStudioTransition(row)
+    }
   }
   function openStudioTransition() {
     const active = studioTransition.value
@@ -973,7 +958,6 @@ export function useMixtapeStudioUi(
     hasStudioSampleSource,
     studioTransition,
     navigateTransition,
-    navigationKey,
     previousStudioTransition,
     nextStudioTransition,
     studioCurveCenter,

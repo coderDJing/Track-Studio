@@ -1,5 +1,26 @@
 // Use the same transport keys in the shortcut reference, menus and window input handler.
-export const transportKeys = { play: 'Space', previous: '[', next: ']' } as const
+export const transportKeys = {
+  play: 'Space',
+  previous: 'Mod+←',
+  next: 'Mod+→',
+  start: '[',
+  end: ']'
+} as const
+export function studioTransportKey(
+  e: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'key' | 'code'>
+) {
+  if (e.shiftKey || e.altKey) return
+  if (e.ctrlKey || e.metaKey) {
+    if (e.ctrlKey && e.metaKey) return
+    if (e.key === 'ArrowLeft') return 'previous'
+    if (e.key === 'ArrowRight') return 'next'
+    return
+  }
+  if (e.key === 'Home') return 'home'
+  if (e.key === 'Escape') return 'center'
+  if (e.key === transportKeys.start || e.code === 'BracketLeft') return 'start'
+  if (e.key === transportKeys.end || e.code === 'BracketRight') return 'end'
+}
 
 type ShortcutRow = { label: string; chords: string[]; hint?: string }
 type ShortcutGroup = { title: string; rows: ShortcutRow[] }
@@ -50,6 +71,8 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
     title: 'mixtape.shortcuts.timeline',
     rows: [
       { label: 'mixtape.shortcuts.play', chords: [transportKeys.play] },
+      { label: 'mixtape.studio.jumpStart', chords: ['Home'] },
+      { label: 'mixtape.studio.centerPlayhead', chords: ['Esc'] },
       { label: 'mixtape.studio.beatLines', chords: ['B'] },
       { label: 'mixtape.studio.laneHeight', chords: ['Mod+↑', 'Mod+↓'] },
       { label: 'mixtape.studio.metronome', chords: ['Mod+K'] },
@@ -91,6 +114,9 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         hint: 'mixtape.shortcuts.positionOnly'
       },
       { label: 'mixtape.studio.markHere', chords: [markerShortcut] },
+      { label: 'mixtape.studio.insertTime', chords: ['Mod+I'] },
+      { label: 'mixtape.studio.loopPoint.start', chords: [transportKeys.start] },
+      { label: 'mixtape.studio.loopPoint.end', chords: [transportKeys.end] },
       { label: 'mixtape.studio.rulerLoopGesture', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.ripple', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.pan', chords: ['Shift+Wheel'] },
@@ -105,6 +131,11 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
   {
     title: 'mixtape.sampleParam',
     rows: [
+      {
+        label: 'mixtape.studio.extendRange',
+        chords: ['Shift+←', 'Shift+→'],
+        hint: 'mixtape.shortcuts.rangeFocus'
+      },
       {
         label: 'mixtape.sampleCopyFull',
         chords: [rangeShortcut],

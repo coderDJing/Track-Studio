@@ -5,6 +5,7 @@ import { computed, onMounted, onScopeDispose } from 'vue'
 import { stepStudioLaneHeight } from '../../composables/mixtape/studioTimelineGeometry'
 import MixtapeTransportControls from './MixtapeTransportControls.vue'
 import MixtapeStudioSourceGridControls from './MixtapeStudioSourceGridControls.vue'
+import MixtapeInsertTime from './MixtapeInsertTime.vue'
 import MixtapeStudioPlaybackTools from './MixtapeStudioPlaybackTools.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import type { useMixtape } from '../../composables/useMixtape'
@@ -18,6 +19,11 @@ const { mix, pageUi, studio, loopRegion, listening } = defineProps<{
   studio: ReturnType<typeof useMixtapeStudioUi>
   loopRegion: ReturnType<typeof useStudioLoopRegion>
   listening: ReturnType<typeof useStudioListening>
+  commitTime?: (
+    change: import('@shared/mixtapeSampleClips').ArrangementChanges,
+    at: number,
+    length: number
+  ) => Promise<boolean>
   carouselVisible: boolean
   exportDisabled: boolean
 }>()
@@ -193,6 +199,14 @@ function toggleDockPlayback() {
         >
           {{ t('mixtape.studio.discardRecording') }}
         </button>
+        <MixtapeInsertTime
+          v-if="!carouselVisible"
+          :mix="mix"
+          :ui="pageUi"
+          :commit="commitTime"
+          :blocked="isRecording || studio.inputRecorder.active.value || studio.presetBusy.value"
+          @insert="loopRegion.clear()"
+        />
         <MixtapeStudioPlaybackTools
           :region="loopRegion"
           :metronome="metronome"

@@ -952,10 +952,15 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     },
     canPrevious: computed(() => !!adjacent.value.previous && !transportPreloading.value),
     canNext: computed(() => !!adjacent.value.next && !transportPreloading.value),
-    jump(direction: 'previous' | 'next') {
-      const target = adjacent.value[direction]
+    home: () => seekPlayhead(resolveTransportMinStartSec(), null),
+    jump(direction: 'previous' | 'next', start?: number) {
+      const target =
+        start === undefined
+          ? adjacent.value[direction]
+          : transitionStops.value.find((s) => s.start === start)
       if (!target || transportPreloading.value) return
       seekPlayhead(target.preview, target.start)
+      return target.start
     }
   }
 

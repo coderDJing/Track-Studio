@@ -1,6 +1,26 @@
 import { buildMixtapeTrackLoopSections } from '@renderer/composables/mixtape/mixtapeTrackLoop'
 import type { MixtapeTrackLoopSegment } from '@renderer/composables/mixtape/types'
 
+export function transportSections(
+  snapshot: import('./types').SerializedTrackTempoSnapshot,
+  split: boolean
+) {
+  if (split)
+    return buildMixtapeTrackLoopSections(
+      snapshot.baseDurationSec,
+      snapshot.loopSegments?.length ? snapshot.loopSegments : snapshot.loopSegment,
+      snapshot.localCuts
+    )
+  return [
+    {
+      displayStartSec: 0,
+      displayEndSec: snapshot.durationSec,
+      baseStartSec: 0,
+      baseEndSec: snapshot.baseDurationSec
+    }
+  ]
+}
+
 const PLAYBACK_SEQUENCE_EPSILON_SEC = 1e-6
 
 type TransportPlaybackSequenceSegment = {

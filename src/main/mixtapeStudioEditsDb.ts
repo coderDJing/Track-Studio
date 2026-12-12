@@ -2,6 +2,7 @@ import { isDeepStrictEqual as equal } from 'node:util'
 import { getLibraryDb, isSqliteRow } from './libraryDb'
 import { readPositionLockIds } from '../shared/mixtapePositionLocks'
 import { normalizeTrackCuts } from '../shared/mixtapeTrackCuts'
+import { readStudioTrackBlocks } from '../shared/mixtapeStudioTransitionFx'
 import { validAutomation } from '../shared/mixtapeTransitionMove'
 import { assertLibraryMergeMutationAllowed } from './services/libraryMerge/runtime'
 import { spliceRangeFields, type CutState, type StudioEdit } from '../shared/mixtapeStudioEdits'
@@ -30,10 +31,7 @@ function validLoops(value: unknown) {
 const validCut = (state: CutState) =>
   state &&
   Array.isArray(state.cuts) &&
-  equal(
-    normalizeTrackCuts(state.cuts),
-    state.cuts.map((c) => ({ startSec: c.startSec, endSec: c.endSec, pass: c.pass }))
-  ) &&
+  equal(normalizeTrackCuts(state.cuts), state.cuts) &&
   (state.mixOutSec === null || (Number.isFinite(state.mixOutSec) && state.mixOutSec > 0))
 
 export function applyMixtapeStudioEdit(playlistId: string, edit: StudioEdit) {
@@ -82,6 +80,17 @@ export function applyMixtapeStudioEdit(playlistId: string, edit: StudioEdit) {
           delete info.loopSegments
         }
         info.loopSegmentUpdatedAt = info.loopSegmentsUpdatedAt = Date.now()
+      }
+      if (edit.before.blocks !== undefined || edit.after.blocks !== undefined) {
+        const next = edit.after.blocks
+        if (
+          !next ||
+          !equal(info.studioTrackBlocks ?? [], edit.before.blocks) ||
+          !equal(next, readStudioTrackBlocks(next))
+        )
+          throw Error('MIXTAPE_EDIT_CHANGED')
+        if (next.length) info.studioTrackBlocks = next
+        else delete info.studioTrackBlocks
       }
       for (const field of spliceRangeFields) {
         const before = edit.before.ranges[field],

@@ -242,6 +242,13 @@ export function useArrangementGestures(
       (endGesture || selection.value.size) &&
       !document.querySelector(':popover-open,[data-phrase-dragging]')
     ) {
+      // Let the focused range consume Escape before clearing whole-track selection.
+      if (
+        !endGesture &&
+        e.target instanceof Element &&
+        e.target.closest('.sample-selection')?.querySelector('.sample-selection__range')
+      )
+        return
       e.preventDefault()
       e.stopPropagation()
       clear()

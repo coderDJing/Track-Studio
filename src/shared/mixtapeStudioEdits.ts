@@ -13,6 +13,7 @@ type RangeField = (typeof spliceRangeFields)[number]
 type RangeRow = Exclude<MoveRow, { sec: number }>
 export type StudioLoop = { startSec: number; endSec: number; repeatCount: number }
 export type CutState = {
+  blocks?: import('./mixtapeStudioTransitionFx').StudioTrackBlock[]
   loops?: StudioLoop[]
   cuts: TrackCut[]
   mixOutSec: number | null
@@ -45,7 +46,8 @@ export function repeatRangeChanges(
   track: Partial<Record<RangeField, RangeRow[]>>,
   start: number,
   end: number,
-  insert: number
+  insert: number,
+  duplicate = true
 ) {
   const before: CutState['ranges'] = {},
     after: CutState['ranges'] = {}
@@ -67,7 +69,8 @@ export function repeatRangeChanges(
       return moved
     })
     for (const row of old) {
-      if (row.startSec >= start && row.endSec <= end) next.push(shift(row, insert - start))
+      if (duplicate && row.startSec >= start && row.endSec <= end)
+        next.push(shift(row, insert - start))
     }
     next.sort((a, b) => a.startSec - b.startSec)
     if (!validAutomation(field, next)) return

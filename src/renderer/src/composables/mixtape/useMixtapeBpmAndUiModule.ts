@@ -193,7 +193,6 @@ type UseMixtapeBpmAndUiModuleContext = {
   t: (key: string, payload?: Record<string, unknown>) => string
   handleTransportStop: () => void
   skipTimelineBars: (bars: number) => void
-  jumpTransition: (direction: 'previous' | 'next') => void
   handleTransportPlayFromStart: () => void
 }
 
@@ -275,7 +274,6 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     t,
     handleTransportStop,
     skipTimelineBars,
-    jumpTransition,
     handleTransportPlayFromStart
   } = ctx
 
@@ -888,7 +886,6 @@ export const createUseMixtapeBpmAndUiModule = (ctx: UseMixtapeBpmAndUiModuleCont
     closeTrackContextMenu,
     handleTransportStop,
     skipTimelineBars,
-    jumpTransition,
     handleTransportPlayFromStart
   })
 

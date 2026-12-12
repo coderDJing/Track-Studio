@@ -1,5 +1,14 @@
-import { GRID_BEAT_LINE_ZOOM, GRID_DOWNBEAT_LINE_ZOOM, TIMELINE_SIDE_PADDING_PX } from './constants'
-import { roundSampleSec, STUDIO_SAMPLE_LANE_LIMIT } from '@shared/mixtapeSampleClips'
+import {
+  GRID_BEAT_LINE_ZOOM,
+  GRID_DOWNBEAT_LINE_ZOOM,
+  studioGridDetail,
+  TIMELINE_SIDE_PADDING_PX
+} from './constants'
+import {
+  roundSampleSec,
+  SAMPLE_MIN_LENGTH,
+  STUDIO_SAMPLE_LANE_LIMIT
+} from '@shared/mixtapeSampleClips'
 import { studioTrackPhrases } from './studioTrackPhrases'
 import { snapToMixtapeMasterBeat } from './timelineBeatNavigation'
 import type { TimelineTrackLayout } from './types'
@@ -11,12 +20,13 @@ export function selectionGrid(
   sourceDuration: number,
   resolveBeats: (item: TimelineTrackLayout, duration: number, downbeatsOnly: boolean) => number[]
 ) {
-  if (zoom < GRID_DOWNBEAT_LINE_ZOOM) {
+  const detail = studioGridDetail(zoom)
+  if (detail < GRID_DOWNBEAT_LINE_ZOOM) {
     const phrases = studioTrackPhrases(item.track, sourceDuration)
     if (phrases.length > 1)
       return phrases.flatMap((p) => [p.start, p.end]).map((n) => item.startSec + n)
   }
-  return resolveBeats(item, duration, zoom < GRID_BEAT_LINE_ZOOM)
+  return resolveBeats(item, duration, detail < GRID_BEAT_LINE_ZOOM)
 }
 
 export function expandSingleSnap(first: number, current: number, delta: number, grid: number[]) {
@@ -24,6 +34,45 @@ export function expandSingleSnap(first: number, current: number, delta: number, 
   const before = grid.filter((p) => p < first - 0.0001).at(-1)
   const after = grid.find((p) => p > first + 0.0001)
   return (delta > 0 ? (after ?? before) : (before ?? after)) ?? current
+}
+
+// Keep the original pointer anchor even when the moving edge crosses it.
+export function stepSelection(
+  anchor: number,
+  range: { start: number; end: number } | undefined,
+  direction: -1 | 1,
+  grid: number[]
+) {
+  const edge = !range ? anchor : range.start === anchor ? range.end : range.start
+  let next: number | undefined
+  for (const time of grid) {
+    const point = roundSampleSec(time)
+    if (!Number.isFinite(point) || direction * (point - edge) <= 0.00001) continue
+    if (direction * (anchor - edge) > 0 && direction * (point - anchor) >= 0) continue
+    if (Math.abs(point - anchor) < SAMPLE_MIN_LENGTH - 0.00001) continue
+    if (next === undefined || direction * (point - next) < 0) next = point
+  }
+  if (next === undefined) return direction * (anchor - edge) > 0 ? undefined : range
+  return { start: Math.min(anchor, next), end: Math.max(anchor, next) }
+}
+
+export function selectionToolbar(left: number, width: number, viewport: number) {
+  const right = left + width
+  const margin = 8
+  const buttons = 3 * 26 + 3 * 3
+  const freeAfter = viewport - right - 2 * margin
+  const freeBefore = left - 2 * margin
+  const beside = Math.max(freeAfter, freeBefore) >= buttons + 112
+  const available = beside ? Math.max(freeAfter, freeBefore) : viewport - 2 * margin
+  const selectWidth = Math.max(80, Math.min(186, Math.floor(available) - buttons))
+  const total = selectWidth + buttons
+  const center = (Math.max(0, left) + Math.min(right, viewport)) / 2
+  const origin = beside
+    ? freeAfter >= total
+      ? right + margin
+      : left - margin - total
+    : Math.max(margin, Math.min(viewport - margin - total, center - total / 2))
+  return { selectWidth, beside, offset: origin - left, visible: right > 0 && left < viewport }
 }
 
 export function rangeDropAt(event: PointerEvent, offset: number, duration: number, scale: number) {

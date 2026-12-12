@@ -17,7 +17,6 @@ type MixtapeWindowInputContext = {
   closeTrackContextMenu: () => void
   handleTransportStop: () => void
   skipTimelineBars: (bars: number) => void
-  jumpTransition: (direction: 'previous' | 'next') => void
   handleTransportPlayFromStart: () => void
 }
 
@@ -38,7 +37,6 @@ export const createMixtapeWindowInputHandlers = (ctx: MixtapeWindowInputContext)
     closeTrackContextMenu,
     handleTransportStop,
     skipTimelineBars,
-    jumpTransition,
     handleTransportPlayFromStart
   } = ctx
 
@@ -69,12 +67,6 @@ export const createMixtapeWindowInputHandlers = (ctx: MixtapeWindowInputContext)
       closeTrackContextMenu()
       return
     }
-    const direction =
-      event.code === 'BracketLeft' || event.key === transportKeys.previous
-        ? 'previous'
-        : event.code === 'BracketRight' || event.key === transportKeys.next
-          ? 'next'
-          : null
     const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
     if (arrow) {
       const target = event.target instanceof Element ? event.target : null
@@ -89,21 +81,12 @@ export const createMixtapeWindowInputHandlers = (ctx: MixtapeWindowInputContext)
       )
         return
     }
-    if (!arrow && !direction && event.code !== transportKeys.play && event.key !== ' ') return
+    if (!arrow && event.code !== transportKeys.play && event.key !== ' ') return
     const padSpace =
       event.code === transportKeys.play &&
       event.target instanceof Element &&
       event.target.matches('input[data-trial-mix],input[data-live-fx]')
     if (!padSpace && isEditableEventTarget(event.target)) return
-    if (
-      direction &&
-      (event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        document.querySelector('[aria-modal="true"]'))
-    )
-      return
     if (event.repeat) {
       event.preventDefault()
       return
@@ -121,11 +104,6 @@ export const createMixtapeWindowInputHandlers = (ctx: MixtapeWindowInputContext)
     event.preventDefault()
     if (arrow) {
       skipTimelineBars((event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 8 : 1))
-      return
-    }
-    if (direction) {
-      if (trackContextMenuVisible.value) closeTrackContextMenu()
-      jumpTransition(direction)
       return
     }
     if (transportPlaying.value || transportDecoding.value) {

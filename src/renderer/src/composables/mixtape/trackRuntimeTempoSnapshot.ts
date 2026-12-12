@@ -1,3 +1,4 @@
+import { sourceClockWithoutGaps } from './studioTimeGap'
 import { freeTempoProfile } from './studioFreeTempo'
 import { resolveTempoRatioByBpm } from '@renderer/composables/mixtape/beatSyncModel'
 import {
@@ -234,8 +235,11 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
     Number(track.originalBpm) || Number(track.gridBaseBpm) || Number(track.bpm) || fallbackTrackBpm
   const hasExplicitRawPoints = params.rawPoints !== undefined && params.rawPoints !== null
   const independent = freeTempoProfile(track, params.previewClock)
-  const savedPoints =
-    independent?.points ?? params.previewClock?.bpmEnvelope ?? mixtapeGlobalTempoEnvelope.value
+  const savedPoints = sourceClockWithoutGaps(
+    independent?.points ?? params.previewClock?.bpmEnvelope ?? mixtapeGlobalTempoEnvelope.value,
+    track.startSec ?? 0,
+    track.studioCuts
+  )
   const sourceWindow = resolveStudioSourceWindow(track.studioSourceWindow, sourceDurationSec)
   const cropped = sourceWindow.startSec > 0 || sourceWindow.endSec < sourceDurationSec
   const points =
@@ -344,7 +348,7 @@ export const buildTrackRuntimeTempoSnapshot = (params: {
       loopSegment: undefined
     })
     timeMapInput.localCuts = track.studioCuts.map((c) => ({
-      pass: c.pass,
+      ...c,
       startSec: base.mapSourceToLocal(c.startSec),
       endSec: base.mapSourceToLocal(c.endSec)
     }))

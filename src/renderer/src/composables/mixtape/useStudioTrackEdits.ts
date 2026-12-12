@@ -1,3 +1,4 @@
+import { trimTimeGaps } from './studioTimeGap'
 import { type Ref } from 'vue'
 import {
   cutRangeChanges,
@@ -38,7 +39,7 @@ export function planTrackCut(
     input.localCuts
   )
   return normalizeTrackCuts([
-    ...(runtime.track.studioCuts ?? []),
+    ...trimTimeGaps(runtime.track.studioCuts ?? [], start, end),
     ...sections.flatMap((s) => {
       const first = Math.max(s.displayStartSec, start),
         last = Math.min(s.displayEndSec, end)
