@@ -97,6 +97,8 @@ export async function stageEngineWrite(
   song?: EngineSongChange
 ) {
   const op = request.operation
+  if (op.kind === 'edit-tree' || op.kind === 'manage-library')
+    throw new Error('Engine DJ 不支持此操作')
   const target = engineDatabasePath(root, op.kind === 'delete-history' ? 'hm.db' : 'm.db')
   const hash = await remember(target)
   if (!hash) throw new Error('未找到 Engine DJ 设备曲库')

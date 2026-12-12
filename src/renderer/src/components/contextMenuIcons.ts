@@ -163,6 +163,7 @@ const actions = {
   'pioneer.deleteHistory': 'trash',
   'pioneer.importArtistsToCurated': 'artist',
   'pioneer.importWholeLibraryArtistsToCurated': 'artist',
+  'pioneerUsb.manage': 'sync',
   'pioneer.viewHistory': 'clock',
   'qqMusic.login': 'login',
   'qqMusic.download': 'import',

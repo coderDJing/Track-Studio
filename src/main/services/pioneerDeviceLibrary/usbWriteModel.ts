@@ -1,3 +1,4 @@
+import type { UsbMemberRemoval } from './usbPlaylistMembers'
 import type { PioneerUsbCue } from '../../../shared/pioneerUsbWrite'
 
 export type UsbTrackRecord = {
@@ -29,11 +30,11 @@ export type UsbLibrarySnapshot = {
 export type UsbLibraryMutation = {
   reorders: { playlistId: number; trackIds: number[] }[]
   additions: { playlistId: number; trackIds: number[] }[]
-  removals: { playlistId: number; trackIds: number[] }[]
+  removals: UsbMemberRemoval[]
   deletePlaylistIds: number[]
   deleteTrackIds: number[]
   cueUpdates: { trackId: number; hotCues: PioneerUsbCue[]; memoryCues: PioneerUsbCue[] }[]
-  gridUpdates: { trackId: number; offsetMs: number }[]
+  gridUpdates: { trackId: number; offsetMs: number; bpm100?: number; advanced?: boolean }[]
 }
 
 export const emptyUsbMutation = (): UsbLibraryMutation => ({

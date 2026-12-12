@@ -50,12 +50,15 @@ type PioneerWorkerJob =
   | {
       jobId: number
       type:
+        | 'inspect-usb-sync'
         | 'read-engine-identity'
         | 'read-engine-tree'
         | 'read-engine-tracks'
         | 'engine-runtime'
         | 'engine-preview'
       root: string
+      includeDetails?: boolean
+      proof?: import('./usbLocalRecovery').UsbSyncProof
       includeRuntime?: boolean
       playlistId?: number
     }
@@ -166,6 +169,19 @@ class PioneerDeviceWorkerPool {
       'engine-preview',
       { root, paths }
     )
+  }
+  inspectUsbSync(
+    root: string,
+    proof?: import('./usbLocalRecovery').UsbSyncProof,
+    includeDetails = false
+  ) {
+    return this.runJob<
+      import('../../../shared/pioneerUsbSync').UsbSyncReport & { verifiedBase?: string }
+    >('inspect-usb-sync', {
+      root,
+      proof,
+      includeDetails
+    })
   }
   readEngineIdentity(root: string) {
     return this.runJob<string>('read-engine-identity', { root })

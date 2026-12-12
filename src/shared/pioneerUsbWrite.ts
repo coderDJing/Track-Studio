@@ -1,3 +1,4 @@
+import type { UsbSyncRequest, UsbTreeEdit } from './pioneerUsbSync'
 import type { EngineMemoryCueAddress } from '../types/globals'
 
 export type PioneerUsbLibraryType = 'deviceLibrary' | 'oneLibrary' | 'engineLibrary'
@@ -21,9 +22,17 @@ export type PioneerUsbCue = {
 }
 
 export type PioneerUsbWriteOperation =
-  | { kind: 'reorder'; playlistId: number; trackIds: number[] }
+  | { kind: 'edit-tree'; edit: UsbTreeEdit }
+  | ({ kind: 'manage-library' } & Pick<UsbSyncRequest, 'action' | 'revision' | 'choices'>)
+  | { kind: 'reorder'; playlistId: number; trackIds: number[]; expectedTrackIds?: number[] }
   | { kind: 'add-to-playlist'; playlistId: number; trackIds: number[] }
-  | { kind: 'remove-from-playlist'; playlistId: number; trackIds: number[] }
+  | {
+      kind: 'remove-from-playlist'
+      playlistId: number
+      trackIds: number[]
+      expectedTrackIds?: number[]
+      memberPositions?: number[]
+    }
   | { kind: 'delete-tracks'; trackIds: number[] }
   | { kind: 'delete-playlist'; playlistId: number; deleteExclusiveTracks: boolean }
   | {
@@ -33,17 +42,26 @@ export type PioneerUsbWriteOperation =
       expectedEntriesHash?: string
     }
   | { kind: 'set-cues'; trackId: number; hotCues: PioneerUsbCue[]; memoryCues: PioneerUsbCue[] }
-  | { kind: 'shift-grid'; trackId: number; offsetMs: number }
+  | {
+      kind: 'shift-grid'
+      trackId: number
+      offsetMs: number
+      plan?: import('./pioneerUsbGrid').UsbGridPlan
+    }
 
 export type PioneerUsbWriteRequest = {
   usbUuid?: string
+  sharedAnalysisRevision?: string
   rootPath: string
   libraryType: PioneerUsbLibraryType
   operation: PioneerUsbWriteOperation
 }
 
 export const requiresPioneerUsbDeleteConfirmation = (kind: PioneerUsbWriteOperation['kind']) =>
-  kind === 'delete-tracks' || kind === 'delete-playlist' || kind === 'delete-history'
+  kind === 'delete-tracks' ||
+  kind === 'delete-playlist' ||
+  kind === 'delete-history' ||
+  kind === 'manage-library'
 
 export type PioneerUsbWriteSummary = {
   libraries: PioneerUsbLibraryType[]
@@ -61,4 +79,4 @@ export type PioneerUsbWritePreview = {
 }
 
 export type PioneerUsbWriteResponse<T = PioneerUsbWriteSummary> =
-  { ok: true; result: T } | { ok: false; error: string }
+  { ok: true; result: T } | { ok: false; error: string; sharedAnalysisRevision?: string }

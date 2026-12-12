@@ -27,6 +27,7 @@ type SharedGridInfo = Pick<
 >
 
 export type SharedSongGridDefinition = {
+  usbScope?: import('../../shared/pioneerUsbEditing').PioneerUsbEditScope
   songStructure?: ISongInfo['songStructure']
   rekordboxGridEntries?: ISongInfo['rekordboxGridEntries']
   filePath: string

@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { testUsbCatalog, testUsbGridFiles } from './usbSyncFixtures'
+import { readSqlCatalog, createSqlCatalog } from './usbCatalog'
+import { readDeviceCatalog } from './usbDeviceCatalog'
+import { generateDevice } from './usbDeviceGeneration'
+import { baseName, oneName, pdbName, extName } from './usbCatalogFiles'
+import { inspectUsbSync } from './usbSyncDisk'
+import { prepareUsbWriteFiles } from './usbWrite'
+import { configureUsbRecovery, usbRecovery } from './usbLocalRecovery'
+import { usbFileHash, resolveUsbFile } from './usbWriteFiles'
+import { decodeUsbGrid, bindGridRevision } from './usbGridWrite'
+import type { PioneerUsbWriteOperation } from '../../../shared/pioneerUsbWrite'
+import type { UsbSyncAction } from '../../../shared/pioneerUsbSync'
+
+async function run() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-sync-e2e-'))
+  const root = path.join(dir, 'volume'),
+    usbUuid = randomUUID()
+  const database = path.join(root, 'PIONEER', 'rekordbox')
+  const file = (name: string) => path.join(database, name)
+  const catalog = testUsbCatalog(),
+    grid = testUsbGridFiles()
+  const generated = generateDevice(catalog)
+  configureUsbRecovery(path.join(dir, 'local'))
+  const store = usbRecovery()!
+  const inspect = async () => inspectUsbSync(root, await store.checkpoint(root))
+  const stages: string[] = []
+  async function prepare(operation: PioneerUsbWriteOperation, sharedAnalysisRevision?: string) {
+    const write = await prepareUsbWriteFiles(root, {
+      rootPath: root,
+      libraryType: 'oneLibrary',
+      operation,
+      usbUuid,
+      sharedAnalysisRevision
+    })
+    stages.push(write.stage)
+    return write
+  }
+  async function manage(action: Extract<UsbSyncAction, 'merge' | 'complete' | 'repair' | 'sync'>) {
+    const report = await inspect()
+    assert.ok(report.actions.includes(action), JSON.stringify(report))
+    const write = await prepare({
+      kind: 'manage-library',
+      revision: report.revision,
+      action,
+      choices: {}
+    })
+    await store.commit(write)
+    assert.equal((await inspect()).state, 'unified')
+  }
+  async function undo() {
+    const offer = await store.status(root)
+    assert.ok(offer && offer.actions.includes('undo'))
+    await store.resolve(root, 'undo', offer.revision)
+  }
+  try {
+    await fs.mkdir(database, { recursive: true })
+    await fs.writeFile(path.join(root, '.frkb-usb-id.json'), JSON.stringify({ uuid: usbUuid }))
+    await fs.writeFile(file(pdbName), generated.device)
+    await fs.writeFile(file(extName), generated.extended)
+    for (const track of catalog.content) {
+      const audio = resolveUsbFile(root, String(track.path)),
+        dat = resolveUsbFile(root, String(track.analysisDataFilePath))
+      await fs.mkdir(path.dirname(audio), { recursive: true })
+      await fs.mkdir(path.dirname(dat), { recursive: true })
+      await fs.writeFile(audio, 'test')
+      await fs.writeFile(dat, grid[0])
+      await fs.writeFile(dat.replace(/DAT$/, 'EXT'), grid[1])
+    }
+    assert.equal((await inspect()).state, 'single')
+    await manage('complete')
+    await undo()
+    await fs.access(file(oneName)).then(
+      () => assert.fail('unexpected OneLibrary'),
+      () => undefined
+    )
+    createSqlCatalog(file(oneName), catalog)
+    const first = await inspect()
+    assert.equal(first.state, 'separate')
+    const before = await usbFileHash(file(pdbName))
+    const tree = await prepare({
+      kind: 'edit-tree',
+      edit: { type: 'rename', id: 1, expectedName: 'Set', name: 'Set A' }
+    })
+    assert.deepEqual(
+      tree.replacements.map((r) => path.basename(r.target)),
+      [oneName]
+    )
+    await fs.writeFile(file(baseName), 'stale')
+    await assert.rejects(store.commit(tree), /变化/)
+    await fs.unlink(file(baseName))
+    assert.equal(await usbFileHash(file(pdbName)), before)
+    const deleted = await prepare({ kind: 'delete-tracks', trackIds: [1] })
+    assert.deepEqual(deleted.summary.deletedTrackFilePaths, [])
+    assert.equal(deleted.summary.preservedSharedFileCount, 3)
+    assert.equal(deleted.deletions.length, 0)
+    const operation = {
+      kind: 'shift-grid',
+      offsetMs: 0,
+      trackId: 1,
+      plan: {
+        revision: bindGridRevision(
+          decodeUsbGrid(grid).revision,
+          await usbFileHash(resolveUsbFile(root, String(catalog.content[0].path))),
+          String(catalog.content[0].analysisDataFilePath)
+        ),
+        commands: [{ type: 'bpm', bpm: 128, positionMs: 0 }]
+      }
+    } as const
+    const request: PioneerUsbWriteOperation = {
+      ...operation,
+      plan: { ...operation.plan, commands: [...operation.plan.commands] }
+    }
+    let proof = ''
+    await assert.rejects(prepare(request), (error: unknown) => {
+      if (error instanceof Error && 'revision' in error && typeof error.revision === 'string')
+        proof = error.revision
+      return !!proof
+    })
+    await assert.rejects(prepare(request, 'stale'), /确认期间/)
+    const shared = await prepare(request, proof)
+    assert.equal(shared.summary.libraries.length, 2)
+    const split = structuredClone(catalog)
+    const independentPath = '/PIONEER/USBANLZ/3/ANLZ0000.DAT'
+    split.content[0].analysisDataFilePath = independentPath
+    const independentFile = resolveUsbFile(root, independentPath)
+    await fs.mkdir(path.dirname(independentFile), { recursive: true })
+    await fs.writeFile(independentFile, grid[0])
+    await fs.writeFile(independentFile.replace(/DAT$/, 'EXT'), grid[1])
+    await fs.rename(file(oneName), path.join(dir, 'original.db'))
+    createSqlCatalog(file(oneName), split)
+    const previewSplit = await inspect()
+    const side = previewSplit.conflicts.find((conflict) => conflict.field === 'analysis')
+    assert.ok(side?.versions)
+    assert.equal(side.one, independentPath)
+    assert.equal(side.versions.device.path, side.versions.one.path)
+    assert.equal((await inspectUsbSync(root, undefined, false)).conflicts[0].versions, undefined)
+    await assert.rejects(prepare(request))
+    const independent = await prepare({
+      ...request,
+      plan: {
+        ...request.plan!,
+        revision: bindGridRevision(
+          decodeUsbGrid(grid).revision,
+          await usbFileHash(resolveUsbFile(root, String(split.content[0].path))),
+          independentPath
+        )
+      }
+    })
+    assert.deepEqual(independent.summary.libraries, ['oneLibrary'])
+    assert.ok(
+      independent.replacements.every(
+        (r) =>
+          r.target === file(oneName) || path.dirname(r.target) === path.dirname(independentFile)
+      )
+    )
+    await fs.unlink(file(oneName))
+    await fs.rename(path.join(dir, 'original.db'), file(oneName))
+    const unknown = structuredClone(catalog)
+    unknown.property[0].appVersion = '99999'
+    createSqlCatalog(file(baseName), unknown)
+    assert.equal((await inspect()).state, 'protected')
+    await fs.unlink(file(baseName))
+    const preview = await inspect()
+    const stale = await prepare({
+      kind: 'manage-library',
+      action: 'merge',
+      revision: preview.revision,
+      choices: {}
+    })
+    const companion = resolveUsbFile(root, String(catalog.content[0].analysisDataFilePath)).replace(
+      /DAT$/,
+      '2EX'
+    )
+    await fs.writeFile(companion, 'external')
+    await assert.rejects(store.commit(stale), /变化/)
+    await fs.unlink(companion)
+    await manage('merge')
+    await undo()
+    assert.equal((await inspect()).state, 'separate')
+    await fs.unlink(file(pdbName))
+    await fs.unlink(file(extName))
+    await manage('complete')
+    await fs.unlink(file(baseName))
+    assert.equal((await inspect()).state, 'repair')
+    await assert.rejects(prepare({ kind: 'reorder', playlistId: 1, trackIds: [2, 1, 1] }))
+    await manage('repair')
+    await fs.writeFile(file(oneName), 'bad')
+    await manage('repair')
+    const saved = await prepare(request)
+    await store.commit(saved)
+    assert.equal((await inspect()).state, 'unified')
+    const copy = path.join(dir, 'readback.db')
+    await fs.copyFile(file(baseName), copy)
+    assert.equal(readSqlCatalog(copy).content[0].bpmx100, 12800)
+    assert.equal(readDeviceCatalog(await fs.readFile(file(pdbName))).content[0].bpmx100, 12800)
+    await fs.writeFile(file(oneName + '-wal'), 'uncommitted')
+    await assert.rejects(inspect(), /事务/)
+    await fs.unlink(file(oneName + '-wal'))
+    const reordered = await prepare({
+      kind: 'remove-from-playlist',
+      playlistId: 1,
+      memberPositions: [2],
+      trackIds: [1],
+      expectedTrackIds: [1, 2, 1]
+    })
+    await store.commit(reordered)
+    assert.equal((await inspect()).state, 'unified')
+    await assert.rejects(
+      prepare({ kind: 'reorder', playlistId: 1, trackIds: [2, 1, 1], expectedTrackIds: [1, 2, 1] }),
+      /变化/
+    )
+  } finally {
+    for (const stage of stages) await fs.rm(stage, { force: true, recursive: true })
+    await fs.rm(dir, { force: true, recursive: true })
+  }
+}
+void run().catch((error) => {
+  process.stderr.write(String(error.stack ?? error))
+  process.exitCode = 1
+})

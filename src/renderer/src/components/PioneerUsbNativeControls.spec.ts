@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createSSRApp, defineComponent, h } from 'vue'
+import {
+  usbEditGridKey,
+  usePioneerUsbEditGrid
+} from '../composables/horizontalBrowse/usePioneerUsbEditGrid'
+import { createSSRApp, defineComponent, h, ref, provide } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import HorizontalBrowseDeckOverviewSection from './HorizontalBrowseDeckOverviewSection.vue'
 import { resolveHorizontalBrowseDeckToolbarPresentation } from '../composables/horizontalBrowse/horizontalBrowseDeckToolbarPresentation'
@@ -8,7 +12,7 @@ import type { ISongInfo } from 'src/types/globals'
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 vi.mock('@renderer/components/bubbleBoxTrigger.vue', () => ({
   default: defineComponent({
-    props: ['tag', 'title', 'wrapperTag'],
+    props: { tag: String, title: String, wrapperTag: String },
     setup: (props, context) => () =>
       h(props.tag || 'span', context.attrs, context.slots.default?.())
   })
@@ -26,7 +30,7 @@ vi.mock('@renderer/components/BeatGridMetronomeControls.vue', () => ({
   default: { render: () => null }
 }))
 
-const render = (theme: string, usb: boolean) => {
+const render = (theme: string, usb: boolean, editMode = false) => {
   const song = {
     filePath: 'D:\\Contents\\7.mp3',
     externalSourceKind: usb ? 'usb' : undefined,
@@ -39,13 +43,23 @@ const render = (theme: string, usb: boolean) => {
     loopBeatLabel: '8',
     loopActive: false,
     loopDisabled: false,
-    editMode: false,
+    editMode,
     editSaving: false,
-    editSubMode: '',
+    editSubMode: editMode ? 'grid' : '',
     song
   })
   return renderToString(
     createSSRApp({
+      setup() {
+        if (editMode)
+          provide(
+            usbEditGridKey,
+            usePioneerUsbEditGrid(
+              { song: ref(song), isEditMode: ref(true), nativeSeconds: ref(0) },
+              ref(false)
+            )
+          )
+      },
       render: () =>
         h('div', { class: theme }, [
           h(HorizontalBrowseDeckOverviewSection, {
@@ -85,6 +99,23 @@ describe('native USB controls reach the actual overview and toolbar components',
       expect(html).toContain('aria-label="mixtape.gridAdjustShiftLeftSmall"')
       expect(html).toContain('aria-label="mixtape.gridAdjustShiftRightSmall"')
       expect(html).toMatch(/<input[^>]*disabled/)
+    }
+  )
+  it.each(['theme-light', 'theme-dark'])(
+    'exposes full USB tools in the existing editor in %s',
+    async (theme) => {
+      const html = await render(theme, true, true)
+      expect(html).toContain('is-usb-edit')
+      for (const label of [
+        'pioneerUsb.grid.half',
+        'pioneerUsb.grid.double',
+        'mixtape.gridAdjustSetDownbeatLineAtPlayhead',
+        'mixtape.gridAdjustSplitAfterPlayhead',
+        'Memory Cue'
+      ]) {
+        expect(html).toContain('aria-label="' + label + '"')
+      }
+      expect(html).toContain('grid-adjust-tap-btn')
     }
   )
   it('keeps normal grid controls available for local songs', async () => {

@@ -12,6 +12,7 @@ type CrossfaderKeyboardTarget = {
   resetCrossfaderByKeyboard: () => void
 }
 type EditHotCueApi = {
+  usbGrid?: { active: Readonly<Ref<boolean>> }
   session: { hotCues: Ref<ISongHotCue[]> }
   setHotCue: (slot: number) => unknown
   handleSeekAndPlay: (sec: number) => Promise<unknown>
@@ -63,7 +64,7 @@ export const useHorizontalBrowseModeShellHotkeys = (
   }
 
   const handleHotCueSlot = (deck: DeckKey, slot: number) => {
-    if (params.isEditMode.value && deck === 'top') {
+    if (params.isEditMode.value && !params.audioEdit.usbGrid?.active.value && deck === 'top') {
       const existingCue = params.audioEdit.session.hotCues.value.find((item) => item.slot === slot)
       if (!existingCue) {
         params.audioEdit.setHotCue(slot)

@@ -6,7 +6,11 @@ import {
   patchHorizontalBrowseRuntimeSongSnapshots,
   type HorizontalBrowseSongSnapshotRuntime
 } from './horizontalBrowseSongSnapshotPatch'
-import { mergeHorizontalBrowseSongWithSharedGrid } from './horizontalBrowseShellSongs'
+import {
+  mergeHorizontalBrowseSongWithSharedGrid,
+  mergeHorizontalBrowseSongWithHotCues,
+  mergeHorizontalBrowseSongWithMemoryCues
+} from './horizontalBrowseShellSongs'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../../../shared/songBeatGridMapV2'
 
 const FILE_PATH = 'G:\\FRKB_database-A\\library\\FilterLibrary\\test.mp3'
@@ -209,4 +213,57 @@ describe('useHorizontalBrowseDeckSongSync', () => {
     expect(resolveKind(runtime.songsArea.songInfoArr[0])).toBe('drop')
     expect(resolveKind(runtime.songsAreaPanels.panes.single.songInfoArr[0])).toBe('drop')
   })
+})
+
+it('updates only the USB libraries that share the edited analysis files on the two decks', () => {
+  const source = {
+    rootPath: 'G:/',
+    libraryType: 'oneLibrary',
+    trackId: 7,
+    usbUuid: 'disk'
+  } as const
+  const song = {
+    ...createSong(createStructure('groove')),
+    pioneerUsbSource: source,
+    beatGridMap: createSongBeatGridMapV2FromFixedGrid({
+      bpm: 128,
+      firstBeatMs: 0,
+      downbeatBeatOffset: 0,
+      source: 'rekordbox'
+    })!
+  }
+  const second: ISongInfo = {
+    ...song,
+    pioneerUsbSource: { ...source, libraryType: 'deviceLibrary', trackId: 3 }
+  }
+  const payload = {
+    filePath: FILE_PATH,
+    hotCues: [{ slot: 0, sec: 1 }],
+    memoryCues: [{ sec: 2 }],
+    bpm: 132,
+    beatGridMap: createSongBeatGridMapV2FromFixedGrid({
+      bpm: 132,
+      firstBeatMs: 100,
+      downbeatBeatOffset: 0,
+      source: 'rekordbox'
+    }),
+    usbScope: {
+      source,
+      libraries: ['oneLibrary'] as import('@shared/pioneerUsbWrite').PioneerUsbLibraryType[]
+    }
+  }
+  expect(mergeHorizontalBrowseSongWithSharedGrid(song, payload).bpm).toBe(132)
+  for (const merge of [
+    mergeHorizontalBrowseSongWithSharedGrid,
+    mergeHorizontalBrowseSongWithHotCues,
+    mergeHorizontalBrowseSongWithMemoryCues
+  ]) {
+    expect(merge(song, payload)).not.toBe(song)
+    expect(merge(second, payload)).toBe(second)
+    expect(
+      merge({ ...song, pioneerUsbSource: { ...source, usbUuid: 'replacement' } }, payload).bpm
+    ).toBe(128)
+  }
+  payload.usbScope.libraries.push('deviceLibrary')
+  expect(mergeHorizontalBrowseSongWithSharedGrid(second, payload).bpm).toBe(132)
 })

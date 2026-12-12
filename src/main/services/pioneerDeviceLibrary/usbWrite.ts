@@ -1,10 +1,13 @@
+import { usbRecovery } from './usbLocalRecovery'
 import fs from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { randomUUID } from 'node:crypto'
+import { planUsbGridFamily, readUsbGridFamily, bindGridRevision } from './usbGridWrite'
+import type { PioneerUsbSongSource } from '../../../shared/pioneerUsbEditing'
+import { createHash, randomUUID } from 'node:crypto'
 import type {
   PioneerUsbLibraryType,
   PioneerUsbWritePreview,
@@ -17,29 +20,22 @@ import { isPioneerUsbWriteRoot } from './deviceDetection'
 import { isWindowsProcessRunning, probeWindowsUsbWriteRoot } from './windowsUsbWriteProbe'
 import { UsbPdbEditor, pruneUsbPdbExtTracks } from './usbPdbEditor'
 import { readUsbOneLibrarySnapshot, mutateUsbOneLibraryCopy } from './usbOneLibrary'
-import { stageUsbHistoryDeletion } from './usbHistoryWrite'
-import {
-  validateUsbCues,
-  writeUsbAnlzCues,
-  shiftUsbAnlzGrid,
-  parseUsbAnlz,
-  validateUsbAnlzMpegCueFamily
-} from './usbAnlzWrite'
+import { prepareUsbCatalog } from './usbCatalogWrite'
+import { validateUsbCues, writeUsbAnlzCues, validateUsbAnlzMpegCueFamily } from './usbAnlzWrite'
 import { isKnownUsbThreeEx } from './usbThreeEx'
-import { readUsbAnlzDurationMs } from './usbAnlzDuration'
 import { createUsbFlacCueLocator, type UsbFlacCueLocator } from './usbFlacCueLocator'
 import {
   createUsbMpegCueLocator,
   readUsbMpegCueIndex,
   type UsbMpegCueLocator
 } from './usbMpegCueLocator'
-import { validateUsbAnlzPhraseForGridShift } from './usbAnlzPhrase'
 import { planUsbWrite, usbPathKey, type UsbSnapshotMap } from './usbWritePlan'
 import {
   assertUsbFileContainment,
   commitUsbFiles,
   journalFolder,
   optionalUsbFileHash,
+  usbAnalysisFamily,
   recoverUsbWrite,
   resolveUsbFile,
   usbFileHash,
@@ -61,6 +57,12 @@ type PreparedWrite = {
   deletions: string[]
   summary: PioneerUsbWriteSummary
   deviceIdentity?: string
+  undoable?: boolean
+}
+class SharedAnalysisConfirmation extends Error {
+  constructor(readonly revision: string) {
+    super('两套曲库共享此分析文件，修改会同时影响两个曲库')
+  }
 }
 const pending = new Map<string, PreparedWrite>()
 export type UsbWriteOperationResolver = (
@@ -135,6 +137,8 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
   if (
     !operation ||
     ![
+      'edit-tree',
+      'manage-library',
       'reorder',
       'add-to-playlist',
       'remove-from-playlist',
@@ -148,6 +152,33 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
     throw new Error('未知 U 盘写入操作')
   const validId = (value: unknown) =>
     Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 0xffffffff
+  if (
+    operation.kind === 'shift-grid' &&
+    operation.plan &&
+    (operation.offsetMs !== 0 || request.libraryType === 'engineLibrary')
+  )
+    throw new Error('不支持此网格操作')
+  if (operation.kind === 'edit-tree') {
+    const { edit } = operation
+    if (
+      !edit ||
+      !['create', 'rename', 'move'].includes(edit.type) ||
+      (edit.type !== 'create' && (!validId(edit.id) || typeof edit.expectedName !== 'string')) ||
+      (edit.type !== 'rename' && edit.parentId !== 0 && !validId(edit.parentId)) ||
+      (edit.type !== 'move' && typeof edit.name !== 'string') ||
+      (edit.type === 'create' && typeof edit.isFolder !== 'boolean') ||
+      (edit.type === 'move' && edit.beforeId !== undefined && !validId(edit.beforeId))
+    )
+      throw new Error('无效的歌单编辑操作')
+  }
+  if (
+    operation.kind === 'manage-library' &&
+    (!['merge', 'complete', 'sync', 'repair'].includes(operation.action) ||
+      !operation.choices ||
+      typeof operation.choices !== 'object' ||
+      typeof operation.revision !== 'string')
+  )
+    throw new Error('无效的曲库操作')
   if ('playlistId' in operation && !validId(operation.playlistId)) throw new Error('无效歌单 ID')
   if ('trackId' in operation && !validId(operation.trackId)) throw new Error('无效曲目 ID')
   if (
@@ -166,6 +197,22 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
       !operation.trackIds.every(validId))
   )
     throw new Error('无效曲目 ID 列表')
+  if (operation.kind === 'reorder' || operation.kind === 'remove-from-playlist') {
+    const expected = operation.expectedTrackIds
+    if (
+      expected !== undefined &&
+      (!Array.isArray(expected) || expected.length > 50000 || !expected.every(validId))
+    )
+      throw new Error('无效歌单原始顺序')
+    if (
+      operation.kind === 'remove-from-playlist' &&
+      operation.memberPositions !== undefined &&
+      (!Array.isArray(operation.memberPositions) ||
+        operation.memberPositions.length !== operation.trackIds.length ||
+        !operation.memberPositions.every((index) => Number.isSafeInteger(index) && index >= 0))
+    )
+      throw new Error('无效歌单成员位置')
+  }
   if (operation.kind === 'delete-playlist' && typeof operation.deleteExclusiveTracks !== 'boolean')
     throw new Error('必须指定独占曲目清理策略')
   if (operation.kind === 'set-cues')
@@ -198,6 +245,8 @@ export const withPioneerUsbRead = async <T>(root: string, read: () => Promise<T>
   const revision = rootRevisions.get(key)
   const assertReadable = async () => {
     if (activeRoots.has(key)) throw new Error('此 U 盘正在写入，请等待完成后刷新')
+    if (await usbRecovery()?.hasPending(root))
+      throw new Error('此盘有未完成的保存，请在 U 盘菜单核对后继续')
     await Promise.all(
       [false, true].map(async (engine) => {
         const journal = journalFolder(root, engine)
@@ -237,8 +286,7 @@ const analysisFiles = async (
 ): Promise<string[]> => {
   if (!track.analyzePath) throw new Error('曲目缺少分析文件路径')
   const base = resolveUsbFile(root, track.analyzePath)
-  const stem = base.slice(0, -path.extname(base).length)
-  const candidates = ['.DAT', '.EXT', '.2EX', '.3EX', '.CUE'].map((extension) => stem + extension)
+  const candidates = usbAnalysisFamily(base)
   const result: string[] = []
   for (const file of candidates) {
     await assertUsbFileContainment(root, file)
@@ -313,6 +361,52 @@ const deleteCandidates = async (
   return { files: existing, preserved: preserved.size }
 }
 
+export async function inspectPioneerUsbGrid(source: PioneerUsbSongSource, filePath: string) {
+  if (
+    !source ||
+    !['oneLibrary', 'deviceLibrary'].includes(source.libraryType) ||
+    !Number.isSafeInteger(source.trackId)
+  )
+    throw new Error('无效曲目')
+  const { root } = await assertUsbRoot(source.rootPath, false)
+  return withPioneerUsbRead(root, async () => {
+    const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-usb-write-'))
+    try {
+      const hashes = new Map<string, string | null>()
+      const remember = async (file: string) => {
+        await assertUsbFileContainment(root, file)
+        const hash = await optionalUsbFileHash(file)
+        if (hashes.has(file) && hashes.get(file) !== hash) throw new Error('设备内容发生变化')
+        hashes.set(file, hash)
+        return hash
+      }
+      const { stagedOneLibrary, pdbBytes } = await prepareUsbCatalog(
+        root,
+        stage,
+        { ...source, operation: { kind: 'shift-grid', trackId: source.trackId, offsetMs: 0 } },
+        remember
+      )
+      const snapshot =
+        source.libraryType === 'oneLibrary'
+          ? readUsbOneLibrarySnapshot(stagedOneLibrary)
+          : pdbBytes
+            ? new UsbPdbEditor(pdbBytes).snapshot()
+            : undefined
+      const track = snapshot?.tracks.find((t) => t.id === source.trackId)
+      if (!track || usbPathKey(resolveUsbFile(root, track.filePath)) !== usbPathKey(filePath))
+        throw new Error('曲目已变化，请重新加载')
+      const { source: grid } = await readUsbGridFamily(await analysisFiles(root, track, remember))
+      for (const [file, hash] of hashes)
+        if ((await optionalUsbFileHash(file)) !== hash) throw new Error('读取期间设备内容发生变化')
+      const audioHash = await remember(resolveUsbFile(root, track.filePath))
+      if (!audioHash) throw new Error('音频文件不存在')
+      return { ...grid, revision: bindGridRevision(grid.revision, audioHash, track.analyzePath) }
+    } finally {
+      await cleanupUsbStage(stage)
+    }
+  })
+}
+
 /** Exported for copy-only integration tests; production entry points additionally verify volume. */
 export const prepareUsbWriteFiles = async (
   root: string,
@@ -322,6 +416,7 @@ export const prepareUsbWriteFiles = async (
   engineSong?: EngineSongChange
 ): Promise<PreparedWrite> => {
   validateRequest(request)
+  if (request.libraryType !== 'engineLibrary') await usbRecovery()?.guard(root)
   await recoverUsbWrite(root, request.libraryType === 'engineLibrary')
   const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-usb-write-'))
   const expected = new Map<string, string | null>()
@@ -343,6 +438,9 @@ export const prepareUsbWriteFiles = async (
       if ((await optionalUsbFileHash(file)) !== hash) throw new Error('准备期间 U 盘内容发生变化')
     return {
       owner,
+      undoable:
+        request.operation.kind === 'manage-library' &&
+        ['merge', 'complete'].includes(request.operation.action),
       root,
       stage,
       expected,
@@ -357,62 +455,13 @@ export const prepareUsbWriteFiles = async (
       const write = await stageEngineWrite(root, request, stage, remember, engineSong)
       return await finish(write.replacements, write.deletions, write.summary)
     }
-    const dbDirectory = path.join(root, 'PIONEER', 'rekordbox')
-    const pdbPath = path.join(dbDirectory, 'export.pdb')
-    const onePath = path.join(dbDirectory, 'exportLibrary.db')
-    const extPath = path.join(dbDirectory, 'exportExt.pdb')
-    const historyDeletion = request.operation.kind === 'delete-history' ? request.operation : null
-    const historyDatabase = request.libraryType === 'oneLibrary' ? onePath : pdbPath
-    const databaseFiles = historyDeletion ? [historyDatabase] : [pdbPath, onePath, extPath]
-    for (const file of [...databaseFiles, path.join(root, '.frkb-usb-id.json')])
-      await remember(file)
-    const cleanSidecars: string[] = []
-    const sidecarSuffixes =
-      !historyDeletion || historyDatabase === onePath ? ['-wal', '-shm', '-journal'] : []
-    for (const suffix of sidecarSuffixes) {
-      const sidecar = onePath + suffix
-      if ((await remember(sidecar)) === null) continue
-      if (suffix !== '-shm' && (await fs.stat(sidecar)).size !== 0)
-        throw new Error('OneLibrary 存在未结束的数据库事务，请先用 rekordbox 正常弹出设备')
-      if (!expected.get(onePath)) throw new Error('设备存在孤立的 OneLibrary 事务文件')
-      cleanSidecars.push(sidecar)
-    }
-    if (historyDeletion) {
-      const before = expected.get(historyDatabase)
-      if (!before) throw new Error('所选曲库不存在')
-      const { replacement, trackCount } = await stageUsbHistoryDeletion(
-        root,
-        stage,
-        historyDatabase,
-        before,
-        request.libraryType,
-        historyDeletion
-      )
-      return await finish([replacement], cleanSidecars, {
-        libraries: [request.libraryType],
-        changedFileCount: 1,
-        deletedTrackCount: 0,
-        deletedFiles: [],
-        preservedSharedFileCount: 0,
-        deletedHistory: { name: historyDeletion.expectedName, trackCount }
-      })
-    }
+    const { ready, pdbPath, onePath, extPath, pdbBytes, stagedOneLibrary, unified, finalize } =
+      await prepareUsbCatalog(root, stage, request, remember)
+    if (ready) return await finish(ready.replacements, ready.deletions, ready.summary)
     const snapshots: UsbSnapshotMap = {}
-    let pdb: UsbPdbEditor | undefined
-    if (expected.get(pdbPath)) {
-      const bytes = await fs.readFile(pdbPath)
-      if ((await remember(pdbPath)) !== expected.get(pdbPath)) throw new Error('数据库发生变化')
-      pdb = new UsbPdbEditor(bytes)
-      snapshots.deviceLibrary = pdb.snapshot()
-    }
-    const stagedOneLibrary = path.join(stage, 'exportLibrary.db')
-    if (expected.get(onePath)) {
-      // Read SQLCipher on a private copy as even SQLite readonly connections can create SHM.
-      await fs.copyFile(onePath, stagedOneLibrary)
-      if ((await usbFileHash(stagedOneLibrary)) !== expected.get(onePath))
-        throw new Error('OneLibrary 在复制期间发生变化')
-      snapshots.oneLibrary = readUsbOneLibrarySnapshot(stagedOneLibrary)
-    }
+    const pdb = pdbBytes ? new UsbPdbEditor(pdbBytes) : undefined
+    if (pdb) snapshots.deviceLibrary = pdb.snapshot()
+    if (expected.get(onePath)) snapshots.oneLibrary = readUsbOneLibrarySnapshot(stagedOneLibrary)
     if (resolveOperation) {
       request = {
         ...request,
@@ -420,7 +469,57 @@ export const prepareUsbWriteFiles = async (
       }
       validateRequest(request)
     }
-    const mutations = planUsbWrite(snapshots, request.libraryType, request.operation)
+    const selected = snapshots[request.libraryType]
+    if (!selected) throw new Error('所选曲库不存在')
+    const active: UsbSnapshotMap = unified ? snapshots : { [request.libraryType]: selected }
+    const action = request.operation
+    if (action.kind === 'shift-grid' || action.kind === 'set-cues') {
+      const track = selected.tracks.find((t) => t.id === action.trackId)
+      if (!track?.analyzePath) throw new Error('没有找到分析文件')
+      for (const type of Object.keys(snapshots) as PioneerUsbLibraryType[]) {
+        const catalog = snapshots[type]!
+        const refs = catalog.tracks.filter((t) =>
+          sameAnalyzeFamily(t.analyzePath, track.analyzePath)
+        )
+        if (
+          refs.length > 1 ||
+          refs.some((t) => usbPathKey(t.filePath) !== usbPathKey(track.filePath))
+        )
+          throw new Error('分析文件关联多个曲目，已停止保存')
+        if (!unified && type !== request.libraryType && refs.length) {
+          await analysisFiles(root, track, remember)
+          if (!(await remember(resolveUsbFile(root, track.filePath))))
+            throw new Error('音频文件不存在')
+          const revision = createHash('sha256')
+            .update(JSON.stringify([request.libraryType, action, [...expected]]))
+            .digest('hex')
+          if (request.sharedAnalysisRevision !== revision) {
+            if (request.sharedAnalysisRevision)
+              throw new Error('确认期间设备内容发生变化，请重新编辑')
+            throw new SharedAnalysisConfirmation(revision)
+          }
+          active[type] = catalog
+        }
+      }
+    }
+    const mutations = planUsbWrite(active, request.libraryType, request.operation, unified)
+    const advanced = new Map<string, Buffer>()
+    if (action.kind === 'shift-grid') {
+      for (const type of Object.keys(active) as PioneerUsbLibraryType[]) {
+        const update = mutations[type]!.gridUpdates[0]
+        const track = active[type]!.tracks.find((t) => t.id === update.trackId)!
+        const audioHash = await remember(resolveUsbFile(root, track.filePath))
+        if (!audioHash) throw new Error('音频文件不存在')
+        const planned = await planUsbGridFamily(
+          await analysisFiles(root, track, remember),
+          action.plan ?? action.offsetMs,
+          { audioHash, path: track.analyzePath }
+        )
+        update.advanced = !!action.plan
+        update.bpm100 = planned.bpm100
+        for (const [file, data] of planned.result) advanced.set(file, data)
+      }
+    }
     const replacements: UsbReplacement[] = []
     const addReplacement = async (target: string, bytes: Buffer) => {
       const before = await remember(target)
@@ -449,18 +548,14 @@ export const prepareUsbWriteFiles = async (
     for (const type of Object.keys(snapshots) as PioneerUsbLibraryType[]) {
       const snapshot: UsbLibrarySnapshot = snapshots[type]!
       for (const track of snapshot.tracks)
-        (mutations[type]!.deleteTrackIds.includes(track.id) ? removed : retained).push(track)
+        (mutations[type]?.deleteTrackIds.includes(track.id) ? removed : retained).push(track)
     }
     if (request.operation.kind === 'set-cues' || request.operation.kind === 'shift-grid') {
       const operation = request.operation
       const targets = new Set<string>()
-      let hasGrid = false
-      const phraseSections: Buffer[] = []
-      let changesBeatIndices = false
-      const gridDurations = new Map<string, number>()
       const flacLocators = new Map<string, UsbFlacCueLocator>()
       const mpegAudio = new Map<string, Buffer>()
-      for (const type of Object.keys(snapshots) as PioneerUsbLibraryType[]) {
+      for (const type of Object.keys(active) as PioneerUsbLibraryType[]) {
         const id =
           operation.kind === 'set-cues'
             ? mutations[type]!.cueUpdates[0].trackId
@@ -504,18 +599,6 @@ export const prepareUsbWriteFiles = async (
             operation.hotCues,
             operation.memoryCues
           )
-        if (operation.kind === 'shift-grid' && operation.offsetMs !== 0) {
-          const detailFiles = files.filter((file) =>
-            ['.DAT', '.EXT', '.2EX'].includes(path.extname(file).toUpperCase())
-          )
-          const durationMs = readUsbAnlzDurationMs(
-            await Promise.all(detailFiles.map((file) => fs.readFile(file)))
-          )
-          const previousDuration = gridDurations.get(audioKey)
-          if (previousDuration !== undefined && previousDuration !== durationMs)
-            throw new Error('两种库的曲目分析时长不一致，已停止网格写入')
-          gridDurations.set(audioKey, durationMs)
-        }
         for (const file of files) {
           if (targets.has(file)) continue
           const extension = path.extname(file).toUpperCase()
@@ -544,20 +627,12 @@ export const prepareUsbWriteFiles = async (
               )
             )
           else {
-            for (const section of parseUsbAnlz(bytes).sections)
-              if (section.kind === 'PSSI') phraseSections.push(section.bytes)
-            const shifted = shiftUsbAnlzGrid(bytes, operation.offsetMs, gridDurations.get(audioKey))
-            hasGrid ||= shifted.hasGrid
-            changesBeatIndices ||= shifted.changesBeatIndices
-            await addReplacement(file, shifted.bytes)
+            const data = advanced.get(file)
+            if (!data) throw new Error('分析文件组不完整')
+            await addReplacement(file, data)
           }
         }
       }
-      // Phrase analysis can live in a different file from the primary grid.
-      // Native shifts retain these tags byte-for-byte; validate their known encoding.
-      if (changesBeatIndices)
-        for (const section of phraseSections) validateUsbAnlzPhraseForGridShift(section)
-      if (operation.kind === 'shift-grid' && !hasGrid) throw new Error('曲目没有可编辑的网格')
     }
     const deletion = await deleteCandidates(
       root,
@@ -566,18 +641,19 @@ export const prepareUsbWriteFiles = async (
       Object.values(snapshots).flatMap((snapshot) => snapshot?.protectedArtworkPaths || []),
       remember
     )
-    const deletions = [
-      ...deletion.files,
-      ...(replacements.some((item) => item.target === onePath) ? cleanSidecars : [])
-    ]
+    const deletions = [...deletion.files, ...(await finalize(replacements))]
     return await finish(replacements, deletions, {
-      libraries: Object.keys(snapshots) as PioneerUsbLibraryType[],
+      libraries: Object.keys(active) as PioneerUsbLibraryType[],
       changedFileCount: replacements.length,
       deletedTrackCount: new Set(removed.map((track) => usbPathKey(track.filePath))).size,
       ...(removed.length
         ? {
             deletedTrackFilePaths: [
-              ...new Set(removed.map((track) => resolveUsbFile(root, track.filePath)))
+              ...new Set(
+                removed
+                  .map((track) => resolveUsbFile(root, track.filePath))
+                  .filter((file) => deletion.files.includes(file))
+              )
             ]
           }
         : {}),
@@ -601,14 +677,17 @@ const discardUsbPreviews = async (root: string, owner: number) => {
 }
 
 const commitPreparedUsbWrite = async (prepared: PreparedWrite) => {
-  if (prepared.replacements.length || prepared.deletions.length)
-    await commitUsbFiles(
-      prepared.root,
-      prepared.replacements,
-      prepared.deletions,
-      prepared.expected,
-      prepared.summary.libraries.includes('engineLibrary')
-    )
+  const recovery = usbRecovery()
+  if (!prepared.replacements.length && !prepared.deletions.length) return
+  if (recovery && !prepared.summary.libraries.includes('engineLibrary'))
+    return recovery.commit(prepared)
+  await commitUsbFiles(
+    prepared.root,
+    prepared.replacements,
+    prepared.deletions,
+    prepared.expected,
+    prepared.summary.libraries.includes('engineLibrary')
+  )
 }
 
 /** Immediate edits hold one lock through preparation and commit, with no preview wait. */
@@ -649,7 +728,13 @@ export const executePioneerUsbWrite = async (
       }
     })
   } catch (error) {
-    return { ok: false, error: errorText(error) }
+    return {
+      ok: false,
+      error: errorText(error),
+      ...(error instanceof SharedAnalysisConfirmation
+        ? { sharedAnalysisRevision: error.revision }
+        : {})
+    }
   }
 }
 
@@ -719,4 +804,20 @@ export const applyPioneerUsbWrite = async (
   } finally {
     await cleanupUsbStage(prepared.stage)
   }
+}
+
+export async function resolveUsbRecovery(
+  rootPath: string,
+  action: 'undo' | 'continue' | 'restore',
+  revision: string
+) {
+  if (!['undo', 'continue', 'restore'].includes(action) || !revision)
+    throw new Error('无效的恢复请求')
+  const { root } = await assertUsbRoot(rootPath, false)
+  return withUsbLock(root, async () => {
+    const store = usbRecovery()
+    if (!store) throw new Error('未初始化设备恢复目录')
+    await store.resolve(root, action, revision)
+    return true
+  })
 }

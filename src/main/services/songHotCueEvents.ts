@@ -4,6 +4,7 @@ import type { ISongHotCue } from '../../types/globals'
 import { normalizeSongHotCues } from '../../shared/hotCues'
 
 type SongHotCuesUpdatedPayload = {
+  usbScope?: import('../../shared/pioneerUsbEditing').PioneerUsbEditScope
   filePath: string
   hotCues: ISongHotCue[]
 }
@@ -19,6 +20,7 @@ export const emitSongHotCuesUpdated = (
   recordTrackedCueEdit(filePath, { hotCues: normalizeSongHotCues(payload?.hotCues) }, slot)
   songHotCueEvents.emit('hot-cues-updated', {
     filePath,
+    ...(payload?.usbScope ? { usbScope: payload.usbScope } : {}),
     hotCues: normalizeSongHotCues(payload?.hotCues)
   } satisfies SongHotCuesUpdatedPayload)
 }

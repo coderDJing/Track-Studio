@@ -1,8 +1,13 @@
-import { ipcMain } from 'electron'
+import path from 'node:path'
+import {
+  usbRecovery,
+  configureUsbRecovery
+} from '../services/pioneerDeviceLibrary/usbLocalRecovery'
+import { inspectUsbLibrary } from '../services/pioneerDeviceLibrary/usbSyncDetection'
+import { app, ipcMain } from 'electron'
 import { getPioneerDeviceWorkerPool } from '../services/pioneerDeviceLibrary/workerPool'
 import type { UsbBrowseLibraryType } from '../../shared/rekordboxSources'
 import fs from 'node:fs/promises'
-import path from 'node:path'
 import { engineDetailWaveforms } from '../services/engineDj/detailWaveform'
 import { engineDatabasePath } from '../services/engineDj/database'
 import {
@@ -23,6 +28,8 @@ import { loadPioneerDetailWaveformsByDrivePath } from '../services/pioneerDevice
 import type { IPioneerPlaylistTrack } from '../../types/globals'
 import {
   applyPioneerUsbWrite,
+  resolveUsbRecovery,
+  inspectPioneerUsbGrid,
   preparePioneerUsbWrite,
   withPioneerUsbExclusive,
   withPioneerUsbRead
@@ -71,6 +78,18 @@ async function readMatchingPioneerUsb<T>(
 }
 
 export function registerPioneerDeviceLibraryHandlers() {
+  configureUsbRecovery(path.join(app.getPath('userData'), 'usb-recovery'))
+  ipcMain.handle('pioneer-device-library:inspect-sync', async (_event, root: string) => {
+    const drives = await listPioneerRemovableDrives()
+    if (!drives.some((drive) => drive.path === root && drive.isPioneerDeviceLibrary))
+      throw new Error('请重新连接原盘')
+    return withPioneerUsbExclusive(root, () => inspectUsbLibrary(root, usbRecovery()))
+  })
+  ipcMain.handle(
+    'pioneer-device-library:resolve-recovery',
+    (_event, root: string, action: 'undo' | 'continue' | 'restore', revision: string) =>
+      resolveUsbRecovery(root, action, revision)
+  )
   ipcMain.handle(
     'pioneer-device-library:import-playlist-to-set',
     async (event, request: PioneerUsbPlaylistImportRequest) => {
@@ -103,6 +122,13 @@ export function registerPioneerDeviceLibraryHandlers() {
   )
   ipcMain.handle('pioneer-device-library:write', (event, request: PioneerUsbWriteRequest) =>
     writePioneerUsbOperation(request, event.sender.id)
+  )
+  ipcMain.handle(
+    'pioneer-device-library:inspect-grid',
+    async (_event, source: PioneerUsbSongEditRequest['source'], filePath: string) => {
+      await waitForPioneerUsbEdits(source.rootPath)
+      return inspectPioneerUsbGrid(source, filePath)
+    }
   )
   ipcMain.handle('pioneer-device-library:edit-song', (event, request: PioneerUsbSongEditRequest) =>
     editPioneerUsbSong(request, event.sender.id)

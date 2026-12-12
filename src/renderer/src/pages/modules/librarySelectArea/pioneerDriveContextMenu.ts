@@ -22,11 +22,15 @@ export const buildSourceBusyMenuItem = (
 export function showPioneerDriveContextMenu(
   event: MouseEvent,
   sourceBusy: boolean,
-  importArtistsItem: IMenu
+  importArtistsItem: IMenu,
+  enableSync = false
 ) {
   const readingReason = 'pioneer.sourceReadingBusyReason'
   return rightClickMenu({
     menuArr: [
+      ...(enableSync
+        ? [[buildSourceBusyMenuItem('pioneerUsb.manage', sourceBusy, readingReason)]]
+        : []),
       [buildSourceBusyMenuItem('pioneer.viewHistory', sourceBusy, readingReason)],
       [importArtistsItem],
       [buildSourceBusyMenuItem('similarTracks.menu', sourceBusy, readingReason)],

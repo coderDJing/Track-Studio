@@ -152,3 +152,91 @@ it('saves a grid alone and retries a failed grid write on the same exported vers
     scope.stop()
   }
 })
+
+it.each(['cancel', 'discard', 'save', 'save-error'] as const)(
+  'reuses edit-mode leave handling for USB grid changes on %s',
+  async (decision) => {
+    setActivePinia(createPinia())
+    const current = buildLiteSongInfo('/Volumes/Demo/Contents/test.wav')
+    current.externalSourceKind = 'usb'
+    current.pioneerUsbSource = { rootPath: '/Volumes/Demo', libraryType: 'oneLibrary', trackId: 12 }
+    const entries = Array.from({ length: 40 }, (_, i) => ({
+      beatNumber: 1 + (i % 4),
+      bpm: 120,
+      timeMs: i * 500
+    }))
+    const invoke = vi.fn(async (channel: string) => {
+      if (channel === 'pioneer-device-library:inspect-grid')
+        return { revision: 'disk', durationMs: 20000, entries, marker: 0 }
+      if (channel === 'pioneer-device-library:edit-song')
+        return { ok: true, result: { filePath: current.filePath, rekordboxGridEntries: entries } }
+      throw new Error('Unexpected write ' + channel)
+    })
+    vi.stubGlobal('window', {
+      electron: { ipcRenderer: { invoke, send: vi.fn() } },
+      removeEventListener: vi.fn()
+    })
+    if (decision === 'save-error') {
+      const editing = await import('@renderer/utils/pioneerUsbEditing')
+      vi.spyOn(editing, 'editPioneerUsbSong').mockResolvedValue(null)
+    }
+    const scope = effectScope()
+    try {
+      const editor = scope.run(() =>
+        useHorizontalBrowseAudioEditController({
+          isEditMode: computed(() => true),
+          song: ref(current),
+          sourceDurationSec: computed(() => 20),
+          nativePlaying: computed(() => false),
+          nativeSeconds: ref(2.5),
+          quantizeEnabled: ref(false),
+          nativeSeek: vi.fn(),
+          nativePause: vi.fn(),
+          nativeReleaseFile: vi.fn(),
+          nativePlayToggle: vi.fn(),
+          reloadCurrentSong: vi.fn()
+        })
+      )!
+      const grid = editor.usbGrid
+      await vi.waitFor(() => expect(grid.ready.value).toBe(true))
+      expect(editor.subMode.value).toBe('grid')
+      expect(editor.enabled.value).toBe(false)
+      grid.split()
+      grid.density('double')
+      expect(grid.preview.value?.entries[6].bpm).toBe(240)
+      expect(grid.preview.value?.entries[4].bpm).toBe(120)
+      grid.undo()
+      expect(grid.preview.value?.entries[6].bpm).toBe(120)
+      grid.redo()
+      expect(grid.preview.value?.entries[6].bpm).toBe(240)
+      expect(editor.canSave.value).toBe(true)
+      expect(invoke).toHaveBeenCalledTimes(1)
+      const allow = editor.confirmSongReplacement()
+      expect(editor.leaveOpen.value).toBe(true)
+      editor.finishLeave(decision === 'save-error' ? 'save' : decision)
+      const allowed = decision === 'save' || decision === 'discard'
+      expect(await allow).toBe(allowed)
+      expect(editor.isDirty.value).toBe(!allowed)
+      expect(
+        invoke.mock.calls.filter(([channel]) => channel === 'pioneer-device-library:edit-song')
+      ).toHaveLength(decision === 'save' ? 1 : 0)
+      if (decision === 'save')
+        expect(invoke).toHaveBeenCalledWith(
+          'pioneer-device-library:edit-song',
+          expect.objectContaining({
+            edit: expect.objectContaining({
+              plan: {
+                revision: 'disk',
+                commands: [
+                  { type: 'range', positionMs: 2500, rangeMs: 2500 },
+                  { type: 'double', positionMs: 2500, rangeMs: 2500 }
+                ]
+              }
+            })
+          })
+        )
+    } finally {
+      scope.stop()
+    }
+  }
+)

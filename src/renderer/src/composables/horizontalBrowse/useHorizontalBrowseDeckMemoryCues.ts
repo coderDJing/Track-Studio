@@ -1,3 +1,4 @@
+import { matchesUsbEditScope } from '@shared/pioneerUsbEditing'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
   areSongMemoryCuesEqual,
@@ -151,7 +152,7 @@ export const useHorizontalBrowseDeckMemoryCues = (
               : Math.round(cueDefinition.loopEndSec * 1000) / 1000
         }
       })
-      if (!result) return
+      if (!result || !matchesUsbEditScope(params.resolveDeckSong(deck), result.usbScope)) return
       if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
       patchDeckSongMemoryCues(deck, Array.isArray(result.memoryCues) ? result.memoryCues : [])
       return
@@ -196,7 +197,7 @@ export const useHorizontalBrowseDeckMemoryCues = (
         sec,
         ...(engineCue ? { engineCue } : {})
       })
-      if (!result) return
+      if (!result || !matchesUsbEditScope(params.resolveDeckSong(deck), result.usbScope)) return
       if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
       patchDeckSongMemoryCues(deck, Array.isArray(result.memoryCues) ? result.memoryCues : [])
       return

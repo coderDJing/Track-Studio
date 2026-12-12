@@ -5,6 +5,7 @@ import { t } from '@renderer/utils/translate'
 defineProps<{
   mode: 'audio' | 'grid'
   disabled?: boolean
+  audioDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -22,8 +23,8 @@ const emit = defineEmits<{
       role="tab"
       class="edit-submode__button"
       :class="{ 'is-active': mode === 'audio' }"
-      :disabled="disabled"
-      :title="t('audioEdit.audioMode')"
+      :disabled="disabled || audioDisabled"
+      :title="t(audioDisabled ? 'pioneerUsb.grid.audioDisabled' : 'audioEdit.audioMode')"
       :aria-label="t('audioEdit.audioMode')"
       :aria-selected="mode === 'audio'"
       @click="emit('update:mode', 'audio')"

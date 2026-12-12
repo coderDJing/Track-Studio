@@ -1,3 +1,5 @@
+import { usbRecovery } from './usbLocalRecovery'
+import { cachedUsbSyncState } from './usbSyncDetection'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import path = require('path')
@@ -753,16 +755,34 @@ export async function listPioneerRemovableDrives(
             logDriveProbeError(baseRow.path, '[engine-dj] read drive identity failed', error)
           }
         }
-        const identity =
-          pioneer.libraryTypes.length > 0 ? await ensurePioneerUsbIdentity(baseRow.path) : null
+        const syncExists =
+          pioneer.rekordboxFolderPath &&
+          (await fs.pathExists(path.join(pioneer.rekordboxFolderPath, 'exportSyncCore.db')))
+        const isDevice = Boolean(pioneer.libraryTypes.length || syncExists)
+        const identity = isDevice ? await ensurePioneerUsbIdentity(baseRow.path) : null
+        const syncState = isDevice
+          ? await cachedUsbSyncState(
+              baseRow.path,
+              identity?.uuid ?? '',
+              forceRefresh,
+              usbRecovery()
+            )
+          : undefined
         results.push({
           ...baseRow,
+          syncState,
           engineLibraryUuid,
           frkbUsbUuid: identity?.uuid || undefined,
           frkbUsbIdFilePath: identity?.filePath || undefined,
           frkbUsbIdPersisted: identity?.persisted,
-          isPioneerDeviceLibrary: pioneer.libraryTypes.length > 0,
-          supportedLibraryTypes: pioneer.libraryTypes,
+          isPioneerDeviceLibrary: isDevice,
+          supportedLibraryTypes:
+            syncState === 'unified' ||
+            syncState === 'pending' ||
+            syncState === 'conflict' ||
+            (!pioneer.libraryTypes.length && isDevice)
+              ? ['oneLibrary']
+              : pioneer.libraryTypes,
           pioneer
         })
       } catch (error) {

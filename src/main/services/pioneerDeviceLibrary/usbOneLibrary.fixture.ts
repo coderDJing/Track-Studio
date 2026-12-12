@@ -173,6 +173,36 @@ function runCases() {
   )
   assertEncrypted(ordered)
 
+  const repeated = copyFixture('repeated')
+  const dbRepeated = openUsbOneLibraryDatabase(repeated, false)
+  dbRepeated.exec(`
+    ALTER TABLE playlist_content RENAME TO previous;
+    CREATE TABLE playlist_content(playlist_id INTEGER,content_id INTEGER,sequenceNo INTEGER,nativeMarker TEXT, UNIQUE(playlist_id,sequenceNo));
+    INSERT INTO playlist_content SELECT * FROM previous;
+    DROP TABLE previous;
+    INSERT INTO playlist_content VALUES(11,1,3,'third');
+  `)
+  dbRepeated.close()
+  mutateUsbOneLibraryCopy(
+    repeated,
+    { ...emptyUsbMutation(), reorders: [{ playlistId: 11, trackIds: [1, 1, 2] }] },
+    root
+  )
+  mutateUsbOneLibraryCopy(
+    repeated,
+    { ...emptyUsbMutation(), removals: [{ playlistId: 11, trackIds: [1], memberPositions: [0] }] },
+    root
+  )
+  assert.deepEqual(
+    query(
+      repeated,
+      'SELECT nativeMarker,sequenceNo FROM playlist_content WHERE playlist_id=11 ORDER BY sequenceNo'
+    ),
+    [
+      { nativeMarker: 'third', sequenceNo: 1 },
+      { nativeMarker: 'second', sequenceNo: 2 }
+    ]
+  )
   const wal = copyFixture('wal-mode')
   const walDb = openUsbOneLibraryDatabase(wal, false)
   walDb.pragma('journal_mode = WAL')

@@ -1,5 +1,6 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { onUnmounted, type Ref } from 'vue'
+import { usbEditGridKey } from './usePioneerUsbEditGrid'
+import { onUnmounted, type Ref, hasInjectionContext, inject, watch } from 'vue'
 import type { ISongInfo, IRekordboxBeatGridEntry } from 'src/types/globals'
 import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import { createSongBeatGridMapV2FromRekordboxEntries } from '@shared/songBeatGridMapV2'
@@ -27,6 +28,23 @@ export const usePioneerUsbGridEditing = (params: {
   draw: () => void
   applyPlaybackPhaseCompensation?: (deltaMs: number) => void
 }) => {
+  const editor = hasInjectionContext() ? inject(usbEditGridKey, null) : null
+  const editing = () =>
+    editor?.active.value && sameRendererFilePath(params.song()?.filePath, editor.filePath.value)
+  if (editor)
+    watch(
+      () => (editing() ? editor.preview.value : undefined),
+      (grid) => {
+        if (!grid) return
+        const first = grid.entries[0]
+        params.previewBeatGridMap.value = editor.gridMap.value
+        params.previewBpm.value = first.bpm
+        params.previewFirstBeatMs.value = first.timeMs
+        params.previewDownbeatBeatOffset.value = (5 - first.beatNumber) % 4
+        params.draw()
+      },
+      { flush: 'post' }
+    )
   const sessions = new Map<string, Session>()
   let mounted = true
   const key = (song: ISongInfo) =>
@@ -155,11 +173,13 @@ export const usePioneerUsbGridEditing = (params: {
         if (!isEditablePioneerUsbSong(params.song())) local.schedulePersistGridDefinition()
       },
       handleGridShift: (delta: number, options?: HorizontalBrowseGridShiftOptions) => {
-        if (isEditablePioneerUsbSong(params.song())) shift(delta, options)
+        if (editing()) editor!.shift(delta)
+        else if (isEditablePioneerUsbSong(params.song())) shift(delta, options)
         else local.handleGridShift(delta, options)
       }
     }),
     previewEntries: () => {
+      if (editing()) return editor!.preview.value?.entries
       const session = currentSession()
       return session && (session.pending || session.sent) ? entriesFor(session) : undefined
     }

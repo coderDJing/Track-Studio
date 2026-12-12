@@ -1,17 +1,8 @@
-import { stat } from 'node:fs/promises'
+import path from 'node:path'
+import { catalogFileRevisions } from './usbCatalogFiles'
 import { probePioneerDeviceLibraryRoot } from './deviceDetection'
 import type { PioneerLibraryKind } from './types'
 import { readPioneerUsbUuid } from './usbIdentity'
-
-const readFileRevision = async (filePath: string, optional = false) => {
-  try {
-    const { size, mtimeMs, ctimeMs, dev, ino } = await stat(filePath)
-    return [size, mtimeMs, ctimeMs, dev, ino]
-  } catch (error) {
-    if (optional && (error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
 
 export async function readPioneerUsbSourceRevision(
   rootPath: string,
@@ -27,17 +18,8 @@ export async function readPioneerUsbSourceRevision(
   const probe = await probePioneerDeviceLibraryRoot(root)
   const primary = libraryType === 'oneLibrary' ? probe.oneLibraryDbPath : probe.exportPdbPath
   if (!primary) return ''
-  const paths = [primary]
-  if (libraryType === 'deviceLibrary' && probe.oneLibraryDbPath) paths.push(probe.oneLibraryDbPath)
-  const revisions = await Promise.all(
-    paths.map(async (filePath) => [
-      filePath,
-      await readFileRevision(filePath),
-      ...(filePath === probe.oneLibraryDbPath
-        ? [await readFileRevision(`${filePath}-wal`, true)]
-        : [])
-    ])
-  ).catch(async (error: unknown) => {
+  const directory = path.dirname(primary)
+  const revisions = await catalogFileRevisions(directory, primary).catch(async (error: unknown) => {
     if (!(await matchesIdentity())) return null
     throw error
   })

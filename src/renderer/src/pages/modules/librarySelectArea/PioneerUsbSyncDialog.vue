@@ -1,0 +1,253 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { t } from '@renderer/utils/translate'
+import type { UsbSyncReport, UsbSyncAction, UsbSyncChoice } from '@shared/pioneerUsbSync'
+import type { PioneerUsbWritePreview, PioneerUsbWriteResponse } from '@shared/pioneerUsbWrite'
+import PioneerUsbConflicts from './PioneerUsbConflicts.vue'
+import type { PioneerDriveIcon } from './useRekordboxSourceIcons'
+
+const props = defineProps<{ drive: PioneerDriveIcon }>()
+const emit = defineEmits<{ close: [changed: boolean] }>()
+useConfirmDialogPresence()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const report = shallowRef<UsbSyncReport>()
+const review = ref(false)
+const selected = computed(() => Object.keys(choices.value).length)
+const comparing = computed(
+  () =>
+    !!report.value?.actions.length &&
+    !busy.value &&
+    !success.value &&
+    !error.value &&
+    !!(report.value.conflicts.length || report.value.exclusive)
+)
+const choices = ref<Record<string, UsbSyncChoice>>({})
+const busy = ref(false),
+  error = ref(''),
+  success = ref('')
+const close = () => {
+  if (!busy.value) closeWithAnimation(() => emit('close', !!success.value))
+}
+const ready = computed(() => report.value?.conflicts.every((row) => !!choices.value[row.key]))
+const tr = (key: string, values?: Record<string, unknown>) => t('pioneerUsb.' + key, values)
+const ipc = window.electron.ipcRenderer
+async function run(task: () => Promise<void>) {
+  busy.value = true
+  error.value = ''
+  try {
+    await task()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function load() {
+  review.value = false
+  report.value = undefined
+  await run(async () => {
+    const data = (await ipc.invoke(
+      'pioneer-device-library:inspect-sync',
+      props.drive.path
+    )) as UsbSyncReport
+    choices.value = Object.fromEntries(
+      data.conflicts.filter((c) => c.allowBoth).map((c) => [c.key, 'both'])
+    )
+    report.value = data
+  })
+}
+async function execute(action: UsbSyncAction) {
+  const current = report.value
+  if (busy.value || !current || !ready.value || (comparing.value && !review.value)) return
+  await run(async () => {
+    const drive = props.drive
+    if (action === 'undo' || action === 'restore' || action === 'continue') {
+      await ipc.invoke(
+        'pioneer-device-library:resolve-recovery',
+        drive.path,
+        action,
+        current.revision
+      )
+    } else {
+      const request = {
+        rootPath: drive.path,
+        usbUuid: drive.usbUuid,
+        libraryType: drive.libraryType,
+        operation: {
+          kind: 'manage-library',
+          action,
+          revision: current.revision,
+          choices: { ...choices.value }
+        }
+      }
+      const response = (await ipc.invoke(
+        'pioneer-device-library:prepare-write',
+        request
+      )) as PioneerUsbWriteResponse<PioneerUsbWritePreview>
+      if (!response.ok) throw new Error(response.error)
+      const result = (await ipc.invoke(
+        'pioneer-device-library:apply-write',
+        response.result.token
+      )) as PioneerUsbWriteResponse
+      if (!result.ok) throw new Error(result.error)
+    }
+    success.value = tr(action === 'restore' || action === 'undo' ? 'restored' : 'verified')
+  })
+}
+onMounted(() => {
+  shell.value?.focus()
+  void load()
+})
+</script>
+<template>
+  <div class="dialog" :class="{ 'dialog-visible': dialogVisible }">
+    <section
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner usb-sync"
+      :class="{ comparing }"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="tr('manage')"
+      tabindex="-1"
+      @keydown.esc.stop.prevent="close"
+    >
+      <div class="dialog-title dialog-header">{{ tr('manage') }}</div>
+      <main :class="{ summary: comparing }">
+        <div class="source">{{ drive.tooltip }}</div>
+        <p v-if="success" role="status">{{ success }}</p>
+        <p v-else-if="busy" role="status">{{ tr(report ? 'saving' : 'checking') }}</p>
+        <p v-else-if="error" role="alert">{{ error }}</p>
+        <template v-else-if="report">
+          <strong v-if="!comparing || report.state === 'repair'">{{
+            tr('state.' + report.state)
+          }}</strong>
+          <p v-if="report.state !== 'interrupted' && report.mergedTracks === undefined">
+            {{ tr('counts', { tracks: report.tracks, lists: report.playlists }) }}
+          </p>
+          <p v-if="report.deviceOnly !== undefined">
+            {{
+              tr('exclusive', {
+                device: report.deviceOnly,
+                one: report.oneOnly,
+                tracks: report.mergedTracks
+              })
+            }}
+          </p>
+          <p v-if="report.detail">{{ report.detail }}</p>
+          <p v-if="report.actions.includes('undo')">{{ tr('undoNote') }}</p>
+          <p v-if="report.actions.length && (!comparing || review)" class="hint">
+            {{ tr('keepConnected') }}
+          </p>
+        </template>
+      </main>
+      <PioneerUsbConflicts
+        v-if="comparing && report"
+        :report="report"
+        :choices="choices"
+        :review="review"
+        @choose="(key, side) => (choices[key] = side)"
+        @back="review = false"
+      />
+      <div class="dialog-footer">
+        <span v-if="comparing && report?.conflicts.length" class="progress">{{
+          tr('compare.progress', { n: selected, total: report.conflicts.length })
+        }}</span>
+        <button v-if="comparing && review" class="button" @click="review = false">
+          {{ tr('compare.back') }}
+        </button>
+        <button v-if="error" class="button" @click="load">{{ tr('checkAgain') }}</button>
+        <button
+          v-if="comparing && !review"
+          class="button button--primary"
+          :disabled="!ready"
+          @click="review = true"
+        >
+          {{ tr('compare.review') }}
+        </button>
+        <template v-else-if="!busy && !error && !success">
+          <button
+            v-for="action in report?.actions"
+            :key="action"
+            class="button"
+            :class="{ 'button--primary': action !== 'restore' && action !== 'undo' }"
+            :disabled="!ready"
+            @click="execute(action)"
+          >
+            {{ tr('action.' + action) }}
+          </button>
+        </template>
+        <button class="button" :disabled="busy" @click="close">
+          {{ t(success || !report?.actions.length ? 'common.close' : 'pioneerUsb.later') }}
+        </button>
+      </div>
+    </section>
+  </div>
+</template>
+<style scoped lang="scss">
+.usb-sync {
+  display: flex;
+  flex-direction: column;
+  width: min(580px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  color: var(--text);
+}
+main {
+  padding: 12px 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+p {
+  margin: 6px 0;
+}
+.source,
+.hint {
+  color: var(--text-weak);
+}
+.source {
+  margin-bottom: 8px;
+}
+.comparing {
+  width: min(1150px, calc(100vw - 44px));
+  height: min(752px, calc(100vh - 84px));
+}
+.summary {
+  flex-shrink: 0;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 4px 20px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  max-height: 22%;
+  font-size: 12px;
+  .source {
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+  .source,
+  p {
+    margin: 0;
+  }
+}
+.progress {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-weak);
+  align-self: center;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 1px solid var(--accent);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+</style>

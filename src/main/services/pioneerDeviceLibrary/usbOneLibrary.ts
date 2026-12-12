@@ -1,3 +1,4 @@
+import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './usbPlaylistMembers'
 import type { UsbLibraryMutation, UsbLibrarySnapshot } from './usbWriteModel'
 import {
   assertUsbOneLibraryStagedCopy,
@@ -221,53 +222,42 @@ function uniqueIds(ids: number[], label: string): number[] {
   return ids
 }
 
-function orderedMembers(db: UsbOneLibraryDatabase, playlistId: number): number[] {
-  const ids = usbOneLibraryRows(
-    db,
-    `SELECT content_id FROM playlist_content
-    WHERE playlist_id = ? ORDER BY sequenceNo, content_id`,
-    playlistId
-  ).map((row) => Number(row.content_id))
-  return uniqueIds(ids, '目标歌单成员')
-}
-
-function setMemberOrder(db: UsbOneLibraryDatabase, playlistId: number, ids: number[]): void {
-  const current = orderedMembers(db, playlistId)
-  if (current.length !== ids.length || current.some((id) => !ids.includes(id))) {
-    throw new Error('排序必须包含目标歌单的全部成员，不能增加或丢失曲目')
-  }
-  if (current.every((id, index) => id === ids[index])) return
-  // 先移到现有序号之后，兼容 UNIQUE(playlist_id, sequenceNo)，再排列为 1-based。
-  const row = db
-    .prepare<unknown[], { value: number }>(
-      `SELECT COALESCE(MAX(sequenceNo), 0) AS value
-    FROM playlist_content WHERE playlist_id = ?`
-    )
-    .get(playlistId)!
-  const temporaryBase = Number(row.value) + ids.length + 1
-  if (!Number.isSafeInteger(temporaryBase + ids.length)) throw new Error('歌单顺序序号溢出')
-  const update = db.prepare(
-    'UPDATE playlist_content SET sequenceNo = ? WHERE playlist_id = ? AND content_id = ?'
-  )
-  ids.forEach((id, index) => update.run(temporaryBase + index, playlistId, id))
-  ids.forEach((id, index) => update.run(index + 1, playlistId, id))
-}
-
-function compactMemberOrder(db: UsbOneLibraryDatabase, playlistId: number): void {
-  const ids = orderedMembers(db, playlistId)
-  if (!ids.length) return
+function orderedMembers(db: UsbOneLibraryDatabase, playlistId: number) {
   const rows = usbOneLibraryRows(
     db,
-    'SELECT sequenceNo FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo',
+    'SELECT content_id,sequenceNo FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo',
     playlistId
   )
-  if (rows.every((row, index) => row.sequenceNo === index + 1)) return
-  const update = db.prepare(
-    'UPDATE playlist_content SET sequenceNo = ? WHERE playlist_id = ? AND content_id = ?'
+  return orderedUsbEntries(
+    rows.map((row) => ({
+      playlistId,
+      trackId: integer(row.content_id, 'content_id'),
+      entryIndex: integer(row.sequenceNo, 'sequenceNo', true)
+    })),
+    playlistId
   )
-  const maximum = Math.max(...rows.map((row) => Number(row.sequenceNo))) + ids.length + 1
-  ids.forEach((id, index) => update.run(maximum + index, playlistId, id))
-  ids.forEach((id, index) => update.run(index + 1, playlistId, id))
+}
+
+function setMemberOrder(db: UsbOneLibraryDatabase, playlistId: number, ids?: number[]): void {
+  const rows = orderedMembers(db, playlistId)
+  const current = rows.map((row) => row.trackId)
+  const order = usbMemberPermutation(
+    current,
+    ids ?? current,
+    '排序必须包含目标歌单的全部成员，不能增加或丢失曲目'
+  )
+  if (order.every((index, i) => rows[index].entryIndex === i + 1)) return
+  // First evacuate all positions to keep the UNIQUE constraint valid throughout.
+  const base = (rows.at(-1)?.entryIndex ?? 0) + rows.length + 1
+  if (!Number.isSafeInteger(base + rows.length)) throw new Error('歌单顺序序号溢出')
+  const update = db.prepare(
+    'UPDATE playlist_content SET sequenceNo = ? WHERE playlist_id = ? AND sequenceNo = ?'
+  )
+  const move = (from: number, to: number) => {
+    if (update.run(to, playlistId, from).changes !== 1) throw new Error('歌单成员位置已变化')
+  }
+  order.forEach((index, i) => move(rows[index].entryIndex, base + i))
+  order.forEach((_, i) => move(base + i, i + 1))
 }
 
 const deletionReferences: Record<string, string[]> = {
@@ -382,7 +372,9 @@ export function mutateUsbOneLibraryCopy(
     }
     for (const change of [...mutation.removals, ...mutation.additions, ...mutation.reorders]) {
       assertPlaylist(change.playlistId)
-      assertTracks(change.trackIds)
+      assertTracks(
+        mutation.additions.includes(change) ? change.trackIds : [...new Set(change.trackIds)]
+      )
       if (
         deletedPlaylists.has(change.playlistId) ||
         change.trackIds.some((id) => mutation.deleteTrackIds.includes(id))
@@ -406,6 +398,7 @@ export function mutateUsbOneLibraryCopy(
       requireUsbOneLibraryColumns(schema, 'content', ['hasModified', 'analysisDataUpdateCount'])
     const onlyAnlzChanges =
       anlzOnlyAnalysis &&
+      !mutation.gridUpdates.some((change) => change.bpm100 !== undefined) &&
       !mutation.removals.length &&
       !mutation.additions.length &&
       !mutation.reorders.length &&
@@ -441,17 +434,19 @@ export function mutateUsbOneLibraryCopy(
       const changedPlaylists = new Set<number>()
       for (const change of mutation.removals) {
         const current = orderedMembers(db, change.playlistId)
-        if (change.trackIds.some((id) => !current.includes(id)))
-          throw new Error('要移除的曲目不在目标歌单')
         const remove = db.prepare(
-          'DELETE FROM playlist_content WHERE playlist_id = ? AND content_id = ?'
+          'DELETE FROM playlist_content WHERE playlist_id = ? AND content_id = ? AND sequenceNo = ?'
         )
-        change.trackIds.forEach((id) => remove.run(change.playlistId, id))
+        for (const row of resolveUsbRemoval(current, change)) {
+          if (remove.run(change.playlistId, row.trackId, row.entryIndex).changes !== 1)
+            throw new Error('歌单成员位置已变化')
+        }
         changedPlaylists.add(change.playlistId)
       }
       for (const change of mutation.additions) {
         const current = orderedMembers(db, change.playlistId)
-        const additions = change.trackIds.filter((id) => !current.includes(id))
+        const members = new Set(current.map((row) => row.trackId))
+        const additions = change.trackIds.filter((id) => !members.has(id))
         const unknownRequired = schema
           .get('playlist_content')!
           .filter(
@@ -497,7 +492,7 @@ export function mutateUsbOneLibraryCopy(
         )
         .forEach((entry) => changedPlaylists.add(entry.playlistId))
       deleteTracks(db, schema, mutation.deleteTrackIds)
-      changedPlaylists.forEach((id) => compactMemberOrder(db, id))
+      changedPlaylists.forEach((id) => setMemberOrder(db, id))
       for (const change of mutation.cueUpdates)
         replaceUsbOneLibraryCues(
           db,
@@ -514,7 +509,20 @@ export function mutateUsbOneLibraryCopy(
         analysisDataUpdateCount = COALESCE(analysisDataUpdateCount, 0) + 1 WHERE content_id = ?`)
           : null
       for (const change of mutation.gridUpdates) {
-        if (change.offsetMs !== 0) updateGrid?.run(change.trackId)
+        if (change.offsetMs !== 0 || change.advanced) updateGrid?.run(change.trackId)
+        if (change.bpm100 !== undefined) {
+          requireUsbOneLibraryColumns(schema, 'content', ['bpmx100'])
+          db.prepare('UPDATE content SET bpmx100 = ? WHERE content_id = ?').run(
+            change.bpm100,
+            change.trackId
+          )
+          if (
+            !db
+              .prepare('SELECT 1 FROM content WHERE content_id = ? AND bpmx100 = ?')
+              .get(change.trackId, change.bpm100)
+          )
+            throw new Error('OneLibrary 网格 BPM 读回不一致')
+        }
       }
       readSnapshot(db)
       validateUsbOneLibraryIntegrity(db)

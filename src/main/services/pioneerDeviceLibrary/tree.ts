@@ -1,3 +1,4 @@
+import { canUseSynchronizedCompanion } from './usbSyncDetection'
 import { enrichPioneerTracksWithCueData, normalizePioneerCueDump } from './cues'
 import { resolvePioneerDevicePath } from './devicePath'
 import { readUsbPlaybackPhrase } from './usbPhrasePlayback'
@@ -567,7 +568,12 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     }
     loaded = normalizePioneerPlaylistTrackDump(result, safePlaylistId, databasePath)
 
-    if (historyId === null && probe.oneLibraryDbPath) {
+    // An independent library may legitimately contain additional members.
+    if (
+      historyId === null &&
+      probe.oneLibraryDbPath &&
+      (await canUseSynchronizedCompanion(rootPath))
+    ) {
       try {
         const oneLibrary = readOneLibraryPlaylistTracks(
           probe.oneLibraryDbPath,

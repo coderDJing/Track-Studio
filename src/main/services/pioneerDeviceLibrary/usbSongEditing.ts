@@ -42,7 +42,12 @@ export const createUsbSongEditResolver =
     const analyze = resolveUsbFile(root, track.analyzePath)
     onAnalyzePath(analyze)
     if (request.edit.kind === 'shift-grid')
-      return { kind: 'shift-grid', trackId: track.id, offsetMs: request.edit.offsetMs }
+      return {
+        kind: 'shift-grid',
+        trackId: track.id,
+        offsetMs: request.edit.offsetMs,
+        plan: request.edit.plan
+      }
 
     const cueDirectory = path.join(stage, 'cue-source')
     await fs.mkdir(cueDirectory)
@@ -153,11 +158,14 @@ const runEdit = async (
       (!Number.isSafeInteger(edit.offsetMs) || Math.abs(edit.offsetMs) > 60000)
     )
       throw new Error('网格平移必须使用整数毫秒')
+    if (edit.kind === 'shift-grid' && edit.plan && source.libraryType === 'engineLibrary')
+      throw new Error('此网格操作只支持 rekordbox')
     const result: PioneerUsbSongEditResult = { filePath: request.filePath }
     let analyze = ''
     const committed = await executePioneerUsbWrite(
       {
         rootPath: source.rootPath,
+        sharedAnalysisRevision: request.sharedAnalysisRevision,
         usbUuid: source.usbUuid,
         libraryType: source.libraryType,
         operation: { kind: 'shift-grid', trackId: source.trackId, offsetMs: 0 }
@@ -186,11 +194,16 @@ const runEdit = async (
       source.libraryType === 'engineLibrary' ? { request, result } : undefined
     )
     if (!committed.ok) return committed
+    if (source.libraryType !== 'engineLibrary')
+      result.usbScope = { source, libraries: committed.result.libraries }
     if (result.rekordboxGridEntries) {
       const beatGridMap = createSongBeatGridMapV2FromRekordboxEntries(result.rekordboxGridEntries)
       emitSongGridUpdated({
         filePath: result.filePath,
         beatGridMap,
+        ...(result.usbScope
+          ? { usbScope: result.usbScope, bpm: result.rekordboxGridEntries[0]?.bpm }
+          : {}),
         rekordboxGridEntries: result.rekordboxGridEntries
       })
     } else {

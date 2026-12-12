@@ -1,3 +1,4 @@
+import { openUsbSync, notifyInterruptedDrives, unifiedReplacement } from './openUsbSync'
 import type { UsbBrowseLibraryType } from '@shared/rekordboxSources'
 import type { ExternalDjSourceIcon } from './useExternalDjSourceIcons'
 import {
@@ -77,6 +78,7 @@ type RekordboxSourceTreeLoadResult = {
 }
 
 export type PioneerDriveIcon = HoverableIcon & {
+  syncState?: import('@shared/pioneerUsbSync').UsbSyncState
   key: string
   usbUuid?: string
   tooltip: string
@@ -367,7 +369,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     }
   }
 
-  const refreshPioneerDriveIcons = async (options: { force?: boolean } = {}) => {
+  const refreshPioneerDriveIcons = async (options: { force?: boolean } = {}): Promise<void> => {
     try {
       const previousIcons = [...pioneerDriveIcons.value]
       const result = await window.electron.ipcRenderer.invoke(
@@ -377,6 +379,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       const nextIcons = buildPioneerDriveIcons(result, usbDriveIconAsset)
       if (JSON.stringify(pioneerDriveIcons.value) !== JSON.stringify(nextIcons)) {
         pioneerDriveIcons.value = nextIcons
+        notifyInterruptedDrives(nextIcons, previousIcons, refreshPioneerDriveIcons)
       }
 
       const nextCacheKeys = new Set(
@@ -394,6 +397,10 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
         (icon) => icon.key === runtime.pioneerDeviceLibrary.selectedSourceKey
       )
       if (!target) {
+        const { selectedSourceRootPath, usbUuid } = runtime.pioneerDeviceLibrary
+        const replacement = unifiedReplacement(nextIcons, selectedSourceRootPath, usbUuid)
+        if (replacement && runtime.libraryAreaSelected === 'PioneerDeviceLibrary')
+          return clickPioneerDriveIcon(replacement)
         clearSelection()
         switchBackToFilterLibraryAfterExit()
         return
@@ -499,6 +506,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
 
   const clickPioneerDriveIcon = async (item: PioneerDriveIcon) => {
     if (!item.path || isEjectingPioneerDriveIcon(item)) return
+    if (item.syncState === 'interrupted') return openUsbSync(item, refreshPioneerDriveIcons)
     options.onLibraryActivated?.()
     clearExternalDjSelection()
     const sourceCacheKey = resolvePioneerDriveSourceCacheKey(item)
@@ -893,9 +901,11 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     const result = await showPioneerDriveContextMenu(
       event,
       isImportingPioneerDriveIcon(item),
-      buildWholeLibraryImportMenuItem()
+      buildWholeLibraryImportMenuItem(),
+      item.libraryType !== 'engineLibrary'
     )
     if (result === 'cancel') return
+    if (result.menuName === 'pioneerUsb.manage') return openUsbSync(item, refreshPioneerDriveIcons)
     if (result.menuName === 'pioneer.viewHistory') {
       await openPioneerDriveHistory(runtime, item, () => loadPioneerDriveTreeForMenu(item))
       return

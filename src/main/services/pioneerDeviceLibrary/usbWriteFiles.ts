@@ -19,6 +19,11 @@ export const optionalUsbFileHash = async (filePath: string): Promise<string | nu
   }
 }
 
+export const usbAnalysisFamily = (base: string) => {
+  const stem = base.slice(0, -path.extname(base).length)
+  return ['.DAT', '.EXT', '.2EX', '.3EX', '.CUE'].map((extension) => stem + extension)
+}
+
 export const usbRelativePath = (root: string, filePath: string): string => {
   const relative = path.relative(root, filePath)
   if (
@@ -61,7 +66,7 @@ export const assertUsbFileContainment = async (root: string, filePath: string): 
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const parent = path.dirname(candidate)
-      if (parent === candidate) throw new Error('无法校验 U 盘路径')
+      if (parent === candidate) throw new Error('无法校验 U 盘路径', { cause: error })
       candidate = parent
     }
   }
@@ -77,8 +82,13 @@ export const syncUsbFile = async (filePath: string): Promise<void> => {
 }
 
 export type UsbReplacement = { target: string; staged: string }
-type JournalEntry = { relative: string; before: string; after: string | null }
-type UsbJournal = { version: 1; status: 'committing' | 'committed'; entries: JournalEntry[] }
+type JournalEntry = { relative: string; before: string | null; after: string | null }
+type UsbJournal = {
+  operationId?: string
+  version: 1
+  status: 'committing' | 'committed'
+  entries: JournalEntry[]
+}
 export const journalFolder = (root: string, engine = false) =>
   path.join(
     root,
@@ -92,6 +102,11 @@ const writeJournal = async (directory: string, journal: UsbJournal): Promise<voi
   await syncUsbFile(temporary)
   await fs.rename(temporary, path.join(directory, 'journal.json'))
 }
+
+const isNewCatalogFile = (relative: string) =>
+  /^PIONEER\/rekordbox\/export(?:\.pdb|Ext\.pdb|Library\.db|SyncCore\.db)(?:-wal|-shm|-journal)?$/.test(
+    relative.replace(/\\/g, '/')
+  )
 
 const readJournal = (value: unknown): UsbJournal => {
   if (!value || typeof value !== 'object') throw new Error('U 盘恢复记录无效')
@@ -107,13 +122,18 @@ const readJournal = (value: unknown): UsbJournal => {
     const item = value as Record<string, unknown>
     if (
       typeof item.relative !== 'string' ||
-      typeof item.before !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(item.before) ||
+      (item.before === null
+        ? !isNewCatalogFile(item.relative) || item.after === null
+        : typeof item.before !== 'string' || !/^[a-f0-9]{64}$/.test(item.before)) ||
       (item.after !== null &&
         (typeof item.after !== 'string' || !/^[a-f0-9]{64}$/.test(item.after)))
     )
       throw new Error('U 盘恢复条目无效')
-    return { relative: item.relative, before: item.before, after: item.after }
+    return {
+      relative: item.relative,
+      before: item.before === null ? null : String(item.before),
+      after: item.after
+    }
   })
   if (new Set(entries.map((item) => item.relative.toLowerCase())).size !== entries.length)
     throw new Error('恢复记录包含重复路径')
@@ -149,7 +169,7 @@ export const recoverUsbWrite = async (root: string, engine = false): Promise<voi
     if (usbRelativePath(root, target).replace(/\\/g, '/') !== entry.relative.replace(/\\/g, '/'))
       throw new Error('恢复路径不规范')
     await assertUsbFileContainment(root, target)
-    if (journal.status === 'committing') {
+    if (journal.status === 'committing' && entry.before !== null) {
       const backup = path.join(directory, 'before', String(index))
       await assertUsbFileContainment(root, backup)
       if ((await usbFileHash(backup)) !== entry.before) throw new Error('U 盘恢复备份校验失败')
@@ -163,11 +183,27 @@ export const recoverUsbWrite = async (root: string, engine = false): Promise<voi
   if (journal.status === 'committing') {
     for (let index = 0; index < journal.entries.length; index++) {
       const target = resolveUsbFile(root, journal.entries[index].relative)
+      const entry = journal.entries[index]
+      const current = await optionalUsbFileHash(target)
+      if (current === entry.before) continue
+      if (current !== null && current !== entry.after) throw new Error('恢复期间设备文件被修改')
+      if (entry.before === null) {
+        await fs.unlink(target)
+        continue
+      }
       const temporary = path.join(directory, 'restore.tmp')
       await fs.copyFile(path.join(directory, 'before', String(index)), temporary)
       await syncUsbFile(temporary)
+      if ((await usbFileHash(temporary)) !== entry.before) throw new Error('恢复副本校验失败')
       await fs.rename(temporary, target)
     }
+  }
+  for (const entry of journal.entries) {
+    if (
+      (await optionalUsbFileHash(resolveUsbFile(root, entry.relative))) !==
+      (journal.status === 'committed' ? entry.after : entry.before)
+    )
+      throw new Error('恢复后文件校验失败')
   }
   await fs.rm(directory, { recursive: true, maxRetries: 3, retryDelay: 100 })
 }
@@ -177,7 +213,8 @@ export const commitUsbFiles = async (
   replacements: UsbReplacement[],
   deletions: string[],
   expected: Map<string, string | null>,
-  engine = false
+  engine = false,
+  operationId?: string
 ): Promise<void> => {
   const directory = journalFolder(root, engine)
   await assertUsbFileContainment(root, directory)
@@ -197,28 +234,41 @@ export const commitUsbFiles = async (
     for (let index = 0; index < targets.length; index++) {
       const target = targets[index]
       const before = expected.get(target)
-      if (!before) throw new Error('写入目标缺少原始文件校验')
-      const backup = path.join(directory, 'before', String(index))
-      await fs.copyFile(target, backup)
-      await syncUsbFile(backup)
-      if ((await usbFileHash(backup)) !== before) throw new Error('备份期间 U 盘文件发生变化')
+      if (
+        before === undefined ||
+        (before === null &&
+          (index >= replacements.length || !isNewCatalogFile(usbRelativePath(root, target))))
+      )
+        throw new Error('写入目标缺少原始文件校验')
+      if (before !== null) {
+        const backup = path.join(directory, 'before', String(index))
+        await fs.copyFile(target, backup)
+        await syncUsbFile(backup)
+        if ((await usbFileHash(backup)) !== before) throw new Error('备份期间 U 盘文件发生变化')
+      }
       let after: string | null = null
       if (index < replacements.length) {
         const destination = path.join(directory, 'after', String(index))
         await fs.copyFile(replacements[index].staged, destination)
         await syncUsbFile(destination)
         after = await usbFileHash(destination)
+        if (after !== (await usbFileHash(replacements[index].staged)))
+          throw new Error('设备暂存副本校验失败')
       }
       entries.push({ relative: usbRelativePath(root, target), before, after })
     }
-    await writeJournal(directory, { version: 1, status: 'committing', entries })
+    await writeJournal(directory, { operationId, version: 1, status: 'committing', entries })
     // Recheck after all backups, immediately before modifying the first library file.
     for (const [target, hash] of expected)
       if ((await optionalUsbFileHash(target)) !== hash) throw new Error('提交前 U 盘内容发生变化')
     for (let index = 0; index < replacements.length; index++)
       await fs.rename(path.join(directory, 'after', String(index)), targets[index])
     for (const target of deletions) await fs.unlink(target)
-    await writeJournal(directory, { version: 1, status: 'committed', entries })
+    for (const [index, entry] of entries.entries()) {
+      if ((await optionalUsbFileHash(targets[index])) !== entry.after)
+        throw new Error('设备写入后读回校验失败')
+    }
+    await writeJournal(directory, { operationId, version: 1, status: 'committed', entries })
     // A durable committed journal means the operation succeeded. Cleanup errors
     // must not report a failed write or trigger an impossible rollback afterwards.
     try {
@@ -231,7 +281,8 @@ export const commitUsbFiles = async (
       await recoverUsbWrite(root, engine)
     } catch (recoveryError) {
       throw new Error(
-        `U 盘写入失败，恢复未完成：${String(recoveryError)}；请重新连接此 U 盘后重试。原始错误：${String(error)}`
+        `U 盘写入失败，恢复未完成：${String(recoveryError)}；请重新连接此 U 盘后重试。原始错误：${String(error)}`,
+        { cause: recoveryError }
       )
     }
     throw error

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from 'vue'
+import { computed, onBeforeUnmount, type PropType } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps({
+  onAdjustSpacing: Function as PropType<(direction: number) => void>,
+  onScaleDensity: Function as PropType<(kind: 'half' | 'double') => void>,
   disabled: {
     type: Boolean,
     default: false
@@ -246,6 +248,7 @@ const spacingButtons = [
 ] as const
 
 const adjustSpacing = (direction: number) => {
+  if (props.onAdjustSpacing) return props.onAdjustSpacing(direction)
   const bpm = Number(props.bpmInputValue)
   if (!(bpm > 0)) return
   const next = clampDraggedBpmValue(bpm + direction * props.bpmStep)
@@ -402,6 +405,7 @@ onBeforeUnmount(() => {
           </svg>
         </bubbleBoxTrigger>
         <bubbleBoxTrigger
+          v-if="props.showDownbeatLine"
           wrapper-tag="span"
           tag="button"
           class="grid-adjust-icon-btn"
@@ -409,7 +413,6 @@ onBeforeUnmount(() => {
           :disabled="controlsDisabled"
           :title="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
           :aria-label="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
-          v-if="props.showDownbeatLine"
           @click="emit('set-downbeat-line')"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -465,6 +468,19 @@ onBeforeUnmount(() => {
         v-if="showSpacingButtons"
         class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons"
       >
+        <bubbleBoxTrigger
+          v-for="size in onScaleDensity ? (['half', 'double'] as const) : []"
+          :key="size"
+          wrapper-tag="span"
+          tag="button"
+          class="grid-adjust-icon-btn"
+          type="button"
+          :disabled="controlsDisabled"
+          :title="t('pioneerUsb.grid.' + size)"
+          :aria-label="t('pioneerUsb.grid.' + size)"
+          @click="onScaleDensity?.(size)"
+          >{{ size === 'half' ? '½' : '×2' }}</bubbleBoxTrigger
+        >
         <bubbleBoxTrigger
           v-for="button in spacingButtons"
           :key="button.label"

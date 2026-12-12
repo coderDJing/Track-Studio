@@ -68,7 +68,7 @@
     "saved": "保存完成",
     "savedScanRefreshFailed": "文件已保存，但歌单刷新失败；重新进入歌单后可见",
     "unsavedTitle": "曲目有未保存的编辑",
-    "unsavedContent": "当前曲目的音频编辑还没保存。",
+    "unsavedContent": "当前曲目有尚未保存的修改。",
     "saveAction": "保存",
     "discardAction": "放弃修改",
     "cancelAction": "取消",

@@ -1,3 +1,4 @@
+import { matchesUsbEditScope } from '@shared/pioneerUsbEditing'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
   areSongHotCuesEqual,
@@ -181,7 +182,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
               : Math.round(cueDefinition.loopEndSec * 1000) / 1000
         }
       })
-      if (!result) return
+      if (!result || !matchesUsbEditScope(params.resolveDeckSong(deck), result.usbScope)) return
       if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
       const nextHotCues = Array.isArray(result.hotCues)
         ? result.hotCues
@@ -238,7 +239,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
 
     if (isEditablePioneerUsbSong(song)) {
       const result = await editPioneerUsbSong(song, { kind: 'delete-hot-cue', slot })
-      if (!result) return
+      if (!result || !matchesUsbEditScope(params.resolveDeckSong(deck), result.usbScope)) return
       if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
       patchDeckSongHotCues(deck, Array.isArray(result.hotCues) ? result.hotCues : [])
       params.syncDeckRenderState({ force: deck })

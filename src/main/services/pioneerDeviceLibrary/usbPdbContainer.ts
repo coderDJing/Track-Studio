@@ -31,7 +31,7 @@ type PdbTable = {
   pages: PdbPage[]
 }
 
-type PageTransaction = { originalSlots: number; deleted: boolean }
+type PageTransaction = { firstSlot: number }
 
 const directoryBytes = (slots: number) => 2 * slots + 4 * Math.ceil(slots / 16)
 
@@ -237,9 +237,10 @@ export class UsbPdbContainer {
     for (let group = 0; group < Math.ceil(slots / 16); group++) {
       this.bytes.writeUInt16LE(0, start + PAGE_SIZE - group * 0x24 - 2)
     }
-    const transaction = { originalSlots: slots, deleted: false }
+    const transaction = { firstSlot: slots }
     this.touched.set(pageIndex, transaction)
-    this.bytes.writeUInt32LE(this.touchTable(type), start + 0x10)
+    this.bytes.writeUInt32LE(this.bytes.readUInt32LE(20), start + 16)
+    this.bytes.writeUInt32LE(this.bytes.readUInt32LE(24), start + 20)
     this.changed = true
     return transaction
   }
@@ -248,10 +249,24 @@ export class UsbPdbContainer {
     ensure(Number.isInteger(value) && value >= 0 && value <= 0xffffffff, 'u32 value out of range')
     const offset = this.requireRowBytes(row, relativeOffset, 4)
     if (this.bytes.readUInt32LE(offset) === value) return
-    this.touchPage(row.pageIndex, row.tableType)
+    const transaction = this.touchPage(row.pageIndex, row.tableType)
+    transaction.firstSlot = Math.min(transaction.firstSlot, row.slot)
     this.bytes.writeUInt32LE(value, offset)
     const base = row.pageIndex * PAGE_SIZE + PAGE_SIZE - Math.floor(row.slot / 16) * 0x24
     this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) | (1 << (row.slot % 16)), base - 2)
+  }
+
+  replaceRecord(row: UsbPdbRow, fields: Record<number, number>): void {
+    const record = Buffer.from(this.bytes.subarray(row.offset, row.end))
+    let changed = false
+    for (const [offset, value] of Object.entries(fields)) {
+      if (this.u32(row, Number(offset)) === value) continue
+      record.writeUInt32LE(value, Number(offset))
+      changed = true
+    }
+    if (!changed) return
+    this.deleteRow(row)
+    this.appendRow(row.tableType, record)
   }
 
   deleteRow(row: UsbPdbRow): void {
@@ -260,15 +275,16 @@ export class UsbPdbContainer {
     const mask = this.bytes.readUInt16LE(base - 4)
     const bit = 1 << (row.slot % 16)
     if (!(mask & bit)) return
-    this.touchPage(row.pageIndex, row.tableType).deleted = true
+    const transaction = this.touchPage(row.pageIndex, row.tableType)
+    transaction.firstSlot = Math.min(transaction.firstSlot, row.slot)
     this.bytes.writeUInt16LE(mask & ~bit, base - 4)
-    this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) & ~bit, base - 2)
+    this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) ^ bit, base - 2)
     this.bytes[start + 0x1b] |= 0x10
     const packed = this.bytes.readUIntLE(start + 0x18, 3)
     this.bytes.writeUIntLE(packed - (1 << 13), start + 0x18, 3)
   }
 
-  appendRow(type: number, content: Buffer): void {
+  appendRow(type: number, content: Buffer, indexed = false): void {
     const table = this.tables.get(type)
     ensure(!!table, `missing table ${type}`)
     ensure(content.length > 0 && content.length % 4 === 0, 'row allocation must be aligned')
@@ -291,6 +307,13 @@ export class UsbPdbContainer {
     const bit = slots % 16
     if (!bit) this.bytes.fill(0, base - 4, base)
     content.copy(this.bytes, start + HEAP_START + used)
+    if (indexed) {
+      ensure(slots < 0x800, 'device record index overflow')
+      this.bytes.writeUInt32LE(
+        ((content.readUInt32LE(0) & 0x1fffff) | (slots << 21)) >>> 0,
+        start + HEAP_START + used
+      )
+    }
     this.bytes.writeUInt16LE(used, base - 6 - bit * 2)
     this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 4) | (1 << bit), base - 4)
     this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) | (1 << bit), base - 2)
@@ -357,9 +380,11 @@ export class UsbPdbContainer {
       for (let group = 0; group < Math.ceil(slots / 16); group++) {
         written += countBits(this.bytes.readUInt16LE(start + PAGE_SIZE - group * 0x24 - 2))
       }
-      const deleteOnly = transaction.deleted && written === 0
-      this.bytes.writeUInt16LE(deleteOnly ? 0x1fff : written, start + 0x20)
-      this.bytes.writeUInt16LE(deleteOnly ? 0x1fff : transaction.originalSlots, start + 0x22)
+      const flags = this.bytes.readUInt32LE(start + 32) & 0xc000c000
+      this.bytes.writeUInt32LE(
+        (flags | (written ? written | (transaction.firstSlot << 16) : 0x1fff1fff)) >>> 0,
+        start + 32
+      )
     }
     ensure(this.bytes.readUInt32LE(0x14) < 0xffffffff, 'file sequence exhausted')
     const result = Buffer.from(this.bytes)

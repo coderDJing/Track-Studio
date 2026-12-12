@@ -1,3 +1,4 @@
+import { usePioneerUsbEditGrid } from './usePioneerUsbEditGrid'
 import { writeHorizontalBrowseBeatGrid } from './horizontalBrowseDetailGridPersistence'
 import { registerExternalOpenEditGuard } from '@renderer/utils/externalPlaylist'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
@@ -72,10 +73,17 @@ export const useHorizontalBrowseAudioEditController = (
   params: UseHorizontalBrowseAudioEditControllerParams
 ) => {
   const runtime = useRuntimeStore()
-  const subMode = ref<'audio' | 'grid'>('audio')
+  const preferredMode = ref<'audio' | 'grid'>('audio')
   const saveOpen = ref(false)
   const leaveOpen = ref(false)
   const saving = ref(false)
+  const usbGrid = usePioneerUsbEditGrid(params, saving)
+  const subMode = computed({
+    get: () => (usbGrid.active.value ? 'grid' : preferredMode.value),
+    set: (mode: 'audio' | 'grid') => {
+      if (!usbGrid.active.value) preferredMode.value = mode
+    }
+  })
   const saveError = ref('')
   const noticeMessage = ref('')
   let noticeTimer: ReturnType<typeof setTimeout> | null = null
@@ -169,15 +177,17 @@ export const useHorizontalBrowseAudioEditController = (
     }
   })
   const isDirty = computed(
-    () => session.isDirty.value || session.gridDirty.value || gridDirty.value
+    () => usbGrid.dirty.value || session.isDirty.value || session.gridDirty.value || gridDirty.value
   )
   const needsAudioSave = computed(
     () =>
       enabled.value &&
       (session.pitchSemitones.value !== 0 || session.hasEdits.value || session.isDirty.value)
   )
-  const canSave = computed(
-    () => needsAudioSave.value || (enabled.value && session.gridDirty.value) || gridDirty.value
+  const canSave = computed(() =>
+    usbGrid.active.value
+      ? usbGrid.dirty.value
+      : needsAudioSave.value || (enabled.value && session.gridDirty.value) || gridDirty.value
   )
 
   const playback = useHorizontalBrowseAudioEditPlayback({
@@ -399,7 +409,12 @@ export const useHorizontalBrowseAudioEditController = (
     saving.value = true
     saveError.value = ''
     try {
-      await persistDisplayGridToFile(filePath)
+      if (usbGrid.active.value) {
+        if (!(await usbGrid.save())) {
+          cancelPendingLeave()
+          return false
+        }
+      } else await persistDisplayGridToFile(filePath)
       gridDirty.value = false
       showNotice(t('audioEdit.saved'))
       await runPendingLeaveAction()
@@ -428,6 +443,7 @@ export const useHorizontalBrowseAudioEditController = (
       void persistGridOnly()
       return
     }
+    usbGrid.discard()
     session.discardToCheckpoint()
     gridHost?.restoreFromSong()
     gridDirty.value = false
@@ -563,7 +579,7 @@ export const useHorizontalBrowseAudioEditController = (
 
   const requestSave = () => {
     if (saving.value || displayPlaying.value || !canSave.value) return
-    if (!writable.value && !gridDirty.value) return
+    if (!writable.value && !gridDirty.value && !usbGrid.dirty.value) return
     if (needsAudioSave.value) {
       if (playback.preparing.value || !playback.ready.value) return
       saveOpen.value = true
@@ -584,6 +600,7 @@ export const useHorizontalBrowseAudioEditController = (
   }
 
   const endEditSession = () => {
+    usbGrid.reset()
     pendingGridWrite = null
     void playback.pause()
     sourceSnapshot.value = null
@@ -694,18 +711,27 @@ export const useHorizontalBrowseAudioEditController = (
   const onKeyDown = (event: KeyboardEvent) => {
     if (
       !params.isEditMode.value ||
-      (!enabled.value && !gridDirty.value) ||
+      (!enabled.value && !gridDirty.value && !usbGrid.active.value) ||
       saving.value ||
       saveOpen.value ||
       leaveOpen.value
     )
       return
-    if (isTypingTarget(event)) return
+    if (isTypingTarget(event) || (usbGrid.active.value && runtime.openConfirmDialogCount)) return
     const ctrl = event.ctrlKey || event.metaKey
     if (ctrl && event.code === 'KeyS') {
       event.preventDefault()
       event.stopPropagation()
       requestSave()
+      return
+    }
+    if (usbGrid.active.value) {
+      if (ctrl && (event.code === 'KeyZ' || event.code === 'KeyY')) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (event.code === 'KeyY' || event.shiftKey) usbGrid.redo()
+        else usbGrid.undo()
+      }
       return
     }
     if (ctrl && event.code === 'KeyZ') {
@@ -779,6 +805,7 @@ export const useHorizontalBrowseAudioEditController = (
 
   return {
     subMode,
+    usbGrid,
     writable,
     audioToolsVisible,
     enabled,

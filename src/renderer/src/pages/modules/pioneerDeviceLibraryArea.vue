@@ -30,6 +30,7 @@ import {
   importPioneerPlaylistToSet
 } from '@renderer/composables/rekordboxDesktop/usePioneerPlaylistImportToSet'
 import { importCuratedArtistsFromPioneerSource } from '@renderer/composables/rekordboxDesktop/useImportCuratedArtists'
+import { useUsbTreeEdit } from '@renderer/composables/rekordboxDesktop/useUsbTreeEdit'
 import { usePioneerDeviceTreeDrag } from '@renderer/composables/rekordboxDesktop/usePioneerDeviceTreeDrag'
 import { filterPlaylistTreeByName } from '@renderer/composables/rekordboxDesktop/filterPlaylistTree'
 import { usePlayHistoryTree } from '@renderer/composables/playHistory/usePlayHistoryTree'
@@ -97,7 +98,7 @@ const isTraktorSource = computed(
 const isEngineDjSource = computed(
   () => isExternalSource.value && runtime.externalDjLibrary.selectedKind === 'engineDj'
 )
-const isEditableSource = computed(() => isDesktopSource.value || isExternalSource.value)
+
 const usesNestedPlaylists = computed(
   () =>
     isEngineDjSource.value ||
@@ -179,6 +180,11 @@ const runWithDialogWriting = async <T,>(task: () => Promise<T>): Promise<T> => {
     dialogWriting.value = false
   }
 }
+
+const usbTree = useUsbTreeEdit(runtime, () => isExternalSource.value, runWithDialogWriting)
+const isEditableSource = computed(
+  () => isDesktopSource.value || isExternalSource.value || usbTree.enabled.value
+)
 
 const runWithLocalLibraryCopying = async <T,>(task: () => Promise<T>): Promise<T> => {
   localLibraryCopying.value = true
@@ -351,6 +357,8 @@ const statusText = computed(() => {
 
 const createEmptyPlaylist = async (playlistName: string, parentId = 0) => {
   if (!isEditableSource.value || dialogWriting.value) return false
+  if (usbTree.enabled.value)
+    return usbTree.save({ type: 'create', parentId, isFolder: false, name: playlistName })
   if (isExternalSource.value)
     return await externalPlaylistActions.create('create-playlist', playlistName, parentId)
   return await runWithDialogWriting(async () => {
@@ -377,6 +385,8 @@ const createEmptyPlaylist = async (playlistName: string, parentId = 0) => {
 
 const createFolder = async (folderName: string, parentId = 0) => {
   if (!isEditableSource.value || dialogWriting.value) return false
+  if (usbTree.enabled.value)
+    return usbTree.save({ type: 'create', parentId, isFolder: true, name: folderName })
   if (isExternalSource.value)
     return await externalPlaylistActions.create('create-folder', folderName, parentId)
   return await runWithDialogWriting(async () => {
@@ -412,6 +422,8 @@ const renameNode = async (node: IPioneerPlaylistTreeNode, nextName: string) => {
   if (playlistId <= 0 || !name) return false
   if (name === sanitizeNodeName(node.name)) return true
 
+  if (usbTree.enabled.value)
+    return usbTree.save({ type: 'rename', name, id: node.id, expectedName: node.name })
   if (isExternalSource.value) return await externalPlaylistActions.rename(node, name)
   return await runWithDialogWriting(async () => {
     if (!(await ensureRekordboxDesktopWriteAvailable('edit'))) return false
@@ -464,6 +476,7 @@ const deleteNode = async (node: IPioneerPlaylistTreeNode) => {
 
 const openCreatePlaylistDialog = async (parentId = 0, defaultValue = '') => {
   if (!isEditableSource.value || dialogWriting.value) return
+  const sourceKey = runtime.pioneerDeviceLibrary.selectedSourceKey
   await openRekordboxDesktopCreateNodeDialog({
     dialogTitle: sourceText(
       'rekordboxDesktop.createPlaylistDialogTitle',
@@ -476,7 +489,7 @@ const openCreatePlaylistDialog = async (parentId = 0, defaultValue = '') => {
     defaultValue,
     confirmText: t('common.create'),
     confirmCallback: async (value) => {
-      if (!value) return false
+      if (!value || sourceKey !== runtime.pioneerDeviceLibrary.selectedSourceKey) return false
       return await createEmptyPlaylist(value, parentId)
     }
   })
@@ -484,6 +497,7 @@ const openCreatePlaylistDialog = async (parentId = 0, defaultValue = '') => {
 
 const openCreateFolderDialog = async (parentId = 0) => {
   if (!isEditableSource.value || dialogWriting.value) return
+  const sourceKey = runtime.pioneerDeviceLibrary.selectedSourceKey
   await openRekordboxDesktopCreateNodeDialog({
     dialogTitle: sourceText(
       'rekordboxDesktop.createFolderTitle',
@@ -495,7 +509,7 @@ const openCreateFolderDialog = async (parentId = 0) => {
     ),
     confirmText: t('common.create'),
     confirmCallback: async (value) => {
-      if (!value) return false
+      if (!value || sourceKey !== runtime.pioneerDeviceLibrary.selectedSourceKey) return false
       return await createFolder(value, parentId)
     }
   })
@@ -504,6 +518,7 @@ const openCreateFolderDialog = async (parentId = 0) => {
 const openRenameNodeDialog = async (node: IPioneerPlaylistTreeNode) => {
   if (!isEditableSource.value || dialogWriting.value || node.isSmartPlaylist || node.isAllTracks)
     return
+  const sourceKey = runtime.pioneerDeviceLibrary.selectedSourceKey
   await openRekordboxDesktopCreateNodeDialog({
     dialogTitle: node.isFolder
       ? sourceText('rekordboxDesktop.renameFolderTitle', 'library.renameSeratoFolderTitle')
@@ -517,7 +532,7 @@ const openRenameNodeDialog = async (node: IPioneerPlaylistTreeNode) => {
     defaultValue: String(node.name || '').trim(),
     confirmText: t('common.rename'),
     confirmCallback: async (value) => {
-      if (!value) return false
+      if (!value || sourceKey !== runtime.pioneerDeviceLibrary.selectedSourceKey) return false
       return await renameNode(node, value)
     }
   })
@@ -611,7 +626,8 @@ const {
     enabled: computed(() => isExternalSource.value),
     kind: computed(() => runtime.externalDjLibrary.selectedKind),
     sourcePath: computed(() => runtime.externalDjLibrary.selectedSourcePath || '')
-  }
+  },
+  usbTree
 )
 
 const toggleFolder = (node: IPioneerPlaylistTreeNode) => {
@@ -824,11 +840,17 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
       ? [
           [
             { menuName: renameMenuKey },
-            { menuName: node.isFolder ? deleteFolderMenuKey : deletePlaylistMenuKey }
+            ...(usbDelete
+              ? []
+              : [
+                  { menuName: node.isFolder ? deleteFolderMenuKey : deletePlaylistMenuKey } as IMenu
+                ])
           ] satisfies IMenu[]
         ]
       : []),
-    ...(editable && !node.isFolder ? [[{ menuName: 'pioneer.cleanMissingFiles' as const }]] : []),
+    ...(editable && !usbTree.enabled.value && !node.isFolder
+      ? [[{ menuName: 'pioneer.cleanMissingFiles' as const }]]
+      : []),
     ...(usbDelete ? [[{ menuName: 'common.delete' as const }]] : [])
   ]
   const result = await showNodeContextMenu(node.id, { menuArr, clickEvent: event })
@@ -861,6 +883,8 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
       return openRenameNodeDialog(node)
     case deleteFolderMenuKey:
     case deletePlaylistMenuKey:
+      if (usbTree.enabled.value)
+        return usbTree.save({ type: 'delete', id: node.id, name: node.name })
       return confirmDeleteNode(node)
     case 'pioneer.cleanMissingFiles':
       return cleanMissingFilesFromPlaylist(node)

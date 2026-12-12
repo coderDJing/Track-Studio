@@ -16,6 +16,7 @@ const normalizeSongGridUpdate = (
   const beatGridQuality = normalizeSongBeatGridQuality(payload?.beatGridQuality) ?? null
   return {
     filePath,
+    ...(payload?.usbScope ? { usbScope: payload.usbScope, bpm: payload.bpm } : {}),
     timeBasisOffsetMs: payload?.timeBasisOffsetMs,
     rekordboxGridEntries: payload?.rekordboxGridEntries,
     beatGridMap: Object.prototype.hasOwnProperty.call(payload, 'beatGridMap')

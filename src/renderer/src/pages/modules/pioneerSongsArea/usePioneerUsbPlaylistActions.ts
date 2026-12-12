@@ -228,11 +228,26 @@ export const usePioneerUsbPlaylistActions = (params: {
     const context = captureContext()
     if (!context || usbMutationPending.value) return
     try {
-      const trackIds = resolveRawTracks(songs).map((track) => track.trackId)
+      const selected = resolveRawTracks(songs)
+      const trackIds = selected.map((track) => track.trackId)
+      const keys = new Set(selected.map((track) => track.rowKey))
+      const original = params.originalTracks.value
       if (!trackIds.length) return
       await runOperation(
         kind === 'remove-from-playlist'
-          ? { kind, playlistId: context.playlistId, trackIds }
+          ? {
+              kind,
+              playlistId: context.playlistId,
+              trackIds,
+              ...(context.libraryType === 'engineLibrary'
+                ? {}
+                : {
+                    expectedTrackIds: original.map((track) => track.trackId),
+                    memberPositions: original.flatMap((track, index) =>
+                      keys.has(track.rowKey) ? [index] : []
+                    )
+                  })
+            }
           : { kind, trackIds },
         t(
           kind === 'remove-from-playlist'
@@ -263,6 +278,7 @@ export const usePioneerUsbPlaylistActions = (params: {
       )
       const trackIds = orderedSongs.map((song) => byKey.get(song.mixtapeItemId || ''))
       if (
+        new Set(orderedSongs.map((song) => song.mixtapeItemId)).size !== orderedSongs.length ||
         trackIds.some((id) => id === undefined) ||
         trackIds.length !== params.originalTracks.value.length
       ) {
@@ -272,6 +288,11 @@ export const usePioneerUsbPlaylistActions = (params: {
         {
           kind: 'reorder',
           playlistId: context.playlistId,
+          ...(context.libraryType === 'engineLibrary'
+            ? {}
+            : {
+                expectedTrackIds: params.originalTracks.value.map((track) => track.trackId)
+              }),
           trackIds: trackIds.filter((id): id is number => id !== undefined)
         },
         `${t('pioneerUsb.reorder')}: ${context.playlistName}`,

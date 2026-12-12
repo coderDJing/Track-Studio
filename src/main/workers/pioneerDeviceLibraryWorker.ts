@@ -1,3 +1,4 @@
+import { inspectUsbSync } from '../services/pioneerDeviceLibrary/usbSyncDisk'
 import { parentPort } from 'node:worker_threads'
 
 import { readEngineIdentity } from '../services/engineDj/database'
@@ -8,7 +9,13 @@ import type { IPioneerPlaylistTrack } from '../../types/globals'
 type WorkerRequest =
   | { jobId: number; type: 'engine-runtime'; root: string; tracks: IPioneerPlaylistTrack[] }
   | { jobId: number; type: 'engine-preview'; root: string; paths: string[] }
-  | { jobId: number; type: 'read-engine-tree' | 'read-engine-identity'; root: string }
+  | {
+      jobId: number
+      type: 'read-engine-tree' | 'read-engine-identity' | 'inspect-usb-sync'
+      root: string
+      includeDetails?: boolean
+      proof?: import('../services/pioneerDeviceLibrary/usbLocalRecovery').UsbSyncProof
+    }
   | {
       jobId: number
       type: 'read-engine-tracks'
@@ -78,8 +85,16 @@ const respond = (payload: WorkerResponse) => {
   parentPort?.postMessage(payload)
 }
 
-parentPort?.on('message', (request: WorkerRequest) => {
+parentPort?.on('message', async (request: WorkerRequest) => {
   try {
+    if (request.type === 'inspect-usb-sync') {
+      respond({
+        jobId: request.jobId,
+        type: request.type,
+        result: await inspectUsbSync(request.root, request.proof, request.includeDetails === true)
+      })
+      return
+    }
     if (request.type === 'engine-runtime' || request.type === 'engine-preview') {
       const result =
         request.type === 'engine-preview'

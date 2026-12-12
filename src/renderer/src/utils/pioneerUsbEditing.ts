@@ -1,3 +1,4 @@
+import confirm from '@renderer/components/confirmDialog'
 import type { ISongInfo } from 'src/types/globals'
 import type { PioneerUsbSongEdit, PioneerUsbSongEditResponse } from '@shared/pioneerUsbEditing'
 import { showPioneerUsbWriteError, prepareAndApplyPioneerUsbWrite } from './pioneerUsbWrite'
@@ -24,11 +25,31 @@ export const canEditSongCues = (song: ISongInfo | null | undefined) =>
 export const editPioneerUsbSong = async (song: ISongInfo, edit: PioneerUsbSongEdit) => {
   if (!isEditablePioneerUsbSong(song) || !song.pioneerUsbSource) return null
   try {
-    const response = (await window.electron.ipcRenderer.invoke('pioneer-device-library:edit-song', {
+    const request = {
       source: { ...song.pioneerUsbSource },
       filePath: song.filePath,
       edit: JSON.parse(JSON.stringify(edit))
-    })) as PioneerUsbSongEditResponse
+    }
+    const save = async (sharedAnalysisRevision?: string) =>
+      (await window.electron.ipcRenderer.invoke(
+        'pioneer-device-library:edit-song',
+        sharedAnalysisRevision ? { ...request, sharedAnalysisRevision } : request
+      )) as PioneerUsbSongEditResponse
+    let response = await save()
+    if (!response.ok && response.sharedAnalysisRevision) {
+      if (
+        (await confirm({
+          title: t('pioneerUsb.sharedTitle'),
+          confirmText: t('common.confirm'),
+          content: [t('pioneerUsb.sharedAnalysis'), t('pioneerUsb.keepConnected')],
+          confirmOnEnter: false,
+          innerWidth: 560,
+          innerHeight: 0
+        })) !== 'confirm'
+      )
+        return null
+      response = await save(response.sharedAnalysisRevision)
+    }
     if (!response.ok) throw new Error(response.error)
     emitter.emit('pioneerUsb/changed', { rootPath: song.pioneerUsbSource.rootPath })
     return response.result

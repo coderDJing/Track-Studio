@@ -68,7 +68,7 @@
     "saved": "Saved",
     "savedScanRefreshFailed": "File saved, but the playlist did not refresh. Reopen it to see the file",
     "unsavedTitle": "Unsaved song edits",
-    "unsavedContent": "This song still has unsaved audio edits.",
+    "unsavedContent": "This song has unsaved changes.",
     "saveAction": "Save",
     "discardAction": "Discard",
     "cancelAction": "Cancel",

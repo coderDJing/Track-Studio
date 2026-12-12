@@ -45,9 +45,11 @@ export function usePioneerDeviceTreeDrag(
   showFailureDialog: ShowFailureFn,
   runWithDialogWriting: RunWritingFn,
   getPreferredPlaylistId: GetPreferredPlaylistIdFn,
-  externalTreeWrite?: ExternalTreeWriteContext
+  externalTreeWrite?: ExternalTreeWriteContext,
+  usb?: { enabled: BoolRef; move: (moved: MoveTreeNodeResult) => Promise<void> }
 ) {
-  const canWriteTree = () => isDesktopSource.value || Boolean(externalTreeWrite?.enabled.value)
+  const canWriteTree = () =>
+    usb?.enabled.value || isDesktopSource.value || Boolean(externalTreeWrite?.enabled.value)
   const runtime = useRuntimeStore()
   const songDrop = useDjLibrarySongDrop({
     getSource: () => {
@@ -188,6 +190,7 @@ export function usePioneerDeviceTreeDrag(
   }
 
   const persistMovedTree = async (moved: MoveTreeNodeResult) => {
+    if (usb?.enabled.value) return usb.move(moved)
     const previousTree = cloneTreeNodes(originalTreeNodes.value)
     const preferredPlaylistId = getPreferredPlaylistId()
     syncRuntimeDesktopTree(moved.nodes, preferredPlaylistId)

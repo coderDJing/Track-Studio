@@ -1,3 +1,4 @@
+import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './usbPlaylistMembers'
 import { UsbPdbContainer, type UsbPdbRow } from './usbPdbContainer'
 import { isKnownUsbPdbSettingsTable, validateUsbPdbExportMetadata } from './usbPdbSettings'
 import { pruneUsbPdbBankTracks, readUsbPdbBanks } from './usbPdbBanks'
@@ -129,9 +130,21 @@ export class UsbPdbEditor {
     candidate.refresh()
     this.readSnapshot(candidate)
     this.db = new UsbPdbContainer(candidate.toBuffer())
+    for (const { trackId, bpm100 } of mutation.gridUpdates) {
+      if (bpm100 === undefined) continue
+      const row = this.db.rows(TRACKS).find((item) => this.db.u32(item, 0x48) === trackId)
+      if (!row || this.db.u32(row, 0x38) !== bpm100) throw new Error('PDB 网格 BPM 读回不一致')
+    }
   }
 
   private applyTo(db: UsbPdbContainer, mutation: UsbLibraryMutation): void {
+    for (const update of mutation.gridUpdates) {
+      if (update.bpm100 === undefined) continue
+      const row = db.rows(TRACKS).find((item) => db.u32(item, 0x48) === update.trackId)
+      if (!row || !Number.isInteger(update.bpm100) || update.bpm100 < 1 || update.bpm100 > 65535)
+        throw new Error('无效的网格 BPM')
+      db.patchU32(row, 0x38, update.bpm100)
+    }
     const before = this.readSnapshot(db)
     const tracks = new Set(before.tracks.map((track) => track.id))
     const playlists = new Map(before.playlists.map((playlist) => [playlist.id, playlist]))
@@ -156,16 +169,9 @@ export class UsbPdbEditor {
     const removed = new Map<number, Set<number>>()
     for (const removal of mutation.removals) {
       requirePlaylist(removal.playlistId)
-      const ids = uniqueIds(removal.trackIds, 'removed tracks')
-      const present = new Set(
-        before.entries
-          .filter((entry) => entry.playlistId === removal.playlistId)
-          .map((entry) => entry.trackId)
-      )
-      for (const id of ids)
-        requireInvariant(present.has(id), `track ${id} not in requested playlist`)
       const existing = removed.get(removal.playlistId) ?? new Set<number>()
-      for (const id of ids) existing.add(id)
+      const rows = orderedUsbEntries(before.entries, removal.playlistId)
+      for (const row of resolveUsbRemoval(rows, removal)) existing.add(row.entryIndex)
       removed.set(removal.playlistId, existing)
     }
     const compactPlaylists = new Set<number>()
@@ -175,7 +181,7 @@ export class UsbPdbEditor {
       if (
         deletedPlaylists.has(playlistId) ||
         deletedTracks.has(trackId) ||
-        removed.get(playlistId)?.has(trackId)
+        removed.get(playlistId)?.has(db.u32(row, 0))
       ) {
         db.deleteRow(row)
         if (!deletedPlaylists.has(playlistId)) compactPlaylists.add(playlistId)
@@ -243,18 +249,18 @@ export class UsbPdbEditor {
       requirePlaylist(reorder.playlistId)
       requireInvariant(!reordered.has(reorder.playlistId), 'duplicate playlist reorder')
       reordered.add(reorder.playlistId)
-      const requested = uniqueIds(reorder.trackIds, 'reordered tracks')
-      const rows = db.rows(ENTRIES).filter((row) => db.u32(row, 8) === reorder.playlistId)
-      requireInvariant(
-        rows.length === requested.size && rows.every((row) => requested.has(db.u32(row, 4))),
+      const rows = db
+        .rows(ENTRIES)
+        .filter((row) => db.u32(row, 8) === reorder.playlistId)
+        .sort((a, b) => db.u32(a, 0) - db.u32(b, 0))
+      usbMemberPermutation(
+        rows.map((row) => db.u32(row, 4)),
+        reorder.trackIds,
         'reorder must specify the entire final playlist membership'
       )
-      const rowMap = new Map(rows.map((row) => [db.u32(row, 4), row]))
-      requireInvariant(
-        rowMap.size === rows.length,
-        'cannot reorder a playlist with duplicate track references'
+      rows.forEach((row, index) =>
+        db.replaceRecord(row, { 0: index + 1, 4: reorder.trackIds[index] })
       )
-      reorder.trackIds.forEach((id, index) => db.patchU32(rowMap.get(id)!, 0, index + 1))
     }
   }
 

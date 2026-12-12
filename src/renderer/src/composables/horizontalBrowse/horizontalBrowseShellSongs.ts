@@ -1,3 +1,4 @@
+import { matchesUsbEditScope, type PioneerUsbEditScope } from '@shared/pioneerUsbEditing'
 import { applySongStructureUpdate, type SongStructureUpdate } from '@shared/songStructureUpdate'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import { areSongHotCuesEqual, normalizeSongHotCues } from '@shared/hotCues'
@@ -7,6 +8,7 @@ import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
 type SharedSongGridPayload = {
+  usbScope?: PioneerUsbEditScope
   filePath?: string
   timeBasisOffsetMs?: number
   beatGridMap?: ISongInfo['beatGridMap'] | null
@@ -52,7 +54,7 @@ export const mergeHorizontalBrowseSongWithSharedGrid = (
   song: ISongInfo,
   payload: SharedSongGridPayload
 ): ISongInfo => {
-  if (!payload) return song
+  if (!payload || !matchesUsbEditScope(song, payload.usbScope)) return song
   const filePath = String(payload.filePath || '').trim()
   if (!filePath || !isSameHorizontalBrowseSongFilePath(filePath, song.filePath)) return song
 
@@ -61,6 +63,7 @@ export const mergeHorizontalBrowseSongWithSharedGrid = (
   const currentGrid = normalizeSongBeatGridMapV2(song.beatGridMap, { allowSingleClip: true })
   const incomingGrid = normalizeSongBeatGridMapV2(payload.beatGridMap, { allowSingleClip: true })
   const preserveNativeGrid =
+    !payload.usbScope &&
     (currentGrid?.source === 'rekordbox' ||
       currentGrid?.source === 'serato' ||
       currentGrid?.source === 'traktor' ||
@@ -155,9 +158,9 @@ export const mergeHorizontalBrowseSongWithStructure = (
 
 export const mergeHorizontalBrowseSongWithHotCues = (
   song: ISongInfo,
-  payload: { filePath?: string; hotCues?: ISongHotCue[] } | null
+  payload: { usbScope?: PioneerUsbEditScope; filePath?: string; hotCues?: ISongHotCue[] } | null
 ): ISongInfo => {
-  if (!payload) return song
+  if (!payload || !matchesUsbEditScope(song, payload.usbScope)) return song
   const filePath = String(payload.filePath || '').trim()
   if (!filePath || !isSameHorizontalBrowseSongFilePath(filePath, song.filePath)) return song
   const normalizedHotCues = normalizeSongHotCues(payload.hotCues)
@@ -170,9 +173,13 @@ export const mergeHorizontalBrowseSongWithHotCues = (
 
 export const mergeHorizontalBrowseSongWithMemoryCues = (
   song: ISongInfo,
-  payload: { filePath?: string; memoryCues?: ISongMemoryCue[] } | null
+  payload: {
+    usbScope?: PioneerUsbEditScope
+    filePath?: string
+    memoryCues?: ISongMemoryCue[]
+  } | null
 ): ISongInfo => {
-  if (!payload) return song
+  if (!payload || !matchesUsbEditScope(song, payload.usbScope)) return song
   const filePath = String(payload.filePath || '').trim()
   if (!filePath || !isSameHorizontalBrowseSongFilePath(filePath, song.filePath)) return song
   const normalizedMemoryCues = normalizeSongMemoryCues(payload.memoryCues)

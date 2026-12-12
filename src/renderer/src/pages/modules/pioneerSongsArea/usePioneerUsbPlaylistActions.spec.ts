@@ -76,6 +76,7 @@ describe('USB actions through the existing playlist interactions', () => {
         operation: {
           kind: 'reorder',
           playlistId: 11,
+          expectedTrackIds: [1, 2, 3],
           trackIds: [2, 3, 1]
         }
       }),
@@ -101,6 +102,8 @@ describe('USB actions through the existing playlist interactions', () => {
       expect.objectContaining({
         operation: {
           kind: 'remove-from-playlist',
+          expectedTrackIds: [1, 2, 3],
+          memberPositions: [0],
           playlistId: 11,
           trackIds: [1]
         }

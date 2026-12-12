@@ -4,6 +4,7 @@ import type { ISongMemoryCue } from '../../types/globals'
 import { normalizeSongMemoryCues } from '../../shared/memoryCues'
 
 type SongMemoryCuesUpdatedPayload = {
+  usbScope?: import('../../shared/pioneerUsbEditing').PioneerUsbEditScope
   filePath: string
   memoryCues: ISongMemoryCue[]
 }
@@ -18,6 +19,7 @@ export const emitSongMemoryCuesUpdated = (
   recordTrackedCueEdit(filePath, { memoryCues: normalizeSongMemoryCues(payload?.memoryCues) })
   songMemoryCueEvents.emit('memory-cues-updated', {
     filePath,
+    ...(payload?.usbScope ? { usbScope: payload.usbScope } : {}),
     memoryCues: normalizeSongMemoryCues(payload?.memoryCues)
   } satisfies SongMemoryCuesUpdatedPayload)
 }

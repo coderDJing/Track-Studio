@@ -11,6 +11,7 @@ type PioneerDriveEntry = {
   volumeName: string
   engineLibraryUuid?: string
   isPioneerDeviceLibrary: boolean
+  syncState?: PioneerDriveIcon['syncState']
   supportedLibraryTypes?: IPioneerDeviceLibraryKind[]
   frkbUsbUuid?: string
   frkbUsbIdPersisted?: boolean
@@ -40,8 +41,19 @@ export function buildPioneerDriveIcons(result: unknown, iconAsset: string): Pion
                 ? 'pioneer.oneLibraryLabel'
                 : 'pioneer.deviceLibraryLabel'
             )
-        const tooltip = `${title} · ${label}`
+        const syncState = engine ? undefined : drive.syncState
+        const unified =
+          syncState === 'unified' || syncState === 'pending' || syncState === 'conflict'
+        const tooltip = [
+          title,
+          unified ? 'rekordbox' : label,
+          ...(syncState &&
+          ['pending', 'conflict', 'repair', 'protected', 'interrupted'].includes(syncState)
+            ? [t('pioneerUsb.badge.' + syncState)]
+            : [])
+        ].join(' · ')
         return {
+          syncState,
           key: engine
             ? `engine-drive:${drive.path}:${drive.engineLibraryUuid}`
             : `pioneer-drive:${drive.id || drive.path}:${libraryType}${usbUuid ? `:${usbUuid}:${drive.path}` : ''}`,

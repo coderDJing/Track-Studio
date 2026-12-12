@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, provide, reactive, ref } from 'vue'
+import { usbEditGridKey } from '@renderer/composables/horizontalBrowse/usePioneerUsbEditGrid'
 import { cueShiftKey, useCueShift } from '@renderer/composables/horizontalBrowse/useCueShift'
 import { resolveHorizontalBrowseSyncedPlaybackLeader } from '@renderer/composables/horizontalBrowse/horizontalBrowseBeatSyncDecks'
 import CueShiftToolbar from './CueShiftToolbar.vue'
@@ -27,6 +28,7 @@ import type {
   HorizontalBrowseModeShellWaveformStackModel
 } from '@renderer/components/horizontalBrowseModeShellWaveformStackTypes'
 import { t } from '@renderer/utils/translate'
+import { showPioneerUsbWriteError } from '@renderer/utils/pioneerUsbWrite'
 import { canEditSongCues } from '@renderer/utils/pioneerUsbEditing'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
@@ -46,6 +48,9 @@ const sharedPlaybackClock = computed(
       model.deckSyncState.bottom
     ) !== null
 )
+const usbGrid = model.audioEdit.usbGrid
+provide(usbEditGridKey, usbGrid)
+const useLocalEditor = computed(() => model.isEditMode.value && !usbGrid.active.value)
 const shift = useCueShift(model)
 provide(cueShiftKey, shift)
 const pitchControls = inject(horizontalBrowsePitchKey, null)
@@ -82,7 +87,7 @@ const resolveMasterButtonActive = (deck: DeckKey) => {
 }
 
 const handleCuePanelHotCuePress = async (payload: { deck: DeckKey; slot: number }) => {
-  if (model.isEditMode.value && payload.deck === 'top') {
+  if (useLocalEditor.value && payload.deck === 'top') {
     if (shift.active) return shift.select('hot-' + payload.slot)
     const cue = model.audioEdit.session.hotCues.value.find((item) => item.slot === payload.slot)
     if (cue) {
@@ -92,7 +97,7 @@ const handleCuePanelHotCuePress = async (payload: { deck: DeckKey; slot: number 
     }
     return
   }
-  if (!model.isEditMode.value || payload.deck !== 'top') {
+  if (!useLocalEditor.value || payload.deck !== 'top') {
     await model.handleDeckHotCuePress(payload.deck, payload.slot)
   }
 }
@@ -103,18 +108,18 @@ const handleCuePanelMemoryCuePress = async (payload: {
   key: string
   engineCue?: EngineMemoryCueAddress
 }) => {
-  if (model.isEditMode.value && payload.deck === 'top') {
+  if (useLocalEditor.value && payload.deck === 'top') {
     if (shift.active) return shift.select('memory-' + payload.key)
     await model.audioEdit.handleSeekAndPlay(payload.sec)
     return
   }
-  if (!model.isEditMode.value || payload.deck !== 'top') {
+  if (!useLocalEditor.value || payload.deck !== 'top') {
     await model.handleDeckMemoryCueRecallPress(payload.deck, payload.sec, payload.engineCue)
   }
 }
 
 const handleCuePanelHotCueDelete = async (payload: { deck: DeckKey; slot: number }) => {
-  if (model.isEditMode.value && payload.deck === 'top') {
+  if (useLocalEditor.value && payload.deck === 'top') {
     model.audioEdit.deleteHotCue(payload.slot)
     return
   }
@@ -126,7 +131,7 @@ const handleCuePanelMemoryCueDelete = async (payload: {
   sec: number
   engineCue?: EngineMemoryCueAddress
 }) => {
-  if (model.isEditMode.value && payload.deck === 'top') {
+  if (useLocalEditor.value && payload.deck === 'top') {
     model.audioEdit.deleteMemoryCue(payload.sec)
     return
   }
@@ -134,7 +139,7 @@ const handleCuePanelMemoryCueDelete = async (payload: {
 }
 
 const handleTopMemoryCueCreate = () => {
-  if (model.isEditMode.value) {
+  if (useLocalEditor.value) {
     if (!shift.active) model.audioEdit.setMemoryCue()
     return
   }
@@ -144,26 +149,36 @@ const handleTopMemoryCueCreate = () => {
 const topDisplaySong = computed(() => {
   const song = model.topDeckSong.value
   if (!song || !model.isEditMode.value) return song
+  if (usbGrid.active.value) {
+    const entries = usbGrid.preview.value?.entries
+    if (!entries?.length) return song
+    return {
+      ...song,
+      rekordboxGridEntries: entries,
+      beatGridMap: usbGrid.gridMap.value ?? undefined,
+      bpm: entries[0].bpm,
+      firstBeatMs: entries[0].timeMs,
+      downbeatBeatOffset: (5 - entries[0].beatNumber) % 4
+    }
+  }
   return {
     ...song,
     songStructure: model.audioEdit.session.songStructure.value ?? song.songStructure
   }
 })
 const topDisplayHotCues = computed(() =>
-  model.isEditMode.value ? shift.previewHot : model.topDeckSong.value?.hotCues || []
+  useLocalEditor.value ? shift.previewHot : model.topDeckSong.value?.hotCues || []
 )
 const topDisplayMemoryCues = computed(() =>
-  model.isEditMode.value ? shift.previewMemory : model.topDeckSong.value?.memoryCues || []
+  useLocalEditor.value ? shift.previewMemory : model.topDeckSong.value?.memoryCues || []
 )
 const bottomDisplayHotCues = computed(() => model.bottomDeckSong.value?.hotCues || [])
 const bottomDisplayMemoryCues = computed(() => model.bottomDeckSong.value?.memoryCues || [])
 const topDisplayLoopRange = computed(() =>
-  model.isEditMode.value
-    ? model.audioEdit.session.loopRange.value
-    : model.resolveDeckLoopRange('top')
+  useLocalEditor.value ? model.audioEdit.session.loopRange.value : model.resolveDeckLoopRange('top')
 )
 const topDisplayCueSeconds = computed(() =>
-  model.isEditMode.value
+  useLocalEditor.value
     ? (model.audioEdit.session.cuePointSec.value ?? undefined)
     : model.topDeckCuePointSeconds.value
 )
@@ -282,21 +297,29 @@ onUnmounted(() => {
       </template>
       <template v-if="model.isEditMode.value" #toolbar-leading>
         <HorizontalBrowseEditSubModeSwitch
+          :audio-disabled="usbGrid.active.value"
           :mode="model.audioEdit.subMode.value"
           :disabled="model.audioEdit.saving.value"
           @update:mode="model.audioEdit.subMode.value = $event"
         />
         <TrackAnalysisLockButton
+          v-if="!usbGrid.active.value"
           :song="model.topDeckSong.value"
           :disabled="model.audioEdit.saving.value"
         />
         <template
           v-if="
             model.gridEditMode.value &&
-            (model.audioEdit.writable.value || model.audioEdit.canSave.value)
+            (usbGrid.active.value ||
+              model.audioEdit.writable.value ||
+              model.audioEdit.canSave.value)
           "
         >
-          <BubbleBoxTrigger wrapper-tag="span" :title="t('audioEdit.save')" shortcut="Ctrl / ⌘ + S">
+          <BubbleBoxTrigger
+            wrapper-tag="span"
+            :title="t(usbGrid.active.value ? 'pioneerUsb.grid.save' : 'audioEdit.save')"
+            shortcut="Ctrl / ⌘ + S"
+          >
             <button
               type="button"
               class="grid-save-button"
@@ -307,9 +330,41 @@ onUnmounted(() => {
               "
               @click="model.audioEdit.requestSave()"
             >
-              {{ t('audioEdit.save') }}
+              {{ t(usbGrid.active.value ? 'pioneerUsb.grid.save' : 'audioEdit.save') }}
             </button>
           </BubbleBoxTrigger>
+          <template v-if="usbGrid.active.value">
+            <BubbleBoxTrigger
+              v-for="key in ['undo', 'redo'] as const"
+              :key="key"
+              tag="button"
+              wrapper-tag="span"
+              class="grid-save-button"
+              :title="t('audioEdit.' + key)"
+              :aria-label="t('audioEdit.' + key)"
+              :shortcut="key === 'undo' ? 'Ctrl / ⌘ + Z' : 'Ctrl / ⌘ + Shift + Z'"
+              :disabled="key === 'undo' ? !usbGrid.canUndo.value : !usbGrid.canRedo.value"
+              @click="usbGrid[key]()"
+              >{{ key === 'undo' ? '↶' : '↷' }}</BubbleBoxTrigger
+            >
+            <BubbleBoxTrigger
+              v-if="usbGrid.error.value"
+              wrapper-tag="span"
+              :title="usbGrid.error.value"
+            >
+              <button
+                class="grid-save-button"
+                :disabled="usbGrid.loading.value"
+                @click="
+                  usbGrid.dirty.value
+                    ? showPioneerUsbWriteError(usbGrid.error.value)
+                    : usbGrid.load()
+                "
+              >
+                {{ t(usbGrid.dirty.value ? 'pioneerUsb.grid.problem' : 'pioneerUsb.checkAgain') }}
+              </button>
+            </BubbleBoxTrigger>
+          </template>
           <span v-if="model.audioEdit.saveError.value" role="alert">{{
             model.audioEdit.saveError.value
           }}</span>
@@ -562,9 +617,9 @@ onUnmounted(() => {
       :top-hot-cues="shift.active ? model.audioEdit.session.hotCues.value : topDisplayHotCues"
       :bottom-hot-cues="bottomDisplayHotCues"
       :top-hot-cue-editable="
-        model.isEditMode.value
+        useLocalEditor
           ? model.audioEdit.writable.value && !shift.active
-          : canEditSongCues(model.topDeckSong.value)
+          : !model.audioEdit.saving.value && canEditSongCues(model.topDeckSong.value)
       "
       :bottom-hot-cue-editable="canEditSongCues(model.bottomDeckSong.value)"
       :top-memory-cues="
@@ -572,9 +627,9 @@ onUnmounted(() => {
       "
       :bottom-memory-cues="bottomDisplayMemoryCues"
       :top-memory-cue-editable="
-        model.isEditMode.value
+        useLocalEditor
           ? model.audioEdit.writable.value && !shift.active
-          : canEditSongCues(model.topDeckSong.value)
+          : !model.audioEdit.saving.value && canEditSongCues(model.topDeckSong.value)
       "
       :bottom-memory-cue-editable="canEditSongCues(model.bottomDeckSong.value)"
       :top-has-loop="Boolean(topDisplayLoopRange)"

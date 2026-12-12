@@ -1,3 +1,4 @@
+import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './usbPlaylistMembers'
 import type {
   PioneerUsbLibraryType,
   PioneerUsbWriteOperation
@@ -60,44 +61,41 @@ const mapPlaylist = (source: UsbLibrarySnapshot, target: UsbLibrarySnapshot, id:
   return matches[0].id
 }
 
-const mapTrack = (source: UsbLibrarySnapshot, target: UsbLibrarySnapshot, id: number): number => {
-  const track = source.tracks.find((item) => item.id === id)
-  if (!track?.filePath) throw new Error(`找不到曲目 ${id} 或音频路径为空`)
-  if (source === target) return track.id
-  const key = usbPathKey(track.filePath)
-  const matches = target.tracks.filter((item) => usbPathKey(item.filePath) === key)
-  if (matches.length !== 1) {
-    throw new Error('两套曲库的曲目无法唯一对应，请先用 rekordbox 同步曲库')
-  }
-  return matches[0].id
-}
-
 /** Build concrete mutations from fresh disk snapshots, never from a view cache. */
 export const planUsbWrite = (
   snapshots: UsbSnapshotMap,
   sourceType: PioneerUsbLibraryType,
-  operation: PioneerUsbWriteOperation
+  operation: PioneerUsbWriteOperation,
+  unified = false
 ): UsbMutationMap => {
   if (operation.kind === 'delete-history') throw new Error('演出历史必须使用专用删除流程')
   const source = snapshots[sourceType]
   if (!source) throw new Error('所选曲库不存在')
+  const sourceTracks = new Map(source.tracks.map((t) => [t.id, t]))
+  const requireTrack = (id: number) => {
+    const track = sourceTracks.get(id)
+    if (!track?.filePath) throw new Error(`找不到曲目 ${id} 或音频路径为空`)
+    return track
+  }
   const result: UsbMutationMap = {}
   const candidatePaths = new Set<string>()
   if ('trackIds' in operation) {
     if (
       !operation.trackIds.length ||
-      new Set(operation.trackIds).size !== operation.trackIds.length
+      (operation.kind !== 'reorder' &&
+        operation.kind !== 'remove-from-playlist' &&
+        new Set(operation.trackIds).size !== operation.trackIds.length)
     ) {
       throw new Error('曲目选择为空或包含重复曲目')
     }
-    operation.trackIds.forEach((id) => mapTrack(source, source, id))
+    operation.trackIds.forEach(requireTrack)
     if (operation.kind === 'delete-tracks') {
       for (const id of operation.trackIds) {
-        candidatePaths.add(usbPathKey(source.tracks.find((track) => track.id === id)!.filePath))
+        candidatePaths.add(usbPathKey(requireTrack(id).filePath))
       }
     }
   }
-  if ('trackId' in operation) mapTrack(source, source, operation.trackId)
+  if ('trackId' in operation) requireTrack(operation.trackId)
   if ('playlistId' in operation) {
     const node = requirePlaylist(source, operation.playlistId)
     if (node.isFolder && operation.kind !== 'delete-playlist') throw new Error('请选择普通歌单')
@@ -105,40 +103,61 @@ export const planUsbWrite = (
   for (const type of Object.keys(snapshots) as PioneerUsbLibraryType[]) {
     const snapshot = snapshots[type]!
     const mutation = emptyUsbMutation()
+    const byPath = new Map<string, number | null>()
+    if (snapshot !== source)
+      for (const track of snapshot.tracks) {
+        const key = usbPathKey(track.filePath)
+        byPath.set(key, byPath.has(key) ? null : track.id)
+      }
+    const mapTrack = (id: number) => {
+      const track = requireTrack(id)
+      if (snapshot === source || unified) return id
+      const match = byPath.get(usbPathKey(track.filePath))
+      if (!match) throw new Error('两套曲库的曲目无法唯一对应，请先用 rekordbox 同步曲库')
+      return match
+    }
     const trackIds =
       'trackIds' in operation && operation.kind !== 'delete-tracks'
-        ? operation.trackIds.map((id) => mapTrack(source, snapshot, id))
+        ? operation.trackIds.map((id) => mapTrack(id))
         : []
     const playlistId =
-      'playlistId' in operation ? mapPlaylist(source, snapshot, operation.playlistId) : 0
+      'playlistId' in operation
+        ? unified
+          ? requirePlaylist(snapshot, operation.playlistId).id
+          : mapPlaylist(source, snapshot, operation.playlistId)
+        : 0
+    if (operation.kind === 'reorder' || operation.kind === 'remove-from-playlist') {
+      const rows = orderedUsbEntries(snapshot.entries, playlistId)
+      const expected = operation.expectedTrackIds
+      if (
+        expected &&
+        (expected.length !== rows.length ||
+          expected.some((id, i) => mapTrack(id) !== rows[i].trackId))
+      )
+        throw new Error('歌单内容或顺序已变化，请刷新后重试')
+      if (operation.kind === 'remove-from-playlist' && operation.memberPositions && !expected)
+        throw new Error('按位置移除需要核对完整歌单')
+    }
     switch (operation.kind) {
       case 'reorder': {
-        const entries = snapshot.entries.filter((item) => item.playlistId === playlistId)
-        if (
-          entries.length !== trackIds.length ||
-          entries.some((item) => !trackIds.includes(item.trackId))
-        ) {
-          throw new Error('歌单内容已变化或两套库的成员不一致，请刷新后重试')
-        }
+        const entries = orderedUsbEntries(snapshot.entries, playlistId)
+        usbMemberPermutation(
+          entries.map((entry) => entry.trackId),
+          trackIds,
+          '歌单内容已变化或两套库的成员不一致，请刷新后重试'
+        )
         mutation.reorders.push({ playlistId, trackIds })
         break
       }
       case 'add-to-playlist':
         mutation.additions.push({ playlistId, trackIds })
         break
-      case 'remove-from-playlist':
-        if (
-          trackIds.some(
-            (id) =>
-              !snapshot.entries.some(
-                (entry) => entry.playlistId === playlistId && entry.trackId === id
-              )
-          )
-        ) {
-          throw new Error('所选曲目已不在歌单中，请刷新后重试')
-        }
-        mutation.removals.push({ playlistId, trackIds })
+      case 'remove-from-playlist': {
+        const removal = { playlistId, trackIds, memberPositions: operation.memberPositions }
+        resolveUsbRemoval(orderedUsbEntries(snapshot.entries, playlistId), removal)
+        mutation.removals.push(removal)
         break
+      }
       case 'delete-tracks':
         // The final path-based pass removes duplicate rows in either library too.
         break
@@ -157,14 +176,14 @@ export const planUsbWrite = (
       }
       case 'set-cues':
         mutation.cueUpdates.push({
-          trackId: mapTrack(source, snapshot, operation.trackId),
+          trackId: mapTrack(operation.trackId),
           hotCues: operation.hotCues,
           memoryCues: operation.memoryCues
         })
         break
       case 'shift-grid':
         mutation.gridUpdates.push({
-          trackId: mapTrack(source, snapshot, operation.trackId),
+          trackId: mapTrack(operation.trackId),
           offsetMs: operation.offsetMs
         })
         break

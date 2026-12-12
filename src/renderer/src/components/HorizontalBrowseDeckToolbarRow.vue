@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { inject } from 'vue'
+import { usbEditGridKey } from '@renderer/composables/horizontalBrowse/usePioneerUsbEditGrid'
+import { computed, inject } from 'vue'
 import HorizontalBrowsePitchControl from './HorizontalBrowsePitchControl.vue'
 import { horizontalBrowsePitchKey } from '@renderer/composables/horizontalBrowse/useHorizontalBrowsePitch'
 import HorizontalBrowseLoopControl from './HorizontalBrowseLoopControl.vue'
@@ -50,6 +51,9 @@ const props = defineProps<{
   showQuantizeAction?: boolean
 }>()
 
+const session = inject(usbEditGridKey, null)
+const usb = computed(() => (props.deck === 'top' && session?.active.value ? session : null))
+const disabled = computed(() => props.disabled || (!!usb.value && !usb.value.ready.value))
 const emit = defineEmits<{
   (event: 'set-downbeat-line'): void
   (event: 'shift-left-large'): void
@@ -124,41 +128,45 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 
 <template>
   <div class="overview__toolbar-row">
-    <div class="overview__toolbar-main">
+    <div class="overview__toolbar-main" :class="{ 'is-usb-edit': usb }">
       <slot name="leading" />
       <slot name="tools">
         <MixtapeBeatAlignGridAdjustToolbar
-          :disabled="props.disabled"
-          :bpm-input-disabled="props.bpmInputDisabled"
-          :grid-controls-disabled="props.gridControlsDisabled"
-          :show-downbeat-line="!props.gridShiftOnly"
+          :disabled="disabled"
+          :bpm-input-disabled="usb ? disabled : props.bpmInputDisabled"
+          :grid-controls-disabled="usb ? disabled : props.gridControlsDisabled"
+          :show-downbeat-line="!!usb || !props.gridShiftOnly"
+          :on-adjust-spacing="usb?.spacing"
+          :on-scale-density="usb?.density"
           :show-grid-controls="props.showGridControls"
-          :bpm-input-value="props.bpmInputValue"
-          :bpm-step="props.bpmStep"
-          :bpm-min="props.bpmMin"
-          :bpm-max="props.bpmMax"
+          :bpm-input-value="usb ? usb.bpm.value : props.bpmInputValue"
+          :bpm-step="usb ? 0.01 : props.bpmStep"
+          :bpm-min="usb ? 40 : props.bpmMin"
+          :bpm-max="usb ? 499.99 : props.bpmMax"
           :bpm-input-title="props.bpmInputTitle"
           :bpm-input-first="props.bpmInputFirst"
           :show-tap-button="props.showTapButton === true"
-          :show-spacing-buttons="props.showTapButton === true && !props.gridShiftOnly"
+          :show-spacing-buttons="!!usb || (props.showTapButton === true && !props.gridShiftOnly)"
           :tap-bpm-title="props.tapBpmTitle"
           :show-memory-button="props.showGridControls"
-          :show-split-after-playhead="props.showSplitAfterPlayhead"
+          :show-split-after-playhead="!!usb || props.showSplitAfterPlayhead"
           :show-delete-boundary="props.showDeleteBoundary"
-          :grid-adjust-scope="props.gridAdjustScope"
+          :grid-adjust-scope="
+            usb ? (usb.range.value === undefined ? 'whole' : 'after') : props.gridAdjustScope
+          "
           :show-large-shift-buttons="props.showLargeShiftButtons"
-          @set-downbeat-line="emit('set-downbeat-line')"
+          @set-downbeat-line="usb ? usb.align() : emit('set-downbeat-line')"
           @shift-left-large="emit('shift-left-large')"
           @shift-left-small="emit('shift-left-small')"
           @shift-right-small="emit('shift-right-small')"
           @shift-right-large="emit('shift-right-large')"
-          @update-bpm-input="emit('update-bpm-input', $event)"
+          @update-bpm-input="usb ? usb.updateBpm($event) : emit('update-bpm-input', $event)"
           @live-bpm-input="emit('live-bpm-input', $event)"
-          @blur-bpm-input="emit('blur-bpm-input')"
-          @tap-bpm="emit('tap-bpm')"
+          @blur-bpm-input="usb ? usb.blurBpm() : emit('blur-bpm-input')"
+          @tap-bpm="usb ? usb.tap() : emit('tap-bpm')"
           @memory-cue="emit('memory-cue')"
-          @select-whole-adjustment="emit('select-whole-adjustment')"
-          @split-after-playhead="emit('split-after-playhead')"
+          @select-whole-adjustment="usb ? usb.whole() : emit('select-whole-adjustment')"
+          @split-after-playhead="usb ? usb.split() : emit('split-after-playhead')"
           @delete-boundary="emit('delete-boundary')"
         />
         <HorizontalBrowseLoopControl
@@ -332,6 +340,19 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
   width: 44px;
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.overview__toolbar-main.is-usb-edit {
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  > :deep(*) {
+    flex-shrink: 0;
+  }
+
+  :deep(.grid-adjust-bpm-input) {
+    width: 50px;
+  }
 }
 
 .overview__toolbar-main :deep(.overview__loop-value) {
