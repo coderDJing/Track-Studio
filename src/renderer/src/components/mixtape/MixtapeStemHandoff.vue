@@ -185,13 +185,20 @@ function escape(event: KeyboardEvent) {
   event.stopPropagation()
   cancel()
 }
-function step(forward: boolean, edge?: HandoffEdge) {
+function step(forward: boolean, edge?: HandoffEdge, count = 1) {
   if (drag) return
   const { anchor, targets } = edge ? edgeTargets.value[edge] : movement.value
-  const next = forward
-    ? targets.find((sec) => sec > anchor + 0.0002)
-    : targets.filter((sec) => sec < anchor - 0.0002).at(-1)
+  const candidates = forward
+    ? targets.filter((sec) => sec > anchor + 0.0002)
+    : targets.filter((sec) => sec < anchor - 0.0002).reverse()
+  const next = candidates[Math.min(candidates.length, Math.max(1, count)) - 1]
   if (next !== undefined) props.editor.commitStemHandoff(props.pair, next, edge)
+}
+function handleStepKeydown(event: KeyboardEvent, edge?: HandoffEdge) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  event.stopPropagation()
+  step(event.key === 'ArrowRight', edge, event.shiftKey ? 4 : 1)
 }
 function audition() {
   const anchor = isCurveHandoff(props.pair) ? props.pair.outgoing.start : time.value
@@ -252,8 +259,7 @@ onBeforeUnmount(cancel)
         @pointerup="end"
         @pointercancel="cancel"
         @lostpointercapture="cancel"
-        @keydown.left.stop.prevent="step(false)"
-        @keydown.right.stop.prevent="step(true)"
+        @keydown="handleStepKeydown($event)"
       >
         <span class="stem-handoff__arrows" aria-hidden="true">↔</span>
         <span class="stem-handoff__name">{{
@@ -291,8 +297,7 @@ onBeforeUnmount(cancel)
         @pointerup="end"
         @pointercancel="cancel"
         @lostpointercapture="cancel"
-        @keydown.left.stop.prevent="step(false, edge)"
-        @keydown.right.stop.prevent="step(true, edge)"
+        @keydown="handleStepKeydown($event, edge)"
       >
         <span aria-hidden="true"></span>
       </bubbleBoxTrigger>

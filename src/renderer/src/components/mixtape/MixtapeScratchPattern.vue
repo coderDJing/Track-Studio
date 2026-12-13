@@ -82,6 +82,11 @@ function select(event: Event) {
 function commit() {
   if (valid.value && text.value !== value.value.pattern) write()
 }
+function resetEasing() {
+  if (props.fx.busy || easing.value === 0) return
+  easing.value = 0
+  write({ easing: 0 })
+}
 </script>
 <template>
   <div class="scratch" data-scratch-editor>
@@ -227,7 +232,10 @@ function commit() {
           step="0.01"
           :disabled="fx.busy"
           @change="write()"
-        /><output>{{ Math.round(easing * 100) }}%</output></label
+          @dblclick.stop="resetEasing"
+        /><output class="easing-output" @dblclick.stop="resetEasing"
+          >{{ Math.round(easing * 100) }}%</output
+        ></label
       >
     </footer>
   </div>
