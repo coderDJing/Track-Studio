@@ -844,6 +844,8 @@
     "envelopeRangeShapeHint_fadeOut": "Stamp a fade-out ramp from 0 dB to cut across the selected range",
     "envelopeRangeShape_dip": "Dip -6 dB",
     "envelopeRangeShapeHint_dip": "Stamp a smooth -6 dB pocket across the selected range (ideal for vocal/bass ducking)",
+    "envelopeRangeShape_boost": "Boost +3 dB",
+    "envelopeRangeShapeHint_boost": "Stamp a smooth +3 dB lift across the selected range (ideal for chorus/vocal emphasis)",
     "envelopeRangeShape_cut": "Cut Range",
     "envelopeRangeShapeHint_cut": "Drop the selected range to minimum level while keeping outside points intact",
     "envelopeRangeShape_flat": "Flatten Range",

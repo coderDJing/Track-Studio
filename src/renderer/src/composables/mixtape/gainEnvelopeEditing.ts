@@ -237,7 +237,7 @@ export const buildEnvelopeRamp = (
   return points
 }
 
-export type EnvelopeRangeShape = 'fadeIn' | 'fadeOut' | 'dip' | 'cut' | 'flat'
+export type EnvelopeRangeShape = 'fadeIn' | 'fadeOut' | 'dip' | 'boost' | 'cut' | 'flat'
 
 export const buildEnvelopeRangeShape = (
   param: MixtapeEnvelopeParamId,
@@ -255,6 +255,7 @@ export const buildEnvelopeRangeShape = (
   const floorGain = Math.max(0.0001, clampMixEnvelopeGain(param, dbToLinearGain(limits.min)))
   const unityGain = clampMixEnvelopeGain(param, 1)
   const dipGain = clampMixEnvelopeGain(param, dbToLinearGain(Math.max(limits.min, -6)))
+  const boostGain = clampMixEnvelopeGain(param, dbToLinearGain(Math.min(limits.max, 3)))
   let replacement: MixtapeGainPoint[]
   if (shape === 'fadeIn') {
     replacement = [
@@ -279,6 +280,20 @@ export const buildEnvelopeRangeShape = (
         : [
             { sec: left, gain: dipGain },
             { sec: right, gain: dipGain }
+          ]
+  } else if (shape === 'boost') {
+    const edge = Math.min(span * 0.2, 0.25)
+    replacement =
+      span > edge * 2 + ENVELOPE_TIME_EPSILON
+        ? [
+            { sec: left, gain: unityGain },
+            { sec: Number((left + edge).toFixed(4)), gain: boostGain },
+            { sec: Number((right - edge).toFixed(4)), gain: boostGain },
+            { sec: right, gain: unityGain }
+          ]
+        : [
+            { sec: left, gain: boostGain },
+            { sec: right, gain: boostGain }
           ]
   } else if (shape === 'cut') {
     replacement = [

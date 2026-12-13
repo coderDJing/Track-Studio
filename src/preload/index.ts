@@ -70,6 +70,7 @@ const exactInvokeChannels = new Set([
   'mixtape:export-m3u8-playlist',
   'mixtape:export-cue-sheet',
   'mixtape:export-tracklist-txt',
+  'mixtape:export-set-csv',
   'mixtape:store-mashup-part',
   'pioneer-device-library:import-history',
   'play-history:sync',

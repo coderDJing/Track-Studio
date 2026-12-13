@@ -25,6 +25,7 @@ import {
   buildTracklistChaptersTxt,
   type TracklistTxtExportInput
 } from '../../shared/mixtapeTracklistTxtExport'
+import { buildSetReportCsv, type SetReportCsvExportInput } from '../../shared/mixtapeSetReportCsv'
 
 function sanitizeFilename(raw: string): string {
   const cleaned = String(raw || '')
@@ -257,4 +258,34 @@ export function registerMixtapeAbletonHandler() {
       }
     }
   )
+
+  ipcMain.handle('mixtape:export-set-csv', async (event, payload?: SetReportCsvExportInput) => {
+    if (!payload || !Array.isArray(payload.tracks)) {
+      return { ok: false, error: 'INVALID_PAYLOAD' }
+    }
+    const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+    const defaultName = `${sanitizeFilename(payload.title)}-set-report.csv`
+    const saveResult = await dialog.showSaveDialog(win as BrowserWindow, {
+      title: 'Export DJ Set Report CSV',
+      defaultPath: defaultName,
+      filters: [{ name: 'CSV Report (*.csv)', extensions: ['csv'] }]
+    })
+    if (saveResult.canceled || !saveResult.filePath) {
+      return { ok: false, canceled: true }
+    }
+    const targetPath = saveResult.filePath.toLowerCase().endsWith('.csv')
+      ? saveResult.filePath
+      : `${saveResult.filePath}.csv`
+    try {
+      const text = buildSetReportCsv(payload)
+      await fs.mkdir(path.dirname(targetPath), { recursive: true })
+      await fs.writeFile(targetPath, text, 'utf8')
+      shell.showItemInFolder(targetPath)
+      return { ok: true, filePath: targetPath }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      log.error('[mixtape-set-csv] export failed', { targetPath, error: message })
+      return { ok: false, error: message }
+    }
+  })
 }

@@ -22,7 +22,7 @@ const { undoShortcut, redoShortcut, formatChord } = useMixtapeShortcutLabels()
 const toolHint = (tool: EnvelopeTool) =>
   t(`mixtape.envelopeToolHint_${tool}`, { modifier: formatChord('Mod') })
 const tools: EnvelopeTool[] = ['edit', 'line', 'range', 'curve']
-const rangeShapes: EnvelopeRangeShape[] = ['fadeIn', 'fadeOut', 'dip', 'cut', 'flat']
+const rangeShapes: EnvelopeRangeShape[] = ['fadeIn', 'fadeOut', 'dip', 'boost', 'cut', 'flat']
 const copied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 onBeforeUnmount(() => {

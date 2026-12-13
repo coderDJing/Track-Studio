@@ -844,6 +844,8 @@
     "envelopeRangeShapeHint_fadeOut": "在选中区间内生成从 0 dB 降至最低电平的淡出曲线",
     "envelopeRangeShape_dip": "凹陷 -6 dB",
     "envelopeRangeShapeHint_dip": "在选中区间内生成平滑 -6 dB 让位凹陷（适合人声/低频避让）",
+    "envelopeRangeShape_boost": "拱起 +3 dB",
+    "envelopeRangeShapeHint_boost": "在选中区间内生成平滑 +3 dB 增益拱起（适合副歌/人声/高频突出）",
     "envelopeRangeShape_cut": "区间切净",
     "envelopeRangeShapeHint_cut": "将选中区间整体切除至最低电平，区间外保持不变",
     "envelopeRangeShape_flat": "区间拉平",

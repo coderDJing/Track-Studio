@@ -120,7 +120,8 @@ export const useMixtapePageUi = ({
           { name: 'mixtape.studio.exportSeratoCrate' },
           { name: 'mixtape.studio.exportM3u8Playlist' },
           { name: 'mixtape.studio.exportCueSheet' },
-          { name: 'mixtape.studio.exportTracklistTxt' }
+          { name: 'mixtape.studio.exportTracklistTxt' },
+          { name: 'mixtape.studio.exportSetCsv' }
         ]
       ],
       disabled: !canOutputFromTitle.value || projectGainBusy.value
@@ -151,7 +152,8 @@ export const useMixtapePageUi = ({
     exportSeratoCrate,
     exportM3u8Playlist,
     exportCueSheet,
-    exportTracklistTxt
+    exportTracklistTxt,
+    exportSetReportCsv
   } = useMixtapeDawExports({
     mixtape,
     canExport: canOutputFromTitle,
@@ -190,6 +192,10 @@ export const useMixtapePageUi = ({
     }
     if (key === 'mixtape.studio.exportTracklistTxt') {
       void exportTracklistTxt()
+      return
+    }
+    if (key === 'mixtape.studio.exportSetCsv') {
+      void exportSetReportCsv()
       return
     }
     if (key === 'mixtape.cueOverlapTitle' || key === 'mixtape.studio.autoMixTitle') {

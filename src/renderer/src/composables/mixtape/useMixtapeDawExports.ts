@@ -5,6 +5,8 @@ import type { TraktorSetExportInput } from '@shared/mixtapeTraktorSetExport'
 import type { DjSetExportInput } from '@shared/mixtapeSeratoCrateExport'
 import type { CueSheetExportInput } from '@shared/mixtapeCueSheetExport'
 import type { TracklistTxtExportInput } from '@shared/mixtapeTracklistTxtExport'
+import type { SetReportCsvExportInput } from '@shared/mixtapeSetReportCsv'
+import { summarizeTrackGainBadge } from './trackGainSummary'
 import type { useMixtape } from '@renderer/composables/useMixtape'
 import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
 import { listTransitionRanges } from './transitionDirectory'
@@ -188,6 +190,37 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
     await window.electron.ipcRenderer.invoke('mixtape:export-tracklist-txt', payload)
   }
 
+  const exportSetReportCsv = async () => {
+    if (!canExport.value || busy.value) return
+    const layout = mixtape.laneTracks.value
+      .flat()
+      .slice()
+      .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
+    const transitions = listTransitionRanges(layout, mixtape.resolveTrackDurationSeconds)
+    const overlapByIncoming = new Map<string, number>()
+    for (const row of transitions) {
+      if (row.items.length === 2 && row.end > row.start) {
+        overlapByIncoming.set(row.items[1].track.id, row.end - row.start)
+      }
+    }
+    const payload: SetReportCsvExportInput = {
+      title: mixtape.displayName.value || 'Mixtape',
+      tracks: layout.map((item, idx) => ({
+        order: idx + 1,
+        startSec: item.startSec,
+        title: mixtape.resolveTrackTitle(item.track),
+        artist: item.track.artist,
+        durationSec: mixtape.resolveTrackDurationSeconds(item.track),
+        bpm: Number(item.track.originalBpm ?? item.track.bpm) || undefined,
+        key: mixtape.formatArrangementKey(item.track) || item.track.key || '',
+        gainDb: summarizeTrackGainBadge(item.track)?.db ?? 0,
+        overlapSec: overlapByIncoming.get(item.track.id),
+        filePath: item.track.filePath
+      }))
+    }
+    await window.electron.ipcRenderer.invoke('mixtape:export-set-csv', payload)
+  }
+
   return {
     exportAbletonProject,
     exportRekordboxSetXml,
@@ -195,6 +228,7 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
     exportSeratoCrate,
     exportM3u8Playlist,
     exportCueSheet,
-    exportTracklistTxt
+    exportTracklistTxt,
+    exportSetReportCsv
   }
 }
