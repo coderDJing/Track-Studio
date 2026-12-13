@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatPlayerTime } from '@shared/playerTime'
+import { useCopyTracklistTimestamps } from '../../composables/mixtape/tracklistTimestamps'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useStudioTrackOrder } from '../../composables/mixtape/useStudioTrackOrder'
 import { arrangementKey } from '@shared/mixtapeTrackPitch'
@@ -40,6 +41,15 @@ const previewOrder = ref<false | 'order' | 'mix'>(false)
 const table = useTemplateRef<HTMLTableElement>('list')
 const search = ref('')
 const onlyClashes = ref(false)
+const { copied: copiedTracklist, copy: copyTracklistTimestamps } = useCopyTracklistTimestamps(
+  () =>
+    entries.value.map((row) => ({
+      startSec: row.startSec,
+      title: row.title,
+      artist: row.track.artist
+    })),
+  () => mix.timelineDurationSec.value
+)
 const match = shallowRef<{ left: string; right: string; anchor: HTMLElement }>()
 watch(mix.mixtapePlaylistId, () => {
   previewOrder.value = false
@@ -360,6 +370,19 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
           : `${entries.length} · ${formatPlayerTime(mix.timelineDurationSec.value)}`
       }}
     </span>
+    <BubbleBoxTrigger
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order"
+      data-copy-tracklist
+      :title="t('mixtape.studio.copyTracklistHint')"
+      @click="copyTracklistTimestamps"
+    >
+      {{
+        t(copiedTracklist ? 'mixtape.studio.copyTracklistCopied' : 'mixtape.studio.copyTracklist')
+      }}
+    </BubbleBoxTrigger>
     <input
       v-model="search"
       type="search"

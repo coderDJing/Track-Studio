@@ -216,6 +216,7 @@ const tools = [
       :origin="current.startSec"
       :selected-start="phraseEdit.selected.value?.start"
       @select="phraseEdit.select"
+      @loop="phraseEdit.loopPhrase"
     />
     <div v-if="phraseEdit.selected.value" class="phrase-actions">
       <strong>{{ phraseEdit.selected.value.label }}</strong>

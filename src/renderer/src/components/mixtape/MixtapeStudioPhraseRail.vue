@@ -16,6 +16,7 @@ const { track, duration, origin } = defineProps<{
 }>()
 const emit = defineEmits<{
   select: [id: string, phrase: ReturnType<typeof studioTrackPhrases>[number]]
+  loop: [id: string, phrase: ReturnType<typeof studioTrackPhrases>[number]]
 }>()
 const { t } = useI18n()
 const phrases = computed(() => studioTrackPhrases(track, duration))
@@ -77,7 +78,7 @@ function hint(p: Phrase) {
       @mousedown.stop
       @click.stop="emit('select', track.id, p)"
       @contextmenu.prevent.stop="openMenu($event, p)"
-      @dblclick.stop
+      @dblclick.stop="emit('loop', track.id, p)"
     >
       <i
         v-if="p.fillStart !== undefined"

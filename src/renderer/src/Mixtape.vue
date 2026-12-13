@@ -847,6 +847,7 @@ function toggleMenuReview() {
                                   : undefined
                               "
                               @select="phraseEdit.select"
+                              @loop="phraseEdit.loopPhrase"
                             />
                             <div v-if="isRawWaveformLoading(item.track)" class="lane-loading">
                               {{ t('mixtape.rawWaveformLoading') }}

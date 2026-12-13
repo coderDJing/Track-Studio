@@ -90,6 +90,7 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         hint: 'mixtape.shortcuts.seekFocus'
       },
       { label: 'mixtape.studio.jumpCue', chords: ['Alt+←', 'Alt+→'] },
+      { label: 'mixtape.studio.carouselReorderShortcut', chords: ['Alt+←', 'Alt+→'] },
       { label: 'mixtape.studio.jumpPhrase', chords: ['Mod+Shift+←', 'Mod+Shift+→'] },
       { label: 'mixtape.shortcuts.seekEightBars', chords: ['Shift+←', 'Shift+→'] },
       {
@@ -146,6 +147,7 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         chords: [stemChord(index)]
       })),
       { label: 'mixtape.studio.dragRange', chords: ['Alt+Drag'] },
+      { label: 'mixtape.studio.quickSelectRange', chords: ['Shift+Drag'] },
       { label: 'mixtape.studio.wholeRange', chords: ['Mod+A'] },
       { label: 'mixtape.studio.cutRange', chords: ['Mod+X'] },
       { label: 'mixtape.studio.duplicateRange', chords: ['Mod+D'] },

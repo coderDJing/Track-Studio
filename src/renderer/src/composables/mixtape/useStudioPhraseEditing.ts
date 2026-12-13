@@ -74,6 +74,10 @@ export function useStudioPhraseEditing(
     if (listening.value) region.toggle()
     else region.listenTo(value)
   }
+  function loopPhrase(id: string, phrase: Phrase) {
+    select(id, phrase)
+    listen()
+  }
   const canExtract = computed(() => {
     const row = item.value,
       phrase = selected.value
@@ -205,6 +209,7 @@ export function useStudioPhraseEditing(
     overrides,
     selected,
     select,
+    loopPhrase,
     listening,
     listen,
     canExtract,
