@@ -1125,7 +1125,9 @@
     "move": "后曲及后续编排提前，后曲在 {start} 入场，前曲在 {end} 停声",
     "hasExit": "已设退场",
     "exitAt": "退场 {end}",
-    "quickBarHint": "一键应用 {n} 小节叠歌"
+    "quickBarHint": "一键应用 {n} 小节叠歌",
+    "halfHint": "叠歌长度减半至 {n} 小节",
+    "doubleHint": "叠歌长度翻倍至 {n} 小节"
   },
   "workspace": {
     "view": "工作区视图",

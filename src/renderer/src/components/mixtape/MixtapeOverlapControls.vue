@@ -66,10 +66,27 @@ const curves = computed(() => {
     }).join(' ')
   )
 })
-const quickBars = [4, 8, 16, 32] as const
+const quickBars = [2, 4, 8, 16, 32] as const
+const halfBars = computed(() => Math.max(1, Math.round(current.value / 2)))
+const doubleBars = computed(() => Math.min(128, Math.max(2, Math.round(current.value * 2))))
+const canHalf = computed(
+  () =>
+    !props.locked &&
+    !props.busy &&
+    halfBars.value < current.value - 0.05 &&
+    !props.preview(halfBars.value, fade.value).reason
+)
+const canDouble = computed(
+  () =>
+    !props.locked &&
+    !props.busy &&
+    doubleBars.value > current.value + 0.05 &&
+    !props.preview(doubleBars.value, fade.value).reason
+)
 function applyQuickBars(n: number) {
   if (props.locked || props.busy) return
-  mode.value = String(n)
+  mode.value = quickBars.includes(n as (typeof quickBars)[number]) ? String(n) : 'custom'
+  if (mode.value === 'custom') custom.value = n
   const previewResult = props.preview(n, fade.value)
   if (!previewResult.reason) emit('apply', n, fade.value)
 }
@@ -102,6 +119,19 @@ function apply() {
     />
     <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.overlap.length')">
       <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="quick-bar-pill"
+        data-overlap-half
+        :disabled="!canHalf"
+        :title="t('mixtape.studio.overlap.halfHint', { n: halfBars })"
+        :aria-label="t('mixtape.studio.overlap.halfHint', { n: halfBars })"
+        @click="applyQuickBars(halfBars)"
+      >
+        ½
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
         v-for="n in quickBars"
         :key="n"
         tag="button"
@@ -116,6 +146,19 @@ function apply() {
         @click="applyQuickBars(n)"
       >
         {{ n }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="quick-bar-pill"
+        data-overlap-double
+        :disabled="!canDouble"
+        :title="t('mixtape.studio.overlap.doubleHint', { n: doubleBars })"
+        :aria-label="t('mixtape.studio.overlap.doubleHint', { n: doubleBars })"
+        @click="applyQuickBars(doubleBars)"
+      >
+        2×
       </BubbleBoxTrigger>
     </div>
     <label

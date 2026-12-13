@@ -1125,7 +1125,9 @@
     "move": "Later tracks move earlier. Incoming starts at {start}, outgoing stops at {end}",
     "hasExit": "Mix-out set",
     "exitAt": "Mix-out {end}",
-    "quickBarHint": "Apply {n}-bar overlap immediately"
+    "quickBarHint": "Apply {n}-bar overlap immediately",
+    "halfHint": "Halve overlap length to {n} bars",
+    "doubleHint": "Double overlap length to {n} bars"
   },
   "workspace": {
     "view": "Workspace view",
