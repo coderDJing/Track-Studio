@@ -12,6 +12,24 @@ defineProps<{ inline?: boolean }>()
 const options = defineModel<MixtapeOrderOptions>({ required: true })
 const { t } = useI18n()
 const keys = ['keyPriority', 'energyWeight'] as const
+const presets = [
+  { id: 'bpm', keyPriority: 0.2, energyWeight: 0.2 },
+  { id: 'balanced', keyPriority: 0.5, energyWeight: 0.35 },
+  { id: 'harmonic', keyPriority: 0.85, energyWeight: 0.25 }
+] as const
+function applyPreset(preset: (typeof presets)[number]) {
+  options.value = {
+    ...options.value,
+    keyPriority: preset.keyPriority,
+    energyWeight: preset.energyWeight
+  }
+}
+function isPresetActive(preset: (typeof presets)[number]) {
+  return (
+    Math.abs(options.value.keyPriority - preset.keyPriority) < 0.01 &&
+    Math.abs(options.value.energyWeight - preset.energyWeight) < 0.01
+  )
+}
 function changeWeight(key: (typeof keys)[number], event: Event) {
   const value = (event.currentTarget as HTMLInputElement).valueAsNumber
   if (Number.isFinite(value)) options.value[key] = value / 100
@@ -49,9 +67,24 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
         {{ t('mixtape.harmonicOrder.reset') }}
       </button>
     </div>
+    <div class="presets" role="group" :aria-label="t('mixtape.harmonicOrder.presets')">
+      <button
+        v-for="preset in presets"
+        :key="preset.id"
+        type="button"
+        :data-order-preset="preset.id"
+        :aria-pressed="isPresetActive(preset)"
+        @click="applyPreset(preset)"
+      >
+        {{ t('mixtape.harmonicOrder.preset_' + preset.id) }}
+      </button>
+    </div>
     <div class="weights">
       <label v-for="key in keys" :key="key">
-        <span>{{ t('mixtape.harmonicOrder.' + key) }}</span>
+        <span class="weight-head">
+          <span>{{ t('mixtape.harmonicOrder.' + key) }}</span>
+          <span class="weight-value">{{ Math.round(options[key] * 100) }}%</span>
+        </span>
         <input
           type="range"
           :autofocus="!inline && key === 'keyPriority'"
@@ -61,7 +94,7 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
           max="100"
           step="5"
           :value="options[key] * 100"
-          @change="changeWeight(key, $event)"
+          @input="changeWeight(key, $event)"
         />
         <span class="ends">
           <span>{{ key === 'keyPriority' ? 'BPM' : t('mixtape.harmonicOrder.weak') }}</span>
@@ -169,6 +202,44 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
 }
 .panel-heading button:hover {
   color: var(--accent);
+}
+.presets {
+  display: flex;
+  gap: 4px;
+  margin-top: 8px;
+}
+.presets button {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.presets button:hover,
+.presets button:focus-visible {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.presets button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+.weight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.weight-value {
+  color: var(--text-weak);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .weights {
   display: grid;

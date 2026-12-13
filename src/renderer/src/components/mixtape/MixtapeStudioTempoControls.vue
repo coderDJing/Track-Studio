@@ -28,6 +28,15 @@ function applyQuickRamp(delta: number) {
   first.value = base
   last.value = Math.min(200, Math.max(60, Number((base + delta).toFixed(2))))
 }
+function stepField(field: 'first' | 'last', delta: number) {
+  const min = screen.value === 'tempoSetMix' ? 60 : 2
+  const max = screen.value === 'tempoScale' ? 999 : 200
+  const base = field === 'first' ? value.value : endpoint.value
+  const safeBase = Number.isFinite(base) ? base : min
+  const next = Math.min(max, Math.max(min, Number((safeBase + delta).toFixed(4))))
+  if (field === 'first') first.value = next
+  else last.value = next
+}
 type Screen =
   | 'modes'
   | 'context'
@@ -297,8 +306,10 @@ watch(screen, (page, _, onCleanup) => {
                 :min="screen === 'tempoSetMix' ? 60 : 2"
                 :max="screen === 'tempoScale' ? 999 : 200"
                 step="any"
-                @keydown.up.prevent="first = Number((value + 1).toFixed(4))"
-                @keydown.down.prevent="first = Number((value - 1).toFixed(4))"
+                @keydown.up.exact.prevent="stepField('first', 1)"
+                @keydown.down.exact.prevent="stepField('first', -1)"
+                @keydown.shift.up.prevent="stepField('first', 0.1)"
+                @keydown.shift.down.prevent="stepField('first', -0.1)"
               />
             </label>
             <label v-if="hasPair"
@@ -310,8 +321,10 @@ watch(screen, (page, _, onCleanup) => {
                 :min="screen === 'tempoSetMix' ? 60 : 2"
                 :max="screen === 'tempoScale' ? 999 : 200"
                 step="any"
-                @keydown.up.prevent="last = Number((endpoint + 1).toFixed(4))"
-                @keydown.down.prevent="last = Number((endpoint - 1).toFixed(4))"
+                @keydown.up.exact.prevent="stepField('last', 1)"
+                @keydown.down.exact.prevent="stepField('last', -1)"
+                @keydown.shift.up.prevent="stepField('last', 0.1)"
+                @keydown.shift.down.prevent="stepField('last', -0.1)"
               />
             </label>
           </div>

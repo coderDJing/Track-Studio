@@ -517,6 +517,12 @@ function changeLoopTempo(clip: MixtapeSampleClip, event: Event) {
   if (result && !props.busy) emit('update', result)
   else field.value = String(before)
 }
+function playClip(clip: MixtapeSampleClip) {
+  if (props.busy || drag) return
+  selectedId.value = clip.id
+  props.closeAudition()
+  void props.mix.startTransportFrom(Math.max(0, clip.startSec))
+}
 function removeSelected(event: MouseEvent | KeyboardEvent) {
   if (!selected.value || props.busy || drag) return
   if (event instanceof KeyboardEvent) {
@@ -619,6 +625,7 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
           :aria-label="`${clipTitle(clip, track)} · ${n(clip.gainDb)} dB`"
           @focus="selectedId = clip.id"
           @pointerdown.stop.prevent="begin($event, clip, duration, 'move')"
+          @dblclick.stop="playClip(clip)"
           @pointermove="move"
           @pointerup="end"
           @pointercancel="cancel"
