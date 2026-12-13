@@ -741,7 +741,8 @@ export function useMixtapeStudioUi(
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
     resolveAllStudioTransitionClashes,
-    applyStudioPresetToAll
+    applyStudioPresetToAll,
+    applyOverlapToAll
   } = useStudioTransitionActions({
     mix,
     ui,
@@ -1061,6 +1062,7 @@ export function useMixtapeStudioUi(
     presetBusy,
     previewOverlap,
     applyOverlap,
+    applyOverlapToAll,
     resizeStudioTransition,
     hasStudioCurve,
     transitionMode(trackId: string) {

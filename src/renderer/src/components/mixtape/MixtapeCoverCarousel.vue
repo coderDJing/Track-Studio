@@ -23,6 +23,7 @@ import {
 import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import { useCoverThumbnails } from '../../pages/modules/songsArea/SongListRows/useCoverThumbnails'
 import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
+import { detectTransitionClash } from '../../composables/mixtape/studioTransitionClash'
 import { useRuntimeStore } from '../../stores/runtime'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
@@ -171,6 +172,13 @@ const cards = computed(() => {
         ? Number((nextBpm - firstBpm).toFixed(1))
         : null
     const bpmWarn = bpmDiff !== null && Math.abs(bpmDiff) / firstBpm > 0.08
+    const clash = link
+      ? detectTransitionClash(
+          link,
+          props.mix.resolveTrackSourceDurationSeconds,
+          props.mix.resolveTrackDurationSeconds
+        )
+      : null
     return {
       song,
       i,
@@ -182,6 +190,7 @@ const cards = computed(() => {
       bars,
       bpmDiff,
       bpmWarn,
+      clash,
       title,
       path: songs.value[i].filePath,
       key: props.mix.formatArrangementKey(song.item.track),
@@ -220,6 +229,10 @@ function playFromCard(id: string, startSec: number) {
   openTrack(id)
   props.mix.transitionAudio.seek(startSec)
   if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
+}
+function resolveCarouselClash(row: TransitionDirectoryRow, nextId: string) {
+  props.studio.selectStudioTransition(row, nextId)
+  props.studio.resolveStudioTransitionClash()
 }
 function syncScroll() {
   left.value = viewport.value?.scrollLeft ?? 0
@@ -667,6 +680,25 @@ async function navigate(event: KeyboardEvent) {
                   }}</em
                 ></span
               >
+              <BubbleBoxTrigger
+                v-if="card.clash && !card.clash.resolved"
+                tag="button"
+                wrapper-tag="span"
+                type="button"
+                class="join-clash"
+                :data-cover-clash="card.next.id"
+                :disabled="studio.presetBusy.value || mix.outputRunning.value"
+                :title="
+                  t('mixtape.studio.coverClashResolveHint', {
+                    out: card.clash.outgoingLabel,
+                    in: card.clash.incomingLabel,
+                    sec: card.clash.totalSec.toFixed(1)
+                  })
+                "
+                @click.stop="resolveCarouselClash(card.link, card.next.id)"
+              >
+                ! {{ card.clash.totalSec.toFixed(0) }}s
+              </BubbleBoxTrigger>
             </template>
             <span v-else class="join-caption">{{
               card.next.start > card.song.end + 0.001

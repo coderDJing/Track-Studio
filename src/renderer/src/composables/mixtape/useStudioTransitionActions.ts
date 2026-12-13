@@ -10,6 +10,7 @@ import {
 } from './clubCraftTransitionPresets'
 import type { TransitionDirectoryRow } from './transitionDirectory'
 import type { TransitionPair } from './transitionPresets'
+import type { OverlapFade } from './transitionLengthFade'
 import {
   buildBatchTransitionClashResolutionChanges,
   buildTransitionClashResolutionChanges,
@@ -125,10 +126,40 @@ export function useStudioTransitionActions({
     )
   }
 
+  async function applyOverlapToAll(bars: number, fade: OverlapFade) {
+    if (presetBusy.value || ui.savingPositionLock.value || mix.sampleClips.busy.value) return
+    if (!Number.isSafeInteger(bars) || bars <= 0) return
+    let applied = 0
+    const rowIds = studioRows.value
+      .filter((row) => row.items.length === 2 && !isStudioPairLocked(row))
+      .map((row) => `${row.items[0].track.id}:${row.items[1].track.id}`)
+    for (const pairKey of rowIds) {
+      const currentRow = studioRows.value.find(
+        (row) =>
+          row.items.length === 2 && `${row.items[0].track.id}:${row.items[1].track.id}` === pairKey
+      )
+      if (!currentRow || isStudioPairLocked(currentRow)) continue
+      const target = ui.audition.resolveTarget(
+        currentRow,
+        currentRow.start + (currentRow.end - currentRow.start) / 2,
+        true
+      )
+      if (!target?.pair) continue
+      const preview = ui.transitionResize.preview(bars, target.pair, fade)
+      if (preview.reason) continue
+      await ui.transitionResize.resize(bars, target.pair, 'auto', fade)
+      applied += 1
+    }
+    if (applied > 0) {
+      ui.showToast(mix.t('mixtape.studio.overlapAppliedToAll', { n: bars, count: applied }))
+    }
+  }
+
   return {
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
     resolveAllStudioTransitionClashes,
-    applyStudioPresetToAll
+    applyStudioPresetToAll,
+    applyOverlapToAll
   }
 }

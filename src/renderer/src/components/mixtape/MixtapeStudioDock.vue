@@ -650,6 +650,7 @@ function isolateTrackStems(trackId: string, mode: TrackStemIsolateMode) {
         @prepare-stems="prepareStudioStems"
         @toggle-lock="toggleStudioPairLock"
         @apply-overlap="applyOverlap"
+        @apply-overlap-all="studio.applyOverlapToAll"
         @select="selectStudioCurve"
         @category="selectStudioCategory"
         @navigate="studio.navigateTransition($event < 0 ? 'previous' : 'next')"

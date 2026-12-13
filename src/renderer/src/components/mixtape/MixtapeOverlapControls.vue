@@ -25,9 +25,11 @@ const props = defineProps<{
   loopInActive?: boolean
   outgoingTail?: TransitionTailState | null
   incomingIntro?: TransitionTailState | null
+  canApplyAll?: boolean
 }>()
 const emit = defineEmits<{
   apply: [bars: number | null, fade: OverlapFade]
+  applyAll: [bars: number, fade: OverlapFade]
   toggleLoop: [side: 'outgoing' | 'incoming']
   toggleMuteTail: [tail: TransitionTailState]
   toggleMuteIntro: [intro: TransitionTailState]
@@ -190,6 +192,18 @@ function apply() {
     <button type="submit" data-overlap-apply :disabled="busy || !valid || !!model.reason">
       {{ t('mixtape.studio.overlap.apply') }}
     </button>
+    <BubbleBoxTrigger
+      v-if="canApplyAll && bars !== null && valid"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      data-overlap-apply-all
+      :disabled="busy || locked"
+      :title="t('mixtape.studio.overlap.applyAllHint', { n: bars })"
+      @click="bars !== null && emit('applyAll', bars, fade)"
+    >
+      {{ t('mixtape.studio.overlap.applyAll') }}
+    </BubbleBoxTrigger>
     <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.loopOutBtn')">
       <BubbleBoxTrigger
         tag="button"

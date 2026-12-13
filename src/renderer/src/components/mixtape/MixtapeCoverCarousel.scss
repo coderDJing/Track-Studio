@@ -311,6 +311,24 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.join-clash {
+  position: absolute;
+  top: calc(100% + 28px);
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--studio-amber) 60%, var(--border));
+  background: color-mix(in srgb, var(--studio-amber) 16%, var(--bg-elev));
+  color: var(--studio-amber);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.join-clash:hover:enabled {
+  background: color-mix(in srgb, var(--studio-amber) 26%, var(--bg-elev));
+}
 .page-arrow {
   width: 22px;
   height: 28px;

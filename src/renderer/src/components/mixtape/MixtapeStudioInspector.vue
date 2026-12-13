@@ -92,6 +92,7 @@ const emit = defineEmits<{
   toggleLock: []
   close: []
   applyOverlap: [bars: number | null, fade: OverlapFade]
+  applyOverlapAll: [bars: number, fade: OverlapFade]
   prepareStems: []
   resolveClash: [mode?: ClashResolveMode]
   toggleLoop: [side: TransitionLoopSide]
@@ -550,7 +551,9 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
       :loop-in-active="loopInActive"
       :outgoing-tail="outgoingTail"
       :incoming-intro="incomingIntro"
+      :can-apply-all="canPrevious || canNext"
       @apply="(bars, fade) => emit('applyOverlap', bars, fade)"
+      @apply-all="(bars, fade) => emit('applyOverlapAll', bars, fade)"
       @toggle-loop="emit('toggleLoop', $event)"
       @toggle-mute-tail="emit('toggleMuteTail', $event)"
       @toggle-mute-intro="emit('toggleMuteIntro', $event)"
