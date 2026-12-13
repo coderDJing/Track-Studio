@@ -32,6 +32,7 @@ import {
 } from '../../composables/mixtape/studioMixPoints'
 import MixtapeMixPoints from './MixtapeMixPoints.vue'
 import MixtapeHarmonizeSteps from './MixtapeHarmonizeSteps.vue'
+import MixtapeSetJourneyGraph from './MixtapeSetJourneyGraph.vue'
 
 const { mix, order, harmonize } = defineProps<{
   harmonize?: boolean
@@ -94,6 +95,25 @@ const tempoJoins = computed(
 )
 const reversals = computed(() => tempoJoins.value.filter((join) => join?.reversed).length)
 const overGap = computed(() => tempoJoins.value.filter((join) => join?.excess).length)
+const previewJourneyItems = computed(() => {
+  const rows = plan.value?.rows
+  if (!rows || rows.length < 2) return []
+  const byId = new Map(mix.tracks.value.map((track) => [track.id, track]))
+  return rows.map((row, index) => {
+    const track = byId.get(row.id)
+    const move = joins.value[index]
+    const tempoJoin = tempoJoins.value[index]
+    return {
+      id: row.id,
+      order: index + 1,
+      title: row.title,
+      bpm: Number(row.bpm) || 120,
+      key: row.key || '',
+      energy: track?.energyScore,
+      hasAlert: move === 'distant' || !!tempoJoin?.excess
+    }
+  })
+})
 const comparison = computed(() => {
   if (!plan.value || order.rows.value.length < 2) return null
   const beforeRows = order.rows.value.map(({ item }) => ({
@@ -378,6 +398,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
       }}</span>
     </p>
     <p v-if="auditionFailed" role="alert">{{ t('mixtape.studio.autoMixPreviewError') }}</p>
+    <MixtapeSetJourneyGraph
+      v-if="previewJourneyItems.length >= 2 && (!harmonize || step !== 2)"
+      :items="previewJourneyItems"
+    />
     <table v-if="plan?.rows.length && (!harmonize || step !== 2)">
       <thead>
         <tr>
