@@ -281,6 +281,23 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
     if (!event.repeat && !props.disabled && !props.controls.busy) props.controls.toggle(effect)
     return
   }
+  if ((event.ctrlKey || event.metaKey) && event.code === 'KeyD') {
+    if (!props.controls.insertBlock || props.disabled || props.controls.busy) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat) return
+    const dup = planDuplicateFxBlock(rangeOf(effect))
+    const constrained =
+      dup && props.controls.constrainRange ? props.controls.constrainRange(effect, dup) : dup
+    if (constrained) props.controls.insertBlock(effect, constrained)
+    return
+  }
+  if (event.key === 'Home' && !props.disabled && !props.controls.busy && canFill(effect)) {
+    event.preventDefault()
+    event.stopPropagation()
+    fill(effect)
+    return
+  }
   if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || props.controls.busy || props.disabled)
     return
   event.preventDefault()

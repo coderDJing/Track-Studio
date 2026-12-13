@@ -125,6 +125,13 @@ function key(e: KeyboardEvent, edge: VstEdge) {
     if (!e.repeat && canEdit() && !e.ctrlKey && !e.metaKey && !e.altKey) v.remove()
     return
   }
+  if (e.code === 'KeyB' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    if (!canEdit()) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) void v.change({ bypass: !slot.value?.bypass })
+    return
+  }
   if (e.key === 'Escape') return cancel()
   if (!['ArrowLeft', 'ArrowRight'].includes(e.key) || disabled || drag || v.locked.value) return
   e.preventDefault()
