@@ -40,6 +40,7 @@ const { t } = useI18n()
 const name = ref('')
 const tr = (k: string) => t('mixtape.studio.' + k)
 const panel = ref<HTMLElement>()
+const importInput = ref<HTMLInputElement>()
 const entries = shallowRef<{ key: string; preset: PersonalPreset }[]>([])
 const sides = computed(() => presetSides(props.row, props.sourceDurationOf))
 const canCapture = computed(
@@ -156,6 +157,49 @@ function applyAll(entry: (typeof entries.value)[number]) {
   }
   emit('apply', result.changes)
   panel.value?.hidePopover()
+}
+function exportPresetsJson() {
+  if (!entries.value.length) return
+  const payload = JSON.stringify(
+    { version: 1, presets: entries.value.map((entry) => entry.preset) },
+    null,
+    2
+  )
+  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'frkb-transition-presets.json'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+  message.value = tr('presetExported')
+}
+async function onImportPresetsFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const raw = JSON.parse(await file.text()) as { presets?: unknown } | unknown[]
+    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.presets) ? raw.presets : []
+    let imported = 0
+    const stamp = Date.now()
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i] as Partial<PersonalPreset> | null
+      if (!item || typeof item !== 'object' || typeof item.name !== 'string' || !item.name.trim())
+        continue
+      localStorage.setItem(`${prefix}${stamp}-${i}`, JSON.stringify(item))
+      imported += 1
+    }
+    entries.value = readPersonalPresets().items
+    message.value = imported
+      ? t('mixtape.studio.presetImportedCount', { count: imported })
+      : tr('presetImportInvalid')
+  } catch {
+    message.value = tr('presetImportInvalid')
+  }
 }
 function startRename(entry: (typeof entries.value)[number]) {
   pending.value = ''
@@ -309,8 +353,43 @@ onBeforeUnmount(() => {
         {{ t('common.save') }}
       </button>
     </form>
-    <div v-if="entries.length" class="library-heading">
-      <strong>{{ tr('personalPresets') }} · {{ entries.length }}</strong>
+    <div class="library-heading">
+      <strong
+        >{{ tr('personalPresets')
+        }}<template v-if="entries.length"> · {{ entries.length }}</template></strong
+      >
+      <div class="library-io-actions">
+        <BubbleBoxTrigger
+          v-if="entries.length"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="preset-io-btn"
+          data-preset-export
+          :title="tr('presetExportHint')"
+          @click="exportPresetsJson"
+        >
+          {{ tr('presetExport') }}
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="preset-io-btn"
+          data-preset-import
+          :title="tr('presetImportHint')"
+          @click="importInput?.click()"
+        >
+          {{ tr('presetImport') }}
+        </BubbleBoxTrigger>
+        <input
+          ref="importInput"
+          type="file"
+          accept=".json,application/json"
+          hidden
+          @change="onImportPresetsFile"
+        />
+      </div>
       <input
         v-if="entries.length > 3"
         v-model="search"
@@ -566,7 +645,18 @@ small {
 .library-heading {
   border-top: 1px solid var(--border);
   padding-top: 8px;
-  gap: 12px;
+  gap: 8px;
+}
+.library-io-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.preset-io-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
 }
 .personal-preset-row {
   display: grid;

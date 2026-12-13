@@ -113,7 +113,10 @@ const entries = computed(() => {
           mix.resolveTrackDurationSeconds
         )
       : null
-    const hasAlert = move === 'distant' || bpmJump || !!(clash && !clash.resolved)
+    const prevRow = all[i - 1]
+    const gapSec = prevRow ? Number(Math.max(0, start - prevRow.end).toFixed(1)) : 0
+    const hasGap = i > 0 && !entrance && gapSec >= 0.2
+    const hasAlert = move === 'distant' || bpmJump || hasGap || !!(clash && !clash.resolved)
     const gainBadge = summarizeTrackGainBadge(item.track)
     return {
       ...item,
@@ -124,6 +127,8 @@ const entries = computed(() => {
       previous,
       entrance,
       clash,
+      gapSec,
+      hasGap,
       gainBadge,
       group,
       linked,
@@ -896,6 +901,17 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
           >
             {{ item.entrance.items.map(({ track }) => track.mixOrder).join(' → ')
             }}<em v-if="item.clash && !item.clash.resolved" class="clash-dot">!</em>
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            v-else-if="item.hasGap"
+            tag="button"
+            type="button"
+            class="track-transition is-clash"
+            data-track-gap
+            :title="t('mixtape.studio.trackGapAlertHint', { sec: item.gapSec.toFixed(1) })"
+            @click.stop="emit('locate', item.track.id)"
+          >
+            {{ t('mixtape.studio.trackGapBadge', { sec: item.gapSec.toFixed(1) }) }}
           </BubbleBoxTrigger>
           <span v-else>—</span>
         </td>
