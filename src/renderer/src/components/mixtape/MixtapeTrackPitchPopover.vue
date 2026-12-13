@@ -26,9 +26,18 @@ function handlePopoverKeydown(event: KeyboardEvent) {
   } else if (event.key === 'ArrowDown' && shift.value > -MAX_PITCH_SEMITONES) {
     event.preventDefault()
     void tool.change(shift.value - 1)
-  } else if (event.key === '0' && shift.value !== 0) {
+  } else if ((event.key === '0' || event.key === 'Home') && shift.value !== 0) {
     event.preventDefault()
     void tool.change(0)
+  } else if (
+    (event.key === 'm' || event.key === 'M') &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    bestMatch.value
+  ) {
+    event.preventDefault()
+    void tool.change(bestMatch.value.shift)
   }
 }
 const profile = computed(() => tool.settings.value.pitchProfile)

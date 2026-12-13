@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SET_AUTO_ORDER_MODES, type SetAutoOrderMode } from '@shared/setAutoOrder'
 import {
@@ -195,6 +195,15 @@ async function apply() {
     saving.value = false
   }
 }
+function onOrderKeyDown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented || saving.value) return
+  const target = e.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+  e.preventDefault()
+  emit('close')
+}
+onMounted(() => window.addEventListener('keydown', onOrderKeyDown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
 </script>
 <template>
   <section
@@ -420,8 +429,15 @@ async function apply() {
           <td>
             <span v-if="row.from !== i + 1">{{ row.from }} → </span>{{ i + 1 }}
           </td>
-          <td>
-            {{ row.title }} <small v-if="row.locked">{{ t('mixtape.harmonicOrder.linked') }}</small>
+          <td class="order-title-cell">
+            <BubbleBoxTrigger
+              tag="span"
+              class="order-title"
+              :title="row.title"
+              only-when-overflow
+              >{{ row.title }}</BubbleBoxTrigger
+            >
+            <small v-if="row.locked">{{ t('mixtape.harmonicOrder.linked') }}</small>
           </td>
           <td>{{ formatPlayerTime(row.at) }}</td>
           <td>
@@ -578,6 +594,18 @@ th {
   text-align: start;
   padding: 3px 8px;
   border-bottom: 1px solid var(--border);
+}
+.order-title-cell {
+  max-width: 280px;
+}
+.order-title {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  color: var(--text);
 }
 td span,
 small,

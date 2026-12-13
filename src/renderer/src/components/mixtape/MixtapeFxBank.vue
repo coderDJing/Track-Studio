@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, watchEffect, inject, onScopeDispose } from 'vue'
+import { computed, nextTick, ref, watch, watchEffect, inject, onScopeDispose } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   studioFxGroups,
@@ -91,6 +91,41 @@ function changeBank(event: Event) {
       next.items[0]
   )
 }
+async function onBankKeyDown(event: KeyboardEvent) {
+  if (
+    props.busy ||
+    props.fx.busy ||
+    event.defaultPrevented ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  const items = bank.value.items
+  if (!items.length) return
+  if (event.key === ' ' && (event.target as HTMLElement | null)?.classList.contains('name')) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.fx.toggle(selected.value)
+    return
+  }
+  const index = items.indexOf(selected.value)
+  let nextIndex: number
+  if (event.key === 'ArrowDown')
+    nextIndex = Math.min(items.length - 1, (index < 0 ? -1 : index) + 1)
+  else if (event.key === 'ArrowUp') nextIndex = Math.max(0, (index < 0 ? 1 : index) - 1)
+  else if (event.key === 'Home') nextIndex = 0
+  else if (event.key === 'End') nextIndex = items.length - 1
+  else return
+  event.preventDefault()
+  event.stopPropagation()
+  const nextEffect = items[nextIndex]
+  if (nextEffect !== selected.value) props.fx.select(nextEffect)
+  await nextTick()
+  const row = bankList.value?.children.item(nextIndex)
+  row?.querySelector<HTMLElement>('.name')?.focus({ preventScroll: true })
+}
 </script>
 <template>
   <div class="bank" :class="{ 'track-shape': !audition }">
@@ -134,7 +169,7 @@ function changeBank(event: Event) {
         >
       </div>
     </section>
-    <section v-else ref="bankList" class="bank-list">
+    <section v-else ref="bankList" class="bank-list" @keydown="onBankKeyDown">
       <div
         v-for="effect in bank.items"
         :key="effect"

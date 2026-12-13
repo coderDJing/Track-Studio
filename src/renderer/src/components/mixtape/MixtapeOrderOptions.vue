@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import singleCheckbox from '../singleCheckbox.vue'
@@ -34,6 +35,18 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
   const value = (event.currentTarget as HTMLInputElement).valueAsNumber
   if (Number.isFinite(value)) options.value[key] = value / 100
 }
+function resetWeight(key: (typeof keys)[number]) {
+  options.value = { ...options.value, [key]: defaultMixtapeOrderOptions[key] }
+}
+const isModified = computed(
+  () =>
+    Math.abs(options.value.keyPriority - defaultMixtapeOrderOptions.keyPriority) >= 0.005 ||
+    Math.abs(options.value.energyWeight - defaultMixtapeOrderOptions.energyWeight) >= 0.005 ||
+    options.value.allowPitch !== defaultMixtapeOrderOptions.allowPitch ||
+    options.value.keepFirst !== defaultMixtapeOrderOptions.keepFirst ||
+    options.value.keepLast !== defaultMixtapeOrderOptions.keepLast ||
+    options.value.tempoDirection !== defaultMixtapeOrderOptions.tempoDirection
+)
 </script>
 
 <template>
@@ -42,6 +55,7 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
     tag="button"
     type="button"
     class="order-options-trigger"
+    :class="{ 'is-modified': isModified }"
     popovertarget="order-options-panel"
     :title="t('mixtape.harmonicOrder.options')"
     :aria-label="t('mixtape.harmonicOrder.options')"
@@ -63,7 +77,11 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
   >
     <div class="panel-heading">
       <strong>{{ t('mixtape.harmonicOrder.options') }}</strong>
-      <button type="button" @click="options = { ...defaultMixtapeOrderOptions }">
+      <button
+        type="button"
+        :disabled="!isModified"
+        @click="options = { ...defaultMixtapeOrderOptions }"
+      >
         {{ t('mixtape.harmonicOrder.reset') }}
       </button>
     </div>
@@ -95,6 +113,7 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
           step="5"
           :value="options[key] * 100"
           @input="changeWeight(key, $event)"
+          @dblclick="resetWeight(key)"
         />
         <span class="ends">
           <span>{{ key === 'keyPriority' ? 'BPM' : t('mixtape.harmonicOrder.weak') }}</span>
@@ -122,6 +141,7 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
 </template>
 <style scoped>
 .order-options-trigger {
+  position: relative;
   display: grid;
   place-items: center;
   padding: 4px;
@@ -131,6 +151,16 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
   color: var(--text-secondary);
   cursor: pointer;
   anchor-name: --order-options;
+}
+.order-options-trigger.is-modified::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--studio-amber, var(--accent));
 }
 .order-options-trigger:hover,
 .order-options-trigger:focus-visible {
@@ -200,8 +230,12 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
   padding: 3px;
   cursor: pointer;
 }
-.panel-heading button:hover {
+.panel-heading button:hover:enabled {
   color: var(--accent);
+}
+.panel-heading button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .presets {
   display: flex;

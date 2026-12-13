@@ -58,6 +58,38 @@ const lines = computed(() => [
   studioMixGraph(mix.value.style, 'incoming', mix.value.personal)
 ])
 const choices = (keys: readonly string[]) => keys.map((value) => ({ label: tr(value), value }))
+function onPreviewKeyDown(e: KeyboardEvent) {
+  if (
+    props.busy ||
+    !props.monitor ||
+    !(props.plan.valid || props.plan.unchanged) ||
+    e.metaKey ||
+    e.ctrlKey ||
+    e.altKey ||
+    e.shiftKey
+  )
+    return
+  const audibleIndices = pairs.value
+    .map((entry, idx) => (entry.row.join ? idx : -1))
+    .filter((idx) => idx >= 0)
+  if (!audibleIndices.length) return
+  if (e.key === ' ') {
+    e.preventDefault()
+    toggle(active.value !== null ? active.value : audibleIndices[0])
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const currentPos = active.value === null ? -1 : audibleIndices.indexOf(active.value)
+    const nextPos =
+      e.key === 'ArrowDown'
+        ? currentPos < 0 || currentPos >= audibleIndices.length - 1
+          ? 0
+          : currentPos + 1
+        : currentPos <= 0
+          ? audibleIndices.length - 1
+          : currentPos - 1
+    toggle(audibleIndices[nextPos])
+  }
+}
 </script>
 <template>
   <div data-auto-mix class="mix">
@@ -165,7 +197,7 @@ const choices = (keys: readonly string[]) => keys.map((value) => ({ label: tr(va
         plan.valid || plan.unchanged ? formatCueOverlapTime(plan.durationSec) : '—'
       }}</strong>
     </div>
-    <div class="preview" tabindex="0">
+    <div class="preview" tabindex="0" @keydown="onPreviewKeyDown">
       <div class="line heading">
         <span>#</span><span>{{ tr('out') }} · {{ tr('sourceTime') }}</span
         ><span>{{ tr('length') }}</span

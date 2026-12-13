@@ -271,10 +271,11 @@ const position = computed(() =>
         @input="!busy && (drag = readSlider($event))"
         @change="release"
         @pointercancel="drag = undefined"
-        @keydown.left.prevent="moveBy(-1)"
-        @keydown.right.prevent="moveBy(1)"
-        @keydown.up.prevent="moveBy(1)"
-        @keydown.down.prevent="moveBy(-1)"
+        @keydown.left.prevent="moveBy($event.shiftKey ? -4 : -1)"
+        @keydown.right.prevent="moveBy($event.shiftKey ? 4 : 1)"
+        @keydown.up.prevent="moveBy($event.shiftKey ? 4 : 1)"
+        @keydown.down.prevent="moveBy($event.shiftKey ? -4 : -1)"
+        @keydown.home.prevent="setTiming({ pivot: 0.5 })"
         @dblclick="setTiming({ pivot: 0.5 })"
       />
     </div>
