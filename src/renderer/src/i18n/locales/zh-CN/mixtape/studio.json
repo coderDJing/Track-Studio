@@ -1017,6 +1017,7 @@
   "resolveAllClashes": "一键避让冲突",
   "resolveAllClashesHint": "自动批量消解当前工程内全部 {count} 处转场主段/人声冲突（有分轨走人声分轨避让，未分轨走中频避让，支持撤销）",
   "channelReset": "重置当前曲目通道（增益 / 压缩 / 声像）",
+  "channelApplyAll": "将当前通道参数（增益 / 压缩 / 声像）应用到全部曲目",
   "channelResetAll": "重置全部通道",
   "channelClearMonitor": "恢复全部发声",
   "channelClearMonitorHint": "一键取消所有轨道与曲目的独奏和静音状态",

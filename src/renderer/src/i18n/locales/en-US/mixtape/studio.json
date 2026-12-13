@@ -1017,6 +1017,7 @@
   "resolveAllClashes": "Resolve Clashes",
   "resolveAllClashesHint": "Auto-duck all {count} unresolved vocal/phrase clashes across the mix (Vocal Stem when available, otherwise Mid EQ, undoable)",
   "channelReset": "Reset track channel (Gain / Comp / Pan)",
+  "channelApplyAll": "Apply this channel strip (Gain / Comp / Pan) to all tracks",
   "channelResetAll": "Reset all channels",
   "channelClearMonitor": "Unmute / Unsolo all",
   "channelClearMonitorHint": "Clear all active solo and mute states across decks and tracks",

@@ -11,7 +11,11 @@ import {
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
 const props = defineProps<{ mix: ReturnType<typeof useMixtape>; disabled: boolean }>()
-const emit = defineEmits<{ locate: [id: string]; save: [id: string, channel: TrackChannel] }>()
+const emit = defineEmits<{
+  locate: [id: string]
+  save: [id: string, channel: TrackChannel]
+  applyAll: [channel: TrackChannel]
+}>()
 const { t } = useI18n()
 const list = ref<HTMLElement>()
 const songs = computed(() =>
@@ -119,11 +123,16 @@ function isAudible(song: { id: string; laneIndex: number }) {
   if (m.mutedTracks.value.has(song.id)) return false
   return m.isLaneAudible(song.laneIndex)
 }
-function toggleSolo(laneIndex: number) {
-  props.mix.laneMonitor.select(props.mix.laneMonitor.solo.value === laneIndex ? null : laneIndex)
+function toggleSolo(trackId: string) {
+  const active = props.mix.laneMonitor.trackSolo.value?.id === trackId
+  props.mix.laneMonitor.selectTrack(active ? null : trackId)
 }
-function toggleMute(laneIndex: number) {
-  props.mix.laneMonitor.toggleMute(laneIndex)
+function toggleMute(trackId: string) {
+  props.mix.laneMonitor.toggleTrackMute(trackId)
+}
+function applyChannelToAll(id: string) {
+  if (props.disabled || !isModified(id) || songs.value.length < 2) return
+  emit('applyAll', { ...current(id) })
 }
 function playFromChannel(song: { id: string; startSec: number }) {
   emit('locate', song.id)
@@ -162,10 +171,10 @@ function playFromChannel(song: { id: string; startSec: number }) {
             wrapper-tag="span"
             type="button"
             class="strip-chip"
-            :aria-pressed="mix.laneMonitor.solo.value === song.laneIndex"
+            :aria-pressed="mix.laneMonitor.trackSolo.value?.id === song.id"
             :title="t('mixtape.studio.soloTrack')"
             :aria-label="t('mixtape.studio.soloTrack')"
-            @click="toggleSolo(song.laneIndex)"
+            @click="toggleSolo(song.id)"
             >S</BubbleBoxTrigger
           >
           <BubbleBoxTrigger
@@ -173,11 +182,24 @@ function playFromChannel(song: { id: string; startSec: number }) {
             wrapper-tag="span"
             type="button"
             class="strip-chip is-mute"
-            :aria-pressed="mix.laneMonitor.muted.value.has(song.laneIndex)"
+            :aria-pressed="mix.laneMonitor.mutedTracks.value.has(song.id)"
             :title="t('mixtape.studio.muteSong')"
             :aria-label="t('mixtape.studio.muteSong')"
-            @click="toggleMute(song.laneIndex)"
+            @click="toggleMute(song.id)"
             >M</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            v-if="songs.length > 1"
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="strip-chip"
+            data-channel-apply-all
+            :disabled="disabled || !isModified(song.id)"
+            :title="t('mixtape.studio.channelApplyAll')"
+            :aria-label="t('mixtape.studio.channelApplyAll')"
+            @click="applyChannelToAll(song.id)"
+            >⇄</BubbleBoxTrigger
           >
           <BubbleBoxTrigger
             tag="button"

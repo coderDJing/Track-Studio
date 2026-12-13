@@ -152,6 +152,15 @@ async function resetAllChannels() {
   }
   await save({ tracks: cleared })
 }
+async function applyChannelToAll(channel: TrackChannel) {
+  if (disabled.value || !props.mix.tracks.value.length) return
+  const batch: Record<string, TrackChannel> = {}
+  for (const track of props.mix.tracks.value) {
+    batch[track.id] = { ...channel }
+    previewStudioChannel(track.id, channel)
+  }
+  await save({ tracks: batch })
+}
 function toggle(key: Bank | 'autoGain') {
   bypassedSnapshot.value = null
   void save(
@@ -312,6 +321,7 @@ function text(param: Param) {
       :disabled="disabled"
       @locate="emit('locate', $event)"
       @save="saveChannel"
+      @apply-all="applyChannelToAll"
     />
     <div v-if="plugins && monitor" class="master-vst">
       <MixtapeVstRack ref="rackView" :v="rack" :mix="mix" />
