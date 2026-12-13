@@ -25,6 +25,9 @@ const filteredGroups = computed(() => {
     }))
     .filter((group) => group.rows.length > 0)
 })
+const filteredCount = computed(() =>
+  filteredGroups.value.reduce((total, group) => total + group.rows.length, 0)
+)
 const anchor = useTemplateRef<HTMLButtonElement>('anchor')
 const bubble = useTemplateRef<InstanceType<typeof bubbleBox>>('bubble')
 const panel = useTemplateRef<HTMLElement>('panel')
@@ -135,17 +138,22 @@ watch(panel, (el, _, onCleanup) => {
     <div ref="panel" :id="guideId" class="shortcut-guide" role="tooltip" @wheel.stop>
       <div class="shortcut-guide__head">
         <h2>{{ t('mixtape.shortcuts.title') }}</h2>
-        <input
-          ref="searchInput"
-          v-model="query"
-          type="search"
-          class="shortcut-guide__search"
-          data-shortcut-search
-          :placeholder="t('mixtape.studio.shortcutSearchPlaceholder')"
-          :aria-label="t('mixtape.studio.shortcutSearchPlaceholder')"
-          @keydown.stop
-          @click.stop
-        />
+        <div class="shortcut-guide__search-wrap">
+          <input
+            ref="searchInput"
+            v-model="query"
+            type="search"
+            class="shortcut-guide__search"
+            data-shortcut-search
+            :placeholder="t('mixtape.studio.shortcutSearchPlaceholder')"
+            :aria-label="t('mixtape.studio.shortcutSearchPlaceholder')"
+            @keydown.stop
+            @click.stop
+          />
+          <output v-if="query.trim()" class="shortcut-guide__count" aria-live="polite">{{
+            filteredCount
+          }}</output>
+        </div>
       </div>
       <div v-if="filteredGroups.length" class="shortcut-guide__groups">
         <section v-for="group in filteredGroups" :key="group.title">
@@ -210,6 +218,18 @@ watch(panel, (el, _, onCleanup) => {
   margin: 0 0 12px;
   font-size: 14px;
   font-weight: 600;
+}
+.shortcut-guide__search-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.shortcut-guide__count {
+  font-size: 11px;
+  color: var(--text-weak);
+  font-variant-numeric: tabular-nums;
+  min-width: 2ch;
+  text-align: right;
 }
 .shortcut-guide__groups {
   display: grid;

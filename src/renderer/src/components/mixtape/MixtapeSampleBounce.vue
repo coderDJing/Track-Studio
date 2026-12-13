@@ -172,6 +172,19 @@ async function perform(action: 'preview' | 'replace' | 'export') {
     busy.value = false
   }
 }
+function handleBounceKeyDown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (
+    event.key === ' ' &&
+    !event.repeat &&
+    !(
+      event.target instanceof HTMLElement && event.target.closest('input, textarea, select, button')
+    )
+  ) {
+    event.preventDefault()
+    void perform('preview')
+  }
+}
 </script>
 <template>
   <dialog
@@ -180,7 +193,7 @@ async function perform(action: 'preview' | 'replace' | 'export') {
     aria-modal="true"
     aria-labelledby="bounce-heading"
     @cancel.prevent="close"
-    @keydown.stop
+    @keydown="handleBounceKeyDown"
     @pointerdown.stop
   >
     <header>
