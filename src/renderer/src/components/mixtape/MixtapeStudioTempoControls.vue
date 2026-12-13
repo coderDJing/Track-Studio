@@ -18,7 +18,7 @@ const { t } = useI18n()
 const modes = ['glide', 'manual', 'fixed'] as const
 const labels = { glide: 'tempoAuto', manual: 'tempoManual', fixed: 'tempoConstant' } as const
 const quickBpms = [120, 124, 128, 132, 140] as const
-const quickRamps = [4, 8] as const
+const quickRamps = [-4, 4, 8] as const
 function applyQuickBpm(bpm: number) {
   first.value = bpm
   last.value = bpm
@@ -332,7 +332,7 @@ watch(screen, (page, _, onCleanup) => {
               :aria-pressed="Number((endpoint - value).toFixed(2)) === delta"
               @click="applyQuickRamp(delta)"
             >
-              +{{ delta }}
+              {{ delta > 0 ? '+' + delta : delta }}
             </button>
           </div>
           <footer>

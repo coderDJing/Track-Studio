@@ -395,6 +395,8 @@ function toggleMenuReview() {
               />
               <MixtapeStudioOverview
                 :markers="showMarkers ? projectMarkers.items.value : []"
+                :loop-range="loopRegion.range.value"
+                :loop-active="loopRegion.active.value"
                 :mix="mixtape"
                 @zoom-in="handleZoomIn"
                 @zoom-out="handleZoomOut"

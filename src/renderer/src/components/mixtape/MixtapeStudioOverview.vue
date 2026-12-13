@@ -21,9 +21,11 @@ import type { StudioMarker } from '@shared/mixtapeStudioMarkers'
 import { formatPlayerTime } from '@shared/playerTime'
 import { listTransitionRanges } from '@renderer/composables/mixtape/transitionDirectory'
 
-const { mix, markers } = defineProps<{
+const { mix, markers, loopRange, loopActive } = defineProps<{
   mix: ReturnType<typeof useMixtape>
   markers: StudioMarker[]
+  loopRange?: { start: number; end: number } | null
+  loopActive?: boolean
 }>()
 const flags = computed(() => {
   const scale = mix.resolveSampleTimelineScale()
@@ -65,6 +67,14 @@ const transitionZones = computed(() => {
       width: Math.max(2, (row.end - row.start) * scale)
     })
   }))
+})
+const loopZoneStyle = computed(() => {
+  if (!hasArrangement.value || !loopRange || !(loopRange.end > loopRange.start)) return null
+  const scale = mix.resolveSampleTimelineScale()
+  return mix.resolveOverviewTrackStyle({
+    startX: TIMELINE_SIDE_PADDING_PX + loopRange.start * scale,
+    width: Math.max(2, (loopRange.end - loopRange.start) * scale)
+  })
 })
 const hasPhrasePair = computed(
   () => mix.tracks.value.filter((track) => track.studioSongStructure?.sections.length).length >= 2
@@ -205,6 +215,13 @@ function nudgeOverview(event: KeyboardEvent) {
           :key="zone.key"
           class="overview-transition-zone"
           :style="zone.style"
+          aria-hidden="true"
+        />
+        <i
+          v-if="loopZoneStyle"
+          class="overview-loop-zone"
+          :class="{ 'is-active': loopActive }"
+          :style="loopZoneStyle"
           aria-hidden="true"
         />
         <i
@@ -511,5 +528,19 @@ function nudgeOverview(event: KeyboardEvent) {
   width: 1px;
   background: var(--danger-text);
   pointer-events: none;
+}
+
+.overview-loop-zone {
+  position: absolute;
+  inset-block: 1px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-block: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 2px;
+}
+
+.overview-loop-zone.is-active {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-block-color: var(--accent);
 }
 </style>
