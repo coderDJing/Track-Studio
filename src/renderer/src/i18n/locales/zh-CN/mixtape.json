@@ -815,6 +815,8 @@
     "envelopePasteHint": "将已复制的自动化曲线按当前曲目时长比例粘贴",
     "envelopeFlip": "镜像曲线",
     "envelopeFlipHint": "将当前自动化曲线按时间轴水平镜像（淡出与淡入互转）",
+    "envelopeResetLane": "重置此轨",
+    "envelopeResetLaneHint": "仅将当前曲目的这一条自动化曲线重置为默认平直线",
     "sampleExport": "导出素材为 WAV",
     "sampleCurve": {
       "label": "编辑曲线",

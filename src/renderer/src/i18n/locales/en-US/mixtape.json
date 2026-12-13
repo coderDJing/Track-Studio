@@ -815,6 +815,8 @@
     "envelopePasteHint": "Paste the copied automation curve scaled to the current track duration",
     "envelopeFlip": "Flip curve",
     "envelopeFlipHint": "Mirror this automation curve horizontally (turn fade-out into fade-in)",
+    "envelopeResetLane": "Reset lane",
+    "envelopeResetLaneHint": "Reset only this automation lane on the current track to flat 0 dB",
     "sampleExport": "Export sample as WAV",
     "sampleCurve": {
       "label": "Edit curve",

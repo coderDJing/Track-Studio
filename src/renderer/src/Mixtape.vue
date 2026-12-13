@@ -53,6 +53,7 @@ import {
 } from './composables/mixtape/studioTimelineGeometry'
 import { useMixtape } from '@renderer/composables/useMixtape'
 import { useMixtapePageUi } from '@renderer/composables/mixtape/useMixtapePageUi'
+import { useMixtapeDialogsLayerBindings } from '@renderer/composables/mixtape/useMixtapeDialogsLayerBindings'
 import { useMixtapeWindowUserGuide } from '@renderer/composables/mixtape/useMixtapeWindowUserGuide'
 import UserGuideCard from '@renderer/components/userGuide/UserGuideCard.vue'
 const arrangementLanes =
@@ -109,18 +110,8 @@ const {
   preRenderPercent,
   timelineRootRef,
   rulerRef,
-  trackContextMenuVisible,
-  trackContextMenuStyle,
-  trackMenuMasterTempoChecked,
-  beatAlignDialogVisible,
-  beatAlignTrack,
-  handleBeatAlignDialogCancel,
   transportPlaying,
   transportDecoding,
-  transportPreloading,
-  transportPreloadDone,
-  transportPreloadTotal,
-  transportPreloadPercent,
   playheadVisible,
   playheadSec,
   rulerMinuteTicks,
@@ -137,41 +128,12 @@ const {
   timelineScrollLeft,
   timelineViewportWidth,
   timelineCanvasRef,
-  bpmAnalysisActive,
-  bpmAnalysisFailed,
-  bpmAnalysisFailedCount,
-  bpmAnalysisFailedReason,
-  dismissBpmAnalysisFailure,
-  retryBpmAnalysis,
   handleMixtapeSongDragEnter,
   handleMixtapeSongDragOver,
   handleMixtapeSongDragLeave,
   handleMixtapeSongDrop,
-  sampleOutput,
-  outputDialogVisible,
-  chapterDialogVisible,
-  chapterText,
-  updateChapterText,
-  closeChapterDialog,
-  outputPath,
-  outputFormat,
-  outputFilename,
   outputRunning,
-  outputProgressText,
-  outputProgressPercent,
-  handleOutputDialogConfirm,
-  handleOutputDialogCancel,
-  handleOutputCancelRunning,
-  stemSeparationProgressVisible,
-  stemSeparationProgressPercent,
-  stemSeparationProgressText,
-  stemSeparationRunningProgressLines,
-  handleRetryTrackStem,
-  autoGainDialogVisible,
-  autoGainReferenceTrackId,
-  autoGainReferenceFeedback,
-  autoGainBusy,
-  autoGainProgressText
+  handleRetryTrackStem
 } = mixtape
 const rulerTicks = computed(() =>
   showBars.value && rulerClock.value
@@ -247,26 +209,7 @@ const {
   handleRemoveTrackLoop,
   timelineAdaptiveStyle,
   handleToggleMasterTempoLane,
-  ascendingOrder,
-  descendingOrder,
-  autoGainHeaderTranslate,
   autoGainColumnMenuVisible,
-  autoGainColumnMenuEvent,
-  autoGainDialogColumns,
-  autoGainSongColumns,
-  autoGainSongTotalWidth,
-  autoGainDialogSongs,
-  autoGainSelectedRowKeys,
-  handleAutoGainSongClick,
-  handleAutoGainSongDragStart,
-  handleAutoGainColumnsUpdate,
-  handleAutoGainColumnClick,
-  handleAutoGainHeaderContextMenu,
-  handleAutoGainToggleColumnVisibility,
-  handleAutoGainDialogCancelClick,
-  handleAutoGainDialogConfirmClick,
-  handleAutoGainSelectLoudestReferenceClick,
-  handleAutoGainSelectQuietestReferenceClick,
   resolveVolumeSegmentMasks,
   canSelectSample,
   sampleSelectionProps,
@@ -310,6 +253,7 @@ const clipsUi = computed(() => ({ ...sampleClipProps.value, input: studio.inputR
 const markerMenu = useTemplateRef<InstanceType<typeof MixtapeStudioMarkers>>('markerMenu')
 const projectMarkers = useStudioMarkers(mixtape, pushExternalUndoStep, toast.showTransportToast)
 const loopRegion = useStudioLoopRegion(mixtape, audition, studio.navigateTransition)
+const dialogsLayerProps = useMixtapeDialogsLayerBindings(mixtape, pageUi, studio, loopRegion)
 const loopPosition = computed(() =>
   audition.markRange(loopRegion.draft.value ?? loopRegion.range.value)
 )
@@ -982,85 +926,7 @@ function toggleMenuReview() {
       </section>
     </div>
     <MixtapeDialogsLayer
-      :t="t"
-      :transport-preloading="transportPreloading"
-      :transport-preload-done="transportPreloadDone"
-      :transport-preload-total="transportPreloadTotal"
-      :transport-preload-percent="transportPreloadPercent"
-      :stem-separation-progress-visible="stemSeparationProgressVisible"
-      :stem-separation-progress-percent="stemSeparationProgressPercent"
-      :stem-separation-progress-text="stemSeparationProgressText"
-      :stem-separation-running-progress-lines="stemSeparationRunningProgressLines"
-      :bpm-analysis-active="bpmAnalysisActive"
-      :bpm-analysis-failed="bpmAnalysisFailed"
-      :bpm-analysis-failed-count="bpmAnalysisFailedCount"
-      :bpm-analysis-failed-reason="bpmAnalysisFailedReason"
-      :retry-bpm-analysis="retryBpmAnalysis"
-      :dismiss-bpm-analysis-failure="dismissBpmAnalysisFailure"
-      :auto-gain-busy="autoGainBusy"
-      :auto-gain-dialog-visible="autoGainDialogVisible"
-      :auto-gain-progress-text="autoGainProgressText"
-      :output-running="outputRunning"
-      :output-progress-text="outputProgressText"
-      :output-progress-percent="outputProgressPercent"
-      :auto-gain-reference-feedback="autoGainReferenceFeedback"
-      :auto-gain-dialog-columns="autoGainDialogColumns"
-      :auto-gain-song-columns="autoGainSongColumns"
-      :auto-gain-song-total-width="autoGainSongTotalWidth"
-      :auto-gain-dialog-songs="autoGainDialogSongs"
-      :auto-gain-selected-row-keys="autoGainSelectedRowKeys"
-      :auto-gain-column-menu-visible="autoGainColumnMenuVisible"
-      :auto-gain-column-menu-event="autoGainColumnMenuEvent"
-      :auto-gain-header-translate="autoGainHeaderTranslate"
-      :ascending-order="ascendingOrder"
-      :descending-order="descendingOrder"
-      :mixtape-playlist-id="mixtapePlaylistId"
-      :handle-auto-gain-columns-update="handleAutoGainColumnsUpdate"
-      :handle-auto-gain-column-click="handleAutoGainColumnClick"
-      :handle-auto-gain-header-context-menu="handleAutoGainHeaderContextMenu"
-      :handle-auto-gain-toggle-column-visibility="handleAutoGainToggleColumnVisibility"
-      :handle-auto-gain-song-click="handleAutoGainSongClick"
-      :handle-auto-gain-song-drag-start="handleAutoGainSongDragStart"
-      :handle-auto-gain-select-loudest-reference-click="handleAutoGainSelectLoudestReferenceClick"
-      :handle-auto-gain-select-quietest-reference-click="handleAutoGainSelectQuietestReferenceClick"
-      :handle-auto-gain-dialog-cancel-click="handleAutoGainDialogCancelClick"
-      :handle-auto-gain-dialog-confirm-click="handleAutoGainDialogConfirmClick"
-      :auto-gain-reference-track-id="autoGainReferenceTrackId"
-      :selection-output="sampleOutput?.selection"
-      :sample-source-kind="sampleOutput?.clip?.kind"
-      :sample-output-name="sampleOutput?.filename"
-      :output-dialog-visible="outputDialogVisible"
-      :export-loop="loopRegion.range.value"
-      :export-transition="studioTransition"
-      :chapter-dialog-visible="chapterDialogVisible"
-      :chapter-text="chapterText"
-      :handle-chapter-dialog-close="closeChapterDialog"
-      :handle-chapter-text-update="updateChapterText"
-      :output-path="outputPath"
-      :output-format="outputFormat"
-      :output-filename="outputFilename"
-      :handle-output-dialog-confirm="handleOutputDialogConfirm"
-      :handle-output-dialog-cancel="handleOutputDialogCancel"
-      :handle-output-cancel-running="handleOutputCancelRunning"
-      :vocal-only-label="vocalOnlyAction?.label"
-      :can-check-transition="!!overlapPreview"
-      :review-marked="!!overlapPreview && reviews.has(overlapPreview.reviewIds)"
-      :review-available="reviews.ready.value && !reviews.busy.value"
-      :swap-stems="swapStems"
-      :apply-stem-swap="applyStemSwap"
-      :track-context-menu-visible="trackContextMenuVisible"
-      :source-menu="pageUi.sourceMenu"
-      :track-context-menu-style="trackContextMenuStyle"
-      :handle-track-menu-adjust-grid="mixtape.handleTrackMenuAdjustGrid"
-      :handle-track-menu-toggle-master-tempo="trackPitch.toggleMasterTempo"
-      :handle-track-menu-remove-from-mixtape="mixtape.handleTrackMenuRemoveFromMixtape"
-      :track-menu-master-tempo-checked="trackMenuMasterTempoChecked"
-      :beat-align-dialog-visible="beatAlignDialogVisible"
-      :beat-align-track="beatAlignTrack"
-      :beat-align-window-volume="mixtapeWindowVolume"
-      :resolve-track-title="resolveTrackTitle"
-      :handle-beat-align-grid-definition-save="pageUi.sourceGrids.save"
-      :handle-beat-align-dialog-cancel="handleBeatAlignDialogCancel"
+      v-bind="dialogsLayerProps"
       @update:auto-gain-column-menu-visible="autoGainColumnMenuVisible = $event"
       @toggle-vocal-only="toggleVocalOnly"
       @review-transition="toggleMenuReview"

@@ -547,5 +547,11 @@ describe('mixtape envelope direct manipulation', () => {
 
     expect(h.editor.undoLastMixParamChange()).toBe(true)
     expect(h.times()).toEqual([0, 4, 16])
+
+    expect(h.editor.resetTrackEnvelopeCurve(id)).toBe(true)
+    expect(h.times()).toEqual([0, 16])
+    expect(h.get().every((p) => p.gain === 1)).toBe(true)
+    expect(h.editor.undoLastMixParamChange()).toBe(true)
+    expect(h.times()).toEqual([0, 4, 16])
   })
 })

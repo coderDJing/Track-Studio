@@ -188,6 +188,18 @@ const setGain = (event: Event) => {
       >{{ t('mixtape.envelopeFlip') }}</bubbleBoxTrigger
     >
     <bubbleBoxTrigger
+      v-if="editor.selectedEnvelopeValue.value"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="button envelope-toolbar__button"
+      data-envelope-reset-lane
+      :disabled="disabled || editor.isEnvelopeGestureActive.value"
+      :title="t('mixtape.envelopeResetLaneHint')"
+      @click="editor.resetTrackEnvelopeCurve()"
+      >{{ t('mixtape.envelopeResetLane') }}</bubbleBoxTrigger
+    >
+    <bubbleBoxTrigger
       class="envelope-toolbar__hint"
       :title="toolHint(editor.envelopeTool.value)"
       only-when-overflow

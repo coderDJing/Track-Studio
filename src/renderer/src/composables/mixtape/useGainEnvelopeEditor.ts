@@ -310,6 +310,20 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     flush()
     return true
   }
+  function resetTrackEnvelopeCurve(trackId?: string) {
+    const targetId = trackId || interaction.selectedEnvelopeValue.value?.trackId
+    const param = params.resolveActiveParam()
+    if (!targetId || !param || params.isSegmentSelectionMode() || !params.isEditable()) return false
+    const current = state.resolveTrackEnvelopeState(targetId, param)
+    if (!current.track || !(current.durationSec > 0)) return false
+    const before = cloneEnvelope(current.points)
+    const next = normalizeMixEnvelopePoints(param, [], current.durationSec)
+    if (same(before, next)) return false
+    history.push({ type: 'envelope', param, trackId: targetId, points: before })
+    updatePoints(param, targetId, next)
+    flush()
+    return true
+  }
   function linkedFadeEdits(pair: CurveHandoff, time: number, edge?: HandoffEdge) {
     const anchor = edge ? pair.outgoing[edge] : pair.outgoing.time
     return [pair.outgoing, pair.incoming].map((fade) => ({
@@ -721,6 +735,7 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     copyTrackEnvelopeCurve,
     pasteTrackEnvelopeCurve,
     flipTrackEnvelopeCurve,
+    resetTrackEnvelopeCurve,
     cleanupGainEnvelopeEditor: () => {
       interaction.cleanup()
       mute.cancel()
