@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   flipFxCurvePoints,
   hasCustomFxParameters,
+  invertFxCurvePoints,
   planDuplicateFxBlock,
   resetFxRangeParameters,
   type StudioFxRange
@@ -51,6 +52,34 @@ describe('mixtapeStudioTransitionFx block helpers', () => {
     expect(flipped).toEqual([
       { at: 0, amount: 1 },
       { at: 0.75, amount: 0.8, bend: -0.4 },
+      { at: 1, amount: 0 }
+    ])
+  })
+
+  it('inverts FX curve points vertically for both bipolar and unipolar effects', () => {
+    const bipolar = invertFxCurvePoints(
+      [
+        { at: 0, amount: 0, bend: 0.3 },
+        { at: 0.5, amount: -0.6 },
+        { at: 1, amount: 0.8 }
+      ],
+      true
+    )
+    expect(bipolar).toEqual([
+      { at: 0, amount: 0, bend: -0.3 },
+      { at: 0.5, amount: 0.6 },
+      { at: 1, amount: -0.8 }
+    ])
+
+    const unipolar = invertFxCurvePoints(
+      [
+        { at: 0, amount: 0.2, bend: -0.25 },
+        { at: 1, amount: 1 }
+      ],
+      false
+    )
+    expect(unipolar).toEqual([
+      { at: 0, amount: 0.8, bend: 0.25 },
       { at: 1, amount: 0 }
     ])
   })

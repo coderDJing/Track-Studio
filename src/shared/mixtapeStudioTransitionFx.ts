@@ -446,3 +446,16 @@ export function flipFxCurvePoints(points: readonly StudioFxPoint[]): StudioFxPoi
     return copy
   })
 }
+
+export function invertFxCurvePoints(
+  points: readonly StudioFxPoint[],
+  bipolar: boolean
+): StudioFxPoint[] {
+  return points.map((point) => {
+    const raw = bipolar ? -point.amount : 1 - point.amount
+    const amount = Number(raw.toFixed(4)) || 0
+    const copy: StudioFxPoint = { ...point, amount }
+    if (point.bend !== undefined) copy.bend = Number((-point.bend).toFixed(4)) || 0
+    return copy
+  })
+}

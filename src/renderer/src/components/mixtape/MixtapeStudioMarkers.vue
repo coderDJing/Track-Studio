@@ -94,10 +94,9 @@ function shortcut(event: KeyboardEvent) {
     event.repeat ||
     event.defaultPrevented ||
     event.isComposing ||
-    event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
-    event.shiftKey ||
+    (event.altKey && event.shiftKey) ||
     !duration ||
     !menu.value ||
     document.querySelector('[aria-modal="true"], .dialog-visible, :popover-open') ||
@@ -106,6 +105,14 @@ function shortcut(event: KeyboardEvent) {
   )
     return
   event.preventDefault()
+  if (event.altKey) {
+    jumpRelative(-1)
+    return
+  }
+  if (event.shiftKey) {
+    jumpRelative(1)
+    return
+  }
   openAt(markers.atCursor())
 }
 onMounted(() => window.addEventListener('keydown', shortcut))
@@ -175,6 +182,7 @@ async function rename(marker: StudioMarker, event: Event) {
           type="button"
           class="marker-nav-btn"
           data-marker-prev
+          :shortcut="'Alt+' + markerShortcut"
           :title="t('mixtape.studio.markerPrev')"
           :aria-label="t('mixtape.studio.markerPrev')"
           @click="jumpRelative(-1)"
@@ -186,6 +194,7 @@ async function rename(marker: StudioMarker, event: Event) {
           type="button"
           class="marker-nav-btn"
           data-marker-next
+          :shortcut="'Shift+' + markerShortcut"
           :title="t('mixtape.studio.markerNext')"
           :aria-label="t('mixtape.studio.markerNext')"
           @click="jumpRelative(1)"

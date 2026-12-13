@@ -27,6 +27,7 @@ import {
   STUDIO_FX_MAX_POINTS,
   flipFxCurvePoints,
   hasCustomFxParameters,
+  invertFxCurvePoints,
   resetFxRangeParameters,
   type StudioFxPoint,
   type StudioFxRange,
@@ -562,6 +563,21 @@ function key(e: KeyboardEvent, i: number) {
           @click="apply({ ...range, curve: flipFxCurvePoints(points) })"
         >
           ⇄
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          v-if="points.length >= 2 && !secondary"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          data-fx-invert
+          :disabled="fx.busy"
+          :title="t(bipolar ? 'mixtape.studio.fxInvertFilter' : 'mixtape.studio.fxInvertCurve')"
+          :aria-label="
+            t(bipolar ? 'mixtape.studio.fxInvertFilter' : 'mixtape.studio.fxInvertCurve')
+          "
+          @click="apply({ ...range, curve: invertFxCurvePoints(points, bipolar) })"
+        >
+          ⇅
         </BubbleBoxTrigger>
         <BubbleBoxTrigger
           v-if="hasCustomFxParameters(range)"

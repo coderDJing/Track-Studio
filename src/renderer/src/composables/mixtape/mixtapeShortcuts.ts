@@ -117,6 +117,10 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         hint: 'mixtape.shortcuts.positionOnly'
       },
       { label: 'mixtape.studio.markHere', chords: [markerShortcut] },
+      {
+        label: 'mixtape.studio.jumpMarkerShortcut',
+        chords: [`Alt+${markerShortcut}`, `Shift+${markerShortcut}`]
+      },
       { label: 'mixtape.studio.insertTime', chords: ['Mod+I'] },
       { label: 'mixtape.studio.loopPoint.start', chords: [transportKeys.start] },
       { label: 'mixtape.studio.loopPoint.end', chords: [transportKeys.end] },
