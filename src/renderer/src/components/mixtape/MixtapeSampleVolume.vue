@@ -181,6 +181,21 @@ function finish(event: PointerEvent) {
   cancel()
   if (next && changed) write(next)
 }
+function removeOrResetPoint(index: number) {
+  if (props.busy || drag) return
+  const next = points.value.map((p) => ({ ...p }))
+  const p = next[index]
+  if (!p) return
+  if (index > 0 && index < next.length - 1) {
+    next.splice(index, 1)
+    active.value = undefined
+    stage.value?.focus({ preventScroll: true })
+  } else {
+    if (p.db === 0) return
+    p.db = 0
+  }
+  write(next)
+}
 function key(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (drag) cancel()
@@ -197,12 +212,19 @@ function key(event: KeyboardEvent) {
     else p.db = 0
     active.value = undefined
     stage.value?.focus({ preventScroll: true })
+  } else if (event.key === 'Home') {
+    if (p.db === 0) return
+    p.db = 0
   } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     if (!i || i === next.length - 1) return
     const delta = (event.shiftKey ? 0.001 : 0.01) * (event.key === 'ArrowRight' ? 1 : -1)
     p.sec = Math.min(next[i + 1].sec - 0.0001, Math.max(next[i - 1].sec + 0.0001, p.sec + delta))
   } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-    p.db = Math.max(low.value, Math.min(high.value, p.db + (event.key === 'ArrowUp' ? 1 : -1)))
+    const step = isSend(props.channel) ? (event.shiftKey ? 1 : 5) : event.shiftKey ? 0.5 : 1
+    p.db = Math.max(
+      low.value,
+      Math.min(high.value, Number((p.db + (event.key === 'ArrowUp' ? step : -step)).toFixed(1)))
+    )
   } else return
   event.preventDefault()
   event.stopPropagation()
@@ -268,6 +290,7 @@ watch(
       :aria-valuetext="valueLabel(p)"
       @focus="active = i"
       @pointerenter="active = i"
+      @dblclick.stop.prevent="removeOrResetPoint(i)"
     />
     <span v-if="active !== undefined && visible[active]" class="sample-volume-value">{{
       valueLabel(visible[active])

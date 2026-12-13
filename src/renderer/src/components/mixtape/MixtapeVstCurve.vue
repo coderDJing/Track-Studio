@@ -280,6 +280,16 @@ function key(e: KeyboardEvent, i?: number) {
     if (!e.repeat) remove()
     return
   }
+  if (e.key === 'Home' && selection.value && param.value) {
+    e.preventDefault()
+    const target = vstStep(param.value.default, steps())
+    const next: VstPoint[] = points.value.map(([sec, val], idx) => [
+      sec,
+      selected(idx) ? target : val
+    ])
+    void setCurve(next, selection.value)
+    return
+  }
   if (!selection.value || !e.key.startsWith('Arrow')) return
   e.preventDefault()
   const dx =
