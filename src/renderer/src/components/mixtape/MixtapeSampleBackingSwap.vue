@@ -72,6 +72,18 @@ function step(offset: number) {
   const next = Math.max(0, Math.min(lastBackingSwapBeat(props.swap.beats), beat.value + offset))
   if (!props.busy && next !== beat.value) emit('change', next)
 }
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Home') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!props.busy && beat.value !== 0) emit('change', 0)
+    return
+  }
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  event.stopPropagation()
+  step((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 4 : 1))
+}
 </script>
 <template>
   <div ref="root" class="swap-band">
@@ -95,8 +107,7 @@ function step(offset: number) {
       @pointerup.stop="finish"
       @pointercancel="cancel"
       @lostpointercapture="cancel"
-      @keydown.left.stop.prevent="step(-1)"
-      @keydown.right.stop.prevent="step(1)"
+      @keydown="handleKeydown"
     />
   </div>
 </template>
