@@ -1,3 +1,6 @@
+import type { AbletonExportProjectInput } from '@shared/mixtapeAbletonExport'
+import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
+import { listTransitionRanges } from './transitionDirectory'
 import { useStudioTrackSplits } from './useStudioTrackSplits'
 import { useStudioSourceGrids } from './useStudioSourceGrids'
 import { selectionGrid } from './studioRangeSelection'
@@ -110,6 +113,12 @@ export const useMixtapePageUi = ({
       disabled: !canOutputFromTitle.value || projectGainBusy.value
     },
     {
+      name: 'mixtape.studio.exportAbleton',
+      subMenu: [],
+      directAction: 'mixtape.studio.exportAbleton',
+      disabled: !canOutputFromTitle.value || projectGainBusy.value
+    },
+    {
       name: 'mixtape.menuChapters',
       subMenu: [],
       directAction: 'mixtape.menuChapters'
@@ -128,12 +137,73 @@ export const useMixtapePageUi = ({
     }
   ])
 
+  const exportAbletonProject = async () => {
+    if (!canOutputFromTitle.value || projectGainBusy.value) return
+    const layout = mixtape.laneTracks.value.flat()
+    const transitions = listTransitionRanges(layout, mixtape.resolveTrackDurationSeconds)
+    const fadeInByTrack = new Map<string, number>()
+    const fadeOutByTrack = new Map<string, number>()
+    for (const row of transitions) {
+      if (row.items.length !== 2) continue
+      const span = Math.max(0, row.end - row.start)
+      fadeOutByTrack.set(row.items[0].track.id, span)
+      fadeInByTrack.set(row.items[1].track.id, span)
+    }
+    const tempo = readMixtapeGlobalTempoSnapshot()
+    const masterBpm =
+      tempo.bpmEnvelope[0]?.bpm ??
+      Number(layout[0]?.track.originalBpm ?? layout[0]?.track.bpm ?? 124)
+    const payload: AbletonExportProjectInput = {
+      projectName: mixtape.displayName.value || 'Mixtape',
+      masterBpm: Number.isFinite(masterBpm) && masterBpm > 0 ? masterBpm : 124,
+      tracks: layout.map((item) => ({
+        id: item.track.id,
+        title: mixtape.resolveTrackTitle(item.track),
+        filePath: item.track.filePath,
+        laneIndex: item.laneIndex,
+        startSec: item.startSec,
+        durationSec: mixtape.resolveTrackDurationSeconds(item.track),
+        sourceStartSec: item.track.studioSourceWindow?.startSec ?? 0,
+        sourceDurationSec: mixtape.resolveTrackSourceDurationSeconds(item.track),
+        bpm: Number(item.track.originalBpm ?? item.track.bpm) || 124,
+        pitchSemitones: item.track.pitchSemitones ?? 0,
+        fadeInSec: fadeInByTrack.get(item.track.id) ?? 0,
+        fadeOutSec: fadeOutByTrack.get(item.track.id) ?? 0
+      })),
+      sampleClips: mixtape.sampleClips.clips.value.flatMap((clip) => {
+        const sourceTrack = mixtape.tracks.value.find((t) => t.id === clip.trackId)
+        const filePath = clip.externalSource?.filePath ?? sourceTrack?.filePath ?? ''
+        const durationSec = Math.max(0, clip.sourceEndSec - clip.sourceStartSec)
+        if (!filePath || !(durationSec > 0)) return []
+        return [
+          {
+            id: clip.id,
+            title: clip.externalSource?.label ?? sourceTrack?.title ?? 'Sample',
+            filePath,
+            laneIndex: clip.laneIndex ?? 0,
+            startSec: clip.startSec,
+            durationSec,
+            sourceStartSec: clip.sourceStartSec,
+            gainDb: clip.gainDb,
+            fadeInSec: clip.fadeInSec ?? 0,
+            fadeOutSec: clip.fadeOutSec ?? 0
+          }
+        ]
+      })
+    }
+    await window.electron.ipcRenderer.invoke('mixtape:export-ableton-als', payload)
+  }
+
   const handleTitleMenuOpen = (key: string) => {
     if (key === 'mixtape.menuChapters') {
       mixtape.handleTitleOpenDialog(key)
       return
     }
     if (projectGainBusy.value) return
+    if (key === 'mixtape.studio.exportAbleton') {
+      void exportAbletonProject()
+      return
+    }
     if (key === 'mixtape.cueOverlapTitle' || key === 'mixtape.studio.autoMixTitle') {
       void cueOverlap.open(key === 'mixtape.studio.autoMixTitle')
       return

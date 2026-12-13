@@ -1,6 +1,7 @@
 import { notifyMixtapeProjectRows } from './mixtapeProjectRows'
 import { saveTransitionMove } from '../mixtapeTransitionMoveDb'
 import { registerOutputStreamHandler } from './mixtapeOutputStreamHandler'
+import { registerMixtapeAbletonHandler } from './mixtapeAbletonHandler'
 import { registerMixtapeSampleHandlers } from './mixtapeSampleHandlers'
 import { registerMixtapeStudioPicker } from './mixtapeStudioPicker'
 import { registerMixtapeProjectHandlers } from './mixtapeProjectHandlers'
@@ -219,6 +220,7 @@ export function registerMixtapeHandlers() {
   registerMixtapeStudioPicker()
   registerMixtapeProjectHandlers()
   registerOutputStreamHandler()
+  registerMixtapeAbletonHandler()
 
   ipcMain.handle(
     'mixtape:set-vocal-only-ranges',

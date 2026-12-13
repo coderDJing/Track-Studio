@@ -630,6 +630,10 @@ function preparePresetStems() {
         @stem-fade="applyStudioStemFade"
         @resolve-clash="studio.resolveStudioTransitionClash"
         @toggle-loop="studio.toggleStudioTransitionLoop"
+        @toggle-mute-tail="
+          (tail) =>
+            ui.envelopeEditor.toggleVolumeMuteRange(tail.trackId, tail.startSec, tail.endSec)
+        "
         @stem-mute="studio.toggleStudioStemMute"
         @solo="curveActions.solo"
         @reset-curve="resetStudioCurve"

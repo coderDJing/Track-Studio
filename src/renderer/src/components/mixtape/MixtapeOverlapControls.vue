@@ -11,6 +11,7 @@ import {
   type OverlapPreview
 } from '../../composables/mixtape/transitionLengthFade'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
+import type { TransitionTailState } from '../../composables/mixtape/studioTransitionTrim'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
 
 const props = defineProps<{
@@ -22,10 +23,12 @@ const props = defineProps<{
   busy: boolean
   loopOutActive?: boolean
   loopInActive?: boolean
+  outgoingTail?: TransitionTailState | null
 }>()
 const emit = defineEmits<{
   apply: [bars: number | null, fade: OverlapFade]
   toggleLoop: [side: 'outgoing' | 'incoming']
+  toggleMuteTail: [tail: TransitionTailState]
 }>()
 const { t } = useI18n()
 const mode = ref('current'),
@@ -211,6 +214,20 @@ function apply() {
         @click="emit('toggleLoop', 'incoming')"
       >
         {{ t('mixtape.studio.loopInBtn') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="outgoingTail"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="quick-bar-pill"
+        data-transition-mute-tail
+        :aria-pressed="outgoingTail.muted"
+        :disabled="locked || busy"
+        :title="t('mixtape.studio.muteTailHint', { sec: outgoingTail.tailSec.toFixed(1) })"
+        @click="emit('toggleMuteTail', outgoingTail)"
+      >
+        {{ t('mixtape.studio.muteTailBtn') }}
       </BubbleBoxTrigger>
     </div>
     <slot />
