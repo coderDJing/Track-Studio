@@ -6,7 +6,9 @@ import type { useStudioPhraseEditing } from '../../composables/mixtape/useStudio
 import type { useStudioSourceGrids } from '../../composables/mixtape/useStudioSourceGrids'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM } from '../../composables/mixtape/gainEnvelope'
 import type { useMixtape } from '../../composables/useMixtape'
+import type { MixtapeEnvelopeParamId } from '../../composables/mixtape/types'
 import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
 import { studioCurveKeys } from '../../composables/mixtape/studioTransitionControls'
 import { buildMixtapeTrackCueMarkers } from '../../composables/mixtape/mixtapeTrackCueMarkers'
@@ -151,6 +153,22 @@ const tools = [
   { id: 'mid', label: 'mixtape.mixParamMid' },
   { id: 'high', label: 'mixtape.mixParamHigh' }
 ] as const
+function hasToolEdit(toolId: (typeof tools)[number]['id']) {
+  const track = current.value?.track
+  if (!track) return false
+  if (toolId === 'loop') return !!track.loopSegments?.length
+  if (
+    toolId === 'gain' ||
+    toolId === 'volume' ||
+    toolId === 'low' ||
+    toolId === 'mid' ||
+    toolId === 'high'
+  ) {
+    const field = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[toolId as MixtapeEnvelopeParamId]
+    return !!track[field]?.some((point) => Math.abs(point.gain - 1) > 0.001)
+  }
+  return false
+}
 </script>
 <template>
   <div v-if="current" class="track-inspector">
@@ -426,6 +444,7 @@ const tools = [
         v-for="tool in tools"
         :key="tool.id"
         type="button"
+        :class="{ 'has-edit': hasToolEdit(tool.id) }"
         :data-track-tool="tool.id"
         :aria-pressed="param === tool.id"
         @click="emit('select', tool.id)"
@@ -512,6 +531,19 @@ select {
 button[aria-pressed='true'] {
   border-color: var(--studio-amber);
   color: var(--studio-amber);
+}
+.track-tools button {
+  position: relative;
+}
+.track-tools button.has-edit::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--studio-amber);
 }
 .phrase-actions,
 .cue-list {

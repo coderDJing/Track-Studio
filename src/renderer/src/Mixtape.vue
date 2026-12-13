@@ -865,6 +865,7 @@ function toggleMenuReview() {
                   :center="studioCurveCenter"
                   :param="selectedMixParam"
                   :category="studioCategory"
+                  :row="studio.studioTransition.value"
                   @select="selectStudioCurve"
                   @category="selectStudioCategory"
                 />

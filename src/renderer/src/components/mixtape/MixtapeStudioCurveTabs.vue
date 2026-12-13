@@ -1,17 +1,44 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM } from '../../composables/mixtape/gainEnvelope'
 import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
+import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
+import type { MixtapeEnvelopeParamId } from '../../composables/mixtape/types'
 import {
+  studioStemParams,
   studioToneParams,
   type StudioTransitionCategory
 } from '../../composables/mixtape/studioTransitionControls'
 
-defineProps<{ center: number; param: MixParamId; category: StudioTransitionCategory }>()
+const props = defineProps<{
+  center: number
+  param: MixParamId
+  category: StudioTransitionCategory
+  row?: TransitionDirectoryRow | null
+}>()
 const emit = defineEmits<{
   select: [param: MixParamId]
   category: [category: StudioTransitionCategory]
 }>()
 const { t } = useI18n()
+
+function hasParamEdit(paramId: MixtapeEnvelopeParamId) {
+  const items = props.row?.items
+  if (!items?.length) return false
+  const field = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[paramId]
+  return items.some(({ track }) => track[field]?.some((point) => Math.abs(point.gain - 1) > 0.001))
+}
+const hasStemEdit = computed(() => studioStemParams.some((stem) => hasParamEdit(stem)))
+const hasFxEdit = computed(() => {
+  const items = props.row?.items
+  if (!items || items.length !== 2) return false
+  const [out, into] = items
+  return !!(
+    out.track.studioTransitionFx?.[into.track.id]?.length ||
+    out.track.studioKeyChanges?.[into.track.id]
+  )
+})
 </script>
 
 <template>
@@ -22,13 +49,19 @@ const { t } = useI18n()
     :style="{ '--curve-tabs-center': center + 'px' }"
     @mousedown.stop
   >
-    <button type="button" :aria-pressed="category === 'stems'" @click="emit('category', 'stems')">
+    <button
+      type="button"
+      :class="{ 'has-edit': hasStemEdit }"
+      :aria-pressed="category === 'stems'"
+      @click="emit('category', 'stems')"
+    >
       {{ t('mixtape.studio.curveStems') }}
     </button>
     <button
       v-for="option in studioToneParams"
       :key="option.id"
       type="button"
+      :class="{ 'has-edit': hasParamEdit(option.id) }"
       :aria-pressed="category === 'curves' && param === option.id"
       @click="emit('select', option.id)"
     >
@@ -36,6 +69,7 @@ const { t } = useI18n()
     </button>
     <button
       type="button"
+      :class="{ 'has-edit': hasFxEdit }"
       :aria-pressed="category === 'effects'"
       @click="emit('category', 'effects')"
     >
@@ -66,6 +100,7 @@ const { t } = useI18n()
   background: var(--bg-elev);
 }
 .studio-curve-tabs button {
+  position: relative;
   min-width: 0;
   padding: 0 2px;
   border: 0;
@@ -76,6 +111,16 @@ const { t } = useI18n()
   font-size: 11px;
   line-height: 16px;
   cursor: pointer;
+}
+.studio-curve-tabs button.has-edit::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--studio-amber);
 }
 .studio-curve-tabs button:hover {
   color: var(--text);
