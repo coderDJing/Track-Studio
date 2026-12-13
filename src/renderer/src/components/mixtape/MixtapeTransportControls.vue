@@ -161,6 +161,7 @@ const nextTransitionHint = computed(() => {
               : 'mixtape.followPlayheadActionHintEnable'
           )
         "
+        shortcut="F"
         :aria-label="
           t(
             follow
@@ -189,6 +190,7 @@ const nextTransitionHint = computed(() => {
         class="mixtape-tool-button dock-panel-toggle"
         aria-controls="mixtape-studio-panel"
         :aria-expanded="panelExpanded"
+        shortcut="Alt+D"
         :title="panelHint"
         :aria-label="panelHint"
         @click="emit('togglePanel')"

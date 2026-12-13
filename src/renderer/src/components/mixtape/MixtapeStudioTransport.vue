@@ -25,7 +25,7 @@ import {
   createMixtapeMasterGrid,
   sampleMixtapeMasterGridBpmAtSec
 } from '../../composables/mixtape/mixtapeMasterGrid'
-const { mix, pageUi, studio, loopRegion, listening } = defineProps<{
+const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
   pageUi: ReturnType<typeof useMixtapePageUi>
   studio: ReturnType<typeof useMixtapeStudioUi>
@@ -40,6 +40,7 @@ const { mix, pageUi, studio, loopRegion, listening } = defineProps<{
   carouselVisible: boolean
   exportDisabled: boolean
 }>()
+const { mix, pageUi, studio, loopRegion, listening } = props
 const emit = defineEmits<{ error: [message: string]; output: []; record: [] }>()
 const {
   audition,
@@ -111,8 +112,52 @@ const splitDisabled = computed(
 )
 const audioMenu = useStudioAudioEditMenu(mix, pageUi, studio, () => splitDisabled.value)
 function studioKey(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return
+  if (event.defaultPrevented || event.isComposing) return
   const mod = event.ctrlKey || event.metaKey
+  if (
+    event.altKey &&
+    !mod &&
+    !event.shiftKey &&
+    event.code === 'KeyD' &&
+    !props.carouselVisible &&
+    !document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open') &&
+    !(
+      event.target instanceof Element &&
+      event.target.closest(
+        'input,select,textarea,[contenteditable=true],[role=dialog],[role=combobox]'
+      )
+    )
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) dockCollapsed.value = !dockCollapsed.value
+    return
+  }
+  if (
+    mod &&
+    event.shiftKey &&
+    !event.altKey &&
+    event.code === 'KeyE' &&
+    !document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open') &&
+    !(
+      event.target instanceof Element &&
+      event.target.closest(
+        'input,select,textarea,[contenteditable=true],[role=dialog],[role=combobox]'
+      )
+    )
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (
+      !event.repeat &&
+      !props.exportDisabled &&
+      !recorder.busy.value &&
+      !studio.inputRecorder.active.value
+    )
+      emit('output')
+    return
+  }
+  if (event.shiftKey || event.altKey) return
   if (
     mod &&
     event.code === 'KeyA' &&
@@ -383,14 +428,18 @@ const musicalTotalBarsLabel = computed(() => {
         :blocked="isRecording || studio.inputRecorder.active.value || recorder.busy.value"
         @error="emit('error', $event)"
       />
-      <button
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
         class="studio-export"
         type="button"
+        :shortcut="formatChord('Mod+Shift+E')"
+        :title="t('mixtape.menuOutput')"
         :disabled="exportDisabled || recorder.busy.value || studio.inputRecorder.active.value"
         @click="emit('output')"
       >
         {{ t('mixtape.menuOutput') }}
-      </button>
+      </BubbleBoxTrigger>
     </template>
   </MixtapeTransportControls>
 </template>
