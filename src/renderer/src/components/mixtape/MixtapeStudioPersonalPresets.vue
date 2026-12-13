@@ -136,10 +136,11 @@ function apply(entry: (typeof entries.value)[number], listen = false) {
   emit('apply', plan.changes, plan.fx)
   panel.value?.hidePopover()
 }
-const canApplyAll = computed(() => {
+const unlockedCount = computed(() => {
   const rows = props.allRows ?? []
-  return rows.filter((r) => r.items.length === 2 && !props.isLocked?.(r)).length > 1
+  return rows.filter((r) => r.items.length === 2 && !props.isLocked?.(r)).length
 })
+const canApplyAll = computed(() => unlockedCount.value > 1)
 function applyAll(entry: (typeof entries.value)[number]) {
   if (props.busy || !props.allRows?.length) return
   stop()
@@ -420,10 +421,10 @@ onBeforeUnmount(() => {
         class="preset-apply-all"
         data-preset-apply-all
         :disabled="busy"
-        :title="tr('presetApplyAllHint')"
+        :title="`${tr('presetApplyAllHint')} (${unlockedCount})`"
         :aria-label="tr('presetApplyAll') + ' · ' + entry.preset.name"
         @click="applyAll(entry)"
-        >{{ tr('presetApplyAll') }}</BubbleBoxTrigger
+        >{{ tr('presetApplyAll') }} · {{ unlockedCount }}</BubbleBoxTrigger
       >
       <BubbleBoxTrigger
         v-if="renamingKey !== entry.key"

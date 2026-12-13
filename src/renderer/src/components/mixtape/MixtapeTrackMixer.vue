@@ -113,6 +113,12 @@ function resetChannel(id: string) {
   previewStudioChannel(id, neutralChannel)
   emit('save', id, { ...neutralChannel })
 }
+function isAudible(song: { id: string; laneIndex: number }) {
+  const m = props.mix.laneMonitor
+  if (m.trackSolo.value) return m.trackSolo.value.id === song.id
+  if (m.mutedTracks.value.has(song.id)) return false
+  return m.isLaneAudible(song.laneIndex)
+}
 function toggleSolo(laneIndex: number) {
   props.mix.laneMonitor.select(props.mix.laneMonitor.solo.value === laneIndex ? null : laneIndex)
 }
@@ -132,7 +138,11 @@ function playFromChannel(song: { id: string; startSec: number }) {
       :key="song.id"
       :data-channel="song.id"
       :aria-label="song.title"
-      :class="{ active: playing.includes(song.id), second: song.laneIndex === 1 }"
+      :class="{
+        active: playing.includes(song.id),
+        second: song.laneIndex === 1,
+        'is-dimmed': !isAudible(song)
+      }"
     >
       <div class="strip-head">
         <BubbleBoxTrigger
@@ -212,7 +222,11 @@ function playFromChannel(song: { id: string; startSec: number }) {
           @pointercancel="cancel"
           @dblclick="save(song.id, key, true)"
         />
-        <output>{{ text(song.id, key) }}</output>
+        <output
+          :class="{ 'is-modified': current(song.id)[key] !== 0 }"
+          @dblclick="save(song.id, key, true)"
+          >{{ text(song.id, key) }}</output
+        >
       </label>
     </section>
   </div>
@@ -234,6 +248,10 @@ section {
   border-right: 1px solid var(--border);
   border-top: 2px solid transparent;
   padding: 3px 12px 6px;
+  transition: opacity 0.12s ease;
+}
+section.is-dimmed {
+  opacity: 0.56;
 }
 section.second {
   --accent: var(--studio-sample);
@@ -368,8 +386,13 @@ input {
 }
 output {
   font: 10px var(--font-mono, monospace);
-  color: var(--text);
+  color: var(--text-weak);
   text-align: right;
+  cursor: pointer;
+}
+output.is-modified {
+  color: var(--text);
+  font-weight: 600;
 }
 :focus-visible {
   outline: 1px solid var(--accent);
