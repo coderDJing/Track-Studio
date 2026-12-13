@@ -788,6 +788,9 @@
     "editHint": "{names} · 单击编辑，双击试听",
     "gap": "间隔 {time}",
     "noOverlap": "无交叠",
+    "jumpTrack": "定位并跳转到此曲",
+    "moveEarlier": "前移一位",
+    "moveLater": "后移一位",
     "trackHint": "{name} · 单击定位，双击进入单曲编辑"
   },
   "projectLibrary": "工程曲库",

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import rightClickMenu from '../rightClickMenu'
+import confirmDialog from '../confirmDialog'
+import type { IMenu } from 'src/types/globals'
 import MixtapeCoverAutomation from './MixtapeCoverAutomation.vue'
 import type { MixtapeGainEnvelopeEditor } from '../../composables/mixtape/useGainEnvelopeEditor'
 import MixtapeHandoffStrip from './MixtapeHandoffStrip.vue'
@@ -227,13 +229,52 @@ async function cardMenu(event: MouseEvent | KeyboardEvent, id: string) {
     event instanceof MouseEvent && (event.clientX || event.clientY)
       ? event
       : new MouseEvent('contextmenu', { clientX: rect.left, clientY: rect.bottom })
-  const valid = () => props.studio.trackOrder.rows.value.some((row) => row.id === id)
-  const result = await rightClickMenu({
-    menuArr: [[{ menuName: 'mixtape.studio.replacement.menu' }]],
-    clickEvent,
-    isValid: valid
-  })
-  if (result !== 'cancel') void props.studio.replacement.start(id)
+  const rows = props.studio.trackOrder.rows.value
+  const index = rows.findIndex((row) => row.id === id)
+  const row = rows[index]
+  if (!row) return
+  const valid = () => props.studio.trackOrder.rows.value.some((entry) => entry.id === id)
+  const primary: IMenu[] = [{ menuName: 'mixtape.studio.carousel.jumpTrack' }]
+  if (!row.item.track.fileMissing && !props.mix.outputRunning.value) {
+    primary.push({ menuName: 'mixtape.adjustGridMenu' })
+  }
+  primary.push({ menuName: 'mixtape.studio.replacement.menu' })
+  const menuArr: IMenu[][] = [primary]
+  if (canReorder.value) {
+    const moveGroup: IMenu[] = []
+    if (index > 0) moveGroup.push({ menuName: 'mixtape.studio.carousel.moveEarlier' })
+    if (index < rows.length - 1) moveGroup.push({ menuName: 'mixtape.studio.carousel.moveLater' })
+    if (moveGroup.length) menuArr.push(moveGroup)
+  }
+  if (!row.linked && !props.mix.outputRunning.value) {
+    menuArr.push([{ menuName: 'mixtape.removeFromPlaylistMenu' }])
+  }
+  const result = await rightClickMenu({ menuArr, clickEvent, isValid: valid })
+  if (result === 'cancel') return
+  const action = result.menuName
+  if (action === 'mixtape.studio.carousel.jumpTrack') {
+    openTrack(id)
+    props.mix.transitionAudio.seek(row.start)
+  } else if (action === 'mixtape.adjustGridMenu') {
+    props.mix.openBeatAlignDialog(id)
+  } else if (action === 'mixtape.studio.replacement.menu') {
+    void props.studio.replacement.start(id)
+  } else if (action === 'mixtape.studio.carousel.moveEarlier' && index > 0) {
+    void props.studio.trackOrder.move(id, rows[index - 1].id)
+  } else if (action === 'mixtape.studio.carousel.moveLater' && index < rows.length - 1) {
+    void props.studio.trackOrder.move(id, rows[index + 1].id)
+  } else if (action === 'mixtape.removeFromPlaylistMenu') {
+    const title = props.mix.resolveTrackTitle(row.item.track)
+    const label = t('mixtape.removeFromPlaylistMenu')
+    const ok = await confirmDialog({
+      title: label,
+      content: [t('mixtape.studio.pairRemoveConfirm', { name: title })],
+      confirmText: label
+    })
+    if (ok === 'confirm' && valid() && !props.mix.outputRunning.value) {
+      await props.mix.removeMixtapeItem(id)
+    }
+  }
 }
 function openTrack(id: string) {
   emit('track', id)

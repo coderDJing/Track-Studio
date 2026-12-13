@@ -325,6 +325,13 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     </button>
     <MixtapeHarmonyMode :model-value="order.harmony.value" @update:model-value="order.setHarmony" />
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
+    <span class="tracklist-summary" data-tracklist-summary>
+      {{
+        search.trim()
+          ? `${filtered.length}/${entries.length}`
+          : `${entries.length} · ${formatPlayerTime(mix.timelineDurationSec.value)}`
+      }}
+    </span>
     <input
       v-model="search"
       type="search"
@@ -825,6 +832,13 @@ tbody tr.selected {
   fill: none;
   width: 15px;
   height: 15px;
+}
+.tracklist-summary {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-weak);
+  white-space: nowrap;
 }
 .track-search {
   height: 24px;
