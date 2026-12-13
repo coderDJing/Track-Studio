@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { arrangementKey, needsPitchProcessor, trackPitchMessage } from './mixtapeTrackPitch'
+import {
+  arrangementKey,
+  needsPitchProcessor,
+  pickBestHarmonicPitchChoice,
+  trackPitchMessage
+} from './mixtapeTrackPitch'
 
 describe('project track transposition', () => {
   it('preserves the source key and computes the key after a semitone shift', () => {
@@ -22,5 +27,19 @@ describe('project track transposition', () => {
         followTempo: !masterTempo
       })
     }
+  })
+
+  it('picks the closest clash-free harmonic pitch shift when current shift clashes', () => {
+    const choices = [
+      { shift: -2, key: '6A', matches: ['compatible', 'compatible'] },
+      { shift: -1, key: '1A', matches: ['distant', 'distant'] },
+      { shift: 0, key: '8A', matches: ['distant', 'compatible'] },
+      { shift: 1, key: '3A', matches: ['same', 'compatible'] },
+      { shift: 2, key: '10A', matches: ['same', 'same'] }
+    ]
+    // Current shift 0 has 1 clash -> shift 2 has 0 clashes and 2 'same' matches
+    expect(pickBestHarmonicPitchChoice(choices, 0)?.shift).toBe(2)
+    // Already clash-free -> returns null
+    expect(pickBestHarmonicPitchChoice(choices, 1)).toBeNull()
   })
 })

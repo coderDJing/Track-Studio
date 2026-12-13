@@ -93,3 +93,41 @@ export function trackPitchMessage(track: TrackPitch) {
       })
   }
 }
+
+export type PitchHarmonyChoiceLike = {
+  shift: number
+  key: string
+  matches: readonly (string | null | undefined)[]
+}
+
+export function pickBestHarmonicPitchChoice<T extends PitchHarmonyChoiceLike>(
+  choices: readonly T[],
+  currentShift: number
+): T | null {
+  const current = choices.find((c) => c.shift === currentShift)
+  const countClashes = (c: PitchHarmonyChoiceLike) =>
+    c.matches.filter((m) => m === 'distant').length
+  const countCompatible = (c: PitchHarmonyChoiceLike) =>
+    c.matches.filter((m) => !!m && m !== 'distant').length
+  const countSame = (c: PitchHarmonyChoiceLike) => c.matches.filter((m) => m === 'same').length
+
+  const currentClashes = current ? countClashes(current) : 0
+  if (current && currentClashes === 0) return null
+
+  const candidates = choices.filter(
+    (c) =>
+      c.shift !== currentShift &&
+      countCompatible(c) > 0 &&
+      countClashes(c) < (current ? currentClashes : Infinity)
+  )
+  if (!candidates.length) return null
+
+  candidates.sort(
+    (a, b) =>
+      countClashes(a) - countClashes(b) ||
+      countSame(b) - countSame(a) ||
+      countCompatible(b) - countCompatible(a) ||
+      Math.abs(a.shift) - Math.abs(b.shift)
+  )
+  return candidates[0] ?? null
+}

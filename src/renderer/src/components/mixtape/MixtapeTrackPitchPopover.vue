@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { pitchModes, pitchPresets } from '@shared/mixtapeTrackPitch'
+import { pickBestHarmonicPitchChoice, pitchModes, pitchPresets } from '@shared/mixtapeTrackPitch'
 import { formatPitchOffset, MAX_PITCH_SEMITONES } from '@shared/keyDisplay'
 import type { useMixtapeTrackPitch } from '@renderer/composables/mixtape/useMixtapeTrackPitch'
 import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
@@ -15,6 +15,22 @@ const { tool } = props
 const { t } = useI18n()
 const shift = computed(() => tool.track.value?.pitchSemitones ?? 0)
 const mode = tool.mode
+const bestMatch = computed(() =>
+  mode.value === 'vinyl' ? null : pickBestHarmonicPitchChoice(tool.choices.value, shift.value)
+)
+function handlePopoverKeydown(event: KeyboardEvent) {
+  if (mode.value === 'vinyl' || tool.busy.value) return
+  if (event.key === 'ArrowUp' && shift.value < MAX_PITCH_SEMITONES) {
+    event.preventDefault()
+    void tool.change(shift.value + 1)
+  } else if (event.key === 'ArrowDown' && shift.value > -MAX_PITCH_SEMITONES) {
+    event.preventDefault()
+    void tool.change(shift.value - 1)
+  } else if (event.key === '0' && shift.value !== 0) {
+    event.preventDefault()
+    void tool.change(0)
+  }
+}
 const profile = computed(() => tool.settings.value.pitchProfile)
 const open = ref(false)
 const panel = useTemplateRef<HTMLElement>('panel')
@@ -68,7 +84,7 @@ function closeFromKeyboard() {
       tabindex="-1"
       :aria-label="t('mixtape.trackPitch.title')"
       @toggle="!panel?.matches(':popover-open') && (open = false)"
-      @keydown.stop
+      @keydown.stop="handlePopoverKeydown"
       @keydown.esc.stop.prevent="closeFromKeyboard"
     >
       <div class="pitch-tabs" role="group" :aria-label="t('mixtape.studio.pitchMode')">
@@ -152,6 +168,19 @@ function closeFromKeyboard() {
           >+</BubbleBoxTrigger
         >
       </div>
+      <BubbleBoxTrigger
+        v-if="bestMatch"
+        tag="button"
+        type="button"
+        class="pitch-automatch"
+        data-pitch-automatch
+        :disabled="tool.busy.value"
+        :title="t('mixtape.studio.pitchAutoMatchHint')"
+        @click="tool.change(bestMatch.shift)"
+      >
+        {{ t('mixtape.studio.pitchAutoMatch') }} · {{ formatPitchOffset(bestMatch.shift) }}
+        <strong v-if="bestMatch.key">{{ bestMatch.key }}</strong>
+      </BubbleBoxTrigger>
       <div
         class="pitch-harmony"
         :inert="mode === 'vinyl'"
@@ -386,5 +415,23 @@ function closeFromKeyboard() {
 }
 .pitch-harmony .distant {
   color: var(--text-weak);
+}
+.pitch-automatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.pitch-automatch:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg));
 }
 </style>

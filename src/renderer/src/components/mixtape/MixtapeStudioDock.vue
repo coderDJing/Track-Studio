@@ -535,6 +535,22 @@ function preparePresetStems() {
             </BubbleBoxTrigger>
             <BubbleBoxTrigger
               tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="open-sample-fx"
+              :data-sample-play="sample.id"
+              :title="t('mixtape.studio.samplePlayHint')"
+              :aria-label="t('mixtape.studio.samplePlayHint')"
+              @click="
+                () => {
+                  mix.transitionAudio.seek(sample.start)
+                  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
+                }
+              "
+              >▶</BubbleBoxTrigger
+            >
+            <BubbleBoxTrigger
+              tag="button"
               type="button"
               class="open-sample-fx"
               :data-sample-fx="sample.id"
