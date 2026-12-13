@@ -479,6 +479,7 @@
     "exportTailHint": "从最后一个片段结束处计算，尾音不足时补静音。",
     "exportTailInvalid": "请输入 0 到 10 秒。",
     "outputFormat": "格式",
+    "outputEstimateSummary": "时长 {duration} · 预计约 {size}",
     "outputFilename": "文件名",
     "outputPreview": "输出预览",
     "vdjFade": {

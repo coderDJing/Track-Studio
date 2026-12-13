@@ -6,6 +6,7 @@ import MixtapeScratchInsert from './mixtape/MixtapeScratchInsert.vue'
 import ContextMenuIcon from './ContextMenuIcon.vue'
 import { computed, ref, toRef, inject, watch } from 'vue'
 import { studioPointMenuKey, studioPointOptions } from '../composables/mixtape/studioPointMenu'
+import { studioExportDurationKey } from '../composables/mixtape/useMixtapePageUi'
 import { formatTransitionTime } from '@shared/playerTime'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { MixtapeExportSettings } from '@renderer/composables/mixtape/mixtapeExportPreferences'
@@ -45,6 +46,7 @@ type OutputDialogPayload = MixtapeExportSettings & {
   outputFilename: string
 }
 const pointMenu = inject(studioPointMenuKey)
+const exportDurationSec = inject(studioExportDurationKey, ref(0))
 const choosingPoint = ref(false)
 const props = defineProps<{
   t: (key: string, payload?: Record<string, unknown>) => string
@@ -375,6 +377,7 @@ const menuStyle = computed(() =>
     :selection="selectionOutput"
     :loop="exportLoop"
     :transition="exportTransition"
+    :duration-sec="exportDurationSec"
     :sample-source-kind="sampleSourceKind"
     :output-format="sampleOutputName ? 'wav' : outputFormat"
     :output-filename="sampleOutputName || outputFilename"

@@ -479,6 +479,7 @@
     "exportTailHint": "Measured from the end of the last clip. Any remaining time is silence.",
     "exportTailInvalid": "Enter a duration from 0 to 10 seconds.",
     "outputFormat": "Format",
+    "outputEstimateSummary": "Duration {duration} · Est. ~{size}",
     "outputFilename": "Filename",
     "outputPreview": "Output preview",
     "vdjFade": {

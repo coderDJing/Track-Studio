@@ -19,7 +19,7 @@ import { resolveSampleLanePlacements } from './mixtapeSamplePlacement'
 import { sampleClipLength, sampleSourceDuration } from './timelineSampleClips'
 import { sampleSourceStarts, linkIncomingSample } from './mixtapeSampleLinks'
 import { snapToMixtapeMasterBeat } from './timelineBeatNavigation'
-import { computed, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, provide, ref, shallowRef, watch, type InjectionKey, type Ref } from 'vue'
 import ascendingOrderAsset from '@renderer/assets/ascending-order.svg?asset'
 import descendingOrderAsset from '@renderer/assets/descending-order.svg?asset'
 import { useWaveformPreviewPlayer } from '@renderer/pages/modules/songsArea/composables/useWaveformPreviewPlayer'
@@ -62,11 +62,15 @@ type UseMixtapePageUiOptions = {
   showToast: (message: string) => void
 }
 
+export const studioExportDurationKey: InjectionKey<Readonly<Ref<number>>> =
+  Symbol('studioExportDuration')
+
 export const useMixtapePageUi = ({
   mixtape,
   masterTempoLaneExpanded,
   showToast
 }: UseMixtapePageUiOptions) => {
+  provide(studioExportDurationKey, mixtape.timelineDurationSec)
   fitArrangementOnOpen(mixtape, true)
   const projectGainBusy = ref(false)
   const mixtapeWindowVolume = ref(readWindowVolume(MIXTAPE_WINDOW_VOLUME_STORAGE_KEY))

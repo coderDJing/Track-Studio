@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { formatTransitionTime } from '@shared/playerTime'
+import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
 import type { TransitionRange } from '../composables/mixtape/transitionPresets'
-import { masterGainRange, type MixtapeMixFormat } from '@shared/mixtapeStudioExport'
+import {
+  estimateMixtapeExportBytes,
+  formatExportFileSize,
+  masterGainRange,
+  type MixtapeMixFormat
+} from '@shared/mixtapeStudioExport'
 import {
   readExportPreferences,
   isExportTail,
@@ -26,6 +31,10 @@ const props = defineProps({
   sample: Boolean,
   loop: Object as () => TransitionRange | null,
   transition: Object as () => TransitionRange | null,
+  durationSec: {
+    type: Number,
+    default: 0
+  },
   selection: Boolean,
   sampleSourceKind: String as () => SampleKind,
   outputPath: {
@@ -93,6 +102,20 @@ const sourceOptions = computed(() =>
 )
 const draftPath = ref(props.outputPath)
 const draftFormat = ref<ExportFormatChoice>(preferences.format)
+const effectiveDurationSec = computed(() => {
+  if (selectedRange.value) {
+    return Math.max(0, selectedRange.value.end - selectedRange.value.start)
+  }
+  return props.durationSec > 0 ? props.durationSec : 0
+})
+const exportEstimateSummary = computed(() => {
+  if (props.sample || effectiveDurationSec.value <= 0) return ''
+  const bytes = estimateMixtapeExportBytes(effectiveDurationSec.value, draftFormat.value)
+  return t('mixtape.outputEstimateSummary', {
+    duration: formatPlayerTime(effectiveDurationSec.value),
+    size: formatExportFileSize(bytes)
+  })
+})
 const selectionFilename = (kind: SampleKind) =>
   kind === 'full'
     ? props.outputFilename
@@ -248,6 +271,9 @@ onUnmounted(() => {
               width="100%"
               :show-bubble="false"
             />
+            <small v-if="exportEstimateSummary" class="tail-hint" data-export-estimate>{{
+              exportEstimateSummary
+            }}</small>
           </div>
         </div>
         <div class="form-row">

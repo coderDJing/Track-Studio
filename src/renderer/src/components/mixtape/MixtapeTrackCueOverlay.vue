@@ -12,6 +12,7 @@ const props = defineProps<{
   renderZoom: number
   topOffsetPx?: number
 }>()
+const emit = defineEmits<{ seek: [sec: number] }>()
 
 const markers = computed(() =>
   buildMixtapeTrackCueMarkers({
@@ -37,6 +38,9 @@ const markers = computed(() =>
         { 'is-at-start': marker.leftPx < 12, 'is-at-end': marker.leftPx > item.width - 12 }
       ]"
       :style="{ left: `${marker.leftPx}px`, '--cue-color': marker.color }"
+      @pointerdown.stop
+      @mousedown.stop
+      @click.stop="emit('seek', item.startSec + marker.localSec)"
     >
       <HotCueMarkersLayer
         v-if="marker.hotCue"
@@ -83,6 +87,7 @@ const markers = computed(() =>
 .mixtape-track-cue :deep(.hotcue-marker__label),
 .mixtape-track-cue :deep(.memorycue-marker) {
   pointer-events: auto;
+  cursor: pointer;
 }
 
 .mixtape-track-cue.is-at-start :deep(.hotcue-marker__label),
