@@ -3,6 +3,7 @@ import type { AbletonExportProjectInput } from '@shared/mixtapeAbletonExport'
 import type { RekordboxSetExportInput } from '@shared/mixtapeRekordboxSetExport'
 import type { TraktorSetExportInput } from '@shared/mixtapeTraktorSetExport'
 import type { DjSetExportInput } from '@shared/mixtapeSeratoCrateExport'
+import type { CueSheetExportInput } from '@shared/mixtapeCueSheetExport'
 import type { useMixtape } from '@renderer/composables/useMixtape'
 import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
 import { listTransitionRanges } from './transitionDirectory'
@@ -147,11 +148,31 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
     await window.electron.ipcRenderer.invoke('mixtape:export-m3u8-playlist', payload)
   }
 
+  const exportCueSheet = async () => {
+    if (!canExport.value || busy.value) return
+    const layout = mixtape.laneTracks.value
+      .flat()
+      .slice()
+      .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
+    const title = mixtape.displayName.value || 'Mixtape'
+    const payload: CueSheetExportInput = {
+      title,
+      audioFileName: `${title}.wav`,
+      tracks: layout.map((item) => ({
+        title: mixtape.resolveTrackTitle(item.track),
+        artist: item.track.artist,
+        startSec: item.startSec
+      }))
+    }
+    await window.electron.ipcRenderer.invoke('mixtape:export-cue-sheet', payload)
+  }
+
   return {
     exportAbletonProject,
     exportRekordboxSetXml,
     exportTraktorSetNml,
     exportSeratoCrate,
-    exportM3u8Playlist
+    exportM3u8Playlist,
+    exportCueSheet
   }
 }

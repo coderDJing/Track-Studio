@@ -18,6 +18,11 @@ import { studioTrackPhrases } from '../../composables/mixtape/studioTrackPhrases
 import MixtapeStudioPhraseRail from './MixtapeStudioPhraseRail.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
+import {
+  detectTrackStemIsolateMode,
+  type TrackStemIsolateMode
+} from '../../composables/mixtape/studioTrackStemIsolate'
 
 const { mix, id, param, phraseEdit, sourceGrids, gridBusy } = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -32,6 +37,7 @@ const emit = defineEmits<{
   locate: [id: string]
   select: [param: MixParamId]
   pitch: [id: string, event: MouseEvent]
+  isolateStem: [id: string, mode: TrackStemIsolateMode]
 }>()
 const { t } = useI18n()
 const layout = computed(() =>
@@ -194,6 +200,23 @@ function hasToolEdit(toolId: (typeof tools)[number]['id']) {
   }
   return false
 }
+const stemIsolateModes = [
+  { id: 'full', label: 'mixtape.studio.stemIsolateFull' },
+  { id: 'instrumental', label: 'mixtape.studio.stemIsolateInstrumental' },
+  { id: 'acapella', label: 'mixtape.studio.stemIsolateAcapella' },
+  { id: 'noDrums', label: 'mixtape.studio.stemIsolateNoDrums' }
+] as const
+const currentHasStems = computed(() =>
+  current.value ? hasStudioStemAssets(current.value.track) : false
+)
+const currentStemIsolateMode = computed(() =>
+  current.value && currentHasStems.value
+    ? detectTrackStemIsolateMode(
+        current.value.track,
+        mix.resolveTrackDurationSeconds(current.value.track)
+      )
+    : 'full'
+)
 </script>
 <template>
   <div v-if="current" class="track-inspector">
@@ -368,6 +391,27 @@ function hasToolEdit(toolId: (typeof tools)[number]['id']) {
           · {{ current.track.studioTrackBlocks.length }}</span
         >
       </button>
+      <div
+        v-if="currentHasStems"
+        class="track-step-nav"
+        role="group"
+        :aria-label="t('mixtape.studio.stemIsolateGroup')"
+      >
+        <BubbleBoxTrigger
+          v-for="mode in stemIsolateModes"
+          :key="mode.id"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          :data-track-stem-isolate="mode.id"
+          :aria-pressed="currentStemIsolateMode === mode.id"
+          :disabled="current.track.fileMissing || mix.outputRunning.value || gridBusy"
+          :title="t('mixtape.studio.stemIsolateHint')"
+          @click="emit('isolateStem', current.track.id, mode.id)"
+        >
+          {{ t(mode.label) }}
+        </BubbleBoxTrigger>
+      </div>
       <button
         v-if="current.track.studioPhrases"
         type="button"

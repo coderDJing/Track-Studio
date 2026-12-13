@@ -35,6 +35,10 @@ import MixtapeStudioTrackEditor from './MixtapeStudioTrackEditor.vue'
 import MixtapeStudioInspector from './MixtapeStudioInspector.vue'
 import { useStudioCurveNavigation } from '../../composables/mixtape/useStudioCurveNavigation'
 import { useStudioClearCurves } from '../../composables/mixtape/useStudioClearCurves'
+import {
+  buildTrackStemIsolateChanges,
+  type TrackStemIsolateMode
+} from '../../composables/mixtape/studioTrackStemIsolate'
 import MixtapeEnvelopeToolbar from './MixtapeEnvelopeToolbar.vue'
 
 const props = defineProps<{
@@ -307,6 +311,16 @@ function preparePresetStems() {
   selectStudioCategory('stems')
   void prepareStudioStems()
 }
+function isolateTrackStems(trackId: string, mode: TrackStemIsolateMode) {
+  const track = props.mix.tracks.value.find((t) => t.id === trackId)
+  if (!track) return
+  const changes = buildTrackStemIsolateChanges(
+    track,
+    mode,
+    props.mix.resolveTrackDurationSeconds(track)
+  )
+  if (changes.length) void props.studio.applyChanges(changes)
+}
 </script>
 
 <template>
@@ -384,6 +398,7 @@ function preparePresetStems() {
         @locate="emit('locate', $event)"
         @select="selectedMixParam = $event"
         @pitch="toggleTrackPitch"
+        @isolate-stem="isolateTrackStems"
       >
         <MixtapeEnvelopeToolbar
           v-if="showEnvelopeCurve"
