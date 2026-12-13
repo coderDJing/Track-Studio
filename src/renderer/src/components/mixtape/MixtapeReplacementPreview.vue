@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { useStudioReplacement } from '../../composables/mixtape/useStudioReplacement'
 import { formatTransitionTime } from '@shared/playerTime'
@@ -7,12 +8,44 @@ const props = defineProps<{ replacement: ReturnType<typeof useStudioReplacement>
 const { plan, busy, apply, cancel, listen, hearing } = props.replacement
 const { t } = useI18n()
 const sides = ['entry', 'exit'] as const
+function canListen(side: (typeof sides)[number]) {
+  const current = plan.value
+  return Boolean(
+    current && !busy.value && current[side].row && !current[side].missing && !current.needsStems
+  )
+}
+function onKeyDown(e: KeyboardEvent) {
+  const current = plan.value
+  if (!current || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+  const target = e.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+  if (e.key === 'Escape') {
+    if (busy.value) return
+    e.preventDefault()
+    cancel()
+  } else if (e.key === 'Enter') {
+    if (busy.value || !current.allowed || target?.closest('button, a')) return
+    e.preventDefault()
+    void apply()
+  } else if (e.key === '1' && canListen('entry')) {
+    e.preventDefault()
+    void listen('entry')
+  } else if (e.key === '2' && canListen('exit')) {
+    e.preventDefault()
+    void listen('exit')
+  }
+}
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
 </script>
 <template>
   <section v-if="plan" class="replace-review" :aria-label="t('mixtape.studio.replacement.menu')">
     <div class="names">
       <span>{{ t('mixtape.studio.replacement.menu') }}</span>
-      <BubbleBoxTrigger tag="strong" :title="plan.p.title + ' → ' + plan.track.title"
+      <BubbleBoxTrigger
+        tag="strong"
+        only-when-overflow
+        :title="plan.p.title + ' → ' + plan.track.title"
         >{{ plan.p.title }} → {{ plan.track.title }}</BubbleBoxTrigger
       >
     </div>

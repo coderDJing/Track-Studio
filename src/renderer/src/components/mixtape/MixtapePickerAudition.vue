@@ -92,6 +92,26 @@ function seek(seconds: number) {
   props.preview.seek(seconds)
   elapsed.value = props.preview.position()
 }
+function onSeekKeyDown(e: KeyboardEvent) {
+  if (!duration.value) return
+  const step = e.shiftKey ? 5 : 1
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    seek(Math.max(0, elapsed.value - step))
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault()
+    seek(Math.min(duration.value, elapsed.value + step))
+  } else if (e.key === 'Home') {
+    e.preventDefault()
+    seek(0)
+  } else if (e.key === 'End') {
+    e.preventDefault()
+    seek(duration.value)
+  } else if (e.key === ' ') {
+    e.preventDefault()
+    props.preview.stop()
+  }
+}
 onMounted(() => {
   mounted = true
   observer = new ResizeObserver(draw)
@@ -139,8 +159,7 @@ onBeforeUnmount(() => {
           :aria-label="t('mixtape.picker.seek')"
           :aria-valuetext="time(Math.floor(elapsed))"
           @input="seek(($event.target as HTMLInputElement).valueAsNumber)"
-          @keydown.left.prevent="seek(elapsed - 1)"
-          @keydown.right.prevent="seek(elapsed + 1)"
+          @keydown="onSeekKeyDown"
         />
         <HotCueMarkersLayer
           :hot-cues="hotCues"
@@ -160,10 +179,12 @@ onBeforeUnmount(() => {
         <i v-if="duration" class="needle" :style="{ left: (100 * elapsed) / duration + '%' }"></i>
       </div>
       <div v-if="audio?.sections.length && duration" class="sections">
-        <button
+        <BubbleBoxTrigger
           v-for="section in audio.sections"
           :key="section.startSec"
+          tag="button"
           type="button"
+          :title="`${PLAYBACK_RANGE_SECTION_LABELS[section.kind]} · ${time(Math.floor(section.startSec))}`"
           :style="{
             left: (100 * section.startSec) / duration + '%',
             width: (100 * (section.endSec - section.startSec)) / duration + '%'
@@ -171,7 +192,7 @@ onBeforeUnmount(() => {
           @click="seek(section.startSec)"
         >
           {{ PLAYBACK_RANGE_SECTION_LABELS[section.kind] }}
-        </button>
+        </BubbleBoxTrigger>
       </div>
     </div>
     <small class="clock">{{ time(Math.floor(elapsed)) }} / {{ time(duration) }}</small>
