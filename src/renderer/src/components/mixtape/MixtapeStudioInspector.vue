@@ -78,6 +78,7 @@ const emit = defineEmits<{
   solo: [param: MixParamId]
   category: [category: StudioTransitionCategory]
   preset: [preset: StudioTransitionPreset]
+  applyPresetToAll: [preset: StudioTransitionPreset]
   undoPreset: []
   stemFade: []
   stemMute: [
@@ -99,6 +100,17 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const heading = ref<HTMLElement>()
+const lastAppliedPreset = ref<StudioTransitionPreset | null>(null)
+function choosePreset(preset: StudioTransitionPreset) {
+  lastAppliedPreset.value = preset
+  emit('preset', preset)
+}
+watch(
+  () => props.category,
+  () => {
+    lastAppliedPreset.value = null
+  }
+)
 watch(
   () => !!props.stemPreparation,
   (needed) => {
@@ -560,27 +572,49 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
       >
         <div class="studio-presets-heading">
           <span>{{ t('mixtape.audition.presets') }}</span>
-          <BubbleBoxTrigger
-            tag="button"
-            wrapper-tag="span"
-            type="button"
-            class="studio-undo-preset"
-            :disabled="!canUndoPreset"
-            :title="
-              t(canUndoPreset ? 'mixtape.studio.undoPresetHint' : 'mixtape.studio.undoPresetEmpty')
-            "
-            @click="emit('undoPreset')"
-          >
-            {{ t('mixtape.studio.undoPreset') }}
-          </BubbleBoxTrigger>
+          <div class="studio-presets-actions">
+            <BubbleBoxTrigger
+              v-if="lastAppliedPreset && (canPrevious || canNext)"
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="studio-undo-preset"
+              data-apply-preset-all
+              :disabled="presetBusy || (isStemMixPreset(lastAppliedPreset) && !!stemPreparation)"
+              :title="
+                t('mixtape.studio.applyPresetToAllHint', {
+                  preset: t('mixtape.audition.' + lastAppliedPreset)
+                })
+              "
+              @click="emit('applyPresetToAll', lastAppliedPreset)"
+            >
+              {{ t('mixtape.studio.applyPresetToAll') }}
+            </BubbleBoxTrigger>
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="studio-undo-preset"
+              :disabled="!canUndoPreset"
+              :title="
+                t(
+                  canUndoPreset ? 'mixtape.studio.undoPresetHint' : 'mixtape.studio.undoPresetEmpty'
+                )
+              "
+              @click="emit('undoPreset')"
+            >
+              {{ t('mixtape.studio.undoPreset') }}
+            </BubbleBoxTrigger>
+          </div>
         </div>
         <button
           v-for="preset in category === 'stems' ? stemPresets : tonePresets"
           :key="preset"
           :data-preset="preset"
           type="button"
+          :aria-pressed="lastAppliedPreset === preset"
           :disabled="presetBusy || (isStemMixPreset(preset) && !!stemPreparation)"
-          @click="emit('preset', preset)"
+          @click="choosePreset(preset)"
         >
           <span>{{ t('mixtape.audition.' + preset) }}</span>
           <em v-if="hasFxPreset(preset)" class="preset-fx-tag">FX</em>

@@ -191,5 +191,99 @@ export function useStudioMixPresets(
     if (signature(base) === signature(after)) return
     await applyChanges([{ id: item.track.id, field, before, after }], transitionPresetKey)
   }
-  return { applyBuiltIn, applyChanges, toggleStemMute }
+  async function applyBuiltInToAll(
+    preset: ClubCraftMixPreset,
+    targets: Array<{ pair: TransitionPair; key: string }>
+  ) {
+    if (
+      !targets.length ||
+      projectGainBusy.value ||
+      envelopeEditor.savingStemEdit.value ||
+      envelopeEditor.isEnvelopeGestureActive.value ||
+      mix.outputRunning.value
+    )
+      return 0
+    const fxPreset = clubCraftMixPresetFx(preset)
+    if (fxPreset) {
+      let applied = 0
+      for (const entry of targets) {
+        await applyBuiltIn(preset, entry.pair, entry.key)
+        applied += 1
+      }
+      return applied
+    }
+    const items = mix.laneTracks.value.flat()
+    const itemsById = new Map(items.map((item) => [item.track.id, item]))
+    const workingFields = new Map<
+      string,
+      {
+        trackId: string
+        field: AutomationChange['field']
+        before: AutomationChange['before']
+        after: AutomationChange['after']
+      }
+    >()
+    const workingTrackCopy = new Map<string, (typeof items)[number]['track']>()
+    const getTrack = (id: string) => {
+      const existing = workingTrackCopy.get(id)
+      if (existing) return existing
+      const source = itemsById.get(id)?.track
+      if (!source) return undefined
+      const copy = { ...source }
+      workingTrackCopy.set(id, copy)
+      return copy
+    }
+    let applied = 0
+    for (const entry of targets) {
+      const outgoing = itemsById.get(entry.pair.outgoing)
+      const incoming = itemsById.get(entry.pair.incoming)
+      if (!outgoing || !incoming) continue
+      if (
+        isStemMixPreset(preset) &&
+        [outgoing, incoming].some(({ track }) => !hasStudioStemAssets(track))
+      )
+        continue
+      let pairChanged = false
+      for (const lane of clubCraftMixPresetLanes(preset)) {
+        const sideItem = lane.side === 'outgoing' ? outgoing : incoming
+        const track = getTrack(sideItem.track.id)
+        if (!track) continue
+        const duration = mix.resolveTrackDurationSeconds(sideItem.track)
+        const { field, base, after } = buildClubCraftPresetEnvelope({
+          preset,
+          lane,
+          track,
+          startSec: sideItem.startSec,
+          target: entry.pair,
+          duration
+        })
+        if (signature(base) === signature(after)) continue
+        pairChanged = true
+        const mapKey = `${track.id}:${field}`
+        const existingChange = workingFields.get(mapKey)
+        if (existingChange) {
+          existingChange.after = after
+        } else {
+          workingFields.set(mapKey, {
+            trackId: track.id,
+            field,
+            before: cloneEnvelope(sideItem.track[field] ?? []),
+            after
+          })
+        }
+        Object.assign(track, { [field]: after })
+      }
+      if (pairChanged) applied += 1
+    }
+    const merged: AutomationChange[] = [...workingFields.values()].map((entry) => ({
+      id: entry.trackId,
+      field: entry.field,
+      before: entry.before,
+      after: entry.after
+    }))
+    if (!merged.length) return 0
+    const ok = await applyChanges(merged)
+    return ok ? applied : 0
+  }
+  return { applyBuiltIn, applyBuiltInToAll, applyChanges, toggleStemMute }
 }

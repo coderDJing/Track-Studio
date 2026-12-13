@@ -33,6 +33,7 @@ import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
 import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeStudioOrderPreview from './MixtapeStudioOrderPreview.vue'
+import MixtapeSetJourneyGraph from './MixtapeSetJourneyGraph.vue'
 
 const { mix, rows, order, pitch, full } = defineProps<{
   pitch: ReturnType<typeof useMixtapeTrackPitch>
@@ -138,6 +139,19 @@ const unresolvedClashCount = computed(
 )
 const unmutedTrimTargets = computed(() =>
   collectUnmutedTransitionTrimTargets(rows, mix.resolveTrackDurationSeconds)
+)
+const journeyItems = computed(() =>
+  entries.value.map((item) => ({
+    id: item.track.id,
+    order: item.track.mixOrder,
+    title: item.title,
+    bpm: Number(item.track.originalBpm ?? item.track.bpm) || 120,
+    key: mix.formatArrangementKey(item.track) || item.track.key || '',
+    energy: item.track.energyScore,
+    hasAlert: item.hasAlert,
+    selected: selection.value.has(item.track.id),
+    playing: isRowPlaying(item)
+  }))
 )
 const mixHealthSummary = computed(() => {
   const bpms = entries.value
@@ -674,6 +688,11 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       @keydown.esc.prevent="search = ''"
     />
   </div>
+  <MixtapeSetJourneyGraph
+    v-if="entries.length >= 2 && !previewOrder"
+    :items="journeyItems"
+    @locate="emit('locate', $event)"
+  />
   <table
     v-if="entries.length && !previewOrder"
     ref="list"

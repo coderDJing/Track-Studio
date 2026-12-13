@@ -639,6 +639,7 @@ function preparePresetStems() {
         @category="selectStudioCategory"
         @navigate="studio.navigateTransition($event < 0 ? 'previous' : 'next')"
         @preset="applyStudioPreset"
+        @apply-preset-to-all="studio.applyStudioPresetToAll"
         @undo-preset="undoStudioPreset"
         @stem-fade="applyStudioStemFade"
         @resolve-clash="studio.resolveStudioTransitionClash"

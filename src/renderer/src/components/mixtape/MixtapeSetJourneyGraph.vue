@@ -1,0 +1,230 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import {
+  buildSetJourneyGraph,
+  type SetJourneyPointInput
+} from '../../composables/mixtape/setJourneyGraph'
+
+const props = defineProps<{
+  items: SetJourneyPointInput[]
+}>()
+const emit = defineEmits<{
+  locate: [id: string]
+}>()
+
+const { t } = useI18n()
+const collapsed = ref(false)
+const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
+</script>
+
+<template>
+  <section v-if="graph" class="set-journey" :class="{ collapsed }" data-set-journey>
+    <header class="set-journey-head">
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="set-journey-toggle"
+        :aria-expanded="!collapsed"
+        :title="t('mixtape.studio.setJourneyHint')"
+        @click="collapsed = !collapsed"
+      >
+        <span class="chevron" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
+        <span>{{ t('mixtape.studio.setJourneyTitle') }}</span>
+      </BubbleBoxTrigger>
+      <div class="set-journey-legend">
+        <span class="legend-item is-bpm">
+          <i aria-hidden="true" />
+          {{ t('mixtape.studio.setJourneyBpm', { min: graph.minBpm, max: graph.maxBpm }) }}
+        </span>
+        <span v-if="graph.hasEnergy" class="legend-item is-energy">
+          <i aria-hidden="true" />
+          {{ t('mixtape.studio.setJourneyEnergy') }}
+        </span>
+      </div>
+    </header>
+    <div v-if="!collapsed" class="set-journey-canvas">
+      <svg
+        class="set-journey-svg"
+        viewBox="0 0 600 52"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <polygon v-if="graph.energyArea" class="energy-area" :points="graph.energyArea" />
+        <polyline v-if="graph.energyPolyline" class="energy-line" :points="graph.energyPolyline" />
+        <polyline class="bpm-line" :points="graph.bpmPolyline" />
+      </svg>
+      <div class="set-journey-nodes">
+        <BubbleBoxTrigger
+          v-for="node in graph.nodes"
+          :key="node.id"
+          tag="button"
+          wrapper-tag="span"
+          wrapper-class="journey-node-wrap"
+          type="button"
+          class="journey-node"
+          :class="{
+            'is-alert': node.hasAlert,
+            'is-selected': node.selected,
+            'is-playing': node.playing
+          }"
+          :style="{
+            left: `${(node.x / 600) * 100}%`,
+            top: `${(node.bpmY / 52) * 100}%`
+          }"
+          :data-journey-node="node.id"
+          :title="
+            [
+              `#${node.order} ${node.title}`,
+              `${Number(node.bpm.toFixed(1))} BPM`,
+              node.key || '',
+              typeof node.energy === 'number'
+                ? `${t('mixtape.studio.setJourneyEnergy')} ${Math.round(node.energy * 100)}%`
+                : ''
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          "
+          :aria-label="`#${node.order} ${node.title}`"
+          @click="emit('locate', node.id)"
+        />
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.set-journey {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 10px 6px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-elev) 70%, var(--bg));
+}
+.set-journey.collapsed {
+  padding-bottom: 5px;
+}
+.set-journey-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.set-journey-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.set-journey-toggle:hover {
+  color: var(--text);
+}
+.chevron {
+  font-size: 10px;
+}
+.set-journey-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.legend-item i {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  border-radius: 2px;
+}
+.legend-item.is-bpm i {
+  background: var(--accent);
+}
+.legend-item.is-energy i {
+  background: var(--studio-amber);
+}
+.set-journey-canvas {
+  position: relative;
+  height: 52px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
+}
+.set-journey-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.energy-area {
+  fill: color-mix(in srgb, var(--studio-amber) 14%, transparent);
+}
+.energy-line {
+  fill: none;
+  stroke: var(--studio-amber);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+.bpm-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  vector-effect: non-scaling-stroke;
+}
+.set-journey-nodes {
+  position: absolute;
+  inset: 0;
+}
+.journey-node-wrap {
+  position: static;
+}
+.journey-node {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg);
+  background: var(--accent);
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.journey-node:hover,
+.journey-node:focus-visible {
+  transform: translate(-50%, -50%) scale(1.45);
+  z-index: 2;
+}
+.journey-node.is-alert {
+  background: var(--studio-amber);
+}
+.journey-node.is-selected {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.journey-node.is-playing {
+  background: var(--studio-transition);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--studio-transition) 45%, transparent);
+}
+@media (max-width: 865px) {
+  .set-journey-canvas {
+    height: 42px;
+  }
+}
+</style>

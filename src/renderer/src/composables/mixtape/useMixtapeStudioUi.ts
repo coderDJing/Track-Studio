@@ -37,13 +37,7 @@ import {
 import { zoomToTimelineRange } from './timelineRangeZoom'
 import { useStudioTrackFx } from './useStudioTrackFx'
 import { useStudioTransitionFx } from './useStudioTransitionFx'
-import {
-  buildBatchTransitionClashResolutionChanges,
-  buildTransitionClashResolutionChanges,
-  detectTransitionClash,
-  type ClashResolveMode
-} from './studioTransitionClash'
-import { createStudioTransitionLoopActions, type TransitionLoopSide } from './studioTransitionLoop'
+import { useStudioTransitionActions } from './useStudioTransitionActions'
 import { useStudioMixPresets } from './useStudioMixPresets'
 import {
   isDjFxMixPreset,
@@ -264,11 +258,11 @@ export function useMixtapeStudioUi(
     notify,
     isStudioPairLocked
   )
-  const { applyBuiltIn, applyChanges, toggleStemMute } = useStudioMixPresets(mix, ui, notify)
-  const transitionLoop = createStudioTransitionLoopActions(mix, ui)
-  const toggleStudioTransitionLoop = (side: TransitionLoopSide) => {
-    if (studioTransition.value) void transitionLoop.toggle(studioTransition.value, side, 4)
-  }
+  const { applyBuiltIn, applyBuiltInToAll, applyChanges, toggleStemMute } = useStudioMixPresets(
+    mix,
+    ui,
+    notify
+  )
   const inputRecorder = useStudioInputRecorder(mix, ui, notify)
   const recorder = useStudioAutomationRecorder(mix, ui, applyChanges, notify)
   const deckKnobs = useStudioDeckKnobs(
@@ -743,37 +737,23 @@ export function useMixtapeStudioUi(
     selectStudioCurve(stem)
     void toggleStemMute(stem, side, mute, pair, key)
   }
-  function resolveStudioTransitionClash(mode?: ClashResolveMode) {
-    const row = studioTransition.value
-    const key = activePresetKey.value
-    if (!row || !key || presetBusy.value) return
-    const clash = detectTransitionClash(
-      row,
-      mix.resolveTrackSourceDurationSeconds,
-      mix.resolveTrackDurationSeconds
-    )
-    if (!clash) return
-    const resolvedMode: ClashResolveMode = mode ?? (clash.hasStems ? 'vocalStem' : 'midCarve')
-    const changes = buildTransitionClashResolutionChanges({
-      row,
-      clash,
-      mode: resolvedMode,
-      side: 'outgoing',
-      durationOf: mix.resolveTrackDurationSeconds
-    })
-    if (!changes.length) return
-    selectStudioCurve(resolvedMode === 'vocalStem' ? 'vocal' : 'mid')
-    void applyChanges(changes, key)
-  }
-  function resolveAllStudioTransitionClashes() {
-    if (presetBusy.value) return
-    const changes = buildBatchTransitionClashResolutionChanges({
-      rows: studioRows.value,
-      sourceDurationOf: mix.resolveTrackSourceDurationSeconds,
-      durationOf: mix.resolveTrackDurationSeconds
-    })
-    if (changes.length) void applyChanges(changes)
-  }
+  const {
+    toggleStudioTransitionLoop,
+    resolveStudioTransitionClash,
+    resolveAllStudioTransitionClashes,
+    applyStudioPresetToAll
+  } = useStudioTransitionActions({
+    mix,
+    ui,
+    studioTransition,
+    studioRows,
+    activePresetKey,
+    presetBusy,
+    isStudioPairLocked,
+    selectStudioCurve,
+    applyChanges,
+    applyBuiltInToAll
+  })
   function applyStudioStemFade() {
     const stem = selectedStem.value
     const pair = selectedPair.value
@@ -1067,6 +1047,7 @@ export function useMixtapeStudioUi(
     timelineHandoffs,
     applyQuickStyle,
     applyStudioPreset,
+    applyStudioPresetToAll,
     applySavedCurves,
     applyStudioStemFade,
     toggleStudioStemMute,

@@ -310,8 +310,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   line-height: 12px;
   white-space: nowrap;
+}
+.studio-presets-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .studio-inspector .studio-inspector-presets .studio-undo-preset {
   min-height: 13px;
