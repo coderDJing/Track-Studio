@@ -737,18 +737,7 @@ export function useMixtapeStudioUi(
     selectStudioCurve(stem)
     void toggleStemMute(stem, side, mute, pair, key)
   }
-  const {
-    toggleStudioTransitionLoop,
-    resolveStudioTransitionClash,
-    resolveAllStudioTransitionClashes,
-    applyStudioPresetToAll,
-    applyOverlapToAll,
-    closeArrangementGaps,
-    toggleTrackMasterTempo,
-    addQuickTrackLoop,
-    clearTrackLoops,
-    clearTrackMutes
-  } = useStudioTransitionActions({
+  const transitionActions = useStudioTransitionActions({
     mix,
     ui,
     studioTransition,
@@ -1053,13 +1042,10 @@ export function useMixtapeStudioUi(
     timelineHandoffs,
     applyQuickStyle,
     applyStudioPreset,
-    applyStudioPresetToAll,
     applySavedCurves,
     applyStudioStemFade,
     toggleStudioStemMute,
-    resolveStudioTransitionClash,
-    resolveAllStudioTransitionClashes,
-    toggleStudioTransitionLoop,
+    ...transitionActions,
     canUndoStudioPreset,
     undoStudioPreset,
     canResetStudioCurve,
@@ -1067,12 +1053,6 @@ export function useMixtapeStudioUi(
     presetBusy,
     previewOverlap,
     applyOverlap,
-    applyOverlapToAll,
-    closeArrangementGaps,
-    toggleTrackMasterTempo,
-    addQuickTrackLoop,
-    clearTrackLoops,
-    clearTrackMutes,
     resizeStudioTransition,
     hasStudioCurve,
     transitionMode(trackId: string) {

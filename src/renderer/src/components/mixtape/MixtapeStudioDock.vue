@@ -738,6 +738,7 @@ function isolatePhraseStems(
         @stem-mute="studio.toggleStudioStemMute"
         @solo="curveActions.solo"
         @reset-curve="resetStudioCurve"
+        @mirror-curve="studio.mirrorStudioTransitionCurve"
         @audition="auditionStudioTransition()"
         @close="closeStudioTransition"
       >

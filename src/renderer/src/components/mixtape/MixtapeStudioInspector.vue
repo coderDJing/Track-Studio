@@ -87,6 +87,7 @@ const emit = defineEmits<{
     mute: boolean
   ]
   resetCurve: []
+  mirrorCurve: [param: MixtapeEnvelopeParamId]
   navigate: [direction: -1 | 1]
   audition: []
   toggleLock: []
@@ -494,6 +495,24 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
         @click="effects.clearAll()"
       >
         {{ t('mixtape.studio.clearTransitionFx') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="
+          !stemPreparation &&
+          category !== 'effects' &&
+          param !== 'loop' &&
+          param !== 'sample' &&
+          param !== 'position'
+        "
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-mirror-curve
+        :disabled="!canResetCurve || locked"
+        :title="t('mixtape.studio.mirrorCurveHint')"
+        @click="emit('mirrorCurve', param)"
+      >
+        {{ t('mixtape.studio.mirrorCurve') }}
       </BubbleBoxTrigger>
       <slot name="tempo-sync" />
       <MixtapeTransitionKey

@@ -19,6 +19,7 @@ import {
 } from './studioTransitionClash'
 import { createStudioTransitionLoopActions, type TransitionLoopSide } from './studioTransitionLoop'
 import { planCloseArrangementGaps } from './studioCloseGaps'
+import { buildTransitionCurveMirrorChanges } from './studioTransitionMirror'
 import type { MixtapeEnvelopeParamId } from './types'
 
 type UseStudioTransitionActionsOptions = {
@@ -285,6 +286,16 @@ export function useStudioTransitionActions({
     }
   }
 
+  function mirrorStudioTransitionCurve(param: MixtapeEnvelopeParamId) {
+    const row = studioTransition.value
+    const key = activePresetKey.value
+    if (!row || !key || presetBusy.value || isStudioPairLocked(row)) return
+    const changes = buildTransitionCurveMirrorChanges(row, param, mix.resolveTrackDurationSeconds)
+    if (!changes.length) return
+    void applyChanges(changes, key)
+    ui.showToast(mix.t('mixtape.studio.curveMirrored'))
+  }
+
   return {
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
@@ -295,6 +306,7 @@ export function useStudioTransitionActions({
     toggleTrackMasterTempo,
     addQuickTrackLoop,
     clearTrackLoops,
-    clearTrackMutes
+    clearTrackMutes,
+    mirrorStudioTransitionCurve
   }
 }
