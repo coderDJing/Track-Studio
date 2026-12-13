@@ -63,9 +63,29 @@ function toggleClick(event: MouseEvent) {
   if (!event.detail || !suppressClick) metronome.toggle()
   suppressClick = false
 }
+function handleLoopPointClick(edge: 'start' | 'end', event: MouseEvent) {
+  const existing = region[edge].value
+  if (event.altKey && existing !== null) {
+    mix.transitionAudio.seek(existing)
+    return
+  }
+  region.setPoint(edge)
+}
 function nudgeVolume(step: number) {
   metronome.setVolume(metronome.volume.value + step)
   metronome.rememberVolume()
+}
+function handleMetronomeWheel(event: WheelEvent) {
+  if (!metronome.available.value) return
+  const direction = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!direction) return
+  nudgeVolume(direction * (event.shiftKey ? 1 : 5))
+}
+function handleMetronomeKeydown(event: KeyboardEvent) {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  event.preventDefault()
+  event.stopPropagation()
+  nudgeVolume((event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 1 : 5))
 }
 </script>
 <template>
@@ -99,7 +119,7 @@ function nudgeVolume(step: number) {
         t('mixtape.studio.loopPoint.' + edge) +
         (region[edge].value === null ? '' : ' · ' + formatPlayerTime(region[edge].value!))
       "
-      @click="region.setPoint(edge)"
+      @click="handleLoopPointClick(edge, $event)"
       >{{ edge === 'start' ? 'IN' : 'OUT' }}</BubbleBoxTrigger
     >
     <template v-if="region.range.value">
@@ -187,8 +207,8 @@ function nudgeVolume(step: number) {
       @pointerup="endVolume"
       @pointercancel="endVolume"
       @lostpointercapture="endVolume"
-      @keydown.up.stop.prevent="nudgeVolume(5)"
-      @keydown.down.stop.prevent="nudgeVolume(-5)"
+      @wheel.prevent="handleMetronomeWheel"
+      @keydown="handleMetronomeKeydown"
     >
       <span v-if="changing" class="click-level">{{ metronome.volume.value }}%</span>
       <svg viewBox="0 0 18 18" aria-hidden="true">

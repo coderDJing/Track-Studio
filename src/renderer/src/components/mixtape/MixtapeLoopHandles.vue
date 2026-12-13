@@ -44,9 +44,13 @@ function key(e: KeyboardEvent, part: LoopPart) {
   if (e.key === 'Escape' && grip.value) cancel()
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
     props.region.step(part, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 4 : 1))
+  else if (e.key === 'Delete' || e.key === 'Backspace') props.region.clear()
   else return
   e.preventDefault()
   e.stopPropagation()
+}
+function handleGripDblClick(part: LoopPart) {
+  if (part === 'move') props.region.toggle()
 }
 watch(props.region.range, cancel)
 onBeforeUnmount(cancel)
@@ -71,6 +75,7 @@ onBeforeUnmount(cancel)
       @pointercancel="cancel"
       @lostpointercapture="cancel"
       @keydown="key($event, part)"
+      @dblclick.stop="handleGripDblClick(part)"
       @click.stop
       @mousedown.stop
     />
