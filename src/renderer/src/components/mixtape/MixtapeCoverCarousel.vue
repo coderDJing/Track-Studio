@@ -22,6 +22,7 @@ import {
 } from '../../composables/mixtape/transitionDirectory'
 import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import { useCoverThumbnails } from '../../pages/modules/songsArea/SongListRows/useCoverThumbnails'
+import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
 import { useRuntimeStore } from '../../stores/runtime'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
@@ -285,6 +286,34 @@ function openTransition(row: TransitionDirectoryRow, incoming: string) {
   if (!custom.value && props.studio.studioCategory.value === 'effects')
     props.studio.selectStudioCategory('curves')
 }
+function openTransitionMenu(row: TransitionDirectoryRow, incoming: string, event: MouseEvent) {
+  void openStudioTransitionContextMenu({
+    row,
+    event,
+    locked: props.studio.isStudioPairLocked(row),
+    busy: props.lockBusy || props.studio.presetBusy.value || props.mix.outputRunning.value,
+    isValid: () => props.studio.studioRows.value.includes(row),
+    onEdit: (target) => openTransition(target, incoming),
+    onAudition: (target) => props.studio.auditionStudioTransition(target),
+    onCurves: (target) => {
+      props.studio.selectStudioTransition(target, incoming)
+      props.studio.selectStudioCategory('curves')
+    },
+    onStems: (target) => {
+      props.studio.selectStudioTransition(target, incoming)
+      props.studio.selectStudioCategory('stems')
+    },
+    onEffects: (target) => {
+      props.studio.selectStudioTransition(target, incoming)
+      props.studio.selectStudioCategory('effects')
+    },
+    onPreset: (target, preset) => {
+      props.studio.selectStudioTransition(target, incoming)
+      void props.studio.applyStudioPreset(preset)
+    },
+    onToggleLock: (target) => void props.studio.toggleStudioPairLock(target)
+  })
+}
 let observer: ResizeObserver | undefined
 onMounted(() => {
   const el = viewport.value
@@ -524,6 +553,7 @@ async function navigate(event: KeyboardEvent) {
                 :aria-label="t('mixtape.studio.carousel.edit', { names: card.names })"
                 @click="openTransition(card.link, card.next.id)"
                 @dblclick="studio.auditionStudioTransition(card.link)"
+                @contextmenu.prevent.stop="openTransitionMenu(card.link, card.next.id, $event)"
               >
                 <svg v-if="card.locked" viewBox="0 0 18 18" aria-hidden="true">
                   <rect x="4.5" y="8" width="9" height="7" rx="1.5" />

@@ -11,6 +11,7 @@ import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
 import { studioCurveKeys } from '../../composables/mixtape/studioTransitionControls'
 import { buildMixtapeTrackCueMarkers } from '../../composables/mixtape/mixtapeTrackCueMarkers'
 import { formatPlayerTime } from '@shared/playerTime'
+import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
 import MixtapeStudioPhraseRail from './MixtapeStudioPhraseRail.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -36,6 +37,20 @@ const layout = computed(() =>
     .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
 )
 const current = computed(() => layout.value.find((i) => i.track.id === id) ?? layout.value[0])
+const currentIndex = computed(() =>
+  current.value ? layout.value.findIndex((i) => i.track.id === current.value!.track.id) : -1
+)
+function stepTrack(delta: -1 | 1) {
+  const next = layout.value[currentIndex.value + delta]
+  if (next) emit('locate', next.track.id)
+}
+function zoomSelectedPhrase() {
+  const row = current.value
+  const phrase = phraseEdit.selected.value
+  if (!row || !phrase) return
+  mix.suspendFollowPlayhead()
+  void zoomToTimelineRange(mix, row.startSec + phrase.start, row.startSec + phrase.end, 0.78)
+}
 const gridStatus = computed(() => {
   const track = current.value?.track
   if (!track) return null
@@ -102,6 +117,34 @@ const tools = [
 <template>
   <div v-if="current" class="track-inspector">
     <header>
+      <div class="track-step-nav">
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="track-step-btn"
+          data-track-prev
+          :disabled="currentIndex <= 0"
+          :title="t('mixtape.studio.previousTrack')"
+          :aria-label="t('mixtape.studio.previousTrack')"
+          @click="stepTrack(-1)"
+        >
+          ‹
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="track-step-btn"
+          data-track-next
+          :disabled="currentIndex < 0 || currentIndex >= layout.length - 1"
+          :title="t('mixtape.studio.nextTrack')"
+          :aria-label="t('mixtape.studio.nextTrack')"
+          @click="stepTrack(1)"
+        >
+          ›
+        </BubbleBoxTrigger>
+      </div>
       <select
         :value="current.track.id"
         :aria-label="t('mixtape.studio.panels.track')"
@@ -231,6 +274,9 @@ const tools = [
         @click="phraseEdit.listen"
       >
         {{ t('mixtape.studio.listenPhrase') }}
+      </button>
+      <button data-phrase-action="zoom" type="button" @click="zoomSelectedPhrase">
+        {{ t('mixtape.studio.zoomPhrase') }}
       </button>
       <button
         type="button"
@@ -383,5 +429,16 @@ button[aria-pressed='true'] {
 }
 p {
   margin: 2px 0 6px;
+}
+.track-step-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.track-step-btn {
+  min-width: 22px;
+  padding: 2px 5px;
+  text-align: center;
+  line-height: 1.1;
 }
 </style>

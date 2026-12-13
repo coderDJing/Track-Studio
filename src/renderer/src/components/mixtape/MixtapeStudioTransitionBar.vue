@@ -3,13 +3,10 @@ import { computed } from 'vue'
 import MixtapeKeyCue from './MixtapeKeyCue.vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import rightClickMenu from '../rightClickMenu'
-import type { IMenu } from 'src/types/globals'
+import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
 import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
-import type { StudioTransitionPreset } from '../../composables/mixtape/clubCraftTransitionPresets'
-import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
 
 const props = defineProps<{
   studio: Pick<
@@ -81,59 +78,30 @@ const visible = computed(() =>
     ]
   })
 )
-async function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
-  const isPair = row.items.length === 2
-  const isLocked = props.locked(row)
-  const menuArr: IMenu[][] = [
-    [{ menuName: 'mixtape.studio.editTransition' }, { menuName: 'mixtape.audition.menu' }]
-  ]
-  if (isPair) {
-    menuArr.push([
-      { menuName: 'mixtape.studio.curveTone' },
-      { menuName: 'mixtape.studio.curveStems' },
-      { menuName: 'mixtape.studio.curveEffects' }
-    ])
-    if (!isLocked && !props.busy) {
-      const hasStems = row.items.every(({ track }) => hasStudioStemAssets(track))
-      const stemItems: IMenu[] = hasStems
-        ? [{ menuName: 'mixtape.audition.stemBlend' }, { menuName: 'mixtape.audition.stemSwap' }]
-        : []
-      menuArr.push([
-        { menuName: 'mixtape.audition.crossfade' },
-        { menuName: 'mixtape.audition.bassSwap' },
-        ...stemItems
-      ])
-    }
-    if (!props.busy) {
-      menuArr.push([{ menuName: isLocked ? 'mixtape.pairLocked' : 'mixtape.lockPairShort' }])
-    }
-  }
-  const result = await rightClickMenu({
-    menuArr,
-    clickEvent: event,
-    isValid: () => props.rows.includes(row)
+function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
+  void openStudioTransitionContextMenu({
+    row,
+    event,
+    locked: props.locked(row),
+    busy: props.busy,
+    isValid: () => props.rows.includes(row),
+    onEdit: (target) => emit('select', target),
+    onAudition: (target) => emit('audition', target),
+    onCurves: (target) => {
+      props.studio.selectStudioTransition(target)
+      props.studio.selectStudioCategory('curves')
+    },
+    onStems: (target) => emit('stems', target),
+    onEffects: (target) => {
+      props.studio.selectStudioTransition(target)
+      props.studio.selectStudioCategory('effects')
+    },
+    onPreset: (target, preset) => {
+      props.studio.selectStudioTransition(target)
+      props.studio.applyStudioPreset(preset)
+    },
+    onToggleLock: (target) => emit('toggleLock', target)
   })
-  if (result === 'cancel') return
-  const action = result.menuName
-  if (action === 'mixtape.studio.editTransition') {
-    emit('select', row)
-  } else if (action === 'mixtape.audition.menu') {
-    emit('audition', row)
-  } else if (action === 'mixtape.studio.curveTone') {
-    props.studio.selectStudioTransition(row)
-    props.studio.selectStudioCategory('curves')
-  } else if (action === 'mixtape.studio.curveStems') {
-    emit('stems', row)
-  } else if (action === 'mixtape.studio.curveEffects') {
-    props.studio.selectStudioTransition(row)
-    props.studio.selectStudioCategory('effects')
-  } else if (action === 'mixtape.pairLocked' || action === 'mixtape.lockPairShort') {
-    emit('toggleLock', row)
-  } else if (action.startsWith('mixtape.audition.')) {
-    const preset = action.slice('mixtape.audition.'.length) as StudioTransitionPreset
-    props.studio.selectStudioTransition(row)
-    props.studio.applyStudioPreset(preset)
-  }
 }
 </script>
 
