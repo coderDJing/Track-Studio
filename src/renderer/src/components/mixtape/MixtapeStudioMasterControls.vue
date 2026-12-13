@@ -353,8 +353,9 @@ function text(param: Param) {
             :aria-valuetext="text(key)"
             @change="change(key)"
             @dblclick="change(key, true)"
+            @keydown.home.prevent="change(key, true)"
           />
-          <output>{{ text(key) }}</output>
+          <output @dblclick="change(key, true)">{{ text(key) }}</output>
         </label>
         <bubbleBoxTrigger
           v-if="bank === 'limiter'"

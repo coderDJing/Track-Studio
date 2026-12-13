@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   studioFxGroups,
+  STUDIO_FILTER_Q,
   STUDIO_FILTER_MIN_Q,
   STUDIO_FILTER_MAX_Q,
   type StudioTransitionEffect
@@ -34,6 +35,7 @@ const sliders = computed(() => {
       low: filter ? -1 : 0,
       high: 1,
       step: 0.01,
+      neutral: 0,
       value: p.amount,
       display: Math.round(100 * p.amount) + '%'
     },
@@ -45,6 +47,7 @@ const sliders = computed(() => {
             low: STUDIO_FILTER_MIN_Q,
             high: STUDIO_FILTER_MAX_Q,
             step: 0.01,
+            neutral: STUDIO_FILTER_Q,
             value: p.q,
             display: p.q.toFixed(2)
           }
@@ -58,6 +61,7 @@ const sliders = computed(() => {
             low: -12,
             high: 12,
             step: 0.1,
+            neutral: 0,
             value: p.pitch ?? 7,
             display: (p.pitch ?? 7).toFixed(1)
           }
@@ -71,6 +75,7 @@ const sliders = computed(() => {
             low: 0,
             high: 1,
             step: 0.01,
+            neutral: 0.5,
             value: p.gateWidth ?? 0.5,
             display: Math.round(100 * (p.gateWidth ?? 0.5)) + '%'
           }
@@ -84,6 +89,7 @@ const sliders = computed(() => {
             low: 0,
             high: 1,
             step: 0.01,
+            neutral: 1,
             value: p.feedbackScale ?? 1,
             display: Math.round(100 * (p.feedbackScale ?? 1) * props.feedback) + '%'
           }
@@ -91,6 +97,14 @@ const sliders = computed(() => {
       : [])
   ]
 })
+function resetAxis(
+  axis: 'amount' | 'q' | 'pitch' | 'gateWidth' | 'feedbackScale',
+  neutral: number
+) {
+  if (props.disabled) return
+  props.surface.slide(axis, neutral)
+  props.surface.stopSlide()
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -106,7 +120,7 @@ const sliders = computed(() => {
           t(surface.recording ? 'mixtape.studio.fxWriteMode' : 'mixtape.studio.fxListenMode')
         }}</b></span
       >
-      <output>{{ item.display }}</output>
+      <output @dblclick="resetAxis(item.axis, item.neutral)">{{ item.display }}</output>
       <input
         type="range"
         :data-live-fx="item.axis"
@@ -117,6 +131,8 @@ const sliders = computed(() => {
         :disabled="disabled"
         @input="surface.slide(item.axis, ($event.target as HTMLInputElement).valueAsNumber)"
         @change="surface.stopSlide()"
+        @dblclick="resetAxis(item.axis, item.neutral)"
+        @keydown.home.prevent="resetAxis(item.axis, item.neutral)"
         @pointercancel="surface.stopSlide()"
         @lostpointercapture="surface.stopSlide()"
         @blur="surface.stopSlide()"

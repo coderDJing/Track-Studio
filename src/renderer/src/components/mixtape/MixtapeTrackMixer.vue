@@ -221,6 +221,7 @@ function playFromChannel(song: { id: string; startSec: number }) {
           @change="save(song.id, key)"
           @pointercancel="cancel"
           @dblclick="save(song.id, key, true)"
+          @keydown.home.prevent="save(song.id, key, true)"
         />
         <output
           :class="{ 'is-modified': current(song.id)[key] !== 0 }"
