@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { getMixtapeShortcutGroups } from '@renderer/composables/mixtape/mixtapeShortcuts'
@@ -28,7 +28,34 @@ const filteredGroups = computed(() => {
 const anchor = useTemplateRef<HTMLButtonElement>('anchor')
 const bubble = useTemplateRef<InstanceType<typeof bubbleBox>>('bubble')
 const panel = useTemplateRef<HTMLElement>('panel')
+const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 const guideId = useId()
+
+function handleGlobalShortcut(event: KeyboardEvent) {
+  if (
+    event.key !== '?' ||
+    event.repeat ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    document.querySelector('[aria-modal="true"], .dialog-visible, :popover-open') ||
+    (event.target instanceof HTMLElement &&
+      event.target.closest('input,select,textarea,[contenteditable="true"]'))
+  )
+    return
+  event.preventDefault()
+  if (panel.value) {
+    bubble.value?.hide()
+    return
+  }
+  bubble.value?.show()
+  void nextTick(() => searchInput.value?.focus({ preventScroll: true }))
+}
+
+onMounted(() => window.addEventListener('keydown', handleGlobalShortcut))
+onUnmounted(() => window.removeEventListener('keydown', handleGlobalShortcut))
 
 function scrollGuide(event: KeyboardEvent) {
   const el = panel.value
@@ -109,6 +136,7 @@ watch(panel, (el, _, onCleanup) => {
       <div class="shortcut-guide__head">
         <h2>{{ t('mixtape.shortcuts.title') }}</h2>
         <input
+          ref="searchInput"
           v-model="query"
           type="search"
           class="shortcut-guide__search"

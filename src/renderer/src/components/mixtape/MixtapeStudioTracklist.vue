@@ -79,6 +79,7 @@ const entries = computed(() => {
       item.track.artist,
       key,
       mix.formatArrangementKey(item.track),
+      mix.formatTrackBpm(item.track.originalBpm ?? item.track.bpm),
       item.track.mixOrder
     ]
       .join(' ')
