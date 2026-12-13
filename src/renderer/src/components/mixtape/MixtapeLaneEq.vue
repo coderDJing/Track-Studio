@@ -13,6 +13,12 @@ const props = defineProps<{ lane: number; eq: MonitorEq; anchor: HTMLElement }>(
 const emit = defineEmits<{ change: [band: MonitorBand, value: number]; reset: []; close: [] }>()
 const { t } = useI18n()
 const panel = ref<HTMLElement>()
+function toggleBandKill(band: MonitorBand) {
+  emit('change', band, props.eq[band] === 0 ? 0.5 : 0)
+}
+function resetBand(band: MonitorBand) {
+  if (props.eq[band] !== 0.5) emit('change', band, 0.5)
+}
 function escapePanel() {
   emit('close')
   props.anchor.focus({ preventScroll: true })
@@ -68,7 +74,14 @@ onUnmounted(() => {
       </header>
       <div class="controls">
         <div v-for="band in monitorBands" :key="band" class="band">
-          <span>{{ t('mixtape.laneNames.' + band) }}</span>
+          <button
+            type="button"
+            class="band-kill"
+            :aria-pressed="eq[band] === 0"
+            @click="toggleBandKill(band)"
+          >
+            {{ t('mixtape.laneNames.' + band) }}
+          </button>
           <WindowVolumeDial
             :model-value="eq[band]"
             :size="34"
@@ -76,8 +89,11 @@ onUnmounted(() => {
             :label="t('mixtape.laneNames.' + band)"
             :value-text="monitorBandLabel(eq[band])"
             @update:model-value="emit('change', band, $event)"
+            @dblclick.stop="resetBand(band)"
           />
-          <output>{{ monitorBandLabel(eq[band]) }}</output>
+          <output class="band-output" @dblclick.stop="resetBand(band)">{{
+            monitorBandLabel(eq[band])
+          }}</output>
         </div>
       </div>
       <small>{{ t('mixtape.laneEq.preview') }}</small>
@@ -138,10 +154,30 @@ header button:disabled {
   justify-items: center;
   color: var(--text-secondary);
 }
-output {
+.band-kill {
+  border: 1px solid transparent;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.band-kill:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.band-kill[aria-pressed='true'] {
+  color: var(--studio-amber);
+  border-color: color-mix(in srgb, var(--studio-amber) 55%, var(--border));
+  background: color-mix(in srgb, var(--studio-amber) 14%, transparent);
+}
+.band-output {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
+  cursor: pointer;
 }
 small {
   display: block;

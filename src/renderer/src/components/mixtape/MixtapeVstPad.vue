@@ -87,13 +87,27 @@ watch(
   { flush: 'sync' }
 )
 onBeforeUnmount(() => finish())
+function resetAxis(index: number) {
+  if (disabled.value || pointer.value !== undefined) return
+  const p = selected.value[index]
+  if (!p) return
+  focus(index)
+  gestures.input(p.default, p.id)
+  void gestures.lift([p.id])
+}
+function resetBoth() {
+  if (disabled.value || pointer.value !== undefined) return
+  for (const p of selected.value) gestures.input(p.default, p.id)
+  void gestures.lift([...ids.value])
+}
 function nudge(e: KeyboardEvent) {
-  if (
-    disabled.value ||
-    pointer.value !== undefined ||
-    !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
-  )
+  if (disabled.value || pointer.value !== undefined) return
+  if (e.key === 'Home') {
+    e.preventDefault()
+    resetBoth()
     return
+  }
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
   e.preventDefault()
   const i = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? 0 : 1
   const p = selected.value[i]
@@ -122,6 +136,7 @@ function nudge(e: KeyboardEvent) {
       @pointerup="finish"
       @pointercancel="finish"
       @lostpointercapture="finish"
+      @dblclick.stop="resetBoth"
       @keydown="nudge"
     >
       <svg v-if="path" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -149,7 +164,9 @@ function nudge(e: KeyboardEvent) {
         >
           <option v-for="p in params" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
-        <output>{{ (values[i] * 100).toFixed(1) }}%</output>
+        <output class="axis-value" @dblclick.stop="resetAxis(i)"
+          >{{ (values[i] * 100).toFixed(1) }}%</output
+        >
       </div>
     </div>
   </div>
