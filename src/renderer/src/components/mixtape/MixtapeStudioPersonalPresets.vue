@@ -265,7 +265,8 @@ onBeforeUnmount(() => {
     popovertarget="mixtape-personal-presets"
     aria-haspopup="dialog"
   >
-    {{ t('mixtape.studio.personalPresets') }}
+    {{ t('mixtape.studio.personalPresets')
+    }}<template v-if="entries.length"> · {{ entries.length }}</template>
   </button>
   <section
     id="mixtape-personal-presets"
@@ -275,6 +276,7 @@ onBeforeUnmount(() => {
     :aria-label="t('mixtape.studio.personalPresets')"
     @toggle="toggle"
     @keydown.stop
+    @keydown.esc.prevent="panel?.hidePopover()"
   >
     <strong>{{ tr('saveHandoff') }}</strong>
     <div v-if="current" class="parts">

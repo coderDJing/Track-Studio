@@ -112,6 +112,31 @@ const entries = computed(() => {
 })
 type Row = (typeof entries.value)[number]
 const alertCount = computed(() => entries.value.filter((item) => item.hasAlert).length)
+const mixHealthSummary = computed(() => {
+  const bpms = entries.value
+    .map((item) => Number(item.track.originalBpm ?? item.track.bpm))
+    .filter((value) => Number.isFinite(value) && value > 0)
+  const minBpm = bpms.length ? Math.min(...bpms) : 0
+  const maxBpm = bpms.length ? Math.max(...bpms) : 0
+  const avgBpm = bpms.length ? bpms.reduce((sum, v) => sum + v, 0) / bpms.length : 0
+  const bpmRangeText = !bpms.length
+    ? ''
+    : Math.abs(maxBpm - minBpm) < 0.1
+      ? `${Number(minBpm.toFixed(1))} BPM`
+      : `${Number(minBpm.toFixed(1))}–${Number(maxBpm.toFixed(1))} BPM`
+  const transitions = entries.value.slice(1).filter((item) => item.move)
+  const harmonicMatches = transitions.filter((item) => item.move !== 'distant').length
+  const harmonicPct = transitions.length
+    ? Math.round((harmonicMatches / transitions.length) * 100)
+    : null
+  return {
+    bpmRangeText,
+    avgBpmText: bpms.length ? Number(avgBpm.toFixed(1)).toString() : '',
+    harmonicMatches,
+    harmonicTotal: transitions.length,
+    harmonicPct
+  }
+})
 watch(alertCount, (count) => {
   if (!count) onlyClashes.value = false
 })
@@ -497,13 +522,43 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       {{ t('mixtape.studio.clashFilter') }} · {{ alertCount }}
     </BubbleBoxTrigger>
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
-    <span class="tracklist-summary" data-tracklist-summary>
+    <BubbleBoxTrigger
+      tag="span"
+      class="tracklist-summary"
+      data-tracklist-summary
+      :title="
+        [
+          mixHealthSummary.bpmRangeText
+            ? t('mixtape.studio.tracklistBpmStats', {
+                range: mixHealthSummary.bpmRangeText,
+                avg: mixHealthSummary.avgBpmText
+              })
+            : '',
+          mixHealthSummary.harmonicTotal > 0
+            ? t('mixtape.studio.tracklistHarmonicStats', {
+                matched: mixHealthSummary.harmonicMatches,
+                total: mixHealthSummary.harmonicTotal,
+                pct: mixHealthSummary.harmonicPct
+              })
+            : ''
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      "
+    >
       {{
         search.trim() || onlyClashes
           ? `${filtered.length}/${entries.length}`
-          : `${entries.length} · ${formatPlayerTime(mix.timelineDurationSec.value)}`
+          : [
+              entries.length,
+              formatPlayerTime(mix.timelineDurationSec.value),
+              mixHealthSummary.bpmRangeText,
+              mixHealthSummary.harmonicPct !== null ? `${mixHealthSummary.harmonicPct}%` : ''
+            ]
+              .filter(Boolean)
+              .join(' · ')
       }}
-    </span>
+    </BubbleBoxTrigger>
     <BubbleBoxTrigger
       tag="button"
       wrapper-tag="span"

@@ -618,6 +618,8 @@
   "trackSearch": "Search title, artist or key",
   "clashFilter": "Alerts",
   "clashFilterHint": "Show only tracks with a key clash or >8% BPM jump from the previous track",
+  "tracklistBpmStats": "BPM range {range} (avg {avg} BPM)",
+  "tracklistHarmonicStats": "Harmonic matches {matched}/{total} ({pct}%)",
   "copyTracklist": "Copy tracklist",
   "copyTracklistHint": "Copy timestamped tracklist (YouTube / radio chapter format)",
   "copyTracklistCopied": "Copied",

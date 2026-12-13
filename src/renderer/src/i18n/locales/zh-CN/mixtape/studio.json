@@ -618,6 +618,8 @@
   "trackSearch": "搜索曲目、艺人或调性",
   "clashFilter": "需注意",
   "clashFilterHint": "仅显示与上一首存在调性冲突或 BPM 跨度超过 8% 的曲目",
+  "tracklistBpmStats": "BPM 区间 {range}（均速 {avg} BPM）",
+  "tracklistHarmonicStats": "和声匹配 {matched}/{total}（{pct}%）",
   "copyTracklist": "复制曲单",
   "copyTracklistHint": "复制带时间戳的曲单文本（支持 YouTube / 电台章节格式）",
   "copyTracklistCopied": "已复制",
