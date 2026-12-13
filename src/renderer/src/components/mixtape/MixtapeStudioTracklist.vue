@@ -27,6 +27,7 @@ import {
   type TransitionTailState
 } from '../../composables/mixtape/studioTransitionTrim'
 import { summarizeTrackGainBadge } from '../../composables/mixtape/trackGainSummary'
+import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { harmonyMove } from '@shared/mixtapeHarmony'
 import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
@@ -140,6 +141,54 @@ const unresolvedClashCount = computed(
 const unmutedTrimTargets = computed(() =>
   collectUnmutedTransitionTrimTargets(rows, mix.resolveTrackDurationSeconds)
 )
+const preparingAllStems = ref(false)
+const stemProgressSummary = computed(() => {
+  const valid = entries.value.map((e) => e.track).filter((track) => !track.fileMissing)
+  if (!valid.length) return null
+  const missing = valid.filter((track) => !hasStudioStemAssets(track))
+  const pending = missing.filter(
+    (track) => track.stemStatus === 'pending' || track.stemStatus === 'running'
+  )
+  const progressMap = mix.stemRuntimeProgressByTrackId.value
+  const percent =
+    pending.length > 0
+      ? Math.floor(
+          valid.reduce(
+            (sum, track) =>
+              sum + (hasStudioStemAssets(track) ? 100 : (progressMap[track.id]?.percent ?? 0)),
+            0
+          ) / valid.length
+        )
+      : 0
+  return {
+    total: valid.length,
+    missingCount: missing.length,
+    pendingCount: pending.length,
+    percent,
+    idlePaths: [
+      ...new Set(
+        missing
+          .filter((track) => track.stemStatus !== 'pending' && track.stemStatus !== 'running')
+          .map((track) => track.filePath)
+      )
+    ]
+  }
+})
+async function prepareAllMissingStems() {
+  const summary = stemProgressSummary.value
+  if (!summary || !summary.idlePaths.length || preparingAllStems.value || mix.outputRunning.value)
+    return
+  preparingAllStems.value = true
+  try {
+    await window.electron.ipcRenderer.invoke('mixtape:stem:enqueue', {
+      playlistId: mix.mixtapePlaylistId.value,
+      filePaths: summary.idlePaths,
+      profile: mix.mixtapeStemProfile.value
+    })
+  } finally {
+    preparingAllStems.value = false
+  }
+}
 const journeyItems = computed(() =>
   entries.value.map((item) => ({
     id: item.track.id,
@@ -624,6 +673,30 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       @click="emit('openAutoGain')"
     >
       {{ t('mixtape.studio.tracklistAutoGain') }}
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      v-if="stemProgressSummary && stemProgressSummary.missingCount > 0"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order"
+      data-tracklist-prepare-stems
+      :disabled="
+        mix.outputRunning.value || preparingAllStems || !stemProgressSummary.idlePaths.length
+      "
+      :title="
+        t('mixtape.studio.prepareAllStemsHint', {
+          missing: stemProgressSummary.missingCount,
+          total: stemProgressSummary.total
+        })
+      "
+      @click="prepareAllMissingStems"
+    >
+      {{
+        stemProgressSummary.pendingCount > 0 || preparingAllStems
+          ? t('mixtape.studio.preparingAllStems', { percent: stemProgressSummary.percent })
+          : `${t('mixtape.studio.prepareAllStems')} · ${stemProgressSummary.missingCount}`
+      }}
     </BubbleBoxTrigger>
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
     <BubbleBoxTrigger

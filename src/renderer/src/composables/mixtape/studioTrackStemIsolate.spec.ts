@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { MixtapeTrack } from './types'
-import { buildTrackStemIsolateChanges, detectTrackStemIsolateMode } from './studioTrackStemIsolate'
+import {
+  buildPhraseStemIsolateChanges,
+  buildTrackStemIsolateChanges,
+  detectTrackStemIsolateMode
+} from './studioTrackStemIsolate'
+import { sampleMixEnvelopeAtSec } from './gainEnvelope'
 
 function makeTrack(partial: Partial<MixtapeTrack> = {}): MixtapeTrack {
   return {
@@ -55,5 +60,26 @@ describe('studioTrackStemIsolate', () => {
       ]
     })
     expect(detectTrackStemIsolateMode(noDrumsTrack, 180)).toBe('noDrums')
+  })
+
+  it('isolates stems only inside the selected phrase range while preserving outside audio', () => {
+    const track = makeTrack()
+    const changes = buildPhraseStemIsolateChanges(track, 'instrumental', 32, 64, 180)
+    expect(changes).toHaveLength(1)
+    expect(changes[0].field).toBe('vocalEnvelope')
+    const after = changes[0].after as NonNullable<MixtapeTrack['vocalEnvelope']>
+    expect(sampleMixEnvelopeAtSec('vocal', after, 10)).toBeCloseTo(1, 2)
+    expect(sampleMixEnvelopeAtSec('vocal', after, 48)).toBeLessThan(0.01)
+    expect(sampleMixEnvelopeAtSec('vocal', after, 90)).toBeCloseTo(1, 2)
+
+    const restored = buildPhraseStemIsolateChanges(
+      makeTrack({ vocalEnvelope: after }),
+      'full',
+      32,
+      64,
+      180
+    )
+    expect(restored).toHaveLength(1)
+    expect(restored[0].after).toEqual([])
   })
 })

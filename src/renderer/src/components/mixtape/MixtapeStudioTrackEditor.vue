@@ -38,6 +38,7 @@ const emit = defineEmits<{
   select: [param: MixParamId]
   pitch: [id: string, event: MouseEvent]
   isolateStem: [id: string, mode: TrackStemIsolateMode]
+  isolatePhraseStem: [id: string, mode: TrackStemIsolateMode, startSec: number, endSec: number]
 }>()
 const { t } = useI18n()
 const layout = computed(() =>
@@ -547,6 +548,34 @@ const currentStemIsolateMode = computed(() =>
       >
         {{ t('mixtape.studio.exportPhrase') }}
       </button>
+      <div
+        v-if="currentHasStems"
+        class="track-step-nav"
+        role="group"
+        :aria-label="t('mixtape.studio.phraseStemIsolateGroup')"
+      >
+        <BubbleBoxTrigger
+          v-for="mode in stemIsolateModes"
+          :key="mode.id"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          :data-phrase-stem-isolate="mode.id"
+          :disabled="current.track.fileMissing || mix.outputRunning.value || gridBusy"
+          :title="t('mixtape.studio.phraseStemIsolateHint')"
+          @click="
+            emit(
+              'isolatePhraseStem',
+              current.track.id,
+              mode.id,
+              phraseEdit.selected.value.start,
+              phraseEdit.selected.value.end
+            )
+          "
+        >
+          {{ t(mode.label) }}
+        </BubbleBoxTrigger>
+      </div>
     </div>
 
     <div class="track-tools">
