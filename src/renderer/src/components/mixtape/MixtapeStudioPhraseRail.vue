@@ -52,6 +52,28 @@ function phraseBars(p: Phrase) {
   if (!Number.isFinite(bpm) || bpm <= 0) return 0
   return Math.max(1, Math.round(((p.end - p.start) * bpm) / 240))
 }
+function handlePhraseClick(event: MouseEvent, p: Phrase) {
+  if (event.shiftKey) emit('loop', track.id, p)
+  else emit('select', track.id, p)
+}
+function handlePhraseKeyDown(event: KeyboardEvent, index: number) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+  let nextIndex: number
+  if (event.key === 'ArrowRight') nextIndex = Math.min(phrases.value.length - 1, index + 1)
+  else if (event.key === 'ArrowLeft') nextIndex = Math.max(0, index - 1)
+  else if (event.key === 'Home') nextIndex = 0
+  else if (event.key === 'End') nextIndex = phrases.value.length - 1
+  else return
+  if (nextIndex === index) return
+  event.preventDefault()
+  event.stopPropagation()
+  const target = phrases.value[nextIndex]
+  if (!target) return
+  emit('select', track.id, target)
+  const rail = (event.currentTarget as HTMLElement | null)?.closest('.phrase-rail')
+  const buttons = rail?.querySelectorAll<HTMLButtonElement>('button[data-phrase]')
+  buttons?.[nextIndex]?.focus({ preventScroll: true })
+}
 function hint(p: Phrase) {
   const title = t('mixtape.studio.selectPhrase', {
     section: p.label,
@@ -70,7 +92,7 @@ function hint(p: Phrase) {
 <template>
   <div v-if="phrases.length" class="phrase-rail">
     <BubbleBoxTrigger
-      v-for="p in phrases"
+      v-for="(p, idx) in phrases"
       :key="p.start"
       tag="button"
       type="button"
@@ -85,7 +107,8 @@ function hint(p: Phrase) {
       :aria-label="hint(p)"
       @pointerdown.stop
       @mousedown.stop
-      @click.stop="emit('select', track.id, p)"
+      @click.stop="handlePhraseClick($event, p)"
+      @keydown="handlePhraseKeyDown($event, idx)"
       @contextmenu.prevent.stop="openMenu($event, p)"
       @dblclick.stop="emit('loop', track.id, p)"
     >

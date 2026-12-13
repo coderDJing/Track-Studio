@@ -524,6 +524,12 @@ function preparePresetStems() {
               type="button"
               :title="t('mixtape.studio.locateSample')"
               @click="revealSample(sample.start, sample.end, sample.lane)"
+              @dblclick="
+                () => {
+                  mix.transitionAudio.seek(sample.start)
+                  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
+                }
+              "
             >
               <span v-if="sample.lane !== undefined">{{
                 sample.lane === STUDIO_INPUT_LANE
