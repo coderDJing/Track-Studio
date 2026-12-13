@@ -95,10 +95,23 @@ function finish(event: PointerEvent) {
   cancel()
   if (bars !== null && !props.disabled) emit('resize', bars, props.edge)
 }
-function step(direction: -1 | 1) {
-  const bars =
-    direction > 0 ? Math.floor(length.value + 0.0001) + 1 : Math.ceil(length.value - 0.0001) - 1
-  if (!props.disabled && bars >= 1 && bars <= maxBars.value) emit('resize', bars, props.edge)
+function step(direction: -1 | 1, count = 1) {
+  const base = direction > 0 ? Math.floor(length.value + 0.0001) : Math.ceil(length.value - 0.0001)
+  const bars = Math.min(maxBars.value, Math.max(1, base + direction * count))
+  if (!props.disabled && Math.abs(bars - length.value) > 0.0001) emit('resize', bars, props.edge)
+}
+function handleEdgeKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    cancel()
+    return
+  }
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  event.stopPropagation()
+  const right = event.key === 'ArrowRight'
+  step(right ? (isEnd.value ? 1 : -1) : isEnd.value ? -1 : 1, event.shiftKey ? 4 : 1)
 }
 watch([() => props.row, () => props.scale, () => props.disabled], cancel)
 </script>
@@ -122,9 +135,7 @@ watch([() => props.row, () => props.scale, () => props.disabled], cancel)
     @mousedown.stop
     @click.stop
     @dblclick.stop
-    @keydown.left.stop.prevent="step(isEnd ? -1 : 1)"
-    @keydown.right.stop.prevent="step(isEnd ? 1 : -1)"
-    @keydown.esc.stop.prevent="cancel"
+    @keydown="handleEdgeKeydown"
   >
     <span class="edge-grip" aria-hidden="true"></span>
     <span class="edge-label" aria-hidden="true">{{ barLabel }}</span>

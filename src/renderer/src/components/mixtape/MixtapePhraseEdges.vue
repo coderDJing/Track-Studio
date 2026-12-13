@@ -131,22 +131,20 @@ function finish(event: PointerEvent) {
   if (at !== edge.right.start) commit(edge, grid.source(at))
 }
 function onKey(event: KeyboardEvent, edge: Edge) {
-  if (
-    !['ArrowLeft', 'ArrowRight'].includes(event.key) ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey
-  )
-    return
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || event.ctrlKey || event.metaKey) return
   event.preventDefault()
   event.stopPropagation()
   if (busy.value || outputRunning.value || drag.value) return
   const grid = clock(edge)
   const sign = event.key === 'ArrowRight' ? 1 : -1
   const start = edge.right.start
+  const count = event.shiftKey ? 4 : 1
+  const candidates = (sign > 0 ? grid.beats : [...grid.beats].reverse()).filter(
+    (s) => (s - start) * sign > 0.0001
+  )
   const at = event.altKey
-    ? start + sign * 0.01
-    : (sign > 0 ? grid.beats : grid.beats.reverse()).find((s) => (s - start) * sign > 0.0001)
+    ? start + sign * (event.shiftKey ? 0.05 : 0.01)
+    : candidates[Math.min(candidates.length, count) - 1]
   if (at !== undefined && at > grid.min && at < grid.max) commit(edge, grid.source(at))
 }
 const position = computed(() => {

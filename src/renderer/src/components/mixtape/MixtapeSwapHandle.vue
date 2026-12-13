@@ -85,6 +85,26 @@ function step(delta: number) {
   if (b > gap.value && b !== beat.value)
     emit('change', props.swap.param, { beat: b, gap: gap.value })
 }
+function handleGripKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    cancel()
+    return
+  }
+  if (e.key === 'Home') {
+    if (props.disabled) return
+    e.preventDefault()
+    e.stopPropagation()
+    const center = bounded(props.model.beats / 2)
+    if (center > gap.value && center !== beat.value)
+      emit('change', props.swap.param, { beat: center, gap: gap.value })
+    return
+  }
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+  e.preventDefault()
+  e.stopPropagation()
+  step((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 4 : 1))
+}
 watch([() => props.model, () => props.disabled, () => props.scale], cancel)
 onUnmounted(cancel)
 </script>
@@ -118,9 +138,7 @@ onUnmounted(cancel)
       :aria-valuenow="Number((beat + 1).toFixed(3))"
       :aria-valuetext="hint"
       :disabled="disabled"
-      @keydown.left.stop.prevent="step(-1)"
-      @keydown.right.stop.prevent="step(1)"
-      @keydown.esc.stop="cancel"
+      @keydown="handleGripKeydown"
     >
       <svg viewBox="0 0 16 12" aria-hidden="true"><path d="M1 6h14M5 2 1 6l4 4m6-8 4 4-4 4" /></svg
       >{{ t('mixtape.studio.swapGrip', { lane }) }}
