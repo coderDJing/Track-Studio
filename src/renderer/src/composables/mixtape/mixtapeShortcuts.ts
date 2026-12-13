@@ -75,6 +75,7 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       { label: 'mixtape.studio.jumpStart', chords: ['Home'] },
       { label: 'mixtape.studio.jumpEnd', chords: ['End'] },
       { label: 'mixtape.studio.centerPlayhead', chords: ['Esc'] },
+      { label: 'mixtape.studio.workspace.viewShortcut', chords: ['Alt+1', 'Alt+2', 'Alt+3'] },
       { label: 'mixtape.studio.beatLines', chords: ['B'] },
       { label: 'mixtape.studio.laneHeight', chords: ['Mod+↑', 'Mod+↓'] },
       { label: 'mixtape.studio.metronome', chords: ['Mod+K'] },

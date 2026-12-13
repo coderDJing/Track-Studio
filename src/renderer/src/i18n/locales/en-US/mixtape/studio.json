@@ -1138,6 +1138,7 @@
   },
   "workspace": {
     "view": "Workspace view",
+    "viewShortcut": "Switch workspace view (Studio / Tracklist / Cover)",
     "studio": "Studio",
     "studioHint": "Arrange tracks and edit transitions on the timeline",
     "details": "Edit in Studio",

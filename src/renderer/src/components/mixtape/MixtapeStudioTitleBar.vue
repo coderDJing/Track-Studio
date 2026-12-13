@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import TitleComponent from '../titleComponent.vue'
@@ -7,7 +8,7 @@ import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import MixtapeProjectHomeButton from './MixtapeProjectHomeButton.vue'
 import MixtapeShortcutGuide from './MixtapeShortcutGuide.vue'
 
-defineProps<{
+const props = defineProps<{
   title: string
   projectName: string
   menus: InstanceType<typeof TitleComponent>['$props']['menuOverride']
@@ -50,6 +51,34 @@ function switchView(mode: (typeof modes)[number]) {
   emit('tracklist', mode.id === 'tracks')
   coverView.value = mode.cover
 }
+function handleWorkspaceShortcut(event: KeyboardEvent) {
+  if (
+    !event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.repeat ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    document.querySelector('[aria-modal="true"], .dialog-visible, :popover-open') ||
+    (event.target instanceof HTMLElement &&
+      event.target.closest('input,select,textarea,[contenteditable="true"]'))
+  )
+    return
+  const mode =
+    event.code === 'Digit1'
+      ? modes[0]
+      : event.code === 'Digit2'
+        ? modes[1]
+        : event.code === 'Digit3'
+          ? modes[2]
+          : undefined
+  if (!mode || (props.empty && mode.id !== 'studio')) return
+  event.preventDefault()
+  switchView(mode)
+}
+onMounted(() => window.addEventListener('keydown', handleWorkspaceShortcut))
+onUnmounted(() => window.removeEventListener('keydown', handleWorkspaceShortcut))
 const { t } = useI18n()
 const runtime = useRuntimeStore()
 </script>
@@ -87,13 +116,14 @@ const runtime = useRuntimeStore()
       <template #rightExtra>
         <div class="workspace-switch" role="group" :aria-label="t('mixtape.studio.workspace.view')">
           <BubbleBoxTrigger
-            v-for="mode in modes"
+            v-for="(mode, index) in modes"
             :key="mode.id"
             tag="button"
             wrapper-tag="span"
             type="button"
             :class="{ 'studio-cover-toggle': mode.cover }"
             :data-studio-mode="mode.id"
+            :shortcut="'Alt+' + (index + 1)"
             :aria-label="t(mode.label)"
             :aria-pressed="
               mode.id === (tracklist ? 'tracks' : coverView && !empty ? 'carousel' : 'studio')

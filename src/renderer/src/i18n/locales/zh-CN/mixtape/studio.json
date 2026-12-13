@@ -1138,6 +1138,7 @@
   },
   "workspace": {
     "view": "工作区视图",
+    "viewShortcut": "切换工作区视图（时间线 / 曲目表 / 封面）",
     "studio": "工作台",
     "studioHint": "在时间线上编排并详细编辑曲目和交接",
     "details": "详细编辑",

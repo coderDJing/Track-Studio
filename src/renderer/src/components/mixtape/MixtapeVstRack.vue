@@ -190,6 +190,11 @@ function choose(id: string) {
   chosen.value = id
   browse.value = false
 }
+async function toggleSlotBypass(id: string, bypassed: boolean) {
+  if (busy.value) return
+  chosen.value = id
+  await v.change({ bypass: !bypassed })
+}
 const mixSelected = computed(() => param.value?.id === VST_MIX_ID && !xy.value)
 const canMix = computed(
   () =>
@@ -241,6 +246,18 @@ function saveMix() {
             ><i :class="{ bypassed: s.bypass }" /><span
               >{{ i + 1 }} · {{ s.name }}</span
             ></BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            :data-vst-bypass="i"
+            :aria-label="t('mixtape.studio.vstBypass') + ' · ' + s.name"
+            :title="t('mixtape.studio.vstBypass') + ' · ' + s.name"
+            :aria-pressed="s.bypass"
+            :disabled="busy"
+            @click="toggleSlotBypass(s.id, s.bypass)"
+            >B</BubbleBoxTrigger
           >
           <BubbleBoxTrigger
             v-if="chain.length > 1"
