@@ -1,5 +1,6 @@
 // Adapted from ClubCraft crates/core/src/mix.rs at 9afec47.
 // Copyright (c) 2026 the ClubCraft contributors. MIT license, see THIRD_PARTY_NOTICES.md.
+import type { StudioFxSet } from '@shared/mixtapeStudioFxSet'
 import type { HandoffLane, TransitionRange } from './transitionPresets'
 import type { MixtapeGainPoint } from './types'
 
@@ -12,7 +13,9 @@ export type ClubCraftPresetLane = {
 }
 
 export type StemMixPreset = 'stemBlend' | 'stemCrossfadeAll' | 'stemSwap' | 'stemFull'
-export type ClubCraftMixPreset = 'bassSwap' | StemMixPreset
+export type DjFxMixPreset =
+  'hardCut' | 'hpfSweep' | 'lpfSweep' | 'echoOut' | 'reverbWash' | 'brakeStop'
+export type ClubCraftMixPreset = 'bassSwap' | DjFxMixPreset | StemMixPreset
 export type StudioTransitionPreset = 'crossfade' | 'low' | 'mid' | 'high' | ClubCraftMixPreset
 export function isStemMixPreset(preset: StudioTransitionPreset): preset is StemMixPreset {
   return (
@@ -20,6 +23,16 @@ export function isStemMixPreset(preset: StudioTransitionPreset): preset is StemM
     preset === 'stemCrossfadeAll' ||
     preset === 'stemSwap' ||
     preset === 'stemFull'
+  )
+}
+export function isDjFxMixPreset(preset: StudioTransitionPreset): preset is DjFxMixPreset {
+  return (
+    preset === 'hardCut' ||
+    preset === 'hpfSweep' ||
+    preset === 'lpfSweep' ||
+    preset === 'echoOut' ||
+    preset === 'reverbWash' ||
+    preset === 'brakeStop'
   )
 }
 export type PresetBeatClock = { beatAt: (sec: number) => number; timeAt: (beat: number) => number }
@@ -245,11 +258,244 @@ const lanes: Record<ClubCraftMixPreset, readonly ClubCraftPresetLane[]> = {
       { param, side: 'incoming', points: [[0, 1]] },
       { param, side: 'outgoing', points: [[0, 1]] }
     ])
+  ],
+  hardCut: [
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.5, 1, 0.01],
+        [0.5, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.5, 0, 0.01],
+        [0.5, 1]
+      ]
+    }
+  ],
+  hpfSweep: [
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.55, 1],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.35, 0.85],
+        [0.7, 1]
+      ]
+    },
+    {
+      param: 'low',
+      side: 'outgoing',
+      points: [
+        [0, 0.5],
+        [0.5, 0]
+      ]
+    }
+  ],
+  lpfSweep: [
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.55, 1],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.35, 0.85],
+        [0.7, 1]
+      ]
+    },
+    {
+      param: 'high',
+      side: 'outgoing',
+      points: [
+        [0, 0.5],
+        [0.5, 0]
+      ]
+    }
+  ],
+  echoOut: [
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.6, 1, 0.01],
+        [0.62, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.45, 0.75],
+        [0.65, 1]
+      ]
+    }
+  ],
+  reverbWash: [
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.45, 0.95],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.4, 0.8],
+        [0.75, 1]
+      ]
+    }
+  ],
+  brakeStop: [
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.95, 1],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.68, 0, 0.01],
+        [0.72, 1]
+      ]
+    }
   ]
+}
+
+const fxPresets: Partial<Record<ClubCraftMixPreset, StudioFxSet>> = {
+  hpfSweep: {
+    effects: ['filter'],
+    ranges: {
+      filter: {
+        start: 0,
+        end: 1,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.75, amount: 0.72 },
+          { at: 1, amount: 0.9 }
+        ]
+      }
+    }
+  },
+  lpfSweep: {
+    effects: ['filter'],
+    ranges: {
+      filter: {
+        start: 0,
+        end: 1,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.75, amount: -0.68 },
+          { at: 1, amount: -0.86 }
+        ]
+      }
+    }
+  },
+  echoOut: {
+    effects: ['echo'],
+    ranges: {
+      echo: {
+        start: 0.45,
+        end: 1,
+        mix: 0.85,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.35, amount: 0.82 },
+          { at: 1, amount: 0.92 }
+        ]
+      }
+    }
+  },
+  reverbWash: {
+    effects: ['reverb', 'filter'],
+    ranges: {
+      reverb: {
+        start: 0.2,
+        end: 1,
+        mix: 0.8,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.65, amount: 0.8 },
+          { at: 1, amount: 0.95 }
+        ]
+      },
+      filter: {
+        start: 0.25,
+        end: 1,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 1, amount: 0.7 }
+        ]
+      }
+    }
+  },
+  brakeStop: {
+    effects: ['brake'],
+    ranges: {
+      brake: {
+        start: 0.68,
+        end: 1,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.25, amount: 0.85 },
+          { at: 1, amount: 1 }
+        ]
+      }
+    }
+  }
 }
 
 export function clubCraftMixPresetLanes(preset: ClubCraftMixPreset) {
   return lanes[preset]
+}
+
+export function clubCraftMixPresetFx(preset: ClubCraftMixPreset): StudioFxSet | undefined {
+  const entry = fxPresets[preset]
+  if (!entry) return undefined
+  return {
+    effects: [...entry.effects],
+    ranges: Object.fromEntries(
+      Object.entries(entry.ranges).map(([k, v]) => [
+        k,
+        v ? { ...v, curve: v.curve?.map((p) => ({ ...p })) } : v
+      ])
+    )
+  }
 }
 
 export function clubCraftVolumeCrossfade(outgoing: boolean): readonly Keyframe[] {

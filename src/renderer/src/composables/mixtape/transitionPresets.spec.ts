@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeMixEnvelopePoints, sampleMixEnvelopeAtSec } from './gainEnvelope'
-import { clubCraftMixPresetLanes, projectClubCraftCurve } from './clubCraftTransitionPresets'
+import {
+  clubCraftMixPresetFx,
+  clubCraftMixPresetLanes,
+  projectClubCraftCurve
+} from './clubCraftTransitionPresets'
 import { presetEnvelope, type HandoffLane } from './transitionPresets'
 
 const pair = {
@@ -156,5 +160,26 @@ describe('transition presets', () => {
     expect(sampleMixEnvelopeAtSec('volume', incoming, 4.025)).toBeCloseTo(0.5)
     expect(sampleMixEnvelopeAtSec('volume', out, 12.001)).toBe(1)
     expect(sampleMixEnvelopeAtSec('volume', incoming, 3.999)).toBe(1)
+  })
+
+  it('defines DJ FX-combo presets with both curve lanes and valid FX sets', () => {
+    const hardCut = clubCraftMixPresetLanes('hardCut')
+    expect(hardCut.map((l) => `${l.side}:${l.param}`)).toEqual([
+      'outgoing:volume',
+      'incoming:volume'
+    ])
+    expect(clubCraftMixPresetFx('hardCut')).toBeUndefined()
+
+    for (const preset of ['hpfSweep', 'lpfSweep', 'echoOut', 'reverbWash', 'brakeStop'] as const) {
+      const presetLanes = clubCraftMixPresetLanes(preset)
+      expect(presetLanes.length).toBeGreaterThanOrEqual(2)
+      const fx = clubCraftMixPresetFx(preset)
+      expect(fx).toBeDefined()
+      expect(fx!.effects.length).toBeGreaterThanOrEqual(1)
+      for (const eff of fx!.effects) {
+        expect(fx!.ranges[eff]?.curve?.length).toBeGreaterThanOrEqual(2)
+      }
+    }
+    expect(clubCraftMixPresetFx('reverbWash')?.effects).toEqual(['reverb', 'filter'])
   })
 })

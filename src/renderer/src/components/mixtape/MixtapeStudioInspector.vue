@@ -14,7 +14,9 @@ import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
 import type { StudioStemPreparation } from '../../composables/mixtape/mixtapeStudioStem'
 import type { useTransitionAudition } from '../../composables/mixtape/useTransitionAudition'
 import {
+  clubCraftMixPresetFx,
   isStemMixPreset,
+  type ClubCraftMixPreset,
   type StudioTransitionPreset
 } from '../../composables/mixtape/clubCraftTransitionPresets'
 import { studioTransitionEffects } from '@shared/mixtapeStudioTransitionFx'
@@ -101,7 +103,25 @@ const stems = studioStemParams.map((id) => ({
   id,
   label: 'mixtape.studio.stemParam.' + id
 }))
-const tonePresets = ['crossfade', 'low', 'mid', 'high', 'bassSwap'] as const
+const tonePresets = [
+  'crossfade',
+  'low',
+  'mid',
+  'high',
+  'bassSwap',
+  'hardCut',
+  'hpfSweep',
+  'lpfSweep',
+  'echoOut',
+  'reverbWash',
+  'brakeStop'
+] as const
+const hasFxPreset = (preset: StudioTransitionPreset) =>
+  preset !== 'crossfade' &&
+  preset !== 'low' &&
+  preset !== 'mid' &&
+  preset !== 'high' &&
+  !!clubCraftMixPresetFx(preset as ClubCraftMixPreset)
 const stemPresets = ['stemBlend', 'stemCrossfadeAll', 'stemSwap', 'stemFull'] as const
 const transitionAudition = computed(
   () =>
@@ -531,7 +551,8 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
           :disabled="presetBusy || (isStemMixPreset(preset) && !!stemPreparation)"
           @click="emit('preset', preset)"
         >
-          {{ t('mixtape.audition.' + preset) }}
+          <span>{{ t('mixtape.audition.' + preset) }}</span>
+          <em v-if="hasFxPreset(preset)" class="preset-fx-tag">FX</em>
         </button>
         <BubbleBoxTrigger
           v-if="category === 'curves' && effects?.echoScratch"

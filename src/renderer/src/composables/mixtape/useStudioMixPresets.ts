@@ -2,6 +2,7 @@ import { applyPairFxSet, pairFxSet, type StudioFxSetChange } from '@shared/mixta
 import type { AutomationChange } from '@shared/mixtapeTransitionMove'
 import type { useMixtape } from '../useMixtape'
 import {
+  clubCraftMixPresetFx,
   clubCraftMixPresetLanes,
   isStemMixPreset,
   type ClubCraftMixPreset
@@ -57,7 +58,16 @@ export function useStudioMixPresets(
       const before = cloneEnvelope(track[field] ?? [])
       if (signature(base) !== signature(after)) changes.push({ id: track.id, field, before, after })
     }
-    await applyChanges(changes, transitionPresetKey)
+    const fxPreset = clubCraftMixPresetFx(preset)
+    let effects: StudioFxSetChange | undefined
+    if (fxPreset) {
+      const before = pairFxSet(outgoing.track, incoming.track.id)
+      const after = { ...fxPreset, ...(before.keyChange && { keyChange: before.keyChange }) }
+      if (signature(before) !== signature(after)) {
+        effects = { outgoingId: outgoing.track.id, incomingId: incoming.track.id, before, after }
+      }
+    }
+    await applyChanges(changes, transitionPresetKey, effects)
   }
   async function applyChanges(
     changes: AutomationChange[],

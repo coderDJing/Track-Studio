@@ -131,6 +131,27 @@
   border-radius: 3px;
   background: var(--bg);
 }
+.studio-inspector-presets {
+  max-height: 152px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.studio-inspector-presets > button[data-preset] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.preset-fx-tag {
+  flex: none;
+  font-style: normal;
+  font-size: 9px;
+  line-height: 13px;
+  padding: 0 3px;
+  border-radius: 2px;
+  color: var(--studio-amber);
+  background: color-mix(in srgb, var(--studio-amber) 14%, transparent);
+}
 .studio-inspector-list button.has-edit,
 .curve-choice button.has-edit {
   position: relative;
