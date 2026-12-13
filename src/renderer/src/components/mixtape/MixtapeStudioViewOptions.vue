@@ -30,6 +30,23 @@ const keepZoom = defineModel<boolean>('keepZoom', { required: true })
 const cues = defineModel<boolean>('cues', { required: true })
 const phrases = defineModel<boolean>('phrases', { required: true })
 const ruler = defineModel<boolean>('ruler', { required: true })
+function resetDisplayDefaults() {
+  view.value = 'volume'
+  stemView.value = 1
+  followTransition.value = true
+  keepZoom.value = false
+  markers.value = true
+  cues.value = true
+  phrases.value = true
+  ruler.value = true
+  showGrid.value = true
+  collapseSamples.value = false
+  showTrackFx.value = true
+  showTransitionFx.value = true
+  showInput.value = false
+  wheelZoom.value = false
+  showTrackTime.value = false
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -125,6 +142,14 @@ const ruler = defineModel<boolean>('ruler', { required: true })
         t('mixtape.studio.trackTime')
       }}</label
     >
+    <button
+      type="button"
+      class="display-reset-btn"
+      data-display-reset
+      @click="resetDisplayDefaults"
+    >
+      {{ t('mixtape.studio.resetDisplay') }}
+    </button>
   </section>
 </template>
 <style scoped>
@@ -207,5 +232,23 @@ kbd {
 input {
   accent-color: var(--accent);
   margin: 0;
+}
+.display-reset-btn {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.display-reset-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+  border-color: var(--accent);
 }
 </style>

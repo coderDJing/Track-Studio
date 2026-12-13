@@ -1097,6 +1097,7 @@
   "previousPhrase": "Previous phrase",
   "nextPhrase": "Next phrase",
   "presetDuplicate": "Duplicate preset",
+  "resetDisplay": "Reset to defaults",
   "cutEntire": "Keep a portion of the track when splicing.",
   "cutLocked": "Unlock the affected transition before splicing.",
   "editFailed": "Could not save this edit. Reopen the project and try again.",

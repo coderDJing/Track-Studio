@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { useMixtape } from '@renderer/composables/useMixtape'
@@ -111,6 +111,23 @@ const sampleBlocks = computed(() => {
 })
 
 const navigation = useStudioOverviewNavigation(mix)
+const hoverTip = ref<{ leftPx: number; label: string } | null>(null)
+function updateOverviewHover(event: PointerEvent) {
+  if (!hasArrangement.value || isOverviewDragging.value) {
+    hoverTip.value = null
+    return
+  }
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return
+  const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left))
+  const sec = (x / rect.width) * mix.timelineDurationSec.value
+  hoverTip.value = { leftPx: x, label: formatPlayerTime(sec) }
+}
+function clearOverviewHover() {
+  hoverTip.value = null
+}
 function nudgeOverview(event: KeyboardEvent) {
   if (!hasArrangement.value || event.altKey || event.ctrlKey || event.metaKey) return
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -188,6 +205,8 @@ function nudgeOverview(event: KeyboardEvent) {
       :aria-disabled="!hasArrangement"
       :aria-description="t('mixtape.studio.workspace.overviewHint')"
       @pointerdown="navigation.begin"
+      @pointermove="updateOverviewHover"
+      @pointerleave="clearOverviewHover"
       @dblclick="hasArrangement && fitTimelineProject(mix)"
       @keydown="nudgeOverview"
     >
@@ -233,6 +252,14 @@ function nudgeOverview(event: KeyboardEvent) {
         />
         <div class="studio-overview-window" :style="overviewViewportStyle" aria-hidden="true" />
         <i class="studio-overview-playhead" :style="overviewPlayheadStyle" aria-hidden="true" />
+        <div
+          v-if="hoverTip && !isOverviewDragging"
+          class="overview-hover-cursor"
+          :style="{ left: hoverTip.leftPx + 'px' }"
+          aria-hidden="true"
+        >
+          <span>{{ hoverTip.label }}</span>
+        </div>
       </template>
     </div>
     <div class="overview-tools">
@@ -542,5 +569,29 @@ function nudgeOverview(event: KeyboardEvent) {
 .overview-loop-zone.is-active {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   border-block-color: var(--accent);
+}
+
+.overview-hover-cursor {
+  position: absolute;
+  inset-block: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--text) 45%, transparent);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.overview-hover-cursor span {
+  position: absolute;
+  top: 1px;
+  left: 4px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 9.5px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 </style>
