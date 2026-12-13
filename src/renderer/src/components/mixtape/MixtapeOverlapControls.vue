@@ -20,8 +20,13 @@ const props = defineProps<{
   volumeSwap: boolean
   locked: boolean
   busy: boolean
+  loopOutActive?: boolean
+  loopInActive?: boolean
 }>()
-const emit = defineEmits<{ apply: [bars: number | null, fade: OverlapFade] }>()
+const emit = defineEmits<{
+  apply: [bars: number | null, fade: OverlapFade]
+  toggleLoop: [side: 'outgoing' | 'incoming']
+}>()
 const { t } = useI18n()
 const mode = ref('current'),
   custom = ref<number | string>(8),
@@ -180,6 +185,34 @@ function apply() {
     <button type="submit" data-overlap-apply :disabled="busy || !valid || !!model.reason">
       {{ t('mixtape.studio.overlap.apply') }}
     </button>
+    <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.loopOutBtn')">
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="quick-bar-pill"
+        data-transition-loop-out
+        :aria-pressed="!!loopOutActive"
+        :disabled="locked || busy"
+        :title="t('mixtape.studio.loopOutHint')"
+        @click="emit('toggleLoop', 'outgoing')"
+      >
+        {{ t('mixtape.studio.loopOutBtn') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="quick-bar-pill"
+        data-transition-loop-in
+        :aria-pressed="!!loopInActive"
+        :disabled="locked || busy"
+        :title="t('mixtape.studio.loopInHint')"
+        @click="emit('toggleLoop', 'incoming')"
+      >
+        {{ t('mixtape.studio.loopInBtn') }}
+      </BubbleBoxTrigger>
+    </div>
     <slot />
     <output aria-live="polite">{{ message }}</output>
   </form>

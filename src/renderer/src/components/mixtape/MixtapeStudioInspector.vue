@@ -32,6 +32,10 @@ import {
   normalizeMixEnvelopePoints
 } from '../../composables/mixtape/gainEnvelope'
 import {
+  findTransitionSideLoop,
+  type TransitionLoopSide
+} from '../../composables/mixtape/studioTransitionLoop'
+import {
   detectTransitionClash,
   type ClashResolveMode
 } from '../../composables/mixtape/studioTransitionClash'
@@ -84,6 +88,7 @@ const emit = defineEmits<{
   applyOverlap: [bars: number | null, fade: OverlapFade]
   prepareStems: []
   resolveClash: [mode?: ClashResolveMode]
+  toggleLoop: [side: TransitionLoopSide]
 }>()
 const { t } = useI18n()
 const heading = ref<HTMLElement>()
@@ -238,6 +243,12 @@ const curveOptions = computed(() => {
 })
 const transitionClash = computed(() =>
   detectTransitionClash(props.row, props.sourceDurationOf, props.mix.resolveTrackDurationSeconds)
+)
+const loopOutActive = computed(
+  () => !!findTransitionSideLoop(props.row, 'outgoing', props.sourceDurationOf)
+)
+const loopInActive = computed(
+  () => !!findTransitionSideLoop(props.row, 'incoming', props.sourceDurationOf)
 )
 const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() => {
   const items = props.row.items
@@ -510,7 +521,10 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
       :volume-swap="volumeSwap"
       :busy="lockBusy"
       :locked="locked"
+      :loop-out-active="loopOutActive"
+      :loop-in-active="loopInActive"
       @apply="(bars, fade) => emit('applyOverlap', bars, fade)"
+      @toggle-loop="emit('toggleLoop', $event)"
       ><slot name="handoff-options"
     /></MixtapeOverlapControls>
     <MixtapeStudioFxEditor

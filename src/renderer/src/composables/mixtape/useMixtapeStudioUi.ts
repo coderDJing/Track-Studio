@@ -42,6 +42,7 @@ import {
   detectTransitionClash,
   type ClashResolveMode
 } from './studioTransitionClash'
+import { createStudioTransitionLoopActions, type TransitionLoopSide } from './studioTransitionLoop'
 import { useStudioMixPresets } from './useStudioMixPresets'
 import {
   isDjFxMixPreset,
@@ -263,6 +264,10 @@ export function useMixtapeStudioUi(
     isStudioPairLocked
   )
   const { applyBuiltIn, applyChanges, toggleStemMute } = useStudioMixPresets(mix, ui, notify)
+  const transitionLoop = createStudioTransitionLoopActions(mix, ui)
+  const toggleStudioTransitionLoop = (side: TransitionLoopSide) => {
+    if (studioTransition.value) void transitionLoop.toggle(studioTransition.value, side, 4)
+  }
   const inputRecorder = useStudioInputRecorder(mix, ui, notify)
   const recorder = useStudioAutomationRecorder(mix, ui, applyChanges, notify)
   const deckKnobs = useStudioDeckKnobs(
@@ -1056,6 +1061,7 @@ export function useMixtapeStudioUi(
     applyStudioStemFade,
     toggleStudioStemMute,
     resolveStudioTransitionClash,
+    toggleStudioTransitionLoop,
     canUndoStudioPreset,
     undoStudioPreset,
     canResetStudioCurve,
