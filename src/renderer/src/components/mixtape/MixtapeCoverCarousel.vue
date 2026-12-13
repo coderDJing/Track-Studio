@@ -400,6 +400,20 @@ async function navigate(event: KeyboardEvent) {
   const button = (event.target as HTMLElement).closest<HTMLElement>('[data-cover-index]')
   if (!button) return
   const i = Number(button.dataset.coverIndex)
+  if (event.shiftKey && event.key === 'Enter') {
+    const song = order.value[i]
+    if (song) {
+      event.preventDefault()
+      event.stopPropagation()
+      playFromCard(song.id, song.start)
+    }
+    return
+  }
+  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+    const song = order.value[i]
+    if (song) void cardMenu(event, song.id)
+    return
+  }
   if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     event.preventDefault()
     event.stopPropagation()

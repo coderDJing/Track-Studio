@@ -141,6 +141,10 @@ function activateTab(tab: StudioPanel) {
     collapsed.value = true
     return
   }
+  if (!collapsed.value && tab === panel.value) {
+    collapsed.value = true
+    return
+  }
   collapsed.value = false
   if (tab !== panel.value) selectStudioPanel(tab)
 }
