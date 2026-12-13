@@ -111,7 +111,34 @@ const sampleBlocks = computed(() => {
 })
 
 const navigation = useStudioOverviewNavigation(mix)
-const hoverTip = ref<{ leftPx: number; label: string } | null>(null)
+const hoverTip = ref<{ leftPx: number; label: string; flipLeft: boolean } | null>(null)
+function resolveOverviewTrackSummary(sec: number) {
+  const active = mix.laneTracks.value
+    .flat()
+    .filter((item) => {
+      const start = Number(item.startSec) || 0
+      const end = start + Math.max(0, mix.resolveTrackDurationSeconds(item.track))
+      return sec >= start && sec <= end
+    })
+    .sort((a, b) => a.startSec - b.startSec)
+  if (!active.length) return ''
+  if (active.length === 1) return mix.resolveTrackTitle(active[0].track)
+  return `${mix.resolveTrackTitle(active[0].track)} → ${mix.resolveTrackTitle(active[1].track)}`
+}
+function handleOverviewPointerDown(event: PointerEvent) {
+  if (hasArrangement.value && event.shiftKey && event.button === 0) {
+    const el = event.currentTarget as HTMLElement | null
+    const rect = el?.getBoundingClientRect()
+    if (rect && rect.width > 0) {
+      event.preventDefault()
+      event.stopPropagation()
+      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+      mix.transitionAudio.seek(ratio * mix.timelineDurationSec.value)
+      return
+    }
+  }
+  navigation.begin(event)
+}
 function updateOverviewHover(event: PointerEvent) {
   if (!hasArrangement.value || isOverviewDragging.value) {
     hoverTip.value = null
@@ -123,7 +150,12 @@ function updateOverviewHover(event: PointerEvent) {
   if (rect.width <= 0) return
   const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left))
   const sec = (x / rect.width) * mix.timelineDurationSec.value
-  hoverTip.value = { leftPx: x, label: formatPlayerTime(sec) }
+  const trackSummary = resolveOverviewTrackSummary(sec)
+  hoverTip.value = {
+    leftPx: x,
+    label: trackSummary ? `${formatPlayerTime(sec)} · ${trackSummary}` : formatPlayerTime(sec),
+    flipLeft: x > rect.width * 0.65
+  }
 }
 function clearOverviewHover() {
   hoverTip.value = null
@@ -204,7 +236,7 @@ function nudgeOverview(event: KeyboardEvent) {
       :aria-valuenow="scrollPercent"
       :aria-disabled="!hasArrangement"
       :aria-description="t('mixtape.studio.workspace.overviewHint')"
-      @pointerdown="navigation.begin"
+      @pointerdown="handleOverviewPointerDown"
       @pointermove="updateOverviewHover"
       @pointerleave="clearOverviewHover"
       @dblclick="hasArrangement && fitTimelineProject(mix)"
@@ -255,6 +287,7 @@ function nudgeOverview(event: KeyboardEvent) {
         <div
           v-if="hoverTip && !isOverviewDragging"
           class="overview-hover-cursor"
+          :class="{ 'is-flip-left': hoverTip.flipLeft }"
           :style="{ left: hoverTip.leftPx + 'px' }"
           aria-hidden="true"
         >
@@ -584,6 +617,9 @@ function nudgeOverview(event: KeyboardEvent) {
   position: absolute;
   top: 1px;
   left: 4px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 4px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
@@ -593,5 +629,10 @@ function nudgeOverview(event: KeyboardEvent) {
   line-height: 14px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.overview-hover-cursor.is-flip-left span {
+  left: auto;
+  right: 4px;
 }
 </style>
