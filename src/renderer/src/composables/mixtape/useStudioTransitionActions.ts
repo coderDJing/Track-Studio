@@ -236,6 +236,55 @@ export function useStudioTransitionActions({
     }
   }
 
+  async function addQuickTrackLoop(trackId: string, bars: number) {
+    const ok = await transitionLoop.addQuickLoop(trackId, bars)
+    if (ok) {
+      ui.showToast(mix.t('mixtape.studio.quickLoopAdded', { n: bars }))
+    }
+  }
+
+  async function clearTrackLoops(trackId: string) {
+    const ok = await transitionLoop.clearTrackLoops(trackId)
+    if (ok) {
+      ui.showToast(mix.t('mixtape.studio.trackLoopsCleared'))
+    }
+  }
+
+  async function clearTrackMutes(trackId: string) {
+    if (presetBusy.value || ui.savingPositionLock.value || mix.sampleClips.busy.value) return
+    const target = mix.tracks.value.find((t) => t.id === trackId)
+    if (!target || !target.volumeMuteSegments?.length) return
+    const before = target.volumeMuteSegments.map((s) => ({
+      startSec: s.startSec,
+      endSec: s.endSec
+    }))
+    const playlistId = mix.mixtapePlaylistId.value
+    const applyMutes = async (segments: Array<{ startSec: number; endSec: number }>) => {
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      await window.electron.ipcRenderer.invoke('mixtape:update-volume-mute-segments', {
+        entries: [{ itemId: trackId, segments }]
+      })
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      mix.tracks.value = mix.tracks.value.map((track) =>
+        track.id === trackId
+          ? { ...track, volumeMuteSegments: segments.length ? segments : undefined }
+          : track
+      )
+      mix.scheduleTimelineDraw()
+      if (mix.transportPlaying.value || mix.transportDecoding.value) {
+        void mix.startTransportFrom(mix.playheadSec.value)
+      }
+      return true
+    }
+    if (await applyMutes([])) {
+      ui.envelopeEditor.pushExternalUndoStep(
+        () => applyMutes(before),
+        () => applyMutes([])
+      )
+      ui.showToast(mix.t('mixtape.studio.trackMutesCleared'))
+    }
+  }
+
   return {
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
@@ -243,6 +292,9 @@ export function useStudioTransitionActions({
     applyStudioPresetToAll,
     applyOverlapToAll,
     closeArrangementGaps,
-    toggleTrackMasterTempo
+    toggleTrackMasterTempo,
+    addQuickTrackLoop,
+    clearTrackLoops,
+    clearTrackMutes
   }
 }

@@ -144,6 +144,76 @@ export function planTransitionLoopToggle(input: {
   return { trackId: track.id, before, after, added: true }
 }
 
+export function planTrackQuickLoopAtLocalSec(input: {
+  track: MixtapeTrack
+  targetLocalSec: number
+  bars: number
+  repeatCount?: number
+  sourceDurationSec: number
+}): {
+  trackId: string
+  before: MixtapeTrackLoopSegment[]
+  after: MixtapeTrackLoopSegment[]
+} | null {
+  const { track, targetLocalSec, bars, repeatCount = 1, sourceDurationSec } = input
+  if (!(bars > 0) || !(sourceDurationSec > 0)) return null
+  const baseTrack: MixtapeTrack = {
+    ...track,
+    loopSegments: undefined,
+    loopSegment: undefined
+  }
+  const snapshot = buildTrackRuntimeTempoSnapshot({
+    track: baseTrack,
+    sourceDurationSec,
+    zoom: GRID_DOWNBEAT_LINE_ZOOM
+  })
+  const baseDuration = snapshot.baseDurationSec
+  if (!(baseDuration > 0)) return null
+  const before = normalizeMixtapeTrackLoopSegments(
+    track.loopSegments ?? track.loopSegment,
+    baseDuration
+  )
+  const clampedLocal = Math.max(0, Math.min(baseDuration, targetLocalSec))
+  const downbeats = snapshot.visibleGridLines
+    .filter((line) => line.level === 'downbeat')
+    .map((line) => line.sec)
+    .filter((sec) => Number.isFinite(sec) && sec >= 0 && sec <= baseDuration)
+    .sort((a, b) => a - b)
+
+  let startSec: number
+  let endSec: number
+  if (downbeats.length > bars) {
+    let bestIndex = 0
+    let bestDist = Infinity
+    const maxStartIndex = downbeats.length - 1 - bars
+    for (let i = 0; i <= maxStartIndex; i += 1) {
+      const dist = Math.abs(downbeats[i] - clampedLocal)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestIndex = i
+      }
+    }
+    startSec = roundSec(downbeats[bestIndex])
+    endSec = roundSec(downbeats[bestIndex + bars])
+  } else {
+    const bpm = Number(track.originalBpm ?? track.bpm)
+    if (!Number.isFinite(bpm) || bpm <= 0) return null
+    const spanSec = (bars * 4 * 60) / bpm
+    startSec = roundSec(Math.max(0, Math.min(baseDuration - spanSec, clampedLocal)))
+    endSec = roundSec(Math.min(baseDuration, startSec + spanSec))
+  }
+  if (!(endSec - startSec >= 0.25)) return null
+  const collides = before.some(
+    (seg) => startSec < seg.endSec - LOOP_EPSILON && endSec > seg.startSec + LOOP_EPSILON
+  )
+  if (collides) return null
+  const after = normalizeMixtapeTrackLoopSegments(
+    [...before, { startSec, endSec, repeatCount }],
+    baseDuration
+  )
+  return { trackId: track.id, before, after }
+}
+
 export function createStudioTransitionLoopActions(
   mix: ReturnType<typeof useMixtape>,
   ui: ReturnType<typeof useMixtapePageUi>
@@ -214,5 +284,60 @@ export function createStudioTransitionLoopActions(
     }
   }
 
-  return { toggle }
+  async function addQuickLoop(trackId: string, bars: number) {
+    if (mix.outputRunning.value || ui.projectGainBusy.value) return false
+    const playlistId = mix.mixtapePlaylistId.value
+    if (!playlistId) return false
+    const item = mix.laneTracks.value.flat().find((entry) => entry.track.id === trackId)
+    if (!item || item.track.fileMissing) return false
+    const localAtPlayhead = mix.playheadSec.value - item.startSec
+    const duration = mix.resolveTrackDurationSeconds(item.track)
+    const targetLocalSec = localAtPlayhead >= 0 && localAtPlayhead < duration ? localAtPlayhead : 0
+    const plan = planTrackQuickLoopAtLocalSec({
+      track: item.track,
+      targetLocalSec,
+      bars,
+      sourceDurationSec: mix.resolveTrackSourceDurationSeconds(item.track)
+    })
+    if (!plan) return false
+    ui.projectGainBusy.value = true
+    try {
+      if (!(await applyTrackLoops(playlistId, plan.trackId, plan.after))) return false
+      ui.envelopeEditor.pushExternalUndoStep(
+        () => applyTrackLoops(playlistId, plan.trackId, plan.before),
+        () => applyTrackLoops(playlistId, plan.trackId, plan.after)
+      )
+      return true
+    } catch (error) {
+      console.error('[mixtape] add quick loop failed', error)
+      return false
+    } finally {
+      ui.projectGainBusy.value = false
+    }
+  }
+
+  async function clearTrackLoops(trackId: string) {
+    if (mix.outputRunning.value || ui.projectGainBusy.value) return false
+    const playlistId = mix.mixtapePlaylistId.value
+    const track = mix.tracks.value.find((t) => t.id === trackId)
+    if (!playlistId || !track) return false
+    const before = normalizeMixtapeTrackLoopSegments(track.loopSegments ?? track.loopSegment)
+    if (!before.length) return false
+    ui.projectGainBusy.value = true
+    try {
+      if (!(await applyTrackLoops(playlistId, trackId, []))) return false
+      ui.envelopeEditor.pushExternalUndoStep(
+        () => applyTrackLoops(playlistId, trackId, before),
+        () => applyTrackLoops(playlistId, trackId, [])
+      )
+      return true
+    } catch (error) {
+      console.error('[mixtape] clear track loops failed', error)
+      return false
+    } finally {
+      ui.projectGainBusy.value = false
+    }
+  }
+
+  return { toggle, addQuickLoop, clearTrackLoops }
 }

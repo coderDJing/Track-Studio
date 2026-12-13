@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { findTransitionSideLoop, planTransitionLoopToggle } from './studioTransitionLoop'
+import {
+  findTransitionSideLoop,
+  planTrackQuickLoopAtLocalSec,
+  planTransitionLoopToggle
+} from './studioTransitionLoop'
 import type { TransitionDirectoryRow } from './transitionDirectory'
 import type { MixtapeTrack } from './types'
 
@@ -84,5 +88,27 @@ describe('studioTransitionLoop', () => {
     expect(addPlan?.added).toBe(true)
     expect(addPlan!.after[0].startSec).toBeCloseTo(0, 1)
     expect(addPlan!.after[0].endSec).toBeCloseTo(8, 1)
+  })
+
+  it('inserts beat-aligned 4/8/16-bar quick loop at local playhead and rejects overlaps', () => {
+    const track = makeTrack('t1', 120)
+    const plan = planTrackQuickLoopAtLocalSec({
+      track,
+      targetLocalSec: 16,
+      bars: 8,
+      sourceDurationSec: 120
+    })
+    expect(plan).not.toBeNull()
+    expect(plan!.after).toHaveLength(1)
+    expect(plan!.after[0].endSec - plan!.after[0].startSec).toBeCloseTo(16, 1)
+
+    track.loopSegments = plan!.after
+    const overlapping = planTrackQuickLoopAtLocalSec({
+      track,
+      targetLocalSec: 18,
+      bars: 4,
+      sourceDurationSec: 120
+    })
+    expect(overlapping).toBeNull()
   })
 })

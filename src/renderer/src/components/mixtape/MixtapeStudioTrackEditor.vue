@@ -40,6 +40,9 @@ const emit = defineEmits<{
   isolateStem: [id: string, mode: TrackStemIsolateMode]
   isolatePhraseStem: [id: string, mode: TrackStemIsolateMode, startSec: number, endSec: number]
   toggleMasterTempo: [id: string]
+  addQuickLoop: [id: string, bars: number]
+  clearLoops: [id: string]
+  clearMutes: [id: string]
 }>()
 const { t } = useI18n()
 const layout = computed(() =>
@@ -616,6 +619,56 @@ const currentStemIsolateMode = computed(() =>
         {{ t(tool.label) }}
         <kbd v-if="curveKeys.includes(tool.id)">{{ curveKeys.indexOf(tool.id) + 1 }}</kbd>
       </button>
+      <div
+        v-if="param === 'loop'"
+        class="track-step-nav"
+        role="group"
+        :aria-label="t('mixtape.studio.quickLoopGroup')"
+      >
+        <BubbleBoxTrigger
+          v-for="bars in [4, 8, 16]"
+          :key="bars"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          :data-track-quick-loop="bars"
+          :disabled="current.track.fileMissing || mix.outputRunning.value || gridBusy"
+          :title="t('mixtape.studio.quickLoopHint', { n: bars })"
+          @click="emit('addQuickLoop', current.track.id, bars)"
+        >
+          +{{ bars }}
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          v-if="current.track.loopSegments?.length"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          data-track-clear-loops
+          :disabled="current.track.fileMissing || mix.outputRunning.value || gridBusy"
+          :title="
+            t('mixtape.studio.clearTrackLoopsHint', { count: current.track.loopSegments.length })
+          "
+          @click="emit('clearLoops', current.track.id)"
+        >
+          {{ t('mixtape.studio.clearTrackLoops') }} · {{ current.track.loopSegments.length }}
+        </BubbleBoxTrigger>
+      </div>
+      <BubbleBoxTrigger
+        v-if="current.track.volumeMuteSegments?.length"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-track-clear-mutes
+        :disabled="current.track.fileMissing || mix.outputRunning.value || gridBusy"
+        :title="
+          t('mixtape.studio.clearTrackMutesHint', {
+            count: current.track.volumeMuteSegments.length
+          })
+        "
+        @click="emit('clearMutes', current.track.id)"
+      >
+        {{ t('mixtape.studio.clearTrackMutes') }} · {{ current.track.volumeMuteSegments.length }}
+      </BubbleBoxTrigger>
     </div>
     <p v-if="param === 'sample'">{{ t('mixtape.studio.rangeSelectHint') }}</p>
     <p v-if="param === 'loop'">{{ t('mixtape.loopEditHint') }}</p>
