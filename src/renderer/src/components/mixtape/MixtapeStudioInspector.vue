@@ -63,6 +63,11 @@ const emit = defineEmits<{
   preset: [preset: StudioTransitionPreset]
   undoPreset: []
   stemFade: []
+  stemMute: [
+    stem: 'drums' | 'bass' | 'inst' | 'vocal',
+    side: 'outgoing' | 'incoming',
+    mute: boolean
+  ]
   resetCurve: []
   navigate: [direction: -1 | 1]
   audition: []
@@ -144,7 +149,25 @@ const curveOptions = computed(() => {
       })
     })
   }
-  return options.map((option) => ({ ...option, lines: lines(option.id) }))
+  function sideMuted(param: MixtapeEnvelopeParamId, sideIndex: 0 | 1) {
+    const entry = sides[sideIndex]
+    if (!entry || !entry.windows.length) return false
+    const points = normalizeMixEnvelopePoints(
+      param,
+      entry.track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]],
+      entry.duration
+    )
+    return entry.windows.every((window) => {
+      const section = sliceEnvelope(param, points, window.start, window.end)
+      return section.length > 0 && section.every((p) => p.gain <= 0.02)
+    })
+  }
+  return options.map((option) => ({
+    ...option,
+    lines: lines(option.id),
+    mutedOut: props.category === 'stems' && sides.length === 2 ? sideMuted(option.id, 0) : false,
+    mutedIn: props.category === 'stems' && sides.length === 2 ? sideMuted(option.id, 1) : false
+  }))
 })
 </script>
 
@@ -420,6 +443,72 @@ const curveOptions = computed(() => {
               <span>{{ t(option.label) }}</span>
               <kbd v-if="curveKeys.includes(option.id)">{{ curveKeys.indexOf(option.id) + 1 }}</kbd>
             </BubbleBoxTrigger>
+            <template v-if="category === 'stems' && row.items.length === 2">
+              <BubbleBoxTrigger
+                tag="button"
+                wrapper-tag="span"
+                wrapper-class="curve-solo-anchor"
+                type="button"
+                class="stem-side-mute"
+                :data-stem-mute-out="option.id"
+                :aria-pressed="option.mutedOut"
+                :title="
+                  t(
+                    option.mutedOut ? 'mixtape.studio.stemUnmuteOut' : 'mixtape.studio.stemMuteOut',
+                    {
+                      stem: t(option.label)
+                    }
+                  )
+                "
+                :aria-label="
+                  t(
+                    option.mutedOut ? 'mixtape.studio.stemUnmuteOut' : 'mixtape.studio.stemMuteOut',
+                    {
+                      stem: t(option.label)
+                    }
+                  )
+                "
+                :disabled="presetBusy || locked || !!stemPreparation"
+                @click="
+                  emit(
+                    'stemMute',
+                    option.id as 'drums' | 'bass' | 'inst' | 'vocal',
+                    'outgoing',
+                    !option.mutedOut
+                  )
+                "
+                >A</BubbleBoxTrigger
+              >
+              <BubbleBoxTrigger
+                tag="button"
+                wrapper-tag="span"
+                wrapper-class="curve-solo-anchor"
+                type="button"
+                class="stem-side-mute is-in"
+                :data-stem-mute-in="option.id"
+                :aria-pressed="option.mutedIn"
+                :title="
+                  t(option.mutedIn ? 'mixtape.studio.stemUnmuteIn' : 'mixtape.studio.stemMuteIn', {
+                    stem: t(option.label)
+                  })
+                "
+                :aria-label="
+                  t(option.mutedIn ? 'mixtape.studio.stemUnmuteIn' : 'mixtape.studio.stemMuteIn', {
+                    stem: t(option.label)
+                  })
+                "
+                :disabled="presetBusy || locked || !!stemPreparation"
+                @click="
+                  emit(
+                    'stemMute',
+                    option.id as 'drums' | 'bass' | 'inst' | 'vocal',
+                    'incoming',
+                    !option.mutedIn
+                  )
+                "
+                >B</BubbleBoxTrigger
+              >
+            </template>
             <BubbleBoxTrigger
               tag="button"
               wrapper-tag="span"
@@ -716,6 +805,17 @@ const curveOptions = computed(() => {
 }
 .studio-inspector .studio-inspector-options > button {
   border-top: 2px solid var(--studio-option-color, var(--border));
+}
+.studio-inspector .stem-side-mute {
+  min-width: 20px;
+  padding: 0 4px;
+  font: 10px var(--font-mono, monospace);
+  font-weight: 600;
+}
+.studio-inspector .stem-side-mute[aria-pressed='true'] {
+  border-color: var(--studio-amber);
+  color: var(--text);
+  background: color-mix(in srgb, var(--studio-amber) 28%, var(--bg-elev));
 }
 .studio-inspector button:disabled:not([aria-pressed='true']) {
   cursor: default;

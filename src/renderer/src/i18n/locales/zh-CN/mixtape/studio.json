@@ -892,6 +892,10 @@
   "trackGridFixHint": "当前为动态/微调拍网，点击以首段速度锁定为固定 BPM 拍网",
   "channelReset": "重置当前曲目通道（增益 / 压缩 / 声像）",
   "channelResetAll": "重置全部通道",
+  "stemMuteOut": "在交接中静音前曲（A）的{stem}",
+  "stemUnmuteOut": "恢复前曲（A）的{stem}",
+  "stemMuteIn": "在交接中静音后曲（B）的{stem}",
+  "stemUnmuteIn": "恢复后曲（B）的{stem}",
   "stems": {
     "needed": "准备交接分轨",
     "preparing": "正在分轨 {percent}%",

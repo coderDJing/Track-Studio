@@ -202,6 +202,9 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
   {
     title: 'mixtape.shortcuts.grid',
     rows: [
+      { label: 'mixtape.studio.inlineGridModeSingle', chords: ['Drag'] },
+      { label: 'mixtape.studio.inlineGridModeFromHere', chords: ['Shift+Drag'] },
+      { label: 'mixtape.studio.inlineGridModeWhole', chords: ['Alt+Drag'] },
       { label: 'mixtape.shortcuts.preview', chords: [transportKeys.play] },
       { label: 'mixtape.shortcuts.skipFour', chords: ['←', '→'] },
       { label: 'mixtape.shortcuts.confirmBpm', chords: ['Enter'] }

@@ -253,7 +253,7 @@ export function useMixtapeStudioUi(
     notify,
     isStudioPairLocked
   )
-  const { applyBuiltIn, applyChanges } = useStudioMixPresets(mix, ui, notify)
+  const { applyBuiltIn, applyChanges, toggleStemMute } = useStudioMixPresets(mix, ui, notify)
   const inputRecorder = useStudioInputRecorder(mix, ui, notify)
   const recorder = useStudioAutomationRecorder(mix, ui, applyChanges, notify)
   const deckKnobs = useStudioDeckKnobs(
@@ -715,6 +715,17 @@ export function useMixtapeStudioUi(
   const missingStems = computed(() =>
     selectedTracks.value.filter((track) => !hasStudioStemAssets(track))
   )
+  function toggleStudioStemMute(
+    stem: 'drums' | 'bass' | 'inst' | 'vocal',
+    side: 'outgoing' | 'incoming',
+    mute: boolean
+  ) {
+    const pair = selectedPair.value
+    const key = activePresetKey.value
+    if (!pair || !key || presetBusy.value || missingStems.value.length) return
+    selectStudioCurve(stem)
+    void toggleStemMute(stem, side, mute, pair, key)
+  }
   function applyStudioStemFade() {
     const stem = selectedStem.value
     const pair = selectedPair.value
@@ -1010,6 +1021,7 @@ export function useMixtapeStudioUi(
     applyStudioPreset,
     applySavedCurves,
     applyStudioStemFade,
+    toggleStudioStemMute,
     canUndoStudioPreset,
     undoStudioPreset,
     canResetStudioCurve,

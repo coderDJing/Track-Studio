@@ -579,6 +579,7 @@ function preparePresetStems() {
         @preset="applyStudioPreset"
         @undo-preset="undoStudioPreset"
         @stem-fade="applyStudioStemFade"
+        @stem-mute="studio.toggleStudioStemMute"
         @solo="curveActions.solo"
         @reset-curve="resetStudioCurve"
         @audition="auditionStudioTransition()"

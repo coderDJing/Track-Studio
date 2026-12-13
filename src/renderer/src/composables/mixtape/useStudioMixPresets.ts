@@ -150,5 +150,36 @@ export function useStudioMixPresets(
     }
     return false
   }
-  return { applyBuiltIn, applyChanges }
+  async function toggleStemMute(
+    stem: 'drums' | 'bass' | 'inst' | 'vocal',
+    side: 'outgoing' | 'incoming',
+    mute: boolean,
+    target: TransitionPair,
+    transitionPresetKey: string
+  ) {
+    if (
+      projectGainBusy.value ||
+      envelopeEditor.savingStemEdit.value ||
+      envelopeEditor.isEnvelopeGestureActive.value ||
+      mix.outputRunning.value
+    )
+      return
+    const playlistId = mix.mixtapePlaylistId.value
+    const items = mix.laneTracks.value.flat()
+    const item = items.find((entry) => entry.track.id === target[side])
+    if (!playlistId || !item || !hasStudioStemAssets(item.track)) return
+    const duration = mix.resolveTrackDurationSeconds(item.track)
+    const { field, base, after } = buildClubCraftPresetEnvelope({
+      preset: 'stemFull',
+      lane: { param: stem, side, points: [[0, mute ? 0 : 1]] },
+      track: item.track,
+      startSec: item.startSec,
+      target,
+      duration
+    })
+    const before = cloneEnvelope(item.track[field] ?? [])
+    if (signature(base) === signature(after)) return
+    await applyChanges([{ id: item.track.id, field, before, after }], transitionPresetKey)
+  }
+  return { applyBuiltIn, applyChanges, toggleStemMute }
 }
