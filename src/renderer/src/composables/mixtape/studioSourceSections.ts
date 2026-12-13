@@ -1,7 +1,7 @@
 import type { StudioPhrase } from '@shared/mixtapeStudioPhrases'
 import type { SongStructureAnalysis } from '@shared/songStructure'
 import { sectionPhraseRoles } from '@shared/mixtapePhraseRoles'
-import { PLAYBACK_RANGE_SECTION_LABELS } from '@shared/playbackRange'
+import { sectionDisplayLabels } from '@shared/playbackRange'
 
 // Projected v3 timestamps include the library playback offset. The editor
 // maps decoded source seconds, just like resolveMixtapeAudioBeatGridMap.
@@ -27,13 +27,14 @@ export function sourceAnnotations(structure?: SongStructureAnalysis): StudioPhra
   })
 }
 export function studioSourceSections(structure?: SongStructureAnalysis, manual?: StudioPhrase[]) {
-  return (manual ?? sourceAnnotations(structure)).map((s, index) => {
-    const name = PLAYBACK_RANGE_SECTION_LABELS[s.kind]
+  const sections = manual ?? sourceAnnotations(structure)
+  const labels = sectionDisplayLabels(sections)
+  return sections.map((s, index) => {
     return {
       ...s,
       index,
       role: sectionPhraseRoles(s.kind).backing,
-      label: s.variant ? name + ' ' + s.variant : name
+      label: labels[index]
     }
   })
 }

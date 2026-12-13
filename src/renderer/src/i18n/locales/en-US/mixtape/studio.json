@@ -446,7 +446,7 @@
   "phraseClearFill": "Remove fill",
   "phraseSourceStart": "Start (source s)",
   "phraseSourceEnd": "End (source s)",
-  "phraseVariant": "Number",
+  "phraseVariant": "Variant",
   "phraseUpdate": "Apply",
   "phraseHint": "Project markers only. Audio stays intact.",
   "phraseInvalid": "Check the number and times. Keep adjacent phrases in order.",

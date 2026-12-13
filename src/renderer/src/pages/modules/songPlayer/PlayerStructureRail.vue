@@ -8,7 +8,7 @@ import {
   roundAudioEditSec,
   type AudioEditClip
 } from '@shared/audioEditTimeline'
-import { PLAYBACK_RANGE_SECTION_LABELS } from '@shared/playbackRange'
+import { sectionDisplayLabels } from '@shared/playbackRange'
 import { formatPlayerTime } from '@shared/playerTime'
 import { projectRekordboxPhrase } from '@shared/rekordboxPhrase'
 import { productSectionKind } from '@shared/songStructureEngine/sectionNames'
@@ -52,7 +52,6 @@ const structure = computed(() => {
       startSec: s.startSec,
       endSec: s.endSec,
       kind: s.kind,
-      variant: 'variant' in s ? s.variant : 0,
       fillStartSec:
         'fill' in s &&
         s.fill &&
@@ -102,15 +101,16 @@ const timelineSections = computed(() => {
 const structureSections = computed(() => {
   const duration = totalSeconds.value
   if (duration <= 0) return []
+  const labels = sectionDisplayLabels(timelineSections.value)
   return timelineSections.value.flatMap((section, index) => {
     const startSec = section.startSec
     const endSec = Math.min(duration, section.endSec)
     if (endSec <= startSec) return []
-    const name = PLAYBACK_RANGE_SECTION_LABELS[section.kind]
+    const name = labels[index]
     const fillStart = section.fillStartSec
     const hasFill = fillStart !== null && fillStart >= startSec && fillStart < endSec
     const seekHint = t('player.seekToSection', {
-      section: section.variant ? `${name} ${section.variant}` : name,
+      section: name,
       time: formatPlayerTime(startSec)
     })
     return [
@@ -118,7 +118,6 @@ const structureSections = computed(() => {
         key: `${section.kind}-${startSec}-${index}`,
         kind: section.kind,
         name,
-        variant: section.variant,
         fillWidth: hasFill ? `${(100 * (endSec - fillStart)) / (endSec - startSec)}%` : undefined,
         tooltip: hasFill ? `${seekHint} · Fill ${formatPlayerTime(fillStart)}` : seekHint,
         startSec,
@@ -173,9 +172,6 @@ const activeSection = computed(() => {
       ></span>
       <span class="player-structure-rail__label">
         {{ section.name }}
-        <span v-if="section.variant" class="player-structure-rail__variant">
-          {{ ` ${section.variant}` }}
-        </span>
       </span>
     </bubbleBoxTrigger>
   </div>
@@ -263,9 +259,18 @@ const activeSection = computed(() => {
   }
 }
 
-@container (width < 44px) {
-  .player-structure-rail__variant {
-    display: none;
+@container (width < 48px) {
+  .player-structure-rail__label {
+    padding: 0;
+    font-size: 6px;
+    letter-spacing: -0.25px;
+  }
+}
+
+@container (width < 68px) {
+  .player-structure-rail__segment--breakdown .player-structure-rail__label {
+    font-size: 6px;
+    letter-spacing: -0.25px;
   }
 }
 

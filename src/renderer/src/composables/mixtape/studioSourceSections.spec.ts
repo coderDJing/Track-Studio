@@ -70,16 +70,39 @@ it('uses the new DJ labels and audio-time boundaries, grouping adjacent outro va
   const all = studioSourceSections(song.studioSongStructure)
   expect(all.map((s) => s.label)).toEqual([
     'INTRO',
-    'GROOVE 2',
-    'BUILD 1',
-    'DROP 1',
+    'GROOVE',
+    'BUILD',
+    'DROP',
     'BRIDGE',
     'OUTRO 1',
     'OUTRO 2'
   ])
-  expect(all[1]).toMatchObject({ startSec: 12, endSec: 40, role: 'groove' })
+  expect(all[1]).toMatchObject({ startSec: 12, endSec: 40, role: 'groove', variant: 2 })
   expect(all[3]).toMatchObject({ startSec: 56, endSec: 82, role: 'drop', fillStartSec: 78 })
   expect(finalOutroStart(all)).toBe(98)
+})
+it('numbers each DJ label independently without changing repeated or skipped variants', () => {
+  const kinds = ['intro', 'build', 'lift', 'breakdown', 'build', 'drop', 'lift', 'outro'] as const
+  const variants = [2, 1, 1, 0, 3, 1, 1, 2]
+  const manual = kinds.map((kind, i) => ({
+    kind,
+    variant: variants[i],
+    startSec: i * 8,
+    endSec: (i + 1) * 8
+  }))
+  const sections = studioSourceSections(undefined, manual)
+  expect(sections.map((s) => s.label)).toEqual([
+    'INTRO',
+    'BUILD 1',
+    'DROP 1',
+    'BREAKDOWN',
+    'BUILD 2',
+    'DROP 2',
+    'DROP 3',
+    'OUTRO'
+  ])
+  expect(sections.map((s) => s.variant)).toEqual(variants)
+  expect(studioSourceSections(undefined, manual.slice(4))[0].label).toBe('BUILD')
 })
 it('plans the handoff from the first outro variant and shortens it for an early lift', () => {
   const incoming = projected('sig', 0.12)
@@ -133,18 +156,18 @@ it('projects the fill into both loop copies and clips it when the source stops e
     )[0].fillStart
   ).toBe(0)
 })
-it('displays the variant on a snap guide when an intro approaches the drop', () => {
+it('omits numbers on snap guides for unique sections', () => {
   const snap = createPhraseSnap(
     [track('a'), track('b')],
     [{ id: 'a', startSec: 0, endSec: 120, laneIndex: 0 }],
     'b',
     () => 120
   )!
-  expect(snap(55.8, 1, new Set(), 12)?.guide).toEqual({ time: 56, from: 'DROP 1', to: 'INTRO' })
+  expect(snap(55.8, 1, new Set(), 12)?.guide).toEqual({ time: 56, from: 'DROP', to: 'INTRO' })
 })
 it('translates measured names in early v3 caches before resolving deck roles', () => {
   const raw = projected('sig')
   Object.assign(raw.sections[3], { kind: 'chorus', label: 'chorus_1' })
   const normalized = normalizeSongStructureAnalysis(raw)
-  expect(studioSourceSections(normalized)[3]).toMatchObject({ role: 'drop', label: 'DROP 1' })
+  expect(studioSourceSections(normalized)[3]).toMatchObject({ role: 'drop', label: 'DROP' })
 })
