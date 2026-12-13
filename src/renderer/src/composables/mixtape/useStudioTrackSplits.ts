@@ -24,7 +24,7 @@ export function useStudioTrackSplits(
 ) {
   const disabled = computed(() => busy.value || unavailable() || mix.outputRunning.value)
   const active = shallowRef<{ id: string; span: SplitSpan; run: (action: string) => void }>()
-  const request = shallowRef<{ id: string; span?: SplitSpan }>()
+  const request = shallowRef<{ id: string; span?: SplitSpan; pointer?: PointerEvent }>()
   const duration = (row: TimelineTrackLayout) => mix.resolveTrackDurationSeconds(row.track)
   const clock = (row: TimelineTrackLayout) =>
     splitMap(row, mix.resolveTrackSourceDurationSeconds(row.track))
@@ -155,6 +155,11 @@ export function useStudioTrackSplits(
   return {
     disabled,
     command,
+    beginRange: (id: string, pointer: PointerEvent) => {
+      if (disabled.value) return
+      activate(id)
+      request.value = { id, pointer }
+    },
     clock,
     request,
     consume,

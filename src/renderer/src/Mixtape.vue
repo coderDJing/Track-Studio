@@ -18,6 +18,7 @@ import MixtapeSampleClips from '@renderer/components/mixtape/MixtapeSampleClips.
 import { hasStemRangeEdits } from '@shared/mixtapeVocalOnly'
 import MixtapeStemRangeMarks from '@renderer/components/mixtape/MixtapeStemRangeMarks.vue'
 import MixtapeTrackSplitOverlay from './components/mixtape/MixtapeTrackSplitOverlay.vue'
+import MixtapeInlineBeatGridOverlay from './components/mixtape/MixtapeInlineBeatGridOverlay.vue'
 import MixtapeSampleSelection from '@renderer/components/mixtape/MixtapeSampleSelection.vue'
 import MixtapeStemHandoff from '@renderer/components/mixtape/MixtapeStemHandoff.vue'
 import MixtapeTrackLoopOverlay from '@renderer/components/mixtape/MixtapeTrackLoopOverlay.vue'
@@ -590,6 +591,7 @@ function toggleMenuReview() {
                       :markers="projectMarkers"
                       :mix="mixtape"
                       :position="isTrackPositionMode"
+                      :splits="pageUi.trackSplits"
                       :sample-lanes="sampleClipProps.displayLanes"
                       :record="pushExternalUndoStep"
                       :audition-active="!!audition.session.value"
@@ -667,6 +669,9 @@ function toggleMenuReview() {
                               :item="item"
                               :splits="pageUi.trackSplits"
                               :interactive="isTrackPositionMode || canSelectSample(item)"
+                            />
+                            <MixtapeInlineBeatGridOverlay
+                              v-bind="pageUi.inlineBeatGridProps(item)"
                             />
                             <MixtapeSampleSelection
                               v-if="canSelectSample(item)"

@@ -25,6 +25,9 @@ const props = defineProps<{
   sampleLanes: ReadonlyMap<string, number>
   markers: ReturnType<typeof import('../../composables/mixtape/useStudioMarkers').useStudioMarkers>
   position: boolean
+  splits: ReturnType<
+    typeof import('../../composables/mixtape/useStudioTrackSplits').useStudioTrackSplits
+  >
   record: (undo: () => Promise<boolean>, redo: () => Promise<boolean>) => void
   auditionActive: boolean
 }>()
@@ -55,6 +58,33 @@ const { selection, box, ghosts, down } = useArrangementGestures(
   () => props.position,
   commit
 )
+function beginGesture(event: PointerEvent) {
+  const hit = event.target
+  if (
+    props.position &&
+    event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    event.isPrimary &&
+    event.button === 0 &&
+    hit instanceof Element &&
+    !hit.closest(
+      'button,input,select,[role=slider],[role=button],.lane-track__meta,.phrase-rail,.sample-clip,.clip-mute-anchor,.inline-beatgrid-overlay,.inline-beatgrid-popover'
+    )
+  ) {
+    const lane = hit.closest<HTMLElement>('[data-mixtape-item-id]')
+    const id = lane?.dataset.mixtapeItemId
+    if (lane && id && event.clientY - lane.getBoundingClientRect().top >= 19) {
+      event.preventDefault()
+      event.stopPropagation()
+      const track = mix.tracks.value.find((t) => t.id === id)
+      if (track && !track.fileMissing && !blocked() && mix.resolveTrackDurationSeconds(track) > 0)
+        props.splits.beginRange(id, event)
+      return
+    }
+  }
+  down(event)
+}
 const clipboard = createSampleClipboard(
   mix,
   selection,
@@ -337,7 +367,7 @@ async function importSamples(
   <div
     ref="root"
     class="timeline-lanes"
-    @pointerdown.capture="down"
+    @pointerdown.capture="beginGesture"
     @dragenter="hover"
     @dragover="hover"
     @dragleave="!root?.contains($event.relatedTarget as Node | null) && (hint = undefined)"

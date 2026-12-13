@@ -47,6 +47,9 @@ const slotWidth = computed(
   () => cardWidth.value + Math.min(78, Math.max(52, Math.round(width.value * 0.05)))
 )
 const order = props.studio.trackOrder.rows
+const canReorder = props.studio.trackOrder.available
+const dragId = ref('')
+const dropTargetId = ref('')
 const active = props.studio.studioTransition
 const custom = ref(false)
 const disabled = computed(
@@ -158,6 +161,13 @@ const cards = computed(() => {
       )
       bars = Number(((clock.beatAt(link.end) - clock.beatAt(link.start)) / 4).toFixed(2))
     }
+    const firstBpm = Number(song.item.track.originalBpm ?? song.item.track.bpm)
+    const nextBpm = next ? Number(next.item.track.originalBpm ?? next.item.track.bpm) : NaN
+    const bpmDiff =
+      Number.isFinite(firstBpm) && firstBpm > 0 && Number.isFinite(nextBpm) && nextBpm > 0
+        ? Number((nextBpm - firstBpm).toFixed(1))
+        : null
+    const bpmWarn = bpmDiff !== null && Math.abs(bpmDiff) / firstBpm > 0.08
     return {
       song,
       i,
@@ -167,6 +177,8 @@ const cards = computed(() => {
       swap: handoff?.volumeSwap,
       flat,
       bars,
+      bpmDiff,
+      bpmWarn,
       title,
       path: songs.value[i].filePath,
       key: props.mix.formatArrangementKey(song.item.track),
@@ -260,10 +272,56 @@ function wheel(event: WheelEvent) {
   el.scrollLeft += delta
   if (el.scrollLeft !== before) event.preventDefault()
 }
+function onCardDragStart(id: string, event: DragEvent) {
+  if (!canReorder.value) {
+    event.preventDefault()
+    return
+  }
+  dragId.value = id
+  dropTargetId.value = ''
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', id)
+  }
+}
+function onCardDragOver(id: string, event: DragEvent) {
+  if (!dragId.value || !canReorder.value) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropTargetId.value = id === dragId.value ? '' : id
+}
+function onCardDrop(id: string, event: DragEvent) {
+  const from = dragId.value
+  dragId.value = ''
+  dropTargetId.value = ''
+  if (!from || from === id || !canReorder.value) return
+  event.preventDefault()
+  void props.studio.trackOrder.move(from, id)
+}
+function onCardDragEnd() {
+  dragId.value = ''
+  dropTargetId.value = ''
+}
+function dropSide(targetId: string): 'before' | 'after' | '' {
+  if (!dragId.value || dropTargetId.value !== targetId) return ''
+  const fromIndex = order.value.findIndex((row) => row.id === dragId.value)
+  const toIndex = order.value.findIndex((row) => row.id === targetId)
+  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return ''
+  return fromIndex > toIndex ? 'before' : 'after'
+}
 async function navigate(event: KeyboardEvent) {
   const button = (event.target as HTMLElement).closest<HTMLElement>('[data-cover-index]')
   if (!button) return
   const i = Number(button.dataset.coverIndex)
+  if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault()
+    event.stopPropagation()
+    const target = i + (event.key === 'ArrowLeft' ? -1 : 1)
+    if (canReorder.value && target >= 0 && target < order.value.length) {
+      void props.studio.trackOrder.move(order.value[i].id, order.value[target].id)
+    }
+    return
+  }
   const next =
     event.key === 'ArrowLeft'
       ? i - 1
@@ -325,10 +383,14 @@ async function navigate(event: KeyboardEvent) {
             wrapper-tag="span"
             type="button"
             class="cover-card"
+            :draggable="canReorder"
             :data-cover-index="card.i"
             :data-cover-item="card.song.id"
             :class="{
-              'in-transition': active?.items.some(({ track }) => track.id === card.song.id)
+              'in-transition': active?.items.some(({ track }) => track.id === card.song.id),
+              'is-dragging': dragId === card.song.id,
+              'is-drop-before': dropSide(card.song.id) === 'before',
+              'is-drop-after': dropSide(card.song.id) === 'after'
             }"
             :aria-pressed="!active && selectedId === card.song.id"
             :title="
@@ -337,6 +399,11 @@ async function navigate(event: KeyboardEvent) {
               })
             "
             :aria-label="t('mixtape.studio.carousel.locate', { name: card.title })"
+            @dragstart="onCardDragStart(card.song.id, $event)"
+            @dragover="onCardDragOver(card.song.id, $event)"
+            @dragleave="dropTargetId === card.song.id && (dropTargetId = '')"
+            @drop="onCardDrop(card.song.id, $event)"
+            @dragend="onCardDragEnd"
             @contextmenu="cardMenu($event, card.song.id)"
             @keydown.shift.f10="cardMenu($event, card.song.id)"
             @click="openTrack(card.song.id)"
@@ -465,7 +532,17 @@ async function navigate(event: KeyboardEvent) {
                           (card.method?.style ?? (card.flat ? 'direct' : 'custom'))
                       )
                 }}</b
-                >{{ t('mixtape.transitionSize.bars', { n: card.bars }) }}</span
+                >{{ t('mixtape.transitionSize.bars', { n: card.bars })
+                }}<em
+                  v-if="card.bpmDiff !== null"
+                  class="join-bpm"
+                  :class="{ 'is-warn': card.bpmWarn }"
+                  >{{
+                    Math.abs(card.bpmDiff) < 0.05
+                      ? '· ='
+                      : `· ${card.bpmDiff > 0 ? '+' : ''}${card.bpmDiff}`
+                  }}</em
+                ></span
               >
             </template>
             <span v-else class="join-caption">{{
@@ -848,6 +925,24 @@ svg {
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.cover-card.is-dragging {
+  opacity: 0.42;
+}
+.cover-card.is-drop-before {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.cover-card.is-drop-after {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+.join-bpm {
+  font-style: normal;
+  margin-inline-start: 3px;
+  color: var(--text-weak);
+}
+.join-bpm.is-warn {
+  color: var(--studio-amber);
+  font-weight: 600;
 }
 button:focus-visible {
   outline: 1px solid var(--focus-border, var(--studio-transition));

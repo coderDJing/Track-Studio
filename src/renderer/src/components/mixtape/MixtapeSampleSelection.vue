@@ -41,6 +41,7 @@ const props = defineProps<{
   splits: ReturnType<
     typeof import('../../composables/mixtape/useStudioTrackSplits').useStudioTrackSplits
   >
+  quick: boolean
   playlistId: string
   item: TimelineTrackLayout
   duration: number
@@ -54,6 +55,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   select: []
+  exit: []
   stemRange: [field: StemRangeAction, start: number, end: number]
   create: [clip: MixtapeSampleClip]
   export: [clip: MixtapeSampleClip]
@@ -181,7 +183,7 @@ const selectionStyle = computed(() =>
     : undefined
 )
 function localTime(event: PointerEvent, beats: number[]) {
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const rect = stageRef.value!.getBoundingClientRect()
   const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
   const raw = ratio * props.duration
   if (event.altKey || !beats.length) return roundSampleSec(raw)
@@ -200,11 +202,12 @@ function begin(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || props.busy || !props.duration) return
   stemMenu.value = false
   emit('select')
-  const stage = event.currentTarget as HTMLElement
+  const stage = stageRef.value
+  if (!stage) return
   stage.focus({ preventScroll: true })
   stage.setPointerCapture(event.pointerId)
   const time = localTime(event, [])
-  const edge = (event.target as HTMLElement).dataset.rangeHandle
+  const edge = (event.target as HTMLElement)?.dataset?.rangeHandle
   const fixed =
     range.value &&
     (edge === 'start' ? range.value.end : edge === 'end' ? range.value.start : undefined)
@@ -302,6 +305,20 @@ watch(
     if (requested?.id !== id) return
     props.splits.consume(id)
     cancel()
+    if (requested.pointer && props.enabled) {
+      const start = requested.pointer
+      void nextTick(() => {
+        if (!stageRef.value || !props.enabled) return
+        try {
+          begin(start)
+        } catch (error) {
+          // A short tap can be released before the range layer has mounted.
+          if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
+          anchor = localTime(start, selectionPoints())
+        }
+      })
+      return
+    }
     if (!requested.span || !props.enabled) return
     anchor = requested.span.start
     range.value = requested.span
@@ -325,10 +342,11 @@ function optionShortcut(value: unknown) {
   return index < 0 ? '' : formatChord(stemChord(index))
 }
 function extractShortcut(event: KeyboardEvent) {
-  if (event.key === 'Escape' && (range.value || pointer || dragging)) {
+  if (event.key === 'Escape' && (props.quick || range.value || pointer || dragging)) {
     event.preventDefault()
     event.stopPropagation()
     cancel()
+    if (props.quick) emit('exit')
     return
   }
   if (
@@ -525,6 +543,7 @@ watch(
   <div
     ref="stageRef"
     class="sample-selection"
+    :data-quick-range="quick || undefined"
     tabindex="-1"
     :aria-label="t('mixtape.sampleSelectionHint')"
     @copy="copyRange"

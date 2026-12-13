@@ -353,6 +353,8 @@ function preparePresetStems() {
         :phrase-edit="phraseEdit"
         :mix="mix"
         :param="selectedMixParam"
+        :source-grids="ui.sourceGrids"
+        :grid-busy="projectGainBusy"
         @effects="trackFx.open"
         @locate="emit('locate', $event)"
         @select="selectedMixParam = $event"

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { pitchMode } from '@shared/mixtapeTrackPitch'
+import { readStudioSourceGrid, studioSourceGridRevision } from '@shared/mixtapeStudioSourceGrid'
+import { setStudioGridFixedBpm } from '@shared/studioInlineBeatGridEdit'
 import type { useStudioPhraseEditing } from '../../composables/mixtape/useStudioPhraseEditing'
+import type { useStudioSourceGrids } from '../../composables/mixtape/useStudioSourceGrids'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { useMixtape } from '../../composables/useMixtape'
@@ -12,11 +15,13 @@ import MixtapeStudioPhraseRail from './MixtapeStudioPhraseRail.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
-const { mix, id, param, phraseEdit } = defineProps<{
+const { mix, id, param, phraseEdit, sourceGrids, gridBusy } = defineProps<{
   mix: ReturnType<typeof useMixtape>
   id: string
   phraseEdit: ReturnType<typeof useStudioPhraseEditing>
   param: MixParamId
+  sourceGrids?: ReturnType<typeof useStudioSourceGrids>
+  gridBusy?: boolean
 }>()
 const emit = defineEmits<{
   effects: [id: string]
@@ -31,6 +36,45 @@ const layout = computed(() =>
     .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
 )
 const current = computed(() => layout.value.find((i) => i.track.id === id) ?? layout.value[0])
+const gridStatus = computed(() => {
+  const track = current.value?.track
+  if (!track) return null
+  const raw = mix.mixtapeRawItems.value.find((r) => r.id === track.id)
+  const currentGrid = readStudioSourceGrid(track)
+  const originalGrid =
+    raw?.originalSourceGrid &&
+    currentGrid &&
+    studioSourceGridRevision(raw.originalSourceGrid) !== studioSourceGridRevision(currentGrid)
+      ? raw.originalSourceGrid
+      : undefined
+  return {
+    pinned: !!raw?.studioGridPinned,
+    currentGrid,
+    originalGrid,
+    edited: !!originalGrid,
+    dynamic: (currentGrid?.beatGridMap.clips.length ?? 0) > 1
+  }
+})
+function lockFixedBpm() {
+  const track = current.value?.track
+  const status = gridStatus.value
+  if (!track || !status?.pinned || !status.currentGrid || !sourceGrids) return
+  const baseBpm = Number(track.originalBpm ?? track.bpm)
+  const durationSec = mix.resolveTrackSourceDurationSeconds(track)
+  const next = setStudioGridFixedBpm(
+    status.currentGrid,
+    baseBpm,
+    status.currentGrid.beatGridMap.clips[0]?.anchorSec ?? 0,
+    durationSec
+  )
+  if (next) void sourceGrids.change(track, next, 'edit')
+}
+function resetProjectGrid() {
+  const track = current.value?.track
+  const original = gridStatus.value?.originalGrid
+  if (!track || !original || !sourceGrids) return
+  void sourceGrids.change(track, original, 'reset')
+}
 const cues = computed(() => {
   const track = current.value?.track
   return track
@@ -91,13 +135,43 @@ const tools = [
           {{ t('mixtape.studio.pitch_' + pitchMode(current.track)) }} ▾
         </button>
       </BubbleBoxTrigger>
-      <span>{{ mix.formatTrackBpm(current.track.originalBpm ?? current.track.bpm) }} BPM</span>
+      <span class="bpm-badge">
+        {{ mix.formatTrackBpm(current.track.originalBpm ?? current.track.bpm) }} BPM
+        <BubbleBoxTrigger
+          v-if="gridStatus?.edited"
+          tag="em"
+          class="grid-edited"
+          :title="t('mixtape.studio.trackGridEditedHint')"
+          >*</BubbleBoxTrigger
+        >
+      </span>
+      <BubbleBoxTrigger
+        v-if="gridStatus?.dynamic && gridStatus.pinned && sourceGrids"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-track-grid-fix
+        :title="t('mixtape.studio.trackGridFixHint')"
+        :disabled="current.track.fileMissing || mix.outputRunning.value || gridBusy"
+        @click="lockFixedBpm"
+      >
+        {{ t('mixtape.studio.trackGridDynamic') }}
+      </BubbleBoxTrigger>
       <button
         type="button"
         :disabled="current.track.fileMissing || mix.outputRunning.value"
         @click="mix.openBeatAlignDialog(current.track.id)"
       >
         {{ t('mixtape.menuBeatAlign') }}
+      </button>
+      <button
+        v-if="gridStatus?.originalGrid && sourceGrids"
+        type="button"
+        data-track-grid-reset
+        :disabled="current.track.fileMissing || mix.outputRunning.value || gridBusy"
+        @click="resetProjectGrid"
+      >
+        {{ t('mixtape.studio.gridReset') }}
       </button>
       <button type="button" data-track-effects @click="emit('effects', current.track.id)">
         {{ t('mixtape.studio.trackEffects')
@@ -254,6 +328,16 @@ header {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.bpm-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+}
+.grid-edited {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--studio-amber);
 }
 header,
 .track-tools kbd {

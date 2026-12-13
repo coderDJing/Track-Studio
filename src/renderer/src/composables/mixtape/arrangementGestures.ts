@@ -77,7 +77,7 @@ export function useArrangementGestures(
       !(event.target instanceof Element)
     )
       return
-    if (event.target.closest('dialog')) return
+    if (event.target.closest('dialog,.inline-beatgrid-overlay,.inline-beatgrid-popover')) return
     const sampleArea = event.target.closest('[data-sample-row],[data-sample-id]')
     if (!enabled() && !sampleArea) return
     const item = event.target.closest<HTMLElement>(selector)
@@ -101,6 +101,7 @@ export function useArrangementGestures(
     }
     if (id && (!selected.has(id) || selected.size < 2)) {
       if (!sampleClick || !modifier) selection.value = new Set([id])
+      if (!sampleClick) mix.timelineRootRef.value?.focus({ preventScroll: true })
       return
     }
     event.preventDefault()
@@ -246,7 +247,8 @@ export function useArrangementGestures(
       if (
         !endGesture &&
         e.target instanceof Element &&
-        e.target.closest('.sample-selection')?.querySelector('.sample-selection__range')
+        (e.target.closest('.sample-selection[data-quick-range]') ||
+          e.target.closest('.sample-selection')?.querySelector('.sample-selection__range'))
       )
         return
       e.preventDefault()
@@ -254,7 +256,7 @@ export function useArrangementGestures(
       clear()
     }
   }
-  watch([enabled, mix.mixtapePlaylistId], clear)
+  watch([enabled, mix.mixtapePlaylistId], clear, { flush: 'sync' })
   window.addEventListener('keydown', escape, true)
   onBeforeUnmount(() => {
     clear()

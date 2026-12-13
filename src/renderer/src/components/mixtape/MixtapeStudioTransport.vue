@@ -103,6 +103,26 @@ const audioMenu = useStudioAudioEditMenu(mix, pageUi, studio, () => splitDisable
 function studioKey(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return
   const mod = event.ctrlKey || event.metaKey
+  if (
+    mod &&
+    event.code === 'KeyA' &&
+    event.target === mix.timelineRootRef.value &&
+    pageUi.isTrackPositionMode.value &&
+    !mix.display.carouselVisible.value &&
+    !splitDisabled.value &&
+    mix.arrangementSelection.value.size === 1 &&
+    !document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open')
+  ) {
+    const row = mix.laneTracks.value
+      .flat()
+      .find((item) => mix.arrangementSelection.value.has(item.track.id))
+    if (!row || row.track.fileMissing) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat)
+      pageUi.trackSplits.select(row, { start: 0, end: mix.resolveTrackDurationSeconds(row.track) })
+    return
+  }
   const height = mod && (event.code === 'ArrowUp' || event.code === 'ArrowDown')
   const split = mod && (event.code === 'KeyE' || event.code === 'KeyJ')
   if (

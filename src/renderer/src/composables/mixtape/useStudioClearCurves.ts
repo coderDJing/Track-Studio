@@ -77,7 +77,10 @@ export function useStudioClearCurves(
         selectedEnvelopePoint.value = null
     }
   )
+  const audioSelection = ui.trackSplits.active
   const range = computed(() => {
+    const audio = audioSelection.value
+    if (audio) return { trackId: audio.id, ...audio.span }
     const r = envelopeRange.value
     if (r && r.end > r.start && visible(r.trackId) && ui.showEnvelopeCurve.value) return r
     const phrase = inSong.value && props.phraseEdit.selected.value
@@ -86,6 +89,8 @@ export function useStudioClearCurves(
       : undefined
   })
   const target = computed(() => {
+    if (audioSelection.value)
+      return mix.laneTracks.value.flat().find((item) => item.track.id === audioSelection.value?.id)
     if (!active.value) return
     const selected = mix.arrangementSelection.value
     const id = inSong.value
@@ -108,6 +113,9 @@ export function useStudioClearCurves(
       studio.presetBusy.value ||
       !!studio.deckKnobs.pending.value ||
       studio.recorder.busy.value ||
+      studio.recorder.armed.value ||
+      studio.fxRecorder.active.value ||
+      ui.trackSplits.disabled.value ||
       !!ui.audition.session.value?.trackOverrides ||
       mix.autoGainBusy.value ||
       mix.mixtapeItemsLoading.value ||
@@ -149,7 +157,9 @@ export function useStudioClearCurves(
       !(e.ctrlKey || e.metaKey) ||
       e.shiftKey ||
       e.key !== 'Backspace' ||
-      !active.value ||
+      (audioSelection.value
+        ? !(e.target instanceof Element && e.target.closest('.sample-selection'))
+        : !active.value) ||
       runtime.confirmShow ||
       mix.beatAlignDialogVisible.value ||
       mix.outputDialogVisible.value ||

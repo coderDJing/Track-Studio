@@ -385,6 +385,14 @@ export const useMixtapePageUi = ({
   const activeStem = computed(() =>
     MIXTAPE_STEM_SEGMENT_PARAMS.find((stem) => stem === selectedMixParam.value)
   )
+  const quickRange = ref(false)
+  watch(
+    [selectedMixParam, mixtape.mixtapePlaylistId],
+    () => {
+      quickRange.value = false
+    },
+    { flush: 'sync' }
+  )
   function selectSource(id: string) {
     sampleSourceId.value = id
     mixtape.arrangementSelection.value = new Set([id])
@@ -395,8 +403,12 @@ export const useMixtapePageUi = ({
     () => projectGainBusy.value || sampleClipsBusy.value || envelopeEditor.savingStemEdit.value,
     envelopeEditor.pushExternalUndoStep,
     (id) => {
+      if (selectedMixParam.value !== 'sample') {
+        const fromPosition = isTrackPositionMode.value
+        selectedMixParam.value = 'sample'
+        quickRange.value = fromPosition
+      }
       selectSource(id)
-      selectedMixParam.value = 'sample'
     },
     showToast
   )
@@ -425,6 +437,12 @@ export const useMixtapePageUi = ({
         envelopeEditor.trackBeatTimes
       ),
     onSelect: () => selectSource(item.track.id),
+    quick: quickRange.value,
+    onExit: () => {
+      if (!quickRange.value) return
+      selectedMixParam.value = 'position'
+      mixtape.timelineRootRef.value?.focus({ preventScroll: true })
+    },
     splits: trackSplits,
     onDuplicate: (start: number, end: number) => trackEdits.duplicate(item, start, end),
     onSplice: (start: number, end: number) => trackEdits.splice(item, start, end),
@@ -542,6 +560,28 @@ export const useMixtapePageUi = ({
     envelopeEditor.pushExternalUndoStep,
     showToast
   )
+  function inlineBeatGridProps(item: TimelineTrackLayout) {
+    const raw = mixtape.mixtapeRawItems.value.find((r) => r.id === item.track.id)
+    return {
+      item,
+      sourceDurationSec: mixtape.resolveTrackSourceDurationSeconds(item.track),
+      renderZoom: mixtape.renderZoomLevel.value,
+      scrollLeft: mixtape.timelineScrollLeft.value,
+      viewportWidth: mixtape.timelineViewportWidth.value,
+      enabled:
+        isTrackPositionMode.value &&
+        mixtape.display.showGrid.value &&
+        !!raw?.studioGridPinned &&
+        !item.track.fileMissing &&
+        !isSegmentSelectionActive.value &&
+        !stemPlaceholderStateByTrackId.value[item.track.id],
+      busy:
+        projectGainBusy.value || mixtape.outputRunning.value || mixtape.mixtapeItemsLoading.value,
+      originalGrid: raw?.originalSourceGrid,
+      onChangeGrid: sourceGrids.change,
+      onOpenFullEditor: mixtape.openBeatAlignDialog
+    }
+  }
   const reviews = useTransitionReviews(mixtape, envelopeEditor.pushExternalUndoStep, showToast)
   const directory = useMixtapeTransitionDirectory(mixtape, audition, reviews)
   const transitionResize = useTransitionResize(
@@ -892,6 +932,7 @@ export const useMixtapePageUi = ({
     handleUndoMixParam,
     pushExternalUndoStep,
     sourceGrids,
+    inlineBeatGridProps,
     dragStudioHeader: (item: TimelineTrackLayout, event: MouseEvent) => {
       if (!projectGainBusy.value && !mixtape.outputRunning.value)
         trackDragUndoMouseDown(item, event)

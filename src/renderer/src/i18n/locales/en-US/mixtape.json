@@ -575,7 +575,7 @@
     "unlockPair": "Unlock the positions of {first} and {second}",
     "positionLockError": "Could not save the position lock. Please try again.",
     "positionModeActionHint": "Drag in empty lane space to select songs and samples, then drag the selection to move it. Shift-drag also moves later songs. Use [ or ] to jump between transitions.",
-    "positionModeTrackHoverHint": "Drag to adjust position. Shift-drag moves following tracks.",
+    "positionModeTrackHoverHint": "Drag to move the track. Shift-drag the waveform to select audio and press Esc to exit. Shift-drag the title to move following tracks.",
     "envelopeEditHint": "Click a line to add a point. Alt-drag a line to bend it or a point to bypass snap. Shift for fine adjustment, Delete to remove, Esc to cancel.",
     "masterTempoLaneEdited": "Edited",
     "masterTempoLaneCurrentBpm": "Current {bpm} BPM",
