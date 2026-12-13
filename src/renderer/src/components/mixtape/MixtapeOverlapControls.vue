@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { formatTransitionTime } from '@shared/playerTime'
 import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import {
@@ -65,6 +66,13 @@ const curves = computed(() => {
     }).join(' ')
   )
 })
+const quickBars = [4, 8, 16, 32] as const
+function applyQuickBars(n: number) {
+  if (props.locked || props.busy) return
+  mode.value = String(n)
+  const previewResult = props.preview(n, fade.value)
+  if (!previewResult.reason) emit('apply', n, fade.value)
+}
 function apply() {
   if (valid.value && !model.value.reason && !props.busy) emit('apply', bars.value, fade.value)
 }
@@ -92,6 +100,24 @@ function apply() {
       :disabled="locked || busy"
       :aria-label="t('mixtape.studio.overlap.length')"
     />
+    <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.overlap.length')">
+      <BubbleBoxTrigger
+        v-for="n in quickBars"
+        :key="n"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="quick-bar-pill"
+        :data-overlap-quick="n"
+        :aria-pressed="Math.abs(current - n) < 0.05"
+        :disabled="locked || busy"
+        :title="t('mixtape.studio.overlap.quickBarHint', { n })"
+        :aria-label="t('mixtape.studio.overlap.quickBarHint', { n })"
+        @click="applyQuickBars(n)"
+      >
+        {{ n }}
+      </BubbleBoxTrigger>
+    </div>
     <label
       >{{ t('mixtape.studio.overlap.fade') }}
       <select v-model="fade" data-overlap-fade :disabled="locked || busy">
@@ -125,6 +151,23 @@ function apply() {
   color: var(--text-secondary);
   padding: 2px 0 6px;
   border-bottom: 1px solid var(--border);
+}
+.quick-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.quick-bar-pill {
+  min-width: 24px;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+  border-color: var(--border) !important;
+}
+.quick-bar-pill[aria-pressed='true'] {
+  color: var(--studio-transition);
+  border-color: var(--studio-transition) !important;
+  background: color-mix(in srgb, var(--studio-transition) 14%, var(--bg-elev));
+  font-weight: 600;
 }
 label {
   display: inline-flex;

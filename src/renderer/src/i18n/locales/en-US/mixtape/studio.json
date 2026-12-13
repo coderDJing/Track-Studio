@@ -610,6 +610,8 @@
   "coverDrawHint": "Drag on the waveform below to draw automation",
   "tracklistHint": "Expand the tracklist to edit order and key",
   "trackSearch": "Search title, artist or key",
+  "clashFilter": "Alerts",
+  "clashFilterHint": "Show only tracks with a key clash or >8% BPM jump from the previous track",
   "trackSearchEmpty": "No matching tracks",
   "trackAll": "Select all tracks",
   "trackClear": "Clear selection",
@@ -897,6 +899,17 @@
   "trackGridFixHint": "Dynamic/warped beatgrid active. Click to lock to a single fixed BPM.",
   "channelReset": "Reset track channel (Gain / Comp / Pan)",
   "channelResetAll": "Reset all channels",
+  "masterPresets": {
+    "label": "Mastering presets",
+    "club": "Club",
+    "clubHint": "Punchy bus compression and louder limiter drive for club playback",
+    "streaming": "Streaming",
+    "streamingHint": "Balanced compression with -1.0 dB true-peak ceiling for streaming platforms",
+    "warm": "Warm",
+    "warmHint": "Gentle slow-attack glue compression that preserves natural dynamics",
+    "flat": "Flat",
+    "flatHint": "Bypass bus compressor and restore default limiter settings"
+  },
   "stemMuteOut": "Mute outgoing (A) {stem} in transition",
   "stemUnmuteOut": "Unmute outgoing (A) {stem} in transition",
   "stemMuteIn": "Mute incoming (B) {stem} in transition",
@@ -1057,7 +1070,8 @@
     "stop": "Outgoing track stops at {end}",
     "move": "Later tracks move earlier. Incoming starts at {start}, outgoing stops at {end}",
     "hasExit": "Mix-out set",
-    "exitAt": "Mix-out {end}"
+    "exitAt": "Mix-out {end}",
+    "quickBarHint": "Apply {n}-bar overlap immediately"
   },
   "workspace": {
     "view": "Workspace view",

@@ -1,4 +1,5 @@
 import { readVstSlots, type VstSlot } from './mixtapeVst'
+import { STUDIO_LIMITER_CEILING_DB } from './mixtapeStudioLimiter'
 export const compressorRanges = {
   threshold: { min: -48, max: 0, step: 1, unit: 'dB', initial: -18 },
   ratio: { min: 1, max: 12, step: 0.1, unit: ':1', initial: 2 },
@@ -92,4 +93,110 @@ export function studioLoudnessGain(lufs: number | null | undefined) {
   if (typeof lufs !== 'number' || !Number.isFinite(lufs)) return 1
   const db = Math.min(12, Math.max(-12, STUDIO_LOUDNESS_TARGET_LUFS - lufs))
   return 10 ** (db / 20)
+}
+
+export type StudioMasterPresetId = 'club' | 'streaming' | 'warm' | 'flat'
+
+export type StudioMasterPresetValues = {
+  autoGain: boolean
+  limiter: boolean
+  limitGain: number
+  ceiling: number
+  compressor: StudioCompressor
+}
+
+export const STUDIO_MASTER_PRESETS: Readonly<
+  Record<StudioMasterPresetId, StudioMasterPresetValues>
+> = {
+  club: {
+    autoGain: true,
+    limiter: true,
+    limitGain: 2.5,
+    ceiling: -0.3,
+    compressor: {
+      enabled: true,
+      threshold: -14,
+      ratio: 3.2,
+      attack: 8,
+      release: 120,
+      makeup: 2
+    }
+  },
+  streaming: {
+    autoGain: true,
+    limiter: true,
+    limitGain: 0.5,
+    ceiling: -1,
+    compressor: {
+      enabled: true,
+      threshold: -18,
+      ratio: 2.2,
+      attack: 14,
+      release: 180,
+      makeup: 1
+    }
+  },
+  warm: {
+    autoGain: true,
+    limiter: true,
+    limitGain: 0,
+    ceiling: -0.5,
+    compressor: {
+      enabled: true,
+      threshold: -22,
+      ratio: 1.8,
+      attack: 24,
+      release: 240,
+      makeup: 1.5
+    }
+  },
+  flat: {
+    autoGain: true,
+    limiter: true,
+    limitGain: 0,
+    ceiling: STUDIO_LIMITER_CEILING_DB,
+    compressor: {
+      enabled: false,
+      threshold: compressorRanges.threshold.initial,
+      ratio: compressorRanges.ratio.initial,
+      attack: compressorRanges.attack.initial,
+      release: compressorRanges.release.initial,
+      makeup: compressorRanges.makeup.initial
+    }
+  }
+}
+
+export const studioMasterPresetIds: readonly StudioMasterPresetId[] = [
+  'club',
+  'streaming',
+  'warm',
+  'flat'
+]
+
+export function matchStudioMasterPreset(
+  master: MixtapeStudioMaster | null | undefined
+): StudioMasterPresetId | null {
+  if (!master) return null
+  const comp = normalizeCompressor(master.compressor)
+  const limitGain = master.limitGain ?? 0
+  const ceiling = master.ceiling ?? STUDIO_LIMITER_CEILING_DB
+  for (const id of studioMasterPresetIds) {
+    const preset = STUDIO_MASTER_PRESETS[id]
+    if (
+      master.autoGain === preset.autoGain &&
+      master.limiter === preset.limiter &&
+      Math.abs(limitGain - preset.limitGain) < 0.01 &&
+      Math.abs(ceiling - preset.ceiling) < 0.01 &&
+      comp.enabled === preset.compressor.enabled &&
+      (!preset.compressor.enabled ||
+        (Math.abs(comp.threshold - preset.compressor.threshold) < 0.01 &&
+          Math.abs(comp.ratio - preset.compressor.ratio) < 0.01 &&
+          Math.abs(comp.attack - preset.compressor.attack) < 0.01 &&
+          Math.abs(comp.release - preset.compressor.release) < 0.01 &&
+          Math.abs(comp.makeup - preset.compressor.makeup) < 0.01))
+    ) {
+      return id
+    }
+  }
+  return null
 }

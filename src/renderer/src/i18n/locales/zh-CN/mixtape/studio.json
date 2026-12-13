@@ -610,6 +610,8 @@
   "coverDrawHint": "在下方波形上拖动，绘制这一段的包络",
   "tracklistHint": "展开工程曲目列表，调整曲序和调性",
   "trackSearch": "搜索曲目、艺人或调性",
+  "clashFilter": "需注意",
+  "clashFilterHint": "仅显示与上一首存在调性冲突或 BPM 跨度超过 8% 的曲目",
   "trackSearchEmpty": "没有符合条件的曲目",
   "trackAll": "全选曲目",
   "trackClear": "取消选择",
@@ -897,6 +899,17 @@
   "trackGridFixHint": "当前为动态/微调拍网，点击以首段速度锁定为固定 BPM 拍网",
   "channelReset": "重置当前曲目通道（增益 / 压缩 / 声像）",
   "channelResetAll": "重置全部通道",
+  "masterPresets": {
+    "label": "母带预设",
+    "club": "俱乐部",
+    "clubHint": "更强压缩与限制推动，适合现场与俱乐部大声压播放",
+    "streaming": "流媒体",
+    "streamingHint": "均衡压缩配合 -1.0 dB 峰值上限，适合平台上传与电台广播",
+    "warm": "温暖动态",
+    "warmHint": "柔和长起音压缩保留动态冲击，减少瞬态挤压",
+    "flat": "默认还原",
+    "flatHint": "关闭母带压缩并将限制器恢复默认设置"
+  },
   "stemMuteOut": "在交接中静音前曲（A）的{stem}",
   "stemUnmuteOut": "恢复前曲（A）的{stem}",
   "stemMuteIn": "在交接中静音后曲（B）的{stem}",
@@ -1057,7 +1070,8 @@
     "stop": "前曲在 {end} 停声",
     "move": "后曲及后续编排提前，后曲在 {start} 入场，前曲在 {end} 停声",
     "hasExit": "已设退场",
-    "exitAt": "退场 {end}"
+    "exitAt": "退场 {end}",
+    "quickBarHint": "一键应用 {n} 小节叠歌"
   },
   "workspace": {
     "view": "工作区视图",

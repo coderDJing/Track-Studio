@@ -39,10 +39,12 @@ const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
 const table = useTemplateRef<HTMLTableElement>('list')
 const search = ref('')
+const onlyClashes = ref(false)
 const match = shallowRef<{ left: string; right: string; anchor: HTMLElement }>()
 watch(mix.mixtapePlaylistId, () => {
   previewOrder.value = false
   search.value = ''
+  onlyClashes.value = false
   match.value = undefined
 })
 const entrances = computed(() => indexTrackEntrances(rows))
@@ -68,6 +70,15 @@ const entries = computed(() => {
       .join(' ')
       .toLowerCase()
     const path = item.track.mashupSourcePath || item.track.filePath
+    const prevBpm = Number(previous?.originalBpm ?? previous?.bpm)
+    const currBpm = Number(item.track.originalBpm ?? item.track.bpm)
+    const bpmJump =
+      Number.isFinite(prevBpm) &&
+      prevBpm > 0 &&
+      Number.isFinite(currBpm) &&
+      currBpm > 0 &&
+      Math.abs(currBpm - prevBpm) / prevBpm > 0.08
+    const hasAlert = move === 'distant' || bpmJump
     return {
       ...item,
       title,
@@ -79,18 +90,22 @@ const entries = computed(() => {
       group,
       linked,
       move,
-      relation
+      relation,
+      hasAlert
     }
   })
 })
 type Row = (typeof entries.value)[number]
-const filtered = computed(() => {
-  const q = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  return q.length
-    ? entries.value.filter((item) => q.every((term) => item.index.includes(term)))
-    : entries.value
+const alertCount = computed(() => entries.value.filter((item) => item.hasAlert).length)
+watch(alertCount, (count) => {
+  if (!count) onlyClashes.value = false
 })
-watch(search, () => {
+const filtered = computed(() => {
+  const base = onlyClashes.value ? entries.value.filter((item) => item.hasAlert) : entries.value
+  const q = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return q.length ? base.filter((item) => q.every((term) => item.index.includes(term))) : base
+})
+watch([search, onlyClashes], () => {
   match.value = undefined
   clearDrag()
   table.value?.closest('.studio-panel')?.scrollTo(0, 0)
@@ -229,7 +244,7 @@ function clearDrag() {
 }
 watch(mix.mixtapePlaylistId, clearDrag)
 function startDrag(event: DragEvent, group: string) {
-  if (search.value.trim() || !order.available.value || !event.dataTransfer) {
+  if (search.value.trim() || onlyClashes.value || !order.available.value || !event.dataTransfer) {
     event.preventDefault()
     return
   }
@@ -252,7 +267,7 @@ function dropRow(event: DragEvent, group: string) {
 }
 async function step(event: KeyboardEvent, group: string, direction: number) {
   const next = groups.value[groups.value.indexOf(group) + direction]
-  if (search.value.trim() || !next || !order.available.value) return
+  if (search.value.trim() || onlyClashes.value || !next || !order.available.value) return
   const grip = event.currentTarget as HTMLElement
   await order.move(group, next)
   await nextTick()
@@ -324,10 +339,23 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       {{ t('mixtape.studio.harmonize') }}
     </button>
     <MixtapeHarmonyMode :model-value="order.harmony.value" @update:model-value="order.setHarmony" />
+    <BubbleBoxTrigger
+      v-if="alertCount > 0"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order clash-filter"
+      data-tracklist-alerts
+      :aria-pressed="onlyClashes"
+      :title="t('mixtape.studio.clashFilterHint')"
+      @click="onlyClashes = !onlyClashes"
+    >
+      {{ t('mixtape.studio.clashFilter') }} · {{ alertCount }}
+    </BubbleBoxTrigger>
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
     <span class="tracklist-summary" data-tracklist-summary>
       {{
-        search.trim()
+        search.trim() || onlyClashes
           ? `${filtered.length}/${entries.length}`
           : `${entries.length} · ${formatPlayerTime(mix.timelineDurationSec.value)}`
       }}
@@ -1035,5 +1063,14 @@ tbody tr.linked:not(.selected):not(:hover) {
   .tracklist-actions {
     flex-wrap: wrap;
   }
+}
+.clash-filter {
+  color: var(--studio-amber);
+  border-color: color-mix(in srgb, var(--studio-amber) 50%, var(--border));
+}
+.clash-filter[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--studio-amber) 18%, var(--bg));
+  border-color: var(--studio-amber);
+  font-weight: 600;
 }
 </style>

@@ -2,7 +2,13 @@ import { StudioChannelDynamics, StudioDynamics } from './mixtapeStudioDynamics'
 import { normalizeCompressor } from './mixtapeStudioMaster'
 import { describe, expect, it } from 'vitest'
 import { MixtapeStudioLimiter, STUDIO_LIMITER_CEILING_DB } from './mixtapeStudioLimiter'
-import { normalizeStudioMaster, studioLoudnessGain } from './mixtapeStudioMaster'
+import {
+  matchStudioMasterPreset,
+  normalizeStudioMaster,
+  STUDIO_MASTER_PRESETS,
+  studioLoudnessGain,
+  studioMasterPresetIds
+} from './mixtapeStudioMaster'
 
 describe('Studio master', () => {
   it('stores only validated master inserts, with no executable path from a project', () => {
@@ -143,5 +149,21 @@ describe('Studio master', () => {
     const cubicMidpoint = (a + b) * (9 / 16)
     expect(a).toBeLessThan(0.95)
     expect(cubicMidpoint).toBeLessThan(10 ** (STUDIO_LIMITER_CEILING_DB / 20))
+  })
+
+  it('provides valid mastering presets and matches active preset cleanly', () => {
+    for (const id of studioMasterPresetIds) {
+      const normalized = normalizeStudioMaster(STUDIO_MASTER_PRESETS[id])
+      expect(matchStudioMasterPreset(normalized)).toBe(id)
+    }
+    expect(matchStudioMasterPreset(normalizeStudioMaster(null))).toBe('flat')
+    expect(
+      matchStudioMasterPreset(
+        normalizeStudioMaster({
+          ...STUDIO_MASTER_PRESETS.club,
+          limitGain: 6
+        })
+      )
+    ).toBeNull()
   })
 })

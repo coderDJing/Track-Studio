@@ -3,10 +3,14 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import {
+  matchStudioMasterPreset,
   neutralChannel,
   normalizeCompressor,
   compressorParams,
   compressorRanges,
+  STUDIO_MASTER_PRESETS,
+  studioMasterPresetIds,
+  type StudioMasterPresetId,
   type TrackChannel,
   type MixtapeStudioMaster
 } from '@shared/mixtapeStudioMaster'
@@ -139,6 +143,23 @@ function toggle(key: Bank | 'autoGain') {
       : { [key]: !enabled(key) }
   )
 }
+const activePreset = computed(() => matchStudioMasterPreset(studioMaster.value))
+function applyPreset(id: StudioMasterPresetId) {
+  if (disabled.value) return
+  const preset = STUDIO_MASTER_PRESETS[id]
+  draft.value = {
+    ...preset.compressor,
+    limitGain: preset.limitGain,
+    ceiling: preset.ceiling
+  }
+  void save({
+    autoGain: preset.autoGain,
+    limiter: preset.limiter,
+    limitGain: preset.limitGain,
+    ceiling: preset.ceiling,
+    compressor: { ...preset.compressor }
+  })
+}
 function change(param: Param, reset = false) {
   if (disabled.value) return
   if (reset) draft.value[param] = ranges[param].initial
@@ -175,6 +196,28 @@ function text(param: Param) {
       >
         ＋ VST3 <template v-if="rack.chain.value.length">· {{ rack.chain.value.length }}</template>
       </button>
+      <div
+        v-if="!mixer && !plugins"
+        class="master-presets"
+        role="group"
+        :aria-label="t('mixtape.studio.masterPresets.label')"
+      >
+        <bubbleBoxTrigger
+          v-for="presetId in studioMasterPresetIds"
+          :key="presetId"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="master-preset-pill"
+          :data-master-preset="presetId"
+          :disabled="disabled"
+          :aria-pressed="activePreset === presetId"
+          :title="t('mixtape.studio.masterPresets.' + presetId + 'Hint')"
+          @click="applyPreset(presetId)"
+        >
+          {{ t('mixtape.studio.masterPresets.' + presetId) }}
+        </bubbleBoxTrigger>
+      </div>
       <button
         v-if="mixer && hasModifiedChannels"
         type="button"
@@ -280,11 +323,42 @@ nav button {
 }
 nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
   align-items: center;
   border-bottom: 1px solid var(--border);
   padding-inline: 12px;
   min-height: 25px;
+}
+.master-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+nav .master-preset-pill {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+nav .master-preset-pill:enabled:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+nav .master-preset-pill[aria-pressed='true'] {
+  color: var(--studio-transition);
+  border-color: var(--studio-transition);
+  background: color-mix(in srgb, var(--studio-transition) 14%, var(--bg));
+  font-weight: 600;
+}
+nav .master-preset-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 nav button {
   cursor: pointer;
