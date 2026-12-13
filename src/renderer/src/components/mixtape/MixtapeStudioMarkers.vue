@@ -25,6 +25,16 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined
 const sortedMarkers = computed(() =>
   [...markers.items.value].filter((m) => m.sec <= duration).sort((a, b) => a.sec - b.sec)
 )
+const displayMarkers = computed(() => [...markers.items.value].sort((a, b) => a.sec - b.sec))
+const activeMarkerId = computed(() => {
+  const at = markers.atCursor()
+  let active = ''
+  for (const m of sortedMarkers.value) {
+    if (m.sec <= at + 0.15) active = m.id
+    else break
+  }
+  return active
+})
 
 function jumpRelative(direction: -1 | 1) {
   const list = sortedMarkers.value
@@ -240,7 +250,12 @@ async function rename(marker: StudioMarker, event: Event) {
       {{ t('common.retry') }}
     </button>
     <template v-if="fixedTime === undefined">
-      <div v-for="marker in markers.items.value" :key="marker.id" class="marker-row">
+      <div
+        v-for="marker in displayMarkers"
+        :key="marker.id"
+        class="marker-row"
+        :class="{ 'is-active': marker.id === activeMarkerId }"
+      >
         <BubbleBoxTrigger
           tag="button"
           type="button"
@@ -442,5 +457,9 @@ form button,
 }
 button:disabled {
   opacity: 0.5;
+}
+.marker-row.is-active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 4px;
 }
 </style>

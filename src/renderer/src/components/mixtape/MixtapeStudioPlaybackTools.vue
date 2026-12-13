@@ -21,6 +21,13 @@ function zoomLoop() {
   mix.suspendFollowPlayhead()
   void zoomToTimelineRange(mix, span.start, span.end, 0.8)
 }
+function playLoop() {
+  const span = region.range.value
+  if (!span) return
+  if (!region.active.value) region.toggle()
+  mix.transitionAudio.seek(span.start)
+  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
+}
 const { t } = useI18n()
 const { formatChord } = useMixtapeShortcutLabels()
 const icons = { previous: '‹', half: '½', double: '2×', next: '›' }
@@ -130,6 +137,16 @@ function nudgeVolume(step: number) {
             :aria-label="t('mixtape.studio.loopEdit.' + action.id)"
             @click="region.resize(action.id)"
             >{{ icons[action.id] }}</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-loop-edit="play"
+            :title="t('mixtape.studio.loopEdit.play')"
+            :aria-label="t('mixtape.studio.loopEdit.play')"
+            @click="playLoop"
+            >▶</BubbleBoxTrigger
           >
           <BubbleBoxTrigger
             tag="button"

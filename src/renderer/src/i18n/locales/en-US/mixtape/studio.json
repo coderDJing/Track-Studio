@@ -21,6 +21,7 @@
     "half": "Halve length",
     "double": "Double length",
     "zoom": "Zoom to loop region",
+    "play": "Play from loop start",
     "previous": "Move back one loop",
     "next": "Move forward one loop"
   },
