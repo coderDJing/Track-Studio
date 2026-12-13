@@ -8,6 +8,7 @@ type RawWaveformAmps = {
 type RawEnergyProfile = RawWaveformAmps & {
   base: number
   peak: number
+  mean: number
   samplePeak: number
   peakFrame: number
   hasSignal: boolean
@@ -225,6 +226,7 @@ export const resolveRawEnergyProfileByRange = (
     base,
     peak: normalizedPeak,
     peakFrame,
+    mean,
     samplePeak: clamp(samplePeak / scale, 0, 1),
     hasSignal,
     shape: shapeParams

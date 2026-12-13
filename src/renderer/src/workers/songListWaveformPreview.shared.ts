@@ -2,7 +2,7 @@ import type { IPioneerPreviewWaveformData } from 'src/types/globals'
 import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import type { WaveformListPreviewData } from '@shared/waveformSurfaceCache'
 import type { SeratoWaveformOverviewData } from '@shared/seratoWaveformOverview'
-import { formatSaturatedWaveformRgb } from '@shared/waveformDisplayColor'
+import { drawStoredOverview } from '@renderer/components/rekordboxWaveformRenderer'
 import {
   mixWaveformBandColor,
   resolveWaveformBandPalette
@@ -169,59 +169,11 @@ export const drawSongListPioneerPreviewWaveform = (
   height: number,
   waveformData: IPioneerPreviewWaveformData,
   playedPercent: number,
-  progressColor: string
+  progressColor: string,
+  themeVariant: 'dark' | 'light' = 'dark'
 ) => {
-  const columns = Array.isArray(waveformData?.columns) ? waveformData.columns : []
-  const maxHeight = Math.max(
-    1,
-    Number(waveformData?.maxHeight) ||
-      columns.reduce((value, column) => Math.max(value, Number(column?.backHeight) || 0), 0)
-  )
-  if (!columns.length || width <= 0 || height <= 0 || maxHeight <= 0) return
-  const columnCount = Math.max(1, Math.floor(width))
-  const samplesPerColumn = columns.length / columnCount
-  const spacing = width / columnCount
-  const drawWidth = Math.max(1, spacing)
   const verticalPadding = Math.min(4, Math.max(0, Math.floor((height - 1) / 2)))
-  const drawableHeight = Math.max(1, height - verticalPadding * 2)
-  const scaleY = drawableHeight / maxHeight
-  for (let index = 0; index < columnCount; index++) {
-    const start = Math.floor(index * samplesPerColumn)
-    const end = Math.min(
-      columns.length,
-      Math.max(start + 1, Math.floor((index + 1) * samplesPerColumn))
-    )
-    let selected = columns[start] || null
-    for (let i = start; i < end; i++) {
-      const candidate = columns[i]
-      if (!candidate) continue
-      if (!selected || (candidate.backHeight || 0) >= (selected.backHeight || 0)) {
-        selected = candidate
-      }
-    }
-    if (!selected) continue
-    const backHeight = Math.max(0, Number(selected.backHeight) || 0)
-    const frontHeight = Math.max(0, Number(selected.frontHeight) || 0)
-    const x = Math.min(width - drawWidth, index * spacing)
-    if (backHeight > 0) {
-      const backPixelHeight = Math.max(1, backHeight * scaleY)
-      ctx.fillStyle = formatSaturatedWaveformRgb({
-        r: selected.backColorR || 0,
-        g: selected.backColorG || 0,
-        b: selected.backColorB || 0
-      })
-      ctx.fillRect(x, height - verticalPadding - backPixelHeight, drawWidth, backPixelHeight)
-    }
-    if (frontHeight > 0) {
-      const frontPixelHeight = Math.max(1, frontHeight * scaleY)
-      ctx.fillStyle = formatSaturatedWaveformRgb({
-        r: selected.frontColorR || 0,
-        g: selected.frontColorG || 0,
-        b: selected.frontColorB || 0
-      })
-      ctx.fillRect(x, height - verticalPadding - frontPixelHeight, drawWidth, frontPixelHeight)
-    }
-  }
+  drawStoredOverview(ctx, width, height, waveformData, themeVariant, verticalPadding)
   const clampedPlayed = clamp01(playedPercent)
   if (clampedPlayed <= 0) return
   ctx.save()

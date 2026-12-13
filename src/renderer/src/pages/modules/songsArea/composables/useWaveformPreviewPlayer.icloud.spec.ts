@@ -449,3 +449,25 @@ it('routes the current PCM preview to the selected output and discards a late de
   expect(close).toHaveBeenCalledOnce()
   expect(window.__FRKB_AUDIO_CONTEXTS__).toHaveLength(0)
 })
+
+it('streams long USB recordings from the seek position without decoding the whole file on error', async () => {
+  const view = await mountPlayer()
+  try {
+    const filePath = 'E:/PIONEER REC/REC001.WAV'
+    emitter.emit('waveform-preview:play', { filePath, startPercent: 0.6, streamOnly: true })
+    await settle()
+    const audio = view.audio()
+    expect(audio.src).toContain('frkb-preview://local/')
+    expect(audio.currentTime).toBe(60)
+    expect(audio.paused).toBe(false)
+    audio.error = { code: 3 }
+    audio.emit('error')
+    await settle()
+    expect(audio.paused).toBe(true)
+    expect(invoke.mock.calls.some(([channel]) => channel === 'mixtape:decode-for-transport')).toBe(
+      false
+    )
+  } finally {
+    view.unmount()
+  }
+})

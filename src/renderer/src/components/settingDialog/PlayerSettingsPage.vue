@@ -50,6 +50,13 @@ const {
   handleAudioOutputChange
 } = useAudioOutputDevices(runtime)
 
+const rekordboxWaveformOptions = computed(() => [
+  { label: t('player.waveformFollowUsb'), value: 'usb' },
+  { label: 'BLUE', value: 'blue' },
+  { label: 'RGB', value: 'rgb' },
+  { label: '3Band', value: 'threeBand' }
+])
+
 const waveformModeOptions = computed(() => [
   { label: t('player.waveformModeHalf'), value: 'half' },
   { label: t('player.waveformModeFull'), value: 'full' }
@@ -204,6 +211,15 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
           :options="waveformModeOptions"
           width="var(--settings-select-width, 220px)"
           @change="setSetting('waveformMode')"
+        />
+      </SettingRow>
+
+      <SettingRow id="rekordboxWaveformStyle" inline>
+        <BaseSelect
+          v-model="runtime.setting.rekordboxWaveformStyle"
+          :options="rekordboxWaveformOptions"
+          width="var(--settings-select-width, 220px)"
+          @change="setSetting('rekordboxWaveformStyle')"
         />
       </SettingRow>
 

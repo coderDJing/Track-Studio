@@ -28,6 +28,7 @@ export default defineConfig({
             '**/cloudPlayerRouting.spec.ts',
             '**/SongListShared.spec.ts',
             '**/IcloudLibraryPanel.spec.ts',
+            '**/PioneerRecordings.spec.ts',
             '**/BottomInfoAreaTotalRow.i18n.spec.ts',
             '**/useWaveformPreviewPlayer.icloud.spec.ts'
           ]
@@ -51,6 +52,7 @@ export default defineConfig({
             '**/cloudPlayerRouting.spec.ts',
             '**/SongListShared.spec.ts',
             '**/IcloudLibraryPanel.spec.ts',
+            '**/PioneerRecordings.spec.ts',
             '**/BottomInfoAreaTotalRow.i18n.spec.ts',
             '**/useWaveformPreviewPlayer.icloud.spec.ts'
           ],

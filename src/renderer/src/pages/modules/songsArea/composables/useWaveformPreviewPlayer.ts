@@ -30,6 +30,7 @@ import type { ISongInfo } from '../../../../../../types/globals'
 
 type AudioElementWithExtensions = HTMLAudioElement & AudioSink
 type PreviewPlayPayload = {
+  streamOnly?: boolean
   filePath?: string
   startPercent?: number
   song?: ISongInfo
@@ -103,6 +104,7 @@ const normalizePcmData = (pcmData: unknown): Float32Array => {
 
 export function useWaveformPreviewPlayer() {
   const runtime = useRuntimeStore()
+  let streamOnly = false
   const previewActive = ref(false)
   const previewMode = ref<PreviewPlaybackMode>('html')
   const previewFilePath = ref('')
@@ -372,7 +374,7 @@ export function useWaveformPreviewPlayer() {
       return
     }
     // 网易云/iCloud 逻辑键和 ticket 不是可解码的本地磁盘路径，PCM 回退会卡住或假播放。
-    if (isNeteasePreviewUrl(filePath) || shouldSkipPcmWaveformPreview(filePath)) {
+    if (streamOnly || isNeteasePreviewUrl(filePath) || shouldSkipPcmWaveformPreview(filePath)) {
       stopWaveformPreview('error')
       return
     }
@@ -581,7 +583,7 @@ export function useWaveformPreviewPlayer() {
     if (playToken.value !== token) return
     if (!previewActive.value || !sameRendererFilePath(previewFilePath.value, identityPath)) return
 
-    if (shouldUsePcmPreview(playPath)) {
+    if (!streamOnly && shouldUsePcmPreview(playPath)) {
       if (shouldSkipPcmWaveformPreview(playPath) || shouldSkipPcmWaveformPreview(identityPath)) {
         stopWaveformPreview('error')
         return
@@ -671,6 +673,7 @@ export function useWaveformPreviewPlayer() {
     const suspensionPromise = wasPreviewActive
       ? transportSuspensionPromise || acquireTransportSuspension()
       : acquireTransportSuspension()
+    streamOnly = payload.streamOnly === true
     previewActive.value = true
     previewMode.value = 'html'
     previewFilePath.value = filePath

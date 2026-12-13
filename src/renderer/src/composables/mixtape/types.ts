@@ -257,7 +257,7 @@ export type RawWaveformData = {
   compactColorBlue?: Uint8Array
   compactColorRateDivisor?: number
   compactColorStartFrame?: number
-  nativeWaveformKind?: 'rekordbox-rgb' | 'rekordbox-triband'
+  nativeWaveformKind?: 'rekordbox-rgb' | 'rekordbox-triband' | 'rekordbox-blue' | 'engine-dj'
 }
 
 export type RawWaveformLevel = RawWaveformData & {

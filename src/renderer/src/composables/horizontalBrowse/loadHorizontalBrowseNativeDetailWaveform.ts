@@ -1,3 +1,4 @@
+import type { RekordboxWaveformPreference } from '@shared/rekordboxWaveform'
 import type { ISongInfo } from 'src/types/globals'
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import {
@@ -22,6 +23,7 @@ export const loadHorizontalBrowseNativeDetailWaveform = async (
   song: ISongInfo,
   options: {
     durationSec: number
+    preference?: RekordboxWaveformPreference
   }
 ): Promise<RawWaveformData | null> => {
   if (!isHorizontalBrowseNativeDetailSong(song)) return null
@@ -38,13 +40,14 @@ export const loadHorizontalBrowseNativeDetailWaveform = async (
   const response = (await window.electron.ipcRenderer.invoke(
     getRekordboxDetailWaveformRequestChannel(external.sourceKind),
     external.rootPath,
-    [external.analyzePath]
+    [external.analyzePath],
+    options.preference
   )) as { items?: Array<{ data?: PioneerDetailWaveformData | null }> }
   const detailData = response?.items?.[0]?.data
   return createPioneerDetailRawWaveform(
     detailData?.columns || [],
     options.durationSec,
     detailData?.detailRate ?? detailData?.detail_rate,
-    detailData?.style
+    external.analyzePath.startsWith('engine-dj/') ? 'engine-dj' : detailData?.style
   )
 }

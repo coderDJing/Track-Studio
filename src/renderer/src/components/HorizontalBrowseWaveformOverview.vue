@@ -22,7 +22,7 @@ import {
 import type { WaveformGlobalOverviewData } from '@shared/waveformSurfaceCache'
 import type { WaveformListPreviewData } from '@shared/waveformSurfaceCache'
 import type { SeratoWaveformOverviewData } from '@shared/seratoWaveformOverview'
-import { formatSaturatedWaveformRgb } from '@shared/waveformDisplayColor'
+import { drawStoredOverview } from '@renderer/components/rekordboxWaveformRenderer'
 import { loadWaveformGlobalOverviewData } from '@renderer/composables/horizontalBrowse/horizontalBrowseCompactVisualWaveform'
 import { drawCompactVisualWaveform } from '@renderer/components/compactVisualWaveformRenderer'
 import {
@@ -351,68 +351,6 @@ const drawTimelineTicks = (ctx: CanvasRenderingContext2D, width: number, height:
   )
 }
 
-const drawPioneerPreviewWaveform = (
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  data: IPioneerPreviewWaveformData
-) => {
-  const columns = Array.isArray(data?.columns) ? data.columns : []
-  const maxHeight = Math.max(
-    1,
-    Number(data?.maxHeight) ||
-      columns.reduce((value, column) => Math.max(value, Number(column?.backHeight) || 0), 0)
-  )
-  if (!columns.length || maxHeight <= 0) return
-
-  const columnCount = Math.max(1, Math.floor(width))
-  const samplesPerColumn = columns.length / columnCount
-  const spacing = width / columnCount
-  const drawWidth = Math.max(1, spacing)
-  const scaleY = height / maxHeight
-
-  for (let index = 0; index < columnCount; index++) {
-    const start = Math.floor(index * samplesPerColumn)
-    const end = Math.min(
-      columns.length,
-      Math.max(start + 1, Math.floor((index + 1) * samplesPerColumn))
-    )
-    let selected = columns[start] || null
-    for (let cursor = start; cursor < end; cursor++) {
-      const candidate = columns[cursor]
-      if (!candidate) continue
-      if (!selected || (candidate.backHeight || 0) >= (selected.backHeight || 0)) {
-        selected = candidate
-      }
-    }
-    if (!selected) continue
-
-    const backHeight = Math.max(0, Number(selected.backHeight) || 0)
-    const frontHeight = Math.max(0, Number(selected.frontHeight) || 0)
-    const x = Math.min(width - drawWidth, index * spacing)
-
-    if (backHeight > 0) {
-      const backPixelHeight = Math.max(1, backHeight * scaleY)
-      ctx.fillStyle = formatSaturatedWaveformRgb({
-        r: selected.backColorR || 0,
-        g: selected.backColorG || 0,
-        b: selected.backColorB || 0
-      })
-      ctx.fillRect(x, height - backPixelHeight, drawWidth, backPixelHeight)
-    }
-
-    if (frontHeight > 0) {
-      const frontPixelHeight = Math.max(1, frontHeight * scaleY)
-      ctx.fillStyle = formatSaturatedWaveformRgb({
-        r: selected.frontColorR || 0,
-        g: selected.frontColorG || 0,
-        b: selected.frontColorB || 0
-      })
-      ctx.fillRect(x, height - frontPixelHeight, drawWidth, frontPixelHeight)
-    }
-  }
-}
-
 const drawWaveform = () => {
   const track = trackRef.value
   const canvas = canvasRef.value
@@ -427,7 +365,13 @@ const drawWaveform = () => {
 
   const waveform = loadedWaveform.value
   if (waveform?.kind === 'rekordbox') {
-    drawPioneerPreviewWaveform(ctx, width, height, waveform.data)
+    drawStoredOverview(
+      ctx,
+      width,
+      height,
+      waveform.data,
+      resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode)
+    )
     return
   }
 
@@ -508,7 +452,8 @@ const readOverviewWaveform = async (isCurrent: () => boolean): Promise<OverviewW
   const response = (await window.electron.ipcRenderer.invoke(
     getRekordboxPreviewWaveformRequestChannel(rekordbox.sourceKind),
     rekordbox.rootPath,
-    [rekordbox.analyzePath]
+    [rekordbox.analyzePath],
+    runtime.setting.rekordboxWaveformStyle
   )) as PioneerPreviewWaveformResponse | null
   const preview = response?.items?.find((item) =>
     sameRendererFilePath(item.analyzePath, rekordbox.analyzePath)
@@ -543,6 +488,14 @@ watch(
     void loadWaveform()
   },
   { immediate: true }
+)
+
+watch(
+  () => runtime.setting.rekordboxWaveformStyle,
+  () => {
+    const source = rekordboxOverviewSource.value
+    if (source && !source.analyzePath.startsWith('engine-dj/')) void loadWaveform(true)
+  }
 )
 
 watch(

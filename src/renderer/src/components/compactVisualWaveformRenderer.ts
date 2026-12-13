@@ -1,3 +1,4 @@
+import { drawFrkbColumn, frkbLayers } from './frkbWaveformLayers'
 import type { CompactVisualWaveformData } from '@shared/compactVisualWaveform'
 import { drawNativeOverviewRaster } from './nativeWaveformRasterRenderer'
 import { resolveWaveformTimelineTickThemeVariant } from './waveformTimelineTicks'
@@ -14,7 +15,6 @@ import {
 } from '@renderer/components/beatGridRawWaveformEnvelope'
 import {
   resolveRekordboxRgbHeightAmp,
-  type WaveformFrequencyRatios,
   type WaveformRgbColor
 } from '@renderer/components/beatGridRawWaveformShape'
 
@@ -29,7 +29,7 @@ type CompactVisualWaveformColumn = {
   ampTop: number
   ampBottom: number
   color: WaveformRgbColor
-  frequencyRatios?: WaveformFrequencyRatios
+  core: number
 }
 
 type DrawCompactVisualWaveformOptions = {
@@ -47,10 +47,6 @@ type DrawCompactVisualWaveformOptions = {
 }
 
 const HALF_WAVEFORM_AMPLITUDE_RATIO = 0.8
-const COLUMN_TAIL_RELEASE = 0.42
-const COLUMN_ATTACK_MIN_AMP = 0.06
-const COLUMN_ATTACK_MIN_RISE = 0.04
-const COLUMN_ATTACK_RELATIVE_RISE = 0.65
 const COMPACT_FALLBACK_COLOR: WaveformRgbColor = { r: 235, g: 242, b: 248 }
 const DETAIL_HIGHLIGHT_DARK = '255, 255, 255'
 const DETAIL_HIGHLIGHT_LIGHT = '15, 23, 42'
@@ -90,27 +86,13 @@ const resolveDetailFrameEnergy = (
     Math.floor(globalFrame / bodyRateDivisor),
     Math.round(Math.max(top, bottom) * 255)
   )
-  return clamp01(Math.max(body / 255, (top + bottom) * 0.32))
-}
-
-const resolveColumnEnergy = (column: CompactVisualWaveformColumn | null | undefined) =>
-  column ? Math.max(column.ampTop, column.ampBottom) : 0
-
-const isColumnAttack = (
-  column: CompactVisualWaveformColumn | null,
-  previousColumn: CompactVisualWaveformColumn | null
-) => {
-  const energy = resolveColumnEnergy(column)
-  if (energy < COLUMN_ATTACK_MIN_AMP) return false
-  const previousEnergy = resolveColumnEnergy(previousColumn)
-  const rise = energy - previousEnergy
-  return rise >= Math.max(COLUMN_ATTACK_MIN_RISE, previousEnergy * COLUMN_ATTACK_RELATIVE_RISE)
+  return data.nativeColorSource ? clamp01(Math.max(body / 255, (top + bottom) * 0.32)) : body / 255
 }
 
 const resolveCompactColorProfile = (
   data: CompactVisualWaveformRenderable,
-  globalStartFrame: number,
-  globalEndFrame: number,
+  peakFrame: number,
+  selectedAmplitude: number,
   palette: WaveformBandPalette
 ) => {
   const divisor = Math.max(1, Math.floor(Number(data.colorRateDivisor) || 1))
@@ -122,43 +104,7 @@ const resolveCompactColorProfile = (
   )
   if (!colorFrames) return null
 
-  const detailFrames = resolveDetailFrames(data)
-  const first = clamp(Math.floor(globalStartFrame / divisor), 0, colorFrames - 1)
-  const last = clamp(Math.floor(globalEndFrame / divisor), first, colorFrames - 1)
-  let selectedIndex = first
-  let selectedAmplitude = 0
-  let selectedPeak = -1
-  let selectedSum = -1
-  for (let index = first; index <= last; index += 1) {
-    const bucketStartFrame = index * divisor
-    const bucketEndFrame = bucketStartFrame + divisor - 1
-    const startFrame = Math.max(globalStartFrame, bucketStartFrame)
-    const endFrame = Math.min(globalEndFrame, bucketEndFrame)
-    let peakAmplitude = 0
-    let energyPeak = 0
-    let energySum = 0
-    if (endFrame >= startFrame) {
-      const localStart = clamp(startFrame, 0, detailFrames - 1)
-      const localEnd = clamp(endFrame, localStart, detailFrames - 1)
-      for (let localFrame = localStart; localFrame <= localEnd; localFrame += 1) {
-        const energy = resolveDetailFrameEnergy(data, localFrame, localFrame)
-        peakAmplitude = Math.max(
-          peakAmplitude,
-          data.detailPeakTop[localFrame],
-          data.detailPeakBottom[localFrame]
-        )
-        energyPeak = Math.max(energyPeak, energy)
-        energySum += energy
-      }
-    }
-    if (energyPeak > selectedPeak || (energyPeak === selectedPeak && energySum > selectedSum)) {
-      selectedIndex = index
-      selectedAmplitude = peakAmplitude / 255
-      selectedPeak = energyPeak
-      selectedSum = energySum
-    }
-  }
-
+  const selectedIndex = clamp(Math.floor(peakFrame / divisor), 0, colorFrames - 1)
   const low = data.colorLow?.[selectedIndex] || 0
   const mid = data.colorMid?.[selectedIndex] || 0
   const high = data.colorHigh?.[selectedIndex] || 0
@@ -197,52 +143,44 @@ const resolveCompactVisualColumn = (
   if (!detailFrames) return null
   const safeStart = clamp(localStartFrame, 0, detailFrames - 1)
   const safeEnd = clamp(localEndFrame, safeStart, detailFrames - 1)
-  const globalStartFrame = safeStart
-  const globalEndFrame = safeEnd
-
+  let peakFrame = safeStart
+  let peak = 0
   let energySum = 0
   let energyPeak = 0
-  let count = 0
   for (let frame = safeStart; frame <= safeEnd; frame += 1) {
+    const sample = Math.max(data.detailPeakTop[frame], data.detailPeakBottom[frame])
+    if (sample >= peak) {
+      peak = sample
+      peakFrame = frame
+    }
     const energy = clamp01(resolveDetailFrameEnergy(data, frame, frame) * waveformGain)
     energySum += energy
     energyPeak = Math.max(energyPeak, energy)
-    count += 1
   }
-  // 能量被字节量化成 0 意味着这一段确实是静音（或低于 1/255 量化下限），才允许留白。
-  if (count <= 0 || energyPeak <= 0) return null
-
-  const colorProfile = resolveCompactColorProfile(data, globalStartFrame, globalEndFrame, palette)
-  const shape = resolveRawEnergyShapeParamsByDuration(Math.max(0, Number(data.duration) || 0))
+  if (!peak || waveformGain <= 0) return null
+  const count = safeEnd - safeStart + 1
+  const colorProfile = resolveCompactColorProfile(data, peakFrame, peak / 255, palette)
   const mean = clamp01(energySum / count)
-  const base = mean * (1 - shape.peakBlendWeight) + energyPeak * shape.peakBlendWeight
-  const amp = shapeRawEnergyAmpValue(base, shape.outputGamma, RAW_ENERGY_PRESENCE_FLOOR_AMP)
-  if (amp <= 0) return null
-  const shapedAmp = colorProfile?.frequencyRatios
-    ? resolveRekordboxRgbHeightAmp(amp, colorProfile.frequencyRatios)
-    : amp
-
-  return {
-    ampTop: shapedAmp,
-    ampBottom: shapedAmp,
-    color: colorProfile?.color ?? COMPACT_FALLBACK_COLOR,
-    frequencyRatios: colorProfile?.frequencyRatios
+  if (data.nativeColorSource) {
+    const shape = resolveRawEnergyShapeParamsByDuration(data.duration)
+    const base = mean * (1 - shape.peakBlendWeight) + energyPeak * shape.peakBlendWeight
+    const amp = shapeRawEnergyAmpValue(base, shape.outputGamma, RAW_ENERGY_PRESENCE_FLOOR_AMP)
+    const scaled = colorProfile?.frequencyRatios
+      ? resolveRekordboxRgbHeightAmp(amp, colorProfile.frequencyRatios)
+      : amp
+    return {
+      ampTop: scaled,
+      ampBottom: scaled,
+      core: scaled,
+      color: colorProfile?.color ?? COMPACT_FALLBACK_COLOR
+    }
   }
-}
-
-const applyTailRelease = (
-  column: CompactVisualWaveformColumn,
-  previousColumn: CompactVisualWaveformColumn | null
-) => {
-  if (!previousColumn || isColumnAttack(column, previousColumn)) return column
-  const previousEnergy = resolveColumnEnergy(previousColumn)
-  if (previousEnergy <= 0) return column
-  const releasedAmp = previousEnergy * COLUMN_TAIL_RELEASE
-  if (releasedAmp <= Math.max(column.ampTop, column.ampBottom)) return column
+  const { amplitude, core } = frkbLayers((peak / 255) * waveformGain, mean)
   return {
-    ...column,
-    ampTop: clamp01(Math.max(column.ampTop, releasedAmp)),
-    ampBottom: clamp01(Math.max(column.ampBottom, releasedAmp))
+    ampTop: amplitude,
+    ampBottom: amplitude,
+    core,
+    color: colorProfile?.color ?? COMPACT_FALLBACK_COLOR
   }
 }
 
@@ -280,8 +218,8 @@ export const drawCompactVisualWaveform = (
   options: DrawCompactVisualWaveformOptions
 ) => {
   const { data } = options
-  const width = Math.max(1, Math.floor(options.width))
-  const height = Math.max(1, Math.floor(options.height))
+  let width = Math.max(1, Math.floor(options.width))
+  let height = Math.max(1, Math.floor(options.height))
   const rangeDurationSec = Math.max(0.0001, Number(options.rangeDurationSec) || 0)
   if (!data || width <= 0 || height <= 0 || rangeDurationSec <= 0) return false
   if (data.nativeBitmap) {
@@ -304,6 +242,13 @@ export const drawCompactVisualWaveform = (
       : detailFrames / Math.max(0.0001, duration)
   if (!detailFrames || !duration) return false
 
+  const ratio = ctx.getTransform?.().a ?? 1
+  if (ratio !== 1) {
+    width = Math.floor(options.width * ratio)
+    height = Math.floor(options.height * ratio)
+    ctx.save()
+    ctx.scale(1 / ratio, 1 / ratio)
+  }
   const dataStartSec = resolveDataStartSec(data, options.timeBasisOffsetMs)
   const dataEndSec = dataStartSec + detailFrames / detailRate
   const rangeStartSec = Number(options.rangeStartSec) || 0
@@ -321,24 +266,25 @@ export const drawCompactVisualWaveform = (
   const showDetailHighlights = options.showDetailHighlights === true
 
   ctx.imageSmoothingEnabled = false
-  let previousColumn: CompactVisualWaveformColumn | null = null
   let hasDrawn = false
   for (let x = 0; x < width; x += 1) {
     const startTime = rangeStartSec + (x / width) * rangeDurationSec
     const endTime = rangeStartSec + ((x + 1) / width) * rangeDurationSec
     if (endTime <= dataStartSec || startTime >= dataEndSec) {
-      previousColumn = null
       continue
     }
     const localStartSec = clamp(startTime - dataStartSec, 0, dataEndSec - dataStartSec)
     const localEndSec = clamp(endTime - dataStartSec, localStartSec, dataEndSec - dataStartSec)
     if (localEndSec <= localStartSec) {
-      previousColumn = null
       continue
     }
-    const localStartFrame = clamp(Math.floor(localStartSec * detailRate), 0, detailFrames - 1)
+    const localStartFrame = clamp(
+      Math.floor(localStartSec * detailRate + 1e-8),
+      0,
+      detailFrames - 1
+    )
     const localEndFrame = clamp(
-      Math.ceil(localEndSec * detailRate),
+      Math.floor(localEndSec * detailRate + 1e-8) - 1,
       localStartFrame,
       detailFrames - 1
     )
@@ -350,26 +296,22 @@ export const drawCompactVisualWaveform = (
       palette
     )
     if (!column) {
-      previousColumn = null
       continue
     }
-    const shapedColumn = applyTailRelease(column, previousColumn)
-    previousColumn = shapedColumn
     const rect = resolveColumnRect(
       height,
       centerY,
       ampScale,
       waveformLayout,
-      shapedColumn.ampTop,
-      shapedColumn.ampBottom
+      column.ampTop,
+      column.ampBottom
     )
-    ctx.fillStyle = `rgb(${shapedColumn.color.r}, ${shapedColumn.color.g}, ${shapedColumn.color.b})`
-    ctx.fillRect(x, rect.y, 1, rect.h)
+    drawFrkbColumn(ctx, x, rect, column.color, waveformLayout, column.core / column.ampTop)
     if (showDetailHighlights) {
       const topHighlight = Math.max(0, rect.y)
       const bottomHighlight = Math.min(height - 1, rect.y + rect.h - 1)
       ctx.fillStyle = `rgba(${highlightBase}, ${
-        0.14 + Math.max(shapedColumn.ampTop, shapedColumn.ampBottom) * 0.3
+        0.14 + Math.max(column.ampTop, column.ampBottom) * 0.3
       })`
       if (waveformLayout === 'top-half') {
         ctx.fillRect(x, topHighlight, 1, 1)
@@ -387,5 +329,6 @@ export const drawCompactVisualWaveform = (
     ctx.fillStyle = centerLine
     ctx.fillRect(0, centerY, width, 1)
   }
+  if (ratio !== 1) ctx.restore()
   return hasDrawn
 }

@@ -29,6 +29,18 @@ export const PLAYBACK_RANGE_SECTION_LABELS: Record<SongStructureSectionKind, str
   drop: 'DROP'
 }
 
+// Count in playback order by visible name so legacy and current kinds share a sequence.
+export function sectionDisplayLabels(sections: readonly { kind: SongStructureSectionKind }[]) {
+  const totals = new Map<string, number>()
+  const labels = sections.map(({ kind }) => {
+    const name = PLAYBACK_RANGE_SECTION_LABELS[kind]
+    const ordinal = (totals.get(name) ?? 0) + 1
+    totals.set(name, ordinal)
+    return { name, ordinal }
+  })
+  return labels.map(({ name, ordinal }) => (totals.get(name) === 1 ? name : `${name} ${ordinal}`))
+}
+
 // One checkbox per DJ label, including both current and legacy analysis keys.
 export const PLAYBACK_RANGE_SECTION_OPTIONS = [
   ...new Set(Object.values(PLAYBACK_RANGE_SECTION_LABELS))

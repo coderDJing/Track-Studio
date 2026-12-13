@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { drawRgbWaveform } from './rgbWaveformRenderer'
+import { createRawPlaceholderMixxxData } from './beatGridWaveformPlaceholder'
 import { drawCompactVisualWaveform } from './compactVisualWaveformRenderer'
 import {
   drawSongListMixxxWaveform,
@@ -143,6 +145,101 @@ describe('波形预览来源及主题', () => {
       const { r, g, b } = mixWaveformBandColor(DARK_WAVEFORM_BANDS, 0, 255, 0, 0.2)
       expect(ctx.fillStyle).toBe(`rgb(${r}, ${g}, ${b})`)
     }
+  })
+
+  it('高分屏按物理像素保留瞬态，主体与峰值沿用同一帧的配色，静音不染色', () => {
+    const ctx = previewContext()
+    const calls: unknown[][] = []
+    Object.assign(ctx, {
+      getTransform: () => ({ a: 2 }),
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      fillRect: (x: number, y: number, w: number, h: number) =>
+        calls.push([ctx.fillStyle, x, y, w, h])
+    })
+    const peaks = Uint8Array.of(0, 0, 200, 255)
+    const zero = new Uint8Array(4)
+    const data = {
+      version: 1,
+      parameterVersion: 1,
+      duration: 1,
+      sampleRate: 44100,
+      detailRate: 4,
+      overviewRate: 4,
+      bodyRateDivisor: 1,
+      colorRateDivisor: 1,
+      detailPeakTop: peaks,
+      detailPeakBottom: peaks,
+      detailBody: Uint8Array.of(0, 0, 200, 20),
+      overviewTop: peaks,
+      overviewBottom: peaks,
+      colorIndex: zero,
+      colorLow: Uint8Array.of(0, 0, 255, 0),
+      colorMid: Uint8Array.of(0, 0, 0, 255),
+      colorHigh: zero,
+      colorRed: zero,
+      colorGreen: zero,
+      colorBlue: zero
+    }
+    const options = {
+      width: 1,
+      height: 20,
+      rangeStartSec: 0,
+      rangeDurationSec: 1,
+      data,
+      waveformLayout: 'top-half',
+      themeVariant: 'dark'
+    } as const
+    expect(drawCompactVisualWaveform(ctx, options)).toBe(true)
+    expect(ctx.scale).toHaveBeenCalledWith(0.5, 0.5)
+    expect(calls.map((c) => c.slice(0, 2))).toEqual([
+      ['rgba(95, 231, 155, 0.63)', 1],
+      ['rgb(95, 231, 155)', 1]
+    ])
+    expect(drawCompactVisualWaveform(ctx, { ...options, waveformGain: 0 })).toBe(false)
+  })
+
+  it.each([true, false])('细节波形逐帧查找短峰值且不串色，保持原峰值 %s', (preferRawPeaksOnly) => {
+    const ctx = previewContext()
+    const zero = new Uint8Array(8)
+    const samples = Float32Array.of(0, 0, 0, 0, 0, 1, 0, 0)
+    const rawData = {
+      frames: 8,
+      duration: 1,
+      rate: 8,
+      sampleRate: 44100,
+      minLeft: new Float32Array(8),
+      maxLeft: samples,
+      minRight: new Float32Array(8),
+      maxRight: samples,
+      compactColorIndex: zero,
+      compactColorLow: zero,
+      compactColorMid: zero,
+      compactColorHigh: Uint8Array.of(0, 0, 0, 0, 0, 255, 0, 0)
+    }
+    const options = {
+      width: 2,
+      height: 40,
+      rangeStartSec: 0,
+      rangeDurationSec: 1,
+      rawData,
+      mixxxData: createRawPlaceholderMixxxData(rawData),
+      themeVariant: 'dark',
+      waveformRenderStyle: 'columns',
+      waveformLayout: 'top-half',
+      maxSamplesPerPixel: 1,
+      showCenterLine: false,
+      showDetailHighlights: false,
+      smoothColumns: true,
+      preferRawPeaksOnly,
+      showBackground: false
+    } as const
+    expect(drawRgbWaveform(ctx, options)).toBe(true)
+    expect(ctx.fillStyle).toBe('rgb(91, 164, 251)')
+    expect(ctx.fillRect).toHaveBeenCalledTimes(2)
+    expect(ctx.fillRect).not.toHaveBeenCalledWith(0, expect.anything(), 1, expect.anything())
+    expect(drawRgbWaveform(ctx, { ...options, waveformGain: 0 })).toBe(false)
   })
 
   it('同一曲目切换主题后不复用旧的 Mixxx 预览颜色', () => {

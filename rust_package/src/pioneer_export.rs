@@ -145,6 +145,10 @@ pub struct PioneerPlaylistTrackDump {
 /// Pioneer 预览波形单列
 #[napi(object)]
 pub struct PioneerPreviewWaveformColumn {
+  pub intensity: Option<u8>,
+  pub band_low: Option<u8>,
+  pub band_mid: Option<u8>,
+  pub band_high: Option<u8>,
   /// 背景层高度
   pub back_height: u8,
   /// 前景层高度
@@ -170,7 +174,7 @@ pub struct PioneerPreviewWaveformDump {
   pub analyze_file_path: String,
   /// 实际读取的预览文件路径
   pub preview_file_path: String,
-  /// 波形样式（blue / rgb）
+  /// 波形样式（blue / rgb / threeBand）
   pub style: String,
   /// 波形列数
   pub column_count: u32,
@@ -199,9 +203,10 @@ pub struct PioneerBeatGridDump {
   pub error: Option<String>,
 }
 
-/// Pioneer 细节波形单列（Rekordbox ANLZ 的 PWV3/PWV5/PWV6/PWV7）
+/// Pioneer 细节波形单列（Rekordbox ANLZ 的 PWV3/PWV5/PWV7）
 #[napi(object)]
 pub struct PioneerDetailWaveformColumn {
+  pub intensity: Option<u8>,
   pub height: u8,
   pub color_r: u8,
   pub color_g: u8,
@@ -217,7 +222,7 @@ pub struct PioneerDetailWaveformDump {
   pub analyze_file_path: String,
   pub detail_file_path: String,
   pub style: String,
-  /// 原始 ANLZ 细节列的时间频率（Hz）。PWV6 概览没有固定时间频率。
+  /// 原始 ANLZ 细节列的时间频率（Hz）。
   pub detail_rate: Option<f64>,
   pub column_count: u32,
   pub columns: Vec<PioneerDetailWaveformColumn>,

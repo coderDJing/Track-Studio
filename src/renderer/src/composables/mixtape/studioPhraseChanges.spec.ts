@@ -87,6 +87,6 @@ it('uses reloaded project markers for snap guides even without a library structu
     'b',
     () => 64
   )!
-  expect(snap(23.9, 1, new Set(), 12)?.guide).toEqual({ time: 24, from: 'DROP 1', to: 'INTRO' })
+  expect(snap(23.9, 1, new Set(), 12)?.guide).toEqual({ time: 24, from: 'DROP', to: 'INTRO' })
   expect(createPhraseSnap([a, { ...b, studioPhrases: [] }], [], 'b', () => 64)).toBeUndefined()
 })

@@ -4,7 +4,7 @@ import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vu
 import { useI18n } from 'vue-i18n'
 import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
 import type { MixtapePickerTrack } from '@shared/mixtapePicker'
-import { PLAYBACK_RANGE_SECTION_LABELS } from '@shared/playbackRange'
+import { sectionDisplayLabels } from '@shared/playbackRange'
 import { formatMixtapeChapterTimestamp as time } from '@shared/mixtapeChapterText'
 import type { WaveformGlobalOverviewData } from '@shared/waveformSurfaceCache'
 import type { useOrderTrackPreview } from '@renderer/composables/mixtape/useOrderTrackPreview'
@@ -25,6 +25,7 @@ const { t } = useI18n()
 const runtime = useRuntimeStore()
 const canvas = ref<HTMLCanvasElement>()
 const audio = props.preview.audio
+const sectionLabels = computed(() => sectionDisplayLabels(audio.value?.sections ?? []))
 const duration = computed(() => audio.value?.buffer.duration ?? 0)
 const elapsed = ref(0)
 const overview = shallowRef<WaveformGlobalOverviewData | null>(null)
@@ -180,18 +181,18 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="audio?.sections.length && duration" class="sections">
         <BubbleBoxTrigger
-          v-for="section in audio.sections"
+          v-for="(section, index) in audio.sections"
           :key="section.startSec"
           tag="button"
           type="button"
-          :title="`${PLAYBACK_RANGE_SECTION_LABELS[section.kind]} · ${time(Math.floor(section.startSec))}`"
+          :title="`${sectionLabels[index]} · ${time(Math.floor(section.startSec))}`"
           :style="{
             left: (100 * section.startSec) / duration + '%',
             width: (100 * (section.endSec - section.startSec)) / duration + '%'
           }"
           @click="seek(section.startSec)"
         >
-          {{ PLAYBACK_RANGE_SECTION_LABELS[section.kind] }}
+          {{ sectionLabels[index] }}
         </BubbleBoxTrigger>
       </div>
     </div>
@@ -264,6 +265,7 @@ small {
   overflow: hidden;
 }
 .sections button {
+  white-space: nowrap;
   position: absolute;
   height: 100%;
   padding: 0 3px;

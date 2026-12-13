@@ -33,7 +33,8 @@ import { importCuratedArtistsFromPioneerSource } from '@renderer/composables/rek
 import { useUsbTreeEdit } from '@renderer/composables/rekordboxDesktop/useUsbTreeEdit'
 import { usePioneerDeviceTreeDrag } from '@renderer/composables/rekordboxDesktop/usePioneerDeviceTreeDrag'
 import { filterPlaylistTreeByName } from '@renderer/composables/rekordboxDesktop/filterPlaylistTree'
-import { usePlayHistoryTree } from '@renderer/composables/playHistory/usePlayHistoryTree'
+import { usePioneerSidebar } from './librarySelectArea/usePioneerSidebar'
+import PioneerRecordings from './librarySelectArea/PioneerRecordings.vue'
 import { useExternalPlaylistActions } from '@renderer/composables/externalLibrary/useExternalPlaylistActions'
 import { openSetDurationForRekordboxPlaylist } from '@renderer/utils/rekordboxPlaylistSetDuration'
 import {
@@ -131,34 +132,17 @@ const title = computed(() => {
   return isDesktopSource.value ? t('pioneer.desktopLibraryName') : 'Pioneer USB'
 })
 const originalTreeNodes = computed(() => runtime.pioneerDeviceLibrary.treeNodes || [])
-const playHistoryNodes = usePlayHistoryTree()
-const hasUsbHistoryView = computed(
-  () =>
-    !isExternalSource.value &&
-    runtime.pioneerDeviceLibrary.selectedSourceKind === 'usb' &&
-    playHistoryNodes.value.length > 0
-)
-const historyOpen = ref(false)
-const historySearch = ref('')
-watch(
-  [
-    () => runtime.pioneerDeviceLibrary.selectedSourceKey,
-    () => runtime.pioneerDeviceLibrary.selectedLibraryType
-  ],
-  () => {
-    historyOpen.value = isPlayHistorySessionNodeId(runtime.pioneerDeviceLibrary.selectedPlaylistId)
-    historySearch.value = ''
-  },
-  { immediate: true }
-)
-const showingHistory = computed(() => hasUsbHistoryView.value && historyOpen.value)
-const sidebarSearch = computed({
-  get: () => (showingHistory.value ? historySearch.value : playlistSearch.value),
-  set: (value: string) => {
-    if (showingHistory.value) historySearch.value = value
-    else playlistSearch.value = value
-  }
-})
+const {
+  usb,
+  tab,
+  playHistoryNodes,
+  hasUsbHistoryView,
+  showingPlaylists,
+  showingRecordings,
+  showingHistory,
+  sidebarSearch,
+  searchKey
+} = usePioneerSidebar(isExternalSource, playlistSearch)
 
 const findExternalNode = (
   nodes: IPioneerPlaylistTreeNode[],
@@ -956,18 +940,26 @@ watch(
     <div class="unselectable libraryTitle">
       <span class="libraryTitleText">{{ title }}</span>
       <PlaylistCollapseButton
-        v-if="!showingHistory"
+        v-if="showingPlaylists"
         :disabled="dialogWriting"
         @collapse="collapseAllHandleClick"
       />
     </div>
 
-    <div v-if="hasUsbHistoryView" class="usbViews" role="group" :aria-label="title">
-      <button type="button" :aria-pressed="!showingHistory" @click="historyOpen = false">
+    <div v-if="usb" class="usbViews" role="group" :aria-label="title">
+      <button type="button" :aria-pressed="showingPlaylists" @click="tab = 'playlists'">
         {{ t('pioneer.playlists') }}
       </button>
-      <button type="button" :aria-pressed="showingHistory" @click="historyOpen = true">
+      <button
+        v-if="hasUsbHistoryView"
+        type="button"
+        :aria-pressed="showingHistory"
+        @click="tab = 'history'"
+      >
         {{ t('pioneer.history') }}
+      </button>
+      <button type="button" :aria-pressed="showingRecordings" @click="tab = 'recordings'">
+        {{ t('pioneer.recordings') }}
       </button>
     </div>
 
@@ -978,8 +970,8 @@ watch(
             ref="playlistSearchInputRef"
             v-model="sidebarSearch"
             class="searchInput"
-            :placeholder="t(showingHistory ? 'pioneer.searchHistory' : 'playlist.searchPlaylists')"
-            :aria-label="t(showingHistory ? 'pioneer.searchHistory' : 'playlist.searchPlaylists')"
+            :placeholder="t(searchKey)"
+            :aria-label="t(searchKey)"
             :disabled="dialogWriting"
           />
           <PlaylistSearchClearButton
@@ -991,14 +983,15 @@ watch(
       </div>
     </div>
 
+    <PioneerRecordings v-if="showingRecordings" :query="sidebarSearch" />
     <PioneerHistoryList
       v-if="showingHistory"
       :sessions="playHistoryNodes[0]?.children || []"
-      :query="historySearch"
+      :query="sidebarSearch"
       :selected-id="runtime.pioneerDeviceLibrary.selectedPlaylistId"
       @select="selectPlaylist"
     />
-    <div v-show="!showingHistory" class="unselectable libraryArea">
+    <div v-show="showingPlaylists" class="unselectable libraryArea">
       <OverlayScrollbarsComponent
         :options="{
           scrollbars: {
@@ -1089,7 +1082,7 @@ watch(
         </div>
       </OverlayScrollbarsComponent>
     </div>
-    <DjSavedFilterEntries v-if="!showingHistory" />
+    <DjSavedFilterEntries v-if="showingPlaylists" />
     <RekordboxDesktopWritingOverlay v-if="dialogWriting" />
   </div>
 </template>

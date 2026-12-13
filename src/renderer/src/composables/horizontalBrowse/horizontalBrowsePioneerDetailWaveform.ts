@@ -2,6 +2,7 @@ import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 
 type PioneerDetailWaveformColumn = {
   height?: number
+  intensity?: number
   bandLow?: number
   band_low?: number
   bandMid?: number
@@ -21,6 +22,13 @@ export type PioneerDetailWaveformData = {
   detailRate?: number
   detail_rate?: number
   columns?: PioneerDetailWaveformColumn[]
+}
+
+const nativeKinds: Record<string, RawWaveformData['nativeWaveformKind']> = {
+  rgb: 'rekordbox-rgb',
+  blue: 'rekordbox-blue',
+  'triband-detail': 'rekordbox-triband',
+  'engine-dj': 'engine-dj'
 }
 
 export const createPioneerDetailRawWaveform = (
@@ -48,8 +56,7 @@ export const createPioneerDetailRawWaveform = (
   const colorMid = new Uint8Array(frames)
   const colorHigh = new Uint8Array(frames)
   const colorIndex = new Uint8Array(frames)
-  const isNativeTriBand = style === 'triband-detail' || style === 'triband-preview'
-  const isNativeRekordbox = isNativeTriBand || style === 'rgb' || style === 'blue'
+  const isNativeTriBand = style === 'triband-detail'
   const nativeAmplitudeMax = isNativeTriBand ? 127 : 255
   const nativeColorMax = isNativeTriBand ? 127 : 255
   for (let index = 0; index < frames; index += 1) {
@@ -92,7 +99,7 @@ export const createPioneerDetailRawWaveform = (
           255
       )
     }
-    colorIndex[index] = 1
+    colorIndex[index] = style === 'blue' ? (column.intensity ?? 0) : 1
   }
   return {
     duration,
@@ -114,10 +121,6 @@ export const createPioneerDetailRawWaveform = (
     compactColorBlue: colorBlue,
     compactColorRateDivisor: 1,
     compactColorStartFrame: 0,
-    nativeWaveformKind: isNativeRekordbox
-      ? isNativeTriBand
-        ? 'rekordbox-triband'
-        : 'rekordbox-rgb'
-      : undefined
+    nativeWaveformKind: nativeKinds[style ?? '']
   }
 }

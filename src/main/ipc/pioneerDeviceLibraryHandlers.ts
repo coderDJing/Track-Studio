@@ -1,3 +1,4 @@
+import { resolveDeviceWaveformStyle } from '../services/pioneerDeviceLibrary/waveformStyle'
 import path from 'node:path'
 import {
   usbRecovery,
@@ -53,6 +54,22 @@ import type { PioneerUsbPlaylistImportRequest } from '../../shared/pioneerUsbPla
 import { importPioneerUsbPlaylistToSet } from '../services/pioneerDeviceLibrary/importPlaylistToSet'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import { beginImportSongsActivity } from '../services/libraryMerge/operationActivity'
+import { copyUsbRecording, listUsbRecordings } from '../services/pioneerDeviceLibrary/recordings'
+import type { PioneerRecordingSource, PioneerUsbRecording } from '../../shared/pioneerUsbRecordings'
+import { getRecordingLibraryRootAbs } from '../recordingLibraryService'
+import { RECORDING_LIBRARY_CHANGED_EVENT } from '../../shared/recordingLibrary'
+import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
+
+async function checkRecordingDrive({ rootPath, usbUuid }: PioneerRecordingSource) {
+  const drives = await listPioneerRemovableDrives()
+  if (
+    !drives.some(
+      (drive) => drive.isPioneerDeviceLibrary && path.resolve(drive.path) === path.resolve(rootPath)
+    ) ||
+    (usbUuid && (await readPioneerUsbUuid(rootPath)) !== usbUuid)
+  )
+    throw new Error('USB unavailable')
+}
 
 async function readMatchingPioneerUsb<T>(
   rootPath: string,
@@ -78,6 +95,36 @@ async function readMatchingPioneerUsb<T>(
 }
 
 export function registerPioneerDeviceLibraryHandlers() {
+  ipcMain.handle(
+    'pioneer-device-library:list-recordings',
+    async (_, source: PioneerRecordingSource) => {
+      await checkRecordingDrive(source)
+      return readMatchingPioneerUsb(source.rootPath, source.usbUuid, () =>
+        listUsbRecordings(source.rootPath)
+      )
+    }
+  )
+  ipcMain.handle(
+    'pioneer-device-library:import-recording',
+    async (event, source: PioneerRecordingSource, row: PioneerUsbRecording) => {
+      assertLibraryMergeMutationAllowed()
+      const release = beginImportSongsActivity()
+      try {
+        const root = getRecordingLibraryRootAbs()
+        if (!root) throw new Error('Recording library unavailable')
+        await checkRecordingDrive(source)
+        const name = await copyUsbRecording(source.rootPath, row, root, () =>
+          checkRecordingDrive(source)
+        )
+        markGlobalSongSearchDirty('recording-library')
+        if (!event.sender.isDestroyed())
+          event.sender.send(RECORDING_LIBRARY_CHANGED_EVENT, { hasRecordings: true })
+        return name
+      } finally {
+        release()
+      }
+    }
+  )
   configureUsbRecovery(path.join(app.getPath('userData'), 'usb-recovery'))
   ipcMain.handle('pioneer-device-library:inspect-sync', async (_event, root: string) => {
     const drives = await listPioneerRemovableDrives()
@@ -223,11 +270,15 @@ export function registerPioneerDeviceLibraryHandlers() {
 
   ipcMain.handle(
     'pioneer-device-library:get-detail-waveforms',
-    async (_event, rootPath: string, analyzePaths: string[]) => {
+    async (_event, rootPath: string, analyzePaths: string[], preference?: unknown) => {
       return await withPioneerUsbRead(rootPath, async () =>
         analyzePaths.some((p) => p.startsWith('engine-dj/'))
           ? await engineDetailWaveforms(rootPath, analyzePaths)
-          : loadPioneerDetailWaveformsByDrivePath(rootPath, analyzePaths)
+          : loadPioneerDetailWaveformsByDrivePath(
+              rootPath,
+              analyzePaths,
+              await resolveDeviceWaveformStyle(rootPath, preference)
+            )
       )
     }
   )
@@ -308,11 +359,15 @@ export function registerPioneerDeviceLibraryHandlers() {
 
   ipcMain.handle(
     'pioneer-device-library:get-preview-waveforms',
-    async (_event, rootPath: string, analyzePaths: string[]) => {
-      return await withPioneerUsbRead(rootPath, () =>
+    async (_event, rootPath: string, analyzePaths: string[], preference?: unknown) => {
+      return await withPioneerUsbRead(rootPath, async () =>
         analyzePaths.some((p) => p.startsWith('engine-dj/'))
           ? getPioneerDeviceWorkerPool().enginePreview(rootPath, analyzePaths)
-          : loadPioneerPreviewWaveformsByDrivePath(rootPath, analyzePaths)
+          : loadPioneerPreviewWaveformsByDrivePath(
+              rootPath,
+              analyzePaths,
+              await resolveDeviceWaveformStyle(rootPath, preference)
+            )
       )
     }
   )
@@ -325,6 +380,7 @@ export function registerPioneerDeviceLibraryHandlers() {
         requestId?: string
         rootPath?: string
         analyzePaths?: string[]
+        preference?: unknown
       }
     ) => {
       const requestId = String(payload?.requestId || '').trim()
@@ -339,7 +395,12 @@ export function registerPioneerDeviceLibraryHandlers() {
           onItem: Parameters<typeof streamPioneerPreviewWaveformsByDrivePath>[2]
         ) => {
           if (!paths.some((p) => p.startsWith('engine-dj/')))
-            return streamPioneerPreviewWaveformsByDrivePath(root, paths, onItem)
+            return streamPioneerPreviewWaveformsByDrivePath(
+              root,
+              paths,
+              onItem,
+              await resolveDeviceWaveformStyle(root, payload.preference)
+            )
           const result = await getPioneerDeviceWorkerPool().enginePreview(root, paths)
           result.items.forEach(onItem)
           return { drivePath: root, total: result.items.length }

@@ -135,6 +135,7 @@ export const ensureSettingDialogRuntimeDefaults = (runtime: SettingDialogRuntime
     runtime.setting.cloudSyncAutoIntervalMs
   )
   runtime.setting.curatedLibrarySyncEnabled = runtime.setting.curatedLibrarySyncEnabled === true
+  runtime.setting.rekordboxWaveformStyle ??= 'usb'
   if (runtime.setting.waveformMode === undefined) {
     runtime.setting.waveformMode = 'half'
   }

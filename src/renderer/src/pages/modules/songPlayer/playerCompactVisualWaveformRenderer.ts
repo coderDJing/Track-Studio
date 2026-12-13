@@ -49,5 +49,11 @@ export const drawPlayerCompactVisualWaveform = ({
   } as const
 
   drawCompactVisualWaveform(baseCtx, options)
-  drawCompactVisualWaveform(progressCtx, options)
+  progressCtx.drawImage(
+    baseCanvas,
+    0,
+    0,
+    baseCanvas.width / pixelRatio,
+    baseCanvas.height / pixelRatio
+  )
 }

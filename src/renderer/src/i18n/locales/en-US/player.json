@@ -25,6 +25,8 @@
     "miniWindowPin": "Pin mini player on top",
     "miniWindowUnpin": "Unpin mini player",
     "hideControlsShowWaveform": "Hide the controls for a taller waveform",
+    "rekordboxWaveformStyle": "rekordbox waveform",
+    "waveformFollowUsb": "Follow USB drive",
     "waveformMode": "Waveform height",
     "waveformModeHalf": "Half waveform",
     "waveformModeFull": "Full waveform",

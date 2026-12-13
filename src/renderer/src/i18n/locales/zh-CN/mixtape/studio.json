@@ -449,7 +449,7 @@
   "phraseClearFill": "移除 Fill",
   "phraseSourceStart": "原曲起点（秒）",
   "phraseSourceEnd": "原曲终点（秒）",
-  "phraseVariant": "编号",
+  "phraseVariant": "分类编号",
   "phraseUpdate": "应用",
   "phraseHint": "只改本工程的段落标记，不剪切音频",
   "phraseInvalid": "请检查编号和起止时间，不能跨过相邻段落。",

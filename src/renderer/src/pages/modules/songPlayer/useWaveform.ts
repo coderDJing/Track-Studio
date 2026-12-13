@@ -4,7 +4,7 @@ import { onMounted, onUnmounted, watch, type Ref } from 'vue'
 import { WebAudioPlayer, type WebAudioPlayerEvents } from './webAudioPlayer'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IPioneerPreviewWaveformData } from 'src/types/globals'
-import { formatSaturatedWaveformRgb } from '@shared/waveformDisplayColor'
+import { drawStoredOverview } from '@renderer/components/rekordboxWaveformRenderer'
 import { drawPlayerCompactVisualWaveform } from './playerCompactVisualWaveformRenderer'
 import {
   drawWaveformTimelineTicks,
@@ -274,80 +274,35 @@ export function useWaveform(params: {
     progressColor: string,
     tintProgress = false
   ) => {
-    const columns = Array.isArray(waveformData?.columns) ? waveformData.columns : []
-    const maxHeight = Math.max(
-      1,
-      Number(waveformData?.maxHeight) ||
-        columns.reduce((value, column) => Math.max(value, Number(column?.backHeight) || 0), 0)
-    )
-    if (!columns.length || width <= 0 || height <= 0 || maxHeight <= 0) {
+    if (!waveformData.columns.length || width <= 0 || height <= 0) {
       clearCanvases()
       return
     }
-
     const pixelRatio = window.devicePixelRatio || 1
     resizeCanvas(baseCanvas, baseCtx, width, height, pixelRatio)
     resizeCanvas(progressCanvas, progressCtx, width, height, pixelRatio)
 
-    const drawToCanvas = (ctx: CanvasRenderingContext2D, applyTint: boolean) => {
-      const columnCount = Math.max(1, Math.floor(width))
-      const samplesPerColumn = columns.length / columnCount
-      const spacing = width / columnCount
-      const drawWidth = Math.max(1, spacing)
-      const scaleY = height / maxHeight
-
-      for (let index = 0; index < columnCount; index++) {
-        const start = Math.floor(index * samplesPerColumn)
-        const end = Math.min(
-          columns.length,
-          Math.max(start + 1, Math.floor((index + 1) * samplesPerColumn))
-        )
-        let selected = columns[start] || null
-        for (let i = start; i < end; i++) {
-          const candidate = columns[i]
-          if (!candidate) continue
-          if (!selected || (candidate.backHeight || 0) >= (selected.backHeight || 0)) {
-            selected = candidate
-          }
-        }
-        if (!selected) continue
-
-        const backHeight = Math.max(0, Number(selected.backHeight) || 0)
-        const frontHeight = Math.max(0, Number(selected.frontHeight) || 0)
-        const x = Math.min(width - drawWidth, index * spacing)
-
-        if (backHeight > 0) {
-          const backPixelHeight = Math.max(1, backHeight * scaleY)
-          ctx.fillStyle = formatSaturatedWaveformRgb({
-            r: selected.backColorR || 0,
-            g: selected.backColorG || 0,
-            b: selected.backColorB || 0
-          })
-          ctx.fillRect(x, height - backPixelHeight, drawWidth, backPixelHeight)
-        }
-
-        if (frontHeight > 0) {
-          const frontPixelHeight = Math.max(1, frontHeight * scaleY)
-          ctx.fillStyle = formatSaturatedWaveformRgb({
-            r: selected.frontColorR || 0,
-            g: selected.frontColorG || 0,
-            b: selected.frontColorB || 0
-          })
-          ctx.fillRect(x, height - frontPixelHeight, drawWidth, frontPixelHeight)
-        }
-      }
-
-      if (!applyTint) return
-      ctx.save()
-      ctx.globalCompositeOperation = 'source-atop'
-      ctx.globalAlpha = 0.32
-      ctx.fillStyle = progressColor
-      ctx.fillRect(0, 0, width, height)
-      ctx.restore()
-    }
-
-    drawToCanvas(baseCtx, false)
-    drawToCanvas(progressCtx, tintProgress)
+    drawStoredOverview(
+      baseCtx,
+      width,
+      height,
+      waveformData,
+      resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode)
+    )
+    progressCtx.drawImage(
+      baseCanvas,
+      0,
+      0,
+      baseCanvas.width / pixelRatio,
+      baseCanvas.height / pixelRatio
+    )
+    if (!tintProgress) return
+    progressCtx.save()
+    progressCtx.globalCompositeOperation = 'source-atop'
+    progressCtx.globalAlpha = 0.32
+    progressCtx.fillStyle = progressColor
+    progressCtx.fillRect(0, 0, width, height)
+    progressCtx.restore()
   }
 
   const drawWaveform = (forceRedraw = false) => {

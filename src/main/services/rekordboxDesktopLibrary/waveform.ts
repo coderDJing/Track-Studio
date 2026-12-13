@@ -1,3 +1,4 @@
+import { normalizeRekordboxWaveformPreference } from '../../../shared/rekordboxWaveform'
 import {
   loadPioneerPreviewWaveformsByDrivePath,
   streamPioneerPreviewWaveformsByDrivePath
@@ -6,12 +7,18 @@ import type { RekordboxDesktopPreviewWaveformLoadItem } from './types'
 
 export async function loadRekordboxDesktopPreviewWaveforms(
   rootPath: string,
-  analyzePaths: string[]
+  analyzePaths: string[],
+  preference?: unknown
 ): Promise<{
   rootPath: string
   items: RekordboxDesktopPreviewWaveformLoadItem[]
 }> {
-  const loaded = await loadPioneerPreviewWaveformsByDrivePath(rootPath, analyzePaths)
+  const style = normalizeRekordboxWaveformPreference(preference)
+  const loaded = await loadPioneerPreviewWaveformsByDrivePath(
+    rootPath,
+    analyzePaths,
+    style === 'usb' ? 'rgb' : style
+  )
   return {
     rootPath: loaded.drivePath,
     items: loaded.items
@@ -21,12 +28,19 @@ export async function loadRekordboxDesktopPreviewWaveforms(
 export async function streamRekordboxDesktopPreviewWaveforms(
   rootPath: string,
   analyzePaths: string[],
-  onItem: (item: RekordboxDesktopPreviewWaveformLoadItem) => void
+  onItem: (item: RekordboxDesktopPreviewWaveformLoadItem) => void,
+  preference?: unknown
 ): Promise<{
   rootPath: string
   total: number
 }> {
-  const streamed = await streamPioneerPreviewWaveformsByDrivePath(rootPath, analyzePaths, onItem)
+  const style = normalizeRekordboxWaveformPreference(preference)
+  const streamed = await streamPioneerPreviewWaveformsByDrivePath(
+    rootPath,
+    analyzePaths,
+    onItem,
+    style === 'usb' ? 'rgb' : style
+  )
   return {
     rootPath: streamed.drivePath,
     total: streamed.total

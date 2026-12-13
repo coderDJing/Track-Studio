@@ -1,3 +1,4 @@
+import { normalizeRekordboxWaveformPreference } from '../../../shared/rekordboxWaveform'
 import { watch, toRaw } from 'vue'
 import type { ISettingConfig } from 'src/types/globals'
 import {
@@ -75,6 +76,9 @@ const sanitizeUiSettings = (input: Record<string, unknown>): UiSettings => {
         if (v !== undefined) output[key] = v
         break
       }
+      case 'rekordboxWaveformStyle':
+        if (value !== undefined) output[key] = normalizeRekordboxWaveformPreference(value)
+        break
       case 'waveformMode':
         if (value === 'half' || value === 'full') {
           output[key] = value
