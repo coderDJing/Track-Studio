@@ -1,0 +1,355 @@
+.rack {
+  font-size: 11px;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(128px, 1fr) minmax(0, 3.4fr) minmax(105px, 0.82fr);
+  gap: 10px;
+  height: clamp(98px, calc(100cqh - 38px), 166px);
+}
+aside,
+section,
+.level {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+aside,
+section {
+  min-height: 0;
+}
+header,
+footer,
+label,
+button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  accent-color: var(--studio-sample);
+}
+button,
+input[type='search'],
+input[type='text'],
+select {
+  height: 22px;
+  box-sizing: border-box;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 6px;
+}
+button {
+  cursor: pointer;
+  white-space: nowrap;
+  justify-content: center;
+}
+button.has-state,
+button:hover:enabled,
+button[aria-pressed='true'] {
+  color: var(--studio-sample);
+  border-color: currentColor;
+}
+button[data-vst-live][aria-pressed='true'],
+button[data-vst-record][aria-pressed='true'] {
+  opacity: 1;
+}
+button[data-vst-record][aria-pressed='true'] {
+  color: var(--studio-transition);
+  background: color-mix(in srgb, var(--studio-transition) 15%, transparent);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 1px solid var(--studio-transition);
+}
+select,
+header input,
+.edit :deep(.vst-graph),
+footer label,
+input[type='range'],
+header > span:not(:has(button)) {
+  flex: 1;
+}
+header select {
+  min-width: 60px;
+}
+.edit:has(.vst-strip) :deep(.vst-graph) {
+  min-height: 22px;
+}
+.edit header {
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.edit header > span:has(button),
+.edit header > button {
+  flex-shrink: 0;
+}
+.level {
+  justify-content: center;
+  gap: 4px;
+  min-height: 0;
+}
+.interval {
+  font-size: 11px;
+  color: var(--studio-sample);
+  white-space: nowrap;
+}
+.wet-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.wet {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.wet button {
+  height: 17px;
+  gap: 3px;
+  padding: 0 3px;
+  background: none;
+  border-color: transparent;
+}
+.wet button.writing {
+  color: var(--studio-transition);
+  border-color: currentColor;
+}
+.wet output {
+  font-size: 11px;
+}
+.level .wet {
+  flex-wrap: wrap;
+}
+.level input {
+  flex-basis: 100%;
+  width: 100%;
+}
+input[type='range'] {
+  margin: 0;
+  cursor: pointer;
+}
+output,
+small {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+small,
+.empty {
+  color: var(--text-secondary);
+}
+.empty {
+  margin: auto;
+  text-align: center;
+}
+.folders {
+  overflow: auto;
+  scrollbar-width: thin;
+  flex: 1;
+}
+.folders button {
+  width: 100%;
+  justify-content: space-between;
+  border-color: transparent;
+}
+.folders span {
+  direction: rtl;
+  text-align: left;
+}
+.slots,
+.matches {
+  overflow: auto;
+  scrollbar-width: thin;
+  min-height: 0;
+}
+.matches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 2px;
+}
+.naming {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 5px;
+  justify-content: safe center;
+  overflow: auto;
+}
+.naming strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.naming small {
+  margin: 0;
+}
+.preset-actions {
+  display: flex;
+  gap: 3px;
+}
+.preset-actions > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.preset-actions button[data-vst-star] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.preset-actions button[data-vst-new-preset] {
+  width: 22px;
+  padding: 0;
+}
+.preset {
+  display: flex;
+  min-width: 0;
+  color: var(--studio-sample);
+}
+.preset > span:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.level button {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+.preset small {
+  flex-shrink: 0;
+}
+.slot-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.slot-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.slot-row.muted [data-vst-slot] {
+  opacity: 0.65;
+}
+.slots button[data-vst-solo] {
+  font-size: 11px;
+  padding: 0 5px;
+}
+.slots button[data-vst-solo][aria-pressed='true'] {
+  color: var(--studio-transition);
+  background: color-mix(in srgb, var(--studio-transition) 15%, transparent);
+  border-color: currentColor;
+}
+.slots button.trimmed {
+  color: var(--text-secondary);
+}
+.matches button,
+.slots button {
+  width: 100%;
+  justify-content: start;
+  border-color: transparent;
+  background: transparent;
+}
+button span,
+button small,
+header > span,
+footer label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+footer label span {
+  max-width: 26%;
+}
+i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--studio-sample);
+  flex: none;
+}
+i.bypassed {
+  background: var(--text-secondary);
+}
+@container fx (max-height:172px) {
+  .edit,
+  .level {
+    gap: 2px;
+  }
+  .edit :deep(.vst-ruler),
+  .edit :deep(.vst-strip) {
+    margin-bottom: -2px;
+  }
+  .edit :deep(.vst-graph) {
+    min-height: 32px;
+  }
+  .edit header {
+    gap: 3px;
+  }
+  .edit header button {
+    padding-inline: 4px;
+  }
+  .edit:has(.vst-strip) :deep(.vst-graph) {
+    min-height: 18px;
+  }
+  .rack {
+    height: calc(100cqh - 28px);
+    min-height: 96px;
+  }
+  button,
+  select,
+  input[type='search'] {
+    height: 18px;
+  }
+}
+@container fx (max-width:700px) {
+  .rack {
+    grid-template-columns: 116px minmax(0, 1fr) 120px;
+    gap: 6px;
+  }
+  .interval {
+    font-size: 10px;
+  }
+  aside > button,
+  .level button {
+    padding-inline: 3px;
+  }
+  .browse header {
+    overflow: auto;
+    scrollbar-width: thin;
+    flex: none;
+  }
+  .browse header input {
+    min-width: 70px;
+  }
+}
+@container fx (max-width:500px) {
+  .rack {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  aside {
+    max-height: 88px;
+  }
+  section {
+    min-height: 136px;
+  }
+  .level {
+    padding-bottom: 4px;
+  }
+}
