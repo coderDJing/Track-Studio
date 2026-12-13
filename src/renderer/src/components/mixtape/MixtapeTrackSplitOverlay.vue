@@ -62,6 +62,20 @@ function key(event: KeyboardEvent, point: VisibleSplit) {
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault()
     if (!event.repeat) void props.splits.edit(props.item, point.point)
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    if (event.repeat || props.splits.disabled.value) return
+    const dir = event.key === 'ArrowLeft' ? -1 : 1
+    const beatSec = 60 / Math.max(20, Number(props.item.track.bpm) || 120)
+    const delta = event.shiftKey ? 0.05 : beatSec
+    const position = clock.value.snap(point.sec + dir * delta, event.shiftKey)
+    if (
+      position &&
+      Math.abs(position.sec - point.sec) > 0.0005 &&
+      !visible.value.some((p) => p !== point && Math.abs(p.sec - position.sec) < 0.001)
+    ) {
+      void props.splits.edit(props.item, point.point, position.point)
+    }
   } else if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     props.splits.choose(props.item, visible.value, point.sec, event.shiftKey)

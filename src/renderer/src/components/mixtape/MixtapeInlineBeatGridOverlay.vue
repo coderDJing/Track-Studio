@@ -370,6 +370,24 @@ async function handleNudgeFromHere(ms: number) {
   }
 }
 
+function handleBpmInputKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    void handleApplyBpm()
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    const current = Number(bpmInput.value)
+    const fallback = popoverBeatInfo.value?.bpm ?? 120
+    const base = Number.isFinite(current) && current > 0 ? current : fallback
+    const step = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
+    const next = Math.min(300, Math.max(20, Number((base + step).toFixed(2))))
+    bpmInput.value = String(next)
+  }
+}
+
 async function handleApplyBpm(targetBpm?: number) {
   const grid = currentGrid.value
   const state = popover.value
@@ -627,7 +645,7 @@ onBeforeUnmount(() => {
               class="inline-beatgrid-popover__input"
               data-inline-grid-bpm-input
               :disabled="busy"
-              @keydown.enter.prevent="handleApplyBpm()"
+              @keydown.stop="handleBpmInputKeydown"
             />
             <button
               type="button"
