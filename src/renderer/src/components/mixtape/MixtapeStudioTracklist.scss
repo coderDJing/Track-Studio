@@ -372,6 +372,29 @@ button:focus-visible {
 .warning {
   color: var(--studio-amber);
 }
+.track-gain-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+}
+.track-gain-badge.is-boost {
+  color: var(--studio-amber);
+  border-color: color-mix(in srgb, var(--studio-amber) 45%, var(--border));
+}
+.track-gain-badge.is-cut {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
 tbody tr.linked:not(.selected):not(:hover) {
   background: color-mix(in srgb, var(--studio-sample) 10%, var(--bg));
 }

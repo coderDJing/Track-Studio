@@ -26,6 +26,7 @@ import {
   collectUnmutedTransitionTrimTargets,
   type TransitionTailState
 } from '../../composables/mixtape/studioTransitionTrim'
+import { summarizeTrackGainBadge } from '../../composables/mixtape/trackGainSummary'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { harmonyMove } from '@shared/mixtapeHarmony'
 import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
@@ -46,6 +47,7 @@ const emit = defineEmits<{
   locate: [id: string]
   resolveAllClashes: []
   muteAllUnusedAudio: [targets: TransitionTailState[]]
+  openAutoGain: []
 }>()
 const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
@@ -110,6 +112,7 @@ const entries = computed(() => {
         )
       : null
     const hasAlert = move === 'distant' || bpmJump || !!(clash && !clash.resolved)
+    const gainBadge = summarizeTrackGainBadge(item.track)
     return {
       ...item,
       title,
@@ -119,6 +122,7 @@ const entries = computed(() => {
       previous,
       entrance,
       clash,
+      gainBadge,
       group,
       linked,
       move,
@@ -594,6 +598,19 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     >
       {{ t('mixtape.studio.muteAllUnusedAudio') }} · {{ unmutedTrimTargets.length }}
     </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      v-if="entries.length > 1"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order"
+      data-tracklist-auto-gain
+      :disabled="mix.outputRunning.value"
+      :title="t('mixtape.studio.tracklistAutoGainHint')"
+      @click="emit('openAutoGain')"
+    >
+      {{ t('mixtape.studio.tracklistAutoGain') }}
+    </BubbleBoxTrigger>
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
     <BubbleBoxTrigger
       tag="span"
@@ -741,6 +758,15 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
                 only-when-overflow
                 @click.stop="selectRow($event, item.track.id)"
                 >{{ item.title }}</BubbleBoxTrigger
+              >
+              <BubbleBoxTrigger
+                v-if="item.gainBadge"
+                tag="span"
+                class="track-gain-badge"
+                :class="item.gainBadge.positive ? 'is-boost' : 'is-cut'"
+                data-track-gain-badge
+                :title="t('mixtape.studio.trackGainBadgeHint', { gain: item.gainBadge.label })"
+                >{{ item.gainBadge.label }}</BubbleBoxTrigger
               >
               <div v-if="full" class="narrow-meta">
                 <BubbleBoxTrigger

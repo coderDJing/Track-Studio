@@ -116,7 +116,9 @@ export const useMixtapePageUi = ({
         [
           { name: 'mixtape.studio.exportAbleton' },
           { name: 'mixtape.studio.exportRekordboxSet' },
-          { name: 'mixtape.studio.exportTraktorSet' }
+          { name: 'mixtape.studio.exportTraktorSet' },
+          { name: 'mixtape.studio.exportSeratoCrate' },
+          { name: 'mixtape.studio.exportM3u8Playlist' }
         ]
       ],
       disabled: !canOutputFromTitle.value || projectGainBusy.value
@@ -140,13 +142,17 @@ export const useMixtapePageUi = ({
     }
   ])
 
-  const { exportAbletonProject, exportRekordboxSetXml, exportTraktorSetNml } = useMixtapeDawExports(
-    {
-      mixtape,
-      canExport: canOutputFromTitle,
-      busy: projectGainBusy
-    }
-  )
+  const {
+    exportAbletonProject,
+    exportRekordboxSetXml,
+    exportTraktorSetNml,
+    exportSeratoCrate,
+    exportM3u8Playlist
+  } = useMixtapeDawExports({
+    mixtape,
+    canExport: canOutputFromTitle,
+    busy: projectGainBusy
+  })
 
   const handleTitleMenuOpen = (key: string) => {
     if (key === 'mixtape.menuChapters') {
@@ -164,6 +170,14 @@ export const useMixtapePageUi = ({
     }
     if (key === 'mixtape.studio.exportTraktorSet') {
       void exportTraktorSetNml()
+      return
+    }
+    if (key === 'mixtape.studio.exportSeratoCrate') {
+      void exportSeratoCrate()
+      return
+    }
+    if (key === 'mixtape.studio.exportM3u8Playlist') {
+      void exportM3u8Playlist()
       return
     }
     if (key === 'mixtape.cueOverlapTitle' || key === 'mixtape.studio.autoMixTitle') {

@@ -363,6 +363,7 @@ function preparePresetStems() {
             }
           }
         "
+        @open-auto-gain="ui.handleOpenAutoGainDialog"
       />
       <MixtapeTrackEffects
         v-else-if="panel === 'track' && blocks"

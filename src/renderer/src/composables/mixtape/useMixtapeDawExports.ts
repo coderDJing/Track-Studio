@@ -2,6 +2,7 @@ import type { Ref } from 'vue'
 import type { AbletonExportProjectInput } from '@shared/mixtapeAbletonExport'
 import type { RekordboxSetExportInput } from '@shared/mixtapeRekordboxSetExport'
 import type { TraktorSetExportInput } from '@shared/mixtapeTraktorSetExport'
+import type { DjSetExportInput } from '@shared/mixtapeSeratoCrateExport'
 import type { useMixtape } from '@renderer/composables/useMixtape'
 import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
 import { listTransitionRanges } from './transitionDirectory'
@@ -128,9 +129,29 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
     await window.electron.ipcRenderer.invoke('mixtape:export-traktor-set-nml', payload)
   }
 
+  const exportSeratoCrate = async () => {
+    if (!canExport.value || busy.value) return
+    const payload: DjSetExportInput = {
+      playlistName: mixtape.displayName.value || 'Mixtape',
+      tracks: buildDjSetTracks()
+    }
+    await window.electron.ipcRenderer.invoke('mixtape:export-serato-crate', payload)
+  }
+
+  const exportM3u8Playlist = async () => {
+    if (!canExport.value || busy.value) return
+    const payload: DjSetExportInput = {
+      playlistName: mixtape.displayName.value || 'Mixtape',
+      tracks: buildDjSetTracks()
+    }
+    await window.electron.ipcRenderer.invoke('mixtape:export-m3u8-playlist', payload)
+  }
+
   return {
     exportAbletonProject,
     exportRekordboxSetXml,
-    exportTraktorSetNml
+    exportTraktorSetNml,
+    exportSeratoCrate,
+    exportM3u8Playlist
   }
 }

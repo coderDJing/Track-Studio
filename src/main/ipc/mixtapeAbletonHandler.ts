@@ -15,6 +15,11 @@ import {
   buildTraktorSetNml,
   type TraktorSetExportInput
 } from '../../shared/mixtapeTraktorSetExport'
+import {
+  buildM3u8SetPlaylist,
+  buildSeratoCrateBuffer,
+  type DjSetExportInput
+} from '../../shared/mixtapeSeratoCrateExport'
 
 function sanitizeFilename(raw: string): string {
   const cleaned = String(raw || '')
@@ -124,4 +129,64 @@ export function registerMixtapeAbletonHandler() {
       }
     }
   )
+
+  ipcMain.handle('mixtape:export-serato-crate', async (event, payload?: DjSetExportInput) => {
+    if (!payload || !Array.isArray(payload.tracks)) {
+      return { ok: false, error: 'INVALID_PAYLOAD' }
+    }
+    const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+    const defaultName = `${sanitizeFilename(payload.playlistName)}.crate`
+    const saveResult = await dialog.showSaveDialog(win as BrowserWindow, {
+      title: 'Export Serato DJ Crate',
+      defaultPath: defaultName,
+      filters: [{ name: 'Serato Crate (*.crate)', extensions: ['crate'] }]
+    })
+    if (saveResult.canceled || !saveResult.filePath) {
+      return { ok: false, canceled: true }
+    }
+    const targetPath = saveResult.filePath.toLowerCase().endsWith('.crate')
+      ? saveResult.filePath
+      : `${saveResult.filePath}.crate`
+    try {
+      const buffer = buildSeratoCrateBuffer(payload.tracks)
+      await fs.mkdir(path.dirname(targetPath), { recursive: true })
+      await fs.writeFile(targetPath, buffer)
+      shell.showItemInFolder(targetPath)
+      return { ok: true, filePath: targetPath }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      log.error('[mixtape-serato-crate] export failed', { targetPath, error: message })
+      return { ok: false, error: message }
+    }
+  })
+
+  ipcMain.handle('mixtape:export-m3u8-playlist', async (event, payload?: DjSetExportInput) => {
+    if (!payload || !Array.isArray(payload.tracks)) {
+      return { ok: false, error: 'INVALID_PAYLOAD' }
+    }
+    const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+    const defaultName = `${sanitizeFilename(payload.playlistName)}.m3u8`
+    const saveResult = await dialog.showSaveDialog(win as BrowserWindow, {
+      title: 'Export M3U8 DJ Set Playlist',
+      defaultPath: defaultName,
+      filters: [{ name: 'M3U8 Playlist (*.m3u8)', extensions: ['m3u8'] }]
+    })
+    if (saveResult.canceled || !saveResult.filePath) {
+      return { ok: false, canceled: true }
+    }
+    const targetPath = saveResult.filePath.toLowerCase().endsWith('.m3u8')
+      ? saveResult.filePath
+      : `${saveResult.filePath}.m3u8`
+    try {
+      const text = buildM3u8SetPlaylist(payload)
+      await fs.mkdir(path.dirname(targetPath), { recursive: true })
+      await fs.writeFile(targetPath, text, 'utf8')
+      shell.showItemInFolder(targetPath)
+      return { ok: true, filePath: targetPath }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      log.error('[mixtape-m3u8-set] export failed', { targetPath, error: message })
+      return { ok: false, error: message }
+    }
+  })
 }
