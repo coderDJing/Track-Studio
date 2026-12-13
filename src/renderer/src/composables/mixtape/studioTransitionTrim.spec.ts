@@ -1,63 +1,87 @@
 import { describe, expect, it } from 'vitest'
-import { inspectTransitionOutgoingTail } from './studioTransitionTrim'
 import type { TransitionDirectoryRow } from './transitionDirectory'
 import type { MixtapeTrack } from './types'
+import {
+  collectUnmutedTransitionTrimTargets,
+  inspectTransitionIncomingIntro,
+  inspectTransitionOutgoingTail
+} from './studioTransitionTrim'
 
-function makeTrack(
-  id: string,
-  volumeMuteSegments?: MixtapeTrack['volumeMuteSegments']
-): MixtapeTrack {
+function makeTrack(id: string, volumeMuteSegments?: MixtapeTrack['volumeMuteSegments']) {
   return {
     id,
-    mixOrder: 1,
-    filePath: `/music/${id}.wav`,
     title: id,
-    artist: 'Tester',
+    filePath: `/audio/${id}.mp3`,
+    mixOrder: 0,
     bpm: 120,
-    originalBpm: 120,
-    duration: '01:00',
-    startSec: 0,
-    laneIndex: 0,
+    duration: '03:00',
     volumeMuteSegments
   } as MixtapeTrack
 }
 
 function makeRow(
-  outgoing: MixtapeTrack,
-  overlapStart: number,
-  overlapEnd: number
+  outTrack: MixtapeTrack,
+  inTrack: MixtapeTrack,
+  opts?: { outStart?: number; inStart?: number; start?: number; end?: number }
 ): TransitionDirectoryRow {
   return {
-    start: overlapStart,
-    end: overlapEnd,
-    items: [
-      { track: outgoing, startSec: 0, laneIndex: 0, startX: 0, width: 100 },
-      { track: makeTrack('in'), startSec: overlapStart, laneIndex: 1, startX: 50, width: 100 }
-    ],
+    id: 'tr-1',
+    key: 'tr-1',
+    index: 0,
+    start: opts?.start ?? 150,
+    end: opts?.end ?? 166,
+    label: 'A → B',
     bpms: [120, 120],
-    keys: ['8A', '8A']
+    keys: ['8A', '8A'],
+    items: [
+      { track: outTrack, laneIndex: 0, startSec: opts?.outStart ?? 0, endSec: 180 },
+      { track: inTrack, laneIndex: 1, startSec: opts?.inStart ?? 150, endSec: 330 }
+    ]
   } as unknown as TransitionDirectoryRow
 }
 
 describe('studioTransitionTrim', () => {
-  it('returns null when outgoing track ends right at transition end', () => {
-    const out = makeTrack('out')
-    expect(inspectTransitionOutgoingTail(makeRow(out, 44, 60), () => 60)).toBeNull()
-  })
-
-  it('detects unmuted leftover outgoing tail and recognizes when muted', () => {
-    const out = makeTrack('out')
-    const state = inspectTransitionOutgoingTail(makeRow(out, 36, 48), () => 60)
+  it('detects outgoing audio tail after transition end and reports mute state', () => {
+    const out = makeTrack('a')
+    const incoming = makeTrack('b')
+    const row = makeRow(out, incoming)
+    const state = inspectTransitionOutgoingTail(row, () => 180)
     expect(state).toEqual({
-      trackId: 'out',
-      startSec: 48,
-      endSec: 60,
-      tailSec: 12,
+      trackId: 'a',
+      startSec: 166,
+      endSec: 180,
+      tailSec: 14,
       muted: false
     })
 
-    const mutedOut = makeTrack('out', [{ startSec: 48, endSec: 60 }])
-    const mutedState = inspectTransitionOutgoingTail(makeRow(mutedOut, 36, 48), () => 60)
+    const mutedOut = makeTrack('a', [{ startSec: 166, endSec: 180 }])
+    const mutedState = inspectTransitionOutgoingTail(makeRow(mutedOut, incoming), () => 180)
     expect(mutedState?.muted).toBe(true)
+  })
+
+  it('returns null when outgoing track ends at transition end', () => {
+    const row = makeRow(makeTrack('a'), makeTrack('b'), { start: 164, end: 180 })
+    expect(inspectTransitionOutgoingTail(row, () => 180)).toBeNull()
+  })
+
+  it('detects incoming audio intro before transition start and collects batch unmuted targets', () => {
+    const out = makeTrack('a')
+    const incoming = makeTrack('b')
+    const row = makeRow(out, incoming, { outStart: 0, inStart: 140, start: 150, end: 166 })
+    const intro = inspectTransitionIncomingIntro(row, () => 180)
+    expect(intro).toEqual({
+      trackId: 'b',
+      startSec: 0,
+      endSec: 10,
+      tailSec: 10,
+      muted: false
+    })
+
+    const batch = collectUnmutedTransitionTrimTargets([row], () => 180)
+    expect(batch).toHaveLength(2)
+    expect(batch.map((t) => `${t.trackId}:${t.startSec}-${t.endSec}`)).toEqual([
+      'a:166-180',
+      'b:0-10'
+    ])
   })
 })

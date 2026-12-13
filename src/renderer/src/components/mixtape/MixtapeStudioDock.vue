@@ -352,6 +352,17 @@ function preparePresetStems() {
         @transition="selectStudioTransition($event)"
         @locate="emit('locate', $event)"
         @resolve-all-clashes="studio.resolveAllStudioTransitionClashes"
+        @mute-all-unused-audio="
+          (targets) => {
+            for (const target of targets) {
+              ui.envelopeEditor.toggleVolumeMuteRange(
+                target.trackId,
+                target.startSec,
+                target.endSec
+              )
+            }
+          }
+        "
       />
       <MixtapeTrackEffects
         v-else-if="panel === 'track' && blocks"
@@ -634,6 +645,10 @@ function preparePresetStems() {
         @toggle-mute-tail="
           (tail) =>
             ui.envelopeEditor.toggleVolumeMuteRange(tail.trackId, tail.startSec, tail.endSec)
+        "
+        @toggle-mute-intro="
+          (intro) =>
+            ui.envelopeEditor.toggleVolumeMuteRange(intro.trackId, intro.startSec, intro.endSec)
         "
         @stem-mute="studio.toggleStudioStemMute"
         @solo="curveActions.solo"

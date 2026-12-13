@@ -11,6 +11,10 @@ import {
   buildRekordboxSetXml,
   type RekordboxSetExportInput
 } from '../../shared/mixtapeRekordboxSetExport'
+import {
+  buildTraktorSetNml,
+  type TraktorSetExportInput
+} from '../../shared/mixtapeTraktorSetExport'
 
 function sanitizeFilename(raw: string): string {
   const cleaned = String(raw || '')
@@ -83,6 +87,39 @@ export function registerMixtapeAbletonHandler() {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         log.error('[mixtape-rekordbox-set] export failed', { targetPath, error: message })
+        return { ok: false, error: message }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'mixtape:export-traktor-set-nml',
+    async (event, payload?: TraktorSetExportInput) => {
+      if (!payload || !Array.isArray(payload.tracks)) {
+        return { ok: false, error: 'INVALID_PAYLOAD' }
+      }
+      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+      const defaultName = `${sanitizeFilename(payload.playlistName)}-traktor.nml`
+      const saveResult = await dialog.showSaveDialog(win as BrowserWindow, {
+        title: 'Export Traktor Pro Set NML',
+        defaultPath: defaultName,
+        filters: [{ name: 'Traktor Collection NML (*.nml)', extensions: ['nml'] }]
+      })
+      if (saveResult.canceled || !saveResult.filePath) {
+        return { ok: false, canceled: true }
+      }
+      const targetPath = saveResult.filePath.toLowerCase().endsWith('.nml')
+        ? saveResult.filePath
+        : `${saveResult.filePath}.nml`
+      try {
+        const nml = buildTraktorSetNml(payload)
+        await fs.mkdir(path.dirname(targetPath), { recursive: true })
+        await fs.writeFile(targetPath, nml, 'utf8')
+        shell.showItemInFolder(targetPath)
+        return { ok: true, filePath: targetPath }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log.error('[mixtape-traktor-set] export failed', { targetPath, error: message })
         return { ok: false, error: message }
       }
     }

@@ -24,11 +24,13 @@ const props = defineProps<{
   loopOutActive?: boolean
   loopInActive?: boolean
   outgoingTail?: TransitionTailState | null
+  incomingIntro?: TransitionTailState | null
 }>()
 const emit = defineEmits<{
   apply: [bars: number | null, fade: OverlapFade]
   toggleLoop: [side: 'outgoing' | 'incoming']
   toggleMuteTail: [tail: TransitionTailState]
+  toggleMuteIntro: [intro: TransitionTailState]
 }>()
 const { t } = useI18n()
 const mode = ref('current'),
@@ -228,6 +230,20 @@ function apply() {
         @click="emit('toggleMuteTail', outgoingTail)"
       >
         {{ t('mixtape.studio.muteTailBtn') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="incomingIntro"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="quick-bar-pill"
+        data-transition-mute-intro
+        :aria-pressed="incomingIntro.muted"
+        :disabled="locked || busy"
+        :title="t('mixtape.studio.muteIntroHint', { sec: incomingIntro.tailSec.toFixed(1) })"
+        @click="emit('toggleMuteIntro', incomingIntro)"
+      >
+        {{ t('mixtape.studio.muteIntroBtn') }}
       </BubbleBoxTrigger>
     </div>
     <slot />

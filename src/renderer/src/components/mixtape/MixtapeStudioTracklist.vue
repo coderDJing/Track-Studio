@@ -22,6 +22,10 @@ import {
   type TransitionDirectoryRow
 } from '../../composables/mixtape/transitionDirectory'
 import { detectTransitionClash } from '../../composables/mixtape/studioTransitionClash'
+import {
+  collectUnmutedTransitionTrimTargets,
+  type TransitionTailState
+} from '../../composables/mixtape/studioTransitionTrim'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { harmonyMove } from '@shared/mixtapeHarmony'
 import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
@@ -41,6 +45,7 @@ const emit = defineEmits<{
   transition: [row: TransitionDirectoryRow]
   locate: [id: string]
   resolveAllClashes: []
+  muteAllUnusedAudio: [targets: TransitionTailState[]]
 }>()
 const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
@@ -126,6 +131,9 @@ type Row = (typeof entries.value)[number]
 const alertCount = computed(() => entries.value.filter((item) => item.hasAlert).length)
 const unresolvedClashCount = computed(
   () => entries.value.filter((item) => item.clash && !item.clash.resolved).length
+)
+const unmutedTrimTargets = computed(() =>
+  collectUnmutedTransitionTrimTargets(rows, mix.resolveTrackDurationSeconds)
 )
 const mixHealthSummary = computed(() => {
   const bpms = entries.value
@@ -572,6 +580,19 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       @click="emit('resolveAllClashes')"
     >
       {{ t('mixtape.studio.resolveAllClashes') }} · {{ unresolvedClashCount }}
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      v-if="unmutedTrimTargets.length > 0"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order"
+      data-tracklist-mute-unused
+      :disabled="mix.outputRunning.value"
+      :title="t('mixtape.studio.muteAllUnusedAudioHint', { count: unmutedTrimTargets.length })"
+      @click="emit('muteAllUnusedAudio', unmutedTrimTargets)"
+    >
+      {{ t('mixtape.studio.muteAllUnusedAudio') }} · {{ unmutedTrimTargets.length }}
     </BubbleBoxTrigger>
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
     <BubbleBoxTrigger

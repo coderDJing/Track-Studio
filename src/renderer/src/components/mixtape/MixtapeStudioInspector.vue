@@ -32,6 +32,7 @@ import {
   normalizeMixEnvelopePoints
 } from '../../composables/mixtape/gainEnvelope'
 import {
+  inspectTransitionIncomingIntro,
   inspectTransitionOutgoingTail,
   type TransitionTailState
 } from '../../composables/mixtape/studioTransitionTrim'
@@ -94,6 +95,7 @@ const emit = defineEmits<{
   resolveClash: [mode?: ClashResolveMode]
   toggleLoop: [side: TransitionLoopSide]
   toggleMuteTail: [tail: TransitionTailState]
+  toggleMuteIntro: [intro: TransitionTailState]
 }>()
 const { t } = useI18n()
 const heading = ref<HTMLElement>()
@@ -257,6 +259,9 @@ const loopInActive = computed(
 )
 const outgoingTail = computed(() =>
   inspectTransitionOutgoingTail(props.row, props.mix.resolveTrackDurationSeconds)
+)
+const incomingIntro = computed(() =>
+  inspectTransitionIncomingIntro(props.row, props.mix.resolveTrackDurationSeconds)
 )
 const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() => {
   const items = props.row.items
@@ -532,9 +537,11 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
       :loop-out-active="loopOutActive"
       :loop-in-active="loopInActive"
       :outgoing-tail="outgoingTail"
+      :incoming-intro="incomingIntro"
       @apply="(bars, fade) => emit('applyOverlap', bars, fade)"
       @toggle-loop="emit('toggleLoop', $event)"
       @toggle-mute-tail="emit('toggleMuteTail', $event)"
+      @toggle-mute-intro="emit('toggleMuteIntro', $event)"
       ><slot name="handoff-options"
     /></MixtapeOverlapControls>
     <MixtapeStudioFxEditor

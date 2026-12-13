@@ -1,7 +1,4 @@
-import type { AbletonExportProjectInput } from '@shared/mixtapeAbletonExport'
-import type { RekordboxSetExportInput } from '@shared/mixtapeRekordboxSetExport'
-import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
-import { listTransitionRanges } from './transitionDirectory'
+import { useMixtapeDawExports } from './useMixtapeDawExports'
 import { useStudioTrackSplits } from './useStudioTrackSplits'
 import { useStudioSourceGrids } from './useStudioSourceGrids'
 import { selectionGrid } from './studioRangeSelection'
@@ -114,15 +111,14 @@ export const useMixtapePageUi = ({
       disabled: !canOutputFromTitle.value || projectGainBusy.value
     },
     {
-      name: 'mixtape.studio.exportAbleton',
-      subMenu: [],
-      directAction: 'mixtape.studio.exportAbleton',
-      disabled: !canOutputFromTitle.value || projectGainBusy.value
-    },
-    {
-      name: 'mixtape.studio.exportRekordboxSet',
-      subMenu: [],
-      directAction: 'mixtape.studio.exportRekordboxSet',
+      name: 'mixtape.studio.exportProjectMenu',
+      subMenu: [
+        [
+          { name: 'mixtape.studio.exportAbleton' },
+          { name: 'mixtape.studio.exportRekordboxSet' },
+          { name: 'mixtape.studio.exportTraktorSet' }
+        ]
+      ],
       disabled: !canOutputFromTitle.value || projectGainBusy.value
     },
     {
@@ -144,107 +140,13 @@ export const useMixtapePageUi = ({
     }
   ])
 
-  const exportAbletonProject = async () => {
-    if (!canOutputFromTitle.value || projectGainBusy.value) return
-    const layout = mixtape.laneTracks.value.flat()
-    const transitions = listTransitionRanges(layout, mixtape.resolveTrackDurationSeconds)
-    const fadeInByTrack = new Map<string, number>()
-    const fadeOutByTrack = new Map<string, number>()
-    for (const row of transitions) {
-      if (row.items.length !== 2) continue
-      const span = Math.max(0, row.end - row.start)
-      fadeOutByTrack.set(row.items[0].track.id, span)
-      fadeInByTrack.set(row.items[1].track.id, span)
+  const { exportAbletonProject, exportRekordboxSetXml, exportTraktorSetNml } = useMixtapeDawExports(
+    {
+      mixtape,
+      canExport: canOutputFromTitle,
+      busy: projectGainBusy
     }
-    const tempo = readMixtapeGlobalTempoSnapshot()
-    const masterBpm =
-      tempo.bpmEnvelope[0]?.bpm ??
-      Number(layout[0]?.track.originalBpm ?? layout[0]?.track.bpm ?? 124)
-    const payload: AbletonExportProjectInput = {
-      projectName: mixtape.displayName.value || 'Mixtape',
-      masterBpm: Number.isFinite(masterBpm) && masterBpm > 0 ? masterBpm : 124,
-      tracks: layout.map((item) => ({
-        id: item.track.id,
-        title: mixtape.resolveTrackTitle(item.track),
-        filePath: item.track.filePath,
-        laneIndex: item.laneIndex,
-        startSec: item.startSec,
-        durationSec: mixtape.resolveTrackDurationSeconds(item.track),
-        sourceStartSec: item.track.studioSourceWindow?.startSec ?? 0,
-        sourceDurationSec: mixtape.resolveTrackSourceDurationSeconds(item.track),
-        bpm: Number(item.track.originalBpm ?? item.track.bpm) || 124,
-        pitchSemitones: item.track.pitchSemitones ?? 0,
-        fadeInSec: fadeInByTrack.get(item.track.id) ?? 0,
-        fadeOutSec: fadeOutByTrack.get(item.track.id) ?? 0
-      })),
-      sampleClips: mixtape.sampleClips.clips.value.flatMap((clip) => {
-        const sourceTrack = mixtape.tracks.value.find((t) => t.id === clip.trackId)
-        const filePath = clip.externalSource?.filePath ?? sourceTrack?.filePath ?? ''
-        const durationSec = Math.max(0, clip.sourceEndSec - clip.sourceStartSec)
-        if (!filePath || !(durationSec > 0)) return []
-        return [
-          {
-            id: clip.id,
-            title: clip.externalSource?.label ?? sourceTrack?.title ?? 'Sample',
-            filePath,
-            laneIndex: clip.laneIndex ?? 0,
-            startSec: clip.startSec,
-            durationSec,
-            sourceStartSec: clip.sourceStartSec,
-            gainDb: clip.gainDb,
-            fadeInSec: clip.fadeInSec ?? 0,
-            fadeOutSec: clip.fadeOutSec ?? 0
-          }
-        ]
-      })
-    }
-    await window.electron.ipcRenderer.invoke('mixtape:export-ableton-als', payload)
-  }
-
-  const exportRekordboxSetXml = async () => {
-    if (!canOutputFromTitle.value || projectGainBusy.value) return
-    const layout = mixtape.laneTracks.value
-      .flat()
-      .slice()
-      .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
-    const transitions = listTransitionRanges(layout, mixtape.resolveTrackDurationSeconds)
-    const mixInByTrack = new Map<string, number>()
-    const mixOutByTrack = new Map<string, { start: number; end: number }>()
-    for (const row of transitions) {
-      if (row.items.length !== 2) continue
-      const [outItem, inItem] = row.items
-      const outOffset = outItem.track.studioSourceWindow?.startSec ?? 0
-      const inOffset = inItem.track.studioSourceWindow?.startSec ?? 0
-      mixOutByTrack.set(outItem.track.id, {
-        start: Math.max(0, outOffset + (row.start - outItem.startSec)),
-        end: Math.max(0, outOffset + (row.end - outItem.startSec))
-      })
-      mixInByTrack.set(inItem.track.id, Math.max(0, inOffset + (row.start - inItem.startSec)))
-    }
-    const payload: RekordboxSetExportInput = {
-      playlistName: mixtape.displayName.value || 'Mixtape',
-      tracks: layout.map((item) => {
-        const outCue = mixOutByTrack.get(item.track.id)
-        return {
-          id: item.track.id,
-          title: mixtape.resolveTrackTitle(item.track),
-          artist: item.track.artist,
-          filePath: item.track.filePath,
-          durationSec: mixtape.resolveTrackSourceDurationSeconds(item.track),
-          bpm: Number(item.track.originalBpm ?? item.track.bpm) || 120,
-          firstBeatSec:
-            Number.isFinite(item.track.firstBeatMs) && Number(item.track.firstBeatMs) > 0
-              ? Number(item.track.firstBeatMs) / 1000
-              : 0,
-          key: mixtape.formatArrangementKey(item.track) || item.track.key || '',
-          mixInSec: mixInByTrack.get(item.track.id),
-          mixOutSec: outCue?.start,
-          mixOutEndSec: outCue?.end
-        }
-      })
-    }
-    await window.electron.ipcRenderer.invoke('mixtape:export-rekordbox-set-xml', payload)
-  }
+  )
 
   const handleTitleMenuOpen = (key: string) => {
     if (key === 'mixtape.menuChapters') {
@@ -258,6 +160,10 @@ export const useMixtapePageUi = ({
     }
     if (key === 'mixtape.studio.exportRekordboxSet') {
       void exportRekordboxSetXml()
+      return
+    }
+    if (key === 'mixtape.studio.exportTraktorSet') {
+      void exportTraktorSetNml()
       return
     }
     if (key === 'mixtape.cueOverlapTitle' || key === 'mixtape.studio.autoMixTitle') {
