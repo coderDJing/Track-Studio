@@ -16,6 +16,8 @@ const props = defineProps<{
   current: string
   remaining?: string
   duration: string
+  barBeat?: string
+  totalBars?: string
   bpm?: string
   volume: number
   follow: boolean
@@ -32,13 +34,24 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const { formatChord } = useMixtapeShortcutLabels()
-const showRemaining = ref(false)
-const displayedClock = computed(() =>
-  showRemaining.value && props.remaining ? props.remaining : props.current
+const clockMode = ref<'elapsed' | 'remaining' | 'bars'>('elapsed')
+const displayedClock = computed(() => {
+  if (clockMode.value === 'bars' && props.barBeat) return props.barBeat
+  if (clockMode.value === 'remaining' && props.remaining) return props.remaining
+  return props.current
+})
+const displayedDuration = computed(() =>
+  clockMode.value === 'bars' && props.totalBars ? props.totalBars : props.duration
 )
 function toggleClockMode() {
-  if (!props.remaining) return
-  showRemaining.value = !showRemaining.value
+  if (clockMode.value === 'elapsed') {
+    if (props.remaining) clockMode.value = 'remaining'
+    else if (props.barBeat) clockMode.value = 'bars'
+  } else if (clockMode.value === 'remaining') {
+    clockMode.value = props.barBeat ? 'bars' : 'elapsed'
+  } else {
+    clockMode.value = 'elapsed'
+  }
 }
 const panelHint = computed(() =>
   t(props.panelExpanded ? 'mixtape.studio.workspace.collapse' : 'mixtape.studio.workspace.expand')
@@ -69,11 +82,11 @@ const nextTransitionHint = computed(() => {
         class="dock-clock"
         :title="t('mixtape.studio.clockToggleHint')"
         :aria-label="t('mixtape.studio.clockToggleHint')"
-        :aria-pressed="showRemaining"
+        :aria-pressed="clockMode !== 'elapsed'"
         @click="toggleClockMode"
       >
         <strong>{{ displayedClock }}</strong
-        ><span>/ {{ duration }}</span>
+        ><span>/ {{ displayedDuration }}</span>
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
         v-if="bpm"

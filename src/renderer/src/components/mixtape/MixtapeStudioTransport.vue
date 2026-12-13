@@ -16,9 +16,15 @@ import type { useMixtapeStudioUi } from '../../composables/mixtape/useMixtapeStu
 import type { useStudioLoopRegion } from '../../composables/mixtape/useStudioLoopRegion'
 import { useStudioMetronome } from '../../composables/mixtape/studioMetronome'
 import { formatPlayerTime } from '@shared/playerTime'
-import { mixtapeGlobalTempoEnvelope } from '../../composables/mixtape/mixtapeGlobalTempoState'
+import {
+  mixtapeGlobalTempoEnvelope,
+  mixtapeGlobalTempoPhaseOffsetSec
+} from '../../composables/mixtape/mixtapeGlobalTempoState'
 import { resolveDefaultGlobalBpmFromTracks } from '../../composables/mixtape/mixtapeGlobalTempoModel'
-import { sampleMixtapeMasterGridBpmAtSec } from '../../composables/mixtape/mixtapeMasterGrid'
+import {
+  createMixtapeMasterGrid,
+  sampleMixtapeMasterGridBpmAtSec
+} from '../../composables/mixtape/mixtapeMasterGrid'
 const { mix, pageUi, studio, loopRegion, listening } = defineProps<{
   mix: ReturnType<typeof useMixtape>
   pageUi: ReturnType<typeof useMixtapePageUi>
@@ -197,6 +203,28 @@ const livePlayheadBpm = computed(() => {
   )
   return Number.isFinite(bpm) && bpm > 0 ? bpm.toFixed(1) : ''
 })
+const masterClockGrid = computed(() => {
+  if (!mix.tracks.value.length || mix.timelineDurationSec.value <= 0) return null
+  return createMixtapeMasterGrid({
+    points: mixtapeGlobalTempoEnvelope.value,
+    fallbackBpm: resolveDefaultGlobalBpmFromTracks(mix.tracks.value),
+    phaseOffsetSec: mixtapeGlobalTempoPhaseOffsetSec.value
+  })
+})
+const musicalBarBeatLabel = computed(() => {
+  const grid = masterClockGrid.value
+  if (!grid) return ''
+  const beat = Math.max(0, grid.mapSecToBeats(mix.playheadSec.value))
+  const bar = Math.floor(beat / 4) + 1
+  const beatInBar = Math.floor(beat % 4) + 1
+  return `${bar}.${beatInBar}`
+})
+const musicalTotalBarsLabel = computed(() => {
+  const grid = masterClockGrid.value
+  if (!grid) return ''
+  const totalBars = Math.max(1, Math.ceil(grid.mapSecToBeats(mix.timelineDurationSec.value) / 4))
+  return `${totalBars} ${t('mixtape.studio.bars')}`
+})
 </script>
 <template>
   <MixtapeTransportControls
@@ -215,6 +243,8 @@ const livePlayheadBpm = computed(() => {
     :current="playheadTimeLabel"
     :remaining="remainingTimeLabel"
     :duration="timelineDurationLabel"
+    :bar-beat="musicalBarBeatLabel"
+    :total-bars="musicalTotalBarsLabel"
     :bpm="livePlayheadBpm"
     :follow="followPlayheadEnabled"
     :volume="mixtapeWindowVolume"

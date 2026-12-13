@@ -949,7 +949,7 @@
   "markerNext": "跳转到下一个标记",
   "markerCopy": "复制时间戳",
   "markerCopyTimestamps": "复制所有标记时间戳到剪贴板",
-  "clockToggleHint": "点击切换已播放 / 剩余时长",
+  "clockToggleHint": "点击切换已播放 / 剩余时长 / 小节.拍数",
   "liveBpmHint": "当前播放头主速度，点击打开主速度轨",
   "stems": {
     "needed": "准备交接分轨",

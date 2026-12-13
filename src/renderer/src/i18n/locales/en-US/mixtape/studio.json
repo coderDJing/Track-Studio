@@ -949,7 +949,7 @@
   "markerNext": "Jump to next marker",
   "markerCopy": "Copy times",
   "markerCopyTimestamps": "Copy all marker timestamps to clipboard",
-  "clockToggleHint": "Click to toggle elapsed / remaining time",
+  "clockToggleHint": "Click to cycle elapsed / remaining / bar.beat",
   "liveBpmHint": "Live master BPM at playhead. Click to open Master Tempo lane",
   "stems": {
     "needed": "Prepare transition stems",
