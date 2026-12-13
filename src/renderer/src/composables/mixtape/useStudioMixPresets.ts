@@ -1,7 +1,11 @@
 import { applyPairFxSet, pairFxSet, type StudioFxSetChange } from '@shared/mixtapeStudioFxSet'
 import type { AutomationChange } from '@shared/mixtapeTransitionMove'
 import type { useMixtape } from '../useMixtape'
-import { clubCraftMixPresetLanes, type ClubCraftMixPreset } from './clubCraftTransitionPresets'
+import {
+  clubCraftMixPresetLanes,
+  isStemMixPreset,
+  type ClubCraftMixPreset
+} from './clubCraftTransitionPresets'
 import { buildClubCraftPresetEnvelope } from './clubCraftPresetEnvelope'
 import { cloneEnvelope } from './gainEnvelopeEditing'
 import { hasStudioStemAssets } from './mixtapeStudioStem'
@@ -34,7 +38,7 @@ export function useStudioMixPresets(
     const incoming = items.find((item) => item.track.id === target.incoming)
     if (!playlistId || !outgoing || !incoming) return
     if (
-      preset === 'stemBlend' &&
+      isStemMixPreset(preset) &&
       [outgoing, incoming].some(({ track }) => !hasStudioStemAssets(track))
     )
       return

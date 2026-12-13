@@ -11,8 +11,17 @@ export type ClubCraftPresetLane = {
   points: readonly Keyframe[]
 }
 
-export type ClubCraftMixPreset = 'bassSwap' | 'stemBlend'
+export type StemMixPreset = 'stemBlend' | 'stemCrossfadeAll' | 'stemSwap' | 'stemFull'
+export type ClubCraftMixPreset = 'bassSwap' | StemMixPreset
 export type StudioTransitionPreset = 'crossfade' | 'low' | 'mid' | 'high' | ClubCraftMixPreset
+export function isStemMixPreset(preset: StudioTransitionPreset): preset is StemMixPreset {
+  return (
+    preset === 'stemBlend' ||
+    preset === 'stemCrossfadeAll' ||
+    preset === 'stemSwap' ||
+    preset === 'stemFull'
+  )
+}
 export type PresetBeatClock = { beatAt: (sec: number) => number; timeAt: (beat: number) => number }
 
 const lanes: Record<ClubCraftMixPreset, readonly ClubCraftPresetLane[]> = {
@@ -134,6 +143,108 @@ const lanes: Record<ClubCraftMixPreset, readonly ClubCraftPresetLane[]> = {
         [1, 0]
       ]
     }
+  ],
+  stemCrossfadeAll: [
+    { param: 'volume', side: 'incoming', points: [[0, 1]] },
+    { param: 'volume', side: 'outgoing', points: [[0, 1]] },
+    {
+      param: 'drums',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.5, 0.9],
+        [1, 1]
+      ]
+    },
+    {
+      param: 'drums',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.5, 0.9],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'bass',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [1, 1]
+      ]
+    },
+    {
+      param: 'bass',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'inst',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [1, 1]
+      ]
+    },
+    {
+      param: 'inst',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'vocal',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [1, 1]
+      ]
+    },
+    {
+      param: 'vocal',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [1, 0]
+      ]
+    }
+  ],
+  stemSwap: [
+    { param: 'volume', side: 'incoming', points: [[0, 1]] },
+    { param: 'volume', side: 'outgoing', points: [[0, 1]] },
+    ...(['drums', 'bass', 'inst', 'vocal'] as const).flatMap<ClubCraftPresetLane>((param) => [
+      {
+        param,
+        side: 'incoming',
+        points: [
+          [0, 0],
+          [0.5, 0, 0.01],
+          [0.5, 1]
+        ]
+      },
+      {
+        param,
+        side: 'outgoing',
+        points: [
+          [0, 1],
+          [0.5, 1, 0.01],
+          [0.5, 0]
+        ]
+      }
+    ])
+  ],
+  stemFull: [
+    { param: 'volume', side: 'incoming', points: [[0, 1]] },
+    { param: 'volume', side: 'outgoing', points: [[0, 1]] },
+    ...(['drums', 'bass', 'inst', 'vocal'] as const).flatMap<ClubCraftPresetLane>((param) => [
+      { param, side: 'incoming', points: [[0, 1]] },
+      { param, side: 'outgoing', points: [[0, 1]] }
+    ])
   ]
 }
 

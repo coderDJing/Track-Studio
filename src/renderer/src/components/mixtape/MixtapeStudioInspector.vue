@@ -11,7 +11,10 @@ import type { useMixtape } from '../../composables/useMixtape'
 import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
 import type { StudioStemPreparation } from '../../composables/mixtape/mixtapeStudioStem'
 import type { useTransitionAudition } from '../../composables/mixtape/useTransitionAudition'
-import type { StudioTransitionPreset } from '../../composables/mixtape/clubCraftTransitionPresets'
+import {
+  isStemMixPreset,
+  type StudioTransitionPreset
+} from '../../composables/mixtape/clubCraftTransitionPresets'
 import { studioTransitionEffects } from '@shared/mixtapeStudioTransitionFx'
 import type { StudioTransitionFxControls } from '../../composables/mixtape/useStudioTransitionFx'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
@@ -87,7 +90,7 @@ const stems = studioStemParams.map((id) => ({
   label: 'mixtape.studio.stemParam.' + id
 }))
 const tonePresets = ['crossfade', 'low', 'mid', 'high', 'bassSwap'] as const
-const stemPresets = ['stemBlend'] as const
+const stemPresets = ['stemBlend', 'stemCrossfadeAll', 'stemSwap', 'stemFull'] as const
 const transitionAudition = computed(
   () =>
     !!props.audition.session.value &&
@@ -316,7 +319,7 @@ const curveOptions = computed(() => {
           :key="preset"
           :data-preset="preset"
           type="button"
-          :disabled="presetBusy || (preset === 'stemBlend' && !!stemPreparation)"
+          :disabled="presetBusy || (isStemMixPreset(preset) && !!stemPreparation)"
           @click="emit('preset', preset)"
         >
           {{ t('mixtape.audition.' + preset) }}

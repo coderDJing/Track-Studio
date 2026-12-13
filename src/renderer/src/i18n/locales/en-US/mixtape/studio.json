@@ -890,6 +890,8 @@
   "trackGridEditedHint": "Beatgrid edited in this project (library grid unchanged)",
   "trackGridDynamic": "Dynamic · Fix BPM",
   "trackGridFixHint": "Dynamic/warped beatgrid active. Click to lock to a single fixed BPM.",
+  "channelReset": "Reset track channel (Gain / Comp / Pan)",
+  "channelResetAll": "Reset all channels",
   "stems": {
     "needed": "Prepare transition stems",
     "preparing": "Separating stems ({percent}%)",

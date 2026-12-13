@@ -1,4 +1,5 @@
 import {
+  isStemMixPreset,
   projectClubCraftCurve,
   type ClubCraftMixPreset,
   type ClubCraftPresetLane
@@ -27,7 +28,7 @@ export function buildClubCraftPresetEnvelope(input: {
     duration,
     points: base,
     curve: projectClubCraftCurve(param, lane.points, target, target.beatClock),
-    absoluteLevel: param !== 'volume' || preset === 'stemBlend'
+    absoluteLevel: param !== 'volume' || isStemMixPreset(preset)
   })
   return { field, base, after }
 }

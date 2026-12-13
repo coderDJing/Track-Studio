@@ -38,7 +38,7 @@ import { zoomToTimelineRange } from './timelineRangeZoom'
 import { useStudioTrackFx } from './useStudioTrackFx'
 import { useStudioTransitionFx } from './useStudioTransitionFx'
 import { useStudioMixPresets } from './useStudioMixPresets'
-import type { StudioTransitionPreset } from './clubCraftTransitionPresets'
+import { isStemMixPreset, type StudioTransitionPreset } from './clubCraftTransitionPresets'
 import {
   studioSampleOffset,
   studioTempoLaneHeight,
@@ -660,8 +660,8 @@ export function useMixtapeStudioUi(
     if (!row || !key || presetBusy.value) return
     const target = ui.audition.resolveTarget(row, row.start + (row.end - row.start) / 2, true)
     if (!target?.pair) return
-    if (preset === 'bassSwap' || preset === 'stemBlend') {
-      if (preset === 'stemBlend' && missingStems.value.length) return
+    if (preset === 'bassSwap' || isStemMixPreset(preset)) {
+      if (isStemMixPreset(preset) && missingStems.value.length) return
       selectStudioCurve(preset === 'bassSwap' ? 'low' : 'drums')
       void applyBuiltIn(preset, target.pair, key)
       return

@@ -18,6 +18,8 @@ import {
   sampleSourceDuration
 } from '@renderer/composables/mixtape/timelineSampleClips'
 import type { StudioMarker } from '@shared/mixtapeStudioMarkers'
+import { formatPlayerTime } from '@shared/playerTime'
+import { listTransitionRanges } from '@renderer/composables/mixtape/transitionDirectory'
 
 const { mix, markers } = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -49,6 +51,21 @@ const scrollPercent = computed(() =>
     : 0
 )
 const hasArrangement = computed(() => mix.timelineDurationSec.value > 0)
+const totalDurationLabel = computed(() =>
+  hasArrangement.value ? formatPlayerTime(mix.timelineDurationSec.value) : ''
+)
+const transitionZones = computed(() => {
+  if (!hasArrangement.value) return []
+  const scale = mix.resolveSampleTimelineScale()
+  const ranges = listTransitionRanges(mix.laneTracks.value.flat(), mix.resolveTrackDurationSeconds)
+  return ranges.map((row, index) => ({
+    key: `${index}:${row.start.toFixed(3)}`,
+    style: mix.resolveOverviewTrackStyle({
+      startX: TIMELINE_SIDE_PADDING_PX + row.start * scale,
+      width: Math.max(2, (row.end - row.start) * scale)
+    })
+  }))
+})
 const hasPhrasePair = computed(
   () => mix.tracks.value.filter((track) => track.studioSongStructure?.sections.length).length >= 2
 )
@@ -127,6 +144,9 @@ function nudgeOverview(event: KeyboardEvent) {
         :title="t('mixtape.studio.workspace.overviewHint')"
         >{{ t('mixtape.studio.timelineOverview') }}</bubbleBoxTrigger
       >
+      <span v-if="totalDurationLabel" class="studio-overview-duration">{{
+        totalDurationLabel
+      }}</span>
       <bubbleBoxTrigger
         tag="button"
         wrapper-tag="span"
@@ -179,6 +199,13 @@ function nudgeOverview(event: KeyboardEvent) {
         </div>
       </div>
       <template v-if="hasArrangement">
+        <i
+          v-for="zone in transitionZones"
+          :key="zone.key"
+          class="overview-transition-zone"
+          :style="zone.style"
+          aria-hidden="true"
+        />
         <i
           v-for="flag in flags"
           :key="flag.id"
@@ -247,6 +274,22 @@ function nudgeOverview(event: KeyboardEvent) {
 </template>
 
 <style scoped lang="scss">
+.overview-transition-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--studio-transition) 28%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--studio-transition) 55%, transparent);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.studio-overview-duration {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-weak);
+  white-space: nowrap;
+}
 .overview-flag {
   position: absolute;
   top: 0;

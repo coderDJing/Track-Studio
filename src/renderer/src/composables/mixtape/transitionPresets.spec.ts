@@ -118,6 +118,31 @@ describe('transition presets', () => {
     const vocal = stemBlend.find((lane) => lane.side === 'incoming' && lane.param === 'vocal')!
     expect(projectClubCraftCurve('drums', drums.points, pair).at(-1)).toEqual({ sec: 6, gain: 1 })
     expect(projectClubCraftCurve('vocal', vocal.points, pair)).toContainEqual({ sec: 10, gain: 0 })
+
+    const crossfadeAll = clubCraftMixPresetLanes('stemCrossfadeAll')
+    const cfDrums = crossfadeAll.find((l) => l.side === 'outgoing' && l.param === 'drums')!
+    expect(projectClubCraftCurve('drums', cfDrums.points, pair)).toEqual([
+      { sec: 4, gain: 1 },
+      { sec: 8, gain: 0.9 },
+      { sec: 12, gain: 0 }
+    ])
+
+    const swap = clubCraftMixPresetLanes('stemSwap')
+    const swapOutVocal = swap.find((l) => l.side === 'outgoing' && l.param === 'vocal')!
+    const swapInVocal = swap.find((l) => l.side === 'incoming' && l.param === 'vocal')!
+    expect(projectClubCraftCurve('vocal', swapOutVocal.points, pair)).toEqual([
+      { sec: 4, gain: 1 },
+      { sec: 7.995, gain: 1 },
+      { sec: 8, gain: 0 }
+    ])
+    expect(projectClubCraftCurve('vocal', swapInVocal.points, pair)).toEqual([
+      { sec: 4, gain: 0 },
+      { sec: 7.995, gain: 0 },
+      { sec: 8, gain: 1 }
+    ])
+
+    const full = clubCraftMixPresetLanes('stemFull')
+    expect(full.every((l) => l.points.length === 1 && l.points[0][1] === 1)).toBe(true)
   })
 
   it('rejoins an interior edit smoothly while preserving the envelope outside', () => {

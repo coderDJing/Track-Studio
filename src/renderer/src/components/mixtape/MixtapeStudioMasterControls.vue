@@ -114,6 +114,24 @@ async function saveChannel(id: string, channel: TrackChannel) {
   await save({ tracks: { [id]: channel } })
   previewStudioChannel(id, studioMaster.value?.tracks?.[id] ?? neutralChannel)
 }
+const hasModifiedChannels = computed(() => {
+  const tracks = studioMaster.value?.tracks
+  if (!tracks) return false
+  return Object.values(tracks).some(
+    (ch) => ch && (ch.gain !== 0 || ch.compression !== 0 || ch.balance !== 0)
+  )
+})
+async function resetAllChannels() {
+  if (disabled.value || !hasModifiedChannels.value) return
+  const tracks = studioMaster.value?.tracks
+  if (!tracks) return
+  const cleared: Record<string, TrackChannel> = {}
+  for (const id of Object.keys(tracks)) {
+    cleared[id] = { ...neutralChannel }
+    previewStudioChannel(id, neutralChannel)
+  }
+  await save({ tracks: cleared })
+}
 function toggle(key: Bank | 'autoGain') {
   void save(
     key === 'compressor'
@@ -156,6 +174,16 @@ function text(param: Param) {
         @click="showPlugins"
       >
         ＋ VST3 <template v-if="rack.chain.value.length">· {{ rack.chain.value.length }}</template>
+      </button>
+      <button
+        v-if="mixer && hasModifiedChannels"
+        type="button"
+        class="master-reset-channels"
+        data-master-reset-channels
+        :disabled="disabled"
+        @click="resetAllChannels"
+      >
+        {{ t('mixtape.studio.channelResetAll') }}
       </button>
       <span>{{ t(plugins ? 'mixtape.studio.masterVstHint' : 'mixtape.studio.faderHint') }}</span>
     </nav>

@@ -94,6 +94,29 @@ function meter(id: string) {
   const peak = channelPeaks.get(id) ?? 0
   return Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak))) + '%'
 }
+function peakText(id: string) {
+  const peak = channelPeaks.get(id) ?? 0
+  if (peak <= 0.0001) return '−∞'
+  if (peak > 1) return 'CLIP'
+  const db = 20 * Math.log10(peak)
+  return `${db.toFixed(1)} dB`
+}
+function isModified(id: string) {
+  const ch = current(id)
+  return ch.gain !== 0 || ch.compression !== 0 || ch.balance !== 0
+}
+function resetChannel(id: string) {
+  if (props.disabled || !isModified(id)) return
+  draft.value = undefined
+  previewStudioChannel(id, neutralChannel)
+  emit('save', id, { ...neutralChannel })
+}
+function toggleSolo(laneIndex: number) {
+  props.mix.laneMonitor.select(props.mix.laneMonitor.solo.value === laneIndex ? null : laneIndex)
+}
+function toggleMute(laneIndex: number) {
+  props.mix.laneMonitor.toggleMute(laneIndex)
+}
 </script>
 <template>
   <div ref="list" class="track-mixer" @wheel="scroll">
@@ -104,20 +127,64 @@ function meter(id: string) {
       :aria-label="song.title"
       :class="{ active: playing.includes(song.id), second: song.laneIndex === 1 }"
     >
-      <BubbleBoxTrigger
-        tag="button"
-        type="button"
-        :title="t('mixtape.studio.channelLocate', { title: song.title })"
-        @click="emit('locate', song.id)"
-      >
-        <b>{{ song.order }}</b
-        ><span>{{ song.title }}</span>
-      </BubbleBoxTrigger>
-      <div class="level">
-        <i
-          :class="{ hot: (channelPeaks.get(song.id) ?? 0) > 1 }"
-          :style="{ width: meter(song.id) }"
-        ></i>
+      <div class="strip-head">
+        <BubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="strip-title"
+          :title="t('mixtape.studio.channelLocate', { title: song.title })"
+          @click="emit('locate', song.id)"
+        >
+          <b>{{ song.order }}</b
+          ><span>{{ song.title }}</span>
+        </BubbleBoxTrigger>
+        <div class="strip-actions">
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="strip-chip"
+            :aria-pressed="mix.laneMonitor.solo.value === song.laneIndex"
+            :title="t('mixtape.studio.soloTrack')"
+            :aria-label="t('mixtape.studio.soloTrack')"
+            @click="toggleSolo(song.laneIndex)"
+            >S</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="strip-chip is-mute"
+            :aria-pressed="mix.laneMonitor.muted.value.has(song.laneIndex)"
+            :title="t('mixtape.studio.muteSong')"
+            :aria-label="t('mixtape.studio.muteSong')"
+            @click="toggleMute(song.laneIndex)"
+            >M</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="strip-chip"
+            data-channel-reset
+            :disabled="disabled || !isModified(song.id)"
+            :title="t('mixtape.studio.channelReset')"
+            :aria-label="t('mixtape.studio.channelReset')"
+            @click="resetChannel(song.id)"
+            >↺</BubbleBoxTrigger
+          >
+        </div>
+      </div>
+      <div class="level-row">
+        <div class="level">
+          <i
+            :class="{ hot: (channelPeaks.get(song.id) ?? 0) > 1 }"
+            :style="{ width: meter(song.id) }"
+          ></i>
+        </div>
+        <span class="level-db" :class="{ hot: (channelPeaks.get(song.id) ?? 0) > 1 }">{{
+          peakText(song.id)
+        }}</span>
       </div>
       <label v-for="key in keys" :key="key">
         {{ t('mixtape.studio.channel_' + key) }}
@@ -163,11 +230,18 @@ section.active {
   border-top-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
-button {
+.strip-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  width: 100%;
+  gap: 4px;
+  min-width: 0;
+}
+.strip-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
   height: 25px;
   background: none;
   border: none;
@@ -176,23 +250,77 @@ button {
   cursor: pointer;
   padding: 0;
 }
-button:hover {
+.strip-title:hover {
   color: var(--accent);
 }
-button span {
+.strip-title span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   font-weight: 600;
 }
+.strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.strip-chip {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text-weak);
+  font: 10px var(--font-mono, monospace);
+  font-weight: 600;
+  cursor: pointer;
+}
+.strip-chip:enabled:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.strip-chip[aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 24%, var(--bg));
+}
+.strip-chip.is-mute[aria-pressed='true'] {
+  border-color: var(--studio-amber);
+  background: color-mix(in srgb, var(--studio-amber) 30%, var(--bg));
+}
+.strip-chip:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 b {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
+.level-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
 .level {
+  flex: 1;
   height: 4px;
   background: var(--border);
-  margin: 2px 0 6px;
+}
+.level-db {
+  flex: none;
+  min-width: 44px;
+  text-align: right;
+  font: 10px var(--font-mono, monospace);
+  color: var(--text-weak);
+}
+.level-db.hot {
+  color: var(--mixtape-error-soft);
+  font-weight: 700;
 }
 .level i {
   display: block;
@@ -232,10 +360,10 @@ output {
   section {
     padding-block: 0;
   }
-  button {
+  .strip-title {
     height: 21px;
   }
-  .level {
+  .level-row {
     margin: 0 0 2px;
   }
   label {
