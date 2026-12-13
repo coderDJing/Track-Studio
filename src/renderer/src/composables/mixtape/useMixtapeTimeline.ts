@@ -1,4 +1,3 @@
-import { projectPreRenderRange } from './timelinePixelMath'
 import type { createLaneMonitor } from './mixtapeLaneMonitor'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import { createSampleArrangement } from './mixtapeSampleLinks'
@@ -49,6 +48,11 @@ import { createTimelineWorkerBridgeModule } from '@renderer/composables/mixtape/
 import { createTimelineWatchAndMountModule } from '@renderer/composables/mixtape/timelineWatchAndMount'
 import { setupTimelineVisualScaleLifecycle } from '@renderer/composables/mixtape/timelineVisualScaleLifecycle'
 import { createTimelineViewportModule } from '@renderer/composables/mixtape/timelineViewport'
+import {
+  buildWaveformPreRenderQueueFromContext,
+  buildWorkerFramePreRenderTasksFromContext,
+  buildWorkerPreRenderTasksFromContext
+} from '@renderer/composables/mixtape/timelinePreRenderTasks'
 import type { useStudioDisplay } from './useStudioDisplay'
 type UseMixtapeTimelineOptions = {
   display: ReturnType<typeof useStudioDisplay>
@@ -281,117 +285,32 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     pruneWaveformTileCache()
   }
 
-  const resolvePreRenderZoomLevels = () => {
-    const levels = new Set([resolveRenderZoomLevel(normalizedRenderZoom.value)])
-    if (MIXTAPE_SUMMARY_ZOOM > 0) levels.add(resolveRenderZoomLevel(MIXTAPE_SUMMARY_ZOOM))
-    return Array.from(levels)
-  }
-
-  const resolvePreRenderRange = (
-    currentZoomValue: number,
-    targetZoomValue: number,
-    totalWidth: number
-  ) => {
-    const viewport =
-      (timelineScrollRef.value?.osInstance()?.elements().viewport as HTMLElement | undefined) ||
-      null
-    const width = Math.max(0, Math.floor(viewport?.clientWidth || timelineViewportWidth.value))
-    const scrollLeft = Math.max(
-      0,
-      Math.floor(viewport?.scrollLeft || timelineScrollLeft.value || 0)
-    )
-    return projectPreRenderRange(
-      width,
-      scrollLeft,
-      totalWidth,
-      resolveRenderPxPerSec(currentZoomValue),
-      resolveRenderPxPerSec(targetZoomValue)
-    )
-  }
-  const buildWaveformPreRenderQueue = (): WaveformPreRenderTask[] => {
-    const queue: WaveformPreRenderTask[] = []
-    if (!tracks.value.length) return queue
-    const pixelRatio = window.devicePixelRatio || 1
-    const currentZoomValue = normalizedRenderZoom.value
-    const levels = resolvePreRenderZoomLevels()
-    for (const level of levels) {
-      const renderZoomValue = resolveRenderZoomLevel(level)
-      const snapshot = buildSequentialLayoutForZoom(renderZoomValue)
-      const { totalWidth } = snapshot
-      const range = resolvePreRenderRange(currentZoomValue, renderZoomValue, totalWidth)
-      if (range.end <= range.start) continue
-      forEachVisibleLayoutItem(snapshot, range.start, range.end, (item) => {
-        const track = item.track
-        const waveformSources = resolveTrackWaveformSources(track)
-        if (!waveformSources.length) return
-        const laneMetrics = resolveLaneHeightForZoom(renderZoomValue)
-        const trackStartX = item.startX
-        const trackEndX = trackStartX + item.width
-        const visibleStart = Math.max(trackStartX, range.start)
-        const visibleEnd = Math.min(trackEndX, range.end)
-        if (visibleEnd <= visibleStart) return
-        const localStart = visibleStart - trackStartX
-        const localEnd = visibleEnd - trackStartX
-        const tileStartIndex = Math.max(0, Math.floor(localStart / WAVEFORM_TILE_WIDTH))
-        const tileEndIndex = Math.max(
-          tileStartIndex,
-          Math.floor(Math.max(0, localEnd - 1) / WAVEFORM_TILE_WIDTH)
-        )
-
-        for (const waveformSource of waveformSources) {
-          const filePath = waveformSource.filePath
-          if (!filePath) continue
-          const data = waveformDataMap.get(filePath)
-          const raw = rawWaveformDataMap.get(filePath)
-          const isSummary = renderZoomValue <= MIXTAPE_SUMMARY_ZOOM + 0.0001
-          if (!data && !raw && !isSummary) continue
-          if (
-            useRawWaveform.value &&
-            renderZoomValue >= RAW_WAVEFORM_MIN_ZOOM &&
-            !raw &&
-            !isSummary
-          ) {
-            continue
-          }
-          const subLane = resolveWaveformSubLaneMetrics(
-            laneMetrics,
-            waveformSource.laneIndex,
-            waveformSource.laneCount
-          )
-          const ctx = buildTrackRenderContext(track, {
-            renderZoomValue,
-            waveformFilePath: filePath,
-            waveformStemId: waveformSource.stemId,
-            laneHeight: subLane.height
-          })
-          if (!ctx.trackWidth || !Number.isFinite(ctx.trackWidth)) continue
-          const height = Math.max(1, Math.floor(ctx.laneHeight))
-          for (let tileIndex = tileStartIndex; tileIndex <= tileEndIndex; tileIndex += 1) {
-            const tileStart = tileIndex * WAVEFORM_TILE_WIDTH
-            const tileWidth = Math.max(0, Math.min(WAVEFORM_TILE_WIDTH, ctx.trackWidth - tileStart))
-            if (!tileWidth) continue
-            const cacheKey = buildWaveformTileCacheKey(
-              filePath,
-              waveformSource.stemId,
-              tileIndex,
-              renderZoomValue,
-              Math.max(1, Math.floor(tileWidth)),
-              height,
-              pixelRatio,
-              ctx.tempoSnapshot.signature
-            )
-            if (waveformTileCache.has(cacheKey) || waveformTilePending.has(cacheKey)) continue
-            queue.push({
-              ctx,
-              tile: { index: tileIndex, start: tileStart, width: tileWidth },
-              cacheKey
-            })
-          }
-        }
-      })
-    }
-    return queue
-  }
+  const resolvePreRenderTaskContext = () => ({
+    tracks,
+    normalizedRenderZoom,
+    useRawWaveform,
+    timelineScrollRef,
+    timelineViewportWidth,
+    timelineViewportHeight,
+    timelineScrollLeft,
+    timelineScrollTop,
+    waveformDataMap,
+    rawWaveformDataMap,
+    waveformTileCache,
+    waveformTilePending,
+    resolveRenderZoomLevel,
+    resolveRenderPxPerSec,
+    buildSequentialLayoutForZoom,
+    forEachVisibleLayoutItem,
+    resolveLaneHeightForZoom,
+    resolveWaveformSubLaneMetrics,
+    resolveTrackWaveformSources,
+    buildTrackRenderContext,
+    buildWaveformTileCacheKey,
+    buildTimelineRenderPayload
+  })
+  const buildWaveformPreRenderQueue = (): WaveformPreRenderTask[] =>
+    buildWaveformPreRenderQueueFromContext(resolvePreRenderTaskContext())
 
   const processWaveformPreRenderQueue = (token: number) => {
     if (token !== waveformPreRenderToken) return
@@ -440,126 +359,11 @@ export const useMixtapeTimeline = (options: UseMixtapeTimelineOptions) => {
     }, 200)
   }
 
-  const buildWorkerPreRenderTasks = () => {
-    const tasks: Array<{
-      cacheKey: string
-      filePath: string
-      stemId: MixtapeWaveformStemId
-      zoom: number
-      tileIndex: number
-      tileStart: number
-      tileWidth: number
-      trackWidth: number
-      durationSeconds: number
-      tempoSnapshot: SerializedTrackTempoSnapshot
-      laneHeight: number
-      pixelRatio: number
-      timeMapSignature?: string
-    }> = []
-    if (!tracks.value.length) return tasks
-    const pixelRatio = window.devicePixelRatio || 1
-    const currentZoomValue = normalizedRenderZoom.value
-    const levels = resolvePreRenderZoomLevels()
-    for (const level of levels) {
-      const snapshot = buildSequentialLayoutForZoom(level)
-      const { totalWidth } = snapshot
-      const range = resolvePreRenderRange(currentZoomValue, level, totalWidth)
-      if (range.end <= range.start) continue
-      forEachVisibleLayoutItem(snapshot, range.start, range.end, (item) => {
-        const track = item.track
-        const waveformSources = resolveTrackWaveformSources(track)
-        if (!waveformSources.length) return
-        const laneMetrics = resolveLaneHeightForZoom(level)
-        const trackStartX = item.startX
-        const trackEndX = trackStartX + item.width
-        const visibleStart = Math.max(trackStartX, range.start)
-        const visibleEnd = Math.min(trackEndX, range.end)
-        if (visibleEnd <= visibleStart) return
-        const localStart = visibleStart - trackStartX
-        const localEnd = visibleEnd - trackStartX
-        const tileStartIndex = Math.max(0, Math.floor(localStart / WAVEFORM_TILE_WIDTH))
-        const tileEndIndex = Math.max(
-          tileStartIndex,
-          Math.floor(Math.max(0, localEnd - 1) / WAVEFORM_TILE_WIDTH)
-        )
+  const buildWorkerPreRenderTasks = () =>
+    buildWorkerPreRenderTasksFromContext(resolvePreRenderTaskContext())
 
-        for (const waveformSource of waveformSources) {
-          const filePath = waveformSource.filePath
-          if (!filePath) continue
-          const data = waveformDataMap.get(filePath)
-          const raw = rawWaveformDataMap.get(filePath)
-          const isSummary = level <= MIXTAPE_SUMMARY_ZOOM + 0.0001
-          if (!data && !raw && !isSummary) continue
-          if (useRawWaveform.value && level >= RAW_WAVEFORM_MIN_ZOOM && !raw && !isSummary) {
-            continue
-          }
-          const subLane = resolveWaveformSubLaneMetrics(
-            laneMetrics,
-            waveformSource.laneIndex,
-            waveformSource.laneCount
-          )
-          const ctx = buildTrackRenderContext(track, {
-            renderZoomValue: level,
-            waveformFilePath: filePath,
-            waveformStemId: waveformSource.stemId,
-            laneHeight: subLane.height
-          })
-          if (!ctx.trackWidth || !Number.isFinite(ctx.trackWidth)) continue
-          const height = Math.max(1, Math.floor(ctx.laneHeight))
-          for (let tileIndex = tileStartIndex; tileIndex <= tileEndIndex; tileIndex += 1) {
-            const tileStart = tileIndex * WAVEFORM_TILE_WIDTH
-            const tileWidth = Math.max(0, Math.min(WAVEFORM_TILE_WIDTH, ctx.trackWidth - tileStart))
-            if (!tileWidth) continue
-            const cacheKey = buildWaveformTileCacheKey(
-              filePath,
-              waveformSource.stemId,
-              tileIndex,
-              level,
-              Math.max(1, Math.floor(tileWidth)),
-              height,
-              pixelRatio,
-              ctx.tempoSnapshot.signature
-            )
-            tasks.push({
-              cacheKey,
-              filePath,
-              stemId: waveformSource.stemId,
-              zoom: level,
-              tileIndex,
-              tileStart,
-              tileWidth,
-              trackWidth: ctx.trackWidth,
-              durationSeconds: ctx.sourceDurationSeconds,
-              tempoSnapshot: ctx.tempoSnapshot,
-              laneHeight: ctx.laneHeight,
-              pixelRatio,
-              timeMapSignature: ctx.tempoSnapshot.signature
-            })
-          }
-        }
-      })
-    }
-    return tasks
-  }
-
-  const buildWorkerFramePreRenderTasks = () => {
-    const tasks: TimelineRenderPayload[] = []
-    if (!tracks.value.length) return tasks
-    const viewport =
-      (timelineScrollRef.value?.osInstance()?.elements().viewport as HTMLElement | undefined) ||
-      null
-    const widthPx = Math.max(0, Math.floor(viewport?.clientWidth || timelineViewportWidth.value))
-    const heightPx = Math.max(0, Math.floor(viewport?.clientHeight || timelineViewportHeight.value))
-    if (!widthPx || !heightPx) return tasks
-    const startX = Math.round(viewport?.scrollLeft || timelineScrollLeft.value || 0)
-    const startY = Math.round(viewport?.scrollTop || timelineScrollTop.value || 0)
-    const levels = resolvePreRenderZoomLevels()
-    for (const level of levels) {
-      const payload = buildTimelineRenderPayload(widthPx, heightPx, startX, startY, level)
-      if (payload) tasks.push(payload)
-    }
-    return tasks
-  }
+  const buildWorkerFramePreRenderTasks = () =>
+    buildWorkerFramePreRenderTasksFromContext(resolvePreRenderTaskContext())
 
   const startWorkerPreRender = () => {
     if (!isStemMixMode()) return
