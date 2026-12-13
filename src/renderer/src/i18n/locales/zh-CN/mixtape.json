@@ -367,6 +367,7 @@
       "level": "升降选中点 1 dB",
       "fineLevel": "微调选中点 0.1 dB",
       "deletePoint": "删除选中的中间点",
+      "resetPoint": "复位选中节点 / 铺满效果器块",
       "fineDrag": "精细调整",
       "unsnap": "临时关闭吸附",
       "reselect": "范围工具内重新框选",

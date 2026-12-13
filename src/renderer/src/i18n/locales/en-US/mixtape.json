@@ -367,6 +367,7 @@
       "level": "Adjust selected point by 1 dB",
       "fineLevel": "Adjust selected point by 0.1 dB",
       "deletePoint": "Delete selected interior point",
+      "resetPoint": "Reset selected point / fill FX block",
       "fineDrag": "Fine adjustment",
       "unsnap": "Bypass snapping",
       "reselect": "Redraw selection with Range tool",

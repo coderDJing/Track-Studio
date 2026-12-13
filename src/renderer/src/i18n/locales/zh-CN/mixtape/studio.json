@@ -836,6 +836,7 @@
     "end": "设播放头为循环终点"
   },
   "clearRegion": "清除循环选区",
+  "loopSeekPoint": "跳转至循环起点 / 终点（点击 IN / OUT）",
   "markers": "工程标记",
   "markerName": "标记名称",
   "markerNumber": "标记 {n}",

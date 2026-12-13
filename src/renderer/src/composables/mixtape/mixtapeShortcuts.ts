@@ -128,13 +128,14 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       { label: 'mixtape.studio.insertTime', chords: ['Mod+I'] },
       { label: 'mixtape.studio.loopPoint.start', chords: [transportKeys.start] },
       { label: 'mixtape.studio.loopPoint.end', chords: [transportKeys.end] },
+      { label: 'mixtape.studio.loopSeekPoint', chords: ['Alt+Click'] },
       { label: 'mixtape.studio.rulerLoopGesture', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.ripple', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.pan', chords: ['Shift+Wheel'] },
       { label: 'mixtape.shortcuts.cancelLoop', chords: ['Esc'] },
       {
         label: stemMode ? 'mixtape.shortcuts.moveHandoff' : 'mixtape.shortcuts.moveLowHandoff',
-        chords: ['←', '→'],
+        chords: ['←', '→', 'Shift+←', 'Shift+→'],
         hint: stemMode ? 'mixtape.shortcuts.handoffFocus' : 'mixtape.shortcuts.lowHandoffFocus'
       }
     ]
@@ -204,6 +205,9 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       { label: 'mixtape.studio.clearCurveRange', chords: ['Mod+Alt+Backspace'] },
       { label: 'mixtape.studio.gridReset', chords: ['Mod+Shift+Backspace'] },
       { label: 'mixtape.studio.clearSong', chords: ['Mod+Backspace'] },
+      { label: 'mixtape.shortcuts.resetPoint', chords: ['Home'] },
+      { label: 'mixtape.studio.fxDuplicate', chords: ['Mod+D'] },
+      { label: 'mixtape.studio.vstBypass', chords: ['B'] },
       { label: 'mixtape.shortcuts.deletePoint', chords: ['Delete', 'Backspace'] },
       { label: 'mixtape.shortcuts.fineDrag', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.unsnap', chords: ['Alt+Drag'] },

@@ -43,6 +43,14 @@ const startCue = ref<CueBoundary>(0),
   endCue = ref<CueBoundary>(1)
 const bpm = ref(props.initialBpm)
 const quickBpms = [120, 124, 128, 132, 140] as const
+const handleBpmKeydown = (event: KeyboardEvent) => {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  event.preventDefault()
+  const current = Number(bpm.value)
+  const base = Number.isFinite(current) && current > 0 ? current : props.initialBpm
+  const step = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
+  bpm.value = Number(Math.min(999, Math.max(1.01, base + step)).toFixed(2))
+}
 const mix = ref({ ...(readMixSettings() ?? defaultMixSettings) })
 const remember = ref(true)
 const dialogTitle = computed(() =>
@@ -203,6 +211,7 @@ onUnmounted(() => {
                   step="0.01"
                   :disabled="busy"
                   :aria-label="t('mixtape.cueOverlapBpm')"
+                  @keydown="handleBpmKeydown"
                 />
               </label>
             </div>

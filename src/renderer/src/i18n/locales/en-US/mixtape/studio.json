@@ -836,6 +836,7 @@
     "end": "Set loop out at playhead"
   },
   "clearRegion": "Clear loop range",
+  "loopSeekPoint": "Jump to loop in / out (click IN / OUT)",
   "markers": "Project markers",
   "markerName": "Marker name",
   "markerNumber": "Marker {n}",
