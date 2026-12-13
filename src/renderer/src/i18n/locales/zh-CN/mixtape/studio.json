@@ -904,6 +904,10 @@
   "presetRename": "重命名预设",
   "muteRangeAudio": "静音选区音频（不改变位置）",
   "unmuteRangeAudio": "取消静音选区音频",
+  "markerPrev": "跳转到上一个标记",
+  "markerNext": "跳转到下一个标记",
+  "markerCopy": "复制时间戳",
+  "markerCopyTimestamps": "复制所有标记时间戳到剪贴板",
   "stems": {
     "needed": "准备交接分轨",
     "preparing": "正在分轨 {percent}%",

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { markerShortcut } from '../../composables/mixtape/mixtapeShortcuts'
-import { formatTransitionTime } from '@shared/playerTime'
+import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
 import { markerColors, type MarkerColor, type StudioMarker } from '@shared/mixtapeStudioMarkers'
 import type { useStudioMarkers } from '../../composables/mixtape/useStudioMarkers'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -19,6 +19,37 @@ const field = useTemplateRef<HTMLInputElement>('field')
 const color = ref<MarkerColor>('amber')
 const fixedTime = ref<number>()
 const editing = ref<StudioMarker>()
+const copied = ref(false)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+
+const sortedMarkers = computed(() =>
+  [...markers.items.value].filter((m) => m.sec <= duration).sort((a, b) => a.sec - b.sec)
+)
+
+function jumpRelative(direction: -1 | 1) {
+  const list = sortedMarkers.value
+  if (!list.length) return
+  const at = markers.atCursor()
+  const target =
+    direction < 0
+      ? ([...list].reverse().find((m) => m.sec < at - 0.15) ?? list[list.length - 1])
+      : (list.find((m) => m.sec > at + 0.15) ?? list[0])
+  if (target) markers.jump(target)
+}
+
+async function copyTimestamps() {
+  const list = sortedMarkers.value
+  if (!list.length) return
+  const text = list.map((m) => `${formatPlayerTime(m.sec)} ${m.name}`).join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    copied.value = true
+    if (copiedTimer) clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => {
+      copied.value = false
+    }, 1500)
+  } catch {}
+}
 
 function reset() {
   fixedTime.value = undefined
@@ -68,7 +99,10 @@ function shortcut(event: KeyboardEvent) {
   openAt(markers.atCursor())
 }
 onMounted(() => window.addEventListener('keydown', shortcut))
-onUnmounted(() => window.removeEventListener('keydown', shortcut))
+onUnmounted(() => {
+  window.removeEventListener('keydown', shortcut)
+  if (copiedTimer) clearTimeout(copiedTimer)
+})
 
 async function save() {
   const previous = editing.value
@@ -107,6 +141,7 @@ async function rename(marker: StudioMarker, event: Event) {
     aria-haspopup="dialog"
   >
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v12m1-11h8l-2 3 2 3H4" /></svg>
+    <b v-if="markers.items.value.length" class="marker-count">{{ markers.items.value.length }}</b>
   </BubbleBoxTrigger>
   <section
     id="studio-marker-list"
@@ -123,6 +158,41 @@ async function rename(marker: StudioMarker, event: Event) {
   >
     <header>
       <strong>{{ t('mixtape.studio.markers') }}</strong>
+      <div v-if="fixedTime === undefined && sortedMarkers.length" class="marker-head-actions">
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="marker-nav-btn"
+          data-marker-prev
+          :title="t('mixtape.studio.markerPrev')"
+          :aria-label="t('mixtape.studio.markerPrev')"
+          @click="jumpRelative(-1)"
+          >‹</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="marker-nav-btn"
+          data-marker-next
+          :title="t('mixtape.studio.markerNext')"
+          :aria-label="t('mixtape.studio.markerNext')"
+          @click="jumpRelative(1)"
+          >›</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="marker-copy-btn"
+          data-marker-copy
+          :title="t('mixtape.studio.markerCopyTimestamps')"
+          :aria-label="t('mixtape.studio.markerCopyTimestamps')"
+          @click="copyTimestamps"
+          >{{ copied ? '✓' : t('mixtape.studio.markerCopy') }}</BubbleBoxTrigger
+        >
+      </div>
       <span v-if="fixedTime !== undefined">{{ formatTransitionTime(fixedTime) }}</span>
       <kbd v-else>{{ markerShortcut }}</kbd>
     </header>
@@ -224,9 +294,12 @@ async function rename(marker: StudioMarker, event: Event) {
 </template>
 <style scoped>
 .marker-menu {
-  display: grid;
-  place-items: center;
-  width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 24px;
+  padding: 0 4px;
   height: 24px;
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -234,6 +307,26 @@ async function rename(marker: StudioMarker, event: Event) {
   color: var(--text-secondary);
   cursor: pointer;
   anchor-name: --studio-markers;
+}
+.marker-count {
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-amber);
+}
+.marker-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  margin-right: 4px;
+}
+.marker-nav-btn,
+.marker-copy-btn {
+  height: 20px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 1;
 }
 .marker-menu svg {
   width: 14px;
