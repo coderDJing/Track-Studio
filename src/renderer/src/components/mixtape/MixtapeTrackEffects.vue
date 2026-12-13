@@ -3,6 +3,8 @@ import { computed, inject, ref } from 'vue'
 import { fxRecorderKey } from '../../composables/mixtape/studioFxRecorder'
 import { useI18n } from 'vue-i18n'
 import { formatPlayerTime } from '@shared/playerTime'
+import { planDuplicateFxBlock } from '@shared/mixtapeStudioTransitionFx'
+import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useStudioTrackFx } from '../../composables/mixtape/useStudioTrackFx'
 import MixtapeVstRack from './MixtapeVstRack.vue'
@@ -43,6 +45,26 @@ function playSelectedBlock() {
   if (!strip) return
   mix.transitionAudio.seek(Math.max(0, strip.at - 0.5))
   if (!mix.transportPlaying.value) void mix.handleTransportToggle()
+}
+function zoomSelectedBlock() {
+  const strip = selectedStrip.value
+  if (!strip) return
+  const startSec = state.grid.clock.timeAt(strip.block.startBeat)
+  const endSec = state.grid.clock.timeAt(strip.block.endBeat)
+  if (!(endSec > startSec)) return
+  mix.suspendFollowPlayhead()
+  void zoomToTimelineRange(mix, startSec, endSec, 0.72)
+}
+const duplicateRange = computed(() => {
+  const block = state.selected
+  if (!block || !state.controls.insertBlock) return null
+  const range = state.controls.ranges[block.effect]
+  return range ? planDuplicateFxBlock(range) : null
+})
+function duplicateSelectedBlock() {
+  const block = state.selected
+  if (!block || !duplicateRange.value || !state.controls.insertBlock || state.controls.busy) return
+  state.controls.insertBlock(block.effect, duplicateRange.value)
 }
 </script>
 <template>
@@ -124,6 +146,32 @@ function playSelectedBlock() {
             :aria-label="t('mixtape.studio.playTrackBlockHint')"
             @click="playSelectedBlock"
             >▶</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            v-if="selectedStrip"
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="block-step-btn"
+            data-track-block-zoom
+            :disabled="capturing"
+            :title="t('mixtape.studio.zoomTrackBlockHint')"
+            :aria-label="t('mixtape.studio.zoomTrackBlockHint')"
+            @click="zoomSelectedBlock"
+            >⌖</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            v-if="selectedStrip"
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="block-step-btn"
+            data-track-block-duplicate
+            :disabled="capturing || state.controls.busy || !duplicateRange"
+            :title="t('mixtape.studio.duplicateTrackBlockHint')"
+            :aria-label="t('mixtape.studio.duplicateTrackBlockHint')"
+            @click="duplicateSelectedBlock"
+            >⧉</BubbleBoxTrigger
           >
         </template>
         <select

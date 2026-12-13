@@ -1107,6 +1107,8 @@
   "presetDuplicate": "Duplicate preset",
   "resetDisplay": "Reset to defaults",
   "playTrackBlockHint": "Audition from 0.5 s before this FX block",
+  "zoomTrackBlockHint": "Zoom timeline to selected FX block",
+  "duplicateTrackBlockHint": "Duplicate selected FX block right next to it",
   "harmonizePrevProposal": "Previous arrangement proposal",
   "cutEntire": "Keep a portion of the track when splicing.",
   "cutLocked": "Unlock the affected transition before splicing.",
