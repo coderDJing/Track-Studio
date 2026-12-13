@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, useTemplateRef } from 'vue'
 import { STUDIO_SAMPLE_LANE_LIMIT } from '@shared/mixtapeSampleClips'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -30,6 +31,25 @@ const keepZoom = defineModel<boolean>('keepZoom', { required: true })
 const cues = defineModel<boolean>('cues', { required: true })
 const phrases = defineModel<boolean>('phrases', { required: true })
 const ruler = defineModel<boolean>('ruler', { required: true })
+const panel = useTemplateRef<HTMLElement>('panel')
+const hasCustomDisplay = computed(
+  () =>
+    view.value !== 'volume' ||
+    stemView.value !== 1 ||
+    !followTransition.value ||
+    keepZoom.value ||
+    !markers.value ||
+    !cues.value ||
+    !phrases.value ||
+    !ruler.value ||
+    !showGrid.value ||
+    collapseSamples.value ||
+    !showTrackFx.value ||
+    !showTransitionFx.value ||
+    showInput.value ||
+    wheelZoom.value ||
+    showTrackTime.value
+)
 function resetDisplayDefaults() {
   view.value = 'volume'
   stemView.value = 1
@@ -53,6 +73,7 @@ function resetDisplayDefaults() {
     tag="button"
     type="button"
     class="display-menu"
+    :class="{ 'has-custom': hasCustomDisplay }"
     popovertarget="studio-display-options"
     aria-haspopup="dialog"
     :aria-label="t('mixtape.studio.workspace.display')"
@@ -65,10 +86,12 @@ function resetDisplayDefaults() {
   </BubbleBoxTrigger>
   <section
     id="studio-display-options"
+    ref="panel"
     popover="auto"
     role="dialog"
     :aria-label="t('mixtape.studio.workspace.display')"
     @keydown.stop
+    @keydown.esc.prevent="panel?.hidePopover()"
   >
     <strong>{{ t('mixtape.studio.workspace.display') }}</strong>
     <label class="curve-choice"
@@ -146,6 +169,7 @@ function resetDisplayDefaults() {
       type="button"
       class="display-reset-btn"
       data-display-reset
+      :disabled="!hasCustomDisplay"
       @click="resetDisplayDefaults"
     >
       {{ t('mixtape.studio.resetDisplay') }}
@@ -154,6 +178,7 @@ function resetDisplayDefaults() {
 </template>
 <style scoped>
 .display-menu {
+  position: relative;
   display: grid;
   place-items: center;
   width: 25px;
@@ -165,6 +190,16 @@ function resetDisplayDefaults() {
   color: var(--text-secondary);
   cursor: pointer;
   anchor-name: --studio-display;
+}
+.display-menu.has-custom::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--studio-amber);
 }
 .display-menu:hover,
 .display-menu:has(+ :popover-open) {
@@ -246,9 +281,13 @@ input {
   font-size: 11px;
   cursor: pointer;
 }
-.display-reset-btn:hover {
+.display-reset-btn:enabled:hover {
   color: var(--text);
   background: var(--hover);
   border-color: var(--accent);
+}
+.display-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 </style>

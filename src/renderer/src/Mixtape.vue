@@ -641,6 +641,13 @@ function toggleMenuReview() {
                               :render-zoom="renderZoomLevel"
                               :top-offset-px="!item.track.fileMissing && item.width >= 44 ? 34 : 20"
                               @seek="mixtape.transitionAudio.seek"
+                              @play="
+                                (sec) => {
+                                  mixtape.transitionAudio.seek(sec)
+                                  if (!mixtape.transportPlaying.value)
+                                    void mixtape.handleTransportToggle()
+                                }
+                              "
                             />
                             <MixtapeStudioTrackAutomation
                               v-if="!item.track.fileMissing"

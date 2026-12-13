@@ -12,7 +12,7 @@ const props = defineProps<{
   renderZoom: number
   topOffsetPx?: number
 }>()
-const emit = defineEmits<{ seek: [sec: number] }>()
+const emit = defineEmits<{ seek: [sec: number]; play: [sec: number] }>()
 
 const markers = computed(() =>
   buildMixtapeTrackCueMarkers({
@@ -40,7 +40,12 @@ const markers = computed(() =>
       :style="{ left: `${marker.leftPx}px`, '--cue-color': marker.color }"
       @pointerdown.stop
       @mousedown.stop
-      @click.stop="emit('seek', item.startSec + marker.localSec)"
+      @click.stop="
+        $event.shiftKey
+          ? emit('play', item.startSec + marker.localSec)
+          : emit('seek', item.startSec + marker.localSec)
+      "
+      @dblclick.stop="emit('play', item.startSec + marker.localSec)"
     >
       <HotCueMarkersLayer
         v-if="marker.hotCue"
