@@ -208,6 +208,7 @@ const actions = {
   'mixtape.levelCheck.menu': 'health',
   'mixtape.keepVocalsHere': 'artist',
   'mixtape.studio.replacement.menu': 'convert',
+  'mixtape.studio.carousel.playFromTrack': 'play',
   'mixtape.studio.carousel.jumpTrack': 'locate',
   'mixtape.studio.carousel.moveEarlier': 'move',
   'mixtape.studio.carousel.moveLater': 'move',

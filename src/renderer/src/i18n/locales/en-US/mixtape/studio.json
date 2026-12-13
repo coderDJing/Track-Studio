@@ -819,6 +819,7 @@
     "gap": "Gap {time}",
     "noOverlap": "No overlap",
     "jumpTrack": "Locate and jump to track",
+    "playFromTrack": "Play from this track",
     "moveEarlier": "Move earlier",
     "moveLater": "Move later",
     "trackHint": "{name} · Click to locate, double-click to edit in Studio"

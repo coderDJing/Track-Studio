@@ -254,6 +254,7 @@ async function cardMenu(event: MouseEvent | KeyboardEvent, id: string) {
   const valid = () => props.studio.trackOrder.rows.value.some((entry) => entry.id === id)
   const primary: IMenu[] = [{ menuName: 'mixtape.studio.carousel.jumpTrack' }]
   if (!row.item.track.fileMissing && !props.mix.outputRunning.value) {
+    primary.unshift({ menuName: 'mixtape.studio.carousel.playFromTrack' })
     primary.push({ menuName: 'mixtape.adjustGridMenu' })
   }
   primary.push({ menuName: 'mixtape.studio.replacement.menu' })
@@ -270,7 +271,9 @@ async function cardMenu(event: MouseEvent | KeyboardEvent, id: string) {
   const result = await rightClickMenu({ menuArr, clickEvent, isValid: valid })
   if (result === 'cancel') return
   const action = result.menuName
-  if (action === 'mixtape.studio.carousel.jumpTrack') {
+  if (action === 'mixtape.studio.carousel.playFromTrack') {
+    playFromCard(id, row.start)
+  } else if (action === 'mixtape.studio.carousel.jumpTrack') {
     openTrack(id)
     props.mix.transitionAudio.seek(row.start)
   } else if (action === 'mixtape.adjustGridMenu') {

@@ -4,6 +4,7 @@ import MixtapeKeyCue from './MixtapeKeyCue.vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
+import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
@@ -73,10 +74,17 @@ const visible = computed(() =>
     const end = TIMELINE_SIDE_PADDING_PX + row.end * props.scale - props.scrollLeft
     if (end <= 0 || left >= props.viewportWidth) return []
     const clampedLeft = Math.max(0, left)
+    let bars = 0
+    if (row.items.length === 2) {
+      const clock = transitionMusicalClock(row.items[0], props.sourceDurationOf)
+      const value = (clock.beatAt(row.end) - clock.beatAt(row.start)) / 4
+      if (Number.isFinite(value) && value > 0) bars = Number(value.toFixed(1))
+    }
     return [
       {
         row,
         index,
+        bars,
         keyChange:
           row.items.length === 2
             ? row.items[0].track.studioKeyChanges?.[row.items[1].track.id]
@@ -123,7 +131,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
 <template>
   <div class="studio-transition-bar" :aria-label="t('mixtape.studio.transitions')">
     <span
-      v-for="{ row, index, left, width, names, keyChange, fxList, offset } in visible"
+      v-for="{ row, index, bars, left, width, names, keyChange, fxList, offset } in visible"
       :key="row.start"
       class="studio-transition-anchor"
       :style="{ left: left + 'px', width: width + 'px' }"
@@ -139,6 +147,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
           'is-compact': width < 40
         }"
         :title="
+          (bars > 0 ? t('mixtape.transitionSize.bars', { n: bars }) + ' · ' : '') +
           (studio.tempo.independent(row) ? t('mixtape.studio.syncOff') + ' · ' : '') +
           (row.items.length === 2 && !locked(row)
             ? t('mixtape.studio.precision.slideHint', { names })
@@ -166,10 +175,13 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
             width >= 74 ? t('mixtape.studio.transitionNumber', { number: index + 1 }) : index + 1
           }}
         </span>
-        <span v-if="width >= 150 && row.keys.every(Boolean)" class="studio-transition-keys">{{
+        <span v-if="bars > 0 && width >= 118" class="studio-transition-bars">
+          {{ t('mixtape.transitionSize.bars', { n: bars }) }}
+        </span>
+        <span v-if="width >= 165 && row.keys.every(Boolean)" class="studio-transition-keys">{{
           row.keys.join(' → ')
         }}</span>
-        <span v-if="width >= 225" class="studio-transition-names">{{ names }}</span>
+        <span v-if="width >= 240" class="studio-transition-names">{{ names }}</span>
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
         v-if="fxList.length > 0 && width >= 64"
@@ -326,10 +338,14 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   stroke: currentColor;
   stroke-width: 1.6;
 }
+.studio-transition-bars,
 .studio-transition-keys {
   flex: none;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.studio-transition-bars {
+  opacity: 0.85;
 }
 .studio-transition-button {
   min-width: 0;
