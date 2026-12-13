@@ -15,6 +15,10 @@ import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageU
 import type { useMixtapeStudioUi } from '../../composables/mixtape/useMixtapeStudioUi'
 import type { useStudioLoopRegion } from '../../composables/mixtape/useStudioLoopRegion'
 import { useStudioMetronome } from '../../composables/mixtape/studioMetronome'
+import { formatPlayerTime } from '@shared/playerTime'
+import { mixtapeGlobalTempoEnvelope } from '../../composables/mixtape/mixtapeGlobalTempoState'
+import { resolveDefaultGlobalBpmFromTracks } from '../../composables/mixtape/mixtapeGlobalTempoModel'
+import { sampleMixtapeMasterGridBpmAtSec } from '../../composables/mixtape/mixtapeMasterGrid'
 const { mix, pageUi, studio, loopRegion, listening } = defineProps<{
   mix: ReturnType<typeof useMixtape>
   pageUi: ReturnType<typeof useMixtapePageUi>
@@ -178,6 +182,21 @@ function toggleDockPlayback() {
   else if (transportPlaying.value || transportDecoding.value) handleTransportStop()
   else handleTransportPlayFromStart()
 }
+const remainingTimeLabel = computed(() =>
+  mix.timelineDurationSec.value > 0
+    ? '-' + formatPlayerTime(Math.max(0, mix.timelineDurationSec.value - mix.playheadSec.value))
+    : undefined
+)
+const livePlayheadBpm = computed(() => {
+  if (!mix.tracks.value.length) return ''
+  const fallback = resolveDefaultGlobalBpmFromTracks(mix.tracks.value)
+  const bpm = sampleMixtapeMasterGridBpmAtSec(
+    mixtapeGlobalTempoEnvelope.value,
+    mix.playheadSec.value,
+    fallback
+  )
+  return Number.isFinite(bpm) && bpm > 0 ? bpm.toFixed(1) : ''
+})
 </script>
 <template>
   <MixtapeTransportControls
@@ -194,7 +213,9 @@ function toggleDockPlayback() {
     :preloading="transportPreloading"
     :decoding="transportDecoding"
     :current="playheadTimeLabel"
+    :remaining="remainingTimeLabel"
     :duration="timelineDurationLabel"
+    :bpm="livePlayheadBpm"
     :follow="followPlayheadEnabled"
     :volume="mixtapeWindowVolume"
     :can-previous="
@@ -212,6 +233,7 @@ function toggleDockPlayback() {
     @toggle="toggleDockPlayback"
     @follow="handleToggleFollowPlayhead"
     @volume="handleMixtapeWindowVolumeChange"
+    @open-tempo="studio.openTempoLane"
   >
     <template #leading>
       <div class="studio-footer-actions">

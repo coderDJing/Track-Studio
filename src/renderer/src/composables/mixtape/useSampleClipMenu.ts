@@ -4,6 +4,25 @@ import type { StudioFxRange } from '@shared/mixtapeStudioTransitionFx'
 import openContextMenu from '../../components/rightClickMenu'
 import { studioPointMenuKey } from './studioPointMenu'
 
+export function hasSampleAdjustments(clip: MixtapeSampleClip): boolean {
+  return (
+    clip.gainDb !== 0 ||
+    clip.pitchSemitones !== undefined ||
+    (clip.fadeInSec ?? 0) > 0 ||
+    (clip.fadeOutSec ?? 0) > 0
+  )
+}
+
+export function resetSampleAdjustments(clip: MixtapeSampleClip): MixtapeSampleClip {
+  const next: MixtapeSampleClip = { ...clip, gainDb: 0 }
+  delete next.pitchSemitones
+  delete next.fadeInSec
+  delete next.fadeOutSec
+  delete next.fadeInBend
+  delete next.fadeOutBend
+  return next
+}
+
 type MenuProps = {
   clips: MixtapeSampleClip[]
   busy: boolean
@@ -45,10 +64,14 @@ export function useSampleClipMenu(props: MenuProps) {
                   ? [{ menuName: 'mixtape.studio.scratchAddMenu' as const, shortcutKey: 'W' }]
                   : []),
                 { menuName: 'mixtape.studio.splitSample' as const },
-                ...(canJoin ? [{ menuName: 'mixtape.studio.joinSample' as const }] : [])
+                ...(canJoin ? [{ menuName: 'mixtape.studio.joinSample' as const }] : []),
+                { menuName: 'mixtape.studio.duplicateSample' as const }
               ]
             : []),
           { menuName: clip.lastBeatEcho ? 'mixtape.removeSampleEcho' : 'mixtape.sampleEcho' },
+          ...(hasSampleAdjustments(clip)
+            ? [{ menuName: 'mixtape.studio.resetSampleClip' as const }]
+            : []),
           ...(canBounce ? [{ menuName: 'mixtape.studio.bounceSelected' as const }] : []),
           { menuName: 'mixtape.sampleExport' }
         ],

@@ -167,6 +167,8 @@
   "splitSample": "Split sample here",
   "splitPlayhead": "Split sample at playhead",
   "joinSample": "Rejoin adjacent samples",
+  "duplicateSample": "Duplicate sample",
+  "resetSampleClip": "Reset gain, pitch & fades",
   "splitSampleHint": "Split inside the clip, outside its fades. Leave at least 50 ms on each side.",
   "joinSampleHint": "Join adjacent clips with matching source, processing and track links. Remove fades or echo at the seam.",
   "dragRange": "Drag selection to a sample lane",
@@ -908,6 +910,8 @@
   "markerNext": "Jump to next marker",
   "markerCopy": "Copy times",
   "markerCopyTimestamps": "Copy all marker timestamps to clipboard",
+  "clockToggleHint": "Click to toggle elapsed / remaining time",
+  "liveBpmHint": "Live master BPM at playhead. Click to open Master Tempo lane",
   "stems": {
     "needed": "Prepare transition stems",
     "preparing": "Separating stems ({percent}%)",

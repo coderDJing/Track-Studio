@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { inject } from 'vue'
 import MixtapeScratchMenu from './MixtapeScratchMenu.vue'
-import { useSampleClipMenu } from '../../composables/mixtape/useSampleClipMenu'
+import {
+  resetSampleAdjustments,
+  useSampleClipMenu
+} from '../../composables/mixtape/useSampleClipMenu'
+import { sampleRepeatChange } from '../../composables/mixtape/studioSampleRepeat'
 import { studioSampleFxKey } from '../../composables/mixtape/useStudioSampleFx'
 import MixtapeSampleFxOverlay from './MixtapeSampleFxOverlay.vue'
 import { sampleCurveKeys } from '../../composables/mixtape/mixtapeShortcuts'
@@ -466,6 +470,28 @@ async function sampleMenu(event: MouseEvent, clip: MixtapeSampleClip, track?: Mi
       current,
       point
     )
+    return
+  }
+  if (item.menuName === 'mixtape.studio.duplicateSample') {
+    const row = items.value.find((r) => r.clip.id === current.id)
+    if (!row) return
+    const change = sampleRepeatChange(
+      current,
+      row.lane,
+      sampleClipLength(current, row.duration),
+      props.sourceStarts.get(sampleAnchorId(current)),
+      1
+    )
+    if (change.samples.length && (await props.commit(change))) {
+      const id = change.samples[0].id
+      const { arrangementSelection } = props.mix
+      arrangementSelection.value = new Set(['sample:' + id])
+      selectedId.value = id
+    }
+    return
+  }
+  if (item.menuName === 'mixtape.studio.resetSampleClip') {
+    emit('update', resetSampleAdjustments(current))
     return
   }
   if (item.menuName === 'mixtape.studio.bounceSelected') {

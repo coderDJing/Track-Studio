@@ -257,6 +257,8 @@ const actions = {
   'mixtape.studio.clearCurveRange': 'remove',
   'mixtape.studio.splitSample': 'convert',
   'mixtape.studio.joinSample': 'restore',
+  'mixtape.studio.duplicateSample': 'copy',
+  'mixtape.studio.resetSampleClip': 'restore',
   'mixtape.studio.bounceSelected': 'convert',
   'mixtape.sampleExport': 'export',
   'tracks.resetIndependentListSettings': 'restore',

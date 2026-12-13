@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { transportKeys } from '@renderer/composables/mixtape/mixtapeShortcuts'
 import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
@@ -14,7 +14,9 @@ const props = defineProps<{
   playing: boolean
   decoding: boolean
   current: string
+  remaining?: string
   duration: string
+  bpm?: string
   volume: number
   follow: boolean
   canPrevious: boolean
@@ -26,9 +28,18 @@ const emit = defineEmits<{
   jump: [direction: 'previous' | 'next']
   follow: []
   volume: [value: number]
+  openTempo: []
 }>()
 const { t } = useI18n()
 const { formatChord } = useMixtapeShortcutLabels()
+const showRemaining = ref(false)
+const displayedClock = computed(() =>
+  showRemaining.value && props.remaining ? props.remaining : props.current
+)
+function toggleClockMode() {
+  if (!props.remaining) return
+  showRemaining.value = !showRemaining.value
+}
 const panelHint = computed(() =>
   t(props.panelExpanded ? 'mixtape.studio.workspace.collapse' : 'mixtape.studio.workspace.expand')
 )
@@ -51,9 +62,31 @@ const nextTransitionHint = computed(() => {
 <template>
   <footer class="transport-dock transport-dock--studio" @keydown.space.stop>
     <slot name="leading" />
-    <div class="dock-clock">
-      <strong>{{ current }}</strong
-      ><span>/ {{ duration }}</span>
+    <div class="dock-clock-group">
+      <bubbleBoxTrigger
+        tag="button"
+        type="button"
+        class="dock-clock"
+        :title="t('mixtape.studio.clockToggleHint')"
+        :aria-label="t('mixtape.studio.clockToggleHint')"
+        :aria-pressed="showRemaining"
+        @click="toggleClockMode"
+      >
+        <strong>{{ displayedClock }}</strong
+        ><span>/ {{ duration }}</span>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        v-if="bpm"
+        tag="button"
+        type="button"
+        class="dock-bpm"
+        :title="t('mixtape.studio.liveBpmHint')"
+        :aria-label="t('mixtape.studio.liveBpmHint')"
+        @click="emit('openTempo')"
+      >
+        <strong>{{ bpm }}</strong>
+        <span>BPM</span>
+      </bubbleBoxTrigger>
     </div>
     <div class="transport-center">
       <bubbleBoxTrigger
@@ -176,7 +209,7 @@ const nextTransitionHint = computed(() => {
   grid-column: 2;
   grid-row: 1;
 }
-.transport-dock--studio .dock-clock {
+.transport-dock--studio .dock-clock-group {
   grid-column: 3;
   grid-row: 1;
 }
@@ -237,14 +270,29 @@ const nextTransitionHint = computed(() => {
     opacity: 0.4;
   }
 }
+.dock-clock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .dock-clock {
   display: flex;
   align-items: baseline;
   gap: 6px;
-
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
   font-family: inherit;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.dock-clock:hover {
+  border-color: var(--border);
+  background: var(--hover);
 }
 .dock-clock strong {
   font-size: 17px;
@@ -253,6 +301,33 @@ const nextTransitionHint = computed(() => {
 .dock-clock span {
   font-size: 11px;
   color: var(--text-weak);
+}
+.dock-bpm {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dock-bpm:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.dock-bpm strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.dock-bpm span {
+  font-size: 9px;
+  color: var(--text-weak);
+  letter-spacing: 0.03em;
 }
 .dock-volume {
   display: flex;
@@ -272,7 +347,7 @@ const nextTransitionHint = computed(() => {
     order: 1;
     margin-inline-start: auto;
   }
-  .dock-clock {
+  .dock-clock-group {
     order: 2;
   }
   .transport-view {
@@ -304,7 +379,7 @@ const nextTransitionHint = computed(() => {
   .transport-center {
     margin-inline-start: 0;
   }
-  .dock-clock {
+  .dock-clock-group {
     order: 1;
   }
   .transport-view {
@@ -321,7 +396,8 @@ const nextTransitionHint = computed(() => {
   }
 }
 @media (max-width: 760px) {
-  .dock-clock span {
+  .dock-clock span,
+  .dock-bpm {
     display: none;
   }
   .transport-dock {

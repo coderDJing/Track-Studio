@@ -167,6 +167,8 @@
   "splitSample": "在此处分割片段",
   "splitPlayhead": "在播放头处分割片段",
   "joinSample": "重新拼接相邻片段",
+  "duplicateSample": "复制一份片段",
+  "resetSampleClip": "重置增益、变调与淡入淡出",
   "splitSampleHint": "请在片段内、淡入淡出之外分割，两边至少各留 50 毫秒。",
   "joinSampleHint": "只能拼接同轨上来源连续、处理设置相同且接缝处没有淡化或回声的相邻片段。",
   "dragRange": "将选区拖到采样轨",
@@ -908,6 +910,8 @@
   "markerNext": "跳转到下一个标记",
   "markerCopy": "复制时间戳",
   "markerCopyTimestamps": "复制所有标记时间戳到剪贴板",
+  "clockToggleHint": "点击切换已播放 / 剩余时长",
+  "liveBpmHint": "当前播放头主速度，点击打开主速度轨",
   "stems": {
     "needed": "准备交接分轨",
     "preparing": "正在分轨 {percent}%",

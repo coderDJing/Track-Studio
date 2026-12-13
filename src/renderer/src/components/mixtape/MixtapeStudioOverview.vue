@@ -178,6 +178,7 @@ function nudgeOverview(event: KeyboardEvent) {
       :aria-disabled="!hasArrangement"
       :aria-description="t('mixtape.studio.workspace.overviewHint')"
       @pointerdown="navigation.begin"
+      @dblclick="hasArrangement && fitTimelineProject(mix)"
       @keydown="nudgeOverview"
     >
       <div class="studio-overview-lanes" aria-hidden="true">
