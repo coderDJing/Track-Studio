@@ -256,6 +256,25 @@ function switchSampleFx(id: string) {
   revealSample(sample.start, sample.end, sample.lane)
   props.studio.sampleFx.open(id)
 }
+function moveSampleToPlayhead(id: string) {
+  if (props.ui.sampleClipProps.value.busy || props.mix.outputRunning.value) return
+  const clip = props.mix.sampleClips.clips.value.find((c) => c.id === id)
+  if (!clip) return
+  const targetSec = Math.max(0, Number(props.mix.playheadSec.value.toFixed(4)))
+  if (Math.abs(clip.startSec - targetSec) < 0.01) return
+  props.ui.sampleClipProps.value.onUpdate({ ...clip, startSec: targetSec })
+}
+function duplicateSampleAtPlayhead(id: string) {
+  if (props.ui.sampleClipProps.value.busy || props.mix.outputRunning.value) return
+  const clip = props.mix.sampleClips.clips.value.find((c) => c.id === id)
+  if (!clip) return
+  const targetSec = Math.max(0, Number(props.mix.playheadSec.value.toFixed(4)))
+  void props.ui.saveSampleClip({
+    ...JSON.parse(JSON.stringify(clip)),
+    id: crypto.randomUUID(),
+    startSec: targetSec
+  })
+}
 function unavailableHint(tab: StudioPanel) {
   if ((tab === 'tracks' || tab === 'track') && !props.mix.tracks.value.length)
     return t('mixtape.trackEmptyHint')
@@ -607,6 +626,30 @@ function isolatePhraseStems(
                 }
               "
               >▶</BubbleBoxTrigger
+            >
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="open-sample-fx"
+              :data-sample-move-playhead="sample.id"
+              :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
+              :title="t('mixtape.studio.sampleMovePlayheadHint')"
+              :aria-label="t('mixtape.studio.sampleMovePlayheadHint')"
+              @click="moveSampleToPlayhead(sample.id)"
+              >→|</BubbleBoxTrigger
+            >
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="open-sample-fx"
+              :data-sample-dup-playhead="sample.id"
+              :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
+              :title="t('mixtape.studio.sampleDupPlayheadHint')"
+              :aria-label="t('mixtape.studio.sampleDupPlayheadHint')"
+              @click="duplicateSampleAtPlayhead(sample.id)"
+              >＋</BubbleBoxTrigger
             >
             <BubbleBoxTrigger
               tag="button"

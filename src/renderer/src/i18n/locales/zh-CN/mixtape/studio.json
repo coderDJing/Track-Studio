@@ -968,6 +968,8 @@
   "coverCloseGapHint": "两曲之间存在 {time} 静音空隙，点击一键收紧衔接（支持撤销）",
   "markerGenerateTracks": "按曲目生成",
   "markerGenerateTracksHint": "按整场所有曲目的切入点一键批量生成时间线章节标记（自动跳过已有临近标记）",
+  "sampleMovePlayheadHint": "将该采样片段移动到当前播放头位置（支持撤销）",
+  "sampleDupPlayheadHint": "克隆该采样片段并放置到当前播放头位置（支持撤销）",
   "stemIsolateGroup": "单曲分轨快速隔离",
   "stemIsolateHint": "一键将整首曲目切换为原曲、纯伴奏、纯人声或去鼓组（支持撤销）",
   "stemIsolateFull": "原曲",
