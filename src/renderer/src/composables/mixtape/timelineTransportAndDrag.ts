@@ -5,11 +5,9 @@ import type { createLaneMonitor } from './mixtapeLaneMonitor'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import { applyGraphEnvelopes } from './timelineGraphEnvelopes'
 import { resolveEntryStemIds } from './timelineSampleClips'
-import { createTimelineBeatSeek } from './timelineBeatNavigation'
 import { resolveTransportClockSec, scheduleTransportStart } from './timelineTransportClock'
-import { scrollTimelineViewportToPlayhead } from './timelineFollowPlayhead'
-import { buildTransitionStops, adjacentTransitions } from './transitionNavigation'
-import { computed, ref, shallowRef, type Ref } from 'vue'
+import { createTimelineTransportNavigation } from './timelineTransportNavigation'
+import { ref, shallowRef, type Ref } from 'vue'
 import type { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import { normalizeBeatOffset as normalizeBeatOffsetByGrid } from '@renderer/composables/mixtape/beatSyncModel'
@@ -141,31 +139,7 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   const transportPreloadFailed = ref(0)
   const playheadSec = ref(0)
   const playheadVisible = ref(false)
-  const transitionStops = computed(() =>
-    buildTransitionStops(
-      timelineLayout.value.layout,
-      resolveTrackDurationSeconds,
-      resolveTrackSourceDurationSeconds
-    )
-  )
-  const selectedTransitionStart = ref<number | null>(null)
-  const adjacent = computed(() =>
-    adjacentTransitions(
-      transitionStops.value,
-      playheadVisible.value ? playheadSec.value : -Infinity,
-      selectedTransitionStart.value
-    )
-  )
-  let pendingPlayheadSec: number | null = null
   const transportError = ref('')
-  const followPlayheadRequested = ref(false)
-  const followPlayheadSuspended = ref(false)
-  const followPlayheadEnabled = computed(
-    () => followPlayheadRequested.value && !followPlayheadSuspended.value
-  )
-  const suspendFollowPlayhead = () => {
-    if (followPlayheadRequested.value) followPlayheadSuspended.value = true
-  }
 
   let studioAudioTimer = 0
   let transportBaseSec = 0
@@ -439,61 +413,6 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     return total
   }
 
-  const resolveTimelineViewportEl = () =>
-    ((timelineScrollRef.value?.osInstance()?.elements().viewport as HTMLElement | undefined) ||
-      null) as HTMLElement | null
-
-  const locateTrackOnTimeline = (trackId: string) => {
-    const item = timelineLayout.value.layout.find(({ track }) => track.id === trackId)
-    if (!item) return false
-    pendingPlayheadSec = null
-    selectedTransitionStart.value = null
-    stopTransport()
-    playheadSec.value = item.startSec
-    playheadVisible.value = true
-    const viewport = resolveTimelineViewportEl()
-    if (viewport) {
-      viewport
-        .querySelector(`[data-mixtape-item-id="${CSS.escape(trackId)}"]`)
-        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      viewport.scrollLeft = Math.max(0, item.startX - 32)
-      syncTimelineScrollState()
-    }
-    return true
-  }
-
-  const isTimelineManualScrolling = () =>
-    Boolean(isTimelinePanning?.value || isOverviewDragging?.value)
-
-  const syncTimelineScrollByPlayhead = (timelineSec: number, reveal = false) => {
-    if (!reveal && !followPlayheadEnabled.value) return
-    if (isTimelineManualScrolling()) return
-    const viewport = resolveTimelineViewportEl()
-    if (
-      !viewport ||
-      (!reveal && viewport.closest('.timeline')?.getAttribute('data-envelope-editing') === 'true')
-    )
-      return
-    const viewportWidth = Math.max(
-      1,
-      Number(viewport.clientWidth || timelineViewportWidth.value || 0)
-    )
-    const layoutTotalWidth = Math.max(0, Number(timelineLayout.value.totalWidth || 0))
-    const pxPerSec = Math.max(0.0001, resolveRenderPxPerSec(normalizedRenderZoom.value))
-    const playheadX = clampNumber(
-      resolveTimelineDisplayX(timelineSec, pxPerSec, layoutTotalWidth),
-      0,
-      layoutTotalWidth
-    )
-    scrollTimelineViewportToPlayhead({
-      viewport,
-      viewportWidth,
-      layoutTotalWidth,
-      playheadX,
-      syncScrollState: syncTimelineScrollState
-    })
-  }
-
   const currentPlayheadSec = () =>
     transportPlaying.value && transportAudioCtx
       ? resolveTransportClockSec(
@@ -510,48 +429,55 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
     playheadSec.value = Math.min(resolveTransportDuration(), current)
   }
 
-  const resolveTransportMinStartSec = () => {
-    const snapshot = buildSequentialLayoutForZoom(normalizedRenderZoom.value)
-    if (!snapshot.layout.length) return 0
-    return snapshot.layout.reduce((minSec: number, item: { startSec: number }) => {
-      const startSec = Number(item.startSec)
-      if (!Number.isFinite(startSec)) return minSec
-      return Math.min(minSec, startSec)
-    }, 0)
-  }
-
   const handleTransportStop = () => {
     finishTransportPlayback()
     // 暂停时保持播放中线可见，只在真正停止时隐藏
   }
 
-  const resolveTransportRestartSec = () => {
-    const total = resolveTransportDuration()
-    if (!total) return 0
-    const minStartSec = resolveTransportMinStartSec()
-    if (playheadSec.value >= total - 0.05) return minStartSec
-    return clampNumber(playheadSec.value, minStartSec, total)
-  }
-
-  const resolveRulerSeekSec = (event: MouseEvent) => {
-    const target = event.currentTarget as HTMLElement | null
-    if (!target) return resolveTransportRestartSec()
-    const rect = target.getBoundingClientRect()
-    const rulerWidth = rect.width || 0
-    if (!rulerWidth) return resolveTransportRestartSec()
-    const localRatio = clampNumber((event.clientX - rect.left) / rulerWidth, 0, 1)
-    const pxPerSec = Math.max(0.0001, resolveRenderPxPerSec(normalizedRenderZoom.value))
-    const totalWidth = Math.max(0, timelineLayout.value.totalWidth)
-    if (totalWidth <= 0) return 0
-    const viewportWidth = Math.max(1, Number(timelineViewportWidth.value) || rulerWidth)
-    const maxScroll = Math.max(0, totalWidth - viewportWidth)
-    const viewportStartX = clampNumber(Number(timelineScrollLeft.value) || 0, 0, maxScroll)
-    const targetX = clampNumber(viewportStartX + localRatio * viewportWidth, 0, totalWidth)
-    const totalSec = Math.max(0, timelineDurationSec.value)
-    const sec = resolveTimelineSecByX(targetX, pxPerSec)
-    if (!Number.isFinite(sec) || sec <= 0) return 0
-    return clampNumber(sec, 0, totalSec)
-  }
+  const {
+    selectedTransitionStart,
+    followPlayheadEnabled,
+    suspendFollowPlayhead,
+    resumeFollowPlayhead,
+    clearPendingPlayhead,
+    getPendingPlayheadSec,
+    locateTrackOnTimeline,
+    syncTimelineScrollByPlayhead,
+    resolveTransportMinStartSec,
+    resolveTransportRestartSec,
+    seekPlayhead,
+    transitionNavigation,
+    handleRulerSeek,
+    handleToggleFollowPlayhead
+  } = createTimelineTransportNavigation({
+    tracks,
+    sampleClips: ctx.sampleClips,
+    timelineLayout,
+    normalizedRenderZoom,
+    timelineScrollRef,
+    timelineScrollLeft,
+    timelineViewportWidth,
+    isTimelinePanning,
+    isOverviewDragging,
+    timelineDurationSec,
+    playheadSec,
+    playheadVisible,
+    transportPlaying,
+    transportDecoding,
+    transportPreloading,
+    clampNumber,
+    buildSequentialLayoutForZoom,
+    resolveRenderPxPerSec,
+    resolveTimelineDisplayX,
+    resolveTimelineSecByX,
+    resolveTrackDurationSeconds,
+    resolveTrackSourceDurationSeconds,
+    resolveTransportDuration,
+    currentPlayheadSec,
+    syncTimelineScrollState,
+    stopTransport,
+    startTransportFrom: (sec, transitionStart) => startTransportFrom(sec, transitionStart)
+  })
 
   const { stream, renderMixRange, renderMixtapeOutputWav } = createTimelineTransportRenderWavModule(
     {
@@ -643,8 +569,8 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   }
 
   const startTransportFrom = async (rawStartSec: number, transitionStart: number | null = null) => {
-    followPlayheadSuspended.value = false
-    pendingPlayheadSec = null
+    resumeFollowPlayhead()
+    clearPendingPlayhead()
     selectedTransitionStart.value = transitionStart
     stopTransport()
     const version = ++transportVersion
@@ -909,76 +835,12 @@ export const createTimelineTransportAndDragModule = (ctx: TimelineTransportAndDr
   }
 
   const handleTransportPlayFromStart = () => {
-    if (pendingPlayheadSec !== null && playheadSec.value === pendingPlayheadSec) {
-      void startTransportFrom(pendingPlayheadSec, selectedTransitionStart.value)
+    const pending = getPendingPlayheadSec()
+    if (pending !== null && playheadSec.value === pending) {
+      void startTransportFrom(pending, selectedTransitionStart.value)
     } else {
       void startTransportFrom(resolveTransportMinStartSec())
     }
-  }
-
-  const seekByBeats = computed(() =>
-    createTimelineBeatSeek(
-      timelineLayout.value.layout,
-      resolveTrackDurationSeconds,
-      resolveTrackSourceDurationSeconds
-    )
-  )
-  const seekPlayhead = (sec: number, transition: number | null, reveal = true) => {
-    const playing = transportPlaying.value || transportDecoding.value
-    selectedTransitionStart.value = transition
-    playheadSec.value = sec
-    if (reveal) {
-      playheadVisible.value = true
-      syncTimelineScrollByPlayhead(sec, true)
-    }
-    if (playing && sec < timelineDurationSec.value) void startTransportFrom(sec, transition)
-    else {
-      if (playing) stopTransport()
-      pendingPlayheadSec = sec < timelineDurationSec.value ? sec : null
-    }
-  }
-  const transitionNavigation = {
-    skipBars(bars: number) {
-      if ((!tracks.value.length && !ctx.sampleClips?.value.length) || transportPreloading.value)
-        return
-      const start = resolveTransportMinStartSec()
-      const from = playheadVisible.value ? currentPlayheadSec() : start
-      const target = clampNumber(
-        seekByBeats.value(from, bars * 4),
-        start,
-        timelineDurationSec.value
-      )
-      if (target !== from || !playheadVisible.value) seekPlayhead(target, null)
-    },
-    canPrevious: computed(() => !!adjacent.value.previous && !transportPreloading.value),
-    canNext: computed(() => !!adjacent.value.next && !transportPreloading.value),
-    home: () => seekPlayhead(resolveTransportMinStartSec(), null),
-    jump(direction: 'previous' | 'next', start?: number) {
-      const target =
-        start === undefined
-          ? adjacent.value[direction]
-          : transitionStops.value.find((s) => s.start === start)
-      if (!target || transportPreloading.value) return
-      seekPlayhead(target.preview, target.start)
-      return target.start
-    }
-  }
-
-  const handleRulerSeek = (event: MouseEvent) => {
-    if (event.button !== 0) return
-    void startTransportFrom(resolveRulerSeekSec(event))
-  }
-
-  const handleToggleFollowPlayhead = () => {
-    followPlayheadRequested.value = !followPlayheadEnabled.value
-    followPlayheadSuspended.value = false
-    if (!followPlayheadEnabled.value) return
-    const currentSec = clampNumber(
-      playheadSec.value,
-      0,
-      Math.max(resolveTransportDuration(), timelineDurationSec.value)
-    )
-    syncTimelineScrollByPlayhead(currentSec)
   }
 
   const stopTransportForTrackChange = () => {
