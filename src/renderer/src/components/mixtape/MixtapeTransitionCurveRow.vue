@@ -175,6 +175,39 @@ function end(e: PointerEvent) {
   cancel()
   if (after) emit('edit', g.before, after)
 }
+function editPointAction(e: MouseEvent, span: CurveWindow) {
+  if (props.disabled || drag) return
+  const target = e.currentTarget as HTMLElement
+  const r = target.getBoundingClientRect()
+  const length = span.end - span.start
+  if (!(r.width > 0) || !(r.height > 0) || !(length > 0)) return
+  const inner = windowPoints(props.lane, points.value, span).map((p) => ({ ...p }))
+  const x = e.clientX - r.left
+  const y = e.clientY - r.top
+  let index = -1
+  let nearest = 10
+  inner.forEach((p, i) => {
+    const dist = Math.hypot(
+      x - ((p.sec - span.start) * r.width) / length,
+      y - (r.height * mapMixEnvelopeGainToYPercent(props.lane, p.gain)) / 100
+    )
+    if (dist < nearest) {
+      nearest = dist
+      index = i
+    }
+  })
+  if (index < 0) return
+  const before = points.value
+  let nextInner: MixtapeGainPoint[]
+  if (index > 0 && index < inner.length - 1) {
+    nextInner = inner.filter((_, i) => i !== index)
+  } else {
+    if (Math.abs(inner[index].gain - 1) < 0.0001) return
+    nextInner = inner.map((p, i) => (i === index ? { ...p, gain: 1 } : p))
+  }
+  const after = commitWindowPoints(props.lane, before, span, nextInner, props.duration)
+  emit('edit', before, after)
+}
 watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
 </script>
 <template>
@@ -197,6 +230,8 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
           width: ((span.finish - span.begin) / (range.end - range.start)) * 100 + '%'
         }"
         @pointerdown.prevent="begin($event, span)"
+        @dblclick.prevent.stop="editPointAction($event, span)"
+        @contextmenu.prevent.stop="editPointAction($event, span)"
         @pointermove="motion"
         @pointerup="end"
         @pointercancel="cancel"

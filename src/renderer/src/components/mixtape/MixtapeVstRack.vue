@@ -213,6 +213,17 @@ function adjustMix(e: Event) {
 function saveMix() {
   if (gestures.down.value.has(VST_MIX_ID)) void gestures.lift([VST_MIX_ID])
 }
+function resetParam() {
+  if (locked.value || pending.value || !param.value) return
+  input(param.value.default)
+  release()
+}
+function resetMix() {
+  if (!canMix.value) return
+  if (!xy.value) selectMix()
+  input(1, VST_MIX_ID)
+  saveMix()
+}
 </script>
 <template>
   <div class="rack" data-vst-rack @keydown.stop>
@@ -296,6 +307,7 @@ function saveMix() {
           type="search"
           :placeholder="t('mixtape.studio.vstSearch')"
           :aria-label="t('mixtape.studio.vstSearch')"
+          @keydown.esc.stop.prevent="search ? (search = '') : slot && (browse = false)"
         />
         <BubbleBoxTrigger
           v-for="action in ['scan', 'folder'] as const"
@@ -619,9 +631,11 @@ function saveMix() {
             :disabled="locked || pending"
             @input="input(($event.target as HTMLInputElement).valueAsNumber)"
             @change="release"
+            @dblclick="resetParam"
+            @keydown.home.prevent="resetParam"
             @lostpointercapture="release"
             @blur="release"
-          /><output>{{ ((held ?? value) * 100).toFixed(1) }}%</output></label
+          /><output @dblclick="resetParam">{{ ((held ?? value) * 100).toFixed(1) }}%</output></label
         >
         <button type="button" :disabled="busy" @click="v.setCurve([])">
           {{ t('mixtape.studio.vstReset') }}
@@ -687,7 +701,7 @@ function saveMix() {
             <circle cx="10" cy="8" r="1.6" /></svg
           >{{ t('mixtape.studio.fxMix') }}
         </BubbleBoxTrigger>
-        <output>{{ Math.round(wet * 100) }}%</output>
+        <output @dblclick="resetMix">{{ Math.round(wet * 100) }}%</output>
         <input
           type="range"
           data-vst-mix
@@ -699,6 +713,8 @@ function saveMix() {
           :disabled="!canMix"
           @input="adjustMix"
           @change="saveMix"
+          @dblclick="resetMix"
+          @keydown.home.prevent="resetMix"
           @lostpointercapture="saveMix"
           @blur="saveMix"
         />
