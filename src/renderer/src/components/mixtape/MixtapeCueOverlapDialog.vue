@@ -42,6 +42,7 @@ const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const startCue = ref<CueBoundary>(0),
   endCue = ref<CueBoundary>(1)
 const bpm = ref(props.initialBpm)
+const quickBpms = [120, 124, 128, 132, 140] as const
 const mix = ref({ ...(readMixSettings() ?? defaultMixSettings) })
 const remember = ref(true)
 const dialogTitle = computed(() =>
@@ -204,6 +205,28 @@ onUnmounted(() => {
                   :aria-label="t('mixtape.cueOverlapBpm')"
                 />
               </label>
+            </div>
+            <div v-if="!plan.hasLocks" class="cue-overlap-dialog__quick-bpms">
+              <button
+                v-for="preset in quickBpms"
+                :key="preset"
+                type="button"
+                class="cue-overlap-dialog__bpm-pill"
+                :aria-pressed="Math.abs(Number(bpm) - preset) < 0.01"
+                :disabled="busy"
+                @click="bpm = preset"
+              >
+                {{ preset }} BPM
+              </button>
+              <button
+                v-if="Math.abs(Number(bpm) - initialBpm) >= 0.01"
+                type="button"
+                class="cue-overlap-dialog__bpm-pill"
+                :disabled="busy"
+                @click="bpm = initialBpm"
+              >
+                ↺ {{ Number(initialBpm).toFixed(1) }}
+              </button>
             </div>
             <div v-if="!plan.hasLocks" class="cue-overlap-dialog__notice">
               <p>{{ t('mixtape.cueOverlapBoundaryNotice') }}</p>
@@ -496,6 +519,34 @@ th:nth-child(2) {
   }
   .cue-overlap-dialog__content {
     padding: 16px;
+  }
+}
+.cue-overlap-dialog__quick-bpms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cue-overlap-dialog__bpm-pill {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+
+  &:hover:enabled {
+    color: var(--text);
+    background: var(--hover);
+  }
+
+  &[aria-pressed='true'] {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
   }
 }
 </style>

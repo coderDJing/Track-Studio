@@ -84,6 +84,10 @@ onUnmounted(() => ipc.removeListener('mixtape:studio-replacement', onEvent))
         ? t('mixtape.studio.replacement.unavailable')
         : selected?.title || t('mixtape.studio.replacement.choose')
     }}</span>
+    <span v-if="!error && selected && (selected.bpm || selected.key)" class="replacement-meta">
+      <b v-if="selected.bpm">{{ Number(selected.bpm).toFixed(1) }} BPM</b>
+      <b v-if="selected.key">{{ selected.key }}</b>
+    </span>
     <button type="button" :disabled="busy" @click="finish(false)">{{ t('common.cancel') }}</button>
     <button type="button" :disabled="busy || !selected" @click="finish(true)">
       {{ t('mixtape.studio.replacement.preview') }}
@@ -119,6 +123,22 @@ onUnmounted(() => ipc.removeListener('mixtape:studio-replacement', onEvent))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.replacement-meta {
+  flex: none !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.replacement-meta b {
+  font-weight: 500;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
 }
 .studio-picker-bar button {
   padding: 4px 9px;
