@@ -198,12 +198,38 @@ const curveOptions = computed(() => {
       return section.length > 0 && section.every((p) => p.gain <= 0.02)
     })
   }
+  function paramHasEdit(param: MixtapeEnvelopeParamId) {
+    return sides.some(({ track }) =>
+      track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]]?.some((p) => Math.abs(p.gain - 1) > 0.001)
+    )
+  }
   return options.map((option) => ({
     ...option,
     lines: lines(option.id),
+    hasEdit: paramHasEdit(option.id),
     mutedOut: props.category === 'stems' && sides.length === 2 ? sideMuted(option.id, 0) : false,
     mutedIn: props.category === 'stems' && sides.length === 2 ? sideMuted(option.id, 1) : false
   }))
+})
+const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() => {
+  const items = props.row.items
+  const anyEdited = (params: readonly MixtapeEnvelopeParamId[]) =>
+    items.some(({ track }) =>
+      params.some((p) =>
+        track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[p]]?.some((pt) => Math.abs(pt.gain - 1) > 0.001)
+      )
+    )
+  const hasFx =
+    items.length === 2 &&
+    !!(
+      items[0].track.studioTransitionFx?.[items[1].track.id]?.length ||
+      items[0].track.studioKeyChanges?.[items[1].track.id]
+    )
+  return {
+    curves: anyEdited(studioToneParams.map((p) => p.id)),
+    stems: anyEdited(studioStemParams),
+    effects: hasFx
+  }
 })
 </script>
 
@@ -471,6 +497,7 @@ const curveOptions = computed(() => {
           v-for="item in categories"
           :key="item.id"
           type="button"
+          :class="{ 'has-edit': categoryHasEdit[item.id] }"
           :aria-pressed="category === item.id"
           @click="emit('category', item.id)"
         >
@@ -515,6 +542,7 @@ const curveOptions = computed(() => {
               wrapper-tag="span"
               wrapper-class="curve-pick-anchor"
               type="button"
+              :class="{ 'has-edit': option.hasEdit }"
               :data-param="option.id"
               :aria-pressed="param === option.id"
               :aria-label="t(option.label)"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -22,6 +23,35 @@ const toolHint = (tool: EnvelopeTool) =>
   t(`mixtape.envelopeToolHint_${tool}`, { modifier: formatChord('Mod') })
 const tools: EnvelopeTool[] = ['edit', 'line', 'range', 'curve']
 const rangeShapes: EnvelopeRangeShape[] = ['fadeIn', 'fadeOut', 'dip', 'cut', 'flat']
+const copied = ref(false)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+onBeforeUnmount(() => {
+  if (copiedTimer) clearTimeout(copiedTimer)
+})
+const copyCurve = () => {
+  props.editor.copyTrackEnvelopeCurve()
+  copied.value = true
+  if (copiedTimer) clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => {
+    copied.value = false
+  }, 1200)
+}
+const stepGain = (delta: number) => {
+  const current = props.editor.selectedEnvelopeValue.value
+  if (!current || props.disabled || props.editor.isEnvelopeGestureActive.value) return
+  const next = Math.min(current.max, Math.max(current.min, Number((current.db + delta).toFixed(1))))
+  props.editor.setSelectedEnvelopeDb(next)
+}
+const handleGainKeydown = (event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    stepGain(event.shiftKey ? 0.1 : 1)
+  } else if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    stepGain(event.shiftKey ? -0.1 : -1)
+  }
+}
 const setGain = (event: Event) => {
   const input = event.target as HTMLInputElement
   props.editor.setSelectedEnvelopeDb(input.valueAsNumber)
@@ -157,7 +187,7 @@ const setGain = (event: Event) => {
         :max="editor.selectedEnvelopeValue.value.max"
         :value="editor.selectedEnvelopeValue.value.db.toFixed(1)"
         @change="setGain"
-        @keydown.stop
+        @keydown.stop="handleGainKeydown"
       /><span>dB</span>
     </label>
     <div v-if="editor.selectedEnvelopeValue.value" class="envelope-toolbar__levels">
@@ -221,15 +251,15 @@ const setGain = (event: Event) => {
       data-envelope-copy
       :disabled="disabled || editor.isEnvelopeGestureActive.value"
       :title="t('mixtape.envelopeCopyHint')"
-      @click="editor.copyTrackEnvelopeCurve()"
-      >{{ t('mixtape.envelopeCopy') }}</bubbleBoxTrigger
+      @click="copyCurve"
+      >{{ copied ? '✓' : t('mixtape.envelopeCopy') }}</bubbleBoxTrigger
     >
     <bubbleBoxTrigger
       v-if="editor.selectedEnvelopeValue.value && editor.hasCopiedCurve.value"
       tag="button"
       wrapper-tag="span"
       type="button"
-      class="button envelope-toolbar__button"
+      class="button envelope-toolbar__button is-active"
       data-envelope-paste
       :disabled="disabled || editor.isEnvelopeGestureActive.value"
       :title="t('mixtape.envelopePasteHint')"

@@ -126,6 +126,22 @@
   border-radius: 3px;
   background: var(--bg);
 }
+.studio-inspector-list button.has-edit,
+.curve-choice button.has-edit {
+  position: relative;
+}
+.studio-inspector-list button.has-edit::after,
+.curve-choice button.has-edit::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--studio-amber);
+  pointer-events: none;
+}
 .studio-inspector-list > span,
 .studio-presets-heading > span:first-child {
   padding-left: 4px;
