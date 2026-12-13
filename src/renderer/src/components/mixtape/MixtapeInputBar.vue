@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose } from 'vue'
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatPlayerTime } from '@shared/playerTime'
 import type { useStudioInputRecorder } from '../../composables/mixtape/useStudioInputRecorder'
@@ -24,6 +24,13 @@ const {
   discard
 } = props.input
 const level = computed(() => Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak.value))))
+const clipped = ref(false)
+watch(peak, (val) => {
+  if (val >= 1) clipped.value = true
+})
+watch(phase, (next) => {
+  if (next === 'opening' || next === 'count' || next === 'idle') clipped.value = false
+})
 const label = computed(() =>
   t(
     'mixtape.studio.' +
@@ -73,9 +80,22 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
           ? t('mixtape.studio.takeOpening')
           : formatPlayerTime(elapsed)
     }}</output>
-    <span class="peak" aria-hidden="true"
+    <span
+      class="peak"
+      :class="{ 'is-clipped': clipped }"
+      :aria-hidden="!clipped"
+      @click="clipped = false"
       ><i :style="{ width: level + '%' }" :class="{ clip: peak >= 1 }"></i
     ></span>
+    <button
+      v-if="clipped"
+      type="button"
+      class="clip-badge"
+      data-input-clip
+      @click="clipped = false"
+    >
+      CLIP
+    </button>
     <select
       v-model="device"
       class="device"
@@ -99,7 +119,11 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
         :disabled="phase === 'saving' || phase === 'failed'"
         @dblclick="gainDb = 0"
       />
-      <span>{{ gainDb > 0 ? '+' : '' }}{{ gainDb }} dB</span>
+      <span
+        class="gain-readout"
+        @dblclick="phase !== 'saving' && phase !== 'failed' && (gainDb = 0)"
+        >{{ gainDb > 0 ? '+' : '' }}{{ gainDb }} dB</span
+      >
     </label>
     <label>
       <input v-model="noise" type="checkbox" :disabled="active" />
@@ -187,6 +211,22 @@ button:hover:enabled {
 }
 .peak .clip {
   background: var(--mixtape-error-soft);
+}
+.peak.is-clipped {
+  box-shadow: inset 0 0 0 1px var(--mixtape-error-soft);
+  cursor: pointer;
+}
+.clip-badge {
+  height: 18px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--mixtape-error-soft);
+  border-color: var(--mixtape-error-soft);
+  background: color-mix(in srgb, var(--mixtape-error-soft) 14%, var(--bg));
+}
+.gain-readout {
+  cursor: pointer;
 }
 :disabled {
   opacity: 0.6;

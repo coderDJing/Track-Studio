@@ -254,7 +254,17 @@ const activeTrack = computed(() => {
         role="group"
         :aria-label="t('mixtape.studio.recordAutomation')"
       >
-        <div v-for="param in studioToneParams" :key="param.id" class="studio-eq-band">
+        <div
+          v-for="param in studioToneParams"
+          :key="param.id"
+          class="studio-eq-band"
+          @dblclick="
+            recorder.playing.value &&
+            recorder.slots.value[lane] &&
+            !recorder.busy.value &&
+            recorder.write(lane, param.id, param.id === 'volume' ? 1 : 0.5)
+          "
+        >
           <WindowVolumeDial
             :size="21"
             :step="0.01"
