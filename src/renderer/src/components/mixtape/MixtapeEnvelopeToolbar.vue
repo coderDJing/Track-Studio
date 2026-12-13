@@ -5,6 +5,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { MixtapeGainEnvelopeEditor } from '@renderer/composables/mixtape/useGainEnvelopeEditor'
 import type { useStudioCurveNavigation } from '@renderer/composables/mixtape/useStudioCurveNavigation'
 import type { useStudioClearCurves } from '@renderer/composables/mixtape/useStudioClearCurves'
+import type { EnvelopeRangeShape } from '@renderer/composables/mixtape/gainEnvelopeEditing'
 import type { EnvelopeTool } from '@renderer/composables/mixtape/gainEnvelopeInteraction'
 
 const props = defineProps<{
@@ -20,6 +21,7 @@ const { undoShortcut, redoShortcut, formatChord } = useMixtapeShortcutLabels()
 const toolHint = (tool: EnvelopeTool) =>
   t(`mixtape.envelopeToolHint_${tool}`, { modifier: formatChord('Mod') })
 const tools: EnvelopeTool[] = ['edit', 'line', 'range', 'curve']
+const rangeShapes: EnvelopeRangeShape[] = ['fadeIn', 'fadeOut', 'dip', 'cut', 'flat']
 const setGain = (event: Event) => {
   const input = event.target as HTMLInputElement
   props.editor.setSelectedEnvelopeDb(input.valueAsNumber)
@@ -126,6 +128,24 @@ const setGain = (event: Event) => {
       @click="curveActions?.clear(action.partial)"
       >{{ t('mixtape.studio.' + action.label) }}</bubbleBoxTrigger
     >
+    <div v-if="editor.envelopeRange.value" class="envelope-toolbar__range-shapes">
+      <span class="envelope-toolbar__range-span">
+        {{ (editor.envelopeRange.value.end - editor.envelopeRange.value.start).toFixed(1) }} s
+      </span>
+      <bubbleBoxTrigger
+        v-for="shape in rangeShapes"
+        :key="shape"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="button envelope-toolbar__button envelope-toolbar__level"
+        :data-envelope-shape="shape"
+        :disabled="disabled || editor.isEnvelopeGestureActive.value"
+        :title="t('mixtape.envelopeRangeShapeHint_' + shape)"
+        @click="editor.applyEnvelopeRangeShape(shape)"
+        >{{ t('mixtape.envelopeRangeShape_' + shape) }}</bubbleBoxTrigger
+      >
+    </div>
     <label v-if="editor.selectedEnvelopeValue.value" class="envelope-toolbar__value">
       <span>{{ editor.selectedEnvelopeValue.value.sec.toFixed(3) }} s</span>
       <input
@@ -307,6 +327,19 @@ const setGain = (event: Event) => {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+.envelope-toolbar__range-shapes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline: 6px;
+  border-inline-start: 1px solid var(--border);
+}
+.envelope-toolbar__range-span {
+  margin-inline-end: 4px;
+  font-size: 11px;
+  color: var(--text-weak);
+  font-variant-numeric: tabular-nums;
 }
 .envelope-toolbar__level {
   padding: 2px 6px;

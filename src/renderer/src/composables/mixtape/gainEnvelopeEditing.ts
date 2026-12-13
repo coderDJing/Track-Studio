@@ -10,6 +10,7 @@ import {
   linearGainToDb,
   mapMixEnvelopeGainToYPercent,
   mapMixEnvelopeYPercentToGain,
+  normalizeMixEnvelopePoints,
   sampleMixEnvelopeAtSec
 } from './gainEnvelope'
 import type { MixtapeEnvelopeParamId, MixtapeGainPoint } from './types'
@@ -234,4 +235,65 @@ export const buildEnvelopeRamp = (
   }
   split(0, 1, 0)
   return points
+}
+
+export type EnvelopeRangeShape = 'fadeIn' | 'fadeOut' | 'dip' | 'cut' | 'flat'
+
+export const buildEnvelopeRangeShape = (
+  param: MixtapeEnvelopeParamId,
+  base: MixtapeGainPoint[],
+  start: number,
+  end: number,
+  shape: EnvelopeRangeShape,
+  duration: number
+): MixtapeGainPoint[] => {
+  const left = Number(Math.max(0, Math.min(duration, start)).toFixed(4))
+  const right = Number(Math.max(0, Math.min(duration, end)).toFixed(4))
+  const span = right - left
+  if (span < ENVELOPE_TIME_EPSILON) return cloneEnvelope(base)
+  const limits = resolveEnvelopeDbLimits(param)
+  const floorGain = Math.max(0.0001, clampMixEnvelopeGain(param, dbToLinearGain(limits.min)))
+  const unityGain = clampMixEnvelopeGain(param, 1)
+  const dipGain = clampMixEnvelopeGain(param, dbToLinearGain(Math.max(limits.min, -6)))
+  let replacement: MixtapeGainPoint[]
+  if (shape === 'fadeIn') {
+    replacement = [
+      { sec: left, gain: floorGain },
+      { sec: right, gain: unityGain }
+    ]
+  } else if (shape === 'fadeOut') {
+    replacement = [
+      { sec: left, gain: unityGain },
+      { sec: right, gain: floorGain }
+    ]
+  } else if (shape === 'dip') {
+    const edge = Math.min(span * 0.2, 0.25)
+    replacement =
+      span > edge * 2 + ENVELOPE_TIME_EPSILON
+        ? [
+            { sec: left, gain: unityGain },
+            { sec: Number((left + edge).toFixed(4)), gain: dipGain },
+            { sec: Number((right - edge).toFixed(4)), gain: dipGain },
+            { sec: right, gain: unityGain }
+          ]
+        : [
+            { sec: left, gain: dipGain },
+            { sec: right, gain: dipGain }
+          ]
+  } else if (shape === 'cut') {
+    replacement = [
+      { sec: left, gain: floorGain },
+      { sec: right, gain: floorGain }
+    ]
+  } else {
+    replacement = [
+      { sec: left, gain: unityGain },
+      { sec: right, gain: unityGain }
+    ]
+  }
+  return normalizeMixEnvelopePoints(
+    param,
+    replaceEnvelopeRange(param, base, left, right, replacement, duration),
+    duration
+  )
 }

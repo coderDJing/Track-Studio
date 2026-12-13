@@ -554,4 +554,40 @@ describe('mixtape envelope direct manipulation', () => {
     expect(h.editor.undoLastMixParamChange()).toBe(true)
     expect(h.times()).toEqual([0, 4, 16])
   })
+
+  it('stamps range shapes (dip, fadeIn, fadeOut, cut, flat) with out-of-range preservation and undo', () => {
+    const h = harness({ param: 'low', segmentMode: false })
+    const id = h.tracks.value[0].id
+    h.tracks.value[0].lowEnvelope = [
+      { sec: 0, gain: 0.5 },
+      { sec: 2, gain: 0.5 },
+      { sec: 16, gain: 1 }
+    ]
+    h.editor.envelopeRange.value = { trackId: id, param: 'low', start: 4, end: 12 }
+
+    expect(h.editor.applyEnvelopeRangeShape('dip')).toBe(true)
+    // Out-of-range point at sec=0 remains 0.5
+    expect(h.get()[0].gain).toBeCloseTo(0.5, 3)
+    // Interior of dip range is attenuated (~ -6 dB ≈ 0.501)
+    const dipMid = h.get().find((p) => p.sec > 4 && p.sec < 12)
+    expect(dipMid).toBeDefined()
+    expect(dipMid!.gain).toBeLessThan(0.55)
+
+    // Undo restores exact prior envelope
+    expect(h.editor.undoLastMixParamChange()).toBe(true)
+    expect(h.times()).toEqual([0, 2, 16])
+
+    // Cut drops range to floor (~ -24 dB ≈ 0.063 on EQ lanes), flat restores range to unity
+    expect(h.editor.applyEnvelopeRangeShape('cut')).toBe(true)
+    const cutPoint = h.get().find((p) => Math.abs(p.sec - 4) < 0.01 && p.gain < 0.08)
+    expect(cutPoint).toBeDefined()
+
+    expect(h.editor.applyEnvelopeRangeShape('flat')).toBe(true)
+    const flatInRange = h.get().filter((p) => p.sec > 4 && p.sec < 12)
+    expect(flatInRange.every((p) => Math.abs(p.gain - 1) < 0.001)).toBe(true)
+
+    expect(h.editor.applyEnvelopeRangeShape('fadeIn')).toBe(true)
+    expect(h.editor.applyEnvelopeRangeShape('fadeOut')).toBe(true)
+    expect(h.editor.canUndoMixParam.value).toBe(true)
+  })
 })

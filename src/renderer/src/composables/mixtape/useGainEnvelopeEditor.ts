@@ -27,7 +27,11 @@ import {
   MIXTAPE_STEM_SEGMENT_PARAMS,
   normalizeMixEnvelopePoints
 } from './gainEnvelope'
-import { cloneEnvelope } from './gainEnvelopeEditing'
+import {
+  buildEnvelopeRangeShape,
+  cloneEnvelope,
+  type EnvelopeRangeShape
+} from './gainEnvelopeEditing'
 import { resolveVolumeMuteSegmentMasks, toggleVolumeMuteIntervals } from './gainEnvelopeEditorGrid'
 import { buildStemEnvelopeBySegments } from './gainEnvelopeStemSegments'
 import { createGainEnvelopeTrackStateModule } from './gainEnvelopeTrackState'
@@ -321,6 +325,26 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     if (same(before, next)) return false
     history.push({ type: 'envelope', param, trackId: targetId, points: before })
     updatePoints(param, targetId, next)
+    flush()
+    return true
+  }
+  function applyEnvelopeRangeShape(shape: EnvelopeRangeShape) {
+    const range = interaction.envelopeRange.value
+    if (!range || params.isSegmentSelectionMode() || !params.isEditable()) return false
+    const current = state.resolveTrackEnvelopeState(range.trackId, range.param)
+    if (!current.track || !(current.durationSec > 0)) return false
+    const before = cloneEnvelope(current.points)
+    const next = buildEnvelopeRangeShape(
+      range.param,
+      current.points,
+      range.start,
+      range.end,
+      shape,
+      current.durationSec
+    )
+    if (same(before, next)) return false
+    history.push({ type: 'envelope', param: range.param, trackId: range.trackId, points: before })
+    updatePoints(range.param, range.trackId, next)
     flush()
     return true
   }
@@ -736,6 +760,7 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     pasteTrackEnvelopeCurve,
     flipTrackEnvelopeCurve,
     resetTrackEnvelopeCurve,
+    applyEnvelopeRangeShape,
     cleanupGainEnvelopeEditor: () => {
       interaction.cleanup()
       mute.cancel()
