@@ -19,6 +19,7 @@ const field = useTemplateRef<HTMLInputElement>('field')
 const color = ref<MarkerColor>('amber')
 const fixedTime = ref<number>()
 const editing = ref<StudioMarker>()
+const query = ref('')
 const copied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -26,6 +27,13 @@ const sortedMarkers = computed(() =>
   [...markers.items.value].filter((m) => m.sec <= duration).sort((a, b) => a.sec - b.sec)
 )
 const displayMarkers = computed(() => [...markers.items.value].sort((a, b) => a.sec - b.sec))
+const filteredMarkers = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return displayMarkers.value
+  return displayMarkers.value.filter(
+    (m) => m.name.toLowerCase().includes(q) || formatTransitionTime(m.sec).includes(q)
+  )
+})
 const activeMarkerId = computed(() => {
   const at = markers.atCursor()
   let active = ''
@@ -65,6 +73,7 @@ function reset() {
   fixedTime.value = undefined
   editing.value = undefined
   name.value = ''
+  query.value = ''
   color.value = 'amber'
 }
 watch(
@@ -172,6 +181,7 @@ async function rename(marker: StudioMarker, event: Event) {
       }
     "
     @keydown.stop
+    @keydown.esc.prevent="menu?.hidePopover()"
   >
     <header>
       <strong>{{ t('mixtape.studio.markers') }}</strong>
@@ -259,8 +269,17 @@ async function rename(marker: StudioMarker, event: Event) {
       {{ t('common.retry') }}
     </button>
     <template v-if="fixedTime === undefined">
+      <input
+        v-if="displayMarkers.length > 4"
+        v-model="query"
+        type="search"
+        class="marker-search"
+        data-marker-search
+        :placeholder="t('mixtape.studio.markerSearch')"
+        :aria-label="t('mixtape.studio.markerSearch')"
+      />
       <div
-        v-for="marker in displayMarkers"
+        v-for="marker in filteredMarkers"
         :key="marker.id"
         class="marker-row"
         :class="{ 'is-active': marker.id === activeMarkerId }"
@@ -466,6 +485,11 @@ form button,
 }
 button:disabled {
   opacity: 0.5;
+}
+.marker-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 6px;
 }
 .marker-row.is-active {
   background: color-mix(in srgb, var(--accent) 12%, transparent);

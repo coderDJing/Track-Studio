@@ -53,6 +53,10 @@ function playCurrentTrack() {
   mix.transitionAudio.seek(row.startSec)
   if (!mix.transportPlaying.value) void mix.handleTransportToggle()
 }
+function playFromCue(sec: number) {
+  mix.transitionAudio.seek(sec)
+  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
+}
 function zoomCurrentTrack() {
   const row = current.value
   if (!row) return
@@ -464,7 +468,12 @@ function hasToolEdit(toolId: (typeof tools)[number]['id']) {
         type="button"
         :title="cue.title"
         :style="{ borderInlineStartColor: cue.color }"
-        @click="mix.transitionAudio.seek(current.startSec + cue.localSec)"
+        @click="
+          $event.shiftKey
+            ? playFromCue(current.startSec + cue.localSec)
+            : mix.transitionAudio.seek(current.startSec + cue.localSec)
+        "
+        @dblclick.stop="playFromCue(current.startSec + cue.localSec)"
         >{{ cue.label }} · {{ formatPlayerTime(current.startSec + cue.localSec) }}</BubbleBoxTrigger
       >
     </div>

@@ -842,6 +842,7 @@
   "loopSeekPoint": "跳转至循环起点 / 终点（点击 IN / OUT）",
   "markers": "工程标记",
   "markerName": "标记名称",
+  "markerSearch": "搜索标记名称或时间",
   "markerNumber": "标记 {n}",
   "markHere": "标记播放头位置",
   "moveMarker": "将标记移到播放头",

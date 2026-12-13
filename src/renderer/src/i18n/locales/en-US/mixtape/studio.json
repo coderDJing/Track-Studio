@@ -842,6 +842,7 @@
   "loopSeekPoint": "Jump to loop in / out (click IN / OUT)",
   "markers": "Project markers",
   "markerName": "Marker name",
+  "markerSearch": "Filter markers by name or time",
   "markerNumber": "Marker {n}",
   "markHere": "Mark playhead",
   "moveMarker": "Move marker to playhead",
