@@ -545,6 +545,7 @@ export const createGainEnvelopeInteraction = (options: {
     next[selected.index].gain = dbToLinearGain(clampEnvelopeValue(db, selected.min, selected.max))
     update(selected.param, selected.trackId, next, false)
     commit(selected.param, selected.trackId, state.points)
+    envelopeContextMenu.value = null
   }
   const handleEnvelopeKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || !editableParam()) return

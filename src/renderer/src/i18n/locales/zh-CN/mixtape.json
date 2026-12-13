@@ -816,6 +816,8 @@
     "envelopeExpandHint": "展开轨道高度，精细编辑包络",
     "envelopeExactValue": "节点增益（dB）",
     "envelopeDelete": "删除点",
+    "envelopeResetPoint": "节点归零",
+    "envelopeMutePoint": "静音节点",
     "envelopeDeleteHint": "删除选中的内部节点（Delete）；首尾节点固定保留",
     "envelopeCopy": "复制曲线",
     "envelopeCopyHint": "复制当前曲目的自动化曲线形状，可按比例粘贴到其他曲目",

@@ -29,6 +29,18 @@ const menu = computed(() =>
     : null
 )
 const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
+const setMenuPointDb = (db: number) => {
+  props.editor.setSelectedEnvelopeDb(db)
+}
+const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
+  if (!point.isBoundary) {
+    props.editor.deleteSelectedEnvelopePoint()
+    return
+  }
+  if (Math.abs(point.gainDb) > 0.05) {
+    props.editor.setSelectedEnvelopeDb(0)
+  }
+}
 </script>
 
 <template>
@@ -91,7 +103,7 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
           :aria-pressed="point.isSelected"
           @pointerdown.stop.prevent="editor.handleEnvelopePointMouseDown(item, point.index, $event)"
           @mousedown.stop.prevent
-          @dblclick.stop.prevent
+          @dblclick.stop.prevent="handlePointDoubleClick(point)"
           @contextmenu.stop.prevent="
             editor.handleEnvelopePointContextMenu(item, point.index, $event)
           "
@@ -118,6 +130,36 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
         @mousedown.stop
         @dblclick.stop
       >
+        <button
+          role="menuitem"
+          type="button"
+          :disabled="
+            !editor.selectedEnvelopeValue.value ||
+            Math.abs(editor.selectedEnvelopeValue.value.db) <= 0.05
+          "
+          @click.stop="setMenuPointDb(0)"
+        >
+          {{ t('mixtape.envelopeResetPoint') }} <span>0 dB</span>
+        </button>
+        <button
+          role="menuitem"
+          type="button"
+          :disabled="
+            !editor.selectedEnvelopeValue.value ||
+            editor.selectedEnvelopeValue.value.db <= editor.selectedEnvelopeValue.value.min + 0.05
+          "
+          @click.stop="
+            editor.selectedEnvelopeValue.value &&
+            setMenuPointDb(editor.selectedEnvelopeValue.value.min)
+          "
+        >
+          {{ t('mixtape.envelopeMutePoint') }}
+          <span>{{
+            editor.selectedEnvelopeValue.value
+              ? `${editor.selectedEnvelopeValue.value.min} dB`
+              : '-∞'
+          }}</span>
+        </button>
         <button
           role="menuitem"
           type="button"

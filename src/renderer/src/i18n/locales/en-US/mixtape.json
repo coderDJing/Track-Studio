@@ -816,6 +816,8 @@
     "envelopeExpandHint": "Expand track height for precise envelope editing",
     "envelopeExactValue": "Point gain (dB)",
     "envelopeDelete": "Delete point",
+    "envelopeResetPoint": "Reset point",
+    "envelopeMutePoint": "Mute point",
     "envelopeDeleteHint": "Delete the selected internal point (Delete). Endpoints are retained",
     "envelopeCopy": "Copy curve",
     "envelopeCopyHint": "Copy this track's automation curve shape to paste proportionally onto another track",

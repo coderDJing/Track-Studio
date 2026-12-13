@@ -230,12 +230,30 @@ function end(e: PointerEvent) {
   }
   cancel()
 }
+function neutralAmount() {
+  if (!props.secondary) return 0
+  if (effect.value === 'pitch' || effect.value === 'trans') return 0.5
+  return 0
+}
+function resetPoint(index: number) {
+  const target = neutralAmount()
+  if (Math.abs((base.value[index]?.amount ?? target) - target) < 0.0001) return
+  const list = base.value.map((p) => ({ ...p }))
+  list[index].amount = target
+  apply(list)
+}
 function remove(index: number) {
   if (index > 0 && index < base.value.length - 1) apply(base.value.filter((_, i) => i !== index))
+  else resetPoint(index)
 }
 function key(e: KeyboardEvent, i: number) {
   if (e.key === 'Escape') return cancel()
   if (disabled.value || group.key(e)) return
+  if (e.key === 'Home') {
+    e.preventDefault()
+    resetPoint(i)
+    return
+  }
   if (e.key === 'Delete' || e.key === 'Backspace') {
     e.preventDefault()
     if (!e.repeat) remove(i)
