@@ -47,13 +47,22 @@ function openMenu(event: MouseEvent, p: Phrase) {
   const point = phraseSourcePoint(track, duration, p, (x - left) / Math.max(1, width), event.altKey)
   menu.value = { index: p.index, x, y, ...point, free: event.altKey, label: p.label }
 }
+function phraseBars(p: Phrase) {
+  const bpm = Number(track.originalBpm ?? track.bpm)
+  if (!Number.isFinite(bpm) || bpm <= 0) return 0
+  return Math.max(1, Math.round(((p.end - p.start) * bpm) / 240))
+}
 function hint(p: Phrase) {
   const title = t('mixtape.studio.selectPhrase', {
     section: p.label,
     time: formatPlayerTime(origin + p.start)
   })
+  const bars = phraseBars(p)
+  const withBars = bars > 0 ? `${title} · ${t('mixtape.studio.autoMixCount', { n: bars })}` : title
   const time =
-    p.fillStart === undefined ? title : title + ' · Fill ' + formatPlayerTime(origin + p.fillStart)
+    p.fillStart === undefined
+      ? withBars
+      : withBars + ' · Fill ' + formatPlayerTime(origin + p.fillStart)
   const label = track.studioPhrases ? time + ' · ' + t('mixtape.studio.phraseCustom') : time
   return label + ' · ' + t('mixtape.studio.phrasePopup')
 }

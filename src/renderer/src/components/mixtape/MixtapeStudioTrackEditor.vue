@@ -12,6 +12,7 @@ import { studioCurveKeys } from '../../composables/mixtape/studioTransitionContr
 import { buildMixtapeTrackCueMarkers } from '../../composables/mixtape/mixtapeTrackCueMarkers'
 import { formatPlayerTime } from '@shared/playerTime'
 import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
+import { studioTrackPhrases } from '../../composables/mixtape/studioTrackPhrases'
 import MixtapeStudioPhraseRail from './MixtapeStudioPhraseRail.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -64,6 +65,29 @@ function zoomSelectedPhrase() {
   if (!row || !phrase) return
   mix.suspendFollowPlayhead()
   void zoomToTimelineRange(mix, row.startSec + phrase.start, row.startSec + phrase.end, 0.78)
+}
+const currentPhrases = computed(() => {
+  const row = current.value
+  if (!row) return []
+  return studioTrackPhrases(row.track, mix.resolveTrackSourceDurationSeconds(row.track))
+})
+const selectedPhraseIndex = computed(() => {
+  const selected = phraseEdit.selected.value
+  if (!selected) return -1
+  return currentPhrases.value.findIndex((p) => Math.abs(p.start - selected.start) < 0.01)
+})
+const selectedPhraseBars = computed(() => {
+  const row = current.value
+  const phrase = phraseEdit.selected.value
+  if (!row || !phrase) return 0
+  const bpm = Number(row.track.originalBpm ?? row.track.bpm)
+  if (!Number.isFinite(bpm) || bpm <= 0) return 0
+  return Math.max(1, Math.round(((phrase.end - phrase.start) * bpm) / 240))
+})
+function stepPhrase(delta: -1 | 1) {
+  const row = current.value
+  const target = currentPhrases.value[selectedPhraseIndex.value + delta]
+  if (row && target) phraseEdit.select(row.track.id, target)
 }
 const gridStatus = computed(() => {
   const track = current.value?.track
@@ -300,10 +324,41 @@ const tools = [
       @loop="phraseEdit.loopPhrase"
     />
     <div v-if="phraseEdit.selected.value" class="phrase-actions">
+      <div class="track-step-nav">
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="track-step-btn"
+          data-phrase-prev
+          :disabled="selectedPhraseIndex <= 0"
+          :title="t('mixtape.studio.previousPhrase')"
+          :aria-label="t('mixtape.studio.previousPhrase')"
+          @click="stepPhrase(-1)"
+        >
+          ‹
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="track-step-btn"
+          data-phrase-next
+          :disabled="selectedPhraseIndex < 0 || selectedPhraseIndex >= currentPhrases.length - 1"
+          :title="t('mixtape.studio.nextPhrase')"
+          :aria-label="t('mixtape.studio.nextPhrase')"
+          @click="stepPhrase(1)"
+        >
+          ›
+        </BubbleBoxTrigger>
+      </div>
       <strong>{{ phraseEdit.selected.value.label }}</strong>
       <span
         >{{ formatPlayerTime(current.startSec + phraseEdit.selected.value.start) }} –
-        {{ formatPlayerTime(current.startSec + phraseEdit.selected.value.end) }}</span
+        {{ formatPlayerTime(current.startSec + phraseEdit.selected.value.end)
+        }}<template v-if="selectedPhraseBars > 0">
+          · {{ t('mixtape.studio.autoMixCount', { n: selectedPhraseBars }) }}</template
+        ></span
       >
       <button
         data-phrase-action="listen"

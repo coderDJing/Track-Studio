@@ -172,6 +172,15 @@ function commitRename(entry: (typeof entries.value)[number]) {
     emit('error', t('mixtape.studio.presetSaveFailed'))
   }
 }
+function duplicatePreset(entry: (typeof entries.value)[number]) {
+  try {
+    const copy = { ...entry.preset, name: `${entry.preset.name} (2)` }
+    localStorage.setItem(prefix + crypto.randomUUID(), JSON.stringify(copy))
+    refresh()
+  } catch {
+    emit('error', t('mixtape.studio.presetSaveFailed'))
+  }
+}
 function requestStems() {
   panel.value?.hidePopover()
   emit('prepare')
@@ -388,6 +397,20 @@ onBeforeUnmount(() => {
             t('mixtape.studio.autoMixCount', { n: entry.preset.bars })
           }}</small>
         </span>
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="renamingKey !== entry.key"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="preset-rename-btn"
+        :data-preset-duplicate="entry.key"
+        :disabled="busy"
+        :title="tr('presetDuplicate')"
+        :aria-label="tr('presetDuplicate') + ' · ' + entry.preset.name"
+        @click="duplicatePreset(entry)"
+      >
+        ⧉
       </BubbleBoxTrigger>
       <BubbleBoxTrigger
         v-if="canApplyAll && renamingKey !== entry.key"
