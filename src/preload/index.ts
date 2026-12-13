@@ -69,6 +69,7 @@ const exactInvokeChannels = new Set([
   'mixtape:export-serato-crate',
   'mixtape:export-m3u8-playlist',
   'mixtape:export-cue-sheet',
+  'mixtape:export-tracklist-txt',
   'mixtape:store-mashup-part',
   'pioneer-device-library:import-history',
   'play-history:sync',

@@ -21,6 +21,10 @@ import {
   type DjSetExportInput
 } from '../../shared/mixtapeSeratoCrateExport'
 import { buildMixtapeCueSheet, type CueSheetExportInput } from '../../shared/mixtapeCueSheetExport'
+import {
+  buildTracklistChaptersTxt,
+  type TracklistTxtExportInput
+} from '../../shared/mixtapeTracklistTxtExport'
 
 function sanitizeFilename(raw: string): string {
   const cleaned = String(raw || '')
@@ -220,4 +224,37 @@ export function registerMixtapeAbletonHandler() {
       return { ok: false, error: message }
     }
   })
+
+  ipcMain.handle(
+    'mixtape:export-tracklist-txt',
+    async (event, payload?: TracklistTxtExportInput) => {
+      if (!payload || !Array.isArray(payload.tracks)) {
+        return { ok: false, error: 'INVALID_PAYLOAD' }
+      }
+      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+      const defaultName = `${sanitizeFilename(payload.title)}-tracklist.txt`
+      const saveResult = await dialog.showSaveDialog(win as BrowserWindow, {
+        title: 'Export YouTube / Mixcloud Chapters (.txt)',
+        defaultPath: defaultName,
+        filters: [{ name: 'Chapter Tracklist (*.txt)', extensions: ['txt'] }]
+      })
+      if (saveResult.canceled || !saveResult.filePath) {
+        return { ok: false, canceled: true }
+      }
+      const targetPath = saveResult.filePath.toLowerCase().endsWith('.txt')
+        ? saveResult.filePath
+        : `${saveResult.filePath}.txt`
+      try {
+        const text = buildTracklistChaptersTxt(payload)
+        await fs.mkdir(path.dirname(targetPath), { recursive: true })
+        await fs.writeFile(targetPath, text, 'utf8')
+        shell.showItemInFolder(targetPath)
+        return { ok: true, filePath: targetPath }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log.error('[mixtape-tracklist-txt] export failed', { targetPath, error: message })
+        return { ok: false, error: message }
+      }
+    }
+  )
 }

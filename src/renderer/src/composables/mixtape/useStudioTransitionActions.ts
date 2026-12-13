@@ -204,12 +204,45 @@ export function useStudioTransitionActions({
     }
   }
 
+  async function toggleTrackMasterTempo(trackId: string) {
+    if (presetBusy.value || ui.savingPositionLock.value || mix.sampleClips.busy.value) return
+    const target = mix.tracks.value.find((t) => t.id === trackId)
+    if (!target || target.fileMissing) return
+    const before = target.masterTempo !== false
+    const after = !before
+    const playlistId = mix.mixtapePlaylistId.value
+    const applyState = async (value: boolean) => {
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      await window.electron.ipcRenderer.invoke('mixtape:update-track-start-sec', {
+        entries: [{ itemId: trackId, masterTempo: value }]
+      })
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      mix.tracks.value = mix.tracks.value.map((track) =>
+        track.id === trackId ? { ...track, masterTempo: value } : track
+      )
+      if (mix.transportPlaying.value || mix.transportDecoding.value) {
+        void mix.startTransportFrom(mix.playheadSec.value)
+      }
+      return true
+    }
+    if (await applyState(after)) {
+      ui.envelopeEditor.pushExternalUndoStep(
+        () => applyState(before),
+        () => applyState(after)
+      )
+      ui.showToast(
+        mix.t(after ? 'mixtape.studio.keyLockEnabled' : 'mixtape.studio.keyLockDisabled')
+      )
+    }
+  }
+
   return {
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
     resolveAllStudioTransitionClashes,
     applyStudioPresetToAll,
     applyOverlapToAll,
-    closeArrangementGaps
+    closeArrangementGaps,
+    toggleTrackMasterTempo
   }
 }

@@ -700,13 +700,28 @@ async function navigate(event: KeyboardEvent) {
                 ! {{ card.clash.totalSec.toFixed(0) }}s
               </BubbleBoxTrigger>
             </template>
-            <span v-else class="join-caption">{{
-              card.next.start > card.song.end + 0.001
-                ? t('mixtape.studio.carousel.gap', {
-                    time: formatTransitionTime(card.next.start - card.song.end)
-                  })
-                : t('mixtape.studio.carousel.noOverlap')
-            }}</span>
+            <BubbleBoxTrigger
+              v-else-if="card.next.start > card.song.end + 0.15"
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="join-clash"
+              :data-cover-close-gap="card.next.id"
+              :disabled="studio.presetBusy.value || mix.outputRunning.value"
+              :title="
+                t('mixtape.studio.coverCloseGapHint', {
+                  time: formatTransitionTime(card.next.start - card.song.end)
+                })
+              "
+              @click.stop="studio.closeArrangementGaps()"
+            >
+              {{
+                t('mixtape.studio.carousel.gap', {
+                  time: formatTransitionTime(card.next.start - card.song.end)
+                })
+              }}
+            </BubbleBoxTrigger>
+            <span v-else class="join-caption">{{ t('mixtape.studio.carousel.noOverlap') }}</span>
           </div>
         </div>
       </div>

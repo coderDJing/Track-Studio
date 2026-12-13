@@ -39,6 +39,7 @@ const emit = defineEmits<{
   pitch: [id: string, event: MouseEvent]
   isolateStem: [id: string, mode: TrackStemIsolateMode]
   isolatePhraseStem: [id: string, mode: TrackStemIsolateMode, startSec: number, endSec: number]
+  toggleMasterTempo: [id: string]
 }>()
 const { t } = useI18n()
 const layout = computed(() =>
@@ -306,6 +307,30 @@ const currentStemIsolateMode = computed(() =>
         >
           {{ t('mixtape.studio.pitch_' + pitchMode(current.track)) }} ▾
         </button>
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-track-key-lock
+        :aria-pressed="current.track.masterTempo !== false"
+        :disabled="mix.outputRunning.value || current.track.fileMissing || gridBusy"
+        :title="
+          t(
+            current.track.masterTempo !== false
+              ? 'mixtape.studio.keyLockOnHint'
+              : 'mixtape.studio.keyLockOffHint'
+          )
+        "
+        @click="emit('toggleMasterTempo', current.track.id)"
+      >
+        {{
+          t(
+            current.track.masterTempo !== false
+              ? 'mixtape.studio.keyLockOn'
+              : 'mixtape.studio.keyLockOff'
+          )
+        }}
       </BubbleBoxTrigger>
       <span class="bpm-badge">
         {{ mix.formatTrackBpm(current.track.originalBpm ?? current.track.bpm) }} BPM

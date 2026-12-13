@@ -419,6 +419,7 @@ function isolatePhraseStems(
         @pitch="toggleTrackPitch"
         @isolate-stem="isolateTrackStems"
         @isolate-phrase-stem="isolatePhraseStems"
+        @toggle-master-tempo="studio.toggleTrackMasterTempo"
       >
         <MixtapeEnvelopeToolbar
           v-if="showEnvelopeCurve"

@@ -4,6 +4,7 @@ import type { RekordboxSetExportInput } from '@shared/mixtapeRekordboxSetExport'
 import type { TraktorSetExportInput } from '@shared/mixtapeTraktorSetExport'
 import type { DjSetExportInput } from '@shared/mixtapeSeratoCrateExport'
 import type { CueSheetExportInput } from '@shared/mixtapeCueSheetExport'
+import type { TracklistTxtExportInput } from '@shared/mixtapeTracklistTxtExport'
 import type { useMixtape } from '@renderer/composables/useMixtape'
 import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
 import { listTransitionRanges } from './transitionDirectory'
@@ -167,12 +168,33 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
     await window.electron.ipcRenderer.invoke('mixtape:export-cue-sheet', payload)
   }
 
+  const exportTracklistTxt = async () => {
+    if (!canExport.value || busy.value) return
+    const layout = mixtape.laneTracks.value
+      .flat()
+      .slice()
+      .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
+    const payload: TracklistTxtExportInput = {
+      title: mixtape.displayName.value || 'Mixtape',
+      totalDurationSec: mixtape.timelineDurationSec.value,
+      tracks: layout.map((item) => ({
+        title: mixtape.resolveTrackTitle(item.track),
+        artist: item.track.artist,
+        startSec: item.startSec,
+        bpm: Number(item.track.originalBpm ?? item.track.bpm) || undefined,
+        key: mixtape.formatArrangementKey(item.track) || item.track.key || undefined
+      }))
+    }
+    await window.electron.ipcRenderer.invoke('mixtape:export-tracklist-txt', payload)
+  }
+
   return {
     exportAbletonProject,
     exportRekordboxSetXml,
     exportTraktorSetNml,
     exportSeratoCrate,
     exportM3u8Playlist,
-    exportCueSheet
+    exportCueSheet,
+    exportTracklistTxt
   }
 }
