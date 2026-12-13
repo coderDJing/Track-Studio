@@ -336,6 +336,18 @@ const curveOptions = computed(() => {
       >
         {{ t('mixtape.studio.resetCurve') }}
       </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-else-if="effects?.clearAll"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-clear-transition-fx
+        :disabled="!effects.active.length || effects.busy || lockBusy || locked"
+        :title="t('mixtape.studio.clearTransitionFxHint')"
+        @click="effects.clearAll()"
+      >
+        {{ t('mixtape.studio.clearTransitionFx') }}
+      </BubbleBoxTrigger>
       <slot name="tempo-sync" />
       <MixtapeTransitionKey
         v-if="row.items.length === 2 && effects?.keyControl"

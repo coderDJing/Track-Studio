@@ -617,7 +617,11 @@ function stepPointBpm(event: KeyboardEvent, index: number, step: number) {
   )
     return
   const points = effectivePoints.value
-  const bpm = clampNumber(points[index].bpm + step, 2, Math.max(200, defaultBpm.value * 2))
+  const bpm = clampNumber(
+    Number((points[index].bpm + step).toFixed(2)),
+    2,
+    Math.max(200, defaultBpm.value * 2)
+  )
   const next = moveTempoPoint(points, index, bpm, resolveLockedPointSec(points, index, bpm))
   if (next !== points) void props.lane.edit(next)
 }
@@ -746,7 +750,10 @@ watch(
             @mousedown.stop.prevent="begin($event, point.index)"
             @keydown.up.exact.stop.prevent="stepPointBpm($event, point.index, 1)"
             @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
+            @keydown.shift.up.stop.prevent="stepPointBpm($event, point.index, 0.1)"
+            @keydown.shift.down.stop.prevent="stepPointBpm($event, point.index, -0.1)"
             @keydown.delete.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
+            @keydown.backspace.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
             @contextmenu.stop.prevent="context($event, point.index)"
           ></bubbleBoxTrigger>
           <span

@@ -48,6 +48,17 @@ const {
 const activeStems = computed(() =>
   studioCategory.value === 'stems' && !dockCollapsed.value ? active.value : null
 )
+const activeEffects = computed(() =>
+  studioCategory.value === 'effects' && !dockCollapsed.value ? active.value : null
+)
+function fxLabel(effects: string[], names: string) {
+  const list = effects.map((effect) => t('mixtape.studio.transitionEffects.' + effect)).join(' / ')
+  return t('mixtape.studio.headerEffects', { effects: list, names })
+}
+function openEffects(row: TransitionDirectoryRow) {
+  props.studio.selectStudioTransition(row)
+  props.studio.selectStudioCategory('effects')
+}
 function stemLabel(row: TransitionDirectoryRow, names: string) {
   const selected = activeStems.value === row
   const label = t(selected ? 'mixtape.studio.headerTone' : 'mixtape.studio.headerStems', { names })
@@ -70,6 +81,10 @@ const visible = computed(() =>
           row.items.length === 2
             ? row.items[0].track.studioKeyChanges?.[row.items[1].track.id]
             : undefined,
+        fxList:
+          row.items.length === 2
+            ? (row.items[0].track.studioTransitionFx?.[row.items[1].track.id] ?? [])
+            : [],
         offset: left - clampedLeft,
         left: clampedLeft,
         width: Math.max(14, Math.min(props.viewportWidth, end) - clampedLeft),
@@ -108,7 +123,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
 <template>
   <div class="studio-transition-bar" :aria-label="t('mixtape.studio.transitions')">
     <span
-      v-for="{ row, index, left, width, names, keyChange, offset } in visible"
+      v-for="{ row, index, left, width, names, keyChange, fxList, offset } in visible"
       :key="row.start"
       class="studio-transition-anchor"
       :style="{ left: left + 'px', width: width + 'px' }"
@@ -155,6 +170,20 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
           row.keys.join(' → ')
         }}</span>
         <span v-if="width >= 225" class="studio-transition-names">{{ names }}</span>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        v-if="fxList.length > 0 && width >= 64"
+        tag="button"
+        type="button"
+        wrapper-tag="span"
+        class="bar-fx"
+        :disabled="busy"
+        :aria-pressed="activeEffects === row"
+        :title="fxLabel(fxList, names)"
+        :aria-label="fxLabel(fxList, names)"
+        @click.stop="openEffects(row)"
+      >
+        {{ fxList.length > 1 ? `FX·${fxList.length}` : 'FX' }}
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
         v-if="row.items.length === 2 && width >= 108"
@@ -228,6 +257,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   display: flex;
   inset-block: 2px 3px;
 }
+.bar-fx,
 .bar-stems,
 .bar-lock {
   flex: none;
@@ -242,6 +272,24 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   border-radius: 2px;
   cursor: pointer;
 }
+.bar-fx {
+  width: auto;
+  min-width: 22px;
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-transition);
+  border-color: color-mix(in srgb, var(--studio-transition) 55%, var(--border));
+  background: color-mix(in srgb, var(--studio-transition) 12%, var(--bg-elev));
+}
+.bar-fx[aria-pressed='true'],
+.bar-fx:enabled:hover {
+  color: var(--text);
+  border-color: var(--studio-transition);
+  background: color-mix(in srgb, var(--studio-transition) 28%, var(--bg-elev));
+}
 .bar-stems[aria-pressed='true'],
 .bar-stems:enabled:hover {
   color: var(--studio-amber);
@@ -255,6 +303,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
     var(--bg-elev) var(--stem-progress)
   );
 }
+.bar-fx:disabled,
 .bar-stems:disabled,
 .bar-lock:disabled {
   cursor: default;
@@ -264,6 +313,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   color: var(--studio-sample);
   border-color: currentColor;
 }
+.bar-fx:focus-visible,
 .bar-stems:focus-visible,
 .bar-lock:focus-visible {
   outline: 1px solid var(--text);
