@@ -183,6 +183,37 @@ export type StudioFxRange = {
   mix?: number
   curve?: StudioFxPoint[]
 }
+
+export function hasCustomFxParameters(range: StudioFxRange): boolean {
+  return !!(
+    range.curve?.length ||
+    range.mix !== undefined ||
+    range.delay !== undefined ||
+    range.period !== undefined ||
+    range.bands !== undefined ||
+    range.scratch !== undefined
+  )
+}
+
+export function resetFxRangeParameters(range: StudioFxRange): StudioFxRange {
+  return {
+    start: range.start,
+    end: range.end,
+    ...(range.scratchDeck ? { scratchDeck: range.scratchDeck } : {})
+  }
+}
+
+export function planDuplicateFxBlock(range: StudioFxRange): StudioFxRange | null {
+  const span = range.end - range.start
+  if (!(span > 0.0001)) return null
+  if (range.end + span <= 1 + 1e-6) {
+    return { ...range, start: range.end, end: Math.min(1, range.end + span) }
+  }
+  if (range.start - span >= -1e-6) {
+    return { ...range, start: Math.max(0, range.start - span), end: range.start }
+  }
+  return null
+}
 export const STUDIO_FX_MAX_POINTS = 128
 export function readStudioFxCurve(
   value: unknown,

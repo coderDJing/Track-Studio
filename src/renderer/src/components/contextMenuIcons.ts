@@ -230,6 +230,8 @@ const actions = {
   'mixtape.studio.fxUpdate': 'edit',
   'mixtape.studio.fxApply': 'restore',
   'mixtape.studio.fxFill': 'edit',
+  'mixtape.studio.fxResetCurve': 'restore',
+  'mixtape.studio.fxDuplicate': 'copy',
   'mixtape.studio.vstSaveAs': 'tag',
   'mixtape.studio.vstBypass': 'remove',
   'mixtape.studio.vstEnable': 'restore',

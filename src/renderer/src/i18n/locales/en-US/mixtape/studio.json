@@ -216,6 +216,8 @@
   "fxTrackTag": "Track FX",
   "fxPairTag": "Transition FX",
   "fxFill": "Expand to full length",
+  "fxDuplicate": "Duplicate effect block",
+  "fxResetCurve": "Reset curve & parameters",
   "fxClearTrack": "Clear all track effects",
   "fxClearPair": "Clear all transition effects",
   "sampleFx": "Sample FX",

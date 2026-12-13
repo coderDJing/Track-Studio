@@ -25,6 +25,8 @@ import {
   defaultDelaySettings,
   delayDivisions,
   STUDIO_FX_MAX_POINTS,
+  hasCustomFxParameters,
+  resetFxRangeParameters,
   type StudioFxPoint,
   type StudioFxRange,
   type StudioTransitionEffect
@@ -547,6 +549,19 @@ function key(e: KeyboardEvent, i: number) {
         <button v-if="transport" data-filter-pad type="button" @click="xy = true">
           {{ bipolar || isDelay || pitch || trans ? 'XY · ' : '' }}{{ t('mixtape.studio.motion') }}
         </button>
+        <BubbleBoxTrigger
+          v-if="hasCustomFxParameters(range)"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          data-fx-reset
+          :disabled="fx.busy"
+          :title="t('mixtape.studio.fxResetCurve')"
+          :aria-label="t('mixtape.studio.fxResetCurve')"
+          @click="apply(resetFxRangeParameters(range))"
+        >
+          ↺
+        </BubbleBoxTrigger>
       </div>
       <div
         ref="pad"

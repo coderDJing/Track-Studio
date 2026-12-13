@@ -216,6 +216,8 @@
   "fxTrackTag": "单曲效果",
   "fxPairTag": "交接效果",
   "fxFill": "铺满整段",
+  "fxDuplicate": "复制效果块",
+  "fxResetCurve": "重置曲线与参数",
   "fxClearTrack": "清除这首歌的全部单曲效果块",
   "fxClearPair": "清除这段交接的全部效果块",
   "sampleFx": "采样效果",

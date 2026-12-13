@@ -253,6 +253,13 @@ function unavailableHint(tab: StudioPanel) {
     return t('mixtape.studio.editTransitionEmpty')
   return ''
 }
+function tabBadge(tab: StudioPanel): number {
+  if (tab === 'tracks') return props.mix.tracks.value.length
+  if (tab === 'transition') return rows.value.length
+  if (tab === 'samples') return samples.value.length
+  if (tab === 'effects') return transitionEffects.value?.active.length ?? 0
+  return 0
+}
 function cycleTab(direction: number) {
   const available = tabs.filter((tab) => !unavailableHint(tab.id))
   const index = available.findIndex((tab) => tab.id === activeTab.value)
@@ -709,6 +716,7 @@ function preparePresetStems() {
     >
       <svg viewBox="0 0 16 16" aria-hidden="true"><path :d="tab.path" /></svg>
       {{ t('mixtape.studio.panels.' + tab.id) }}
+      <span v-if="tabBadge(tab.id) > 0" class="studio-tab-badge">{{ tabBadge(tab.id) }}</span>
     </BubbleBoxTrigger>
   </div>
 </template>
@@ -923,6 +931,29 @@ function preparePresetStems() {
   .studio-tabs button {
     gap: 4px;
     padding-inline: 8px;
+  }
+}
+.studio-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.studio-tabs button[aria-selected='true'] .studio-tab-badge {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent-text, var(--accent));
+}
+@media (max-width: 620px) {
+  .studio-tab-badge {
+    display: none;
   }
 }
 </style>

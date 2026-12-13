@@ -5,7 +5,13 @@ import { inject, ref, watchPostEffect, watch } from 'vue'
 import openContextMenu from '../rightClickMenu'
 import { useStudioFxFavorites } from '../../composables/mixtape/useStudioFxFavorites'
 import { useI18n } from 'vue-i18n'
-import type { StudioTransitionEffect, StudioFxRange } from '@shared/mixtapeStudioTransitionFx'
+import {
+  hasCustomFxParameters,
+  planDuplicateFxBlock,
+  resetFxRangeParameters,
+  type StudioTransitionEffect,
+  type StudioFxRange
+} from '@shared/mixtapeStudioTransitionFx'
 import type { StudioTransitionFxControls } from '../../composables/mixtape/useStudioTransitionFx'
 import MixtapeScratchMenu from './MixtapeScratchMenu.vue'
 import MixtapeInlineFxSolo from './MixtapeInlineFxSolo.vue'
@@ -187,6 +193,20 @@ async function menu(event: MouseEvent, effect: StudioTransitionEffect) {
   if (props.controls.busy || props.disabled) return
   const element = event.currentTarget as HTMLElement
   props.controls.select(effect)
+  const rangeNow = rangeOf(effect)
+  const dupCandidate = props.controls.insertBlock ? planDuplicateFxBlock(rangeNow) : null
+  const dupConstrained =
+    dupCandidate && props.controls.constrainRange
+      ? props.controls.constrainRange(effect, dupCandidate)
+      : dupCandidate
+  const canReset = hasCustomFxParameters(rangeNow)
+  const blockActions: {
+    menuName: 'mixtape.studio.fxFill' | 'mixtape.studio.fxDuplicate' | 'mixtape.studio.fxResetCurve'
+  }[] = [
+    ...(canFill(effect) ? [{ menuName: 'mixtape.studio.fxFill' as const }] : []),
+    ...(dupConstrained ? [{ menuName: 'mixtape.studio.fxDuplicate' as const }] : []),
+    ...(canReset ? [{ menuName: 'mixtape.studio.fxResetCurve' as const }] : [])
+  ]
   const action = await openContextMenu({
     clickEvent: event,
     fitContent: true,
@@ -200,7 +220,7 @@ async function menu(event: MouseEvent, effect: StudioTransitionEffect) {
         ...(favorites.value[effect] ? [{ menuName: 'mixtape.studio.fxApply' as const }] : []),
         ...(presets?.value ? [{ menuName: 'mixtape.studio.fxSaveAs' as const }] : [])
       ],
-      ...(canFill(effect) ? [[{ menuName: 'mixtape.studio.fxFill' as const }]] : []),
+      ...(blockActions.length ? [blockActions] : []),
       [
         { menuName: 'mixtape.studio.removeBlock' },
         ...(props.controls.clearAll &&
@@ -224,6 +244,14 @@ async function menu(event: MouseEvent, effect: StudioTransitionEffect) {
   const range = rangeOf(effect)
   if (action.menuName === 'mixtape.studio.fxSaveAs') return presets?.value?.(effect)
   if (action.menuName === 'mixtape.studio.fxFill') return fill(effect)
+  if (action.menuName === 'mixtape.studio.fxResetCurve') {
+    props.controls.setRange(effect, resetFxRangeParameters(range))
+    return
+  }
+  if (action.menuName === 'mixtape.studio.fxDuplicate') {
+    if (dupConstrained) props.controls.insertBlock?.(effect, dupConstrained)
+    return
+  }
   if (
     action.menuName === 'mixtape.studio.sampleClearFx' ||
     action.menuName === 'mixtape.studio.fxClearPair' ||
