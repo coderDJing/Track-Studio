@@ -740,6 +740,8 @@
   "zoomPhrase": "缩放定位段落",
   "previousTrack": "上一首曲目",
   "nextTrack": "下一首曲目",
+  "previousBlock": "上一个效果块",
+  "nextBlock": "下一个效果块",
   "samplePhrase": "复制到采样轨",
   "exportPhrase": "导出乐句",
   "jumpCue": "跳到上一或下一 Cue",

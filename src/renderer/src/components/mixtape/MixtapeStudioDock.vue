@@ -210,6 +210,7 @@ const samples = computed(() => {
           name,
           lane: props.ui.sampleClipProps.value.displayLanes.get(clip.id),
           duckDb: clip.duckDb ?? DEFAULT_INPUT_DUCK_DB,
+          gainDb: clip.gainDb,
           kind: clip.kind,
           start: clip.startSec,
           end: clip.startSec + length
@@ -528,6 +529,9 @@ function preparePresetStems() {
               <span>{{ formatPlayerTime(sample.start) }}</span
               ><strong>{{ sample.name }}</strong>
               <span>{{ t('mixtape.sampleSources.' + sample.kind) }}</span>
+              <span v-if="sample.gainDb !== 0" class="sample-gain-pill"
+                >{{ sample.gainDb > 0 ? '+' : '' }}{{ sample.gainDb.toFixed(1) }} dB</span
+              >
             </BubbleBoxTrigger>
             <BubbleBoxTrigger
               tag="button"
@@ -537,6 +541,18 @@ function preparePresetStems() {
               :title="t('mixtape.studio.sampleFx')"
               @click="switchSampleFx(sample.id)"
               >FX{{ sample.fxCount ? ' · ' + sample.fxCount : '' }}</BubbleBoxTrigger
+            >
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="remove-sample-btn"
+              :data-sample-remove="sample.id"
+              :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
+              :title="t('mixtape.sampleRemove')"
+              :aria-label="t('mixtape.sampleRemove')"
+              @click="ui.sampleClipProps.value.onRemove(sample.id)"
+              >×</BubbleBoxTrigger
             >
             <label v-if="sample.lane === STUDIO_INPUT_LANE" class="input-duck">
               {{ t('mixtape.studio.inputDuck') }}
@@ -955,5 +971,15 @@ function preparePresetStems() {
   .studio-tab-badge {
     display: none;
   }
+}
+.sample-gain-pill {
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-amber);
+}
+.remove-sample-btn {
+  min-width: 22px;
+  padding: 0 5px;
+  font-size: 13px;
+  line-height: 1;
 }
 </style>

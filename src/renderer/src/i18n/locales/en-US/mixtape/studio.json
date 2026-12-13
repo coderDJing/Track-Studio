@@ -740,6 +740,8 @@
   "zoomPhrase": "Zoom to phrase",
   "previousTrack": "Previous track",
   "nextTrack": "Next track",
+  "previousBlock": "Previous effect block",
+  "nextBlock": "Next effect block",
   "samplePhrase": "Copy to sample lane",
   "exportPhrase": "Export phrase",
   "jumpCue": "Jump to previous / next cue",

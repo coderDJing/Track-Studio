@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { fxRecorderKey } from '../../composables/mixtape/studioFxRecorder'
 import { useI18n } from 'vue-i18n'
 import { formatPlayerTime } from '@shared/playerTime'
@@ -20,6 +20,15 @@ const bars = fx.bars
 const vstActive = fx.vst.visible
 const editor = ref<InstanceType<typeof MixtapeStudioFxEditor>>()
 const capturing = inject(fxRecorderKey)?.active
+const selectedIndex = computed(() =>
+  state.selected ? state.strips.findIndex((strip) => strip.block.id === state.selected?.id) : -1
+)
+function stepBlock(delta: -1 | 1) {
+  if (!state.strips.length) return
+  const index = selectedIndex.value < 0 ? 0 : selectedIndex.value + delta
+  const target = state.strips[index]
+  if (target) state.locate(target.block)
+}
 function locate(event: Event) {
   const block = state.strips.find(
     (strip) => strip.block.id === (event.target as HTMLSelectElement).value
@@ -54,20 +63,47 @@ function locate(event: Event) {
         }}</BubbleBoxTrigger
       >
       <template v-if="!vstActive && !editor?.browsingPlugins">
-        <select
-          v-if="state.strips.length"
-          class="blocks"
-          :disabled="capturing"
-          :aria-label="t('mixtape.studio.trackEffects')"
-          :value="state.selected?.id ?? ''"
-          @change="locate"
-        >
-          <option value="" disabled>{{ t('mixtape.studio.trackEffects') }}</option>
-          <option v-for="strip in state.strips" :key="strip.block.id" :value="strip.block.id">
-            {{ formatPlayerTime(strip.at) }} ·
-            {{ t('mixtape.studio.transitionEffects.' + strip.block.effect) }}
-          </option>
-        </select>
+        <template v-if="state.strips.length">
+          <div v-if="state.strips.length > 1" class="block-step-nav">
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="block-step-btn"
+              data-track-block-prev
+              :disabled="capturing || selectedIndex <= 0"
+              :title="t('mixtape.studio.previousBlock')"
+              :aria-label="t('mixtape.studio.previousBlock')"
+              @click="stepBlock(-1)"
+              >‹</BubbleBoxTrigger
+            >
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="block-step-btn"
+              data-track-block-next
+              :disabled="capturing || selectedIndex >= state.strips.length - 1"
+              :title="t('mixtape.studio.nextBlock')"
+              :aria-label="t('mixtape.studio.nextBlock')"
+              @click="stepBlock(1)"
+              >›</BubbleBoxTrigger
+            >
+          </div>
+          <select
+            class="blocks"
+            :disabled="capturing"
+            :aria-label="t('mixtape.studio.trackEffects')"
+            :value="state.selected?.id ?? ''"
+            @change="locate"
+          >
+            <option value="" disabled>{{ t('mixtape.studio.trackEffects') }}</option>
+            <option v-for="strip in state.strips" :key="strip.block.id" :value="strip.block.id">
+              {{ formatPlayerTime(strip.at) }} ·
+              {{ t('mixtape.studio.transitionEffects.' + strip.block.effect) }}
+            </option>
+          </select>
+        </template>
         <select
           v-model.number="bars"
           :disabled="capturing"
@@ -96,6 +132,17 @@ function locate(event: Event) {
           :disabled="capturing || !state.selected || state.controls.busy"
           @click="state.selected && state.remove(state.selected)"
           >{{ t('mixtape.studio.removeBlock') }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          v-if="state.strips.length > 1 && state.controls.clearAll"
+          tag="button"
+          type="button"
+          wrapper-tag="span"
+          data-clear-track-blocks
+          :title="t('mixtape.studio.fxClearTrack')"
+          :disabled="capturing || state.controls.busy"
+          @click="state.controls.clearAll()"
+          >{{ t('mixtape.studio.fxClearTrack') }}</BubbleBoxTrigger
         >
       </template>
     </header>
@@ -157,6 +204,15 @@ button:hover:enabled {
 button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.block-step-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.block-step-btn {
+  min-width: 20px;
+  padding: 0 4px;
 }
 button:focus-visible,
 select:focus-visible {
