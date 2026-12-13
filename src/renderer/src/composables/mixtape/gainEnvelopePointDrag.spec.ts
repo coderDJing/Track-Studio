@@ -507,4 +507,45 @@ describe('mixtape envelope direct manipulation', () => {
     expect(h.editor.toggleVolumeMuteRange(id, 4, 8)).toBe(true)
     expect(h.tracks.value[0].volumeMuteSegments).toEqual([])
   })
+
+  it('copies and pastes an automation curve proportionally with undo and redo', () => {
+    const h = harness({ param: 'low', segmentMode: false })
+    const id = h.tracks.value[0].id
+    h.editor.insertEnvelopePoint(id, 8)
+    h.editor.setSelectedEnvelopeDb(-12)
+    const copiedGain = h.get().find((p) => Math.abs(p.sec - 8) < 0.01)?.gain
+    expect(copiedGain).toBeDefined()
+    expect(h.editor.copyTrackEnvelopeCurve(id)).toBe(true)
+    expect(h.editor.hasCopiedCurve.value).toBe(true)
+
+    h.tracks.value[0].lowEnvelope = [
+      { sec: 0, gain: 1 },
+      { sec: 16, gain: 1 }
+    ]
+    expect(h.editor.pasteTrackEnvelopeCurve(id)).toBe(true)
+    expect(h.get().find((p) => Math.abs(p.sec - 8) < 0.01)?.gain).toBeCloseTo(copiedGain!, 3)
+
+    expect(h.editor.undoLastMixParamChange()).toBe(true)
+    expect(h.times()).toEqual([0, 16])
+    expect(h.editor.redoLastMixParamChange()).toBe(true)
+    expect(h.get().find((p) => Math.abs(p.sec - 8) < 0.01)?.gain).toBeCloseTo(copiedGain!, 3)
+  })
+
+  it('flips an automation curve horizontally with undo and redo', () => {
+    const h = harness({ param: 'volume', segmentMode: false })
+    const id = h.tracks.value[0].id
+    h.tracks.value[0].volumeEnvelope = [
+      { sec: 0, gain: 1 },
+      { sec: 4, gain: 0.25 },
+      { sec: 16, gain: 0.01 }
+    ]
+    expect(h.editor.flipTrackEnvelopeCurve(id)).toBe(true)
+    expect(h.times()).toEqual([0, 12, 16])
+    expect(h.get()[0].gain).toBeCloseTo(0.01, 3)
+    expect(h.get()[1].gain).toBeCloseTo(0.25, 3)
+    expect(h.get()[2].gain).toBe(1)
+
+    expect(h.editor.undoLastMixParamChange()).toBe(true)
+    expect(h.times()).toEqual([0, 4, 16])
+  })
 })

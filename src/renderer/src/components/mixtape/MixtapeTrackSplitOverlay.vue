@@ -37,7 +37,8 @@ function move(event: PointerEvent) {
   const width = stage.value.getBoundingClientRect().width
   if (!width) return
   const position = clock.value.snap(
-    state.start.sec + ((event.clientX - state.x) * clock.value.duration) / width
+    state.start.sec + ((event.clientX - state.x) * clock.value.duration) / width,
+    event.altKey
   )
   if (
     !position ||

@@ -809,6 +809,12 @@
     "envelopeExactValue": "节点增益（dB）",
     "envelopeDelete": "删除点",
     "envelopeDeleteHint": "删除选中的内部节点（Delete）；首尾节点固定保留",
+    "envelopeCopy": "复制曲线",
+    "envelopeCopyHint": "复制当前曲目的自动化曲线形状，可按比例粘贴到其他曲目",
+    "envelopePaste": "粘贴曲线",
+    "envelopePasteHint": "将已复制的自动化曲线按当前曲目时长比例粘贴",
+    "envelopeFlip": "镜像曲线",
+    "envelopeFlipHint": "将当前自动化曲线按时间轴水平镜像（淡出与淡入互转）",
     "sampleExport": "导出素材为 WAV",
     "sampleCurve": {
       "label": "编辑曲线",

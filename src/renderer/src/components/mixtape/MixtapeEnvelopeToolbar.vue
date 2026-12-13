@@ -152,6 +152,42 @@ const setGain = (event: Event) => {
       >{{ t('mixtape.envelopeDelete') }}</bubbleBoxTrigger
     >
     <bubbleBoxTrigger
+      v-if="editor.selectedEnvelopeValue.value"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="button envelope-toolbar__button"
+      data-envelope-copy
+      :disabled="disabled || editor.isEnvelopeGestureActive.value"
+      :title="t('mixtape.envelopeCopyHint')"
+      @click="editor.copyTrackEnvelopeCurve()"
+      >{{ t('mixtape.envelopeCopy') }}</bubbleBoxTrigger
+    >
+    <bubbleBoxTrigger
+      v-if="editor.selectedEnvelopeValue.value && editor.hasCopiedCurve.value"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="button envelope-toolbar__button"
+      data-envelope-paste
+      :disabled="disabled || editor.isEnvelopeGestureActive.value"
+      :title="t('mixtape.envelopePasteHint')"
+      @click="editor.pasteTrackEnvelopeCurve()"
+      >{{ t('mixtape.envelopePaste') }}</bubbleBoxTrigger
+    >
+    <bubbleBoxTrigger
+      v-if="editor.selectedEnvelopeValue.value"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="button envelope-toolbar__button"
+      data-envelope-flip
+      :disabled="disabled || editor.isEnvelopeGestureActive.value"
+      :title="t('mixtape.envelopeFlipHint')"
+      @click="editor.flipTrackEnvelopeCurve()"
+      >{{ t('mixtape.envelopeFlip') }}</bubbleBoxTrigger
+    >
+    <bubbleBoxTrigger
       class="envelope-toolbar__hint"
       :title="toolHint(editor.envelopeTool.value)"
       only-when-overflow

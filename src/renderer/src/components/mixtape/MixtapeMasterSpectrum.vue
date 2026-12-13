@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import type { useMixtape } from '../../composables/useMixtape'
 const props = defineProps<{ mix: ReturnType<typeof useMixtape>; running: boolean }>()
 const { t } = useI18n()
 const path = ref('')
 const empty = () => ({ peak: -Infinity, rms: -Infinity })
 const channels = ref([empty(), empty()])
+const peakHold = ref(-Infinity)
+const clipped = ref(false)
+function resetPeakHold() {
+  peakHold.value = -Infinity
+  clipped.value = false
+}
 const format = (db: number) => (Number.isFinite(db) && db > -100 ? db.toFixed(1) : '−∞')
 const peak = computed(() => Math.max(...channels.value.map((c) => c.peak)))
 const rms = computed(
@@ -21,6 +28,7 @@ watch(
     if (!on) {
       channels.value = [empty(), empty()]
       path.value = ''
+      resetPeakHold()
       return
     }
     const { output, context } = props.mix.transitionAudio.output()
@@ -55,6 +63,11 @@ watch(
         }
         return { peak: 20 * Math.log10(max), rms: 10 * Math.log10(power / samples.length) }
       })
+      const framePeak = Math.max(...channels.value.map((c) => c.peak))
+      if (Number.isFinite(framePeak)) {
+        if (framePeak > peakHold.value) peakHold.value = framePeak
+        if (framePeak > 0) clipped.value = true
+      }
       const bin = (i: number) =>
         Math.min(analyzers[0].bins.length - 1, Math.round((20 * 1000 ** (i / 96) * 4096) / rate))
       let line = ''
@@ -81,9 +94,20 @@ watch(
 <template>
   <section class="master-spectrum" :aria-label="t('mixtape.studio.spectrum')">
     <header>
-      <strong>{{ t('mixtape.studio.spectrum') }}</strong
-      ><span :class="{ hot: peak > 0 }">Peak {{ format(peak) }} dB</span
-      ><span>RMS {{ format(rms) }} dB</span>
+      <strong>{{ t('mixtape.studio.spectrum') }}</strong>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="peak-hold-btn"
+        :class="{ hot: clipped || peak > 0 }"
+        :title="t('mixtape.studio.peakHoldResetHint')"
+        :aria-label="t('mixtape.studio.peakHoldResetHint')"
+        @click="resetPeakHold"
+      >
+        {{ clipped ? 'CLIP' : 'Peak' }} {{ format(Number.isFinite(peakHold) ? peakHold : peak) }} dB
+      </BubbleBoxTrigger>
+      <span>RMS {{ format(rms) }} dB</span>
     </header>
     <svg viewBox="0 0 288 90" preserveAspectRatio="none" aria-hidden="true">
       <path
@@ -164,5 +188,23 @@ output {
 }
 .hot {
   color: var(--mixtape-error-soft);
+}
+.peak-hold-btn {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 0 4px;
+  cursor: pointer;
+}
+.peak-hold-btn:hover {
+  border-color: var(--border);
+  background: var(--hover);
+}
+.peak-hold-btn.hot {
+  color: var(--mixtape-error-soft);
+  border-color: color-mix(in srgb, var(--mixtape-error-soft) 55%, transparent);
+  font-weight: 600;
 }
 </style>

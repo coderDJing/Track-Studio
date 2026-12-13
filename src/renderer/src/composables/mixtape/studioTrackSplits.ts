@@ -77,14 +77,18 @@ export function splitClock(runtime: ReturnType<typeof buildTrackRuntimeTempoSnap
     }
     return visible.sort((a, b) => a.sec - b.sec)
   }
-  function snap(at: number) {
+  function snap(at: number, free = false) {
     if (!Number.isFinite(at) || at < 0 || at >= duration) return
     const section = sections.find((s) => at >= s.displayStartSec && at < s.displayEndSec)
     if (!section) return
     let best: number | undefined
-    for (const { sec } of runtime.visibleGridLines) {
-      if (sec < section.displayStartSec - eps || sec >= section.displayEndSec - eps) continue
-      if (best === undefined || Math.abs(sec - at) < Math.abs(best - at)) best = sec
+    if (free) {
+      best = at
+    } else {
+      for (const { sec } of runtime.visibleGridLines) {
+        if (sec < section.displayStartSec - eps || sec >= section.displayEndSec - eps) continue
+        if (best === undefined || Math.abs(sec - at) < Math.abs(best - at)) best = sec
+      }
     }
     if (best === undefined || !inside(best)) return
     const sourceSec = round(

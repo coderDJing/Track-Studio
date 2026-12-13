@@ -325,6 +325,7 @@ const livePlayheadBpm = computed(() => {
           @insert="loopRegion.clear()"
         />
         <MixtapeStudioPlaybackTools
+          :mix="mix"
           :region="loopRegion"
           :metronome="metronome"
           :duration="mix.timelineDurationSec.value"

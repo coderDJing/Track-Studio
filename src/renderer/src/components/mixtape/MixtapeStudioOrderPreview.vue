@@ -17,6 +17,8 @@ import MixtapeOrderOptions from './MixtapeOrderOptions.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { useStudioMixPreview } from '../../composables/mixtape/useStudioMixPreview'
 import { harmonyMove } from '@shared/mixtapeHarmony'
+import { arrangementKey } from '@shared/mixtapeTrackPitch'
+import { summarizeOrderComparison } from '../../composables/mixtape/orderComparisonStats'
 import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
 import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
@@ -92,6 +94,18 @@ const tempoJoins = computed(
 )
 const reversals = computed(() => tempoJoins.value.filter((join) => join?.reversed).length)
 const overGap = computed(() => tempoJoins.value.filter((join) => join?.excess).length)
+const comparison = computed(() => {
+  if (!plan.value || order.rows.value.length < 2) return null
+  const beforeRows = order.rows.value.map(({ item }) => ({
+    key: arrangementKey(item.track),
+    bpm: item.track.originalBpm ?? item.track.bpm
+  }))
+  const afterRows = plan.value.rows.map((row) => ({
+    key: row.key,
+    bpm: row.bpm
+  }))
+  return summarizeOrderComparison(beforeRows, afterRows, order.harmony.value)
+})
 const failed = ref(false)
 const saving = ref(false)
 const {
@@ -303,6 +317,48 @@ async function apply() {
         )
       }}
     </p>
+    <p v-if="comparison && plan?.changed" class="order-compare" data-order-compare>
+      <span
+        :class="{
+          improved: comparison.after.harmonicMatches > comparison.before.harmonicMatches
+        }"
+      >
+        {{
+          t('mixtape.studio.orderCompareMatch', {
+            before: comparison.before.harmonicMatches,
+            after: comparison.after.harmonicMatches,
+            total: comparison.after.pairCount
+          })
+        }}
+      </span>
+      <span
+        v-if="comparison.before.keyConflicts > 0 || comparison.after.keyConflicts > 0"
+        :class="{
+          improved: comparison.after.keyConflicts < comparison.before.keyConflicts,
+          outside: comparison.after.keyConflicts > comparison.before.keyConflicts
+        }"
+      >
+        {{
+          t('mixtape.studio.orderCompareConflict', {
+            before: comparison.before.keyConflicts,
+            after: comparison.after.keyConflicts
+          })
+        }}
+      </span>
+      <span
+        v-if="comparison.before.avgBpmDelta !== null && comparison.after.avgBpmDelta !== null"
+        :class="{
+          improved: comparison.after.avgBpmDelta < comparison.before.avgBpmDelta
+        }"
+      >
+        {{
+          t('mixtape.studio.orderCompareBpm', {
+            before: comparison.before.avgBpmDelta,
+            after: comparison.after.avgBpmDelta
+          })
+        }}
+      </span>
+    </p>
     <p v-if="targetGap || reversals" class="tempo-goal" role="status">
       <span v-if="targetGap">{{ t('mixtape.studio.bpmGoal', { n: targetGap }) }}</span>
       <span v-if="overGap" class="outside">{{
@@ -494,6 +550,22 @@ p {
 }
 .outside {
   color: var(--warning-text);
+  font-weight: 600;
+}
+.order-compare {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.order-compare .improved {
+  color: var(--accent-text, var(--accent));
   font-weight: 600;
 }
 table {

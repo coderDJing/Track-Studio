@@ -809,6 +809,12 @@
     "envelopeExactValue": "Point gain (dB)",
     "envelopeDelete": "Delete point",
     "envelopeDeleteHint": "Delete the selected internal point (Delete). Endpoints are retained",
+    "envelopeCopy": "Copy curve",
+    "envelopeCopyHint": "Copy this track's automation curve shape to paste proportionally onto another track",
+    "envelopePaste": "Paste curve",
+    "envelopePasteHint": "Paste the copied automation curve scaled to the current track duration",
+    "envelopeFlip": "Flip curve",
+    "envelopeFlipHint": "Mirror this automation curve horizontally (turn fade-out into fade-in)",
     "sampleExport": "Export sample as WAV",
     "sampleCurve": {
       "label": "Edit curve",

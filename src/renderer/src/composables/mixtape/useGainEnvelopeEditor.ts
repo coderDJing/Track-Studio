@@ -21,7 +21,7 @@ import {
 import type { ComparisonEdit } from './transitionCurveSwitch'
 import { GRID_BEAT_LINE_ZOOM } from './constants'
 import { buildTrackRuntimeTempoSnapshot } from './trackRuntimeTempoSnapshot'
-import { ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
   MIXTAPE_STEM_SEGMENT_PARAMS,
@@ -247,6 +247,69 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     cancel: () => cancelEnvelopeGesture()
   })
   const curvePreview = shallowRef<{ param: CurveHandoff['stem']; edits: StemEnvelopeSnapshot[] }>()
+  const copiedCurve = shallowRef<{
+    param: MixtapeEnvelopeParamId
+    points: { ratio: number; gain: number; bend?: number }[]
+  } | null>(null)
+  const hasCopiedCurve = computed(() => !!copiedCurve.value)
+  function copyTrackEnvelopeCurve(trackId?: string) {
+    const targetId = trackId || interaction.selectedEnvelopeValue.value?.trackId
+    const param = params.resolveActiveParam()
+    if (!targetId || !param || params.isSegmentSelectionMode()) return false
+    const current = state.resolveTrackEnvelopeState(targetId, param)
+    if (!current.track || !(current.durationSec > 0) || !current.points.length) return false
+    copiedCurve.value = {
+      param,
+      points: current.points.map((point) => ({
+        ratio: Math.max(0, Math.min(1, point.sec / current.durationSec)),
+        gain: point.gain,
+        ...(point.bend !== undefined ? { bend: point.bend } : {})
+      }))
+    }
+    return true
+  }
+  function pasteTrackEnvelopeCurve(trackId?: string) {
+    const clip = copiedCurve.value
+    const targetId = trackId || interaction.selectedEnvelopeValue.value?.trackId
+    const param = params.resolveActiveParam()
+    if (!clip || !targetId || !param || params.isSegmentSelectionMode() || !params.isEditable())
+      return false
+    const current = state.resolveTrackEnvelopeState(targetId, param)
+    if (!current.track || !(current.durationSec > 0)) return false
+    const before = cloneEnvelope(current.points)
+    const raw = clip.points.map((point) => ({
+      sec: Number((point.ratio * current.durationSec).toFixed(4)),
+      gain: point.gain,
+      ...(point.bend !== undefined ? { bend: point.bend } : {})
+    }))
+    const next = normalizeMixEnvelopePoints(param, raw, current.durationSec)
+    if (same(before, next)) return false
+    history.push({ type: 'envelope', param, trackId: targetId, points: before })
+    updatePoints(param, targetId, next)
+    flush()
+    return true
+  }
+  function flipTrackEnvelopeCurve(trackId?: string) {
+    const targetId = trackId || interaction.selectedEnvelopeValue.value?.trackId
+    const param = params.resolveActiveParam()
+    if (!targetId || !param || params.isSegmentSelectionMode() || !params.isEditable()) return false
+    const current = state.resolveTrackEnvelopeState(targetId, param)
+    if (!current.track || !(current.durationSec > 0) || current.points.length < 2) return false
+    const before = cloneEnvelope(current.points)
+    const flipped = current.points
+      .map((point) => ({
+        sec: Number(Math.max(0, current.durationSec - point.sec).toFixed(4)),
+        gain: point.gain,
+        ...(point.bend !== undefined ? { bend: -point.bend } : {})
+      }))
+      .reverse()
+    const next = normalizeMixEnvelopePoints(param, flipped, current.durationSec)
+    if (same(before, next)) return false
+    history.push({ type: 'envelope', param, trackId: targetId, points: before })
+    updatePoints(param, targetId, next)
+    flush()
+    return true
+  }
   function linkedFadeEdits(pair: CurveHandoff, time: number, edge?: HandoffEdge) {
     const anchor = edge ? pair.outgoing[edge] : pair.outgoing.time
     return [pair.outgoing, pair.incoming].map((fade) => ({
@@ -654,6 +717,10 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     },
     flushPendingVolumeMutePersist: persist.flushPendingVolumeMutePersist,
     flushPendingMixEnvelopePersist: persist.flushPendingMixEnvelopePersist,
+    hasCopiedCurve,
+    copyTrackEnvelopeCurve,
+    pasteTrackEnvelopeCurve,
+    flipTrackEnvelopeCurve,
     cleanupGainEnvelopeEditor: () => {
       interaction.cleanup()
       mute.cancel()

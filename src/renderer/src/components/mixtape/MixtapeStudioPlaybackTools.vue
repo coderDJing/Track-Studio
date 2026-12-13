@@ -4,14 +4,23 @@ import { transportKeys } from '../../composables/mixtape/mixtapeShortcuts'
 import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
 import { useI18n } from 'vue-i18n'
 import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
+import type { useMixtape } from '../../composables/useMixtape'
+import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
 import type { useStudioLoopRegion } from '../../composables/mixtape/useStudioLoopRegion'
 import type { useStudioMetronome } from '../../composables/mixtape/studioMetronome'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
-const { metronome } = defineProps<{
+const { mix, region, metronome } = defineProps<{
+  mix: ReturnType<typeof useMixtape>
   region: ReturnType<typeof useStudioLoopRegion>
   metronome: ReturnType<typeof useStudioMetronome>
   duration: number
 }>()
+function zoomLoop() {
+  const span = region.range.value
+  if (!span) return
+  mix.suspendFollowPlayhead()
+  void zoomToTimelineRange(mix, span.start, span.end, 0.8)
+}
 const { t } = useI18n()
 const { formatChord } = useMixtapeShortcutLabels()
 const icons = { previous: '‹', half: '½', double: '2×', next: '›' }
@@ -121,6 +130,16 @@ function nudgeVolume(step: number) {
             :aria-label="t('mixtape.studio.loopEdit.' + action.id)"
             @click="region.resize(action.id)"
             >{{ icons[action.id] }}</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-loop-edit="zoom"
+            :title="t('mixtape.studio.loopEdit.zoom')"
+            :aria-label="t('mixtape.studio.loopEdit.zoom')"
+            @click="zoomLoop"
+            >⌖</BubbleBoxTrigger
           >
         </div>
       </div>

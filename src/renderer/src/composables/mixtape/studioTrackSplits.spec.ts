@@ -76,3 +76,12 @@ it('requires one active selected track in overlaps and follows the playhead else
   expect(at(120)).toBe(b)
   expect(at(220)).toBeUndefined()
 })
+it('supports free sub-beat split positioning when Alt bypasses beat snapping', () => {
+  const item = row()
+  const clock = splitMap(item, 120)
+  const snapped = clock.snap(10.17, false)
+  const free = clock.snap(10.17, true)
+  expect(snapped?.sec).toBe(10)
+  expect(free?.sec).toBe(10.17)
+  expect(free?.point.sourceSec).toBe(10.17)
+})

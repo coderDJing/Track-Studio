@@ -17,6 +17,17 @@ const { menu, mode, scale, song, disabled } = props.lane
 const { t } = useI18n()
 const modes = ['glide', 'manual', 'fixed'] as const
 const labels = { glide: 'tempoAuto', manual: 'tempoManual', fixed: 'tempoConstant' } as const
+const quickBpms = [120, 124, 128, 132, 140] as const
+const quickRamps = [4, 8] as const
+function applyQuickBpm(bpm: number) {
+  first.value = bpm
+  last.value = bpm
+}
+function applyQuickRamp(delta: number) {
+  const base = Number.isFinite(value.value) && value.value >= 60 ? value.value : 124
+  first.value = base
+  last.value = Math.min(200, Math.max(60, Number((base + delta).toFixed(2))))
+}
 type Screen =
   | 'modes'
   | 'context'
@@ -304,6 +315,26 @@ watch(screen, (page, _, onCleanup) => {
               />
             </label>
           </div>
+          <div v-if="screen === 'tempoSetMix'" class="tempo-presets">
+            <button
+              v-for="bpm in quickBpms"
+              :key="bpm"
+              type="button"
+              :aria-pressed="value === bpm && endpoint === bpm"
+              @click="applyQuickBpm(bpm)"
+            >
+              {{ bpm }}
+            </button>
+            <button
+              v-for="delta in quickRamps"
+              :key="'ramp-' + delta"
+              type="button"
+              :aria-pressed="Number((endpoint - value).toFixed(2)) === delta"
+              @click="applyQuickRamp(delta)"
+            >
+              +{{ delta }}
+            </button>
+          </div>
           <footer>
             <button v-if="screen === 'tempoScale'" type="button" @click="fit">
               {{ key('tempoFit') }}
@@ -433,6 +464,16 @@ small {
 .tempo-values {
   display: flex;
   gap: 8px;
+}
+.tempo-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tempo-presets button {
+  padding: 2px 6px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 label {
   flex: 1;
