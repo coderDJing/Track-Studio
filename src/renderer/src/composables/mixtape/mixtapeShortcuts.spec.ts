@@ -4,8 +4,10 @@ import { studioTransportKey, getMixtapeShortcutGroups, transportKeys } from './m
 const base = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, key: '', code: '' }
 it('keeps loop markers separate from transition, cue, phrase and bar navigation', () => {
   expect(studioTransportKey({ ...base, key: 'Home' })).toBe('home')
+  expect(studioTransportKey({ ...base, key: 'End' })).toBe('endOfMix')
   expect(studioTransportKey({ ...base, key: 'Escape' })).toBe('center')
   expect(studioTransportKey({ ...base, shiftKey: true, key: 'Home' })).toBeUndefined()
+  expect(studioTransportKey({ ...base, shiftKey: true, key: 'End' })).toBeUndefined()
   expect(studioTransportKey({ ...base, key: '[' })).toBe('start')
   expect(studioTransportKey({ ...base, code: 'BracketRight' })).toBe('end')
   expect(studioTransportKey({ ...base, ctrlKey: true, key: 'ArrowLeft' })).toBe('previous')

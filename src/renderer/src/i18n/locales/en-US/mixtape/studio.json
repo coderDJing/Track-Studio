@@ -697,6 +697,7 @@
   "harmonizeSyncHint": "When enabled, both tracks follow the project tempo. When disabled, the outgoing track holds its current tempo and the incoming track plays at its original tempo during the blend.",
   "harmonizeIndependent": "Each track holds its own tempo during the blend. The incoming track then follows the project tempo.",
   "jumpStart": "Jump to mix start",
+  "jumpEnd": "Jump to mix end",
   "centerPlayhead": "Center playhead",
   "extendRange": "Extend selection by one grid step",
   "insertTime": "Insert time",

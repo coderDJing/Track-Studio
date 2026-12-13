@@ -198,6 +198,41 @@ function playFromRow(item: Row) {
     mix.handleTransportPlayFromStart()
   }
 }
+function onTableKeydown(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.shiftKey ||
+    (event.target instanceof Element &&
+      event.target.closest('input,select,textarea,button,[contenteditable=true]'))
+  )
+    return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+    event.preventDefault()
+    event.stopPropagation()
+    selectAll(true)
+    return
+  }
+  if (event.ctrlKey || event.metaKey) return
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (visibleSelection.value.size !== 1) return
+    const [selectedId] = visibleSelection.value
+    const row = filtered.value.find((item) => item.track.id === selectedId)
+    if (!row || row.linked || mix.outputRunning.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    void remove(row)
+  } else if (event.key === 'Enter') {
+    if (visibleSelection.value.size !== 1) return
+    const [selectedId] = visibleSelection.value
+    const row = filtered.value.find((item) => item.track.id === selectedId)
+    if (!row) return
+    event.preventDefault()
+    event.stopPropagation()
+    playFromRow(row)
+  }
+}
 function isRowPlaying(item: Row): boolean {
   if (!mix.transportPlaying.value) return false
   const at = mix.playheadSec.value
@@ -448,8 +483,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     :class="{ 'is-full': full }"
     :aria-label="t('mixtape.studio.panels.tracks')"
     @contextmenu.prevent.stop="menu"
-    @keydown.ctrl.a.stop.prevent="selectAll(true)"
-    @keydown.meta.a.stop.prevent="selectAll(true)"
+    @keydown="onTableKeydown"
   >
     <colgroup>
       <col class="order" />

@@ -17,6 +17,7 @@ export function studioTransportKey(
     return
   }
   if (e.key === 'Home') return 'home'
+  if (e.key === 'End') return 'endOfMix'
   if (e.key === 'Escape') return 'center'
   if (e.key === transportKeys.start || e.code === 'BracketLeft') return 'start'
   if (e.key === transportKeys.end || e.code === 'BracketRight') return 'end'
@@ -72,6 +73,7 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
     rows: [
       { label: 'mixtape.shortcuts.play', chords: [transportKeys.play] },
       { label: 'mixtape.studio.jumpStart', chords: ['Home'] },
+      { label: 'mixtape.studio.jumpEnd', chords: ['End'] },
       { label: 'mixtape.studio.centerPlayhead', chords: ['Esc'] },
       { label: 'mixtape.studio.beatLines', chords: ['B'] },
       { label: 'mixtape.studio.laneHeight', chords: ['Mod+↑', 'Mod+↓'] },

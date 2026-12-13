@@ -223,6 +223,12 @@ export function useStudioLoopRegion(
       mix.transitionNavigation.home()
       return
     }
+    if (command === 'endOfMix') {
+      if (audition.session.value) audition.close()
+      mix.transitionAudio.seek(Math.max(0, mix.timelineDurationSec.value - 0.05))
+      mix.scrollTimelineToRatio(1)
+      return
+    }
     if (command === 'start' || command === 'end') setPoint(command)
     else jump(command)
   }
