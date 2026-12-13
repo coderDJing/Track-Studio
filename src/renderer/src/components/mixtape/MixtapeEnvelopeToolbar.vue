@@ -50,6 +50,9 @@ const handleGainKeydown = (event: KeyboardEvent) => {
   } else if (event.key === 'ArrowDown') {
     event.preventDefault()
     stepGain(event.shiftKey ? -0.1 : -1)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    props.editor.setSelectedEnvelopeDb(0)
   }
 }
 const setGain = (event: Event) => {

@@ -625,6 +625,25 @@ function stepPointBpm(event: KeyboardEvent, index: number, step: number) {
   const next = moveTempoPoint(points, index, bpm, resolveLockedPointSec(points, index, bpm))
   if (next !== points) void props.lane.edit(next)
 }
+function resetPointBpm(event: KeyboardEvent, index: number) {
+  if (
+    event.repeat ||
+    dragState.value ||
+    props.lane.disabled.value ||
+    props.lane.mode.value === 'fixed'
+  )
+    return
+  const points = effectivePoints.value
+  const targetBpm = Number(defaultBpm.value.toFixed(2))
+  if (!points[index] || Math.abs(points[index].bpm - targetBpm) < 0.005) return
+  const next = moveTempoPoint(
+    points,
+    index,
+    targetBpm,
+    resolveLockedPointSec(points, index, targetBpm)
+  )
+  if (next !== points) void props.lane.edit(next)
+}
 watch(() => props.playlistId, stop, { flush: 'sync' })
 
 onBeforeUnmount(() => {
@@ -752,6 +771,7 @@ watch(
             @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
             @keydown.shift.up.stop.prevent="stepPointBpm($event, point.index, 0.1)"
             @keydown.shift.down.stop.prevent="stepPointBpm($event, point.index, -0.1)"
+            @keydown.home.stop.prevent="resetPointBpm($event, point.index)"
             @keydown.delete.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
             @keydown.backspace.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
             @contextmenu.stop.prevent="context($event, point.index)"
