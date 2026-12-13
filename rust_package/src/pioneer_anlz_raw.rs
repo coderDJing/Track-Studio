@@ -82,6 +82,9 @@ fn read_sections_from_reader<R: Read>(
 pub fn read_pioneer_anlz_sections(path: &Path) -> Result<Vec<RawAnlzSection>, String> {
   let mut reader = File::open(path).map_err(|error| format!("open anlz failed: {error}"))?;
   let (kind, size, total_size) = read_section_header(&mut reader)?;
+  if u64::from(total_size) > reader.metadata().map_err(|e| e.to_string())?.len() {
+    return Err("ANLZ size exceeds file length".to_string());
+  }
   if &kind != b"PMAI" {
     return Err(format!(
       "invalid anlz file header: {}{}{}{}",

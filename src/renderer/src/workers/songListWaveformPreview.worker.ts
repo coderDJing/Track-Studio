@@ -81,7 +81,8 @@ const renderWaveform = (payload: RenderPayload) => {
       height,
       data.data,
       playedPercent,
-      payload.progressColor
+      payload.progressColor,
+      payload.themeVariant
     )
     return
   }

@@ -487,7 +487,8 @@ export function useWaveformPreview(params: {
           height,
           data.data,
           playedPercent,
-          progressColor
+          progressColor,
+          resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode)
         )
         continue
       }
@@ -737,6 +738,7 @@ export function useWaveformPreview(params: {
       window.electron.ipcRenderer.send(getRekordboxPreviewWaveformStreamChannel(sourceKind), {
         requestId,
         rootPath,
+        preference: runtime.setting.rekordboxWaveformStyle,
         analyzePaths: orderedRequests.map((request) => request.analyzePath)
       })
     } catch (error) {
@@ -954,7 +956,10 @@ export function useWaveformPreview(params: {
     }
   )
   watch(
-    () => resolveExternalRootPath(),
+    [
+      resolveExternalRootPath,
+      () => resolveExternalRootPath() && runtime.setting.rekordboxWaveformStyle
+    ],
     () => {
       resetPioneerStreamState()
       if (canUseAsyncWaveformWorker) {

@@ -476,6 +476,7 @@ export const useRuntimeStore = defineStore('runtime', {
         nextCheckUpdateTime: '',
         hiddenPlayControlArea: false,
         waveformMode: 'half',
+        rekordboxWaveformStyle: 'usb',
         keyDisplayStyle: 'Classic',
         browserPlayerRightTrackInfo: DEFAULT_BROWSER_PLAYER_RIGHT_TRACK_INFO,
         analysisBpmRange: '70-180',

@@ -99,7 +99,7 @@ export const clonePioneerPreviewWaveform = (
     return JSON.parse(JSON.stringify(data)) as MiniPlayerPioneerPreviewWaveform
   } catch {
     return {
-      style: data.style === 'rgb' ? 'rgb' : 'blue',
+      style: data.style,
       analyzeFilePath: String(data.analyzeFilePath || ''),
       previewFilePath: String(data.previewFilePath || ''),
       columnCount: Number(data.columnCount) || data.columns.length,

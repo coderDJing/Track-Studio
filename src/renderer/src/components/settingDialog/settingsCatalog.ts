@@ -24,6 +24,7 @@ export type SettingId =
   | 'fastForwardTime'
   | 'fastBackwardTime'
   | 'waveformMode'
+  | 'rekordboxWaveformStyle'
   | 'keyDisplayStyle'
   | 'hiddenPlayControlArea'
   | 'showTitleAudioVisualizer'
@@ -242,6 +243,12 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     labelKey: 'player.waveformMode',
     aliases: ['波形', '半波', '全波', 'waveform'],
     pinned: true
+  },
+  {
+    id: 'rekordboxWaveformStyle',
+    page: 'player',
+    labelKey: 'player.rekordboxWaveformStyle',
+    aliases: ['波形', 'rekordbox', 'BLUE', 'RGB', '3Band', '三频', 'U 盘']
   },
   {
     id: 'keyDisplayStyle',

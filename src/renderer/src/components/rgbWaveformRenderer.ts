@@ -1,3 +1,5 @@
+import { drawStoredDetail } from './rekordboxWaveformRenderer'
+import { drawFrkbColumn, frkbLayers } from './frkbWaveformLayers'
 import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { isRawPlaceholderMixxxData } from '@renderer/components/beatGridWaveformData'
@@ -47,7 +49,7 @@ type WaveformColumn = {
   rawEnergyPeak?: number
   rawEnergyShape?: RawEnergyShapeParams
   frequencyRatios?: WaveformFrequencyRatios
-  rekordboxTriBand?: WaveformFrequencyRatios
+  core?: number
   color: WaveformRgbColor
 }
 
@@ -65,12 +67,6 @@ const COLUMN_ATTACK_MIN_AMP = 0.06
 const COLUMN_ATTACK_MIN_RISE = 0.04
 const COLUMN_ATTACK_RELATIVE_RISE = 0.65
 const RAW_PEAKS_ONLY_FALLBACK_COLOR: WaveformRgbColor = { r: 235, g: 242, b: 248 }
-const REKORDBOX_TRI_BAND_COLORS = {
-  low: 'rgb(38, 82, 242)',
-  mid: 'rgba(255, 143, 20, 0.68)',
-  high: 'rgba(245, 250, 255, 0.96)'
-}
-
 type WaveformPalette = {
   bands: WaveformBandPalette
   backgroundStart: string
@@ -109,9 +105,6 @@ const normalizeWaveformGain = (value?: number) => {
   return clamp(numeric, 0, 16)
 }
 
-const isNativeRekordboxWaveform = (rawData: RawWaveformData | null) =>
-  rawData?.nativeWaveformKind === 'rekordbox-rgb' ||
-  rawData?.nativeWaveformKind === 'rekordbox-triband'
 const resolveColumnEnergy = (column: WaveformColumn | null | undefined) =>
   column ? Math.max(column.ampTop, column.ampBottom) : 0
 
@@ -240,7 +233,8 @@ const resolveRawColumnByTimeRange = (
   colors: WaveformBandPalette,
   maxSamplesPerPixel: number | undefined,
   useRawEnergyEnvelope: boolean,
-  waveformGain: number
+  waveformGain: number,
+  preservePeak = false
 ): WaveformColumn | null => {
   const rawDuration = rawFrames / rawRate
   const safeRawDuration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0
@@ -249,8 +243,12 @@ const resolveRawColumnByTimeRange = (
   const rawLocalStartTime = clamp(startTime - rawStartSec, 0, safeRawDuration)
   const rawLocalEndTime = clamp(endTime - rawStartSec, rawLocalStartTime, safeRawDuration)
   if (rawLocalEndTime <= rawLocalStartTime) return null
-  const rawStartFrame = clamp(Math.floor(rawLocalStartTime * rawRate), 0, rawFrames - 1)
-  const rawEndFrame = clamp(Math.ceil(rawLocalEndTime * rawRate), rawStartFrame, rawFrames - 1)
+  const rawStartFrame = clamp(Math.floor(rawLocalStartTime * rawRate + 1e-8), 0, rawFrames - 1)
+  const rawEndFrame = clamp(
+    Math.floor(rawLocalEndTime * rawRate + 1e-8) - 1,
+    rawStartFrame,
+    rawFrames - 1
+  )
   const rawEnergyProfile = useRawEnergyEnvelope
     ? resolveRawEnergyProfileByRange(
         rawData,
@@ -267,30 +265,27 @@ const resolveRawColumnByTimeRange = (
     rawAmps.ampTop = clamp(rawAmps.ampTop * waveformGain, 0, 1)
     rawAmps.ampBottom = clamp(rawAmps.ampBottom * waveformGain, 0, 1)
   }
-  if (rawAmps.ampTop <= 0 && rawAmps.ampBottom <= 0) return null
-  const isNativeRekordboxTriBand = rawData.nativeWaveformKind === 'rekordbox-triband'
-  let rekordboxTriBand: WaveformFrequencyRatios | undefined
-  if (isNativeRekordboxTriBand) {
-    let low = 0
-    let mid = 0
-    let high = 0
-    for (let frame = rawStartFrame; frame <= rawEndFrame; frame += 1) {
-      low = Math.max(low, rawData.compactColorLow?.[frame] || 0)
-      mid = Math.max(mid, rawData.compactColorMid?.[frame] || 0)
-      high = Math.max(high, rawData.compactColorHigh?.[frame] || 0)
+  if (waveformGain <= 0 || (rawAmps.ampTop <= 0 && rawAmps.ampBottom <= 0)) return null
+  const rawFftProfile = resolveRawFftBandProfile(
+    rawData,
+    rawStartFrame,
+    rawEndFrame,
+    rawAmps.peakFrame,
+    colors,
+    maxSamplesPerPixel
+  )
+  if (rawEnergyProfile && rawData.compactColorIndex?.length) {
+    const layers = frkbLayers(rawEnergyProfile.samplePeak, rawEnergyProfile.mean)
+    // 全波形、近距离缩放仍然保持真实峰值的外轮廓。
+    const amplitude = preservePeak ? rawEnergyProfile.samplePeak : layers.amplitude
+    if (!amplitude) return null
+    return {
+      ampTop: amplitude,
+      ampBottom: amplitude,
+      core: Math.min(layers.core, amplitude),
+      color: rawFftProfile?.color ?? RAW_PEAKS_ONLY_FALLBACK_COLOR
     }
-    rekordboxTriBand = { low: low / 255, mid: mid / 255, high: high / 255 }
   }
-  const rawFftProfile = isNativeRekordboxTriBand
-    ? null
-    : resolveRawFftBandProfile(
-        rawData,
-        rawStartFrame,
-        rawEndFrame,
-        rawAmps.peakFrame,
-        colors,
-        maxSamplesPerPixel
-      )
   return {
     ampTop: rawAmps.ampTop,
     ampBottom: rawAmps.ampBottom,
@@ -298,7 +293,6 @@ const resolveRawColumnByTimeRange = (
     rawEnergyPeak: rawEnergyProfile?.peak,
     rawEnergyShape: rawEnergyProfile?.shape,
     frequencyRatios: rawFftProfile?.bands,
-    rekordboxTriBand,
     color: rawFftProfile?.color ?? RAW_PEAKS_ONLY_FALLBACK_COLOR
   }
 }
@@ -349,15 +343,15 @@ const buildWaveformColumns = (
   const timeBasisOffsetSec = Math.max(0, Number(timeBasisOffsetMs) || 0) / 1000
   const rawStartSec = hasRaw
     ? Math.max(0, Number(rawData.startSec) || 0) +
-      (isNativeRekordboxWaveform(rawData) ? 0 : timeBasisOffsetSec)
+      (rawData.nativeWaveformKind ? 0 : timeBasisOffsetSec)
     : 0
   const rawColumnDurationSec = rangeDurationSec / Math.max(1, width)
   const safeWaveformGain = normalizeWaveformGain(waveformGain)
   const rawPeaksOnly = preferRawPeaksOnly === true
-  const nativeRekordboxWaveform = isNativeRekordboxWaveform(rawData)
-  const shouldSmoothRawColumns = smoothColumns && !rawPeaksOnly && !nativeRekordboxWaveform
-  const shouldUseRawEnergyEnvelope =
-    useRawEnergyEnvelope && !rawPeaksOnly && !nativeRekordboxWaveform
+  const nativeWaveform = Boolean(rawData?.nativeWaveformKind)
+  const compact = !!rawData?.compactColorIndex?.length && !nativeWaveform
+  const shouldSmoothRawColumns = smoothColumns && !rawPeaksOnly && !nativeWaveform
+  const shouldUseRawEnergyEnvelope = useRawEnergyEnvelope && !rawPeaksOnly && !nativeWaveform
   const rawDetailColumnDurationSec = Math.max(rawColumnDurationSec, 1 / REKORDBOX_RGB_DETAIL_RATE)
   const rawTimelineColumnCache = new Map<number, WaveformColumn | null>()
   const resolveRawTimelineColumn = (timelineColumnIndex: number) => {
@@ -485,7 +479,7 @@ const buildWaveformColumns = (
 
   const setRawColumn = (x: number, column: WaveformColumn | null) => {
     if (!column) return
-    columns[x] = applyRawEnergyColumnPostShape(column, columns[x - 1] ?? null)
+    columns[x] = compact ? column : applyRawEnergyColumnPostShape(column, columns[x - 1] ?? null)
   }
 
   for (let x = 0; x < width; x += 1) {
@@ -523,7 +517,22 @@ const buildWaveformColumns = (
     if (hasRaw && rawData && rawFrames > 0 && rawRate > 0) {
       const rawTimelineColumnIndex = Math.floor(startTime / rawDetailColumnDurationSec)
       let column: WaveformColumn | null
-      if (shouldSmoothRawColumns) {
+      if (compact && useRawEnergyEnvelope) {
+        // 紧凑分析帧已经过降采样。逐帧查峰，避免再次跨列平滑或跳过短瞬态。
+        column = resolveRawColumnByTimeRange(
+          rawData,
+          rawFrames,
+          rawRate,
+          rawStartSec,
+          startTime,
+          endTime,
+          colors,
+          undefined,
+          true,
+          safeWaveformGain,
+          rawPeaksOnly
+        )
+      } else if (shouldSmoothRawColumns) {
         column = resolveSmoothedRawTimelineColumn(rawTimelineColumnIndex)
       } else if (shouldUseRawEnergyEnvelope) {
         column =
@@ -664,7 +673,7 @@ const drawWaveformColumns = (
     showCenterLine?: boolean
     palette?: WaveformPalette
     waveformLayout?: WaveformLayout
-    nativeRekordboxWaveform?: boolean
+    nativeWaveform?: boolean
   }
 ) => {
   const centerY = Math.round(height / 2)
@@ -672,9 +681,7 @@ const drawWaveformColumns = (
   const showCenterLine = options?.showCenterLine !== false
   const palette = options?.palette || DARK_WAVEFORM_PALETTE
   const waveformLayout = options?.waveformLayout || 'full'
-  // PWV5 的低档位（1/31、2/31）在 1px 时会被随后绘制的中心线遮住，视觉上像空白。
-  // 仅对原生 Rekordbox 非零列保留 2px 像素下限；不改 ANLZ 数值，也不套 FRKB 包络。
-  const minimumVisibleHeight = options?.nativeRekordboxWaveform ? 2 : 1
+  const minimumVisibleHeight = options?.nativeWaveform ? 2 : 1
   const ampScale =
     waveformLayout === 'full'
       ? Math.max(1, centerY - 2)
@@ -695,28 +702,14 @@ const drawWaveformColumns = (
       ampBottom,
       minimumVisibleHeight
     )
-    if (column.rekordboxTriBand) {
-      const drawBand = (amp: number, color: string) => {
-        if (amp <= 0) return
-        const bandRect = resolveColumnRect(
-          height,
-          centerY,
-          ampScale,
-          waveformLayout,
-          amp,
-          amp,
-          minimumVisibleHeight
-        )
-        ctx.fillStyle = color
-        ctx.fillRect(x, bandRect.y, 1, bandRect.h)
-      }
-      drawBand(column.rekordboxTriBand.low, REKORDBOX_TRI_BAND_COLORS.low)
-      drawBand(column.rekordboxTriBand.mid, REKORDBOX_TRI_BAND_COLORS.mid)
-      drawBand(column.rekordboxTriBand.high, REKORDBOX_TRI_BAND_COLORS.high)
-      continue
-    }
-    ctx.fillStyle = `rgb(${column.color.r}, ${column.color.g}, ${column.color.b})`
-    ctx.fillRect(x, rect.y, 1, rect.h)
+    drawFrkbColumn(
+      ctx,
+      x,
+      rect,
+      column.color,
+      waveformLayout,
+      column.core !== undefined && ampTop ? column.core / ampTop : 1
+    )
 
     if (showDetailHighlights) {
       const topHighlight = Math.max(0, rect.y)
@@ -770,6 +763,22 @@ export const drawRgbWaveform = (ctx: WaveformCanvasContext, options: DrawWavefor
     drawBackground(ctx, width, height, palette)
   }
 
+  if (rawData?.nativeWaveformKind?.startsWith('rekordbox-') && isValidRawWaveformData(rawData)) {
+    drawStoredDetail(ctx, rawData, {
+      width,
+      height,
+      rangeStartSec,
+      rangeDurationSec,
+      layout: resolvedWaveformLayout,
+      theme: palette === LIGHT_WAVEFORM_PALETTE ? 'light' : 'dark',
+      gain: normalizeWaveformGain(waveformGain)
+    })
+    if (showCenterLine !== false && resolvedWaveformLayout === 'full') {
+      ctx.fillStyle = palette.centerLine
+      ctx.fillRect(0, Math.floor(height / 2), width, 1)
+    }
+    return true
+  }
   if (!isValidMixxxWaveformData(mixxxData)) return false
   const columns = buildWaveformColumns(
     width,
@@ -813,7 +822,7 @@ export const drawRgbWaveform = (ctx: WaveformCanvasContext, options: DrawWavefor
     showCenterLine,
     palette,
     waveformLayout: resolvedWaveformLayout,
-    nativeRekordboxWaveform: isNativeRekordboxWaveform(rawData || null)
+    nativeWaveform: rawData?.nativeWaveformKind === 'engine-dj'
   })
 
   return true

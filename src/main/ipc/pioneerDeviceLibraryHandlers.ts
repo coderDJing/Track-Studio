@@ -1,3 +1,4 @@
+import { resolveDeviceWaveformStyle } from '../services/pioneerDeviceLibrary/waveformStyle'
 import path from 'node:path'
 import {
   usbRecovery,
@@ -269,11 +270,15 @@ export function registerPioneerDeviceLibraryHandlers() {
 
   ipcMain.handle(
     'pioneer-device-library:get-detail-waveforms',
-    async (_event, rootPath: string, analyzePaths: string[]) => {
+    async (_event, rootPath: string, analyzePaths: string[], preference?: unknown) => {
       return await withPioneerUsbRead(rootPath, async () =>
         analyzePaths.some((p) => p.startsWith('engine-dj/'))
           ? await engineDetailWaveforms(rootPath, analyzePaths)
-          : loadPioneerDetailWaveformsByDrivePath(rootPath, analyzePaths)
+          : loadPioneerDetailWaveformsByDrivePath(
+              rootPath,
+              analyzePaths,
+              await resolveDeviceWaveformStyle(rootPath, preference)
+            )
       )
     }
   )
@@ -354,11 +359,15 @@ export function registerPioneerDeviceLibraryHandlers() {
 
   ipcMain.handle(
     'pioneer-device-library:get-preview-waveforms',
-    async (_event, rootPath: string, analyzePaths: string[]) => {
-      return await withPioneerUsbRead(rootPath, () =>
+    async (_event, rootPath: string, analyzePaths: string[], preference?: unknown) => {
+      return await withPioneerUsbRead(rootPath, async () =>
         analyzePaths.some((p) => p.startsWith('engine-dj/'))
           ? getPioneerDeviceWorkerPool().enginePreview(rootPath, analyzePaths)
-          : loadPioneerPreviewWaveformsByDrivePath(rootPath, analyzePaths)
+          : loadPioneerPreviewWaveformsByDrivePath(
+              rootPath,
+              analyzePaths,
+              await resolveDeviceWaveformStyle(rootPath, preference)
+            )
       )
     }
   )
@@ -371,6 +380,7 @@ export function registerPioneerDeviceLibraryHandlers() {
         requestId?: string
         rootPath?: string
         analyzePaths?: string[]
+        preference?: unknown
       }
     ) => {
       const requestId = String(payload?.requestId || '').trim()
@@ -385,7 +395,12 @@ export function registerPioneerDeviceLibraryHandlers() {
           onItem: Parameters<typeof streamPioneerPreviewWaveformsByDrivePath>[2]
         ) => {
           if (!paths.some((p) => p.startsWith('engine-dj/')))
-            return streamPioneerPreviewWaveformsByDrivePath(root, paths, onItem)
+            return streamPioneerPreviewWaveformsByDrivePath(
+              root,
+              paths,
+              onItem,
+              await resolveDeviceWaveformStyle(root, payload.preference)
+            )
           const result = await getPioneerDeviceWorkerPool().enginePreview(root, paths)
           result.items.forEach(onItem)
           return { drivePath: root, total: result.items.length }

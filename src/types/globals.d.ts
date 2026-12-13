@@ -197,6 +197,10 @@ interface ICuratedArtistFavorite {
 }
 
 interface IPioneerPreviewWaveformColumn {
+  intensity?: number
+  bandLow?: number
+  bandMid?: number
+  bandHigh?: number
   backHeight: number
   frontHeight: number
   backColorR: number
@@ -208,7 +212,7 @@ interface IPioneerPreviewWaveformColumn {
 }
 
 interface IPioneerPreviewWaveformData {
-  style: 'blue' | 'rgb'
+  style: import('../shared/rekordboxWaveform').RekordboxWaveformStyle
   analyzeFilePath: string
   previewFilePath: string
   columnCount: number
@@ -867,6 +871,7 @@ interface ISettingConfig {
   playerGlobalShortcuts: IPlayerGlobalShortcuts
   nextCheckUpdateTime: string
   hiddenPlayControlArea: boolean
+  rekordboxWaveformStyle?: import('../shared/rekordboxWaveform').RekordboxWaveformPreference
   waveformMode?: 'half' | 'full'
   keyDisplayStyle?: 'Classic' | 'Camelot'
   browserPlayerRightTrackInfo?: BrowserPlayerRightTrackInfoField

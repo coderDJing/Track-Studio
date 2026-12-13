@@ -161,7 +161,7 @@ def _decode_pwv7(tag: Any) -> dict[str, Any]:
     ]
     return {
         "entryCount": len(triples),
-        "byteOrder": "raw 3-byte records from PWV7; reverse-engineered order is mid, high, low",
+        "byteOrder": "raw 3-byte records from PWV7; band order is low, mid, high",
         "triples": triples,
     }
 

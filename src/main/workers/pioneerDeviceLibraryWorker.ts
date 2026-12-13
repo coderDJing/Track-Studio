@@ -1,3 +1,4 @@
+import type { RekordboxWaveformStyle } from '../../shared/rekordboxWaveform'
 import { inspectUsbSync } from '../services/pioneerDeviceLibrary/usbSyncDisk'
 import { parentPort } from 'node:worker_threads'
 
@@ -38,6 +39,7 @@ type WorkerRequest =
   | {
       jobId: number
       type: 'read-preview-waveforms'
+      style: RekordboxWaveformStyle
       analyzeFilePaths: string[]
     }
   | {
@@ -48,6 +50,7 @@ type WorkerRequest =
   | {
       jobId: number
       type: 'read-detail-waveforms'
+      style: RekordboxWaveformStyle
       analyzeFilePaths: string[]
     }
   | {
@@ -74,9 +77,9 @@ const loadRust = () => {
     readPioneerPlaylistTree?: (exportPdbPath: string) => unknown
     readPioneerPlaylistTracks?: (exportPdbPath: string, playlistId: number) => unknown
     readPioneerHistoryTracks?: (exportPdbPath: string, historyId: number) => unknown
-    readPioneerPreviewWaveform?: (analyzeFilePath: string) => unknown
+    readPioneerPreviewWaveform?: (analyzeFilePath: string, style: RekordboxWaveformStyle) => unknown
     readPioneerBeatGrid?: (analyzeFilePath: string) => unknown
-    readPioneerDetailWaveform?: (analyzeFilePath: string) => unknown
+    readPioneerDetailWaveform?: (analyzeFilePath: string, style: RekordboxWaveformStyle) => unknown
     readPioneerCues?: (analyzeFilePath: string) => unknown
   }
 }
@@ -153,7 +156,7 @@ parentPort?.on('message', async (request: WorkerRequest) => {
           throw new Error('rust_package.readPioneerPreviewWaveform 不可用')
         }
         for (const analyzeFilePath of request.analyzeFilePaths) {
-          const dump = rust.readPioneerPreviewWaveform!(analyzeFilePath)
+          const dump = rust.readPioneerPreviewWaveform(analyzeFilePath, request.style)
           respond({
             jobId: request.jobId,
             type: request.type,
@@ -201,7 +204,7 @@ parentPort?.on('message', async (request: WorkerRequest) => {
           throw new Error('rust_package.readPioneerDetailWaveform 不可用')
         }
         for (const analyzeFilePath of request.analyzeFilePaths) {
-          const dump = rust.readPioneerDetailWaveform(analyzeFilePath)
+          const dump = rust.readPioneerDetailWaveform(analyzeFilePath, request.style)
           respond({
             jobId: request.jobId,
             type: request.type,

@@ -5,6 +5,7 @@ export const UI_SETTING_KEYS = [
   'mainWindowBrowseMode',
   'hiddenPlayControlArea',
   'waveformMode',
+  'rekordboxWaveformStyle',
   'keyDisplayStyle',
   'browserPlayerRightTrackInfo',
   'autoPlayNextSong',

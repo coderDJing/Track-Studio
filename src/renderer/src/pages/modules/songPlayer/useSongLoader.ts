@@ -4,7 +4,7 @@ import { isQqPlaybackUrl } from '@shared/qqMusic'
 import { isIcloudPlaybackUrl } from '@shared/icloudLibrary'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
-import { ref, onBeforeUnmount, shallowRef } from 'vue'
+import { ref, onBeforeUnmount, shallowRef, watch } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
@@ -396,7 +396,7 @@ export function useSongLoader(params: {
     ) {
       return false
     }
-    let response: WaveformCacheResponse | null = null
+    let response: WaveformCacheResponse | null
     tracePlayerWaveform('loader', 'formal-cache:query-start', filePath)
     try {
       response = await window.electron.ipcRenderer.invoke('waveform-global-overview-cache:batch', {
@@ -427,6 +427,7 @@ export function useSongLoader(params: {
     return true
   }
 
+  let previewSequence = 0
   const fetchPioneerPreviewWaveform = async (
     filePath: string,
     sourceKind: 'usb' | 'desktop',
@@ -434,12 +435,14 @@ export function useSongLoader(params: {
     analyzePath: string,
     requestId: number
   ) => {
-    let response: PioneerPreviewWaveformResponse | null = null
+    const sequence = ++previewSequence
+    let response: PioneerPreviewWaveformResponse | null
     try {
       response = await window.electron.ipcRenderer.invoke(
         getRekordboxPreviewWaveformRequestChannel(sourceKind),
         rootPath,
-        [analyzePath]
+        [analyzePath],
+        runtime.setting.rekordboxWaveformStyle
       )
     } catch {
       response = null
@@ -448,6 +451,7 @@ export function useSongLoader(params: {
     if (requestId !== currentLoadRequestId.value) return
     if (!sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath)) return
 
+    if (sequence !== previewSequence) return
     const item = response?.items?.find((entry) =>
       sameRendererFilePath(entry.analyzePath, analyzePath)
     )
@@ -465,6 +469,26 @@ export function useSongLoader(params: {
       }
     )
   }
+
+  watch(
+    () => runtime.setting.rekordboxWaveformStyle,
+    () => {
+      const song = runtime.playingData.playingSong
+      if (!song || !audioPlayer.value || audioPlayer.value.compactVisualWaveformData) return
+      const source = resolveSongExternalWaveformSource(song, {
+        rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
+        sourceKind: runtime.pioneerDeviceLibrary.selectedSourceKind || undefined
+      })
+      if (!source || source.analyzePath.startsWith('engine-dj/')) return
+      void fetchPioneerPreviewWaveform(
+        song.filePath,
+        source.sourceKind,
+        source.rootPath,
+        source.analyzePath,
+        currentLoadRequestId.value
+      )
+    }
+  )
 
   const startPlaybackWhenReady = (
     playerInstance: WebAudioPlayer,

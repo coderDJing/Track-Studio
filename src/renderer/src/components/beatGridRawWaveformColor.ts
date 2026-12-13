@@ -55,7 +55,13 @@ export const resolveRawFftBandProfile = (
   const first = colorFrame(startFrame)
   const last = colorFrame(endFrame)
   const { compactColorLow: lows, compactColorMid: mids, compactColorHigh: highs } = rawData
-  if (rawData.nativeWaveformKind === 'rekordbox-rgb' || !lows || !mids || !highs) {
+  if (
+    rawData.nativeWaveformKind === 'rekordbox-rgb' ||
+    rawData.nativeWaveformKind === 'engine-dj' ||
+    !lows ||
+    !mids ||
+    !highs
+  ) {
     // 原生 RGB 只有成品颜色，保留其原有显示方式。
     let r = 0
     let g = 0

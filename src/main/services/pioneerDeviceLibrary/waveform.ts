@@ -1,3 +1,4 @@
+import type { RekordboxWaveformStyle } from '../../../shared/rekordboxWaveform'
 import path from 'node:path'
 import type {
   IPioneerPreviewWaveformData,
@@ -6,6 +7,10 @@ import type {
 import { readPioneerPreviewWaveformsInWorker } from './workerPool'
 
 type RustPioneerPreviewWaveformColumn = {
+  intensity?: number
+  bandLow?: number
+  bandMid?: number
+  bandHigh?: number
   backHeight?: number
   back_height?: number
   frontHeight?: number
@@ -66,6 +71,10 @@ const normalizeWaveformColumn = (
   column: RustPioneerPreviewWaveformColumn
 ): IPioneerPreviewWaveformColumn => {
   return {
+    intensity: column.intensity,
+    bandLow: column.bandLow,
+    bandMid: column.bandMid,
+    bandHigh: column.bandHigh,
     backHeight: Number(column?.backHeight ?? column?.back_height) || 0,
     frontHeight: Number(column?.frontHeight ?? column?.front_height) || 0,
     backColorR: Number(column?.backColorR ?? column?.back_color_r) || 0,
@@ -82,10 +91,8 @@ const normalizeWaveformData = (
 ): { data: IPioneerPreviewWaveformData | null; error: string | null } => {
   if (!dump) return { data: null, error: 'missing waveform dump' }
   if (dump.error) return { data: null, error: String(dump.error) }
-  const style = String(dump.style || '')
-    .trim()
-    .toLowerCase()
-  if (style !== 'blue' && style !== 'rgb') {
+  const style = dump.style
+  if (style !== 'blue' && style !== 'rgb' && style !== 'threeBand') {
     return { data: null, error: `unsupported waveform style: ${style || 'unknown'}` }
   }
   const rawColumns = Array.isArray(dump.columns) ? dump.columns : []
@@ -94,8 +101,8 @@ const normalizeWaveformData = (
   const maxHeight =
     Number(dump.maxHeight ?? dump.max_height) ||
     columns.reduce((value, column) => Math.max(value, Number(column.backHeight) || 0), 0)
-  if (!Number.isFinite(maxHeight) || maxHeight <= 0) {
-    return { data: null, error: 'waveform columns have no visible height' }
+  if (!Number.isFinite(maxHeight) || maxHeight < 0) {
+    return { data: null, error: 'invalid waveform height' }
   }
   return {
     data: {
@@ -151,7 +158,8 @@ const prepareAnalyzePathItems = async (rootPath: string, analyzePaths: string[])
 
 export async function loadPioneerPreviewWaveformsByDrivePath(
   rootPath: string,
-  analyzePaths: string[]
+  analyzePaths: string[],
+  style: RekordboxWaveformStyle = 'rgb'
 ): Promise<{
   drivePath: string
   items: PioneerPreviewWaveformLoadItem[]
@@ -185,7 +193,8 @@ export async function loadPioneerPreviewWaveformsByDrivePath(
         data: normalized.data,
         error: normalized.error || undefined
       })
-    }
+    },
+    style
   )
 
   for (const analyzePath of prepared.analyzePaths) {
@@ -216,7 +225,8 @@ export async function loadPioneerPreviewWaveformsByDrivePath(
 export async function streamPioneerPreviewWaveformsByDrivePath(
   rootPath: string,
   analyzePaths: string[],
-  onItem: (item: PioneerPreviewWaveformLoadItem) => void
+  onItem: (item: PioneerPreviewWaveformLoadItem) => void,
+  style: RekordboxWaveformStyle = 'rgb'
 ): Promise<{
   drivePath: string
   total: number
@@ -250,7 +260,8 @@ export async function streamPioneerPreviewWaveformsByDrivePath(
         data: normalized.data,
         error: normalized.error || undefined
       })
-    }
+    },
+    style
   )
 
   return {

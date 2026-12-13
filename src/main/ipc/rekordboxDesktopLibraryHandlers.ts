@@ -260,15 +260,15 @@ export function registerRekordboxDesktopLibraryHandlers() {
 
   ipcMain.handle(
     'rekordbox-desktop-library:get-preview-waveforms',
-    async (_event, rootPath: string, analyzePaths: string[]) => {
-      return await loadRekordboxDesktopPreviewWaveforms(rootPath, analyzePaths)
+    async (_event, rootPath: string, analyzePaths: string[], preference?: unknown) => {
+      return await loadRekordboxDesktopPreviewWaveforms(rootPath, analyzePaths, preference)
     }
   )
 
   ipcMain.handle(
     'rekordbox-desktop-library:get-detail-waveforms',
-    async (_event, rootPath: string, analyzePaths: string[]) => {
-      return await loadRekordboxDesktopDetailWaveforms(rootPath, analyzePaths)
+    async (_event, rootPath: string, analyzePaths: string[], preference?: unknown) => {
+      return await loadRekordboxDesktopDetailWaveforms(rootPath, analyzePaths, preference)
     }
   )
 
@@ -280,6 +280,7 @@ export function registerRekordboxDesktopLibraryHandlers() {
         requestId?: string
         rootPath?: string
         analyzePaths?: string[]
+        preference?: unknown
       }
     ) => {
       const requestId = String(payload?.requestId || '').trim()
@@ -298,7 +299,8 @@ export function registerRekordboxDesktopLibraryHandlers() {
                 ...item
               })
             } catch {}
-          }
+          },
+          payload.preference
         )
         try {
           event.sender.send('rekordbox-desktop-library:preview-waveform-done', {

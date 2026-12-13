@@ -25,25 +25,10 @@ export const MINI_PLAYER_IPC_PREFIX = 'mini-player:'
 
 export type MiniPlayerWaveformMode = 'half' | 'full'
 
-export type MiniPlayerPioneerPreviewColumn = {
-  backHeight: number
-  frontHeight: number
-  backColorR: number
-  backColorG: number
-  backColorB: number
-  frontColorR: number
-  frontColorG: number
-  frontColorB: number
-}
-
-export type MiniPlayerPioneerPreviewWaveform = {
-  style: 'blue' | 'rgb'
-  analyzeFilePath: string
-  previewFilePath: string
-  columnCount: number
-  maxHeight: number
-  columns: MiniPlayerPioneerPreviewColumn[]
-}
+export type MiniPlayerPioneerPreviewColumn =
+  import('../types/globals').IPioneerPreviewWaveformColumn
+export type MiniPlayerPioneerPreviewWaveform =
+  import('../types/globals').IPioneerPreviewWaveformData
 
 export type MiniPlayerHostState = MiniPlayerPlayhead & {
   song: ISongInfo | null

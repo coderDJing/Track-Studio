@@ -99,6 +99,7 @@ const defaultSettings = {
   playerGlobalShortcuts: { ...DEFAULT_PLAYER_GLOBAL_SHORTCUTS },
   hiddenPlayControlArea: false,
   waveformMode: 'half',
+  rekordboxWaveformStyle: 'usb' as const,
   keyDisplayStyle: 'Classic' as 'Classic' | 'Camelot',
   browserPlayerRightTrackInfo: DEFAULT_BROWSER_PLAYER_RIGHT_TRACK_INFO,
   showIdleAnalysisStatus: false,
@@ -172,7 +173,7 @@ const defaultSettings = {
 export function loadInitialSettings(): ISettingConfig {
   const settingFileExisted = fs.pathExistsSync(url.settingConfigFileUrl)
 
-  let loadedSettings: StoredSettings = {}
+  let loadedSettings: StoredSettings
   if (settingFileExisted) {
     try {
       loadedSettings = fs.readJSONSync(url.settingConfigFileUrl)

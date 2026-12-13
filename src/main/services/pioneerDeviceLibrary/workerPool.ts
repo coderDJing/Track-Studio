@@ -1,3 +1,4 @@
+import type { RekordboxWaveformStyle } from '../../../shared/rekordboxWaveform'
 import { Worker } from 'node:worker_threads'
 import { log } from '../../log'
 import { resolveMainWorkerPath } from '../../workerPath'
@@ -19,6 +20,7 @@ type ReadPlaylistTracksJob = {
 type ReadPreviewWaveformsJob = {
   jobId: number
   type: 'read-preview-waveforms'
+  style: RekordboxWaveformStyle
   analyzeFilePaths: string[]
 }
 
@@ -31,6 +33,7 @@ type ReadBeatGridsJob = {
 type ReadDetailWaveformsJob = {
   jobId: number
   type: 'read-detail-waveforms'
+  style: RekordboxWaveformStyle
   analyzeFilePaths: string[]
 }
 
@@ -209,16 +212,24 @@ class PioneerDeviceWorkerPool {
     return this.runJob<T>('read-playlist-tracks', { exportPdbPath, playlistId, isHistory })
   }
 
-  readPreviewWaveforms<T>(analyzeFilePaths: string[], onProgress?: (progress: unknown) => void) {
-    return this.runJob<T>('read-preview-waveforms', { analyzeFilePaths }, { onProgress })
+  readPreviewWaveforms<T>(
+    analyzeFilePaths: string[],
+    onProgress: (progress: unknown) => void,
+    style: RekordboxWaveformStyle
+  ) {
+    return this.runJob<T>('read-preview-waveforms', { analyzeFilePaths, style }, { onProgress })
   }
 
   readBeatGrids<T>(analyzeFilePaths: string[], onProgress?: (progress: unknown) => void) {
     return this.runJob<T>('read-beat-grids', { analyzeFilePaths }, { onProgress })
   }
 
-  readDetailWaveforms<T>(analyzeFilePaths: string[], onProgress?: (progress: unknown) => void) {
-    return this.runJob<T>('read-detail-waveforms', { analyzeFilePaths }, { onProgress })
+  readDetailWaveforms<T>(
+    analyzeFilePaths: string[],
+    onProgress: (progress: unknown) => void,
+    style: RekordboxWaveformStyle
+  ) {
+    return this.runJob<T>('read-detail-waveforms', { analyzeFilePaths, style }, { onProgress })
   }
 
   readCues<T>(analyzeFilePaths: string[], onProgress?: (progress: unknown) => void) {
@@ -249,8 +260,9 @@ export const readPioneerPlaylistTracksInWorker = <T>(
 
 export const readPioneerPreviewWaveformsInWorker = <T>(
   analyzeFilePaths: string[],
-  onProgress?: (progress: unknown) => void
-) => getPioneerDeviceWorkerPool().readPreviewWaveforms<T>(analyzeFilePaths, onProgress)
+  onProgress: (progress: unknown) => void,
+  style: RekordboxWaveformStyle
+) => getPioneerDeviceWorkerPool().readPreviewWaveforms<T>(analyzeFilePaths, onProgress, style)
 
 export const readPioneerBeatGridsInWorker = <T>(
   analyzeFilePaths: string[],
@@ -259,8 +271,9 @@ export const readPioneerBeatGridsInWorker = <T>(
 
 export const readPioneerDetailWaveformsInWorker = <T>(
   analyzeFilePaths: string[],
-  onProgress?: (progress: unknown) => void
-) => getPioneerDeviceWorkerPool().readDetailWaveforms<T>(analyzeFilePaths, onProgress)
+  onProgress: (progress: unknown) => void,
+  style: RekordboxWaveformStyle
+) => getPioneerDeviceWorkerPool().readDetailWaveforms<T>(analyzeFilePaths, onProgress, style)
 
 export const readPioneerCuesInWorker = <T>(
   analyzeFilePaths: string[],

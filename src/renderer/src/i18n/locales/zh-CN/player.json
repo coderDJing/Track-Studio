@@ -25,6 +25,8 @@
     "miniWindowPin": "置顶小窗",
     "miniWindowUnpin": "取消小窗置顶",
     "hideControlsShowWaveform": "隐藏播放控制区域，显示更长的波形图",
+    "rekordboxWaveformStyle": "rekordbox 波形",
+    "waveformFollowUsb": "跟随 U 盘",
     "waveformMode": "波形高度",
     "waveformModeHalf": "半波形",
     "waveformModeFull": "全波形",

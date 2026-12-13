@@ -1,8 +1,13 @@
+import type { RekordboxWaveformStyle } from '../../../shared/rekordboxWaveform'
 import path from 'node:path'
 import { log } from '../../log'
 import { readPioneerDetailWaveformsInWorker } from './workerPool'
 
 type RustDetailWaveformColumn = {
+  intensity?: number
+  bandLow?: number
+  bandMid?: number
+  bandHigh?: number
   height?: number
   colorR?: number
   color_r?: number
@@ -35,7 +40,8 @@ const resolvePioneerDevicePath = (rootPath: string, devicePath: string) => {
 
 export async function loadPioneerDetailWaveformsByDrivePath(
   rootPath: string,
-  analyzePaths: string[]
+  analyzePaths: string[],
+  style: RekordboxWaveformStyle = 'rgb'
 ) {
   const requested = Array.from(
     new Set(
@@ -74,7 +80,8 @@ export async function loadPioneerDetailWaveformsByDrivePath(
         data: dump?.error ? null : dump,
         error: dump?.error
       })
-    }
+    },
+    style
   )
   const items = requested.map(
     (analyzePath) => result.get(analyzePath) || { analyzePath, data: null, error: 'missing result' }
