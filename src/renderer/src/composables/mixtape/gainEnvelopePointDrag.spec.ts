@@ -490,4 +490,21 @@ describe('mixtape envelope direct manipulation', () => {
     h.editor.redoLastMixParamChange()
     expect(h.tracks.value[0].volumeMuteSegments?.length).toBeGreaterThan(0)
   })
+
+  it('mutes and unmutes an arbitrary selected audio range with undo and redo', () => {
+    const h = harness({ param: 'volume', segmentMode: false })
+    const id = h.tracks.value[0].id
+    expect(h.editor.toggleVolumeMuteRange(id, 4, 8)).toBe(true)
+    expect(h.tracks.value[0].volumeMuteSegments).toEqual([{ startSec: 4, endSec: 8 }])
+    expect(h.invoke).toHaveBeenCalledWith('mixtape:update-volume-mute-segments', expect.any(Object))
+
+    h.editor.undoLastMixParamChange()
+    expect(h.tracks.value[0].volumeMuteSegments).toEqual([])
+
+    h.editor.redoLastMixParamChange()
+    expect(h.tracks.value[0].volumeMuteSegments).toEqual([{ startSec: 4, endSec: 8 }])
+
+    expect(h.editor.toggleVolumeMuteRange(id, 4, 8)).toBe(true)
+    expect(h.tracks.value[0].volumeMuteSegments).toEqual([])
+  })
 })

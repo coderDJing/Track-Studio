@@ -899,6 +899,8 @@
   "presetApplyAll": "全套应用",
   "presetApplyAllHint": "将此个人预设的曲线批量应用到所有未锁定的交接（自动跳过已锁定或缺少分轨的交接）",
   "presetRename": "重命名预设",
+  "muteRangeAudio": "静音选区音频（不改变位置）",
+  "unmuteRangeAudio": "取消静音选区音频",
   "stems": {
     "needed": "准备交接分轨",
     "preparing": "正在分轨 {percent}%",

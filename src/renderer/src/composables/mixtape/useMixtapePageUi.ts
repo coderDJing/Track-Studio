@@ -437,6 +437,8 @@ export const useMixtapePageUi = ({
         envelopeEditor.trackBeatTimes
       ),
     onSelect: () => selectSource(item.track.id),
+    onMuteAudio: (start: number, end: number) =>
+      envelopeEditor.toggleVolumeMuteRange(item.track.id, start, end),
     quick: quickRange.value,
     onExit: () => {
       if (!quickRange.value) return

@@ -28,7 +28,7 @@ import {
   normalizeMixEnvelopePoints
 } from './gainEnvelope'
 import { cloneEnvelope } from './gainEnvelopeEditing'
-import { resolveVolumeMuteSegmentMasks } from './gainEnvelopeEditorGrid'
+import { resolveVolumeMuteSegmentMasks, toggleVolumeMuteIntervals } from './gainEnvelopeEditorGrid'
 import { buildStemEnvelopeBySegments } from './gainEnvelopeStemSegments'
 import { createGainEnvelopeTrackStateModule } from './gainEnvelopeTrackState'
 import { createGainEnvelopePersistModule } from './gainEnvelopePersist'
@@ -635,6 +635,22 @@ export const createMixtapeGainEnvelopeEditor = (params: CreateMixtapeGainEnvelop
     resolveVolumeSegmentMasks: (item: TimelineTrackLayout) => {
       const current = state.resolveTrackVolumeMuteState(item.track.id)
       return resolveVolumeMuteSegmentMasks(current.durationSec, current.segments)
+    },
+    toggleVolumeMuteRange: (trackId: string, startSec: number, endSec: number) => {
+      const current = resolveSegments(trackId, 'volume')
+      if (!current.track || endSec <= startSec) return false
+      const before = current.segments
+      const next = toggleVolumeMuteIntervals(before, new Map([['selected', { startSec, endSec }]]))
+      if (same(before, next)) return false
+      history.push({
+        type: 'segment',
+        trackId,
+        param: 'volume',
+        segments: before.map((segment) => ({ ...segment }))
+      })
+      updateSegments(trackId, 'volume', next, true)
+      flush()
+      return true
     },
     flushPendingVolumeMutePersist: persist.flushPendingVolumeMutePersist,
     flushPendingMixEnvelopePersist: persist.flushPendingMixEnvelopePersist,

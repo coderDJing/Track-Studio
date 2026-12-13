@@ -50,6 +50,7 @@ const props = defineProps<{
   enabled: boolean
   onDuplicate: (start: number, end: number) => Promise<boolean>
   onSplice: (start: number, end: number) => Promise<boolean>
+  onMuteAudio?: (start: number, end: number) => boolean
   busy: boolean
   resolveBeats: (item: TimelineTrackLayout, duration: number) => number[]
 }>()
@@ -100,11 +101,30 @@ const rangeOptions = computed(() =>
     return { value: field, label: t('mixtape.' + key, { source: sourceName(field) }) }
   })
 )
+const audioRangeMuted = computed(() => {
+  const selected = range.value
+  if (!selected) return false
+  return !!props.item.track.volumeMuteSegments?.some(
+    (s) => s.startSec <= selected.start + 0.005 && s.endSec >= selected.end - 0.005
+  )
+})
 const stemOptions = computed(() => [
   { value: 'cut', label: t('mixtape.studio.cutRange') },
   { value: 'clipboard', label: t('mixtape.studio.copyRange') },
   { value: 'duplicate', label: t('mixtape.studio.duplicateRange') },
   { value: 'splice', label: t('mixtape.studio.splice') },
+  ...(props.onMuteAudio
+    ? [
+        {
+          value: 'muteAudio',
+          label: t(
+            audioRangeMuted.value
+              ? 'mixtape.studio.unmuteRangeAudio'
+              : 'mixtape.studio.muteRangeAudio'
+          )
+        }
+      ]
+    : []),
   { value: 'stems', label: t('mixtape.stemsInRange') },
   { value: 'full', label: t('mixtape.sampleCopyFull') },
   ...stemShortcutKinds.map((value) => ({
@@ -476,6 +496,13 @@ function create(kind: unknown) {
   }
   if (kind === 'splice') {
     void splice()
+    return
+  }
+  if (kind === 'muteAudio') {
+    if (valid.value && range.value && !props.busy && props.onMuteAudio) {
+      props.onMuteAudio(range.value.start, range.value.end)
+      cancel()
+    }
     return
   }
   if (kind === 'stems' || kind === 'back') {

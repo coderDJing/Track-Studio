@@ -3,9 +3,13 @@ import { computed } from 'vue'
 import MixtapeKeyCue from './MixtapeKeyCue.vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import rightClickMenu from '../rightClickMenu'
+import type { IMenu } from 'src/types/globals'
 import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
+import type { StudioTransitionPreset } from '../../composables/mixtape/clubCraftTransitionPresets'
+import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
 
 const props = defineProps<{
   studio: Pick<
@@ -17,6 +21,9 @@ const props = defineProps<{
     | 'studioCategory'
     | 'stemPreparation'
     | 'dockCollapsed'
+    | 'selectStudioTransition'
+    | 'selectStudioCategory'
+    | 'applyStudioPreset'
   >
   busy: boolean
   rows: TransitionDirectoryRow[]
@@ -74,6 +81,60 @@ const visible = computed(() =>
     ]
   })
 )
+async function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
+  const isPair = row.items.length === 2
+  const isLocked = props.locked(row)
+  const menuArr: IMenu[][] = [
+    [{ menuName: 'mixtape.studio.editTransition' }, { menuName: 'mixtape.audition.menu' }]
+  ]
+  if (isPair) {
+    menuArr.push([
+      { menuName: 'mixtape.studio.curveTone' },
+      { menuName: 'mixtape.studio.curveStems' },
+      { menuName: 'mixtape.studio.curveEffects' }
+    ])
+    if (!isLocked && !props.busy) {
+      const hasStems = row.items.every(({ track }) => hasStudioStemAssets(track))
+      const stemItems: IMenu[] = hasStems
+        ? [{ menuName: 'mixtape.audition.stemBlend' }, { menuName: 'mixtape.audition.stemSwap' }]
+        : []
+      menuArr.push([
+        { menuName: 'mixtape.audition.crossfade' },
+        { menuName: 'mixtape.audition.bassSwap' },
+        ...stemItems
+      ])
+    }
+    if (!props.busy) {
+      menuArr.push([{ menuName: isLocked ? 'mixtape.pairLocked' : 'mixtape.lockPairShort' }])
+    }
+  }
+  const result = await rightClickMenu({
+    menuArr,
+    clickEvent: event,
+    isValid: () => props.rows.includes(row)
+  })
+  if (result === 'cancel') return
+  const action = result.menuName
+  if (action === 'mixtape.studio.editTransition') {
+    emit('select', row)
+  } else if (action === 'mixtape.audition.menu') {
+    emit('audition', row)
+  } else if (action === 'mixtape.studio.curveTone') {
+    props.studio.selectStudioTransition(row)
+    props.studio.selectStudioCategory('curves')
+  } else if (action === 'mixtape.studio.curveStems') {
+    emit('stems', row)
+  } else if (action === 'mixtape.studio.curveEffects') {
+    props.studio.selectStudioTransition(row)
+    props.studio.selectStudioCategory('effects')
+  } else if (action === 'mixtape.pairLocked' || action === 'mixtape.lockPairShort') {
+    emit('toggleLock', row)
+  } else if (action.startsWith('mixtape.audition.')) {
+    const preset = action.slice('mixtape.audition.'.length) as StudioTransitionPreset
+    props.studio.selectStudioTransition(row)
+    props.studio.applyStudioPreset(preset)
+  }
+}
 </script>
 
 <template>
@@ -107,6 +168,7 @@ const visible = computed(() =>
         @keydown.shift.right.stop.prevent="slide.step(row, 1)"
         @click="!slide.consumeClick() && emit('select', row)"
         @dblclick="emit('audition', row)"
+        @contextmenu.stop.prevent="openMenu(row, $event)"
       >
         <svg class="studio-transition-edit-icon" viewBox="0 0 16 16" aria-hidden="true">
           <template v-if="locked(row)">
