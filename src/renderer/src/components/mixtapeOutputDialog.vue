@@ -159,6 +159,31 @@ const formatOptions = computed(() => [
       ])
 ])
 
+const exportPresets = [
+  { id: 'club', format: 'wav24' as ExportFormatChoice, cueSheet: true, gainDb: 0 },
+  { id: 'streaming', format: 'mp3' as ExportFormatChoice, cueSheet: false, gainDb: -1 },
+  { id: 'lossless', format: 'flac' as ExportFormatChoice, cueSheet: false, gainDb: 0 },
+  { id: 'master', format: 'wav32f' as ExportFormatChoice, cueSheet: true, gainDb: 0 }
+] as const
+
+const activeExportPresetId = computed(
+  () =>
+    exportPresets.find(
+      (preset) =>
+        preset.format === draftFormat.value &&
+        Math.abs(preset.gainDb - masterGainDb.value) < 0.05 &&
+        (!preset.format.startsWith('wav') || preset.cueSheet === cueSheet.value)
+    )?.id ?? ''
+)
+
+const applyExportPreset = (preset: (typeof exportPresets)[number]) => {
+  draftFormat.value = preset.format
+  masterGainDb.value = preset.gainDb
+  if (preset.format.startsWith('wav')) {
+    cueSheet.value = preset.cueSheet
+  }
+}
+
 const handlePickOutputPath = async () => {
   const result = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
     string[] | null
@@ -234,6 +259,31 @@ onUnmounted(() => {
         }}</span>
       </div>
       <div class="dialog-content">
+        <div v-if="!sample" class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.studio.exportPreset.label') }}</div>
+          <div class="form-control">
+            <div
+              class="range-options"
+              role="group"
+              :aria-label="t('mixtape.studio.exportPreset.label')"
+            >
+              <bubbleBoxTrigger
+                v-for="preset in exportPresets"
+                :key="preset.id"
+                tag="button"
+                wrapper-tag="span"
+                type="button"
+                :data-export-preset="preset.id"
+                :aria-pressed="activeExportPresetId === preset.id"
+                :title="t('mixtape.studio.exportPreset.' + preset.id + 'Hint')"
+                @click="applyExportPreset(preset)"
+                @keydown.enter.stop
+              >
+                {{ t('mixtape.studio.exportPreset.' + preset.id) }}
+              </bubbleBoxTrigger>
+            </div>
+          </div>
+        </div>
         <div v-if="ranges.length > 1" class="form-row">
           <div class="form-label">{{ tLabel('mixtape.studio.exportSpan.label') }}</div>
           <div class="form-control">

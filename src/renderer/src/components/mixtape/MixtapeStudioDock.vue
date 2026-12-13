@@ -384,6 +384,7 @@ function isolatePhraseStems(
         @transition="selectStudioTransition($event)"
         @locate="emit('locate', $event)"
         @resolve-all-clashes="studio.resolveAllStudioTransitionClashes"
+        @close-gaps="studio.closeArrangementGaps"
         @mute-all-unused-audio="
           (targets) => {
             for (const target of targets) {

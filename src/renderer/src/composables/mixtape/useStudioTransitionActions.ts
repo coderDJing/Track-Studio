@@ -18,6 +18,7 @@ import {
   type ClashResolveMode
 } from './studioTransitionClash'
 import { createStudioTransitionLoopActions, type TransitionLoopSide } from './studioTransitionLoop'
+import { planCloseArrangementGaps } from './studioCloseGaps'
 import type { MixtapeEnvelopeParamId } from './types'
 
 type UseStudioTransitionActionsOptions = {
@@ -155,11 +156,60 @@ export function useStudioTransitionActions({
     }
   }
 
+  async function closeArrangementGaps() {
+    if (presetBusy.value || ui.savingPositionLock.value || mix.sampleClips.busy.value) return
+    const layout = mix.laneTracks.value.flat().map((item) => ({
+      track: item.track,
+      startSec: item.startSec,
+      endSec: item.startSec + mix.resolveTrackDurationSeconds(item.track)
+    }))
+    const plan = planCloseArrangementGaps(layout)
+    if (!plan) return
+    const playlistId = mix.mixtapePlaylistId.value
+    const applyEntries = async (useAfter: boolean) => {
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      const targetById = new Map(
+        plan.entries.map((entry) => [
+          entry.trackId,
+          useAfter ? entry.afterStartSec : entry.beforeStartSec
+        ])
+      )
+      await window.electron.ipcRenderer.invoke('mixtape:update-track-start-sec', {
+        entries: plan.entries.map((entry) => ({
+          itemId: entry.trackId,
+          startSec: useAfter ? entry.afterStartSec : entry.beforeStartSec
+        }))
+      })
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      mix.tracks.value = mix.tracks.value.map((track) => {
+        const nextStart = targetById.get(track.id)
+        return nextStart === undefined ? track : { ...track, startSec: nextStart }
+      })
+      if (mix.transportPlaying.value || mix.transportDecoding.value) {
+        void mix.startTransportFrom(mix.playheadSec.value)
+      }
+      return true
+    }
+    if (await applyEntries(true)) {
+      ui.envelopeEditor.pushExternalUndoStep(
+        () => applyEntries(false),
+        () => applyEntries(true)
+      )
+      ui.showToast(
+        mix.t('mixtape.studio.gapsClosed', {
+          count: plan.gapCount,
+          sec: plan.totalClosedSec.toFixed(1)
+        })
+      )
+    }
+  }
+
   return {
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
     resolveAllStudioTransitionClashes,
     applyStudioPresetToAll,
-    applyOverlapToAll
+    applyOverlapToAll,
+    closeArrangementGaps
   }
 }

@@ -49,6 +49,7 @@ const emit = defineEmits<{
   locate: [id: string]
   resolveAllClashes: []
   muteAllUnusedAudio: [targets: TransitionTailState[]]
+  closeGaps: []
   openAutoGain: []
 }>()
 const { t } = useI18n()
@@ -143,6 +144,7 @@ const alertCount = computed(() => entries.value.filter((item) => item.hasAlert).
 const unresolvedClashCount = computed(
   () => entries.value.filter((item) => item.clash && !item.clash.resolved).length
 )
+const gapCount = computed(() => entries.value.filter((item) => item.hasGap).length)
 const unmutedTrimTargets = computed(() =>
   collectUnmutedTransitionTrimTargets(rows, mix.resolveTrackDurationSeconds)
 )
@@ -652,6 +654,19 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       @click="emit('resolveAllClashes')"
     >
       {{ t('mixtape.studio.resolveAllClashes') }} · {{ unresolvedClashCount }}
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      v-if="gapCount > 0"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order clash-filter"
+      data-tracklist-close-gaps
+      :disabled="mix.outputRunning.value"
+      :title="t('mixtape.studio.closeGapsHint', { count: gapCount })"
+      @click="emit('closeGaps')"
+    >
+      {{ t('mixtape.studio.closeGaps') }} · {{ gapCount }}
     </BubbleBoxTrigger>
     <BubbleBoxTrigger
       v-if="unmutedTrimTargets.length > 0"
