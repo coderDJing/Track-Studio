@@ -22,7 +22,8 @@ import { waveformSources, splitSampleWaveform } from './studioSampleViews'
 import { analyzeVocalSample } from './vocalSampleAnalysis'
 import type { VocalAnalysis } from '@shared/mixtapeVocalTimbre'
 import { resolveTransportEntryPlaybackRate } from './timelineTransportPlaybackRate'
-import { RendererFilePathMap, RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { RendererFilePathMap } from '@renderer/utils/filePathComparison'
+import { createTransportPreloadScheduler } from './timelineTransportPreload'
 import type { Ref } from 'vue'
 import { hasStudioStemAutomation } from './mixtapeStudioStem'
 import {
@@ -190,8 +191,6 @@ export type TransportEntry = SampleFadeSettings & {
   stemAudioById?: Partial<Record<TransportStemId, TransportStemAudioRef>>
 }
 
-const TRANSPORT_PRELOAD_PRIORITY_TRACK_LIMIT = 3
-
 const normalizePcmData = (pcmData: unknown): Float32Array => {
   if (!pcmData) return new Float32Array(0)
   if (pcmData instanceof Float32Array) return pcmData
@@ -245,8 +244,6 @@ const normalizeBeatOffset = (value: unknown, interval: number) => {
 export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAudioDataCtx) => {
   const transportDecodedBufferCache = new RendererFilePathMap<AudioBuffer>()
   const transportDecodeInflight = new RendererFilePathMap<Promise<AudioBuffer>>()
-  let transportPreloadVersion = 0
-  let transportPreloadTimer: ReturnType<typeof setTimeout> | null = null
 
   const resolveTrackDurationByBpm = (track: MixtapeTrack, targetBpm: number) => {
     const sourceDuration = ctx.resolveTrackSourceDurationSeconds(track)
@@ -325,38 +322,6 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
       transportDecodedBufferCache.delete(key)
     }
     transportDecodedBufferCache.set(key, buffer)
-  }
-
-  const clearTransportPreloadTimer = () => {
-    if (!transportPreloadTimer) return
-    clearTimeout(transportPreloadTimer)
-    transportPreloadTimer = null
-  }
-
-  const resetTransportPreloadProgress = () => {
-    ctx.transportPreloadTotal.value = 0
-    ctx.transportPreloadDone.value = 0
-    ctx.transportPreloadFailed.value = 0
-  }
-
-  const resolveTransportPreloadConcurrencyCap = () => {
-    const logicalCpuCount =
-      typeof navigator !== 'undefined' ? Math.max(1, Number(navigator.hardwareConcurrency) || 1) : 4
-    return logicalCpuCount >= 16
-      ? 8
-      : logicalCpuCount >= 12
-        ? 6
-        : logicalCpuCount >= 8
-          ? 5
-          : logicalCpuCount >= 4
-            ? 4
-            : 3
-  }
-
-  const cancelTransportPreload = () => {
-    transportPreloadVersion += 1
-    ctx.transportPreloading.value = false
-    clearTransportPreloadTimer()
   }
 
   const buildTransportEntriesInternal = (
@@ -889,163 +854,20 @@ export const createTimelineTransportAudioDataModule = (ctx: TimelineTransportAud
     return failed.size
   }
 
-  const collectUniqueTransportAudios = (entries: TransportEntry[]): PreloadAudioRef[] => {
-    const unique = new RendererFilePathMap<PreloadAudioRef>()
-    for (const entry of entries) {
-      if (entry.windowSource) continue
-      for (const ref of entryAudioRefs(entry)) unique.set(ref.filePath, ref)
-    }
-    return Array.from(unique.values())
-  }
-
-  const collectPriorityPreloadPaths = (entries: TransportEntry[]): Set<string> => {
-    const selectedEntries: TransportEntry[] = []
-    const selectedTrackIds = new Set<string>()
-    const focusSec = Math.max(0, Number(ctx.playheadSec.value) || 0)
-    const baseTrackLimit = ctx.isStemMixMode() ? 2 : TRANSPORT_PRELOAD_PRIORITY_TRACK_LIMIT
-    // 展开到 4 轨时，同时发声的曲目会多于 3 首，预加载优先级窗口要跟着放大。
-    const requestedTrackLimit = Math.floor(Number(ctx.resolveTransportPriorityTrackLimit?.()) || 0)
-    const priorityTrackLimit = Math.max(
-      baseTrackLimit,
-      Number.isFinite(requestedTrackLimit) ? requestedTrackLimit : baseTrackLimit
-    )
-    const overlapping: TransportEntry[] = []
-    const upcoming: TransportEntry[] = []
-    const previous: TransportEntry[] = []
-
-    for (const entry of entries) {
-      const startSec = Math.max(0, Number(entry.startSec) || 0)
-      const endSec = startSec + Math.max(0, Number(entry.duration) || 0)
-      if (focusSec >= startSec && focusSec < endSec) {
-        overlapping.push(entry)
-        continue
-      }
-      if (startSec >= focusSec) {
-        upcoming.push(entry)
-        continue
-      }
-      previous.push(entry)
-    }
-
-    overlapping.sort((a, b) => a.startSec - b.startSec)
-    upcoming.sort((a, b) => a.startSec - b.startSec)
-    previous.sort((a, b) => b.startSec - a.startSec)
-
-    const appendEntries = (candidates: TransportEntry[]) => {
-      for (const entry of candidates) {
-        if (selectedEntries.length >= priorityTrackLimit) return
-        if (selectedTrackIds.has(entry.trackId)) continue
-        selectedTrackIds.add(entry.trackId)
-        selectedEntries.push(entry)
-      }
-    }
-
-    appendEntries(overlapping)
-    appendEntries(upcoming)
-    appendEntries(previous)
-    if (!selectedEntries.length) {
-      appendEntries([...entries].sort((a, b) => a.startSec - b.startSec))
-    }
-
-    return new Set(collectUniqueTransportAudios(selectedEntries).map((ref) => ref.filePath))
-  }
-
-  const runTransportPreloadBatch = async (
-    audioRefs: PreloadAudioRef[],
-    version: number,
-    trackVisibleProgress: boolean
-  ) => {
-    if (!audioRefs.length) return
-    let cursor = 0
-    const workerCount = Math.max(
-      1,
-      Math.min(resolveTransportPreloadConcurrencyCap(), audioRefs.length)
-    )
-    const workers = Array.from({ length: workerCount }, async () => {
-      while (true) {
-        if (version !== transportPreloadVersion) return
-        const index = cursor
-        cursor += 1
-        if (index >= audioRefs.length) return
-        const audioRef = audioRefs[index]
-        try {
-          await ensureDecodedAudio(audioRef)
-        } catch (error) {
-          console.error('[mixtape-transport] 预解码失败:', audioRef.filePath, error)
-          if (trackVisibleProgress && version === transportPreloadVersion) {
-            ctx.transportPreloadFailed.value += 1
-          }
-        } finally {
-          if (trackVisibleProgress && version === transportPreloadVersion) {
-            ctx.transportPreloadDone.value += 1
-          }
-        }
-      }
-    })
-    await Promise.all(workers)
-  }
-
-  const preloadTransportBuffers = async () => {
-    const version = ++transportPreloadVersion
-    const plan = buildTransportEntries()
-    const uniqueAudios = collectUniqueTransportAudios(plan.entries)
-    const keepPaths = new RendererFilePathSet(uniqueAudios.map((item) => item.filePath))
-    for (const key of Array.from(transportDecodedBufferCache.keys())) {
-      if (!keepPaths.has(key)) {
-        transportDecodedBufferCache.delete(key)
-      }
-    }
-    if (!uniqueAudios.length) {
-      ctx.transportPreloading.value = false
-      resetTransportPreloadProgress()
-      return
-    }
-    const priorityPaths = collectPriorityPreloadPaths(plan.entries)
-    let visibleDone = 0
-    const priorityPending: PreloadAudioRef[] = []
-    const backgroundPending: PreloadAudioRef[] = []
-    for (const audioRef of uniqueAudios) {
-      const cached = readTransportBufferCache(audioRef.filePath)
-      if (cached) {
-        audioRef.audioBuffer = cached
-        if (priorityPaths.has(audioRef.filePath)) {
-          visibleDone += 1
-        }
-        continue
-      }
-      if (priorityPaths.has(audioRef.filePath)) {
-        priorityPending.push(audioRef)
-      } else {
-        backgroundPending.push(audioRef)
-      }
-    }
-    ctx.transportPreloadTotal.value = visibleDone + priorityPending.length
-    ctx.transportPreloadDone.value = visibleDone
-    ctx.transportPreloadFailed.value = 0
-    if (!priorityPending.length) {
-      ctx.transportPreloading.value = false
-      resetTransportPreloadProgress()
-      if (backgroundPending.length) {
-        await runTransportPreloadBatch(backgroundPending, version, false)
-      }
-      return
-    }
-    ctx.transportPreloading.value = true
-    await runTransportPreloadBatch(priorityPending, version, true)
-    if (version !== transportPreloadVersion) return
-    ctx.transportPreloading.value = false
-    resetTransportPreloadProgress()
-    if (!backgroundPending.length) return
-    await runTransportPreloadBatch(backgroundPending, version, false)
-  }
-
-  const scheduleTransportPreload = () => {
-    clearTransportPreloadTimer()
-    transportPreloadTimer = setTimeout(() => {
-      transportPreloadTimer = null
-      void preloadTransportBuffers()
-    }, 80)
-  }
+  const { scheduleTransportPreload, cancelTransportPreload } = createTransportPreloadScheduler({
+    playheadSec: ctx.playheadSec,
+    transportPreloading: ctx.transportPreloading,
+    transportPreloadTotal: ctx.transportPreloadTotal,
+    transportPreloadDone: ctx.transportPreloadDone,
+    transportPreloadFailed: ctx.transportPreloadFailed,
+    isStemMixMode: ctx.isStemMixMode,
+    resolveTransportPriorityTrackLimit: ctx.resolveTransportPriorityTrackLimit,
+    buildTransportEntries,
+    entryAudioRefs,
+    ensureDecodedAudio,
+    readTransportBufferCache,
+    transportDecodedBufferCache
+  })
 
   const cleanupTransportAudioData = () => {
     cancelTransportPreload()
