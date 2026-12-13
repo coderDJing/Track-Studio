@@ -25,6 +25,7 @@ import {
   defaultDelaySettings,
   delayDivisions,
   STUDIO_FX_MAX_POINTS,
+  flipFxCurvePoints,
   hasCustomFxParameters,
   resetFxRangeParameters,
   type StudioFxPoint,
@@ -550,6 +551,19 @@ function key(e: KeyboardEvent, i: number) {
           {{ bipolar || isDelay || pitch || trans ? 'XY · ' : '' }}{{ t('mixtape.studio.motion') }}
         </button>
         <BubbleBoxTrigger
+          v-if="points.length >= 2"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          data-fx-flip
+          :disabled="fx.busy"
+          :title="t('mixtape.studio.fxFlipCurve')"
+          :aria-label="t('mixtape.studio.fxFlipCurve')"
+          @click="apply({ ...range, curve: flipFxCurvePoints(points) })"
+        >
+          ⇄
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
           v-if="hasCustomFxParameters(range)"
           tag="button"
           wrapper-tag="span"
@@ -767,274 +781,4 @@ function key(e: KeyboardEvent, i: number) {
     </div>
   </div>
 </template>
-<style scoped>
-.fx-editor {
-  display: grid;
-  grid-template-columns: minmax(142px, 0.65fr) minmax(220px, 3fr) minmax(146px, 0.8fr);
-  gap: 14px;
-  align-items: stretch;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-.reset-row {
-  display: flex;
-  gap: 3px;
-  flex-wrap: wrap;
-}
-.reset-row button {
-  flex: 1;
-  white-space: nowrap;
-  padding-inline: 2px;
-}
-.fav-row {
-  display: flex;
-  gap: 3px;
-}
-.fav-row button {
-  flex: auto;
-  white-space: nowrap;
-  padding-inline: 3px;
-}
-.fav-row [aria-expanded='true'] {
-  color: var(--studio-amber);
-  border-color: currentColor;
-}
-.fav-row [data-fx-favorite] {
-  flex: 0 0 23px;
-}
-.delay-controls {
-  display: grid;
-  grid-template-columns: minmax(60px, 0.85fr) 1fr;
-  align-items: center;
-  gap: 4px;
-}
-.delay-controls label {
-  font-size: 10px;
-  gap: 1px;
-  min-width: 0;
-}
-.delay-controls input {
-  height: 12px;
-}
-.delay-controls select {
-  box-sizing: border-box;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  height: 20px;
-  width: 100%;
-  min-width: 0;
-  background: var(--bg-elev);
-  color: var(--text);
-  font: inherit;
-}
-.summary {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-}
-button {
-  cursor: pointer;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  color: var(--text);
-  font: inherit;
-  padding: 3px 7px;
-}
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-button:hover:enabled,
-button[aria-pressed='true'] {
-  color: var(--studio-amber);
-}
-.shape {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 1px 6px 7px;
-  min-width: 0;
-}
-.summary {
-  justify-content: space-between;
-  font-variant-numeric: tabular-nums;
-}
-[data-filter-pad] {
-  padding: 0 9px;
-  line-height: 14px;
-  font-size: 10px;
-  color: var(--studio-amber);
-}
-.summary strong,
-.summary span {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.summary button {
-  white-space: nowrap;
-}
-.summary [data-secondary] {
-  padding: 0 5px;
-  height: 16px;
-  line-height: 13px;
-}
-.summary [data-secondary][aria-pressed='true'] {
-  border-color: var(--studio-amber);
-}
-.summary strong {
-  color: var(--text);
-  white-space: nowrap;
-}
-.summary small {
-  font-size: 10px;
-}
-.filter-direction {
-  position: absolute;
-  left: 7px;
-  top: 2px;
-  font-size: 9px;
-  color: var(--text-weak);
-  pointer-events: none;
-}
-.filter-direction.low {
-  top: auto;
-  bottom: 2px;
-}
-.shape-pad {
-  position: relative;
-  flex: 1;
-  min-height: 74px;
-  background: var(--waveform-bg);
-  cursor: crosshair;
-  touch-action: none;
-  outline: 1px solid var(--border);
-}
-svg,
-.cursor {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  width: 100%;
-  pointer-events: none;
-}
-.cursor {
-  width: 1px;
-  background: var(--studio-transition);
-}
-.shape-pad button {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 10px;
-  height: 10px;
-  border: 1px solid var(--bg);
-  border-radius: 50%;
-  padding: 0;
-  background: var(--studio-amber);
-  cursor: grab;
-}
-.fx-selection {
-  position: absolute;
-  inset-block: 0;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--studio-transition) 22%, transparent);
-  border-inline: 1px solid var(--studio-transition);
-}
-.shape-pad button.marked {
-  background: var(--studio-transition);
-  outline: 1px solid var(--text);
-}
-.shape-pad button:hover,
-.shape-pad button.dragging {
-  background: var(--text);
-  z-index: 2;
-}
-.controls {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  justify-content: center;
-  padding-right: 3px;
-}
-label {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 3px;
-}
-input {
-  width: 100%;
-  min-width: 0;
-  grid-column: 1/-1;
-  accent-color: var(--studio-sample);
-  margin: 0;
-  cursor: pointer;
-}
-:focus-visible {
-  outline: 1px solid var(--studio-transition);
-}
-@media (max-width: 525px) {
-  .fx-editor {
-    grid-template-columns: 126px minmax(0, 1fr);
-    gap: 6px;
-  }
-  .controls {
-    grid-column: 1/-1;
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: start;
-    align-items: center;
-  }
-  .controls label {
-    flex: 1;
-    min-width: 98px;
-  }
-}
-@media (max-width: 475px) {
-  .fx-editor {
-    grid-template-columns: 1fr;
-  }
-}
-@container fx (max-height: 185px) and (min-width: 526px) {
-  .fx-editor {
-    grid-template-columns: 140px minmax(0, 1fr) 128px;
-    gap: 7px;
-  }
-  .controls {
-    gap: 2px;
-  }
-  .controls button {
-    padding-block: 0;
-    line-height: 17px;
-  }
-  .controls label {
-    gap: 0;
-  }
-  .shape {
-    gap: 5px;
-  }
-  .shape-pad {
-    min-height: 50px;
-  }
-  .summary small {
-    display: none;
-  }
-}
-@container fx (max-height: 155px) and (min-width: 526px) {
-  .track-shape .controls button {
-    line-height: 15px;
-  }
-  .track-shape .controls {
-    gap: 1px;
-  }
-  .track-shape .controls label {
-    line-height: 13px;
-  }
-  .track-shape .summary {
-    line-height: 14px;
-  }
-}
-</style>
+<style scoped src="./MixtapeStudioFxEditor.css"></style>

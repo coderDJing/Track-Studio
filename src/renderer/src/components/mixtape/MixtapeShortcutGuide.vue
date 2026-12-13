@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId, useTemplateRef, watch } from 'vue'
+import { computed, ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { getMixtapeShortcutGroups } from '@renderer/composables/mixtape/mixtapeShortcuts'
@@ -9,6 +9,22 @@ const props = defineProps<{ stemMode: boolean }>()
 const { t } = useI18n()
 const { isMac, formatChord } = useMixtapeShortcutLabels()
 const groups = computed(() => getMixtapeShortcutGroups(isMac.value, props.stemMode))
+const query = ref('')
+const filteredGroups = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  if (!needle) return groups.value
+  return groups.value
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((row) => {
+        const label = t(row.label).toLowerCase()
+        const hint = row.hint ? t(row.hint).toLowerCase() : ''
+        const chords = row.chords.map((c) => formatChord(c).toLowerCase()).join(' ')
+        return label.includes(needle) || hint.includes(needle) || chords.includes(needle)
+      })
+    }))
+    .filter((group) => group.rows.length > 0)
+})
 const anchor = useTemplateRef<HTMLButtonElement>('anchor')
 const bubble = useTemplateRef<InstanceType<typeof bubbleBox>>('bubble')
 const panel = useTemplateRef<HTMLElement>('panel')
@@ -31,11 +47,18 @@ function scrollGuide(event: KeyboardEvent) {
 }
 
 watch(panel, (el, _, onCleanup) => {
-  if (!el) return
+  if (!el) {
+    query.value = ''
+    return
+  }
   const dismiss = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return
     event.preventDefault()
     event.stopPropagation()
+    if (query.value) {
+      query.value = ''
+      return
+    }
     bubble.value?.hide()
   }
   window.addEventListener('keydown', dismiss, true)
@@ -83,9 +106,21 @@ watch(panel, (el, _, onCleanup) => {
     interactive
   >
     <div ref="panel" :id="guideId" class="shortcut-guide" role="tooltip" @wheel.stop>
-      <h2>{{ t('mixtape.shortcuts.title') }}</h2>
-      <div class="shortcut-guide__groups">
-        <section v-for="group in groups" :key="group.title">
+      <div class="shortcut-guide__head">
+        <h2>{{ t('mixtape.shortcuts.title') }}</h2>
+        <input
+          v-model="query"
+          type="search"
+          class="shortcut-guide__search"
+          data-shortcut-search
+          :placeholder="t('mixtape.studio.shortcutSearchPlaceholder')"
+          :aria-label="t('mixtape.studio.shortcutSearchPlaceholder')"
+          @keydown.stop
+          @click.stop
+        />
+      </div>
+      <div v-if="filteredGroups.length" class="shortcut-guide__groups">
+        <section v-for="group in filteredGroups" :key="group.title">
           <h3>{{ t(group.title) }}</h3>
           <dl>
             <div v-for="row in group.rows" :key="row.label" class="shortcut-guide__row">
@@ -101,6 +136,7 @@ watch(panel, (el, _, onCleanup) => {
           </dl>
         </section>
       </div>
+      <p v-else class="shortcut-guide__empty">{{ t('mixtape.studio.shortcutSearchEmpty') }}</p>
     </div>
   </bubbleBox>
 </template>
@@ -205,5 +241,35 @@ watch(panel, (el, _, onCleanup) => {
   .shortcut-guide__groups {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.shortcut-guide__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.shortcut-guide__head h2 {
+  margin: 0;
+}
+
+.shortcut-guide__search {
+  width: 190px;
+  max-width: 55%;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.shortcut-guide__empty {
+  margin: 12px 0;
+  color: var(--text-weak);
+  font-size: 12px;
+  text-align: center;
 }
 </style>

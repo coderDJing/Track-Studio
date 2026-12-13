@@ -431,3 +431,18 @@ export function readStudioTrackFxRanges(raw: unknown): StudioTrackFxRanges {
       .filter(([id, ranges]) => id && Object.keys(ranges).length)
   )
 }
+
+export function flipFxCurvePoints(points: readonly StudioFxPoint[]): StudioFxPoint[] {
+  if (points.length < 2) return points.map((p) => ({ ...p }))
+  const reversed = [...points].reverse()
+  return reversed.map((point, index) => {
+    const nextBend = index < reversed.length - 1 ? reversed[index + 1].bend : undefined
+    const copy: StudioFxPoint = {
+      ...point,
+      at: index === 0 ? 0 : index === reversed.length - 1 ? 1 : Number((1 - point.at).toFixed(4))
+    }
+    if (nextBend !== undefined) copy.bend = -nextBend
+    else delete copy.bend
+    return copy
+  })
+}

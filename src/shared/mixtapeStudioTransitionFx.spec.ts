@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  flipFxCurvePoints,
   hasCustomFxParameters,
   planDuplicateFxBlock,
   resetFxRangeParameters,
@@ -39,5 +40,18 @@ describe('mixtapeStudioTransitionFx block helpers', () => {
 
     const full = planDuplicateFxBlock({ start: 0, end: 1 })
     expect(full).toBeNull()
+  })
+
+  it('mirrors FX curve points horizontally while inverting segment bends', () => {
+    const flipped = flipFxCurvePoints([
+      { at: 0, amount: 0, bend: 0.4 },
+      { at: 0.25, amount: 0.8 },
+      { at: 1, amount: 1 }
+    ])
+    expect(flipped).toEqual([
+      { at: 0, amount: 1 },
+      { at: 0.75, amount: 0.8, bend: -0.4 },
+      { at: 1, amount: 0 }
+    ])
   })
 })
