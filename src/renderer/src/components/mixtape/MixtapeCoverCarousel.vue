@@ -204,6 +204,23 @@ const playingRow = computed(() =>
     ? transitionAtTime(props.studio.studioRows.value, props.mix.playheadSec.value)
     : null
 )
+const playingTrackIds = computed(() => {
+  if (!props.mix.transportPlaying.value) return new Set<string>()
+  const at = props.mix.playheadSec.value
+  return new Set(
+    order.value
+      .filter((row) => {
+        const end = row.start + props.mix.resolveTrackDurationSeconds(row.item.track)
+        return at >= row.start && at < end
+      })
+      .map((row) => row.id)
+  )
+})
+function playFromCard(id: string, startSec: number) {
+  openTrack(id)
+  props.mix.transitionAudio.seek(startSec)
+  if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
+}
 function syncScroll() {
   left.value = viewport.value?.scrollLeft ?? 0
 }
@@ -458,6 +475,7 @@ async function navigate(event: KeyboardEvent) {
             :data-cover-item="card.song.id"
             :class="{
               'in-transition': active?.items.some(({ track }) => track.id === card.song.id),
+              'is-playing': playingTrackIds.has(card.song.id),
               'is-dragging': dragId === card.song.id,
               'is-drop-before': dropSide(card.song.id) === 'before',
               'is-drop-after': dropSide(card.song.id) === 'after'
@@ -488,6 +506,11 @@ async function navigate(event: KeyboardEvent) {
                 draggable="false"
                 @error="covers.onImgError(card.path)"
               />
+              <span
+                v-if="playingTrackIds.has(card.song.id)"
+                class="cover-playing-dot"
+                aria-hidden="true"
+              />
               <span v-else class="record" aria-hidden="true"><i /></span>
               <span class="ordinal" aria-hidden="true">{{
                 String(card.i + 1).padStart(2, '0')
@@ -511,6 +534,18 @@ async function navigate(event: KeyboardEvent) {
               @edit="emit('pitch', card.song.id, $event, 'cover')"
             />
           </span>
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="cover-play-btn"
+            data-cover-play
+            :title="t('mixtape.studio.playFromTrackHint')"
+            :aria-label="t('mixtape.studio.playFromTrackHint')"
+            @click.stop="playFromCard(card.song.id, card.song.start)"
+          >
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 2.2v7.6L9.8 6 3 2.2Z" /></svg>
+          </BubbleBoxTrigger>
           <BubbleBoxTrigger
             tag="button"
             wrapper-tag="span"
@@ -732,6 +767,45 @@ async function navigate(event: KeyboardEvent) {
   color: var(--text);
   opacity: 0;
   cursor: pointer;
+}
+.cover-play-btn {
+  position: absolute;
+  top: 3px;
+  left: calc((var(--card) - var(--art)) / 2 + 3px);
+  width: 22px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--accent);
+  opacity: 0;
+  cursor: pointer;
+}
+.cover-play-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: currentColor;
+}
+.cover-slot:hover .cover-play-btn,
+.cover-slot:focus-within .cover-play-btn,
+.cover-card.is-playing ~ .cover-play-btn {
+  opacity: 0.94;
+}
+.cover-card.is-playing .cover-art {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.cover-playing-dot {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-elev);
 }
 .cover-actions svg {
   width: 14px;

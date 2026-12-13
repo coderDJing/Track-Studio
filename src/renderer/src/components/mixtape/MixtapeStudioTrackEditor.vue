@@ -44,6 +44,20 @@ function stepTrack(delta: -1 | 1) {
   const next = layout.value[currentIndex.value + delta]
   if (next) emit('locate', next.track.id)
 }
+function playCurrentTrack() {
+  const row = current.value
+  if (!row) return
+  mix.transitionAudio.seek(row.startSec)
+  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
+}
+function zoomCurrentTrack() {
+  const row = current.value
+  if (!row) return
+  const endSec = row.startSec + mix.resolveTrackDurationSeconds(row.track)
+  if (!(endSec > row.startSec)) return
+  mix.suspendFollowPlayhead()
+  void zoomToTimelineRange(mix, row.startSec, endSec, 0.9)
+}
 function zoomSelectedPhrase() {
   const row = current.value
   const phrase = phraseEdit.selected.value
@@ -154,6 +168,30 @@ const tools = [
           {{ item.track.mixOrder }}. {{ mix.resolveTrackTitle(item.track) }}
         </option>
       </select>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="track-step-btn"
+        data-track-play
+        :title="t('mixtape.studio.playFromTrackHint')"
+        :aria-label="t('mixtape.studio.playFromTrackHint')"
+        @click="playCurrentTrack"
+      >
+        ▶
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="track-step-btn"
+        data-track-zoom
+        :title="t('mixtape.studio.zoomToTrackHint')"
+        :aria-label="t('mixtape.studio.zoomToTrackHint')"
+        @click="zoomCurrentTrack"
+      >
+        ⌖
+      </BubbleBoxTrigger>
       <BubbleBoxTrigger
         v-if="current.track.artist"
         tag="span"

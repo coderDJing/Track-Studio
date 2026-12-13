@@ -23,6 +23,8 @@ const songs = computed(() =>
       title: props.mix.resolveTrackTitle(track),
       order: track.mixOrder,
       laneIndex,
+      bpm: props.mix.formatTrackBpm(track.originalBpm ?? track.bpm),
+      key: props.mix.formatArrangementKey(track),
       startSec,
       endSec: startSec + props.mix.resolveTrackDurationSeconds(track)
     }))
@@ -117,6 +119,11 @@ function toggleSolo(laneIndex: number) {
 function toggleMute(laneIndex: number) {
   props.mix.laneMonitor.toggleMute(laneIndex)
 }
+function playFromChannel(song: { id: string; startSec: number }) {
+  emit('locate', song.id)
+  props.mix.transitionAudio.seek(song.startSec)
+  if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
+}
 </script>
 <template>
   <div ref="list" class="track-mixer" @wheel="scroll">
@@ -132,8 +139,9 @@ function toggleMute(laneIndex: number) {
           tag="button"
           type="button"
           class="strip-title"
-          :title="t('mixtape.studio.channelLocate', { title: song.title })"
+          :title="`${song.title} · ${t('mixtape.studio.channelPlayHint')}`"
           @click="emit('locate', song.id)"
+          @dblclick="playFromChannel(song)"
         >
           <b>{{ song.order }}</b
           ><span>{{ song.title }}</span>
@@ -174,6 +182,10 @@ function toggleMute(laneIndex: number) {
             >↺</BubbleBoxTrigger
           >
         </div>
+      </div>
+      <div v-if="song.bpm || song.key" class="strip-meta">
+        <span v-if="song.bpm">{{ song.bpm }} BPM</span>
+        <span v-if="song.key">{{ song.key }}</span>
       </div>
       <div class="level-row">
         <div class="level">
@@ -235,6 +247,15 @@ section.active {
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+.strip-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-weak);
 }
 .strip-title {
   display: flex;
