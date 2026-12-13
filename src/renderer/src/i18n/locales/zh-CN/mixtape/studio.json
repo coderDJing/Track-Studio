@@ -929,6 +929,8 @@
   "trackGridEditedHint": "此曲目在本工程中已调整拍网（不影响曲库原始拍网）",
   "trackGridDynamic": "动态拍网 · 锁固定",
   "trackGridFixHint": "当前为动态/微调拍网，点击以首段速度锁定为固定 BPM 拍网",
+  "trackGridHalfBpmHint": "将工程拍网 BPM 减半（仅影响当前工程，不改曲库）",
+  "trackGridDoubleBpmHint": "将工程拍网 BPM 加倍（仅影响当前工程，不改曲库）",
   "channelReset": "重置当前曲目通道（增益 / 压缩 / 声像）",
   "channelResetAll": "重置全部通道",
   "channelClearMonitor": "恢复全部发声",

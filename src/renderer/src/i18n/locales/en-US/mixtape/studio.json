@@ -929,6 +929,8 @@
   "trackGridEditedHint": "Beatgrid edited in this project (library grid unchanged)",
   "trackGridDynamic": "Dynamic · Fix BPM",
   "trackGridFixHint": "Dynamic/warped beatgrid active. Click to lock to a single fixed BPM.",
+  "trackGridHalfBpmHint": "Halve project beatgrid BPM (project only, library unchanged)",
+  "trackGridDoubleBpmHint": "Double project beatgrid BPM (project only, library unchanged)",
   "channelReset": "Reset track channel (Gain / Comp / Pan)",
   "channelResetAll": "Reset all channels",
   "channelClearMonitor": "Unmute / Unsolo all",

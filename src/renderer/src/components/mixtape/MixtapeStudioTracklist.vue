@@ -43,6 +43,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
 const table = useTemplateRef<HTMLTableElement>('list')
+const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 const search = ref('')
 const onlyClashes = ref(false)
 const { copied: copiedTracklist, copy: copyTracklistTimestamps } = useCopyTracklistTimestamps(
@@ -259,7 +260,31 @@ function onTableKeydown(event: KeyboardEvent) {
     selectAll(true)
     return
   }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    event.stopPropagation()
+    searchInput.value?.focus({ preventScroll: true })
+    searchInput.value?.select()
+    return
+  }
   if (event.ctrlKey || event.metaKey) return
+  if (event.key === 'Escape' && selection.value.size > 0) {
+    event.preventDefault()
+    event.stopPropagation()
+    selection.value = new Set()
+    return
+  }
+  if (event.key === 'Home' || event.key === 'End') {
+    if (!filtered.value.length) return
+    const targetRow = event.key === 'Home' ? filtered.value[0] : filtered.value.at(-1)
+    if (!targetRow) return
+    event.preventDefault()
+    event.stopPropagation()
+    selection.value = new Set([targetRow.track.id])
+    anchor.value = targetRow.track.id
+    emit('locate', targetRow.track.id)
+    return
+  }
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     if (!filtered.value.length) return
     const currentId = visibleSelection.value.size === 1 ? [...visibleSelection.value][0] : ''
@@ -573,6 +598,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       }}
     </BubbleBoxTrigger>
     <input
+      ref="searchInput"
       v-model="search"
       type="search"
       class="track-search"

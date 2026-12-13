@@ -114,6 +114,27 @@ const gridStatus = computed(() => {
     dynamic: (currentGrid?.beatGridMap.clips.length ?? 0) > 1
   }
 })
+const currentTrackBpm = computed(() => {
+  const track = current.value?.track
+  const bpm = Number(track?.originalBpm ?? track?.bpm)
+  return Number.isFinite(bpm) && bpm > 0 ? bpm : 0
+})
+function scaleProjectGridBpm(factor: 0.5 | 2) {
+  const track = current.value?.track
+  const status = gridStatus.value
+  const baseBpm = currentTrackBpm.value
+  if (!track || !status?.pinned || !status.currentGrid || !sourceGrids || !baseBpm) return
+  const nextBpm = Number((baseBpm * factor).toFixed(2))
+  if (nextBpm < 20 || nextBpm > 300) return
+  const durationSec = mix.resolveTrackSourceDurationSeconds(track)
+  const next = setStudioGridFixedBpm(
+    status.currentGrid,
+    nextBpm,
+    status.currentGrid.beatGridMap.clips[0]?.anchorSec ?? 0,
+    durationSec
+  )
+  if (next) void sourceGrids.change(track, next, 'edit')
+}
 function lockFixedBpm() {
   const track = current.value?.track
   const status = gridStatus.value
@@ -272,6 +293,47 @@ function hasToolEdit(toolId: (typeof tools)[number]['id']) {
           >*</BubbleBoxTrigger
         >
       </span>
+      <div
+        v-if="gridStatus?.pinned && gridStatus.currentGrid && sourceGrids && currentTrackBpm > 0"
+        class="track-step-nav"
+      >
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="track-step-btn"
+          data-track-bpm-half
+          :disabled="
+            current.track.fileMissing ||
+            mix.outputRunning.value ||
+            gridBusy ||
+            currentTrackBpm / 2 < 20
+          "
+          :title="t('mixtape.studio.trackGridHalfBpmHint')"
+          :aria-label="t('mixtape.studio.trackGridHalfBpmHint')"
+          @click="scaleProjectGridBpm(0.5)"
+        >
+          ½×
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="track-step-btn"
+          data-track-bpm-double
+          :disabled="
+            current.track.fileMissing ||
+            mix.outputRunning.value ||
+            gridBusy ||
+            currentTrackBpm * 2 > 300
+          "
+          :title="t('mixtape.studio.trackGridDoubleBpmHint')"
+          :aria-label="t('mixtape.studio.trackGridDoubleBpmHint')"
+          @click="scaleProjectGridBpm(2)"
+        >
+          2×
+        </BubbleBoxTrigger>
+      </div>
       <BubbleBoxTrigger
         v-if="gridStatus?.dynamic && gridStatus.pinned && sourceGrids"
         tag="button"
