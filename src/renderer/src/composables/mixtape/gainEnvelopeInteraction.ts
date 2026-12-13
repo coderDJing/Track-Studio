@@ -11,6 +11,7 @@ import {
 import {
   bendEnvelopeSegment,
   buildEnvelopeRamp,
+  buildEnvelopeRangeShape,
   clampEnvelopeValue,
   cloneEnvelope,
   ENVELOPE_POINT_HIT_PX,
@@ -556,16 +557,49 @@ export const createGainEnvelopeInteraction = (options: {
     }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       if (event.ctrlKey || event.metaKey || event.altKey) return
-      if (deleteSelectedEnvelopePoint()) event.preventDefault()
-    } else if (
-      (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
-      selectedEnvelopeValue.value
-    ) {
-      event.preventDefault()
-      setSelectedEnvelopeDb(
-        selectedEnvelopeValue.value.db +
-          (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
-      )
+      if (deleteSelectedEnvelopePoint()) {
+        event.preventDefault()
+        return
+      }
+      const range = envelopeRange.value
+      if (range && range.param === editableParam()) {
+        const state = resolve(range.trackId, range.param)
+        if (state.track && state.durationSec > 0) {
+          const next = buildEnvelopeRangeShape(
+            range.param,
+            state.points,
+            range.start,
+            range.end,
+            'flat',
+            state.durationSec
+          )
+          update(range.param, range.trackId, next, false)
+          commit(range.param, range.trackId, state.points)
+          event.preventDefault()
+        }
+      }
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const step = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
+      if (selectedEnvelopeValue.value) {
+        event.preventDefault()
+        setSelectedEnvelopeDb(selectedEnvelopeValue.value.db + step)
+      } else if (envelopeRange.value && envelopeRange.value.param === editableParam()) {
+        const range = envelopeRange.value
+        const state = resolve(range.trackId, range.param)
+        if (state.track && state.durationSec > 0) {
+          event.preventDefault()
+          const next = shiftEnvelopeRange(
+            range.param,
+            state.points,
+            range.start,
+            range.end,
+            step,
+            state.durationSec
+          )
+          update(range.param, range.trackId, next, false)
+          commit(range.param, range.trackId, state.points)
+        }
+      }
     }
   }
   const stopWatch = watch(

@@ -202,12 +202,31 @@ function onTableKeydown(event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
     event.isComposing ||
-    event.altKey ||
     event.shiftKey ||
     (event.target instanceof Element &&
       event.target.closest('input,select,textarea,button,[contenteditable=true]'))
   )
     return
+  if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    if (
+      visibleSelection.value.size !== 1 ||
+      search.value.trim() ||
+      onlyClashes.value ||
+      !order.available.value
+    )
+      return
+    const [selectedId] = visibleSelection.value
+    const row = filtered.value.find((item) => item.track.id === selectedId)
+    if (!row) return
+    const nextGroup =
+      groups.value[groups.value.indexOf(row.group) + (event.key === 'ArrowUp' ? -1 : 1)]
+    if (!nextGroup) return
+    event.preventDefault()
+    event.stopPropagation()
+    void order.move(row.group, nextGroup)
+    return
+  }
+  if (event.altKey) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
     event.preventDefault()
     event.stopPropagation()
@@ -215,6 +234,28 @@ function onTableKeydown(event: KeyboardEvent) {
     return
   }
   if (event.ctrlKey || event.metaKey) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    if (!filtered.value.length) return
+    const currentId = visibleSelection.value.size === 1 ? [...visibleSelection.value][0] : ''
+    const idx = filtered.value.findIndex((item) => item.track.id === currentId)
+    const nextIdx =
+      idx < 0
+        ? event.key === 'ArrowDown'
+          ? 0
+          : filtered.value.length - 1
+        : Math.max(
+            0,
+            Math.min(filtered.value.length - 1, idx + (event.key === 'ArrowDown' ? 1 : -1))
+          )
+    const nextRow = filtered.value[nextIdx]
+    if (!nextRow) return
+    event.preventDefault()
+    event.stopPropagation()
+    selection.value = new Set([nextRow.track.id])
+    anchor.value = nextRow.track.id
+    emit('locate', nextRow.track.id)
+    return
+  }
   if (event.key === 'Delete' || event.key === 'Backspace') {
     if (visibleSelection.value.size !== 1) return
     const [selectedId] = visibleSelection.value

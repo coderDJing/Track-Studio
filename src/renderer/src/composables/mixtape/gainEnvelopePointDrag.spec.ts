@@ -590,4 +590,50 @@ describe('mixtape envelope direct manipulation', () => {
     expect(h.editor.applyEnvelopeRangeShape('fadeOut')).toBe(true)
     expect(h.editor.canUndoMixParam.value).toBe(true)
   })
+
+  it('nudges selected envelope range with ArrowUp/Down and flattens it with Delete', () => {
+    const h = harness({ param: 'low', segmentMode: false })
+    const id = h.tracks.value[0].id
+    h.tracks.value[0].lowEnvelope = [
+      { sec: 0, gain: 1 },
+      { sec: 16, gain: 1 }
+    ]
+    h.editor.envelopeRange.value = { trackId: id, param: 'low', start: 4, end: 12 }
+
+    let prevented = false
+    h.editor.handleEnvelopeKeydown({
+      key: 'ArrowDown',
+      shiftKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      isComposing: false,
+      preventDefault: () => {
+        prevented = true
+      }
+    } as unknown as KeyboardEvent)
+    expect(prevented).toBe(true)
+    const nudgedMid = h.get().find((p) => Math.abs(p.sec - 4) < 0.01 && p.gain < 0.95)
+    expect(nudgedMid).toBeDefined()
+
+    prevented = false
+    h.editor.handleEnvelopeKeydown({
+      key: 'Delete',
+      shiftKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      isComposing: false,
+      preventDefault: () => {
+        prevented = true
+      }
+    } as unknown as KeyboardEvent)
+    expect(prevented).toBe(true)
+    expect(h.get().every((p) => Math.abs(p.gain - 1) < 0.001)).toBe(true)
+
+    expect(h.editor.undoLastMixParamChange()).toBe(true)
+    expect(h.get().some((p) => p.gain < 0.95)).toBe(true)
+  })
 })
