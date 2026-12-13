@@ -896,6 +896,9 @@
   "stemUnmuteOut": "Unmute outgoing (A) {stem} in transition",
   "stemMuteIn": "Mute incoming (B) {stem} in transition",
   "stemUnmuteIn": "Unmute incoming (B) {stem} in transition",
+  "presetApplyAll": "All",
+  "presetApplyAllHint": "Apply this preset's curves to all unlocked transitions (skips locked pairs and missing stems)",
+  "presetRename": "Rename preset",
   "stems": {
     "needed": "Prepare transition stems",
     "preparing": "Separating stems ({percent}%)",

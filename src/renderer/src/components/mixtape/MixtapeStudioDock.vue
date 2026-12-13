@@ -650,6 +650,8 @@ function preparePresetStems() {
         <template #personal-presets>
           <MixtapeStudioPersonalPresets
             :row="studioTransition"
+            :all-rows="studio.studioRows.value"
+            :is-locked="isStudioPairLocked"
             :source-duration-of="mix.resolveTrackSourceDurationSeconds"
             :busy="presetBusy || savingPositionLock || !!transitionEffects?.busy"
             :locked="isStudioPairLocked(studioTransition)"

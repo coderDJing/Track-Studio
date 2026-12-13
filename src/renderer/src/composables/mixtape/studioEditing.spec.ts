@@ -16,6 +16,7 @@ import { studioMetronomeTicks } from './studioMetronome'
 import {
   capturePersonalPreset,
   planPersonalPreset,
+  planPersonalPresetForAllTransitions,
   isPersonalPreset,
   presetSides
 } from './studioPersonalPresets'
@@ -209,6 +210,38 @@ it('fits both sides of a saved EQ preset to a shorter overlap while preserving e
   expect(next.after).toContainEqual({ sec: 100, gain: 1, bend: 0.4 })
   expect(next.after).toContainEqual({ sec: 0, gain: 1 })
   expect(isPersonalPreset({ name: 'Bad', sides: [{}, {}] })).toBe(false)
+
+  const chain = [track('x', 0), track('y', 100), track('z', 200)]
+  const rows = listTransitionRanges(
+    chain.map((t, i) => ({
+      track: t,
+      startSec: t.startSec!,
+      laneIndex: i % 2,
+      startX: 0,
+      width: 0
+    })),
+    () => 120
+  )
+  const batch = planPersonalPresetForAllTransitions(
+    saved,
+    rows,
+    () => 120,
+    () => false
+  )
+  expect(batch.appliedCount).toBe(2)
+  expect(batch.skippedCount).toBe(0)
+  // Middle track 'y' should have its outgoing tail edited without clobbering its incoming head
+  const yLow = batch.changes.find((c) => c.id === 'y' && c.field === 'lowEnvelope')!
+  expect(yLow.after).toContainEqual({ sec: 110, gain: 0.2 })
+
+  const withLock = planPersonalPresetForAllTransitions(
+    saved,
+    rows,
+    () => 120,
+    (row) => row === rows[1]
+  )
+  expect(withLock.appliedCount).toBe(1)
+  expect(withLock.skippedCount).toBe(1)
 })
 it('clips analyzed phrases to the source window and repeats them at their audible project offsets', () => {
   const t = track('a', 0)

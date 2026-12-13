@@ -16,6 +16,7 @@ import {
   readPersonalPresets,
   personalPresetPrefix as prefix,
   planPersonalTransition,
+  planPersonalPresetForAllTransitions,
   personalPreviewTracks,
   presetSides,
   type PersonalPreset
@@ -23,6 +24,8 @@ import {
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 const props = defineProps<{
   row: TransitionDirectoryRow
+  allRows?: readonly TransitionDirectoryRow[]
+  isLocked?: (row: TransitionDirectoryRow) => boolean
   busy: boolean
   locked: boolean
   audition: ReturnType<typeof useTransitionAudition>
@@ -50,6 +53,8 @@ const includeFx = ref(true),
   includeStems = ref(true),
   includeBars = ref(true)
 const pending = ref(''),
+  renamingKey = ref(''),
+  renameDraft = ref(''),
   search = ref(''),
   message = ref('')
 const open = ref(false)
@@ -131,6 +136,42 @@ function apply(entry: (typeof entries.value)[number], listen = false) {
   emit('apply', plan.changes, plan.fx)
   panel.value?.hidePopover()
 }
+const canApplyAll = computed(() => {
+  const rows = props.allRows ?? []
+  return rows.filter((r) => r.items.length === 2 && !props.isLocked?.(r)).length > 1
+})
+function applyAll(entry: (typeof entries.value)[number]) {
+  if (props.busy || !props.allRows?.length) return
+  stop()
+  const result = planPersonalPresetForAllTransitions(
+    entry.preset,
+    props.allRows,
+    props.sourceDurationOf,
+    (r) => !!props.isLocked?.(r)
+  )
+  if (!result.changes.length) {
+    message.value = tr('presetSame')
+    return
+  }
+  emit('apply', result.changes)
+  panel.value?.hidePopover()
+}
+function startRename(entry: (typeof entries.value)[number]) {
+  pending.value = ''
+  renamingKey.value = entry.key
+  renameDraft.value = entry.preset.name
+}
+function commitRename(entry: (typeof entries.value)[number]) {
+  const trimmed = renameDraft.value.trim()
+  renamingKey.value = ''
+  if (!trimmed || trimmed === entry.preset.name) return
+  try {
+    localStorage.setItem(entry.key, JSON.stringify({ ...entry.preset, name: trimmed }))
+    refresh()
+  } catch {
+    emit('error', t('mixtape.studio.presetSaveFailed'))
+  }
+}
 function requestStems() {
   panel.value?.hidePopover()
   emit('prepare')
@@ -142,6 +183,7 @@ function toggle() {
     stop()
     search.value = ''
     pending.value = ''
+    renamingKey.value = ''
     message.value = ''
   }
 }
@@ -293,7 +335,22 @@ onBeforeUnmount(() => {
           <path :d="playing === entry.key ? 'M4 4H12V12H4Z' : 'M4 2L14 8L4 14Z'" />
         </svg>
       </BubbleBoxTrigger>
+      <form
+        v-if="renamingKey === entry.key"
+        class="preset-rename-form"
+        @submit.prevent="commitRename(entry)"
+      >
+        <input
+          v-model="renameDraft"
+          type="text"
+          class="preset-rename-input"
+          :aria-label="t('mixtape.studio.presetName')"
+          @keydown.esc.stop.prevent="renamingKey = ''"
+        />
+        <button type="submit" :disabled="!renameDraft.trim()">{{ t('common.save') }}</button>
+      </form>
       <BubbleBoxTrigger
+        v-else
         tag="button"
         type="button"
         wrapper-tag="span"
@@ -332,6 +389,31 @@ onBeforeUnmount(() => {
           }}</small>
         </span>
       </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="canApplyAll && renamingKey !== entry.key"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="preset-apply-all"
+        data-preset-apply-all
+        :disabled="busy"
+        :title="tr('presetApplyAllHint')"
+        :aria-label="tr('presetApplyAll') + ' · ' + entry.preset.name"
+        @click="applyAll(entry)"
+        >{{ tr('presetApplyAll') }}</BubbleBoxTrigger
+      >
+      <BubbleBoxTrigger
+        v-if="renamingKey !== entry.key"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="preset-rename-btn"
+        :disabled="busy"
+        :title="tr('presetRename')"
+        :aria-label="tr('presetRename') + ' · ' + entry.preset.name"
+        @click="startRename(entry)"
+        >✎</BubbleBoxTrigger
+      >
       <BubbleBoxTrigger
         tag="button"
         type="button"
@@ -393,6 +475,20 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 17px color-mix(in srgb, var(--text) 15%, transparent);
   overflow: auto;
   font-size: 12px;
+}
+.preset-rename-form {
+  flex: 1;
+  margin-top: 0;
+}
+.preset-rename-input {
+  flex: 1;
+}
+.preset-apply-all,
+.preset-rename-btn {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 5px;
+  white-space: nowrap;
 }
 .personal-presets {
   anchor-name: --mixtape-personal-presets;

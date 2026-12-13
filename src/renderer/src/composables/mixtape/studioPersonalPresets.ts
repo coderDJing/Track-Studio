@@ -357,3 +357,65 @@ export function personalPreviewTracks(plan: PersonalTransition, sides: Sides) {
   }
   return tracks
 }
+
+export function planPersonalPresetForAllTransitions(
+  preset: PersonalPreset,
+  rows: readonly TransitionDirectoryRow[],
+  sourceDurationOf: (track: MixtapeTrack) => number,
+  isLocked: (row: TransitionDirectoryRow) => boolean
+): { changes: AutomationChange[]; appliedCount: number; skippedCount: number } {
+  const workingTracks = new Map<string, MixtapeTrack>()
+  const merged = new Map<string, AutomationChange>()
+  let appliedCount = 0
+  let skippedCount = 0
+
+  for (const row of rows) {
+    if (row.items.length !== 2 || isLocked(row)) {
+      skippedCount += 1
+      continue
+    }
+    const workingRow: TransitionDirectoryRow = {
+      ...row,
+      items: row.items.map((entry) => ({
+        ...entry,
+        track: workingTracks.get(entry.track.id) ?? entry.track
+      }))
+    }
+    const sides = presetSides(workingRow, sourceDurationOf)
+    if (
+      sides.length !== 2 ||
+      sides.some(
+        (s) =>
+          s.repeated || s.windows.length !== 1 || (preset.stems && !hasStudioStemAssets(s.track))
+      )
+    ) {
+      skippedCount += 1
+      continue
+    }
+    const edits = planPersonalPreset(preset, sides)
+    appliedCount += 1
+    for (const edit of edits) {
+      const key = `${edit.id}:${edit.field}`
+      const existing = merged.get(key)
+      if (existing) {
+        existing.after = edit.after
+      } else {
+        merged.set(key, { ...edit })
+      }
+      const currentTrack =
+        workingTracks.get(edit.id) ??
+        workingRow.items.find((entry) => entry.track.id === edit.id)?.track
+      if (currentTrack) {
+        workingTracks.set(edit.id, {
+          ...currentTrack,
+          [edit.field]: edit.after.length ? edit.after : undefined
+        })
+      }
+    }
+  }
+
+  const changes = [...merged.values()].filter(
+    (entry) => JSON.stringify(entry.before) !== JSON.stringify(entry.after)
+  )
+  return { changes, appliedCount, skippedCount }
+}

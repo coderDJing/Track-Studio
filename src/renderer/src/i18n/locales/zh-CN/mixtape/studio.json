@@ -896,6 +896,9 @@
   "stemUnmuteOut": "恢复前曲（A）的{stem}",
   "stemMuteIn": "在交接中静音后曲（B）的{stem}",
   "stemUnmuteIn": "恢复后曲（B）的{stem}",
+  "presetApplyAll": "全套应用",
+  "presetApplyAllHint": "将此个人预设的曲线批量应用到所有未锁定的交接（自动跳过已锁定或缺少分轨的交接）",
+  "presetRename": "重命名预设",
   "stems": {
     "needed": "准备交接分轨",
     "preparing": "正在分轨 {percent}%",
