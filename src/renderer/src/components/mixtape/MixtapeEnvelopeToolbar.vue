@@ -140,6 +140,47 @@ const setGain = (event: Event) => {
         @keydown.stop
       /><span>dB</span>
     </label>
+    <div v-if="editor.selectedEnvelopeValue.value" class="envelope-toolbar__levels">
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="button envelope-toolbar__button envelope-toolbar__level"
+        :class="{ 'is-active': Math.abs(editor.selectedEnvelopeValue.value.db) < 0.15 }"
+        data-envelope-snap-zero
+        :disabled="disabled || editor.isEnvelopeGestureActive.value"
+        :title="t('mixtape.envelopeQuickZeroHint')"
+        @click="editor.setSelectedEnvelopeDb(0)"
+        >0 dB</bubbleBoxTrigger
+      >
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="button envelope-toolbar__button envelope-toolbar__level"
+        :class="{ 'is-active': Math.abs(editor.selectedEnvelopeValue.value.db + 6) < 0.15 }"
+        data-envelope-snap-dip
+        :disabled="disabled || editor.isEnvelopeGestureActive.value"
+        :title="t('mixtape.envelopeQuickDipHint')"
+        @click="editor.setSelectedEnvelopeDb(-6)"
+        >-6 dB</bubbleBoxTrigger
+      >
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="button envelope-toolbar__button envelope-toolbar__level"
+        :class="{
+          'is-active':
+            editor.selectedEnvelopeValue.value.db <= editor.selectedEnvelopeValue.value.min + 0.15
+        }"
+        data-envelope-snap-cut
+        :disabled="disabled || editor.isEnvelopeGestureActive.value"
+        :title="t('mixtape.envelopeQuickCutHint')"
+        @click="editor.setSelectedEnvelopeDb(editor.selectedEnvelopeValue.value.min)"
+        >{{ t('mixtape.envelopeQuickCut') }}</bubbleBoxTrigger
+      >
+    </div>
     <bubbleBoxTrigger
       v-if="editor.selectedEnvelopeValue.value"
       tag="button"
@@ -260,6 +301,16 @@ const setGain = (event: Event) => {
   display: flex;
   align-items: center;
   gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.envelope-toolbar__levels {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.envelope-toolbar__level {
+  padding: 2px 6px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 .envelope-toolbar__value input {

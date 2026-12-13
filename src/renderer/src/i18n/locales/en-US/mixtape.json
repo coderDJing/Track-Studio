@@ -817,6 +817,10 @@
     "envelopeFlipHint": "Mirror this automation curve horizontally (turn fade-out into fade-in)",
     "envelopeResetLane": "Reset lane",
     "envelopeResetLaneHint": "Reset only this automation lane on the current track to flat 0 dB",
+    "envelopeQuickZeroHint": "Snap selected point to 0 dB (unity)",
+    "envelopeQuickDipHint": "Snap selected point to -6 dB",
+    "envelopeQuickCut": "Cut",
+    "envelopeQuickCutHint": "Snap selected point to minimum level (full cut)",
     "sampleExport": "Export sample as WAV",
     "sampleCurve": {
       "label": "Edit curve",

@@ -215,6 +215,8 @@ const actions = {
   'mixtape.studio.trackClear': 'remove',
   'mixtape.studio.lockSelected': 'lock',
   'mixtape.studio.unlockSelected': 'unlock',
+  'mixtape.studio.lockAll': 'lock',
+  'mixtape.studio.unlockAll': 'unlock',
   'mixtape.swapStemHere': 'convert',
   'mixtape.studio.locateSource': 'locate',
   'mixtape.studio.relinkSource': 'restore',

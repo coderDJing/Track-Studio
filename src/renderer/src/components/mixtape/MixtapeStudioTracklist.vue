@@ -260,11 +260,10 @@ const visibleSelection = computed(
       filtered.value.filter((row) => selection.value.has(row.track.id)).map((row) => row.track.id)
     )
 )
-const pairs = computed(() =>
+const allPairs = computed(() =>
   entries.value.flatMap((b, i) => {
-    const a = entries.value[i - 1],
-      selected = visibleSelection.value
-    if (!a || !selected.has(a.track.id) || !selected.has(b.track.id)) return []
+    const a = entries.value[i - 1]
+    if (!a) return []
     const locked = !!a.track.positionLockIds?.some((id) => b.track.positionLockIds?.includes(id))
     if (
       !locked &&
@@ -275,6 +274,10 @@ const pairs = computed(() =>
     return [{ ids: [a.track.id, b.track.id] as [string, string], locked }]
   })
 )
+const pairs = computed(() => {
+  const selected = visibleSelection.value
+  return allPairs.value.filter(({ ids }) => selected.has(ids[0]) && selected.has(ids[1]))
+})
 const allSelected = computed(
   () =>
     filtered.value.length > 0 && filtered.value.every((row) => selection.value.has(row.track.id))
@@ -293,6 +296,10 @@ async function menu(e: MouseEvent) {
       lockActions.push({ menuName: 'mixtape.studio.lockSelected' })
     if (pairs.value.some((p) => p.locked))
       lockActions.push({ menuName: 'mixtape.studio.unlockSelected' })
+    if (allPairs.value.some((p) => !p.locked))
+      lockActions.push({ menuName: 'mixtape.studio.lockAll' })
+    if (allPairs.value.some((p) => p.locked))
+      lockActions.push({ menuName: 'mixtape.studio.unlockAll' })
   }
   const result = await rightClickMenu({
     menuArr: lockActions.length ? [actions, lockActions] : [actions],
@@ -303,11 +310,14 @@ async function menu(e: MouseEvent) {
   const name = result.menuName
   if (name === 'mixtape.studio.trackAll' || name === 'mixtape.studio.trackClear')
     selectAll(name === 'mixtape.studio.trackAll')
-  else if (order.available.value)
+  else if (order.available.value) {
+    const useAll = name === 'mixtape.studio.lockAll' || name === 'mixtape.studio.unlockAll'
+    const targets = useAll ? allPairs.value : pairs.value
     void order.locks(
-      pairs.value.map((p) => p.ids),
-      name === 'mixtape.studio.lockSelected'
+      targets.map((p) => p.ids),
+      name === 'mixtape.studio.lockSelected' || name === 'mixtape.studio.lockAll'
     )
+  }
 }
 const groups = computed(() => [...new Set(entries.value.map((row) => row.group))])
 const dragging = ref(''),

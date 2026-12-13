@@ -817,6 +817,10 @@
     "envelopeFlipHint": "将当前自动化曲线按时间轴水平镜像（淡出与淡入互转）",
     "envelopeResetLane": "重置此轨",
     "envelopeResetLaneHint": "仅将当前曲目的这一条自动化曲线重置为默认平直线",
+    "envelopeQuickZeroHint": "将选中节点快速设为 0 dB（原始电平）",
+    "envelopeQuickDipHint": "将选中节点快速衰减至 -6 dB",
+    "envelopeQuickCut": "切净",
+    "envelopeQuickCutHint": "将选中节点快速拉至最低电平（完全切除）",
     "sampleExport": "导出素材为 WAV",
     "sampleCurve": {
       "label": "编辑曲线",

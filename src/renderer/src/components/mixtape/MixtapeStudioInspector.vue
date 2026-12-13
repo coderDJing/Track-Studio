@@ -4,6 +4,7 @@ import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
 import MixtapeFxSolo from './MixtapeFxSolo.vue'
 import MixtapeOverlapControls from './MixtapeOverlapControls.vue'
 import type { OverlapFade, OverlapPreview } from '../../composables/mixtape/transitionLengthFade'
+import { formatTransitionTime } from '@shared/playerTime'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -106,6 +107,35 @@ async function echoScratch() {
   if (await props.effects?.echoScratch?.()) emit('category', 'effects')
 }
 const versions = ['before', 'current'] as const
+const transitionMeta = computed(() => {
+  const overlapSec = Math.max(0, props.row.end - props.row.start)
+  const bpms = props.row.bpms.filter((value): value is number => !!value && Number.isFinite(value))
+  let bpmText = ''
+  let bpmWarn = false
+  if (bpms.length === 2) {
+    const [a, b] = bpms
+    const fmt = (v: number) =>
+      Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)
+    bpmText = Math.abs(a - b) < 0.05 ? `${fmt(a)} BPM` : `${fmt(a)} → ${fmt(b)} BPM`
+    const minBpm = Math.min(a, b)
+    bpmWarn = minBpm > 0 && Math.abs(b - a) / minBpm > 0.08
+  }
+  const keys = props.row.keys
+  const keyText =
+    keys.length === 2 && keys[0] && keys[1]
+      ? keys[0] === keys[1]
+        ? keys[0]
+        : `${keys[0]} → ${keys[1]}`
+      : ''
+  return {
+    overlapSec,
+    overlapText: overlapSec > 0 ? formatTransitionTime(overlapSec) : '',
+    bpmText,
+    bpmWarn,
+    keyText,
+    compatible: props.row.compatible
+  }
+})
 
 const curveOptions = computed(() => {
   if (props.category === 'effects') return []
@@ -205,6 +235,42 @@ const curveOptions = computed(() => {
         only-when-overflow
         >{{ names }}</BubbleBoxTrigger
       >
+      <div v-if="row.items.length === 2" class="studio-inspector-meta">
+        <BubbleBoxTrigger
+          v-if="transitionMeta.overlapText"
+          tag="span"
+          class="studio-inspector-pill"
+          :title="
+            t('mixtape.studio.inspectorOverlapHint', { sec: transitionMeta.overlapSec.toFixed(1) })
+          "
+          >{{ transitionMeta.overlapText }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          v-if="transitionMeta.bpmText"
+          tag="span"
+          class="studio-inspector-pill"
+          :class="{ 'is-warn': transitionMeta.bpmWarn }"
+          :title="t('mixtape.studio.inspectorBpmHint')"
+          >{{ transitionMeta.bpmText }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          v-if="transitionMeta.keyText"
+          tag="span"
+          class="studio-inspector-pill"
+          :class="{
+            'is-compatible': transitionMeta.compatible === true,
+            'is-clash': transitionMeta.compatible === false
+          }"
+          :title="
+            t(
+              transitionMeta.compatible === false
+                ? 'mixtape.studio.inspectorKeyClashHint'
+                : 'mixtape.studio.inspectorKeyCompatibleHint'
+            )
+          "
+          >{{ transitionMeta.keyText }}</BubbleBoxTrigger
+        >
+      </div>
       <BubbleBoxTrigger
         v-if="row.items.length === 2"
         tag="button"
@@ -572,6 +638,36 @@ const curveOptions = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
+}
+.studio-inspector-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.studio-inspector-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-weak);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.studio-inspector-pill.is-compatible {
+  color: var(--studio-transition);
+  border-color: color-mix(in srgb, var(--studio-transition) 45%, var(--border));
+  background: color-mix(in srgb, var(--studio-transition) 10%, var(--bg-elev));
+}
+.studio-inspector-pill.is-warn,
+.studio-inspector-pill.is-clash {
+  color: var(--studio-amber);
+  border-color: color-mix(in srgb, var(--studio-amber) 48%, var(--border));
+  background: color-mix(in srgb, var(--studio-amber) 12%, var(--bg-elev));
 }
 .studio-inspector-heading .studio-prepare-stems {
   color: var(--studio-amber);
