@@ -116,10 +116,34 @@ function showProject(
     runtime.songsArea.songListUUID = item.songListUUID
   }
 }
+function onKeydown(event: KeyboardEvent) {
+  if (
+    !request.value ||
+    busy.value ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey ||
+    document.querySelector('[aria-modal="true"], .dialog-visible') ||
+    (event.target instanceof Element &&
+      event.target.closest('input,select,textarea,[contenteditable="true"]'))
+  )
+    return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    void cancel()
+  } else if (event.key === 'Enter' && destination.value) {
+    event.preventDefault()
+    void importExport()
+  }
+}
 onMounted(() => {
   window.electron.ipcRenderer.on('mixtape:studio-show-project', showProject)
   window.electron.ipcRenderer.on('mixtape:studio-focus-source', handleFocusSource)
   window.electron.ipcRenderer.on('mixtape:studio-pick-export-playlist', handleExportPick)
+  window.addEventListener('keydown', onKeydown)
 })
 onUnmounted(() => {
   window.electron.ipcRenderer.removeListener('mixtape:studio-show-project', showProject)
@@ -128,6 +152,7 @@ onUnmounted(() => {
     'mixtape:studio-pick-export-playlist',
     handleExportPick
   )
+  window.removeEventListener('keydown', onKeydown)
 })
 </script>
 

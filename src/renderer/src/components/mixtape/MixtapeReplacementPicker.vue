@@ -71,8 +71,37 @@ async function finish(choose: boolean) {
     busy.value = false
   }
 }
-onMounted(() => ipc.on('mixtape:studio-replacement', onEvent))
-onUnmounted(() => ipc.removeListener('mixtape:studio-replacement', onEvent))
+function onKeydown(event: KeyboardEvent) {
+  if (
+    !pick.value ||
+    busy.value ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey ||
+    document.querySelector('[aria-modal="true"], .dialog-visible') ||
+    (event.target instanceof Element &&
+      event.target.closest('input,select,textarea,[contenteditable="true"]'))
+  )
+    return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    void finish(false)
+  } else if (event.key === 'Enter' && selected.value) {
+    event.preventDefault()
+    void finish(true)
+  }
+}
+onMounted(() => {
+  ipc.on('mixtape:studio-replacement', onEvent)
+  window.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  ipc.removeListener('mixtape:studio-replacement', onEvent)
+  window.removeEventListener('keydown', onKeydown)
+})
 </script>
 <template>
   <div v-if="pick" class="studio-picker-bar replacement-picker">
