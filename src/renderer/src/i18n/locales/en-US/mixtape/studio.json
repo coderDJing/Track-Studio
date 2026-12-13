@@ -966,6 +966,8 @@
   "keyLockEnabled": "Key Lock enabled (original key preserved)",
   "keyLockDisabled": "Vinyl Pitch enabled (pitch follows tempo)",
   "coverCloseGapHint": "{time} silent gap between tracks. Click to ripple-close gaps (undoable)",
+  "markerGenerateTracks": "From Tracks",
+  "markerGenerateTracksHint": "Auto-create timeline chapter markers at every track entrance (skips existing nearby markers)",
   "stemIsolateGroup": "Track Stem Quick Isolate",
   "stemIsolateHint": "Switch the whole track between Full, Instrumental, Acapella, or No Drums (undoable)",
   "stemIsolateFull": "Full",

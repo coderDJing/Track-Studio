@@ -185,42 +185,55 @@ async function rename(marker: StudioMarker, event: Event) {
   >
     <header>
       <strong>{{ t('mixtape.studio.markers') }}</strong>
-      <div v-if="fixedTime === undefined && sortedMarkers.length" class="marker-head-actions">
-        <BubbleBoxTrigger
-          tag="button"
-          wrapper-tag="span"
-          type="button"
-          class="marker-nav-btn"
-          data-marker-prev
-          :shortcut="'Alt+' + markerShortcut"
-          :title="t('mixtape.studio.markerPrev')"
-          :aria-label="t('mixtape.studio.markerPrev')"
-          @click="jumpRelative(-1)"
-          >‹</BubbleBoxTrigger
-        >
-        <BubbleBoxTrigger
-          tag="button"
-          wrapper-tag="span"
-          type="button"
-          class="marker-nav-btn"
-          data-marker-next
-          :shortcut="'Shift+' + markerShortcut"
-          :title="t('mixtape.studio.markerNext')"
-          :aria-label="t('mixtape.studio.markerNext')"
-          @click="jumpRelative(1)"
-          >›</BubbleBoxTrigger
-        >
+      <div v-if="fixedTime === undefined" class="marker-head-actions">
         <BubbleBoxTrigger
           tag="button"
           wrapper-tag="span"
           type="button"
           class="marker-copy-btn"
-          data-marker-copy
-          :title="t('mixtape.studio.markerCopyTimestamps')"
-          :aria-label="t('mixtape.studio.markerCopyTimestamps')"
-          @click="copyTimestamps"
-          >{{ copied ? '✓' : t('mixtape.studio.markerCopy') }}</BubbleBoxTrigger
+          data-marker-gen-tracks
+          :disabled="markers.busy.value || !duration"
+          :title="t('mixtape.studio.markerGenerateTracksHint')"
+          @click="markers.generateFromTracks(color)"
+          >{{ t('mixtape.studio.markerGenerateTracks') }}</BubbleBoxTrigger
         >
+        <template v-if="sortedMarkers.length">
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="marker-nav-btn"
+            data-marker-prev
+            :shortcut="'Alt+' + markerShortcut"
+            :title="t('mixtape.studio.markerPrev')"
+            :aria-label="t('mixtape.studio.markerPrev')"
+            @click="jumpRelative(-1)"
+            >‹</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="marker-nav-btn"
+            data-marker-next
+            :shortcut="'Shift+' + markerShortcut"
+            :title="t('mixtape.studio.markerNext')"
+            :aria-label="t('mixtape.studio.markerNext')"
+            @click="jumpRelative(1)"
+            >›</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="marker-copy-btn"
+            data-marker-copy
+            :title="t('mixtape.studio.markerCopyTimestamps')"
+            :aria-label="t('mixtape.studio.markerCopyTimestamps')"
+            @click="copyTimestamps"
+            >{{ copied ? '✓' : t('mixtape.studio.markerCopy') }}</BubbleBoxTrigger
+          >
+        </template>
       </div>
       <span v-if="fixedTime !== undefined">{{ formatTransitionTime(fixedTime) }}</span>
       <kbd v-else>{{ markerShortcut }}</kbd>

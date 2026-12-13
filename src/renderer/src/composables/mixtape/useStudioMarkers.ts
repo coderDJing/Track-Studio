@@ -84,6 +84,22 @@ export function useStudioMarkers(
     while (items.value.some((item) => item.name === label())) index++
     return edit(null, { id: crypto.randomUUID(), sec, color, name: name.trim() || label() })
   }
+  async function generateFromTracks(color: MarkerColor = 'blue') {
+    const layout = mix.laneTracks.value
+      .flat()
+      .slice()
+      .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
+    let created = 0
+    for (const item of layout) {
+      const sec = Math.max(0, Number(item.startSec.toFixed(4)))
+      if (items.value.some((existing) => Math.abs(existing.sec - sec) < 0.5)) continue
+      const title = mix.resolveTrackTitle(item.track)
+      const label = [item.track.artist?.trim(), title].filter(Boolean).join(' - ') || title
+      const ok = await edit(null, { id: crypto.randomUUID(), sec, color, name: label })
+      if (ok) created += 1
+    }
+    return created
+  }
   function jump(marker: StudioMarker) {
     if (marker.sec <= mix.timelineDurationSec.value) mix.transitionAudio.seek(marker.sec)
   }
@@ -125,6 +141,7 @@ export function useStudioMarkers(
     ready,
     busy,
     add,
+    generateFromTracks,
     edit,
     jump,
     atCursor,
