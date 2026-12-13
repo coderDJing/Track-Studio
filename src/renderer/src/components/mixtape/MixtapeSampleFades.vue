@@ -142,6 +142,11 @@ function end(event: PointerEvent) {
   if (edit && edit.value !== fades.value[edit.edge])
     emit('change', { ...props.clip, [edit.edge]: edit.value })
 }
+function resetFade(edge: Edge) {
+  if (props.busy || fades.value[edge] === 0) return
+  cancel()
+  emit('change', { ...props.clip, [edge]: 0 })
+}
 function key(edge: Edge, event: KeyboardEvent) {
   if (event.key === 'Escape') {
     cancel()
@@ -224,6 +229,7 @@ watch(() => [props.duration, props.clip], cancel)
       @pointerup="end"
       @lostpointercapture="cancel"
       @pointercancel="cancel"
+      @dblclick.stop="resetFade(edge)"
       @keydown="key(edge, $event)"
     >
     </bubbleBoxTrigger>

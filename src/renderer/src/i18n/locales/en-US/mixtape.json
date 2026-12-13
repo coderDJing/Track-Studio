@@ -69,6 +69,8 @@
       "press": "Press a button",
       "assignment": "{kind} {num} · Ch {ch}",
       "clear": "Unbind {name}",
+      "clearAll": "Clear all",
+      "clearAllHint": "Remove all button and knob assignments for this MIDI controller",
       "connecting": "Connecting to MIDI…",
       "denied": "MIDI input access was denied.",
       "failed": "Could not open MIDI input.",

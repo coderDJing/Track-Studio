@@ -69,6 +69,8 @@
       "press": "按下按钮",
       "assignment": "{kind} {num} · 通道 {ch}",
       "clear": "解除“{name}”的绑定",
+      "clearAll": "清除全部",
+      "clearAllHint": "清除当前 MIDI 控制器的全部按钮与旋钮绑定",
       "connecting": "正在连接 MIDI…",
       "denied": "未获得 MIDI 输入权限。",
       "failed": "无法打开 MIDI 输入。",

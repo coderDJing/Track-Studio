@@ -28,6 +28,16 @@ const rows = computed(() =>
       : !target
   })
 )
+const boundCounts = computed(() => {
+  let transport = 0
+  let lanes = 0
+  for (const action of midiActions(props.lanes)) {
+    if (!bindings.value[action]) continue
+    if (laneMidiTarget(action)) lanes++
+    else transport++
+  }
+  return { transport, lanes, total: transport + lanes }
+})
 function label(action: MidiAction) {
   const target = laneMidiTarget(action)
   if (target) {
@@ -131,7 +141,19 @@ onMounted(() => dialog.value?.showModal())
           @click="changeSection(s)"
         >
           {{ t('mixtape.midi.' + s) }}
+          <span v-if="boundCounts[s] > 0" class="tab-count">{{ boundCounts[s] }}</span>
         </button>
+        <bubbleBoxTrigger
+          v-if="boundCounts.total > 0"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="clear-all"
+          :title="t('mixtape.midi.clearAllHint')"
+          :aria-label="t('mixtape.midi.clearAll')"
+          @click="midi.clearAllBindings()"
+          >{{ t('mixtape.midi.clearAll') }}</bubbleBoxTrigger
+        >
       </nav>
       <div v-if="section === 'lanes'" class="source lanes">
         <label for="midi-lane">{{ t('mixtape.midi.lanes') }}</label>
@@ -292,6 +314,33 @@ nav button {
 nav button[aria-pressed='true'] {
   color: var(--text);
   border-color: var(--accent);
+}
+nav .tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+nav > :deep(span:last-child) {
+  margin-left: auto;
+}
+nav :deep(.clear-all) {
+  padding: 4px 7px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  border-radius: 3px;
+}
+nav :deep(.clear-all:hover) {
+  color: var(--text);
+  background: var(--hover);
 }
 .rows {
   padding: 3px 16px 10px;

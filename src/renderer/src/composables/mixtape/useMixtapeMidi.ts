@@ -66,6 +66,12 @@ export function useMixtapeMidi(
     bindings.value = next
     learning.value = undefined
   }
+  function clearAllBindings() {
+    if (!device.value.id) return
+    localStorage.setItem(prefix + device.value.id, JSON.stringify({}))
+    bindings.value = {}
+    learning.value = undefined
+  }
   function knobOptions(action: MidiAction, options: { mode?: KnobMode; invert?: boolean }) {
     const next = readBindings(device.value.id)
     const binding = next[action]
@@ -183,6 +189,7 @@ export function useMixtapeMidi(
     select,
     connect,
     saveBinding,
+    clearAllBindings,
     knobOptions,
     close,
     open() {
