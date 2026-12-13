@@ -619,6 +619,13 @@
   "copyTracklist": "复制曲单",
   "copyTracklistHint": "复制带时间戳的曲单文本（支持 YouTube / 电台章节格式）",
   "copyTracklistCopied": "已复制",
+  "quickSort": {
+    "label": "快捷排序",
+    "bpmAsc": "按 BPM 从慢到快",
+    "bpmDesc": "按 BPM 从快到慢",
+    "keyAsc": "按调性顺时针（Camelot）",
+    "reverse": "倒序排列"
+  },
   "quickSelectRange": "位置模式下按住 Shift 拖选波形区间",
   "carouselReorderShortcut": "封面连接视图调整曲目顺序",
   "trackSearchEmpty": "没有符合条件的曲目",

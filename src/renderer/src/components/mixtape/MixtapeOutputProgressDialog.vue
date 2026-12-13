@@ -104,7 +104,12 @@ onUnmounted(() => {
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner mixtape-output-progress"
-      style="width: 440px; display: flex; flex-direction: column"
+      style="
+        width: min(440px, calc(100vw - 24px));
+        max-height: calc(100vh - 28px);
+        display: flex;
+        flex-direction: column;
+      "
     >
       <div class="dialog-title dialog-header">
         <span>{{ title }}</span>

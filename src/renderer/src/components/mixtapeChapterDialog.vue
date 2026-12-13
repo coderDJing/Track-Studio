@@ -34,7 +34,10 @@ const copyFailed = ref(false)
 const textAreaRef = ref<HTMLTextAreaElement | null>(null)
 const scrollRef = ref<OverlayScrollbarsComponentRef | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | null = null
-const dialogInnerStyle = computed(() => 'width: 560px; display: flex; flex-direction: column')
+const dialogInnerStyle = computed(
+  () =>
+    'width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 28px); display: flex; flex-direction: column'
+)
 const scrollbarOptions = {
   scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
   overflow: { x: 'hidden' as const, y: 'scroll' as const }

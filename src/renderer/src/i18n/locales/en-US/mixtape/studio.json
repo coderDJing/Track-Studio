@@ -619,6 +619,13 @@
   "copyTracklist": "Copy tracklist",
   "copyTracklistHint": "Copy timestamped tracklist (YouTube / radio chapter format)",
   "copyTracklistCopied": "Copied",
+  "quickSort": {
+    "label": "Quick sort",
+    "bpmAsc": "BPM low to high",
+    "bpmDesc": "BPM high to low",
+    "keyAsc": "Key (Camelot wheel)",
+    "reverse": "Reverse order"
+  },
   "quickSelectRange": "Quick-select waveform range in Position mode",
   "carouselReorderShortcut": "Reorder tracks in Cover Carousel",
   "trackSearchEmpty": "No matching tracks",

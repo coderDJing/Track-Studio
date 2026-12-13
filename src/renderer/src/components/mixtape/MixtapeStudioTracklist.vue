@@ -3,6 +3,10 @@ import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatPlayerTime } from '@shared/playerTime'
 import { useCopyTracklistTimestamps } from '../../composables/mixtape/tracklistTimestamps'
+import {
+  planTracklistQuickSort,
+  type TracklistQuickSortMode
+} from '../../composables/mixtape/tracklistQuickSort'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useStudioTrackOrder } from '../../composables/mixtape/useStudioTrackOrder'
 import { arrangementKey } from '@shared/mixtapeTrackPitch'
@@ -199,6 +203,22 @@ function isRowPlaying(item: Row): boolean {
   const at = mix.playheadSec.value
   return at >= item.startSec && at < item.startSec + item.length
 }
+function applyQuickSort(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const mode = select.value as TracklistQuickSortMode | ''
+  select.value = ''
+  if (!mode || !order.available.value) return
+  const nextIds = planTracklistQuickSort(
+    entries.value.map((row) => ({
+      id: row.track.id,
+      group: row.group,
+      bpm: row.track.originalBpm ?? row.track.bpm,
+      key: arrangementKey(row.track)
+    })),
+    mode
+  )
+  if (nextIds) void order.reorder(nextIds)
+}
 const visibleSelection = computed(
   () =>
     new Set(
@@ -362,6 +382,19 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     >
       {{ t('mixtape.studio.harmonize') }}
     </button>
+    <select
+      class="auto-order"
+      data-quick-sort
+      :disabled="!order.available.value || groups.length < 2"
+      :aria-label="t('mixtape.studio.quickSort.label')"
+      @change="applyQuickSort"
+    >
+      <option value="">{{ t('mixtape.studio.quickSort.label') }}</option>
+      <option value="bpmAsc">{{ t('mixtape.studio.quickSort.bpmAsc') }}</option>
+      <option value="bpmDesc">{{ t('mixtape.studio.quickSort.bpmDesc') }}</option>
+      <option value="keyAsc">{{ t('mixtape.studio.quickSort.keyAsc') }}</option>
+      <option value="reverse">{{ t('mixtape.studio.quickSort.reverse') }}</option>
+    </select>
     <MixtapeHarmonyMode :model-value="order.harmony.value" @update:model-value="order.setHarmony" />
     <BubbleBoxTrigger
       v-if="alertCount > 0"

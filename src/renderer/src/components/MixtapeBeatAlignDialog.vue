@@ -936,7 +936,12 @@ onBeforeUnmount(() => {
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner"
-      style="width: 820px; height: 520px; display: flex; flex-direction: column"
+      style="
+        width: min(820px, calc(100vw - 24px));
+        height: min(520px, calc(100vh - 28px));
+        display: flex;
+        flex-direction: column;
+      "
     >
       <div class="dialog-title dialog-header">
         <span>{{ t('mixtape.beatAlignDialogTitle') }}</span>
