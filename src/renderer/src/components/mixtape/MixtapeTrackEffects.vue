@@ -66,9 +66,20 @@ function duplicateSelectedBlock() {
   if (!block || !duplicateRange.value || !state.controls.insertBlock || state.controls.busy) return
   state.controls.insertBlock(block.effect, duplicateRange.value)
 }
+function handleTrackFxKeyDown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || capturing?.value) return
+  const target = event.target as HTMLElement | null
+  if (
+    target?.closest('input, textarea, select, [contenteditable="true"], [popover], [role="dialog"]')
+  )
+    return
+  event.preventDefault()
+  if (vstActive.value) vstActive.value = false
+  else fx.close()
+}
 </script>
 <template>
-  <div class="track-fx">
+  <div class="track-fx" @keydown="handleTrackFxKeyDown">
     <header>
       <button type="button" data-close-track-effects @click="fx.close">
         ‹ {{ t('mixtape.studio.panels.track') }}

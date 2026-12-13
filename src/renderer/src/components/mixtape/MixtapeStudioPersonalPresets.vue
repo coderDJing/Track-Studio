@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, onMounted, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { StudioFxSetChange } from '@shared/mixtapeStudioFxSet'
 import type { useTransitionAudition } from '../../composables/mixtape/useTransitionAudition'
@@ -161,6 +161,11 @@ function startRename(entry: (typeof entries.value)[number]) {
   pending.value = ''
   renamingKey.value = entry.key
   renameDraft.value = entry.preset.name
+  void nextTick(() => {
+    const input = panel.value?.querySelector<HTMLInputElement>('.preset-rename-input')
+    input?.focus({ preventScroll: true })
+    input?.select()
+  })
 }
 function commitRename(entry: (typeof entries.value)[number]) {
   const trimmed = renameDraft.value.trim()
@@ -312,6 +317,7 @@ onBeforeUnmount(() => {
         type="search"
         :placeholder="tr('presetSearch')"
         :aria-label="tr('presetSearch')"
+        @keydown.esc.stop.prevent="search ? (search = '') : panel?.hidePopover()"
       />
     </div>
     <p v-if="!canApply">{{ tr('presetRequiresPair') }}</p>
