@@ -30,6 +30,10 @@ import {
   normalizeMixEnvelopePoints
 } from '../../composables/mixtape/gainEnvelope'
 import {
+  detectTransitionClash,
+  type ClashResolveMode
+} from '../../composables/mixtape/studioTransitionClash'
+import {
   studioStemParams,
   studioToneParams,
   type StudioTransitionCategory
@@ -77,6 +81,7 @@ const emit = defineEmits<{
   close: []
   applyOverlap: [bars: number | null, fade: OverlapFade]
   prepareStems: []
+  resolveClash: [mode?: ClashResolveMode]
 }>()
 const { t } = useI18n()
 const heading = ref<HTMLElement>()
@@ -211,6 +216,9 @@ const curveOptions = computed(() => {
     mutedIn: props.category === 'stems' && sides.length === 2 ? sideMuted(option.id, 1) : false
   }))
 })
+const transitionClash = computed(() =>
+  detectTransitionClash(props.row, props.sourceDurationOf, props.mix.resolveTrackDurationSeconds)
+)
 const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() => {
   const items = props.row.items
   const anyEdited = (params: readonly MixtapeEnvelopeParamId[]) =>
@@ -314,6 +322,62 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
           "
           >{{ transitionMeta.keyText }}</BubbleBoxTrigger
         >
+        <BubbleBoxTrigger
+          v-if="transitionClash"
+          tag="span"
+          class="studio-inspector-pill"
+          :class="transitionClash.resolved ? 'is-compatible' : 'is-warn'"
+          data-transition-clash
+          :title="
+            transitionClash.resolved
+              ? t('mixtape.studio.transitionClashResolvedHint', {
+                  method: t(
+                    transitionClash.resolvedBy === 'stem'
+                      ? 'mixtape.studio.transitionClashMethodStem'
+                      : 'mixtape.studio.transitionClashMethodEq'
+                  ),
+                  out: transitionClash.outgoingLabel,
+                  in: transitionClash.incomingLabel
+                })
+              : t('mixtape.studio.transitionClashHint', {
+                  out: transitionClash.outgoingLabel,
+                  in: transitionClash.incomingLabel,
+                  sec: transitionClash.totalSec.toFixed(1)
+                })
+          "
+          >{{
+            transitionClash.resolved
+              ? t('mixtape.studio.transitionClashResolved')
+              : t('mixtape.studio.transitionClashBadge', {
+                  sec: transitionClash.totalSec.toFixed(1)
+                })
+          }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          v-if="transitionClash && !transitionClash.resolved"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="studio-resolve-clash"
+          data-resolve-clash
+          :disabled="presetBusy || lockBusy || locked"
+          :title="
+            t(
+              transitionClash.hasStems
+                ? 'mixtape.studio.transitionClashResolveStemHint'
+                : 'mixtape.studio.transitionClashResolveEqHint'
+            )
+          "
+          @click="emit('resolveClash', transitionClash.hasStems ? 'vocalStem' : 'midCarve')"
+        >
+          {{
+            t(
+              transitionClash.hasStems
+                ? 'mixtape.studio.transitionClashResolveStem'
+                : 'mixtape.studio.transitionClashResolveEq'
+            )
+          }}
+        </BubbleBoxTrigger>
       </div>
       <BubbleBoxTrigger
         v-if="row.items.length === 2"

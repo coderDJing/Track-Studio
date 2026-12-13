@@ -1,0 +1,240 @@
+import type { AutomationChange } from '@shared/mixtapeTransitionMove'
+import {
+  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
+  normalizeMixEnvelopePoints,
+  sampleMixEnvelopeAtSec
+} from './gainEnvelope'
+import { cloneEnvelope } from './gainEnvelopeEditing'
+import { hasStudioStemAssets } from './mixtapeStudioStem'
+import { studioTrackPhrases } from './studioTrackPhrases'
+import { commitWindowPoints, curveWindows } from './transitionCurveWindow'
+import type { TransitionDirectoryRow } from './transitionDirectory'
+import type { MixtapeEnvelopeParamId, MixtapeGainPoint, MixtapeTrack } from './types'
+
+const CLASH_PHRASE_KINDS = new Set(['drop', 'lift', 'body', 'groove', 'bridge'])
+const MIN_CLASH_SPAN_SEC = 0.75
+const RAMP_SEC = 0.25
+
+export type TransitionClashInterval = {
+  startSec: number
+  endSec: number
+  outgoingLabel: string
+  incomingLabel: string
+}
+
+export type TransitionClashSummary = {
+  intervals: TransitionClashInterval[]
+  totalSec: number
+  outgoingLabel: string
+  incomingLabel: string
+  hasStems: boolean
+  resolved: boolean
+  resolvedBy?: 'stem' | 'eq'
+}
+
+export type ClashResolveMode = 'vocalStem' | 'midCarve'
+
+function mergeIntervals(intervals: TransitionClashInterval[]): TransitionClashInterval[] {
+  if (!intervals.length) return []
+  const sorted = [...intervals].sort((a, b) => a.startSec - b.startSec)
+  const merged: TransitionClashInterval[] = [{ ...sorted[0] }]
+  for (let i = 1; i < sorted.length; i++) {
+    const next = sorted[i]
+    const last = merged[merged.length - 1]
+    if (next.startSec <= last.endSec + 0.05) {
+      last.endSec = Math.max(last.endSec, next.endSec)
+    } else {
+      merged.push({ ...next })
+    }
+  }
+  return merged
+}
+
+function isEnvelopeDuckedInIntervals(
+  track: MixtapeTrack,
+  originSec: number,
+  durationSec: number,
+  param: MixtapeEnvelopeParamId,
+  intervals: TransitionClashInterval[],
+  thresholdGain: number
+): boolean {
+  const field = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]
+  const raw = track[field]
+  if (!raw?.length || !(durationSec > 0)) return false
+  const normalized = normalizeMixEnvelopePoints(param, raw, durationSec)
+  let checked = 0
+  let ducked = 0
+  for (const span of intervals) {
+    const samples = Math.max(3, Math.ceil((span.endSec - span.startSec) / 0.5))
+    for (let i = 0; i < samples; i++) {
+      const t = span.startSec + ((i + 0.5) / samples) * (span.endSec - span.startSec)
+      const localSec = Math.max(0, Math.min(durationSec, t - originSec))
+      checked++
+      if (sampleMixEnvelopeAtSec(param, normalized, localSec) <= thresholdGain) {
+        ducked++
+      }
+    }
+  }
+  return checked > 0 && ducked / checked >= 0.7
+}
+
+export function detectTransitionClash(
+  row: TransitionDirectoryRow,
+  sourceDurationOf: (track: MixtapeTrack) => number,
+  durationOf: (track: MixtapeTrack) => number
+): TransitionClashSummary | null {
+  if (row.items.length !== 2 || !(row.end > row.start)) return null
+  const [outgoingItem, incomingItem] = row.items
+  const outPhrases = studioTrackPhrases(
+    outgoingItem.track,
+    sourceDurationOf(outgoingItem.track)
+  ).filter((p) => CLASH_PHRASE_KINDS.has(p.kind))
+  const inPhrases = studioTrackPhrases(
+    incomingItem.track,
+    sourceDurationOf(incomingItem.track)
+  ).filter((p) => CLASH_PHRASE_KINDS.has(p.kind))
+
+  if (!outPhrases.length || !inPhrases.length) return null
+
+  const rawIntervals: TransitionClashInterval[] = []
+  for (const outP of outPhrases) {
+    const outStart = Math.max(row.start, outgoingItem.startSec + outP.start)
+    const outEnd = Math.min(row.end, outgoingItem.startSec + outP.end)
+    if (outEnd <= outStart + 0.05) continue
+    for (const inP of inPhrases) {
+      const inStart = Math.max(row.start, incomingItem.startSec + inP.start)
+      const inEnd = Math.min(row.end, incomingItem.startSec + inP.end)
+      const startSec = Math.max(outStart, inStart)
+      const endSec = Math.min(outEnd, inEnd)
+      if (endSec > startSec + 0.05) {
+        rawIntervals.push({
+          startSec,
+          endSec,
+          outgoingLabel: outP.label,
+          incomingLabel: inP.label
+        })
+      }
+    }
+  }
+
+  const intervals = mergeIntervals(rawIntervals)
+  const totalSec = intervals.reduce((acc, s) => acc + (s.endSec - s.startSec), 0)
+  if (totalSec < MIN_CLASH_SPAN_SEC) return null
+
+  const outDur = durationOf(outgoingItem.track)
+  const inDur = durationOf(incomingItem.track)
+  const hasStems =
+    hasStudioStemAssets(outgoingItem.track) && hasStudioStemAssets(incomingItem.track)
+
+  const stemResolved =
+    hasStems &&
+    (isEnvelopeDuckedInIntervals(
+      outgoingItem.track,
+      outgoingItem.startSec,
+      outDur,
+      'vocal',
+      intervals,
+      0.25
+    ) ||
+      isEnvelopeDuckedInIntervals(
+        incomingItem.track,
+        incomingItem.startSec,
+        inDur,
+        'vocal',
+        intervals,
+        0.25
+      ))
+
+  const eqResolved =
+    !stemResolved &&
+    (isEnvelopeDuckedInIntervals(
+      outgoingItem.track,
+      outgoingItem.startSec,
+      outDur,
+      'mid',
+      intervals,
+      0.42
+    ) ||
+      isEnvelopeDuckedInIntervals(
+        incomingItem.track,
+        incomingItem.startSec,
+        inDur,
+        'mid',
+        intervals,
+        0.42
+      ) ||
+      isEnvelopeDuckedInIntervals(
+        outgoingItem.track,
+        outgoingItem.startSec,
+        outDur,
+        'volume',
+        intervals,
+        0.2
+      ) ||
+      isEnvelopeDuckedInIntervals(
+        incomingItem.track,
+        incomingItem.startSec,
+        inDur,
+        'volume',
+        intervals,
+        0.2
+      ))
+
+  return {
+    intervals,
+    totalSec: Number(totalSec.toFixed(2)),
+    outgoingLabel: intervals[0].outgoingLabel,
+    incomingLabel: intervals[0].incomingLabel,
+    hasStems,
+    resolved: stemResolved || eqResolved,
+    resolvedBy: stemResolved ? 'stem' : eqResolved ? 'eq' : undefined
+  }
+}
+
+export function buildTransitionClashResolutionChanges(input: {
+  row: TransitionDirectoryRow
+  clash: TransitionClashSummary
+  mode: ClashResolveMode
+  side?: 'outgoing' | 'incoming'
+  durationOf: (track: MixtapeTrack) => number
+}): AutomationChange[] {
+  const { row, clash, mode, side = 'outgoing', durationOf } = input
+  if (row.items.length !== 2 || !clash.intervals.length) return []
+  const targetItem = side === 'outgoing' ? row.items[0] : row.items[1]
+  const track = targetItem.track
+  const duration = durationOf(track)
+  if (!(duration > 0)) return []
+
+  const param: 'vocal' | 'mid' = mode === 'vocalStem' ? 'vocal' : 'mid'
+  const targetGain = mode === 'vocalStem' ? 0.0001 : 0.25
+  const field = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]
+  const before = cloneEnvelope(track[field] ?? [])
+  let current: MixtapeGainPoint[] = normalizeMixEnvelopePoints(param, before, duration)
+
+  for (const span of clash.intervals) {
+    const windows = curveWindows(
+      track,
+      targetItem.startSec,
+      duration,
+      { start: span.startSec, end: span.endSec },
+      track.studioCuts
+    )
+    for (const w of windows) {
+      const length = w.end - w.start
+      if (!(length > 0.05)) continue
+      const ramp = Math.min(RAMP_SEC, length * 0.25)
+      const startGain = sampleMixEnvelopeAtSec(param, current, w.start)
+      const endGain = sampleMixEnvelopeAtSec(param, current, w.end)
+      const inside: MixtapeGainPoint[] = [
+        { sec: Number(w.start.toFixed(4)), gain: startGain },
+        { sec: Number((w.start + ramp).toFixed(4)), gain: targetGain },
+        { sec: Number((w.end - ramp).toFixed(4)), gain: targetGain },
+        { sec: Number(w.end.toFixed(4)), gain: endGain }
+      ]
+      current = commitWindowPoints(param, current, w, inside, duration)
+    }
+  }
+
+  if (JSON.stringify(before) === JSON.stringify(current)) return []
+  return [{ id: track.id, field, before, after: current }]
+}

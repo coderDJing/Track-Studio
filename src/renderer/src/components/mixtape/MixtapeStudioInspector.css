@@ -62,9 +62,14 @@
   border-color: color-mix(in srgb, var(--studio-amber) 48%, var(--border));
   background: color-mix(in srgb, var(--studio-amber) 12%, var(--bg-elev));
 }
-.studio-inspector-heading .studio-prepare-stems {
+.studio-inspector-heading .studio-prepare-stems,
+.studio-inspector-heading .studio-resolve-clash {
   color: var(--studio-amber);
-  border-color: currentColor;
+  border-color: color-mix(in srgb, var(--studio-amber) 58%, var(--border));
+  background: color-mix(in srgb, var(--studio-amber) 10%, var(--bg));
+}
+.studio-inspector-heading .studio-resolve-clash:hover:enabled {
+  background: color-mix(in srgb, var(--studio-amber) 20%, var(--bg));
 }
 .studio-inspector-heading :deep(.tempo-sync-wrap),
 .studio-inspector-heading:not(:has(.tempo-sync-wrap)) .studio-audition {

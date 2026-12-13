@@ -37,6 +37,11 @@ import {
 import { zoomToTimelineRange } from './timelineRangeZoom'
 import { useStudioTrackFx } from './useStudioTrackFx'
 import { useStudioTransitionFx } from './useStudioTransitionFx'
+import {
+  buildTransitionClashResolutionChanges,
+  detectTransitionClash,
+  type ClashResolveMode
+} from './studioTransitionClash'
 import { useStudioMixPresets } from './useStudioMixPresets'
 import { isStemMixPreset, type StudioTransitionPreset } from './clubCraftTransitionPresets'
 import {
@@ -726,6 +731,28 @@ export function useMixtapeStudioUi(
     selectStudioCurve(stem)
     void toggleStemMute(stem, side, mute, pair, key)
   }
+  function resolveStudioTransitionClash(mode?: ClashResolveMode) {
+    const row = studioTransition.value
+    const key = activePresetKey.value
+    if (!row || !key || presetBusy.value) return
+    const clash = detectTransitionClash(
+      row,
+      mix.resolveTrackSourceDurationSeconds,
+      mix.resolveTrackDurationSeconds
+    )
+    if (!clash) return
+    const resolvedMode: ClashResolveMode = mode ?? (clash.hasStems ? 'vocalStem' : 'midCarve')
+    const changes = buildTransitionClashResolutionChanges({
+      row,
+      clash,
+      mode: resolvedMode,
+      side: 'outgoing',
+      durationOf: mix.resolveTrackDurationSeconds
+    })
+    if (!changes.length) return
+    selectStudioCurve(resolvedMode === 'vocalStem' ? 'vocal' : 'mid')
+    void applyChanges(changes, key)
+  }
   function applyStudioStemFade() {
     const stem = selectedStem.value
     const pair = selectedPair.value
@@ -1022,6 +1049,7 @@ export function useMixtapeStudioUi(
     applySavedCurves,
     applyStudioStemFade,
     toggleStudioStemMute,
+    resolveStudioTransitionClash,
     canUndoStudioPreset,
     undoStudioPreset,
     canResetStudioCurve,

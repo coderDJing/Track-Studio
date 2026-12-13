@@ -628,6 +628,7 @@ function preparePresetStems() {
         @preset="applyStudioPreset"
         @undo-preset="undoStudioPreset"
         @stem-fade="applyStudioStemFade"
+        @resolve-clash="studio.resolveStudioTransitionClash"
         @stem-mute="studio.toggleStudioStemMute"
         @solo="curveActions.solo"
         @reset-curve="resetStudioCurve"

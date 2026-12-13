@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildTransitionClashResolutionChanges,
+  detectTransitionClash
+} from './studioTransitionClash'
+import type { TransitionDirectoryRow } from './transitionDirectory'
+import type { MixtapeGainPoint, MixtapeTrack } from './types'
+
+function makeTrack(
+  id: string,
+  sections: Array<{
+    startSec: number
+    endSec: number
+    kind: 'intro' | 'drop' | 'groove' | 'outro'
+  }>,
+  withStems = false
+): MixtapeTrack {
+  return {
+    id,
+    mixOrder: 1,
+    filePath: `/music/${id}.wav`,
+    title: id,
+    artist: 'Tester',
+    bpm: 120,
+    originalBpm: 120,
+    duration: '01:00',
+    startSec: 0,
+    laneIndex: 0,
+    studioPhrases: sections.map((s) => ({
+      startSec: s.startSec,
+      endSec: s.endSec,
+      kind: s.kind
+    })),
+    ...(withStems
+      ? {
+          stemStatus: 'ready' as const,
+          stemReadyAt: 1,
+          stemVocalPath: `/stems/${id}_vocal.wav`,
+          stemDrumsPath: `/stems/${id}_drums.wav`,
+          stemBassPath: `/stems/${id}_bass.wav`,
+          stemInstPath: `/stems/${id}_inst.wav`
+        }
+      : {})
+  } as MixtapeTrack
+}
+
+function makeRow(
+  outgoing: MixtapeTrack,
+  outStart: number,
+  incoming: MixtapeTrack,
+  inStart: number,
+  overlapStart: number,
+  overlapEnd: number
+): TransitionDirectoryRow {
+  return {
+    start: overlapStart,
+    end: overlapEnd,
+    items: [
+      { track: outgoing, startSec: outStart, laneIndex: 0, startX: 0, width: 100 },
+      { track: incoming, startSec: inStart, laneIndex: 1, startX: 50, width: 100 }
+    ],
+    bpms: [120, 120],
+    keys: ['8A', '8A']
+  } as unknown as TransitionDirectoryRow
+}
+
+describe('studioTransitionClash', () => {
+  it('returns null when outro overlaps intro without active phrase clash', () => {
+    const outTrack = makeTrack('a', [
+      { startSec: 0, endSec: 40, kind: 'drop' },
+      { startSec: 40, endSec: 60, kind: 'outro' }
+    ])
+    const inTrack = makeTrack('b', [
+      { startSec: 0, endSec: 20, kind: 'intro' },
+      { startSec: 20, endSec: 60, kind: 'drop' }
+    ])
+    const row = makeRow(outTrack, 0, inTrack, 40, 40, 60)
+    expect(
+      detectTransitionClash(
+        row,
+        () => 60,
+        () => 60
+      )
+    ).toBeNull()
+  })
+
+  it('detects active phrase clash and resolves via midCarve when stems are unavailable', () => {
+    const outTrack = makeTrack('a', [{ startSec: 0, endSec: 60, kind: 'drop' }])
+    const inTrack = makeTrack('b', [{ startSec: 0, endSec: 60, kind: 'groove' }])
+    const row = makeRow(outTrack, 0, inTrack, 44, 44, 60)
+
+    const clash = detectTransitionClash(
+      row,
+      () => 60,
+      () => 60
+    )
+    expect(clash).not.toBeNull()
+    expect(clash?.totalSec).toBeCloseTo(16, 1)
+    expect(clash?.hasStems).toBe(false)
+    expect(clash?.resolved).toBe(false)
+
+    const changes = buildTransitionClashResolutionChanges({
+      row,
+      clash: clash!,
+      mode: 'midCarve',
+      side: 'outgoing',
+      durationOf: () => 60
+    })
+    expect(changes).toHaveLength(1)
+    expect(changes[0].field).toBe('midEnvelope')
+
+    outTrack.midEnvelope = changes[0].after as MixtapeGainPoint[]
+    const after = detectTransitionClash(
+      row,
+      () => 60,
+      () => 60
+    )
+    expect(after?.resolved).toBe(true)
+    expect(after?.resolvedBy).toBe('eq')
+  })
+
+  it('detects clash and resolves via vocalStem when both tracks have stems', () => {
+    const outTrack = makeTrack('a', [{ startSec: 0, endSec: 60, kind: 'drop' }], true)
+    const inTrack = makeTrack('b', [{ startSec: 0, endSec: 60, kind: 'drop' }], true)
+    const row = makeRow(outTrack, 0, inTrack, 48, 48, 60)
+
+    const clash = detectTransitionClash(
+      row,
+      () => 60,
+      () => 60
+    )
+    expect(clash?.hasStems).toBe(true)
+    expect(clash?.resolved).toBe(false)
+
+    const changes = buildTransitionClashResolutionChanges({
+      row,
+      clash: clash!,
+      mode: 'vocalStem',
+      side: 'outgoing',
+      durationOf: () => 60
+    })
+    expect(changes).toHaveLength(1)
+    expect(changes[0].field).toBe('vocalEnvelope')
+
+    outTrack.vocalEnvelope = changes[0].after as MixtapeGainPoint[]
+    const after = detectTransitionClash(
+      row,
+      () => 60,
+      () => 60
+    )
+    expect(after?.resolved).toBe(true)
+    expect(after?.resolvedBy).toBe('stem')
+  })
+})
