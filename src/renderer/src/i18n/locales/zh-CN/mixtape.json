@@ -543,6 +543,8 @@
     "chaptersDialogTitle": "章节文本",
     "chaptersHint": "可直接修改后再复制。时间按每首歌真正出声的位置生成，第一条从 0:00 开始。",
     "chaptersCopied": "已复制",
+    "chaptersLineCount": "{count} 条章节",
+    "chaptersDownloadTxt": "导出 .txt",
     "chaptersCopyFailed": "复制失败，请手动选择文本复制。",
     "chaptersNoTracks": "当前时间线没有曲目。",
     "menuBeatAlign": "节拍对齐",

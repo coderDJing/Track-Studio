@@ -543,6 +543,8 @@
     "chaptersDialogTitle": "Chapter text",
     "chaptersHint": "Edit the text if you want, then copy it. Times start when each track becomes audible, and the first line starts at 0:00.",
     "chaptersCopied": "Copied",
+    "chaptersLineCount": "{count} chapters",
+    "chaptersDownloadTxt": "Export .txt",
     "chaptersCopyFailed": "Couldn't copy. Select the text and copy it manually.",
     "chaptersNoTracks": "There are no tracks on this timeline.",
     "menuBeatAlign": "Beat alignment",

@@ -56,6 +56,26 @@ const draftText = computed({
 })
 
 const copyLabel = computed(() => (copied.value ? t('mixtape.chaptersCopied') : t('common.copy')))
+const chapterLineCount = computed(
+  () =>
+    draftText.value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean).length
+)
+const downloadChaptersTxt = () => {
+  const content = draftText.value
+  if (!content.trim()) return
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'chapters.txt'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
 
 const getScrollViewport = (): HTMLElement | undefined => {
   const instance = scrollRef.value?.osInstance?.()
@@ -168,7 +188,23 @@ onUnmounted(() => {
         <span>{{ t('mixtape.chaptersDialogTitle') }}</span>
       </div>
       <div class="dialog-content">
-        <div class="hint">{{ t('mixtape.chaptersHint') }}</div>
+        <div class="hint-row">
+          <div class="hint">{{ t('mixtape.chaptersHint') }}</div>
+          <div class="chapter-meta">
+            <span v-if="chapterLineCount > 0" class="chapter-count">
+              {{ t('mixtape.chaptersLineCount', { count: chapterLineCount }) }}
+            </span>
+            <button
+              type="button"
+              class="chapter-download-btn"
+              data-chapters-download
+              :disabled="!draftText.trim()"
+              @click="downloadChaptersTxt"
+            >
+              {{ t('mixtape.chaptersDownloadTxt') }}
+            </button>
+          </div>
+        </div>
         <OverlayScrollbarsComponent
           ref="scrollRef"
           class="chapter-scroll"
@@ -207,10 +243,51 @@ onUnmounted(() => {
   flex: 1 1 auto;
 }
 
+.hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .hint {
   font-size: 13px;
   line-height: 1.4;
   color: var(--text-secondary);
+}
+
+.chapter-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chapter-count {
+  font-size: 11px;
+  color: var(--text-weak);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-download-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+
+  &:hover:enabled {
+    background: var(--hover);
+    border-color: var(--accent);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
 }
 
 .chapter-scroll {

@@ -137,15 +137,48 @@ async function resetAllChannels() {
   await save({ tracks: cleared })
 }
 function toggle(key: Bank | 'autoGain') {
+  bypassedSnapshot.value = null
   void save(
     key === 'compressor'
       ? { compressor: { ...normalizeCompressor(draft.value), enabled: !enabled(key) } }
       : { [key]: !enabled(key) }
   )
 }
+const bypassedSnapshot = ref<{ compressor: boolean; limiter: boolean; autoGain: boolean } | null>(
+  null
+)
+const isAnyMasterActive = computed(
+  () => enabled('compressor') || enabled('limiter') || enabled('autoGain')
+)
+const isMasterBypassed = computed(() => !!bypassedSnapshot.value && !isAnyMasterActive.value)
+function toggleMasterBypass() {
+  if (disabled.value) return
+  if (bypassedSnapshot.value && !isAnyMasterActive.value) {
+    const snap = bypassedSnapshot.value
+    bypassedSnapshot.value = null
+    void save({
+      compressor: { ...normalizeCompressor(draft.value), enabled: snap.compressor },
+      limiter: snap.limiter,
+      autoGain: snap.autoGain
+    })
+    return
+  }
+  if (!isAnyMasterActive.value) return
+  bypassedSnapshot.value = {
+    compressor: enabled('compressor'),
+    limiter: enabled('limiter'),
+    autoGain: enabled('autoGain')
+  }
+  void save({
+    compressor: { ...normalizeCompressor(draft.value), enabled: false },
+    limiter: false,
+    autoGain: false
+  })
+}
 const activePreset = computed(() => matchStudioMasterPreset(studioMaster.value))
 function applyPreset(id: StudioMasterPresetId) {
   if (disabled.value) return
+  bypassedSnapshot.value = null
   const preset = STUDIO_MASTER_PRESETS[id]
   draft.value = {
     ...preset.compressor,
@@ -218,6 +251,21 @@ function text(param: Param) {
           {{ t('mixtape.studio.masterPresets.' + presetId) }}
         </bubbleBoxTrigger>
       </div>
+      <bubbleBoxTrigger
+        v-if="!mixer && !plugins && (isAnyMasterActive || isMasterBypassed)"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="master-preset-pill master-bypass-btn"
+        :class="{ 'is-bypassed': isMasterBypassed }"
+        data-master-bypass
+        :disabled="disabled"
+        :aria-pressed="isMasterBypassed"
+        :title="t('mixtape.studio.masterBypassHint')"
+        @click="toggleMasterBypass"
+      >
+        {{ t(isMasterBypassed ? 'mixtape.studio.masterBypassed' : 'mixtape.studio.masterBypass') }}
+      </bubbleBoxTrigger>
       <button
         v-if="mixer && hasModifiedChannels"
         type="button"
@@ -516,5 +564,10 @@ output {
     border: none;
     padding: 0;
   }
+}
+.master-bypass-btn.is-bypassed {
+  color: var(--studio-amber);
+  border-color: var(--studio-amber);
+  background: color-mix(in srgb, var(--studio-amber) 14%, var(--bg));
 }
 </style>
