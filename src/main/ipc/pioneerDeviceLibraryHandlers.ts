@@ -53,6 +53,22 @@ import type { PioneerUsbPlaylistImportRequest } from '../../shared/pioneerUsbPla
 import { importPioneerUsbPlaylistToSet } from '../services/pioneerDeviceLibrary/importPlaylistToSet'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import { beginImportSongsActivity } from '../services/libraryMerge/operationActivity'
+import { copyUsbRecording, listUsbRecordings } from '../services/pioneerDeviceLibrary/recordings'
+import type { PioneerRecordingSource, PioneerUsbRecording } from '../../shared/pioneerUsbRecordings'
+import { getRecordingLibraryRootAbs } from '../recordingLibraryService'
+import { RECORDING_LIBRARY_CHANGED_EVENT } from '../../shared/recordingLibrary'
+import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
+
+async function checkRecordingDrive({ rootPath, usbUuid }: PioneerRecordingSource) {
+  const drives = await listPioneerRemovableDrives()
+  if (
+    !drives.some(
+      (drive) => drive.isPioneerDeviceLibrary && path.resolve(drive.path) === path.resolve(rootPath)
+    ) ||
+    (usbUuid && (await readPioneerUsbUuid(rootPath)) !== usbUuid)
+  )
+    throw new Error('USB unavailable')
+}
 
 async function readMatchingPioneerUsb<T>(
   rootPath: string,
@@ -78,6 +94,36 @@ async function readMatchingPioneerUsb<T>(
 }
 
 export function registerPioneerDeviceLibraryHandlers() {
+  ipcMain.handle(
+    'pioneer-device-library:list-recordings',
+    async (_, source: PioneerRecordingSource) => {
+      await checkRecordingDrive(source)
+      return readMatchingPioneerUsb(source.rootPath, source.usbUuid, () =>
+        listUsbRecordings(source.rootPath)
+      )
+    }
+  )
+  ipcMain.handle(
+    'pioneer-device-library:import-recording',
+    async (event, source: PioneerRecordingSource, row: PioneerUsbRecording) => {
+      assertLibraryMergeMutationAllowed()
+      const release = beginImportSongsActivity()
+      try {
+        const root = getRecordingLibraryRootAbs()
+        if (!root) throw new Error('Recording library unavailable')
+        await checkRecordingDrive(source)
+        const name = await copyUsbRecording(source.rootPath, row, root, () =>
+          checkRecordingDrive(source)
+        )
+        markGlobalSongSearchDirty('recording-library')
+        if (!event.sender.isDestroyed())
+          event.sender.send(RECORDING_LIBRARY_CHANGED_EVENT, { hasRecordings: true })
+        return name
+      } finally {
+        release()
+      }
+    }
+  )
   configureUsbRecovery(path.join(app.getPath('userData'), 'usb-recovery'))
   ipcMain.handle('pioneer-device-library:inspect-sync', async (_event, root: string) => {
     const drives = await listPioneerRemovableDrives()
