@@ -113,3 +113,32 @@ export function rangeDropAt(event: PointerEvent, offset: number, duration: numbe
     }
   }
 }
+
+export type SelectionMusicalLength = {
+  unit: 'bars' | 'beats'
+  count: number
+}
+
+export function estimateSelectionMusicalLength(
+  bpm: number | null | undefined,
+  durationSec: number
+): SelectionMusicalLength | null {
+  const safeBpm = Number(bpm)
+  if (
+    !Number.isFinite(safeBpm) ||
+    safeBpm <= 0 ||
+    !Number.isFinite(durationSec) ||
+    durationSec <= 0
+  )
+    return null
+  const beats = (durationSec * safeBpm) / 60
+  if (beats < 0.25) return null
+  const bars = beats / 4
+  if (bars >= 0.95 && Math.abs(bars - Math.round(bars)) <= 0.08) {
+    return { unit: 'bars', count: Math.round(bars) }
+  }
+  if (beats >= 0.9 && Math.abs(beats - Math.round(beats)) <= 0.12) {
+    return { unit: 'beats', count: Math.round(beats) }
+  }
+  return { unit: 'beats', count: Number(beats.toFixed(1)) }
+}

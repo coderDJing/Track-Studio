@@ -15,6 +15,7 @@ import {
   type StemRangeField
 } from '@shared/mixtapeVocalOnly'
 import {
+  estimateSelectionMusicalLength,
   expandSingleSnap,
   rangeDropAt,
   stepSelection,
@@ -101,6 +102,21 @@ const rangeOptions = computed(() =>
     return { value: field, label: t('mixtape.' + key, { source: sourceName(field) }) }
   })
 )
+const rangeDurationLabel = computed(() => {
+  if (!range.value) return ''
+  const spanSec = range.value.end - range.value.start
+  const timeText = formatTransitionTime(spanSec)
+  const musical = estimateSelectionMusicalLength(
+    props.item.track.bpm ?? props.item.track.originalBpm,
+    spanSec
+  )
+  if (!musical) return timeText
+  const unitText =
+    musical.unit === 'bars'
+      ? t('mixtape.transitionSize.bars', { n: musical.count })
+      : t('mixtape.studio.precision.beats', { n: musical.count })
+  return `${timeText} · ${unitText}`
+})
 const audioRangeMuted = computed(() => {
   const selected = range.value
   if (!selected) return false
@@ -582,7 +598,7 @@ watch(
     @lostpointercapture="clearDrop"
     @mousedown.stop
     @contextmenu="openSelectionAction"
-    @dblclick.stop
+    @dblclick.stop="valid && !selecting && region && listen()"
     @keydown="extractShortcut"
   >
     <Teleport v-if="destination" to="body">
@@ -595,7 +611,7 @@ watch(
         <i data-range-handle="start" aria-hidden="true"></i>
         <i data-range-handle="end" aria-hidden="true"></i>
         <output v-if="toolbar?.visible" class="range-duration" :class="{ pinned: !selecting }">{{
-          formatTransitionTime(range.end - range.start)
+          rangeDurationLabel
         }}</output>
       </template>
       <div
